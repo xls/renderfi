@@ -495,6 +495,8 @@ pub(super) struct WindowState {
     pub drag_pos: Cell<(f32, f32)>,
     /// `NSDragOperation` bits that our own drag out allows.
     pub drag_out_mask: Cell<NSUInteger>,
+    /// What the app was told last: `Lifecycle::Shown` (true) or `Hidden`.
+    pub told_shown: Cell<bool>,
 }
 
 impl WindowState {
@@ -947,6 +949,37 @@ impl BackendImpl for MacosBackend {
         Backend::Macos
     }
 
+    fn monitors(&self) -> Vec<crate::Monitor> {
+        let _pool = Pool::new();
+        let mut out = Vec::new();
+        // SAFETY: main thread; `screens` is an NSArray of live NSScreens.
+        // The frames are in points, from the bottom-left of the main
+        // screen: the units of `Window::position`.
+        unsafe {
+            let screens = msg![Id; class!("NSScreen"), "screens"];
+            let n = if screens.is_null() { 0 } else { msg![NSUInteger; screens, "count"] };
+            for i in 0..n {
+                let screen = msg![Id; screens, "objectAtIndex:", i];
+                let f = msg_stret![NSRect; screen, "frame"];
+                let named = msg![Bool; screen, "respondsToSelector:", rf_objc::sel!("localizedName")].get();
+                let name = if named { rf_objc::string_from(msg![Id; screen, "localizedName"]) } else { format!("screen {i}") };
+                let (width, height) = (f.size.width.max(0.0) as u32, f.size.height.max(0.0) as u32);
+                out.push(crate::Monitor {
+                    name,
+                    x: f.origin.x as i32,
+                    y: f.origin.y as i32,
+                    width,
+                    height,
+                    logical_size: (width, height),
+                    scale: msg![CGFloat; screen, "backingScaleFactor"] as f32,
+                    // the first screen has the menu bar
+                    primary: i == 0,
+                });
+            }
+        }
+        out
+    }
+
     fn create_window(&mut self, id: WindowId, desc: &WindowDesc) -> Result<Box<dyn WindowImpl>, Error> {
         let _pool = Pool::new();
         let parent = match &desc.popup {
@@ -1038,6 +1071,7 @@ impl BackendImpl for MacosBackend {
                 screen_fps: Cell::new(0),
                 animating: Cell::new(false),
                 link_log: Cell::new(Tally::new()),
+                told_shown: Cell::new(true),
                 last_callback: Cell::new(None),
                 shared: self.shared.clone(),
                 mods: Cell::default(),
@@ -1309,6 +1343,19 @@ impl WindowImpl for MacWindow {
     fn is_fullscreen(&self) -> bool {
         // SAFETY: live window; main thread.
         unsafe { msg![NSUInteger; self.st.window, "styleMask"] & STYLE_FULL_SCREEN != 0 }
+    }
+
+    fn set_maximized(&mut self, maximized: bool) {
+        // macOS "zooms" a window to fill the screen: `zoom:` goes both ways
+        if self.is_maximized() != maximized && self.st.popup.is_none() && !self.is_fullscreen() {
+            // SAFETY: live window; main thread.
+            unsafe { msg![(); self.st.window, "zoom:", NIL] };
+        }
+    }
+
+    fn is_maximized(&self) -> bool {
+        // SAFETY: live window; main thread.
+        unsafe { msg![Bool; self.st.window, "isZoomed"].get() }
     }
 
     fn set_cursor(&mut self, cursor: CursorIcon) {

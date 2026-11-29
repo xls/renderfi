@@ -1,6 +1,7 @@
 <!-- A component with a script section, for the live-script demo:
        out/angelscript/rf_as_host --window --live examples/angelscript/live/counter.rfml
-     The host shows the script in a code editor next to two counters. What
+     The host shows the script in a code editor next to two counters: the first counts
+     by 1, the second starts at 5 and counts by 2 (its step prop). What
      you type is applied when you stop typing. An error in the text shows
      in the editor and the old code keeps running. -->
 <component name="live-counter" props="count:int=0 step:int=1" style="flex-direction: column; gap: 8; padding: 12">
@@ -21,7 +22,7 @@ class Gauge : NativeWidget {
 
     void paint(Widget@ w, Painter@ p) {
         WidgetState s = w.getState();
-        int value = int(w.getProperty(ui.intern("value")).integer);
+        int value = int(w.getProperty(ui.engine.types.intern("value")).integer);
         paints++;
         lastValue = value;
         p.rect(Rect(0, 0, s.width, s.height), 4, 0xFF1B1F24);
@@ -35,7 +36,7 @@ class Gauge : NativeWidget {
     void access(Widget@ w, AccessBuilder@ b) {
         WidgetState s = w.getState();
         b.begin(1, "meter", "Count", Rect(0, 0, s.width, s.height));
-        b.setValue("" + w.getProperty(ui.intern("value")).integer);
+        b.setValue("" + w.getProperty(ui.engine.types.intern("value")).integer);
         b.end();
     }
 }
@@ -52,24 +53,25 @@ void load() {
     value.flags = RF_PROPERTY_PAINT_BIT;
     value.defaultValue = Value(int64(0));
     info.properties.insertLast(value);
-    ui.registerWidget(info, "Gauge");
+    ui.engine.types.registerWidget(info, "Gauge");
 }
 
 // on-click="inc" in the template calls this. `self` is the instance.
 void inc(Node self, const Action &in a) {
-    int count = int(ui.getProperty(self, "count").integer);
-    int step = int(ui.getProperty(self, "step").integer);
-    ui.setProperty(self, "count", Value(int64(count + step)));
+    int count = int(self.get("count").integer);
+    int step = int(self.get("step").integer);
+    self.set("count", Value(int64(count + step)));
 }
 
 void reset(Node self) {
-    ui.setProperty(self, "count", Value(int64(0)));
+    self.set("count", Value(int64(0)));
 }
   </script>
   <box style="flex-direction: row; gap: 8; align-items: center">
     <text class="count">{count}</text>
     <button class="add" on-click="inc"><text>Add</text></button>
     <button class="reset" on-click="reset"><text>Reset</text></button>
+    <text class="step" style="opacity: 0.6">step {step}</text>
   </box>
   <live-gauge value="{count}"/>
 </component>

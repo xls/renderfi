@@ -445,6 +445,9 @@ fn find_index(keys: &[String], key: &str, guess: usize) -> Option<usize> {
 impl Ui {
     /// The settings of a virtual repeat; None when the repeat is not virtual.
     pub(crate) fn virt_config(&self, node: NodeId) -> Option<Config> {
+        if !cfg!(feature = "virtual-lists") {
+            return None; // (a repeat builds every row; the code below is left out)
+        }
         let f = |p| self.ctx.get(node, p).ok().and_then(|v| v.as_f32()).filter(|v| v.is_finite()).unwrap_or(0.0);
         let i = |p, d: i64| match self.ctx.get(node, p) {
             Ok(Value::Int(i)) => i,
@@ -670,7 +673,7 @@ impl Ui {
     /// true when rows were built, removed, moved or measured: the caller
     /// updates again.
     pub(crate) fn sync_virtual(&mut self, relayout: bool) -> bool {
-        if !self.data.has_virtual || self.data.virtual_passes >= MAX_PASSES {
+        if !cfg!(feature = "virtual-lists") || !self.data.has_virtual || self.data.virtual_passes >= MAX_PASSES {
             return false;
         }
         let paths: Vec<String> = self.data.repeats.iter().filter(|(_, rs)| rs.iter().any(|r| r.virt.is_some())).map(|(p, _)| p.clone()).collect();

@@ -139,14 +139,16 @@ class Model:
             name = rf.signal("form.name", "")
             agree = rf.signal("form.agree", False)
 
-        m = SignUp(lib, ctx)
+        m = SignUp(ui)          # a Context (or lib, ctx)
         m.name = "Ada"
 
         @m.watch("form.name")
         def save(change): ...
 
     A signal that has a value keeps it; one with no value gets its default."""
-    def __init__(self, lib, ctx):
+    def __init__(self, lib, ctx=None):
+        if ctx is None:  # a Context
+            lib, ctx = lib.lib, lib.handle
         self._lib, self._ctx, self._watches = lib, ctx, []
         for cls in type(self).__mro__:
             for s in vars(cls).values():

@@ -2326,7 +2326,7 @@ regenerates:
 | `include/renderfi/renderfi_plugin.h` | the header of plugins written in C: one source builds static or as a shared library that calls the API through `getProcAddress` |
 | `crates/rf-core/src/builtin.rs` | built-in types, properties and stable atoms |
 | `docs/api.json` | schema for tools, AI and dynamic bindings (`rfGetSchemaJson`) |
-| `bindings/python/renderfi.py` | Python `ctypes` binding (exact C signatures) |
+| `bindings/python/renderfi.py` | Python `ctypes` binding (exact C signatures) and objects (`Context`, `Node`, the parts) |
 | `examples/swift/Sources/RenderFi/RenderFi.swift` | Swift wrapper made by rules: enums, `Node`, `throws`, closures |
 | `spec/renderfi.abi`, `crates/rf-capi/tests/abi_check.c` | the ABI manifest and the C file that checks the header against it |
 | `include/renderfi/renderfi.hpp` | C++17 wrapper made by rules: RAII context, `string_view`, return values, `std::vector`, exceptions, a class per handle (owning ones for `RfApp` and `RfWindow`), `rf::NativeWidget` |
@@ -2393,6 +2393,49 @@ The C compiler (`crates/rf-capi/tests/abi.rs`) and the Rust compiler
 (asserts in `generated.rs`) check the header and the FFI types against it,
 and rf-gen refuses a changed manifest without a new version and a note in
 `spec/ABI-CHANGES.md`. Loaders find functions by name with `rfGetProcAddress`.
+
+### 3.0.1 Objects in the bindings (2026-11-30)
+
+A flat list of 350 functions is hard to read in a completion list: plugin
+functions sat next to `setProperty`. The bindings now sort the functions into
+objects, as a browser sorts its API (`document`, `Element`, `Intl`,
+`localStorage`). Every function of the spec has `group=<path>`; a `group` line
+says what the group holds and which words its method names drop. C stays flat.
+
+- `ui` is the context class; its parts (`ui.styles`, `ui.data`, `ui.assets`,
+  `ui.net`, `ui.engine.plugins`, `ui.tools`, ...) are views that hold only the
+  context handle: a member in C++, a computed property that gives a struct in
+  Swift, an attribute made once in Python, the context pointer as a type of
+  its own in AngelScript. No call through a part allocates.
+- `node` is a node handle and its context (16 bytes) with the methods of one
+  node; its parts (`node.tree`, `node.scroll`) are views of the same two
+  handles. A node function marked `also=ui` is a method of the document too,
+  with node 0 (`ui.querySelector`).
+- The other handles (`App`, `Window`, `Widget`, `Painter`) are classes as
+  before; a group without a handle (`trace`, `library`) is a namespace.
+- rf-gen checks every function has a group, no group has more than 30 methods,
+  no method name is a keyword of a binding language, and the guide's table
+  names every group (docs/guide/c-and-bindings.md#objects).
+
+**The plan for Rust** (not done yet; the Rust `Ui` has about 900 public
+functions in `crates/renderfi`). The same grouping fits Rust without a cost:
+
+1. Views that borrow the `Ui`: `ui.styles()` gives `Styles<'_>(&mut Ui)`,
+   `ui.assets()`, `ui.net()`, `ui.tools()`, `ui.engine().plugins()`, with
+   `#[inline]` methods that call what `Ui` does today. A view is a pointer on
+   the stack; the compiler removes it.
+2. `ui.node(id)` gives `NodeMut<'_> { ui: &mut Ui, id: NodeId }` and
+   `ui.node_ref(id)` a `NodeRef<'_>` over `&Ui` for reads: `set`, `get`,
+   `layout`, `parent`, `children`, `append_child`, `query_selector`. The
+   flat `ui.set(node, ...)` stays the hot path that the views call.
+3. Move one group at a time, in the order of the table: the engine groups
+   first (plugins, scripts, types, owners, tools), as they crowd the list most
+   and have the fewest callers; then styles, assets, data; the node methods
+   last. Each step changes the examples, the guide and the skills with it (no
+   compatibility shims: nothing is released).
+4. Use the spec's groups as the list: a test in crates/renderfi can read
+   docs/api.json and check that each group has its Rust view, so the C and
+   the Rust shapes stay the same.
 
 ### 3.1 Plugins
 
@@ -3691,14 +3734,25 @@ example of each step.
    gives the exact size (Windows).
    `raw_handle` gives the GPU backend what it needs; `rf-app` maps it to a
    renderer in one place (`RendererKind::order` and `Renderer::on_window`).
-10. **The other crates with OS code.** `rf-term` (pty), `rf-access` (the
+10. **The app's life.** `Event::Lifecycle`: `Hidden` and `Shown` for a
+    window that nobody can see (minimized at least; covered and other
+    desktops where the system says so), and for the whole app
+    (`WindowId::APP`) what the system tells without polling: `Freeze`
+    and `Resume` for sleep, `QuitRequested` (refused while
+    `crate::quit_prevented()` where the system allows it), `LowMemory`,
+    `Online` and `Offline` (`BackendImpl::online`). Tell each change
+    once, not once per window. Also `set_maximized` and
+    `BackendImpl::monitors` in the units of `Window::position`. The
+    table in `docs/platforms/<os>.md` says what is sent
+    (`docs/guide/app-lifecycle.md`).
+11. **The other crates with OS code.** `rf-term` (pty), `rf-access` (the
     screen reader bridge, one module per OS in `backend/`), `fatmap-sys`
     (the C build). Each has one gated module or branch per OS.
-11. **Check it without the OS.** `RF_CHECK_ONLY=1` skips the C build, so
+12. **Check it without the OS.** `RF_CHECK_ONLY=1` skips the C build, so
     `cargo check --target <triple>` type-checks the backend on any machine
     (`scripts/check-apple.sh` does it for macOS, `scripts/check_windows.sh`
     for Windows). Keep clippy clean for the target too.
-12. **Docs.** `docs/platforms/<os>.md`: how to build and run, what is not
+13. **Docs.** `docs/platforms/<os>.md`: how to build and run, what is not
     done, and a manual test list for things a machine cannot check (IME,
     screens with different scales, the look of the system).
 

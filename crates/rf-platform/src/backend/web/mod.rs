@@ -34,6 +34,9 @@
 //! | appearance | the media queries `prefers-color-scheme`, `prefers-reduced-motion`, `prefers-contrast` |
 //! | frame clock | `requestAnimationFrame` |
 //! | waker | a task of the page that runs the driver |
+//! | lifecycle | `visibilitychange` (shown, hidden), `freeze`, `resume`, `pageshow` from the back-forward cache (resume), `beforeunload` and `pagehide` (quit requested), `online`, `offline` |
+//! | prevent quit | `beforeunload` calls `preventDefault`: the browser asks the user |
+//! | saved state | `localStorage` ([`storage_get`], [`storage_set`]) |
 //!
 //! Popups and more windows are not supported: `create_window` fails for them.
 
@@ -80,7 +83,32 @@ mod js {
         pub fn rf_web_fullscreen(on: u32);
         /// Give the canvas the keyboard focus.
         pub fn rf_web_focus_canvas();
+        /// `beforeunload` asks the user before the page goes (1) or not (0).
+        pub fn rf_web_prevent_quit(on: u32);
+        /// `navigator.onLine`: 1 or 0.
+        pub fn rf_web_online() -> u32;
+        /// `localStorage.getItem`: 0 when there is no value, else 1 and
+        /// the text (from `rf_web_alloc`) as pointer and length in `out`.
+        pub fn rf_web_storage_get(key: *const u8, key_len: usize, out: *mut u32) -> u32;
+        /// `localStorage.setItem`: 0 when the storage is full or missing.
+        pub fn rf_web_storage_set(key: *const u8, key_len: usize, value: *const u8, value_len: usize) -> u32;
     }
+}
+
+/// The value of `key` in the page's `localStorage`.
+pub fn storage_get(key: &str) -> Option<String> {
+    let mut out = [0u32; 2];
+    if unsafe { js::rf_web_storage_get(key.as_ptr(), key.len(), out.as_mut_ptr()) } == 0 {
+        return None;
+    }
+    // SAFETY: the page gave the text from `rf_web_alloc`, with its length.
+    Some(unsafe { take_text(out[0] as usize as *mut u8, out[1] as usize) })
+}
+
+/// Store `value` under `key` in the page's `localStorage`. False when the
+/// storage is full or the page has none.
+pub fn storage_set(key: &str, value: &str) -> bool {
+    unsafe { js::rf_web_storage_set(key.as_ptr(), key.len(), value.as_ptr(), value.len()) != 0 }
 }
 
 fn js_str(f: unsafe extern "C" fn(*const u8, usize), text: &str) {
@@ -452,6 +480,27 @@ pub mod exports {
         });
     }
 
+    /// The page's life changed: 0 shown, 1 hidden (`visibilitychange`), 2
+    /// frozen (`freeze`, `pagehide` into the back-forward cache), 3
+    /// resumed (`resume`, `pageshow` from that cache), 4 the page goes
+    /// (`beforeunload`, `pagehide`), 5 online, 6 offline.
+    #[unsafe(no_mangle)]
+    pub extern "C" fn rf_web_lifecycle(kind: u32) {
+        deliver(|_, window, out| {
+            let (window, change) = match kind {
+                0 => (window, crate::Lifecycle::Shown),
+                1 => (window, crate::Lifecycle::Hidden),
+                2 => (WindowId::APP, crate::Lifecycle::Freeze),
+                3 => (WindowId::APP, crate::Lifecycle::Resume),
+                4 => (WindowId::APP, crate::Lifecycle::QuitRequested),
+                5 => (WindowId::APP, crate::Lifecycle::Online),
+                6 => (WindowId::APP, crate::Lifecycle::Offline),
+                _ => return,
+            };
+            out.push(Event::Lifecycle { window, change });
+        });
+    }
+
     /// The animation frame that `rf_web_request_frame` asked for.
     #[unsafe(no_mangle)]
     pub extern "C" fn rf_web_frame() {
@@ -586,6 +635,14 @@ impl BackendImpl for WebBackend {
 
     fn waker(&self) -> Arc<dyn WakeImpl> {
         Arc::new(WebWake)
+    }
+
+    fn online(&self) -> bool {
+        unsafe { js::rf_web_online() != 0 }
+    }
+
+    fn set_prevent_quit(&self, prevent: bool) {
+        unsafe { js::rf_web_prevent_quit(prevent as u32) }
     }
 
     fn appearance(&self) -> Appearance {

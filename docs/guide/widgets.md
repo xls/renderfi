@@ -1878,12 +1878,14 @@ Docking is splits, tab groups and panels you can drag around, like Blender or VS
 | `dock-split` | `axis` (`row`: side by side, `column`: stacked), `size` |
 | `dock-area` | a tab group. `active` (index of the shown panel), `size` |
 | `dock-panel` | your content. `title`, `title-key`, `hide-tab` (no tab strip while it is alone), `header-slot` (the id of a node inside the panel: the dock moves it into the tab strip, right of the tabs and before the maximize button, while the panel is the active one; use it for a small select or button that needs no row of its own) |
+| `dock-float` | a floating group over the dock, after the docked part: `left`, `top`, `width` and `height` in pixels from the dock's corner. It holds one `dock-area` or `dock-split` |
 
 - `size="220"` is a fixed size in pixels along the parent split. Without it the item shares the free space. (`size` becomes `flex-basis` and `flex-grow: 0`.)
 - Give every panel an `id`. Saved layouts name panels by `id`, then `title-key`, then `title`.
 - `Dock::attach(&mut ui, dock_node)` adds the tab strips (`dock-tabs` with one `dock-tab` per panel and a `dock-max` button) and the bars between children (`dock-handle`).
 - Route every action to `dock.handle(&mut ui, &action)` first. It returns true for its own actions (`dock:tab`, `dock:resize`, `dock:max`). Dragging a tab onto the edge of an area splits it, onto the middle adds a tab.
 - A panel node is moved, never rebuilt. Everything inside keeps its state.
+- A tab dropped with Shift held floats its panel at the pointer, in a `dock-float` over the dock. Drag the empty part of a floating tab strip to move the group; its tabs dock again like any other tab, and a group whose last panel leaves goes away. Floating groups never maximize.
 - Style with CSS: `dock-tabs`, `dock-tab`, `dock-tab.active`, `dock-handle`, `dock-max`, `dock-area.maximized`, `.dock-ghost` (follows the pointer while dragging), `.dock-drop` (shows where the tab lands), `.dock-enter` (put a `transition` on `flex-grow` and `flex-basis` here to animate new areas; give `dock` the class `dock-animate` and call `dock.frame(&mut ui)`).
 
 | `Dock` function | what it does |
@@ -1898,11 +1900,13 @@ Docking is splits, tab groups and panels you can drag around, like Blender or VS
 | `remove_panel(&mut ui, panel)` | remove it. An empty area goes away |
 | `toggle_maximize(&mut ui, area)`, `toggle_maximize_hovered(&mut ui)` | fill the dock with one area, and back |
 | `maximized()` | the maximized area |
+| `float_panel(&mut ui, panel, Rect)`, `floats(&ui)`, `float_of(&ui, node)` | float a panel in a new group (kept inside the dock), list the groups, find a node's group |
+| `float_rect(&ui, float)`, `set_float_rect(&mut ui, float, Rect)` | where a group is and how large |
 | `save(&ui) -> String`, `restore(&mut ui, &str)` | the layout as text |
 | `min_size` | the smallest size a handle drag leaves to a neighbour (default 40) |
 
 A saved layout is one line: `row(150:[files,search] col([editor] 90:[log]))`.
-`row(...)` and `col(...)` are splits, `[a,b]` is an area with panels `a` and `b`, `@1` after it shows the second tab, `150:` is a fixed size, `*2:` a share of the free space.
+`row(...)` and `col(...)` are splits, `[a,b]` is an area with panels `a` and `b`, `@1` after it shows the second tab, `150:` is a fixed size, `*2:` a share of the free space. Floating groups come after the docked part: `float(40,60,320,240 [console])` is a group at x 40, y 60, 320 x 240 pixels large. To keep the layout from one run to the next, put the text in an `rf_app::SavedState` ([the app lifecycle](app-lifecycle.md#window-places-and-dock-layouts)).
 
 ```rust
 // from: crates/renderfi/examples/guide_widgets.rs#dock-api

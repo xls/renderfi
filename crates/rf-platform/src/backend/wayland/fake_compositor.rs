@@ -75,6 +75,10 @@ pub enum Command {
     Input { moves: usize, key: u32, ping: u32 },
     /// Stop or start reading the client's requests.
     Reading(bool),
+    /// A configure of the toplevel with these states (the values of
+    /// `xdg_toplevel.state`: 1 maximized, 2 fullscreen, 4 activated, 9
+    /// suspended).
+    Configure(Vec<u32>),
 }
 
 /// A request the compositor got: its interface, opcode, and its first
@@ -174,6 +178,8 @@ struct Server {
     keyboard: u32,
     wm_base: u32,
     focused: bool,
+    /// The first configure was sent.
+    configured: bool,
 }
 
 /// One argument of an event.
@@ -206,6 +212,7 @@ impl Server {
             keyboard: 0,
             wm_base: 0,
             focused: false,
+            configured: false,
         })
     }
 
@@ -243,6 +250,10 @@ impl Server {
     fn command(&mut self, command: Command) -> std::io::Result<()> {
         match command {
             Command::Reading(on) => self.reading = on,
+            Command::Configure(states) => {
+                let bytes: Vec<u8> = states.iter().flat_map(|s| s.to_ne_bytes()).collect();
+                self.configure(&bytes)?;
+            }
             Command::Input { moves, key, ping } => {
                 // all events in one buffer, written with one blocking call
                 let mut out = Vec::new();
@@ -338,17 +349,23 @@ impl Server {
                 self.send_keymap()?;
                 self.event(self.keyboard, p::wl_keyboard::EV_REPEAT_INFO, &[A::I(25), A::I(600)])?;
             }
-            ("wl_surface", p::wl_surface::REQ_COMMIT) if object == self.surface && !self.focused => {
+            ("wl_surface", p::wl_surface::REQ_COMMIT) if object == self.surface && !self.focused && !self.configured => {
                 // the first commit: configure the window
-                let toplevel = self.objects.iter().find(|(_, i)| **i == "xdg_toplevel").map(|(id, _)| *id).unwrap_or(0);
-                let xdg = self.objects.iter().find(|(_, i)| **i == "xdg_surface").map(|(id, _)| *id).unwrap_or(0);
-                self.event(toplevel, p::xdg_toplevel::EV_CONFIGURE, &[A::I(320), A::I(200), A::Arr(&[])])?;
-                let s = self.next_serial();
-                self.event(xdg, p::xdg_surface::EV_CONFIGURE, &[A::U(s)])?;
+                self.configured = true;
+                self.configure(&[])?;
             }
             _ => {}
         }
         Ok(())
+    }
+
+    /// A configure of the one toplevel with `states` (u32s).
+    fn configure(&mut self, states: &[u8]) -> std::io::Result<()> {
+        let toplevel = self.objects.iter().find(|(_, i)| **i == "xdg_toplevel").map(|(id, _)| *id).unwrap_or(0);
+        let xdg = self.objects.iter().find(|(_, i)| **i == "xdg_surface").map(|(id, _)| *id).unwrap_or(0);
+        self.event(toplevel, p::xdg_toplevel::EV_CONFIGURE, &[A::I(320), A::I(200), A::Arr(states)])?;
+        let s = self.next_serial();
+        self.event(xdg, p::xdg_surface::EV_CONFIGURE, &[A::U(s)])
     }
 
     fn event(&mut self, object: u32, opcode: u32, args: &[A]) -> std::io::Result<()> {
@@ -491,6 +508,26 @@ mod tests {
     /// An app that always has events (it injects some every turn, or a
     /// timer fires each time) still reads the socket in every
     /// `wait_events`: pings are answered and input comes in.
+    /// The `suspended` state (xdg-shell 6) hides the window, and a
+    /// configure without it shows it again; `maximized` is followed.
+    #[test]
+    fn the_suspended_state_hides_the_window() {
+        use crate::Lifecycle;
+        let Some((fake, mut backend)) = FakeCompositor::start(false) else { return };
+        let window = open_window(&mut backend);
+        let lifecycle = |events: &[Event]| events.iter().filter_map(|e| match e {
+            Event::Lifecycle { window, change } => Some((*window, *change)),
+            _ => None,
+        }).collect::<Vec<_>>();
+        fake.send(Command::Configure(vec![9]));
+        let (events, _) = wait_until(&mut backend, Duration::from_secs(5), |e| !lifecycle(e).is_empty());
+        assert_eq!(lifecycle(&events), [(WindowId(1), Lifecycle::Hidden)]);
+        fake.send(Command::Configure(vec![1, 4]));
+        let (events, _) = wait_until(&mut backend, Duration::from_secs(5), |e| !lifecycle(e).is_empty());
+        assert_eq!(lifecycle(&events), [(WindowId(1), Lifecycle::Shown)]);
+        assert!(window.is_maximized());
+    }
+
     #[test]
     fn events_made_by_the_app_do_not_stop_the_reading() {
         let Some((fake, mut backend)) = FakeCompositor::start(false) else { return };

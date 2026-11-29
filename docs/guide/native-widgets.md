@@ -1029,7 +1029,7 @@ public:
     rf::Context ui;
     rf::registerNativeWidget<Scope>(ui, "scope", "box", {number_property("frequency", 2.0), number_property("gain", 1.0)});
 
-    RfNode root = ui.loadMarkup(R"(
+    rf::Node root = ui.loadMarkup(R"(
         <box style="flex-direction: column; padding: 20; gap: 12; background-color: #101214; color: #c8ccd2">
           <text style="font-size: 18">Oscilloscope: a native widget in C++</text>
           <box style="flex-direction: row; gap: 12">
@@ -1115,7 +1115,7 @@ class BarChart(rf.NativeWidget):
 
 ```python
 # from: examples/python/widget.py#py-register
-    rf.register_native_widget(lib, ctx, "bar-chart", BarChart, properties={"values": "", "labels": "", "selected": -1}, defaults={"focusable": "true"})
+    rf.register_native_widget(lib, ui.handle, "bar-chart", BarChart, properties={"values": "", "labels": "", "selected": -1}, defaults={"focusable": "true"})
 
     markup = """
     <box style="flex-direction: column; padding: 20; gap: 12; background-color: #101214; color: #d8dbe0">
@@ -1124,12 +1124,8 @@ class BarChart(rf.NativeWidget):
       <bar-chart id="chart" values="3 7 4 9 6" labels="Mon Tue Wed Thu Fri" selected="1" style="height: 180; font-size: 12"/>
     </box>
     """
-    p, n = rf.utf8(markup)
-    root = rf.RfNode()
-    if lib.rfLoadMarkup(ctx, p, n, ctypes.byref(root)) != rf.RF_SUCCESS:
-        sys.exit("markup error: " + rf.last_error(lib, ctx))
-    lib.rfSetRoot(ctx, root)
-    lib.rfUpdate(ctx, 480.0, 280.0)
+    ui.set_root(ui.load_markup(markup))
+    ui.update(480.0, 280.0)
 ```
 
 | | |

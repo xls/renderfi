@@ -5,11 +5,19 @@
 //! - every spec enum becomes a Swift enum (`RfInputType` -> `InputType`,
 //!   cases without the shared prefix) with `.c` for the C value; flags
 //!   become an `OptionSet`;
-//! - `Node` is a struct over the `RfNode` handle;
-//! - `Context` owns an `RfContext`; every function that takes the context
-//!   first becomes a method (`rfGetParent(ctx, ...)` -> `ui.getParent(...)`),
-//!   and the functions that take no handle become static functions of
-//!   `RenderFi`;
+//! - the functions are sorted into the objects of the spec's groups, with
+//!   the model's method names ([`Model::method`]);
+//! - `Context` owns an `RfContext` and has the methods of the group `ui`;
+//!   each part of it is a computed property that gives a small struct
+//!   holding the context (`ui.styles.set(...)`,
+//!   `ui.engine.plugins.load(...)`): no allocation;
+//! - `Node` is a node handle with its context: the methods of the group
+//!   `node` (`node.set("text", "Hi")`, `node.layout()`) and its parts as
+//!   computed properties (`node.tree.addItem(...)`). Every node a method of
+//!   the context gives back has its context; `Node(handle)` (from a struct
+//!   field) has none, and `ui.node(handle)` adds it;
+//! - the functions of a group without a handle are static functions of an
+//!   enum of the group's name (`Trace.begin(...)`, `Library.getFeatures()`);
 //! - a handle the caller owns (`own=caller destroy=` in the spec: `RfApp`,
 //!   `RfWindow`) becomes a class that owns it (`App`, `Window`):
 //!   its functions are methods without the class name (`rfSetWindowTitle` ->
@@ -43,7 +51,7 @@
 //!   is `@Sendable`;
 //! - a function that does not fit the rules is left out: call the C function.
 
-use crate::model::{FieldShape, Model, Shape, Ty};
+use crate::model::{FieldShape, Member, Model, Recv, Shape, Ty, group_class};
 use crate::spec::{CType, Channel, Dir, Func, Own, Spec, Struct};
 use std::fmt::Write;
 
@@ -264,9 +272,12 @@ struct Arg {
 }
 
 /// The wrapper of a function by the rules, or None when it does not fit.
-fn wrap(m: &Model, f: &Func, skip_first: bool) -> Option<Vec<Arg>> {
+fn wrap(m: &Model, f: &Func, skip: usize, ui: bool) -> Option<Vec<Arg>> {
     let all = m.args(f);
-    let ps = &all[skip_first as usize..];
+    let ps = &all[skip..];
+    // a node given back has the context when there is one
+    let node = |v: &str| if ui { format!("Node({v}, ui)") } else { format!("Node({v})") };
+    let callbacks = if ui { "ui.callbacks" } else { "callbacks" };
     let mut args = Vec::new();
     let mut i = 0;
     // in arrays: count name -> the array argument
@@ -363,7 +374,7 @@ fn wrap(m: &Model, f: &Func, skip_first: bool) -> Option<Vec<Arg>> {
                 a.pre.push(String::new()); // the first call goes here (see emit)
                 let init = format!("{raw}()");
                 a.post.push(format!("var buf__ = [{raw}](repeating: {init}, count: Int({local}))"));
-                let ret = if n.ty.base == "RfNode" { ("[Node]".to_string(), format!("buf__.prefix(Int({local})).map {{ Node($0) }}")) } else { (format!("[{raw}]"), format!("Array(buf__.prefix(Int({local})))")) };
+                let ret = if n.ty.base == "RfNode" { ("[Node]".to_string(), format!("buf__.prefix(Int({local})).map {{ {} }}", node("$0"))) } else { (format!("[{raw}]"), format!("Array(buf__.prefix(Int({local})))")) };
                 a.ret = Some(ret);
                 args.push(a);
                 i += 2;
@@ -376,7 +387,7 @@ fn wrap(m: &Model, f: &Func, skip_first: bool) -> Option<Vec<Arg>> {
                 let raw = imported(&CType { is_const: false, base: p.ty.base.clone(), ptr: 0 }, m)?;
                 a.pre.push(format!("var {local} = [{raw}](repeating: {raw}(), count: {arr}.count)"));
                 a.pass = vec![format!("&{local}")];
-                a.ret = Some(if p.ty.base == "RfNode" { ("[Node]".into(), format!("{local}.map {{ Node($0) }}")) } else { (format!("[{raw}]"), local.clone()) });
+                a.ret = Some(if p.ty.base == "RfNode" { ("[Node]".into(), format!("{local}.map {{ {} }}", node("$0"))) } else { (format!("[{raw}]"), local.clone()) });
                 args.push(a);
                 i += 1;
                 continue;
@@ -409,8 +420,8 @@ fn wrap(m: &Model, f: &Func, skip_first: bool) -> Option<Vec<Arg>> {
             a.pass = vec![format!("&{local}")];
             a.ret = Some(match owned_id(m, &p.ty.base) {
                 // a u64 handle the caller owns: its class frees it
-                Some(class) if p.destroy.is_some() && skip_first && m.receiver(f).is_some_and(|h| h.name == "RfContext") => (class.clone(), format!("{class}({local}, context: self)")),
-                _ if p.ty.base == "RfNode" => ("Node".into(), format!("Node({local})")),
+                Some(class) if p.destroy.is_some() && ui => (class.clone(), format!("{class}({local}, context: ui)")),
+                _ if p.ty.base == "RfNode" => ("Node".into(), node(&local)),
                 _ => (raw, local.clone()),
             });
             args.push(a);
@@ -439,8 +450,8 @@ fn wrap(m: &Model, f: &Func, skip_first: bool) -> Option<Vec<Arg>> {
             // a function that makes a thing (an out handle with destroy=)
             // keeps one closure per thing; any other keeps one
             match f.params.iter().find(|p| p.dir == Dir::Out && p.destroy.is_some() && m.receiver(f).is_some()) {
-                Some(made) => a.post.push(format!("callbacks[\"{}#\\({}_)\"] = {local}box", f.name, made.name)),
-                None => a.post.push(format!("callbacks[\"{}\"] = {local}box", f.name)),
+                Some(made) => a.post.push(format!("{callbacks}[\"{}#\\({}_)\"] = {local}box", f.name, made.name)),
+                None => a.post.push(format!("{callbacks}[\"{}\"] = {local}box", f.name)),
             }
             args.push(a);
             i += 2;
@@ -486,20 +497,34 @@ fn handler_name(callback: &str) -> String {
     format!("{}Handler", n.strip_suffix("Fn").unwrap_or(n))
 }
 
-/// One wrapper function. `ctx`: the context argument (or None for free functions).
-fn emit_fn(o: &mut String, m: &Model, f: &Func, ctx: Option<&str>, lead: &str) -> bool {
-    emit_method(o, m, f, ctx, lead, None)
+/// How a method passes what it is called on.
+struct SwRecv {
+    /// The C arguments before the method's own (`ui.handle`, `node.handle`).
+    args: Vec<String>,
+    /// How many parameters those are.
+    skip: usize,
+    /// The method reaches the context as `ui` (check, closures, nodes).
+    ui: bool,
+    /// A first line of the body (`let ui = try owner()`).
+    pre: Option<&'static str>,
 }
 
-/// The Swift name of a function: without `rf` and, for a method of a class
-/// that owns its handle, without the class name (`rfSetWindowTitle` ->
-/// `window.setTitle`).
-fn swift_name(f: &Func, class: Option<&str>) -> String {
-    let n = f.name.strip_prefix("rf").unwrap_or(&f.name);
-    let short = class.map(|c| n.replacen(c, "", 1)).filter(|s| !s.is_empty());
-    let n = short.as_deref().unwrap_or(n);
-    let mut c = n.chars();
-    ident(&(c.next().map(|x| x.to_ascii_lowercase().to_string()).unwrap_or_default() + c.as_str()))
+impl SwRecv {
+    /// A free function (a static function).
+    fn free() -> SwRecv {
+        SwRecv { args: vec![], skip: 0, ui: false, pre: None }
+    }
+    /// A method of a group, from where the class finds the context and the node.
+    fn of(member: &Member, ui: &str, node: &str, pre: Option<&'static str>) -> SwRecv {
+        let args = match member.recv {
+            Recv::Handle if ui.is_empty() => vec!["handle".to_string()],
+            Recv::Handle => vec![format!("{ui}.handle")],
+            Recv::Node => vec![format!("{ui}.handle"), node.to_string()],
+            Recv::NullNode => vec![format!("{ui}.handle"), "0".to_string()],
+            Recv::Free | Recv::Create => vec![],
+        };
+        SwRecv { skip: Model::recv_params(member.recv), args, ui: !ui.is_empty(), pre }
+    }
 }
 
 /// The channel whose events `f` takes (rfNextAction, rfNextAppEvent): its
@@ -508,10 +533,9 @@ fn takes_events(f: &Func) -> Option<Channel> {
     [Channel::AppEvent, Channel::Action].into_iter().find(|c| c.take_fn() == f.name)
 }
 
-/// [`emit_fn`] for a method of a class that owns its handle: the method
-/// name drops the class name (`rfSetWindowTitle` -> `window.setTitle`).
-fn emit_method(o: &mut String, m: &Model, f: &Func, ctx: Option<&str>, lead: &str, class: Option<&str>) -> bool {
-    let Some(args) = wrap(m, f, ctx.is_some()) else {
+/// One wrapper method (or a static function, for a free one) named `name`.
+fn emit_method(o: &mut String, m: &Model, f: &Func, recv: &SwRecv, name: &str, lead: &str, class: Option<&str>) -> bool {
+    let Some(args) = wrap(m, f, recv.skip, recv.ui) else {
         let _ = writeln!(o, "{lead}// {}: not wrapped by the rules, call the C function.", f.name);
         return false;
     };
@@ -523,12 +547,12 @@ fn emit_method(o: &mut String, m: &Model, f: &Func, ctx: Option<&str>, lead: &st
         let _ = writeln!(o, "{lead}// {}: not wrapped by the rules, call the C function.", f.name);
         return false;
     }
-    let name = swift_name(f, class);
+    let name = ident(name);
     let decls: Vec<String> = args.iter().filter_map(|a| a.decl.clone()).collect();
     // nothing to give back (RF_EMPTY): a struct comes back as nil
     let optional = f.empty && args.iter().any(|a| a.ret.is_some()) && f.params.iter().any(|p| p.dir == Dir::Out && p.len.is_none() && m.struct_(&p.ty.base).is_some());
     let ret = args.iter().find_map(|a| a.ret.clone()).map(|(t, v)| if optional { (format!("{t}?"), v) } else { (t, v) });
-    let mut c_args: Vec<String> = ctx.map(|c| vec![c.to_string()]).unwrap_or_default();
+    let mut c_args: Vec<String> = recv.args.clone();
     let mut first_args = c_args.clone();
     for a in &args {
         c_args.extend(a.pass.iter().cloned());
@@ -550,10 +574,17 @@ fn emit_method(o: &mut String, m: &Model, f: &Func, ctx: Option<&str>, lead: &st
     };
     // bytes that are empty when written to a file may be ignored
     let discard = if (ret.is_none() || ret.as_ref().is_some_and(|(t, _)| t == "[UInt8]")) && returns_result { "@discardableResult " } else { "" };
-    let stat = if ctx.is_some() { "" } else { "static " };
+    let stat = if recv.args.is_empty() { "static " } else { "" };
     let _ = writeln!(o, "{lead}{discard}public {stat}func {name}({}){throws}{ret_ty} {{", decls.join(", "));
     let body = format!("{lead}    ");
-    let check = |call: String| if ctx.is_some() { format!("try check({call}, \"{}\")", f.name) } else { format!("try RenderFi.check(nil, {call}, \"{}\")", f.name) };
+    if let Some(pre) = recv.pre {
+        let _ = writeln!(o, "{body}{pre}");
+    }
+    let check = |call: String| match (recv.ui, recv.args.is_empty()) {
+        (true, _) => format!("try ui.check({call}, \"{}\")", f.name),
+        (false, false) => format!("try check({call}, \"{}\")", f.name),
+        (false, true) => format!("try RenderFi.check(nil, {call}, \"{}\")", f.name),
+    };
     for a in &args {
         for l in &a.pre {
             if l.is_empty() {
@@ -586,7 +617,7 @@ fn emit_method(o: &mut String, m: &Model, f: &Func, ctx: Option<&str>, lead: &st
         (Some((_, v)), _, _) if optional => {
             let _ = writeln!(o, "{body}if res__ == Int32(RF_EMPTY.rawValue) {{ return nil }}");
             if let Some(c) = takes_events(f) {
-                let _ = writeln!(o, "{body}{}.feed({v})", pending_of(c, class));
+                let _ = writeln!(o, "{body}{}.feed({v})", pending_of(c, class, recv.ui));
             }
             let _ = writeln!(o, "{body}return {v}");
         }
@@ -604,16 +635,17 @@ fn emit_method(o: &mut String, m: &Model, f: &Func, ctx: Option<&str>, lead: &st
     }
     let _ = writeln!(o, "{lead}}}\n");
     if let Some(a) = f.asyncop.as_ref().filter(|a| a.done.is_some() && a.channel != Channel::Callback) {
-        emit_async(o, m, f, a, &name, &args, class, lead);
+        emit_async(o, m, f, a, &name, &args, class, lead, recv);
     }
     true
 }
 
 /// Where the calls that wait for events of a channel are kept, from inside
 /// the class `class` (None: Context).
-fn pending_of(c: Channel, class: Option<&str>) -> &'static str {
+fn pending_of(c: Channel, class: Option<&str>, ui: bool) -> &'static str {
     match (c, class) {
         (Channel::AppEvent, Some("Window")) => "app.pending",
+        _ if ui => "ui.pending",
         _ => "pending",
     }
 }
@@ -621,11 +653,11 @@ fn pending_of(c: Channel, class: Option<&str>) -> &'static str {
 /// `nameAsync(...) async throws -> XAnswer`: the sync wrapper, then a wait
 /// for the event that answers it.
 #[allow(clippy::too_many_arguments)]
-fn emit_async(o: &mut String, m: &Model, f: &Func, a: &crate::spec::Async, name: &str, args: &[Arg], class: Option<&str>, lead: &str) {
+fn emit_async(o: &mut String, m: &Model, f: &Func, a: &crate::spec::Async, name: &str, args: &[Arg], class: Option<&str>, lead: &str, recv: &SwRecv) {
     // app events are read by App, actions by Context
     let fits = match a.channel {
         Channel::AppEvent => matches!(class, Some("App" | "Window")),
-        Channel::Action => class.is_none() && m.receiver(f).is_some_and(|h| h.name == "RfContext"),
+        Channel::Action => recv.ui && m.receiver(f).is_some_and(|h| h.name == "RfContext"),
         Channel::Callback => false,
     };
     if !fits {
@@ -637,7 +669,7 @@ fn emit_async(o: &mut String, m: &Model, f: &Func, a: &crate::spec::Async, name:
     let forward: Vec<String> = decls.iter().map(|d| d.split(':').next().unwrap_or("").trim_start_matches("_ ").to_string()).collect();
     let key_arg = m.args(f).into_iter().find(|x| x.p.name == a.key_param).expect("checked by the spec");
     let key = if key_arg.index == 0 {
-        "keyBytes(handle)".to_string()
+        format!("keyBytes({})", recv.args.first().map_or("handle", String::as_str))
     } else if key_arg.p.dir == Dir::Out {
         "keyBytes(r)".to_string()
     } else {
@@ -653,7 +685,7 @@ fn emit_async(o: &mut String, m: &Model, f: &Func, a: &crate::spec::Async, name:
     let _ = writeln!(o, "{lead}@available(macOS 10.15, iOS 13.0, *)\n{lead}public func {name}Async({}) async throws -> {answer} {{", decls.join(", "));
     let _ = writeln!(o, "{lead}    let r = try {name}({})", forward.join(", "));
     let _ = writeln!(o, "{lead}    _ = r");
-    let _ = writeln!(o, "{lead}    return try await {}.wait(done: {done}, fail: {fail}, key: {key}) {{ {event_key} }}", pending_of(a.channel, class));
+    let _ = writeln!(o, "{lead}    return try await {}.wait(done: {done}, fail: {fail}, key: {key}) {{ {event_key} }}", pending_of(a.channel, class, recv.ui));
     let _ = writeln!(o, "{lead}}}\n");
 }
 
@@ -727,13 +759,53 @@ pub fn binding(spec: &Spec) -> String {
     o.push_str("    public init(workerThreads: UInt32 = 0, loadDefaultFonts: Bool = true) throws {\n        var ci = RfContextCreateInfo()\n        ci.sType = RF_STRUCTURE_TYPE_CONTEXT_CREATE_INFO\n        ci.apiVersion = headerVersion\n        ci.workerThreads = workerThreads\n        ci.loadDefaultFonts = loadDefaultFonts ? 1 : 0\n        var h: OpaquePointer? = nil\n        _ = try RenderFi.check(nil, rfCreateContext(&ci, &h), \"rfCreateContext\")\n        handle = h!\n    }\n\n");
     o.push_str("    deinit {\n        rfDestroyContext(handle) // the destroy callback runs here: release the closures after\n        callbacks.removeAll()\n    }\n\n");
     o.push_str("    func check(_ r: RfResult, _ what: String) throws -> Int32 {\n        try RenderFi.check(handle, r, what)\n    }\n\n");
-    for f in spec.funcs() {
-        let first_ctx = f.params.first().is_some_and(|p| p.ty.base == "RfContext" && p.ty.ptr == 0);
-        if first_ctx && f.name != "rfCreateContext" && f.name != "rfDestroyContext" {
-            emit_fn(&mut o, m, f, Some("handle"), "    ");
+    o.push_str("    /// The context itself: the methods of the context and of its parts reach it by this name.\n    var ui: Context { self }\n\n");
+    if spec.group("node").is_some() {
+        o.push_str("    /// The node of a handle (from an action, an event or a struct field), with this context.\n    public func node(_ handle: RfNode) -> Node { Node(handle, self) }\n\n");
+    }
+    for member in m.members("ui") {
+        if member.f.name != "rfCreateContext" && member.f.name != "rfDestroyContext" {
+            emit_method(&mut o, m, member.f, &SwRecv::of(&member, "ui", "", None), &member.name, "    ", None);
         }
     }
+    for c in m.children("ui") {
+        let _ = writeln!(o, "    /// {}\n    public var {}: {} {{ {}(ui: self) }}\n", c.doc.replace('\n', " "), ident(c.leaf()), group_class(&c.path), group_class(&c.path));
+    }
     o.push_str("}\n\n");
+    // the parts of the context: structs that hold it
+    for g in m.descendants("ui") {
+        let class = group_class(&g.path);
+        let _ = writeln!(o, "/// {} (`ui.{}`)\npublic struct {class} {{\n    let ui: Context\n", g.doc.replace('\n', " "), &g.path[3..]);
+        for member in m.members(&g.path) {
+            emit_method(&mut o, m, member.f, &SwRecv::of(&member, "ui", "", None), &member.name, "    ", None);
+        }
+        for c in m.children(&g.path) {
+            let _ = writeln!(o, "    /// {}\n    public var {}: {} {{ {}(ui: ui) }}\n", c.doc.replace('\n', " "), ident(c.leaf()), group_class(&c.path), group_class(&c.path));
+        }
+        o.push_str("}\n\n");
+    }
+    // Node and its parts
+    if spec.group("node").is_some() {
+        o.push_str("extension Node {\n");
+        for member in m.members("node") {
+            emit_method(&mut o, m, member.f, &SwRecv::of(&member, "ui", "handle", Some("let ui = try owner()")), &member.name, "    ", None);
+        }
+        for c in m.children("node") {
+            let _ = writeln!(o, "    /// {}\n    public var {}: {} {{ {}(node: self) }}\n", c.doc.replace('\n', " "), ident(c.leaf()), group_class(&c.path), group_class(&c.path));
+        }
+        o.push_str("}\n\n");
+        for g in m.descendants("node") {
+            let class = group_class(&g.path);
+            let _ = writeln!(o, "/// {} (`node.{}`)\npublic struct {class} {{\n    public let node: Node\n", g.doc.replace('\n', " "), &g.path[5..]);
+            for member in m.members(&g.path) {
+                emit_method(&mut o, m, member.f, &SwRecv::of(&member, "ui", "node.handle", Some("let ui = try node.owner()")), &member.name, "    ", None);
+            }
+            for c in m.children(&g.path) {
+                let _ = writeln!(o, "    public var {}: {} {{ {}(node: node) }}\n", ident(c.leaf()), group_class(&c.path), group_class(&c.path));
+            }
+            o.push_str("}\n\n");
+        }
+    }
 
     // classes for the u64 handles the caller owns (RfOwner): freed with their context
     for h in spec.handles() {
@@ -769,11 +841,11 @@ pub fn binding(spec: &Spec) -> String {
         });
         let _ = writeln!(o, "    deinit {{\n        {destroy}(handle)\n    }}\n");
         o.push_str("    func check(_ r: RfResult, _ what: String) throws -> Int32 {\n        try RenderFi.check(nil, r, what)\n    }\n\n");
-        for f in spec.funcs() {
-            let first = f.params.first().is_some_and(|p| p.ty.base == *name && p.ty.ptr == 0);
+        let root = spec.groups().find(|g| g.parent().is_none() && g.handle.as_deref() == Some(name.as_str()));
+        for member in root.map(|g| m.members(&g.path)).unwrap_or_default() {
             // hand-written above: rfRun with a Swift closure, rfNextAppEvent as an optional
-            if first && f.name != destroy && !HAND_WRITTEN.contains(&f.name.as_str()) {
-                emit_method(&mut o, m, f, Some("handle"), "    ", Some(stem));
+            if member.recv == Recv::Handle && member.f.name != destroy && !HAND_WRITTEN.contains(&member.f.name.as_str()) {
+                emit_method(&mut o, m, member.f, &SwRecv::of(&member, "", "", None), &member.name, "    ", Some(stem));
             }
         }
         o.push_str("}\n\n");
@@ -790,13 +862,14 @@ pub fn binding(spec: &Spec) -> String {
     if spec.funcs().any(|f| f.name == "rfFormat") {
         o.push_str(include_str!("intl.swift"));
     }
-    o.push_str("/// The functions that take no handle.\nextension RenderFi {\n");
-    for f in spec.funcs() {
-        if m.receiver(f).is_none() && f.name != "rfCreateContext" {
-            emit_fn(&mut o, m, f, None, "    ");
+    // the groups without a handle: static functions of an enum (`Trace.begin(...)`)
+    for g in spec.groups().filter(|g| g.parent().is_none() && g.handle.is_none()) {
+        let _ = writeln!(o, "/// {}\npublic enum {} {{", g.doc.replace('\n', " "), group_class(&g.path));
+        for member in m.members(&g.path) {
+            emit_method(&mut o, m, member.f, &SwRecv::free(), &member.name, "    ", None);
         }
+        o.push_str("}\n\n");
     }
-    o.push_str("}\n");
     o
 }
 
@@ -844,9 +917,15 @@ fn callback_async(o: &mut String, m: &Model, f: &Func, a: &crate::spec::Async) {
     let done = a.done.as_deref().unwrap_or_default();
     let cb_args: Vec<String> = cb.params.iter().map(|p| p.name.clone()).collect();
     let user = cb.params.iter().find(|p| p.ty.base == "void" && p.ty.ptr == 1).map_or("userData".to_string(), |p| p.name.clone());
-    let _ = writeln!(o, "extension Context {{\n    /// {} Waits until the callback gets {done}. Events come in rfUpdate (rfRun calls it).", f.doc.replace('\n', " "));
-    let _ = writeln!(o, "    @available(macOS 10.15, iOS 13.0, *)\n    public func {}Async({}) async throws -> {answer} {{", crate::emit_cpp::method_name(f, "rf"), decls.join(", "));
-    let _ = writeln!(o, "        final class Call {{ var cont: CheckedContinuation<{answer}, Error>? }}\n        let call = Call()\n        let context = handle");
+    // a method of the group's object (`ui.net.fetchAsync(...)`)
+    let class = match m.group_of(f) {
+        Some(g) if g.path == "ui" => "Context".to_string(),
+        Some(g) if g.path.starts_with("ui.") => group_class(&g.path),
+        _ => return,
+    };
+    let _ = writeln!(o, "extension {class} {{\n    /// {} Waits until the callback gets {done}. Events come in rfUpdate (rfRun calls it).", f.doc.replace('\n', " "));
+    let _ = writeln!(o, "    @available(macOS 10.15, iOS 13.0, *)\n    public func {}Async({}) async throws -> {answer} {{", m.method(f), decls.join(", "));
+    let _ = writeln!(o, "        final class Call {{ var cont: CheckedContinuation<{answer}, Error>? }}\n        let call = Call()\n        let context = ui.handle");
     let _ = writeln!(o, "        return try await withCheckedThrowingContinuation {{ (cont: CheckedContinuation<{answer}, Error>) in\n            call.cont = cont\n            let user = Unmanaged.passRetained(call).toOpaque()");
     let _ = writeln!(o, "            let done: {} = {{ {} in\n                guard let u = {user}, let e = {ev_param} else {{ return }}\n                let c = Unmanaged<Call>.fromOpaque(u).takeUnretainedValue()\n                guard e.pointee.{} == {done}, let k = c.cont else {{ return }}\n                c.cont = nil", cb.name, cb_args.join(", "), a.key_field);
     let mut fields = Vec::new();
@@ -903,13 +982,26 @@ public struct RenderFiError: Error, CustomStringConvertible {
     public var description: String { "\(function) failed (\(code))" + (message.isEmpty ? "" : ": \(message)") }
 }
 
-/// A node handle. Node 0 (`Node.null`) is no node: the tree reads give it
-/// for "not there".
+/// A node handle with its context. Node 0 (`Node.null`) is no node: the
+/// tree reads give it for "not there". `Node(handle)` has no context (a
+/// node of a struct field); `ui.node(handle)` is one with the context.
 public struct Node: Hashable {
     public let handle: RfNode
-    public init(_ handle: RfNode) { self.handle = handle }
+    /// The context of the node (nil for `Node(handle)`).
+    public let context: Context?
+    public init(_ handle: RfNode) { self.handle = handle; self.context = nil }
+    public init(_ handle: RfNode, _ context: Context) { self.handle = handle; self.context = context }
     public static let null = Node(0)
     public var isNull: Bool { handle == 0 }
+    public static func == (a: Node, b: Node) -> Bool { a.handle == b.handle }
+    public func hash(into h: inout Hasher) { h.combine(handle) }
+    /// The context, or an error for a node without one.
+    func owner() throws -> Context {
+        guard let c = context else {
+            throw RenderFiError(code: Int32(RF_ERROR_INVALID_HANDLE.rawValue), function: "Node", message: "this Node has no context: make it with ui.node(handle)")
+        }
+        return c
+    }
 }
 
 /// A C copy of a string for a struct field: the pointer (free it with
@@ -978,18 +1070,26 @@ func keyBytes(_ s: String) -> [UInt8] { Array(s.utf8) }
 
 extension Context {
     /// The atom of a name (types and properties are named by atoms).
-    public func atom(_ name: String) -> RfAtom { intern(name) }
+    public func atom(_ name: String) -> RfAtom { engine.types.intern(name) }
+}
 
+extension Node {
     /// Set a property from CSS text: "12px", "#ff0000", "column".
-    public func set(_ node: Node, _ property: String, _ text: String) throws {
+    public func set(_ property: String, _ text: String) throws {
+        let ui = try owner()
         let bytes = Array(text.utf8CString)
         try bytes.withUnsafeBufferPointer { b in
             var v = RfValue()
             v.type = RF_VALUE_TYPE_STRING
             v.string = b.baseAddress
             v.stringLength = b.count - 1
-            try setProperty(node, intern(property), v)
+            try set(ui.atom(property), v)
         }
+    }
+
+    /// Read a property by its name.
+    public func get(_ property: String) throws -> RfValue {
+        try get(owner().atom(property))
     }
 }
 
@@ -1108,14 +1208,19 @@ mod tests {
         let s = binding(&spec);
         for want in [
             "public func getRoot() throws -> Node {",
-            "public func getChildren(_ node: Node) throws -> [Node] {",
-            "public func querySelectorAll(_ scope: Node, _ selectors: String) throws -> [Node] {",
-            "public func getText(_ node: Node) throws -> String {",
+            "public func children() throws -> [Node] {",
+            "public func querySelectorAll(_ selectors: String) throws -> [Node] {",
+            "public func text() throws -> String {",
+            "public var styles: UiStyles { UiStyles(ui: self) }",
+            "public struct UiEnginePlugins {",
+            "public var tree: NodeTree { NodeTree(node: self) }",
+            "let ui = try owner()",
+            "public enum Trace {",
             "public func setNodesDestroyedCallback(_ callback: NodesDestroyedHandler?) throws -> Int32 {",
             "public func applyCommands(_ pCommands: [RfCommand]) throws -> [Node] {",
-            "public func getNodeBox(_ node: Node) throws -> RfNodeBox? {",
+            "public func box() throws -> RfNodeBox? {",
             "public func nextAction() throws -> RfAction? {",
-            "public func createOwner(_ name: String) throws -> Owner {",
+            "public func create(_ name: String) throws -> Owner {",
             "public func showFileDialogAsync(_ pInfo: FileDialogInfo) async throws -> AppEventAnswer {",
             "public func setTimerAsync(",
             "public typealias WakeHandler = @Sendable () -> Void",

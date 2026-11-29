@@ -75,6 +75,7 @@ search-field:disabled, password-field:disabled { opacity: 0.45 }
 
 /* dock */
 dock-area { background-color: var(--panel) }
+dock-float { border-width: 1; border-color: var(--line); box-shadow: var(--popup-shadow) }
 dock-tabs { height: 22; padding: 0 6 0 0; background-color: var(--header) }
 dock-tab { padding: 0 10; align-items: center; color: var(--muted) }
 dock-tab:hover { color: var(--fg) }

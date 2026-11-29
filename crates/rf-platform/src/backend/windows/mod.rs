@@ -153,11 +153,35 @@ struct Shared {
     /// Why the waits in `wait_for_messages` ended, for `RF_PLATFORM_LOG`:
     /// a swapchain's frame, a message, the timer or the time.
     wait_log: Cell<Tally<3>>,
+    /// The system sleeps (`WM_POWERBROADCAST`): told once per change.
+    frozen: Cell<bool>,
+    /// The app was told of a log off or shut down that is not over.
+    quit_told: Cell<bool>,
 }
 
 impl Shared {
     fn push(&self, event: Event) {
         super::push_event(&mut self.events.borrow_mut(), event);
+    }
+
+    /// The system goes to sleep or woke up: tell the app once, not once
+    /// per window.
+    fn set_frozen(&self, frozen: bool) {
+        if self.frozen.replace(frozen) != frozen {
+            let change = if frozen { crate::Lifecycle::Freeze } else { crate::Lifecycle::Resume };
+            self.push(Event::Lifecycle { window: WindowId::APP, change });
+        }
+    }
+
+    /// Windows asks the app to end (log off, shut down): tell it once.
+    fn quit_requested(&self) {
+        if !self.quit_told.replace(true) {
+            self.push(Event::Lifecycle { window: WindowId::APP, change: crate::Lifecycle::QuitRequested });
+        }
+    }
+
+    fn quit_cancelled(&self) {
+        self.quit_told.set(false);
     }
 
     fn push_all(&self, events: Vec<Event>) {
@@ -583,6 +607,8 @@ impl WindowsBackend {
                 settings: Cell::new(Settings::read()),
                 pending_drag: RefCell::new(None),
                 wait_log: Cell::new(Tally::new()),
+                frozen: Cell::new(false),
+                quit_told: Cell::new(false),
             });
             let ptr = Rc::as_ptr(&shared);
             SetWindowLongPtrW(helper, GWLP_USERDATA, ptr as isize);
@@ -652,5 +678,9 @@ impl BackendImpl for WindowsBackend {
 
     fn set_preferred_dark(&mut self, dark: Option<bool>) {
         darkmode::set(dark);
+    }
+
+    fn monitors(&self) -> Vec<crate::Monitor> {
+        settings::monitors()
     }
 }

@@ -18,40 +18,16 @@ import renderfi as rf
 lib_name = {"darwin": "librenderfi_c.dylib", "win32": "renderfi_c.dll"}.get(sys.platform, "librenderfi_c.so")
 lib = rf.load(os.path.join(root_dir, "target", "release", lib_name))  # every function has its types
 
-def check(result):
-    """Negative results are errors. rfGetLastError has the details of a parse error."""
-    if result < 0:
-        raise RuntimeError(f"renderfi call failed: {result}")
-    return result
-
-keep = []  # ctypes does not keep the bytes of a string value alive: hold them here
-
-def value(text):
-    v = rf.string_value(text)
-    keep.append(v)
-    return v
-
-def field(name, text):
-    f = rf.RfField(name=name, value=value(text))  # a str sets the pointer and the length
-    keep.append(f)  # it holds the bytes of name
-    return f
-
-def set_property(ctx, node, prop, text):
-    check(lib.rfSetProperty(ctx, node, rf.atom(lib, ctx, prop), ctypes.byref(value(text))))
-
-def make(ctx, parent, type_name, classes=None, css=None, text=None):
+def make(ui, parent, type_name, classes=None, css=None, text=None):
     """A node with its place and looks in one call. parent 0: no parent. None: not set."""
-    ci = rf.RfNodeCreateInfo(sType=rf.RF_STRUCTURE_TYPE_NODE_CREATE_INFO, parent=parent)
-    ci.typeName, ci.typeNameLength = rf.chars(type_name)
+    ci = rf.RfNodeCreateInfo(parent=rf.handle_of(parent), typeName=type_name)  # a str sets the pointer and the length
     if classes is not None:
-        ci.classes, ci.classesLength = rf.chars(classes)
+        ci.classes = classes
     if css is not None:
-        ci.style, ci.styleLength = rf.chars(css)
+        ci.style = css
     if text is not None:
-        ci.text, ci.textLength = rf.chars(text)
-    node = rf.RfNode()
-    check(lib.rfCreateNode(ctx, ctypes.byref(ci), ctypes.byref(node)))
-    return node
+        ci.text = text
+    return ui.create_node(ci)  # a Node
 # endregion
 
 # region: py-setup
@@ -64,25 +40,20 @@ MARKUP = """
 </box>
 """
 
-def setup(ctx):
+def setup(ui):
     """Load markup, style it, fill its data, and add a button made in code."""
-    root = rf.RfNode()
-    p, n = rf.utf8(MARKUP)
-    if lib.rfLoadMarkup(ctx, p, n, ctypes.byref(root)) != rf.RF_SUCCESS:
-        raise RuntimeError("markup: " + rf.last_error(lib, ctx))
-    check(lib.rfSetRoot(ctx, root))
-
-    name, css = rf.utf8("theme"), rf.utf8(".btn:hover { background-color: #454953 }")
-    check(lib.rfSetStylesheet(ctx, name[0], name[1], css[0], css[1]))
+    root = ui.load_markup(MARKUP)  # a negative result raises rf.RenderFiError with the parse problems
+    ui.set_root(root)
+    ui.styles.set("theme", ".btn:hover { background-color: #454953 }")
 
     # the state is in signals: the markup reads them in braces
-    rf.set_signal(lib, ctx, "title", "Hello from Python")
-    rf.set_list(lib, ctx, "files", [("a", {"name": "main.py"}), ("b", {"name": "renderfi.py"})])
+    ui.data.set("title", "Hello from Python")
+    ui.data.set_list("files", [("a", {"name": "main.py"}), ("b", {"name": "renderfi.py"})])
 
-    # markup gives no handles to its nodes: keep the handles of nodes you make yourself
-    button = make(ctx, root, "box", classes="btn")
-    set_property(ctx, button, "on-click", "go")
-    make(ctx, button, "text", text="Go")
+    # markup gives no handles to its nodes: keep the nodes you make yourself
+    button = make(ui, root, "box", classes="btn")
+    button.set("on-click", "go")  # a property by its name; a str, number or bool is the value
+    make(ui, button, "text", text="Go")
     return root, button
 # endregion
 
@@ -93,11 +64,11 @@ class Cart(rf.Model):
     qty = rf.signal("cart.qty", 2)
     total = rf.signal("cart.total")  # a computed signal: see below
 
-def signals(ctx):
-    cart = Cart(lib, ctx)
+def signals(ui):
+    cart = Cart(ui)
     # a value that follows from other values is a computed signal: an expression,
     # with no code and no list of dependencies
-    rf.set_computed(lib, ctx, "cart.total", "cart.price * cart.qty")
+    ui.data.set_computed("cart.total", "cart.price * cart.qty")
     saves = []
 
     @cart.watch("cart.total")  # a watch: for work outside the UI (save, send)
@@ -106,25 +77,23 @@ def signals(ctx):
 
     cart.qty = 4
     assert cart.total == 10, cart.total  # true at once: computed when it is read
-    check(lib.rfUpdate(ctx, 480.0, 300.0))  # the readers follow here, and the watch runs once
+    ui.update(480.0, 300.0)  # the readers follow here, and the watch runs once
     assert saves == [10], saves
     cart.close()
 # endregion
 
 # region: py-input
-def click(ctx, node):
+def click(ui, node):
     """Click a node like a user. Returns the names of the actions it caused."""
-    check(lib.rfUpdate(ctx, 480.0, 300.0))  # input needs a layout
-    r = rf.RfRect()
-    check(lib.rfGetLayout(ctx, node, ctypes.byref(r)))
+    ui.update(480.0, 300.0)  # input needs a layout
+    r = node.layout()  # an out parameter is the return value
     e = rf.RfInputEvent()
     e.x, e.y = r.x + r.width / 2, r.y + r.height / 2
     for kind in (rf.RF_INPUT_POINTER_MOVE, rf.RF_INPUT_POINTER_DOWN, rf.RF_INPUT_POINTER_UP):
         e.type = kind
-        check(lib.rfInput(ctx, ctypes.byref(e)))
+        ui.input(e)
     names = []
-    a = rf.RfAction()
-    while lib.rfNextAction(ctx, ctypes.byref(a)) == rf.RF_SUCCESS:  # RF_EMPTY when done
+    while (a := ui.next_action()) is not None:  # None: RF_EMPTY, no more actions
         names.append(ctypes.string_at(a.name, a.nameLength).decode())  # copy: valid until the next input or update
     return names
 # endregion
@@ -133,78 +102,60 @@ def click(ctx, node):
 def marks():
     """The helpers made from the spec's marks: a context freed by `with`, None
     for RF_EMPTY, and a future for an answer that comes later."""
-    info = rf.RfContextCreateInfo(apiVersion=rf.RF_HEADER_VERSION, loadDefaultFonts=0)
-    with rf.create_context(lib, info) as ctx:  # rfDestroyContext at the end of the block
-        assert rf.get_root(lib, ctx) is None  # no root yet: RF_EMPTY
+    with rf.Context(lib, load_default_fonts=False) as ui:  # rfDestroyContext at the end of the block
+        assert ui.get_root() is None  # no root yet: RF_EMPTY
         pending = rf.Pending()
-        due = pending.set_timer(lib, ctx, "tick", 1, 0)  # no asyncio loop runs: a concurrent future
+        due = pending.set_timer(lib, ui.handle, "tick", 1, 0)  # no asyncio loop runs: a concurrent future
         while not due.done():
             time.sleep(0.005)
-            check(lib.rfUpdate(ctx, 100.0, 100.0))  # rfUpdate queues the timer's action
-            while (action := rf.next_action(lib, ctx)) is not None:
+            ui.update(100.0, 100.0)  # update queues the timer's action
+            while (action := ui.next_action()) is not None:
                 pending.feed(action)  # the answer completes the future
         return due.result().texts["name"]
 # endregion
 
 # region: py-bulk
-def bulk(ctx, parent):
+def bulk(ui, parent):
     """Bulk set: CSS text for a node, and many typed properties of a node in one call.
     Each call is checked first, so a bad part changes nothing."""
-    card = make(ctx, parent, "box", classes="panel wide", css="padding: 8px 16px; margin: 0 auto")
-    css, n = rf.utf8("color: #ffa040; flex: 1")  # like the style attribute of HTML
-    check(lib.rfSetStyle(ctx, card, css, n))
-    bad, n = rf.utf8("color: #ff0000; width: wide")
-    assert lib.rfSetStyle(ctx, card, bad, n) == rf.RF_ERROR_INVALID_ARGUMENT  # the color stays
+    card = make(ui, parent, "box", classes="panel wide", css="padding: 8px 16px; margin: 0 auto")
+    card.set_style("color: #ffa040; flex: 1")  # like the style attribute of HTML
+    try:
+        card.set_style("color: #ff0000; width: wide")
+    except rf.RenderFiError as e:
+        assert e.code == rf.RF_ERROR_INVALID_ARGUMENT  # the color stays
+    keep = [rf.string_value("0.9"), rf.string_value("open.card")]  # the values hold their bytes
     props = (rf.RfPropertyValue * 2)()  # a property by name, or by atom when `property` is not 0
     for p in props:
         p.sType = rf.RF_STRUCTURE_TYPE_PROPERTY_VALUE
     props[0].name, props[0].nameLength = rf.chars("opacity")
-    props[0].value = value("0.9")
-    props[1].property = rf.atom(lib, ctx, "on-click")
-    props[1].value = value("open.card")
-    check(lib.rfSetProperties(ctx, card, props, 2))
+    props[0].value = keep[0]
+    props[1].property = ui.atom("on-click")
+    props[1].value = keep[1]
+    card.set_properties(props)  # a list or a ctypes array; the count is filled in
     return card
 # endregion
 
 # region: py-draw
-def draw(ctx):
+def draw(ui):
     """A canvas takes draw commands. An image takes premultiplied 0xAARRGGBB pixels."""
-    cmds = (rf.RfDrawCommand * 3)()
+    cmds = [rf.RfDrawCommand() for _ in range(3)]
     cmds[0].verb, cmds[0].v[0], cmds[0].v[1] = rf.RF_DRAW_VERB_MOVE_TO, 0, 50
     cmds[1].verb = rf.RF_DRAW_VERB_CUBIC_TO
     for i, v in enumerate([80, 50, 120, 5, 300, 10]):
         cmds[1].v[i] = v
     cmds[2].verb, cmds[2].color, cmds[2].v[0] = rf.RF_DRAW_VERB_STROKE, 0xFF4A8CFF, 2
-    name = rf.utf8("plot")
-    check(lib.rfSetDrawing(ctx, name[0], name[1], cmds, 3))
-    pixels = (ctypes.c_uint32 * 4)(0xFFFF0000, 0xFF00FF00, 0xFF0000FF, 0xFFFFFFFF)
-    dots = rf.utf8("dots")
-    check(lib.rfSetImage(ctx, dots[0], dots[1], 2, 2, pixels, 4))
+    ui.assets.set_drawing("plot", cmds)
+    ui.assets.set_image("dots", 2, 2, [0xFFFF0000, 0xFF00FF00, 0xFF0000FF, 0xFFFFFFFF])
 # endregion
 
 # region: py-tree
-def query_all(ctx, selector, scope=0):
-    """The nodes that match a CSS selector, with the two-call idiom: count, then fill."""
-    p, n = rf.utf8(selector)
-    count = ctypes.c_uint32()
-    check(lib.rfQuerySelectorAll(ctx, scope, p, n, ctypes.byref(count), None))
-    nodes = (rf.RfNode * count.value)()
-    check(lib.rfQuerySelectorAll(ctx, scope, p, n, ctypes.byref(count), nodes))
-    return list(nodes[:count.value])
-
-def text_of(ctx, node):
-    p, n = ctypes.POINTER(ctypes.c_char)(), ctypes.c_size_t()
-    check(lib.rfGetText(ctx, node, ctypes.byref(p), ctypes.byref(n)))
-    return ctypes.string_at(p, n.value).decode()  # copy: valid until the next text call
-
-def read_tree(ctx):
-    check(lib.rfUpdate(ctx, 480.0, 300.0))  # boxes and computed values come from the last update
-    rows = query_all(ctx, "repeat > text")
-    box = rf.RfNodeBox()  # extensible structs are made with their sType set
-    check(lib.rfGetNodeBox(ctx, rows[0], ctypes.byref(box)))
-    parent = rf.RfNode()
-    check(lib.rfGetParent(ctx, rows[0], ctypes.byref(parent)))
-    return [text_of(ctx, r) for r in rows], box.borderBox.y, parent.value
+def read_tree(ui):
+    ui.update(480.0, 300.0)  # boxes and computed values come from the last update
+    rows = ui.query_selector_all("repeat > text")  # a list of Node; row.query_selector_all: below a node
+    box = rows[0].box()  # None (RF_EMPTY) for a node that is not laid out
+    parent = rows[0].parent()
+    return [r.text() for r in rows], box.borderBox.y, parent  # text is copied into a str
 # endregion
 
 # region: py-life
@@ -220,28 +171,25 @@ def nodes_destroyed(user_data, nodes, count):
     for i in range(count):
         wrappers.pop(nodes[i].userData or 0, None)  # the node is gone: drop its wrapper
 
-def wrap(ctx, node):
+def wrap(node):
     w = Wrapper(node)
     wrappers[id(w)] = w
-    check(lib.rfSetNodeUserData(ctx, node, id(w)))  # a pointer-sized value: here the object's id
+    node.set_user_data(id(w))  # a pointer-sized value: here the object's id
     return w
 
-def wrapper_of(ctx, node):
+def wrapper_of(ui, node):
     data = ctypes.c_void_p()
-    check(lib.rfGetNodeUserData(ctx, node, ctypes.byref(data)))
+    rf._ok(lib, ui.handle, lib.rfGetNodeUserData(ui.handle, node.handle, ctypes.byref(data)), "rfGetNodeUserData")  # the raw layer
     return wrappers.get(data.value or 0)
 # endregion
 
 # region: py-thread
-def add_from_thread(ctx, parent):
+def add_from_thread(ui, parent):
     """Another thread may call the functions marked `any` in the spec. Its changes are
-    queued, and applied together at the next rfUpdate on the owner thread."""
+    queued, and applied together at the next update on the owner thread."""
     def work():
-        ci = rf.RfNodeCreateInfo(sType=rf.RF_STRUCTURE_TYPE_NODE_CREATE_INFO, parent=parent)
-        ci.typeName, ci.typeNameLength = rf.chars("text")
-        ci.text, ci.textLength = rf.chars("added from a worker thread")
-        text = rf.RfNode()  # the handle is valid at once
-        assert lib.rfCreateNode(ctx, ctypes.byref(ci), ctypes.byref(text)) == rf.RF_QUEUED
+        ci = rf.RfNodeCreateInfo(parent=parent.handle, typeName="text", text="added from a worker thread")
+        ui.create_node(ci)  # the node is valid at once (RF_QUEUED)
     t = threading.Thread(target=work)
     t.start()
     t.join()
@@ -250,53 +198,44 @@ def add_from_thread(ctx, parent):
 # region: py-observers
 def observers():
     """A resize observer and an intersection observer (ResizeObserver,
-    IntersectionObserver). The entries of a frame come after rfUpdate."""
-    info = rf.RfContextCreateInfo(apiVersion=rf.RF_HEADER_VERSION, workerThreads=1, loadDefaultFonts=0)
-    with rf.create_context(lib, info) as ctx:
-        markup = rf.utf8("<box style='flex-direction: column'>"
-                         "<box id='list' style='flex-direction: column; height: 100; overflow: scroll'>"
-                         "<box id='a' style='height: 80; flex-shrink: 0'/><box id='b' style='height: 80; flex-shrink: 0'/>"
-                         "</box></box>")
-        root = rf.RfNode()
-        check(lib.rfLoadMarkup(ctx, markup[0], markup[1], ctypes.byref(root)))
-        check(lib.rfSetRoot(ctx, root))
-        check(lib.rfUpdate(ctx, 300.0, 200.0))
-        def node(name):
-            n, p = rf.RfNode(), rf.utf8(name)
-            check(lib.rfGetNodeById(ctx, p[0], p[1], ctypes.byref(n)))
-            return n
+    IntersectionObserver). The entries of a frame come after update."""
+    with rf.Context(lib, worker_threads=1, load_default_fonts=False) as ui:
+        ui.set_root(ui.load_markup("<box style='flex-direction: column'>"
+                                   "<box id='list' style='flex-direction: column; height: 100; overflow: scroll'>"
+                                   "<box id='a' style='height: 80; flex-shrink: 0'/><box id='b' style='height: 80; flex-shrink: 0'/>"
+                                   "</box></box>"))
+        ui.update(300.0, 200.0)
+        node = ui.get_node_by_id
         thresholds = (ctypes.c_float * 2)(0.0, 1.0)
-        seen_info = rf.RfObserverInfo(kind=rf.RF_OBSERVER_KIND_INTERSECTION, root=node("list"),
+        seen_info = rf.RfObserverInfo(kind=rf.RF_OBSERVER_KIND_INTERSECTION, root=node("list").handle,
                                       pThresholds=thresholds, thresholdCount=2, rootMargin="0px 0px 50px 0px")
         sizes_info = rf.RfObserverInfo(kind=rf.RF_OBSERVER_KIND_RESIZE, resizeBox=rf.RF_RESIZE_BOX_BORDER_BOX)
-        with rf.create_observer(lib, ctx, seen_info) as seen, rf.create_observer(lib, ctx, sizes_info) as sizes:
+        with rf.create_observer(lib, ui.handle, seen_info) as seen, rf.create_observer(lib, ui.handle, sizes_info) as sizes:
             for name in ("a", "b"):
-                check(lib.rfObserve(ctx, seen, node(name)))
-            check(lib.rfObserve(ctx, sizes, node("a")))
-            check(lib.rfUpdate(ctx, 300.0, 200.0))
+                ui.observers.observe(seen, node(name))
+            ui.observers.observe(sizes, node("a"))
+            ui.update(300.0, 200.0)
             entries = []
-            while (e := rf.next_observer_entry(lib, ctx)) is not None:  # None: RF_EMPTY
+            while (e := ui.observers.next_entry()) is not None:  # None: RF_EMPTY
                 entries.append((e.kind, e.isIntersecting, round(e.intersectionRatio, 3), e.borderBox.height))
             return entries
 # endregion
 
-info = rf.RfContextCreateInfo(apiVersion=rf.RF_HEADER_VERSION, workerThreads=1, loadDefaultFonts=1)
-ctx = rf.RfContext()
-check(lib.rfCreateContext(ctypes.byref(info), ctypes.byref(ctx)))
-root, button = setup(ctx)
-draw(ctx)
-signals(ctx)
-bulk(ctx, root)
-assert click(ctx, button) == ["go"], "the click made no action"
-texts, top, parent = read_tree(ctx)
-assert texts == ["main.py", "renderfi.py"] and top > 0 and parent != 0, (texts, top, parent)
-check(lib.rfSetNodesDestroyedCallback(ctx, nodes_destroyed, None))
-w = wrap(ctx, button)
-assert wrapper_of(ctx, button) is w
-check(lib.rfDestroyNode(ctx, button))
-check(lib.rfUpdate(ctx, 480.0, 300.0))  # the destroy callback runs here
+ui = rf.Context(lib, worker_threads=1)
+root, button = setup(ui)
+draw(ui)
+signals(ui)
+bulk(ui, root)
+assert click(ui, button) == ["go"], "the click made no action"
+texts, top, parent = read_tree(ui)
+assert texts == ["main.py", "renderfi.py"] and top > 0 and parent, (texts, top, parent)
+rf._ok(lib, ui.handle, lib.rfSetNodesDestroyedCallback(ui.handle, nodes_destroyed, None), "rfSetNodesDestroyedCallback")
+w = wrap(button)
+assert wrapper_of(ui, button) is w
+button.destroy()
+ui.update(480.0, 300.0)  # the destroy callback runs here
 assert not wrappers, "the wrapper of the destroyed button was dropped"
-add_from_thread(ctx, root)
+add_from_thread(ui, root)
 assert marks() == "tick"
 # a in view; b shows 20 of 80 px, and the margin adds 50 below the list
 assert observers() == [(rf.RF_OBSERVER_KIND_INTERSECTION, 1, 1.0, 0.0), (rf.RF_OBSERVER_KIND_INTERSECTION, 1, 0.875, 0.0),
@@ -304,6 +243,6 @@ assert observers() == [(rf.RF_OBSERVER_KIND_INTERSECTION, 1, 1.0, 0.0), (rf.RF_O
 
 os.makedirs(os.path.join(root_dir, "out"), exist_ok=True)
 out = os.path.join(root_dir, "out", "guide_python.png")
-check(lib.rfRenderToImage(ctx, ctypes.byref(rf.RfRenderToImageInfo(path=out, width=480, height=300)), None, None))
+ui.render_to_image(rf.RfRenderToImageInfo(path=out, width=480, height=300))
 print("wrote", out)
-lib.rfDestroyContext(ctx)
+ui.close()

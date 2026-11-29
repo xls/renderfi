@@ -78,6 +78,8 @@ mod clipboard;
 mod fps;
 mod frame_clock;
 mod html_files;
+mod lifecycle;
+pub mod saved;
 pub mod render_thread;
 mod run;
 #[cfg(feature = "tools")]
@@ -91,6 +93,8 @@ use tools::fps;
 pub use add_in::{AddIn, Claims, FrameContext, add_in, add_in_names, claim_add_in_event, remove_add_in, with_add_in};
 pub use clipboard::{ClipboardHost, clipboard_actions};
 pub use frame_clock::{FrameClock, FrameStats};
+pub use lifecycle::LifeStats;
+pub use saved::{SavedState, WindowPlacement};
 pub use html_files::{FILE_ACTION, HtmlFiles, accept_patterns, dialog_for};
 pub use run::{App, Flow, run, run_on, turn};
 #[cfg(feature = "tools")]
@@ -290,6 +294,11 @@ pub struct AppWindow<U: WindowUi = Ui> {
     last_cursor: pf::CursorIcon,
     /// The system's locales as last given to the UI (`pf::locales_serial`).
     locales_serial: u64,
+    /// The window's life: shown, the app frozen, online (lifecycle.rs).
+    life: lifecycle::Life,
+    /// The UI's own color scheme as last given to the platform
+    /// (`Ui::chosen_color_scheme`, `Platform::set_preferred_dark`).
+    scheme_given: Option<renderfi::ColorScheme>,
 }
 
 /// How a window draws. [`AppOptions::from_env`] reads the environment, so
@@ -373,7 +382,9 @@ impl<U: WindowUi> AppWindow<U> {
         apply_appearance(ui.ui_mut(), &platform.appearance());
         let locales_serial = apply_locales(ui.ui_mut());
         ui.ui_mut().set_primary_selection(has_primary_selection(platform));
-        AppWindow { renderer, window, ui, force: true, title: desc.title.clone(), focused: false, clock: FrameClock::new(), clipboard: ClipboardHost::new(), last_cursor: pf::CursorIcon::Default, locales_serial }
+        let life = lifecycle::Life::new(platform.online());
+        ui.ui_mut().set_page_state(life.page());
+        AppWindow { renderer, window, ui, force: true, title: desc.title.clone(), focused: false, clock: FrameClock::new(), clipboard: ClipboardHost::new(), last_cursor: pf::CursorIcon::Default, locales_serial, life, scheme_given: None }
     }
 
     pub fn id(&self) -> pf::WindowId {
@@ -387,6 +398,13 @@ impl<U: WindowUi> AppWindow<U> {
     /// clipboard ([`ClipboardHost`]). Events of other windows are ignored.
     /// Quit, close and app shortcuts are the app's: look at the event first.
     pub fn event(&mut self, event: &pf::Event) -> Vec<Action> {
+        // the window's life and the app's (`env.visible`, `env.online`)
+        if let pf::Event::Lifecycle { window, change } = event {
+            if *window == self.id() || *window == pf::WindowId::APP {
+                self.lifecycle(*change);
+            }
+            return Vec::new();
+        }
         // (the frame events of the window are the clock's, and the events
         // the add-ins take)
         if self.clock.event(self.id(), event) || event.window() != self.id() {
@@ -408,6 +426,9 @@ impl<U: WindowUi> AppWindow<U> {
             }
             pf::Event::Focused { focused, .. } => {
                 self.focused = *focused;
+                self.life.focused = *focused;
+                let page = self.life.page();
+                self.ui.ui_mut().set_page_state(page);
                 Vec::new()
             }
             pf::Event::Key { key, pressed, mods, .. } => {
@@ -448,12 +469,29 @@ impl<U: WindowUi> AppWindow<U> {
         if !self.window.is_ready() {
             return false;
         }
+        if !self.life.shown() {
+            // Hidden (minimized, covered, the app frozen): like a page in a
+            // background tab, no frames and no GPU work. What woke the loop
+            // (a network answer, a timer of the app) still updates the UI,
+            // so its signals and actions go on; nothing is drawn.
+            self.hidden_turn();
+            return false;
+        }
         // what the app, the tools or a timer asked of the clipboard
         self.clipboard.serve(&mut self.window, self.ui.ui_mut());
         // the user changed the system's languages or regional format
         // (the UI draws again when that changed what it shows)
         if pf::locales_serial() != self.locales_serial {
             self.locales_serial = apply_locales(self.ui.ui_mut());
+        }
+        // the app chose a color scheme (Ui::set_preferred_color_scheme,
+        // rfSetPreferredColorScheme): the system's dialogs and menus follow
+        let scheme = self.ui.ui().chosen_color_scheme();
+        if scheme != self.scheme_given {
+            self.scheme_given = scheme;
+            if let Some(platform) = self.window.platform() {
+                platform.set_preferred_dark(scheme.map(|s| s == renderfi::ColorScheme::Dark));
+            }
         }
         // the frame rate overlay says "idle" once frames stopped (one frame)
         self.force |= fps::idle_due(self.id());
@@ -499,6 +537,11 @@ impl<U: WindowUi> AppWindow<U> {
     /// event). Running animations need no timer: the display's frame
     /// events wake the loop ([`FrameClock`]).
     pub fn timeout(&self) -> Option<std::time::Duration> {
+        if !self.life.shown() {
+            // no frames while hidden; the app's own timers slow down to
+            // one wake-up a second at most, as in a background tab
+            return self.ui.timeout().map(|t| t.max(lifecycle::HIDDEN_TIMER_MIN));
+        }
         let ui = self.ui.ui();
         [self.clock.timeout(), self.clock.ui_timeout(ui.next_frame_in()), self.ui.timeout(), fps::wake_in(self.id())].into_iter().flatten().min()
     }
@@ -1676,8 +1719,10 @@ pub fn apply_locales(ui: &mut Ui) -> u64 {
 /// runs.
 /// Give the UI the system's look: reduced motion, the scroll bar setting,
 /// dark mode (`@media (prefers-color-scheme: dark)`) and high contrast
-/// (`@media (prefers-contrast: more)`). `AppWindow` does it when it
-/// opens; call it again when `Platform::appearance` changes.
+/// (`@media (prefers-contrast: more)`), and the accent color for the
+/// platform skins (`Ui::set_system_accent`). `AppWindow`
+/// does it when it opens; call it again when `Platform::appearance`
+/// changes.
 pub fn apply_appearance(ui: &mut Ui, look: &pf::Appearance) {
     ui.set_reduced_motion(look.reduced_motion);
     ui.set_jump_to_click(look.scroll_jump);
@@ -1687,6 +1732,8 @@ pub fn apply_appearance(ui: &mut Ui, look: &pf::Appearance) {
     }
     ui.set_system_color_scheme(if look.dark { renderfi::ColorScheme::Dark } else { renderfi::ColorScheme::Light });
     ui.set_contrast(if look.high_contrast { renderfi::Contrast::More } else { renderfi::Contrast::NoPreference });
+    // the platform skins take their accent color from the system
+    ui.set_system_accent(look.accent);
 }
 
 pub fn update_access(access: &mut rf_access::Bridge, window: &pf::Window, ui: &Ui, drew: bool) {
@@ -1940,6 +1987,29 @@ mod tests {
         let a = feed(&mut ui, &mut window, drop);
         assert_eq!((a[0].event, a[0].payload.as_str()), ("drop", Some("/tmp/a b.txt")));
         assert!(outside(&window, -1.0, 5.0) && outside(&window, 5.0, 100.0) && !outside(&window, 199.0, 99.0));
+    }
+
+    #[test]
+    fn the_chosen_color_scheme_goes_to_the_platform() {
+        use renderfi::ColorScheme;
+        let mut platform = pf::Platform::headless();
+        let mut ui = Ui::with_threads(1);
+        let root = ui.load_markup(r#"<box style="width: 100; height: 100"/>"#).unwrap();
+        ui.set_root(root).unwrap();
+        let desc = pf::WindowDesc { width: 100, height: 100, ..Default::default() };
+        let mut w = AppWindow::open(&mut platform, &desc, ui, None).unwrap();
+        platform.wait_events(Some(std::time::Duration::ZERO));
+        w.draw();
+        assert_eq!(platform.preferred_dark_calls(), vec![], "the system's scheme: nothing to tell");
+        w.ui.set_preferred_color_scheme(Some(ColorScheme::Dark));
+        w.draw();
+        w.draw();
+        assert_eq!(platform.preferred_dark_calls(), vec![Some(true)], "once, when it changes");
+        w.ui.set_preferred_color_scheme(Some(ColorScheme::Light));
+        w.draw();
+        w.ui.set_preferred_color_scheme(None);
+        w.draw();
+        assert_eq!(platform.preferred_dark_calls(), vec![Some(true), Some(false), None]);
     }
 
     #[test]

@@ -156,6 +156,43 @@ pub fn work_area(at: POINT) -> RECT {
     monitor.rcWork
 }
 
+/// Every monitor, for `Platform::monitors`: the rectangle in device
+/// pixels of the desktop (as `Window::position` counts), the device
+/// name (`\\.\DISPLAY1`) and the scale of its DPI.
+pub fn monitors() -> Vec<crate::Monitor> {
+    unsafe extern "system" fn each(handle: HMONITOR, _dc: HDC, _rect: *mut RECT, data: LPARAM) -> BOOL {
+        // SAFETY: `data` is the `Vec` of `monitors`, alive during the enumeration.
+        let out = unsafe { &mut *(data as *mut Vec<crate::Monitor>) };
+        let mut info = MONITORINFOEXW { cbSize: size_of::<MONITORINFOEXW>() as u32, ..Default::default() };
+        let (mut dpi_x, mut dpi_y) = (USER_DEFAULT_SCREEN_DPI, USER_DEFAULT_SCREEN_DPI);
+        // SAFETY: a monitor handle from the enumeration; valid out values.
+        if unsafe { GetMonitorInfoW(handle, &mut info) } == 0 {
+            return 1;
+        }
+        // SAFETY: as above; on failure the default DPI stays.
+        unsafe { GetDpiForMonitor(handle, MDT_EFFECTIVE_DPI, &mut dpi_x, &mut dpi_y) };
+        let r = info.rcMonitor;
+        let (width, height) = ((r.right - r.left).max(0) as u32, (r.bottom - r.top).max(0) as u32);
+        let scale = dpi_x.max(1) as f32 / USER_DEFAULT_SCREEN_DPI as f32;
+        let end = info.szDevice.iter().position(|&c| c == 0).unwrap_or(info.szDevice.len());
+        out.push(crate::Monitor {
+            name: String::from_utf16_lossy(&info.szDevice[..end]),
+            x: r.left,
+            y: r.top,
+            width,
+            height,
+            logical_size: (crate::logical_size(width, scale), crate::logical_size(height, scale)),
+            scale,
+            primary: info.dwFlags & MONITORINFOF_PRIMARY != 0,
+        });
+        1
+    }
+    let mut out: Vec<crate::Monitor> = Vec::new();
+    // SAFETY: no DC and no clip: every monitor; the callback gets our Vec.
+    unsafe { EnumDisplayMonitors(0, std::ptr::null(), each, &mut out as *mut Vec<crate::Monitor> as LPARAM) };
+    out
+}
+
 /// What we know about the monitor a window is on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct MonitorInfo {

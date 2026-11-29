@@ -144,6 +144,7 @@ public enum StructureType: Int32 {
     case textFormat = 90
     case textSelection = 91
     case beforeInput = 92
+    case savedStateInfo = 93
     /// The C value, for the C functions.
     public var c: RfStructureType { RfStructureType(rawValue: .init(truncatingIfNeeded: rawValue)) }
     /// The Swift value of a C value; nil for a value this version does not know.
@@ -923,10 +924,36 @@ public enum AppEventType: Int32 {
     case filesChosen = 9
     /// request, text: a file dialog or rfOpenUrl failed, and why.
     case requestFailed = 10
+    /// window (NULL for the whole app), lifecycle: the window was shown or hidden, or the app was frozen, resumed, asked to quit, went on or off line, or is low on memory (the web's Page Visibility and Page Lifecycle).
+    case lifecycle = 11
     /// The C value, for the C functions.
     public var c: RfAppEventType { RfAppEventType(rawValue: .init(truncatingIfNeeded: rawValue)) }
     /// The Swift value of a C value; nil for a value this version does not know.
     public init?(_ c: RfAppEventType) { self.init(rawValue: Int32(truncatingIfNeeded: c.rawValue)) }
+}
+
+/// What RF_APP_EVENT_LIFECYCLE says. SHOWN and HIDDEN name a window; the others are for the whole app.
+public enum Lifecycle: Int32 {
+    /// The window can be seen again (visibilitychange to visible). It draws one frame at once.
+    case shown = 0
+    /// The window cannot be seen: minimized, fully covered (where the system tells), on another virtual desktop, a hidden tab. It draws nothing and asks for no frames until SHOWN.
+    case hidden = 1
+    /// The system goes to sleep, or the browser freezes the page. Save what must not get lost. No window draws until RESUME.
+    case freeze = 2
+    /// The system woke up, or the page was thawed. Times jumped: check timers and connections.
+    case resume = 3
+    /// The system is low on memory: drop caches.
+    case lowMemory = 4
+    /// The system or the user asks the app to quit (log out, shut down, Cmd+Q, the page closes: beforeunload, pagehide). Save now. With rfSetPreventQuit the system's quit is refused where it can be; quit by yourself after asking the user.
+    case quitRequested = 5
+    /// The network can be reached again.
+    case online = 6
+    /// The network cannot be reached.
+    case offline = 7
+    /// The C value, for the C functions.
+    public var c: RfLifecycle { RfLifecycle(rawValue: .init(truncatingIfNeeded: rawValue)) }
+    /// The Swift value of a C value; nil for a value this version does not know.
+    public init?(_ c: RfLifecycle) { self.init(rawValue: Int32(truncatingIfNeeded: c.rawValue)) }
 }
 
 /// What a file dialog asks for.
@@ -1937,13 +1964,26 @@ public struct RenderFiError: Error, CustomStringConvertible {
     public var description: String { "\(function) failed (\(code))" + (message.isEmpty ? "" : ": \(message)") }
 }
 
-/// A node handle. Node 0 (`Node.null`) is no node: the tree reads give it
-/// for "not there".
+/// A node handle with its context. Node 0 (`Node.null`) is no node: the
+/// tree reads give it for "not there". `Node(handle)` has no context (a
+/// node of a struct field); `ui.node(handle)` is one with the context.
 public struct Node: Hashable {
     public let handle: RfNode
-    public init(_ handle: RfNode) { self.handle = handle }
+    /// The context of the node (nil for `Node(handle)`).
+    public let context: Context?
+    public init(_ handle: RfNode) { self.handle = handle; self.context = nil }
+    public init(_ handle: RfNode, _ context: Context) { self.handle = handle; self.context = context }
     public static let null = Node(0)
     public var isNull: Bool { handle == 0 }
+    public static func == (a: Node, b: Node) -> Bool { a.handle == b.handle }
+    public func hash(into h: inout Hasher) { h.combine(handle) }
+    /// The context, or an error for a node without one.
+    func owner() throws -> Context {
+        guard let c = context else {
+            throw RenderFiError(code: Int32(RF_ERROR_INVALID_HANDLE.rawValue), function: "Node", message: "this Node has no context: make it with ui.node(handle)")
+        }
+        return c
+    }
 }
 
 /// A C copy of a string for a struct field: the pointer (free it with
@@ -2012,18 +2052,26 @@ func keyBytes(_ s: String) -> [UInt8] { Array(s.utf8) }
 
 extension Context {
     /// The atom of a name (types and properties are named by atoms).
-    public func atom(_ name: String) -> RfAtom { intern(name) }
+    public func atom(_ name: String) -> RfAtom { engine.types.intern(name) }
+}
 
+extension Node {
     /// Set a property from CSS text: "12px", "#ff0000", "column".
-    public func set(_ node: Node, _ property: String, _ text: String) throws {
+    public func set(_ property: String, _ text: String) throws {
+        let ui = try owner()
         let bytes = Array(text.utf8CString)
         try bytes.withUnsafeBufferPointer { b in
             var v = RfValue()
             v.type = RF_VALUE_TYPE_STRING
             v.string = b.baseAddress
             v.stringLength = b.count - 1
-            try setProperty(node, intern(property), v)
+            try set(ui.atom(property), v)
         }
+    }
+
+    /// Read a property by its name.
+    public func get(_ property: String) throws -> RfValue {
+        try get(owner().atom(property))
     }
 }
 
@@ -2304,6 +2352,24 @@ public struct AppCreateInfo {
         self.version = version
         self.renderer = renderer
         self.flags = flags
+    }
+}
+
+/// Parameters for rfOpenSavedState. (the Swift form of RfSavedStateInfo: sType is set by the functions that take it)
+public struct SavedStateInfo {
+    public var pNext: UnsafeRawPointer?
+    /// The app's folder in the user's settings folder ($XDG_CONFIG_HOME on Linux, %APPDATA% on Windows, ~/Library/Application Support on macOS; localStorage on the web). Empty: the id of rfCreateApp.
+    public var folder: String
+    /// A file to use instead of the settings folder (tests, portable apps). Empty: the settings folder.
+    public var path: String
+    /// 0: written only by rfSaveState. Else written this many milliseconds after the last change (a drag of a window edge writes once), and at once when a kept window is asked to close or the app is asked to quit or is frozen.
+    public var autosaveMs: UInt32
+
+    public init(pNext: UnsafeRawPointer? = nil, folder: String = "", path: String = "", autosaveMs: UInt32 = 0) {
+        self.pNext = pNext
+        self.folder = folder
+        self.path = path
+        self.autosaveMs = autosaveMs
     }
 }
 
@@ -2661,85 +2727,21 @@ public final class Context {
         try RenderFi.check(handle, r, what)
     }
 
-    /// The full API + reflection schema as JSON (docs/api.json), valid for the process lifetime.
-    public func getSchemaJson() throws -> String {
-        var pJson_: UnsafePointer<CChar>? = nil
-        var pJson_n = 0
-        let res__ = try check(rfGetSchemaJson(handle, &pJson_, &pJson_n), "rfGetSchemaJson")
-        _ = res__
-        return String(decoding: UnsafeRawBufferPointer(start: pJson_, count: pJson_n), as: UTF8.self)
-    }
+    /// The context itself: the methods of the context and of its parts reach it by this name.
+    var ui: Context { self }
 
-    /// Intern a UTF-8 string. Returns 0 on invalid arguments.
-    public func intern(_ name: String) -> RfAtom {
-        let name_ = Array(name.utf8CString)
-        let val__ = rfIntern(handle, name_, name_.count - 1)
-        return val__
-    }
-
-    /// The string of an atom; the pointer is valid for the context's lifetime.
-    public func getAtomName(_ atom: RfAtom) throws -> String {
-        var pName_: UnsafePointer<CChar>? = nil
-        var pName_n = 0
-        let res__ = try check(rfGetAtomName(handle, atom, &pName_, &pName_n), "rfGetAtomName")
-        _ = res__
-        return String(decoding: UnsafeRawBufferPointer(start: pName_, count: pName_n), as: UTF8.self)
-    }
-
-    /// Two-call idiom: pass NULL to get the count, then an array.
-    public func enumerateTypes() throws -> [RfTypeId] {
-        var pCount_: UInt32 = 0
-        _ = try check(rfEnumerateTypes(handle, &pCount_, nil), "rfEnumerateTypes")
-        var buf__ = [RfTypeId](repeating: RfTypeId(), count: Int(pCount_))
-        let res__ = try check(rfEnumerateTypes(handle, &pCount_, &buf__), "rfEnumerateTypes")
-        _ = res__
-        return Array(buf__.prefix(Int(pCount_)))
-    }
-
-    /// Register a node type that markup can use by name (a widget). Its events come back as actions from rfInput, named by its on-* defaults. With an RfNativeWidgetInfo in pNext the type is a native widget. Registering a native type again (hot reload) gives its instances the new callbacks and userData for every later callback, also destroy: the old code may be unloaded then. A base type that derives from this type (a cycle) is refused with RF_ERROR_INVALID_ARGUMENT.
-    public func registerType(_ pCreateInfo: RfTypeCreateInfo) throws -> RfTypeId {
-        var pCreateInfo_ = pCreateInfo
-        pCreateInfo_.sType = RF_STRUCTURE_TYPE_TYPE_CREATE_INFO
-        var pType_ = RfTypeId()
-        let res__ = try check(rfRegisterType(handle, &pCreateInfo_, &pType_), "rfRegisterType")
-        _ = res__
-        return pType_
-    }
-
-    /// Look a type up by name.
-    public func findType(_ name: RfAtom) throws -> RfTypeId {
-        var pType_ = RfTypeId()
-        let res__ = try check(rfFindType(handle, name, &pType_), "rfFindType")
-        _ = res__
-        return pType_
-    }
-
-    public func getTypeInfo(_ type: RfTypeId) throws -> RfTypeInfo {
-        var pInfo_ = RfTypeInfo()
-        pInfo_.sType = RF_STRUCTURE_TYPE_TYPE_INFO
-        let res__ = try check(rfGetTypeInfo(handle, type, &pInfo_), "rfGetTypeInfo")
-        _ = res__
-        return pInfo_
-    }
-
-    /// Property `index` (0..propertyCount) of a type, base type properties first.
-    public func getPropertyInfo(_ type: RfTypeId, _ index: UInt32) throws -> RfPropertyInfo {
-        var pInfo_ = RfPropertyInfo()
-        pInfo_.sType = RF_STRUCTURE_TYPE_PROPERTY_INFO
-        let res__ = try check(rfGetPropertyInfo(handle, type, index, &pInfo_), "rfGetPropertyInfo")
-        _ = res__
-        return pInfo_
-    }
+    /// The node of a handle (from an action, an event or a struct field), with this context.
+    public func node(_ handle: RfNode) -> Node { Node(handle, self) }
 
     /// Group this thread's following changes; they apply together at rfCommitTransaction.
     @discardableResult public func beginTransaction() throws -> Int32 {
-        let res__ = try check(rfBeginTransaction(handle), "rfBeginTransaction")
+        let res__ = try ui.check(rfBeginTransaction(ui.handle), "rfBeginTransaction")
         return res__
     }
 
     /// Apply (owner thread) or queue (other threads) the changes since rfBeginTransaction.
     @discardableResult public func commitTransaction() throws -> Int32 {
-        let res__ = try check(rfCommitTransaction(handle), "rfCommitTransaction")
+        let res__ = try ui.check(rfCommitTransaction(ui.handle), "rfCommitTransaction")
         return res__
     }
 
@@ -2748,106 +2750,28 @@ public final class Context {
         var pCreateInfo_ = pCreateInfo
         pCreateInfo_.sType = RF_STRUCTURE_TYPE_NODE_CREATE_INFO
         var pNode_ = RfNode()
-        let res__ = try check(rfCreateNode(handle, &pCreateInfo_, &pNode_), "rfCreateNode")
+        let res__ = try ui.check(rfCreateNode(ui.handle, &pCreateInfo_, &pNode_), "rfCreateNode")
         _ = res__
-        return Node(pNode_)
-    }
-
-    /// Destroy a node and its subtree.
-    @discardableResult public func destroyNode(_ node: Node) throws -> Int32 {
-        let res__ = try check(rfDestroyNode(handle, node.handle), "rfDestroyNode")
-        return res__
-    }
-
-    /// Remove a node and its subtree after its exit motion. When a rule of the stylesheets matches the node with the state :exiting (with a transition or an animation), the node gets that state and stays in place, without input or focus, until the transitions and animations it starts on the node and inside it end; then it is destroyed. Without such a rule it is destroyed as by rfDestroyNode. Data lists remove their rows this way. The same as Ui::remove in Rust.
-    @discardableResult public func removeNode(_ node: Node) throws -> Int32 {
-        let res__ = try check(rfRemoveNode(handle, node.handle), "rfRemoveNode")
-        return res__
-    }
-
-    /// Start a view transition (like document.startViewTransition): take pictures of the nodes that show now, each node with a view-transition-name and the whole window as root. Make the change after this call; the next rfUpdate morphs every named node from its old box to its new one and fades the old pictures into the new state. CSS styles the parts: view-transition-group(name), view-transition-old(name), view-transition-new(name) and their animations. When the user asked for less motion, nothing moves: the change shows at once. A transition that still runs ends first. The same as Ui::start_view_transition in Rust.
-    @discardableResult public func startViewTransition() throws -> Int32 {
-        let res__ = try check(rfStartViewTransition(handle), "rfStartViewTransition")
-        return res__
-    }
-
-    /// End the running view transition now: its parts go and the new state shows. RF_EMPTY when none runs. The same as Ui::skip_view_transition in Rust.
-    @discardableResult public func skipViewTransition() throws -> Int32 {
-        let res__ = try check(rfSkipViewTransition(handle), "rfSkipViewTransition")
-        return res__
-    }
-
-    /// Move `child` to the end of `parent`'s children.
-    @discardableResult public func appendChild(_ parent: Node, _ child: Node) throws -> Int32 {
-        let res__ = try check(rfAppendChild(handle, parent.handle, child.handle), "rfAppendChild")
-        return res__
-    }
-
-    /// Move `child` to position `index` among `parent`'s children (a large index appends).
-    @discardableResult public func insertChild(_ parent: Node, _ index: UInt32, _ child: Node) throws -> Int32 {
-        let res__ = try check(rfInsertChild(handle, parent.handle, index, child.handle), "rfInsertChild")
-        return res__
-    }
-
-    /// Remove a node from its parent (it stays alive).
-    @discardableResult public func detachNode(_ node: Node) throws -> Int32 {
-        let res__ = try check(rfDetachNode(handle, node.handle), "rfDetachNode")
-        return res__
+        return Node(pNode_, ui)
     }
 
     /// The node laid out and rendered as the window content.
     @discardableResult public func setRoot(_ node: Node) throws -> Int32 {
-        let res__ = try check(rfSetRoot(handle, node.handle), "rfSetRoot")
+        let res__ = try ui.check(rfSetRoot(ui.handle, node.handle), "rfSetRoot")
         return res__
-    }
-
-    /// Set a property. A NULL-typed value resets it to the default.
-    @discardableResult public func setProperty(_ node: Node, _ property: RfAtom, _ pValue: RfValue) throws -> Int32 {
-        var pValue_ = pValue
-        let res__ = try check(rfSetProperty(handle, node.handle, property, &pValue_), "rfSetProperty")
-        return res__
-    }
-
-    /// Set many properties of one node with one call, as one transaction. On the owner thread every value is checked first: when one is bad (RF_ERROR_UNKNOWN_PROPERTY, RF_ERROR_TYPE_MISMATCH, RF_ERROR_INVALID_ARGUMENT; rfGetLastError names its index), nothing changes. From another thread the changes are queued.
-    @discardableResult public func setProperties(_ node: Node, _ pValues: [RfPropertyValue]) throws -> Int32 {
-        let res__ = try check(rfSetProperties(handle, node.handle, pValues, UInt32(truncatingIfNeeded: pValues.count)), "rfSetProperties")
-        return res__
-    }
-
-    /// Set CSS declarations on a node, like the style attribute of HTML: 'color: red; padding: 8px 16px'. The text is read once. Shorthands (padding, margin, flex, border, inset...) set their longhands, and a later declaration wins. The declarations beat stylesheet rules. var() is for stylesheets: it is not read here. All or nothing: when a declaration is bad, RF_ERROR_INVALID_ARGUMENT comes back, rfGetLastError names it, and the node does not change.
-    @discardableResult public func setStyle(_ node: Node, _ pCss: String) throws -> Int32 {
-        let pCss_ = Array(pCss.utf8CString)
-        let res__ = try check(rfSetStyle(handle, node.handle, pCss_, pCss_.count - 1), "rfSetStyle")
-        return res__
-    }
-
-    /// Read a property (the default when unset). String data is valid until the node changes.
-    public func getProperty(_ node: Node, _ property: RfAtom) throws -> RfValue {
-        var pValue_ = RfValue()
-        let res__ = try check(rfGetProperty(handle, node.handle, property, &pValue_), "rfGetProperty")
-        _ = res__
-        return pValue_
     }
 
     /// Frame boundary: apply queued changes, resolve styles, lay out for a viewport.
     @discardableResult public func update(_ width: Float, _ height: Float) throws -> Int32 {
-        let res__ = try check(rfUpdate(handle, width, height), "rfUpdate")
+        let res__ = try ui.check(rfUpdate(ui.handle, width, height), "rfUpdate")
         return res__
-    }
-
-    /// Border box of a node in viewport coordinates, from the last rfUpdate.
-    public func getLayout(_ node: Node) throws -> RfRect {
-        var pRect_ = RfRect()
-        let res__ = try check(rfGetLayout(handle, node.handle, &pRect_), "rfGetLayout")
-        _ = res__
-        return pRect_
     }
 
     /// The message of the last failed call on this thread, for every error code. It says what was wrong, names the value (the node, the type, the property, the argument) and says what is allowed or what to do: 'type 'slider' has no property 'valeu'; did you mean 'value'?'. RF_ERROR_PARSE has 'line:col: message' lines. A call that fails always replaces the text; a call that succeeds leaves it. Valid until the next failing call on this thread.
     public func getLastError() throws -> String {
         var pMessage_: UnsafePointer<CChar>? = nil
         var pMessage_n = 0
-        let res__ = try check(rfGetLastError(handle, &pMessage_, &pMessage_n), "rfGetLastError")
+        let res__ = try ui.check(rfGetLastError(ui.handle, &pMessage_, &pMessage_n), "rfGetLastError")
         _ = res__
         return String(decoding: UnsafeRawBufferPointer(start: pMessage_, count: pMessage_n), as: UTF8.self)
     }
@@ -2856,261 +2780,18 @@ public final class Context {
     public func loadMarkup(_ source: String) throws -> Node {
         let source_ = Array(source.utf8CString)
         var pRoot_ = RfNode()
-        let res__ = try check(rfLoadMarkup(handle, source_, source_.count - 1, &pRoot_), "rfLoadMarkup")
+        let res__ = try ui.check(rfLoadMarkup(ui.handle, source_, source_.count - 1, &pRoot_), "rfLoadMarkup")
         _ = res__
-        return Node(pRoot_)
-    }
-
-    /// Add or replace a named stylesheet (replacing keeps its cascade position: themes).
-    @discardableResult public func setStylesheet(_ name: String, _ css: String) throws -> Int32 {
-        let name_ = Array(name.utf8CString)
-        let css_ = Array(css.utf8CString)
-        let res__ = try check(rfSetStylesheet(handle, name_, name_.count - 1, css_, css_.count - 1), "rfSetStylesheet")
-        return res__
-    }
-
-    /// Use a language table given as 'key = value' lines for text-key properties.
-    @discardableResult public func setLanguageText(_ code: String, _ table: String) throws -> Int32 {
-        let code_ = Array(code.utf8CString)
-        let table_ = Array(table.utf8CString)
-        let res__ = try check(rfSetLanguageText(handle, code_, code_.count - 1, table_, table_.count - 1), "rfSetLanguageText")
-        return res__
-    }
-
-    /// Switch to a language table loaded before (rfSetLanguageText, rfLoadLanguageFile), by its code. RF_ERROR_INVALID_ARGUMENT when no table has that code.
-    @discardableResult public func useLanguage(_ code: String) throws -> Int32 {
-        let code_ = Array(code.utf8CString)
-        let res__ = try check(rfUseLanguage(handle, code_, code_.count - 1), "rfUseLanguage")
-        return res__
-    }
-
-    /// Read files (markup, CSS, languages, SVGs, images, fonts) from an .rfb archive made with 'rf-bundle pack'. The bytes are copied. <link>, <include>, @import, image and svg src, and the rf*File functions read from it. RF_ERROR_PARSE when the archive is broken.
-    @discardableResult public func setAssetBundle(_ pBytes: [UInt8]) throws -> Int32 {
-        let res__ = try check(rfSetAssetBundle(handle, pBytes, pBytes.count), "rfSetAssetBundle")
-        return res__
-    }
-
-    // rfSetAssetBundleSigned: not wrapped by the rules, call the C function.
-    /// Load a document that is not trusted (markup from a server, a user or a plugin) into a container node, in a sandbox: it draws and takes the pointer only inside the container's box, builds only allowed elements, loads files only as its policy says, sends only listed actions, and stays under its limits. What was in the container before is destroyed. RF_ERROR_PARSE when the markup has errors, is over a limit, or the bundle is broken or not signed as asked (rfGetLastError says why; the container is then empty). See docs/security.md.
-    @discardableResult public func loadDocument(_ container: Node, _ pInfo: RfDocumentInfo) throws -> Int32 {
-        var pInfo_ = pInfo
-        pInfo_.sType = RF_STRUCTURE_TYPE_DOCUMENT_INFO
-        let res__ = try check(rfLoadDocument(handle, container.handle, &pInfo_), "rfLoadDocument")
-        return res__
-    }
-
-    /// Take the document out of a container: its nodes are destroyed and its stylesheets removed. RF_EMPTY when the container holds no document.
-    @discardableResult public func unloadDocument(_ container: Node) throws -> Int32 {
-        let res__ = try check(rfUnloadDocument(handle, container.handle), "rfUnloadDocument")
-        return res__
-    }
-
-    /// The container of the sandboxed document a node is in. RF_EMPTY (and a null node) for the app's own nodes. Script hosts ask this before they run anything for a node.
-    public func getDocument(_ node: Node) throws -> Node {
-        var pContainer_ = RfNode()
-        let res__ = try check(rfGetDocument(handle, node.handle, &pContainer_), "rfGetDocument")
-        _ = res__
-        return Node(pContainer_)
-    }
-
-    /// Read files from a folder on disk instead (development). Changed files reload live at rfUpdate (stylesheets, languages, SVGs, images; markup loaded with rfLoadMarkupFile is rebuilt). The RF_ASSETS_DIR environment variable, when set, wins over rfSetAssetBundle.
-    @discardableResult public func setAssetDirectory(_ path: String) throws -> Int32 {
-        let path_ = Array(path.utf8CString)
-        let res__ = try check(rfSetAssetDirectory(handle, path_, path_.count - 1), "rfSetAssetDirectory")
-        return res__
+        return Node(pRoot_, ui)
     }
 
     /// Like rfLoadMarkup, from an asset file (with its <link> and <include> files). RF_ERROR_IO when the file is missing.
     public func loadMarkupFile(_ path: String) throws -> Node {
         let path_ = Array(path.utf8CString)
         var pRoot_ = RfNode()
-        let res__ = try check(rfLoadMarkupFile(handle, path_, path_.count - 1, &pRoot_), "rfLoadMarkupFile")
+        let res__ = try ui.check(rfLoadMarkupFile(ui.handle, path_, path_.count - 1, &pRoot_), "rfLoadMarkupFile")
         _ = res__
-        return Node(pRoot_)
-    }
-
-    /// Define the markup components in source: one or more <component name=... props=... actions=...> elements with their templates. Each becomes a node type that markup and rfCreateNode use by name; its props are properties (rfSetProperty, rfGetProperty, reflection) and its actions are events. Defining a name again replaces it, and its instances are made again in place. A <component base=...> on a type from rfRegisterType with an RfNativeWidgetInfo is a native widget with a template.
-    @discardableResult public func loadComponents(_ source: String) throws -> Int32 {
-        let source_ = Array(source.utf8CString)
-        let res__ = try check(rfLoadComponents(handle, source_, source_.count - 1), "rfLoadComponents")
-        return res__
-    }
-
-    /// Like rfLoadComponents, from an asset file. A file from a folder is watched: when it changes, its components are defined again. A URL loads without blocking. RF_ERROR_IO when the file is missing.
-    @discardableResult public func loadComponentsFile(_ path: String) throws -> Int32 {
-        let path_ = Array(path.utf8CString)
-        let res__ = try check(rfLoadComponentsFile(handle, path_, path_.count - 1), "rfLoadComponentsFile")
-        return res__
-    }
-
-    /// The types defined by markup components. Two-call idiom: pass NULL to get the count, then an array. Names, props and events come from rfGetTypeInfo.
-    public func enumerateComponents() throws -> [RfTypeId] {
-        var pCount_: UInt32 = 0
-        _ = try check(rfEnumerateComponents(handle, &pCount_, nil), "rfEnumerateComponents")
-        var buf__ = [RfTypeId](repeating: RfTypeId(), count: Int(pCount_))
-        let res__ = try check(rfEnumerateComponents(handle, &pCount_, &buf__), "rfEnumerateComponents")
-        _ = res__
-        return Array(buf__.prefix(Int(pCount_)))
-    }
-
-    /// Like rfSetStylesheet, from an asset file (with its @import files). RF_ERROR_IO when the file is missing; CSS errors become warnings.
-    @discardableResult public func setStylesheetFile(_ name: String, _ path: String) throws -> Int32 {
-        let name_ = Array(name.utf8CString)
-        let path_ = Array(path.utf8CString)
-        let res__ = try check(rfSetStylesheetFile(handle, name_, name_.count - 1, path_, path_.count - 1), "rfSetStylesheetFile")
-        return res__
-    }
-
-    /// Like rfSetLanguageText, from an asset file. RF_ERROR_IO when the file is missing.
-    @discardableResult public func loadLanguageFile(_ code: String, _ path: String) throws -> Int32 {
-        let code_ = Array(code.utf8CString)
-        let path_ = Array(path.utf8CString)
-        let res__ = try check(rfLoadLanguageFile(handle, code_, code_.count - 1, path_, path_.count - 1), "rfLoadLanguageFile")
-        return res__
-    }
-
-    /// How many asset files are still loading (from the network or decoding).
-    public func assetsPending() throws -> UInt32 {
-        var pCount_ = UInt32()
-        let res__ = try check(rfAssetsPending(handle, &pCount_), "rfAssetsPending")
-        _ = res__
-        return pCount_
-    }
-
-    /// The most bytes of decoded pixels the image cache keeps (128 MiB by default). Over it, pictures off screen the longest are dropped and decoded again when they come back.
-    @discardableResult public func setImageBudget(_ bytes: UInt64) throws -> Int32 {
-        let res__ = try check(rfSetImageBudget(handle, bytes), "rfSetImageBudget")
-        return res__
-    }
-
-    // rfGetImageStats: not wrapped by the rules, call the C function.
-    /// Register an SVG under a name for <svg src='name'/>.
-    @discardableResult public func addSvg(_ name: String, _ source: String) throws -> Int32 {
-        let name_ = Array(name.utf8CString)
-        let source_ = Array(source.utf8CString)
-        let res__ = try check(rfAddSvg(handle, name_, name_.count - 1, source_, source_.count - 1), "rfAddSvg")
-        return res__
-    }
-
-    /// Set or update the pixels of <image src='name'/> (premultiplied 0xAARRGGBB, rows top to bottom). Same size = repaint only.
-    @discardableResult public func setImage(_ name: String, _ width: UInt32, _ height: UInt32, _ pPixels: [UInt32]) throws -> Int32 {
-        let name_ = Array(name.utf8CString)
-        let res__ = try check(rfSetImage(handle, name_, name_.count - 1, width, height, pPixels, pPixels.count), "rfSetImage")
-        return res__
-    }
-
-    /// Make <image src='name'/> show a render target: a texture of width x height device pixels that the renderer fills (rfRenderNodeToTarget; a GPU backend can also fill it with a 3D scene or app code). An existing target gets the new size and loses its content.
-    @discardableResult public func createTarget(_ name: String, _ width: UInt32, _ height: UInt32) throws -> Int32 {
-        let name_ = Array(name.utf8CString)
-        let res__ = try check(rfCreateTarget(handle, name_, name_.count - 1, width, height), "rfCreateTarget")
-        return res__
-    }
-
-    /// Give a render target a new size in device pixels (its content is lost; the same size does nothing). RF_ERROR_INVALID_ARGUMENT when there is no such target.
-    @discardableResult public func resizeTarget(_ name: String, _ width: UInt32, _ height: UInt32) throws -> Int32 {
-        let name_ = Array(name.utf8CString)
-        let res__ = try check(rfResizeTarget(handle, name_, name_.count - 1, width, height), "rfResizeTarget")
-        return res__
-    }
-
-    /// Forget a render target; its image nodes show nothing. RF_ERROR_INVALID_ARGUMENT when there is no such target.
-    @discardableResult public func destroyTarget(_ name: String) throws -> Int32 {
-        let name_ = Array(name.utf8CString)
-        let res__ = try check(rfDestroyTarget(handle, name_, name_.count - 1), "rfDestroyTarget")
-        return res__
-    }
-
-    /// Draw a node and its subtree into a render target before the next frame (thumbnails, cached panels), with the node's top left corner at the target's. Uses the layout of the last rfUpdate.
-    @discardableResult public func renderNodeToTarget(_ name: String, _ node: Node, _ scale: Float, _ clearColor: UInt32) throws -> Int32 {
-        let name_ = Array(name.utf8CString)
-        let res__ = try check(rfRenderNodeToTarget(handle, name_, name_.count - 1, node.handle, scale, clearColor), "rfRenderNodeToTarget")
-        return res__
-    }
-
-    /// Decode an image file in memory (PNG, APNG, JPEG, GIF, WebP, TIFF, BMP, ICO, TGA, QOI, PSD, HDR, DDS) and show it in <image src='name'/>; animated files play. On failure the image is unchanged and RF_ERROR_PARSE is returned; rfGetLastError has the reason.
-    @discardableResult public func loadImage(_ name: String, _ pBytes: [UInt8]) throws -> Int32 {
-        let name_ = Array(name.utf8CString)
-        let res__ = try check(rfLoadImage(handle, name_, name_.count - 1, pBytes, pBytes.count), "rfLoadImage")
-        return res__
-    }
-
-    /// Set or replace the drawing shown by <canvas src='name'/> (curves, graphs, waveforms). Repaint only, no relayout.
-    @discardableResult public func setDrawing(_ name: String, _ pCommands: [RfDrawCommand]) throws -> Int32 {
-        let name_ = Array(name.utf8CString)
-        let res__ = try check(rfSetDrawing(handle, name_, name_.count - 1, pCommands, pCommands.count), "rfSetDrawing")
-        return res__
-    }
-
-    /// Apply writes of signals as one step, in order. The readers of the signals (bound properties, expressions, repeats, watches) follow at the next rfUpdate; a value that a bound property cannot take is a warning there. On the owner thread the values are stored at once. From another thread the writes are queued (RF_QUEUED) and applied together at the next rfUpdate, so a frame never shows half of them; the app's loop is woken. RF_ERROR_INVALID_ARGUMENT for a path that is no signal path, a write to an env.* signal or to a computed signal, an expression that does not parse; rfGetLastError says which.
-    @discardableResult public func writeSignals(_ pWrites: [RfSignalWrite]) throws -> Int32 {
-        let res__ = try check(rfWriteSignals(handle, pWrites, UInt32(truncatingIfNeeded: pWrites.count)), "rfWriteSignals")
-        return res__
-    }
-
-    /// Read a signal by its path, also a computed one (it is computed now when it is stale). '<list>.length' is the number of rows of a list. RF_EMPTY: the signal has no value. A string is valid until the signal changes.
-    public func getSignal(_ path: String) throws -> RfValue? {
-        let path_ = Array(path.utf8CString)
-        var pValue_ = RfValue()
-        let res__ = try check(rfGetSignal(handle, path_, path_.count - 1, &pValue_), "rfGetSignal")
-        if res__ == Int32(RF_EMPTY.rawValue) { return nil }
-        return pValue_
-    }
-
-    /// Bind a property of a node to signals. binding is what markup writes between the braces of attr={...}: a path ('user.name'), an expression ('count * 2'), or 'bind path' for a two-way binding (a change of the property by the user writes the signal). The value of now is set at once. A property named '--name' is a CSS custom property of the node; 'style' takes CSS declarations.
-    @discardableResult public func bindProperty(_ node: Node, _ property: RfAtom, _ binding: String) throws -> Int32 {
-        let binding_ = Array(binding.utf8CString)
-        let res__ = try check(rfBindProperty(handle, node.handle, property, binding_, binding_.count - 1), "rfBindProperty")
-        return res__
-    }
-
-    /// Watch a signal, the signals below a prefix, or the value of an expression. With a callback, the callback is called in rfUpdate. Without one (NULL), the changes wait for rfNextSignalChange: for hosts that poll. RF_ERROR_INVALID_ARGUMENT for a text that is no path or an expression that does not parse.
-    public func createWatch(_ pInfo: WatchInfo, _ callback: WatchHandler?) throws -> Watch {
-        var pInfo_ = RfWatchInfo()
-        pInfo_.pNext = pInfo.pNext
-        pInfo_.kind = pInfo.kind.c
-        let pInfo_text_ = copyString(pInfo.text)
-        defer { pInfo_text_.0.deallocate() }
-        pInfo_.text = UnsafePointer(pInfo_text_.0)
-        pInfo_.textLength = pInfo_text_.1
-        pInfo_.sType = RF_STRUCTURE_TYPE_WATCH_INFO
-        let callback_box = callback.map { CallbackBox($0) }
-        let callback_c: RfWatchFn = { u, a0 in Unmanaged<CallbackBox<WatchHandler>>.fromOpaque(u!).takeUnretainedValue().fn(a0) }
-        var pWatch_ = RfWatch()
-        let res__ = try check(rfCreateWatch(handle, &pInfo_, callback_box == nil ? nil : callback_c, callback_box.map { Unmanaged.passUnretained($0).toOpaque() }, &pWatch_), "rfCreateWatch")
-        callbacks["rfCreateWatch#\(pWatch_)"] = callback_box
-        _ = res__
-        return Watch(pWatch_, context: self)
-    }
-
-    /// End a watch. Its callback is not called again, and its queued changes are dropped. RF_ERROR_INVALID_HANDLE for a watch that is not there.
-    @discardableResult public func destroyWatch(_ watch: RfWatch) throws -> Int32 {
-        let res__ = try check(rfDestroyWatch(handle, watch), "rfDestroyWatch")
-        return res__
-    }
-
-    /// Take the oldest change of the watches that have no callback, or RF_EMPTY. Its strings are valid until the next rfNextSignalChange.
-    public func nextSignalChange() throws -> RfSignalChange? {
-        var pChange_ = RfSignalChange()
-        pChange_.sType = RF_STRUCTURE_TYPE_SIGNAL_CHANGE
-        let res__ = try check(rfNextSignalChange(handle, &pChange_), "rfNextSignalChange")
-        if res__ == Int32(RF_EMPTY.rawValue) { return nil }
-        return pChange_
-    }
-
-    /// The signals as text: one line per signal with its value, and under it who reads it (a property of a node, an expression, a computed signal, a watch). It shows why something did or did not update. Valid until the next dump call.
-    public func dumpSignals() throws -> String {
-        var pText_: UnsafePointer<CChar>? = nil
-        var pText_n = 0
-        let res__ = try check(rfDumpSignals(handle, &pText_, &pText_n), "rfDumpSignals")
-        _ = res__
-        return String(decoding: UnsafeRawBufferPointer(start: pText_, count: pText_n), as: UTF8.self)
-    }
-
-    /// Keep a property schema under a name: what an app object's properties are (categories with typed fields). A property grid widget shows it (<property-grid schema='name'/>) and follows when the name gets another schema. The same as Ui::set_schema in Rust.
-    @discardableResult public func setPropertySchema(_ name: String, _ pFields: [RfPropertyField]) throws -> Int32 {
-        let name_ = Array(name.utf8CString)
-        let res__ = try check(rfSetPropertySchema(handle, name_, name_.count - 1, pFields, UInt32(truncatingIfNeeded: pFields.count)), "rfSetPropertySchema")
-        return res__
+        return Node(pRoot_, ui)
     }
 
     /// Feed an input event. Actions it triggers are read with rfNextAction.
@@ -3139,69 +2820,7 @@ public final class Context {
         pEvent_.data = pEvent.data
         pEvent_.dataLength = pEvent.dataLength
         pEvent_.sType = RF_STRUCTURE_TYPE_INPUT_EVENT
-        let res__ = try check(rfInput(handle, &pEvent_), "rfInput")
-        return res__
-    }
-
-    /// Scroll a scroll container (overflow: scroll) to an offset, gliding or jumping. The same as Ui::scroll_to in Rust. Needs a layout: call it after the first rfUpdate. RF_ERROR_INVALID_ARGUMENT when the node is not a scroll container.
-    @discardableResult public func scrollTo(_ node: Node, _ pInfo: ScrollToInfo) throws -> Int32 {
-        var pInfo_ = RfScrollToInfo()
-        pInfo_.pNext = pInfo.pNext
-        pInfo_.x = pInfo.x
-        pInfo_.y = pInfo.y
-        pInfo_.setX = pInfo.setX ? 1 : 0
-        pInfo_.setY = pInfo.setY ? 1 : 0
-        pInfo_.behavior = pInfo.behavior.c
-        pInfo_.sType = RF_STRUCTURE_TYPE_SCROLL_TO_INFO
-        let res__ = try check(rfScrollTo(handle, node.handle, &pInfo_), "rfScrollTo")
-        return res__
-    }
-
-    /// Scroll the view of a virtual repeat (item-size, virtual or estimate-size) so that the row at index shows, also a row that has no nodes yet; with pInfo->focus the row gets the focus once it is built (keyboard focus into rows not made yet). Rows that are measured on the way move the target, and the scroll follows them until it rests. The same as Ui::scroll_to_index in Rust. RF_ERROR_INVALID_ARGUMENT when the node is not a virtual repeat or index is past the last row.
-    @discardableResult public func scrollToIndex(_ node: Node, _ index: UInt32, _ pInfo: ScrollToIndexInfo) throws -> Int32 {
-        var pInfo_ = RfScrollToIndexInfo()
-        pInfo_.pNext = pInfo.pNext
-        pInfo_.align = pInfo.align.c
-        pInfo_.behavior = pInfo.behavior.c
-        pInfo_.focus = pInfo.focus ? 1 : 0
-        pInfo_.sType = RF_STRUCTURE_TYPE_SCROLL_TO_INDEX_INFO
-        let res__ = try check(rfScrollToIndex(handle, node.handle, index, &pInfo_), "rfScrollToIndex")
-        return res__
-    }
-
-    /// The rows a virtual repeat shows and has built after the last rfUpdate. The same as Ui::virtual_range in Rust. RF_EMPTY when the node is not a virtual repeat or has no layout yet.
-    public func getVirtualRange(_ node: Node) throws -> RfVirtualRange? {
-        var pRange_ = RfVirtualRange()
-        pRange_.sType = RF_STRUCTURE_TYPE_VIRTUAL_RANGE
-        let res__ = try check(rfGetVirtualRange(handle, node.handle, &pRange_), "rfGetVirtualRange")
-        if res__ == Int32(RF_EMPTY.rawValue) { return nil }
-        return pRange_
-    }
-
-    /// Scroll every scroll container around a node so that the node shows, aligned as asked (scroll-padding is left free). The same as Ui::scroll_into_view in Rust.
-    @discardableResult public func scrollIntoView(_ node: Node, _ block: ScrollAlign, _ inlineAlign: ScrollAlign, _ behavior: ScrollBehavior) throws -> Int32 {
-        let res__ = try check(rfScrollIntoView(handle, node.handle, block.c, inlineAlign.c, behavior.c), "rfScrollIntoView")
-        return res__
-    }
-
-    /// End the CSS transitions of a node now (like finish() of Web Animations). The changes made before the node is styled again start no transition: the node shows its new values at once. Later changes use the transitions again. For a value that code sets from a layout, where the first value is a place and not a move (an indicator put over the chosen tab). The same as Ui::finish_transitions in Rust.
-    @discardableResult public func finishTransitions(_ node: Node) throws -> Int32 {
-        let res__ = try check(rfFinishTransitions(handle, node.handle), "rfFinishTransitions")
-        return res__
-    }
-
-    /// Move one value of a node (its x or y offset, scale, turn or opacity) by a spring, a decay or a snap, or set it now. It is drawn on top of the node's CSS transform and opacity, without style or layout work, and moves the hit area too. A new motion of the same value replaces the running one and keeps its speed when velocity is 0 and the kind is SPRING. The same as Ui::set_motion in Rust.
-    @discardableResult public func setMotion(_ pInfo: RfMotionInfo) throws -> Int32 {
-        var pInfo_ = pInfo
-        pInfo_.sType = RF_STRUCTURE_TYPE_MOTION_INFO
-        let res__ = try check(rfSetMotion(handle, &pInfo_), "rfSetMotion")
-        return res__
-    }
-
-    // rfGetMotionValue: not wrapped by the rules, call the C function.
-    /// Send the pointer's moves, its release and the click to this node until the button goes up, wherever the pointer is (like setPointerCapture on the web). The null node ends the capture. A capture ends by itself when the button goes up or the system takes the pointer.
-    @discardableResult public func setPointerCapture(_ node: Node) throws -> Int32 {
-        let res__ = try check(rfSetPointerCapture(handle, node.handle), "rfSetPointerCapture")
+        let res__ = try ui.check(rfInput(ui.handle, &pEvent_), "rfInput")
         return res__
     }
 
@@ -3209,7 +2828,7 @@ public final class Context {
     public func acceptDrop() throws -> String {
         var pMime_: UnsafePointer<CChar>? = nil
         var pMime_n = 0
-        let res__ = try check(rfAcceptDrop(handle, &pMime_, &pMime_n), "rfAcceptDrop")
+        let res__ = try ui.check(rfAcceptDrop(ui.handle, &pMime_, &pMime_n), "rfAcceptDrop")
         _ = res__
         return String(decoding: UnsafeRawBufferPointer(start: pMime_, count: pMime_n), as: UTF8.self)
     }
@@ -3217,94 +2836,14 @@ public final class Context {
     /// The caret of the edited text field, or the area the focused native widget gave with rfWidgetSetImeArea (window coordinates, logical px), for the IME candidate window. RF_EMPTY when there is none.
     public func getImeArea() throws -> RfRect? {
         var pRect_ = RfRect()
-        let res__ = try check(rfGetImeArea(handle, &pRect_), "rfGetImeArea")
+        let res__ = try ui.check(rfGetImeArea(ui.handle, &pRect_), "rfGetImeArea")
         if res__ == Int32(RF_EMPTY.rawValue) { return nil }
         return pRect_
     }
 
-    /// The laid-out tree as text (one line per node: type, id, classes, rect, properties). Valid until the next dump call.
-    public func dumpTree() throws -> String {
-        var pText_: UnsafePointer<CChar>? = nil
-        var pText_n = 0
-        let res__ = try check(rfDumpTree(handle, &pText_, &pText_n), "rfDumpTree")
-        _ = res__
-        return String(decoding: UnsafeRawBufferPointer(start: pText_, count: pText_n), as: UTF8.self)
-    }
-
-    /// The accessibility tree as text (role, name, value, bounds, state, actions). Valid until the next dump call.
-    public func dumpAccessibility() throws -> String {
-        var pText_: UnsafePointer<CChar>? = nil
-        var pText_n = 0
-        let res__ = try check(rfDumpAccessibility(handle, &pText_, &pText_n), "rfDumpAccessibility")
-        _ = res__
-        return String(decoding: UnsafeRawBufferPointer(start: pText_, count: pText_n), as: UTF8.self)
-    }
-
-    /// The parts inside a native widget as text, one line per part: kind#id "label" [x y w h] :states, children indented, in window coordinates. Built now (the inspect callback runs). RF_EMPTY for a node without parts. Valid until the next dump call.
-    public func dumpRegions(_ node: Node) throws -> String {
-        var pText_: UnsafePointer<CChar>? = nil
-        var pText_n = 0
-        let res__ = try check(rfDumpRegions(handle, node.handle, &pText_, &pText_n), "rfDumpRegions")
-        _ = res__
-        return String(decoding: UnsafeRawBufferPointer(start: pText_, count: pText_n), as: UTF8.self)
-    }
-
-    /// Change a property of a part inside a native widget, as a tool does: path is kind:id pieces joined by '/'. The value is brought to the property's type first (the text '1.5' for a number). Only editable properties change; the widget's setRegion callback gets the change. rfGetLastError says why it failed.
-    @discardableResult public func setRegionProperty(_ node: Node, _ path: String, _ name: String, _ pValue: RfValue) throws -> Int32 {
-        let path_ = Array(path.utf8CString)
-        let name_ = Array(name.utf8CString)
-        var pValue_ = pValue
-        let res__ = try check(rfSetRegionProperty(handle, node.handle, path_, path_.count - 1, name_, name_.count - 1, &pValue_), "rfSetRegionProperty")
-        return res__
-    }
-
-    /// Outline and label the hovered node (type, id, classes, size).
-    @discardableResult public func setDebugOverlay(_ enabled: RfBool32) throws -> Int32 {
-        let res__ = try check(rfSetDebugOverlay(handle, enabled), "rfSetDebugOverlay")
-        return res__
-    }
-
-    /// How the app runs: release, debug or editor. At the start it is the environment variable RF_MODE (release, debug or editor), else debug in a debug build of the library and release in a release build.
-    public func getMode() throws -> RfMode {
-        var pMode_ = RfMode(rawValue: 0)
-        let res__ = try check(rfGetMode(handle, &pMode_), "rfGetMode")
-        _ = res__
-        return pMode_
-    }
-
-    /// Set the mode. Call it before loading markup: debug-only and editor-only elements are left out while loading. Styles in '@media (renderfi-mode: ...)' blocks follow at once.
-    @discardableResult public func setMode(_ mode: Mode) throws -> Int32 {
-        let res__ = try check(rfSetMode(handle, mode.c), "rfSetMode")
-        return res__
-    }
-
-    /// Choose the color scheme of '@media (prefers-color-scheme: ...)' rules: light or dark whatever the system says, or the system's again. The rules follow at once. (rfSetSkinScheme picks the side of a widget skin.)
-    @discardableResult public func setPreferredColorScheme(_ scheme: PreferredColorScheme) throws -> Int32 {
-        let res__ = try check(rfSetPreferredColorScheme(handle, scheme.c), "rfSetPreferredColorScheme")
-        return res__
-    }
-
-    /// Tell the UI how the screen's color stripes are laid out. With a known order, font-smooth: auto draws LCD (subpixel) text. The window layer of the host knows it (Wayland wl_output.subpixel, X11 Xft.rgba).
-    @discardableResult public func setSubpixelOrder(_ order: SubpixelOrder) throws -> Int32 {
-        let res__ = try check(rfSetSubpixelOrder(handle, order.c), "rfSetSubpixelOrder")
-        return res__
-    }
-
-    /// How much light text is strengthened and the stems of small text are widened: 0 (plain coverage) to 1. The default is 0.5.
-    @discardableResult public func setTextContrast(_ contrast: Float) throws -> Int32 {
-        let res__ = try check(rfSetTextContrast(handle, contrast), "rfSetTextContrast")
-        return res__
-    }
-
     /// On by default: copy, cut and paste in text fields, rich text and the code editor work by themselves, with the keys of the platform (Cmd+C, X, V on macOS; Ctrl+C, X, V, Ctrl+Insert, Shift+Insert and Shift+Delete on Windows and Linux) and through the window's clipboard in the rfRun loop. Off: the UI leaves these keys to the app, which handles them with rfSetClipboardText and rfRequestClipboardText.
     @discardableResult public func setClipboardKeys(_ enabled: RfBool32) throws -> Int32 {
-        let res__ = try check(rfSetClipboardKeys(handle, enabled), "rfSetClipboardKeys")
-        return res__
-    }
-
-    /// Give a node the keyboard focus (an input starts editing with its text selected). Node 0 clears the focus.
-    @discardableResult public func focus(_ node: Node) throws -> Int32 {
-        let res__ = try check(rfFocus(handle, node.handle), "rfFocus")
+        let res__ = try ui.check(rfSetClipboardKeys(ui.handle, enabled), "rfSetClipboardKeys")
         return res__
     }
 
@@ -3312,9 +2851,9 @@ public final class Context {
     public func nextAction() throws -> RfAction? {
         var pAction_ = RfAction()
         pAction_.sType = RF_STRUCTURE_TYPE_ACTION
-        let res__ = try check(rfNextAction(handle, &pAction_), "rfNextAction")
+        let res__ = try ui.check(rfNextAction(ui.handle, &pAction_), "rfNextAction")
         if res__ == Int32(RF_EMPTY.rawValue) { return nil }
-        pending.feed(pAction_)
+        ui.pending.feed(pAction_)
         return pAction_
     }
 
@@ -3337,7 +2876,7 @@ public final class Context {
         pInfo_.sType = RF_STRUCTURE_TYPE_RENDER_TO_IMAGE_INFO
         var ppData_: UnsafePointer<UInt8>? = nil
         var ppData_n = 0
-        let res__ = try check(rfRenderToImage(handle, &pInfo_, &ppData_, &ppData_n), "rfRenderToImage")
+        let res__ = try ui.check(rfRenderToImage(ui.handle, &pInfo_, &ppData_, &ppData_n), "rfRenderToImage")
         _ = res__
         return ppData_ == nil ? [] : Array(UnsafeBufferPointer(start: ppData_, count: ppData_n))
     }
@@ -3345,813 +2884,56 @@ public final class Context {
     /// The root node (rfSetRoot). Node 0 and RF_EMPTY when there is none.
     public func getRoot() throws -> Node {
         var pNode_ = RfNode()
-        let res__ = try check(rfGetRoot(handle, &pNode_), "rfGetRoot")
+        let res__ = try ui.check(rfGetRoot(ui.handle, &pNode_), "rfGetRoot")
         _ = res__
-        return Node(pNode_)
-    }
-
-    /// The parent of a node. Node 0 and RF_EMPTY for a root or a detached node.
-    public func getParent(_ node: Node) throws -> Node {
-        var pParent_ = RfNode()
-        let res__ = try check(rfGetParent(handle, node.handle, &pParent_), "rfGetParent")
-        _ = res__
-        return Node(pParent_)
-    }
-
-    /// The first child of a node. Node 0 and RF_EMPTY when it has none.
-    public func getFirstChild(_ node: Node) throws -> Node {
-        var pChild_ = RfNode()
-        let res__ = try check(rfGetFirstChild(handle, node.handle, &pChild_), "rfGetFirstChild")
-        _ = res__
-        return Node(pChild_)
-    }
-
-    /// The last child of a node. Node 0 and RF_EMPTY when it has none.
-    public func getLastChild(_ node: Node) throws -> Node {
-        var pChild_ = RfNode()
-        let res__ = try check(rfGetLastChild(handle, node.handle, &pChild_), "rfGetLastChild")
-        _ = res__
-        return Node(pChild_)
-    }
-
-    /// The node after this one in its parent's children. Node 0 and RF_EMPTY for the last child or a node without a parent.
-    public func getNextSibling(_ node: Node) throws -> Node {
-        var pSibling_ = RfNode()
-        let res__ = try check(rfGetNextSibling(handle, node.handle, &pSibling_), "rfGetNextSibling")
-        _ = res__
-        return Node(pSibling_)
-    }
-
-    /// The node before this one in its parent's children. Node 0 and RF_EMPTY for the first child or a node without a parent.
-    public func getPreviousSibling(_ node: Node) throws -> Node {
-        var pSibling_ = RfNode()
-        let res__ = try check(rfGetPreviousSibling(handle, node.handle, &pSibling_), "rfGetPreviousSibling")
-        _ = res__
-        return Node(pSibling_)
-    }
-
-    /// How many children a node has.
-    public func getChildCount(_ node: Node) throws -> UInt32 {
-        var pCount_ = UInt32()
-        let res__ = try check(rfGetChildCount(handle, node.handle, &pCount_), "rfGetChildCount")
-        _ = res__
-        return pCount_
-    }
-
-    /// The children of a node in order. Two-call idiom: pass NULL to get the count, then an array.
-    public func getChildren(_ node: Node) throws -> [Node] {
-        var pCount_: UInt32 = 0
-        _ = try check(rfGetChildren(handle, node.handle, &pCount_, nil), "rfGetChildren")
-        var buf__ = [RfNode](repeating: RfNode(), count: Int(pCount_))
-        let res__ = try check(rfGetChildren(handle, node.handle, &pCount_, &buf__), "rfGetChildren")
-        _ = res__
-        return buf__.prefix(Int(pCount_)).map { Node($0) }
-    }
-
-    /// The type of a node (rfGetTypeInfo tells its name and properties).
-    public func getNodeType(_ node: Node) throws -> RfTypeId {
-        var pType_ = RfTypeId()
-        let res__ = try check(rfGetNodeType(handle, node.handle, &pType_), "rfGetNodeType")
-        _ = res__
-        return pType_
+        return Node(pNode_, ui)
     }
 
     /// The node whose id property is `id` (markup: id='save'). Node 0 and RF_EMPTY when there is none.
     public func getNodeById(_ id: String) throws -> Node {
         let id_ = Array(id.utf8CString)
         var pNode_ = RfNode()
-        let res__ = try check(rfGetNodeById(handle, id_, id_.count - 1, &pNode_), "rfGetNodeById")
+        let res__ = try ui.check(rfGetNodeById(ui.handle, id_, id_.count - 1, &pNode_), "rfGetNodeById")
         _ = res__
-        return Node(pNode_)
-    }
-
-    /// The first node, in tree order, that matches a CSS selector list ('.row > text, #save'). With a scope node only its descendants are searched; scope 0 searches the tree from the root, the root included. State pseudo-classes (:hover, :focus, :checked) see the current input state. Node 0 and RF_EMPTY when nothing matches; RF_ERROR_PARSE for a bad selector.
-    public func querySelector(_ scope: Node, _ selectors: String) throws -> Node {
-        let selectors_ = Array(selectors.utf8CString)
-        var pNode_ = RfNode()
-        let res__ = try check(rfQuerySelector(handle, scope.handle, selectors_, selectors_.count - 1, &pNode_), "rfQuerySelector")
-        _ = res__
-        return Node(pNode_)
-    }
-
-    /// All nodes that match a CSS selector list, in tree order (scope as in rfQuerySelector). Two-call idiom; each call matches again, so pass a large array to match once.
-    public func querySelectorAll(_ scope: Node, _ selectors: String) throws -> [Node] {
-        let selectors_ = Array(selectors.utf8CString)
-        var pCount_: UInt32 = 0
-        _ = try check(rfQuerySelectorAll(handle, scope.handle, selectors_, selectors_.count - 1, &pCount_, nil), "rfQuerySelectorAll")
-        var buf__ = [RfNode](repeating: RfNode(), count: Int(pCount_))
-        let res__ = try check(rfQuerySelectorAll(handle, scope.handle, selectors_, selectors_.count - 1, &pCount_, &buf__), "rfQuerySelectorAll")
-        _ = res__
-        return buf__.prefix(Int(pCount_)).map { Node($0) }
+        return Node(pNode_, ui)
     }
 
     /// The deepest node at a point of the viewport that takes pointer input: what a click there hits, from the last rfUpdate. Node 0 and RF_EMPTY over nothing.
     public func hitTest(_ x: Float, _ y: Float) throws -> Node {
         var pNode_ = RfNode()
-        let res__ = try check(rfHitTest(handle, x, y, &pNode_), "rfHitTest")
+        let res__ = try ui.check(rfHitTest(ui.handle, x, y, &pNode_), "rfHitTest")
         _ = res__
-        return Node(pNode_)
-    }
-
-    /// The border box, content box and scroll size of a node from the last rfUpdate. RF_EMPTY when the node is not laid out (detached, display: none, or no rfUpdate since it was made).
-    public func getNodeBox(_ node: Node) throws -> RfNodeBox? {
-        var pBox_ = RfNodeBox()
-        pBox_.sType = RF_STRUCTURE_TYPE_NODE_BOX
-        let res__ = try check(rfGetNodeBox(handle, node.handle, &pBox_), "rfGetNodeBox")
-        if res__ == Int32(RF_EMPTY.rawValue) { return nil }
-        return pBox_
-    }
-
-    /// The value a property has at a node after the last rfUpdate: set on the node, else from the stylesheets, else inherited, else the default. Colors and opacity are the values painted, so a running transition shows its current step. RF_EMPTY when the node is not laid out. String data is valid until the next rfGetComputedValue call.
-    public func getComputedValue(_ node: Node, _ property: RfAtom) throws -> RfValue? {
-        var pValue_ = RfValue()
-        let res__ = try check(rfGetComputedValue(handle, node.handle, property, &pValue_), "rfGetComputedValue")
-        if res__ == Int32(RF_EMPTY.rawValue) { return nil }
-        return pValue_
-    }
-
-    /// The text a text node, span or text field shows: its text-key translated (else its text), with the placeholders filled in. Empty for other nodes. Valid until the next rfGetText or rfGetTextContent call.
-    public func getText(_ node: Node) throws -> String {
-        var pText_: UnsafePointer<CChar>? = nil
-        var pText_n = 0
-        let res__ = try check(rfGetText(handle, node.handle, &pText_, &pText_n), "rfGetText")
-        _ = res__
-        return String(decoding: UnsafeRawBufferPointer(start: pText_, count: pText_n), as: UTF8.self)
-    }
-
-    /// All the text shown inside a node: its own and its descendants', in tree order, translated, joined by spaces, without the hidden (display: none) parts and without the text of text fields (rfGetText reads that). What tests and screen readers read. Valid until the next rfGetText or rfGetTextContent call.
-    public func getTextContent(_ node: Node) throws -> String {
-        var pText_: UnsafePointer<CChar>? = nil
-        var pText_n = 0
-        let res__ = try check(rfGetTextContent(handle, node.handle, &pText_, &pText_n), "rfGetTextContent")
-        _ = res__
-        return String(decoding: UnsafeRawBufferPointer(start: pText_, count: pText_n), as: UTF8.self)
-    }
-
-    /// Event `index` (0..eventCount of RfTypeInfo) of a type, base type events first.
-    public func getEventInfo(_ type: RfTypeId, _ index: UInt32) throws -> RfEventInfo {
-        var pInfo_ = RfEventInfo()
-        pInfo_.sType = RF_STRUCTURE_TYPE_EVENT_INFO
-        let res__ = try check(rfGetEventInfo(handle, type, index, &pInfo_), "rfGetEventInfo")
-        _ = res__
-        return pInfo_
+        return Node(pNode_, ui)
     }
 
     /// Set the one destroy callback of the context; a second call replaces it, NULL removes it.
     @discardableResult public func setNodesDestroyedCallback(_ callback: NodesDestroyedHandler?) throws -> Int32 {
         let callback_box = callback.map { CallbackBox($0) }
         let callback_c: RfNodesDestroyedFn = { u, a0, a1 in Unmanaged<CallbackBox<NodesDestroyedHandler>>.fromOpaque(u!).takeUnretainedValue().fn(a0, a1) }
-        let res__ = try check(rfSetNodesDestroyedCallback(handle, callback_box == nil ? nil : callback_c, callback_box.map { Unmanaged.passUnretained($0).toOpaque() }), "rfSetNodesDestroyedCallback")
-        callbacks["rfSetNodesDestroyedCallback"] = callback_box
+        let res__ = try ui.check(rfSetNodesDestroyedCallback(ui.handle, callback_box == nil ? nil : callback_c, callback_box.map { Unmanaged.passUnretained($0).toOpaque() }), "rfSetNodesDestroyedCallback")
+        ui.callbacks["rfSetNodesDestroyedCallback"] = callback_box
         return res__
-    }
-
-    /// Keep one pointer-sized value with a node (a host's wrapper object). It is cleared when the node is destroyed and given to the destroy callback. Works inside engine callbacks.
-    @discardableResult public func setNodeUserData(_ node: Node, _ userData: UnsafeMutableRawPointer?) throws -> Int32 {
-        let res__ = try check(rfSetNodeUserData(handle, node.handle, userData), "rfSetNodeUserData")
-        return res__
-    }
-
-    /// The value rfSetNodeUserData gave a node, or NULL. Works inside engine callbacks.
-    public func getNodeUserData(_ node: Node) throws -> UnsafeMutableRawPointer? {
-        var ppUserData_: UnsafeMutableRawPointer? = nil
-        let res__ = try check(rfGetNodeUserData(handle, node.handle, &ppUserData_), "rfGetNodeUserData")
-        _ = res__
-        return ppUserData_
     }
 
     /// Make many changes with one call: for script hosts and bindings where each call costs (about a microsecond through ctypes). The commands are one transaction. On the owner thread they apply at once and in order; the first one that fails stops the batch, the ones before it stay applied, and rfGetLastError names its index. Off the owner thread they are queued (RF_QUEUED); inside an open transaction they join it. Bad commands (a wrong sType, type, reference or value) are refused before anything changes.
     public func applyCommands(_ pCommands: [RfCommand]) throws -> [Node] {
         var pNodes_ = [RfNode](repeating: RfNode(), count: pCommands.count)
-        let res__ = try check(rfApplyCommands(handle, pCommands, UInt32(truncatingIfNeeded: pCommands.count), &pNodes_), "rfApplyCommands")
+        let res__ = try ui.check(rfApplyCommands(ui.handle, pCommands, UInt32(truncatingIfNeeded: pCommands.count), &pNodes_), "rfApplyCommands")
         _ = res__
-        return pNodes_.map { Node($0) }
+        return pNodes_.map { Node($0, ui) }
     }
 
     /// Turn on rf-widgets for a context: the node types (button, select, slider, checkbox, menus, tree-view, property-grid, dialogs, the dock, the code-editor and more; with the feature node-graph also node-graph, graph-node, node-port, graph-edge and the other types of rf-nodegraph, with their look and their editing), their look (the default skin, as Rust apps get it: the stylesheets 'widgets' and 'widgets-skin' with the theme colors, the dock's tabs, handles and drag preview) and their input handling in rfInput, rfUpdate and windows. Their actions come from rfNextAction. Call it once, before loading markup that uses them and before the app's own stylesheets (so the app's rules win); a second call does nothing. rfSetSkin picks another skin.
     @discardableResult public func enableWidgets() throws -> Int32 {
-        let res__ = try check(rfEnableWidgets(handle), "rfEnableWidgets")
-        return res__
-    }
-
-    /// Use a built-in skin. Only the stylesheet 'widgets-skin' changes (in place, so the app's later stylesheets still win); the nodes stay. Needs rfEnableWidgets.
-    @discardableResult public func setSkin(_ skin: Skin) throws -> Int32 {
-        let res__ = try check(rfSetSkin(handle, skin.c), "rfSetSkin")
-        return res__
-    }
-
-    /// Use a skin given as CSS text (the stylesheet 'widgets-skin'). A sheet that does not parse changes nothing: RF_ERROR_PARSE, and rfGetLastError has the problems. Needs rfEnableWidgets.
-    @discardableResult public func setSkinCss(_ css: String) throws -> Int32 {
-        let css_ = Array(css.utf8CString)
-        let res__ = try check(rfSetSkinCss(handle, css_, css_.count - 1), "rfSetSkinCss")
-        return res__
-    }
-
-    /// Change the view of a node-graph node: set its pan and zoom, or fit it to the graph (pInfo->mode). Nothing is laid out for it. Call it after an rfUpdate: the widget must know its size to fit. The pan-x, pan-y and zoom properties follow, and the action 'graph.view' comes from rfNextAction. RF_ERROR_INVALID_HANDLE when the node is not a node-graph; RF_ERROR_INVALID_ARGUMENT for a wrong sType or an unknown mode. Needs rfEnableWidgets. The same as rf_nodegraph::set_view in Rust.
-    @discardableResult public func nodeGraphSetView(_ node: Node, _ pInfo: NodeGraphViewInfo) throws -> Int32 {
-        var pInfo_ = RfNodeGraphViewInfo()
-        pInfo_.pNext = pInfo.pNext
-        pInfo_.mode = pInfo.mode.c
-        pInfo_.panX = pInfo.panX
-        pInfo_.panY = pInfo.panY
-        pInfo_.zoom = pInfo.zoom
-        pInfo_.padding = pInfo.padding
-        pInfo_.sType = RF_STRUCTURE_TYPE_NODE_GRAPH_VIEW_INFO
-        let res__ = try check(rfNodeGraphSetView(handle, node.handle, &pInfo_), "rfNodeGraphSetView")
-        return res__
-    }
-
-    /// The pan and zoom of a node-graph node. RF_ERROR_INVALID_HANDLE when the node is not a node-graph.
-    public func nodeGraphGetView(_ node: Node) throws -> RfNodeGraphView {
-        var pView_ = RfNodeGraphView()
-        pView_.sType = RF_STRUCTURE_TYPE_NODE_GRAPH_VIEW
-        let res__ = try check(rfNodeGraphGetView(handle, node.handle, &pView_), "rfNodeGraphGetView")
-        _ = res__
-        return pView_
-    }
-
-    // rfNodeGraphConvertPoint: not wrapped by the rules, call the C function.
-    /// Show the dark or the light side of the skin: the class 'dark' or 'light' on the root node. Call it after rfSetRoot (and again after a new root). RF_EMPTY when there is no root yet.
-    @discardableResult public func setSkinScheme(_ scheme: SkinScheme) throws -> Int32 {
-        let res__ = try check(rfSetSkinScheme(handle, scheme.c), "rfSetSkinScheme")
-        return res__
-    }
-
-    /// Show a column of a data-grid with template cells: every cell in view is a real node of a type (a markup component from rfLoadComponents, or a widget such as checkbox or progress) whose props come from the row, written as 'name:col(0) done:col(2) progress:value index:row label:'Done'' (col(N): a column of the row; value: the column's own cell; row: the row number; quoted text or a number: always that value). Only the rows in view have nodes; scrolling reuses them. A change the user makes in a cell goes back to the column the prop is bound to, with the grid's on-change action. An empty type uses the markup inside the grid's <grid-template column=N> child; a NULL type shows the column as its own kind again. Needs rfEnableWidgets. The same as rf_widgets::datagrid::set_column_template in Rust. RF_ERROR_PARSE when the props cannot be read.
-    @discardableResult public func dataGridSetColumnTemplate(_ grid: Node, _ column: UInt32, _ type: String, _ props: String) throws -> Int32 {
-        let type_ = Array(type.utf8CString)
-        let props_ = Array(props.utf8CString)
-        let res__ = try check(rfDataGridSetColumnTemplate(handle, grid.handle, column, type_, type_.count - 1, props_, props_.count - 1), "rfDataGridSetColumnTemplate")
-        return res__
-    }
-
-    /// Give a tree-view an empty model with toggleCount toggle icons at the right of every row (the eye and the lock first, as in Toggle::visible and Toggle::lock). Needs rfEnableWidgets. The same as Widgets::set_tree_model in Rust.
-    @discardableResult public func treeClear(_ tree: Node, _ toggleCount: UInt32) throws -> Int32 {
-        let res__ = try check(rfTreeClear(handle, tree.handle, toggleCount), "rfTreeClear")
-        return res__
-    }
-
-    /// Add an item to the model of a tree-view, as the last child of parent (0xFFFFFFFF: a root). The view follows at the next update.
-    public func treeAddItem(_ tree: Node, _ parent: UInt32, _ label: String) throws -> UInt32 {
-        let label_ = Array(label.utf8CString)
-        var pItem_ = UInt32()
-        let res__ = try check(rfTreeAddItem(handle, tree.handle, parent, label_, label_.count - 1, &pItem_), "rfTreeAddItem")
-        _ = res__
-        return pItem_
-    }
-
-    /// Remove an item of a tree-view and everything inside it.
-    @discardableResult public func treeRemoveItem(_ tree: Node, _ item: UInt32) throws -> Int32 {
-        let res__ = try check(rfTreeRemoveItem(handle, tree.handle, item), "rfTreeRemoveItem")
-        return res__
-    }
-
-    /// Set a value of an item: 'label', 'icon' (an svg name), 'kind' (its row template), 'expanded' (it slides open or shut), 'lazy' (its children come later; set it false when they came), 'selected', 'active', 'data' (an int of yours), 'toggle0'..'toggle31' (a toggle flag); any other name is a field for the {item.name} bindings of row templates.
-    @discardableResult public func treeSetItem(_ tree: Node, _ item: UInt32, _ name: String, _ pValue: RfValue) throws -> Int32 {
-        let name_ = Array(name.utf8CString)
-        var pValue_ = pValue
-        let res__ = try check(rfTreeSetItem(handle, tree.handle, item, name_, name_.count - 1, &pValue_), "rfTreeSetItem")
-        return res__
-    }
-
-    /// What the tree-view's last action was about (call it while handling the action).
-    public func treeGetEvent(_ tree: Node) throws -> RfTreeEvent {
-        var pEvent_ = RfTreeEvent()
-        let res__ = try check(rfTreeGetEvent(handle, tree.handle, &pEvent_), "rfTreeGetEvent")
-        _ = res__
-        return pEvent_
-    }
-
-    /// The selected items in tree order. Two-call idiom: pass NULL to get the count, then an array.
-    public func treeGetSelection(_ tree: Node) throws -> [UInt32] {
-        var pCount_: UInt32 = 0
-        _ = try check(rfTreeGetSelection(handle, tree.handle, &pCount_, nil), "rfTreeGetSelection")
-        var buf__ = [UInt32](repeating: UInt32(), count: Int(pCount_))
-        let res__ = try check(rfTreeGetSelection(handle, tree.handle, &pCount_, &buf__), "rfTreeGetSelection")
-        _ = res__
-        return Array(buf__.prefix(Int(pCount_)))
-    }
-
-    /// The items of the last RF_TREE_EVENT_MOVE, in tree order. Two-call idiom.
-    public func treeGetMovedItems(_ tree: Node) throws -> [UInt32] {
-        var pCount_: UInt32 = 0
-        _ = try check(rfTreeGetMovedItems(handle, tree.handle, &pCount_, nil), "rfTreeGetMovedItems")
-        var buf__ = [UInt32](repeating: UInt32(), count: Int(pCount_))
-        let res__ = try check(rfTreeGetMovedItems(handle, tree.handle, &pCount_, &buf__), "rfTreeGetMovedItems")
-        _ = res__
-        return Array(buf__.prefix(Int(pCount_)))
-    }
-
-    /// Do the move of the last RF_TREE_EVENT_MOVE. RF_ERROR_INVALID_ARGUMENT when there is none or it is not possible (into one of the moved items).
-    @discardableResult public func treeApplyMove(_ tree: Node) throws -> Int32 {
-        let res__ = try check(rfTreeApplyMove(handle, tree.handle), "rfTreeApplyMove")
-        return res__
-    }
-
-    /// Sort the items of a tree-view and keep them sorted (items added or moved later go to their place), as a click on a tree-column does. The children of each item are sorted among themselves. The column whose sort key is key shows the arrow. An empty key ends the order (the items stay where they are).
-    @discardableResult public func treeSetSort(_ tree: Node, _ key: String, _ descending: RfBool32, _ foldersFirst: RfBool32) throws -> Int32 {
-        let key_ = Array(key.utf8CString)
-        let res__ = try check(rfTreeSetSort(handle, tree.handle, key_, key_.count - 1, descending, foldersFirst), "rfTreeSetSort")
-        return res__
-    }
-
-    /// Make a <dock> node (dock-split, dock-area, dock-panel from markup) a live dock: tab strips, handles, dragging tabs to other places, resizing, maximizing. Its own actions are handled inside rfInput and windows and never come from rfNextAction. Attaching again does nothing. Needs rfEnableWidgets.
-    @discardableResult public func dockAttach(_ dock: Node) throws -> Int32 {
-        let res__ = try check(rfDockAttach(handle, dock.handle), "rfDockAttach")
-        return res__
-    }
-
-    /// The layout of a dock as text (areas, sizes, which panel is where, by panel id or title), for rfDockRestoreLayout. The text is valid until the next rfDockSaveLayout.
-    public func dockSaveLayout(_ dock: Node) throws -> String {
-        var pText_: UnsafePointer<CChar>? = nil
-        var pText_n = 0
-        let res__ = try check(rfDockSaveLayout(handle, dock.handle, &pText_, &pText_n), "rfDockSaveLayout")
-        _ = res__
-        return String(decoding: UnsafeRawBufferPointer(start: pText_, count: pText_n), as: UTF8.self)
-    }
-
-    /// Put the panels back as a saved layout says. RF_ERROR_PARSE when the text is not a layout (rfGetLastError says why).
-    @discardableResult public func dockRestoreLayout(_ dock: Node, _ text: String) throws -> Int32 {
-        let text_ = Array(text.utf8CString)
-        let res__ = try check(rfDockRestoreLayout(handle, dock.handle, text_, text_.count - 1), "rfDockRestoreLayout")
-        return res__
-    }
-
-    /// Move a dock-panel to an area: as a new tab, or into a new area on one side. The node moves, so what is inside keeps its state. A new dock-panel node that is not in the dock yet is added this way (a plugin's panel).
-    @discardableResult public func dockMovePanel(_ panel: Node, _ area: Node, _ zone: DockZone) throws -> Int32 {
-        let res__ = try check(rfDockMovePanel(handle, panel.handle, area.handle, zone.c), "rfDockMovePanel")
-        return res__
-    }
-
-    /// Take a panel out of its dock. The node stays alive and detached: destroy it, or add it again later with rfDockMovePanel. An owner that is destroyed does this for its panels.
-    @discardableResult public func dockRemovePanel(_ panel: Node) throws -> Int32 {
-        let res__ = try check(rfDockRemovePanel(handle, panel.handle), "rfDockRemovePanel")
-        return res__
-    }
-
-    /// Bring a panel's tab to the front.
-    @discardableResult public func dockActivatePanel(_ panel: Node) throws -> Int32 {
-        let res__ = try check(rfDockActivatePanel(handle, panel.handle), "rfDockActivatePanel")
-        return res__
-    }
-
-    /// Let the area of a node fill the whole dock, or give it back its place.
-    @discardableResult public func dockToggleMaximize(_ node: Node) throws -> Int32 {
-        let res__ = try check(rfDockToggleMaximize(handle, node.handle), "rfDockToggleMaximize")
-        return res__
-    }
-
-    /// Show the value of a field: one value per selected object. Values that differ show as mixed ('—'), and an edit gives all of them the new value. No values: the field shows no value. Values are BOOL, INT, FLOAT, COLOR or STRING to fit the kind; vectors are EDGES.
-    @discardableResult public func propertyGridSetValues(_ grid: Node, _ field: String, _ pValues: [RfValue]) throws -> Int32 {
-        let field_ = Array(field.utf8CString)
-        let res__ = try check(rfPropertyGridSetValues(handle, grid.handle, field_, field_.count - 1, pValues, UInt32(truncatingIfNeeded: pValues.count)), "rfPropertyGridSetValues")
-        return res__
-    }
-
-    /// Take the oldest event of a property grid, or RF_EMPTY. Read them after the grid's on-change action (its eventName says which kind: 'preview', 'change', 'browse', 'copy', 'paste').
-    public func propertyGridNextEvent(_ grid: Node) throws -> RfPropertyEvent? {
-        var pEvent_ = RfPropertyEvent()
-        pEvent_.sType = RF_STRUCTURE_TYPE_PROPERTY_EVENT
-        let res__ = try check(rfPropertyGridNextEvent(handle, grid.handle, &pEvent_), "rfPropertyGridNextEvent")
-        if res__ == Int32(RF_EMPTY.rawValue) { return nil }
-        return pEvent_
-    }
-
-    /// Answer a PASTE event: the clipboard text becomes the field's value if it fits (then a CHANGE event with commit follows). RF_EMPTY when the text does not fit the field.
-    @discardableResult public func propertyGridPaste(_ grid: Node, _ field: String, _ text: String) throws -> Int32 {
-        let field_ = Array(field.utf8CString)
-        let text_ = Array(text.utf8CString)
-        let res__ = try check(rfPropertyGridPaste(handle, grid.handle, field_, field_.count - 1, text_, text_.count - 1), "rfPropertyGridPaste")
-        return res__
-    }
-
-    /// Open a context-menu node at a point (logical pixels, in the window). Its items send their on-click actions as usual.
-    @discardableResult public func openContextMenu(_ menu: Node, _ x: Float, _ y: Float) throws -> Int32 {
-        let res__ = try check(rfOpenContextMenu(handle, menu.handle, x, y), "rfOpenContextMenu")
+        let res__ = try ui.check(rfEnableWidgets(ui.handle), "rfEnableWidgets")
         return res__
     }
 
     // rfShowToast: not wrapped by the rules, call the C function.
-    /// Close a toast now.
-    @discardableResult public func dismissToast(_ toast: Node) throws -> Int32 {
-        let res__ = try check(rfDismissToast(handle, toast.handle), "rfDismissToast")
-        return res__
-    }
-
-    /// Open or close a drawer node (a panel that slides in from an edge) now, as setting its open property does at the next update: the focus moves at once, and its on-open action, or its on-close action with the payload 'app', follows. RF_ERROR_INVALID_ARGUMENT when the node is not a drawer.
-    @discardableResult public func setDrawerOpen(_ drawer: Node, _ open: RfBool32) throws -> Int32 {
-        let res__ = try check(rfSetDrawerOpen(handle, drawer.handle, open), "rfSetDrawerOpen")
-        return res__
-    }
-
-    /// Put the developer tools into a context, as add-ins of its UI: the profiler, the inspector, the layout editor and the inspection protocol. Nothing else is needed: the windows that show the context (rfRun, rfPollEvents, rfRenderWindow) give them their keys, turns and pictures, and open their own windows. Installing again replaces them. RF_TOOLS=1, RF_MODE=debug or RF_MODE=editor in the environment installs them in every window's context without this call. See docs/guide/inspecting.md.
-    @discardableResult public func installTools(_ pInfo: ToolsInfo) throws -> Int32 {
-        var pInfo_ = RfToolsInfo()
-        pInfo_.pNext = pInfo.pNext
-        pInfo_.flags = pInfo.flags.rawValue
-        pInfo_.protocol = pInfo.`protocol`.c
-        let pInfo_appName_ = copyString(pInfo.appName)
-        defer { pInfo_appName_.0.deallocate() }
-        pInfo_.appName = UnsafePointer(pInfo_appName_.0)
-        pInfo_.appNameLength = pInfo_appName_.1
-        pInfo_.sType = RF_STRUCTURE_TYPE_TOOLS_INFO
-        let res__ = try check(rfInstallTools(handle, &pInfo_), "rfInstallTools")
-        return res__
-    }
-
-    /// Register the code-editor node type (syntax colors, many carets, folding, find, a minimap). Its properties: text, language, line-numbers, minimap, read-only, tab-size, use-tabs, multi-cursor-modifier, completion-triggers and the actions on-change, on-cursor, on-save, on-clipboard, on-find, on-request, on-gutter. The same as rf_widgets::code::register in Rust.
-    @discardableResult public func codeEditorRegister() throws -> Int32 {
-        let res__ = try check(rfCodeEditorRegister(handle), "rfCodeEditorRegister")
-        return res__
-    }
-
-    /// Give a code editor a new text (undo, folds and diagnostics start over).
-    @discardableResult public func codeEditorSetText(_ node: Node, _ text: String) throws -> Int32 {
-        let text_ = Array(text.utf8CString)
-        let res__ = try check(rfCodeEditorSetText(handle, node.handle, text_, text_.count - 1), "rfCodeEditorSetText")
-        return res__
-    }
-
-    /// The whole text of a code editor. Valid until the next call of this function or a dump call.
-    public func codeEditorGetText(_ node: Node) throws -> String {
-        var pText_: UnsafePointer<CChar>? = nil
-        var pText_n = 0
-        let res__ = try check(rfCodeEditorGetText(handle, node.handle, &pText_, &pText_n), "rfCodeEditorGetText")
-        _ = res__
-        return String(decoding: UnsafeRawBufferPointer(start: pText_, count: pText_n), as: UTF8.self)
-    }
-
-    /// Color the text as a language: a name or file extension (rust, rs, glsl, tsx); empty for plain text.
-    @discardableResult public func codeEditorSetLanguage(_ node: Node, _ language: String) throws -> Int32 {
-        let language_ = Array(language.utf8CString)
-        let res__ = try check(rfCodeEditorSetLanguage(handle, node.handle, language_, language_.count - 1), "rfCodeEditorSetLanguage")
-        return res__
-    }
-
-    /// Set the diagnostics of a code editor (they replace the ones before).
-    @discardableResult public func codeEditorSetDiagnostics(_ node: Node, _ pDiagnostics: [RfCodeDiagnostic]) throws -> Int32 {
-        let res__ = try check(rfCodeEditorSetDiagnostics(handle, node.handle, pDiagnostics, UInt32(truncatingIfNeeded: pDiagnostics.count)), "rfCodeEditorSetDiagnostics")
-        return res__
-    }
-
-    /// Set the gutter markers of a code editor (they replace the ones before).
-    @discardableResult public func codeEditorSetMarkers(_ node: Node, _ pMarkers: [RfCodeMarker]) throws -> Int32 {
-        let res__ = try check(rfCodeEditorSetMarkers(handle, node.handle, pMarkers, UInt32(truncatingIfNeeded: pMarkers.count)), "rfCodeEditorSetMarkers")
-        return res__
-    }
-
-    /// Ranges that can fold, from the app (a language server). They come before the language's own rule (brackets or indentation).
-    @discardableResult public func codeEditorSetFoldRanges(_ node: Node, _ pRanges: [RfCodeFoldRange]) throws -> Int32 {
-        let res__ = try check(rfCodeEditorSetFoldRanges(handle, node.handle, pRanges, UInt32(truncatingIfNeeded: pRanges.count)), "rfCodeEditorSetFoldRanges")
-        return res__
-    }
-
-    /// Fold (or unfold) the block that starts at a line. RF_EMPTY when nothing changed.
-    @discardableResult public func codeEditorFold(_ node: Node, _ line: UInt32, _ fold: RfBool32) throws -> Int32 {
-        let res__ = try check(rfCodeEditorFold(handle, node.handle, line, fold), "rfCodeEditorFold")
-        return res__
-    }
-
-    /// Paste text at every caret (one line per caret when the counts match).
-    @discardableResult public func codeEditorPaste(_ node: Node, _ text: String) throws -> Int32 {
-        let text_ = Array(text.utf8CString)
-        let res__ = try check(rfCodeEditorPaste(handle, node.handle, text_, text_.count - 1), "rfCodeEditorPaste")
-        return res__
-    }
-
-    /// Apply edits (byte ranges of the current text that do not overlap, such as a formatter's) as one undo step.
-    @discardableResult public func codeEditorApplyEdits(_ node: Node, _ pEdits: [RfCodeTextEdit]) throws -> Int32 {
-        let res__ = try check(rfCodeEditorApplyEdits(handle, node.handle, pEdits, UInt32(truncatingIfNeeded: pEdits.count)), "rfCodeEditorApplyEdits")
-        return res__
-    }
-
-    /// Take the next event of a code editor, or RF_EMPTY. Call it when one of its on-* actions arrives.
-    public func codeEditorNextEvent(_ node: Node) throws -> RfCodeEvent? {
-        var pEvent_ = RfCodeEvent()
-        pEvent_.sType = RF_STRUCTURE_TYPE_CODE_EVENT
-        let res__ = try check(rfCodeEditorNextEvent(handle, node.handle, &pEvent_), "rfCodeEditorNextEvent")
-        if res__ == Int32(RF_EMPTY.rawValue) { return nil }
-        return pEvent_
-    }
-
-    /// Set up the language servers of the context: the built-in servers (each used only when its program is on PATH), then the file at configPath (TOML-like, see the guide's Language servers section; may set commands), then the workspace's .lsp.toml (may not set commands). workspace is the opened folder: servers start in it. Servers already running stop. RF_ERROR_IO when configPath cannot be read; a file with mistakes still applies its good lines and returns RF_ERROR_INVALID_ARGUMENT (rfGetLastError says where).
-    @discardableResult public func languageServerConfigure(_ configPath: String, _ workspace: String) throws -> Int32 {
-        let configPath_ = Array(configPath.utf8CString)
-        let workspace_ = Array(workspace.utf8CString)
-        let res__ = try check(rfLanguageServerConfigure(handle, configPath_, configPath_.count - 1, workspace_, workspace_.count - 1), "rfLanguageServerConfigure")
-        return res__
-    }
-
-    /// Set the callback that wakes the event loop when a language server sent something (then call rfUpdate). NULL removes it. Without it, call rfUpdate now and then (every 50 ms) while servers run.
-    @discardableResult public func languageServerSetWakeCallback(_ callback: WakeHandler?) throws -> Int32 {
-        let callback_box = callback.map { CallbackBox($0) }
-        let callback_c: RfWakeFn = { u in Unmanaged<CallbackBox<WakeHandler>>.fromOpaque(u!).takeUnretainedValue().fn() }
-        let res__ = try check(rfLanguageServerSetWakeCallback(handle, callback_box == nil ? nil : callback_c, callback_box.map { Unmanaged.passUnretained($0).toOpaque() }), "rfLanguageServerSetWakeCallback")
-        callbacks["rfLanguageServerSetWakeCallback"] = callback_box
-        return res__
-    }
-
-    /// Give the file of a code editor to the language server of its language (started if needed): diagnostics, completion, hover, signature help, definitions in the same file and semantic colors then come from it. path is the file on disk; its extension picks the language. Events the app takes with rfCodeEditorNextEvent go to the server too, and rfUpdate applies its answers. RF_EMPTY when no server takes the language (or its program is not found).
-    @discardableResult public func codeEditorStartLanguageServer(_ node: Node, _ path: String) throws -> Int32 {
-        let path_ = Array(path.utf8CString)
-        let res__ = try check(rfCodeEditorStartLanguageServer(handle, node.handle, path_, path_.count - 1), "rfCodeEditorStartLanguageServer")
-        return res__
-    }
-
-    /// The language server forgets the file of this code editor (the server keeps running for other files). RF_EMPTY when no server had it.
-    @discardableResult public func codeEditorStopLanguageServer(_ node: Node) throws -> Int32 {
-        let res__ = try check(rfCodeEditorStopLanguageServer(handle, node.handle), "rfCodeEditorStopLanguageServer")
-        return res__
-    }
-
-    /// The state of the language server of a code editor in a few words, for a status bar ("clangd: indexing 40%"); empty when none. Valid until the next call of this function.
-    public func codeEditorGetLanguageServerStatus(_ node: Node) throws -> String {
-        var pText_: UnsafePointer<CChar>? = nil
-        var pText_n = 0
-        let res__ = try check(rfCodeEditorGetLanguageServerStatus(handle, node.handle, &pText_, &pText_n), "rfCodeEditorGetLanguageServerStatus")
-        _ = res__
-        return String(decoding: UnsafeRawBufferPointer(start: pText_, count: pText_n), as: UTF8.self)
-    }
-
-    /// Show columns and rows in a data-grid, kept in memory by the grid (it sorts and edits them itself). Each RfRow has one field per column, found by the column's key; a missing field is an empty cell. Values: STRING is text (CHOICE too), FLOAT or INT a number, BOOL a check box, COLOR a color, NULL empty. Calling it again replaces everything. Needs rfEnableWidgets.
-    @discardableResult public func dataGridSetData(_ grid: Node, _ pColumns: [RfGridColumn], _ pRows: [RfRow]) throws -> Int32 {
-        let res__ = try check(rfDataGridSetData(handle, grid.handle, pColumns, UInt32(truncatingIfNeeded: pColumns.count), pRows, UInt32(truncatingIfNeeded: pRows.count)), "rfDataGridSetData")
-        return res__
-    }
-
-    /// Set a cell from code, as the user would: an RF_GRID_EVENT_CHANGE follows (with the on-change action), so undo and redo can use it. RF_ERROR_INVALID_ARGUMENT when the cell does not exist or the value does not fit.
-    @discardableResult public func dataGridSetCell(_ grid: Node, _ row: UInt32, _ column: UInt32, _ pValue: RfValue) throws -> Int32 {
-        var pValue_ = pValue
-        let res__ = try check(rfDataGridSetCell(handle, grid.handle, row, column, &pValue_), "rfDataGridSetCell")
-        return res__
-    }
-
-    /// Read a cell. String data is valid until the next rfDataGridGetCell.
-    public func dataGridGetCell(_ grid: Node, _ row: UInt32, _ column: UInt32) throws -> RfValue {
-        var pValue_ = RfValue()
-        let res__ = try check(rfDataGridGetCell(handle, grid.handle, row, column, &pValue_), "rfDataGridGetCell")
-        _ = res__
-        return pValue_
-    }
-
-    /// The index in the rows given to rfDataGridSetData of a grid row (sorting moves rows).
-    public func dataGridGetDataRow(_ grid: Node, _ row: UInt32) throws -> UInt32 {
-        var pDataRow_ = UInt32()
-        let res__ = try check(rfDataGridGetDataRow(handle, grid.handle, row, &pDataRow_), "rfDataGridGetDataRow")
-        _ = res__
-        return pDataRow_
-    }
-
-    /// Take the oldest thing the user did in a data grid, or RF_EMPTY. Read them when an action of the grid arrives (its on-change, on-select, on-sort, on-clipboard, on-column or on-toggle).
-    public func dataGridNextEvent(_ grid: Node) throws -> RfGridEvent? {
-        var pEvent_ = RfGridEvent()
-        pEvent_.sType = RF_STRUCTURE_TYPE_GRID_EVENT
-        let res__ = try check(rfDataGridNextEvent(handle, grid.handle, &pEvent_), "rfDataGridNextEvent")
-        if res__ == Int32(RF_EMPTY.rawValue) { return nil }
-        return pEvent_
-    }
-
-    // rfDataGridGetSelection: not wrapped by the rules, call the C function.
-    /// Paste text (TSV, as from a spreadsheet) at the active cell, the answer to RF_GRID_EVENT_PASTE. Each changed cell sends RF_GRID_EVENT_CHANGE.
-    @discardableResult public func dataGridPaste(_ grid: Node, _ text: String) throws -> Int32 {
-        let text_ = Array(text.utf8CString)
-        let res__ = try check(rfDataGridPaste(handle, grid.handle, text_, text_.count - 1), "rfDataGridPaste")
-        return res__
-    }
-
-    // rfUndoPush: not wrapped by the rules, call the C function.
-    /// Take back the newest step (open groups are ended first). RF_EMPTY when there is nothing to undo.
-    @discardableResult public func undo() throws -> Int32 {
-        let res__ = try check(rfUndo(handle), "rfUndo")
-        return res__
-    }
-
-    /// Do the step taken back last again. RF_EMPTY when there is nothing to redo.
-    @discardableResult public func redo() throws -> Int32 {
-        let res__ = try check(rfRedo(handle), "rfRedo")
-        return res__
-    }
-
-    /// The newest step takes no more merges (a drag ended, a field lost the focus).
-    @discardableResult public func undoSeal() throws -> Int32 {
-        let res__ = try check(rfUndoSeal(handle), "rfUndoSeal")
-        return res__
-    }
-
-    /// Start a group: the steps until rfUndoEndGroup are one step with this label. Groups nest; only the outermost makes a step.
-    @discardableResult public func undoBeginGroup(_ label: String) throws -> Int32 {
-        let label_ = Array(label.utf8CString)
-        let res__ = try check(rfUndoBeginGroup(handle, label_, label_.count - 1), "rfUndoBeginGroup")
-        return res__
-    }
-
-    /// End the innermost group. cancel = 1: take back its steps and drop it. RF_EMPTY when no group is open.
-    @discardableResult public func undoEndGroup(_ cancel: RfBool32) throws -> Int32 {
-        let res__ = try check(rfUndoEndGroup(handle, cancel), "rfUndoEndGroup")
-        return res__
-    }
-
-    /// The document was saved: this state is clean (RfUndoState.clean), also when undo or redo comes back to it.
-    @discardableResult public func undoSetClean() throws -> Int32 {
-        let res__ = try check(rfUndoSetClean(handle), "rfUndoSetClean")
-        return res__
-    }
-
-    /// Drop every step (a new document). The state is clean.
-    @discardableResult public func undoClear() throws -> Int32 {
-        let res__ = try check(rfUndoClear(handle), "rfUndoClear")
-        return res__
-    }
-
-    /// What can be undone and redone, with the labels, and whether the document is clean.
-    public func undoGetState() throws -> RfUndoState {
-        var pState_ = RfUndoState()
-        pState_.sType = RF_STRUCTURE_TYPE_UNDO_STATE
-        let res__ = try check(rfUndoGetState(handle, &pState_), "rfUndoGetState")
-        _ = res__
-        return pState_
-    }
-
-    /// Make an owner (a plugin, a script file). It is not current yet: see rfSetCurrentOwner.
-    public func createOwner(_ name: String) throws -> Owner {
-        let name_ = Array(name.utf8CString)
-        var pOwner_ = RfOwner()
-        let res__ = try check(rfCreateOwner(handle, name_, name_.count - 1, &pOwner_), "rfCreateOwner")
-        _ = res__
-        return Owner(pOwner_, context: self)
-    }
-
-    /// Remove everything the owner registered: its nodes are destroyed (with their children); the nodes of its types and components are destroyed, and the types stay known but draw nothing and get no callbacks until they are registered again; its stylesheets, property schemas, images, drawings, render targets, meshes and timers are removed. If it was current, the app (0) is current again. The handle becomes invalid.
-    @discardableResult public func destroyOwner(_ owner: RfOwner) throws -> Int32 {
-        let res__ = try check(rfDestroyOwner(handle, owner), "rfDestroyOwner")
-        return res__
-    }
-
-    // rfSetCurrentOwner: not wrapped by the rules, call the C function.
-    /// Hot reload, step 1: every named registration of the owner (types, components, stylesheets, schemas, images, drawings, targets, meshes, timers) is marked old, and the owner becomes current. Run the new code: what it registers again under the same name is kept in place. A type registered again keeps its id, and its existing nodes keep their instances and get the new callbacks (and failed widgets get another try). Nodes are never marked: keep or destroy them yourself (find them again with rfGetNodeById).
-    @discardableResult public func beginOwnerReload(_ owner: RfOwner) throws -> Int32 {
-        let res__ = try check(rfBeginOwnerReload(handle, owner), "rfBeginOwnerReload")
-        return res__
-    }
-
-    /// Hot reload, step 2: remove what is still marked old (the new code did not register it again), as rfDestroyOwner would. The app (0) is current again.
-    @discardableResult public func endOwnerReload(_ owner: RfOwner) throws -> Int32 {
-        let res__ = try check(rfEndOwnerReload(handle, owner), "rfEndOwnerReload")
-        return res__
-    }
-
-    /// A time budget for each callback into the owner's native widget types. A callback that takes longer adds a warning diagnostic. 0 (the default) measures nothing. It reports, it does not stop the callback: native code cannot be stopped from outside; a script host stops runaway scripts itself.
-    @discardableResult public func setOwnerBudget(_ owner: RfOwner, _ microseconds: UInt32) throws -> Int32 {
-        let res__ = try check(rfSetOwnerBudget(handle, owner, microseconds), "rfSetOwnerBudget")
-        return res__
-    }
-
-    /// Add a diagnostic to the context's list (a script host reports a script error with file and line). Allowed inside callbacks. The list keeps the last 256; older ones are dropped.
-    @discardableResult public func reportDiagnostic(_ pDiagnostic: Diagnostic) throws -> Int32 {
-        var pDiagnostic_ = RfDiagnostic()
-        pDiagnostic_.pNext = pDiagnostic.pNext
-        pDiagnostic_.severity = pDiagnostic.severity.c
-        pDiagnostic_.owner = pDiagnostic.owner
-        pDiagnostic_.node = pDiagnostic.node.handle
-        pDiagnostic_.type = pDiagnostic.type
-        let pDiagnostic_message_ = copyString(pDiagnostic.message)
-        defer { pDiagnostic_message_.0.deallocate() }
-        pDiagnostic_.message = UnsafePointer(pDiagnostic_message_.0)
-        pDiagnostic_.messageLength = pDiagnostic_message_.1
-        pDiagnostic_.sType = RF_STRUCTURE_TYPE_DIAGNOSTIC
-        let res__ = try check(rfReportDiagnostic(handle, &pDiagnostic_), "rfReportDiagnostic")
-        return res__
-    }
-
-    /// Take the oldest diagnostic, or RF_EMPTY when there is none.
-    public func nextDiagnostic() throws -> RfDiagnostic? {
-        var pDiagnostic_ = RfDiagnostic()
-        pDiagnostic_.sType = RF_STRUCTURE_TYPE_DIAGNOSTIC
-        let res__ = try check(rfNextDiagnostic(handle, &pDiagnostic_), "rfNextDiagnostic")
-        if res__ == Int32(RF_EMPTY.rawValue) { return nil }
-        return pDiagnostic_
-    }
-
-    /// Inside a complete, hover or signature callback of a script host: give an answer to its question. RF_ERROR_INVALID_ARGUMENT outside such a callback, or when the kind of the answer is not the kind of the question.
-    @discardableResult public func answerScriptQuery(_ pAnswer: RfScriptAnswer) throws -> Int32 {
-        var pAnswer_ = pAnswer
-        pAnswer_.sType = RF_STRUCTURE_TYPE_SCRIPT_ANSWER
-        let res__ = try check(rfAnswerScriptQuery(handle, &pAnswer_), "rfAnswerScriptQuery")
-        return res__
-    }
-
-    /// Register the host of the script sections of some MIME types. Do it before markup with such sections is loaded: a <script> whose type has no host is a load error that names the type. Each section gets an owner of its own (RfScriptInfo.owner), current during the host's callbacks, so unloading a document or a component removes what its script registered. RF_ERROR_INVALID_ARGUMENT when a type has a host already or load, unload or reload is NULL.
-    @discardableResult public func registerScriptHost(_ pInfo: RfScriptHostInfo) throws -> Int32 {
-        var pInfo_ = pInfo
-        pInfo_.sType = RF_STRUCTURE_TYPE_SCRIPT_HOST_INFO
-        let res__ = try check(rfRegisterScriptHost(handle, &pInfo_), "rfRegisterScriptHost")
-        return res__
-    }
-
-    /// Take the host of a MIME type out; its running sections are unloaded first (the unload callback). Call it before the host's language engine is shut down. rfDestroyContext calls no host callback. RF_EMPTY when the type has no host.
-    @discardableResult public func unregisterScriptHost(_ type: String) throws -> Int32 {
-        let type_ = Array(type.utf8CString)
-        let res__ = try check(rfUnregisterScriptHost(handle, type_, type_.count - 1), "rfUnregisterScriptHost")
-        return res__
-    }
-
-    /// The script sections, in the order they were loaded. Two-call idiom: pass NULL to get the count, then an array.
-    public func enumerateScripts() throws -> [RfScript] {
-        var pCount_: UInt32 = 0
-        _ = try check(rfEnumerateScripts(handle, &pCount_, nil), "rfEnumerateScripts")
-        var buf__ = [RfScript](repeating: RfScript(), count: Int(pCount_))
-        let res__ = try check(rfEnumerateScripts(handle, &pCount_, &buf__), "rfEnumerateScripts")
-        _ = res__
-        return Array(buf__.prefix(Int(pCount_)))
-    }
-
-    /// A script section: its type, text, place in its file, component or document, owner. RF_ERROR_INVALID_HANDLE when it is gone.
-    public func getScriptInfo(_ script: RfScript) throws -> RfScriptInfo {
-        var pInfo_ = RfScriptInfo()
-        pInfo_.sType = RF_STRUCTURE_TYPE_SCRIPT_INFO
-        let res__ = try check(rfGetScriptInfo(handle, script, &pInfo_), "rfGetScriptInfo")
-        _ = res__
-        return pInfo_
-    }
-
-    /// Give a script section a new text and reload it now (the host's reload callback, or load when it never built): what a code editor calls when the user stops typing. The markup file is not changed. RF_ERROR_PARSE when the host refuses the text: the old code keeps running and rfGetScriptDiagnostics says why.
-    @discardableResult public func reloadScript(_ script: RfScript, _ source: String) throws -> Int32 {
-        let source_ = Array(source.utf8CString)
-        let res__ = try check(rfReloadScript(handle, script, source_, source_.count - 1), "rfReloadScript")
-        return res__
-    }
-
-    /// For hosts: report a problem of a script section (a compiler error in load or reload, an error while it runs). It is kept with the section (rfGetScriptDiagnostics; a load or reload starts the list again), and added to the context's diagnostics (rfNextDiagnostic) with the file and the line in the file: for a script inside markup the line of the .rfml file. Allowed inside callbacks.
-    @discardableResult public func reportScriptDiagnostic(_ script: RfScript, _ pDiagnostic: ScriptDiagnostic) throws -> Int32 {
-        var pDiagnostic_ = RfScriptDiagnostic()
-        pDiagnostic_.pNext = pDiagnostic.pNext
-        pDiagnostic_.severity = pDiagnostic.severity.c
-        pDiagnostic_.line = pDiagnostic.line
-        pDiagnostic_.column = pDiagnostic.column
-        pDiagnostic_.node = pDiagnostic.node.handle
-        let pDiagnostic_message_ = copyString(pDiagnostic.message)
-        defer { pDiagnostic_message_.0.deallocate() }
-        pDiagnostic_.message = UnsafePointer(pDiagnostic_message_.0)
-        pDiagnostic_.messageLength = pDiagnostic_message_.1
-        pDiagnostic_.sType = RF_STRUCTURE_TYPE_SCRIPT_DIAGNOSTIC
-        let res__ = try check(rfReportScriptDiagnostic(handle, script, &pDiagnostic_), "rfReportScriptDiagnostic")
-        return res__
-    }
-
-    /// The problems of a section since its last load or reload, with places in the section's text (what an editor that shows the text marks in its gutter). Two-call idiom: pass NULL to get the count, then an array.
-    public func getScriptDiagnostics(_ script: RfScript) throws -> [RfScriptDiagnostic] {
-        var pCount_: UInt32 = 0
-        _ = try check(rfGetScriptDiagnostics(handle, script, &pCount_, nil), "rfGetScriptDiagnostics")
-        var buf__ = [RfScriptDiagnostic](repeating: RfScriptDiagnostic(), count: Int(pCount_))
-        let res__ = try check(rfGetScriptDiagnostics(handle, script, &pCount_, &buf__), "rfGetScriptDiagnostics")
-        _ = res__
-        return Array(buf__.prefix(Int(pCount_)))
-    }
-
-    /// Keep the artifacts of script hosts with a compile stage in this folder too (made when the first one is written), so that the next start of the app takes them from there and compiles nothing. Empty: in memory only.
-    @discardableResult public func setScriptCacheDirectory(_ path: String) throws -> Int32 {
-        let path_ = Array(path.utf8CString)
-        let res__ = try check(rfSetScriptCacheDirectory(handle, path_, path_.count - 1), "rfSetScriptCacheDirectory")
-        return res__
-    }
-
-    // rfCompileScripts: not wrapped by the rules, call the C function.
-    /// Let the script host of the code a code editor shows answer the editor's requests: the completion list, the doc beside it and on hover, and signature help come from its complete, hover and signature callbacks. rfCodeEditorNextEvent answers the requests before it gives the events to the app. A script of 0 and an empty file detach the editor. RF_EMPTY when no host takes the code.
-    @discardableResult public func codeEditorAttachScript(_ node: Node, _ pInfo: CodeEditorScriptInfo) throws -> Int32 {
-        var pInfo_ = RfCodeEditorScriptInfo()
-        pInfo_.pNext = pInfo.pNext
-        pInfo_.script = pInfo.script
-        let pInfo_file_ = copyString(pInfo.file)
-        defer { pInfo_file_.0.deallocate() }
-        pInfo_.file = UnsafePointer(pInfo_file_.0)
-        pInfo_.fileLength = pInfo_file_.1
-        pInfo_.sType = RF_STRUCTURE_TYPE_CODE_EDITOR_SCRIPT_INFO
-        let res__ = try check(rfCodeEditorAttachScript(handle, node.handle, &pInfo_), "rfCodeEditorAttachScript")
-        return res__
-    }
-
-    /// Serve the context as a language server on stdin and stdout until the client sends exit: completion, hover docs and colors for RFML markup and CSS from the context's registry, stylesheets and assets, and for the script files of the hosts' extensions the answers of the script hosts. What an app runs when an editor starts it with --language-server, so the editor completes against the running app. RF_SUCCESS when the client sent shutdown before exit, RF_ERROR_IO when the stream broke or ended.
-    @discardableResult public func runLanguageServer() throws -> Int32 {
-        let res__ = try check(rfRunLanguageServer(handle), "rfRunLanguageServer")
-        return res__
-    }
-
-    /// Run native widget types through the checklist of the engine's rules (RfWidgetRule), as the Rust tests do with rf_testkit::check_native_widgets. Each check makes a new context with the default fonts, lets setup register the types in it, shows the widget as <type id="w" style="width: 240; height: 120"/> and drives it with input; it takes a while, so run it after a change, not in every frame. Two-call idiom: the first call (pProblems NULL) runs the checks and keeps the problems, the next one copies them. A count of 0: every type keeps every rule.
-    public func checkNativeWidgets(_ pInfo: RfWidgetCheckInfo) throws -> [RfWidgetProblem] {
-        var pInfo_ = pInfo
-        pInfo_.sType = RF_STRUCTURE_TYPE_WIDGET_CHECK_INFO
-        var pCount_: UInt32 = 0
-        _ = try check(rfCheckNativeWidgets(handle, &pInfo_, &pCount_, nil), "rfCheckNativeWidgets")
-        var buf__ = [RfWidgetProblem](repeating: RfWidgetProblem(), count: Int(pCount_))
-        let res__ = try check(rfCheckNativeWidgets(handle, &pInfo_, &pCount_, &buf__), "rfCheckNativeWidgets")
-        _ = res__
-        return Array(buf__.prefix(Int(pCount_)))
-    }
-
     /// Start a timer: after intervalMs an RF_ACTION_TIMER action with this name comes from rfNextAction (rfUpdate queues it; rfRun wakes up for it). repeat: again every intervalMs until rfCancelTimer. A timer with the same name is replaced.
     @discardableResult public func setTimer(_ name: String, _ intervalMs: UInt32, _ `repeat`: RfBool32) throws -> Int32 {
         let name_ = Array(name.utf8CString)
-        let res__ = try check(rfSetTimer(handle, name_, name_.count - 1, intervalMs, `repeat`), "rfSetTimer")
+        let res__ = try ui.check(rfSetTimer(ui.handle, name_, name_.count - 1, intervalMs, `repeat`), "rfSetTimer")
         return res__
     }
 
@@ -4160,397 +2942,150 @@ public final class Context {
     public func setTimerAsync(_ name: String, _ intervalMs: UInt32, _ `repeat`: RfBool32) async throws -> ActionAnswer {
         let r = try setTimer(name, intervalMs, `repeat`)
         _ = r
-        return try await pending.wait(done: Int32(truncatingIfNeeded: RF_ACTION_TIMER.rawValue), fail: -1, key: keyBytes(name)) { keyBytes(String(decoding: UnsafeRawBufferPointer(start: $0.name, count: $0.nameLength), as: UTF8.self)) }
+        return try await ui.pending.wait(done: Int32(truncatingIfNeeded: RF_ACTION_TIMER.rawValue), fail: -1, key: keyBytes(name)) { keyBytes(String(decoding: UnsafeRawBufferPointer(start: $0.name, count: $0.nameLength), as: UTF8.self)) }
     }
 
     /// Stop the timer with this name. RF_EMPTY when there is none.
     @discardableResult public func cancelTimer(_ name: String) throws -> Int32 {
         let name_ = Array(name.utf8CString)
-        let res__ = try check(rfCancelTimer(handle, name_, name_.count - 1), "rfCancelTimer")
+        let res__ = try ui.check(rfCancelTimer(ui.handle, name_, name_.count - 1), "rfCancelTimer")
         return res__
     }
 
-    /// Install a plugin that is linked into the app: make its owner, make it current and call install. RF_ERROR_INVALID_ARGUMENT when a plugin with that name is there already; the result of install when it fails (then nothing of it stays).
-    @discardableResult public func installPlugin(_ pInfo: RfPluginInfo) throws -> Int32 {
-        var pInfo_ = pInfo
-        pInfo_.sType = RF_STRUCTURE_TYPE_PLUGIN_INFO
-        let res__ = try check(rfInstallPlugin(handle, &pInfo_), "rfInstallPlugin")
-        return res__
+    /// The first node, in tree order, that matches a CSS selector list ('.row > text, #save'). With a scope node only its descendants are searched; scope 0 searches the tree from the root, the root included. State pseudo-classes (:hover, :focus, :checked) see the current input state. Node 0 and RF_EMPTY when nothing matches; RF_ERROR_PARSE for a bad selector.
+    public func querySelector(_ selectors: String) throws -> Node {
+        let selectors_ = Array(selectors.utf8CString)
+        var pNode_ = RfNode()
+        let res__ = try ui.check(rfQuerySelector(ui.handle, 0, selectors_, selectors_.count - 1, &pNode_), "rfQuerySelector")
+        _ = res__
+        return Node(pNode_, ui)
     }
 
-    // rfLoadPlugins: not wrapped by the rules, call the C function.
-    /// Unload a plugin: its uninstall, then its owner is destroyed (its nodes, types, providers and functions go). Its library stays loaded until the process ends: the render thread and the image workers may still run its code for a moment. RF_EMPTY when no plugin has that name.
-    @discardableResult public func unloadPlugin(_ name: String) throws -> Int32 {
-        let name_ = Array(name.utf8CString)
-        let res__ = try check(rfUnloadPlugin(handle, name_, name_.count - 1), "rfUnloadPlugin")
-        return res__
-    }
-
-    /// Hot reload a plugin: open its library file again (a plugin that is linked into the app: the same code) and call install with reload set, between rfBeginOwnerReload and rfEndOwnerReload. What install registers again stays in place, with the new code; the rest goes. The file is opened from a copy, so the new build runs; the old library stays loaded until the process ends. When the new library cannot be opened or install fails, the old code stays and the error is returned. RF_ERROR_INVALID_ARGUMENT when no plugin has that name.
-    @discardableResult public func reloadPlugin(_ name: String) throws -> Int32 {
-        let name_ = Array(name.utf8CString)
-        let res__ = try check(rfReloadPlugin(handle, name_, name_.count - 1), "rfReloadPlugin")
-        return res__
-    }
-
-    /// The plugins that are loaded, in the order they were loaded. Two-call idiom: pass NULL to get the count, then an array.
-    public func enumeratePlugins() throws -> [RfPluginState] {
+    /// All nodes that match a CSS selector list, in tree order (scope as in rfQuerySelector). Two-call idiom; each call matches again, so pass a large array to match once.
+    public func querySelectorAll(_ selectors: String) throws -> [Node] {
+        let selectors_ = Array(selectors.utf8CString)
         var pCount_: UInt32 = 0
-        _ = try check(rfEnumeratePlugins(handle, &pCount_, nil), "rfEnumeratePlugins")
-        var buf__ = [RfPluginState](repeating: RfPluginState(), count: Int(pCount_))
-        let res__ = try check(rfEnumeratePlugins(handle, &pCount_, &buf__), "rfEnumeratePlugins")
+        _ = try ui.check(rfQuerySelectorAll(ui.handle, 0, selectors_, selectors_.count - 1, &pCount_, nil), "rfQuerySelectorAll")
+        var buf__ = [RfNode](repeating: RfNode(), count: Int(pCount_))
+        let res__ = try ui.check(rfQuerySelectorAll(ui.handle, 0, selectors_, selectors_.count - 1, &pCount_, &buf__), "rfQuerySelectorAll")
         _ = res__
-        return Array(buf__.prefix(Int(pCount_)))
+        return buf__.prefix(Int(pCount_)).map { Node($0, ui) }
     }
 
-    /// Add a function for script hosts and other bindings that find functions at run time. It belongs to the current owner: it goes with the plugin, and a hot reload that registers it again replaces it. A function with the same name is replaced. RF_ERROR_INVALID_ARGUMENT for an empty name, a NULL call or a type a script cannot give.
-    @discardableResult public func registerFunction(_ pInfo: RfFunctionInfo) throws -> Int32 {
-        var pInfo_ = pInfo
-        pInfo_.sType = RF_STRUCTURE_TYPE_FUNCTION_INFO
-        let res__ = try check(rfRegisterFunction(handle, &pInfo_), "rfRegisterFunction")
+    /// Data the markup shows (signals), watches and live store queries.
+    public var data: UiData { UiData(ui: self) }
+
+    /// The undo stack of the context.
+    public var undo: UiUndo { UiUndo(ui: self) }
+
+    /// Stylesheets, skins, the color scheme and the look of text (like `document.styleSheets`).
+    public var styles: UiStyles { UiStyles(ui: self) }
+
+    /// Files, images, SVGs, drawings and markup components: where they come from and the image cache.
+    public var assets: UiAssets { UiAssets(ui: self) }
+
+    /// Render targets: images the app or a 3D scene draws into (like a canvas).
+    public var targets: UiTargets { UiTargets(ui: self) }
+
+    /// Languages, the locale and formatting of numbers and times (like `Intl`).
+    public var locale: UiLocale { UiLocale(ui: self) }
+
+    /// Editable content: commands, the selection and beforeinput (like `execCommand` and `Selection`).
+    public var editing: UiEditing { UiEditing(ui: self) }
+
+    /// Motion values, transitions and view transitions (like the Web Animations API).
+    public var motion: UiMotion { UiMotion(ui: self) }
+
+    /// Resize, intersection and mutation observers.
+    public var observers: UiObservers { UiObservers(ui: self) }
+
+    /// The router: the URL and the route of the app (like `location` and `history`).
+    public var router: UiRouter { UiRouter(ui: self) }
+
+    /// Requests, sockets and cancel groups (like `fetch`, `WebSocket` and `AbortController`).
+    public var net: UiNet { UiNet(ui: self) }
+
+    /// The key/value store of the app (like `localStorage`).
+    public var storage: UiStorage { UiStorage(ui: self) }
+
+    /// Documents that are not trusted, in a sandbox (like an iframe).
+    public var documents: UiDocuments { UiDocuments(ui: self) }
+
+    /// The engine under the document: types, plugins, scripts and owners.
+    public var engine: UiEngine { UiEngine(ui: self) }
+
+    /// Developer tools: the inspector, checks, dumps, the debug overlay, the mode, diagnostics, the language server.
+    public var tools: UiTools { UiTools(ui: self) }
+
+}
+
+/// Data the markup shows (signals), watches and live store queries. (`ui.data`)
+public struct UiData {
+    let ui: Context
+
+    /// Apply writes of signals as one step, in order. The readers of the signals (bound properties, expressions, repeats, watches) follow at the next rfUpdate; a value that a bound property cannot take is a warning there. On the owner thread the values are stored at once. From another thread the writes are queued (RF_QUEUED) and applied together at the next rfUpdate, so a frame never shows half of them; the app's loop is woken. RF_ERROR_INVALID_ARGUMENT for a path that is no signal path, a write to an env.* signal or to a computed signal, an expression that does not parse; rfGetLastError says which.
+    @discardableResult public func write(_ pWrites: [RfSignalWrite]) throws -> Int32 {
+        let res__ = try ui.check(rfWriteSignals(ui.handle, pWrites, UInt32(truncatingIfNeeded: pWrites.count)), "rfWriteSignals")
         return res__
     }
 
-    /// The functions plugins added, in the order they were added. A script host binds them after it loads plugins, and again after a reload. Two-call idiom: pass NULL to get the count, then an array.
-    public func enumerateFunctions() throws -> [RfFunctionInfo] {
-        var pCount_: UInt32 = 0
-        _ = try check(rfEnumerateFunctions(handle, &pCount_, nil), "rfEnumerateFunctions")
-        var buf__ = [RfFunctionInfo](repeating: RfFunctionInfo(), count: Int(pCount_))
-        let res__ = try check(rfEnumerateFunctions(handle, &pCount_, &buf__), "rfEnumerateFunctions")
-        _ = res__
-        return Array(buf__.prefix(Int(pCount_)))
-    }
-
-    /// A function plugins added, by its name. RF_EMPTY when there is none.
-    public func findFunction(_ name: String) throws -> RfFunctionInfo? {
-        let name_ = Array(name.utf8CString)
-        var pInfo_ = RfFunctionInfo()
-        pInfo_.sType = RF_STRUCTURE_TYPE_FUNCTION_INFO
-        let res__ = try check(rfFindFunction(handle, name_, name_.count - 1, &pInfo_), "rfFindFunction")
+    /// Read a signal by its path, also a computed one (it is computed now when it is stale). '<list>.length' is the number of rows of a list. RF_EMPTY: the signal has no value. A string is valid until the signal changes.
+    public func get(_ path: String) throws -> RfValue? {
+        let path_ = Array(path.utf8CString)
+        var pValue_ = RfValue()
+        let res__ = try ui.check(rfGetSignal(ui.handle, path_, path_.count - 1, &pValue_), "rfGetSignal")
         if res__ == Int32(RF_EMPTY.rawValue) { return nil }
-        return pInfo_
+        return pValue_
     }
 
-    /// Add a text provider as a face of a family. Text with that font-family is laid out and drawn through its callbacks. It belongs to the current owner: unloading the plugin takes the face out, and text falls back to the other faces. RF_ERROR_INVALID_ARGUMENT for an empty family, a NULL glyph, advance or outline callback, or a glyph count above 65535.
-    @discardableResult public func addTextProvider(_ pInfo: RfTextProviderInfo) throws -> Int32 {
-        var pInfo_ = pInfo
-        pInfo_.sType = RF_STRUCTURE_TYPE_TEXT_PROVIDER_INFO
-        let res__ = try check(rfAddTextProvider(handle, &pInfo_), "rfAddTextProvider")
-        return res__
-    }
-
-    /// Add an image decoder or encoder (or both). Images of its format then load like the built-in ones (src, rfLoadImage), and rfRenderToImage writes its extension. It belongs to the current owner: unloading the plugin takes it out and brings a built-in codec with the same id back. RF_ERROR_INVALID_ARGUMENT for an empty id, no extension, or neither decode nor encode.
-    @discardableResult public func addImageProvider(_ pInfo: RfImageProviderInfo) throws -> Int32 {
-        var pInfo_ = pInfo
-        pInfo_.sType = RF_STRUCTURE_TYPE_IMAGE_PROVIDER_INFO
-        let res__ = try check(rfAddImageProvider(handle, &pInfo_), "rfAddImageProvider")
-        return res__
-    }
-
-    /// Keep a mesh under a name for the draws of rfSetTargetScene. The same name again replaces it (scenes set before keep the old one). The data is copied.
-    @discardableResult public func createMesh(_ name: String, _ pVertices: [RfMeshVertex], _ pIndices: [UInt32]) throws -> Int32 {
-        let name_ = Array(name.utf8CString)
-        let res__ = try check(rfCreateMesh(handle, name_, name_.count - 1, pVertices, UInt32(truncatingIfNeeded: pVertices.count), pIndices, UInt32(truncatingIfNeeded: pIndices.count)), "rfCreateMesh")
-        return res__
-    }
-
-    /// Forget a mesh. Scenes set before keep it until they are replaced. RF_EMPTY when there is no mesh of that name.
-    @discardableResult public func destroyMesh(_ name: String) throws -> Int32 {
-        let name_ = Array(name.utf8CString)
-        let res__ = try check(rfDestroyMesh(handle, name_, name_.count - 1), "rfDestroyMesh")
-        return res__
-    }
-
-    /// Fill the render target with a 3D scene. When a window drawn by the GPU shows the context, the GPU draws it (into the target, before the frame that shows it); otherwise the CPU draws the same picture now, into pixels under the target's name. Without the CPU renderer (RF_FEATURE_CPU_RENDERER_BIT) that case returns RF_ERROR_FEATURE_NOT_PRESENT. Call it again when anything in the scene changes.
-    @discardableResult public func setTargetScene(_ name: String, _ pScene: RfScene3d, _ pDraws: [RfDraw3d]) throws -> Int32 {
-        let name_ = Array(name.utf8CString)
-        var pScene_ = pScene
-        pScene_.sType = RF_STRUCTURE_TYPE_SCENE_3D
-        let res__ = try check(rfSetTargetScene(handle, name_, name_.count - 1, &pScene_, pDraws, UInt32(truncatingIfNeeded: pDraws.count)), "rfSetTargetScene")
-        return res__
-    }
-
-    /// Let app code fill a render target with the GPU API's own handles (bring your own engine). Needs a window drawn by the GPU that shows the context (else RF_ERROR_FEATURE_NOT_PRESENT: draw with rfSetTargetScene or rfSetImage instead).
-    @discardableResult public func setTargetRenderer(_ name: String, _ renderer: TargetRenderHandler?) throws -> Int32 {
-        let name_ = Array(name.utf8CString)
-        let renderer_box = renderer.map { CallbackBox($0) }
-        let renderer_c: RfTargetRenderFn = { u, a0 in Unmanaged<CallbackBox<TargetRenderHandler>>.fromOpaque(u!).takeUnretainedValue().fn(a0) }
-        let res__ = try check(rfSetTargetRenderer(handle, name_, name_.count - 1, renderer_box == nil ? nil : renderer_c, renderer_box.map { Unmanaged.passUnretained($0).toOpaque() }), "rfSetTargetRenderer")
-        callbacks["rfSetTargetRenderer"] = renderer_box
-        return res__
-    }
-
-    /// The picture of an app renderer changed: call it again in the next frame that shows the target. Does nothing without a GPU window.
-    @discardableResult public func markTargetDirty(_ name: String) throws -> Int32 {
-        let name_ = Array(name.utf8CString)
-        let res__ = try check(rfMarkTargetDirty(handle, name_, name_.count - 1), "rfMarkTargetDirty")
-        return res__
-    }
-
-    /// Make a cancel group. Give it to the work that should stop together (RfFetchInfo.cancelGroup); stop it all with rfCancel.
-    public func createCancelGroup(_ pInfo: CancelGroupInfo) throws -> CancelGroup {
-        var pInfo_ = RfCancelGroupInfo()
-        pInfo_.pNext = pInfo.pNext
-        pInfo_.parent = pInfo.parent
-        pInfo_.node = pInfo.node.handle
-        pInfo_.timeoutMs = pInfo.timeoutMs
-        pInfo_.sType = RF_STRUCTURE_TYPE_CANCEL_GROUP_INFO
-        var pGroup_ = RfCancelGroup()
-        let res__ = try check(rfCreateCancelGroup(handle, &pInfo_, &pGroup_), "rfCreateCancelGroup")
-        _ = res__
-        return CancelGroup(pGroup_, context: self)
-    }
-
-    /// End a cancel group (controller.abort()): its requests stop with RF_NET_ERROR_CANCELLED and its child groups end. A group that ended keeps its first reason.
-    @discardableResult public func cancel(_ group: RfCancelGroup) throws -> Int32 {
-        let res__ = try check(rfCancel(handle, group), "rfCancel")
-        return res__
-    }
-
-    /// Why a group ended (signal.reason), or RF_CANCEL_REASON_NONE while it runs.
-    public func getCancelReason(_ group: RfCancelGroup) throws -> RfCancelReason {
-        var pReason_ = RfCancelReason(rawValue: 0)
-        let res__ = try check(rfGetCancelReason(handle, group, &pReason_), "rfGetCancelReason")
-        _ = res__
-        return pReason_
-    }
-
-    /// Forget a group handle. Work that uses the group keeps it: it can still end through its parent, its node or its time limit. The handle becomes invalid.
-    @discardableResult public func destroyCancelGroup(_ group: RfCancelGroup) throws -> Int32 {
-        let res__ = try check(rfDestroyCancelGroup(handle, group), "rfDestroyCancelGroup")
-        return res__
-    }
-
-    /// Make an observer (new ResizeObserver, new IntersectionObserver). Then give it nodes with rfObserve. RF_ERROR_INVALID_ARGUMENT for a rootMargin that does not parse, a threshold outside 0 to 1, or a root or owner that does not exist.
-    public func createObserver(_ pInfo: RfObserverInfo) throws -> Observer {
-        var pInfo_ = pInfo
-        pInfo_.sType = RF_STRUCTURE_TYPE_OBSERVER_INFO
-        var pObserver_ = RfObserver()
-        let res__ = try check(rfCreateObserver(handle, &pInfo_, &pObserver_), "rfCreateObserver")
-        _ = res__
-        return Observer(pObserver_, context: self)
-    }
-
-    /// Watch a node (observer.observe). The first entry for it comes after the next layout, whatever its size or place. A node that is destroyed is no longer watched. Observing a node again does nothing.
-    @discardableResult public func observe(_ observer: RfObserver, _ node: Node) throws -> Int32 {
-        let res__ = try check(rfObserve(handle, observer, node.handle), "rfObserve")
-        return res__
-    }
-
-    /// Stop watching a node (observer.unobserve). RF_EMPTY when the observer did not watch it.
-    @discardableResult public func unobserve(_ observer: RfObserver, _ node: Node) throws -> Int32 {
-        let res__ = try check(rfUnobserve(handle, observer, node.handle), "rfUnobserve")
-        return res__
-    }
-
-    /// Stop watching all nodes (observer.disconnect). The observer can watch nodes again.
-    @discardableResult public func disconnectObserver(_ observer: RfObserver) throws -> Int32 {
-        let res__ = try check(rfDisconnectObserver(handle, observer), "rfDisconnectObserver")
-        return res__
-    }
-
-    /// End an observer: it watches nothing and its entries that were not taken are dropped. The handle becomes invalid.
-    @discardableResult public func destroyObserver(_ observer: RfObserver) throws -> Int32 {
-        let res__ = try check(rfDestroyObserver(handle, observer), "rfDestroyObserver")
-        return res__
-    }
-
-    /// Take the next entry of the observers, or RF_EMPTY. rfUpdate makes them: one per node whose size or view changed in that frame, by observer and in document order.
-    public func nextObserverEntry() throws -> RfObserverEntry? {
-        var pEntry_ = RfObserverEntry()
-        pEntry_.sType = RF_STRUCTURE_TYPE_OBSERVER_ENTRY
-        let res__ = try check(rfNextObserverEntry(handle, &pEntry_), "rfNextObserverEntry")
-        if res__ == Int32(RF_EMPTY.rawValue) { return nil }
-        return pEntry_
-    }
-
-    // rfFetch: not wrapped by the rules, call the C function.
-    /// Where a request is now: type is DONE once it ended.
-    public func fetchGetState(_ fetch: RfFetch) throws -> RfFetchEvent {
-        var pState_ = RfFetchEvent()
-        pState_.sType = RF_STRUCTURE_TYPE_FETCH_EVENT
-        let res__ = try check(rfFetchGetState(handle, fetch, &pState_), "rfFetchGetState")
-        _ = res__
-        return pState_
-    }
-
-    /// A header of the response: the first one with this name (in any case). RF_EMPTY when there is none (or no head yet). Valid until the next call of this function.
-    public func fetchGetHeader(_ fetch: RfFetch, _ name: String) throws -> String {
-        let name_ = Array(name.utf8CString)
-        var pValue_: UnsafePointer<CChar>? = nil
-        var pValue_n = 0
-        let res__ = try check(rfFetchGetHeader(handle, fetch, name_, name_.count - 1, &pValue_, &pValue_n), "rfFetchGetHeader")
-        _ = res__
-        return String(decoding: UnsafeRawBufferPointer(start: pValue_, count: pValue_n), as: UTF8.self)
-    }
-
-    // rfFetchGetBody: not wrapped by the rules, call the C function.
-    // rfFetchGetData: not wrapped by the rules, call the C function.
-    /// Stop a request: it ends with RF_NET_ERROR_CANCELLED (a finished one stays as it is).
-    @discardableResult public func fetchCancel(_ fetch: RfFetch) throws -> Int32 {
-        let res__ = try check(rfFetchCancel(handle, fetch), "rfFetchCancel")
-        return res__
-    }
-
-    /// Forget a request: it is cancelled when it runs, its response is freed and freeData is called. The handle becomes invalid.
-    @discardableResult public func fetchRelease(_ fetch: RfFetch) throws -> Int32 {
-        let res__ = try check(rfFetchRelease(handle, fetch), "rfFetchRelease")
-        return res__
-    }
-
-    // rfSocketOpen: not wrapped by the rules, call the C function.
-    /// Take the next event of a socket that has no callback. RF_EMPTY when there is none.
-    public func socketNextEvent(_ socket: RfSocket) throws -> RfSocketEvent? {
-        var pEvent_ = RfSocketEvent()
-        pEvent_.sType = RF_STRUCTURE_TYPE_SOCKET_EVENT
-        let res__ = try check(rfSocketNextEvent(handle, socket, &pEvent_), "rfSocketNextEvent")
-        if res__ == Int32(RF_EMPTY.rawValue) { return nil }
-        return pEvent_
-    }
-
-    // rfSocketGetData: not wrapped by the rules, call the C function.
-    /// Where a socket is.
-    public func socketGetState(_ socket: RfSocket) throws -> RfSocketState {
-        var pState_ = RfSocketState(rawValue: 0)
-        let res__ = try check(rfSocketGetState(handle, socket, &pState_), "rfSocketGetState")
-        _ = res__
-        return pState_
-    }
-
-    /// Send a WebSocket message: text (UTF-8) or binary. It is queued and sent by a worker thread. RF_ERROR_INVALID_ARGUMENT for an event source or text that is not UTF-8; RF_EMPTY when the socket is closed.
-    @discardableResult public func socketSend(_ socket: RfSocket, _ pData: [UInt8], _ binary: RfBool32) throws -> Int32 {
-        let res__ = try check(rfSocketSend(handle, socket, pData, pData.count, binary), "rfSocketSend")
-        return res__
-    }
-
-    /// Send a WebSocket ping (at most 125 bytes); RF_SOCKET_EVENT_PONG answers. Where the OS stack cannot send pings (WinHTTP, the web) an RF_SOCKET_EVENT_ERROR follows.
-    @discardableResult public func socketPing(_ socket: RfSocket, _ pData: [UInt8]) throws -> Int32 {
-        let res__ = try check(rfSocketPing(handle, socket, pData, pData.count), "rfSocketPing")
-        return res__
-    }
-
-    /// Close a socket: a WebSocket sends a close frame (code 1000, or 3000 to 4999; reason at most 123 bytes) and RF_SOCKET_EVENT_CLOSE follows when the server answered; an event source stops at once.
-    @discardableResult public func socketClose(_ socket: RfSocket, _ code: UInt32, _ reason: String) throws -> Int32 {
-        let reason_ = Array(reason.utf8CString)
-        let res__ = try check(rfSocketClose(handle, socket, code, reason_, reason_.count - 1), "rfSocketClose")
-        return res__
-    }
-
-    /// Forget a socket: it is closed (code 1001, going away) when it is open, and freeData is called. The handle becomes invalid.
-    @discardableResult public func socketRelease(_ socket: RfSocket) throws -> Int32 {
-        let res__ = try check(rfSocketRelease(handle, socket), "rfSocketRelease")
-        return res__
-    }
-
-    /// Open the key/value store of the app (like localStorage): a file in the app's settings folder, or the page's localStorage on the web. Other rfStorage calls of the context use it. RF_ERROR_IO when the file cannot be read.
-    @discardableResult public func storageOpen(_ appName: String) throws -> Int32 {
-        let appName_ = Array(appName.utf8CString)
-        let res__ = try check(rfStorageOpen(handle, appName_, appName_.count - 1), "rfStorageOpen")
-        return res__
-    }
-
-    /// The value of a key. RF_EMPTY when the key is not there. Valid until the next call of this function. RF_ERROR_INVALID_ARGUMENT before rfStorageOpen.
-    public func storageGetItem(_ key: String) throws -> String {
-        let key_ = Array(key.utf8CString)
-        var pValue_: UnsafePointer<CChar>? = nil
-        var pValue_n = 0
-        let res__ = try check(rfStorageGetItem(handle, key_, key_.count - 1, &pValue_, &pValue_n), "rfStorageGetItem")
-        _ = res__
-        return String(decoding: UnsafeRawBufferPointer(start: pValue_, count: pValue_n), as: UTF8.self)
-    }
-
-    /// Store a value (the file is written at once). RF_ERROR_IO when it cannot be written or the store would hold more than 5 MiB.
-    @discardableResult public func storageSetItem(_ key: String, _ value: String) throws -> Int32 {
-        let key_ = Array(key.utf8CString)
-        let value_ = Array(value.utf8CString)
-        let res__ = try check(rfStorageSetItem(handle, key_, key_.count - 1, value_, value_.count - 1), "rfStorageSetItem")
-        return res__
-    }
-
-    /// Remove a key. RF_EMPTY when it was not there.
-    @discardableResult public func storageRemoveItem(_ key: String) throws -> Int32 {
-        let key_ = Array(key.utf8CString)
-        let res__ = try check(rfStorageRemoveItem(handle, key_, key_.count - 1), "rfStorageRemoveItem")
-        return res__
-    }
-
-    /// Remove every key.
-    @discardableResult public func storageClear() throws -> Int32 {
-        let res__ = try check(rfStorageClear(handle), "rfStorageClear")
-        return res__
-    }
-
-    /// The key at an index (0 to the count less one, in sorted order natively). RF_EMPTY past the end. Valid until the next call of this function.
-    public func storageGetKey(_ index: UInt32) throws -> String {
-        var pKey_: UnsafePointer<CChar>? = nil
-        var pKey_n = 0
-        let res__ = try check(rfStorageGetKey(handle, index, &pKey_, &pKey_n), "rfStorageGetKey")
-        _ = res__
-        return String(decoding: UnsafeRawBufferPointer(start: pKey_, count: pKey_n), as: UTF8.self)
-    }
-
-    /// How many keys the store has.
-    public func storageGetCount() throws -> UInt32 {
-        var pCount_ = UInt32()
-        let res__ = try check(rfStorageGetCount(handle, &pCount_), "rfStorageGetCount")
-        _ = res__
-        return pCount_
-    }
-
-    /// Start the router, go to a URL, or move in the history. RF_EMPTY when there is nothing to go to (no such entry, a URL of another scheme); a URL that no route matches shows nothing and gives RF_SUCCESS (RfRouteInfo.found says so). An RF_ACTION_NAVIGATE action follows a move.
-    @discardableResult public func navigate(_ pInfo: NavigateInfo) throws -> Int32 {
-        var pInfo_ = RfNavigateInfo()
+    /// Watch a signal, the signals below a prefix, or the value of an expression. With a callback, the callback is called in rfUpdate. Without one (NULL), the changes wait for rfNextSignalChange: for hosts that poll. RF_ERROR_INVALID_ARGUMENT for a text that is no path or an expression that does not parse.
+    public func createWatch(_ pInfo: WatchInfo, _ callback: WatchHandler?) throws -> Watch {
+        var pInfo_ = RfWatchInfo()
         pInfo_.pNext = pInfo.pNext
         pInfo_.kind = pInfo.kind.c
-        let pInfo_url_ = pInfo.url.map { copyString($0) }
-        defer { pInfo_url_?.0.deallocate() }
-        pInfo_.url = pInfo_url_.map { UnsafePointer($0.0) }
-        pInfo_.urlLength = pInfo_url_?.1 ?? 0
-        let pInfo_scheme_ = pInfo.scheme.map { copyString($0) }
-        defer { pInfo_scheme_?.0.deallocate() }
-        pInfo_.scheme = pInfo_scheme_.map { UnsafePointer($0.0) }
-        pInfo_.schemeLength = pInfo_scheme_?.1 ?? 0
-        pInfo_.delta = pInfo.delta
-        pInfo_.sType = RF_STRUCTURE_TYPE_NAVIGATE_INFO
-        let res__ = try check(rfNavigate(handle, &pInfo_), "rfNavigate")
+        let pInfo_text_ = copyString(pInfo.text)
+        defer { pInfo_text_.0.deallocate() }
+        pInfo_.text = UnsafePointer(pInfo_text_.0)
+        pInfo_.textLength = pInfo_text_.1
+        pInfo_.sType = RF_STRUCTURE_TYPE_WATCH_INFO
+        let callback_box = callback.map { CallbackBox($0) }
+        let callback_c: RfWatchFn = { u, a0 in Unmanaged<CallbackBox<WatchHandler>>.fromOpaque(u!).takeUnretainedValue().fn(a0) }
+        var pWatch_ = RfWatch()
+        let res__ = try ui.check(rfCreateWatch(ui.handle, &pInfo_, callback_box == nil ? nil : callback_c, callback_box.map { Unmanaged.passUnretained($0).toOpaque() }, &pWatch_), "rfCreateWatch")
+        ui.callbacks["rfCreateWatch#\(pWatch_)"] = callback_box
+        _ = res__
+        return Watch(pWatch_, context: ui)
+    }
+
+    /// End a watch. Its callback is not called again, and its queued changes are dropped. RF_ERROR_INVALID_HANDLE for a watch that is not there.
+    @discardableResult public func destroyWatch(_ watch: RfWatch) throws -> Int32 {
+        let res__ = try ui.check(rfDestroyWatch(ui.handle, watch), "rfDestroyWatch")
         return res__
     }
 
-    /// Where the app is: the URL, the route, the history. Its texts are valid until the next navigation. RF_EMPTY before RF_NAVIGATE_START.
-    public func getRoute() throws -> RfRouteInfo? {
-        var pInfo_ = RfRouteInfo()
-        pInfo_.sType = RF_STRUCTURE_TYPE_ROUTE_INFO
-        let res__ = try check(rfGetRoute(handle, &pInfo_), "rfGetRoute")
+    /// Take the oldest change of the watches that have no callback, or RF_EMPTY. Its strings are valid until the next rfNextSignalChange.
+    public func nextChange() throws -> RfSignalChange? {
+        var pChange_ = RfSignalChange()
+        pChange_.sType = RF_STRUCTURE_TYPE_SIGNAL_CHANGE
+        let res__ = try ui.check(rfNextSignalChange(ui.handle, &pChange_), "rfNextSignalChange")
         if res__ == Int32(RF_EMPTY.rawValue) { return nil }
-        return pInfo_
+        return pChange_
     }
 
-    /// Choose the language of the texts and the locale of numbers and dates, or go back to the system's. Every text and every expression that uses them follows at the next rfUpdate. RF_ERROR_INVALID_ARGUMENT when no loaded language table matches the language tag (rfGetLastError lists the loaded ones). The same as Ui::set_locale in Rust.
-    @discardableResult public func setLocale(_ pInfo: LocaleInfo) throws -> Int32 {
-        var pInfo_ = RfLocaleInfo()
-        pInfo_.pNext = pInfo.pNext
-        let pInfo_language_ = pInfo.language.map { copyString($0) }
-        defer { pInfo_language_?.0.deallocate() }
-        pInfo_.language = pInfo_language_.map { UnsafePointer($0.0) }
-        pInfo_.languageLength = pInfo_language_?.1 ?? 0
-        let pInfo_format_ = pInfo.format.map { copyString($0) }
-        defer { pInfo_format_?.0.deallocate() }
-        pInfo_.format = pInfo_format_.map { UnsafePointer($0.0) }
-        pInfo_.formatLength = pInfo_format_?.1 ?? 0
-        pInfo_.sType = RF_STRUCTURE_TYPE_LOCALE_INFO
-        let res__ = try check(rfSetLocale(handle, &pInfo_), "rfSetLocale")
-        return res__
-    }
-
-    /// Write a number, a time, a range of times, a relative time, a plural form or a list as JavaScript's Intl does, in a locale. RF_ERROR_INVALID_ARGUMENT for options that Intl refuses or that do not parse (rfGetLastError says which). The text is valid until the next rfFormat.
-    public func format(_ pInfo: RfFormatInfo) throws -> String {
-        var pInfo_ = pInfo
-        pInfo_.sType = RF_STRUCTURE_TYPE_FORMAT_INFO
+    /// The signals as text: one line per signal with its value, and under it who reads it (a property of a node, an expression, a computed signal, a watch). It shows why something did or did not update. Valid until the next dump call.
+    public func dump() throws -> String {
         var pText_: UnsafePointer<CChar>? = nil
         var pText_n = 0
-        let res__ = try check(rfFormat(handle, &pInfo_, &pText_, &pText_n), "rfFormat")
+        let res__ = try ui.check(rfDumpSignals(ui.handle, &pText_, &pText_n), "rfDumpSignals")
         _ = res__
         return String(decoding: UnsafeRawBufferPointer(start: pText_, count: pText_n), as: UTF8.self)
+    }
+
+    /// Keep a property schema under a name: what an app object's properties are (categories with typed fields). A property grid widget shows it (<property-grid schema='name'/>) and follows when the name gets another schema. The same as Ui::set_schema in Rust.
+    @discardableResult public func setPropertySchema(_ name: String, _ pFields: [RfPropertyField]) throws -> Int32 {
+        let name_ = Array(name.utf8CString)
+        let res__ = try ui.check(rfSetPropertySchema(ui.handle, name_, name_.count - 1, pFields, UInt32(truncatingIfNeeded: pFields.count)), "rfSetPropertySchema")
+        return res__
     }
 
     /// Show a live query in a context: a data list, a data grid or a tree view. Each rfUpdate (and each frame of a window) applies the query's changes to it, touching only the rows that changed. The view stops when the query is destroyed.
@@ -4568,12 +3103,355 @@ public final class Context {
         pInfo_.fields = UnsafePointer(pInfo_fields_.0)
         pInfo_.fieldsLength = pInfo_fields_.1
         pInfo_.sType = RF_STRUCTURE_TYPE_STORE_VIEW_INFO
-        let res__ = try check(rfBindStoreQuery(handle, query, &pInfo_), "rfBindStoreQuery")
+        let res__ = try ui.check(rfBindStoreQuery(ui.handle, query, &pInfo_), "rfBindStoreQuery")
         return res__
     }
 
+}
+
+/// The undo stack of the context. (`ui.undo`)
+public struct UiUndo {
+    let ui: Context
+
+    // rfUndoPush: not wrapped by the rules, call the C function.
+    /// Take back the newest step (open groups are ended first). RF_EMPTY when there is nothing to undo.
+    @discardableResult public func undo() throws -> Int32 {
+        let res__ = try ui.check(rfUndo(ui.handle), "rfUndo")
+        return res__
+    }
+
+    /// Do the step taken back last again. RF_EMPTY when there is nothing to redo.
+    @discardableResult public func redo() throws -> Int32 {
+        let res__ = try ui.check(rfRedo(ui.handle), "rfRedo")
+        return res__
+    }
+
+    /// The newest step takes no more merges (a drag ended, a field lost the focus).
+    @discardableResult public func seal() throws -> Int32 {
+        let res__ = try ui.check(rfUndoSeal(ui.handle), "rfUndoSeal")
+        return res__
+    }
+
+    /// Start a group: the steps until rfUndoEndGroup are one step with this label. Groups nest; only the outermost makes a step.
+    @discardableResult public func beginGroup(_ label: String) throws -> Int32 {
+        let label_ = Array(label.utf8CString)
+        let res__ = try ui.check(rfUndoBeginGroup(ui.handle, label_, label_.count - 1), "rfUndoBeginGroup")
+        return res__
+    }
+
+    /// End the innermost group. cancel = 1: take back its steps and drop it. RF_EMPTY when no group is open.
+    @discardableResult public func endGroup(_ cancel: RfBool32) throws -> Int32 {
+        let res__ = try ui.check(rfUndoEndGroup(ui.handle, cancel), "rfUndoEndGroup")
+        return res__
+    }
+
+    /// The document was saved: this state is clean (RfUndoState.clean), also when undo or redo comes back to it.
+    @discardableResult public func setClean() throws -> Int32 {
+        let res__ = try ui.check(rfUndoSetClean(ui.handle), "rfUndoSetClean")
+        return res__
+    }
+
+    /// Drop every step (a new document). The state is clean.
+    @discardableResult public func clear() throws -> Int32 {
+        let res__ = try ui.check(rfUndoClear(ui.handle), "rfUndoClear")
+        return res__
+    }
+
+    /// What can be undone and redone, with the labels, and whether the document is clean.
+    public func getState() throws -> RfUndoState {
+        var pState_ = RfUndoState()
+        pState_.sType = RF_STRUCTURE_TYPE_UNDO_STATE
+        let res__ = try ui.check(rfUndoGetState(ui.handle, &pState_), "rfUndoGetState")
+        _ = res__
+        return pState_
+    }
+
+}
+
+/// Stylesheets, skins, the color scheme and the look of text (like `document.styleSheets`). (`ui.styles`)
+public struct UiStyles {
+    let ui: Context
+
+    /// Add or replace a named stylesheet (replacing keeps its cascade position: themes).
+    @discardableResult public func set(_ name: String, _ css: String) throws -> Int32 {
+        let name_ = Array(name.utf8CString)
+        let css_ = Array(css.utf8CString)
+        let res__ = try ui.check(rfSetStylesheet(ui.handle, name_, name_.count - 1, css_, css_.count - 1), "rfSetStylesheet")
+        return res__
+    }
+
+    /// Like rfSetStylesheet, from an asset file (with its @import files). RF_ERROR_IO when the file is missing; CSS errors become warnings.
+    @discardableResult public func setFile(_ name: String, _ path: String) throws -> Int32 {
+        let name_ = Array(name.utf8CString)
+        let path_ = Array(path.utf8CString)
+        let res__ = try ui.check(rfSetStylesheetFile(ui.handle, name_, name_.count - 1, path_, path_.count - 1), "rfSetStylesheetFile")
+        return res__
+    }
+
+    /// Choose the color scheme of '@media (prefers-color-scheme: ...)' rules: light or dark whatever the system says, or the system's again. The rules follow at once. In a window of rf-app, the system's dialogs and menus follow it too (Windows). (rfSetSkinScheme picks the side of a widget skin.)
+    @discardableResult public func setPreferredColorScheme(_ scheme: PreferredColorScheme) throws -> Int32 {
+        let res__ = try ui.check(rfSetPreferredColorScheme(ui.handle, scheme.c), "rfSetPreferredColorScheme")
+        return res__
+    }
+
+    /// Tell the UI how the screen's color stripes are laid out. With a known order, font-smooth: auto draws LCD (subpixel) text. The window layer of the host knows it (Wayland wl_output.subpixel, X11 Xft.rgba).
+    @discardableResult public func setSubpixelOrder(_ order: SubpixelOrder) throws -> Int32 {
+        let res__ = try ui.check(rfSetSubpixelOrder(ui.handle, order.c), "rfSetSubpixelOrder")
+        return res__
+    }
+
+    /// How much light text is strengthened and the stems of small text are widened: 0 (plain coverage) to 1. The default is 0.5.
+    @discardableResult public func setTextContrast(_ contrast: Float) throws -> Int32 {
+        let res__ = try ui.check(rfSetTextContrast(ui.handle, contrast), "rfSetTextContrast")
+        return res__
+    }
+
+    /// Use a built-in skin. Only the stylesheet 'widgets-skin' changes (in place, so the app's later stylesheets still win); the nodes stay. Needs rfEnableWidgets.
+    @discardableResult public func setSkin(_ skin: Skin) throws -> Int32 {
+        let res__ = try ui.check(rfSetSkin(ui.handle, skin.c), "rfSetSkin")
+        return res__
+    }
+
+    /// Use a skin given as CSS text (the stylesheet 'widgets-skin'). A sheet that does not parse changes nothing: RF_ERROR_PARSE, and rfGetLastError has the problems. Needs rfEnableWidgets.
+    @discardableResult public func setSkinCss(_ css: String) throws -> Int32 {
+        let css_ = Array(css.utf8CString)
+        let res__ = try ui.check(rfSetSkinCss(ui.handle, css_, css_.count - 1), "rfSetSkinCss")
+        return res__
+    }
+
+    /// Show the dark or the light side of the skin: the class 'dark' or 'light' on the root node. Call it after rfSetRoot (and again after a new root). RF_EMPTY when there is no root yet.
+    @discardableResult public func setSkinScheme(_ scheme: SkinScheme) throws -> Int32 {
+        let res__ = try ui.check(rfSetSkinScheme(ui.handle, scheme.c), "rfSetSkinScheme")
+        return res__
+    }
+
+}
+
+/// Files, images, SVGs, drawings and markup components: where they come from and the image cache. (`ui.assets`)
+public struct UiAssets {
+    let ui: Context
+
+    /// Read files (markup, CSS, languages, SVGs, images, fonts) from an .rfb archive made with 'rf-bundle pack'. The bytes are copied. <link>, <include>, @import, image and svg src, and the rf*File functions read from it. RF_ERROR_PARSE when the archive is broken.
+    @discardableResult public func setBundle(_ pBytes: [UInt8]) throws -> Int32 {
+        let res__ = try ui.check(rfSetAssetBundle(ui.handle, pBytes, pBytes.count), "rfSetAssetBundle")
+        return res__
+    }
+
+    // rfSetAssetBundleSigned: not wrapped by the rules, call the C function.
+    /// Read files from a folder on disk instead (development). Changed files reload live at rfUpdate (stylesheets, languages, SVGs, images; markup loaded with rfLoadMarkupFile is rebuilt). The RF_ASSETS_DIR environment variable, when set, wins over rfSetAssetBundle.
+    @discardableResult public func setDirectory(_ path: String) throws -> Int32 {
+        let path_ = Array(path.utf8CString)
+        let res__ = try ui.check(rfSetAssetDirectory(ui.handle, path_, path_.count - 1), "rfSetAssetDirectory")
+        return res__
+    }
+
+    /// Define the markup components in source: one or more <component name=... props=... actions=...> elements with their templates. Each becomes a node type that markup and rfCreateNode use by name; its props are properties (rfSetProperty, rfGetProperty, reflection) and its actions are events. Defining a name again replaces it, and its instances are made again in place. A <component base=...> on a type from rfRegisterType with an RfNativeWidgetInfo is a native widget with a template.
+    @discardableResult public func loadComponents(_ source: String) throws -> Int32 {
+        let source_ = Array(source.utf8CString)
+        let res__ = try ui.check(rfLoadComponents(ui.handle, source_, source_.count - 1), "rfLoadComponents")
+        return res__
+    }
+
+    /// Like rfLoadComponents, from an asset file. A file from a folder is watched: when it changes, its components are defined again. A URL loads without blocking. RF_ERROR_IO when the file is missing.
+    @discardableResult public func loadComponentsFile(_ path: String) throws -> Int32 {
+        let path_ = Array(path.utf8CString)
+        let res__ = try ui.check(rfLoadComponentsFile(ui.handle, path_, path_.count - 1), "rfLoadComponentsFile")
+        return res__
+    }
+
+    /// The types defined by markup components. Two-call idiom: pass NULL to get the count, then an array. Names, props and events come from rfGetTypeInfo.
+    public func enumerateComponents() throws -> [RfTypeId] {
+        var pCount_: UInt32 = 0
+        _ = try ui.check(rfEnumerateComponents(ui.handle, &pCount_, nil), "rfEnumerateComponents")
+        var buf__ = [RfTypeId](repeating: RfTypeId(), count: Int(pCount_))
+        let res__ = try ui.check(rfEnumerateComponents(ui.handle, &pCount_, &buf__), "rfEnumerateComponents")
+        _ = res__
+        return Array(buf__.prefix(Int(pCount_)))
+    }
+
+    /// How many asset files are still loading (from the network or decoding).
+    public func pending() throws -> UInt32 {
+        var pCount_ = UInt32()
+        let res__ = try ui.check(rfAssetsPending(ui.handle, &pCount_), "rfAssetsPending")
+        _ = res__
+        return pCount_
+    }
+
+    /// The most bytes of decoded pixels the image cache keeps (128 MiB by default). Over it, pictures off screen the longest are dropped and decoded again when they come back.
+    @discardableResult public func setImageBudget(_ bytes: UInt64) throws -> Int32 {
+        let res__ = try ui.check(rfSetImageBudget(ui.handle, bytes), "rfSetImageBudget")
+        return res__
+    }
+
+    // rfGetImageStats: not wrapped by the rules, call the C function.
+    /// Register an SVG under a name for <svg src='name'/>.
+    @discardableResult public func addSvg(_ name: String, _ source: String) throws -> Int32 {
+        let name_ = Array(name.utf8CString)
+        let source_ = Array(source.utf8CString)
+        let res__ = try ui.check(rfAddSvg(ui.handle, name_, name_.count - 1, source_, source_.count - 1), "rfAddSvg")
+        return res__
+    }
+
+    /// Set or update the pixels of <image src='name'/> (premultiplied 0xAARRGGBB, rows top to bottom). Same size = repaint only.
+    @discardableResult public func setImage(_ name: String, _ width: UInt32, _ height: UInt32, _ pPixels: [UInt32]) throws -> Int32 {
+        let name_ = Array(name.utf8CString)
+        let res__ = try ui.check(rfSetImage(ui.handle, name_, name_.count - 1, width, height, pPixels, pPixels.count), "rfSetImage")
+        return res__
+    }
+
+    /// Decode an image file in memory (PNG, APNG, JPEG, GIF, WebP, TIFF, BMP, ICO, TGA, QOI, PSD, HDR, DDS) and show it in <image src='name'/>; animated files play. On failure the image is unchanged and RF_ERROR_PARSE is returned; rfGetLastError has the reason.
+    @discardableResult public func loadImage(_ name: String, _ pBytes: [UInt8]) throws -> Int32 {
+        let name_ = Array(name.utf8CString)
+        let res__ = try ui.check(rfLoadImage(ui.handle, name_, name_.count - 1, pBytes, pBytes.count), "rfLoadImage")
+        return res__
+    }
+
+    /// Set or replace the drawing shown by <canvas src='name'/> (curves, graphs, waveforms). Repaint only, no relayout.
+    @discardableResult public func setDrawing(_ name: String, _ pCommands: [RfDrawCommand]) throws -> Int32 {
+        let name_ = Array(name.utf8CString)
+        let res__ = try ui.check(rfSetDrawing(ui.handle, name_, name_.count - 1, pCommands, pCommands.count), "rfSetDrawing")
+        return res__
+    }
+
+}
+
+/// Render targets: images the app or a 3D scene draws into (like a canvas). (`ui.targets`)
+public struct UiTargets {
+    let ui: Context
+
+    /// Make <image src='name'/> show a render target: a texture of width x height device pixels that the renderer fills (rfRenderNodeToTarget; a GPU backend can also fill it with a 3D scene or app code). An existing target gets the new size and loses its content.
+    @discardableResult public func create(_ name: String, _ width: UInt32, _ height: UInt32) throws -> Int32 {
+        let name_ = Array(name.utf8CString)
+        let res__ = try ui.check(rfCreateTarget(ui.handle, name_, name_.count - 1, width, height), "rfCreateTarget")
+        return res__
+    }
+
+    /// Give a render target a new size in device pixels (its content is lost; the same size does nothing). RF_ERROR_INVALID_ARGUMENT when there is no such target.
+    @discardableResult public func resize(_ name: String, _ width: UInt32, _ height: UInt32) throws -> Int32 {
+        let name_ = Array(name.utf8CString)
+        let res__ = try ui.check(rfResizeTarget(ui.handle, name_, name_.count - 1, width, height), "rfResizeTarget")
+        return res__
+    }
+
+    /// Forget a render target; its image nodes show nothing. RF_ERROR_INVALID_ARGUMENT when there is no such target.
+    @discardableResult public func destroy(_ name: String) throws -> Int32 {
+        let name_ = Array(name.utf8CString)
+        let res__ = try ui.check(rfDestroyTarget(ui.handle, name_, name_.count - 1), "rfDestroyTarget")
+        return res__
+    }
+
+    /// Draw a node and its subtree into a render target before the next frame (thumbnails, cached panels), with the node's top left corner at the target's. Uses the layout of the last rfUpdate.
+    @discardableResult public func renderNode(_ name: String, _ node: Node, _ scale: Float, _ clearColor: UInt32) throws -> Int32 {
+        let name_ = Array(name.utf8CString)
+        let res__ = try ui.check(rfRenderNodeToTarget(ui.handle, name_, name_.count - 1, node.handle, scale, clearColor), "rfRenderNodeToTarget")
+        return res__
+    }
+
+    /// Keep a mesh under a name for the draws of rfSetTargetScene. The same name again replaces it (scenes set before keep the old one). The data is copied.
+    @discardableResult public func createMesh(_ name: String, _ pVertices: [RfMeshVertex], _ pIndices: [UInt32]) throws -> Int32 {
+        let name_ = Array(name.utf8CString)
+        let res__ = try ui.check(rfCreateMesh(ui.handle, name_, name_.count - 1, pVertices, UInt32(truncatingIfNeeded: pVertices.count), pIndices, UInt32(truncatingIfNeeded: pIndices.count)), "rfCreateMesh")
+        return res__
+    }
+
+    /// Forget a mesh. Scenes set before keep it until they are replaced. RF_EMPTY when there is no mesh of that name.
+    @discardableResult public func destroyMesh(_ name: String) throws -> Int32 {
+        let name_ = Array(name.utf8CString)
+        let res__ = try ui.check(rfDestroyMesh(ui.handle, name_, name_.count - 1), "rfDestroyMesh")
+        return res__
+    }
+
+    /// Fill the render target with a 3D scene. When a window drawn by the GPU shows the context, the GPU draws it (into the target, before the frame that shows it); otherwise the CPU draws the same picture now, into pixels under the target's name. Without the CPU renderer (RF_FEATURE_CPU_RENDERER_BIT) that case returns RF_ERROR_FEATURE_NOT_PRESENT. Call it again when anything in the scene changes.
+    @discardableResult public func setScene(_ name: String, _ pScene: RfScene3d, _ pDraws: [RfDraw3d]) throws -> Int32 {
+        let name_ = Array(name.utf8CString)
+        var pScene_ = pScene
+        pScene_.sType = RF_STRUCTURE_TYPE_SCENE_3D
+        let res__ = try ui.check(rfSetTargetScene(ui.handle, name_, name_.count - 1, &pScene_, pDraws, UInt32(truncatingIfNeeded: pDraws.count)), "rfSetTargetScene")
+        return res__
+    }
+
+    /// Let app code fill a render target with the GPU API's own handles (bring your own engine). Needs a window drawn by the GPU that shows the context (else RF_ERROR_FEATURE_NOT_PRESENT: draw with rfSetTargetScene or rfSetImage instead).
+    @discardableResult public func setRenderer(_ name: String, _ renderer: TargetRenderHandler?) throws -> Int32 {
+        let name_ = Array(name.utf8CString)
+        let renderer_box = renderer.map { CallbackBox($0) }
+        let renderer_c: RfTargetRenderFn = { u, a0 in Unmanaged<CallbackBox<TargetRenderHandler>>.fromOpaque(u!).takeUnretainedValue().fn(a0) }
+        let res__ = try ui.check(rfSetTargetRenderer(ui.handle, name_, name_.count - 1, renderer_box == nil ? nil : renderer_c, renderer_box.map { Unmanaged.passUnretained($0).toOpaque() }), "rfSetTargetRenderer")
+        ui.callbacks["rfSetTargetRenderer"] = renderer_box
+        return res__
+    }
+
+    /// The picture of an app renderer changed: call it again in the next frame that shows the target. Does nothing without a GPU window.
+    @discardableResult public func markDirty(_ name: String) throws -> Int32 {
+        let name_ = Array(name.utf8CString)
+        let res__ = try ui.check(rfMarkTargetDirty(ui.handle, name_, name_.count - 1), "rfMarkTargetDirty")
+        return res__
+    }
+
+}
+
+/// Languages, the locale and formatting of numbers and times (like `Intl`). (`ui.locale`)
+public struct UiLocale {
+    let ui: Context
+
+    /// Use a language table given as 'key = value' lines for text-key properties.
+    @discardableResult public func setLanguageText(_ code: String, _ table: String) throws -> Int32 {
+        let code_ = Array(code.utf8CString)
+        let table_ = Array(table.utf8CString)
+        let res__ = try ui.check(rfSetLanguageText(ui.handle, code_, code_.count - 1, table_, table_.count - 1), "rfSetLanguageText")
+        return res__
+    }
+
+    /// Switch to a language table loaded before (rfSetLanguageText, rfLoadLanguageFile), by its code. RF_ERROR_INVALID_ARGUMENT when no table has that code.
+    @discardableResult public func useLanguage(_ code: String) throws -> Int32 {
+        let code_ = Array(code.utf8CString)
+        let res__ = try ui.check(rfUseLanguage(ui.handle, code_, code_.count - 1), "rfUseLanguage")
+        return res__
+    }
+
+    /// Like rfSetLanguageText, from an asset file. RF_ERROR_IO when the file is missing.
+    @discardableResult public func loadLanguageFile(_ code: String, _ path: String) throws -> Int32 {
+        let code_ = Array(code.utf8CString)
+        let path_ = Array(path.utf8CString)
+        let res__ = try ui.check(rfLoadLanguageFile(ui.handle, code_, code_.count - 1, path_, path_.count - 1), "rfLoadLanguageFile")
+        return res__
+    }
+
+    /// Choose the language of the texts and the locale of numbers and dates, or go back to the system's. Every text and every expression that uses them follows at the next rfUpdate. RF_ERROR_INVALID_ARGUMENT when no loaded language table matches the language tag (rfGetLastError lists the loaded ones). The same as Ui::set_locale in Rust.
+    @discardableResult public func set(_ pInfo: LocaleInfo) throws -> Int32 {
+        var pInfo_ = RfLocaleInfo()
+        pInfo_.pNext = pInfo.pNext
+        let pInfo_language_ = pInfo.language.map { copyString($0) }
+        defer { pInfo_language_?.0.deallocate() }
+        pInfo_.language = pInfo_language_.map { UnsafePointer($0.0) }
+        pInfo_.languageLength = pInfo_language_?.1 ?? 0
+        let pInfo_format_ = pInfo.format.map { copyString($0) }
+        defer { pInfo_format_?.0.deallocate() }
+        pInfo_.format = pInfo_format_.map { UnsafePointer($0.0) }
+        pInfo_.formatLength = pInfo_format_?.1 ?? 0
+        pInfo_.sType = RF_STRUCTURE_TYPE_LOCALE_INFO
+        let res__ = try ui.check(rfSetLocale(ui.handle, &pInfo_), "rfSetLocale")
+        return res__
+    }
+
+    /// Write a number, a time, a range of times, a relative time, a plural form or a list as JavaScript's Intl does, in a locale. RF_ERROR_INVALID_ARGUMENT for options that Intl refuses or that do not parse (rfGetLastError says which). The text is valid until the next rfFormat.
+    public func format(_ pInfo: RfFormatInfo) throws -> String {
+        var pInfo_ = pInfo
+        pInfo_.sType = RF_STRUCTURE_TYPE_FORMAT_INFO
+        var pText_: UnsafePointer<CChar>? = nil
+        var pText_n = 0
+        let res__ = try ui.check(rfFormat(ui.handle, &pInfo_, &pText_, &pText_n), "rfFormat")
+        _ = res__
+        return String(decoding: UnsafeRawBufferPointer(start: pText_, count: pText_n), as: UTF8.self)
+    }
+
+}
+
+/// Editable content: commands, the selection and beforeinput (like `execCommand` and `Selection`). (`ui.editing`)
+public struct UiEditing {
+    let ui: Context
+
     /// Run a command on editable content (a node with contenteditable), like execCommand on the web: format, change blocks, insert, delete, undo. The actions it gives (input, beforeinput, selectionchange) are queued like those of user input. RF_ERROR_INVALID_ARGUMENT when the node is not editable and no editable node has the focus.
-    @discardableResult public func textEdit(_ pInfo: TextEditInfo) throws -> Int32 {
+    @discardableResult public func edit(_ pInfo: TextEditInfo) throws -> Int32 {
         var pInfo_ = RfTextEditInfo()
         pInfo_.pNext = pInfo.pNext
         pInfo_.node = pInfo.node.handle
@@ -4584,30 +3462,30 @@ public final class Context {
         pInfo_.pTextLength = pInfo_pText_?.1 ?? 0
         pInfo_.level = pInfo.level
         pInfo_.sType = RF_STRUCTURE_TYPE_TEXT_EDIT_INFO
-        let res__ = try check(rfTextEdit(handle, &pInfo_), "rfTextEdit")
+        let res__ = try ui.check(rfTextEdit(ui.handle, &pInfo_), "rfTextEdit")
         return res__
     }
 
     /// The styles at the selection of editable content (node 0: the focused one), for the state of a toolbar. RF_ERROR_INVALID_ARGUMENT when the node is not editable.
-    public func getTextFormat(_ node: Node) throws -> RfTextFormat {
+    public func getFormat(_ node: Node) throws -> RfTextFormat {
         var pFormat_ = RfTextFormat()
         pFormat_.sType = RF_STRUCTURE_TYPE_TEXT_FORMAT
-        let res__ = try check(rfGetTextFormat(handle, node.handle, &pFormat_), "rfGetTextFormat")
+        let res__ = try ui.check(rfGetTextFormat(ui.handle, node.handle, &pFormat_), "rfGetTextFormat")
         _ = res__
         return pFormat_
     }
 
     /// The selection in editable content (node 0: the focused one). RF_EMPTY when it has no selection.
-    public func getTextSelection(_ node: Node) throws -> RfTextSelection? {
+    public func getSelection(_ node: Node) throws -> RfTextSelection? {
         var pSelection_ = RfTextSelection()
         pSelection_.sType = RF_STRUCTURE_TYPE_TEXT_SELECTION
-        let res__ = try check(rfGetTextSelection(handle, node.handle, &pSelection_), "rfGetTextSelection")
+        let res__ = try ui.check(rfGetTextSelection(ui.handle, node.handle, &pSelection_), "rfGetTextSelection")
         if res__ == Int32(RF_EMPTY.rawValue) { return nil }
         return pSelection_
     }
 
     /// Select in editable content, like Selection.setBaseAndExtent: equal ends put only the caret there. The nodes must be text nodes of its blocks; offsets are clamped and snap to whole characters. The node gets the focus.
-    @discardableResult public func setTextSelection(_ pSelection: TextSelection) throws -> Int32 {
+    @discardableResult public func setSelection(_ pSelection: TextSelection) throws -> Int32 {
         var pSelection_ = RfTextSelection()
         pSelection_.pNext = pSelection.pNext
         pSelection_.editable = pSelection.editable.handle
@@ -4616,7 +3494,7 @@ public final class Context {
         pSelection_.focusNode = pSelection.focusNode.handle
         pSelection_.focusOffset = pSelection.focusOffset
         pSelection_.sType = RF_STRUCTURE_TYPE_TEXT_SELECTION
-        let res__ = try check(rfSetTextSelection(handle, &pSelection_), "rfSetTextSelection")
+        let res__ = try ui.check(rfSetTextSelection(ui.handle, &pSelection_), "rfSetTextSelection")
         return res__
     }
 
@@ -4624,8 +3502,1546 @@ public final class Context {
     @discardableResult public func setBeforeInputCallback(_ node: Node, _ callback: BeforeInputHandler?) throws -> Int32 {
         let callback_box = callback.map { CallbackBox($0) }
         let callback_c: RfBeforeInputFn = { u, a0 in Unmanaged<CallbackBox<BeforeInputHandler>>.fromOpaque(u!).takeUnretainedValue().fn(a0) }
-        let res__ = try check(rfSetBeforeInputCallback(handle, node.handle, callback_box == nil ? nil : callback_c, callback_box.map { Unmanaged.passUnretained($0).toOpaque() }), "rfSetBeforeInputCallback")
-        callbacks["rfSetBeforeInputCallback"] = callback_box
+        let res__ = try ui.check(rfSetBeforeInputCallback(ui.handle, node.handle, callback_box == nil ? nil : callback_c, callback_box.map { Unmanaged.passUnretained($0).toOpaque() }), "rfSetBeforeInputCallback")
+        ui.callbacks["rfSetBeforeInputCallback"] = callback_box
+        return res__
+    }
+
+}
+
+/// Motion values, transitions and view transitions (like the Web Animations API). (`ui.motion`)
+public struct UiMotion {
+    let ui: Context
+
+    /// Start a view transition (like document.startViewTransition): take pictures of the nodes that show now, each node with a view-transition-name and the whole window as root. Make the change after this call; the next rfUpdate morphs every named node from its old box to its new one and fades the old pictures into the new state. CSS styles the parts: view-transition-group(name), view-transition-old(name), view-transition-new(name) and their animations. When the user asked for less motion, nothing moves: the change shows at once. A transition that still runs ends first. The same as Ui::start_view_transition in Rust.
+    @discardableResult public func startViewTransition() throws -> Int32 {
+        let res__ = try ui.check(rfStartViewTransition(ui.handle), "rfStartViewTransition")
+        return res__
+    }
+
+    /// End the running view transition now: its parts go and the new state shows. RF_EMPTY when none runs. The same as Ui::skip_view_transition in Rust.
+    @discardableResult public func skipViewTransition() throws -> Int32 {
+        let res__ = try ui.check(rfSkipViewTransition(ui.handle), "rfSkipViewTransition")
+        return res__
+    }
+
+    /// End the CSS transitions of a node now (like finish() of Web Animations). The changes made before the node is styled again start no transition: the node shows its new values at once. Later changes use the transitions again. For a value that code sets from a layout, where the first value is a place and not a move (an indicator put over the chosen tab). The same as Ui::finish_transitions in Rust.
+    @discardableResult public func finishTransitions(_ node: Node) throws -> Int32 {
+        let res__ = try ui.check(rfFinishTransitions(ui.handle, node.handle), "rfFinishTransitions")
+        return res__
+    }
+
+    /// Move one value of a node (its x or y offset, scale, turn or opacity) by a spring, a decay or a snap, or set it now. It is drawn on top of the node's CSS transform and opacity, without style or layout work, and moves the hit area too. A new motion of the same value replaces the running one and keeps its speed when velocity is 0 and the kind is SPRING. The same as Ui::set_motion in Rust.
+    @discardableResult public func set(_ pInfo: RfMotionInfo) throws -> Int32 {
+        var pInfo_ = pInfo
+        pInfo_.sType = RF_STRUCTURE_TYPE_MOTION_INFO
+        let res__ = try ui.check(rfSetMotion(ui.handle, &pInfo_), "rfSetMotion")
+        return res__
+    }
+
+    // rfGetMotionValue: not wrapped by the rules, call the C function.
+}
+
+/// Resize, intersection and mutation observers. (`ui.observers`)
+public struct UiObservers {
+    let ui: Context
+
+    /// Make an observer (new ResizeObserver, new IntersectionObserver). Then give it nodes with rfObserve. RF_ERROR_INVALID_ARGUMENT for a rootMargin that does not parse, a threshold outside 0 to 1, or a root or owner that does not exist.
+    public func create(_ pInfo: RfObserverInfo) throws -> Observer {
+        var pInfo_ = pInfo
+        pInfo_.sType = RF_STRUCTURE_TYPE_OBSERVER_INFO
+        var pObserver_ = RfObserver()
+        let res__ = try ui.check(rfCreateObserver(ui.handle, &pInfo_, &pObserver_), "rfCreateObserver")
+        _ = res__
+        return Observer(pObserver_, context: ui)
+    }
+
+    /// Watch a node (observer.observe). The first entry for it comes after the next layout, whatever its size or place. A node that is destroyed is no longer watched. Observing a node again does nothing.
+    @discardableResult public func observe(_ observer: RfObserver, _ node: Node) throws -> Int32 {
+        let res__ = try ui.check(rfObserve(ui.handle, observer, node.handle), "rfObserve")
+        return res__
+    }
+
+    /// Stop watching a node (observer.unobserve). RF_EMPTY when the observer did not watch it.
+    @discardableResult public func unobserve(_ observer: RfObserver, _ node: Node) throws -> Int32 {
+        let res__ = try ui.check(rfUnobserve(ui.handle, observer, node.handle), "rfUnobserve")
+        return res__
+    }
+
+    /// Stop watching all nodes (observer.disconnect). The observer can watch nodes again.
+    @discardableResult public func disconnect(_ observer: RfObserver) throws -> Int32 {
+        let res__ = try ui.check(rfDisconnectObserver(ui.handle, observer), "rfDisconnectObserver")
+        return res__
+    }
+
+    /// End an observer: it watches nothing and its entries that were not taken are dropped. The handle becomes invalid.
+    @discardableResult public func destroy(_ observer: RfObserver) throws -> Int32 {
+        let res__ = try ui.check(rfDestroyObserver(ui.handle, observer), "rfDestroyObserver")
+        return res__
+    }
+
+    /// Take the next entry of the observers, or RF_EMPTY. rfUpdate makes them: one per node whose size or view changed in that frame, by observer and in document order.
+    public func nextEntry() throws -> RfObserverEntry? {
+        var pEntry_ = RfObserverEntry()
+        pEntry_.sType = RF_STRUCTURE_TYPE_OBSERVER_ENTRY
+        let res__ = try ui.check(rfNextObserverEntry(ui.handle, &pEntry_), "rfNextObserverEntry")
+        if res__ == Int32(RF_EMPTY.rawValue) { return nil }
+        return pEntry_
+    }
+
+}
+
+/// The router: the URL and the route of the app (like `location` and `history`). (`ui.router`)
+public struct UiRouter {
+    let ui: Context
+
+    /// Start the router, go to a URL, or move in the history. RF_EMPTY when there is nothing to go to (no such entry, a URL of another scheme); a URL that no route matches shows nothing and gives RF_SUCCESS (RfRouteInfo.found says so). An RF_ACTION_NAVIGATE action follows a move.
+    @discardableResult public func navigate(_ pInfo: NavigateInfo) throws -> Int32 {
+        var pInfo_ = RfNavigateInfo()
+        pInfo_.pNext = pInfo.pNext
+        pInfo_.kind = pInfo.kind.c
+        let pInfo_url_ = pInfo.url.map { copyString($0) }
+        defer { pInfo_url_?.0.deallocate() }
+        pInfo_.url = pInfo_url_.map { UnsafePointer($0.0) }
+        pInfo_.urlLength = pInfo_url_?.1 ?? 0
+        let pInfo_scheme_ = pInfo.scheme.map { copyString($0) }
+        defer { pInfo_scheme_?.0.deallocate() }
+        pInfo_.scheme = pInfo_scheme_.map { UnsafePointer($0.0) }
+        pInfo_.schemeLength = pInfo_scheme_?.1 ?? 0
+        pInfo_.delta = pInfo.delta
+        pInfo_.sType = RF_STRUCTURE_TYPE_NAVIGATE_INFO
+        let res__ = try ui.check(rfNavigate(ui.handle, &pInfo_), "rfNavigate")
+        return res__
+    }
+
+    /// Where the app is: the URL, the route, the history. Its texts are valid until the next navigation. RF_EMPTY before RF_NAVIGATE_START.
+    public func getRoute() throws -> RfRouteInfo? {
+        var pInfo_ = RfRouteInfo()
+        pInfo_.sType = RF_STRUCTURE_TYPE_ROUTE_INFO
+        let res__ = try ui.check(rfGetRoute(ui.handle, &pInfo_), "rfGetRoute")
+        if res__ == Int32(RF_EMPTY.rawValue) { return nil }
+        return pInfo_
+    }
+
+}
+
+/// Requests, sockets and cancel groups (like `fetch`, `WebSocket` and `AbortController`). (`ui.net`)
+public struct UiNet {
+    let ui: Context
+
+    /// Make a cancel group. Give it to the work that should stop together (RfFetchInfo.cancelGroup); stop it all with rfCancel.
+    public func createCancelGroup(_ pInfo: CancelGroupInfo) throws -> CancelGroup {
+        var pInfo_ = RfCancelGroupInfo()
+        pInfo_.pNext = pInfo.pNext
+        pInfo_.parent = pInfo.parent
+        pInfo_.node = pInfo.node.handle
+        pInfo_.timeoutMs = pInfo.timeoutMs
+        pInfo_.sType = RF_STRUCTURE_TYPE_CANCEL_GROUP_INFO
+        var pGroup_ = RfCancelGroup()
+        let res__ = try ui.check(rfCreateCancelGroup(ui.handle, &pInfo_, &pGroup_), "rfCreateCancelGroup")
+        _ = res__
+        return CancelGroup(pGroup_, context: ui)
+    }
+
+    /// End a cancel group (controller.abort()): its requests stop with RF_NET_ERROR_CANCELLED and its child groups end. A group that ended keeps its first reason.
+    @discardableResult public func cancel(_ group: RfCancelGroup) throws -> Int32 {
+        let res__ = try ui.check(rfCancel(ui.handle, group), "rfCancel")
+        return res__
+    }
+
+    /// Why a group ended (signal.reason), or RF_CANCEL_REASON_NONE while it runs.
+    public func getCancelReason(_ group: RfCancelGroup) throws -> RfCancelReason {
+        var pReason_ = RfCancelReason(rawValue: 0)
+        let res__ = try ui.check(rfGetCancelReason(ui.handle, group, &pReason_), "rfGetCancelReason")
+        _ = res__
+        return pReason_
+    }
+
+    /// Forget a group handle. Work that uses the group keeps it: it can still end through its parent, its node or its time limit. The handle becomes invalid.
+    @discardableResult public func destroyCancelGroup(_ group: RfCancelGroup) throws -> Int32 {
+        let res__ = try ui.check(rfDestroyCancelGroup(ui.handle, group), "rfDestroyCancelGroup")
+        return res__
+    }
+
+    // rfFetch: not wrapped by the rules, call the C function.
+    /// Where a request is now: type is DONE once it ended.
+    public func fetchGetState(_ fetch: RfFetch) throws -> RfFetchEvent {
+        var pState_ = RfFetchEvent()
+        pState_.sType = RF_STRUCTURE_TYPE_FETCH_EVENT
+        let res__ = try ui.check(rfFetchGetState(ui.handle, fetch, &pState_), "rfFetchGetState")
+        _ = res__
+        return pState_
+    }
+
+    /// A header of the response: the first one with this name (in any case). RF_EMPTY when there is none (or no head yet). Valid until the next call of this function.
+    public func fetchGetHeader(_ fetch: RfFetch, _ name: String) throws -> String {
+        let name_ = Array(name.utf8CString)
+        var pValue_: UnsafePointer<CChar>? = nil
+        var pValue_n = 0
+        let res__ = try ui.check(rfFetchGetHeader(ui.handle, fetch, name_, name_.count - 1, &pValue_, &pValue_n), "rfFetchGetHeader")
+        _ = res__
+        return String(decoding: UnsafeRawBufferPointer(start: pValue_, count: pValue_n), as: UTF8.self)
+    }
+
+    // rfFetchGetBody: not wrapped by the rules, call the C function.
+    // rfFetchGetData: not wrapped by the rules, call the C function.
+    /// Stop a request: it ends with RF_NET_ERROR_CANCELLED (a finished one stays as it is).
+    @discardableResult public func fetchCancel(_ fetch: RfFetch) throws -> Int32 {
+        let res__ = try ui.check(rfFetchCancel(ui.handle, fetch), "rfFetchCancel")
+        return res__
+    }
+
+    /// Forget a request: it is cancelled when it runs, its response is freed and freeData is called. The handle becomes invalid.
+    @discardableResult public func fetchRelease(_ fetch: RfFetch) throws -> Int32 {
+        let res__ = try ui.check(rfFetchRelease(ui.handle, fetch), "rfFetchRelease")
+        return res__
+    }
+
+    // rfSocketOpen: not wrapped by the rules, call the C function.
+    /// Take the next event of a socket that has no callback. RF_EMPTY when there is none.
+    public func socketNextEvent(_ socket: RfSocket) throws -> RfSocketEvent? {
+        var pEvent_ = RfSocketEvent()
+        pEvent_.sType = RF_STRUCTURE_TYPE_SOCKET_EVENT
+        let res__ = try ui.check(rfSocketNextEvent(ui.handle, socket, &pEvent_), "rfSocketNextEvent")
+        if res__ == Int32(RF_EMPTY.rawValue) { return nil }
+        return pEvent_
+    }
+
+    // rfSocketGetData: not wrapped by the rules, call the C function.
+    /// Where a socket is.
+    public func socketGetState(_ socket: RfSocket) throws -> RfSocketState {
+        var pState_ = RfSocketState(rawValue: 0)
+        let res__ = try ui.check(rfSocketGetState(ui.handle, socket, &pState_), "rfSocketGetState")
+        _ = res__
+        return pState_
+    }
+
+    /// Send a WebSocket message: text (UTF-8) or binary. It is queued and sent by a worker thread. RF_ERROR_INVALID_ARGUMENT for an event source or text that is not UTF-8; RF_EMPTY when the socket is closed.
+    @discardableResult public func socketSend(_ socket: RfSocket, _ pData: [UInt8], _ binary: RfBool32) throws -> Int32 {
+        let res__ = try ui.check(rfSocketSend(ui.handle, socket, pData, pData.count, binary), "rfSocketSend")
+        return res__
+    }
+
+    /// Send a WebSocket ping (at most 125 bytes); RF_SOCKET_EVENT_PONG answers. Where the OS stack cannot send pings (WinHTTP, the web) an RF_SOCKET_EVENT_ERROR follows.
+    @discardableResult public func socketPing(_ socket: RfSocket, _ pData: [UInt8]) throws -> Int32 {
+        let res__ = try ui.check(rfSocketPing(ui.handle, socket, pData, pData.count), "rfSocketPing")
+        return res__
+    }
+
+    /// Close a socket: a WebSocket sends a close frame (code 1000, or 3000 to 4999; reason at most 123 bytes) and RF_SOCKET_EVENT_CLOSE follows when the server answered; an event source stops at once.
+    @discardableResult public func socketClose(_ socket: RfSocket, _ code: UInt32, _ reason: String) throws -> Int32 {
+        let reason_ = Array(reason.utf8CString)
+        let res__ = try ui.check(rfSocketClose(ui.handle, socket, code, reason_, reason_.count - 1), "rfSocketClose")
+        return res__
+    }
+
+    /// Forget a socket: it is closed (code 1001, going away) when it is open, and freeData is called. The handle becomes invalid.
+    @discardableResult public func socketRelease(_ socket: RfSocket) throws -> Int32 {
+        let res__ = try ui.check(rfSocketRelease(ui.handle, socket), "rfSocketRelease")
+        return res__
+    }
+
+}
+
+/// The key/value store of the app (like `localStorage`). (`ui.storage`)
+public struct UiStorage {
+    let ui: Context
+
+    /// Open the key/value store of the app (like localStorage): a file in the app's settings folder, or the page's localStorage on the web. Other rfStorage calls of the context use it. RF_ERROR_IO when the file cannot be read.
+    @discardableResult public func open(_ appName: String) throws -> Int32 {
+        let appName_ = Array(appName.utf8CString)
+        let res__ = try ui.check(rfStorageOpen(ui.handle, appName_, appName_.count - 1), "rfStorageOpen")
+        return res__
+    }
+
+    /// The value of a key. RF_EMPTY when the key is not there. Valid until the next call of this function. RF_ERROR_INVALID_ARGUMENT before rfStorageOpen.
+    public func getItem(_ key: String) throws -> String {
+        let key_ = Array(key.utf8CString)
+        var pValue_: UnsafePointer<CChar>? = nil
+        var pValue_n = 0
+        let res__ = try ui.check(rfStorageGetItem(ui.handle, key_, key_.count - 1, &pValue_, &pValue_n), "rfStorageGetItem")
+        _ = res__
+        return String(decoding: UnsafeRawBufferPointer(start: pValue_, count: pValue_n), as: UTF8.self)
+    }
+
+    /// Store a value (the file is written at once). RF_ERROR_IO when it cannot be written or the store would hold more than 5 MiB.
+    @discardableResult public func setItem(_ key: String, _ value: String) throws -> Int32 {
+        let key_ = Array(key.utf8CString)
+        let value_ = Array(value.utf8CString)
+        let res__ = try ui.check(rfStorageSetItem(ui.handle, key_, key_.count - 1, value_, value_.count - 1), "rfStorageSetItem")
+        return res__
+    }
+
+    /// Remove a key. RF_EMPTY when it was not there.
+    @discardableResult public func removeItem(_ key: String) throws -> Int32 {
+        let key_ = Array(key.utf8CString)
+        let res__ = try ui.check(rfStorageRemoveItem(ui.handle, key_, key_.count - 1), "rfStorageRemoveItem")
+        return res__
+    }
+
+    /// Remove every key.
+    @discardableResult public func clear() throws -> Int32 {
+        let res__ = try ui.check(rfStorageClear(ui.handle), "rfStorageClear")
+        return res__
+    }
+
+    /// The key at an index (0 to the count less one, in sorted order natively). RF_EMPTY past the end. Valid until the next call of this function.
+    public func getKey(_ index: UInt32) throws -> String {
+        var pKey_: UnsafePointer<CChar>? = nil
+        var pKey_n = 0
+        let res__ = try ui.check(rfStorageGetKey(ui.handle, index, &pKey_, &pKey_n), "rfStorageGetKey")
+        _ = res__
+        return String(decoding: UnsafeRawBufferPointer(start: pKey_, count: pKey_n), as: UTF8.self)
+    }
+
+    /// How many keys the store has.
+    public func getCount() throws -> UInt32 {
+        var pCount_ = UInt32()
+        let res__ = try ui.check(rfStorageGetCount(ui.handle, &pCount_), "rfStorageGetCount")
+        _ = res__
+        return pCount_
+    }
+
+}
+
+/// Documents that are not trusted, in a sandbox (like an iframe). (`ui.documents`)
+public struct UiDocuments {
+    let ui: Context
+
+    /// Load a document that is not trusted (markup from a server, a user or a plugin) into a container node, in a sandbox: it draws and takes the pointer only inside the container's box, builds only allowed elements, loads files only as its policy says, sends only listed actions, and stays under its limits. What was in the container before is destroyed. RF_ERROR_PARSE when the markup has errors, is over a limit, or the bundle is broken or not signed as asked (rfGetLastError says why; the container is then empty). See docs/security.md.
+    @discardableResult public func load(_ container: Node, _ pInfo: RfDocumentInfo) throws -> Int32 {
+        var pInfo_ = pInfo
+        pInfo_.sType = RF_STRUCTURE_TYPE_DOCUMENT_INFO
+        let res__ = try ui.check(rfLoadDocument(ui.handle, container.handle, &pInfo_), "rfLoadDocument")
+        return res__
+    }
+
+    /// Take the document out of a container: its nodes are destroyed and its stylesheets removed. RF_EMPTY when the container holds no document.
+    @discardableResult public func unload(_ container: Node) throws -> Int32 {
+        let res__ = try ui.check(rfUnloadDocument(ui.handle, container.handle), "rfUnloadDocument")
+        return res__
+    }
+
+    /// The container of the sandboxed document a node is in. RF_EMPTY (and a null node) for the app's own nodes. Script hosts ask this before they run anything for a node.
+    public func get(_ node: Node) throws -> Node {
+        var pContainer_ = RfNode()
+        let res__ = try ui.check(rfGetDocument(ui.handle, node.handle, &pContainer_), "rfGetDocument")
+        _ = res__
+        return Node(pContainer_, ui)
+    }
+
+}
+
+/// The engine under the document: types, plugins, scripts and owners. (`ui.engine`)
+public struct UiEngine {
+    let ui: Context
+
+    /// Node types and reflection: register, find and describe types, atoms, the schema.
+    public var types: UiEngineTypes { UiEngineTypes(ui: ui) }
+
+    /// Plugins: load, unload, reload, their functions and the text and image providers.
+    public var plugins: UiEnginePlugins { UiEnginePlugins(ui: ui) }
+
+    /// Script hosts and script sections: register, reload, compile, diagnostics.
+    public var scripts: UiEngineScripts { UiEngineScripts(ui: ui) }
+
+    /// Owners: what a plugin or a script registered, removed together, and hot reload.
+    public var owners: UiEngineOwners { UiEngineOwners(ui: ui) }
+
+}
+
+/// Node types and reflection: register, find and describe types, atoms, the schema. (`ui.engine.types`)
+public struct UiEngineTypes {
+    let ui: Context
+
+    /// The full API + reflection schema as JSON (docs/api.json), valid for the process lifetime.
+    public func getSchemaJson() throws -> String {
+        var pJson_: UnsafePointer<CChar>? = nil
+        var pJson_n = 0
+        let res__ = try ui.check(rfGetSchemaJson(ui.handle, &pJson_, &pJson_n), "rfGetSchemaJson")
+        _ = res__
+        return String(decoding: UnsafeRawBufferPointer(start: pJson_, count: pJson_n), as: UTF8.self)
+    }
+
+    /// Intern a UTF-8 string. Returns 0 on invalid arguments.
+    public func intern(_ name: String) -> RfAtom {
+        let name_ = Array(name.utf8CString)
+        let val__ = rfIntern(ui.handle, name_, name_.count - 1)
+        return val__
+    }
+
+    /// The string of an atom; the pointer is valid for the context's lifetime.
+    public func getAtomName(_ atom: RfAtom) throws -> String {
+        var pName_: UnsafePointer<CChar>? = nil
+        var pName_n = 0
+        let res__ = try ui.check(rfGetAtomName(ui.handle, atom, &pName_, &pName_n), "rfGetAtomName")
+        _ = res__
+        return String(decoding: UnsafeRawBufferPointer(start: pName_, count: pName_n), as: UTF8.self)
+    }
+
+    /// Two-call idiom: pass NULL to get the count, then an array.
+    public func enumerate() throws -> [RfTypeId] {
+        var pCount_: UInt32 = 0
+        _ = try ui.check(rfEnumerateTypes(ui.handle, &pCount_, nil), "rfEnumerateTypes")
+        var buf__ = [RfTypeId](repeating: RfTypeId(), count: Int(pCount_))
+        let res__ = try ui.check(rfEnumerateTypes(ui.handle, &pCount_, &buf__), "rfEnumerateTypes")
+        _ = res__
+        return Array(buf__.prefix(Int(pCount_)))
+    }
+
+    /// Register a node type that markup can use by name (a widget). Its events come back as actions from rfInput, named by its on-* defaults. With an RfNativeWidgetInfo in pNext the type is a native widget. Registering a native type again (hot reload) gives its instances the new callbacks and userData for every later callback, also destroy: the old code may be unloaded then. A base type that derives from this type (a cycle) is refused with RF_ERROR_INVALID_ARGUMENT.
+    public func registerType(_ pCreateInfo: RfTypeCreateInfo) throws -> RfTypeId {
+        var pCreateInfo_ = pCreateInfo
+        pCreateInfo_.sType = RF_STRUCTURE_TYPE_TYPE_CREATE_INFO
+        var pType_ = RfTypeId()
+        let res__ = try ui.check(rfRegisterType(ui.handle, &pCreateInfo_, &pType_), "rfRegisterType")
+        _ = res__
+        return pType_
+    }
+
+    /// Look a type up by name.
+    public func find(_ name: RfAtom) throws -> RfTypeId {
+        var pType_ = RfTypeId()
+        let res__ = try ui.check(rfFindType(ui.handle, name, &pType_), "rfFindType")
+        _ = res__
+        return pType_
+    }
+
+    public func getInfo(_ type: RfTypeId) throws -> RfTypeInfo {
+        var pInfo_ = RfTypeInfo()
+        pInfo_.sType = RF_STRUCTURE_TYPE_TYPE_INFO
+        let res__ = try ui.check(rfGetTypeInfo(ui.handle, type, &pInfo_), "rfGetTypeInfo")
+        _ = res__
+        return pInfo_
+    }
+
+    /// Property `index` (0..propertyCount) of a type, base type properties first.
+    public func getPropertyInfo(_ type: RfTypeId, _ index: UInt32) throws -> RfPropertyInfo {
+        var pInfo_ = RfPropertyInfo()
+        pInfo_.sType = RF_STRUCTURE_TYPE_PROPERTY_INFO
+        let res__ = try ui.check(rfGetPropertyInfo(ui.handle, type, index, &pInfo_), "rfGetPropertyInfo")
+        _ = res__
+        return pInfo_
+    }
+
+    /// Event `index` (0..eventCount of RfTypeInfo) of a type, base type events first.
+    public func getEventInfo(_ type: RfTypeId, _ index: UInt32) throws -> RfEventInfo {
+        var pInfo_ = RfEventInfo()
+        pInfo_.sType = RF_STRUCTURE_TYPE_EVENT_INFO
+        let res__ = try ui.check(rfGetEventInfo(ui.handle, type, index, &pInfo_), "rfGetEventInfo")
+        _ = res__
+        return pInfo_
+    }
+
+    /// Register the code-editor node type (syntax colors, many carets, folding, find, a minimap). Its properties: text, language, line-numbers, minimap, read-only, tab-size, use-tabs, multi-cursor-modifier, completion-triggers and the actions on-change, on-cursor, on-save, on-clipboard, on-find, on-request, on-gutter. The same as rf_widgets::code::register in Rust.
+    @discardableResult public func registerCodeEditor() throws -> Int32 {
+        let res__ = try ui.check(rfCodeEditorRegister(ui.handle), "rfCodeEditorRegister")
+        return res__
+    }
+
+}
+
+/// Plugins: load, unload, reload, their functions and the text and image providers. (`ui.engine.plugins`)
+public struct UiEnginePlugins {
+    let ui: Context
+
+    /// Install a plugin that is linked into the app: make its owner, make it current and call install. RF_ERROR_INVALID_ARGUMENT when a plugin with that name is there already; the result of install when it fails (then nothing of it stays).
+    @discardableResult public func install(_ pInfo: RfPluginInfo) throws -> Int32 {
+        var pInfo_ = pInfo
+        pInfo_.sType = RF_STRUCTURE_TYPE_PLUGIN_INFO
+        let res__ = try ui.check(rfInstallPlugin(ui.handle, &pInfo_), "rfInstallPlugin")
+        return res__
+    }
+
+    // rfLoadPlugins: not wrapped by the rules, call the C function.
+    /// Unload a plugin: its uninstall, then its owner is destroyed (its nodes, types, providers and functions go). Its library stays loaded until the process ends: the render thread and the image workers may still run its code for a moment. RF_EMPTY when no plugin has that name.
+    @discardableResult public func unload(_ name: String) throws -> Int32 {
+        let name_ = Array(name.utf8CString)
+        let res__ = try ui.check(rfUnloadPlugin(ui.handle, name_, name_.count - 1), "rfUnloadPlugin")
+        return res__
+    }
+
+    /// Hot reload a plugin: open its library file again (a plugin that is linked into the app: the same code) and call install with reload set, between rfBeginOwnerReload and rfEndOwnerReload. What install registers again stays in place, with the new code; the rest goes. The file is opened from a copy, so the new build runs; the old library stays loaded until the process ends. When the new library cannot be opened or install fails, the old code stays and the error is returned. RF_ERROR_INVALID_ARGUMENT when no plugin has that name.
+    @discardableResult public func reload(_ name: String) throws -> Int32 {
+        let name_ = Array(name.utf8CString)
+        let res__ = try ui.check(rfReloadPlugin(ui.handle, name_, name_.count - 1), "rfReloadPlugin")
+        return res__
+    }
+
+    /// The plugins that are loaded, in the order they were loaded. Two-call idiom: pass NULL to get the count, then an array.
+    public func enumerate() throws -> [RfPluginState] {
+        var pCount_: UInt32 = 0
+        _ = try ui.check(rfEnumeratePlugins(ui.handle, &pCount_, nil), "rfEnumeratePlugins")
+        var buf__ = [RfPluginState](repeating: RfPluginState(), count: Int(pCount_))
+        let res__ = try ui.check(rfEnumeratePlugins(ui.handle, &pCount_, &buf__), "rfEnumeratePlugins")
+        _ = res__
+        return Array(buf__.prefix(Int(pCount_)))
+    }
+
+    /// Add a function for script hosts and other bindings that find functions at run time. It belongs to the current owner: it goes with the plugin, and a hot reload that registers it again replaces it. A function with the same name is replaced. RF_ERROR_INVALID_ARGUMENT for an empty name, a NULL call or a type a script cannot give.
+    @discardableResult public func registerFunction(_ pInfo: RfFunctionInfo) throws -> Int32 {
+        var pInfo_ = pInfo
+        pInfo_.sType = RF_STRUCTURE_TYPE_FUNCTION_INFO
+        let res__ = try ui.check(rfRegisterFunction(ui.handle, &pInfo_), "rfRegisterFunction")
+        return res__
+    }
+
+    /// The functions plugins added, in the order they were added. A script host binds them after it loads plugins, and again after a reload. Two-call idiom: pass NULL to get the count, then an array.
+    public func enumerateFunctions() throws -> [RfFunctionInfo] {
+        var pCount_: UInt32 = 0
+        _ = try ui.check(rfEnumerateFunctions(ui.handle, &pCount_, nil), "rfEnumerateFunctions")
+        var buf__ = [RfFunctionInfo](repeating: RfFunctionInfo(), count: Int(pCount_))
+        let res__ = try ui.check(rfEnumerateFunctions(ui.handle, &pCount_, &buf__), "rfEnumerateFunctions")
+        _ = res__
+        return Array(buf__.prefix(Int(pCount_)))
+    }
+
+    /// A function plugins added, by its name. RF_EMPTY when there is none.
+    public func findFunction(_ name: String) throws -> RfFunctionInfo? {
+        let name_ = Array(name.utf8CString)
+        var pInfo_ = RfFunctionInfo()
+        pInfo_.sType = RF_STRUCTURE_TYPE_FUNCTION_INFO
+        let res__ = try ui.check(rfFindFunction(ui.handle, name_, name_.count - 1, &pInfo_), "rfFindFunction")
+        if res__ == Int32(RF_EMPTY.rawValue) { return nil }
+        return pInfo_
+    }
+
+    /// Add a text provider as a face of a family. Text with that font-family is laid out and drawn through its callbacks. It belongs to the current owner: unloading the plugin takes the face out, and text falls back to the other faces. RF_ERROR_INVALID_ARGUMENT for an empty family, a NULL glyph, advance or outline callback, or a glyph count above 65535.
+    @discardableResult public func addTextProvider(_ pInfo: RfTextProviderInfo) throws -> Int32 {
+        var pInfo_ = pInfo
+        pInfo_.sType = RF_STRUCTURE_TYPE_TEXT_PROVIDER_INFO
+        let res__ = try ui.check(rfAddTextProvider(ui.handle, &pInfo_), "rfAddTextProvider")
+        return res__
+    }
+
+    /// Add an image decoder or encoder (or both). Images of its format then load like the built-in ones (src, rfLoadImage), and rfRenderToImage writes its extension. It belongs to the current owner: unloading the plugin takes it out and brings a built-in codec with the same id back. RF_ERROR_INVALID_ARGUMENT for an empty id, no extension, or neither decode nor encode.
+    @discardableResult public func addImageProvider(_ pInfo: RfImageProviderInfo) throws -> Int32 {
+        var pInfo_ = pInfo
+        pInfo_.sType = RF_STRUCTURE_TYPE_IMAGE_PROVIDER_INFO
+        let res__ = try ui.check(rfAddImageProvider(ui.handle, &pInfo_), "rfAddImageProvider")
+        return res__
+    }
+
+}
+
+/// Script hosts and script sections: register, reload, compile, diagnostics. (`ui.engine.scripts`)
+public struct UiEngineScripts {
+    let ui: Context
+
+    /// Inside a complete, hover or signature callback of a script host: give an answer to its question. RF_ERROR_INVALID_ARGUMENT outside such a callback, or when the kind of the answer is not the kind of the question.
+    @discardableResult public func answerQuery(_ pAnswer: RfScriptAnswer) throws -> Int32 {
+        var pAnswer_ = pAnswer
+        pAnswer_.sType = RF_STRUCTURE_TYPE_SCRIPT_ANSWER
+        let res__ = try ui.check(rfAnswerScriptQuery(ui.handle, &pAnswer_), "rfAnswerScriptQuery")
+        return res__
+    }
+
+    /// Register the host of the script sections of some MIME types. Do it before markup with such sections is loaded: a <script> whose type has no host is a load error that names the type. Each section gets an owner of its own (RfScriptInfo.owner), current during the host's callbacks, so unloading a document or a component removes what its script registered. RF_ERROR_INVALID_ARGUMENT when a type has a host already or load, unload or reload is NULL.
+    @discardableResult public func registerHost(_ pInfo: RfScriptHostInfo) throws -> Int32 {
+        var pInfo_ = pInfo
+        pInfo_.sType = RF_STRUCTURE_TYPE_SCRIPT_HOST_INFO
+        let res__ = try ui.check(rfRegisterScriptHost(ui.handle, &pInfo_), "rfRegisterScriptHost")
+        return res__
+    }
+
+    /// Take the host of a MIME type out; its running sections are unloaded first (the unload callback). Call it before the host's language engine is shut down. rfDestroyContext calls no host callback. RF_EMPTY when the type has no host.
+    @discardableResult public func unregisterHost(_ type: String) throws -> Int32 {
+        let type_ = Array(type.utf8CString)
+        let res__ = try ui.check(rfUnregisterScriptHost(ui.handle, type_, type_.count - 1), "rfUnregisterScriptHost")
+        return res__
+    }
+
+    /// The script sections, in the order they were loaded. Two-call idiom: pass NULL to get the count, then an array.
+    public func enumerate() throws -> [RfScript] {
+        var pCount_: UInt32 = 0
+        _ = try ui.check(rfEnumerateScripts(ui.handle, &pCount_, nil), "rfEnumerateScripts")
+        var buf__ = [RfScript](repeating: RfScript(), count: Int(pCount_))
+        let res__ = try ui.check(rfEnumerateScripts(ui.handle, &pCount_, &buf__), "rfEnumerateScripts")
+        _ = res__
+        return Array(buf__.prefix(Int(pCount_)))
+    }
+
+    /// A script section: its type, text, place in its file, component or document, owner. RF_ERROR_INVALID_HANDLE when it is gone.
+    public func getInfo(_ script: RfScript) throws -> RfScriptInfo {
+        var pInfo_ = RfScriptInfo()
+        pInfo_.sType = RF_STRUCTURE_TYPE_SCRIPT_INFO
+        let res__ = try ui.check(rfGetScriptInfo(ui.handle, script, &pInfo_), "rfGetScriptInfo")
+        _ = res__
+        return pInfo_
+    }
+
+    /// Give a script section a new text and reload it now (the host's reload callback, or load when it never built): what a code editor calls when the user stops typing. The markup file is not changed. RF_ERROR_PARSE when the host refuses the text: the old code keeps running and rfGetScriptDiagnostics says why.
+    @discardableResult public func reload(_ script: RfScript, _ source: String) throws -> Int32 {
+        let source_ = Array(source.utf8CString)
+        let res__ = try ui.check(rfReloadScript(ui.handle, script, source_, source_.count - 1), "rfReloadScript")
+        return res__
+    }
+
+    /// For hosts: report a problem of a script section (a compiler error in load or reload, an error while it runs). It is kept with the section (rfGetScriptDiagnostics; a load or reload starts the list again), and added to the context's diagnostics (rfNextDiagnostic) with the file and the line in the file: for a script inside markup the line of the .rfml file. Allowed inside callbacks.
+    @discardableResult public func reportDiagnostic(_ script: RfScript, _ pDiagnostic: ScriptDiagnostic) throws -> Int32 {
+        var pDiagnostic_ = RfScriptDiagnostic()
+        pDiagnostic_.pNext = pDiagnostic.pNext
+        pDiagnostic_.severity = pDiagnostic.severity.c
+        pDiagnostic_.line = pDiagnostic.line
+        pDiagnostic_.column = pDiagnostic.column
+        pDiagnostic_.node = pDiagnostic.node.handle
+        let pDiagnostic_message_ = copyString(pDiagnostic.message)
+        defer { pDiagnostic_message_.0.deallocate() }
+        pDiagnostic_.message = UnsafePointer(pDiagnostic_message_.0)
+        pDiagnostic_.messageLength = pDiagnostic_message_.1
+        pDiagnostic_.sType = RF_STRUCTURE_TYPE_SCRIPT_DIAGNOSTIC
+        let res__ = try ui.check(rfReportScriptDiagnostic(ui.handle, script, &pDiagnostic_), "rfReportScriptDiagnostic")
+        return res__
+    }
+
+    /// The problems of a section since its last load or reload, with places in the section's text (what an editor that shows the text marks in its gutter). Two-call idiom: pass NULL to get the count, then an array.
+    public func getDiagnostics(_ script: RfScript) throws -> [RfScriptDiagnostic] {
+        var pCount_: UInt32 = 0
+        _ = try ui.check(rfGetScriptDiagnostics(ui.handle, script, &pCount_, nil), "rfGetScriptDiagnostics")
+        var buf__ = [RfScriptDiagnostic](repeating: RfScriptDiagnostic(), count: Int(pCount_))
+        let res__ = try ui.check(rfGetScriptDiagnostics(ui.handle, script, &pCount_, &buf__), "rfGetScriptDiagnostics")
+        _ = res__
+        return Array(buf__.prefix(Int(pCount_)))
+    }
+
+    /// Keep the artifacts of script hosts with a compile stage in this folder too (made when the first one is written), so that the next start of the app takes them from there and compiles nothing. Empty: in memory only.
+    @discardableResult public func setCacheDirectory(_ path: String) throws -> Int32 {
+        let path_ = Array(path.utf8CString)
+        let res__ = try ui.check(rfSetScriptCacheDirectory(ui.handle, path_, path_.count - 1), "rfSetScriptCacheDirectory")
+        return res__
+    }
+
+    // rfCompileScripts: not wrapped by the rules, call the C function.
+}
+
+/// Owners: what a plugin or a script registered, removed together, and hot reload. (`ui.engine.owners`)
+public struct UiEngineOwners {
+    let ui: Context
+
+    /// Make an owner (a plugin, a script file). It is not current yet: see rfSetCurrentOwner.
+    public func create(_ name: String) throws -> Owner {
+        let name_ = Array(name.utf8CString)
+        var pOwner_ = RfOwner()
+        let res__ = try ui.check(rfCreateOwner(ui.handle, name_, name_.count - 1, &pOwner_), "rfCreateOwner")
+        _ = res__
+        return Owner(pOwner_, context: ui)
+    }
+
+    /// Remove everything the owner registered: its nodes are destroyed (with their children); the nodes of its types and components are destroyed, and the types stay known but draw nothing and get no callbacks until they are registered again; its stylesheets, property schemas, images, drawings, render targets, meshes and timers are removed. If it was current, the app (0) is current again. The handle becomes invalid.
+    @discardableResult public func destroy(_ owner: RfOwner) throws -> Int32 {
+        let res__ = try ui.check(rfDestroyOwner(ui.handle, owner), "rfDestroyOwner")
+        return res__
+    }
+
+    // rfSetCurrentOwner: not wrapped by the rules, call the C function.
+    /// Hot reload, step 1: every named registration of the owner (types, components, stylesheets, schemas, images, drawings, targets, meshes, timers) is marked old, and the owner becomes current. Run the new code: what it registers again under the same name is kept in place. A type registered again keeps its id, and its existing nodes keep their instances and get the new callbacks (and failed widgets get another try). Nodes are never marked: keep or destroy them yourself (find them again with rfGetNodeById).
+    @discardableResult public func beginReload(_ owner: RfOwner) throws -> Int32 {
+        let res__ = try ui.check(rfBeginOwnerReload(ui.handle, owner), "rfBeginOwnerReload")
+        return res__
+    }
+
+    /// Hot reload, step 2: remove what is still marked old (the new code did not register it again), as rfDestroyOwner would. The app (0) is current again.
+    @discardableResult public func endReload(_ owner: RfOwner) throws -> Int32 {
+        let res__ = try ui.check(rfEndOwnerReload(ui.handle, owner), "rfEndOwnerReload")
+        return res__
+    }
+
+    /// A time budget for each callback into the owner's native widget types. A callback that takes longer adds a warning diagnostic. 0 (the default) measures nothing. It reports, it does not stop the callback: native code cannot be stopped from outside; a script host stops runaway scripts itself.
+    @discardableResult public func setBudget(_ owner: RfOwner, _ microseconds: UInt32) throws -> Int32 {
+        let res__ = try ui.check(rfSetOwnerBudget(ui.handle, owner, microseconds), "rfSetOwnerBudget")
+        return res__
+    }
+
+}
+
+/// Developer tools: the inspector, checks, dumps, the debug overlay, the mode, diagnostics, the language server. (`ui.tools`)
+public struct UiTools {
+    let ui: Context
+
+    /// The laid-out tree as text (one line per node: type, id, classes, rect, properties). Valid until the next dump call.
+    public func dumpTree() throws -> String {
+        var pText_: UnsafePointer<CChar>? = nil
+        var pText_n = 0
+        let res__ = try ui.check(rfDumpTree(ui.handle, &pText_, &pText_n), "rfDumpTree")
+        _ = res__
+        return String(decoding: UnsafeRawBufferPointer(start: pText_, count: pText_n), as: UTF8.self)
+    }
+
+    /// The accessibility tree as text (role, name, value, bounds, state, actions). Valid until the next dump call.
+    public func dumpAccessibility() throws -> String {
+        var pText_: UnsafePointer<CChar>? = nil
+        var pText_n = 0
+        let res__ = try ui.check(rfDumpAccessibility(ui.handle, &pText_, &pText_n), "rfDumpAccessibility")
+        _ = res__
+        return String(decoding: UnsafeRawBufferPointer(start: pText_, count: pText_n), as: UTF8.self)
+    }
+
+    /// The parts inside a native widget as text, one line per part: kind#id "label" [x y w h] :states, children indented, in window coordinates. Built now (the inspect callback runs). RF_EMPTY for a node without parts. Valid until the next dump call.
+    public func dumpRegions(_ node: Node) throws -> String {
+        var pText_: UnsafePointer<CChar>? = nil
+        var pText_n = 0
+        let res__ = try ui.check(rfDumpRegions(ui.handle, node.handle, &pText_, &pText_n), "rfDumpRegions")
+        _ = res__
+        return String(decoding: UnsafeRawBufferPointer(start: pText_, count: pText_n), as: UTF8.self)
+    }
+
+    /// Change a property of a part inside a native widget, as a tool does: path is kind:id pieces joined by '/'. The value is brought to the property's type first (the text '1.5' for a number). Only editable properties change; the widget's setRegion callback gets the change. rfGetLastError says why it failed.
+    @discardableResult public func setRegionProperty(_ node: Node, _ path: String, _ name: String, _ pValue: RfValue) throws -> Int32 {
+        let path_ = Array(path.utf8CString)
+        let name_ = Array(name.utf8CString)
+        var pValue_ = pValue
+        let res__ = try ui.check(rfSetRegionProperty(ui.handle, node.handle, path_, path_.count - 1, name_, name_.count - 1, &pValue_), "rfSetRegionProperty")
+        return res__
+    }
+
+    /// Outline and label the hovered node (type, id, classes, size).
+    @discardableResult public func setDebugOverlay(_ enabled: RfBool32) throws -> Int32 {
+        let res__ = try ui.check(rfSetDebugOverlay(ui.handle, enabled), "rfSetDebugOverlay")
+        return res__
+    }
+
+    /// How the app runs: release, debug or editor. At the start it is the environment variable RF_MODE (release, debug or editor), else debug in a debug build of the library and release in a release build.
+    public func getMode() throws -> RfMode {
+        var pMode_ = RfMode(rawValue: 0)
+        let res__ = try ui.check(rfGetMode(ui.handle, &pMode_), "rfGetMode")
+        _ = res__
+        return pMode_
+    }
+
+    /// Set the mode. Call it before loading markup: debug-only and editor-only elements are left out while loading. Styles in '@media (renderfi-mode: ...)' blocks follow at once.
+    @discardableResult public func setMode(_ mode: Mode) throws -> Int32 {
+        let res__ = try ui.check(rfSetMode(ui.handle, mode.c), "rfSetMode")
+        return res__
+    }
+
+    /// Put the developer tools into a context, as add-ins of its UI: the profiler, the inspector, the layout editor and the inspection protocol. Nothing else is needed: the windows that show the context (rfRun, rfPollEvents, rfRenderWindow) give them their keys, turns and pictures, and open their own windows. Installing again replaces them. RF_TOOLS=1, RF_MODE=debug or RF_MODE=editor in the environment installs them in every window's context without this call. See docs/guide/inspecting.md.
+    @discardableResult public func install(_ pInfo: ToolsInfo) throws -> Int32 {
+        var pInfo_ = RfToolsInfo()
+        pInfo_.pNext = pInfo.pNext
+        pInfo_.flags = pInfo.flags.rawValue
+        pInfo_.protocol = pInfo.`protocol`.c
+        let pInfo_appName_ = copyString(pInfo.appName)
+        defer { pInfo_appName_.0.deallocate() }
+        pInfo_.appName = UnsafePointer(pInfo_appName_.0)
+        pInfo_.appNameLength = pInfo_appName_.1
+        pInfo_.sType = RF_STRUCTURE_TYPE_TOOLS_INFO
+        let res__ = try ui.check(rfInstallTools(ui.handle, &pInfo_), "rfInstallTools")
+        return res__
+    }
+
+    /// Set up the language servers of the context: the built-in servers (each used only when its program is on PATH), then the file at configPath (TOML-like, see the guide's Language servers section; may set commands), then the workspace's .lsp.toml (may not set commands). workspace is the opened folder: servers start in it. Servers already running stop. RF_ERROR_IO when configPath cannot be read; a file with mistakes still applies its good lines and returns RF_ERROR_INVALID_ARGUMENT (rfGetLastError says where).
+    @discardableResult public func configureLanguageServer(_ configPath: String, _ workspace: String) throws -> Int32 {
+        let configPath_ = Array(configPath.utf8CString)
+        let workspace_ = Array(workspace.utf8CString)
+        let res__ = try ui.check(rfLanguageServerConfigure(ui.handle, configPath_, configPath_.count - 1, workspace_, workspace_.count - 1), "rfLanguageServerConfigure")
+        return res__
+    }
+
+    /// Set the callback that wakes the event loop when a language server sent something (then call rfUpdate). NULL removes it. Without it, call rfUpdate now and then (every 50 ms) while servers run.
+    @discardableResult public func setLanguageServerWakeCallback(_ callback: WakeHandler?) throws -> Int32 {
+        let callback_box = callback.map { CallbackBox($0) }
+        let callback_c: RfWakeFn = { u in Unmanaged<CallbackBox<WakeHandler>>.fromOpaque(u!).takeUnretainedValue().fn() }
+        let res__ = try ui.check(rfLanguageServerSetWakeCallback(ui.handle, callback_box == nil ? nil : callback_c, callback_box.map { Unmanaged.passUnretained($0).toOpaque() }), "rfLanguageServerSetWakeCallback")
+        ui.callbacks["rfLanguageServerSetWakeCallback"] = callback_box
+        return res__
+    }
+
+    /// Add a diagnostic to the context's list (a script host reports a script error with file and line). Allowed inside callbacks. The list keeps the last 256; older ones are dropped.
+    @discardableResult public func reportDiagnostic(_ pDiagnostic: Diagnostic) throws -> Int32 {
+        var pDiagnostic_ = RfDiagnostic()
+        pDiagnostic_.pNext = pDiagnostic.pNext
+        pDiagnostic_.severity = pDiagnostic.severity.c
+        pDiagnostic_.owner = pDiagnostic.owner
+        pDiagnostic_.node = pDiagnostic.node.handle
+        pDiagnostic_.type = pDiagnostic.type
+        let pDiagnostic_message_ = copyString(pDiagnostic.message)
+        defer { pDiagnostic_message_.0.deallocate() }
+        pDiagnostic_.message = UnsafePointer(pDiagnostic_message_.0)
+        pDiagnostic_.messageLength = pDiagnostic_message_.1
+        pDiagnostic_.sType = RF_STRUCTURE_TYPE_DIAGNOSTIC
+        let res__ = try ui.check(rfReportDiagnostic(ui.handle, &pDiagnostic_), "rfReportDiagnostic")
+        return res__
+    }
+
+    /// Take the oldest diagnostic, or RF_EMPTY when there is none.
+    public func nextDiagnostic() throws -> RfDiagnostic? {
+        var pDiagnostic_ = RfDiagnostic()
+        pDiagnostic_.sType = RF_STRUCTURE_TYPE_DIAGNOSTIC
+        let res__ = try ui.check(rfNextDiagnostic(ui.handle, &pDiagnostic_), "rfNextDiagnostic")
+        if res__ == Int32(RF_EMPTY.rawValue) { return nil }
+        return pDiagnostic_
+    }
+
+    /// Serve the context as a language server on stdin and stdout until the client sends exit: completion, hover docs and colors for RFML markup and CSS from the context's registry, stylesheets and assets, and for the script files of the hosts' extensions the answers of the script hosts. What an app runs when an editor starts it with --language-server, so the editor completes against the running app. RF_SUCCESS when the client sent shutdown before exit, RF_ERROR_IO when the stream broke or ended.
+    @discardableResult public func runLanguageServer() throws -> Int32 {
+        let res__ = try ui.check(rfRunLanguageServer(ui.handle), "rfRunLanguageServer")
+        return res__
+    }
+
+    /// Run native widget types through the checklist of the engine's rules (RfWidgetRule), as the Rust tests do with rf_testkit::check_native_widgets. Each check makes a new context with the default fonts, lets setup register the types in it, shows the widget as <type id="w" style="width: 240; height: 120"/> and drives it with input; it takes a while, so run it after a change, not in every frame. Two-call idiom: the first call (pProblems NULL) runs the checks and keeps the problems, the next one copies them. A count of 0: every type keeps every rule.
+    public func checkNativeWidgets(_ pInfo: RfWidgetCheckInfo) throws -> [RfWidgetProblem] {
+        var pInfo_ = pInfo
+        pInfo_.sType = RF_STRUCTURE_TYPE_WIDGET_CHECK_INFO
+        var pCount_: UInt32 = 0
+        _ = try ui.check(rfCheckNativeWidgets(ui.handle, &pInfo_, &pCount_, nil), "rfCheckNativeWidgets")
+        var buf__ = [RfWidgetProblem](repeating: RfWidgetProblem(), count: Int(pCount_))
+        let res__ = try ui.check(rfCheckNativeWidgets(ui.handle, &pInfo_, &pCount_, &buf__), "rfCheckNativeWidgets")
+        _ = res__
+        return Array(buf__.prefix(Int(pCount_)))
+    }
+
+}
+
+extension Node {
+    /// Destroy a node and its subtree.
+    @discardableResult public func destroy() throws -> Int32 {
+        let ui = try owner()
+        let res__ = try ui.check(rfDestroyNode(ui.handle, handle), "rfDestroyNode")
+        return res__
+    }
+
+    /// Remove a node and its subtree after its exit motion. When a rule of the stylesheets matches the node with the state :exiting (with a transition or an animation), the node gets that state and stays in place, without input or focus, until the transitions and animations it starts on the node and inside it end; then it is destroyed. Without such a rule it is destroyed as by rfDestroyNode. Data lists remove their rows this way. The same as Ui::remove in Rust.
+    @discardableResult public func remove() throws -> Int32 {
+        let ui = try owner()
+        let res__ = try ui.check(rfRemoveNode(ui.handle, handle), "rfRemoveNode")
+        return res__
+    }
+
+    /// Move `child` to the end of `parent`'s children.
+    @discardableResult public func appendChild(_ child: Node) throws -> Int32 {
+        let ui = try owner()
+        let res__ = try ui.check(rfAppendChild(ui.handle, handle, child.handle), "rfAppendChild")
+        return res__
+    }
+
+    /// Move `child` to position `index` among `parent`'s children (a large index appends).
+    @discardableResult public func insertChild(_ index: UInt32, _ child: Node) throws -> Int32 {
+        let ui = try owner()
+        let res__ = try ui.check(rfInsertChild(ui.handle, handle, index, child.handle), "rfInsertChild")
+        return res__
+    }
+
+    /// Remove a node from its parent (it stays alive).
+    @discardableResult public func detach() throws -> Int32 {
+        let ui = try owner()
+        let res__ = try ui.check(rfDetachNode(ui.handle, handle), "rfDetachNode")
+        return res__
+    }
+
+    /// Set a property. A NULL-typed value resets it to the default.
+    @discardableResult public func set(_ property: RfAtom, _ pValue: RfValue) throws -> Int32 {
+        let ui = try owner()
+        var pValue_ = pValue
+        let res__ = try ui.check(rfSetProperty(ui.handle, handle, property, &pValue_), "rfSetProperty")
+        return res__
+    }
+
+    /// Set many properties of one node with one call, as one transaction. On the owner thread every value is checked first: when one is bad (RF_ERROR_UNKNOWN_PROPERTY, RF_ERROR_TYPE_MISMATCH, RF_ERROR_INVALID_ARGUMENT; rfGetLastError names its index), nothing changes. From another thread the changes are queued.
+    @discardableResult public func setProperties(_ pValues: [RfPropertyValue]) throws -> Int32 {
+        let ui = try owner()
+        let res__ = try ui.check(rfSetProperties(ui.handle, handle, pValues, UInt32(truncatingIfNeeded: pValues.count)), "rfSetProperties")
+        return res__
+    }
+
+    /// Set CSS declarations on a node, like the style attribute of HTML: 'color: red; padding: 8px 16px'. The text is read once. Shorthands (padding, margin, flex, border, inset...) set their longhands, and a later declaration wins. The declarations beat stylesheet rules. var() is for stylesheets: it is not read here. All or nothing: when a declaration is bad, RF_ERROR_INVALID_ARGUMENT comes back, rfGetLastError names it, and the node does not change.
+    @discardableResult public func setStyle(_ pCss: String) throws -> Int32 {
+        let ui = try owner()
+        let pCss_ = Array(pCss.utf8CString)
+        let res__ = try ui.check(rfSetStyle(ui.handle, handle, pCss_, pCss_.count - 1), "rfSetStyle")
+        return res__
+    }
+
+    /// Read a property (the default when unset). String data is valid until the node changes.
+    public func get(_ property: RfAtom) throws -> RfValue {
+        let ui = try owner()
+        var pValue_ = RfValue()
+        let res__ = try ui.check(rfGetProperty(ui.handle, handle, property, &pValue_), "rfGetProperty")
+        _ = res__
+        return pValue_
+    }
+
+    /// Border box of a node in viewport coordinates, from the last rfUpdate.
+    public func layout() throws -> RfRect {
+        let ui = try owner()
+        var pRect_ = RfRect()
+        let res__ = try ui.check(rfGetLayout(ui.handle, handle, &pRect_), "rfGetLayout")
+        _ = res__
+        return pRect_
+    }
+
+    /// Bind a property of a node to signals. binding is what markup writes between the braces of attr={...}: a path ('user.name'), an expression ('count * 2'), or 'bind path' for a two-way binding (a change of the property by the user writes the signal). The value of now is set at once. A property named '--name' is a CSS custom property of the node; 'style' takes CSS declarations.
+    @discardableResult public func bind(_ property: RfAtom, _ binding: String) throws -> Int32 {
+        let ui = try owner()
+        let binding_ = Array(binding.utf8CString)
+        let res__ = try ui.check(rfBindProperty(ui.handle, handle, property, binding_, binding_.count - 1), "rfBindProperty")
+        return res__
+    }
+
+    /// Send the pointer's moves, its release and the click to this node until the button goes up, wherever the pointer is (like setPointerCapture on the web). The null node ends the capture. A capture ends by itself when the button goes up or the system takes the pointer.
+    @discardableResult public func setPointerCapture() throws -> Int32 {
+        let ui = try owner()
+        let res__ = try ui.check(rfSetPointerCapture(ui.handle, handle), "rfSetPointerCapture")
+        return res__
+    }
+
+    /// Give a node the keyboard focus (an input starts editing with its text selected). Node 0 clears the focus.
+    @discardableResult public func focus() throws -> Int32 {
+        let ui = try owner()
+        let res__ = try ui.check(rfFocus(ui.handle, handle), "rfFocus")
+        return res__
+    }
+
+    /// The parent of a node. Node 0 and RF_EMPTY for a root or a detached node.
+    public func parent() throws -> Node {
+        let ui = try owner()
+        var pParent_ = RfNode()
+        let res__ = try ui.check(rfGetParent(ui.handle, handle, &pParent_), "rfGetParent")
+        _ = res__
+        return Node(pParent_, ui)
+    }
+
+    /// The first child of a node. Node 0 and RF_EMPTY when it has none.
+    public func firstChild() throws -> Node {
+        let ui = try owner()
+        var pChild_ = RfNode()
+        let res__ = try ui.check(rfGetFirstChild(ui.handle, handle, &pChild_), "rfGetFirstChild")
+        _ = res__
+        return Node(pChild_, ui)
+    }
+
+    /// The last child of a node. Node 0 and RF_EMPTY when it has none.
+    public func lastChild() throws -> Node {
+        let ui = try owner()
+        var pChild_ = RfNode()
+        let res__ = try ui.check(rfGetLastChild(ui.handle, handle, &pChild_), "rfGetLastChild")
+        _ = res__
+        return Node(pChild_, ui)
+    }
+
+    /// The node after this one in its parent's children. Node 0 and RF_EMPTY for the last child or a node without a parent.
+    public func nextSibling() throws -> Node {
+        let ui = try owner()
+        var pSibling_ = RfNode()
+        let res__ = try ui.check(rfGetNextSibling(ui.handle, handle, &pSibling_), "rfGetNextSibling")
+        _ = res__
+        return Node(pSibling_, ui)
+    }
+
+    /// The node before this one in its parent's children. Node 0 and RF_EMPTY for the first child or a node without a parent.
+    public func previousSibling() throws -> Node {
+        let ui = try owner()
+        var pSibling_ = RfNode()
+        let res__ = try ui.check(rfGetPreviousSibling(ui.handle, handle, &pSibling_), "rfGetPreviousSibling")
+        _ = res__
+        return Node(pSibling_, ui)
+    }
+
+    /// How many children a node has.
+    public func childCount() throws -> UInt32 {
+        let ui = try owner()
+        var pCount_ = UInt32()
+        let res__ = try ui.check(rfGetChildCount(ui.handle, handle, &pCount_), "rfGetChildCount")
+        _ = res__
+        return pCount_
+    }
+
+    /// The children of a node in order. Two-call idiom: pass NULL to get the count, then an array.
+    public func children() throws -> [Node] {
+        let ui = try owner()
+        var pCount_: UInt32 = 0
+        _ = try ui.check(rfGetChildren(ui.handle, handle, &pCount_, nil), "rfGetChildren")
+        var buf__ = [RfNode](repeating: RfNode(), count: Int(pCount_))
+        let res__ = try ui.check(rfGetChildren(ui.handle, handle, &pCount_, &buf__), "rfGetChildren")
+        _ = res__
+        return buf__.prefix(Int(pCount_)).map { Node($0, ui) }
+    }
+
+    /// The type of a node (rfGetTypeInfo tells its name and properties).
+    public func type() throws -> RfTypeId {
+        let ui = try owner()
+        var pType_ = RfTypeId()
+        let res__ = try ui.check(rfGetNodeType(ui.handle, handle, &pType_), "rfGetNodeType")
+        _ = res__
+        return pType_
+    }
+
+    /// The first node, in tree order, that matches a CSS selector list ('.row > text, #save'). With a scope node only its descendants are searched; scope 0 searches the tree from the root, the root included. State pseudo-classes (:hover, :focus, :checked) see the current input state. Node 0 and RF_EMPTY when nothing matches; RF_ERROR_PARSE for a bad selector.
+    public func querySelector(_ selectors: String) throws -> Node {
+        let ui = try owner()
+        let selectors_ = Array(selectors.utf8CString)
+        var pNode_ = RfNode()
+        let res__ = try ui.check(rfQuerySelector(ui.handle, handle, selectors_, selectors_.count - 1, &pNode_), "rfQuerySelector")
+        _ = res__
+        return Node(pNode_, ui)
+    }
+
+    /// All nodes that match a CSS selector list, in tree order (scope as in rfQuerySelector). Two-call idiom; each call matches again, so pass a large array to match once.
+    public func querySelectorAll(_ selectors: String) throws -> [Node] {
+        let ui = try owner()
+        let selectors_ = Array(selectors.utf8CString)
+        var pCount_: UInt32 = 0
+        _ = try ui.check(rfQuerySelectorAll(ui.handle, handle, selectors_, selectors_.count - 1, &pCount_, nil), "rfQuerySelectorAll")
+        var buf__ = [RfNode](repeating: RfNode(), count: Int(pCount_))
+        let res__ = try ui.check(rfQuerySelectorAll(ui.handle, handle, selectors_, selectors_.count - 1, &pCount_, &buf__), "rfQuerySelectorAll")
+        _ = res__
+        return buf__.prefix(Int(pCount_)).map { Node($0, ui) }
+    }
+
+    /// The border box, content box and scroll size of a node from the last rfUpdate. RF_EMPTY when the node is not laid out (detached, display: none, or no rfUpdate since it was made).
+    public func box() throws -> RfNodeBox? {
+        let ui = try owner()
+        var pBox_ = RfNodeBox()
+        pBox_.sType = RF_STRUCTURE_TYPE_NODE_BOX
+        let res__ = try ui.check(rfGetNodeBox(ui.handle, handle, &pBox_), "rfGetNodeBox")
+        if res__ == Int32(RF_EMPTY.rawValue) { return nil }
+        return pBox_
+    }
+
+    /// The value a property has at a node after the last rfUpdate: set on the node, else from the stylesheets, else inherited, else the default. Colors and opacity are the values painted, so a running transition shows its current step. RF_EMPTY when the node is not laid out. String data is valid until the next rfGetComputedValue call.
+    public func computedValue(_ property: RfAtom) throws -> RfValue? {
+        let ui = try owner()
+        var pValue_ = RfValue()
+        let res__ = try ui.check(rfGetComputedValue(ui.handle, handle, property, &pValue_), "rfGetComputedValue")
+        if res__ == Int32(RF_EMPTY.rawValue) { return nil }
+        return pValue_
+    }
+
+    /// The text a text node, span or text field shows: its text-key translated (else its text), with the placeholders filled in. Empty for other nodes. Valid until the next rfGetText or rfGetTextContent call.
+    public func text() throws -> String {
+        let ui = try owner()
+        var pText_: UnsafePointer<CChar>? = nil
+        var pText_n = 0
+        let res__ = try ui.check(rfGetText(ui.handle, handle, &pText_, &pText_n), "rfGetText")
+        _ = res__
+        return String(decoding: UnsafeRawBufferPointer(start: pText_, count: pText_n), as: UTF8.self)
+    }
+
+    /// All the text shown inside a node: its own and its descendants', in tree order, translated, joined by spaces, without the hidden (display: none) parts and without the text of text fields (rfGetText reads that). What tests and screen readers read. Valid until the next rfGetText or rfGetTextContent call.
+    public func textContent() throws -> String {
+        let ui = try owner()
+        var pText_: UnsafePointer<CChar>? = nil
+        var pText_n = 0
+        let res__ = try ui.check(rfGetTextContent(ui.handle, handle, &pText_, &pText_n), "rfGetTextContent")
+        _ = res__
+        return String(decoding: UnsafeRawBufferPointer(start: pText_, count: pText_n), as: UTF8.self)
+    }
+
+    /// Keep one pointer-sized value with a node (a host's wrapper object). It is cleared when the node is destroyed and given to the destroy callback. Works inside engine callbacks.
+    @discardableResult public func setUserData(_ userData: UnsafeMutableRawPointer?) throws -> Int32 {
+        let ui = try owner()
+        let res__ = try ui.check(rfSetNodeUserData(ui.handle, handle, userData), "rfSetNodeUserData")
+        return res__
+    }
+
+    /// The value rfSetNodeUserData gave a node, or NULL. Works inside engine callbacks.
+    public func userData() throws -> UnsafeMutableRawPointer? {
+        let ui = try owner()
+        var ppUserData_: UnsafeMutableRawPointer? = nil
+        let res__ = try ui.check(rfGetNodeUserData(ui.handle, handle, &ppUserData_), "rfGetNodeUserData")
+        _ = res__
+        return ppUserData_
+    }
+
+    /// Scrolling of a node (like `element.scrollTo` and `scrollIntoView`).
+    public var scroll: NodeScroll { NodeScroll(node: self) }
+
+    /// The model of a tree-view node.
+    public var tree: NodeTree { NodeTree(node: self) }
+
+    /// The data of a data-grid node.
+    public var dataGrid: NodeDataGrid { NodeDataGrid(node: self) }
+
+    /// The panels of a dock node.
+    public var dock: NodeDock { NodeDock(node: self) }
+
+    /// The text, language and language server of a code-editor node.
+    public var codeEditor: NodeCodeEditor { NodeCodeEditor(node: self) }
+
+    /// The values of a property-grid node.
+    public var propertyGrid: NodePropertyGrid { NodePropertyGrid(node: self) }
+
+    /// The view of a node-graph node.
+    public var nodeGraph: NodeNodeGraph { NodeNodeGraph(node: self) }
+
+    /// Context menus, toasts and drawers.
+    public var controls: NodeControls { NodeControls(node: self) }
+
+}
+
+/// Scrolling of a node (like `element.scrollTo` and `scrollIntoView`). (`node.scroll`)
+public struct NodeScroll {
+    public let node: Node
+
+    /// Scroll a scroll container (overflow: scroll) to an offset, gliding or jumping. The same as Ui::scroll_to in Rust. Needs a layout: call it after the first rfUpdate. RF_ERROR_INVALID_ARGUMENT when the node is not a scroll container.
+    @discardableResult public func to(_ pInfo: ScrollToInfo) throws -> Int32 {
+        let ui = try node.owner()
+        var pInfo_ = RfScrollToInfo()
+        pInfo_.pNext = pInfo.pNext
+        pInfo_.x = pInfo.x
+        pInfo_.y = pInfo.y
+        pInfo_.setX = pInfo.setX ? 1 : 0
+        pInfo_.setY = pInfo.setY ? 1 : 0
+        pInfo_.behavior = pInfo.behavior.c
+        pInfo_.sType = RF_STRUCTURE_TYPE_SCROLL_TO_INFO
+        let res__ = try ui.check(rfScrollTo(ui.handle, node.handle, &pInfo_), "rfScrollTo")
+        return res__
+    }
+
+    /// Scroll the view of a virtual repeat (item-size, virtual or estimate-size) so that the row at index shows, also a row that has no nodes yet; with pInfo->focus the row gets the focus once it is built (keyboard focus into rows not made yet). Rows that are measured on the way move the target, and the scroll follows them until it rests. The same as Ui::scroll_to_index in Rust. RF_ERROR_INVALID_ARGUMENT when the node is not a virtual repeat or index is past the last row.
+    @discardableResult public func toIndex(_ index: UInt32, _ pInfo: ScrollToIndexInfo) throws -> Int32 {
+        let ui = try node.owner()
+        var pInfo_ = RfScrollToIndexInfo()
+        pInfo_.pNext = pInfo.pNext
+        pInfo_.align = pInfo.align.c
+        pInfo_.behavior = pInfo.behavior.c
+        pInfo_.focus = pInfo.focus ? 1 : 0
+        pInfo_.sType = RF_STRUCTURE_TYPE_SCROLL_TO_INDEX_INFO
+        let res__ = try ui.check(rfScrollToIndex(ui.handle, node.handle, index, &pInfo_), "rfScrollToIndex")
+        return res__
+    }
+
+    /// The rows a virtual repeat shows and has built after the last rfUpdate. The same as Ui::virtual_range in Rust. RF_EMPTY when the node is not a virtual repeat or has no layout yet.
+    public func virtualRange() throws -> RfVirtualRange? {
+        let ui = try node.owner()
+        var pRange_ = RfVirtualRange()
+        pRange_.sType = RF_STRUCTURE_TYPE_VIRTUAL_RANGE
+        let res__ = try ui.check(rfGetVirtualRange(ui.handle, node.handle, &pRange_), "rfGetVirtualRange")
+        if res__ == Int32(RF_EMPTY.rawValue) { return nil }
+        return pRange_
+    }
+
+    /// Scroll every scroll container around a node so that the node shows, aligned as asked (scroll-padding is left free). The same as Ui::scroll_into_view in Rust.
+    @discardableResult public func intoView(_ block: ScrollAlign, _ inlineAlign: ScrollAlign, _ behavior: ScrollBehavior) throws -> Int32 {
+        let ui = try node.owner()
+        let res__ = try ui.check(rfScrollIntoView(ui.handle, node.handle, block.c, inlineAlign.c, behavior.c), "rfScrollIntoView")
+        return res__
+    }
+
+}
+
+/// The model of a tree-view node. (`node.tree`)
+public struct NodeTree {
+    public let node: Node
+
+    /// Give a tree-view an empty model with toggleCount toggle icons at the right of every row (the eye and the lock first, as in Toggle::visible and Toggle::lock). Needs rfEnableWidgets. The same as Widgets::set_tree_model in Rust.
+    @discardableResult public func clear(_ toggleCount: UInt32) throws -> Int32 {
+        let ui = try node.owner()
+        let res__ = try ui.check(rfTreeClear(ui.handle, node.handle, toggleCount), "rfTreeClear")
+        return res__
+    }
+
+    /// Add an item to the model of a tree-view, as the last child of parent (0xFFFFFFFF: a root). The view follows at the next update.
+    public func addItem(_ parent: UInt32, _ label: String) throws -> UInt32 {
+        let ui = try node.owner()
+        let label_ = Array(label.utf8CString)
+        var pItem_ = UInt32()
+        let res__ = try ui.check(rfTreeAddItem(ui.handle, node.handle, parent, label_, label_.count - 1, &pItem_), "rfTreeAddItem")
+        _ = res__
+        return pItem_
+    }
+
+    /// Remove an item of a tree-view and everything inside it.
+    @discardableResult public func removeItem(_ item: UInt32) throws -> Int32 {
+        let ui = try node.owner()
+        let res__ = try ui.check(rfTreeRemoveItem(ui.handle, node.handle, item), "rfTreeRemoveItem")
+        return res__
+    }
+
+    /// Set a value of an item: 'label', 'icon' (an svg name), 'kind' (its row template), 'expanded' (it slides open or shut), 'lazy' (its children come later; set it false when they came), 'selected', 'active', 'data' (an int of yours), 'toggle0'..'toggle31' (a toggle flag); any other name is a field for the {item.name} bindings of row templates.
+    @discardableResult public func setItem(_ item: UInt32, _ name: String, _ pValue: RfValue) throws -> Int32 {
+        let ui = try node.owner()
+        let name_ = Array(name.utf8CString)
+        var pValue_ = pValue
+        let res__ = try ui.check(rfTreeSetItem(ui.handle, node.handle, item, name_, name_.count - 1, &pValue_), "rfTreeSetItem")
+        return res__
+    }
+
+    /// What the tree-view's last action was about (call it while handling the action).
+    public func getEvent() throws -> RfTreeEvent {
+        let ui = try node.owner()
+        var pEvent_ = RfTreeEvent()
+        let res__ = try ui.check(rfTreeGetEvent(ui.handle, node.handle, &pEvent_), "rfTreeGetEvent")
+        _ = res__
+        return pEvent_
+    }
+
+    /// The selected items in tree order. Two-call idiom: pass NULL to get the count, then an array.
+    public func getSelection() throws -> [UInt32] {
+        let ui = try node.owner()
+        var pCount_: UInt32 = 0
+        _ = try ui.check(rfTreeGetSelection(ui.handle, node.handle, &pCount_, nil), "rfTreeGetSelection")
+        var buf__ = [UInt32](repeating: UInt32(), count: Int(pCount_))
+        let res__ = try ui.check(rfTreeGetSelection(ui.handle, node.handle, &pCount_, &buf__), "rfTreeGetSelection")
+        _ = res__
+        return Array(buf__.prefix(Int(pCount_)))
+    }
+
+    /// The items of the last RF_TREE_EVENT_MOVE, in tree order. Two-call idiom.
+    public func getMovedItems() throws -> [UInt32] {
+        let ui = try node.owner()
+        var pCount_: UInt32 = 0
+        _ = try ui.check(rfTreeGetMovedItems(ui.handle, node.handle, &pCount_, nil), "rfTreeGetMovedItems")
+        var buf__ = [UInt32](repeating: UInt32(), count: Int(pCount_))
+        let res__ = try ui.check(rfTreeGetMovedItems(ui.handle, node.handle, &pCount_, &buf__), "rfTreeGetMovedItems")
+        _ = res__
+        return Array(buf__.prefix(Int(pCount_)))
+    }
+
+    /// Do the move of the last RF_TREE_EVENT_MOVE. RF_ERROR_INVALID_ARGUMENT when there is none or it is not possible (into one of the moved items).
+    @discardableResult public func applyMove() throws -> Int32 {
+        let ui = try node.owner()
+        let res__ = try ui.check(rfTreeApplyMove(ui.handle, node.handle), "rfTreeApplyMove")
+        return res__
+    }
+
+    /// Sort the items of a tree-view and keep them sorted (items added or moved later go to their place), as a click on a tree-column does. The children of each item are sorted among themselves. The column whose sort key is key shows the arrow. An empty key ends the order (the items stay where they are).
+    @discardableResult public func setSort(_ key: String, _ descending: RfBool32, _ foldersFirst: RfBool32) throws -> Int32 {
+        let ui = try node.owner()
+        let key_ = Array(key.utf8CString)
+        let res__ = try ui.check(rfTreeSetSort(ui.handle, node.handle, key_, key_.count - 1, descending, foldersFirst), "rfTreeSetSort")
+        return res__
+    }
+
+}
+
+/// The data of a data-grid node. (`node.dataGrid`)
+public struct NodeDataGrid {
+    public let node: Node
+
+    /// Show a column of a data-grid with template cells: every cell in view is a real node of a type (a markup component from rfLoadComponents, or a widget such as checkbox or progress) whose props come from the row, written as 'name:col(0) done:col(2) progress:value index:row label:'Done'' (col(N): a column of the row; value: the column's own cell; row: the row number; quoted text or a number: always that value). Only the rows in view have nodes; scrolling reuses them. A change the user makes in a cell goes back to the column the prop is bound to, with the grid's on-change action. An empty type uses the markup inside the grid's <grid-template column=N> child; a NULL type shows the column as its own kind again. Needs rfEnableWidgets. The same as rf_widgets::datagrid::set_column_template in Rust. RF_ERROR_PARSE when the props cannot be read.
+    @discardableResult public func setColumnTemplate(_ column: UInt32, _ type: String, _ props: String) throws -> Int32 {
+        let ui = try node.owner()
+        let type_ = Array(type.utf8CString)
+        let props_ = Array(props.utf8CString)
+        let res__ = try ui.check(rfDataGridSetColumnTemplate(ui.handle, node.handle, column, type_, type_.count - 1, props_, props_.count - 1), "rfDataGridSetColumnTemplate")
+        return res__
+    }
+
+    /// Show columns and rows in a data-grid, kept in memory by the grid (it sorts and edits them itself). Each RfRow has one field per column, found by the column's key; a missing field is an empty cell. Values: STRING is text (CHOICE too), FLOAT or INT a number, BOOL a check box, COLOR a color, NULL empty. Calling it again replaces everything. Needs rfEnableWidgets.
+    @discardableResult public func setData(_ pColumns: [RfGridColumn], _ pRows: [RfRow]) throws -> Int32 {
+        let ui = try node.owner()
+        let res__ = try ui.check(rfDataGridSetData(ui.handle, node.handle, pColumns, UInt32(truncatingIfNeeded: pColumns.count), pRows, UInt32(truncatingIfNeeded: pRows.count)), "rfDataGridSetData")
+        return res__
+    }
+
+    /// Set a cell from code, as the user would: an RF_GRID_EVENT_CHANGE follows (with the on-change action), so undo and redo can use it. RF_ERROR_INVALID_ARGUMENT when the cell does not exist or the value does not fit.
+    @discardableResult public func setCell(_ row: UInt32, _ column: UInt32, _ pValue: RfValue) throws -> Int32 {
+        let ui = try node.owner()
+        var pValue_ = pValue
+        let res__ = try ui.check(rfDataGridSetCell(ui.handle, node.handle, row, column, &pValue_), "rfDataGridSetCell")
+        return res__
+    }
+
+    /// Read a cell. String data is valid until the next rfDataGridGetCell.
+    public func getCell(_ row: UInt32, _ column: UInt32) throws -> RfValue {
+        let ui = try node.owner()
+        var pValue_ = RfValue()
+        let res__ = try ui.check(rfDataGridGetCell(ui.handle, node.handle, row, column, &pValue_), "rfDataGridGetCell")
+        _ = res__
+        return pValue_
+    }
+
+    /// The index in the rows given to rfDataGridSetData of a grid row (sorting moves rows).
+    public func getDataRow(_ row: UInt32) throws -> UInt32 {
+        let ui = try node.owner()
+        var pDataRow_ = UInt32()
+        let res__ = try ui.check(rfDataGridGetDataRow(ui.handle, node.handle, row, &pDataRow_), "rfDataGridGetDataRow")
+        _ = res__
+        return pDataRow_
+    }
+
+    /// Take the oldest thing the user did in a data grid, or RF_EMPTY. Read them when an action of the grid arrives (its on-change, on-select, on-sort, on-clipboard, on-column or on-toggle).
+    public func nextEvent() throws -> RfGridEvent? {
+        let ui = try node.owner()
+        var pEvent_ = RfGridEvent()
+        pEvent_.sType = RF_STRUCTURE_TYPE_GRID_EVENT
+        let res__ = try ui.check(rfDataGridNextEvent(ui.handle, node.handle, &pEvent_), "rfDataGridNextEvent")
+        if res__ == Int32(RF_EMPTY.rawValue) { return nil }
+        return pEvent_
+    }
+
+    // rfDataGridGetSelection: not wrapped by the rules, call the C function.
+    /// Paste text (TSV, as from a spreadsheet) at the active cell, the answer to RF_GRID_EVENT_PASTE. Each changed cell sends RF_GRID_EVENT_CHANGE.
+    @discardableResult public func paste(_ text: String) throws -> Int32 {
+        let ui = try node.owner()
+        let text_ = Array(text.utf8CString)
+        let res__ = try ui.check(rfDataGridPaste(ui.handle, node.handle, text_, text_.count - 1), "rfDataGridPaste")
+        return res__
+    }
+
+}
+
+/// The panels of a dock node. (`node.dock`)
+public struct NodeDock {
+    public let node: Node
+
+    /// Make a <dock> node (dock-split, dock-area, dock-panel from markup) a live dock: tab strips, handles, dragging tabs to other places, resizing, maximizing. Its own actions are handled inside rfInput and windows and never come from rfNextAction. Attaching again does nothing. Needs rfEnableWidgets.
+    @discardableResult public func attach() throws -> Int32 {
+        let ui = try node.owner()
+        let res__ = try ui.check(rfDockAttach(ui.handle, node.handle), "rfDockAttach")
+        return res__
+    }
+
+    /// The layout of a dock as text (areas, sizes, which panel is where, by panel id or title), for rfDockRestoreLayout. The text is valid until the next rfDockSaveLayout.
+    public func saveLayout() throws -> String {
+        let ui = try node.owner()
+        var pText_: UnsafePointer<CChar>? = nil
+        var pText_n = 0
+        let res__ = try ui.check(rfDockSaveLayout(ui.handle, node.handle, &pText_, &pText_n), "rfDockSaveLayout")
+        _ = res__
+        return String(decoding: UnsafeRawBufferPointer(start: pText_, count: pText_n), as: UTF8.self)
+    }
+
+    /// Put the panels back as a saved layout says. RF_ERROR_PARSE when the text is not a layout (rfGetLastError says why).
+    @discardableResult public func restoreLayout(_ text: String) throws -> Int32 {
+        let ui = try node.owner()
+        let text_ = Array(text.utf8CString)
+        let res__ = try ui.check(rfDockRestoreLayout(ui.handle, node.handle, text_, text_.count - 1), "rfDockRestoreLayout")
+        return res__
+    }
+
+    /// Move a dock-panel to an area: as a new tab, or into a new area on one side. The node moves, so what is inside keeps its state. A new dock-panel node that is not in the dock yet is added this way (a plugin's panel).
+    @discardableResult public func movePanel(_ area: Node, _ zone: DockZone) throws -> Int32 {
+        let ui = try node.owner()
+        let res__ = try ui.check(rfDockMovePanel(ui.handle, node.handle, area.handle, zone.c), "rfDockMovePanel")
+        return res__
+    }
+
+    /// Take a panel out of its dock. The node stays alive and detached: destroy it, or add it again later with rfDockMovePanel. An owner that is destroyed does this for its panels.
+    @discardableResult public func removePanel() throws -> Int32 {
+        let ui = try node.owner()
+        let res__ = try ui.check(rfDockRemovePanel(ui.handle, node.handle), "rfDockRemovePanel")
+        return res__
+    }
+
+    /// Bring a panel's tab to the front.
+    @discardableResult public func activatePanel() throws -> Int32 {
+        let ui = try node.owner()
+        let res__ = try ui.check(rfDockActivatePanel(ui.handle, node.handle), "rfDockActivatePanel")
+        return res__
+    }
+
+    /// Let the area of a node fill the whole dock, or give it back its place.
+    @discardableResult public func toggleMaximize() throws -> Int32 {
+        let ui = try node.owner()
+        let res__ = try ui.check(rfDockToggleMaximize(ui.handle, node.handle), "rfDockToggleMaximize")
+        return res__
+    }
+
+}
+
+/// The text, language and language server of a code-editor node. (`node.codeEditor`)
+public struct NodeCodeEditor {
+    public let node: Node
+
+    /// Give a code editor a new text (undo, folds and diagnostics start over).
+    @discardableResult public func setText(_ text: String) throws -> Int32 {
+        let ui = try node.owner()
+        let text_ = Array(text.utf8CString)
+        let res__ = try ui.check(rfCodeEditorSetText(ui.handle, node.handle, text_, text_.count - 1), "rfCodeEditorSetText")
+        return res__
+    }
+
+    /// The whole text of a code editor. Valid until the next call of this function or a dump call.
+    public func getText() throws -> String {
+        let ui = try node.owner()
+        var pText_: UnsafePointer<CChar>? = nil
+        var pText_n = 0
+        let res__ = try ui.check(rfCodeEditorGetText(ui.handle, node.handle, &pText_, &pText_n), "rfCodeEditorGetText")
+        _ = res__
+        return String(decoding: UnsafeRawBufferPointer(start: pText_, count: pText_n), as: UTF8.self)
+    }
+
+    /// Color the text as a language: a name or file extension (rust, rs, glsl, tsx); empty for plain text.
+    @discardableResult public func setLanguage(_ language: String) throws -> Int32 {
+        let ui = try node.owner()
+        let language_ = Array(language.utf8CString)
+        let res__ = try ui.check(rfCodeEditorSetLanguage(ui.handle, node.handle, language_, language_.count - 1), "rfCodeEditorSetLanguage")
+        return res__
+    }
+
+    /// Set the diagnostics of a code editor (they replace the ones before).
+    @discardableResult public func setDiagnostics(_ pDiagnostics: [RfCodeDiagnostic]) throws -> Int32 {
+        let ui = try node.owner()
+        let res__ = try ui.check(rfCodeEditorSetDiagnostics(ui.handle, node.handle, pDiagnostics, UInt32(truncatingIfNeeded: pDiagnostics.count)), "rfCodeEditorSetDiagnostics")
+        return res__
+    }
+
+    /// Set the gutter markers of a code editor (they replace the ones before).
+    @discardableResult public func setMarkers(_ pMarkers: [RfCodeMarker]) throws -> Int32 {
+        let ui = try node.owner()
+        let res__ = try ui.check(rfCodeEditorSetMarkers(ui.handle, node.handle, pMarkers, UInt32(truncatingIfNeeded: pMarkers.count)), "rfCodeEditorSetMarkers")
+        return res__
+    }
+
+    /// Ranges that can fold, from the app (a language server). They come before the language's own rule (brackets or indentation).
+    @discardableResult public func setFoldRanges(_ pRanges: [RfCodeFoldRange]) throws -> Int32 {
+        let ui = try node.owner()
+        let res__ = try ui.check(rfCodeEditorSetFoldRanges(ui.handle, node.handle, pRanges, UInt32(truncatingIfNeeded: pRanges.count)), "rfCodeEditorSetFoldRanges")
+        return res__
+    }
+
+    /// Fold (or unfold) the block that starts at a line. RF_EMPTY when nothing changed.
+    @discardableResult public func fold(_ line: UInt32, _ fold: RfBool32) throws -> Int32 {
+        let ui = try node.owner()
+        let res__ = try ui.check(rfCodeEditorFold(ui.handle, node.handle, line, fold), "rfCodeEditorFold")
+        return res__
+    }
+
+    /// Paste text at every caret (one line per caret when the counts match).
+    @discardableResult public func paste(_ text: String) throws -> Int32 {
+        let ui = try node.owner()
+        let text_ = Array(text.utf8CString)
+        let res__ = try ui.check(rfCodeEditorPaste(ui.handle, node.handle, text_, text_.count - 1), "rfCodeEditorPaste")
+        return res__
+    }
+
+    /// Apply edits (byte ranges of the current text that do not overlap, such as a formatter's) as one undo step.
+    @discardableResult public func applyEdits(_ pEdits: [RfCodeTextEdit]) throws -> Int32 {
+        let ui = try node.owner()
+        let res__ = try ui.check(rfCodeEditorApplyEdits(ui.handle, node.handle, pEdits, UInt32(truncatingIfNeeded: pEdits.count)), "rfCodeEditorApplyEdits")
+        return res__
+    }
+
+    /// Take the next event of a code editor, or RF_EMPTY. Call it when one of its on-* actions arrives.
+    public func nextEvent() throws -> RfCodeEvent? {
+        let ui = try node.owner()
+        var pEvent_ = RfCodeEvent()
+        pEvent_.sType = RF_STRUCTURE_TYPE_CODE_EVENT
+        let res__ = try ui.check(rfCodeEditorNextEvent(ui.handle, node.handle, &pEvent_), "rfCodeEditorNextEvent")
+        if res__ == Int32(RF_EMPTY.rawValue) { return nil }
+        return pEvent_
+    }
+
+    /// Give the file of a code editor to the language server of its language (started if needed): diagnostics, completion, hover, signature help, definitions in the same file and semantic colors then come from it. path is the file on disk; its extension picks the language. Events the app takes with rfCodeEditorNextEvent go to the server too, and rfUpdate applies its answers. RF_EMPTY when no server takes the language (or its program is not found).
+    @discardableResult public func startLanguageServer(_ path: String) throws -> Int32 {
+        let ui = try node.owner()
+        let path_ = Array(path.utf8CString)
+        let res__ = try ui.check(rfCodeEditorStartLanguageServer(ui.handle, node.handle, path_, path_.count - 1), "rfCodeEditorStartLanguageServer")
+        return res__
+    }
+
+    /// The language server forgets the file of this code editor (the server keeps running for other files). RF_EMPTY when no server had it.
+    @discardableResult public func stopLanguageServer() throws -> Int32 {
+        let ui = try node.owner()
+        let res__ = try ui.check(rfCodeEditorStopLanguageServer(ui.handle, node.handle), "rfCodeEditorStopLanguageServer")
+        return res__
+    }
+
+    /// The state of the language server of a code editor in a few words, for a status bar ("clangd: indexing 40%"); empty when none. Valid until the next call of this function.
+    public func getLanguageServerStatus() throws -> String {
+        let ui = try node.owner()
+        var pText_: UnsafePointer<CChar>? = nil
+        var pText_n = 0
+        let res__ = try ui.check(rfCodeEditorGetLanguageServerStatus(ui.handle, node.handle, &pText_, &pText_n), "rfCodeEditorGetLanguageServerStatus")
+        _ = res__
+        return String(decoding: UnsafeRawBufferPointer(start: pText_, count: pText_n), as: UTF8.self)
+    }
+
+    /// Let the script host of the code a code editor shows answer the editor's requests: the completion list, the doc beside it and on hover, and signature help come from its complete, hover and signature callbacks. rfCodeEditorNextEvent answers the requests before it gives the events to the app. A script of 0 and an empty file detach the editor. RF_EMPTY when no host takes the code.
+    @discardableResult public func attachScript(_ pInfo: CodeEditorScriptInfo) throws -> Int32 {
+        let ui = try node.owner()
+        var pInfo_ = RfCodeEditorScriptInfo()
+        pInfo_.pNext = pInfo.pNext
+        pInfo_.script = pInfo.script
+        let pInfo_file_ = copyString(pInfo.file)
+        defer { pInfo_file_.0.deallocate() }
+        pInfo_.file = UnsafePointer(pInfo_file_.0)
+        pInfo_.fileLength = pInfo_file_.1
+        pInfo_.sType = RF_STRUCTURE_TYPE_CODE_EDITOR_SCRIPT_INFO
+        let res__ = try ui.check(rfCodeEditorAttachScript(ui.handle, node.handle, &pInfo_), "rfCodeEditorAttachScript")
+        return res__
+    }
+
+}
+
+/// The values of a property-grid node. (`node.propertyGrid`)
+public struct NodePropertyGrid {
+    public let node: Node
+
+    /// Show the value of a field: one value per selected object. Values that differ show as mixed ('—'), and an edit gives all of them the new value. No values: the field shows no value. Values are BOOL, INT, FLOAT, COLOR or STRING to fit the kind; vectors are EDGES.
+    @discardableResult public func setValues(_ field: String, _ pValues: [RfValue]) throws -> Int32 {
+        let ui = try node.owner()
+        let field_ = Array(field.utf8CString)
+        let res__ = try ui.check(rfPropertyGridSetValues(ui.handle, node.handle, field_, field_.count - 1, pValues, UInt32(truncatingIfNeeded: pValues.count)), "rfPropertyGridSetValues")
+        return res__
+    }
+
+    /// Take the oldest event of a property grid, or RF_EMPTY. Read them after the grid's on-change action (its eventName says which kind: 'preview', 'change', 'browse', 'copy', 'paste').
+    public func nextEvent() throws -> RfPropertyEvent? {
+        let ui = try node.owner()
+        var pEvent_ = RfPropertyEvent()
+        pEvent_.sType = RF_STRUCTURE_TYPE_PROPERTY_EVENT
+        let res__ = try ui.check(rfPropertyGridNextEvent(ui.handle, node.handle, &pEvent_), "rfPropertyGridNextEvent")
+        if res__ == Int32(RF_EMPTY.rawValue) { return nil }
+        return pEvent_
+    }
+
+    /// Answer a PASTE event: the clipboard text becomes the field's value if it fits (then a CHANGE event with commit follows). RF_EMPTY when the text does not fit the field.
+    @discardableResult public func paste(_ field: String, _ text: String) throws -> Int32 {
+        let ui = try node.owner()
+        let field_ = Array(field.utf8CString)
+        let text_ = Array(text.utf8CString)
+        let res__ = try ui.check(rfPropertyGridPaste(ui.handle, node.handle, field_, field_.count - 1, text_, text_.count - 1), "rfPropertyGridPaste")
+        return res__
+    }
+
+}
+
+/// The view of a node-graph node. (`node.nodeGraph`)
+public struct NodeNodeGraph {
+    public let node: Node
+
+    /// Change the view of a node-graph node: set its pan and zoom, or fit it to the graph (pInfo->mode). Nothing is laid out for it. Call it after an rfUpdate: the widget must know its size to fit. The pan-x, pan-y and zoom properties follow, and the action 'graph.view' comes from rfNextAction. RF_ERROR_INVALID_HANDLE when the node is not a node-graph; RF_ERROR_INVALID_ARGUMENT for a wrong sType or an unknown mode. Needs rfEnableWidgets. The same as rf_nodegraph::set_view in Rust.
+    @discardableResult public func setView(_ pInfo: NodeGraphViewInfo) throws -> Int32 {
+        let ui = try node.owner()
+        var pInfo_ = RfNodeGraphViewInfo()
+        pInfo_.pNext = pInfo.pNext
+        pInfo_.mode = pInfo.mode.c
+        pInfo_.panX = pInfo.panX
+        pInfo_.panY = pInfo.panY
+        pInfo_.zoom = pInfo.zoom
+        pInfo_.padding = pInfo.padding
+        pInfo_.sType = RF_STRUCTURE_TYPE_NODE_GRAPH_VIEW_INFO
+        let res__ = try ui.check(rfNodeGraphSetView(ui.handle, node.handle, &pInfo_), "rfNodeGraphSetView")
+        return res__
+    }
+
+    /// The pan and zoom of a node-graph node. RF_ERROR_INVALID_HANDLE when the node is not a node-graph.
+    public func getView() throws -> RfNodeGraphView {
+        let ui = try node.owner()
+        var pView_ = RfNodeGraphView()
+        pView_.sType = RF_STRUCTURE_TYPE_NODE_GRAPH_VIEW
+        let res__ = try ui.check(rfNodeGraphGetView(ui.handle, node.handle, &pView_), "rfNodeGraphGetView")
+        _ = res__
+        return pView_
+    }
+
+    // rfNodeGraphConvertPoint: not wrapped by the rules, call the C function.
+}
+
+/// Context menus, toasts and drawers. (`node.controls`)
+public struct NodeControls {
+    public let node: Node
+
+    /// Open a context-menu node at a point (logical pixels, in the window). Its items send their on-click actions as usual.
+    @discardableResult public func openContextMenu(_ x: Float, _ y: Float) throws -> Int32 {
+        let ui = try node.owner()
+        let res__ = try ui.check(rfOpenContextMenu(ui.handle, node.handle, x, y), "rfOpenContextMenu")
+        return res__
+    }
+
+    /// Close a toast now.
+    @discardableResult public func dismissToast() throws -> Int32 {
+        let ui = try node.owner()
+        let res__ = try ui.check(rfDismissToast(ui.handle, node.handle), "rfDismissToast")
+        return res__
+    }
+
+    /// Open or close a drawer node (a panel that slides in from an edge) now, as setting its open property does at the next update: the focus moves at once, and its on-open action, or its on-close action with the payload 'app', follows. RF_ERROR_INVALID_ARGUMENT when the node is not a drawer.
+    @discardableResult public func setDrawerOpen(_ open: RfBool32) throws -> Int32 {
+        let ui = try node.owner()
+        let res__ = try ui.check(rfSetDrawerOpen(ui.handle, node.handle, open), "rfSetDrawerOpen")
         return res__
     }
 
@@ -4814,6 +5230,54 @@ public final class App {
     }
 
     // rfCreateWindow: not wrapped by the rules, call the C function.
+    /// The app has unsaved work: when the system asks the app to quit (RF_LIFECYCLE_QUIT_REQUESTED), refuse where the system allows it (Windows: log off and shut down wait and show why; macOS: Cmd+Q and log out are cancelled; the web: the browser asks the user before the page goes). Quit by yourself after asking the user.
+    @discardableResult public func setPreventQuit(_ prevent: RfBool32) throws -> Int32 {
+        let res__ = try check(rfSetPreventQuit(handle, prevent), "rfSetPreventQuit")
+        return res__
+    }
+
+    /// Read the app's saved state (window places, dock layouts, values of the app's own): a small text file in the user's settings folder, or localStorage on the web. Windows with a stateKey open where they were and are followed from then on. A missing or damaged file gives an empty state. A second call replaces the state.
+    @discardableResult public func openSavedState(_ pInfo: SavedStateInfo) throws -> Int32 {
+        var pInfo_ = RfSavedStateInfo()
+        pInfo_.pNext = pInfo.pNext
+        let pInfo_folder_ = copyString(pInfo.folder)
+        defer { pInfo_folder_.0.deallocate() }
+        pInfo_.folder = UnsafePointer(pInfo_folder_.0)
+        pInfo_.folderLength = pInfo_folder_.1
+        let pInfo_path_ = copyString(pInfo.path)
+        defer { pInfo_path_.0.deallocate() }
+        pInfo_.path = UnsafePointer(pInfo_path_.0)
+        pInfo_.pathLength = pInfo_path_.1
+        pInfo_.autosaveMs = pInfo.autosaveMs
+        pInfo_.sType = RF_STRUCTURE_TYPE_SAVED_STATE_INFO
+        let res__ = try check(rfOpenSavedState(handle, &pInfo_), "rfOpenSavedState")
+        return res__
+    }
+
+    /// A value of the saved state (a dock layout from rfDockSaveLayout, a setting). RF_EMPTY when there is none, or no saved state is open. Window places are under 'window.<stateKey>'.
+    public func getSavedValue(_ key: String) throws -> String {
+        let key_ = Array(key.utf8CString)
+        var pValue_: UnsafePointer<CChar>? = nil
+        var pValue_n = 0
+        let res__ = try check(rfGetSavedValue(handle, key_, key_.count - 1, &pValue_, &pValue_n), "rfGetSavedValue")
+        _ = res__
+        return String(decoding: UnsafeRawBufferPointer(start: pValue_, count: pValue_n), as: UTF8.self)
+    }
+
+    /// Keep a value in the saved state (written with the autosave, or by rfSaveState). RF_ERROR_INVALID_ARGUMENT when no saved state is open.
+    @discardableResult public func setSavedValue(_ key: String, _ value: String) throws -> Int32 {
+        let key_ = Array(key.utf8CString)
+        let value_ = Array(value.utf8CString)
+        let res__ = try check(rfSetSavedValue(handle, key_, key_.count - 1, value_, value_.count - 1), "rfSetSavedValue")
+        return res__
+    }
+
+    /// Write the saved state now, with the places of the kept windows. RF_ERROR_IO when the file cannot be written (rfGetLastError says why).
+    @discardableResult public func saveState() throws -> Int32 {
+        let res__ = try check(rfSaveState(handle), "rfSaveState")
+        return res__
+    }
+
     /// Open the system's file dialog without waiting for it. The answer comes as RF_APP_EVENT_FILES_CHOSEN (or RF_APP_EVENT_REQUEST_FAILED) with the same request id.
     public func showFileDialog(_ pInfo: FileDialogInfo) throws -> UInt64 {
         var pInfo_ = RfFileDialogInfo()
@@ -4959,6 +5423,12 @@ public final class Window {
         return res__
     }
 
+    /// Make the window as large as the screen allows, with its frame, or go back to its normal size. RF_APP_EVENT_RESIZED follows. The web ignores it.
+    @discardableResult public func setMaximized(_ maximized: RfBool32) throws -> Int32 {
+        let res__ = try check(rfSetWindowMaximized(handle, maximized), "rfSetWindowMaximized")
+        return res__
+    }
+
     /// Ask the OS for a material behind a transparent window. The system gives the closest one it has, or none: RfWindowState.material says which. A window that is not transparent shows none. A root node with the CSS property window-material asks too; its wish goes to the window when it changes.
     @discardableResult public func setMaterial(_ material: WindowMaterial) throws -> Int32 {
         let res__ = try check(rfSetWindowMaterial(handle, material.c), "rfSetWindowMaterial")
@@ -5067,7 +5537,7 @@ public final class StoreQuery {
     }
 
     /// A field of a row of a live query; an empty field name gives the record's key. A string is valid until the next rfGetStoreValue on the query. RF_ERROR_INVALID_ARGUMENT for a row past the end or an unknown field.
-    public func getStoreValue(_ row: UInt32, _ field: String) throws -> RfValue {
+    public func getValue(_ row: UInt32, _ field: String) throws -> RfValue {
         let field_ = Array(field.utf8CString)
         var pValue_ = RfValue()
         let res__ = try check(rfGetStoreValue(handle, row, field_, field_.count - 1, &pValue_), "rfGetStoreValue")
@@ -5076,7 +5546,7 @@ public final class StoreQuery {
     }
 
     /// Take the changes of a live query's rows since the last call, in order. Two-call idiom: pass NULL to get the count, then an array (the changes given are taken; RF_INCOMPLETE when more wait).
-    public func enumerateStoreChanges() throws -> [RfStoreChange] {
+    public func enumerateChanges() throws -> [RfStoreChange] {
         var pCount_: UInt32 = 0
         _ = try check(rfEnumerateStoreChanges(handle, &pCount_, nil), "rfEnumerateStoreChanges")
         var buf__ = [RfStoreChange](repeating: RfStoreChange(), count: Int(pCount_))
@@ -5094,13 +5564,13 @@ public struct FetchEventAnswer {
     public let message: String
 }
 
-extension Context {
+extension UiNet {
     /// Start an HTTP request (like fetch in a browser). Its events go to callback and, with an actionName, come as RF_ACTION_NET actions; the last one is RF_FETCH_EVENT_DONE. A failure to start comes as that event too (rfFetch itself fails only for bad arguments). Cookies are kept per context. Waits until the callback gets RF_FETCH_EVENT_DONE. Events come in rfUpdate (rfRun calls it).
     @available(macOS 10.15, iOS 13.0, *)
     public func fetchAsync(_ pInfo: UnsafePointer<RfFetchInfo>) async throws -> FetchEventAnswer {
         final class Call { var cont: CheckedContinuation<FetchEventAnswer, Error>? }
         let call = Call()
-        let context = handle
+        let context = ui.handle
         return try await withCheckedThrowingContinuation { (cont: CheckedContinuation<FetchEventAnswer, Error>) in
             call.cont = cont
             let user = Unmanaged.passRetained(call).toOpaque()
@@ -5361,7 +5831,7 @@ extension Context {
         return try array.withUnsafeMutableBufferPointer { buf in
             info.pItems = UnsafePointer(buf.baseAddress)
             info.itemCount = UInt32(buf.count)
-            return try format(info)
+            return try self.locale.format(info)
         }
     }
 
@@ -5396,51 +5866,12 @@ extension Context {
     }
 }
 
-/// The functions that take no handle.
-extension RenderFi {
+/// The library itself: its version, its parts and its extensions.
+public enum Library {
     /// Version of the library, as RF_MAKE_VERSION. Compare it with RF_HEADER_VERSION before rfCreateContext: the same major version (and for 0.x the same minor version) works.
     public static func getApiVersion() -> UInt32 {
         let val__ = rfGetApiVersion()
         return val__
-    }
-
-    /// Turn profiling on or off for the whole process: zones, counters and frame marks are recorded while it is on, and the last 30 seconds are kept. Off (the default) costs nothing.
-    public static func traceSetEnabled(_ enabled: UInt32) {
-        rfTraceSetEnabled(enabled)
-    }
-
-    /// The id of a zone or counter name, for rfTraceBegin and rfTraceCounter. Call it once per name and keep the id. Returns 0 on invalid arguments.
-    public static func traceName(_ name: String) -> UInt32 {
-        let name_ = Array(name.utf8CString)
-        let val__ = rfTraceName(name_, name_.count - 1)
-        return val__
-    }
-
-    /// Start a timed zone on the calling thread. Each rfTraceBegin needs one rfTraceEnd on the same thread. Zones nest.
-    public static func traceBegin(_ name: UInt32) {
-        rfTraceBegin(name)
-    }
-
-    /// End the zone of the last rfTraceBegin on the calling thread.
-    public static func traceEnd() {
-        rfTraceEnd()
-    }
-
-    /// Record a number that changes over time (nodes, draw calls). It is shown as a graph.
-    public static func traceCounter(_ name: UInt32, _ value: Double) {
-        rfTraceCounter(name, value)
-    }
-
-    /// Mark the end of a frame on the calling thread. Call it once per shown frame; it also gathers what the threads recorded.
-    public static func traceFrameMark() {
-        rfTraceFrameMark()
-    }
-
-    /// Write what was recorded to a file: Chrome trace event JSON (open it in Perfetto or chrome://tracing) when the path ends in .json, else a binary capture the renderfi profiler loads.
-    @discardableResult public static func traceSave(_ path: String) throws -> Int32 {
-        let path_ = Array(path.utf8CString)
-        let res__ = try RenderFi.check(nil, rfTraceSave(path_, path_.count - 1), "rfTraceSave")
-        return res__
     }
 
     // rfGetProcAddress: not wrapped by the rules, call the C function.
@@ -5462,6 +5893,48 @@ extension RenderFi {
         return Array(buf__.prefix(Int(pCount_)))
     }
 
-    // rfCreateApp: not wrapped by the rules, call the C function.
-    // rfCreateStore: not wrapped by the rules, call the C function.
 }
+
+/// The profiler: zones, counters and frame marks.
+public enum Trace {
+    /// Turn profiling on or off for the whole process: zones, counters and frame marks are recorded while it is on, and the last 30 seconds are kept. Off (the default) costs nothing.
+    public static func setEnabled(_ enabled: UInt32) {
+        rfTraceSetEnabled(enabled)
+    }
+
+    /// The id of a zone or counter name, for rfTraceBegin and rfTraceCounter. Call it once per name and keep the id. Returns 0 on invalid arguments.
+    public static func name(_ name: String) -> UInt32 {
+        let name_ = Array(name.utf8CString)
+        let val__ = rfTraceName(name_, name_.count - 1)
+        return val__
+    }
+
+    /// Start a timed zone on the calling thread. Each rfTraceBegin needs one rfTraceEnd on the same thread. Zones nest.
+    public static func begin(_ name: UInt32) {
+        rfTraceBegin(name)
+    }
+
+    /// End the zone of the last rfTraceBegin on the calling thread.
+    public static func end() {
+        rfTraceEnd()
+    }
+
+    /// Record a number that changes over time (nodes, draw calls). It is shown as a graph.
+    public static func counter(_ name: UInt32, _ value: Double) {
+        rfTraceCounter(name, value)
+    }
+
+    /// Mark the end of a frame on the calling thread. Call it once per shown frame; it also gathers what the threads recorded.
+    public static func frameMark() {
+        rfTraceFrameMark()
+    }
+
+    /// Write what was recorded to a file: Chrome trace event JSON (open it in Perfetto or chrome://tracing) when the path ends in .json, else a binary capture the renderfi profiler loads.
+    @discardableResult public static func save(_ path: String) throws -> Int32 {
+        let path_ = Array(path.utf8CString)
+        let res__ = try RenderFi.check(nil, rfTraceSave(path_, path_.count - 1), "rfTraceSave")
+        return res__
+    }
+
+}
+
