@@ -442,6 +442,7 @@ impl NativeWidget for Deck {
 - `cx.request_tick_at(time)` is a timer on the UI clock. The app can sleep until then (`ui.next_frame_in()`).
 - `sees_child_pointers` lets the widget see pointer events over its children, after the child handled them. The widget then also counts as under the pointer while a child is.
 - `renderfi::scroll::Kinetic` is the scroll physics of the engine for one line of motion: the speed of a drag, a fling that slows down, a spring to a snap point, a glide.
+- `cx.transition("transform")` gives the time, the delay and the curve that the node's CSS `transition` has for a property (`None`: no transition for it). A widget that moves a part itself takes its motion from there, so a skin sets it like any transition: `kinetic.glide(cx.time(), from, to, cx.transition("transform"), cx.reduced_motion())`. Without a timing, `glide` is the glide of scroll containers. The carousel does this for its arrows, dots, keys and autoplay.
 
 `ChildSpace` says how the placed children are drawn together. Set it with `children.set_space(space)` in `layout` or with `cx.set_child_space(space)` between layouts.
 

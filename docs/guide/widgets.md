@@ -1434,6 +1434,7 @@ One slide at a time. The user moves on with a swipe, the arrow keys, the arrows 
 | `loop` | false | after the last slide comes the first one |
 | `autoplay` | 0 | seconds between slides. 0 is off |
 | `effect` | | `slide`, `fade`, `coverflow` or `cube`. Empty: the CSS variable `--carousel-effect` decides. `mode` is another name for it |
+| `pause-on-hover` | true | autoplay waits while the pointer is over the carousel |
 | `arrows` | true | show the two arrows |
 | `dots` | true | show one dot per slide |
 | `indicator` | | how the dots show where the slides are: `dots` or `worm` (`blob` is another name). Empty: the CSS variable `--carousel-indicator` decides, else `dots` |
@@ -1445,7 +1446,8 @@ One slide at a time. The user moves on with a swipe, the arrow keys, the arrows 
 - The 3D effects take the eye distance from CSS `perspective` on the carousel. Without it the distance is three slide widths.
 - **Swipe.** A drag moves the slides with the pointer. On release they fling on with the speed of the drag and rest on a slide. This is the scroll physics of the engine ([scrolling.md](scrolling.md)). A sideways wheel or a two finger swipe works the same way. A vertical wheel scrolls the page.
 - **Keys.** Left and Right (also Page Up and Page Down) go one slide. Home and End go to the first and the last slide. Space pauses and resumes autoplay.
-- **Autoplay waits** while the pointer is over the carousel, while the keyboard focus is in it, and after Space paused it. It never runs when the user asked for less motion (`ui.set_reduced_motion`). Then glides also jump. The app can sleep between slides: `ui.next_frame_in()` gives the time of the next one.
+- **The glide comes from CSS.** When the arrows, the dots, the keys, autoplay or `index` from code move to another slide, the glide takes its time and its curve from the `transition` of the carousel (the entry for `transform`). The built-in sheet has `carousel { transition: transform 300ms cubic-bezier(0.215, 0.61, 0.355, 1) }`. A skin changes it with `transition-duration` and `transition-timing-function`. A swipe does not use it: the slides follow the finger, then fling and spring to rest. `autoplay` is only the time between two slides.
+- **Autoplay waits** while the pointer is over the carousel (not with `pause-on-hover="false"`), while the keyboard focus is in it, and after Space paused it. It never runs when the user asked for less motion (`ui.set_reduced_motion`). Then glides also jump. The app can sleep between slides: `ui.next_frame_in()` gives the time of the next one.
 - **Lazy slides.** Only the slides near the current one have a place. The others are hidden and their images are not loaded or decoded. "Near" is `lazy` slides on each side (two for `coverflow`), counted from the current slide and from the slide a motion goes to.
 - **Parts.** The arrows are `carousel-arrow` nodes with the class `prev` or `next`. The dots are `carousel-dot` nodes in a `carousel-dots` row. The dot of the current slide has the class `selected`. The lit dot is three `carousel-blob` nodes over the dots (the classes `tail`, `bridge` and `head`). `Widgets` makes the parts. An app without `Widgets` calls `carousel::sync(ui, node)`.
 - **The lit dot follows the slides in the same frame.** A drag, a fling, a glide, a key or a change from code moves it at once. It does not wait until the slides come to rest. `indicator: dots` moves the light from one dot over to the next one: the lit dot fades out and gets smaller, the next one fades in and grows. `indicator: worm` stretches one blob from the dot to the next one like a drop of liquid: in the first half of the way the head moves on, in the second half the tail follows. Fully stretched, the middle is thinner. From the last dot to the first one (with `loop`) the light fades over. When the user asks for less motion, the nearest dot is lit and nothing stretches.
@@ -1458,6 +1460,7 @@ One slide at a time. The user moves on with a swipe, the arrow keys, the arrows 
 carousel { --carousel-effect: coverflow; --carousel-indicator: worm; perspective: 900 }
 carousel { --carousel-dot-size: 10; --carousel-dot-gap: 8; --carousel-dot-active-color: #ffcc00 }
 carousel-arrow { background-color: #00000080; border-radius: 4 }
+carousel.calm { transition-duration: 900ms; transition-timing-function: ease-in-out }
 carousel::part(dots) { background-color: transparent }
 ```
 

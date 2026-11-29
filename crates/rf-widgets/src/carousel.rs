@@ -21,8 +21,20 @@
 //!   the carousel glides there. It changes when the user moves on.
 //! - `loop`: after the last slide comes the first one.
 //! - `autoplay`: seconds between slides, 0 for off. It waits while the
-//!   pointer is over the carousel, while the focus is in it, after Space
-//!   paused it, and always when the user asked for less motion.
+//!   pointer is over the carousel (see `pause-on-hover`), while the focus
+//!   is in it, after Space paused it, and always when the user asked for
+//!   less motion.
+//! - `pause-on-hover`: autoplay waits while the pointer is over the
+//!   carousel (on by default). Off: the pointer does not stop it; the
+//!   keyboard focus and Space still do.
+//! - The glide to another slide (autoplay, the arrows, the dots, the
+//!   keys, `index` from code) takes its time and its curve from the CSS
+//!   `transition` of the carousel, the entry for `transform`:
+//!   `carousel { transition-duration: 600ms; transition-timing-function:
+//!   ease-in-out }`. The built-in sheet gives 300ms and an ease-out
+//!   curve. With no such entry the glide is the one of scroll containers.
+//!   A swipe keeps its own physics: the slides follow the finger, fling
+//!   and spring to rest.
 //! - The effect comes from CSS: the variable `--carousel-effect` is
 //!   `slide`, `fade`, `coverflow` (the slides turn around the y axis next
 //!   to the one in front) or `cube` (the slides are the sides of a cube).
@@ -331,6 +343,8 @@ pub struct Carousel {
     looping: bool,
     lazy: usize,
     autoplay: f64,
+    /// Autoplay waits while the pointer is over the carousel.
+    pause_on_hover: bool,
     /// When autoplay goes on (`AUTO_OFF`: never).
     auto_due: f64,
     /// When a sideways wheel settles.
@@ -376,6 +390,7 @@ impl Carousel {
             looping: false,
             lazy: 1,
             autoplay: 0.0,
+            pause_on_hover: true,
             auto_due: AUTO_OFF,
             wheel_due: None,
             hovered: false,
@@ -421,6 +436,7 @@ impl Carousel {
         self.looping = cx.prop_bool("loop");
         self.lazy = int_prop(cx, "lazy").max(1);
         self.autoplay = cx.prop_f32("autoplay").max(0.0) as f64;
+        self.pause_on_hover = cx.prop_bool("pause-on-hover");
     }
 
     /// What each child is: parts by their type, the others are slides.
@@ -620,7 +636,9 @@ impl Carousel {
         } else {
             index.clamp(0, n - 1) as f32
         };
-        self.kinetic.glide(cx.time(), self.pos * self.step, goal * self.step, cx.reduced_motion());
+        // (the time and the curve a skin gave: the `transition` of the carousel)
+        let timing = cx.transition("transform");
+        self.kinetic.glide(cx.time(), self.pos * self.step, goal * self.step, timing, cx.reduced_motion());
         if self.kinetic.is_moving() {
             self.moving = true;
             self.show(cx);
@@ -699,7 +717,7 @@ impl Carousel {
         }
         if now >= self.auto_due {
             // not while someone looks closely, and not against the user's wish
-            let waits = self.hovered || self.paused || self.drag.is_some() || self.moving || cx.focus_within() || cx.reduced_motion();
+            let waits = (self.hovered && self.pause_on_hover) || self.paused || self.drag.is_some() || self.moving || cx.focus_within() || cx.reduced_motion();
             self.restart_autoplay(cx);
             if !waits && self.count > 1 && (self.looping || self.index + 1 < self.count) {
                 self.step_by(cx, 1);
@@ -1039,6 +1057,7 @@ pub(crate) fn register(ui: &mut Ui) -> Result<TypeId, Error> {
         prop("index", Kind::Int, 0i64),
         prop("loop", Kind::Bool, false),
         prop("autoplay", Kind::Float, 0.0),
+        prop("pause-on-hover", Kind::Bool, true),
         prop("effect", Kind::String, ""),
         prop("mode", Kind::String, ""),
         prop("arrows", Kind::Bool, true),

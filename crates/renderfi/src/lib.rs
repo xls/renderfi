@@ -71,7 +71,7 @@ mod memory;
 
 pub use access::{AccessNode, AccessRange, Relation, TableInfo};
 pub use anchor::Anchor3d;
-pub use animate::{AnimationClock, AnimationInfo, AnimationKind, Easing};
+pub use animate::{AnimationClock, AnimationInfo, AnimationKind, Easing, TransitionTiming};
 pub use assets::{AssetEvent, AssetSink, AssetSource, BundleAssets, ChainAssets, DirAssets, FetchCheck, FetchStep, HttpAssets, assets_from_env, is_url, normalize_path};
 pub use image_cache::ImageStats;
 pub use targets::MAX_TARGET_SIDE;

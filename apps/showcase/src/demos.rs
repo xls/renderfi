@@ -137,7 +137,7 @@ pub const DEMOS: &[Demo] = &[
     still("widgets/code-editor", "Code editor", "code-editor: colours, folding, many carets, find"),
     still("widgets/node-graph", "Node graph", "node-graph: nodes and wires from one attribute"),
     still("widgets/time-ruler", "Time ruler", "time-ruler: the header of a timeline, to scrub"),
-    still("widgets/carousel", "Carousel", "carousel: slides with swipe, keys, arrows and dots"),
+    live("widgets/carousel", "Carousel", "carousel: slides with swipe, keys, arrows, dots and autoplay; the glide comes from CSS"),
     still("widgets/splitter", "Splitter and scroll area", "splitter and overflow: auto, with the scroll bar variables"),
     still_waits("widgets/charts", "Charts", "chart: line, area, bar, pie, donut and sparkline", "rf-charts (the web build leaves it out)"),
     still_waits("widgets/markdown", "Markdown", "markdown: a document as nodes", "rf-markdown (the web build leaves it out)"),

@@ -979,3 +979,33 @@ fn a_demo_opens_with_its_indicators_in_place() {
         }
     }
 }
+
+/// The carousel demo: the slides of the autoplay carousel glide with the
+/// time its CSS gives (900 ms), and the last one has `pause-on-hover`
+/// off and its own time.
+#[test]
+fn the_carousel_demo_shows_the_css_glide_and_pause_on_hover() {
+    use rf_widgets::carousel;
+    let mut t = open_app();
+    open_demo(&mut t, "widgets/carousel");
+    let calm = t.ui.select(".copy carousel.calm").unwrap()[0];
+    let quick = t.ui.select(".copy carousel.quick").unwrap()[0];
+    assert_eq!(t.ui.get(quick, "pause-on-hover"), Ok(renderfi::Value::Bool(false)));
+    let frames = |t: &mut TestApp<App>, seconds: f64| {
+        for _ in 0..(seconds * 60.0).round() as usize {
+            t.ui.display_list();
+            t.advance(1.0 / 60.0);
+        }
+    };
+    frames(&mut t, 1.5 + 0.45);
+    let (pos, moving) = carousel::position(&mut t.ui, calm).unwrap();
+    assert!(moving && pos > 0.3 && pos < 0.7, "half of the 900 ms glide after 450 ms: {pos}");
+    frames(&mut t, 0.6);
+    assert_eq!(carousel::position(&mut t.ui, calm), Some((1.0, false)));
+    // the other one: every 2.5 s, 500 ms at an even speed
+    frames(&mut t, 0.2);
+    let (pos, moving) = carousel::position(&mut t.ui, quick).unwrap();
+    assert!(moving && pos > 0.3 && pos < 0.7, "half of the 500 ms glide after 250 ms: {pos}");
+    frames(&mut t, 0.5);
+    assert_eq!(carousel::index(&mut t.ui, quick), Some(1));
+}

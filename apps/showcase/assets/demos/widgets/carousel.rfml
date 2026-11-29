@@ -1,5 +1,5 @@
 <box class="demo w-carousel">
-  <text class="hint">Swipe with the mouse, use the arrows and dots, or Left and Right with the focus. Every child is a slide.</text>
+  <text class="hint">Swipe with the mouse, use the arrows and dots, or Left and Right with the focus. Every child is a slide. The glide of the arrows, dots, keys and autoplay comes from the CSS transition of the carousel; a swipe keeps its own physics.</text>
   <box class="row top">
     <box class="col">
       <text class="label">effect="slide", loop</text>
@@ -15,6 +15,22 @@
         <box class="slide two"><text>Fade</text></box>
         <box class="slide three"><text>in</text></box>
         <box class="slide one"><text>and out</text></box>
+      </carousel>
+    </box>
+    <box class="col">
+      <text class="label">autoplay="1.5": a slow glide from CSS; it waits under the pointer</text>
+      <carousel class="slides calm" autoplay="1.5" loop="true">
+        <box class="slide three"><text>Every</text></box>
+        <box class="slide one"><text>1.5</text></box>
+        <box class="slide two"><text>seconds</text></box>
+      </carousel>
+    </box>
+    <box class="col">
+      <text class="label">pause-on-hover="false": it goes on under the pointer</text>
+      <carousel class="slides quick" autoplay="2.5" loop="true" pause-on-hover="false" effect="fade">
+        <box class="slide one"><text>It does</text></box>
+        <box class="slide two"><text>not wait</text></box>
+        <box class="slide three"><text>for you</text></box>
       </carousel>
     </box>
   </box>
