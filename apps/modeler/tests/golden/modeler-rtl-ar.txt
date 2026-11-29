@@ -58,6 +58,29 @@ box #root [0 0 1600x1000] dir=rtl
       menu-item [1165 2 0x0] on-click="view.top" shortcut="Alt+7" text="Top" text-key="view.top" shown="أعلى"
       menu-item [1165 2 0x0] on-click="view.ortho" shortcut="Alt+5" text="Perspective or Orthographic" text-key="view.ortho" shown="منظوري أو متعامد"
       menu-item [1165 2 0x0] on-click="view.frame-all" shortcut="Home" text="Frame All" text-key="view.frame-all" shown="إظهار الكل"
+      menu-separator [1165 2 0x0]
+      menu-item [1165 2 0x0] text="Layout" text-key="view.layout.menu" shown="التخطيط"
+        menu-item #layout-single [1166 14 0x0] on-click="view.layout.single" text-key="layout.single" shown="واحدة"
+          svg [1166 14 12x12] src="layout-single"
+          span [1166 14 0x0] text="Single"
+        span [1165 2 0x0] text=" "
+        menu-item #layout-two-h [1166 29 0x0] on-click="view.layout.two-h" text-key="layout.two-h" shown="جنب\u{64b}ا إلى جنب"
+          svg [1166 29 12x12] src="layout-two-h"
+          span [1166 29 0x0] text="Side by side"
+        span [1165 2 0x0] text=" "
+        menu-item #layout-two-v [1166 44 0x0] on-click="view.layout.two-v" text-key="layout.two-v" shown="فوق بعض"
+          svg [1166 44 12x12] src="layout-two-v"
+          span [1166 44 0x0] text="Stacked"
+        span [1165 2 0x0] text=" "
+        menu-item #layout-three [1166 59 0x0] on-click="view.layout.three" text-key="layout.three" shown="1 + 2"
+          svg [1166 59 12x12] src="layout-three"
+          span [1166 59 0x0] text="1 + 2"
+        span [1165 2 0x0] text=" "
+        menu-item #layout-four [1166 62 0x0] on-click="view.layout.four" text-key="layout.four" shown="2×2"
+          svg [1166 62 12x12] src="layout-four"
+          span [1166 62 0x0] text="2×2"
+      menu-item [1165 2 0x0] on-click="view.maximize" shortcut="Ctrl+Space" text="Toggle Maximize View" text-key="view.maximize" shown="تكبير النافذة أو إرجاعها"
+      menu-separator [1165 2 0x0]
       menu-item [1165 2 0x0] on-click="view.focus-selection" shortcut="F" text="Focus on the Selection" text-key="view.focus-selection" shown="إظهار التحديد"
       menu-item [1165 2 0x0] on-click="view.fly" shortcut="Shift+F" text="Fly (W A S D, Esc ends)" text-key="view.fly" shown="طيران (W A S D، Esc للإنهاء)"
       menu-separator [1165 2 0x0]
@@ -158,13 +181,37 @@ box #root [0 0 1600x1000] dir=rtl
           dock-tabs [324 64 1226x22] part="tabs"
             dock-tab .active [1464 64 80x22] part="tab"
               text [1474 67.5 60x15] text="Viewport" text-key="panel.viewport" shown="نافذة العرض"
-            box [334 64 1130x22] flex-grow=1
+            box [466 64 998x22] flex-grow=1
+            select #layout-select .layout-select [340 66 120x18] on-change="view.layout" part="select" tooltip="How many views, and where" tooltip-key="tip.layout" value="four"
+              select-text [360 68 91x14] part="text" text-key="layout.four" shown="2×2"
+              svg .select-arrow [345 69.5 11x11] part="arrow" src="rf-down"
+              option [340 66 0x0] part="option" text-key="layout.single" value="single" shown="واحدة"
+                svg [341 66 0x0] part="icon" src="layout-single"
+                span [340 66 0x0] part="span" text="Single"
+              option [340 66 0x0] part="option" text-key="layout.two-h" value="two-h" shown="جنب\u{64b}ا إلى جنب"
+                svg [341 66 0x0] part="icon" src="layout-two-h"
+                span [340 66 0x0] part="span" text="Side by side"
+              option [340 66 0x0] part="option" text-key="layout.two-v" value="two-v" shown="فوق بعض"
+                svg [341 66 0x0] part="icon" src="layout-two-v"
+                span [340 66 0x0] part="span" text="Stacked"
+              option [340 66 0x0] part="option" text-key="layout.three" value="three" shown="1 + 2"
+                svg [341 66 0x0] part="icon" src="layout-three"
+                span [340 66 0x0] part="span" text="1 + 2"
+              option [340 66 0x0] part="option" text-key="layout.four" value="four" shown="2×2"
+                svg [341 66 0x0] part="icon" src="layout-four"
+                span [340 66 0x0] part="span" text="2×2"
             dock-max [324 70 10x10] part="max"
-          dock-panel #viewport .views [324 86 1226x516] title="Viewport" title-key="panel.viewport"
-            box .views-row [326 88 1222x255]
-              viewport-3d #view-top .view [938 88 610x255] view="top"
-                box .view-title [947 95 134x20]
-                  text .name [1059 97.5 22x15] text="Top" text-key="view.top" shown="أعلى"
+          dock-panel #viewport .views [324 86 1226x516] header-slot="layout-select" title="Viewport" title-key="panel.viewport"
+            box #views-grid .views-grid .layout-four [326 88 1222x512]
+              viewport-3d #view-top .view .slot-1 [938 88 610x255] view="top"
+                box .view-title [947 95 222x20]
+                  select .view-type [1059 95 110x20] on-change="view.type" tooltip="Which view this place shows" tooltip-key="tip.view-type" value="top"
+                    select-text [1079 98 81x14] part="text" text="Top" text-key="view.top" shown="أعلى"
+                    svg .select-arrow [1064 99.5 11x11] part="arrow" src="rf-down"
+                    option [1059 95 0x0] text="Top" text-key="view.top" value="top" shown="أعلى"
+                    option [1059 95 0x0] text="Front" text-key="view.front" value="front" shown="أمام"
+                    option [1059 95 0x0] text="Right" text-key="view.right" value="right" shown="يمين"
+                    option [1059 95 0x0] text="Perspective" text-key="view.persp" value="persp" shown="منظور"
                   select .view-shading [947 95 104x20] on-change="view.shading" tooltip="Viewport shading (Z)" tooltip-key="tip.shading" value="solid"
                     select-text [967 98 75x14] part="text" text="Solid" text-key="shading.solid" shown="مصمت"
                     svg .select-arrow [952 99.5 11x11] part="arrow" src="rf-down"
@@ -172,9 +219,15 @@ box #root [0 0 1600x1000] dir=rtl
                     option [947 95 0x0] text="Solid" text-key="shading.solid" value="solid" shown="مصمت"
                     option [947 95 0x0] text="Material" text-key="shading.material" value="material" shown="مادة"
                     option [947 95 0x0] text="X-Ray" text-key="shading.xray" value="xray" shown="أشعة سينية"
-              viewport-3d #view-front .view [326 88 610x255] view="front"
-                box .view-title [335 95 131x20]
-                  text .name [447 97.5 19x15] text="Front" text-key="view.front" shown="أمام"
+              viewport-3d #view-front .view .slot-2 [326 88 610x255] view="front"
+                box .view-title [335 95 222x20]
+                  select .view-type [447 95 110x20] on-change="view.type" tooltip="Which view this place shows" tooltip-key="tip.view-type" value="front"
+                    select-text [467 98 81x14] part="text" text="Front" text-key="view.front" shown="أمام"
+                    svg .select-arrow [452 99.5 11x11] part="arrow" src="rf-down"
+                    option [447 95 0x0] text="Top" text-key="view.top" value="top" shown="أعلى"
+                    option [447 95 0x0] text="Front" text-key="view.front" value="front" shown="أمام"
+                    option [447 95 0x0] text="Right" text-key="view.right" value="right" shown="يمين"
+                    option [447 95 0x0] text="Perspective" text-key="view.persp" value="persp" shown="منظور"
                   select .view-shading [335 95 104x20] on-change="view.shading" tooltip="Viewport shading (Z)" tooltip-key="tip.shading" value="solid"
                     select-text [355 98 75x14] part="text" text="Solid" text-key="shading.solid" shown="مصمت"
                     svg .select-arrow [340 99.5 11x11] part="arrow" src="rf-down"
@@ -182,10 +235,15 @@ box #root [0 0 1600x1000] dir=rtl
                     option [335 95 0x0] text="Solid" text-key="shading.solid" value="solid" shown="مصمت"
                     option [335 95 0x0] text="Material" text-key="shading.material" value="material" shown="مادة"
                     option [335 95 0x0] text="X-Ray" text-key="shading.xray" value="xray" shown="أشعة سينية"
-            box .views-row [326 345 1222x255]
-              viewport-3d #view-right .view [938 345 610x255] view="right"
-                box .view-title [947 352 136x20]
-                  text .name [1059 354.5 24x15] text="Right" text-key="view.right" shown="يمين"
+              viewport-3d #view-right .view .slot-3 [938 345 610x255] view="right"
+                box .view-title [947 352 222x20]
+                  select .view-type [1059 352 110x20] on-change="view.type" tooltip="Which view this place shows" tooltip-key="tip.view-type" value="right"
+                    select-text [1079 355 81x14] part="text" text="Right" text-key="view.right" shown="يمين"
+                    svg .select-arrow [1064 356.5 11x11] part="arrow" src="rf-down"
+                    option [1059 352 0x0] text="Top" text-key="view.top" value="top" shown="أعلى"
+                    option [1059 352 0x0] text="Front" text-key="view.front" value="front" shown="أمام"
+                    option [1059 352 0x0] text="Right" text-key="view.right" value="right" shown="يمين"
+                    option [1059 352 0x0] text="Perspective" text-key="view.persp" value="persp" shown="منظور"
                   select .view-shading [947 352 104x20] on-change="view.shading" tooltip="Viewport shading (Z)" tooltip-key="tip.shading" value="solid"
                     select-text [967 355 75x14] part="text" text="Solid" text-key="shading.solid" shown="مصمت"
                     svg .select-arrow [952 356.5 11x11] part="arrow" src="rf-down"
@@ -193,9 +251,15 @@ box #root [0 0 1600x1000] dir=rtl
                     option [947 352 0x0] text="Solid" text-key="shading.solid" value="solid" shown="مصمت"
                     option [947 352 0x0] text="Material" text-key="shading.material" value="material" shown="مادة"
                     option [947 352 0x0] text="X-Ray" text-key="shading.xray" value="xray" shown="أشعة سينية"
-              viewport-3d #view-persp .view .active [326 345 610x255] view="persp"
-                box .view-title [335 352 142x20]
-                  text .name [447 354.5 30x15] text="Perspective" text-key="view.persp" shown="منظور"
+              viewport-3d #view-persp .view .slot-4 .active [326 345 610x255] view="persp"
+                box .view-title [335 352 222x20]
+                  select .view-type [447 352 110x20] on-change="view.type" tooltip="Which view this place shows" tooltip-key="tip.view-type" value="persp"
+                    select-text [467 355 81x14] part="text" text="Perspective" text-key="view.persp" shown="منظور"
+                    svg .select-arrow [452 356.5 11x11] part="arrow" src="rf-down"
+                    option [447 352 0x0] text="Top" text-key="view.top" value="top" shown="أعلى"
+                    option [447 352 0x0] text="Front" text-key="view.front" value="front" shown="أمام"
+                    option [447 352 0x0] text="Right" text-key="view.right" value="right" shown="يمين"
+                    option [447 352 0x0] text="Perspective" text-key="view.persp" value="persp" shown="منظور"
                   select .view-shading [335 352 104x20] on-change="view.shading" tooltip="Viewport shading (Z)" tooltip-key="tip.shading" value="solid"
                     select-text [355 355 75x14] part="text" text="Solid" text-key="shading.solid" shown="مصمت"
                     svg .select-arrow [340 356.5 11x11] part="arrow" src="rf-down"
@@ -409,40 +473,38 @@ box #root [0 0 1600x1000] dir=rtl
                         check-box [292 596 14x14] part="box"
                           svg .check-mark [293 597 12x12] part="mark" src="rf-check"
                         check-label [255 595.5 31x15] part="label" text="Subdivision" text-key="mod.subdivision" shown="تقسيم"
-              box .prop-mat [0 624 320x177]
-                box .prop-mat-title [285 631 27x164]
-                  text [285 631 27x164] text="Material" text-key="panel.material" shown="المادة"
-                select #prop-material .prop-material [249 631 30x22] on-change="props.material" tooltip="The material of the active object" tooltip-key="tip.prop-material"
-                  select-text [270 634.5 0x15] part="text" text=""
-                  svg .select-arrow [254 636 12x12] part="arrow" src="rf-down"
-                box .prop-maps [60 631 183x164]
-                  box .prop-map [113 631 130x28]
-                    image #prop-thumb-base .prop-thumb [215 631 28x28]
-                    box .prop-map-side [113 638 98x14]
-                      text .prop-map-name [148 638 63x14] text="Base Color" text-key="map.base" shown="اللون الأساسي"
-                      text #prop-file-base .prop-map-file [138 638 10x14] text="—"
-                  box .prop-map [113 665 130x28]
-                    image #prop-thumb-metal-rough .prop-thumb [215 665 28x28]
-                    box .prop-map-side [113 672 98x14]
-                      text .prop-map-name [132 672 79x14] text="Metallic-Roughness" text-key="map.metal-rough" shown="المعدنية والخشونة"
-                      text #prop-file-metal-rough .prop-map-file [122 672 10x14] text="—"
-                  box .prop-map [113 699 130x28]
-                    image #prop-thumb-normal .prop-thumb [215 699 28x28]
-                    box .prop-map-side [113 706 98x14]
-                      text .prop-map-name [184 706 27x14] text="Normal" text-key="map.normal" shown="الاتجاه"
-                      text #prop-file-normal .prop-map-file [174 706 10x14] text="—"
-                  box .prop-map [113 733 130x28]
-                    image #prop-thumb-occlusion .prop-thumb [215 733 28x28]
-                    box .prop-map-side [113 740 98x14]
-                      text .prop-map-name [179 740 32x14] text="Occlusion" text-key="map.occlusion" shown="الإطباق"
-                      text #prop-file-occlusion .prop-map-file [169 740 10x14] text="—"
-                  box .prop-map [113 767 130x28]
-                    image #prop-thumb-emissive .prop-thumb [215 767 28x28]
-                    box .prop-map-side [113 774 98x14]
-                      text .prop-map-name [175 774 36x14] text="Emissive" text-key="map.emissive" shown="الانبعاث"
-                      text #prop-file-emissive .prop-map-file [165 774 10x14] text="—"
-                button .button [8 631 46x51] on-click="props.edit-material" tooltip="Show this material in the Materials tab" tooltip-key="tip.prop-edit-material"
-                  text [17 634 28x45] text="Edit in Materials" text-key="props.edit-material" shown="تحرير في المواد"
+              box #prop-mat .prop-mat [0 624 320x176]
+                select #prop-material .prop-material [290 630 30x22] on-change="props.material" tooltip="The material of the active object" tooltip-key="tip.prop-material"
+                  select-text [311 633.5 0x15] part="text" text=""
+                  svg .select-arrow [295 635 12x12] part="arrow" src="rf-down"
+                box .prop-maps [52 630 232x164]
+                  box .prop-map [154 630 130x28]
+                    image #prop-thumb-base .prop-thumb [256 630 28x28]
+                    box .prop-map-side [154 637 98x14]
+                      text .prop-map-name [189 637 63x14] text="Base Color" text-key="map.base" shown="اللون الأساسي"
+                      text #prop-file-base .prop-map-file [179 637 10x14] text="—"
+                  box .prop-map [154 664 130x28]
+                    image #prop-thumb-metal-rough .prop-thumb [256 664 28x28]
+                    box .prop-map-side [154 671 98x14]
+                      text .prop-map-name [173 671 79x14] text="Metallic-Roughness" text-key="map.metal-rough" shown="المعدنية والخشونة"
+                      text #prop-file-metal-rough .prop-map-file [163 671 10x14] text="—"
+                  box .prop-map [154 698 130x28]
+                    image #prop-thumb-normal .prop-thumb [256 698 28x28]
+                    box .prop-map-side [154 705 98x14]
+                      text .prop-map-name [225 705 27x14] text="Normal" text-key="map.normal" shown="الاتجاه"
+                      text #prop-file-normal .prop-map-file [215 705 10x14] text="—"
+                  box .prop-map [154 732 130x28]
+                    image #prop-thumb-occlusion .prop-thumb [256 732 28x28]
+                    box .prop-map-side [154 739 98x14]
+                      text .prop-map-name [220 739 32x14] text="Occlusion" text-key="map.occlusion" shown="الإطباق"
+                      text #prop-file-occlusion .prop-map-file [210 739 10x14] text="—"
+                  box .prop-map [154 766 130x28]
+                    image #prop-thumb-emissive .prop-thumb [256 766 28x28]
+                    box .prop-map-side [154 773 98x14]
+                      text .prop-map-name [216 773 36x14] text="Emissive" text-key="map.emissive" shown="الانبعاث"
+                      text #prop-file-emissive .prop-map-file [206 773 10x14] text="—"
+                button .button [0 630 46x51] on-click="props.edit-material" tooltip="Show this material in the Materials tab" tooltip-key="tip.prop-edit-material"
+                  text [9 633 28x45] text="Edit in Materials" text-key="props.edit-material" shown="تحرير في المواد"
       dock-handle [0 602 1600x4] cursor=ns-resize
       dock-area [0 606 1600x372] active=0 flex-basis=372px flex-grow=0
         dock-tabs [0 606 1600x22] part="tabs"
@@ -539,7 +601,7 @@ box #root [0 0 1600x1000] dir=rtl
                 toggle-knob [88 637 12x12] part="knob"
               check-label [8 635.5 61x15] part="label" text="Auto Key" text-key="anim.autokey" shown="مفتاح تلقائي"
           timeline #timeline .tl-plain .tl [0 658 1600x320]
-            box #tl-left-248 .tl-left [1180 658 420x320]
+            box #tl-left-300 .tl-left [1180 658 420x320]
               box .tl-info [1180 658 420x30]
                 box .tl-clock [1488 659.5 104x27]
                   text .tl-timecode [1496 659.5 96x17] text="0:00:00:00"
@@ -587,7 +649,7 @@ box #root [0 0 1600x1000] dir=rtl
                 box .tl-grow [1188 967 378x0]
                 button .tl-text-button [1180 956 0x0] on-click="timeline:toggle-modes" tooltip="Show or hide the Mode and Track Matte columns" tooltip-key="timeline.tip.toggle"
                   text [1180 956 0x0] text="Toggle Switches / Modes" text-key="timeline.toggle" shown="تبديل المفاتيح / الأنماط"
-            splitter .tl-split [1177 658 3x320] resizes="tl-left-248"
+            splitter .tl-split [1177 658 3x320] resizes="tl-left-300"
             box .tl-right [0 658 1177x320]
               box .tl-nav [0 658 1177x14] on-press="timeline:nav-jump"
                 box .tl-nav-thumb [0 661 1177x8] left=0% on-drag="timeline:nav" width=100%
@@ -662,7 +724,7 @@ box #root [0 0 1600x1000] dir=rtl
                     box .tl-shade .tl-shade-before [0 706 13.792969x250] width=1.171875%
                     box .tl-shade .tl-shade-after [1163.207 706 13.792969x250] left=98.828125%
                 box .tl-graph [0 706 0x0] on-click="timeline:graph" on-drag="timeline:graph"
-                  canvas .tl-graph-canvas [0 706 0x0] src="tl248-graph"
+                  canvas .tl-graph-canvas [0 706 0x0] src="tl300-graph"
                   box .tl-graph-labels [0 706 0x0]
                   box .tl-scaled .tl-graph-world [0 706 0x0] left=-0% width=100%
                   box .tl-graph-tools [0 706 0x0]
