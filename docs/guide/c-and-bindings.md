@@ -9,7 +9,7 @@ Nothing is written by hand twice, so a language binding cannot drift from the li
 | `spec/renderfi.rfspec` | the single source of truth: types, functions, thread rules, built-in node types and properties |
 | `include/renderfi/renderfi.h` | the C header |
 | `include/renderfi/renderfi.hpp` | a C++17 header-only wrapper |
-| `bindings/python/renderfi.py` | a `ctypes` module with the exact C signatures |
+| `bindings/python/renderfi.py` | a `ctypes` module with the exact C signatures, and objects over it (`rf.Context`, `rf.Node`) |
 | `examples/swift/Sources/RenderFi/RenderFi.swift` | a Swift wrapper: enums, `Node`, `throws`, closures for callbacks |
 | `spec/renderfi.abi` | the ABI manifest: every struct size and offset, enum value and signature (checked in CI) |
 | `docs/api.json` | the schema as data, for tools and AI. The library serves the same text: `rfGetSchemaJson` |

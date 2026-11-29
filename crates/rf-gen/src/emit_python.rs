@@ -234,6 +234,7 @@ struct PySelf {
 }
 
 /// Why a function of a group is no method in Python, or None.
+#[cfg_attr(not(test), allow(dead_code))]
 pub fn py_left_out(m: &Model, member: &Member) -> Option<String> {
     let f = member.f;
     if member.recv == Recv::Create && f.name != "rfCreateContext" && method_body(m, member, &PySelf { pre: "", ctx: None, handle: "" }).is_none() {

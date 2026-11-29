@@ -290,6 +290,9 @@ pub struct AppWindow<U: WindowUi = Ui> {
     last_cursor: pf::CursorIcon,
     /// The system's locales as last given to the UI (`pf::locales_serial`).
     locales_serial: u64,
+    /// The UI's own color scheme as last given to the platform
+    /// (`Ui::chosen_color_scheme`, `Platform::set_preferred_dark`).
+    scheme_given: Option<renderfi::ColorScheme>,
 }
 
 /// How a window draws. [`AppOptions::from_env`] reads the environment, so
@@ -373,7 +376,7 @@ impl<U: WindowUi> AppWindow<U> {
         apply_appearance(ui.ui_mut(), &platform.appearance());
         let locales_serial = apply_locales(ui.ui_mut());
         ui.ui_mut().set_primary_selection(has_primary_selection(platform));
-        AppWindow { renderer, window, ui, force: true, title: desc.title.clone(), focused: false, clock: FrameClock::new(), clipboard: ClipboardHost::new(), last_cursor: pf::CursorIcon::Default, locales_serial }
+        AppWindow { renderer, window, ui, force: true, title: desc.title.clone(), focused: false, clock: FrameClock::new(), clipboard: ClipboardHost::new(), last_cursor: pf::CursorIcon::Default, locales_serial, scheme_given: None }
     }
 
     pub fn id(&self) -> pf::WindowId {
@@ -454,6 +457,15 @@ impl<U: WindowUi> AppWindow<U> {
         // (the UI draws again when that changed what it shows)
         if pf::locales_serial() != self.locales_serial {
             self.locales_serial = apply_locales(self.ui.ui_mut());
+        }
+        // the app chose a color scheme (Ui::set_preferred_color_scheme,
+        // rfSetPreferredColorScheme): the system's dialogs and menus follow
+        let scheme = self.ui.ui().chosen_color_scheme();
+        if scheme != self.scheme_given {
+            self.scheme_given = scheme;
+            if let Some(platform) = self.window.platform() {
+                platform.set_preferred_dark(scheme.map(|s| s == renderfi::ColorScheme::Dark));
+            }
         }
         // the frame rate overlay says "idle" once frames stopped (one frame)
         self.force |= fps::idle_due(self.id());
@@ -1940,6 +1952,29 @@ mod tests {
         let a = feed(&mut ui, &mut window, drop);
         assert_eq!((a[0].event, a[0].payload.as_str()), ("drop", Some("/tmp/a b.txt")));
         assert!(outside(&window, -1.0, 5.0) && outside(&window, 5.0, 100.0) && !outside(&window, 199.0, 99.0));
+    }
+
+    #[test]
+    fn the_chosen_color_scheme_goes_to_the_platform() {
+        use renderfi::ColorScheme;
+        let mut platform = pf::Platform::headless();
+        let mut ui = Ui::with_threads(1);
+        let root = ui.load_markup(r#"<box style="width: 100; height: 100"/>"#).unwrap();
+        ui.set_root(root).unwrap();
+        let desc = pf::WindowDesc { width: 100, height: 100, ..Default::default() };
+        let mut w = AppWindow::open(&mut platform, &desc, ui, None).unwrap();
+        platform.wait_events(Some(std::time::Duration::ZERO));
+        w.draw();
+        assert_eq!(platform.preferred_dark_calls(), vec![], "the system's scheme: nothing to tell");
+        w.ui.set_preferred_color_scheme(Some(ColorScheme::Dark));
+        w.draw();
+        w.draw();
+        assert_eq!(platform.preferred_dark_calls(), vec![Some(true)], "once, when it changes");
+        w.ui.set_preferred_color_scheme(Some(ColorScheme::Light));
+        w.draw();
+        w.ui.set_preferred_color_scheme(None);
+        w.draw();
+        assert_eq!(platform.preferred_dark_calls(), vec![Some(true), Some(false), None]);
     }
 
     #[test]

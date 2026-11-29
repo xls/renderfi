@@ -91,6 +91,25 @@ The parity matrix [docs/parity.md](../../../docs/parity.md) has the full lists w
 | a Web Worker | a thread; it sends changes with `ui.data_sender()` or `ui.remote()` | [app-loop.md](../../../docs/guide/app-loop.md#threads) |
 | `<canvas>` drawing | the `canvas` node with a `Drawing`, or a native widget | [drawing.md](../../../docs/guide/drawing.md#canvas) |
 
+## The browser's objects in a binding
+
+A port in C++, Python, Swift or AngelScript finds the API in objects like the browser's ([c-and-bindings.md](../../../docs/guide/c-and-bindings.md#objects)). Python writes the names in snake_case.
+
+| web | binding |
+|---|---|
+| `document.querySelector`, `getElementById`, `createElement` | `ui.querySelector(sel)`, `ui.getNodeById(id)`, `ui.createNode(info)` |
+| an `Element`: `setAttribute`, `style`, `getBoundingClientRect`, `appendChild`, `textContent`, `focus` | a `Node`: `node.set(name, value)`, `node.setStyle(css)`, `node.layout()`, `node.appendChild(child)`, `node.textContent()`, `node.focus()` |
+| `element.scrollTo`, `scrollIntoView` | `node.scroll.to(...)`, `node.scroll.intoView(...)` |
+| `document.styleSheets`, `matchMedia` | `ui.styles` |
+| `fetch`, `WebSocket`, `AbortController` | `ui.net` |
+| `localStorage` | `ui.storage` |
+| `location`, `history` | `ui.router` |
+| `Intl` | `ui.locale` |
+| `ResizeObserver`, `IntersectionObserver` | `ui.observers` |
+| `document.startViewTransition`, `element.animate` | `ui.motion` |
+| `setTimeout` | `ui.setTimer(name, ms, repeat)` |
+| `window` (size, title, clipboard) | `Window` |
+
 ## Rich text editors (Lexical, Slate, TipTap, ProseMirror)
 
 | web | renderfi | read |

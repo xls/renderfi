@@ -4903,7 +4903,7 @@ class UiStyles:
         return _ok(lib, ui.handle, lib.rfSetStylesheetFile(ui.handle, name_[0], name_[1], path_[0], path_[1]), "rfSetStylesheetFile")
 
     def set_preferred_color_scheme(self, scheme):
-        """Choose the color scheme of '@media (prefers-color-scheme: ...)' rules: light or dark whatever the system says, or the system's again. The rules follow at once. (rfSetSkinScheme picks the side of a widget skin.) (rfSetPreferredColorScheme)"""
+        """Choose the color scheme of '@media (prefers-color-scheme: ...)' rules: light or dark whatever the system says, or the system's again. The rules follow at once. In a window of rf-app, the system's dialogs and menus follow it too (Windows). (rfSetSkinScheme picks the side of a widget skin.) (rfSetPreferredColorScheme)"""
         ui = self._ui
         lib = ui.lib
         return _ok(lib, ui.handle, lib.rfSetPreferredColorScheme(ui.handle, scheme), "rfSetPreferredColorScheme")

@@ -1209,7 +1209,7 @@ public:
 <box id="live" style="flex-direction: row; flex-grow: 1; gap: 12; padding: 12">
   <box id="live-preview" style="flex-direction: column; gap: 12; width: 300">
     <text style="font-size: 16">Live script</text>
-    <text style="white-space: normal">Two instances of one component. Its script is on the right: change it, and it is applied when you stop typing.</text>
+    <text style="white-space: normal">Two instances of one component: the second starts at 5 and counts by 2. Its script is on the right: change it, and it is applied when you stop typing.</text>
     <live-counter id="counter-a"/>
     <live-counter id="counter-b" count="5" step="2"/>
     <text id="live-status" style="white-space: normal"/>
@@ -1883,6 +1883,7 @@ static void testLive(Test& t, const std::string& dir, const std::string& work) {
     h.frame();
     RfNode a = node(h, "counter-a"), b = node(h, "counter-b");
     t.check(intProp(h, a, "count") == 0 && intProp(h, b, "count") == 5, "two instances with their own props");
+    t.check(dump(h).find("step 1") != std::string::npos && dump(h).find("step 2") != std::string::npos, "each counter shows its step");
     t.check(sectionInt(h, id, "paints") >= 2, "the widget the script draws paints in both (" + std::to_string(sectionInt(h, id, "paints")) + " paints)");
     clickNode(h, inside(h, a, ".add"));
     clickNode(h, inside(h, b, ".add"));

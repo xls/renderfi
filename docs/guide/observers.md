@@ -11,6 +11,8 @@ Some parts of a UI depend on the layout: a chart that draws for its own width, a
 | a picture that loads when it comes near the view | `<image loading="lazy">` |
 | the full entries in code (rects, ratios, all boxes) | `ui.create_observer`, `ui.observe`, `ui.take_observer_entries` |
 
+Observers are the renderfi Cargo feature `observers` (on by default; see [slim builds](slim-builds.md)).
+
 Both kinds look **after the layout of a frame and before the frame is drawn**, as on the web. So a signal that a binding writes shows in the same frame: no frame shows the old size or the old state. There is no effect and no dependency list: the value is a property of the node, and the readers follow it like any other signal ([state.md](state.md)).
 
 ## In markup
