@@ -5683,8 +5683,10 @@ impl FrameState {
                     let same_look = l.icon() == icon.as_ref() && l.bar() == bar;
                     let (old, shown) = (&l.style, l.transform_animating == transform_animating && l.layout_animating == layout_animating && same_look);
                     let content = old.paint.same_content(&cs.paint) && old.layout == cs.layout && old.text == cs.text && old.vertical_align == cs.vertical_align && (old.z_index, old.sticky, &old.column_rule) == (cs.z_index, cs.sticky, &cs.column_rule);
-                    // (a native widget draws itself off or on)
-                    let own = dirty & !rf_core::tree::dirty::COMPOSITE != 0 || !content || !same_look || l.is_off() != (pointer & POINTER_OFF != 0);
+                    // (a native widget draws itself off or on, and reads
+                    // the variables: `PaintKey`)
+                    let new_vars = whole_text && !self.vars[i].as_ref().is_some_and(|v| Arc::ptr_eq(v, &vars) || **v == *vars);
+                    let own = dirty & !rf_core::tree::dirty::COMPOSITE != 0 || !content || !same_look || l.is_off() != (pointer & POINTER_OFF != 0) || new_vars;
                     (own || dirty != 0 || !shown || **old != *cs).then_some(own)
                 }
             };

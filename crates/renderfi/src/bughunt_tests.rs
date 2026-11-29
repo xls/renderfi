@@ -1161,3 +1161,21 @@ fn a_destroyed_node_gives_its_slide_to_nobody() {
         Step::Update,
     ]);
 }
+
+/// A native widget reads the variables: a new variable on it changes the
+/// kept picture of a layer above it. (Random test with `RF_CASES=3000`,
+/// case 1140.)
+#[test]
+fn a_new_variable_on_a_widget_in_a_layer_draws_it_again() {
+    same_after(&[
+        Step::Op(Op::Add { parent: n(1), at: 2, kind: "text", class: "regc", word: "two words", made: n(2) }),
+        Step::Op(Op::Add { parent: n(2), at: 7, kind: "text", class: "units", word: FAMILY, made: n(3) }),
+        Step::Op(Op::Add { parent: n(3), at: 6, kind: "meter", class: "fit", word: "render", made: n(5) }),
+        Step::Update,
+        Step::Op(Op::Style(n(3), "transform-style: preserve-3d".into())),
+        Step::Op(Op::Style(n(2), "filter: grayscale(1) blur(2px)".into())),
+        Step::Update,
+        Step::Op(Op::Style(n(5), "--k: 0".into())),
+        Step::Update,
+    ]);
+}
