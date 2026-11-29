@@ -29,6 +29,8 @@ mod cpu_render;
 mod component;
 mod custom;
 mod data;
+pub mod expr;
+mod signals;
 mod declarations;
 mod clipboard;
 mod deco;
@@ -82,7 +84,8 @@ pub use sandbox::{ActionRule, BlockedAction, DocumentLimits, DocumentPolicy, Doc
 pub use builder::{Builder, NodeRef};
 pub use hook::UiHook;
 pub use script::{ScriptCall, ScriptDiagnostic, ScriptHost, ScriptId, ScriptSection, ScriptSeverity};
-pub use data::{DataSender, Row};
+pub use data::Row;
+pub use signals::{ENV_SIGNALS, Signal, SignalChange, SignalInfo, SignalKind, SignalOp, SignalReader, SignalSender, SignalStats, SignalValue, Watch, WatchId};
 pub use declarations::{DeclError, DeclTarget, plan_declaration, plan_style};
 pub use lang::{LanguageInfo, parse_language, placeholders};
 pub use frame::{BoxModel, FrameStats, Highlight, Mark, NodeLayout};
@@ -250,6 +253,10 @@ pub struct Ui {
     /// Canvas drawings by name (set_drawing).
     drawings: HashMap<String, canvas::Prepared>,
     data: data::DataStore,
+    /// The signals: the state by name, and who reads it (signals.rs).
+    signals: signals::Signals,
+    /// Updates run again in one frame because signals were written in it.
+    signal_reruns: u8,
     built: builder::Built,
     viewport: (f32, f32),
     /// Fixed time set by `set_time` (tests, recording); None = real time.
@@ -334,6 +341,8 @@ impl Ui {
             loader: images::Loader::default(),
             drawings: HashMap::new(),
             data: data::DataStore::default(),
+            signals: signals::Signals::default(),
+            signal_reruns: 0,
             built: builder::Built::default(),
             viewport: (0.0, 0.0),
             fixed_time: None,
@@ -494,7 +503,11 @@ impl Ui {
     /// Set a property. On a component instance, the nodes bound to the
     /// prop show the new value at once.
     pub fn set(&mut self, node: NodeId, prop: impl IntoAtom, value: impl Into<Value>) -> Result<(), Error> {
+        let prop = self.ctx.atom_of(prop);
         self.ctx.set(node, prop, value)?;
+        if prop == atoms::WHEN {
+            self.sync_show(node);
+        }
         self.sync_component(node); // (one map lookup when there are components)
         Ok(())
     }
@@ -1024,7 +1037,11 @@ impl Ui {
         {
             rf_trace::zone!("ui.apply.pending");
             self.ctx.apply_pending();
-            self.apply_sent_data();
+            self.apply_sent_signals();
+            self.sync_env(width, height);
+            // signals: the readers of what was written follow (signals.rs).
+            // With nothing written this is one check.
+            self.flush_signals();
         }
         if self.sandbox.active() {
             self.sandbox_before_update(); // documents whose container is gone
@@ -1049,6 +1066,9 @@ impl Ui {
         }
         if !self.ctx.tree().detached().is_empty() {
             self.sync_pointer_states(); // :hover and :active of nodes that left (input.rs)
+        }
+        if self.signals.pending() {
+            self.flush_signals(); // what widgets and hooks wrote just now
         }
         self.place_generated(); // ::before first, ::after last, also around new children (generated.rs)
         self.native_adopt(); // native widgets of nodes the hooks above made
@@ -1098,6 +1118,12 @@ impl Ui {
         if self.sync_virtual() {
             return self.update(width, height);
         }
+        // signals written while the frame was made (a widget in its layout)
+        if self.signals.pending() && self.signal_reruns < 4 {
+            self.signal_reruns += 1;
+            return self.update(width, height);
+        }
+        self.signal_reruns = 0;
         // the HTML preset: list items have their markers (html.rs)
         if self.html_preset() && self.html_sync(&stats) {
             return self.update(width, height);
@@ -1398,7 +1424,7 @@ impl Ui {
             && self.ctx.tree().detached().is_empty()
             // changes sent from other threads
             && self.ctx.pending() == 0
-            && self.data_queue_is_empty()
+            && !self.signals_pending()
     }
 
     /// The thread count of the CPU renderer (`Ui::with_threads`; 0: all cores).

@@ -495,6 +495,8 @@ pub const ATOMS: &[&str] = &[
     "i",
     "repeat",
     "row-height",
+    "show",
+    "when",
     "fit",
     "cover",
     "fill",
@@ -995,13 +997,15 @@ pub mod atoms {
     pub const I: Atom = Atom(486);
     pub const REPEAT: Atom = Atom(487);
     pub const ROW_HEIGHT: Atom = Atom(488);
-    pub const FIT: Atom = Atom(489);
-    pub const COVER: Atom = Atom(490);
-    pub const FILL: Atom = Atom(491);
-    pub const PLAYING: Atom = Atom(492);
-    pub const INCLUDE: Atom = Atom(493);
-    pub const CANVAS: Atom = Atom(494);
-    pub const CURRENTCOLOR: Atom = Atom(495);
+    pub const SHOW: Atom = Atom(489);
+    pub const WHEN: Atom = Atom(490);
+    pub const FIT: Atom = Atom(491);
+    pub const COVER: Atom = Atom(492);
+    pub const FILL: Atom = Atom(493);
+    pub const PLAYING: Atom = Atom(494);
+    pub const INCLUDE: Atom = Atom(495);
+    pub const CANVAS: Atom = Atom(496);
+    pub const CURRENTCOLOR: Atom = Atom(497);
 }
 
 pub static TYPES: &[BuiltinType] = &[
@@ -1384,6 +1388,16 @@ pub static TYPES: &[BuiltinType] = &[
         doc: "Builds its children once per row of a data list (each={list.path}); {item.field} inside refers to the row. Rows are keyed: changes create, remove or move only what changed.",
         props: &[
             BuiltinProp { name: "row-height", kind: PropKind::Float, default: "0", flags: flags::LAYOUT, category: "", doc: "When > 0 the list is virtual: only rows inside the nearest scroll container's view are built. Every row must be this tall." },
+        ],
+        events: &[
+        ],
+    },
+    BuiltinType {
+        name: "show",
+        base: Some("box"),
+        doc: "Builds its children while when={expression} is true and removes them while it is false. It adds no box of its own (display: contents). Inside a component template the children are made with the instance and hidden while false.",
+        props: &[
+            BuiltinProp { name: "when", kind: PropKind::Bool, default: "false", flags: flags::LAYOUT, category: "", doc: "The children are there while this is true. Bind it: when={user.loggedIn}." },
         ],
         events: &[
         ],

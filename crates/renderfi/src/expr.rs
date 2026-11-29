@@ -1,0 +1,1140 @@
+//! Small expressions in markup: `{count * 2}`, `{done ? "task done" : "task"}`.
+//!
+//! The language is a strict subset of JavaScript: an expression that is
+//! valid here means the same in JavaScript (with the built-in functions
+//! below as plain functions). It has values, paths of signals, operators,
+//! `a ? b : c` and calls of a small, fixed set of functions. It has no
+//! loops, no user functions and no access to nodes, files or the network,
+//! so it is safe in documents that are not trusted.
+//!
+//! An expression is parsed once into a flat list of steps for a small
+//! stack machine. It lists the signal paths it reads (`names`), so the
+//! signal table knows its dependencies without running it.
+
+use crate::Value;
+use std::sync::Arc;
+
+/// Most steps of one expression. A longer one does not load.
+pub const MAX_STEPS: usize = 256;
+/// Most bytes of a text an expression makes. A longer one is null.
+pub const MAX_TEXT: usize = 64 * 1024;
+/// Deepest nesting of brackets and operators.
+const MAX_DEPTH: u32 = 32;
+
+/// The functions of the language. The set is fixed.
+pub const FUNCTIONS: &[(&str, &str)] = &[
+    ("len", "len(x): the number of rows of a list, or of characters of a text"),
+    ("count", "count(list, \"field\"): the rows whose field is true"),
+    ("sum", "sum(list, \"field\"): the sum of a field over the rows"),
+    ("min", "min(a, b, ...) or min(list, \"field\"): the smallest number"),
+    ("max", "max(a, b, ...) or max(list, \"field\"): the largest number"),
+    ("any", "any(list, \"field\"): true when the field is true in a row"),
+    ("all", "all(list, \"field\"): true when the field is true in every row"),
+    ("abs", "abs(x)"),
+    ("round", "round(x): the nearest whole number"),
+    ("floor", "floor(x)"),
+    ("ceil", "ceil(x)"),
+    ("clamp", "clamp(x, low, high)"),
+    ("fixed", "fixed(x, digits): a number as text with that many decimals"),
+    ("upper", "upper(text)"),
+    ("lower", "lower(text)"),
+    ("trim", "trim(text)"),
+    ("contains", "contains(text, part)"),
+    ("plural", "plural(n, \"item\", \"items\"): the first text when n is 1"),
+];
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Func {
+    Len,
+    Min,
+    Max,
+    Abs,
+    Round,
+    Floor,
+    Ceil,
+    Clamp,
+    Fixed,
+    Upper,
+    Lower,
+    Trim,
+    Contains,
+    Plural,
+}
+
+/// What a list function does with a field of the rows.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Agg {
+    Count,
+    Sum,
+    Min,
+    Max,
+    Any,
+    All,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Op {
+    Const(u16),
+    /// The value of the signal `names[i]`.
+    Name(u16),
+    /// The length of the list or the text `names[i]`.
+    Len(u16),
+    Neg,
+    Not,
+    Add,
+    Sub,
+    Mul,
+    Div,
+    Rem,
+    Eq,
+    Ne,
+    StrictEq,
+    StrictNe,
+    Lt,
+    Le,
+    Gt,
+    Ge,
+    /// `&&`: a falsy top stays and the jump is taken; else it is dropped.
+    AndJump(u16),
+    /// `||`: a truthy top stays and the jump is taken; else it is dropped.
+    OrJump(u16),
+    /// `??`: a top that is not null stays and the jump is taken.
+    NullJump(u16),
+    /// `?:`: take the top; jump when it is falsy.
+    JumpFalse(u16),
+    Jump(u16),
+    Call(Func, u8),
+    /// A list function: (what, the list `names[i]`, the field `consts[i]`).
+    Rows(Agg, u16, u16),
+    /// `[a, b, c]`: the truthy items as texts, joined with a space.
+    Classes(u8),
+    /// A piece of a text with bindings: null, true and false are no text.
+    Piece,
+    /// Join the top `n` texts.
+    Concat(u16),
+}
+
+/// A parsed expression.
+#[derive(Debug, PartialEq)]
+pub struct Expr {
+    /// The text it was made from.
+    pub source: Box<str>,
+    ops: Box<[Op]>,
+    consts: Box<[Value]>,
+    /// The signal paths it reads, each once.
+    pub names: Box<[Box<str>]>,
+    /// `path = value`: the path that is written (a handler).
+    pub assign: Option<Box<str>>,
+}
+
+/// Why an expression does not parse: the column (1-based) and the reason.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ExprError {
+    pub col: usize,
+    pub message: String,
+}
+
+impl std::fmt::Display for ExprError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{} (at character {})", self.message, self.col)
+    }
+}
+
+/// What an expression reads while it runs. The signal table gives it.
+pub trait Scope {
+    /// The value of `names[i]`. Null: no value.
+    fn get(&mut self, name: usize) -> Value;
+    /// The number of rows of the list `names[i]`. None: not a list.
+    fn rows(&mut self, name: usize) -> Option<usize>;
+    /// Call `f` with the field `field` of each row of the list `names[i]`.
+    fn each(&mut self, name: usize, field: &str, f: &mut dyn FnMut(&Value));
+}
+
+// ---- values ------------------------------------------------------------------
+
+/// JavaScript's "truthy": all but false, 0, NaN, "" and null.
+pub fn truthy(v: &Value) -> bool {
+    match v {
+        Value::Null => false,
+        Value::Bool(b) => *b,
+        Value::Int(i) => *i != 0,
+        Value::Float(f) => *f != 0.0 && !f.is_nan(),
+        Value::String(s) => !s.is_empty(),
+        _ => true,
+    }
+}
+
+/// A value as a number, the way JavaScript's operators see it.
+fn number(v: &Value) -> Option<f64> {
+    match v {
+        Value::Null => Some(0.0),
+        Value::Bool(b) => Some(*b as u8 as f64),
+        Value::Int(i) => Some(*i as f64),
+        Value::Float(f) => Some(*f),
+        Value::String(s) => {
+            let s = s.trim();
+            if s.is_empty() { Some(0.0) } else { s.parse().ok() }
+        }
+        _ => None,
+    }
+}
+
+/// A number as text, as JavaScript prints it: `3`, `0.5`.
+pub fn number_text(f: f64) -> String {
+    if f.fract() == 0.0 && f.abs() < 1e15 { format!("{}", f as i64) } else { format!("{f}") }
+}
+
+/// A value as text, the way JavaScript's `String(x)` does it.
+pub fn text(v: &Value) -> String {
+    match v {
+        Value::Null => "null".into(),
+        Value::Bool(b) => b.to_string(),
+        Value::Int(i) => i.to_string(),
+        Value::Float(f) => number_text(*f),
+        Value::String(s) => s.to_string(),
+        Value::Color(c) => {
+            let [a, r, g, b] = c.to_be_bytes();
+            if a == 255 { format!("#{r:02x}{g:02x}{b:02x}") } else { format!("#{r:02x}{g:02x}{b:02x}{a:02x}") }
+        }
+        Value::Length(l) => format!("{l:?}"),
+        other => format!("{other:?}"),
+    }
+}
+
+/// A whole number stays an integer; else a float.
+fn num(f: f64) -> Value {
+    if f.fract() == 0.0 && f.abs() < 9e15 { Value::Int(f as i64) } else { Value::Float(f) }
+}
+
+fn is_number(v: &Value) -> bool {
+    matches!(v, Value::Int(_) | Value::Float(_))
+}
+
+/// `==` of JavaScript for the values there are here.
+fn loose_eq(a: &Value, b: &Value) -> bool {
+    match (a, b) {
+        (Value::Null, Value::Null) => true,
+        (Value::Null, _) | (_, Value::Null) => false,
+        (Value::String(x), Value::String(y)) => x == y,
+        (Value::Bool(_) | Value::Int(_) | Value::Float(_) | Value::String(_), Value::Bool(_) | Value::Int(_) | Value::Float(_) | Value::String(_)) => match (number(a), number(b)) {
+            (Some(x), Some(y)) => x == y,
+            _ => false,
+        },
+        _ => a == b,
+    }
+}
+
+/// `===` of JavaScript: no conversion (all numbers are one type).
+fn strict_eq(a: &Value, b: &Value) -> bool {
+    match (a, b) {
+        (x, y) if is_number(x) && is_number(y) => number(x) == number(y),
+        _ => a == b,
+    }
+}
+
+// ---- the parser ----------------------------------------------------------------
+
+#[derive(Clone, Debug, PartialEq)]
+enum Tok {
+    Num(f64),
+    Str(String),
+    Path(String),
+    /// An operator or a bracket.
+    P(&'static str),
+    End,
+}
+
+const PUNCT: &[&str] = &["===", "!==", "==", "!=", "<=", ">=", "&&", "||", "??", "+", "-", "*", "/", "%", "<", ">", "!", "?", ":", "(", ")", "[", "]", ",", "=", "."];
+
+struct Parser<'a> {
+    src: &'a str,
+    i: usize,
+    tok: Tok,
+    /// Where `tok` starts.
+    at: usize,
+    ops: Vec<Op>,
+    consts: Vec<Value>,
+    names: Vec<Box<str>>,
+    depth: u32,
+}
+
+type Res<T> = Result<T, ExprError>;
+
+impl<'a> Parser<'a> {
+    fn err<T>(&self, message: impl Into<String>) -> Res<T> {
+        Err(ExprError { col: self.at + 1, message: message.into() })
+    }
+
+    fn next(&mut self) -> Res<()> {
+        let b = self.src.as_bytes();
+        while self.i < b.len() && b[self.i].is_ascii_whitespace() {
+            self.i += 1;
+        }
+        self.at = self.i;
+        let Some(&c) = b.get(self.i) else {
+            self.tok = Tok::End;
+            return Ok(());
+        };
+        if c.is_ascii_digit() || (c == b'.' && b.get(self.i + 1).is_some_and(u8::is_ascii_digit)) {
+            let start = self.i;
+            while self.i < b.len() && (b[self.i].is_ascii_digit() || b[self.i] == b'.') {
+                self.i += 1;
+            }
+            if self.i < b.len() && (b[self.i] == b'e' || b[self.i] == b'E') {
+                self.i += 1;
+                if self.i < b.len() && (b[self.i] == b'+' || b[self.i] == b'-') {
+                    self.i += 1;
+                }
+                while self.i < b.len() && b[self.i].is_ascii_digit() {
+                    self.i += 1;
+                }
+            }
+            let text = &self.src[start..self.i];
+            return match text.parse::<f64>() {
+                Ok(f) if f.is_finite() => {
+                    self.tok = Tok::Num(f);
+                    Ok(())
+                }
+                _ => self.err(format!("'{text}' is not a number")),
+            };
+        }
+        if c == b'"' || c == b'\'' {
+            self.i += 1;
+            let mut s = String::new();
+            let mut chars = self.src[self.i..].char_indices();
+            loop {
+                let Some((k, ch)) = chars.next() else { return self.err(format!("the text that starts with {} does not end", c as char)) };
+                if ch == c as char {
+                    self.i += k + 1;
+                    break;
+                }
+                if ch == '\\' {
+                    match chars.next() {
+                        Some((_, 'n')) => s.push('\n'),
+                        Some((_, 't')) => s.push('\t'),
+                        Some((_, e @ ('\\' | '"' | '\''))) => s.push(e),
+                        _ => return self.err("in a text, only \\n, \\t, \\\\, \\\" and \\' are escapes"),
+                    }
+                } else {
+                    s.push(ch);
+                }
+            }
+            self.tok = Tok::Str(s);
+            return Ok(());
+        }
+        let ident = |c: u8| c.is_ascii_alphanumeric() || c == b'_' || c == b'$';
+        if ident(c) {
+            let start = self.i;
+            loop {
+                while self.i < b.len() && ident(b[self.i]) {
+                    self.i += 1;
+                }
+                // a path: names joined by dots
+                if self.i + 1 < b.len() && b[self.i] == b'.' && ident(b[self.i + 1]) {
+                    self.i += 1;
+                } else {
+                    break;
+                }
+            }
+            self.tok = Tok::Path(self.src[start..self.i].to_string());
+            return Ok(());
+        }
+        for p in PUNCT {
+            if self.src[self.i..].starts_with(p) {
+                self.i += p.len();
+                self.tok = Tok::P(p);
+                return Ok(());
+            }
+        }
+        let ch = self.src[self.i..].chars().next().unwrap_or(' ');
+        let hint = match ch {
+            '`' => "; write a text as \"...\" and join with +",
+            '{' | '}' => "; objects and blocks are not part of the expression language",
+            ';' => "; an expression is one value, not statements",
+            _ => "",
+        };
+        self.err(format!("'{ch}' is not part of the expression language{hint}"))
+    }
+
+    fn eat(&mut self, p: &str) -> Res<bool> {
+        if matches!(&self.tok, Tok::P(x) if *x == p) {
+            self.next()?;
+            Ok(true)
+        } else {
+            Ok(false)
+        }
+    }
+
+    fn expect(&mut self, p: &str) -> Res<()> {
+        if self.eat(p)? { Ok(()) } else { self.err(format!("expected '{p}'")) }
+    }
+
+    fn push(&mut self, op: Op) -> Res<usize> {
+        if self.ops.len() >= MAX_STEPS {
+            return self.err(format!("the expression is too long (more than {MAX_STEPS} steps); compute the value in code"));
+        }
+        self.ops.push(op);
+        Ok(self.ops.len() - 1)
+    }
+
+    fn constant(&mut self, v: Value) -> Res<u16> {
+        let i = match self.consts.iter().position(|c| *c == v) {
+            Some(i) => i,
+            None => {
+                self.consts.push(v);
+                self.consts.len() - 1
+            }
+        };
+        Ok(i as u16)
+    }
+
+    fn name(&mut self, path: &str) -> u16 {
+        match self.names.iter().position(|n| &**n == path) {
+            Some(i) => i as u16,
+            None => {
+                self.names.push(path.into());
+                (self.names.len() - 1) as u16
+            }
+        }
+    }
+
+    /// Point the jump at `at` to the next step.
+    fn land(&mut self, at: usize) {
+        let to = self.ops.len() as u16;
+        self.ops[at] = match self.ops[at] {
+            Op::AndJump(_) => Op::AndJump(to),
+            Op::OrJump(_) => Op::OrJump(to),
+            Op::NullJump(_) => Op::NullJump(to),
+            Op::JumpFalse(_) => Op::JumpFalse(to),
+            _ => Op::Jump(to),
+        };
+    }
+
+    fn deeper(&mut self) -> Res<()> {
+        self.depth += 1;
+        if self.depth > MAX_DEPTH { self.err(format!("the expression nests more than {MAX_DEPTH} deep")) } else { Ok(()) }
+    }
+
+    fn ternary(&mut self) -> Res<()> {
+        self.deeper()?;
+        self.nullish()?;
+        if self.eat("?")? {
+            let to_else = self.push(Op::JumpFalse(0))?;
+            self.ternary()?;
+            let to_end = self.push(Op::Jump(0))?;
+            self.land(to_else);
+            self.expect(":")?;
+            self.ternary()?;
+            self.land(to_end);
+        }
+        self.depth -= 1;
+        Ok(())
+    }
+
+    fn nullish(&mut self) -> Res<()> {
+        let start = self.at;
+        self.or()?;
+        let mut used = false;
+        while self.eat("??")? {
+            used = true;
+            let j = self.push(Op::NullJump(0))?;
+            self.or()?;
+            self.land(j);
+        }
+        // JavaScript does not allow `a ?? b || c` without brackets
+        if used && self.top_level_logic(start) {
+            self.at = start;
+            return self.err("'??' cannot be mixed with '||' or '&&'; add brackets");
+        }
+        Ok(())
+    }
+
+    /// Does the source from `start` to the current token have `||` or
+    /// `&&` outside brackets and texts?
+    fn top_level_logic(&self, start: usize) -> bool {
+        let (mut depth, mut quote) = (0i32, None);
+        let b = &self.src.as_bytes()[start..self.at.max(start)];
+        for (i, &c) in b.iter().enumerate() {
+            match (quote, c) {
+                (Some(q), c) if c == q && b.get(i.wrapping_sub(1)) != Some(&b'\\') => quote = None,
+                (Some(_), _) => {}
+                (None, b'"' | b'\'') => quote = Some(c),
+                (None, b'(' | b'[') => depth += 1,
+                (None, b')' | b']') => depth -= 1,
+                (None, b'|' | b'&') if depth == 0 && b.get(i + 1) == Some(&c) => return true,
+                _ => {}
+            }
+        }
+        false
+    }
+
+    fn or(&mut self) -> Res<()> {
+        self.and()?;
+        while self.eat("||")? {
+            let j = self.push(Op::OrJump(0))?;
+            self.and()?;
+            self.land(j);
+        }
+        Ok(())
+    }
+
+    fn and(&mut self) -> Res<()> {
+        self.equality()?;
+        while self.eat("&&")? {
+            let j = self.push(Op::AndJump(0))?;
+            self.equality()?;
+            self.land(j);
+        }
+        Ok(())
+    }
+
+    fn binary(&mut self, table: &[(&str, Op)], next: fn(&mut Self) -> Res<()>) -> Res<()> {
+        next(self)?;
+        'more: loop {
+            for (p, op) in table {
+                if self.eat(p)? {
+                    next(self)?;
+                    self.push(*op)?;
+                    continue 'more;
+                }
+            }
+            return Ok(());
+        }
+    }
+
+    fn equality(&mut self) -> Res<()> {
+        self.binary(&[("===", Op::StrictEq), ("!==", Op::StrictNe), ("==", Op::Eq), ("!=", Op::Ne)], Self::relational)
+    }
+
+    fn relational(&mut self) -> Res<()> {
+        self.binary(&[("<=", Op::Le), (">=", Op::Ge), ("<", Op::Lt), (">", Op::Gt)], Self::additive)
+    }
+
+    fn additive(&mut self) -> Res<()> {
+        self.binary(&[("+", Op::Add), ("-", Op::Sub)], Self::multiplicative)
+    }
+
+    fn multiplicative(&mut self) -> Res<()> {
+        self.binary(&[("*", Op::Mul), ("/", Op::Div), ("%", Op::Rem)], Self::unary)
+    }
+
+    fn unary(&mut self) -> Res<()> {
+        self.deeper()?;
+        if self.eat("!")? {
+            self.unary()?;
+            self.push(Op::Not)?;
+        } else if self.eat("-")? {
+            self.unary()?;
+            self.push(Op::Neg)?;
+        } else if self.eat("+")? {
+            // (a number: `+x`)
+            self.unary()?;
+            self.push(Op::Neg)?;
+            self.push(Op::Neg)?;
+        } else {
+            self.primary()?;
+        }
+        self.depth -= 1;
+        Ok(())
+    }
+
+    fn primary(&mut self) -> Res<()> {
+        match std::mem::replace(&mut self.tok, Tok::End) {
+            Tok::Num(f) => {
+                self.next()?;
+                let c = self.constant(num(f))?;
+                self.push(Op::Const(c))?;
+            }
+            Tok::Str(s) => {
+                self.next()?;
+                let c = self.constant(Value::from(s))?;
+                self.push(Op::Const(c))?;
+            }
+            Tok::Path(p) => {
+                let at = self.at;
+                self.next()?;
+                if self.tok == Tok::P("(") {
+                    self.at = at;
+                    return self.call(&p);
+                }
+                let c = match p.as_str() {
+                    "true" => Some(Value::Bool(true)),
+                    "false" => Some(Value::Bool(false)),
+                    "null" => Some(Value::Null),
+                    _ => None,
+                };
+                if let Some(v) = c {
+                    let c = self.constant(v)?;
+                    self.push(Op::Const(c))?;
+                } else if p.as_bytes()[0].is_ascii_digit() {
+                    self.at = at;
+                    return self.err(format!("'{p}' is not a name: a name starts with a letter"));
+                } else if matches!(p.as_str(), "undefined" | "this" | "new" | "typeof" | "function" | "var" | "let" | "const" | "if" | "for" | "while" | "return" | "in" | "of" | "delete" | "void" | "await") {
+                    self.at = at;
+                    return self.err(format!("'{p}' is not part of the expression language (use null for no value)"));
+                } else if let Some(list) = p.strip_suffix(".length") {
+                    let n = self.name(list);
+                    self.push(Op::Len(n))?;
+                } else {
+                    let n = self.name(&p);
+                    self.push(Op::Name(n))?;
+                }
+            }
+            Tok::P("(") => {
+                self.next()?;
+                self.ternary()?;
+                self.expect(")")?;
+            }
+            Tok::P("[") => {
+                self.next()?;
+                let mut n = 0u32;
+                while self.tok != Tok::P("]") {
+                    self.ternary()?;
+                    n += 1;
+                    if !self.eat(",")? {
+                        break;
+                    }
+                }
+                self.expect("]")?;
+                if n > 64 {
+                    return self.err("a class list has at most 64 items");
+                }
+                self.push(Op::Classes(n as u8))?;
+            }
+            Tok::End => return self.err("the expression ends too early"),
+            Tok::P("=") => return self.err("'=' writes a value: it is only allowed as `path = value` in a handler like on-click={open = !open}; to compare use =="),
+            Tok::P(p) => return self.err(format!("unexpected '{p}'")),
+        }
+        Ok(())
+    }
+
+    fn call(&mut self, name: &str) -> Res<()> {
+        let func_at = self.at;
+        self.expect("(")?;
+        // list functions take a path and the name of a field
+        let agg = match name {
+            "count" => Some(Agg::Count),
+            "sum" => Some(Agg::Sum),
+            "any" => Some(Agg::Any),
+            "all" => Some(Agg::All),
+            "min" => Some(Agg::Min),
+            "max" => Some(Agg::Max),
+            _ => None,
+        };
+        if let (Some(agg), Tok::Path(list)) = (agg, self.tok.clone()) {
+            let save = (self.i, self.at, self.tok.clone());
+            self.next()?;
+            if self.eat(",")?
+                && let Tok::Str(field) = self.tok.clone()
+            {
+                self.next()?;
+                if self.tok == Tok::P(")") {
+                    self.next()?;
+                    let n = self.name(&list);
+                    let c = self.constant(Value::from(field))?;
+                    self.push(Op::Rows(agg, n, c))?;
+                    return Ok(());
+                }
+            }
+            (self.i, self.at, self.tok) = save;
+        }
+        if matches!(name, "count" | "sum" | "any" | "all") {
+            self.at = func_at;
+            return self.err(format!("{name} takes a list and the name of a field: {name}(todos, \"done\")"));
+        }
+        if name == "len"
+            && let Tok::Path(list) = self.tok.clone()
+        {
+            let save = (self.i, self.at, self.tok.clone());
+            self.next()?;
+            if self.tok == Tok::P(")") {
+                self.next()?;
+                let n = self.name(&list);
+                self.push(Op::Len(n))?;
+                return Ok(());
+            }
+            (self.i, self.at, self.tok) = save;
+        }
+        let (func, min, max) = match name {
+            "len" => (Func::Len, 1, 1),
+            "min" => (Func::Min, 1, 16),
+            "max" => (Func::Max, 1, 16),
+            "abs" => (Func::Abs, 1, 1),
+            "round" => (Func::Round, 1, 1),
+            "floor" => (Func::Floor, 1, 1),
+            "ceil" => (Func::Ceil, 1, 1),
+            "clamp" => (Func::Clamp, 3, 3),
+            "fixed" => (Func::Fixed, 2, 2),
+            "upper" => (Func::Upper, 1, 1),
+            "lower" => (Func::Lower, 1, 1),
+            "trim" => (Func::Trim, 1, 1),
+            "contains" => (Func::Contains, 2, 2),
+            "plural" => (Func::Plural, 3, 3),
+            _ => {
+                self.at = func_at;
+                let names = FUNCTIONS.iter().map(|f| f.0);
+                let all: Vec<&str> = names.clone().collect();
+                return self.err(format!("there is no function '{name}'{}; the functions are: {}", rf_util::suggest::hint(name, names), all.join(", ")));
+            }
+        };
+        let mut n = 0;
+        while self.tok != Tok::P(")") {
+            self.ternary()?;
+            n += 1;
+            if !self.eat(",")? {
+                break;
+            }
+        }
+        self.expect(")")?;
+        if n < min || n > max {
+            self.at = func_at;
+            let usage = FUNCTIONS.iter().find(|f| f.0 == name).map_or("", |f| f.1);
+            return self.err(format!("{name} got {n} values; use it as {usage}"));
+        }
+        self.push(Op::Call(func, n as u8))?;
+        Ok(())
+    }
+}
+
+/// Does `src` start with `path =` (and not `==`): the form of a handler
+/// that writes a signal.
+pub fn is_assignment(src: &str) -> bool {
+    let s = src.trim_start();
+    let name = s.trim_start_matches(|c: char| c.is_ascii_alphanumeric() || c == '_' || c == '$' || c == '.');
+    name.len() < s.len() && name.trim_start().strip_prefix('=').is_some_and(|rest| !rest.starts_with('='))
+}
+
+/// A piece of a text with bindings: `Hello {name}` is a text and an expression.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Part<'a> {
+    Text(&'a str),
+    Expr(&'a str),
+}
+
+impl Expr {
+    /// Parse one expression. `handler`: `path = value` is allowed.
+    pub fn parse(src: &str, handler: bool) -> Result<Expr, ExprError> {
+        let mut p = Parser { src, i: 0, tok: Tok::End, at: 0, ops: Vec::new(), consts: Vec::new(), names: Vec::new(), depth: 0 };
+        p.next()?;
+        let mut assign = None;
+        // `path = value`: one name, then one '=' (not '==')
+        if let Tok::Path(target) = p.tok.clone() {
+            let save = (p.i, p.at, p.tok.clone());
+            p.next()?;
+            if p.tok == Tok::P("=") {
+                if !handler {
+                    return p.err("'=' writes a value: it is only allowed in a handler like on-click={open = !open}; to compare use ==");
+                }
+                if matches!(target.as_str(), "true" | "false" | "null") || target.ends_with(".length") {
+                    p.at = save.1;
+                    return p.err(format!("'{target}' cannot be written"));
+                }
+                p.next()?;
+                assign = Some(target.into_boxed_str());
+            } else {
+                (p.i, p.at, p.tok) = save;
+            }
+        }
+        p.ternary()?;
+        if p.tok != Tok::End {
+            let what = match &p.tok {
+                Tok::P(",") => "an expression is one value; ',' is only allowed in calls and in [..]".to_string(),
+                Tok::P(x) => format!("unexpected '{x}'"),
+                _ => "two values with no operator between them".to_string(),
+            };
+            return p.err(what);
+        }
+        if handler && assign.is_none() {
+            p.at = 0;
+            return p.err("a handler in braces is one assignment, like {open = !open}; for other work name an action: on-click=\"save\"");
+        }
+        Ok(Expr { source: src.into(), ops: p.ops.into(), consts: p.consts.into(), names: p.names.into(), assign })
+    }
+
+    /// Parse a text with bindings: the pieces are joined to one text.
+    /// Null, true and false show as nothing (as in JSX).
+    pub fn template(source: &str, parts: &[Part]) -> Result<Expr, ExprError> {
+        let (mut ops, mut consts, mut names): (Vec<Op>, Vec<Value>, Vec<Box<str>>) = (Vec::new(), Vec::new(), Vec::new());
+        for part in parts {
+            match part {
+                Part::Text(t) => {
+                    // (a brace written as `&#123;` is a brace again)
+                    consts.push(Value::from(&*rf_markup::plain_text(t)));
+                    ops.push(Op::Const((consts.len() - 1) as u16));
+                }
+                Part::Expr(src) => {
+                    if src.trim().is_empty() {
+                        return Err(ExprError { col: 1, message: "empty braces in a text: put an expression between them, or write &#123;&#125; for braces as text".into() });
+                    }
+                    let e = Expr::parse(src, false)?;
+                    // move the piece's steps behind what is there
+                    let (base, cbase) = (ops.len() as u16, consts.len() as u16);
+                    let map: Vec<u16> = e
+                        .names
+                        .iter()
+                        .map(|n| match names.iter().position(|x| x == n) {
+                            Some(i) => i as u16,
+                            None => {
+                                names.push(n.clone());
+                                (names.len() - 1) as u16
+                            }
+                        })
+                        .collect();
+                    consts.extend(e.consts.iter().cloned());
+                    for op in e.ops.iter() {
+                        ops.push(match *op {
+                            Op::Const(c) => Op::Const(c + cbase),
+                            Op::Name(n) => Op::Name(map[n as usize]),
+                            Op::Len(n) => Op::Len(map[n as usize]),
+                            Op::Rows(a, n, c) => Op::Rows(a, map[n as usize], c + cbase),
+                            Op::AndJump(t) => Op::AndJump(t + base),
+                            Op::OrJump(t) => Op::OrJump(t + base),
+                            Op::NullJump(t) => Op::NullJump(t + base),
+                            Op::JumpFalse(t) => Op::JumpFalse(t + base),
+                            Op::Jump(t) => Op::Jump(t + base),
+                            other => other,
+                        });
+                    }
+                    ops.push(Op::Piece);
+                }
+            }
+            if ops.len() + 1 > MAX_STEPS {
+                return Err(ExprError { col: 1, message: format!("the text has too many bindings (more than {MAX_STEPS} steps)") });
+            }
+        }
+        ops.push(Op::Concat(parts.len() as u16));
+        Ok(Expr { source: source.into(), ops: ops.into(), consts: consts.into(), names: names.into(), assign: None })
+    }
+
+    /// Is this only the value of one signal (`{user.name}`)? Then a
+    /// binding needs no evaluator.
+    pub fn plain_path(&self) -> Option<&str> {
+        match (&*self.ops, self.assign.is_some()) {
+            ([Op::Name(0)], false) => Some(&self.names[0]),
+            _ => None,
+        }
+    }
+
+    /// The names whose rows (not only their value) the expression reads.
+    pub fn reads_rows(&self, name: usize) -> bool {
+        self.ops.iter().any(|op| matches!(op, Op::Len(n) | Op::Rows(_, n, _) if *n as usize == name))
+    }
+
+    /// Run the expression. The flag is true when a value had a wrong type
+    /// (the result is null then).
+    pub fn eval(&self, scope: &mut dyn Scope) -> (Value, bool) {
+        let mut stack: Vec<Value> = Vec::with_capacity(8);
+        let mut bad = false;
+        let mut pc = 0;
+        // (jumps only go forward, so the loop ends)
+        while let Some(&op) = self.ops.get(pc) {
+            pc += 1;
+            match op {
+                Op::Const(c) => stack.push(self.consts[c as usize].clone()),
+                Op::Name(n) => stack.push(scope.get(n as usize)),
+                Op::Len(n) => {
+                    let v = match scope.rows(n as usize) {
+                        Some(rows) => Value::Int(rows as i64),
+                        None => match scope.get(n as usize) {
+                            Value::String(s) => Value::Int(s.chars().count() as i64),
+                            Value::Null => Value::Int(0),
+                            _ => {
+                                bad = true;
+                                Value::Null
+                            }
+                        },
+                    };
+                    stack.push(v);
+                }
+                Op::Neg | Op::Not => {
+                    let a = stack.pop().unwrap_or_default();
+                    stack.push(if op == Op::Not {
+                        Value::Bool(!truthy(&a))
+                    } else {
+                        match number(&a) {
+                            Some(f) => num(-f),
+                            None => {
+                                bad = true;
+                                Value::Null
+                            }
+                        }
+                    });
+                }
+                Op::Add | Op::Sub | Op::Mul | Op::Div | Op::Rem | Op::Eq | Op::Ne | Op::StrictEq | Op::StrictNe | Op::Lt | Op::Le | Op::Gt | Op::Ge => {
+                    let b = stack.pop().unwrap_or_default();
+                    let a = stack.pop().unwrap_or_default();
+                    let v = binary(op, &a, &b);
+                    bad |= v.is_none();
+                    stack.push(v.unwrap_or_default());
+                }
+                Op::AndJump(to) | Op::OrJump(to) | Op::NullJump(to) => {
+                    let top = stack.last().cloned().unwrap_or_default();
+                    let stay = match op {
+                        Op::AndJump(_) => !truthy(&top),
+                        Op::OrJump(_) => truthy(&top),
+                        _ => top != Value::Null,
+                    };
+                    if stay {
+                        pc = to as usize;
+                    } else {
+                        stack.pop();
+                    }
+                }
+                Op::JumpFalse(to) => {
+                    if !truthy(&stack.pop().unwrap_or_default()) {
+                        pc = to as usize;
+                    }
+                }
+                Op::Jump(to) => pc = to as usize,
+                Op::Call(f, n) => {
+                    let at = stack.len().saturating_sub(n as usize);
+                    let v = call(f, &stack[at..]);
+                    stack.truncate(at);
+                    bad |= v.is_none();
+                    stack.push(v.unwrap_or_default());
+                }
+                Op::Rows(agg, n, c) => {
+                    let field = self.consts[c as usize].as_str().unwrap_or("");
+                    stack.push(rows(agg, n as usize, field, scope));
+                }
+                Op::Classes(n) => {
+                    let at = stack.len().saturating_sub(n as usize);
+                    let mut s = String::new();
+                    for v in stack[at..].iter().filter(|v| truthy(v)) {
+                        if !s.is_empty() {
+                            s.push(' ');
+                        }
+                        s.push_str(&text(v));
+                    }
+                    stack.truncate(at);
+                    bad |= s.len() > MAX_TEXT;
+                    stack.push(if s.len() > MAX_TEXT { Value::Null } else { Value::from(s) });
+                }
+                Op::Piece => {
+                    let v = stack.pop().unwrap_or_default();
+                    stack.push(match v {
+                        Value::Null | Value::Bool(_) => Value::from(""),
+                        Value::String(_) => v,
+                        other => Value::from(text(&other)),
+                    });
+                }
+                Op::Concat(n) => {
+                    let at = stack.len().saturating_sub(n as usize);
+                    let mut s = String::new();
+                    for v in &stack[at..] {
+                        s.push_str(v.as_str().unwrap_or(""));
+                    }
+                    stack.truncate(at);
+                    if s.len() > MAX_TEXT {
+                        bad = true;
+                        let mut end = MAX_TEXT;
+                        while !s.is_char_boundary(end) {
+                            end -= 1;
+                        }
+                        s.truncate(end);
+                    }
+                    stack.push(Value::from(s));
+                }
+            }
+        }
+        (stack.pop().unwrap_or_default(), bad)
+    }
+}
+
+/// One operator with two values. None: a value of a wrong type.
+fn binary(op: Op, a: &Value, b: &Value) -> Option<Value> {
+    match op {
+        Op::Add if matches!(a, Value::String(_)) || matches!(b, Value::String(_)) => {
+            let s = text(a) + &text(b);
+            (s.len() <= MAX_TEXT).then(|| Value::from(s))
+        }
+        Op::Add | Op::Sub | Op::Mul => {
+            if let (Value::Int(x), Value::Int(y)) = (a, b) {
+                let r = match op {
+                    Op::Add => x.checked_add(*y),
+                    Op::Sub => x.checked_sub(*y),
+                    _ => x.checked_mul(*y),
+                };
+                if let Some(r) = r {
+                    return Some(Value::Int(r));
+                }
+            }
+            let (x, y) = (number(a)?, number(b)?);
+            Some(num(match op {
+                Op::Add => x + y,
+                Op::Sub => x - y,
+                _ => x * y,
+            }))
+        }
+        Op::Div | Op::Rem => {
+            let (x, y) = (number(a)?, number(b)?);
+            let r = if op == Op::Div { x / y } else { x % y };
+            // (a division by zero has no number as its result)
+            r.is_finite().then(|| num(r))
+        }
+        Op::Eq => Some(Value::Bool(loose_eq(a, b))),
+        Op::Ne => Some(Value::Bool(!loose_eq(a, b))),
+        Op::StrictEq => Some(Value::Bool(strict_eq(a, b))),
+        Op::StrictNe => Some(Value::Bool(!strict_eq(a, b))),
+        _ => {
+            let ord = match (a, b) {
+                (Value::String(x), Value::String(y)) => Some(x.cmp(y)),
+                _ => number(a)?.partial_cmp(&number(b)?),
+            };
+            use std::cmp::Ordering::*;
+            Some(Value::Bool(match (op, ord) {
+                (_, None) => false,
+                (Op::Lt, Some(o)) => o == Less,
+                (Op::Le, Some(o)) => o != Greater,
+                (Op::Gt, Some(o)) => o == Greater,
+                (_, Some(o)) => o != Less,
+            }))
+        }
+    }
+}
+
+fn call(f: Func, args: &[Value]) -> Option<Value> {
+    let n = |i: usize| number(args.get(i)?);
+    let s = |i: usize| match args.get(i)? {
+        Value::String(s) => Some(s.to_string()),
+        Value::Null => Some(String::new()),
+        v @ (Value::Int(_) | Value::Float(_) | Value::Bool(_)) => Some(text(v)),
+        _ => None,
+    };
+    Some(match f {
+        Func::Len => Value::Int(s(0)?.chars().count() as i64),
+        Func::Min => num(args.iter().map(number).try_fold(f64::INFINITY, |m, x| x.map(|x| m.min(x)))?),
+        Func::Max => num(args.iter().map(number).try_fold(f64::NEG_INFINITY, |m, x| x.map(|x| m.max(x)))?),
+        Func::Abs => num(n(0)?.abs()),
+        Func::Round => num((n(0)? + 0.5).floor()),
+        Func::Floor => num(n(0)?.floor()),
+        Func::Ceil => num(n(0)?.ceil()),
+        Func::Clamp => num(n(0)?.max(n(1)?).min(n(2)?)),
+        Func::Fixed => Value::from(format!("{:.*}", (n(1)?.max(0.0) as usize).min(20), n(0)?)),
+        Func::Upper => Value::from(s(0)?.to_uppercase()),
+        Func::Lower => Value::from(s(0)?.to_lowercase()),
+        Func::Trim => Value::from(s(0)?.trim()),
+        Func::Contains => Value::Bool(s(0)?.contains(&s(1)?)),
+        Func::Plural => {
+            if n(0)? == 1.0 {
+                args[1].clone()
+            } else {
+                args[2].clone()
+            }
+        }
+    })
+}
+
+fn rows(agg: Agg, name: usize, field: &str, scope: &mut dyn Scope) -> Value {
+    let (mut count, mut sum, mut low, mut high, mut all) = (0i64, 0.0f64, f64::INFINITY, f64::NEG_INFINITY, true);
+    scope.each(name, field, &mut |v| {
+        if truthy(v) {
+            count += 1;
+        } else {
+            all = false;
+        }
+        if let Some(f) = number(v) {
+            sum += f;
+            low = low.min(f);
+            high = high.max(f);
+        }
+    });
+    match agg {
+        Agg::Count => Value::Int(count),
+        Agg::Sum => num(sum),
+        Agg::Any => Value::Bool(count > 0),
+        Agg::All => Value::Bool(all),
+        // (an empty list has no smallest row)
+        Agg::Min => if low.is_finite() { num(low) } else { Value::Null },
+        Agg::Max => if high.is_finite() { num(high) } else { Value::Null },
+    }
+}
+
+/// Split a text with bindings into its pieces. `{` starts a binding and
+/// the `}` that closes it ends it (texts in quotes and brackets inside
+/// are skipped). Err: the place of a `{` that is not closed.
+pub fn split(text: &str) -> Result<Vec<Part<'_>>, usize> {
+    let b = text.as_bytes();
+    let (mut out, mut from, mut i) = (Vec::new(), 0, 0);
+    while i < b.len() {
+        if b[i] != b'{' {
+            i += 1;
+            continue;
+        }
+        let open = i;
+        let (mut depth, mut quote) = (0, None);
+        let mut close = None;
+        while i < b.len() {
+            match (quote, b[i]) {
+                (Some(_), b'\\') => i += 1,
+                (Some(q), c) if c == q => quote = None,
+                (Some(_), _) => {}
+                (None, b'"' | b'\'') => quote = Some(b[i]),
+                (None, b'{') => depth += 1,
+                (None, b'}') => {
+                    depth -= 1;
+                    if depth == 0 {
+                        close = Some(i);
+                        break;
+                    }
+                }
+                _ => {}
+            }
+            i += 1;
+        }
+        let Some(close) = close else { return Err(open) };
+        if open > from {
+            out.push(Part::Text(&text[from..open]));
+        }
+        out.push(Part::Expr(&text[open + 1..close]));
+        i = close + 1;
+        from = i;
+    }
+    if from < b.len() {
+        out.push(Part::Text(&text[from..]));
+    }
+    Ok(out)
+}
+
+/// Parsed expressions by their text, so that a row of a list or an
+/// instance of a component does not parse again.
+#[derive(Default)]
+pub(crate) struct Cache {
+    /// One map per [`Form`].
+    maps: [std::collections::HashMap<Box<str>, Arc<Expr>>; 3],
+}
+
+/// How a source text is read.
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum Form {
+    Value = 0,
+    Handler = 1,
+    Text = 2,
+}
+
+impl Cache {
+    pub fn get(&mut self, src: &str, form: Form) -> Result<Arc<Expr>, ExprError> {
+        let map = &mut self.maps[form as usize];
+        if let Some(e) = map.get(src) {
+            return Ok(e.clone());
+        }
+        let e = match form {
+            Form::Text => {
+                let parts = split(src).map_err(|at| ExprError { col: at + 1, message: "a '{' in a text starts a binding and needs its '}'; write &#123; for a brace as text".into() })?;
+                Expr::template(src, &parts)?
+            }
+            _ => Expr::parse(src, form == Form::Handler)?,
+        };
+        let e = Arc::new(e);
+        if map.len() >= 4096 {
+            // forget the ones nothing uses any more
+            map.retain(|_, e| Arc::strong_count(e) > 1);
+        }
+        map.insert(Box::from(src), e.clone());
+        Ok(e)
+    }
+}
+
+#[cfg(test)]
+#[path = "expr_tests.rs"]
+mod tests;

@@ -24,6 +24,11 @@
 //! - **Bindings.** `{prop}` in attributes and text, also inside a longer
 //!   value (`src="icons/{name}.svg"`). Each binding knows the props it
 //!   reads (a bit mask); a change of a prop sets only those properties.
+//! - **Expressions and state.** `{open ? "a" : "b"}` reads props, state
+//!   and signals (signals.rs). `state="open:bool=false"` is state that the
+//!   instance owns; a prop of kind `bind` is a signal of the outside,
+//!   read and written through. Both are signals named `#<node>.<name>`.
+//!   `on-click={open = !open}` writes one, with no action to the app.
 //! - **Slots.** The children written inside `<card>...</card>` stay the
 //!   page's nodes (their styles come from the page's sheets) and are moved
 //!   to the place of the `<slot>` with their `slot` name. A slot with no
@@ -41,6 +46,7 @@
 //! next `update`.
 
 use crate::input::Action;
+use crate::signals::Sid;
 use crate::{Diagnostic, Error, NodeId, Ui, Value, atoms};
 use rf_core::{Atom, Kind, PropDesc, TypeId};
 use rf_markup::{Attr, AttrValue, Document, NodeKind, Pos};
@@ -67,6 +73,27 @@ struct PNode {
     children: Vec<PItem>,
     /// Data bindings (`attr={path}`) to make again for each instance.
     data: Vec<(Atom, Box<str>)>,
+}
+
+/// A name that the template of a component can read besides signals.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Local {
+    /// A prop: `props[i]`.
+    Prop(u8),
+    /// State of the instance: `Instance::state[i]`.
+    State(u8),
+    /// A prop of kind `bind`: `Instance::binds[i]`.
+    Bind(u8),
+}
+
+/// A binding of the template that reads state, a bind prop, or a prop
+/// inside an expression: made again for each instance, with its names.
+struct PExpr {
+    node: u32,
+    prop: Atom,
+    /// What is between the braces, or the whole text with its bindings.
+    source: Box<str>,
+    text: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -103,6 +130,14 @@ pub(crate) struct Def {
     roots: Vec<PItem>,
     slots: Vec<PSlot>,
     bindings: Vec<PBinding>,
+    /// Bindings with expressions, state or bind props.
+    exprs: Vec<PExpr>,
+    /// The names of state and of bind props, and of the props.
+    locals: Vec<(Box<str>, Local)>,
+    /// The state: (name, the value it starts with).
+    state: Vec<(Box<str>, Value)>,
+    /// The props of kind `bind`.
+    binds: Vec<Box<str>>,
     /// Prototype nodes that have a slot among their children.
     slot_parents: Vec<u32>,
     /// Prototype nodes that are components themselves.
@@ -122,6 +157,11 @@ struct Instance {
     light: Vec<NodeId>,
     /// Per slot: the light children in it.
     assigned: Vec<Vec<NodeId>>,
+    /// The signals of the state, of the bind props, and of the props
+    /// that expressions read (made when the first one reads it).
+    state: Vec<Sid>,
+    binds: Vec<Sid>,
+    prop_sigs: Vec<(u8, Sid)>,
 }
 
 #[derive(Default)]
@@ -139,6 +179,9 @@ pub(crate) struct Components {
     stash: FastMap<NodeId, Vec<Attr>>,
     /// Instances being made inside instances (a guard, see MAX_DEPTH).
     depth: u32,
+    /// `value={bind path}` on a component node, for its prop of kind
+    /// `bind`: (node, prop name) -> the signal. Read when the instance is made.
+    bind_args: FastMap<(NodeId, Atom), Sid>,
 }
 
 impl Components {
@@ -160,6 +203,8 @@ impl Components {
 
 /// A prop of a `<component props="...">` list.
 struct PropSpec {
+    /// `name:bind`: a signal of the outside, not a property.
+    bind: bool,
     name: String,
     /// None: a string, or the kind of the base type's property of that name.
     /// An enum is `Kind::Enum` with no atoms; its words are in `words`.
@@ -175,12 +220,16 @@ struct Spec {
     base: String,
     doc: String,
     props: Vec<PropSpec>,
+    /// `state="open:bool=false"`: the same syntax as props.
+    state: Vec<PropSpec>,
     actions: Vec<String>,
     defaults: Vec<(String, Value)>,
     /// Markup indices of `<slot>` elements (made boxes) and their names.
     slots: Vec<(usize, String)>,
     /// (markup index, attribute or None for text, pieces).
     bindings: Vec<(usize, Option<String>, Vec<Piece>)>,
+    /// (markup index, attribute or None for text, source).
+    exprs: Vec<(usize, Option<String>, String)>,
     /// Indices into `Document::stylesheets` of its `<style scoped>` blocks.
     sheets: Vec<usize>,
     /// Its `<script>` sections, checked (script.rs).
@@ -288,9 +337,10 @@ fn parse_props(src: &str, pos: Pos, errors: &mut Vec<Diagnostic>) -> Vec<PropSpe
             Some("color") => Some(Kind::Color),
             Some("length") => Some(Kind::Length),
             Some("edges") => Some(Kind::Edges),
+            Some("bind") => None,
             Some(k) if k.starts_with("enum(") && k.ends_with(')') => Some(Kind::Enum(Vec::new())),
             Some(k) => {
-                errors.push(diag(pos, format!("props: {name}: unknown kind '{k}'; use string, int, float, bool, color, length, edges or enum(a|b)")));
+                errors.push(diag(pos, format!("props: {name}: unknown kind '{k}'; use string, int, float, bool, color, length, edges, enum(a|b) or bind")));
                 continue;
             }
         };
@@ -303,7 +353,12 @@ fn parse_props(src: &str, pos: Pos, errors: &mut Vec<Diagnostic>) -> Vec<PropSpe
             errors.push(diag(pos, format!("props: {name}: enum() needs words, like enum(small|large)")));
             continue;
         }
-        out.push(PropSpec { name, kind, default, words });
+        let bind = head.split_once(':').is_some_and(|(_, k)| k.trim() == "bind");
+        if bind && default.is_some() {
+            errors.push(diag(pos, format!("props: {name}: a bind prop has no default; it is the signal that the instance names with {name}={{bind path}}")));
+            continue;
+        }
+        out.push(PropSpec { bind, name, kind, default, words });
     }
     if out.len() > 64 {
         errors.push(diag(pos, "a component has at most 64 props"));
@@ -318,6 +373,17 @@ fn value_text(ui: &Ui, v: &Value) -> String {
         Value::Null => String::new(),
         Value::String(s) => s.to_string(),
         other => crate::frame::fmt_value(&ui.ctx, other),
+    }
+}
+
+/// The value a state starts with, from its kind and the default as written.
+fn state_value(p: &PropSpec) -> Value {
+    let d = p.default.as_deref();
+    match &p.kind {
+        Some(Kind::Bool) => Value::Bool(d == Some("true")),
+        Some(Kind::Int) => Value::Int(d.and_then(|d| d.trim().parse().ok()).unwrap_or(0)),
+        Some(Kind::Float) => Value::Float(d.and_then(|d| d.trim().parse().ok()).unwrap_or(0.0)),
+        _ => Value::from(d.unwrap_or("")),
     }
 }
 
@@ -614,6 +680,7 @@ impl Ui {
         let NodeKind::Element { attrs, .. } = &doc.nodes[c].kind else { return None };
         let first_error = errors.len();
         let (mut name, mut base, mut doc_text, mut props, mut actions, mut defaults) = (String::new(), "box".to_string(), String::new(), Vec::new(), Vec::new(), Vec::new());
+        let mut state = Vec::new();
         for a in attrs {
             let text = match &a.value {
                 AttrValue::String(s) => Some(s.as_str()),
@@ -628,6 +695,14 @@ impl Ui {
                 ("base", Some(b)) => base = b.trim().to_string(),
                 ("doc", Some(d)) => doc_text = d.to_string(),
                 ("props", Some(p)) => props = parse_props(p, a.pos, errors),
+                ("state", Some(p)) => {
+                    state = parse_props(p, a.pos, errors);
+                    for s in &state {
+                        if s.bind || !matches!(s.kind, None | Some(Kind::String | Kind::Int | Kind::Float | Kind::Bool)) {
+                            errors.push(diag(a.pos, format!("state: {}: a state is a string, int, float or bool", s.name)));
+                        }
+                    }
+                }
                 ("actions", Some(list)) => {
                     for act in list.split_whitespace() {
                         if valid_name(act) && !actions.iter().any(|x| x == act) {
@@ -652,17 +727,50 @@ impl Ui {
         if !valid_type_name(&name) {
             errors.push(diag(pos, format!("<component> needs name=\"...\" (lowercase letters, digits and '-'; a package name and ':' may come first, like mylib:card), found '{name}'")));
         }
-        let mut spec = Spec { idx: c, name, base, doc: doc_text, props, actions, defaults, slots: Vec::new(), bindings: Vec::new(), sheets: Vec::new(), scripts: Vec::new() };
+        for st in &state {
+            if props.iter().any(|p| p.name == st.name) {
+                errors.push(diag(pos, format!("'{}' is a prop and a state; give them two names", st.name)));
+            }
+        }
+        let mut spec = Spec { idx: c, name, base, doc: doc_text, props, state, actions, defaults, slots: Vec::new(), bindings: Vec::new(), exprs: Vec::new(), sheets: Vec::new(), scripts: Vec::new() };
+        // the names an expression of the template can read besides signals
+        let locals: Vec<(String, bool)> = spec.props.iter().map(|p| (p.name.clone(), p.bind)).chain(spec.state.iter().map(|s| (s.name.clone(), true))).collect();
+        let is_local = |n: &str| locals.iter().any(|(l, _)| l == n.split('.').next().unwrap_or(n));
+        // the props that the fast `{prop}` pieces can show
+        let plain: Vec<PropSpec> = spec.props.iter().filter(|p| !p.bind).map(|p| PropSpec { bind: false, name: p.name.clone(), kind: p.kind.clone(), words: Vec::new(), default: None }).collect();
+        let plain_index = |name: &str| plain.iter().position(|p| p.name == name);
         spec.sheets = doc.scoped.iter().filter(|&&(_, owner)| owner == c).map(|&(s, _)| s).collect();
         // the template
         let mut stack: Vec<usize> = doc.nodes[c].children.clone();
         while let Some(i) = stack.pop() {
             stack.extend(doc.nodes[i].children.iter().copied());
             let npos = doc.nodes[i].pos;
+            let dynamic = std::mem::take(&mut doc.nodes[i].dynamic);
             match &mut doc.nodes[i].kind {
                 NodeKind::Text(t) => {
-                    if let Some(p) = pieces(t, &spec.props) {
+                    if !dynamic {
+                        continue;
+                    }
+                    // only `{prop}` pieces: the fast way, with no evaluator
+                    let parts = crate::expr::split(t).unwrap_or_default();
+                    let simple = parts.iter().all(|p| match p {
+                        crate::expr::Part::Expr(e) => plain_index(e.trim()).is_some(),
+                        crate::expr::Part::Text(_) => true,
+                    });
+                    if simple {
+                        let p = parts
+                            .iter()
+                            .map(|p| match p {
+                                crate::expr::Part::Expr(e) => Piece::Prop(plain_index(e.trim()).unwrap_or(0) as u8),
+                                crate::expr::Part::Text(t) => Piece::Text(rf_markup::plain_text(t).into()),
+                            })
+                            .collect();
                         spec.bindings.push((i, None, p));
+                    } else {
+                        if let Err(e) = crate::expr::Expr::template(t, &parts) {
+                            errors.push(diag(npos, format!("{t}: {e}")));
+                        }
+                        spec.exprs.push((i, None, t.clone()));
                     }
                 }
                 NodeKind::Element { tag, attrs } => {
@@ -693,13 +801,50 @@ impl Ui {
                     let mut keep = Vec::with_capacity(attrs.len());
                     for a in attrs.drain(..) {
                         let bound = match &a.value {
-                            AttrValue::String(s) => pieces(s, &spec.props),
-                            AttrValue::Binding(b) => spec.props.iter().position(|p| p.name == b.trim()).map(|i| vec![Piece::Prop(i as u8)]),
+                            AttrValue::String(s) => pieces(s, &plain),
+                            AttrValue::Binding(b) => plain_index(b.trim()).map(|i| vec![Piece::Prop(i as u8)]),
                             AttrValue::Flag => None,
                         };
-                        match bound {
-                            Some(p) => spec.bindings.push((i, Some(a.name.clone()), p)),
-                            None => keep.push(a),
+                        if let Some(p) = bound {
+                            spec.bindings.push((i, Some(a.name.clone()), p));
+                            continue;
+                        }
+                        let AttrValue::Binding(b) = &a.value else {
+                            keep.push(a);
+                            continue;
+                        };
+                        if a.name.starts_with("on-") && crate::expr::is_assignment(b) {
+                            // a handler: `on-click={open = !open}`
+                            match crate::expr::Expr::parse(b, true) {
+                                Ok(e) => {
+                                    let target = e.assign.as_deref().unwrap_or("");
+                                    if locals.iter().any(|(l, writable)| l == target.split('.').next().unwrap_or(target) && !writable) {
+                                        errors.push(diag(a.pos, format!("{}={{{b}}}: '{target}' is a prop: the instance gets it from outside. Make it a state (state=\"{target}\") or a bind prop (props=\"{target}:bind\") to write it", a.name)));
+                                    }
+                                }
+                                Err(e) => errors.push(diag(a.pos, format!("{}={{{b}}}: {e}", a.name))),
+                            }
+                            keep.push(a);
+                            continue;
+                        }
+                        // a binding that reads a prop, a state or a bind prop
+                        // is made for each instance, with the instance's names
+                        let text = b.trim();
+                        let path = text.strip_prefix("bind").filter(|r| r.starts_with(char::is_whitespace)).map(str::trim);
+                        let reads_local = match path {
+                            Some(p) => is_local(p),
+                            None => match crate::expr::Expr::parse(text, false) {
+                                Ok(e) => e.names.iter().any(|n| is_local(n)),
+                                Err(e) => {
+                                    errors.push(diag(a.pos, format!("{}={{{b}}}: {e}", a.name)));
+                                    false
+                                }
+                            },
+                        };
+                        if reads_local {
+                            spec.exprs.push((i, Some(a.name.clone()), text.to_string()));
+                        } else {
+                            keep.push(a);
                         }
                     }
                     *attrs = keep;
@@ -726,7 +871,7 @@ impl Ui {
         let base = self.ctx.registry().get(base_ty).cloned().ok_or("no base type")?;
         let mut descs = Vec::new();
         let mut defaults: Vec<(String, Value)> = Vec::new();
-        for p in &s.props {
+        for p in s.props.iter().filter(|p| !p.bind) {
             let mut kind = p.kind.clone();
             if let Some(Kind::Enum(_)) = &kind {
                 kind = Some(Kind::Enum(p.words.iter().map(|w| self.ctx.intern(w)).collect()));
@@ -806,12 +951,16 @@ impl Ui {
         let mut def = Def {
             name: s.name.clone(),
             ty,
-            props: s.props.iter().map(|p| self.ctx.intern(&p.name)).collect(),
+            props: s.props.iter().filter(|p| !p.bind).map(|p| self.ctx.intern(&p.name)).collect(),
             actions: s.actions.iter().map(|a| (a.as_str().into(), self.ctx.intern(&format!("on-{a}")))).collect(),
             nodes: Vec::new(),
             roots: Vec::new(),
             slots: s.slots.iter().map(|(_, n)| PSlot { name: n.as_str().into(), fallback: Vec::new() }).collect(),
             bindings: Vec::new(),
+            exprs: Vec::new(),
+            locals: Vec::new(),
+            state: s.state.iter().map(|p| (p.name.as_str().into(), state_value(p))).collect(),
+            binds: s.props.iter().filter(|p| p.bind).map(|p| p.name.as_str().into()).collect(),
             slot_parents: Vec::new(),
             nested: Vec::new(),
             file: file.map(str::to_string),
@@ -841,6 +990,29 @@ impl Ui {
             }
             let mask = p.iter().fold(0u64, |m, x| if let Piece::Prop(i) = x { m | 1 << i } else { m });
             def.bindings.push(PBinding { node: pn, prop, pieces: p.clone().into(), mask });
+        }
+        for (k, p) in s.props.iter().filter(|p| !p.bind).enumerate() {
+            def.locals.push((p.name.as_str().into(), Local::Prop(k as u8)));
+        }
+        for (k, p) in s.state.iter().enumerate() {
+            def.locals.push((p.name.as_str().into(), Local::State(k as u8)));
+        }
+        for (k, p) in s.props.iter().filter(|p| p.bind).enumerate() {
+            def.locals.push((p.name.as_str().into(), Local::Bind(k as u8)));
+        }
+        for (d, attr, source) in &s.exprs {
+            let Some(n) = node_of(*d) else { continue };
+            let Some(&pn) = index.get(&n) else { continue };
+            let prop = match attr {
+                Some(a) => self.ctx.intern(a),
+                None => atoms::TEXT,
+            };
+            let nested_bind = attr.is_some() && source.starts_with("bind") && self.ctx.node(n).is_some_and(|x| self.components.defs.get(&x.ty).is_some_and(|d| d.binds.iter().any(|b| Some(&**b) == attr.as_deref())));
+            if !nested_bind && self.ctx.type_info(n).and_then(|t| t.property(prop)).is_none() {
+                let tag = self.ctx.type_info(n).and_then(|t| self.ctx.atom_name(t.name)).unwrap_or_default();
+                return Err(vec![diag(Pos::default(), format!("<component name=\"{}\">: <{tag}> has no attribute '{}'", s.name, attr.as_deref().unwrap_or("text")))]);
+            }
+            def.exprs.push(PExpr { node: pn, prop, source: source.as_str().into(), text: attr.is_none() });
         }
         for (i, pn) in def.nodes.iter().enumerate() {
             if pn.children.iter().any(|c| matches!(c, PItem::Slot(_))) {
@@ -944,10 +1116,31 @@ impl Ui {
             self.components.owner.insert(c, host);
         }
         let values = def.props.iter().map(|&a| self.ctx.get(host, a).unwrap_or(Value::Null)).collect();
-        let inst = Instance { def: def.clone(), nodes, values, light, assigned: vec![Vec::new(); def.slots.len()] };
+        // state and bind props are signals of the instance
+        let mut state = Vec::with_capacity(def.state.len());
+        for (name, start) in &def.state {
+            let s = self.signals.intern(&format!("#{:x}.{name}", host.0));
+            self.signals.write(s, start.clone());
+            state.push(s);
+        }
+        let mut binds = Vec::with_capacity(def.binds.len());
+        for name in &def.binds {
+            let arg = self.components.bind_args.remove(&(host, self.ctx.intern(name)));
+            // (not bound from outside: a signal of its own, so the component works alone)
+            binds.push(arg.unwrap_or_else(|| self.signals.intern(&format!("#{:x}.{name}", host.0))));
+        }
+        let inst = Instance { def: def.clone(), nodes, values, light, assigned: vec![Vec::new(); def.slots.len()], state, binds, prop_sigs: Vec::new() };
         self.components.instances.insert(host, inst);
         self.distribute(host);
         self.apply_bindings(host, u64::MAX);
+        for e in &def.exprs {
+            let node = self.components.instances[&host].nodes[e.node as usize];
+            let name = self.ctx.atom_name(e.prop).unwrap_or_default();
+            let r = if e.text { self.bind_text(node, &e.source, Some(host)) } else { self.bind_scoped(node, &name, &e.source, Some(host)).map_err(|err| err.to_string()) };
+            if let Err(why) = r {
+                self.frame.warn(format!("component '{}': {name}={{{}}}: {why}", def.name, e.source));
+            }
+        }
         let nested: Vec<NodeId> = def.nested.iter().map(|&i| self.components.instances[&host].nodes[i as usize]).collect();
         for n in nested {
             self.component_attach(n);
@@ -1082,6 +1275,12 @@ impl Ui {
             }
         }
         if mask != 0 {
+            // the props that expressions read are signals: write the new values
+            let writes: Vec<(Sid, Value)> = inst.prop_sigs.iter().filter(|(i, _)| mask & (1 << i) != 0).map(|&(i, s)| (s, inst.values[i as usize].clone())).collect();
+            for (s, v) in writes {
+                let v = self.plain_value(v);
+                self.signals.write(s, v);
+            }
             self.apply_bindings(host, mask);
         }
         // children added to the instance in code are light children
@@ -1179,6 +1378,7 @@ impl Ui {
     /// (hidden fallbacks, light children in no slot).
     fn drop_instance(&mut self, host: NodeId) {
         let Some(inst) = self.components.instances.remove(&host) else { return };
+        self.drop_locals(host, &inst);
         for &c in &inst.light {
             self.components.owner.remove(&c);
             if self.ctx.node(c).is_some_and(|n| n.parent.is_none()) {
@@ -1196,6 +1396,8 @@ impl Ui {
     /// and its light children (hot reload).
     fn remake_instance(&mut self, host: NodeId) {
         let Some(inst) = self.components.instances.remove(&host) else { return };
+        // (the state starts again: the new template may have another state)
+        self.drop_locals(host, &inst);
         let light: Vec<NodeId> = inst.light.iter().copied().filter(|&c| self.ctx.node(c).is_some()).collect();
         for &c in &light {
             let _ = self.ctx.detach(c);
@@ -1212,6 +1414,99 @@ impl Ui {
             let _ = self.ctx.append_child(host, c);
         }
         self.component_attach(host);
+    }
+
+    /// Forget the signals of an instance that went away (`#<node>.<name>`).
+    fn drop_locals(&mut self, host: NodeId, inst: &Instance) {
+        let prefix = format!("#{:x}.", host.0);
+        for &s in inst.state.iter().chain(&inst.binds).chain(inst.prop_sigs.iter().map(|(_, s)| s)) {
+            if self.signals.sig(s).path.starts_with(&prefix) {
+                self.drop_sid(s);
+            }
+        }
+    }
+
+    /// A value for a signal: an enum word is its text.
+    pub(crate) fn plain_value(&self, v: Value) -> Value {
+        match v {
+            Value::Atom(a) => Value::from(&*self.ctx.atom_name(a).unwrap_or_default()),
+            v => v,
+        }
+    }
+
+    /// The signal that `name` stands for inside the template of
+    /// instance `host`: a prop, a state or a bind prop of it (also with a
+    /// longer path after a bind prop or a state). The flag: it can be
+    /// written (a prop cannot). None: not a name of the instance.
+    pub(crate) fn component_local(&mut self, host: NodeId, name: &str) -> Option<(Sid, bool)> {
+        if !cfg!(feature = "components") {
+            return None;
+        }
+        let inst = self.components.instances.get(&host)?;
+        let (first, rest) = name.split_once('.').map_or((name, None), |(a, b)| (a, Some(b)));
+        let local = inst.def.locals.iter().find(|(n, _)| &**n == first)?.1;
+        let (base, writable) = match local {
+            Local::State(i) => (inst.state[i as usize], true),
+            Local::Bind(i) => (inst.binds[i as usize], true),
+            Local::Prop(i) => match inst.prop_sigs.iter().find(|p| p.0 == i) {
+                Some(&(_, s)) => (s, false),
+                None => {
+                    let value = inst.values[i as usize].clone();
+                    let s = self.signals.intern(&format!("#{:x}.{first}", host.0));
+                    let value = self.plain_value(value);
+                    self.signals.write(s, value);
+                    self.components.instances.get_mut(&host)?.prop_sigs.push((i, s));
+                    (s, false)
+                }
+            },
+        };
+        match rest {
+            // (`user.name` where `user` is a bind prop: the field of the record)
+            Some(rest) => {
+                let path = format!("{}.{rest}", self.signals.sig(base).path);
+                Some((self.signals.intern(&path), writable))
+            }
+            None => Some((base, writable)),
+        }
+    }
+
+    /// `prop={bind path}` on the component node `node`, when `prop` is a
+    /// prop of kind `bind` of its type: remember the signal for the
+    /// instance. False: the type has no such bind prop.
+    pub(crate) fn component_bind_arg(&mut self, node: NodeId, prop: Atom, s: Sid) -> bool {
+        let Some(ty) = self.ctx.node(node).map(|n| n.ty) else { return false };
+        let Some(def) = self.components.defs.get(&ty) else { return false };
+        let name = self.ctx.atom_name(prop).unwrap_or_default();
+        let Some(k) = def.binds.iter().position(|b| **b == *name) else { return false };
+        match self.components.instances.get_mut(&node) {
+            Some(inst) => inst.binds[k] = s, // (bound again later: new readers use it)
+            None => {
+                self.components.bind_args.insert((node, prop), s);
+            }
+        }
+        true
+    }
+
+    /// Is `prop` a prop of kind `bind` of the component type of `node`?
+    pub(crate) fn is_bind_prop(&self, node: NodeId, prop: &str) -> bool {
+        self.ctx.node(node).and_then(|n| self.components.defs.get(&n.ty)).is_some_and(|d| d.binds.iter().any(|b| &**b == prop))
+    }
+
+    /// The value of the state `name` of the component instance `host`.
+    pub fn state(&self, host: NodeId, name: &str) -> Option<&Value> {
+        let inst = self.components.instances.get(&host)?;
+        let i = inst.def.state.iter().position(|(n, _)| &**n == name)?;
+        Some(self.signals.value(inst.state[i]))
+    }
+
+    /// Set the state `name` of the component instance `host`. False: the
+    /// instance has no such state.
+    pub fn set_state(&mut self, host: NodeId, name: &str, value: impl Into<Value>) -> bool {
+        let Some(inst) = self.components.instances.get(&host) else { return false };
+        let Some(i) = inst.def.state.iter().position(|(n, _)| &**n == name) else { return false };
+        let s = inst.state[i];
+        self.signals.write(s, value.into());
+        true
     }
 
     /// Actions named `@name` come from inside a component: they leave the

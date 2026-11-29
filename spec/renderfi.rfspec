@@ -4299,6 +4299,10 @@ type repeat : box "Builds its children once per row of a data list (each={list.p
   prop row-height float 0 flags=layout "When > 0 the list is virtual: only rows inside the nearest scroll container's view are built. Every row must be this tall."
 end
 
+type show : box "Builds its children while when={expression} is true and removes them while it is false. It adds no box of its own (display: contents). Inside a component template the children are made with the instance and hidden while false."
+  prop when bool false flags=layout "The children are there while this is true. Bind it: when={user.loggedIn}."
+end
+
 type image : node "Pixels the app provides with Ui::set_image (a 3D view, a photo, a video frame), or a render target (Ui::create_target) the renderer fills. It takes the image's size unless width or height is set."
   prop src string "" flags=layout "Name given to Ui::set_image or Ui::create_target, or an asset file ('images/logo.png', a URL) decoded on a worker thread."
   prop placeholder string "" flags=layout "A registered image name shown while src is loading."

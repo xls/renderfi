@@ -309,6 +309,7 @@ impl Ui {
             return actions;
         }
         let mut out = self.input_event(event);
+        self.sync_two_way(); // `{bind path}`: what the user changed is in the signal before the actions (signals.rs)
         self.route_component_actions(&mut out); // `@name` actions of components (component.rs)
         if self.html.is_some() {
             self.html_actions(&mut out); // links, details, dialogs and forms of the HTML preset (html_forms.rs)

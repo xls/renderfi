@@ -124,22 +124,25 @@ A binding is `attr={data.path}`. Braces in text content are plain text. `item` w
 ```
 
 ```text
-1:12: {item.name}: item.* only works inside <repeat each={...}>
-1:36: text={a b}: a binding is a data path like {scene.selected}
+1:12: text={item.name}: item.* only works inside <repeat each={...}>
+1:36: text={a b}: two values with no operator between them (at character 3)
 1:48: <repeat> needs each={list.path} (a data path)
 ```
 
 ```rust
 // from: crates/renderfi/examples/guide_trouble.rs#trouble-braces
-/// A binding is an attribute value: `text={path}`. In text content, braces are just characters.
-pub fn braces_in_text_are_text() {
+/// Braces in text content are bindings, as in JSX. A brace that is text is written `&#123;` and `&#125;`.
+pub fn braces_in_text_are_bindings() {
     let mut ui = Ui::new();
-    let root = ui.load_markup(r#"<box><text>{greeting}</text><text text={greeting}/></box>"#).unwrap();
+    let root = ui.load_markup(r#"<box><text>{greeting}, Ada</text><text>fn main() &#123;&#125;</text></box>"#).unwrap();
     ui.set_root(root).unwrap();
     ui.set_data("greeting", "Hello");
     ui.update(200.0, 100.0);
     let dump = ui.dump_tree();
-    assert!(dump.contains(r#"text="{greeting}""#) && dump.contains(r#"text="Hello""#), "{dump}");
+    assert!(dump.contains(r#"text="Hello, Ada""#) && dump.contains(r#"text="fn main() {}""#), "{dump}");
+    // a brace that is not closed, or text that is no expression, is a load error that says so
+    let e = ui.load_markup("<box><text>fn main() {}</text></box>").unwrap_err();
+    assert_eq!(e[0].to_string(), "1:6: fn main() {}: empty braces in a text: put an expression between them, or write &#123;&#125; for braces as text (at character 1)");
 }
 ```
 
@@ -218,7 +221,7 @@ animation: no @keyframes named 'spin'
 
 ```rust
 // from: crates/renderfi/examples/guide_trouble.rs#trouble-row-key
-/// Row keys become parts of data paths (`people.p1.name`): letters, digits, `_` and `-` only.
+/// Row keys become parts of signal paths (`people.p1.name`): letters, digits, `_` and `-` only.
 pub fn row_key_with_a_space() {
     let mut ui = Ui::new();
     let root = ui.load_markup("<box><repeat each={people}><text text={item.name}/></repeat></box>").unwrap();
@@ -226,7 +229,7 @@ pub fn row_key_with_a_space() {
     ui.set_list("people", vec![Row::new("Ada Lovelace").with("name", "Ada")]);
     ui.update(200.0, 100.0);
     let warnings = ui.take_warnings();
-    assert_eq!(warnings, ["repeat people: 1:34: attribute 'text': invalid argument: data path must be dotted names, like scene.selected"]);
+    assert_eq!(warnings, ["list people: the row key 'Ada Lovelace' is not a name (letters, digits, '_' and '-'): its fields are 'people.<key>.<field>' signals, and no expression or set_data can name these"]);
 }
 ```
 

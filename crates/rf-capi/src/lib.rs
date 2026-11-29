@@ -1911,10 +1911,8 @@ pub unsafe extern "C" fn rfSetData(context: RfContext, path: *const c_char, path
         };
         let (Some(p), false) = (unsafe { str_arg(path, pathLength) }, pValue.is_null()) else { return RF_ERROR_INVALID_ARGUMENT };
         let Some(v) = value_from_c(unsafe { &*pValue }) else { return crate::bad_value("pValue") };
-        match ui.set_data(p, v).first() {
-            None => RF_SUCCESS,
-            Some((_, e)) => fail(err(e), format!("a property bound to '{p}' rejected the value: {e}")),
-        }
+        ui.set_data(p, v);
+        RF_SUCCESS
     })
 }
 
@@ -1944,10 +1942,8 @@ pub unsafe extern "C" fn rfSetList(context: RfContext, path: *const c_char, path
             }
             rows.push(row);
         }
-        match ui.set_list(p, rows).first() {
-            None => RF_SUCCESS,
-            Some((_, e)) => fail(err(e), format!("a property bound to a row of '{p}' rejected a value: {e}")),
-        }
+        ui.set_list(p, rows);
+        RF_SUCCESS
     })
 }
 

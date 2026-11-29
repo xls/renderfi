@@ -45,6 +45,7 @@ fn a_repeat_list_changes_only_the_changed_rows() {
     })
     .unwrap();
     assert!(view.sync(&mut t.ui));
+    t.ui.flush_signals();
     assert_eq!(children(&t.ui, repeat), before);
     assert_eq!(texts(&t.ui, repeat), ["task 1", "renamed", "task 3", "task 5"]);
     // an insert in the middle builds one row; the others keep their nodes
@@ -53,6 +54,7 @@ fn a_repeat_list_changes_only_the_changed_rows() {
     })
     .unwrap();
     view.sync(&mut t.ui);
+    t.ui.flush_signals();
     let after = children(&t.ui, repeat);
     assert_eq!(texts(&t.ui, repeat), ["task 1", "renamed", "new", "task 3", "task 5"]);
     assert_eq!((after[0], after[1], after[3], after[4]), (before[0], before[1], before[2], before[3]));
@@ -63,6 +65,7 @@ fn a_repeat_list_changes_only_the_changed_rows() {
     })
     .unwrap();
     view.sync(&mut t.ui);
+    t.ui.flush_signals();
     assert_eq!(texts(&t.ui, repeat), ["renamed", "new", "task 5", "task 1"]);
     let last = children(&t.ui, repeat);
     assert_eq!((last[0], last[3]), (before[1], before[0]));
@@ -70,6 +73,7 @@ fn a_repeat_list_changes_only_the_changed_rows() {
     // a new order: a reset fills the list again
     s.requery(&open, &Query::new("tasks").filter(Filter::eq("done", false)).sort_desc("rank")).unwrap();
     view.sync(&mut t.ui);
+    t.ui.flush_signals();
     assert_eq!(texts(&t.ui, repeat), ["task 1", "task 5", "renamed", "new"]);
     t.frame();
 }
@@ -99,6 +103,7 @@ fn a_data_grid_reads_the_query_and_paints_only_for_rows_in_view() {
     .unwrap();
     let before = t.ui.paint_state();
     assert!(view.sync(&mut t.ui));
+    t.ui.flush_signals();
     t.frame();
     assert_ne!(t.ui.paint_state(), before, "a row in view changed, the grid must paint");
     assert_eq!(live.get(3).unwrap().text(s.field("tasks", "title").unwrap()), "near");
@@ -108,6 +113,7 @@ fn a_data_grid_reads_the_query_and_paints_only_for_rows_in_view() {
     })
     .unwrap();
     assert!(view.sync(&mut t.ui));
+    t.ui.flush_signals();
     t.frame();
     assert_eq!(datagrid::shown_rows(&mut t.ui, grid), 10_001);
     // an edit in a cell becomes a patch at the next apply
@@ -115,10 +121,12 @@ fn a_data_grid_reads_the_query_and_paints_only_for_rows_in_view() {
     s.apply();
     assert_eq!(s.get("tasks", &Key::Int(-1)).unwrap().text(s.field("tasks", "title").unwrap()), "edited");
     view.sync(&mut t.ui);
+    t.ui.flush_signals();
     // a header click sorts the query
     datagrid::set_sort(&mut t.ui, grid, Some((1, datagrid::SortOrder::Descending)));
     s.apply();
     view.sync(&mut t.ui);
+    t.ui.flush_signals();
     t.frame();
     assert_eq!(live.get(0).unwrap().key(), &Key::Int(9999));
 }
@@ -195,6 +203,7 @@ fn a_chart_series_follows_the_query() {
     })
     .unwrap();
     assert!(view.sync(&mut t.ui));
+    t.ui.flush_signals();
     let y = ys(&mut t.ui);
     assert_eq!((y.len(), y[50], y[100]), (101, 1000.0, 7.0));
     // a point that moves: the series is made again, still in x order
@@ -203,6 +212,7 @@ fn a_chart_series_follows_the_query() {
     })
     .unwrap();
     view.sync(&mut t.ui);
+    t.ui.flush_signals();
     let x = rf_charts::with(&mut t.ui, chart, |c, _| c.data().series[0].x().to_vec()).unwrap();
     assert_eq!((x[0], x[100]), (1.0, 500.0));
     t.frame();
