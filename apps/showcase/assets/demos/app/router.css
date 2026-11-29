@@ -1,0 +1,9 @@
+/* The links of the page are .active (and aria-current="page"). */
+.a-router nav-link { padding: 4 10; border-radius: 6; background-color: var(--panel) }
+.a-router nav-link:hover { opacity: 0.8 }
+.a-router nav-link.active { background-color: var(--accent); color: #ffffff }
+.a-router .url { font-family: mono; font-size: 13; color: var(--accent) }
+.a-router .pages { min-height: 160; padding: 10; border-radius: 8; background-color: var(--panel); gap: 6 }
+.a-router .title { font-size: 18; font-weight: bold }
+.a-router .list { flex-direction: column; gap: 4; height: 140; overflow: scroll; width: 140; flex-shrink: 0 }
+.a-router .detail { padding: 0 12; gap: 4 }

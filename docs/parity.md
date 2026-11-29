@@ -34,8 +34,8 @@ The check proves that the engine takes a feature. It does not prove that every c
 | part | done | partial | missing | not planned: legacy |
 |---|---|---|---|---|
 | 1. CSS | 52 | 16 | 28 | 3 |
-| 2. DOM and platform APIs | 19 | 18 | 6 | 1 |
-| 3. Library patterns | 15 | 5 | 4 | 0 |
+| 2. DOM and platform APIs | 21 | 19 | 5 | 1 |
+| 3. Library patterns | 16 | 6 | 2 | 0 |
 | 4. Renderfi-only features | 14 | 0 | 0 | 0 |
 
 <!-- end of the summary -->
@@ -45,7 +45,6 @@ The largest missing parts for a port of a React app:
 - **No events from layout and scrolling**: no ResizeObserver, IntersectionObserver or scroll event. The app reads `ui.layout(node)` and `ui.scroll_offset(node)` after an update.
 - **No animation events and no animation handles**: no `animationend` or `transitionend`, no `element.animate()`, no `@starting-style`, no scroll-driven animations, no view transitions.
 - **No touch events**: a touch screen comes in as one pointer and as finger scrolls, so there is no multi-touch of your own; pinches and turns come as one gesture event (from the platform on macOS only for now). Gestures, `touch-action`, pointer capture and drag and drop inside the app are there.
-- **No router and no history.**
 - **No query cache:** rf-store keeps local data with live queries, but there is no fetch cache like React Query.
 - **No video and no rich text editor** (`contenteditable`).
 - **CSS**: no anchor positioning, no `writing-mode`, no `border-image`, no `::first-line` and `::first-letter`, no counters, no `oklch()` and `lab()` colors, no `dvh` units, no single transform properties (`translate`, `rotate`, `scale`).
@@ -206,6 +205,8 @@ The largest missing parts for a port of a React app:
 | `matchMedia`, `prefers-color-scheme` | `@media` in CSS; `ui.set_preferred_color_scheme`, `platform.appearance()`. No call that tests a media query text: [@media](guide/css.md#media) | partial | `crates/rf-markup/tests/media.rs` | |
 | focus management (`focus()`, `blur()`, `activeElement`, `tabindex`, `autofocus`, `inert`, focus traps) | `ui.focus(Some(node))`, `ui.focused()`, `focusable`, `inert`, `modal` scopes, `:focus-visible`. A positive `tabindex` order is not supported: [Focus scopes and inert](guide/markup.md#focus-scopes-and-inert) | done | `crates/renderfi/src/tests.rs` (`a_modal_scope_traps_tab_and_gives_the_focus_back`) | `input/keyboard` |
 | `fetch`, axios, `AbortController` | rf-net: `Client`, `Request`, `abort_handle()`: [Porting fetch and axios](guide/networking.md#porting-fetch-and-axios) | done | `crates/rf-net/tests/mock.rs`, `examples/net_demo/tests/demo.rs` | `app/net` |
+| `AbortSignal`, `AbortSignal.timeout`, `AbortSignal.any`, abort at unmount | `CancelToken` with children and time limits, `Request::signal`, `UiExecutor::spawn_in`, `Ui::scope(node)`; C: `rfCreateCancelGroup`, `RfFetchInfo.cancelGroup`; awaitable `fetch_async` in Python, C++ and Swift: [Async work](guide/async.md) | done | `crates/rf-util/src/cancel.rs`, `crates/rf-net/tests/mock.rs` (`a_cancel_token_stops_a_group_of_requests`), `crates/rf-capi/tests/async_router.rs`, `examples/python/async_fetch.py` | |
+| `Promise`, a worker for one job | `rf_util::promise::Promise` (a `Future`) and `spawn_blocking` with a cancel token: [Async work](guide/async.md#promises-and-blocking-work) | done | `crates/rf-util/src/promise.rs` | |
 | WebSocket | `client.websocket(url)`: [WebSockets](guide/networking.md#websockets) | done | `crates/rf-net/tests/mock.rs` (`websocket_messages_ping_and_close`) | |
 | EventSource | `client.event_source(url)`: [Server-Sent Events](guide/networking.md#server-sent-events) | done | `crates/rf-net/tests/mock.rs` (`event_source_reconnects_with_the_last_id`) | |
 | `localStorage` | `rf_net::Storage`: [Storage](guide/networking.md#storage) | done | `crates/rf-net/tests/mock.rs` (`storage_in_memory`) | |
@@ -217,7 +218,7 @@ The largest missing parts for a port of a React app:
 | `innerHTML`, `createElement`, `appendChild` | `ui.load_markup`, `ui.add`, `ui.append_child`, the builder: [The same tree in code](guide/markup.md#the-same-tree-in-code) | done | `crates/renderfi/examples/guide_data.rs` | |
 | Shadow DOM, web components, `<template>`, `<slot>` | markup components with scoped style, slots and `::part`: [Components](guide/components.md) | done | `crates/renderfi/src/component_tests.rs` | `components/card` |
 | `setTimeout`, `setInterval` | C: `rfSetTimer` gives a timer action. Rust has no timer on the `Ui`: use the timeout of `wait_events`: [What the C API can do](guide/c-and-bindings.md#what-the-c-api-can-do) | partial | `crates/rf-capi/tests/plugins.rs` | |
-| the History API, `location`, routing | none. A link sends an action with its `href` | missing | | |
+| the History API, `location`, routing | rf-router: a history with back and forward (keys, mouse buttons), scroll places and focus per entry, deep links; on the web the browser's History API and URL. No native back gestures yet: [Routes and history](guide/navigation.md) | partial | `crates/rf-router/src/tests.rs`, `crates/rf-capi/tests/async_router.rs` | `app/router` |
 | `window.open`, several windows, popups | `platform.create_window`, `rf_app::AppWindow`, popup windows: [Several windows and popups](guide/app-loop.md#several-windows-and-popups) | done | `apps/multiwindow/tests/multiwindow.rs` | `widgets/menus` |
 | `alert`, `confirm`, `prompt`, `<dialog>` and `showModal()` | the `dialog` widget; `modal` with `open`: [dialog](guide/widgets.md#dialog) | done | `crates/rf-widgets/tests/overlays.rs`, `crates/rf-widgets/tests/html.rs` | `widgets/dialog` |
 | file inputs, the File System Access API, the Notification API | rf-services: file dialogs, notifications, single instance, URL schemes. Run on Linux; Windows and macOS are type-checked: [Desktop services](guide/app-loop.md#desktop-services) | partial | `crates/rf-services/tests/linux.rs` | |
@@ -243,10 +244,10 @@ The largest missing parts for a port of a React app:
 | drag and drop kits (dnd-kit, react-beautiful-dnd) | `sortable` of rf-widgets: lists and grids, several lists of one group, the items glide aside, a drag picture, auto-scroll, reorder by keys: [sortable](guide/widgets.md#sortable) | done | `crates/rf-widgets/tests/sortable.rs` | `widgets/kanban`, `layout/tree`, `widgets/dock` |
 | virtual lists (react-window, TanStack Virtual) | `repeat` with `row-height`, the data-grid, the tree-view. Rows of a `repeat` have one fixed height: [A very long list](guide/cookbook.md#a-very-long-list) | done | `crates/renderfi/src/tests.rs` (`virtual_repeat_builds_only_visible_rows`), `crates/rf-widgets/tests/data_grid.rs` | |
 | animation libraries (framer-motion, react-spring, GSAP) | CSS transitions, keyframes, `linear()` easing, layout glides, and motion values from code: springs, decays and snaps of a node's offset, scale, turn and opacity, with an end action ([Motion values](guide/markup.md#motion-values)). No exit animations, no timelines: [Transitions](guide/css.md#transitions) | partial | `crates/renderfi/src/glide_tests.rs`, `crates/renderfi/src/gesture_tests.rs` (`a_spring_moves_the_node_without_a_layout_and_ends_with_an_action`) | `transitions/springs`, `keyframes/chain`, `input/swipe` |
-| routers (react-router) | none. Keep the screen in the app's state and show one screen box | missing | | |
+| routers (react-router) | rf-router: a route table in markup with nested routes, `<outlet/>`, index, redirects, a not-found route, lazy pages (`src`), params and the query as data paths, `<nav-link>` with `active`. No loaders, actions or blockers: [Routes and history](guide/navigation.md) | done | `crates/rf-router/src/tests.rs`, `crates/rf-router/src/table.rs` | `app/router` |
 | form libraries (react-hook-form, formik) | rf-app-kit forms: rules, patterns, messages, `:user-invalid`, submit. No schema library: [Form validation](guide/app-kit.md#form-validation) | done | `crates/rf-app-kit/tests/forms.rs` | `input/forms` |
 | state stores (redux, zustand, jotai) | the app's own struct with `ui.set_data` and `ui.set_list`, or rf-store with live queries and undo: [Data binding](guide/markup.md#data-binding), [Data store](guide/data-store.md) | partial | `crates/renderfi/examples/guide_port.rs`, `crates/renderfi/examples/guide_appkit.rs` | `app/store` |
-| data fetching and caching (TanStack Query, SWR) | rf-net fetches; there is no cache, no retry and no dedup of requests | missing | | |
+| data fetching and caching (TanStack Query, SWR) | rf-net fetches with cancel tokens tied to screens and routes; loading, error and data as data paths. No shared cache, no built-in retry and no dedup of requests: [Porting React data fetching](guide/async.md#porting-react-data-fetching) | partial | `crates/rf-net/tests/mock.rs` | |
 | component kits (Radix, shadcn, MUI) | rf-widgets: dialog, toast, tooltip, menus, tabs, accordion, select, combo-box, slider, checkbox, toggle, radio, segmented, date, time and color pickers, progress, breadcrumbs, toolbar, carousel: [Widgets](guide/widgets.md) | done | `crates/rf-widgets/tests/widgets.rs`, `crates/rf-widgets/tests/overlays.rs`, `crates/rf-widgets/tests/pack2.rs` | `widgets/buttons`, `widgets/select` |
 | tables and grids (TanStack Table, AG Grid) | the data-grid: a million rows, selection, editing, sorting, copy and paste: [Data grid](guide/data-grid.md) | done | `crates/rf-widgets/tests/data_grid.rs` | `widgets/data-grid` |
 | charts (recharts, chart.js) | rf-charts: line, area, bar, scatter, pie, sparkline; the `canvas` node for others: [chart](guide/charts-and-markdown.md#chart) | done | `crates/rf-charts/tests/charts.rs` | `widgets/charts` |

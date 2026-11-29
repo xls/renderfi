@@ -75,7 +75,7 @@ try {
         Invoke-CheckCrate "rf-widgets" "basic tree-view data-grid property-grid dock pickers code-editor skins"
         Invoke-CheckCrate "rf-access" "bridge"
         Invoke-CheckCrate "rf-app" "cpu-renderer tools accessibility"
-        Invoke-CheckCrate "rf-capi" "cpu-renderer widgets code-editor node-graph lsp tools accessibility images font-sans"
+        Invoke-CheckCrate "rf-capi" "cpu-renderer widgets code-editor node-graph lsp tools accessibility images font-sans store net router"
 
         # the presets of the guide
         Invoke-Check @("-p", "slim-builds")                          # core + basic widgets, no tools, no CPU renderer, PNG and JPEG

@@ -3744,6 +3744,31 @@ through one `AssetSource` (renderfi `assets/`; guide: `docs/guide/assets.md`).
   `rf_util::pool`; streams get their own), and `UiExecutor` runs tasks on
   the UI thread when the platform's wake says one can go on. The C API
   polls with the context's wake callback in `rfUpdate`.
+- **Cancel tokens and scopes (rf-util, a small mechanism in the core).**
+  `rf_util::cancel::CancelToken` is `AbortController` and `AbortSignal` in
+  one type: children, `any`, time limits (one shared timer thread; the web
+  checks the time when asked), listeners that leave with their owner.
+  `rf_util::promise::Promise` is a one-shot `Future`. rf-http and rf-net
+  take a token per request; `UiExecutor::spawn_in` drops a task when its
+  token ends. `Ui::scope(node)` is the only core part: a list of (node,
+  token) that `Ui::destroy` and each update look at while it is not empty,
+  so "stop the work of a screen when it goes" costs nothing until used.
+  There are no effects with dependency lists: work starts where its reason
+  happens and is tied to a token. In C a token is an `RfCancelGroup`; the
+  spec mark `async=callback` makes `rfFetch` awaitable in the bindings
+  (guide: async.md).
+- **rf-router (optional, not in the core).** Routes and history as React
+  Router and the History API have them (guide: navigation.md). The table is
+  markup: `<route>` is a template type, so a route's content is built when
+  it shows and destroyed when it goes; nested `<route>` elements are read
+  once and kept out of the tree. Matching ranks static parts over params
+  over splats. Levels that stay keep their nodes. The router writes the
+  location into data paths (`route.params.id`), so markup shows it with
+  bindings. It never calls the app: it reads actions and input and reports
+  navigations. History entries keep scroll places and the focus by node
+  place. A `HistoryHost` lets a browser own the history (the web build);
+  the C API makes one router per context at `RF_NAVIGATE_START` and turns
+  links into `RF_ACTION_NAVIGATE` actions.
 
 ### 6.4 Documents that are not trusted (`renderfi/src/sandbox.rs`)
 
