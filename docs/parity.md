@@ -33,7 +33,7 @@ The check proves that the engine takes a feature. It does not prove that every c
 
 | part | done | partial | missing | not planned: legacy |
 |---|---|---|---|---|
-| 1. CSS | 56 | 17 | 50 | 3 |
+| 1. CSS | 58 | 17 | 48 | 3 |
 | 2. DOM and platform APIs | 21 | 19 | 5 | 1 |
 | 3. Library patterns | 24 | 5 | 2 | 0 |
 | 4. Renderfi-only features | 14 | 0 | 0 | 0 |
@@ -58,7 +58,7 @@ The largest missing parts for a port of a React app:
 | `display: block`, `display: flex`, `display: grid`, `display: inline`, `display: inline-block`, `display: inline-flex`, `display: inline-grid`, `display: none` | the same; the default of `box` is `flex`, the HTML preset gives `div` the web's `block`: [Layout](guide/css.md#layout) | done | `crates/rf-layout/src/tests/block.rs`, `crates/renderfi/tests/css_parity.rs` | |
 | `display: contents` | works; the box around the children is kept for hover and background: [porting](guide/porting-from-the-web.md#what-is-different-from-a-browser) | partial | `crates/rf-layout/src/tests/web.rs` | |
 | `display: flow-root`, `display: list-item` | `display: block` with `overflow: hidden`; the `li` of the HTML preset | missing | | |
-| `display: -webkit-box`, `-webkit-box-orient: vertical` | the old way to cut text after some lines: write `line-clamp` (`-webkit-line-clamp` is read as `line-clamp`) | missing | | |
+| `display: -webkit-box`, `-webkit-box-orient: vertical`, `-webkit-line-clamp: 2` | read as `display: block` and `line-clamp`: [-webkit- names](guide/css.md#-webkit--names) | done | `crates/renderfi/src/web_tests.rs` (`webkit_names_are_read_as_the_standard_properties`), `crates/rf-markup/src/shorthand.rs` | |
 | `inline-size: 10px`, `block-size: 10px`, `min-inline-size: 10px`, `max-inline-size: 10px`, `min-block-size: 10px`, `max-block-size: 10px` | `width` and `height` (the block direction is always top to bottom) | missing | | |
 | `field-sizing: content` | a text field has the size its CSS gives; a `textarea` grows with `rows` | missing | | |
 | `interpolate-size: allow-keywords`, `height: calc-size(auto, size)` | transitions to and from `auto` sizes work without them: [Transitions](guide/css.md#transitions) | missing | | |
@@ -94,7 +94,7 @@ The largest missing parts for a port of a React app:
 | `background-color`, `background-image: linear-gradient(to right, red, blue)`, `background-image: radial-gradient(circle, red, blue)`, `background-image: conic-gradient(red, blue)`, `background-size`, `background-position`, `background-repeat`, `background-clip`, `background-origin`, `background: red` | the same, with several layers: [Backgrounds](guide/css.md#backgrounds) | done | `crates/renderfi/src/deco_tests.rs`, `crates/renderfi/tests/css_parity.rs` | `effects/gradients` |
 | `background-attachment: fixed`, `background-blend-mode: multiply` | none | missing | | |
 | `background-image: image-set(url(a.png) 1x, url(b.png) 2x)`, `background-image: cross-fade(url(a.png), url(b.png), 50%)`, `background-image: linear-gradient(in oklch, red, blue)` | one `url()`; pictures follow the scale by themselves (SVG); gradients mix in sRGB | missing | | |
-| `-webkit-background-clip: text`, `-webkit-text-fill-color: transparent` | `background-clip: text` with `color: transparent`: [Backgrounds](guide/css.md#backgrounds) | missing | | |
+| `-webkit-background-clip: text`, `-webkit-text-fill-color: transparent`, `-webkit-backdrop-filter: blur(8px)`, `-webkit-mask-image: linear-gradient(black, transparent)` | read as `background-clip`, `color`, `backdrop-filter` and `mask-image`. `-webkit-text-fill-color` also sets `currentColor`: [-webkit- names](guide/css.md#-webkit--names) | done | `crates/renderfi/src/web_tests.rs` (`webkit_names_are_read_as_the_standard_properties`), `crates/rf-markup/src/shorthand.rs` | |
 | `border: 1px solid red`, `border-width`, `border-style: dashed`, `border-color`, `border-top-width`, `border-right-width`, `border-bottom-width`, `border-left-width`, `border-top-style`, `border-right-style`, `border-bottom-style`, `border-left-style`, `border-top-color`, `border-right-color`, `border-bottom-color`, `border-left-color` | the same: [Borders and outlines](guide/css.md#borders-and-outlines) | done | `crates/renderfi/src/deco_tests.rs` | `effects/borders` |
 | `border-radius`, `border-top-left-radius`, `border-top-right-radius`, `border-bottom-right-radius`, `border-bottom-left-radius`, `border-radius: 10px / 20px` | the same: [Borders and outlines](guide/css.md#borders-and-outlines) | done | `crates/renderfi/src/deco_tests.rs`, `crates/renderfi/tests/css_parity.rs` | |
 | `outline: 2px solid red`, `outline-width`, `outline-style`, `outline-color`, `outline-offset` | the same. Not drawn around the pieces of an inline link: [Borders and outlines](guide/css.md#borders-and-outlines) | done | `crates/renderfi/src/deco_tests.rs` | `effects/borders`, `input/keyboard` |
@@ -103,7 +103,7 @@ The largest missing parts for a port of a React app:
 | `box-shadow: 0 1px 2px black, inset 0 0 4px red` | the same, several shadows: [Box shadow](guide/css.md#box-shadow) | done | `crates/renderfi/src/deco_tests.rs` | `effects/shadows` |
 | `opacity: 0.5`, `mix-blend-mode: multiply`, `filter: blur(4px)`, `backdrop-filter: blur(8px)`, `will-change: transform` | the same: [Effects](guide/css.md#effects) | done | `crates/renderfi/src/layer_tests.rs` | `effects/filters`, `effects/glass`, `effects/blend` |
 | `filter: url(#f)` | the filter functions; SVG filters are not drawn | missing | | |
-| `mask-image`, `mask-size`, `mask-position`, `mask-repeat` | one mask layer. The shorthand `mask`, `mask-mode` and `mask-composite` are missing: [Effects](guide/css.md#effects) | partial | `crates/renderfi/src/layer_tests.rs`, `crates/renderfi/src/deco_tests.rs` | `effects/mask` |
+| `mask-image`, `mask-size`, `mask-position`, `mask-repeat`, `mask: url(m.svg) center / contain no-repeat` | one mask layer. `mask-mode` and `mask-composite` are missing (their words in `mask` are left out): [Effects](guide/css.md#effects) | partial | `crates/renderfi/src/layer_tests.rs`, `crates/renderfi/src/deco_tests.rs` | `effects/mask` |
 | `clip-path: circle(50%)` | `polygon()`, `circle()`, `ellipse()`, `inset()`; not `path()`: [Effects](guide/css.md#effects) | partial | `crates/renderfi/src/layer_tests.rs` | `effects/clip-path` |
 | `transform: rotate(10deg) scale(1.2)`, `transform: matrix(1, 0, 0, 1, 10, 10)`, `transform-origin` | the same: [Transform](guide/css.md#transform) | done | `crates/renderfi/src/tests.rs` | `transitions/transform`, `transitions/origin` |
 | `transform-box: fill-box` | the box of a node is its border box | missing | | |
@@ -115,7 +115,7 @@ The largest missing parts for a port of a React app:
 | `object-fit: cover`, `object-position: center`, `image-rendering: pixelated` | the `fit` attribute of `image` ([drawing](guide/drawing.md#image)) | missing | | `pictures/fit` |
 | `isolation: isolate` | `z-index: 0` | missing | | |
 | `fill: red`, `stroke: blue`, `stroke-width: 2` | the attributes of the shapes of an `svg` node ([drawing](guide/drawing.md)) | missing | | |
-| `-webkit-tap-highlight-color: transparent`, `-webkit-touch-callout: none`, `-webkit-user-drag: none`, `-webkit-text-size-adjust: 100%`, `text-size-adjust: 100%`, `-webkit-user-select: none`, `-webkit-appearance: none` | leave them out, or write the property without `-webkit-` (`user-select`). There is no tap highlight, no callout and no text zoom | missing | | |
+| `-webkit-tap-highlight-color: transparent`, `-webkit-touch-callout: none`, `-webkit-user-drag: none`, `-webkit-text-size-adjust: 100%`, `text-size-adjust: 100%`, `-webkit-appearance: none` | leave them out (`-webkit-user-select` is read as `user-select`: [-webkit- names](guide/css.md#-webkit--names)). There is no tap highlight, no callout and no text zoom | missing | | |
 
 ### Text and fonts
 
