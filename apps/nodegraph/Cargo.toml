@@ -3,7 +3,7 @@ name = "nodegraph"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "A node editor made with a native renderfi widget, in a window"
+description = "A node editor made with rf-nodegraph, in a window"
 publish = false
 
 [build-dependencies]
@@ -13,5 +13,6 @@ rf-bundle = { path = "../../crates/rf-bundle" }
 rf-util = { path = "../../crates/rf-util" }
 renderfi = { path = "../../crates/renderfi" }
 rf-widgets = { path = "../../crates/rf-widgets" }
+rf-nodegraph = { path = "../../crates/rf-nodegraph" }
 rf-app = { path = "../../crates/rf-app" }
 rf-platform = { path = "../../crates/rf-platform" }

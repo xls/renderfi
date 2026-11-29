@@ -103,6 +103,7 @@ dependencies = [
  "renderfi",
  "rf-app",
  "rf-bundle",
+ "rf-nodegraph",
  "rf-platform",
  "rf-util",
  "rf-widgets",
@@ -216,6 +217,7 @@ dependencies = [
  "rf-image",
  "rf-lsp",
  "rf-net",
+ "rf-nodegraph",
  "rf-platform",
  "rf-render",
  "rf-store",
@@ -246,6 +248,7 @@ name = "rf-d3d12"
 version = "0.1.0"
 dependencies = [
  "renderfi",
+ "rf-nodegraph",
  "rf-render",
  "rf-syslib",
  "rf-text",
@@ -385,6 +388,7 @@ name = "rf-metal"
 version = "0.1.0"
 dependencies = [
  "renderfi",
+ "rf-nodegraph",
  "rf-objc",
  "rf-render",
  "rf-text",
@@ -402,6 +406,14 @@ dependencies = [
  "rf-image",
  "rf-objc",
  "rf-util",
+]
+
+[[package]]
+name = "rf-nodegraph"
+version = "0.1.0"
+dependencies = [
+ "renderfi",
+ "rf-widgets",
 ]
 
 [[package]]
@@ -547,6 +559,7 @@ name = "rf-vulkan"
 version = "0.1.0"
 dependencies = [
  "renderfi",
+ "rf-nodegraph",
  "rf-platform",
  "rf-render",
  "rf-text",
@@ -590,6 +603,7 @@ dependencies = [
  "rf-inspector",
  "rf-markdown",
  "rf-math",
+ "rf-nodegraph",
  "rf-platform",
  "rf-profiler",
  "rf-render",

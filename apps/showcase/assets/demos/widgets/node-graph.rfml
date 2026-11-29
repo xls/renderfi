@@ -1,11 +1,33 @@
 <box class="demo w-graph">
-  <text class="hint">Drag a node by its header, drag from a port to another to wire them, the wheel zooms, a drag on the background pans.</text>
-  <node-graph class="graph try" zoom="0.85" pan-x="10" pan-y="10"
-      src="node noise 'Noise' 10 20 in: scale detail out: value;
-           node ramp 'Color ramp' 230 10 in: factor out: color alpha;
-           node mix 'Mix' 230 150 in: a b factor out: result;
-           node out 'Output' 450 80 in: surface;
-           wire noise.value ramp.factor;
-           wire ramp.color mix.a;
-           wire mix.result out.surface"/>
+  <text class="hint">The nodes are real UI: drag the slider, open the select on the wire. Drag a node by its title, drag from a port to another to wire them. A drag on the background pans (with Shift it selects), the wheel zooms.</text>
+  <node-graph class="graph try" grid="dots" snap="10" pan-x="10" pan-y="10">
+    <graph-node id="noise" x="10" y="20">
+      <text class="node-title">Noise</text>
+      <box class="node-row"><text class="grow">Value</text><text class="value" text={demo.graph.noise}>0.50</text><node-port name="value" side="right" kind="float"/></box>
+      <slider min="0" max="10" value="4" on-change="graph:scale"/>
+    </graph-node>
+    <graph-node id="ramp" x="250" y="10">
+      <text class="node-title">Color ramp</text>
+      <box class="node-row"><node-port name="factor" side="left" kind="float"/><text class="grow">Factor</text><node-port name="color" side="right" kind="color"/></box>
+      <box class="ramp"/>
+    </graph-node>
+    <graph-node id="image" x="10" y="190">
+      <text class="node-title">Image</text>
+      <box class="node-row"><text class="grow">Color</text><node-port name="color" side="right" kind="color"/></box>
+    </graph-node>
+    <graph-node id="mix" x="490" y="110">
+      <text class="node-title">Mix</text>
+      <box class="node-row"><node-port name="a" side="left" kind="color"/><text class="grow">A</text><node-port name="result" side="right" kind="color"/></box>
+      <box class="node-row"><node-port name="b" side="left" kind="color"/><text>B</text></box>
+      <box class="node-row"><checkbox checked/><text>Clamp</text></box>
+      <node-toolbar><graph-button do="delete" label="Delete"><text>x</text></graph-button></node-toolbar>
+    </graph-node>
+    <graph-edge from="noise.value" to="ramp.factor" class="signal" animated/>
+    <graph-edge from="ramp.color" to="mix.a"/>
+    <graph-edge from="image.color" to="mix.b" kind="smooth">
+      <select value="mix"><option value="mix">Mix</option><option value="add">Add</option><option value="multiply">Multiply</option></select>
+    </graph-edge>
+    <graph-minimap place="bottom-right"/>
+    <graph-controls place="bottom-left"/>
+  </node-graph>
 </box>

@@ -18,11 +18,16 @@ const GROUPS: &[(&str, bool, &[&str])] = &[
     ("dock", cfg!(feature = "dock"), &["dock", "dock-split", "dock-area", "dock-panel"]),
     ("data-grid", cfg!(feature = "data-grid"), &["data-grid"]),
     ("code-editor", cfg!(feature = "code-editor"), &["code-editor"]),
-    ("node-graph", cfg!(feature = "node-graph"), &["node-graph"]),
 ];
+
+/// The node graph has a crate of its own.
+const NODE_GRAPH: &[&str] = &["node-graph", "graph-node", "node-port", "graph-edge", "graph-minimap", "graph-controls", "graph-panel"];
 
 /// Tell the UI why the widgets of the groups that are off are missing.
 pub(crate) fn explain(ui: &mut Ui) {
+    for tag in NODE_GRAPH {
+        ui.explain_missing_element(tag, "the node graph is in the crate rf-nodegraph: call rf_nodegraph::install(ui) before this markup is loaded");
+    }
     for (feature, on, tags) in GROUPS {
         if !on {
             let note = format!("this widget needs the rf-widgets feature '{feature}', which this build leaves out");

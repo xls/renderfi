@@ -136,7 +136,7 @@ pub const DEMOS: &[Demo] = &[
     still("widgets/property-grid", "Property grid", "property-grid: an inspector made from a schema"),
     still("widgets/dock", "Docking", "dock, dock-split, dock-area and dock-panel: drag the tabs around"),
     still("widgets/code-editor", "Code editor", "code-editor: colours, folding, many carets, find"),
-    still("widgets/node-graph", "Node graph", "node-graph: nodes and wires from one attribute"),
+    live("widgets/node-graph", "Node graph", "node-graph (rf-nodegraph): nodes are real UI with widgets inside, the graph draws the wires"),
     still("widgets/time-ruler", "Time ruler", "time-ruler: the header of a timeline, to scrub"),
     live("widgets/carousel", "Carousel", "carousel: slides with swipe, keys, arrows, dots and autoplay; the glide comes from CSS"),
     still("widgets/splitter", "Splitter and scroll area", "splitter and overflow: auto, with the scroll bar variables"),

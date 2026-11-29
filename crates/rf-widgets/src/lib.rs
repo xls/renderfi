@@ -28,8 +28,6 @@
 //! - [`carousel`]: slides moved by a swipe, keys, arrows and dots or by
 //!   themselves, with slide, fade, coverflow and cube effects (a native
 //!   widget that places its children with transforms).
-//! - [`nodegraph`]: a node editor written as a native widget (it draws and
-//!   handles input itself; see `renderfi::native`).
 //! - [`skin`]: whole looks for all of the above as plain CSS files, to
 //!   switch at run time.
 
@@ -37,7 +35,7 @@
 #![cfg_attr(
     not(all(
         feature = "basic", feature = "tree-view", feature = "data-grid", feature = "property-grid", feature = "dock", feature = "pickers",
-        feature = "code-editor", feature = "node-graph", feature = "skins"
+        feature = "code-editor", feature = "skins"
     )),
     allow(dead_code, unused_imports)
 )]
@@ -55,8 +53,6 @@ mod missing;
 mod off;
 #[cfg(all(feature = "basic", not(feature = "data-grid")))]
 use off::datagrid;
-#[cfg(feature = "node-graph")]
-pub mod nodegraph;
 #[cfg(any(feature = "tree-view", feature = "data-grid"))]
 mod reuse;
 pub mod skin;
@@ -93,13 +89,11 @@ pub struct WidgetsInfo {
     pub code_editor: bool,
     /// The `data-grid`.
     pub data_grid: bool,
-    /// The `node-graph`.
-    pub node_graph: bool,
 }
 
 impl Default for WidgetsInfo {
     fn default() -> WidgetsInfo {
-        WidgetsInfo { style: true, dock: true, code_editor: true, data_grid: true, node_graph: true }
+        WidgetsInfo { style: true, dock: true, code_editor: true, data_grid: true }
     }
 }
 
@@ -142,10 +136,6 @@ pub fn install(ui: &mut renderfi::Ui, info: &WidgetsInfo) -> Result<(), renderfi
     #[cfg(feature = "dock")]
     if info.dock && !has_type(ui, "dock-split") {
         dock::register(ui)?;
-    }
-    #[cfg(feature = "node-graph")]
-    if info.node_graph && !has_type(ui, "node-graph") {
-        nodegraph::register(ui)?;
     }
     missing::explain(ui);
     #[cfg(feature = "basic")]

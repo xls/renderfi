@@ -39,6 +39,8 @@ pub fn register(ui: &mut Ui) -> Result<WidgetDemo, String> {
         move |e| format!("{what}: {e}")
     }
     rf_widgets::install(ui, &rf_widgets::WidgetsInfo::unstyled()).map_err(err("widgets"))?;
+    rf_nodegraph::install(ui).map_err(err("node graph"))?;
+    noise_value(ui, 4.0);
     #[cfg(not(target_arch = "wasm32"))]
     rf_charts::register(ui).map_err(err("charts"))?;
     #[cfg(not(target_arch = "wasm32"))]
@@ -110,6 +112,12 @@ impl WidgetDemo {
             (None, false) => {}
         }
         let name = &*a.name;
+        if name == "graph:scale" {
+            // the slider in the Noise node of the node graph: its value shows in the node
+            let scale = ui.get(a.node, "value").ok().and_then(|v| v.as_f32()).unwrap_or(0.0);
+            noise_value(ui, scale);
+            return true;
+        }
         if let Some(kind) = name.strip_prefix("toast:") {
             let (kind, text) = match kind {
                 "success" => (ToastKind::Success, "Saved scene.blend"),
@@ -162,6 +170,11 @@ impl WidgetDemo {
 }
 
 /// The property grid's schema: a lamp.
+/// The live value in the Noise node of the node-graph demo.
+fn noise_value(ui: &mut Ui, scale: f32) {
+    ui.set_data("demo.graph.noise", format!("{:.2}", (scale * 0.37).sin() * 0.5 + 0.5));
+}
+
 fn lamp() -> PropertySchema {
     PropertySchema::new()
         .category(

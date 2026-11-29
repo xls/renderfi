@@ -30,7 +30,7 @@
 //! win over the skin. A later call keeps the place.
 //!
 //! The second half of this module is for native widgets (the data grid, the
-//! node graph, the code editor): they paint in code, so a skin reaches them
+//! code editor): they paint in code, so a skin reaches them
 //! through CSS variables. [`Kept`] keeps the parsed values and reads them
 //! again only when the variables at the node changed, not at every paint.
 

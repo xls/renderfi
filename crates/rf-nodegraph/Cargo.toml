@@ -1,0 +1,15 @@
+[package]
+name = "rf-nodegraph"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "A node graph editor for renderfi: nodes are real UI (any markup inside), the graph draws the wires. Pan, zoom, connect, select, undo; 5,000 nodes stay fast"
+
+[dependencies]
+renderfi = { path = "../renderfi", default-features = false }
+
+[dev-dependencies]
+# The tests and the bench use renderfi with its default features (fonts).
+renderfi = { path = "../renderfi" }
+# Widgets inside nodes (a slider, a select) in the tests and examples.
+rf-widgets = { path = "../rf-widgets" }

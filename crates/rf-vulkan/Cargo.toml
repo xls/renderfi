@@ -13,6 +13,7 @@ rf-trace = { path = "../rf-trace" }
 
 [dev-dependencies]
 rf-widgets = { path = "../rf-widgets" }
+rf-nodegraph = { path = "../rf-nodegraph" }
 rf-timeline = { path = "../rf-timeline" }
 renderfi = { path = "../renderfi" }
 # only for examples/window.rs: the library takes raw window handles
