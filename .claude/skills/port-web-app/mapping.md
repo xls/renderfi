@@ -17,11 +17,27 @@ The parity matrix [docs/parity.md](../../../docs/parity.md) has the full lists w
 | `useEffect` that loads data | start a request when the screen is shown; the answer comes back on the UI thread | [networking.md](../../../docs/guide/networking.md#requests-in-the-event-loop) |
 | `useRef` to a DOM node | `ui.find(id)` gives the node | [markup.md](../../../docs/guide/markup.md#the-same-tree-in-code) |
 | a conditional (`cond && <X/>`) | a class or the `hidden` attribute from data, or add and remove the node in code | [markup.md](../../../docs/guide/markup.md#data-binding) |
+| a node that animates in when it mounts | `@starting-style` with a `transition` | [css.md](../../../docs/guide/css.md#starting-style) |
+| a node that animates out before it unmounts | `ui.remove(node)` and `:exiting` rules; `<repeat>` rows leave this way | [css.md](../../../docs/guide/css.md#exit-motion-of-removed-nodes) |
 | a context for the theme | CSS variables on `:root`, one stylesheet per theme | [themes-and-languages.md](../../../docs/guide/themes-and-languages.md) |
 | a portal for a dialog or a menu | the `dialog`, menu and tooltip widgets | [widgets.md](../../../docs/guide/widgets.md#dialog) |
 | a router | not in renderfi: keep the screen in your state and show one screen box. Write a gap when the app needs history | [parity.md](../../../docs/parity.md) |
 | react-hook-form, validation | rf-app-kit forms | [app-kit.md](../../../docs/guide/app-kit.md#form-validation) |
 | a UI kit (Radix, MUI) | rf-widgets | [widgets.md](../../../docs/guide/widgets.md) |
+
+## Motion libraries
+
+| web | renderfi | read |
+|---|---|---|
+| Framer Motion `initial` / `animate` on mount | `@starting-style { .x { opacity: 0 } }` and `.x { transition: opacity 200ms }` | [css.md](../../../docs/guide/css.md#starting-style) |
+| Framer Motion `<AnimatePresence>` with `exit={{ opacity: 0 }}` | `ui.remove(node)`; `.x:exiting { opacity: 0 }` with a transition, or an `animation` that ends | [css.md](../../../docs/guide/css.md#exit-motion-of-removed-nodes) |
+| `AnimatePresence mode="popLayout"` | `.x:exiting { position: absolute }`, and `transition: layout` on the others | [css.md](../../../docs/guide/css.md#exit-motion-of-removed-nodes) |
+| Framer Motion `layout` on list items | `transition: layout 300ms ease` (the box glides; its size does not scale) | [css.md](../../../docs/guide/css.md#layout-glides) |
+| Framer Motion `layoutId` (a shared element that morphs) | the same `view-transition-name` before and after, and the change inside `ui.start_view_transition` | [css.md](../../../docs/guide/css.md#view-transitions) |
+| React Transition Group `CSSTransition` (`-enter`, `-enter-active`, `-exit-active`) | enter: `@starting-style`; exit: `:exiting`; the `timeout` is the transition's duration | [css.md](../../../docs/guide/css.md#transitions) |
+| `display: none` with `transition-behavior: allow-discrete`, popovers with `overlay` | the same | [css.md](../../../docs/guide/css.md#exit-with-allow-discrete) |
+| `document.startViewTransition(() => update())`, `::view-transition-old(root)` | `ui.start_view_transition(\|ui\| update(ui))`, the same pseudo-elements | [css.md](../../../docs/guide/css.md#view-transitions) |
+| `useReducedMotion`, `@media (prefers-reduced-motion)` | `@media (prefers-reduced-motion: reduce)`; view transitions and glides follow the setting by themselves | [css.md](../../../docs/guide/css.md#media) |
 
 ## Platform calls
 

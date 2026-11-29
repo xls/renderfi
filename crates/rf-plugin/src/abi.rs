@@ -3626,6 +3626,9 @@ pub type PFN_rfBeginTransaction = unsafe extern "C" fn(RfContext) -> RfResult;
 pub type PFN_rfCommitTransaction = unsafe extern "C" fn(RfContext) -> RfResult;
 pub type PFN_rfCreateNode = unsafe extern "C" fn(RfContext, *const RfNodeCreateInfo, *mut RfNode) -> RfResult;
 pub type PFN_rfDestroyNode = unsafe extern "C" fn(RfContext, RfNode) -> RfResult;
+pub type PFN_rfRemoveNode = unsafe extern "C" fn(RfContext, RfNode) -> RfResult;
+pub type PFN_rfStartViewTransition = unsafe extern "C" fn(RfContext) -> RfResult;
+pub type PFN_rfSkipViewTransition = unsafe extern "C" fn(RfContext) -> RfResult;
 pub type PFN_rfAppendChild = unsafe extern "C" fn(RfContext, RfNode, RfNode) -> RfResult;
 pub type PFN_rfInsertChild = unsafe extern "C" fn(RfContext, RfNode, u32, RfNode) -> RfResult;
 pub type PFN_rfDetachNode = unsafe extern "C" fn(RfContext, RfNode) -> RfResult;
@@ -3959,6 +3962,9 @@ pub struct Api {
     pub rfCommitTransaction: PFN_rfCommitTransaction,
     pub rfCreateNode: PFN_rfCreateNode,
     pub rfDestroyNode: PFN_rfDestroyNode,
+    pub rfRemoveNode: PFN_rfRemoveNode,
+    pub rfStartViewTransition: PFN_rfStartViewTransition,
+    pub rfSkipViewTransition: PFN_rfSkipViewTransition,
     pub rfAppendChild: PFN_rfAppendChild,
     pub rfInsertChild: PFN_rfInsertChild,
     pub rfDetachNode: PFN_rfDetachNode,
@@ -4302,6 +4308,9 @@ impl Api {
             rfCommitTransaction: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfCommitTransaction>(f("rfCommitTransaction")?) },
             rfCreateNode: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfCreateNode>(f("rfCreateNode")?) },
             rfDestroyNode: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfDestroyNode>(f("rfDestroyNode")?) },
+            rfRemoveNode: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfRemoveNode>(f("rfRemoveNode")?) },
+            rfStartViewTransition: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfStartViewTransition>(f("rfStartViewTransition")?) },
+            rfSkipViewTransition: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfSkipViewTransition>(f("rfSkipViewTransition")?) },
             rfAppendChild: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfAppendChild>(f("rfAppendChild")?) },
             rfInsertChild: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfInsertChild>(f("rfInsertChild")?) },
             rfDetachNode: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfDetachNode>(f("rfDetachNode")?) },

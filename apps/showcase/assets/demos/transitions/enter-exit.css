@@ -1,0 +1,24 @@
+/* Enter and exit with CSS only, as on the web:
+   - @starting-style: a node that appears (added, or shown after
+     display: none) starts its transitions from these values.
+   - transition-behavior: allow-discrete on display: a node that gets
+     display: none stays shown until its transition ends.
+   - overlay with allow-discrete: a popup that leaves the top layer stays
+     above everything while it fades. */
+.t-enter .buttons { flex-direction: row; gap: 8 }
+.t-enter .panel {
+  display: none; width: 320; padding: 16; border-radius: 8; background-color: var(--accent);
+  opacity: 0; transform: translateY(-12px);
+  transition: opacity 250ms ease-out, transform 250ms ease-out, display 250ms allow-discrete;
+}
+.t-enter .panel text { color: var(--accent-fg) }
+.t-enter:has(.switch.on) .panel { display: flex; opacity: 1; transform: translateY(0px) }
+@starting-style { .t-enter:has(.switch.on) .panel { opacity: 0; transform: translateY(-12px) } }
+.t-enter .popup {
+  display: none; left: 240; top: 160; width: 220; padding: 12; border-radius: 8; background-color: var(--panel);
+  border-width: 1; border-color: var(--accent); opacity: 0; transform: scale(0.9);
+  transition: opacity 200ms ease, transform 200ms ease, display 200ms allow-discrete, overlay 200ms allow-discrete;
+}
+.t-enter:has(.pop-switch.on) .popup { display: flex; top-layer: true; opacity: 1; transform: scale(1) }
+@starting-style { .t-enter:has(.pop-switch.on) .popup { opacity: 0; transform: scale(0.9) } }
+.t-enter .pop-switch.on { background-color: var(--accent) }

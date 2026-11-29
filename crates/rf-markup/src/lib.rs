@@ -511,6 +511,14 @@ pub enum PseudoClass {
     Visited,
     /// `:target`: the node the app named as the target (`Ui::set_target`).
     Target,
+    /// `:exiting`: the node was removed with `Ui::remove` and stays shown
+    /// until its exit transitions and animations end (renderfi only).
+    Exiting,
+    /// The rules of an `@starting-style` block: the parser adds it to the
+    /// last compound of their selectors. It matches only while the engine
+    /// makes the starting style of a node that appears. It has no name in
+    /// CSS.
+    Starting,
 }
 
 /// The argument of `:nth-child(2n+1 of .x)` and its relatives: the
@@ -820,6 +828,10 @@ pub struct AtRules {
     pub supports: Option<Supports>,
     /// The `@container` query.
     pub container: Option<ContainerQuery>,
+    /// Inside `@starting-style`: the rules hold only for the starting
+    /// style of a node that appears (their selectors end with
+    /// [`PseudoClass::Starting`]).
+    pub starting: bool,
 }
 
 /// The condition of an `@supports` block.
@@ -1134,6 +1146,10 @@ pub mod state {
     pub const READ_WRITE: u32 = 32768;
     /// `:dragging`.
     pub const DRAGGING: u32 = 65536;
+    /// `:exiting`: removed, and shown until its exit motion ends.
+    pub const EXITING: u32 = 1 << 17;
+    /// Only while the starting style of a node is made (`@starting-style`).
+    pub const STARTING: u32 = 1 << 18;
 }
 
 /// The caller's element tree (renderfi's nodes). Cheap to copy (a handle).

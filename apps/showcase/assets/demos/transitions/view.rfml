@@ -1,0 +1,8 @@
+<box class="demo t-view">
+  <text class="hint">Click a card: ui.start_view_transition morphs it into the large view (view-transition-name), and the rest of the window cross-fades. Click again to go back.</text>
+  <box class="grid">
+    <box class="card a try" on-click="view.open"><text>Morning</text></box>
+    <box class="card b" on-click="view.open"><text>Noon</text></box>
+    <box class="card c" on-click="view.open"><text>Evening</text></box>
+  </box>
+</box>
