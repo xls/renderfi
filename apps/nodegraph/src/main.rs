@@ -113,7 +113,7 @@ fn main() {
             println!("frame {pw}x{ph} @{scale}: {} widget commands, {} paints, display list {} us, frame total {} us", n.commands, n.paints, st.display_list_micros, t.elapsed().as_micros());
         }
         // text goes to the widget that has the focus
-        window.set_ime_allowed(ui.editing().is_some() || ui.native_focused());
+        window.set_ime_allowed(ui.takes_text());
         let cursor = cursor_icon(&ui);
         if cursor != last_cursor {
             window.set_cursor(cursor);

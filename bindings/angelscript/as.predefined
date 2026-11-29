@@ -928,6 +928,10 @@ enum TextCommand {
     RF_TEXT_COMMAND_PASTE = 28,
     RF_TEXT_COMMAND_PASTE_PLAIN = 29,
     RF_TEXT_COMMAND_SET_MARKUP = 30,
+    RF_TEXT_COMMAND_TEXT_COLOR = 31,
+    RF_TEXT_COMMAND_HIGHLIGHT = 32,
+    RF_TEXT_COMMAND_FONT_SIZE = 33,
+    RF_TEXT_COMMAND_FONT_FAMILY = 34,
 }
 
 // What a block of editable content is.
@@ -980,6 +984,10 @@ enum EditInputType {
     RF_EDIT_INPUT_FORMAT_JUSTIFY_CENTER = 28,
     RF_EDIT_INPUT_FORMAT_JUSTIFY_RIGHT = 29,
     RF_EDIT_INPUT_FORMAT_JUSTIFY_FULL = 30,
+    RF_EDIT_INPUT_FORMAT_FONT_COLOR = 31,
+    RF_EDIT_INPUT_FORMAT_BACK_COLOR = 32,
+    RF_EDIT_INPUT_FORMAT_FONT_NAME = 33,
+    RF_EDIT_INPUT_FORMAT_FONT_SIZE = 34,
 }
 
 typedef uint ModifierFlags;
@@ -1078,6 +1086,10 @@ const TextMarkFlags RF_TEXT_MARK_UNDERLINE_BIT = 4;
 const TextMarkFlags RF_TEXT_MARK_STRIKETHROUGH_BIT = 8;
 const TextMarkFlags RF_TEXT_MARK_CODE_BIT = 16;
 const TextMarkFlags RF_TEXT_MARK_LINK_BIT = 32;
+const TextMarkFlags RF_TEXT_MARK_COLOR_BIT = 64;
+const TextMarkFlags RF_TEXT_MARK_HIGHLIGHT_BIT = 128;
+const TextMarkFlags RF_TEXT_MARK_FONT_SIZE_BIT = 256;
+const TextMarkFlags RF_TEXT_MARK_FONT_FAMILY_BIT = 512;
 
 // A signal that a watch looks at changed. Called inside rfUpdate, once per frame at most for one signal, after the UI has followed the change. Owner functions work during the call, but not rfUpdate (RF_ERROR_BUSY). A write of a signal in the call shows in the same frame. Use a watch for work outside the UI; state that follows from other state is a computed signal, not a watch that copies values.
 funcdef void WatchFn(const SignalChange &in change);
@@ -3724,7 +3736,7 @@ class TextEditInfo {
     // The editable node (contenteditable), or a node inside it. 0: the editable node that has the focus.
     Node node;
     TextCommand command;
-    // RF_TEXT_COMMAND_INSERT_TEXT: the text; RF_TEXT_COMMAND_LINK: the target; RF_TEXT_COMMAND_SET_MARKUP: the markup. Else NULL.
+    // RF_TEXT_COMMAND_INSERT_TEXT: the text; RF_TEXT_COMMAND_LINK: the target; RF_TEXT_COMMAND_SET_MARKUP: the markup; RF_TEXT_COMMAND_TEXT_COLOR and RF_TEXT_COMMAND_HIGHLIGHT: a CSS color; RF_TEXT_COMMAND_FONT_SIZE: a CSS size; RF_TEXT_COMMAND_FONT_FAMILY: a font-family list. Else NULL.
     string pText;
     // RF_TEXT_COMMAND_HEADING: 1 to 6. Else 0.
     uint level;
@@ -3735,8 +3747,16 @@ class TextEditInfo {
 
 // The styles at the selection of editable content, for the state of a toolbar (is the selection bold?).
 class TextFormat {
-    // The styles all of the selected text has; with only a caret, what typing there gives.
+    // The styles all of the selected text has; with only a caret, what typing there gives. RF_TEXT_MARK_COLOR_BIT and the other value bits: all of it has the same value.
     TextMarkFlags marks;
+    // The value styles (RF_TEXT_MARK_COLOR_BIT, RF_TEXT_MARK_HIGHLIGHT_BIT, RF_TEXT_MARK_FONT_SIZE_BIT, RF_TEXT_MARK_FONT_FAMILY_BIT) that differ over the selection: a toolbar shows them as mixed.
+    TextMarkFlags mixed;
+    // The text color (0xAARRGGBB, straight alpha) when marks has RF_TEXT_MARK_COLOR_BIT, else 0.
+    uint color;
+    // The highlight color (0xAARRGGBB) when marks has RF_TEXT_MARK_HIGHLIGHT_BIT, else 0.
+    uint highlight;
+    // The font size in CSS pixels when marks has RF_TEXT_MARK_FONT_SIZE_BIT, else 0.
+    float fontSize;
     // The kind of the block of the selection's focus.
     TextBlockKind block;
     // Its heading level (1 to 6), else 0.
@@ -3994,6 +4014,8 @@ interface NativeWidget {
     void inspect(Widget@ widget, InspectBuilder@ builder);
     // A tool changes a property that the inspect callback gave as editable. pValue has the property's type. Change the data as a user edit does (send the same actions, so the app's undo sees it) and call rfWidgetRequestRepaint. Return a negative code when it cannot be done, and say why with rfWidgetSetRegionError. NULL: no property can be changed (except values of accessibility nodes).
     Result setRegion(Widget@ widget, const string &in path, const string &in name, const Value &in value);
+    // Optional, read once when the type is registered (from a temporary object of the class). 1: the widget takes typed text (a code editor, a terminal). While it has the focus, the app loop passes typed text to it and turns the input method on, and keys are not app shortcuts. 0: letters stay shortcuts (a viewport, a chart).
+    bool takesText();
 }
 
 

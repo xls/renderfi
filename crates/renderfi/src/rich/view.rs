@@ -134,6 +134,15 @@ impl Ui {
             at = n;
             made = true;
         }
+        // the value styles (color, highlight, font size, font) on a span
+        let style = super::doc::span_style(a);
+        if !style.is_empty() {
+            let n = self.rich_node("span");
+            let _ = self.set_style(n, &style);
+            let _ = self.ctx.append_child(at, n);
+            at = n;
+            made = true;
+        }
         for (on, tag) in [(a.bold, "strong"), (a.italic, "em"), (a.underline, "u"), (a.strike, "s"), (a.code, "code")] {
             if on {
                 let n = self.rich_node(tag);
@@ -415,6 +424,10 @@ impl Ui {
                 open.push_str(&format!(" {prop}=\"{}\"", v.replace('"', "&quot;")));
             }
         }
+        let style = self.rich_inline_style(node);
+        if !style.is_empty() {
+            open.push_str(&format!(" style=\"{}\"", style.replace('"', "&quot;")));
+        }
         open.push('>');
         out.push_str(&open);
         if let Some(Value::String(t)) = self.ctx.get_set(node, atoms::TEXT) {
@@ -430,6 +443,27 @@ impl Ui {
             self.rich_node_markup(k, out);
         }
         out.push_str(&format!("</{close_tag}>"));
+    }
+
+    /// The value styles set on a node itself (color, background-color,
+    /// font-size, font-family), as CSS for the markup.
+    fn rich_inline_style(&self, node: NodeId) -> String {
+        let mut a = Attrs::default();
+        if let Some(Value::Color(c)) = self.ctx.get_set(node, atoms::COLOR) {
+            a.color = Some(*c);
+        }
+        if let Some(Value::Color(c)) = self.ctx.get_set(node, atoms::BACKGROUND_COLOR) {
+            a.background = (c >> 24 != 0).then_some(*c);
+        }
+        match self.ctx.get_set(node, atoms::FONT_SIZE) {
+            Some(Value::Float(px)) if *px > 0.0 => a.font_size = Some((px * 100.0).round() as u32),
+            Some(Value::Length(l)) if l.unit == rf_core::LengthUnit::Px && l.value > 0.0 => a.font_size = Some((l.value * 100.0).round() as u32),
+            _ => {}
+        }
+        if let Some(Value::String(f)) = self.ctx.get_set(node, atoms::FONT_FAMILY) {
+            a.font_family = super::doc::parse_font_family(f);
+        }
+        super::doc::span_style(&a)
     }
 
     /// The length of the text in block node `block` before the span `span`

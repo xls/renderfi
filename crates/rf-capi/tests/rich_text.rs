@@ -84,6 +84,26 @@ fn rich_text_from_c() {
     let got = events(ctx);
     assert!(got.contains(&RF_ACTION_BEFORE_INPUT) && got.contains(&RF_ACTION_INPUT), "{got:?}");
 
+    // colors and sizes: the value in pText; the format gives them, or mixed
+    // (the heading and its undo made the block node again)
+    assert_eq!(unsafe { rfGetTextSelection(ctx, ed, &mut sel) }, RF_SUCCESS);
+    let set = RfTextSelection { anchorNode: sel.focusNode, focusNode: sel.focusNode, focusOffset: 2, ..set };
+    assert_eq!(unsafe { rfSetTextSelection(ctx, &set) }, RF_SUCCESS);
+    assert_eq!(edit(ctx, ed, RF_TEXT_COMMAND_TEXT_COLOR, "#ff0000", 0), RF_SUCCESS);
+    assert_eq!(edit(ctx, ed, RF_TEXT_COMMAND_HIGHLIGHT, "yellow", 0), RF_SUCCESS);
+    assert_eq!(edit(ctx, ed, RF_TEXT_COMMAND_FONT_SIZE, "20px", 0), RF_SUCCESS);
+    assert_eq!(markup(ctx, ed), "<p><span style=\"color: #ff0000; background-color: #ffff00; font-size: 20px\"><strong>he</strong></span><strong>llo</strong></p>");
+    assert_eq!(unsafe { rfGetTextFormat(ctx, ed, &mut f) }, RF_SUCCESS);
+    let bits = RF_TEXT_MARK_COLOR_BIT | RF_TEXT_MARK_HIGHLIGHT_BIT | RF_TEXT_MARK_FONT_SIZE_BIT;
+    assert_eq!((f.marks & bits, f.mixed, f.color, f.highlight, f.fontSize), (bits, 0, 0xFFFF_0000, 0xFFFF_FF00, 20.0));
+    let set = RfTextSelection { focusOffset: 5, ..set };
+    assert_eq!(unsafe { rfSetTextSelection(ctx, &set) }, RF_SUCCESS);
+    assert_eq!(unsafe { rfGetTextFormat(ctx, ed, &mut f) }, RF_SUCCESS);
+    assert_eq!((f.marks & bits, f.mixed, f.color), (0, bits, 0));
+    assert_eq!(edit(ctx, ed, RF_TEXT_COMMAND_REMOVE_FORMAT, "", 0), RF_SUCCESS);
+    assert_eq!(edit(ctx, ed, RF_TEXT_COMMAND_BOLD, "", 0), RF_SUCCESS);
+    assert_eq!(markup(ctx, ed), "<p><strong>hello</strong></p>");
+
     // beforeinput cancels
     let mut calls = 0u32;
     assert_eq!(unsafe { rfSetBeforeInputCallback(ctx, ed, Some(no_paragraphs), &mut calls as *mut u32 as *mut c_void) }, RF_SUCCESS);

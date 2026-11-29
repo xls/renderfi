@@ -350,6 +350,8 @@ fn keys_text_and_wheel_go_to_the_widget_first() {
     s.ui.input(Input::ImePreedit("ka".into()));
     assert_eq!(s.take(), ["key Char('x')", "text x", "preedit ka"]);
     assert!(s.ui.native_focused());
+    // the probe does not say it takes text: app loops keep its keys as shortcuts
+    assert!(!s.ui.takes_text());
     s.ui.focus(None);
     assert_eq!(s.take(), ["focus-out"]);
 
@@ -989,4 +991,29 @@ fn a_panic_in_a_callback_keeps_the_widget() {
     assert_eq!(s.live.load(Ordering::SeqCst), live, "the widget was dropped by the panic");
     assert!(s.ui.is_native(p));
     assert!(s.ui.with_native::<Probe, _>(p, |_, _| ()).is_some(), "the widget is still in its node");
+}
+
+/// A native widget that says it takes typed text, like a code editor.
+struct Typist;
+
+impl NativeWidget for Typist {
+    fn paint(&mut self, _cx: &mut WidgetCx, _p: &mut Painter) {}
+
+    fn takes_text(&self) -> bool {
+        true
+    }
+}
+
+#[test]
+fn only_a_native_widget_that_says_so_takes_text() {
+    let mut s = Setup::new(true);
+    s.ui.register_native("typist", "box", Vec::new(), &[("focusable", Value::Bool(true))], |_| Box::new(Typist)).unwrap();
+    s.load(r#"<box><probe id="p" style="width: 50; height: 20"/><typist id="t" style="width: 50; height: 20"/></box>"#);
+    let (p, t) = (s.ui.find("p").unwrap(), s.ui.find("t").unwrap());
+    s.ui.focus(Some(p));
+    assert!(s.ui.native_focused() && !s.ui.takes_text(), "a viewport or a chart leaves the keys to the app");
+    s.ui.focus(Some(t));
+    assert!(s.ui.native_focused() && s.ui.takes_text(), "a code editor takes typed text");
+    s.ui.focus(None);
+    assert!(!s.ui.takes_text());
 }

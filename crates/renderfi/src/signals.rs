@@ -1207,7 +1207,9 @@ impl Ui {
             }
             Target::Style(node) => {
                 self.signals.stats.property_sets += 1;
-                if let Err(e) = self.set_style(node, &expr::text(&v)) {
+                // (as in React: no value or a bool is no style; a text is CSS)
+                let css = if matches!(v, Value::Null | Value::Bool(_)) { String::new() } else { expr::text(&v) };
+                if let Err(e) = self.set_style(node, &css) {
                     let src = self.signals.bindings[i as usize].as_ref().map(|b| b.expr.source.to_string()).unwrap_or_default();
                     error = Some(e.to_string().into());
                     self.frame.warn(format!("style={{{src}}}: {e}"));
@@ -1216,8 +1218,8 @@ impl Ui {
             Target::Var(node, name) => {
                 self.signals.stats.property_sets += 1;
                 let name = self.ctx.atom_name(name).unwrap_or_default();
-                // (no value: the property is taken away, and the sheets' value shows)
-                let text = (v != Value::Null).then(|| expr::text(&v));
+                // (no value or a bool: the property is taken away, and the sheets' value shows)
+                let text = (!matches!(v, Value::Null | Value::Bool(_))).then(|| expr::text(&v));
                 let _ = self.set_css_var(node, &name, text.as_deref());
             }
             Target::Watch(w) => self.watch_value(w, v),

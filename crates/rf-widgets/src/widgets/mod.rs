@@ -1175,7 +1175,7 @@ impl Widgets {
         let editor = ui.focused().is_some_and(|f| ui.is_editable(f)) || self.grid_focused(ui);
         let edit = editor && ui.edit_command_of(key, mods).is_some();
         let number = ui.focused().is_some_and(|f| self.starts_number(ui, f, key, mods));
-        ui.editing().is_some() || (letter && self.tree_focused(ui)) || grid || edit || number || self.composite_wants_key(ui, key, mods)
+        ui.takes_text() || (letter && self.tree_focused(ui)) || grid || edit || number || self.composite_wants_key(ui, key, mods)
     }
 
     /// The actions the widgets made since the last call (only needed when

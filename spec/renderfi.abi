@@ -562,7 +562,7 @@ callback RfWidgetCursorFn(void*, float, float) -> RfAtom
 callback RfWidgetPropsChangedFn(void*, RfWidget, const RfAtom*, uint32_t) -> void
 callback RfWidgetAccessFn(void*, RfWidget, RfAccessBuilder) -> void
 callback RfWidgetLayoutFn(void*, RfWidget, float, float, RfChildren) -> void
-struct RfNativeWidgetInfo size=96 align=8
+struct RfNativeWidgetInfo size=104 align=8
   sType offset=0 size=4
   pNext offset=8 size=8
   userData offset=16 size=8
@@ -575,6 +575,7 @@ struct RfNativeWidgetInfo size=96 align=8
   propsChanged offset=72 size=8
   access offset=80 size=8
   layout offset=88 size=8
+  takesText offset=96 size=4
 callback RfWidgetInspectFn(void*, RfWidget, RfInspectBuilder) -> void
 callback RfWidgetSetRegionFn(void*, RfWidget, const char*, size_t, const char*, size_t, const RfValue*) -> RfResult
 struct RfNativeWidgetInspectInfo size=32 align=8
@@ -2418,6 +2419,10 @@ enum RfTextCommand
   RF_TEXT_COMMAND_PASTE 28
   RF_TEXT_COMMAND_PASTE_PLAIN 29
   RF_TEXT_COMMAND_SET_MARKUP 30
+  RF_TEXT_COMMAND_TEXT_COLOR 31
+  RF_TEXT_COMMAND_HIGHLIGHT 32
+  RF_TEXT_COMMAND_FONT_SIZE 33
+  RF_TEXT_COMMAND_FONT_FAMILY 34
 flags RfTextMarkFlags
   RF_TEXT_MARK_BOLD_BIT 1
   RF_TEXT_MARK_ITALIC_BIT 2
@@ -2425,6 +2430,10 @@ flags RfTextMarkFlags
   RF_TEXT_MARK_STRIKETHROUGH_BIT 8
   RF_TEXT_MARK_CODE_BIT 16
   RF_TEXT_MARK_LINK_BIT 32
+  RF_TEXT_MARK_COLOR_BIT 64
+  RF_TEXT_MARK_HIGHLIGHT_BIT 128
+  RF_TEXT_MARK_FONT_SIZE_BIT 256
+  RF_TEXT_MARK_FONT_FAMILY_BIT 512
 enum RfTextBlockKind
   RF_TEXT_BLOCK_PARAGRAPH 0
   RF_TEXT_BLOCK_HEADING 1
@@ -2468,6 +2477,10 @@ enum RfEditInputType
   RF_EDIT_INPUT_FORMAT_JUSTIFY_CENTER 28
   RF_EDIT_INPUT_FORMAT_JUSTIFY_RIGHT 29
   RF_EDIT_INPUT_FORMAT_JUSTIFY_FULL 30
+  RF_EDIT_INPUT_FORMAT_FONT_COLOR 31
+  RF_EDIT_INPUT_FORMAT_BACK_COLOR 32
+  RF_EDIT_INPUT_FORMAT_FONT_NAME 33
+  RF_EDIT_INPUT_FORMAT_FONT_SIZE 34
 struct RfTextEditInfo size=56 align=8
   sType offset=0 size=4
   pNext offset=8 size=8
@@ -2476,16 +2489,20 @@ struct RfTextEditInfo size=56 align=8
   pText offset=32 size=8
   pTextLength offset=40 size=8
   level offset=48 size=4
-struct RfTextFormat size=48 align=8
+struct RfTextFormat size=64 align=8
   sType offset=0 size=4
   pNext offset=8 size=8
   marks offset=16 size=4
-  block offset=20 size=4
-  level offset=24 size=4
-  indent offset=28 size=4
-  align offset=32 size=4
-  canUndo offset=36 size=4
-  canRedo offset=40 size=4
+  mixed offset=20 size=4
+  color offset=24 size=4
+  highlight offset=28 size=4
+  fontSize offset=32 size=4
+  block offset=36 size=4
+  level offset=40 size=4
+  indent offset=44 size=4
+  align offset=48 size=4
+  canUndo offset=52 size=4
+  canRedo offset=56 size=4
 struct RfTextSelection size=56 align=8
   sType offset=0 size=4
   pNext offset=8 size=8

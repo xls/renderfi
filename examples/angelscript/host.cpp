@@ -2270,6 +2270,64 @@ static void testWidgetAuthoring(Test& t) {
 
 // ---- the checklist of native widgets on script widgets ----
 
+static void testTakesText(Test& t) {
+    std::printf("-- a script widget says with takesText() that it takes typed text\n");
+    Host h;
+    h.quiet = true;
+    t.check(h.init(), "host starts");
+    const std::string code = R"(class Editor : NativeWidget {
+    string text;
+    void paint(Widget@ w, Painter@ p) {}
+    bool takesText() { return true; }
+    bool event(Widget@ w, const WidgetEvent &in e) {
+        if (e.type == RF_WIDGET_EVENT_TEXT) text += "x";
+        return false;
+    }
+}
+
+class Chart : NativeWidget {
+    void paint(Widget@ w, Painter@ p) {}
+}
+
+class Failing : NativeWidget {
+    void paint(Widget@ w, Painter@ p) {}
+    bool takesText() { throw("no answer"); return true; }
+}
+
+void load() {
+    string[] names = {"ts-editor", "ts-chart", "ts-failing"};
+    string[] classes = {"Editor", "Chart", "Failing"};
+    for (uint i = 0; i < names.length(); i++) {
+        TypeCreateInfo info;
+        info.name = names[i];
+        info.base = "box";
+        ui.engine.types.registerWidget(info, classes[i]);
+    }
+}
+)";
+    t.check(loadSection(h, code) != 0, "the section builds");
+    t.check(rfas::widgetFlag(h.engine, h.ui, "ts-editor", "takesText"), "a class with takesText() that gives true takes text: the IME is allowed and typed text comes");
+    t.check(!rfas::widgetFlag(h.engine, h.ui, "ts-chart", "takesText"), "a class without takesText() leaves the keys to the app");
+    t.check(!rfas::widgetFlag(h.engine, h.ui, "ts-failing", "takesText"), "a takesText() that throws counts as false");
+    t.check(!rfas::widgetFlag(h.engine, h.ui, "ts-none", "takesText"), "an unknown type takes no text");
+    // the typed text reaches the widget that takes it
+    RfNode n = 0;
+    std::string markup = "<box><ts-editor id=\"ts-ed\" style=\"width: 100; height: 40\"/></box>";
+    RfResult made = rfLoadMarkup(h.ui, markup.data(), markup.size(), &n);
+    t.check(made == RF_SUCCESS, "a node of the type is made (" + std::to_string((int)made) + ")");
+    rfAppendChild(h.ui, node(h, "host-main"), n);
+    h.frame();
+    rfFocus(h.ui, node(h, "ts-ed"));
+    RfInputEvent e{};
+    e.sType = RF_STRUCTURE_TYPE_INPUT_EVENT;
+    e.type = RF_INPUT_TEXT;
+    e.text = "ab";
+    e.textLength = 2;
+    rfInput(h.ui, &e);
+    std::string err = errors(h);
+    t.check(err.empty(), "typed text reaches the widget without errors" + (err.empty() ? std::string() : ": " + err));
+}
+
 static void testChecklist(Test& t) {
     std::printf("-- the checklist of native widgets on script widgets: problems at the lines of the class\n");
     Host h;
@@ -2498,6 +2556,7 @@ static int runTest(const std::string& dir, const std::string& work) {
     testCompletion(t);
     testPluginCompletion(t);
     testWidgetAuthoring(t);
+    testTakesText(t);
     testChecklist(t);
     testEditorAsksTheHost(t, dir, work);
     testCompileStage(t, work);

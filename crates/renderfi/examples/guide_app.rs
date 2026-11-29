@@ -147,8 +147,8 @@ impl App {
                     None => Vec::new(),
                 }
             }
-            // Typed text and input-method results. Only a text field takes them.
-            pf::Event::Text { text, .. } if ui.editing().is_some() => self.widgets.input(ui, Input::Text(text)),
+            // Typed text and input-method results. Only a node that takes text gets them.
+            pf::Event::Text { text, .. } if ui.takes_text() => self.widgets.input(ui, Input::Text(text)),
             pf::Event::ImePreedit { text, .. } => self.widgets.input(ui, Input::ImePreedit(text)),
             // Pasted text: the answer to what the ClipboardHost asked for.
             e @ (pf::Event::Clipboard { .. } | pf::Event::ClipboardData { .. }) => self.clipboard.answer(ui, &e).unwrap_or_default(),
@@ -200,8 +200,8 @@ impl App {
         }
         // The frame is out. While something animates, the next one is asked of the display.
         self.clock.end(window, renderer, &self.ui, true);
-        // The input method is on only while a text field is edited, and its list sits at the caret.
-        window.set_ime_allowed(self.ui.editing().is_some());
+        // The input method is on only while the focus takes text (a field, a contenteditable node), and its list sits at the caret.
+        window.set_ime_allowed(self.ui.takes_text());
         if let Some(r) = self.ui.ime_area() {
             window.set_ime_cursor_area(r.x, r.y, r.width, r.height);
         }

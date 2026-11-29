@@ -39,6 +39,7 @@ pub const FUNCTIONS: &[(&str, &str)] = &[
     ("upper", "upper(text)"),
     ("lower", "lower(text)"),
     ("trim", "trim(text)"),
+    ("String", "String(x): any value as text, as JavaScript does it: true, false and null give \"true\", \"false\" and \"null\""),
     ("contains", "contains(text, part)"),
     ("plural", "plural(n) or plural(n, {type: \"ordinal\"}): the plural form of n (\"one\", \"few\", \"other\"...) in the locale; plural(n, {one: \"# item\", other: \"# items\"}): the text of that form (# is n); plural(n, \"item\", \"items\"): the first text when n is 1"),
     ("formatNumber", "formatNumber(x, {style: \"currency\", currency: \"EUR\"}): x as Intl.NumberFormat writes it in env.locale (the options are optional)"),
@@ -88,6 +89,7 @@ enum Func {
     Upper,
     Lower,
     Trim,
+    Text,
     Contains,
     Plural,
 }
@@ -215,9 +217,53 @@ fn number(v: &Value) -> Option<f64> {
     }
 }
 
-/// A number as text, as JavaScript prints it: `3`, `0.5`.
+/// A number as text, as JavaScript's `String(n)` prints it: `3`, `0.5`,
+/// `-0` is `0`, `NaN`, `Infinity`, `1e-7`, `1e+21`.
 pub fn number_text(f: f64) -> String {
-    if f.fract() == 0.0 && f.abs() < 1e15 { format!("{}", f as i64) } else { format!("{f}") }
+    if f.is_nan() {
+        return "NaN".into();
+    }
+    if f.is_infinite() {
+        return if f < 0.0 { "-Infinity" } else { "Infinity" }.into();
+    }
+    if f == 0.0 {
+        return "0".into();
+    }
+    if f.fract() == 0.0 && f.abs() < 1e15 {
+        return format!("{}", f as i64);
+    }
+    // the shortest digits that read back as f, and the exponent: d.ddd e x
+    let sci = format!("{:e}", f.abs());
+    let (mantissa, exp) = sci.split_once('e').unwrap_or((&sci, "0"));
+    let digits: String = mantissa.chars().filter(|c| *c != '.').collect();
+    let n = exp.parse::<i32>().unwrap_or(0) + 1; // the point is after n digits
+    let k = digits.len() as i32;
+    let mut out = String::new();
+    if f < 0.0 {
+        out.push('-');
+    }
+    if k <= n && n <= 21 {
+        out.push_str(&digits);
+        out.extend(std::iter::repeat_n('0', (n - k) as usize));
+    } else if 0 < n && n <= 21 {
+        out.push_str(&digits[..n as usize]);
+        out.push('.');
+        out.push_str(&digits[n as usize..]);
+    } else if -6 < n && n <= 0 {
+        out.push_str("0.");
+        out.extend(std::iter::repeat_n('0', (-n) as usize));
+        out.push_str(&digits);
+    } else {
+        out.push_str(&digits[..1]);
+        if k > 1 {
+            out.push('.');
+            out.push_str(&digits[1..]);
+        }
+        out.push('e');
+        out.push(if n - 1 < 0 { '-' } else { '+' });
+        out.push_str(&(n - 1).abs().to_string());
+    }
+    out
 }
 
 /// A value as text, the way JavaScript's `String(x)` does it.
@@ -793,6 +839,7 @@ impl<'a> Parser<'a> {
             "upper" => (Func::Upper, 1, 1),
             "lower" => (Func::Lower, 1, 1),
             "trim" => (Func::Trim, 1, 1),
+            "String" => (Func::Text, 1, 1),
             "contains" => (Func::Contains, 2, 2),
             _ => {
                 self.at = func_at;
@@ -1033,7 +1080,8 @@ impl Expr {
                 Op::Classes(n) => {
                     let at = stack.len().saturating_sub(n as usize);
                     let mut s = String::new();
-                    for v in stack[at..].iter().filter(|v| truthy(v)) {
+                    // (as clsx does: a text, or a number that is not 0; true is dropped)
+                    for v in stack[at..].iter().filter(|v| truthy(v) && !matches!(v, Value::Bool(_))) {
                         if !s.is_empty() {
                             s.push(' ');
                         }
@@ -1148,6 +1196,7 @@ fn call(f: Func, args: &[Value]) -> Option<Value> {
         Func::Upper => Value::from(s(0)?.to_uppercase()),
         Func::Lower => Value::from(s(0)?.to_lowercase()),
         Func::Trim => Value::from(s(0)?.trim()),
+        Func::Text => Value::from(text(args.first()?)),
         Func::Contains => Value::Bool(s(0)?.contains(&s(1)?)),
         Func::Plural => {
             if n(0)? == 1.0 {

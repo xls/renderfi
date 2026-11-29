@@ -737,6 +737,8 @@ struct NativeWidgetInfo {
     RfWidgetAccessFn access{};
     /// NULL: child nodes are laid out by the node's display (flex, grid, block).
     RfWidgetLayoutFn layout{};
+    /// 1: the widget takes typed text (a code editor, a terminal). While it has the focus, the app loop passes typed text to it and turns the input method on, and keys are not app shortcuts. 0: letters stay shortcuts (a viewport, a chart).
+    RfBool32 takesText{};
     /// The C struct (the strings are not copied: keep them alive while it is used).
     RfNativeWidgetInfo c() const {
         RfNativeWidgetInfo v{};
@@ -752,6 +754,7 @@ struct NativeWidgetInfo {
         v.propsChanged = propsChanged;
         v.access = access;
         v.layout = layout;
+        v.takesText = takesText;
         return v;
     }
     operator RfNativeWidgetInfo() const { return c(); }
@@ -3491,7 +3494,7 @@ struct TextEditInfo {
     /// The editable node (contenteditable), or a node inside it. 0: the editable node that has the focus.
     RfNode node{};
     RfTextCommand command{};
-    /// RF_TEXT_COMMAND_INSERT_TEXT: the text; RF_TEXT_COMMAND_LINK: the target; RF_TEXT_COMMAND_SET_MARKUP: the markup. Else NULL.
+    /// RF_TEXT_COMMAND_INSERT_TEXT: the text; RF_TEXT_COMMAND_LINK: the target; RF_TEXT_COMMAND_SET_MARKUP: the markup; RF_TEXT_COMMAND_TEXT_COLOR and RF_TEXT_COMMAND_HIGHLIGHT: a CSS color; RF_TEXT_COMMAND_FONT_SIZE: a CSS size; RF_TEXT_COMMAND_FONT_FAMILY: a font-family list. Else NULL.
     std::string_view pText{};
     /// RF_TEXT_COMMAND_HEADING: 1 to 6. Else 0.
     uint32_t level{};
@@ -3514,8 +3517,16 @@ struct TextEditInfo {
 struct TextFormat {
     RfStructureType sType = RF_STRUCTURE_TYPE_TEXT_FORMAT;
     const void* pNext = nullptr;
-    /// The styles all of the selected text has; with only a caret, what typing there gives.
+    /// The styles all of the selected text has; with only a caret, what typing there gives. RF_TEXT_MARK_COLOR_BIT and the other value bits: all of it has the same value.
     RfTextMarkFlags marks{};
+    /// The value styles (RF_TEXT_MARK_COLOR_BIT, RF_TEXT_MARK_HIGHLIGHT_BIT, RF_TEXT_MARK_FONT_SIZE_BIT, RF_TEXT_MARK_FONT_FAMILY_BIT) that differ over the selection: a toolbar shows them as mixed.
+    RfTextMarkFlags mixed{};
+    /// The text color (0xAARRGGBB, straight alpha) when marks has RF_TEXT_MARK_COLOR_BIT, else 0.
+    uint32_t color{};
+    /// The highlight color (0xAARRGGBB) when marks has RF_TEXT_MARK_HIGHLIGHT_BIT, else 0.
+    uint32_t highlight{};
+    /// The font size in CSS pixels when marks has RF_TEXT_MARK_FONT_SIZE_BIT, else 0.
+    float fontSize{};
     /// The kind of the block of the selection's focus.
     RfTextBlockKind block{};
     /// Its heading level (1 to 6), else 0.
@@ -3531,6 +3542,10 @@ struct TextFormat {
         v.sType = sType;
         v.pNext = pNext;
         v.marks = marks;
+        v.mixed = mixed;
+        v.color = color;
+        v.highlight = highlight;
+        v.fontSize = fontSize;
         v.block = block;
         v.level = level;
         v.indent = indent;
@@ -5336,6 +5351,11 @@ public:
     /// The engine does the rest: `user-select`, the press, the highlight,
     /// Ctrl+C, the edit menu.
     static constexpr RfWidgetSelectKind select = RF_WIDGET_SELECT_NONE;
+    /// True for a widget that takes typed text (a code editor, a terminal):
+    /// the app loop passes typed text to it while it has the focus, and keys
+    /// are not app shortcuts. A class declares its own
+    /// `static constexpr bool takesText = true;`.
+    static constexpr bool takesText = false;
     /// The content for the clipboard (`html` may stay empty): the whole
     /// widget for RF_WIDGET_SELECT_WHOLE, the selected part for
     /// RF_WIDGET_SELECT_OWN. Return false for nothing to copy.
@@ -5364,6 +5384,7 @@ RfTypeId registerNativeWidget(Context& ctx, std::string_view name, std::string_v
         try { static_cast<NativeWidget*>(p)->propsChanged(Widget(h), changed, count); } catch (...) {}
     };
     w.access = [](void* p, RfWidget h, RfAccessBuilder b) { try { static_cast<NativeWidget*>(p)->access(Widget(h), AccessBuilder(b)); } catch (...) {} };
+    w.takesText = T::takesText ? 1 : 0;
     // only a class with its own layout() places its children
     if (!std::is_same<decltype(&T::layout), decltype(&NativeWidget::layout)>::value) {
         w.layout = [](void* p, RfWidget h, float width, float height, RfChildren c) {

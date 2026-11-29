@@ -959,6 +959,13 @@ optional: a missing method is a NULL callback, so only a class with
 each new node. The glue makes one object of the class per node and releases
 it with the node.
 
+`bool takesText()` is not a callback. Return `true` from it when the widget
+takes typed text (a code editor, a terminal): the app loop then passes typed
+text to the focused widget, turns the input method on, and keys are not app
+shortcuts. The glue calls it once, on a temporary object, when
+`registerWidget` runs, and sets `RfNativeWidgetInfo.takesText`. No method, or
+a method that throws: `false`.
+
 A widget method that keeps its `Painter@` (or `Widget@`) and uses it after
 the callback gets a script exception, not a crash (the test checks it).
 A script exception in a widget method calls `rfWidgetFail`: that node gets

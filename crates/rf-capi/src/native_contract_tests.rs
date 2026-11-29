@@ -99,8 +99,9 @@ unsafe extern "C" fn event_field(_instance: *mut c_void, widget: RfWidget, e: *c
     }
 }
 
-/// Register a C widget type with what it offers for selection.
-fn register(ctx: RfContext, name: &str, label: &str, kind: RfWidgetSelectKind, copy: RfWidgetCopyFn, event: RfWidgetEventFn) {
+/// Register a C widget type with what it offers for selection, and
+/// whether it takes typed text.
+fn register(ctx: RfContext, name: &str, label: &str, kind: RfWidgetSelectKind, copy: RfWidgetCopyFn, event: RfWidgetEventFn, takes_text: bool) {
     let select = RfNativeWidgetSelectInfo { sType: RF_STRUCTURE_TYPE_NATIVE_WIDGET_SELECT_INFO, pNext: std::ptr::null(), kind, copy };
     let mut native: RfNativeWidgetInfo = unsafe { std::mem::zeroed() };
     native.sType = RF_STRUCTURE_TYPE_NATIVE_WIDGET_INFO;
@@ -108,6 +109,7 @@ fn register(ctx: RfContext, name: &str, label: &str, kind: RfWidgetSelectKind, c
     native.measure = Some(measure);
     native.paint = Some(paint);
     native.event = event;
+    native.takesText = takes_text as RfBool32;
     let field = |name: &str, value: RfValue| RfField { name: name.as_ptr() as *const c_char, nameLength: name.len(), value };
     let defaults = [
         field("focusable", RfValue { r#type: RF_VALUE_TYPE_BOOL, unit: 0, integer: 1, number: [0.0; 4], string: std::ptr::null(), stringLength: 0 }),
@@ -129,8 +131,8 @@ fn make() -> Context {
     let ci = RfContextCreateInfo { sType: RF_STRUCTURE_TYPE_CONTEXT_CREATE_INFO, pNext: std::ptr::null(), apiVersion: RF_HEADER_VERSION, workerThreads: 1, loadDefaultFonts: 1 };
     let mut ctx: RfContext = std::ptr::null_mut();
     assert_eq!(unsafe { rfCreateContext(&ci, &mut ctx) }, RF_SUCCESS);
-    register(ctx, "c-chip", "Chip", RF_WIDGET_SELECT_WHOLE, Some(copy_chip), None);
-    register(ctx, "c-field", "Field", RF_WIDGET_SELECT_OWN, Some(copy_field), Some(event_field));
+    register(ctx, "c-chip", "Chip", RF_WIDGET_SELECT_WHOLE, Some(copy_chip), None, false);
+    register(ctx, "c-field", "Field", RF_WIDGET_SELECT_OWN, Some(copy_field), Some(event_field), true);
     Context(ctx)
 }
 
@@ -176,6 +178,21 @@ fn a_c_widget_copies_through_the_engine() {
     assert_eq!(ui.selected_text().as_deref(), Some("field text"));
 }
 
+#[test]
+fn a_c_widget_takes_text_only_when_it_says_so() {
+    let mut c = make();
+    let ui = &mut *c;
+    let root = ui.load_markup(r#"<box><c-chip id="chip"/><c-field id="field"/></box>"#).unwrap();
+    ui.set_root(root).unwrap();
+    ui.update(400.0, 300.0);
+    // takesText 0: the keys stay shortcuts of the app
+    ui.focus(ui.find("chip"));
+    assert!(ui.native_focused() && !ui.takes_text());
+    // takesText 1: the app loop passes typed text on
+    ui.focus(ui.find("field"));
+    assert!(ui.takes_text());
+}
+
 /// The checklist from C (rfCheckNativeWidgets): the setup registers the
 /// types in each new context; a type without a name for screen readers is
 /// a problem of the screen reader rule.
@@ -184,7 +201,7 @@ fn a_c_widget_copies_through_the_engine() {
 fn the_checklist_runs_from_c() {
     unsafe extern "C" fn setup(user: *mut c_void, ctx: RfContext) -> RfResult {
         let label = if user.is_null() { "Chip" } else { "" };
-        register(ctx, "c-chip", label, RF_WIDGET_SELECT_WHOLE, Some(copy_chip), None);
+        register(ctx, "c-chip", label, RF_WIDGET_SELECT_WHOLE, Some(copy_chip), None, false);
         RF_SUCCESS
     }
     let app = make();

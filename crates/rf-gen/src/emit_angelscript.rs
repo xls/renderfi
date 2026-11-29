@@ -1381,6 +1381,7 @@ fn widget_glue(spec: &Spec, regs: &mut Regs) -> String {
     let mut o = String::new();
     let mut decls = Vec::new();
     let mut fill = String::new();
+    fill.push_str(WIDGET_FLAG_READER);
     let tables: Vec<&Struct> = std::iter::once(main).chain(chained.iter().copied()).collect();
     let _ = writeln!(fill, "inline void fillWidgetTables(WidgetTables& t, TypeSlot* slot) {{");
     let mut idx = 0usize;
@@ -1432,6 +1433,20 @@ fn widget_glue(spec: &Spec, regs: &mut Regs) -> String {
         let _ = writeln!(fill, "    if ({}) {{ *next = &t.c{ti}; next = &t.c{ti}.pNext; }}", set.join(" || "));
     }
     fill.push_str("    (void)next;\n}\n\n");
+    // A flag field of the main struct (RfBool32, as takesText) is read once, at
+    // registration, from an optional `bool name()` method of the class: the
+    // answer of a temporary object. No method or a failed call: 0.
+    let _ = writeln!(fill, "inline void fillWidgetFlags(WidgetTables& t, TypeSlot* slot) {{\n    (void)t;\n    (void)slot;");
+    for f in main.fields.iter().filter(|f| f.ty.base == "RfBool32" && f.ty.ptr == 0 && !is_cb(spec, f)) {
+        regs.methods.push((
+            "NativeWidget".into(),
+            format!("bool {}()", f.name),
+            String::new(),
+            one_line(&format!("Optional, read once when the type is registered (from a temporary object of the class). {}", f.doc)),
+        ));
+        let _ = writeln!(fill, "    t.main.{n} = readWidgetFlag(slot->type, \"bool {n}()\");\n    slot->flags[\"{n}\"] = t.main.{n} != 0;", n = f.name);
+    }
+    fill.push_str("}\n\n");
     let mut head = String::new();
     let _ = writeln!(head, "// ---- native widgets written in script ----\n\nconstexpr size_t kWidgetMethodCount = {idx};\nconst char* const kWidgetMethods[kWidgetMethodCount] = {{");
     for d in &decls {
@@ -1699,6 +1714,15 @@ const DocEntry kDocs[] = {
     return k;
 }
 
+bool widgetFlag(asIScriptEngine* engine, RfContext context, const std::string& type, const std::string& flag) {
+    Runtime* rt = static_cast<Runtime*>(engine->GetUserData(kUserData));
+    if (!rt) return false;
+    auto t = rt->widgetTypes.find({context, type});
+    if (t == rt->widgetTypes.end()) return false;
+    auto f = t->second->flags.find(flag);
+    return f != t->second->flags.end() && f->second;
+}
+
 ");
     o
 }
@@ -1733,6 +1757,11 @@ struct WidgetMethod {
 /// The methods of a native widget class (`create` and the callbacks of the
 /// spec), for editors: what a widget class can implement.
 const WidgetMethod* widgetMethods(size_t* count);
+
+/// A flag of the native widget info that the script class set with a method
+/// (`takesText`), as it was read when `registerWidget` ran for `type` in
+/// `context`. False for an unknown type or flag.
+bool widgetFlag(asIScriptEngine* engine, RfContext context, const std::string& type, const std::string& flag);
 "#;
 
 fn predefined(regs: &Regs) -> String {
@@ -1945,6 +1974,8 @@ struct TypeSlot {
     asITypeInfo* type = nullptr;
     asIScriptFunction* create = nullptr;
     std::vector<asIScriptFunction*> methods;
+    // the flag fields of the widget info (takesText), as the class answered
+    std::map<std::string, bool> flags;
     uint32_t generation = 0;
 };
 
@@ -2411,6 +2442,26 @@ void g_setComputed(asIScriptGeneric* gen) {
 
 "#;
 
+// Reads a `bool name()` method of a widget class on a temporary object.
+const WIDGET_FLAG_READER: &str = r#"inline RfBool32 readWidgetFlag(asITypeInfo* type, const char* decl) {
+    asIScriptFunction* fn = type ? type->GetMethodByDecl(decl) : nullptr;
+    if (!fn) return 0;
+    asIScriptObject* obj = static_cast<asIScriptObject*>(type->GetEngine()->CreateScriptObject(type));
+    if (!obj) return 0;
+    RfBool32 out = 0;
+    {
+        ScriptCall call(fn);
+        if (call.ctx) {
+            call.ctx->SetObject(obj);
+            if (call.run()) out = call.ctx->GetReturnByte() ? 1 : 0;
+        }
+    }
+    obj->Release();
+    return out;
+}
+
+"#;
+
 const REGISTER_WIDGET: &str = r#"// Context.registerWidget(const TypeCreateInfo &in info, const string &in className)
 void g_registerWidget(asIScriptGeneric* gen) {
     RfContext self = static_cast<RfContext>(gen->GetObject());
@@ -2440,6 +2491,7 @@ void g_registerWidget(asIScriptGeneric* gen) {
     for (size_t i = 0; i < kWidgetMethodCount; i++) slot->methods[i] = type->GetMethodByDecl(kWidgetMethods[i]);
     WidgetTables tables;
     fillWidgetTables(tables, slot);
+    fillWidgetFlags(tables, slot);
     Scratch s;
     RfTypeCreateInfo c{};
     toC(info, c, s);
@@ -2543,6 +2595,18 @@ mod tests {
 
     /// A function with `feature=` is registered only when rfGetFeatures
     /// has its bit (or the host asks for all); the others always.
+    #[test]
+    fn a_widget_class_may_say_it_takes_text() {
+        let root = crate::workspace_root();
+        let spec = crate::load_spec(&root).unwrap();
+        let out = generate(&spec);
+        assert!(out.source.contains("t.main.takesText = readWidgetFlag(slot->type, \"bool takesText()\");"), "the flag is read from the class");
+        assert!(out.source.contains("{\"takesText\", \"bool takesText()\","), "editors list it as an optional method");
+        assert!(out.predefined.contains("bool takesText();"), "as.predefined declares it");
+        // it is a flag read once, not a callback slot
+        assert!(!out.source.contains("w_takesText"));
+    }
+
     #[test]
     fn functions_of_features_are_registered_when_present() {
         let root = crate::workspace_root();

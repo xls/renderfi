@@ -436,8 +436,8 @@ impl<U: WindowUi> AppWindow<U> {
                 self.ui.ui_mut().set_modifiers(key_mods(key, *pressed, *mods));
                 map_event(event).map(|i| self.ui.input(i)).unwrap_or_default()
             }
-            // typed text only goes to a text field or a native widget (a code editor)
-            pf::Event::Text { .. } if self.ui.ui().editing().is_none() && !self.ui.ui().native_focused() => Vec::new(),
+            // typed text only goes to a node that takes it (Ui::takes_text)
+            pf::Event::Text { .. } if !self.ui.ui().takes_text() => Vec::new(),
             _ => {
                 let mut actions = map_event(event).map(|i| self.ui.input(i)).unwrap_or_default();
                 answer_drag(self.ui.ui(), &mut self.window, event);
@@ -600,7 +600,7 @@ pub(crate) fn key_mods(key: &pf::Key, pressed: bool, mods: pf::Modifiers) -> Mod
 /// After a window was drawn: its input method, cursor and warnings follow
 /// the UI.
 pub(crate) fn follow_ui(ui: &mut Ui, window: &mut pf::Window, last_cursor: &mut pf::CursorIcon) {
-    window.set_ime_allowed(ui.editing().is_some() || ui.native_focused());
+    window.set_ime_allowed(ui.takes_text());
     if let Some(r) = ui.ime_area() {
         window.set_ime_cursor_area(r.x, r.y, r.width, r.height);
     }
@@ -1768,7 +1768,7 @@ pub fn has_primary_selection(platform: &pf::Platform) -> bool {
 pub fn is_edit_key(ui: &Ui, event: &pf::Event) -> bool {
     let pf::Event::Key { key, pressed: true, mods, .. } = event else { return false };
     let Some(key) = map_key(key) else { return false };
-    (ui.editing().is_some() || ui.focused().is_some_and(|f| ui.is_editable(f))) && ui.edit_command_of(&key, map_mods(*mods)).is_some()
+    (ui.takes_text() || ui.focused().is_some_and(|f| ui.is_editable(f))) && ui.edit_command_of(&key, map_mods(*mods)).is_some()
 }
 
 /// Desktop services (see `rf_services`) whose answers wake

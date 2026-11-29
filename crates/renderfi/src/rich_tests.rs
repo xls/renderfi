@@ -402,6 +402,126 @@ fn ime_preedit_shows_and_commits() {
     assert_eq!(markup(&ui, ed), "<p>a\u{65e5}\u{672c}b</p>");
 }
 
+// ---- value styles: color, highlight, font size, font ------------------------
+
+fn value(ui: &mut Ui, ed: NodeId, c: TextCommand, text: &str) -> Vec<Action> {
+    ui.text_edit(&TextEditInfo { node: Some(ed), command: c, text, level: 0 }).unwrap()
+}
+
+#[test]
+fn color_highlight_size_and_font_on_the_selection() {
+    let (mut ui, ed) = editor("<p>one two three</p>");
+    select(&mut ui, ed, (0, 4), (0, 7));
+    let out = value(&mut ui, ed, TextCommand::TextColor, "red");
+    assert!(out.iter().any(|a| a.payload.as_str() == Some("formatFontColor")), "{out:?}");
+    assert_eq!(markup(&ui, ed), "<p>one <span style=\"color: #ff0000\">two</span> three</p>");
+    // the nodes: a span with the color
+    ui.update(800.0, 600.0);
+    let span = ui.select("#ed span").unwrap()[1];
+    assert_eq!(ui.get(span, "text").unwrap().as_str(), Some("two"));
+    assert_eq!(ui.computed(span, "color"), Some(crate::Value::Color(0xFFFF_0000)));
+    value(&mut ui, ed, TextCommand::Highlight, "#ffff00");
+    value(&mut ui, ed, TextCommand::FontSize, "18px");
+    value(&mut ui, ed, TextCommand::FontFamily, "Georgia, serif");
+    let m = "<p>one <span style=\"color: #ff0000; background-color: #ffff00; font-size: 18px; font-family: Georgia, serif\">two</span> three</p>";
+    assert_eq!(markup(&ui, ed), m);
+    let f = ui.text_format(Some(ed)).unwrap();
+    assert_eq!((f.marks.color, f.marks.background, f.marks.font_size, f.marks.font_family.as_deref()), (Some(0xFFFF_0000), Some(0xFFFF_FF00), Some(1800), Some("Georgia, serif")));
+    assert_eq!(f.mixed, crate::MixedStyles::default());
+    // the highlight toggles: the same color again takes it away
+    value(&mut ui, ed, TextCommand::Highlight, "yellow");
+    assert!(ui.text_format(Some(ed)).unwrap().marks.background.is_none());
+    // an empty value takes a style away; a value that does not parse changes nothing
+    value(&mut ui, ed, TextCommand::FontFamily, "");
+    assert!(value(&mut ui, ed, TextCommand::TextColor, "not-a-color").is_empty());
+    assert!(value(&mut ui, ed, TextCommand::FontSize, "2em").is_empty());
+    assert_eq!(markup(&ui, ed), "<p>one <span style=\"color: #ff0000; font-size: 18px\">two</span> three</p>");
+    // remove the format takes all of it away
+    cmd(&mut ui, TextCommand::RemoveFormat);
+    assert_eq!(markup(&ui, ed), "<p>one two three</p>");
+}
+
+#[test]
+fn a_mixed_color_shows_as_mixed() {
+    let (mut ui, ed) = editor("<p><span style=\"color: red\">ab</span>cd<span style=\"color: blue; font-size: 16px\">ef</span></p>");
+    // over red and blue: mixed
+    select(&mut ui, ed, (0, 0), (0, 6));
+    let f = ui.text_format(Some(ed)).unwrap();
+    assert!(f.mixed.color && f.mixed.font_size && !f.mixed.background, "{:?}", f.mixed);
+    assert_eq!(f.marks.color, None);
+    // in the red part: red, not mixed
+    select(&mut ui, ed, (0, 0), (0, 2));
+    let f = ui.text_format(Some(ed)).unwrap();
+    assert_eq!((f.marks.color, f.mixed.color), (Some(0xFFFF_0000), false));
+    // the caret after the blue text: typing gives blue in 16px
+    caret(&mut ui, ed, 0, 6);
+    let f = ui.text_format(Some(ed)).unwrap();
+    assert_eq!((f.marks.color, f.marks.font_size), (Some(0xFF00_00FF), Some(1600)));
+    typ(&mut ui, "g");
+    assert_eq!(markup(&ui, ed), "<p><span style=\"color: #ff0000\">ab</span>cd<span style=\"color: #0000ff; font-size: 16px\">efg</span></p>");
+    // a color for the caret goes to the next typed text
+    caret(&mut ui, ed, 0, 4);
+    value(&mut ui, ed, TextCommand::TextColor, "#00ff00");
+    assert_eq!(ui.text_format(Some(ed)).unwrap().marks.color, Some(0xFF00_FF00));
+    typ(&mut ui, "X");
+    assert_eq!(markup(&ui, ed), "<p><span style=\"color: #ff0000\">ab</span>cd<span style=\"color: #00ff00\">X</span><span style=\"color: #0000ff; font-size: 16px\">efg</span></p>");
+}
+
+#[test]
+fn color_changes_undo_and_redo_as_one_step() {
+    let (mut ui, ed) = editor("<p>one two</p><p>three</p>");
+    select(&mut ui, ed, (0, 4), (1, 3));
+    // a color picker sends a color for each move: one undo step
+    for c in ["#100000", "#200000", "#300000"] {
+        value(&mut ui, ed, TextCommand::TextColor, c);
+    }
+    let colored = "<p>one <span style=\"color: #300000\">two</span></p><p><span style=\"color: #300000\">thr</span>ee</p>";
+    assert_eq!(markup(&ui, ed), colored);
+    value(&mut ui, ed, TextCommand::Highlight, "#ffff0080");
+    let both = "<p>one <span style=\"color: #300000; background-color: #ffff0080\">two</span></p><p><span style=\"color: #300000; background-color: #ffff0080\">thr</span>ee</p>";
+    assert_eq!(markup(&ui, ed), both);
+    cmd(&mut ui, TextCommand::Undo);
+    assert_eq!(markup(&ui, ed), colored, "the highlight is a step of its own");
+    cmd(&mut ui, TextCommand::Undo);
+    assert_eq!(markup(&ui, ed), "<p>one two</p><p>three</p>", "the three colors are one step");
+    cmd(&mut ui, TextCommand::Redo);
+    assert_eq!(markup(&ui, ed), colored);
+    cmd(&mut ui, TextCommand::Redo);
+    assert_eq!(markup(&ui, ed), both);
+}
+
+#[test]
+fn colors_round_trip_and_come_with_a_paste() {
+    // the markup out and in again
+    let src = "<p>a <span style=\"color: #e5534b; background-color: #fff3a080; font-size: 13.5px; font-family: &quot;Times New Roman&quot;, serif\"><strong>b</strong></span> c</p>";
+    let blocks = from_markup(src, false);
+    let a = blocks[0].text.attrs_at(3);
+    assert_eq!((a.color, a.background, a.font_size, a.font_family.as_deref(), a.bold), (Some(0xFFE5_534B), Some(0x80FF_F3A0), Some(1350), Some("\"Times New Roman\", serif"), true));
+    assert_eq!(to_markup(&blocks), src);
+    // the HTML of other apps: mark, font, and styles in pt
+    let blocks = from_markup("<p><mark>hi</mark> <font color=\"green\" face=\"Arial\">there</font> <span style=\"font-size: 12pt; background: rgb(0, 0, 255)\">you</span></p>", false);
+    let t = &blocks[0].text;
+    assert_eq!(t.attrs_at(1).background, Some(0xFFFF_FF00));
+    assert_eq!((t.attrs_at(4).color, t.attrs_at(4).font_family.as_deref()), (Some(0xFF00_8000), Some("Arial")));
+    assert_eq!((t.attrs_at(11).font_size, t.attrs_at(11).background), (Some(1600), Some(0xFF00_00FF)));
+    // a paste keeps the colors; a plain paste does not
+    let (mut ui, ed) = editor("<p>x</p>");
+    caret(&mut ui, ed, 0, 1);
+    ui.paste(Some("red"), Some("<span style=\"color: red\">red</span>"));
+    assert_eq!(markup(&ui, ed), "<p>x<span style=\"color: #ff0000\">red</span></p>");
+    caret(&mut ui, ed, 0, 0);
+    cmd(&mut ui, TextCommand::PastePlain);
+    ui.paste(Some("blue"), Some("<span style=\"color: blue\">blue</span>"));
+    assert_eq!(markup(&ui, ed), "<p>bluex<span style=\"color: #ff0000\">red</span></p>");
+    // the content read from the nodes keeps the colors (no HTML preset)
+    let mut ui = Ui::with_threads(1);
+    let root = ui.load_markup(r#"<box><box id="ed" contenteditable="true" style="display: block"><text>a<span style="color: #ff0000; font-size: 20px">b</span></text></box></box>"#).unwrap();
+    ui.set_root(root).unwrap();
+    ui.update(400.0, 300.0);
+    let ed = ui.find("ed").unwrap();
+    assert_eq!(markup(&ui, ed), "<p>a<span style=\"color: #ff0000; font-size: 20px\">b</span></p>");
+}
+
 // ---- the clipboard ---------------------------------------------------------------
 
 #[test]
