@@ -1470,6 +1470,11 @@ impl Animator {
         // (a target style is read when a transition starts: it holds its shared values)
         rf_core::style::TextStyle::pin(cs.text.handles());
         if let Some(old) = self.targets.insert(node, cs.clone()) {
+            // a size that slides to `auto` is measured with the end style:
+            // another end style (a new padding) measures it again
+            if self.tracks.get(&node).is_some_and(|ts| ts.iter().any(|t| !t.pending && is_size(t.field) && t.end == Val::D(Dimension::Auto))) && !self.pending.contains(&node) && *cs != old {
+                self.pending.push(node);
+            }
             rf_core::style::TextStyle::unpin(old.text.handles());
         }
     }

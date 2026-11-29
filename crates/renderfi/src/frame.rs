@@ -755,6 +755,10 @@ pub(crate) struct FrameState {
     /// The nodes that joined the top layer in this style pass: several
     /// get their numbers in tree order, whatever order they were styled in.
     top_joined: Vec<NodeId>,
+    /// Nodes that were hidden (`display: none` here or above) and are not
+    /// any more, or the other way, in this style pass, whose children were
+    /// not styled for it: the flag of the nodes below follows after the pass.
+    hidden_flips: Vec<NodeId>,
     /// A disabled node with a `cursor` of its own was styled (ever): only
     /// then the cursor is looked up under the pointer a second time.
     disabled_cursors: bool,
@@ -5626,6 +5630,9 @@ impl FrameState {
                 (l.inert, l.modal) = (inert, modal);
                 l.transform_animating = transform_animating;
                 l.layout_animating = layout_animating;
+                if l.hidden != hidden && !starting {
+                    self.hidden_flips.push(id);
+                }
                 l.hidden = hidden;
                 // (what can be seen where: a transform, a clip, `visibility`, the paint order)
                 if !equal && (l.style.paint.transform != cs.paint.transform || l.style.paint.clip != cs.paint.clip || l.style.text.hidden != cs.text.hidden || (l.style.z_index, l.style.sticky) != (cs.z_index, cs.sticky)) {
@@ -5970,6 +5977,24 @@ impl FrameState {
         // keep the UI animating: see `sleep_pass`)
         let awake = any_running && (self.asleep.is_empty() || self.ran.iter().any(|n| !self.asleep.contains(n)));
         self.animating = awake || self.code_moves.any_moving();
+        // a node that was hidden and shows now (or the other way): the nodes
+        // below it that were not styled again get the flag (a transition of
+        // one of them later must know that it was shown or hidden)
+        while let Some(id) = self.hidden_flips.pop() {
+            let mut stack: Vec<(NodeId, bool)> = match self.layout(id) {
+                Some(l) => ctx.node(id).map_or(Vec::new(), |n| n.children.iter().map(|&c| (c, l.hidden)).collect()),
+                None => Vec::new(),
+            };
+            while let Some((c, above)) = stack.pop() {
+                let Some(l) = c.index().and_then(|i| self.layouts.get_mut(i)).and_then(|l| l.as_mut()).filter(|l| l.id == c) else { continue };
+                let hidden = above || l.style.layout.display == L::Display::None;
+                if l.hidden == hidden {
+                    continue;
+                }
+                l.hidden = hidden;
+                stack.extend(ctx.node(c).map_or(&[][..], |n| &n.children).iter().map(|&k| (k, hidden)));
+            }
+        }
         // nodes that joined the top layer together: the later in tree order
         // is drawn on top (a full style pass and one of only what changed
         // style them in other orders)

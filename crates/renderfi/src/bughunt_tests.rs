@@ -764,6 +764,24 @@ fn a_custom_property_transition_ends_on_the_value_as_written() {
     assert_eq!(ui.frame.css_var(root, "--tint"), Some("#204060"));
 }
 
+/// A node that shows again (`display: none` goes) tells the nodes below
+/// it, also those it does not style again: a transition of one of them
+/// later starts from what it showed, it does not appear. (Found by the
+/// random test with `RF_CASES=3000`, case 118.)
+#[test]
+fn nodes_below_a_node_that_shows_again_know_it() {
+    let root = NodeId(4294967297);
+    same_after(&[
+        Step::Op(Op::Toggle(root, "hide")),
+        Step::Op(Op::Toggle(root, "t-all")),
+        Step::Update,
+        Step::Op(Op::Toggle(root, "g2")),
+        Step::Update,
+        Step::Op(Op::Toggle(root, "a-pad")),
+        Step::Update,
+    ]);
+}
+
 /// A sticky node inside a layer (here `mix-blend-mode`) is drawn where
 /// it sticks now: the kept picture of the layer is not used when the
 /// boxes around it moved. (Found by the random test with `RF_SEED=33`,
