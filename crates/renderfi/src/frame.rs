@@ -1046,7 +1046,11 @@ pub(crate) fn transition_text(ctx: &Context, id: NodeId, sheet: Option<&Sheet>) 
     let values: &[(Atom, Value)] = sheet.map_or(&[], |s| &s.values);
     let node_props = ctx.node(id).map_or(&[][..], |n| &n.props);
     let (mut base, mut parts) = (None, false);
-    for (a, v) in values.iter().chain(node_props) {
+    let in_order: Box<dyn Iterator<Item = &(Atom, Value)>> = match sheet {
+        Some(s) => Box::new(s.in_order(node_props)),
+        None => Box::new(node_props.iter()),
+    };
+    for (a, v) in in_order {
         match own_prop(*a) {
             Some(OWN_TRANSITION) => base = Some(v),
             Some(OWN_TRANSITION_PARTS) => parts = true,
@@ -1084,7 +1088,7 @@ fn own_prop(a: Atom) -> Option<usize> {
 
 /// A node's values and variables with its moving custom properties in
 /// place (see `FrameState::move_vars`).
-type Moved = (Arc<[(Atom, Value)]>, Arc<Vars>);
+type Moved = (Arc<[(Atom, Value)]>, usize, Arc<Vars>);
 
 /// What the stylesheets give one node: the cascade's values, converted.
 /// Valid while the node matches the same rules under the same variables.
@@ -1096,10 +1100,32 @@ pub(crate) struct Sheet {
     rules: Box<[u32]>,
     ty: TypeId,
     values: Box<[(Atom, Value)]>,
+    /// `values[important..]` come from `!important` declarations: they
+    /// win over what is set on the node itself.
+    important: usize,
     /// The parent's variables the values were made with.
     parent_vars: Arc<Vars>,
     /// The node's own variables.
     vars: Arc<Vars>,
+}
+
+impl Sheet {
+    /// The sheet's values and the node's own (`set`) in the order in which
+    /// they apply: the later ones win.
+    fn in_order<'a>(&'a self, set: &'a [(Atom, Value)]) -> impl Iterator<Item = &'a (Atom, Value)> {
+        let (normal, important) = self.values.split_at(self.important);
+        normal.iter().chain(set).chain(important)
+    }
+
+    /// The winning value the sheet gives `prop`.
+    fn value(&self, prop: Atom) -> Option<&Value> {
+        self.values.iter().rev().find(|(a, _)| *a == prop).map(|(_, v)| v)
+    }
+
+    /// The sheet's `!important` value of `prop`.
+    fn important_value(&self, prop: Atom) -> Option<&Value> {
+        self.values[self.important..].iter().rev().find(|(a, _)| *a == prop).map(|(_, v)| v)
+    }
 }
 
 /// The last style computed per node type and sheet, with what it was
@@ -1245,7 +1271,7 @@ struct StylePass<'a, 'i> {
     memo: MatchMemo,
     base: usize,
     /// Scratch for the cascade.
-    decls: Vec<(&'a str, Cow<'a, str>)>,
+    decls: Vec<rf_markup::Won<'a>>,
     rules: Vec<(u64, u32)>,
     warnings: Vec<String>,
     /// The styled nodes with the style each had before (None: a new node).
@@ -2662,14 +2688,76 @@ pub(crate) static NO_CONTAINERS: std::sync::LazyLock<Containers> = std::sync::La
 const CONTAINER_PASSES: usize = 8;
 
 /// A keyword every property takes: 0 `inherit`, 1 `initial`, 2 `unset`,
-/// 3 `revert` (and `revert-layer`).
+/// 3 `revert` (and `revert-layer`: the cascade has rolled it back, so
+/// one that is left has no layer below).
 #[inline]
 fn css_wide(v: &str) -> Option<u8> {
-    let b = v.as_bytes();
-    if !(5..=12).contains(&b.len()) || !matches!(b[0] | 0x20, b'i' | b'u' | b'r') {
-        return None;
-    }
-    ["inherit", "initial", "unset", "revert", "revert-layer"].iter().position(|k| v.eq_ignore_ascii_case(k)).map(|i| i.min(3) as u8)
+    use rf_markup::CssWide as W;
+    rf_markup::css_wide(v).map(|w| match w {
+        W::Inherit => 0,
+        W::Initial => 1,
+        W::Unset => 2,
+        W::Revert | W::RevertLayer => 3,
+    })
+}
+
+/// `name` is a CSS property: one of the base `node` type, and not an
+/// attribute, a handler or a property for accessibility.
+pub(crate) fn is_css_property(ctx: &Context, name: &str) -> bool {
+    let base = ctx.registry().node_type().and_then(|t| ctx.registry().get(t));
+    let known = ctx.lookup_atom(name).is_some_and(|a| base.is_some_and(|b| b.property(a).is_some()));
+    known && (matches!(name, "direction" | "unicode-bidi") || !outside_all(name))
+}
+
+/// The properties of the base `node` type that `all` does not set: the
+/// ones that are no CSS (attributes, handlers, accessibility), and
+/// `direction` and `unicode-bidi`.
+fn outside_all(name: &str) -> bool {
+    matches!(
+        name,
+        "direction"
+            | "unicode-bidi"
+            | "id"
+            | "dir"
+            | "lang"
+            | "class"
+            | "slot"
+            | "part"
+            | "disabled"
+            | "draggable"
+            | "checked"
+            | "debug-only"
+            | "editor-only"
+            | "role"
+            | "label"
+            | "label-key"
+            | "value-text"
+            | "level"
+            | "expanded"
+            | "selected"
+            | "inert"
+            | "modal"
+            | "top-layer"
+            | "active-descendant"
+            | "labelled-by"
+            | "controls"
+            | "caret-offset"
+            | "row-count"
+            | "col-count"
+            | "row-index"
+            | "col-index"
+            | "focusable"
+            | "drop-accept"
+            | "in-view"
+            | "content-width"
+            | "content-height"
+            | "validity"
+            | "described-by"
+            | "scroll-drag"
+    ) || name.starts_with("on-")
+        || name.starts_with("drag-")
+        || name.starts_with("gesture-")
+        || name.starts_with("intersect-")
 }
 
 impl<'a> El<'a> {
@@ -3812,7 +3900,7 @@ impl FrameState {
     pub fn sheet_value(&self, node: NodeId, prop: Atom) -> Option<&Value> {
         let sheet = self.sheets.get(node.index()?)?.as_ref()?;
         self.layout(node)?;
-        sheet.values.iter().find(|(a, _)| *a == prop).map(|(_, v)| v)
+        sheet.value(prop)
     }
 
     /// Let go of the shared values the styles of the boxes hold (see
@@ -4427,7 +4515,7 @@ impl FrameState {
             }
             return sheet;
         }
-        let (own_vars, vals, inherits) = match &press {
+        let (own_vars, important, vals, inherits) = match &press {
             None => {
                 let mut decls = std::mem::take(&mut pass.decls);
                 let out = self.cascade_values(ctx, index, &matched, &[], parent_vars, node, ty, &mut pass.warnings, &mut decls);
@@ -4443,7 +4531,7 @@ impl FrameState {
         }
         // a node without its own variables shares its parent's map
         let vars = own_vars.map_or_else(|| parent_vars.clone(), Arc::new);
-        let sheet = Arc::new(Sheet { rules: matched.iter().map(|m| m.1).collect(), ty, values: vals.into(), parent_vars: parent_vars.clone(), vars });
+        let sheet = Arc::new(Sheet { rules: matched.iter().map(|m| m.1).collect(), ty, values: vals.into(), important, parent_vars: parent_vars.clone(), vars });
         pass.rules = matched;
         // (a value read from a node above is this node's alone)
         if !inherits && press.is_none() {
@@ -4474,11 +4562,12 @@ impl FrameState {
         }
         let ty = ctx.node(node).map_or(TypeId(0), |n| n.ty);
         let mut decls = Vec::new();
-        let (_, values, _) = self.cascade_values(ctx, index, &matched, &[], &parent.vars, node, ty, &mut pass.warnings, &mut decls);
+        let own = self.press.get(&node).cloned();
+        let (_, important, values, _) = self.cascade_values(ctx, index, &matched, own.as_deref().unwrap_or(&[]), &parent.vars, node, ty, &mut pass.warnings, &mut decls);
         let rem = if node == pass.root { f32::NAN } else { self.root_font };
         let mut env = rf_core::LenEnv::new(0.0, rem, pass.viewport);
         env.dark = pass.inputs.dark;
-        Some(style::compute_layered_own(ctx, node, &parent.text, &values, &env, &mut pass.warnings, &mut |_, _| {}))
+        Some(style::compute_layered_split(ctx, node, &parent.text, &values, important, &env, &mut pass.warnings, &mut |_, _| {}))
     }
 
     /// One declaration the cascade gave `node` (of type `ty`), converted to
@@ -4486,6 +4575,10 @@ impl FrameState {
     /// value is read from a node above.
     #[allow(clippy::too_many_arguments)]
     fn convert_decl(&mut self, ctx: &Context, node: NodeId, ty: TypeId, name: &str, value: Cow<str>, warnings: &mut Vec<String>, inherits: &mut bool, vals: &mut Vec<(Atom, Value)>) {
+        if name == "all" {
+            self.all_values(ctx, node, &value, warnings, inherits, vals);
+            return;
+        }
         let atom = match self.names.get(name) {
             Some(a) => *a,
             None => {
@@ -4540,6 +4633,27 @@ impl FrameState {
         }
     }
 
+    /// `all: <keyword>`: the keyword for every CSS property of the base
+    /// `node` type (see `outside_all`). The declarations after it in the
+    /// cascade's list win over these values.
+    fn all_values(&mut self, ctx: &Context, node: NodeId, value: &str, warnings: &mut Vec<String>, inherits: &mut bool, vals: &mut Vec<(Atom, Value)>) {
+        let Some(keyword) = css_wide(value) else {
+            warnings.push(format!("CSS: all: {value}: only inherit, initial, unset, revert and revert-layer"));
+            return;
+        };
+        // revert: as if nothing were declared (the cascade has dropped what came before)
+        if keyword == 3 {
+            return;
+        }
+        let Some(base) = ctx.registry().node_type().and_then(|t| ctx.registry().get(t)) else { return };
+        let names: Vec<Atom> = base.props.iter().map(|p| p.name).filter(|&a| ctx.atom_name(a).is_some_and(|n| !outside_all(&n))).collect();
+        for a in names {
+            if let Some(v) = self.wide_value(ctx, node, a, keyword, inherits) {
+                vals.push((a, v));
+            }
+        }
+    }
+
     /// Typed custom properties (`@property`) that move: in a transition of
     /// their own, or in keyframes that set them. Returns the node's values
     /// and variables with the moving values in place (the cascade again,
@@ -4582,8 +4696,8 @@ impl FrameState {
         let ty = ctx.node(id).map_or(TypeId(0), |n| n.ty);
         // (the press point first: the moving values are stronger)
         let strongest: Vec<Declaration> = self.press.get(&id).into_iter().flat_map(|p| p.iter().cloned()).chain(strongest).collect();
-        let (own, vals, _) = self.cascade_values(ctx, index, &matched, &strongest, &parent.vars, id, ty, &mut pass.warnings, &mut Vec::new());
-        Some((vals.into(), own.map_or_else(|| parent.vars.clone(), Arc::new)))
+        let (own, important, vals, _) = self.cascade_values(ctx, index, &matched, &strongest, &parent.vars, id, ty, &mut pass.warnings, &mut Vec::new());
+        Some((vals.into(), important, own.map_or_else(|| parent.vars.clone(), Arc::new)))
     }
 
     /// The cascade of the rules `matched` and the `inline` declarations
@@ -4601,15 +4715,20 @@ impl FrameState {
         node: NodeId,
         ty: TypeId,
         warnings: &mut Vec<String>,
-        decls: &mut Vec<(&'d str, Cow<'d, str>)>,
-    ) -> (Option<Vars>, Vec<(Atom, Value)>, bool) {
+        decls: &mut Vec<rf_markup::Won<'d>>,
+    ) -> (Option<Vars>, usize, Vec<(Atom, Value)>, bool) {
         let own = index.cascade_matched(matched, inline, parent_vars, decls);
         let mut vals = Vec::with_capacity(decls.len());
         let mut inherits = false;
-        for (name, value) in decls.drain(..) {
+        // (the important ones come last: see `cascade_matched`)
+        let mut important = usize::MAX;
+        for (name, value, imp) in decls.drain(..) {
+            if imp && important == usize::MAX {
+                important = vals.len();
+            }
             self.convert_decl(ctx, node, ty, name, value, warnings, &mut inherits, &mut vals);
         }
-        (own, vals, inherits)
+        (own, important.min(vals.len()), vals, inherits)
     }
 
     /// A press at the window point (x, y) on `node`: the nodes from it up
@@ -4639,13 +4758,22 @@ impl FrameState {
     /// below it are styled again. A node with no own custom property costs
     /// nothing: the map has no entry for it.
     pub(crate) fn set_own_var(&mut self, node: NodeId, name: &str, value: Option<&str>) {
+        self.set_own_decl(node, name, value, false);
+    }
+
+    /// Set a declaration of the node's own style (the `style` attribute)
+    /// that goes through the cascade, or take it away (None): a custom
+    /// property, a CSS-wide keyword (`color: inherit`), or an `!important`
+    /// one, which wins over `!important` rules. Plain values are set on
+    /// the node instead (`Ui::set_style`).
+    pub(crate) fn set_own_decl(&mut self, node: NodeId, name: &str, value: Option<&str>, important: bool) {
         let old = self.press.get(&node);
         if old.is_none() && value.is_none() {
             return;
         }
         let mut decls: Vec<Declaration> = old.map(|d| d.iter().filter(|d| d.name != name).cloned().collect()).unwrap_or_default();
         if let Some(v) = value {
-            decls.push(Declaration { name: name.into(), value: v.trim().to_string(), important: false, pos: Default::default() });
+            decls.push(Declaration { name: name.into(), value: v.trim().to_string(), important, pos: Default::default() });
         }
         if old.is_some_and(|o| **o == *decls) {
             return;
@@ -4657,11 +4785,24 @@ impl FrameState {
         self.press_dirty.push(node);
     }
 
+    /// The value of `prop` at `node` as of the last update: an
+    /// `!important` one of the sheets, else the one set on the node, else
+    /// the sheets' (not the type's default).
+    pub(crate) fn declared(&self, ctx: &Context, node: NodeId, prop: Atom) -> Option<Value> {
+        let sheet = self.sheets.get(node.index()?).and_then(Option::as_ref).filter(|_| self.layout(node).is_some());
+        sheet.and_then(|s| s.important_value(prop)).or_else(|| ctx.get_set(node, prop)).or_else(|| sheet.and_then(|s| s.value(prop))).cloned()
+    }
+
+    /// The node has declarations of its own that go through the cascade.
+    pub(crate) fn has_own_decls(&self, node: NodeId) -> bool {
+        !self.press.is_empty() && self.press.contains_key(&node)
+    }
+
     /// The custom properties of the node's own style: (name, value).
     pub(crate) fn own_vars(&self, node: NodeId) -> Vec<(String, String)> {
         match self.press.is_empty() {
             true => Vec::new(),
-            false => self.press.get(&node).map(|d| d.iter().map(|d| (d.name.clone(), d.value.clone())).collect()).unwrap_or_default(),
+            false => self.press.get(&node).map(|d| d.iter().filter(|d| d.name.starts_with("--")).map(|d| (d.name.clone(), d.value.clone())).collect()).unwrap_or_default(),
         }
     }
 
@@ -4696,14 +4837,24 @@ impl FrameState {
     /// The value `node` declares for `prop` (set on it, from the sheets, or
     /// its type's default); for an inherited property that it does not
     /// declare, what the nearest node above declares.
+    ///
+    /// A length in `em`, `ch` or `ex` is made px with the font size of the
+    /// node that declares it: CSS inherits the computed value, so the
+    /// font size of the node below does not count. (Percentages stay: in
+    /// CSS too they are computed values.)
     fn declared_above(&self, ctx: &Context, mut node: NodeId, prop: Atom, inherited: bool) -> Option<Value> {
         let node_type = ctx.registry().node_type();
         loop {
-            if let Some(v) = ctx.get_set(node, prop) {
-                return Some(v.clone());
-            }
             let sheet = node.index().and_then(|i| self.sheets.get(i)).and_then(Option::as_ref);
-            if let Some((_, v)) = sheet.and_then(|s| s.values.iter().find(|(x, _)| *x == prop)) {
+            if let Some(v) = sheet.and_then(|s| s.important_value(prop)).or_else(|| ctx.get_set(node, prop)).or_else(|| sheet.and_then(|s| s.value(prop))) {
+                use rf_core::LengthUnit as U;
+                if let Value::Length(l) = v
+                    && matches!(l.unit, U::Em | U::Ch | U::Ex)
+                    && let Some(font) = node.index().and_then(|i| self.layouts.get(i)?.as_ref()).filter(|l| l.id == node).map(|l| l.style.text.font_size)
+                {
+                    let per = if l.unit == U::Em { 1.0 } else { 0.5 };
+                    return Some(Value::Length(rf_core::Length::px(l.value * per * font)));
+                }
                 return Some(v.clone());
             }
             if !inherited {
@@ -4821,12 +4972,14 @@ impl FrameState {
             vars = old.clone();
         }
         let first: &[(Atom, Value)] = sheet.as_deref().map_or(&[], |s| &s.values);
+        let first_important = sheet.as_deref().map_or(0, |s| s.important);
         // The properties every node is asked for, found in one pass over
-        // the sheet's values and one over the node's own (which win); the
-        // type's defaults are kept per type.
+        // the sheet's values and one over the node's own (which win, but
+        // for the sheet's `!important` ones); the type's defaults are kept
+        // per type.
         let mut own: [Option<&Value>; OWN_PROPS.len()] = [None; OWN_PROPS.len()];
         let node_props = ctx.node(id).map_or(&[][..], |n| &n.props);
-        for (a, v) in first.iter().chain(node_props) {
+        for (a, v) in first[..first_important].iter().chain(node_props).chain(&first[first_important..]) {
             if let Some(k) = own_prop(*a) {
                 own[k] = Some(v);
             }
@@ -4855,11 +5008,12 @@ impl FrameState {
             true => None,
             false => self.move_vars(ctx, pass, id, parent, &vars, transition.as_ref(), animation.as_ref()),
         };
-        if let Some((_, moved_vars)) = &moved {
+        if let Some((_, _, moved_vars)) = &moved {
             vars = moved_vars.clone();
         }
-        let values: &[(Atom, Value)] = moved.as_ref().map_or(first, |(v, _)| v);
-        let lookup = |a: Atom| values.iter().find(|(x, _)| *x == a).map(|(_, v)| v.clone());
+        let values: &[(Atom, Value)] = moved.as_ref().map_or(first, |(v, _, _)| v);
+        let important = moved.as_ref().map_or(first_important, |m| m.1);
+        let lookup = |a: Atom| values.iter().rev().find(|(x, _)| *x == a).map(|(_, v)| v.clone());
         // (the root's own font size is its `rem`: see `compute_layered`)
         let rem = if id == pass.root { f32::NAN } else { self.root_font };
         let mut env = rf_core::LenEnv::new(0.0, rem, pass.viewport);
@@ -4884,7 +5038,7 @@ impl FrameState {
             None => {
                 let warned = pass.warnings.len();
                 let computed = &mut self.computed;
-                let mut cs = Arc::new(style::compute_layered_own(ctx, id, &parent.text, values, &env, &mut pass.warnings, &mut |a, used| computed.learn(a, used)));
+                let mut cs = Arc::new(style::compute_layered_split(ctx, id, &parent.text, values, important, &env, &mut pass.warnings, &mut |a, used| computed.learn(a, used)));
                 // (the first node of a kind teaches which of its values are style properties)
                 if alike && pass.warnings.len() == warned && self.computed.plain(node_props) {
                     // (one copy: the style the last node of this kind got, when it is the same)
@@ -4928,7 +5082,8 @@ impl FrameState {
             }
         }
         // set on the node, else CSS, else the node type's own default
-        let explicit = |a: Atom| ctx.get_set(id, a).cloned().or_else(|| lookup(a)).or_else(|| ctx.type_default(id, a));
+        let important_value = |a: Atom| values[important..].iter().rev().find(|(x, _)| *x == a).map(|(_, v)| v.clone());
+        let explicit = |a: Atom| important_value(a).or_else(|| ctx.get_set(id, a).cloned()).or_else(|| lookup(a)).or_else(|| ctx.type_default(id, a));
         let now = pass.inputs.now;
         let (mut transform_animating, mut origin_animated, mut layout_animating) = (false, false, false);
         let no_transform = cs.paint.transform.is_none();
@@ -4954,13 +5109,8 @@ impl FrameState {
                     .layout(id)
                     .or_else(|| self.before.get(i)?.as_ref().filter(|l| l.id == id && l.placed))
                     .map(|l| if content_box { (l.content.width, l.content.height) } else { (l.rect.width, l.rect.height) });
-                let r = self.animator.apply(id, Arc::make_mut(&mut cs), &specs, now, last, before);
-                pass.any_running |= r.any;
-                if r.any {
-                    pass.running.push(id);
-                }
-                transform_animating |= r.transform;
-                layout_animating |= r.layout;
+                // (the target is the cascade's style: the keyframes are laid on below)
+                self.animator.apply(id, &cs, &specs, now, last, before);
                 let glide = crate::animate::layout_glide(&specs);
                 // (the box a placed node has in its parent now)
                 let placed = || {
@@ -5000,6 +5150,17 @@ impl FrameState {
                 origin_animated = r.origin;
             }
             _ => self.animator.stop_animations(id),
+        }
+        // the transitions that run win over the keyframes: they come last
+        // in the CSS cascade
+        if transition.is_some() {
+            let r = self.animator.play(id, Arc::make_mut(&mut cs), now);
+            pass.any_running |= r.any;
+            if r.any {
+                pass.running.push(id);
+            }
+            transform_animating |= r.transform;
+            layout_animating |= r.layout;
         }
         // (after the transitions: one with `allow-discrete` may keep the node shown)
         let hidden = parent.hidden || cs.layout.display == L::Display::None;

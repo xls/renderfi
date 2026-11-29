@@ -290,8 +290,13 @@ const PROPS: &[(&str, &[&str])] = &[
     ("on-drag", &["d"]),
     ("on-drop", &["p"]),
     ("drop-accept", &["text/plain", "*/*", "", "image/*, text/uri-list"]),
-    ("class", &["a", "b", "a b", "c", "g", ""]),
+    ("class", &["a", "b", "a b", "c", "g", "k", "a k", ""]),
     ("id", &["x", "y", ""]),
+    ("all", &["unset", "initial", "inherit", "revert", "revert-layer"]),
+    ("color", &["inherit", "red !important", "revert-layer"]),
+    ("counter-reset", &["none", "n", "n 1e30", "n 99999999999999999999", "reversed(n)", "n -9223372036854775808"]),
+    ("counter-increment", &["none", "n", "n 9223372036854775807", "n -1"]),
+    ("counter-set", &["none", "n 2147483647"]),
 ];
 
 const CSS: &str = "
@@ -315,6 +320,8 @@ const CSS: &str = "
     @container (max-width: 1e30px) { box { margin: -1e30px } }
     @media (min-width: 100px) { .a { height: 1e30px } }
     box:hover > text { font-size: 0 } :focus { outline: 1e30px solid red } :active { transform: scale(1e30) }
+    @layer l1 { .k { width: 1e30px; all: initial } } .k { width: revert-layer; padding: 1e30px !important }
+    .k::before { counter-increment: n 9223372036854775807; content: counters(n, '.', upper-roman) counter(n, lower-greek) }
 ";
 
 const KINDS: &[&str] = &["box", "box", "box", "text", "text", "span", "b", "i", "code", "input", "textarea", "image", "svg", "canvas", "splitter"];

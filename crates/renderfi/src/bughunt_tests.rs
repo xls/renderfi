@@ -64,11 +64,18 @@ const EXTRA_CSS: &str = "
     .t-all:hover::before { margin-left: 10px; color: #ff0000 }
     @container (min-width: 100px) { .t-layout { padding: 8px } .a-grow { animation-duration: 0.2s } }
     @media (min-width: 500px) { .t-size { width: 55px } .tf { transform: none } }
+    @layer base { .lb { width: 40px; color: #00ff00 } .lr { padding: 7px } }
+    .lr { width: revert-layer; padding: revert-layer }
+    .imp { width: 66px !important; opacity: 0.7 !important }
+    .all-u { all: unset; display: flex }
+    .inh { padding: inherit; width: inherit; color: inherit }
+    .cnt { counter-reset: n } .cnt > * { counter-increment: n } .cnt > *::before { content: counter(n) '.' counters(n, '-', lower-roman) }
+    .a-grow.t-size, .a-pad.t-layout { transition: width 0.3s, padding 0.2s }
 ";
 
 const EXTRA_CLASSES: &[&str] = &[
     "t-all", "t-size", "t-paint", "t-layout", "a-spin", "a-grow", "a-tint", "a-pad", "a-paused", "tf", "tf2", "op", "blur", "sh", "grad", "clipc", "clipi", "mask", "blend", "back", "p3d", "r3d", "will", "out", "tsh", "clamp", "rtl", "snap", "smooth", "g2", "g3", "ga",
-    "gb", "gs", "jc", "bd",
+    "gb", "gs", "jc", "bd", "lb", "lr", "imp", "all-u", "inh", "cnt",
 ];
 
 const EXTRA_PROPS: &[(&str, &[&str])] = &[
@@ -130,6 +137,11 @@ const EXTRA_PROPS: &[(&str, &[&str])] = &[
     ("height", &["auto", "25", "80"]),
     ("padding", &["0", "6"]),
     ("left", &["auto", "15"]),
+    ("all", &["unset", "initial", "revert"]),
+    ("width", &["inherit", "50px !important", "revert-layer"]),
+    ("counter-reset", &["none", "n", "n 3", "reversed(n)"]),
+    ("counter-increment", &["none", "n", "n 2"]),
+    ("counter-set", &["none", "n 7"]),
 ];
 
 /// A step of a run.

@@ -172,6 +172,8 @@ What this means for big UIs (`cargo run --release -p renderfi --example selector
 |---|---|
 | `"text"`, `'text'` | the text; several strings and `attr()` in a row are joined; `\201C` is the character with that hex number |
 | `attr(name)` | the value of the node's property `name` (`attr(name, "fallback")` when it is not set) |
+| `counter(name)`, `counter(name, upper-roman)` | the value of a counter (see [counters](#counters)) |
+| `counters(name, ".")`, `counters(name, ".", lower-alpha)` | the values of the counter and the counters of that name around it, joined: `2.1.3` |
 | `""` | nothing, but the node is made: size it and give it a background for a drawn mark |
 | `none`, `normal`, no `content` | no node |
 
@@ -191,9 +193,36 @@ How it works, and what differs from the web:
 - In a **box** it is one more child: a flex item in a flex box (as on the web), a block of its own in a `display: block` box (on the web it would sit in the first line).
 - In a **text node** it is a box in the text: `::before` stands before the node's text, `::after` after it. It is one piece: it does not break across lines.
 - Spans (`span`, `b`, `i`, `code`) and text fields get none.
-- `content` reads strings and `attr()` only: `counter()`, `counters()`, `url()`, `open-quote` and images make no node.
+- `content` reads strings, `attr()`, `counter()` and `counters()`: `url()`, `open-quote` and images make no node.
 
 What it costs: nothing when no sheet has a `::before` or `::after` rule. With one, each update looks at the nodes it styled and asks the `::before` and `::after` rules what each should have. When a generated node is made, changed or removed, the update runs once more (at most four times in a row).
+
+### Counters
+
+CSS counters number things in the order of the tree, as on the web (CSS Lists 3). The properties are `counter-reset`, `counter-increment` and `counter-set`:
+
+| property | what it does |
+|---|---|
+| `counter-reset: item`, `counter-reset: item 5 note` | starts counters at the node (at 0, or at the number). `reversed(item)` counts down: it starts at the number of items |
+| `counter-increment: item`, `counter-increment: item 2` | adds to the counter (1, or the number). A counter that no node started is started here at 0 |
+| `counter-set: item 10` | gives the counter a value (after the reset and the increment of the node) |
+
+`counter(item)` and `counters(item, ".")` in the `content` of `::before` and `::after` show the values. A counter started at a node is seen by the node, its children, the nodes after it under the same parent and their children; a counter started inside another of the same name nests, and `counters()` shows all of them. The counter styles are `decimal` (the default), `decimal-leading-zero`, `lower-alpha` (`lower-latin`), `upper-alpha` (`upper-latin`), `lower-roman`, `upper-roman`, `lower-greek`, `disc`, `circle`, `square` and `none`.
+
+```css
+.toc { counter-reset: section }
+.toc .entry { counter-increment: section }
+.toc .entry::before { content: counter(section) ". " }
+.toc .sub { counter-reset: section }
+.toc .sub .entry::before { content: counters(section, ".") " " }
+h2::before { counter-increment: chapter; content: "Chapter " counter(chapter, upper-roman) ": " }
+```
+
+A node with `display: none` does nothing to counters. The `ol` and `ul` lists of the [HTML preset](porting-from-the-web.md) count their items with the `list-item` counter: `start`, `reversed` and the `value` of a `li` work as in HTML, the markers take `list-style-type` (`decimal`, `lower-roman`, `upper-alpha` and the others above, or a string), and `li::before { content: counter(list-item) }` reads the same number.
+
+What it costs: nothing without a sheet that names a counter and without the HTML preset. With them, the nodes that change counters or show them are kept in a list. After an update in which the tree changed or one of these nodes was styled, one walk goes over that list in tree order (its cost grows with the number of those nodes, not with the size of the tree) and the nodes whose numbers changed get their text again. No other node is styled again.
+
+Not supported: `@counter-style`, `symbols()`, `::marker { content: ... }` (the marker of a list item shows its `list-style-type`), and counters on the `::before` and `::after` of a text field or a span (they have none).
 
 ### More pseudo-elements and pseudo-classes
 
@@ -682,30 +711,41 @@ Not supported: `resolution` (pictures follow the scale by themselves) and the ol
 
 ### inherit, initial, unset, revert
 
-Every property takes the four keywords in a stylesheet rule.
+Every property takes these keywords, in any case, also in a `var()` fallback (`width: var(--w, inherit)`).
 
 | keyword | the value is |
 |---|---|
 | `inherit` | the parent's value |
 | `initial` | the default of the base type `node` (the property's initial value) |
 | `unset` | `inherit` for an inherited property, else `initial` |
-| `revert`, `revert-layer` | as if no rule had set it: the node type's own default, or what is inherited |
+| `revert` | as if no rule had set it: the node type's own default, or what is inherited |
+| `revert-layer` | the value of the [cascade layer](#layer) before the rule's layer; `revert` when there is none |
 
 For `color`, `font-size`, `font-weight`, `font-style`, `font-family`, `line-height`, `letter-spacing`, `text-align` and `visibility`, `inherit` copies the parent's computed value, also where the node's type has a default of its own (a link type with its own color).
-For every other property, `inherit` reads what the parent declares (set on it, from a rule, or its type's default) and applies that value at the node. A parent width of `50%` or `2em` is then worked out again at the child, where the web would copy the parent's result. The child is styled again whenever its parent is.
+For every other property, `inherit` reads what the parent declares (set on it, from a rule, or its type's default) and uses it at the node. A length in `em`, `ch` or `ex` is first made px with the parent's font size, so the child gets the parent's computed length, as on the web. A percentage stays a percentage, as in CSS (its computed value is the percentage): a parent `width: 50%` gives the child half of the parent's width. The child is styled again whenever its parent is. What is left: a length in container units (`cqw`) is measured at the child's container, and a value that the parent's own animation or transition moves is read without the motion.
 
-On a node (`set_style`, the `style` attribute), `initial`, `unset` and `revert` take the node's own value away; `inherit` there is an error: write it in a rule.
+A shorthand passes the keyword to each longhand (`margin: revert-layer`).
+
+On custom properties: `--x: initial` is the guaranteed-invalid value (`var(--x, fallback)` uses the fallback), or the `initial-value` of an `@property` rule; `--x: inherit` is the parent's value; `unset` and `revert` are the parent's value too (the initial value for an `@property` with `inherits: false`).
+
+On a node (`set_style`, the `style` attribute), `initial`, `unset` and `revert` take the node's own value away; `inherit` and `revert-layer` go through the cascade like a rule.
+
+`all: initial | inherit | unset | revert | revert-layer` sets every CSS property of the base `node` type but `direction`, `unicode-bidi` and the custom properties. The declarations after it in the cascade win over it.
 
 ```css
 .field { font: inherit; color: inherit }
 .plain { margin: revert; width: initial }
+.fresh { all: unset; display: flex }
 ```
+
+`!important` follows CSS Cascade 5: normal rules < the `style` attribute < `!important` rules < `!important` in the `style` attribute. An `!important` rule wins over a value set from code (`ui.set`, `set_style`) too. `!important` in a `@keyframes` block is not allowed: that declaration is dropped. Running transitions win over keyframe animations, as on the web (see [transitions](#transitions)).
 
 ### @layer
 
 `@layer reset, base, theme;` names cascade layers in their order; `@layer base { ... }` puts rules in one. A later layer wins over an earlier one, whatever the specificity. Rules in no layer win over every layer. With `!important` the order is the other way round, as in CSS.
 `@layer a { @layer b { ... } }` and `@layer a.b { ... }` are the layer `b` inside `a`: it comes before `a`'s own rules. `@layer { ... }` without a name is a layer of its own.
 Layers are the same across all stylesheets of the UI. They cost nothing when rules are matched: the layer is part of the number rules are sorted by.
+`revert-layer` takes the value the property has in the layers before the rule's layer (rules in no layer go back to the last layer; the `style` attribute goes back to the rules). For `!important` rules "before" is in their own order: from `a` to `b` for `@layer a, b`.
 
 ```css
 @layer reset, theme;
@@ -1707,6 +1747,7 @@ Only animatable properties change. The core runs the animation. No script runs p
 
 The shorthand is split into `animation-name`, `animation-duration`, `animation-timing-function`, `animation-delay`, `animation-iteration-count`, `animation-direction` (`normal`, `reverse`, `alternate`, `alternate-reverse`), `animation-fill-mode` (`none`, `forwards`, `backwards`, `both`) and `animation-play-state` (`running`, `paused`). They are comma lists like the transition longhands: `animation-name` says how many animations there are.
 A paused animation keeps its place and goes on from there when it runs again. Any other change of the animations starts them again from the beginning (CSS keeps the ones whose name stays).
+When a transition and a keyframe animation move the same property, the running transition wins, as in the CSS cascade (transitions come last). A transition starts from the values of the rules, not from the animated ones: the frames of an animation start no transition.
 `em` and `rem` in keyframes are measured with the node's font size and the root's (for `font-size` itself: the parent's), as the node has them without the keyframes.
 `var()` in a keyframe reads the node's custom properties, as on the web: `@keyframes in { from { margin-left: var(--from, 0) } }`. A value that names a missing variable without a fallback is left out of that keyframe.
 
@@ -1872,7 +1913,8 @@ Each row says what you write, what happens, and what to use.
 |---|---|---|
 | `::first-line`, `::first-letter`, `::backdrop` and other pseudo-elements | the rule is skipped with an error | `::before`, `::after`, `::marker`, `::placeholder`, `::selection`, `::part(name)` or a real child |
 | `:visited` | never matches | a class |
-| `content: counter(n)`, `counters()`, `url()`, `open-quote` | no generated node | `attr()` and strings or `ol` markers of the HTML preset |
+| `content: url()`, `open-quote`, `close-quote` | no generated node | strings (`"\201C"`), `attr()`, `counter()` |
+| `@counter-style`, `symbols()` | the rule is skipped with an error / decimal | the [counter styles](#counters) renderfi has, or strings |
 | `@namespace`, `@page`, `@charset` | the rule is skipped with an error | leave them out |
 | `@scope (a) to (b)` | the lower limit is left out, with an error | `@scope (a)` alone, or nesting |
 | `@font-face` with WOFF2 | a warning or the next `src` is tried | a `.ttf`, `.otf` or `.woff` file |

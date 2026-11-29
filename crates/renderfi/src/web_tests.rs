@@ -2003,17 +2003,17 @@ fn standard_forms_of_renderfi_properties() {
 }
 
 /// A name that the engine knows for another reason (an event like
-/// `pinch`, a keyword like `all` or `fill`) is still an unknown property:
+/// `pinch`, a keyword like `fill`) is still an unknown property:
 /// it gives a warning, not silence.
 #[test]
 fn a_name_that_is_no_property_warns() {
-    let (mut ui, _, _) = page(".a { pinch: 10deg; all: unset; fill: red; width: 4px }", "", &[("box", "class: a")]);
+    let (mut ui, _, _) = page(".a { pinch: 10deg; fill: red; width: 4px }", "", &[("box", "class: a")]);
     ui.update(100.0, 100.0);
     let w = ui.take_warnings();
-    for name in ["pinch", "all", "fill"] {
+    for name in ["pinch", "fill"] {
         assert!(w.iter().any(|x| x.contains(&format!("unknown property '{name}'"))), "{name}: {w:?}");
     }
-    assert_eq!(w.len(), 3, "{w:?}");
+    assert_eq!(w.len(), 2, "{w:?}");
 }
 
 /// The `-webkit-` names that web CSS still writes give the same style as

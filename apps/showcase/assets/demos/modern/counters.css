@@ -1,0 +1,13 @@
+/* CSS counters: the numbers come from the order of the nodes, with
+   counter-reset, counter-increment and counter() in ::before. */
+.m-counters { flex-direction: row; gap: 24; align-items: flex-start }
+.m-counters .toc { counter-reset: section; gap: 4; width: 220 }
+.m-counters .sub { counter-reset: section; padding: 0 0 0 16; gap: 4 }
+.m-counters .entry { counter-increment: section }
+.m-counters .entry::before { content: counters(section, ".") "  "; color: var(--accent) }
+.m-counters .hidden { display: none }
+.m-counters .steps { counter-reset: step; gap: 8 }
+.m-counters .step { counter-increment: step; flex-direction: row; align-items: center }
+.m-counters .step::before { content: counter(step, upper-roman); width: 28; height: 28; margin: 0 8 0 0;
+                            border-radius: 14; text-align: center; line-height: 28;
+                            background-color: var(--accent); color: #ffffff }

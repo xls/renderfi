@@ -1386,8 +1386,11 @@ impl Animator {
         p
     }
 
-    /// `cs` is the new target style. Start tracks for changed fields, then
-    /// write the current animated values into `cs`.
+    /// `cs` is the new target style: the cascade's, without the values of
+    /// keyframe animations (browsers do not start a transition for them).
+    /// Start tracks for changed fields. Then call [`Animator::play`] to
+    /// write the values the transitions have now into `cs`: after the
+    /// keyframe animations, as transitions come last in the CSS cascade.
     ///
     /// `width`/`height` animate to and from `auto` (like CSS
     /// `interpolate-size: allow-keywords`): `auto` at the start is the size
@@ -1398,7 +1401,7 @@ impl Animator {
     /// starts from its starting style; a running transition of it is
     /// dropped (it was hidden).
     #[allow(clippy::too_many_arguments)]
-    pub fn apply(&mut self, node: NodeId, cs: &mut ComputedStyle, specs: &[Transition], now: f64, last_size: Option<(f32, f32)>, before: Before) -> Running {
+    pub fn apply(&mut self, node: NodeId, cs: &ComputedStyle, specs: &[Transition], now: f64, last_size: Option<(f32, f32)>, before: Before) {
         let spec_for = |f: usize| specs.iter().rev().find(|s| s.target.covers_field(f));
         let prev = match before {
             Before::Last => self.targets.get(&node),
@@ -1469,7 +1472,11 @@ impl Animator {
         if let Some(old) = self.targets.insert(node, cs.clone()) {
             rf_core::style::TextStyle::unpin(old.text.handles());
         }
+    }
 
+    /// Write the values the transitions of `node` have at `now` into `cs`
+    /// (see [`Animator::apply`]), and forget the ones that are over.
+    pub fn play(&mut self, node: NodeId, cs: &mut ComputedStyle, now: f64) -> Running {
         let mut running = Running::default();
         if !self.holds.is_empty()
             && let Some((shown, until)) = self.holds.get(&node).and_then(|h| h.display)

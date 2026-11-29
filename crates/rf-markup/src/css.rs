@@ -679,7 +679,10 @@ impl<'a> CssParser<'a> {
             }
             let block = self.c.pos();
             self.c.bump();
-            let decls = self.parse_decl_list(Some(block));
+            let mut decls = self.parse_decl_list(Some(block));
+            // `!important` in a keyframe is not allowed: the declaration is
+            // dropped (CSS Animations 1)
+            decls.retain(|d| !d.important);
             for part in selector.split(',').map(str::trim) {
                 let offset = match part {
                     "from" => Some(0.0),

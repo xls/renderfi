@@ -571,7 +571,7 @@ pub fn expand(name: &str, value: &str, out: &mut dyn FnMut(&str, String)) -> Exp
     let Some(names) = longhands(name) else { return Expanded::No };
     // the keywords every property takes go to every longhand, and so
     // does a value that still waits for the shorthand above this one
-    if matches!(value, "inherit" | "initial" | "unset" | "revert") || value.starts_with(PENDING) {
+    if crate::css_wide(value).is_some() || value.starts_with(PENDING) {
         for n in &names {
             out(n, value.to_string());
         }

@@ -33,7 +33,7 @@ The check proves that the engine takes a feature. It does not prove that every c
 
 | part | done | partial | missing | not planned: legacy |
 |---|---|---|---|---|
-| 1. CSS | 63 | 18 | 44 | 3 |
+| 1. CSS | 65 | 18 | 42 | 3 |
 | 2. DOM and platform APIs | 30 | 19 | 5 | 1 |
 | 3. Library patterns | 25 | 6 | 1 | 0 |
 | 4. Renderfi-only features | 14 | 0 | 0 | 0 |
@@ -47,7 +47,7 @@ The largest missing parts for a port of a React app:
 - **No touch events**: a touch screen comes in as one pointer and as finger scrolls, so there is no multi-touch of your own; pinches and turns come as one gesture event (from the platform on macOS only for now). Gestures, `touch-action`, pointer capture and drag and drop inside the app are there.
 - **No query cache:** rf-store keeps local data with live queries, but there is no fetch cache like React Query.
 - **No video.** Rich text editing (`contenteditable`) keeps a model of blocks with styled text: images, tables and other nodes inside editable content are not kept.
-- **CSS**: no anchor positioning, no `writing-mode`, no `border-image`, no `::first-line` and `::first-letter`, no counters, no `dvh` units and no `env()`, no math functions past `calc()`, `min()`, `max()` and `clamp()`, no logical sizes (`inline-size`), no `-webkit-` spellings past a few aliases.
+- **CSS**: no anchor positioning, no `writing-mode`, no `border-image`, no `::first-line` and `::first-letter`, no `@counter-style`, no `dvh` units and no `env()`, no math functions past `calc()`, `min()`, `max()` and `clamp()`, no logical sizes (`inline-size`), no `-webkit-` spellings past a few aliases.
 
 ## 1. CSS
 
@@ -153,7 +153,7 @@ The largest missing parts for a port of a React app:
 | `.a { &:hover { color: red } .b { color: blue } }` | nesting: [Nesting](guide/css.md#nesting) | done | `crates/rf-markup/tests/nesting.rs`, `crates/renderfi/tests/css_parity.rs` | |
 | `.a:lang(en) { color: red }`, `.a:dir(rtl) { color: red }`, `.a:link { color: red }`, `.a:any-link { color: red }`, `.a:target { color: red }` | the same; the app names the target with `ui.set_target`: [More pseudo-elements and pseudo-classes](guide/css.md#more-pseudo-elements-and-pseudo-classes) | done | `crates/rf-markup/tests/selectors.rs` | |
 | the pseudo-class for visited links | it never matches: an app has no history of visits. Use a class | missing | | |
-| `.a::before { content: "x" }`, `.a::after { content: attr(data-x) }` | they make real child nodes. `content` takes strings and `attr()`; counters, `url()` and quotes are missing: [::before and ::after](guide/css.md#before-and-after) | partial | `crates/renderfi/src/web_tests.rs` | `modern/pseudo` |
+| `.a::before { content: "x" }`, `.a::after { content: attr(data-x) }` | they make real child nodes. `content` takes strings, `attr()`, `counter()` and `counters()`; `url()` and quotes (`open-quote`) are missing: [::before and ::after](guide/css.md#before-and-after) | partial | `crates/renderfi/src/web_tests.rs`, `crates/renderfi/src/counters_tests.rs` | `modern/pseudo` |
 | `li::marker { color: red }`, `.a::placeholder { color: red }`, `.a::selection { color: red }` | the same: [More pseudo-elements and pseudo-classes](guide/css.md#more-pseudo-elements-and-pseudo-classes) | done | `crates/renderfi/src/html_tests.rs`, `crates/renderfi/src/web_tests.rs`, `crates/rf-markup/tests/css.rs` | `input/selection` |
 | `.a::first-line { color: red }`, `.a::first-letter { color: red }`, `.a::backdrop { color: red }` | a real child node; the dialog's backdrop is a part | missing | | |
 | `:host { color: red }`, `:host(.wide) .title { color: red }`, `my-card::part(title) { color: red }` | components with scoped style: [Scoped style](guide/components.md#scoped-style) | done | `crates/renderfi/src/component_tests.rs`, `crates/renderfi/tests/remote_ui.rs` | `components/card`, `skinning/parts` |
@@ -198,9 +198,9 @@ The largest missing parts for a port of a React app:
 | `.a { --x: 4px; width: var(--x, 8px) }` | custom properties, inherited, with fallbacks, also in `@keyframes`. Not in `style="..."`: [Custom properties and var()](guide/css.md#custom-properties-and-var) | done | `crates/rf-markup/tests/cascade.rs`, `crates/renderfi/src/tests.rs` | |
 | `width: env(safe-area-inset-left)` | none | missing | | |
 | `width: attr(data-w px)`, `width: if(style(--x: 1): 10px; else: 20px)`, `width: calc(sibling-index() * 10px)`, `opacity: progress(50px, 0px, 100px)`, `color: contrast-color(red)` | `attr()` in `content`; classes and variables; `:nth-child()` | missing | | |
-| `color: inherit`, `color: initial`, `color: unset`, `color: revert`, `width: revert-layer`, `.a { color: red !important }` | the same. `inherit` uses the parent's computed value for text properties and its declared value for others. `revert-layer` works like `revert` (it does not go back to the layer before); a rule's `!important` does not win over the `style` attribute; `!important` in `@keyframes` is not ignored: [inherit, initial, unset, revert](guide/css.md#inherit-initial-unset-revert) | partial | `crates/rf-markup/tests/cascade.rs` | |
-| `all: unset`, `all: initial` | each property by itself | missing | | |
-| counters: `counter-reset: n`, `counter-increment: n` | the `ol` markers of the HTML preset | missing | | |
+| `color: inherit`, `color: initial`, `color: unset`, `color: revert`, `width: revert-layer`, `.a { color: red !important }` | the same, in the order of CSS Cascade 5 (an `!important` rule wins over the `style` attribute; running transitions win over animations; `!important` in `@keyframes` is dropped), also on custom properties and in `var()` fallbacks. `inherit` of a property that is not text reads the parent's declared value with `em` made px; container units and a value the parent's own animation moves are not the parent's computed value: [inherit, initial, unset, revert](guide/css.md#inherit-initial-unset-revert) | partial | `crates/rf-markup/tests/cascade.rs`, `crates/renderfi/src/cascade_tests.rs` | |
+| `all: unset`, `all: initial` | the same, also `inherit`, `revert` and `revert-layer`: every CSS property but `direction`, `unicode-bidi` and the custom properties: [inherit, initial, unset, revert](guide/css.md#inherit-initial-unset-revert) | done | `crates/rf-markup/tests/cascade.rs`, `crates/renderfi/src/cascade_tests.rs` | |
+| counters: `counter-reset: n`, `counter-increment: n`, `counter-set: n 3` | the same, also `counter-set`, `reversed()`, `counter()` and `counters()` with counter styles; the `ol` and `li` of the HTML preset use `list-item` (`start`, `reversed`, `value`). `@counter-style` and `::marker { content }` are missing: [Counters](guide/css.md#counters) | done | `crates/renderfi/src/counters_tests.rs`, `crates/rf-markup/src/counters.rs` | `modern/counters` |
 
 ### Animations
 
