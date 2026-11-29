@@ -1267,8 +1267,12 @@ without old quirks such as floats or table layout.
   `width`/`height` transitions to and from `auto` (as with CSS
   `interpolate-size: allow-keywords`, always on): `auto` at the start is
   the last laid-out size, `auto` at the end is measured with one extra
-  layout when the transition starts, and the value goes back to `auto` when
-  it ends. The modeler's property sections slide open and shut this way.
+  layout when the transition starts (and again in a frame in which
+  something inside the node got a new layout, so the slide follows its
+  content), and the value goes back to `auto` when it ends. A transition
+  that turns back is shorter, by the reversing shortening factor of CSS
+  Transitions. The modeler's property sections slide open and shut this
+  way.
 - **Also now:** `transition` (§2.4.2); `@keyframes` + `animation` (count,
   `infinite`, `alternate`, `forwards`, delay, easing; run by the core, never
   by scripts); `display: block` and `display: grid`; `box-shadow`;

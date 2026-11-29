@@ -372,6 +372,14 @@ impl Viewport {
         cx.request_repaint();
     }
 
+    /// Show all visible objects, fully and centered.
+    pub fn frame_all(&mut self, cx: &mut WidgetCx) {
+        let bounds = self.lock().frame_all_bounds();
+        let s = cx.size();
+        self.cam.fit(&bounds, s.width / s.height.max(1.0));
+        cx.request_repaint();
+    }
+
     /// Two fingers on a touchpad: turn the camera.
     pub fn touch_orbit(&mut self, cx: &mut WidgetCx, dx: f32, dy: f32) {
         self.cam.orbit(dx, dy);
@@ -812,7 +820,8 @@ impl Viewport {
                 let next = if edit { Mode::Object } else { Mode::Edit };
                 d.set_mode(next);
             }
-            (Key::Home, ..) | (_, Some('f'), false, false, false) => self.focus_selection(cx),
+            (Key::Home, ..) => self.frame_all(cx),
+            (_, Some('f'), false, false, false) => self.focus_selection(cx),
             // region: fly-start
             (_, Some('f'), false, true, false) => {
                 self.fly = Some((0, cx.time()));
@@ -922,6 +931,10 @@ impl Viewport {
             "mesh.dissolve" => MeshTool::Dissolve,
             "mesh.flip" => MeshTool::Flip,
             "mesh.recalc" => MeshTool::Recalc,
+            "view.frame-all" => {
+                self.frame_all(cx);
+                return true;
+            }
             "view.focus-selection" => {
                 self.focus_selection(cx);
                 return true;

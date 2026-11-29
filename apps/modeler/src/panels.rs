@@ -13,7 +13,7 @@
 
 use crate::doc::{Doc, Mode, Orientation, Pivot, SnapTo, Tool};
 use crate::nav::NavPreset;
-use mesh::{ObjectId, SelectMode};
+use mesh::{MapSlot, ObjectId, SelectMode};
 use renderfi::schema::PropValue;
 use renderfi::{Action, NodeId, Ui, atoms};
 use rf_widgets::property_grid::{Category, Field, PropertyChange, PropertySchema};
@@ -38,6 +38,10 @@ pub struct Panels {
     items: Vec<ItemId>,
     /// The status text the bar shows (to set data only when it changes).
     status: (String, String),
+    /// The material names the Properties select lists.
+    material_names: Vec<String>,
+    /// The image (pointer) each map thumbnail of the Properties panel shows.
+    thumbs: [Option<usize>; 5],
 }
 
 /// The Properties panel for an object: transform, mesh numbers, material.
@@ -64,7 +68,9 @@ pub fn properties_schema() -> PropertySchema {
                 .title_key("panel.material")
                 .field(Field::color("color", "Base Color").label_key("field.color").default(0xFF80_8080u32).doc("Base color"))
                 .field(Field::number("metallic", "Metallic").label_key("field.metallic").range(0.0, 1.0).step(0.05).slider().default(0.0))
-                .field(Field::number("roughness", "Roughness").label_key("field.roughness").range(0.0, 1.0).step(0.05).slider().default(0.5)),
+                .field(Field::number("roughness", "Roughness").label_key("field.roughness").range(0.0, 1.0).step(0.05).slider().default(0.5))
+                .field(Field::color("emissive", "Emissive").label_key("field.emissive").default(0xFF00_0000u32))
+                .field(Field::choice("alpha-mode", "Alpha Mode", &[("opaque", "Opaque"), ("mask", "Mask"), ("blend", "Blend")]).label_key("field.alpha-mode").default("opaque")),
         )
 }
 
@@ -90,7 +96,14 @@ impl Panels {
         if let Some(grid) = ui.find("props") {
             widgets.set_property_schema(ui, grid, properties_schema()).expect("properties");
         }
-        Panels { seen: 0, rows: Vec::new(), items: Vec::new(), status: Default::default() }
+        for slot in MapSlot::ALL {
+            let name = format!("prop-map-{}", slot.name());
+            ui.set_image(&name, 1, 1, vec![0]);
+            if let Some(n) = ui.find(&format!("prop-thumb-{}", slot.name())) {
+                let _ = ui.set(n, "src", name);
+            }
+        }
+        Panels { seen: 0, rows: Vec::new(), items: Vec::new(), status: Default::default(), material_names: Vec::new(), thumbs: [None; 5] }
     }
 
     fn object(&self, item: ItemId) -> Option<ObjectId> {
@@ -159,9 +172,10 @@ impl Panels {
     }
 
     fn sync_properties(&mut self, ui: &mut Ui, widgets: &mut Widgets, doc: &Doc) {
-        let Some(grid) = ui.find("props").and_then(|g| widgets.property_grid_mut(g)) else { return };
         let scene = doc.scene();
         let Some((id, object)) = scene.active().and_then(|id| Some((id, scene.get(id)?))) else { return };
+        self.sync_material_section(ui, doc);
+        let Some(grid) = ui.find("props").and_then(|g| widgets.property_grid_mut(g)) else { return };
         if let Some([location, rotation, scale]) = doc.transform_fields(id) {
             grid.set_value("location", location);
             grid.set_value("rotation", rotation);
@@ -175,6 +189,63 @@ impl Panels {
         grid.set_value("color", crate::shading::srgb_color(material.base_color));
         grid.set_value("metallic", material.metallic as f64);
         grid.set_value("roughness", material.roughness as f64);
+        grid.set_value("emissive", crate::materials::emissive_color(material));
+        grid.set_value("alpha-mode", material.alpha.name());
+    }
+
+    /// The material select, the map thumbnails and their names for the
+    /// active object.
+    fn sync_material_section(&mut self, ui: &mut Ui, doc: &Doc) {
+        let scene = doc.scene();
+        let index = scene.active().and_then(|id| scene.get(id)).and_then(|o| o.material).filter(|&m| m < scene.materials.len());
+        let names: Vec<String> = scene.materials.iter().enumerate().map(|(i, m)| if m.name.is_empty() { format!("Material {i}") } else { m.name.clone() }).collect();
+        if let Some(select) = ui.find("prop-material") {
+            if names != self.material_names {
+                for o in select::options(ui, select) {
+                    let _ = ui.destroy(o);
+                }
+                for (i, name) in names.iter().enumerate() {
+                    if let Ok(option) = rf_widgets::tree::add(ui, select, usize::MAX, "option", "") {
+                        let _ = ui.set(option, "value", i.to_string());
+                        let _ = ui.set(option, atoms::TEXT, name.as_str());
+                    }
+                }
+                self.material_names = names;
+            }
+            let value = index.map_or(String::new(), |i| i.to_string());
+            if select::value(ui, select) != value {
+                let _ = select::set_value(ui, select, &value);
+            }
+        }
+        let material = index.map(|i| &scene.materials[i]);
+        for slot in MapSlot::ALL {
+            let texture = material.and_then(|m| m.map(slot)).and_then(|t| scene.textures.get(t.image));
+            let name = texture.map_or("—".to_string(), |t| if t.name.is_empty() { "image".to_string() } else { t.name.clone() });
+            if let Some(n) = ui.find(&format!("prop-file-{}", slot.name())) {
+                let _ = ui.set(n, atoms::TEXT, name);
+            }
+            let key = texture.map(|t| std::sync::Arc::as_ptr(t) as usize);
+            let i = MapSlot::ALL.iter().position(|&s| s == slot).unwrap_or(0);
+            if self.thumbs[i] != key {
+                self.thumbs[i] = key;
+                let (w, h, pixels) = texture.map_or((1, 1, vec![0]), |t| crate::materials::thumbnail(t));
+                ui.set_image(&format!("prop-map-{}", slot.name()), w, h, pixels);
+            }
+        }
+    }
+
+    /// The Material select of the Properties panel: the active object
+    /// gets that material (one undo step).
+    pub fn material_picked(&mut self, ui: &Ui, doc: &mut Doc, a: &Action) {
+        let Ok(m) = select::value(ui, a.node).parse::<usize>() else { return };
+        let Some(id) = doc.scene().active() else { return };
+        if m < doc.scene().materials.len() && doc.scene().get(id).is_some_and(|o| o.material != Some(m)) {
+            doc.edit("undo.material-switch", |d| {
+                if let Some(o) = d.state.scene.get_mut(id) {
+                    o.material = Some(m);
+                }
+            });
+        }
     }
 
     fn sync_header(&mut self, ui: &mut Ui, doc: &Doc) {
@@ -303,12 +374,7 @@ impl Panels {
             ("scale", PropValue::Vec3(v)) => doc.set_transform_field(id, 2, v),
             (field, value) => {
                 if let Some(m) = doc.material_of_mut(id) {
-                    match (field, value) {
-                        ("color", PropValue::Color(c)) => m.base_color = linear_color(c),
-                        ("metallic", PropValue::Number(n)) => m.metallic = n as f32,
-                        ("roughness", PropValue::Number(n)) => m.roughness = n as f32,
-                        _ => {}
-                    }
+                    crate::materials::set_field(m, field, &value);
                 }
                 doc.touch();
             }
