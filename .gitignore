@@ -16,3 +16,8 @@ examples/swift/.build/
 # AngelScript for examples/angelscript, from scripts/bootstrap_angelscript.sh
 # (pinned in third_party/angelscript.lock)
 /third_party/angelscript/
+
+# Claude Code: the skills (.claude/skills) and CLAUDE.md are part of the
+# repository. Everything else in .claude is local (worktrees, settings, locks).
+/.claude/*
+!/.claude/skills/
