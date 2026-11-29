@@ -152,3 +152,67 @@ fn a_session_over_a_stream() {
     assert!(answers[1].get("result").get("items").items().iter().all(|i| i.get("command").is_null()));
     assert!(answers[2].get("result").is_null());
 }
+
+/// A script host that answers for files of its extension: the language
+/// server gives them its completion, hover docs and signature help.
+struct WordsHost;
+
+impl renderfi::ScriptHost for WordsHost {
+    fn load(&self, _: &mut Ui, _: &std::sync::Arc<renderfi::ScriptSection>) -> Result<(), Vec<renderfi::ScriptDiagnostic>> {
+        Ok(())
+    }
+    fn unload(&self, _: &mut Ui, _: &std::sync::Arc<renderfi::ScriptSection>) {}
+    fn reload(&self, _: &mut Ui, _: &std::sync::Arc<renderfi::ScriptSection>, _: &str) -> Result<(), Vec<renderfi::ScriptDiagnostic>> {
+        Ok(())
+    }
+    fn call(&self, _: &mut Ui, _: &std::sync::Arc<renderfi::ScriptSection>, _: &renderfi::ScriptCall) -> bool {
+        false
+    }
+    fn extensions(&self) -> Vec<String> {
+        vec!["words".into()]
+    }
+    fn complete(&self, _: &mut Ui, q: &renderfi::ScriptQuery) -> Option<renderfi::ScriptCompletions> {
+        use renderfi::{ScriptItem, ScriptItemKind};
+        assert!(q.file.is_some_and(|f| f.ends_with("main.words")), "the host gets the path of the file");
+        let start = q.text[..q.offset].rfind(' ').map_or(0, |i| i + 1);
+        let skeleton = ScriptItem { insert: "void paint() {\n    \n}".into(), caret_back: 2, ..ScriptItem::new("paint", ScriptItemKind::Snippet) };
+        Some(renderfi::ScriptCompletions { start, items: vec![ScriptItem { doc: "the **ui**".into(), ..ScriptItem::new("ui", ScriptItemKind::Variable) }, skeleton] })
+    }
+    fn hover(&self, _: &mut Ui, q: &renderfi::ScriptQuery) -> Option<renderfi::ScriptHover> {
+        Some(renderfi::ScriptHover { start: q.offset, end: q.offset + 2, text: "# ui\nthe context".into() })
+    }
+    fn signature(&self, _: &mut Ui, q: &renderfi::ScriptQuery) -> Option<renderfi::ScriptSignature> {
+        Some(renderfi::ScriptSignature { label: "void set(Node n, é x)".into(), params: vec![(9, 15), (17, 21)], active: q.text[..q.offset].matches(',').count(), doc: String::new() })
+    }
+}
+
+#[test]
+fn script_files_are_answered_by_their_script_host() {
+    let (mut ui, mut server) = (ui(), Server::new());
+    ui.register_script_host(&["text/x-words"], std::sync::Arc::new(WordsHost)).unwrap();
+    let init = server.handle(&mut ui, &request(1, "initialize", Json::obj::<&str>([]))).unwrap();
+    assert!(init.get("result").get("capabilities").get("signatureHelpProvider").get("triggerCharacters").items().iter().any(|t| t.as_str() == Some("(")));
+    let uri = "file:///app/main.words";
+    open(&mut server, &mut ui, uri, "plaintext", "call u\nset(a, ");
+    let list = server.handle(&mut ui, &request(2, "textDocument/completion", at(uri, 0, 6))).unwrap();
+    assert_eq!(labels(&list), ["ui", "paint"]);
+    let ui_item = item(&list, "ui");
+    assert_eq!(ui_item.get("kind").as_i64(), Some(6));
+    assert_eq!(ui_item.get("textEdit").get("range").get("start").get("character").as_i64(), Some(5), "the item replaces the word");
+    assert_eq!(ui_item.get("documentation").get("value").as_str(), Some("the **ui**"));
+    let paint = item(&list, "paint");
+    assert_eq!(paint.get("insertTextFormat").as_i64(), Some(2), "a skeleton is a snippet");
+    assert_eq!(paint.get("textEdit").get("newText").as_str(), Some("void paint() {\n    $0\n\\}"), "the caret goes into the body (a closing brace is escaped in a snippet)");
+
+    let hover = server.handle(&mut ui, &request(3, "textDocument/hover", at(uri, 0, 5))).unwrap();
+    assert_eq!(hover.get("result").get("contents").get("kind").as_str(), Some("markdown"));
+    let sig = server.handle(&mut ui, &request(4, "textDocument/signatureHelp", at(uri, 1, 7))).unwrap();
+    let s = sig.get("result");
+    assert_eq!(s.get("activeParameter").as_i64(), Some(1));
+    // the places in the label are UTF-16 units: `é` is one unit, two bytes
+    let p = s.get("signatures").items()[0].get("parameters").items()[1].get("label").items().iter().map(|v| v.as_i64().unwrap()).collect::<Vec<_>>();
+    assert_eq!(p, [17, 20]);
+    // a script file is not markup: no colors, no stylesheet
+    let colors = server.handle(&mut ui, &request(5, "textDocument/documentColor", Json::obj([("textDocument", Json::obj([("uri", Json::from(uri))]))]))).unwrap();
+    assert!(colors.get("result").items().is_empty());
+}

@@ -11,3 +11,5 @@ renderfi = { path = "../renderfi" }
 rf-layout = { path = "../rf-layout" }
 rf-render = { path = "../rf-render" }
 rf-widgets = { path = "../rf-widgets" }
+# The checklist of native widgets.
+rf-contract = { path = "../rf-contract" }

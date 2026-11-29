@@ -53,7 +53,7 @@ pub mod record;
 mod report;
 
 pub use app::{Actions, DRAG_STEPS, STEP, TIMEOUT, Target, TestApp};
-pub use contract::{NativeCase, Rule, check_native_widgets, widget_cases};
+pub use contract::{NativeCase, Problem, Rule, check_native_widgets, check_types, widget_cases};
 pub use contrast::{Contrast, LowContrast, low_contrast, ratio as contrast_ratio};
 pub use driver::Driver;
 pub use expect::Expect;

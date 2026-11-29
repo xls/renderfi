@@ -192,7 +192,7 @@ unsafe extern "C" fn call(user: *mut c_void, pScript: *const RfScriptInfo, insta
 
 unsafe fn host_info(h: &mut Host, types: &str) -> RfScriptHostInfo {
     let (p, l) = s(types);
-    RfScriptHostInfo { sType: RF_STRUCTURE_TYPE_SCRIPT_HOST_INFO, pNext: std::ptr::null(), types: p, typesLength: l, userData: h as *mut Host as *mut c_void, load: Some(load), unload: Some(unload), reload: Some(reload), call: Some(call) }
+    RfScriptHostInfo { sType: RF_STRUCTURE_TYPE_SCRIPT_HOST_INFO, pNext: std::ptr::null(), types: p, typesLength: l, userData: h as *mut Host as *mut c_void, load: Some(load), unload: Some(unload), reload: Some(reload), call: Some(call), ..unsafe { std::mem::zeroed() } }
 }
 
 /// A context with the test host registered for `text/test`.

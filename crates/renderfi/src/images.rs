@@ -527,7 +527,7 @@ impl Ui {
         });
         // decodes that run in `update` (no decode threads): soon again
         let decoding = (self.loader.queue.threads() == 0 && self.images_loading() > 0).then_some(0.0);
-        waits.chain(self.scroll_wait()).chain(self.native_wait()).chain(self.gesture_wait()).chain(decoding).reduce(f64::min)
+        waits.chain(self.scroll_wait()).chain(self.native_wait()).chain(self.gesture_wait()).chain(self.script_wait()).chain(decoding).reduce(f64::min)
     }
 
     fn finish_load(&mut self, name: &str, r: Result<Decoded, Error>) -> Result<(), Error> {

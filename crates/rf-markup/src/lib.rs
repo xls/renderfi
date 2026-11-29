@@ -286,6 +286,24 @@ pub struct ScriptBlock {
     pub component: Option<usize>,
     /// The bytes of `text` in the file.
     pub span: Span,
+    /// When it runs: `defer` and `async`, with the web's meaning.
+    pub timing: ScriptTiming,
+}
+
+/// When a script section runs, in the words of the web.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum ScriptTiming {
+    /// A plain `<script>`: it is built and started before the markup
+    /// around it is built.
+    #[default]
+    Now,
+    /// `<script defer>`: it is built in the background while the markup
+    /// shows. It starts when it is built and the markup is built, in the
+    /// order of the document.
+    Defer,
+    /// `<script async>`: it is built in the background and starts as soon
+    /// as it is built, in any order.
+    Async,
 }
 
 /// `<link rel="component" href="card.rfml"/>`: a file of components to load.

@@ -143,6 +143,14 @@ RF_STRUCTURE_TYPE_PLUGIN_STATE = 65
 RF_STRUCTURE_TYPE_FUNCTION_INFO = 66
 RF_STRUCTURE_TYPE_TEXT_PROVIDER_INFO = 67
 RF_STRUCTURE_TYPE_IMAGE_PROVIDER_INFO = 68
+RF_STRUCTURE_TYPE_SCRIPT_QUERY = 69
+RF_STRUCTURE_TYPE_SCRIPT_ANSWER = 70
+RF_STRUCTURE_TYPE_SCRIPT_COMPILE_INFO = 71
+RF_STRUCTURE_TYPE_SCRIPT_ARTIFACT = 72
+RF_STRUCTURE_TYPE_CODE_EDITOR_SCRIPT_INFO = 73
+RF_STRUCTURE_TYPE_COMPILE_SCRIPTS_INFO = 74
+RF_STRUCTURE_TYPE_WIDGET_CHECK_INFO = 75
+RF_STRUCTURE_TYPE_WIDGET_PROBLEM = 76
 
 RfInputType = ctypes.c_int32
 RF_INPUT_POINTER_MOVE = 0
@@ -1682,6 +1690,11 @@ class RfDiagnostic(_Struct):
     __setattr__ = _Struct._set_field
 
 RfScript = ctypes.c_uint64
+RfScriptTiming = ctypes.c_int32
+RF_SCRIPT_TIMING_NOW = 0
+RF_SCRIPT_TIMING_DEFER = 1
+RF_SCRIPT_TIMING_ASYNC = 2
+
 
 class RfScriptInfo(_Struct):
     """A script section as the library keeps it. In a host callback the strings are valid until the callback returns; from rfGetScriptInfo until the next rfGetScriptInfo."""
@@ -1703,6 +1716,8 @@ class RfScriptInfo(_Struct):
         ("owner", RfOwner),
         ("external", RfBool32),
         ("running", RfBool32),
+        ("timing", RfScriptTiming),
+        ("artifact", ctypes.c_void_p),
     ]
     _stype_ = RF_STRUCTURE_TYPE_SCRIPT_INFO
     _strings_ = ("type", "source", "file",)
@@ -1712,24 +1727,6 @@ RfScriptLoadFn = ctypes.CFUNCTYPE(RfResult, ctypes.c_void_p, ctypes.POINTER(RfSc
 RfScriptUnloadFn = ctypes.CFUNCTYPE(None, ctypes.c_void_p, ctypes.POINTER(RfScriptInfo))
 RfScriptReloadFn = ctypes.CFUNCTYPE(RfResult, ctypes.c_void_p, ctypes.POINTER(RfScriptInfo), ctypes.POINTER(ctypes.c_char), ctypes.c_size_t)
 RfScriptCallFn = ctypes.CFUNCTYPE(RfResult, ctypes.c_void_p, ctypes.POINTER(RfScriptInfo), RfNode, ctypes.POINTER(RfAction))
-
-class RfScriptHostInfo(_Struct):
-    """A script host: the app code that runs the script sections of some MIME types. All callbacks run on the owner thread."""
-    _fields_ = [
-        ("sType", RfStructureType),
-        ("pNext", ctypes.c_void_p),
-        ("types", ctypes.POINTER(ctypes.c_char)),
-        ("typesLength", ctypes.c_size_t),
-        ("userData", ctypes.c_void_p),
-        ("load", RfScriptLoadFn),
-        ("unload", RfScriptUnloadFn),
-        ("reload", RfScriptReloadFn),
-        ("call", RfScriptCallFn),
-    ]
-    _stype_ = RF_STRUCTURE_TYPE_SCRIPT_HOST_INFO
-    _strings_ = ("types",)
-    __setattr__ = _Struct._set_field
-
 
 class RfScriptDiagnostic(_Struct):
     """A problem in a script section, with its place in the section's text."""
@@ -1745,6 +1742,215 @@ class RfScriptDiagnostic(_Struct):
     ]
     _stype_ = RF_STRUCTURE_TYPE_SCRIPT_DIAGNOSTIC
     _strings_ = ("message",)
+    __setattr__ = _Struct._set_field
+
+RfScriptItemKind = ctypes.c_int32
+RF_SCRIPT_ITEM_TEXT = 0
+RF_SCRIPT_ITEM_KEYWORD = 1
+RF_SCRIPT_ITEM_FUNCTION = 2
+RF_SCRIPT_ITEM_METHOD = 3
+RF_SCRIPT_ITEM_FIELD = 4
+RF_SCRIPT_ITEM_PROPERTY = 5
+RF_SCRIPT_ITEM_VARIABLE = 6
+RF_SCRIPT_ITEM_TYPE = 7
+RF_SCRIPT_ITEM_INTERFACE = 8
+RF_SCRIPT_ITEM_ENUM = 9
+RF_SCRIPT_ITEM_ENUM_MEMBER = 10
+RF_SCRIPT_ITEM_CONSTANT = 11
+RF_SCRIPT_ITEM_NAMESPACE = 12
+RF_SCRIPT_ITEM_SNIPPET = 13
+
+RfScriptAnswerKind = ctypes.c_int32
+RF_SCRIPT_ANSWER_ITEM = 0
+RF_SCRIPT_ANSWER_HOVER = 1
+RF_SCRIPT_ANSWER_SIGNATURE = 2
+
+
+class RfScriptQuery(_Struct):
+    """A question of a code editor or a language server about a place in script code. Valid during the callback."""
+    _fields_ = [
+        ("sType", RfStructureType),
+        ("pNext", ctypes.c_void_p),
+        ("script", RfScript),
+        ("type", ctypes.POINTER(ctypes.c_char)),
+        ("typeLength", ctypes.c_size_t),
+        ("file", ctypes.POINTER(ctypes.c_char)),
+        ("fileLength", ctypes.c_size_t),
+        ("text", ctypes.POINTER(ctypes.c_char)),
+        ("textLength", ctypes.c_size_t),
+        ("offset", ctypes.c_size_t),
+        ("trigger", ctypes.c_uint32),
+    ]
+    _stype_ = RF_STRUCTURE_TYPE_SCRIPT_QUERY
+    _strings_ = ("type", "file", "text",)
+    __setattr__ = _Struct._set_field
+
+RfScriptAssistFn = ctypes.CFUNCTYPE(RfResult, ctypes.c_void_p, ctypes.POINTER(RfScriptQuery))
+
+class RfScriptAnswer(_Struct):
+    """An answer to an RfScriptQuery, for rfAnswerScriptQuery. The library copies the strings."""
+    _fields_ = [
+        ("sType", RfStructureType),
+        ("pNext", ctypes.c_void_p),
+        ("kind", RfScriptAnswerKind),
+        ("itemKind", RfScriptItemKind),
+        ("label", ctypes.POINTER(ctypes.c_char)),
+        ("labelLength", ctypes.c_size_t),
+        ("detail", ctypes.POINTER(ctypes.c_char)),
+        ("detailLength", ctypes.c_size_t),
+        ("insert", ctypes.POINTER(ctypes.c_char)),
+        ("insertLength", ctypes.c_size_t),
+        ("doc", ctypes.POINTER(ctypes.c_char)),
+        ("docLength", ctypes.c_size_t),
+        ("start", ctypes.c_size_t),
+        ("end", ctypes.c_size_t),
+        ("caretBack", ctypes.c_uint32),
+        ("pParamRanges", ctypes.POINTER(ctypes.c_uint32)),
+        ("paramRangeCount", ctypes.c_uint32),
+        ("activeParam", ctypes.c_uint32),
+    ]
+    _stype_ = RF_STRUCTURE_TYPE_SCRIPT_ANSWER
+    _strings_ = ("label", "detail", "insert", "doc",)
+    __setattr__ = _Struct._set_field
+
+RfScriptCompileMode = ctypes.c_int32
+RF_SCRIPT_COMPILE_SOURCE = 0
+RF_SCRIPT_COMPILE_CACHED = 1
+
+
+class RfScriptCompileInfo(_Struct):
+    """What a compile callback builds. Valid during the callback."""
+    _fields_ = [
+        ("sType", RfStructureType),
+        ("pNext", ctypes.c_void_p),
+        ("mode", RfScriptCompileMode),
+        ("script", RfScript),
+        ("type", ctypes.POINTER(ctypes.c_char)),
+        ("typeLength", ctypes.c_size_t),
+        ("source", ctypes.POINTER(ctypes.c_char)),
+        ("sourceLength", ctypes.c_size_t),
+        ("file", ctypes.POINTER(ctypes.c_char)),
+        ("fileLength", ctypes.c_size_t),
+        ("line", ctypes.c_uint32),
+        ("column", ctypes.c_uint32),
+        ("pCached", ctypes.POINTER(ctypes.c_uint8)),
+        ("cachedSize", ctypes.c_size_t),
+    ]
+    _stype_ = RF_STRUCTURE_TYPE_SCRIPT_COMPILE_INFO
+    _strings_ = ("type", "source", "file",)
+    __setattr__ = _Struct._set_field
+
+
+class RfScriptArtifact(_Struct):
+    """What a compile callback made. The library reads it when the callback returns and copies the bytes and the problems at once: keep them valid until then (a buffer of the thread works)."""
+    _fields_ = [
+        ("sType", RfStructureType),
+        ("pNext", ctypes.c_void_p),
+        ("artifact", ctypes.c_void_p),
+        ("pData", ctypes.POINTER(ctypes.c_uint8)),
+        ("dataSize", ctypes.c_size_t),
+        ("pDiagnostics", ctypes.POINTER(RfScriptDiagnostic)),
+        ("diagnosticCount", ctypes.c_uint32),
+    ]
+    _stype_ = RF_STRUCTURE_TYPE_SCRIPT_ARTIFACT
+
+RfScriptCompileFn = ctypes.CFUNCTYPE(RfResult, ctypes.c_void_p, ctypes.POINTER(RfScriptCompileInfo), ctypes.POINTER(RfScriptArtifact))
+RfScriptFreeFn = ctypes.CFUNCTYPE(None, ctypes.c_void_p, ctypes.c_void_p)
+
+class RfScriptHostInfo(_Struct):
+    """A script host: the app code that runs the script sections of some MIME types. All callbacks run on the owner thread."""
+    _fields_ = [
+        ("sType", RfStructureType),
+        ("pNext", ctypes.c_void_p),
+        ("types", ctypes.POINTER(ctypes.c_char)),
+        ("typesLength", ctypes.c_size_t),
+        ("userData", ctypes.c_void_p),
+        ("load", RfScriptLoadFn),
+        ("unload", RfScriptUnloadFn),
+        ("reload", RfScriptReloadFn),
+        ("call", RfScriptCallFn),
+        ("extensions", ctypes.POINTER(ctypes.c_char)),
+        ("extensionsLength", ctypes.c_size_t),
+        ("complete", RfScriptAssistFn),
+        ("hover", RfScriptAssistFn),
+        ("signature", RfScriptAssistFn),
+        ("version", ctypes.POINTER(ctypes.c_char)),
+        ("versionLength", ctypes.c_size_t),
+        ("compile", RfScriptCompileFn),
+        ("free", RfScriptFreeFn),
+    ]
+    _stype_ = RF_STRUCTURE_TYPE_SCRIPT_HOST_INFO
+    _strings_ = ("types", "extensions", "version",)
+    __setattr__ = _Struct._set_field
+
+
+class RfCompileScriptsInfo(_Struct):
+    """What rfCompileScripts builds ahead of time."""
+    _fields_ = [
+        ("sType", RfStructureType),
+        ("pNext", ctypes.c_void_p),
+        ("outputDirectory", ctypes.POINTER(ctypes.c_char)),
+        ("outputDirectoryLength", ctypes.c_size_t),
+    ]
+    _stype_ = RF_STRUCTURE_TYPE_COMPILE_SCRIPTS_INFO
+    _strings_ = ("outputDirectory",)
+    __setattr__ = _Struct._set_field
+
+
+class RfCodeEditorScriptInfo(_Struct):
+    """The script code a code editor shows, for rfCodeEditorAttachScript."""
+    _fields_ = [
+        ("sType", RfStructureType),
+        ("pNext", ctypes.c_void_p),
+        ("script", RfScript),
+        ("file", ctypes.POINTER(ctypes.c_char)),
+        ("fileLength", ctypes.c_size_t),
+    ]
+    _stype_ = RF_STRUCTURE_TYPE_CODE_EDITOR_SCRIPT_INFO
+    _strings_ = ("file",)
+    __setattr__ = _Struct._set_field
+
+RfWidgetRule = ctypes.c_int32
+RF_WIDGET_RULE_SCREEN_READER = 0
+RF_WIDGET_RULE_TAB = 1
+RF_WIDGET_RULE_TAB_OUT = 2
+RF_WIDGET_RULE_FOCUS_RING = 3
+RF_WIDGET_RULE_DISABLED = 4
+RF_WIDGET_RULE_USER_SELECT = 5
+RF_WIDGET_RULE_COPY = 6
+RF_WIDGET_RULE_CURSOR = 7
+RF_WIDGET_RULE_NONE = 8
+
+RfWidgetCheckSetupFn = ctypes.CFUNCTYPE(RfResult, ctypes.c_void_p, RfContext)
+
+class RfWidgetCheckInfo(_Struct):
+    """What rfCheckNativeWidgets checks."""
+    _fields_ = [
+        ("sType", RfStructureType),
+        ("pNext", ctypes.c_void_p),
+        ("setup", RfWidgetCheckSetupFn),
+        ("userData", ctypes.c_void_p),
+        ("types", ctypes.POINTER(ctypes.c_char)),
+        ("typesLength", ctypes.c_size_t),
+    ]
+    _stype_ = RF_STRUCTURE_TYPE_WIDGET_CHECK_INFO
+    _strings_ = ("types",)
+    __setattr__ = _Struct._set_field
+
+
+class RfWidgetProblem(_Struct):
+    """A rule a native widget type breaks."""
+    _fields_ = [
+        ("sType", RfStructureType),
+        ("pNext", ctypes.c_void_p),
+        ("type", ctypes.POINTER(ctypes.c_char)),
+        ("typeLength", ctypes.c_size_t),
+        ("rule", RfWidgetRule),
+        ("message", ctypes.POINTER(ctypes.c_char)),
+        ("messageLength", ctypes.c_size_t),
+    ]
+    _stype_ = RF_STRUCTURE_TYPE_WIDGET_PROBLEM
+    _strings_ = ("type", "message",)
     __setattr__ = _Struct._set_field
 
 RfGetProcAddressFn = ctypes.CFUNCTYPE(RfVoidFunction, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t)
@@ -2707,6 +2913,7 @@ _SIGNATURES = {
     "rfSetOwnerBudget": (RfResult, [RfContext, RfOwner, ctypes.c_uint32]),
     "rfReportDiagnostic": (RfResult, [RfContext, ctypes.POINTER(RfDiagnostic)]),
     "rfNextDiagnostic": (RfResult, [RfContext, ctypes.POINTER(RfDiagnostic)]),
+    "rfAnswerScriptQuery": (RfResult, [RfContext, ctypes.POINTER(RfScriptAnswer)]),
     "rfRegisterScriptHost": (RfResult, [RfContext, ctypes.POINTER(RfScriptHostInfo)]),
     "rfUnregisterScriptHost": (RfResult, [RfContext, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t]),
     "rfEnumerateScripts": (RfResult, [RfContext, ctypes.POINTER(ctypes.c_uint32), ctypes.POINTER(RfScript)]),
@@ -2714,6 +2921,11 @@ _SIGNATURES = {
     "rfReloadScript": (RfResult, [RfContext, RfScript, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t]),
     "rfReportScriptDiagnostic": (RfResult, [RfContext, RfScript, ctypes.POINTER(RfScriptDiagnostic)]),
     "rfGetScriptDiagnostics": (RfResult, [RfContext, RfScript, ctypes.POINTER(ctypes.c_uint32), ctypes.POINTER(RfScriptDiagnostic)]),
+    "rfSetScriptCacheDirectory": (RfResult, [RfContext, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t]),
+    "rfCompileScripts": (RfResult, [RfContext, ctypes.POINTER(RfCompileScriptsInfo), ctypes.POINTER(ctypes.c_uint32)]),
+    "rfCodeEditorAttachScript": (RfResult, [RfContext, RfNode, ctypes.POINTER(RfCodeEditorScriptInfo)]),
+    "rfRunLanguageServer": (RfResult, [RfContext]),
+    "rfCheckNativeWidgets": (RfResult, [RfContext, ctypes.POINTER(RfWidgetCheckInfo), ctypes.POINTER(ctypes.c_uint32), ctypes.POINTER(RfWidgetProblem)]),
     "rfWidgetFail": (RfResult, [RfWidget, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t]),
     "rfSetTimer": (RfResult, [RfContext, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t, ctypes.c_uint32, RfBool32]),
     "rfCancelTimer": (RfResult, [RfContext, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t]),
