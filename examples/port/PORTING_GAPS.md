@@ -15,15 +15,6 @@ The port was not compared with a real browser. The expected values below come fr
 | CSS: variables, flex, `rem`, `color-mix()`, `transition`, `@media` | the web's file, as it is | done |
 | CSS: rules that reach inside TaskItem | moved to the component's scoped style | done (by design) |
 
-## A checkbox of the preset has the widget's default look
-
-- Where: TaskItem, `<input type="checkbox">`
-- Parity matrix: part 1, "resize, appearance, accent-color, color-scheme"
-- Status in renderfi: partial
-- What happens: the checkbox is the `checkbox` widget with the default (dark) look: a dark box of 14 x 14 on the light page, and the check mark is hard to see. A browser shows its own light control with a blue check.
-- Workaround in the port: none. A port styles the parts (`check-box`, `.check-mark`) or sets a light skin (`skin::set_scheme(&mut ui, Scheme::Light)`).
-- What the user loses: the checked state is hard to see
-
 ## Not a gap: rules from outside stop at a component
 
 `.task label`, `.task.done .title` and `.remove` of `web/app.css` did not style the inside of `task-item`. That is the rule of components (scoped both ways, like a shadow root). The port has these rules as the component's `<style scoped>`, with `:host(.done)` for the state.

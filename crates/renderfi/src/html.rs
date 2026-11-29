@@ -151,6 +151,8 @@ pub(crate) struct Html {
     /// The first value of each field of the preset's forms, for a reset:
     /// (field, (its property, the value)).
     pub(crate) first: Vec<(NodeId, (Atom, Value))>,
+    /// The root that was given a color scheme (`light_page`).
+    scheme_root: NodeId,
 }
 
 /// Indexes into `Html::table`.
@@ -263,6 +265,7 @@ impl Ui {
             meter_min: Vec::new(),
             autofocus: None,
             first: Vec::new(),
+            scheme_root: NodeId::NULL,
         }));
         let styles = if had_dialog { STYLES.to_string() } else { format!("{STYLES}{DIALOG_STYLES}") };
         let (sheet, _) = rf_markup::parse_stylesheet_partial(&styles);
@@ -422,6 +425,7 @@ impl Ui {
             h.structure = version;
         }
         let mut changed = false;
+        changed |= self.light_page(&mut h);
         if scanned || stats.styled > 0 {
             for k in 0..h.items.len() {
                 let li = h.items[k];
@@ -445,6 +449,17 @@ impl Ui {
             self.focus(Some(f));
         }
         changed
+    }
+
+    /// A page of the preset is light, like a browser's page: its root gets
+    /// the class `light` (the widgets' light colors) unless the page chose
+    /// a side with the class `dark` or `light` (`skin::set_scheme` does).
+    /// Done once for each root.
+    fn light_page(&mut self, h: &mut Html) -> bool {
+        let Some(root) = self.ctx.root().filter(|&r| r != h.scheme_root) else { return false };
+        h.scheme_root = root;
+        let chosen = self.has_class(root, "dark") || self.has_class(root, "light");
+        !chosen && self.add_class(root, "light").is_ok()
     }
 
     /// Before an update: give the cells of the tables their places. All
