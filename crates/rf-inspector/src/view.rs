@@ -49,6 +49,8 @@ pub(crate) enum Tab {
     Layout,
     Access,
     Props,
+    /// The signals: their values, and who reads them.
+    Signals,
     /// The texts of the language keys in every language (Translations).
     Lang,
     /// What can be inserted (only while the layout editor is on).
@@ -60,18 +62,22 @@ pub(crate) enum Tab {
     Console,
 }
 
-const TABS: [(Tab, &str); 10] = [
+const TABS: [(Tab, &str); 11] = [
     (Tab::Styles, "Styles"),
     (Tab::Computed, "Computed"),
     (Tab::Layout, "Layout"),
     (Tab::Access, "Access"),
     (Tab::Props, "Props"),
+    (Tab::Signals, "Signals"),
     (Tab::Lang, "Lang"),
     (Tab::Palette, "Palette"),
     (Tab::Changes, "Changes"),
     (Tab::Animations, "Animations"),
     (Tab::Console, "Console"),
 ];
+
+/// Most signals one list of the Signals tab shows.
+const MAX_SIGNALS: usize = 200;
 
 /// Most keys the Lang tab lists.
 const MAX_KEYS: usize = 400;
@@ -980,6 +986,11 @@ impl View {
             }
             Tab::Access => call("Accessibility.getPartialAXTree", &id),
             Tab::Props => call("Renderfi.getProperties", &id),
+            // all signals; the ones the selected node reads are listed first
+            Tab::Signals => call("Renderfi.getSignals", &Json::Null).map(|mut all| {
+                all.set("node", node.0);
+                all
+            }),
             Tab::Lang => {
                 self.langs = call("Language.getLanguages", &Json::Null).unwrap_or_default();
                 // a newly selected node with a language key: its key goes on top
@@ -1110,6 +1121,7 @@ impl View {
             (None, Tab::Layout) => self.layout(b, &mut refs, j),
             (None, Tab::Access) => access(b, j),
             (None, Tab::Props) => self.props(b, &mut refs, j),
+            (None, Tab::Signals) => signals(b, j),
             (None, Tab::Lang) => self.translations(b, &mut refs, j),
             (None, Tab::Changes) => changes(b, &mut refs, j),
             (None, Tab::Animations) => self.animations(b, &mut refs, j),
@@ -1754,6 +1766,67 @@ fn access(b: &mut Builder, j: &Json) {
     let bounds = a.get("bounds").items().iter().map(|v| num(v.as_f64().unwrap_or(0.0))).collect::<Vec<_>>().join(" ");
     let rows = [("role", text_of(a.get("role"))), ("name", text_of(a.get("name"))), ("value", text_of(a.get("value"))), ("description", text_of(a.get("description"))), ("states", list(a.get("states"))), ("actions", list(a.get("actions"))), ("bounds", bounds), ("children", a.get("childIds").items().len().to_string())];
     key_values(b, rows.into_iter().filter(|(_, v)| !v.is_empty()).map(|(k, v)| (k.to_string(), v, false)));
+}
+
+/// The Signals tab: the state of the app by name. First the signals that
+/// the selected node reads, then all of them; under each one, who reads it.
+/// It answers "why did this not update?": the value is there or not, and
+/// the node is among the readers or not.
+fn signals(b: &mut Builder, j: &Json) {
+    let all = j.get("signals").items();
+    if all.is_empty() {
+        b.text("No signals. Markup reads signals in braces ({user.name}); code writes them with set_data.").class("ins-empty");
+        return;
+    }
+    let node = j.get("node").as_u64().unwrap_or(0);
+    let reads = |s: &Json| s.get("readers").items().iter().any(|r| r.get("nodeId").as_u64() == Some(node));
+    let value = |s: &Json| match s.get("kind").as_str() {
+        Some("list") => format!("list of {} rows", s.get("rows").as_u64().unwrap_or(0)),
+        Some("computed") if s.get("stale").as_bool() == Some(true) => format!("stale  = {}", text_of(s.get("expression"))),
+        Some("computed") => format!("{}  = {}", text_of(s.get("value")), text_of(s.get("expression"))),
+        _ if matches!(s.get("value"), Json::Null) => "(no value)".to_string(),
+        _ => text_of(s.get("value")),
+    };
+    let reader = |r: &Json| match r.get("kind").as_str() {
+        Some("property") => {
+            let e = r.get("expression").as_str().map(|e| format!("  {{{e}}}")).unwrap_or_default();
+            format!("<- {} of <{}>{e}", text_of(r.get("property")), text_of(r.get("type")))
+        }
+        Some("computed") => format!("<- computed {}", text_of(r.get("path"))),
+        _ => match r.get("expression").as_str() {
+            Some(e) if !e.is_empty() => format!("<- a watch on {{{e}}}"),
+            _ => "<- a watch".to_string(),
+        },
+    };
+    let list = |b: &mut Builder, key: &str, title: &str, pick: &dyn Fn(&Json) -> bool| {
+        let rows: Vec<&Json> = all.iter().filter(|s| pick(s)).collect();
+        if rows.is_empty() {
+            return;
+        }
+        b.text(title).key(format!("{key}-head")).class("ins-head");
+        for s in rows.iter().take(MAX_SIGNALS) {
+            let path = text_of(s.get("path"));
+            b.node("box").key(format!("{key}:{path}")).class("ins-kv").children(|b| {
+                b.text(&path).class("ins-key set");
+                b.text(&value(s)).class("ins-val");
+            });
+            let readers = s.get("readers").items();
+            for (i, r) in readers.iter().take(8).enumerate() {
+                b.text(&reader(r)).key(format!("{key}:{path}:{i}")).class(if r.get("nodeId").as_u64() == Some(node) { "ins-reader this" } else { "ins-reader" });
+            }
+            if readers.len() > 8 {
+                b.text(&format!("<- {} more readers", readers.len() - 8)).key(format!("{key}:{path}:more")).class("ins-reader");
+            }
+            if readers.is_empty() && s.get("kind").as_str() != Some("list") {
+                b.text("(no readers)").key(format!("{key}:{path}:none")).class("ins-reader");
+            }
+        }
+        if rows.len() > MAX_SIGNALS {
+            b.text(&format!("{} more signals (Renderfi.getSignals with a prefix lists them)", rows.len() - MAX_SIGNALS)).key(format!("{key}-more")).class("ins-empty");
+        }
+    };
+    list(b, "node", "The selected node reads", &reads);
+    list(b, "all", "All signals", &|_| true);
 }
 
 /// The Changes tab: the live edits, each with a way back, and the diff.

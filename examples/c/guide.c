@@ -42,7 +42,7 @@ static int make(RfContext ctx, RfNode parent, const char* type, const char* clas
 static const char* MARKUP =
     "<box style='flex-direction: column; gap: 8; padding: 16; background-color: #1d1f23; color: #d8dbe0'>"
     "  <style> .btn { align-self: flex-start; padding: 6 14; border-radius: 4; background-color: #383b42 } </style>"
-    "  <text text={title}>Title</text>"
+    "  <text id='title'>{title} ({len(files)} files)</text>"
     "  <repeat each={files} style='flex-direction: column'><text text={item.name}/></repeat>"
     "  <canvas src='plot' style='height: 60; background-color: #111317'/>"
     "</box>";
@@ -55,18 +55,58 @@ static int setup(RfContext ctx, RfNode* root, RfNode* button) {
     const char* css = ".btn:hover { background-color: #454953 }";
     CHECK(rfSetStylesheet(ctx, "theme", 5, css, strlen(css))); /* same name again: replace it */
 
-    RfValue title = string_value("Hello from C");
-    CHECK(rfSetData(ctx, "title", 5, &title));
+    /* the state is in signals: a value and a list, written as one step.
+       The markup reads them in braces; only their readers change. */
     RfField f1[1] = { { "name", 4, string_value("main.c") } };
     RfField f2[1] = { { "name", 4, string_value("renderfi.h") } };
     RfRow rows[2] = { { "a", 1, f1, 1 }, { "b", 1, f2, 1 } };
-    CHECK(rfSetList(ctx, "files", 5, rows, 2));
+    RfSignalWrite writes[2] = {
+        { .sType = RF_STRUCTURE_TYPE_SIGNAL_WRITE, .op = RF_SIGNAL_OP_SET, .path = "title", .pathLength = 5, .value = string_value("Hello from C") },
+        { .sType = RF_STRUCTURE_TYPE_SIGNAL_WRITE, .op = RF_SIGNAL_OP_SET_LIST, .path = "files", .pathLength = 5, .pRows = rows, .rowCount = 2 },
+    };
+    CHECK(rfWriteSignals(ctx, writes, 2));
 
     /* markup gives no handles to its nodes: keep the handles of nodes you make yourself */
     CHECK(make(ctx, *root, "box", "btn", NULL, NULL, button));
     CHECK(set(ctx, *button, "on-click", "go"));
     RfNode label;
     CHECK(make(ctx, *button, "text", NULL, NULL, "Go", &label));
+    return 0;
+}
+/* endregion */
+
+/* region: c-signals */
+/* Signals are the state by name. A value that follows from other values is a
+   computed signal: an expression, with no code and no list of dependencies.
+   A watch runs code when a signal changed: for work outside the UI. */
+static int saves = 0;
+static void on_total(void* user, const RfSignalChange* change) {
+    (void)user;
+    if (change->value.type != RF_VALUE_TYPE_NULL) saves++; /* here an app saves, or sends a request */
+}
+
+static int signals(RfContext ctx) {
+    const char* expr = "cart.price * cart.qty";
+    RfSignalWrite writes[3] = {
+        { .sType = RF_STRUCTURE_TYPE_SIGNAL_WRITE, .op = RF_SIGNAL_OP_SET, .path = "cart.price", .pathLength = 10, .value = { .type = RF_VALUE_TYPE_FLOAT, .number = { 2.5 } } },
+        { .sType = RF_STRUCTURE_TYPE_SIGNAL_WRITE, .op = RF_SIGNAL_OP_SET, .path = "cart.qty", .pathLength = 8, .value = { .type = RF_VALUE_TYPE_INT, .integer = 2 } },
+        { .sType = RF_STRUCTURE_TYPE_SIGNAL_WRITE, .op = RF_SIGNAL_OP_DEFINE_COMPUTED, .path = "cart.total", .pathLength = 10, .value = string_value(expr) },
+    };
+    CHECK(rfWriteSignals(ctx, writes, 3)); /* one step: a frame never shows half of it */
+
+    RfWatchInfo info = { .sType = RF_STRUCTURE_TYPE_WATCH_INFO, .kind = RF_WATCH_KIND_PATH, .text = "cart.total", .textLength = 10 };
+    RfWatch watch;
+    CHECK(rfCreateWatch(ctx, &info, on_total, NULL, &watch));
+
+    RfValue total; memset(&total, 0, sizeof total);
+    CHECK(rfGetSignal(ctx, "cart.total", 10, &total)); /* computed now: 5 */
+    if (total.integer != 5) { fprintf(stderr, "cart.total is %lld\n", (long long)total.integer); return 1; }
+
+    RfSignalWrite more = { .sType = RF_STRUCTURE_TYPE_SIGNAL_WRITE, .op = RF_SIGNAL_OP_SET, .path = "cart.qty", .pathLength = 8, .value = { .type = RF_VALUE_TYPE_INT, .integer = 4 } };
+    CHECK(rfWriteSignals(ctx, &more, 1));
+    CHECK(rfUpdate(ctx, 480.0f, 300.0f)); /* the readers follow here, and the watch is called once */
+    if (saves != 1) { fprintf(stderr, "the watch ran %d times\n", saves); return 1; }
+    CHECK(rfDestroyWatch(ctx, watch));
     return 0;
 }
 /* endregion */
@@ -365,6 +405,7 @@ int main(void) {
     RfNode root, button;
     if (setup(ctx, &root, &button)) return 1;
     if (draw(ctx)) return 1;
+    if (signals(ctx)) return 1;
     int found = 0;
     if (click(ctx, button, "go", &found)) return 1;
     if (found != 1) { fprintf(stderr, "the click made no action\n"); return 1; }

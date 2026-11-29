@@ -64,6 +64,10 @@ pub struct DocumentPolicy {
     /// Data paths the document may bind to (`{user.name}`, `<repeat
     /// each={items}>`): a path, or a prefix of it up to a dot. Empty: none.
     pub data: Vec<String>,
+    /// Signal paths the document may write, with `{bind path}` and with
+    /// handlers (`on-click={open = !open}`): a path, or a prefix of it up
+    /// to a dot. Empty, the default: the document writes nothing.
+    pub write: Vec<String>,
     pub limits: DocumentLimits,
     /// The app's stylesheets also style the document. False: only its own
     /// CSS and what it inherits from the container (fonts, colors, variables).
@@ -107,6 +111,13 @@ impl DocumentPolicy {
     /// Let the document bind to a data path (and the paths below it).
     pub fn allow_data(mut self, path: &str) -> Self {
         self.data.push(path.to_string());
+        self
+    }
+
+    /// Let the document write a signal path (and the paths below it),
+    /// with `{bind path}` and with handlers like `on-click={path = value}`.
+    pub fn allow_write(mut self, path: &str) -> Self {
+        self.write.push(path.to_string());
         self
     }
 
@@ -841,6 +852,9 @@ impl Ui {
 
     /// Drop the actions of documents that their policy does not list.
     pub(crate) fn filter_actions(&mut self, actions: &mut Vec<Action>) {
+        // handlers of markup that write a signal (signals.rs): they run
+        // here, and no action goes to the app
+        self.run_signal_handlers(actions);
         if !self.sandbox.active() || actions.is_empty() {
             return;
         }
@@ -1027,19 +1041,45 @@ impl Ui {
     }
 
     /// Why an attribute is not allowed in the document being built (None: it is).
-    pub(crate) fn document_attr(&self, name: &str, binding: Option<&str>) -> Option<String> {
+    pub(crate) fn document_attr(&self, name: &str) -> Option<String> {
         let b = self.sandbox.building?;
-        let doc = self.sandbox.docs.get(&b.doc)?;
+        self.sandbox.docs.get(&b.doc)?;
         if name == "modal" {
             return Some("'modal' is not allowed in this document (it would make the app around it inert)".into());
         }
-        let path = binding?.trim();
-        // rows of a repeat: `item.x` is the document's own row
-        if path == "item" || path.starts_with("item.") {
+        None
+    }
+
+    /// Why the document being built may not read one of the signal
+    /// paths `paths` (None: it may, or no document is being built).
+    pub(crate) fn document_reads(&self, paths: &[&str]) -> Option<String> {
+        let b = self.sandbox.building?;
+        let doc = self.sandbox.docs.get(&b.doc)?;
+        let bad = paths.iter().find(|p| !path_allowed(&doc.policy.data, p))?;
+        Some(format!("{{{bad}}}: this document may not bind to that data path"))
+    }
+
+    /// Why the document being built may not write the signal `path`.
+    pub(crate) fn document_writes(&self, path: &str) -> Option<String> {
+        let b = self.sandbox.building?;
+        let doc = self.sandbox.docs.get(&b.doc)?;
+        (!path_allowed(&doc.policy.write, path)).then(|| format!("{{{path}}}: this document may not write that signal (the policy's write paths do not list it)"))
+    }
+
+    /// Why a handler (`on-click={a = b}`) of `node` may not run: the
+    /// node is in a document whose policy does not list a path it reads
+    /// or the path it writes. Checked when it runs, because a document
+    /// can also write the action name of a handler as a plain attribute.
+    pub(crate) fn document_handler(&self, node: NodeId, e: &crate::expr::Expr) -> Option<String> {
+        if !self.sandbox.active() {
             return None;
         }
-        let ok = doc.policy.data.iter().any(|p| path == p || path.strip_prefix(p.as_str()).is_some_and(|r| r.starts_with('.')));
-        (!ok).then(|| format!("{{{path}}}: this document may not bind to that data path"))
+        let doc = self.sandbox.docs.get(&self.document_of(node)?)?;
+        if let Some(bad) = e.names.iter().find(|p| !path_allowed(&doc.policy.data, p)) {
+            return Some(format!("this document may not read the signal '{bad}'"));
+        }
+        let target = e.assign.as_deref().unwrap_or("");
+        (!path_allowed(&doc.policy.write, target)).then(|| format!("this document may not write the signal '{target}'"))
     }
 
     /// Count one include of the document being built; Err over the limits.
@@ -1159,6 +1199,12 @@ impl Ui {
             doc.decoded_bytes = doc.decoded_bytes.saturating_add(bytes);
         }
     }
+}
+
+/// Does a policy's list of paths allow `path`? A row of a repeat of the
+/// document (`item.x`) is its own.
+fn path_allowed(list: &[String], path: &str) -> bool {
+    path == "item" || path.starts_with("item.") || list.iter().any(|p| path == p || path.strip_prefix(p.as_str()).is_some_and(|r| r.starts_with('.')))
 }
 
 #[cfg(test)]

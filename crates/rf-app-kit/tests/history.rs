@@ -177,7 +177,7 @@ fn set_value_commands_merge_and_save() {
     assert!(!stack.is_dirty());
     assert_eq!(ui.get(t, atoms::TEXT).unwrap().as_str(), Some("Cube"));
     stack.undo(&mut ui);
-    assert_eq!(ui.data("doc.name"), Some(&Value::Null));
+    assert_eq!(ui.data("doc.name"), None);
     // two changes of one property merge, and a change back to the start disappears
     stack.clear();
     let start = ui.get(t, atoms::TEXT).unwrap();

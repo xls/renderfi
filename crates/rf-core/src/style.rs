@@ -988,6 +988,33 @@ pub struct ScrollStyle {
     /// `touch-action` of a node: the pans that a scroll container around
     /// it may take from a drag that starts on it.
     pub touch: TouchAction,
+    /// `scrollbar-gutter`: room kept for the scroll bar.
+    pub gutter: Gutter,
+}
+
+/// `scrollbar-gutter`: does a scroll container keep room for its bar?
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum Gutter {
+    /// The bar floats over the content.
+    #[default]
+    Auto,
+    /// Room at the end of the lines.
+    Stable,
+    /// Room at both sides.
+    Both,
+}
+
+impl Gutter {
+    /// `auto`, `stable` or `stable both-edges`. None: it cannot be read.
+    pub fn parse(s: &str) -> Option<Gutter> {
+        let words: Vec<&str> = s.split_whitespace().collect();
+        match words.as_slice() {
+            [] | ["auto"] => Some(Gutter::Auto),
+            ["stable"] => Some(Gutter::Stable),
+            ["stable", "both-edges"] | ["both-edges", "stable"] => Some(Gutter::Both),
+            _ => None,
+        }
+    }
 }
 
 /// `touch-action`: which pans a scroll container may take from a drag that
@@ -2315,6 +2342,7 @@ fn apply<'v>(ctx: &Context, cs: &mut ComputedStyle, late: &mut Late<'v>, env: &L
         a::SCROLL_SNAP_ALIGN => cs.scroll.snap_align = ScrollStyle::parse_snap_align(text()).unwrap_or_default(),
         a::SCROLL_PADDING => cs.scroll.padding = edges(v()).map(|e| e.max(0.0)),
         a::SCROLL_DRAG => cs.scroll.mouse_drag = atom(v()) == a::MOUSE,
+        a::SCROLLBAR_GUTTER => cs.scroll.gutter = Gutter::parse(text()).unwrap_or_default(),
         a::TOUCH_ACTION => cs.scroll.touch = TouchAction::parse(text()).unwrap_or_default(),
         _ => return false,
     }

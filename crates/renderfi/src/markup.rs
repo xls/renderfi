@@ -284,6 +284,13 @@ impl Ui {
         }
         let first_error = errors.len();
         let is_repeat = self.is_type(node, atoms::REPEAT);
+        let is_show = !is_repeat && self.is_type(node, atoms::SHOW);
+        if is_show {
+            let _ = self.ctx.set(node, atoms::DISPLAY, "contents"); // no box of its own
+            if self.components.record.is_none() {
+                self.data.show_in_work = Some(node);
+            }
+        }
         let mut each = None;
         let ty = self.ctx.node(node).map_or(rf_core::TypeId(0), |n| n.ty);
         let waiting = self.components.is_waiting(ty);
@@ -292,28 +299,30 @@ impl Ui {
         let inline_svg = has_elements && self.is_type(node, atoms::SVG);
 
         for a in attrs {
-            if self.sandbox.building.is_some() {
-                let binding = match &a.value {
-                    AttrValue::Binding(expr) => Some(expr.as_str()),
-                    _ => None,
-                };
-                if let Some(why) = self.document_attr(&a.name, binding) {
+            if self.sandbox.building.is_some()
+                && let Some(why) = self.document_attr(&a.name)
+            {
+                errors.push(diag(a.pos, why));
+                continue;
+            }
+            if let (AttrValue::Binding(expr), true) = (&a.value, is_repeat && a.name == "each") {
+                let path = expr.trim();
+                if !crate::data::valid_path(path) {
+                    errors.push(diag(a.pos, format!("each={{{expr}}}: a repeat takes the path of a list, like {{scene.objects}}")));
+                    continue;
+                }
+                if let Some(why) = self.document_reads(&[path]) {
                     errors.push(diag(a.pos, why));
                     continue;
                 }
-            }
-            if let (AttrValue::Binding(expr), true) = (&a.value, is_repeat && a.name == "each") {
-                each = Some((self.data.scoped(expr.trim()), a.pos));
+                each = Some((self.data.scoped(path), a.pos));
                 continue;
             }
             if let AttrValue::Binding(expr) = &a.value {
-                let path = expr.trim();
-                if !crate::data::valid_path(path) {
-                    errors.push(diag(a.pos, format!("{}={{{expr}}}: a binding is a data path like {{scene.selected}}", a.name)));
-                    continue;
-                }
-                if self.data.scoped(path).is_none() {
-                    errors.push(diag(a.pos, format!("{{{path}}}: item.* only works inside <repeat each={{...}}>")));
+                // what is between the braces: a path, an expression, `bind
+                // path`, or (for on-*) one assignment
+                if let Err(why) = self.check_binding(&a.name, expr) {
+                    errors.push(diag(a.pos, why));
                     continue;
                 }
             }
@@ -361,6 +370,17 @@ impl Ui {
             return Some(node);
         }
 
+        if is_show && self.components.record.is_none() {
+            // the children are a template, built while `when` is true
+            let children: Vec<usize> = mnode.children.clone();
+            let template = Arc::new(Template { doc: doc.clone(), children, sandbox: self.sandbox.building.map(|b| b.doc) });
+            self.add_show(node, template, errors);
+            return Some(node);
+        }
+        if is_show {
+            self.sync_show(node); // in a component template: the children are hidden
+        }
+
         if !self.data.template_types.is_empty() && self.ctx.node(node).is_some_and(|n| self.data.template_types.contains(&n.ty)) {
             // the children are a template that a widget builds per row
             let template = self.template_of(doc, i, errors);
@@ -391,6 +411,7 @@ impl Ui {
             }
         } else if has_text {
             let mut text = String::new();
+            let mut dynamic = false;
             for &c in &mnode.children {
                 match &doc.nodes[c].kind {
                     NodeKind::Text(t) => {
@@ -398,6 +419,7 @@ impl Ui {
                             text.push(' ');
                         }
                         text.push_str(t);
+                        dynamic |= doc.nodes[c].dynamic;
                         if let Some(r) = self.components.record.as_mut() {
                             r.push((c, node));
                         }
@@ -407,7 +429,12 @@ impl Ui {
                     }
                 }
             }
-            if !text.is_empty() {
+            if dynamic {
+                // `Hello {user.name}`: the text follows the signals
+                if let Err(why) = self.bind_markup_text(node, &text) {
+                    errors.push(diag(mnode.pos, why));
+                }
+            } else if !text.is_empty() {
                 let _ = self.ctx.set(node, atoms::TEXT, text);
             }
         } else if self.html_block(node) {
@@ -446,13 +473,85 @@ impl Ui {
     pub(crate) fn apply_attr(&mut self, node: NodeId, a: &Attr) -> Result<(), Error> {
         match &a.value {
             AttrValue::String(v) if a.name == "style" => self.set_style(node, v),
+            // `--gap="8px"`: a custom property of the node's own style
+            AttrValue::String(v) if a.name.starts_with("--") => self.set_css_var(node, &a.name, Some(v)),
             AttrValue::String(v) => self.ctx.set(node, a.name.as_str(), v.as_str()),
             AttrValue::Flag => self.ctx.set(node, a.name.as_str(), true),
-            AttrValue::Binding(expr) => {
-                let path = self.data.scoped(expr.trim()).ok_or(Error::InvalidArgument("item.* only works inside <repeat>"))?;
-                self.bind(node, &a.name, &path)
+            // a handler: the action name is the assignment, run by the UI
+            // itself (`Ui::run_signal_handlers`); no action goes to the app
+            AttrValue::Binding(expr) if self.is_handler(&a.name, expr) => {
+                let name = format!("{{{}}}@{}", expr.trim(), self.data.scope().unwrap_or(""));
+                self.ctx.set(node, a.name.as_str(), name)
+            }
+            AttrValue::Binding(expr) => self.bind_scoped(node, &a.name, expr, None),
+        }
+    }
+
+    /// Is `name={text}` a handler that writes a signal (`on-click={open =
+    /// !open}`)? An `on-*` attribute with an assignment is. Any other value
+    /// in braces is a binding: `on-click={item.action}` binds the name of
+    /// the action to a signal.
+    pub(crate) fn is_handler(&mut self, name: &str, text: &str) -> bool {
+        name.starts_with("on-") && crate::expr::is_assignment(text)
+    }
+
+    /// Check what is between the braces of `name={...}`, before anything
+    /// is bound: it parses, `item` has a row, and a document that is not
+    /// trusted may read and write the paths.
+    fn check_binding(&mut self, name: &str, text: &str) -> Result<(), String> {
+        use crate::expr::Form;
+        let text = text.trim();
+        let at = |why: String| format!("{name}={{{text}}}: {why}");
+        if self.is_handler(name, text) {
+            let e = self.signals.exprs.get(text, Form::Handler).map_err(|e| at(e.to_string()))?;
+            let target = e.assign.as_deref().unwrap_or("");
+            if self.data.scoped(target).is_none() || e.names.iter().any(|n| self.data.scoped(n).is_none()) {
+                return Err(at("item.* only works inside <repeat each={...}>".into()));
+            }
+            if target.starts_with("env.") {
+                return Err(at(format!("'{target}' is read-only: the env.* signals are written by renderfi")));
+            }
+            let names: Vec<&str> = e.names.iter().map(|n| &**n).collect();
+            if let Some(why) = self.document_reads(&names).or_else(|| self.document_writes(target)) {
+                return Err(why);
+            }
+            return Ok(());
+        }
+        if let Some(path) = text.strip_prefix("bind").filter(|r| r.starts_with(char::is_whitespace)) {
+            let path = path.trim();
+            if !crate::data::valid_path(path) || path.contains('-') {
+                return Err(at("a two-way binding takes the path of a signal, like {bind form.name}".into()));
+            }
+            if self.data.scoped(path).is_none() {
+                return Err(at("item.* only works inside <repeat each={...}>".into()));
+            }
+            return match self.document_reads(&[path]).or_else(|| self.document_writes(path)) {
+                Some(why) => Err(why),
+                None => Ok(()),
+            };
+        }
+        let e = self.signals.exprs.get(text, Form::Value).map_err(|e| at(e.to_string()))?;
+        if e.names.iter().any(|n| self.data.scoped(n).is_none()) {
+            return Err(at("item.* only works inside <repeat each={...}>".into()));
+        }
+        let names: Vec<&str> = e.names.iter().map(|n| &**n).collect();
+        match self.document_reads(&names) {
+            Some(why) => Err(why),
+            None => Ok(()),
+        }
+    }
+
+    /// Bind the text of `node` to a text of markup with bindings
+    /// (`Hello {user.name}`). Err: why it cannot be.
+    pub(crate) fn bind_markup_text(&mut self, node: NodeId, text: &str) -> Result<(), String> {
+        let e = self.signals.exprs.get(text, crate::expr::Form::Text).map_err(|e| format!("{}: {e}", rf_markup::plain_text(text)))?;
+        if self.sandbox.building.is_some() {
+            let names: Vec<&str> = e.names.iter().map(|n| &**n).collect();
+            if let Some(why) = self.document_reads(&names) {
+                return Err(why);
             }
         }
+        self.bind_text(node, text, None).map_err(|why| format!("{}: {why}", rf_markup::plain_text(text)))
     }
 
     /// A new node of type `ty` (text or span) holding `text`, the text of
@@ -472,7 +571,13 @@ impl Ui {
                     let _ = self.ctx.set_host(n, b.doc);
                 }
                 self.note_source(n, doc, i);
-                let _ = self.ctx.set(n, atoms::TEXT, text);
+                if doc.nodes[i].dynamic && text.contains('{') {
+                    if let Err(why) = self.bind_markup_text(n, text) {
+                        errors.push(diag(pos, why));
+                    }
+                } else {
+                    let _ = self.ctx.set(n, atoms::TEXT, text);
+                }
                 if let Some(r) = self.components.record.as_mut() {
                     r.push((idx, n));
                 }

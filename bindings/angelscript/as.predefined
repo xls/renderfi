@@ -102,6 +102,9 @@ enum StructureType {
     RF_STRUCTURE_TYPE_COMPILE_SCRIPTS_INFO = 74,
     RF_STRUCTURE_TYPE_WIDGET_CHECK_INFO = 75,
     RF_STRUCTURE_TYPE_WIDGET_PROBLEM = 76,
+    RF_STRUCTURE_TYPE_SIGNAL_WRITE = 77,
+    RF_STRUCTURE_TYPE_WATCH_INFO = 78,
+    RF_STRUCTURE_TYPE_SIGNAL_CHANGE = 79,
 }
 
 // Kind of an RfInputEvent.
@@ -380,6 +383,24 @@ enum DocumentSourceType {
     RF_DOCUMENT_SOURCE_MARKUP = 0,
     RF_DOCUMENT_SOURCE_FILE = 1,
     RF_DOCUMENT_SOURCE_BUNDLE = 2,
+}
+
+// What one RfSignalWrite does.
+enum SignalOp {
+    RF_SIGNAL_OP_SET = 0,
+    RF_SIGNAL_OP_SET_RECORD = 1,
+    RF_SIGNAL_OP_SET_LIST = 2,
+    RF_SIGNAL_OP_SPLICE_LIST = 3,
+    RF_SIGNAL_OP_MOVE_ROW = 4,
+    RF_SIGNAL_OP_PATCH_ROW = 5,
+    RF_SIGNAL_OP_DEFINE_COMPUTED = 6,
+}
+
+// What a watch looks at.
+enum WatchKind {
+    RF_WATCH_KIND_PATH = 0,
+    RF_WATCH_KIND_PREFIX = 1,
+    RF_WATCH_KIND_EXPRESSION = 2,
 }
 
 // What one RfCommand does.
@@ -796,6 +817,7 @@ enum StoreViewKind {
     RF_STORE_VIEW_LIST = 0,
     RF_STORE_VIEW_DATA_GRID = 1,
     RF_STORE_VIEW_TREE_VIEW = 2,
+    RF_STORE_VIEW_RECORD = 3,
 }
 
 typedef uint ModifierFlags;
@@ -884,6 +906,9 @@ const FetchFlags RF_FETCH_STREAM_BIT = 1;
 const FetchFlags RF_FETCH_NO_REDIRECTS_BIT = 2;
 const FetchFlags RF_FETCH_NO_COOKIES_BIT = 4;
 const FetchFlags RF_FETCH_ACCEPT_INVALID_CERTS_BIT = 8;
+
+// A signal that a watch looks at changed. Called inside rfUpdate, once per frame at most for one signal, after the UI has followed the change. Owner functions work during the call, but not rfUpdate (RF_ERROR_BUSY). A write of a signal in the call shows in the same frame. Use a watch for work outside the UI; state that follows from other state is a computed signal, not a watch that copies values.
+funcdef void WatchFn(const SignalChange &in change);
 
 // Nodes were destroyed. Called on the owner thread at the end of rfUpdate with all nodes destroyed since the last call, in any way (rfDestroyNode with its subtree, markup reloads, data lists), and in rfDestroyContext with every node that still has user data. Owner functions return RF_ERROR_BUSY during the call.
 funcdef void NodesDestroyedFn(const array<DestroyedNode>@ nodes);
@@ -1006,16 +1031,24 @@ class Context {
     void loadImage(const string &in name, const array<uint8>@+ bytes);
     // Set or replace the drawing shown by <canvas src='name'/> (curves, graphs, waveforms). Repaint only, no relayout.
     void setDrawing(const string &in name, const array<DrawCommand>@+ commands);
-    // Set a data value; every property bound to the path ({path} in markup) updates.
-    void setData(const string &in path, const Value &in value);
-    // Replace a data list; every <repeat each={path}> updates by key (kept rows keep their nodes).
-    void setList(const string &in path, const array<Row>@+ rows);
+    // Apply writes of signals as one step, in order. The readers of the signals (bound properties, expressions, repeats, watches) follow at the next rfUpdate; a value that a bound property cannot take is a warning there. On the owner thread the values are stored at once. From another thread the writes are queued (RF_QUEUED) and applied together at the next rfUpdate, so a frame never shows half of them; the app's loop is woken. RF_ERROR_INVALID_ARGUMENT for a path that is no signal path, a write to an env.* signal or to a computed signal, an expression that does not parse; rfGetLastError says which.
+    void writeSignals(const array<SignalWrite>@+ writes);
+    // Read a signal by its path, also a computed one (it is computed now when it is stale). '<list>.length' is the number of rows of a list. RF_EMPTY: the signal has no value. A string is valid until the signal changes.
+    bool getSignal(const string &in path, Value &out value);
+    // Bind a property of a node to signals. binding is what markup writes between the braces of attr={...}: a path ('user.name'), an expression ('count * 2'), or 'bind path' for a two-way binding (a change of the property by the user writes the signal). The value of now is set at once. A property named '--name' is a CSS custom property of the node; 'style' takes CSS declarations.
+    void bindProperty(Node node, Atom property_, const string &in binding);
+    // Bind a property of a node to signals. binding is what markup writes between the braces of attr={...}: a path ('user.name'), an expression ('count * 2'), or 'bind path' for a two-way binding (a change of the property by the user writes the signal). The value of now is set at once. A property named '--name' is a CSS custom property of the node; 'style' takes CSS declarations.
+    void bindProperty(Node node, const string &in property_, const string &in binding);
+    // Watch a signal, the signals below a prefix, or the value of an expression. With a callback, the callback is called in rfUpdate. Without one (NULL), the changes wait for rfNextSignalChange: for hosts that poll. RF_ERROR_INVALID_ARGUMENT for a text that is no path or an expression that does not parse.
+    Watch createWatch(const WatchInfo &in info, WatchFn@+ callback);
+    // End a watch. Its callback is not called again, and its queued changes are dropped. RF_ERROR_INVALID_HANDLE for a watch that is not there.
+    void destroyWatch(Watch watch);
+    // Take the oldest change of the watches that have no callback, or RF_EMPTY. Its strings are valid until the next rfNextSignalChange.
+    bool nextSignalChange(SignalChange &out change);
+    // The signals as text: one line per signal with its value, and under it who reads it (a property of a node, an expression, a computed signal, a watch). It shows why something did or did not update. Valid until the next dump call.
+    string dumpSignals();
     // Keep a property schema under a name: what an app object's properties are (categories with typed fields). A property grid widget shows it (<property-grid schema='name'/>) and follows when the name gets another schema. The same as Ui::set_schema in Rust.
     void setPropertySchema(const string &in name, const array<PropertyField>@+ fields);
-    // Bind a node property to a data path.
-    void bind(Node node, Atom property_, const string &in path);
-    // Bind a node property to a data path.
-    void bind(Node node, const string &in property_, const string &in path);
     // Feed an input event. Actions it triggers are read with rfNextAction.
     void input(const InputEvent &in event);
     // Scroll a scroll container (overflow: scroll) to an offset, gliding or jumping. The same as Ui::scroll_to in Rust. Needs a layout: call it after the first rfUpdate. RF_ERROR_INVALID_ARGUMENT when the node is not a scroll container.
@@ -1332,6 +1365,12 @@ class Context {
     void bindStoreQuery(StoreQuery@ query, const StoreViewInfo &in info);
     // Register a script class of the calling module as the node type info.name (a native widget). Its methods are the callbacks (see NativeWidget); an optional `void create(Widget@)` runs for each new node. Registering the same name again (a hot reload) moves the existing nodes to the new class and keeps their fields.
     TypeId registerWidget(const TypeCreateInfo &in info, const string &in className);
+    // Write one signal: the short form of writeSignals with one RF_SIGNAL_OP_SET. Its readers follow at the next update.
+    void setSignal(const string &in path, const Value &in value);
+    // The value of a signal (also a computed one). A signal with no value gives a Value of type VALUE_TYPE_NULL.
+    Value signal(const string &in path);
+    // Make path a computed signal of an expression ('cart.price * cart.qty'). It finds what it reads by itself, and it is computed only when it is read and stale.
+    void setComputed(const string &in path, const string &in expression);
 }
 
 // Text shaped by rfWidgetLayoutText: measure it, find characters in it, paint it. It belongs to the RfWidget that made it: valid only until the callback returns (make it again in the next callback; the engine keeps shaped text, so that is cheap). [own: callback]
@@ -1549,6 +1588,16 @@ class Node {
     Node();
     Node(uint64 id) explicit;
     bool opEquals(const Node &in other) const;
+    // True for the null handle (0).
+    bool isNull() const;
+}
+
+// A watch on signals (rfCreateWatch). It belongs to the owner that was current when it was made: rfDestroyOwner ends it too. 0 is no watch. [own: caller, destroy: rfDestroyWatch]
+class Watch {
+    uint64 id;
+    Watch();
+    Watch(uint64 id) explicit;
+    bool opEquals(const Watch &in other) const;
     // True for the null handle (0).
     bool isNull() const;
 }
@@ -2101,8 +2150,10 @@ class DocumentPolicy {
     string elements;
     // Action names that reach the app: 'name' (no payload), 'name:text' (text of at most 4096 bytes), 'name:number', 'name:any'. A name may end in * (every name with that start). All other actions are dropped and reported as warnings.
     string actions;
-    // Data paths the document may bind to (a path or a prefix up to a dot).
+    // Signal paths the document may read in bindings (a path or a prefix up to a dot).
     string dataPaths;
+    // Signal paths the document may write, with {bind path} and with handlers like on-click={open = !open} (a path or a prefix up to a dot). Empty: it writes nothing.
+    string writePaths;
     // Origin policy: other origins that may be loaded from, like 'https://cdn.example.com'.
     string origins;
     // Origin policy: URL schemes that load (empty: https).
@@ -2148,6 +2199,53 @@ class DocumentInfo {
     DocumentInfo();
     DocumentInfo(const DocumentInfo &in other);
     DocumentInfo &opAssign(const DocumentInfo &in other);
+}
+
+// One write of rfWriteSignals. Zero it, set sType, op and path, then what the op needs.
+class SignalWrite {
+    SignalOp op;
+    // The path of the signal: dotted names. The state of a component instance is '#<node id in hex>.<name>'.
+    string path;
+    // SET: the value. PATCH_ROW: the key of the row. DEFINE_COMPUTED: the expression.
+    Value value;
+    // SET_RECORD, PATCH_ROW: the fields.
+    array<Field>@ fields;
+    // SET_LIST, SPLICE_LIST: the rows.
+    array<Row>@ rows;
+    // SPLICE_LIST, MOVE_ROW: the place in the list.
+    uint index;
+    // SPLICE_LIST: rows to take out.
+    uint removeCount;
+    // MOVE_ROW: the new place.
+    uint toIndex;
+    SignalWrite();
+    SignalWrite(const SignalWrite &in other);
+    SignalWrite &opAssign(const SignalWrite &in other);
+}
+
+// What rfCreateWatch watches.
+class WatchInfo {
+    WatchKind kind;
+    // The path, the prefix or the expression.
+    string text;
+    WatchInfo();
+    WatchInfo(const WatchInfo &in other);
+    WatchInfo &opAssign(const WatchInfo &in other);
+}
+
+// A change that a watch heard: the signal and its value now.
+class SignalChange {
+    // The watch that heard it.
+    Watch watch;
+    // The path of the signal; for an expression watch, the expression.
+    string path;
+    // The value now. RF_VALUE_TYPE_NULL for a list and for a signal with no value.
+    Value value;
+    // 1: the signal is a list, and its rows changed.
+    bool list;
+    SignalChange();
+    SignalChange(const SignalChange &in other);
+    SignalChange &opAssign(const SignalChange &in other);
 }
 
 // Where a node is after the last rfUpdate, in logical pixels. The boxes are in layout coordinates (scrolling and transforms not applied) except screenBox.
@@ -3152,6 +3250,70 @@ class StoreViewInfo {
     StoreViewInfo();
     StoreViewInfo(const StoreViewInfo &in other);
     StoreViewInfo &opAssign(const StoreViewInfo &in other);
+}
+
+// A typed handle of a signal that holds a int64: `IntSignal n(ui, "count", 0); n = n.get() + 1;`. A signal that has a value keeps it; one with no value gets the initial value.
+class IntSignal {
+    IntSignal();
+    IntSignal(Context@ ui, const string &in path, int64 initial = 0);
+    IntSignal(const IntSignal &in other);
+    IntSignal &opAssign(const IntSignal &in other);
+    // The value now. A signal with no value gives 0, false or an empty text.
+    int64 get() const;
+    // Write the value. An equal value does nothing.
+    void set(int64 value);
+    // The same as set.
+    IntSignal &opAssign(int64 value);
+    // The path of the signal.
+    string path() const;
+}
+
+// A typed handle of a signal that holds a double: `FloatSignal n(ui, "count", 0); n = n.get() + 1;`. A signal that has a value keeps it; one with no value gets the initial value.
+class FloatSignal {
+    FloatSignal();
+    FloatSignal(Context@ ui, const string &in path, double initial = 0);
+    FloatSignal(const FloatSignal &in other);
+    FloatSignal &opAssign(const FloatSignal &in other);
+    // The value now. A signal with no value gives 0, false or an empty text.
+    double get() const;
+    // Write the value. An equal value does nothing.
+    void set(double value);
+    // The same as set.
+    FloatSignal &opAssign(double value);
+    // The path of the signal.
+    string path() const;
+}
+
+// A typed handle of a signal that holds a bool: `BoolSignal n(ui, "count", false); n = n.get() + 1;`. A signal that has a value keeps it; one with no value gets the initial value.
+class BoolSignal {
+    BoolSignal();
+    BoolSignal(Context@ ui, const string &in path, bool initial = false);
+    BoolSignal(const BoolSignal &in other);
+    BoolSignal &opAssign(const BoolSignal &in other);
+    // The value now. A signal with no value gives 0, false or an empty text.
+    bool get() const;
+    // Write the value. An equal value does nothing.
+    void set(bool value);
+    // The same as set.
+    BoolSignal &opAssign(bool value);
+    // The path of the signal.
+    string path() const;
+}
+
+// A typed handle of a signal that holds text: `StringSignal n(ui, "count", ""); n = n.get() + 1;`. A signal that has a value keeps it; one with no value gets the initial value.
+class StringSignal {
+    StringSignal();
+    StringSignal(Context@ ui, const string &in path, const string &in initial = "");
+    StringSignal(const StringSignal &in other);
+    StringSignal &opAssign(const StringSignal &in other);
+    // The value now. A signal with no value gives 0, false or an empty text.
+    string get() const;
+    // Write the value. An equal value does nothing.
+    void set(const string &in value);
+    // The same as set.
+    StringSignal &opAssign(const string &in value);
+    // The path of the signal.
+    string path() const;
 }
 
 // The methods a native widget class may have (see Context.registerWidget). All are optional.

@@ -39,68 +39,68 @@ box #root .light [0 0 1360x860]
         search-clear [8 44 0x0] part="clear"
           svg [8 44 0x0] part="icon" src="rf-close"
       tree-view #outline [8 72 174x780] on-change="gallery.tree"
-        tree-body [8 72 174x200] height=200px part="body"
+        tree-body [8 72 158x200] height=200px part="body"
           tree-drop-line [8 72 0x0] display=none part="drop-line"
-          tree-row .open [8 72 174x20] expanded=true height=20px level=1 part="row" selected=false top=0px
+          tree-row .open [8 72 158x20] expanded=true height=20px level=1 part="row" selected=false top=0px
             tree-indent [10 72 0x20] part="indent" width=0px
             tree-twirl [12 75 14x14] part="twirl" src="rf-down"
             tree-icon [8 72 0x0] display=none part="icon"
-            tree-label [28 73.5 132x17] part="label" text="Scene"
-            tree-toggle [162 74 16x16] label="visible" part="toggle" src="rf-eye"
-          tree-row .open .odd [8 92 174x20] expanded=true height=20px level=2 part="row" selected=false top=20px
+            tree-label [28 73.5 116x17] part="label" text="Scene"
+            tree-toggle [146 74 16x16] label="visible" part="toggle" src="rf-eye"
+          tree-row .open .odd [8 92 158x20] expanded=true height=20px level=2 part="row" selected=false top=20px
             tree-indent [10 92 16x20] part="indent" width=16px
             tree-twirl [28 95 14x14] part="twirl" src="rf-down"
             tree-icon [8 92 0x0] display=none part="icon"
-            tree-label [44 93.5 116x17] part="label" text="Lights"
-            tree-toggle [162 94 16x16] label="visible" part="toggle" src="rf-eye"
-          tree-row .selected .active .leaf [8 112 174x20] expanded=none height=20px level=3 part="row" selected=true top=40px
+            tree-label [44 93.5 100x17] part="label" text="Lights"
+            tree-toggle [146 94 16x16] label="visible" part="toggle" src="rf-eye"
+          tree-row .selected .active .leaf [8 112 158x20] expanded=none height=20px level=3 part="row" selected=true top=40px
             tree-indent [10 112 32x20] part="indent" width=32px
             tree-twirl [44 115 14x14] part="twirl" src="rf-right"
             tree-icon [8 112 0x0] display=none part="icon"
-            tree-label [60 113.5 100x17] part="label" text="Sun"
-            tree-toggle [162 114 16x16] label="visible" part="toggle" src="rf-eye"
-          tree-row .leaf .odd [8 132 174x20] expanded=none height=20px level=3 part="row" selected=false top=60px
+            tree-label [60 113.5 84x17] part="label" text="Sun"
+            tree-toggle [146 114 16x16] label="visible" part="toggle" src="rf-eye"
+          tree-row .leaf .odd [8 132 158x20] expanded=none height=20px level=3 part="row" selected=false top=60px
             tree-indent [10 132 32x20] part="indent" width=32px
             tree-twirl [44 135 14x14] part="twirl" src="rf-right"
             tree-icon [8 132 0x0] display=none part="icon"
-            tree-label [60 133.5 100x17] part="label" text="Lamp"
-            tree-toggle [162 134 16x16] label="visible" part="toggle" src="rf-eye"
-          tree-row .open [8 152 174x20] expanded=true height=20px level=2 part="row" selected=false top=80px
+            tree-label [60 133.5 84x17] part="label" text="Lamp"
+            tree-toggle [146 134 16x16] label="visible" part="toggle" src="rf-eye"
+          tree-row .open [8 152 158x20] expanded=true height=20px level=2 part="row" selected=false top=80px
             tree-indent [10 152 16x20] part="indent" width=16px
             tree-twirl [28 155 14x14] part="twirl" src="rf-down"
             tree-icon [8 152 0x0] display=none part="icon"
-            tree-label [44 153.5 116x17] part="label" text="Meshes"
-            tree-toggle [162 154 16x16] label="visible" part="toggle" src="rf-eye"
-          tree-row .leaf .odd [8 172 174x20] expanded=none height=20px level=3 part="row" selected=false top=100px
+            tree-label [44 153.5 100x17] part="label" text="Meshes"
+            tree-toggle [146 154 16x16] label="visible" part="toggle" src="rf-eye"
+          tree-row .leaf .odd [8 172 158x20] expanded=none height=20px level=3 part="row" selected=false top=100px
             tree-indent [10 172 32x20] part="indent" width=32px
             tree-twirl [44 175 14x14] part="twirl" src="rf-right"
             tree-icon [8 172 0x0] display=none part="icon"
-            tree-label [60 173.5 100x17] part="label" text="Cube"
-            tree-toggle [162 174 16x16] label="visible" part="toggle" src="rf-eye"
-          tree-row .leaf [8 192 174x20] expanded=none height=20px level=3 part="row" selected=false top=120px
+            tree-label [60 173.5 84x17] part="label" text="Cube"
+            tree-toggle [146 174 16x16] label="visible" part="toggle" src="rf-eye"
+          tree-row .leaf [8 192 158x20] expanded=none height=20px level=3 part="row" selected=false top=120px
             tree-indent [10 192 32x20] part="indent" width=32px
             tree-twirl [44 195 14x14] part="twirl" src="rf-right"
             tree-icon [8 192 0x0] display=none part="icon"
-            tree-label [60 193.5 100x17] part="label" text="Sphere"
-            tree-toggle [162 194 16x16] label="visible" part="toggle" src="rf-eye"
-          tree-row .leaf .odd [8 212 174x20] expanded=none height=20px level=3 part="row" selected=false top=140px
+            tree-label [60 193.5 84x17] part="label" text="Sphere"
+            tree-toggle [146 194 16x16] label="visible" part="toggle" src="rf-eye"
+          tree-row .leaf .odd [8 212 158x20] expanded=none height=20px level=3 part="row" selected=false top=140px
             tree-indent [10 212 32x20] part="indent" width=32px
             tree-twirl [44 215 14x14] part="twirl" src="rf-right"
             tree-icon [8 212 0x0] display=none part="icon"
-            tree-label [60 213.5 100x17] part="label" text="Plane"
-            tree-toggle [162 214 16x16] label="visible" part="toggle" src="rf-eye"
-          tree-row .leaf [8 232 174x20] expanded=none height=20px level=2 part="row" selected=false top=160px
+            tree-label [60 213.5 84x17] part="label" text="Plane"
+            tree-toggle [146 214 16x16] label="visible" part="toggle" src="rf-eye"
+          tree-row .leaf [8 232 158x20] expanded=none height=20px level=2 part="row" selected=false top=160px
             tree-indent [10 232 16x20] part="indent" width=16px
             tree-twirl [28 235 14x14] part="twirl" src="rf-right"
             tree-icon [8 232 0x0] display=none part="icon"
-            tree-label [44 233.5 116x17] part="label" text="Camera"
-            tree-toggle .off [162 234 16x16] label="visible" part="toggle" src="rf-eye-off"
-          tree-row .odd [8 252 174x20] expanded=false height=20px level=1 part="row" selected=false top=180px
+            tree-label [44 233.5 100x17] part="label" text="Camera"
+            tree-toggle .off [146 234 16x16] label="visible" part="toggle" src="rf-eye-off"
+          tree-row .odd [8 252 158x20] expanded=false height=20px level=1 part="row" selected=false top=180px
             tree-indent [10 252 0x20] part="indent" width=0px
             tree-twirl [12 255 14x14] part="twirl" src="rf-right"
             tree-icon [8 252 0x0] display=none part="icon"
-            tree-label [28 253.5 132x17] part="label" text="Materials"
-            tree-toggle [162 254 16x16] label="visible" part="toggle" src="rf-eye"
+            tree-label [28 253.5 116x17] part="label" text="Materials"
+            tree-toggle [146 254 16x16] label="visible" part="toggle" src="rf-eye"
         tree-rename [8 72 0x0] part="rename"
     box #page .page [190 36 1170x824]
       box .cards [200 46 1150x218]

@@ -574,7 +574,11 @@ pub fn generate(spec: &Spec) -> Output {
     }
 
     // native widgets
-    let widgets = widget_glue(spec, &mut regs);
+    let mut widgets = widget_glue(spec, &mut regs);
+    // typed signals (the sugar on rfWriteSignals and rfGetSignal)
+    if spec.funcs().any(|f| f.name == "rfWriteSignals") && spec.funcs().any(|f| f.name == "rfGetSignal") {
+        widgets.push_str(&signal_glue(&mut regs));
+    }
 
     let source = source(spec, &regs, &mirrors, &glue, &tramp, &func_glue, &widgets);
     let header = header(spec);
@@ -996,7 +1000,17 @@ fn render(
                 args.insert(ud.clone(), format!("static_cast<void*>(cb{ai})"));
                 let _ = write!(on_fail, "releaseCallback(cb{ai}); ");
                 if !has_free {
-                    let key = if owner.is_some() { "static_cast<const void*>(self)" } else { "nullptr" };
+                    // a function that makes a thing (an out handle with destroy=)
+                    // keeps one callback per thing; any other keeps one per handle
+                    let made = items.iter().enumerate().find_map(|(i, it)| match it {
+                        It::OutVal { p, .. } if p.destroy.is_some() && owner.is_some() => Some(i),
+                        _ => None,
+                    });
+                    let key = match (made, owner.is_some()) {
+                        (Some(i), _) => format!("slotKey(self, o{i})"),
+                        (None, true) => "static_cast<const void*>(self)".to_string(),
+                        (None, false) => "nullptr".to_string(),
+                    };
                     let _ = writeln!(post, "    setSlot(gen->GetEngine(), \"{}\", {key}, cb{ai});", f.name);
                 }
                 ai += 1;
@@ -1082,6 +1096,14 @@ fn render(
                 }
             }
         }
+    }
+    // the destroy function of a thing made with a callback: the callback goes too
+    if owner.is_some()
+        && let Some(maker) = spec.funcs().find(|g| g.params.iter().any(|p| p.destroy.as_deref() == Some(f.name.as_str())) && g.params.iter().any(|p| matches!(Model::new(spec).ty(&p.ty.base), Ty::Callback(_))))
+        && let Some(h) = f.params.get(1)
+        && let Some(v) = args.get(&h.name)
+    {
+        let _ = writeln!(post, "    setSlot(gen->GetEngine(), \"{}\", slotKey(self, {v}), nullptr);", maker.name);
     }
     let call_args: Vec<String> = f.params.iter().map(|p| args.get(&p.name).cloned().ok_or_else(|| format!("{}: no argument for it", p.name))).collect::<Result<_, _>>()?;
     let call_args = call_args.join(", ");
@@ -1310,6 +1332,36 @@ fn widget_glue(spec: &Spec, regs: &mut Regs) -> String {
         "Register a script class of the calling module as the node type info.name (a native widget). Its methods are the callbacks (see NativeWidget); an optional `void create(Widget@)` runs for each new node. Registering the same name again (a hot reload) moves the existing nodes to the new class and keeps their fields.".into(),
     ));
     format!("{head}{o}{fill}{REGISTER_WIDGET}")
+}
+
+/// The sugar for signals: `ui.setSignal`, `ui.signal`, and the typed
+/// classes IntSignal, FloatSignal, BoolSignal and StringSignal. They are
+/// written by hand (SIGNALS) on the two C functions every binding uses.
+fn signal_glue(regs: &mut Regs) -> String {
+    let m = |ty: &str, decl: &str, f: &str, doc: &str| (ty.to_string(), decl.to_string(), f.to_string(), doc.to_string());
+    regs.methods.push(m("Context", "void setSignal(const string &in path, const Value &in value)", "g_setSignal", "Write one signal: the short form of writeSignals with one RF_SIGNAL_OP_SET. Its readers follow at the next update."));
+    regs.methods.push(m("Context", "Value signal(const string &in path)", "g_signal", "The value of a signal (also a computed one). A signal with no value gives a Value of type VALUE_TYPE_NULL."));
+    regs.methods.push(m("Context", "void setComputed(const string &in path, const string &in expression)", "g_setComputed", "Make path a computed signal of an expression ('cart.price * cart.qty'). It finds what it reads by itself, and it is computed only when it is read and stale."));
+    for (class, script, cpp) in [("IntSignal", "int64", "Int"), ("FloatSignal", "double", "Float"), ("BoolSignal", "bool", "Bool"), ("StringSignal", "string", "String")] {
+        let arg = if script == "string" { "const string &in".to_string() } else { script.to_string() };
+        let zero = match script {
+            "string" => "\"\"",
+            "bool" => "false",
+            _ => "0",
+        };
+        regs.value_types.push((class.into(), "ScriptSignal".into(), "asOBJ_VALUE | asGetTypeTraits<ScriptSignal>()".into(), format!("A typed handle of a signal that holds {}: `{class} n(ui, \"count\", {zero}); n = n.get() + 1;`. A signal that has a value keeps it; one with no value gets the initial value.", if script == "string" { "text".to_string() } else { format!("a {script}") })));
+        let b = |decl: String, f: String| (class.to_string(), "asBEHAVE_CONSTRUCT".to_string(), decl, f);
+        regs.behaviours.push(b("void f()".into(), "valueCtor<ScriptSignal>".into()));
+        regs.behaviours.push(b(format!("void f(Context@ ui, const string &in path, {arg} initial = {zero})"), format!("signalNew{cpp}")));
+        regs.behaviours.push(b(format!("void f(const {class} &in other)"), "valueCopy<ScriptSignal>".into()));
+        regs.behaviours.push((class.into(), "asBEHAVE_DESTRUCT".into(), "void f()".into(), "valueDtor<ScriptSignal>".into()));
+        regs.methods.push(m(class, &format!("{class} &opAssign(const {class} &in other)"), "valueAssign<ScriptSignal>", ""));
+        regs.methods.push(m(class, &format!("{script} get() const"), &format!("signalGet{cpp}"), "The value now. A signal with no value gives 0, false or an empty text."));
+        regs.methods.push(m(class, &format!("void set({arg} value)"), &format!("signalSet{cpp}"), "Write the value. An equal value does nothing."));
+        regs.methods.push(m(class, &format!("{class} &opAssign({arg} value)"), &format!("signalAssign{cpp}"), "The same as set."));
+        regs.methods.push(m(class, "string path() const", "signalPath", "The path of the signal."));
+    }
+    SIGNALS.to_string()
 }
 
 fn source(spec: &Spec, regs: &Regs, mirrors: &str, glue: &str, tramp: &str, funcs: &str, widgets: &str) -> String {
@@ -1932,6 +1984,10 @@ void releaseCallback(Callback* c) {
 
 void RF_CALL freeCallback(void* p) { releaseCallback(static_cast<Callback*>(p)); }
 
+// The slot key of a thing that a function made for a handle (a watch of a
+// context): the handle's address moved by the thing's id.
+const void* slotKey(const void* self, uint64_t id) { return static_cast<const char*>(self) + id; }
+
 // The callback a function keeps (per function and handle) until it is set again.
 void setSlot(asIScriptEngine* e, const char* fn, const void* key, Callback* cb) {
     Callback*& slot = runtime(e)->slots[{fn, key}];
@@ -2094,6 +2150,100 @@ int registerValueExtras(asIScriptEngine* e) {
     if ((r = e->RegisterObjectBehaviour("Value", asBEHAVE_CONSTRUCT, "void f(int64 integer)", asFUNCTION(valueFromInt), asCALL_GENERIC)) < 0) return bad(r, "Value(int64)");
     if ((r = e->RegisterObjectBehaviour("Value", asBEHAVE_CONSTRUCT, "void f(bool flag)", asFUNCTION(valueFromBool), asCALL_GENERIC)) < 0) return bad(r, "Value(bool)");
     return 0;
+}
+
+"#;
+
+const SIGNALS: &str = r#"// ---- signals: typed handles and short forms for scripts ----
+
+// What a typed signal class of scripts holds: the context and the path.
+struct ScriptSignal {
+    RfContext ctx = nullptr;
+    std::string path;
+};
+
+// The value of a signal; type RF_VALUE_TYPE_NULL when it has none.
+RfValue signalRead(RfContext ctx, const std::string& path) {
+    RfValue v{};
+    RfResult r = rfGetSignal(ctx, path.data(), path.size(), &v);
+    if (r < 0) fail("rfGetSignal", r);
+    if (r != RF_SUCCESS) v = RfValue{};
+    return v;
+}
+
+void signalWrite(RfContext ctx, const std::string& path, RfSignalOp op, const RfValue& v) {
+    RfSignalWrite w{};
+    w.sType = RF_STRUCTURE_TYPE_SIGNAL_WRITE;
+    w.op = op;
+    w.path = path.data();
+    w.pathLength = path.size();
+    w.value = v;
+    RfResult r = rfWriteSignals(ctx, &w, 1);
+    if (r < 0) fail("rfWriteSignals", r);
+}
+
+RfValue signalValue(int64_t v) { RfValue o{}; o.type = RF_VALUE_TYPE_INT; o.integer = v; return o; }
+RfValue signalValue(double v) { RfValue o{}; o.type = RF_VALUE_TYPE_FLOAT; o.number[0] = v; return o; }
+RfValue signalValue(bool v) { RfValue o{}; o.type = RF_VALUE_TYPE_BOOL; o.integer = v ? 1 : 0; return o; }
+RfValue signalValue(const std::string& v) { RfValue o{}; o.type = RF_VALUE_TYPE_STRING; o.string = v.data(); o.stringLength = v.size(); return o; }
+
+double signalNumber(const RfValue& v) { return v.type == RF_VALUE_TYPE_FLOAT ? v.number[0] : (double)v.integer; }
+
+// T(Context@ ui, const string &in path, initial): a signal with no value gets `initial`.
+void signalNew(asIScriptGeneric* g, const RfValue& initial) {
+    ScriptSignal* s = new (g->GetObject()) ScriptSignal();
+    s->ctx = static_cast<RfContext>(g->GetArgObject(0));
+    s->path = *static_cast<const std::string*>(g->GetArgAddress(1));
+    if (!s->ctx) { setException("a signal needs a context: IntSignal(ui, 'count')"); return; }
+    if (signalRead(s->ctx, s->path).type == RF_VALUE_TYPE_NULL) signalWrite(s->ctx, s->path, RF_SIGNAL_OP_SET, initial);
+}
+ScriptSignal& signalSelf(asIScriptGeneric* g) { return *static_cast<ScriptSignal*>(g->GetObject()); }
+
+void signalNewInt(asIScriptGeneric* g) { signalNew(g, signalValue((int64_t)g->GetArgQWord(2))); }
+void signalNewFloat(asIScriptGeneric* g) { signalNew(g, signalValue(g->GetArgDouble(2))); }
+void signalNewBool(asIScriptGeneric* g) { signalNew(g, signalValue(g->GetArgByte(2) != 0)); }
+void signalNewString(asIScriptGeneric* g) { signalNew(g, signalValue(*static_cast<const std::string*>(g->GetArgAddress(2)))); }
+
+void signalGetInt(asIScriptGeneric* g) { ScriptSignal& s = signalSelf(g); g->SetReturnQWord((asQWORD)(int64_t)signalNumber(signalRead(s.ctx, s.path))); }
+void signalGetFloat(asIScriptGeneric* g) { ScriptSignal& s = signalSelf(g); g->SetReturnDouble(signalNumber(signalRead(s.ctx, s.path))); }
+void signalGetBool(asIScriptGeneric* g) { ScriptSignal& s = signalSelf(g); g->SetReturnByte(signalNumber(signalRead(s.ctx, s.path)) != 0 ? 1 : 0); }
+void signalGetString(asIScriptGeneric* g) {
+    ScriptSignal& s = signalSelf(g);
+    RfValue v = signalRead(s.ctx, s.path);
+    std::string text = v.type == RF_VALUE_TYPE_STRING ? std::string(v.string, v.stringLength) : std::string();
+    g->SetReturnObject(&text);
+}
+
+void signalSetInt(asIScriptGeneric* g) { ScriptSignal& s = signalSelf(g); signalWrite(s.ctx, s.path, RF_SIGNAL_OP_SET, signalValue((int64_t)g->GetArgQWord(0))); }
+void signalSetFloat(asIScriptGeneric* g) { ScriptSignal& s = signalSelf(g); signalWrite(s.ctx, s.path, RF_SIGNAL_OP_SET, signalValue(g->GetArgDouble(0))); }
+void signalSetBool(asIScriptGeneric* g) { ScriptSignal& s = signalSelf(g); signalWrite(s.ctx, s.path, RF_SIGNAL_OP_SET, signalValue(g->GetArgByte(0) != 0)); }
+void signalSetString(asIScriptGeneric* g) { ScriptSignal& s = signalSelf(g); signalWrite(s.ctx, s.path, RF_SIGNAL_OP_SET, signalValue(*static_cast<const std::string*>(g->GetArgAddress(0)))); }
+
+void signalAssignInt(asIScriptGeneric* g) { signalSetInt(g); g->SetReturnAddress(g->GetObject()); }
+void signalAssignFloat(asIScriptGeneric* g) { signalSetFloat(g); g->SetReturnAddress(g->GetObject()); }
+void signalAssignBool(asIScriptGeneric* g) { signalSetBool(g); g->SetReturnAddress(g->GetObject()); }
+void signalAssignString(asIScriptGeneric* g) { signalSetString(g); g->SetReturnAddress(g->GetObject()); }
+
+void signalPath(asIScriptGeneric* g) { g->SetReturnObject(&signalSelf(g).path); }
+
+// Context.setSignal(path, value), Context.signal(path), Context.setComputed(path, expression)
+void g_setSignal(asIScriptGeneric* gen) {
+    RfContext self = static_cast<RfContext>(gen->GetObject());
+    Scratch s;
+    RfValue v{};
+    toC(*static_cast<const M_RfValue*>(gen->GetArgAddress(1)), v, s);
+    signalWrite(self, *static_cast<const std::string*>(gen->GetArgAddress(0)), RF_SIGNAL_OP_SET, v);
+}
+void g_signal(asIScriptGeneric* gen) {
+    RfContext self = static_cast<RfContext>(gen->GetObject());
+    RfValue v = signalRead(self, *static_cast<const std::string*>(gen->GetArgAddress(0)));
+    M_RfValue m;
+    fromC(v, m);
+    gen->SetReturnObject(&m);
+}
+void g_setComputed(asIScriptGeneric* gen) {
+    RfContext self = static_cast<RfContext>(gen->GetObject());
+    signalWrite(self, *static_cast<const std::string*>(gen->GetArgAddress(0)), RF_SIGNAL_OP_DEFINE_COMPUTED, signalValue(*static_cast<const std::string*>(gen->GetArgAddress(1))));
 }
 
 "#;

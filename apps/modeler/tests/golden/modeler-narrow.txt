@@ -278,64 +278,64 @@ box #root [0 0 860x640]
             dock-panel #outliner .outliner [620 86 240x152] drop-accept="files" on-drop="outliner.files" title="Outliner" title-key="panel.outliner"
               input .search [628 92 224x22] on-change="outliner.filter" placeholder="Search…" placeholder-key="outliner.search"
               tree-view #outliner-tree .outliner-tree [628 122 224x110] guides=true indent=14 label-key="panel.outliner" on-change="outliner.select" on-context-menu="outliner.menu" on-move="outliner.move" on-rename="outliner.rename" on-toggle="outliner.toggle" row-height=20
-                tree-body [628 122 224x140] height=140px part="body"
+                tree-body [628 122 210x140] height=140px part="body"
                   tree-drop-line [628 122 0x0] display=none part="drop-line"
-                  tree-row .open [628 122 224x20] expanded=true height=20px level=1 part="row" selected=false top=0px
+                  tree-row .open [628 122 210x20] expanded=true height=20px level=1 part="row" selected=false top=0px
                     tree-indent [630 122 0x20] part="indent" width=0px
                     tree-twirl [632 125 14x14] part="twirl" src="rf-down"
                     tree-icon [648 124 16x16] part="icon" src="ol-collection"
-                    tree-label [670 124.5 142x15] part="label" text="Scene Collection"
-                    tree-toggle [814 124 16x16] label="visible" part="toggle" src="rf-eye"
-                    tree-toggle .off [832 124 16x16] label="lock" part="toggle" src="rf-unlock"
-                  tree-row .leaf .odd [628 142 224x20] expanded=none height=20px level=2 part="row" selected=false top=20px
+                    tree-label [670 124.5 128x15] part="label" text="Scene Collection"
+                    tree-toggle [800 124 16x16] label="visible" part="toggle" src="rf-eye"
+                    tree-toggle .off [818 124 16x16] label="lock" part="toggle" src="rf-unlock"
+                  tree-row .leaf .odd [628 142 210x20] expanded=none height=20px level=2 part="row" selected=false top=20px
                     tree-indent [630 142 14x20] part="indent" width=14px
                       tree-guide [637 142 1x20] margin=0 13 0 7 part="guide" width=1px
                     tree-twirl [646 145 14x14] part="twirl" src="rf-right"
                     tree-icon [662 144 16x16] part="icon" src="ol-camera"
-                    tree-label [684 144.5 128x15] part="label" text="Camera"
-                    tree-toggle [814 144 16x16] label="visible" part="toggle" src="rf-eye"
-                    tree-toggle .off [832 144 16x16] label="lock" part="toggle" src="rf-unlock"
-                  tree-row .leaf [628 162 224x20] expanded=none height=20px level=2 part="row" selected=false top=40px
+                    tree-label [684 144.5 114x15] part="label" text="Camera"
+                    tree-toggle [800 144 16x16] label="visible" part="toggle" src="rf-eye"
+                    tree-toggle .off [818 144 16x16] label="lock" part="toggle" src="rf-unlock"
+                  tree-row .leaf [628 162 210x20] expanded=none height=20px level=2 part="row" selected=false top=40px
                     tree-indent [630 162 14x20] part="indent" width=14px
                       tree-guide [637 162 1x20] margin=0 13 0 7 part="guide" width=1px
                     tree-twirl [646 165 14x14] part="twirl" src="rf-right"
                     tree-icon [662 164 16x16] part="icon" src="ol-light"
-                    tree-label [684 164.5 128x15] part="label" text="Light"
-                    tree-toggle [814 164 16x16] label="visible" part="toggle" src="rf-eye"
-                    tree-toggle .off [832 164 16x16] label="lock" part="toggle" src="rf-unlock"
-                  tree-row .selected .active .open .odd [628 182 224x20] expanded=true height=20px level=2 part="row" selected=true top=60px
+                    tree-label [684 164.5 114x15] part="label" text="Light"
+                    tree-toggle [800 164 16x16] label="visible" part="toggle" src="rf-eye"
+                    tree-toggle .off [818 164 16x16] label="lock" part="toggle" src="rf-unlock"
+                  tree-row .selected .active .open .odd [628 182 210x20] expanded=true height=20px level=2 part="row" selected=true top=60px
                     tree-indent [630 182 14x20] part="indent" width=14px
                       tree-guide [637 182 1x20] margin=0 13 0 7 part="guide" width=1px
                     tree-twirl [646 185 14x14] part="twirl" src="rf-down"
                     tree-icon [662 184 16x16] part="icon" src="ol-mesh"
-                    tree-label [684 184.5 128x15] part="label" text="Cube"
-                    tree-toggle [814 184 16x16] label="visible" part="toggle" src="rf-eye"
-                    tree-toggle .off [832 184 16x16] label="lock" part="toggle" src="rf-unlock"
-                  tree-row .leaf [628 202 224x20] expanded=none height=20px level=3 part="row" selected=false top=80px
+                    tree-label [684 184.5 114x15] part="label" text="Cube"
+                    tree-toggle [800 184 16x16] label="visible" part="toggle" src="rf-eye"
+                    tree-toggle .off [818 184 16x16] label="lock" part="toggle" src="rf-unlock"
+                  tree-row .leaf [628 202 210x20] expanded=none height=20px level=3 part="row" selected=false top=80px
                     tree-indent [630 202 28x20] part="indent" width=28px
                       tree-guide [637 202 1x20] margin=0 13 0 7 part="guide" width=1px
                       tree-guide [651 202 1x20] margin=0 13 0 0 part="guide" width=1px
                     tree-twirl [660 205 14x14] part="twirl" src="rf-right"
                     tree-icon [676 204 16x16] part="icon" src="ol-modifier"
-                    tree-label [698 204.5 114x15] part="label" text="Bevel modifier"
-                    tree-toggle [814 204 16x16] label="visible" part="toggle" src="rf-eye"
-                    tree-toggle .off [832 204 16x16] label="lock" part="toggle" src="rf-unlock"
-                  tree-row .leaf .odd [628 222 224x20] expanded=none height=20px level=2 part="row" selected=false top=100px
+                    tree-label [698 204.5 100x15] part="label" text="Bevel modifier"
+                    tree-toggle [800 204 16x16] label="visible" part="toggle" src="rf-eye"
+                    tree-toggle .off [818 204 16x16] label="lock" part="toggle" src="rf-unlock"
+                  tree-row .leaf .odd [628 222 210x20] expanded=none height=20px level=2 part="row" selected=false top=100px
                     tree-indent [630 222 14x20] part="indent" width=14px
                       tree-guide [637 222 1x20] margin=0 13 0 7 part="guide" width=1px
                     tree-twirl [646 225 14x14] part="twirl" src="rf-right"
                     tree-icon [662 224 16x16] part="icon" src="ol-mesh"
-                    tree-label [684 224.5 128x15] part="label" text="Suzanne"
-                    tree-toggle [814 224 16x16] label="visible" part="toggle" src="rf-eye"
-                    tree-toggle .off [832 224 16x16] label="lock" part="toggle" src="rf-unlock"
-                  tree-row [628 242 224x20] expanded=false height=20px level=2 part="row" selected=false top=120px
+                    tree-label [684 224.5 114x15] part="label" text="Suzanne"
+                    tree-toggle [800 224 16x16] label="visible" part="toggle" src="rf-eye"
+                    tree-toggle .off [818 224 16x16] label="lock" part="toggle" src="rf-unlock"
+                  tree-row [628 242 210x20] expanded=false height=20px level=2 part="row" selected=false top=120px
                     tree-indent [630 242 14x20] part="indent" width=14px
                       tree-guide [637 242 1x20] margin=0 13 0 7 part="guide" width=1px
                     tree-twirl [646 245 14x14] part="twirl" src="rf-right"
                     tree-icon [662 244 16x16] part="icon" src="ol-collection"
-                    tree-label [684 244.5 128x15] part="label" text="Big collection"
-                    tree-toggle [814 244 16x16] label="visible" part="toggle" src="rf-eye"
-                    tree-toggle .off [832 244 16x16] label="lock" part="toggle" src="rf-unlock"
+                    tree-label [684 244.5 114x15] part="label" text="Big collection"
+                    tree-toggle [800 244 16x16] label="visible" part="toggle" src="rf-eye"
+                    tree-toggle .off [818 244 16x16] label="lock" part="toggle" src="rf-unlock"
                 tree-rename [628 122 0x0] part="rename"
           dock-handle [620 238 240x4] cursor=ns-resize
           dock-area [620 242 240x0] active=0

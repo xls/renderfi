@@ -179,6 +179,9 @@ typedef enum RfStructureType {
     RF_STRUCTURE_TYPE_COMPILE_SCRIPTS_INFO = 74,
     RF_STRUCTURE_TYPE_WIDGET_CHECK_INFO = 75,
     RF_STRUCTURE_TYPE_WIDGET_PROBLEM = 76,
+    RF_STRUCTURE_TYPE_SIGNAL_WRITE = 77,
+    RF_STRUCTURE_TYPE_WATCH_INFO = 78,
+    RF_STRUCTURE_TYPE_SIGNAL_CHANGE = 79,
     RF_STRUCTURE_TYPE_MAX_ENUM = 0x7FFFFFFF
 } RfStructureType;
 
@@ -1009,8 +1012,10 @@ typedef struct RfDocumentPolicy {
     size_t elementsLength;
     const char* actions; /* Action names that reach the app: 'name' (no payload), 'name:text' (text of at most 4096 bytes), 'name:number', 'name:any'. A name may end in * (every name with that start). All other actions are dropped and reported as warnings. */
     size_t actionsLength;
-    const char* dataPaths; /* Data paths the document may bind to (a path or a prefix up to a dot). */
+    const char* dataPaths; /* Signal paths the document may read in bindings (a path or a prefix up to a dot). */
     size_t dataPathsLength;
+    const char* writePaths; /* Signal paths the document may write, with {bind path} and with handlers like on-click={open = !open} (a path or a prefix up to a dot). Empty: it writes nothing. */
+    size_t writePathsLength;
     const char* origins; /* Origin policy: other origins that may be loaded from, like 'https://cdn.example.com'. */
     size_t originsLength;
     const char* schemes; /* Origin policy: URL schemes that load (empty: https). */
@@ -1045,6 +1050,69 @@ typedef struct RfDocumentInfo {
     size_t baseLength;
     const RfDocumentPolicy* pPolicy; /* NULL: the strict policy. [nullable] */
 } RfDocumentInfo;
+
+/* What one RfSignalWrite does. */
+typedef enum RfSignalOp {
+    RF_SIGNAL_OP_SET = 0, /* Set the signal at path to value. A value of RF_VALUE_TYPE_NULL takes the value away. */
+    RF_SIGNAL_OP_SET_RECORD = 1, /* Set the fields pFields below path ('user' and the field 'name' is 'user.name'). Other fields stay. */
+    RF_SIGNAL_OP_SET_LIST = 2, /* Replace the list at path with pRows, matched by key: a row that stays keeps its nodes. The fields of a row are the signals '<path>.<key>.<field>'. */
+    RF_SIGNAL_OP_SPLICE_LIST = 3, /* In the list at path, at index: take out removeCount rows and put in pRows. */
+    RF_SIGNAL_OP_MOVE_ROW = 4, /* Move the row at index of the list at path to toIndex (counted after the row was taken out). */
+    RF_SIGNAL_OP_PATCH_ROW = 5, /* Set the fields pFields of the row of the list at path whose key is value (a string). Other fields and rows stay. */
+    RF_SIGNAL_OP_DEFINE_COMPUTED = 6, /* Make path a computed signal: value is its expression as text ('cart.price * cart.qty'). It is computed when it is read and stale, never else. */
+    RF_SIGNAL_OP_MAX_ENUM = 0x7FFFFFFF
+} RfSignalOp;
+
+/* One write of rfWriteSignals. Zero it, set sType, op and path, then what the op needs. */
+typedef struct RfSignalWrite {
+    RfStructureType sType;
+    const void* pNext;
+    RfSignalOp op;
+    const char* path; /* The path of the signal: dotted names. The state of a component instance is '#<node id in hex>.<name>'. */
+    size_t pathLength;
+    RfValue value; /* SET: the value. PATCH_ROW: the key of the row. DEFINE_COMPUTED: the expression. */
+    const RfField* pFields; /* SET_RECORD, PATCH_ROW: the fields. [nullable] */
+    uint32_t fieldCount;
+    const RfRow* pRows; /* SET_LIST, SPLICE_LIST: the rows. [nullable] */
+    uint32_t rowCount;
+    uint32_t index; /* SPLICE_LIST, MOVE_ROW: the place in the list. */
+    uint32_t removeCount; /* SPLICE_LIST: rows to take out. */
+    uint32_t toIndex; /* MOVE_ROW: the new place. */
+} RfSignalWrite;
+
+/* What a watch looks at. */
+typedef enum RfWatchKind {
+    RF_WATCH_KIND_PATH = 0, /* One signal: 'cart.count'. */
+    RF_WATCH_KIND_PREFIX = 1, /* Every signal below a path: 'form' hears 'form.name' and 'form.agree'. */
+    RF_WATCH_KIND_EXPRESSION = 2, /* The value of an expression: 'cart.total > 100'. It is told when the value is another one. */
+    RF_WATCH_KIND_MAX_ENUM = 0x7FFFFFFF
+} RfWatchKind;
+
+/* What rfCreateWatch watches. */
+typedef struct RfWatchInfo {
+    RfStructureType sType;
+    const void* pNext;
+    RfWatchKind kind;
+    const char* text; /* The path, the prefix or the expression. */
+    size_t textLength;
+} RfWatchInfo;
+
+/* A watch on signals (rfCreateWatch). It belongs to the owner that was current when it was made: rfDestroyOwner ends it too. 0 is no watch. [own: caller, destroy: rfDestroyWatch] */
+typedef uint64_t RfWatch;
+
+/* A change that a watch heard: the signal and its value now. */
+typedef struct RfSignalChange {
+    RfStructureType sType;
+    const void* pNext;
+    RfWatch watch; /* The watch that heard it. */
+    const char* path; /* The path of the signal; for an expression watch, the expression. */
+    size_t pathLength;
+    RfValue value; /* The value now. RF_VALUE_TYPE_NULL for a list and for a signal with no value. */
+    RfBool32 list; /* 1: the signal is a list, and its rows changed. */
+} RfSignalChange;
+
+/* A signal that a watch looks at changed. Called inside rfUpdate, once per frame at most for one signal, after the UI has followed the change. Owner functions work during the call, but not rfUpdate (RF_ERROR_BUSY). A write of a signal in the call shows in the same frame. Use a watch for work outside the UI; state that follows from other state is a computed signal, not a watch that copies values. [thread: owner, reenter: limited] */
+typedef void (RF_CALL *RfWatchFn)(void* userData, const RfSignalChange* pChange);
 
 /* Where a node is after the last rfUpdate, in logical pixels. The boxes are in layout coordinates (scrolling and transforms not applied) except screenBox. */
 typedef struct RfNodeBox {
@@ -2484,9 +2552,10 @@ typedef enum RfStoreChangeKind {
 
 /* What rfBindStoreQuery shows a query in. */
 typedef enum RfStoreViewKind {
-    RF_STORE_VIEW_LIST = 0, /* The data list path, for <repeat each={path}>: a row per record, keyed by the record key, a field per record field. */
+    RF_STORE_VIEW_LIST = 0, /* The list signal path, for <repeat each={path}>: a row per record, keyed by the record key, a field per record field. An insert is a splice of one row, an update writes the fields that changed. */
     RF_STORE_VIEW_DATA_GRID = 1, /* A data-grid node: a column per field of fields (needs rfEnableWidgets). An edit in a cell patches the record; a header click sorts the query. */
     RF_STORE_VIEW_TREE_VIEW = 2, /* A tree-view node: fields is 'label' or 'label,parent' (the field with the parent's key). Needs rfEnableWidgets. */
+    RF_STORE_VIEW_RECORD = 3, /* The record signal path: the fields of the first row of the query are the signals '<path>.<field>' ({selected.title} in markup), for a detail panel. A change writes only the fields that differ. With no row the signals have no value. */
     RF_STORE_VIEW_KIND_MAX_ENUM = 0x7FFFFFFF
 } RfStoreViewKind;
 
@@ -2724,10 +2793,14 @@ typedef RfResult (RF_CALL *PFN_rfDestroyTarget)(RfContext context, const char* n
 typedef RfResult (RF_CALL *PFN_rfRenderNodeToTarget)(RfContext context, const char* name, size_t nameLength, RfNode node, float scale, uint32_t clearColor);
 typedef RfResult (RF_CALL *PFN_rfLoadImage)(RfContext context, const char* name, size_t nameLength, const uint8_t* pBytes, size_t byteCount);
 typedef RfResult (RF_CALL *PFN_rfSetDrawing)(RfContext context, const char* name, size_t nameLength, const RfDrawCommand* pCommands, size_t commandCount);
-typedef RfResult (RF_CALL *PFN_rfSetData)(RfContext context, const char* path, size_t pathLength, const RfValue* pValue);
-typedef RfResult (RF_CALL *PFN_rfSetList)(RfContext context, const char* path, size_t pathLength, const RfRow* pRows, uint32_t rowCount);
+typedef RfResult (RF_CALL *PFN_rfWriteSignals)(RfContext context, const RfSignalWrite* pWrites, uint32_t writeCount);
+typedef RfResult (RF_CALL *PFN_rfGetSignal)(RfContext context, const char* path, size_t pathLength, RfValue* pValue);
+typedef RfResult (RF_CALL *PFN_rfBindProperty)(RfContext context, RfNode node, RfAtom property, const char* binding, size_t bindingLength);
+typedef RfResult (RF_CALL *PFN_rfCreateWatch)(RfContext context, const RfWatchInfo* pInfo, RfWatchFn callback, void* userData, RfWatch* pWatch);
+typedef RfResult (RF_CALL *PFN_rfDestroyWatch)(RfContext context, RfWatch watch);
+typedef RfResult (RF_CALL *PFN_rfNextSignalChange)(RfContext context, RfSignalChange* pChange);
+typedef RfResult (RF_CALL *PFN_rfDumpSignals)(RfContext context, const char** pText, size_t* pLength);
 typedef RfResult (RF_CALL *PFN_rfSetPropertySchema)(RfContext context, const char* name, size_t nameLength, const RfPropertyField* pFields, uint32_t fieldCount);
-typedef RfResult (RF_CALL *PFN_rfBind)(RfContext context, RfNode node, RfAtom property, const char* path, size_t pathLength);
 typedef RfResult (RF_CALL *PFN_rfInput)(RfContext context, const RfInputEvent* pEvent);
 typedef RfResult (RF_CALL *PFN_rfScrollTo)(RfContext context, RfNode node, const RfScrollToInfo* pInfo);
 typedef RfResult (RF_CALL *PFN_rfScrollIntoView)(RfContext context, RfNode node, RfScrollAlign block, RfScrollAlign inlineAlign, RfScrollBehavior behavior);
@@ -3469,27 +3542,48 @@ RF_API RfResult RF_CALL rfLoadImage(RfContext context, const char* name, size_t 
  */
 RF_API RfResult RF_CALL rfSetDrawing(RfContext context, const char* name, size_t nameLength, const RfDrawCommand* pCommands, size_t commandCount);
 
-/* Set a data value; every property bound to the path ({path} in markup) updates. [thread: owner]
- * path (in, len=pathLength)
+/* Apply writes of signals as one step, in order. The readers of the signals (bound properties, expressions, repeats, watches) follow at the next rfUpdate; a value that a bound property cannot take is a warning there. On the owner thread the values are stored at once. From another thread the writes are queued (RF_QUEUED) and applied together at the next rfUpdate, so a frame never shows half of them; the app's loop is woken. RF_ERROR_INVALID_ARGUMENT for a path that is no signal path, a write to an env.* signal or to a computed signal, an expression that does not parse; rfGetLastError says which. [thread: any]
+ * pWrites (in, len=writeCount)
  */
-RF_API RfResult RF_CALL rfSetData(RfContext context, const char* path, size_t pathLength, const RfValue* pValue);
+RF_API RfResult RF_CALL rfWriteSignals(RfContext context, const RfSignalWrite* pWrites, uint32_t writeCount);
 
-/* Replace a data list; every <repeat each={path}> updates by key (kept rows keep their nodes). [thread: owner]
+/* Read a signal by its path, also a computed one (it is computed now when it is stale). '<list>.length' is the number of rows of a list. RF_EMPTY: the signal has no value. A string is valid until the signal changes. [thread: owner, read] [may return RF_EMPTY]
  * path (in, len=pathLength)
- * pRows (in, len=rowCount, optional)
+ * pValue (out, life=change)
  */
-RF_API RfResult RF_CALL rfSetList(RfContext context, const char* path, size_t pathLength, const RfRow* pRows, uint32_t rowCount);
+RF_API RfResult RF_CALL rfGetSignal(RfContext context, const char* path, size_t pathLength, RfValue* pValue);
+
+/* Bind a property of a node to signals. binding is what markup writes between the braces of attr={...}: a path ('user.name'), an expression ('count * 2'), or 'bind path' for a two-way binding (a change of the property by the user writes the signal). The value of now is set at once. A property named '--name' is a CSS custom property of the node; 'style' takes CSS declarations. [thread: owner]
+ * binding (in, len=bindingLength)
+ */
+RF_API RfResult RF_CALL rfBindProperty(RfContext context, RfNode node, RfAtom property, const char* binding, size_t bindingLength);
+
+/* Watch a signal, the signals below a prefix, or the value of an expression. With a callback, the callback is called in rfUpdate. Without one (NULL), the changes wait for rfNextSignalChange: for hosts that poll. RF_ERROR_INVALID_ARGUMENT for a text that is no path or an expression that does not parse. [thread: owner]
+ * callback (in, optional): NULL: the changes queue for rfNextSignalChange.
+ * userData (in, optional): Given back to the callback.
+ * pWatch (out, destroy=rfDestroyWatch)
+ */
+RF_API RfResult RF_CALL rfCreateWatch(RfContext context, const RfWatchInfo* pInfo, RfWatchFn callback, void* userData, RfWatch* pWatch);
+
+/* End a watch. Its callback is not called again, and its queued changes are dropped. RF_ERROR_INVALID_HANDLE for a watch that is not there. [thread: owner] */
+RF_API RfResult RF_CALL rfDestroyWatch(RfContext context, RfWatch watch);
+
+/* Take the oldest change of the watches that have no callback, or RF_EMPTY. Its strings are valid until the next rfNextSignalChange. [thread: owner] [may return RF_EMPTY]
+ * pChange (out, life=next)
+ */
+RF_API RfResult RF_CALL rfNextSignalChange(RfContext context, RfSignalChange* pChange);
+
+/* The signals as text: one line per signal with its value, and under it who reads it (a property of a node, an expression, a computed signal, a watch). It shows why something did or did not update. Valid until the next dump call. [thread: owner, read]
+ * pText (out, len=pLength, life=next)
+ * pLength (out)
+ */
+RF_API RfResult RF_CALL rfDumpSignals(RfContext context, const char** pText, size_t* pLength);
 
 /* Keep a property schema under a name: what an app object's properties are (categories with typed fields). A property grid widget shows it (<property-grid schema='name'/>) and follows when the name gets another schema. The same as Ui::set_schema in Rust. [thread: owner]
  * name (in, len=nameLength): The name markup uses.
  * pFields (in, len=fieldCount, optional): The fields in row order. A field with a parent comes after it.
  */
 RF_API RfResult RF_CALL rfSetPropertySchema(RfContext context, const char* name, size_t nameLength, const RfPropertyField* pFields, uint32_t fieldCount);
-
-/* Bind a node property to a data path. [thread: owner]
- * path (in, len=pathLength)
- */
-RF_API RfResult RF_CALL rfBind(RfContext context, RfNode node, RfAtom property, const char* path, size_t pathLength);
 
 /* Feed an input event. Actions it triggers are read with rfNextAction. [thread: owner] */
 RF_API RfResult RF_CALL rfInput(RfContext context, const RfInputEvent* pEvent);

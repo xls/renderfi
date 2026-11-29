@@ -329,6 +329,7 @@ impl Ui {
             return actions;
         }
         let mut out = self.input_event(event);
+        self.sync_two_way(); // `{bind path}`: what the user changed is in the signal before the actions (signals.rs)
         self.route_component_actions(&mut out); // `@name` actions of components (component.rs)
         if self.html.is_some() {
             self.html_actions(&mut out); // links, details, dialogs and forms of the HTML preset (html_forms.rs)
@@ -803,6 +804,14 @@ impl Ui {
     /// Where the pointer is (logical px), if over the window.
     pub fn pointer(&self) -> Option<(f32, f32)> {
         self.input.pointer
+    }
+
+    /// Tell the UI where the pointer is without a move event: no handler,
+    /// hover state or gesture sees it. For a tool that takes the app's
+    /// pointer moves (the layout editor, a pick) while the wheel stays the
+    /// app's: the wheel then scrolls what is under the pointer now.
+    pub fn note_pointer(&mut self, at: Option<(f32, f32)>) {
+        self.input.pointer = at;
     }
 
     /// Give `node` the keyboard focus (None clears it). An input starts

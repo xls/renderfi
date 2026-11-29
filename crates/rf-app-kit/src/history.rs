@@ -90,8 +90,10 @@ impl SetValue {
             Target::Property(node, prop) => {
                 let _ = ui.set(*node, *prop, v.clone());
             }
+            // (at once: an undo step shows before the next frame, and
+            // the code that made it may read the property back)
             Target::Data(path) => {
-                ui.set_data(path, v.clone());
+                ui.set_data_now(path, v.clone());
             }
         }
     }
