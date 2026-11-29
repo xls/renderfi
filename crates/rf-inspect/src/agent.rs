@@ -68,6 +68,8 @@ pub const METHODS: &[(&str, &str, &str)] = &[
     ("Renderfi.setProperty", "nodeId, name, value, thisNode?", "Set a property through reflection (null resets it). A text property with a language key changes the key's text, like DOM.setAttributeValue."),
     ("Renderfi.snapshot", "nodeId?, all?", "A text snapshot of the UI for AI agents: one line per element with role, name, state and a ref (the node id), indented as a tree. all: also unnamed groups."),
     ("Renderfi.dumpTree", "", "The laid-out node tree as text: type, id, classes, rect and set properties per node."),
+    ("Renderfi.getSignals", "nodeId?, prefix?", "The signals (the state by name): path, kind (value, list or computed), value, expression of a computed signal, stale, rows of a list, and readers: who reads the signal (a property of a node with its nodeId and expression, a computed signal, a watch). It shows why something did or did not update. nodeId: only the signals that node reads. prefix: only paths that start with it. The fields of the rows of lists are left out unless a prefix names them."),
+    ("Renderfi.dumpSignals", "", "The signals as text: one line per signal with its value, and under it who reads it."),
     ("Renderfi.getBlockedActions", "", "The actions that sandboxed documents sent and their policies dropped (the latest 256 the app did not take yet): document (the container's node id), nodeId, name, event, reason."),
     ("Renderfi.find", "<locator> or x, y", "Elements by selector, role (with name or nameContains), text, textContains, id or nodeId; filters hasText, visible, enabled; nth. Returns nodes with nodeId, role, name, bounds, visible, enabled. A selector with >> finds parts: 'timeline >> key[time=12]' (nodeId is then a part id, with partId, kind and heldNodeIds: the real nodes the part holds). With x and y: the deepest node or part at that point, as DOM.getNodeForLocation picks it."),
     ("Renderfi.click", "<locator> or x, y; button?, count?, modifiers?", "Click an element as a user would: it is scrolled into view, and the call fails when it is hidden, disabled or covered. count 2 is a double click. A selector with >> or a partId clicks the middle of a part."),
@@ -1072,6 +1074,40 @@ impl Agent {
                 done(Ok(Json::obj([("snapshot", text.into())])))
             }
             "Renderfi.dumpTree" => done(Ok(Json::obj([("text", ui.dump_tree().into())]))),
+            "Renderfi.dumpSignals" => done(Ok(Json::obj([("text", ui.dump_signals().into())]))),
+            "Renderfi.getSignals" => {
+                let node = p.opt_node(ui)?;
+                let prefix = p.opt_str("prefix").unwrap_or("");
+                let infos = ui.signal_infos();
+                let lists: Vec<String> = infos.iter().filter(|i| matches!(i.kind, renderfi::SignalKind::List(_))).map(|i| format!("{}.", i.path)).collect();
+                let reader = |r: &renderfi::SignalReader| match r {
+                    renderfi::SignalReader::Property { node, property, expression } => {
+                        let mut o = Json::obj([("kind", "property".into()), ("nodeId", node_id(*node)), ("type", type_name(ui, *node).into()), ("property", property.as_str().into())]);
+                        if let Some(e) = expression {
+                            o.set("expression", e.as_str());
+                        }
+                        o
+                    }
+                    renderfi::SignalReader::Computed(path) => Json::obj([("kind", "computed".into()), ("path", path.as_str().into())]),
+                    renderfi::SignalReader::Watch(e) => Json::obj([("kind", "watch".into()), ("expression", e.as_str().into())]),
+                };
+                let mut out = Vec::new();
+                for i in &infos {
+                    let reads = |n: NodeId| i.readers.iter().any(|r| matches!(r, renderfi::SignalReader::Property { node, .. } if *node == n));
+                    let row_field = prefix.is_empty() && node.is_none() && lists.iter().any(|l| i.path.starts_with(l.as_str()));
+                    if !i.path.starts_with(prefix) || node.is_some_and(|n| !reads(n)) || row_field {
+                        continue;
+                    }
+                    let mut o = Json::obj([("path", i.path.as_str().into()), ("value", value_json(ui, &i.value)), ("readers", Json::arr(i.readers.iter().map(reader)))]);
+                    match &i.kind {
+                        renderfi::SignalKind::Value => o.set("kind", "value"),
+                        renderfi::SignalKind::List(rows) => o.set("kind", "list").set("rows", *rows as u64),
+                        renderfi::SignalKind::Computed(e) => o.set("kind", "computed").set("expression", e.as_str()).set("stale", i.stale),
+                    };
+                    out.push(o);
+                }
+                done(Ok(Json::obj([("signals", Json::Arr(out))])))
+            }
             "Renderfi.getBlockedActions" => {
                 let one = |b: &renderfi::BlockedAction| Json::obj([("document", Json::Int(b.document.0 as i64)), ("nodeId", Json::Int(b.node.0 as i64)), ("name", b.name.as_str().into()), ("event", b.event.into()), ("reason", b.reason.as_str().into())]);
                 done(Ok(Json::obj([("actions", Json::Arr(ui.blocked_actions().iter().map(one).collect()))])))

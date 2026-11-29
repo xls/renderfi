@@ -416,6 +416,8 @@ One JSON message per line. A request has an `id`, a `method` and `params`; the a
 | `Renderfi.setProperty` | nodeId, name, value, thisNode? | Set a property (null resets it). A text with a language key: like `DOM.setAttributeValue`. |
 | `Renderfi.snapshot` | nodeId?, all? | The UI as text: role, name, state and ref per element. |
 | `Renderfi.dumpTree` | | The laid-out node tree as text. |
+| `Renderfi.getSignals` | nodeId?, prefix? | The signals: `path`, `kind` (`value`, `list` or `computed`), `value`, `expression` and `stale` of a computed signal, `rows` of a list, and `readers`: who reads the signal (a property of a node with `nodeId` and `expression`, a computed signal, a watch). `nodeId`: only the signals that node reads. |
+| `Renderfi.dumpSignals` | | The signals as text: a line per signal with its value, and under it who reads it. |
 | `Renderfi.getBlockedActions` | | Actions of sandboxed documents that their policies dropped. |
 | `Renderfi.find` | &lt;locator&gt; or x, y | Elements with nodeId, role, name, bounds, visible, enabled. A selector with `>>` finds parts (with `heldNodeIds`, the real nodes a part holds). With x and y: the deepest node or part at that point. |
 | `Renderfi.getParts` | nodeId or partId | The parts inside a native widget or a part host: kind, id, label, bounds, states, properties (name, value, type, editable, choices), vars (name, value, styleId) and children. |
