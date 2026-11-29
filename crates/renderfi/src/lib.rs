@@ -59,6 +59,8 @@ pub mod gesture;
 mod dnd;
 pub use dnd::{AUTO_SCROLL_EDGE, AUTO_SCROLL_SPEED};
 pub mod motion;
+mod observe;
+pub use observe::{ObserverEntry, ObserverId, ObserverInfo, ObserverKind, ObserverStats, ResizeBox};
 mod layers;
 mod placing;
 mod space3d;
@@ -319,6 +321,8 @@ pub struct Ui {
     motions: motion::Motions,
     /// Cancel tokens of nodes (`Ui::scope`, scope.rs).
     scopes: scope::Scopes,
+    /// Resize and intersection observers (observe.rs).
+    observers: observe::Observers,
 }
 
 /// Code that runs for each new node of a type, at the start of the next
@@ -386,6 +390,7 @@ impl Ui {
             scripts: Default::default(),
             motions: Default::default(),
             scopes: Default::default(),
+            observers: Default::default(),
         };
         ui.load_default_fonts();
         ui
@@ -1146,6 +1151,7 @@ impl Ui {
         }
         self.viewport = (width, height);
         self.sync_styles(); // (a sheet from a file that arrived, a component's sheet)
+        self.observe_markup(); // nodes with on-resize, on-intersect, in-view ... (observe.rs)
         let inputs = frame::StyleInputs {
             registered: &self.registered,
             index: self.style_index.as_ref(),
@@ -1196,12 +1202,18 @@ impl Ui {
         if self.sync_virtual() {
             return self.update(width, height);
         }
+        // resize and intersection observers: after the layout, before the
+        // frame is drawn; what markup handlers write shows in this frame (observe.rs)
+        if self.observe_pass(stats.relayout) {
+            return self.update(width, height);
+        }
         // signals written while the frame was made (a widget in its layout)
         if self.signals.pending() && self.signal_reruns < 4 {
             self.signal_reruns += 1;
             return self.update(width, height);
         }
         self.signal_reruns = 0;
+        self.observers_frame_done(); // the loop rule starts again next frame
         // the HTML preset: list items have their markers (html.rs)
         if self.html_preset() && self.html_sync(&stats) {
             return self.update(width, height);
@@ -1309,7 +1321,7 @@ impl Ui {
     /// (scroll.rs) or a drag selection scrolls its field: draw another frame soon.
     pub fn is_animating(&self) -> bool {
         // (a clock a tool paused moves nothing: the loop may sleep)
-        (self.frame.is_animating() && !self.anim_clock.is_some_and(|c| c.paused())) || self.input.autoscroll.is_some() || self.native_animating() || self.is_scrolling() || self.motions_running() || self.drag_out_scrolling()
+        (self.frame.is_animating() && !self.anim_clock.is_some_and(|c| c.paused())) || self.input.autoscroll.is_some() || self.native_animating() || self.is_scrolling() || self.motions_running() || self.drag_out_scrolling() || self.observers.waiting()
     }
 
     /// Layout of a node from the last update (absolute border box, not
@@ -1580,6 +1592,8 @@ mod bughunt_tests;
 mod cache_tests;
 #[cfg(test)]
 mod skip_tests;
+#[cfg(test)]
+mod observe_tests;
 #[cfg(test)]
 mod columns_tests;
 #[cfg(test)]

@@ -953,6 +953,11 @@ impl Ui {
         let missing = std::mem::take(&mut self.frame.missing);
         let mut now = false;
         for (node, src, svg) in missing {
+            // `loading="lazy"`: when it comes near the view (observe.rs);
+            // a file asked for already is not asked for again
+            if !self.assets.load_of.contains_key(&node) && self.lazy_image(node, &src, svg) {
+                continue;
+            }
             now |= self.load_image_src(node, &src, svg);
         }
         now
@@ -1025,7 +1030,7 @@ impl Ui {
 
     /// An `svg` or `image` node wants `src`, which is not registered.
     /// Returns true when it was loaded at once.
-    fn load_image_src(&mut self, node: NodeId, src: &str, svg: bool) -> bool {
+    pub(crate) fn load_image_src(&mut self, node: NodeId, src: &str, svg: bool) -> bool {
         if src.is_empty() {
             return false; // (a reference that was refused)
         }

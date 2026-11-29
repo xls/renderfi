@@ -108,6 +108,8 @@ enum StructureType {
     RF_STRUCTURE_TYPE_CANCEL_GROUP_INFO = 80,
     RF_STRUCTURE_TYPE_NAVIGATE_INFO = 81,
     RF_STRUCTURE_TYPE_ROUTE_INFO = 82,
+    RF_STRUCTURE_TYPE_OBSERVER_INFO = 83,
+    RF_STRUCTURE_TYPE_OBSERVER_ENTRY = 84,
 }
 
 // Kind of an RfInputEvent.
@@ -213,6 +215,8 @@ enum ActionEvent {
     RF_ACTION_ROTATE_END = 35,
     RF_ACTION_MOTION_END = 36,
     RF_ACTION_NAVIGATE = 37,
+    RF_ACTION_RESIZE = 38,
+    RF_ACTION_INTERSECT = 39,
 }
 
 // How rfSetMotion moves a value.
@@ -705,6 +709,19 @@ enum CancelReason {
     RF_CANCEL_REASON_CANCELLED = 1,
     RF_CANCEL_REASON_TIMEOUT = 2,
     RF_CANCEL_REASON_GONE = 3,
+}
+
+// What an observer watches.
+enum ObserverKind {
+    RF_OBSERVER_KIND_RESIZE = 0,
+    RF_OBSERVER_KIND_INTERSECTION = 1,
+}
+
+// Which box of a node a resize observer measures.
+enum ResizeBox {
+    RF_RESIZE_BOX_CONTENT_BOX = 0,
+    RF_RESIZE_BOX_BORDER_BOX = 1,
+    RF_RESIZE_BOX_DEVICE_PIXEL_CONTENT_BOX = 2,
 }
 
 // The method of an HTTP request.
@@ -1346,6 +1363,18 @@ class Context {
     CancelReason getCancelReason(CancelGroup group);
     // Forget a group handle. Work that uses the group keeps it: it can still end through its parent, its node or its time limit. The handle becomes invalid.
     void destroyCancelGroup(CancelGroup group);
+    // Make an observer (new ResizeObserver, new IntersectionObserver). Then give it nodes with rfObserve. RF_ERROR_INVALID_ARGUMENT for a rootMargin that does not parse, a threshold outside 0 to 1, or a root or owner that does not exist.
+    Observer createObserver(const ObserverInfo &in info);
+    // Watch a node (observer.observe). The first entry for it comes after the next layout, whatever its size or place. A node that is destroyed is no longer watched. Observing a node again does nothing.
+    void observe(Observer observer, Node node);
+    // Stop watching a node (observer.unobserve). RF_EMPTY when the observer did not watch it.
+    bool unobserve(Observer observer, Node node);
+    // Stop watching all nodes (observer.disconnect). The observer can watch nodes again.
+    void disconnectObserver(Observer observer);
+    // End an observer: it watches nothing and its entries that were not taken are dropped. The handle becomes invalid.
+    void destroyObserver(Observer observer);
+    // Take the next entry of the observers, or RF_EMPTY. rfUpdate makes them: one per node whose size or view changed in that frame, by observer and in document order.
+    bool nextObserverEntry(ObserverEntry &out entry);
     // Start an HTTP request (like fetch in a browser). Its events go to callback and, with an actionName, come as RF_ACTION_NET actions; the last one is RF_FETCH_EVENT_DONE. A failure to start comes as that event too (rfFetch itself fails only for bad arguments). Cookies are kept per context.
     Fetch fetch(const FetchInfo &in info, FetchFn@+ callback);
     // Where a request is now: type is DONE once it ended.
@@ -1661,6 +1690,16 @@ class CancelGroup {
     CancelGroup();
     CancelGroup(uint64 id) explicit;
     bool opEquals(const CancelGroup &in other) const;
+    // True for the null handle (0).
+    bool isNull() const;
+}
+
+// A resize or an intersection observer. 0 is none. Valid until rfDestroyObserver, until its owner node is destroyed, or until the context is destroyed. [own: caller, destroy: rfDestroyObserver]
+class Observer {
+    uint64 id;
+    Observer();
+    Observer(uint64 id) explicit;
+    bool opEquals(const Observer &in other) const;
     // True for the null handle (0).
     bool isNull() const;
 }
@@ -3025,6 +3064,53 @@ class CancelGroupInfo {
     // The group ends by itself after this many milliseconds (AbortSignal.timeout). 0: never.
     uint timeoutMs;
     CancelGroupInfo();
+}
+
+// How an observer watches. Zero it, set sType and kind; zero means the default for the rest.
+class ObserverInfo {
+    ObserverKind kind;
+    // RESIZE: the box whose size counts. An entry has all three sizes.
+    ResizeBox resizeBox;
+    // INTERSECTION: the node whose box is the view (a scroll container above the observed nodes). 0: the window.
+    Node root;
+    // INTERSECTION: grows (or shrinks, with negative values) the view of the root, as CSS margin: '200px', '0px 0px -50% 0px'. Percent of the root's height (top, bottom) or width (left, right). NULL or empty: 0px.
+    string rootMargin;
+    // INTERSECTION: the parts of a node (0 to 1) at which an entry comes when the visible part crosses one. None: 0.
+    array<float>@ thresholds;
+    // INTERSECTION: grows the box of every scroll container between a node and the root, as rootMargin grows the root (scrollMargin): rows near the view of a list count as in view. Percent of each container's size. NULL or empty: 0px.
+    string scrollMargin;
+    // The observer ends (as rfDestroyObserver) when this node is destroyed: an observer for a screen or a panel. 0: none.
+    Node owner;
+    ObserverInfo();
+    ObserverInfo(const ObserverInfo &in other);
+    ObserverInfo &opAssign(const ObserverInfo &in other);
+}
+
+// What an observer saw for one node in one frame (ResizeObserverEntry, IntersectionObserverEntry). Rectangles are in window coordinates (scrolled and transformed; a turned box is the upright box around it).
+class ObserverEntry {
+    Observer observer;
+    // The observed node.
+    Node node;
+    ObserverKind kind;
+    // The UI clock (seconds) of the frame.
+    double time;
+    // The size of the content box (0 for a node that is not laid out or is inside display: none).
+    Size contentBox;
+    // The size of the border box.
+    Size borderBox;
+    // The content box in device pixels.
+    Size devicePixelContentBox;
+    // INTERSECTION: the border box of the node on screen (boundingClientRect).
+    Rect boundingRect;
+    // INTERSECTION: the part of boundingRect that is in view: cut by every box between the node and the root that clips, and by the root's view (0 size when it does not show).
+    Rect intersectionRect;
+    // INTERSECTION: the view of the root, grown by rootMargin.
+    Rect rootBounds;
+    // INTERSECTION: the part of the node that shows, 0 to 1 (by area).
+    float intersectionRatio;
+    // INTERSECTION: some of the node is in view (also a box of no area that touches the view).
+    bool isIntersecting;
+    ObserverEntry();
 }
 
 // One HTTP header.

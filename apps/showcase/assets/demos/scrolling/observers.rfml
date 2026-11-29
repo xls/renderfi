@@ -1,0 +1,33 @@
+<box class="demo s-obs" content-width={bind obs.width}>
+  <text class="hint">Observers react to the layout, with no code: each row fades in when it comes into view (in-view), the header knows the width of the demo (content-width), and the end of the list says when it was seen (intersect-once).</text>
+  <box class="row">
+    <text class={["badge", obs.width > 600 && "wide"]}>{obs.width > 600 ? "wide" : "narrow"}: {fixed(obs.width ?? 0, 0)} px</text>
+    <button class="try" on-click="scroll:.o-end"><text>To the end</text></button>
+    <button on-click="scroll:.o1"><text>To the top</text></button>
+  </box>
+  <box class="list">
+    <box class="o-row o1" in-view={bind obs.r1}><text class={["o-text", obs.r1 && "shown"]}>Row 1</text></box>
+    <box class="o-row" in-view={bind obs.r2}><text class={["o-text", obs.r2 && "shown"]}>Row 2</text></box>
+    <box class="o-row" in-view={bind obs.r3}><text class={["o-text", obs.r3 && "shown"]}>Row 3</text></box>
+    <box class="o-row" in-view={bind obs.r4}><text class={["o-text", obs.r4 && "shown"]}>Row 4</text></box>
+    <box class="o-row" in-view={bind obs.r5}><text class={["o-text", obs.r5 && "shown"]}>Row 5</text></box>
+    <box class="o-row" in-view={bind obs.r6}><text class={["o-text", obs.r6 && "shown"]}>Row 6</text></box>
+    <box class="o-row" in-view={bind obs.r7}><text class={["o-text", obs.r7 && "shown"]}>Row 7</text></box>
+    <box class="o-row" in-view={bind obs.r8}><text class={["o-text", obs.r8 && "shown"]}>Row 8</text></box>
+    <box class="o-row" in-view={bind obs.r9}><text class={["o-text", obs.r9 && "shown"]}>Row 9</text></box>
+    <box class="o-row" in-view={bind obs.r10}><text class={["o-text", obs.r10 && "shown"]}>Row 10</text></box>
+    <box class="o-row" in-view={bind obs.r11}><text class={["o-text", obs.r11 && "shown"]}>Row 11</text></box>
+    <box class="o-row" in-view={bind obs.r12}><text class={["o-text", obs.r12 && "shown"]}>Row 12</text></box>
+    <box class="o-row" in-view={bind obs.r13}><text class={["o-text", obs.r13 && "shown"]}>Row 13</text></box>
+    <box class="o-row" in-view={bind obs.r14}><text class={["o-text", obs.r14 && "shown"]}>Row 14</text></box>
+    <box class="o-row" in-view={bind obs.r15}><text class={["o-text", obs.r15 && "shown"]}>Row 15</text></box>
+    <box class="o-row" in-view={bind obs.r16}><text class={["o-text", obs.r16 && "shown"]}>Row 16</text></box>
+    <box class="o-row" in-view={bind obs.r17}><text class={["o-text", obs.r17 && "shown"]}>Row 17</text></box>
+    <box class="o-row" in-view={bind obs.r18}><text class={["o-text", obs.r18 && "shown"]}>Row 18</text></box>
+    <box class="o-row" in-view={bind obs.r19}><text class={["o-text", obs.r19 && "shown"]}>Row 19</text></box>
+    <box class="o-row" in-view={bind obs.r20}><text class={["o-text", obs.r20 && "shown"]}>Row 20</text></box>
+    <box class="o-end" in-view={bind obs.end} intersect-once>
+      <text>{obs.end ? "You reached the end. It stays seen (intersect-once)." : "The end of the list"}</text>
+    </box>
+  </box>
+</box>

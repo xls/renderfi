@@ -117,6 +117,8 @@ enum RfStructureType
   RF_STRUCTURE_TYPE_CANCEL_GROUP_INFO 80
   RF_STRUCTURE_TYPE_NAVIGATE_INFO 81
   RF_STRUCTURE_TYPE_ROUTE_INFO 82
+  RF_STRUCTURE_TYPE_OBSERVER_INFO 83
+  RF_STRUCTURE_TYPE_OBSERVER_ENTRY 84
 enum RfInputType
   RF_INPUT_POINTER_MOVE 0
   RF_INPUT_POINTER_DOWN 1
@@ -212,6 +214,8 @@ enum RfActionEvent
   RF_ACTION_ROTATE_END 35
   RF_ACTION_MOTION_END 36
   RF_ACTION_NAVIGATE 37
+  RF_ACTION_RESIZE 38
+  RF_ACTION_INTERSECT 39
 enum RfMotionKind
   RF_MOTION_KIND_SET 0
   RF_MOTION_KIND_SPRING 1
@@ -1910,6 +1914,48 @@ fn rfCreateCancelGroup(RfContext, const RfCancelGroupInfo*, RfCancelGroup*) -> R
 fn rfCancel(RfContext, RfCancelGroup) -> RfResult
 fn rfGetCancelReason(RfContext, RfCancelGroup, RfCancelReason*) -> RfResult
 fn rfDestroyCancelGroup(RfContext, RfCancelGroup) -> RfResult
+handle RfObserver uint64_t
+enum RfObserverKind
+  RF_OBSERVER_KIND_RESIZE 0
+  RF_OBSERVER_KIND_INTERSECTION 1
+enum RfResizeBox
+  RF_RESIZE_BOX_CONTENT_BOX 0
+  RF_RESIZE_BOX_BORDER_BOX 1
+  RF_RESIZE_BOX_DEVICE_PIXEL_CONTENT_BOX 2
+struct RfObserverInfo size=88 align=8
+  sType offset=0 size=4
+  pNext offset=8 size=8
+  kind offset=16 size=4
+  resizeBox offset=20 size=4
+  root offset=24 size=8
+  rootMargin offset=32 size=8
+  rootMarginLength offset=40 size=8
+  pThresholds offset=48 size=8
+  thresholdCount offset=56 size=4
+  scrollMargin offset=64 size=8
+  scrollMarginLength offset=72 size=8
+  owner offset=80 size=8
+struct RfObserverEntry size=128 align=8
+  sType offset=0 size=4
+  pNext offset=8 size=8
+  observer offset=16 size=8
+  node offset=24 size=8
+  kind offset=32 size=4
+  time offset=40 size=8
+  contentBox offset=48 size=8
+  borderBox offset=56 size=8
+  devicePixelContentBox offset=64 size=8
+  boundingRect offset=72 size=16
+  intersectionRect offset=88 size=16
+  rootBounds offset=104 size=16
+  intersectionRatio offset=120 size=4
+  isIntersecting offset=124 size=4
+fn rfCreateObserver(RfContext, const RfObserverInfo*, RfObserver*) -> RfResult
+fn rfObserve(RfContext, RfObserver, RfNode) -> RfResult
+fn rfUnobserve(RfContext, RfObserver, RfNode) -> RfResult
+fn rfDisconnectObserver(RfContext, RfObserver) -> RfResult
+fn rfDestroyObserver(RfContext, RfObserver) -> RfResult
+fn rfNextObserverEntry(RfContext, RfObserverEntry*) -> RfResult
 handle RfFetch uint64_t
 handle RfSocket uint64_t
 enum RfHttpMethod
