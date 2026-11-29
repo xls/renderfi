@@ -7964,7 +7964,7 @@ impl FrameState {
                         let effects = ps.effects.as_deref();
                         let shape = self.clip_shape(l);
                         if let Some(bounds) = rf_render::bounds_of(&list.cmds) {
-                            let key = effects.and_then(|e| crate::layers::mask_key(e, shape, crate::layers::mask_boxes(ps, &l.rect, &l.content), bounds, images));
+                            let key = effects.and_then(|e| crate::layers::mask_key(e, shape, crate::layers::mask_boxes(ps, &l.rect, &l.content), bounds, images, self.pixel_scale));
                             // the mask of the last recording, when it is the same
                             let kept = chunks.remove(&id).and_then(|c| c.mask).filter(|(k, _)| Some(k) == key.as_ref());
                             let mask = key.map(|key| kept.unwrap_or_else(|| {
@@ -8175,7 +8175,7 @@ impl FrameState {
                                 viewport = Some(Rect::new(-corner.0, -corner.1, f32::from_bits(self.layout_key.1), f32::from_bits(self.layout_key.2)));
                                 scrolled = Some((scroll.get(&id).copied().unwrap_or((0.0, 0.0)), l.content_size));
                             }
-                            let args = crate::deco::BoxArgs { rect: r, opacity: op, text_color: l.style.text.color, images, scale: if snapping { self.pixel_scale } else { 0.0 }, content, text_mask, viewport, scrolled };
+                            let args = crate::deco::BoxArgs { rect: r, opacity: op, text_color: l.style.text.color, images, scale: if snapping { self.pixel_scale } else { 0.0 }, content, text_mask, viewport, scrolled, pixel_scale: self.pixel_scale };
                             if crate::deco::is_styled(d) {
                                 crate::deco::paint(&mut dl, ps, d, &args);
                             } else {

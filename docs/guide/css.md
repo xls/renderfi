@@ -1118,6 +1118,10 @@ Shadows animate: shadow by shadow, and a list that is shorter counts as filled u
 - `repeating-linear-gradient(...)` and `repeating-radial-gradient(...)`. The stops start again after the last one. Use it for stripes and rings.
 - `conic-gradient([from angle] [at x y,] color [place], ...)`: round the centre, clockwise from the top (or from `from`). Places are angles (`90deg`) or percentages of the turn. `repeating-conic-gradient(...)` starts the stops again. It is drawn as a picture (at twice the box's size, at most 1024 pixels a side), made once while the box keeps its size.
 - `url(name)`. The same names as the `src` of an `image`: a name the app registered, or an asset file.
+- `image-set(url(a.png) 1x, url(a@2x.png) 2x)` (also `-webkit-image-set`, and a name in quotes for `url()`): the picture for the screen's scale. The one with the smallest resolution that is at least the scale is taken, else the largest. A resolution is `2x`, `2dppx` or `192dpi`; `type()` is read and left out. A `2x` picture is drawn at half its pixel size.
+- `cross-fade(url(a.png) 30%, url(b.png))`: the pictures (or gradients) mixed, each by its part. A part without a percentage gets what is left of 100%. The old form `-webkit-cross-fade(a, b, 0.3)` is `b` at 30%.
+
+A gradient mixes its colors in sRGB. Write `in` and a color space after the direction to mix them there, as `color-mix()` does: `linear-gradient(to right in oklch, red, blue)`, `radial-gradient(circle in oklab, ...)`, `conic-gradient(from 0deg in hsl longer hue, ...)`. The spaces are those of `color-mix()`; a space with a hue (`hsl`, `hwb`, `lch`, `oklch`) also takes `shorter`, `longer`, `increasing` or `decreasing hue`. The renderers mix in sRGB, so the gradient gets more stops in between (20 at most).
 
 A place is `px` or `%` of the gradient line. Stops without a place are spread evenly. A gradient can have up to 20 stops.
 
@@ -1128,6 +1132,9 @@ A place is `px` or `%` of the gradient line. Stops without a place are spread ev
 .wheel { background-image: conic-gradient(red, yellow, lime, aqua, blue, magenta, red); border-radius: 50% }
 .pie { background-image: conic-gradient(#4a8cff 0 40%, #3fb950 0 75%, #e5534b 0) }
 .hero { background-image: linear-gradient(#00000000, #000000c0), url(hero.png); background-size: auto, cover; background-position: center }
+.logo { background: image-set(url(logo.png) 1x, url(logo@2x.png) 2x) center / contain no-repeat }
+.vivid { background-image: linear-gradient(90deg in oklch, #ff0066, #0066ff) }
+.blend { background-image: cross-fade(url(day.png) 70%, url(night.png)) }
 ```
 
 A gradient without a `background-size` fills the border box. A picture has its own size and starts at the top left corner of the padding box. Change that with these properties. Each is a comma list with one value per layer. A list that is shorter than the list of images starts again from its first value.

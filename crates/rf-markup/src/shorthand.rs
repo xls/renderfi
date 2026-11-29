@@ -389,7 +389,7 @@ fn background(value: &str) -> Option<[Option<String>; 9]> {
             let low = tok.to_ascii_lowercase();
             if *tok == "/" {
                 in_size = true;
-            } else if low.ends_with(')') && (low.starts_with("url(") || low.contains("gradient(")) || low == "none" {
+            } else if low.ends_with(')') && (low.starts_with("url(") || low.contains("gradient(") || low.contains("image-set(") || low.contains("cross-fade(")) || low == "none" {
                 if image.replace(*tok).is_some() {
                     return None;
                 }

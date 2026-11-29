@@ -986,3 +986,77 @@ fn mix_blend_mode_takes_the_modes_of_whole_colors_and_plus_lighter() {
     assert_eq!(ui.render(400, 300, 1.0).pixel(50, 50), 0xFFFF_8080);
     assert!(ui.take_warnings().is_empty());
 }
+
+#[test]
+fn image_set_picks_the_picture_for_the_scale() {
+    // a 10 x 10 red picture for 1x and a 20 x 20 blue one for 2x: both
+    // are 10 px large
+    let css = "#b { width: 100; height: 100; background: image-set(url(one) 1x, url(two) 2x) no-repeat }
+               #w { width: 100; height: 100; background: -webkit-image-set(url(one) 1x, 'two' 2x) 0 0 / auto no-repeat }";
+    let markup = r#"<box style="width: 400; height: 300; background-color: #ffffff; flex-direction: row"><box id="b"/><box id="w"/></box>"#;
+    let mut ui = Ui::with_threads(1);
+    ui.set_image("one", 10, 10, vec![0xFFFF_0000; 100]);
+    ui.set_image("two", 20, 20, vec![0xFF00_00FF; 400]);
+    ui.set_stylesheet("t", css).unwrap();
+    let root = ui.load_markup(markup).unwrap();
+    ui.set_root(root).unwrap();
+    ui.update(400.0, 300.0);
+    let s = ui.render(400, 300, 1.0);
+    assert_eq!((s.pixel(5, 5), s.pixel(15, 5), s.pixel(105, 5)), (0xFFFF_0000, 0xFFFF_FFFF, 0xFFFF_0000), "1x: the red picture, 10 px");
+    let s = ui.render(800, 600, 2.0);
+    assert_eq!((s.pixel(10, 10), s.pixel(30, 10)), (0xFF00_00FF, 0xFFFF_FFFF), "2x: the blue picture, still 10 px");
+    assert!(ui.take_warnings().is_empty());
+}
+
+#[test]
+fn cross_fade_mixes_pictures_and_gradients_by_their_parts() {
+    let css = "#c { width: 100; height: 100; background-image: cross-fade(url(red) 25%, url(blue)) }
+               #g { width: 100; height: 100; background-image: cross-fade(linear-gradient(#ff0000, #ff0000), linear-gradient(#0000ff, #0000ff) 50%) }";
+    let markup = r#"<box style="width: 400; height: 300; background-color: #000000; flex-direction: row"><box id="c"/><box id="g"/></box>"#;
+    let mut ui = Ui::with_threads(1);
+    ui.set_image("red", 4, 4, vec![0xFFFF_0000; 16]);
+    ui.set_image("blue", 4, 4, vec![0xFF00_00FF; 16]);
+    ui.set_stylesheet("t", css).unwrap();
+    let root = ui.load_markup(markup).unwrap();
+    ui.set_root(root).unwrap();
+    ui.update(400.0, 300.0);
+    let s = ui.render(400, 300, 1.0);
+    let rgb = |x: u32| {
+        let p = s.pixel(x, 50);
+        ((p >> 16) & 0xFF, (p >> 8) & 0xFF, p & 0xFF)
+    };
+    let (r, g, b) = rgb(2);
+    assert!(r.abs_diff(64) <= 2 && g == 0 && b.abs_diff(191) <= 2, "25% red, 75% blue: {r} {g} {b}");
+    let (r, g, b) = rgb(150);
+    assert!(r.abs_diff(128) <= 2 && g == 0 && b.abs_diff(128) <= 2, "half and half: {r} {g} {b}");
+    assert!(ui.take_warnings().is_empty());
+}
+
+#[test]
+fn gradients_mix_in_the_color_space_they_name() {
+    let css = "#s { width: 200; height: 20; background-image: linear-gradient(to right, #ff0000, #0000ff) }
+               #o { width: 200; height: 20; background-image: linear-gradient(to right in oklch, #ff0000, #0000ff) }
+               #h { width: 200; height: 20; background-image: linear-gradient(in hsl longer hue to right, #ff0000, #ff0000 1%, #0000ff) }";
+    let markup = r#"<box style="width: 400; height: 300; flex-direction: column"><box id="s"/><box id="o"/><box id="h"/></box>"#;
+    let mut ui = Ui::with_threads(1);
+    ui.set_stylesheet("t", css).unwrap();
+    let root = ui.load_markup(markup).unwrap();
+    ui.set_root(root).unwrap();
+    ui.update(400.0, 300.0);
+    let s = ui.render(400, 300, 1.0);
+    let rgb = |y: u32| {
+        let p = s.pixel(100, y);
+        ((p >> 16) & 0xFF, (p >> 8) & 0xFF, p & 0xFF)
+    };
+    // sRGB: a dark purple in the middle; oklch: a brighter one, through magenta
+    let (sr, sg, sb) = rgb(10);
+    let (or, og, ob) = rgb(30);
+    assert!(sr.abs_diff(128) <= 3 && sg <= 2 && sb.abs_diff(128) <= 3, "{sr} {sg} {sb}");
+    assert!(or + og + ob > sr + sg + sb + 40, "oklch is lighter in the middle: {or} {og} {ob}");
+    let want = rf_core::effects::Interp { space: 14, hue: 0 }.mix(0xFFFF_0000, 0xFF00_00FF, 0.5);
+    assert!(or.abs_diff((want >> 16) & 0xFF) <= 6 && ob.abs_diff(want & 0xFF) <= 6, "{or} {og} {ob} / {want:08x}");
+    // the longer way round the hue goes through green
+    let (_, hg, _) = rgb(50);
+    assert!(hg > 150, "hsl longer hue: green in the middle ({hg})");
+    assert!(ui.take_warnings().is_empty());
+}

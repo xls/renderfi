@@ -328,17 +328,85 @@ pub enum MaskImage {
     /// `linear-gradient(angle, stops)`. Degrees: 0 points up, 90 to the right.
     /// `repeating`: `repeating-linear-gradient`, the stops start again
     /// after the last one.
-    Linear { angle: f32, stops: Vec<Stop>, repeating: bool },
+    Linear { angle: f32, stops: Vec<Stop>, repeating: bool, space: Interp },
     /// `radial-gradient([circle|ellipse] [at x y], stops)`: from the centre
     /// to the farthest corner. `repeating`: `repeating-radial-gradient`.
-    Radial { circle: bool, x: Len, y: Len, stops: Vec<Stop>, repeating: bool },
+    Radial { circle: bool, x: Len, y: Len, stops: Vec<Stop>, repeating: bool, space: Interp },
     /// `conic-gradient([from angle] [at x y], stops)`: round the centre,
     /// clockwise from `from` degrees (0: up). Stop places are a percentage
     /// of the turn (`90deg` is `25%`). `repeating`:
     /// `repeating-conic-gradient`.
-    Conic { from: f32, x: Len, y: Len, stops: Vec<Stop>, repeating: bool },
+    Conic { from: f32, x: Len, y: Len, stops: Vec<Stop>, repeating: bool, space: Interp },
     /// `url(name)`: an image of the app (the same names as `image src`).
     Url(String),
+    /// `image-set(image 1x, image 2x, ...)`: the image for the screen's
+    /// scale, each with its resolution (device pixels per px). See
+    /// [`MaskImage::pick`].
+    Set(Vec<(MaskImage, f32)>),
+    /// `cross-fade(image p%, image p%, ...)`: the images mixed, each by its
+    /// part (the parts add up to 1).
+    CrossFade(Vec<(MaskImage, f32)>),
+}
+
+/// The color space a gradient mixes its colors in (`in oklch` and so on)
+/// and the way round the hue goes in a space with a hue.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Hash)]
+pub struct Interp {
+    /// An index into [`Interp::SPACES`]; 0 is sRGB.
+    pub space: u8,
+    /// 0 shorter, 1 longer, 2 increasing, 3 decreasing.
+    pub hue: u8,
+}
+
+impl Interp {
+    pub const SPACES: [&'static str; 15] = ["srgb", "srgb-linear", "display-p3", "a98-rgb", "prophoto-rgb", "rec2020", "lab", "oklab", "xyz", "xyz-d50", "xyz-d65", "hsl", "hwb", "lch", "oklch"];
+    const HUES: [&'static str; 4] = ["shorter", "longer", "increasing", "decreasing"];
+
+    /// `in <space> [<way> hue]` as words (after `in`).
+    fn parse(words: &[&str]) -> Option<Interp> {
+        let space = Interp::SPACES.iter().position(|s| words.first().is_some_and(|w| w.eq_ignore_ascii_case(s)))? as u8;
+        let hue = match words[1..] {
+            [] => 0,
+            [way, "hue"] if space >= 11 => Interp::HUES.iter().position(|h| h.eq_ignore_ascii_case(way))? as u8,
+            _ => return None,
+        };
+        Some(Interp { space, hue })
+    }
+
+    /// The color between straight alpha colors `a` (t = 0) and `b` (t = 1)
+    /// in this space, as CSS `color-mix()` mixes them.
+    pub fn mix(self, a: u32, b: u32, t: f32) -> u32 {
+        let way = if self.hue == 0 { String::new() } else { format!(" {} hue", Interp::HUES[self.hue as usize]) };
+        let hex = |c: u32| format!("#{:06x}{:02x}", c & 0xFF_FFFF, c >> 24);
+        let text = format!("color-mix(in {}{way}, {} {}%, {})", Interp::SPACES[self.space as usize], hex(a), (1.0 - t) * 100.0, hex(b));
+        parse_color(&text).unwrap_or_else(|| mix_color(a, b, t))
+    }
+}
+
+/// The words of `in <space> [<way> hue]` in the first argument of a
+/// gradient, taken out of it. `Err`: they are there but wrong.
+fn take_interp(first: &str) -> Result<(Interp, String), ()> {
+    let words: Vec<&str> = first.split_whitespace().collect();
+    let Some(at) = words.iter().position(|w| *w == "in") else { return Ok((Interp::default(), first.to_string())) };
+    // the method ends at `to`, `from`, `at` or the end
+    let end = (at + 1..words.len()).find(|&i| matches!(words[i], "to" | "from" | "at" | "circle" | "ellipse")).unwrap_or(words.len());
+    let interp = Interp::parse(&words[at + 1..end]).ok_or(())?;
+    let rest: Vec<&str> = words[..at].iter().chain(&words[end..]).copied().collect();
+    Ok((interp, rest.join(" ")))
+}
+
+/// A resolution of `image-set()`: `2x`, `2dppx`, `192dpi`, `75.6dpcm`.
+fn resolution(s: &str) -> Option<f32> {
+    let num = |t: &str| t.parse::<f32>().ok().filter(|v| v.is_finite() && *v > 0.0);
+    if let Some(v) = s.strip_suffix("dppx") {
+        num(v)
+    } else if let Some(v) = s.strip_suffix("dpcm") {
+        num(v).map(|v| v * 2.54 / 96.0)
+    } else if let Some(v) = s.strip_suffix("dpi") {
+        num(v).map(|v| v / 96.0)
+    } else {
+        s.strip_suffix('x').and_then(num)
+    }
 }
 
 fn parse_stops(args: &[&str]) -> Option<Vec<Stop>> {
@@ -374,11 +442,89 @@ impl MaskImage {
         if s.is_empty() || s.eq_ignore_ascii_case("none") {
             return Ok(None);
         }
-        let bad = || format!("{property}: '{s}' is not none, linear-gradient(...), radial-gradient(...), conic-gradient(...) or url(...)");
+        let bad = || format!("{property}: '{s}' is not none, linear-gradient(...), radial-gradient(...), conic-gradient(...), url(...), image-set(...) or cross-fade(...)");
         let (name, args) = s.strip_suffix(')').and_then(|t| t.split_once('(')).ok_or_else(bad)?;
         let wrong = || format!("{property}: wrong arguments in '{s}'");
+        // (the first argument without its `in <space>`)
+        let first_rest: String;
         let mut args = split_top(args, ',');
         let name = name.trim().to_ascii_lowercase();
+        // an image inside image-set() or cross-fade(): a string is a url
+        let inner = |t: &str| -> Result<MaskImage, String> {
+            let t = t.trim();
+            if let Some(q) = t.strip_prefix('"').and_then(|t| t.strip_suffix('"')).or_else(|| t.strip_prefix('\'').and_then(|t| t.strip_suffix('\''))) {
+                return if q.is_empty() { Err(wrong()) } else { Ok(MaskImage::Url(q.to_string())) };
+            }
+            match MaskImage::parse_as(property, t)? {
+                Some(MaskImage::Set(_)) | None => Err(wrong()),
+                Some(i) => Ok(i),
+            }
+        };
+        if name == "image-set" || name == "-webkit-image-set" {
+            let mut set = Vec::new();
+            for c in &args {
+                let parts: Vec<&str> = split_top(c, ' ').into_iter().filter(|p| !p.is_empty()).collect();
+                let (image, rest) = parts.split_first().ok_or_else(wrong)?;
+                let mut res = 1.0;
+                for r in rest {
+                    if r.to_ascii_lowercase().starts_with("type(") {
+                        continue;
+                    }
+                    res = resolution(&r.to_ascii_lowercase()).ok_or_else(wrong)?;
+                }
+                set.push((inner(image)?, res));
+            }
+            if set.is_empty() {
+                return Err(wrong());
+            }
+            return Ok(Some(MaskImage::Set(set)));
+        }
+        if name == "cross-fade" || name == "-webkit-cross-fade" {
+            // the old form: cross-fade(a, b, 0.3) is b at 30%
+            if let [a, b, p] = args[..]
+                && let Some(p) = p.trim().strip_suffix('%').map_or_else(|| p.trim().parse::<f32>().ok(), |v| v.trim().parse::<f32>().ok().map(|v| v / 100.0))
+            {
+                let p = p.clamp(0.0, 1.0);
+                return Ok(Some(MaskImage::CrossFade(vec![(inner(a)?, 1.0 - p), (inner(b)?, p)])));
+            }
+            let mut parts = Vec::new();
+            for c in &args {
+                let words: Vec<&str> = split_top(c, ' ').into_iter().filter(|p| !p.is_empty()).collect();
+                let (image, share) = match words[..] {
+                    [i] => (i, None),
+                    [i, p] if p.ends_with('%') => (i, Some(p)),
+                    [p, i] if p.ends_with('%') => (i, Some(p)),
+                    _ => return Err(wrong()),
+                };
+                let share = share.map(|p| p.trim_end_matches('%').parse::<f32>().ok().filter(|v| (0.0..=100.0).contains(v)).map(|v| v / 100.0).ok_or_else(wrong)).transpose()?;
+                parts.push((inner(image)?, share));
+            }
+            if parts.len() < 2 {
+                return Err(wrong());
+            }
+            // the parts without a percentage share what is left
+            let given: f32 = parts.iter().filter_map(|p| p.1).sum();
+            let missing = parts.iter().filter(|p| p.1.is_none()).count();
+            let rest = if missing > 0 { (1.0 - given).max(0.0) / missing as f32 } else { 0.0 };
+            let total = given + rest * missing as f32;
+            let scale = if total > 1.0 { 1.0 / total } else { 1.0 };
+            return Ok(Some(MaskImage::CrossFade(parts.into_iter().map(|(i, p)| (i, p.unwrap_or(rest) * scale)).collect())));
+        }
+        // `in <space>`: how the colors of a gradient mix
+        let mut space = Interp::default();
+        if name.ends_with("gradient")
+            && let Some(first) = args.first()
+            && first.split_whitespace().any(|w| w == "in")
+        {
+            let (interp, rest) = take_interp(first).map_err(|()| wrong())?;
+            space = interp;
+            first_rest = rest;
+            if first_rest.is_empty() {
+                args.remove(0);
+            } else {
+                args[0] = first_rest.as_str();
+            }
+        }
         let (name, repeating) = name.strip_prefix("repeating-").map_or((name.as_str(), false), |n| (n, true));
         Ok(Some(match name {
             "url" if repeating => return Err(bad()),
@@ -410,7 +556,7 @@ impl MaskImage {
                 if angle.is_some() {
                     args.remove(0);
                 }
-                MaskImage::Linear { angle: angle.unwrap_or(180.0), stops: parse_stops(&args).ok_or_else(wrong)?, repeating }
+                MaskImage::Linear { angle: angle.unwrap_or(180.0), stops: parse_stops(&args).ok_or_else(wrong)?, repeating, space }
             }
             "radial-gradient" => {
                 let (mut circle, mut x, mut y) = (false, Len::HALF, Len::HALF);
@@ -430,7 +576,7 @@ impl MaskImage {
                     }
                     args.remove(0);
                 }
-                MaskImage::Radial { circle, x, y, stops: parse_stops(&args).ok_or_else(wrong)?, repeating }
+                MaskImage::Radial { circle, x, y, stops: parse_stops(&args).ok_or_else(wrong)?, repeating, space }
             }
             "conic-gradient" => {
                 let (mut from, mut x, mut y) = (0.0, Len::HALF, Len::HALF);
@@ -452,7 +598,7 @@ impl MaskImage {
                 // stop places as angles become parts of the turn
                 let turned: Vec<String> = args.iter().map(|a| angle_stop(a)).collect();
                 let turned: Vec<&str> = turned.iter().map(String::as_str).collect();
-                MaskImage::Conic { from, x, y, stops: parse_stops(&turned).ok_or_else(wrong)?, repeating }
+                MaskImage::Conic { from, x, y, stops: parse_stops(&turned).ok_or_else(wrong)?, repeating, space }
             }
             _ => return Err(bad()),
         }))
@@ -461,6 +607,54 @@ impl MaskImage {
     /// The stops with a place each, from 0 to 1 along a gradient line that
     /// is `length` px long: missing places are spread evenly, and no stop
     /// is before the one in front of it.
+    /// The image of `image-set()` for a screen with `scale` device pixels
+    /// per px, and its resolution: the one with the smallest resolution
+    /// that is at least `scale`, else the largest. Another image is itself,
+    /// at 1.
+    pub fn pick(&self, scale: f32) -> (&MaskImage, f32) {
+        let MaskImage::Set(set) = self else { return (self, 1.0) };
+        let scale = if scale > 0.0 { scale } else { 1.0 };
+        let enough = set.iter().filter(|(_, r)| *r >= scale - 1e-3).min_by(|a, b| a.1.total_cmp(&b.1));
+        let best = enough.or_else(|| set.iter().max_by(|a, b| a.1.total_cmp(&b.1)));
+        best.map_or((self, 1.0), |(i, r)| (i, *r))
+    }
+
+    /// True for an image with no size of its own (a gradient, or a mix of
+    /// gradients): it fills what it is drawn in.
+    pub fn is_sizeless(&self) -> bool {
+        match self {
+            MaskImage::Url(_) => false,
+            MaskImage::Set(set) => set.iter().all(|(i, _)| i.is_sizeless()),
+            MaskImage::CrossFade(parts) => parts.iter().all(|(i, _)| i.is_sizeless()),
+            _ => true,
+        }
+    }
+
+    /// [`MaskImage::resolved_stops`], with more stops between them when the
+    /// gradient mixes in another color space than sRGB (the renderers mix
+    /// in sRGB), up to `rf_render`'s 20 stops.
+    pub fn stops_in(stops: &[Stop], length: f32, space: Interp) -> Vec<(f32, u32)> {
+        let plain = MaskImage::resolved_stops(stops, length);
+        if space == Interp::default() || plain.len() < 2 {
+            return plain;
+        }
+        const MOST: usize = 20;
+        let between = (MOST - plain.len()) / (plain.len() - 1);
+        let mut out = Vec::with_capacity(MOST);
+        for pair in plain.windows(2) {
+            let ((a, ca), (b, cb)) = (pair[0], pair[1]);
+            out.push((a, ca));
+            if b > a {
+                for k in 1..=between {
+                    let t = k as f32 / (between + 1) as f32;
+                    out.push((a + (b - a) * t, space.mix(ca, cb, t)));
+                }
+            }
+        }
+        out.push(*plain.last().expect("two stops or more"));
+        out
+    }
+
     pub fn resolved_stops(stops: &[Stop], length: f32) -> Vec<(f32, u32)> {
         let n = stops.len();
         let mut at: Vec<Option<f32>> = stops.iter().map(|s| s.at.map(|l| if length > 0.0 { l.resolve(length) / length } else { 0.0 })).collect();

@@ -467,7 +467,7 @@ impl BgBox {
 impl BgLayer {
     /// The layer fills the whole box with one gradient: nothing to place or repeat.
     pub fn fills_box(&self) -> bool {
-        self.size == BgSize::Auto && !matches!(self.image, Image::Url(_))
+        self.size == BgSize::Auto && self.image.is_sizeless()
     }
 }
 
@@ -588,12 +588,14 @@ fn mix_stops(from: &[Stop], to: &[Stop], t: f32) -> Option<Vec<Stop>> {
 /// `None` for all others (a picture, another kind, another stop count).
 pub fn mix_image(from: &Image, to: &Image, t: f32) -> Option<Image> {
     match (from, to) {
-        (Image::Linear { angle: a, stops: s, repeating: r }, Image::Linear { angle: b, stops: s2, repeating: r2 }) if r == r2 => Some(Image::Linear { angle: lerp(*a, *b, t), stops: mix_stops(s, s2, t)?, repeating: *r }),
-        (Image::Radial { circle: c, x, y, stops: s, repeating: r }, Image::Radial { circle: c2, x: x2, y: y2, stops: s2, repeating: r2 }) if r == r2 && c == c2 => {
-            Some(Image::Radial { circle: *c, x: x.mix(*x2, t), y: y.mix(*y2, t), stops: mix_stops(s, s2, t)?, repeating: *r })
+        (Image::Linear { angle: a, stops: s, repeating: r, space }, Image::Linear { angle: b, stops: s2, repeating: r2, space: sp2 }) if r == r2 && space == sp2 => {
+            Some(Image::Linear { angle: lerp(*a, *b, t), stops: mix_stops(s, s2, t)?, repeating: *r, space: *space })
         }
-        (Image::Conic { from: f, x, y, stops: s, repeating: r }, Image::Conic { from: f2, x: x2, y: y2, stops: s2, repeating: r2 }) if r == r2 => {
-            Some(Image::Conic { from: lerp(*f, *f2, t), x: x.mix(*x2, t), y: y.mix(*y2, t), stops: mix_stops(s, s2, t)?, repeating: *r })
+        (Image::Radial { circle: c, x, y, stops: s, repeating: r, space }, Image::Radial { circle: c2, x: x2, y: y2, stops: s2, repeating: r2, space: sp2 }) if r == r2 && c == c2 && space == sp2 => {
+            Some(Image::Radial { circle: *c, x: x.mix(*x2, t), y: y.mix(*y2, t), stops: mix_stops(s, s2, t)?, repeating: *r, space: *space })
+        }
+        (Image::Conic { from: f, x, y, stops: s, repeating: r, space }, Image::Conic { from: f2, x: x2, y: y2, stops: s2, repeating: r2, space: sp2 }) if r == r2 && space == sp2 => {
+            Some(Image::Conic { from: lerp(*f, *f2, t), x: x.mix(*x2, t), y: y.mix(*y2, t), stops: mix_stops(s, s2, t)?, repeating: *r, space: *space })
         }
         _ => None,
     }

@@ -644,7 +644,7 @@ fn masks_and_clip_paths_parse() {
     assert!(matches!(MaskImage::parse("linear-gradient(rgba(0, 0, 0, 1), rgba(0,0,0,0))").unwrap(), Some(MaskImage::Linear { angle, .. }) if angle == 180.0));
     assert_eq!(
         MaskImage::parse("radial-gradient(circle at 25% 10px, black, transparent)").unwrap(),
-        Some(MaskImage::Radial { circle: true, x: pct(25.0), y: Len::px(10.0), stops: vec![Stop { color: 0xFF00_0000, at: None }, Stop { color: 0, at: None }], repeating: false })
+        Some(MaskImage::Radial { circle: true, x: pct(25.0), y: Len::px(10.0), stops: vec![Stop { color: 0xFF00_0000, at: None }, Stop { color: 0, at: None }], repeating: false, space: Default::default() })
     );
     assert!(matches!(MaskImage::parse("radial-gradient(black, transparent)").unwrap(), Some(MaskImage::Radial { circle: false, .. })));
     assert_eq!(MaskImage::parse("url(\"fade.png\")").unwrap(), Some(MaskImage::Url("fade.png".into())));

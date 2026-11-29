@@ -5,7 +5,7 @@
 
 use rf_core::border_image::BorderImage;
 use rf_core::deco::Image as CssImage;
-use rf_render::{BorderSide, DisplayList, Image, Radii, Rect, StyledBox};
+use rf_render::{DisplayList, Image, Rect};
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -22,11 +22,13 @@ fn picture(source: &CssImage, images: &HashMap<String, Arc<Image>>) -> Option<Op
 /// (top, right, bottom, left), its colours faded by `opacity`. False when
 /// nothing was drawn because the picture is not loaded: then the border
 /// is drawn as usual (as in CSS).
-pub(crate) fn paint(dl: &mut DisplayList, bi: &BorderImage, rect: Rect, border: [f32; 4], images: &HashMap<String, Arc<Image>>, opacity: f32) -> bool {
-    let Some(pixels) = picture(&bi.source, images) else { return false };
+pub(crate) fn paint(dl: &mut DisplayList, bi: &BorderImage, rect: Rect, border: [f32; 4], images: &HashMap<String, Arc<Image>>, opacity: f32, scale: f32) -> bool {
+    // `image-set()`: the picture for the screen's scale
+    let (source, density) = bi.source.pick(scale);
+    let Some(pixels) = picture(source, images) else { return false };
     let natural = pixels.as_ref().map(|p| {
         let (w, h) = p.natural_size();
-        (w as f32, h as f32)
+        (w as f32 / density, h as f32 / density)
     });
     let plan = bi.plan(rect.width, rect.height, border, natural);
     let (iw, ih) = plan.image;
@@ -34,8 +36,8 @@ pub(crate) fn paint(dl: &mut DisplayList, bi: &BorderImage, rect: Rect, border: 
         return true;
     }
     // a conic gradient is drawn as a picture of the area's size
-    let conic = match (&pixels, &bi.source) {
-        (None, CssImage::Conic { .. }) => crate::deco::conic_picture(&bi.source, iw, ih),
+    let conic = match (&pixels, source) {
+        (None, CssImage::Conic { .. }) => crate::deco::conic_picture(source, iw, ih),
         _ => None,
     };
     for part in &plan.parts {
@@ -52,11 +54,7 @@ pub(crate) fn paint(dl: &mut DisplayList, bi: &BorderImage, rect: Rect, border: 
             match (&pixels, &conic) {
                 (Some(image), _) => dl.image_with_opacity(whole, image.clone(), opacity),
                 (None, Some(picture)) => dl.image_with_opacity(whole, picture.clone(), opacity),
-                (None, None) => {
-                    if let Some(fill) = crate::deco::gradient_fill(&bi.source, &whole, opacity) {
-                        dl.styled_box(StyledBox { rect: whole, radii: Radii::ZERO, fill, border: [BorderSide::NONE; 4] });
-                    }
-                }
+                (None, None) => crate::deco::draw_image(dl, source, whole, opacity, images, scale),
             }
             dl.pop_clip();
         }
