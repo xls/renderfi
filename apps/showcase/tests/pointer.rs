@@ -88,6 +88,15 @@ fn a_pointer_that_moves_over_the_list_costs_no_more_than_a_few_rows() {
     app.init(&mut platform).expect("a headless window");
     // the first frames: fonts, pictures, the widgets' parts
     run(&mut app, &mut platform, 60, false);
+    // the first demo is at rest until a button is pressed: the window
+    // draws no frames (the indicators of the switches report no change)
+    let idle = run(&mut app, &mut platform, 240, false);
+    assert!(idle.frames <= 10, "a demo at rest draws nearly nothing: {} frames", idle.frames);
+    // a demo that animates by itself: the spinners
+    let spinner = showcase::demos::find("keyframes/spinner").expect("the spinner demo");
+    let stage = &mut app.window().ui;
+    stage.show.open(&mut stage.ui, spinner);
+    run(&mut app, &mut platform, 60, false);
     let still = run(&mut app, &mut platform, 240, false);
     let moving = run(&mut app, &mut platform, 240, true);
     println!("still:  {} frames, half {:?}, worst {:?}, styled {}, relayouts {}", still.frames, still.half(), still.turns.last().unwrap(), still.styled, still.relayouts);
