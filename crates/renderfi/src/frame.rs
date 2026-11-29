@@ -752,6 +752,9 @@ pub(crate) struct FrameState {
     top: FastMap<NodeId, u64>,
     /// The number the next node that joins the top layer gets.
     top_next: u64,
+    /// The nodes that joined the top layer in this style pass: several
+    /// get their numbers in tree order, whatever order they were styled in.
+    top_joined: Vec<NodeId>,
     /// A disabled node with a `cursor` of its own was styled (ever): only
     /// then the cursor is looked up under the pointer a second time.
     disabled_cursors: bool,
@@ -5486,6 +5489,7 @@ impl FrameState {
             if !self.top.contains_key(&id) {
                 self.top_next += 1;
                 self.top.insert(id, self.top_next);
+                self.top_joined.push(id);
             }
         } else if !self.top.is_empty() {
             self.top.remove(&id);
@@ -5795,12 +5799,17 @@ impl FrameState {
         if fresh {
             // `invalidate` asks for every style and box to be made again.
             // It does not ask for another picture: what moves goes on from
-            // where it is. So keep what the transitions, the layout glides
-            // and the `@container` rules know from the last frame.
-            let again = (root.is_some() && self.root == root).then(|| (std::mem::take(&mut self.layouts), std::mem::take(&mut self.local.get_mut().rects), std::mem::take(&mut self.containers), std::mem::take(&mut self.glides)));
+            // where it is. So keep what the transitions, the layout glides,
+            // the `@container` rules and the top layer (the order its nodes
+            // joined it) know from the last frame.
+            let again = (root.is_some() && self.root == root).then(|| (std::mem::take(&mut self.layouts), std::mem::take(&mut self.local.get_mut().rects), std::mem::take(&mut self.containers), std::mem::take(&mut self.glides), std::mem::take(&mut self.top)));
             self.forget();
-            if let Some((before, rects, containers, glides)) = again {
+            if let Some((before, rects, containers, glides, mut top)) = again {
                 (self.before, self.before_rects, self.containers, self.glides) = (before, rects, containers, glides);
+                if !top.is_empty() {
+                    top.retain(|&n, _| ctx.node(n).is_some());
+                    self.top = top;
+                }
                 // (the nodes that left the tree since: nothing else forgets
                 // them now, their kept layouts are gone)
                 if !self.glides.is_empty() {
@@ -5961,6 +5970,17 @@ impl FrameState {
         // keep the UI animating: see `sleep_pass`)
         let awake = any_running && (self.asleep.is_empty() || self.ran.iter().any(|n| !self.asleep.contains(n)));
         self.animating = awake || self.code_moves.any_moving();
+        // nodes that joined the top layer together: the later in tree order
+        // is drawn on top (a full style pass and one of only what changed
+        // style them in other orders)
+        if self.top_joined.len() > 1 {
+            let first = self.top_next - self.top_joined.len() as u64;
+            let joined: Vec<NodeId> = self.top_joined.iter().copied().filter(|n| self.top.contains_key(n)).collect();
+            for (k, n) in tree_order(ctx, joined.into_iter()).into_iter().enumerate() {
+                self.top.insert(n, first + 1 + k as u64);
+            }
+        }
+        self.top_joined.clear();
         // the focus scopes, in tree order
         if !self.modal_set.is_empty() || !self.modals.is_empty() {
             let mut modals = tree_order(ctx, self.modal_set.iter().copied());

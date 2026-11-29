@@ -843,7 +843,7 @@ fn selector_change(r: &mut Rng, uis: &mut [&mut Ui], size: (f32, f32)) {
             all(&|ui| drop(ui.set(n, "kind", kind)));
         }
         10 => {
-            let (prop, on) = (*r.pick(&["checked", "disabled", "indeterminate", "modal", "readonly"]), r.one_in(2));
+            let (prop, on) = (*r.pick(&["checked", "disabled", "indeterminate", "modal", "readonly", "top-layer"]), r.one_in(2));
             all(&|ui| drop(ui.set(n, prop, on)));
         }
         11 | 12 => {
@@ -888,6 +888,48 @@ fn selector_changes_match_a_full_restyle() {
     }
     // (the incremental updates did match selectors, but not everywhere)
     assert!(matched > 2000 && matched < styled, "matched {matched}, styled {styled}");
+}
+
+/// The top layer keeps the order its nodes joined it through a full
+/// update (`invalidate`), and nodes that join it in one update are in
+/// tree order, however the update styles them. (Found by the random
+/// selector test once `top-layer` was in it.)
+#[test]
+fn the_top_layer_order_holds_through_a_full_update() {
+    let build = || {
+        let mut ui = Ui::with_threads(1);
+        let root = ui.add(None, "box", "flex-direction: column").unwrap();
+        ui.set_root(root).unwrap();
+        let first = ui.add(Some(root), "box", "").unwrap();
+        let deep = ui.add(Some(first), "box", "width: 100px; height: 100px; left: 0; top: 0").unwrap();
+        let next = ui.add(Some(root), "box", "width: 100px; height: 100px; left: 0; top: 0").unwrap();
+        ui.update(400.0, 300.0);
+        (ui, deep, next)
+    };
+    // `next` joins first, `deep` later: `deep` is on top, also after a full update
+    let (mut ui, deep, next) = build();
+    ui.set(next, "top-layer", true).unwrap();
+    ui.update(400.0, 300.0);
+    ui.set(deep, "top-layer", true).unwrap();
+    ui.update(400.0, 300.0);
+    assert_eq!(ui.hit_test(50.0, 50.0), Some(deep));
+    ui.frame.invalidate();
+    ui.update(400.0, 300.0);
+    assert_eq!(ui.hit_test(50.0, 50.0), Some(deep), "the order of joining holds");
+    // both join in one update: `next` comes later in tree order and is on
+    // top, whether only the changes are styled or everything
+    let (mut inc, deep, next) = build();
+    let (mut full, ..) = build();
+    for ui in [&mut inc, &mut full] {
+        ui.set(next, "top-layer", true).unwrap();
+        ui.set(deep, "top-layer", true).unwrap();
+    }
+    inc.update(400.0, 300.0);
+    full.frame.invalidate();
+    full.update(400.0, 300.0);
+    assert_eq!(inc.hit_test(50.0, 50.0), Some(next));
+    assert_eq!(full.hit_test(50.0, 50.0), Some(next));
+    assert_same(&mut inc, &mut full, "joined together");
 }
 
 /// A change in one row of a big list costs that row, not the list.
