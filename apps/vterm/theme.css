@@ -40,8 +40,8 @@
   background-color: var(--term-bg);
   color: var(--term-fg);
   font-family: mono;
-  /* gray antialiasing like ghostty on Linux; "auto" or "subpixel" for LCD text */
-  font-smooth: grayscale;
+  /* gray antialiasing like ghostty on Linux; "auto" or "subpixel-antialiased" for LCD text */
+  -webkit-font-smoothing: antialiased;
   padding: 6 8;
   flex-direction: column;
   overflow: hidden;

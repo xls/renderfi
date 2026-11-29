@@ -1944,3 +1944,52 @@ fn container_units_follow_the_container() {
     ui.update(400.0, 300.0);
     assert_eq!(width(&ui, q), 150.0, "the container grew");
 }
+
+#[test]
+fn standard_forms_of_renderfi_properties() {
+    // grid-auto-flow: the web's forms and renderfi's one-word forms
+    for (v, want) in [
+        ("dense", L::GridAutoFlow::RowDense),
+        ("row dense", L::GridAutoFlow::RowDense),
+        ("column dense", L::GridAutoFlow::ColumnDense),
+        ("dense column", L::GridAutoFlow::ColumnDense),
+        ("row-dense", L::GridAutoFlow::RowDense),
+        ("column-dense", L::GridAutoFlow::ColumnDense),
+        ("column", L::GridAutoFlow::Column),
+        ("row", L::GridAutoFlow::Row),
+    ] {
+        let (mut ui, root, _) = page("", &format!("display: grid; grid-auto-flow: {v}"), &[("box", "")]);
+        ui.update(200.0, 200.0);
+        assert!(ui.take_warnings().is_empty(), "{v}");
+        assert_eq!(ui.layout(root).unwrap().style.layout.grid().auto_flow, want, "{v}");
+    }
+
+    // font-smoothing and -webkit-font-smoothing set font-smooth
+    use rf_core::style::FontSmooth;
+    for (name, v, want) in [
+        ("font-smoothing", "antialiased", FontSmooth::Grayscale),
+        ("-webkit-font-smoothing", "antialiased", FontSmooth::Grayscale),
+        ("-webkit-font-smoothing", "subpixel-antialiased", FontSmooth::Subpixel),
+        ("-webkit-font-smoothing", "none", FontSmooth::None),
+        ("-webkit-font-smoothing", "auto", FontSmooth::Auto),
+    ] {
+        let (mut ui, root, _) = page("", &format!("{name}: {v}"), &[]);
+        ui.update(200.0, 200.0);
+        assert!(ui.take_warnings().is_empty(), "{name}: {v}");
+        assert_eq!(ui.layout(root).unwrap().style.text.smooth, want, "{name}: {v}");
+    }
+
+    // ::placeholder and ::selection, also with the `background` shorthand
+    let mut ui = Ui::with_threads(1);
+    let root = ui
+        .load_markup(r##"<link rel="preset" href="html"><div><style>input::placeholder { color: #00ff00 } input::selection { color: #ff0000; background: #0000ff }</style><input placeholder="type"/></div>"##)
+        .unwrap();
+    ui.set_root(root).unwrap();
+    ui.update(400.0, 300.0);
+    assert!(ui.take_warnings().is_empty());
+    let input = ui.select("input").unwrap()[0];
+    let rare = ui.layout(input).unwrap().style.text.rare();
+    assert_eq!(rare.placeholder_color, 0xFF00_FF00);
+    assert_eq!(rare.selection_color, 0xFFFF_0000);
+    assert_eq!(rare.selection_background, 0xFF00_00FF);
+}
