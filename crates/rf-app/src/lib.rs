@@ -78,6 +78,8 @@ mod clipboard;
 mod fps;
 mod frame_clock;
 mod html_files;
+mod lifecycle;
+pub mod saved;
 pub mod render_thread;
 mod run;
 #[cfg(feature = "tools")]
@@ -91,6 +93,8 @@ use tools::fps;
 pub use add_in::{AddIn, Claims, FrameContext, add_in, add_in_names, claim_add_in_event, remove_add_in, with_add_in};
 pub use clipboard::{ClipboardHost, clipboard_actions};
 pub use frame_clock::{FrameClock, FrameStats};
+pub use lifecycle::LifeStats;
+pub use saved::{SavedState, WindowPlacement};
 pub use html_files::{FILE_ACTION, HtmlFiles, accept_patterns, dialog_for};
 pub use run::{App, Flow, run, run_on, turn};
 #[cfg(feature = "tools")]
@@ -290,6 +294,8 @@ pub struct AppWindow<U: WindowUi = Ui> {
     last_cursor: pf::CursorIcon,
     /// The system's locales as last given to the UI (`pf::locales_serial`).
     locales_serial: u64,
+    /// The window's life: shown, the app frozen, online (lifecycle.rs).
+    life: lifecycle::Life,
 }
 
 /// How a window draws. [`AppOptions::from_env`] reads the environment, so
@@ -373,7 +379,9 @@ impl<U: WindowUi> AppWindow<U> {
         apply_appearance(ui.ui_mut(), &platform.appearance());
         let locales_serial = apply_locales(ui.ui_mut());
         ui.ui_mut().set_primary_selection(has_primary_selection(platform));
-        AppWindow { renderer, window, ui, force: true, title: desc.title.clone(), focused: false, clock: FrameClock::new(), clipboard: ClipboardHost::new(), last_cursor: pf::CursorIcon::Default, locales_serial }
+        let life = lifecycle::Life::new(platform.online());
+        ui.ui_mut().set_page_state(life.page());
+        AppWindow { renderer, window, ui, force: true, title: desc.title.clone(), focused: false, clock: FrameClock::new(), clipboard: ClipboardHost::new(), last_cursor: pf::CursorIcon::Default, locales_serial, life }
     }
 
     pub fn id(&self) -> pf::WindowId {
@@ -387,6 +395,13 @@ impl<U: WindowUi> AppWindow<U> {
     /// clipboard ([`ClipboardHost`]). Events of other windows are ignored.
     /// Quit, close and app shortcuts are the app's: look at the event first.
     pub fn event(&mut self, event: &pf::Event) -> Vec<Action> {
+        // the window's life and the app's (`env.visible`, `env.online`)
+        if let pf::Event::Lifecycle { window, change } = event {
+            if *window == self.id() || *window == pf::WindowId::APP {
+                self.lifecycle(*change);
+            }
+            return Vec::new();
+        }
         // (the frame events of the window are the clock's, and the events
         // the add-ins take)
         if self.clock.event(self.id(), event) || event.window() != self.id() {
@@ -408,6 +423,9 @@ impl<U: WindowUi> AppWindow<U> {
             }
             pf::Event::Focused { focused, .. } => {
                 self.focused = *focused;
+                self.life.focused = *focused;
+                let page = self.life.page();
+                self.ui.ui_mut().set_page_state(page);
                 Vec::new()
             }
             pf::Event::Key { key, pressed, mods, .. } => {
@@ -446,6 +464,14 @@ impl<U: WindowUi> AppWindow<U> {
     /// in the clock's `begin` and draw over the app.
     pub fn draw(&mut self) -> bool {
         if !self.window.is_ready() {
+            return false;
+        }
+        if !self.life.shown() {
+            // Hidden (minimized, covered, the app frozen): like a page in a
+            // background tab, no frames and no GPU work. What woke the loop
+            // (a network answer, a timer of the app) still updates the UI,
+            // so its signals and actions go on; nothing is drawn.
+            self.hidden_turn();
             return false;
         }
         // what the app, the tools or a timer asked of the clipboard
@@ -499,6 +525,11 @@ impl<U: WindowUi> AppWindow<U> {
     /// event). Running animations need no timer: the display's frame
     /// events wake the loop ([`FrameClock`]).
     pub fn timeout(&self) -> Option<std::time::Duration> {
+        if !self.life.shown() {
+            // no frames while hidden; the app's own timers slow down to
+            // one wake-up a second at most, as in a background tab
+            return self.ui.timeout().map(|t| t.max(lifecycle::HIDDEN_TIMER_MIN));
+        }
         let ui = self.ui.ui();
         [self.clock.timeout(), self.clock.ui_timeout(ui.next_frame_in()), self.ui.timeout(), fps::wake_in(self.id())].into_iter().flatten().min()
     }
