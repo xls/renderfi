@@ -340,7 +340,15 @@ pub struct StrokeStyle {
 pub enum Cmd {
     Rect { rect: Rect, radius: f32, fill: Fill },
     Border { rect: Rect, radius: f32, width: f32, color: u32 },
-    Glyphs { color: u32, glyphs: Vec<GlyphInstance>, render: TextRender },
+    /// A run of glyphs. A glyph is at `origin` plus its own place:
+    /// (`origin.0 + g.x`, `origin.1 + g.y`). A recorder puts the origin on
+    /// the pixel grid and keeps the places small and free of the offsets
+    /// above (the scrolling). A run that only moves by whole pixels then
+    /// has the very same places, and only its origin moves: drawn at an
+    /// offset, it is bit for bit the run recorded at the new place
+    /// (backends add the offset of a nested list to the origin first).
+    /// [`DisplayList::glyphs`] records origin (0, 0) and absolute places.
+    Glyphs { color: u32, origin: (f32, f32), glyphs: Vec<GlyphInstance>, render: TextRender },
     /// A vector path (SVG icons, canvas drawing). Fill first, then stroke.
     Path {
         path: Arc<Path>,
@@ -441,12 +449,7 @@ impl Cmd {
                 rect.x += dx;
                 rect.y += dy;
             }
-            Cmd::Glyphs { glyphs, .. } => {
-                for g in glyphs {
-                    g.x += dx;
-                    g.y += dy;
-                }
-            }
+            Cmd::Glyphs { origin, .. } => *origin = (origin.0 + dx, origin.1 + dy),
             Cmd::Path { transform, .. } | Cmd::PushTransform { transform, .. } => {
                 transform[4] += dx;
                 transform[5] += dy;
@@ -528,8 +531,12 @@ impl DisplayList {
         self.glyphs_with(color, glyphs, TextRender::default());
     }
     pub fn glyphs_with(&mut self, color: u32, glyphs: Vec<GlyphInstance>, render: TextRender) {
+        self.glyphs_at(color, (0.0, 0.0), glyphs, render);
+    }
+    /// Glyphs placed from `origin` (see [`Cmd::Glyphs`]).
+    pub fn glyphs_at(&mut self, color: u32, origin: (f32, f32), glyphs: Vec<GlyphInstance>, render: TextRender) {
         if color >> 24 != 0 && !glyphs.is_empty() {
-            self.cmds.push(Cmd::Glyphs { color, glyphs, render });
+            self.cmds.push(Cmd::Glyphs { color, origin, glyphs, render });
         }
     }
     pub fn path(&mut self, path: Arc<Path>, transform: Transform, fill: Option<(Paint, FillRule)>, stroke: Option<(Paint, StrokeStyle)>) {
@@ -643,17 +650,19 @@ impl DisplayList {
     /// CSS `text-shadow`: the glyphs once more in `color`, moved by (dx, dy)
     /// and blurred by the CSS blur radius `blur`. Call it before the text
     /// itself. Without a blur these are plain glyphs; with one they are a
-    /// blurred layer.
-    pub fn text_shadow(&mut self, color: u32, glyphs: &[GlyphInstance], render: TextRender, dx: f32, dy: f32, blur: f32) {
+    /// blurred layer. The glyphs are placed from `origin` (see
+    /// [`Cmd::Glyphs`]).
+    #[allow(clippy::too_many_arguments)]
+    pub fn text_shadow(&mut self, color: u32, origin: (f32, f32), glyphs: &[GlyphInstance], render: TextRender, dx: f32, dy: f32, blur: f32) {
         if color >> 24 == 0 || glyphs.is_empty() {
             return;
         }
         let moved: Vec<GlyphInstance> = glyphs.iter().map(|g| GlyphInstance { x: g.x + dx, y: g.y + dy, ..*g }).collect();
         let sigma = shadow::sigma(blur);
         if sigma < effect_cpu::MIN_BLUR {
-            return self.glyphs_with(color, moved, render);
+            return self.glyphs_at(color, origin, moved, render);
         }
-        let cmd = [Cmd::Glyphs { color, glyphs: moved, render }];
+        let cmd = [Cmd::Glyphs { color, origin, glyphs: moved, render }];
         let Some(b) = bounds_of(&cmd) else { return };
         let [cmd] = cmd;
         let mut layer = Layer::new(Rect::new(b[0], b[1], b[2] - b[0], b[3] - b[1]));
@@ -814,9 +823,10 @@ fn add_bounds(cmds: &[Cmd], offset: (f32, f32), spaces: &mut Vec<effect::Homogra
             Cmd::Shadow { rect, blur, .. } => add(of(rect, shadow::reach(shadow::sigma(*blur))), spaces),
             Cmd::StyledBox(b) => add(of(&b.rect, 0.0), spaces),
             Cmd::BoxShadow(s) => add(of(&s.reach(), 0.0), spaces),
-            Cmd::Glyphs { glyphs, .. } => {
+            Cmd::Glyphs { origin, glyphs, .. } => {
                 for g in glyphs {
-                    add([g.x - g.size, g.y - 1.5 * g.size, g.x + 2.0 * g.size, g.y + g.size], spaces);
+                    let (x, y) = (origin.0 + g.x, origin.1 + g.y);
+                    add([x - g.size, y - 1.5 * g.size, x + 2.0 * g.size, y + g.size], spaces);
                 }
             }
             Cmd::Path { path, transform, stroke, .. } => {

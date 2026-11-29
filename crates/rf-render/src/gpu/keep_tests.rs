@@ -61,7 +61,7 @@ impl Scene {
             }
             3 | 4 => {
                 let words = ["kept", "pieces", "of a frame", "Row 17", "x"];
-                dl.cmds.push(Cmd::Glyphs { color: Self::color(r), glyphs: text(&self.fonts, self.font, r.pick(&words), rect.x, rect.y + 12.0, 11.0 + r.below(3) as f32), render: Default::default() });
+                dl.cmds.push(Cmd::Glyphs { color: Self::color(r), origin: (0.0, 0.0), glyphs: text(&self.fonts, self.font, r.pick(&words), rect.x, rect.y + 12.0, 11.0 + r.below(3) as f32), render: Default::default() });
             }
             5 => dl.path(r.pick(&self.paths).clone(), [1.0, 0.0, 0.0, 1.0, rect.x, rect.y], Some((Paint::Solid(Self::color(r)), FillRule::NonZero)), None),
             6 => dl.shadow(rect, 4.0, 2.0 + r.below(6) as f32, Self::color(r)),
@@ -87,7 +87,7 @@ impl Scene {
                 };
                 dl.cmds.push(Cmd::PushTransform { transform: t, animating });
                 dl.rect(Rect::new(0.0, 0.0, 30.0, 20.0), 2.0, Fill::Solid(Self::color(r)));
-                dl.cmds.push(Cmd::Glyphs { color: Self::color(r), glyphs: text(&self.fonts, self.font, "turn", 2.0, 14.0, 12.0), render: Default::default() });
+                dl.cmds.push(Cmd::Glyphs { color: Self::color(r), origin: (0.0, 0.0), glyphs: text(&self.fonts, self.font, "turn", 2.0, 14.0, 12.0), render: Default::default() });
                 dl.cmds.push(Cmd::PopTransform);
             }
             _ => {

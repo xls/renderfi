@@ -228,7 +228,10 @@ fn hash_cmd(cmd: &Cmd) -> Option<Hash128> {
             h.f32s(*radius, *width);
             h.u32s(*color, 0);
         }
-        Cmd::Glyphs { color, glyphs, render } => h = hash_glyphs(*color, glyphs, render),
+        Cmd::Glyphs { color, origin, glyphs, render } => {
+            h = hash_glyphs(*color, glyphs, render);
+            h.f32s(origin.0, origin.1);
+        }
         Cmd::Path { path, transform, fill, stroke } => {
             h = Hash128::seed(4);
             // the id stands for the verbs: a path never changes
@@ -745,26 +748,28 @@ impl Walk<'_> {
                     let b = device_box(&r, self.device(), scale);
                     self.push(hash_cmd(cmd).expect("draws"), (dx, dy), b);
                 }
-                Cmd::Glyphs { color, glyphs, render } => {
+                Cmd::Glyphs { color, origin, glyphs, render } => {
                     let content = hash_glyphs(*color, glyphs, render);
                     let on_grid = match self.device() {
                         None => true,
-                        Some(t) => crate::glyph::moved(glyphs, t, scale).is_some(),
+                        Some(t) => crate::glyph::moved(glyphs, *origin, t, scale).is_some(),
                     };
                     let b = match self.device() {
-                        None => self.text.mask_bounds(content, *color, glyphs, render, (dx, dy), self.view.lcd()),
+                        None => self.text.mask_bounds(content, *color, glyphs, render, (origin.0 + dx, origin.1 + dy), self.view.lcd()),
                         // only moved: the masks of the moved glyphs (their hash says where)
                         Some(t) if on_grid => {
-                            let moved = crate::glyph::moved(glyphs, t, scale).expect("checked");
+                            let moved = crate::glyph::moved(glyphs, *origin, t, scale).expect("checked");
                             self.text.mask_bounds(hash_glyphs(*color, &moved, render), *color, &moved, render, (0.0, 0.0), self.view.lcd() && self.unmoved)
                         }
                         // outlines through a transform: a box around every glyph that
                         // is larger than any glyph (three times the size on each side)
                         Some(t) => glyphs.iter().fold(PixelRect::EMPTY, |b, g| {
                             let m = 3.0 * g.size.abs() + 1.0;
-                            b.union(&device_box(&Rect::new(g.x - m, g.y - m, 2.0 * m, 2.0 * m), Some(t), scale))
+                            b.union(&device_box(&Rect::new(origin.0 + g.x - m, origin.1 + g.y - m, 2.0 * m, 2.0 * m), Some(t), scale))
                         }),
                     };
+                    let mut content = content;
+                    content.f32s(origin.0, origin.1);
                     self.push(content, (dx, dy), b);
                 }
                 Cmd::Path { path, transform, stroke, .. } => {

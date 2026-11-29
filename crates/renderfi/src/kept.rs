@@ -60,18 +60,24 @@
 //! none of its children has a round later than the run's, nor its parent
 //! an own round later than it.
 //!
-//! With `RF_PAINT_MOVES=1` (off by default), a run whose children were
-//! all in view when it was recorded, and are all in view now, may also
-//! have moved: when only the offset from above changed, by a whole number
-//! of pixels (a list that scrolls), the run is used again with that
-//! offset (`Cmd::List::offset`). The offset is always from where the run
-//! was recorded, so moves do not add up. A run that moved is made a piece
-//! the second time it is recorded, as if it had not moved. So a scroll
-//! step records only the rows that come into view and the runs at the
-//! edges. It is off because it is not exact: boxes snapped to the pixel
-//! grid land on the same pixels, but glyph positions can differ from a
-//! new recording in their last bits, and the CPU renderer then draws a
-//! pixel of a glyph's edge otherwise (rf-widgets `tree_pictures`, seed 5).
+//! A run whose children were all in view when it was recorded, and are
+//! all in view now, may also have moved: when only the offset from above
+//! changed, by a whole number of pixels (a list that scrolls), the run is
+//! used again with that offset (`Cmd::List::offset`). The offset is
+//! always from where the run was recorded, so moves do not add up. A run
+//! that moved is made a piece the second time it is recorded, as if it
+//! had not moved. So a scroll step records only the rows that come into
+//! view and the runs at the edges. `RF_PAINT_MOVES=0` turns it off.
+//!
+//! It is exact: the run drawn at the offset is bit for bit the run a new
+//! recording makes there. Boxes snapped to the pixel grid land on the same
+//! pixels. A glyph run keeps its glyph places and only its origin moves
+//! (`Cmd::Glyphs`, `textfield::TextAt`). The scale is a power of two and
+//! the offsets are on the pixel grid (`Above::moved_to`), so these numbers
+//! are exact: the origin plus the move is the origin of a new recording.
+//! At other scales (1.25, 1.5) a run that moved is recorded again. "All in view" means the ink of each child is
+//! inside the clip: a child only partly in view may have parts left out
+//! of the list, and those would be missing at the new place.
 
 use rf_core::{Context, NodeId};
 use rf_render::{Cmd, DisplayList};
@@ -114,17 +120,26 @@ impl Above {
 
     /// The move from `self` to `o` when it is all that differs and it is
     /// a whole number of pixels at `scale`: commands made with `self`,
-    /// moved by it, are the commands made with `o` (boxes snapped to
-    /// pixels stay snapped; the other numbers may differ in their last
-    /// bits).
+    /// moved by it, are the commands made with `o`, bit for bit.
+    ///
+    /// That needs numbers on the pixel grid that are exact: the scale is a
+    /// power of two (1, 2, 4: a pixel of the grid is 1, 1/2, 1/4), and both
+    /// offsets are on the grid and below 2^16. Then a box snapped to the
+    /// grid and moved (`frame::snap_off`) has the edges of the box snapped
+    /// at the new place, and a glyph run, which keeps its places and moves
+    /// only its origin (`Cmd::Glyphs`, `textfield::TextAt`), has the origin
+    /// a new recording makes.
     fn moved_to(&self, o: &Above, scale: f32) -> Option<(f32, f32)> {
-        let whole = |v: f32| {
+        // (no scale given: 1, as for snapping)
+        let scale = if scale > 0.0 { scale } else { 1.0 };
+        let grid = |v: f32| {
             let px = v * scale;
-            px == px.round() && px.abs() < 1e6
+            px == px.round() && v.abs() < 65536.0
         };
+        let exact = scale.to_bits() & 0x007F_FFFF == 0 && (1.0..=4.0).contains(&scale);
         let d = (self.off.0 - o.off.0, self.off.1 - o.off.1);
         let same = self.opacity.to_bits() == o.opacity.to_bits() && self.snapping == o.snapping && self.clip.iter().zip(&o.clip).all(|(a, b)| a.to_bits() == b.to_bits());
-        (same && whole(d.0) && whole(d.1)).then_some(d)
+        (same && exact && grid(self.off.0) && grid(self.off.1) && grid(o.off.0) && grid(o.off.1)).then_some(d)
     }
 }
 
@@ -151,8 +166,20 @@ struct Run {
     last: NodeId,
     /// The round it was recorded or noted in.
     made: u32,
-    /// Every child was in view when it was recorded.
-    whole: bool,
+    /// Every child was in view when it was recorded (see [`Whole`]).
+    whole: Whole,
+}
+
+/// Every child of a run is drawn, and the ink of each is inside the clip
+/// across (`[0]`) and down (`[1]`). A run moved down is the run recorded
+/// at the new place only when nothing of it was left out of the list for
+/// the clip, at the old place and at the new one, down (a child partly in
+/// view may have parts left out); across nothing changed.
+pub(crate) type Whole = [bool; 2];
+
+/// The run may move by `d` with nothing left out (see [`Whole`]).
+fn fits(whole: Whole, d: (f32, f32)) -> bool {
+    (d.0 == 0.0 || whole[0]) && (d.1 == 0.0 || whole[1])
 }
 
 /// What `Kept::reuse` found for a node.
@@ -233,8 +260,8 @@ struct Open {
     above: Above,
     /// For a run: its last child. `NodeId::NULL` for a node.
     last: NodeId,
-    /// For a run: every child is in view.
-    whole: bool,
+    /// For a run: every child is in view (see [`Whole`]).
+    whole: Whole,
     /// `Kept::unmovable` when it was opened.
     unmovable: u32,
 }
@@ -477,7 +504,7 @@ impl Kept {
     /// until `close`. Subtrees nest.
     #[inline]
     pub(crate) fn open(&mut self, node: NodeId, start: usize, above: Above) {
-        self.open.push(Open { id: node, start, nested: self.nested, above, last: NodeId::NULL, whole: false, unmovable: self.unmovable });
+        self.open.push(Open { id: node, start, nested: self.nested, above, last: NodeId::NULL, whole: [false; 2], unmovable: self.unmovable });
     }
 
     /// What is kept of the run of children `kids` of `parent` (in tree
@@ -487,7 +514,7 @@ impl Kept {
     /// A kept run that only moved by whole pixels, with every child in view
     /// then and now (`whole`), is used again at an offset: a list that
     /// scrolls records only the rows that come into view.
-    pub(crate) fn reuse_run(&mut self, parent: NodeId, kids: &[NodeId], above: Above, whole: impl FnOnce() -> bool, scale: f32) -> Reuse {
+    pub(crate) fn reuse_run(&mut self, parent: NodeId, kids: &[NodeId], above: Above, whole: impl FnOnce() -> Whole, scale: f32) -> Reuse {
         let (Some(&first), Some(&last)) = (kids.first(), kids.last()) else { return Reuse::Record };
         let Some(r) = self.runs.get_mut(&first) else { return Reuse::Record };
         let round = |v: &Vec<u32>, n: NodeId| n.index().and_then(|i| v.get(i)).copied().unwrap_or(0);
@@ -502,17 +529,19 @@ impl Kept {
             // Moved by whole pixels, with every child in view (asked only
             // then: a fling by parts of a pixel pays nothing for it)
             let moved = p.above.moved_to(&above, scale).filter(|_| self.moves);
-            if moved.is_some() && whole() {
+            if let Some(offset) = moved
+                && fits(whole(), offset)
+            {
                 // (its commands stay made for the old values: the offset
                 // is always from there, so moves do not add up)
-                match (&p.list, moved) {
-                    (Some(list), Some(offset)) if r.whole && p.movable => {
+                match &p.list {
+                    Some(list) if fits(r.whole, offset) && p.movable => {
                         self.nested += p.total as usize - 1;
                         return Reuse::Piece(Cmd::List { list: list.clone(), offset });
                     }
                     // recorded once, and it only moved: record it again,
                     // as a piece (`recorded` sees the move)
-                    (None, _) if r.whole => self.scale = scale,
+                    None if fits(r.whole, offset) => self.scale = scale,
                     // recorded again: it may move by whole pixels next
                     _ => {
                         self.runs.remove(&first);
@@ -536,7 +565,7 @@ impl Kept {
     /// The commands of the run of children from `first` to `last` are in
     /// `dl` from `start` on, until `close`.
     #[inline]
-    pub(crate) fn open_run(&mut self, first: NodeId, last: NodeId, start: usize, above: Above, whole: bool) {
+    pub(crate) fn open_run(&mut self, first: NodeId, last: NodeId, start: usize, above: Above, whole: Whole) {
         self.open.push(Open { id: first, start, nested: self.nested, above, last, whole, unmovable: self.unmovable });
     }
 
@@ -573,7 +602,7 @@ impl Kept {
     #[inline]
     pub(crate) fn leaf(&mut self, dl: &mut DisplayList, node: NodeId, start: usize, above: Above) {
         if dl.cmds.len() > start {
-            self.recorded(dl, Open { id: node, start, nested: self.nested, above, last: NodeId::NULL, whole: false, unmovable: self.unmovable });
+            self.recorded(dl, Open { id: node, start, nested: self.nested, above, last: NodeId::NULL, whole: [false; 2], unmovable: self.unmovable });
         }
     }
 
@@ -592,7 +621,7 @@ impl Kept {
         // `reuse` saw it before the node was recorded, and a run that
         // `reuse_run` kept holds; a run may also have moved by whole pixels)
         let again = if run {
-            self.runs.get(&o.id).is_some_and(|r| r.last == o.last && (r.piece.above.same(&o.above) || (r.whole && o.whole && movable && r.piece.above.moved_to(&o.above, self.scale).is_some())))
+            self.runs.get(&o.id).is_some_and(|r| r.last == o.last && (r.piece.above.same(&o.above) || (movable && r.piece.above.moved_to(&o.above, self.scale).is_some_and(|d| fits(r.whole, d) && fits(o.whole, d)))))
         } else {
             self.pieces.get(i).and_then(Option::as_ref).is_some_and(|p| p.id == o.id && p.above.same(&o.above))
         };
@@ -627,7 +656,7 @@ impl Kept {
         self.no_runs = !on;
     }
 
-    /// Use runs again at an offset (off unless `RF_PAINT_MOVES=1`).
+    /// Use runs again at an offset (on unless `RF_PAINT_MOVES=0`).
     pub(crate) fn set_moves(&mut self, on: bool) {
         self.moves = on;
     }

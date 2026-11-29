@@ -192,6 +192,7 @@ fn picture(ui: &mut Ui) -> rf_render::DisplayList {
             layer.cache = None;
         }
     }
+    crate::incremental_tests::glyphs_placed(&mut list);
     list
 }
 

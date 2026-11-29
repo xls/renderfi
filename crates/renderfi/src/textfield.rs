@@ -328,11 +328,43 @@ pub(crate) fn selection_fill(text: &rf_core::style::TextStyle, op: f32) -> Fill 
     selection_fill_of(own, text.color, op)
 }
 
-/// Paint the text of a text node whose content box starts at (cx, cy) on
-/// screen; for the edited field also the selection, composition and caret.
+/// Where a text is painted: its content box starts at `at` (the layout's
+/// place, without the scrolling) less `off` (the offsets of the scroll
+/// containers above).
+///
+/// The glyph runs are placed from `origin()`: the whole pixels of `at`,
+/// less `off`. Each glyph's own place (`rel()` plus its place in the text)
+/// does not depend on `off`. So a text that only moved by whole pixels has
+/// the very same glyph places, bit for bit, and a kept run of children
+/// moved by an offset draws what a new recording draws (`Cmd::Glyphs`).
+#[derive(Clone, Copy)]
+pub(crate) struct TextAt {
+    pub at: (f32, f32),
+    pub off: (f32, f32),
+}
+
+impl TextAt {
+    /// The content box on screen.
+    pub fn screen(&self) -> (f32, f32) {
+        (self.at.0 - self.off.0, self.at.1 - self.off.1)
+    }
+    /// The origin of the glyph runs.
+    fn origin(&self) -> (f32, f32) {
+        (self.at.0.floor() - self.off.0, self.at.1.floor() - self.off.1)
+    }
+    /// The content box from the origin (less than a pixel).
+    fn rel(&self) -> (f32, f32) {
+        (self.at.0 - self.at.0.floor(), self.at.1 - self.at.1.floor())
+    }
+}
+
+/// Paint the text of a text node at `at` (see [`TextAt`]); for the edited
+/// field also the selection, composition and caret.
 /// `moving`: the text is drawn off the pixel grid (see `FrameState::text_render`).
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn paint_text(frame: &FrameState, dl: &mut DisplayList, l: &NodeLayout, edit: Option<EditView>, scroll: &std::collections::HashMap<NodeId, (f32, f32)>, (cx, cy): (f32, f32), op: f32, moving: bool) {
+pub(crate) fn paint_text(frame: &FrameState, dl: &mut DisplayList, l: &NodeLayout, edit: Option<EditView>, scroll: &std::collections::HashMap<NodeId, (f32, f32)>, at: TextAt, op: f32, moving: bool) {
+    let (cx, cy) = at.screen();
+    let (origin, (rx, ry)) = (at.origin(), at.rel());
     // the placeholder: its own color (::placeholder), else the text color faded
     let own_placeholder = l.placeholder && l.style.text.rare != 0 && l.style.text.rare().placeholder_color >> 24 != 0;
     let op = if l.placeholder && !own_placeholder { op * 0.45 } else { op };
@@ -361,10 +393,10 @@ pub(crate) fn paint_text(frame: &FrameState, dl: &mut DisplayList, l: &NodeLayou
                     });
                 }
             }
-            paint_glyphs(frame, dl, l, &t.glyphs, (cx, cy), 0, false, op, moving);
+            paint_glyphs(frame, dl, l, &t.glyphs, origin, (rx, ry), 0, false, op, moving);
             if let Some(c) = selected_color {
-                let all: Vec<GlyphInstance> = t.glyphs.iter().map(|g| GlyphInstance { font: g.font, glyph: g.glyph, x: cx + g.x, y: cy + g.y, size: g.size }).collect();
-                paint_in(dl, &sel_rects, c, &all, render(c));
+                let all: Vec<GlyphInstance> = t.glyphs.iter().map(|g| GlyphInstance { font: g.font, glyph: g.glyph, x: rx + g.x, y: ry + g.y, size: g.size }).collect();
+                paint_in(dl, &sel_rects, c, origin, &all, render(c));
             }
             if let Some(lines) = &l.decorations {
                 paint_decorations(frame, dl, l, lines, (cx, cy), op);
@@ -388,6 +420,8 @@ pub(crate) fn paint_text(frame: &FrameState, dl: &mut DisplayList, l: &NodeLayou
         dl.push_clip(view, 0.0);
     }
     let (ox, oy) = (cx - sx, cy - sy);
+    // (the glyphs: from the origin)
+    let (gx, gy) = (rx - sx, ry - sy);
     let color = l.style.text.color;
     let (top, bottom) = (sy, sy + l.content.height);
     if let Some(e) = edit.filter(|_| !l.placeholder) {
@@ -412,14 +446,14 @@ pub(crate) fn paint_text(frame: &FrameState, dl: &mut DisplayList, l: &NodeLayou
         let glyphs = &p.layout.glyphs[lines[i0].glyph_start..lines[i1 - 1].glyph_end];
         if own_placeholder {
             let color = with_opacity(l.style.text.rare().placeholder_color, op);
-            let glyph = |g: &PositionedGlyph| GlyphInstance { font: g.font, glyph: g.glyph, x: ox + g.x, y: oy + p.top + g.y, size: g.size };
-            dl.glyphs_with(color, glyphs.iter().map(glyph).collect(), frame.text_render(&l.style.text, color, moving));
+            let glyph = |g: &PositionedGlyph| GlyphInstance { font: g.font, glyph: g.glyph, x: gx + g.x, y: gy + p.top + g.y, size: g.size };
+            dl.glyphs_at(color, origin, glyphs.iter().map(glyph).collect(), frame.text_render(&l.style.text, color, moving));
             continue;
         }
-        paint_glyphs(frame, dl, l, glyphs, (ox, oy + p.top), p.start, b.colored, op, moving);
+        paint_glyphs(frame, dl, l, glyphs, origin, (gx, gy + p.top), p.start, b.colored, op, moving);
         if let Some(c) = selected_color.filter(|_| !sel_rects.is_empty()) {
-            let all: Vec<GlyphInstance> = glyphs.iter().map(|g| GlyphInstance { font: g.font, glyph: g.glyph, x: ox + g.x, y: oy + p.top + g.y, size: g.size }).collect();
-            paint_in(dl, &sel_rects, c, &all, render(c));
+            let all: Vec<GlyphInstance> = glyphs.iter().map(|g| GlyphInstance { font: g.font, glyph: g.glyph, x: gx + g.x, y: gy + p.top + g.y, size: g.size }).collect();
+            paint_in(dl, &sel_rects, c, origin, &all, render(c));
         }
     }
     if b.colored && !l.placeholder
@@ -445,12 +479,13 @@ pub(crate) fn paint_text(frame: &FrameState, dl: &mut DisplayList, l: &NodeLayou
     }
 }
 
-/// Draw `glyphs` in `color` inside each of `rects` only: the selected
-/// text in the color of `::selection`, over the text drawn before.
-fn paint_in(dl: &mut DisplayList, rects: &[Rect], color: u32, glyphs: &[GlyphInstance], render: rf_render::TextRender) {
+/// Draw `glyphs` (placed from `origin`) in `color` inside each of `rects`
+/// only: the selected text in the color of `::selection`, over the text
+/// drawn before.
+fn paint_in(dl: &mut DisplayList, rects: &[Rect], color: u32, origin: (f32, f32), glyphs: &[GlyphInstance], render: rf_render::TextRender) {
     for r in rects {
         dl.push_clip(*r, 0.0);
-        dl.glyphs_with(color, glyphs.to_vec(), render);
+        dl.glyphs_at(color, origin, glyphs.to_vec(), render);
         dl.pop_clip();
     }
 }
@@ -557,12 +592,13 @@ fn paint_underlines(dl: &mut DisplayList, b: &TextBlock, doc: &TextBuffer, band:
     }
 }
 
-/// Glyphs at (x, y). Rich text takes each span's current color; `base` is
-/// the byte offset of the glyphs' layout in the whole text. With `colored`
-/// the glyphs carry their colours (0: the node's colour). The glyphs of a
-/// span with `visibility: hidden` are not drawn.
+/// Glyphs at (x, y) from `origin` (see [`TextAt`]). Rich text takes each
+/// span's current color; `base` is the byte offset of the glyphs' layout
+/// in the whole text. With `colored` the glyphs carry their colours (0:
+/// the node's colour). The glyphs of a span with `visibility: hidden` are
+/// not drawn.
 #[allow(clippy::too_many_arguments)]
-fn paint_glyphs(frame: &FrameState, dl: &mut DisplayList, l: &NodeLayout, glyphs: &[PositionedGlyph], (x, y): (f32, f32), base: usize, colored: bool, op: f32, moving: bool) {
+fn paint_glyphs(frame: &FrameState, dl: &mut DisplayList, l: &NodeLayout, glyphs: &[PositionedGlyph], origin: (f32, f32), (x, y): (f32, f32), base: usize, colored: bool, op: f32, moving: bool) {
     let glyph = |g: &PositionedGlyph| GlyphInstance { font: g.font, glyph: g.glyph, x: x + g.x, y: y + g.y, size: g.size };
     // the style of the span a glyph is in (None: the node's own)
     let span_of = |g: &PositionedGlyph| {
@@ -576,7 +612,7 @@ fn paint_glyphs(frame: &FrameState, dl: &mut DisplayList, l: &NodeLayout, glyphs
         let all: Vec<GlyphInstance> = glyphs.iter().filter(shown).map(glyph).collect();
         for s in l.style.text.shadows.visible().iter().rev() {
             let color = with_opacity(s.color, op);
-            dl.text_shadow(color, &all, frame.text_render(&l.style.text, color, moving), s.dx, s.dy, s.blur);
+            dl.text_shadow(color, origin, &all, frame.text_render(&l.style.text, color, moving), s.dx, s.dy, s.blur);
         }
     }
     if l.spans().is_empty() && !colored {
@@ -584,7 +620,7 @@ fn paint_glyphs(frame: &FrameState, dl: &mut DisplayList, l: &NodeLayout, glyphs
         let color = with_opacity(l.style.text.color, op);
         let mut run = frame.spare_glyphs();
         run.extend(glyphs.iter().map(glyph));
-        dl.glyphs_with(color, run, frame.text_render(&l.style.text, color, moving));
+        dl.glyphs_at(color, origin, run, frame.text_render(&l.style.text, color, moving));
         return;
     }
     let color_at = |g: &PositionedGlyph| {
@@ -593,7 +629,7 @@ fn paint_glyphs(frame: &FrameState, dl: &mut DisplayList, l: &NodeLayout, glyphs
         }
         span_of(g).map_or(l.style.text.color, |s| s.text.color)
     };
-    let flush = |dl: &mut DisplayList, color: u32, run: Vec<GlyphInstance>| dl.glyphs_with(color, run, frame.text_render(&l.style.text, color, moving));
+    let flush = |dl: &mut DisplayList, color: u32, run: Vec<GlyphInstance>| dl.glyphs_at(color, origin, run, frame.text_render(&l.style.text, color, moving));
     let mut run = Vec::new();
     let mut color = None;
     for g in glyphs.iter().filter(shown) {
