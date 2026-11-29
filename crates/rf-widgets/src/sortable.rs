@@ -152,7 +152,9 @@ impl Widgets {
                 let Some(lift) = self.sorting.lift.clone() else { return Ok(()) };
                 let to = ui.drop_target().filter(|&t| is_sortable(ui, t)).map(|list| (list, slot_at(ui, list, lift.item, a.x, a.y)));
                 if to != lift.to {
-                    self.sorting.lift.as_mut().map(|l| l.to = to);
+                    if let Some(l) = self.sorting.lift.as_mut() {
+                        l.to = to;
+                    }
                     self.sort_shift(ui)?;
                 }
             }
@@ -276,7 +278,7 @@ impl Widgets {
         let away = lift.to.is_some_and(|(l, _)| l != from_list);
         ui.set_motion(&MotionInfo { node: lift.item, channel: MotionChannel::Opacity, kind: MotionKind::Set, to: if away { 0.0 } else { 1.0 }, ..Default::default() })?;
         // the items that glide no more go back
-        for (&n, _) in self.sorting.shifted.iter() {
+        for &n in self.sorting.shifted.keys() {
             want.entry(n).or_insert((0.0, 0.0));
         }
         for (n, (x, y)) in want {

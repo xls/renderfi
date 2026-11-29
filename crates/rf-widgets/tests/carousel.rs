@@ -156,8 +156,8 @@ fn a_vertical_drag_scrolls_the_list_around_the_carousel() {
     // sideways (a pan locked to x), the list takes up and down
     // (touch-action: pan-y on the carousel)
     let mut m = String::from(r#"<box style="width: 800; height: 600"><box id="list" style="overflow: scroll; scroll-drag: mouse; width: 400; height: 300; flex-direction: column"><carousel id="c" style="width: 400; height: 200; flex-shrink: 0">"#);
-    for i in 0..3 {
-        m += &format!(r#"<box id="s{i}" style="background-color: {}"/>"#, COLORS[i]);
+    for (i, color) in COLORS.iter().take(3).enumerate() {
+        m += &format!(r#"<box id="s{i}" style="background-color: {color}"/>"#);
     }
     m += r#"</carousel><box style="height: 600; flex-shrink: 0"/></box></box>"#;
     let mut t = Test::open(&m);

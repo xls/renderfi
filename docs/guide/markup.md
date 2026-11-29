@@ -359,7 +359,7 @@ This is the same in every language, so a C or Python app works exactly like a Ru
 | `on-swipe` | `swipe` | a pan is let go faster than 300 px/s; the payload is `left`, `right`, `up` or `down` |
 | `on-tap` | `tap` | a press is let go without moving past 4 px |
 | `on-double-tap` | `double-tap` | a second tap on the same node within 0.4 s |
-| `on-long-press` | `long-press` | a press is held for 0.5 s without moving; no tap and no click follow |
+| `on-long-press` | `long-press` | a press is held for 0.5 s without moving; no tap and no click follow. It fires in `ui.update`: take it with `ui.take_actions()`, like hover actions (`ui.next_frame_in()` says when to wake up for it) |
 | `on-pinch` | `pinch-start`, `pinch`, `pinch-end` | two fingers pinch over the node; the payload is the scale since the start |
 | `on-rotate` | `rotate-start`, `rotate`, `rotate-end` | two fingers turn over the node; the payload is the angle since the start, in degrees |
 | `on-change` | `change` | an `input` was edited (and widgets: their value changed) |
@@ -528,7 +528,7 @@ Pinches and turns come from touchpads and touch screens as `Input::Pinch` (rf-ap
 
 ### Motion values
 
-`ui.set_motion(&MotionInfo { .. })` (C: `rfSetMotion`) moves one value of a node: its x or y offset, its scale, its turn or its opacity (`MotionChannel`). It jumps (`MotionKind::Set`, for a finger that drags), follows a spring (`Spring`, with `stiffness` and `damping`), slows down from a speed (`Decay`, a fling) or flings to the nearest of some points (`Snap`). The values are drawn on top of the node's CSS transform and opacity, and the node is hit where it is drawn. A frame of motion does no style and no layout work. `ui.motion_value(node, channel)` reads the value; with `action` set, a `motion-end` action (payload: the value) comes when it rests. When the user asked for less motion, every motion jumps to its end. The curves are functions of the UI clock, like transitions.
+`ui.set_motion(&MotionInfo { .. })` (C: `rfSetMotion`) moves one value of a node: its x or y offset, its scale, its turn or its opacity (`MotionChannel`). It jumps (`MotionKind::Set`, for a finger that drags), follows a spring (`Spring`, with `stiffness` and `damping`), slows down from a speed (`Decay`, a fling) or flings to the nearest of some points (`Snap`). The values are drawn on top of the node's CSS transform and opacity, and the node is hit where it is drawn. A frame of motion does no style and no layout work. `ui.motion_value(node, channel)` reads the value; with `action` set, a `motion-end` action (payload: the value) comes from the `ui.update` in which it rests (take it with `ui.take_actions()`). `ui.clear_motion(node)` puts all values of a node back at once. When the user asked for less motion, every motion jumps to its end. The curves are functions of the UI clock, like transitions.
 
 A swipe-to-dismiss card is a few lines of app code (the [showcase](showcase.md) demo `input/swipe`):
 
