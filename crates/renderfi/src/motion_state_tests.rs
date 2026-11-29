@@ -316,6 +316,43 @@ fn random_motion_matches_a_full_update() {
     }
 }
 
+/// A node that fades in under `visibility: hidden` sleeps with an old
+/// opacity: the incremental update may draw nothing of it (at opacity 0),
+/// while the full update styles it for now and opens its clip, with
+/// nothing in it. A clip with nothing in it is never in the list, so both
+/// lists are the same. (Random test `random_motion_matches_a_full_update`,
+/// seed 11.)
+#[test]
+fn a_hidden_node_fading_in_draws_no_empty_clip() {
+    let css = "
+        .fade { opacity: 0; transition: opacity 100ms }
+        .clip { overflow: hidden; width: 40; height: 40 }
+        .hide { visibility: hidden; opacity: 1 }
+    ";
+    let (mut inc, root) = ui_with(css);
+    let (mut full, _) = ui_with(css);
+    for t in [0.0, 0.016, 0.05, 0.2] {
+        for ui in [&mut inc, &mut full] {
+            if t == 0.0 {
+                let n = add(ui, root, "fade clip");
+                ui.add(Some(n), "box", "width: 10; height: 10; background-color: #ff0000").unwrap();
+            } else if t == 0.016 {
+                // hidden as it starts to fade in: it sleeps
+                let n = ui.context().node(root).unwrap().children[0];
+                ui.set(n, "class", "fade clip hide").unwrap();
+            }
+        }
+        inc.set_time(t);
+        full.set_time(t);
+        inc.update(400.0, 300.0);
+        full.frame.invalidate();
+        full.update(400.0, 300.0);
+        crate::incremental_tests::assert_same_with(&mut inc, &mut full, &format!("at {t}"), true);
+        let list = full.display_list().flatten();
+        assert!(!list.cmds.iter().any(|c| matches!(c, rf_render::Cmd::PushClip { .. })), "at {t}: {:?}", list.cmds);
+    }
+}
+
 // ---- nodes that leave: `Ui::remove` and `:exiting` ----------------------------
 
 const LEAVE: &str = "

@@ -969,7 +969,7 @@ pub fn dock_actions(ui: &mut Ui, dock: &mut Dock, actions: Vec<Action>) -> Vec<A
 
 ### A resizable sidebar
 
-A `splitter` resizes the node named by `resizes`, and stops at its `min-width` and `max-width`. No code at all. Picture: `split`.
+A `splitter` resizes the node named by `resizes`, and stops at its `min-width` and `max-width`. No code at all. Picture: `split`. The size follows the pointer in the same frame: a `transition` on the width or height of that node does not run during the drag (it still runs when the app or a class changes the size).
 
 ```rust
 // from: crates/renderfi/examples/guide_data.rs#split

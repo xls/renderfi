@@ -1,0 +1,261 @@
+//! Demos of the showcase in its real window loop (`rf_app::turn` on the
+//! headless platform), with input as the backends send it: the scroll-to
+//! buttons, the font weight animation, the counters and the container
+//! query splitter. Pictures go to
+//! out/demo-loop-*.png.
+use renderfi::NodeId;
+use rf_app::{App as _, Flow};
+use rf_platform as pf;
+use rf_widgets::skin::Scheme;
+use std::time::{Duration, Instant};
+
+const DISPLAY: Duration = Duration::from_micros(16667);
+const NONE: pf::Modifiers = pf::Modifiers { shift: false, ctrl: false, alt: false, logo: false };
+
+struct T {
+    platform: pf::Platform,
+    app: showcase::app::App,
+}
+
+impl T {
+    fn open(demo: &str) -> T {
+        let mut platform = pf::Platform::headless();
+        platform.set_virtual_clock(DISPLAY);
+        let mut app = showcase::app::App::new();
+        app.init(&mut platform).expect("a headless window");
+        let mut t = T { platform, app };
+        t.turns(10);
+        let demo = showcase::demos::find(demo).unwrap();
+        let stage = &mut t.app.window().ui;
+        stage.show.open(&mut stage.ui, demo);
+        t.turns(30);
+        t
+    }
+
+    fn turns(&mut self, n: usize) {
+        for _ in 0..n {
+            self.platform.advance_clock(DISPLAY);
+            assert_eq!(rf_app::turn(&mut self.app, &mut self.platform, Some(Duration::ZERO)), Flow::Continue);
+        }
+    }
+
+    fn send(&mut self, events: impl IntoIterator<Item = pf::Event>) {
+        for e in events {
+            self.platform.inject(e);
+        }
+    }
+
+    fn window(&mut self) -> pf::WindowId {
+        self.app.window().id()
+    }
+
+    fn ui(&mut self) -> &mut renderfi::Ui {
+        &mut self.app.window().ui.ui
+    }
+
+    fn click(&mut self, node: NodeId) {
+        let r = self.ui().screen_rect(node).unwrap();
+        let (x, y) = (r.x + r.width / 2.0, r.y + r.height / 2.0);
+        let window = self.window();
+        let press = |pressed| pf::Event::PointerButton { window, x, y, button: pf::MouseButton::Left, pressed, mods: NONE };
+        self.send([pf::Event::PointerMoved { window, x, y }, press(true), press(false)]);
+        self.turns(2);
+    }
+
+    fn skin(&mut self, name: &str, scheme: Scheme) {
+        let stage = &mut self.app.window().ui;
+        assert!(stage.show.set_skin(&mut stage.ui, name, scheme), "no skin {name}");
+        self.turns(3);
+    }
+
+    /// The node of the demo on the stage with this class.
+    fn node(&mut self, selector: &str) -> NodeId {
+        let all = self.ui().select(&format!("#stage {selector}")).unwrap();
+        *all.first().unwrap_or_else(|| panic!("no {selector}"))
+    }
+
+    fn save(&mut self, name: &str) -> renderfi::Surface {
+        std::fs::create_dir_all("../../out").ok();
+        let s = self.ui().render(1280, 720, 1.0);
+        let _ = s.save(std::path::Path::new(&format!("../../out/demo-loop-{name}.png")));
+        s
+    }
+}
+
+fn color(v: Option<renderfi::Value>) -> u32 {
+    match v {
+        Some(renderfi::Value::Color(c)) => c,
+        other => panic!("not a colour: {other:?}"),
+    }
+}
+
+/// Relative luminance difference of two 0xAARRGGBB colours, 0 to 1.
+fn contrast(a: u32, b: u32) -> f32 {
+    let l = |c: u32| (0..3).map(|i| ((c >> (i * 8)) & 0xFF) as f32 / 255.0 * [0.07, 0.72, 0.21][i]).sum::<f32>();
+    (l(a) - l(b)).abs()
+}
+
+/// The ink (sum of the green channel, in thousands) of `r` in `s`.
+fn ink(s: &renderfi::Surface, r: renderfi::Rect) -> f64 {
+    let (x0, x1) = (r.x.max(0.0) as u32, (r.x + r.width).min(s.width() as f32 - 1.0) as u32);
+    (r.y as u32..(r.y + r.height) as u32).flat_map(|y| (x0..x1).map(move |x| (x, y))).map(|(x, y)| ((s.pixel(x, y) >> 8) & 0xFF) as f64).sum::<f64>() / 1000.0
+}
+
+/// The fonts demo: the weight goes from 100 to 900 in small steps, the
+/// same on the CPU renderer and on Vulkan (when the machine has a device):
+/// the ink of the text grows in every frame or stays, and never jumps.
+#[test]
+fn the_font_weight_animation_is_smooth_on_cpu_and_vulkan() {
+    let mut t = T::open("text/fonts");
+    let mut gpu = rf_vulkan::VulkanRenderer::new(&rf_vulkan::VulkanOptions::default()).map_err(|e| eprintln!("SKIPPED Vulkan: no device ({e})")).ok();
+    // (from the start of a pass: the animation alternates every 2.4 s)
+    let vary = t.node(".vary");
+    t.ui().replay_animations(Some(vary));
+    let mut cpu_inks = Vec::new();
+    for _ in 0..140 {
+        t.turns(1);
+        let r = t.ui().screen_rect(vary).unwrap();
+        let (list, fonts) = t.ui().prepare_frame(1280.0, 720.0);
+        let mut whole = renderfi::Surface::new(1280, 720);
+        rf_render::FatmapRenderer::new(0).render(list, fonts, &mut whole, 1.0, 0xFF00_0000);
+        let cpu = ink(&whole, r);
+        if let Some(gpu) = gpu.as_mut() {
+            let v = gpu.render_to_surface(list, fonts, 1280, 720, 1.0, 0xFF00_0000).expect("Vulkan renders");
+            let g = ink(&v, r);
+            assert!((g - cpu).abs() < cpu * 0.02, "Vulkan {g} and CPU {cpu} draw the same weight");
+        }
+        cpu_inks.push(cpu);
+    }
+    t.save("fonts-heavy");
+    let (first, top) = (cpu_inks[0], cpu_inks.iter().copied().fold(0.0, f64::max));
+    assert!(top > first * 1.5, "the text gets much heavier: {first} to {top}");
+    let rise: Vec<f64> = cpu_inks.windows(2).map(|w| w[1] - w[0]).collect();
+    assert!(rise.iter().all(|d| *d >= -0.5), "the weight only grows in the first pass: {cpu_inks:?}");
+    let biggest = rise.iter().copied().fold(0.0, f64::max);
+    assert!(biggest < (top - first) / 10.0, "a jump of {biggest}: {cpu_inks:?}");
+}
+
+/// The scroll-to demo: the button scrolls to row 30, and row 30 shows
+/// highlighted (the accent background and its readable text colour). The
+/// rows 30 and 60 are even rows: the rule of the even rows was more
+/// specific than the rule of the target rows, so they had the dark text
+/// of the highlight on the plain background.
+#[test]
+fn the_scroll_to_target_row_is_highlighted_in_every_skin() {
+    let mut t = T::open("scrolling/scroll-to");
+    // a low code panel: the skins with large text put the list under it
+    let code = t.ui().find("code").unwrap();
+    t.ui().set(code, "height", 100.0).unwrap();
+    for reduced in [false, true] {
+        if reduced {
+            let switch = t.ui().find("reduced").unwrap();
+            t.click(switch);
+            assert!(t.ui().reduced_motion());
+        }
+        for (skin, scheme) in [("default", Scheme::Dark), ("default", Scheme::Light), ("harbor", Scheme::Dark), ("mono", Scheme::Light), ("slate", Scheme::Dark), ("platform", Scheme::Dark)] {
+            t.skin(skin, scheme);
+            // (to the top first: the "Row 1" button)
+            let top = t.node(".row button");
+            t.click(top);
+            t.turns(90);
+            let button = t.node(".row button.try");
+            t.click(button);
+            t.turns(90);
+            let (r1, r30, r60) = (t.node(".row-item.r1"), t.node(".row-item.r30"), t.node(".row-item.r60"));
+            let r29 = t.node(".row-item.r29");
+            let accent = color(t.ui().computed(r1, "background-color"));
+            for row in [r30, r60] {
+                assert_eq!(color(t.ui().computed(row, "background-color")), accent, "{skin}: the target row has the accent background");
+            }
+            let label = t.ui().context().node(r30).unwrap().children[0];
+            let ink = color(t.ui().computed(label, "color"));
+            assert!(contrast(ink, accent) > 0.3, "{skin}: the text of row 30 is readable on the accent ({ink:08x} on {accent:08x})");
+            // the picture: row 30 is in the list's view, drawn in the accent
+            let list = t.node(".list");
+            let (lr, rr) = (t.ui().screen_rect(list).unwrap(), t.ui().screen_rect(r30).unwrap());
+            assert!(rr.y >= lr.y - 0.5 && rr.y + rr.height <= lr.y + lr.height + 0.5, "{skin}: row 30 is in view: {rr:?} in {lr:?}");
+            let s = t.save(&format!("scroll-to-{skin}-{}", if reduced { "reduced" } else { "motion" }));
+            let px = s.pixel((rr.x + rr.width - 8.0) as u32, (rr.y + rr.height / 2.0) as u32);
+            let other = s.pixel((rr.x + rr.width - 8.0) as u32, (t.ui().screen_rect(r29).unwrap().y + rr.height / 2.0) as u32);
+            assert!(contrast(px, accent) < 0.02, "{skin}: row 30 is drawn in the accent: {px:08x}, not {accent:08x}");
+            assert!(contrast(px, other) > 0.05, "{skin}: row 30 stands out from row 29: {px:08x} and {other:08x}");
+        }
+    }
+}
+
+/// The counters demo, as a browser draws the same tree: a vertical outline
+/// 1, 2, 2.1, 2.2, 3, 3.1, 3.2 with the number before the text, and steps
+/// with a round marker that holds its numeral.
+#[test]
+fn the_counters_demo_is_an_outline() {
+    let mut t = T::open("modern/counters");
+    t.save("counters");
+    let entries = t.ui().select("#stage .entry").unwrap();
+    let mut shown = Vec::new();
+    let mut last_y = f32::MIN;
+    for e in entries {
+        let r = t.ui().screen_rect(e).unwrap();
+        if r.height == 0.0 {
+            continue; // display: none
+        }
+        let node = t.ui().context().node(e).unwrap().children.clone();
+        let marker = node.iter().copied().find(|&c| t.ui().is_generated(c)).expect("a ::before");
+        let text = t.ui().get(e, "text").unwrap().as_str().unwrap().to_string();
+        let number = t.ui().get(marker, "text").unwrap().as_str().unwrap().trim().to_string();
+        // one entry per line, below the one before, on one line
+        assert!(r.y >= last_y + 10.0, "{text} is below the entry before it");
+        assert!(r.height < 24.0, "{text} is on one line: {r:?}");
+        let m = t.ui().screen_rect(marker).unwrap();
+        assert!(m.x <= r.x + 0.5 && m.x + m.width < r.x + r.width, "the number of {text} stands before it");
+        last_y = r.y;
+        shown.push(format!("{number} {text}"));
+    }
+    assert_eq!(shown, ["1 Getting started", "2 Markup", "2.1 Elements", "2.2 Attributes", "3 CSS", "3.1 Selectors", "3.2 The cascade"]);
+    // the steps: I, II, III in a circle of 28 pixels, on the line of their text
+    let steps = t.ui().select("#stage .step").unwrap();
+    let mut numerals = Vec::new();
+    for s in steps {
+        let r = t.ui().screen_rect(s).unwrap();
+        let marker = t.ui().context().node(s).unwrap().children[0];
+        let m = t.ui().screen_rect(marker).unwrap();
+        assert!((m.width, m.height) == (28.0, 28.0), "{m:?}");
+        assert!(r.height <= 30.0 && m.y >= r.y - 0.5 && m.y + m.height <= r.y + r.height + 0.5, "the marker sits in its line: {m:?} in {r:?}");
+        numerals.push(t.ui().get(marker, "text").unwrap().as_str().unwrap().to_string());
+    }
+    assert_eq!(numerals, ["I", "II", "III"]);
+    assert!(t.ui().take_warnings().is_empty());
+}
+
+/// The container query demo: dragging the splitter changes the width of
+/// the area in the same frame, although the area has a `transition` on
+/// its width (for the button). The drag once ran that transition: the
+/// width followed the pointer 1.5 s late.
+#[test]
+fn the_container_splitter_follows_the_pointer_at_once() {
+    let mut t = T::open("modern/container");
+    let (area, handle) = (t.node(".area"), t.node(".handle"));
+    let start = t.ui().screen_rect(area).unwrap().width;
+    let h = t.ui().screen_rect(handle).unwrap();
+    let (x, y) = (h.x + h.width / 2.0, h.y + h.height / 2.0);
+    let window = t.window();
+    t.send([pf::Event::PointerMoved { window, x, y }, pf::Event::PointerButton { window, x, y, button: pf::MouseButton::Left, pressed: true, mods: NONE }]);
+    t.turns(1);
+    let mut slowest = Duration::ZERO;
+    for step in 1..=30 {
+        let to = x - step as f32 * 10.0;
+        t.send([pf::Event::PointerMoved { window, x: to, y }]);
+        let at = Instant::now();
+        t.turns(1);
+        slowest = slowest.max(at.elapsed());
+        let w = t.ui().screen_rect(area).unwrap().width;
+        let want = (start - step as f32 * 10.0).max(160.0);
+        assert!((w - want).abs() <= 1.0, "step {step}: the area is {w} wide in the frame of the move, not {want}");
+    }
+    t.send([pf::Event::PointerButton { window, x: x - 300.0, y, button: pf::MouseButton::Left, pressed: false, mods: NONE }]);
+    t.turns(2);
+    t.save("container-dragged");
+    // the narrow layout of the cards: the art above the text
+    let (art, text) = (t.node(".art"), t.node(".card .text"));
+    assert!(t.ui().screen_rect(text).unwrap().y > t.ui().screen_rect(art).unwrap().y, "below 300 pixels the card is a column");
+    eprintln!("container drag: slowest turn {:.2} ms", slowest.as_secs_f64() * 1e3);
+}

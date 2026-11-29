@@ -1090,6 +1090,9 @@ impl Ui {
         let Some(d) = self.input.split else { return };
         let delta = if d.vertical { y } else { x } - d.start_pointer;
         let size = (d.start_size + if d.invert { -delta } else { delta }).min(d.max).max(d.min).round();
+        // a drag is direct: the size follows the pointer in this frame, a
+        // `transition` on the width or height of the target does not run
+        self.finish_transitions(d.target);
         let _ = self.ctx.set(d.target, if d.vertical { atoms::HEIGHT } else { atoms::WIDTH }, size);
     }
 

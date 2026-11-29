@@ -248,6 +248,33 @@ fn a_line_in_an_instance_has_the_advances_of_the_instance() {
 }
 
 #[test]
+fn an_animated_axis_makes_few_instances_and_goes_on_varying() {
+    // `font-variation-settings` in an animation: a new wght in every frame.
+    // Each value once made an instance of its own (new shapes and glyphs in
+    // every frame), and after the last free instance the font showed no
+    // axis at all: the weight snapped back to the default.
+    let mut fc = FontCollection::new();
+    let id = fc.add(Font::from_bytes(variable_font()).unwrap());
+    let mut ids = std::collections::BTreeSet::new();
+    let mut last = id;
+    for frame in 0..6000u32 {
+        // up and down, with values that do not repeat from pass to pass
+        let p = (frame as f32 * 0.0137 + (frame / 100) as f32 * 0.001).sin() * 0.5 + 0.5;
+        last = fc.instance(id, &[(*b"wght", 100.0 + 800.0 * p)]);
+        ids.insert(last.0);
+    }
+    assert!(ids.len() <= 161, "{} instances", ids.len());
+    assert!(ids.len() > 100, "the steps are fine: {} instances", ids.len());
+    // still an instance at the end; the values a style names stay exact
+    assert_ne!(last, id);
+    let h = fc.get(id).unwrap().glyph_id('H').unwrap();
+    let plain = fc.get(id).unwrap().advance(h);
+    let half = fc.get(fc.instance(id, &[(*b"wght", 650.0)])).unwrap().advance(h);
+    assert!((half - plain - GROW as f32 * 0.5).abs() < 0.01, "{half}");
+    assert_eq!(fc.instance(id, &[(*b"wght", 400.0)]), id, "the default is the font itself");
+}
+
+#[test]
 fn damaged_variation_tables_never_give_garbage() {
     let good = variable_font();
     let dir = tables(&good);
