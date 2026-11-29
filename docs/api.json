@@ -118,8 +118,12 @@
       {"name": "RF_STRUCTURE_TYPE_CANCEL_GROUP_INFO", "value": 80, "doc": ""},
       {"name": "RF_STRUCTURE_TYPE_NAVIGATE_INFO", "value": 81, "doc": ""},
       {"name": "RF_STRUCTURE_TYPE_ROUTE_INFO", "value": 82, "doc": ""},
-      {"name": "RF_STRUCTURE_TYPE_SCROLL_TO_INDEX_INFO", "value": 83, "doc": ""},
-      {"name": "RF_STRUCTURE_TYPE_VIRTUAL_RANGE", "value": 84, "doc": ""}
+      {"name": "RF_STRUCTURE_TYPE_OBSERVER_INFO", "value": 83, "doc": ""},
+      {"name": "RF_STRUCTURE_TYPE_OBSERVER_ENTRY", "value": 84, "doc": ""},
+      {"name": "RF_STRUCTURE_TYPE_FORMAT_INFO", "value": 85, "doc": ""},
+      {"name": "RF_STRUCTURE_TYPE_LOCALE_INFO", "value": 86, "doc": ""},
+      {"name": "RF_STRUCTURE_TYPE_SCROLL_TO_INDEX_INFO", "value": 87, "doc": ""},
+      {"name": "RF_STRUCTURE_TYPE_VIRTUAL_RANGE", "value": 88, "doc": ""}
     ]},
     {"kind": "enum", "name": "RfInputType", "type": "int32_t", "doc": "Kind of an RfInputEvent.", "values": [
       {"name": "RF_INPUT_POINTER_MOVE", "value": 0, "doc": "x, y"},
@@ -221,9 +225,11 @@
       {"name": "RF_ACTION_ROTATE_END", "value": 35, "doc": "on-rotate: the turn ended; payload the last angle"},
       {"name": "RF_ACTION_MOTION_END", "value": 36, "doc": "A motion of rfSetMotion came to rest; name is its info's actionName, payload the value (rfUpdate queues it)"},
       {"name": "RF_ACTION_NAVIGATE", "value": 37, "doc": "The router showed another page (rfNavigate, a link, back or forward); name is the new URL, payload the RfNavigateKind as an int (rfUpdate and rfInput queue it)"},
-      {"name": "RF_ACTION_END_REACHED", "value": 38, "doc": "on-end-reached of a virtual repeat: the view came near the last row; payload the number of rows (rfUpdate queues it)"},
-      {"name": "RF_ACTION_START_REACHED", "value": 39, "doc": "on-start-reached of a virtual repeat: the view came near the first row; payload the number of rows (rfUpdate queues it)"},
-      {"name": "RF_ACTION_RANGE", "value": 40, "doc": "on-range of a virtual repeat: the rows in view changed; payload 'first last', the indexes of the first and the last row in view (rfUpdate queues it)"}
+      {"name": "RF_ACTION_RESIZE", "value": 38, "doc": "on-resize: the content box of the node got another size after a layout; dx, dy are its width and height (rfUpdate queues it)"},
+      {"name": "RF_ACTION_INTERSECT", "value": 39, "doc": "on-intersect: the node came into view, left it, or crossed a value of intersect-threshold; payload is true while it is in view, dx the part of it that shows, 0 to 1 (rfUpdate queues it)"},
+      {"name": "RF_ACTION_END_REACHED", "value": 40, "doc": "on-end-reached of a virtual repeat: the view came near the last row; payload the number of rows (rfUpdate queues it)"},
+      {"name": "RF_ACTION_START_REACHED", "value": 41, "doc": "on-start-reached of a virtual repeat: the view came near the first row; payload the number of rows (rfUpdate queues it)"},
+      {"name": "RF_ACTION_RANGE", "value": 42, "doc": "on-range of a virtual repeat: the rows in view changed; payload 'first last', the indexes of the first and the last row in view (rfUpdate queues it)"}
     ]},
     {"kind": "enum", "name": "RfMotionKind", "type": "int32_t", "doc": "How rfSetMotion moves a value.", "values": [
       {"name": "RF_MOTION_KIND_SET", "value": 0, "doc": "Jump to `to` now (a finger that drags). A running motion stops."},
@@ -1930,7 +1936,8 @@
       {"name": "RF_FEATURE_CPU_RENDERER_BIT", "value": 33554432, "doc": "The CPU renderer (fatmap, feature cpu-renderer): rfRenderToImage, RF_RENDERER_PREFERENCE_CPU, the fallback of windows when no GPU works and the CPU path of rfSetTargetScene. Without it a window without a usable GPU shows nothing and its frames fail."},
       {"name": "RF_FEATURE_NET_BIT", "value": 67108864, "doc": "The network layer (rf-net, feature net): rfFetch, rfSocketOpen and the rfStorage functions."},
       {"name": "RF_FEATURE_NODE_GRAPH_BIT", "value": 268435456, "doc": "The node graph (rf-nodegraph, feature node-graph): the node-graph types of rfEnableWidgets and the rfNodeGraph functions."},
-      {"name": "RF_FEATURE_ROUTER_BIT", "value": 536870912, "doc": "The router (rf-router, feature router): rfNavigate, rfGetRoute and the routes, route, outlet and nav-link types."}
+      {"name": "RF_FEATURE_ROUTER_BIT", "value": 536870912, "doc": "The router (rf-router, feature router): rfNavigate, rfGetRoute and the routes, route, outlet and nav-link types."},
+      {"name": "RF_FEATURE_INTL_BIT", "value": 1073741824, "doc": "Locale formatting like JavaScript's Intl (rf-intl, feature intl): rfFormat, and formatNumber, formatDate, relativeTime, plural and formatList in expressions in about 30 locales. Without it the expressions write plain numbers and dates."}
     ]},
     {"kind": "function", "name": "rfGetFeatures", "returns": "RfResult", "returnsNullable": false, "thread": "free", "read": true, "empty": false, "async": null, "feature": null, "doc": "The parts this build of the library has. A slim build (made with fewer Cargo features) leaves some out; their functions return RF_ERROR_FEATURE_NOT_PRESENT.", "params": [
       {"name": "pFeatures", "type": "RfFeatureFlags*", "dir": "out", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""}
@@ -3522,6 +3529,73 @@
       {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
       {"name": "group", "type": "RfCancelGroup", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""}
     ]},
+    {"kind": "handle", "name": "RfObserver", "dispatchable": false, "own": "caller", "destroy": "rfDestroyObserver", "doc": "A resize or an intersection observer. 0 is none. Valid until rfDestroyObserver, until its owner node is destroyed, or until the context is destroyed."},
+    {"kind": "enum", "name": "RfObserverKind", "type": "int32_t", "doc": "What an observer watches.", "values": [
+      {"name": "RF_OBSERVER_KIND_RESIZE", "value": 0, "doc": "The size of a box of the node (ResizeObserver)."},
+      {"name": "RF_OBSERVER_KIND_INTERSECTION", "value": 1, "doc": "How much of the node is in the view of a root (IntersectionObserver)."}
+    ]},
+    {"kind": "enum", "name": "RfResizeBox", "type": "int32_t", "doc": "Which box of a node a resize observer measures.", "values": [
+      {"name": "RF_RESIZE_BOX_CONTENT_BOX", "value": 0, "doc": "Inside the padding (the default, as on the web)."},
+      {"name": "RF_RESIZE_BOX_BORDER_BOX", "value": 1, "doc": "With the padding and the border."},
+      {"name": "RF_RESIZE_BOX_DEVICE_PIXEL_CONTENT_BOX", "value": 2, "doc": "The content box in device pixels (times the pixel scale, rounded), for a canvas or a render target that must match the screen."}
+    ]},
+    {"kind": "struct", "name": "RfObserverInfo", "sType": "RF_STRUCTURE_TYPE_OBSERVER_INFO", "doc": "How an observer watches. Zero it, set sType and kind; zero means the default for the rest.", "fields": [
+      {"name": "sType", "type": "RfStructureType", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "pNext", "type": "const void*", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "kind", "type": "RfObserverKind", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "resizeBox", "type": "RfResizeBox", "array": null, "len": null, "nullable": false, "doc": "RESIZE: the box whose size counts. An entry has all three sizes."},
+      {"name": "root", "type": "RfNode", "array": null, "len": null, "nullable": false, "doc": "INTERSECTION: the node whose box is the view (a scroll container above the observed nodes). 0: the window."},
+      {"name": "rootMargin", "type": "const char*", "array": null, "len": null, "nullable": true, "doc": "INTERSECTION: grows (or shrinks, with negative values) the view of the root, as CSS margin: '200px', '0px 0px -50% 0px'. Percent of the root's height (top, bottom) or width (left, right). NULL or empty: 0px."},
+      {"name": "rootMarginLength", "type": "size_t", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "pThresholds", "type": "const float*", "array": null, "len": "thresholdCount", "nullable": false, "doc": "INTERSECTION: the parts of a node (0 to 1) at which an entry comes when the visible part crosses one. None: 0."},
+      {"name": "thresholdCount", "type": "uint32_t", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "scrollMargin", "type": "const char*", "array": null, "len": null, "nullable": true, "doc": "INTERSECTION: grows the box of every scroll container between a node and the root, as rootMargin grows the root (scrollMargin): rows near the view of a list count as in view. Percent of each container's size. NULL or empty: 0px."},
+      {"name": "scrollMarginLength", "type": "size_t", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "owner", "type": "RfNode", "array": null, "len": null, "nullable": false, "doc": "The observer ends (as rfDestroyObserver) when this node is destroyed: an observer for a screen or a panel. 0: none."}
+    ]},
+    {"kind": "struct", "name": "RfObserverEntry", "sType": "RF_STRUCTURE_TYPE_OBSERVER_ENTRY", "doc": "What an observer saw for one node in one frame (ResizeObserverEntry, IntersectionObserverEntry). Rectangles are in window coordinates (scrolled and transformed; a turned box is the upright box around it).", "fields": [
+      {"name": "sType", "type": "RfStructureType", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "pNext", "type": "const void*", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "observer", "type": "RfObserver", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "node", "type": "RfNode", "array": null, "len": null, "nullable": false, "doc": "The observed node."},
+      {"name": "kind", "type": "RfObserverKind", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "time", "type": "double", "array": null, "len": null, "nullable": false, "doc": "The UI clock (seconds) of the frame."},
+      {"name": "contentBox", "type": "RfSize", "array": null, "len": null, "nullable": false, "doc": "The size of the content box (0 for a node that is not laid out or is inside display: none)."},
+      {"name": "borderBox", "type": "RfSize", "array": null, "len": null, "nullable": false, "doc": "The size of the border box."},
+      {"name": "devicePixelContentBox", "type": "RfSize", "array": null, "len": null, "nullable": false, "doc": "The content box in device pixels."},
+      {"name": "boundingRect", "type": "RfRect", "array": null, "len": null, "nullable": false, "doc": "INTERSECTION: the border box of the node on screen (boundingClientRect)."},
+      {"name": "intersectionRect", "type": "RfRect", "array": null, "len": null, "nullable": false, "doc": "INTERSECTION: the part of boundingRect that is in view: cut by every box between the node and the root that clips, and by the root's view (0 size when it does not show)."},
+      {"name": "rootBounds", "type": "RfRect", "array": null, "len": null, "nullable": false, "doc": "INTERSECTION: the view of the root, grown by rootMargin."},
+      {"name": "intersectionRatio", "type": "float", "array": null, "len": null, "nullable": false, "doc": "INTERSECTION: the part of the node that shows, 0 to 1 (by area)."},
+      {"name": "isIntersecting", "type": "RfBool32", "array": null, "len": null, "nullable": false, "doc": "INTERSECTION: some of the node is in view (also a box of no area that touches the view)."}
+    ]},
+    {"kind": "function", "name": "rfCreateObserver", "returns": "RfResult", "returnsNullable": false, "thread": "owner", "read": false, "empty": false, "async": null, "feature": null, "doc": "Make an observer (new ResizeObserver, new IntersectionObserver). Then give it nodes with rfObserve. RF_ERROR_INVALID_ARGUMENT for a rootMargin that does not parse, a threshold outside 0 to 1, or a root or owner that does not exist.", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "pInfo", "type": "const RfObserverInfo*", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "pObserver", "type": "RfObserver*", "dir": "out", "len": null, "optional": false, "nullable": false, "life": null, "destroy": "rfDestroyObserver", "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfObserve", "returns": "RfResult", "returnsNullable": false, "thread": "owner", "read": false, "empty": false, "async": null, "feature": null, "doc": "Watch a node (observer.observe). The first entry for it comes after the next layout, whatever its size or place. A node that is destroyed is no longer watched. Observing a node again does nothing.", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "observer", "type": "RfObserver", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "node", "type": "RfNode", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfUnobserve", "returns": "RfResult", "returnsNullable": false, "thread": "owner", "read": false, "empty": true, "async": null, "feature": null, "doc": "Stop watching a node (observer.unobserve). RF_EMPTY when the observer did not watch it.", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "observer", "type": "RfObserver", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "node", "type": "RfNode", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfDisconnectObserver", "returns": "RfResult", "returnsNullable": false, "thread": "owner", "read": false, "empty": false, "async": null, "feature": null, "doc": "Stop watching all nodes (observer.disconnect). The observer can watch nodes again.", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "observer", "type": "RfObserver", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfDestroyObserver", "returns": "RfResult", "returnsNullable": false, "thread": "owner", "read": false, "empty": false, "async": null, "feature": null, "doc": "End an observer: it watches nothing and its entries that were not taken are dropped. The handle becomes invalid.", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "observer", "type": "RfObserver", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfNextObserverEntry", "returns": "RfResult", "returnsNullable": false, "thread": "owner", "read": false, "empty": true, "async": null, "feature": null, "doc": "Take the next entry of the observers, or RF_EMPTY. rfUpdate makes them: one per node whose size or view changed in that frame, by observer and in document order.", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "pEntry", "type": "RfObserverEntry*", "dir": "out", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""}
+    ]},
     {"kind": "handle", "name": "RfFetch", "dispatchable": false, "own": "caller", "destroy": "rfFetchRelease", "doc": "An HTTP request of rfFetch. 0 is none. Valid until rfFetchRelease or until the context is destroyed."},
     {"kind": "handle", "name": "RfSocket", "dispatchable": false, "own": "caller", "destroy": "rfSocketRelease", "doc": "A WebSocket or an event stream of rfSocketOpen. 0 is none. Valid until rfSocketRelease or until the context is destroyed."},
     {"kind": "enum", "name": "RfHttpMethod", "type": "int32_t", "doc": "The method of an HTTP request.", "values": [
@@ -3856,6 +3930,51 @@
     {"kind": "function", "name": "rfGetRoute", "returns": "RfResult", "returnsNullable": false, "thread": "owner", "read": true, "empty": true, "async": null, "feature": "router", "doc": "Where the app is: the URL, the route, the history. Its texts are valid until the next navigation. RF_EMPTY before RF_NAVIGATE_START.", "params": [
       {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
       {"name": "pInfo", "type": "RfRouteInfo*", "dir": "out", "len": null, "optional": false, "nullable": false, "life": "change", "destroy": null, "doc": ""}
+    ]},
+    {"kind": "struct", "name": "RfLocaleInfo", "sType": "RF_STRUCTURE_TYPE_LOCALE_INFO", "doc": "What rfSetLocale changes. Zero it and set sType; a text left NULL keeps its setting.", "fields": [
+      {"name": "sType", "type": "RfStructureType", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "pNext", "type": "const void*", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "language", "type": "const char*", "array": null, "len": null, "nullable": true, "doc": "The language table to show: a BCP 47 tag ('de-AT' shows the loaded table that matches best, here 'de'), or 'system' to follow the system's languages again. NULL: keep."},
+      {"name": "languageLength", "type": "size_t", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "format", "type": "const char*", "array": null, "len": null, "nullable": true, "doc": "The locale of numbers, dates, plural rules and lists: a tag ('de-AT'), or 'system' for the system's regional format. NULL: keep."},
+      {"name": "formatLength", "type": "size_t", "array": null, "len": null, "nullable": false, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfSetLocale", "returns": "RfResult", "returnsNullable": false, "thread": "owner", "read": false, "empty": false, "async": null, "feature": null, "doc": "Choose the language of the texts and the locale of numbers and dates, or go back to the system's. Every text and every expression that uses them follows at the next rfUpdate. RF_ERROR_INVALID_ARGUMENT when no loaded language table matches the language tag (rfGetLastError lists the loaded ones). The same as Ui::set_locale in Rust.", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "pInfo", "type": "const RfLocaleInfo*", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""}
+    ]},
+    {"kind": "enum", "name": "RfFormatKind", "type": "int32_t", "doc": "What rfFormat makes.", "values": [
+      {"name": "RF_FORMAT_NUMBER", "value": 0, "doc": "value as Intl.NumberFormat writes it."},
+      {"name": "RF_FORMAT_DATE", "value": 1, "doc": "value (milliseconds since 1970-01-01 UTC, like a JavaScript Date) as Intl.DateTimeFormat writes it."},
+      {"name": "RF_FORMAT_DATE_RANGE", "value": 2, "doc": "value to value2 as one range (formatRange of Intl.DateTimeFormat)."},
+      {"name": "RF_FORMAT_RELATIVE_TIME", "value": 3, "doc": "value of unit from now, as Intl.RelativeTimeFormat writes it: 'in 3 days', '2 hours ago'."},
+      {"name": "RF_FORMAT_PLURAL", "value": 4, "doc": "The plural form of value (Intl.PluralRules select): 'zero', 'one', 'two', 'few', 'many' or 'other'."},
+      {"name": "RF_FORMAT_LIST", "value": 5, "doc": "The texts of pItems as one list (Intl.ListFormat): 'a, b, and c'."}
+    ]},
+    {"kind": "struct", "name": "RfFormatItem", "sType": null, "doc": "One text of an RF_FORMAT_LIST.", "fields": [
+      {"name": "text", "type": "const char*", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "textLength", "type": "size_t", "array": null, "len": null, "nullable": false, "doc": ""}
+    ]},
+    {"kind": "struct", "name": "RfFormatInfo", "sType": "RF_STRUCTURE_TYPE_FORMAT_INFO", "doc": "What rfFormat formats. Zero it, set sType and kind, then what the kind needs.", "fields": [
+      {"name": "sType", "type": "RfStructureType", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "pNext", "type": "const void*", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "kind", "type": "RfFormatKind", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "locale", "type": "const char*", "array": null, "len": null, "nullable": true, "doc": "A BCP 47 tag ('de-AT', 'ar-EG-u-nu-arab'). NULL: the context's format locale (env.locale)."},
+      {"name": "localeLength", "type": "size_t", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "value", "type": "double", "array": null, "len": null, "nullable": false, "doc": "The number, the time (ms since 1970 UTC), the start of a range, the amount of a relative time."},
+      {"name": "value2", "type": "double", "array": null, "len": null, "nullable": false, "doc": "RF_FORMAT_DATE_RANGE: the end of the range."},
+      {"name": "unit", "type": "const char*", "array": null, "len": null, "nullable": true, "doc": "RF_FORMAT_RELATIVE_TIME: year, quarter, month, week, day, hour, minute or second."},
+      {"name": "unitLength", "type": "size_t", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "pItems", "type": "const RfFormatItem*", "array": null, "len": "itemCount", "nullable": false, "doc": "RF_FORMAT_LIST: the texts."},
+      {"name": "itemCount", "type": "uint32_t", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "options", "type": "const char*", "array": null, "len": null, "nullable": true, "doc": "The options of Intl as a JavaScript object or JSON: {style: 'currency', currency: 'EUR'}, {dateStyle: 'medium', timeZone: 'Europe/Berlin'}, {type: 'ordinal'}. NULL: none."},
+      {"name": "optionsLength", "type": "size_t", "array": null, "len": null, "nullable": false, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfFormat", "returns": "RfResult", "returnsNullable": false, "thread": "owner", "read": true, "empty": false, "async": null, "feature": "intl", "doc": "Write a number, a time, a range of times, a relative time, a plural form or a list as JavaScript's Intl does, in a locale. RF_ERROR_INVALID_ARGUMENT for options that Intl refuses or that do not parse (rfGetLastError says which). The text is valid until the next rfFormat.", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "pInfo", "type": "const RfFormatInfo*", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "pText", "type": "const char**", "dir": "out", "len": "pLength", "optional": false, "nullable": false, "life": "next", "destroy": null, "doc": ""},
+      {"name": "pLength", "type": "size_t*", "dir": "out", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""}
     ]},
     {"kind": "handle", "name": "RfStore", "dispatchable": true, "own": "caller", "destroy": "rfDestroyStore", "doc": "A local database: collections of records, live queries, transactions, saved on disk if asked. Owned by the thread that created it (the UI thread); rfWriteStore works from any thread."},
     {"kind": "handle", "name": "RfStoreQuery", "dispatchable": true, "own": "caller", "destroy": "rfDestroyStoreQuery", "doc": "A live query of a store: its rows follow every write, and it lists what changed (rfEnumerateStoreChanges). Owned by the store's thread."},
@@ -4281,6 +4400,15 @@
       {"name": "gesture-threshold", "kind": "float", "values": [], "default": "4", "flags": [], "category": "Events", "doc": "How far (px) a press must move before on-pan or on-swipe takes it. Up to there a press is still a tap or a click."},
       {"name": "on-drop", "kind": "string", "values": [], "default": "", "flags": [], "category": "Events", "doc": "Action name sent as drop-enter and drop-leave when a drag from another app or window moves onto or off the node (or a child without its own handler), and drop when it is dropped there. Payload of drop: the file paths, one per line, for files; for an image (image/*) the name of a new image (drop:1, drop:2, ...) that is decoded on a worker thread, for image src; else the text. The app may remove that image when done."},
       {"name": "drop-accept", "kind": "string", "values": [], "default": "", "flags": [], "category": "Events", "doc": "What on-drop takes, space separated: files, text, uri, html, image, or MIME types (image/png). Empty: files and text."},
+      {"name": "on-resize", "kind": "string", "values": [], "default": "", "flags": [], "category": "Events", "doc": "Action name sent as resize after the layout of a frame when the size of the node's content box changed, and once after the node got this property (ResizeObserver). RfAction.dx and dy: the width and the height of the content box. A handler in braces runs in the same frame, before the frame is drawn."},
+      {"name": "on-intersect", "kind": "string", "values": [], "default": "", "flags": [], "category": "Events", "doc": "Action name sent as intersect after the layout of a frame when the node came into view, left it, or crossed a value of intersect-threshold, and once after the node got this property (IntersectionObserver). Payload: true while some of it is in view; RfAction.dx: the part of the node that shows, 0 to 1."},
+      {"name": "in-view", "kind": "bool", "values": [], "default": "false", "flags": [], "category": "Events", "doc": "Written by renderfi, not by the app: true while some of the node is in view (the view of intersect-root, grown by intersect-margin). Bind it to a signal with in-view={bind path} (useInView). Updated after the layout of each frame, before it is drawn."},
+      {"name": "content-width", "kind": "float", "values": [], "default": "0", "flags": [], "category": "Events", "doc": "Written by renderfi, not by the app: the width of the node's content box after the last layout. Bind it to a signal with content-width={bind path} (useMeasure, useResizeObserver)."},
+      {"name": "content-height", "kind": "float", "values": [], "default": "0", "flags": [], "category": "Events", "doc": "Written by renderfi, not by the app: the height of the node's content box after the last layout. Bind it with content-height={bind path}."},
+      {"name": "intersect-root", "kind": "string", "values": [], "default": "", "flags": [], "category": "Events", "doc": "For on-intersect and in-view: the id of a node above this one whose box is the view (a scroll container). Empty: the window."},
+      {"name": "intersect-margin", "kind": "string", "values": [], "default": "", "flags": [], "category": "Events", "doc": "For on-intersect and in-view: grows (or with negative values shrinks) the view, like rootMargin: '200px', '0px 0px -50% 0px' (top right bottom left; % of the view's height for top and bottom, of its width for left and right). Empty: 0px."},
+      {"name": "intersect-threshold", "kind": "string", "values": [], "default": "", "flags": [], "category": "Events", "doc": "For on-intersect: the parts of the node (0 to 1, separated by spaces or commas) at which an intersect action is sent when the visible part crosses one, like threshold: '0 0.5 1'. Empty: 0 (sent when the node comes into view and when it leaves)."},
+      {"name": "intersect-once", "kind": "bool", "values": [], "default": "false", "flags": [], "category": "Events", "doc": "For on-intersect and in-view: stop watching the node after it came into view once, so in-view stays true (triggerOnce). For content that loads once."},
       {"name": "validity", "kind": "enum", "values": ["none", "valid", "invalid", "user-invalid"], "default": "none", "flags": ["paint"], "category": "Events", "doc": "Set by form validation (rf-app-kit). valid matches :valid; invalid and user-invalid match :invalid; user-invalid (wrong after the user changed it, or after a submit) also matches :user-invalid."},
       {"name": "described-by", "kind": "string", "values": [], "default": "", "flags": [], "category": "Events", "doc": "id of a node whose text describes this one, such as an error message; screen readers read it after the name."},
       {"name": "scroll-behavior", "kind": "enum", "values": ["auto", "smooth"], "default": "auto", "flags": [], "category": "Scrolling", "doc": "smooth: Ui::scroll_to and Ui::scroll_into_view (with the auto behavior) glide to the new place. The wheel and keys glide either way. Never animated when the system asks for reduced motion."},
@@ -4321,7 +4449,9 @@
       {"name": "rotate-end", "handler": "on-rotate", "payload": "float", "doc": "The turn ended."},
       {"name": "drop-enter", "handler": "on-drop", "payload": "none", "doc": "A drag from another app or window moved onto the node."},
       {"name": "drop-leave", "handler": "on-drop", "payload": "none", "doc": "That drag moved off the node, left the window or was dropped elsewhere."},
-      {"name": "drop", "handler": "on-drop", "payload": "string", "doc": "Dropped on the node: the file paths (one per line), the text, or the name of the decoded image."}
+      {"name": "drop", "handler": "on-drop", "payload": "string", "doc": "Dropped on the node: the file paths (one per line), the text, or the name of the decoded image."},
+      {"name": "resize", "handler": "on-resize", "payload": "none", "doc": "The content box got another size (RfAction.dx and dy: the new width and height)."},
+      {"name": "intersect", "handler": "on-intersect", "payload": "bool", "doc": "The node came into view, left it, or crossed a threshold: true while some of it is in view (RfAction.dx: the part that shows)."}
     ]},
     {"kind": "nodeType", "name": "box", "base": "node", "doc": "A rectangle that lays out its children (like an HTML div).", "properties": [], "events": []},
     {"kind": "nodeType", "name": "text", "base": "node", "doc": "A run of text (wraps to its width). Children: span, b and code are rich text; any other node (box, svg, image, a widget) flows in the text like a word, as an HTML inline-block does.", "properties": [
@@ -4408,7 +4538,8 @@
       {"name": "on-load", "kind": "string", "values": [], "default": "", "flags": [], "category": "", "doc": "Action name sent when the src file has loaded."},
       {"name": "on-error", "kind": "string", "values": [], "default": "", "flags": [], "category": "", "doc": "Action name sent when the src file cannot be loaded."},
       {"name": "fit", "kind": "enum", "values": ["contain", "cover", "fill", "none"], "default": "contain", "flags": ["paint"], "category": "", "doc": "How the image fills the box: contain (whole image, kept aspect), cover (fills, cut), fill (stretched), none (natural size, centered)."},
-      {"name": "playing", "kind": "bool", "values": [], "default": "true", "flags": ["paint"], "category": "", "doc": "Animated images (GIF, APNG, WebP) play while this is true and the node is on screen; false pauses on the current frame."}
+      {"name": "playing", "kind": "bool", "values": [], "default": "true", "flags": ["paint"], "category": "", "doc": "Animated images (GIF, APNG, WebP) play while this is true and the node is on screen; false pauses on the current frame."},
+      {"name": "loading", "kind": "enum", "values": ["eager", "lazy"], "default": "eager", "flags": [], "category": "", "doc": "When the src file is loaded: eager (at once) or lazy (when the node comes within 1250 px of the view, as loading=lazy on the web). Images of a long list load as they scroll near."}
     ], "events": [
       {"name": "load", "handler": "on-load", "payload": "string", "doc": "The src file arrived and was decoded; the payload is its path."},
       {"name": "error", "handler": "on-error", "payload": "string", "doc": "The src file could not be loaded; the payload is 'path: reason'."}

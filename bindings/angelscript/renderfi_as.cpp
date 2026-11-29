@@ -2879,6 +2879,90 @@ struct M_RfCancelGroupInfo {
     m.timeoutMs = (uint32_t)(c.timeoutMs);
 }
 
+// How an observer watches. Zero it, set sType and kind; zero means the default for the rest.
+struct M_RfObserverInfo {
+    RfObserverKind kind{};
+    RfResizeBox resizeBox{};
+    RfNode root{};
+    std::string rootMargin;
+    ArrRef pThresholds;
+    std::string scrollMargin;
+    RfNode owner{};
+};
+[[maybe_unused]] inline void toC(const M_RfObserverInfo& m, RfObserverInfo& c, Scratch& s) {
+    c.sType = RF_STRUCTURE_TYPE_OBSERVER_INFO;
+    c.pNext = nullptr;
+    c.kind = m.kind;
+    c.resizeBox = m.resizeBox;
+    c.root = m.root;
+    c.rootMargin = m.rootMargin.empty() ? nullptr : m.rootMargin.data();
+    c.rootMarginLength = m.rootMargin.size();
+    if (m.pThresholds.p && m.pThresholds.p->GetSize()) {
+        asUINT n = m.pThresholds.p->GetSize();
+        float* p = s.alloc<float>(n);
+        for (asUINT i = 0; i < n; i++) p[i] = (float)(*static_cast<const float*>(m.pThresholds.p->At(i)));
+        c.pThresholds = p;
+        c.thresholdCount = (uint32_t)n;
+    }
+    c.scrollMargin = m.scrollMargin.empty() ? nullptr : m.scrollMargin.data();
+    c.scrollMarginLength = m.scrollMargin.size();
+    c.owner = m.owner;
+}
+[[maybe_unused]] inline void fromC(const RfObserverInfo& c, M_RfObserverInfo& m) {
+    m.kind = c.kind;
+    m.resizeBox = c.resizeBox;
+    m.root = c.root;
+    m.rootMargin.assign(c.rootMargin ? c.rootMargin : "", c.rootMargin ? c.rootMarginLength : 0);
+    m.scrollMargin.assign(c.scrollMargin ? c.scrollMargin : "", c.scrollMargin ? c.scrollMarginLength : 0);
+    m.owner = c.owner;
+}
+
+// What an observer saw for one node in one frame (ResizeObserverEntry, IntersectionObserverEntry). Rectangles are in window coordinates (scrolled and transformed; a turned box is the upright box around it).
+struct M_RfObserverEntry {
+    RfObserver observer{};
+    RfNode node{};
+    RfObserverKind kind{};
+    double time{};
+    M_RfSize contentBox;
+    M_RfSize borderBox;
+    M_RfSize devicePixelContentBox;
+    M_RfRect boundingRect;
+    M_RfRect intersectionRect;
+    M_RfRect rootBounds;
+    float intersectionRatio{};
+    bool isIntersecting{};
+};
+[[maybe_unused]] inline void toC(const M_RfObserverEntry& m, RfObserverEntry& c, Scratch& s) {
+    c.sType = RF_STRUCTURE_TYPE_OBSERVER_ENTRY;
+    c.pNext = nullptr;
+    c.observer = m.observer;
+    c.node = m.node;
+    c.kind = m.kind;
+    c.time = (double)(m.time);
+    toC(m.contentBox, c.contentBox, s);
+    toC(m.borderBox, c.borderBox, s);
+    toC(m.devicePixelContentBox, c.devicePixelContentBox, s);
+    toC(m.boundingRect, c.boundingRect, s);
+    toC(m.intersectionRect, c.intersectionRect, s);
+    toC(m.rootBounds, c.rootBounds, s);
+    c.intersectionRatio = (float)(m.intersectionRatio);
+    c.isIntersecting = (RfBool32)((m.isIntersecting) ? 1 : 0);
+}
+[[maybe_unused]] inline void fromC(const RfObserverEntry& c, M_RfObserverEntry& m) {
+    m.observer = c.observer;
+    m.node = c.node;
+    m.kind = c.kind;
+    m.time = (double)(c.time);
+    fromC(c.contentBox, m.contentBox);
+    fromC(c.borderBox, m.borderBox);
+    fromC(c.devicePixelContentBox, m.devicePixelContentBox);
+    fromC(c.boundingRect, m.boundingRect);
+    fromC(c.intersectionRect, m.intersectionRect);
+    fromC(c.rootBounds, m.rootBounds);
+    m.intersectionRatio = (float)(c.intersectionRatio);
+    m.isIntersecting = (c.isIntersecting) != 0;
+}
+
 // One HTTP header.
 struct M_RfHttpHeader {
     std::string name;
@@ -3181,6 +3265,77 @@ struct M_RfRouteInfo {
     m.canGoForward = (c.canGoForward) != 0;
     m.historyIndex = (uint32_t)(c.historyIndex);
     m.historyLength = (uint32_t)(c.historyLength);
+}
+
+// What rfSetLocale changes. Zero it and set sType; a text left NULL keeps its setting.
+struct M_RfLocaleInfo {
+    std::string language;
+    std::string format;
+};
+[[maybe_unused]] inline void toC(const M_RfLocaleInfo& m, RfLocaleInfo& c, Scratch& s) {
+    (void)s;
+    c.sType = RF_STRUCTURE_TYPE_LOCALE_INFO;
+    c.pNext = nullptr;
+    c.language = m.language.empty() ? nullptr : m.language.data();
+    c.languageLength = m.language.size();
+    c.format = m.format.empty() ? nullptr : m.format.data();
+    c.formatLength = m.format.size();
+}
+[[maybe_unused]] inline void fromC(const RfLocaleInfo& c, M_RfLocaleInfo& m) {
+    m.language.assign(c.language ? c.language : "", c.language ? c.languageLength : 0);
+    m.format.assign(c.format ? c.format : "", c.format ? c.formatLength : 0);
+}
+
+// One text of an RF_FORMAT_LIST.
+struct M_RfFormatItem {
+    std::string text;
+};
+[[maybe_unused]] inline void toC(const M_RfFormatItem& m, RfFormatItem& c, Scratch& s) {
+    (void)s;
+    c.text = m.text.data();
+    c.textLength = m.text.size();
+}
+[[maybe_unused]] inline void fromC(const RfFormatItem& c, M_RfFormatItem& m) {
+    m.text.assign(c.text ? c.text : "", c.text ? c.textLength : 0);
+}
+
+// What rfFormat formats. Zero it, set sType and kind, then what the kind needs.
+struct M_RfFormatInfo {
+    RfFormatKind kind{};
+    std::string locale;
+    double value{};
+    double value2{};
+    std::string unit;
+    ArrRef pItems;
+    std::string options;
+};
+[[maybe_unused]] inline void toC(const M_RfFormatInfo& m, RfFormatInfo& c, Scratch& s) {
+    c.sType = RF_STRUCTURE_TYPE_FORMAT_INFO;
+    c.pNext = nullptr;
+    c.kind = m.kind;
+    c.locale = m.locale.empty() ? nullptr : m.locale.data();
+    c.localeLength = m.locale.size();
+    c.value = (double)(m.value);
+    c.value2 = (double)(m.value2);
+    c.unit = m.unit.empty() ? nullptr : m.unit.data();
+    c.unitLength = m.unit.size();
+    if (m.pItems.p && m.pItems.p->GetSize()) {
+        asUINT n = m.pItems.p->GetSize();
+        RfFormatItem* p = s.alloc<RfFormatItem>(n);
+        for (asUINT i = 0; i < n; i++) toC(*static_cast<const M_RfFormatItem*>(m.pItems.p->At(i)), p[i], s);
+        c.pItems = p;
+        c.itemCount = (uint32_t)n;
+    }
+    c.options = m.options.empty() ? nullptr : m.options.data();
+    c.optionsLength = m.options.size();
+}
+[[maybe_unused]] inline void fromC(const RfFormatInfo& c, M_RfFormatInfo& m) {
+    m.kind = c.kind;
+    m.locale.assign(c.locale ? c.locale : "", c.locale ? c.localeLength : 0);
+    m.value = (double)(c.value);
+    m.value2 = (double)(c.value2);
+    m.unit.assign(c.unit ? c.unit : "", c.unit ? c.unitLength : 0);
+    m.options.assign(c.options ? c.options : "", c.options ? c.optionsLength : 0);
 }
 
 // How rfCreateStore makes a store.
@@ -3720,6 +3875,11 @@ void fa_RfScene3d_light_set(asIScriptGeneric* gen) {
     m->light[i] = (float)((float)gen->GetArgFloat(1));
 }
 
+void ctor_RfObserverInfo(asIScriptGeneric* gen) {
+    M_RfObserverInfo* m = new (gen->GetObject()) M_RfObserverInfo();
+    m->pThresholds.p = CScriptArray::Create(arrayType(gen->GetEngine(), "array<float>"));
+}
+
 void ctor_RfFetchInfo(asIScriptGeneric* gen) {
     M_RfFetchInfo* m = new (gen->GetObject()) M_RfFetchInfo();
     m->pHeaders.p = CScriptArray::Create(arrayType(gen->GetEngine(), "array<HttpHeader>"));
@@ -3730,6 +3890,11 @@ void ctor_RfFetchInfo(asIScriptGeneric* gen) {
 void ctor_RfSocketInfo(asIScriptGeneric* gen) {
     M_RfSocketInfo* m = new (gen->GetObject()) M_RfSocketInfo();
     m->pHeaders.p = CScriptArray::Create(arrayType(gen->GetEngine(), "array<HttpHeader>"));
+}
+
+void ctor_RfFormatInfo(asIScriptGeneric* gen) {
+    M_RfFormatInfo* m = new (gen->GetObject()) M_RfFormatInfo();
+    m->pItems.p = CScriptArray::Create(arrayType(gen->GetEngine(), "array<FormatItem>"));
 }
 
 void ctor_RfStoreCollectionInfo(asIScriptGeneric* gen) {
@@ -6704,6 +6869,58 @@ void g_rfDestroyCancelGroup(asIScriptGeneric* gen) {
     if (r < 0) { fail("rfDestroyCancelGroup", r); return; }
 }
 
+void g_rfCreateObserver(asIScriptGeneric* gen) {
+    RfContext self = static_cast<RfContext>(gen->GetObject());
+    Scratch s;
+    RfObserverInfo c0{};
+    toC(*static_cast<const M_RfObserverInfo*>(gen->GetArgAddress(0)), c0, s);
+    RfObserver o2{};
+    RfResult r = rfCreateObserver(self, &c0, &o2);
+    if (r < 0) { fail("rfCreateObserver", r); return; }
+    gen->SetReturnObject((void*)&(o2));
+}
+
+void g_rfObserve(asIScriptGeneric* gen) {
+    RfContext self = static_cast<RfContext>(gen->GetObject());
+    RfObserver v0 = *static_cast<RfObserver*>(gen->GetArgObject(0));
+    RfNode v1 = *static_cast<RfNode*>(gen->GetArgObject(1));
+    RfResult r = rfObserve(self, v0, v1);
+    if (r < 0) { fail("rfObserve", r); return; }
+}
+
+void g_rfUnobserve(asIScriptGeneric* gen) {
+    RfContext self = static_cast<RfContext>(gen->GetObject());
+    RfObserver v0 = *static_cast<RfObserver*>(gen->GetArgObject(0));
+    RfNode v1 = *static_cast<RfNode*>(gen->GetArgObject(1));
+    RfResult r = rfUnobserve(self, v0, v1);
+    if (r < 0) { fail("rfUnobserve", r); return; }
+    gen->SetReturnByte(r == RF_SUCCESS ? 1 : 0);
+}
+
+void g_rfDisconnectObserver(asIScriptGeneric* gen) {
+    RfContext self = static_cast<RfContext>(gen->GetObject());
+    RfObserver v0 = *static_cast<RfObserver*>(gen->GetArgObject(0));
+    RfResult r = rfDisconnectObserver(self, v0);
+    if (r < 0) { fail("rfDisconnectObserver", r); return; }
+}
+
+void g_rfDestroyObserver(asIScriptGeneric* gen) {
+    RfContext self = static_cast<RfContext>(gen->GetObject());
+    RfObserver v0 = *static_cast<RfObserver*>(gen->GetArgObject(0));
+    RfResult r = rfDestroyObserver(self, v0);
+    if (r < 0) { fail("rfDestroyObserver", r); return; }
+}
+
+void g_rfNextObserverEntry(asIScriptGeneric* gen) {
+    RfContext self = static_cast<RfContext>(gen->GetObject());
+    RfObserverEntry o1{};
+    o1.sType = RF_STRUCTURE_TYPE_OBSERVER_ENTRY;
+    RfResult r = rfNextObserverEntry(self, &o1);
+    if (r < 0) { fail("rfNextObserverEntry", r); return; }
+    fromC(o1, *static_cast<M_RfObserverEntry*>(gen->GetArgAddress(0)));
+    gen->SetReturnByte(r == RF_SUCCESS ? 1 : 0);
+}
+
 void g_rfFetch(asIScriptGeneric* gen) {
     RfContext self = static_cast<RfContext>(gen->GetObject());
     Scratch s;
@@ -6946,6 +7163,28 @@ void g_rfGetRoute(asIScriptGeneric* gen) {
     if (r < 0) { fail("rfGetRoute", r); return; }
     fromC(o1, *static_cast<M_RfRouteInfo*>(gen->GetArgAddress(0)));
     gen->SetReturnByte(r == RF_SUCCESS ? 1 : 0);
+}
+
+void g_rfSetLocale(asIScriptGeneric* gen) {
+    RfContext self = static_cast<RfContext>(gen->GetObject());
+    Scratch s;
+    RfLocaleInfo c0{};
+    toC(*static_cast<const M_RfLocaleInfo*>(gen->GetArgAddress(0)), c0, s);
+    RfResult r = rfSetLocale(self, &c0);
+    if (r < 0) { fail("rfSetLocale", r); return; }
+}
+
+void g_rfFormat(asIScriptGeneric* gen) {
+    RfContext self = static_cast<RfContext>(gen->GetObject());
+    Scratch s;
+    RfFormatInfo c0{};
+    toC(*static_cast<const M_RfFormatInfo*>(gen->GetArgAddress(0)), c0, s);
+    const char* o2 = nullptr;
+    size_t o2n = 0;
+    RfResult r = rfFormat(self, &c0, &o2, &o2n);
+    if (r < 0) { fail("rfFormat", r); return; }
+    std::string rv = std::string(o2 ? o2 : "", o2 ? o2n : 0);
+    gen->SetReturnObject(&rv);
 }
 
 void g_rfDefineStoreCollection(asIScriptGeneric* gen) {
@@ -7401,6 +7640,8 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         "Cull",
         "GpuApi",
         "CancelReason",
+        "ObserverKind",
+        "ResizeBox",
         "HttpMethod",
         "FetchBodyKind",
         "NetError",
@@ -7409,6 +7650,7 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         "SocketState",
         "SocketEventType",
         "NavigateKind",
+        "FormatKind",
         "StoreBackend",
         "StoreFieldKind",
         "StoreWriteKind",
@@ -7520,8 +7762,12 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"StructureType", "RF_STRUCTURE_TYPE_CANCEL_GROUP_INFO", 80},
         {"StructureType", "RF_STRUCTURE_TYPE_NAVIGATE_INFO", 81},
         {"StructureType", "RF_STRUCTURE_TYPE_ROUTE_INFO", 82},
-        {"StructureType", "RF_STRUCTURE_TYPE_SCROLL_TO_INDEX_INFO", 83},
-        {"StructureType", "RF_STRUCTURE_TYPE_VIRTUAL_RANGE", 84},
+        {"StructureType", "RF_STRUCTURE_TYPE_OBSERVER_INFO", 83},
+        {"StructureType", "RF_STRUCTURE_TYPE_OBSERVER_ENTRY", 84},
+        {"StructureType", "RF_STRUCTURE_TYPE_FORMAT_INFO", 85},
+        {"StructureType", "RF_STRUCTURE_TYPE_LOCALE_INFO", 86},
+        {"StructureType", "RF_STRUCTURE_TYPE_SCROLL_TO_INDEX_INFO", 87},
+        {"StructureType", "RF_STRUCTURE_TYPE_VIRTUAL_RANGE", 88},
         {"InputType", "RF_INPUT_POINTER_MOVE", 0},
         {"InputType", "RF_INPUT_POINTER_DOWN", 1},
         {"InputType", "RF_INPUT_POINTER_UP", 2},
@@ -7607,9 +7853,11 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"ActionEvent", "RF_ACTION_ROTATE_END", 35},
         {"ActionEvent", "RF_ACTION_MOTION_END", 36},
         {"ActionEvent", "RF_ACTION_NAVIGATE", 37},
-        {"ActionEvent", "RF_ACTION_END_REACHED", 38},
-        {"ActionEvent", "RF_ACTION_START_REACHED", 39},
-        {"ActionEvent", "RF_ACTION_RANGE", 40},
+        {"ActionEvent", "RF_ACTION_RESIZE", 38},
+        {"ActionEvent", "RF_ACTION_INTERSECT", 39},
+        {"ActionEvent", "RF_ACTION_END_REACHED", 40},
+        {"ActionEvent", "RF_ACTION_START_REACHED", 41},
+        {"ActionEvent", "RF_ACTION_RANGE", 42},
         {"MotionKind", "RF_MOTION_KIND_SET", 0},
         {"MotionKind", "RF_MOTION_KIND_SPRING", 1},
         {"MotionKind", "RF_MOTION_KIND_DECAY", 2},
@@ -7902,6 +8150,11 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"CancelReason", "RF_CANCEL_REASON_CANCELLED", 1},
         {"CancelReason", "RF_CANCEL_REASON_TIMEOUT", 2},
         {"CancelReason", "RF_CANCEL_REASON_GONE", 3},
+        {"ObserverKind", "RF_OBSERVER_KIND_RESIZE", 0},
+        {"ObserverKind", "RF_OBSERVER_KIND_INTERSECTION", 1},
+        {"ResizeBox", "RF_RESIZE_BOX_CONTENT_BOX", 0},
+        {"ResizeBox", "RF_RESIZE_BOX_BORDER_BOX", 1},
+        {"ResizeBox", "RF_RESIZE_BOX_DEVICE_PIXEL_CONTENT_BOX", 2},
         {"HttpMethod", "RF_HTTP_METHOD_GET", 0},
         {"HttpMethod", "RF_HTTP_METHOD_HEAD", 1},
         {"HttpMethod", "RF_HTTP_METHOD_POST", 2},
@@ -7950,6 +8203,12 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"NavigateKind", "RF_NAVIGATE_PUSH", 1},
         {"NavigateKind", "RF_NAVIGATE_REPLACE", 2},
         {"NavigateKind", "RF_NAVIGATE_GO", 3},
+        {"FormatKind", "RF_FORMAT_NUMBER", 0},
+        {"FormatKind", "RF_FORMAT_DATE", 1},
+        {"FormatKind", "RF_FORMAT_DATE_RANGE", 2},
+        {"FormatKind", "RF_FORMAT_RELATIVE_TIME", 3},
+        {"FormatKind", "RF_FORMAT_PLURAL", 4},
+        {"FormatKind", "RF_FORMAT_LIST", 5},
         {"StoreBackend", "RF_STORE_BACKEND_MEMORY", 0},
         {"StoreBackend", "RF_STORE_BACKEND_LOG", 1},
         {"StoreBackend", "RF_STORE_BACKEND_SQLITE", 2},
@@ -8002,7 +8261,7 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
     };
     for (const Pair& t : kTypedefs)
         if ((r = e->RegisterTypedef(t.a, t.b)) < 0) return bad(r, t.a);
-    static const asQWORD kConstValues[] = {1u, 2u, 4u, 8u, 1u, 2u, 4u, 8u, 16u, 1u, 2u, 4u, 8u, 1u, 2u, 4u, 8u, 1u, 2u, 4u, 8u, 16u, 1u, 2u, 4u, 8u, 16u, 32u, 1u, 2u, 4u, 8u, 16u, 32u, 64u, 128u, 256u, 512u, 1024u, 2048u, 4096u, 8192u, 16384u, 32768u, 65536u, 131072u, 262144u, 524288u, 1048576u, 2097152u, 4194304u, 8388608u, 16777216u, 134217728u, 33554432u, 67108864u, 268435456u, 536870912u, 4u, 1u, 2u, 4u, 1u, 2u, 4u, 1u, 1u, 1u, 2u, 4u, 8u, };
+    static const asQWORD kConstValues[] = {1u, 2u, 4u, 8u, 1u, 2u, 4u, 8u, 16u, 1u, 2u, 4u, 8u, 1u, 2u, 4u, 8u, 1u, 2u, 4u, 8u, 16u, 1u, 2u, 4u, 8u, 16u, 32u, 1u, 2u, 4u, 8u, 16u, 32u, 64u, 128u, 256u, 512u, 1024u, 2048u, 4096u, 8192u, 16384u, 32768u, 65536u, 131072u, 262144u, 524288u, 1048576u, 2097152u, 4194304u, 8388608u, 16777216u, 134217728u, 33554432u, 67108864u, 268435456u, 536870912u, 1073741824u, 4u, 1u, 2u, 4u, 1u, 2u, 4u, 1u, 1u, 1u, 2u, 4u, 8u, };
     static const char* const kConsts[] = {
         "const ModifierFlags RF_MODIFIER_SHIFT_BIT",
         "const ModifierFlags RF_MODIFIER_CTRL_BIT",
@@ -8062,6 +8321,7 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         "const FeatureFlags RF_FEATURE_NET_BIT",
         "const FeatureFlags RF_FEATURE_NODE_GRAPH_BIT",
         "const FeatureFlags RF_FEATURE_ROUTER_BIT",
+        "const FeatureFlags RF_FEATURE_INTL_BIT",
         "const AppFlags RF_APP_HEADLESS_BIT",
         "const ToolFlags RF_TOOL_PROFILER_BIT",
         "const ToolFlags RF_TOOL_INSPECTOR_BIT",
@@ -8103,6 +8363,7 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"Owner", (int)sizeof(RfOwner), asOBJ_VALUE | asOBJ_POD | asOBJ_APP_PRIMITIVE},
         {"Script", (int)sizeof(RfScript), asOBJ_VALUE | asOBJ_POD | asOBJ_APP_PRIMITIVE},
         {"CancelGroup", (int)sizeof(RfCancelGroup), asOBJ_VALUE | asOBJ_POD | asOBJ_APP_PRIMITIVE},
+        {"Observer", (int)sizeof(RfObserver), asOBJ_VALUE | asOBJ_POD | asOBJ_APP_PRIMITIVE},
         {"Fetch", (int)sizeof(RfFetch), asOBJ_VALUE | asOBJ_POD | asOBJ_APP_PRIMITIVE},
         {"Socket", (int)sizeof(RfSocket), asOBJ_VALUE | asOBJ_POD | asOBJ_APP_PRIMITIVE},
         {"Value", (int)sizeof(M_RfValue), asOBJ_VALUE | asGetTypeTraits<M_RfValue>()},
@@ -8185,6 +8446,8 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"Scene3d", (int)sizeof(M_RfScene3d), asOBJ_VALUE | asOBJ_POD | asGetTypeTraits<M_RfScene3d>()},
         {"TargetPass", (int)sizeof(M_RfTargetPass), asOBJ_VALUE | asOBJ_POD | asGetTypeTraits<M_RfTargetPass>()},
         {"CancelGroupInfo", (int)sizeof(M_RfCancelGroupInfo), asOBJ_VALUE | asOBJ_POD | asGetTypeTraits<M_RfCancelGroupInfo>()},
+        {"ObserverInfo", (int)sizeof(M_RfObserverInfo), asOBJ_VALUE | asGetTypeTraits<M_RfObserverInfo>()},
+        {"ObserverEntry", (int)sizeof(M_RfObserverEntry), asOBJ_VALUE | asOBJ_POD | asGetTypeTraits<M_RfObserverEntry>()},
         {"HttpHeader", (int)sizeof(M_RfHttpHeader), asOBJ_VALUE | asGetTypeTraits<M_RfHttpHeader>()},
         {"FormField", (int)sizeof(M_RfFormField), asOBJ_VALUE | asGetTypeTraits<M_RfFormField>()},
         {"FetchInfo", (int)sizeof(M_RfFetchInfo), asOBJ_VALUE | asGetTypeTraits<M_RfFetchInfo>()},
@@ -8193,6 +8456,9 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"SocketEvent", (int)sizeof(M_RfSocketEvent), asOBJ_VALUE | asGetTypeTraits<M_RfSocketEvent>()},
         {"NavigateInfo", (int)sizeof(M_RfNavigateInfo), asOBJ_VALUE | asGetTypeTraits<M_RfNavigateInfo>()},
         {"RouteInfo", (int)sizeof(M_RfRouteInfo), asOBJ_VALUE | asGetTypeTraits<M_RfRouteInfo>()},
+        {"LocaleInfo", (int)sizeof(M_RfLocaleInfo), asOBJ_VALUE | asGetTypeTraits<M_RfLocaleInfo>()},
+        {"FormatItem", (int)sizeof(M_RfFormatItem), asOBJ_VALUE | asGetTypeTraits<M_RfFormatItem>()},
+        {"FormatInfo", (int)sizeof(M_RfFormatInfo), asOBJ_VALUE | asGetTypeTraits<M_RfFormatInfo>()},
         {"StoreInfo", (int)sizeof(M_RfStoreInfo), asOBJ_VALUE | asGetTypeTraits<M_RfStoreInfo>()},
         {"StoreField", (int)sizeof(M_RfStoreField), asOBJ_VALUE | asGetTypeTraits<M_RfStoreField>()},
         {"StoreIndex", (int)sizeof(M_RfStoreIndex), asOBJ_VALUE | asGetTypeTraits<M_RfStoreIndex>()},
@@ -8235,6 +8501,8 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"Script", asBEHAVE_CONSTRUCT, "void f(uint64 id) explicit", u64CtorValue<RfScript>},
         {"CancelGroup", asBEHAVE_CONSTRUCT, "void f()", u64Ctor<RfCancelGroup>},
         {"CancelGroup", asBEHAVE_CONSTRUCT, "void f(uint64 id) explicit", u64CtorValue<RfCancelGroup>},
+        {"Observer", asBEHAVE_CONSTRUCT, "void f()", u64Ctor<RfObserver>},
+        {"Observer", asBEHAVE_CONSTRUCT, "void f(uint64 id) explicit", u64CtorValue<RfObserver>},
         {"Fetch", asBEHAVE_CONSTRUCT, "void f()", u64Ctor<RfFetch>},
         {"Fetch", asBEHAVE_CONSTRUCT, "void f(uint64 id) explicit", u64CtorValue<RfFetch>},
         {"Socket", asBEHAVE_CONSTRUCT, "void f()", u64Ctor<RfSocket>},
@@ -8427,6 +8695,10 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"Scene3d", asBEHAVE_CONSTRUCT, "void f()", valueCtor<M_RfScene3d>},
         {"TargetPass", asBEHAVE_CONSTRUCT, "void f()", valueCtor<M_RfTargetPass>},
         {"CancelGroupInfo", asBEHAVE_CONSTRUCT, "void f()", valueCtor<M_RfCancelGroupInfo>},
+        {"ObserverInfo", asBEHAVE_CONSTRUCT, "void f()", ctor_RfObserverInfo},
+        {"ObserverInfo", asBEHAVE_CONSTRUCT, "void f(const ObserverInfo &in other)", valueCopy<M_RfObserverInfo>},
+        {"ObserverInfo", asBEHAVE_DESTRUCT, "void f()", valueDtor<M_RfObserverInfo>},
+        {"ObserverEntry", asBEHAVE_CONSTRUCT, "void f()", valueCtor<M_RfObserverEntry>},
         {"HttpHeader", asBEHAVE_CONSTRUCT, "void f()", valueCtor<M_RfHttpHeader>},
         {"HttpHeader", asBEHAVE_CONSTRUCT, "void f(const HttpHeader &in other)", valueCopy<M_RfHttpHeader>},
         {"HttpHeader", asBEHAVE_DESTRUCT, "void f()", valueDtor<M_RfHttpHeader>},
@@ -8451,6 +8723,15 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"RouteInfo", asBEHAVE_CONSTRUCT, "void f()", valueCtor<M_RfRouteInfo>},
         {"RouteInfo", asBEHAVE_CONSTRUCT, "void f(const RouteInfo &in other)", valueCopy<M_RfRouteInfo>},
         {"RouteInfo", asBEHAVE_DESTRUCT, "void f()", valueDtor<M_RfRouteInfo>},
+        {"LocaleInfo", asBEHAVE_CONSTRUCT, "void f()", valueCtor<M_RfLocaleInfo>},
+        {"LocaleInfo", asBEHAVE_CONSTRUCT, "void f(const LocaleInfo &in other)", valueCopy<M_RfLocaleInfo>},
+        {"LocaleInfo", asBEHAVE_DESTRUCT, "void f()", valueDtor<M_RfLocaleInfo>},
+        {"FormatItem", asBEHAVE_CONSTRUCT, "void f()", valueCtor<M_RfFormatItem>},
+        {"FormatItem", asBEHAVE_CONSTRUCT, "void f(const FormatItem &in other)", valueCopy<M_RfFormatItem>},
+        {"FormatItem", asBEHAVE_DESTRUCT, "void f()", valueDtor<M_RfFormatItem>},
+        {"FormatInfo", asBEHAVE_CONSTRUCT, "void f()", ctor_RfFormatInfo},
+        {"FormatInfo", asBEHAVE_CONSTRUCT, "void f(const FormatInfo &in other)", valueCopy<M_RfFormatInfo>},
+        {"FormatInfo", asBEHAVE_DESTRUCT, "void f()", valueDtor<M_RfFormatInfo>},
         {"StoreInfo", asBEHAVE_CONSTRUCT, "void f()", valueCtor<M_RfStoreInfo>},
         {"StoreInfo", asBEHAVE_CONSTRUCT, "void f(const StoreInfo &in other)", valueCopy<M_RfStoreInfo>},
         {"StoreInfo", asBEHAVE_DESTRUCT, "void f()", valueDtor<M_RfStoreInfo>},
@@ -8514,6 +8795,7 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"Owner", "uint64 id", 0},
         {"Script", "uint64 id", 0},
         {"CancelGroup", "uint64 id", 0},
+        {"Observer", "uint64 id", 0},
         {"Fetch", "uint64 id", 0},
         {"Socket", "uint64 id", 0},
         {"Value", "ValueType type", asOFFSET(M_RfValue, type)},
@@ -9000,6 +9282,25 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"CancelGroupInfo", "CancelGroup parent", asOFFSET(M_RfCancelGroupInfo, parent)},
         {"CancelGroupInfo", "Node node", asOFFSET(M_RfCancelGroupInfo, node)},
         {"CancelGroupInfo", "uint timeoutMs", asOFFSET(M_RfCancelGroupInfo, timeoutMs)},
+        {"ObserverInfo", "ObserverKind kind", asOFFSET(M_RfObserverInfo, kind)},
+        {"ObserverInfo", "ResizeBox resizeBox", asOFFSET(M_RfObserverInfo, resizeBox)},
+        {"ObserverInfo", "Node root", asOFFSET(M_RfObserverInfo, root)},
+        {"ObserverInfo", "string rootMargin", asOFFSET(M_RfObserverInfo, rootMargin)},
+        {"ObserverInfo", "array<float>@ thresholds", asOFFSET(M_RfObserverInfo, pThresholds)},
+        {"ObserverInfo", "string scrollMargin", asOFFSET(M_RfObserverInfo, scrollMargin)},
+        {"ObserverInfo", "Node owner", asOFFSET(M_RfObserverInfo, owner)},
+        {"ObserverEntry", "Observer observer", asOFFSET(M_RfObserverEntry, observer)},
+        {"ObserverEntry", "Node node", asOFFSET(M_RfObserverEntry, node)},
+        {"ObserverEntry", "ObserverKind kind", asOFFSET(M_RfObserverEntry, kind)},
+        {"ObserverEntry", "double time", asOFFSET(M_RfObserverEntry, time)},
+        {"ObserverEntry", "Size contentBox", asOFFSET(M_RfObserverEntry, contentBox)},
+        {"ObserverEntry", "Size borderBox", asOFFSET(M_RfObserverEntry, borderBox)},
+        {"ObserverEntry", "Size devicePixelContentBox", asOFFSET(M_RfObserverEntry, devicePixelContentBox)},
+        {"ObserverEntry", "Rect boundingRect", asOFFSET(M_RfObserverEntry, boundingRect)},
+        {"ObserverEntry", "Rect intersectionRect", asOFFSET(M_RfObserverEntry, intersectionRect)},
+        {"ObserverEntry", "Rect rootBounds", asOFFSET(M_RfObserverEntry, rootBounds)},
+        {"ObserverEntry", "float intersectionRatio", asOFFSET(M_RfObserverEntry, intersectionRatio)},
+        {"ObserverEntry", "bool isIntersecting", asOFFSET(M_RfObserverEntry, isIntersecting)},
         {"HttpHeader", "string name", asOFFSET(M_RfHttpHeader, name)},
         {"HttpHeader", "string value", asOFFSET(M_RfHttpHeader, value)},
         {"FormField", "string name", asOFFSET(M_RfFormField, name)},
@@ -9059,6 +9360,16 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"RouteInfo", "bool canGoForward", asOFFSET(M_RfRouteInfo, canGoForward)},
         {"RouteInfo", "uint historyIndex", asOFFSET(M_RfRouteInfo, historyIndex)},
         {"RouteInfo", "uint historyLength", asOFFSET(M_RfRouteInfo, historyLength)},
+        {"LocaleInfo", "string language", asOFFSET(M_RfLocaleInfo, language)},
+        {"LocaleInfo", "string format", asOFFSET(M_RfLocaleInfo, format)},
+        {"FormatItem", "string text", asOFFSET(M_RfFormatItem, text)},
+        {"FormatInfo", "FormatKind kind", asOFFSET(M_RfFormatInfo, kind)},
+        {"FormatInfo", "string locale", asOFFSET(M_RfFormatInfo, locale)},
+        {"FormatInfo", "double value", asOFFSET(M_RfFormatInfo, value)},
+        {"FormatInfo", "double value2", asOFFSET(M_RfFormatInfo, value2)},
+        {"FormatInfo", "string unit", asOFFSET(M_RfFormatInfo, unit)},
+        {"FormatInfo", "array<FormatItem>@ items", asOFFSET(M_RfFormatInfo, pItems)},
+        {"FormatInfo", "string options", asOFFSET(M_RfFormatInfo, options)},
         {"StoreInfo", "StoreBackend backend", asOFFSET(M_RfStoreInfo, backend)},
         {"StoreInfo", "string path", asOFFSET(M_RfStoreInfo, path)},
         {"StoreField", "string name", asOFFSET(M_RfStoreField, name)},
@@ -9116,6 +9427,8 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"Script", "bool isNull() const", u64IsNull<RfScript>, 0},
         {"CancelGroup", "bool opEquals(const CancelGroup &in other) const", u64Equals<RfCancelGroup>, 0},
         {"CancelGroup", "bool isNull() const", u64IsNull<RfCancelGroup>, 0},
+        {"Observer", "bool opEquals(const Observer &in other) const", u64Equals<RfObserver>, 0},
+        {"Observer", "bool isNull() const", u64IsNull<RfObserver>, 0},
         {"Fetch", "bool opEquals(const Fetch &in other) const", u64Equals<RfFetch>, 0},
         {"Fetch", "bool isNull() const", u64IsNull<RfFetch>, 0},
         {"Socket", "bool opEquals(const Socket &in other) const", u64Equals<RfSocket>, 0},
@@ -9193,6 +9506,7 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"Scene3d", "void set_projection(uint index, float value) property", fa_RfScene3d_projection_set, 0},
         {"Scene3d", "float get_light(uint index) const property", fa_RfScene3d_light_get, 0},
         {"Scene3d", "void set_light(uint index, float value) property", fa_RfScene3d_light_set, 0},
+        {"ObserverInfo", "ObserverInfo &opAssign(const ObserverInfo &in other)", valueAssign<M_RfObserverInfo>, 0},
         {"HttpHeader", "HttpHeader &opAssign(const HttpHeader &in other)", valueAssign<M_RfHttpHeader>, 0},
         {"FormField", "FormField &opAssign(const FormField &in other)", valueAssign<M_RfFormField>, 0},
         {"FetchInfo", "FetchInfo &opAssign(const FetchInfo &in other)", valueAssign<M_RfFetchInfo>, 0},
@@ -9201,6 +9515,9 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"SocketEvent", "SocketEvent &opAssign(const SocketEvent &in other)", valueAssign<M_RfSocketEvent>, 0},
         {"NavigateInfo", "NavigateInfo &opAssign(const NavigateInfo &in other)", valueAssign<M_RfNavigateInfo>, 0},
         {"RouteInfo", "RouteInfo &opAssign(const RouteInfo &in other)", valueAssign<M_RfRouteInfo>, 0},
+        {"LocaleInfo", "LocaleInfo &opAssign(const LocaleInfo &in other)", valueAssign<M_RfLocaleInfo>, 0},
+        {"FormatItem", "FormatItem &opAssign(const FormatItem &in other)", valueAssign<M_RfFormatItem>, 0},
+        {"FormatInfo", "FormatInfo &opAssign(const FormatInfo &in other)", valueAssign<M_RfFormatInfo>, 0},
         {"StoreInfo", "StoreInfo &opAssign(const StoreInfo &in other)", valueAssign<M_RfStoreInfo>, 0},
         {"StoreField", "StoreField &opAssign(const StoreField &in other)", valueAssign<M_RfStoreField>, 0},
         {"StoreIndex", "StoreIndex &opAssign(const StoreIndex &in other)", valueAssign<M_RfStoreIndex>, 0},
@@ -9507,6 +9824,12 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"Context", "void cancel(CancelGroup group)", g_rfCancel, 0},
         {"Context", "CancelReason getCancelReason(CancelGroup group)", g_rfGetCancelReason, 0},
         {"Context", "void destroyCancelGroup(CancelGroup group)", g_rfDestroyCancelGroup, 0},
+        {"Context", "Observer createObserver(const ObserverInfo &in info)", g_rfCreateObserver, 0},
+        {"Context", "void observe(Observer observer, Node node)", g_rfObserve, 0},
+        {"Context", "bool unobserve(Observer observer, Node node)", g_rfUnobserve, 0},
+        {"Context", "void disconnectObserver(Observer observer)", g_rfDisconnectObserver, 0},
+        {"Context", "void destroyObserver(Observer observer)", g_rfDestroyObserver, 0},
+        {"Context", "bool nextObserverEntry(ObserverEntry &out entry)", g_rfNextObserverEntry, 0},
         {"Context", "Fetch fetch(const FetchInfo &in info, FetchFn@+ callback)", g_rfFetch, RF_FEATURE_NET_BIT},
         {"Context", "FetchEvent fetchGetState(Fetch fetch)", g_rfFetchGetState, RF_FEATURE_NET_BIT},
         {"Context", "string fetchGetHeader(Fetch fetch, const string &in name)", g_rfFetchGetHeader, RF_FEATURE_NET_BIT},
@@ -9531,6 +9854,8 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"Context", "uint storageGetCount()", g_rfStorageGetCount, RF_FEATURE_NET_BIT},
         {"Context", "bool navigate(const NavigateInfo &in info)", g_rfNavigate, RF_FEATURE_ROUTER_BIT},
         {"Context", "bool getRoute(RouteInfo &out info)", g_rfGetRoute, RF_FEATURE_ROUTER_BIT},
+        {"Context", "void setLocale(const LocaleInfo &in info)", g_rfSetLocale, 0},
+        {"Context", "string format(const FormatInfo &in info)", g_rfFormat, RF_FEATURE_INTL_BIT},
         {"Store", "void defineCollection(const StoreCollectionInfo &in info)", g_rfDefineStoreCollection, RF_FEATURE_STORE_BIT},
         {"Store", "void write(const StoreWriteInfo &in info)", g_rfWriteStore, RF_FEATURE_STORE_BIT},
         {"Store", "StoreApplyResult apply()", g_rfApplyStore, RF_FEATURE_STORE_BIT},
@@ -10138,6 +10463,20 @@ int setArg(asIScriptContext* context, asUINT arg, const RfCancelGroupInfo & valu
     return context->SetArgAddress(arg, m);
 }
 
+int setArg(asIScriptContext* context, asUINT arg, const RfObserverInfo & value, Holder& holder) {
+    M_RfObserverInfo* m = new M_RfObserverInfo();
+    fromC(value, *m);
+    holder.keep(m, [](void* p) { delete static_cast<M_RfObserverInfo*>(p); });
+    return context->SetArgAddress(arg, m);
+}
+
+int setArg(asIScriptContext* context, asUINT arg, const RfObserverEntry & value, Holder& holder) {
+    M_RfObserverEntry* m = new M_RfObserverEntry();
+    fromC(value, *m);
+    holder.keep(m, [](void* p) { delete static_cast<M_RfObserverEntry*>(p); });
+    return context->SetArgAddress(arg, m);
+}
+
 int setArg(asIScriptContext* context, asUINT arg, const RfHttpHeader & value, Holder& holder) {
     M_RfHttpHeader* m = new M_RfHttpHeader();
     fromC(value, *m);
@@ -10191,6 +10530,27 @@ int setArg(asIScriptContext* context, asUINT arg, const RfRouteInfo & value, Hol
     M_RfRouteInfo* m = new M_RfRouteInfo();
     fromC(value, *m);
     holder.keep(m, [](void* p) { delete static_cast<M_RfRouteInfo*>(p); });
+    return context->SetArgAddress(arg, m);
+}
+
+int setArg(asIScriptContext* context, asUINT arg, const RfLocaleInfo & value, Holder& holder) {
+    M_RfLocaleInfo* m = new M_RfLocaleInfo();
+    fromC(value, *m);
+    holder.keep(m, [](void* p) { delete static_cast<M_RfLocaleInfo*>(p); });
+    return context->SetArgAddress(arg, m);
+}
+
+int setArg(asIScriptContext* context, asUINT arg, const RfFormatItem & value, Holder& holder) {
+    M_RfFormatItem* m = new M_RfFormatItem();
+    fromC(value, *m);
+    holder.keep(m, [](void* p) { delete static_cast<M_RfFormatItem*>(p); });
+    return context->SetArgAddress(arg, m);
+}
+
+int setArg(asIScriptContext* context, asUINT arg, const RfFormatInfo & value, Holder& holder) {
+    M_RfFormatInfo* m = new M_RfFormatInfo();
+    fromC(value, *m);
+    holder.keep(m, [](void* p) { delete static_cast<M_RfFormatInfo*>(p); });
     return context->SetArgAddress(arg, m);
 }
 
@@ -10419,6 +10779,7 @@ const DocEntry kDocs[] = {
     {"Context::createCancelGroup", "Make a cancel group. Give it to the work that should stop together (RfFetchInfo.cancelGroup); stop it all with rfCancel."},
     {"Context::createMesh", "Keep a mesh under a name for the draws of rfSetTargetScene. The same name again replaces it (scenes set before keep the old one). The data is copied."},
     {"Context::createNode", "Make a node of a registered type (a built-in one or one made with rfRegisterType before this call, on any thread), with its parent, id, classes, CSS, text and properties, in one call. The handle is valid immediately, even when queued. Everything is checked first, so a bad type, parent, declaration or property makes no node at all (RF_ERROR_UNKNOWN_TYPE, RF_ERROR_INVALID_HANDLE or RF_ERROR_INVALID_ARGUMENT, and rfGetLastError names the part). Off the owner thread the node is queued like every other change and the parent is only checked at the frame."},
+    {"Context::createObserver", "Make an observer (new ResizeObserver, new IntersectionObserver). Then give it nodes with rfObserve. RF_ERROR_INVALID_ARGUMENT for a rootMargin that does not parse, a threshold outside 0 to 1, or a root or owner that does not exist."},
     {"Context::createOwner", "Make an owner (a plugin, a script file). It is not current yet: see rfSetCurrentOwner."},
     {"Context::createTarget", "Make <image src='name'/> show a render target: a texture of width x height device pixels that the renderer fills (rfRenderNodeToTarget; a GPU backend can also fill it with a 3D scene or app code). An existing target gets the new size and loses its content."},
     {"Context::createWatch", "Watch a signal, the signals below a prefix, or the value of an expression. With a callback, the callback is called in rfUpdate. Without one (NULL), the changes wait for rfNextSignalChange: for hosts that poll. RF_ERROR_INVALID_ARGUMENT for a text that is no path or an expression that does not parse."},
@@ -10433,10 +10794,12 @@ const DocEntry kDocs[] = {
     {"Context::destroyCancelGroup", "Forget a group handle. Work that uses the group keeps it: it can still end through its parent, its node or its time limit. The handle becomes invalid."},
     {"Context::destroyMesh", "Forget a mesh. Scenes set before keep it until they are replaced. RF_EMPTY when there is no mesh of that name."},
     {"Context::destroyNode", "Destroy a node and its subtree."},
+    {"Context::destroyObserver", "End an observer: it watches nothing and its entries that were not taken are dropped. The handle becomes invalid."},
     {"Context::destroyOwner", "Remove everything the owner registered: its nodes are destroyed (with their children); the nodes of its types and components are destroyed, and the types stay known but draw nothing and get no callbacks until they are registered again; its stylesheets, property schemas, images, drawings, render targets, meshes and timers are removed. If it was current, the app (0) is current again. The handle becomes invalid."},
     {"Context::destroyTarget", "Forget a render target; its image nodes show nothing. RF_ERROR_INVALID_ARGUMENT when there is no such target."},
     {"Context::destroyWatch", "End a watch. Its callback is not called again, and its queued changes are dropped. RF_ERROR_INVALID_HANDLE for a watch that is not there."},
     {"Context::detachNode", "Remove a node from its parent (it stays alive)."},
+    {"Context::disconnectObserver", "Stop watching all nodes (observer.disconnect). The observer can watch nodes again."},
     {"Context::dismissToast", "Close a toast now."},
     {"Context::dockActivatePanel", "Bring a panel's tab to the front."},
     {"Context::dockAttach", "Make a <dock> node (dock-split, dock-area, dock-panel from markup) a live dock: tab strips, handles, dragging tabs to other places, resizing, maximizing. Its own actions are handled inside rfInput and windows and never come from rfNextAction. Attaching again does nothing. Needs rfEnableWidgets."},
@@ -10465,6 +10828,7 @@ const DocEntry kDocs[] = {
     {"Context::findType", "Look a type up by name."},
     {"Context::finishTransitions", "End the CSS transitions of a node now (like finish() of Web Animations). The changes made before the node is styled again start no transition: the node shows its new values at once. Later changes use the transitions again. For a value that code sets from a layout, where the first value is a place and not a move (an indicator put over the chosen tab). The same as Ui::finish_transitions in Rust."},
     {"Context::focus", "Give a node the keyboard focus (an input starts editing with its text selected). Node 0 clears the focus."},
+    {"Context::format", "Write a number, a time, a range of times, a relative time, a plural form or a list as JavaScript's Intl does, in a locale. RF_ERROR_INVALID_ARGUMENT for options that Intl refuses or that do not parse (rfGetLastError says which). The text is valid until the next rfFormat."},
     {"Context::getAtomName", "The string of an atom; the pointer is valid for the context's lifetime."},
     {"Context::getCancelReason", "Why a group ended (signal.reason), or RF_CANCEL_REASON_NONE while it runs."},
     {"Context::getChildCount", "How many children a node has."},
@@ -10515,10 +10879,12 @@ const DocEntry kDocs[] = {
     {"Context::navigate", "Start the router, go to a URL, or move in the history. RF_EMPTY when there is nothing to go to (no such entry, a URL of another scheme); a URL that no route matches shows nothing and gives RF_SUCCESS (RfRouteInfo.found says so). An RF_ACTION_NAVIGATE action follows a move."},
     {"Context::nextAction", "Take the next queued action, or RF_EMPTY."},
     {"Context::nextDiagnostic", "Take the oldest diagnostic, or RF_EMPTY when there is none."},
+    {"Context::nextObserverEntry", "Take the next entry of the observers, or RF_EMPTY. rfUpdate makes them: one per node whose size or view changed in that frame, by observer and in document order."},
     {"Context::nextSignalChange", "Take the oldest change of the watches that have no callback, or RF_EMPTY. Its strings are valid until the next rfNextSignalChange."},
     {"Context::nodeGraphConvertPoint", "Convert a point between a node-graph and the window (pInfo->space). Scrolling and CSS transforms around the graph are taken into account. Use it to add a node where the pointer is, or to put something of the app over a node. RF_EMPTY when the node-graph has no layout yet (call rfUpdate first); RF_ERROR_INVALID_HANDLE when the node is not a node-graph."},
     {"Context::nodeGraphGetView", "The pan and zoom of a node-graph node. RF_ERROR_INVALID_HANDLE when the node is not a node-graph."},
     {"Context::nodeGraphSetView", "Change the view of a node-graph node: set its pan and zoom, or fit it to the graph (pInfo->mode). Nothing is laid out for it. Call it after an rfUpdate: the widget must know its size to fit. The pan-x, pan-y and zoom properties follow, and the action 'graph.view' comes from rfNextAction. RF_ERROR_INVALID_HANDLE when the node is not a node-graph; RF_ERROR_INVALID_ARGUMENT for a wrong sType or an unknown mode. Needs rfEnableWidgets. The same as rf_nodegraph::set_view in Rust."},
+    {"Context::observe", "Watch a node (observer.observe). The first entry for it comes after the next layout, whatever its size or place. A node that is destroyed is no longer watched. Observing a node again does nothing."},
     {"Context::openMenu", "Open a context-menu node at a point (logical pixels, in the window). Its items send their on-click actions as usual."},
     {"Context::propertyGridNextEvent", "Take the oldest event of a property grid, or RF_EMPTY. Read them after the grid's on-change action (its eventName says which kind: 'preview', 'change', 'browse', 'copy', 'paste')."},
     {"Context::propertyGridPaste", "Answer a PASTE event: the clipboard text becomes the field's value if it fits (then a CHANGE event with commit follows). RF_EMPTY when the text does not fit the field."},
@@ -10551,6 +10917,7 @@ const DocEntry kDocs[] = {
     {"Context::setImage", "Set or update the pixels of <image src='name'/> (premultiplied 0xAARRGGBB, rows top to bottom). Same size = repaint only."},
     {"Context::setImageBudget", "The most bytes of decoded pixels the image cache keeps (128 MiB by default). Over it, pictures off screen the longest are dropped and decoded again when they come back."},
     {"Context::setLanguageText", "Use a language table given as 'key = value' lines for text-key properties."},
+    {"Context::setLocale", "Choose the language of the texts and the locale of numbers and dates, or go back to the system's. Every text and every expression that uses them follows at the next rfUpdate. RF_ERROR_INVALID_ARGUMENT when no loaded language table matches the language tag (rfGetLastError lists the loaded ones). The same as Ui::set_locale in Rust."},
     {"Context::setMode", "Set the mode. Call it before loading markup: debug-only and editor-only elements are left out while loading. Styles in '@media (renderfi-mode: ...)' blocks follow at once."},
     {"Context::setMotion", "Move one value of a node (its x or y offset, scale, turn or opacity) by a spring, a decay or a snap, or set it now. It is drawn on top of the node's CSS transform and opacity, without style or layout work, and moves the hit area too. A new motion of the same value replaces the running one and keeps its speed when velocity is 0 and the kind is SPRING. The same as Ui::set_motion in Rust."},
     {"Context::setNodesDestroyedCallback", "Set the one destroy callback of the context; a second call replaces it, NULL removes it."},
@@ -10612,6 +10979,7 @@ const DocEntry kDocs[] = {
     {"Context::undoSetClean", "The document was saved: this state is clean (RfUndoState.clean), also when undo or redo comes back to it."},
     {"Context::unloadDocument", "Take the document out of a container: its nodes are destroyed and its stylesheets removed. RF_EMPTY when the container holds no document."},
     {"Context::unloadPlugin", "Unload a plugin: its uninstall, then its owner is destroyed (its nodes, types, providers and functions go). Its library stays loaded until the process ends: the render thread and the image workers may still run its code for a moment. RF_EMPTY when no plugin has that name."},
+    {"Context::unobserve", "Stop watching a node (observer.unobserve). RF_EMPTY when the observer did not watch it."},
     {"Context::update", "Frame boundary: apply queued changes, resolve styles, lay out for a viewport."},
     {"Context::useLanguage", "Switch to a language table loaded before (rfSetLanguageText, rfLoadLanguageFile), by its code. RF_ERROR_INVALID_ARGUMENT when no table has that code."},
     {"Context::writeSignals", "Apply writes of signals as one step, in order. The readers of the signals (bound properties, expressions, repeats, watches) follow at the next rfUpdate; a value that a bound property cannot take is a warning there. On the owner thread the values are stored at once. From another thread the writes are queued (RF_QUEUED) and applied together at the next rfUpdate, so a frame never shows half of them; the app's loop is woken. RF_ERROR_INVALID_ARGUMENT for a path that is no signal path, a write to an env.* signal or to a computed signal, an expression that does not parse; rfGetLastError says which."},
@@ -10721,6 +11089,15 @@ const DocEntry kDocs[] = {
     {"FormField::contentType", "MULTIPART: the type of a file, or NULL (application/octet-stream)."},
     {"FormField::fileName", "MULTIPART: the name of a file field. NULL: a text field."},
     {"FormField::value", "The text, or the bytes of a file."},
+    {"FormatInfo", "What rfFormat formats. Zero it, set sType and kind, then what the kind needs."},
+    {"FormatInfo::items", "RF_FORMAT_LIST: the texts."},
+    {"FormatInfo::locale", "A BCP 47 tag ('de-AT', 'ar-EG-u-nu-arab'). NULL: the context's format locale (env.locale)."},
+    {"FormatInfo::options", "The options of Intl as a JavaScript object or JSON: {style: 'currency', currency: 'EUR'}, {dateStyle: 'medium', timeZone: 'Europe/Berlin'}, {type: 'ordinal'}. NULL: none."},
+    {"FormatInfo::unit", "RF_FORMAT_RELATIVE_TIME: year, quarter, month, week, day, hour, minute or second."},
+    {"FormatInfo::value", "The number, the time (ms since 1970 UTC), the start of a range, the amount of a relative time."},
+    {"FormatInfo::value2", "RF_FORMAT_DATE_RANGE: the end of the range."},
+    {"FormatItem", "One text of an RF_FORMAT_LIST."},
+    {"FormatKind", "What rfFormat makes."},
     {"GpuApi", "The GPU API behind a render target pass."},
     {"GridColumn", "One column of a data grid (rfDataGridSetData). Zero it, set sType, then what the column needs."},
     {"GridColumn::key", "The field name of the column in each RfRow."},
@@ -10777,6 +11154,9 @@ const DocEntry kDocs[] = {
     {"IntSignal::set", "Write the value. An equal value does nothing."},
     {"Key", "Named keys. Printable keys use RF_KEY_CHARACTER with the Unicode code point in RfInputEvent.character."},
     {"LengthUnit", "Unit of a RF_VALUE_TYPE_LENGTH value."},
+    {"LocaleInfo", "What rfSetLocale changes. Zero it and set sType; a text left NULL keeps its setting."},
+    {"LocaleInfo::format", "The locale of numbers, dates, plural rules and lists: a tag ('de-AT'), or 'system' for the system's regional format. NULL: keep."},
+    {"LocaleInfo::language", "The language table to show: a BCP 47 tag ('de-AT' shows the loaded table that matches best, here 'de'), or 'system' to follow the system's languages again. NULL: keep."},
     {"MeshVertex", "One vertex of a mesh (rfCreateMesh)."},
     {"MeshVertex::color", "Straight alpha 0xAARRGGBB, multiplied with the color of the draw. When every vertex has 0 the mesh has no colors of its own (white)."},
     {"MeshVertex::get_normal", "For lighting. Not used by lines and points. (3 values)"},
@@ -10839,6 +11219,27 @@ const DocEntry kDocs[] = {
     {"NodeGraphViewInfo::zoom", "SET and CENTER: pixels per graph unit. It is kept between the widget's min-zoom and max-zoom."},
     {"NodeGraphViewMode", "What rfNodeGraphSetView does with the view of a node-graph."},
     {"NodesDestroyedFn", "Nodes were destroyed. Called on the owner thread at the end of rfUpdate with all nodes destroyed since the last call, in any way (rfDestroyNode with its subtree, markup reloads, data lists), and in rfDestroyContext with every node that still has user data. Owner functions return RF_ERROR_BUSY during the call."},
+    {"Observer", "A resize or an intersection observer. 0 is none. Valid until rfDestroyObserver, until its owner node is destroyed, or until the context is destroyed. [own: caller, destroy: rfDestroyObserver]"},
+    {"Observer::isNull", "True for the null handle (0)."},
+    {"ObserverEntry", "What an observer saw for one node in one frame (ResizeObserverEntry, IntersectionObserverEntry). Rectangles are in window coordinates (scrolled and transformed; a turned box is the upright box around it)."},
+    {"ObserverEntry::borderBox", "The size of the border box."},
+    {"ObserverEntry::boundingRect", "INTERSECTION: the border box of the node on screen (boundingClientRect)."},
+    {"ObserverEntry::contentBox", "The size of the content box (0 for a node that is not laid out or is inside display: none)."},
+    {"ObserverEntry::devicePixelContentBox", "The content box in device pixels."},
+    {"ObserverEntry::intersectionRatio", "INTERSECTION: the part of the node that shows, 0 to 1 (by area)."},
+    {"ObserverEntry::intersectionRect", "INTERSECTION: the part of boundingRect that is in view: cut by every box between the node and the root that clips, and by the root's view (0 size when it does not show)."},
+    {"ObserverEntry::isIntersecting", "INTERSECTION: some of the node is in view (also a box of no area that touches the view)."},
+    {"ObserverEntry::node", "The observed node."},
+    {"ObserverEntry::rootBounds", "INTERSECTION: the view of the root, grown by rootMargin."},
+    {"ObserverEntry::time", "The UI clock (seconds) of the frame."},
+    {"ObserverInfo", "How an observer watches. Zero it, set sType and kind; zero means the default for the rest."},
+    {"ObserverInfo::owner", "The observer ends (as rfDestroyObserver) when this node is destroyed: an observer for a screen or a panel. 0: none."},
+    {"ObserverInfo::resizeBox", "RESIZE: the box whose size counts. An entry has all three sizes."},
+    {"ObserverInfo::root", "INTERSECTION: the node whose box is the view (a scroll container above the observed nodes). 0: the window."},
+    {"ObserverInfo::rootMargin", "INTERSECTION: grows (or shrinks, with negative values) the view of the root, as CSS margin: '200px', '0px 0px -50% 0px'. Percent of the root's height (top, bottom) or width (left, right). NULL or empty: 0px."},
+    {"ObserverInfo::scrollMargin", "INTERSECTION: grows the box of every scroll container between a node and the root, as rootMargin grows the root (scrollMargin): rows near the view of a list count as in view. Percent of each container's size. NULL or empty: 0px."},
+    {"ObserverInfo::thresholds", "INTERSECTION: the parts of a node (0 to 1) at which an entry comes when the visible part crosses one. None: 0."},
+    {"ObserverKind", "What an observer watches."},
     {"Owner", "A registration scope. What is registered on the owner thread while an owner is current (rfSetCurrentOwner) belongs to it: nodes made with rfCreateNode, rfLoadMarkup and rfApplyCommands (with everything inside them: dock panels, menu items with their shortcuts), types (rfRegisterType), components, stylesheets, property schemas, images, drawings, render targets, meshes and timers. rfDestroyOwner removes it all. 0 is the app itself; it is never destroyed. [own: caller, destroy: rfDestroyOwner]"},
     {"Owner::isNull", "True for the null handle (0)."},
     {"Painter", "Draws a native widget in local coordinates (logical pixels from the top left of the content box). Valid only during the paint callback. [own: callback]"},
@@ -10921,6 +11322,7 @@ const DocEntry kDocs[] = {
     {"RF_ACTION_END_REACHED", "on-end-reached of a virtual repeat: the view came near the last row; payload the number of rows (rfUpdate queues it)"},
     {"RF_ACTION_ENTER", "on-hover: the pointer entered the node"},
     {"RF_ACTION_ERROR", "on-error: that file could not be loaded; payload is 'path: reason' (rfUpdate queues it)"},
+    {"RF_ACTION_INTERSECT", "on-intersect: the node came into view, left it, or crossed a value of intersect-threshold; payload is true while it is in view, dx the part of it that shows, 0 to 1 (rfUpdate queues it)"},
     {"RF_ACTION_KEY", "on-key: key and character say which key"},
     {"RF_ACTION_LEAVE", "on-hover: the pointer left the node"},
     {"RF_ACTION_LOAD", "on-load: the file of an image, svg, include or link arrived; payload is its path (rfUpdate queues it)"},
@@ -10938,6 +11340,7 @@ const DocEntry kDocs[] = {
     {"RF_ACTION_PRESS", "on-press"},
     {"RF_ACTION_RANGE", "on-range of a virtual repeat: the rows in view changed; payload 'first last', the indexes of the first and the last row in view (rfUpdate queues it)"},
     {"RF_ACTION_RELEASE", "on-release"},
+    {"RF_ACTION_RESIZE", "on-resize: the content box of the node got another size after a layout; dx, dy are its width and height (rfUpdate queues it)"},
     {"RF_ACTION_ROTATE", "on-rotate: payload the angle since the start, in degrees"},
     {"RF_ACTION_ROTATE_END", "on-rotate: the turn ended; payload the last angle"},
     {"RF_ACTION_ROTATE_START", "on-rotate: a two finger turn started; payload the angle (0)"},
@@ -11051,6 +11454,7 @@ const DocEntry kDocs[] = {
     {"RF_FEATURE_HTML_PRESET_BIT", "The HTML preset (feature html-preset)."},
     {"RF_FEATURE_ICO_BIT", "ICO and CUR images."},
     {"RF_FEATURE_INSPECT_BIT", "Source positions of nodes and rules for tools (feature inspect)."},
+    {"RF_FEATURE_INTL_BIT", "Locale formatting like JavaScript's Intl (rf-intl, feature intl): rfFormat, and formatNumber, formatDate, relativeTime, plural and formatList in expressions in about 30 locales. Without it the expressions write plain numbers and dates."},
     {"RF_FEATURE_JPEG_BIT", "JPEG images. PNG is always in."},
     {"RF_FEATURE_LANGUAGE_SERVER_BIT", "Language servers for the code editor (feature lsp)."},
     {"RF_FEATURE_NET_BIT", "The network layer (rf-net, feature net): rfFetch, rfSocketOpen and the rfStorage functions."},
@@ -11084,6 +11488,12 @@ const DocEntry kDocs[] = {
     {"RF_FILE_DIALOG_OPEN", "One file to open."},
     {"RF_FILE_DIALOG_OPEN_MULTIPLE", "One or more files to open."},
     {"RF_FILE_DIALOG_SAVE", "Where to save a file (it may not exist yet)."},
+    {"RF_FORMAT_DATE", "value (milliseconds since 1970-01-01 UTC, like a JavaScript Date) as Intl.DateTimeFormat writes it."},
+    {"RF_FORMAT_DATE_RANGE", "value to value2 as one range (formatRange of Intl.DateTimeFormat)."},
+    {"RF_FORMAT_LIST", "The texts of pItems as one list (Intl.ListFormat): 'a, b, and c'."},
+    {"RF_FORMAT_NUMBER", "value as Intl.NumberFormat writes it."},
+    {"RF_FORMAT_PLURAL", "The plural form of value (Intl.PluralRules select): 'zero', 'one', 'two', 'few', 'many' or 'other'."},
+    {"RF_FORMAT_RELATIVE_TIME", "value of unit from now, as Intl.RelativeTimeFormat writes it: 'in 3 days', '2 hours ago'."},
     {"RF_GRID_COLUMN_BOOL", "A check box."},
     {"RF_GRID_COLUMN_CHOICE", "One of `options`, edited with a drop-down list."},
     {"RF_GRID_COLUMN_COLOR", "A color swatch, edited with the color picker."},
@@ -11191,6 +11601,8 @@ const DocEntry kDocs[] = {
     {"RF_NODE_GRAPH_VIEW_MODE_FIT", "Show the whole graph, with padding pixels of room around it."},
     {"RF_NODE_GRAPH_VIEW_MODE_FIT_SELECTION", "Show the selected nodes (the whole graph when nothing is selected), with padding pixels of room."},
     {"RF_NODE_GRAPH_VIEW_MODE_SET", "Use panX, panY and zoom as given."},
+    {"RF_OBSERVER_KIND_INTERSECTION", "How much of the node is in the view of a root (IntersectionObserver)."},
+    {"RF_OBSERVER_KIND_RESIZE", "The size of a box of the node (ResizeObserver)."},
     {"RF_PLUGIN_LOAD_COPY_BIT", "Load a copy of each library file (made in the system's temp folder), so the file can be built again while the app runs. Hot reload on Windows needs it: there a loaded file cannot be written."},
     {"RF_POINTER_BUTTON_BACK", "The back button on the side of a mouse."},
     {"RF_POINTER_BUTTON_FORWARD", "The forward button on the side of a mouse."},
@@ -11236,6 +11648,9 @@ const DocEntry kDocs[] = {
     {"RF_RENDERER_PREFERENCE_AUTO", "The GPU renderer of the OS (Metal, Direct3D 12 or Vulkan); the CPU renderer when it cannot start. RF_RENDERER=cpu in the environment forces the CPU one."},
     {"RF_RENDERER_PREFERENCE_CPU", "The CPU renderer (fatmap): the same pixels everywhere, no GPU needed. rfCreateApp returns RF_ERROR_FEATURE_NOT_PRESENT when the library has no CPU renderer (RF_FEATURE_CPU_RENDERER_BIT)."},
     {"RF_RENDERER_PREFERENCE_GPU", "The same as AUTO today: the GPU renderer, with the CPU renderer as the fallback (a note goes to stderr)."},
+    {"RF_RESIZE_BOX_BORDER_BOX", "With the padding and the border."},
+    {"RF_RESIZE_BOX_CONTENT_BOX", "Inside the padding (the default, as on the web)."},
+    {"RF_RESIZE_BOX_DEVICE_PIXEL_CONTENT_BOX", "The content box in device pixels (times the pixel scale, rounded), for a canvas or a render target that must match the screen."},
     {"RF_SCRIPT_ANSWER_HOVER", "The doc of the thing at the place."},
     {"RF_SCRIPT_ANSWER_ITEM", "One item of a completion list: call rfAnswerScriptQuery once per item."},
     {"RF_SCRIPT_ANSWER_SIGNATURE", "The signature of the call around the place."},
@@ -11380,6 +11795,7 @@ const DocEntry kDocs[] = {
     {"RenderToImageInfo::useBackground", "1: the picture starts from background. 0: from the clear color of the context (opaque black)."},
     {"RenderToImageInfo::width", "Logical width the root is laid out in; also the width of the picture without a node."},
     {"RendererPreference", "Which renderer the windows of an app use."},
+    {"ResizeBox", "Which box of a node a resize observer measures."},
     {"Result", "Result codes. Negative values are errors."},
     {"RouteInfo", "Where the app is."},
     {"RouteInfo::found", "False when no route matched (and there is no '*' route)."},

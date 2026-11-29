@@ -117,8 +117,12 @@ enum RfStructureType
   RF_STRUCTURE_TYPE_CANCEL_GROUP_INFO 80
   RF_STRUCTURE_TYPE_NAVIGATE_INFO 81
   RF_STRUCTURE_TYPE_ROUTE_INFO 82
-  RF_STRUCTURE_TYPE_SCROLL_TO_INDEX_INFO 83
-  RF_STRUCTURE_TYPE_VIRTUAL_RANGE 84
+  RF_STRUCTURE_TYPE_OBSERVER_INFO 83
+  RF_STRUCTURE_TYPE_OBSERVER_ENTRY 84
+  RF_STRUCTURE_TYPE_FORMAT_INFO 85
+  RF_STRUCTURE_TYPE_LOCALE_INFO 86
+  RF_STRUCTURE_TYPE_SCROLL_TO_INDEX_INFO 87
+  RF_STRUCTURE_TYPE_VIRTUAL_RANGE 88
 enum RfInputType
   RF_INPUT_POINTER_MOVE 0
   RF_INPUT_POINTER_DOWN 1
@@ -214,9 +218,11 @@ enum RfActionEvent
   RF_ACTION_ROTATE_END 35
   RF_ACTION_MOTION_END 36
   RF_ACTION_NAVIGATE 37
-  RF_ACTION_END_REACHED 38
-  RF_ACTION_START_REACHED 39
-  RF_ACTION_RANGE 40
+  RF_ACTION_RESIZE 38
+  RF_ACTION_INTERSECT 39
+  RF_ACTION_END_REACHED 40
+  RF_ACTION_START_REACHED 41
+  RF_ACTION_RANGE 42
 enum RfMotionKind
   RF_MOTION_KIND_SET 0
   RF_MOTION_KIND_SPRING 1
@@ -1064,6 +1070,7 @@ flags RfFeatureFlags
   RF_FEATURE_NET_BIT 67108864
   RF_FEATURE_NODE_GRAPH_BIT 268435456
   RF_FEATURE_ROUTER_BIT 536870912
+  RF_FEATURE_INTL_BIT 1073741824
 fn rfGetFeatures(RfFeatureFlags*) -> RfResult
 fn rfEnumerateExtensions(uint32_t*, RfExtensionProperties*) -> RfResult
 enum RfRendererPreference
@@ -1936,6 +1943,48 @@ fn rfCreateCancelGroup(RfContext, const RfCancelGroupInfo*, RfCancelGroup*) -> R
 fn rfCancel(RfContext, RfCancelGroup) -> RfResult
 fn rfGetCancelReason(RfContext, RfCancelGroup, RfCancelReason*) -> RfResult
 fn rfDestroyCancelGroup(RfContext, RfCancelGroup) -> RfResult
+handle RfObserver uint64_t
+enum RfObserverKind
+  RF_OBSERVER_KIND_RESIZE 0
+  RF_OBSERVER_KIND_INTERSECTION 1
+enum RfResizeBox
+  RF_RESIZE_BOX_CONTENT_BOX 0
+  RF_RESIZE_BOX_BORDER_BOX 1
+  RF_RESIZE_BOX_DEVICE_PIXEL_CONTENT_BOX 2
+struct RfObserverInfo size=88 align=8
+  sType offset=0 size=4
+  pNext offset=8 size=8
+  kind offset=16 size=4
+  resizeBox offset=20 size=4
+  root offset=24 size=8
+  rootMargin offset=32 size=8
+  rootMarginLength offset=40 size=8
+  pThresholds offset=48 size=8
+  thresholdCount offset=56 size=4
+  scrollMargin offset=64 size=8
+  scrollMarginLength offset=72 size=8
+  owner offset=80 size=8
+struct RfObserverEntry size=128 align=8
+  sType offset=0 size=4
+  pNext offset=8 size=8
+  observer offset=16 size=8
+  node offset=24 size=8
+  kind offset=32 size=4
+  time offset=40 size=8
+  contentBox offset=48 size=8
+  borderBox offset=56 size=8
+  devicePixelContentBox offset=64 size=8
+  boundingRect offset=72 size=16
+  intersectionRect offset=88 size=16
+  rootBounds offset=104 size=16
+  intersectionRatio offset=120 size=4
+  isIntersecting offset=124 size=4
+fn rfCreateObserver(RfContext, const RfObserverInfo*, RfObserver*) -> RfResult
+fn rfObserve(RfContext, RfObserver, RfNode) -> RfResult
+fn rfUnobserve(RfContext, RfObserver, RfNode) -> RfResult
+fn rfDisconnectObserver(RfContext, RfObserver) -> RfResult
+fn rfDestroyObserver(RfContext, RfObserver) -> RfResult
+fn rfNextObserverEntry(RfContext, RfObserverEntry*) -> RfResult
 handle RfFetch uint64_t
 handle RfSocket uint64_t
 enum RfHttpMethod
@@ -2134,6 +2183,39 @@ struct RfRouteInfo size=72 align=8
   historyLength offset=64 size=4
 fn rfNavigate(RfContext, const RfNavigateInfo*) -> RfResult
 fn rfGetRoute(RfContext, RfRouteInfo*) -> RfResult
+struct RfLocaleInfo size=48 align=8
+  sType offset=0 size=4
+  pNext offset=8 size=8
+  language offset=16 size=8
+  languageLength offset=24 size=8
+  format offset=32 size=8
+  formatLength offset=40 size=8
+fn rfSetLocale(RfContext, const RfLocaleInfo*) -> RfResult
+enum RfFormatKind
+  RF_FORMAT_NUMBER 0
+  RF_FORMAT_DATE 1
+  RF_FORMAT_DATE_RANGE 2
+  RF_FORMAT_RELATIVE_TIME 3
+  RF_FORMAT_PLURAL 4
+  RF_FORMAT_LIST 5
+struct RfFormatItem size=16 align=8
+  text offset=0 size=8
+  textLength offset=8 size=8
+struct RfFormatInfo size=104 align=8
+  sType offset=0 size=4
+  pNext offset=8 size=8
+  kind offset=16 size=4
+  locale offset=24 size=8
+  localeLength offset=32 size=8
+  value offset=40 size=8
+  value2 offset=48 size=8
+  unit offset=56 size=8
+  unitLength offset=64 size=8
+  pItems offset=72 size=8
+  itemCount offset=80 size=4
+  options offset=88 size=8
+  optionsLength offset=96 size=8
+fn rfFormat(RfContext, const RfFormatInfo*, const char**, size_t*) -> RfResult
 handle RfStore pointer
 handle RfStoreQuery pointer
 enum RfStoreBackend

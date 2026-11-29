@@ -191,6 +191,7 @@ pub fn notes_action(ui: &mut Ui, a: &Action) -> Option<String> {
 - `svg`: `src` is a name given to `ui.add_svg(name, source)`, or inline SVG text (`src='<svg ...>'`). SVG markup written inside the element is its picture too: `<svg viewBox="0 0 24 24" style="width: 24"><path d="M4 12h16"/></svg>`. The attributes the node does not know (`viewBox`, `fill`, `stroke` ...) belong to the picture; `id`, `class`, `style`, `width`, `height` and handlers belong to the node. The elements inside are not nodes. `currentColor` is the node's `color`. See [drawing](drawing.md). `icon` is for stylesheets: it shows another picture in place of `src` (a registered name, `url(file.svg)`, or inline SVG in quotes). Skins replace the icons of widgets with it: see [skinning](skinning.md#icons).
 - `image`: `src` is a name given to `ui.set_image(name, w, h, pixels)`. Set the pixels **before** the first update, or you get a warning. `fit` is `contain` (default), `cover`, `fill` or `none`. Animated files (GIF, APNG, WebP) play while the node is on screen; `playing="false"` pauses them (see [Animated images](drawing.md#animated-images)).
 - `canvas`: `src` is a name given to `ui.set_drawing(name, &drawing)`. It has no size of its own: size it with CSS.
+- `loading` of an `image` is `eager` (the default: its file is asked for at once) or `lazy`: with `loading="lazy"` the file is asked for only when the node comes near the view, as on the web (see [observers](observers.md#lazy-content-build-a-row-when-it-comes-near)).
 - When the app has [asset files](assets.md) and `src` of an `svg` or `image` is not a registered name, it is a file: `src="icons/save.svg"`, `src="images/logo.png"`, or a URL. The file loads without blocking the frame. Meanwhile the node matches `:loading` and shows `placeholder` (a registered name) if it has one. `on-load` and `on-error` name the actions sent when the file arrives or fails.
 
 ### Files: include and link
@@ -391,6 +392,8 @@ This is the same in every language, so a C or Python app works exactly like a Ru
 | `on-long-press` | `long-press` | a press is held for 0.5 s without moving; no tap and no click follow. It fires in `ui.update`: take it with `ui.take_actions()`, like hover actions (`ui.next_frame_in()` says when to wake up for it) |
 | `on-pinch` | `pinch-start`, `pinch`, `pinch-end` | two fingers pinch over the node; the payload is the scale since the start |
 | `on-rotate` | `rotate-start`, `rotate`, `rotate-end` | two fingers turn over the node; the payload is the angle since the start, in degrees |
+| `on-resize` | `resize` | after the layout of a frame in which the content box got another size, and once at the start (`ResizeObserver`). `dx`, `dy`: the width and the height. See [observers](observers.md) |
+| `on-intersect` | `intersect` | the node came into view, left it, or crossed a value of `intersect-threshold`, and once at the start (`IntersectionObserver`). The payload is true while it is in view; `dx` is the part that shows. `intersect-root`, `intersect-margin` and `intersect-once` set it up. See [observers](observers.md) |
 | `on-change` | `change` | an `input` was edited (and widgets: their value changed) |
 | `on-submit` | `submit` | Enter in an `input` |
 
@@ -539,6 +542,10 @@ Rules to know:
 - A node with `on-dismiss` gets a `dismiss` for **every** press outside it, even when it is hidden with `display: none`. Create popups when they open and destroy them when they close.
 - `ui.set_pointer_capture(Some(node))` (C: `rfSetPointerCapture`), like `setPointerCapture` on the web: until the button goes up, the moves, the release and the click go to `node` and it keeps `:hover`, wherever the pointer is. Call it for the `press` action. It ends by itself when the button goes up or the system takes the pointer.
 - **Hover while a node holds the pointer.** A node holds the pressed pointer when it has the capture, and also by itself during a running `on-drag` drag (sliders, number fields, dock tabs, tree rows), a splitter drag, a pan or long press that won, a native widget that took the press (the node graph, the 3D views), a held scroll bar and a `scroll-drag` drag. While it holds the pointer, as on the web: `:hover` and `:active` stay on that node and the nodes above it (a node inside it that was under the press, like the knob of a slider, keeps them too); no other node gets `:hover` or `on-hover` enter and leave; the cursor stays the one of that node. When the button goes up (or Escape cancels the drag), the node under the pointer gets `:hover` and its `on-hover` enter in the same input call, so the next frame shows it. A text selection and the drag of a `draggable` node (drag and drop, which marks its targets with `:drop-target`) hold nothing: the hover follows the pointer. `Action::target` of a drag is still the node under the pointer, so drop targets work.
+
+### Size and view in signals
+
+renderfi writes three properties of a node after the layout of each frame, before the frame is drawn: `in-view` (some of the node is in view), `content-width` and `content-height` (its content box). Bind them to signals to read them in expressions, with no code: `in-view={bind row.seen}`, `content-width={bind card.width}`. They are the hooks `useInView` and `useMeasure` of React. [Observers](observers.md) has the details and the lazy-loading pattern.
 
 ### Gestures
 

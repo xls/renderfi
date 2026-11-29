@@ -593,7 +593,7 @@ pub(crate) struct StyleInputs<'a> {
     /// Interaction state bits per node (`rf_markup::state`).
     pub states: &'a HashMap<NodeId, u32>,
     /// Active language table.
-    pub language: Option<&'a HashMap<String, String>>,
+    pub language: Option<crate::lang::ActiveLang<'a>>,
     pub vectors: &'a VectorStore,
     pub images: &'a HashMap<String, Arc<rf_render::Image>>,
     /// Seconds, for transitions and animations.
@@ -789,7 +789,9 @@ pub(crate) struct FrameState {
     /// The nodes the last style pass found moving (they made `animating` true).
     ran: Vec<NodeId>,
     /// A node of `asleep_above` got another transform, clip or
-    /// `visibility`: nodes asleep may show now (`sleep_pass` looks).
+    /// `visibility`: nodes asleep may show now; or a node got another
+    /// `visibility`, or a transform that does not move by itself: a moving
+    /// node may be hidden now (`sleep_pass` looks).
     pub(crate) sleep_moved: bool,
     /// `Animator::started` when `sleep_pass` last looked.
     sleep_seen: u64,
@@ -2304,7 +2306,7 @@ fn pieces<'a>(
     ctx: &'a Context,
     node: NodeId,
     ime: Ime<'_>,
-    language: Option<&'a HashMap<String, String>>,
+    language: Option<crate::lang::ActiveLang<'a>>,
     types: TextTypes,
     styles: &dyn Fn(NodeId) -> Option<(TextStyle, bool)>,
 ) -> Pieces<'a> {
@@ -2353,7 +2355,7 @@ fn add_pieces<'a>(
     ctx: &'a Context,
     children: &'a [NodeId],
     start: usize,
-    language: Option<&'a HashMap<String, String>>,
+    language: Option<crate::lang::ActiveLang<'a>>,
     types: TextTypes,
     styles: &dyn Fn(NodeId) -> Option<(TextStyle, bool)>,
     boxes: bool,
@@ -2422,21 +2424,21 @@ fn takes_pointer(ctx: &Context, node: NodeId) -> bool {
 
 /// The text a text node shows: the translation of `text-key` if there is one,
 /// else `text`. `{name}` placeholders are filled from `text-args` (see `locale::fill`).
-pub(crate) fn resolve_text<'a>(ctx: &'a Context, node: NodeId, language: Option<&'a HashMap<String, String>>) -> Cow<'a, str> {
+pub(crate) fn resolve_text<'a>(ctx: &'a Context, node: NodeId, language: Option<crate::lang::ActiveLang<'a>>) -> Cow<'a, str> {
     let Some(n) = ctx.node(node) else { return Cow::Borrowed("") };
     let plain = n.get_set(atoms::TEXT).and_then(Value::as_str).unwrap_or("");
     let key = n.get_set(atoms::TEXT_KEY).and_then(Value::as_str).unwrap_or("");
+    let args = n.get_set(atoms::TEXT_ARGS).and_then(Value::as_str).unwrap_or("");
     let template = match (key.is_empty(), language) {
-        (false, Some(table)) => table.get(key).map(|s| s.as_str()).unwrap_or(plain),
+        (false, Some(l)) => crate::lang::plural_text(l, key, args).or_else(|| l.table.get(key).map(|s| s.as_str())).unwrap_or(plain),
         _ => plain,
     };
-    let args = n.get_set(atoms::TEXT_ARGS).and_then(Value::as_str).unwrap_or("");
     if args.is_empty() || !template.contains('{') {
         return Cow::Borrowed(template);
     }
     // `{n:number:2}` writes the value the language's way; plain `{n}` needs no locale
     let locale = match language {
-        Some(table) if template.contains(':') => crate::locale::Locale::from_table(table),
+        Some(l) if template.contains(':') => crate::locale::Locale::from_table(l.table),
         _ => crate::locale::Locale::ENGLISH,
     };
     crate::locale::fill(template, args, &locale)
@@ -2471,13 +2473,13 @@ pub(crate) fn unmask_offset(text: &str, i: usize) -> usize {
 }
 
 /// Text to lay out for a text or input node, and whether it is a placeholder.
-fn shown_text<'a>(ctx: &'a Context, node: NodeId, language: Option<&'a HashMap<String, String>>, input_type: Option<TypeId>) -> (Cow<'a, str>, bool) {
+fn shown_text<'a>(ctx: &'a Context, node: NodeId, language: Option<crate::lang::ActiveLang<'a>>, input_type: Option<TypeId>) -> (Cow<'a, str>, bool) {
     let t = resolve_text(ctx, node, language);
     if t.is_empty() && is_kind(ctx, node, input_type) {
         let n = ctx.node(node);
         let get = |p| n.and_then(|n| n.get_set(p)).and_then(Value::as_str).filter(|s| !s.is_empty());
         // placeholder-key (translated), else placeholder
-        let shown = get(atoms::PLACEHOLDER_KEY).and_then(|k| language.and_then(|t| t.get(k)).map(|s| s.as_str())).or_else(|| get(atoms::PLACEHOLDER));
+        let shown = get(atoms::PLACEHOLDER_KEY).and_then(|k| language.and_then(|t| t.table.get(k)).map(|s| s.as_str())).or_else(|| get(atoms::PLACEHOLDER));
         if let Some(p) = shown {
             return (Cow::Owned(p.to_string()), true);
         }
@@ -2830,7 +2832,7 @@ struct Adapter<'a> {
     svg_type: Option<TypeId>,
     /// The `image` type (asked for every leaf the layout meets).
     image_type: Option<TypeId>,
-    language: Option<&'a HashMap<String, String>>,
+    language: Option<crate::lang::ActiveLang<'a>>,
     ime: Ime<'a>,
     vectors: &'a VectorStore,
     images: &'a HashMap<String, Arc<rf_render::Image>>,
@@ -3764,7 +3766,7 @@ impl FrameState {
     /// The text a text node lays out (its own text or its spans', with
     /// `text-transform`) as one string: the offsets of its layout are
     /// offsets in it.
-    pub(crate) fn laid_text(&self, ctx: &Context, node: NodeId, language: Option<&HashMap<String, String>>) -> String {
+    pub(crate) fn laid_text(&self, ctx: &Context, node: NodeId, language: Option<crate::lang::ActiveLang<'_>>) -> String {
         let styles = |n: NodeId| self.layout_style(n).map(|c| (c.text, c.inline));
         pieces(ctx, node, None, language, TextTypes::of(ctx, self.generated), &styles).list.iter().map(|p| &*p.text).collect()
     }
@@ -5175,7 +5177,8 @@ impl FrameState {
                     let same_look = l.icon() == icon.as_ref() && l.bar() == bar;
                     let (old, shown) = (&l.style, l.transform_animating == transform_animating && same_look);
                     let content = old.paint.same_content(&cs.paint) && old.layout == cs.layout && old.text == cs.text && old.vertical_align == cs.vertical_align && (old.z_index, old.sticky, &old.column_rule) == (cs.z_index, cs.sticky, &cs.column_rule);
-                    let own = dirty & !rf_core::tree::dirty::COMPOSITE != 0 || !content || !same_look;
+                    // (a native widget draws itself off or on)
+                    let own = dirty & !rf_core::tree::dirty::COMPOSITE != 0 || !content || !same_look || l.is_off() != (pointer & POINTER_OFF != 0);
                     (own || dirty != 0 || !shown || **old != *cs).then_some(own)
                 }
             };
@@ -5188,7 +5191,9 @@ impl FrameState {
                 // a hovered node, say) keeps its kept piece (kept.rs).
                 let same_vars = self.vars[i].as_ref().is_some_and(|v| Arc::ptr_eq(v, &vars));
                 let equal = Arc::ptr_eq(&l.style, &cs) || *l.style == *cs;
-                if !(same_vars && equal && l.bar() == bar && l.icon() == icon.as_ref() && l.transform_animating == transform_animating && l.layout_animating == layout_animating) {
+                // (a native widget draws itself off or on: `PaintKey::off`)
+                let same_off = l.is_off() == (pointer & POINTER_OFF != 0);
+                if !(same_vars && equal && same_off && l.bar() == bar && l.icon() == icon.as_ref() && l.transform_animating == transform_animating && l.layout_animating == layout_animating) {
                     self.kept.touch(id);
                 }
                 l.edit_rare(bar == ScrollbarStyle::DEFAULT, |r| r.bar = bar);
@@ -5208,7 +5213,11 @@ impl FrameState {
                 // (what can be seen where: a transform, a clip, `visibility`, the paint order)
                 if !equal && (l.style.paint.transform != cs.paint.transform || l.style.paint.clip != cs.paint.clip || l.style.text.hidden != cs.text.hidden || (l.style.z_index, l.style.sticky) != (cs.z_index, cs.sticky)) {
                     self.style_moved = true;
-                    if !self.asleep_above.is_empty() && self.asleep_above.contains(&id) {
+                    // (nodes asleep may show now; a moving node may be
+                    // hidden now and go to sleep: not for a transform that
+                    // moves by itself, every frame)
+                    let moved_once = !transform_animating && l.style.paint.transform != cs.paint.transform;
+                    if (!self.asleep_above.is_empty() && self.asleep_above.contains(&id)) || l.style.text.hidden != cs.text.hidden || moved_once {
                         self.sleep_moved = true;
                     }
                 }
@@ -5534,8 +5543,11 @@ impl FrameState {
         for w in warnings {
             self.warn(w);
         }
-        // (a transform moved from code needs one more frame once it rests)
-        self.animating = any_running || self.code_moves.any_moving();
+        // (a transform moved from code needs one more frame once it rests;
+        // a node that sleeps, styled again for another change, does not
+        // keep the UI animating: see `sleep_pass`)
+        let awake = any_running && (self.asleep.is_empty() || self.ran.iter().any(|n| !self.asleep.contains(n)));
+        self.animating = awake || self.code_moves.any_moving();
         // the focus scopes, in tree order
         if !self.modal_set.is_empty() || !self.modals.is_empty() {
             let mut modals = tree_order(ctx, self.modal_set.iter().copied());
@@ -6256,11 +6268,13 @@ impl FrameState {
         let frags = self.local.borrow();
         let frags = frags.frags.get(&id)?;
         // (pieces from a parent it has left, or that has no columns now, are
-        // old; so are they in a text or a widget that places its children,
-        // which lay out what is inside them themselves, columns or not)
+        // old; so are they in a text (also in a span in one: the span is a
+        // piece of the text's lines, not a box with columns) or a widget
+        // that places its children, which lay out what is inside them
+        // themselves, columns or not)
         let parent = ctx.node(id)?.parent?;
         let ps = &self.layout_style(parent)?.layout;
-        if ps.display != L::Display::Block || !ps.columns.any() || is_kind(ctx, parent, types.text) || self.placing.contains(&parent) {
+        if ps.display != L::Display::Block || !ps.columns.any() || in_text(ctx, id, *types) || self.placing.contains(&parent) {
             return None;
         }
         Some(frags.iter().map(|f| rf_text::TextPiece { line: f.line as usize, dx: f.dx, dy: f.dy }).collect())
@@ -6611,6 +6625,86 @@ impl FrameState {
         }
         let Some((clip, off)) = self.clip_of(scroll, &path) else { return false };
         outside(self.ink_of(ctx, ink, id), off, clip)
+    }
+
+    /// For intersection observers (observe.rs): what of the inside of
+    /// `parent` can be in the view of `root` (`None`: the window), with the
+    /// view grown by `grow` (left, top, right, bottom, in pixels; negative
+    /// shrinks) and the box of each scroll container in between grown by
+    /// `scroll_grow` (its size, in that order; the `scrollMargin` of the web). Like `clip_of`, but only geometry counts (opacity and
+    /// effects do not move boxes), and the boxes that clip above the root
+    /// do not cut its view, as on the web. `Inside::All` where it is not
+    /// known (a transform, a node drawn out of tree order).
+    pub(crate) fn observer_view(&self, ctx: &Context, scroll: &HashMap<NodeId, (f32, f32)>, parent: NodeId, root: Option<NodeId>, grow: Bounds, scroll_grow: &dyn Fn((f32, f32)) -> Bounds) -> crate::skip::Inside {
+        use crate::skip::Inside;
+        let mut path: Vec<NodeId> = std::iter::successors(Some(parent), |&n| ctx.node(n).and_then(|n| n.parent)).collect();
+        if self.root.is_none() || path.last().copied() != self.root {
+            return Inside::Nothing; // not in the tree that shows
+        }
+        if path.iter().any(|&n| self.layout_style(n).is_none_or(|s| s.layout.display == L::Display::None)) || (!self.skips.is_empty() && path.iter().any(|&p| self.skips.skipped(p))) {
+            return Inside::Nothing;
+        }
+        if let Some(r) = root {
+            // (a node that is not inside the root is never in its view)
+            let Some(at) = path.iter().position(|&n| n == r) else { return Inside::Nothing };
+            // (the nodes above the root move the root and the nodes inside alike)
+            if path[at + 1..].iter().any(|&p| self.fixed.contains(&p) || self.layout(p).is_some_and(|l| l.style.paint.transform.is_some() || l.transform_animating)) {
+                return Inside::All;
+            }
+        }
+        let Some(origin) = self.layout(parent).map(|l| (l.rect.x, l.rect.y)) else { return Inside::Nothing };
+        if self.spaces || self.lift_path.contains(&parent) {
+            return Inside::All;
+        }
+        let (w, h) = (f32::from_bits(self.layout_key.1), f32::from_bits(self.layout_key.2));
+        let mut clip: Bounds = match root {
+            None => [-grow[0], -grow[1], w + grow[2], h + grow[3]],
+            Some(_) => [f32::NEG_INFINITY, f32::NEG_INFINITY, f32::INFINITY, f32::INFINITY],
+        };
+        let mut off = (0.0f32, 0.0f32);
+        let mut inside_root = root.is_none();
+        path.reverse();
+        for &p in &path {
+            let Some(pl) = self.layout(p) else { return Inside::All };
+            let ps = &pl.style.paint;
+            if inside_root && (ps.transform.is_some() || pl.transform_animating || pl.layout_animating || pl.placing().is_some() || pl.child_space().is_some() || self.lifted.contains(&p) || self.fixed.contains(&p) || self.sticky.contains(&p) || self.glides.offset(p).is_some() || (!self.poses.is_empty() && self.poses.contains_key(&p))) {
+                return Inside::All;
+            }
+            let b = pl.style.layout.border;
+            let pad = [pl.rect.x + b.left - off.0, pl.rect.y + b.top - off.1, pl.rect.x + pl.rect.width - b.right - off.0, pl.rect.y + pl.rect.height - b.bottom - off.1];
+            if Some(p) == root {
+                clip = [pad[0] - grow[0], pad[1] - grow[1], pad[2] + grow[2], pad[3] + grow[3]];
+                inside_root = true;
+            } else if inside_root && ps.clip {
+                let g = scroll_grow((pad[2] - pad[0], pad[3] - pad[1]));
+                clip = intersection(clip, [pad[0] - g[0], pad[1] - g[1], pad[2] + g[2], pad[3] + g[3]]);
+            }
+            if ps.clip
+                && let Some(s) = scroll.get(&p)
+            {
+                off = (off.0 + s.0, off.1 + s.1);
+            }
+        }
+        Inside::Clip { clip, off, origin }
+    }
+
+    /// For observers: the border box of `node` from its parent's corner
+    /// (left, top, right, bottom), as the last layout placed it. `None`:
+    /// no box, or a box that may be drawn elsewhere (a transform, a motion,
+    /// position fixed or sticky): look at the node itself.
+    pub(crate) fn rect_in_parent(&self, node: NodeId) -> Option<Bounds> {
+        let l = self.layout(node)?;
+        if l.style.paint.transform.is_some() || l.transform_animating || l.layout_animating || self.fixed.contains(&node) || self.sticky.contains(&node) || self.lifted.contains(&node) || (!self.poses.is_empty() && self.poses.contains_key(&node)) {
+            return None;
+        }
+        let local = self.local.borrow();
+        local.rects.get(node.index()?)?.map(|l| [l.rect.x, l.rect.y, l.rect.x + l.rect.width, l.rect.y + l.rect.height])
+    }
+
+    /// For observers: a node is inside a node whose content is skipped
+    /// (`content-visibility`), so it has no box that shows.
+    pub(crate) fn in_skipped(&self, ctx: &Context, node: NodeId) -> bool {
+        !self.skips.is_empty() && std::iter::successors(ctx.node(node).and_then(|n| n.parent), |&n| ctx.node(n).and_then(|n| n.parent)).any(|p| self.skips.skipped(p))
     }
 
     /// What the nodes of `path` (a node and the nodes above it, up to the
@@ -7072,7 +7166,15 @@ impl FrameState {
             let cull = self.paint_root.is_none();
             let view = if cull { [0.0, 0.0, f32::from_bits(self.layout_key.1), f32::from_bits(self.layout_key.2)] } else { ALL };
             let mut stack = vec![(root, 1.0f32, origin, first, true, NodeId::NULL, !keep, view)];
+            // (tests: a walk that goes round fails at once)
+            #[cfg(test)]
+            let (mut steps, most) = (0usize, 64 * ctx.tree().capacity() + 4096);
             while let Some((id, parent_opacity, mut off, leave, mut snapping, target, mut quiet, clip)) = stack.pop() {
+                #[cfg(test)]
+                {
+                    steps += 1;
+                    assert!(steps < most, "the display list walk takes more than {most} steps");
+                }
                 if let Some(p) = parted.last_mut() {
                     if leave == CLOSE_PARTS {
                         // all children of `id` are in the list: now their parts, in paint order
@@ -7164,6 +7266,9 @@ impl FrameState {
                 }
                 // a named node of a view transition: its part draws it
                 if !self.vt.hidden.is_empty() && leave & PASS == 0 && self.paint_root != Some(id) && self.vt.hidden.contains(&id) {
+                    if let Some(order) = &self.vt.order {
+                        order.borrow_mut().push(id);
+                    }
                     continue;
                 }
                 if l.is_span {
@@ -7201,6 +7306,12 @@ impl FrameState {
                 // (a node with a layer is drawn as it is; the layer fades)
                 let mut op = parent_opacity * own_opacity;
                 if op <= 0.0 {
+                    continue;
+                }
+                // a hidden node with nothing inside draws nothing, not even
+                // a clip (whatever its opacity: a moving node that sleeps
+                // out of sight keeps an old one)
+                if !pass && l.style.text.hidden && ctx.node(id).is_none_or(|n| n.children.is_empty()) {
                     continue;
                 }
                 let mut leave = if pass { PASS } else { 0 };
@@ -7348,6 +7459,11 @@ impl FrameState {
                     if !self.vt.pictures.is_empty()
                         && let Some(p) = self.vt.pictures.get(&id)
                     {
+                        // (an old picture under the new one of its pair: their opacities add up)
+                        let op = match p.pair.and_then(|n| self.layout(n)) {
+                            Some(new) => op / own_opacity.max(1e-6) * crate::view_transition::old_opacity(own_opacity, new.style.paint.opacity),
+                            None => op,
+                        };
                         crate::view_transition::draw(&mut dl, p, r, op);
                         kept.shows_outside(id);
                     }
@@ -7432,8 +7548,15 @@ impl FrameState {
                 let layer = if layered { self.layers.get(&id).map(Vec::as_slice) } else { None };
                 // (the stack gives back the last entry first)
                 let lifted = |e: &Lifted| if e.fixed { (e.node, e.opacity * op, origin, LIFTED, true, NodeId::NULL, quiet, ALL) } else { toward(e.node) };
+                // The layers are the ones of the last update. A list made
+                // after a node moved, before the update, leaves out a lifted
+                // node that is not below the layer's node any more (or, for
+                // a fixed one, that is above it now): else the walk could go
+                // from the layer to the node and back to the layer for ever.
+                let tree = ctx.tree();
+                let holds = |e: &&Lifted| if e.fixed { !tree.is_ancestor(e.node, id) } else { e.node != id && tree.is_ancestor(id, e.node) };
                 if let Some(layer) = layer {
-                    stack.extend(layer.iter().rev().filter(|e| e.z >= 0).map(lifted));
+                    stack.extend(layer.iter().rev().filter(|e| e.z >= 0).filter(holds).map(lifted));
                 }
                 // the order of the children: the one their widget asked for,
                 // in a 3D space from back to front, else the tree's
@@ -7474,7 +7597,7 @@ impl FrameState {
                     self.ink.borrow_mut().groups.insert(id, groups);
                 }
                 if let Some(layer) = layer {
-                    stack.extend(layer.iter().rev().filter(|e| e.z < 0).map(lifted));
+                    stack.extend(layer.iter().rev().filter(|e| e.z < 0).filter(holds).map(lifted));
                 }
             }
         }
@@ -7904,6 +8027,10 @@ impl FrameState {
         }
         let layer = if layered { self.layers.get(&id).map(Vec::as_slice) } else { None };
         let lifted = |e: &Lifted| if e.fixed { self.hit(ctx, scroll, e.node, x, y, (0.0, 0.0), all, Visit::Lifted, None) } else { toward(e.node) };
+        // (as in the display list: a lifted node moved since the last update
+        // is left out where its layer no longer holds)
+        let tree = ctx.tree();
+        let lifted = |e: &Lifted| if (e.fixed && tree.is_ancestor(e.node, id)) || (!e.fixed && (e.node == id || !tree.is_ancestor(id, e.node))) { None } else { lifted(e) };
         if let Some(h) = layer.and_then(|layer| layer.iter().rev().filter(|e| e.z >= 0).find_map(lifted)) {
             return Some(h);
         }
@@ -8012,7 +8139,7 @@ impl FrameState {
         None
     }
 
-    pub fn dump(&self, ctx: &Context, language: Option<&HashMap<String, String>>) -> String {
+    pub fn dump(&self, ctx: &Context, language: Option<crate::lang::ActiveLang<'_>>) -> String {
         let mut out = String::new();
         let Some(root) = ctx.root() else { return "(no root)\n".into() };
         let mut stack = vec![(root, 0usize)];

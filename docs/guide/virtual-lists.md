@@ -174,8 +174,9 @@ The nodes of a row always show that row: they are never given to another key. So
 
 A row whose key leaves the list loses its nodes at once, kept or not.
 
-## Virtual lists, content-visibility and the widgets
+## Virtual lists, content-visibility, observers and the widgets
 
+- The rows of a virtual list are real nodes while they are built, so [observers](observers.md) work in them as anywhere: `in-view`, `on-intersect`, `content-width` and `<image loading="lazy">` in a row see the row while it has nodes. A virtual list needs no sentinel for loading more: `on-end-reached` is the sentinel. `on-range` tells which rows are in view without an observer per row.
 - `content-visibility: auto` on rows that are real nodes skips the layout and the drawing of the rows out of view, but every row still has its nodes and its bindings. It is right for a long page of mixed content. A list from data is much cheaper as a virtual list. The numbers are below.
 - The [tree view](widgets.md) and the [data grid](data-grid.md) have rows of their own: rows of a tree model, cells drawn by the widget. They keep their own windows: a few slots that show whatever row is at their place (a tree row has no key in a list signal). The data grid takes its row geometry from the same [`Virtualizer`](#the-virtualizer) as a virtual `repeat`.
 

@@ -2390,14 +2390,16 @@ impl Glides {
     }
 
     /// Move the running glides on to `now`. `touch` gets each node whose
-    /// drawing changed. True while a glide runs.
+    /// drawing changed, and each node whose glide ends (it is drawn the
+    /// same, but it glides no more: what is known of where it draws holds
+    /// no more). True while a glide runs.
     pub fn step(&mut self, now: f64, mut touch: impl FnMut(NodeId)) -> bool {
         if self.runs.is_empty() {
             return false;
         }
         self.runs.retain(|n, g| {
             let (off, done) = g.at(now);
-            if off != g.now {
+            if off != g.now || done {
                 g.now = off;
                 touch(*n);
             }

@@ -205,8 +205,12 @@ pub const RF_STRUCTURE_TYPE_SIGNAL_CHANGE: RfStructureType = 79;
 pub const RF_STRUCTURE_TYPE_CANCEL_GROUP_INFO: RfStructureType = 80;
 pub const RF_STRUCTURE_TYPE_NAVIGATE_INFO: RfStructureType = 81;
 pub const RF_STRUCTURE_TYPE_ROUTE_INFO: RfStructureType = 82;
-pub const RF_STRUCTURE_TYPE_SCROLL_TO_INDEX_INFO: RfStructureType = 83;
-pub const RF_STRUCTURE_TYPE_VIRTUAL_RANGE: RfStructureType = 84;
+pub const RF_STRUCTURE_TYPE_OBSERVER_INFO: RfStructureType = 83;
+pub const RF_STRUCTURE_TYPE_OBSERVER_ENTRY: RfStructureType = 84;
+pub const RF_STRUCTURE_TYPE_FORMAT_INFO: RfStructureType = 85;
+pub const RF_STRUCTURE_TYPE_LOCALE_INFO: RfStructureType = 86;
+pub const RF_STRUCTURE_TYPE_SCROLL_TO_INDEX_INFO: RfStructureType = 87;
+pub const RF_STRUCTURE_TYPE_VIRTUAL_RANGE: RfStructureType = 88;
 
 /// Kind of an RfInputEvent.
 pub type RfInputType = i32;
@@ -384,12 +388,16 @@ pub const RF_ACTION_ROTATE_END: RfActionEvent = 35;
 pub const RF_ACTION_MOTION_END: RfActionEvent = 36;
 /// The router showed another page (rfNavigate, a link, back or forward); name is the new URL, payload the RfNavigateKind as an int (rfUpdate and rfInput queue it)
 pub const RF_ACTION_NAVIGATE: RfActionEvent = 37;
+/// on-resize: the content box of the node got another size after a layout; dx, dy are its width and height (rfUpdate queues it)
+pub const RF_ACTION_RESIZE: RfActionEvent = 38;
+/// on-intersect: the node came into view, left it, or crossed a value of intersect-threshold; payload is true while it is in view, dx the part of it that shows, 0 to 1 (rfUpdate queues it)
+pub const RF_ACTION_INTERSECT: RfActionEvent = 39;
 /// on-end-reached of a virtual repeat: the view came near the last row; payload the number of rows (rfUpdate queues it)
-pub const RF_ACTION_END_REACHED: RfActionEvent = 38;
+pub const RF_ACTION_END_REACHED: RfActionEvent = 40;
 /// on-start-reached of a virtual repeat: the view came near the first row; payload the number of rows (rfUpdate queues it)
-pub const RF_ACTION_START_REACHED: RfActionEvent = 39;
+pub const RF_ACTION_START_REACHED: RfActionEvent = 41;
 /// on-range of a virtual repeat: the rows in view changed; payload 'first last', the indexes of the first and the last row in view (rfUpdate queues it)
-pub const RF_ACTION_RANGE: RfActionEvent = 40;
+pub const RF_ACTION_RANGE: RfActionEvent = 42;
 
 /// How rfSetMotion moves a value.
 pub type RfMotionKind = i32;
@@ -1738,6 +1746,8 @@ pub const RF_FEATURE_NET_BIT: RfFeatureFlags = 67108864;
 pub const RF_FEATURE_NODE_GRAPH_BIT: RfFeatureFlags = 268435456;
 /// The router (rf-router, feature router): rfNavigate, rfGetRoute and the routes, route, outlet and nav-link types.
 pub const RF_FEATURE_ROUTER_BIT: RfFeatureFlags = 536870912;
+/// Locale formatting like JavaScript's Intl (rf-intl, feature intl): rfFormat, and formatNumber, formatDate, relativeTime, plural and formatList in expressions in about 30 locales. Without it the expressions write plain numbers and dates.
+pub const RF_FEATURE_INTL_BIT: RfFeatureFlags = 1073741824;
 
 /// Which renderer the windows of an app use.
 pub type RfRendererPreference = i32;
@@ -3200,6 +3210,79 @@ pub struct RfCancelGroupInfo {
     pub timeoutMs: u32,
 }
 
+/// A resize or an intersection observer. 0 is none. Valid until rfDestroyObserver, until its owner node is destroyed, or until the context is destroyed. [own: caller, destroy: rfDestroyObserver]
+pub type RfObserver = u64;
+
+/// What an observer watches.
+pub type RfObserverKind = i32;
+/// The size of a box of the node (ResizeObserver).
+pub const RF_OBSERVER_KIND_RESIZE: RfObserverKind = 0;
+/// How much of the node is in the view of a root (IntersectionObserver).
+pub const RF_OBSERVER_KIND_INTERSECTION: RfObserverKind = 1;
+
+/// Which box of a node a resize observer measures.
+pub type RfResizeBox = i32;
+/// Inside the padding (the default, as on the web).
+pub const RF_RESIZE_BOX_CONTENT_BOX: RfResizeBox = 0;
+/// With the padding and the border.
+pub const RF_RESIZE_BOX_BORDER_BOX: RfResizeBox = 1;
+/// The content box in device pixels (times the pixel scale, rounded), for a canvas or a render target that must match the screen.
+pub const RF_RESIZE_BOX_DEVICE_PIXEL_CONTENT_BOX: RfResizeBox = 2;
+
+/// How an observer watches. Zero it, set sType and kind; zero means the default for the rest.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct RfObserverInfo {
+    pub sType: RfStructureType,
+    pub pNext: *const c_void,
+    pub kind: RfObserverKind,
+    /// RESIZE: the box whose size counts. An entry has all three sizes.
+    pub resizeBox: RfResizeBox,
+    /// INTERSECTION: the node whose box is the view (a scroll container above the observed nodes). 0: the window.
+    pub root: RfNode,
+    /// INTERSECTION: grows (or shrinks, with negative values) the view of the root, as CSS margin: '200px', '0px 0px -50% 0px'. Percent of the root's height (top, bottom) or width (left, right). NULL or empty: 0px.
+    pub rootMargin: *const c_char,
+    pub rootMarginLength: usize,
+    /// INTERSECTION: the parts of a node (0 to 1) at which an entry comes when the visible part crosses one. None: 0.
+    pub pThresholds: *const f32,
+    pub thresholdCount: u32,
+    /// INTERSECTION: grows the box of every scroll container between a node and the root, as rootMargin grows the root (scrollMargin): rows near the view of a list count as in view. Percent of each container's size. NULL or empty: 0px.
+    pub scrollMargin: *const c_char,
+    pub scrollMarginLength: usize,
+    /// The observer ends (as rfDestroyObserver) when this node is destroyed: an observer for a screen or a panel. 0: none.
+    pub owner: RfNode,
+}
+
+/// What an observer saw for one node in one frame (ResizeObserverEntry, IntersectionObserverEntry). Rectangles are in window coordinates (scrolled and transformed; a turned box is the upright box around it).
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct RfObserverEntry {
+    pub sType: RfStructureType,
+    pub pNext: *const c_void,
+    pub observer: RfObserver,
+    /// The observed node.
+    pub node: RfNode,
+    pub kind: RfObserverKind,
+    /// The UI clock (seconds) of the frame.
+    pub time: f64,
+    /// The size of the content box (0 for a node that is not laid out or is inside display: none).
+    pub contentBox: RfSize,
+    /// The size of the border box.
+    pub borderBox: RfSize,
+    /// The content box in device pixels.
+    pub devicePixelContentBox: RfSize,
+    /// INTERSECTION: the border box of the node on screen (boundingClientRect).
+    pub boundingRect: RfRect,
+    /// INTERSECTION: the part of boundingRect that is in view: cut by every box between the node and the root that clips, and by the root's view (0 size when it does not show).
+    pub intersectionRect: RfRect,
+    /// INTERSECTION: the view of the root, grown by rootMargin.
+    pub rootBounds: RfRect,
+    /// INTERSECTION: the part of the node that shows, 0 to 1 (by area).
+    pub intersectionRatio: f32,
+    /// INTERSECTION: some of the node is in view (also a box of no area that touches the view).
+    pub isIntersecting: RfBool32,
+}
+
 /// An HTTP request of rfFetch. 0 is none. Valid until rfFetchRelease or until the context is destroyed. [own: caller, destroy: rfFetchRelease]
 pub type RfFetch = u64;
 
@@ -3523,6 +3606,68 @@ pub struct RfRouteInfo {
     /// The place of the current entry in the history.
     pub historyIndex: u32,
     pub historyLength: u32,
+}
+
+/// What rfSetLocale changes. Zero it and set sType; a text left NULL keeps its setting.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct RfLocaleInfo {
+    pub sType: RfStructureType,
+    pub pNext: *const c_void,
+    /// The language table to show: a BCP 47 tag ('de-AT' shows the loaded table that matches best, here 'de'), or 'system' to follow the system's languages again. NULL: keep.
+    pub language: *const c_char,
+    pub languageLength: usize,
+    /// The locale of numbers, dates, plural rules and lists: a tag ('de-AT'), or 'system' for the system's regional format. NULL: keep.
+    pub format: *const c_char,
+    pub formatLength: usize,
+}
+
+/// What rfFormat makes.
+pub type RfFormatKind = i32;
+/// value as Intl.NumberFormat writes it.
+pub const RF_FORMAT_NUMBER: RfFormatKind = 0;
+/// value (milliseconds since 1970-01-01 UTC, like a JavaScript Date) as Intl.DateTimeFormat writes it.
+pub const RF_FORMAT_DATE: RfFormatKind = 1;
+/// value to value2 as one range (formatRange of Intl.DateTimeFormat).
+pub const RF_FORMAT_DATE_RANGE: RfFormatKind = 2;
+/// value of unit from now, as Intl.RelativeTimeFormat writes it: 'in 3 days', '2 hours ago'.
+pub const RF_FORMAT_RELATIVE_TIME: RfFormatKind = 3;
+/// The plural form of value (Intl.PluralRules select): 'zero', 'one', 'two', 'few', 'many' or 'other'.
+pub const RF_FORMAT_PLURAL: RfFormatKind = 4;
+/// The texts of pItems as one list (Intl.ListFormat): 'a, b, and c'.
+pub const RF_FORMAT_LIST: RfFormatKind = 5;
+
+/// One text of an RF_FORMAT_LIST.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct RfFormatItem {
+    pub text: *const c_char,
+    pub textLength: usize,
+}
+
+/// What rfFormat formats. Zero it, set sType and kind, then what the kind needs.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct RfFormatInfo {
+    pub sType: RfStructureType,
+    pub pNext: *const c_void,
+    pub kind: RfFormatKind,
+    /// A BCP 47 tag ('de-AT', 'ar-EG-u-nu-arab'). NULL: the context's format locale (env.locale).
+    pub locale: *const c_char,
+    pub localeLength: usize,
+    /// The number, the time (ms since 1970 UTC), the start of a range, the amount of a relative time.
+    pub value: f64,
+    /// RF_FORMAT_DATE_RANGE: the end of the range.
+    pub value2: f64,
+    /// RF_FORMAT_RELATIVE_TIME: year, quarter, month, week, day, hour, minute or second.
+    pub unit: *const c_char,
+    pub unitLength: usize,
+    /// RF_FORMAT_LIST: the texts.
+    pub pItems: *const RfFormatItem,
+    pub itemCount: u32,
+    /// The options of Intl as a JavaScript object or JSON: {style: 'currency', currency: 'EUR'}, {dateStyle: 'medium', timeZone: 'Europe/Berlin'}, {type: 'ordinal'}. NULL: none.
+    pub options: *const c_char,
+    pub optionsLength: usize,
 }
 
 /// A local database: collections of records, live queries, transactions, saved on disk if asked. Owned by the thread that created it (the UI thread); rfWriteStore works from any thread. [own: caller, destroy: rfDestroyStore]
@@ -4086,6 +4231,12 @@ pub type PFN_rfCreateCancelGroup = unsafe extern "C" fn(RfContext, *const RfCanc
 pub type PFN_rfCancel = unsafe extern "C" fn(RfContext, RfCancelGroup) -> RfResult;
 pub type PFN_rfGetCancelReason = unsafe extern "C" fn(RfContext, RfCancelGroup, *mut RfCancelReason) -> RfResult;
 pub type PFN_rfDestroyCancelGroup = unsafe extern "C" fn(RfContext, RfCancelGroup) -> RfResult;
+pub type PFN_rfCreateObserver = unsafe extern "C" fn(RfContext, *const RfObserverInfo, *mut RfObserver) -> RfResult;
+pub type PFN_rfObserve = unsafe extern "C" fn(RfContext, RfObserver, RfNode) -> RfResult;
+pub type PFN_rfUnobserve = unsafe extern "C" fn(RfContext, RfObserver, RfNode) -> RfResult;
+pub type PFN_rfDisconnectObserver = unsafe extern "C" fn(RfContext, RfObserver) -> RfResult;
+pub type PFN_rfDestroyObserver = unsafe extern "C" fn(RfContext, RfObserver) -> RfResult;
+pub type PFN_rfNextObserverEntry = unsafe extern "C" fn(RfContext, *mut RfObserverEntry) -> RfResult;
 pub type PFN_rfFetch = unsafe extern "C" fn(RfContext, *const RfFetchInfo, RfFetchFn, *mut c_void, RfNetFreeFn, *mut RfFetch) -> RfResult;
 pub type PFN_rfFetchGetState = unsafe extern "C" fn(RfContext, RfFetch, *mut RfFetchEvent) -> RfResult;
 pub type PFN_rfFetchGetHeader = unsafe extern "C" fn(RfContext, RfFetch, *const c_char, usize, *mut *const c_char, *mut usize) -> RfResult;
@@ -4110,6 +4261,8 @@ pub type PFN_rfStorageGetKey = unsafe extern "C" fn(RfContext, u32, *mut *const 
 pub type PFN_rfStorageGetCount = unsafe extern "C" fn(RfContext, *mut u32) -> RfResult;
 pub type PFN_rfNavigate = unsafe extern "C" fn(RfContext, *const RfNavigateInfo) -> RfResult;
 pub type PFN_rfGetRoute = unsafe extern "C" fn(RfContext, *mut RfRouteInfo) -> RfResult;
+pub type PFN_rfSetLocale = unsafe extern "C" fn(RfContext, *const RfLocaleInfo) -> RfResult;
+pub type PFN_rfFormat = unsafe extern "C" fn(RfContext, *const RfFormatInfo, *mut *const c_char, *mut usize) -> RfResult;
 pub type PFN_rfCreateStore = unsafe extern "C" fn(*const RfStoreInfo, *mut RfStore) -> RfResult;
 pub type PFN_rfDestroyStore = unsafe extern "C" fn(RfStore) -> RfResult;
 pub type PFN_rfDefineStoreCollection = unsafe extern "C" fn(RfStore, *const RfStoreCollectionInfo) -> RfResult;
@@ -4434,6 +4587,12 @@ pub struct Api {
     pub rfCancel: PFN_rfCancel,
     pub rfGetCancelReason: PFN_rfGetCancelReason,
     pub rfDestroyCancelGroup: PFN_rfDestroyCancelGroup,
+    pub rfCreateObserver: PFN_rfCreateObserver,
+    pub rfObserve: PFN_rfObserve,
+    pub rfUnobserve: PFN_rfUnobserve,
+    pub rfDisconnectObserver: PFN_rfDisconnectObserver,
+    pub rfDestroyObserver: PFN_rfDestroyObserver,
+    pub rfNextObserverEntry: PFN_rfNextObserverEntry,
     pub rfFetch: PFN_rfFetch,
     pub rfFetchGetState: PFN_rfFetchGetState,
     pub rfFetchGetHeader: PFN_rfFetchGetHeader,
@@ -4458,6 +4617,8 @@ pub struct Api {
     pub rfStorageGetCount: PFN_rfStorageGetCount,
     pub rfNavigate: PFN_rfNavigate,
     pub rfGetRoute: PFN_rfGetRoute,
+    pub rfSetLocale: PFN_rfSetLocale,
+    pub rfFormat: PFN_rfFormat,
     pub rfCreateStore: PFN_rfCreateStore,
     pub rfDestroyStore: PFN_rfDestroyStore,
     pub rfDefineStoreCollection: PFN_rfDefineStoreCollection,
@@ -4792,6 +4953,12 @@ impl Api {
             rfCancel: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfCancel>(f("rfCancel")?) },
             rfGetCancelReason: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfGetCancelReason>(f("rfGetCancelReason")?) },
             rfDestroyCancelGroup: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfDestroyCancelGroup>(f("rfDestroyCancelGroup")?) },
+            rfCreateObserver: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfCreateObserver>(f("rfCreateObserver")?) },
+            rfObserve: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfObserve>(f("rfObserve")?) },
+            rfUnobserve: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfUnobserve>(f("rfUnobserve")?) },
+            rfDisconnectObserver: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfDisconnectObserver>(f("rfDisconnectObserver")?) },
+            rfDestroyObserver: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfDestroyObserver>(f("rfDestroyObserver")?) },
+            rfNextObserverEntry: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfNextObserverEntry>(f("rfNextObserverEntry")?) },
             rfFetch: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfFetch>(f("rfFetch")?) },
             rfFetchGetState: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfFetchGetState>(f("rfFetchGetState")?) },
             rfFetchGetHeader: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfFetchGetHeader>(f("rfFetchGetHeader")?) },
@@ -4816,6 +4983,8 @@ impl Api {
             rfStorageGetCount: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfStorageGetCount>(f("rfStorageGetCount")?) },
             rfNavigate: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfNavigate>(f("rfNavigate")?) },
             rfGetRoute: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfGetRoute>(f("rfGetRoute")?) },
+            rfSetLocale: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfSetLocale>(f("rfSetLocale")?) },
+            rfFormat: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfFormat>(f("rfFormat")?) },
             rfCreateStore: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfCreateStore>(f("rfCreateStore")?) },
             rfDestroyStore: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfDestroyStore>(f("rfDestroyStore")?) },
             rfDefineStoreCollection: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfDefineStoreCollection>(f("rfDefineStoreCollection")?) },

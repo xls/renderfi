@@ -1,0 +1,302 @@
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+3:other=0천|4:other=0만|5:other=00만|6:other=000만|7:other=0000만|8:other=0억|9:other=00억|10:other=000억|11:other=0000억|12:other=0조|13:other=00조|14:other=000조
+^
+3:other=¤0천|4:other=¤0만|5:other=¤00만|6:other=¤000만|7:other=¤0000만|8:other=¤0억|9:other=¤00억|10:other=¤000억|11:other=¤0000억|12:other=¤0조|13:other=¤00조|14:other=¤000조
+
+
+1월|2월|3월|4월|5월|6월|7월|8월|9월|10월|11월|12월
+^
+^
+일|월|화|수|목|금|토
+일요일|월요일|화요일|수요일|목요일|금요일|토요일
+일|월|화|수|목|금|토
+^
+1월|2월|3월|4월|5월|6월|7월|8월|9월|10월|11월|12월
+^
+^
+일|월|화|수|목|금|토
+일요일|월요일|화요일|수요일|목요일|금요일|토요일
+일|월|화|수|목|금|토
+^
+오전|오후
+^
+AM|PM
+
+기원전|서기
+BC|AD
+y년 MMMM d일 EEEE
+y년 MMMM d일
+y. M. d.
+yy. M. d.
+a h시 m분 s초 zzzz
+a h시 m분 s초 z
+a h:mm:ss
+a h:mm
+{1} {0}
+^
+^
+^
+^
+^
+^
+^
+d=d일|E=ccc|Ed=d일 (E)|EEEEd=d일 EEEE|Eh=(E) a h|Ehm=(E) a h:mm|EHm=(E) HH:mm|Ehms=(E) a h:mm:ss|EHms=(E) HH:mm:ss|Gy=G y년|GyM=G y/M|GyMd=GGGGG y/M/d|GyMEd=G y/M/d (E)|GyMMM=G y년 MMM|GyMMMd=G y년 MMM d일|GyMMMEd=G y년 MMM d일 (E)|GyMMMEEEEd=G y년 MMM d일 EEEE|h=a h시|H=H시|HHmmss=HH:mm:ss|hm=a h:mm|Hm=HH:mm|hms=a h:mm:ss|Hms=H시 m분 s초|hmsv=a h:mm:ss v|Hmsv=H시 m분 s초 v|hmv=a h:mm v|Hmv=HH:mm v|hv=a h시 v|Hv=H시 v|M=M월|Md=M. d.|MEd=M. d. (E)|MEEEEd=M. d. EEEE|MMM=LLL|MMMd=MMM d일|MMMEd=MMM d일 (E)|MMMEEEEd=MMM d일 EEEE|MMMMd=MMMM d일|mmss=mm:ss|ms=mm:ss|y=y년|yM=y. M.|yMd=y. M. d.|yMEd=y. M. d. (E)|yMEEEEd=y. M. d. EEEE|yMM=y. M.|yMMM=y년 MMM|yMMMd=y년 MMM d일|yMMMEd=y년 MMM d일 (E)|yMMMEEEEd=y년 MMM d일 EEEE|yMMMM=y년 MMMM|yQQQ=y년 QQQ|yQQQQ=y년 QQQQ
+d:d=d일~d일|h:a=a h시 ~ a h시|h:h=a h시 ~ h시|H:H=H ~ H시|hm:a=a h:mm ~ a h:mm|hm:h=a h:mm~h:mm|hm:m=a h:mm~h:mm|Hm:H=HH:mm ~ HH:mm|Hm:m=HH:mm ~ HH:mm|hmv:a=a h:mm ~ a h:mm v|hmv:h=a h:mm~h:mm v|hmv:m=a h:mm~h:mm v|Hmv:H=HH:mm ~ HH:mm v|Hmv:m=HH:mm ~ HH:mm v|M:M=M월~M월|Md:d=M/d ~ M/d|Md:M=M/d ~ M/d|MEd:d=M. d (E) ~ M. d (E)|MEd:M=M. d (E) ~ M. d (E)|MMM:M=MMM~MMM|MMMd:d=MMM d일~d일|MMMd:M=MMM d일~MMM d일|MMMEd:d=MMM d일 (E)~d일 (E)|MMMEd:M=MMM d일 (E)~MMM d일 (E)|y:y=y년 ~ y년|yM:M=y. M ~ y. M|yM:y=y. M ~ y. M|yMd:d=y. M. d. ~ y. M. d.|yMd:M=y. M. d. ~ y. M. d.|yMd:y=y. M. d. ~ y. M. d.|yMEd:d=y. M. d. (E) ~ y. M. d. (E)|yMEd:M=y. M. d. (E) ~ y. M. d. (E)|yMEd:y=y. M. d. (E) ~ y. M. d. (E)|yMMM:M=y년 M월~M월|yMMM:y=y년 MMM~y년 MMM|yMMMd:d=y년 M월 d일~d일|yMMMd:M=y년 MMM d일~MMM d일|yMMMd:y=y년 MMM d일~y년 MMM d일|yMMMEd:d=y년 MMM d일 (E)~d일 (E)|yMMMEd:M=y년 MMM d일 (E)~MMM d일 (E)|yMMMEd:y=y년 MMM d일 (E)~y년 MMM d일 (E)|yMMMM:M=y년 MMMM~MMMM|yMMMM:y=y년 MMMM~y년 MMMM
+{0} ~ {1}
+
+
+
+협정 세계시|||UTC||
+|영국 하계 표준시||||
+|아일랜드 표준시||||
+{0}, {1}|{0}, {1}|{0} 및 {1}|{0} 및 {1}
+^
+^
+{0}, {1}|{0}, {1}|{0} 또는 {1}|{0} 또는 {1}
+^
+^
+{0} {1}|{0} {1}|{0} {1}|{0} {1}
+^
+
+{1}당 {0}|{0}/{1}|{0}/{1}
+symbol=US$|narrow=$|name=미국 달러
+symbol=€|name=유로
+symbol=£|name=영국 파운드
+symbol=JP¥|narrow=¥|name=일본 엔화
+symbol=CN¥|narrow=¥|name=중국 위안화
+name=스위스 프랑
+symbol=CA$|narrow=$|name=캐나다 달러
+symbol=AU$|narrow=$|name=호주 달러
+symbol=NZ$|narrow=$|name=뉴질랜드 달러
+narrow=kr|name=스웨덴 크로나
+narrow=kr|name=노르웨이 크로네
+narrow=kr|name=덴마크 크로네
+narrow=zł|name=폴란드 즈워티
+narrow=Kč|name=체코 코루나
+narrow=Ft|name=헝가리 포린트
+narrow=₺|name=튀르키예 리라
+narrow=₽|name=러시아 루블
+narrow=₴|name=우크라이나 그리브나
+symbol=₹|name=인도 루피
+symbol=₪|name=이스라엘 신권 세켈
+name=이란 리얄
+name=사우디아라비아 리얄
+name=아랍에미리트 디르함
+narrow=E£|name=이집트 파운드
+symbol=₩|name=대한민국 원
+symbol=R$|name=브라질 레알
+symbol=MX$|narrow=$|name=멕시코 페소
+symbol=HK$|narrow=$|name=홍콩 달러
+symbol=NT$|name=신 타이완 달러
+narrow=$|name=싱가포르 달러
+narrow=R|name=남아프리카 랜드
+narrow=฿|name=태국 바트
+other={0}에이커
+other={0}ac
+
+other={0}비트
+other={0}bit
+
+other={0}바이트
+other={0}byte
+^
+other=섭씨 {0}도
+
+
+other={0}센티미터|per=센티미터당 {0}
+other={0}cm|per={0}/cm
+
+other={0}일|per=일당 {0}
+other={0}일|per={0}/일
+^
+other={0}도
+other={0}°
+
+other=화씨 {0}도
+
+^
+other={0}액량 온스
+other={0}fl oz
+
+other={0}피트|per=피트당 {0}
+other={0}ft|per={0}/ft
+
+other={0}갤런|per=갤런당 {0}
+other={0}gal|per={0}/gal
+
+other={0}기가비트
+other={0}Gb
+
+other={0}기가바이트
+other={0}GB
+
+other={0}그램|per=그램당 {0}
+other={0}g|per={0}/g
+
+other={0}헥타르
+other={0}ha
+
+other={0}시간|per=시간당 {0}
+other={0}시간|per={0}/h
+other={0}시간|per={0}/시간
+other={0}인치|per=인치당 {0}
+other={0}in|per={0}/in
+
+other={0}킬로비트
+other={0}kb
+
+other={0}킬로바이트
+other={0}kB
+
+other={0}킬로그램|per=킬로그램당 {0}
+other={0}kg|per={0}/kg
+
+other={0}킬로미터|per=킬로미터당 {0}
+other={0}km|per={0}/km
+
+other={0}리터|per=리터당 {0}
+other={0}L|per={0}/L
+
+other={0}메가비트
+other={0}Mb
+
+other={0}메가바이트
+other={0}MB
+
+other={0}미터|per=미터당 {0}
+other={0}m|per={0}/m
+
+other={0}마이크로초
+other={0}μs
+
+other={0}마일
+other={0}mi
+
+other={0}스칸디나비아 마일
+other={0}smi
+
+other={0}밀리리터
+other={0}mL
+
+other={0}밀리미터
+other={0}mm
+
+other={0}밀리초
+other={0}ms
+
+other={0}분|per=분당 {0}
+other={0}분|per={0}/min
+other={0}분|per={0}/분
+other={0}개월|per=월당 {0}
+other={0}개월|per={0}/월
+^
+other={0}나노초
+other={0}ns
+
+other={0}온스|per=온스당 {0}
+other={0}oz|per={0}/oz
+
+other={0}%
+
+
+other={0}페타바이트
+other={0}PB
+
+other={0}파운드|per=파운드당 {0}
+other={0}lb|per={0}/lb
+^
+other={0}초|per=초당 {0}
+other={0}초|per={0}/s
+other={0}초|per={0}/초
+other={0}스톤
+other={0}st
+
+other={0}테라비트
+other={0}Tb
+
+other={0}테라바이트
+other={0}TB
+
+other={0}주|per=주당 {0}
+other={0}주|per={0}/주
+^
+other={0}야드
+other={0}yd
+
+other={0}년|per=연당 {0}
+other={0}년|per={0}/년
+^
+other=시속 {0}킬로미터
+other={0}km/h
+
+other=시속 {0}마일
+other={0}mi/h
+
+other=초속 {0}미터
+other={0}m/s
+
+-1=작년|0=올해|1=내년|f.other={0}년 후|p.other={0}년 전
+^
+^
+-1=지난 분기|0=이번 분기|1=다음 분기|f.other={0}분기 후|p.other={0}분기 전
+^
+^
+-1=지난달|0=이번 달|1=다음 달|f.other={0}개월 후|p.other={0}개월 전
+^
+^
+-1=지난주|0=이번 주|1=다음 주|f.other={0}주 후|p.other={0}주 전
+^
+^
+-2=그저께|-1=어제|0=오늘|1=내일|2=모레|f.other={0}일 후|p.other={0}일 전
+^
+^
+0=현재 시간|f.other={0}시간 후|p.other={0}시간 전
+^
+^
+0=현재 분|f.other={0}분 후|p.other={0}분 전
+^
+^
+0=지금|f.other={0}초 후|p.other={0}초 전
+^
+^
+그리니치 표준시|||||
+중부유럽 표준시|중부유럽 하계 표준시|중부유럽 시간|||
+동유럽 표준시|동유럽 하계 표준시|동유럽 시간|||
+서유럽 표준시|서유럽 하계 표준시|서유럽 시간|||
+미 동부 표준시|미 동부 하계 표준시|미 동부 시간|||
+미 중부 표준시|미 중부 하계 표준시|미 중부 시간|||
+미 산악 표준시|미 산지 하계 표준시|미 산지 시간|||
+미 태평양 표준시|미 태평양 하계 표준시|미 태평양 시간|||
+알래스카 표준시|알래스카 하계 표준시|알래스카 시간|||
+하와이 알류샨 표준시|하와이 알류샨 하계 표준시|하와이 알류샨 시간|||
+대서양 표준시|대서양 하계 표준시|대서양 시간|||
+브라질리아 표준시|브라질리아 하계 표준시|브라질리아 시간|||
+일본 표준시|일본 하계 표준시|일본 시간|||
+중국 표준시|중국 하계 표준시|중국 시간|||
+한국 표준시|한국 하계 표준시|한국 시간|||
+인도 표준시|||||
+호주 동부 표준시|호주 동부 하계 표준시|호주 동부 시간|||
+호주 중부 표준시|호주 중부 하계 표준시|호주 중부 시간|||
+호주 서부 표준시|호주 서부 하계 표준시|호주 서부 시간|||
+뉴질랜드 표준시|뉴질랜드 하계 표준시|뉴질랜드 시간|||
+모스크바 표준시|모스크바 하계 표준시|모스크바 시간|||
+이스라엘 표준시|이스라엘 하계 표준시|이스라엘 시간|||
+이란 표준시|이란 하계 표준시|이란 시간|||
+아라비아 표준시|아라비아 하계 표준시|아라비아 시간|||
+걸프만 표준시|||||
+중앙아프리카 시간|||||
+동아프리카 시간|||||
+남아프리카 시간|||||

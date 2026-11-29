@@ -237,6 +237,41 @@ page is [guide/state.md](guide/state.md). In short:
 - Tools show every signal with its value and its readers
   (`Ui::dump_signals`, the inspector, `Renderfi.getSignals`).
 
+### 2.4.1.0 Reacting to layout: observers (`renderfi/src/observe.rs`, 2026-11-29)
+
+Web apps react to sizes and to what is in view with `ResizeObserver` and
+`IntersectionObserver`, usually through hooks (`useInView`, `useMeasure`).
+renderfi has both as one building block in the core, with the web's rules.
+
+- **One function and an info struct.** `Ui::create_observer(&ObserverInfo)`
+  with `ObserverKind::Resize` or `Intersection`; `observe`, `unobserve`,
+  `disconnect_observer`, `destroy_observer`; entries from
+  `take_observer_entries` (C: `rfNextObserverEntry`). An `owner` node ends
+  an observer with its screen.
+- **When.** `Ui::update` looks after the layout and the passes that can
+  lay out again (content-visibility, virtual lists), before the frame is
+  drawn. A handler in the frame (a handler in braces, `{bind path}`) can
+  change the layout; the update then runs again in the same frame, and the
+  web's loop rule holds: only nodes deeper than the shallowest node told
+  about are told again, the rest come next frame with the web's warning.
+- **No effects.** Markup gets the values as properties that renderfi
+  writes (`in-view`, `content-width`, `content-height`), read with the
+  two-way binding that fields use. So `useInView` is `in-view={bind
+  path}`, not a hook with a dependency list. `on-resize` and
+  `on-intersect` are actions. The properties are one row of atoms in the
+  spec, so the scan of the changed nodes is one binary search each.
+- **Cost.** No observer: one check per frame. Nothing moved (layout
+  version, view key with the scroll offsets and the paint version, no
+  animation): one compare. An intersection observer keeps its nodes by
+  parent in groups of 64 children with the box around them (as
+  `content-visibility` does in skip.rs), so a scroll frame of 10,000
+  observed rows tests about 160 groups and measures the rows near the view
+  and the ones that were in view. Below a transform the groups are not
+  known and each node is measured.
+- **Rejected:** a callback into app code during the update (the UI never
+  calls the app; entries are data, like actions); a per-frame walk of the
+  tree for markup observers (the changed nodes are enough).
+
 ### 2.4.1.1 The local data store (`rf-store`, 2026-11-28)
 
 Apps ported from the web keep a local database that REST calls feed, and

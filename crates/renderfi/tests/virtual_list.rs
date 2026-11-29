@@ -540,3 +540,17 @@ fn incremental_changes_give_what_a_whole_list_gives() {
         }
     }
 }
+
+/// Observers work in the rows of a virtual list: a row that is built and
+/// in view writes its own field.
+#[test]
+fn observers_see_the_rows_of_a_virtual_list() {
+    let page = PAGE.replace("focusable height={item.h}>", "focusable height={item.h} in-view={bind item.seen}>");
+    let mut ui = ui_with(&page, 10_000);
+    settle(&mut ui);
+    assert_eq!(ui.data("rows.r0.seen"), Some(&Value::Bool(true)));
+    let list = ui.find("list").unwrap();
+    ui.scroll_to_index(list, 5000, ScrollToIndex { align: ScrollAlign::Start, behavior: ScrollBehavior::Instant, focus: false });
+    settle(&mut ui);
+    assert_eq!(ui.data("rows.r5000.seen"), Some(&Value::Bool(true)));
+}

@@ -348,6 +348,12 @@ typedef struct RfPluginApi {
     PFN_rfCancel rfCancel;
     PFN_rfGetCancelReason rfGetCancelReason;
     PFN_rfDestroyCancelGroup rfDestroyCancelGroup;
+    PFN_rfCreateObserver rfCreateObserver;
+    PFN_rfObserve rfObserve;
+    PFN_rfUnobserve rfUnobserve;
+    PFN_rfDisconnectObserver rfDisconnectObserver;
+    PFN_rfDestroyObserver rfDestroyObserver;
+    PFN_rfNextObserverEntry rfNextObserverEntry;
     PFN_rfFetch rfFetch;
     PFN_rfFetchGetState rfFetchGetState;
     PFN_rfFetchGetHeader rfFetchGetHeader;
@@ -372,6 +378,8 @@ typedef struct RfPluginApi {
     PFN_rfStorageGetCount rfStorageGetCount;
     PFN_rfNavigate rfNavigate;
     PFN_rfGetRoute rfGetRoute;
+    PFN_rfSetLocale rfSetLocale;
+    PFN_rfFormat rfFormat;
     PFN_rfCreateStore rfCreateStore;
     PFN_rfDestroyStore rfDestroyStore;
     PFN_rfDefineStoreCollection rfDefineStoreCollection;
@@ -704,6 +712,12 @@ static inline RfResult rf_plugin_load_api(const RfPluginContext* pContext) {
     rf_plugin_api.rfCancel = (PFN_rfCancel)pContext->getProcAddress("rfCancel", 8);
     rf_plugin_api.rfGetCancelReason = (PFN_rfGetCancelReason)pContext->getProcAddress("rfGetCancelReason", 17);
     rf_plugin_api.rfDestroyCancelGroup = (PFN_rfDestroyCancelGroup)pContext->getProcAddress("rfDestroyCancelGroup", 20);
+    rf_plugin_api.rfCreateObserver = (PFN_rfCreateObserver)pContext->getProcAddress("rfCreateObserver", 16);
+    rf_plugin_api.rfObserve = (PFN_rfObserve)pContext->getProcAddress("rfObserve", 9);
+    rf_plugin_api.rfUnobserve = (PFN_rfUnobserve)pContext->getProcAddress("rfUnobserve", 11);
+    rf_plugin_api.rfDisconnectObserver = (PFN_rfDisconnectObserver)pContext->getProcAddress("rfDisconnectObserver", 20);
+    rf_plugin_api.rfDestroyObserver = (PFN_rfDestroyObserver)pContext->getProcAddress("rfDestroyObserver", 17);
+    rf_plugin_api.rfNextObserverEntry = (PFN_rfNextObserverEntry)pContext->getProcAddress("rfNextObserverEntry", 19);
     rf_plugin_api.rfFetch = (PFN_rfFetch)pContext->getProcAddress("rfFetch", 7);
     rf_plugin_api.rfFetchGetState = (PFN_rfFetchGetState)pContext->getProcAddress("rfFetchGetState", 15);
     rf_plugin_api.rfFetchGetHeader = (PFN_rfFetchGetHeader)pContext->getProcAddress("rfFetchGetHeader", 16);
@@ -728,6 +742,8 @@ static inline RfResult rf_plugin_load_api(const RfPluginContext* pContext) {
     rf_plugin_api.rfStorageGetCount = (PFN_rfStorageGetCount)pContext->getProcAddress("rfStorageGetCount", 17);
     rf_plugin_api.rfNavigate = (PFN_rfNavigate)pContext->getProcAddress("rfNavigate", 10);
     rf_plugin_api.rfGetRoute = (PFN_rfGetRoute)pContext->getProcAddress("rfGetRoute", 10);
+    rf_plugin_api.rfSetLocale = (PFN_rfSetLocale)pContext->getProcAddress("rfSetLocale", 11);
+    rf_plugin_api.rfFormat = (PFN_rfFormat)pContext->getProcAddress("rfFormat", 8);
     rf_plugin_api.rfCreateStore = (PFN_rfCreateStore)pContext->getProcAddress("rfCreateStore", 13);
     rf_plugin_api.rfDestroyStore = (PFN_rfDestroyStore)pContext->getProcAddress("rfDestroyStore", 14);
     rf_plugin_api.rfDefineStoreCollection = (PFN_rfDefineStoreCollection)pContext->getProcAddress("rfDefineStoreCollection", 23);
@@ -1052,6 +1068,12 @@ static inline RfResult rf_plugin_load_api(const RfPluginContext* pContext) {
 #define rfCancel rf_plugin_api.rfCancel
 #define rfGetCancelReason rf_plugin_api.rfGetCancelReason
 #define rfDestroyCancelGroup rf_plugin_api.rfDestroyCancelGroup
+#define rfCreateObserver rf_plugin_api.rfCreateObserver
+#define rfObserve rf_plugin_api.rfObserve
+#define rfUnobserve rf_plugin_api.rfUnobserve
+#define rfDisconnectObserver rf_plugin_api.rfDisconnectObserver
+#define rfDestroyObserver rf_plugin_api.rfDestroyObserver
+#define rfNextObserverEntry rf_plugin_api.rfNextObserverEntry
 #define rfFetch rf_plugin_api.rfFetch
 #define rfFetchGetState rf_plugin_api.rfFetchGetState
 #define rfFetchGetHeader rf_plugin_api.rfFetchGetHeader
@@ -1076,6 +1098,8 @@ static inline RfResult rf_plugin_load_api(const RfPluginContext* pContext) {
 #define rfStorageGetCount rf_plugin_api.rfStorageGetCount
 #define rfNavigate rf_plugin_api.rfNavigate
 #define rfGetRoute rf_plugin_api.rfGetRoute
+#define rfSetLocale rf_plugin_api.rfSetLocale
+#define rfFormat rf_plugin_api.rfFormat
 #define rfCreateStore rf_plugin_api.rfCreateStore
 #define rfDestroyStore rf_plugin_api.rfDestroyStore
 #define rfDefineStoreCollection rf_plugin_api.rfDefineStoreCollection

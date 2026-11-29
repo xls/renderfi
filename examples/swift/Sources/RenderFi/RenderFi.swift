@@ -134,8 +134,12 @@ public enum StructureType: Int32 {
     case cancelGroupInfo = 80
     case navigateInfo = 81
     case routeInfo = 82
-    case scrollToIndexInfo = 83
-    case virtualRange = 84
+    case observerInfo = 83
+    case observerEntry = 84
+    case formatInfo = 85
+    case localeInfo = 86
+    case scrollToIndexInfo = 87
+    case virtualRange = 88
     /// The C value, for the C functions.
     public var c: RfStructureType { RfStructureType(rawValue: .init(truncatingIfNeeded: rawValue)) }
     /// The Swift value of a C value; nil for a value this version does not know.
@@ -340,12 +344,16 @@ public enum ActionEvent: Int32 {
     case motionEnd = 36
     /// The router showed another page (rfNavigate, a link, back or forward); name is the new URL, payload the RfNavigateKind as an int (rfUpdate and rfInput queue it)
     case navigate = 37
+    /// on-resize: the content box of the node got another size after a layout; dx, dy are its width and height (rfUpdate queues it)
+    case resize = 38
+    /// on-intersect: the node came into view, left it, or crossed a value of intersect-threshold; payload is true while it is in view, dx the part of it that shows, 0 to 1 (rfUpdate queues it)
+    case intersect = 39
     /// on-end-reached of a virtual repeat: the view came near the last row; payload the number of rows (rfUpdate queues it)
-    case endReached = 38
+    case endReached = 40
     /// on-start-reached of a virtual repeat: the view came near the first row; payload the number of rows (rfUpdate queues it)
-    case startReached = 39
+    case startReached = 41
     /// on-range of a virtual repeat: the rows in view changed; payload 'first last', the indexes of the first and the last row in view (rfUpdate queues it)
-    case range = 40
+    case range = 42
     /// The C value, for the C functions.
     public var c: RfActionEvent { RfActionEvent(rawValue: .init(truncatingIfNeeded: rawValue)) }
     /// The Swift value of a C value; nil for a value this version does not know.
@@ -838,6 +846,7 @@ public struct FeatureFlags: OptionSet {
     public static let net = FeatureFlags(rawValue: 67108864)
     public static let nodeGraph = FeatureFlags(rawValue: 268435456)
     public static let router = FeatureFlags(rawValue: 536870912)
+    public static let intl = FeatureFlags(rawValue: 1073741824)
 }
 
 /// Which renderer the windows of an app use.
@@ -1426,6 +1435,32 @@ public enum CancelReason: Int32 {
     public init?(_ c: RfCancelReason) { self.init(rawValue: Int32(truncatingIfNeeded: c.rawValue)) }
 }
 
+/// What an observer watches.
+public enum ObserverKind: Int32 {
+    /// The size of a box of the node (ResizeObserver).
+    case resize = 0
+    /// How much of the node is in the view of a root (IntersectionObserver).
+    case intersection = 1
+    /// The C value, for the C functions.
+    public var c: RfObserverKind { RfObserverKind(rawValue: .init(truncatingIfNeeded: rawValue)) }
+    /// The Swift value of a C value; nil for a value this version does not know.
+    public init?(_ c: RfObserverKind) { self.init(rawValue: Int32(truncatingIfNeeded: c.rawValue)) }
+}
+
+/// Which box of a node a resize observer measures.
+public enum ResizeBox: Int32 {
+    /// Inside the padding (the default, as on the web).
+    case contentBox = 0
+    /// With the padding and the border.
+    case borderBox = 1
+    /// The content box in device pixels (times the pixel scale, rounded), for a canvas or a render target that must match the screen.
+    case devicePixelContentBox = 2
+    /// The C value, for the C functions.
+    public var c: RfResizeBox { RfResizeBox(rawValue: .init(truncatingIfNeeded: rawValue)) }
+    /// The Swift value of a C value; nil for a value this version does not know.
+    public init?(_ c: RfResizeBox) { self.init(rawValue: Int32(truncatingIfNeeded: c.rawValue)) }
+}
+
 /// The method of an HTTP request.
 public enum HttpMethod: Int32 {
     case get = 0
@@ -1583,6 +1618,26 @@ public enum NavigateKind: Int32 {
     public var c: RfNavigateKind { RfNavigateKind(rawValue: .init(truncatingIfNeeded: rawValue)) }
     /// The Swift value of a C value; nil for a value this version does not know.
     public init?(_ c: RfNavigateKind) { self.init(rawValue: Int32(truncatingIfNeeded: c.rawValue)) }
+}
+
+/// What rfFormat makes.
+public enum FormatKind: Int32 {
+    /// value as Intl.NumberFormat writes it.
+    case number = 0
+    /// value (milliseconds since 1970-01-01 UTC, like a JavaScript Date) as Intl.DateTimeFormat writes it.
+    case date = 1
+    /// value to value2 as one range (formatRange of Intl.DateTimeFormat).
+    case dateRange = 2
+    /// value of unit from now, as Intl.RelativeTimeFormat writes it: 'in 3 days', '2 hours ago'.
+    case relativeTime = 3
+    /// The plural form of value (Intl.PluralRules select): 'zero', 'one', 'two', 'few', 'many' or 'other'.
+    case plural = 4
+    /// The texts of pItems as one list (Intl.ListFormat): 'a, b, and c'.
+    case list = 5
+    /// The C value, for the C functions.
+    public var c: RfFormatKind { RfFormatKind(rawValue: .init(truncatingIfNeeded: rawValue)) }
+    /// The Swift value of a C value; nil for a value this version does not know.
+    public init?(_ c: RfFormatKind) { self.init(rawValue: Int32(truncatingIfNeeded: c.rawValue)) }
 }
 
 /// Where a store is saved.
@@ -2264,6 +2319,21 @@ public struct NavigateInfo {
         self.url = url
         self.scheme = scheme
         self.delta = delta
+    }
+}
+
+/// What rfSetLocale changes. Zero it and set sType; a text left NULL keeps its setting. (the Swift form of RfLocaleInfo: sType is set by the functions that take it)
+public struct LocaleInfo {
+    public var pNext: UnsafeRawPointer?
+    /// The language table to show: a BCP 47 tag ('de-AT' shows the loaded table that matches best, here 'de'), or 'system' to follow the system's languages again. NULL: keep.
+    public var language: String?
+    /// The locale of numbers, dates, plural rules and lists: a tag ('de-AT'), or 'system' for the system's regional format. NULL: keep.
+    public var format: String?
+
+    public init(pNext: UnsafeRawPointer? = nil, language: String? = nil, format: String? = nil) {
+        self.pNext = pNext
+        self.language = language
+        self.format = format
     }
 }
 
@@ -4013,6 +4083,49 @@ public final class Context {
         return res__
     }
 
+    /// Make an observer (new ResizeObserver, new IntersectionObserver). Then give it nodes with rfObserve. RF_ERROR_INVALID_ARGUMENT for a rootMargin that does not parse, a threshold outside 0 to 1, or a root or owner that does not exist.
+    public func createObserver(_ pInfo: RfObserverInfo) throws -> Observer {
+        var pInfo_ = pInfo
+        pInfo_.sType = RF_STRUCTURE_TYPE_OBSERVER_INFO
+        var pObserver_ = RfObserver()
+        let res__ = try check(rfCreateObserver(handle, &pInfo_, &pObserver_), "rfCreateObserver")
+        _ = res__
+        return Observer(pObserver_, context: self)
+    }
+
+    /// Watch a node (observer.observe). The first entry for it comes after the next layout, whatever its size or place. A node that is destroyed is no longer watched. Observing a node again does nothing.
+    @discardableResult public func observe(_ observer: RfObserver, _ node: Node) throws -> Int32 {
+        let res__ = try check(rfObserve(handle, observer, node.handle), "rfObserve")
+        return res__
+    }
+
+    /// Stop watching a node (observer.unobserve). RF_EMPTY when the observer did not watch it.
+    @discardableResult public func unobserve(_ observer: RfObserver, _ node: Node) throws -> Int32 {
+        let res__ = try check(rfUnobserve(handle, observer, node.handle), "rfUnobserve")
+        return res__
+    }
+
+    /// Stop watching all nodes (observer.disconnect). The observer can watch nodes again.
+    @discardableResult public func disconnectObserver(_ observer: RfObserver) throws -> Int32 {
+        let res__ = try check(rfDisconnectObserver(handle, observer), "rfDisconnectObserver")
+        return res__
+    }
+
+    /// End an observer: it watches nothing and its entries that were not taken are dropped. The handle becomes invalid.
+    @discardableResult public func destroyObserver(_ observer: RfObserver) throws -> Int32 {
+        let res__ = try check(rfDestroyObserver(handle, observer), "rfDestroyObserver")
+        return res__
+    }
+
+    /// Take the next entry of the observers, or RF_EMPTY. rfUpdate makes them: one per node whose size or view changed in that frame, by observer and in document order.
+    public func nextObserverEntry() throws -> RfObserverEntry? {
+        var pEntry_ = RfObserverEntry()
+        pEntry_.sType = RF_STRUCTURE_TYPE_OBSERVER_ENTRY
+        let res__ = try check(rfNextObserverEntry(handle, &pEntry_), "rfNextObserverEntry")
+        if res__ == Int32(RF_EMPTY.rawValue) { return nil }
+        return pEntry_
+    }
+
     // rfFetch: not wrapped by the rules, call the C function.
     /// Where a request is now: type is DONE once it ended.
     public func fetchGetState(_ fetch: RfFetch) throws -> RfFetchEvent {
@@ -4174,6 +4287,34 @@ public final class Context {
         return pInfo_
     }
 
+    /// Choose the language of the texts and the locale of numbers and dates, or go back to the system's. Every text and every expression that uses them follows at the next rfUpdate. RF_ERROR_INVALID_ARGUMENT when no loaded language table matches the language tag (rfGetLastError lists the loaded ones). The same as Ui::set_locale in Rust.
+    @discardableResult public func setLocale(_ pInfo: LocaleInfo) throws -> Int32 {
+        var pInfo_ = RfLocaleInfo()
+        pInfo_.pNext = pInfo.pNext
+        let pInfo_language_ = pInfo.language.map { copyString($0) }
+        defer { pInfo_language_?.0.deallocate() }
+        pInfo_.language = pInfo_language_.map { UnsafePointer($0.0) }
+        pInfo_.languageLength = pInfo_language_?.1 ?? 0
+        let pInfo_format_ = pInfo.format.map { copyString($0) }
+        defer { pInfo_format_?.0.deallocate() }
+        pInfo_.format = pInfo_format_.map { UnsafePointer($0.0) }
+        pInfo_.formatLength = pInfo_format_?.1 ?? 0
+        pInfo_.sType = RF_STRUCTURE_TYPE_LOCALE_INFO
+        let res__ = try check(rfSetLocale(handle, &pInfo_), "rfSetLocale")
+        return res__
+    }
+
+    /// Write a number, a time, a range of times, a relative time, a plural form or a list as JavaScript's Intl does, in a locale. RF_ERROR_INVALID_ARGUMENT for options that Intl refuses or that do not parse (rfGetLastError says which). The text is valid until the next rfFormat.
+    public func format(_ pInfo: RfFormatInfo) throws -> String {
+        var pInfo_ = pInfo
+        pInfo_.sType = RF_STRUCTURE_TYPE_FORMAT_INFO
+        var pText_: UnsafePointer<CChar>? = nil
+        var pText_n = 0
+        let res__ = try check(rfFormat(handle, &pInfo_, &pText_, &pText_n), "rfFormat")
+        _ = res__
+        return String(decoding: UnsafeRawBufferPointer(start: pText_, count: pText_n), as: UTF8.self)
+    }
+
     /// Show a live query in a context: a data list, a data grid or a tree view. Each rfUpdate (and each frame of a window) applies the query's changes to it, touching only the rows that changed. The view stops when the query is destroyed.
     @discardableResult public func bindStoreQuery(_ query: OpaquePointer?, _ pInfo: StoreViewInfo) throws -> Int32 {
         var pInfo_ = RfStoreViewInfo()
@@ -4240,6 +4381,22 @@ public final class CancelGroup {
 
     deinit {
         rfDestroyCancelGroup(context.handle, handle)
+    }
+}
+
+/// A resize or an intersection observer. 0 is none. Valid until rfDestroyObserver, until its owner node is destroyed, or until the context is destroyed.
+/// Owns the handle: rfDestroyObserver frees it when this goes (the context stays alive until then).
+public final class Observer {
+    public let handle: RfObserver
+    public let context: Context
+
+    init(_ handle: RfObserver, context: Context) {
+        self.handle = handle
+        self.context = context
+    }
+
+    deinit {
+        rfDestroyObserver(context.handle, handle)
     }
 }
 
@@ -4873,6 +5030,74 @@ public struct Signal<Value: SignalValue>: SignalStart {
 
     func start(_ context: Context) {
         if (try? context.getSignal(path)) == nil { try? context.setSignal(path, initial) }
+    }
+}
+
+// ---- locale formatting: Intl of JavaScript (written by hand, on rfFormat) ----
+
+extension Context {
+    /// One rfFormat call; the texts live while it runs. `options` is Intl's
+    /// options as a JavaScript object or JSON: `"{style: 'percent'}"`.
+    private func intl(_ kind: RfFormatKind, _ value: Double, _ value2: Double = 0, unit: String? = nil, items: [String] = [], options: String, locale: String?) throws -> String {
+        var info = RfFormatInfo()
+        info.kind = kind
+        info.value = value
+        info.value2 = value2
+        let o = copyString(options)
+        defer { o.0.deallocate() }
+        info.options = UnsafePointer(o.0)
+        info.optionsLength = o.1
+        let u = unit.map { copyString($0) }
+        defer { u?.0.deallocate() }
+        info.unit = u.map { UnsafePointer($0.0) }
+        info.unitLength = u?.1 ?? 0
+        let l = locale.map { copyString($0) }
+        defer { l?.0.deallocate() }
+        info.locale = l.map { UnsafePointer($0.0) }
+        info.localeLength = l?.1 ?? 0
+        let texts = items.map { copyString($0) }
+        defer { texts.forEach { $0.0.deallocate() } }
+        var array = texts.map { t -> RfFormatItem in
+            var item = RfFormatItem()
+            item.text = UnsafePointer(t.0)
+            item.textLength = t.1
+            return item
+        }
+        return try array.withUnsafeMutableBufferPointer { buf in
+            info.pItems = UnsafePointer(buf.baseAddress)
+            info.itemCount = UInt32(buf.count)
+            return try format(info)
+        }
+    }
+
+    /// `try ui.formatNumber(1234.5, options: "{style: 'currency', currency: 'EUR'}")`, as Intl.NumberFormat.
+    public func formatNumber(_ x: Double, options: String = "", locale: String? = nil) throws -> String {
+        try intl(RF_FORMAT_NUMBER, x, options: options, locale: locale)
+    }
+
+    /// A time (seconds since 1970, like Date.timeIntervalSince1970) as Intl.DateTimeFormat writes it.
+    public func formatDate(_ secondsSince1970: Double, options: String = "", locale: String? = nil) throws -> String {
+        try intl(RF_FORMAT_DATE, secondsSince1970 * 1000, options: options, locale: locale)
+    }
+
+    /// Two times (seconds since 1970) as one range.
+    public func formatDateRange(_ start: Double, _ end: Double, options: String = "", locale: String? = nil) throws -> String {
+        try intl(RF_FORMAT_DATE_RANGE, start * 1000, end * 1000, options: options, locale: locale)
+    }
+
+    /// `try ui.relativeTime(-1, "day", options: "{numeric: 'auto'}")` -> "yesterday".
+    public func relativeTime(_ value: Double, _ unit: String, options: String = "", locale: String? = nil) throws -> String {
+        try intl(RF_FORMAT_RELATIVE_TIME, value, unit: unit, options: options, locale: locale)
+    }
+
+    /// The plural form of n: "one", "few", "other"... (`"{type: 'ordinal'}"` for 1st, 2nd).
+    public func plural(_ n: Double, options: String = "", locale: String? = nil) throws -> String {
+        try intl(RF_FORMAT_PLURAL, n, options: options, locale: locale)
+    }
+
+    /// `try ui.formatList(["a", "b", "c"])` -> "a, b, and c".
+    public func formatList(_ items: [String], options: String = "", locale: String? = nil) throws -> String {
+        try intl(RF_FORMAT_LIST, 0, items: items, options: options, locale: locale)
     }
 }
 
