@@ -78,6 +78,11 @@ template <> inline RfFetchInfo init<RfFetchInfo>() { RfFetchInfo v{}; v.sType = 
 template <> inline RfFetchEvent init<RfFetchEvent>() { RfFetchEvent v{}; v.sType = RF_STRUCTURE_TYPE_FETCH_EVENT; return v; }
 template <> inline RfSocketInfo init<RfSocketInfo>() { RfSocketInfo v{}; v.sType = RF_STRUCTURE_TYPE_SOCKET_INFO; return v; }
 template <> inline RfSocketEvent init<RfSocketEvent>() { RfSocketEvent v{}; v.sType = RF_STRUCTURE_TYPE_SOCKET_EVENT; return v; }
+template <> inline RfStoreInfo init<RfStoreInfo>() { RfStoreInfo v{}; v.sType = RF_STRUCTURE_TYPE_STORE_INFO; return v; }
+template <> inline RfStoreCollectionInfo init<RfStoreCollectionInfo>() { RfStoreCollectionInfo v{}; v.sType = RF_STRUCTURE_TYPE_STORE_COLLECTION_INFO; return v; }
+template <> inline RfStoreWriteInfo init<RfStoreWriteInfo>() { RfStoreWriteInfo v{}; v.sType = RF_STRUCTURE_TYPE_STORE_WRITE_INFO; return v; }
+template <> inline RfStoreQueryInfo init<RfStoreQueryInfo>() { RfStoreQueryInfo v{}; v.sType = RF_STRUCTURE_TYPE_STORE_QUERY_INFO; return v; }
+template <> inline RfStoreViewInfo init<RfStoreViewInfo>() { RfStoreViewInfo v{}; v.sType = RF_STRUCTURE_TYPE_STORE_VIEW_INFO; return v; }
 
 /// Bytes the library owns (valid as long as its function says).
 struct Bytes {
@@ -1985,6 +1990,226 @@ struct SocketEvent {
     operator RfSocketEvent() const { return c(); }
 };
 
+/// How rfCreateStore makes a store.
+/// The C++ form of RfStoreInfo: `c()` gives the C struct.
+struct StoreInfo {
+    RfStructureType sType = RF_STRUCTURE_TYPE_STORE_INFO;
+    const void* pNext = nullptr;
+    RfStoreBackend backend{};
+    /// The folder (LOG), the file (SQLITE) or the database name (INDEXED_DB).
+    std::string_view path{};
+    /// The C struct (the strings are not copied: keep them alive while it is used).
+    RfStoreInfo c() const {
+        RfStoreInfo v{};
+        v.sType = sType;
+        v.pNext = pNext;
+        v.backend = backend;
+        v.path = path.data(); v.pathLength = path.size();
+        return v;
+    }
+    operator RfStoreInfo() const { return c(); }
+};
+
+/// One field of a collection.
+/// The C++ form of RfStoreField: `c()` gives the C struct.
+struct StoreField {
+    std::string_view name{};
+    RfStoreFieldKind kind{};
+    /// The C struct (the strings are not copied: keep them alive while it is used).
+    RfStoreField c() const {
+        RfStoreField v{};
+        v.name = name.data(); v.nameLength = name.size();
+        v.kind = kind;
+        return v;
+    }
+    operator RfStoreField() const { return c(); }
+};
+
+/// An index of a collection.
+/// The C++ form of RfStoreIndex: `c()` gives the C struct.
+struct StoreIndex {
+    /// The field names, separated by commas: 'status' or 'status,order' (a compound index).
+    std::string_view fields{};
+    /// No two records may have the same values in these fields.
+    RfBool32 unique{};
+    /// The C struct (the strings are not copied: keep them alive while it is used).
+    RfStoreIndex c() const {
+        RfStoreIndex v{};
+        v.fields = fields.data(); v.fieldsLength = fields.size();
+        v.unique = unique;
+        return v;
+    }
+    operator RfStoreIndex() const { return c(); }
+};
+
+/// A collection for rfDefineStoreCollection.
+/// The C++ form of RfStoreCollectionInfo: `c()` gives the C struct.
+struct StoreCollectionInfo {
+    RfStructureType sType = RF_STRUCTURE_TYPE_STORE_COLLECTION_INFO;
+    const void* pNext = nullptr;
+    std::string_view name{};
+    const RfStoreField* pFields = nullptr;
+    uint32_t fieldCount{};
+    /// May be NULL when indexCount is 0.
+    const RfStoreIndex* pIndexes = nullptr;
+    uint32_t indexCount{};
+    /// The C struct (the strings are not copied: keep them alive while it is used).
+    RfStoreCollectionInfo c() const {
+        RfStoreCollectionInfo v{};
+        v.sType = sType;
+        v.pNext = pNext;
+        v.name = name.data(); v.nameLength = name.size();
+        v.pFields = pFields;
+        v.fieldCount = fieldCount;
+        v.pIndexes = pIndexes;
+        v.indexCount = indexCount;
+        return v;
+    }
+    operator RfStoreCollectionInfo() const { return c(); }
+};
+
+/// One write of a transaction.
+/// The C++ form of RfStoreWrite: `c()` gives the C struct.
+struct StoreWrite {
+    RfStoreWriteKind kind{};
+    std::string_view collection{};
+    /// The record key: an INT or a STRING.
+    RfValue key{};
+    /// PUT and PATCH: the field values (NULL when fieldCount is 0).
+    const RfField* pFields = nullptr;
+    uint32_t fieldCount{};
+    /// The C struct (the strings are not copied: keep them alive while it is used).
+    RfStoreWrite c() const {
+        RfStoreWrite v{};
+        v.kind = kind;
+        v.collection = collection.data(); v.collectionLength = collection.size();
+        v.key = key;
+        v.pFields = pFields;
+        v.fieldCount = fieldCount;
+        return v;
+    }
+    operator RfStoreWrite() const { return c(); }
+};
+
+/// A transaction for rfWriteStore: its writes happen together or not at all.
+/// The C++ form of RfStoreWriteInfo: `c()` gives the C struct.
+struct StoreWriteInfo {
+    RfStructureType sType = RF_STRUCTURE_TYPE_STORE_WRITE_INFO;
+    const void* pNext = nullptr;
+    const RfStoreWrite* pWrites = nullptr;
+    uint32_t writeCount{};
+    /// Who made it, for the app's own bookkeeping: 0 the user (local), 1 a server, 2 undo; your own numbers from 100 on.
+    uint32_t origin{};
+    /// The C struct (the strings are not copied: keep them alive while it is used).
+    RfStoreWriteInfo c() const {
+        RfStoreWriteInfo v{};
+        v.sType = sType;
+        v.pNext = pNext;
+        v.pWrites = pWrites;
+        v.writeCount = writeCount;
+        v.origin = origin;
+        return v;
+    }
+    operator RfStoreWriteInfo() const { return c(); }
+};
+
+/// A condition of a query: field compare value. All conditions must hold.
+/// The C++ form of RfStoreCondition: `c()` gives the C struct.
+struct StoreCondition {
+    std::string_view field{};
+    RfStoreCompare compare{};
+    RfValue value{};
+    /// The C struct (the strings are not copied: keep them alive while it is used).
+    RfStoreCondition c() const {
+        RfStoreCondition v{};
+        v.field = field.data(); v.fieldLength = field.size();
+        v.compare = compare;
+        v.value = value;
+        return v;
+    }
+    operator RfStoreCondition() const { return c(); }
+};
+
+/// A sort key of a query.
+/// The C++ form of RfStoreSortKey: `c()` gives the C struct.
+struct StoreSortKey {
+    std::string_view field{};
+    RfBool32 descending{};
+    /// The C struct (the strings are not copied: keep them alive while it is used).
+    RfStoreSortKey c() const {
+        RfStoreSortKey v{};
+        v.field = field.data(); v.fieldLength = field.size();
+        v.descending = descending;
+        return v;
+    }
+    operator RfStoreSortKey() const { return c(); }
+};
+
+/// A query for rfCreateStoreQuery: which records, in which order, which part.
+/// The C++ form of RfStoreQueryInfo: `c()` gives the C struct.
+struct StoreQueryInfo {
+    RfStructureType sType = RF_STRUCTURE_TYPE_STORE_QUERY_INFO;
+    const void* pNext = nullptr;
+    std::string_view collection{};
+    /// May be NULL when conditionCount is 0.
+    const RfStoreCondition* pConditions = nullptr;
+    uint32_t conditionCount{};
+    /// Text match: every word must be in one of textFields, in any case. Empty: no text match.
+    std::string_view text{};
+    /// The fields the text is searched in, separated by commas.
+    std::string_view textFields{};
+    /// Most important first; equal records are in key order. May be NULL when sortKeyCount is 0.
+    const RfStoreSortKey* pSortKeys = nullptr;
+    uint32_t sortKeyCount{};
+    /// Rows to skip.
+    uint32_t offset{};
+    /// The most rows; 0: all.
+    uint32_t limit{};
+    /// The C struct (the strings are not copied: keep them alive while it is used).
+    RfStoreQueryInfo c() const {
+        RfStoreQueryInfo v{};
+        v.sType = sType;
+        v.pNext = pNext;
+        v.collection = collection.data(); v.collectionLength = collection.size();
+        v.pConditions = pConditions;
+        v.conditionCount = conditionCount;
+        v.text = text.data(); v.textLength = text.size();
+        v.textFields = textFields.data(); v.textFieldsLength = textFields.size();
+        v.pSortKeys = pSortKeys;
+        v.sortKeyCount = sortKeyCount;
+        v.offset = offset;
+        v.limit = limit;
+        return v;
+    }
+    operator RfStoreQueryInfo() const { return c(); }
+};
+
+/// Where rfBindStoreQuery shows a query.
+/// The C++ form of RfStoreViewInfo: `c()` gives the C struct.
+struct StoreViewInfo {
+    RfStructureType sType = RF_STRUCTURE_TYPE_STORE_VIEW_INFO;
+    const void* pNext = nullptr;
+    RfStoreViewKind kind{};
+    /// DATA_GRID and TREE_VIEW: the widget.
+    RfNode node{};
+    /// LIST: the data list path.
+    std::string_view path{};
+    /// DATA_GRID: the fields shown as columns, separated by commas; TREE_VIEW: 'label' or 'label,parent'.
+    std::string_view fields{};
+    /// The C struct (the strings are not copied: keep them alive while it is used).
+    RfStoreViewInfo c() const {
+        RfStoreViewInfo v{};
+        v.sType = sType;
+        v.pNext = pNext;
+        v.kind = kind;
+        v.node = node;
+        v.path = path.data(); v.pathLength = path.size();
+        v.fields = fields.data(); v.fieldsLength = fields.size();
+        return v;
+    }
+    operator RfStoreViewInfo() const { return c(); }
+};
+
 /// A registration scope. What is registered on the owner thread while an owner is current (rfSetCurrentOwner) belongs to it: nodes made with rfCreateNode, rfLoadMarkup and rfApplyCommands (with everything inside them: dock panels, menu items with their shortcuts), types (rfRegisterType), components, stylesheets, property schemas, images, drawings, render targets, meshes and timers. rfDestroyOwner removes it all. 0 is the app itself; it is never destroyed.
 /// Owns the handle: rfDestroyOwner frees it when this goes (`release()` keeps it).
 class Owner {
@@ -2465,6 +2690,9 @@ public:
     std::string_view storageGetKey(uint32_t index) { const char* pKey = nullptr; size_t pKeyLength = 0; check(ctx_, rfStorageGetKey(ctx_, index, &pKey, &pKeyLength), "rfStorageGetKey"); return std::string_view(pKey, pKeyLength); }
     /// How many keys the store has.
     uint32_t storageGetCount() { uint32_t pCount{}; check(ctx_, rfStorageGetCount(ctx_, &pCount), "rfStorageGetCount"); return pCount; }
+    /// Show a live query in a context: a data list, a data grid or a tree view. Each rfUpdate (and each frame of a window) applies the query's changes to it, touching only the rows that changed. The view stops when the query is destroyed.
+    RfResult bindStoreQuery(RfStoreQuery query, const RfStoreViewInfo* pInfo) { return check(ctx_, rfBindStoreQuery(ctx_, query, pInfo), "rfBindStoreQuery"); }
+    RfResult bindStoreQuery(RfStoreQuery query, const rf::StoreViewInfo& pInfo) { RfStoreViewInfo pInfo_ = pInfo.c(); return bindStoreQuery(query, &pInfo_); }
 
 private:
     RfContext ctx_ = nullptr;
@@ -2753,6 +2981,59 @@ private:
     RfInspectBuilder h_;
 };
 
+/// A live query of a store: its rows follow every write, and it lists what changed (rfEnumerateStoreChanges). Owned by the store's thread.
+class StoreQuery {
+public:
+    explicit StoreQuery(RfStoreQuery h) : h_(h) {}
+    ~StoreQuery() { if (h_) rfDestroyStoreQuery(h_); }
+    StoreQuery(const StoreQuery&) = delete;
+    StoreQuery& operator=(const StoreQuery&) = delete;
+    StoreQuery(StoreQuery&& o) noexcept : h_(std::exchange(o.h_, nullptr)) {}
+    StoreQuery& operator=(StoreQuery&& o) noexcept { std::swap(h_, o.h_); return *this; }
+    RfStoreQuery handle() const { return h_; }
+    operator RfStoreQuery() const { return h_; }
+
+    /// The number of rows of a live query and how many changes wait.
+    RfStoreQueryState getState() { RfStoreQueryState pState{}; check(nullptr, rfGetStoreQueryState(h_, &pState), "rfGetStoreQueryState"); return pState; }
+    /// A field of a row of a live query; an empty field name gives the record's key. A string is valid until the next rfGetStoreValue on the query. RF_ERROR_INVALID_ARGUMENT for a row past the end or an unknown field. [The result is valid until the next call of this function.]
+    RfValue getStoreValue(uint32_t row, std::string_view field) { RfValue pValue{}; check(nullptr, rfGetStoreValue(h_, row, field.data(), field.size(), &pValue), "rfGetStoreValue"); return pValue; }
+    /// Take the changes of a live query's rows since the last call, in order. Two-call idiom: pass NULL to get the count, then an array (the changes given are taken; RF_INCOMPLETE when more wait). [The result is valid until the next call of this function.]
+    std::vector<RfStoreChange> enumerateStoreChanges() { uint32_t pCount = 0; check(nullptr, rfEnumerateStoreChanges(h_, &pCount, nullptr), "rfEnumerateStoreChanges"); std::vector<RfStoreChange> out(pCount); check(nullptr, rfEnumerateStoreChanges(h_, &pCount, out.data()), "rfEnumerateStoreChanges"); out.resize(pCount); return out; }
+
+private:
+    RfStoreQuery h_;
+};
+
+/// A local database: collections of records, live queries, transactions, saved on disk if asked. Owned by the thread that created it (the UI thread); rfWriteStore works from any thread.
+class Store {
+public:
+    explicit Store(RfStore h) : h_(h) {}
+    ~Store() { if (h_) rfDestroyStore(h_); }
+    Store(const Store&) = delete;
+    Store& operator=(const Store&) = delete;
+    Store(Store&& o) noexcept : h_(std::exchange(o.h_, nullptr)) {}
+    Store& operator=(Store&& o) noexcept { std::swap(h_, o.h_); return *this; }
+    RfStore handle() const { return h_; }
+    operator RfStore() const { return h_; }
+
+    /// Add a collection. RF_ERROR_INVALID_ARGUMENT for a name defined already or an index of a field that does not exist.
+    RfResult defineCollection(const RfStoreCollectionInfo* pInfo) { return check(nullptr, rfDefineStoreCollection(h_, pInfo), "rfDefineStoreCollection"); }
+    RfResult defineCollection(const rf::StoreCollectionInfo& pInfo) { RfStoreCollectionInfo pInfo_ = pInfo.c(); return defineCollection(&pInfo_); }
+    /// Commit a transaction. On the owner thread it is applied now (RF_ERROR_INVALID_ARGUMENT, and nothing of it is applied, when a write fails: a unique index, a value that does not fit, a patch of a missing record; rfGetLastError says why). From another thread it is queued and applied at the next rfApplyStore (RF_QUEUED).
+    RfResult write(const RfStoreWriteInfo* pInfo) { return check(nullptr, rfWriteStore(h_, pInfo), "rfWriteStore"); }
+    RfResult write(const rf::StoreWriteInfo& pInfo) { RfStoreWriteInfo pInfo_ = pInfo.c(); return write(&pInfo_); }
+    /// Apply the transactions other threads queued, in order. Call it once per frame, before rfUpdate (whose views then follow the queries). The first call after the collections are defined also reads the saved records.
+    RfResult apply(RfStoreApplyResult* pResult = nullptr) { return check(nullptr, rfApplyStore(h_, pResult), "rfApplyStore"); }
+    /// Wait until every committed change is on disk (fsync). Saving runs on its own thread; this is the only call that waits for it.
+    RfResult flush() { return check(nullptr, rfFlushStore(h_), "rfFlushStore"); }
+    /// Make a live query. Its rows follow every write; a write costs what it changed, not a new query. RF_ERROR_INVALID_ARGUMENT for an unknown collection or field. [The result is owned by the caller: free it with rfDestroyStoreQuery.]
+    StoreQuery createQuery(const RfStoreQueryInfo* pInfo) { RfStoreQuery pQuery{}; check(nullptr, rfCreateStoreQuery(h_, pInfo, &pQuery), "rfCreateStoreQuery"); return StoreQuery(pQuery); }
+    StoreQuery createQuery(const rf::StoreQueryInfo& pInfo) { RfStoreQueryInfo pInfo_ = pInfo.c(); return createQuery(&pInfo_); }
+
+private:
+    RfStore h_;
+};
+
 /// A widget written in C++: derive from it, override what the widget needs
 /// (only `paint` is required) and register the class with
 /// `registerNativeWidget<T>`. One object is made per node (the constructor
@@ -2976,5 +3257,19 @@ public:
 };
 
 } // namespace trace
+
+namespace create {
+
+/// Create a context. The calling thread becomes its owner. [The result is owned by the caller: free it with rfDestroyContext.]
+inline RfContext context(const RfContextCreateInfo* pCreateInfo) { RfContext pContext{}; check(nullptr, rfCreateContext(pCreateInfo, &pContext), "rfCreateContext"); return pContext; }
+inline RfContext context(const rf::ContextCreateInfo& pCreateInfo) { RfContextCreateInfo pCreateInfo_ = pCreateInfo.c(); return context(&pCreateInfo_); }
+/// Connect to the window system. The calling thread becomes the app's owner; on macOS it must be the main thread (else RF_ERROR_WRONG_THREAD). RF_ERROR_IO when there is no window system (rfGetLastError says why). One app per process. [The result is owned by the caller: free it with rfDestroyApp.]
+inline App app(const RfAppCreateInfo* pCreateInfo) { RfApp pApp{}; check(nullptr, rfCreateApp(pCreateInfo, &pApp), "rfCreateApp"); return App(pApp); }
+inline App app(const rf::AppCreateInfo& pCreateInfo) { RfAppCreateInfo pCreateInfo_ = pCreateInfo.c(); return app(&pCreateInfo_); }
+/// Make a store. The calling thread becomes its owner (call it on the UI thread). With a backend other than MEMORY, define the collections first: the saved records are read by the first call that uses the store after that (rfWriteStore, rfApplyStore, rfCreateStoreQuery). RF_ERROR_IO when the files cannot be used (rfGetLastError says why). See docs/guide/data-store.md. [The result is owned by the caller: free it with rfDestroyStore.]
+inline Store store(const RfStoreInfo* pInfo) { RfStore pStore{}; check(nullptr, rfCreateStore(pInfo, &pStore), "rfCreateStore"); return Store(pStore); }
+inline Store store(const rf::StoreInfo& pInfo) { RfStoreInfo pInfo_ = pInfo.c(); return store(&pInfo_); }
+
+} // namespace create
 
 } // namespace rf

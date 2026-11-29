@@ -82,7 +82,12 @@
       {"name": "RF_STRUCTURE_TYPE_FETCH_INFO", "value": 44, "doc": ""},
       {"name": "RF_STRUCTURE_TYPE_FETCH_EVENT", "value": 45, "doc": ""},
       {"name": "RF_STRUCTURE_TYPE_SOCKET_INFO", "value": 46, "doc": ""},
-      {"name": "RF_STRUCTURE_TYPE_SOCKET_EVENT", "value": 47, "doc": ""}
+      {"name": "RF_STRUCTURE_TYPE_SOCKET_EVENT", "value": 47, "doc": ""},
+      {"name": "RF_STRUCTURE_TYPE_STORE_INFO", "value": 48, "doc": ""},
+      {"name": "RF_STRUCTURE_TYPE_STORE_COLLECTION_INFO", "value": 49, "doc": ""},
+      {"name": "RF_STRUCTURE_TYPE_STORE_WRITE_INFO", "value": 50, "doc": ""},
+      {"name": "RF_STRUCTURE_TYPE_STORE_QUERY_INFO", "value": 51, "doc": ""},
+      {"name": "RF_STRUCTURE_TYPE_STORE_VIEW_INFO", "value": 52, "doc": ""}
     ]},
     {"kind": "enum", "name": "RfInputType", "type": "int32_t", "doc": "Kind of an RfInputEvent.", "values": [
       {"name": "RF_INPUT_POINTER_MOVE", "value": 0, "doc": "x, y"},
@@ -1651,6 +1656,7 @@
       {"name": "RF_FEATURE_PSD_BIT", "value": 4194304, "doc": "PSD images."},
       {"name": "RF_FEATURE_HDR_BIT", "value": 8388608, "doc": "Radiance HDR images."},
       {"name": "RF_FEATURE_DDS_BIT", "value": 16777216, "doc": "DDS textures."},
+      {"name": "RF_FEATURE_STORE_BIT", "value": 134217728, "doc": "The local database rf-store (feature store): rfCreateStore and the other store functions."},
       {"name": "RF_FEATURE_CPU_RENDERER_BIT", "value": 33554432, "doc": "The CPU renderer (fatmap, feature cpu-renderer): rfRenderToImage, RF_RENDERER_PREFERENCE_CPU, the fallback of windows when no GPU works and the CPU path of rfSetTargetScene. Without it a window without a usable GPU shows nothing and its frames fail."},
       {"name": "RF_FEATURE_NET_BIT", "value": 67108864, "doc": "The network layer (rf-net, feature net): rfFetch, rfSocketOpen and the rfStorage functions."}
     ]},
@@ -2947,6 +2953,195 @@
     {"kind": "function", "name": "rfStorageGetCount", "returns": "RfResult", "returnsNullable": false, "thread": "owner", "read": true, "empty": false, "async": null, "feature": "net", "doc": "How many keys the store has.", "params": [
       {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
       {"name": "pCount", "type": "uint32_t*", "dir": "out", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""}
+    ]},
+    {"kind": "handle", "name": "RfStore", "dispatchable": true, "own": "caller", "destroy": "rfDestroyStore", "doc": "A local database: collections of records, live queries, transactions, saved on disk if asked. Owned by the thread that created it (the UI thread); rfWriteStore works from any thread."},
+    {"kind": "handle", "name": "RfStoreQuery", "dispatchable": true, "own": "caller", "destroy": "rfDestroyStoreQuery", "doc": "A live query of a store: its rows follow every write, and it lists what changed (rfEnumerateStoreChanges). Owned by the store's thread."},
+    {"kind": "enum", "name": "RfStoreBackend", "type": "int32_t", "doc": "Where a store is saved.", "values": [
+      {"name": "RF_STORE_BACKEND_MEMORY", "value": 0, "doc": "Not saved."},
+      {"name": "RF_STORE_BACKEND_LOG", "value": 1, "doc": "An append log and a snapshot in the folder path (crash safe)."},
+      {"name": "RF_STORE_BACKEND_SQLITE", "value": 2, "doc": "The SQLite database file path, through the system's libsqlite3 (RF_ERROR_FEATURE_NOT_PRESENT when the system has none)."},
+      {"name": "RF_STORE_BACKEND_INDEXED_DB", "value": 3, "doc": "The page's IndexedDB database named path (the web only). The saved records come at a later rfApplyStore."}
+    ]},
+    {"kind": "enum", "name": "RfStoreFieldKind", "type": "int32_t", "doc": "What a field of a collection holds. Every field may also be empty (RF_VALUE_TYPE_NULL).", "values": [
+      {"name": "RF_STORE_FIELD_KIND_BOOL", "value": 0, "doc": ""},
+      {"name": "RF_STORE_FIELD_KIND_INT", "value": 1, "doc": ""},
+      {"name": "RF_STORE_FIELD_KIND_FLOAT", "value": 2, "doc": "A number; ints are stored as numbers."},
+      {"name": "RF_STORE_FIELD_KIND_TEXT", "value": 3, "doc": ""},
+      {"name": "RF_STORE_FIELD_KIND_COLOR", "value": 4, "doc": ""},
+      {"name": "RF_STORE_FIELD_KIND_ANY", "value": 5, "doc": "A bool, int, float, string or color."}
+    ]},
+    {"kind": "enum", "name": "RfStoreWriteKind", "type": "int32_t", "doc": "One write of rfWriteStore.", "values": [
+      {"name": "RF_STORE_WRITE_PUT", "value": 0, "doc": "Add the record or replace it; fields not given are empty."},
+      {"name": "RF_STORE_WRITE_PATCH", "value": 1, "doc": "Change the given fields of a record that exists."},
+      {"name": "RF_STORE_WRITE_DELETE", "value": 2, "doc": "Remove the record (nothing happens when there is none)."}
+    ]},
+    {"kind": "enum", "name": "RfStoreCompare", "type": "int32_t", "doc": "How a condition of a query compares a field with its value.", "values": [
+      {"name": "RF_STORE_COMPARE_EQUAL", "value": 0, "doc": ""},
+      {"name": "RF_STORE_COMPARE_NOT_EQUAL", "value": 1, "doc": ""},
+      {"name": "RF_STORE_COMPARE_LESS", "value": 2, "doc": ""},
+      {"name": "RF_STORE_COMPARE_LESS_OR_EQUAL", "value": 3, "doc": ""},
+      {"name": "RF_STORE_COMPARE_GREATER", "value": 4, "doc": ""},
+      {"name": "RF_STORE_COMPARE_GREATER_OR_EQUAL", "value": 5, "doc": ""},
+      {"name": "RF_STORE_COMPARE_IS_NULL", "value": 6, "doc": "The field is empty (the value is not used)."}
+    ]},
+    {"kind": "enum", "name": "RfStoreChangeKind", "type": "int32_t", "doc": "One change of a live query's rows. Apply them in order, like edits of an array.", "values": [
+      {"name": "RF_STORE_CHANGE_INSERT", "value": 0, "doc": "A row was put at index."},
+      {"name": "RF_STORE_CHANGE_REMOVE", "value": 1, "doc": "The row at index was taken out."},
+      {"name": "RF_STORE_CHANGE_MOVE", "value": 2, "doc": "The row at index was taken out and put at toIndex."},
+      {"name": "RF_STORE_CHANGE_UPDATE", "value": 3, "doc": "The row at index has other values; its place is the same."},
+      {"name": "RF_STORE_CHANGE_RESET", "value": 4, "doc": "Everything changed (another order or window): read all rows again."}
+    ]},
+    {"kind": "enum", "name": "RfStoreViewKind", "type": "int32_t", "doc": "What rfBindStoreQuery shows a query in.", "values": [
+      {"name": "RF_STORE_VIEW_LIST", "value": 0, "doc": "The data list path, for <repeat each={path}>: a row per record, keyed by the record key, a field per record field."},
+      {"name": "RF_STORE_VIEW_DATA_GRID", "value": 1, "doc": "A data-grid node: a column per field of fields (needs rfEnableWidgets). An edit in a cell patches the record; a header click sorts the query."},
+      {"name": "RF_STORE_VIEW_TREE_VIEW", "value": 2, "doc": "A tree-view node: fields is 'label' or 'label,parent' (the field with the parent's key). Needs rfEnableWidgets."}
+    ]},
+    {"kind": "struct", "name": "RfStoreInfo", "sType": "RF_STRUCTURE_TYPE_STORE_INFO", "doc": "How rfCreateStore makes a store.", "fields": [
+      {"name": "sType", "type": "RfStructureType", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "pNext", "type": "const void*", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "backend", "type": "RfStoreBackend", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "path", "type": "const char*", "array": null, "len": null, "nullable": false, "doc": "The folder (LOG), the file (SQLITE) or the database name (INDEXED_DB)."},
+      {"name": "pathLength", "type": "size_t", "array": null, "len": null, "nullable": false, "doc": ""}
+    ]},
+    {"kind": "struct", "name": "RfStoreField", "sType": null, "doc": "One field of a collection.", "fields": [
+      {"name": "name", "type": "const char*", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "nameLength", "type": "size_t", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "kind", "type": "RfStoreFieldKind", "array": null, "len": null, "nullable": false, "doc": ""}
+    ]},
+    {"kind": "struct", "name": "RfStoreIndex", "sType": null, "doc": "An index of a collection.", "fields": [
+      {"name": "fields", "type": "const char*", "array": null, "len": null, "nullable": false, "doc": "The field names, separated by commas: 'status' or 'status,order' (a compound index)."},
+      {"name": "fieldsLength", "type": "size_t", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "unique", "type": "RfBool32", "array": null, "len": null, "nullable": false, "doc": "No two records may have the same values in these fields."}
+    ]},
+    {"kind": "struct", "name": "RfStoreCollectionInfo", "sType": "RF_STRUCTURE_TYPE_STORE_COLLECTION_INFO", "doc": "A collection for rfDefineStoreCollection.", "fields": [
+      {"name": "sType", "type": "RfStructureType", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "pNext", "type": "const void*", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "name", "type": "const char*", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "nameLength", "type": "size_t", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "pFields", "type": "const RfStoreField*", "array": null, "len": "fieldCount", "nullable": false, "doc": ""},
+      {"name": "fieldCount", "type": "uint32_t", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "pIndexes", "type": "const RfStoreIndex*", "array": null, "len": "indexCount", "nullable": true, "doc": "May be NULL when indexCount is 0."},
+      {"name": "indexCount", "type": "uint32_t", "array": null, "len": null, "nullable": false, "doc": ""}
+    ]},
+    {"kind": "struct", "name": "RfStoreWrite", "sType": null, "doc": "One write of a transaction.", "fields": [
+      {"name": "kind", "type": "RfStoreWriteKind", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "collection", "type": "const char*", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "collectionLength", "type": "size_t", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "key", "type": "RfValue", "array": null, "len": null, "nullable": false, "doc": "The record key: an INT or a STRING."},
+      {"name": "pFields", "type": "const RfField*", "array": null, "len": "fieldCount", "nullable": true, "doc": "PUT and PATCH: the field values (NULL when fieldCount is 0)."},
+      {"name": "fieldCount", "type": "uint32_t", "array": null, "len": null, "nullable": false, "doc": ""}
+    ]},
+    {"kind": "struct", "name": "RfStoreWriteInfo", "sType": "RF_STRUCTURE_TYPE_STORE_WRITE_INFO", "doc": "A transaction for rfWriteStore: its writes happen together or not at all.", "fields": [
+      {"name": "sType", "type": "RfStructureType", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "pNext", "type": "const void*", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "pWrites", "type": "const RfStoreWrite*", "array": null, "len": "writeCount", "nullable": false, "doc": ""},
+      {"name": "writeCount", "type": "uint32_t", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "origin", "type": "uint32_t", "array": null, "len": null, "nullable": false, "doc": "Who made it, for the app's own bookkeeping: 0 the user (local), 1 a server, 2 undo; your own numbers from 100 on."}
+    ]},
+    {"kind": "struct", "name": "RfStoreApplyResult", "sType": null, "doc": "What rfApplyStore did.", "fields": [
+      {"name": "committed", "type": "uint32_t", "array": null, "len": null, "nullable": false, "doc": "Transactions applied."},
+      {"name": "changes", "type": "uint32_t", "array": null, "len": null, "nullable": false, "doc": "Records changed."},
+      {"name": "errors", "type": "uint32_t", "array": null, "len": null, "nullable": false, "doc": "Transactions refused (rfGetLastError says why the last one was)."}
+    ]},
+    {"kind": "struct", "name": "RfStoreCondition", "sType": null, "doc": "A condition of a query: field compare value. All conditions must hold.", "fields": [
+      {"name": "field", "type": "const char*", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "fieldLength", "type": "size_t", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "compare", "type": "RfStoreCompare", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "value", "type": "RfValue", "array": null, "len": null, "nullable": false, "doc": ""}
+    ]},
+    {"kind": "struct", "name": "RfStoreSortKey", "sType": null, "doc": "A sort key of a query.", "fields": [
+      {"name": "field", "type": "const char*", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "fieldLength", "type": "size_t", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "descending", "type": "RfBool32", "array": null, "len": null, "nullable": false, "doc": ""}
+    ]},
+    {"kind": "struct", "name": "RfStoreQueryInfo", "sType": "RF_STRUCTURE_TYPE_STORE_QUERY_INFO", "doc": "A query for rfCreateStoreQuery: which records, in which order, which part.", "fields": [
+      {"name": "sType", "type": "RfStructureType", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "pNext", "type": "const void*", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "collection", "type": "const char*", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "collectionLength", "type": "size_t", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "pConditions", "type": "const RfStoreCondition*", "array": null, "len": "conditionCount", "nullable": true, "doc": "May be NULL when conditionCount is 0."},
+      {"name": "conditionCount", "type": "uint32_t", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "text", "type": "const char*", "array": null, "len": null, "nullable": false, "doc": "Text match: every word must be in one of textFields, in any case. Empty: no text match."},
+      {"name": "textLength", "type": "size_t", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "textFields", "type": "const char*", "array": null, "len": null, "nullable": false, "doc": "The fields the text is searched in, separated by commas."},
+      {"name": "textFieldsLength", "type": "size_t", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "pSortKeys", "type": "const RfStoreSortKey*", "array": null, "len": "sortKeyCount", "nullable": true, "doc": "Most important first; equal records are in key order. May be NULL when sortKeyCount is 0."},
+      {"name": "sortKeyCount", "type": "uint32_t", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "offset", "type": "uint32_t", "array": null, "len": null, "nullable": false, "doc": "Rows to skip."},
+      {"name": "limit", "type": "uint32_t", "array": null, "len": null, "nullable": false, "doc": "The most rows; 0: all."}
+    ]},
+    {"kind": "struct", "name": "RfStoreQueryState", "sType": null, "doc": "The size of a live query's result.", "fields": [
+      {"name": "rowCount", "type": "uint32_t", "array": null, "len": null, "nullable": false, "doc": "Rows (after offset and limit)."},
+      {"name": "total", "type": "uint32_t", "array": null, "len": null, "nullable": false, "doc": "Records that pass the conditions."},
+      {"name": "pendingChanges", "type": "uint32_t", "array": null, "len": null, "nullable": false, "doc": "Changes not taken with rfEnumerateStoreChanges yet."},
+      {"name": "version", "type": "uint64_t", "array": null, "len": null, "nullable": false, "doc": "Changes whenever the rows change."}
+    ]},
+    {"kind": "struct", "name": "RfStoreChange", "sType": null, "doc": "One change of a live query (rfEnumerateStoreChanges).", "fields": [
+      {"name": "kind", "type": "RfStoreChangeKind", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "index", "type": "uint32_t", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "toIndex", "type": "uint32_t", "array": null, "len": null, "nullable": false, "doc": "MOVE: where the row went."},
+      {"name": "key", "type": "RfValue", "array": null, "len": null, "nullable": false, "doc": "The record's key (a string is valid until the next rfEnumerateStoreChanges on the query)."}
+    ]},
+    {"kind": "struct", "name": "RfStoreViewInfo", "sType": "RF_STRUCTURE_TYPE_STORE_VIEW_INFO", "doc": "Where rfBindStoreQuery shows a query.", "fields": [
+      {"name": "sType", "type": "RfStructureType", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "pNext", "type": "const void*", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "kind", "type": "RfStoreViewKind", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "node", "type": "RfNode", "array": null, "len": null, "nullable": false, "doc": "DATA_GRID and TREE_VIEW: the widget."},
+      {"name": "path", "type": "const char*", "array": null, "len": null, "nullable": false, "doc": "LIST: the data list path."},
+      {"name": "pathLength", "type": "size_t", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "fields", "type": "const char*", "array": null, "len": null, "nullable": false, "doc": "DATA_GRID: the fields shown as columns, separated by commas; TREE_VIEW: 'label' or 'label,parent'."},
+      {"name": "fieldsLength", "type": "size_t", "array": null, "len": null, "nullable": false, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfCreateStore", "returns": "RfResult", "returnsNullable": false, "thread": "free", "read": false, "empty": false, "async": null, "feature": "store", "doc": "Make a store. The calling thread becomes its owner (call it on the UI thread). With a backend other than MEMORY, define the collections first: the saved records are read by the first call that uses the store after that (rfWriteStore, rfApplyStore, rfCreateStoreQuery). RF_ERROR_IO when the files cannot be used (rfGetLastError says why). See docs/guide/data-store.md.", "params": [
+      {"name": "pInfo", "type": "const RfStoreInfo*", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "pStore", "type": "RfStore*", "dir": "out", "len": null, "optional": false, "nullable": false, "life": null, "destroy": "rfDestroyStore", "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfDestroyStore", "returns": "RfResult", "returnsNullable": false, "thread": "owner", "read": false, "empty": false, "async": null, "feature": "store", "doc": "Wait until what was written is saved, then free the store. Destroy its queries first.", "params": [
+      {"name": "store", "type": "RfStore", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfDefineStoreCollection", "returns": "RfResult", "returnsNullable": false, "thread": "owner", "read": false, "empty": false, "async": null, "feature": "store", "doc": "Add a collection. RF_ERROR_INVALID_ARGUMENT for a name defined already or an index of a field that does not exist.", "params": [
+      {"name": "store", "type": "RfStore", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "pInfo", "type": "const RfStoreCollectionInfo*", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfWriteStore", "returns": "RfResult", "returnsNullable": false, "thread": "any", "read": false, "empty": false, "async": null, "feature": "store", "doc": "Commit a transaction. On the owner thread it is applied now (RF_ERROR_INVALID_ARGUMENT, and nothing of it is applied, when a write fails: a unique index, a value that does not fit, a patch of a missing record; rfGetLastError says why). From another thread it is queued and applied at the next rfApplyStore (RF_QUEUED).", "params": [
+      {"name": "store", "type": "RfStore", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "pInfo", "type": "const RfStoreWriteInfo*", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfApplyStore", "returns": "RfResult", "returnsNullable": false, "thread": "owner", "read": false, "empty": false, "async": null, "feature": "store", "doc": "Apply the transactions other threads queued, in order. Call it once per frame, before rfUpdate (whose views then follow the queries). The first call after the collections are defined also reads the saved records.", "params": [
+      {"name": "store", "type": "RfStore", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "pResult", "type": "RfStoreApplyResult*", "dir": "out", "len": null, "optional": true, "nullable": false, "life": null, "destroy": null, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfFlushStore", "returns": "RfResult", "returnsNullable": false, "thread": "owner", "read": false, "empty": false, "async": null, "feature": "store", "doc": "Wait until every committed change is on disk (fsync). Saving runs on its own thread; this is the only call that waits for it.", "params": [
+      {"name": "store", "type": "RfStore", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfCreateStoreQuery", "returns": "RfResult", "returnsNullable": false, "thread": "owner", "read": false, "empty": false, "async": null, "feature": "store", "doc": "Make a live query. Its rows follow every write; a write costs what it changed, not a new query. RF_ERROR_INVALID_ARGUMENT for an unknown collection or field.", "params": [
+      {"name": "store", "type": "RfStore", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "pInfo", "type": "const RfStoreQueryInfo*", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "pQuery", "type": "RfStoreQuery*", "dir": "out", "len": null, "optional": false, "nullable": false, "life": null, "destroy": "rfDestroyStoreQuery", "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfDestroyStoreQuery", "returns": "RfResult", "returnsNullable": false, "thread": "owner", "read": false, "empty": false, "async": null, "feature": "store", "doc": "Free a live query; its views stop following it.", "params": [
+      {"name": "query", "type": "RfStoreQuery", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfGetStoreQueryState", "returns": "RfResult", "returnsNullable": false, "thread": "owner", "read": true, "empty": false, "async": null, "feature": "store", "doc": "The number of rows of a live query and how many changes wait.", "params": [
+      {"name": "query", "type": "RfStoreQuery", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "pState", "type": "RfStoreQueryState*", "dir": "out", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfGetStoreValue", "returns": "RfResult", "returnsNullable": false, "thread": "owner", "read": true, "empty": false, "async": null, "feature": "store", "doc": "A field of a row of a live query; an empty field name gives the record's key. A string is valid until the next rfGetStoreValue on the query. RF_ERROR_INVALID_ARGUMENT for a row past the end or an unknown field.", "params": [
+      {"name": "query", "type": "RfStoreQuery", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "row", "type": "uint32_t", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "field", "type": "const char*", "dir": "in", "len": "fieldLength", "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "fieldLength", "type": "size_t", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "pValue", "type": "RfValue*", "dir": "out", "len": null, "optional": false, "nullable": false, "life": "next", "destroy": null, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfEnumerateStoreChanges", "returns": "RfResult", "returnsNullable": false, "thread": "owner", "read": false, "empty": false, "async": null, "feature": "store", "doc": "Take the changes of a live query's rows since the last call, in order. Two-call idiom: pass NULL to get the count, then an array (the changes given are taken; RF_INCOMPLETE when more wait).", "params": [
+      {"name": "query", "type": "RfStoreQuery", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "pCount", "type": "uint32_t*", "dir": "inout", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "pChanges", "type": "RfStoreChange*", "dir": "out", "len": "pCount", "optional": true, "nullable": false, "life": "next", "destroy": null, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfBindStoreQuery", "returns": "RfResult", "returnsNullable": false, "thread": "owner", "read": false, "empty": false, "async": null, "feature": "store", "doc": "Show a live query in a context: a data list, a data grid or a tree view. Each rfUpdate (and each frame of a window) applies the query's changes to it, touching only the rows that changed. The view stops when the query is destroyed.", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "query", "type": "RfStoreQuery", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "pInfo", "type": "const RfStoreViewInfo*", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""}
     ]},
     {"kind": "nodeType", "name": "node", "base": null, "doc": "Base of every UI node: CSS box model + flexbox.", "properties": [
       {"name": "display", "kind": "enum", "values": ["flex", "block", "grid", "none", "inline", "inline-block", "inline-flex", "inline-grid", "contents"], "default": "flex", "flags": ["layout"], "category": "Layout", "doc": "How the node lays out its children: flex (default), block (HTML normal flow), grid (CSS grid), none (removed from layout and painting). inline-block and inline lay out like block, inline-flex like flex, inline-grid like grid. contents: the children are laid out as children of the parent (a grid item can be inside it); the node gets the box around them, which shows its background and takes hover, but adds no padding, border or margin. Inline flow exists only inside a text node: every child of a text node that is not a span flows in the text like a word, whatever its display is."},

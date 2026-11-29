@@ -130,5 +130,18 @@ int setArg(asIScriptContext* context, asUINT arg, const RfFetchInfo& value, Hold
 int setArg(asIScriptContext* context, asUINT arg, const RfFetchEvent& value, Holder& holder);
 int setArg(asIScriptContext* context, asUINT arg, const RfSocketInfo& value, Holder& holder);
 int setArg(asIScriptContext* context, asUINT arg, const RfSocketEvent& value, Holder& holder);
+int setArg(asIScriptContext* context, asUINT arg, const RfStoreInfo& value, Holder& holder);
+int setArg(asIScriptContext* context, asUINT arg, const RfStoreField& value, Holder& holder);
+int setArg(asIScriptContext* context, asUINT arg, const RfStoreIndex& value, Holder& holder);
+int setArg(asIScriptContext* context, asUINT arg, const RfStoreCollectionInfo& value, Holder& holder);
+int setArg(asIScriptContext* context, asUINT arg, const RfStoreWrite& value, Holder& holder);
+int setArg(asIScriptContext* context, asUINT arg, const RfStoreWriteInfo& value, Holder& holder);
+int setArg(asIScriptContext* context, asUINT arg, const RfStoreApplyResult& value, Holder& holder);
+int setArg(asIScriptContext* context, asUINT arg, const RfStoreCondition& value, Holder& holder);
+int setArg(asIScriptContext* context, asUINT arg, const RfStoreSortKey& value, Holder& holder);
+int setArg(asIScriptContext* context, asUINT arg, const RfStoreQueryInfo& value, Holder& holder);
+int setArg(asIScriptContext* context, asUINT arg, const RfStoreQueryState& value, Holder& holder);
+int setArg(asIScriptContext* context, asUINT arg, const RfStoreChange& value, Holder& holder);
+int setArg(asIScriptContext* context, asUINT arg, const RfStoreViewInfo& value, Holder& holder);
 
 } // namespace rfas

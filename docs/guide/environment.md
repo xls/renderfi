@@ -90,6 +90,7 @@ This page lists every variable. The list is made from one table in the code (`rf
 |---|---|---|---|---|
 | `RF_SKIN` | `default`, `harbor`, `mono`, `slate`, `platform` | default | `rf_widgets::skin::set` | The showcase and the skins app: the widget skin. |
 | `RF_SKIN_FILE` | a path | not set | `rf_widgets::skin::set_file` | The skins app: a skin from a CSS file. The file loads again when it changes. |
+| `RF_STORE_DIR` | a path | `renderfi-store-sync` in the temporary folder | none | The store_sync example: the folder where it keeps its data. |
 | `RF_SYSTEM_FONTS` | `1` or `0` | 1 in the showcase, 0 in the skins app | `Ui::enable_system_fonts` | The showcase and the skins app: use the fonts of the system too (color emoji, other scripts). |
 | `RF_VERBOSE` | `1` or `0` | 0 | none | The modeler, the node graph and the terminal print what they do (the renderer, frame times). |
 

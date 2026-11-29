@@ -73,6 +73,11 @@ enum StructureType {
     RF_STRUCTURE_TYPE_FETCH_EVENT = 45,
     RF_STRUCTURE_TYPE_SOCKET_INFO = 46,
     RF_STRUCTURE_TYPE_SOCKET_EVENT = 47,
+    RF_STRUCTURE_TYPE_STORE_INFO = 48,
+    RF_STRUCTURE_TYPE_STORE_COLLECTION_INFO = 49,
+    RF_STRUCTURE_TYPE_STORE_WRITE_INFO = 50,
+    RF_STRUCTURE_TYPE_STORE_QUERY_INFO = 51,
+    RF_STRUCTURE_TYPE_STORE_VIEW_INFO = 52,
 }
 
 // Kind of an RfInputEvent.
@@ -595,6 +600,58 @@ enum SocketEventType {
     RF_SOCKET_EVENT_CLOSE = 6,
 }
 
+// Where a store is saved.
+enum StoreBackend {
+    RF_STORE_BACKEND_MEMORY = 0,
+    RF_STORE_BACKEND_LOG = 1,
+    RF_STORE_BACKEND_SQLITE = 2,
+    RF_STORE_BACKEND_INDEXED_DB = 3,
+}
+
+// What a field of a collection holds. Every field may also be empty (RF_VALUE_TYPE_NULL).
+enum StoreFieldKind {
+    RF_STORE_FIELD_KIND_BOOL = 0,
+    RF_STORE_FIELD_KIND_INT = 1,
+    RF_STORE_FIELD_KIND_FLOAT = 2,
+    RF_STORE_FIELD_KIND_TEXT = 3,
+    RF_STORE_FIELD_KIND_COLOR = 4,
+    RF_STORE_FIELD_KIND_ANY = 5,
+}
+
+// One write of rfWriteStore.
+enum StoreWriteKind {
+    RF_STORE_WRITE_PUT = 0,
+    RF_STORE_WRITE_PATCH = 1,
+    RF_STORE_WRITE_DELETE = 2,
+}
+
+// How a condition of a query compares a field with its value.
+enum StoreCompare {
+    RF_STORE_COMPARE_EQUAL = 0,
+    RF_STORE_COMPARE_NOT_EQUAL = 1,
+    RF_STORE_COMPARE_LESS = 2,
+    RF_STORE_COMPARE_LESS_OR_EQUAL = 3,
+    RF_STORE_COMPARE_GREATER = 4,
+    RF_STORE_COMPARE_GREATER_OR_EQUAL = 5,
+    RF_STORE_COMPARE_IS_NULL = 6,
+}
+
+// One change of a live query's rows. Apply them in order, like edits of an array.
+enum StoreChangeKind {
+    RF_STORE_CHANGE_INSERT = 0,
+    RF_STORE_CHANGE_REMOVE = 1,
+    RF_STORE_CHANGE_MOVE = 2,
+    RF_STORE_CHANGE_UPDATE = 3,
+    RF_STORE_CHANGE_RESET = 4,
+}
+
+// What rfBindStoreQuery shows a query in.
+enum StoreViewKind {
+    RF_STORE_VIEW_LIST = 0,
+    RF_STORE_VIEW_DATA_GRID = 1,
+    RF_STORE_VIEW_TREE_VIEW = 2,
+}
+
 typedef uint ModifierFlags;
 typedef uint PropertyFlags;
 typedef uint ChildSpaceFlags;
@@ -662,6 +719,7 @@ const FeatureFlags RF_FEATURE_QOI_BIT = 2097152;
 const FeatureFlags RF_FEATURE_PSD_BIT = 4194304;
 const FeatureFlags RF_FEATURE_HDR_BIT = 8388608;
 const FeatureFlags RF_FEATURE_DDS_BIT = 16777216;
+const FeatureFlags RF_FEATURE_STORE_BIT = 134217728;
 const FeatureFlags RF_FEATURE_CPU_RENDERER_BIT = 33554432;
 const FeatureFlags RF_FEATURE_NET_BIT = 67108864;
 const AppFlags RF_APP_HEADLESS_BIT = 4;
@@ -1079,6 +1137,8 @@ class Context {
     string storageGetKey(uint index);
     // How many keys the store has.
     uint storageGetCount();
+    // Show a live query in a context: a data list, a data grid or a tree view. Each rfUpdate (and each frame of a window) applies the query's changes to it, touching only the rows that changed. The view stops when the query is destroyed.
+    void bindStoreQuery(StoreQuery@ query, const StoreViewInfo &in info);
     // Register a script class of the calling module as the node type info.name (a native widget). Its methods are the callbacks (see NativeWidget); an optional `void create(Widget@)` runs for each new node. Registering the same name again (a hot reload) moves the existing nodes to the new class and keeps their fields.
     TypeId registerWidget(const TypeCreateInfo &in info, const string &in className);
 }
@@ -1262,6 +1322,28 @@ class InspectBuilder {
     void addVariable(const string &in name);
     // The part begun last is the accessibility node with this id (rfAccessBegin).
     void setAccessId(uint64 accessId);
+}
+
+// A local database: collections of records, live queries, transactions, saved on disk if asked. Owned by the thread that created it (the UI thread); rfWriteStore works from any thread. [own: caller, destroy: rfDestroyStore]
+class Store {
+    // Add a collection. RF_ERROR_INVALID_ARGUMENT for a name defined already or an index of a field that does not exist.
+    void defineCollection(const StoreCollectionInfo &in info);
+    // Commit a transaction. On the owner thread it is applied now (RF_ERROR_INVALID_ARGUMENT, and nothing of it is applied, when a write fails: a unique index, a value that does not fit, a patch of a missing record; rfGetLastError says why). From another thread it is queued and applied at the next rfApplyStore (RF_QUEUED).
+    void write(const StoreWriteInfo &in info);
+    // Apply the transactions other threads queued, in order. Call it once per frame, before rfUpdate (whose views then follow the queries). The first call after the collections are defined also reads the saved records.
+    StoreApplyResult apply();
+    // Wait until every committed change is on disk (fsync). Saving runs on its own thread; this is the only call that waits for it.
+    void flush();
+}
+
+// A live query of a store: its rows follow every write, and it lists what changed (rfEnumerateStoreChanges). Owned by the store's thread. [own: caller, destroy: rfDestroyStoreQuery]
+class StoreQuery {
+    // The number of rows of a live query and how many changes wait.
+    StoreQueryState getState();
+    // A field of a row of a live query; an empty field name gives the record's key. A string is valid until the next rfGetStoreValue on the query. RF_ERROR_INVALID_ARGUMENT for a row past the end or an unknown field.
+    Value getStoreValue(uint row, const string &in field);
+    // Take the changes of a live query's rows since the last call, in order. Two-call idiom: pass NULL to get the count, then an array (the changes given are taken; RF_INCOMPLETE when more wait).
+    array<StoreChange>@ enumerateStoreChanges();
 }
 
 // Generational node handle. 0 is the null node; a destroyed node's handle stays invalid forever. [own: weak]
@@ -2418,6 +2500,162 @@ class SocketEvent {
     SocketEvent();
     SocketEvent(const SocketEvent &in other);
     SocketEvent &opAssign(const SocketEvent &in other);
+}
+
+// How rfCreateStore makes a store.
+class StoreInfo {
+    StoreBackend backend;
+    // The folder (LOG), the file (SQLITE) or the database name (INDEXED_DB).
+    string path;
+    StoreInfo();
+    StoreInfo(const StoreInfo &in other);
+    StoreInfo &opAssign(const StoreInfo &in other);
+}
+
+// One field of a collection.
+class StoreField {
+    string name;
+    StoreFieldKind kind;
+    StoreField();
+    StoreField(const StoreField &in other);
+    StoreField &opAssign(const StoreField &in other);
+}
+
+// An index of a collection.
+class StoreIndex {
+    // The field names, separated by commas: 'status' or 'status,order' (a compound index).
+    string fields;
+    // No two records may have the same values in these fields.
+    bool unique;
+    StoreIndex();
+    StoreIndex(const StoreIndex &in other);
+    StoreIndex &opAssign(const StoreIndex &in other);
+}
+
+// A collection for rfDefineStoreCollection.
+class StoreCollectionInfo {
+    string name;
+    array<StoreField>@ fields;
+    // May be NULL when indexCount is 0.
+    array<StoreIndex>@ indexes;
+    StoreCollectionInfo();
+    StoreCollectionInfo(const StoreCollectionInfo &in other);
+    StoreCollectionInfo &opAssign(const StoreCollectionInfo &in other);
+}
+
+// One write of a transaction.
+class StoreWrite {
+    StoreWriteKind kind;
+    string collection;
+    // The record key: an INT or a STRING.
+    Value key;
+    // PUT and PATCH: the field values (NULL when fieldCount is 0).
+    array<Field>@ fields;
+    StoreWrite();
+    StoreWrite(const StoreWrite &in other);
+    StoreWrite &opAssign(const StoreWrite &in other);
+}
+
+// A transaction for rfWriteStore: its writes happen together or not at all.
+class StoreWriteInfo {
+    array<StoreWrite>@ writes;
+    // Who made it, for the app's own bookkeeping: 0 the user (local), 1 a server, 2 undo; your own numbers from 100 on.
+    uint origin;
+    StoreWriteInfo();
+    StoreWriteInfo(const StoreWriteInfo &in other);
+    StoreWriteInfo &opAssign(const StoreWriteInfo &in other);
+}
+
+// What rfApplyStore did.
+class StoreApplyResult {
+    // Transactions applied.
+    uint committed;
+    // Records changed.
+    uint changes;
+    // Transactions refused (rfGetLastError says why the last one was).
+    uint errors;
+    StoreApplyResult();
+    StoreApplyResult(uint committed, uint changes, uint errors);
+}
+
+// A condition of a query: field compare value. All conditions must hold.
+class StoreCondition {
+    string field;
+    StoreCompare compare;
+    Value value;
+    StoreCondition();
+    StoreCondition(const StoreCondition &in other);
+    StoreCondition &opAssign(const StoreCondition &in other);
+}
+
+// A sort key of a query.
+class StoreSortKey {
+    string field;
+    bool descending;
+    StoreSortKey();
+    StoreSortKey(const StoreSortKey &in other);
+    StoreSortKey &opAssign(const StoreSortKey &in other);
+}
+
+// A query for rfCreateStoreQuery: which records, in which order, which part.
+class StoreQueryInfo {
+    string collection;
+    // May be NULL when conditionCount is 0.
+    array<StoreCondition>@ conditions;
+    // Text match: every word must be in one of textFields, in any case. Empty: no text match.
+    string text;
+    // The fields the text is searched in, separated by commas.
+    string textFields;
+    // Most important first; equal records are in key order. May be NULL when sortKeyCount is 0.
+    array<StoreSortKey>@ sortKeys;
+    // Rows to skip.
+    uint offset;
+    // The most rows; 0: all.
+    uint limit;
+    StoreQueryInfo();
+    StoreQueryInfo(const StoreQueryInfo &in other);
+    StoreQueryInfo &opAssign(const StoreQueryInfo &in other);
+}
+
+// The size of a live query's result.
+class StoreQueryState {
+    // Rows (after offset and limit).
+    uint rowCount;
+    // Records that pass the conditions.
+    uint total;
+    // Changes not taken with rfEnumerateStoreChanges yet.
+    uint pendingChanges;
+    // Changes whenever the rows change.
+    uint64 version;
+    StoreQueryState();
+    StoreQueryState(uint rowCount, uint total, uint pendingChanges, uint64 version);
+}
+
+// One change of a live query (rfEnumerateStoreChanges).
+class StoreChange {
+    StoreChangeKind kind;
+    uint index;
+    // MOVE: where the row went.
+    uint toIndex;
+    // The record's key (a string is valid until the next rfEnumerateStoreChanges on the query).
+    Value key;
+    StoreChange();
+    StoreChange(const StoreChange &in other);
+    StoreChange &opAssign(const StoreChange &in other);
+}
+
+// Where rfBindStoreQuery shows a query.
+class StoreViewInfo {
+    StoreViewKind kind;
+    // DATA_GRID and TREE_VIEW: the widget.
+    Node node;
+    // LIST: the data list path.
+    string path;
+    // DATA_GRID: the fields shown as columns, separated by commas; TREE_VIEW: 'label' or 'label,parent'.
+    string fields;
+    StoreViewInfo();
+    StoreViewInfo(const StoreViewInfo &in other);
+    StoreViewInfo &opAssign(const StoreViewInfo &in other);
 }
 
 // The methods a native widget class may have (see Context.registerWidget). All are optional.

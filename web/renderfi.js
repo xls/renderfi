@@ -76,6 +76,27 @@ export async function instantiate(wasm, host) {
     (d) => gpu().device.createBuffer(d),
   ];
 
+  // IndexedDB of rf-store: id -> a promise of the database; writes are
+  // chained on it, so they happen in order and after the open
+  const idb = {};
+  const idbWrite = (id, bytes, replace) => {
+    idb[id] = (idb[id] ?? Promise.resolve(null)).then(
+      (db) =>
+        new Promise((resolve) => {
+          if (!db) return resolve(db);
+          const tx = db.transaction("frames", "readwrite");
+          const store = tx.objectStore("frames");
+          if (replace) store.clear();
+          store.add(bytes.buffer);
+          tx.oncomplete = () => resolve(db);
+          tx.onerror = tx.onabort = () => {
+            host.log(2, `renderfi: IndexedDB: ${tx.error}`);
+            resolve(db);
+          };
+        }),
+    );
+  };
+
   const env = {
     // the clock (crates/rf-util/src/time.rs)
     rf_now: () => host.now(),
@@ -122,6 +143,49 @@ export async function instantiate(wasm, host) {
 
     // rf-net (crates/rf-net/src/web.rs): fetch, WebSocket, localStorage
     ...netImports({ memory, text, give, giveText, exports: () => exports, host }),
+    // IndexedDB (crates/rf-store/src/persist/web.rs): one database of
+    // frames per store, written in order; a page without IndexedDB loads
+    // and saves nothing
+    rf_store_idb_open: (id, ptr, len) => {
+      const name = text(ptr, len);
+      const open = new Promise((resolve, reject) => {
+        if (typeof indexedDB === "undefined") return resolve(null);
+        const req = indexedDB.open(name, 1);
+        req.onupgradeneeded = () => req.result.createObjectStore("frames", { autoIncrement: true });
+        req.onsuccess = () => resolve(req.result);
+        req.onerror = () => reject(req.error);
+      });
+      idb[id] = open;
+      open
+        .then(
+          (db) =>
+            new Promise((resolve, reject) => {
+              if (!db) return resolve(new Uint8Array(0));
+              const req = db.transaction("frames").objectStore("frames").getAll();
+              req.onsuccess = () => {
+                const parts = req.result.map((b) => new Uint8Array(b));
+                const all = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
+                let at = 0;
+                for (const p of parts) {
+                  all.set(p, at);
+                  at += p.length;
+                }
+                resolve(all);
+              };
+              req.onerror = () => reject(req.error);
+            }),
+        )
+        .then((bytes) => {
+          const [p, n] = give(bytes);
+          exports.rf_store_idb_loaded(id, 1, p, n);
+        })
+        .catch((error) => {
+          const [p, n] = giveText(String(error?.message ?? error));
+          exports.rf_store_idb_loaded(id, 0, p, n);
+        });
+    },
+    rf_store_idb_append: (id, ptr, len) => idbWrite(id, memory().slice(ptr, ptr + len), false),
+    rf_store_idb_replace: (id, ptr, len) => idbWrite(id, memory().slice(ptr, ptr + len), true),
 
     // WebGPU (crates/rf-webgpu/src/js.rs)
     rf_gpu_create: (kind, ptr, len) => keep(makers[kind](JSON.parse(text(ptr, len), revive))),

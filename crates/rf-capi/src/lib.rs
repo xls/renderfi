@@ -42,6 +42,8 @@ mod owner;
 mod reads;
 mod scene;
 mod schema;
+#[cfg(feature = "store")]
+mod store;
 mod undo;
 
 use generated::*;
@@ -168,6 +170,9 @@ struct CContext {
     /// Events and kept values of the data grids (grid.rs). Owner thread only.
     #[cfg(feature = "widgets")]
     grids: UnsafeCell<grid::Grids>,
+    /// Live queries shown in this context (store.rs). Owner thread only.
+    #[cfg(feature = "store")]
+    store_views: UnsafeCell<store::Views>,
 }
 
 // Only the owner thread touches `ui`; everything else is thread safe.
@@ -601,6 +606,8 @@ fn ui_input(c: &CContext, ui: &mut Ui, input: Input) -> Vec<Action> {
 fn before_update(c: &CContext, ui: &mut Ui) {
     c.forget_returned_actions();
     lsp::update(c as *const CContext as RfContext, ui);
+    #[cfg(feature = "store")]
+    store::sync_views(c, ui);
 }
 
 /// After every update of a context (rfUpdate, a window's draw): the widgets
@@ -690,6 +697,8 @@ pub unsafe extern "C" fn rfCreateContext(pCreateInfo: *const RfContextCreateInfo
             undo: Default::default(),
             #[cfg(feature = "widgets")]
             grids: Default::default(),
+            #[cfg(feature = "store")]
+            store_views: Default::default(),
         });
         unsafe { *pContext = Box::into_raw(c) as RfContext };
         RF_SUCCESS
@@ -2403,6 +2412,7 @@ pub unsafe extern "C" fn rfGetProcAddress(name: *const c_char, nameLength: usize
 fn features() -> RfFeatureFlags {
     let own = [
         (cfg!(feature = "widgets"), RF_FEATURE_WIDGETS_BIT),
+        (cfg!(feature = "store"), RF_FEATURE_STORE_BIT),
         (cfg!(feature = "code-editor"), RF_FEATURE_CODE_EDITOR_BIT),
         (cfg!(feature = "lsp"), RF_FEATURE_LANGUAGE_SERVER_BIT),
         (cfg!(feature = "net"), RF_FEATURE_NET_BIT),
@@ -2497,6 +2507,8 @@ pub use kit::*;
 pub use owner::*;
 pub use scene::*;
 pub use undo::*;
+#[cfg(feature = "store")]
+pub use store::*;
 crate::rf_check_signatures!();
 crate::rf_proc_table!();
 
