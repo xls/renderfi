@@ -671,22 +671,24 @@ The same from Python:
 
 ```python
 # from: examples/python/guide.py#py-bulk
-def bulk(ctx, parent):
+def bulk(ui, parent):
     """Bulk set: CSS text for a node, and many typed properties of a node in one call.
     Each call is checked first, so a bad part changes nothing."""
-    card = make(ctx, parent, "box", classes="panel wide", css="padding: 8px 16px; margin: 0 auto")
-    css, n = rf.utf8("color: #ffa040; flex: 1")  # like the style attribute of HTML
-    check(lib.rfSetStyle(ctx, card, css, n))
-    bad, n = rf.utf8("color: #ff0000; width: wide")
-    assert lib.rfSetStyle(ctx, card, bad, n) == rf.RF_ERROR_INVALID_ARGUMENT  # the color stays
+    card = make(ui, parent, "box", classes="panel wide", css="padding: 8px 16px; margin: 0 auto")
+    card.set_style("color: #ffa040; flex: 1")  # like the style attribute of HTML
+    try:
+        card.set_style("color: #ff0000; width: wide")
+    except rf.RenderFiError as e:
+        assert e.code == rf.RF_ERROR_INVALID_ARGUMENT  # the color stays
+    keep = [rf.string_value("0.9"), rf.string_value("open.card")]  # the values hold their bytes
     props = (rf.RfPropertyValue * 2)()  # a property by name, or by atom when `property` is not 0
     for p in props:
         p.sType = rf.RF_STRUCTURE_TYPE_PROPERTY_VALUE
     props[0].name, props[0].nameLength = rf.chars("opacity")
-    props[0].value = value("0.9")
-    props[1].property = rf.atom(lib, ctx, "on-click")
-    props[1].value = value("open.card")
-    check(lib.rfSetProperties(ctx, card, props, 2))
+    props[0].value = keep[0]
+    props[1].property = ui.atom("on-click")
+    props[1].value = keep[1]
+    card.set_properties(props)  # a list or a ctypes array; the count is filled in
     return card
 ```
 
@@ -785,11 +787,11 @@ class Cart(rf.Model):
     qty = rf.signal("cart.qty", 2)
     total = rf.signal("cart.total")  # a computed signal: see below
 
-def signals(ctx):
-    cart = Cart(lib, ctx)
+def signals(ui):
+    cart = Cart(ui)
     # a value that follows from other values is a computed signal: an expression,
     # with no code and no list of dependencies
-    rf.set_computed(lib, ctx, "cart.total", "cart.price * cart.qty")
+    ui.data.set_computed("cart.total", "cart.price * cart.qty")
     saves = []
 
     @cart.watch("cart.total")  # a watch: for work outside the UI (save, send)
@@ -798,7 +800,7 @@ def signals(ctx):
 
     cart.qty = 4
     assert cart.total == 10, cart.total  # true at once: computed when it is read
-    check(lib.rfUpdate(ctx, 480.0, 300.0))  # the readers follow here, and the watch runs once
+    ui.update(480.0, 300.0)  # the readers follow here, and the watch runs once
     assert saves == [10], saves
     cart.close()
 ```
@@ -853,8 +855,10 @@ The rules are the same in every language: a value that follows from other values
 
 ```cpp
 // from: examples/cpp/guide.cpp#cpp-setup
-// rf::Context owns the RfContext. Methods are the C functions without the "rf"
-// prefix and the context argument. A negative RfResult throws rf::Error.
+// rf::Context owns the RfContext. Its methods are the C functions of the group
+// `ui` without "rf" and the context argument; its parts are members (ui.styles,
+// ui.data, ui.engine.plugins). A node is an rf::Node with methods of its own.
+// A negative RfResult throws rf::Error.
 static const char* MARKUP =
     "<box style='flex-direction: column; gap: 8; padding: 16; background-color: #1d1f23; color: #d8dbe0'>"
     "  <style> .btn { align-self: flex-start; padding: 6 14; border-radius: 4; background-color: #383b42 } </style>"
@@ -864,10 +868,10 @@ static const char* MARKUP =
     "</box>";
 
 // rf::value makes an RfValue. A string value points at your bytes: keep them alive during the call.
-static void setup(rf::Context& ui, RfNode& root, RfNode& button) {
+static void setup(rf::Context& ui, rf::Node& root, rf::Node& button) {
     root = ui.loadMarkup(MARKUP);  // throws rf::Error with the parse problems
     ui.setRoot(root);
-    ui.setStylesheet("theme", ".btn:hover { background-color: #454953 }");
+    ui.styles.set("theme", ".btn:hover { background-color: #454953 }");
 
     // the state is in signals: the markup reads them in braces
     rf::setSignal(ui, "title", "Hello from C++");
@@ -880,16 +884,15 @@ static void setup(rf::Context& ui, RfNode& root, RfNode& button) {
     list.pathLength = 5;
     list.pRows = rows;
     list.rowCount = 2;
-    ui.writeSignals(&list, 1);
+    ui.data.write(&list, 1);
 
     // markup gives no handles to its nodes: keep the handles of nodes you make yourself
-    auto set = [&](RfNode node, const char* prop, std::string_view text) {
-        RfValue v = rf::value(text);
-        ui.setProperty(node, ui.atom(prop), &v);
+    auto set = [&](rf::Node node, const char* prop, std::string_view text) {
+        node.set(prop, rf::value(text));  // the property by its name, or by its atom
     };
     // one call makes a node with its parent, classes and text (RfNodeCreateInfo has more: id, CSS, properties)
     // (rf::NodeCreateInfo: sType is set, the strings are std::string_view, an empty one is none)
-    auto make = [&](RfNode parent, std::string_view type, std::string_view classes, std::string_view text) {
+    auto make = [&](rf::Node parent, std::string_view type, std::string_view classes, std::string_view text) {
         return ui.createNode({.typeName = type, .parent = parent, .classes = classes, .text = text});
     };
     button = make(root, "box", "btn", {});
@@ -901,9 +904,9 @@ static void setup(rf::Context& ui, RfNode& root, RfNode& button) {
 ```cpp
 // from: examples/cpp/guide.cpp#cpp-input
 // Click a node like a user, then read the actions it caused.
-static int click(rf::Context& ui, RfNode node, std::string_view expect) {
+static int click(rf::Context& ui, rf::Node node, std::string_view expect) {
     ui.update(480, 300);  // input needs a layout
-    RfRect r = ui.getLayout(node);  // out parameters became return values
+    RfRect r = node.layout();  // out parameters became return values
     float x = r.x + r.width / 2, y = r.y + r.height / 2;
     ui.input({.type = RF_INPUT_POINTER_MOVE, .x = x, .y = y});
     ui.input({.type = RF_INPUT_POINTER_DOWN, .x = x, .y = y, .button = RF_POINTER_BUTTON_PRIMARY});
@@ -929,26 +932,26 @@ static void draw(rf::Context& ui) {
     cmds[0].verb = RF_DRAW_VERB_MOVE_TO;  cmds[0].v[1] = 50;
     cmds[1].verb = RF_DRAW_VERB_CUBIC_TO; cmds[1].v[0] = 80; cmds[1].v[1] = 50; cmds[1].v[2] = 120; cmds[1].v[3] = 5; cmds[1].v[4] = 300; cmds[1].v[5] = 10;
     cmds[2].verb = RF_DRAW_VERB_STROKE;   cmds[2].color = 0xFF4A8CFF; cmds[2].v[0] = 2;
-    ui.setDrawing("plot", cmds, 3);
+    ui.assets.setDrawing("plot", cmds, 3);
     uint32_t pixels[4] = {0xFFFF0000, 0xFF00FF00, 0xFF0000FF, 0xFFFFFFFF};
-    ui.setImage("dots", 2, 2, pixels, 4);
+    ui.assets.setImage("dots", 2, 2, pixels, 4);
 }
 ```
 
 ```cpp
 // from: examples/cpp/guide.cpp#cpp-tree
 // Read the tree back. Lists come back as std::vector, text as std::string_view
-// (valid until the next text call), and "not there" as node 0.
+// (valid until the next text call), and "not there" as node 0 (`if (node)` is false).
 static size_t read_tree(rf::Context& ui) {
     ui.update(480, 300);  // boxes and computed values come from the last update
-    std::vector<RfNode> rows = ui.querySelectorAll(0, "repeat > text");  // 0: the whole tree
-    for (RfNode row : rows) {
-        std::string_view text = ui.getText(row);
-        RfNodeBox box = ui.getNodeBox(row).value();  // no value (RF_EMPTY) for a node that is not laid out
+    std::vector<rf::Node> rows = ui.querySelectorAll("repeat > text");  // the whole tree; node.querySelectorAll: below a node
+    for (rf::Node row : rows) {
+        std::string_view text = row.text();
+        RfNodeBox box = row.box().value();  // no value (RF_EMPTY) for a node that is not laid out
         std::printf("%.*s at %.0f,%.0f\n", (int)text.size(), text.data(), box.borderBox.x, box.borderBox.y);
     }
-    RfNode list = ui.getParent(rows.at(0));
-    std::printf("the list has %u children\n", ui.getChildCount(list));
+    rf::Node list = rows.at(0).parent();
+    std::printf("the list has %u children\n", list.childCount());
     return rows.size();
 }
 ```
@@ -957,7 +960,7 @@ static size_t read_tree(rf::Context& ui) {
 // from: examples/cpp/guide.cpp#cpp-thread
 // Another thread may call the functions marked `any` in the spec. Its changes are
 // queued, and applied together at the next update() on the owner thread.
-static void add_from_thread(rf::Context& ui, RfNode parent) {
+static void add_from_thread(rf::Context& ui, rf::Node parent) {
     std::thread([&ui, parent] {
         // the handle is valid at once; the node is queued (RF_QUEUED)
         ui.createNode({.typeName = "text", .parent = parent, .text = "added from a worker thread"});
@@ -1007,15 +1010,14 @@ Build and run: `scripts/build_cpp_example.sh` for `examples/cpp/hello.cpp`, or `
 def marks():
     """The helpers made from the spec's marks: a context freed by `with`, None
     for RF_EMPTY, and a future for an answer that comes later."""
-    info = rf.RfContextCreateInfo(apiVersion=rf.RF_HEADER_VERSION, loadDefaultFonts=0)
-    with rf.create_context(lib, info) as ctx:  # rfDestroyContext at the end of the block
-        assert rf.get_root(lib, ctx) is None  # no root yet: RF_EMPTY
+    with rf.Context(lib, load_default_fonts=False) as ui:  # rfDestroyContext at the end of the block
+        assert ui.get_root() is None  # no root yet: RF_EMPTY
         pending = rf.Pending()
-        due = pending.set_timer(lib, ctx, "tick", 1, 0)  # no asyncio loop runs: a concurrent future
+        due = pending.set_timer(lib, ui.handle, "tick", 1, 0)  # no asyncio loop runs: a concurrent future
         while not due.done():
             time.sleep(0.005)
-            check(lib.rfUpdate(ctx, 100.0, 100.0))  # rfUpdate queues the timer's action
-            while (action := rf.next_action(lib, ctx)) is not None:
+            ui.update(100.0, 100.0)  # update queues the timer's action
+            while (action := ui.next_action()) is not None:
                 pending.feed(action)  # the answer completes the future
         return due.result().texts["name"]
 ```
@@ -1028,40 +1030,16 @@ import renderfi as rf
 lib_name = {"darwin": "librenderfi_c.dylib", "win32": "renderfi_c.dll"}.get(sys.platform, "librenderfi_c.so")
 lib = rf.load(os.path.join(root_dir, "target", "release", lib_name))  # every function has its types
 
-def check(result):
-    """Negative results are errors. rfGetLastError has the details of a parse error."""
-    if result < 0:
-        raise RuntimeError(f"renderfi call failed: {result}")
-    return result
-
-keep = []  # ctypes does not keep the bytes of a string value alive: hold them here
-
-def value(text):
-    v = rf.string_value(text)
-    keep.append(v)
-    return v
-
-def field(name, text):
-    f = rf.RfField(name=name, value=value(text))  # a str sets the pointer and the length
-    keep.append(f)  # it holds the bytes of name
-    return f
-
-def set_property(ctx, node, prop, text):
-    check(lib.rfSetProperty(ctx, node, rf.atom(lib, ctx, prop), ctypes.byref(value(text))))
-
-def make(ctx, parent, type_name, classes=None, css=None, text=None):
+def make(ui, parent, type_name, classes=None, css=None, text=None):
     """A node with its place and looks in one call. parent 0: no parent. None: not set."""
-    ci = rf.RfNodeCreateInfo(sType=rf.RF_STRUCTURE_TYPE_NODE_CREATE_INFO, parent=parent)
-    ci.typeName, ci.typeNameLength = rf.chars(type_name)
+    ci = rf.RfNodeCreateInfo(parent=rf.handle_of(parent), typeName=type_name)  # a str sets the pointer and the length
     if classes is not None:
-        ci.classes, ci.classesLength = rf.chars(classes)
+        ci.classes = classes
     if css is not None:
-        ci.style, ci.styleLength = rf.chars(css)
+        ci.style = css
     if text is not None:
-        ci.text, ci.textLength = rf.chars(text)
-    node = rf.RfNode()
-    check(lib.rfCreateNode(ctx, ctypes.byref(ci), ctypes.byref(node)))
-    return node
+        ci.text = text
+    return ui.create_node(ci)  # a Node
 ```
 
 ```python
@@ -1075,90 +1053,64 @@ MARKUP = """
 </box>
 """
 
-def setup(ctx):
+def setup(ui):
     """Load markup, style it, fill its data, and add a button made in code."""
-    root = rf.RfNode()
-    p, n = rf.utf8(MARKUP)
-    if lib.rfLoadMarkup(ctx, p, n, ctypes.byref(root)) != rf.RF_SUCCESS:
-        raise RuntimeError("markup: " + rf.last_error(lib, ctx))
-    check(lib.rfSetRoot(ctx, root))
-
-    name, css = rf.utf8("theme"), rf.utf8(".btn:hover { background-color: #454953 }")
-    check(lib.rfSetStylesheet(ctx, name[0], name[1], css[0], css[1]))
+    root = ui.load_markup(MARKUP)  # a negative result raises rf.RenderFiError with the parse problems
+    ui.set_root(root)
+    ui.styles.set("theme", ".btn:hover { background-color: #454953 }")
 
     # the state is in signals: the markup reads them in braces
-    rf.set_signal(lib, ctx, "title", "Hello from Python")
-    rf.set_list(lib, ctx, "files", [("a", {"name": "main.py"}), ("b", {"name": "renderfi.py"})])
+    ui.data.set("title", "Hello from Python")
+    ui.data.set_list("files", [("a", {"name": "main.py"}), ("b", {"name": "renderfi.py"})])
 
-    # markup gives no handles to its nodes: keep the handles of nodes you make yourself
-    button = make(ctx, root, "box", classes="btn")
-    set_property(ctx, button, "on-click", "go")
-    make(ctx, button, "text", text="Go")
+    # markup gives no handles to its nodes: keep the nodes you make yourself
+    button = make(ui, root, "box", classes="btn")
+    button.set("on-click", "go")  # a property by its name; a str, number or bool is the value
+    make(ui, button, "text", text="Go")
     return root, button
 ```
 
 ```python
 # from: examples/python/guide.py#py-input
-def click(ctx, node):
+def click(ui, node):
     """Click a node like a user. Returns the names of the actions it caused."""
-    check(lib.rfUpdate(ctx, 480.0, 300.0))  # input needs a layout
-    r = rf.RfRect()
-    check(lib.rfGetLayout(ctx, node, ctypes.byref(r)))
+    ui.update(480.0, 300.0)  # input needs a layout
+    r = node.layout()  # an out parameter is the return value
     e = rf.RfInputEvent()
     e.x, e.y = r.x + r.width / 2, r.y + r.height / 2
     for kind in (rf.RF_INPUT_POINTER_MOVE, rf.RF_INPUT_POINTER_DOWN, rf.RF_INPUT_POINTER_UP):
         e.type = kind
-        check(lib.rfInput(ctx, ctypes.byref(e)))
+        ui.input(e)
     names = []
-    a = rf.RfAction()
-    while lib.rfNextAction(ctx, ctypes.byref(a)) == rf.RF_SUCCESS:  # RF_EMPTY when done
+    while (a := ui.next_action()) is not None:  # None: RF_EMPTY, no more actions
         names.append(ctypes.string_at(a.name, a.nameLength).decode())  # copy: valid until the next input or update
     return names
 ```
 
 ```python
 # from: examples/python/guide.py#py-draw
-def draw(ctx):
+def draw(ui):
     """A canvas takes draw commands. An image takes premultiplied 0xAARRGGBB pixels."""
-    cmds = (rf.RfDrawCommand * 3)()
+    cmds = [rf.RfDrawCommand() for _ in range(3)]
     cmds[0].verb, cmds[0].v[0], cmds[0].v[1] = rf.RF_DRAW_VERB_MOVE_TO, 0, 50
     cmds[1].verb = rf.RF_DRAW_VERB_CUBIC_TO
     for i, v in enumerate([80, 50, 120, 5, 300, 10]):
         cmds[1].v[i] = v
     cmds[2].verb, cmds[2].color, cmds[2].v[0] = rf.RF_DRAW_VERB_STROKE, 0xFF4A8CFF, 2
-    name = rf.utf8("plot")
-    check(lib.rfSetDrawing(ctx, name[0], name[1], cmds, 3))
-    pixels = (ctypes.c_uint32 * 4)(0xFFFF0000, 0xFF00FF00, 0xFF0000FF, 0xFFFFFFFF)
-    dots = rf.utf8("dots")
-    check(lib.rfSetImage(ctx, dots[0], dots[1], 2, 2, pixels, 4))
+    ui.assets.set_drawing("plot", cmds)
+    ui.assets.set_image("dots", 2, 2, [0xFFFF0000, 0xFF00FF00, 0xFF0000FF, 0xFFFFFFFF])
 ```
 
 Reading the tree: the two-call idiom, and text copied out at once.
 
 ```python
 # from: examples/python/guide.py#py-tree
-def query_all(ctx, selector, scope=0):
-    """The nodes that match a CSS selector, with the two-call idiom: count, then fill."""
-    p, n = rf.utf8(selector)
-    count = ctypes.c_uint32()
-    check(lib.rfQuerySelectorAll(ctx, scope, p, n, ctypes.byref(count), None))
-    nodes = (rf.RfNode * count.value)()
-    check(lib.rfQuerySelectorAll(ctx, scope, p, n, ctypes.byref(count), nodes))
-    return list(nodes[:count.value])
-
-def text_of(ctx, node):
-    p, n = ctypes.POINTER(ctypes.c_char)(), ctypes.c_size_t()
-    check(lib.rfGetText(ctx, node, ctypes.byref(p), ctypes.byref(n)))
-    return ctypes.string_at(p, n.value).decode()  # copy: valid until the next text call
-
-def read_tree(ctx):
-    check(lib.rfUpdate(ctx, 480.0, 300.0))  # boxes and computed values come from the last update
-    rows = query_all(ctx, "repeat > text")
-    box = rf.RfNodeBox()  # extensible structs are made with their sType set
-    check(lib.rfGetNodeBox(ctx, rows[0], ctypes.byref(box)))
-    parent = rf.RfNode()
-    check(lib.rfGetParent(ctx, rows[0], ctypes.byref(parent)))
-    return [text_of(ctx, r) for r in rows], box.borderBox.y, parent.value
+def read_tree(ui):
+    ui.update(480.0, 300.0)  # boxes and computed values come from the last update
+    rows = ui.query_selector_all("repeat > text")  # a list of Node; row.query_selector_all: below a node
+    box = rows[0].box()  # None (RF_EMPTY) for a node that is not laid out
+    parent = rows[0].parent()
+    return [r.text() for r in rows], box.borderBox.y, parent  # text is copied into a str
 ```
 
 A wrapper object per node, dropped when its node is destroyed. Keep the ctypes callback object alive as long as the context.
@@ -1177,29 +1129,26 @@ def nodes_destroyed(user_data, nodes, count):
     for i in range(count):
         wrappers.pop(nodes[i].userData or 0, None)  # the node is gone: drop its wrapper
 
-def wrap(ctx, node):
+def wrap(node):
     w = Wrapper(node)
     wrappers[id(w)] = w
-    check(lib.rfSetNodeUserData(ctx, node, id(w)))  # a pointer-sized value: here the object's id
+    node.set_user_data(id(w))  # a pointer-sized value: here the object's id
     return w
 
-def wrapper_of(ctx, node):
+def wrapper_of(ui, node):
     data = ctypes.c_void_p()
-    check(lib.rfGetNodeUserData(ctx, node, ctypes.byref(data)))
+    rf._ok(lib, ui.handle, lib.rfGetNodeUserData(ui.handle, node.handle, ctypes.byref(data)), "rfGetNodeUserData")  # the raw layer
     return wrappers.get(data.value or 0)
 ```
 
 ```python
 # from: examples/python/guide.py#py-thread
-def add_from_thread(ctx, parent):
+def add_from_thread(ui, parent):
     """Another thread may call the functions marked `any` in the spec. Its changes are
-    queued, and applied together at the next rfUpdate on the owner thread."""
+    queued, and applied together at the next update on the owner thread."""
     def work():
-        ci = rf.RfNodeCreateInfo(sType=rf.RF_STRUCTURE_TYPE_NODE_CREATE_INFO, parent=parent)
-        ci.typeName, ci.typeNameLength = rf.chars("text")
-        ci.text, ci.textLength = rf.chars("added from a worker thread")
-        text = rf.RfNode()  # the handle is valid at once
-        assert lib.rfCreateNode(ctx, ctypes.byref(ci), ctypes.byref(text)) == rf.RF_QUEUED
+        ci = rf.RfNodeCreateInfo(parent=parent.handle, typeName="text", text="added from a worker thread")
+        ui.create_node(ci)  # the node is valid at once (RF_QUEUED)
     t = threading.Thread(target=work)
     t.start()
     t.join()
@@ -1370,8 +1319,7 @@ int main() {
         std::printf("window open, drawn by the %s\n", window.getState().gpu ? "GPU" : "CPU");
 
         auto set_text = [&](const char* id, const std::string& text) {
-            RfValue v = rf::value(text);
-            ui.setProperty(ui.getNodeById(id), ui.atom("text"), &v);
+            ui.getNodeById(id).set("text", rf::value(text));  // a node is an object, like an element
         };
         int clicks = 0;
         app.run([&] {  // once per turn of the loop; it sleeps while nothing changes
@@ -1382,7 +1330,7 @@ int main() {
                 if (name == "add") {
                     set_text("count", "Clicked " + std::to_string(++clicks) + " times");
                 } else if (name == "volume") {
-                    RfValue v = ui.getProperty(a.node, ui.atom("value"));
+                    RfValue v = ui.node(a.node).get("value");
                     set_text("level", "Volume " + std::to_string(static_cast<int>(v.number[0])));
                 }
             }
@@ -1415,73 +1363,55 @@ def make_app(headless=False):
     # sType is set; a str sets the pointer and the length of name
     info = rf.RfAppCreateInfo(apiVersion=rf.RF_HEADER_VERSION, name="Hello", renderer=rf.RF_RENDERER_PREFERENCE_AUTO,
                               flags=rf.RF_APP_HEADLESS_BIT if headless else 0)
-    app = rf.RfApp()
-    check(lib.rfCreateApp(ctypes.byref(info), ctypes.byref(app)))
-    return app
+    return rf.App.create(lib, info)  # an App: close() (or `with`) frees it
 
 
 def make_ui():
-    ci = rf.RfContextCreateInfo(apiVersion=rf.RF_HEADER_VERSION, loadDefaultFonts=1)
-    ctx = rf.RfContext()
-    check(lib.rfCreateContext(ctypes.byref(ci), ctypes.byref(ctx)))
-    check(lib.rfEnableWidgets(ctx))  # <button>, <slider>, <select>, <tree-view>, ...
-    root = rf.RfNode()
-    p, n = rf.utf8(MARKUP)
-    check(lib.rfLoadMarkup(ctx, p, n, ctypes.byref(root)))
-    check(lib.rfSetRoot(ctx, root))
-    return ctx
+    ui = rf.Context(lib)
+    ui.enable_widgets()  # <button>, <slider>, <select>, <tree-view>, ...
+    ui.set_root(ui.load_markup(MARKUP))
+    return ui
 
 
-def make_window(app, ctx):
-    # quitOnClose: the close button ends rfRun
-    wi = rf.RfWindowCreateInfo(context=ctx, title="renderfi from Python", width=480, height=320, resizable=1, decorations=1, quitOnClose=1)
-    window = rf.RfWindow()
-    check(lib.rfCreateWindow(app, ctypes.byref(wi), ctypes.byref(window)))
-    return window
-
-
-def node(ctx, id):
-    n = rf.RfNode()
-    p, size = rf.utf8(id)
-    check(lib.rfGetNodeById(ctx, p, size, ctypes.byref(n)))
-    return n
-
-
-def set_text(ctx, id, text):
-    v = rf.string_value(text)
-    check(lib.rfSetProperty(ctx, node(ctx, id), rf.atom(lib, ctx, "text"), ctypes.byref(v)))
+def make_window(app, ui):
+    # quitOnClose: the close button ends the run loop
+    wi = rf.RfWindowCreateInfo(context=ui.handle, title="renderfi from Python", width=480, height=320, resizable=1, decorations=1, quitOnClose=1)
+    return app.create_window(wi)  # a Window
 
 
 class Counter:
     """What the frame callback does: the actions change the UI."""
 
-    def __init__(self, ctx):
-        self.ctx, self.clicks = ctx, 0
+    def __init__(self, ui):
+        self.ui, self.clicks = ui, 0
 
     def handle_actions(self):
-        a = rf.RfAction()
-        while lib.rfNextAction(self.ctx, ctypes.byref(a)) == rf.RF_SUCCESS:
+        ui = self.ui
+        while (a := ui.next_action()) is not None:
             name = ctypes.string_at(a.name, a.nameLength).decode()
             if name == "add":
                 self.clicks += 1
-                set_text(self.ctx, "count", f"Clicked {self.clicks} times")
+                ui.get_node_by_id("count").set("text", f"Clicked {self.clicks} times")
             elif name == "volume":
-                v = rf.RfValue()
-                check(lib.rfGetProperty(self.ctx, a.node, rf.atom(lib, self.ctx, "value"), ctypes.byref(v)))
-                set_text(self.ctx, "level", f"Volume {v.number[0]:.0f}")
+                v = ui.node(a.node).get("value")  # a Node from the handle in the action
+                ui.get_node_by_id("level").set("text", f"Volume {v.number[0]:.0f}")
+
+
+def run(app, on_frame):
+    # rfRun takes a callback: the raw layer. Keep the ctypes callback alive while it runs.
+    frame = rf.RfFrameFn(on_frame)
+    rf._ok(lib, None, lib.rfRun(app.handle, frame, None), "rfRun")
 
 
 def main():
     app = make_app()
-    ctx = make_ui()
-    window = make_window(app, ctx)
-    counter = Counter(ctx)
-    # keep the ctypes callback alive while rfRun may call it
-    frame = rf.RfFrameFn(lambda user, app: (counter.handle_actions(), 1)[1])
-    check(lib.rfRun(app, frame, None))  # sleeps while nothing changes
-    lib.rfDestroyWindow(window)
-    lib.rfDestroyContext(ctx)
-    lib.rfDestroyApp(app)
+    ui = make_ui()
+    window = make_window(app, ui)
+    counter = Counter(ui)
+    run(app, lambda user, app_: (counter.handle_actions(), 1)[1])  # sleeps while nothing changes
+    window.close()
+    ui.close()
+    app.close()
 ```
 
 `python3 examples/python/window.py --test` drives the same app on the headless backend (`RF_APP_HEADLESS_BIT`); `scripts/check_guide.sh` runs it. In Swift, `App(name:)`, `app.window(ui, title:)` and `app.run { ... }` do the same (see `examples/swift`, above).
@@ -1529,6 +1459,10 @@ Every emitter reads the marks; none guesses.
 | `thread=owner\|any\|worker` | `callback` line | The thread the library calls it on: the context's owner thread, any thread, or a library worker or render thread. |
 | `reenter=all\|limited\|none` | `callback` line | May the callback call the library: any function of its thread, only some (its doc says which; the others return `RF_ERROR_BUSY`), or none. A callback off the owner thread cannot be `reenter=all`. |
 | `async=app-event\|action key=<param>:<field> done=<EVENT> fail=<EVENT>` | `fn` line | The answer comes later, as an `RfAppEvent` or an `RfAction` whose `<field>` equals the value of `<param>`. `done` names the event type of the answer, `fail` the one of a failure; one of them may be left out. |
+| `group=<path>` | `fn` line | The object of the bindings the function is a method of: `ui`, a part (`ui.styles`), `node`, a part of a node (`node.tree`), another handle's group (`window`), or a namespace (`trace`). See [Objects](#objects). |
+| `as=<name>` | `fn` line | The method name, when the rule (the C name without `rf` and without the group's words) gives a poor one or a keyword: `rfGetProperty` in `node` is `get`. |
+| `also=<path>` | `fn` line | A function of a node group that is also a method of a context group, with node 0: `ui.querySelector(sel)` searches the whole tree. |
+| `group <path> handle=<Handle> words=<Word>,...` | a line of its own | A group: a root wraps a handle (`handle=RfNode`: the context, then the node), and its method names drop the first of the words that stands in them. |
 
 What rf-gen checks:
 

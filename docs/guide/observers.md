@@ -212,32 +212,25 @@ The C API has the same shape: `rfCreateObserver` with an `RfObserverInfo`, `rfOb
 # from: examples/python/guide.py#py-observers
 def observers():
     """A resize observer and an intersection observer (ResizeObserver,
-    IntersectionObserver). The entries of a frame come after rfUpdate."""
-    info = rf.RfContextCreateInfo(apiVersion=rf.RF_HEADER_VERSION, workerThreads=1, loadDefaultFonts=0)
-    with rf.create_context(lib, info) as ctx:
-        markup = rf.utf8("<box style='flex-direction: column'>"
-                         "<box id='list' style='flex-direction: column; height: 100; overflow: scroll'>"
-                         "<box id='a' style='height: 80; flex-shrink: 0'/><box id='b' style='height: 80; flex-shrink: 0'/>"
-                         "</box></box>")
-        root = rf.RfNode()
-        check(lib.rfLoadMarkup(ctx, markup[0], markup[1], ctypes.byref(root)))
-        check(lib.rfSetRoot(ctx, root))
-        check(lib.rfUpdate(ctx, 300.0, 200.0))
-        def node(name):
-            n, p = rf.RfNode(), rf.utf8(name)
-            check(lib.rfGetNodeById(ctx, p[0], p[1], ctypes.byref(n)))
-            return n
+    IntersectionObserver). The entries of a frame come after update."""
+    with rf.Context(lib, worker_threads=1, load_default_fonts=False) as ui:
+        ui.set_root(ui.load_markup("<box style='flex-direction: column'>"
+                                   "<box id='list' style='flex-direction: column; height: 100; overflow: scroll'>"
+                                   "<box id='a' style='height: 80; flex-shrink: 0'/><box id='b' style='height: 80; flex-shrink: 0'/>"
+                                   "</box></box>"))
+        ui.update(300.0, 200.0)
+        node = ui.get_node_by_id
         thresholds = (ctypes.c_float * 2)(0.0, 1.0)
-        seen_info = rf.RfObserverInfo(kind=rf.RF_OBSERVER_KIND_INTERSECTION, root=node("list"),
+        seen_info = rf.RfObserverInfo(kind=rf.RF_OBSERVER_KIND_INTERSECTION, root=node("list").handle,
                                       pThresholds=thresholds, thresholdCount=2, rootMargin="0px 0px 50px 0px")
         sizes_info = rf.RfObserverInfo(kind=rf.RF_OBSERVER_KIND_RESIZE, resizeBox=rf.RF_RESIZE_BOX_BORDER_BOX)
-        with rf.create_observer(lib, ctx, seen_info) as seen, rf.create_observer(lib, ctx, sizes_info) as sizes:
+        with rf.create_observer(lib, ui.handle, seen_info) as seen, rf.create_observer(lib, ui.handle, sizes_info) as sizes:
             for name in ("a", "b"):
-                check(lib.rfObserve(ctx, seen, node(name)))
-            check(lib.rfObserve(ctx, sizes, node("a")))
-            check(lib.rfUpdate(ctx, 300.0, 200.0))
+                ui.observers.observe(seen, node(name))
+            ui.observers.observe(sizes, node("a"))
+            ui.update(300.0, 200.0)
             entries = []
-            while (e := rf.next_observer_entry(lib, ctx)) is not None:  # None: RF_EMPTY
+            while (e := ui.observers.next_entry()) is not None:  # None: RF_EMPTY
                 entries.append((e.kind, e.isIntersecting, round(e.intersectionRatio, 3), e.borderBox.height))
             return entries
 ```

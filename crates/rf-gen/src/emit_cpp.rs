@@ -77,6 +77,9 @@ pub(crate) fn method_name(f: &Func, prefix: &str) -> String {
     }
 }
 
+/// An in parameter of a method: its declaration, its name, and its C++ struct (when it has one).
+type InParam<'a> = (&'a String, &'a String, &'a Option<(String, String)>);
+
 /// One wrapped parameter: (C++ declaration or None, C argument expression).
 enum Arg {
     /// `name` is the C++ parameter; `wrapper` the C++ struct of a struct
@@ -657,7 +660,7 @@ fn methods(o: &mut String, m: &Model, members: &[Member], into: &Self_) {
         if let Some(c) = ctx_expr
             && args.iter().any(|a| matches!(a, Arg::In { decl, .. } if decl.starts_with("RfAtom ")))
         {
-            let ins: Vec<(&String, &String, &Option<(String, String)>)> = args.iter().filter_map(|a| if let Arg::In { decl, name, wrapper, .. } = a { Some((decl, name, wrapper)) } else { None }).collect();
+            let ins: Vec<InParam> = args.iter().filter_map(|a| if let Arg::In { decl, name, wrapper, .. } = a { Some((decl, name, wrapper)) } else { None }).collect();
             // with the C struct, and (when there is one) with the C++ struct
             for with_wrapper in [false, true] {
                 if with_wrapper && !ins.iter().any(|(_, _, w)| w.is_some()) {

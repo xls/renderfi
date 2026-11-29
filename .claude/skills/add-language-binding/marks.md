@@ -21,6 +21,10 @@ The marks are written in `spec/renderfi.rfspec` (its head has the syntax). `crat
 | `read` | a function | it changes nothing: safe for tools |
 | `feature=<name>` | a function, a struct | it belongs to an optional part: register or expose it only when `rfGetFeatures` has the bit |
 | `stype=<VALUE>` | a struct | the binding sets `sType`; the user never does |
+| `group=<path>` | a function | the object it is a method of (`ui`, `ui.styles`, `node`, `node.tree`, `window`, `trace`). Read it through `Model::members(path)`, never from the C name |
+| `as=<name>` | a function | its method name, when the rule (the name without `rf` and the group's words) gives a poor one. `Model::method(f)` gives the name either way |
+| `also=<path>` | a function of a node group | also a method of that context group, with node 0 (`ui.querySelector`) |
+| `group <path> handle= words=` | a line of its own | a group: the handle a root wraps, the words its method names drop, the doc of the object |
 
 ## A new mark
 
