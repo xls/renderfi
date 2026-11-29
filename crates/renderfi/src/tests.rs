@@ -1665,6 +1665,183 @@ fn a_size_moving_to_auto_is_measured_with_the_end_of_the_other_moves() {
     assert_eq!(last, 60.0, "two rows and the padding");
 }
 
+/// A transition that turns back starts where the box is and takes the part
+/// of the time the first one had done (CSS: the reversing shortening
+/// factor). A new target that is not a turn back takes the full time.
+#[test]
+fn a_transition_that_turns_back_is_shorter() {
+    let mut ui = Ui::with_threads(1);
+    ui.set_stylesheet("a", "#b { width: 0; height: 10; transition: width 100ms linear } #b.wide { width: 100 } #b.half { width: 50 }").unwrap();
+    let root = ui.load_markup(r#"<box style="align-items: flex-start"><box id="b"/></box>"#).unwrap();
+    ui.set_root(root).unwrap();
+    let b = ui.find("b").unwrap();
+    let w = |ui: &mut Ui, t: f64| {
+        ui.set_time(t);
+        ui.update(200.0, 100.0);
+        ui.layout(ui.find("b").unwrap()).unwrap().rect.width
+    };
+    assert_eq!(w(&mut ui, 0.0), 0.0);
+    ui.add_class(b, "wide").unwrap();
+    assert_eq!(w(&mut ui, 0.0), 0.0);
+    assert!((w(&mut ui, 0.03) - 30.0).abs() < 0.01);
+    // back after 30%: from 30, in 30 ms
+    ui.remove_class(b, "wide").unwrap();
+    assert!((w(&mut ui, 0.03) - 30.0).abs() < 0.01, "no jump");
+    assert!((w(&mut ui, 0.045) - 15.0).abs() < 0.01, "half of the way back in half of 30 ms");
+    // and forth again half way back: 1 - 0.3 + 0.5 * 0.3 = 85% of the time
+    ui.add_class(b, "wide").unwrap();
+    assert!((w(&mut ui, 0.045) - 15.0).abs() < 0.01, "no jump");
+    assert!((w(&mut ui, 0.045 + 0.085 / 2.0) - 57.5).abs() < 0.01);
+    assert_eq!(w(&mut ui, 0.045 + 0.085), 100.0);
+    assert!(!ui.is_animating());
+    // not a turn back (to a third value): the full time, from where it is
+    ui.remove_class(b, "wide").unwrap();
+    assert_eq!(w(&mut ui, 1.0), 100.0);
+    assert!((w(&mut ui, 1.05) - 50.0).abs() < 0.01);
+    ui.add_class(b, "half").unwrap();
+    assert!((w(&mut ui, 1.05) - 50.0).abs() < 0.01);
+    ui.remove_class(b, "half").unwrap();
+    // (back to 0: the running one came from 50, so this is no turn back)
+    assert!((w(&mut ui, 1.05) - 50.0).abs() < 0.01);
+    assert!((w(&mut ui, 1.10) - 25.0).abs() < 0.01, "the full time from 50 to 0");
+    assert_eq!(w(&mut ui, 1.15), 0.0);
+    // a turn back at the very start ends at once
+    ui.add_class(b, "wide").unwrap();
+    assert_eq!(w(&mut ui, 2.0), 0.0);
+    ui.remove_class(b, "wide").unwrap();
+    assert_eq!(w(&mut ui, 2.0), 0.0);
+    assert!(!ui.is_animating());
+}
+
+/// The heights of `node` from `t0` on, every `step` seconds, `n` frames.
+fn heights_from(ui: &mut Ui, node: NodeId, t0: f64, step: f64, n: usize) -> Vec<f32> {
+    (0..n)
+        .map(|i| {
+            ui.set_time(t0 + i as f64 * step);
+            ui.update(100.0, 300.0);
+            ui.layout(node).unwrap().rect.height
+        })
+        .collect()
+}
+
+/// One way, never back, no step bigger than `most`, and it ends at `to`.
+fn assert_one_way(h: &[f32], to: f32, most: f32, what: &str) {
+    let dir = (to - h[0]).signum();
+    for w in h.windows(2) {
+        let d = (w[1] - w[0]) * dir;
+        assert!(d > -0.01 && d <= most + 0.01, "{what}: a step of {d}: {h:?}");
+    }
+    assert!((h[h.len() - 1] - to).abs() < 0.01, "{what}: ends at {to}: {h:?}");
+}
+
+/// A body that slides open (height 0 to auto) or shut, and turns back at
+/// any point: it turns where it is, goes back one way, and takes the part
+/// of the time it had done. The box after it follows in every frame.
+#[test]
+fn height_to_auto_turns_back_at_any_point() {
+    const STEP: f64 = 0.005;
+    for (closing, at) in [false, true].into_iter().flat_map(|c| [0.1, 0.3, 0.5, 0.7, 0.9].map(|a| (c, a))) {
+        let mut ui = Ui::with_threads(1);
+        ui.set_stylesheet("a", ".body { flex-shrink: 0; overflow: hidden; padding: 10 0; transition: height 100ms linear, padding 100ms linear }
+            .body.closed { height: 0; padding: 0 } .row { height: 20; flex-shrink: 0 }").unwrap();
+        let class = if closing { "body" } else { "body closed" };
+        let root = ui.load_markup(&format!(r#"<box style="flex-direction: column"><box id="b" class="{class}" style="flex-direction: column"><box class="row"/><box class="row"/></box><box id="after" style="height: 10"/></box>"#)).unwrap();
+        ui.set_root(root).unwrap();
+        let (b, after) = (ui.find("b").unwrap(), ui.find("after").unwrap());
+        ui.set_time(0.0);
+        ui.update(100.0, 300.0);
+        let (start, end) = if closing { (60.0, 0.0) } else { (0.0, 60.0) };
+        ui.toggle_class(b, "closed").unwrap();
+        // 60 px in 100 ms, linear: 3 px per 5 ms
+        let go = heights_from(&mut ui, b, 0.0, STEP, (at * 0.1 / STEP).round() as usize + 1);
+        let turn = go[go.len() - 1];
+        assert!((turn - (start + (end - start) * at as f32)).abs() < 0.01, "{closing} {at}: {go:?}");
+        assert_one_way(&go, turn, 3.0, &format!("closing {closing}, before the turn at {at}"));
+        ui.toggle_class(b, "closed").unwrap();
+        let back = heights_from(&mut ui, b, at * 0.1, STEP, (at * 0.1 / STEP).round() as usize + 2);
+        assert!((back[0] - turn).abs() < 0.01, "{closing} {at}: turns where it is: {turn} then {back:?}");
+        assert_one_way(&back, start, 3.0, &format!("closing {closing}, back from {at}"));
+        // it is back after the part of the time it went (100 ms * at)
+        assert!(!ui.is_animating(), "{closing} {at}: back in {} ms: {back:?}", at * 100.0);
+        assert_eq!(ui.layout(after).unwrap().rect.y, start, "the next box follows");
+    }
+}
+
+/// A body that slides open follows its content, as `auto` does in CSS: a
+/// body inside it that shuts during the slide, or a new row, gives the
+/// slide a new end, and nothing jumps in the slide or at its end. A slide
+/// whose content stays is measured once.
+#[test]
+fn a_slide_to_auto_follows_its_content() {
+    let mut ui = Ui::with_threads(1);
+    ui.set_stylesheet("a", ".body { flex-shrink: 0; overflow: hidden; flex-direction: column; transition: height 100ms linear } .body.closed { height: 0 } .row { height: 20; flex-shrink: 0 }").unwrap();
+    let root = ui
+        .load_markup(r#"<box style="flex-direction: column"><box id="outer" class="body closed"><box class="row"/><box id="inner" class="body"><box class="row"/><box class="row"/></box></box><box id="after" style="height: 10"/></box>"#)
+        .unwrap();
+    ui.set_root(root).unwrap();
+    let (outer, inner, after) = (ui.find("outer").unwrap(), ui.find("inner").unwrap(), ui.find("after").unwrap());
+    ui.set_time(0.0);
+    ui.update(100.0, 300.0);
+    // alone: measured once, 0 to 60 in 100 ms
+    let measures = ui.frame.auto_measures;
+    ui.remove_class(outer, "closed").unwrap();
+    let alone = heights_from(&mut ui, outer, 0.0, 0.005, 22);
+    assert_one_way(&alone, 60.0, 3.0, "alone");
+    assert_eq!(ui.frame.auto_measures - measures, 1, "the content stays: one measure");
+    // shut, then open again; half way the inner body shuts (40 px in 100 ms)
+    ui.add_class(outer, "closed").unwrap();
+    heights_from(&mut ui, outer, 1.0, 0.2, 2);
+    ui.remove_class(outer, "closed").unwrap();
+    let first = heights_from(&mut ui, outer, 2.0, 0.005, 11);
+    ui.add_class(inner, "closed").unwrap();
+    let rest = heights_from(&mut ui, outer, 2.05, 0.005, 30);
+    let all: Vec<f32> = first.iter().chain(&rest[1..]).copied().collect();
+    for (i, w) in all.windows(2).enumerate() {
+        // (the outer slide gains 3 px a frame; its end loses up to 2 px a frame)
+        assert!((w[1] - w[0]).abs() <= 3.01, "frame {i}: a jump from {} to {}: {all:?}", w[0], w[1]);
+    }
+    assert_eq!(all[all.len() - 1], 20.0, "ends with the row only: {all:?}");
+    assert!(!ui.is_animating());
+    assert_eq!(ui.layout(after).unwrap().rect.y, 20.0, "the next box follows");
+    // a row comes in during the slide: it ends with it
+    ui.add_class(outer, "closed").unwrap();
+    heights_from(&mut ui, outer, 3.0, 0.2, 2);
+    ui.remove_class(outer, "closed").unwrap();
+    heights_from(&mut ui, outer, 4.0, 0.005, 11);
+    let row = ui.load_markup(r#"<box class="row"/>"#).unwrap();
+    ui.append_child(outer, row).unwrap();
+    let rest = heights_from(&mut ui, outer, 4.05, 0.005, 30);
+    for w in rest[1..].windows(2) {
+        assert!((w[1] - w[0]).abs() <= 3.01, "a jump: {rest:?}");
+    }
+    assert_eq!(rest[rest.len() - 1], 40.0, "{rest:?}");
+}
+
+/// `box-sizing: content-box`: `height` is the content height, so a slide
+/// to and from `auto` goes without the padding and the border, and does
+/// not jump at its start or its end.
+#[test]
+fn height_to_auto_with_content_box() {
+    let mut ui = Ui::with_threads(1);
+    ui.set_stylesheet("a", ".body { box-sizing: content-box; flex-shrink: 0; overflow: hidden; padding: 10 0; border-width: 2; transition: height 100ms linear }
+        .body.closed { height: 0 } .row { height: 20; flex-shrink: 0 }").unwrap();
+    let root = ui.load_markup(r#"<box style="flex-direction: column"><box id="b" class="body" style="flex-direction: column"><box class="row"/><box class="row"/></box></box>"#).unwrap();
+    ui.set_root(root).unwrap();
+    let b = ui.find("b").unwrap();
+    ui.set_time(0.0);
+    ui.update(100.0, 300.0);
+    // 40 of content, 20 of padding, 4 of border
+    assert_eq!(ui.layout(b).unwrap().rect.height, 64.0);
+    ui.toggle_class(b, "closed").unwrap();
+    let shut = heights_from(&mut ui, b, 0.0, 0.01, 12);
+    assert_eq!(shut[0], 64.0, "starts where it is: {shut:?}");
+    assert_one_way(&shut, 24.0, 4.0, "shut");
+    ui.toggle_class(b, "closed").unwrap();
+    let open = heights_from(&mut ui, b, 1.0, 0.01, 12);
+    assert_eq!(open[0], 24.0, "{open:?}");
+    assert_one_way(&open, 64.0, 4.0, "open");
+}
+
 // ---- boxes in text (inline-block) ---------------------------------------------
 
 const INLINE_CSS: &str = "text { font-size: 16; color: #ffffff }

@@ -1475,7 +1475,9 @@ A box can change its whole look in one transition. This button becomes a pill wi
          transition: width 300ms ease-in-out, border-radius 300ms ease-in-out, background-image 300ms linear, box-shadow 300ms ease-out }
 .morph.open { width: 220; border-radius: 24; background-image: linear-gradient(#a855f7, #7c3aed); box-shadow: 0 12px 32px #7c3aed80, inset 0 1px 0 #ffffff40 }
 ```
-`px`, `%` and `calc()` lengths animate into each other. `width` and `height` also animate to and from `auto`. A size that goes to `auto` is measured once, when the transition starts, with the end values of every transition that runs then: a body that slides open while its `padding` grows ends at its full height, without a jump.
+`px`, `%` and `calc()` lengths animate into each other. `width` and `height` also animate to and from `auto`. A size that goes to `auto` is measured with one extra layout when the transition starts, with the node's own end values: a body that slides open while its `padding` grows ends at its full height, without a jump. It is measured again in each frame in which something inside it gets a new layout (a section inside it that opens or shuts, new content), so the slide follows its content, as `auto` does in CSS. With `box-sizing: content-box` the slide goes without the padding and the border, as `height` does.
+
+A change during a transition starts the new one from the value shown now: nothing jumps. A change that goes back to where the running transition came from (a section that opens is shut again) is shorter, as in CSS (the reversing shortening factor): it takes the part of the time that the running one had done. A slide turned back after a quarter of its way takes about a quarter of the time to go back, so quick clicks on a header stay smooth.
 
 ```css
 .btn { background-color: #383b42; transition: background-color 150ms ease-out }
