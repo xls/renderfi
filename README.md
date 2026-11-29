@@ -164,7 +164,8 @@ features leave out what an app does not use
 | `rf-widgets` | the widgets above, in feature groups |
 | `rf-charts`, `rf-markdown`, `rf-math`, `rf-timeline` | charts, Markdown, math typesetting, a timeline editor |
 | `rf-image` | own image decoders (PNG, JPEG, WebP, GIF, TIFF, BMP, ICO, TGA, QOI, PSD, HDR, DDS) and a thumbnail pipeline that decodes at the size on screen |
-| `rf-lsp`, `rf-syntax` | a language server client and syntax highlighting for the code editor |
+| `rf-lsp`, `rf-syntax` | a language server client and syntax highlighting for the code editor; a language server for RFML and CSS (`rfml-language-server`) |
+| `rf-complete` | code completion, hover docs, color values and image previews for RFML and CSS, read from the live type registry |
 | `rf-term` | terminal emulation (used by the `vterm` app) |
 | `rf-services` | file dialogs, notifications, single instance, URL schemes |
 | `rf-bundle` | asset bundles, also signed (Ed25519) for remote UI |

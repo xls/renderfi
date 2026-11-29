@@ -1891,6 +1891,39 @@ Measured on a Ryzen in release mode: a typed character with its
 in a small one. From Ctrl+Space to the list takes 2 ms with the fake
 server. clangd answers a hover in 2 ms.
 
+**Completion for RFML and CSS (`rf-complete`).** One provider answers
+completion and hover requests for markup and CSS. The code editor uses
+it through `rf_complete::Assist`, other editors through the language
+server in `rf-lsp` (`serve`, the program `rfml-language-server`). Guide:
+"Completion for RFML and CSS" in `docs/guide/code-editor.md`.
+
+- **The live UI is the source.** Types, attributes and CSS properties
+  come from the type registry (reflection, section 2.2). Variables,
+  classes and parts come from the loaded stylesheets, action names and
+  data paths from the running tree, file names from the asset source.
+  So a widget of a plugin completes like a built-in one, with no list
+  to keep in step.
+- **One catalog per registry.** The registry is copy-on-write: a
+  registration makes a new `Arc`. The provider keeps the catalog with
+  the `Arc` it was made from and makes a new one when the UI has
+  another. The names of the stylesheets are kept the same way.
+- **Text in, lists out.** The provider takes a text and a place. It
+  builds no tree: it finds the place with a scan (a tag, an attribute,
+  a value, a selector, a declaration). The editor glue gives it at most
+  64 KiB before the caret, so a request costs the same in any file.
+- **Decorations are drawn only.** The code editor asks a `LineDecorator`
+  for the color values and numbers of the lines in view. A color gets a
+  square before it. The square takes room in the line, but only in the
+  picture: columns, offsets, selections and events are those of the
+  text. The color picker and a drag on a number change the text with
+  normal edits; the edits of one picker or one drag are one undo step.
+- **The engine reads what the squares show.** `oklch()` and `oklab()`
+  were added to the color parser for this, so a value with a square is
+  a value the app shows.
+- **Lean.** Nothing is in the core but four small getters
+  (`Ui::stylesheets`, `Ui::data_paths`, `Ui::svg_size`,
+  `named_colors`). An app with no editor does not link the crate.
+
 Not done yet:
 
 - drawing inlay hints;

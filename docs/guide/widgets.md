@@ -278,7 +278,7 @@ Menu items with `checked` use the same helpers.
 
 ## color-picker
 
-A swatch. A click opens a popup with a saturation/value square, a hue strip and a hex field (`#rgb` or `#rrggbb`).
+A swatch. A click opens a popup with a saturation/value square, a hue strip and a text field. The field takes hex (`#rgb` or `#rrggbb`), `rgb()`, `hsl()`, `hwb()`, `oklch()`, a color name, and `hsb(h s% b%)`.
 
 ```html
 <color-picker id="base-color" value="#b87333" on-change="material.color" style="width: 60"/>
