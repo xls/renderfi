@@ -2,11 +2,13 @@
 //! selection, the time axis of the flame chart and the rows of the table.
 //! No UI code: the widgets read and change this, the tests check it.
 
+use crate::history::History;
 use rf_timeline::TimeAxis;
 use rf_trace::{Capture, Collector, Frame, LaneKind, ZoneRec};
 use std::collections::HashMap;
 
-/// Most frames in the bar graph.
+/// Most frames in the bar graph. The frame history (history.rs) keeps
+/// the numbers of many more frames.
 pub const MAX_BARS: usize = 400;
 /// The deepest zoom of the flame chart, in nanoseconds.
 const MIN_SPAN: f64 = 200.0;
@@ -95,6 +97,11 @@ pub struct Model {
     pub version: u64,
     /// The memory pane (memory.rs).
     pub memory: crate::memory::MemoryModel,
+    /// The gap of every frame of the last seconds, split into parts
+    /// (history.rs).
+    pub history: History,
+    /// Something to tell the user, shown as the toolbar's status text.
+    pub note: Option<String>,
 }
 
 impl Model {
@@ -115,6 +122,8 @@ impl Model {
             rows: Vec::new(),
             version: 0,
             memory: Default::default(),
+            history: History::new(crate::history::KEEP_SECONDS),
+            note: None,
         }
     }
 
@@ -151,7 +160,8 @@ impl Model {
         let c = self.capture();
         let skip = c.frames.len().saturating_sub(MAX_BARS);
         let gpu = GpuTimes::of(c);
-        let bars: Vec<FrameStat> = c.frames.iter().skip(skip).map(|f| frame_stat(c, f, &gpu)).collect();
+        let wait = wait_name(c);
+        let bars: Vec<FrameStat> = c.frames.iter().skip(skip).map(|f| frame_stat(c, f, &gpu, wait)).collect();
         self.bars = bars;
         // a selection that scrolled out of the capture is gone
         if let Some((a, b)) = self.selection {
@@ -225,6 +235,20 @@ impl Model {
             self.refresh_rows();
             self.touch();
         }
+    }
+
+    /// Select frame `index` of the history (a click in the gap graph or in
+    /// the list of the slowest frames). Only a frame whose zones are still
+    /// in the capture can be shown: for an older one the status text says
+    /// so and nothing is selected. Returns whether the frame is selected.
+    pub fn select_frame(&mut self, index: u64) -> bool {
+        if self.bar(index).is_some() {
+            self.select(index, index);
+            return true;
+        }
+        self.note = Some(format!("frame {index} is not in the capture any more: only its numbers are kept"));
+        self.touch();
+        false
     }
 
     /// Follow the newest frame again.
@@ -348,12 +372,30 @@ impl GpuTimes {
     }
 }
 
-/// The numbers of one frame.
-fn frame_stat(c: &Capture, f: &Frame, gpu: &GpuTimes) -> FrameStat {
+/// The name id of the zone in which the loop waits for events
+/// (`loop.wait`, made by rf-platform), if the capture has it. Waiting is
+/// not CPU time and has nothing to show in the flame chart; the event
+/// handlers that run inside the wait are zones of their own and do count.
+fn wait_name(c: &Capture) -> Option<u32> {
+    c.names.iter().position(|n| n == "loop.wait").map(|i| i as u32)
+}
+
+/// The numbers of one frame. `wait`: [`wait_name`].
+fn frame_stat(c: &Capture, f: &Frame, gpu: &GpuTimes, wait: Option<u32>) -> FrameStat {
     let main = c.frame_thread.and_then(|t| c.threads.get(t as usize));
     let mut cpu = 0u64;
     if let Some(main) = main {
-        cpu = main.zones_in(0, f.start, f.end).map(|z| z.end.min(f.end) - z.start.max(f.start)).sum();
+        let inside = |z: &ZoneRec| (z.start.max(f.start), z.end.min(f.end));
+        let top = main.zones_in(0, f.start, f.end).map(|z| {
+            let (start, end) = inside(z);
+            if Some(z.name) == wait {
+                // of the wait only the zones inside it are work
+                main.zones_in(1, start, end).map(|k| k.end.min(end).saturating_sub(k.start.max(start))).sum()
+            } else {
+                end - start
+            }
+        });
+        cpu = top.sum();
         // the viewer's own work inside the app's zones (painting its
         // widgets) is not the app's
         for tool in c.threads.iter().filter(|t| t.kind == LaneKind::Tool) {
@@ -373,20 +415,37 @@ fn frame_stat(c: &Capture, f: &Frame, gpu: &GpuTimes) -> FrameStat {
     FrameStat { index: f.index, start: f.start, end: f.end, cpu, gpu: gpu.saturating_sub(tools) }
 }
 
-/// The part of `start..end` in which zones run: a frame begins with the
-/// wait for events, which is not worth showing. GPU work that began in the
+/// The part of `start..end` in which zones run, for the flame chart: a
+/// frame begins with the wait for events, which has nothing to show there
+/// (the gap graph and the numbers of the frame bars do show the wait). GPU work that began in the
 /// range may end after it.
 fn active_range(c: &Capture, start: u64, end: u64) -> (u64, u64) {
     let (mut lo, mut hi) = (u64::MAX, 0);
     // what the frame's own thread and the GPU did; other threads have work
     // all the time and would keep the wait in the picture
     let frame_lane = |i: usize, t: &rf_trace::Thread| c.frame_thread.is_none() || c.frame_thread == Some(i as u32) || t.kind == LaneKind::Gpu;
-    for row in c.threads.iter().enumerate().filter(|(i, t)| frame_lane(*i, t)).filter_map(|(_, t)| t.rows.first()) {
+    let wait = wait_name(c);
+    for (_, t) in c.threads.iter().enumerate().filter(|(i, t)| frame_lane(*i, t)) {
+        let Some(row) = t.rows.first() else { continue };
         let first = row.partition_point(|z| z.end <= start);
         let after = row.partition_point(|z| z.start < end);
-        if first < after {
-            lo = lo.min(row[first].start.max(start));
-            hi = hi.max(row[after - 1].end);
+        // the zones inside a wait (the event handlers) are something, the wait is not
+        let handlers = |z: &ZoneRec| t.zones_in(1, z.start.max(start), z.end.min(end));
+        // from the front: where the first thing happens
+        for z in row.range(first..after) {
+            let begin = if Some(z.name) == wait { handlers(z).next().map(|k| k.start) } else { Some(z.start) };
+            if let Some(begin) = begin {
+                lo = lo.min(begin.max(start));
+                break;
+            }
+        }
+        // from the back: where the last thing ends
+        for z in row.range(first..after).rev() {
+            let finish = if Some(z.name) == wait { handlers(z).last().map(|k| k.end) } else { Some(z.end) };
+            if let Some(finish) = finish {
+                hi = hi.max(finish);
+                break;
+            }
         }
     }
     if lo >= hi { (start, end.max(start + 1)) } else { (lo, hi) }

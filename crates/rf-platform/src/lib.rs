@@ -613,6 +613,8 @@ pub struct Platform {
 struct Shared {
     backend: Box<dyn BackendImpl>,
     next_id: u64,
+    /// `RF_PLATFORM_LOG`: how the loop spends its time (`backend::loop_log`).
+    loop_log: backend::loop_log::LoopLog,
 }
 
 /// A window. Dropping it closes the window.
@@ -707,7 +709,7 @@ impl Platform {
         Platform::from_backend(Box::new(backend::headless::HeadlessBackend::new()))
     }
     fn from_backend(backend: Box<dyn BackendImpl>) -> Platform {
-        Platform { shared: Rc::new(RefCell::new(Shared { backend, next_id: 1 })) }
+        Platform { shared: Rc::new(RefCell::new(Shared { backend, next_id: 1, loop_log: Default::default() })) }
     }
     /// The backend, for one call. A call from inside `wait_events` (an
     /// app handler) cannot have it: that is a bug of the caller.
@@ -732,7 +734,19 @@ impl Platform {
     /// The headless backend never blocks forever: with `None` and nothing
     /// queued it returns at once, unless a [`Waker`] exists that could wake it.
     pub fn wait_events(&mut self, timeout: Option<std::time::Duration>) -> Vec<Event> {
-        self.imp().wait_events(timeout)
+        // the wait and the system's event handlers: the profiler shows this
+        // time as "wait" (and "loop.dispatch" inside it as input)
+        rf_trace::zone!("loop.wait");
+        if !backend::log_enabled() {
+            return self.imp().wait_events(timeout);
+        }
+        let called = rf_util::time::Instant::now();
+        let events = self.imp().wait_events(timeout);
+        let line = self.shared.borrow_mut().loop_log.turn(called, rf_util::time::Instant::now(), events.len());
+        if let Some(line) = line {
+            backend::trace!("{line}");
+        }
+        events
     }
     /// Headless only: queue an event as if the system produced it.
     ///
