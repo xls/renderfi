@@ -1134,13 +1134,15 @@ TrueType outlines (`glyf`) vary, with the advances (`HVAR`, or the phantom point
 Every `font-weight` from 1 to 1000 looks different, with any font:
 
 - **A variable font with a `wght` axis** draws the weight with the axis. This is the real design of the font, and it always wins.
-- **Other fonts** (static fonts, like the built-in Noto Sans) use the face of the family with the nearest weight (the CSS rule: the built-in `sans` has 400 and 700, so 100 to 500 use the regular face and 525 to 1000 the bold one). When the weight is not the weight of that face, its strokes are drawn wider or thinner by the difference: 300 heavier makes strokes about 1/20 em wider (regular 400 drawn as 700 has about as much ink as the real bold face), and 300 lighter makes them 1/20 em thinner. Horizontal bars change by about two thirds of that, as in real faces. Thinning slows down before a bar loses half of its height, so glyphs never break apart. The text size scales all of it.
+- **Other fonts** (static fonts, like the built-in Noto Sans) have a few real faces: the built-in `sans` has 400 and 700, and a family that is installed on the system adds its faces (Light, Medium, Black ...).
+- **A weight between two real faces is a blend of both.** Every point of the glyph's outline moves on a straight line from its place in the lighter face to its place in the heavier one, as in a variable font. 550 between regular 400 and bold 700 is half way between the two shapes. At the weight of a face the glyph is that face. So an animated weight changes evenly and has no jump where the nearest face changes, with added fonts, installed fonts or both. A glyph that the two faces do not draw with the same contours and points cannot blend point by point: it is made from the nearer face, with as much ink and the width it has between the two faces, so it fits the blended glyphs next to it.
+- **A weight past the lightest or the heaviest face** is made from that face: its strokes are drawn wider or thinner by the difference. 300 heavier makes strokes about 1/20 em wider, and 300 lighter makes them 1/20 em thinner. Horizontal bars change by about two thirds of that, as in real faces. Thinning slows down before a bar loses half of its height, so glyphs never break apart. The text size scales all of it.
 - **Advances** grow with the strokes, as in real bold faces. When the family has a real face on the way (regular drawn heavier goes towards bold, bold drawn lighter towards regular), each glyph's advance is mixed from both faces by how far the weight is between them. So the width of a line changes a little with each step, with no jump where the face changes. Without such a face, a weight drawn 300 heavier is about 1/32 em wider per glyph. Monospace fonts keep their advances (their columns stay).
 - **Steps**: weights that are drawn this way are rounded to steps of 25 (`450` and `460` look the same). Each step is a glyph in the glyph caches, so a weight animation from 100 to 900 makes at most 33 versions of each glyph, however long it runs.
 
 ```css
 .thin { font-weight: 200 }    /* regular face, drawn thinner */
-.semi { font-weight: 600 }    /* bold face, drawn a little thinner */
+.semi { font-weight: 600 }    /* a blend: two thirds of the way from regular to bold */
 .black { font-weight: 900 }   /* bold face, drawn heavier */
 ```
 
@@ -1457,7 +1459,7 @@ How the new values blend:
 - **Shadows** (`box-shadow`, `text-shadow`) blend shadow by shadow. A list that is shorter counts as filled up with shadows that show nothing, so `none` grows into a shadow.
 - **Backgrounds** (`background-image`): two gradients of the same kind with the same number of stops blend stop by stop, with the angle and the center. All other pairs cross-fade.
 - **`mask-image`** blends like a background when both are gradients with the same stops.
-- **`font-weight`** goes through the numbers between. The text follows smoothly: a variable font moves along its `wght` axis, and other fonts are drawn heavier or lighter in steps of 25 (see [how weights are drawn](#how-weights-are-drawn)).
+- **`font-weight`** goes through the numbers between. The text follows smoothly: a variable font moves along its `wght` axis, and other fonts blend their faces or are drawn heavier or lighter, in steps of 25 (see [how weights are drawn](#how-weights-are-drawn)).
 - **`transform`** blends function by function as long as both lists have the same kind of function at the same place. From the first pair that differs, the rest of both lists is blended as one matrix. So `translate(10px) rotate(20deg)` to `translate(50px) scale(2)` moves in a straight line.
 - Some pairs have nothing in between: two blend modes, a picture and a gradient, an outer shadow and an `inset` one. A transition of `all` switches them at once. A transition that names the property, and keyframes, switch them half way.
 
@@ -1480,6 +1482,8 @@ A box can change its whole look in one transition. This button becomes a pill wi
 ```
 
 A transition starts at the first `update` that sees the change. The core runs it. While it runs, `ui.is_animating()` is true and the app loop should draw again soon.
+
+Some values are a place, not a move: code that reads a layout and then puts an indicator over the chosen tab sets `left` and `width` for the first time, and the indicator must not slide there from the corner. `ui.finish_transitions(node)` ends the transitions of the node (like `finish()` of Web Animations), and the changes made before the node is styled again start none: the node shows its new values at once. The next change after that glides as usual. The thumb of `segmented` and the indicator of `tabs` use it for their first place and after they were hidden. In code: `ui.finish_transitions(indicator)`, then `ui.set(indicator, "left", 120.0)` puts the indicator there at once; a later `ui.set(indicator, "left", 240.0)` slides with the node's transition. From C: `rfFinishTransitions(context, node)`.
 
 #### Layout glides
 

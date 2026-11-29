@@ -4,7 +4,7 @@
 
 use crate::tree::{flag, show};
 use renderfi::{Error, Key, NodeId, Ui, Value, atoms};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 /// Where an arrow key moves in a list of items.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -90,25 +90,84 @@ pub(crate) fn class_if(ui: &mut Ui, node: NodeId, class: &str, on: bool) -> Resu
     ui.set_class(node, class, on)
 }
 
+/// The pixels set on a node for a length property (`left`, `width`):
+/// the node keeps them as a length. `None`: not set, or not in pixels.
+fn px_of(ui: &Ui, node: NodeId, prop: renderfi::Atom) -> Option<f32> {
+    match ui.context().get_set(node, prop)? {
+        Value::Length(l) if l.unit == renderfi::LengthUnit::Px => Some(l.value),
+        v => v.as_f32(),
+    }
+}
+
+/// The node has `v` pixels set for `prop`, or within a tiny bit of it.
+fn has_px(ui: &Ui, node: NodeId, prop: renderfi::Atom, v: f32) -> bool {
+    px_of(ui, node, prop).is_some_and(|o| (o - v).abs() < 0.25)
+}
+
 /// Set a number property when it differs by more than a tiny bit.
 fn set_px(ui: &mut Ui, node: NodeId, prop: renderfi::Atom, v: f32) -> Result<bool, Error> {
-    let old = ui.context().get_set(node, prop).and_then(|v| v.as_f32());
-    if old.is_some_and(|o| (o - v).abs() < 0.25) {
+    if has_px(ui, node, prop, v) {
         return Ok(false);
     }
     ui.set(node, prop, v)?;
     Ok(true)
 }
 
+/// Which indicators have a place (see [`cover`]).
+#[derive(Default)]
+pub(crate) struct Placed {
+    /// The owners (tabs, segmented controls) whose indicator has a place.
+    owners: HashSet<NodeId>,
+    /// The ones that got their first place since the widgets last came to
+    /// rest: the layout may still move what they cover (scroll arrows
+    /// that show, a row that wraps), and that is no move of the indicator.
+    fresh: Vec<NodeId>,
+}
+
+impl Placed {
+    /// Forget the owners that `live` does not name.
+    pub(crate) fn retain(&mut self, live: impl Fn(NodeId) -> bool) {
+        self.owners.retain(|n| live(*n));
+        self.fresh.retain(|n| live(*n));
+    }
+
+    /// The widgets came to rest (a frame changed nothing): from now on a
+    /// new place of an indicator is a move.
+    pub(crate) fn rest(&mut self) {
+        if !self.fresh.is_empty() {
+            self.fresh.clear();
+        }
+    }
+}
+
 /// Put `ind` (absolutely placed in `container`) over `target` along the
 /// axis: the same left and width, or top and height when `vertical`. With
 /// a `transition` on those it slides. Returns true if it moved.
-pub(crate) fn cover(ui: &mut Ui, ind: NodeId, container: NodeId, target: NodeId, vertical: bool) -> Result<bool, Error> {
-    let (Some(c), Some(t)) = (ui.layout(container), ui.layout(target)) else { return Ok(false) };
+///
+/// `placed` holds the owners whose indicator has a place. The first place
+/// of an indicator is no move: it shows there at once, with no slide from
+/// where the layout put it before. The same after it was hidden (no
+/// `target`, or the owner has no place on the page: it or a node above
+/// it is `display: none`). Later changes slide.
+pub(crate) fn cover(ui: &mut Ui, placed: &mut Placed, owner: NodeId, ind: NodeId, container: NodeId, target: Option<NodeId>, vertical: bool) -> Result<bool, Error> {
+    // (the nodes inside a `display: none` node keep their old layout)
+    let (Some(c), Some(t)) = (ui.layout(container).filter(|_| ui.is_displayed(container)), target.and_then(|t| ui.layout(t))) else {
+        if !placed.owners.is_empty() {
+            placed.owners.remove(&owner);
+        }
+        return Ok(false);
+    };
     // insets count from inside the border (the padding box)
     let b = &c.style.layout.border;
     let (pos, size) = if vertical { (t.rect.y - c.rect.y - b.top, t.rect.height) } else { (t.rect.x - c.rect.x - b.left, t.rect.width) };
     let (p, s) = if vertical { (atoms::TOP, atoms::HEIGHT) } else { (atoms::LEFT, atoms::WIDTH) };
+    if placed.owners.insert(owner) {
+        placed.fresh.push(owner);
+    }
+    // (while its owner is fresh, a new place is still no move)
+    if !placed.fresh.is_empty() && placed.fresh.contains(&owner) && !(has_px(ui, ind, p, pos) && has_px(ui, ind, s, size)) {
+        ui.finish_transitions(ind);
+    }
     Ok(set_px(ui, ind, p, pos)? | set_px(ui, ind, s, size)?)
 }
 

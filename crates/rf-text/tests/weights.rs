@@ -114,3 +114,149 @@ fn a_monospace_font_keeps_its_columns() {
         assert_eq!(width(weight), width(400), "weight {weight}");
     }
 }
+
+/// The ink of a glyph outline: its area and its box, in font units.
+struct Ink {
+    area: f64,
+    start: (f32, f32),
+    at: (f32, f32),
+    min_x: f32,
+    max_x: f32,
+}
+
+impl Ink {
+    fn to(&mut self, x: f32, y: f32) {
+        self.area += (self.at.0 as f64 * y as f64 - x as f64 * self.at.1 as f64) / 2.0;
+        self.at = (x, y);
+        self.min_x = self.min_x.min(x);
+        self.max_x = self.max_x.max(x);
+    }
+}
+
+impl rf_text::OutlineSink for Ink {
+    fn move_to(&mut self, x: f32, y: f32) {
+        self.start = (x, y);
+        self.at = (x, y);
+        self.min_x = self.min_x.min(x);
+        self.max_x = self.max_x.max(x);
+    }
+    fn line_to(&mut self, x: f32, y: f32) {
+        self.to(x, y);
+    }
+    fn quad_to(&mut self, cx: f32, cy: f32, x: f32, y: f32) {
+        let (ax, ay) = self.at;
+        for i in 1..=8 {
+            let t = i as f32 / 8.0;
+            let u = 1.0 - t;
+            self.to(u * u * ax + 2.0 * u * t * cx + t * t * x, u * u * ay + 2.0 * u * t * cy + t * t * y);
+        }
+    }
+    fn cubic_to(&mut self, c1x: f32, c1y: f32, c2x: f32, c2y: f32, x: f32, y: f32) {
+        let (ax, ay) = self.at;
+        for i in 1..=8 {
+            let t = i as f32 / 8.0;
+            let u = 1.0 - t;
+            self.to(u * u * u * ax + 3.0 * u * u * t * c1x + 3.0 * u * t * t * c2x + t * t * t * x, u * u * u * ay + 3.0 * u * u * t * c1y + 3.0 * u * t * t * c2y + t * t * t * y);
+        }
+    }
+    fn close(&mut self) {
+        let (x, y) = self.start;
+        self.to(x, y);
+    }
+}
+
+/// (the ink's area in em^2, the width of the ink in em) of `ch` in the
+/// face `id`, fitted to the pixels as `fit` says.
+fn ink(fc: &FontCollection, id: FontId, ch: char, fit: &rf_text::Fit) -> (f64, f32) {
+    let font = fc.get(id).unwrap();
+    let upem = font.metrics().units_per_em as f32;
+    let mut ink = Ink { area: 0.0, start: (0.0, 0.0), at: (0.0, 0.0), min_x: f32::INFINITY, max_x: f32::NEG_INFINITY };
+    assert!(fc.outline(id, font.glyph_id(ch).unwrap(), fit, &mut ink));
+    (ink.area.abs() / (upem * upem) as f64, (ink.max_x - ink.min_x) / upem)
+}
+
+/// The ink of `ch` at every weight from 100 to 900 in steps of 25, in the
+/// faces the collection gives the family of `base`: (area, width) per weight.
+fn inks(fc: &FontCollection, base: FontId, ch: char, fit: &rf_text::Fit) -> Vec<(f64, f32)> {
+    (100..=900).step_by(25).map(|w| ink(fc, fc.styled_weight(base, w, false), ch, fit)).collect()
+}
+
+/// Every step of `values` goes up, and no step is much bigger than the
+/// usual one: no jump.
+fn assert_even(values: &[f64], what: &str) {
+    let steps: Vec<f64> = values.windows(2).map(|w| w[1] - w[0]).collect();
+    let mut sorted = steps.clone();
+    sorted.sort_by(f64::total_cmp);
+    let median = sorted[sorted.len() / 2];
+    assert!(median > 0.0, "{what}: {values:?}");
+    for (i, s) in steps.iter().enumerate() {
+        let at = 100 + 25 * i;
+        assert!(*s > 0.0, "{what}: from {at} to {}: it does not grow ({s}): {values:?}", at + 25);
+        assert!(*s < median * 2.0, "{what}: from {at} to {}: a jump of {s} (the usual step is {median}): {values:?}", at + 25);
+    }
+}
+
+#[test]
+fn glyphs_change_shape_evenly_from_weight_to_weight() {
+    let mut fc = FontCollection::new();
+    let regular = fc.add(asset("NotoSans-Regular.ttf"));
+    let bold = fc.add(asset("NotoSans-Bold.ttf"));
+    // the face changes between 500 (regular, drawn heavier) and 525 (bold, drawn lighter)
+    assert_eq!((fc.styled_weight(regular, 500, false).face(), fc.styled_weight(regular, 525, false).face()), (regular, bold));
+    for fit in [rf_text::Fit::default(), rf_text::Fit { ppem: 30.0, hint: true, embolden: 0.0 }] {
+        for ch in "aonelVgS8".chars() {
+            let all = inks(&fc, regular, ch, &fit);
+            let areas: Vec<f64> = all.iter().map(|i| i.0).collect();
+            let widths: Vec<f64> = all.iter().map(|i| i.1 as f64).collect();
+            // more ink and a wider shape at every step, also where the face
+            // changes: the step there is like its neighbours
+            assert_even(&areas, &format!("the ink of '{ch}' ({fit:?})"));
+            assert_even(&widths, &format!("the width of '{ch}' ({fit:?})"));
+            // at the weight of a real face the glyph is that face's
+            assert_eq!(all[12], ink(&fc, regular, ch, &fit), "400 is the regular face");
+            assert_eq!(all[24], ink(&fc, bold, ch, &fit), "700 is the bold face");
+            // half way between the faces: half way between their shapes,
+            // from whichever face the weight is drawn
+            let half = ink(&fc, fc.styled_weight(regular, 550, false), ch, &fit);
+            let mean = (all[12].1 + all[24].1) / 2.0;
+            assert!((half.1 - mean).abs() < 0.002, "'{ch}' at 550 is as wide as the mean of both faces: {} and {mean}", half.1);
+        }
+    }
+    // the same shape from both sides: the regular face drawn 150 heavier
+    // and the bold face drawn 150 lighter are the same blend ("a" and "o"
+    // have the same points in both faces)
+    let fit = rf_text::Fit::default();
+    for ch in "ao".chars() {
+        let (a, b) = (ink(&fc, regular.with_synth_weight(150), ch, &fit), ink(&fc, bold.with_synth_weight(-150), ch, &fit));
+        assert!((a.0 - b.0).abs() < 1e-5 && (a.1 - b.1).abs() < 1e-4, "'{ch}': {a:?} and {b:?}");
+    }
+}
+
+/// A family with one added face and other weights installed on the
+/// system: the weights between them blend the same way.
+#[test]
+fn installed_faces_blend_with_added_ones() {
+    use rf_text::system::FontIndex;
+    let mut fc = FontCollection::new();
+    let regular = fc.add(asset("NotoSans-Regular.ttf"));
+    fc.set_system_fonts(FontIndex::scan(&[std::path::PathBuf::from(format!("{}/../../assets/fonts", env!("CARGO_MANIFEST_DIR")))], None));
+    if fc.system_index().is_none() {
+        return; // (a build without system fonts)
+    }
+    // 700: the installed bold face; 600: that face drawn lighter, on its way to the added regular one
+    let bold = fc.styled_weight(regular, 700, false);
+    assert!(bold.0 & FontId::SYSTEM != 0 && bold.synth_weight() == 0, "{bold:?}");
+    let semi = fc.styled_weight(regular, 600, false);
+    assert_eq!((semi.face(), semi.synth_weight()), (bold, -100));
+    let (partner, t) = fc.weight_partner(semi).expect("the added regular face");
+    assert_eq!(partner, regular);
+    assert!((t - 1.0 / 3.0).abs() < 1e-6, "{t}");
+    // and from the added face: the installed bold one
+    let (partner, t) = fc.weight_partner(regular.with_synth_weight(100)).expect("the installed bold face");
+    assert_eq!((partner, t), (bold, 1.0 / 3.0));
+    let fit = rf_text::Fit::default();
+    for ch in "aonelV".chars() {
+        let areas: Vec<f64> = inks(&fc, regular, ch, &fit).iter().map(|i| i.0).collect();
+        assert_even(&areas, &format!("the ink of '{ch}'"));
+    }
+}

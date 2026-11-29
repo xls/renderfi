@@ -8,3 +8,8 @@
 .w-carousel .two { background-color: #2980b9 }
 .w-carousel .three { background-color: #27ae60 }
 .w-carousel carousel-dot.selected { background-color: #ffcc00 }
+/* how the slides glide when the arrows, the dots, the keys or autoplay
+   move them: the time and the curve of the carousel's transition. A
+   swipe does not use it. */
+.w-carousel carousel.calm { transition-duration: 900ms; transition-timing-function: ease-in-out }
+.w-carousel carousel.quick { transition-duration: 500ms; transition-timing-function: linear }

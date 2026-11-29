@@ -8,7 +8,7 @@
 //! ids, the action names, and one place each for parts, keys, actions and
 //! the work after each layout (overflow, indicators, debounced changes).
 
-use super::{Names, WidgetKind, Widgets, accordion, breadcrumbs, password, progress, radio, search, shared::Fit, tabs, toolbar};
+use super::{Names, WidgetKind, Widgets, accordion, breadcrumbs, password, progress, radio, search, shared::Fit, shared::Placed, tabs, toolbar};
 use crate::tree::{ancestors, inside, is, type_id};
 use renderfi::{Action, Atom, Context, Error, Key, NodeId, TypeId, Ui};
 use std::collections::HashMap;
@@ -215,6 +215,9 @@ pub(crate) struct State {
     /// Per tabs: the active index last scrolled into view, and the width
     /// of the tab list then.
     pub tabs_seen: HashMap<NodeId, (usize, f32)>,
+    /// The tabs and segmented controls whose indicator has a place (see
+    /// `shared::cover`).
+    pub placed: Placed,
     /// The focused node at the last frame.
     focus: Option<NodeId>,
 }
@@ -232,6 +235,7 @@ impl State {
         let live: Vec<NodeId> = self.laid_out.iter().map(|w| w.0).collect();
         self.fits.retain(|n, _| live.contains(n));
         self.tabs_seen.retain(|n, _| live.contains(n));
+        self.placed.retain(|n| live.contains(&n));
     }
 
     /// When a debounced change is due.
@@ -325,11 +329,14 @@ impl Widgets {
                 Kind::Toolbar => self.toolbar_frame(ui, node),
                 Kind::Tabs => self.tabs_frame(ui, node),
                 Kind::Crumbs => self.crumbs_frame(ui, node),
-                Kind::Choice => radio::thumb_frame(ui, &self.n, node),
+                Kind::Choice => radio::thumb_frame(ui, &self.n, &mut self.pack.placed, node),
                 _ => Ok(false),
             };
             debug_assert!(r.is_ok(), "{kind:?} frame: {r:?}");
             changed |= r.unwrap_or(false);
+        }
+        if !changed {
+            self.pack.placed.rest();
         }
         changed
     }

@@ -963,3 +963,158 @@ fn the_cube_and_the_flip_card_are_the_same_on_every_renderer() {
         eprintln!("{id}: {} frames, {} with parts, Vulkan far from the CPU in at most {:.4} of a frame", r.frames, r.in_parts, r.worst);
     }
 }
+
+/// (left edge, width) of a node on the screen.
+fn span_of(t: &TestApp<App>, node: NodeId) -> (f32, f32) {
+    let r = t.ui.layout(node).expect("laid out").rect;
+    (r.x, r.width)
+}
+
+/// A demo that opens shows the thumb of a segmented control and the
+/// indicator of tabs on the chosen item in its first frame: they do not
+/// start at the left edge and slide there.
+#[test]
+fn a_demo_opens_with_its_indicators_in_place() {
+    use rf_widgets::tree::children;
+    let mut t = open_app();
+    // "Theme variables": a segmented control with its second segment chosen
+    open_demo(&mut t, "skinning/variables");
+    let seg = t.ui.select(".copy segmented").unwrap()[0];
+    let thumb = children(&t.ui, seg)[0];
+    let chosen = t.ui.select(".copy segment").unwrap().into_iter().find(|&s| t.ui.get(s, "checked") == Ok(renderfi::Value::Bool(true))).expect("a chosen segment");
+    assert_ne!(Some(&chosen), t.ui.select(".copy segment").unwrap().first(), "the demo chooses a segment that is not the first");
+    assert_eq!(span_of(&t, thumb), span_of(&t, chosen), "the thumb is on the chosen segment in the first frame");
+    // a later choice glides
+    let first = t.ui.select(".copy segment").unwrap()[0];
+    t.click(rf_testkit::node(first));
+    t.advance(0.06);
+    let x = span_of(&t, thumb).0;
+    assert!(x > span_of(&t, first).0 && x < span_of(&t, chosen).0, "on its way: {x}");
+    t.advance(0.5);
+    assert_eq!(span_of(&t, thumb), span_of(&t, first));
+    // open it again (the stage is built again): in place at once
+    open_demo(&mut t, "widgets/radio");
+    open_demo(&mut t, "skinning/variables");
+    let seg = t.ui.select(".copy segmented").unwrap()[0];
+    let chosen = t.ui.select(".copy segment").unwrap().into_iter().find(|&s| t.ui.get(s, "checked") == Ok(renderfi::Value::Bool(true))).unwrap();
+    assert_eq!(span_of(&t, children(&t.ui, seg)[0]), span_of(&t, chosen), "opened again");
+    // every segmented control and every tab strip of the widget demos
+    for id in ["widgets/radio", "widgets/tabs", "skinning/custom", "effects/morph"] {
+        open_demo(&mut t, id);
+        for seg in t.ui.select(".copy segmented").unwrap() {
+            let chosen = children(&t.ui, seg).iter().copied().find(|&s| t.ui.get(s, "checked") == Ok(renderfi::Value::Bool(true)));
+            if let (Some(chosen), true) = (chosen, t.ui.layout(seg).is_some()) {
+                assert_eq!(span_of(&t, children(&t.ui, seg)[0]), span_of(&t, chosen), "{id}: a thumb");
+            }
+        }
+        for tabs in t.ui.select(".copy tabs").unwrap() {
+            if t.ui.layout(tabs).is_none() {
+                continue;
+            }
+            let strip = children(&t.ui, tabs)[0];
+            let list = children(&t.ui, strip)[1];
+            let kids = children(&t.ui, list).to_vec();
+            let (ind, buttons) = kids.split_last().unwrap();
+            let active = rf_widgets::tabs::active(&t.ui, tabs).min(buttons.len().saturating_sub(1));
+            if let Some(&button) = buttons.get(active) {
+                assert_eq!(span_of(&t, *ind), span_of(&t, button), "{id}: a tab indicator");
+            }
+        }
+    }
+}
+
+/// The carousel demo: the slides of the autoplay carousel glide with the
+/// time its CSS gives (900 ms), and the last one has `pause-on-hover`
+/// off and its own time.
+#[test]
+fn the_carousel_demo_shows_the_css_glide_and_pause_on_hover() {
+    use rf_widgets::carousel;
+    let mut t = open_app();
+    open_demo(&mut t, "widgets/carousel");
+    let calm = t.ui.select(".copy carousel.calm").unwrap()[0];
+    let quick = t.ui.select(".copy carousel.quick").unwrap()[0];
+    assert_eq!(t.ui.get(quick, "pause-on-hover"), Ok(renderfi::Value::Bool(false)));
+    let frames = |t: &mut TestApp<App>, seconds: f64| {
+        for _ in 0..(seconds * 60.0).round() as usize {
+            t.ui.display_list();
+            t.advance(1.0 / 60.0);
+        }
+    };
+    frames(&mut t, 1.5 + 0.45);
+    let (pos, moving) = carousel::position(&mut t.ui, calm).unwrap();
+    assert!(moving && pos > 0.3 && pos < 0.7, "half of the 900 ms glide after 450 ms: {pos}");
+    frames(&mut t, 0.6);
+    assert_eq!(carousel::position(&mut t.ui, calm), Some((1.0, false)));
+    // the other one: every 2.5 s, 500 ms at an even speed
+    frames(&mut t, 0.2);
+    let (pos, moving) = carousel::position(&mut t.ui, quick).unwrap();
+    assert!(moving && pos > 0.3 && pos < 0.7, "half of the 500 ms glide after 250 ms: {pos}");
+    frames(&mut t, 0.5);
+    assert_eq!(carousel::index(&mut t.ui, quick), Some(1));
+}
+
+/// The morph demo: every example has two shapes, a press goes from one to
+/// the other in steps (a morph, not a jump), and with reduced motion the
+/// change is there at once. Saves pictures of both states for people to
+/// look at (out/showcase; never compared, never committed).
+#[test]
+fn the_morph_demo_morphs_each_example() {
+    let here = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let out = here.join("../../out/showcase");
+    let mut t = open_app();
+    open_demo(&mut t, "effects/morph");
+    assert!(!t.app.0.is_gated(), "the morph demo runs in this build: {:?}", t.app.0.problems());
+    t.advance(0.5);
+    t.save_screenshot(&out.join("effects-morph-closed.png"));
+    // (what to press, what changes its width, about how wide it is closed and open)
+    let cases = [(".copy .follow", ".copy .follow", 132.0, 116.0), (".copy .card", ".copy .card", 150.0, 250.0), (".copy .dots", ".copy .menu", 36.0, 190.0), (".copy .glass", ".copy .search", 38.0, 200.0)];
+    let mut at_rest = Vec::new();
+    for (press, shape, closed, open) in cases {
+        // (from the layout: the last cells are below the fold of the stage)
+        let width = |t: &TestApp<App>| t.ui.layout(t.ui.select(shape).unwrap()[0]).unwrap().rect.width;
+        let start = width(&t);
+        assert!((start - closed).abs() <= 2.0, "{shape} at rest: {start}");
+        at_rest.push(start);
+        t.click(css(press));
+        t.advance(0.1);
+        let mid = width(&t);
+        t.advance(0.8);
+        let end = width(&t);
+        assert!((end - open).abs() <= 2.0, "{shape} open: {end}");
+        assert!((mid - start).abs() > 0.5 && (mid - end).abs() > 0.5, "{shape}: between the two shapes after 100 ms: {start} {mid} {end}");
+    }
+    // the icons: the bars of the menu icon turn, the middle one goes away
+    t.click(css(".copy .burger"));
+    t.click(css(".copy .play"));
+    t.click(css(".copy .plus"));
+    t.advance(0.8);
+    let bar = t.ui.select(".copy .b2").unwrap()[0];
+    assert_eq!(t.ui.layout(bar).unwrap().style.paint.opacity, 0.0, "the middle bar of the cross");
+    // the tab indicator slides to the tab that is pressed and takes its width
+    let thumb = t.ui.select(".copy .mtabs segmented-thumb").unwrap()[0];
+    let before = span_of(&t, thumb);
+    t.click(text("Notes").within(css(".copy .mtabs")));
+    t.advance(0.1);
+    let mid = span_of(&t, thumb);
+    t.advance(0.6);
+    let after = span_of(&t, thumb);
+    let notes = t.ui.select(".copy .mtabs segment").unwrap()[2];
+    assert_eq!(after, span_of(&t, notes), "the indicator is under the pressed tab");
+    assert!(mid.0 > before.0 && mid.0 < after.0, "it slides: {before:?} {mid:?} {after:?}");
+    t.save_screenshot(&out.join("effects-morph-open.png"));
+    assert!(t.app.0.problems().is_empty(), "{:?}", t.app.0.problems());
+    assert_eq!(t.ui.take_warnings(), Vec::<String>::new());
+
+    // reduced motion: a press changes the shape at once
+    t.click(text("Reduced motion"));
+    t.frame();
+    assert!(t.ui.reduced_motion());
+    for ((press, shape, ..), closed) in cases.into_iter().zip(at_rest) {
+        t.click(css(press));
+        t.frame();
+        assert_eq!(t.ui.layout(t.ui.select(shape).unwrap()[0]).unwrap().rect.width, closed, "{shape}: closed at once with reduced motion");
+    }
+    let a = stage_hash(&mut t);
+    t.advance(0.5);
+    assert_eq!(stage_hash(&mut t), a, "nothing moves by itself with reduced motion");
+}

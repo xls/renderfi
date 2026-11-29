@@ -294,6 +294,38 @@ pub fn parse(value: &str, errors: &mut Vec<String>) -> Vec<Transition> {
     out
 }
 
+/// How the CSS `transition` of a node moves one property: the times and
+/// the curve. A native widget that moves something itself (the slides of a
+/// carousel) reads it with [`crate::native::WidgetCx::transition`], so a
+/// skin sets the motion like any other transition.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TransitionTiming {
+    /// Seconds from the start to the end.
+    pub duration: f64,
+    /// Seconds before it starts.
+    pub delay: f64,
+    pub easing: Easing,
+}
+
+impl TransitionTiming {
+    /// How far the move is `elapsed` seconds after it was asked for (0 at
+    /// the start, 1 at the end; a curve can go past both), and whether
+    /// it is over.
+    pub fn progress(&self, elapsed: f64) -> (f32, bool) {
+        let t = ((elapsed - self.delay) / self.duration.max(1e-6)).clamp(0.0, 1.0) as f32;
+        if t >= 1.0 { (1.0, true) } else { (self.easing.apply(t), false) }
+    }
+}
+
+/// The entry of the `transition` value `value` that moves `property` (the
+/// last one that names it, or `all`). None: the property does not move,
+/// or it is not one a transition can move.
+pub(crate) fn timing_of(value: &str, property: &str) -> Option<TransitionTiming> {
+    let field = FIELDS.iter().position(|f| f.name == property)?;
+    let specs = parse(value, &mut Vec::new());
+    specs.iter().rev().find(|s| s.target.covers_field(field)).map(|s| TransitionTiming { duration: s.duration, delay: s.delay, easing: s.easing })
+}
+
 /// Split on commas that are not inside parentheses.
 fn split_top(s: &str) -> Vec<&str> {
     let (mut depth, mut start, mut out) = (0, 0, Vec::new());
@@ -1445,6 +1477,16 @@ impl Animator {
         }
     }
 
+    /// End the transitions of a node now, and forget the values it had:
+    /// its next style starts no transition. See [`crate::Ui::finish_transitions`].
+    /// Returns true if a transition ran.
+    pub fn finish(&mut self, node: NodeId) -> bool {
+        let ran = self.tracks.contains_key(&node) || self.var_tracks.contains_key(&node);
+        self.clear(node);
+        self.clear_vars(node);
+        ran
+    }
+
     /// Forget the moving custom properties of a node (it has none now).
     pub fn clear_vars(&mut self, node: NodeId) {
         if !self.var_targets.is_empty() {
@@ -1711,6 +1753,31 @@ impl crate::Ui {
         let time = self.animation_time();
         self.frame.animator.replay(node, time);
         self.frame.animations_moved();
+    }
+
+    /// End the transitions of `node` now (like `finish()` of Web
+    /// Animations), and let the changes made before its next styling start
+    /// none: the node shows its new values at once. A layout glide of the
+    /// node ends too. Later changes use the transitions again. Keyframe
+    /// animations are not touched.
+    ///
+    /// For values that code sets from a layout, where the first value is
+    /// a place and not a move: an indicator that goes over the chosen tab
+    /// when the tabs show for the first time.
+    ///
+    /// ```
+    /// # let mut ui = renderfi::Ui::new();
+    /// # let node = ui.add(None, "box", "transition: left 200ms").unwrap();
+    /// ui.finish_transitions(node);
+    /// ui.set(node, "left", 120.0).unwrap(); // no slide to 120
+    /// ```
+    pub fn finish_transitions(&mut self, node: NodeId) {
+        let ran = self.frame.animator.finish(node);
+        self.frame.finish_glide(node);
+        if ran {
+            // (with no other change the node still has to show its end values)
+            self.frame.invalidate_style_of(&[node]);
+        }
     }
 
     /// The transitions and keyframe animations there are now, finished

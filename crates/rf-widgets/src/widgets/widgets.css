@@ -405,7 +405,10 @@ checkbox.grid-cell, toggle.grid-cell { justify-content: center }
 [dir=rtl] prop-body.nested { padding: 0 14 0 0 }
 [dir=rtl] select.grid-editor { padding: 0 6 0 2 }
 
-/* carousel: the arrows and the dots lie over the slides */
+/* carousel: the glide to another slide (arrows, dots, keys, autoplay)
+   takes this time and curve; a swipe has its own physics */
+carousel { transition: transform 300ms cubic-bezier(0.215, 0.61, 0.355, 1) }
+/* the arrows and the dots lie over the slides */
 carousel-arrow { width: 32; height: 32; border-radius: 16; align-items: center; justify-content: center; background-color: var(--carousel-arrow, rgba(20, 24, 32, 0.55)); color: var(--carousel-arrow-fg, #ffffff); cursor: pointer }
 carousel-arrow:hover { background-color: var(--carousel-arrow-hover, rgba(20, 24, 32, 0.8)) }
 carousel-dots { gap: var(--carousel-dot-gap, 6); padding: 4 6; border-radius: 9; align-items: center; justify-content: center; background-color: var(--carousel-dots, rgba(20, 24, 32, 0.4)) }

@@ -2204,6 +2204,7 @@ _SIGNATURES = {
     "rfInput": (RfResult, [RfContext, ctypes.POINTER(RfInputEvent)]),
     "rfScrollTo": (RfResult, [RfContext, RfNode, ctypes.POINTER(RfScrollToInfo)]),
     "rfScrollIntoView": (RfResult, [RfContext, RfNode, RfScrollAlign, RfScrollAlign, RfScrollBehavior]),
+    "rfFinishTransitions": (RfResult, [RfContext, RfNode]),
     "rfAcceptDrop": (RfResult, [RfContext, ctypes.POINTER(ctypes.POINTER(ctypes.c_char)), ctypes.POINTER(ctypes.c_size_t)]),
     "rfGetImeArea": (RfResult, [RfContext, ctypes.POINTER(RfRect)]),
     "rfDumpTree": (RfResult, [RfContext, ctypes.POINTER(ctypes.POINTER(ctypes.c_char)), ctypes.POINTER(ctypes.c_size_t)]),

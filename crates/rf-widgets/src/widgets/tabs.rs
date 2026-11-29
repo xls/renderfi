@@ -206,7 +206,7 @@ impl Widgets {
         let Ok((strip, list, buttons, ind)) = strip_parts(ui, tabs) else { return Ok(false) };
         let i = active(ui, tabs).min(buttons.len().saturating_sub(1));
         let Some(&button) = buttons.get(i) else { return Ok(false) };
-        let mut changed = cover(ui, ind, list, button, false)?;
+        let mut changed = cover(ui, &mut self.pack.placed, tabs, ind, list, Some(button), false)?;
         let (Some(l), Some(b)) = (ui.layout(list), ui.layout(button)) else { return Ok(changed) };
         let (width, content) = (l.rect.width, l.content_size.0);
         let (bx, bw) = (b.rect.x - l.rect.x, b.rect.width);

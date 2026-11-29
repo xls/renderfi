@@ -1,4 +1,68 @@
 <box class="demo e-morph">
-  <text class="hint">Square, pill, blob: the radius has a value for each corner.</text>
-  <box class="shape"/>
+  <text class="hint">Press a shape: it morphs into another one. Sizes, corners, colours and transforms move with CSS transitions; the first shape runs on keyframes.</text>
+  <box class="cells">
+    <box class="cell">
+      <box class="pad"><box class="shape"/></box>
+      <text class="label">Square, pill, blob: the radius has a value for each corner</text>
+    </box>
+    <box class="cell">
+      <box class="pad">
+        <button class="follow mo try" on-click="toggle"><svg class="tick mo"/><text>Follow</text></button>
+      </box>
+      <text class="label">Button to pill</text>
+    </box>
+    <box class="cell wide">
+      <box class="pad">
+        <button class="card mo" on-click="toggle">
+          <box class="art mo"/>
+          <box class="words">
+            <text class="name">Harbor at dawn</text>
+            <text class="more mo">The card opens into its detail panel. The picture grows and this text fades in.</text>
+          </box>
+        </button>
+      </box>
+      <text class="label">Card to detail panel</text>
+    </box>
+    <box class="cell">
+      <box class="pad">
+        <button class="ico burger" on-click="toggle" label="Menu"><box class="bar b1 mo"/><box class="bar b2 mo"/><box class="bar b3 mo"/></button>
+        <button class="ico play" on-click="toggle" label="Play"><box class="half h1 mo"/><box class="half h2 mo"/></button>
+        <button class="ico plus" on-click="toggle" label="Add"><box class="arm a1 mo"/><box class="arm a2 mo"/></button>
+      </box>
+      <text class="label">Icon to icon: menu to close, play to pause, plus to check</text>
+    </box>
+    <box class="cell">
+      <box class="pad">
+        <segmented class="mtabs" value="mail">
+          <segment value="mail"><text>Mail</text></segment>
+          <segment value="calendar"><text>Calendar</text></segment>
+          <segment value="notes"><text>Notes</text></segment>
+        </segmented>
+      </box>
+      <text class="label">A tab indicator that slides from tab to tab and takes its width</text>
+    </box>
+    <box class="cell">
+      <box class="pad">
+        <box class="pop">
+          <box class="menu mo">
+            <text class="menu-title">Actions</text>
+            <text class="item">Rename</text>
+            <text class="item">Duplicate</text>
+            <text class="item">Move to folder</text>
+          </box>
+          <button class="dots" on-click="toggle" label="Actions"><box class="dot mo"/><box class="dot mo"/><box class="dot mo"/></button>
+        </box>
+      </box>
+      <text class="label">A menu that opens from its button</text>
+    </box>
+    <box class="cell">
+      <box class="pad">
+        <box class="search mo">
+          <button class="glass" on-click="toggle" label="Search"><svg class="lens"/></button>
+          <input class="field mo" placeholder="Search"/>
+        </box>
+      </box>
+      <text class="label">A search field that grows out of its icon</text>
+    </box>
+  </box>
 </box>

@@ -72,7 +72,7 @@ mod memory;
 
 pub use access::{AccessNode, AccessRange, Relation, TableInfo};
 pub use anchor::Anchor3d;
-pub use animate::{AnimationClock, AnimationInfo, AnimationKind, Easing};
+pub use animate::{AnimationClock, AnimationInfo, AnimationKind, Easing, TransitionTiming};
 pub use assets::{AssetEvent, AssetSink, AssetSource, BundleAssets, ChainAssets, DirAssets, FetchCheck, FetchStep, HttpAssets, assets_from_env, is_url, normalize_path};
 pub use image_cache::ImageStats;
 pub use targets::MAX_TARGET_SIDE;
@@ -1147,6 +1147,14 @@ impl Ui {
         self.frame.layout(node)
     }
 
+    /// True if `node` has a place on the page: it is laid out, and neither
+    /// it nor a node above it is `display: none`. (The nodes inside a
+    /// `display: none` node keep the layout they had: [`Ui::layout`] still
+    /// gives it.)
+    pub fn is_displayed(&self, node: NodeId) -> bool {
+        self.frame.is_displayed(&self.ctx, node)
+    }
+
     /// The transform from the layout coordinates of `node` (the ones of
     /// `layout(node).rect`) to the window: where a point of the node is
     /// drawn. It holds the scroll offsets of the scroll containers above
@@ -1337,6 +1345,13 @@ impl Ui {
     /// Queued changes that failed when applied.
     pub fn take_errors(&mut self) -> Vec<OpError> {
         self.ctx.take_errors()
+    }
+
+    /// Report a problem the way styling does: [`Ui::take_warnings`] gives
+    /// it, once (the same message again is dropped). For widgets and app
+    /// code that find a mistake in how they are used.
+    pub fn warn(&mut self, message: impl Into<String>) {
+        self.frame.warn(message.into());
     }
 
     /// Problems found while styling (unknown CSS properties, bad values).

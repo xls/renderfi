@@ -536,6 +536,8 @@ pub struct WidgetCx<'a> {
     text: TextEnv<'a>,
     style: Option<&'a ComputedStyle>,
     vars: Option<&'a Arc<Vars>>,
+    /// What the stylesheets gave the node (for `transition`).
+    sheet: Option<&'a crate::frame::Sheet>,
     size: Size,
     scale: f32,
     now: f64,
@@ -658,6 +660,25 @@ impl WidgetCx<'_> {
     /// native code.
     pub fn var(&self, name: &str) -> Option<&str> {
         self.vars?.get(name).map(|s| s.as_str())
+    }
+
+    /// How the node's CSS `transition` moves `property` (a property name
+    /// like `transform` or `opacity`; an `all` entry counts): its times
+    /// and its curve. `None`: the node has no transition for it (also
+    /// before the node's first layout, and without the `animations`
+    /// feature).
+    ///
+    /// For a widget that moves a part itself: it takes the motion from
+    /// CSS, so a skin changes it like any transition.
+    ///
+    /// ```ignore
+    /// // carousel { transition: transform 300ms ease-out }
+    /// let timing = cx.transition("transform");
+    /// self.kinetic.glide(cx.time(), from, to, timing, cx.reduced_motion());
+    /// ```
+    pub fn transition(&self, property: &str) -> Option<crate::TransitionTiming> {
+        let text = crate::frame::transition_text(self.ctx, self.node, self.sheet)?;
+        crate::animate::timing_of(&text, property)
     }
 
     /// True when the CSS variables at the node may differ from the ones
@@ -1584,6 +1605,7 @@ impl NativeStore {
 pub(crate) struct LayoutHook<'a> {
     pub store: &'a RefCell<NativeStore>,
     pub vars: &'a [Option<Arc<Vars>>],
+    pub sheets: &'a [Option<Arc<crate::frame::Sheet>>],
     pub scale: f32,
     pub now: f64,
     pub focused: Option<NodeId>,
@@ -1595,10 +1617,10 @@ pub(crate) struct LayoutHook<'a> {
 }
 
 impl<'a> LayoutHook<'a> {
-    pub(crate) fn new(store: &'a RefCell<NativeStore>, vars: &'a [Option<Arc<Vars>>], scale: f32, now: f64, focused: Option<NodeId>) -> LayoutHook<'a> {
+    pub(crate) fn new(store: &'a RefCell<NativeStore>, vars: &'a [Option<Arc<Vars>>], sheets: &'a [Option<Arc<crate::frame::Sheet>>], scale: f32, now: f64, focused: Option<NodeId>) -> LayoutHook<'a> {
         let mut s = store.borrow_mut();
         s.pass += 1;
-        LayoutHook { store, vars, scale, now, focused, placing: s.placing > 0, pass: s.pass }
+        LayoutHook { store, vars, sheets, scale, now, focused, placing: s.placing > 0, pass: s.pass }
     }
 
     /// Does the widget of `node` place its children itself? Such a node is
@@ -1620,8 +1642,9 @@ impl<'a> LayoutHook<'a> {
         let mut taken = Taken { store: self.store, slot: Some(slot) };
         let mut out = Outbox::default();
         let vars = self.vars.get(node.index()?).and_then(|v| v.as_ref());
+        let sheet = self.sheets.get(node.index()?).and_then(|s| s.as_deref());
         let focus_within = focus_within(ctx, self.focused, node);
-        let mut cx = WidgetCx { node, ctx, text, style, vars, size, scale: self.scale, now: self.now, focused: self.focused == Some(node), focus_within, scroll, sizer, edit: EditEnv::default(), out: &mut out };
+        let mut cx = WidgetCx { node, ctx, text, style, vars, sheet, size, scale: self.scale, now: self.now, focused: self.focused == Some(node), focus_within, scroll, sizer, edit: EditEnv::default(), out: &mut out };
         let r = f(taken.slot(), &mut cx);
         drop(taken); // the slot goes back
         Some((r, out))
@@ -1733,6 +1756,7 @@ pub(crate) struct PaintArgs<'a> {
     pub scale: f32,
     pub cache: &'a RefCell<TextCache>,
     pub vars: Option<&'a Arc<Vars>>,
+    pub sheet: Option<&'a crate::frame::Sheet>,
     pub images: &'a HashMap<String, Arc<Image>>,
 }
 
@@ -1782,6 +1806,7 @@ impl<'a> PaintHook<'a> {
                 text,
                 style: Some(&l.style),
                 vars: a.vars,
+                sheet: a.sheet,
                 size: Size::new(l.content.width, l.content.height),
                 scale: a.scale,
                 now: self.now,
@@ -1937,6 +1962,7 @@ impl Ui {
                 text: TextEnv { fonts: &self.fonts, set: self.font_set, cache: self.frame.text_cache() },
                 style: l.map(|l| &*l.style),
                 vars: self.frame.vars_of(node),
+                sheet: self.frame.sheet_of(node),
                 size: l.map_or(Size::default(), |l| Size::new(l.content.width, l.content.height)),
                 scale: self.frame.pixel_scale,
                 now: self.now(),
@@ -2089,6 +2115,7 @@ impl Ui {
                 text: TextEnv { fonts: &self.fonts, set: self.font_set, cache: self.frame.text_cache() },
                 style: None,
                 vars: None,
+                sheet: None,
                 size: Size::default(),
                 scale: self.frame.pixel_scale,
                 now: self.now(),
@@ -2523,6 +2550,7 @@ impl Ui {
             text: TextEnv { fonts: &self.fonts, set: self.font_set, cache: self.frame.text_cache() },
             style: Some(&l.style),
             vars: self.frame.vars_of(node),
+            sheet: self.frame.sheet_of(node),
             size: Size::new(l.content.width, l.content.height),
             scale: self.frame.pixel_scale,
             now: self.now(),

@@ -867,3 +867,93 @@ fn the_cover_flow_demo_morphs_its_lit_dot_while_it_moves() {
     run(&mut t, 1.0);
     assert_eq!(demo_lit(&mut t, c), (5.0, false));
 }
+
+// ---- the glide's time and curve, and pause-on-hover ------------------------
+
+#[test]
+fn the_glide_takes_its_time_and_its_curve_from_css() {
+    // the built-in sheet: 300 ms, ease-out
+    let mut t = open("", 4);
+    t.focus(&id("c"));
+    t.key(Key::Right);
+    run(&mut t, 0.1);
+    let (early, moving) = position(&mut t);
+    assert!(moving && early > 0.5 && early < 1.0, "ease-out: more than half of the way in a third of the time: {early}");
+    run(&mut t, 0.15);
+    assert!(position(&mut t).1, "250 ms: still on its way");
+    run(&mut t, 0.1);
+    assert_eq!(position(&mut t), (1.0, false), "there after 300 ms");
+
+    // a skin: one second, at an even speed. Keys, dots, code and autoplay use it
+    t.ui.set_stylesheet("page", "#c { transition-duration: 1s; transition-timing-function: linear }").unwrap();
+    t.frame();
+    t.key(Key::Right);
+    run(&mut t, 0.5);
+    let (half, moving) = position(&mut t);
+    assert!(moving && (half - 1.5).abs() < 0.03, "linear: half way at half time: {half}");
+    run(&mut t, 0.55);
+    assert_eq!(position(&mut t), (2.0, false));
+    let c = t.by_id("c");
+    t.ui.set(c, "index", 3i64).unwrap();
+    t.frame();
+    run(&mut t, 0.25);
+    let (quarter, _) = position(&mut t);
+    assert!((quarter - 2.25).abs() < 0.03, "the index from code glides the same way: {quarter}");
+    run(&mut t, 0.8);
+    assert_eq!(index(&mut t), 3);
+
+    // a swipe does not use it: a short pull springs back in far less than a second
+    t.ui.focus(None);
+    t.drag_steps((300.0, 100.0), (260.0, 100.0), 4);
+    run(&mut t, 0.6);
+    assert_eq!(position(&mut t), (3.0, false), "the spring of a swipe has its own time");
+
+    // no transition at all: the glide of scroll containers
+    t.ui.set_stylesheet("page", "#c { transition: none }").unwrap();
+    t.frame();
+    t.focus(&id("c"));
+    t.key(Key::Left);
+    run(&mut t, 0.4);
+    assert_eq!(position(&mut t), (2.0, false));
+}
+
+#[test]
+fn autoplay_glides_with_the_css_time_and_keeps_its_interval() {
+    let mut t = open(r#"autoplay="2" loop="true""#, 3);
+    t.ui.set_stylesheet("page", "#c { transition-duration: 1s; transition-timing-function: linear }").unwrap();
+    t.move_to((600.0, 500.0));
+    run(&mut t, 2.5);
+    let (pos, moving) = position(&mut t);
+    assert!(moving && (pos - 0.5).abs() < 0.05, "two seconds of rest, then a one second glide: {pos}");
+    run(&mut t, 0.6);
+    assert_eq!(index(&mut t), 1);
+    // the next interval starts when the slide has come to rest
+    run(&mut t, 1.8);
+    assert_eq!(position(&mut t), (1.0, false));
+    run(&mut t, 0.7);
+    assert!(position(&mut t).1, "on its way to the third slide");
+}
+
+#[test]
+fn pause_on_hover_can_be_turned_off() {
+    // on by default: the pointer over the carousel stops autoplay
+    let mut t = open(r#"autoplay="1" loop="true""#, 3);
+    let c = t.by_id("c");
+    assert_eq!(t.ui.get(c, "pause-on-hover"), Ok(Value::Bool(true)));
+    t.move_to((200.0, 20.0));
+    run(&mut t, 3.5);
+    assert_eq!(index(&mut t), 0, "it waits under the pointer");
+    // off: it goes on under the pointer
+    t.ui.set(c, "pause-on-hover", false).unwrap();
+    t.frame();
+    run(&mut t, 1.6);
+    assert_eq!(index(&mut t), 1, "the pointer does not stop it");
+    // the keyboard focus still does
+    t.focus(&id("c"));
+    run(&mut t, 3.5);
+    assert_eq!(index(&mut t), 1, "the focus in it: it waits");
+    t.ui.focus(None);
+    t.frame();
+    run(&mut t, 1.6);
+    assert_eq!(index(&mut t), 2);
+}

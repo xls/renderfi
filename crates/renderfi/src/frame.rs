@@ -908,6 +908,28 @@ fn motion(transition: bool, base: Option<&Value>, parts: bool, values: &[(Atom, 
     rf_markup::join_lists(if transition { "transition" } else { "animation" }, base.map(|b| &**b), &set).map(Arc::from)
 }
 
+/// The `transition` value of a node outside the style pass: from what
+/// the stylesheets gave it (`sheet`, of the last update), what is set on
+/// the node and the type's default. For native widgets
+/// (`WidgetCx::transition`).
+pub(crate) fn transition_text(ctx: &Context, id: NodeId, sheet: Option<&Sheet>) -> Option<Arc<str>> {
+    if !cfg!(feature = "animations") {
+        return None;
+    }
+    let values: &[(Atom, Value)] = sheet.map_or(&[], |s| &s.values);
+    let node_props = ctx.node(id).map_or(&[][..], |n| &n.props);
+    let (mut base, mut parts) = (None, false);
+    for (a, v) in values.iter().chain(node_props) {
+        match own_prop(*a) {
+            Some(OWN_TRANSITION) => base = Some(v),
+            Some(OWN_TRANSITION_PARTS) => parts = true,
+            _ => {}
+        }
+    }
+    let default = if base.is_none() { ctx.type_default(id, atoms::TRANSITION) } else { None };
+    motion(true, base.or(default.as_ref()), parts, values, node_props)
+}
+
 /// The place of `a` in [`OWN_PROPS`].
 #[inline]
 fn own_prop(a: Atom) -> Option<usize> {
@@ -942,7 +964,7 @@ type Moved = (Arc<[(Atom, Value)]>, Arc<Vars>);
 /// Nodes of one type that match the same rules under the same parent
 /// variables share one (`FrameState::sheet_cache`): rows and cells of a
 /// list are matched once, and their values are kept once.
-struct Sheet {
+pub(crate) struct Sheet {
     /// The rules that matched, in cascade order.
     rules: Box<[u32]>,
     ty: TypeId,
@@ -2354,6 +2376,7 @@ impl<'a> Adapter<'a> {
         ctx: &'a Context,
         styles: &'a [Option<NodeLayout>],
         vars: &'a [Option<Arc<Vars>>],
+        sheets: &'a [Option<Arc<Sheet>>],
         text_cache: &'a RefCell<TextCache>,
         scale: f32,
         fonts: &'a FontCollection,
@@ -2382,7 +2405,7 @@ impl<'a> Adapter<'a> {
             nested: Default::default(),
             scratch,
             text_cache,
-            native: inputs.native.map(|store| crate::native::LayoutHook::new(store, vars, scale, inputs.now, inputs.focused)),
+            native: inputs.native.map(|store| crate::native::LayoutHook::new(store, vars, sheets, scale, inputs.now, inputs.focused)),
             window: L::Size { width: window.0, height: window.1 },
         }
     }
@@ -3064,6 +3087,11 @@ impl FrameState {
         &self.text_cache
     }
 
+    /// What the stylesheets gave `node` at the last update.
+    pub(crate) fn sheet_of(&self, node: NodeId) -> Option<&Sheet> {
+        self.sheets.get(node.index()?)?.as_deref()
+    }
+
     /// The CSS variables in effect at `node`.
     pub(crate) fn vars_of(&self, node: NodeId) -> Option<&Arc<Vars>> {
         self.vars.get(node.index()?)?.as_ref()
@@ -3128,6 +3156,14 @@ impl FrameState {
 
     /// The animation clock was moved (a tool): the next update styles the
     /// animated nodes again, also when nothing else changed.
+    /// End the layout glide of `node`; its next place starts none.
+    pub(crate) fn finish_glide(&mut self, node: NodeId) {
+        if !self.glides.is_empty() && self.glides.offset(node).is_some() {
+            self.kept.touch(node);
+        }
+        self.glides.unplaced(node);
+    }
+
     pub(crate) fn animations_moved(&mut self) {
         self.animating = true;
     }
@@ -3169,6 +3205,20 @@ impl FrameState {
     pub(crate) fn laid_text(&self, ctx: &Context, node: NodeId, language: Option<&HashMap<String, String>>) -> String {
         let styles = |n: NodeId| self.layout_style(n).map(|c| (c.text, c.inline));
         pieces(ctx, node, None, language, TextTypes::of(ctx, self.generated), &styles).list.iter().map(|p| &*p.text).collect()
+    }
+
+    /// `node` is laid out, and neither it nor a node above it is
+    /// `display: none`.
+    pub fn is_displayed(&self, ctx: &Context, node: NodeId) -> bool {
+        let mut at = Some(node);
+        while let Some(n) = at {
+            match self.layout(n) {
+                Some(l) if l.style.layout.display != L::Display::None => {}
+                _ => return false,
+            }
+            at = ctx.node(n).and_then(|n| n.parent);
+        }
+        true
     }
 
     /// What the stylesheets give `prop` of `node` (the cascade's winning
@@ -4752,7 +4802,7 @@ impl FrameState {
                 }
             }
             let side = RefCell::new(Local::default());
-            let adapter = Adapter::new(ctx, &self.layouts, &self.vars, &self.text_cache, self.pixel_scale, fonts, font_set, inputs, types, &side, &self.scratch, (width, height));
+            let adapter = Adapter::new(ctx, &self.layouts, &self.vars, &self.sheets, &self.text_cache, self.pixel_scale, fonts, font_set, inputs, types, &side, &self.scratch, (width, height));
             adapter.side(|cache| L::compute_layout_cached(&mut &adapter, root, viewport, cache));
             for t in by_depth(ctx, self.boxed.iter().copied()) {
                 adapter.final_text(t);
@@ -4817,7 +4867,7 @@ impl FrameState {
         // text nodes whose boxes were laid out again, parents first
         let mut redo: Vec<NodeId> = Vec::new();
         {
-            let adapter = Adapter::new(ctx, &self.layouts, &self.vars, &self.text_cache, self.pixel_scale, fonts, font_set, inputs, types, &self.local, &self.scratch, (width, height));
+            let adapter = Adapter::new(ctx, &self.layouts, &self.vars, &self.sheets, &self.text_cache, self.pixel_scale, fonts, font_set, inputs, types, &self.local, &self.scratch, (width, height));
             for &n in &relaid {
                 self.cache.mark(n.index().unwrap());
             }
@@ -6136,7 +6186,7 @@ impl FrameState {
                     }
                     // a native widget (native.rs): its own drawing, cached per node
                     if let Some(n) = &native {
-                        n.paint(&mut dl, crate::native::PaintArgs { ctx, layout: l, rect: r, off, opacity: op, scale: self.pixel_scale, cache: &self.text_cache, vars: self.vars_of(id), images });
+                        n.paint(&mut dl, crate::native::PaintArgs { ctx, layout: l, rect: r, off, opacity: op, scale: self.pixel_scale, cache: &self.text_cache, vars: self.vars_of(id), sheet: self.sheet_of(id), images });
                     }
                     if let Some(img) = l.image() {
                         let c = l.content;

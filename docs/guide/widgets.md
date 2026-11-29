@@ -974,6 +974,7 @@ Style them with CSS: `tree-columns`, `tree-column` (class `asc` or `desc` while 
 
 - `widgets.set_tree_loader(tree, |model, item| { ...; model.set_loaded(item) })`: the loader adds them at once (from your data);
 - else the view sends `on-load` (payload: the item id). Add the children through `tree_model_mut` and call `set_loaded(item)` when they come, from a file or the network. They replace the loading row. No children: just `set_loaded`.
+- A tree with neither a loader nor `on-load` has nobody to bring the children. The view then logs a warning that names the tree and the item (`ui.take_warnings()`: `tree-view #files: the lazy item 'Disk' (item 3) was opened, but the tree has no loader ...`) and shows the item as empty. It does not show the loading row for ever.
 
 **From code.** `widgets.tree_expand(&mut ui, tree, item, open, all)` opens or closes an item as the user does (it slides and sends `on-expand`); `tree_reveal(&mut ui, tree, item)` opens its closed parents and scrolls to it. `tree_rename(&mut ui, tree, item)` starts renaming.
 
@@ -1471,6 +1472,7 @@ One slide at a time. The user moves on with a swipe, the arrow keys, the arrows 
 | `index` | 0 | the current slide, from 0. Set it from code or a binding and the carousel glides there |
 | `loop` | false | after the last slide comes the first one |
 | `autoplay` | 0 | seconds between slides. 0 is off |
+| `pause-on-hover` | true | autoplay waits while the pointer is over the carousel |
 | `effect` | | `slide`, `fade`, `coverflow` or `cube`. Empty: the CSS variable `--carousel-effect` decides. `mode` is another name for it |
 | `arrows` | true | show the two arrows |
 | `dots` | true | show one dot per slide |
@@ -1483,7 +1485,8 @@ One slide at a time. The user moves on with a swipe, the arrow keys, the arrows 
 - The 3D effects take the eye distance from CSS `perspective` on the carousel. Without it the distance is three slide widths.
 - **Swipe.** A drag moves the slides with the pointer. On release they fling on with the speed of the drag and rest on a slide. This is the scroll physics of the engine ([scrolling.md](scrolling.md)). A sideways wheel or a two finger swipe works the same way. A vertical wheel scrolls the page.
 - **Keys.** Left and Right (also Page Up and Page Down) go one slide. Home and End go to the first and the last slide. Space pauses and resumes autoplay.
-- **Autoplay waits** while the pointer is over the carousel, while the keyboard focus is in it, and after Space paused it. It never runs when the user asked for less motion (`ui.set_reduced_motion`). Then glides also jump. The app can sleep between slides: `ui.next_frame_in()` gives the time of the next one.
+- **The glide comes from CSS.** When the arrows, the dots, the keys, autoplay or `index` from code move to another slide, the glide takes its time and its curve from the `transition` of the carousel (the entry for `transform`). The built-in sheet has `carousel { transition: transform 300ms cubic-bezier(0.215, 0.61, 0.355, 1) }`. A skin changes it with `transition-duration` and `transition-timing-function`. A swipe does not use it: the slides follow the finger, then fling and spring to rest. `autoplay` is only the time between two slides.
+- **Autoplay waits** while the pointer is over the carousel (not with `pause-on-hover="false"`), while the keyboard focus is in it, and after Space paused it. It never runs when the user asked for less motion (`ui.set_reduced_motion`). Then glides also jump. The app can sleep between slides: `ui.next_frame_in()` gives the time of the next one.
 - **Lazy slides.** Only the slides near the current one have a place. The others are hidden and their images are not loaded or decoded. "Near" is `lazy` slides on each side (two for `coverflow`), counted from the current slide and from the slide a motion goes to.
 - **Parts.** The arrows are `carousel-arrow` nodes with the class `prev` or `next`. The dots are `carousel-dot` nodes in a `carousel-dots` row. The dot of the current slide has the class `selected`. The lit dot is three `carousel-blob` nodes over the dots (the classes `tail`, `bridge` and `head`). `Widgets` makes the parts. An app without `Widgets` calls `carousel::sync(ui, node)`.
 - **The lit dot follows the slides in the same frame.** A drag, a fling, a glide, a key or a change from code moves it at once. It does not wait until the slides come to rest. `indicator: dots` moves the light from one dot over to the next one: the lit dot fades out and gets smaller, the next one fades in and grows. `indicator: worm` stretches one blob from the dot to the next one like a drop of liquid: in the first half of the way the head moves on, in the second half the tail follows. Fully stretched, the middle is thinner. From the last dot to the first one (with `loop`) the light fades over. When the user asks for less motion, the nearest dot is lit and nothing stretches.
@@ -1495,6 +1498,7 @@ One slide at a time. The user moves on with a swipe, the arrow keys, the arrows 
 ```css
 carousel { --carousel-effect: coverflow; --carousel-indicator: worm; perspective: 900 }
 carousel { --carousel-dot-size: 10; --carousel-dot-gap: 8; --carousel-dot-active-color: #ffcc00 }
+carousel.calm { transition-duration: 900ms; transition-timing-function: ease-in-out }
 carousel-arrow { background-color: #00000080; border-radius: 4 }
 carousel::part(dots) { background-color: transparent }
 ```

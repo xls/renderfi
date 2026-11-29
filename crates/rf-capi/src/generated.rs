@@ -2945,6 +2945,7 @@ pub type PFN_rfBind = unsafe extern "C" fn(RfContext, RfNode, RfAtom, *const c_c
 pub type PFN_rfInput = unsafe extern "C" fn(RfContext, *const RfInputEvent) -> RfResult;
 pub type PFN_rfScrollTo = unsafe extern "C" fn(RfContext, RfNode, *const RfScrollToInfo) -> RfResult;
 pub type PFN_rfScrollIntoView = unsafe extern "C" fn(RfContext, RfNode, RfScrollAlign, RfScrollAlign, RfScrollBehavior) -> RfResult;
+pub type PFN_rfFinishTransitions = unsafe extern "C" fn(RfContext, RfNode) -> RfResult;
 pub type PFN_rfAcceptDrop = unsafe extern "C" fn(RfContext, *mut *const c_char, *mut usize) -> RfResult;
 pub type PFN_rfGetImeArea = unsafe extern "C" fn(RfContext, *mut RfRect) -> RfResult;
 pub type PFN_rfDumpTree = unsafe extern "C" fn(RfContext, *mut *const c_char, *mut usize) -> RfResult;
@@ -3914,6 +3915,7 @@ macro_rules! rf_check_signatures {
         const _: $crate::generated::PFN_rfInput = rfInput;
         const _: $crate::generated::PFN_rfScrollTo = rfScrollTo;
         const _: $crate::generated::PFN_rfScrollIntoView = rfScrollIntoView;
+        const _: $crate::generated::PFN_rfFinishTransitions = rfFinishTransitions;
         const _: $crate::generated::PFN_rfAcceptDrop = rfAcceptDrop;
         const _: $crate::generated::PFN_rfGetImeArea = rfGetImeArea;
         const _: $crate::generated::PFN_rfDumpTree = rfDumpTree;
@@ -4203,6 +4205,7 @@ macro_rules! rf_proc_table {
             ("rfFetchGetState", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfFetchGetState, unsafe extern "C" fn()>(rfFetchGetState) })),
             ("rfFetchRelease", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfFetchRelease, unsafe extern "C" fn()>(rfFetchRelease) })),
             ("rfFindType", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfFindType, unsafe extern "C" fn()>(rfFindType) })),
+            ("rfFinishTransitions", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfFinishTransitions, unsafe extern "C" fn()>(rfFinishTransitions) })),
             ("rfFlushStore", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfFlushStore, unsafe extern "C" fn()>(rfFlushStore) })),
             ("rfFocus", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfFocus, unsafe extern "C" fn()>(rfFocus) })),
             ("rfFocusWindow", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfFocusWindow, unsafe extern "C" fn()>(rfFocusWindow) })),
@@ -4536,6 +4539,7 @@ pub const FUNCTIONS: &[(&str, &str)] = &[
     ("rfInput", "owner"),
     ("rfScrollTo", "owner"),
     ("rfScrollIntoView", "owner"),
+    ("rfFinishTransitions", "owner"),
     ("rfAcceptDrop", "owner"),
     ("rfGetImeArea", "owner"),
     ("rfDumpTree", "owner"),

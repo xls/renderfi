@@ -177,6 +177,9 @@ enum Curve {
     Fling { to: f32, speed: f32, start: f64 },
     /// A critically damped spring to `to`: to + (a + b t) e^(-SPRING t).
     Spring { to: f32, a: f32, b: f32, start: f64 },
+    /// From `from` to `to` with the times and the curve of a CSS
+    /// transition.
+    Timed { from: f32, to: f32, start: f64, timing: crate::TransitionTiming },
 }
 
 impl Curve {
@@ -201,6 +204,16 @@ impl Curve {
                 let left = speed * FLING_TAU as f32 * e;
                 if left.abs() < SETTLED { (to, 0.0, true) } else { (to - left, speed * e, false) }
             }
+            Curve::Timed { from, to, start, timing } => {
+                let (p, ended) = timing.progress(now - start);
+                if ended {
+                    return Some((to, 0.0, true));
+                }
+                // (the speed: from the place a moment later)
+                let h = 1.0 / 240.0;
+                let ahead = timing.progress(now - start + h).0;
+                (from + (to - from) * p, (to - from) * (ahead - p) / h as f32, false)
+            }
             Curve::Spring { to, a, b, start } => {
                 let t = (now - start).max(0.0) as f32;
                 let e = (-SPRING * t).exp();
@@ -215,7 +228,7 @@ impl Curve {
     fn rest(&self) -> Option<f32> {
         match *self {
             Curve::Still => None,
-            Curve::Glide { to, .. } | Curve::Spring { to, .. } | Curve::Fling { to, .. } => Some(to),
+            Curve::Glide { to, .. } | Curve::Spring { to, .. } | Curve::Fling { to, .. } | Curve::Timed { to, .. } => Some(to),
         }
     }
 
@@ -296,10 +309,20 @@ impl Kinetic {
     }
 
     /// Glide from `pos` to `to` (a key, a button, the index set from
-    /// code). With `reduced` nothing moves: jump to `to`.
-    pub fn glide(&mut self, now: f64, pos: f32, to: f32, reduced: bool) {
+    /// code). `timing` gives the times and the curve, like a CSS
+    /// transition (see [`crate::native::WidgetCx::transition`]); `None`:
+    /// an ease-out glide whose time grows with the distance, as scroll
+    /// containers do. With `reduced` nothing moves: jump to `to`.
+    pub fn glide(&mut self, now: f64, pos: f32, to: f32, timing: Option<crate::TransitionTiming>, reduced: bool) {
         self.samples.clear();
-        self.curve = if reduced || (to - pos).abs() < SETTLED { Curve::Still } else { Curve::glide(pos, to, now, glide_time((to - pos).abs())) };
+        self.curve = if reduced || (to - pos).abs() < SETTLED {
+            Curve::Still
+        } else {
+            match timing {
+                Some(timing) => Curve::Timed { from: pos, to, start: now, timing },
+                None => Curve::glide(pos, to, now, glide_time((to - pos).abs())),
+            }
+        };
     }
 
     /// The position at `now` and whether the motion has ended (then the
@@ -322,7 +345,7 @@ impl Kinetic {
     pub fn shift(&mut self, delta: f32) {
         match &mut self.curve {
             Curve::Still => {}
-            Curve::Glide { from, to, .. } => (*from, *to) = (*from + delta, *to + delta),
+            Curve::Glide { from, to, .. } | Curve::Timed { from, to, .. } => (*from, *to) = (*from + delta, *to + delta),
             Curve::Fling { to, .. } | Curve::Spring { to, .. } => *to += delta,
         }
     }

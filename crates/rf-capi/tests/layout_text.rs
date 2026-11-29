@@ -403,3 +403,33 @@ fn a_c_widget_places_a_child_with_a_transform() {
         rfDestroyContext(ctx);
     }
 }
+
+// ---- rfFinishTransitions ------------------------------------------------------
+
+#[test]
+fn finish_transitions_shows_a_new_value_at_once() {
+    unsafe {
+        let ctx = context();
+        // (a transition far longer than the test: without the call the node would still be near 0)
+        load(ctx, r#"<box style="width: 400; height: 100"><box id="ind" style="position: absolute; left: 0; width: 20; height: 10; transition: left 1000s linear"/></box>"#);
+        let mut ind: RfNode = 0;
+        let (id, idn) = s("ind");
+        assert_eq!(rfGetNodeById(ctx, id, idn, &mut ind), RF_SUCCESS);
+        assert_eq!(layout_of(ctx, ind).0, 0.0);
+        // a place, not a move: there at once
+        assert_eq!(rfFinishTransitions(ctx, ind), RF_SUCCESS);
+        let (css, cssn) = s("left: 120");
+        assert!(matches!(rfSetStyle(ctx, ind, css, cssn), RF_SUCCESS | RF_QUEUED));
+        assert_eq!(rfUpdate(ctx, 400.0, 300.0), RF_SUCCESS);
+        assert_eq!(layout_of(ctx, ind).0, 120.0);
+        // the next change uses the transition again
+        let (css, cssn) = s("left: 300");
+        assert!(matches!(rfSetStyle(ctx, ind, css, cssn), RF_SUCCESS | RF_QUEUED));
+        assert_eq!(rfUpdate(ctx, 400.0, 300.0), RF_SUCCESS);
+        let x = layout_of(ctx, ind).0;
+        assert!((120.0..125.0).contains(&x), "it glides: {x}");
+        // a node that is not there
+        assert_eq!(rfFinishTransitions(ctx, 0xFFFF_FFF0), RF_ERROR_INVALID_HANDLE);
+        rfDestroyContext(ctx);
+    }
+}

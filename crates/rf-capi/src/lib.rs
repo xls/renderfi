@@ -2291,6 +2291,21 @@ pub unsafe extern "C" fn rfScrollIntoView(context: RfContext, node: RfNode, bloc
 }
 
 #[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfFinishTransitions(context: RfContext, node: RfNode) -> RfResult {
+    guard(|| {
+        let (_, ui) = match unsafe { owner_ui(context) } {
+            Ok(v) => v,
+            Err(r) => return r,
+        };
+        if ui.context().node(NodeId(node)).is_none() {
+            return RF_ERROR_INVALID_HANDLE;
+        }
+        ui.finish_transitions(NodeId(node));
+        RF_SUCCESS
+    })
+}
+
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfFocus(context: RfContext, node: RfNode) -> RfResult {
     guard(|| match unsafe { owner_ui(context) } {
         Ok((_, ui)) => {

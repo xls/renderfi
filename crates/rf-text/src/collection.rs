@@ -109,6 +109,8 @@ struct Memo {
     weighted: HashMap<(u32, u16, bool), FontId>,
     /// `weight_partner` so far.
     partners: HashMap<u32, Option<(FontId, f32)>>,
+    /// `char_of` so far: per face, the character of each glyph (0: none).
+    chars: HashMap<u32, Arc<[u32]>>,
 }
 
 /// What `@font-face` says about a face ([`FontCollection::add_face`]).
@@ -473,51 +475,140 @@ impl FontCollection {
     /// The outline of a glyph as `id` asks for it: fitted to the pixel grid
     /// (see [`Fit`]; `Fit::default()` for the plain outline), and bolder or
     /// slanted when `id` has [`FontId::BOLD`] or [`FontId::OBLIQUE`].
+    ///
+    /// A weight between two real faces of the family is a blend of both
+    /// ([`Font::outline_between`], with the face of
+    /// [`FontCollection::weight_partner`]): the shape changes evenly from
+    /// one face to the next and has no jump where the nearest face
+    /// changes. A weight past the lightest or the heaviest face is made
+    /// from that face with wider or thinner strokes
+    /// ([`Font::outline_styled`]).
     pub fn outline(&self, id: FontId, glyph: GlyphId, fit: &Fit, sink: &mut dyn OutlineSink) -> bool {
         let Some(font) = self.get(id) else { return false };
         if id.0 & SYNTH == 0 {
             return font.outline_fitted(glyph, fit, sink);
         }
+        if id.synth_weight() != 0
+            && let Some((partner, t)) = self.weight_partner(id)
+            && let Some(other) = self.get(partner)
+            && let Some(theirs) = self.same_glyph(id, font, other, glyph)
+            && font.outline_between(glyph, other, theirs, t, fit, id.synth_oblique(), sink)
+        {
+            return true;
+        }
         font.outline_styled(glyph, fit, id.synth_weight(), id.synth_oblique(), sink)
+    }
+
+    /// The glyph of `other` that draws what `glyph` of `font` (the face
+    /// of `id`) draws: the glyph of the same character; for a glyph with
+    /// no character (a ligature, another form), the same number when both
+    /// fonts have as many glyphs.
+    fn same_glyph(&self, id: FontId, font: &Font, other: &Font, glyph: GlyphId) -> Option<GlyphId> {
+        match self.char_of(id, font, glyph) {
+            Some(ch) => other.glyph_id(ch),
+            None => (font.glyph_count() == other.glyph_count()).then_some(glyph),
+        }
+    }
+
+    /// The character that `glyph` of `font` (the face of `id`) stands
+    /// for: the lowest one of the Basic Multilingual Plane. The table of a
+    /// font is made at the first call and kept.
+    fn char_of(&self, id: FontId, font: &Font, glyph: GlyphId) -> Option<char> {
+        let key = id.face().0;
+        let known = self.memo.read().ok().and_then(|m| m.chars.get(&key).cloned());
+        let table = match known {
+            Some(t) => t,
+            None => {
+                let mut t = vec![0u32; font.glyph_count() as usize];
+                for c in (1..=0xFFFFu32).rev() {
+                    if let Some(g) = char::from_u32(c).and_then(|ch| font.glyph_id(ch))
+                        && let Some(slot) = t.get_mut(g.0 as usize)
+                    {
+                        *slot = c;
+                    }
+                }
+                let t: Arc<[u32]> = t.into();
+                if let Ok(mut m) = self.memo.write() {
+                    m.chars.insert(key, t.clone());
+                }
+                t
+            }
+        };
+        table.get(glyph.0 as usize).copied().filter(|&c| c != 0).and_then(char::from_u32)
     }
 
     /// For a face drawn at another weight ([`FontId::synth_weight`]): the
     /// real face of its family on the way to that weight (the bold face
     /// for a regular face drawn heavier), and how far the weight is
     /// towards it (0 to 1). Layout mixes the advances of both faces by
-    /// that much, so the width of a line grows smoothly and has no jump
-    /// where the face changes. `None`: no such face (an added font
-    /// without family, a system font, or no face on that side).
-    /// Remembered, so cheap to call often.
+    /// that much and [`FontCollection::outline`] blends their outlines,
+    /// so the width of a line and the shapes change evenly and have no
+    /// jump where the nearest face changes. The face is an added font of
+    /// the family or an installed one (the same slant and width), the
+    /// nearest in weight on that side. `None`: no such face (a font
+    /// without family, an instance of a variable font, or no face on that
+    /// side). Remembered, so cheap to call often.
     pub fn weight_partner(&self, id: FontId) -> Option<(FontId, f32)> {
         let delta = id.synth_weight();
-        if delta == 0 || id.0 & (FontId::SYSTEM | FontId::INSTANCE) != 0 {
+        if delta == 0 || id.0 & FontId::INSTANCE != 0 {
             return None;
         }
         if let Some(p) = self.memo.read().ok().and_then(|m| m.partners.get(&id.0).copied()) {
             return p;
         }
-        let face = id.face();
-        let i = face.0 as usize;
-        let name = self.names.get(i).filter(|n| !n.is_empty());
-        let found = name.and_then(|name| {
-            let (italic, lo, hi) = self.face_style(i);
-            let own = if delta > 0 { hi } else { lo } as i32;
-            // the nearest real face on that side, of the same slant
-            (0..self.fonts.len())
-                .filter(|&k| k != i && &self.names[k] == name && !self.fonts[k].has_axis(*b"wght"))
-                .filter_map(|k| {
-                    let (it, klo, khi) = self.face_style(k);
-                    let w = if delta > 0 { klo } else { khi } as i32;
-                    (it == italic && (w - own) * delta.signum() > 0).then_some((k, w))
-                })
-                .min_by_key(|&(_, w)| (w - own).abs())
-                .map(|(k, w)| (FontId(k as u32), (delta as f32 / (w - own) as f32).clamp(0.0, 1.0)))
-        });
+        let found = self.find_partner(id.face(), delta);
         if let Ok(mut m) = self.memo.write() {
             m.partners.insert(id.0, found);
         }
         found
+    }
+
+    /// `weight_partner` for `face` drawn `delta` heavier.
+    fn find_partner(&self, face: FontId, delta: i32) -> Option<(FontId, f32)> {
+        let system = face.0 & FontId::SYSTEM != 0;
+        // the family, the slant and the width of the face, and its weight
+        // on the side of `delta`
+        let (family, italic, width, own) = if system {
+            let info = self.system_index()?.faces().get((face.0 & !FontId::SYSTEM) as usize)?;
+            (info.family.to_lowercase(), info.italic, info.width, info.weight as i32)
+        } else {
+            let i = face.0 as usize;
+            let name = self.names.get(i).filter(|n| !n.is_empty())?;
+            let (italic, lo, hi) = self.face_style(i);
+            // (the usual width: the added fonts say nothing else)
+            (name.clone(), italic, 5, if delta > 0 { hi } else { lo } as i32)
+        };
+        // the nearest real face on that side; an added font before an
+        // installed one of the same weight
+        let mut best: Option<(FontId, i32)> = None;
+        let mut take = |k: FontId, w: i32| {
+            if (w - own) * delta.signum() > 0 && best.is_none_or(|(_, b)| (w - own).abs() < (b - own).abs()) {
+                best = Some((k, w));
+            }
+        };
+        for k in 0..self.fonts.len() {
+            if (system || k != face.0 as usize) && self.names[k] == family && !self.fonts[k].has_axis(*b"wght") {
+                let (it, klo, khi) = self.face_style(k);
+                if it == italic {
+                    take(FontId(k as u32), if delta > 0 { klo } else { khi } as i32);
+                }
+            }
+        }
+        if let Some(index) = self.system_index() {
+            for &f in index.family_faces(&family) {
+                let info = &index.faces()[f as usize];
+                let k = FontId(FontId::SYSTEM | f);
+                if k != face && info.italic == italic && info.width == width && !info.color {
+                    take(k, info.weight as i32);
+                }
+            }
+        }
+        let (k, w) = best?;
+        // (an installed variable font draws every weight itself: nothing to blend with)
+        if k.0 & FontId::SYSTEM != 0 && self.get(k).is_none_or(|f| f.has_axis(*b"wght")) {
+            return None;
+        }
+        Some((k, (delta as f32 / (w - own) as f32).clamp(0.0, 1.0)))
     }
 
     /// What kind of face `id` stands for: the font's own weight and style,

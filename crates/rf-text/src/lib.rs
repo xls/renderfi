@@ -418,6 +418,24 @@ impl Font {
             hint::outline_styled(self, glyph, fit, stroke, shift, sink)
         }
     }
+    /// The outline of `glyph` at a weight between this face and `other`,
+    /// a face of the same family: `t` of the way (0 to 1) to the glyph
+    /// `theirs` of `other`. Both faces are fitted to the pixel grid as
+    /// `fit` says, then every point moves on a straight line from one to
+    /// the other, so the shape changes evenly from face to face and is
+    /// each face at its own weight. `oblique` leans the result. The
+    /// result is in this font's units.
+    ///
+    /// Two faces that do not draw the glyph with the same contours and
+    /// points cannot blend point by point. Then the glyph is made from
+    /// this face, with as much ink and the width it has between the two
+    /// faces. False, with nothing sent to `sink`, when a glyph has no
+    /// outline (then [`Font::outline_styled`] makes the weight from one
+    /// face).
+    #[allow(clippy::too_many_arguments)]
+    pub fn outline_between(&self, glyph: GlyphId, other: &Font, theirs: GlyphId, t: f32, fit: &Fit, oblique: bool, sink: &mut dyn OutlineSink) -> bool {
+        if oblique { hint::outline_between(self, glyph, other, theirs, t, fit, &mut Lean(sink)) } else { hint::outline_between(self, glyph, other, theirs, t, fit, sink) }
+    }
     /// How much wider every stroke gets, in em, when the face is drawn
     /// `weight` `font-weight` units heavier (below 0: lighter, and the
     /// result is below 0). Linear in `weight`: [`SYNTH_BOLD_EM`] per 300

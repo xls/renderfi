@@ -2280,6 +2280,12 @@ public final class Context {
         return res__
     }
 
+    /// End the CSS transitions of a node now (like finish() of Web Animations). The changes made before the node is styled again start no transition: the node shows its new values at once. Later changes use the transitions again. For a value that code sets from a layout, where the first value is a place and not a move (an indicator put over the chosen tab). The same as Ui::finish_transitions in Rust.
+    @discardableResult public func finishTransitions(_ node: Node) throws -> Int32 {
+        let res__ = try check(rfFinishTransitions(handle, node.handle), "rfFinishTransitions")
+        return res__
+    }
+
     /// After RF_INPUT_DROP_ENTER and RF_INPUT_DROP_MOVE: the MIME type that the node under the drag takes (its on-drop and drop-accept). Accept the platform's drag in it; RF_EMPTY means refuse. The text is valid until the next rfAcceptDrop call.
     public func acceptDrop() throws -> String {
         var pMime_: UnsafePointer<CChar>? = nil

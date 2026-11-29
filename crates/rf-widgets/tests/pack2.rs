@@ -555,6 +555,80 @@ fn segmented_control_and_its_thumb() {
     assert_eq!(radio::items(&t.ui, seg).len(), 3);
 }
 
+/// (x, width) of a node.
+fn span(t: &Test, node: NodeId) -> (f32, f32) {
+    let r = t.rect_of(node);
+    (r.x, r.width)
+}
+
+#[test]
+fn indicators_show_at_their_place_in_the_first_frame() {
+    // no settle: this is the first frame, and the thumb is on the chosen
+    // segment (the second one), not on its way there from the left edge
+    let mut t = Test::open(CHOICE);
+    let (seg, grid, cols) = (t.by_id("seg"), t.by_id("grid"), t.by_id("cols"));
+    let thumb = children(&t.ui, seg)[0];
+    assert_eq!(span(&t, thumb), span(&t, grid), "the first frame");
+    assert!(!t.ui.is_animating(), "nothing slides or fades: {:?}", t.ui.animations());
+    // an indicator at rest costs nothing: the widgets have no change to
+    // report, so the app does not update again
+    assert!(!t.app.frame(&mut t.ui), "the widgets are at rest");
+    // a later change glides
+    radio::set_value(&mut t.ui, seg, "columns").unwrap();
+    t.update();
+    let now = t.ui.now();
+    t.ui.set_time(now + 0.09);
+    t.update();
+    let mid = t.rect_of(thumb).x;
+    assert!(mid > t.rect_of(grid).x && mid < t.rect_of(cols).x, "{mid}");
+    settle(&mut t);
+    assert_eq!(span(&t, thumb), span(&t, cols));
+    // no value: no thumb. The next value shows at once: there is no place it could come from
+    radio::set_value(&mut t.ui, seg, "").unwrap();
+    settle(&mut t);
+    assert!(!shown(&t, thumb));
+    radio::set_value(&mut t.ui, seg, "list").unwrap();
+    t.update();
+    assert_eq!(span(&t, thumb), span(&t, t.by_id("list")), "shown again: in place");
+    assert!(t.ui.animations().iter().all(|a| a.node != thumb), "the thumb does not move: {:?}", t.ui.animations());
+}
+
+#[test]
+fn an_indicator_that_was_hidden_shows_at_its_new_place() {
+    let mut t = Test::open(
+        r##"<box id="page" style="flex-direction: column; padding: 10; gap: 8; align-items: flex-start">
+          <segmented id="seg" value="a"><segment id="a" value="a"><text>One</text></segment><segment id="b" value="b"><text>Two</text></segment></segmented>
+          <tabs id="tabs" active="1" style="width: 300; height: 80"><tab title="First"/><tab title="Second"/><tab title="Third"/></tabs>
+        </box>"##,
+    );
+    let (page, seg, tabs_node) = (t.by_id("page"), t.by_id("seg"), t.by_id("tabs"));
+    let thumb = children(&t.ui, seg)[0];
+    let (_, buttons, ind) = tab_parts(&t, "tabs");
+    // the tab indicator too: on the active tab in the first frame
+    assert_eq!(span(&t, ind), span(&t, buttons[1]));
+    assert!(!t.ui.is_animating(), "{:?}", t.ui.animations());
+    // a later change glides
+    tabs::set_active(&mut t.ui, tabs_node, 2).unwrap();
+    t.update();
+    let now = t.ui.now();
+    t.ui.set_time(now + 0.1);
+    t.update();
+    let mid = t.rect_of(ind).x;
+    assert!(mid > t.rect_of(buttons[1]).x && mid < t.rect_of(buttons[2]).x, "{mid}");
+    settle(&mut t);
+    // the page hides (a demo that is not open), the values change, it shows again
+    t.ui.set_style(page, "display: none").unwrap();
+    t.update();
+    radio::set_value(&mut t.ui, seg, "b").unwrap();
+    tabs::set_active(&mut t.ui, tabs_node, 0).unwrap();
+    t.update();
+    t.ui.set_style(page, "display: flex").unwrap();
+    t.update();
+    assert_eq!(span(&t, thumb), span(&t, t.by_id("b")), "the thumb is there at once");
+    assert_eq!(span(&t, ind), span(&t, buttons[0]), "the tab indicator too");
+    assert!(t.ui.animations().iter().all(|a| a.node != thumb && a.node != ind), "the indicators do not move: {:?}", t.ui.animations());
+}
+
 // ---- progress and spinner --------------------------------------------------------
 
 #[test]
