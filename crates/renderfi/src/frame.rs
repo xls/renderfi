@@ -7437,12 +7437,14 @@ impl FrameState {
                     Some(Placement::Matrix(m)) => {
                         dl.push_transform(m, animating);
                         leave |= POP_TRANSFORM;
+                        kept.unmovable();
                         // turned or scaled: there is no pixel grid to snap to
                         snapping = false;
                     }
                     Some(Placement::Space { matrix, flatten, backface_hidden }) => {
                         dl.push_transform3d(matrix, flatten, backface_hidden, animating);
                         leave |= POP_TRANSFORM;
+                        kept.unmovable();
                         snapping = false;
                         // a `preserve-3d` node: its children are sorted by depth
                         if crate::space3d::shares(l) {
@@ -7469,6 +7471,7 @@ impl FrameState {
                         if !e.backdrop.is_none() && !l.style.text.hidden {
                             // the node names the backdrop: a GPU keeps its picture while nothing behind it changes
                             dl.backdrop(r, crate::deco::radii(ps, &r), crate::layers::to_filter(&e.backdrop), Some(id.0));
+                            kept.unmovable();
                         }
                         // inset() and circle() are rounded clips
                         if let Some(rf_core::effects::ClipShape::Round { rect: [x0, y0, x1, y1], radius }) = e.clip_path.as_ref().map(|c| c.geometry(l.rect.width, l.rect.height)) {
@@ -7492,6 +7495,7 @@ impl FrameState {
                             // subtree is not visited
                             chunk.used = clock;
                             crate::layers::emit(&mut dl, id, chunk, at, ps, op);
+                            kept.unmovable();
                             // (the layer's commands can be part of a kept piece)
                             if piece {
                                 kept.open(id, start, above);
@@ -7507,6 +7511,7 @@ impl FrameState {
                         // nodes inside it are parts of that list)
                         open.push(OpenChunk { parent: std::mem::take(&mut dl), at, phase, opacity: op });
                         leave |= POP_LAYER;
+                        kept.unmovable();
                         op = 1.0;
                         off = (off.0 + at.0, off.1 + at.1);
                         r = Rect::new(r.x - at.0, r.y - at.1, r.width, r.height);
@@ -7567,6 +7572,7 @@ impl FrameState {
                             None => op,
                         };
                         crate::view_transition::draw(&mut dl, p, r, op);
+                        kept.unmovable();
                         kept.shows_outside(id);
                     }
                     if let Some(img) = l.image() {
@@ -7650,6 +7656,10 @@ impl FrameState {
                 }
                 let Some(n) = ctx.node(id) else { continue };
                 let layer = if layered { self.layers.get(&id).map(Vec::as_slice) } else { None };
+                // (a node at a fixed place does not scroll with the rest)
+                if layer.is_some_and(|l| l.iter().any(|e| e.fixed)) {
+                    kept.unmovable();
+                }
                 // (the stack gives back the last entry first)
                 let lifted = |e: &Lifted| if e.fixed { (e.node, e.opacity * op, origin, LIFTED, true, NodeId::NULL, quiet, ALL) } else { toward(e.node) };
                 // The layers are the ones of the last update. A list made

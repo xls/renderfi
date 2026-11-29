@@ -85,7 +85,7 @@ const MIN_WEIGHT: usize = 12;
 /// Children in a run (see the module's docs). A divisor of the groups of
 /// the ink bounds (`frame.rs`, `GROUP`), so a group out of view leaves out
 /// whole runs.
-pub(crate) const RUN: usize = if cfg!(test) { 3 } else { 8 };
+pub(crate) const RUN: usize = if cfg!(test) { 3 } else { 4 };
 /// A node gets runs from this many children on.
 pub(crate) const RUN_MIN: usize = if cfg!(test) { 3 } else { 16 };
 
@@ -141,6 +141,10 @@ struct Piece {
     made: u32,
     /// For a run: every child was in view when it was recorded.
     whole: bool,
+    /// Its commands, moved by an offset, are the commands made at the new
+    /// place: nothing in it is drawn in a transform, a layer, a backdrop
+    /// or at a fixed place (`Kept::unmovable`).
+    movable: bool,
 }
 
 /// What `Kept::reuse` found for a node.
@@ -196,6 +200,9 @@ pub(crate) struct Kept {
     no_runs: bool,
     /// The pixel scale of the last `reuse_run` that found a run moved.
     scale: f32,
+    /// Counts what the list being built draws that does not move with an
+    /// offset (see `Piece::movable`).
+    unmovable: u32,
     /// Nodes that changed since the ink bounds were last brought up to
     /// date (`FrameState::ink_sync`): the same nodes as `touched`, kept on
     /// their own because the bounds are also used without a new list.
@@ -218,6 +225,8 @@ struct Open {
     last: NodeId,
     /// For a run: every child is in view.
     whole: bool,
+    /// `Kept::unmovable` when it was opened.
+    unmovable: u32,
 }
 
 /// How much work recording `cmds` again is, about in commands (a glyph run
@@ -446,6 +455,7 @@ impl Kept {
         match &p.list {
             Some(list) => {
                 self.nested += p.total - 1;
+                self.unmovable += !p.movable as u32;
                 Reuse::Piece(Cmd::List { list: list.clone(), offset: (0.0, 0.0) })
             }
             None => Reuse::Record,
@@ -456,7 +466,7 @@ impl Kept {
     /// until `close`. Subtrees nest.
     #[inline]
     pub(crate) fn open(&mut self, node: NodeId, start: usize, above: Above) {
-        self.open.push(Open { id: node, start, nested: self.nested, above, last: NodeId::NULL, whole: false });
+        self.open.push(Open { id: node, start, nested: self.nested, above, last: NodeId::NULL, whole: false, unmovable: self.unmovable });
     }
 
     /// What is kept of the run of children `kids` of `parent` (in tree
@@ -484,14 +494,19 @@ impl Kept {
                 && whole
                 && let Some(offset) = p.above.moved_to(&above, scale)
             {
-                let Some(list) = &p.list else {
+                match &p.list {
                     // recorded once, and it only moved: record it again,
                     // as a piece (`recorded` sees the move)
-                    self.scale = scale;
-                    return Reuse::Record;
-                };
-                self.nested += p.total - 1;
-                return Reuse::Piece(Cmd::List { list: list.clone(), offset });
+                    None => {
+                        self.scale = scale;
+                        return Reuse::Record;
+                    }
+                    Some(list) if p.movable => {
+                        self.nested += p.total - 1;
+                        return Reuse::Piece(Cmd::List { list: list.clone(), offset });
+                    }
+                    Some(_) => {}
+                }
             }
             if whole {
                 // (recorded, it is noted with every child in view: it may
@@ -505,6 +520,7 @@ impl Kept {
         match &p.list {
             Some(list) => {
                 self.nested += p.total - 1;
+                self.unmovable += !p.movable as u32;
                 Reuse::Piece(Cmd::List { list: list.clone(), offset: (0.0, 0.0) })
             }
             None => Reuse::Record,
@@ -515,7 +531,15 @@ impl Kept {
     /// `dl` from `start` on, until `close`.
     #[inline]
     pub(crate) fn open_run(&mut self, first: NodeId, last: NodeId, start: usize, above: Above, whole: bool) {
-        self.open.push(Open { id: first, start, nested: self.nested, above, last, whole });
+        self.open.push(Open { id: first, start, nested: self.nested, above, last, whole, unmovable: self.unmovable });
+    }
+
+    /// The list being built draws something that does not move with an
+    /// offset (a transform, a layer, a backdrop, a node at a fixed place):
+    /// a run that holds it is not used again at an offset.
+    #[inline]
+    pub(crate) fn unmovable(&mut self) {
+        self.unmovable = self.unmovable.wrapping_add(1);
     }
 
     /// Keep the piece of a run until its place in the list comes: the
@@ -543,7 +567,7 @@ impl Kept {
     #[inline]
     pub(crate) fn leaf(&mut self, dl: &mut DisplayList, node: NodeId, start: usize, above: Above) {
         if dl.cmds.len() > start {
-            self.recorded(dl, Open { id: node, start, nested: self.nested, above, last: NodeId::NULL, whole: false });
+            self.recorded(dl, Open { id: node, start, nested: self.nested, above, last: NodeId::NULL, whole: false, unmovable: self.unmovable });
         }
     }
 
@@ -564,8 +588,8 @@ impl Kept {
         // (an entry that is still there is this node's, for these values:
         // `reuse` saw it before the node was recorded, and a run that
         // `reuse_run` kept holds)
-        let again = table[i].as_ref().is_some_and(|p| p.id == o.id && p.last == o.last && (p.above.same(&o.above) || (run && p.whole && o.whole && p.above.moved_to(&o.above, self.scale).is_some())));
-        let mut piece = Piece { id: o.id, list: None, above: o.above, total: 0, last: o.last, made: self.round, whole: o.whole };
+        let again = table[i].as_ref().is_some_and(|p| p.id == o.id && p.last == o.last && (p.above.same(&o.above) || (run && p.whole && o.whole && self.unmovable == o.unmovable && p.above.moved_to(&o.above, self.scale).is_some())));
+        let mut piece = Piece { id: o.id, list: None, above: o.above, total: 0, last: o.last, made: self.round, whole: o.whole, movable: self.unmovable == o.unmovable };
         if again {
             let cmds: Vec<Cmd> = dl.cmds.drain(o.start..).collect();
             piece.total = cmds.len() + (self.nested - o.nested);
