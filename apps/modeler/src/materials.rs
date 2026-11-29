@@ -89,7 +89,7 @@ pub fn schema() -> PropertySchema {
 
 /// A thumbnail of a texture: at most `THUMB` pixels wide and high,
 /// premultiplied as images in the UI are.
-fn thumbnail(t: &Texture) -> (u32, u32, Vec<u32>) {
+pub fn thumbnail(t: &Texture) -> (u32, u32, Vec<u32>) {
     if t.width == 0 || t.height == 0 || t.pixels.len() != (t.width * t.height) as usize {
         return (1, 1, vec![0]);
     }
@@ -202,13 +202,12 @@ impl Materials {
         let m = scene.material(self.current).clone();
         if let Some(grid) = ui.find("mat-props").and_then(|g| widgets.property_grid_mut(g)) {
             let strength = m.emissive.iter().copied().fold(0.0f32, f32::max);
-            let emissive = if strength > 0.0 { m.emissive.map(|c| c / strength) } else { [0.0; 3] };
             grid.set_value("name", m.name.as_str());
             grid.set_value("color", srgb_color([m.base_color[0], m.base_color[1], m.base_color[2], 1.0]));
             grid.set_value("alpha", m.base_color[3] as f64);
             grid.set_value("metallic", m.metallic as f64);
             grid.set_value("roughness", m.roughness as f64);
-            grid.set_value("emissive", srgb_color([emissive[0], emissive[1], emissive[2], 1.0]));
+            grid.set_value("emissive", emissive_color(&m));
             grid.set_value("emissive-strength", strength as f64);
             grid.set_value("normal-scale", m.normal_scale as f64);
             grid.set_value("occlusion-strength", m.occlusion_strength as f64);
@@ -237,6 +236,12 @@ impl Materials {
                 ui.set_image(&format!("mat-map-{}", slot.name()), w, h, pixels);
             }
         }
+    }
+
+    /// Show material `m` in the editor (the Properties panel's "Edit in Materials").
+    pub fn show(&mut self, m: usize) {
+        self.current = Some(m);
+        self.seen = 0;
     }
 
     /// An action of the panel (`mat.*`). True when it was one.
@@ -332,6 +337,13 @@ impl Materials {
             doc.commit("undo.material");
         }
     }
+}
+
+/// The color of the emissive color field: the emissive factor without its strength.
+pub fn emissive_color(m: &Material) -> u32 {
+    let strength = m.emissive.iter().copied().fold(0.0f32, f32::max);
+    let e = if strength > 0.0 { m.emissive.map(|c| c / strength) } else { [0.0; 3] };
+    srgb_color([e[0], e[1], e[2], 1.0])
 }
 
 /// Set one field of the editor on a material.

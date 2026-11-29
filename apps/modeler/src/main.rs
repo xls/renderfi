@@ -24,7 +24,7 @@
 //!   the wheel zooms (Alt + left button also orbits; the header has a Maya
 //!   preset); two fingers on a touchpad orbit, a pinch zooms; Alt+1, 3, 7:
 //!   front, right, top (with Ctrl: the other side), Alt+5: perspective or
-//!   orthographic; F: focus on the selection; click the axes in the corner;
+//!   orthographic; Home: frame all objects; F: focus on the selection; click the axes in the corner;
 //!   the number pad does the same: 1, 3, 7 (with Ctrl: the other side), 5
 //!   and `.` (focus);
 //!   Shift+F: fly (W A S D Q E, the mouse looks, Esc ends);
@@ -354,6 +354,11 @@ fn main() {
                 if !dock.handle(&mut ui, &a) {
                     app.handle(&mut ui, &mut widgets, &mut timeline, &mut scene, &a);
                 }
+                if std::mem::take(&mut app.show_materials)
+                    && let Some(panel) = dock.find_panel(&ui, "materials")
+                {
+                    let _ = dock.activate(&mut ui, panel);
+                }
             }
             for e in timeline.take_events() {
                 app.timeline_event(&mut ui, &scene, e);
@@ -507,7 +512,9 @@ struct App {
     /// Moves, turns and scales put keys at the current frame.
     autokey: bool,
     /// The animation bar as last shown: the names and the active one.
-    anim_bar: (Vec<String>, Option<usize>, (f32, f32)),
+    anim_bar: (Vec<String>, Option<usize>, (f32, f32), f32),
+    /// Set by "Edit in Materials": the main loop shows the Materials tab.
+    show_materials: bool,
     /// Undo and redo: document edits and timeline edits.
     history: history::History,
     /// Text to put on the clipboard ("Copy value" in the Properties panel).
@@ -548,7 +555,8 @@ impl App {
             looping: true,
             speed: 1.0,
             autokey: false,
-            anim_bar: (Vec::new(), None, (0.0, 0.0)),
+            anim_bar: (Vec::new(), None, (0.0, 0.0), 0.0),
+            show_materials: false,
             pointer: (0.0, 0.0),
             active_view,
             fly: None,
@@ -618,6 +626,10 @@ impl App {
                             }
                         }
                     }
+                    // every view shows the whole scene
+                    for view in views::Views::nodes(ui) {
+                        ui.with_native::<Viewport, _>(view, |v, cx| v.frame_all(cx));
+                    }
                     // the timeline starts at the first frame of the new animation
                     self.anim.sync(ui, widgets, timeline, scene, &lock(&self.doc));
                     self.show_frame(ui, widgets, timeline, scene, scene.work_area.0);
@@ -637,8 +649,16 @@ impl App {
         let names: Vec<String> = doc.scene().animations.iter().map(|a| a.name.clone()).collect();
         let active = doc.scene().active_animation;
         let range = doc.scene().active_animation().map_or((0.0, 0.0), |a| a.range);
+        let fps = doc.scene().fps;
         drop(doc);
-        if (&names, active, range) == (&self.anim_bar.0, self.anim_bar.1, self.anim_bar.2) {
+        // a new frame rate: the playhead moved to the same second, and playing goes on from there
+        if fps != self.anim_bar.3 && self.anim_bar.3 > 0.0 {
+            if self.playing.is_some() {
+                self.playing = Some((Instant::now(), scene.playhead));
+            }
+            self.frame_changed(ui, scene, scene.playhead);
+        }
+        if (&names, active, range, fps) == (&self.anim_bar.0, self.anim_bar.1, self.anim_bar.2, self.anim_bar.3) {
             return;
         }
         if let Some(select) = ui.find("anim-select") {
@@ -659,7 +679,8 @@ impl App {
             let name = active.and_then(|i| names.get(i)).cloned().unwrap_or_default();
             let _ = ui.set(n, atoms::TEXT, name);
         }
-        let fps = f64::from(lock(&self.doc).scene().fps);
+        self.show_fps(ui, fps);
+        let fps = f64::from(fps);
         for (id, v) in [("anim-from", range.0), ("anim-to", range.1)] {
             if let Some(n) = ui.find(id) {
                 let _ = number::set_value(ui, n, (f64::from(v) * fps).round());
@@ -668,7 +689,32 @@ impl App {
         if let Some(n) = ui.find("frame") {
             let _ = ui.set(n, "max", scene.end);
         }
-        self.anim_bar = (names, active, range);
+        self.anim_bar = (names, active, range, fps as f32);
+    }
+
+    /// Change the frame rate (one undo step). Key times are in seconds, so
+    /// they stay: the animation plays as fast as before and only the
+    /// frame numbers change.
+    fn set_fps(&mut self, fps: f32) {
+        let fps = fps.clamp(1.0, 240.0);
+        let mut d = lock(&self.doc);
+        if d.scene().fps != fps {
+            d.edit("undo.frame-rate", |d| d.state.scene.fps = fps);
+        }
+    }
+
+    /// The frame rate select and number field show `fps`.
+    fn show_fps(&self, ui: &mut Ui, fps: f32) {
+        if let Some(n) = ui.find("anim-fps-value") {
+            let _ = number::set_value(ui, n, f64::from(fps));
+        }
+        if let Some(n) = ui.find("anim-fps") {
+            let preset = rf_widgets::select::options(ui, n).into_iter().find_map(|o| {
+                let v = ui.get(o, "value").ok().and_then(|v| v.as_str().map(str::to_string))?;
+                (v.parse::<f32>() == Ok(fps)).then_some(v)
+            });
+            let _ = select::set_value(ui, n, preset.as_deref().unwrap_or("custom"));
+        }
     }
 
     // region: app-sync
@@ -829,6 +875,20 @@ impl App {
             self.outliner(ui, widgets, a);
             return;
         }
+        if name == "props.material" && a.event == "change" {
+            self.panels.material_picked(ui, &mut lock(&self.doc), a);
+            return;
+        }
+        if name == "props.edit-material" {
+            let doc = lock(&self.doc);
+            let m = doc.scene().active().and_then(|id| doc.scene().get(id)?.material);
+            drop(doc);
+            if let Some(m) = m {
+                self.materials.show(m);
+            }
+            self.show_materials = true;
+            return;
+        }
         if name == "props" {
             self.properties(ui, widgets);
             return;
@@ -908,8 +968,8 @@ impl App {
             for sent in ui.take_actions() {
                 self.action(ui, widgets, timeline, scene, &sent);
             }
-        } else if name.starts_with("mesh.") || name == "view.focus-selection" {
-            if edit_mode || name == "view.focus-selection" {
+        } else if name.starts_with("mesh.") || name == "view.focus-selection" || name == "view.frame-all" {
+            if edit_mode || !name.starts_with("mesh.") {
                 self.with_view(ui, self.active_view, |v, cx| v.command(cx, name));
             }
         } else if let Some(primitive) = name.strip_prefix("add.").and_then(doc::Primitive::from_name) {
@@ -1013,6 +1073,13 @@ impl App {
                     });
                 }
             }
+            ("fps", "change") => {
+                // "custom" only says that the number field is in use
+                if let Ok(fps) = select::value(ui, a.node).parse::<f32>() {
+                    self.set_fps(fps);
+                }
+            }
+            ("fps-value", "change") => self.set_fps(number::value(ui, a.node) as f32),
             ("loop", "change") => self.looping = check::checked(ui, a.node),
             ("autokey", "change") => self.autokey = check::checked(ui, a.node),
             ("speed", "change") => {

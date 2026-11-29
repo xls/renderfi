@@ -903,8 +903,20 @@ impl Doc {
         }
         let selected = self.state.scene.selected().to_vec();
         let ids: Vec<ObjectId> = if selected.is_empty() { self.state.scene.iter().map(|(id, _)| id).collect() } else { selected };
+        self.world_bounds(&ids)
+    }
+
+    /// The box around all visible objects in world space (rest pose):
+    /// what "frame all" shows. Empty when there is nothing to see.
+    pub fn frame_all_bounds(&mut self) -> Aabb {
+        let ids: Vec<ObjectId> = self.state.scene.iter().filter(|(_, o)| o.visible).map(|(id, _)| id).collect();
+        self.world_bounds(&ids)
+    }
+
+    /// The box around `ids` in world space (an object without a mesh counts as its origin).
+    fn world_bounds(&mut self, ids: &[ObjectId]) -> Aabb {
         let mut b = Aabb::EMPTY;
-        for id in ids {
+        for &id in ids {
             let world = self.state.scene.world_matrix(id);
             match self.object_bounds(id) {
                 Some(bounds) => b = b.union(&bounds.transformed(&world)),

@@ -57,6 +57,7 @@ box #root [0 0 860x640]
       menu-item [399 2 0x0] on-click="view.right" shortcut="Alt+3" text="Right" text-key="view.right" shown="Right"
       menu-item [399 2 0x0] on-click="view.top" shortcut="Alt+7" text="Top" text-key="view.top" shown="Top"
       menu-item [399 2 0x0] on-click="view.ortho" shortcut="Alt+5" text="Perspective or Orthographic" text-key="view.ortho" shown="Perspective or Orthographic"
+      menu-item [399 2 0x0] on-click="view.frame-all" shortcut="Home" text="Frame All" text-key="view.frame-all" shown="Frame All"
       menu-item [399 2 0x0] on-click="view.focus-selection" shortcut="F" text="Focus on the Selection" text-key="view.focus-selection" shown="Focus on the Selection"
       menu-item [399 2 0x0] on-click="view.fly" shortcut="Shift+F" text="Fly (W A S D, Esc ends)" text-key="view.fly" shown="Fly (W A S D, Esc ends)"
       menu-separator [399 2 0x0]
@@ -280,7 +281,7 @@ box #root [0 0 860x640]
               box [703 242 141x22] flex-grow=1
               dock-max [844 248 10x10] part="max"
             dock-panel #properties .properties [620 264 240x0] title="Properties" title-key="panel.properties"
-              property-grid #props [620 264 240x12] label-key="panel.properties" on-change="props" schema=""
+              property-grid #props [620 264 240x336] label-key="panel.properties" on-change="props" schema=""
                 prop-search [620 264 0x0] display=none part="search" placeholder="Search…" placeholder-key="property.search"
                 prop-category [626 270 228x24]
                   svg .prop-twirl [632 276 12x12] part="twirl" src="rf-down"
@@ -341,19 +342,107 @@ box #root [0 0 860x640]
                           svg [832.5 335.5 11x11] part="icon" src="rf-right"
                         number-editor [803.3333 331 0x0] part="editor"
                   prop-row [634 356 212x22]
+                    prop-label [634 359.5 72x15] part="label" text="Scale" text-key="field.scale" shown="Scale"
+                    prop-cells [710 357 136x20] part="cells"
+                      number-field [710 357 42.666668x20] max=179769313486231570000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000 min=-179769313486231570000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000 on-change="widget:prop" precision=3 step=0.1 unit="" value=1 value-text="1.000"
+                        number-arrow .dec [711 358 14x18] part="arrow dec"
+                          svg [712.5 361.5 11x11] part="icon" src="rf-left"
+                        number-label [710 357 0x0] display=none part="label"
+                        number-value [725 360 12.666668x14] part="value" text="1.000"
+                        number-arrow .inc [737.6667 358 14x18] part="arrow inc"
+                          svg [739.1667 361.5 11x11] part="icon" src="rf-right"
+                        number-editor [710 357 0x0] part="editor"
+                      number-field [756.6667 357 42.666668x20] max=179769313486231570000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000 min=-179769313486231570000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000 on-change="widget:prop" precision=3 step=0.1 unit="" value=1 value-text="1.000"
+                        number-arrow .dec [757.6667 358 14x18] part="arrow dec"
+                          svg [759.1667 361.5 11x11] part="icon" src="rf-left"
+                        number-label [756.6667 357 0x0] display=none part="label"
+                        number-value [771.6667 360 12.666668x14] part="value" text="1.000"
+                        number-arrow .inc [784.3334 358 14x18] part="arrow inc"
+                          svg [785.8334 361.5 11x11] part="icon" src="rf-right"
+                        number-editor [756.6667 357 0x0] part="editor"
+                      number-field [803.3333 357 42.666668x20] max=179769313486231570000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000 min=-179769313486231570000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000 on-change="widget:prop" precision=3 step=0.1 unit="" value=1 value-text="1.000"
+                        number-arrow .dec [804.3333 358 14x18] part="arrow dec"
+                          svg [805.8333 361.5 11x11] part="icon" src="rf-left"
+                        number-label [803.3333 357 0x0] display=none part="label"
+                        number-value [818.3333 360 12.666668x14] part="value" text="1.000"
+                        number-arrow .inc [831 358 14x18] part="arrow inc"
+                          svg [832.5 361.5 11x11] part="icon" src="rf-right"
+                        number-editor [803.3333 357 0x0] part="editor"
                 prop-category [626 388 228x24]
                   svg .prop-twirl [632 394 12x12] part="twirl" src="rf-down"
                   prop-title [648 392.5 51x15] part="title" text="Material" text-key="panel.material" shown="Material"
                 prop-body [626 416 228x86]
-                  prop-row [634 422 212x22]
+                  prop-row [634 422 212x22] tooltip="Base color"
+                    prop-label [634 425.5 72x15] part="label" text="Base Color" text-key="field.color" shown="Base Color"
+                    prop-cells [710 423 136x20] part="cells"
+                      color-picker [710 423 136x20] on-change="widget:prop" value=#b87333ff value-text="#b87333"
+                        color-swatch [713 426 130x14] background-color=#b87333ff part="swatch"
                   prop-row [634 448 212x22]
+                    prop-label [634 451.5 72x15] part="label" text="Metallic" text-key="field.metallic" shown="Metallic"
+                    prop-cells [710 452 136x14] part="cells"
+                      slider [710 452 136x14] max=1 min=0 on-change="widget:prop" step=0.05 value=1 value-text="1"
+                        slider-track [710 457 136x4] part="track"
+                          slider-fill [710 457 136x4] part="fill" width=100%
+                        slider-rail [710 452 122x14] part="rail"
+                          slider-thumb [832 452 14x14] left=100% part="thumb"
                   prop-row [634 474 212x22]
+                    prop-label [634 477.5 72x15] part="label" text="Roughness" text-key="field.roughness" shown="Roughness"
+                    prop-cells [710 478 136x14] part="cells"
+                      slider [710 478 136x14] max=1 min=0 on-change="widget:prop" step=0.05 value=0.35 value-text="0.35"
+                        slider-track [710 483 136x4] part="track"
+                          slider-fill [710 483 47.6x4] part="fill" width=35%
+                        slider-rail [710 478 122x14] part="rail"
+                          slider-thumb [752.7 478 14x14] left=35% part="thumb"
                 prop-category [626 506 228x24]
                   svg .prop-twirl [632 512 12x12] part="twirl" src="rf-down"
                   prop-title [648 510.5 57x15] part="title" text="Modifiers" text-key="panel.modifiers" shown="Modifiers"
                 prop-body [626 534 228x60]
-                  prop-row [634 540 212x22]
-                  prop-row [634 566 212x22]
+                  prop-row .inline [634 540 212x22]
+                    prop-cells [634 541 212x20] part="cells"
+                      checkbox [634 541 51x20] checked=true on-change="widget:prop" text="Bevel" text-key="mod.bevel" shown="Bevel"
+                        check-box [634 544 14x14] part="box"
+                          svg .check-mark [635 545 12x12] part="mark" src="rf-check"
+                        check-label [654 543.5 31x15] part="label" text="Bevel" text-key="mod.bevel" shown="Bevel"
+                  prop-row .inline [634 566 212x22]
+                    prop-cells [634 567 212x20] part="cells"
+                      checkbox [634 567 85x20] checked=false on-change="widget:prop" text="Subdivision" text-key="mod.subdivision" shown="Subdivision"
+                        check-box [634 570 14x14] part="box"
+                          svg .check-mark [635 571 12x12] part="mark" src="rf-check"
+                        check-label [654 569.5 65x15] part="label" text="Subdivision" text-key="mod.subdivision" shown="Subdivision"
+              box .prop-mat [620 600 240x177]
+                box .prop-mat-title [628 607 51x164]
+                  text [628 607 51x164] text="Material" text-key="panel.material" shown="Material"
+                select #prop-material .prop-material [685 607 30x22] on-change="props.material" tooltip="The material of the active object" tooltip-key="tip.prop-material"
+                  select-text [694 610.5 0x15] part="text" text=""
+                  svg .select-arrow [698 612 12x12] part="arrow" src="rf-down"
+                box .prop-maps [721 607 130x164]
+                  box .prop-map [721 607 130x28]
+                    image #prop-thumb-base .prop-thumb [721 607 28x28]
+                    box .prop-map-side [753 614 98x14]
+                      text .prop-map-name [753 614 56x14] text="Base Color" text-key="map.base" shown="Base Color"
+                      text #prop-file-base .prop-map-file [809 614 10x14] text="—"
+                  box .prop-map [721 641 130x28]
+                    image #prop-thumb-metal-rough .prop-thumb [721 641 28x28]
+                    box .prop-map-side [753 648 98x14]
+                      text .prop-map-name [753 648 102x14] text="Metallic-Roughness" text-key="map.metal-rough" shown="Metallic-Roughness"
+                      text #prop-file-metal-rough .prop-map-file [855 648 0x14] text="—"
+                  box .prop-map [721 675 130x28]
+                    image #prop-thumb-normal .prop-thumb [721 675 28x28]
+                    box .prop-map-side [753 682 98x14]
+                      text .prop-map-name [753 682 39x14] text="Normal" text-key="map.normal" shown="Normal"
+                      text #prop-file-normal .prop-map-file [792 682 10x14] text="—"
+                  box .prop-map [721 709 130x28]
+                    image #prop-thumb-occlusion .prop-thumb [721 709 28x28]
+                    box .prop-map-side [753 716 98x14]
+                      text .prop-map-name [753 716 51x14] text="Occlusion" text-key="map.occlusion" shown="Occlusion"
+                      text #prop-file-occlusion .prop-map-file [804 716 10x14] text="—"
+                  box .prop-map [721 743 130x28]
+                    image #prop-thumb-emissive .prop-thumb [721 743 28x28]
+                    box .prop-map-side [753 750 98x14]
+                      text .prop-map-name [753 750 45x14] text="Emissive" text-key="map.emissive" shown="Emissive"
+                      text #prop-file-emissive .prop-map-file [798 750 10x14] text="—"
+                button .button [857 607 71x36] on-click="props.edit-material" tooltip="Show this material in the Materials tab" tooltip-key="tip.prop-edit-material"
+                  text [866 610 53x30] text="Edit in Materials" text-key="props.edit-material" shown="Edit in Materials"
       dock-handle [0 242 860x4] cursor=ns-resize
       dock-area [0 246 860x372] active=0 flex-basis=372px flex-grow=0
         dock-tabs [0 246 860x22] part="tabs"
@@ -395,41 +484,62 @@ box #root [0 0 860x640]
               option [636 272 0x0] text="0.5×" value="0.5"
               option [636 272 0x0] text="1×" value="1"
               option [636 272 0x0] text="2×" value="2"
-            text .frame-label [698 275.5 36x15] text="Frame" text-key="anim.frame.label" shown="Frame"
-            number-field #frame .frame [740 273 2x20] max=250 min=0 on-change="anim.frame" precision=0 speed=0.25 step=1 tooltip="Current frame" tooltip-key="tip.frame" value=0 value-text="0"
-              number-arrow .dec [741 274 14x18] part="arrow dec"
-                svg [742.5 277.5 11x11] part="icon" src="rf-left"
-              number-label [740 273 0x0] display=none part="label"
-              number-value [755 276 0x14] part="value" text="0"
-              number-arrow .inc [755 274 14x18] part="arrow inc"
-                svg [756.5 277.5 11x11] part="icon" src="rf-right"
-              number-editor [740 273 0x0] part="editor"
-            text .frame-label [760 275.5 36x15] text="Range" text-key="anim.range.label" shown="Range"
-            number-field #anim-from .frame [802 273 2x20] max=100000 min=0 on-change="anim.range" precision=0 speed=0.25 step=1 tooltip="First frame that plays" tooltip-key="tip.anim-from" value=0 value-text="0"
-              number-arrow .dec [803 274 14x18] part="arrow dec"
-                svg [804.5 277.5 11x11] part="icon" src="rf-left"
-              number-label [802 273 0x0] display=none part="label"
-              number-value [817 276 0x14] part="value" text="0"
-              number-arrow .inc [817 274 14x18] part="arrow inc"
-                svg [818.5 277.5 11x11] part="icon" src="rf-right"
-              number-editor [802 273 0x0] part="editor"
-            number-field #anim-to .frame [810 273 2x20] max=100000 min=0 on-change="anim.range" precision=0 speed=0.25 step=1 tooltip="Last frame that plays" tooltip-key="tip.anim-to" value=240 value-text="240"
-              number-arrow .dec [811 274 14x18] part="arrow dec"
-                svg [812.5 277.5 11x11] part="icon" src="rf-left"
-              number-label [810 273 0x0] display=none part="label"
-              number-value [825 276 0x14] part="value" text="240"
-              number-arrow .inc [825 274 14x18] part="arrow inc"
-                svg [826.5 277.5 11x11] part="icon" src="rf-right"
-              number-editor [810 273 0x0] part="editor"
-            box .spacer [818 283 0x0]
-            button .button [824 270.5 85x25] on-click="anim.key" tooltip="Insert keys on the selected objects (I)" tooltip-key="tip.anim-key"
-              text [835 275.5 63x15] text="Insert Keys" text-key="anim.key" shown="Insert Keys"
-            toggle #anim-autokey [915 273 59x20] on-change="anim.autokey" text="Auto Key" text-key="anim.autokey" tooltip="Moving, turning or scaling an object puts keys at the current frame" tooltip-key="tip.anim-autokey" shown="Auto Key"
-              toggle-track [915 276 26x14] part="track"
-                toggle-knob [916 277 12x12] part="knob"
-              check-label [947 268 27x30] part="label" text="Auto Key" text-key="anim.autokey" shown="Auto Key"
+            text .frame-label [698 275.5 26x15] text="Rate" text-key="anim.fps.label" shown="Rate"
+            select #anim-fps .anim-fps [730 272 44x22] on-change="anim.fps" tooltip="Frames per second" tooltip-key="tip.anim-fps" value="24"
+              select-text [739 275.5 14x15] part="text" text="24"
+              svg .select-arrow [757 277 12x12] part="arrow" src="rf-down"
+              option [730 272 0x0] text="23.976" value="23.976"
+              option [730 272 0x0] text="24" value="24"
+              option [730 272 0x0] text="25" value="25"
+              option [730 272 0x0] text="29.97" value="29.97"
+              option [730 272 0x0] text="30" value="30"
+              option [730 272 0x0] text="48" value="48"
+              option [730 272 0x0] text="50" value="50"
+              option [730 272 0x0] text="60" value="60"
+              option [730 272 0x0] text="Custom" text-key="anim.fps.custom" value="custom" shown="Custom"
+            number-field #anim-fps-value .frame [780 273 2x20] max=240 min=1 on-change="anim.fps-value" precision=3 speed=0.05 step=1 tooltip="Any frame rate (key times stay in seconds)" tooltip-key="tip.anim-fps-value" value=24 value-text="24.000"
+              number-arrow .dec [781 274 14x18] part="arrow dec"
+                svg [782.5 277.5 11x11] part="icon" src="rf-left"
+              number-label [780 273 0x0] display=none part="label"
+              number-value [795 276 0x14] part="value" text="24.000"
+              number-arrow .inc [795 274 14x18] part="arrow inc"
+                svg [796.5 277.5 11x11] part="icon" src="rf-right"
+              number-editor [780 273 0x0] part="editor"
+            text .frame-label [800 275.5 36x15] text="Frame" text-key="anim.frame.label" shown="Frame"
+            number-field #frame .frame [842 273 2x20] max=250 min=0 on-change="anim.frame" precision=0 speed=0.25 step=1 tooltip="Current frame" tooltip-key="tip.frame" value=0 value-text="0"
+              number-arrow .dec [843 274 14x18] part="arrow dec"
+                svg [844.5 277.5 11x11] part="icon" src="rf-left"
+              number-label [842 273 0x0] display=none part="label"
+              number-value [857 276 0x14] part="value" text="0"
+              number-arrow .inc [857 274 14x18] part="arrow inc"
+                svg [858.5 277.5 11x11] part="icon" src="rf-right"
+              number-editor [842 273 0x0] part="editor"
+            text .frame-label [862 275.5 36x15] text="Range" text-key="anim.range.label" shown="Range"
+            number-field #anim-from .frame [904 273 2x20] max=100000 min=0 on-change="anim.range" precision=0 speed=0.25 step=1 tooltip="First frame that plays" tooltip-key="tip.anim-from" value=0 value-text="0"
+              number-arrow .dec [905 274 14x18] part="arrow dec"
+                svg [906.5 277.5 11x11] part="icon" src="rf-left"
+              number-label [904 273 0x0] display=none part="label"
+              number-value [919 276 0x14] part="value" text="0"
+              number-arrow .inc [919 274 14x18] part="arrow inc"
+                svg [920.5 277.5 11x11] part="icon" src="rf-right"
+              number-editor [904 273 0x0] part="editor"
+            number-field #anim-to .frame [912 273 2x20] max=100000 min=0 on-change="anim.range" precision=0 speed=0.25 step=1 tooltip="Last frame that plays" tooltip-key="tip.anim-to" value=240 value-text="240"
+              number-arrow .dec [913 274 14x18] part="arrow dec"
+                svg [914.5 277.5 11x11] part="icon" src="rf-left"
+              number-label [912 273 0x0] display=none part="label"
+              number-value [927 276 0x14] part="value" text="240"
+              number-arrow .inc [927 274 14x18] part="arrow inc"
+                svg [928.5 277.5 11x11] part="icon" src="rf-right"
+              number-editor [912 273 0x0] part="editor"
+            box .spacer [920 283 0x0]
+            button .button [926 270.5 85x25] on-click="anim.key" tooltip="Insert keys on the selected objects (I)" tooltip-key="tip.anim-key"
+              text [937 275.5 63x15] text="Insert Keys" text-key="anim.key" shown="Insert Keys"
+            toggle #anim-autokey [1017 273 59x20] on-change="anim.autokey" text="Auto Key" text-key="anim.autokey" tooltip="Moving, turning or scaling an object puts keys at the current frame" tooltip-key="tip.anim-autokey" shown="Auto Key"
+              toggle-track [1017 276 26x14] part="track"
+                toggle-knob [1018 277 12x12] part="knob"
+              check-label [1049 268 27x30] part="label" text="Auto Key" text-key="anim.autokey" shown="Auto Key"
           timeline #timeline .tl-plain .tl [0 298 860x320]
-            box #tl-left-203 .tl-left [0 298 420x320]
+            box #tl-left-248 .tl-left [0 298 420x320]
               box .tl-info [0 298 420x30]
                 box .tl-clock [0 299.5 104x27]
                   text .tl-timecode [8 299.5 96x17] text="0:00:00:00"
@@ -477,7 +587,7 @@ box #root [0 0 860x640]
                 box .tl-grow [34 607 378x0]
                 button .tl-text-button [0 596 0x0] on-click="timeline:toggle-modes" tooltip="Show or hide the Mode and Track Matte columns" tooltip-key="timeline.tip.toggle"
                   text [0 596 0x0] text="Toggle Switches / Modes" text-key="timeline.toggle" shown="Toggle Switches / Modes"
-            splitter .tl-split [420 298 3x320] resizes="tl-left-203"
+            splitter .tl-split [420 298 3x320] resizes="tl-left-248"
             box .tl-right [423 298 437x320]
               box .tl-nav [423 298 437x14] on-press="timeline:nav-jump"
                 box .tl-nav-thumb [423 301 437x8] left=0% on-drag="timeline:nav" width=100%
@@ -526,7 +636,7 @@ box #root [0 0 860x640]
                     box .tl-shade .tl-shade-before [423 346 5.1210938x250] width=1.171875%
                     box .tl-shade .tl-shade-after [854.8789 346 5.1210938x250] left=98.828125%
                 box .tl-graph [423 346 0x0] on-click="timeline:graph" on-drag="timeline:graph"
-                  canvas .tl-graph-canvas [423 346 0x0] src="tl203-graph"
+                  canvas .tl-graph-canvas [423 346 0x0] src="tl248-graph"
                   box .tl-graph-labels [423 346 0x0]
                   box .tl-scaled .tl-graph-world [423 346 0x0] left=-0% width=100%
                   box .tl-graph-tools [423 346 0x0]

@@ -125,14 +125,14 @@ pub struct History {
 }
 
 impl History {
-    /// Watch the panels' widgets. Not undoable: the Frame field (the
+    /// Watch the panels' widgets. Not undoable: the frame rate fields (the document step is the undo), the Frame field (the
     /// playhead) and the outliner's search box.
     pub fn new(ui: &Ui) -> History {
         let mut tracker = ValueTracker::new();
         if let Some(root) = ui.context().root() {
             tracker.watch(ui, root);
         }
-        let settings = ["frame", "mode", "pivot", "orientation", "snap-to", "snap", "nav"].into_iter().filter_map(|id| ui.find(id));
+        let settings = ["frame", "anim-fps", "anim-fps-value", "prop-material", "mode", "pivot", "orientation", "snap-to", "snap", "nav"].into_iter().filter_map(|id| ui.find(id));
         for n in settings.chain(["search", "view-shading", "toolbar", "tool-column"].into_iter().flat_map(|c| ui.find_by_class(c))) {
             tracker.unwatch(ui, n);
         }

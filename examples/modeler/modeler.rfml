@@ -61,6 +61,7 @@
       <menu-item on-click="view.right" shortcut="Alt+3" text-key="view.right">Right</menu-item>
       <menu-item on-click="view.top" shortcut="Alt+7" text-key="view.top">Top</menu-item>
       <menu-item on-click="view.ortho" shortcut="Alt+5" text-key="view.ortho">Perspective or Orthographic</menu-item>
+      <menu-item on-click="view.frame-all" shortcut="Home" text-key="view.frame-all">Frame All</menu-item>
       <menu-item on-click="view.focus-selection" shortcut="F" text-key="view.focus-selection">Focus on the Selection</menu-item>
       <menu-item on-click="view.fly" shortcut="Shift+F" text-key="view.fly">Fly (W A S D, Esc ends)</menu-item>
       <menu-separator/>
@@ -214,6 +215,49 @@
             <dock-panel id="properties" class="properties" title="Properties" title-key="panel.properties">
               <!-- the rows come from a PropertySchema the app sets (rf-widgets property-grid) -->
               <property-grid id="props" on-change="props" label-key="panel.properties"/>
+              <!-- the material of the active object: its name, its maps, and a way to the Materials tab -->
+              <box class="prop-mat">
+                <box class="prop-mat-title"><text text-key="panel.material">Material</text></box>
+                <select id="prop-material" class="prop-material" on-change="props.material" tooltip="The material of the active object" tooltip-key="tip.prop-material"/>
+                <box class="prop-maps">
+                <box class="prop-map">
+                  <image id="prop-thumb-base" class="prop-thumb"/>
+                  <box class="prop-map-side">
+                    <text class="prop-map-name" text-key="map.base">Base Color</text>
+                    <text class="prop-map-file" id="prop-file-base">—</text>
+                  </box>
+                </box>
+                <box class="prop-map">
+                  <image id="prop-thumb-metal-rough" class="prop-thumb"/>
+                  <box class="prop-map-side">
+                    <text class="prop-map-name" text-key="map.metal-rough">Metallic-Roughness</text>
+                    <text class="prop-map-file" id="prop-file-metal-rough">—</text>
+                  </box>
+                </box>
+                <box class="prop-map">
+                  <image id="prop-thumb-normal" class="prop-thumb"/>
+                  <box class="prop-map-side">
+                    <text class="prop-map-name" text-key="map.normal">Normal</text>
+                    <text class="prop-map-file" id="prop-file-normal">—</text>
+                  </box>
+                </box>
+                <box class="prop-map">
+                  <image id="prop-thumb-occlusion" class="prop-thumb"/>
+                  <box class="prop-map-side">
+                    <text class="prop-map-name" text-key="map.occlusion">Occlusion</text>
+                    <text class="prop-map-file" id="prop-file-occlusion">—</text>
+                  </box>
+                </box>
+                <box class="prop-map">
+                  <image id="prop-thumb-emissive" class="prop-thumb"/>
+                  <box class="prop-map-side">
+                    <text class="prop-map-name" text-key="map.emissive">Emissive</text>
+                    <text class="prop-map-file" id="prop-file-emissive">—</text>
+                  </box>
+                </box>
+                </box>
+                <button class="button" on-click="props.edit-material" tooltip="Show this material in the Materials tab" tooltip-key="tip.prop-edit-material"><text text-key="props.edit-material">Edit in Materials</text></button>
+              </box>
             </dock-panel>
           </dock-area>
         </dock-split>
@@ -240,6 +284,19 @@
               <option value="1">1×</option>
               <option value="2">2×</option>
             </select>
+            <text class="frame-label" text-key="anim.fps.label">Rate</text>
+            <select id="anim-fps" class="anim-fps" value="24" on-change="anim.fps" tooltip="Frames per second" tooltip-key="tip.anim-fps">
+              <option value="23.976">23.976</option>
+              <option value="24">24</option>
+              <option value="25">25</option>
+              <option value="29.97">29.97</option>
+              <option value="30">30</option>
+              <option value="48">48</option>
+              <option value="50">50</option>
+              <option value="60">60</option>
+              <option value="custom" text-key="anim.fps.custom">Custom</option>
+            </select>
+            <number-field id="anim-fps-value" class="frame" value="24" min="1" max="240" step="1" precision="3" speed="0.05" on-change="anim.fps-value" tooltip="Any frame rate (key times stay in seconds)" tooltip-key="tip.anim-fps-value"/>
             <text class="frame-label" text-key="anim.frame.label">Frame</text>
             <number-field id="frame" class="frame" value="0" min="0" max="250" step="1" precision="0" speed="0.25" on-change="anim.frame" tooltip="Current frame" tooltip-key="tip.frame"/>
             <text class="frame-label" text-key="anim.range.label">Range</text>
