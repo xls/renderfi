@@ -727,7 +727,9 @@ fn align_lines(out: &mut TextLayout, align: TextAlign, avail: f32, wrapped: bool
 /// See [`TextLayout::aligned`].
 pub(crate) fn aligned(l: &TextLayout, align: TextAlign, width: f32) -> Option<TextLayout> {
     let line = l.lines.first()?;
-    if l.lines.len() != 1 || !l.pieces.is_empty() {
+    // (a line that is not as wide as the layout says, with a negative
+    // indent, was moved when it was laid out: not known from where)
+    if l.lines.len() != 1 || !l.pieces.is_empty() || line.width.to_bits() != l.width.to_bits() {
         return None;
     }
     // (text that starts at the left and has no right-to-left parts is not moved at all)

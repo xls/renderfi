@@ -98,10 +98,12 @@ fn lines_of_shaped_text_are_the_lines_of_a_layout() {
             // one line that is not wrapped: aligned from the layout made with no width
             if options.max_width.is_none() && a.lines.len() == 1 {
                 let free = layout_inline_features(&fc, &spans, &boxes, &LayoutOptions { align_width: None, ..options }, &features);
-                let moved = free.aligned(options.align, options.align_width.unwrap_or(free.width)).expect("one line");
-                assert!(moved == a, "case {case}: {texts:?} with {options:?}:\naligned {moved:?}\n layout {a:?}");
-                assert_eq!(bits(&moved), bits(&a), "case {case}: {texts:?} with {options:?}");
-                aligned += 1;
+                // (`None`: a line with a negative indent that is narrower than nothing)
+                if let Some(moved) = free.aligned(options.align, options.align_width.unwrap_or(free.width)) {
+                    assert!(moved == a, "case {case}: {texts:?} with {options:?}:\naligned {moved:?}\n layout {a:?}");
+                    assert_eq!(bits(&moved), bits(&a), "case {case}: {texts:?} with {options:?}");
+                    aligned += 1;
+                }
             }
             wrapped += (a.lines.len() > 1) as usize;
             mixed += (!a.runs.is_empty()) as usize;

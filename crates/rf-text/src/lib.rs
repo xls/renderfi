@@ -907,7 +907,8 @@ impl TextLayout {
     /// pixels. `self` must be the layout made with no `max_width` and no
     /// `align_width` (its line then sits where it starts); the result is
     /// the layout the same text gets with `align_width: Some(width)`, with
-    /// no shaping. `None` when it has more than one line: lay it out.
+    /// no shaping. `None` when it has more than one line, or a line that
+    /// starts left of 0 (a negative indent): lay it out.
     pub fn aligned(&self, align: TextAlign, width: f32) -> Option<TextLayout> {
         layout::aligned(self, align, width)
     }
