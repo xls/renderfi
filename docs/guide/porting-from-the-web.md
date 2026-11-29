@@ -188,6 +188,10 @@ It is the lowest sheet, so a rule of yours changes it. For the app's own theme (
 </body>
 ```
 
+The background of `:root` (or of `body`, when the root has none) fills the whole window, as in a browser. The page is white when neither has a color.
+
+A page of the preset is light. Its root gets the class `light`, so the form controls of rf-widgets (checkbox, radio, select, buttons) have their light colors. For a dark page, put the class `dark` on the root, or call `skin::set_scheme(&mut ui, Scheme::Dark)`. The CSS property `color-scheme` is not supported yet.
+
 The font is the app's `sans`, not a serif font as in most browsers: set `font-family` for another one.
 
 ## Forms
@@ -314,6 +318,7 @@ What to do with the script of a web page, in this order:
 | `document.getElementById`, the DOM | the renderfi API of the host's binding: nodes, properties, selectors |
 | a script of an `<iframe>` runs in its sandbox | a sandboxed document runs no script, unless its policy lists the type |
 | `src="app.js"` from any URL | `src` is a file of the app's assets |
+| `<script defer>`, `<script async>` | the same words. A host that compiles builds the section in the background while the markup shows; `defer` starts after the markup is built, in the order of the document, `async` as soon as it is built. Actions for the section wait until it runs ([compile stages](scripting.md#compile-stages-defer-and-async)) |
 
 ## A checklist for porting a page
 

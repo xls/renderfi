@@ -458,7 +458,7 @@ fn keyframes_move_the_cube_when_the_playhead_moves() {
     let mut t = T::new();
     let cube = t.at("view-persp", CUBE);
     t.move_to(cube);
-    // a key at frame 1, move, a key at frame 21
+    // a key at frame 0, move, a key at frame 21
     t.ch('k');
     t.app.show_frame(&mut t.ui, &t.widgets, &mut t.timeline, &mut t.scene, 21.0);
     t.ch('g');
@@ -472,7 +472,7 @@ fn keyframes_move_the_cube_when_the_playhead_moves() {
     t.app.show_frame(&mut t.ui, &t.widgets, &mut t.timeline, &mut t.scene, 11.0);
     let x = t.cube_position().x;
     assert!(x > 0.5 && x < 3.5, "{x}");
-    t.app.show_frame(&mut t.ui, &t.widgets, &mut t.timeline, &mut t.scene, 1.0);
+    t.app.show_frame(&mut t.ui, &t.widgets, &mut t.timeline, &mut t.scene, 0.0);
     assert!((t.cube_position() - CUBE).length() < 1e-5);
     t.app.show_frame(&mut t.ui, &t.widgets, &mut t.timeline, &mut t.scene, 21.0);
     assert!((t.cube_position() - Vec3::new(4.0, 1.0, 0.0)).length() < 1e-5);
@@ -511,6 +511,29 @@ fn pictures() {
     t.png("edit-mode");
     t.ch('z');
     t.png("pie");
+    // the glTF sample: textures in the Material view, the animation in
+    // the timeline, then the Materials tab
+    let mut t = rigged();
+    for view in ["view-persp", "view-front"] {
+        let node = t.view(view);
+        t.ui.set(node, "shading", "material").unwrap();
+    }
+    t.app.show_frame(&mut t.ui, &t.widgets, &mut t.timeline, &mut t.scene, 18.0);
+    let body = t.at("view-persp", Vec3::new(0.0, 1.0, 0.0));
+    t.click(body, NONE);
+    t.png("gltf-animation");
+    // the tab next to Timeline (the dock switches tabs)
+    let node = modeler::dock_node(&t.ui);
+    let mut dock = rf_widgets::dock::Dock::attach(&mut t.ui, node).unwrap();
+    t.frame();
+    for input in [Input::PointerMove { x: 108.0, y: 617.0 }, Input::PointerDown { x: 108.0, y: 617.0, button: PointerButton::Primary, mods: NONE }, Input::PointerUp { x: 108.0, y: 617.0, button: PointerButton::Primary }] {
+        for a in t.timeline.input(&mut t.ui, &mut t.widgets, &mut t.scene, input) {
+            dock.handle(&mut t.ui, &a);
+        }
+        dock.frame(&mut t.ui);
+        t.frame();
+    }
+    t.png("materials");
 }
 
 /// Picking on the GPU (an id picture, read back) and on the CPU (a ray
@@ -1059,4 +1082,916 @@ fn tab_through_the_location_fields_moves_the_cube() {
     assert_eq!(t.ui.editing().and_then(|e| t.ui.get(e, "text").ok()), Some(Value::from("5")));
     t.key(Key::Escape, NONE);
     assert_eq!(t.cube_position(), Vec3::new(2.0, 1.0, -4.0), "Escape throws the typed number away");
+}
+
+// ---- glTF: textures, materials, animations, skins ----------------------------------
+
+/// The app with the small glTF of mesh::sample (a textured, skinned body,
+/// a box, two animations), decoded as File > Open does it.
+fn rigged() -> T {
+    let mut scene = mesh::gltf::import(&mesh::sample::rigged(), |_| None).unwrap();
+    files::decode_textures(&mut scene);
+    T::with(Doc::with_scene(scene))
+}
+
+fn object(t: &T, name: &str) -> mesh::ObjectId {
+    let d = t.doc();
+    d.scene().iter().find(|(_, o)| o.name == name).map(|(id, _)| id).unwrap()
+}
+
+/// The view `id` drawn on the CPU in `shading`, and where world points
+/// are in the picture.
+struct Shot {
+    pixels: Vec<u32>,
+    width: u32,
+    camera: rf_render::camera::Camera,
+}
+
+impl Shot {
+    fn take(t: &mut T, id: &str, shading: Shading) -> Shot {
+        let node = t.view(id);
+        t.ui.set(node, "shading", shading.name()).unwrap();
+        t.frame();
+        let doc = t.app.doc.clone();
+        let (width, height) = (400u32, 300u32);
+        let (scene, camera) = t
+            .ui
+            .with_native::<Viewport, _>(node, |v, _| {
+                let mut d = crate::lock(&doc);
+                (v.scene(&mut d, (width, height), 1.0), v.cam.camera(width as f32, height as f32))
+            })
+            .unwrap();
+        let mut soft = rf_render::soft3d::Soft3d::new(width, height);
+        soft.render(&scene);
+        Shot { pixels: soft.pixels(), width, camera }
+    }
+
+    /// The red, green and blue of the pixel where world point `p` is.
+    fn rgb(&self, p: Vec3) -> [u32; 3] {
+        let s = self.camera.project(p.to_array()).unwrap();
+        let px = self.pixels[s[1] as usize * self.width as usize + s[0] as usize];
+        [(px >> 16) & 0xFF, (px >> 8) & 0xFF, px & 0xFF]
+    }
+}
+
+#[test]
+fn gltf_textures_show_in_the_material_view() {
+    let mut t = rigged();
+    // the base color map is the 2x2 PNG (texture 0 is image 1), its UVs
+    // scaled by 2 in u (KHR_texture_transform): the left quarter of the
+    // body shows the first column, red at the top and blue at the bottom
+    let shot = Shot::take(&mut t, "view-front", Shading::Material);
+    let [r, g, b] = shot.rgb(Vec3::new(-0.375, 1.5, 0.0));
+    // (the material gives off a little light of its own: emissive 0.1)
+    assert!(r > g + 80 && r > b + 80, "red: {r} {g} {b}");
+    let [r, g, b] = shot.rgb(Vec3::new(-0.375, 0.5, 0.0));
+    assert!(b > r + 80 && b > g + 80, "blue: {r} {g} {b}");
+    // u 0.375 is the second column: green at the top
+    let [r, g, b] = shot.rgb(Vec3::new(-0.125, 1.5, 0.0));
+    assert!(g > r + 80 && g > b + 80, "green: {r} {g} {b}");
+    // the sampler is used (NEAREST): near the line between the red and
+    // the green texel a pixel is one of them, not a mix of both
+    let [r, g, _] = shot.rgb(Vec3::new(-0.252, 1.5, 0.0));
+    assert!(r.abs_diff(g) > 80, "one texel, not a mix: {r} {g}");
+    // an emissive map adds its colors even where little light falls
+    let body = object(&t, "Body");
+    {
+        let mut d = t.doc();
+        let m = d.scene().object_material(body).clone();
+        let painted = d.scene().materials.iter().position(|x| *x == m).unwrap();
+        let map = m.base_map;
+        d.edit("undo.material", |d| {
+            let mat = &mut d.state.scene.materials[painted];
+            mat.base_color = [0.0, 0.0, 0.0, 1.0];
+            mat.emissive = [1.0; 3];
+            mat.emissive_map = map;
+        });
+    }
+    let glow = Shot::take(&mut t, "view-front", Shading::Material);
+    let [r, g, b] = glow.rgb(Vec3::new(-0.375, 0.5, 0.0));
+    assert!(b > 200 && r < 40 && g < 40, "blue light: {r} {g} {b}");
+    // the Solid mode has no textures: one gray
+    let solid = Shot::take(&mut t, "view-front", Shading::Solid);
+    let [r, g, b] = solid.rgb(Vec3::new(-0.375, 1.5, 0.0));
+    assert!(r.abs_diff(g) < 12 && g.abs_diff(b) < 20, "gray: {r} {g} {b}");
+}
+
+#[test]
+fn a_file_with_pictures_switches_solid_views_to_material() {
+    let dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../out/modeler-test");
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("rigged.glb");
+    std::fs::write(&path, mesh::sample::rigged()).unwrap();
+    let mut t = T::new();
+    assert_eq!(t.shading("view-persp"), Shading::Solid);
+    t.app.loader.open(&mut t.ui, &path, false);
+    for _ in 0..200 {
+        t.frame();
+        if !t.app.loader.is_loading() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    assert_eq!(t.doc().scene().materials.len(), 2);
+    assert_eq!(t.shading("view-persp"), Shading::Material);
+    // the animation bar lists the file's animations
+    let select = t.ui.find("anim-select").unwrap();
+    assert_eq!(rf_widgets::select::options(&t.ui, select).len(), 2);
+    assert_eq!(rf_widgets::select::value(&t.ui, select), "0");
+}
+
+#[test]
+fn gltf_animations_play_on_the_timeline_and_skins_bend_the_body() {
+    let mut t = rigged();
+    let (body, boxed, tip) = (object(&t, "Body"), object(&t, "Box"), object(&t, "Tip"));
+    // Wave: one layer per animated object, keys at their frames (24 fps)
+    let names: Vec<&str> = t.scene.tracks.iter().map(|tr| tr.name.as_str()).collect();
+    assert_eq!(names, ["Tip", "Box"]);
+    let rotation = &t.scene.tracks[0].properties[1];
+    assert_eq!(rotation.keys().iter().map(|k| k.time).collect::<Vec<_>>(), [0.0, 24.0]);
+    assert_eq!(t.scene.tracks[1].properties[0].keys()[0].interp_out, timeline::Interp::Hold);
+    assert_eq!(t.scene.work_area, (0.0, 24.0));
+    // half way: the tip turned an eighth, the box has not jumped (STEP)
+    t.app.show_frame(&mut t.ui, &t.widgets, &mut t.timeline, &mut t.scene, 12.0);
+    {
+        let d = t.doc();
+        let q = d.scene().get(tip).unwrap().transform.rotation;
+        assert!((q.z - (std::f32::consts::PI / 8.0).sin()).abs() < 1e-4, "{q:?}");
+        assert_eq!(d.scene().get(boxed).unwrap().transform.translation, Vec3::new(3.0, 0.0, 0.0));
+    }
+    // at 1 s the box is up and the top of the body swings to -x: the
+    // views draw the bent mesh
+    t.app.show_frame(&mut t.ui, &t.widgets, &mut t.timeline, &mut t.scene, 24.0);
+    assert_eq!(t.doc().scene().get(boxed).unwrap().transform.translation, Vec3::new(3.0, 2.0, 0.0));
+    let solid = t.doc().with_parts(body, |p| p.solid.clone()).unwrap();
+    assert!(solid.positions.iter().any(|p| Vec3::from(*p).distance(Vec3::new(-1.0, 0.5, 0.0)) < 1e-4), "the bent top");
+    let wire = t.doc().with_parts(body, |p| p.wire.clone()).unwrap();
+    assert!(Vec3::from(wire.positions[4]).distance(Vec3::new(-1.0, 0.5, 0.0)) < 1e-4);
+    // the pixels show it: the bent top is where the body was not
+    let shot = Shot::take(&mut t, "view-front", Shading::Solid);
+    let [r, g, b] = shot.rgb(Vec3::new(-0.8, 0.6, 0.0));
+    let empty = Shot::take(&mut t, "view-front", Shading::Wire);
+    assert_ne!([r, g, b], empty.rgb(Vec3::new(-0.8, 0.6, 0.0)), "the bent body covers this point");
+
+    // the other animation: Grow scales the box on a cubic curve
+    let select = t.ui.find("anim-select").unwrap();
+    rf_widgets::select::set_value(&mut t.ui, select, "1").unwrap();
+    t.actions(vec![renderfi::Action { name: "anim.select".into(), event: "change", node: select, target: select, ..Default::default() }]);
+    assert_eq!(t.doc().scene().active_animation, Some(1));
+    assert_eq!(t.scene.tracks.len(), 1);
+    assert_eq!(t.scene.tracks[0].properties[2].keys()[0].interp_out, timeline::Interp::Bezier);
+    t.app.show_frame(&mut t.ui, &t.widgets, &mut t.timeline, &mut t.scene, 24.0);
+    assert!(t.doc().scene().get(boxed).unwrap().transform.scale.distance(Vec3::splat(2.0)) < 1e-4);
+    // the graph shows the curve that plays
+    let shown = t.scene.tracks[0].properties[2].evaluate(12.0)[0];
+    let played = t.doc().scene().animations[1].channels[0].sample(0.5).unwrap()[0];
+    assert!((shown as f32 - played).abs() < 1e-3, "{shown} vs {played}");
+    // choosing an animation is one undo step
+    t.choose("edit.undo");
+    assert_eq!(t.doc().scene().active_animation, Some(0));
+    assert_eq!(t.scene.tracks.len(), 2);
+}
+
+#[test]
+fn a_timeline_edit_goes_into_the_animation_and_undo_takes_it_back() {
+    let mut t = rigged();
+    let boxed = object(&t, "Box");
+    // the box's location keys: make them linear in the timeline
+    for k in t.scene.tracks[1].properties[0].keys_mut() {
+        k.selected = true;
+    }
+    let node = t.timeline.node();
+    let a = renderfi::Action { name: "timeline:interp-linear".into(), event: "click", node, target: node, ..Default::default() };
+    assert!(t.timeline.handle(&mut t.ui, &mut t.widgets, &mut t.scene, &a));
+    t.actions(Vec::new());
+    let y = |t: &mut T, frame: f64| {
+        t.app.show_frame(&mut t.ui, &t.widgets, &mut t.timeline, &mut t.scene, frame);
+        t.doc().scene().get(boxed).unwrap().transform.translation.y
+    };
+    assert!((y(&mut t, 12.0) - 1.0).abs() < 1e-4, "linear now");
+    let channel = t.doc().scene().animations[0].channels.iter().find(|c| c.target == mesh::animation::Target::Object(boxed)).cloned().unwrap();
+    assert_eq!(channel.keys[0].interp, mesh::animation::Interp::Linear);
+    t.choose("edit.undo");
+    assert!(y(&mut t, 12.0).abs() < 1e-4, "a step again");
+    t.choose("edit.redo");
+    assert!((y(&mut t, 12.0) - 1.0).abs() < 1e-4);
+}
+
+#[test]
+fn new_animations_keys_and_playback() {
+    let mut t = T::new();
+    assert!(t.doc().scene().animations.is_empty());
+    t.choose("anim.new");
+    assert_eq!(t.doc().scene().animations[0].name, "Action");
+    t.choose("anim.new");
+    assert_eq!(t.doc().scene().animations[1].name, "Action.001");
+    assert_eq!(t.doc().scene().active_animation, Some(1));
+    t.choose("anim.delete");
+    assert_eq!(t.doc().scene().animations.len(), 1);
+    // I in object mode keys the selected cube at the playhead
+    let cube = t.at("view-persp", CUBE);
+    t.move_to(cube);
+    t.ch('i');
+    t.app.show_frame(&mut t.ui, &t.widgets, &mut t.timeline, &mut t.scene, 24.0);
+    t.ch('g');
+    t.ch('y');
+    t.ch('2');
+    t.key(Key::Enter, NONE);
+    t.ch('i');
+    assert_eq!(t.scene.tracks.len(), 1);
+    assert_eq!(t.scene.tracks[0].properties[0].keys().len(), 2);
+    // play in real time: half a second in, at 24 fps
+    t.app.playing = Some((std::time::Instant::now() - std::time::Duration::from_millis(500), 0.0));
+    t.app.play(&mut t.ui, &t.widgets, &mut t.timeline, &mut t.scene);
+    let frame = t.scene.playhead;
+    assert!((12.0..14.0).contains(&frame), "{frame}");
+    assert!(t.cube_position().y > 1.5 && t.cube_position().y < 2.5);
+    // double speed; past the end of the range it loops
+    t.app.speed = 2.0;
+    t.app.playing = Some((std::time::Instant::now() - std::time::Duration::from_millis(700), 0.0));
+    t.app.play(&mut t.ui, &t.widgets, &mut t.timeline, &mut t.scene);
+    let range = t.scene.work_area;
+    assert!(t.scene.playhead >= range.0 && t.scene.playhead <= range.1);
+    t.choose("anim.stop");
+    assert!(t.app.playing.is_none());
+    assert_eq!(t.scene.playhead, range.0);
+    // rename
+    let name = t.ui.find("anim-name").unwrap();
+    t.ui.set(name, atoms::TEXT, "Jump").unwrap();
+    t.actions(vec![renderfi::Action { name: "anim.rename".into(), event: "change", node: name, target: name, ..Default::default() }]);
+    assert_eq!(t.doc().scene().animations[0].name, "Jump");
+}
+
+#[test]
+fn the_materials_panel_edits_materials_and_undo_puts_them_back() {
+    let mut t = T::new();
+    assert_eq!(t.doc().scene().materials.len(), 1);
+    t.choose("mat.new");
+    let cube = t.doc().scene().roots()[0];
+    assert_eq!(t.doc().scene().materials.len(), 2);
+    assert_eq!(t.doc().scene().get(cube).unwrap().material, Some(1), "the new material is the selection's");
+    assert_eq!(t.app.materials.current, Some(1));
+    // a value of the editor
+    let grid = t.ui.find("mat-props").unwrap();
+    assert!(t.widgets.paste_property(&mut t.ui, grid, "roughness", "0.9"));
+    let sent = t.widgets.take_actions();
+    t.actions(sent);
+    assert_eq!(t.doc().scene().materials[1].roughness, 0.9);
+    t.choose("edit.undo");
+    assert_eq!(t.doc().scene().materials[1].roughness, 0.5);
+    assert!(t.widgets.paste_property(&mut t.ui, grid, "alpha-mode", "blend"));
+    let sent = t.widgets.take_actions();
+    t.actions(sent);
+    assert_eq!(t.doc().scene().materials[1].alpha, mesh::AlphaMode::Blend);
+    // the list: two rows, the current one marked
+    let rows = t.ui.find_by_class("mat-row");
+    assert_eq!(rows.len(), 2);
+    // assign the first material again
+    let first = rows[0];
+    let a = renderfi::Action { name: "mat.pick.0".into(), event: "click", node: first, target: first, ..Default::default() };
+    t.actions(vec![a]);
+    assert_eq!(t.app.materials.current, Some(0));
+    t.choose("mat.assign");
+    assert_eq!(t.doc().scene().get(cube).unwrap().material, Some(0));
+    // an image dropped on the base color map
+    let dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../out/modeler-test");
+    std::fs::create_dir_all(&dir).unwrap();
+    let png = dir.join("checker.png");
+    let bytes = mesh::sample::png_2x2();
+    std::fs::write(&png, bytes).unwrap();
+    let map = t.ui.find_by_class("mat-map")[0];
+    let drop = renderfi::Action { name: "mat.drop.base".into(), event: "drop", node: map, target: map, payload: renderfi::Value::from(png.to_string_lossy().to_string()), ..Default::default() };
+    t.actions(vec![drop]);
+    for _ in 0..200 {
+        t.frame();
+        if !t.app.loader.is_loading() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    let image = t.doc().scene().materials[0].base_map.map(|m| m.image);
+    let image = image.expect("the map has the image");
+    assert_eq!(t.doc().scene().textures[image].width, 2);
+    let label = t.ui.find("map-file-base").unwrap();
+    assert_eq!(t.ui.shown_text(label), "checker.png");
+    // the cube shows it in the Material view
+    t.choose("mat.clear.base");
+    assert!(t.doc().scene().materials[0].base_map.is_none());
+    t.choose("edit.undo");
+    assert!(t.doc().scene().materials[0].base_map.is_some());
+    // delete the second material: nothing uses it
+    let rows = t.ui.find_by_class("mat-row");
+    let a = renderfi::Action { name: "mat.pick.1".into(), event: "click", node: rows[1], target: rows[1], ..Default::default() };
+    t.actions(vec![a]);
+    t.choose("mat.delete");
+    assert_eq!(t.doc().scene().materials.len(), 1);
+    t.choose("edit.undo");
+    assert_eq!(t.doc().scene().materials.len(), 2);
+}
+
+/// A UI with everything the modeler registers.
+struct Registered {
+    ui: Ui,
+    _modeler: modeler::Modeler,
+}
+
+impl std::ops::Deref for Registered {
+    type Target = Ui;
+    fn deref(&self) -> &Ui {
+        &self.ui
+    }
+}
+
+impl std::ops::DerefMut for Registered {
+    fn deref_mut(&mut self) -> &mut Ui {
+        &mut self.ui
+    }
+}
+
+/// The checklist of native widgets (`rf_testkit::check_native_widgets`)
+/// for the 3D view and for the native widgets of the crates the modeler
+/// uses, with the modeler's stylesheet: Tab, the focus ring, disabled,
+/// `user-select`, copy, the cursor and the screen reader's name.
+#[test]
+fn every_native_widget_of_the_modeler_keeps_the_rules() {
+    use rf_testkit::{NativeCase, check_native_widgets};
+    let make = || {
+        let mut ui = Ui::with_threads(1);
+        ui.set_time(0.0);
+        viewport::register(&mut ui, Doc::new().shared());
+        files::Loader::install(&mut ui);
+        let modeler = modeler::open(&mut ui, "dark", "en");
+        Registered { ui, _modeler: modeler }
+    };
+    let mut cases = rf_testkit::widget_cases();
+    cases.push(NativeCase::new("viewport-3d").markup(r#"<viewport-3d id="w" view="persp" style="width: 320; height: 200"/>"#));
+    let problems = check_native_widgets(&make, &cases);
+    assert!(problems.is_empty(), "{}", problems.join("\n"));
+}
+
+// ---- frame all and the frame rate ----------------------------------------------------
+
+/// Every corner of the box around all visible objects is inside every 3D view.
+fn assert_all_in_view(t: &mut T) {
+    let b = t.doc().frame_all_bounds();
+    assert!(!b.is_empty());
+    for node in crate::views::Views::nodes(&t.ui) {
+        let r = t.ui.screen_rect(node).unwrap();
+        let cam = t.ui.with_native::<Viewport, _>(node, |v, _| v.cam).unwrap().camera(r.width, r.height);
+        for i in 0..8 {
+            let p = Vec3::new(if i & 1 == 0 { b.min.x } else { b.max.x }, if i & 2 == 0 { b.min.y } else { b.max.y }, if i & 4 == 0 { b.min.z } else { b.max.z });
+            let s = cam.project(p.to_array()).unwrap();
+            assert!(s[0] >= 0.0 && s[0] <= r.width && s[1] >= 0.0 && s[1] <= r.height, "{p:?} at {s:?} in {}x{}", r.width, r.height);
+        }
+    }
+}
+
+#[test]
+fn opening_a_file_frames_all_views_and_home_does_it_again() {
+    let dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../out/modeler-test");
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("rigged-frame.glb");
+    std::fs::write(&path, mesh::sample::rigged()).unwrap();
+    let mut t = T::new();
+    // an empty scene keeps the default view
+    t.doc().edit("undo.delete", |d| d.state.scene = mesh::Scene::new());
+    let before = t.cam("view-persp");
+    t.choose("view.frame-all");
+    assert_eq!(t.cam("view-persp"), before);
+    t.app.loader.open(&mut t.ui, &path, false);
+    for _ in 0..200 {
+        t.frame();
+        if !t.app.loader.is_loading() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    assert_ne!(t.cam("view-persp").distance, before.distance);
+    assert_all_in_view(&mut t);
+    // framing is not an undo step: the one step is the opening
+    assert_eq!(t.undo_item().as_deref(), Some("Undo Open File"));
+    // a huge object far away: Home (key, pointer over a view) and
+    // View > Frame All show it with the rest
+    let big = t.doc().add(doc::Primitive::Cube);
+    t.doc().edit("undo.move", |d| {
+        let o = d.state.scene.get_mut(big).unwrap();
+        o.transform.translation = Vec3::new(900.0, 40.0, -700.0);
+        o.transform.scale = Vec3::splat(300.0);
+    });
+    t.frame();
+    for id in ["view-persp", "view-top", "view-front", "view-right"] {
+        let node = t.view(id);
+        let r = t.ui.screen_rect(node).unwrap();
+        t.move_to((r.x + r.width * 0.5, r.y + r.height * 0.5));
+        t.key(Key::Home, NONE);
+    }
+    assert_all_in_view(&mut t);
+    // the menu item works on the active view; hidden objects do not count
+    t.doc().edit("undo.hide", |d| d.state.scene.get_mut(big).unwrap().visible = false);
+    let node = t.view("view-persp");
+    t.app.active_view = Some(node);
+    t.move_to((0.0, 0.0));
+    t.choose("view.frame-all");
+    let cam = t.cam("view-persp");
+    assert!(cam.distance < 100.0, "the far cube is hidden: {}", cam.distance);
+}
+
+fn set_fps_field(t: &mut T, id: &str, value: &str) {
+    let n = t.ui.find(id).unwrap();
+    let name = if id == "anim-fps" {
+        rf_widgets::select::set_value(&mut t.ui, n, value).unwrap();
+        "anim.fps"
+    } else {
+        rf_widgets::number::set_value(&mut t.ui, n, value.parse().unwrap()).unwrap();
+        "anim.fps-value"
+    };
+    let a = renderfi::Action { name: name.into(), event: "change", node: n, target: n, ..Default::default() };
+    t.actions(vec![a]);
+}
+
+#[test]
+fn the_frame_rate_keeps_key_times_in_seconds_and_is_one_undo_step() {
+    let mut t = rigged();
+    assert_eq!(t.doc().scene().fps, 24.0);
+    let times = |t: &T| t.doc().scene().animations[0].channels.iter().flat_map(|c| c.keys.iter().map(|k| k.time)).collect::<Vec<f32>>();
+    let seconds = times(&t);
+    let frames = |t: &T| t.scene.tracks[0].properties[1].keys().iter().map(|k| k.time).collect::<Vec<f64>>();
+    assert_eq!(frames(&t), [0.0, 24.0]);
+    t.app.show_frame(&mut t.ui, &t.widgets, &mut t.timeline, &mut t.scene, 12.0);
+    set_fps_field(&mut t, "anim-fps", "30");
+    assert_eq!(t.doc().scene().fps, 30.0);
+    assert_eq!(times(&t), seconds);
+    assert_eq!(frames(&t), [0.0, 30.0]);
+    assert_eq!((t.scene.fps, t.scene.work_area), (30.0, (0.0, 30.0)));
+    // the playhead stays at half a second
+    assert_eq!(t.scene.playhead, 15.0);
+    let field = t.ui.find("frame").unwrap();
+    assert_eq!(rf_widgets::number::value(&t.ui, field), 15.0);
+    let to = t.ui.find("anim-to").unwrap();
+    assert_eq!(rf_widgets::number::value(&t.ui, to), 30.0);
+    assert_eq!(rf_widgets::select::value(&t.ui, t.ui.find("anim-fps").unwrap()), "30");
+    assert_eq!(t.undo_item().as_deref(), Some("Undo Change Frame Rate"));
+    // a custom number: the select says so
+    set_fps_field(&mut t, "anim-fps-value", "12.5");
+    assert_eq!(t.doc().scene().fps, 12.5);
+    assert_eq!(times(&t), seconds);
+    assert_eq!(frames(&t), [0.0, 12.5]);
+    assert_eq!(rf_widgets::select::value(&t.ui, t.ui.find("anim-fps").unwrap()), "custom");
+    // undo and redo: one step each
+    t.choose("edit.undo");
+    assert_eq!((t.doc().scene().fps, frames(&t)), (30.0, vec![0.0, 30.0]));
+    assert_eq!(t.scene.playhead, 15.0);
+    t.choose("edit.undo");
+    assert_eq!((t.doc().scene().fps, frames(&t)), (24.0, vec![0.0, 24.0]));
+    assert_eq!((t.scene.fps, t.scene.playhead), (24.0, 12.0));
+    assert_eq!(times(&t), seconds);
+    t.choose("edit.redo");
+    assert_eq!((t.doc().scene().fps, frames(&t)), (30.0, vec![0.0, 30.0]));
+    assert_eq!(t.scene.playhead, 15.0);
+    assert_eq!(times(&t), seconds);
+}
+
+#[test]
+fn the_properties_panel_shows_the_whole_material_and_leads_to_the_materials_tab() {
+    let mut t = rigged();
+    let (body, boxed) = (object(&t, "Body"), object(&t, "Box"));
+    t.doc().edit("undo.select", |d| d.state.scene.select(body, false));
+    t.frame();
+    let (m0, m1) = {
+        let d = t.doc();
+        (d.scene().get(body).unwrap().material, d.scene().get(boxed).unwrap().material)
+    };
+    assert_ne!(m0, m1);
+    let select = t.ui.find("prop-material").unwrap();
+    assert_eq!(rf_widgets::select::options(&t.ui, select).len(), 2);
+    assert_eq!(rf_widgets::select::value(&t.ui, select), m0.unwrap().to_string());
+    // the maps of the material: names of their images
+    let used: Vec<String> = mesh::MapSlot::ALL.iter().map(|s| t.ui.shown_text(t.ui.find(&format!("prop-file-{}", s.name())).unwrap())).collect();
+    let material = t.doc().scene().material(m0).clone();
+    for (slot, shown) in mesh::MapSlot::ALL.iter().zip(&used) {
+        assert_eq!(shown == "—", material.map(*slot).is_none(), "{slot:?}: {shown}");
+    }
+    assert!(used.iter().any(|u| u != "—"), "the body has a map");
+    // the alpha mode edits the same material, one undo step
+    let grid = t.ui.find("props").unwrap();
+    assert!(t.widgets.paste_property(&mut t.ui, grid, "alpha-mode", "blend"));
+    let sent = t.widgets.take_actions();
+    t.actions(sent);
+    assert_eq!(t.doc().scene().material(m0).alpha, mesh::AlphaMode::Blend);
+    t.choose("edit.undo");
+    assert_eq!(t.doc().scene().material(m0).alpha, material.alpha);
+    // switching the material of the object: one undo step
+    rf_widgets::select::set_value(&mut t.ui, select, &m1.unwrap().to_string()).unwrap();
+    let a = renderfi::Action { name: "props.material".into(), event: "change", node: select, target: select, ..Default::default() };
+    t.actions(vec![a]);
+    assert_eq!(t.doc().scene().get(body).unwrap().material, m1);
+    assert_eq!(t.undo_item().as_deref(), Some("Undo Change Material"));
+    t.choose("edit.undo");
+    assert_eq!(t.doc().scene().get(body).unwrap().material, m0);
+    assert_eq!(rf_widgets::select::value(&t.ui, select), m0.unwrap().to_string());
+    // Edit in Materials: the Materials tab shows this material
+    t.app.materials.current = m1;
+    t.choose("props.edit-material");
+    assert_eq!(t.app.materials.current, m0);
+    assert!(t.app.show_materials);
+}
+
+#[test]
+fn the_material_extras_live_inside_the_material_category() {
+    let mut t = rigged();
+    let body = object(&t, "Body");
+    t.doc().edit("undo.select", |d| d.state.scene.select(body, false));
+    t.frame();
+    let grid = t.ui.find("props").unwrap();
+    let extras = t.ui.find("prop-mat").unwrap();
+    let alpha = t.widgets.property_grid(grid).unwrap().row_node("alpha-mode").unwrap();
+    let cat_body = rf_widgets::tree::parent(&t.ui, extras).unwrap();
+    // the extras are in the body that holds the Material rows, after them
+    assert!(t.ui.context().tree().is_ancestor(cat_body, alpha));
+    assert!(t.ui.context().tree().is_ancestor(grid, extras));
+    let height = |t: &T, n| t.ui.layout(n).unwrap().rect.height;
+    let shown = t.ui.screen_rect(extras).expect("shown");
+    let alpha_rect = t.ui.screen_rect(alpha).unwrap();
+    assert!(shown.height > 20.0);
+    assert!(shown.y >= alpha_rect.y + alpha_rect.height - 1.0, "after the Alpha Mode row");
+    let open_height = height(&t, cat_body);
+    // collapse: the body, with the extras, shuts
+    t.widgets.property_grid_mut(grid).unwrap().set_collapsed("material", true);
+    for step in 1..=10 {
+        t.ui.set_time(step as f64 * 0.2);
+        t.frame();
+    }
+    assert!(height(&t, cat_body) < 1.0, "the body is shut");
+    // open again: they are back after the rows
+    t.widgets.property_grid_mut(grid).unwrap().set_collapsed("material", false);
+    for step in 11..=20 {
+        t.ui.set_time(step as f64 * 0.2);
+        t.frame();
+    }
+    assert!((height(&t, cat_body) - open_height).abs() < 1.0);
+    assert!(t.ui.screen_rect(extras).unwrap().y >= t.ui.screen_rect(alpha).unwrap().y);
+}
+
+/// The ids of the views on screen, and their rectangles.
+fn on_screen(t: &T) -> Vec<(&'static str, renderfi::Rect)> {
+    crate::layouts::VIEW_IDS
+        .iter()
+        .filter_map(|&id| t.ui.screen_rect(t.view(id)).filter(|r| r.width > 1.0 && r.height > 1.0).map(|r| (id, r)))
+        .collect()
+}
+
+#[test]
+fn each_layout_shows_the_right_views_in_the_right_sizes() {
+    let mut t = T::new();
+    let grid = t.ui.screen_rect(t.view("views-grid")).unwrap();
+    let near = |a: f32, b: f32| (a - b).abs() < 1.5;
+    // Four is the start: a 2x2 grid
+    let four = on_screen(&t);
+    assert_eq!(four.len(), 4);
+    for (_, r) in &four {
+        assert!(near(r.width, (grid.width - 2.0) / 2.0) && near(r.height, (grid.height - 2.0) / 2.0), "{r:?} in {grid:?}");
+    }
+    // Single: the active view (the perspective one) fills the grid
+    t.choose("view.layout.single");
+    let one = on_screen(&t);
+    assert_eq!(one.len(), 1);
+    assert_eq!(one[0].0, "view-persp");
+    assert!(near(one[0].1.width, grid.width) && near(one[0].1.height, grid.height));
+    // two side by side
+    t.choose("view.layout.two-h");
+    let two = on_screen(&t);
+    assert_eq!(two.len(), 2);
+    for (_, r) in &two {
+        assert!(near(r.width, (grid.width - 2.0) / 2.0) && near(r.height, grid.height), "{r:?}");
+    }
+    assert!(two[0].1.x < two[1].1.x && near(two[0].1.y, two[1].1.y));
+    // two stacked
+    t.choose("view.layout.two-v");
+    let two = on_screen(&t);
+    assert_eq!(two.len(), 2);
+    for (_, r) in &two {
+        assert!(near(r.width, grid.width) && near(r.height, (grid.height - 2.0) / 2.0), "{r:?}");
+    }
+    assert!(two[0].1.y < two[1].1.y && near(two[0].1.x, two[1].1.x));
+    // three: one big on the left (two thirds wide, full height), two small
+    t.choose("view.layout.three");
+    let three = on_screen(&t);
+    assert_eq!(three.len(), 3);
+    let big = three.iter().find(|(_, r)| r.height > grid.height - 2.0).expect("one tall view").1;
+    assert!(near(big.height, grid.height) && near(big.width, (grid.width - 2.0) * 2.0 / 3.0), "{big:?}");
+    let small: Vec<_> = three.iter().filter(|(_, r)| r.height < grid.height - 2.0).collect();
+    assert_eq!(small.len(), 2);
+    for (_, r) in small {
+        assert!(near(r.width, (grid.width - 2.0) / 3.0) && near(r.height, (grid.height - 2.0) / 2.0), "{r:?}");
+        assert!(r.x > big.x + big.width);
+    }
+    // the panel's select does the same as the menu
+    let select = t.ui.find("layout-select").unwrap();
+    rf_widgets::select::set_value(&mut t.ui, select, "four").unwrap();
+    let a = renderfi::Action { name: "view.layout".into(), event: "change", node: select, target: select, ..Default::default() };
+    t.actions(vec![a]);
+    assert_eq!(on_screen(&t).len(), 4);
+    let item = t.menu_item("view.layout.four");
+    assert!(rf_widgets::check::checked(&t.ui, item));
+    assert!(!rf_widgets::check::checked(&t.ui, t.menu_item("view.layout.three")));
+}
+
+#[test]
+fn a_type_dropdown_picks_the_view_of_its_place() {
+    let mut t = T::new();
+    t.choose("view.layout.two-h");
+    let before: Vec<_> = on_screen(&t).iter().map(|(id, _)| *id).collect();
+    assert_eq!(before.len(), 2);
+    let hidden = crate::layouts::VIEW_IDS.iter().find(|id| !before.contains(id)).unwrap();
+    let from = t.view(before[1]);
+    let dropdown = t.ui.find_by_class("view-type").into_iter().find(|&n| t.ui.context().tree().is_ancestor(from, n)).unwrap();
+    // choose the hidden view in the place of the second one
+    let ty = crate::layouts::VIEW_TYPES[crate::layouts::VIEW_IDS.iter().position(|id| id == hidden).unwrap()];
+    rf_widgets::select::set_value(&mut t.ui, dropdown, ty).unwrap();
+    let a = renderfi::Action { name: "view.type".into(), event: "change", node: dropdown, target: dropdown, ..Default::default() };
+    t.actions(vec![a]);
+    let after: Vec<_> = on_screen(&t).iter().map(|(id, _)| *id).collect();
+    assert_eq!(after.len(), 2);
+    assert!(after.contains(hidden) && !after.contains(&before[1]));
+}
+
+#[test]
+fn ctrl_space_over_a_view_maximizes_it_and_goes_back() {
+    let mut t = T::new();
+    t.choose("view.layout.three");
+    let before = on_screen(&t);
+    let target = before[1].0;
+    let at = t.part(target, 0.5, 0.5);
+    t.move_to(at);
+    assert!(t.app.toggle_maximize_view(&mut t.ui, true));
+    t.frame();
+    let one = on_screen(&t);
+    assert_eq!(one.len(), 1);
+    assert_eq!(one[0].0, target);
+    let grid = t.ui.screen_rect(t.view("views-grid")).unwrap();
+    assert!((one[0].1.width - grid.width).abs() < 1.5 && (one[0].1.height - grid.height).abs() < 1.5);
+    // the same key again: the layout from before, with the same views in the same places
+    let at = t.part(target, 0.5, 0.5);
+    t.move_to(at);
+    assert!(t.app.toggle_maximize_view(&mut t.ui, true));
+    t.frame();
+    let back = on_screen(&t);
+    assert_eq!(back.iter().map(|(id, _)| *id).collect::<Vec<_>>(), before.iter().map(|(id, _)| *id).collect::<Vec<_>>());
+    for ((_, a), (_, b)) in back.iter().zip(&before) {
+        assert!((a.x - b.x).abs() < 1.0 && (a.width - b.width).abs() < 1.0 && (a.height - b.height).abs() < 1.0);
+    }
+    // the menu item does it too, for the active view
+    t.choose("view.maximize");
+    assert_eq!(on_screen(&t).len(), 1);
+    t.choose("view.maximize");
+    assert_eq!(on_screen(&t).len(), 3);
+    // the pointer over the menu bar: no view is meant
+    t.move_to((200.0, 10.0));
+    assert!(!t.app.toggle_maximize_view(&mut t.ui, true));
+}
+
+#[test]
+fn hidden_views_keep_their_cameras_and_are_not_drawn() {
+    let mut t = T::new();
+    // an own camera for the Front view
+    let front = t.view("view-front");
+    t.ui.with_native::<Viewport, _>(front, |v, _| v.cam.distance = 17.5);
+    let cam = t.cam("view-front");
+    t.frame();
+    let drawn = |t: &T, name: &str| t.app.views.scenes.get(name).copied().unwrap_or(0);
+    // the layout hides the Front view: the document changes, only the shown view draws
+    t.choose("view.layout.single");
+    t.frame();
+    let (persp, top, front_n) = (drawn(&t, "view-persp-3d"), drawn(&t, "view-top-3d"), drawn(&t, "view-front-3d"));
+    t.doc().add(doc::Primitive::Cube);
+    t.frame();
+    assert!(drawn(&t, "view-persp-3d") > persp, "the shown view draws the change");
+    assert_eq!(drawn(&t, "view-top-3d"), top, "a hidden view is not drawn");
+    assert_eq!(drawn(&t, "view-front-3d"), front_n, "a hidden view is not drawn");
+    assert!(t.ui.has_class(front, "hidden"));
+    assert!(t.ui.screen_rect(front).is_none_or(|r| r.width < 1.0 || r.height < 1.0));
+    // shown again: the same camera, and it draws the changed document
+    t.choose("view.layout.four");
+    t.frame();
+    assert_eq!(t.cam("view-front"), cam);
+    assert!(drawn(&t, "view-front-3d") > front_n, "it catches up when shown");
+    // a view that is maximized and goes back keeps its camera too
+    let at = t.part("view-front", 0.5, 0.5);
+    t.move_to(at);
+    assert!(t.app.toggle_maximize_view(&mut t.ui, true));
+    t.frame();
+    assert_eq!(t.cam("view-front"), cam);
+    assert_eq!(on_screen(&t).len(), 1);
+}
+
+#[test]
+fn the_view_menu_has_a_layout_submenu_with_radio_items() {
+    let mut t = T::new();
+    // open View, hover Layout: the submenu opens next to the row
+    let view = t.ui.find_by_class("menubar")[0];
+    let title = rf_widgets::tree::children(&t.ui, view).iter().copied().find(|&m| t.ui.get(m, "title").ok().and_then(|v| v.as_str().map(|s| s == "View")) == Some(true)).unwrap();
+    let r = t.ui.screen_rect(title).unwrap();
+    t.click((r.x + r.width / 2.0, r.y + r.height / 2.0), NONE);
+    let popup = t.widgets.popup_node().expect("the View menu is open");
+    let rows: Vec<NodeId> = rf_widgets::tree::children(&t.ui, popup).iter().copied().filter(|&c| t.ui.has_class(c, "submenu")).collect();
+    assert_eq!(rows.len(), 1, "one row has a submenu: Layout");
+    let row = t.ui.screen_rect(rows[0]).unwrap();
+    t.move_to((row.x + row.width / 2.0, row.y + row.height / 2.0));
+    t.frame();
+    let sub = t.ui.find_by_class("submenu-popup");
+    assert_eq!(sub.len(), 1);
+    let items: Vec<NodeId> = rf_widgets::tree::children(&t.ui, sub[0]).iter().copied().filter(|&c| t.ui.screen_rect(c).is_some()).collect();
+    assert_eq!(items.len(), 5);
+    // the check mark shows the layout: 2x2 is the first one chosen
+    let checked: Vec<bool> = items.iter().map(|&i| t.ui.get(i, atoms::CHECKED) == Ok(Value::Bool(true))).collect();
+    assert_eq!(checked, [false, false, false, false, true]);
+    // choosing "Stacked" changes the layout
+    let stacked = t.ui.screen_rect(items[2]).unwrap();
+    t.click((stacked.x + stacked.width / 2.0, stacked.y + stacked.height / 2.0), NONE);
+    assert_eq!(t.app.layouts.layout, crate::layouts::Layout::TwoStacked);
+    assert!(t.widgets.popup_node().is_none());
+    assert_eq!(on_screen(&t).len(), 2);
+}
+
+// ---- the views on the GPU, as main() draws them ------------------------------------
+
+/// One turn of main()'s loop with a GPU renderer: the views that changed
+/// go to their render targets, then the UI is drawn.
+fn gpu_frame(t: &mut T, gpu: &mut rf_app::GpuRenderer) {
+    t.app.frame(&mut t.ui, &mut t.widgets, &mut t.timeline, &mut t.scene);
+    t.app.views.update(&mut t.ui, 1.0, Some(&mut *gpu));
+    t.ui.update(W, H);
+    t.widgets.frame(&mut t.ui);
+    let (list, fonts) = t.ui.prepare_frame(W, H);
+    gpu.draw_offscreen(list, fonts, W as u32, H as u32, 1.0, 0xFF00_0000, false).unwrap();
+}
+
+/// The app with `path` opened as File > Open does it, the loop turning on
+/// the GPU until the file is in.
+fn gpu_open(gpu: &mut rf_app::GpuRenderer, path: &std::path::Path) -> T {
+    let mut t = T::new();
+    t.app.loader.open(&mut t.ui, path, false);
+    for _ in 0..2000 {
+        gpu_frame(&mut t, gpu);
+        if !t.app.loader.is_loading() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    assert!(!t.app.loader.is_loading(), "{} is loaded", path.display());
+    gpu_frame(&mut t, gpu);
+    t
+}
+
+/// The picture of a view as the GPU drew it (read back), and the CPU's
+/// picture of the same scene.
+struct GpuShot {
+    gpu: Vec<u32>,
+    cpu: Vec<u32>,
+    width: u32,
+    camera: rf_render::camera::Camera,
+}
+
+impl GpuShot {
+    /// `None`: this GPU backend cannot read pixels back.
+    fn take(t: &mut T, gpu: &mut rf_app::GpuRenderer, id: &str) -> Option<GpuShot> {
+        let node = t.view(id);
+        gpu_frame(t, gpu);
+        let (size, cam) = t.ui.with_native::<Viewport, _>(node, |v, cx| (cx.size(), v.cam)).unwrap();
+        let (width, height) = (size.width.round() as u32, size.height.round() as u32);
+        let ticket = gpu.request_target_pixels(&format!("{id}-3d"), [0, 0, width, height])?;
+        let mut pixels = Vec::new();
+        for _ in 0..20 {
+            gpu_frame(t, gpu);
+            if let Some(read) = gpu.take_target_pixels().into_iter().find(|r| r.ticket == ticket) {
+                pixels = read.pixels;
+                break;
+            }
+        }
+        assert_eq!(pixels.len(), (width * height) as usize, "the read arrived");
+        let doc = t.app.doc.clone();
+        let scene = t.ui.with_native::<Viewport, _>(node, |v, _| v.scene(&mut crate::lock(&doc), (width, height), 1.0)).unwrap();
+        let mut soft = rf_render::soft3d::Soft3d::new(width, height);
+        soft.set_msaa(4);
+        soft.render(&scene);
+        Some(GpuShot { gpu: pixels, cpu: soft.pixels(), width, camera: cam.camera(width as f32, height as f32) })
+    }
+
+    /// The red, green and blue the GPU drew where world point `p` is.
+    fn rgb(&self, p: Vec3) -> [u32; 3] {
+        let s = self.camera.project(p.to_array()).unwrap();
+        let px = self.gpu[s[1] as usize * self.width as usize + s[0] as usize];
+        [(px >> 16) & 0xFF, (px >> 8) & 0xFF, px & 0xFF]
+    }
+
+    /// How many pixels differ from the CPU's by more than `by` in a channel.
+    fn differ(&self, by: i32) -> usize {
+        let channel = |p: u32, s: u32| ((p >> s) & 0xFF) as i32;
+        self.gpu.iter().zip(&self.cpu).filter(|(a, b)| [0, 8, 16].iter().any(|&s| (channel(**a, s) - channel(**b, s)).abs() > by)).count()
+    }
+
+    /// How many pixels the GPU drew in a clear color (not gray): the
+    /// colors of textures.
+    fn colored(&self) -> usize {
+        self.gpu.iter().filter(|&&p| {
+            let c = [(p >> 16) & 0xFF, (p >> 8) & 0xFF, p & 0xFF];
+            c.iter().max().unwrap() - c.iter().min().unwrap() > 40
+        })
+        .count()
+    }
+}
+
+/// The glTF sample as a `.glb` whose 2x2 PNG is a file of its own next to
+/// it (`checker.png`), not a part of the binary chunk.
+fn rigged_with_external_image() -> Vec<u8> {
+    let glb = mesh::sample::rigged();
+    let u32_at = |at: usize| u32::from_le_bytes(glb[at..at + 4].try_into().unwrap()) as usize;
+    let json_len = u32_at(12);
+    let json = std::str::from_utf8(&glb[20..20 + json_len]).unwrap();
+    let bin = &glb[20 + json_len + 8..];
+    let embedded = r#"{"name": "checker", "bufferView": 13, "mimeType": "image/png"}"#;
+    assert!(json.contains(embedded));
+    let json = json.replace(embedded, r#"{"name": "checker", "uri": "checker.png"}"#);
+    mesh::sample::glb(&json, bin)
+}
+
+/// A glTF with pictures opened with File > Open: on the GPU (Vulkan,
+/// Direct3D 12 or Metal) the Material view shows its textures, as the CPU
+/// does. Once with the picture inside the `.glb`, once in a file next to
+/// it. Skipped on machines without a GPU that can read pixels back.
+#[test]
+fn gltf_textures_show_in_the_material_view_on_the_gpu() {
+    let Ok(mut gpu) = rf_app::GpuRenderer::new(&rf_app::GpuOptions::default()) else {
+        eprintln!("SKIPPED: no GPU");
+        return;
+    };
+    let dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../out/modeler-test/gpu-textures");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("embedded.glb"), mesh::sample::rigged()).unwrap();
+    std::fs::write(dir.join("external.glb"), rigged_with_external_image()).unwrap();
+    std::fs::write(dir.join("checker.png"), mesh::sample::png_2x2()).unwrap();
+    for file in ["embedded.glb", "external.glb"] {
+        let mut t = gpu_open(&mut gpu, &dir.join(file));
+        assert_eq!(t.doc().scene().textures.iter().filter(|x| x.width > 0).count(), 2, "{file}: the pictures are decoded");
+        // the views in Solid switched to Material; the front view is
+        // switched by hand, as a user does
+        assert_eq!(t.shading("view-persp"), Shading::Material, "{file}");
+        let node = t.view("view-front");
+        t.ui.set(node, "shading", Shading::Material.name()).unwrap();
+        let Some(shot) = GpuShot::take(&mut t, &mut gpu, "view-front") else {
+            eprintln!("SKIPPED: this GPU backend cannot read pixels back");
+            return;
+        };
+        // the texels of the base color map (see gltf_textures_show_in_the_material_view)
+        let [r, g, b] = shot.rgb(Vec3::new(-0.375, 1.5, 0.0));
+        assert!(r > g + 80 && r > b + 80, "{file}: red: {r} {g} {b}");
+        let [r, g, b] = shot.rgb(Vec3::new(-0.375, 0.5, 0.0));
+        assert!(b > r + 80 && b > g + 80, "{file}: blue: {r} {g} {b}");
+        let [r, g, b] = shot.rgb(Vec3::new(-0.125, 1.5, 0.0));
+        assert!(g > r + 80 && g > b + 80, "{file}: green: {r} {g} {b}");
+        let [r, g, _] = shot.rgb(Vec3::new(-0.252, 1.5, 0.0));
+        assert!(r.abs_diff(g) > 80, "{file}: one texel, not a mix: {r} {g}");
+        // and the whole picture is the CPU's, but for edges: of the mesh,
+        // and of texels (NEAREST: on a texel border the two may pick
+        // different texels)
+        let far = shot.differ(24);
+        assert!(far * 100 < shot.gpu.len(), "{file}: {far} of {} pixels differ from the CPU's", shot.gpu.len());
+    }
+}
+
+/// The Khronos sample DamagedHelmet (all five maps, in fatmap's test
+/// data) in the Material view on the GPU: the textures show, and the
+/// picture is the CPU's. Skipped when the file or a GPU is missing.
+#[test]
+fn the_damaged_helmet_shows_its_textures_on_the_gpu() {
+    let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../third_party/fatmap/data/DamagedHelmet.glb");
+    if !path.exists() {
+        eprintln!("SKIPPED: {} is missing (run scripts/bootstrap.sh)", path.display());
+        return;
+    }
+    let Ok(mut gpu) = rf_app::GpuRenderer::new(&rf_app::GpuOptions::default()) else {
+        eprintln!("SKIPPED: no GPU");
+        return;
+    };
+    let mut t = gpu_open(&mut gpu, &path);
+    assert_eq!(t.doc().scene().textures.iter().filter(|x| x.width > 0).count(), 5, "the five maps are decoded");
+    assert_eq!(t.shading("view-persp"), Shading::Material);
+    // the helmet fills the perspective view
+    let node = t.view("view-persp");
+    t.ui.with_native::<Viewport, _>(node, |v, cx| {
+        v.focus_selection(cx);
+        v.cam.distance *= 0.6;
+    });
+    let Some(shot) = GpuShot::take(&mut t, &mut gpu, "view-persp") else {
+        eprintln!("SKIPPED: this GPU backend cannot read pixels back");
+        return;
+    };
+    let (colored, far) = (shot.colored(), shot.differ(24));
+    eprintln!("helmet on the GPU: {colored} colored pixels, {far} of {} differ from the CPU's", shot.gpu.len());
+    // without its textures the helmet is gray (its base color factor is
+    // white) and has few colors
+    let colors = shot.gpu.iter().map(|p| p & 0xF0F0F0).collect::<std::collections::HashSet<u32>>().len();
+    eprintln!("helmet on the GPU: {colors} colors");
+    assert!(colored > 2000 && colors > 300, "the textures show: {colored} colored pixels, {colors} colors");
+    assert!(far * 100 < shot.gpu.len(), "{far} of {} pixels differ from the CPU's", shot.gpu.len());
 }

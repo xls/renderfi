@@ -67,7 +67,7 @@ fn note_line(text: std::fmt::Arguments) {
     eprintln!("{text}");
 }
 
-use renderfi::{Action, Input, Key, Modifiers, PointerButton, ScrollPhase, ScrollSource, Surface, Ui};
+use renderfi::{Action, Input, Key, Modifiers, PinchPhase, PointerButton, ScrollPhase, ScrollSource, Surface, Ui};
 pub use rf_access;
 pub use rf_services;
 use rf_platform as pf;
@@ -415,8 +415,13 @@ impl<U: WindowUi> AppWindow<U> {
             // typed text only goes to a text field or a native widget (a code editor)
             pf::Event::Text { .. } if self.ui.ui().editing().is_none() && !self.ui.ui().native_focused() => Vec::new(),
             _ => {
-                let actions = map_event(event).map(|i| self.ui.input(i)).unwrap_or_default();
+                let mut actions = map_event(event).map(|i| self.ui.input(i)).unwrap_or_default();
                 answer_drag(self.ui.ui(), &mut self.window, event);
+                // a drag inside the app that leaves the window goes on as a
+                // drag of the system: to the app's other windows, or other apps
+                if let pf::Event::PointerMoved { x, y, .. } = event {
+                    actions.extend(drag_out_of_window(self.ui.ui_mut(), &mut self.window, *x, *y));
+                }
                 actions
             }
         }
@@ -1501,6 +1506,17 @@ pub fn map_event(event: &pf::Event) -> Option<Input> {
         pf::Event::DragMove { x, y, .. } => Input::DropMove { x: *x, y: *y },
         pf::Event::DragLeave { .. } | pf::Event::Drop { data: None, .. } => Input::DropLeave,
         pf::Event::Drop { x, y, data: Some(item), .. } => Input::Drop { x: *x, y: *y, mime: item.mime.clone(), data: item.bytes.clone() },
+        pf::Event::Pinch { x, y, delta, phase, .. } => Input::Pinch {
+            x: *x,
+            y: *y,
+            scale: 1.0 + *delta,
+            rotation: 0.0,
+            phase: match phase {
+                pf::GesturePhase::Began => PinchPhase::Begin,
+                pf::GesturePhase::Changed => PinchPhase::Change,
+                pf::GesturePhase::Ended | pf::GesturePhase::Cancelled => PinchPhase::End,
+            },
+        },
         _ => return None,
     })
 }
@@ -1528,6 +1544,26 @@ pub fn outside(window: &pf::Window, x: f32, y: f32) -> bool {
 pub fn start_drag_out(ui: &mut Ui, window: &mut pf::Window, data: pf::MimeData, actions: &[pf::DragAction], icon: Option<&pf::DragIcon>) -> Vec<Action> {
     window.start_drag(data, actions, icon);
     ui.input(Input::PointerCancel)
+}
+
+/// When a drag inside the app (a `draggable` node with `drag-data`) is
+/// at (x, y) outside the window: hand it to the system as a drag of its
+/// data ([`start_drag_out`]), so the app's other windows (and other apps)
+/// take it as a drop from outside: the same `on-drop` targets with
+/// `drop-accept` get it. The UI's drag ends with "drag-cancel"; the end
+/// comes as `Event::DragEnded` (after a `Move`, delete the data). Does
+/// nothing otherwise. `AppWindow::event` calls it for every pointer move.
+pub fn drag_out_of_window(ui: &mut Ui, window: &mut pf::Window, x: f32, y: f32) -> Vec<Action> {
+    let Some((mime, data)) = ui.drag_payload().map(|(m, d)| (m.to_string(), d.to_string())) else { return Vec::new() };
+    if !outside(window, x, y) {
+        return Vec::new();
+    }
+    let mut out = pf::MimeData::new().with(&mime, data.as_bytes().to_vec());
+    if !mime.starts_with("text/") {
+        // a plain text copy, for apps that take only text
+        out = out.with_text(&data);
+    }
+    start_drag_out(ui, window, out, &[pf::DragAction::Move, pf::DragAction::Copy], None)
 }
 
 /// An image file in memory of premultiplied 0xAARRGGBB pixels (`width *

@@ -19,10 +19,10 @@
 use crate::gizmo::{Delta, Frame, Snap};
 use crate::nav::NavPreset;
 use crate::shading::{self, EditParts, Parts};
-use rf_render::scene3d::{Scene3d, Texture3d};
+use rf_render::scene3d::{AlphaMode3d, Material3d, Scene3d, Texture3d};
 use mesh::pick::{self, PickTarget, View};
 use mesh::tools::{self, MergeAt};
-use mesh::{Aabb, Bvh, Mat4, Object, ObjectId, PolyMesh, Quat, Scene, SelectMode, Selection, Vec3};
+use mesh::{Aabb, AlphaMode, Bvh, Mat4, Material, Object, ObjectId, PolyMesh, Quat, Sampler, Scene, SelectMode, Selection, UvTransform, Vec3};
 use rf_render::soft3d::Mesh as DrawMesh;
 use std::collections::{BTreeSet, HashMap};
 use std::sync::{Arc, Mutex};
@@ -200,10 +200,25 @@ pub enum Hover {
 }
 
 /// The draw data of one object, made from its mesh.
+/// What the draw data of an object is made from: the mesh (pointer and
+/// revision), smooth normals, and the UV transform of the base color map.
+#[derive(Clone, Copy, PartialEq)]
+struct MeshKey {
+    mesh: usize,
+    rev: u64,
+    smooth: bool,
+    uv: UvTransform,
+}
+
 struct Cache {
-    /// The mesh it was made from (pointer and revision) and the normals.
-    key: (usize, u64, bool),
+    key: MeshKey,
     solid: Arc<DrawMesh>,
+    /// The mesh vertex of each vertex of `solid` and of `outline` (for
+    /// skinning).
+    solid_vert: Vec<u32>,
+    outline_vert: Vec<u32>,
+    /// The meshes in the pose of the skin's joints (skinned objects only).
+    posed: Option<Posed>,
     wire: Arc<DrawMesh>,
     outline: Arc<DrawMesh>,
     /// Which face each triangle of `solid` belongs to.
@@ -214,6 +229,43 @@ struct Cache {
     /// The triangles with the id of their face as vertex color (see
     /// `shading::id_color`), made when a view first picks faces.
     face_ids: Option<Arc<DrawMesh>>,
+}
+
+/// A decoded image of the scene as the renderers take it. The sampler
+/// says how it repeats outside 0..1 and whether it is smoothed.
+fn texture3d(texture: &mesh::Texture, sampler: mesh::Sampler) -> Texture3d {
+    let wrap = |w: mesh::Wrap| match w {
+        mesh::Wrap::Repeat => rf_render::scene3d::Wrap::Repeat,
+        mesh::Wrap::Clamp => rf_render::scene3d::Wrap::Clamp,
+        mesh::Wrap::Mirror => rf_render::scene3d::Wrap::Mirror,
+    };
+    Texture3d { wrap: sampler.wrap.map(wrap), nearest: sampler.nearest, ..Texture3d::new(texture.width, texture.height, texture.pixels.clone()) }
+}
+
+/// The draw meshes of a skinned object, bent by its joints.
+struct Posed {
+    /// The joint matrices they were made with.
+    joints: Vec<Mat4>,
+    solid: Arc<DrawMesh>,
+    wire: Arc<DrawMesh>,
+    outline: Arc<DrawMesh>,
+}
+
+/// How an object looks in the Material mode, ready for the renderers.
+#[derive(Clone)]
+pub struct Look {
+    /// The base color as the renderers take it: sRGB, straight alpha.
+    pub color: u32,
+    /// How shiny it is, 0..1.
+    pub specular: f32,
+    /// The base color map.
+    pub texture: Option<Arc<Texture3d>>,
+    /// The whole material with its maps, for renderers that light per pixel.
+    pub material: Arc<Material3d>,
+    /// See-through (alpha mode blend): drawn without depth writes.
+    pub blend: bool,
+    /// Both sides are drawn.
+    pub double_sided: bool,
 }
 
 /// The edit mode overlays of the edit object, made from the selection.
@@ -272,8 +324,13 @@ pub struct Doc {
     mesh_rev: HashMap<ObjectId, u64>,
     sel_rev: u64,
     caches: HashMap<ObjectId, Cache>,
-    /// The scene's textures as the renderers take them, by pointer.
-    textures: HashMap<usize, Arc<Texture3d>>,
+    /// The scene's textures as the renderers take them, by the image's
+    /// pointer and the sampler.
+    textures: HashMap<(usize, Sampler), Arc<Texture3d>>,
+    /// The scene's materials as the renderers take them, by index (the
+    /// default material: `usize::MAX`), with the material and the image
+    /// pointers they were made from.
+    materials3d: HashMap<usize, (Material, [usize; 5], Arc<Material3d>)>,
 }
 
 /// What the numbers of an id picture stand for (see `Doc::id_scene`).
@@ -296,11 +353,6 @@ impl IdMap {
     }
 }
 
-fn color_u32(c: [f32; 4]) -> u32 {
-    let b = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u32;
-    (b(c[3]) << 24) | (b(c[0]) << 16) | (b(c[1]) << 8) | b(c[2])
-}
-
 impl Default for Doc {
     fn default() -> Doc {
         Doc::new()
@@ -313,8 +365,10 @@ impl Doc {
         let mut scene = Scene::new();
         let mut cube = Object::with_mesh("Cube", mesh::primitives::cube(2.0));
         cube.transform.translation = Vec3::new(0.0, 1.0, 0.0);
-        cube.material.base_color = [0.72, 0.45, 0.2, 1.0];
-        cube.material.roughness = 0.35;
+        // (the orange of the first cube, given in sRGB)
+        let orange = [0.72, 0.45, 0.2].map(mesh::material::srgb_to_linear);
+        let material = Material { base_color: [orange[0], orange[1], orange[2], 1.0], roughness: 0.35, ..Material::named("Material") };
+        cube.material = Some(scene.add_material(material));
         let id = scene.add(cube, None);
         scene.select(id, false);
         Doc::with_scene(scene)
@@ -335,6 +389,7 @@ impl Doc {
             sel_rev: 0,
             caches: HashMap::new(),
             textures: HashMap::new(),
+            materials3d: HashMap::new(),
         }
     }
 
@@ -424,6 +479,23 @@ impl Doc {
         self.state.scene.get_mut(id)?.mesh_mut()
     }
 
+    /// The material of an object, to change. An object without one gets a
+    /// new material first (inside the running edit).
+    pub fn material_of_mut(&mut self, id: ObjectId) -> Option<&mut Material> {
+        let scene = &mut self.state.scene;
+        let index = match scene.get(id)?.material.filter(|&m| m < scene.materials.len()) {
+            Some(m) => m,
+            None => {
+                let name = scene.unique_material_name("Material");
+                let m = scene.add_material(Material::named(name));
+                scene.get_mut(id)?.material = Some(m);
+                m
+            }
+        };
+        self.touch();
+        self.state.scene.materials.get_mut(index)
+    }
+
     /// Object mode or edit mode. Edit mode needs an active object with a
     /// mesh; it starts with nothing selected.
     pub fn set_mode(&mut self, mode: Mode) -> bool {
@@ -462,7 +534,6 @@ impl Doc {
             let (name, mesh) = primitive.make();
             let mut object = Object::with_mesh(d.state.scene.unique_name(name), mesh);
             object.transform.translation = d.state.scene.cursor;
-            object.material.base_color = [0.7, 0.7, 0.72, 1.0];
             let id = d.state.scene.add(object, None);
             d.state.scene.select(id, false);
             if matches!(primitive, Primitive::Sphere | Primitive::Torus | Primitive::Dense) {
@@ -543,9 +614,13 @@ impl Doc {
 
     // ---- draw data ------------------------------------------------------------
 
-    fn mesh_key(&self, id: ObjectId) -> Option<(usize, u64, bool)> {
-        let mesh = self.state.scene.get(id)?.mesh.as_ref()?;
-        Some((Arc::as_ptr(mesh) as usize, self.mesh_rev.get(&id).copied().unwrap_or(0), self.state.smooth.contains(&id.0)))
+    fn mesh_key(&self, id: ObjectId) -> Option<MeshKey> {
+        let object = self.state.scene.get(id)?;
+        let mesh = object.mesh.as_ref()?;
+        // the maps read the UVs through the transform of the base color map
+        let material = self.state.scene.material(object.material);
+        let uv = material.maps().next().map_or(UvTransform::IDENTITY, |(_, t)| t.transform);
+        Some(MeshKey { mesh: Arc::as_ptr(mesh) as usize, rev: self.mesh_rev.get(&id).copied().unwrap_or(0), smooth: self.state.smooth.contains(&id.0), uv })
     }
 
     /// Make the draw data of `id` if its mesh changed. False: no mesh.
@@ -558,13 +633,66 @@ impl Doc {
             return true;
         }
         let Some(mesh) = self.state.scene.get(id).and_then(|o| o.mesh.as_deref()) else { return false };
-        let to_draw = |t: &mesh::TriBuffers| Arc::new(DrawMesh { positions: t.positions.clone(), normals: t.normals.clone(), uvs: t.uvs.clone(), colors: Vec::new(), indices: t.indices.clone() });
-        let tris = mesh.triangulate(key.2);
+        let uvs = |t: &mesh::TriBuffers| if key.uv.is_identity() { t.uvs.clone() } else { t.uvs.iter().map(|&uv| key.uv.apply(uv)).collect() };
+        let to_draw = |t: &mesh::TriBuffers| Arc::new(DrawMesh { positions: t.positions.clone(), normals: t.normals.clone(), uvs: uvs(t), colors: Vec::new(), indices: t.indices.clone() });
+        let tris = mesh.triangulate(key.smooth);
         let solid = to_draw(&tris);
-        let outline = if key.2 { solid.clone() } else { to_draw(&mesh.triangulate(true)) };
+        let (outline, outline_vert) = if key.smooth {
+            (solid.clone(), tris.corner_vert.clone())
+        } else {
+            let smooth = mesh.triangulate(true);
+            (to_draw(&smooth), smooth.corner_vert)
+        };
         let wire = Arc::new(DrawMesh { positions: mesh.positions().iter().map(|p| p.to_array()).collect(), indices: mesh.edges().iter().flatten().copied().collect(), ..DrawMesh::default() });
-        self.caches.insert(id, Cache { key, solid, wire, outline, tri_face: tris.tri_face, bvh: None, bounds: mesh.bounds(), edit: None, face_ids: None });
+        self.caches.insert(id, Cache { key, solid, solid_vert: tris.corner_vert, outline_vert, posed: None, wire, outline, tri_face: tris.tri_face, bvh: None, bounds: mesh.bounds(), edit: None, face_ids: None });
         true
+    }
+
+    /// Bend the draw meshes of a skinned object into the pose of its
+    /// joints. Nothing is done while the pose stays the same; an object
+    /// without a skin (or whose weights no longer fit its mesh) has none.
+    fn ensure_pose(&mut self, id: ObjectId) {
+        let scene = &self.state.scene;
+        let Some(object) = scene.get(id) else { return };
+        let (Some(mesh), Some(binding)) = (object.mesh.as_deref(), object.skin.as_ref()) else {
+            if let Some(c) = self.caches.get_mut(&id) {
+                c.posed = None;
+            }
+            return;
+        };
+        let Some(c) = self.caches.get_mut(&id) else { return };
+        if !binding.weights.fits(mesh.vertex_count()) {
+            c.posed = None;
+            return;
+        }
+        let joints = scene.joint_matrices(id).unwrap_or_default();
+        if c.posed.as_ref().is_some_and(|p| p.joints == joints) {
+            return;
+        }
+        // one matrix per mesh vertex
+        let mats: Vec<Mat4> = (0..mesh.vertex_count()).map(|v| binding.weights.matrix(v, &joints)).collect();
+        let bend = |base: &DrawMesh, verts: &[u32]| {
+            let mut out = base.clone();
+            for ((p, n), &v) in out.positions.iter_mut().zip(out.normals.iter_mut()).zip(verts) {
+                let m = &mats[v as usize];
+                *p = m.transform_point(Vec3::from(*p)).to_array();
+                *n = m.transform_vector(Vec3::from(*n)).normalize().to_array();
+            }
+            Arc::new(out)
+        };
+        let solid = bend(&c.solid, &c.solid_vert);
+        let outline = if Arc::ptr_eq(&c.solid, &c.outline) { solid.clone() } else { bend(&c.outline, &c.outline_vert) };
+        let mut wire = (*c.wire).clone();
+        for (v, p) in wire.positions.iter_mut().enumerate() {
+            *p = mats[v].transform_point(Vec3::from(*p)).to_array();
+        }
+        c.posed = Some(Posed { joints, solid, wire: Arc::new(wire), outline });
+    }
+
+    /// The triangles of an object as they are drawn now (bent by its skin).
+    fn drawn_solid(&self, id: ObjectId) -> Option<&Arc<DrawMesh>> {
+        let c = self.caches.get(&id)?;
+        Some(c.posed.as_ref().map_or(&c.solid, |p| &p.solid))
     }
 
     /// Call `f` with the draw meshes of an object. `None`: it has no mesh.
@@ -572,8 +700,12 @@ impl Doc {
         if !self.ensure(id) {
             return None;
         }
+        self.ensure_pose(id);
         let c = self.caches.get(&id)?;
-        Some(f(&Parts { solid: &c.solid, wire: &c.wire, outline: &c.outline }))
+        Some(match &c.posed {
+            Some(p) => f(&Parts { solid: &p.solid, wire: &p.wire, outline: &p.outline }),
+            None => f(&Parts { solid: &c.solid, wire: &c.wire, outline: &c.outline }),
+        })
     }
 
     /// Call `f` with the edit mode overlays of the edit object.
@@ -649,18 +781,71 @@ impl Doc {
         let scene = &self.state.scene;
         self.caches.retain(|id, _| scene.contains(*id));
         self.mesh_rev.retain(|id, _| scene.contains(*id));
-        self.textures.retain(|ptr, _| scene.textures.iter().any(|t| Arc::as_ptr(t) as usize == *ptr));
+        self.textures.retain(|(ptr, _), _| scene.textures.iter().any(|t| Arc::as_ptr(t) as usize == *ptr));
+        self.materials3d.retain(|&m, _| m == usize::MAX || m < scene.materials.len());
     }
 
-    /// The base color texture of an object, when it has one with pixels.
-    pub fn texture(&mut self, id: ObjectId) -> Option<Arc<Texture3d>> {
-        let scene = &self.state.scene;
-        let texture = scene.textures.get(scene.get(id)?.material.texture?)?;
+    /// A texture of the scene as the renderers take it, made once per
+    /// image and sampler. `None` while the image has no pixels.
+    fn texture3d(&mut self, image: usize, sampler: Sampler) -> Option<Arc<Texture3d>> {
+        let texture = self.state.scene.textures.get(image)?;
         if texture.pixels.is_empty() || texture.pixels.len() != (texture.width * texture.height) as usize {
             return None;
         }
-        let made = self.textures.entry(Arc::as_ptr(texture) as usize).or_insert_with(|| Arc::new(Texture3d { width: texture.width, height: texture.height, pixels: texture.pixels.clone() }));
+        let key = (Arc::as_ptr(texture) as usize, sampler);
+        let made = self.textures.entry(key).or_insert_with(|| Arc::new(texture3d(texture, sampler)));
         Some(made.clone())
+    }
+
+    /// How an object looks in the Material mode.
+    pub fn look(&mut self, id: ObjectId) -> Look {
+        let scene = &self.state.scene;
+        let index = scene.get(id).and_then(|o| o.material).filter(|&m| m < scene.materials.len());
+        let m = scene.material(index).clone();
+        let texture = m.base_map.and_then(|t| self.texture3d(t.image, t.sampler));
+        Look {
+            color: shading::srgb_color(m.base_color),
+            specular: ((1.0 - m.roughness) * (0.35 + 0.65 * m.metallic)).clamp(0.0, 1.0),
+            texture,
+            material: self.material3d(index.unwrap_or(usize::MAX), &m),
+            blend: m.alpha == AlphaMode::Blend,
+            double_sided: m.double_sided,
+        }
+    }
+
+    /// A material as the renderers take it, made again only when the
+    /// material or one of its images changed.
+    fn material3d(&mut self, key: usize, m: &Material) -> Arc<Material3d> {
+        let textures = &self.state.scene.textures;
+        let ptrs = mesh::MapSlot::ALL.map(|slot| m.map(slot).and_then(|t| textures.get(t.image)).map_or(0, |t| Arc::as_ptr(t) as usize));
+        if let Some((made_from, p, made)) = self.materials3d.get(&key)
+            && made_from == m
+            && *p == ptrs
+        {
+            return made.clone();
+        }
+        let mut map = |slot: mesh::MapSlot| m.map(slot).and_then(|t| self.texture3d(t.image, t.sampler));
+        let made = Arc::new(Material3d {
+            base_color: m.base_color,
+            base_map: map(mesh::MapSlot::BaseColor),
+            metallic: m.metallic,
+            roughness: m.roughness,
+            metallic_roughness_map: map(mesh::MapSlot::MetallicRoughness),
+            normal_map: map(mesh::MapSlot::Normal),
+            normal_scale: m.normal_scale,
+            occlusion_map: map(mesh::MapSlot::Occlusion),
+            occlusion_strength: m.occlusion_strength,
+            emissive: m.emissive,
+            emissive_map: map(mesh::MapSlot::Emissive),
+            alpha: match m.alpha {
+                AlphaMode::Opaque => AlphaMode3d::Opaque,
+                AlphaMode::Mask(c) => AlphaMode3d::Mask(c),
+                AlphaMode::Blend => AlphaMode3d::Blend,
+            },
+            double_sided: m.double_sided,
+        });
+        self.materials3d.insert(key, (m.clone(), ptrs, made.clone()));
+        made
     }
 
     /// The scene as an id picture for picking on the GPU, and what its
@@ -694,7 +879,10 @@ impl Doc {
         let mut ids = Vec::new();
         for (id, world) in self.pickable() {
             if self.ensure(id) {
-                shading::id_mesh(&mut scene, &self.caches[&id].solid, world.0, shading::id_color(ids.len() as u32));
+                self.ensure_pose(id);
+                if let Some(solid) = self.drawn_solid(id) {
+                    shading::id_mesh(&mut scene, solid, world.0, shading::id_color(ids.len() as u32));
+                }
                 ids.push(id);
             }
         }
@@ -715,8 +903,20 @@ impl Doc {
         }
         let selected = self.state.scene.selected().to_vec();
         let ids: Vec<ObjectId> = if selected.is_empty() { self.state.scene.iter().map(|(id, _)| id).collect() } else { selected };
+        self.world_bounds(&ids)
+    }
+
+    /// The box around all visible objects in world space (rest pose):
+    /// what "frame all" shows. Empty when there is nothing to see.
+    pub fn frame_all_bounds(&mut self) -> Aabb {
+        let ids: Vec<ObjectId> = self.state.scene.iter().filter(|(_, o)| o.visible).map(|(id, _)| id).collect();
+        self.world_bounds(&ids)
+    }
+
+    /// The box around `ids` in world space (an object without a mesh counts as its origin).
+    fn world_bounds(&mut self, ids: &[ObjectId]) -> Aabb {
         let mut b = Aabb::EMPTY;
-        for id in ids {
+        for &id in ids {
             let world = self.state.scene.world_matrix(id);
             match self.object_bounds(id) {
                 Some(bounds) => b = b.union(&bounds.transformed(&world)),
@@ -1149,15 +1349,6 @@ impl Doc {
         let stats = scene.active().and_then(|id| scene.get(id)).and_then(|o| o.mesh.as_deref()).map(|m| m.stats());
         let (verts, faces) = stats.map_or((0, 0), |s| (s.verts, s.faces));
         format!("name={name}; verts={verts}; faces={faces}; objects={}", scene.len())
-    }
-
-    /// The material color of an object for the Material view, and how
-    /// shiny it is (0..1).
-    pub fn material_look(&self, id: ObjectId) -> (u32, f32) {
-        match self.state.scene.get(id) {
-            Some(o) => (color_u32(o.material.base_color), ((1.0 - o.material.roughness) * (0.35 + 0.65 * o.material.metallic)).clamp(0.0, 1.0)),
-            None => (shading::SOLID, 0.0),
-        }
     }
 }
 

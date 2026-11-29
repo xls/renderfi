@@ -410,6 +410,63 @@ fn the_accordion_opens_without_overshoot() {
     assert!(heights.iter().all(|&h| h <= rest + 0.01), "the body opens past its height {rest}: {heights:?}");
 }
 
+/// Quick clicks on an accordion header while its body slides, in both
+/// accordion demos: each slide starts where the last one is, goes one way
+/// with no jump, turns back in the part of the time it had gone (as in
+/// CSS), and the headers below follow the body in every frame.
+#[test]
+fn quick_clicks_on_an_accordion_stay_smooth() {
+    let demos = [
+        ("transitions/accordion", ".copy .body", ".copy .head", ".copy .head.try", 0.32),
+        ("widgets/accordion", ".copy accordion-body", ".copy accordion-header", ".copy accordion-section.try accordion-header", 0.22),
+    ];
+    for (demo, bodies, heads, head, duration) in demos {
+        let mut t = open_app();
+        open_demo(&mut t, demo);
+        t.settle();
+        let body = t.ui.select(bodies).unwrap()[0];
+        let next = t.ui.select(heads).unwrap()[1];
+        let h = |t: &TestApp<App>| t.ui.layout(body).unwrap().rect.height;
+        // the space from the body's bottom to the next header stays
+        let gap = |t: &TestApp<App>| {
+            let (b, n) = (t.ui.layout(body).unwrap().rect, t.ui.layout(next).unwrap().rect);
+            n.y - (b.y + b.height)
+        };
+        let space = gap(&t);
+        // the full height: the open body at rest
+        let was_open = h(&t) > 0.0;
+        if !was_open {
+            t.mouse_down(css(head));
+            t.mouse_up(css(head));
+            t.settle();
+        }
+        let full = h(&t);
+        assert!(full > 20.0, "{demo}: {full}");
+        // the steepest step of the curve at 60 frames a second (about twice a line's)
+        let most = 2.2 * full / (duration as f32 * 60.0) + 0.5;
+        let mut last = h(&t);
+        for (k, frames) in [6, 3, 2, 4, 1, 5, 3, 8, 2, 30].into_iter().enumerate() {
+            t.mouse_down(css(head));
+            t.mouse_up(css(head));
+            let mut slide = vec![last];
+            for _ in 0..frames {
+                t.advance(1.0 / 60.0);
+                slide.push(h(&t));
+                assert!((gap(&t) - space).abs() < 0.01, "{demo}: the next header follows the body");
+            }
+            let dir = (slide[slide.len() - 1] - slide[0]).signum();
+            for w in slide.windows(2) {
+                let d = (w[1] - w[0]) * dir;
+                assert!(d > -0.01 && d <= most, "{demo}, slide {k}: a jump or a turn: {slide:?}");
+            }
+            last = slide[slide.len() - 1];
+        }
+        t.settle();
+        let rest = h(&t);
+        assert!(rest == 0.0 || rest == full, "{demo}: rests open or shut: {rest}");
+    }
+}
+
 /// The middle points of the boxes drawn with this background color (the
 /// middle does not move when a card shrinks around it).
 fn drawn_middles(t: &mut TestApp<App>, color: u32) -> Vec<(f32, f32)> {
@@ -1328,4 +1385,63 @@ fn the_demos_of_the_app_parts_work() {
     assert_eq!(t.ui.select("#stage .planet").unwrap().len(), 5);
     t.click(text("GET api/moons (not there)"));
     assert!(wait_for_said(&mut t, "404").contains("404"), "{}", shown(&t, ".said"));
+}
+
+/// Press at `from`, move to `to` in `steps` moves of 10 ms each, release
+/// at once: a fast drag, a throw.
+fn throw(t: &mut TestApp<App>, from: (f32, f32), to: (f32, f32), steps: usize) {
+    use renderfi::{Modifiers, PointerButton};
+    t.send(Input::PointerMove { x: from.0, y: from.1 });
+    t.send(Input::PointerDown { x: from.0, y: from.1, button: PointerButton::Primary, mods: Modifiers::default() });
+    for i in 1..=steps {
+        let k = i as f32 / steps as f32;
+        t.ui.set_time(t.now() + 0.01);
+        t.send(Input::PointerMove { x: from.0 + (to.0 - from.0) * k, y: from.1 + (to.1 - from.1) * k });
+    }
+    t.send(Input::PointerUp { x: to.0, y: to.1, button: PointerButton::Primary });
+}
+
+#[test]
+fn the_swipe_demo_throws_cards_away_and_opens_rows() {
+    let mut t = open_app();
+    open_demo(&mut t, "input/swipe");
+    let cards = t.ui.select(".copy .card").unwrap();
+    let top = *cards.last().unwrap();
+    let r = t.ui.screen_rect(top).unwrap();
+    let mid = (r.x + r.width / 2.0, r.y + r.height / 2.0);
+    // a short, slow pull: the card comes back
+    t.drag_steps(mid, (mid.0 + 40.0, mid.1), 4);
+    t.advance(1.0);
+    assert_eq!(t.ui.motion_value(top, renderfi::MotionChannel::TranslateX).0, 0.0);
+    // a throw: it flies away and goes
+    throw(&mut t, mid, (mid.0 + 120.0, mid.1), 4);
+    t.advance(2.0);
+    assert!(!t.ui.is_displayed(top), "the card is gone");
+    // a row pulled to the left stays open and shows its buttons
+    let front = t.ui.select(".copy .front").unwrap()[0];
+    let r = t.ui.screen_rect(front).unwrap();
+    let at = (r.x + r.width - 20.0, r.y + r.height / 2.0);
+    t.drag_steps(at, (at.0 - 120.0, at.1), 6);
+    t.advance(1.0);
+    assert_eq!(t.ui.motion_value(front, renderfi::MotionChannel::TranslateX).0, -140.0);
+    let said = t.ui.select(".copy .said").unwrap()[0];
+    let archive = t.ui.select(".copy .act").unwrap()[0];
+    t.click(rf_testkit::node(archive));
+    assert_eq!(t.ui.get(said, "text").unwrap().as_str(), Some("Archive pressed."));
+}
+
+#[test]
+fn the_kanban_demo_moves_cards_between_columns() {
+    let mut t = open_app();
+    open_demo(&mut t, "widgets/kanban");
+    let columns = t.ui.select(".copy .column").unwrap();
+    let first = rf_widgets::tree::children(&t.ui, columns[0])[0];
+    let r = t.ui.screen_rect(first).unwrap();
+    let done = t.ui.screen_rect(columns[2]).unwrap();
+    t.drag_steps((r.x + 20.0, r.y + 10.0), (done.x + 40.0, done.y + 100.0), 6);
+    t.advance(1.0);
+    assert_eq!(rf_widgets::tree::children(&t.ui, columns[2]).len(), 2, "the card is in Done");
+    assert_eq!(rf_widgets::tree::parent(&t.ui, first), Some(columns[2]));
+    let said = t.ui.select(".copy .said").unwrap()[0];
+    assert_eq!(t.ui.get(said, "text").unwrap().as_str(), Some("'Write the guide page' moved to Done (0 1 todo)."));
 }

@@ -272,7 +272,7 @@ pub fn select(ui: &mut Ui, grid: NodeId, from: (usize, usize), to: (usize, usize
 
 /// The current block as tab separated text, as Ctrl+C gives it.
 pub fn copy(ui: &mut Ui, grid: NodeId) -> Option<String> {
-    with(ui, grid, |g, _| g.copy())?
+    with(ui, grid, |g, _| g.copy_tsv())?
 }
 
 /// Put tab separated text into the cells, from the top left of the current

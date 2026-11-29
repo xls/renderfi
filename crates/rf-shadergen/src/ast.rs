@@ -212,6 +212,8 @@ pub enum ItemKind {
     Private { ty: Type, name: String },
     /// `layout(push_constant) uniform Block { ... } name;`
     Push { block: String, name: String, fields: Vec<Field> },
+    /// `layout(set, binding) uniform Block { ... } name;`: a uniform buffer.
+    Uniform { set: u32, binding: u32, block: String, name: String, fields: Vec<Field> },
     /// `layout(std430, set, binding) readonly buffer Block { Elem name[]; };`
     Storage { set: u32, binding: u32, block: String, elem: String, name: String },
     /// `layout(set, binding) uniform sampler2D name;`
@@ -279,7 +281,7 @@ impl Module {
     pub fn struct_fields(&self, name: &str) -> Option<&[Field]> {
         self.flat_items().into_iter().find_map(|(item, _)| match &item.kind {
             ItemKind::Struct { name: n, fields } if n == name => Some(fields.as_slice()),
-            ItemKind::Push { block, fields, .. } if block == name => Some(fields.as_slice()),
+            ItemKind::Push { block, fields, .. } | ItemKind::Uniform { block, fields, .. } if block == name => Some(fields.as_slice()),
             _ => None,
         })
     }

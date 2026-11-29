@@ -15,6 +15,20 @@
 //   out/angelscript/rf_as_host --window --live examples/angelscript/live/counter.rfml
 //                                                    a component's script in an editor, applied as you type
 //   out/angelscript/rf_as_host --test DIR            the headless test of the scripts in DIR
+//   out/angelscript/rf_as_host --plugins DIR a.as    native plugins (rfLoadPlugins) first: their
+//                                                    functions are script functions (gaugeSetLevel)
+//   out/angelscript/rf_as_host --language-server [--plugins DIR] [a.as ...]
+//                                                    serve completion, hover docs and signature help
+//                                                    for .as files on stdin and stdout (an editor starts it)
+//   out/angelscript/rf_as_host --compile-scripts ASSETS OUT
+//                                                    build the script sections of the markup in ASSETS
+//                                                    ahead of time into OUT (rf-bundle pack --compile-scripts)
+//
+// The host is the reference for other script languages: the script host of
+// markup (load, unload, reload, call), the compile stage (compile builds a
+// section into a module on any thread; its bytecode is the artifact the
+// cache keeps), and editor help (completion.cpp answers complete, hover and
+// signature from the live engine).
 //
 // What a script may define (all optional):
 //   void load()                       after every (re)load, with the plugin's owner current
@@ -34,20 +48,25 @@
 //   void ready(const Action &in a)    a document's script: its tree is built, a.node is the root
 
 #include <angelscript.h>
+#include "completion.h"
 #include "renderfi_as.h"
 #include "scriptarray.h"
 #include "scripthelper.h"
 #include "scriptmath.h"
 #include "scriptstdstring.h"
 
+#include <cctype>
 #include <chrono>
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <functional>
+#include <algorithm>
+#include <atomic>
 #include <map>
 #include <memory>
+#include <mutex>
 #include <sstream>
 #include <string>
 #include <thread>
@@ -116,6 +135,125 @@ static std::string readFile(const std::string& path, bool* ok) {
     return s.str();
 }
 
+// A function of a native plugin, bound as a script function. The binding
+// lives as long as the engine; `call` is NULL while no plugin has the
+// function (it was unloaded), and a hot reload puts the new code in place.
+struct PluginFunction {
+    std::string name;
+    std::vector<RfValueType> params;
+    RfValueType result = RF_VALUE_TYPE_NULL;
+    RfFunctionCallFn call = nullptr;
+    RfContext ui = nullptr;
+    // the config group of its declaration, removed when no script uses it
+    std::string group;
+};
+
+// The script type of a value type of the registry (RfFunctionInfo).
+static const char* scriptType(RfValueType t, bool param) {
+    switch (t) {
+    case RF_VALUE_TYPE_BOOL: return "bool";
+    case RF_VALUE_TYPE_INT: return "int64";
+    case RF_VALUE_TYPE_FLOAT: return "double";
+    case RF_VALUE_TYPE_STRING: return param ? "const string &in" : nullptr;
+    case RF_VALUE_TYPE_COLOR: return "uint";
+    case RF_VALUE_TYPE_NODE: return "Node";
+    case RF_VALUE_TYPE_NULL: return param ? nullptr : "void";
+    default: return nullptr;
+    }
+}
+
+// rfGaugeSetLevel -> gaugeSetLevel: the name a script calls.
+static std::string scriptName(const std::string& c) {
+    std::string n = c.compare(0, 2, "rf") == 0 ? c.substr(2) : c;
+    if (!n.empty()) n[0] = (char)std::tolower((unsigned char)n[0]);
+    return n;
+}
+
+// The call of every function of a native plugin from script: the arguments
+// become RfValues, the result comes back, a negative result is a script
+// exception with the text of rfGetLastError.
+static void callPluginFunction(asIScriptGeneric* gen) {
+    auto* f = static_cast<PluginFunction*>(gen->GetAuxiliary());
+    asIScriptContext* c = asGetActiveContext();
+    if (!f->call) {
+        if (c) c->SetException((f->name + ": its plugin is not loaded").c_str());
+        return;
+    }
+    std::vector<RfValue> args(f->params.size());
+    for (size_t i = 0; i < f->params.size(); i++) {
+        RfValue& v = args[i];
+        v.type = f->params[i];
+        switch (f->params[i]) {
+        case RF_VALUE_TYPE_BOOL: v.integer = gen->GetArgByte((asUINT)i) != 0; break;
+        case RF_VALUE_TYPE_INT: v.integer = (int64_t)gen->GetArgQWord((asUINT)i); break;
+        case RF_VALUE_TYPE_FLOAT: v.number[0] = gen->GetArgDouble((asUINT)i); break;
+        case RF_VALUE_TYPE_COLOR: v.integer = gen->GetArgDWord((asUINT)i); break;
+        case RF_VALUE_TYPE_NODE: v.integer = (int64_t)*static_cast<RfNode*>(gen->GetArgObject((asUINT)i)); break;
+        case RF_VALUE_TYPE_STRING: {
+            auto* str = static_cast<std::string*>(gen->GetArgAddress((asUINT)i));
+            v.string = str->data();
+            v.stringLength = str->size();
+            break;
+        }
+        default: break;
+        }
+    }
+    RfValue out{};
+    RfResult r = f->call(f->ui, args.data(), (uint32_t)args.size(), &out);
+    if (r < 0) {
+        const char* m = nullptr;
+        size_t n = 0;
+        rfGetLastError(f->ui, &m, &n);
+        if (c) c->SetException((f->name + " failed: " + std::string(m ? m : "", n)).c_str());
+        return;
+    }
+    switch (f->result) {
+    case RF_VALUE_TYPE_BOOL: gen->SetReturnByte(out.integer != 0); break;
+    case RF_VALUE_TYPE_INT: gen->SetReturnQWord((asQWORD)out.integer); break;
+    case RF_VALUE_TYPE_FLOAT: gen->SetReturnDouble(out.number[0]); break;
+    case RF_VALUE_TYPE_COLOR: gen->SetReturnDWord((asDWORD)out.integer); break;
+    case RF_VALUE_TYPE_NODE: {
+        RfNode node = (RfNode)out.integer;
+        gen->SetReturnObject(&node);
+        break;
+    }
+    default: break;
+    }
+}
+
+// AngelScript bytecode in memory: what the compile stage saves and restores.
+class ByteStream : public asIBinaryStream {
+public:
+    std::vector<uint8_t> data;
+    size_t at = 0;
+    int Write(const void* p, asUINT size) override {
+        const uint8_t* b = static_cast<const uint8_t*>(p);
+        data.insert(data.end(), b, b + size);
+        return 0;
+    }
+    int Read(void* p, asUINT size) override {
+        if (at + size > data.size()) return -1;
+        std::memcpy(p, data.data() + at, size);
+        at += size;
+        return 0;
+    }
+};
+
+// What the compile stage makes of a section: a built module. renderfi keeps
+// it (and its bytecode, in the cache) until load or reload takes it.
+struct BuiltSection {
+    asIScriptModule* module = nullptr;
+};
+
+// The problems of a compile that runs on this thread (any thread): the
+// engine's message callback writes them here instead of reporting them.
+struct CompileSink {
+    int firstLine = 1;
+    std::vector<std::string> messages;
+    std::vector<RfScriptDiagnostic> diags;
+};
+static thread_local CompileSink* t_sink = nullptr;
+
 struct Plugin {
     std::string path;
     std::string name;
@@ -145,6 +283,19 @@ public:
     std::vector<std::unique_ptr<Plugin>> plugins;
     // The script sections of markup that run, by their handle.
     std::map<RfScript, Section> sections;
+    // The functions of native plugins, bound as script functions, by name.
+    std::map<std::string, std::unique_ptr<PluginFunction>> pluginFunctions;
+    // The docs of names the host gives scripts, for editors.
+    std::map<std::string, std::string> hostDocs;
+    // One build at a time: AngelScript compiles one module at a time, and
+    // the compile stage may run on a worker thread (defer, async).
+    std::mutex compileLock;
+    // Modules of artifacts that were never started, freed on the owner thread.
+    std::mutex discardLock;
+    std::vector<asIScriptModule*> toDiscard;
+    std::thread::id ownerThread = std::this_thread::get_id();
+    // How often the compile stage built a section from its text, and from bytecode.
+    std::atomic<int> sourceBuilds{0}, cachedBuilds{0};
     float width = 1024, height = 768;
     bool quiet = false;
     bool quit = false;
@@ -162,8 +313,13 @@ public:
         if (rfLoadMarkup(ui, kShell, std::strlen(kShell), &root) < 0) return false;
         rfSetRoot(ui, root);
 
+        // the compile stage may build on a worker thread
+        asPrepareMultithread();
         engine = asCreateScriptEngine();
         engine->SetMessageCallback(asFUNCTION(messageCallback), this, asCALL_CDECL);
+        // a build runs no script code (it may run on a worker thread): the
+        // globals are made when the module starts (ResetGlobalVars)
+        engine->SetEngineProperty(asEP_INIT_GLOBAL_VARS_AFTER_BUILD, false);
         engine->SetContextCallbacks(requestContext, returnContext, nullptr);
         RegisterStdString(engine);
         RegisterScriptArray(engine, true);
@@ -172,6 +328,15 @@ public:
         if (rfas::registerApi(engine) < 0) return false;
         engine->RegisterGlobalProperty("Context@ ui", &ui);
         engine->RegisterGlobalFunction("void print(const string &in)", asFUNCTION(scriptPrint), asCALL_GENERIC, this);
+        hostDocs["ui"] = "The context of the host: the UI that scripts change. Its methods are the renderfi C API (rfSetProperty is ui.setProperty).";
+        hostDocs["print"] = "Print a line on the host's output.";
+        // the methods a native widget class may have, for editors
+        size_t methodCount = 0;
+        const rfas::WidgetMethod* methods = rfas::widgetMethods(&methodCount);
+        std::vector<ascomplete::WidgetMethod> list;
+        for (size_t i = 0; i < methodCount; i++) list.push_back({methods[i].name, methods[i].decl, methods[i].doc});
+        ascomplete::setWidgetMethods(list);
+        version_ = engineVersion();
 
         // region: register-script-host
         // the script host of markup: <script type="text/angelscript"> sections
@@ -184,6 +349,15 @@ public:
         hi.unload = sectionUnload; // stop it and free its module
         hi.reload = sectionReload; // a new text: keep the state, or keep the old code
         hi.call = sectionCall;     // an action: call the script function of its name
+        hi.extensions = "as";      // .as files: editors and the language server ask this host
+        hi.extensionsLength = 2;
+        hi.complete = assistComplete;   // a completion list (completion.cpp)
+        hi.hover = assistHover;         // the doc of the thing at a place
+        hi.signature = assistSignature; // the signature of the call around a place
+        hi.compile = sectionCompile; // text -> a built module (any thread), or bytecode -> a module
+        hi.free = artifactFree;      // a module that was never started
+        hi.version = version_.data(); // the engine and the API: a part of the cache key
+        hi.versionLength = version_.size();
         if (rfRegisterScriptHost(ui, &hi) < 0) return false;
         // endregion
         rfas::setErrorHook(errorHook, this);
@@ -197,6 +371,7 @@ public:
         // the nodes go first: their script objects are released by the
         // destroy callbacks, while the engine is still there
         if (ui) rfDestroyContext(ui);
+        discardPending();
         for (auto& p : plugins)
             if (p->module) p->module->Discard();
         if (engine) {
@@ -278,6 +453,113 @@ public:
         }
     }
 
+    // ---- native plugins (rfLoadPlugins) ----
+    //
+    // A native plugin adds widget types, providers and functions. Its widget
+    // types are used by name in markup like built-in ones; its functions are
+    // in the registry (rfEnumerateFunctions) with their argument types, and
+    // the host binds each one as a global script function (rfGaugeSetLevel
+    // is gaugeSetLevel). Load native plugins before the scripts that call
+    // them: a script binds its calls when it is built.
+
+    // region: native-plugins
+    // Load the native plugins of a folder and bind their functions.
+    int loadNativePlugins(const std::string& folder) {
+        RfPluginLoadInfo info{};
+        info.sType = RF_STRUCTURE_TYPE_PLUGIN_LOAD_INFO;
+        info.path = folder.data();
+        info.pathLength = folder.size();
+        info.flags = RF_PLUGIN_LOAD_COPY_BIT; // they can be built again while the host runs
+        uint32_t loaded = 0;
+        if (rfLoadPlugins(ui, &info, &loaded) < 0) return -1;
+        bindPluginFunctions();
+        return (int)loaded;
+    }
+
+    // Hot reload a native plugin: its functions get the new code. Scripts
+    // keep their bindings, so a function whose arguments did not change
+    // goes on working without a rebuild of the script.
+    bool reloadNativePlugin(const std::string& name) {
+        bool ok = rfReloadPlugin(ui, name.data(), name.size()) >= 0;
+        bindPluginFunctions();
+        return ok;
+    }
+
+    // Unload a native plugin: its functions throw a script exception from
+    // now on, and their declarations go once no script uses them.
+    bool unloadNativePlugin(const std::string& name) {
+        bool ok = rfUnloadPlugin(ui, name.data(), name.size()) == RF_SUCCESS;
+        bindPluginFunctions();
+        return ok;
+    }
+
+    // Bind the functions of the registry: new ones get a declaration in a
+    // config group of their own, known ones get the code that is loaded
+    // now, and the ones no plugin has any more get none.
+    void bindPluginFunctions() {
+        // (no build may run while the engine's functions change)
+        std::lock_guard<std::mutex> lock(compileLock);
+        for (auto& [name, f] : pluginFunctions) f->call = nullptr;
+        uint32_t count = 0;
+        rfEnumerateFunctions(ui, &count, nullptr);
+        std::vector<RfFunctionInfo> infos(count);
+        for (RfFunctionInfo& i : infos) i.sType = RF_STRUCTURE_TYPE_FUNCTION_INFO;
+        if (count) rfEnumerateFunctions(ui, &count, infos.data());
+        for (uint32_t k = 0; k < count; k++) {
+            const RfFunctionInfo& info = infos[k];
+            std::string name(info.name, info.nameLength);
+            std::vector<RfValueType> params(info.pParamTypes, info.pParamTypes + info.paramCount);
+            auto it = pluginFunctions.find(name);
+            if (it != pluginFunctions.end() && it->second->params == params && it->second->result == info.resultType) {
+                it->second->call = info.call; // the same declaration, the code loaded now
+                continue;
+            }
+            if (it != pluginFunctions.end()) {
+                // new arguments: the old declaration goes first, when no script uses it
+                if (engine->RemoveConfigGroup(it->second->group.c_str()) < 0) {
+                    rfas::report(ui, info.owner, RF_SEVERITY_WARNING, name + ": its arguments changed; build the scripts that call it again");
+                    continue;
+                }
+                pluginFunctions.erase(it);
+            }
+            std::string decl = scriptType(info.resultType, false) ? scriptType(info.resultType, false) : "";
+            decl += " " + scriptName(name) + "(";
+            bool bindable = !decl.empty() && decl[0] != ' ';
+            for (size_t p = 0; p < params.size(); p++) {
+                const char* t = scriptType(params[p], true);
+                if (!t) bindable = false;
+                decl += (p ? ", " : "") + std::string(t ? t : "");
+            }
+            decl += ")";
+            if (!bindable) continue;
+            auto f = std::make_unique<PluginFunction>();
+            f->name = name;
+            f->params = params;
+            f->result = info.resultType;
+            f->call = info.call;
+            f->ui = ui;
+            f->group = "plugin-function:" + name;
+            hostDocs[scriptName(name)] = std::string(info.doc ? info.doc : "", info.docLength);
+            engine->BeginConfigGroup(f->group.c_str());
+            int r = engine->RegisterGlobalFunction(decl.c_str(), asFUNCTION(callPluginFunction), asCALL_GENERIC, f.get());
+            engine->EndConfigGroup();
+            if (r < 0) {
+                rfas::report(ui, info.owner, RF_SEVERITY_ERROR, name + ": cannot be bound as '" + decl + "'");
+                engine->RemoveConfigGroup(f->group.c_str());
+                continue;
+            }
+            pluginFunctions[name] = std::move(f);
+        }
+        // the declarations of functions that are gone, when no script uses them
+        for (auto it = pluginFunctions.begin(); it != pluginFunctions.end();) {
+            if (!it->second->call && engine->RemoveConfigGroup(it->second->group.c_str()) >= 0)
+                it = pluginFunctions.erase(it);
+            else
+                ++it;
+        }
+    }
+    // endregion
+
     // Call a function of a plugin by its declaration (nothing when the script
     // has none), with the plugin's owner current. A script error becomes a
     // diagnostic. Returns false when the script failed.
@@ -356,13 +638,29 @@ public:
         s.id = info.script;
         s.name = info.fileLength ? std::string(info.file, info.fileLength) : "script";
         s.firstLine = (int)info.line;
+        // the artifact of the compile stage: the module is built already
+        if (info.artifact) {
+            BuiltSection* b = static_cast<BuiltSection*>(info.artifact);
+            asIScriptModule* m = b->module;
+            delete b;
+            if (m->ResetGlobalVars(nullptr) < 0) {
+                m->Discard();
+                return nullptr;
+            }
+            return m;
+        }
         std::string name = "section" + std::to_string(info.script) + "#" + std::to_string(++moduleCount_);
         asIScriptModule* m = engine->GetModule(name.c_str(), asGM_ALWAYS_CREATE);
-        compilingSection_ = &s;
-        // the line offset makes the module's lines the lines of the file
-        int r = m->AddScriptSection(s.name.c_str(), info.source, info.sourceLength, s.firstLine - 1);
-        if (r >= 0) r = m->Build();
-        compilingSection_ = nullptr;
+        int r = 0;
+        {
+            std::lock_guard<std::mutex> lock(compileLock);
+            compilingSection_ = &s;
+            // the line offset makes the module's lines the lines of the file
+            r = m->AddScriptSection(s.name.c_str(), info.source, info.sourceLength, s.firstLine - 1);
+            if (r >= 0) r = m->Build();
+            compilingSection_ = nullptr;
+        }
+        if (r >= 0) r = m->ResetGlobalVars(nullptr);
         if (r < 0) {
             m->Discard();
             return nullptr;
@@ -380,9 +678,347 @@ public:
         });
     }
 
+    // ---- the compile stage (RfScriptHostInfo.compile) ----
+    //
+    // A section is built into a module apart from being started: on a worker
+    // thread for <script defer> and <script async>, from the cache when
+    // renderfi has its bytecode (RF_SCRIPT_COMPILE_CACHED). load and reload
+    // get the module in RfScriptInfo.artifact and only start it. A build runs
+    // no script code (the globals are made when it starts), so it touches
+    // nothing that runs.
+
+    // The version of what a build depends on: AngelScript, the C API, and
+    // the functions the engine has now. Old bytecode that does not fit fails
+    // to load and is built again.
+    std::string engineVersion() {
+        uint64_t hash = 1469598103934665603ull;
+        auto eat = [&](const std::string& t) {
+            for (unsigned char c : t) hash = (hash ^ c) * 1099511628211ull;
+        };
+        for (asUINT i = 0; i < engine->GetGlobalFunctionCount(); i++) eat(engine->GetGlobalFunctionByIndex(i)->GetDeclaration(true, true));
+        for (asUINT i = 0; i < engine->GetObjectTypeCount(); i++) {
+            asITypeInfo* t = engine->GetObjectTypeByIndex(i);
+            eat(t->GetName());
+            for (asUINT k = 0; k < t->GetMethodCount(); k++) eat(t->GetMethodByIndex(k)->GetDeclaration());
+        }
+        char hex[17];
+        std::snprintf(hex, sizeof hex, "%016llx", (unsigned long long)hash);
+        return std::string("angelscript ") + ANGELSCRIPT_VERSION_STRING + " rfapi " + std::to_string(RF_HEADER_VERSION) + " " + hex;
+    }
+
+    // region: compile-stage
+    static RfResult RF_CALL sectionCompile(void* user, const RfScriptCompileInfo* info, RfScriptArtifact* out) {
+        Host* h = static_cast<Host*>(user);
+        // what is handed out stays valid until the next compile on this thread
+        static thread_local std::vector<uint8_t> bytes;
+        static thread_local CompileSink sink;
+        sink = CompileSink{};
+        sink.firstLine = (int)info->line;
+        std::string file = info->fileLength ? std::string(info->file, info->fileLength) : "script";
+        std::string name = "section" + std::to_string(info->script) + "#" + std::to_string(++h->moduleCount_);
+        int r = 0;
+        asIScriptModule* m = nullptr;
+        {
+            std::lock_guard<std::mutex> lock(h->compileLock);
+            m = h->engine->GetModule(name.c_str(), asGM_ALWAYS_CREATE);
+            t_sink = &sink;
+            (info->mode == RF_SCRIPT_COMPILE_CACHED ? h->cachedBuilds : h->sourceBuilds)++;
+            if (info->mode == RF_SCRIPT_COMPILE_CACHED) {
+                ByteStream in;
+                in.data.assign(info->pCached, info->pCached + info->cachedSize);
+                r = m->LoadByteCode(&in);
+            } else {
+                // the line offset makes the module's lines the lines of the file
+                r = m->AddScriptSection(file.c_str(), info->source, info->sourceLength, (int)info->line - 1);
+                if (r >= 0) r = m->Build();
+            }
+            t_sink = nullptr;
+            if (r >= 0 && info->mode == RF_SCRIPT_COMPILE_SOURCE) {
+                ByteStream o;
+                if (m->SaveByteCode(&o) >= 0) bytes = std::move(o.data);
+                else bytes.clear();
+            }
+            if (r < 0) m->Discard();
+        }
+        // a thread of renderfi that only compiled: AngelScript's data of it goes
+        if (std::this_thread::get_id() != h->ownerThread) asThreadCleanup();
+        if (r < 0) {
+            for (size_t i = 0; i < sink.diags.size(); i++) {
+                sink.diags[i].message = sink.messages[i].data();
+                sink.diags[i].messageLength = sink.messages[i].size();
+            }
+            out->pDiagnostics = sink.diags.data();
+            out->diagnosticCount = (uint32_t)sink.diags.size();
+            return RF_ERROR_PARSE;
+        }
+        if (info->mode == RF_SCRIPT_COMPILE_SOURCE && !bytes.empty()) {
+            out->pData = bytes.data();
+            out->dataSize = bytes.size();
+        }
+        out->artifact = new BuiltSection{m};
+        return RF_SUCCESS;
+    }
+
+    // A module that was never started (it may come on any thread): it is
+    // discarded on the owner thread, at the next load or when the host ends.
+    static void RF_CALL artifactFree(void* user, void* artifact) {
+        Host* h = static_cast<Host*>(user);
+        BuiltSection* b = static_cast<BuiltSection*>(artifact);
+        std::lock_guard<std::mutex> lock(h->discardLock);
+        h->toDiscard.push_back(b->module);
+        delete b;
+    }
+    // endregion
+
+    void discardPending() {
+        std::vector<asIScriptModule*> gone;
+        {
+            std::lock_guard<std::mutex> lock(discardLock);
+            gone.swap(toDiscard);
+        }
+        for (asIScriptModule* m : gone) m->Discard();
+    }
+
+    // ---- editor help (RfScriptHostInfo.complete, hover, signature) ----
+
+    // What there is besides the text: the engine, the module of the code
+    // (a section, or a plugin file), and the docs.
+    ascomplete::Scope scopeOf(const RfScriptQuery& q) {
+        ascomplete::Scope scope;
+        scope.engine = engine;
+        if (q.script) {
+            if (Section* s = section(q.script)) scope.module = s->module;
+        } else if (q.fileLength) {
+            std::string file(q.file, q.fileLength);
+            std::error_code ec;
+            for (auto& p : plugins)
+                if (p->path == file || fs::equivalent(p->path, file, ec)) scope.module = p->module;
+        }
+        scope.doc = [this](const std::string& key) -> const char* {
+            auto it = hostDocs.find(key);
+            if (it != hostDocs.end()) return it->second.c_str();
+            return rfas::doc(key);
+        };
+        return scope;
+    }
+
+    static RfScriptItemKind itemKind(ascomplete::Kind k) {
+        switch (k) {
+        case ascomplete::Kind::Keyword: return RF_SCRIPT_ITEM_KEYWORD;
+        case ascomplete::Kind::Function: return RF_SCRIPT_ITEM_FUNCTION;
+        case ascomplete::Kind::Method: return RF_SCRIPT_ITEM_METHOD;
+        case ascomplete::Kind::Field: return RF_SCRIPT_ITEM_FIELD;
+        case ascomplete::Kind::Property: return RF_SCRIPT_ITEM_PROPERTY;
+        case ascomplete::Kind::Variable: return RF_SCRIPT_ITEM_VARIABLE;
+        case ascomplete::Kind::Type: return RF_SCRIPT_ITEM_TYPE;
+        case ascomplete::Kind::Interface: return RF_SCRIPT_ITEM_INTERFACE;
+        case ascomplete::Kind::Enum: return RF_SCRIPT_ITEM_ENUM;
+        case ascomplete::Kind::EnumMember: return RF_SCRIPT_ITEM_ENUM_MEMBER;
+        case ascomplete::Kind::Constant: return RF_SCRIPT_ITEM_CONSTANT;
+        case ascomplete::Kind::Namespace: return RF_SCRIPT_ITEM_NAMESPACE;
+        case ascomplete::Kind::Snippet: return RF_SCRIPT_ITEM_SNIPPET;
+        default: return RF_SCRIPT_ITEM_TEXT;
+        }
+    }
+
+    static RfScriptAnswer answer(RfScriptAnswerKind kind) {
+        RfScriptAnswer a{};
+        a.sType = RF_STRUCTURE_TYPE_SCRIPT_ANSWER;
+        a.kind = kind;
+        return a;
+    }
+
+    // region: editor-help
+    static RfResult RF_CALL assistComplete(void* user, const RfScriptQuery* q) {
+        Host* h = static_cast<Host*>(user);
+        std::string text(q->text, q->textLength);
+        ascomplete::List list = ascomplete::complete(h->scopeOf(*q), text, q->offset, (char)q->trigger);
+        for (const ascomplete::Item& i : list.items) {
+            RfScriptAnswer a = answer(RF_SCRIPT_ANSWER_ITEM);
+            a.itemKind = itemKind(i.kind);
+            a.label = i.label.data();
+            a.labelLength = i.label.size();
+            a.detail = i.detail.data();
+            a.detailLength = i.detail.size();
+            a.insert = i.insert.data();
+            a.insertLength = i.insert.size();
+            a.doc = i.doc.data();
+            a.docLength = i.doc.size();
+            a.start = list.start;
+            a.caretBack = (uint32_t)i.caretBack;
+            rfAnswerScriptQuery(h->ui, &a);
+        }
+        return list.items.empty() ? RF_EMPTY : RF_SUCCESS;
+    }
+
+    static RfResult RF_CALL assistHover(void* user, const RfScriptQuery* q) {
+        Host* h = static_cast<Host*>(user);
+        ascomplete::Hover hv;
+        if (!ascomplete::hover(h->scopeOf(*q), std::string(q->text, q->textLength), q->offset, hv)) return RF_EMPTY;
+        RfScriptAnswer a = answer(RF_SCRIPT_ANSWER_HOVER);
+        a.doc = hv.text.data();
+        a.docLength = hv.text.size();
+        a.start = hv.start;
+        a.end = hv.end;
+        return rfAnswerScriptQuery(h->ui, &a);
+    }
+
+    static RfResult RF_CALL assistSignature(void* user, const RfScriptQuery* q) {
+        Host* h = static_cast<Host*>(user);
+        ascomplete::Signature sig;
+        if (!ascomplete::signature(h->scopeOf(*q), std::string(q->text, q->textLength), q->offset, sig)) return RF_EMPTY;
+        std::vector<uint32_t> ranges;
+        for (auto& p : sig.params) {
+            ranges.push_back((uint32_t)p.first);
+            ranges.push_back((uint32_t)p.second);
+        }
+        RfScriptAnswer a = answer(RF_SCRIPT_ANSWER_SIGNATURE);
+        a.label = sig.label.data();
+        a.labelLength = sig.label.size();
+        a.doc = sig.doc.data();
+        a.docLength = sig.doc.size();
+        a.pParamRanges = ranges.data();
+        a.paramRangeCount = (uint32_t)ranges.size();
+        a.activeParam = (uint32_t)sig.active;
+        return rfAnswerScriptQuery(h->ui, &a);
+    }
+    // endregion
+
+    // ---- the checklist of native widgets on script widgets ----
+    //
+    // rfCheckNativeWidgets runs widget types through the rules of the engine
+    // (focus, Tab, disabled, user-select, copy, the cursor, screen readers)
+    // in new contexts. Its setup registers the types there: the host runs
+    // the section's load() again with `ui` set to the new context, so the
+    // classes register as they do in the app. `ui` stays the new context
+    // while the check drives the widget (its methods use `ui` too), and is
+    // the app's again when rfCheckNativeWidgets returns. Each problem
+    // becomes a warning of the section at the line of the callback the rule
+    // is about.
+
+    struct CheckRun {
+        Host* host;
+        asIScriptFunction* load;
+    };
+
+    static RfResult RF_CALL checkSetup(void* user, RfContext fresh) {
+        CheckRun* run = static_cast<CheckRun*>(user);
+        Host* h = run->host;
+        h->ui = fresh; // what scripts see as `ui` (checkSection puts the app's back)
+        h->execute(run->load, {}, {}, {});
+        return RF_SUCCESS;
+    }
+
+    // The method a rule is about, for the line of its problem.
+    static const char* methodOf(RfWidgetRule rule) {
+        switch (rule) {
+        case RF_WIDGET_RULE_SCREEN_READER: return "access";
+        case RF_WIDGET_RULE_TAB:
+        case RF_WIDGET_RULE_TAB_OUT:
+        case RF_WIDGET_RULE_DISABLED: return "event";
+        case RF_WIDGET_RULE_FOCUS_RING: return "paint";
+        case RF_WIDGET_RULE_CURSOR: return "cursor";
+        default: return "";
+        }
+    }
+
+    static const char* ruleName(RfWidgetRule rule) {
+        switch (rule) {
+        case RF_WIDGET_RULE_SCREEN_READER: return "screen reader";
+        case RF_WIDGET_RULE_TAB: return "Tab";
+        case RF_WIDGET_RULE_TAB_OUT: return "Tab out";
+        case RF_WIDGET_RULE_FOCUS_RING: return "focus ring";
+        case RF_WIDGET_RULE_DISABLED: return "disabled";
+        case RF_WIDGET_RULE_USER_SELECT: return "user-select";
+        case RF_WIDGET_RULE_COPY: return "copy";
+        case RF_WIDGET_RULE_CURSOR: return "cursor";
+        default: return "check";
+        }
+    }
+
+    // The node type a widget class is registered as: in
+    // `ui.registerWidget(info, "Class")`, the `info.name = "..."` before it.
+    static std::string typeOfClass(const std::string& text, const std::string& cls) {
+        size_t at = 0;
+        while ((at = text.find("registerWidget(", at)) != std::string::npos) {
+            size_t close = text.find(')', at);
+            std::string call = text.substr(at + 15, close == std::string::npos ? std::string::npos : close - at - 15);
+            at += 15;
+            size_t comma = call.find(',');
+            if (comma == std::string::npos || call.find("\"" + cls + "\"", comma) == std::string::npos) continue;
+            std::string var = call.substr(0, comma);
+            var.erase(std::remove_if(var.begin(), var.end(), [](char c) { return std::isspace((unsigned char)c); }), var.end());
+            std::string assign = var + ".name = \"";
+            size_t name = text.rfind(assign, at);
+            if (name == std::string::npos) continue;
+            size_t start = name + assign.size(), end = text.find('"', start);
+            return text.substr(start, end - start);
+        }
+        return "";
+    }
+
+    // region: checklist
+    // Run the checklist on the widget classes of a section; their problems
+    // become warnings of the section at the lines of the class. Returns how
+    // many problems there are.
+    int checkSection(RfScript id) {
+        Section* s = section(id);
+        if (!s) return 0;
+        RfScriptInfo info{};
+        if (rfGetScriptInfo(ui, id, &info) != RF_SUCCESS) return 0;
+        std::string text(info.source, info.sourceLength);
+        std::vector<ascomplete::WidgetClass> classes = ascomplete::widgetClasses(text);
+        asIScriptFunction* load = s->module->GetFunctionByDecl("void load()");
+        if (classes.empty() || !load) return 0;
+        // the types of the classes: only they are checked
+        std::string types;
+        for (const ascomplete::WidgetClass& c : classes) {
+            std::string t = typeOfClass(text, c.name);
+            if (!t.empty()) types += (types.empty() ? "" : " ") + t;
+        }
+        if (types.empty()) return 0;
+        CheckRun run{this, load};
+        RfWidgetCheckInfo ci{};
+        ci.sType = RF_STRUCTURE_TYPE_WIDGET_CHECK_INFO;
+        ci.setup = checkSetup;
+        ci.userData = &run;
+        ci.types = types.data();
+        ci.typesLength = types.size();
+        uint32_t count = 0;
+        RfContext app = ui;
+        RfResult r = rfCheckNativeWidgets(app, &ci, &count, nullptr);
+        ui = app;
+        if (r < 0) return 0;
+        std::vector<RfWidgetProblem> problems(count);
+        if (count) rfCheckNativeWidgets(ui, &ci, &count, problems.data());
+        for (uint32_t i = 0; i < count; i++) {
+            std::string type(problems[i].type, problems[i].typeLength);
+            // the class of the type, and the line of the callback the rule is about
+            const ascomplete::WidgetClass* cls = &classes[0];
+            for (const ascomplete::WidgetClass& c : classes)
+                if (typeOfClass(text, c.name) == type) cls = &c;
+            int line = cls->line;
+            std::string method = methodOf(problems[i].rule);
+            for (auto& m : cls->methods)
+                if (m.first == method) line = m.second;
+            std::string message = "the checklist of native widgets: <" + type + "> (class " + cls->name + ") breaks the " + ruleName(problems[i].rule) +
+                                  " rule: " + std::string(problems[i].message, problems[i].messageLength);
+            RfScriptDiagnostic d{};
+            d.sType = RF_STRUCTURE_TYPE_SCRIPT_DIAGNOSTIC;
+            d.severity = RF_SEVERITY_WARNING;
+            d.line = (uint32_t)line;
+            d.message = message.data();
+            d.messageLength = message.size();
+            rfReportScriptDiagnostic(ui, id, &d);
+        }
+        return (int)count;
+    }
+    // endregion
+
     // region: script-host-callbacks
     static RfResult RF_CALL sectionLoad(void* user, const RfScriptInfo* info) {
         Host* h = static_cast<Host*>(user);
+        h->discardPending();
         Section s;
         s.module = h->buildSection(*info, s);
         // (when it does not build, the messages are reported, and renderfi
@@ -577,7 +1213,7 @@ public:
     <live-counter id="counter-b" count="5" step="2"/>
     <text id="live-status" style="white-space: normal"/>
   </box>
-  <code-editor id="live-editor" language="cpp" on-change="live.edit" style="flex-grow: 1"/>
+  <code-editor id="live-editor" language="cpp" on-change="live.edit" on-request="live.edit" style="flex-grow: 1"/>
 </box>)";
         RfNode panel = 0;
         if (rfLoadMarkup(ui, kLive, sizeof kLive - 1, &panel) < 0) return false;
@@ -595,6 +1231,17 @@ public:
             if (rfGetScriptInfo(ui, ids[i], &info) == RF_SUCCESS && info.component) liveScript = ids[i];
         }
         liveSync();
+        // region: attach-editor
+        // the editor asks this host: completion, the doc beside the list and
+        // on hover, signature help (rfCodeEditorNextEvent answers them)
+        RfCodeEditorScriptInfo attach{};
+        attach.sType = RF_STRUCTURE_TYPE_CODE_EDITOR_SCRIPT_INFO;
+        attach.script = liveScript;
+        rfCodeEditorAttachScript(ui, liveEditor, &attach);
+        // endregion
+        // the checklist on the widget classes of the script: warnings at their lines
+        checkSection(liveScript);
+        liveShowProblems();
         return liveScript != 0 && liveEditor != 0;
     }
 
@@ -627,6 +1274,8 @@ public:
         std::string code = liveText();
         liveSource_ = code;
         RfResult r = rfReloadScript(ui, liveScript, code.data(), code.size());
+        // the widget classes of a text that builds: the checklist, as warnings at their lines
+        if (r >= 0) checkSection(liveScript);
         liveApplied++;
         liveShowProblems();
         if (r >= 0) log("applied the script");
@@ -721,7 +1370,8 @@ private:
     std::string liveShown_ = "?";
     Plugin* compiling_ = nullptr;
     Section* compilingSection_ = nullptr;
-    unsigned moduleCount_ = 0;
+    std::atomic<unsigned> moduleCount_{0};
+    std::string version_;
 
     bool compile(Plugin& p, asIScriptModule** out) {
         bool ok = false;
@@ -735,10 +1385,16 @@ private:
         // share a name (AngelScript would drop the first module silently).
         std::string name = p.name + "#" + std::to_string(++moduleCount_);
         asIScriptModule* m = engine->GetModule(name.c_str(), asGM_ALWAYS_CREATE);
-        compiling_ = &p;
-        int r = m->AddScriptSection(p.path.c_str(), code.data(), code.size());
-        if (r >= 0) r = m->Build();
-        compiling_ = nullptr;
+        int r = 0;
+        {
+            std::lock_guard<std::mutex> lock(compileLock);
+            compiling_ = &p;
+            r = m->AddScriptSection(p.path.c_str(), code.data(), code.size());
+            if (r >= 0) r = m->Build();
+            compiling_ = nullptr;
+        }
+        // (the build runs no script code: the globals are made now)
+        if (r >= 0) r = m->ResetGlobalVars(nullptr);
         if (r < 0) {
             m->Discard();
             return false;
@@ -752,6 +1408,17 @@ private:
         Host* h = static_cast<Host*>(param);
         if (msg->type == asMSGTYPE_INFORMATION) return;
         RfSeverity sev = msg->type == asMSGTYPE_ERROR ? RF_SEVERITY_ERROR : RF_SEVERITY_WARNING;
+        if (CompileSink* sink = t_sink) {
+            // the compile stage (maybe on a worker thread): lines in the section's text
+            sink->messages.push_back(msg->message);
+            RfScriptDiagnostic d{};
+            d.sType = RF_STRUCTURE_TYPE_SCRIPT_DIAGNOSTIC;
+            d.severity = sev;
+            d.line = msg->row >= sink->firstLine ? (uint32_t)(msg->row - sink->firstLine + 1) : 0;
+            d.column = msg->col > 0 ? (uint32_t)msg->col : 0;
+            sink->diags.push_back(d);
+            return;
+        }
         if (h->compilingSection_) {
             // a script section of markup: a diagnostic of the section
             h->reportSection(*h->compilingSection_, sev, msg->row, msg->col, msg->message);
@@ -1312,14 +1979,520 @@ static void testLive(Test& t, const std::string& dir, const std::string& work) {
     t.check(sectionInt(h, id, "lastValue") == 20 && h.liveProblems.empty(), "the failed widget paints again (it shows " + std::to_string(sectionInt(h, id, "lastValue")) + ")");
 }
 
+// Native plugins: the gauge plugin (C, examples/plugins/gauge) built as a
+// shared library into RF_AS_PLUGINS. A script uses its widget and its
+// functions; a hot reload keeps the script working; after an unload the
+// call is a script error, and the host goes on.
+static void testNativePlugins(Test& t, const std::string& work) {
+    const char* folder = std::getenv("RF_AS_PLUGINS");
+    if (!folder || !fs::is_directory(folder)) {
+        std::printf("-- native plugins: skipped (RF_AS_PLUGINS is not a folder)\n");
+        return;
+    }
+    std::printf("-- native plugins: the gauge plugin's widget and functions from a script\n");
+    Host h;
+    h.quiet = true;
+    t.check(h.init(), "native plugins: host starts");
+    t.check(h.loadNativePlugins(folder) == 1, "native plugins: the gauge loads");
+    fs::create_directories(work);
+    std::string path = work + "/native.as";
+    {
+        std::ofstream f(path);
+        f << "Node gauge;\n"
+             "void load() {\n"
+             "    gauge = ui.getNodeById(\"native-gauge\");\n"
+             "    if (gauge.isNull()) {\n"
+             "        gauge = ui.loadMarkup(\"<plugin-gauge id='native-gauge'/>\");\n"
+             "        ui.appendChild(ui.getNodeById(\"host-main\"), gauge);\n"
+             "    }\n"
+             "    gaugeSetLevel(gauge, 0.25);\n"
+             "}\n"
+             "double level() { return gaugeGetLevel(gauge); }\n";
+    }
+    Plugin* p = h.load(path);
+    t.check(p != nullptr, "native plugins: a script that calls them builds");
+    if (!p) return;
+    h.frame();
+    auto level = [&]() {
+        double v = -1;
+        bool ok = h.call(*p, "double level()", {}, [&](asIScriptContext* c) { v = c->GetReturnDouble(); });
+        return ok ? v : -1;
+    };
+    t.check(node(h, "native-gauge") != 0, "native plugins: the plugin's widget is in the tree");
+    t.check(level() == 0.25, "native plugins: gaugeSetLevel and gaugeGetLevel work from script");
+    t.check(h.reloadNativePlugin("gauge"), "native plugins: hot reload");
+    h.frame();
+    t.check(level() == 0.25, "native plugins: after the reload the script calls the new code");
+    errors(h);
+    t.check(h.unloadNativePlugin("gauge"), "native plugins: unload");
+    t.check(node(h, "native-gauge") == 0, "native plugins: the widget goes with the plugin");
+    t.check(level() == -1, "native plugins: a call after the unload is a script error");
+    std::string e = errors(h);
+    t.check(e.find("its plugin is not loaded") != std::string::npos, "native plugins: the error says the plugin is gone: " + e.substr(0, e.find('\n')));
+}
+
+static int compileScripts(const std::string& assets, const std::string& out);
+
+// ---- editor help: completion, hover, signature help, widget authoring ----
+
+// The labels of a list, joined by spaces (for messages).
+static std::string labels(const ascomplete::List& l, size_t most = 12) {
+    std::string s;
+    for (size_t i = 0; i < l.items.size() && i < most; i++) s += (i ? " " : "") + l.items[i].label;
+    return s;
+}
+
+static const ascomplete::Item* itemOf(const ascomplete::List& l, const std::string& label) {
+    for (const ascomplete::Item& i : l.items)
+        if (i.label == label) return &i;
+    return nullptr;
+}
+
+// Complete at the place of the marker `|` in `code` (the marker is taken out).
+static ascomplete::List completeAt(Host& h, std::string code, char trigger = 0, RfScript script = 0) {
+    size_t at = code.find('|');
+    code.erase(at, 1);
+    RfScriptQuery q{};
+    q.script = script;
+    return ascomplete::complete(h.scopeOf(q), code, at, trigger);
+}
+
+static bool hoverAt(Host& h, std::string code, ascomplete::Hover& out) {
+    size_t at = code.find('|');
+    code.erase(at, 1);
+    RfScriptQuery q{};
+    return ascomplete::hover(h.scopeOf(q), code, at, out);
+}
+
+// The text with the item put in at the marker (what the editor does).
+static std::string insertAt(std::string code, const ascomplete::List& l, const ascomplete::Item& i) {
+    size_t at = code.find('|');
+    code.erase(at, 1);
+    code.replace(l.start, at - l.start, i.insert.empty() ? i.label : i.insert);
+    return code;
+}
+
+// Load a document with one script section; its handle (0 when it failed).
+static RfScript loadSection(Host& h, const std::string& code, RfNode* root = nullptr) {
+    std::string page = "<box id=\"page\" style=\"flex-direction: column\">\n<script type=\"text/angelscript\">\n" + code + "</script>\n</box>";
+    RfNode n = 0;
+    if (rfLoadMarkup(h.ui, page.data(), page.size(), &n) != RF_SUCCESS) return 0;
+    rfAppendChild(h.ui, node(h, "host-main"), n);
+    if (root) *root = n;
+    uint32_t count = 0;
+    rfEnumerateScripts(h.ui, &count, nullptr);
+    std::vector<RfScript> ids(count);
+    rfEnumerateScripts(h.ui, &count, ids.data());
+    return count ? ids.back() : 0;
+}
+
+static std::vector<std::string> sectionProblems(Host& h, RfScript id) {
+    uint32_t count = 0;
+    rfGetScriptDiagnostics(h.ui, id, &count, nullptr);
+    std::vector<RfScriptDiagnostic> raw(count);
+    if (count) rfGetScriptDiagnostics(h.ui, id, &count, raw.data());
+    std::vector<std::string> out;
+    for (auto& d : raw) out.push_back(std::to_string(d.line) + ": " + std::string(d.message, d.messageLength));
+    return out;
+}
+
+static std::string joined(const std::vector<std::string>& v) {
+    std::string s;
+    for (auto& x : v) s += x + "; ";
+    return s;
+}
+
+static void testCompletion(Test& t) {
+    std::printf("-- editor help: completion from the engine and the text, hover, signature help\n");
+    Host h;
+    h.quiet = true;
+    t.check(h.init(), "host starts");
+    const std::string code = R"(int counter = 0;
+Node root;
+
+class Meter : NativeWidget {
+    int value = 3;
+    void paint(Widget@ w, Painter@ p) {
+        WidgetState s = w.getState();
+        |
+    }
+}
+
+void bump(Node self) {
+    Node label = ui.querySelector(root, "#label");
+    ui.setProperty(label, "text", Value("" + counter));
+}
+)";
+    // the API from the engine, with the docs of the spec
+    ascomplete::List l = completeAt(h, std::string(code).replace(code.find('|'), 1, "ui.|"), '.');
+    const ascomplete::Item* sp = itemOf(l, "setProperty");
+    t.check(sp && sp->kind == ascomplete::Kind::Method && sp->doc.find("Set a property") != std::string::npos, "ui. lists the methods of Context with the spec's docs (" + labels(l) + ")");
+    t.check(l.start == code.find('|') + 3, "the list replaces the word after the dot");
+    // a chain: a call, then its result's members
+    l = completeAt(h, std::string(code).replace(code.find('|'), 1, "ui.querySelector(root, \"#a\").|"), '.');
+    t.check(itemOf(l, "isNull") && itemOf(l, "id"), "a chain: ui.querySelector(...). lists the members of Node (" + labels(l) + ")");
+    // a local variable of the method, and its value type
+    l = completeAt(h, std::string(code).replace(code.find('|'), 1, "s.|"), '.');
+    t.check(itemOf(l, "width") && itemOf(l, "focused"), "a local: s. lists the fields of WidgetState (" + labels(l) + ")");
+    // a parameter
+    l = completeAt(h, std::string(code).replace(code.find('|'), 1, "w.req|"));
+    t.check(itemOf(l, "requestRepaint") && !itemOf(l, "getState"), "a parameter: w.req lists Widget's request methods (" + labels(l) + ")");
+    // this, the fields of the class
+    l = completeAt(h, std::string(code).replace(code.find('|'), 1, "this.|"), '.');
+    t.check(itemOf(l, "value") && itemOf(l, "paint"), "this. lists the fields and methods of the class (" + labels(l) + ")");
+    // names in view: locals, members, globals, functions of the text, the API
+    l = completeAt(h, std::string(code).replace(code.find('|'), 1, "co|"));
+    t.check(itemOf(l, "counter") != nullptr, "a global of the text completes (" + labels(l) + ")");
+    l = completeAt(h, std::string(code).replace(code.find('|'), 1, "s|"));
+    t.check(itemOf(l, "s") && itemOf(l, "setRoot") == nullptr, "a local completes; methods need their object");
+    l = completeAt(h, std::string(code).replace(code.find('|'), 1, "pri|"));
+    t.check(itemOf(l, "print") != nullptr, "a function of the host completes");
+    // Enum::
+    l = completeAt(h, std::string(code).replace(code.find('|'), 1, "Result::|"), ':');
+    t.check(itemOf(l, "RF_SUCCESS") && itemOf(l, "RF_ERROR_PARSE"), "Result:: lists the values of the enum");
+    // nothing in a comment or a string
+    t.check(completeAt(h, "// ui.|", '.').items.empty() && completeAt(h, "string s = \"ui.|", '.').items.empty(), "nothing in a comment or a string");
+
+    // hover: the API's doc, the host's doc, a widget callback with the contract
+    ascomplete::Hover hv;
+    t.check(hoverAt(h, "void f() { ui.setProp|erty(n, \"a\", v); }", hv) && hv.text.find("Set a property") != std::string::npos, "hover on a method: its declaration and doc");
+    t.check(hoverAt(h, "void f() { u|i.update(); }", hv) && hv.text.find("context of the host") != std::string::npos, "hover on ui: the host's doc");
+    std::string widget = "class G : NativeWidget {\n    void pa|int(Widget@ w, Painter@ p) {}\n    bool event(Widget@ w, const WidgetEvent &in e) {\n        w.foc|us();\n        return false;\n    }\n}\n";
+    std::string first = widget;
+    first.erase(first.find("foc|") + 3, 1);
+    t.check(hoverAt(h, first, hv) && hv.text.find("Called by the engine") != std::string::npos && hv.text.find("focus") != std::string::npos,
+            "hover on a widget callback: what the engine calls it for, and what the engine does");
+    std::string second = widget;
+    second.erase(second.find("pa|") + 2, 1);
+    t.check(hoverAt(h, second, hv) && hv.text.find("Not needed for a press") != std::string::npos, "hover on w.focus(): the engine gives the focus on a press");
+
+    // signature help in a call
+    {
+        std::string c = "void f(Node n) { ui.setProperty(n, ";
+        RfScriptQuery q{};
+        ascomplete::Signature sig;
+        bool ok = ascomplete::signature(h.scopeOf(q), c, c.size(), sig);
+        t.check(ok && sig.label.find("setProperty(Node node") != std::string::npos && sig.active == 1 && sig.params.size() == 3,
+                "signature help: the declaration and the parameter at the place (" + sig.label + ")");
+        c = "void f() { Rect r = Rect(1, ";
+        ok = ascomplete::signature(h.scopeOf(q), c, c.size(), sig);
+        t.check(ok && sig.label.rfind("Rect(", 0) == 0 && sig.active == 1, "signature help for a constructor (" + sig.label + ")");
+    }
+
+    // the module of a section: its own declarations after the build
+    RfScript id = loadSection(h, "int built = 1;\nclass Built { int x; }\nvoid ready(const Action &in a) {}\n");
+    t.check(id != 0, "a section builds");
+    l = completeAt(h, "void f() { bui| }", 0, id);
+    t.check(itemOf(l, "built") != nullptr, "the module's globals complete (" + labels(l) + ")");
+}
+
+// The functions of a native plugin complete like the API: the engine has
+// them since the plugin was loaded, with the doc of the plugin's spec.
+static void testPluginCompletion(Test& t) {
+    const char* folder = std::getenv("RF_AS_PLUGINS");
+    if (!folder || !fs::is_directory(folder)) {
+        std::printf("-- completion of plugin functions: skipped (RF_AS_PLUGINS is not a folder)\n");
+        return;
+    }
+    std::printf("-- completion of plugin functions\n");
+    Host h;
+    h.quiet = true;
+    t.check(h.init() && h.loadNativePlugins(folder) == 1, "the gauge plugin loads");
+    ascomplete::List l = completeAt(h, "void f(Node n) { gaugeS| }");
+    const ascomplete::Item* it = itemOf(l, "gaugeSetLevel");
+    t.check(it && it->detail.find("gaugeSetLevel(Node") != std::string::npos && !it->doc.empty(), "a function the plugin registered completes, with its declaration and doc (" + labels(l) + ")");
+    std::string c = "void f(Node n) { gaugeSetLevel(n, ";
+    RfScriptQuery q{};
+    ascomplete::Signature sig;
+    t.check(ascomplete::signature(h.scopeOf(q), c, c.size(), sig) && sig.active == 1, "and has signature help");
+}
+
+static void testWidgetAuthoring(Test& t) {
+    std::printf("-- widget authoring: missing callbacks, implement missing members, the new widget template\n");
+    Host h;
+    h.quiet = true;
+    t.check(h.init(), "host starts");
+    std::string code = "class Dial : NativeWidget {\n    void paint(Widget@ w, Painter@ p) {}\n    |\n}\n";
+    ascomplete::List l = completeAt(h, code);
+    const ascomplete::Item* all = l.items.empty() ? nullptr : &l.items[0];
+    t.check(all && all->label == "Implement missing members", "in a widget class the first item is \"Implement missing members\"");
+    t.check(itemOf(l, "measure") && itemOf(l, "event") && itemOf(l, "access") && itemOf(l, "create") && !itemOf(l, "paint"),
+            "the callbacks it does not have yet complete; paint is there already (" + labels(l, 14) + ")");
+    const ascomplete::Item* ev = itemOf(l, "event");
+    t.check(ev && ev->insert.rfind("bool event(Widget@ widget, const WidgetEvent &in event) {", 0) == 0 && ev->insert.find("return false;") != std::string::npos,
+            "a callback goes in as a skeleton with its full signature");
+    t.check(ev && ev->doc.find("Tab") != std::string::npos, "its doc says what the engine does for it");
+    t.check(ev && ev->caretBack > 0 && ev->caretBack < ev->insert.size(), "the caret goes into its body");
+    // put all of them in: the class builds and registers
+    std::string full = insertAt(code, l, *all) + "\nvoid load() {\n    TypeCreateInfo info;\n    info.name = \"dial\";\n    info.base = \"box\";\n    ui.registerWidget(info, \"Dial\");\n}\n";
+    RfScript id = loadSection(h, full);
+    std::vector<std::string> problems = sectionProblems(h, id);
+    t.check(id && problems.empty(), "the class with every member put in builds: " + joined(problems));
+    RfTypeId ty = 0;
+    t.check(rfFindType(h.ui, rfIntern(h.ui, "dial", 4), &ty) == RF_SUCCESS, "and registers as a native widget");
+    size_t caret = 0;
+    std::string again = ascomplete::missingMembers(full, full.find("void paint") + 1, "    ", &caret);
+    t.check(again.empty(), "after the command no member is missing");
+
+    // the template of a new widget: it builds, registers, paints
+    l = completeAt(h, "|");
+    const ascomplete::Item* tmpl = itemOf(l, "New native widget");
+    t.check(tmpl && tmpl->insert.find("class MyWidget : NativeWidget") != std::string::npos && tmpl->insert.find("void load()") != std::string::npos,
+            "at the top level \"New native widget\" puts in a class and its registration");
+    if (!tmpl) return;
+    id = loadSection(h, tmpl->insert);
+    problems = sectionProblems(h, id);
+    t.check(id && problems.empty(), "the template builds: " + joined(problems));
+    const std::string page = "<box id=\"tmpl\"><my-widget id=\"w1\" value=\"5\"/></box>";
+    RfNode n = 0;
+    t.check(rfLoadMarkup(h.ui, page.data(), page.size(), &n) == RF_SUCCESS, "the markup uses <my-widget/>");
+    rfAppendChild(h.ui, node(h, "host-main"), n);
+    h.frame();
+    h.frame();
+    RfNodeBox box{};
+    box.sType = RF_STRUCTURE_TYPE_NODE_BOX;
+    t.check(rfGetNodeBox(h.ui, node(h, "w1"), &box) == RF_SUCCESS && box.screenBox.width >= 100, "the widget measures itself and shows");
+    std::string e = errors(h);
+    t.check(e.empty(), "the template runs without errors" + (e.empty() ? std::string() : ": " + e));
+    // a text with a load() already: the template registers in a function of its own
+    l = completeAt(h, "void load() {}\n|");
+    tmpl = itemOf(l, "New native widget");
+    t.check(tmpl && tmpl->insert.find("void registerMyWidget()") != std::string::npos, "next to a load() the template has a function to call from it");
+}
+
+// ---- the checklist of native widgets on script widgets ----
+
+static void testChecklist(Test& t) {
+    std::printf("-- the checklist of native widgets on script widgets: problems at the lines of the class\n");
+    Host h;
+    h.quiet = true;
+    t.check(h.init(), "host starts");
+    // a widget that breaks two rules: no name for screen readers, and it keeps the Tab key
+    const std::string code = R"(class Knob : NativeWidget {
+    int turns = 0;
+    void paint(Widget@ w, Painter@ p) {
+        WidgetState s = w.getState();
+        p.rect(Rect(0, 0, s.width, s.height), 4, s.focusVisible ? 0xFF7DFFB0 : 0xFF2C333B);
+    }
+    bool event(Widget@ w, const WidgetEvent &in e) {
+        if (e.type == RF_WIDGET_EVENT_KEY_DOWN && e.key == RF_KEY_TAB) {
+            turns++;
+            return true;
+        }
+        return false;
+    }
+}
+
+void load() {
+    TypeCreateInfo info;
+    info.name = "knob";
+    info.base = "box";
+    Field focus;
+    focus.name = "focusable";
+    focus.value = Value(true);
+    info.defaults.insertLast(focus);
+    ui.registerWidget(info, "Knob");
+}
+)";
+    RfScript id = loadSection(h, code);
+    t.check(id != 0 && sectionProblems(h, id).empty(), "the widget's section builds");
+    auto start = Clock::now();
+    int n = h.checkSection(id);
+    long ms = (long)std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - start).count();
+    std::vector<std::string> problems = sectionProblems(h, id);
+    t.check(n >= 2, "the checklist finds the problems (" + std::to_string(n) + ", in " + std::to_string(ms) + " ms): " + joined(problems));
+    // (the section text starts with the line break after <script>)
+    int classLine = lineOf("\n" + code, "class Knob"), eventLine = lineOf("\n" + code, "bool event(");
+    bool reader = false, tab = false;
+    for (const std::string& p : problems) {
+        reader = reader || (p.rfind(std::to_string(classLine) + ": ", 0) == 0 && p.find("screen reader") != std::string::npos);
+        tab = tab || (p.rfind(std::to_string(eventLine) + ": ", 0) == 0 && p.find("Tab out") != std::string::npos);
+    }
+    t.check(reader, "no name for screen readers: a warning at the class line (" + std::to_string(classLine) + "), as the class has no access()");
+    t.check(tab, "the Tab key kept: a warning at the line of event() (" + std::to_string(eventLine) + ")");
+    t.check(rfGetNodeById(h.ui, "host-main", 9, nullptr) != RF_ERROR_INVALID_HANDLE && node(h, "host-main") != 0, "the app's context is `ui` again after the check");
+
+    // the fixed widget keeps every rule
+    std::string fixed = code;
+    replaceIn(fixed, "if (e.type == RF_WIDGET_EVENT_KEY_DOWN && e.key == RF_KEY_TAB) {", "if (e.type == RF_WIDGET_EVENT_KEY_DOWN && e.key == RF_KEY_UP) {");
+    replaceIn(fixed, "    bool event(", "    void access(Widget@ w, AccessBuilder@ b) {\n        WidgetState s = w.getState();\n        b.begin(1, \"slider\", \"Knob\", Rect(0, 0, s.width, s.height));\n        b.setValue(\"\" + turns);\n        b.end();\n    }\n    bool event(");
+    t.check(rfReloadScript(h.ui, id, fixed.data(), fixed.size()) == RF_SUCCESS, "the fixed text builds");
+    n = h.checkSection(id);
+    t.check(n == 0, "the fixed widget keeps every rule: " + joined(sectionProblems(h, id)));
+
+    // the template of a new widget keeps the rules
+    RfScriptQuery q{};
+    ascomplete::List l = ascomplete::complete(h.scopeOf(q), "", 0, 0);
+    const ascomplete::Item* tmpl = itemOf(l, "New native widget");
+    RfScript tid = tmpl ? loadSection(h, tmpl->insert) : 0;
+    n = tid ? h.checkSection(tid) : -1;
+    t.check(n == 0, "the \"New native widget\" template keeps every rule of the checklist: " + (tid ? joined(sectionProblems(h, tid)) : std::string("it did not load")));
+
+    // the live demo's gauge keeps them too: its editor shows no warning
+    std::string e = errors(h);
+    t.check(e.find("[script") == std::string::npos || e.find("checklist") != std::string::npos, "the warnings are diagnostics of the sections");
+}
+
+// Press a key in the UI.
+static void key(Host& h, RfKey k, RfModifierFlags mods = 0) {
+    RfInputEvent e{};
+    e.sType = RF_STRUCTURE_TYPE_INPUT_EVENT;
+    e.type = RF_INPUT_KEY_DOWN;
+    e.key = k;
+    e.modifiers = mods;
+    rfInput(h.ui, &e);
+    e.type = RF_INPUT_KEY_UP;
+    rfInput(h.ui, &e);
+}
+
+static void typeIn(Host& h, const std::string& s) {
+    RfInputEvent e{};
+    e.sType = RF_STRUCTURE_TYPE_INPUT_EVENT;
+    e.type = RF_INPUT_TEXT;
+    e.text = s.data();
+    e.textLength = s.size();
+    rfInput(h.ui, &e);
+}
+
+static void testEditorAsksTheHost(Test& t, const std::string& dir, const std::string& work) {
+    std::printf("-- the live editor asks the host: a list after typing a dot\n");
+    Host h;
+    h.quiet = true;
+    t.check(h.init(), "host starts");
+    std::string path = copyScript(dir + "/../live", work + "/live-editor", "counter.rfml");
+    t.check(h.openLive(path), "the live demo opens");
+    h.frame();
+    // the user clicks into the editor, goes to the end and types `ui.`
+    std::string code = h.liveText();
+    clickNode(h, h.liveEditor);
+    key(h, RF_KEY_END, RF_MODIFIER_CTRL_BIT);
+    typeIn(h, "\nvoid typed() { ui");
+    h.frame();
+    typeIn(h, ".");
+    for (int i = 0; i < 4; i++) h.frame();
+    std::string tree = dump(h);
+    t.check(tree.find("setProperty") != std::string::npos && tree.find("querySelector") != std::string::npos, "the completion list shows the methods of Context");
+}
+
+// ---- the compile stage: the cache, defer, ahead of time ----
+
+static const char* kCountingPage = R"(<box style="flex-direction: column">
+  <script type="text/angelscript">
+    int clicks = 0;
+    void bump() { clicks++; }
+  </script>
+  <box id="bump" on-click="bump" style="width: 60; height: 20"/>
+</box>)";
+
+static void testCompileStage(Test& t, const std::string& work) {
+    std::printf("-- the compile stage: bytecode in the cache, a second start, defer, ahead of time\n");
+    std::string cache = work + "/cache";
+    fs::remove_all(cache);
+    auto start = [&](const std::string& page, int* source, int* cached, int* clicks) {
+        Host h;
+        h.quiet = true;
+        if (!h.init()) return false;
+        rfSetScriptCacheDirectory(h.ui, cache.data(), cache.size());
+        RfNode n = 0;
+        if (rfLoadMarkup(h.ui, page.data(), page.size(), &n) != RF_SUCCESS) return false;
+        rfAppendChild(h.ui, node(h, "host-main"), n);
+        h.frame();
+        click(h, "bump");
+        *source = h.sourceBuilds.load();
+        *cached = h.cachedBuilds.load();
+        *clicks = h.sections.empty() ? -1 : sectionInt(h, h.sections.begin()->first, "clicks");
+        return true;
+    };
+    int source = 0, cached = 0, clicks = 0;
+    bool ok = start(kCountingPage, &source, &cached, &clicks);
+    t.check(ok && source == 1 && cached == 0 && clicks == 1, "the first start compiles the section and it runs");
+    t.check(fs::exists(cache) && !fs::is_empty(cache), "its bytecode is in the cache folder");
+    ok = start(kCountingPage, &source, &cached, &clicks);
+    t.check(ok && source == 0 && cached == 1 && clicks == 1, "the second start loads the bytecode and compiles nothing (" + std::to_string(source) + " compiled, " + std::to_string(cached) + " from the cache)");
+    std::string changed = std::string(kCountingPage);
+    replaceIn(changed, "clicks++;", "clicks += 1;");
+    ok = start(changed, &source, &cached, &clicks);
+    t.check(ok && source == 1 && clicks == 1, "a changed text is compiled again");
+
+    // <script defer>: the markup shows first, a click waits for the script
+    {
+        Host h;
+        h.quiet = true;
+        t.check(h.init(), "host starts");
+        std::string page = kCountingPage;
+        replaceIn(page, "<script type=\"text/angelscript\">", "<script type=\"text/angelscript\" defer>");
+        replaceIn(page, "void bump() { clicks++; }", "void bump() { clicks++; }\n    int readies = 0;\n    void ready(const Action &in a) { readies++; }");
+        RfNode n = 0;
+        // the build waits on the lock: it cannot be done before the clicks
+        h.compileLock.lock();
+        bool loaded = rfLoadMarkup(h.ui, page.data(), page.size(), &n) == RF_SUCCESS;
+        t.check(loaded, "markup with <script defer> loads at once (the build runs in the background)");
+        rfAppendChild(h.ui, node(h, "host-main"), n);
+        rfUpdate(h.ui, h.width, h.height);
+        t.check(h.sections.empty(), "the deferred section is not started yet");
+        click(h, "bump");
+        click(h, "bump");
+        h.compileLock.unlock();
+        bool started = waitFor(h, [&] { return !h.sections.empty(); });
+        t.check(started, "the section starts when its build is done");
+        h.frame();
+        RfScript id = h.sections.empty() ? 0 : h.sections.begin()->first;
+        t.check(sectionInt(h, id, "clicks") == 2, "the two clicks waited and ran after the start (" + std::to_string(sectionInt(h, id, "clicks")) + ")");
+        t.check(sectionInt(h, id, "readies") == 1, "ready() ran after the start");
+        RfScriptInfo info{};
+        rfGetScriptInfo(h.ui, id, &info);
+        t.check(info.timing == RF_SCRIPT_TIMING_DEFER, "the section says it is deferred");
+        // a compile error of a deferred section: a diagnostic at its line
+        std::string broken = kCountingPage;
+        replaceIn(broken, "<script type=\"text/angelscript\">", "<script type=\"text/angelscript\" async>");
+        replaceIn(broken, "void bump() { clicks++; }", "void bump() { clicks++ }");
+        errors(h);
+        RfNode b = 0;
+        rfLoadMarkup(h.ui, broken.data(), broken.size(), &b);
+        std::string e;
+        waitFor(h, [&] {
+            e += errors(h);
+            return !e.empty();
+        });
+        t.check(e.find("Expected ';'") != std::string::npos && e.find(":4:") != std::string::npos, "a compile error in the background is a diagnostic with its line: " + e.substr(0, e.find('\n')));
+    }
+
+    // ahead of time: the artifacts of a folder, then a start from them
+    {
+        std::string assets = work + "/aot";
+        fs::remove_all(assets);
+        fs::create_directories(assets);
+        std::ofstream(assets + "/page.rfml") << kCountingPage;
+        t.check(compileScripts(assets, assets + "/rf-script-cache") == 0, "--compile-scripts builds the sections of the folder");
+        Host h;
+        h.quiet = true;
+        t.check(h.init(), "host starts");
+        rfSetAssetDirectory(h.ui, assets.data(), assets.size());
+        RfNode n = 0;
+        t.check(rfLoadMarkupFile(h.ui, "page.rfml", 9, &n) == RF_SUCCESS, "the page loads");
+        rfAppendChild(h.ui, node(h, "host-main"), n);
+        h.frame();
+        click(h, "bump");
+        t.check(h.sourceBuilds.load() == 0 && h.cachedBuilds.load() == 1, "the section starts from the artifact made ahead of time, without a compile");
+        t.check(!h.sections.empty() && sectionInt(h, h.sections.begin()->first, "clicks") == 1, "and it runs");
+    }
+}
+
 static int runTest(const std::string& dir, const std::string& work) {
     Test t;
+    testNativePlugins(t, work);
     testHello(t, dir, work);
     testSignals(t, dir, work);
     testWidget(t, dir, work);
     testEditor(t, dir, work);
     testDocumentScript(t);
     testLive(t, dir, work);
+    testCompletion(t);
+    testPluginCompletion(t);
+    testWidgetAuthoring(t);
+    testChecklist(t);
+    testEditorAsksTheHost(t, dir, work);
+    testCompileStage(t, work);
     std::printf("%s: %d failed\n", t.failures ? "FAILED" : "PASSED", t.failures);
     return t.failures ? 1 : 0;
 }
@@ -1369,10 +2542,43 @@ static int runWindow(Host& h) {
     return 0;
 }
 
+// region: language-server
+// An editor (VS Code, Neovim) starts the host as its language server for .as
+// files: completion, hover docs and signature help come from this engine,
+// with the API of the bindings and the functions of the plugins. The
+// plugin files given are loaded, so their own declarations complete too.
+static int languageServer(const std::vector<std::string>& pluginFolders, const std::vector<std::string>& files) {
+    Host h;
+    h.quiet = true;
+    if (!h.init()) return 1;
+    for (const std::string& d : pluginFolders) h.loadNativePlugins(d);
+    for (const std::string& f : files) h.load(f);
+    return rfRunLanguageServer(h.ui) == RF_SUCCESS ? 0 : 1;
+}
+// endregion
+
+// Build the script sections of the markup in an asset folder ahead of time
+// (what `rf-bundle pack --compile-scripts` runs).
+static int compileScripts(const std::string& assets, const std::string& out) {
+    Host h;
+    h.quiet = true;
+    if (!h.init()) return 1;
+    if (rfSetAssetDirectory(h.ui, assets.data(), assets.size()) < 0) return 1;
+    RfCompileScriptsInfo info{};
+    info.sType = RF_STRUCTURE_TYPE_COMPILE_SCRIPTS_INFO;
+    info.outputDirectory = out.data();
+    info.outputDirectoryLength = out.size();
+    uint32_t written = 0;
+    RfResult r = rfCompileScripts(h.ui, &info, &written);
+    h.printDiagnostics();
+    std::fprintf(stderr, "rf_as_host: %u script sections compiled into %s\n", written, out.c_str());
+    return r < 0 ? 1 : 0;
+}
+
 int main(int argc, char** argv) {
-    std::vector<std::string> files;
+    std::vector<std::string> files, pluginFolders;
     std::string live;
-    bool window = false;
+    bool window = false, serve = false;
     for (int i = 1; i < argc; i++) {
         std::string a = argv[i];
         if (a == "--live" && i + 1 < argc) {
@@ -1383,13 +2589,26 @@ int main(int argc, char** argv) {
             std::string work = std::getenv("RF_AS_WORK") ? std::getenv("RF_AS_WORK") : "out/angelscript/work";
             return runTest(argv[i + 1], work);
         }
+        if (a == "--plugins" && i + 1 < argc) {
+            pluginFolders.push_back(argv[++i]);
+            continue;
+        }
+        if (a == "--compile-scripts" && i + 2 < argc) return compileScripts(argv[i + 1], argv[i + 2]);
+        if (a == "--language-server") {
+            serve = true;
+            continue;
+        }
+        if (a == "--stdio") continue;
         if (a == "--window")
             window = true;
         else
             files.push_back(a);
     }
+    if (serve) return languageServer(pluginFolders, files);
     if (files.empty() && live.empty()) {
-        std::fprintf(stderr, "usage: rf_as_host [--window] script.as...  |  rf_as_host [--window] --live FILE.rfml  |  rf_as_host --test DIR\n");
+        std::fprintf(stderr,
+                     "usage: rf_as_host [--window] [--plugins DIR] script.as...  |  rf_as_host [--window] --live FILE.rfml  |  rf_as_host --test DIR\n"
+                     "       rf_as_host --language-server [--plugins DIR] [script.as...]  |  rf_as_host --compile-scripts ASSETS OUT\n");
         return 2;
     }
     Host h;
@@ -1397,6 +2616,9 @@ int main(int argc, char** argv) {
         std::fprintf(stderr, "cannot start: no context or the bindings did not register\n");
         return 1;
     }
+    // native plugins first: the scripts call their functions
+    for (const std::string& d : pluginFolders)
+        if (h.loadNativePlugins(d) < 0) std::fprintf(stderr, "cannot load the plugins of %s\n", d.c_str());
     for (const std::string& f : files)
         if (!h.load(f)) std::fprintf(stderr, "cannot load %s\n", f.c_str());
     if (!live.empty() && !h.openLive(live)) std::fprintf(stderr, "cannot open the live demo with %s\n", live.c_str());

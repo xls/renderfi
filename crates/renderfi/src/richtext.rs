@@ -144,11 +144,18 @@ impl Ui {
         out
     }
 
-    /// The selection of the edited field for the clipboard: its text, and
-    /// HTML when the text has styles or the field is rich. None when
-    /// nothing is selected (or in a password). The app puts them on the
-    /// clipboard (`text/plain;charset=utf-8` and `text/html`).
+    /// The selection for the clipboard, whatever holds it: the text of
+    /// the edited field (with HTML when the text has styles or the field
+    /// is rich; nothing for a password), else the selection of the focused
+    /// native widget that keeps one (the code editor), else the selected
+    /// plain text with the native widgets in it (a formula alone gives its
+    /// source and MathML). None when nothing is selected. An app that
+    /// serves the clipboard itself puts them there
+    /// (`text/plain;charset=utf-8` and `text/html`).
     pub fn copy_selection(&self) -> Option<Clip> {
+        if self.input.edit.is_none() {
+            return self.unedited_clip();
+        }
         let (n, a, b) = self.selection().filter(|&(n, a, b)| a < b && !self.is_password(n))?;
         let doc = self.doc_view(n);
         let rich = doc.slice_rich(a, b);

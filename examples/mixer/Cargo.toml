@@ -11,3 +11,7 @@ renderfi = { path = "../../crates/renderfi" }
 rf-app = { path = "../../crates/rf-app" }
 rf-platform = { path = "../../crates/rf-platform" }
 rf-audio = { path = "../../crates/rf-audio" }
+
+[dev-dependencies]
+# The checklist of native widgets (tests/native_contract.rs).
+rf-testkit = { path = "../../crates/rf-testkit" }

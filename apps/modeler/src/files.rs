@@ -1,4 +1,4 @@
-//! The File menu: New, Open, Save and Export OBJ with the system's file
+//! The File menu: New, Open, Save, Export OBJ and Export glTF with the system's file
 //! dialogs (rf-services), and loading files without blocking a frame.
 //!
 //! A file to open goes through the UI's asset loader (`Ui::load_file`):
@@ -10,6 +10,7 @@
 //! arrived.
 
 use crate::doc::{Doc, Mode};
+use mesh::animation::Target;
 use mesh::{Scene, Texture};
 use renderfi::{AssetEvent, AssetSink, AssetSource, Ui};
 use std::borrow::Cow;
@@ -45,14 +46,24 @@ fn url(path: &Path) -> String {
 /// A file that is being opened.
 struct Load {
     path: PathBuf,
-    /// Add to the scene (a file dropped on the outliner) instead of
-    /// replacing it (File > Open).
-    add: bool,
+    kind: LoadKind,
+}
+
+#[derive(Clone, Copy)]
+enum LoadKind {
+    /// A scene or a model. `add`: add to the scene (a file dropped on the
+    /// outliner) instead of replacing it (File > Open).
+    Scene { add: bool },
+    /// An image for a map of a material.
+    Image { material: usize, slot: mesh::MapSlot },
 }
 
 /// What the loader has to say about a finished or failed load.
 pub enum Loaded {
-    Opened(PathBuf),
+    /// A scene or model; `textured`: it has images to show.
+    Opened { path: PathBuf, textured: bool },
+    /// An image went into a material's map.
+    Image(PathBuf),
     Failed(String),
 }
 
@@ -72,8 +83,17 @@ impl Loader {
 
     /// Begin to open `path` (OBJ, glTF, GLB or a saved scene).
     pub fn open(&mut self, ui: &mut Ui, path: &Path, add: bool) {
+        self.start(ui, path, LoadKind::Scene { add });
+    }
+
+    /// Begin to read an image file into map `slot` of material `material`.
+    pub fn open_image(&mut self, ui: &mut Ui, path: &Path, material: usize, slot: mesh::MapSlot) {
+        self.start(ui, path, LoadKind::Image { material, slot });
+    }
+
+    fn start(&mut self, ui: &mut Ui, path: &Path, kind: LoadKind) {
         match ui.load_file(&url(path)) {
-            Ok(()) => self.loads.push(Load { path: path.to_path_buf(), add }),
+            Ok(()) => self.loads.push(Load { path: path.to_path_buf(), kind }),
             Err(e) => eprintln!("{e}"),
         }
     }
@@ -93,13 +113,29 @@ impl Loader {
         let mut done = Vec::new();
         let loads = std::mem::take(&mut self.loads);
         for load in loads {
+            if let LoadKind::Image { material, slot } = load.kind {
+                match self.arrived.get(&url(&load.path)) {
+                    None => self.loads.push(load),
+                    Some(Err(e)) => done.push(Loaded::Failed(e.clone())),
+                    Some(Ok(bytes)) => match image_texture(&load.path, bytes) {
+                        Ok(texture) => {
+                            crate::materials::set_map(doc, material, slot, texture);
+                            done.push(Loaded::Image(load.path));
+                        }
+                        Err(e) => done.push(Loaded::Failed(format!("{}: {e}", load.path.display()))),
+                    },
+                }
+                continue;
+            }
+            let add = matches!(load.kind, LoadKind::Scene { add: true });
             match self.import(ui, &load) {
                 // still waiting for a file
                 None => self.loads.push(load),
                 Some(Ok(scene)) => {
-                    doc.edit(if load.add { "undo.import" } else { "undo.open" }, |d| {
+                    let textured = scene.textures.iter().any(|t| !t.pixels.is_empty());
+                    doc.edit(if add { "undo.import" } else { "undo.open" }, |d| {
                         d.state.mode = Mode::Object;
-                        if load.add {
+                        if add {
                             merge(&mut d.state.scene, &scene);
                         } else {
                             d.state.scene = scene;
@@ -107,7 +143,7 @@ impl Loader {
                         }
                     });
                     doc.trim_caches();
-                    done.push(Loaded::Opened(load.path));
+                    done.push(Loaded::Opened { path: load.path, textured });
                 }
                 Some(Err(e)) => done.push(Loaded::Failed(format!("{}: {e}", load.path.display()))),
             }
@@ -167,6 +203,29 @@ impl Loader {
     }
 }
 
+/// An image file as a decoded texture, named after the file.
+pub fn image_texture(path: &Path, bytes: &[u8]) -> Result<Texture, String> {
+    let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let mut scene = Scene::new();
+    scene.add_texture(Texture { name, encoded: bytes.to_vec(), mime: mime_of(bytes).to_string(), ..Texture::default() });
+    decode_textures(&mut scene);
+    let texture = (*scene.textures[0]).clone();
+    if texture.pixels.is_empty() {
+        return Err("the image cannot be read".to_string());
+    }
+    Ok(texture)
+}
+
+/// The image type of a file from its first bytes.
+fn mime_of(bytes: &[u8]) -> &'static str {
+    match bytes {
+        [0x89, b'P', b'N', b'G', ..] => "image/png",
+        [0xff, 0xd8, ..] => "image/jpeg",
+        [b'R', b'I', b'F', b'F', _, _, _, _, b'W', b'E', b'B', b'P', ..] => "image/webp",
+        _ => "",
+    }
+}
+
 /// Decode the PNG and JPEG images a file brought (the mesh crate keeps
 /// the encoded bytes; decoding is the app's job, with rf-image).
 pub fn decode_textures(scene: &mut Scene) {
@@ -195,22 +254,56 @@ fn unpremultiply(p: u32) -> u32 {
     (a << 24) | ch(16) | ch(8) | ch(0)
 }
 
-/// Add the objects of `from` to `scene`, keeping their hierarchy. The
-/// new objects are selected.
+/// Add the objects of `from` to `scene`, keeping their hierarchy, with
+/// their images, materials, skins and animations (the indices and object
+/// ids are moved to the new places). The new objects are selected; the
+/// added animations do not change which one is active, unless there was
+/// none.
 pub fn merge(scene: &mut Scene, from: &Scene) {
     let first_texture = scene.textures.len();
     scene.textures.extend(from.textures.iter().cloned());
+    let first_material = scene.materials.len();
+    for m in &from.materials {
+        let mut m = m.clone();
+        m.name = scene.unique_material_name(&m.name);
+        m.maps_mut().for_each(|t| t.image += first_texture);
+        scene.add_material(m);
+    }
+    let first_skin = scene.skins.len();
     scene.clear_selection();
     let mut ids = HashMap::new();
     for (id, _) in from.hierarchy() {
         let Some(source) = from.get(id) else { continue };
         let mut object = source.clone();
         object.name = scene.unique_name(&object.name);
-        object.material.texture = object.material.texture.map(|t| t + first_texture);
+        object.material = object.material.map(|m| m + first_material);
+        if let Some(skin) = &mut object.skin {
+            skin.skin += first_skin;
+        }
         let parent = source.parent().and_then(|p| ids.get(&p).copied());
         let new = scene.add(object, parent);
         ids.insert(id, new);
         scene.select(new, true);
+    }
+    let moved = |id: mesh::ObjectId| ids.get(&id).copied().unwrap_or(mesh::ObjectId(u32::MAX));
+    for skin in &from.skins {
+        let mut skin = skin.clone();
+        skin.joints.iter_mut().for_each(|j| *j = moved(*j));
+        scene.skins.push(skin);
+    }
+    for a in &from.animations {
+        let mut a = a.clone();
+        a.name = scene.unique_animation_name(&a.name);
+        for c in &mut a.channels {
+            c.target = match c.target {
+                Target::Object(id) => Target::Object(moved(id)),
+                Target::Material(m) => Target::Material(m + first_material),
+            };
+        }
+        scene.animations.push(a);
+    }
+    if scene.active_animation.is_none() && !from.animations.is_empty() {
+        scene.active_animation = Some(scene.animations.len() - from.animations.len() + from.active_animation.unwrap_or(0));
     }
 }
 
@@ -219,8 +312,11 @@ pub struct Dialogs {
     pub services: rf_services::Services,
     pub parent: rf_services::ParentWindow,
     open: Option<rf_services::RequestId>,
+    /// The dialog for an image of a material's map.
+    image: Option<(rf_services::RequestId, usize, mesh::MapSlot)>,
     save: Option<rf_services::RequestId>,
     export: Option<rf_services::RequestId>,
+    export_gltf: Option<rf_services::RequestId>,
     /// The last "saved" notification and the file it is about.
     saved: Option<(rf_services::RequestId, PathBuf)>,
     /// The profiler's Save, Load and Export JSON.
@@ -229,7 +325,7 @@ pub struct Dialogs {
 
 impl Dialogs {
     pub fn new(services: rf_services::Services, parent: rf_services::ParentWindow) -> Dialogs {
-        Dialogs { services, parent, open: None, save: None, export: None, saved: None, profiler: None }
+        Dialogs { services, parent, open: None, image: None, save: None, export: None, export_gltf: None, saved: None, profiler: None }
     }
 
     fn dialog(&self, title: &str) -> rf_services::FileDialog {
@@ -239,6 +335,12 @@ impl Dialogs {
     pub fn open(&mut self) {
         let d = self.dialog("Open a scene or a model").filter("3D files", &["*.rfscene", "*.obj", "*.gltf", "*.glb"]).filter("All files", &["*"]);
         self.open = Some(self.services.open_files(&d));
+    }
+
+    /// Choose an image for map `slot` of material `material`.
+    pub fn open_image(&mut self, material: usize, slot: mesh::MapSlot) {
+        let d = self.dialog("Choose an image").filter("Images", &["*.png", "*.jpg", "*.jpeg", "*.webp"]).filter("All files", &["*"]);
+        self.image = Some((self.services.open_files(&d), material, slot));
     }
 
     pub fn save(&mut self) {
@@ -251,8 +353,15 @@ impl Dialogs {
         self.export = Some(self.services.save_file(&d));
     }
 
-    fn written(&mut self, path: &Path, text: String, title: &str) {
-        if let Err(e) = std::fs::write(path, text) {
+    /// Export as a binary glTF file (materials, images, skins and
+    /// animations go with it: mesh::gltf_export).
+    pub fn export_gltf(&mut self) {
+        let d = self.dialog("Export as glTF").filter("glTF binary", &["*.glb"]).name("scene.glb");
+        self.export_gltf = Some(self.services.save_file(&d));
+    }
+
+    fn written(&mut self, path: &Path, bytes: impl AsRef<[u8]>, title: &str) {
+        if let Err(e) = std::fs::write(path, bytes) {
             eprintln!("cannot write {}: {e}", path.display());
             return;
         }
@@ -279,9 +388,19 @@ impl Dialogs {
                         loader.open(ui, path, false);
                     }
                 }
+                Event::Files { request, paths } if self.image.is_some_and(|i| i.0 == request) => {
+                    if let (Some(path), Some((_, material, slot))) = (paths.first(), self.image.take()) {
+                        loader.open_image(ui, path, material, slot);
+                    }
+                }
                 Event::Files { request, paths } if Some(request) == self.save => {
                     if let Some(path) = paths.first() {
                         self.written(path, doc.scene().save(), "Scene saved");
+                    }
+                }
+                Event::Files { request, paths } if Some(request) == self.export_gltf => {
+                    if let Some(path) = paths.first() {
+                        self.written(path, mesh::gltf_export::export_glb(doc.scene()), "glTF exported");
                     }
                 }
                 Event::Files { request, paths } if Some(request) == self.export => {

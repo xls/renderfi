@@ -84,9 +84,27 @@ enum StructureType {
     RF_STRUCTURE_TYPE_NODE_GRAPH_VIEW_INFO = 56,
     RF_STRUCTURE_TYPE_NODE_GRAPH_VIEW = 57,
     RF_STRUCTURE_TYPE_NODE_GRAPH_POINT_INFO = 58,
-    RF_STRUCTURE_TYPE_SIGNAL_WRITE = 59,
-    RF_STRUCTURE_TYPE_WATCH_INFO = 60,
-    RF_STRUCTURE_TYPE_SIGNAL_CHANGE = 61,
+    RF_STRUCTURE_TYPE_MOTION_INFO = 59,
+    RF_STRUCTURE_TYPE_NATIVE_WIDGET_SELECT_INFO = 60,
+    RF_STRUCTURE_TYPE_CLIPBOARD_CONTENT = 61,
+    RF_STRUCTURE_TYPE_PLUGIN_CONTEXT = 62,
+    RF_STRUCTURE_TYPE_PLUGIN_INFO = 63,
+    RF_STRUCTURE_TYPE_PLUGIN_LOAD_INFO = 64,
+    RF_STRUCTURE_TYPE_PLUGIN_STATE = 65,
+    RF_STRUCTURE_TYPE_FUNCTION_INFO = 66,
+    RF_STRUCTURE_TYPE_TEXT_PROVIDER_INFO = 67,
+    RF_STRUCTURE_TYPE_IMAGE_PROVIDER_INFO = 68,
+    RF_STRUCTURE_TYPE_SCRIPT_QUERY = 69,
+    RF_STRUCTURE_TYPE_SCRIPT_ANSWER = 70,
+    RF_STRUCTURE_TYPE_SCRIPT_COMPILE_INFO = 71,
+    RF_STRUCTURE_TYPE_SCRIPT_ARTIFACT = 72,
+    RF_STRUCTURE_TYPE_CODE_EDITOR_SCRIPT_INFO = 73,
+    RF_STRUCTURE_TYPE_COMPILE_SCRIPTS_INFO = 74,
+    RF_STRUCTURE_TYPE_WIDGET_CHECK_INFO = 75,
+    RF_STRUCTURE_TYPE_WIDGET_PROBLEM = 76,
+    RF_STRUCTURE_TYPE_SIGNAL_WRITE = 77,
+    RF_STRUCTURE_TYPE_WATCH_INFO = 78,
+    RF_STRUCTURE_TYPE_SIGNAL_CHANGE = 79,
 }
 
 // Kind of an RfInputEvent.
@@ -111,6 +129,9 @@ enum InputType {
     RF_INPUT_SCROLL_END = 17,
     RF_INPUT_MOMENTUM_BEGIN = 18,
     RF_INPUT_MOMENTUM_END = 19,
+    RF_INPUT_PINCH_BEGIN = 20,
+    RF_INPUT_PINCH = 21,
+    RF_INPUT_PINCH_END = 22,
 }
 
 // How rfScrollTo and rfScrollIntoView move the view.
@@ -173,6 +194,38 @@ enum ActionEvent {
     RF_ACTION_ERROR = 19,
     RF_ACTION_TIMER = 20,
     RF_ACTION_NET = 21,
+    RF_ACTION_PAN_START = 22,
+    RF_ACTION_PAN = 23,
+    RF_ACTION_PAN_END = 24,
+    RF_ACTION_PAN_CANCEL = 25,
+    RF_ACTION_SWIPE = 26,
+    RF_ACTION_TAP = 27,
+    RF_ACTION_DOUBLE_TAP = 28,
+    RF_ACTION_LONG_PRESS = 29,
+    RF_ACTION_PINCH_START = 30,
+    RF_ACTION_PINCH = 31,
+    RF_ACTION_PINCH_END = 32,
+    RF_ACTION_ROTATE_START = 33,
+    RF_ACTION_ROTATE = 34,
+    RF_ACTION_ROTATE_END = 35,
+    RF_ACTION_MOTION_END = 36,
+}
+
+// How rfSetMotion moves a value.
+enum MotionKind {
+    RF_MOTION_KIND_SET = 0,
+    RF_MOTION_KIND_SPRING = 1,
+    RF_MOTION_KIND_DECAY = 2,
+    RF_MOTION_KIND_SNAP = 3,
+}
+
+// What value of a node rfSetMotion drives. Each is drawn on top of the node's CSS transform and opacity; no style and no layout work is done.
+enum MotionChannel {
+    RF_MOTION_CHANNEL_TRANSLATE_X = 0,
+    RF_MOTION_CHANNEL_TRANSLATE_Y = 1,
+    RF_MOTION_CHANNEL_SCALE = 2,
+    RF_MOTION_CHANNEL_ROTATE = 3,
+    RF_MOTION_CHANNEL_OPACITY = 4,
 }
 
 // Kind of an RfValue.
@@ -277,6 +330,27 @@ enum WidgetEventType {
     RF_WIDGET_EVENT_FOCUS_OUT = 11,
     RF_WIDGET_EVENT_FRAME = 12,
     RF_WIDGET_EVENT_ACCESS_ACTION = 13,
+    RF_WIDGET_EVENT_COMMAND = 14,
+    RF_WIDGET_EVENT_DROP_OVER = 15,
+    RF_WIDGET_EVENT_DROP_LEAVE = 16,
+    RF_WIDGET_EVENT_DROP = 17,
+}
+
+// An edit command (RF_WIDGET_EVENT_COMMAND).
+enum EditCommand {
+    RF_EDIT_COMMAND_COPY = 0,
+    RF_EDIT_COMMAND_CUT = 1,
+    RF_EDIT_COMMAND_PASTE = 2,
+    RF_EDIT_COMMAND_SELECT_ALL = 3,
+    RF_EDIT_COMMAND_UNDO = 4,
+    RF_EDIT_COMMAND_REDO = 5,
+}
+
+// What a native widget offers the user to select and copy (RfNativeWidgetSelectInfo). The engine does the rest for every widget: it reads user-select, starts the selection on a press, paints it and copies it.
+enum WidgetSelectKind {
+    RF_WIDGET_SELECT_NONE = 0,
+    RF_WIDGET_SELECT_WHOLE = 1,
+    RF_WIDGET_SELECT_OWN = 2,
 }
 
 // What a field of a property schema holds, and so which editor a property grid gives it.
@@ -540,6 +614,57 @@ enum Severity {
     RF_SEVERITY_ERROR = 2,
 }
 
+// When a script section runs, in the words of the web.
+enum ScriptTiming {
+    RF_SCRIPT_TIMING_NOW = 0,
+    RF_SCRIPT_TIMING_DEFER = 1,
+    RF_SCRIPT_TIMING_ASYNC = 2,
+}
+
+// What a completion item of a script host is: its icon in the list.
+enum ScriptItemKind {
+    RF_SCRIPT_ITEM_TEXT = 0,
+    RF_SCRIPT_ITEM_KEYWORD = 1,
+    RF_SCRIPT_ITEM_FUNCTION = 2,
+    RF_SCRIPT_ITEM_METHOD = 3,
+    RF_SCRIPT_ITEM_FIELD = 4,
+    RF_SCRIPT_ITEM_PROPERTY = 5,
+    RF_SCRIPT_ITEM_VARIABLE = 6,
+    RF_SCRIPT_ITEM_TYPE = 7,
+    RF_SCRIPT_ITEM_INTERFACE = 8,
+    RF_SCRIPT_ITEM_ENUM = 9,
+    RF_SCRIPT_ITEM_ENUM_MEMBER = 10,
+    RF_SCRIPT_ITEM_CONSTANT = 11,
+    RF_SCRIPT_ITEM_NAMESPACE = 12,
+    RF_SCRIPT_ITEM_SNIPPET = 13,
+}
+
+// What an RfScriptAnswer gives.
+enum ScriptAnswerKind {
+    RF_SCRIPT_ANSWER_ITEM = 0,
+    RF_SCRIPT_ANSWER_HOVER = 1,
+    RF_SCRIPT_ANSWER_SIGNATURE = 2,
+}
+
+// What a compile callback is asked to do.
+enum ScriptCompileMode {
+    RF_SCRIPT_COMPILE_SOURCE = 0,
+    RF_SCRIPT_COMPILE_CACHED = 1,
+}
+
+// A rule of the checklist of native widgets (rfCheckNativeWidgets).
+enum WidgetRule {
+    RF_WIDGET_RULE_SCREEN_READER = 0,
+    RF_WIDGET_RULE_TAB = 1,
+    RF_WIDGET_RULE_TAB_OUT = 2,
+    RF_WIDGET_RULE_FOCUS_RING = 3,
+    RF_WIDGET_RULE_DISABLED = 4,
+    RF_WIDGET_RULE_USER_SELECT = 5,
+    RF_WIDGET_RULE_COPY = 6,
+    RF_WIDGET_RULE_CURSOR = 7,
+    RF_WIDGET_RULE_NONE = 8,
+}
+
 // How a draw is lit.
 enum Shade {
     RF_SHADE_FLAT = 0,
@@ -705,6 +830,8 @@ typedef uint FeatureFlags;
 typedef uint AppFlags;
 typedef uint ToolFlags;
 typedef uint GridColumnFlags;
+typedef uint PluginLoadFlags;
+typedef uint ImageProviderFlags;
 typedef uint FetchFlags;
 typedef uint Atom;
 typedef uint TypeId;
@@ -773,6 +900,8 @@ const ToolFlags RF_TOOL_EDITOR_BIT = 4;
 const GridColumnFlags RF_GRID_COLUMN_READ_ONLY_BIT = 1;
 const GridColumnFlags RF_GRID_COLUMN_NOT_SORTABLE_BIT = 2;
 const GridColumnFlags RF_GRID_COLUMN_THOUSANDS_BIT = 4;
+const PluginLoadFlags RF_PLUGIN_LOAD_COPY_BIT = 1;
+const ImageProviderFlags RF_IMAGE_PROVIDER_FIRST_BIT = 1;
 const FetchFlags RF_FETCH_STREAM_BIT = 1;
 const FetchFlags RF_FETCH_NO_REDIRECTS_BIT = 2;
 const FetchFlags RF_FETCH_NO_COOKIES_BIT = 4;
@@ -928,6 +1057,12 @@ class Context {
     void scrollIntoView(Node node, ScrollAlign block, ScrollAlign inlineAlign, ScrollBehavior behavior);
     // End the CSS transitions of a node now (like finish() of Web Animations). The changes made before the node is styled again start no transition: the node shows its new values at once. Later changes use the transitions again. For a value that code sets from a layout, where the first value is a place and not a move (an indicator put over the chosen tab). The same as Ui::finish_transitions in Rust.
     void finishTransitions(Node node);
+    // Move one value of a node (its x or y offset, scale, turn or opacity) by a spring, a decay or a snap, or set it now. It is drawn on top of the node's CSS transform and opacity, without style or layout work, and moves the hit area too. A new motion of the same value replaces the running one and keeps its speed when velocity is 0 and the kind is SPRING. The same as Ui::set_motion in Rust.
+    void setMotion(const MotionInfo &in info);
+    // The value of a channel of a node now, and whether a motion still moves it. A node without motions has 0 offsets and turn, and scale and opacity 1.
+    void getMotionValue(Node node, MotionChannel channel, float &out value, bool &out moving);
+    // Send the pointer's moves, its release and the click to this node until the button goes up, wherever the pointer is (like setPointerCapture on the web). The null node ends the capture. A capture ends by itself when the button goes up or the system takes the pointer.
+    void setPointerCapture(Node node);
     // After RF_INPUT_DROP_ENTER and RF_INPUT_DROP_MOVE: the MIME type that the node under the drag takes (its on-drop and drop-accept). Accept the platform's drag in it; RF_EMPTY means refuse. The text is valid until the next rfAcceptDrop call.
     string acceptDrop();
     // The caret of the edited text field, or the area the focused native widget gave with rfWidgetSetImeArea (window coordinates, logical px), for the IME candidate window. RF_EMPTY when there is none.
@@ -1156,10 +1291,24 @@ class Context {
     void reportScriptDiagnostic(Script script, const ScriptDiagnostic &in diagnostic);
     // The problems of a section since its last load or reload, with places in the section's text (what an editor that shows the text marks in its gutter). Two-call idiom: pass NULL to get the count, then an array.
     array<ScriptDiagnostic>@ getScriptDiagnostics(Script script);
+    // Keep the artifacts of script hosts with a compile stage in this folder too (made when the first one is written), so that the next start of the app takes them from there and compiles nothing. Empty: in memory only.
+    void setScriptCacheDirectory(const string &in path);
+    // Build the script sections of every markup file of the assets (rfSetAssetDirectory) ahead of time, with the registered hosts whose compile stage gives bytes, and write the artifacts to a folder: what `rf-bundle pack --compile-scripts` runs for a release build. An app that loads the bundle starts them from there and compiles nothing. pCount gets the number of files written. RF_ERROR_PARSE when a section does not build (rfNextDiagnostic says where); the others are written.
+    uint compileScripts(const CompileScriptsInfo &in info);
+    // Let the script host of the code a code editor shows answer the editor's requests: the completion list, the doc beside it and on hover, and signature help come from its complete, hover and signature callbacks. rfCodeEditorNextEvent answers the requests before it gives the events to the app. A script of 0 and an empty file detach the editor. RF_EMPTY when no host takes the code.
+    bool codeEditorAttachScript(Node node, const CodeEditorScriptInfo &in info);
     // Start a timer: after intervalMs an RF_ACTION_TIMER action with this name comes from rfNextAction (rfUpdate queues it; rfRun wakes up for it). repeat: again every intervalMs until rfCancelTimer. A timer with the same name is replaced.
     void setTimer(const string &in name, uint intervalMs, bool repeat);
     // Stop the timer with this name. RF_EMPTY when there is none.
     bool cancelTimer(const string &in name);
+    // Load the plugins of a folder or of one manifest: read each manifest, open its library, look up rf_plugin_<name>_install and call it with a new owner current. A plugin that fails is skipped with an error diagnostic (rfNextDiagnostic) that names the manifest; the others load. A plugin whose name is loaded already is skipped. A library is never closed (see rfUnloadPlugin). RF_ERROR_IO when the path is not there; RF_ERROR_FEATURE_NOT_PRESENT on a system that cannot load libraries (the web).
+    uint loadPlugins(const PluginLoadInfo &in info);
+    // Unload a plugin: its uninstall, then its owner is destroyed (its nodes, types, providers and functions go). Its library stays loaded until the process ends: the render thread and the image workers may still run its code for a moment. RF_EMPTY when no plugin has that name.
+    bool unloadPlugin(const string &in name);
+    // Hot reload a plugin: open its library file again (a plugin that is linked into the app: the same code) and call install with reload set, between rfBeginOwnerReload and rfEndOwnerReload. What install registers again stays in place, with the new code; the rest goes. The file is opened from a copy, so the new build runs; the old library stays loaded until the process ends. When the new library cannot be opened or install fails, the old code stays and the error is returned. RF_ERROR_INVALID_ARGUMENT when no plugin has that name.
+    void reloadPlugin(const string &in name);
+    // The plugins that are loaded, in the order they were loaded. Two-call idiom: pass NULL to get the count, then an array.
+    array<PluginState>@ enumeratePlugins();
     // Keep a mesh under a name for the draws of rfSetTargetScene. The same name again replaces it (scenes set before keep the old one). The data is copied.
     void createMesh(const string &in name, const array<MeshVertex>@+ vertices, const array<uint>@+ indices);
     // Forget a mesh. Scenes set before keep it until they are replaced. RF_EMPTY when there is no mesh of that name.
@@ -1282,8 +1431,14 @@ class Widget {
     void moveChild(uint index, const ChildPlacement &in placement);
     // rfChildrenSetSpace between layouts.
     void setChildSpace(const ChildSpace &in space);
-    // Take the keyboard focus.
+    // Take the keyboard focus. Not needed for a press: the engine gives the focus to a widget that Tab stops at (focusable, or an on-click or on-key handler) before the widget gets the press. Refused for a widget that takes no input (disabled, inert, outside the open modal).
     void focus();
+    // Give content to the clipboard. In the copy callback (RfWidgetCopyFn): this is what the widget gives. In an event (RF_WIDGET_EVENT_COMMAND with copy or cut): the host puts it on the clipboard after the event; nothing happens when the app serves the clipboard keys itself (rfSetClipboardKeys off). The texts are copied.
+    void setClipboard(const ClipboardContent &in content);
+    // Ask for the text of the clipboard (RF_WIDGET_EVENT_COMMAND with paste): it comes as RF_WIDGET_EVENT_TEXT while the widget has the focus. Nothing happens when the app serves the clipboard keys itself.
+    void requestPaste();
+    // In paint: draw the focus ring around a part of the widget (the active cell, the focused key) when the focus shows (RfWidgetState.focusVisible); else nothing is drawn. The ring is the skin's: the color --focus-ring (else --accent), the width --focus-ring-width (else 2). For a ring around the whole node use CSS (:focus-visible). The engine paints the widget again when it gets or loses the focus.
+    bool paintFocusRing(Painter@ painter, const Rect &in rect, float radius);
     // Send an action to the app: rfNextAction returns it with RF_ACTION_EMIT, this name and payload.
     void emit(const string &in name, const Value &in payload);
     // Send an action to the app: rfNextAction returns it with RF_ACTION_EMIT, this name and payload.
@@ -1627,9 +1782,38 @@ class Action {
     Value payload;
     // The event as text ('click', 'drag-start', or a widget's own: 'preview', 'close', 'cell-edit'). It tells apart the events that come as RF_ACTION_EMIT. Valid for the process lifetime.
     string eventName;
+    // Pan and swipe actions: the speed of the pointer in logical pixels per second (pan-end: when it went up), else 0.
+    float vx;
+    float vy;
     Action();
     Action(const Action &in other);
     Action &opAssign(const Action &in other);
+}
+
+// A motion for rfSetMotion: one value of one node moves by a spring, a decay or a snap, or jumps. Zero it, set sType, node, channel and kind, then what the kind needs. stiffness and damping 0 take the defaults (170 and 26).
+class MotionInfo {
+    // The node that moves.
+    Node node;
+    MotionChannel channel;
+    MotionKind kind;
+    // SET and SPRING: the value to go to.
+    float to;
+    // The start speed, units per second (px/s, degrees/s, or per second for scale and opacity).
+    float velocity;
+    // SPRING and SNAP: how hard the spring pulls. 0: 170.
+    float stiffness;
+    // SPRING and SNAP: how much it slows down; damping below 2 * sqrt(stiffness) swings past the goal. 0: 26.
+    float damping;
+    // Start from `from` instead of the value now.
+    bool hasFrom;
+    float from_;
+    // SNAP: the values it may rest at.
+    array<float>@ points;
+    // When the motion comes to rest: an action with this name and the event RF_ACTION_MOTION_END. NULL or empty: none.
+    string actionName;
+    MotionInfo();
+    MotionInfo(const MotionInfo &in other);
+    MotionInfo &opAssign(const MotionInfo &in other);
 }
 
 // One named value of a data list row.
@@ -1715,6 +1899,10 @@ class WidgetEvent {
     double time;
     // The id given to rfAccessBegin.
     uint64 accessId;
+    // RF_WIDGET_EVENT_COMMAND: the command.
+    EditCommand command;
+    // RF_WIDGET_EVENT_DROP: the dropped bytes, valid during the callback.
+    array<uint8>@ data;
     WidgetEvent();
     WidgetEvent(const WidgetEvent &in other);
     WidgetEvent &opAssign(const WidgetEvent &in other);
@@ -1742,6 +1930,10 @@ class WidgetState {
     bool bold;
     // Computed font-family is monospace.
     bool monospace;
+    // The focus is on the node and it shows (CSS :focus-visible): it came from the keyboard or from code, not from a press. rfWidgetPaintFocusRing draws the ring by this.
+    bool focusVisible;
+    // The node is disabled or inert, or below such a node. The engine gives such a widget no input; CSS dims it (:disabled). For paint: leave out what only a live widget shows.
+    bool disabled;
     WidgetState();
 }
 
@@ -1780,6 +1972,17 @@ class TextLine {
     // Without trailing spaces.
     float width;
     TextLine();
+}
+
+// What a native widget gives the clipboard (rfWidgetSetClipboard).
+class ClipboardContent {
+    // The plain text (UTF-8).
+    string text;
+    // A richer form as HTML (text/html next to the text), or NULL.
+    string html;
+    ClipboardContent();
+    ClipboardContent(const ClipboardContent &in other);
+    ClipboardContent &opAssign(const ClipboardContent &in other);
 }
 
 // One row of a data list: a key unique in the list, and its fields.
@@ -2504,6 +2707,8 @@ class ScriptInfo {
     bool external_;
     // The host has it loaded. 0 after a load that failed, until a reload builds.
     bool running;
+    // When it runs: <script>, <script defer> or <script async>.
+    ScriptTiming timing;
     ScriptInfo();
     ScriptInfo(const ScriptInfo &in other);
     ScriptInfo &opAssign(const ScriptInfo &in other);
@@ -2523,6 +2728,165 @@ class ScriptDiagnostic {
     ScriptDiagnostic();
     ScriptDiagnostic(const ScriptDiagnostic &in other);
     ScriptDiagnostic &opAssign(const ScriptDiagnostic &in other);
+}
+
+// A question of a code editor or a language server about a place in script code. Valid during the callback.
+class ScriptQuery {
+    // The section the code is, or 0 for a script file.
+    Script script;
+    // The MIME type of the code.
+    string type;
+    // The file the code is in: the markup file or src file of a section, the path of a script file. Empty when it is not known.
+    string file;
+    // The whole text as the editor has it now. It may differ from the code that runs.
+    string text;
+    // The place: a byte offset into text.
+    uint64 offset;
+    // The character that asked ('.', '(', ','), or 0.
+    uint trigger;
+    ScriptQuery();
+    ScriptQuery(const ScriptQuery &in other);
+    ScriptQuery &opAssign(const ScriptQuery &in other);
+}
+
+// An answer to an RfScriptQuery, for rfAnswerScriptQuery. The library copies the strings.
+class ScriptAnswer {
+    ScriptAnswerKind kind;
+    // ITEM: the icon.
+    ScriptItemKind itemKind;
+    // ITEM: the text in the list. SIGNATURE: the declaration.
+    string label;
+    // ITEM: a short text at the right of the item (a type, a declaration).
+    string detail;
+    // ITEM: what goes in; empty: the label.
+    string insert;
+    // The doc, as Markdown-like rich text: a line is a paragraph, a line that starts with # is a heading, - a list item, three backticks start and end a code block; in a line `code`, **bold** and *italic*.
+    string doc;
+    // ITEM: where the text that the item replaces starts, in bytes of the query's text (it ends at the query's offset; the items of one list share it). HOVER: where the thing starts.
+    uint64 start;
+    // HOVER: where the thing ends.
+    uint64 end;
+    // ITEM: the caret goes this many bytes before the end of the inserted text (into the body of a method).
+    uint caretBack;
+    // SIGNATURE: where each parameter is in label, in bytes: its start and its end, two numbers per parameter.
+    array<uint>@ paramRanges;
+    // SIGNATURE: the parameter the place is in, from 0.
+    uint activeParam;
+    ScriptAnswer();
+    ScriptAnswer(const ScriptAnswer &in other);
+    ScriptAnswer &opAssign(const ScriptAnswer &in other);
+}
+
+// What a compile callback builds. Valid during the callback.
+class ScriptCompileInfo {
+    ScriptCompileMode mode;
+    // The section, or 0 for a build ahead of time (rfCompileScripts).
+    Script script;
+    // The MIME type.
+    string type;
+    // The text.
+    string source;
+    // The markup file or the src file the text is in. Empty: markup given in code.
+    string file;
+    // The line of file where the text starts, from 1. Give it to the compiler, so that the lines of what it makes are lines of the file.
+    uint line;
+    // The column where the text starts, from 1.
+    uint column;
+    // CACHED: the bytes an earlier build gave; else NULL.
+    array<uint8>@ cached;
+    ScriptCompileInfo();
+    ScriptCompileInfo(const ScriptCompileInfo &in other);
+    ScriptCompileInfo &opAssign(const ScriptCompileInfo &in other);
+}
+
+// What a compile callback made. The library reads it when the callback returns and copies the bytes and the problems at once: keep them valid until then (a buffer of the thread works).
+class ScriptArtifact {
+    // SOURCE: the artifact as bytes for the cache, or NULL when it cannot be kept.
+    array<uint8>@ data;
+    // The problems of a text that does not build, with places in the text (line and column from 1). They become diagnostics of the section, as from load. NULL when there are none.
+    array<ScriptDiagnostic>@ diagnostics;
+    ScriptArtifact();
+    ScriptArtifact(const ScriptArtifact &in other);
+    ScriptArtifact &opAssign(const ScriptArtifact &in other);
+}
+
+// What rfCompileScripts builds ahead of time.
+class CompileScriptsInfo {
+    // The folder the artifacts are written to, as KEY.rfsc files. The bundle tool packs them under rf-script-cache/ (SCRIPT_CACHE_FOLDER).
+    string outputDirectory;
+    CompileScriptsInfo();
+    CompileScriptsInfo(const CompileScriptsInfo &in other);
+    CompileScriptsInfo &opAssign(const CompileScriptsInfo &in other);
+}
+
+// The script code a code editor shows, for rfCodeEditorAttachScript.
+class CodeEditorScriptInfo {
+    // A script section, or 0.
+    Script script;
+    // Or a script file of a host: its extension picks the host (RfScriptHostInfo.extensions). The host gets the path as it is.
+    string file;
+    CodeEditorScriptInfo();
+    CodeEditorScriptInfo(const CodeEditorScriptInfo &in other);
+    CodeEditorScriptInfo &opAssign(const CodeEditorScriptInfo &in other);
+}
+
+// A rule a native widget type breaks.
+class WidgetProblem {
+    // The node type.
+    string type;
+    WidgetRule rule;
+    // What is wrong and what to do.
+    string message;
+    WidgetProblem();
+    WidgetProblem(const WidgetProblem &in other);
+    WidgetProblem &opAssign(const WidgetProblem &in other);
+}
+
+// Where rfLoadPlugins finds plugins.
+class PluginLoadInfo {
+    // A folder (each *.rfplugin manifest in it and in its direct subfolders), or one manifest file.
+    string path;
+    PluginLoadFlags flags;
+    PluginLoadInfo();
+    PluginLoadInfo(const PluginLoadInfo &in other);
+    PluginLoadInfo &opAssign(const PluginLoadInfo &in other);
+}
+
+// A plugin that is loaded. The strings are valid until the next rfEnumeratePlugins.
+class PluginState {
+    string name;
+    string version;
+    // The manifest; empty for a plugin that is linked into the app.
+    string path;
+    // The widget types it adds, separated by commas.
+    string widgets;
+    // The providers it adds, separated by commas.
+    string providers;
+    Owner owner;
+    // 1: loaded from a library file; 0: linked into the app.
+    bool dynamic;
+    PluginState();
+    PluginState(const PluginState &in other);
+    PluginState &opAssign(const PluginState &in other);
+}
+
+// One glyph of a shaped run (RfTextShapeFn).
+class ShapedGlyph {
+    uint glyph;
+    // How many characters of the run it stands for: 1, more for a ligature.
+    uint count;
+    ShapedGlyph();
+    ShapedGlyph(uint glyph, uint count);
+}
+
+// An image in memory: straight alpha 0xAARRGGBB pixels, rows top to bottom.
+class ImageData {
+    uint width;
+    uint height;
+    array<uint>@ pixels;
+    ImageData();
+    ImageData(const ImageData &in other);
+    ImageData &opAssign(const ImageData &in other);
 }
 
 // One vertex of a mesh (rfCreateMesh).
@@ -2956,15 +3320,15 @@ class StringSignal {
 interface NativeWidget {
     // The content size the widget wants. CSS width/height win over it. Return 0 for no size of its own. Results are cached until a layout property changes or rfWidgetRequestLayout.
     bool measure(Widget@ widget, float availableWidth, float availableHeight, float &out width, float &out height);
-    // Draw the widget with the rfPaint functions. The result is cached: called again only after rfWidgetRequestRepaint or when the size, scale, style or a property changed.
+    // Draw the widget with the rfPaint functions. The result is cached: called again only after rfWidgetRequestRepaint or when the size, scale, style or a property changed. The engine paints it again when it gets or loses the focus. A ring around the whole node is CSS (:focus-visible); for a ring around a part use rfWidgetPaintFocusRing. CSS dims a disabled widget: leave out only what a live widget shows, such as a caret (RfWidgetState.disabled).
     void paint(Widget@ widget, Painter@ painter);
-    // Input for the widget. Return 1 when the event was used.
+    // Input for the widget. Return 1 when the event was used. The engine does this before the widget sees an event, so the widget does not: a press gives the focus to a widget that Tab stops at (no rfWidgetFocus); Tab and Shift+Tab move the focus (return 0 for them); a widget that is disabled, inert or outside the open modal gets no input; copy, cut, paste, select all, undo and redo come as RF_WIDGET_EVENT_COMMAND from the keys of the platform (no key table); user-select decides whether a press selects.
     bool event(Widget@ widget, const WidgetEvent &in event);
-    // The cursor keyword (an atom, e.g. of 'grab') at a local position, or 0 for the node's cursor property.
+    // The cursor keyword (an atom, e.g. of 'grab') at a local position, or 0 for the node's cursor property. Only for a part that needs another cursor: the engine shows the node's CSS cursor, the text cursor over text the user may select, and not-allowed for a disabled widget.
     Atom cursor(float x, float y);
     // Properties of the node changed (markup, data bindings, rfSetProperty from any thread). The widget is painted again after this.
     void propsChanged(Widget@ widget, const array<Atom>@ changed);
-    // Describe the parts inside the widget (cells, graph nodes) with the rfAccess functions.
+    // Describe the parts inside the widget (cells, graph nodes) with the rfAccess functions. The node itself is in the accessibility tree already, with its role, its name (label) and its states such as disabled and focused: give it a role and a label default, and describe here only what is inside.
     void access(Widget@ widget, AccessBuilder@ builder);
     // Place the child nodes of the widget with the rfChildren functions. Having this callback makes the widget place its children itself: the engine then lays out what is inside each child for the rectangle given, and the measure callback is used (it may ask children for their sizes with rfWidgetMeasureChild). NULL: child nodes are laid out by the node's display (flex, grid, block).
     void layout(Widget@ widget, float width, float height, Children@ children);

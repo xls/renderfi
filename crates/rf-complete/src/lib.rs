@@ -50,7 +50,7 @@ pub mod scan;
 
 pub use catalog::{Catalog, Group, Prop, Type};
 #[cfg(feature = "editor")]
-pub use editor::Assist;
+pub use editor::{Assist, script_request};
 pub use live::Var;
 pub use preview::ImagePreview;
 pub use scan::{Scanner, Span, SpanKind};

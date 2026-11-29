@@ -40,6 +40,7 @@ mod kern;
 mod layout;
 mod mark;
 mod math;
+mod provider;
 mod reader;
 mod seq;
 mod var;
@@ -53,6 +54,7 @@ pub use bidi::Direction;
 pub use collection::{FaceDesc, FontCollection, quantize_weight};
 pub use hint::{Fit, Zone, Zones};
 pub use math::{Math, MathConstant, MathCorner, MathPart};
+pub use provider::TextProvider;
 pub use var::Axis;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Default)]
@@ -223,6 +225,10 @@ pub struct Font {
     /// An instance of a variable font ([`Font::with_variations`]); `None`
     /// for the default instance.
     var: Option<Arc<Instance>>,
+    /// A face made with [`Font::from_provider`]: the provider gives the
+    /// glyphs, advances, shaping and outlines. Only read where a font file
+    /// has no data of its own (no `cmap`, no `hmtx`).
+    provider: Option<Arc<dyn TextProvider>>,
 }
 
 /// A place in the design space of a variable font.
@@ -258,7 +264,11 @@ impl Font {
     /// ([`FontBytes::open`]): only the pages that are read get loaded.
     pub fn from_font_bytes(data: FontBytes, index: u32) -> Result<Font, FontError> {
         let info = font::parse(&data, index)?;
-        Ok(Font { data: Arc::new(data), info: Arc::new(info), var: None })
+        Ok(Font { data: Arc::new(data), info: Arc::new(info), var: None, provider: None })
+    }
+    /// A face with no font data whose tables come from `provider`.
+    pub(crate) fn with_provider(info: font::FontInfo, provider: Arc<dyn TextProvider>) -> Font {
+        Font { data: Arc::new(FontBytes::from(Vec::new())), info: Arc::new(info), var: None, provider: Some(provider) }
     }
     /// What kind of face this is: its weight, and whether it is italic or
     /// monospace (from the font's own tables).
@@ -287,7 +297,7 @@ impl Font {
     }
     /// `None` when the font has no glyph for `ch`.
     pub fn glyph_id(&self, ch: char) -> Option<GlyphId> {
-        let cmap = self.info.cmap.as_ref()?;
+        let Some(cmap) = self.info.cmap.as_ref() else { return self.provider.as_ref()?.glyph(ch) };
         let g = font::cmap_lookup(&self.data, cmap, ch)?;
         if g < self.info.num_glyphs { Some(GlyphId(g)) } else { None }
     }
@@ -295,7 +305,7 @@ impl Font {
     pub fn advance(&self, glyph: GlyphId) -> f32 {
         let info = &*self.info;
         if glyph.0 >= info.num_glyphs || info.num_hmetrics == 0 {
-            return 0.0;
+            return self.provider.as_ref().map_or(0.0, |p| p.advance(glyph));
         }
         let i = glyph.0.min(info.num_hmetrics - 1) as usize;
         let base = reader::u16_at(info.hmtx.get(&self.data), 4 * i).unwrap_or(0) as f32;
@@ -377,17 +387,20 @@ impl Font {
         if let Some((pairs, n)) = info.kern_pairs {
             return font::kern_lookup(&self.data, pairs, n, left.0, right.0).unwrap_or(0) as f32;
         }
-        0.0
+        self.provider.as_ref().map_or(0.0, |p| p.kerning(left, right))
     }
     /// Whether the font has any pair kerning data.
     pub fn has_kerning(&self) -> bool {
-        !self.info.gpos_lookups.is_empty() || self.info.kern_pairs.is_some_and(|(_, n)| n > 0)
+        !self.info.gpos_lookups.is_empty() || self.info.kern_pairs.is_some_and(|(_, n)| n > 0) || self.provider.as_ref().is_some_and(|p| p.has_kerning())
     }
     /// Emit the outline. Returns false for empty glyphs (space) or unsupported outlines.
     ///
     /// TrueType outlines use `line_to`/`quad_to`; CFF outlines use
     /// `line_to`/`cubic_to`. Every contour ends with `close`.
     pub fn outline(&self, glyph: GlyphId, sink: &mut dyn OutlineSink) -> bool {
+        if let Some(p) = &self.provider {
+            return p.outline(glyph, sink);
+        }
         if self.info.cff {
             return match &self.info.cff_outlines {
                 Some((tab, cff)) => cff::outline(tab.get(&self.data), cff, glyph.0, sink),
@@ -481,19 +494,35 @@ impl Font {
         Math::new(self.info.math?.get(&self.data))
     }
     /// Feature bits (`gsub::FEAT_*`) this font has substitution lookups for.
+    /// A provider that shapes runs counts as every feature.
     pub(crate) fn gsub_features(&self) -> u8 {
-        self.info.gsub.as_ref().map_or(0, |(_, g)| g.features())
+        match &self.info.gsub {
+            Some((_, g)) => g.features(),
+            None if self.provider.as_ref().is_some_and(|p| p.shapes()) => u8::MAX,
+            None => 0,
+        }
     }
     /// Fast pre-check: can a substitution start at this glyph?
     #[inline]
     pub(crate) fn gsub_may_cover(&self, glyph: u16) -> bool {
-        self.info.gsub.as_ref().is_some_and(|(_, g)| g.may_cover(glyph))
+        match &self.info.gsub {
+            Some((_, g)) => g.may_cover(glyph),
+            None => self.provider.as_ref().is_some_and(|p| p.shapes()),
+        }
     }
-    /// Apply the GSUB lookups of the features in `mask` to `buf` (glyph, char count).
+    /// Apply the GSUB lookups of the features in `mask` to `buf` (glyph,
+    /// char count); a provider shapes the run its own way.
     pub(crate) fn gsub_apply(&self, mask: u8, buf: &mut Vec<(u16, u16)>) {
         if let Some((tab, g)) = &self.info.gsub {
             let gdef = self.info.gdef.map_or(&[][..], |t| t.get(&self.data));
             g.apply(tab.get(&self.data), gdef, mask, buf);
+        } else if let Some(p) = self.provider.as_ref().filter(|p| p.shapes()) {
+            let chars: usize = buf.iter().map(|g| (g.1 & !gsub::IGNORABLE) as usize).sum();
+            p.shape(buf);
+            // a provider that loses characters would shift every caret after the run
+            if buf.iter().map(|g| (g.1 & !gsub::IGNORABLE) as usize).sum::<usize>() != chars {
+                buf.clear();
+            }
         }
     }
     /// The glyph of `glyph` in an Arabic joining form (`gsub::FEAT_ISOL`,
@@ -874,16 +903,31 @@ impl TextLayout {
         best.map_or(0, |(s, e)| s + at_y(&self.lines[s..e]))
     }
 
+    /// This layout of one line that is not wrapped, aligned in `width`
+    /// pixels. `self` must be the layout made with no `max_width` and no
+    /// `align_width` (its line then sits where it starts); the result is
+    /// the layout the same text gets with `align_width: Some(width)`, with
+    /// no shaping. `None` when it has more than one line, or a line that
+    /// starts left of 0 (a negative indent): lay it out.
+    pub fn aligned(&self, align: TextAlign, width: f32) -> Option<TextLayout> {
+        layout::aligned(self, align, width)
+    }
+
+    /// True when [`TextLayout::ellipsize`] would cut this layout at `width`.
+    pub fn overflows(&self, width: f32) -> bool {
+        self.lines.len() == 1 && self.runs.is_empty() && self.inlines.is_empty() && self.lines[0].width > width + 0.01
+    }
+
     /// This one-line layout cut to `width` with "…" at the end (CSS
     /// `text-overflow: ellipsis`). `None` when it fits, or when it has more
     /// than one line, right-to-left parts or boxes: then nothing is cut.
     /// The glyphs that stay keep their clusters; the "…" has the cluster of
     /// the first character it hides.
     pub fn ellipsize(&self, fonts: &FontCollection, width: f32) -> Option<TextLayout> {
-        let line = *self.lines.first()?;
-        if self.lines.len() != 1 || !self.runs.is_empty() || !self.inlines.is_empty() || line.width <= width + 0.01 {
+        if !self.overflows(width) {
             return None;
         }
+        let line = self.lines[0];
         let glyphs = &self.glyphs[line.glyph_start..line.glyph_end];
         let (term, shown) = glyphs.split_last()?;
         let first = shown.first()?;
@@ -1019,6 +1063,20 @@ pub fn layout_inline(fonts: &FontCollection, spans: &[Span], inlines: &[InlineBo
 pub fn layout_inline_features(fonts: &FontCollection, spans: &[Span], inlines: &[InlineBox], options: &LayoutOptions, features: &Features) -> TextLayout {
     layout::layout(fonts, spans, inlines, options, features)
 }
+
+/// Shape a text without breaking it into lines: the glyphs are chosen,
+/// joined (ligatures, marks, right-to-left runs) and kerned. This is the
+/// costly part of a layout, and no width is in it. [`ShapedText::layout`]
+/// then gives the lines for a wrap width and an alignment, as often as
+/// wanted: text whose box changes its width is shaped once.
+///
+/// `options` gives the direction, the breaking rules and `no_hyphens`
+/// (its widths, alignment and indent are not read here).
+pub fn shape(fonts: &FontCollection, spans: &[Span], inlines: &[InlineBox], options: &LayoutOptions, features: &Features) -> ShapedText {
+    layout::shape_text(fonts, spans, inlines, options, features)
+}
+
+pub use layout::ShapedText;
 
 /// Like [`layout`], with a choice of OpenType features.
 ///

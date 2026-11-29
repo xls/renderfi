@@ -502,7 +502,7 @@ pub(crate) fn register(ui: &mut Ui) -> Result<(), Error> {
     // popups and tooltips
     add_type(ctx, "popup", "box", "A list or panel on top of everything (select lists, menus, the color picker). Made by the widgets.",
         &[("position", "absolute"), ("top-layer", "true"), ("flex-direction", "column"), ("on-dismiss", action::DISMISS), ("on-key", action::KEY)], vec![])?;
-    add_type(ctx, "popup-item", "box", "One row of a popup list. Made by the widgets.", &[("on-click", action::ITEM), ("cursor", "pointer"), row[0], row[1]], vec![])?;
+    add_type(ctx, "popup-item", "box", "One row of a popup list. Made by the widgets.", &[("on-click", action::ITEM), ("cursor", "pointer"), ("on-hover", action::ITEM), row[0], row[1]], vec![])?;
     add_type(ctx, "popup-text", "text", "Text in a row of a popup list (the row is named by it). Made by the widgets.", &[], vec![])?;
     add_type(ctx, "popup-separator", "box", "A line between rows of a popup list. Made by the widgets.", &[("flex-shrink", "0")], vec![])?;
     add_type(ctx, "tooltip", "box", "A tooltip. Made by the widgets.", &[("position", "absolute"), ("top-layer", "true"), ("pointer-events", "none"), ("role", "tooltip")], vec![])?;
@@ -524,6 +524,7 @@ pub(crate) fn register(ui: &mut Ui) -> Result<(), Error> {
         let template = type_id(ui, "tree-template")?;
         ui.add_template_type(template);
     }
+    crate::sortable::register(ui.context_mut())?;
     crate::carousel::register(ui).map(drop)
 }
 
@@ -721,6 +722,9 @@ pub enum Anchor {
     Side(Rect),
     /// At a point (moved left / up if there is no room).
     Point(f32, f32),
+    /// Right of this rect with the top edges level (left of it if there is
+    /// no room): a submenu next to the row that opened it.
+    Submenu(Rect),
 }
 
 /// What an open popup shows.
@@ -751,6 +755,9 @@ pub struct Widgets {
     link: Arc<Link>,
     pub(crate) n: Names,
     pub(crate) popup: Option<Popup>,
+    /// The open submenus of the open menu, outermost first. Each one is a
+    /// popup node inside the one before it.
+    pub(crate) subs: Vec<list::Sub>,
     pub(crate) drag: Option<number::Drag>,
     /// The number-field being typed in.
     pub(crate) edit: Option<NodeId>,
@@ -795,6 +802,9 @@ pub struct Widgets {
     pub(crate) pack: pack::State,
     /// The edit menu of text fields and code editors (edit_menu.rs).
     pub(crate) edit_menu: edit_menu::EditMenu,
+    /// The item a sortable lifts, and the items that glide aside.
+    pub(crate) sorting: crate::sortable::Sorting,
+    sortable_ty: Option<TypeId>,
     /// The find bars of code editors (made at the first Ctrl+F).
     #[cfg(feature = "code-editor")]
     pub(crate) code_bars: Vec<code_find::FindBar>,
@@ -809,11 +819,12 @@ pub struct Widgets {
     round: u32,
 }
 
-/// The widgets in the tree (and data-grids and carousels), by slot.
+/// The widgets in the tree (and data-grids, carousels and sortables), by slot.
 #[derive(Default)]
 struct Known {
     widgets: Vec<(NodeId, WidgetKind)>,
     data_grids: Vec<NodeId>,
+    /// Carousels and sortables: their own `sync` makes their parts.
     carousels: Vec<NodeId>,
     /// Native widgets with popups in the top layer (overlay.rs).
     overlays: Vec<NodeId>,
@@ -821,7 +832,8 @@ struct Known {
 
 impl Known {
     /// Note `id` (of type `ty`, widget `kind`) if it is one of them.
-    fn add(&mut self, id: NodeId, ty: TypeId, kind: Option<WidgetKind>, data_grid: Option<TypeId>, carousel: Option<TypeId>, overlay: bool) {
+    /// `carousel` is the types whose own `sync` runs (carousel, sortable).
+    fn add(&mut self, id: NodeId, ty: TypeId, kind: Option<WidgetKind>, data_grid: Option<TypeId>, carousel: [Option<TypeId>; 2], overlay: bool) {
         fn put<T>(list: &mut Vec<T>, id: NodeId, key: impl Fn(&T) -> NodeId, item: T) {
             // (by slot: a new node mostly goes at the end)
             match list.binary_search_by_key(&id.index(), |x| key(x).index()) {
@@ -835,7 +847,7 @@ impl Known {
         if Some(ty) == data_grid {
             put(&mut self.data_grids, id, |&n| n, id);
         }
-        if Some(ty) == carousel {
+        if carousel.contains(&Some(ty)) {
             put(&mut self.carousels, id, |&n| n, id);
         }
         if overlay {
@@ -886,6 +898,7 @@ impl Widgets {
             link,
             n: Names::new(ui)?,
             popup: None,
+            subs: Vec::new(),
             drag: None,
             edit: None,
             tip: tooltip::Tip::default(),
@@ -910,6 +923,8 @@ impl Widgets {
             carousel_ty: crate::tree::type_id(ui, "carousel").ok(),
             pack: pack::State::default(),
             edit_menu: edit_menu::EditMenu::default(),
+            sorting: Default::default(),
+            sortable_ty: crate::tree::type_id(ui, "sortable").ok(),
             #[cfg(feature = "code-editor")]
             code_bars: Vec::new(),
             overlays: overlay::Overlays::default(),
@@ -1218,6 +1233,7 @@ impl Widgets {
                 Ok(())
             }
             (action::ITEM, "click") => self.choose_row(ui, a.node),
+            (action::ITEM, "enter") => self.item_hover(ui, a.node),
             (action::SELECT | action::MENU | action::COLOR, "click") if self.suppress.take() == Some(a.node) => Ok(()),
             (action::SELECT, "click") => self.open_select(ui, a.node),
             (action::MENU, "click") => self.open_menu(ui, a.node),
@@ -1247,7 +1263,8 @@ impl Widgets {
             (action::TREE_GRIP, "drag-start" | "drag") => self.tree_column_resize(ui, a),
             (action::DIALOG_BUTTON | action::DIALOG_CLOSE, "click") | (action::DIALOG_SUBMIT, "submit") => self.dialog_action(ui, a),
             (action::DIALOG_DRAG, "drag-start" | "drag" | "drag-end") => self.dialog_action(ui, a),
-            (action::DRAWER_DRAG, "drag-start" | "drag" | "drag-end" | "drag-cancel") => self.drawer_drag(ui, a),
+            (action::DRAWER_DRAG, "pan-start" | "pan" | "pan-end" | "pan-cancel") => self.drawer_drag(ui, a),
+            (crate::sortable::action::ITEM | crate::sortable::action::LIST | crate::sortable::action::KEY, _) => self.sort_action(ui, a),
             (action::TOAST | action::TOAST_ACTION | action::TOAST_CLOSE, _) => {
                 self.toast_input(ui, a);
                 Ok(())
@@ -1516,7 +1533,7 @@ impl Widgets {
         // from now on the frames follow the changed nodes only
         ui.context_mut().track_changes(true);
         let _ = ui.context_mut().take_changes(self.reader);
-        let (data_grid_ty, carousel_ty) = (self.data_grid_ty, self.carousel_ty);
+        let (data_grid_ty, carousel_ty) = (self.data_grid_ty, [self.carousel_ty, self.sortable_ty]);
         let mut known = Known::default();
         for n in ui.context().tree().iter() {
             known.add(n.id, n.ty, self.kind(n.ty), data_grid_ty, carousel_ty, self.overlays.source(n.ty).is_some());
@@ -1541,7 +1558,7 @@ impl Widgets {
         }
         rf_trace::zone!("widgets.sync_changed");
         self.known.retain(|n| ctx.node(n).is_some());
-        let (data_grid_ty, carousel_ty) = (self.data_grid_ty, self.carousel_ty);
+        let (data_grid_ty, carousel_ty) = (self.data_grid_ty, [self.carousel_ty, self.sortable_ty]);
         // the changed nodes and the nodes above them: the widgets among them
         // (a node is looked at once: `seen` holds this round's number)
         self.round = self.round.wrapping_add(1);
@@ -1574,7 +1591,7 @@ impl Widgets {
                 if let Some(kind) = kind {
                     widgets.push((id, kind));
                 }
-                if Some(n.ty) == carousel_ty {
+                if carousel_ty.contains(&Some(n.ty)) {
                     carousels.push(id);
                 }
                 at = n.parent;
@@ -1614,10 +1631,14 @@ impl Widgets {
     fn sync_these(&mut self, ui: &mut Ui, widgets: &[(NodeId, WidgetKind)], carousels: &[NodeId]) {
         self.find_data_grids(self.known.data_grids.clone());
         let all = &self.known.widgets;
-        // a carousel's arrows and dots, and the dot of its current slide
+        // a carousel's arrows and dots, and the dot of its current slide;
+        // a sortable's items as drag sources
         for &node in carousels {
-            let r = crate::carousel::sync(ui, node);
-            debug_assert!(r.is_ok(), "sync carousel: {r:?}");
+            let r = match crate::tree::type_of(ui, node) {
+                Some(t) if Some(t) == self.sortable_ty => crate::sortable::sync(ui, node),
+                _ => crate::carousel::sync(ui, node),
+            };
+            debug_assert!(r.is_ok(), "sync carousel or sortable: {r:?}");
         }
         self.custom.set_nodes(all);
         self.rulers = all.iter().filter(|w| w.1 == WidgetKind::Ruler).map(|w| w.0).collect();
@@ -1651,7 +1672,7 @@ impl Widgets {
         // a first guess; `place_popup` fixes it once the size is known
         let (x, y) = match anchor {
             Anchor::Below(r) => (r.x, r.y + r.height),
-            Anchor::Side(r) => (r.x + r.width, r.y),
+            Anchor::Side(r) | Anchor::Submenu(r) => (r.x + r.width, r.y),
             Anchor::Point(x, y) => (x, y),
         };
         crate::tree::place_at(ui, node, x, y)?;
@@ -1695,8 +1716,9 @@ impl Widgets {
             let ctx = ui.context();
             let Some(x) = ctx.node(n) else { return false };
             let kind = self.kind(x.ty);
-            // (a native widget places its children itself: a code editor, a data grid)
-            let holds_own = matches!(kind, Some(k) if !matches!(k, WidgetKind::Dialog | WidgetKind::Drawer)) || Some(x.ty) == self.data_grid_ty || Some(x.ty) == self.carousel_ty || ui.is_native(n);
+            // (a native widget places its children itself: a code editor, a
+            // data grid; a sortable's children are its items)
+            let holds_own = matches!(kind, Some(k) if !matches!(k, WidgetKind::Dialog | WidgetKind::Drawer)) || Some(x.ty) == self.data_grid_ty || Some(x.ty) == self.carousel_ty || Some(x.ty) == self.sortable_ty || ui.is_native(n);
             let part = !x.host.is_null() && x.get_set(atoms::PART).is_some();
             let shown = ui.layout(n).is_some() && ui.get(n, atoms::DISPLAY) != Ok(Value::Atom(atoms::NONE));
             n == root || (shown && !holds_own && !part && crate::tree::is_a(ui, n, "box") && !crate::tree::is_a(ui, n, "repeat") && !crate::tree::is_a(ui, n, "include"))
@@ -1736,6 +1758,8 @@ impl Widgets {
 
     /// Close the open popup, if any.
     pub fn close_popup(&mut self, ui: &mut Ui) {
+        // (the submenu nodes are inside the popup node and go with it)
+        self.subs.clear();
         if let Some(p) = self.popup.take() {
             if ui.focused().is_some_and(|f| inside(ui, f, p.node)) {
                 ui.focus(p.back);
@@ -1747,6 +1771,15 @@ impl Widgets {
 
     /// A press outside the popup, or Escape.
     fn dismiss(&mut self, ui: &mut Ui, a: &Action) {
+        // a submenu: a press outside it closes it (and the ones inside it);
+        // a press outside the whole menu gives the menu's own dismiss too
+        if let Some(i) = self.subs.iter().position(|sub| sub.node == a.node) {
+            let inside_menu = self.popup.as_ref().is_some_and(|p| inside(ui, a.target, p.node));
+            if inside_menu {
+                self.close_subs_from(ui, i);
+            }
+            return;
+        }
         let Some(p) = &self.popup else {
             // a popup we do not know (left from another Widgets): remove it
             let _ = ui.destroy(a.node);
@@ -1765,6 +1798,13 @@ impl Widgets {
     /// Put the open popup under (or above) its anchor, inside the window.
     fn place_popup(&mut self, ui: &mut Ui) {
         let n = self.n;
+        for sub in self.subs.iter_mut().filter(|s| !s.placed) {
+            if let Some(true) = place(ui, sub.node, sub.anchor) {
+                sub.placed = true;
+                let inner_widget = |ui: &Ui, node: NodeId| crate::tree::type_of(ui, node).is_some_and(|t| n.kind(t).is_some());
+                let _ = crate::tree::adopt_parts(ui, sub.node, sub.node, &inner_widget);
+            }
+        }
         let Some(p) = self.popup.as_mut().filter(|p| !p.placed) else { return };
         if let Some(true) = place(ui, p.node, p.anchor) {
             p.placed = true;
@@ -1825,6 +1865,13 @@ pub(crate) fn place(ui: &mut Ui, node: NodeId, anchor: Anchor) -> Option<bool> {
             let fits_right = right + w <= view.x + view.width;
             let x = if rtl { if left >= view.x || !fits_right { left } else { right } } else if !fits_right && left >= view.x { left } else { right };
             (x, r.y + (r.height - h) / 2.0)
+        }
+        Anchor::Submenu(r) => {
+            let gap = crate::tree::var_number(ui, node, "--popup-gap", 0.0) as f32;
+            let (right, left) = (r.x + r.width + gap, r.x - gap - w);
+            let fits_right = right + w <= view.x + view.width;
+            let x = if rtl { if left >= view.x || !fits_right { left } else { right } } else if !fits_right && left >= view.x { left } else { right };
+            (x, r.y)
         }
         Anchor::Point(x, y) => {
             let x = if rtl { if x - w >= view.x { x - w } else { x } } else if x + w > view.x + view.width { x - w } else { x };

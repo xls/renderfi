@@ -13,7 +13,7 @@ use crate::Surface;
 use rf_trace::{Lane, LaneKind, Site};
 use rf_util::time::Instant;
 use crate::mesh3d::{MeshVertex, PrimitiveKind, expand_indices, expand_vertices};
-use crate::scene3d::{Scene3d, Texture3d};
+use crate::scene3d::{Material3d, Scene3d, Texture3d};
 use crate::soft3d::Mesh;
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -931,8 +931,36 @@ impl<T, K: PartialEq, B> ArcCache<T, K, B> {
     }
 }
 
-/// The textures of 3D draws a renderer has made, by `Arc` pointer.
+/// The textures of 3D draws a renderer has made, by `Arc` pointer. Every
+/// target (every 3D view) of a renderer shares them: a picture is uploaded
+/// once.
 pub type TextureCache<B> = ArcCache<Texture3d, (), B>;
+
+/// How many ways there are to read a texture of a 3D draw: three wraps for
+/// u, three for v, smooth or nearest. A backend makes one sampler for each
+/// way it meets.
+pub const SAMPLER_KINDS: usize = 18;
+
+/// Which way `texture` is read: a number below [`SAMPLER_KINDS`].
+pub fn sampler_kind(texture: &Texture3d) -> usize {
+    texture.wrap[0] as usize * 6 + texture.wrap[1] as usize * 2 + texture.nearest as usize
+}
+
+/// The way of reading a texture that [`sampler_kind`] numbers `kind`:
+/// the wrap of u and v, and whether it is nearest.
+pub fn sampler_of_kind(kind: usize) -> ([crate::scene3d::Wrap; 2], bool) {
+    use crate::scene3d::Wrap;
+    let wrap = |n: usize| [Wrap::Repeat, Wrap::Clamp, Wrap::Mirror][n % 3];
+    ([wrap(kind / 6), wrap(kind / 2 % 3)], kind % 2 == 1)
+}
+
+/// The map of a material that has none: one white texel.
+pub fn white_texture() -> Arc<Texture3d> {
+    Arc::new(Texture3d::new(1, 1, vec![0xFFFF_FFFF]))
+}
+
+/// The materials of 3D draws a renderer has made, by `Arc` pointer.
+pub type MaterialCache<B> = ArcCache<Material3d, (), B>;
 
 /// A mesh on the GPU: `buffer` holds the vertices, then the indices.
 pub struct CachedMesh<B> {

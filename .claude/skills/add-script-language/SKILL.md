@@ -22,6 +22,9 @@ The model is AngelScript: the emitter `crates/rf-gen/src/emit_angelscript.rs`, t
 | native widgets written in script | on master |
 | a script host registry in the library: a host registers itself for MIME types (`rfRegisterScriptHost` with load, unload, reload and call; `Ui::register_script_host` in Rust) | on master |
 | script sections in markup (`<script type="text/angelscript">`, inline or `src=`), each under its own owner, reload from text or file, diagnostics mapped to `.rfml` lines; the live demo `examples/angelscript/live/counter.rfml` | on master |
+| native plugins in the host (`rf_as_host --plugins DIR`): their functions bound from the registry (`rfEnumerateFunctions`) with one generic trampoline, kept over a hot reload of the plugin (the skill `write-a-plugin`) | on master |
+| editor help from the host: completion, hover and signature help in the code editor (`rfCodeEditorAttachScript`) and in VS Code (`rfRunLanguageServer`); help to write native widgets; the checklist of native widgets on script widgets (`rfCheckNativeWidgets`) | on master |
+| compile stages: `compile` apart from `load`, a cache of artifacts (memory, a folder, the assets), builds ahead of time (`rfCompileScripts`, `rf-bundle pack --compile-scripts`), `<script defer>` and `<script async>` | on master |
 | a Lua host, then QuickJS: to show that scripting does not depend on one language | planned (`docs/ROADMAP.md`, part 5) |
 
 A new host registers for its MIME type and gets the sections of that type; see [scripting.md](../../../docs/guide/scripting.md) for the host interface and the section rules. Sandboxed documents run no script unless their policy lists the type.
@@ -37,6 +40,78 @@ A new host registers for its MIME type and gets the sections of that type; see [
 7. **Unload** with the script's `unload()` and then `rfDestroyOwner`: everything the plugin made goes.
 8. **Hot reload**: see below.
 9. **Write a headless test** like the example's `--test` mode, and run it from a Rust test (`crates/rf-gen/tests/angelscript_host.rs`).
+10. **Editor help and a compile stage**: see [Completion](#completion) and [Compile stages](#compile-stages) below.
+
+## Completion
+
+A host answers what an editor asks about its code. The code editor asks
+for a script section or a script file (`rfCodeEditorAttachScript`, Rust:
+`Assist::attach_script`). VS Code and other editors ask through the
+language server (`rfRunLanguageServer`, Rust: `rf_lsp::serve::run`). The
+answers come from the host, so they fit the code that runs. Read
+[editor help](../../../docs/guide/scripting.md#editor-help-completion-hover-and-signature-help).
+
+What a host must answer:
+
+| callback | question | answer with `rfAnswerScriptQuery` |
+|---|---|---|
+| `complete` | what fits at the place (a word starts, `.`, `::`, Ctrl+Space) | one `RF_SCRIPT_ANSWER_ITEM` per item: label, kind, detail, insert, doc, `caretBack`, and where the replaced text starts |
+| `hover` | the doc of the thing at the place | one `RF_SCRIPT_ANSWER_HOVER`: its range and the doc |
+| `signature` | the call around the place | one `RF_SCRIPT_ANSWER_SIGNATURE`: the declaration, the ranges of its parameters, the active one |
+
+Also set `extensions` (`"as"`): a file with one of them goes to the host,
+with its path.
+
+How the AngelScript host does it (`examples/angelscript/completion.cpp`):
+
+1. **The live engine.** It reads the types, methods, properties, global
+   functions, enums and funcdefs from AngelScript's reflection. That
+   includes the functions of plugins that were loaded while the app runs.
+2. **The module** that was built from the code last.
+3. **A light scanner of the text** as the editor has it now. It finds the
+   classes, the functions, the globals, and the parameters and locals of
+   the function at the place. It follows chains (`a.b().c`), `this` and
+   `Enum::`.
+4. **Docs from the spec.** The generated binding has them
+   (`rfas::doc("Context::setProperty")`), and the host adds its own names.
+5. **Native widgets.** In a class that implements `NativeWidget` the
+   missing callbacks complete as skeletons (`rfas::widgetMethods`), with
+   "Implement missing members" and a "New native widget" template. The
+   docs of the callbacks say what the engine does already. The host runs
+   the checklist (`rfCheckNativeWidgets`) on the widget classes. It shows
+   each problem as a warning at the line of the callback.
+
+## Compile stages
+
+A language that compiles builds a text apart from starting it. Read
+[compile stages, defer and async](../../../docs/guide/scripting.md#compile-stages-defer-and-async).
+
+| field of `RfScriptHostInfo` | what it does |
+|---|---|
+| `compile` (`thread=any`) | `RF_SCRIPT_COMPILE_SOURCE`: build the text into an artifact (`pArtifact->artifact`) and give its bytes for the cache (`pData`). `RF_SCRIPT_COMPILE_CACHED`: make the artifact from bytes it gave before. Problems go in `pDiagnostics` |
+| `free` | drop an artifact that is not started |
+| `version` | the version of the compiler and the API, a part of the cache key |
+| `load`, `reload` | start the artifact in `RfScriptInfo.artifact` |
+
+How the AngelScript host does it: `compile` builds a module, and its
+bytecode is the artifact. One build runs at a time. A build runs no script
+code: `asEP_INIT_GLOBAL_VARS_AFTER_BUILD` is off, and `load` makes the
+globals. So a build on a worker thread (`<script defer>`, `<script async>`)
+touches nothing that runs. `rf_as_host --compile-scripts` builds the
+sections of an asset folder for `rf-bundle pack --compile-scripts`.
+
+## A checklist for a C#, Lua or JavaScript host
+
+- [ ] A binding emitter in `crates/rf-gen` (the skill `add-language-binding`), and the docs of the spec in it, for completion.
+- [ ] `rfRegisterScriptHost` for the MIME types (`text/lua`, `text/javascript`, `module`), before any markup loads.
+- [ ] `load`, `unload`, `reload`, `call`: one module or environment per section, the owner current, errors as diagnostics with the line.
+- [ ] A time limit for script calls (a line hook or an instruction hook).
+- [ ] `extensions`, `complete`, `hover`, `signature`: answers from the live engine and a scanner of the text, with the docs of the spec.
+- [ ] In a widget class: the missing callbacks as skeletons, "Implement missing members", a "New native widget" template that keeps the checklist.
+- [ ] The checklist on script widgets (`rfCheckNativeWidgets`): its setup runs the registration again in the new context. Warnings at the lines.
+- [ ] If the language compiles (C# to IL, TypeScript to JavaScript, Lua to bytecode): `compile`, `free`, `version`, and bytes that `RF_SCRIPT_COMPILE_CACHED` loads again. A build must not run script code.
+- [ ] `--language-server` (`rfRunLanguageServer`) and `--compile-scripts` (`rfCompileScripts`) in the host program.
+- [ ] A headless test like `rf_as_host --test`, run from a Rust test.
 
 ## Hot reload
 
@@ -52,6 +127,7 @@ So `load()` must find its nodes first (`getNodeById`) and make them only when th
 ```sh
 scripts/build_angelscript_example.sh             # the C library, AngelScript, the host, then the headless test
 scripts/build_angelscript_example.sh --no-test   # only build out/angelscript/rf_as_host
+out/angelscript/rf_as_host --language-server     # completion for an editor, on stdin and stdout
 ```
 
 The script gets AngelScript with `scripts/bootstrap_angelscript.sh` (pinned in `third_party/angelscript.lock`, never in git). The test opens no window. Do not run the host with `--window` as an agent.

@@ -94,7 +94,7 @@ impl Ui {
             return Err(Error::InvalidArgument("the node has no layout (call update first)"));
         }
         let edit = self.edit_view();
-        let native = crate::native::PaintHook::new(&self.native, &self.fonts, self.font_set, &self.vectors, self.now(), self.input.focused);
+        let native = crate::native::PaintHook::new(&self.native, &self.fonts, self.font_set, &self.vectors, self.now(), self.native_focus());
         Ok(self.frame.subtree_list(node, &self.ctx, &self.input.scroll, edit, &self.images, &self.drawings, native))
     }
 

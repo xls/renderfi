@@ -1,0 +1,15 @@
+[package]
+name = "rf-contract"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "The checklist of native widgets: every native widget type of a renderfi UI is run through the rules of the engine (focus, Tab, disabled, user-select, copy, the cursor, screen readers)"
+
+[features]
+default = ["cpu-renderer"]
+# The focus ring rule compares pictures of the CPU renderer. Without it, it
+# compares the display lists.
+cpu-renderer = ["renderfi/cpu-renderer"]
+
+[dependencies]
+renderfi = { path = "../renderfi", default-features = false }

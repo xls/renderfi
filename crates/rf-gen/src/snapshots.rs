@@ -217,7 +217,7 @@ fn angelscript_follows_the_marks() {
 #[test]
 fn rust_and_abi_use_the_shared_table() {
     let s = parsed();
-    let r = crate::emit_rust::capi(&s);
+    let r = crate::emit_rust::abi(&s);
     has(&r, &["pub type PFN_rfGetName = unsafe extern \"C\" fn(RfContext, RfNode, *mut *const c_char, *mut usize) -> RfResult;", "/// A context. [own: caller, destroy: rfDestroyContext]"]);
     let l = crate::abi::layouts(&s);
     let info = l.iter().find(|l| l.name == "RfInfo").unwrap();

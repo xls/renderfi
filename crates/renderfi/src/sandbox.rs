@@ -892,8 +892,11 @@ impl Ui {
     /// the other functions of the UI that return actions do this already.
     /// It is for code that makes actions from the handler properties of
     /// nodes itself (a widget library: `on-change` of a checkbox) and
-    /// hands them to the app. No cost while no document is loaded.
+    /// hands them to the app. It also sends the `@name` actions of
+    /// components to the instance (as `Ui::input` does). No cost while no
+    /// document or component is loaded.
     pub fn filter_document_actions(&mut self, actions: &mut Vec<Action>) {
+        self.route_component_actions(actions);
         self.filter_actions(actions);
     }
 

@@ -920,7 +920,7 @@ fn parity_rows(text: &str) -> Vec<ParityRow> {
 /// that are markup attributes (the web has them as HTML or ARIA attributes).
 /// Every other property of these groups is CSS or renderfi-only.
 const MARKUP_ATTRIBUTES: &[&str] = &[
-    "disabled", "draggable", "checked", "focusable", "role", "label", "label-key", "value-text", "level", "expanded", "selected", "inert", "modal", "top-layer",
+    "disabled", "draggable", "drag-data", "drag-preview", "checked", "focusable", "role", "label", "label-key", "value-text", "level", "expanded", "selected", "inert", "modal", "top-layer",
     "active-descendant", "labelled-by", "controls", "row-count", "col-count", "row-index", "col-index",
 ];
 
@@ -1064,3 +1064,21 @@ fn the_parity_matrix_is_true() {
         std::fs::write(&path, format!("{}{}{}", &text[..start], want, &text[end..])).unwrap();
     }
 }
+
+// region: checklist
+/// The checklist for the widget of native-widgets.md: every native widget
+/// type the UI has is run through the rules of the engine. The case gives
+/// the markup; the element with `id="w"` is checked.
+#[test]
+fn the_level_meter_keeps_the_rules_of_native_widgets() {
+    use rf_testkit::{NativeCase, check_native_widgets};
+    let make = || {
+        let mut ui = Ui::with_threads(1);
+        guide_native::register(&mut ui);
+        Box::new(ui)
+    };
+    let cases = [NativeCase::new("level-meter").markup(r#"<level-meter id="w" value="0.4"/>"#)];
+    let problems = check_native_widgets(&make, &cases);
+    assert!(problems.is_empty(), "{}", problems.join("\n"));
+}
+// endregion

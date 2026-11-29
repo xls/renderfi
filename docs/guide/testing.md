@@ -149,21 +149,22 @@ The clock only moves when the test moves it. `advance(seconds)` and `tick()` (on
 
 ## Screenshots and goldens
 
-`screenshot()` renders the window, `screenshot_of(locator)` cuts out one element, `save_screenshot(path)` writes the window (the format comes from the extension). A `Golden` is a directory of stored results and a directory for the actual output of failed tests:
+`screenshot()` renders the window, `screenshot_of(locator)` cuts out one element, `save_screenshot(path)` writes the window (the format comes from the extension). A `Golden` is a directory of stored results and a directory for the actual output of failed tests. Goldens are text and a hash, never pictures: no PNG goes into the repository.
 
 ```rust
 // from: crates/rf-testkit/tests/guide_testing.rs#goldens
     let golden = Golden::new(golden_dir, out_dir); // stored files, and where failures go
-    app.expect_screenshot(&golden, "form", Tolerance::new(8, 20)); // form.png
-    app.expect_screenshot_of(&css("checkbox"), &golden, "agree", Tolerance::EXACT);
     app.expect_golden(&golden, "form-exact"); // form-exact.txt (the tree) and .hash (the pixels)
+    app.expect_golden_of(&css("checkbox"), &golden, "agree"); // agree.hash (the pixels of one element)
 ```
 
-On a difference the test fails, the actual picture goes to the out directory and, for PNGs, a `<name>.diff.png` shows the differing pixels in red. Run the tests with `RF_BLESS=1` to store the new output as the golden. `golden.check(name).text(ext, s).hash(&surface).image(&surface, tolerance).finish()` combines any outputs; the modeler golden tests in `crates/renderfi/tests/golden.rs` use it.
+On a difference the test fails, and the actual picture goes to the out directory (`out`, which is not in git) as `<name>.png`: look at it there. Run the tests with `RF_BLESS=1` to store the new output as the golden, after you looked at the difference. `golden.check(name).text(ext, s).hash(&surface).finish()` combines the outputs; the modeler golden tests in `crates/renderfi/tests/golden.rs` use it.
 
 ## Text contrast
 
 `rf_testkit::low_contrast(&mut app.ui, Contrast::default())` lists every drawn text that is hard to read. It reads the display list of the last update: for each run of glyphs, the glyph color and the color behind its middle (every box drawn before it at that point, blended in order). It compares them with the contrast ratio of WCAG 2 and returns the ones under the minimum, with the text node there (or "text of a native widget") and the two colors. `Contrast::default()` asks for 4.5:1, and 3:1 for text of 24 pixels and more. Faded text (alpha under 0.6, as on a disabled control) and text under an opaque box drawn later (a dialog) are not checked. Call it after you bring the UI into a state: a hover, a press, the focus, an open popup. The skins test `every_text_is_readable_in_every_skin_and_state` (`crates/rf-widgets/tests/skins.rs`) does this for every control of the gallery.
+
+**Native widgets.** `rf_testkit::check_native_widgets(&make, &cases)` runs every native widget type of a `Ui` through the rules the engine has for all widgets: the screen reader's name, Tab, the focus ring, `disabled`, `user-select`, copy, the cursor. It returns one text per broken rule. A crate with a native widget has this test: see [The checklist](native-widgets.md#the-checklist).
 
 ## Your app's own loop
 

@@ -1,10 +1,10 @@
 //! Screenshots and golden files.
 //!
 //! A golden is a stored result that a test compares with: a text (a tree
-//! dump), a pixel hash, or a PNG compared with a tolerance. On a mismatch
-//! the actual output (and for PNGs a diff image) goes to the out
-//! directory. With the environment variable `RF_BLESS` set, the new output
-//! is stored as the golden instead.
+//! dump) or a pixel hash. Goldens are never pictures: no PNG goes into the
+//! repository. On a mismatch the actual output (for a hash, the picture)
+//! goes to the out directory. With the environment variable `RF_BLESS`
+//! set, the new output is stored as the golden instead.
 
 use crate::app::TestApp;
 use crate::driver::Driver;
@@ -14,24 +14,6 @@ use std::path::{Path, PathBuf};
 
 /// The environment variable that stores new goldens instead of comparing.
 pub const BLESS: &str = "RF_BLESS";
-
-/// How different two images may be and still match.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Tolerance {
-    /// Largest difference of one color channel (0..255) that still counts as the same pixel.
-    pub channel: u8,
-    /// How many pixels may differ by more than `channel`.
-    pub pixels: usize,
-}
-
-impl Tolerance {
-    /// Every pixel the same.
-    pub const EXACT: Tolerance = Tolerance { channel: 0, pixels: 0 };
-
-    pub const fn new(channel: u8, pixels: usize) -> Tolerance {
-        Tolerance { channel, pixels }
-    }
-}
 
 /// A directory of golden files and the directory for actual output.
 #[derive(Clone, Debug)]
@@ -51,7 +33,7 @@ impl Golden {
     }
 
     /// Start comparing the outputs of the golden `name`: add them with
-    /// [`Check::text`], [`Check::hash`] and [`Check::image`], then call
+    /// [`Check::text`] and [`Check::hash`], then call
     /// [`Check::finish`].
     pub fn check(&self, name: &str) -> Check<'_> {
         Check { golden: self, name: name.into(), problems: Vec::new() }
@@ -112,37 +94,6 @@ impl Check<'_> {
         self
     }
 
-    /// Compare `surface` with `<name>.png` within `tolerance`. On a
-    /// difference the picture goes to the out directory as `<name>.png`,
-    /// with `<name>.diff.png` showing the differing pixels in red.
-    pub fn image(mut self, surface: &Surface, tolerance: Tolerance) -> Self {
-        let path = self.golden.path(&self.name, "png");
-        if Golden::blessing() {
-            if let Some(dir) = path.parent() {
-                let _ = std::fs::create_dir_all(dir);
-            }
-            surface.save(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
-            return self;
-        }
-        let problem = match std::fs::read(&path) {
-            Err(e) => Some(format!("png: cannot read {}: {e}", path.display())),
-            Ok(bytes) => match renderfi::rf_image::decode(&bytes) {
-                Err(e) => Some(format!("png: cannot decode {}: {e}", path.display())),
-                Ok(want) => compare(surface, &want, tolerance).map(|(diff, problem)| {
-                    if let Some(diff) = diff {
-                        self.golden.write_out(&format!("{}.diff.png", self.name), |p| diff.save(p));
-                    }
-                    problem
-                }),
-            },
-        };
-        if let Some(p) = problem {
-            self.golden.write_out(&format!("{}.png", self.name), |p| surface.save(p));
-            self.problems.push(p);
-        }
-        self
-    }
-
     /// Fail if anything differed.
     #[track_caller]
     pub fn finish(self) {
@@ -162,36 +113,6 @@ fn write(path: &Path, bytes: &[u8]) {
         let _ = std::fs::create_dir_all(dir);
     }
     std::fs::write(path, bytes).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
-}
-
-/// Compare pixels (straight alpha). `None` if they match; else a diff
-/// image (when the sizes agree) and the problem.
-fn compare(actual: &Surface, want: &renderfi::rf_image::ImageBuf, tol: Tolerance) -> Option<(Option<Surface>, String)> {
-    let (w, h) = (actual.width(), actual.height());
-    if (w, h) != (want.width(), want.height()) {
-        return Some((None, format!("png: the size is {w}x{h}, the golden is {}x{}", want.width(), want.height())));
-    }
-    let mut diff = Surface::new(w, h);
-    let (pixels, stride) = diff.pixels_mut();
-    let (mut bad, mut worst) = (0usize, 0u8);
-    for y in 0..h {
-        for x in 0..w {
-            let a = actual.pixel(x, y).to_be_bytes(); // [a, r, g, b]
-            let [r, g, b, al] = want.rgba(x, y);
-            let d = [al, r, g, b].iter().zip(a).map(|(&p, q)| p.abs_diff(q)).max().unwrap_or(0);
-            worst = worst.max(d);
-            let out = if d > tol.channel {
-                bad += 1;
-                0xFFFF_0000
-            } else {
-                // the same pixel, dimmed to gray
-                let l = (a[1] as u32 * 3 + a[2] as u32 * 6 + a[3] as u32) / 40;
-                0xFF00_0000 | (l << 16) | (l << 8) | l
-            };
-            pixels[(y * stride + x) as usize] = out;
-        }
-    }
-    (bad > tol.pixels).then(|| (Some(diff), format!("png: {bad} pixels differ by more than {} (largest channel difference {worst}), {} allowed", tol.channel, tol.pixels)))
 }
 
 /// The pixels of `rect` (logical pixels at scale 1, rounded) of a surface.
@@ -236,18 +157,12 @@ impl<D: Driver> TestApp<D> {
         self.screenshot().save(path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
     }
 
-    /// Compare a screenshot of the window with the golden PNG `name`.
+    /// Compare the pixel hash of one element with the golden `name`
+    /// (`<name>.hash`).
     #[track_caller]
-    pub fn expect_screenshot(&mut self, golden: &Golden, name: &str, tolerance: Tolerance) {
-        let s = self.screenshot();
-        golden.check(name).image(&s, tolerance).finish();
-    }
-
-    /// Compare a screenshot of one element with the golden PNG `name`.
-    #[track_caller]
-    pub fn expect_screenshot_of(&mut self, loc: &Locator, golden: &Golden, name: &str, tolerance: Tolerance) {
+    pub fn expect_golden_of(&mut self, loc: &Locator, golden: &Golden, name: &str) {
         let s = self.screenshot_of(loc);
-        golden.check(name).image(&s, tolerance).finish();
+        golden.check(name).hash(&s).finish();
     }
 
     /// Compare the tree dump (`<name>.txt`) and the pixel hash

@@ -1,6 +1,6 @@
 # Building custom widgets: the modeler as an example
 
-`apps/modeler` is a small 3D modeler: four 3D views, a gizmo (the handles that move, turn and scale the selection), mesh edit tools, an outliner, undo, keyframes. Nothing in it is special to the framework. All of it is app code on the public API. This page walks through that code to show how an app builds a large widget of its own.
+`apps/modeler` is a small 3D modeler: four 3D views, a gizmo (the handles that move, turn and scale the selection), mesh edit tools, an outliner, undo, materials with texture maps, animations with a timeline, skinned meshes, glTF in and out. Nothing in it is special to the framework. All of it is app code on the public API. This page walks through that code to show how an app builds a large widget of its own.
 
 Read [native-widgets.md](native-widgets.md) first. It is the reference for the widget API (`NativeWidget`, `WidgetCx`, `Painter`, events). This page shows how the parts fit together in a real app.
 
@@ -13,14 +13,17 @@ Run the app with `cargo run --release -p modeler`. The head comment of `apps/mod
 | `views.rs` | fills the pictures of the views: a GPU render target, or CPU pixels |
 | `shading.rs` | the shading modes as draws of a `Scene3d` |
 | `gizmo.rs` | the move, rotate and scale handles: hit test, drag, paint |
+| `layouts.rs` | which of the four views are shown and where: Single, Two side by side, Two stacked, Three, Four |
 | `nav.rs` | the camera of a view: orbit, pan, zoom, axis views, fly |
 | `doc.rs` | the document all views share: scene, selection, undo by snapshot, draw caches, picking |
 | `history.rs` | the undo stack (`rf-app-kit`) |
-| `panels.rs`, `files.rs`, `anim.rs` | the panels bound to the document, the File menu and async loading, keyframes in the timeline panel |
+| `panels.rs`, `files.rs` | the panels bound to the document, the File menu and async loading |
+| `materials.rs` | the Materials tab: the scene's materials, their values and their five texture maps |
+| `anim.rs` | the scene's animations in the timeline panel: keys, curves, playback |
 | `modeler.rs` | loads the UI of `examples/modeler` and adds the timeline panel |
 | `tests.rs` | headless tests with real input |
-| `../crates/mesh` | the polygon mesh, the edit tools, the BVH, picking, the scene, OBJ and glTF. It does not use renderfi |
-| `../crates/timeline` | the timeline panel: layers, keyframes, a graph editor, audio and video clips. It uses only the public renderfi and rf-widgets APIs; its README.md tells how to use it |
+| `../crates/mesh` | the polygon mesh, the edit tools, the BVH, picking, the scene with its materials, animations and skins, OBJ and glTF. It does not use renderfi |
+| `../crates/timeline` | the timeline panel: layers, keyframes, a graph editor (and, for other apps, audio and video clips). It uses only the public renderfi and rf-widgets APIs; its README.md tells how to use it |
 
 ## The idea
 
@@ -51,7 +54,12 @@ pub fn register(ui: &mut Ui, doc: Shared) {
     let props = vec![prop("view", PropKind::String, "persp"), prop("shading", PropKind::String, "solid")];
     let floor = Arc::new(Floor::new(10.0, 1.0));
     let dot = Arc::new(shading::dot_mesh());
-    ui.register_native("viewport-3d", "box", props, &[], move |cx| {
+    let defaults = [("role", renderfi::Value::from("region"))];
+    ui.register_native("viewport-3d", "box", props, &defaults, move |cx| {
+        // a name for screen readers, unless the markup gives one
+        if cx.prop_string("label").is_empty() {
+            cx.set("label", format!("3D view: {}", cx.prop_string("view")));
+        }
         let cam = match AxisView::from_name(&cx.prop_string("view")) {
             Some(axis) => ViewCamera::axis(axis),
             None => ViewCamera::perspective(),
@@ -129,9 +137,10 @@ The app fills the picture. `Views::update` runs once per turn of the loop, befor
     /// frame is needed).
     pub fn update<R: RenderTargets>(&mut self, ui: &mut Ui, scale: f32, mut gpu: Option<&mut R>) -> bool {
         let mut changed = false;
-        for node in Views::nodes(ui) {
+        for node in Views::shown(ui) {
             let Some(Some((name, width, height, scene))) = ui.with_native::<Viewport, _>(node, |view, cx| view.take_scene(cx, scale)) else { continue };
             changed = true;
+            *self.scenes.entry(name.clone()).or_default() += 1;
             match gpu.as_deref_mut() {
                 Some(gpu) => {
                     // the image shows the target; the GPU makes its texture
@@ -154,9 +163,21 @@ The app fills the picture. `Views::update` runs once per turn of the loop, befor
     }
 ```
 
+A view that is not shown (see the next section) is not asked at all.
+
 So a view draws again only when its own input changed. An orbit in one view draws one view. An edit of the document draws all four. An idle app draws nothing.
 
 The widget shows the picture with one `Painter::image` call. The name of the image is the node's id plus `-3d`.
+
+### Layouts of the views
+
+The Viewport panel has one, two, three or four views. The four `<viewport-3d>` widgets always exist, each with its own camera. A layout (`layouts.rs`) only says which of them are shown and in which place:
+
+- The markup puts the views in one CSS grid, `#views-grid`. The grid has a class (`layout-single`, `layout-two-h`, `layout-two-v`, `layout-three`, `layout-four`) that sets the tracks. Each view has a class `slot-1` to `slot-4` that sets its place. The CSS is in `examples/modeler/modeler.css`.
+- A view that is not shown has the class `hidden` (`display: none`). It is not laid out, not painted, and `Views::shown` leaves it out, so it gets no `take_scene` call and no draw. Its camera stays in the widget, so it comes back as it was. When it is shown again, it draws once if the document or its size changed.
+- Choose the layout with the View > Layout submenu (the check mark shows the current one) or with the select in the tab strip of the Viewport panel. The select is in the panel as `header-slot="layout-select"`: the dock moves it into the strip, so it needs no row of its own. The layouts are named Single, Side by side, Stacked, 1 + 2 and 2×2, each with a small icon. Each view has a type select (Top, Front, Right, Perspective) in its title. Choosing a type puts that view into this place: a view that is shown elsewhere swaps places. In the Single layout the select picks the view that is shown.
+- Ctrl+Space over a view makes it the only view. Ctrl+Space again (or View > Toggle Maximize View) brings back the layout from before. With the pointer over another panel, Ctrl+Space maximizes that panel, as before.
+- The layout is not part of the document and not an undo step. The modeler keeps no saved UI state, so the layout is not saved.
 
 ### Overlays
 
@@ -260,7 +281,7 @@ So the app routes the keys. It finds the view under the pointer and calls a meth
     /// The 3D view under the pointer.
     fn view_at(&self, ui: &Ui) -> Option<NodeId> {
         let (x, y) = self.pointer;
-        views::Views::nodes(ui).into_iter().find(|&n| ui.screen_rect(n).is_some_and(|r| x >= r.x && y >= r.y && x < r.x + r.width && y < r.y + r.height))
+        views::Views::shown(ui).into_iter().find(|&n| ui.screen_rect(n).is_some_and(|r| x >= r.x && y >= r.y && x < r.x + r.width && y < r.y + r.height))
     }
 
     /// Run `f` on a view's widget: `node`, else the view under the
@@ -345,13 +366,23 @@ pub fn object(scene: &mut Scene3d, parts: &Parts, model: Mat4, look: &ViewLook, 
                 _ if look.matcap => (Shade::Matcap, SOLID, 0.0),
                 _ => (Shade::Studio, SOLID, 0.25),
             };
-            let style = DrawStyle { shade, specular, ..DrawStyle::default() };
-            match surface.texture.filter(|_| look.shading == Shading::Material) {
-                Some(texture) => scene.draw_textured(parts.solid, model, color, style, texture),
-                None => scene.draw(parts.solid, model, color, style),
+            let material = look.shading == Shading::Material;
+            let mut style = DrawStyle { shade, specular, ..DrawStyle::default() };
+            if material && surface.blend {
+                style.depth_write = false;
             }
-            // the inside of an open mesh, tinted
-            scene.draw(parts.solid, model, BACK_FACE, DrawStyle { cull: Cull::Front, ..DrawStyle::flat() });
+            if material && surface.double_sided {
+                style.cull = Cull::None;
+            }
+            match (surface.material.filter(|_| material), surface.texture.filter(|_| material)) {
+                (Some(m), _) => scene.draw_material(parts.solid, model, style, m),
+                (None, Some(texture)) => scene.draw_textured(parts.solid, model, color, style, texture),
+                (None, None) => scene.draw(parts.solid, model, color, style),
+            }
+            if !(material && surface.double_sided) {
+                // the inside of an open mesh, tinted
+                scene.draw(parts.solid, model, BACK_FACE, DrawStyle { cull: Cull::Front, ..DrawStyle::flat() });
+            }
         }
         Shading::Xray => {
             scene.draw(parts.solid, model, with_alpha(SOLID, 0x59), DrawStyle { shade: Shade::Studio, cull: Cull::None, depth_write: false, ..DrawStyle::default() });
@@ -365,7 +396,7 @@ pub fn object(scene: &mut Scene3d, parts: &Parts, model: Mat4, look: &ViewLook, 
 |---|---|
 | Wireframe | the edges as lines. With "hidden line": first the faces in the background color, so they hide the edges behind them |
 | Solid | the faces in one neutral color with `Shade::Studio` (or `Shade::Matcap`), then the back faces in a tint, so the inside of an open mesh shows |
-| Material | the same draws with the material's base color, highlight and base color texture (`draw_textured`). The scene's light is fixed in the world |
+| Material | the object's glTF material as an `rf_render::scene3d::Material3d` (`draw_material`): lit per pixel in linear light with the base color, metallic-roughness, normal, occlusion and emissive maps, their samplers, alpha mask or blend and double-sided. See-through objects are drawn after the others. The scene's light is fixed in the world. The CPU, Vulkan, Direct3D 12 and Metal draw the maps |
 | X-ray | the faces see-through (both sides, no depth write), then all edges with the depth test off |
 | a selected or hovered object (Solid, Material) | first the outline: the outline mesh with `Cull::Front`, `inflate` of 2 pixels and one flat color |
 | edit mode | the selected faces, the edges, the face normals and one dot per vertex, over the object |
@@ -615,7 +646,7 @@ The app sends the reads and hands out the answers, once per turn of the loop, be
 ```rust
 // from: apps/modeler/src/views.rs#views-pick
     pub fn pick<R: RenderTargets>(&mut self, ui: &mut Ui, scale: f32, gpu: &mut R) -> bool {
-        let nodes = Views::nodes(ui);
+        let nodes = Views::shown(ui);
         for read in gpu.take_target_pixels() {
             for &node in &nodes {
                 if ui.with_native::<Viewport, _>(node, |view, cx| view.id_result(cx, read.ticket, &read.pixels)) == Some(true) {
@@ -796,10 +827,26 @@ Each holder takes the lock for a short time:
 // from: apps/modeler/src/main.rs#app-sync
     /// Finished edits go to the undo stack, and the panels show the document.
     fn sync(&mut self, ui: &mut Ui, widgets: &mut Widgets) {
+        self.autokey_steps();
         self.history.take_doc_steps(&self.doc);
         let mut doc = lock(&self.doc);
+        self.materials.sync(ui, widgets, &doc);
         if self.panels.sync(ui, widgets, &doc) {
             doc.trim_caches();
+        }
+    }
+
+    /// Auto Key: a finished move, turn or scale puts keys at the current
+    /// frame on the selected objects (its own undo step, after the move).
+    fn autokey_steps(&mut self) {
+        if !self.autokey {
+            return;
+        }
+        let mut doc = lock(&self.doc);
+        let moved = doc.outbox.iter().any(|s| matches!(s.label, "undo.move" | "undo.rotate" | "undo.scale" | "undo.transform"));
+        if moved && doc.state.mode == doc::Mode::Object {
+            let frame = self.playhead;
+            anim::insert_keys(&mut doc, frame);
         }
     }
 ```
@@ -906,6 +953,36 @@ A widget cannot reach the window. It asks, and the app does it:
 
 Escape, Enter or a click ends fly mode: the widget emits `view.fly` with `off`, and the same action unlocks the pointer.
 
+## Materials, animations and skins
+
+The scene (`crates/mesh/src/scene.rs`) holds what a glTF file holds, so a file goes in and out of the modeler without loss:
+
+| in the scene | what it is |
+|---|---|
+| `materials` | the glTF metallic-roughness materials (`crates/mesh/src/material.rs`): factors, alpha mode, double-sided, and five maps (base color, metallic-roughness, normal, occlusion, emissive). A map (`TexRef`) names an image of `textures` and keeps its sampler (wrap, filter), its UV set and its `KHR_texture_transform`. An object names its material by index |
+| `textures` | the images: the encoded file bytes and, after `files::decode_textures` (rf-image), the pixels |
+| `animations` | named sets of channels (`crates/mesh/src/animation.rs`). A channel animates one property of one object (location, rotation as a quaternion, scale) or material (base color, metallic, roughness, emissive) with keys in seconds. A key goes on to the next one in a straight line, as a step, or as a cubic curve with tangents (glTF CUBICSPLINE) |
+| `skins` | joints (objects of the scene) with their inverse bind matrices; a skinned object has four joints and weights per vertex |
+
+**Colors.** Factors are linear, as in glTF; the base color and emissive texels are sRGB. A color field shows and takes sRGB (`panels::linear_color`, `shading::srgb_color`).
+
+**glTF import** (`crates/mesh/src/gltf.rs`) follows a material's map to the glTF texture and from there to the image and the sampler. Texture `i` of a material is not image `i`: the importer reads `textures[i].source`. The mesh gets the UV set the base color map reads. `crates/mesh/src/sample.rs` makes a small glTF file in code for the tests: an embedded PNG whose texture index is not its image index, a sampler, two materials, a TRS animation with all three kinds of keys and a two-joint skin. **Export** (`crates/mesh/src/gltf_export.rs`, File > Export glTF) writes all of it into one `.glb`.
+
+**The Materials tab** (`materials.rs`) is a tab of the bottom dock area. The list has a row per material (a swatch, the name, how many objects use it) and the buttons New, Duplicate, Delete and Assign (give it to the selected objects). The values are a `property-grid`: a drag shows live and is one undo step when it ends. Each map has a thumbnail, Load… (a file dialog), Clear, and takes an image file dropped on it (`on-drop`, `drop-accept="files"`). The image is read on a thread (`Loader::open_image`) and decoded with rf-image.
+
+**The timeline** (`anim.rs`) shows the active animation of the scene. The `<timeline>` node has the class `tl-plain`, so the parts of a video editor (blend modes, mattes, parents, audio, shy layers) are not there. There is one layer per animated object or material, keys sit at their frames (seconds times the scene's frame rate), a step key is Hold, a cubic key is Bezier with handles a third of the way to the next key: the graph editor draws the curve that plays. The scene is the data and the timeline shows it:
+
+- `Anim::sync` makes the timeline new when the active animation changed by other ways (an undo of a document step, a file, keys from I or K, another animation chosen);
+- `Anim::write_back` puts the timeline into the scene after an edit in the timeline. That edit is the timeline's own undo step (`history.rs`); its undo writes back again.
+
+A bezier handle keeps its slope but not its length: glTF has tangents, not handles.
+
+The bar above the timeline chooses the animation, adds, duplicates, renames and deletes one (each one undo step), plays and pauses (Space), stops, loops, sets the speed, the frame rate and the range, inserts keys on the selected objects (I in object mode, K, or the button) and has Auto Key: a finished move, turn or scale puts keys at the current frame. Playback follows the wall clock: the frame is the start frame plus the time since Play times the frame rate and the speed, so a slow frame skips frames instead of slowing down. The frame rate is a select (23.976, 24, 25, 29.97, 30, 48, 50, 60) and a number field for any other value. Key times are in seconds, so a new rate changes only the frame numbers: the ruler, the range and the current frame are shown again at the same seconds, and the animation plays as fast as before. It is one undo step. Opening a file frames all views (`Viewport::frame_all`): the camera keeps its direction and fits the box around all visible objects, the bounding sphere in a perspective view and the box in the width and height of an orthographic view. Home and View > Frame All do the same; F frames the selection. The camera is not part of the document, so framing is not an undo step.
+
+The Properties panel has a Material category for the active object. Its rows are fields of the schema. The select, the thumbnails and the button are markup beside the grid, and `Category::slot("prop-mat")` makes the grid move that node into the category, after the rows, so it opens and closes with the category. The section has: a select with the scene's materials (a pick is one undo step), the five map thumbnails with their image names, the color, metallic, roughness, emissive and alpha mode (the same scene material the Materials tab edits) and an Edit in Materials button that opens that tab with this material.
+
+**Skins** are bent on the CPU (`Doc::ensure_pose`): when the joint matrices change, the draw meshes of the object are made again from the rest meshes, with one blended matrix per vertex. Nothing is done while the pose stays the same. Picking with the BVH uses the rest pose; the id picture on the GPU uses the bent mesh.
+
 ## Tests: headless, with real input
 
 The tests in `apps/modeler/src/tests.rs` make the real app with no window: the same `App`, the same markup, the same widget. The CPU draws the views (`views.update(.., None)`). A test sends **real input**: pointer moves, presses and keys at window positions. It does not call the document directly, so it also tests hit testing, capture, the key routing and the undo stack.
@@ -950,7 +1027,7 @@ A test finds where a 3D point is in the window with the view's own camera (`T::a
     assert!((p2 - p - Vec3::X * 1.5).length() < 1e-4, "{p2:?}");
 ```
 
-The other tests cover picking in all four views, snapping, edit mode and its tools, box select, the shading keys, the camera, the outliner and the Properties panel, and keyframes. One more test (`pictures`, run on request) writes pictures of each shading mode to look at. [testing.md](testing.md) describes `rf-testkit`, the driver for tests that find elements by role and text; the modeler's tests use plain `Input` values, because most of what they touch is inside one native widget.
+The other tests cover picking in all four views, snapping, edit mode and its tools, box select, the shading keys, the camera, the outliner and the Properties panel, keyframes, the glTF sample (texture pixels in the Material view, animation values at given frames, the bent skin, a timeline edit with undo), new animations and playback, and the Materials tab with undo. One more test (`pictures`, run on request) writes pictures of each shading mode to look at. [testing.md](testing.md) describes `rf-testkit`, the driver for tests that find elements by role and text; the modeler's tests use plain `Input` values, because most of what they touch is inside one native widget.
 
 ## What to take from this
 

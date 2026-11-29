@@ -87,6 +87,7 @@ int setArg(asIScriptContext* context, asUINT arg, const RfSize& value, Holder& h
 int setArg(asIScriptContext* context, asUINT arg, const RfInputEvent& value, Holder& holder);
 int setArg(asIScriptContext* context, asUINT arg, const RfScrollToInfo& value, Holder& holder);
 int setArg(asIScriptContext* context, asUINT arg, const RfAction& value, Holder& holder);
+int setArg(asIScriptContext* context, asUINT arg, const RfMotionInfo& value, Holder& holder);
 int setArg(asIScriptContext* context, asUINT arg, const RfField& value, Holder& holder);
 int setArg(asIScriptContext* context, asUINT arg, const RfPropertyDesc& value, Holder& holder);
 int setArg(asIScriptContext* context, asUINT arg, const RfEventDesc& value, Holder& holder);
@@ -96,6 +97,7 @@ int setArg(asIScriptContext* context, asUINT arg, const RfWidgetState& value, Ho
 int setArg(asIScriptContext* context, asUINT arg, const RfTextStyle& value, Holder& holder);
 int setArg(asIScriptContext* context, asUINT arg, const RfTextMetrics& value, Holder& holder);
 int setArg(asIScriptContext* context, asUINT arg, const RfTextLine& value, Holder& holder);
+int setArg(asIScriptContext* context, asUINT arg, const RfClipboardContent& value, Holder& holder);
 int setArg(asIScriptContext* context, asUINT arg, const RfRow& value, Holder& holder);
 int setArg(asIScriptContext* context, asUINT arg, const RfPropertyField& value, Holder& holder);
 int setArg(asIScriptContext* context, asUINT arg, const RfContextCreateInfo& value, Holder& holder);
@@ -138,6 +140,17 @@ int setArg(asIScriptContext* context, asUINT arg, const RfUndoState& value, Hold
 int setArg(asIScriptContext* context, asUINT arg, const RfDiagnostic& value, Holder& holder);
 int setArg(asIScriptContext* context, asUINT arg, const RfScriptInfo& value, Holder& holder);
 int setArg(asIScriptContext* context, asUINT arg, const RfScriptDiagnostic& value, Holder& holder);
+int setArg(asIScriptContext* context, asUINT arg, const RfScriptQuery& value, Holder& holder);
+int setArg(asIScriptContext* context, asUINT arg, const RfScriptAnswer& value, Holder& holder);
+int setArg(asIScriptContext* context, asUINT arg, const RfScriptCompileInfo& value, Holder& holder);
+int setArg(asIScriptContext* context, asUINT arg, const RfScriptArtifact& value, Holder& holder);
+int setArg(asIScriptContext* context, asUINT arg, const RfCompileScriptsInfo& value, Holder& holder);
+int setArg(asIScriptContext* context, asUINT arg, const RfCodeEditorScriptInfo& value, Holder& holder);
+int setArg(asIScriptContext* context, asUINT arg, const RfWidgetProblem& value, Holder& holder);
+int setArg(asIScriptContext* context, asUINT arg, const RfPluginLoadInfo& value, Holder& holder);
+int setArg(asIScriptContext* context, asUINT arg, const RfPluginState& value, Holder& holder);
+int setArg(asIScriptContext* context, asUINT arg, const RfShapedGlyph& value, Holder& holder);
+int setArg(asIScriptContext* context, asUINT arg, const RfImageData& value, Holder& holder);
 int setArg(asIScriptContext* context, asUINT arg, const RfMeshVertex& value, Holder& holder);
 int setArg(asIScriptContext* context, asUINT arg, const RfDraw3d& value, Holder& holder);
 int setArg(asIScriptContext* context, asUINT arg, const RfScene3d& value, Holder& holder);
@@ -161,5 +174,22 @@ int setArg(asIScriptContext* context, asUINT arg, const RfStoreQueryInfo& value,
 int setArg(asIScriptContext* context, asUINT arg, const RfStoreQueryState& value, Holder& holder);
 int setArg(asIScriptContext* context, asUINT arg, const RfStoreChange& value, Holder& holder);
 int setArg(asIScriptContext* context, asUINT arg, const RfStoreViewInfo& value, Holder& holder);
+
+/// The doc of an item of the API, from the spec, for editors (completion,
+/// hover): `Context`, `Context::setProperty`, `Rect::width`, `getFeatures`,
+/// `RF_SUCCESS`, `NativeWidget::paint`. NULL when it has none.
+const char* doc(const std::string& key);
+
+/// A method a script class of a native widget may have.
+struct WidgetMethod {
+    const char* name;
+    /// The declaration with parameter names: `void paint(Widget@ widget, Painter@ painter)`.
+    const char* decl;
+    const char* doc;
+};
+
+/// The methods of a native widget class (`create` and the callbacks of the
+/// spec), for editors: what a widget class can implement.
+const WidgetMethod* widgetMethods(size_t* count);
 
 } // namespace rfas

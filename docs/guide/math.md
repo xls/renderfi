@@ -30,7 +30,7 @@ Write TeX in the `tex` attribute, or MathML as the content of the element. A `ma
 pub const PAGE: &str = r##"
 <box class="page">
   <style>
-    .page { flex-direction: column; gap: 10; padding: 16; background-color: #ffffff; color: #1a1a1a; font-size: 18 }
+    .page { flex-direction: column; gap: 10; padding: 16; background-color: #ffffff; color: #1a1a1a; font-size: 18; user-select: text }
     .note { font-size: 14 }
     .note math { font-size: 15; color: #0b57d0 }
   </style>
@@ -149,19 +149,22 @@ pub fn set_radius_formula(ui: &mut Ui, tex: &str) -> String {
 
 ### Selection and copy
 
-A press on a formula selects it as a whole (it gets the focus and a highlight in the colour of `--selection`); Escape or a press elsewhere drops it. The app owns the clipboard, as for text fields:
+A formula is selected as a whole, like an image in text. The engine does it, with the rules of text: `user-select` on the formula or above it decides. Selection is opt-in (`user-select: text` on the page, or the HTML preset, which sets it on `:root`); with `none`, or with nothing set, a press does nothing. Where it is allowed, a press selects the formula, a drag over a line selects it with the text around it, and Select All takes it too. The highlight is the one of selected text (`::selection`). Ctrl+C and the Copy of the edit menu copy it with no app code. An app that serves the clipboard itself asks for the selection:
 
 ```rust
 // from: crates/rf-math/examples/math.rs#copy
-/// Ctrl+C in the app: a formula the user pressed on is selected as a whole
-/// and comes first, then the selection of a text field. The app puts the
-/// text (the TeX source) and the HTML (MathML) on its clipboard.
+/// The formulas of this page can be selected: `user-select: text` on the
+/// page opts in (the HTML preset sets it on `:root`). A press selects a
+/// formula as a whole, a drag selects it with the text around it. Ctrl+C
+/// copies by itself. An app that serves the clipboard itself asks for the
+/// selection: a formula alone gives its source as text (TeX) and MathML
+/// as HTML.
 pub fn copy(ui: &mut Ui) -> Option<Clip> {
-    rf_math::copy_selection(ui).or_else(|| ui.copy_selection())
+    ui.copy_selection()
 }
 ```
 
-The text is the source as written (TeX, or the MathML of the element) and the HTML is a `<math>` element that browsers and office programs take. A selected formula also sends the action `math.copy` (event `emit`, payload: the source) on Ctrl+C, for apps that handle keys through actions. Formulas are not Tab stops.
+For a formula alone, the text is the source as written (TeX, or the MathML of the element) and the HTML is a `<math>` element that browsers and office programs take. In a selection with text around it, the formula is its source on a line of its own. Formulas are not Tab stops. The widget has no code for any of this: it says that it is selected as a whole and what a copy gives ([native-widgets.md](native-widgets.md#what-the-engine-does-for-every-widget)).
 
 ### Screen readers
 

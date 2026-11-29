@@ -92,10 +92,21 @@ if [ ! -f "$out/renderfi_as.o" ] || [ bindings/angelscript/renderfi_as.cpp -nt "
     $cxx $flags -c bindings/angelscript/renderfi_as.cpp -o "$out/renderfi_as.o"
 fi
 $cxx $flags -c examples/angelscript/host.cpp -o "$out/host.o"
-$cxx -o "$out/rf_as_host" "$out/host.o" "$out/renderfi_as.o" "$aslib" "$lib" -lpthread -ldl -lm
+$cxx $flags -c examples/angelscript/completion.cpp -o "$out/completion.o"
+$cxx -o "$out/rf_as_host" "$out/host.o" "$out/completion.o" "$out/renderfi_as.o" "$aslib" "$lib" -lpthread -ldl -lm
 echo "built $out/rf_as_host"
+
+# the example plugin in C as a shared library, for the test of native plugins
+case $(uname -s) in Darwin) soext=dylib ;; *) soext=so ;; esac
+cc=${CC:-cc}
+mkdir -p "$out/plugins/gauge"
+if command -v "$cc" >/dev/null 2>&1; then
+    $cc -std=c11 -O2 -fPIC -fvisibility=hidden -DRF_PLUGIN_DYNAMIC -shared -Iinclude -Iexamples/plugins/gauge \
+        examples/plugins/gauge/gauge.c -o "$out/plugins/gauge/libgauge.$soext"
+    cp examples/plugins/gauge/gauge.rfplugin "$out/plugins/gauge/"
+fi
 
 if [ $test = 1 ]; then
     rm -rf "$out/work"
-    RF_PLATFORM=headless RF_AS_WORK="$out/work" "$out/rf_as_host" --test examples/angelscript/scripts
+    RF_PLATFORM=headless RF_AS_WORK="$out/work" RF_AS_PLUGINS="$out/plugins" "$out/rf_as_host" --test examples/angelscript/scripts
 fi

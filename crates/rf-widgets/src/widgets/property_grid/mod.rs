@@ -24,6 +24,12 @@
 //! - **C.** `rfSetPropertySchema` keeps a schema under a name, like
 //!   `ui.set_schema`.
 //!
+//! # Your own content in a category
+//!
+//! [`Category::slot`] names a node of your markup. The grid moves it
+//! into the category after the rows, so it opens and closes with the
+//! category. Put the node beside the grid (not inside it).
+//!
 //! # Editors
 //!
 //! Every kind uses a widget of this crate: `number-field` (drag, type,
@@ -228,6 +234,8 @@ struct Cat {
     id: String,
     title: String,
     title_key: String,
+    /// Id of a node of the UI that lives in the body after the rows.
+    slot: String,
     header: NodeId,
     body: NodeId,
     /// Closed by the user (or the schema). Shown open while a filter is set.
@@ -341,7 +349,7 @@ impl PropertyGrid {
         self.schema_count = self.schema_count.wrapping_add(1);
         self.rows.reserve(schema.categories.iter().map(|c| c.fields.len()).sum());
         for (ci, c) in schema.categories.into_iter().enumerate() {
-            self.cats.push(Cat { id: c.id, title: c.title, title_key: c.title_key, header: NodeId::default(), body: NodeId::default(), closed: c.collapsed, stale: false });
+            self.cats.push(Cat { id: c.id, title: c.title, title_key: c.title_key, slot: c.slot, header: NodeId::default(), body: NodeId::default(), closed: c.collapsed, stale: false });
             for f in c.fields {
                 self.add_field(f, ci as u32, None);
             }
@@ -534,6 +542,13 @@ impl PropertyGrid {
 
     /// Make the category and row nodes: one empty node per row.
     fn build(&mut self, ui: &mut Ui, gn: &GridNames) -> Result<(), Error> {
+        // slot nodes belong to the app: move them out before the bodies go
+        let home = crate::tree::parent(ui, self.node);
+        for c in &self.cats {
+            if let (Some(home), Some(n)) = (home, ui.find(&c.slot).filter(|_| !c.slot.is_empty())) {
+                ui.insert_child(home, usize::MAX, n)?;
+            }
+        }
         for c in children(ui, self.node).to_vec() {
             if c != self.search {
                 ui.destroy(c)?;
@@ -590,6 +605,14 @@ impl PropertyGrid {
             row.dirty = false;
             row.cells.clear();
             self.by_node.insert(node, r as u32);
+        }
+        // the slot nodes go last in their category
+        for c in &self.cats {
+            if !c.slot.is_empty()
+                && let Some(n) = ui.find(&c.slot)
+            {
+                ui.insert_child(c.body, usize::MAX, n)?;
+            }
         }
         self.unbuilt = self.rows.len();
         self.rebuild = false;
@@ -1048,6 +1071,8 @@ impl Widgets {
     /// Per frame: every grid follows its properties, values and the view.
     pub(crate) fn prop_grids_frame(&mut self, ui: &mut Ui) -> bool {
         let mut changed = false;
+        // (a grid whose node was destroyed since the last frame has no parts to follow)
+        self.prop_grids.retain(|g| ui.context().node(g.node).is_some());
         for i in 0..self.prop_grids.len() {
             let r = self.prop_grids[i].sync(ui, &self.n);
             debug_assert!(r.is_ok(), "property-grid: {r:?}");

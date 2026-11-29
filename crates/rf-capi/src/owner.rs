@@ -35,6 +35,12 @@ pub(crate) enum Reg {
     Target(String),
     Mesh(String),
     Timer(String),
+    /// A text provider face (its FontId).
+    Font(u32),
+    /// An image provider (its id).
+    Codec(String),
+    /// A function in the registry (plugin.rs).
+    Function(String),
     /// A watch on signals (signals.rs).
     Watch(u64),
 }
@@ -80,6 +86,8 @@ pub(crate) struct Plugins {
     timers: Vec<Timer>,
     /// The callback tables of the C native widget types, by type id.
     pub(crate) natives: FastMap<u32, Arc<TypeCell>>,
+    /// The plugins and the functions they added (plugin.rs).
+    pub(crate) extensions: crate::plugin::Extensions,
 }
 
 /// The plugin data of a context (owner thread only).
@@ -190,8 +198,8 @@ pub(crate) fn track_in(context: RfContext, f: impl FnOnce() -> Reg) {
     }
 }
 
-/// Remove registrations, as the app would.
-fn remove(c: &CContext, ui: &mut Ui, regs: Vec<Reg>) {
+/// Remove the registrations of `owner`, as the app would.
+fn remove(c: &CContext, ui: &mut Ui, owner: RfOwner, regs: Vec<Reg>) {
     let p = plugins(c);
     let mut types = Vec::new();
     for reg in regs {
@@ -221,12 +229,17 @@ fn remove(c: &CContext, ui: &mut Ui, regs: Vec<Reg>) {
             }
             Reg::Mesh(name) => crate::scene::remove_mesh(c, &name),
             Reg::Timer(name) => p.timers.retain(|t| *t.name != *name),
+            Reg::Font(id) => crate::providers::remove_font(ui, id),
+            Reg::Codec(id) => crate::providers::remove_codec(ui, &id),
+            Reg::Function(name) => crate::plugin::remove_function(c, owner, &name),
             Reg::Watch(id) => {
                 ui.unwatch(renderfi::WatchId(id));
             }
         }
     }
     if !types.is_empty() {
+        // tools (completion) no longer offer them; registering again brings them back
+        types.iter().for_each(|&t| ui.context_mut().retire_type(t));
         let doomed: Vec<NodeId> = ui.context().tree().iter().filter(|n| types.contains(&n.ty)).map(|n| n.id).collect();
         for n in doomed {
             let _ = ui.destroy(n);
@@ -291,7 +304,7 @@ pub(crate) fn destroy(c: &CContext, ui: &mut Ui, owner: RfOwner) {
     if p.current == owner {
         p.current = 0;
     }
-    remove(c, ui, data.regs.into_iter().map(|(r, _)| r).collect());
+    remove(c, ui, owner, data.regs.into_iter().map(|(r, _)| r).collect());
 }
 
 /// Make `owner` current (0, or one that is not live: the app). Returns the
@@ -316,7 +329,7 @@ pub(crate) fn end_reload(c: &CContext, ui: &mut Ui, owner: RfOwner) {
     let Some(o) = plugins(c).owner_mut(owner) else { return };
     let (old, kept): (Vec<_>, Vec<_>) = std::mem::take(&mut o.regs).into_iter().partition(|(_, old)| *old);
     o.regs = kept;
-    remove(c, ui, old.into_iter().map(|(r, _)| r).collect());
+    remove(c, ui, owner, old.into_iter().map(|(r, _)| r).collect());
 }
 
 /// A reload that failed: nothing is old, the owner keeps everything.

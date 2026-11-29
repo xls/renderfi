@@ -395,6 +395,17 @@ class NativeWidget:
         Return None when done, or a text that says why it cannot be done."""
         return "the widget does not change parts"
 
+    select = RF_WIDGET_SELECT_NONE
+    """What the widget offers the user to select and copy: a class sets
+    RF_WIDGET_SELECT_WHOLE (selected as a whole, by user-select) or
+    RF_WIDGET_SELECT_OWN (it keeps its own selection). The engine does the
+    rest: the press, the highlight, Ctrl+C, the edit menu."""
+
+    def copy(self, widget):
+        """The content for the clipboard: the text, or (text, html). None:
+        nothing to copy."""
+        return None
+
     def destroy(self):
         """The node was destroyed."""
 
@@ -506,6 +517,19 @@ def register_native_widget(lib, ctx, name, cls, base="box", properties=None, def
         lib.rfWidgetSetRegionError(widget, p, n)
         return RF_ERROR_INVALID_ARGUMENT
 
+    @guard(0)
+    def copy(instance, widget):
+        clip = instances[instance].copy(Widget(lib, widget))
+        if clip is None:
+            return 0
+        text, html = (clip, None) if isinstance(clip, str) else clip
+        content = RfClipboardContent()
+        content.sType = RF_STRUCTURE_TYPE_CLIPBOARD_CONTENT
+        content.text, content.textLength = chars(text)
+        if html:
+            content.html, content.htmlLength = chars(html)
+        return 1 if lib.rfWidgetSetClipboard(widget, ctypes.byref(content)) >= 0 else 0
+
     info = RfNativeWidgetInfo()
     info.sType = RF_STRUCTURE_TYPE_NATIVE_WIDGET_INFO
     info.create = RfWidgetCreateFn(create)
@@ -533,8 +557,16 @@ def register_native_widget(lib, ctx, name, cls, base="box", properties=None, def
         tools.setRegion = RfWidgetSetRegionFn(set_region)
     if overrides("inspect") or overrides("set_region"):
         info.pNext = ctypes.cast(ctypes.pointer(tools), ctypes.c_void_p)
+    # what the class offers for selection and copy, chained too
+    select = RfNativeWidgetSelectInfo()
+    select.sType = RF_STRUCTURE_TYPE_NATIVE_WIDGET_SELECT_INFO
+    select.kind = cls.select
+    select.copy = RfWidgetCopyFn(copy)
+    if cls.select != RF_WIDGET_SELECT_NONE:
+        select.pNext = info.pNext
+        info.pNext = ctypes.cast(ctypes.pointer(select), ctypes.c_void_p)
 
-    keep = [info, tools, instances, create, destroy, measure, paint, event, cursor, props_changed, access, layout, inspect, set_region]
+    keep = [info, tools, select, instances, create, destroy, measure, paint, event, cursor, props_changed, access, layout, inspect, set_region, copy]
 
     def chars(text):
         b = text.encode("utf-8")

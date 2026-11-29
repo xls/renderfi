@@ -80,7 +80,7 @@ fn listed(hlsl: &str) -> Vec<(String, String)> {
 
 #[test]
 fn glsl_and_hlsl_have_the_same_functions_and_constants() {
-    for (glsl_name, hlsl_name) in [("ui.vert", "hlsl/ui.vs.hlsl"), ("ui.frag", "hlsl/ui.ps.hlsl"), ("mesh3d.vert", "hlsl/mesh3d.vs.hlsl"), ("mesh3d.frag", "hlsl/mesh3d.ps.hlsl")] {
+    for (glsl_name, hlsl_name) in [("ui.vert", "hlsl/ui.vs.hlsl"), ("ui.frag", "hlsl/ui.ps.hlsl"), ("mesh3d.vert", "hlsl/mesh3d.vs.hlsl"), ("mesh3d.frag", "hlsl/mesh3d.ps.hlsl"), ("mesh3d.material.frag", "hlsl/mesh3d.material.ps.hlsl")] {
         let (glsl, hlsl) = (read(glsl_name), read(hlsl_name));
         let (glsl_functions, hlsl_functions) = (functions(&glsl), functions(&hlsl));
         assert!(glsl_functions.contains(&"main".to_string()), "{glsl_name}: no functions found; did the code style change?");
@@ -113,6 +113,26 @@ fn the_3d_vertex_stage_is_the_same_in_every_language() {
     }
 }
 
+/// The pixel shader of 3D materials exists in GLSL
+/// (shaders/mesh3d.material.frag; rf-shadergen makes the HLSL, MSL and WGSL
+/// from it) and in Rust (`rf_render::mesh3d::shade_material`, for the CPU).
+#[test]
+fn the_3d_material_shader_is_the_same_in_glsl_and_rust() {
+    let glsl = read("mesh3d.material.frag");
+    let rust = read("../crates/rf-render/src/mesh3d.rs") + &read("../crates/rf-render/src/scene3d.rs");
+    let constants = constants(&glsl);
+    assert!(constants.len() > 10, "mesh3d.material.frag: no constants found; did the code style change?");
+    for (kind, name, value) in constants {
+        let (rust_kind, rust_value) = if kind == "uint" { ("u32", value.trim_end_matches('u')) } else { ("f32", value.as_str()) };
+        assert!(rust.contains(&format!("const {name}: {rust_kind} = {rust_value};")), "rf-render mesh3d.rs: {name} is missing or differs");
+    }
+    // straight_alpha undoes the premultiplied texels of a GPU texture; on
+    // the CPU fatmap reads the maps
+    for function in functions(&glsl).iter().filter(|f| *f != "main" && *f != "straight_alpha") {
+        assert!(rust.contains(&format!("fn {function}(")), "rf-render mesh3d.rs: no function {function}");
+    }
+}
+
 #[test]
 fn the_variants_of_the_ui_pixel_shader_are_the_ones_the_scripts_build() {
     // the defines the HLSL source knows, and the ones the script compiles
@@ -122,7 +142,7 @@ fn the_variants_of_the_ui_pixel_shader_are_the_ones_the_scripts_build() {
         assert!(hlsl.contains(&format!("#ifdef {define}")), "ui.ps.hlsl has no variant {define}");
         assert!(script.contains(define), "compile_shaders_hlsl.ps1 does not build the variant {define}");
     }
-    for name in ["ui.vs", "ui.ps", "ui.transforms.ps", "ui.effects.ps", "ui.lcd.ps", "mesh3d.vs", "mesh3d.ps"] {
+    for name in ["ui.vs", "ui.ps", "ui.transforms.ps", "ui.effects.ps", "ui.lcd.ps", "mesh3d.vs", "mesh3d.ps", "mesh3d.textured.ps", "mesh3d.material.vs", "mesh3d.material.ps"] {
         assert!(script.contains(&format!("\"{name}\"")), "compile_shaders_hlsl.ps1 does not build {name}.cso");
     }
 }
@@ -160,7 +180,7 @@ fn wgsl_constants(source: &str) -> Vec<(String, String, String)> {
 fn glsl_and_wgsl_have_the_same_functions_and_constants() {
     // functions of the GLSL that the WGSL leaves out, with the reason above
     let not_in_wgsl = ["lcd_text"];
-    for (glsl_name, wgsl_name) in [("ui.vert", "wgsl/ui.vert.wgsl"), ("ui.frag", "wgsl/ui.frag.wgsl")] {
+    for (glsl_name, wgsl_name) in [("ui.vert", "wgsl/ui.vert.wgsl"), ("ui.frag", "wgsl/ui.frag.wgsl"), ("mesh3d.material.frag", "wgsl/mesh3d.material.frag.wgsl")] {
         let (glsl, wgsl) = (read(glsl_name), read(wgsl_name));
         let glsl_functions: Vec<String> = functions(&glsl).into_iter().filter(|f| !not_in_wgsl.contains(&f.as_str())).collect();
         assert!(glsl_functions.contains(&"main".to_string()), "{glsl_name}: no functions found; did the code style change?");
@@ -219,4 +239,12 @@ fn glsl_and_msl_have_the_same_functions_and_constants() {
     constants_wanted.sort();
     constants_found.sort();
     assert_eq!(constants_wanted, constants_found, "ui.vert, ui.frag and msl/ui.metal define different constants");
+    // the pixel shader of 3D materials: main is mesh3d_material_fragment
+    let (glsl, msl) = (read("mesh3d.material.frag"), read("msl/mesh3d.material.metal"));
+    let wanted: Vec<String> = functions(&glsl).into_iter().map(|f| if f == "main" { "mesh3d_material_fragment".to_string() } else { f }).collect();
+    assert_eq!(wanted, msl_functions(&msl), "mesh3d.material.frag and msl/mesh3d.material.metal define different functions");
+    let (mut wanted, mut found) = (constants(&glsl), msl_constants(&msl));
+    wanted.sort();
+    found.sort();
+    assert_eq!(wanted, found, "mesh3d.material.frag and msl/mesh3d.material.metal define different constants");
 }

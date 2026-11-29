@@ -21,12 +21,13 @@ default = [
 ]
 # The CPU renderer (fatmap): rfRenderToImage, RF_RENDERER_PREFERENCE_CPU, the
 # CPU fallback of windows and the CPU path of rfSetTargetScene.
-cpu-renderer = ["rf-app/cpu-renderer"]
+cpu-renderer = ["rf-app/cpu-renderer", "rf-contract?/cpu-renderer"]
 # rf-widgets: rfEnableWidgets and every widget group but the code editor.
 widgets = ["dep:rf-widgets", "rf-store?/widgets"]
 # The local database (rf-store): rfCreateStore and the other store functions.
 store = ["dep:rf-store"]
-code-editor = ["widgets", "rf-widgets/code-editor"]
+# (rf-complete: the glue between the editor and the script hosts' editor help)
+code-editor = ["widgets", "rf-widgets/code-editor", "dep:rf-complete"]
 # The node graph (rf-nodegraph): its node types and rfNodeGraphSetView, rfNodeGraphGetView, rfNodeGraphConvertPoint.
 node-graph = ["widgets", "dep:rf-nodegraph"]
 # Language servers for the code editor (rf-lsp).
@@ -34,7 +35,8 @@ lsp = ["code-editor", "dep:rf-lsp"]
 # The network layer (rf-net): rfFetch, rfSocketOpen, rfStorage*.
 net = ["dep:rf-net"]
 # The developer tools (rfInstallTools): the profiler, the inspector, the layout editor, the inspection protocol.
-tools = ["rf-app/tools"]
+# rfCheckNativeWidgets: the checklist of native widgets (rf-contract).
+tools = ["rf-app/tools", "dep:rf-contract"]
 accessibility = ["renderfi/accessibility", "rf-app/accessibility"]
 # The features of renderfi, under the same names.
 sandbox = ["renderfi/sandbox"]
@@ -68,7 +70,13 @@ rf-widgets = { path = "../rf-widgets", default-features = false, features = ["ba
 rf-nodegraph = { path = "../rf-nodegraph", optional = true }
 rf-trace = { path = "../rf-trace" }
 rf-util = { path = "../rf-util" }
+# plugin libraries (rfLoadPlugins)
+rf-syslib = { path = "../rf-syslib" }
+# the types of the C ABI (generated; shared with plugins written in Rust)
+rf-plugin = { path = "../rf-plugin" }
 rf-lsp = { path = "../rf-lsp", optional = true }
+rf-complete = { path = "../rf-complete", optional = true, features = ["editor"] }
+rf-contract = { path = "../rf-contract", optional = true, default-features = false }
 rf-net = { path = "../rf-net", optional = true }
 rf-app = { path = "../rf-app", default-features = false }
 rf-platform = { path = "../rf-platform" }
@@ -78,8 +86,14 @@ rf-app-kit = { path = "../rf-app-kit" }
 rf-store = { path = "../rf-store", default-features = false, features = ["ui", "sqlite"], optional = true }
 
 [dev-dependencies]
+# The checklist of native widgets, for a widget made with rfRegisterType.
+rf-testkit = { path = "../rf-testkit" }
 # The document tests sign a bundle.
 rf-bundle = { path = "../rf-bundle" }
 # The network test uses rf-net's local test server.
 rf-net = { path = "../rf-net" }
 rf-image = { path = "../rf-image", default-features = false }
+# The plugin test asks the completion of a context that loaded a plugin.
+rf-complete = { path = "../rf-complete" }
+# The script test reads the popups of a code editor.
+rf-widgets = { path = "../rf-widgets" }

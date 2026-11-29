@@ -346,6 +346,17 @@ rf_app::tools::install(&mut ui);
 - **`vulkan: load, instance, device` is most of it.** That is the driver. renderfi does not load the Vulkan drivers of GPU makers that have no device in the machine (on Linux on x86: it looks at the PCI bus and sets the loader's `VK_LOADER_DRIVERS_DISABLE`), because one such driver can take 150 ms. If you set one of the loader's driver variables yourself (`VK_LOADER_DRIVERS_SELECT`, `VK_LOADER_DRIVERS_DISABLE`, `VK_DRIVER_FILES`, `VK_ICD_FILENAMES`, `VK_ADD_DRIVER_FILES`), renderfi leaves the choice to you. `RF_VULKAN_ALL_DRIVERS=1` loads all of them, as the loader does by itself.
 - **Your own work before the first frame** (loading a document, a scene) is not in the trace unless you time it: `let _span = rf_trace::startup::span("load the scene");`.
 
+### what the layout costs
+
+A change costs the nodes it changes, not the tree. You do not have to set anything for that. This is how it works, so that you can read the numbers:
+
+- **Layout.** A changed node is laid out again, then the node above it, and so on, until one of them has the size it had before. Nothing above that node is looked at. So a label with a new text of the same height costs the label, and a taller label in a row of a list costs the label, the row and the list (the rows after it move, but nothing inside them is laid out). A box with a set width and height, or with `contain: strict`, ends a change with no check at all.
+- **Where a change does not end.** A row lines its items up by their baselines (`align-items: baseline`): a new text moves the baseline. A box with columns breaks the text of its children. A size that comes from the content (`width: max-content`, `fit-content`) follows the content. These are laid out as far as the change goes.
+- **Text.** A text is shaped once (its glyphs are chosen, joined and kerned). After that a new width only breaks its lines again, a new alignment moves the line, and a line cut with `text-overflow: ellipsis` is kept. Only a text with new characters, a new font or a new size is shaped again. The cache of shaped text holds 16 MB at most and drops the text that was not used for the longest time.
+- **The numbers.** `ui.update()` returns `FrameStats`: `laid_out` is the number of nodes laid out in the update, `shaped` the number of texts shaped, `styled` the nodes styled. `ui.text_stats()` gives the text cache: entries, bytes, texts shaped, layouts made from shaped text, layouts taken from the cache, entries dropped. A label that changes in every frame should give `laid_out` 1 or 2 and `shaped` 1.
+- **A long list with rows that are real nodes**: `content-visibility: auto` on the rows skips the rows out of view (see [Containment](css.md#containment)).
+- `RF_LAYOUT_CHECKS=0` turns the first point off: a change is then laid out up to the next box of a set size. The layout is the same. Use it to measure, or to tell whether a wrong layout comes from there (please report it with the steps).
+
 ### a wrong picture after a change
 
 The display list of a frame is built from kept pieces: the commands of a subtree are used again while nothing in it changed. If a part of the window shows an old picture, start the app with `RF_PAINT_FLAT=1`: every list is then built in one piece. If the picture is right that way, a change did not reach the kept pieces: please report it with the steps. The same switch gives the cost of a list in one piece, for measuring.

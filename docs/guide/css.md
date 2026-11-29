@@ -51,7 +51,8 @@ Values set on the node itself (inline style, attributes, code) beat all sheet ru
 | `:focus-visible` | `button:focus-visible` | the node has the focus and the user should see it: the focus came from the keyboard (Tab) or from code, or the node takes text. A press on a button gives `:focus` but not `:focus-visible`. Use it for focus rings |
 | `:disabled` | `.btn:disabled` | `disabled` is true |
 | `:checked` | `checkbox:checked` | `checked` is true |
-| `:drop-target` | `.zone:drop-target` | a drag from another app or window is over the node and its `on-drop` takes it |
+| `:drop-target` | `.zone:drop-target` | a drag (inside the app, or from another app or window) is over the node and its `on-drop` takes it |
+| `:dragging` | `.card:dragging` | the node is dragged: a pan of its `on-pan`, an `on-drag` drag, a drag of a `draggable` node with `drag-data`, or an item a [sortable](widgets.md#sortable) lifted |
 | `:valid`, `:invalid` | `input:invalid` | `validity` is `valid`, or `invalid` or `user-invalid` (form validation, see [App kit](app-kit.md#form-validation)) |
 | `:user-invalid` | `input:user-invalid` | `validity` is `user-invalid`: wrong after the user changed it, or after a submit |
 | `:focus-within` | `.field:focus-within` | the node or a node inside it has the focus |
@@ -238,6 +239,9 @@ Values that are not valid for the property are a warning: `CSS: width: 2em: expe
 | `left`, `top`, `right`, `bottom` | length | `auto` |
 | `container-type` | `normal`, `inline-size`, `size`: a container for [`@container`](#container) rules | `normal` |
 | `container-name` | names for `@container name (...)`, space separated | empty |
+| `contain` | `none`, or some of `size`, `inline-size`, `layout`, `paint`, `style`, or `strict`, `content` (see [Containment](#containment)) | `none` |
+| `content-visibility` | `visible`, `auto`, `hidden`: what is inside a node out of view is not laid out or drawn (see [Containment](#containment)) | `visible` |
+| `contain-intrinsic-size` | `none`, one length or a width and a height, with `auto` before them to keep the last size | `none` |
 | `width`, `height`, `min-width`, `min-height`, `max-width`, `max-height` | length, or `min-content`, `max-content`, `fit-content` (see [Sizes](#sizes)) | `auto` |
 | `box-sizing` | `border-box`, `content-box` | `border-box` |
 | `aspect-ratio` | `auto`, a number, `16 / 9` | `auto` |
@@ -375,6 +379,7 @@ Values that are not valid for the property are a warning: `CSS: width: 2em: expe
 | `scroll-snap-align` | `none`, `start`, `center`, `end` (one or two values) | `none` |
 | `scroll-padding` | edges: 1 to 4 numbers | `0` |
 | `scroll-drag` | `none`, `mouse` (a mouse drag scrolls the container, and it flings on) | `none` |
+| `touch-action` | `auto`, `none`, `pan-x`, `pan-y`, `pan-x pan-y`, `manipulation` (the pans a scroll container may take from a drag that starts on the node: a mouse drag of a `scroll-drag` container, a finger on a touch screen) | `auto` |
 
 They are explained in [Scrolling](scrolling.md).
 
@@ -662,6 +667,36 @@ Not supported: `@container` inside `@container`, `not`, `or`, style queries, and
   .card .body { flex-direction: row }
 }
 ```
+
+### Containment
+
+`contain` says what of a node does not depend on the rest of the page. The values are those of CSS, with spaces between them:
+
+| value | what it does |
+|---|---|
+| `size` | The size of the box never comes from its content. Where it would, the box is sized as if it were empty, or as `contain-intrinsic-size` says. |
+| `inline-size` | The same for the width only. |
+| `layout` | Nothing inside changes the layout outside, but through the size of the box. The margins of the children stay inside. The box has no baseline: a row lines it up by the bottom of its box. What sticks out of it is not scrolled to. A `position: fixed` node inside is placed against the box. |
+| `paint` | Nothing inside is drawn or hit outside the padding box. A `z-index` inside counts inside only. A `position: fixed` node inside is placed against the box. |
+| `style` | Read. It has no effect (there are no counters). |
+| `strict` | `size layout paint` |
+| `content` | `layout paint` |
+
+`contain-intrinsic-size: 300px 200px` gives the size the content counts as while the size of the box does not come from it. One length is for both directions.
+
+`content-visibility: auto` skips what is inside a node while the node is out of view. The nodes inside keep their styles. They are not laid out, not drawn and not hit, and they are no Tab stops. The node then has the size `contain-intrinsic-size` gives. It shows again when it comes within 200 pixels of the view, or when a node inside it gets the focus. What is inside is laid out in that same update. `auto` before the size (`contain-intrinsic-size: auto 24px`) keeps the size the content had when it last showed. A list then keeps its length when its rows go out of view. `content-visibility: hidden` skips always. Both also give the node `contain: layout paint`.
+
+```css
+.row { content-visibility: auto; contain-intrinsic-size: auto 24px }
+.panel { contain: strict; width: 300px; height: 200px }
+```
+
+When to use it:
+
+- You rarely need `contain` for speed. The layout stops by itself at the first box that keeps its size when something inside it changes: a label with a new text of the same height, a row of a list. See [What the layout costs](troubleshooting.md#what-the-layout-costs). `contain: strict` on a box with a set size saves the check of that size.
+- Use `content-visibility: auto` for a long list or a long page whose rows are real nodes. Rows out of view then cost one box each. A list from data is cheaper still with `repeat` and `row-height`, which makes nodes only for the rows in view.
+
+What differs from a browser: a node inside skipped content is found by `ui.find` but has no box, so `ui.layout(node)` gives none. A text selection inside does not keep the content shown. `contain-intrinsic-width`, `contain-intrinsic-height` and the event `contentvisibilityautostatechange` are not there. On a `text`, `image` or `svg` node and on a native widget `content-visibility` has no effect.
 
 ### @property
 
@@ -1008,7 +1043,7 @@ So `pre-wrap` and `pre-line` wrap like `normal`, and `pre` is one line per line 
 **`vertical-align`** on a span takes `sub`, `super`, a length and a percentage of the line height: the span is lowered or raised and its line grows to make room (`sub` by a fifth of the font size, `super` by a third). The font size stays: set a smaller one as browsers' built-in sheets do.
 On a box in text, `text-top` and `text-bottom` put the box at the top or bottom of the letters, worked out from the font size (0.9 em above and 0.25 em below the baseline).
 
-**Selecting text.** As in a browser, the user can select the text of text nodes with the mouse, and copy it with Ctrl+C (Cmd+C on macOS) or the right-click menu. The app reads it with `Ui::selected_text` (the same call that gives the selection of a text field).
+**Selecting text.** As in a browser, the user can select the text of text nodes with the mouse, and copy it with Ctrl+C (Cmd+C on macOS) or the right-click menu. The app reads it with `Ui::selected_text` (the same call that gives the selection of a text field). Native widgets take part by the same rules: a `math` formula is selected as a whole where `user-select` allows it, and a native widget with text of its own is selected like a text node ([native-widgets.md](native-widgets.md#selection-and-copy)).
 A press starts the selection and a drag extends it; a double click selects a word, a third click the whole text node; Shift with a press extends the selection there is.
 
 ```css
@@ -1025,7 +1060,7 @@ How renderfi selects text, and where it differs from browsers:
 - `all`: a press selects the whole box at once (all text nodes in it), and a selection that reaches into the box takes all of it.
 - `contain`: a selection that starts inside the box stays inside it.
 - A drag selects only while the pointer is over text: over a gap or a box without text the selection stays as it was.
-- A press that starts a drag does not select: on a node with `on-drag` or `draggable` (or below one), and in a `scroll-drag: mouse` container. `draggable` is the HTML attribute; the HTML drag-and-drop API is not supported.
+- A press that starts a drag does not select: on a node with `on-drag`, `on-pan`, `on-swipe` or `draggable` (or below one), and in a `scroll-drag: mouse` container. `draggable` is the HTML attribute; with `drag-data` it is a drag source of [drag and drop inside the app](markup.md#drag-and-drop-inside-the-app).
 - Text fields (`input`, `textarea`) keep their own selection and always select, whatever `user-select` says. A press in a field drops the selection of plain text. There is one selection at a time.
 - A `readonly` field works like a browser's readonly input: the user can select and copy its text and use Select All, but not change it, and it shows no caret. A `disabled` field takes no input at all: no focus, no selection, no copy.
 - The copy joins the text nodes with line breaks. Keys (Shift with arrows, Ctrl+A) do not select plain text; the Select All of the right-click menu (rf-widgets) selects all the text of the UI, or of the `contain` box around the click.
@@ -1473,7 +1508,9 @@ A box can change its whole look in one transition. This button becomes a pill wi
          transition: width 300ms ease-in-out, border-radius 300ms ease-in-out, background-image 300ms linear, box-shadow 300ms ease-out }
 .morph.open { width: 220; border-radius: 24; background-image: linear-gradient(#a855f7, #7c3aed); box-shadow: 0 12px 32px #7c3aed80, inset 0 1px 0 #ffffff40 }
 ```
-`px`, `%` and `calc()` lengths animate into each other. `width` and `height` also animate to and from `auto`. A size that goes to `auto` is measured once, when the transition starts, with the end values of every transition that runs then: a body that slides open while its `padding` grows ends at its full height, without a jump.
+`px`, `%` and `calc()` lengths animate into each other. `width` and `height` also animate to and from `auto`. A size that goes to `auto` is measured with one extra layout when the transition starts, with the node's own end values: a body that slides open while its `padding` grows ends at its full height, without a jump. It is measured again in each frame in which something inside it gets a new layout (a section inside it that opens or shuts, new content), so the slide follows its content, as `auto` does in CSS. With `box-sizing: content-box` the slide goes without the padding and the border, as `height` does.
+
+A change during a transition starts the new one from the value shown now: nothing jumps. A change that goes back to where the running transition came from (a section that opens is shut again) is shorter, as in CSS (the reversing shortening factor): it takes the part of the time that the running one had done. A slide turned back after a quarter of its way takes about a quarter of the time to go back, so quick clicks on a header stay smooth.
 
 ```css
 .btn { background-color: #383b42; transition: background-color 150ms ease-out }
@@ -1598,7 +1635,7 @@ Each row says what you write, what happens, and what to use.
 | `subgrid`, `span name`, `masonry` | warning (the track list is not used) / `span 1` | give the tracks again or `span` with a number |
 | `break-before`, `break-after` or a box with children that flows across columns | unknown property or only `text` nodes break across columns | one node per paragraph (see [columns](#columns)) |
 | `writing-mode` | unknown property | `direction` or the logical properties (`margin-inline`, `padding-inline`, `inset-inline`) follow it |
-| `position: fixed` under a `filter` or `contain: paint` | placed against the window (a `transform` does hold it) | see [position and stacking](#position-and-stacking) |
+| `position: fixed` under a `filter` | placed against the window (a `transform`, `contain: layout` and `contain: paint` do hold it) | see [position and stacking](#position-and-stacking) |
 | `z-index` on a positioned node with `auto` | stays in tree order | `z-index: 0` lifts it |
 
 **Selectors and at-rules**

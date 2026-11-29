@@ -433,6 +433,176 @@ fn accordion_slides_without_a_jump() {
     assert_smooth(&back, at, full, "open again");
 }
 
+/// The body's height and how far the next section is from the body's
+/// bottom, frame by frame (1/120 s) from now.
+fn frames(t: &mut Test, section: &str, next: &str, n: usize) -> Vec<(f32, f32)> {
+    let (b, next) = (body(t, section), t.by_id(next));
+    let start = t.ui.now();
+    (0..n)
+        .map(|i| {
+            t.ui.set_time(start + i as f64 / 120.0);
+            t.update();
+            let (r, after) = (t.rect_of(b), t.rect_of(next));
+            (r.height, after.y - (r.y + r.height))
+        })
+        .collect()
+}
+
+/// A real click on the header of a section (press and release, no wait).
+fn press_header(t: &mut Test, section: &str) {
+    let (x, y) = t.center_of(header(t, section));
+    t.input(renderfi::Input::PointerMove { x, y });
+    t.input(renderfi::Input::PointerDown { x, y, button: renderfi::PointerButton::Primary, mods: Modifiers::default() });
+    t.input(renderfi::Input::PointerUp { x, y, button: renderfi::PointerButton::Primary });
+}
+
+/// Heights in one transition: one way, never back, no step bigger than
+/// the steepest step of the curve at the full height allows.
+fn assert_one_way(h: &[f32], max_step: f32, what: &str) {
+    let dir = (h[h.len() - 1] - h[0]).signum();
+    for w in h.windows(2) {
+        let d = (w[1] - w[0]) * dir;
+        assert!(d > -0.01, "{what}: goes back: {h:?}");
+        assert!(d <= max_step, "{what}: a jump of {d} (at most {max_step}): {h:?}");
+    }
+}
+
+/// The steepest step of a 220 ms ease-in-out slide over `full` px, at 120
+/// frames a second (the curve is at most about 2 times as steep as a line).
+fn max_step(full: f32) -> f32 {
+    2.0 * full / (0.22 * 120.0) + 0.5
+}
+
+/// Shut or opened again at any point of its slide, the body turns where it
+/// is, goes back one way, and takes the part of the time it had done (as
+/// in CSS). The section below follows it in every frame.
+#[test]
+fn accordion_turns_back_at_any_point() {
+    for opening in [true, false] {
+        for went in [2, 6, 13, 20, 25] {
+            let mut t = Test::open(DEEP_ACCORDION);
+            let deep = t.by_id("deep");
+            accordion::set_open(&mut t.ui, deep, true).unwrap();
+            settle(&mut t);
+            let full = t.rect_of(body(&t, "deep")).height;
+            let gap = t.rect_of(t.by_id("after")).y - (t.rect_of(t.by_id("deep")).y + t.rect_of(t.by_id("deep")).height);
+            let start = if opening { 0.0 } else { full };
+            if opening {
+                accordion::set_open(&mut t.ui, deep, false).unwrap();
+                settle(&mut t);
+            }
+            let what = format!("opening {opening}, turned after {went} frames");
+            accordion::set_open(&mut t.ui, deep, opening).unwrap();
+            let go = frames(&mut t, "deep", "after", went + 1);
+            let at = go[went].0;
+            assert!(at > 0.0 && at < full, "{what}: {go:?}");
+            accordion::set_open(&mut t.ui, deep, !opening).unwrap();
+            let back = frames(&mut t, "deep", "after", 40);
+            assert!((back[0].0 - at).abs() < 0.01, "{what}: turns where it is: {at} then {back:?}");
+            let heights: Vec<f32> = go.iter().chain(&back[1..]).map(|f| f.0).collect();
+            assert_one_way(&heights[..=went], max_step(full), &what);
+            assert_one_way(&heights[went..], max_step(full), &what);
+            assert!(go.iter().chain(&back).all(|f| (f.1 - gap).abs() < 0.01), "{what}: the next section follows: {back:?}");
+            // back in the part of the full time (26.4 frames) that the way it went is of the whole
+            let rests = back.iter().position(|f| (f.0 - start).abs() < 0.01).unwrap_or_else(|| panic!("{what}: never back: {back:?}"));
+            let part = (at - start).abs() / full;
+            assert!(rests as f32 <= (part * 26.4).ceil() + 1.0, "{what}: back in {rests} frames, {part} of the way: {back:?}");
+        }
+    }
+}
+
+/// Quick clicks on a header while it slides: every slide goes one way and
+/// with no jump, the section below follows, and it rests open or shut as
+/// the last click said.
+#[test]
+fn accordion_quick_clicks_stay_smooth() {
+    for (i, gaps) in [[3usize, 3, 3, 3, 3, 3, 3], [1, 2, 1, 2, 1, 2, 1], [5, 9, 2, 14, 4, 7, 3]].iter().enumerate() {
+        let mut t = Test::open(DEEP_ACCORDION);
+        let deep = t.by_id("deep");
+        accordion::set_open(&mut t.ui, deep, true).unwrap();
+        settle(&mut t);
+        let full = t.rect_of(body(&t, "deep")).height;
+        let gap = t.rect_of(t.by_id("after")).y - (t.rect_of(deep).y + t.rect_of(deep).height);
+        accordion::set_open(&mut t.ui, deep, false).unwrap();
+        settle(&mut t);
+        let mut slides: Vec<Vec<(f32, f32)>> = Vec::new();
+        for (k, &n) in gaps.iter().enumerate() {
+            press_header(&mut t, "deep");
+            assert_eq!(accordion::is_open(&t.ui, deep), k % 2 == 0);
+            // (the last frame of a slide is the first of the next)
+            slides.push(frames(&mut t, "deep", "after", n + 1));
+        }
+        slides.push(frames(&mut t, "deep", "after", 40));
+        let what = format!("clicks {i}: {gaps:?}");
+        for (k, s) in slides.iter().enumerate() {
+            let h: Vec<f32> = s.iter().map(|f| f.0).collect();
+            assert_one_way(&h, max_step(full), &format!("{what}, slide {k}"));
+            assert!(s.iter().all(|f| (f.1 - gap).abs() < 0.01), "{what}, slide {k}: the next section follows: {s:?}");
+            if k > 0 {
+                assert!((slides[k - 1].last().unwrap().0 - s[0].0).abs() < 0.01, "{what}: slide {k} starts where {} ended", k - 1);
+            }
+        }
+        let rest = slides.last().unwrap().last().unwrap().0;
+        assert_eq!(rest, if gaps.len() % 2 == 1 { full } else { 0.0 }, "{what}");
+    }
+}
+
+/// Sections inside sections: a click on the inner one while the outer one
+/// slides, and on the outer one while the inner one slides. Every body
+/// moves one way per slide with no jump, and each ends at its size.
+#[test]
+fn nested_accordions_slide_without_a_jump() {
+    let mut t = Test::open(DEEP_ACCORDION);
+    let (deep, inner) = (t.by_id("deep"), t.by_id("inner"));
+    accordion::set_open(&mut t.ui, deep, true).unwrap();
+    settle(&mut t);
+    let (full, inner_full) = (t.rect_of(body(&t, "deep")).height, t.rect_of(body(&t, "inner")).height);
+    accordion::set_open(&mut t.ui, deep, false).unwrap();
+    settle(&mut t);
+    let (outer_body, inner_body) = (body(&t, "deep"), body(&t, "inner"));
+    let sample = |t: &mut Test, n: usize| -> Vec<(f32, f32)> {
+        let start = t.ui.now();
+        (0..n)
+            .map(|i| {
+                t.ui.set_time(start + i as f64 / 120.0);
+                t.update();
+                (t.rect_of(outer_body).height, t.rect_of(inner_body).height)
+            })
+            .collect()
+    };
+    let check = |s: &[(f32, f32)], what: &str| {
+        assert_one_way(&s.iter().map(|f| f.0).collect::<Vec<_>>(), max_step(full), &format!("{what}: outer"));
+        assert_one_way(&s.iter().map(|f| f.1).collect::<Vec<_>>(), max_step(inner_full), &format!("{what}: inner"));
+    };
+    // the outer one opens; the inner one shuts half way through
+    accordion::set_open(&mut t.ui, deep, true).unwrap();
+    let a = sample(&mut t, 13);
+    check(&a, "outer opens");
+    accordion::set_open(&mut t.ui, inner, false).unwrap();
+    let b = sample(&mut t, 40);
+    assert!((b[0].0 - a[12].0).abs() < 0.01 && (b[0].1 - a[12].1).abs() < 0.01, "{a:?} then {b:?}");
+    let outer: Vec<f32> = b.iter().map(|f| f.0).collect();
+    // (the outer body follows its content as it shrinks: no step is a jump)
+    for w in outer.windows(2) {
+        assert!((w[1] - w[0]).abs() <= max_step(full), "outer: a jump: {outer:?}");
+    }
+    assert!(b.iter().map(|f| f.1).collect::<Vec<_>>().windows(2).all(|w| w[1] <= w[0] + 0.01), "inner shuts: {b:?}");
+    settle(&mut t);
+    let shut_inner = t.rect_of(outer_body).height;
+    assert!((shut_inner - (full - inner_full)).abs() < 0.01, "the outer body without the inner one: {shut_inner}");
+    assert_eq!(t.rect_of(inner_body).height, 0.0);
+    // the inner one opens; the outer one shuts while it slides
+    accordion::set_open(&mut t.ui, inner, true).unwrap();
+    let c = sample(&mut t, 10);
+    accordion::set_open(&mut t.ui, deep, false).unwrap();
+    let d = sample(&mut t, 40);
+    assert!((d[0].0 - c[9].0).abs() < 0.01, "{c:?} then {d:?}");
+    assert_one_way(&d.iter().map(|f| f.0).collect::<Vec<_>>(), max_step(full), "outer shuts");
+    assert_eq!(d[39].0, 0.0);
+    settle(&mut t);
+    assert_eq!(t.rect_of(inner_body).height, inner_full, "the inner one is open inside");
+}
+
 #[test]
 fn accordion_one_or_many_open() {
     let mut t = Test::open(ACCORDION);

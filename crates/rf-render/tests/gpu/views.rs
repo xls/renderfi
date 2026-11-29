@@ -98,7 +98,7 @@ impl Views {
         for o in &self.objects {
             let mut model: Mat4 = turn;
             (model[12], model[13], model[14]) = (o.place[0], o.place[1], o.place[2]);
-            shading::object(&mut scene, &Parts { solid: &o.solid, wire: &o.wire, outline: &o.solid }, model, &look, o.mark, Surface { color: o.color, specular: 0.4, texture: None });
+            shading::object(&mut scene, &Parts { solid: &o.solid, wire: &o.wire, outline: &o.solid }, model, &look, o.mark, Surface::plain(o.color, 0.4));
         }
         scene
     }

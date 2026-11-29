@@ -493,16 +493,20 @@ impl<'a> Parser<'a> {
     /// where it starts (`Document::scripts`). Like `<style>`, the element
     /// makes no node and does not split a run of text.
     fn script(&mut self, pos: Pos, attrs: Vec<Attr>, self_closing: bool) {
-        let (mut mime, mut src) = (String::new(), None);
+        let (mut mime, mut src, mut timing) = (String::new(), None, crate::ScriptTiming::Now);
         for a in &attrs {
             match (a.name.as_str(), &a.value) {
                 ("type", AttrValue::String(t)) => mime = t.trim().to_ascii_lowercase(),
                 ("src", AttrValue::String(f)) if !f.trim().is_empty() => src = Some(f.trim().to_string()),
                 ("src", _) => self.error(a.pos, "<script src> needs a file: src=\"file\""),
                 ("type", _) => self.error(a.pos, "<script type> needs a MIME type: type=\"text/angelscript\""),
-                // (an HTML page has more: async, defer, crossorigin ...)
+                // the web's words for when a script runs (async wins, as on the web)
+                ("defer", _) if timing != crate::ScriptTiming::Async => timing = crate::ScriptTiming::Defer,
+                ("defer", _) => {}
+                ("async", _) => timing = crate::ScriptTiming::Async,
+                // (an HTML page has more: crossorigin, nomodule ...)
                 _ if self.html => {}
-                _ => self.error(a.pos, format!("unknown attribute '{}' in <script>; it takes type and src", a.name)),
+                _ => self.error(a.pos, format!("unknown attribute '{}' in <script>; it takes type, src, defer and async", a.name)),
             }
         }
         let component = self.stack.iter().rev().find(|o| o.tag == "component").map(|o| o.node);
@@ -511,7 +515,7 @@ impl<'a> Parser<'a> {
             self.error(pos, "a <script> with src takes its text from the file: remove the text inside it, or remove src");
         }
         let start = if self_closing { self.c.i } else { text.as_ptr() as usize - self.c.src.as_ptr() as usize };
-        self.doc.scripts.push(crate::ScriptBlock { mime, src, text: text.to_string(), pos: text_pos, tag_pos: pos, component, span: Span::new(start, start + text.len()) });
+        self.doc.scripts.push(crate::ScriptBlock { mime, src, text: text.to_string(), pos: text_pos, tag_pos: pos, component, span: Span::new(start, start + text.len()), timing });
     }
 
     /// `<link rel="stylesheet" href="file.css"/>`: a stylesheet with one

@@ -2,17 +2,22 @@
 //! view. A press or a drag in it moves the view there.
 //!
 //! It is a child of its `node-graph` and reads the graph from the tree:
-//! the places of the nodes and the view are properties. The graph asks it
-//! to paint again when they change (`WidgetCx::request_repaint_of`), and
-//! it moves the view by setting the graph's properties
-//! (`WidgetCx::set_on`). So it holds no state of its own.
+//! the places of the nodes and the view are properties. While a drag moves
+//! nodes, their places come from the graph (`Shared::live`): `x` and `y`
+//! are written on the drop. The graph asks it to paint again when they
+//! change (`WidgetCx::request_repaint_of`), and it moves the view by
+//! setting the graph's properties (`WidgetCx::set_on`). So it holds no
+//! state of its own.
 
 use crate::graph::{Names, num};
 use renderfi::native::*;
+use crate::Shared;
 use renderfi::{Error, NodeId, PointerButton, TypeId, Ui};
+use std::sync::Arc;
 
 pub struct Minimap {
     names: Names,
+    shared: Arc<Shared>,
 }
 
 /// What the minimap shows: the boxes of the nodes, the view, and how the
@@ -34,12 +39,14 @@ impl Minimap {
         let view = Viewport::new(num(ctx, graph, n.pan_x), num(ctx, graph, n.pan_y), num(ctx, graph, n.zoom)).visible(size.width, size.height);
         let mut nodes = Vec::new();
         let (mut x0, mut y0, mut x1, mut y1) = (view.x, view.y, view.x + view.width, view.y + view.height);
+        let live = self.shared.live.lock().unwrap();
         for &c in &ctx.node(graph)?.children {
             if !n.is(ctx, c, n.t_node) {
                 continue;
             }
             let Some(r) = cx.rect_of(c) else { continue };
-            let r = Rect::new(num(ctx, c, n.x), num(ctx, c, n.y), r.width, r.height);
+            let (x, y) = live.get(&c).copied().unwrap_or_else(|| (num(ctx, c, n.x), num(ctx, c, n.y)));
+            let r = Rect::new(x, y, r.width, r.height);
             (x0, y0, x1, y1) = (x0.min(r.x), y0.min(r.y), x1.max(r.x + r.width), y1.max(r.y + r.height));
             nodes.push((r, crate::graph::flag(ctx, c, n.selected)));
         }
@@ -96,6 +103,7 @@ impl NativeWidget for Minimap {
     }
 }
 
-pub(crate) fn register(ui: &mut Ui) -> Result<TypeId, Error> {
-    ui.register_native("graph-minimap", "graph-panel", Vec::new(), &[("place", renderfi::Value::from("bottom-right"))], |cx| Box::new(Minimap { names: Names::new(cx.context()) }))
+pub(crate) fn register(ui: &mut Ui, shared: &Arc<Shared>) -> Result<TypeId, Error> {
+    let shared = shared.clone();
+    ui.register_native("graph-minimap", "graph-panel", Vec::new(), &[("place", renderfi::Value::from("bottom-right"))], move |cx| Box::new(Minimap { names: Names::new(cx.context()), shared: shared.clone() }))
 }

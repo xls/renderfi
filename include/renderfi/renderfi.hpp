@@ -36,6 +36,7 @@ template <class T> T init();
 template <> inline RfInputEvent init<RfInputEvent>() { RfInputEvent v{}; v.sType = RF_STRUCTURE_TYPE_INPUT_EVENT; return v; }
 template <> inline RfScrollToInfo init<RfScrollToInfo>() { RfScrollToInfo v{}; v.sType = RF_STRUCTURE_TYPE_SCROLL_TO_INFO; return v; }
 template <> inline RfAction init<RfAction>() { RfAction v{}; v.sType = RF_STRUCTURE_TYPE_ACTION; return v; }
+template <> inline RfMotionInfo init<RfMotionInfo>() { RfMotionInfo v{}; v.sType = RF_STRUCTURE_TYPE_MOTION_INFO; return v; }
 template <> inline RfPropertyDesc init<RfPropertyDesc>() { RfPropertyDesc v{}; v.sType = RF_STRUCTURE_TYPE_PROPERTY_DESC; return v; }
 template <> inline RfEventDesc init<RfEventDesc>() { RfEventDesc v{}; v.sType = RF_STRUCTURE_TYPE_EVENT_DESC; return v; }
 template <> inline RfTypeCreateInfo init<RfTypeCreateInfo>() { RfTypeCreateInfo v{}; v.sType = RF_STRUCTURE_TYPE_TYPE_CREATE_INFO; return v; }
@@ -46,6 +47,8 @@ template <> inline RfTextMetrics init<RfTextMetrics>() { RfTextMetrics v{}; v.sT
 template <> inline RfTextLine init<RfTextLine>() { RfTextLine v{}; v.sType = RF_STRUCTURE_TYPE_TEXT_LINE; return v; }
 template <> inline RfNativeWidgetInfo init<RfNativeWidgetInfo>() { RfNativeWidgetInfo v{}; v.sType = RF_STRUCTURE_TYPE_NATIVE_WIDGET_INFO; return v; }
 template <> inline RfNativeWidgetInspectInfo init<RfNativeWidgetInspectInfo>() { RfNativeWidgetInspectInfo v{}; v.sType = RF_STRUCTURE_TYPE_NATIVE_WIDGET_INSPECT_INFO; return v; }
+template <> inline RfClipboardContent init<RfClipboardContent>() { RfClipboardContent v{}; v.sType = RF_STRUCTURE_TYPE_CLIPBOARD_CONTENT; return v; }
+template <> inline RfNativeWidgetSelectInfo init<RfNativeWidgetSelectInfo>() { RfNativeWidgetSelectInfo v{}; v.sType = RF_STRUCTURE_TYPE_NATIVE_WIDGET_SELECT_INFO; return v; }
 template <> inline RfPropertyField init<RfPropertyField>() { RfPropertyField v{}; v.sType = RF_STRUCTURE_TYPE_PROPERTY_FIELD; return v; }
 template <> inline RfContextCreateInfo init<RfContextCreateInfo>() { RfContextCreateInfo v{}; v.sType = RF_STRUCTURE_TYPE_CONTEXT_CREATE_INFO; return v; }
 template <> inline RfTypeInfo init<RfTypeInfo>() { RfTypeInfo v{}; v.sType = RF_STRUCTURE_TYPE_TYPE_INFO; return v; }
@@ -80,8 +83,23 @@ template <> inline RfGridEvent init<RfGridEvent>() { RfGridEvent v{}; v.sType = 
 template <> inline RfUndoState init<RfUndoState>() { RfUndoState v{}; v.sType = RF_STRUCTURE_TYPE_UNDO_STATE; return v; }
 template <> inline RfDiagnostic init<RfDiagnostic>() { RfDiagnostic v{}; v.sType = RF_STRUCTURE_TYPE_DIAGNOSTIC; return v; }
 template <> inline RfScriptInfo init<RfScriptInfo>() { RfScriptInfo v{}; v.sType = RF_STRUCTURE_TYPE_SCRIPT_INFO; return v; }
-template <> inline RfScriptHostInfo init<RfScriptHostInfo>() { RfScriptHostInfo v{}; v.sType = RF_STRUCTURE_TYPE_SCRIPT_HOST_INFO; return v; }
 template <> inline RfScriptDiagnostic init<RfScriptDiagnostic>() { RfScriptDiagnostic v{}; v.sType = RF_STRUCTURE_TYPE_SCRIPT_DIAGNOSTIC; return v; }
+template <> inline RfScriptQuery init<RfScriptQuery>() { RfScriptQuery v{}; v.sType = RF_STRUCTURE_TYPE_SCRIPT_QUERY; return v; }
+template <> inline RfScriptAnswer init<RfScriptAnswer>() { RfScriptAnswer v{}; v.sType = RF_STRUCTURE_TYPE_SCRIPT_ANSWER; return v; }
+template <> inline RfScriptCompileInfo init<RfScriptCompileInfo>() { RfScriptCompileInfo v{}; v.sType = RF_STRUCTURE_TYPE_SCRIPT_COMPILE_INFO; return v; }
+template <> inline RfScriptArtifact init<RfScriptArtifact>() { RfScriptArtifact v{}; v.sType = RF_STRUCTURE_TYPE_SCRIPT_ARTIFACT; return v; }
+template <> inline RfScriptHostInfo init<RfScriptHostInfo>() { RfScriptHostInfo v{}; v.sType = RF_STRUCTURE_TYPE_SCRIPT_HOST_INFO; return v; }
+template <> inline RfCompileScriptsInfo init<RfCompileScriptsInfo>() { RfCompileScriptsInfo v{}; v.sType = RF_STRUCTURE_TYPE_COMPILE_SCRIPTS_INFO; return v; }
+template <> inline RfCodeEditorScriptInfo init<RfCodeEditorScriptInfo>() { RfCodeEditorScriptInfo v{}; v.sType = RF_STRUCTURE_TYPE_CODE_EDITOR_SCRIPT_INFO; return v; }
+template <> inline RfWidgetCheckInfo init<RfWidgetCheckInfo>() { RfWidgetCheckInfo v{}; v.sType = RF_STRUCTURE_TYPE_WIDGET_CHECK_INFO; return v; }
+template <> inline RfWidgetProblem init<RfWidgetProblem>() { RfWidgetProblem v{}; v.sType = RF_STRUCTURE_TYPE_WIDGET_PROBLEM; return v; }
+template <> inline RfPluginContext init<RfPluginContext>() { RfPluginContext v{}; v.sType = RF_STRUCTURE_TYPE_PLUGIN_CONTEXT; return v; }
+template <> inline RfPluginInfo init<RfPluginInfo>() { RfPluginInfo v{}; v.sType = RF_STRUCTURE_TYPE_PLUGIN_INFO; return v; }
+template <> inline RfPluginLoadInfo init<RfPluginLoadInfo>() { RfPluginLoadInfo v{}; v.sType = RF_STRUCTURE_TYPE_PLUGIN_LOAD_INFO; return v; }
+template <> inline RfPluginState init<RfPluginState>() { RfPluginState v{}; v.sType = RF_STRUCTURE_TYPE_PLUGIN_STATE; return v; }
+template <> inline RfFunctionInfo init<RfFunctionInfo>() { RfFunctionInfo v{}; v.sType = RF_STRUCTURE_TYPE_FUNCTION_INFO; return v; }
+template <> inline RfTextProviderInfo init<RfTextProviderInfo>() { RfTextProviderInfo v{}; v.sType = RF_STRUCTURE_TYPE_TEXT_PROVIDER_INFO; return v; }
+template <> inline RfImageProviderInfo init<RfImageProviderInfo>() { RfImageProviderInfo v{}; v.sType = RF_STRUCTURE_TYPE_IMAGE_PROVIDER_INFO; return v; }
 template <> inline RfDraw3d init<RfDraw3d>() { RfDraw3d v{}; v.sType = RF_STRUCTURE_TYPE_DRAW_3D; return v; }
 template <> inline RfScene3d init<RfScene3d>() { RfScene3d v{}; v.sType = RF_STRUCTURE_TYPE_SCENE_3D; return v; }
 template <> inline RfTargetPass init<RfTargetPass>() { RfTargetPass v{}; v.sType = RF_STRUCTURE_TYPE_TARGET_PASS; return v; }
@@ -249,6 +267,9 @@ struct Action {
     RfValue payload{};
     /// The event as text ('click', 'drag-start', or a widget's own: 'preview', 'close', 'cell-edit'). It tells apart the events that come as RF_ACTION_EMIT. Valid for the process lifetime.
     std::string_view eventName{};
+    /// Pan and swipe actions: the speed of the pointer in logical pixels per second (pan-end: when it went up), else 0.
+    float vx{};
+    float vy{};
     /// The C struct (the strings are not copied: keep them alive while it is used).
     RfAction c() const {
         RfAction v{};
@@ -268,9 +289,58 @@ struct Action {
         v.modifiers = modifiers;
         v.payload = payload;
         v.eventName = eventName.data(); v.eventNameLength = eventName.size();
+        v.vx = vx;
+        v.vy = vy;
         return v;
     }
     operator RfAction() const { return c(); }
+};
+
+/// A motion for rfSetMotion: one value of one node moves by a spring, a decay or a snap, or jumps. Zero it, set sType, node, channel and kind, then what the kind needs. stiffness and damping 0 take the defaults (170 and 26).
+/// The C++ form of RfMotionInfo: `c()` gives the C struct.
+struct MotionInfo {
+    RfStructureType sType = RF_STRUCTURE_TYPE_MOTION_INFO;
+    const void* pNext = nullptr;
+    /// The node that moves.
+    RfNode node{};
+    RfMotionChannel channel{};
+    RfMotionKind kind{};
+    /// SET and SPRING: the value to go to.
+    float to{};
+    /// The start speed, units per second (px/s, degrees/s, or per second for scale and opacity).
+    float velocity{};
+    /// SPRING and SNAP: how hard the spring pulls. 0: 170.
+    float stiffness{};
+    /// SPRING and SNAP: how much it slows down; damping below 2 * sqrt(stiffness) swings past the goal. 0: 26.
+    float damping{};
+    /// Start from `from` instead of the value now.
+    RfBool32 hasFrom{};
+    float from{};
+    /// SNAP: the values it may rest at.
+    const float* pPoints = nullptr;
+    uint32_t pointCount{};
+    /// When the motion comes to rest: an action with this name and the event RF_ACTION_MOTION_END. NULL or empty: none.
+    std::string_view actionName{};
+    /// The C struct (the strings are not copied: keep them alive while it is used).
+    RfMotionInfo c() const {
+        RfMotionInfo v{};
+        v.sType = sType;
+        v.pNext = pNext;
+        v.node = node;
+        v.channel = channel;
+        v.kind = kind;
+        v.to = to;
+        v.velocity = velocity;
+        v.stiffness = stiffness;
+        v.damping = damping;
+        v.hasFrom = hasFrom;
+        v.from = from;
+        v.pPoints = pPoints;
+        v.pointCount = pointCount;
+        v.actionName = actionName.data(); v.actionNameLength = actionName.size();
+        return v;
+    }
+    operator RfMotionInfo() const { return c(); }
 };
 
 /// One named value of a data list row.
@@ -412,6 +482,11 @@ struct WidgetEvent {
     double time{};
     /// The id given to rfAccessBegin.
     uint64_t accessId{};
+    /// RF_WIDGET_EVENT_COMMAND: the command.
+    RfEditCommand command{};
+    /// RF_WIDGET_EVENT_DROP: the dropped bytes, valid during the callback.
+    const uint8_t* pData = nullptr;
+    size_t dataLength{};
     /// The C struct (the strings are not copied: keep them alive while it is used).
     RfWidgetEvent c() const {
         RfWidgetEvent v{};
@@ -430,6 +505,9 @@ struct WidgetEvent {
         v.text = text.data(); v.textLength = text.size();
         v.time = time;
         v.accessId = accessId;
+        v.command = command;
+        v.pData = pData;
+        v.dataLength = dataLength;
         return v;
     }
     operator RfWidgetEvent() const { return c(); }
@@ -460,6 +538,10 @@ struct WidgetState {
     RfBool32 bold{};
     /// Computed font-family is monospace.
     RfBool32 monospace{};
+    /// The focus is on the node and it shows (CSS :focus-visible): it came from the keyboard or from code, not from a press. rfWidgetPaintFocusRing draws the ring by this.
+    RfBool32 focusVisible{};
+    /// The node is disabled or inert, or below such a node. The engine gives such a widget no input; CSS dims it (:disabled). For paint: leave out what only a live widget shows.
+    RfBool32 disabled{};
     /// The C struct (the strings are not copied: keep them alive while it is used).
     RfWidgetState c() const {
         RfWidgetState v{};
@@ -476,6 +558,8 @@ struct WidgetState {
         v.fontSize = fontSize;
         v.bold = bold;
         v.monospace = monospace;
+        v.focusVisible = focusVisible;
+        v.disabled = disabled;
         return v;
     }
     operator RfWidgetState() const { return c(); }
@@ -619,6 +703,47 @@ struct NativeWidgetInspectInfo {
         return v;
     }
     operator RfNativeWidgetInspectInfo() const { return c(); }
+};
+
+/// What a native widget gives the clipboard (rfWidgetSetClipboard).
+/// The C++ form of RfClipboardContent: `c()` gives the C struct.
+struct ClipboardContent {
+    RfStructureType sType = RF_STRUCTURE_TYPE_CLIPBOARD_CONTENT;
+    const void* pNext = nullptr;
+    /// The plain text (UTF-8).
+    std::string_view text{};
+    /// A richer form as HTML (text/html next to the text), or NULL.
+    std::string_view html{};
+    /// The C struct (the strings are not copied: keep them alive while it is used).
+    RfClipboardContent c() const {
+        RfClipboardContent v{};
+        v.sType = sType;
+        v.pNext = pNext;
+        v.text = text.data(); v.textLength = text.size();
+        v.html = html.data(); v.htmlLength = html.size();
+        return v;
+    }
+    operator RfClipboardContent() const { return c(); }
+};
+
+/// Chain it to RfNativeWidgetInfo.pNext to say what the widget offers for selection and copy. Without it nothing of the widget can be selected.
+/// The C++ form of RfNativeWidgetSelectInfo: `c()` gives the C struct.
+struct NativeWidgetSelectInfo {
+    RfStructureType sType = RF_STRUCTURE_TYPE_NATIVE_WIDGET_SELECT_INFO;
+    const void* pNext = nullptr;
+    RfWidgetSelectKind kind{};
+    /// NULL: nothing is copied.
+    RfWidgetCopyFn copy{};
+    /// The C struct (the strings are not copied: keep them alive while it is used).
+    RfNativeWidgetSelectInfo c() const {
+        RfNativeWidgetSelectInfo v{};
+        v.sType = sType;
+        v.pNext = pNext;
+        v.kind = kind;
+        v.copy = copy;
+        return v;
+    }
+    operator RfNativeWidgetSelectInfo() const { return c(); }
 };
 
 /// One row of a data list: a key unique in the list, and its fields.
@@ -1844,6 +1969,10 @@ struct ScriptInfo {
     RfBool32 external{};
     /// The host has it loaded. 0 after a load that failed, until a reload builds.
     RfBool32 running{};
+    /// When it runs: <script>, <script defer> or <script async>.
+    RfScriptTiming timing{};
+    /// In load and reload of a host with a compile stage: what compile made of this text (RfScriptArtifact.artifact). The host owns it from the call on. NULL for a host without compile, and outside load and reload.
+    void* artifact = nullptr;
     /// The C struct (the strings are not copied: keep them alive while it is used).
     RfScriptInfo c() const {
         RfScriptInfo v{};
@@ -1861,39 +1990,11 @@ struct ScriptInfo {
         v.owner = owner;
         v.external = external;
         v.running = running;
+        v.timing = timing;
+        v.artifact = artifact;
         return v;
     }
     operator RfScriptInfo() const { return c(); }
-};
-
-/// A script host: the app code that runs the script sections of some MIME types. All callbacks run on the owner thread.
-/// The C++ form of RfScriptHostInfo: `c()` gives the C struct.
-struct ScriptHostInfo {
-    RfStructureType sType = RF_STRUCTURE_TYPE_SCRIPT_HOST_INFO;
-    const void* pNext = nullptr;
-    /// The MIME types it takes, separated by spaces: 'text/angelscript'.
-    std::string_view types{};
-    /// Passed to the callbacks.
-    void* userData = nullptr;
-    RfScriptLoadFn load{};
-    RfScriptUnloadFn unload{};
-    RfScriptReloadFn reload{};
-    /// NULL: no action goes to the scripts.
-    RfScriptCallFn call{};
-    /// The C struct (the strings are not copied: keep them alive while it is used).
-    RfScriptHostInfo c() const {
-        RfScriptHostInfo v{};
-        v.sType = sType;
-        v.pNext = pNext;
-        v.types = types.data(); v.typesLength = types.size();
-        v.userData = userData;
-        v.load = load;
-        v.unload = unload;
-        v.reload = reload;
-        v.call = call;
-        return v;
-    }
-    operator RfScriptHostInfo() const { return c(); }
 };
 
 /// A problem in a script section, with its place in the section's text.
@@ -1923,6 +2024,539 @@ struct ScriptDiagnostic {
         return v;
     }
     operator RfScriptDiagnostic() const { return c(); }
+};
+
+/// A question of a code editor or a language server about a place in script code. Valid during the callback.
+/// The C++ form of RfScriptQuery: `c()` gives the C struct.
+struct ScriptQuery {
+    RfStructureType sType = RF_STRUCTURE_TYPE_SCRIPT_QUERY;
+    const void* pNext = nullptr;
+    /// The section the code is, or 0 for a script file.
+    RfScript script{};
+    /// The MIME type of the code.
+    std::string_view type{};
+    /// The file the code is in: the markup file or src file of a section, the path of a script file. Empty when it is not known.
+    std::string_view file{};
+    /// The whole text as the editor has it now. It may differ from the code that runs.
+    std::string_view text{};
+    /// The place: a byte offset into text.
+    size_t offset{};
+    /// The character that asked ('.', '(', ','), or 0.
+    uint32_t trigger{};
+    /// The C struct (the strings are not copied: keep them alive while it is used).
+    RfScriptQuery c() const {
+        RfScriptQuery v{};
+        v.sType = sType;
+        v.pNext = pNext;
+        v.script = script;
+        v.type = type.data(); v.typeLength = type.size();
+        v.file = file.data(); v.fileLength = file.size();
+        v.text = text.data(); v.textLength = text.size();
+        v.offset = offset;
+        v.trigger = trigger;
+        return v;
+    }
+    operator RfScriptQuery() const { return c(); }
+};
+
+/// An answer to an RfScriptQuery, for rfAnswerScriptQuery. The library copies the strings.
+/// The C++ form of RfScriptAnswer: `c()` gives the C struct.
+struct ScriptAnswer {
+    RfStructureType sType = RF_STRUCTURE_TYPE_SCRIPT_ANSWER;
+    const void* pNext = nullptr;
+    RfScriptAnswerKind kind{};
+    /// ITEM: the icon.
+    RfScriptItemKind itemKind{};
+    /// ITEM: the text in the list. SIGNATURE: the declaration.
+    std::string_view label{};
+    /// ITEM: a short text at the right of the item (a type, a declaration).
+    std::string_view detail{};
+    /// ITEM: what goes in; empty: the label.
+    std::string_view insert{};
+    /// The doc, as Markdown-like rich text: a line is a paragraph, a line that starts with # is a heading, - a list item, three backticks start and end a code block; in a line `code`, **bold** and *italic*.
+    std::string_view doc{};
+    /// ITEM: where the text that the item replaces starts, in bytes of the query's text (it ends at the query's offset; the items of one list share it). HOVER: where the thing starts.
+    size_t start{};
+    /// HOVER: where the thing ends.
+    size_t end{};
+    /// ITEM: the caret goes this many bytes before the end of the inserted text (into the body of a method).
+    uint32_t caretBack{};
+    /// SIGNATURE: where each parameter is in label, in bytes: its start and its end, two numbers per parameter.
+    const uint32_t* pParamRanges = nullptr;
+    uint32_t paramRangeCount{};
+    /// SIGNATURE: the parameter the place is in, from 0.
+    uint32_t activeParam{};
+    /// The C struct (the strings are not copied: keep them alive while it is used).
+    RfScriptAnswer c() const {
+        RfScriptAnswer v{};
+        v.sType = sType;
+        v.pNext = pNext;
+        v.kind = kind;
+        v.itemKind = itemKind;
+        v.label = label.data(); v.labelLength = label.size();
+        v.detail = detail.data(); v.detailLength = detail.size();
+        v.insert = insert.data(); v.insertLength = insert.size();
+        v.doc = doc.data(); v.docLength = doc.size();
+        v.start = start;
+        v.end = end;
+        v.caretBack = caretBack;
+        v.pParamRanges = pParamRanges;
+        v.paramRangeCount = paramRangeCount;
+        v.activeParam = activeParam;
+        return v;
+    }
+    operator RfScriptAnswer() const { return c(); }
+};
+
+/// What a compile callback builds. Valid during the callback.
+/// The C++ form of RfScriptCompileInfo: `c()` gives the C struct.
+struct ScriptCompileInfo {
+    RfStructureType sType = RF_STRUCTURE_TYPE_SCRIPT_COMPILE_INFO;
+    const void* pNext = nullptr;
+    RfScriptCompileMode mode{};
+    /// The section, or 0 for a build ahead of time (rfCompileScripts).
+    RfScript script{};
+    /// The MIME type.
+    std::string_view type{};
+    /// The text.
+    std::string_view source{};
+    /// The markup file or the src file the text is in. Empty: markup given in code.
+    std::string_view file{};
+    /// The line of file where the text starts, from 1. Give it to the compiler, so that the lines of what it makes are lines of the file.
+    uint32_t line{};
+    /// The column where the text starts, from 1.
+    uint32_t column{};
+    /// CACHED: the bytes an earlier build gave; else NULL.
+    const uint8_t* pCached = nullptr;
+    size_t cachedSize{};
+    /// The C struct (the strings are not copied: keep them alive while it is used).
+    RfScriptCompileInfo c() const {
+        RfScriptCompileInfo v{};
+        v.sType = sType;
+        v.pNext = pNext;
+        v.mode = mode;
+        v.script = script;
+        v.type = type.data(); v.typeLength = type.size();
+        v.source = source.data(); v.sourceLength = source.size();
+        v.file = file.data(); v.fileLength = file.size();
+        v.line = line;
+        v.column = column;
+        v.pCached = pCached;
+        v.cachedSize = cachedSize;
+        return v;
+    }
+    operator RfScriptCompileInfo() const { return c(); }
+};
+
+/// What a compile callback made. The library reads it when the callback returns and copies the bytes and the problems at once: keep them valid until then (a buffer of the thread works).
+/// The C++ form of RfScriptArtifact: `c()` gives the C struct.
+struct ScriptArtifact {
+    RfStructureType sType = RF_STRUCTURE_TYPE_SCRIPT_ARTIFACT;
+    const void* pNext = nullptr;
+    /// The host's own value (a module, bytecode). It comes back in RfScriptInfo.artifact of load or reload, or to the free callback when it is not started. NULL when the text does not build.
+    void* artifact = nullptr;
+    /// SOURCE: the artifact as bytes for the cache, or NULL when it cannot be kept.
+    const uint8_t* pData = nullptr;
+    size_t dataSize{};
+    /// The problems of a text that does not build, with places in the text (line and column from 1). They become diagnostics of the section, as from load. NULL when there are none.
+    const RfScriptDiagnostic* pDiagnostics = nullptr;
+    uint32_t diagnosticCount{};
+    /// The C struct (the strings are not copied: keep them alive while it is used).
+    RfScriptArtifact c() const {
+        RfScriptArtifact v{};
+        v.sType = sType;
+        v.pNext = pNext;
+        v.artifact = artifact;
+        v.pData = pData;
+        v.dataSize = dataSize;
+        v.pDiagnostics = pDiagnostics;
+        v.diagnosticCount = diagnosticCount;
+        return v;
+    }
+    operator RfScriptArtifact() const { return c(); }
+};
+
+/// A script host: the app code that runs the script sections of some MIME types. All callbacks run on the owner thread.
+/// The C++ form of RfScriptHostInfo: `c()` gives the C struct.
+struct ScriptHostInfo {
+    RfStructureType sType = RF_STRUCTURE_TYPE_SCRIPT_HOST_INFO;
+    const void* pNext = nullptr;
+    /// The MIME types it takes, separated by spaces: 'text/angelscript'.
+    std::string_view types{};
+    /// Passed to the callbacks.
+    void* userData = nullptr;
+    RfScriptLoadFn load{};
+    RfScriptUnloadFn unload{};
+    RfScriptReloadFn reload{};
+    /// NULL: no action goes to the scripts.
+    RfScriptCallFn call{};
+    /// The file extensions of the host's script files, separated by spaces ('as'): code editors and the language server ask this host about such files. NULL: none.
+    std::string_view extensions{};
+    /// What can be typed at a place of the code (a completion list). NULL: no completion.
+    RfScriptAssistFn complete{};
+    /// The doc of the thing at a place. NULL: none.
+    RfScriptAssistFn hover{};
+    /// The signature of the call around a place. NULL: none.
+    RfScriptAssistFn signature{};
+    /// With compile: the version of the compiler and of the API it compiles against, a part of the cache key. Change it when old artifacts do not fit any more.
+    std::string_view version{};
+    /// The compile stage: build a text into an artifact apart from starting it (any thread). load and reload then get the artifact in RfScriptInfo.artifact. NULL: load and reload build and start in one step (no cache, defer and async start after the markup is built).
+    RfScriptCompileFn compile{};
+    /// Free an artifact that is not started. NULL: artifacts need no freeing.
+    RfScriptFreeFn free{};
+    /// The C struct (the strings are not copied: keep them alive while it is used).
+    RfScriptHostInfo c() const {
+        RfScriptHostInfo v{};
+        v.sType = sType;
+        v.pNext = pNext;
+        v.types = types.data(); v.typesLength = types.size();
+        v.userData = userData;
+        v.load = load;
+        v.unload = unload;
+        v.reload = reload;
+        v.call = call;
+        v.extensions = extensions.data(); v.extensionsLength = extensions.size();
+        v.complete = complete;
+        v.hover = hover;
+        v.signature = signature;
+        v.version = version.data(); v.versionLength = version.size();
+        v.compile = compile;
+        v.free = free;
+        return v;
+    }
+    operator RfScriptHostInfo() const { return c(); }
+};
+
+/// What rfCompileScripts builds ahead of time.
+/// The C++ form of RfCompileScriptsInfo: `c()` gives the C struct.
+struct CompileScriptsInfo {
+    RfStructureType sType = RF_STRUCTURE_TYPE_COMPILE_SCRIPTS_INFO;
+    const void* pNext = nullptr;
+    /// The folder the artifacts are written to, as KEY.rfsc files. The bundle tool packs them under rf-script-cache/ (SCRIPT_CACHE_FOLDER).
+    std::string_view outputDirectory{};
+    /// The C struct (the strings are not copied: keep them alive while it is used).
+    RfCompileScriptsInfo c() const {
+        RfCompileScriptsInfo v{};
+        v.sType = sType;
+        v.pNext = pNext;
+        v.outputDirectory = outputDirectory.data(); v.outputDirectoryLength = outputDirectory.size();
+        return v;
+    }
+    operator RfCompileScriptsInfo() const { return c(); }
+};
+
+/// The script code a code editor shows, for rfCodeEditorAttachScript.
+/// The C++ form of RfCodeEditorScriptInfo: `c()` gives the C struct.
+struct CodeEditorScriptInfo {
+    RfStructureType sType = RF_STRUCTURE_TYPE_CODE_EDITOR_SCRIPT_INFO;
+    const void* pNext = nullptr;
+    /// A script section, or 0.
+    RfScript script{};
+    /// Or a script file of a host: its extension picks the host (RfScriptHostInfo.extensions). The host gets the path as it is.
+    std::string_view file{};
+    /// The C struct (the strings are not copied: keep them alive while it is used).
+    RfCodeEditorScriptInfo c() const {
+        RfCodeEditorScriptInfo v{};
+        v.sType = sType;
+        v.pNext = pNext;
+        v.script = script;
+        v.file = file.data(); v.fileLength = file.size();
+        return v;
+    }
+    operator RfCodeEditorScriptInfo() const { return c(); }
+};
+
+/// What rfCheckNativeWidgets checks.
+/// The C++ form of RfWidgetCheckInfo: `c()` gives the C struct.
+struct WidgetCheckInfo {
+    RfStructureType sType = RF_STRUCTURE_TYPE_WIDGET_CHECK_INFO;
+    const void* pNext = nullptr;
+    /// Registers the types in each new context.
+    RfWidgetCheckSetupFn setup{};
+    /// Passed to setup.
+    void* userData = nullptr;
+    /// The node types to check, separated by spaces ('level-meter'). Empty: every native widget type setup registers.
+    std::string_view types{};
+    /// The C struct (the strings are not copied: keep them alive while it is used).
+    RfWidgetCheckInfo c() const {
+        RfWidgetCheckInfo v{};
+        v.sType = sType;
+        v.pNext = pNext;
+        v.setup = setup;
+        v.userData = userData;
+        v.types = types.data(); v.typesLength = types.size();
+        return v;
+    }
+    operator RfWidgetCheckInfo() const { return c(); }
+};
+
+/// A rule a native widget type breaks.
+/// The C++ form of RfWidgetProblem: `c()` gives the C struct.
+struct WidgetProblem {
+    RfStructureType sType = RF_STRUCTURE_TYPE_WIDGET_PROBLEM;
+    const void* pNext = nullptr;
+    /// The node type.
+    std::string_view type{};
+    RfWidgetRule rule{};
+    /// What is wrong and what to do.
+    std::string_view message{};
+    /// The C struct (the strings are not copied: keep them alive while it is used).
+    RfWidgetProblem c() const {
+        RfWidgetProblem v{};
+        v.sType = sType;
+        v.pNext = pNext;
+        v.type = type.data(); v.typeLength = type.size();
+        v.rule = rule;
+        v.message = message.data(); v.messageLength = message.size();
+        return v;
+    }
+    operator RfWidgetProblem() const { return c(); }
+};
+
+/// What the entry of a plugin gets. Valid until the entry returns.
+/// The C++ form of RfPluginContext: `c()` gives the C struct.
+struct PluginContext {
+    RfStructureType sType = RF_STRUCTURE_TYPE_PLUGIN_CONTEXT;
+    const void* pNext = nullptr;
+    RfContext context{};
+    /// The plugin's owner. It is current during the call: what the plugin registers belongs to it.
+    RfOwner owner{};
+    /// Every function of the library by its name. A plugin that is a shared library calls the API through it (renderfi_plugin.h and the Rust crate rf-plugin do it for you).
+    RfGetProcAddressFn getProcAddress{};
+    /// The plugin's name, from its manifest.
+    std::string_view name{};
+    /// The folder of the manifest, for the plugin's own files. Empty for a plugin that is linked into the app.
+    std::string_view folder{};
+    /// 1 in a hot reload: find what the plugin made before (rfGetNodeById) and register its types, providers and functions again. What it does not register again goes away.
+    RfBool32 reload{};
+    /// The C struct (the strings are not copied: keep them alive while it is used).
+    RfPluginContext c() const {
+        RfPluginContext v{};
+        v.sType = sType;
+        v.pNext = pNext;
+        v.context = context;
+        v.owner = owner;
+        v.getProcAddress = getProcAddress;
+        v.name = name.data(); v.nameLength = name.size();
+        v.folder = folder.data(); v.folderLength = folder.size();
+        v.reload = reload;
+        return v;
+    }
+    operator RfPluginContext() const { return c(); }
+};
+
+/// A plugin that is linked into the app (static mode). `rf-gen --static-plugins` writes a table of them from the manifests.
+/// The C++ form of RfPluginInfo: `c()` gives the C struct.
+struct PluginInfo {
+    RfStructureType sType = RF_STRUCTURE_TYPE_PLUGIN_INFO;
+    const void* pNext = nullptr;
+    /// As in the manifest: letters, digits and '_'.
+    std::string_view name{};
+    /// As in the manifest: '0.1.0'.
+    std::string_view version{};
+    /// The widget types it adds, separated by commas (for tools).
+    std::string_view widgets{};
+    /// The providers it adds, separated by commas: 'text:Plugin Sans, image:pgm' (for tools).
+    std::string_view providers{};
+    RfPluginInstallFn install{};
+    RfPluginUninstallFn uninstall{};
+    /// The C struct (the strings are not copied: keep them alive while it is used).
+    RfPluginInfo c() const {
+        RfPluginInfo v{};
+        v.sType = sType;
+        v.pNext = pNext;
+        v.name = name.data(); v.nameLength = name.size();
+        v.version = version.data(); v.versionLength = version.size();
+        v.widgets = widgets.data(); v.widgetsLength = widgets.size();
+        v.providers = providers.data(); v.providersLength = providers.size();
+        v.install = install;
+        v.uninstall = uninstall;
+        return v;
+    }
+    operator RfPluginInfo() const { return c(); }
+};
+
+/// Where rfLoadPlugins finds plugins.
+/// The C++ form of RfPluginLoadInfo: `c()` gives the C struct.
+struct PluginLoadInfo {
+    RfStructureType sType = RF_STRUCTURE_TYPE_PLUGIN_LOAD_INFO;
+    const void* pNext = nullptr;
+    /// A folder (each *.rfplugin manifest in it and in its direct subfolders), or one manifest file.
+    std::string_view path{};
+    RfPluginLoadFlags flags{};
+    /// The C struct (the strings are not copied: keep them alive while it is used).
+    RfPluginLoadInfo c() const {
+        RfPluginLoadInfo v{};
+        v.sType = sType;
+        v.pNext = pNext;
+        v.path = path.data(); v.pathLength = path.size();
+        v.flags = flags;
+        return v;
+    }
+    operator RfPluginLoadInfo() const { return c(); }
+};
+
+/// A plugin that is loaded. The strings are valid until the next rfEnumeratePlugins.
+/// The C++ form of RfPluginState: `c()` gives the C struct.
+struct PluginState {
+    RfStructureType sType = RF_STRUCTURE_TYPE_PLUGIN_STATE;
+    const void* pNext = nullptr;
+    std::string_view name{};
+    std::string_view version{};
+    /// The manifest; empty for a plugin that is linked into the app.
+    std::string_view path{};
+    /// The widget types it adds, separated by commas.
+    std::string_view widgets{};
+    /// The providers it adds, separated by commas.
+    std::string_view providers{};
+    RfOwner owner{};
+    /// 1: loaded from a library file; 0: linked into the app.
+    RfBool32 dynamic{};
+    /// The C struct (the strings are not copied: keep them alive while it is used).
+    RfPluginState c() const {
+        RfPluginState v{};
+        v.sType = sType;
+        v.pNext = pNext;
+        v.name = name.data(); v.nameLength = name.size();
+        v.version = version.data(); v.versionLength = version.size();
+        v.path = path.data(); v.pathLength = path.size();
+        v.widgets = widgets.data(); v.widgetsLength = widgets.size();
+        v.providers = providers.data(); v.providersLength = providers.size();
+        v.owner = owner;
+        v.dynamic = dynamic;
+        return v;
+    }
+    operator RfPluginState() const { return c(); }
+};
+
+/// A function that a plugin adds at run time (rfRegisterFunction): what a script host needs to bind it. rf-gen writes these from the plugin's spec.
+/// The C++ form of RfFunctionInfo: `c()` gives the C struct.
+struct FunctionInfo {
+    RfStructureType sType = RF_STRUCTURE_TYPE_FUNCTION_INFO;
+    const void* pNext = nullptr;
+    /// As in the plugin's spec: 'rfGaugeSetLevel'.
+    std::string_view name{};
+    /// From the spec.
+    std::string_view doc{};
+    /// The types of the arguments a script gives: RF_VALUE_TYPE_BOOL, INT, FLOAT, STRING, COLOR or NODE. The context is not one of them: the call gets it.
+    const RfValueType* pParamTypes = nullptr;
+    uint32_t paramCount{};
+    /// What the call gives back in pResult: RF_VALUE_TYPE_NULL for nothing.
+    RfValueType resultType{};
+    /// The call with values.
+    RfFunctionCallFn call{};
+    /// The typed C function, for C and C++ code that casts it to its PFN_ type. NULL when there is none.
+    RfVoidFunction function{};
+    /// Filled by the library: the owner that registered it.
+    RfOwner owner{};
+    /// The C struct (the strings are not copied: keep them alive while it is used).
+    RfFunctionInfo c() const {
+        RfFunctionInfo v{};
+        v.sType = sType;
+        v.pNext = pNext;
+        v.name = name.data(); v.nameLength = name.size();
+        v.doc = doc.data(); v.docLength = doc.size();
+        v.pParamTypes = pParamTypes;
+        v.paramCount = paramCount;
+        v.resultType = resultType;
+        v.call = call;
+        v.function = function;
+        v.owner = owner;
+        return v;
+    }
+    operator RfFunctionInfo() const { return c(); }
+};
+
+/// Code that shapes text and gives glyph outlines for a font family, in place of a font file (rfAddTextProvider). Values are in font units, y up. The callbacks run on any thread, also at the same time: they must be thread safe. The built-in text code (rf-text) is the provider of every other face.
+/// The C++ form of RfTextProviderInfo: `c()` gives the C struct.
+struct TextProviderInfo {
+    RfStructureType sType = RF_STRUCTURE_TYPE_TEXT_PROVIDER_INFO;
+    const void* pNext = nullptr;
+    /// The family name that font-family picks it by. When the family has faces already, the provider wins over a face of the same weight and slant.
+    std::string_view family{};
+    /// The weight of the face, 1 to 1000; 0 is 400.
+    uint32_t weight{};
+    RfBool32 italic{};
+    /// Font units per em; 0 is 1000.
+    uint32_t unitsPerEm{};
+    /// Above the baseline (positive).
+    float ascender{};
+    /// Below the baseline (negative).
+    float descender{};
+    float lineGap{};
+    /// Glyph ids are below this; at most 65535.
+    uint32_t glyphCount{};
+    /// Passed to the callbacks.
+    void* userData = nullptr;
+    RfTextGlyphFn glyph{};
+    RfTextAdvanceFn advance{};
+    /// NULL: no kerning.
+    RfTextKerningFn kerning{};
+    /// NULL: one glyph per character.
+    RfTextShapeFn shape{};
+    RfTextOutlineFn outline{};
+    /// The C struct (the strings are not copied: keep them alive while it is used).
+    RfTextProviderInfo c() const {
+        RfTextProviderInfo v{};
+        v.sType = sType;
+        v.pNext = pNext;
+        v.family = family.data(); v.familyLength = family.size();
+        v.weight = weight;
+        v.italic = italic;
+        v.unitsPerEm = unitsPerEm;
+        v.ascender = ascender;
+        v.descender = descender;
+        v.lineGap = lineGap;
+        v.glyphCount = glyphCount;
+        v.userData = userData;
+        v.glyph = glyph;
+        v.advance = advance;
+        v.kerning = kerning;
+        v.shape = shape;
+        v.outline = outline;
+        return v;
+    }
+    operator RfTextProviderInfo() const { return c(); }
+};
+
+/// An image codec of your own: a decoder, an encoder or both (rfAddImageProvider). The callbacks run on any thread (images decode on worker threads), also at the same time: they must be thread safe.
+/// The C++ form of RfImageProviderInfo: `c()` gives the C struct.
+struct ImageProviderInfo {
+    RfStructureType sType = RF_STRUCTURE_TYPE_IMAGE_PROVIDER_INFO;
+    const void* pNext = nullptr;
+    /// Lowercase, like the built-in ones ('png', 'jpeg'): 'pgm'. A built-in decoder or encoder with the same id is replaced while the provider is there.
+    std::string_view id{};
+    /// For people: 'PGM image'.
+    std::string_view name{};
+    /// Lowercase file extensions without the dot, separated by spaces: 'pgm pnm'. Encode writes the first one.
+    std::string_view extensions{};
+    RfImageProviderFlags flags{};
+    /// Passed to the callbacks.
+    void* userData = nullptr;
+    /// NULL: files are matched by their extension only.
+    RfImageSniffFn sniff{};
+    /// NULL: no decoder.
+    RfImageDecodeFn decode{};
+    /// NULL: no encoder.
+    RfImageEncodeFn encode{};
+    RfImageReleaseFn release{};
+    /// The C struct (the strings are not copied: keep them alive while it is used).
+    RfImageProviderInfo c() const {
+        RfImageProviderInfo v{};
+        v.sType = sType;
+        v.pNext = pNext;
+        v.id = id.data(); v.idLength = id.size();
+        v.name = name.data(); v.nameLength = name.size();
+        v.extensions = extensions.data(); v.extensionsLength = extensions.size();
+        v.flags = flags;
+        v.userData = userData;
+        v.sniff = sniff;
+        v.decode = decode;
+        v.encode = encode;
+        v.release = release;
+        return v;
+    }
+    operator RfImageProviderInfo() const { return c(); }
 };
 
 /// One draw call of a scene. Zero it, set sType, then what the draw needs; a zeroed draw is a flat, unculled triangle mesh with the depth test off.
@@ -2730,6 +3364,13 @@ public:
     RfResult scrollIntoView(RfNode node, RfScrollAlign block, RfScrollAlign inlineAlign, RfScrollBehavior behavior) { return check(ctx_, rfScrollIntoView(ctx_, node, block, inlineAlign, behavior), "rfScrollIntoView"); }
     /// End the CSS transitions of a node now (like finish() of Web Animations). The changes made before the node is styled again start no transition: the node shows its new values at once. Later changes use the transitions again. For a value that code sets from a layout, where the first value is a place and not a move (an indicator put over the chosen tab). The same as Ui::finish_transitions in Rust.
     RfResult finishTransitions(RfNode node) { return check(ctx_, rfFinishTransitions(ctx_, node), "rfFinishTransitions"); }
+    /// Move one value of a node (its x or y offset, scale, turn or opacity) by a spring, a decay or a snap, or set it now. It is drawn on top of the node's CSS transform and opacity, without style or layout work, and moves the hit area too. A new motion of the same value replaces the running one and keeps its speed when velocity is 0 and the kind is SPRING. The same as Ui::set_motion in Rust.
+    RfResult setMotion(const RfMotionInfo* pInfo) { return check(ctx_, rfSetMotion(ctx_, pInfo), "rfSetMotion"); }
+    RfResult setMotion(const rf::MotionInfo& pInfo) { RfMotionInfo pInfo_ = pInfo.c(); return setMotion(&pInfo_); }
+    /// The value of a channel of a node now, and whether a motion still moves it. A node without motions has 0 offsets and turn, and scale and opacity 1.
+    float getMotionValue(RfNode node, RfMotionChannel channel, RfBool32* pMoving = nullptr) { float pValue{}; check(ctx_, rfGetMotionValue(ctx_, node, channel, &pValue, pMoving), "rfGetMotionValue"); return pValue; }
+    /// Send the pointer's moves, its release and the click to this node until the button goes up, wherever the pointer is (like setPointerCapture on the web). The null node ends the capture. A capture ends by itself when the button goes up or the system takes the pointer.
+    RfResult setPointerCapture(RfNode node) { return check(ctx_, rfSetPointerCapture(ctx_, node), "rfSetPointerCapture"); }
     /// After RF_INPUT_DROP_ENTER and RF_INPUT_DROP_MOVE: the MIME type that the node under the drag takes (its on-drop and drop-accept). Accept the platform's drag in it; RF_EMPTY means refuse. The text is valid until the next rfAcceptDrop call. [The result is valid until the next call of this function.]
     std::string_view acceptDrop() { const char* pMime = nullptr; size_t pMimeLength = 0; check(ctx_, rfAcceptDrop(ctx_, &pMime, &pMimeLength), "rfAcceptDrop"); return std::string_view(pMime, pMimeLength); }
     /// The caret of the edited text field, or the area the focused native widget gave with rfWidgetSetImeArea (window coordinates, logical px), for the IME candidate window. RF_EMPTY when there is none.
@@ -2954,6 +3595,9 @@ public:
     RfResult reportDiagnostic(const rf::Diagnostic& pDiagnostic) { RfDiagnostic pDiagnostic_ = pDiagnostic.c(); return reportDiagnostic(&pDiagnostic_); }
     /// Take the oldest diagnostic, or RF_EMPTY when there is none. [The result is valid until the next call of this function.]
     std::optional<RfDiagnostic> nextDiagnostic() { RfDiagnostic pDiagnostic{}; pDiagnostic.sType = RF_STRUCTURE_TYPE_DIAGNOSTIC; if (check(ctx_, rfNextDiagnostic(ctx_, &pDiagnostic), "rfNextDiagnostic") == RF_EMPTY) return std::nullopt; return pDiagnostic; }
+    /// Inside a complete, hover or signature callback of a script host: give an answer to its question. RF_ERROR_INVALID_ARGUMENT outside such a callback, or when the kind of the answer is not the kind of the question.
+    RfResult answerScriptQuery(const RfScriptAnswer* pAnswer) { return check(ctx_, rfAnswerScriptQuery(ctx_, pAnswer), "rfAnswerScriptQuery"); }
+    RfResult answerScriptQuery(const rf::ScriptAnswer& pAnswer) { RfScriptAnswer pAnswer_ = pAnswer.c(); return answerScriptQuery(&pAnswer_); }
     /// Register the host of the script sections of some MIME types. Do it before markup with such sections is loaded: a <script> whose type has no host is a load error that names the type. Each section gets an owner of its own (RfScriptInfo.owner), current during the host's callbacks, so unloading a document or a component removes what its script registered. RF_ERROR_INVALID_ARGUMENT when a type has a host already or load, unload or reload is NULL.
     RfResult registerScriptHost(const RfScriptHostInfo* pInfo) { return check(ctx_, rfRegisterScriptHost(ctx_, pInfo), "rfRegisterScriptHost"); }
     RfResult registerScriptHost(const rf::ScriptHostInfo& pInfo) { RfScriptHostInfo pInfo_ = pInfo.c(); return registerScriptHost(&pInfo_); }
@@ -2970,10 +3614,48 @@ public:
     RfResult reportScriptDiagnostic(RfScript script, const rf::ScriptDiagnostic& pDiagnostic) { RfScriptDiagnostic pDiagnostic_ = pDiagnostic.c(); return reportScriptDiagnostic(script, &pDiagnostic_); }
     /// The problems of a section since its last load or reload, with places in the section's text (what an editor that shows the text marks in its gutter). Two-call idiom: pass NULL to get the count, then an array. [The result is valid until the next call of this function.]
     std::vector<RfScriptDiagnostic> getScriptDiagnostics(RfScript script) { uint32_t pCount = 0; check(ctx_, rfGetScriptDiagnostics(ctx_, script, &pCount, nullptr), "rfGetScriptDiagnostics"); std::vector<RfScriptDiagnostic> out(pCount); check(ctx_, rfGetScriptDiagnostics(ctx_, script, &pCount, out.data()), "rfGetScriptDiagnostics"); out.resize(pCount); return out; }
+    /// Keep the artifacts of script hosts with a compile stage in this folder too (made when the first one is written), so that the next start of the app takes them from there and compiles nothing. Empty: in memory only.
+    RfResult setScriptCacheDirectory(std::string_view path) { return check(ctx_, rfSetScriptCacheDirectory(ctx_, path.data(), path.size()), "rfSetScriptCacheDirectory"); }
+    /// Build the script sections of every markup file of the assets (rfSetAssetDirectory) ahead of time, with the registered hosts whose compile stage gives bytes, and write the artifacts to a folder: what `rf-bundle pack --compile-scripts` runs for a release build. An app that loads the bundle starts them from there and compiles nothing. pCount gets the number of files written. RF_ERROR_PARSE when a section does not build (rfNextDiagnostic says where); the others are written.
+    RfResult compileScripts(const RfCompileScriptsInfo* pInfo, uint32_t* pCount = nullptr) { return check(ctx_, rfCompileScripts(ctx_, pInfo, pCount), "rfCompileScripts"); }
+    RfResult compileScripts(const rf::CompileScriptsInfo& pInfo, uint32_t* pCount = nullptr) { RfCompileScriptsInfo pInfo_ = pInfo.c(); return compileScripts(&pInfo_, pCount); }
+    /// Let the script host of the code a code editor shows answer the editor's requests: the completion list, the doc beside it and on hover, and signature help come from its complete, hover and signature callbacks. rfCodeEditorNextEvent answers the requests before it gives the events to the app. A script of 0 and an empty file detach the editor. RF_EMPTY when no host takes the code.
+    RfResult codeEditorAttachScript(RfNode node, const RfCodeEditorScriptInfo* pInfo) { return check(ctx_, rfCodeEditorAttachScript(ctx_, node, pInfo), "rfCodeEditorAttachScript"); }
+    RfResult codeEditorAttachScript(RfNode node, const rf::CodeEditorScriptInfo& pInfo) { RfCodeEditorScriptInfo pInfo_ = pInfo.c(); return codeEditorAttachScript(node, &pInfo_); }
+    /// Serve the context as a language server on stdin and stdout until the client sends exit: completion, hover docs and colors for RFML markup and CSS from the context's registry, stylesheets and assets, and for the script files of the hosts' extensions the answers of the script hosts. What an app runs when an editor starts it with --language-server, so the editor completes against the running app. RF_SUCCESS when the client sent shutdown before exit, RF_ERROR_IO when the stream broke or ended.
+    RfResult runLanguageServer() { return check(ctx_, rfRunLanguageServer(ctx_), "rfRunLanguageServer"); }
+    /// Run native widget types through the checklist of the engine's rules (RfWidgetRule), as the Rust tests do with rf_testkit::check_native_widgets. Each check makes a new context with the default fonts, lets setup register the types in it, shows the widget as <type id="w" style="width: 240; height: 120"/> and drives it with input; it takes a while, so run it after a change, not in every frame. Two-call idiom: the first call (pProblems NULL) runs the checks and keeps the problems, the next one copies them. A count of 0: every type keeps every rule. [The result is valid until the next call of this function.]
+    std::vector<RfWidgetProblem> checkNativeWidgets(const RfWidgetCheckInfo* pInfo) { uint32_t pCount = 0; check(ctx_, rfCheckNativeWidgets(ctx_, pInfo, &pCount, nullptr), "rfCheckNativeWidgets"); std::vector<RfWidgetProblem> out(pCount); check(ctx_, rfCheckNativeWidgets(ctx_, pInfo, &pCount, out.data()), "rfCheckNativeWidgets"); out.resize(pCount); return out; }
+    std::vector<RfWidgetProblem> checkNativeWidgets(const rf::WidgetCheckInfo& pInfo) { RfWidgetCheckInfo pInfo_ = pInfo.c(); return checkNativeWidgets(&pInfo_); }
     /// Start a timer: after intervalMs an RF_ACTION_TIMER action with this name comes from rfNextAction (rfUpdate queues it; rfRun wakes up for it). repeat: again every intervalMs until rfCancelTimer. A timer with the same name is replaced.
     RfResult setTimer(std::string_view name, uint32_t intervalMs, RfBool32 repeat) { return check(ctx_, rfSetTimer(ctx_, name.data(), name.size(), intervalMs, repeat), "rfSetTimer"); }
     /// Stop the timer with this name. RF_EMPTY when there is none.
     RfResult cancelTimer(std::string_view name) { return check(ctx_, rfCancelTimer(ctx_, name.data(), name.size()), "rfCancelTimer"); }
+    /// Install a plugin that is linked into the app: make its owner, make it current and call install. RF_ERROR_INVALID_ARGUMENT when a plugin with that name is there already; the result of install when it fails (then nothing of it stays).
+    RfResult installPlugin(const RfPluginInfo* pInfo) { return check(ctx_, rfInstallPlugin(ctx_, pInfo), "rfInstallPlugin"); }
+    RfResult installPlugin(const rf::PluginInfo& pInfo) { RfPluginInfo pInfo_ = pInfo.c(); return installPlugin(&pInfo_); }
+    /// Load the plugins of a folder or of one manifest: read each manifest, open its library, look up rf_plugin_<name>_install and call it with a new owner current. A plugin that fails is skipped with an error diagnostic (rfNextDiagnostic) that names the manifest; the others load. A plugin whose name is loaded already is skipped. A library is never closed (see rfUnloadPlugin). RF_ERROR_IO when the path is not there; RF_ERROR_FEATURE_NOT_PRESENT on a system that cannot load libraries (the web).
+    RfResult loadPlugins(const RfPluginLoadInfo* pInfo, uint32_t* pLoaded = nullptr) { return check(ctx_, rfLoadPlugins(ctx_, pInfo, pLoaded), "rfLoadPlugins"); }
+    RfResult loadPlugins(const rf::PluginLoadInfo& pInfo, uint32_t* pLoaded = nullptr) { RfPluginLoadInfo pInfo_ = pInfo.c(); return loadPlugins(&pInfo_, pLoaded); }
+    /// Unload a plugin: its uninstall, then its owner is destroyed (its nodes, types, providers and functions go). Its library stays loaded until the process ends: the render thread and the image workers may still run its code for a moment. RF_EMPTY when no plugin has that name.
+    RfResult unloadPlugin(std::string_view name) { return check(ctx_, rfUnloadPlugin(ctx_, name.data(), name.size()), "rfUnloadPlugin"); }
+    /// Hot reload a plugin: open its library file again (a plugin that is linked into the app: the same code) and call install with reload set, between rfBeginOwnerReload and rfEndOwnerReload. What install registers again stays in place, with the new code; the rest goes. The file is opened from a copy, so the new build runs; the old library stays loaded until the process ends. When the new library cannot be opened or install fails, the old code stays and the error is returned. RF_ERROR_INVALID_ARGUMENT when no plugin has that name.
+    RfResult reloadPlugin(std::string_view name) { return check(ctx_, rfReloadPlugin(ctx_, name.data(), name.size()), "rfReloadPlugin"); }
+    /// The plugins that are loaded, in the order they were loaded. Two-call idiom: pass NULL to get the count, then an array. [The result is valid until the next call of this function.]
+    std::vector<RfPluginState> enumeratePlugins() { uint32_t pCount = 0; check(ctx_, rfEnumeratePlugins(ctx_, &pCount, nullptr), "rfEnumeratePlugins"); std::vector<RfPluginState> out(pCount); check(ctx_, rfEnumeratePlugins(ctx_, &pCount, out.data()), "rfEnumeratePlugins"); out.resize(pCount); return out; }
+    /// Add a function for script hosts and other bindings that find functions at run time. It belongs to the current owner: it goes with the plugin, and a hot reload that registers it again replaces it. A function with the same name is replaced. RF_ERROR_INVALID_ARGUMENT for an empty name, a NULL call or a type a script cannot give.
+    RfResult registerFunction(const RfFunctionInfo* pInfo) { return check(ctx_, rfRegisterFunction(ctx_, pInfo), "rfRegisterFunction"); }
+    RfResult registerFunction(const rf::FunctionInfo& pInfo) { RfFunctionInfo pInfo_ = pInfo.c(); return registerFunction(&pInfo_); }
+    /// The functions plugins added, in the order they were added. A script host binds them after it loads plugins, and again after a reload. Two-call idiom: pass NULL to get the count, then an array. [The result is valid until what it describes changes.]
+    std::vector<RfFunctionInfo> enumerateFunctions() { uint32_t pCount = 0; check(ctx_, rfEnumerateFunctions(ctx_, &pCount, nullptr), "rfEnumerateFunctions"); std::vector<RfFunctionInfo> out(pCount); check(ctx_, rfEnumerateFunctions(ctx_, &pCount, out.data()), "rfEnumerateFunctions"); out.resize(pCount); return out; }
+    /// A function plugins added, by its name. RF_EMPTY when there is none. [The result is valid until what it describes changes.]
+    std::optional<RfFunctionInfo> findFunction(std::string_view name) { RfFunctionInfo pInfo{}; pInfo.sType = RF_STRUCTURE_TYPE_FUNCTION_INFO; if (check(ctx_, rfFindFunction(ctx_, name.data(), name.size(), &pInfo), "rfFindFunction") == RF_EMPTY) return std::nullopt; return pInfo; }
+    /// Add a text provider as a face of a family. Text with that font-family is laid out and drawn through its callbacks. It belongs to the current owner: unloading the plugin takes the face out, and text falls back to the other faces. RF_ERROR_INVALID_ARGUMENT for an empty family, a NULL glyph, advance or outline callback, or a glyph count above 65535.
+    RfResult addTextProvider(const RfTextProviderInfo* pInfo) { return check(ctx_, rfAddTextProvider(ctx_, pInfo), "rfAddTextProvider"); }
+    RfResult addTextProvider(const rf::TextProviderInfo& pInfo) { RfTextProviderInfo pInfo_ = pInfo.c(); return addTextProvider(&pInfo_); }
+    /// Add an image decoder or encoder (or both). Images of its format then load like the built-in ones (src, rfLoadImage), and rfRenderToImage writes its extension. It belongs to the current owner: unloading the plugin takes it out and brings a built-in codec with the same id back. RF_ERROR_INVALID_ARGUMENT for an empty id, no extension, or neither decode nor encode.
+    RfResult addImageProvider(const RfImageProviderInfo* pInfo) { return check(ctx_, rfAddImageProvider(ctx_, pInfo), "rfAddImageProvider"); }
+    RfResult addImageProvider(const rf::ImageProviderInfo& pInfo) { RfImageProviderInfo pInfo_ = pInfo.c(); return addImageProvider(&pInfo_); }
     /// Keep a mesh under a name for the draws of rfSetTargetScene. The same name again replaces it (scenes set before keep the old one). The data is copied.
     RfResult createMesh(std::string_view name, const RfMeshVertex* pVertices, uint32_t vertexCount, const uint32_t* pIndices, uint32_t indexCount) { return check(ctx_, rfCreateMesh(ctx_, name.data(), name.size(), pVertices, vertexCount, pIndices, indexCount), "rfCreateMesh"); }
     /// Forget a mesh. Scenes set before keep it until they are replaced. RF_EMPTY when there is no mesh of that name.
@@ -3114,8 +3796,15 @@ public:
     RfResult moveChild(uint32_t index, const RfChildPlacement* pPlacement) { return check(nullptr, rfWidgetMoveChild(h_, index, pPlacement), "rfWidgetMoveChild"); }
     /// rfChildrenSetSpace between layouts.
     RfResult setChildSpace(const RfChildSpace* pSpace) { return check(nullptr, rfWidgetSetChildSpace(h_, pSpace), "rfWidgetSetChildSpace"); }
-    /// Take the keyboard focus.
+    /// Take the keyboard focus. Not needed for a press: the engine gives the focus to a widget that Tab stops at (focusable, or an on-click or on-key handler) before the widget gets the press. Refused for a widget that takes no input (disabled, inert, outside the open modal).
     RfResult focus() { return check(nullptr, rfWidgetFocus(h_), "rfWidgetFocus"); }
+    /// Give content to the clipboard. In the copy callback (RfWidgetCopyFn): this is what the widget gives. In an event (RF_WIDGET_EVENT_COMMAND with copy or cut): the host puts it on the clipboard after the event; nothing happens when the app serves the clipboard keys itself (rfSetClipboardKeys off). The texts are copied.
+    RfResult setClipboard(const RfClipboardContent* pContent) { return check(nullptr, rfWidgetSetClipboard(h_, pContent), "rfWidgetSetClipboard"); }
+    RfResult setClipboard(const rf::ClipboardContent& pContent) { RfClipboardContent pContent_ = pContent.c(); return setClipboard(&pContent_); }
+    /// Ask for the text of the clipboard (RF_WIDGET_EVENT_COMMAND with paste): it comes as RF_WIDGET_EVENT_TEXT while the widget has the focus. Nothing happens when the app serves the clipboard keys itself.
+    RfResult requestPaste() { return check(nullptr, rfWidgetRequestPaste(h_), "rfWidgetRequestPaste"); }
+    /// In paint: draw the focus ring around a part of the widget (the active cell, the focused key) when the focus shows (RfWidgetState.focusVisible); else nothing is drawn. The ring is the skin's: the color --focus-ring (else --accent), the width --focus-ring-width (else 2). For a ring around the whole node use CSS (:focus-visible). The engine paints the widget again when it gets or loses the focus.
+    RfResult paintFocusRing(RfPainter painter, const RfRect* pRect, float radius, RfBool32* pDrawn = nullptr) { return check(nullptr, rfWidgetPaintFocusRing(h_, painter, pRect, radius, pDrawn), "rfWidgetPaintFocusRing"); }
     /// Send an action to the app: rfNextAction returns it with RF_ACTION_EMIT, this name and payload.
     RfResult emit(std::string_view name, const RfValue* pPayload = nullptr) { return check(nullptr, rfWidgetEmit(h_, name.data(), name.size(), pPayload), "rfWidgetEmit"); }
     /// Set a property of the widget's node (applied when the callback returns).
@@ -3513,6 +4202,16 @@ public:
     /// `row:12/cell:3`). Return a negative code (and `widget.setRegionError`)
     /// when it cannot be done.
     virtual RfResult setRegion(Widget, std::string_view /*path*/, std::string_view /*name*/, const RfValue&) { return RF_ERROR_INVALID_ARGUMENT; }
+    /// What the widget offers the user to select and copy. A class that
+    /// offers something declares its own `select`:
+    /// `static constexpr RfWidgetSelectKind select = RF_WIDGET_SELECT_WHOLE;`.
+    /// The engine does the rest: `user-select`, the press, the highlight,
+    /// Ctrl+C, the edit menu.
+    static constexpr RfWidgetSelectKind select = RF_WIDGET_SELECT_NONE;
+    /// The content for the clipboard (`html` may stay empty): the whole
+    /// widget for RF_WIDGET_SELECT_WHOLE, the selected part for
+    /// RF_WIDGET_SELECT_OWN. Return false for nothing to copy.
+    virtual bool copy(Widget, std::string& /*text*/, std::string& /*html*/) { return false; }
 };
 
 /// Register `T` (a `NativeWidget` with a constructor taking `rf::Widget`) as
@@ -3556,6 +4255,29 @@ RfTypeId registerNativeWidget(Context& ctx, std::string_view name, std::string_v
     }
     if (tools.inspect || tools.setRegion) {
         w.pNext = &tools;
+    }
+    // what the class offers for selection and copy, chained too
+    RfNativeWidgetSelectInfo select{};
+    select.sType = RF_STRUCTURE_TYPE_NATIVE_WIDGET_SELECT_INFO;
+    select.kind = T::select;
+    select.copy = [](void* p, RfWidget h) -> RfBool32 {
+        try {
+            std::string text, html;
+            if (!static_cast<NativeWidget*>(p)->copy(Widget(h), text, html)) return 0;
+            RfClipboardContent c{};
+            c.sType = RF_STRUCTURE_TYPE_CLIPBOARD_CONTENT;
+            c.text = text.data();
+            c.textLength = text.size();
+            if (!html.empty()) {
+                c.html = html.data();
+                c.htmlLength = html.size();
+            }
+            return rfWidgetSetClipboard(h, &c) >= 0;
+        } catch (...) { return 0; }
+    };
+    if (select.kind != RF_WIDGET_SELECT_NONE) {
+        select.pNext = w.pNext;
+        w.pNext = &select;
     }
     RfTypeCreateInfo ci{};
     ci.sType = RF_STRUCTURE_TYPE_TYPE_CREATE_INFO;

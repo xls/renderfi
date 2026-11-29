@@ -84,6 +84,15 @@ pub const SKIP: &[(&str, &str)] = &[
     ("rfGetNodeUserData", "a void* is for native hosts"),
     ("rfRegisterScriptHost", "host-owned: the host is the script host; its callbacks are C functions of the host"),
     ("rfUnregisterScriptHost", "host-owned: a script that took the host out would unload itself while it runs"),
+    ("rfAnswerScriptQuery", "host-owned: it answers the host's own editor callbacks, which are C functions of the host"),
+    ("rfCheckNativeWidgets", "host-owned: its setup callback is a C function of the host that registers the widget types in each new context"),
+    ("rfRunLanguageServer", "host-owned: it reads stdin until the editor ends the session; the host runs it in place of its loop"),
+    ("rfInstallPlugin", "the entry of a plugin that is linked into the app is a C function of the host"),
+    ("rfRegisterFunction", "a function needs a C entry; the host binds the functions of plugins for scripts"),
+    ("rfEnumerateFunctions", "the host binds the functions of plugins as script functions; a script cannot call their C entries"),
+    ("rfFindFunction", "the host binds the functions of plugins as script functions; a script cannot call their C entries"),
+    ("rfAddTextProvider", "its callbacks come on any thread (layout and drawing), where a script must not run"),
+    ("rfAddImageProvider", "its callbacks come on worker threads (images decode there), where a script must not run"),
 ];
 
 /// Functions left out by their marks, and why: the host makes and frees
@@ -447,6 +456,8 @@ struct Regs {
     /// C++ function -> the RfFeatureFlags bit its C function needs (the
     /// spec's `feature=`): registered only when rfGetFeatures has it.
     features: HashMap<String, String>,
+    /// The docs of enum values and flag bits, by name (for `rfas::doc`).
+    value_docs: Vec<(String, String)>,
 }
 
 pub fn generate(spec: &Spec) -> Output {
@@ -466,6 +477,7 @@ pub fn generate(spec: &Spec) -> Output {
         } else {
             regs.enums.push((sname(&e.name), e.values.iter().map(|(n, v, _)| (n.clone(), *v)).collect(), one_line(&e.doc)));
         }
+        regs.value_docs.extend(e.values.iter().filter(|(_, _, d)| !d.trim().is_empty()).map(|(n, _, d)| (n.clone(), one_line(d))));
     }
     for i in &spec.items {
         if let crate::spec::Item::Typedef { name, ty, .. } = i
@@ -669,9 +681,9 @@ fn mirror(spec: &Spec, s: &Struct, o: &mut String, glue: &mut String, regs: &mut
         }
     }
     o.push_str("};\n");
-    let _ = writeln!(o, "inline void toC(const {m}& m, {}& c, Scratch& s) {{\n{}{to_c}}}", s.name, if uses_scratch { "" } else { "    (void)s;\n" });
+    let _ = writeln!(o, "[[maybe_unused]] inline void toC(const {m}& m, {}& c, Scratch& s) {{\n{}{to_c}}}", s.name, if uses_scratch { "" } else { "    (void)s;\n" });
     let used = if from_c.is_empty() { "    (void)c;\n    (void)m;\n" } else { "" };
-    let _ = writeln!(o, "inline void fromC(const {}& c, {m}& m) {{\n{used}{from_c}}}\n", s.name);
+    let _ = writeln!(o, "[[maybe_unused]] inline void fromC(const {}& c, {m}& m) {{\n{used}{from_c}}}\n", s.name);
 
     // registration
     let flags = if pod { format!("asOBJ_VALUE | asOBJ_POD | asGetTypeTraits<{m}>()") } else { format!("asOBJ_VALUE | asGetTypeTraits<{m}>()") };
@@ -1464,7 +1476,104 @@ fn source(spec: &Spec, regs: &Regs, mirrors: &str, glue: &str, tramp: &str, func
             s.name
         );
     }
+    o.push_str(&docs_table(regs));
     o.push_str(RUNTIME_TAIL);
+    o
+}
+
+/// The name a script declaration declares: `setProperty` of
+/// `void setProperty(Node node, ...)`, `x` of `float x`.
+fn declared_name(decl: &str) -> &str {
+    let head = decl.split('(').next().unwrap_or(decl).trim_end();
+    head.rsplit(|c: char| !(c.is_alphanumeric() || c == '_')).next().unwrap_or(head)
+}
+
+/// The docs of the API for editors (`rfas::doc`): a table sorted by key,
+/// `Type`, `Type::member`, `function`, `ENUM_VALUE`; and the methods of a
+/// native widget class with their declarations (`rfas::widgetMethods`).
+fn docs_table(regs: &Regs) -> String {
+    let mut docs: std::collections::BTreeMap<String, String> = std::collections::BTreeMap::new();
+    let mut add = |key: String, doc: &str| {
+        if !doc.is_empty() {
+            docs.entry(key).or_insert_with(|| doc.to_string());
+        }
+    };
+    for (n, d) in &regs.ref_types {
+        add(n.clone(), d);
+    }
+    for (n, _, _, d) in &regs.value_types {
+        add(n.clone(), d);
+    }
+    for (n, _, d) in &regs.enums {
+        add(n.clone(), d);
+    }
+    for (decl, d) in &regs.funcdefs {
+        add(declared_name(decl).to_string(), d);
+    }
+    for (t, decl, _, d) in &regs.props {
+        add(format!("{t}::{}", declared_name(decl)), d);
+    }
+    for (t, decl, _, d) in &regs.methods {
+        let name = declared_name(decl);
+        add(if t.is_empty() { name.to_string() } else { format!("{t}::{name}") }, d);
+    }
+    for (n, d) in &regs.value_docs {
+        add(n.clone(), d);
+    }
+    if regs.methods.iter().any(|(t, ..)| t == "NativeWidget") {
+        add("NativeWidget".into(), "The methods a native widget class may have (see Context.registerWidget). All are optional.");
+    }
+    let mut o = String::from("// ---- docs of the API, for editors ----
+
+namespace {
+struct DocEntry {
+    const char* key;
+    const char* doc;
+};
+const DocEntry kDocs[] = {
+");
+    for (k, d) in &docs {
+        let _ = writeln!(o, "    {{{}, {}}},", cstr(k), cstr(d));
+    }
+    o.push_str("};
+} // namespace
+
+");
+    o.push_str(
+        "const char* doc(const std::string& key) {
+    size_t lo = 0, hi = sizeof kDocs / sizeof kDocs[0];
+    while (lo < hi) {
+        size_t mid = (lo + hi) / 2;
+        int c = std::strcmp(kDocs[mid].key, key.c_str());
+        if (c == 0) return kDocs[mid].doc;
+        if (c < 0)
+            lo = mid + 1;
+        else
+            hi = mid;
+    }
+    return nullptr;
+}
+
+",
+    );
+    o.push_str("const WidgetMethod* widgetMethods(size_t* count) {
+    static const WidgetMethod k[] = {
+");
+    if regs.methods.iter().any(|(t, ..)| t == "NativeWidget") {
+        let _ = writeln!(o, "        {{\"create\", \"void create(Widget@ widget)\", {}}},", cstr("Runs once for each new node of the type, before its first callback: read the node's properties into fields here. Optional."));
+    }
+    for (t, decl, _, d) in &regs.methods {
+        if t == "NativeWidget" {
+            let _ = writeln!(o, "        {{{}, {}, {}}},", cstr(declared_name(decl)), cstr(decl), cstr(d));
+        }
+    }
+    o.push_str("        {nullptr, nullptr, nullptr},
+    };
+    *count = sizeof k / sizeof k[0] - 1;
+    return k;
+}
+
+");
     o
 }
 
@@ -1475,9 +1584,30 @@ fn header(spec: &Spec) -> String {
             let _ = writeln!(o, "int setArg(asIScriptContext* context, asUINT arg, const {}& value, Holder& holder);", s.name);
         }
     }
+    o.push_str(HEADER_DOCS);
     o.push_str("\n} // namespace rfas\n");
     o
 }
+
+/// The doc functions of the header (see `docs_table`).
+const HEADER_DOCS: &str = r#"
+/// The doc of an item of the API, from the spec, for editors (completion,
+/// hover): `Context`, `Context::setProperty`, `Rect::width`, `getFeatures`,
+/// `RF_SUCCESS`, `NativeWidget::paint`. NULL when it has none.
+const char* doc(const std::string& key);
+
+/// A method a script class of a native widget may have.
+struct WidgetMethod {
+    const char* name;
+    /// The declaration with parameter names: `void paint(Widget@ widget, Painter@ painter)`.
+    const char* decl;
+    const char* doc;
+};
+
+/// The methods of a native widget class (`create` and the callbacks of the
+/// spec), for editors: what a widget class can implement.
+const WidgetMethod* widgetMethods(size_t* count);
+"#;
 
 fn predefined(regs: &Regs) -> String {
     let mut o = String::new();

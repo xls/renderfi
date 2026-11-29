@@ -309,6 +309,16 @@ public:
     /// `row:12/cell:3`). Return a negative code (and `widget.setRegionError`)
     /// when it cannot be done.
     virtual RfResult setRegion(Widget, std::string_view /*path*/, std::string_view /*name*/, const RfValue&) { return RF_ERROR_INVALID_ARGUMENT; }
+    /// What the widget offers the user to select and copy. A class that
+    /// offers something declares its own `select`:
+    /// `static constexpr RfWidgetSelectKind select = RF_WIDGET_SELECT_WHOLE;`.
+    /// The engine does the rest: `user-select`, the press, the highlight,
+    /// Ctrl+C, the edit menu.
+    static constexpr RfWidgetSelectKind select = RF_WIDGET_SELECT_NONE;
+    /// The content for the clipboard (`html` may stay empty): the whole
+    /// widget for RF_WIDGET_SELECT_WHOLE, the selected part for
+    /// RF_WIDGET_SELECT_OWN. Return false for nothing to copy.
+    virtual bool copy(Widget, std::string& /*text*/, std::string& /*html*/) { return false; }
 };
 
 /// Register `T` (a `NativeWidget` with a constructor taking `rf::Widget`) as
@@ -352,6 +362,29 @@ RfTypeId registerNativeWidget(Context& ctx, std::string_view name, std::string_v
     }
     if (tools.inspect || tools.setRegion) {
         w.pNext = &tools;
+    }
+    // what the class offers for selection and copy, chained too
+    RfNativeWidgetSelectInfo select{};
+    select.sType = RF_STRUCTURE_TYPE_NATIVE_WIDGET_SELECT_INFO;
+    select.kind = T::select;
+    select.copy = [](void* p, RfWidget h) -> RfBool32 {
+        try {
+            std::string text, html;
+            if (!static_cast<NativeWidget*>(p)->copy(Widget(h), text, html)) return 0;
+            RfClipboardContent c{};
+            c.sType = RF_STRUCTURE_TYPE_CLIPBOARD_CONTENT;
+            c.text = text.data();
+            c.textLength = text.size();
+            if (!html.empty()) {
+                c.html = html.data();
+                c.htmlLength = html.size();
+            }
+            return rfWidgetSetClipboard(h, &c) >= 0;
+        } catch (...) { return 0; }
+    };
+    if (select.kind != RF_WIDGET_SELECT_NONE) {
+        select.pNext = w.pNext;
+        w.pNext = &select;
     }
     RfTypeCreateInfo ci{};
     ci.sType = RF_STRUCTURE_TYPE_TYPE_CREATE_INFO;
