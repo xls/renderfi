@@ -87,7 +87,7 @@ What it costs: a UI without add-ins pays one branch per input event and one per 
 
 | Key | What it does |
 |---|---|
-| **Ctrl+Shift+C** | Pick: move the mouse over the app, click an element. The click does not reach the app. Escape ends it. |
+| **Ctrl+Shift+C** | Pick: move the mouse over the app, click an element. The click does not reach the app, and the pick ends. Escape ends it too. |
 | **Ctrl+Shift+I** | Show or hide the inspector where it is. |
 | **Ctrl+Shift+E** | Start or end the layout editor ([editing-layouts.md](editing-layouts.md)). |
 
@@ -121,6 +121,8 @@ Edits are **live edits**: the stylesheets keep what was loaded, and the edits li
 ```
 
 The inspector has three places, like the profiler. **Detach** puts it into its own window, **Attach** brings it back; **Dock** asks the app for a panel (the modeler docks it beside the properties). Its own work is recorded on the profiler lane "inspector", so the profiler's numbers for your app stay your app's.
+
+In each place the app keeps its input, as with a browser's developer tools. The inspector takes only the input for its own panel: a click, a drag or the wheel over the panel, and the keys while the panel has the keyboard (it was clicked last, or one of its fields is edited). A click in the app gives the keys back. Only a pick takes a click in the app (one click; Escape ends a pick that waits). The [layout editor](editing-layouts.md) is the one mode that takes the app's pointer and keys, as a design tool does; its Edit button shows that it is on. A pick, the layout editor and what the panel shows stay as they are when you dock, detach or attach it.
 
 ### The Animations tab
 

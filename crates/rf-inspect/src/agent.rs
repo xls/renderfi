@@ -598,10 +598,14 @@ impl Agent {
 
     /// Give the app's input to inspect mode first. True when the event was
     /// the inspector's: a move highlights the node under the pointer, a
-    /// click picks it, Escape ends the mode. The app must not see it.
+    /// click picks it and ends the mode (one pick, as in a browser),
+    /// Escape ends the mode. The app must not see it. The wheel and the
+    /// other keys stay the app's. Out of inspect mode nothing is taken
+    /// but the release of the click that picked.
     pub fn pick_event(&mut self, ui: &mut Ui, input: &Input) -> bool {
         if !self.pick {
-            return std::mem::take(&mut self.swallow_release) && matches!(input, Input::PointerUp { .. });
+            // (moves between the press and the release keep the release the pick's)
+            return matches!(input, Input::PointerUp { .. } | Input::PointerCancel) && std::mem::take(&mut self.swallow_release);
         }
         match *input {
             Input::PointerMove { x, y } => {
@@ -622,6 +626,7 @@ impl Agent {
                 self.pick_seq += 1;
                 self.swallow_release = true;
                 self.mark_at(ui, node, part.as_deref());
+                self.edit_picked(ui, node);
                 true
             }
             Input::Key { key: Key::Escape, pressed: true, .. } => {
@@ -633,7 +638,8 @@ impl Agent {
                 ui.set_highlight(None);
                 false
             }
-            Input::PointerDown { .. } | Input::PointerUp { .. } | Input::Wheel { .. } | Input::Scroll { .. } => true,
+            // (other buttons are the pick's too; the wheel still scrolls the app)
+            Input::PointerDown { .. } | Input::PointerUp { .. } => true,
             _ => false,
         }
     }
