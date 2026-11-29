@@ -231,6 +231,7 @@ dependencies = [
  "rf-image",
  "rf-intl",
  "rf-lsp",
+ "rf-math",
  "rf-net",
  "rf-nodegraph",
  "rf-platform",

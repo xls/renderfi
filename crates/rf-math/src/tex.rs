@@ -18,6 +18,9 @@
 //! operator (`a = -b`) gets the prefix form, and function names get their
 //! thin spaces.
 
+mod write;
+pub use write::write;
+
 use crate::opdict::{self, Class};
 use crate::symbols::{self, Kind};
 use crate::tree::{Align, Form, Len, Node, Op, Style, Table, Variant, notation, parse_color};

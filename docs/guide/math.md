@@ -191,6 +191,112 @@ pub fn measure(tex: &str, font_size: f32) -> Result<(f32, f32, f32, usize), rf_m
 
 Also: `rf_math::mathml::parse` and `rf_math::mathml::write` (a tree as MathML text), `rf_math::speak` (the spoken form), and `Font::math()` in `rf-text` (the `MATH` table: constants, italic corrections, accent positions, glyph variants and assemblies).
 
+## Editing formulas
+
+Give a formula `editable` and it is an equation editor, like MathQuill or the equation editor of a word processor. It is opt-in: a formula without `editable` is shown and selected as a whole, as before.
+
+```rust
+// from: crates/rf-math/examples/math.rs#editor
+/// An equation editor: `editable` on a formula, a toolbar of boxes with
+/// `on-click` (with rf-widgets: buttons), and the formula bound to a
+/// signal as MathML.
+pub const EDITOR: &str = r##"
+<box class="editor">
+  <style>
+    .editor { flex-direction: column; gap: 8; padding: 16; background-color: #ffffff; color: #1a1a1a }
+    .tools { flex-direction: row; gap: 4 }
+    .tool { padding: 4 8; border-width: 1; border-color: #c0c4cc; border-radius: 4 }
+    .tool.on { background-color: #0b57d0; color: #ffffff }
+    .eq { font-size: 28; padding: 12; border-width: 1; border-color: #c0c4cc; border-radius: 6 }
+  </style>
+  <box class="tools">
+    <box class="tool" id="frac" on-click="eq.frac"><text>a/b</text></box>
+    <box class="tool" id="sqrt" on-click="eq.sqrt"><text>√</text></box>
+    <box class="tool" id="matrix" on-click="eq.matrix"><text>Matrix</text></box>
+    <box class="tool" id="undo" on-click="eq.undo"><text>Undo</text></box>
+  </box>
+  <math id="eq" class="eq" editable="true" display="block" text={bind note.formula} on-input="eq.input" on-selectionchange="eq.moved"/>
+</box>"##;
+```
+
+The caret moves through the structure of the formula, not through characters:
+
+| keys and the mouse | what they do |
+|---|---|
+| Left, Right | to the next place: into a numerator, a denominator, a superscript, a subscript, a radicand and its index, the limits of a sum, the cells of a matrix, the inside of parentheses, and out again |
+| Up, Down | between numerator and denominator, base and scripts, limits and base, rows of a matrix |
+| Home, End | the start and the end of the row the caret is in |
+| Shift with an arrow, Shift+Home, Shift+End | select. A selection is always whole parts of one row: past the end of a numerator the whole fraction is selected |
+| a click, a drag, Shift+click | the caret at the nearest place; a drag selects from where it started |
+| Backspace | after a part: into it from the right. An empty template, script or denominator goes; at the start of a part (a root, parentheses, a numerator) the part is taken apart and its content stays |
+| Delete | the same to the right |
+| Ctrl+M | a 2 x 2 matrix |
+| Ctrl+C, X, V, A, Z, Y | the clipboard, Select All, undo and redo (Cmd on macOS) |
+
+Typing makes the parts of the formula:
+
+| type | you get |
+|---|---|
+| letters, digits | identifiers (`mi`, italic) and numbers (`mn`; the digits of a number are one `mn` in the MathML) |
+| `+ - * = < > , !` | operators with the right spaces; `<=`, `>=`, `!=`, `->` and `+-` join into `≤ ≥ ≠ → ±` |
+| `/` | a fraction: the operand before the caret (the items back to an operator) or the selection is the numerator |
+| `^`, `_` | a superscript or a subscript on the item before the caret; on a sum: its limits |
+| `(`, `[`, `{` | fences that grow with what is in them, around the selection; the closing sign steps out |
+| `sqrt`, `sum`, `int`, `prod`, `pi`, `theta`, and `sin`, `cos`, `log`, `ln`, `exp`, `lim`, `max` ... | what they name: a root, a big operator with places for its limits, a letter, a function |
+| `\` and a name, then a space or Enter | any TeX name: `\alpha`, `\leq`, `\infty`, `\frac`, `\matrix`. Escape drops it |
+
+An empty place shows as a small open box to type into.
+
+### Commands and the toolbar
+
+`rf_math::edit` runs a command, like a button of a toolbar: insert text or a symbol, TeX, a fraction, a root, a script, parentheses, a matrix with rows and columns, add or remove a row or a column, delete, select all, undo and redo, and replace the formula with MathML. Each one is one undo step (typed text joins one step until a template or a move). `rf_math::edit_state` says what a toolbar shows: undo and redo, a selection, the part the caret is in, the size of the matrix and the cell.
+
+```rust
+// from: crates/rf-math/examples/math.rs#editor-toolbar
+/// A toolbar button: one command on the formula, like `execCommand`. The
+/// button took the focus, so the formula gets it back.
+pub fn on_editor_action(ui: &mut Ui, name: &str) {
+    let Some(eq) = ui.find("eq") else { return };
+    let command = match name {
+        "eq.frac" => Command::Fraction,
+        "eq.sqrt" => Command::SquareRoot,
+        "eq.matrix" => Command::Matrix { rows: 2, cols: 2 },
+        "eq.undo" => Command::Undo,
+        // the formula changed or the caret moved: the toolbar follows
+        "eq.input" | "eq.moved" => return sync_editor_toolbar(ui, eq),
+        _ => return,
+    };
+    rf_math::edit(ui, eq, &command);
+    ui.focus(Some(eq));
+    sync_editor_toolbar(ui, eq);
+}
+
+/// The buttons show where the caret is (in a fraction? in a matrix?).
+pub fn sync_editor_toolbar(ui: &mut Ui, eq: renderfi::NodeId) {
+    let Some(state) = rf_math::edit_state(ui, eq) else { return };
+    for (id, on) in [("frac", state.structure == Structure::Fraction), ("matrix", state.structure == Structure::Matrix)] {
+        if let Some(n) = ui.find(id) {
+            let _ = ui.set_class(n, "on", on);
+        }
+    }
+    if let Some(n) = ui.find("undo") {
+        let _ = ui.set(n, "disabled", !state.can_undo);
+    }
+}
+```
+
+C: `rfEnableMath` registers the type; set the bool property `editable`; `rfMathEdit` with an `RfMathEditInfo` runs a command (`RF_MATH_COMMAND_FRACTION`, `RF_MATH_COMMAND_MATRIX` with `rows` and `columns` ...); `rfMathGetEditState` fills an `RfMathEditState`.
+
+### The content, the actions, the clipboard
+
+- Each edit writes the formula back to its source: `text` as MathML, or `tex` when the formula came from TeX. `text={bind path}` binds the formula to a signal in both directions; when the app writes the signal, the formula follows and the undo history starts over.
+- `on-beforeinput` and `on-input` send their actions after each edit (the payload is the inputType: `insertText`, `insertFraction`, `insertSuperscript`, `deleteContentBackward`, `historyUndo` ...), `on-selectionchange` when the caret moves. `rf_math::set_before_input` sets a callback that sees each edit first and can cancel it.
+- Copy gives the selection twice: its linear form (TeX) as text and MathML as HTML. A paste takes MathML or TeX; other text is typed. Tests use the fake clipboard (`take_clipboard_requests`, `paste`).
+- An input method's composition shows gray at the caret and goes in as typed text when it commits; `Ui::ime_area` is at the caret.
+- The node takes typed text (`takes_text`), takes the focus with a click or Tab, and shows the focus ring when the keyboard gave it the focus. The cursor over it is `text`.
+- Screen readers: the node has the role `math` and the spoken formula as its name. Inside it, a text box has the linear form as its value, and a status line says where the caret is: "in the denominator, after 2".
+- The model works without a `Ui`: `rf_math::edit::Editor` (the caret, the selection, typing, commands, undo, the TeX and MathML forms) and `rf_math::layout_edit` with `edit::Geometry` (where each row and caret place is).
+
 ## How fast
 
 Each formula is one node. It is parsed when its source changes and laid out when the source, the font, the font size or the style changes. Its drawing is kept by the engine: a frame that shows it again shares the kept commands and makes none. A new colour paints it again without a new layout.
@@ -209,7 +315,8 @@ Measured with `cargo run --release -p rf-math --example math` (11 display formul
 
 ## Limits
 
-- Selection is per formula: there is no caret inside a formula, and the core has no selection for plain text yet, so a formula is not part of a text selection. Text fields cannot hold a formula.
+- A formula that is not `editable` is selected as a whole: it is not part of a text selection inside it. Text fields cannot hold a formula.
+- The editor edits what it can show: `mmultiscripts`, `mphantom` and the text of `mtext` are one item each; TeX that the writer cannot say (the attributes of an `mo`, `mpadded`) is left out of the linear form.
 - A stylesheet sets `math-style` and `math-font` through the variables `--math-style` and `--math-font`, not as properties (native widgets do not see sheet values of their own properties).
 - The font's script forms (`ssty`) are not used; scripts are the normal glyphs made smaller. Primes are drawn at full size instead.
 - A formula does not break across lines. `\\` works only inside environments.

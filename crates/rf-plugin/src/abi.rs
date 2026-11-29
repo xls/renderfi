@@ -217,6 +217,8 @@ pub const RF_STRUCTURE_TYPE_TEXT_FORMAT: RfStructureType = 90;
 pub const RF_STRUCTURE_TYPE_TEXT_SELECTION: RfStructureType = 91;
 pub const RF_STRUCTURE_TYPE_BEFORE_INPUT: RfStructureType = 92;
 pub const RF_STRUCTURE_TYPE_SAVED_STATE_INFO: RfStructureType = 93;
+pub const RF_STRUCTURE_TYPE_MATH_EDIT_INFO: RfStructureType = 94;
+pub const RF_STRUCTURE_TYPE_MATH_EDIT_STATE: RfStructureType = 95;
 
 /// Kind of an RfInputEvent.
 pub type RfInputType = i32;
@@ -1736,7 +1738,7 @@ pub struct RfExtensionProperties {
 
 /// The parts this build of the library has (its Cargo features, see docs/guide/slim-builds.md). A function of a part that is not in returns RF_ERROR_FEATURE_NOT_PRESENT.
 pub type RfFeatureFlags = u32;
-/// rf-widgets: rfEnableWidgets, the data grid (feature widgets).
+/// rf-widgets: rfEnableWidgets, the data grid, and math with rfEnableMath (feature widgets).
 pub const RF_FEATURE_WIDGETS_BIT: RfFeatureFlags = 1;
 /// The code editor: the rfCodeEditor functions (feature code-editor).
 pub const RF_FEATURE_CODE_EDITOR_BIT: RfFeatureFlags = 2;
@@ -4287,6 +4289,113 @@ pub struct RfBeforeInput {
 /// Decide about an edit before it happens (cancelable beforeinput). Return 1 to let it happen, 0 to cancel it (preventDefault). It must not call the library. [thread: owner, reenter: none]
 pub type RfBeforeInputFn = Option<unsafe extern "C" fn(*mut c_void, *const RfBeforeInput) -> RfBool32>;
 
+/// What rfMathEdit does to an editable formula (a math node with editable): the commands of a toolbar and of the keys. Each one that changes the formula is one undo step and sends beforeinput and input like the user's own edits.
+pub type RfMathCommand = i32;
+/// pText as typed on the keyboard: letters become identifiers, digits numbers, signs operators; / ^ _ and ( make templates; sin, sqrt and pi typed as letters become what they name; \name starts a command.
+pub const RF_MATH_COMMAND_INSERT_TEXT: RfMathCommand = 0;
+/// One symbol in pText: a TeX name without the backslash (alpha, leq, sum, sin, frac) or the symbol itself.
+pub const RF_MATH_COMMAND_INSERT_SYMBOL: RfMathCommand = 1;
+/// TeX (the linear form) or MathML in pText, put in at the caret in place of the selection.
+pub const RF_MATH_COMMAND_INSERT_TEX: RfMathCommand = 2;
+/// The whole formula from MathML in pText (one undo step).
+pub const RF_MATH_COMMAND_SET_MATHML: RfMathCommand = 3;
+/// A fraction: the selection, or the operand before the caret, is the numerator.
+pub const RF_MATH_COMMAND_FRACTION: RfMathCommand = 4;
+/// A square root around the selection.
+pub const RF_MATH_COMMAND_SQUARE_ROOT: RfMathCommand = 5;
+/// A root with an index around the selection; the caret goes to the index.
+pub const RF_MATH_COMMAND_ROOT: RfMathCommand = 6;
+/// A superscript on the item before the caret, or on the selection.
+pub const RF_MATH_COMMAND_SUPERSCRIPT: RfMathCommand = 7;
+/// A subscript on the item before the caret, or on the selection.
+pub const RF_MATH_COMMAND_SUBSCRIPT: RfMathCommand = 8;
+/// Parentheses that grow with their content, around the selection.
+pub const RF_MATH_COMMAND_PARENTHESES: RfMathCommand = 9;
+/// A matrix of rows x columns (1 to 50 each) in parentheses.
+pub const RF_MATH_COMMAND_MATRIX: RfMathCommand = 10;
+/// A row after the caret's row of the matrix the caret is in.
+pub const RF_MATH_COMMAND_ADD_ROW: RfMathCommand = 11;
+/// A column after the caret's column.
+pub const RF_MATH_COMMAND_ADD_COLUMN: RfMathCommand = 12;
+/// Remove the caret's row (not the last one).
+pub const RF_MATH_COMMAND_REMOVE_ROW: RfMathCommand = 13;
+/// Remove the caret's column (not the last one).
+pub const RF_MATH_COMMAND_REMOVE_COLUMN: RfMathCommand = 14;
+/// Backspace: into a part from the right; an empty template or script goes; at the start of a part it is taken apart.
+pub const RF_MATH_COMMAND_DELETE_BACKWARD: RfMathCommand = 15;
+/// Delete.
+pub const RF_MATH_COMMAND_DELETE_FORWARD: RfMathCommand = 16;
+/// Select the whole formula.
+pub const RF_MATH_COMMAND_SELECT_ALL: RfMathCommand = 17;
+pub const RF_MATH_COMMAND_UNDO: RfMathCommand = 18;
+pub const RF_MATH_COMMAND_REDO: RfMathCommand = 19;
+/// Copy the selection: TeX as text, MathML as HTML.
+pub const RF_MATH_COMMAND_COPY: RfMathCommand = 20;
+/// Copy the selection and delete it.
+pub const RF_MATH_COMMAND_CUT: RfMathCommand = 21;
+/// Ask the host for the clipboard: MathML or TeX goes in as a formula, other text is typed.
+pub const RF_MATH_COMMAND_PASTE: RfMathCommand = 22;
+
+/// The part of a formula the caret is in (the nearest one).
+pub type RfMathStructure = i32;
+/// The content of the formula itself.
+pub const RF_MATH_STRUCTURE_FORMULA: RfMathStructure = 0;
+/// A numerator or a denominator.
+pub const RF_MATH_STRUCTURE_FRACTION: RfMathStructure = 1;
+/// A square root, or the base or index of a root.
+pub const RF_MATH_STRUCTURE_ROOT: RfMathStructure = 2;
+/// A superscript, a subscript or their base.
+pub const RF_MATH_STRUCTURE_SCRIPT: RfMathStructure = 3;
+/// The limits of a big operator, or what is over or under a base.
+pub const RF_MATH_STRUCTURE_LIMITS: RfMathStructure = 4;
+/// A cell of a matrix.
+pub const RF_MATH_STRUCTURE_MATRIX: RfMathStructure = 5;
+/// Between two fences (parentheses).
+pub const RF_MATH_STRUCTURE_FENCE: RfMathStructure = 6;
+/// A styled or framed group.
+pub const RF_MATH_STRUCTURE_GROUP: RfMathStructure = 7;
+
+/// What rfMathEdit does.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct RfMathEditInfo {
+    pub sType: RfStructureType,
+    pub pNext: *const c_void,
+    pub command: RfMathCommand,
+    /// RF_MATH_COMMAND_INSERT_TEXT, RF_MATH_COMMAND_INSERT_SYMBOL, RF_MATH_COMMAND_INSERT_TEX and RF_MATH_COMMAND_SET_MATHML: the text. Else NULL.
+    pub pText: *const c_char,
+    pub pTextLength: usize,
+    /// RF_MATH_COMMAND_MATRIX: the rows (1 to 50). Else 0.
+    pub rows: u32,
+    /// RF_MATH_COMMAND_MATRIX: the columns (1 to 50). Else 0.
+    pub columns: u32,
+}
+
+/// The state of an editable formula for a toolbar.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct RfMathEditState {
+    pub sType: RfStructureType,
+    pub pNext: *const c_void,
+    pub canUndo: RfBool32,
+    pub canRedo: RfBool32,
+    pub hasSelection: RfBool32,
+    /// The formula has nothing in it.
+    pub empty: RfBool32,
+    /// The part the caret is in.
+    pub structure: RfMathStructure,
+    /// How deep the caret is: 0 in the content of the formula.
+    pub depth: u32,
+    /// In a matrix (the nearest one around the caret): its rows. Else 0.
+    pub rows: u32,
+    /// Its columns, else 0.
+    pub columns: u32,
+    /// The caret's row in the matrix, from 0.
+    pub row: u32,
+    /// The caret's column in the matrix, from 0.
+    pub column: u32,
+}
+
 pub type PFN_rfGetApiVersion = unsafe extern "C" fn() -> u32;
 pub type PFN_rfCreateContext = unsafe extern "C" fn(*const RfContextCreateInfo, *mut RfContext) -> RfResult;
 pub type PFN_rfDestroyContext = unsafe extern "C" fn(RfContext);
@@ -4651,6 +4760,9 @@ pub type PFN_rfGetTextFormat = unsafe extern "C" fn(RfContext, RfNode, *mut RfTe
 pub type PFN_rfGetTextSelection = unsafe extern "C" fn(RfContext, RfNode, *mut RfTextSelection) -> RfResult;
 pub type PFN_rfSetTextSelection = unsafe extern "C" fn(RfContext, *const RfTextSelection) -> RfResult;
 pub type PFN_rfSetBeforeInputCallback = unsafe extern "C" fn(RfContext, RfNode, RfBeforeInputFn, *mut c_void) -> RfResult;
+pub type PFN_rfEnableMath = unsafe extern "C" fn(RfContext) -> RfResult;
+pub type PFN_rfMathEdit = unsafe extern "C" fn(RfContext, RfNode, *const RfMathEditInfo) -> RfResult;
+pub type PFN_rfMathGetEditState = unsafe extern "C" fn(RfContext, RfNode, *mut RfMathEditState) -> RfResult;
 
 /// Every function of the library, as a pointer. A plugin that is a
 /// shared library calls the API through this table ([`Api::load`]).
@@ -5019,6 +5131,9 @@ pub struct Api {
     pub rfGetTextSelection: PFN_rfGetTextSelection,
     pub rfSetTextSelection: PFN_rfSetTextSelection,
     pub rfSetBeforeInputCallback: PFN_rfSetBeforeInputCallback,
+    pub rfEnableMath: PFN_rfEnableMath,
+    pub rfMathEdit: PFN_rfMathEdit,
+    pub rfMathGetEditState: PFN_rfMathGetEditState,
 }
 
 impl Api {
@@ -5397,6 +5512,9 @@ impl Api {
             rfGetTextSelection: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfGetTextSelection>(f("rfGetTextSelection")?) },
             rfSetTextSelection: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfSetTextSelection>(f("rfSetTextSelection")?) },
             rfSetBeforeInputCallback: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfSetBeforeInputCallback>(f("rfSetBeforeInputCallback")?) },
+            rfEnableMath: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfEnableMath>(f("rfEnableMath")?) },
+            rfMathEdit: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfMathEdit>(f("rfMathEdit")?) },
+            rfMathGetEditState: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfMathGetEditState>(f("rfMathGetEditState")?) },
         })
     }
 }

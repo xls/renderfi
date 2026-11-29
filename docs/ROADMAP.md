@@ -40,6 +40,7 @@ Status legend: **done**, **in progress** (an agent or branch is on it),
 | Colour emoji, grapheme clusters, system font index and fallback | done |
 | Right-to-left and bidirectional text (UAX #9), Arabic/Hebrew shaping, `direction` and `dir="rtl"` mirroring | done (DESIGN.md §5.4). Later: Arabic fonts that need multiple and contextual substitution (the newer Noto Sans Arabic, Naskh, Kufi), Nastaliq, visual caret movement |
 | Math typesetting (`rf-math`): MathML Core and a TeX subset, OpenType MATH layout, inline and display, in Markdown | done |
+| An equation editor (`<math editable>`): a structural caret, templates by typing, commands for a toolbar, undo, TeX and MathML on the clipboard, C API | done. Later: a caret inside `mtext`, `mmultiscripts` and `aligned` rows by hand |
 | Complex shaping for Indic scripts (GSUB/GPOS beyond Latin) | later |
 | Variable fonts (fvar/gvar), font features in CSS (`font-feature-settings`) | later |
 | Effect layers: correct group opacity, CSS `filter`, `backdrop-filter` (glass, kept while nothing behind it changes), masks, blend modes | done (css.md, Effects). Later: the blend modes hue, saturation, color and luminosity, a kept backdrop inside a layer or a 3D transform |
