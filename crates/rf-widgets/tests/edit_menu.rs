@@ -123,7 +123,8 @@ fn the_app_keeps_its_own_right_click() {
 #[test]
 fn the_edit_menu_speaks_the_language_and_shows_the_keys() {
     let mut t = Test::open(PAGE);
-    t.ui.set_language_text("de", rf_widgets::LANG_DE);
+    // an app with a German table of its own: the widgets speak German too
+    t.ui.set_language_text("de", "app.title = Mein Programm");
     t.frame();
     t.right_click(t.at("name"));
     t.expect(rf_testkit::text("Ausschneiden")).visible();

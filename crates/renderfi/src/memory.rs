@@ -22,6 +22,7 @@
 //! - `widgets/state`: native widgets by type: their struct, what
 //!   `NativeWidget::heap_bytes` says and their caches.
 //! - `data/bindings`: data values, bindings and lists.
+//! - `data/virtual lists`: the measures and places of the rows of virtual lists.
 //! - Counters of the process: `text/glyph masks (cpu)`, `images/cpu
 //!   renderer copies`, `gpu/vulkan/images` and the like.
 
@@ -118,6 +119,11 @@ impl Ui {
 
         let (data, values) = self.signals.memory();
         out.usage.add("data/bindings", data, values);
+        // virtual lists: measures and places of rows (virtual_list.rs)
+        let virt: Vec<usize> = self.data.repeats.values().flatten().filter_map(|r| r.virt.as_ref().map(|v| v.heap_bytes())).collect();
+        if !virt.is_empty() {
+            out.usage.add("data/virtual lists", virt.iter().sum(), virt.len());
+        }
 
         out.usage.add_counters();
         out.usage.heap = rf_trace::heap();

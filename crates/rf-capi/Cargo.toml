@@ -17,7 +17,7 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 [features]
 default = [
     "cpu-renderer", "widgets", "code-editor", "lsp", "tools", "accessibility", "sandbox", "components", "default-fonts", "bidi",
-    "color-emoji", "system-fonts", "html-preset", "inspect", "animations", "images", "net", "store", "node-graph", "router", "intl",
+    "color-emoji", "system-fonts", "html-preset", "inspect", "animations", "images", "net", "store", "node-graph", "router", "intl", "contenteditable",
 ]
 # The CPU renderer (fatmap): rfRenderToImage, RF_RENDERER_PREFERENCE_CPU, the
 # CPU fallback of windows and the CPU path of rfSetTargetScene.
@@ -54,6 +54,7 @@ bidi = ["renderfi/bidi"]
 color-emoji = ["renderfi/color-emoji"]
 system-fonts = ["renderfi/system-fonts"]
 html-preset = ["renderfi/html-preset"]
+contenteditable = ["renderfi/contenteditable"]
 inspect = ["renderfi/inspect"]
 animations = ["renderfi/animations"]
 images = ["renderfi/images"]
@@ -71,7 +72,7 @@ dds = ["renderfi/dds"]
 
 [dependencies]
 renderfi = { path = "../renderfi", default-features = false }
-rf-widgets = { path = "../rf-widgets", default-features = false, features = ["basic", "tree-view", "data-grid", "property-grid", "dock", "pickers", "skins"], optional = true }
+rf-widgets = { path = "../rf-widgets", default-features = false, features = ["basic", "tree-view", "data-grid", "property-grid", "dock", "pickers", "skins", "languages"], optional = true }
 rf-nodegraph = { path = "../rf-nodegraph", optional = true }
 rf-trace = { path = "../rf-trace" }
 rf-util = { path = "../rf-util" }

@@ -1194,7 +1194,8 @@ fn parse_val(like: &Val, text: &str, env: &rf_core::LenEnv) -> Option<Val> {
             Some(p) => Val::F(p.trim().parse::<f32>().ok()? / 100.0),
             None => Val::F(px(t)?),
         },
-        Val::C(_) => Val::C(rf_core::value::parse_color(t)?),
+        // (`light-dark()` in a keyframe: the node's side, `env.dark`)
+        Val::C(_) => Val::C(rf_core::color::with_context(rf_core::color::ColorContext { dark: env.dark, ..Default::default() }, || rf_core::value::parse_color(t)).0?),
         Val::D(_) => Val::D(rf_core::Length::parse(t)?.resolve(env)),
         Val::E(_) => Val::E(match rf_core::value::parse_edges(t) {
             Some(e) => e,

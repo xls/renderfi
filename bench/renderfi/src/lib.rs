@@ -192,6 +192,8 @@ pub fn run<S: Scenario>(mut s: S) {
     let mut k = 0;
     let mut intervals = Vec::with_capacity(frames);
     let mut work = Vec::with_capacity(frames);
+    // `BENCH_PARTS=1`: where the time of each scripted frame goes (stderr)
+    let mut parts = std::env::var_os("BENCH_PARTS").map(|_| Parts::default());
     loop {
         let now = Instant::now();
         let scripting = cfg.mode == Mode::Script && first.is_some_and(|t| now >= t + Duration::from_millis(500)) && k < frames;
@@ -242,7 +244,9 @@ pub fn run<S: Scenario>(mut s: S) {
         if scripting {
             s.step(&mut ui, k);
         }
+        let t_step = Instant::now();
         let mut changed = update(&mut ui, &mut widgets, lw, lh);
+        let t_update = Instant::now();
         if !set_up {
             s.setup(&mut ui);
             set_up = true;
@@ -259,6 +263,9 @@ pub fn run<S: Scenario>(mut s: S) {
             }
         }
         let done = Instant::now();
+        if let Some(p) = parts.as_mut().filter(|_| scripting && drew && first.is_some()) {
+            p.add(&renderer, [t_step - t0, t_update - t_step, done - t_update]);
+        }
         rf_app::update_access(&mut access, &window, &ui, drew);
         if !drew {
             k += usize::from(scripting);
@@ -280,11 +287,57 @@ pub fn run<S: Scenario>(mut s: S) {
             last_present = done;
         }
         if scripting && k == frames {
+            if let Some(p) = &parts {
+                p.print();
+            }
             report_list("frames", &intervals);
             report_list("work", &work);
             report("done");
             return;
         }
+    }
+}
+
+/// The parts of the scripted frames (`BENCH_PARTS=1`), in microseconds.
+#[derive(Default)]
+struct Parts {
+    /// step, update, draw (display list, GPU build, record, submit, present),
+    /// GPU build, record, submit
+    times: [Vec<f64>; 6],
+    /// atlas bytes uploaded, buffer bytes written, sprites drawn, share of the pixels drawn, instances
+    counts: [Vec<f64>; 5],
+}
+
+impl Parts {
+    fn add(&mut self, renderer: &Renderer, t: [Duration; 3]) {
+        let us = |d: Duration| d.as_secs_f64() * 1e6;
+        for (v, d) in self.times.iter_mut().zip(t) {
+            v.push(us(d));
+        }
+        if let Renderer::Gpu { gpu, .. } = renderer {
+            let st = gpu.stats();
+            self.times[3].push(st.build.micros as f64);
+            self.times[4].push(st.record_micros as f64);
+            self.times[5].push(st.submit_micros as f64);
+            let (pw, ph) = (W as f64, H as f64);
+            for (v, x) in self.counts.iter_mut().zip([st.atlas_bytes as f64, st.bytes_written as f64, st.build.sprites_drawn as f64, st.drawn_pixels as f64 / (pw * ph), st.build.instances as f64]) {
+                v.push(x);
+            }
+        }
+    }
+
+    fn print(&self) {
+        let median = |v: &[f64]| {
+            let mut v = v.to_vec();
+            v.sort_by(f64::total_cmp);
+            v.get(v.len() / 2).copied().unwrap_or(0.0)
+        };
+        let names = ["step", "update", "draw", "gpu build", "record", "submit"];
+        let times: Vec<String> = names.iter().zip(&self.times).map(|(n, v)| format!("{n} {:.1}", median(v))).collect();
+        eprintln!("parts (us, median): {}", times.join(", "));
+        let names = ["atlas bytes", "buffer bytes", "sprites drawn", "pixels drawn (share)", "instances"];
+        let counts: Vec<String> = names.iter().zip(&self.counts).map(|(n, v)| format!("{n} {:.2}", median(v))).collect();
+        eprintln!("counts (median): {}", counts.join(", "));
     }
 }
 

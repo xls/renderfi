@@ -103,6 +103,14 @@
 //! step. See `boxes.rs`. A box that needs none of it never gets here:
 //! `DisplayList::styled_box` makes the plain `Rect` and `Border`.
 //!
+//! # Line pieces
+//!
+//! The stroke of a volatile path in one color (a live chart, a wire being
+//! dragged) is not drawn into the atlas: each straight piece is one
+//! instance ([`KIND_LINE`]), drawn by the shader variant of the effect
+//! instances from the distance to the stroke. See `line.rs` and
+//! `crate::lines`.
+//!
 //! # Limits
 //!
 //! - Nested clips: the rectangles are intersected exactly. Only the innermost
@@ -130,6 +138,7 @@
 mod atlas;
 mod backend;
 mod boxes;
+mod line;
 mod device;
 mod keep;
 mod layers;
@@ -156,6 +165,7 @@ pub use layers::{
 pub use target::{KIND_TARGET, RenderTargets, TARGET_PAGE, TargetJob, TargetPixels, TargetRenderer};
 pub use device::{CopySource, Device, PassTarget, PresentHook};
 pub use keep::Changed;
+pub use line::KIND_LINE;
 pub use renderer::GpuRenderer;
 
 use crate::cpu::clamp_radius;
@@ -485,12 +495,17 @@ pub struct Builder {
     /// The open clips and transforms: index into `clips`, and how its
     /// instances are placed. The last one is active.
     clip_stack: Vec<(u32, Space)>,
+    /// Scratch lines of points for a stroke drawn as pieces (`line.rs`).
+    polylines: crate::lines::Polylines,
     /// Scratch list for the sprites of one path.
     path_sprites: Vec<(Region, [i32; 2])>,
     /// Scratch list for the tiles of one image.
     image_tiles: Vec<sprites::Tile>,
     /// The backend can draw `KIND_LCD` into the next target.
     lcd: bool,
+    /// Strokes of one color are drawn as line pieces (`line.rs`). On by
+    /// default; `RF_GPU_LINES=0` draws them into the atlas as before.
+    lines: bool,
     /// The color the next target is cleared to (`Builder::set_clear`).
     clear: u32,
     /// The render targets this frame shows (see `target.rs`).
@@ -542,9 +557,11 @@ impl Builder {
             clips: Vec::new(),
             batches: Vec::new(),
             clip_stack: Vec::new(),
+            polylines: Default::default(),
             path_sprites: Vec::new(),
             image_tiles: Vec::new(),
             lcd: false,
+            lines: rf_util::env::flag("RF_GPU_LINES") != Some(false),
             clear: 0,
             targets: Vec::new(),
             targets_minified: Vec::new(),
@@ -847,8 +864,11 @@ impl Builder {
                             self.push_sprites(&mut sprites, KIND_MASK | local, color);
                         }
                         if let (Some((_, style)), Some(Some(color))) = (stroke, stroke_color) {
-                            self.sprites.path(path, &device, PathPart::Stroke(style.clone()), &visible, &mut sprites);
-                            self.push_sprites(&mut sprites, KIND_MASK | local, color);
+                            // a stroke of one color: pieces the shader draws, when it can (see `lines.rs`)
+                            if space != Space::Device || !self.push_lines(path, &device, style, color, &visible) {
+                                self.sprites.path(path, &device, PathPart::Stroke(style.clone()), &visible, &mut sprites);
+                                self.push_sprites(&mut sprites, KIND_MASK | local, color);
+                            }
                         }
                     }
                     self.path_sprites = sprites;

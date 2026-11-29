@@ -1,0 +1,9 @@
+<box class="demo s-chat">
+  <text class="hint">A chat: it starts at the end and stays there when a message comes. Scroll up: older messages load at the start, and the view stays on what you read.</text>
+  <box class="list">
+    <repeat class="messages" each={chat} virtual estimate-size="40" stick-to-end on-start-reached="chat.older">
+      <box class={["msg", item.who]}><text>{item.text}</text></box>
+    </repeat>
+  </box>
+  <button class="try" on-click="chat.send"><text>Send a message</text></button>
+</box>

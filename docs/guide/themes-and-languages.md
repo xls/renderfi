@@ -184,6 +184,35 @@ Word order can differ per language: `{count} books on {shelves} shelves` and `{s
 
 **Which language shows.** Without a choice of the app, the UI shows the table that best matches the system's languages (`de-AT` shows `de`), and follows the system when the user changes it. `set_language`, `use_language` and `load_language_file` choose; `ui.set_locale` chooses or goes back to the system: [The locale of the UI](locale-formatting.md#the-locale-of-the-ui).
 
+### The widgets' words
+
+The widgets have words of their own: OK, Cancel, Close, Today, the edit menu, the find bar of the code editor, the names of the calendar. You do not translate them. `rf_widgets::install` puts the widgets' tables under the app's tables, and they follow the app's language:
+
+- **Adding a language is adding one file.** Add `lang/fr.lang` to the app with your own texts. When the UI shows French (the system's language, or `use_language`, `set_language`, `load_language_file`), the widgets show French too. You write no code for it, and the C API and the bindings need no call either.
+- **Your key wins.** A key in your table (`rf.today = Ce jour`) wins over the widgets' key, one key at a time.
+- **Regions fall back** the way rf-intl's locales do: `de-AT` -> `de` -> `en`, `es-AR` -> `es-419` -> `es`, `zh-TW` -> `zh-Hant`. The tag is the format locale when it is of the same language, so a table `de` on a Swiss system shows the widgets' `de-CH` words.
+- **Month and day names, AM and PM** (`locale.months`, `locale.days-short`, `locale.am`...) come from CLDR (rf-intl) for the language, not from a table. Your table can still set them.
+- **An app with no table** shows the markup's text: English.
+- The widgets have tables for the 34 locales of rf-intl (24 languages, with regions where the words differ), in `crates/rf-widgets/lang/<tag>.lang`. `rf_widgets::language_text("fr")` gives one as text, to read or to start your own. The Cargo feature `languages` of rf-widgets (on by default) has them; without it the widgets speak English.
+- A library of your own does the same with `ui.add_language_layer(&LanguageLayer { name, tables })`.
+
+```rust
+// from: crates/renderfi/examples/guide_data.rs#widget-words
+/// The widgets speak the app's language: `rf_widgets::install` puts their
+/// words (OK, Cancel, Today, the edit menu...) under the app's tables. A
+/// new language is one file of the app; a key of the app's own wins.
+pub fn widget_words(ui: &mut Ui) {
+    rf_widgets::install(ui, &rf_widgets::WidgetsInfo::default()).unwrap();
+    // lang/fr.lang of the app: its own texts, and one widget word it wants otherwise
+    ui.set_language_text("fr", "title = Bibliothèque\nrf.today = Ce jour");
+    assert_eq!(ui.translate("rf.cancel"), Some("Annuler")); // from the widgets' table
+    assert_eq!(ui.translate("rf.today"), Some("Ce jour")); // the app's key wins
+    assert_eq!(ui.locale().month_name(3, false), "mars"); // month names from CLDR
+    // the widgets' table, to read it or to start a table of your own
+    assert!(rf_widgets::language_text("fr").unwrap().contains("rf.ok = OK"));
+}
+```
+
 **Files.** A good layout is the one of `examples/modeler/`:
 
 ```text

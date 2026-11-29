@@ -41,9 +41,12 @@
 //!   canvas from JavaScript. Pixels of render targets are read back
 //!   (`request_target_pixels`): their buffers are mapped after the
 //!   frame, and `take_target_pixels` gives them once the page mapped them.
-//! - No 3D scenes yet (`set_target_scene` draws nothing), and a render
-//!   target has one mip level: shown smaller than it is, it is filtered
-//!   from its full size.
+//! - A render target has one mip level: shown smaller than it is, it is
+//!   filtered from its full size.
+//! - 3D scenes (`set_target_scene`, `mesh3d.rs`): one pipeline for each
+//!   culling and depth state (WebGPU has no dynamic states), and the
+//!   multisampled and depth textures are made per target size (all
+//!   attachments of a WebGPU pass have one size).
 //!
 //! The shaders are in `shaders/wgsl/` (see [`shaders`]).
 
@@ -51,6 +54,8 @@ pub mod shaders;
 
 #[cfg(target_arch = "wasm32")]
 mod js;
+#[cfg(target_arch = "wasm32")]
+mod mesh3d;
 #[cfg(target_arch = "wasm32")]
 mod renderer;
 #[cfg(target_arch = "wasm32")]

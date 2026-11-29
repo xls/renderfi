@@ -90,7 +90,8 @@ fn shot(theme: &str, name: &str, act: impl FnOnce(&mut Ui, &mut Widgets)) {
     ui.set_stylesheet("theme", if theme == "dark" { DARK } else { LIGHT }).unwrap();
     ui.set_stylesheet("app", APP_CSS).unwrap();
     if theme == "light" {
-        ui.set_language_text("de", rf_widgets::LANG_DE);
+        // (an app table of German: the widgets speak German under it)
+        ui.set_language_text("de", "");
     }
     let root = ui.load_markup(MARKUP).unwrap();
     ui.set_root(root).unwrap();

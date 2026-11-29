@@ -520,7 +520,7 @@ pub fn tree_action(ui: &mut Ui, widgets: &mut Widgets, tree: NodeId, a: &Action)
 
 ### A very long list
 
-100 000 rows, and only the ones in view are real nodes. `row-height` makes a list virtual. Picture: `big-list`.
+100 000 rows, and only the ones in view are real nodes. `item-size` makes a list virtual with rows of one height; rows of any height are in [virtual-lists.md](virtual-lists.md). Picture: `big-list`.
 
 ```rust
 // from: crates/renderfi/examples/guide_data.rs#big-list
@@ -528,14 +528,14 @@ const BIG_LIST: &str = r##"
 <box class="app">
   <text class="muted" text={big.count}/>
   <box id="scroll" class="card grow" style="overflow: scroll; padding: 0">
-    <repeat each={lines} row-height="22" style="flex-direction: column">
+    <repeat each={lines} item-size="22" style="flex-direction: column">
       <box class="row" style="height: 22; padding: 0 8"><text class="muted" text={item.n} style="width: 70"/><text text={item.name}/></box>
     </repeat>
   </box>
 </box>"##;
 
 /// 100 000 rows. Only the rows in view (and a few more) are real nodes.
-/// Every row must have the height given as `row-height`.
+/// Every row is `item-size` tall: nothing is measured.
 pub fn fill_big_list(ui: &mut Ui, count: usize) {
     let rows = (0..count).map(|i| Row::new(i.to_string()).with("n", format!("{:06}", i + 1)).with("name", format!("Object {}", i + 1))).collect();
     ui.set_list("lines", rows);
@@ -543,7 +543,7 @@ pub fn fill_big_list(ui: &mut Ui, count: usize) {
 }
 ```
 
-- Put the `repeat` inside a node with `overflow: scroll`. Each row must be exactly `row-height` tall.
+- Put the `repeat` inside a node with `overflow: scroll`. `item-size` sets the height of every row.
 - `ui.set_scroll_offset(node, x, y)` scrolls from code. The wheel scrolls the nearest scroll container under the pointer.
 
 ### A list from code

@@ -401,6 +401,10 @@ impl Inspector {
         self.view.build(ui, parent, window)?;
         // the Console tab shows the log lines from now on
         rf_inspect::logs::capture();
+        // the Signals tab's change log records while the panel is open
+        if !self.place.open {
+            let _ = self.agent.call(app, "Signals.enable", &rf_inspect::Json::Null);
+        }
         self.place.window_redraw = true;
         if !self.place.open {
             self.place.open = true;
@@ -423,6 +427,8 @@ impl Inspector {
         self.router.reset();
         self.agent.set_pick_mode(app, false);
         self.view.end(&mut Local { agent: &mut self.agent, ui: app });
+        // closed: writes of signals cost nothing again
+        let _ = self.agent.call(app, "Signals.disable", &rf_inspect::Json::Null);
         let ui = match (self.place.parent, &mut self.own) {
             (None, Some(own)) => own,
             _ => app,

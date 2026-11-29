@@ -1047,14 +1047,35 @@ fn waste(a: &PixelRect, b: &PixelRect) -> u64 {
     a.union(b).area().saturating_sub(a.area() + b.area())
 }
 
+/// Merging is free when the boxes overlap much, and cheap for small ones.
+fn near(a: &PixelRect, b: &PixelRect) -> bool {
+    waste(a, b) <= 4096 + (a.area() + b.area()) / 4
+}
+
+/// [`add_rect`] for many boxes in a row. Boxes that follow each other are
+/// mostly near each other (the pieces of a line, the rows of a list):
+/// they are joined first, and the list is searched once per group.
+pub(crate) fn add_rects(rects: &mut Vec<PixelRect>, list: impl Iterator<Item = PixelRect>) {
+    let mut group = PixelRect::EMPTY;
+    for r in list.filter(|r| !r.is_empty()) {
+        if group.is_empty() {
+            group = r;
+        } else if near(&group, &r) {
+            group = group.union(&r);
+        } else {
+            add_rect(rects, group);
+            group = r;
+        }
+    }
+    add_rect(rects, group);
+}
+
 /// Add `r` to the list: into a box it touches or is near, else as a new
 /// box. The list stays at most `MAX_RECTS` long.
 pub(crate) fn add_rect(rects: &mut Vec<PixelRect>, r: PixelRect) {
     if r.is_empty() {
         return;
     }
-    // merging is free when the boxes overlap much, and cheap for small ones
-    let near = |a: &PixelRect, b: &PixelRect| waste(a, b) <= 4096 + (a.area() + b.area()) / 4;
     match rects.iter_mut().find(|have| near(have, &r)) {
         Some(have) => *have = have.union(&r),
         None => rects.push(r),

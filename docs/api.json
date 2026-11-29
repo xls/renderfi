@@ -121,7 +121,13 @@
       {"name": "RF_STRUCTURE_TYPE_OBSERVER_INFO", "value": 83, "doc": ""},
       {"name": "RF_STRUCTURE_TYPE_OBSERVER_ENTRY", "value": 84, "doc": ""},
       {"name": "RF_STRUCTURE_TYPE_FORMAT_INFO", "value": 85, "doc": ""},
-      {"name": "RF_STRUCTURE_TYPE_LOCALE_INFO", "value": 86, "doc": ""}
+      {"name": "RF_STRUCTURE_TYPE_LOCALE_INFO", "value": 86, "doc": ""},
+      {"name": "RF_STRUCTURE_TYPE_SCROLL_TO_INDEX_INFO", "value": 87, "doc": ""},
+      {"name": "RF_STRUCTURE_TYPE_VIRTUAL_RANGE", "value": 88, "doc": ""},
+      {"name": "RF_STRUCTURE_TYPE_TEXT_EDIT_INFO", "value": 89, "doc": ""},
+      {"name": "RF_STRUCTURE_TYPE_TEXT_FORMAT", "value": 90, "doc": ""},
+      {"name": "RF_STRUCTURE_TYPE_TEXT_SELECTION", "value": 91, "doc": ""},
+      {"name": "RF_STRUCTURE_TYPE_BEFORE_INPUT", "value": 92, "doc": ""}
     ]},
     {"kind": "enum", "name": "RfInputType", "type": "int32_t", "doc": "Kind of an RfInputEvent.", "values": [
       {"name": "RF_INPUT_POINTER_MOVE", "value": 0, "doc": "x, y"},
@@ -224,7 +230,13 @@
       {"name": "RF_ACTION_MOTION_END", "value": 36, "doc": "A motion of rfSetMotion came to rest; name is its info's actionName, payload the value (rfUpdate queues it)"},
       {"name": "RF_ACTION_NAVIGATE", "value": 37, "doc": "The router showed another page (rfNavigate, a link, back or forward); name is the new URL, payload the RfNavigateKind as an int (rfUpdate and rfInput queue it)"},
       {"name": "RF_ACTION_RESIZE", "value": 38, "doc": "on-resize: the content box of the node got another size after a layout; dx, dy are its width and height (rfUpdate queues it)"},
-      {"name": "RF_ACTION_INTERSECT", "value": 39, "doc": "on-intersect: the node came into view, left it, or crossed a value of intersect-threshold; payload is true while it is in view, dx the part of it that shows, 0 to 1 (rfUpdate queues it)"}
+      {"name": "RF_ACTION_INTERSECT", "value": 39, "doc": "on-intersect: the node came into view, left it, or crossed a value of intersect-threshold; payload is true while it is in view, dx the part of it that shows, 0 to 1 (rfUpdate queues it)"},
+      {"name": "RF_ACTION_END_REACHED", "value": 40, "doc": "on-end-reached of a virtual repeat: the view came near the last row; payload the number of rows (rfUpdate queues it)"},
+      {"name": "RF_ACTION_START_REACHED", "value": 41, "doc": "on-start-reached of a virtual repeat: the view came near the first row; payload the number of rows (rfUpdate queues it)"},
+      {"name": "RF_ACTION_RANGE", "value": 42, "doc": "on-range of a virtual repeat: the rows in view changed; payload 'first last', the indexes of the first and the last row in view (rfUpdate queues it)"},
+      {"name": "RF_ACTION_BEFORE_INPUT", "value": 43, "doc": "on-beforeinput: editable content is about to change; payload is the inputType (insertText ...). It cannot cancel: rfSetBeforeInputCallback can"},
+      {"name": "RF_ACTION_INPUT", "value": 44, "doc": "on-input: editable content changed; payload is the inputType"},
+      {"name": "RF_ACTION_SELECTION_CHANGE", "value": 45, "doc": "on-selectionchange: the selection or the caret of editable content moved"}
     ]},
     {"kind": "enum", "name": "RfMotionKind", "type": "int32_t", "doc": "How rfSetMotion moves a value.", "values": [
       {"name": "RF_MOTION_KIND_SET", "value": 0, "doc": "Jump to `to` now (a finger that drags). A running motion stops."},
@@ -386,6 +398,24 @@
       {"name": "setX", "type": "RfBool32", "array": null, "len": null, "nullable": false, "doc": ""},
       {"name": "setY", "type": "RfBool32", "array": null, "len": null, "nullable": false, "doc": ""},
       {"name": "behavior", "type": "RfScrollBehavior", "array": null, "len": null, "nullable": false, "doc": ""}
+    ]},
+    {"kind": "struct", "name": "RfScrollToIndexInfo", "sType": "RF_STRUCTURE_TYPE_SCROLL_TO_INDEX_INFO", "doc": "How rfScrollToIndex shows a row of a virtual repeat.", "fields": [
+      {"name": "sType", "type": "RfStructureType", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "pNext", "type": "const void*", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "align", "type": "RfScrollAlign", "array": null, "len": null, "nullable": false, "doc": "Where the row goes in the view. NEAREST: move as little as possible."},
+      {"name": "behavior", "type": "RfScrollBehavior", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "focus", "type": "RfBool32", "array": null, "len": null, "nullable": false, "doc": "1: give the focus to the first node of the row that can take it, once the row is built."}
+    ]},
+    {"kind": "struct", "name": "RfVirtualRange", "sType": "RF_STRUCTURE_TYPE_VIRTUAL_RANGE", "doc": "What a virtual repeat shows after the last rfUpdate.", "fields": [
+      {"name": "sType", "type": "RfStructureType", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "pNext", "type": "const void*", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "count", "type": "uint32_t", "array": null, "len": null, "nullable": false, "doc": "All rows of the list."},
+      {"name": "first", "type": "uint32_t", "array": null, "len": null, "nullable": false, "doc": "The first row in view."},
+      {"name": "last", "type": "uint32_t", "array": null, "len": null, "nullable": false, "doc": "One past the last row in view."},
+      {"name": "builtFirst", "type": "uint32_t", "array": null, "len": null, "nullable": false, "doc": "The first row that has nodes (the view and the overscan)."},
+      {"name": "builtLast", "type": "uint32_t", "array": null, "len": null, "nullable": false, "doc": "One past the last row that has nodes."},
+      {"name": "offset", "type": "float", "array": null, "len": null, "nullable": false, "doc": "How far the view is scrolled into the list, in logical pixels along its axis."},
+      {"name": "totalSize", "type": "float", "array": null, "len": null, "nullable": false, "doc": "The length of all rows: measured rows with their size, the others with the estimate."}
     ]},
     {"kind": "struct", "name": "RfAction", "sType": "RF_STRUCTURE_TYPE_ACTION", "doc": "Something the user did that the app may act on (see the on-* properties).", "fields": [
       {"name": "sType", "type": "RfStructureType", "array": null, "len": null, "nullable": false, "doc": ""},
@@ -1567,6 +1597,17 @@
       {"name": "node", "type": "RfNode", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
       {"name": "pInfo", "type": "const RfScrollToInfo*", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""}
     ]},
+    {"kind": "function", "name": "rfScrollToIndex", "returns": "RfResult", "returnsNullable": false, "thread": "owner", "read": false, "empty": false, "async": null, "feature": null, "doc": "Scroll the view of a virtual repeat (item-size, virtual or estimate-size) so that the row at index shows, also a row that has no nodes yet; with pInfo->focus the row gets the focus once it is built (keyboard focus into rows not made yet). Rows that are measured on the way move the target, and the scroll follows them until it rests. The same as Ui::scroll_to_index in Rust. RF_ERROR_INVALID_ARGUMENT when the node is not a virtual repeat or index is past the last row.", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "node", "type": "RfNode", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": "The repeat node."},
+      {"name": "index", "type": "uint32_t", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "pInfo", "type": "const RfScrollToIndexInfo*", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfGetVirtualRange", "returns": "RfResult", "returnsNullable": false, "thread": "owner", "read": true, "empty": true, "async": null, "feature": null, "doc": "The rows a virtual repeat shows and has built after the last rfUpdate. The same as Ui::virtual_range in Rust. RF_EMPTY when the node is not a virtual repeat or has no layout yet.", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "node", "type": "RfNode", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": "The repeat node."},
+      {"name": "pRange", "type": "RfVirtualRange*", "dir": "out", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""}
+    ]},
     {"kind": "function", "name": "rfScrollIntoView", "returns": "RfResult", "returnsNullable": false, "thread": "owner", "read": false, "empty": false, "async": null, "feature": null, "doc": "Scroll every scroll container around a node so that the node shows, aligned as asked (scroll-padding is left free). The same as Ui::scroll_into_view in Rust.", "params": [
       {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
       {"name": "node", "type": "RfNode", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
@@ -1903,7 +1944,8 @@
       {"name": "RF_FEATURE_NET_BIT", "value": 67108864, "doc": "The network layer (rf-net, feature net): rfFetch, rfSocketOpen and the rfStorage functions."},
       {"name": "RF_FEATURE_NODE_GRAPH_BIT", "value": 268435456, "doc": "The node graph (rf-nodegraph, feature node-graph): the node-graph types of rfEnableWidgets and the rfNodeGraph functions."},
       {"name": "RF_FEATURE_ROUTER_BIT", "value": 536870912, "doc": "The router (rf-router, feature router): rfNavigate, rfGetRoute and the routes, route, outlet and nav-link types."},
-      {"name": "RF_FEATURE_INTL_BIT", "value": 1073741824, "doc": "Locale formatting like JavaScript's Intl (rf-intl, feature intl): rfFormat, and formatNumber, formatDate, relativeTime, plural and formatList in expressions in about 30 locales. Without it the expressions write plain numbers and dates."}
+      {"name": "RF_FEATURE_INTL_BIT", "value": 1073741824, "doc": "Locale formatting like JavaScript's Intl (rf-intl, feature intl): rfFormat, and formatNumber, formatDate, relativeTime, plural and formatList in expressions in about 30 locales. Without it the expressions write plain numbers and dates."},
+      {"name": "RF_FEATURE_CONTENTEDITABLE_BIT", "value": 2147483648, "doc": "Rich text editing in place (feature contenteditable): the contenteditable property, rfTextEdit and the other rfText functions."}
     ]},
     {"kind": "function", "name": "rfGetFeatures", "returns": "RfResult", "returnsNullable": false, "thread": "free", "read": true, "empty": false, "async": null, "feature": null, "doc": "The parts this build of the library has. A slim build (made with fewer Cargo features) leaves some out; their functions return RF_ERROR_FEATURE_NOT_PRESENT.", "params": [
       {"name": "pFeatures", "type": "RfFeatureFlags*", "dir": "out", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""}
@@ -4132,6 +4174,159 @@
       {"name": "query", "type": "RfStoreQuery", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
       {"name": "pInfo", "type": "const RfStoreViewInfo*", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""}
     ]},
+    {"kind": "enum", "name": "RfTextCommand", "type": "int32_t", "doc": "What rfTextEdit does to editable content (a node with contenteditable): the commands of a toolbar, of the keys and of scripts. Each one is one undo step and sends beforeinput and input like the user's own edits.", "values": [
+      {"name": "RF_TEXT_COMMAND_INSERT_TEXT", "value": 0, "doc": "Put pText in place of the selection, in the style typing gives."},
+      {"name": "RF_TEXT_COMMAND_INSERT_PARAGRAPH", "value": 1, "doc": "Split the block at the caret (Enter)."},
+      {"name": "RF_TEXT_COMMAND_INSERT_LINE_BREAK", "value": 2, "doc": "A line break inside the block (Shift+Enter, a br)."},
+      {"name": "RF_TEXT_COMMAND_DELETE_BACKWARD", "value": 3, "doc": "Backspace."},
+      {"name": "RF_TEXT_COMMAND_DELETE_FORWARD", "value": 4, "doc": "Delete."},
+      {"name": "RF_TEXT_COMMAND_BOLD", "value": 5, "doc": "Bold on for the selection, or off when all of it is bold. With only a caret: for the next typed text."},
+      {"name": "RF_TEXT_COMMAND_ITALIC", "value": 6, "doc": "Italic on or off, as RF_TEXT_COMMAND_BOLD."},
+      {"name": "RF_TEXT_COMMAND_UNDERLINE", "value": 7, "doc": "Underline on or off."},
+      {"name": "RF_TEXT_COMMAND_STRIKETHROUGH", "value": 8, "doc": "A line through the text on or off."},
+      {"name": "RF_TEXT_COMMAND_CODE", "value": 9, "doc": "Inline code on or off."},
+      {"name": "RF_TEXT_COMMAND_LINK", "value": 10, "doc": "Make the selection a link to pText. An empty pText takes the links away."},
+      {"name": "RF_TEXT_COMMAND_REMOVE_FORMAT", "value": 11, "doc": "Take every inline style (and link) off the selection."},
+      {"name": "RF_TEXT_COMMAND_PARAGRAPH", "value": 12, "doc": "Make the selected blocks plain paragraphs."},
+      {"name": "RF_TEXT_COMMAND_HEADING", "value": 13, "doc": "Make the selected blocks headings of level (1 to 6)."},
+      {"name": "RF_TEXT_COMMAND_BLOCKQUOTE", "value": 14, "doc": "Make the selected blocks quotes, or paragraphs again when all are quotes."},
+      {"name": "RF_TEXT_COMMAND_BULLET_LIST", "value": 15, "doc": "Make the selected blocks items of a bullet list (ul), or paragraphs again when all are."},
+      {"name": "RF_TEXT_COMMAND_NUMBERED_LIST", "value": 16, "doc": "Make the selected blocks items of a numbered list (ol), or paragraphs again when all are."},
+      {"name": "RF_TEXT_COMMAND_INDENT", "value": 17, "doc": "One level in: a list item goes into a list inside the list, another block moves in by 40 px."},
+      {"name": "RF_TEXT_COMMAND_OUTDENT", "value": 18, "doc": "One level out. A list item at the first level becomes a paragraph."},
+      {"name": "RF_TEXT_COMMAND_ALIGN_START", "value": 19, "doc": "text-align: start for the selected blocks."},
+      {"name": "RF_TEXT_COMMAND_ALIGN_CENTER", "value": 20, "doc": "text-align: center."},
+      {"name": "RF_TEXT_COMMAND_ALIGN_END", "value": 21, "doc": "text-align: end."},
+      {"name": "RF_TEXT_COMMAND_ALIGN_JUSTIFY", "value": 22, "doc": "text-align: justify."},
+      {"name": "RF_TEXT_COMMAND_UNDO", "value": 23, "doc": "Take back the last edit."},
+      {"name": "RF_TEXT_COMMAND_REDO", "value": 24, "doc": "Do the edit taken back last again."},
+      {"name": "RF_TEXT_COMMAND_SELECT_ALL", "value": 25, "doc": "Select all the content."},
+      {"name": "RF_TEXT_COMMAND_COPY", "value": 26, "doc": "Copy the selection (markup and plain text) to the clipboard."},
+      {"name": "RF_TEXT_COMMAND_CUT", "value": 27, "doc": "Copy, then delete the selection."},
+      {"name": "RF_TEXT_COMMAND_PASTE", "value": 28, "doc": "Ask the host for the clipboard, with its styles."},
+      {"name": "RF_TEXT_COMMAND_PASTE_PLAIN", "value": 29, "doc": "Ask the host for the clipboard as plain text (Ctrl+Shift+V)."},
+      {"name": "RF_TEXT_COMMAND_SET_MARKUP", "value": 30, "doc": "Replace all the content with the markup in pText, as one undo step."}
+    ]},
+    {"kind": "flags", "name": "RfTextMarkFlags", "type": "uint32_t", "doc": "The inline styles of text in editable content.", "values": [
+      {"name": "RF_TEXT_MARK_BOLD_BIT", "value": 1, "doc": "strong (b without the HTML preset)."},
+      {"name": "RF_TEXT_MARK_ITALIC_BIT", "value": 2, "doc": "em (i)."},
+      {"name": "RF_TEXT_MARK_UNDERLINE_BIT", "value": 4, "doc": "u."},
+      {"name": "RF_TEXT_MARK_STRIKETHROUGH_BIT", "value": 8, "doc": "s."},
+      {"name": "RF_TEXT_MARK_CODE_BIT", "value": 16, "doc": "code."},
+      {"name": "RF_TEXT_MARK_LINK_BIT", "value": 32, "doc": "a with href."}
+    ]},
+    {"kind": "enum", "name": "RfTextBlockKind", "type": "int32_t", "doc": "What a block of editable content is.", "values": [
+      {"name": "RF_TEXT_BLOCK_PARAGRAPH", "value": 0, "doc": "p."},
+      {"name": "RF_TEXT_BLOCK_HEADING", "value": 1, "doc": "h1 to h6 (RfTextFormat.level)."},
+      {"name": "RF_TEXT_BLOCK_QUOTE", "value": 2, "doc": "blockquote."},
+      {"name": "RF_TEXT_BLOCK_BULLET_ITEM", "value": 3, "doc": "li in a ul."},
+      {"name": "RF_TEXT_BLOCK_NUMBERED_ITEM", "value": 4, "doc": "li in an ol."}
+    ]},
+    {"kind": "enum", "name": "RfTextAlign", "type": "int32_t", "doc": "text-align of a block of editable content.", "values": [
+      {"name": "RF_TEXT_ALIGN_START", "value": 0, "doc": ""},
+      {"name": "RF_TEXT_ALIGN_CENTER", "value": 1, "doc": ""},
+      {"name": "RF_TEXT_ALIGN_END", "value": 2, "doc": ""},
+      {"name": "RF_TEXT_ALIGN_JUSTIFY", "value": 3, "doc": ""}
+    ]},
+    {"kind": "enum", "name": "RfEditInputType", "type": "int32_t", "doc": "The inputType of a beforeinput or input event, as in the Input Events spec of the web (rfGetEditInputTypeName gives the web name, such as insertText).", "values": [
+      {"name": "RF_EDIT_INPUT_INSERT_TEXT", "value": 0, "doc": "insertText"},
+      {"name": "RF_EDIT_INPUT_INSERT_REPLACEMENT_TEXT", "value": 1, "doc": "insertReplacementText"},
+      {"name": "RF_EDIT_INPUT_INSERT_LINE_BREAK", "value": 2, "doc": "insertLineBreak"},
+      {"name": "RF_EDIT_INPUT_INSERT_PARAGRAPH", "value": 3, "doc": "insertParagraph"},
+      {"name": "RF_EDIT_INPUT_INSERT_ORDERED_LIST", "value": 4, "doc": "insertOrderedList"},
+      {"name": "RF_EDIT_INPUT_INSERT_UNORDERED_LIST", "value": 5, "doc": "insertUnorderedList"},
+      {"name": "RF_EDIT_INPUT_INSERT_FROM_PASTE", "value": 6, "doc": "insertFromPaste"},
+      {"name": "RF_EDIT_INPUT_INSERT_FROM_DROP", "value": 7, "doc": "insertFromDrop"},
+      {"name": "RF_EDIT_INPUT_INSERT_COMPOSITION_TEXT", "value": 8, "doc": "insertCompositionText: the input method committed its text."},
+      {"name": "RF_EDIT_INPUT_INSERT_LINK", "value": 9, "doc": "insertLink"},
+      {"name": "RF_EDIT_INPUT_DELETE_CONTENT_BACKWARD", "value": 10, "doc": "deleteContentBackward"},
+      {"name": "RF_EDIT_INPUT_DELETE_CONTENT_FORWARD", "value": 11, "doc": "deleteContentForward"},
+      {"name": "RF_EDIT_INPUT_DELETE_WORD_BACKWARD", "value": 12, "doc": "deleteWordBackward"},
+      {"name": "RF_EDIT_INPUT_DELETE_WORD_FORWARD", "value": 13, "doc": "deleteWordForward"},
+      {"name": "RF_EDIT_INPUT_DELETE_BY_CUT", "value": 14, "doc": "deleteByCut"},
+      {"name": "RF_EDIT_INPUT_DELETE_BY_DRAG", "value": 15, "doc": "deleteByDrag"},
+      {"name": "RF_EDIT_INPUT_HISTORY_UNDO", "value": 16, "doc": "historyUndo"},
+      {"name": "RF_EDIT_INPUT_HISTORY_REDO", "value": 17, "doc": "historyRedo"},
+      {"name": "RF_EDIT_INPUT_FORMAT_BOLD", "value": 18, "doc": "formatBold"},
+      {"name": "RF_EDIT_INPUT_FORMAT_ITALIC", "value": 19, "doc": "formatItalic"},
+      {"name": "RF_EDIT_INPUT_FORMAT_UNDERLINE", "value": 20, "doc": "formatUnderline"},
+      {"name": "RF_EDIT_INPUT_FORMAT_STRIKE_THROUGH", "value": 21, "doc": "formatStrikeThrough"},
+      {"name": "RF_EDIT_INPUT_FORMAT_CODE", "value": 22, "doc": "formatCode (not in the web's list; editors use it for inline code)"},
+      {"name": "RF_EDIT_INPUT_FORMAT_REMOVE", "value": 23, "doc": "formatRemove"},
+      {"name": "RF_EDIT_INPUT_FORMAT_BLOCK", "value": 24, "doc": "formatBlock (not in the web's list; a heading, a quote or a paragraph)"},
+      {"name": "RF_EDIT_INPUT_FORMAT_INDENT", "value": 25, "doc": "formatIndent"},
+      {"name": "RF_EDIT_INPUT_FORMAT_OUTDENT", "value": 26, "doc": "formatOutdent"},
+      {"name": "RF_EDIT_INPUT_FORMAT_JUSTIFY_LEFT", "value": 27, "doc": "formatJustifyLeft"},
+      {"name": "RF_EDIT_INPUT_FORMAT_JUSTIFY_CENTER", "value": 28, "doc": "formatJustifyCenter"},
+      {"name": "RF_EDIT_INPUT_FORMAT_JUSTIFY_RIGHT", "value": 29, "doc": "formatJustifyRight"},
+      {"name": "RF_EDIT_INPUT_FORMAT_JUSTIFY_FULL", "value": 30, "doc": "formatJustifyFull"}
+    ]},
+    {"kind": "struct", "name": "RfTextEditInfo", "sType": "RF_STRUCTURE_TYPE_TEXT_EDIT_INFO", "doc": "What rfTextEdit does, and where.", "fields": [
+      {"name": "sType", "type": "RfStructureType", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "pNext", "type": "const void*", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "node", "type": "RfNode", "array": null, "len": null, "nullable": false, "doc": "The editable node (contenteditable), or a node inside it. 0: the editable node that has the focus."},
+      {"name": "command", "type": "RfTextCommand", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "pText", "type": "const char*", "array": null, "len": "pTextLength", "nullable": true, "doc": "RF_TEXT_COMMAND_INSERT_TEXT: the text; RF_TEXT_COMMAND_LINK: the target; RF_TEXT_COMMAND_SET_MARKUP: the markup. Else NULL."},
+      {"name": "pTextLength", "type": "size_t", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "level", "type": "uint32_t", "array": null, "len": null, "nullable": false, "doc": "RF_TEXT_COMMAND_HEADING: 1 to 6. Else 0."}
+    ]},
+    {"kind": "struct", "name": "RfTextFormat", "sType": "RF_STRUCTURE_TYPE_TEXT_FORMAT", "doc": "The styles at the selection of editable content, for the state of a toolbar (is the selection bold?).", "fields": [
+      {"name": "sType", "type": "RfStructureType", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "pNext", "type": "const void*", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "marks", "type": "RfTextMarkFlags", "array": null, "len": null, "nullable": false, "doc": "The styles all of the selected text has; with only a caret, what typing there gives."},
+      {"name": "block", "type": "RfTextBlockKind", "array": null, "len": null, "nullable": false, "doc": "The kind of the block of the selection's focus."},
+      {"name": "level", "type": "uint32_t", "array": null, "len": null, "nullable": false, "doc": "Its heading level (1 to 6), else 0."},
+      {"name": "indent", "type": "uint32_t", "array": null, "len": null, "nullable": false, "doc": "Its indent: the depth of a list item (0 at the first level), else the steps of 40 px."},
+      {"name": "align", "type": "RfTextAlign", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "canUndo", "type": "RfBool32", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "canRedo", "type": "RfBool32", "array": null, "len": null, "nullable": false, "doc": ""}
+    ]},
+    {"kind": "struct", "name": "RfTextSelection", "sType": "RF_STRUCTURE_TYPE_TEXT_SELECTION", "doc": "A selection in editable content, as the web's Selection: an anchor (where it started) and a focus (where the caret is), each a text node (the node of one block: p, h1, the text of a li) and a byte offset in its text. Equal ends: only a caret.", "fields": [
+      {"name": "sType", "type": "RfStructureType", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "pNext", "type": "const void*", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "editable", "type": "RfNode", "array": null, "len": null, "nullable": false, "doc": "The editable node (contenteditable)."},
+      {"name": "anchorNode", "type": "RfNode", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "anchorOffset", "type": "uint32_t", "array": null, "len": null, "nullable": false, "doc": "Bytes in the text of anchorNode."},
+      {"name": "focusNode", "type": "RfNode", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "focusOffset", "type": "uint32_t", "array": null, "len": null, "nullable": false, "doc": "Bytes in the text of focusNode."}
+    ]},
+    {"kind": "struct", "name": "RfBeforeInput", "sType": "RF_STRUCTURE_TYPE_BEFORE_INPUT", "doc": "An edit that is about to happen (the web's beforeinput), given to RfBeforeInputFn.", "fields": [
+      {"name": "sType", "type": "RfStructureType", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "pNext", "type": "const void*", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "editable", "type": "RfNode", "array": null, "len": null, "nullable": false, "doc": "The editable node."},
+      {"name": "inputType", "type": "RfEditInputType", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "pData", "type": "const char*", "array": null, "len": "pDataLength", "nullable": true, "doc": "The text it inserts (insertText, insertFromPaste as plain text, insertLink: the target), else NULL."},
+      {"name": "pDataLength", "type": "size_t", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "target", "type": "RfTextSelection", "array": null, "len": null, "nullable": false, "doc": "The range it changes (the web's getTargetRanges): from the anchor to the focus, in text order."}
+    ]},
+    {"kind": "callback", "name": "RfBeforeInputFn", "returns": "RfBool32", "returnsNullable": false, "thread": "owner", "reenter": "none", "doc": "Decide about an edit before it happens (cancelable beforeinput). Return 1 to let it happen, 0 to cancel it (preventDefault). It must not call the library.", "params": [
+      {"name": "userData", "type": "void*", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": "The userData given to rfSetBeforeInputCallback."},
+      {"name": "pInput", "type": "const RfBeforeInput*", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": "Valid during the call."}
+    ]},
+    {"kind": "function", "name": "rfTextEdit", "returns": "RfResult", "returnsNullable": false, "thread": "owner", "read": false, "empty": false, "async": null, "feature": "contenteditable", "doc": "Run a command on editable content (a node with contenteditable), like execCommand on the web: format, change blocks, insert, delete, undo. The actions it gives (input, beforeinput, selectionchange) are queued like those of user input. RF_ERROR_INVALID_ARGUMENT when the node is not editable and no editable node has the focus.", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "pInfo", "type": "const RfTextEditInfo*", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfGetTextFormat", "returns": "RfResult", "returnsNullable": false, "thread": "owner", "read": true, "empty": false, "async": null, "feature": "contenteditable", "doc": "The styles at the selection of editable content (node 0: the focused one), for the state of a toolbar. RF_ERROR_INVALID_ARGUMENT when the node is not editable.", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "node", "type": "RfNode", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "pFormat", "type": "RfTextFormat*", "dir": "out", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfGetTextSelection", "returns": "RfResult", "returnsNullable": false, "thread": "owner", "read": true, "empty": true, "async": null, "feature": "contenteditable", "doc": "The selection in editable content (node 0: the focused one). RF_EMPTY when it has no selection.", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "node", "type": "RfNode", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "pSelection", "type": "RfTextSelection*", "dir": "out", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfSetTextSelection", "returns": "RfResult", "returnsNullable": false, "thread": "owner", "read": false, "empty": false, "async": null, "feature": "contenteditable", "doc": "Select in editable content, like Selection.setBaseAndExtent: equal ends put only the caret there. The nodes must be text nodes of its blocks; offsets are clamped and snap to whole characters. The node gets the focus.", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "pSelection", "type": "const RfTextSelection*", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfSetBeforeInputCallback", "returns": "RfResult", "returnsNullable": false, "thread": "owner", "read": false, "empty": false, "async": null, "feature": "contenteditable", "doc": "Set the beforeinput callback of an editable node: it sees each edit before it happens and can cancel it. A second call replaces it, NULL removes it.", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "node", "type": "RfNode", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "callback", "type": "RfBeforeInputFn", "dir": "in", "len": null, "optional": true, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "userData", "type": "void*", "dir": "in", "len": null, "optional": true, "nullable": false, "life": null, "destroy": null, "doc": "Given back to the callback."}
+    ]},
     {"kind": "nodeType", "name": "node", "base": null, "doc": "Base of every UI node: CSS box model + flexbox.", "properties": [
       {"name": "display", "kind": "enum", "values": ["flex", "block", "grid", "none", "inline", "inline-block", "inline-flex", "inline-grid", "contents"], "default": "flex", "flags": ["layout"], "category": "Layout", "doc": "How the node lays out its children: flex (default), block (HTML normal flow), grid (CSS grid), none (removed from layout and painting). inline-block and inline lay out like block, inline-flex like flex, inline-grid like grid. contents: the children are laid out as children of the parent (a grid item can be inside it); the node gets the box around them, which shows its background and takes hover, but adds no padding, border or margin. Inline flow exists only inside a text node: every child of a text node that is not a span flows in the text like a word, whatever its display is."},
       {"name": "position", "kind": "enum", "values": ["relative", "absolute", "fixed", "sticky", "static"], "default": "relative", "flags": ["layout"], "category": "Layout", "doc": "absolute: out of the flow, placed with left, top, right and bottom against its parent's padding box. fixed: the same against the window, above the page, not scrolled and not clipped by the nodes around it. sticky: in the flow, but it stays in view (at its top, bottom, left or right distance) while its scroll container scrolls, inside its parent. static is relative."},
@@ -4302,6 +4497,9 @@
       {"name": "font-smooth", "kind": "enum", "values": ["auto", "subpixel", "grayscale", "none"], "default": "auto", "flags": ["paint", "inherited"], "category": "Text", "doc": "How text edges are smoothed. auto: subpixel (LCD) when the screen's stripe order is known, the scale is below 2 and the text is opaque, else grayscale. subpixel: LCD at any scale. none: on/off pixels. LCD text always falls back to grayscale on a target that is not opaque."},
       {"name": "text-rendering", "kind": "enum", "values": ["auto", "optimizeLegibility", "geometricPrecision", "optimizeSpeed"], "default": "auto", "flags": ["paint", "inherited"], "category": "Text", "doc": "auto, optimizeLegibility: glyphs are fitted to the pixel rows (light hinting), which is crisp. geometricPrecision: no hinting, for text that is animated or zoomed. optimizeSpeed: hinting, never LCD."},
       {"name": "vertical-align", "kind": "enum", "values": ["baseline", "middle", "top", "bottom", "sub", "super", "text-top", "text-bottom"], "default": "baseline", "flags": ["layout"], "category": "Text", "doc": "For a box or a span inside a text node. baseline: the first text line in the box sits on the line's baseline (a box without text stands on it). middle: centered on the small letters. top, bottom: at that edge of the line. sub, super: lowered or raised like an index. text-top, text-bottom: at the top or bottom of the letters (from the font size). A length or a percentage of the line height raises it by that much. A span takes sub, super, a length and a percentage."},
+      {"name": "color-scheme", "kind": "string", "values": [], "default": "normal", "flags": ["paint", "inherited"], "category": "Text", "doc": "The color schemes the node is made for: normal, light, dark, light dark, only light, only dark. It picks the side of light-dark(): light or dark alone is that side; light dark and normal follow the app's color scheme (Ui::preferred_color_scheme, the one @media (prefers-color-scheme) sees)."},
+      {"name": "accent-color", "kind": "string", "values": [], "default": "auto", "flags": ["paint", "inherited"], "category": "Text", "doc": "The color of the filled parts of the built-in checkbox, toggle, radio, slider and progress (the skin's accent): a color, or auto (the skin's own accent). Skins read it with -rf-accent(<color>)."},
+      {"name": "appearance", "kind": "enum", "values": ["auto", "none", "base", "menulist-button", "textfield"], "default": "auto", "flags": ["layout"], "category": "Text", "doc": "none: a checkbox, toggle, radio, slider or progress shows none of its built-in parts but its label, so the node's own CSS (background, border, :checked rules) draws it. auto and the other values: the built-in look. -webkit-appearance is the same."},
       {"name": "id", "kind": "string", "values": [], "default": "", "flags": [], "category": "Identity", "doc": "Name used by markup, scripts and tests to find the node."},
       {"name": "dir", "kind": "enum", "values": ["auto", "ltr", "rtl"], "default": "auto", "flags": ["layout"], "category": "Identity", "doc": "Like the HTML attribute: dir=rtl is direction: rtl for the node and all below it (dir=ltr the same for ltr). On the root it mirrors the whole UI. auto: no effect."},
       {"name": "lang", "kind": "string", "values": [], "default": "", "flags": [], "category": "Identity", "doc": "The language of the node and all below it (like the HTML attribute), for CSS :lang(). Empty: the language of the node above."},
@@ -4351,6 +4549,14 @@
       {"name": "col-count", "kind": "int", "values": [], "default": "-1", "flags": [], "category": "Accessibility", "doc": "A table or grid: how many columns it has. -1: count the cells of a row."},
       {"name": "row-index", "kind": "int", "values": [], "default": "-1", "flags": [], "category": "Accessibility", "doc": "A row or cell of a table: its row, from 0. -1: its place among the rows."},
       {"name": "col-index", "kind": "int", "values": [], "default": "-1", "flags": [], "category": "Accessibility", "doc": "A cell of a table: its column, from 0. -1: its place in the row."},
+      {"name": "set-size", "kind": "int", "values": [], "default": "-1", "flags": [], "category": "Accessibility", "doc": "An item of a list, a tree or a group (like aria-setsize): how many items the set has, also those not made. A virtual repeat sets it on its rows. -1: not set."},
+      {"name": "pos-in-set", "kind": "int", "values": [], "default": "-1", "flags": [], "category": "Accessibility", "doc": "An item of a list (like aria-posinset): its place in the set, from 1. A virtual repeat sets it on its rows. -1: not set."},
+      {"name": "contenteditable", "kind": "string", "values": [], "default": "", "flags": [], "category": "Behavior", "doc": "Like the HTML attribute: true (or empty) makes the text inside the node editable in place, as rich text: the caret, the selection, typing, the formatting keys (Ctrl+B, I, U, K), lists, undo and the clipboard work, and edits change the real nodes (p, strong, ul, li) so CSS styles them. plaintext-only: editable as plain text (no styles, plain paste). false or unset: not editable. See docs/guide/rich-text.md."},
+      {"name": "markup", "kind": "string", "values": [], "default": "", "flags": [], "category": "Behavior", "doc": "The content of an editable node (contenteditable) as markup: p, h1 to h6, ul, ol, li, blockquote, strong, em, u, s, code, a and br. Written by renderfi after each edit; set it to replace the content. Bind it to a signal with markup={bind path}."},
+      {"name": "spellcheck", "kind": "bool", "values": [], "default": "true", "flags": [], "category": "Behavior", "doc": "Like the HTML attribute: kept, for the app and for tools. renderfi has no spell checker."},
+      {"name": "on-beforeinput", "kind": "string", "values": [], "default": "", "flags": [], "category": "Behavior", "doc": "Action name sent as beforeinput before an edit of editable content (payload: the inputType, such as insertText). The action comes after the fact: to cancel an edit, use rfSetBeforeInputCallback (Rust: Ui::set_before_input)."},
+      {"name": "on-input", "kind": "string", "values": [], "default": "", "flags": [], "category": "Behavior", "doc": "Action name sent as input after an edit of editable content (payload: the inputType)."},
+      {"name": "on-selectionchange", "kind": "string", "values": [], "default": "", "flags": [], "category": "Behavior", "doc": "Action name sent as selectionchange when the selection or the caret of editable content moved."},
       {"name": "focusable", "kind": "bool", "values": [], "default": "false", "flags": [], "category": "Behavior", "doc": "Tab can move the focus here. Inputs and nodes with on-click or on-key are focusable unless this is set to false."},
       {"name": "on-click", "kind": "string", "values": [], "default": "", "flags": [], "category": "Events", "doc": "Action name sent when the node (or a child without its own handler) is clicked."},
       {"name": "on-press", "kind": "string", "values": [], "default": "", "flags": [], "category": "Events", "doc": "Action name sent when a pointer button goes down on the node."},
@@ -4383,6 +4589,7 @@
       {"name": "validity", "kind": "enum", "values": ["none", "valid", "invalid", "user-invalid"], "default": "none", "flags": ["paint"], "category": "Events", "doc": "Set by form validation (rf-app-kit). valid matches :valid; invalid and user-invalid match :invalid; user-invalid (wrong after the user changed it, or after a submit) also matches :user-invalid."},
       {"name": "described-by", "kind": "string", "values": [], "default": "", "flags": [], "category": "Events", "doc": "id of a node whose text describes this one, such as an error message; screen readers read it after the name."},
       {"name": "scroll-behavior", "kind": "enum", "values": ["auto", "smooth"], "default": "auto", "flags": [], "category": "Scrolling", "doc": "smooth: Ui::scroll_to and Ui::scroll_into_view (with the auto behavior) glide to the new place. The wheel and keys glide either way. Never animated when the system asks for reduced motion."},
+      {"name": "overflow-anchor", "kind": "enum", "values": ["auto", "none"], "default": "auto", "flags": [], "category": "Scrolling", "doc": "auto: when rows of a virtual list above the view change their size or are added or removed, the scroll offset moves with them, so that what you look at stays in place (scroll anchoring). none: the offset stays."},
       {"name": "overscroll-behavior", "kind": "enum", "values": ["auto", "contain", "none"], "default": "auto", "flags": [], "category": "Scrolling", "doc": "What happens at the end of this scroll container. auto: the scroll goes on to the scroll container around it, and a rubber band may show (touchpads; on by default on macOS). contain: the scroll stays here; the rubber band may show. none: the scroll stays here and no rubber band shows."},
       {"name": "scroll-snap-type", "kind": "string", "values": [], "default": "", "flags": [], "category": "Scrolling", "doc": "Snapping of this scroll container: none, or x, y, both (also inline, block), then mandatory or proximity (the default), e.g. 'y mandatory'. After a fling, a burst of wheel notches or a key, the view comes to rest where an item (scroll-snap-align) lines up. mandatory: always; proximity: only when such a place is near."},
       {"name": "scroll-snap-align", "kind": "string", "values": [], "default": "", "flags": [], "category": "Scrolling", "doc": "Where this item lines up in the view of its scroll container when it snaps: none (the default), start, center or end. Two values: the block (vertical) axis, then the inline (horizontal) one, e.g. 'start center'."},
@@ -4421,6 +4628,9 @@
       {"name": "drop-leave", "handler": "on-drop", "payload": "none", "doc": "That drag moved off the node, left the window or was dropped elsewhere."},
       {"name": "drop", "handler": "on-drop", "payload": "string", "doc": "Dropped on the node: the file paths (one per line), the text, or the name of the decoded image."},
       {"name": "resize", "handler": "on-resize", "payload": "none", "doc": "The content box got another size (RfAction.dx and dy: the new width and height)."},
+      {"name": "beforeinput", "handler": "on-beforeinput", "payload": "string", "doc": "Editable content is about to change (payload: the inputType, such as insertText or formatBold)."},
+      {"name": "input", "handler": "on-input", "payload": "string", "doc": "Editable content changed (payload: the inputType). Read the content from the markup property."},
+      {"name": "selectionchange", "handler": "on-selectionchange", "payload": "none", "doc": "The selection of editable content moved."},
       {"name": "intersect", "handler": "on-intersect", "payload": "bool", "doc": "The node came into view, left it, or crossed a threshold: true while some of it is in view (RfAction.dx: the part that shows)."}
     ]},
     {"kind": "nodeType", "name": "box", "base": "node", "doc": "A rectangle that lays out its children (like an HTML div).", "properties": [], "events": []},
@@ -4479,9 +4689,26 @@
     {"kind": "nodeType", "name": "i", "base": "span", "doc": "Italic rich text.", "properties": [
       {"name": "font-style", "kind": "enum", "values": ["normal", "italic", "oblique"], "default": "italic", "flags": ["layout", "inherited"], "category": "", "doc": "Italic by default."}
     ], "events": []},
-    {"kind": "nodeType", "name": "repeat", "base": "box", "doc": "Builds its children once per row of a data list (each={list.path}); {item.field} inside refers to the row. Rows are keyed: changes create, remove or move only what changed.", "properties": [
-      {"name": "row-height", "kind": "float", "values": [], "default": "0", "flags": ["layout"], "category": "", "doc": "When > 0 the list is virtual: only rows inside the nearest scroll container's view are built. Every row must be this tall."}
-    ], "events": []},
+    {"kind": "nodeType", "name": "repeat", "base": "box", "doc": "Builds its children once per row of a data list (each={list.path}); {item.field} inside refers to the row. Rows are keyed: changes create, remove or move only what changed. With item-size, virtual or estimate-size the list is virtual: only the rows near the view of the nearest scroll container have nodes (docs/guide/virtual-lists.md).", "properties": [
+      {"name": "item-size", "kind": "float", "values": [], "default": "0", "flags": ["layout"], "category": "", "doc": "When > 0 the list is virtual and every row is this long along the axis (its height, or its width with axis x). Rows are not measured: the fastest form."},
+      {"name": "virtual", "kind": "bool", "values": [], "default": "false", "flags": ["layout"], "category": "", "doc": "The list is virtual and its rows may have any length: the rows near the view are built, laid out and measured, and the rows not built count as estimate-size."},
+      {"name": "estimate-size", "kind": "float", "values": [], "default": "0", "flags": ["layout"], "category": "", "doc": "The length a row of a virtual list counts as until it was built and measured. More than 0 also makes the list virtual. 0 with virtual: the length of the first row that was measured."},
+      {"name": "axis", "kind": "enum", "values": ["y", "x"], "default": "y", "flags": ["layout"], "category": "", "doc": "The direction of a virtual list: y (rows go down; the scroll container scrolls up and down) or x (rows go right)."},
+      {"name": "lanes", "kind": "int", "values": [], "default": "1", "flags": ["layout"], "category": "", "doc": "A virtual grid: this many rows side by side in each line (columns for axis y), of equal width. A line is as long as its longest row."},
+      {"name": "lane-size", "kind": "float", "values": [], "default": "0", "flags": ["layout"], "category": "", "doc": "When > 0: as many lanes as fit, each at least this wide (like grid-template-columns: repeat(auto-fill, minmax(N, 1fr))). Wins over lanes."},
+      {"name": "overscan", "kind": "int", "values": [], "default": "4", "flags": [], "category": "", "doc": "Lines built beyond each end of the view, so that small scrolls build nothing."},
+      {"name": "keep-rows", "kind": "int", "values": [], "default": "-1", "flags": [], "category": "", "doc": "Rows that left the view and are kept with their nodes and state (out of the tree), so that they come back without a build. -1: three times the rows built for the view, at least 64. 0: none."},
+      {"name": "sticky-field", "kind": "string", "values": [], "default": "", "flags": ["layout"], "category": "", "doc": "The name of a field that marks the header rows of groups (a true value). The header of the group at the top of the view sticks there until the next header pushes it out. The field is read when a row is added."},
+      {"name": "stick-to-end", "kind": "bool", "values": [], "default": "false", "flags": [], "category": "", "doc": "For chats and logs: the list starts at its end, and while the view is at the end it stays there when rows are added or grow."},
+      {"name": "threshold", "kind": "int", "values": [], "default": "5", "flags": [], "category": "", "doc": "How many rows from the end or the start count as near, for on-end-reached and on-start-reached."},
+      {"name": "on-end-reached", "kind": "string", "values": [], "default": "", "flags": [], "category": "", "doc": "Action name sent as end-reached when the view comes within threshold rows of the last row (load more rows). Sent once per length of the list. Payload: the number of rows."},
+      {"name": "on-start-reached", "kind": "string", "values": [], "default": "", "flags": [], "category": "", "doc": "Action name sent as start-reached when the view comes within threshold rows of the first row (older messages of a chat). Sent once per first row. Payload: the number of rows."},
+      {"name": "on-range", "kind": "string", "values": [], "default": "", "flags": [], "category": "", "doc": "Action name sent as range when the rows in view change. Payload: 'first last', the indexes of the first and the last row in view."}
+    ], "events": [
+      {"name": "end-reached", "handler": "on-end-reached", "payload": "int", "doc": "The view came within threshold rows of the last row."},
+      {"name": "start-reached", "handler": "on-start-reached", "payload": "int", "doc": "The view came within threshold rows of the first row."},
+      {"name": "range", "handler": "on-range", "payload": "string", "doc": "The rows in view changed: 'first last'."}
+    ]},
     {"kind": "nodeType", "name": "show", "base": "box", "doc": "Builds its children while when={expression} is true and removes them while it is false. It adds no box of its own (display: contents). Inside a component template the children are made with the instance and hidden while false.", "properties": [
       {"name": "when", "kind": "bool", "values": [], "default": "false", "flags": ["layout"], "category": "", "doc": "The children are there while this is true. Bind it: when={user.loggedIn}."}
     ], "events": []},

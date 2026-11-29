@@ -16,6 +16,9 @@ pub enum Type {
     /// A vector of 2 to 4 parts.
     Vec(Scalar, u8),
     Struct(String),
+    /// `mat4`: a 4 x 4 matrix of floats (columns, as in GLSL). Only for
+    /// `mat4 * vec4`, and only in WGSL (see lib.rs).
+    Mat4,
     /// `sampler2D`: a texture (and in Vulkan its sampler).
     Texture,
     /// The runtime-sized array of a storage buffer.
@@ -65,6 +68,7 @@ impl Type {
             "uint" => Type::Scalar(Scalar::Uint),
             "float" => Type::Scalar(Scalar::Float),
             "sampler2D" => Type::Texture,
+            "mat4" => Type::Mat4,
             _ => {
                 let at = name.find("vec")?;
                 let n: u8 = name[at + 3..].parse().ok()?;

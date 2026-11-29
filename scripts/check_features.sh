@@ -50,7 +50,7 @@ if [ "${1:-}" != size-only ]; then
 check_crate rf-image jpeg webp gif tiff bmp ico tga qoi psd hdr dds
 check_crate rf-text bidi color-emoji system-fonts
 check_crate rf-render cpu-renderer
-check_crate renderfi cpu-renderer default-fonts font-sans font-sans-bold font-mono bidi color-emoji system-fonts components sandbox html-preset inspect accessibility animations images jpeg intl intl-locales
+check_crate renderfi cpu-renderer default-fonts font-sans font-sans-bold font-mono bidi color-emoji system-fonts components sandbox html-preset contenteditable inspect accessibility animations images jpeg intl intl-locales
 check_crate rf-intl locales
 check_crate rf-widgets basic tree-view data-grid property-grid dock pickers code-editor skins
 check_crate rf-access bridge

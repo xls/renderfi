@@ -155,7 +155,9 @@ const PROPS: &[(&str, &[&str])] = &[
     ("bottom", &["auto", "3"]),
     ("display", &["flex", "block", "none", "grid", "contents"]),
     ("overflow", &["visible", "hidden", "scroll", "auto", "clip"]),
-    ("color", &["#ff0000", "#00ff00", "#8080ff"]),
+    ("color", &["#ff0000", "#00ff00", "#8080ff", "light-dark(#ff0000, #0000ff)", "rgb(from currentcolor r g b / 50%)", "lab(50 20 20)"]),
+    ("color-scheme", &["normal", "light", "dark", "light dark"]),
+    ("accent-color", &["auto", "#ff0000"]),
     ("background-color", &["#202020", "#404060"]),
     ("font-size", &["11", "16", "1.5em", "90%", "1.1rem"]),
     ("font-family", &["sans", "mono", "\"Noto Serif\", serif", "monospace", "no-such-font, sans-serif"]),
@@ -164,7 +166,7 @@ const PROPS: &[(&str, &[&str])] = &[
     ("letter-spacing", &["0", "1.5", "-0.5"]),
     ("white-space", &["normal", "nowrap", "pre-wrap", "break-spaces"]),
     ("text-decoration", &["none", "underline", "line-through overline double", "underline wavy red 3px"]),
-    ("text-decoration-color", &["currentcolor", "#3366ff"]),
+    ("text-decoration-color", &["currentcolor", "#3366ff", "light-dark(#3366ff, #ff6633)"]),
     ("text-overflow", &["clip", "ellipsis"]),
     ("text-transform", &["none", "uppercase", "capitalize", "lowercase"]),
     ("word-break", &["normal", "break-all", "keep-all"]),
@@ -282,6 +284,8 @@ pub(crate) enum Op {
     Size(f32, f32),
     Pointer(f32, f32),
     Leave,
+    /// The app's color scheme: dark or light (`light-dark()` reads it).
+    Scheme(bool),
 }
 
 /// A random change for the tree of `ui`. [`apply`] gives the id of a new
@@ -325,6 +329,7 @@ pub(crate) fn random_op(r: &mut Rng, ui: &Ui, size: (f32, f32)) -> Option<Op> {
         13 => Op::Size(*r.pick(&[300.0, 480.0, 520.0, 800.0]), *r.pick(&[200.0, 600.0])),
         // the pointer: hover styles
         14 => Op::Pointer(r.below(size.0 as usize) as f32, r.below(size.1 as usize) as f32),
+        15 if r.below(3) == 0 => Op::Scheme(r.below(2) == 0),
         _ => Op::Leave,
     })
 }
@@ -384,6 +389,7 @@ pub(crate) fn apply(op: &Op, ui: &mut Ui, size: &mut (f32, f32), mut ids: Option
         Op::Size(w, h) => *size = (*w, *h),
         Op::Pointer(x, y) => drop(ui.input(Input::PointerMove { x: *x, y: *y })),
         Op::Leave => drop(ui.input(Input::PointerLeave)),
+        Op::Scheme(dark) => ui.set_preferred_color_scheme(Some(if *dark { crate::ColorScheme::Dark } else { crate::ColorScheme::Light })),
     }
     None
 }

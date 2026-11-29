@@ -300,7 +300,7 @@ fn decorations(fonts: &FontCollection, set: &FontSet, tl: &TextLayout, pieces: &
 
 /// The letters `text-transform` shows for `text` (`how`: the transform
 /// bits of a text style, not 0).
-fn transform_text(text: Cow<'_, str>, how: u16) -> Cow<'_, str> {
+fn transform_text(text: Cow<'_, str>, how: u32) -> Cow<'_, str> {
     match how >> TextStyle::TRANSFORM_SHIFT {
         1 => Cow::Owned(text.to_uppercase()),
         2 => Cow::Owned(text.to_lowercase()),
@@ -609,6 +609,9 @@ pub(crate) struct StyleInputs<'a> {
     pub reduced_motion: bool,
     /// Some nodes leave with an exit motion (`:exiting`, exit.rs).
     pub exiting: bool,
+    /// The app's color scheme is dark (`Ui::preferred_color_scheme`): the
+    /// side of `light-dark()` where `color-scheme` does not choose one.
+    pub dark: bool,
 }
 
 /// The HTML preset paints the page like a browser: the background of the
@@ -643,6 +646,10 @@ pub(crate) struct FrameState {
     before_rects: Vec<Option<L::Layout>>,
     /// The selected bytes of plain text nodes (select.rs), for painting.
     pub(crate) selected: FastMap<NodeId, (usize, usize)>,
+    /// The caret of editable content (rich/): the text node of its block,
+    /// the byte offset in its layout, and whether it is drawn at the end
+    /// of a wrapped line.
+    pub(crate) rich_caret: Option<(NodeId, usize, bool)>,
     /// Each node's box relative to its parent, as rf-layout wrote it.
     local: RefCell<Local>,
     /// rf-layout's results, kept so the next layout only visits what changed.
@@ -870,6 +877,9 @@ pub(crate) struct FrameState {
     pub(crate) debug: Option<DebugOverlay>,
     /// The inspector's highlight (`Ui::set_highlight`): drawn the same way.
     pub(crate) highlight: Option<DebugOverlay>,
+    /// More nodes a tool marks with an outline (`Ui::set_highlight_nodes`):
+    /// the readers of a signal. Empty in apps without tools.
+    pub(crate) highlight_nodes: Vec<NodeId>,
     /// Shapes a tool draws over the frame (`Ui::set_marks`), and the fonts
     /// for their labels.
     pub(crate) marks: Vec<Mark>,
@@ -2787,6 +2797,10 @@ impl Element for El<'_> {
     }
     /// A field with a placeholder and no text.
     fn placeholder_shown(&self) -> bool {
+        // editable content that is empty (rich/) has the state bit
+        if self.env.states.get(&self.id).is_some_and(|s| s & rf_markup::state::PLACEHOLDER_SHOWN != 0) {
+            return true;
+        }
         let n = self.node();
         (n.get_set(atoms::PLACEHOLDER).is_some() || n.get_set(atoms::PLACEHOLDER_KEY).is_some()) && n.get_set(atoms::TEXT).and_then(Value::as_str).is_none_or(str::is_empty)
     }
@@ -3543,6 +3557,14 @@ impl FrameState {
     /// layout-relevant style changed (hover colors do not relayout).
     pub fn invalidate_style(&mut self) {
         self.restyle = true;
+    }
+
+    /// The app's color scheme changed: when a style read it
+    /// (`light-dark()`), every node is styled again.
+    pub(crate) fn scheme_changed(&mut self) {
+        if self.units_used & rf_core::LenEnv::SCHEME != 0 {
+            self.restyle = true;
+        }
     }
 
     /// The style index was made again: its rules have new numbers.
@@ -4454,7 +4476,8 @@ impl FrameState {
         let mut decls = Vec::new();
         let (_, values, _) = self.cascade_values(ctx, index, &matched, &[], &parent.vars, node, ty, &mut pass.warnings, &mut decls);
         let rem = if node == pass.root { f32::NAN } else { self.root_font };
-        let env = rf_core::LenEnv::new(0.0, rem, pass.viewport);
+        let mut env = rf_core::LenEnv::new(0.0, rem, pass.viewport);
+        env.dark = pass.inputs.dark;
         Some(style::compute_layered_own(ctx, node, &parent.text, &values, &env, &mut pass.warnings, &mut |_, _| {}))
     }
 
@@ -4840,6 +4863,7 @@ impl FrameState {
         // (the root's own font size is its `rem`: see `compute_layered`)
         let rem = if id == pass.root { f32::NAN } else { self.root_font };
         let mut env = rf_core::LenEnv::new(0.0, rem, pass.viewport);
+        env.dark = pass.inputs.dark;
         if !self.containers.is_empty() && pass.inputs.index.is_some_and(|i| i.has_container_queries()) {
             env.container = self.container_of(ctx, id).unwrap_or(pass.viewport);
         }
@@ -4961,7 +4985,8 @@ impl FrameState {
         match &animation {
             Some(a) => {
                 // (`em` in keyframes: the node's font size; for `font-size`, the parent's)
-                let node_env = rf_core::LenEnv::new(cs.text.font_size, self.root_font, pass.viewport);
+                let mut node_env = rf_core::LenEnv::new(cs.text.font_size, self.root_font, pass.viewport);
+                node_env.dark = if cs.text.rare != 0 { cs.text.rare().dark(pass.inputs.dark) } else { pass.inputs.dark };
                 let font_env = rf_core::LenEnv::new(parent.text.font_size, self.root_font, pass.viewport);
                 let env = crate::animate::KeyframeEnv { node: &node_env, font_size: &font_env, vars: &vars };
                 let r = self.animator.animate(id, Arc::make_mut(&mut cs), a, pass.inputs.keyframes, now, env, &mut pass.warnings);
@@ -6361,6 +6386,24 @@ impl FrameState {
         }
     }
 
+    /// `node` tinted and outlined where it is drawn: scrolled, and turned
+    /// and scaled by the transforms at and above it. Nothing for a node
+    /// that is not laid out.
+    fn node_outline(&self, dl: &mut DisplayList, ctx: &Context, node: NodeId, scroll: &HashMap<NodeId, (f32, f32)>, tint: u32, line: u32) {
+        let Some(l) = self.layout(node) else { return };
+        let m = self.node_to_screen(ctx, scroll, node);
+        let shape = if rf_render::only_moves(&m) { rf_render::map_rect(&m, &l.rect) } else { l.rect };
+        let turned = !rf_render::only_moves(&m);
+        if turned {
+            dl.push_transform(m, false);
+        }
+        dl.rect(shape, 0.0, Fill::Solid(tint));
+        dl.border(shape, 0.0, 1.0, line);
+        if turned {
+            dl.pop_transform();
+        }
+    }
+
     /// The debug overlay and the inspector's highlight: `node` marked
     /// where it is on screen, and a label with its type, id, classes and size.
     #[allow(clippy::too_many_arguments)]
@@ -6385,21 +6428,7 @@ impl FrameState {
                 }
                 dl.rect(bm.content, 0.0, Fill::Solid(0xA86F_A8DC));
             }
-            _ => {
-                // The outline is the node's box as it is drawn: scrolled, and
-                // turned and scaled by the transforms at and above it.
-                let m = self.node_to_screen(ctx, scroll, node);
-                let shape = if rf_render::only_moves(&m) { rf_render::map_rect(&m, &l.rect) } else { l.rect };
-                let turned = !rf_render::only_moves(&m);
-                if turned {
-                    dl.push_transform(m, false);
-                }
-                dl.rect(shape, 0.0, Fill::Solid(0x224A_8CFF));
-                dl.border(shape, 0.0, 1.0, 0xFF4A_8CFF);
-                if turned {
-                    dl.pop_transform();
-                }
-            }
+            _ => self.node_outline(dl, ctx, node, scroll, 0x224A_8CFF, 0xFF4A_8CFF),
         }
         if look.is_some_and(|h| h.layout) && matches!(l.style.layout.display, L::Display::Flex | L::Display::Grid) {
             self.layout_overlay(dl, ctx, node, bm.content, scroll);
@@ -7615,6 +7644,9 @@ impl FrameState {
                 let label = overlay.as_ref().and_then(|d| d.label.as_deref());
                 self.debug_outline(&mut dl, ctx, node, look, label, font_set, &fonts, scroll);
             }
+        }
+        for &node in &self.highlight_nodes {
+            self.node_outline(&mut dl, ctx, node, scroll, 0x3367_C23A, 0xFF67_C23A);
         }
         // Forget the pictures of nodes that are layers no more. (A layer
         // inside a kept piece that was used again was not visited: its

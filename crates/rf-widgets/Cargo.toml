@@ -9,7 +9,7 @@ description = "renderfi widgets built only on the public renderfi API: docking, 
 # defaults off and lists the groups it uses. Markup that uses a widget of a
 # group that is off gets an error that names the feature.
 [features]
-default = ["basic", "tree-view", "data-grid", "property-grid", "dock", "pickers", "code-editor", "skins"]
+default = ["basic", "tree-view", "data-grid", "property-grid", "dock", "pickers", "code-editor", "skins", "languages"]
 # The `Widgets` router, popups and tooltips, and the form widgets: buttons,
 # select, menus, checkbox, toggle, radio, slider, number field, combo-box,
 # tabs, toolbar, dialogs, toasts, progress, accordion, breadcrumbs, search
@@ -26,6 +26,9 @@ pickers = ["basic"]
 code-editor = ["dep:rf-syntax"]
 # The built-in skins (harbor, mono, slate) and skin switching.
 skins = ["basic"]
+# The widgets' words in every language of rf-intl (the files in lang/,
+# about 100 KB). Without it the widgets speak English only.
+languages = ["basic"]
 
 [dependencies]
 renderfi = { path = "../renderfi", default-features = false }
@@ -41,3 +44,5 @@ rf-testkit = { path = "../rf-testkit" }
 rf-render = { path = "../rf-render" }
 # Random input for the damage test.
 rf-util = { path = "../rf-util" }
+# The language test checks the tables against rf-intl's locales.
+rf-intl = { path = "../rf-intl" }
