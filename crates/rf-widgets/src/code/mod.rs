@@ -68,6 +68,7 @@ mod inline;
 mod model;
 mod services;
 mod view;
+mod wrap;
 
 pub use find::FindOptions;
 pub use fold::Folds;
@@ -164,6 +165,7 @@ pub(crate) fn register(ui: &mut Ui) -> Result<TypeId, Error> {
         b("read-only", false),
         prop("tab-size", Kind::Int, 4),
         b("use-tabs", false),
+        b("word-wrap", false),
         s("multi-cursor-modifier", "ctrl"),
         s("completion-triggers", "."),
         s("completion-word-chars", ""),
@@ -190,6 +192,7 @@ pub(crate) fn register(ui: &mut Ui) -> Result<TypeId, Error> {
 /// caret moves) as events. None: not a code editor.
 pub fn with<R>(ui: &mut Ui, node: NodeId, f: impl FnOnce(&mut CodeEditor, &mut WidgetCx) -> R) -> Option<R> {
     ui.with_native::<CodeEditor, _>(node, |e, cx| {
+        e.sync_rows();
         let r = f(e, cx);
         e.flush(cx);
         r
@@ -525,4 +528,16 @@ impl CodeEditor {
         self.reveal_next();
         cx.request_repaint();
     }
+}
+
+/// Turn word wrap on or off (the `word-wrap` property; Alt+Z does it too).
+/// With wrap on, long lines break into rows at the width of the text and
+/// nothing scrolls sideways. False: not a code editor.
+pub fn set_word_wrap(ui: &mut Ui, node: NodeId, on: bool) -> bool {
+    with(ui, node, |e, cx| e.set_wrap(cx, on)).is_some()
+}
+
+/// True when word wrap is on.
+pub fn word_wrap(ui: &mut Ui, node: NodeId) -> bool {
+    ui.with_native::<CodeEditor, _>(node, |e, _| e.wrap_on()).unwrap_or(false)
 }

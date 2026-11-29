@@ -24,6 +24,7 @@ It is a [native widget](native-widgets.md) in `rf-widgets` (`rf_widgets::code`).
 | `read-only` | false | the text cannot change; carets, selection and copy still work |
 | `tab-size` | 4 | spaces per indent level |
 | `use-tabs` | false | Tab inserts a tab character, not spaces |
+| `word-wrap` | false | long lines break into rows at the width of the editor (see [word wrap](#word-wrap)) |
 | `multi-cursor-modifier` | `ctrl` | `ctrl`: Ctrl/Cmd+click adds a caret and Alt+click goes to the definition. `alt`: the other way round |
 | `completion-triggers` | `.` | characters that ask for completions when typed |
 | `completion-word-chars` | | characters that are part of a word for the completion list, beside letters, digits and `_`. With `-`, the list stays open over `align-items` |
@@ -89,6 +90,7 @@ pub fn open(ui: &mut Ui, src: NodeId) {
 | Ctrl+Space | ask for completions |
 | F12, Alt+click | ask for the definition |
 | F3, Shift+F3 | next and previous match |
+| Alt+Z | word wrap on and off |
 | Escape | close a popup, then go back to one caret |
 | double click, triple click | select a word, a line; a drag after it extends by words or lines |
 | middle click (Linux) | paste the primary selection there |
@@ -97,6 +99,14 @@ pub fn open(ui: &mut Ui, src: NodeId) {
 The keys of copy, paste, select all, undo and redo are the platform's (one table for every editable widget: `renderfi::EditKeys`, see [the app loop](app-loop.md#clipboard)). Each key above written with Ctrl is Cmd on macOS.
 
 Typing has the usual aids: Enter keeps the indent (one more after `{`, and between `{}` the closing bracket gets its own line), an opening bracket or quote gets its closing one (or wraps the selection), a typed closing bracket steps over the one that is there, and Backspace between a pair takes both.
+
+## Word wrap
+
+With `word-wrap` (or Alt+Z, or `code::set_word_wrap`), a line that is wider than the editor breaks into rows. A row breaks after a space when it can, else inside a long word. Nothing scrolls sideways. Up and Down move by rows, so they can stay in one long line. Alt+Z also sets the `word-wrap` property, so CSS and bindings see it; `code::word_wrap` reads it.
+
+The rows are counted in characters: a character is one cell and a tab is four. With the `mono` font this is exact. With another font a row can be a little wider or narrower than the editor.
+
+What it costs: when wrap turns on or the width changes, one pass over the text counts the rows of each line. After an edit only the changed lines are counted again. With wrap off nothing of this runs.
 
 ## Events and the clipboard
 
@@ -656,7 +666,7 @@ Measured on a Ryzen in release mode (`cargo run --release -p rf-widgets --exampl
 
 ## Not yet
 
-- Wrapped lines (long lines scroll sideways); tab stops (a tab is four spaces wide wherever it is).
+- Tab stops (a tab is four spaces wide wherever it is).
 - Drawing inlay hints; snippets with placeholders in completions.
 - Several languages in one file (a script in HTML, code in Markdown fences: shown as one color).
 - Matches that span lines in find.
