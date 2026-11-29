@@ -9,10 +9,11 @@
 
 use rf_core::NodeId;
 use rf_core::deco::{BgLayer, Shadow, TextShadows};
-use rf_core::effects::{Blend, ClipPath, FilterList, MaskImage};
+use rf_core::effects::{Blend, ClipPath, FilterFn, FilterList, MaskImage};
 use rf_core::style::{ComputedStyle, ObjectPlace, Single, TransformFn, TransformList, TransformOrigin};
 use rf_layout::{Dimension, Edges};
 use crate::custom::Typed;
+use crate::timeline::{Composition, RangeEdge, Timeline};
 use rf_util::FastMap;
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -554,6 +555,116 @@ fn lerp(a: &Val, b: &Val, t: f32) -> Val {
     }
 }
 
+/// A keyframe value `v` joined with the value under it (`under`), as
+/// `animation-composition` says. `add` puts the two together: numbers,
+/// lengths and colors are summed, a transform or filter list is `under`
+/// followed by `v`. `accumulate` sums function by function when the two
+/// lists have the same functions (a `scale` of 1.5 on 2 gives 2.5, where
+/// `add` gives 3), and is `add` otherwise. Values that cannot be summed
+/// (a shape, a picture, a keyword) are replaced, as with `replace`.
+fn composite(under: &Val, v: Val, how: Composition) -> Val {
+    if how == Composition::Replace {
+        return v;
+    }
+    let acc = how == Composition::Accumulate;
+    match (under, &v) {
+        (Val::F(a), Val::F(b)) => Val::F(a + b),
+        (Val::Weight(a), Val::Weight(b)) => Val::Weight((a + b).clamp(1.0, 1000.0)),
+        (Val::Stretch(a), Val::Stretch(b)) => Val::Stretch(a + b),
+        (Val::C(a), Val::C(b)) => {
+            let ch = |c: u32, s: u32| (c >> s) & 0xFF;
+            Val::C([24, 16, 8, 0].iter().fold(0, |out, &s| out | ((ch(*a, s) + ch(*b, s)).min(255) << s)))
+        }
+        (Val::D(x), Val::D(y)) if x.linear().is_some() && y.linear().is_some() => {
+            let ((p0, v0), (p1, v1)) = (x.linear().unwrap(), y.linear().unwrap());
+            Val::D(Dimension::from_linear(p0 + p1, v0 + v1))
+        }
+        (Val::E(x), Val::E(y)) => Val::E([x[0] + y[0], x[1] + y[1], x[2] + y[2], x[3] + y[3]]),
+        (Val::Corner(x), Val::Corner(y)) => Val::Corner([x[0] + y[0], x[1] + y[1]]),
+        (Val::O(Some(x)), Val::O(Some(y))) => Val::O(Some([0, 1, 2, 3, 4].map(|i| x[i] + y[i]))),
+        (Val::T(x), Val::T(y)) => {
+            let n = |l: &TransformList| l.0.iter().take_while(|f| **f != TransformFn::None).count();
+            let (nx, ny) = (n(x), n(y));
+            if nx == 0 {
+                return v;
+            }
+            if acc && nx == ny {
+                let mut out = **x;
+                if (0..nx).all(|i| accumulate_fn(x.0[i], y.0[i]).map(|f| out.0[i] = f).is_some()) {
+                    return Val::T(Box::new(out));
+                }
+            }
+            // (a list holds six functions: a longer one is replaced)
+            if nx + ny > TransformList::MAX {
+                return v;
+            }
+            let mut out = **x;
+            out.0[nx..nx + ny].copy_from_slice(&y.0[..ny]);
+            Val::T(Box::new(out))
+        }
+        (Val::S(k, x), Val::S(_, y)) => match (**x, **y) {
+            (TransformFn::None, _) => v,
+            (_, TransformFn::None) => under.clone(),
+            // `scale: 2` added to `scale: 1.5` is 3; accumulated it is 2.5
+            (TransformFn::Scale(a, b), TransformFn::Scale(c, d)) if !acc => Val::S(*k, Box::new(TransformFn::Scale(a * c, b * d))),
+            (TransformFn::Scale3d(a, b, z), TransformFn::Scale3d(c, d, w)) if !acc => Val::S(*k, Box::new(TransformFn::Scale3d(a * c, b * d, z * w))),
+            (a, b) => accumulate_fn(a, b).map_or(v, |f| Val::S(*k, Box::new(f))),
+        },
+        (Val::Filter(x), Val::Filter(y)) => {
+            if acc && x.0.len() == y.0.len() {
+                let summed: Option<Vec<FilterFn>> = x.0.iter().zip(&y.0).map(|(a, b)| accumulate_filter(*a, *b)).collect();
+                if let Some(list) = summed {
+                    return Val::Filter(FilterList(list));
+                }
+            }
+            Val::Filter(FilterList(x.0.iter().chain(&y.0).copied().collect()))
+        }
+        (Val::Shadows(x), Val::Shadows(y)) => Val::Shadows(x.iter().chain(y).cloned().collect()),
+        (Val::TextShadows(x), Val::TextShadows(y)) => Val::TextShadows(x.iter().chain(y).cloned().collect()),
+        _ => v,
+    }
+}
+
+/// Two transform functions of one kind summed (`accumulate`): moves and
+/// turns add up, scales add up from 1 (1.5 and 2 give 2.5). None: the
+/// kinds differ, or the kind has no sum (a matrix, a perspective).
+fn accumulate_fn(a: TransformFn, b: TransformFn) -> Option<TransformFn> {
+    use TransformFn as F;
+    Some(match (a, b) {
+        (F::Translate { x, y, x_percent, y_percent }, F::Translate { x: x1, y: y1, x_percent: xp, y_percent: yp }) => F::Translate { x: x + x1, y: y + y1, x_percent: x_percent + xp, y_percent: y_percent + yp },
+        (F::Translate3d { x, y, x_percent, y_percent, z }, F::Translate3d { x: x1, y: y1, x_percent: xp, y_percent: yp, z: z1 }) => F::Translate3d { x: x + x1, y: y + y1, x_percent: x_percent + xp, y_percent: y_percent + yp, z: z + z1 },
+        (F::Rotate(p), F::Rotate(q)) => F::Rotate(p + q),
+        (F::Rotate3d { x, y, z, degrees }, F::Rotate3d { x: x1, y: y1, z: z1, degrees: d1 }) if (x, y, z) == (x1, y1, z1) => F::Rotate3d { x, y, z, degrees: degrees + d1 },
+        (F::Scale(p, q), F::Scale(r, s)) => F::Scale(p + r - 1.0, q + s - 1.0),
+        (F::Scale3d(p, q, z), F::Scale3d(r, s, w)) => F::Scale3d(p + r - 1.0, q + s - 1.0, z + w - 1.0),
+        (F::Skew(p, q), F::Skew(r, s)) => F::Skew(p + r, q + s),
+        _ => return None,
+    })
+}
+
+/// Two filter functions of one kind summed (`accumulate`), from the value
+/// that changes nothing (`brightness(1.2)` and `brightness(1.3)` give
+/// `brightness(1.5)`). None: other kinds.
+fn accumulate_filter(a: FilterFn, b: FilterFn) -> Option<FilterFn> {
+    use FilterFn as F;
+    Some(match (a, b) {
+        (F::Blur(p), F::Blur(q)) => F::Blur(p + q),
+        (F::Brightness(p), F::Brightness(q)) => F::Brightness((p + q - 1.0).max(0.0)),
+        (F::Contrast(p), F::Contrast(q)) => F::Contrast((p + q - 1.0).max(0.0)),
+        (F::Saturate(p), F::Saturate(q)) => F::Saturate((p + q - 1.0).max(0.0)),
+        (F::Opacity(p), F::Opacity(q)) => F::Opacity((p + q - 1.0).clamp(0.0, 1.0)),
+        (F::Grayscale(p), F::Grayscale(q)) => F::Grayscale((p + q).min(1.0)),
+        (F::Sepia(p), F::Sepia(q)) => F::Sepia((p + q).min(1.0)),
+        (F::Invert(p), F::Invert(q)) => F::Invert((p + q).min(1.0)),
+        (F::HueRotate(p), F::HueRotate(q)) => F::HueRotate(p + q),
+        (F::DropShadow { dx, dy, blur, color }, F::DropShadow { dx: x, dy: y, blur: b, color: c }) => {
+            let ch = |v: u32, s: u32| (v >> s) & 0xFF;
+            F::DropShadow { dx: dx + x, dy: dy + y, blur: blur + b, color: [24, 16, 8, 0].iter().fold(0, |out, &s| out | ((ch(color, s) + ch(c, s)).min(255) << s)) }
+        }
+        _ => return None,
+    })
+}
+
 /// Interpolate in premultiplied sRGB (no dark fringes when fading from transparent).
 pub(crate) fn lerp_color(a: u32, b: u32, t: f32) -> u32 {
     let ch = |c: u32, s: u32| ((c >> s) & 0xFF) as f32 / 255.0;
@@ -1084,6 +1195,21 @@ pub struct Animation {
     forwards: bool,
     /// `animation-play-state: paused`: it keeps its place.
     paused: bool,
+    /// `animation-timeline`: auto is time; a scroll or view timeline
+    /// gives the progress (see timeline.rs).
+    timeline: Timeline,
+    /// `animation-range-start` and `-end`: the part of a scroll or view
+    /// timeline the animation runs in.
+    range: [RangeEdge; 2],
+    /// `animation-composition`.
+    composition: Composition,
+}
+
+impl Animation {
+    /// A scroll or view timeline drives it: it has no clock.
+    fn driven(&self) -> bool {
+        self.timeline != Timeline::Auto
+    }
 }
 
 /// `animation-direction`.
@@ -1097,6 +1223,11 @@ enum Direction {
 
 /// Parse an `animation` value (comma-separated list).
 pub fn parse_animations(value: &str, errors: &mut Vec<String>) -> Vec<Animation> {
+    // (the longhands the shorthand cannot hold come after a mark: see `rf_markup::join_lists`)
+    let mut sections = value.split(rf_markup::ANIMATION_EXTRAS);
+    let value = sections.next().unwrap_or_default();
+    let extras: Vec<Vec<&str>> = sections.map(split_top).collect();
+    let extra = |k: usize, i: usize| extras.get(k).filter(|l| !l.is_empty()).map_or(rf_markup::ANIMATION_RESET_DEFAULTS[k], |l| l[i % l.len()]);
     let Some(l) = lists("animation", value) else {
         errors.push(format!("animation: '{value}' cannot be read; write name duration [easing] [delay] [count] [direction] [fill-mode], ..."));
         return Vec::new();
@@ -1122,8 +1253,27 @@ pub fn parse_animations(value: &str, errors: &mut Vec<String>) -> Vec<Animation>
             errors.push(format!("animation: '{name}' has a value that cannot be read"));
             continue;
         };
-        if name != "none" && !name.is_empty() && duration > 0.0 {
+        let composition = Composition::parse(extra(0, i)).unwrap_or_else(|| {
+            errors.push(format!("animation-composition: '{}' is not replace, add or accumulate", extra(0, i)));
+            Composition::Replace
+        });
+        let timeline = Timeline::parse(extra(1, i)).unwrap_or_else(|| {
+            errors.push(format!("animation-timeline: '{}' is not auto, none, scroll(), view() or a name like --name", extra(1, i)));
+            Timeline::Auto
+        });
+        let edge = |k: usize, end: bool, errors: &mut Vec<String>| {
+            RangeEdge::parse(extra(k, i), end).unwrap_or_else(|| {
+                errors.push(format!("animation-range: '{}' is not normal, a length, a percentage or a range name with one", extra(k, i)));
+                RangeEdge::NORMAL
+            })
+        };
+        let range = [edge(2, false, errors), edge(3, true, errors)];
+        // (on a scroll or view timeline the range gives the length, not the duration)
+        if name != "none" && !name.is_empty() && (duration > 0.0 || timeline != Timeline::Auto) {
             out.push(Animation {
+                timeline,
+                range,
+                composition,
                 name: name.to_string(),
                 duration,
                 delay,
@@ -1150,6 +1300,38 @@ enum Phase {
 }
 
 impl Animation {
+    /// Where an animation on a scroll or view timeline is at `progress`
+    /// of its range (see timeline.rs: below 0 before it, above 1 after
+    /// it; None: the timeline is not active). The delay does not count;
+    /// the iterations share the range. It never needs a frame of its own.
+    fn driven_phase(&self, progress: Option<f32>) -> Phase {
+        let Some(p) = progress else { return Phase::Over };
+        let count = self.count.unwrap_or(1.0).max(0.0);
+        let reversed = |whole: f64| match self.direction {
+            Direction::Normal => false,
+            Direction::Reverse => true,
+            Direction::Alternate => (whole as i64) % 2 == 1,
+            Direction::AlternateReverse => (whole as i64) % 2 == 0,
+        };
+        let (whole, at) = if p < 0.0 {
+            if !self.backwards {
+                return Phase::Over;
+            }
+            (0.0, 0.0)
+        } else if p > 1.0 && !self.forwards {
+            return Phase::Over;
+        } else if p >= 1.0 || count == 0.0 {
+            // (the end of the range is still in it: the last keyframe shows)
+            let last = if count == 0.0 { 0.0 } else if count.fract() == 0.0 { 1.0 } else { count.fract() };
+            ((count.ceil() - 1.0).max(0.0), last)
+        } else {
+            let iteration = p as f64 * count;
+            (iteration.floor(), iteration.fract())
+        };
+        let at = if reversed(whole) { 1.0 - at } else { at };
+        Phase::At { p: at as f32, finished: true }
+    }
+
     fn phase(&self, local: f64) -> Phase {
         let local = local - self.delay;
         let reversed = |whole: f64| match self.direction {
@@ -1293,6 +1475,11 @@ pub(crate) struct Animator {
     /// layer) during a transition with `allow-discrete`: they show until
     /// then.
     holds: HashMap<NodeId, Holds>,
+    /// The nodes with an animation on a scroll or view timeline (see
+    /// timeline.rs), and a number that changes when that set or one of
+    /// their lists changes.
+    driven: rf_util::FastSet<NodeId>,
+    driven_version: u64,
 }
 
 /// What a node that was hidden keeps until its transition ends: the
@@ -1332,6 +1519,21 @@ struct Playing {
     value: Arc<str>,
     list: Arc<Vec<Animation>>,
     clocks: Vec<Clock>,
+    /// The progress of each animation on a scroll or view timeline (see
+    /// [`Animation::driven_phase`]); None for the others and until the
+    /// first look at the timeline.
+    progress: Vec<Option<f32>>,
+    /// An animation of the list runs on time: the node is one of
+    /// [`Animator::active`]. A node with only scroll-driven animations is
+    /// styled again only when a progress changes.
+    timed: bool,
+}
+
+impl Playing {
+    fn new(value: Arc<str>, list: Arc<Vec<Animation>>, now: f64) -> Playing {
+        let n = list.len();
+        Playing { value, timed: list.iter().any(|a| !a.driven()), list, clocks: vec![Clock { start: now, paused: None }; n], progress: vec![None; n] }
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -1655,15 +1857,15 @@ impl Animator {
         env: KeyframeEnv,
         errors: &mut Vec<String>,
     ) -> Running {
-        let (list, played) = self.playing_list(node, value, now, errors);
-        let base = cs.clone();
+        let (list, played, progress) = self.playing_list(node, value, now, errors);
         let mut running = Running::default();
-        for (a, &played) in list.iter().zip(&played) {
+        for (i, (a, &played)) in list.iter().zip(&played).enumerate() {
             let Some(kf) = keyframes.get(&a.name) else {
                 errors.push(format!("animation: no @keyframes named '{}'", a.name));
                 continue;
             };
-            let (p, finished) = match a.phase(played) {
+            let phase = if a.driven() { a.driven_phase(progress.get(i).copied().flatten()) } else { a.phase(played) };
+            let (p, finished) = match phase {
                 Phase::Waiting => {
                     running.any |= !a.paused;
                     continue;
@@ -1673,7 +1875,7 @@ impl Animator {
             };
             running.any |= !finished;
             let mut fields = Running::default();
-            apply_keyframes(cs, &base, kf, p, a.easing, env, &mut fields);
+            apply_keyframes(cs, kf, p, a.easing, a.composition, env, &mut fields);
             running.layout |= fields.layout;
             running.transform |= fields.transform && !finished;
             running.origin |= fields.origin;
@@ -1682,9 +1884,10 @@ impl Animator {
         running
     }
 
-    /// The node's animations (`value`) and how long each has played: a new
-    /// value starts them now, unless only their play states changed.
-    fn playing_list(&mut self, node: NodeId, value: &Arc<str>, now: f64, errors: &mut Vec<String>) -> (Arc<Vec<Animation>>, Vec<f64>) {
+    /// The node's animations (`value`), how long each has played and the
+    /// progress of each on its scroll or view timeline: a new value starts
+    /// them now, unless only their play states changed.
+    fn playing_list(&mut self, node: NodeId, value: &Arc<str>, now: f64, errors: &mut Vec<String>) -> (Arc<Vec<Animation>>, Vec<f64>, Vec<Option<f32>>) {
         let list = match self.parsed_animations.get(value) {
             Some(l) => l.clone(),
             None => {
@@ -1693,18 +1896,20 @@ impl Animator {
                 l
             }
         };
-        let fresh = || Playing { value: value.clone(), list: list.clone(), clocks: vec![Clock { start: now, paused: None }; list.len()] };
-        if !self.playing.contains_key(&node) {
-            self.started += 1;
+        let fresh = !self.playing.contains_key(&node);
+        if fresh {
+            self.playing.insert(node, Playing::new(value.clone(), list.clone(), now));
+            self.started += list.iter().any(|a| !a.driven()) as u64;
         }
-        let p = self.playing.entry(node).or_insert_with(fresh);
+        let p = self.playing.get_mut(&node).expect("just put in");
+        let mut list_changed = fresh;
         if p.value != *value {
             // As in CSS, an animation is known by its name: one that was in
             // the list goes on with its clock (a new duration, delay or play
             // state does not start it again); a new name starts now.
             let mut used = vec![false; p.list.len()];
             let mut began = false;
-            let clocks = list
+            let (clocks, progress): (Vec<Clock>, Vec<Option<f32>>) = list
                 .iter()
                 .enumerate()
                 .map(|(j, a)| {
@@ -1712,17 +1917,32 @@ impl Animator {
                     match (j < p.list.len() && same(j)).then_some(j).or_else(|| (0..p.list.len()).find(|&k| same(k))) {
                         Some(k) => {
                             used[k] = true;
-                            p.clocks[k]
+                            // (another timeline or range: its progress is looked at again)
+                            let keep = p.list[k].timeline == a.timeline && p.list[k].range == a.range;
+                            (p.clocks[k], if keep { p.progress[k] } else { None })
                         }
                         None => {
-                            began = true;
-                            Clock { start: now, paused: None }
+                            began |= !a.driven();
+                            (Clock { start: now, paused: None }, None)
                         }
                     }
                 })
-                .collect();
-            (p.value, p.list, p.clocks) = (value.clone(), list.clone(), clocks);
+                .unzip();
+            p.timed = list.iter().any(|a| !a.driven());
+            (p.value, p.list, p.clocks, p.progress) = (value.clone(), list.clone(), clocks, progress);
             self.started += began as u64;
+            list_changed = true;
+        }
+        if list_changed {
+            let driven = list.iter().any(Animation::driven);
+            if driven || self.driven.contains(&node) {
+                self.driven_version += 1;
+            }
+            if driven {
+                self.driven.insert(node);
+            } else if !self.driven.is_empty() {
+                self.driven.remove(&node);
+            }
         }
         let played = list
             .iter()
@@ -1736,7 +1956,40 @@ impl Animator {
                 c.paused.unwrap_or(now) - c.start
             })
             .collect();
-        (list, played)
+        // (no copy for the many nodes with animations on time only)
+        let progress = if self.driven.contains(&node) { p.progress.clone() } else { Vec::new() };
+        (list, played, progress)
+    }
+
+    /// Some node has an animation on a scroll or view timeline.
+    pub fn has_driven(&self) -> bool {
+        !self.driven.is_empty()
+    }
+
+    /// Changes when a node gets or loses an animation on a scroll or view
+    /// timeline, or such a node gets another list.
+    pub fn driven_version(&self) -> u64 {
+        self.driven_version
+    }
+
+    /// The nodes with an animation on a scroll or view timeline, with the
+    /// timeline and range of each animation of the list (auto for the
+    /// ones that run on time).
+    pub fn driven(&self) -> impl Iterator<Item = (NodeId, crate::timeline::Driven)> + '_ {
+        self.driven.iter().filter_map(|n| Some((*n, self.playing.get(n)?.list.iter().map(|a| (a.timeline.clone(), a.range)).collect())))
+    }
+
+    /// Set the progress of each animation of `node` (see
+    /// [`Animation::driven_phase`]). True when one changed: the node must
+    /// be styled again.
+    pub fn set_progress(&mut self, node: NodeId, progress: Vec<Option<f32>>) -> bool {
+        match self.playing.get_mut(&node) {
+            Some(p) if p.progress != progress && p.progress.len() == progress.len() => {
+                p.progress = progress;
+                true
+            }
+            _ => false,
+        }
     }
 
     /// The typed custom properties of `node` that move now, from a
@@ -1807,8 +2060,8 @@ impl Animator {
         }
         // keyframes that set a typed custom property
         if let Some(value) = input.animation {
-            let (list, played) = self.playing_list(node, value, now, errors);
-            for (a, &played) in list.iter().zip(&played) {
+            let (list, played, progress) = self.playing_list(node, value, now, errors);
+            for (i, (a, &played)) in list.iter().zip(&played).enumerate() {
                 let Some(kf) = input.keyframes.get(&a.name) else { continue };
                 let mut names: Vec<&str> = kf.frames.iter().flat_map(|(_, decls)| decls).filter(|d| typed_of(&d.name).is_some()).map(|d| d.name.as_str()).collect();
                 if names.is_empty() {
@@ -1816,7 +2069,7 @@ impl Animator {
                 }
                 names.sort_unstable();
                 names.dedup();
-                let p = match a.phase(played) {
+                let p = match if a.driven() { a.driven_phase(progress.get(i).copied().flatten()) } else { a.phase(played) } {
                     Phase::Waiting | Phase::Over => continue,
                     Phase::At { p, finished } => {
                         running |= !finished && !a.paused;
@@ -1849,7 +2102,8 @@ impl Animator {
     /// changed: an opacity, transform or filter transition restyles one
     /// node per frame.)
     pub fn active(&self) -> impl Iterator<Item = NodeId> + '_ {
-        self.tracks.keys().chain(self.playing.keys()).chain(self.var_tracks.keys()).chain(self.holds.keys()).copied()
+        // (a node with only scroll-driven animations is not: see `Playing::timed`)
+        self.tracks.keys().chain(self.playing.iter().filter(|(_, p)| p.timed).map(|(n, _)| n)).chain(self.var_tracks.keys()).chain(self.holds.keys()).copied()
     }
 
     /// Something of `node` still moves at `now`: a transition, keyframes
@@ -1868,6 +2122,7 @@ impl Animator {
         self.playing.get(&node).is_some_and(|p| {
             p.list.iter().zip(&p.clocks).any(|(a, c)| {
                 !a.paused
+                    && !a.driven()
                     && match a.phase(now - c.start) {
                         Phase::Waiting => true,
                         Phase::Over => false,
@@ -1879,7 +2134,7 @@ impl Animator {
 
     /// `node` is one of [`Animator::active`].
     pub fn is_active(&self, node: NodeId) -> bool {
-        self.tracks.contains_key(&node) || self.playing.contains_key(&node) || self.var_tracks.contains_key(&node) || self.holds.contains_key(&node)
+        self.tracks.contains_key(&node) || self.playing.get(&node).is_some_and(|p| p.timed) || self.var_tracks.contains_key(&node) || self.holds.contains_key(&node)
     }
 
     /// Some node has transitions: whether a node was shown before decides
@@ -1896,7 +2151,7 @@ impl Animator {
 
     /// No node moves.
     pub fn is_idle(&self) -> bool {
-        self.tracks.is_empty() && self.playing.is_empty() && self.var_tracks.is_empty() && self.holds.is_empty()
+        self.tracks.is_empty() && self.var_tracks.is_empty() && self.holds.is_empty() && (self.playing.len() == self.driven.len() && self.playing.values().all(|p| !p.timed))
     }
 
     /// A number that changes when a node that did not move begins to (a
@@ -1914,8 +2169,8 @@ impl Animator {
 
     pub fn stop_animations(&mut self, node: NodeId) {
         // (most nodes never had one: no hashing then)
-        if !self.playing.is_empty() {
-            self.playing.remove(&node);
+        if !self.playing.is_empty() && self.playing.remove(&node).is_some() && self.driven.remove(&node) {
+            self.driven_version += 1;
         }
     }
 
@@ -1976,6 +2231,7 @@ impl Animator {
         self.tracks.retain(|n, _| alive(*n));
         self.holds.retain(|n, _| alive(*n));
         self.playing.retain(|n, _| alive(*n));
+        self.driven.retain(|n| alive(*n));
         self.var_targets.retain(|n, _| alive(*n));
         self.var_tracks.retain(|n, _| alive(*n));
     }
@@ -2024,7 +2280,8 @@ impl Animator {
             }
         }
         for (&node, p) in &self.playing {
-            for (a, c) in p.list.iter().zip(&p.clocks) {
+            // (an animation on a scroll or view timeline has no clock: left out)
+            for (a, c) in p.list.iter().zip(&p.clocks).filter(|(a, _)| !a.driven()) {
                 let elapsed = c.paused.unwrap_or(now) - c.start;
                 let kf = keyframes.get(&a.name);
                 let mut properties: Vec<String> = kf.map(|k| k.frames.iter().flat_map(|(_, ds)| ds).map(|d| d.name.clone()).collect()).unwrap_or_default();
@@ -2264,8 +2521,12 @@ impl crate::Ui {
 }
 
 /// Set every property the keyframes mention to its value at progress `p`.
-/// A property missing from the first or last frame uses the node's own value there.
-fn apply_keyframes(cs: &mut ComputedStyle, base: &ComputedStyle, kf: &rf_markup::Keyframes, p: f32, easing: Easing, env: KeyframeEnv, running: &mut Running) {
+/// A property missing from the first or last frame uses the value under
+/// the animation there: the node's own, or what the animations before
+/// this one in the list made of it. `composition` joins each keyframe
+/// value with that value (`animation-composition`).
+#[allow(clippy::too_many_arguments)]
+fn apply_keyframes(cs: &mut ComputedStyle, kf: &rf_markup::Keyframes, p: f32, easing: Easing, composition: Composition, env: KeyframeEnv, running: &mut Running) {
     // The fields the keyframes mention, in the order of `FIELDS`: the
     // transform is set before its origin, however the frames list them.
     let mut fields: Vec<usize> = kf.frames.iter().flat_map(|(_, decls)| decls).filter_map(|d| FIELDS.iter().position(|x| x.name == d.name)).collect();
@@ -2273,7 +2534,7 @@ fn apply_keyframes(cs: &mut ComputedStyle, base: &ComputedStyle, kf: &rf_markup:
     fields.dedup();
     for f in fields {
         let name = FIELDS[f].name;
-        let own = (FIELDS[f].get)(base);
+        let own = (FIELDS[f].get)(cs);
         let vars = env.vars;
         let env = if name == "font-size" { env.font_size } else { env.node };
         // (a value with `var()` is read with the node's variables; one that
@@ -2283,7 +2544,7 @@ fn apply_keyframes(cs: &mut ComputedStyle, base: &ComputedStyle, kf: &rf_markup:
             None => None,
         };
         // (offset, value) of this property in every frame that sets it
-        let mut points: Vec<(f32, Val)> = kf.frames.iter().filter_map(|(o, ds)| ds.iter().rev().find(|x| x.name == name).and_then(|x| read(&x.value)).map(|v| (*o, v))).collect();
+        let mut points: Vec<(f32, Val)> = kf.frames.iter().filter_map(|(o, ds)| ds.iter().rev().find(|x| x.name == name).and_then(|x| read(&x.value)).map(|v| (*o, composite(&own, v, composition)))).collect();
         if points.first().is_none_or(|x| x.0 > 0.0) {
             points.insert(0, (0.0, own.clone()));
         }

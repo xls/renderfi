@@ -851,6 +851,11 @@ pub(crate) struct FrameState {
     /// boxes moved on screen without a new layout.
     pub(crate) style_moved: bool,
     pub(crate) animator: Animator,
+    /// The named timelines nodes declare (`scroll-timeline`,
+    /// `view-timeline`, `timeline-scope`): nearly no node has one.
+    pub(crate) timelines: FastMap<NodeId, crate::timeline::Declared>,
+    /// Counts the changes of `timelines`.
+    pub(crate) timelines_version: u64,
     /// The layouts on the side that measured sizes sliding to `auto` (for
     /// the tests: a slide is measured when it starts and when its content
     /// changes, not in every frame).
@@ -970,7 +975,7 @@ pub(crate) struct FrameState {
 }
 
 /// `node` is inside `ancestor` (and is not it).
-fn is_below(ctx: &Context, node: NodeId, ancestor: NodeId) -> bool {
+pub(crate) fn is_below(ctx: &Context, node: NodeId, ancestor: NodeId) -> bool {
     let mut up = ctx.node(node).and_then(|n| n.parent);
     while let Some(a) = up {
         if a == ancestor {
@@ -1059,7 +1064,7 @@ fn split_shorthand(ctx: &Context, node: NodeId, name: &str, value: &str) -> Opti
 /// The properties `style_node` reads for every node (see there). The
 /// longhands of `transition` and of `animation` share a place each: it
 /// says that one is set (their defaults are not read).
-const OWN_PROPS: [Atom; 10] = [atoms::TRANSITION, atoms::ANIMATION, atoms::CURSOR, atoms::INERT, atoms::POINTER_EVENTS, atoms::DISABLED, atoms::MODAL, atoms::TRANSITION_PROPERTY, atoms::ANIMATION_NAME, atoms::TOP_LAYER];
+const OWN_PROPS: [Atom; 11] = [atoms::TRANSITION, atoms::ANIMATION, atoms::CURSOR, atoms::INERT, atoms::POINTER_EVENTS, atoms::DISABLED, atoms::MODAL, atoms::TRANSITION_PROPERTY, atoms::ANIMATION_NAME, atoms::TOP_LAYER, atoms::SCROLL_TIMELINE_NAME];
 const OWN_TRANSITION: usize = 0;
 const OWN_ANIMATION: usize = 1;
 const OWN_CURSOR: usize = 2;
@@ -1070,11 +1075,14 @@ const OWN_MODAL: usize = 6;
 const OWN_TRANSITION_PARTS: usize = 7;
 const OWN_ANIMATION_PARTS: usize = 8;
 const OWN_TOP_LAYER: usize = 9;
+/// The properties of named timelines (`scroll-timeline-name`,
+/// `view-timeline-name`, `timeline-scope`, ...): nearly no node has one.
+const OWN_TIMELINES: usize = 10;
 
 /// The longhands of `transition`, in the order of `rf_markup::TRANSITION_LONGHANDS`.
 const TRANSITION_PARTS: [Atom; 5] = [atoms::TRANSITION_PROPERTY, atoms::TRANSITION_DURATION, atoms::TRANSITION_TIMING_FUNCTION, atoms::TRANSITION_DELAY, atoms::TRANSITION_BEHAVIOR];
-/// The longhands of `animation`, in the order of `rf_markup::ANIMATION_LONGHANDS`.
-const ANIMATION_PARTS: [Atom; 8] = [
+/// The longhands of `animation`, in the order of `rf_markup::ANIMATION_ALL`.
+const ANIMATION_PARTS: [Atom; 12] = [
     atoms::ANIMATION_DURATION,
     atoms::ANIMATION_TIMING_FUNCTION,
     atoms::ANIMATION_DELAY,
@@ -1083,6 +1091,10 @@ const ANIMATION_PARTS: [Atom; 8] = [
     atoms::ANIMATION_FILL_MODE,
     atoms::ANIMATION_PLAY_STATE,
     atoms::ANIMATION_NAME,
+    atoms::ANIMATION_COMPOSITION,
+    atoms::ANIMATION_TIMELINE,
+    atoms::ANIMATION_RANGE_START,
+    atoms::ANIMATION_RANGE_END,
 ];
 
 /// The node's `transition` (or `animation`) value: the property, put
@@ -1096,7 +1108,7 @@ fn motion(transition: bool, base: Option<&Value>, parts: bool, values: &[(Atom, 
     if !parts {
         return base.cloned();
     }
-    let (atoms, names): (&[Atom], &[&str]) = if transition { (&TRANSITION_PARTS, &rf_markup::TRANSITION_LONGHANDS) } else { (&ANIMATION_PARTS, &rf_markup::ANIMATION_LONGHANDS) };
+    let (atoms, names): (&[Atom], &[&str]) = if transition { (&TRANSITION_PARTS, &rf_markup::TRANSITION_LONGHANDS) } else { (&ANIMATION_PARTS, &rf_markup::ANIMATION_ALL) };
     let mut set: Vec<(&str, &str)> = Vec::new();
     for (a, v) in values.iter().chain(node_props) {
         if let (Some(i), Value::String(text)) = (atoms.iter().position(|x| x == a), v)
@@ -1155,7 +1167,12 @@ fn own_prop(a: Atom) -> Option<usize> {
         | atoms::ANIMATION_ITERATION_COUNT
         | atoms::ANIMATION_DIRECTION
         | atoms::ANIMATION_FILL_MODE
-        | atoms::ANIMATION_PLAY_STATE => OWN_ANIMATION_PARTS,
+        | atoms::ANIMATION_PLAY_STATE
+        | atoms::ANIMATION_COMPOSITION
+        | atoms::ANIMATION_TIMELINE
+        | atoms::ANIMATION_RANGE_START
+        | atoms::ANIMATION_RANGE_END => OWN_ANIMATION_PARTS,
+        atoms::SCROLL_TIMELINE_NAME | atoms::SCROLL_TIMELINE_AXIS | atoms::VIEW_TIMELINE_NAME | atoms::VIEW_TIMELINE_AXIS | atoms::VIEW_TIMELINE_INSET | atoms::TIMELINE_SCOPE => OWN_TIMELINES,
         _ => return None,
     })
 }
@@ -5387,6 +5404,23 @@ impl FrameState {
         // set on the node, else CSS, else the node type's own default
         let important_value = |a: Atom| values[important..].iter().rev().find(|(x, _)| *x == a).map(|(_, v)| v.clone());
         let explicit = |a: Atom| important_value(a).or_else(|| ctx.get_set(id, a).cloned()).or_else(|| lookup(a)).or_else(|| ctx.type_default(id, a));
+        // named timelines (nearly no node declares one)
+        if own[OWN_TIMELINES].is_some() || (!self.timelines.is_empty() && self.timelines.contains_key(&id)) {
+            let text = |a: Atom| match explicit(a) {
+                Some(Value::String(s)) if !s.trim().is_empty() => Some(s.to_string()),
+                _ => None,
+            };
+            let declared = crate::timeline::Declared::parse(text, &mut pass.warnings);
+            let old = self.timelines.get(&id);
+            if old != Some(&declared) && !(old.is_none() && declared.is_empty()) {
+                self.timelines_version += 1;
+                if declared.is_empty() {
+                    self.timelines.remove(&id);
+                } else {
+                    self.timelines.insert(id, declared);
+                }
+            }
+        }
         let now = pass.inputs.now;
         let (mut transform_animating, mut origin_animated, mut layout_animating) = (false, false, false);
         let no_transform = cs.paint.transform.is_none();
@@ -6113,6 +6147,13 @@ impl FrameState {
         let nodes = self.count;
         if self.animator.len() > 2 * nodes + 64 {
             self.animator.prune(|n| ctx.node(n).is_some());
+        }
+        if !self.timelines.is_empty() {
+            let before = self.timelines.len();
+            self.timelines.retain(|n, _| ctx.node(*n).is_some());
+            if self.timelines.len() != before {
+                self.timelines_version += 1;
+            }
         }
         let viewport = L::Size { width: L::AvailableSpace::Definite(width), height: L::AvailableSpace::Definite(height) };
         // Which nodes need a new layout: new ones, ones with a changed

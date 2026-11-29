@@ -1879,6 +1879,51 @@ A transition that runs is shown over an animation of the same property (the CSS 
 .pulse.stopped { animation-play-state: paused }
 ```
 
+#### Scroll-driven animations
+
+`animation-timeline` lets the scroll position drive an animation instead of the clock (CSS Scroll-driven Animations). The keyframes are the same. No code runs per frame.
+
+- `scroll()` follows the scroll position of a scroll container: `scroll(nearest)` (the default) is the nearest one above the node, `scroll(root)` the root node, `scroll(self)` the node itself. The axis is `block` (the default, down), `inline` (across), `x` or `y`: `scroll(root x)`. 0% is the top, 100% is the end of the scroll range.
+- `view()` follows where the node is in the scroll port of the nearest scroll container above it. At 0% its start edge comes in at the end of the port. At 100% its end edge goes out at the start. This is the range `cover`. `view(x)` takes the other axis. `view(20px 10%)` makes the port smaller at its start and its end. The default inset is `auto`: the `scroll-padding`.
+- A name (`--list`) uses a timeline that a node declares. `scroll-timeline: --list [axis]` follows the node's own scroll position. `view-timeline: --card [axis] [inset]` follows where the node is in its scroll container. The longhands are `scroll-timeline-name`, `scroll-timeline-axis`, `view-timeline-name`, `view-timeline-axis` and `view-timeline-inset`. The node itself and the nodes inside it see the name. `timeline-scope` on a node above (`timeline-scope: --card`, or `all`) shows a name to its whole subtree, so a sibling can use it.
+- `animation-range: start [end]` picks the part of the timeline the animation runs in. An edge is one of these:
+  - `normal`: the start or the end of the whole timeline.
+  - A length or a percentage of the whole timeline.
+  - A part of a view timeline, with an optional length or percentage: `cover`, `contain`, `entry`, `exit`, `entry-crossing` or `exit-crossing`.
+
+  In `contain` the node is all in the port, or fills it. In `entry` it comes in, in `exit` it goes out. In `entry-crossing` and `exit-crossing` its start edge or its end edge crosses the port. `animation-range: entry` is `entry 0%` to `entry 100%`. `animation-range: entry 20% exit 80%` starts in one part and ends in another. The longhands are `animation-range-start` and `animation-range-end`.
+
+The animation has no duration of its own. The range is its length, and the iterations share it. `animation-delay` does not count. Before and after the range the animation has no effect. `animation-fill-mode` can keep the first or the last keyframe there. The end of the range still shows the last keyframe. A timeline can be not active: no scroll container, nothing to scroll on that axis, an unknown name, or `none`. Then the animation has no effect.
+
+`animation-timeline`, `animation-range` and `animation-composition` are not part of the `animation` shorthand, as on the web. `animation` sets them back to their first values (`auto`, `normal`, `replace`). So write them after the shorthand:
+
+```css
+@keyframes grow { from { transform: scaleX(0) } to { transform: scaleX(1) } }
+@keyframes appear { from { opacity: 0; translate: 0 40px } to { opacity: 1; translate: 0 0 } }
+.progress { transform-origin: left; animation: grow linear; animation-timeline: scroll(root) }
+.card { animation: appear ease-out both; animation-timeline: view(); animation-range: entry 0% entry 100% }
+.gallery { overflow: auto; scroll-timeline: --gallery x }
+.gallery-dots { animation: grow linear; animation-timeline: --gallery }
+```
+
+The progress is worked out after each update in which a scroll position moved or something was laid out. Only a node whose progress changed is styled again. While nothing scrolls, nothing is done. A node before or after its range keeps one value. So a card far out of view costs nothing while the list scrolls. `ui.is_animating()` stays false for such an animation: it needs no frames of its own. The timelines use the places of the layout boxes. A `transform` on the subject or above it does not move its view timeline, as on the web. The tools' list of animations (`ui.animations()`) leaves scroll-driven animations out.
+
+#### Composition
+
+`animation-composition: replace | add | accumulate` has one value per animation. It says how the keyframes join the value under the animation. That value is the node's own value, or what the animations before this one in the list made of it.
+
+- `replace` (the default): the keyframes' value.
+- `add`: the two together. Numbers, lengths and colors are summed. A `transform` list is the list under it, then the keyframes' list. So `translateX(10px)` under `rotate(45deg)` gives `translateX(10px) rotate(45deg)`. `scale` multiplies. A `filter` list and the shadows are joined the same way.
+- `accumulate`: if both lists have the same functions, function by function. Moves and turns are summed, scales from 1: `scale(1.5)` with `scale(2)` gives `scale(2.5)`, where `add` gives `scale(3)`. Lists with other functions are added.
+
+A keyframe that is left out (no `from`, say) is the value under the animation. Values that cannot be summed (a shape, a picture, a keyword) are replaced. A transform list holds six functions: a sum with more is replaced.
+
+```css
+@keyframes nudge { from, to { transform: translateX(8px) } }
+@keyframes spin { to { rotate: 360deg } }
+.icon { transform: scale(1.2); animation: nudge 300ms, spin 2s linear infinite; animation-composition: add }
+```
+
 ### View transitions
 
 A view transition morphs the whole window from one state to the next, like `document.startViewTransition()` of the web. The app makes its change inside `ui.start_view_transition` (C: `rfStartViewTransition`, then the change):
