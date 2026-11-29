@@ -1,6 +1,6 @@
 # Reactive state: signals in the core
 
-Status: **design, for approval**. Nothing here is built yet. 2026-11-29.
+Status: **approved, being built**. The decisions on the open questions are in part 9. 2026-11-29.
 
 ## The question and the answer
 
@@ -110,7 +110,7 @@ Braces in **text content** become bindings too, as in JSX:
 <text>Hello {user.name}, you have {inbox.length} new mails.</text>
 ```
 
-The text compiles to one string expression. A literal brace is written `&#123;`. (Today braces in text content are plain text outside component templates; this is a change, see the open questions.)
+The text compiles to one string expression. A literal brace is written `&#123;`. (Today braces in text content are plain text outside component templates; this is a change, see the decisions in part 9.)
 
 ### Small computed expressions
 
@@ -445,18 +445,26 @@ For the `port-web-app` skill:
 | Writes that apply at once (today's `set_data`) | Rejected for dependents: a value written many times sets its properties many times, and computeds can see half-updated inputs. The value itself is stored at once. |
 | Signals as objects owned by code (SolidJS `createSignal`) | Paths are kept: markup names them, every language and tool sees the same names, the inspector can list them. Typed handles give code the speed of an object. |
 
-## 9. Open questions for you
+## 9. Decisions
 
-1. **Braces in text content.** Make `<text>Hello {name}</text>` a binding (as JSX), with `&#123;` for a literal brace? This changes the meaning of existing text. Recommendation: yes.
-2. **Assignment handlers.** Allow the one form `on-click={open = !open}`? It is the only write from markup besides `bind`. Recommendation: yes, with `writePaths` for sandboxed documents.
-3. **List aggregates.** Add `count(todos, "done")` and `sum(cart, "price")`? Done simply they are O(rows) per change; done well they need incremental sums. Recommendation: not in the first step; use a computed in code or an rf-store query.
-4. **Errors of bound properties.** With the flush, `set_data` cannot return them; they become warnings. Is that acceptable? Recommendation: yes.
-5. **Built-in environment signals.** Should the core publish read-only `env.dark`, `env.reduced_motion`, `env.locale`, `env.width` for expressions (SwiftUI's `@Environment`)? Recommendation: yes, a small fixed set; CSS media queries stay for styles.
-6. **Watch delivery.** Callback and queue both, or only one? Recommendation: both, chosen by the info struct (callbacks for Rust, C++, Swift; the queue for hosts that prefer polling).
-7. **Class and style shortcuts.** Add `class:done={item.done}` (Svelte) besides `class={...}` with a ternary? Recommendation: later, if ports ask for it.
-8. **Name.** Keep "data" in the API (`set_data`, `rfWriteSignals`) or say "signal" everywhere? Recommendation: "signal" in new names, `set_data` kept as the short untyped write.
+The open questions of the first draft are decided (2026-11-29). The text above is read with these decisions; where they differ, the decision wins.
 
-## Steps to build it (after approval)
+1. **Braces in text content are bindings**: `<text>Hello {name}</text>`, as in JSX. A literal brace is `&#123;` (and `&#125;`). Existing text with literal braces is migrated.
+2. **One-line assignment handlers**: `on-click={open = !open}` is allowed. In a sandboxed document it writes only the paths of `writePaths`.
+3. **List aggregates are in the first version**: `len(list)`, `count(list, "field")` (rows where the field is truthy), `sum(list, "field")`, `min(list, "field")`, `max(list, "field")`, `any(list, "field")`, `all(list, "field")`. The set of built-ins is small and fixed. An aggregate is O(rows) when the list changes, and is not evaluated at other times.
+4. **Errors of bound properties are warnings.** The warning names the signal path and the node. When the path has no value, it suggests the nearest path that exists (`rf_util::suggest`, by edit distance).
+5. **Built-in read-only signals**: `env.dark`, `env.reduced_motion`, `env.locale`, `env.width`, `env.height`. The core writes them; a write by an app or by markup is an error.
+6. **Watches are callbacks in every binding.** The queue (`rfNextSignalChange`) is only how C and polling hosts get the changes of the same watch: a watch with no callback queues them.
+7. **No `class:` syntax.** Expressions in `class` cover it, also with the array form of React helpers: `class={["row", done && "done"]}`. Falsy items are dropped, the others are joined with a space.
+8. **The name is "signal".** `set_data` and `set_list` stay as the short untyped writes.
+
+More rules, from the same review:
+
+- **The expression language is a strict subset of JavaScript.** Every expression that is valid here means the same in JavaScript (with the built-ins as functions). So the calls `len`, `count` and the others are functions, and there is no `bind` or other new operator inside an expression (`{bind path}` is a form of the attribute, not an expression).
+- **Tools show signals.** The tree text dump, the inspector and rf-inspect list the signals, their values and their readers (who depends on what), so a person or an agent can see why something did or did not update.
+- **One concept per need.** There is no second way to do the same thing, unless it is the web's way.
+
+## Steps to build it
 
 1. Signal table, ids, dependents, the flush in `update`; `set_data`, `set_list`, `bind` on top; stats; the random test.
 2. The expression parser and evaluator; expressions in attributes and text; computeds; sandbox limits and the fuzz test.
