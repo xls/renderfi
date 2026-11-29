@@ -1029,7 +1029,8 @@ impl Ui {
     /// is drawn fresh each frame instead of being kept in caches.
     pub fn set_drawing(&mut self, name: &str, drawing: &canvas::Drawing) {
         let volatile = self.drawings.contains_key(name);
-        self.drawings.insert(name.to_string(), canvas::Prepared::new(drawing, volatile));
+        let prepared = canvas::Prepared::replacing(drawing, volatile, self.drawings.get(name));
+        self.drawings.insert(name.to_string(), prepared);
         if volatile {
             // the canvases that show it are known
             self.frame.repaint_outside();

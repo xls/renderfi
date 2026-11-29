@@ -2362,7 +2362,14 @@ A plugin adds widget types, providers and functions (guide:
   There is no wgpu: each backend is thin. The API-neutral work lives once in
   `rf-render::gpu`: display list → instanced quads (rounded rects and borders
   drawn with SDF in the shader), glyph and path atlases (rasterized by
-  fatmap, uploaded), and clips. A backend only uploads and draws. UI shaders
+  fatmap, uploaded), and clips. A backend only uploads and draws. A
+  volatile path (a live chart, a canvas drawing set again, a wire being
+  dragged) with a stroke of one color is not rasterized at all: each
+  straight piece of it is one instance (`KIND_LINE`), and the shader
+  covers each pixel from its distance to the stroke, with the joins and
+  caps (`rf-render/src/lines.rs`, which is also the CPU reference of that
+  math). A line that changes in every frame then costs its instances, no
+  sprite and no atlas upload. UI shaders
   are written once in GLSL, compiled to SPIR-V offline (`.spv` files are
   checked in), and translated to HLSL for D3D12 (`shaders/hlsl/`), MSL for
   Metal (`shaders/msl/`) and WGSL for WebGPU (`shaders/wgsl/`) by our own
