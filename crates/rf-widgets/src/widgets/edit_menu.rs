@@ -146,6 +146,7 @@ impl Widgets {
         }
         let Some(target) = EditTarget::at(ui, x, y) else { return Ok(()) };
         // plain text: only Copy and Select All
+        #[cfg_attr(not(feature = "code-editor"), allow(unused_mut))]
         let mut commands: Vec<MenuCommand> = if matches!(target, EditTarget::Text(..)) { vec![EditCommand::Copy, EditCommand::SelectAll] } else { EditCommand::ALL.to_vec() }.into_iter().map(MenuCommand::Edit).collect();
         // a code editor: find, replace, go to line and comments too
         #[cfg(feature = "code-editor")]

@@ -32,8 +32,14 @@
 //!   bracket, Ctrl+/ (comments), Tab and Shift+Tab, Alt+Up/Down (move
 //!   lines), Shift+Alt+Down (duplicate), Ctrl+Shift+K (delete lines).
 //! - **Find and replace** with regexes (`rf_syntax::regex`, no
-//!   backtracking): [`find`], [`find_next`], [`replace_next`],
-//!   [`replace_all`]. Matches show in the text and on the scroll bar.
+//!   backtracking): a built-in find bar (Ctrl+F, Ctrl+H, Ctrl+G for a
+//!   line; the widgets make it, `find-bar="none"` turns it off) and
+//!   [`find`], [`find_next`], [`replace_next`], [`replace_all`] from code.
+//!   Matches show in the text and on the scroll bar.
+//! - **Commands and keys** in one table ([`keys`]): the keys of the
+//!   platform (Ctrl, or Cmd on macOS), [`run`] and [`commands`].
+//! - **Popups** (completions, signature help, tooltips) are nodes in the
+//!   top layer (`crate::overlay`): no box cuts them.
 //! - **Minimap** (`minimap` property or `--code-minimap: on` in CSS): one
 //!   low-resolution picture, changed only where lines change.
 //! - **Diagnostics** ([`set_diagnostics`]): squiggly lines and messages on

@@ -59,6 +59,10 @@ fn build(ui: &mut Ui, w: &Widgets, owner: NodeId, spec: &OverlaySpec) -> Result<
     if !spec.role.is_empty() {
         ui.set(node, atoms::ROLE, spec.role)?;
     }
+    // a popup with no list (a tooltip) lets the pointer through to the text
+    if spec.rows.is_empty() {
+        ui.set(node, atoms::POINTER_EVENTS, "none")?;
+    }
     let body = ui.add(Some(node), "native-popup-body", "")?;
     let mut rows = Vec::new();
     for (i, r) in spec.rows.iter().enumerate() {
