@@ -62,7 +62,7 @@ The C API is the same engine through a generic interface. It is for apps in othe
 
 What it does **not** have yet (docs/reviews/2026-11-28-c-api-audit.md has the full list):
 
-- The timeline (rf-timeline) has no C functions yet. The node graph is there as markup (`<node-graph src=...>`), without typed model functions.
+- The node graph is there as markup (`<node-graph src=...>`), without typed model functions.
 - Reading render target pixels back (GPU picking), textures in 3D scenes, dragging out to other apps, and the inspector switch for C apps.
 - Classes have no function of their own: `rfSetProperty(ctx, node, atom("class"), "a b")`.
 

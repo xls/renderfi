@@ -63,7 +63,7 @@ static GLOBAL: Counting = Counting;
 trait App {
     fn ui(&mut self) -> &mut Ui;
     fn input(&mut self, e: Input);
-    /// What the app does after each update (widgets, timeline).
+    /// What the app does after each update (the widgets).
     fn frame(&mut self, w: f32, h: f32);
 }
 
@@ -77,7 +77,7 @@ impl App for ModelerApp {
         &mut self.ui
     }
     fn input(&mut self, e: Input) {
-        let actions = self.m.timeline.input(&mut self.ui, &mut self.m.widgets, &mut self.m.scene, e);
+        let actions = self.m.widgets.input(&mut self.ui, e);
         self.m.widgets.handle_all(&mut self.ui, actions);
     }
     fn frame(&mut self, w: f32, h: f32) {

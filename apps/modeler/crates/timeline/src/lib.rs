@@ -1,17 +1,18 @@
-//! A timeline editor for renderfi, in the style of After Effects and Final
-//! Cut Pro: layers with keyframes, a graph editor, audio clips with
-//! waveforms and video clips with film strips.
+//! The timeline panel of the modeler app, in the style of After Effects
+//! and Final Cut Pro: layers with keyframes, a graph editor, audio clips
+//! with waveforms and video clips with film strips.
 //!
-//! It is built only on the public renderfi and rf-widgets APIs, like any
-//! app widget could be.
+//! It is app code, not part of the framework. It is built only on the
+//! public renderfi and rf-widgets APIs, like any app widget could be.
+//! README.md in this folder tells how to use it.
 //!
 //! # Parts
 //!
 //! - The data ([`Timeline`], [`Track`], [`Property`], [`Keyframe`]) knows
 //!   nothing about the UI. [`Property::evaluate`] gives the value at a time.
 //! - [`TimeAxis`] is the math of the time axis (the part in view, zoom at
-//!   a point, pan, the scrollbar thumb). It has no UI types either, so
-//!   other views with a time axis can use it.
+//!   a point, pan, the scrollbar thumb). It comes from rf-charts, which
+//!   shares it with charts and the profiler's flame graph.
 //! - [`TimelineView`] shows a `Timeline` and edits it. It follows the
 //!   pattern of [`rf_widgets::Widgets`]: `input`, `handle`, `frame`.
 //!
@@ -19,16 +20,16 @@
 //!
 //! ```no_run
 //! use renderfi::{Input, Ui};
-//! use rf_timeline::{Event, TimelineView};
+//! use timeline::{Event, TimelineView};
 //! use rf_widgets::Widgets;
 //! let mut ui = Ui::new();
 //! let mut widgets = Widgets::install(&mut ui, &rf_widgets::WidgetsInfo::default()).unwrap();
-//! rf_timeline::register(&mut ui).unwrap();
-//! ui.set_stylesheet("timeline", rf_timeline::STYLE).unwrap();
+//! timeline::register(&mut ui).unwrap();
+//! ui.set_stylesheet("timeline", timeline::STYLE).unwrap();
 //! let root = ui.load_markup(r#"<box><timeline id="tl" style="flex-grow: 1"/></box>"#).unwrap();
 //! ui.set_root(root).unwrap();
 //! ui.update(1200.0, 600.0);
-//! let mut model = rf_timeline::demo::timeline();
+//! let mut model = timeline::demo::timeline();
 //! let node = ui.find("tl").unwrap();
 //! let mut timeline = TimelineView::new(&mut ui, &widgets, node, &model).unwrap();
 //! // in the event loop, instead of `widgets.input`:
@@ -69,14 +70,14 @@
 //! selection change only paint (`:hover`, `:checked`). Waveforms and curves
 //! are canvases: a new drawing is a repaint, not a layout.
 
-pub mod axis;
 pub mod demo;
 pub mod edit;
 mod icons;
 pub mod model;
 mod view;
 
-pub use axis::{TimeAxis, nice_step};
+// the time axis math is shared with charts and the profiler
+pub use rf_charts::{TimeAxis, nice_step};
 pub use edit::{Edit, Part, Target};
 pub use model::*;
 pub use view::{Event, GraphKind, Mode, Switch, TimelineView};
@@ -85,7 +86,7 @@ use renderfi::{Error, Ui};
 use rf_widgets::tree::add_type;
 
 /// The default look. Load it after `rf_widgets::STYLE` and before the
-/// app's own stylesheets: `ui.set_stylesheet("timeline", rf_timeline::STYLE)`.
+/// app's own stylesheets: `ui.set_stylesheet("timeline", timeline::STYLE)`.
 pub const STYLE: &str = include_str!("timeline.css");
 
 /// Every action with this prefix belongs to [`TimelineView::handle`].

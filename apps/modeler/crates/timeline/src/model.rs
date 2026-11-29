@@ -5,7 +5,7 @@
 //! (`f64`); `fps` turns them into seconds for time codes and audio.
 //!
 //! ```
-//! use rf_timeline::{Interp, Keyframe, Property};
+//! use timeline::{Interp, Keyframe, Property};
 //! let mut opacity = Property::new("Opacity", 1).unit("%").range(0.0, 100.0);
 //! opacity.add_key(Keyframe::new(0.0, &[0.0]).interp(Interp::EasyEase));
 //! opacity.add_key(Keyframe::new(20.0, &[100.0]).interp(Interp::EasyEase));

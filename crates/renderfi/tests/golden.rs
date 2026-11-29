@@ -9,7 +9,7 @@
 
 mod common;
 
-use common::{modeler, modeler_app};
+use common::modeler;
 use renderfi::Ui;
 use rf_testkit::Golden;
 use std::path::PathBuf;
@@ -17,28 +17,6 @@ use std::path::PathBuf;
 fn golden() -> Golden {
     let here = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     Golden::new(here.join("tests/golden"), here.join("../../out/golden"))
-}
-
-/// The modeler at a size, after its first frames, must look as stored.
-fn check(name: &str, theme: &str, lang: &str, size: (f32, f32)) {
-    let mut app = modeler_app::open(theme, lang, size);
-    app.expect_golden(&golden(), name);
-    app.expect_no_problems();
-}
-
-#[test]
-fn modeler_dark_english() {
-    check("modeler-dark-en", "dark", "en", (1600.0, 1000.0));
-}
-
-#[test]
-fn modeler_light_german() {
-    check("modeler-light-de", "light", "de", (1600.0, 1000.0));
-}
-
-#[test]
-fn modeler_narrow_window_uses_media_query() {
-    check("modeler-narrow", "dark", "en", (860.0, 640.0));
 }
 
 #[test]
@@ -64,19 +42,6 @@ fn add_rtl_fonts(ui: &mut Ui) {
         chain.push(fonts.add(rf_text::Font::from_bytes(bytes).unwrap()));
     }
     fonts.set_fallbacks(chain);
-}
-
-/// The modeler in Arabic with `dir="rtl"` on its root: every panel, menu,
-/// tree, slider and text field is mirrored.
-#[test]
-fn modeler_right_to_left() {
-    let mut app = modeler_app::open("dark", "ar", (1600.0, 1000.0));
-    add_rtl_fonts(&mut app.ui);
-    let root = app.ui.context().root().unwrap();
-    app.ui.set(root, "dir", "rtl").unwrap();
-    app.settle();
-    app.expect_golden(&golden(), "modeler-rtl-ar");
-    app.expect_no_problems();
 }
 
 /// Paragraphs that mix Arabic, Hebrew and English: joined Arabic letters,

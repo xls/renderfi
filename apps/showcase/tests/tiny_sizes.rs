@@ -1,7 +1,7 @@
 //! Tiny windows and huge scales must never panic. Every Widgets and
 //! Skinning demo (so every widget, the data grid, the code editor, the
-//! node graph, the time ruler and the carousel), the profiler, the
-//! inspector and the timeline are laid out, drawn and pointed at in
+//! node graph, the time ruler and the carousel), the profiler and the
+//! inspector are laid out, drawn and pointed at in
 //! windows of 0 x 0, 1 x 1 and 10 x 10, very narrow and very short ones,
 //! and at a scale of 16.
 //!
@@ -186,52 +186,5 @@ fn the_inspector_survives_tiny_windows_and_a_huge_scale() {
             let _lane = lane.enter();
             own.render_over(&mut surface, scale);
         }
-    }
-}
-
-#[test]
-fn the_timeline_survives_tiny_windows_and_a_huge_scale() {
-    use rf_timeline::TimelineView;
-    use rf_widgets::Widgets;
-    let mut ui = Ui::with_threads(0);
-    ui.set_time(0.0);
-    rf_widgets::install(&mut ui, &rf_widgets::WidgetsInfo::default()).unwrap();
-    rf_timeline::register(&mut ui).unwrap();
-    ui.set_stylesheet("timeline", rf_timeline::STYLE).unwrap();
-    ui.set_stylesheet("page", "#root { flex-direction: column } #timeline { flex-grow: 1 }").unwrap();
-    let root = ui.load_markup(r#"<box id="root"><timeline id="timeline"/></box>"#).unwrap();
-    ui.set_root(root).unwrap();
-    ui.update(800.0, 600.0);
-    let mut widgets = Widgets::new(&mut ui).unwrap();
-    let mut model = rf_timeline::demo::timeline();
-    let node = ui.find("timeline").unwrap();
-    let mut view = TimelineView::new(&mut ui, &widgets, node, &model).unwrap();
-    let sizes = SIZES.iter().map(|&s| (s, 1.0)).chain([(SCALED, SCALE)]);
-    for ((w, h), scale) in sizes {
-        for _ in 0..4 {
-            ui.update(w, h);
-            widgets.frame(&mut ui);
-            view.frame(&mut ui, &widgets, &mut model);
-        }
-        poke(
-            &mut |e| {
-                view.input(&mut ui, &mut widgets, &mut model, e);
-                ui.update(w, h);
-                widgets.frame(&mut ui);
-                view.frame(&mut ui, &widgets, &mut model);
-            },
-            (w, h),
-        );
-        // zoom and scroll at this size (the view's range math)
-        for dy in [-400.0, 400.0] {
-            ui.set_modifiers(Modifiers { ctrl: true, ..Modifiers::default() });
-            view.input(&mut ui, &mut widgets, &mut model, Input::Wheel { dx: 0.0, dy });
-            ui.set_modifiers(Modifiers::default());
-            view.input(&mut ui, &mut widgets, &mut model, Input::Wheel { dx: dy, dy: 0.0 });
-            ui.update(w, h);
-            widgets.frame(&mut ui);
-            view.frame(&mut ui, &widgets, &mut model);
-        }
-        let _ = ui.render(w as u32, h as u32, scale);
     }
 }

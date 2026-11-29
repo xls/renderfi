@@ -6,7 +6,7 @@ mod common;
 
 use common::{DARK, Harness};
 use renderfi::Modifiers;
-use rf_timeline::{Mode, demo};
+use timeline::{Mode, demo};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};

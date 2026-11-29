@@ -1,4 +1,4 @@
-/* rf-timeline: the default look. Every color is a theme variable with a
+/* The modeler's timeline: the default look. Every color is a theme variable with a
    fallback: the --tl-* ones are the timeline's own, the others are the
    rf-widgets ones (--panel, --header, --bg, --fg, --muted, --accent, ...),
    so an app theme restyles the timeline too. Grey with alpha (#7f7f7f..)

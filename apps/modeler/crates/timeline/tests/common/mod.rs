@@ -4,13 +4,13 @@
 #![allow(dead_code)]
 
 use renderfi::{Action, FrameStats, Input, Key, Modifiers, NodeId, PointerButton, Rect, Ui};
-use rf_timeline::{Event, Timeline, TimelineView};
+use timeline::{Event, Timeline, TimelineView};
 use rf_widgets::Widgets;
 use rf_widgets::tree::{find_class, screen_rect};
 
 /// The modeler's themes: the timeline uses the same variables.
-pub const DARK: &str = include_str!("../../../../examples/modeler/themes/dark.css");
-pub const LIGHT: &str = include_str!("../../../../examples/modeler/themes/light.css");
+pub const DARK: &str = include_str!("../../../../../../examples/modeler/themes/dark.css");
+pub const LIGHT: &str = include_str!("../../../../../../examples/modeler/themes/light.css");
 
 const PAGE: &str = r#"<box id="root"><timeline id="timeline"/></box>"#;
 const PAGE_STYLE: &str = "#root { flex-direction: column; background-color: var(--bg); color: var(--fg); font-size: 12 } #timeline { flex-grow: 1 }";
@@ -30,9 +30,9 @@ impl Harness {
         let mut ui = Ui::with_threads(0);
         ui.set_time(0.0);
         rf_widgets::install(&mut ui, &rf_widgets::WidgetsInfo::default()).unwrap();
-        rf_timeline::register(&mut ui).unwrap();
+        timeline::register(&mut ui).unwrap();
         ui.set_stylesheet("theme", theme).unwrap();
-        ui.set_stylesheet("timeline", rf_timeline::STYLE).unwrap_or_else(|e| panic!("timeline.css: {e:#?}"));
+        ui.set_stylesheet("timeline", timeline::STYLE).unwrap_or_else(|e| panic!("timeline.css: {e:#?}"));
         ui.set_stylesheet("page", PAGE_STYLE).unwrap();
         let root = ui.load_markup(PAGE).unwrap();
         ui.set_root(root).unwrap();
@@ -135,19 +135,19 @@ impl Harness {
     }
 
     /// The edits for undo the view sent since the events were last cleared.
-    pub fn edits(&self) -> Vec<rf_timeline::Edit> {
+    pub fn edits(&self) -> Vec<timeline::Edit> {
         self.events.iter().filter_map(|e| if let Event::Edit(e) = e { Some(e.clone()) } else { None }).collect()
     }
 
     /// Undo an edit, as an app does: revert the model and show it again.
-    pub fn undo(&mut self, edit: &rf_timeline::Edit) {
+    pub fn undo(&mut self, edit: &timeline::Edit) {
         edit.revert(&mut self.model);
         self.view.sync(&mut self.ui, &self.widgets, &self.model).unwrap();
         self.settle();
     }
 
     /// Redo an edit.
-    pub fn redo(&mut self, edit: &rf_timeline::Edit) {
+    pub fn redo(&mut self, edit: &timeline::Edit) {
         edit.apply(&mut self.model);
         self.view.sync(&mut self.ui, &self.widgets, &self.model).unwrap();
         self.settle();

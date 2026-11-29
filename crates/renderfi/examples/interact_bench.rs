@@ -481,7 +481,7 @@ fn interactions(nodes: usize, only: &[String]) {
 }
 
 /// The modeler (the markup app of the tests, about 800 nodes with a dock,
-/// trees, a property grid and a timeline): the UI side of a pointer that
+/// trees and a property grid; its timeline panel is app code and empty here): the UI side of a pointer that
 /// moves over the whole window, of clicks, and of frames where only the
 /// clock moves. The parts: input, the app's frame (update and widgets),
 /// the display list, the GPU builder.
@@ -504,7 +504,7 @@ fn modeler_case() {
             t = Instant::now();
         };
         if let Some(e) = event {
-            let actions = m.timeline.input(ui, &mut m.widgets, &mut m.scene, e);
+            let actions = m.widgets.input(ui, e);
             m.widgets.handle_all(ui, actions);
         }
         lap(0, &mut part);

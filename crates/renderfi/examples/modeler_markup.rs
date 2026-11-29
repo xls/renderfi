@@ -13,7 +13,7 @@ fn main() {
         let mut ui = Ui::new();
         let t = std::time::Instant::now();
         // with the first frames, so parts made for the size are there
-        // (ruler ticks, the timeline's waveforms and film strip)
+        // (the parts of the widgets that depend on sizes)
         modeler::load_sized(&mut ui, theme, lang, 1600.0, 1000.0);
         let load_us = t.elapsed().as_micros();
         let path = format!("out/modeler-{theme}-{lang}.png");

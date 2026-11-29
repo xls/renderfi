@@ -11,7 +11,7 @@ use crate::viewport::Viewport;
 use crate::{App, doc, files, modeler, viewport};
 use mesh::{Object, SelectMode, Vec3};
 use renderfi::{Input, Key, Modifiers, NodeId, PointerButton, Ui, Value, atoms};
-use rf_timeline::{Timeline, TimelineView};
+use timeline::{Timeline, TimelineView};
 use rf_widgets::Widgets;
 
 const W: f32 = 1600.0;

@@ -2,7 +2,7 @@
 //! tab beside the timeline) or into its own window; the viewer keeps what
 //! it shows on the way. Choosing its place again hides it.
 
-#[path = "../../../crates/renderfi/tests/common/modeler.rs"]
+#[path = "../src/modeler.rs"]
 mod modeler;
 #[allow(dead_code)]
 #[path = "../src/tool_panel.rs"]

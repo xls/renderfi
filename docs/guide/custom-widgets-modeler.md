@@ -16,9 +16,11 @@ Run the app with `cargo run --release -p modeler`. The head comment of `apps/mod
 | `nav.rs` | the camera of a view: orbit, pan, zoom, axis views, fly |
 | `doc.rs` | the document all views share: scene, selection, undo by snapshot, draw caches, picking |
 | `history.rs` | the undo stack (`rf-app-kit`) |
-| `panels.rs`, `files.rs`, `anim.rs` | the panels bound to the document, the File menu and async loading, keyframes in `rf-timeline` |
+| `panels.rs`, `files.rs`, `anim.rs` | the panels bound to the document, the File menu and async loading, keyframes in the timeline panel |
+| `modeler.rs` | loads the UI of `examples/modeler` and adds the timeline panel |
 | `tests.rs` | headless tests with real input |
 | `../crates/mesh` | the polygon mesh, the edit tools, the BVH, picking, the scene, OBJ and glTF. It does not use renderfi |
+| `../crates/timeline` | the timeline panel: layers, keyframes, a graph editor, audio and video clips. It uses only the public renderfi and rf-widgets APIs; its README.md tells how to use it |
 
 ## The idea
 

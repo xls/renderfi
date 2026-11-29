@@ -46,5 +46,4 @@ rf-vulkan = { path = "../../crates/rf-vulkan" }
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 rf-profiler = { path = "../../crates/rf-profiler" }
 rf-inspector = { path = "../../crates/rf-inspector" }
-rf-timeline = { path = "../../crates/rf-timeline" }
 rf-trace = { path = "../../crates/rf-trace" }

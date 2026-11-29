@@ -19,5 +19,4 @@ rf-util = { path = "../rf-util" }
 
 [dev-dependencies]
 rf-widgets = { path = "../rf-widgets" }
-rf-timeline = { path = "../rf-timeline" }
 renderfi = { path = "../renderfi" }

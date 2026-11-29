@@ -1,9 +1,10 @@
 //! [`TimeAxis`]: which part of a time range a view shows, and the math of
 //! zooming and panning it. It knows nothing about the UI: positions are
-//! plain numbers (frames, seconds, any unit) and pixels.
+//! plain numbers (frames, seconds, any unit) and pixels. Charts, the
+//! profiler's flame graph and the modeler's timeline use it.
 //!
 //! ```
-//! use rf_timeline::TimeAxis;
+//! use rf_charts::TimeAxis;
 //! let mut axis = TimeAxis::new(0.0, 1000.0, 10.0);
 //! // zoom in two times around the pixel 250 of a 1000 px wide view
 //! axis.zoom_at(250.0, 1000.0, 0.5);

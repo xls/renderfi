@@ -96,7 +96,7 @@ tree-row { border-radius: 3 }
 .short { width: 86 }
 .medium { width: 136 }
 .statusbar > .hint { flex-shrink: 1; overflow: hidden }
-/* the timeline (rf-timeline) fills the panel under the bar */
+/* the timeline (apps/modeler/crates/timeline) fills the panel under the bar */
 #timeline { flex-grow: 1; min-height: 0 }
 
 /* narrow windows: the side column (outliner, properties) gets smaller */

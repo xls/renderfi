@@ -39,8 +39,7 @@ renderfi        frame loop: styles → layout → text → display list → back
   rf-text       fonts · shaping · line breaking · hit testing
   rf-markup     HTML/CSS subset (milestone 2)
   rf-widgets    dock, tree, list, forms… built on the public API only
-  rf-timeline   timeline editor (layers, keys, curves, clips) on rf-widgets
-  rf-charts     <chart>: line/area/bar/scatter/pie/sparkline, M4 downsampling
+  rf-charts     <chart>: line/area/bar/scatter/pie/sparkline, M4 downsampling; TimeAxis
   rf-markdown   <markdown>: CommonMark subset parser, block-diff rendering
   rf-syntax     regex engine, grammar files, incremental highlighter (code-editor, markdown)
   rf-math       <math>: MathML Core and a TeX subset, OpenType MATH layout
@@ -978,7 +977,7 @@ overlays); after each step its list must be equal, command for command,
 to a list made from nothing.
 
 Measured (release, each number the best of four runs, before and after
-this work; `style_bench`, the rf-timeline `timeline` example, the vterm
+this work; `style_bench`, the modeler timeline's `timeline` example, the vterm
 `bench`, `tree_bench` and `notes`):
 
 | Step | Before | After |
@@ -1477,12 +1476,13 @@ What is still slower than before the web layer:
   bytes, the whole record from 728 to 792). Making the record smaller
   is the open work.
 
-### 2.7 The timeline (rf-timeline)
+### 2.7 The modeler's timeline (apps/modeler/crates/timeline)
 
 A timeline editor in the style of After Effects and Final Cut Pro. It is
-a crate of its own on top of renderfi and rf-widgets, with no access to
-the engine, and shows that the public API is enough for an editor of this
-size.
+app code of the modeler, not a framework crate: a crate of the app on top
+of renderfi and rf-widgets, with no access to the engine. It shows that
+the public API is enough for an editor of this size. Its README.md tells
+how to use it.
 
 - **Model.** `Timeline` > `Track` (a layer, an audio clip, a video clip)
   > `Property` > `Keyframe`. It has no UI types. A key has a time, up to
@@ -1506,7 +1506,7 @@ size.
   keys of a property, a track's times and switches, the work area and
   markers). A drag is one edit, sent when it ends; Escape reverts it. The
   app keeps edits on its own stack (the modeler wraps them in an
-  rf-app-kit `Command`), so rf-timeline needs no undo crate.
+  rf-app-kit `Command`), so the timeline needs no undo crate.
 - **Dragging past the edge scrolls.** Drags in time keep the frame under
   the pointer when they began and follow the frame under the pointer
   now, so `frame` can pan the axis (faster the further out the pointer
@@ -1537,8 +1537,8 @@ size.
 
 - **The time axis has no UI.** `TimeAxis` holds the whole range and the
   part in view, and does the math: zoom at a pixel, pan, the scrollbar
-  thumb, the box that stands for the whole range. Other views with a
-  time axis can use it.
+  thumb, the box that stands for the whole range. It lives in rf-charts,
+  so charts and the profiler's flame graph use it without the timeline.
 
 Measured with 400 keys in 30 rows (1592 nodes, release), the update
 without the display list (0.06 ms more): hover 0.006 ms (no layout), scrub
@@ -3711,7 +3711,7 @@ its own window (`Options::mode`).
   the real fonts (`flame::fit_text`, cut with "…" after the last letter
   that fits), not a guessed letter width.
 - `rf_profiler::flame` draws and hit-tests a flame chart over any
-  `FlameSource` and an `rf_timeline::TimeAxis` (the one time-axis type);
+  `FlameSource` and an `rf_charts::TimeAxis` (the one time-axis type);
   the ruler above it is the rf-widgets `time-ruler` in its `time` format
   (`250 µs`, `1.5 ms`), and the grid lines follow the ruler's steps.
 - **The viewer does not count as the app.** Its work (gathering records,
