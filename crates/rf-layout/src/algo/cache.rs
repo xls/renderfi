@@ -26,6 +26,9 @@
 //!   what is inside it ([`LayoutCache::mark_content`]) is checked itself.
 //! - The layout then skips every node that kept its result and gets the
 //!   same constraints again: its whole subtree keeps its layout.
+//! - A subgrid keeps no results: it is laid out with the tracks of its
+//!   parent, which are no part of its constraints. A change below it goes
+//!   on to the parent grid, as through a box with `display: contents`.
 
 use std::collections::HashMap;
 use std::hash::{BuildHasherDefault, Hasher};
@@ -424,6 +427,13 @@ impl<N: Copy> LayoutCache<N> {
             // lays out its children), but may be hidden with its subtree
             if tree.style(parent).display == Display::Contents && tree.child_count(parent) > 0 {
                 self.show(tree.index(parent));
+                self.empty(tree.index(parent));
+                child = parent;
+                continue;
+            }
+            // nor does a subgrid: its items size its parent's tracks, and
+            // its parent lays it out
+            if super::grid::is_subgrid(tree, parent) {
                 self.empty(tree.index(parent));
                 child = parent;
                 continue;

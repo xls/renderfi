@@ -2297,6 +2297,8 @@ struct Late<'v> {
     overflow: (Option<L::Overflow>, Option<L::Overflow>),
     /// A column gap was declared (else it is 1em between columns).
     gap_set: bool,
+    /// A row gap was declared (else a subgrid uses its parent's).
+    row_gap_set: bool,
     /// `column-rule-width` (default 3), `-style` is a line, `-color`
     /// (default: the text color).
     rule: (Option<f32>, bool, Option<u32>),
@@ -2410,7 +2412,12 @@ fn apply<'v>(ctx: &Context, cs: &mut ComputedStyle, late: &mut Late<'v>, env: &L
         a::PADDING_RIGHT => s.padding.right = no_auto(len(value, env)),
         a::PADDING_BOTTOM => s.padding.bottom = no_auto(len(value, env)),
         a::PADDING_LEFT => s.padding.left = no_auto(len(value, env)),
-        a::ROW_GAP => s.gap.height = num(value, env).unwrap_or(0.0).max(0.0),
+        a::ROW_GAP => {
+            let gap = num(value, env).unwrap_or(0.0);
+            // (negative: `normal`)
+            late.row_gap_set = gap >= 0.0;
+            s.gap.height = gap.max(0.0);
+        }
         a::COLUMN_GAP => {
             let gap = num(value, env).unwrap_or(0.0);
             // (negative: `normal`)
@@ -2471,6 +2478,7 @@ fn apply<'v>(ctx: &Context, cs: &mut ComputedStyle, late: &mut Late<'v>, env: &L
         a::GAP => {
             let gap = num(value, env).unwrap_or(0.0);
             late.gap_set = gap >= 0.0;
+            late.row_gap_set = gap >= 0.0;
             let gap = gap.max(0.0);
             s.gap = L::Size { width: gap, height: gap };
         }
@@ -2525,10 +2533,12 @@ fn apply<'v>(ctx: &Context, cs: &mut ComputedStyle, late: &mut Late<'v>, env: &L
             });
             let g = s.grid_mut();
             if k == 0 { g.columns = list.tracks } else { g.rows = list.tracks }
-            if !list.names.is_empty() || list.auto.is_some() || g.extra.is_some() {
+            if !list.names.is_empty() || list.auto.is_some() || list.subgrid || g.extra.is_some() {
                 let e = g.extra_mut();
                 e.names[k] = list.names;
                 e.auto[k] = list.auto;
+                let bit = 1 << k;
+                e.subgrid = e.subgrid & !bit | if list.subgrid { bit } else { 0 };
             }
         }
         a::GRID_TEMPLATE_AREAS => match L::parse_areas(text()) {
@@ -3115,6 +3125,11 @@ fn finish(cs: &mut ComputedStyle, mut late: Late, env: &LenEnv, warnings: &mut V
     }
     if s.display != L::Display::Grid {
         s.grid = None;
+    } else if let Some(e) = s.grid.as_deref_mut().and_then(|g| g.extra.as_deref_mut())
+        && e.subgrid != 0
+    {
+        // a subgrid uses its parent's gaps, unless it has its own
+        e.own_gap = late.gap_set as u8 | (late.row_gap_set as u8) << 1;
     } else if s.grid.as_deref() == Some(&L::GridTemplate::DEFAULT) {
         // (all at their defaults: the same as none, so styles compare equal)
         s.grid = None;

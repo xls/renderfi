@@ -1,4 +1,5 @@
-//! Grid layout: a subset of CSS Grid Layout Level 1.
+//! Grid layout: a subset of CSS Grid Layout Level 1, with subgrids from
+//! Level 2.
 //!
 //! Supported:
 //! - explicit tracks: px, %, fr, auto, min-content, max-content, minmax();
@@ -14,7 +15,19 @@
 //!   edges `name-start` and `name-end`), `repeat(auto-fill | auto-fit)`
 //!   and `fit-content()`.
 //!
-//! Not supported: subgrid, baseline alignment, `span name`.
+//! - subgrids (`grid-template-columns: subgrid`, Level 2 section 9), see
+//!   "Subgrids" below.
+//!
+//! Not supported: baseline alignment, `span name`, masonry.
+//!
+//! Subgrids: a grid item whose own grid takes the tracks of its parent in
+//! an axis. The parent lends it what it needs ([`Subs`]): the number of
+//! tracks, the line names, the gap, and once they are sized, where the
+//! tracks are. To size its tracks, the parent asks each subgrid for its
+//! items (`hand_over`): they count as the parent's items, with the
+//! subgrid's margin, border and padding as an extra margin at its edges
+//! (and half the difference of the gaps inside). A subgrid keeps no cached
+//! results, since the tracks it is lent are not in its constraints.
 //!
 //! Notes:
 //! - `JustifyContent::FlexStart` (the default) stands for CSS `normal`, which
@@ -113,7 +126,8 @@ enum Kind {
     MaxContent,
 }
 
-struct GridItem<N> {
+#[derive(Clone)]
+pub(super) struct GridItem<N> {
     node: N,
     /// Resolved placement per axis ([columns, rows]): definite start line
     /// (0-based, negative = before the explicit grid) and span.
@@ -130,12 +144,18 @@ struct GridItem<N> {
     size: [f32; 2],
     /// Size of the grid area per axis.
     area: [f32; 2],
+    /// The item is a subgrid in these axes (bit 1: columns, bit 2: rows).
+    sub: u8,
+    /// A stand-in with no content: only its margins count (see `hand_over`).
+    hollow: bool,
 }
 
 impl<N> GridItem<N> {
     fn new(node: N, cs: &Style, grid: &Style, base_w: Option<f32>, explicit: [usize; 2], names: &[Vec<(u32, usize)>; 2]) -> GridItem<N> {
         let m = margins(cs, base_w);
         GridItem {
+            sub: subgrid_bits(cs),
+            hollow: false,
             node,
             lines: [resolve_lines(cs.grid_column, explicit[0], &names[0]), resolve_lines(cs.grid_row, explicit[1], &names[1])],
             span: [(0, 1); 2],
@@ -145,6 +165,25 @@ impl<N> GridItem<N> {
             align: [self_align(cs.justify_self, grid.grid().justify_items), self_align(cs.align_self, grid.align_items)],
             size: [0.0; 2],
             area: [0.0; 2],
+        }
+    }
+    /// A stand-in for the margin, border and padding at an edge of a
+    /// subgrid in axis `a` (it gets them in `hand_over`).
+    fn hollow(node: N, a: usize, span: (usize, usize)) -> GridItem<N> {
+        let mut span2 = [(0, 1); 2];
+        span2[a] = span;
+        GridItem {
+            node,
+            lines: [(None, 1); 2],
+            span: span2,
+            m: Margins { v: Edges::all(0.0), auto: Edges::all(false) },
+            msum: [0.0; 2],
+            pb: Size { width: 0.0, height: 0.0 },
+            align: [AlignItems::Stretch; 2],
+            size: [0.0; 2],
+            area: [0.0; 2],
+            sub: 0,
+            hollow: true,
         }
     }
     fn auto_margins(&self, a: usize) -> (bool, bool) {
@@ -556,77 +595,292 @@ struct Grid<N> {
     /// [columns, rows]
     tracks: [Vec<Track>; 2],
     gap: [f32; 2],
+    /// The tracks of the axis are lent by the parent (this is a subgrid).
+    lent: [bool; 2],
+}
+
+/// `subgrid` bits of a grid item's style (see `GridExtra::subgrid`).
+fn subgrid_bits(cs: &Style) -> u8 {
+    match cs.grid.as_deref().and_then(|g| g.extra.as_deref()) {
+        Some(e) if cs.display == Display::Grid => e.subgrid & 3,
+        _ => 0,
+    }
+}
+
+/// `node` is a subgrid: a grid with `subgrid` in an axis that is an
+/// in-flow item of a grid. Its parent lays it out.
+pub(super) fn is_subgrid<T: LayoutTree>(tree: &T, node: T::NodeId) -> bool {
+    let s = tree.style(node);
+    if subgrid_bits(s) == 0 || s.position.out_of_flow() {
+        return false;
+    }
+    // (a box with `display: contents` lends its children to its parent)
+    let mut p = tree.parent(node);
+    while let Some(n) = p
+        && tree.style(n).display == Display::Contents
+    {
+        p = tree.parent(n);
+    }
+    p.is_some_and(|n| tree.style(n).display == Display::Grid)
+}
+
+/// What the grids that run lend their subgrids, and the items subgrids
+/// hand up to the grid that sizes their tracks.
+pub(super) struct Subs<N> {
+    lent: Vec<Lent<N>>,
+    items: Vec<GridItem<N>>,
+    /// The subgrid that is asked for its items in this axis (`hand_over`).
+    ask: Option<(N, usize)>,
+}
+
+impl<N> Default for Subs<N> {
+    fn default() -> Self {
+        Subs { lent: Vec::new(), items: Vec::new(), ask: None }
+    }
+}
+
+impl<N: PartialEq> Subs<N> {
+    pub(super) fn is_empty(&self) -> bool {
+        self.lent.is_empty()
+    }
+    /// A grid lends `node` tracks now: its results depend on them.
+    pub(super) fn lends(&self, node: N) -> bool {
+        self.lent.iter().any(|l| l.node == node)
+    }
+}
+
+/// What a grid lends one subgrid item, per axis (`None`: no subgrid there).
+#[derive(Clone)]
+struct Lent<N> {
+    node: N,
+    axes: [Option<LentAxis>; 2],
+}
+
+#[derive(Clone)]
+struct LentAxis {
+    /// The parent's first track in the subgrid's area, and the count.
+    first: usize,
+    count: usize,
+    /// The subgrid runs the other way than its parent (`direction`).
+    flip: bool,
+    /// The parent's gap in this axis.
+    gap: f32,
+    /// The subgrid's margins at its start and end (in its own direction).
+    margin: (f32, f32),
+    /// The parent's line names in the area, as the subgrid's lines.
+    names: Vec<(u32, usize)>,
+    /// Start and end of each track, from the start of the area (in the
+    /// subgrid's direction). Empty while the parent has not sized them.
+    tracks: Vec<(f32, f32)>,
+}
+
+/// The axis of a subgrid: as many `auto` tracks as it spans (they are
+/// sized only while the parent has not lent their sizes yet), the names
+/// the parent lends, its own names and those of its areas.
+fn lent_axis(gt: &crate::GridTemplate, a: usize, l: &LentAxis) -> Axis<'static> {
+    let mut names = l.names.clone();
+    if let Some(e) = gt.extra.as_deref() {
+        names.extend(e.names[a].iter().filter(|n| n.1 <= l.count));
+        for (hash, cols, rows) in &e.areas.areas {
+            let (s, e) = if a == 0 { *cols } else { *rows };
+            if e <= l.count {
+                names.push((hash[1], s));
+                names.push((hash[2], e));
+            }
+        }
+    }
+    names.sort_by_key(|n| n.1);
+    Axis { tracks: vec![TrackSize::Auto; l.count].into(), names, repeat: None }
+}
+
+/// Put lent tracks in place: from the middle of each gap of the parent,
+/// the subgrid's own gap is taken on both sides. `start`: the subgrid's
+/// margin, border and padding at its start; `inner`: its content size.
+fn fit_tracks(tracks: &mut [Track], l: &LentAxis, start: f32, inner: f32, gap: f32) {
+    let n = tracks.len().min(l.tracks.len());
+    let mid = |j: usize| (l.tracks[j].1 + l.tracks[j + 1].0) / 2.0;
+    for (j, t) in tracks.iter_mut().enumerate().take(n) {
+        let a = if j == 0 { 0.0 } else { mid(j - 1) + gap / 2.0 - start };
+        let b = if j + 1 == n { inner } else { mid(j) - gap / 2.0 - start };
+        t.pos = a;
+        t.base = (b - a).max(0.0);
+        t.limit = t.base;
+    }
 }
 
 impl<'t, T: LayoutTree> Ctx<'t, T> {
     pub(super) fn grid(&mut self, node: T::NodeId, style: &Style, inp: Inputs) -> Output {
+        // (what this grid lends its subgrids holds while it runs)
+        let mark = self.sub.lent.len();
+        let out = self.grid_in(node, style, inp, mark);
+        self.sub.lent.truncate(mark);
+        out
+    }
+
+    fn grid_in(&mut self, node: T::NodeId, style: &Style, inp: Inputs, mark: usize) -> Output {
+        // a subgrid asked for its items by the grid that sizes its tracks
+        let ask = match self.sub.ask {
+            Some((n, a)) if n == node => {
+                self.sub.ask = None;
+                Some(a)
+            }
+            _ => None,
+        };
         let f = self.frame(node, style, &inp);
-        if let Some(out) = f.early(&inp) {
+        if ask.is_none()
+            && let Some(out) = f.early(&inp)
+        {
             return out;
         }
         let bx = &f.bx;
         let gt = style.grid();
-        let gap = [san(style.gap.width).max(0.0), san(style.gap.height).max(0.0)];
+        // a subgrid: what its parent lends it
+        let mine = match gt.extra.as_deref() {
+            Some(e) if e.subgrid != 0 => self.sub.lent.iter().rev().find(|l| l.node == node).cloned(),
+            _ => None,
+        };
+        let lent = |a: usize| mine.as_ref().and_then(|m| m.axes[a].as_ref());
+        let mut gap = [san(style.gap.width).max(0.0), san(style.gap.height).max(0.0)];
+        let own_gap = gt.extra.as_deref().map_or(0, |e| e.own_gap);
         // automatic repeats, line names and areas (nearly no grid has them)
-        let cols = axis(gt, 0, f.inner.width.or(f.max_inner.width), gap[0], f.pct.width);
-        let rows = axis(gt, 1, f.inner.height.or(f.max_inner.height), gap[1], f.pct.height);
+        let mut cols = axis(gt, 0, f.inner.width.or(f.max_inner.width), gap[0], f.pct.width);
+        let mut rows = axis(gt, 1, f.inner.height.or(f.max_inner.height), gap[1], f.pct.height);
         let areas = gt.extra.as_deref().map_or((0, 0), |e| (e.areas.columns, e.areas.rows));
-        let explicit = [cols.tracks.len().max(areas.0), rows.tracks.len().max(areas.1)];
+        let mut explicit = [cols.tracks.len().max(areas.0), rows.tracks.len().max(areas.1)];
+        for (a, ax) in [&mut cols, &mut rows].into_iter().enumerate() {
+            if let Some(l) = lent(a) {
+                *ax = lent_axis(gt, a, l);
+                explicit[a] = l.count;
+                if own_gap & (1 << a) == 0 {
+                    gap[a] = l.gap;
+                }
+            }
+        }
         let names = [cols.names, rows.names];
         let mut items = Vec::with_capacity(self.tree.child_count(node));
         let mut ordered = false;
+        let mut subs = 0;
         let (abs, hidden) = self.split(node, |c, cs| {
             ordered |= cs.order != 0;
-            items.push(GridItem::new(c, cs, style, f.pct.width, explicit, &names));
+            let it = GridItem::new(c, cs, style, f.pct.width, explicit, &names);
+            subs |= it.sub;
+            items.push(it);
         });
         if ordered {
             let tree = self.tree;
             items.sort_by_key(|it: &GridItem<T::NodeId>| tree.style(it.node).order); // (stable)
         }
-        let (count, off) = place_items(&mut items, explicit, gt.auto_flow);
+        // a subgrid makes no implicit tracks in its lent axes: the items
+        // stay within its lines
+        for a in 0..2 {
+            if let Some(l) = lent(a) {
+                let n = l.count as i32;
+                for it in items.iter_mut() {
+                    let (start, span) = &mut it.lines[a];
+                    *span = (*span).min(n as u32);
+                    if let Some(s) = start {
+                        *s = (*s).clamp(0, n - *span as i32);
+                    }
+                }
+            }
+        }
+        let (mut count, off) = place_items(&mut items, explicit, gt.auto_flow);
+        for a in 0..2 {
+            if let Some(l) = lent(a) {
+                let n = l.count;
+                for it in items.iter_mut().filter(|it| it.span[a].1 > n) {
+                    let len = (it.span[a].1 - it.span[a].0).min(n);
+                    it.span[a] = (n - len, n);
+                }
+                count[a] = n;
+            }
+        }
         let mut tracks = [make_tracks(&cols.tracks, &gt.auto_columns, off[0], count[0], f.pct.width), make_tracks(&rows.tracks, &gt.auto_rows, off[1], count[1], f.pct.height)];
         for (a, r) in [cols.repeat, rows.repeat].into_iter().enumerate() {
             if let Some((first, n, true)) = r {
                 collapse(&mut tracks[a], &mut items, a, (first + off[a], n));
             }
         }
-        let mut g = Grid { tracks, items, gap };
+        let mut g = Grid { tracks, items, gap, lent: [false; 2] };
+        // the margin, border and padding of a subgrid at the start and end
+        // of each lent axis (in its own direction)
+        let mut edges = [(0.0, 0.0); 2];
+        for a in 0..2 {
+            if let Some(l) = lent(a) {
+                let (s, e) = match (a, style.rtl) {
+                    (0, false) => (bx.left(), bx.bor.right + bx.pad.right),
+                    (0, true) => (bx.bor.right + bx.pad.right, bx.left()),
+                    _ => (bx.top(), bx.bor.bottom + bx.pad.bottom),
+                };
+                edges[a] = (l.margin.0 + s, l.margin.1 + e);
+                if !l.tracks.is_empty() {
+                    let inner = ax(f.inner, a).unwrap_or_else(|| l.tracks.last().map_or(0.0, |t| t.1) - edges[a].0 - edges[a].1).max(0.0);
+                    fit_tracks(&mut g.tracks[a], l, edges[a].0, inner, g.gap[a]);
+                    g.lent[a] = true;
+                }
+            }
+        }
+        if subs != 0 {
+            self.lend(&g, style, &names, off);
+        }
+        if ask == Some(0)
+            && let Some(l) = lent(0)
+        {
+            self.hand_over(node, &g, 0, l, edges[0]);
+            return Output::ZERO;
+        }
 
         // --- Columns --------------------------------------------------------
         // `FlexStart` is the default and stands for CSS `normal` (= stretch).
         let stretch_cols = style.justify_content == JustifyContent::FlexStart;
         let lim_w = (f.min_inner.width, f.max_inner.width);
+        // (the items of the subgrids in this axis size its tracks too)
+        let more = (subs & 1 != 0 && !g.lent[0]).then(|| self.gather(&g, 0));
+        let more = more.as_deref();
         let inner_w = match f.inner.width {
+            _ if g.lent[0] => f.inner.width.unwrap_or_else(|| total(&g.tracks[0], g.gap[0])),
             Some(w) => {
-                self.size_tracks(&mut g, 0, Definite(w), lim_w, stretch_cols);
+                self.size_tracks(&mut g, more, 0, Definite(w), lim_w, stretch_cols);
                 w
             }
             None => {
                 // Auto width: fit-content in definite space, else intrinsic.
                 let probe = if let Definite(_) = f.avail.width { MaxContent } else { f.avail.width };
-                self.size_tracks(&mut g, 0, probe, lim_w, stretch_cols);
+                self.size_tracks(&mut g, more, 0, probe, lim_w, stretch_cols);
                 if let Definite(a) = f.avail.width
                     && total(&g.tracks[0], g.gap[0]) > a
                 {
-                    self.size_tracks(&mut g, 0, Definite(a), lim_w, stretch_cols);
+                    self.size_tracks(&mut g, more, 0, Definite(a), lim_w, stretch_cols);
                 }
                 let sized = total(&g.tracks[0], g.gap[0]);
                 let w = clamp(sized, lim_w.0, lim_w.1);
                 if (w - sized).abs() > EPS {
-                    self.size_tracks(&mut g, 0, Definite(w), lim_w, stretch_cols);
+                    self.size_tracks(&mut g, more, 0, Definite(w), lim_w, stretch_cols);
                 }
                 w
             }
         };
         if inp.mode == Mode::Measure
+            && ask.is_none()
             && let Some(h) = f.s.size.height
         {
             return Output::sized(Size { width: f.s.size.width.unwrap_or(inner_w + bx.pb.width), height: h });
         }
-        position(&mut g.tracks[0], inner_w, g.gap[0], style.justify_content);
+        if !g.lent[0] {
+            position(&mut g.tracks[0], inner_w, g.gap[0], style.justify_content);
+        }
+        if subs & 1 != 0 {
+            self.lend_tracks(&g, 0, mark);
+        }
         for i in 0..g.items.len() {
             g.items[i].area[0] = area(&g.tracks[0], g.items[i].span[0]).1;
             g.items[i].size[0] = self.item_size(&g.items[i], 0);
+        }
+        if ask == Some(1)
+            && let Some(l) = lent(1)
+        {
+            self.hand_over(node, &g, 1, l, edges[1]);
+            return Output::ZERO;
         }
 
         // --- Rows -----------------------------------------------------------
@@ -636,13 +890,21 @@ impl<'t, T: LayoutTree> Ctx<'t, T> {
             None if f.avail.height == MinContent => MinContent,
             None => MaxContent,
         };
-        self.size_tracks(&mut g, 1, avail_h, lim_h, style.align_content == AlignContent::Stretch);
+        if !g.lent[1] {
+            let more = (subs & 2 != 0).then(|| self.gather(&g, 1));
+            self.size_tracks(&mut g, more.as_deref(), 1, avail_h, lim_h, style.align_content == AlignContent::Stretch);
+        }
         let inner_h = f.inner.height.unwrap_or_else(|| clamp(total(&g.tracks[1], g.gap[1]), lim_h.0, lim_h.1));
         let size = f.outer(Size { width: inner_w, height: inner_h });
         if inp.mode == Mode::Measure {
             return Output::sized(size);
         }
-        position(&mut g.tracks[1], inner_h, g.gap[1], content_distribution(style.align_content));
+        if !g.lent[1] {
+            position(&mut g.tracks[1], inner_h, g.gap[1], content_distribution(style.align_content));
+        }
+        if subs & 2 != 0 {
+            self.lend_tracks(&g, 1, mark);
+        }
 
         // --- Items ------------------------------------------------------------
         let mut ext = Extent::new(bx);
@@ -686,15 +948,19 @@ impl<'t, T: LayoutTree> Ctx<'t, T> {
     /// The CSS Grid track sizing algorithm (section 11.3 - 11.8) for one axis
     /// (0 = columns, 1 = rows). `avail` is the content-box size of that axis,
     /// `lim` the container's min / max content-box size.
+    /// `more`: the items to size them with, when they are not the grid's
+    /// own items (with subgrids, see `gather`).
     fn size_tracks(
         &mut self,
         g: &mut Grid<T::NodeId>,
+        more: Option<&[GridItem<T::NodeId>]>,
         a: usize,
         avail: AvailableSpace,
         lim: (Option<f32>, Option<f32>),
         stretch: bool,
     ) {
-        let Grid { items, tracks, gap } = g;
+        let Grid { items, tracks, gap, .. } = g;
+        let items: &[GridItem<T::NodeId>] = more.unwrap_or(items);
         let tracks = &mut tracks[a][..];
         let gap = gap[a];
         if tracks.is_empty() {
@@ -899,6 +1165,9 @@ impl<'t, T: LayoutTree> Ctx<'t, T> {
     /// Outer (margin-box) size contribution of an item along axis `a`
     /// (CSS Grid 11.5, "min-content / max-content / minimum contribution").
     fn contribution(&mut self, it: &GridItem<T::NodeId>, a: usize, kind: Kind, tracks: &[Track]) -> f32 {
+        if it.hollow {
+            return it.msum[a];
+        }
         let outer = |v: f32| v.max(ax(it.pb, a)) + it.msum[a];
         let kind = if kind == Kind::Minimum {
             let cs = self.tree.style(it.node);
@@ -935,6 +1204,10 @@ impl<'t, T: LayoutTree> Ctx<'t, T> {
     /// Final border-box size of an item along axis `a`, inside its area:
     /// the set size, else stretched, else fit-content.
     fn item_size(&mut self, it: &GridItem<T::NodeId>, a: usize) -> f32 {
+        // a subgrid fills its area in its lent axes, whatever its size and alignment
+        if it.sub & (1 << a) != 0 {
+            return (it.area[a] - it.msum[a]).max(ax(it.pb, a));
+        }
         let cs = self.tree.style(it.node);
         let known = if a == 0 { NONE } else { Size { width: Some(it.size[0]), height: None } };
         let area = Size { width: Some(it.area[0]), height: (a == 1).then_some(it.area[1]) };
@@ -959,5 +1232,109 @@ impl<'t, T: LayoutTree> Ctx<'t, T> {
             Self::row_inputs(it)
         };
         ax(self.compute(it.node, inp).size, a)
+    }
+
+    /// Lend the subgrids among the items of `g` what they need of its
+    /// axes (see [`Subs`]); `names` and `off` as in `grid`.
+    fn lend(&mut self, g: &Grid<T::NodeId>, style: &Style, names: &[Vec<(u32, usize)>; 2], off: [usize; 2]) {
+        for it in g.items.iter().filter(|it| it.sub != 0) {
+            let cs = self.tree.style(it.node);
+            let axes = [0, 1].map(|a| {
+                if it.sub & (1 << a) == 0 {
+                    return None;
+                }
+                let (first, end) = it.span[a];
+                let count = end - first;
+                let flip = a == 0 && cs.rtl != style.rtl;
+                let names = names[a]
+                    .iter()
+                    .filter_map(|&(h, l)| {
+                        let l = l + off[a];
+                        (first..=end).contains(&l).then_some((h, if flip { end - l } else { l - first }))
+                    })
+                    .collect();
+                let m = &it.m.v;
+                let margin = match (a, cs.rtl) {
+                    (0, false) => (m.left, m.right),
+                    (0, true) => (m.right, m.left),
+                    _ => (m.top, m.bottom),
+                };
+                Some(LentAxis { first, count, flip, gap: g.gap[a], margin, names, tracks: Vec::new() })
+            });
+            self.sub.lent.push(Lent { node: it.node, axes });
+        }
+    }
+
+    /// Lend the sizes of the tracks of axis `a`, once they are placed, to
+    /// the subgrids `g` lends to (the entries from `mark` on).
+    fn lend_tracks(&mut self, g: &Grid<T::NodeId>, a: usize, mark: usize) {
+        let t = &g.tracks[a];
+        for l in self.sub.lent[mark..].iter_mut().filter_map(|l| l.axes[a].as_mut()) {
+            let (s0, e0) = (l.first, l.first + l.count);
+            let start = t[s0].pos;
+            let end = t[e0 - 1].pos + t[e0 - 1].base;
+            l.tracks = (0..l.count)
+                .map(|j| {
+                    if l.flip {
+                        let k = e0 - 1 - j;
+                        (end - (t[k].pos + t[k].base), end - t[k].pos)
+                    } else {
+                        let k = s0 + j;
+                        (t[k].pos - start, t[k].pos + t[k].base - start)
+                    }
+                })
+                .collect();
+        }
+    }
+
+    /// The items that size the tracks of axis `a` of `g`: its own, but for
+    /// a subgrid in that axis its items instead (and so on down).
+    fn gather(&mut self, g: &Grid<T::NodeId>, a: usize) -> Vec<GridItem<T::NodeId>> {
+        let from = self.sub.items.len();
+        self.take_items(g, a);
+        self.sub.items.split_off(from)
+    }
+
+    /// Push the items of `gather` to `self.sub.items`.
+    fn take_items(&mut self, g: &Grid<T::NodeId>, a: usize) {
+        for it in &g.items {
+            if it.sub & (1 << a) == 0 {
+                self.sub.items.push(it.clone());
+                continue;
+            }
+            // (its width is known when rows are sized)
+            let inp = if a == 0 { Inputs::measure(NONE, NONE, Size { width: MaxContent, height: MaxContent }) } else { Self::row_inputs(it) };
+            self.sub.ask = Some((it.node, a));
+            self.grid(it.node, self.tree.style(it.node), inp);
+            self.sub.ask = None;
+        }
+    }
+
+    /// A subgrid hands its items for axis `a` to its parent: as items of
+    /// the parent, with its margin, border and padding (`edges`) as an
+    /// extra margin at its edges, and half the difference of the gaps
+    /// between them. An edge with no item gets a stand-in with no content.
+    fn hand_over(&mut self, node: T::NodeId, g: &Grid<T::NodeId>, a: usize, l: &LentAxis, edges: (f32, f32)) {
+        let from = self.sub.items.len();
+        self.take_items(g, a);
+        let n = l.count;
+        let mine = &self.sub.items[from..];
+        let (at_start, at_end) = (mine.iter().any(|it| it.span[a].0 == 0), mine.iter().any(|it| it.span[a].1 == n));
+        if mine.is_empty() {
+            self.sub.items.push(GridItem::hollow(node, a, (0, n)));
+        } else {
+            if !at_start {
+                self.sub.items.push(GridItem::hollow(node, a, (0, 1)));
+            }
+            if !at_end {
+                self.sub.items.push(GridItem::hollow(node, a, (n - 1, n)));
+            }
+        }
+        let half = (g.gap[a] - l.gap) / 2.0;
+        for it in &mut self.sub.items[from..] {
+            let (b, e) = it.span[a];
+            it.msum[a] += if b == 0 { edges.0 } else { half } + if e == n { edges.1 } else { half };
+            it.span[a] = if l.flip { (l.first + n - e, l.first + n - b) } else { (l.first + b, l.first + e) };
+        }
     }
 }

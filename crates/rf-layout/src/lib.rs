@@ -3,7 +3,8 @@
 //! - [`Display::Flex`] (the default): a subset of CSS Flexible Box Layout Level 1.
 //! - [`Display::Block`]: CSS 2.1 normal flow for block-level boxes, with
 //!   vertical margin collapsing.
-//! - [`Display::Grid`]: a subset of CSS Grid Layout Level 1.
+//! - [`Display::Grid`]: a subset of CSS Grid Layout Level 1, with subgrids
+//!   from Level 2.
 //!
 //! Zero dependencies. The tree is supplied by the caller through [`LayoutTree`];
 //! this crate never owns nodes. Results are written back with
@@ -278,6 +279,10 @@ pub struct TrackList {
     /// are left out.
     pub names: Vec<(u32, usize)>,
     pub auto: Option<AutoRepeat>,
+    /// `subgrid` (`subgrid [a] [b c]`): the tracks are the parent's (see
+    /// [`GridExtra::subgrid`]). `tracks` is empty, `names` are the names
+    /// of the subgrid's own lines.
+    pub subgrid: bool,
 }
 
 /// One named area: hashes of `name`, `name-start`, `name-end`; column
@@ -301,6 +306,19 @@ pub struct GridExtra {
     pub areas: GridAreas,
     /// `repeat(auto-fill | auto-fit, ...)` per axis.
     pub auto: [Option<AutoRepeat>; 2],
+    /// `grid-template-columns: subgrid` (bit 1) and `grid-template-rows:
+    /// subgrid` (bit 2), as in CSS Grid Level 2. A grid item with this
+    /// uses the tracks of its parent grid that it spans in that axis: its
+    /// items size the parent's tracks (with the subgrid's margin, border
+    /// and padding at the edges), it is stretched over its area, it has no
+    /// implicit tracks there (items past its lines are put on the last
+    /// ones), and it sees the parent's line names and areas. The own
+    /// tracks of that axis are not used. A grid whose parent is no grid
+    /// is no subgrid: the axis acts as `none`.
+    pub subgrid: u8,
+    /// The subgrid has its own gap in this axis (bit 1: column gap, bit
+    /// 2: row gap). Else it uses the parent's gap there (CSS `normal`).
+    pub own_gap: u8,
 }
 
 /// `grid-column` / `grid-row`: start and end line of a grid item.
@@ -721,9 +739,10 @@ pub trait LayoutTree {
 /// - Grid (`Display::Grid`): see [`TrackSize`], [`GridPlacement`] and
 ///   [`GridAutoFlow`]. `justify_content: FlexStart` (the default) acts as CSS
 ///   `normal` and stretches `auto` columns, like `align_content: Stretch`
-///   does for rows. No named lines/areas, `auto-fill`/`auto-fit`,
-///   `fit-content()`, subgrid or baseline alignment. Absolute children are
-///   placed against the grid's padding box, ignoring grid placement.
+///   does for rows. Named lines and areas, `auto-fill`/`auto-fit`,
+///   `fit-content()` and subgrids ([`GridExtra::subgrid`]) are in; no
+///   baseline alignment, no masonry. Absolute children are placed against
+///   the grid's padding box, ignoring grid placement.
 pub fn compute_layout<T: LayoutTree>(tree: &mut T, root: T::NodeId, available: Size<AvailableSpace>) {
     compute_layout_cached(tree, root, available, &mut LayoutCache::new())
 }

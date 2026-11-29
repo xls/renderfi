@@ -939,7 +939,8 @@ A property with a type moves in a transition (`transition: --angle 1s`, or `all`
 - `fit-content(300px)` is a track that is as wide as its content, but no wider than the limit (a percentage of the grid's width works too).
 - Line names go in brackets: `[side] 200px [main] 1fr [end]`. An item names a line: `grid-column: main / end`, `grid-column: col 2` (the second line called `col`).
 - `grid-template-areas` names areas, one quoted row each; a dot is a cell of no area. An item takes an area with `grid-area: name`. An area's edges are the lines `name-start` and `name-end`. The `grid-template` shorthand takes the areas with the row sizes after each row and the columns after a `/`.
-- Not supported: `subgrid` (a warning; give the tracks again) and `span name` (counts as `span 1`). Names inside a `repeat()` are left out.
+- `grid-template-columns: subgrid` (or `grid-template-rows: subgrid`, or both) on a grid item that is a grid itself: it uses the tracks of its parent that it spans. Its items size those tracks together with the parent's items, so the parts of cards side by side line up. Its margin, border and padding count at its edges. It has the parent's gap unless it sets its own `column-gap` / `row-gap`, and it sees the parent's line names and areas. Names of its own lines go after the keyword: `subgrid [a] [b]`. It makes no implicit tracks in that axis: an item past its last line goes on the last tracks. A subgrid whose parent is no grid is a plain grid (the axis is `none`).
+- Not supported: `span name` (counts as `span 1`) and `masonry` (a warning). Names inside a `repeat()` are left out.
 
 `display: contents` on a child lends its children to its parent: in a grid they are grid items, so the rows of a table can be one grid with cells that span rows (the [HTML preset](porting-from-the-web.md#tables) does this for `tr`). It works in flex and block layout too.
 Unlike the web, the node keeps a box: the box around its children. Its background is drawn there and it takes hover and clicks there (a table row with a background works). Its own padding, border, margin and size do nothing.
@@ -956,6 +957,16 @@ Unlike the web, the node keeps a box: the box around its children. Its backgroun
 .page > main { grid-area: main }
 .split { display: grid; grid-template-columns: [full-start] 1fr [content-start] fit-content(640px) [content-end] 1fr [full-end] }
 .split > .bleed { grid-column: full-start / full-end }
+```
+
+Cards whose title, text and buttons line up across a row, with subgrid rows:
+
+```css
+.cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 12px }
+.card { display: grid; grid-row: span 3; grid-template-rows: subgrid; row-gap: 4px; padding: 8px }
+.form { display: grid; grid-template-columns: [labels] max-content [fields] 1fr; gap: 8px }
+.form > .row { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid }
+.form > .row > .hint { grid-column: fields }
 ```
 
 ### Sizes
@@ -2018,7 +2029,7 @@ Each row says what you write, what happens, and what to use.
 | `float`, `clear` | unknown property | flex or grid or an inline box in a `text` node for a picture in text |
 | `display: table`, `table-row`, `table-cell`, `border-collapse`, `border-spacing` | error / unknown property | `display: grid` or the [HTML preset](porting-from-the-web.md) puts `<table>` on a grid or the data-grid widget for big tables |
 | `display: flow-root`, `list-item`, `-webkit-box` | error | `display: block` with `overflow: hidden` or the `li` of the HTML preset or `line-clamp` needs no `-webkit-box` |
-| `subgrid`, `span name`, `masonry` | warning (the track list is not used) / `span 1` | give the tracks again or `span` with a number |
+| `span name`, `grid-template-rows: masonry` | `span 1` / warning (the track list is not used) | `span` with a number, or flex columns |
 | `break-before`, `break-after` or a box with children that flows across columns | unknown property or only `text` nodes break across columns | one node per paragraph (see [columns](#columns)) |
 | `writing-mode` | unknown property | `direction` or the logical properties (`margin-inline`, `padding-inline`, `inset-inline`) follow it |
 | `position: fixed` under a `filter` | placed against the window (a `transform`, `contain: layout` and `contain: paint` do hold it) | see [position and stacking](#position-and-stacking) |
@@ -2055,14 +2066,14 @@ Each row says what you write, what happens, and what to use.
 Properties and values that are not supported give warnings:
 
 ```css bad
-.card { border-image: none; float: left; display: table; grid-template-columns: subgrid }
+.card { border-image: none; float: left; display: table; grid-template-rows: masonry }
 ```
 
 ```text
 CSS: unknown property 'border-image'
 CSS: unknown property 'float'
 CSS: display: table: expected a enum value, got string
-grid-template-columns: subgrid is not supported; give the tracks again (the same sizes as the parent's)
+grid-template-rows: masonry is not supported; place the items in rows or columns, or use flex columns
 ```
 
 Selectors and at-rules that are not supported are errors when the sheet is parsed:
