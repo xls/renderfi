@@ -272,10 +272,18 @@ fn decorations(fonts: &FontCollection, set: &FontSet, tl: &TextLayout, pieces: &
         let m = fonts.get(font_for(fonts, set, &st)).map(|f| f.metrics()).unwrap_or_default();
         let k = st.font_size / m.units_per_em.max(1) as f32;
         let auto = if m.underline_thickness > 0.0 { m.underline_thickness * k } else { st.font_size / 15.0 };
-        let wanted = st.rare().decoration_thickness;
-        let thick = if wanted > 0.0 { wanted } else { auto.max(1.0) };
-        // tops of the lines, px above the baseline
-        let under = if m.underline_thickness > 0.0 { m.underline_position * k } else { -st.font_size * 0.1 };
+        let rare = st.rare();
+        let thick = rare.thickness(st.font_size).unwrap_or(auto.max(1.0));
+        // tops of the lines, px above the baseline. The underline: where
+        // the font puts it, or `text-underline-offset` below the baseline;
+        // with `text-underline-position: under` below the descenders
+        let auto_under = if m.underline_thickness > 0.0 { m.underline_position * k } else { -st.font_size * 0.1 };
+        let edge = if st.bits & TextStyle::UNDERLINE_UNDER != 0 { if m.units_per_em > 0 { m.descender * k } else { -st.font_size * 0.2 } } else { 0.0 };
+        let under = match rare.underline_offset(st.font_size) {
+            Some(offset) => edge - offset,
+            None if st.bits & TextStyle::UNDERLINE_UNDER != 0 => edge,
+            None => auto_under,
+        };
         let through = if m.strikeout_thickness > 0.0 { m.strikeout_position * k } else { st.font_size * 0.3 };
         let over = if m.units_per_em > 0 { m.ascender * k } else { st.font_size * 0.9 };
         for (li, line) in tl.lines.iter().enumerate() {
@@ -1511,8 +1519,18 @@ pub(crate) fn font_for(fonts: &FontCollection, set: &FontSet, t: &TextStyle) -> 
         (FontFamily::SANS, 400, false, 0) => set.sans,
         (FontFamily::SANS, 700, false, 0) => set.sans_bold,
         (FontFamily::MONO, 400, false, 0) => set.mono,
-        _ => axes(fonts, styled_font(fonts, set, t), t),
+        _ => axes(fonts, stretched(fonts, styled_font(fonts, set, t), t), t),
     }
+}
+
+/// `id` at the width of `font-stretch`: another face of its family, or
+/// the `wdth` axis of a variable font.
+fn stretched(fonts: &FontCollection, id: FontId, t: &TextStyle) -> FontId {
+    if t.rare == 0 {
+        return id;
+    }
+    let stretch = t.rare().stretch();
+    if stretch == 100.0 { id } else { fonts.stretched(id, stretch) }
 }
 
 /// `id` with the axes of a variable font the style sets: the optical
@@ -1664,9 +1682,25 @@ fn spans_of<'a>(fonts: &FontCollection, set: &FontSet, pieces: &'a [Piece]) -> V
                 rise: p.style.rise,
                 tabular: p.style.bits & TextStyle::TABULAR != 0,
                 word_spacing: if p.style.rare != 0 { p.style.rare().word_spacing } else { 0.0 },
+                caps: caps_of(p.style.caps()),
+                kerning: p.style.bits & TextStyle::NO_KERNING == 0,
             },
         })
         .collect()
+}
+
+/// `font-variant-caps` by its number (see `TextStyle::CAPS_SHIFT`).
+fn caps_of(n: u8) -> rf_text::Caps {
+    use rf_text::Caps;
+    match n {
+        1 => Caps::SmallCaps,
+        2 => Caps::AllSmallCaps,
+        3 => Caps::PetiteCaps,
+        4 => Caps::AllPetiteCaps,
+        5 => Caps::Unicase,
+        6 => Caps::TitlingCaps,
+        _ => Caps::Normal,
+    }
 }
 
 /// The layout options of a paragraph with the style `para` for the widths
@@ -1696,7 +1730,12 @@ fn layout_options(para: &TextStyle, w: Widths) -> LayoutOptions {
         options.break_spaces = para.bits & TextStyle::BREAK_SPACES != 0;
     }
     if para.rare != 0 {
-        options.no_hyphens = para.rare().flags & rf_core::style::TextRare::NO_HYPHENS != 0;
+        use rf_core::style::TextRare;
+        let rare = para.rare();
+        options.no_hyphens = rare.flags & TextRare::NO_HYPHENS != 0;
+        if rare.more & TextRare::TAB != 0 {
+            options.tab_size = if rare.more & TextRare::TAB_PX != 0 { rf_text::TabSize::Px(rare.tab_size) } else { rf_text::TabSize::Spaces(rare.tab_size) };
+        }
     }
     options
 }
@@ -1711,14 +1750,23 @@ fn rare_features(spans: &mut [Span], rare: &rf_core::style::TextRare) -> rf_text
     if rare.flags & TextRare::NO_LIGATURES != 0 {
         (features.liga, features.clig) = (false, false);
     }
-    // the features the shaper has: ligatures and tabular digits
+    // the features the shaper has: ligatures, tabular digits, capital
+    // forms and kerning
     for (tag, v) in rf_core::style::tag_settings(rare.features) {
         let on = v != 0.0;
+        let caps = |spans: &mut [Span], caps: rf_text::Caps| spans.iter_mut().for_each(|s| s.style.caps = if on { caps } else { rf_text::Caps::Normal });
         match &tag {
             b"liga" => features.liga = on,
             b"clig" => features.clig = on,
             b"rlig" => features.rlig = on,
             b"tnum" => spans.iter_mut().for_each(|s| s.style.tabular = on),
+            b"kern" => spans.iter_mut().for_each(|s| s.style.kerning = on),
+            b"smcp" => caps(spans, rf_text::Caps::SmallCaps),
+            b"c2sc" => caps(spans, rf_text::Caps::AllSmallCaps),
+            b"pcap" => caps(spans, rf_text::Caps::PetiteCaps),
+            b"c2pc" => caps(spans, rf_text::Caps::AllPetiteCaps),
+            b"unic" => caps(spans, rf_text::Caps::Unicase),
+            b"titl" => caps(spans, rf_text::Caps::TitlingCaps),
             _ => {}
         }
     }
@@ -2104,13 +2152,14 @@ impl TextCache {
             sig.extend_from_slice(&st.font_size.to_bits().to_le_bytes());
             sig.extend_from_slice(&st.line_height.to_bits().to_le_bytes());
             sig.extend_from_slice(&st.letter_spacing.to_bits().to_le_bytes());
-            // (the top bit of the length: a raise and the tabular flag follow)
-            let tabular = st.bits & TextStyle::TABULAR != 0;
-            let extra = st.rise != 0.0 || tabular || st.rare != 0;
+            // (the top bit of the length: a raise and the tabular, caps and
+            // kerning bits follow)
+            let shaping = (st.bits & TextStyle::TABULAR != 0) as u8 | st.caps() << 1 | ((st.bits & TextStyle::NO_KERNING != 0) as u8) << 4;
+            let extra = st.rise != 0.0 || shaping != 0 || st.rare != 0;
             sig.extend_from_slice(&(p.text.len() as u32 | (extra as u32) << 31).to_le_bytes());
             if extra {
                 sig.extend_from_slice(&st.rise.to_bits().to_le_bytes());
-                sig.push(tabular as u8);
+                sig.push(shaping);
                 sig.extend_from_slice(&st.rare.to_le_bytes());
             }
             sig.extend_from_slice(p.text.as_bytes());

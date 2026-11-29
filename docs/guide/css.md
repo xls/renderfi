@@ -365,13 +365,20 @@ Values that are not valid for the property are a warning: `CSS: width: 2em: expe
 | `text-decoration-line` | `none`, or one or more of `underline`, `overline`, `line-through` | `none` | yes |
 | `text-decoration-style` | `solid`, `double`, `dotted`, `dashed`, `wavy` | `solid` | yes |
 | `text-decoration-color` | color | `currentcolor` | yes |
-| `text-decoration-thickness` | `auto`, `from-font`, a length | `auto` | yes |
+| `text-decoration-thickness` | `auto`, `from-font`, a length, a percentage of the font size | `auto` | yes |
+| `text-underline-offset` | `auto`, `from-font`, a length, a percentage of the font size | `auto` | yes |
+| `text-underline-position` | `auto`, `from-font`, `under` (`left` and `right` are read as `auto`) | `auto` | yes |
 | `text-overflow` | `clip`, `ellipsis` | `clip` | no |
 | `text-transform` | `none`, `uppercase`, `lowercase`, `capitalize` | `none` | yes |
 | `word-break` | `normal`, `break-all`, `keep-all`, `break-word` | `normal` | yes |
 | `overflow-wrap` (old name: `word-wrap`) | `normal`, `break-word`, `anywhere` | `break-word` | yes |
 | `text-indent` | a length, or a percentage of the text's width | `0` | yes |
 | `font-variant-numeric` | `normal`, `tabular-nums` | `normal` | yes |
+| `font-variant-caps` | `normal`, `small-caps`, `all-small-caps`, `petite-caps`, `all-petite-caps`, `unicase`, `titling-caps` | `normal` | yes |
+| `font-variant` | the shorthand of `font-variant-ligatures`, `font-variant-caps` and `font-variant-numeric` | `normal` | yes |
+| `font-kerning` | `auto`, `normal`, `none` | `auto` | yes |
+| `font-stretch` (also `font-width`) | `normal`, a keyword from `ultra-condensed` to `ultra-expanded`, a percentage | `normal` | yes |
+| `tab-size` | a number of spaces, or a length | `8` | yes |
 | `font-variant-ligatures` | `normal`, `none`, `no-common-ligatures` | `normal` | yes |
 | `font-variation-settings` | `normal`, or axes: `"wght" 650, "wdth" 80` | `normal` | yes |
 | `font-feature-settings` | `normal`, or features: `"liga" 0, "tnum"` | `normal` | yes |
@@ -1125,6 +1132,12 @@ h1 { text-wrap: balance }
 .spaced { word-spacing: 4px }
 .plain { font-variant-ligatures: none }
 .figures { font-feature-settings: "tnum", "liga" 0 }
+.link { text-underline-offset: 3px; text-decoration-thickness: 8% }
+.formula { text-decoration: underline; text-underline-position: under }
+pre { tab-size: 4 }
+.caps { font-variant-caps: small-caps }
+.tight { font-kerning: none }
+.narrow { font-stretch: condensed }
 ```
 
 **`text-align: justify`** makes every line that wrapped as wide as the text node: the room left goes to the spaces of the line. The last line of a paragraph starts at the start side. Right-to-left lines are not stretched.
@@ -1137,7 +1150,15 @@ h1 { text-wrap: balance }
 
 **`word-spacing`** adds pixels after every space.
 
-**`font-feature-settings`** turns OpenType features on or off: `liga`, `clig`, `rlig` (ligatures) and `tnum` (tabular digits) do something; other features are read and change nothing. **`font-variant-ligatures: none`** turns the ligatures off.
+**`font-feature-settings`** turns OpenType features on or off: `liga`, `clig`, `rlig` (ligatures), `tnum` (tabular digits), `kern` (kerning) and the capital forms `smcp`, `c2sc`, `pcap`, `c2pc`, `unic`, `titl` do something (a capital form here works like the `font-variant-caps` value it stands for, so a font without it gets small capitals made); other features are read and change nothing. They are read from the text node and apply to all its text. **`font-variant-ligatures: none`** turns the ligatures off.
+
+**`font-variant-caps`** shows the letters in capital forms. The font's own OpenType forms are used when it has them: `small-caps` (`smcp`), `all-small-caps` (`c2sc` and `smcp`), `petite-caps` (`pcap`), `all-petite-caps` (`c2pc` and `pcap`), `unicase` (`unic`), `titling-caps` (`titl`). The built-in `sans` and `mono` have small capitals. When a font lacks them, small capitals are made as browsers make them: the capital letter at 0.7 of the font size. Petite capitals fall back to small capitals, `unicase` makes the capital letters small, and `titling-caps` shows the usual capitals. Digits and other characters do not change. **`font-variant`** is the shorthand: it sets `font-variant-ligatures`, `font-variant-caps` and `font-variant-numeric` from its words (`font-variant: small-caps tabular-nums`); the words of other `font-variant-*` properties are read and change nothing. `font: small-caps condensed 16px sans` sets `font-variant-caps` and `font-stretch` too.
+
+**`font-kerning: none`** turns pair kerning off (the font's GPOS `kern` feature or its `kern` table); `auto` and `normal` keep it on.
+
+**`tab-size`** sets how far apart the tab stops are: a number of spaces (the width of the space, with `letter-spacing` and `word-spacing`) or a length. The default is 8, as on the web. A tab character goes on to the next stop, counted from the start of its line (a stop nearer than half a space is passed); `0` makes tabs take no room. In a line with right-to-left parts a tab is one tab size wide. Text nodes keep their tabs with every `white-space` value (see below).
+
+**`text-underline-offset`** moves the underline: a length or a percentage of the font size below the baseline (negative values move it up). **`text-underline-position: under`** puts it below the descenders, where it does not cross letters like g and p; an offset then counts from there. `auto` and `from-font` are where the font puts the line. A percentage of **`text-decoration-thickness`** or **`text-underline-offset`** is of the font size of each piece of text, so a child with another font size gets its own. Both can be animated and transitioned (in px; `auto` moves like 0). The lines are rectangles in the display list, so every renderer draws them the same.
 
 **`text-decoration`** is the shorthand of the four `text-decoration-*` properties (lines, style, color, thickness, in any order).
 The lines are drawn per text line, at the place and with the thickness the font asks for (else a tenth and a fifteenth of the font size).
@@ -1267,7 +1288,7 @@ A stylesheet can name font files itself, like on the web. Here no file is there,
 - `src` places are tried in order. `url()` is a file of the assets or a URL, read through the asset sources (`ui.set_assets`, `ui.set_url_source`); a relative path is from the sheet's file. A network font never blocks: the text uses the next family of its `font-family` list until the font is there (as `font-display: swap` does in browsers; every `font-display` value works like that). `local()` is an installed font, when system fonts are on.
 - TrueType (`.ttf`), OpenType (`.otf`) and WOFF (`.woff`) files work. **WOFF2 does not**: a warning says so and the next place is tried, so list a `.ttf` or `.woff` after it.
 - `font-weight` (one weight, or a range like `100 900` for a variable font), `font-style` and `unicode-range` say which text the face is for. Faces of one family with different `unicode-range`s share the text by character.
-- `font-variation-settings` in the rule sets axes of a variable font for every use of the face. Other descriptors (`font-stretch`, `size-adjust`, the `*-override`s) are read and change nothing; an unknown one gives a warning.
+- `font-variation-settings` in the rule sets axes of a variable font for every use of the face. `font-stretch` (or `font-width`: one width, or a range like `75% 125%` for a variable font) says which widths the face is for (see [Font widths](#font-widths)). Other descriptors (`size-adjust`, the `*-override`s) are read and change nothing; an unknown one gives a warning.
 - A rule is loaded once: a sheet loaded again does not load its fonts again. A sandboxed document's `@font-face` rules are not loaded.
 
 #### Variable fonts
@@ -1284,6 +1305,19 @@ TrueType outlines (`glyf`) vary, with the advances (`HVAR`, or the phantom point
 ```css
 .light { font-family: Inter; font-weight: 300 }
 .wide { font-family: "Roboto Flex"; font-variation-settings: "wdth" 120, "GRAD" -50 }
+```
+
+#### Font widths
+
+`font-stretch` (the new name is `font-width`; both work) asks for a narrower or wider face: a keyword (`ultra-condensed` 50%, `extra-condensed` 62.5%, `condensed` 75%, `semi-condensed` 87.5%, `normal` 100%, `semi-expanded` 112.5%, `expanded` 125%, `extra-expanded` 150%, `ultra-expanded` 200%) or a percentage. It is inherited, and percentages animate.
+
+- A variable font with a `wdth` axis takes the width on that axis (`font-variation-settings` comes after it).
+- Else the face of the family with the nearest width is used, by the CSS rule: for 100% or less the narrower faces come first, then the wider ones; for more than 100% the other way round. Then the slant and the weight decide, as usual; a weight the face lacks is drawn. The faces are the fonts the app added for the family (with `@font-face` `font-stretch`, else the width the font says) and, with system fonts on, the installed faces of the family.
+- A family with one width (the built-in `sans` and `mono`) keeps it: no width is made by drawing, as in browsers.
+
+```css
+.table-head { font-family: "Noto Sans", sans; font-stretch: condensed }
+.hero { font-family: "Roboto Flex"; font-stretch: 125% }
 ```
 
 #### How weights are drawn
@@ -1930,7 +1964,7 @@ Each row says what you write, what happens, and what to use.
 | `background-attachment` | unknown property | not supported |
 | `clip-path: path()` | error | `polygon()`, `circle()`, `ellipse()`, `inset()` |
 | `font-family: Arial` | **silently** the built-in `sans` unless system fonts are on and Arial is installed, or an `@font-face` names it | `ui.enable_system_fonts()` or `@font-face`, and end the list with `sans` or `mono` |
-| `font-feature-settings` other than `liga`, `clig`, `rlig`, `tnum` | read, no effect | not supported |
+| `font-feature-settings` other than `liga`, `clig`, `rlig`, `tnum`, `kern`, `smcp`, `c2sc`, `pcap`, `c2pc`, `unic`, `titl` | read, no effect | not supported |
 | `hyphens: auto` | works like `manual` (soft hyphens only) | put `&shy;` in long words |
 | variable CFF fonts (CFF2) | their default instance is drawn | TrueType variable fonts |
 | `em` in a keyframe of a node whose `font-size` the keyframes change | measured with the font size without the keyframes | px, or move the font size on a parent |

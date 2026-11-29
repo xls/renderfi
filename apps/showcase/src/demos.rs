@@ -87,6 +87,7 @@ pub const DEMOS: &[Demo] = &[
     live("interaction/buttons", "Buttons", "lift, press, ripple, focus rings"),
     live("interaction/cards", "Cards", "lift, tilt and zoom under the pointer"),
     live("layout/filter", "Filtered grid", "cards fade out where they are, the rest glide over"),
+    live("text/caps", "Caps, kerning and tabs", "font-variant-caps, font-kerning, tab-size and font-stretch"),
     live("layout/presence", "A keyed list", "rows that come, go with :exiting and glide, like Framer Motion"),
     live("layout/order", "Order", "flex items placed with order"),
     live("layout/tree", "Tree view", "templates per kind, guides, lazy folders, drag and drop"),

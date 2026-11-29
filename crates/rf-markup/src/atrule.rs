@@ -246,9 +246,17 @@ pub(crate) fn font_face(decls: &[Declaration], pos: Pos, warn: &mut dyn FnMut(Po
             },
             "font-variation-settings" => face.variation_settings = v.to_string(),
             "font-feature-settings" => face.feature_settings = v.to_string(),
+            "font-stretch" | "font-width" => {
+                let w: Vec<f32> = v.split_whitespace().map(|w| rf_util::text::font_stretch(w).ok_or_else(bad)).collect::<Result<_, _>>()?;
+                face.stretch = match w.as_slice() {
+                    [one] => Some((*one, *one)),
+                    [a, b] => Some((a.min(*b), a.max(*b))),
+                    _ => return Err(bad()),
+                };
+            }
             // read, and without effect
-            "font-stretch" | "ascent-override" | "descent-override" | "line-gap-override" | "size-adjust" | "font-named-instance" => {}
-            other => warn(d.pos, format!("unknown @font-face descriptor '{other}' was skipped; known: font-family, src, font-weight, font-style, unicode-range, font-display, font-variation-settings")),
+            "ascent-override" | "descent-override" | "line-gap-override" | "size-adjust" | "font-named-instance" => {}
+            other => warn(d.pos, format!("unknown @font-face descriptor '{other}' was skipped; known: font-family, src, font-weight, font-style, font-stretch, unicode-range, font-display, font-variation-settings")),
         }
     }
     if face.family.is_empty() {
@@ -340,6 +348,7 @@ mod tests {
             d("font-style", "oblique 0deg 10deg"),
             d("unicode-range", "U+0000-00FF, U+0131, U+4??"),
             d("font-display", "swap"),
+            d("font-stretch", "125% condensed"),
         ];
         let f = font_face(&decls, Pos::default(), &mut |_, m| panic!("{m}")).unwrap();
         assert_eq!(f.family, "Inter Var");
@@ -348,6 +357,10 @@ mod tests {
         assert!(f.italic);
         assert_eq!(f.ranges, vec![(0, 0xFF), (0x131, 0x131), (0x400, 0x4FF)]);
         assert_eq!(f.display, "swap");
+        assert_eq!(f.stretch, Some((75.0, 125.0)));
+        let f = font_face(&[d("font-family", "x"), d("src", "url(a.ttf)"), d("font-width", "semi-condensed")], Pos::default(), &mut |_, m| panic!("{m}")).unwrap();
+        assert_eq!(f.stretch, Some((87.5, 87.5)));
+        assert!(font_face(&[d("font-family", "x"), d("src", "url(a.ttf)"), d("font-stretch", "wide")], Pos::default(), &mut |_, _| {}).is_err());
         assert!(font_face(&[d("src", "url(a.ttf)")], Pos::default(), &mut |_, _| {}).is_err());
         assert!(font_face(&[d("font-family", "x"), d("src", "nonsense")], Pos::default(), &mut |_, _| {}).is_err());
     }

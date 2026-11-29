@@ -1519,6 +1519,18 @@ pub struct TextRare {
     pub flags: u8,
     /// `accent-color`, used when [`TextRare::ACCENT`] is set (else `auto`).
     pub accent_color: u32,
+    /// `text-underline-offset`, used when [`TextRare::OFFSET`] is set (else
+    /// `auto`): px, or a percentage of the font size with
+    /// [`TextRare::OFFSET_PERCENT`].
+    pub underline_offset: f32,
+    /// `tab-size`, used when [`TextRare::TAB`] is set (else 8 spaces): a
+    /// number of spaces, or px with [`TextRare::TAB_PX`].
+    pub tab_size: f32,
+    /// `font-stretch` as a percentage; 0 is `normal` (100%).
+    pub stretch: f32,
+    /// The `TextRare::OFFSET`, `OFFSET_PERCENT`, `THICKNESS_PERCENT`,
+    /// `TAB` and `TAB_PX` bits.
+    pub more: u8,
 }
 
 impl TextRare {
@@ -1536,6 +1548,42 @@ impl TextRare {
     pub const SCHEME_DARK: u8 = 32;
     /// `accent-color` is a color (`accent_color`), not `auto`.
     pub const ACCENT: u8 = 64;
+
+    // `more`:
+    /// `text-underline-offset` is a length (`underline_offset`), not `auto`.
+    pub const OFFSET: u8 = 1;
+    /// `underline_offset` is a percentage of the font size.
+    pub const OFFSET_PERCENT: u8 = 2;
+    /// `decoration_thickness` is a percentage of the font size.
+    pub const THICKNESS_PERCENT: u8 = 4;
+    /// `tab-size` is set (`tab_size`).
+    pub const TAB: u8 = 8;
+    /// `tab_size` is px, not a number of spaces.
+    pub const TAB_PX: u8 = 16;
+
+    /// `text-decoration-thickness` in px for text of `font_size`; `None`:
+    /// `auto` (what the font says).
+    pub fn thickness(&self, font_size: f32) -> Option<f32> {
+        let t = self.decoration_thickness;
+        if t <= 0.0 {
+            return None;
+        }
+        Some(if self.more & Self::THICKNESS_PERCENT != 0 { t * font_size / 100.0 } else { t })
+    }
+
+    /// `text-underline-offset` in px for text of `font_size`; `None`: `auto`.
+    pub fn underline_offset(&self, font_size: f32) -> Option<f32> {
+        if self.more & Self::OFFSET == 0 {
+            return None;
+        }
+        let o = self.underline_offset;
+        Some(if self.more & Self::OFFSET_PERCENT != 0 { o * font_size / 100.0 } else { o })
+    }
+
+    /// `font-stretch` as a percentage (100 is normal).
+    pub fn stretch(&self) -> f32 {
+        if self.stretch > 0.0 { self.stretch } else { 100.0 }
+    }
 
     /// The used color scheme is dark: `color-scheme` names only `dark`, or
     /// names both or none (`normal`) and the app's scheme is dark.
@@ -1630,7 +1678,9 @@ impl Interned for TextRare {
             r.decoration_thickness.to_bits() as u64 | (r.word_spacing.to_bits() as u64) << 32,
             r.variations as u64 | (r.features as u64) << 32,
             r.placeholder_color as u64 | (r.selection_color as u64) << 32,
-            r.selection_background as u64 | (r.line_clamp as u64) << 32 | (r.flags as u64) << 48,
+            r.selection_background as u64 | (r.line_clamp as u64) << 32 | (r.flags as u64) << 48 | (r.more as u64) << 56,
+            r.underline_offset.to_bits() as u64 | (r.tab_size.to_bits() as u64) << 32,
+            r.stretch.to_bits() as u64 | (r.caret_color as u64) << 32,
         ])
     }
 }
@@ -1723,8 +1773,22 @@ impl TextStyle {
     /// `appearance: none`: the node's widget parts are not drawn (see
     /// `is_look_part`). Not inherited: only the children read it.
     pub const BARE: u32 = 1 << 16;
+    /// font-variant-caps, in the three bits from [`TextStyle::CAPS_SHIFT`]:
+    /// 0 normal, 1 small-caps, 2 all-small-caps, 3 petite-caps,
+    /// 4 all-petite-caps, 5 unicase, 6 titling-caps.
+    pub const CAPS_SHIFT: u32 = 17;
+    pub const CAPS: u32 = 7 << 17;
+    /// font-kerning: none.
+    pub const NO_KERNING: u32 = 1 << 20;
+    /// text-underline-position: under.
+    pub const UNDERLINE_UNDER: u32 = 1 << 21;
     /// The bits that change how text is laid out (the others only how it is drawn).
-    pub const LAYOUT_BITS: u32 = Self::TRANSFORM | Self::BREAK_ALL | Self::KEEP_ALL | Self::KEEP_WORDS | Self::BREAK_SPACES | Self::TABULAR | Self::ELLIPSIS | Self::INDENT_PERCENT;
+    pub const LAYOUT_BITS: u32 = Self::TRANSFORM | Self::BREAK_ALL | Self::KEEP_ALL | Self::KEEP_WORDS | Self::BREAK_SPACES | Self::TABULAR | Self::ELLIPSIS | Self::INDENT_PERCENT | Self::CAPS | Self::NO_KERNING;
+
+    /// font-variant-caps as its number (see [`TextStyle::CAPS_SHIFT`]).
+    pub fn caps(&self) -> u8 {
+        ((self.bits & Self::CAPS) >> Self::CAPS_SHIFT) as u8
+    }
 
     /// text-decoration-style as its number (see [`TextStyle::DECORATION_STYLE_SHIFT`]).
     pub fn decoration_style(&self) -> u16 {
@@ -1767,6 +1831,49 @@ impl TextStyle {
     /// `font-variation-settings` of the style.
     pub fn variations(&self) -> TagSettings {
         if self.rare == 0 { Vec::new() } else { tag_settings(self.rare().variations) }
+    }
+
+    /// Set `text-decoration-thickness` in px (an animation does); 0 is `auto`.
+    pub fn set_thickness(&mut self, px: f32) {
+        let px = if px.is_finite() { px.max(0.0) } else { 0.0 };
+        if px != 0.0 || self.rare != 0 {
+            self.set_rare(|r| {
+                r.decoration_thickness = px;
+                r.more &= !TextRare::THICKNESS_PERCENT;
+            });
+        }
+    }
+
+    /// Set `text-underline-offset` in px (an animation does); `None` is `auto`.
+    pub fn set_underline_offset(&mut self, px: Option<f32>) {
+        let px = px.filter(|v| v.is_finite());
+        if px.is_some() || self.rare != 0 {
+            self.set_rare(|r| {
+                r.underline_offset = px.unwrap_or(0.0);
+                r.more = (r.more & !(TextRare::OFFSET | TextRare::OFFSET_PERCENT)) | if px.is_some() { TextRare::OFFSET } else { 0 };
+            });
+        }
+    }
+
+    /// Set `font-stretch` as a percentage (an animation does); 100 is normal.
+    pub fn set_stretch(&mut self, percent: f32) {
+        let p = if percent.is_finite() && percent > 0.0 && percent != 100.0 { percent } else { 0.0 };
+        if p != 0.0 || self.rare != 0 {
+            self.set_rare(|r| r.stretch = p);
+        }
+    }
+
+    /// Set `tab-size` (an animation does): `px` true for pixels, else a
+    /// number of spaces.
+    pub fn set_tab_size(&mut self, size: f32, px: bool) {
+        let size = if size.is_finite() { size.max(0.0) } else { 8.0 };
+        let default = size == 8.0 && !px;
+        if !default || self.rare != 0 {
+            self.set_rare(|r| {
+                r.tab_size = if default { 0.0 } else { size };
+                r.more = (r.more & !(TextRare::TAB | TextRare::TAB_PX)) | if default { 0 } else { TextRare::TAB | if px { TextRare::TAB_PX } else { 0 } };
+            });
+        }
     }
 
     /// Set `font-variation-settings` (an animation does).
@@ -2520,12 +2627,80 @@ fn apply<'v>(ctx: &Context, cs: &mut ComputedStyle, late: &mut Late<'v>, env: &L
                 cs.text.set_rare(|r| r.decoration_color = c);
             }
         }
+        // (a percentage is of the font size, and stays one: a child with
+        // another font size gets another thickness)
         a::TEXT_DECORATION_THICKNESS => {
-            let t = num(value, env).unwrap_or(0.0).max(0.0);
+            let (t, percent) = match value {
+                Value::Length(Length { unit: LengthUnit::Percent, value, .. }) => (*value, true),
+                v => (num(v, env).unwrap_or(0.0), false),
+            };
+            let t = if t.is_finite() { t.max(0.0) } else { 0.0 };
             if t != 0.0 || cs.text.rare != 0 {
-                cs.text.set_rare(|r| r.decoration_thickness = t);
+                cs.text.set_rare(|r| {
+                    r.decoration_thickness = t;
+                    r.more = (r.more & !TextRare::THICKNESS_PERCENT) | if percent && t != 0.0 { TextRare::THICKNESS_PERCENT } else { 0 };
+                });
             }
         }
+        a::TEXT_UNDERLINE_OFFSET => {
+            let (o, percent) = match value {
+                Value::Length(Length { unit: LengthUnit::Auto, .. }) => (None, false),
+                Value::Length(Length { unit: LengthUnit::Percent, value, .. }) => (Some(*value), true),
+                v => (num(v, env), false),
+            };
+            let o = o.filter(|v| v.is_finite());
+            if o.is_some() || cs.text.rare != 0 {
+                cs.text.set_rare(|r| {
+                    r.underline_offset = o.unwrap_or(0.0);
+                    let bits = match (o, percent) {
+                        (None, _) => 0,
+                        (Some(_), false) => TextRare::OFFSET,
+                        (Some(_), true) => TextRare::OFFSET | TextRare::OFFSET_PERCENT,
+                    };
+                    r.more = (r.more & !(TextRare::OFFSET | TextRare::OFFSET_PERCENT)) | bits;
+                });
+            }
+        }
+        a::TEXT_UNDERLINE_POSITION => {
+            let under = text().split_ascii_whitespace().any(|w| w.eq_ignore_ascii_case("under"));
+            cs.text.set_bits(TextStyle::UNDERLINE_UNDER, if under { TextStyle::UNDERLINE_UNDER } else { 0 });
+        }
+        // a number of spaces, or a length
+        a::TAB_SIZE => {
+            let size = match value {
+                Value::Int(n) => Some((*n as f32, false)),
+                Value::Float(n) => Some((*n as f32, false)),
+                Value::Length(l) => l.resolve_px(env).map(|px| (px, true)),
+                v => {
+                    let t = v.as_str().unwrap_or_default().trim();
+                    match t.parse::<f32>() {
+                        Ok(n) => Some((n, false)),
+                        Err(_) => Length::parse(t).and_then(|l| l.resolve_px(env)).map(|px| (px, true)),
+                    }
+                }
+            };
+            match size.filter(|(n, _)| n.is_finite() && *n >= 0.0) {
+                Some((n, px)) => cs.text.set_tab_size(n, px),
+                None => late.space_warnings.push(format!("tab-size: '{}' is not a number of 0 or more or a length", text())),
+            }
+        }
+        a::FONT_VARIANT_CAPS => {
+            let caps = match atom(v()) {
+                a::SMALL_CAPS => 1,
+                a::ALL_SMALL_CAPS => 2,
+                a::PETITE_CAPS => 3,
+                a::ALL_PETITE_CAPS => 4,
+                a::UNICASE => 5,
+                a::TITLING_CAPS => 6,
+                _ => 0,
+            };
+            cs.text.set_bits(TextStyle::CAPS, caps << TextStyle::CAPS_SHIFT);
+        }
+        a::FONT_KERNING => cs.text.set_bits(TextStyle::NO_KERNING, if atom(v()) == a::NONE { TextStyle::NO_KERNING } else { 0 }),
+        a::FONT_STRETCH => match rf_util::text::font_stretch(text()) {
+            Some(p) => cs.text.set_stretch(p),
+            None => late.space_warnings.push(format!("font-stretch: '{}' is not a keyword like condensed or a percentage", text())),
+        },
         a::TEXT_OVERFLOW => cs.text.set_bits(TextStyle::ELLIPSIS, if atom(v()) == a::ELLIPSIS { TextStyle::ELLIPSIS } else { 0 }),
         a::TEXT_TRANSFORM => {
             let t = match atom(v()) {

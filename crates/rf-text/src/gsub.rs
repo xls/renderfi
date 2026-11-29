@@ -7,9 +7,10 @@
 //! language systems of the DFLT, latn, arab and hebr scripts. The ligature
 //! features run in lookup-list order. A joining form is applied to one
 //! glyph at a time ([`Gsub::form`]): the layout knows which form a letter
-//! takes from its neighbours. The single substitutions of `tnum` are kept
-//! apart ([`Gsub::tabular`]): only digits styled with tabular numbers use
-//! them.
+//! takes from its neighbours. The single substitutions of `tnum` and of
+//! the capital forms (`smcp`, `c2sc`, `pcap`, `c2pc`, `unic`, `titl`) are
+//! kept apart ([`Gsub::single`]): only characters styled with tabular
+//! numbers or `font-variant-caps` use them.
 //!
 //! Lookup flags: IgnoreBaseGlyphs, IgnoreLigatures and IgnoreMarks use the
 //! GDEF glyph classes. An ignored glyph is never substituted, and a ligature
@@ -71,10 +72,23 @@ pub(crate) struct Gsub {
     cover_all: Vec<u64>,
     /// GDEF GlyphClassDef offset relative to the GDEF table data passed in.
     gdef_classes: Option<usize>,
-    /// The single substitutions of `tnum` (tabular digits), in order:
+    /// The single substitutions of the features of [`SINGLE_FEATURES`]
+    /// (tabular digits, capital forms), one list per feature, in order:
     /// (kind, subtable offset relative to GSUB).
-    tnum: Vec<(u8, u32)>,
+    singles: [Vec<(u8, u32)>; SINGLE_FEATURES.len()],
 }
+
+/// The features whose single substitutions are applied one glyph at a
+/// time, when the style asks for them ([`Gsub::single`]).
+pub(crate) const SINGLE_FEATURES: [[u8; 4]; 7] = [*b"tnum", *b"smcp", *b"c2sc", *b"pcap", *b"c2pc", *b"unic", *b"titl"];
+/// Indexes into [`SINGLE_FEATURES`].
+pub(crate) const TNUM: usize = 0;
+pub(crate) const SMCP: usize = 1;
+pub(crate) const C2SC: usize = 2;
+pub(crate) const PCAP: usize = 3;
+pub(crate) const C2PC: usize = 4;
+pub(crate) const UNIC: usize = 5;
+pub(crate) const TITL: usize = 6;
 
 /// Parse GSUB `g` (and GDEF `gdef`, may be empty). `None` when there is nothing to apply.
 pub(crate) fn parse(g: &[u8], gdef: &[u8], num_glyphs: u16) -> Option<Gsub> {
@@ -103,7 +117,8 @@ pub(crate) fn parse(g: &[u8], gdef: &[u8], num_glyphs: u16) -> Option<Gsub> {
             _ => 0,
         }
     };
-    let is_tnum = |fi: usize| fi < feature_count && tag_at(g, feature_list + 2 + 6 * fi) == Some(*b"tnum");
+    // the place in SINGLE_FEATURES of a feature kept apart
+    let single_of = |fi: usize| if fi < feature_count { tag_at(g, feature_list + 2 + 6 * fi).and_then(|t| SINGLE_FEATURES.iter().position(|s| *s == t)) } else { None };
     // The lookups of a feature.
     let feature_lookups = |fi: usize| {
         let ft = u16_at(g, feature_list + 2 + 6 * fi + 4).map(|off| feature_list + off as usize);
@@ -113,8 +128,8 @@ pub(crate) fn parse(g: &[u8], gdef: &[u8], num_glyphs: u16) -> Option<Gsub> {
 
     // Features of the default language systems of the scripts we shape.
     let mut features: Vec<usize> = Vec::new();
-    // and the lookups of `tnum` (tabular digits), kept apart
-    let mut tnum: Vec<u16> = Vec::new();
+    // and the lookups of the features kept apart
+    let mut singles: [Vec<u16>; SINGLE_FEATURES.len()] = Default::default();
     let mut found_script = false;
     let script_count = u16_at(g, script_list).unwrap_or(0) as usize;
     for i in 0..script_count {
@@ -142,15 +157,17 @@ pub(crate) fn parse(g: &[u8], gdef: &[u8], num_glyphs: u16) -> Option<Gsub> {
             let Some(fi) = u16_at(g, ls + 6 + 2 * k) else { break };
             if feat_mask(fi as usize) != 0 {
                 features.push(fi as usize);
-            } else if is_tnum(fi as usize) {
-                tnum.extend(feature_lookups(fi as usize));
+            } else if let Some(k) = single_of(fi as usize) {
+                singles[k].extend(feature_lookups(fi as usize));
             }
         }
     }
     if !found_script {
         features.extend((0..feature_count).filter(|&fi| feat_mask(fi) != 0));
-        for fi in (0..feature_count).filter(|&fi| is_tnum(fi)) {
-            tnum.extend(feature_lookups(fi));
+        for fi in 0..feature_count {
+            if let Some(k) = single_of(fi) {
+                singles[k].extend(feature_lookups(fi));
+            }
         }
     }
 
@@ -179,15 +196,18 @@ pub(crate) fn parse(g: &[u8], gdef: &[u8], num_glyphs: u16) -> Option<Gsub> {
             out.lookups.push(Lookup { mask, flag, subs });
         }
     }
-    // The `tnum` lookups, in lookup-list order: single substitutions only.
-    tnum.sort_unstable();
-    tnum.dedup();
-    for li in tnum {
-        if let Some((_, subs)) = subtables(g, lookup_list, lookup_count, li as usize) {
-            out.tnum.extend(subs.into_iter().filter(|&(kind, _)| kind != KIND_LIGATURE));
+    // The lookups of the features kept apart, in lookup-list order: single
+    // substitutions only.
+    for (list, out) in singles.iter_mut().zip(out.singles.iter_mut()) {
+        list.sort_unstable();
+        list.dedup();
+        for &li in list.iter() {
+            if let Some((_, subs)) = subtables(g, lookup_list, lookup_count, li as usize) {
+                out.extend(subs.into_iter().filter(|&(kind, _)| kind != KIND_LIGATURE));
+            }
         }
     }
-    if out.lookups.is_empty() && out.tnum.is_empty() {
+    if out.lookups.is_empty() && out.singles.iter().all(Vec::is_empty) {
         return None;
     }
     out.cover = cover_bits(g, &out.lookups, num_glyphs, !FEAT_CCMP);
@@ -375,10 +395,18 @@ impl Gsub {
         glyph
     }
 
-    /// The tabular form (`tnum`) of `glyph`; `None` when the font has none.
-    pub(crate) fn tabular(&self, g: &[u8], glyph: u16) -> Option<u16> {
+    /// Whether the font has single substitutions of feature `k` (an index
+    /// into [`SINGLE_FEATURES`]).
+    pub(crate) fn has_single(&self, k: usize) -> bool {
+        self.singles.get(k).is_some_and(|l| !l.is_empty())
+    }
+
+    /// The form of `glyph` that feature `k` (an index into
+    /// [`SINGLE_FEATURES`]: tabular digits, a capital form) gives; `None`
+    /// when the font has none for it.
+    pub(crate) fn single(&self, g: &[u8], k: usize, glyph: u16) -> Option<u16> {
         let mut out = None;
-        for &(kind, st) in &self.tnum {
+        for &(kind, st) in self.singles.get(k).map_or(&[][..], |l| &l[..]) {
             if let Some(ng) = one(g, kind, st as usize, out.unwrap_or(glyph)) {
                 out = Some(ng);
             }

@@ -33,7 +33,7 @@ The check proves that the engine takes a feature. It does not prove that every c
 
 | part | done | partial | missing | not planned: legacy |
 |---|---|---|---|---|
-| 1. CSS | 65 | 18 | 42 | 3 |
+| 1. CSS | 70 | 18 | 42 | 3 |
 | 2. DOM and platform APIs | 30 | 19 | 5 | 1 |
 | 3. Library patterns | 25 | 6 | 1 | 0 |
 | 4. Renderfi-only features | 14 | 0 | 0 | 0 |
@@ -128,11 +128,16 @@ The largest missing parts for a port of a React app:
 | `text-decoration: underline wavy red`, `text-decoration-line`, `text-decoration-style`, `text-decoration-color`, `text-decoration-thickness`, `text-shadow: 0 1px 2px black` | the same: [Text extras](guide/css.md#text-extras) | done | `crates/renderfi/tests/golden.rs`, `crates/renderfi/src/web_tests.rs`, `crates/renderfi/src/incremental_tests.rs`, `crates/renderfi/src/deco_tests.rs` | `text/decoration` |
 | `direction: rtl`, `unicode-bidi: isolate` | the same, with the bidi algorithm: [Right to left](guide/css.md#right-to-left) | done | `crates/rf-text/tests/bidi.rs`, `crates/renderfi/src/rtl_tests.rs` | `text/scripts`, `text/languages` |
 | `font-variant-ligatures: none`, `font-variant-numeric: tabular-nums`, `font-variation-settings`, `text-rendering` | the same; variable TrueType fonts: [Fonts, emoji and other scripts](guide/css.md#fonts-emoji-and-other-scripts) | done | `crates/rf-text/tests/ligatures.rs`, `crates/rf-text/tests/variable.rs`, `crates/renderfi/src/web_tests.rs`, `crates/renderfi/src/tests.rs` | `text/fonts` |
-| `font-feature-settings` | only `liga`, `clig`, `rlig` and `tnum` have an effect: [what is not supported](guide/css.md#what-is-not-supported) | partial | `crates/rf-text/tests/ligatures.rs`, `crates/renderfi/src/web_tests.rs` | `text/fonts` |
+| `font-feature-settings` | `liga`, `clig`, `rlig`, `tnum`, `kern` and the capital forms `smcp`, `c2sc`, `pcap`, `c2pc`, `unic`, `titl` have an effect; other features are read and change nothing. The settings of the text node apply to all its text: [Text extras](guide/css.md#text-extras), [what is not supported](guide/css.md#what-is-not-supported) | partial | `crates/rf-text/tests/ligatures.rs`, `crates/renderfi/src/web_tests.rs`, `crates/renderfi/src/fontvariant_tests.rs` | `text/fonts` |
 | `hyphens` | `auto` works like `manual`: only soft hyphens break: [what is not supported](guide/css.md#what-is-not-supported) | partial | `crates/rf-text/tests/web.rs`, `crates/rf-text/tests/layout.rs` | |
-| `text-underline-offset: 2px`, `tab-size: 4`, `font-kerning: none`, `font-stretch: condensed`, `font-variant-caps: small-caps`, `text-emphasis: dot` | none | missing | | |
+| `text-underline-offset: 2px`, `text-underline-offset: 10%`, `text-decoration-thickness: from-font`, `text-decoration-thickness: 8%`, `text-underline-position: under` | the same; offset and thickness animate (in px). The lines are rectangles of the display list, drawn the same on the CPU and the GPU: [Text extras](guide/css.md#text-extras) | done | `crates/renderfi/src/fontvariant_tests.rs`, `crates/rf-render/tests/gpu/boxes.rs` | `text/decoration` |
+| `tab-size: 4`, `tab-size: 20px` | the same: tabs go to the next tab stop of the line. In a line with right-to-left parts a tab is one tab size wide: [Text extras](guide/css.md#text-extras) | done | `crates/rf-text/tests/caps.rs`, `crates/renderfi/src/fontvariant_tests.rs` | `text/caps` |
+| `font-variant-caps: small-caps`, `font-variant: small-caps`, `font: small-caps 16px sans` | the same, with the font's OpenType forms (`smcp`, `c2sc`, `pcap`, `c2pc`, `unic`, `titl`); small capitals the font lacks are made from the capitals at 0.7 of the size, as browsers do. `font-variant` sets the ligature, caps and numeric parts: [Text extras](guide/css.md#text-extras) | done | `crates/rf-text/tests/caps.rs`, `crates/renderfi/src/fontvariant_tests.rs` | `text/caps` |
+| `font-kerning: none` | the same (GPOS `kern` and the `kern` table): [Text extras](guide/css.md#text-extras) | done | `crates/rf-text/tests/caps.rs`, `crates/renderfi/src/fontvariant_tests.rs` | `text/caps` |
+| `font-stretch: condensed`, `font-width: 75%` | the face of the family with the nearest width (CSS font matching; `@font-face` `font-stretch` and installed faces), or the `wdth` axis of a variable font. A width the family lacks is not made by drawing: [Font widths](guide/css.md#font-widths) | done | `crates/rf-text/tests/caps.rs`, `crates/renderfi/src/fontvariant_tests.rs` | `text/caps` |
+| `text-emphasis: dot` | none | missing | | |
 | `list-style-type: decimal`, `list-style: none` | `list-style-type` on the `ul`, `ol` and `li` of the HTML preset: `disc`, `circle`, `square`, `decimal`, `none` or a string. Not on other nodes; `list-style-position` and `list-style-image` are missing: [porting](guide/porting-from-the-web.md#what-is-different-from-a-browser) | partial | `crates/renderfi/src/html_tests.rs` | |
-| `text-decoration-skip-ink: none`, `text-underline-position: under` | the underline is drawn through the descenders | missing | | |
+| `text-decoration-skip-ink: none` | the underline is drawn through the descenders (as `none`); `text-underline-position: under` puts it below them | missing | | |
 | `font-synthesis: none`, `font-optical-sizing: auto`, `font-palette: dark` | a bold or italic that the font lacks is made from the regular face | missing | | |
 | `white-space-collapse: preserve`, `text-wrap-mode: nowrap` | the shorthands `white-space` and `text-wrap` | missing | | |
 | `text-align-last: center`, `text-box: trim-both cap alphabetic`, `line-break: strict`, `hanging-punctuation: first`, `hyphenate-character: '-'`, `initial-letter: 2`, `quotes: none` | none | missing | | |

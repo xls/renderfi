@@ -1,5 +1,6 @@
-/* text-decoration: lines, styles, colours and thickness. Hover a line:
-   the decoration changes, and its colour transitions with `color`. */
+/* text-decoration: lines, styles, colours and thickness, the offset and
+   the position of the underline. Hover a line: the decoration changes,
+   and its colour transitions with `color`. */
 .x-deco .samples { flex-direction: column; gap: 10 }
 .x-deco text { font-size: 18; transition: color 300ms ease }
 .x-deco .under { text-decoration: underline }
@@ -11,3 +12,7 @@
 .x-deco .wavy { text-decoration: underline wavy #e5534b }
 .x-deco .both { text-decoration: underline overline #1fb5b0 }
 .x-deco text:hover { color: var(--accent); text-decoration: underline solid var(--accent) 3px }
+.x-deco .offset { text-decoration: underline #1fb5b0; text-underline-offset: 6px; text-decoration-thickness: 10% }
+.x-deco .under-pos { text-decoration: underline #f0b429; text-underline-position: under }
+.x-deco .moves { text-decoration: underline var(--accent) 1px; text-underline-offset: 1px; transition: text-underline-offset 400ms ease, text-decoration-thickness 400ms ease }
+.x-deco .moves:hover { text-underline-offset: 8px; text-decoration-thickness: 4px }
