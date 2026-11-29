@@ -410,14 +410,14 @@ box #root .dark [0 0 1360x860]
               dock-split [911 561 438x288] axis=row flex-direction=row
                 dock-area [911 561 324x288] active=0
                   dock-tabs [911 561 324x28] part="tabs"
-                    dock-tab .active [914 564 97x25] part="tab"
-                      text [926 568 73x17] text="Node graph"
-                    dock-tab [1013 564 60x25] part="tab"
-                      text [1025 568 36x17] text="Notes"
-                    box [1075 564 142x25] flex-grow=1
+                    dock-tab .active [914 564 61x25] part="tab"
+                      text [926 568 37x17] text="Scene"
+                    dock-tab [977 564 60x25] part="tab"
+                      text [989 568 36x17] text="Notes"
+                    box [1039 564 178x25] flex-grow=1
                     dock-max [1219 571.5 10x10] part="max"
-                  dock-panel #graph-panel [911 589 324x260] title="Node graph"
-                    node-graph #graph .tall [911 589 324x260] pan-x=6 pan-y=4 src="node noise 'Noise' 10 10 in: scale out: value;\n                             node ramp 'Color ramp' 210 50 in: factor out: color alpha;\n                             wire noise.value ramp.factor" zoom=0.7
+                  dock-panel #scene-panel [911 589 324x260] title="Scene"
+                    text [911 589 324x33] padding=8 8 8 8 text="The first tab of a dock area."
                   dock-panel #notes-panel [911 561 0x0] display=none title="Notes"
                     text [911 561 0x0] padding=8 8 8 8 text="A second tab."
                 dock-handle [1235 561 4x288]
