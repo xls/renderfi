@@ -48,6 +48,7 @@ members = [
     "crates/rf-syslib",
     "crates/rf-http",
     "crates/rf-net",
+    "crates/rf-router",
     "crates/rf-audio",
     "crates/rf-store",
     "tools/rf-inspect",

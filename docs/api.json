@@ -111,7 +111,13 @@
       {"name": "RF_STRUCTURE_TYPE_CODE_EDITOR_SCRIPT_INFO", "value": 73, "doc": ""},
       {"name": "RF_STRUCTURE_TYPE_COMPILE_SCRIPTS_INFO", "value": 74, "doc": ""},
       {"name": "RF_STRUCTURE_TYPE_WIDGET_CHECK_INFO", "value": 75, "doc": ""},
-      {"name": "RF_STRUCTURE_TYPE_WIDGET_PROBLEM", "value": 76, "doc": ""}
+      {"name": "RF_STRUCTURE_TYPE_WIDGET_PROBLEM", "value": 76, "doc": ""},
+      {"name": "RF_STRUCTURE_TYPE_SIGNAL_WRITE", "value": 77, "doc": ""},
+      {"name": "RF_STRUCTURE_TYPE_WATCH_INFO", "value": 78, "doc": ""},
+      {"name": "RF_STRUCTURE_TYPE_SIGNAL_CHANGE", "value": 79, "doc": ""},
+      {"name": "RF_STRUCTURE_TYPE_CANCEL_GROUP_INFO", "value": 80, "doc": ""},
+      {"name": "RF_STRUCTURE_TYPE_NAVIGATE_INFO", "value": 81, "doc": ""},
+      {"name": "RF_STRUCTURE_TYPE_ROUTE_INFO", "value": 82, "doc": ""}
     ]},
     {"kind": "enum", "name": "RfInputType", "type": "int32_t", "doc": "Kind of an RfInputEvent.", "values": [
       {"name": "RF_INPUT_POINTER_MOVE", "value": 0, "doc": "x, y"},
@@ -211,7 +217,8 @@
       {"name": "RF_ACTION_ROTATE_START", "value": 33, "doc": "on-rotate: a two finger turn started; payload the angle (0)"},
       {"name": "RF_ACTION_ROTATE", "value": 34, "doc": "on-rotate: payload the angle since the start, in degrees"},
       {"name": "RF_ACTION_ROTATE_END", "value": 35, "doc": "on-rotate: the turn ended; payload the last angle"},
-      {"name": "RF_ACTION_MOTION_END", "value": 36, "doc": "A motion of rfSetMotion came to rest; name is its info's actionName, payload the value (rfUpdate queues it)"}
+      {"name": "RF_ACTION_MOTION_END", "value": 36, "doc": "A motion of rfSetMotion came to rest; name is its info's actionName, payload the value (rfUpdate queues it)"},
+      {"name": "RF_ACTION_NAVIGATE", "value": 37, "doc": "The router showed another page (rfNavigate, a link, back or forward); name is the new URL, payload the RfNavigateKind as an int (rfUpdate and rfInput queue it)"}
     ]},
     {"kind": "enum", "name": "RfMotionKind", "type": "int32_t", "doc": "How rfSetMotion moves a value.", "values": [
       {"name": "RF_MOTION_KIND_SET", "value": 0, "doc": "Jump to `to` now (a finger that drags). A running motion stops."},
@@ -1288,8 +1295,10 @@
       {"name": "elementsLength", "type": "size_t", "array": null, "len": null, "nullable": false, "doc": ""},
       {"name": "actions", "type": "const char*", "array": null, "len": null, "nullable": false, "doc": "Action names that reach the app: 'name' (no payload), 'name:text' (text of at most 4096 bytes), 'name:number', 'name:any'. A name may end in * (every name with that start). All other actions are dropped and reported as warnings."},
       {"name": "actionsLength", "type": "size_t", "array": null, "len": null, "nullable": false, "doc": ""},
-      {"name": "dataPaths", "type": "const char*", "array": null, "len": null, "nullable": false, "doc": "Data paths the document may bind to (a path or a prefix up to a dot)."},
+      {"name": "dataPaths", "type": "const char*", "array": null, "len": null, "nullable": false, "doc": "Signal paths the document may read in bindings (a path or a prefix up to a dot)."},
       {"name": "dataPathsLength", "type": "size_t", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "writePaths", "type": "const char*", "array": null, "len": null, "nullable": false, "doc": "Signal paths the document may write, with {bind path} and with handlers like on-click={open = !open} (a path or a prefix up to a dot). Empty: it writes nothing."},
+      {"name": "writePathsLength", "type": "size_t", "array": null, "len": null, "nullable": false, "doc": ""},
       {"name": "origins", "type": "const char*", "array": null, "len": null, "nullable": false, "doc": "Origin policy: other origins that may be loaded from, like 'https://cdn.example.com'."},
       {"name": "originsLength", "type": "size_t", "array": null, "len": null, "nullable": false, "doc": ""},
       {"name": "schemes", "type": "const char*", "array": null, "len": null, "nullable": false, "doc": "Origin policy: URL schemes that load (empty: https)."},
@@ -1448,18 +1457,93 @@
       {"name": "pCommands", "type": "const RfDrawCommand*", "dir": "in", "len": "commandCount", "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
       {"name": "commandCount", "type": "size_t", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""}
     ]},
-    {"kind": "function", "name": "rfSetData", "returns": "RfResult", "returnsNullable": false, "thread": "owner", "read": false, "empty": false, "async": null, "feature": null, "doc": "Set a data value; every property bound to the path ({path} in markup) updates.", "params": [
-      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
-      {"name": "path", "type": "const char*", "dir": "in", "len": "pathLength", "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
-      {"name": "pathLength", "type": "size_t", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
-      {"name": "pValue", "type": "const RfValue*", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""}
+    {"kind": "enum", "name": "RfSignalOp", "type": "int32_t", "doc": "What one RfSignalWrite does.", "values": [
+      {"name": "RF_SIGNAL_OP_SET", "value": 0, "doc": "Set the signal at path to value. A value of RF_VALUE_TYPE_NULL takes the value away."},
+      {"name": "RF_SIGNAL_OP_SET_RECORD", "value": 1, "doc": "Set the fields pFields below path ('user' and the field 'name' is 'user.name'). Other fields stay."},
+      {"name": "RF_SIGNAL_OP_SET_LIST", "value": 2, "doc": "Replace the list at path with pRows, matched by key: a row that stays keeps its nodes. The fields of a row are the signals '<path>.<key>.<field>'."},
+      {"name": "RF_SIGNAL_OP_SPLICE_LIST", "value": 3, "doc": "In the list at path, at index: take out removeCount rows and put in pRows."},
+      {"name": "RF_SIGNAL_OP_MOVE_ROW", "value": 4, "doc": "Move the row at index of the list at path to toIndex (counted after the row was taken out)."},
+      {"name": "RF_SIGNAL_OP_PATCH_ROW", "value": 5, "doc": "Set the fields pFields of the row of the list at path whose key is value (a string). Other fields and rows stay."},
+      {"name": "RF_SIGNAL_OP_DEFINE_COMPUTED", "value": 6, "doc": "Make path a computed signal: value is its expression as text ('cart.price * cart.qty'). It is computed when it is read and stale, never else."}
     ]},
-    {"kind": "function", "name": "rfSetList", "returns": "RfResult", "returnsNullable": false, "thread": "owner", "read": false, "empty": false, "async": null, "feature": null, "doc": "Replace a data list; every <repeat each={path}> updates by key (kept rows keep their nodes).", "params": [
+    {"kind": "struct", "name": "RfSignalWrite", "sType": "RF_STRUCTURE_TYPE_SIGNAL_WRITE", "doc": "One write of rfWriteSignals. Zero it, set sType, op and path, then what the op needs.", "fields": [
+      {"name": "sType", "type": "RfStructureType", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "pNext", "type": "const void*", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "op", "type": "RfSignalOp", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "path", "type": "const char*", "array": null, "len": null, "nullable": false, "doc": "The path of the signal: dotted names. The state of a component instance is '#<node id in hex>.<name>'."},
+      {"name": "pathLength", "type": "size_t", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "value", "type": "RfValue", "array": null, "len": null, "nullable": false, "doc": "SET: the value. PATCH_ROW: the key of the row. DEFINE_COMPUTED: the expression."},
+      {"name": "pFields", "type": "const RfField*", "array": null, "len": "fieldCount", "nullable": true, "doc": "SET_RECORD, PATCH_ROW: the fields."},
+      {"name": "fieldCount", "type": "uint32_t", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "pRows", "type": "const RfRow*", "array": null, "len": "rowCount", "nullable": true, "doc": "SET_LIST, SPLICE_LIST: the rows."},
+      {"name": "rowCount", "type": "uint32_t", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "index", "type": "uint32_t", "array": null, "len": null, "nullable": false, "doc": "SPLICE_LIST, MOVE_ROW: the place in the list."},
+      {"name": "removeCount", "type": "uint32_t", "array": null, "len": null, "nullable": false, "doc": "SPLICE_LIST: rows to take out."},
+      {"name": "toIndex", "type": "uint32_t", "array": null, "len": null, "nullable": false, "doc": "MOVE_ROW: the new place."}
+    ]},
+    {"kind": "function", "name": "rfWriteSignals", "returns": "RfResult", "returnsNullable": false, "thread": "any", "read": false, "empty": false, "async": null, "feature": null, "doc": "Apply writes of signals as one step, in order. The readers of the signals (bound properties, expressions, repeats, watches) follow at the next rfUpdate; a value that a bound property cannot take is a warning there. On the owner thread the values are stored at once. From another thread the writes are queued (RF_QUEUED) and applied together at the next rfUpdate, so a frame never shows half of them; the app's loop is woken. RF_ERROR_INVALID_ARGUMENT for a path that is no signal path, a write to an env.* signal or to a computed signal, an expression that does not parse; rfGetLastError says which.", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "pWrites", "type": "const RfSignalWrite*", "dir": "in", "len": "writeCount", "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "writeCount", "type": "uint32_t", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfGetSignal", "returns": "RfResult", "returnsNullable": false, "thread": "owner", "read": true, "empty": true, "async": null, "feature": null, "doc": "Read a signal by its path, also a computed one (it is computed now when it is stale). '<list>.length' is the number of rows of a list. RF_EMPTY: the signal has no value. A string is valid until the signal changes.", "params": [
       {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
       {"name": "path", "type": "const char*", "dir": "in", "len": "pathLength", "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
       {"name": "pathLength", "type": "size_t", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
-      {"name": "pRows", "type": "const RfRow*", "dir": "in", "len": "rowCount", "optional": true, "nullable": false, "life": null, "destroy": null, "doc": ""},
-      {"name": "rowCount", "type": "uint32_t", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""}
+      {"name": "pValue", "type": "RfValue*", "dir": "out", "len": null, "optional": false, "nullable": false, "life": "change", "destroy": null, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfBindProperty", "returns": "RfResult", "returnsNullable": false, "thread": "owner", "read": false, "empty": false, "async": null, "feature": null, "doc": "Bind a property of a node to signals. binding is what markup writes between the braces of attr={...}: a path ('user.name'), an expression ('count * 2'), or 'bind path' for a two-way binding (a change of the property by the user writes the signal). The value of now is set at once. A property named '--name' is a CSS custom property of the node; 'style' takes CSS declarations.", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "node", "type": "RfNode", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "property", "type": "RfAtom", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "binding", "type": "const char*", "dir": "in", "len": "bindingLength", "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "bindingLength", "type": "size_t", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""}
+    ]},
+    {"kind": "enum", "name": "RfWatchKind", "type": "int32_t", "doc": "What a watch looks at.", "values": [
+      {"name": "RF_WATCH_KIND_PATH", "value": 0, "doc": "One signal: 'cart.count'."},
+      {"name": "RF_WATCH_KIND_PREFIX", "value": 1, "doc": "Every signal below a path: 'form' hears 'form.name' and 'form.agree'."},
+      {"name": "RF_WATCH_KIND_EXPRESSION", "value": 2, "doc": "The value of an expression: 'cart.total > 100'. It is told when the value is another one."}
+    ]},
+    {"kind": "struct", "name": "RfWatchInfo", "sType": "RF_STRUCTURE_TYPE_WATCH_INFO", "doc": "What rfCreateWatch watches.", "fields": [
+      {"name": "sType", "type": "RfStructureType", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "pNext", "type": "const void*", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "kind", "type": "RfWatchKind", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "text", "type": "const char*", "array": null, "len": null, "nullable": false, "doc": "The path, the prefix or the expression."},
+      {"name": "textLength", "type": "size_t", "array": null, "len": null, "nullable": false, "doc": ""}
+    ]},
+    {"kind": "handle", "name": "RfWatch", "dispatchable": false, "own": "caller", "destroy": "rfDestroyWatch", "doc": "A watch on signals (rfCreateWatch). It belongs to the owner that was current when it was made: rfDestroyOwner ends it too. 0 is no watch."},
+    {"kind": "struct", "name": "RfSignalChange", "sType": "RF_STRUCTURE_TYPE_SIGNAL_CHANGE", "doc": "A change that a watch heard: the signal and its value now.", "fields": [
+      {"name": "sType", "type": "RfStructureType", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "pNext", "type": "const void*", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "watch", "type": "RfWatch", "array": null, "len": null, "nullable": false, "doc": "The watch that heard it."},
+      {"name": "path", "type": "const char*", "array": null, "len": null, "nullable": false, "doc": "The path of the signal; for an expression watch, the expression."},
+      {"name": "pathLength", "type": "size_t", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "value", "type": "RfValue", "array": null, "len": null, "nullable": false, "doc": "The value now. RF_VALUE_TYPE_NULL for a list and for a signal with no value."},
+      {"name": "list", "type": "RfBool32", "array": null, "len": null, "nullable": false, "doc": "1: the signal is a list, and its rows changed."}
+    ]},
+    {"kind": "callback", "name": "RfWatchFn", "returns": "void", "returnsNullable": false, "thread": "owner", "reenter": "limited", "doc": "A signal that a watch looks at changed. Called inside rfUpdate, once per frame at most for one signal, after the UI has followed the change. Owner functions work during the call, but not rfUpdate (RF_ERROR_BUSY). A write of a signal in the call shows in the same frame. Use a watch for work outside the UI; state that follows from other state is a computed signal, not a watch that copies values.", "params": [
+      {"name": "userData", "type": "void*", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": "The userData given to rfCreateWatch."},
+      {"name": "pChange", "type": "const RfSignalChange*", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": "Valid during the call."}
+    ]},
+    {"kind": "function", "name": "rfCreateWatch", "returns": "RfResult", "returnsNullable": false, "thread": "owner", "read": false, "empty": false, "async": null, "feature": null, "doc": "Watch a signal, the signals below a prefix, or the value of an expression. With a callback, the callback is called in rfUpdate. Without one (NULL), the changes wait for rfNextSignalChange: for hosts that poll. RF_ERROR_INVALID_ARGUMENT for a text that is no path or an expression that does not parse.", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "pInfo", "type": "const RfWatchInfo*", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "callback", "type": "RfWatchFn", "dir": "in", "len": null, "optional": true, "nullable": false, "life": null, "destroy": null, "doc": "NULL: the changes queue for rfNextSignalChange."},
+      {"name": "userData", "type": "void*", "dir": "in", "len": null, "optional": true, "nullable": false, "life": null, "destroy": null, "doc": "Given back to the callback."},
+      {"name": "pWatch", "type": "RfWatch*", "dir": "out", "len": null, "optional": false, "nullable": false, "life": null, "destroy": "rfDestroyWatch", "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfDestroyWatch", "returns": "RfResult", "returnsNullable": false, "thread": "owner", "read": false, "empty": false, "async": null, "feature": null, "doc": "End a watch. Its callback is not called again, and its queued changes are dropped. RF_ERROR_INVALID_HANDLE for a watch that is not there.", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "watch", "type": "RfWatch", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfNextSignalChange", "returns": "RfResult", "returnsNullable": false, "thread": "owner", "read": false, "empty": true, "async": null, "feature": null, "doc": "Take the oldest change of the watches that have no callback, or RF_EMPTY. Its strings are valid until the next rfNextSignalChange.", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "pChange", "type": "RfSignalChange*", "dir": "out", "len": null, "optional": false, "nullable": false, "life": "next", "destroy": null, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfDumpSignals", "returns": "RfResult", "returnsNullable": false, "thread": "owner", "read": true, "empty": false, "async": null, "feature": null, "doc": "The signals as text: one line per signal with its value, and under it who reads it (a property of a node, an expression, a computed signal, a watch). It shows why something did or did not update. Valid until the next dump call.", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "pText", "type": "const char**", "dir": "out", "len": "pLength", "optional": false, "nullable": false, "life": "next", "destroy": null, "doc": ""},
+      {"name": "pLength", "type": "size_t*", "dir": "out", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""}
     ]},
     {"kind": "function", "name": "rfSetPropertySchema", "returns": "RfResult", "returnsNullable": false, "thread": "owner", "read": false, "empty": false, "async": null, "feature": null, "doc": "Keep a property schema under a name: what an app object's properties are (categories with typed fields). A property grid widget shows it (<property-grid schema='name'/>) and follows when the name gets another schema. The same as Ui::set_schema in Rust.", "params": [
       {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
@@ -1467,13 +1551,6 @@
       {"name": "nameLength", "type": "size_t", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
       {"name": "pFields", "type": "const RfPropertyField*", "dir": "in", "len": "fieldCount", "optional": true, "nullable": false, "life": null, "destroy": null, "doc": "The fields in row order. A field with a parent comes after it."},
       {"name": "fieldCount", "type": "uint32_t", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""}
-    ]},
-    {"kind": "function", "name": "rfBind", "returns": "RfResult", "returnsNullable": false, "thread": "owner", "read": false, "empty": false, "async": null, "feature": null, "doc": "Bind a node property to a data path.", "params": [
-      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
-      {"name": "node", "type": "RfNode", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
-      {"name": "property", "type": "RfAtom", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
-      {"name": "path", "type": "const char*", "dir": "in", "len": "pathLength", "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
-      {"name": "pathLength", "type": "size_t", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""}
     ]},
     {"kind": "function", "name": "rfInput", "returns": "RfResult", "returnsNullable": false, "thread": "owner", "read": false, "empty": false, "async": null, "feature": null, "doc": "Feed an input event. Actions it triggers are read with rfNextAction.", "params": [
       {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
@@ -1818,7 +1895,8 @@
       {"name": "RF_FEATURE_STORE_BIT", "value": 134217728, "doc": "The local database rf-store (feature store): rfCreateStore and the other store functions."},
       {"name": "RF_FEATURE_CPU_RENDERER_BIT", "value": 33554432, "doc": "The CPU renderer (fatmap, feature cpu-renderer): rfRenderToImage, RF_RENDERER_PREFERENCE_CPU, the fallback of windows when no GPU works and the CPU path of rfSetTargetScene. Without it a window without a usable GPU shows nothing and its frames fail."},
       {"name": "RF_FEATURE_NET_BIT", "value": 67108864, "doc": "The network layer (rf-net, feature net): rfFetch, rfSocketOpen and the rfStorage functions."},
-      {"name": "RF_FEATURE_NODE_GRAPH_BIT", "value": 268435456, "doc": "The node graph (rf-nodegraph, feature node-graph): the node-graph types of rfEnableWidgets and the rfNodeGraph functions."}
+      {"name": "RF_FEATURE_NODE_GRAPH_BIT", "value": 268435456, "doc": "The node graph (rf-nodegraph, feature node-graph): the node-graph types of rfEnableWidgets and the rfNodeGraph functions."},
+      {"name": "RF_FEATURE_ROUTER_BIT", "value": 536870912, "doc": "The router (rf-router, feature router): rfNavigate, rfGetRoute and the routes, route, outlet and nav-link types."}
     ]},
     {"kind": "function", "name": "rfGetFeatures", "returns": "RfResult", "returnsNullable": false, "thread": "free", "read": true, "empty": false, "async": null, "feature": null, "doc": "The parts this build of the library has. A slim build (made with fewer Cargo features) leaves some out; their functions return RF_ERROR_FEATURE_NOT_PRESENT.", "params": [
       {"name": "pFeatures", "type": "RfFeatureFlags*", "dir": "out", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""}
@@ -3378,6 +3456,38 @@
       {"name": "name", "type": "const char*", "dir": "in", "len": "nameLength", "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
       {"name": "nameLength", "type": "size_t", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""}
     ]},
+    {"kind": "handle", "name": "RfCancelGroup", "dispatchable": false, "own": "caller", "destroy": "rfDestroyCancelGroup", "doc": "A group of work that stops together (the web's AbortController and its AbortSignal). 0 is none. Valid until rfDestroyCancelGroup or until the context is destroyed."},
+    {"kind": "enum", "name": "RfCancelReason", "type": "int32_t", "doc": "Why a cancel group ended.", "values": [
+      {"name": "RF_CANCEL_REASON_NONE", "value": 0, "doc": "It has not ended."},
+      {"name": "RF_CANCEL_REASON_CANCELLED", "value": 1, "doc": "rfCancel (an AbortError on the web)."},
+      {"name": "RF_CANCEL_REASON_TIMEOUT", "value": 2, "doc": "Its timeoutMs passed (a TimeoutError on the web). Its requests end with RF_NET_ERROR_TIMEOUT."},
+      {"name": "RF_CANCEL_REASON_GONE", "value": 3, "doc": "Its node was destroyed (the screen or the route went away)."}
+    ]},
+    {"kind": "struct", "name": "RfCancelGroupInfo", "sType": "RF_STRUCTURE_TYPE_CANCEL_GROUP_INFO", "doc": "How a cancel group ends. Zero it and set sType; zero means none for the rest.", "fields": [
+      {"name": "sType", "type": "RfStructureType", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "pNext", "type": "const void*", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "parent", "type": "RfCancelGroup", "array": null, "len": null, "nullable": false, "doc": "The group ends when this group ends, with its reason (a group inside a group). 0: none."},
+      {"name": "node", "type": "RfNode", "array": null, "len": null, "nullable": false, "doc": "The group ends with RF_CANCEL_REASON_GONE when this node is destroyed: work that belongs to a screen, a panel or a route stops when it goes. 0: none."},
+      {"name": "timeoutMs", "type": "uint32_t", "array": null, "len": null, "nullable": false, "doc": "The group ends by itself after this many milliseconds (AbortSignal.timeout). 0: never."}
+    ]},
+    {"kind": "function", "name": "rfCreateCancelGroup", "returns": "RfResult", "returnsNullable": false, "thread": "owner", "read": false, "empty": false, "async": null, "feature": null, "doc": "Make a cancel group. Give it to the work that should stop together (RfFetchInfo.cancelGroup); stop it all with rfCancel.", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "pInfo", "type": "const RfCancelGroupInfo*", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "pGroup", "type": "RfCancelGroup*", "dir": "out", "len": null, "optional": false, "nullable": false, "life": null, "destroy": "rfDestroyCancelGroup", "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfCancel", "returns": "RfResult", "returnsNullable": false, "thread": "owner", "read": false, "empty": false, "async": null, "feature": null, "doc": "End a cancel group (controller.abort()): its requests stop with RF_NET_ERROR_CANCELLED and its child groups end. A group that ended keeps its first reason.", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "group", "type": "RfCancelGroup", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfGetCancelReason", "returns": "RfResult", "returnsNullable": false, "thread": "owner", "read": true, "empty": false, "async": null, "feature": null, "doc": "Why a group ended (signal.reason), or RF_CANCEL_REASON_NONE while it runs.", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "group", "type": "RfCancelGroup", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "pReason", "type": "RfCancelReason*", "dir": "out", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfDestroyCancelGroup", "returns": "RfResult", "returnsNullable": false, "thread": "owner", "read": false, "empty": false, "async": null, "feature": null, "doc": "Forget a group handle. Work that uses the group keeps it: it can still end through its parent, its node or its time limit. The handle becomes invalid.", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "group", "type": "RfCancelGroup", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""}
+    ]},
     {"kind": "handle", "name": "RfFetch", "dispatchable": false, "own": "caller", "destroy": "rfFetchRelease", "doc": "An HTTP request of rfFetch. 0 is none. Valid until rfFetchRelease or until the context is destroyed."},
     {"kind": "handle", "name": "RfSocket", "dispatchable": false, "own": "caller", "destroy": "rfSocketRelease", "doc": "A WebSocket or an event stream of rfSocketOpen. 0 is none. Valid until rfSocketRelease or until the context is destroyed."},
     {"kind": "enum", "name": "RfHttpMethod", "type": "int32_t", "doc": "The method of an HTTP request.", "values": [
@@ -3411,7 +3521,7 @@
       {"name": "RF_NET_ERROR_IO", "value": 3, "doc": "The connection failed: no such host, refused, reset."},
       {"name": "RF_NET_ERROR_TLS", "value": 4, "doc": "TLS failed, for example a certificate that is not valid."},
       {"name": "RF_NET_ERROR_TIMEOUT", "value": 5, "doc": "The time limit passed."},
-      {"name": "RF_NET_ERROR_CANCELLED", "value": 6, "doc": "rfFetchCancel."},
+      {"name": "RF_NET_ERROR_CANCELLED", "value": 6, "doc": "rfFetchCancel, rfFetchRelease, or its cancel group ended."},
       {"name": "RF_NET_ERROR_TOO_LARGE", "value": 7, "doc": "The body is larger than maxBytes."},
       {"name": "RF_NET_ERROR_TOO_MANY_REDIRECTS", "value": 8, "doc": "More redirects than maxRedirects."},
       {"name": "RF_NET_ERROR_PROTOCOL", "value": 9, "doc": "The server broke the HTTP or WebSocket rules."},
@@ -3464,7 +3574,8 @@
       {"name": "flags", "type": "RfFetchFlags", "array": null, "len": null, "nullable": false, "doc": ""},
       {"name": "node", "type": "RfNode", "array": null, "len": null, "nullable": false, "doc": "A node in a sandboxed document (rfLoadDocument): the request then follows the document's origin policy. 0: a request of the app."},
       {"name": "actionName", "type": "const char*", "array": null, "len": null, "nullable": true, "doc": "Also queue an RF_ACTION_NET action of this name for every event; payload: the RfFetch (an int). NULL: none."},
-      {"name": "actionNameLength", "type": "size_t", "array": null, "len": null, "nullable": false, "doc": ""}
+      {"name": "actionNameLength", "type": "size_t", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "cancelGroup", "type": "RfCancelGroup", "array": null, "len": null, "nullable": false, "doc": "The request stops when this group ends (fetch's signal): RF_NET_ERROR_CANCELLED, or RF_NET_ERROR_TIMEOUT for a group that timed out. 0: none."}
     ]},
     {"kind": "enum", "name": "RfFetchEventType", "type": "int32_t", "doc": "What happened to a request.", "values": [
       {"name": "RF_FETCH_EVENT_PROGRESS", "value": 0, "doc": "Bytes were sent or received; the counts say how many."},
@@ -3493,7 +3604,7 @@
     {"kind": "callback", "name": "RfNetFreeFn", "returns": "void", "returnsNullable": false, "thread": "owner", "reenter": "none", "doc": "The request or socket was released (or its context destroyed): free userData. Do not call the library from it.", "params": [
       {"name": "userData", "type": "void*", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""}
     ]},
-    {"kind": "function", "name": "rfFetch", "returns": "RfResult", "returnsNullable": false, "thread": "owner", "read": false, "empty": false, "async": null, "feature": "net", "doc": "Start an HTTP request (like fetch in a browser). Its events go to callback and, with an actionName, come as RF_ACTION_NET actions; the last one is RF_FETCH_EVENT_DONE. A failure to start comes as that event too (rfFetch itself fails only for bad arguments). Cookies are kept per context.", "params": [
+    {"kind": "function", "name": "rfFetch", "returns": "RfResult", "returnsNullable": false, "thread": "owner", "read": false, "empty": false, "async": {"channel": "callback", "done": "RF_FETCH_EVENT_DONE", "fail": null, "keyParam": "callback", "keyField": "type"}, "feature": "net", "doc": "Start an HTTP request (like fetch in a browser). Its events go to callback and, with an actionName, come as RF_ACTION_NET actions; the last one is RF_FETCH_EVENT_DONE. A failure to start comes as that event too (rfFetch itself fails only for bad arguments). Cookies are kept per context.", "params": [
       {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
       {"name": "pInfo", "type": "const RfFetchInfo*", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
       {"name": "callback", "type": "RfFetchFn", "dir": "in", "len": null, "optional": true, "nullable": false, "life": null, "destroy": null, "doc": "NULL: no callback (use actions or rfFetchGetState)."},
@@ -3675,6 +3786,43 @@
       {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
       {"name": "pCount", "type": "uint32_t*", "dir": "out", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""}
     ]},
+    {"kind": "enum", "name": "RfNavigateKind", "type": "int32_t", "doc": "What rfNavigate does.", "values": [
+      {"name": "RF_NAVIGATE_START", "value": 0, "doc": "Read the route table of the markup (<routes>) and show url: the first entry. Call it once, after the markup is loaded."},
+      {"name": "RF_NAVIGATE_PUSH", "value": 1, "doc": "Go to url (resolved like a link from the current page): a new entry."},
+      {"name": "RF_NAVIGATE_REPLACE", "value": 2, "doc": "Go to url in place of the current entry."},
+      {"name": "RF_NAVIGATE_GO", "value": 3, "doc": "Move delta entries in the history: -1 is back, 1 is forward."}
+    ]},
+    {"kind": "struct", "name": "RfNavigateInfo", "sType": "RF_STRUCTURE_TYPE_NAVIGATE_INFO", "doc": "Where rfNavigate goes. Zero it and set sType and kind.", "fields": [
+      {"name": "sType", "type": "RfStructureType", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "pNext", "type": "const void*", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "kind", "type": "RfNavigateKind", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "url", "type": "const char*", "array": null, "len": null, "nullable": true, "doc": "START, PUSH, REPLACE: the URL, like '/users/3?tab=posts' or a URL of the app's scheme ('myapp://users/3' with scheme set)."},
+      {"name": "urlLength", "type": "size_t", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "scheme", "type": "const char*", "array": null, "len": null, "nullable": true, "doc": "The app's own URL scheme ('myapp'), for a deep link from the OS. NULL: url is a path."},
+      {"name": "schemeLength", "type": "size_t", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "delta", "type": "int32_t", "array": null, "len": null, "nullable": false, "doc": "GO: how many entries to move."}
+    ]},
+    {"kind": "struct", "name": "RfRouteInfo", "sType": "RF_STRUCTURE_TYPE_ROUTE_INFO", "doc": "Where the app is.", "fields": [
+      {"name": "sType", "type": "RfStructureType", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "pNext", "type": "const void*", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "url", "type": "const char*", "array": null, "len": null, "nullable": false, "doc": "The current URL: path, query and hash."},
+      {"name": "urlLength", "type": "size_t", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "pattern", "type": "const char*", "array": null, "len": null, "nullable": false, "doc": "The full pattern of the route ('/users/:id'); empty when no route matched."},
+      {"name": "patternLength", "type": "size_t", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "found", "type": "RfBool32", "array": null, "len": null, "nullable": false, "doc": "False when no route matched (and there is no '*' route)."},
+      {"name": "canGoBack", "type": "RfBool32", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "canGoForward", "type": "RfBool32", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "historyIndex", "type": "uint32_t", "array": null, "len": null, "nullable": false, "doc": "The place of the current entry in the history."},
+      {"name": "historyLength", "type": "uint32_t", "array": null, "len": null, "nullable": false, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfNavigate", "returns": "RfResult", "returnsNullable": false, "thread": "owner", "read": false, "empty": true, "async": null, "feature": "router", "doc": "Start the router, go to a URL, or move in the history. RF_EMPTY when there is nothing to go to (no such entry, a URL of another scheme); a URL that no route matches shows nothing and gives RF_SUCCESS (RfRouteInfo.found says so). An RF_ACTION_NAVIGATE action follows a move.", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "pInfo", "type": "const RfNavigateInfo*", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfGetRoute", "returns": "RfResult", "returnsNullable": false, "thread": "owner", "read": true, "empty": true, "async": null, "feature": "router", "doc": "Where the app is: the URL, the route, the history. Its texts are valid until the next navigation. RF_EMPTY before RF_NAVIGATE_START.", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "pInfo", "type": "RfRouteInfo*", "dir": "out", "len": null, "optional": false, "nullable": false, "life": "change", "destroy": null, "doc": ""}
+    ]},
     {"kind": "handle", "name": "RfStore", "dispatchable": true, "own": "caller", "destroy": "rfDestroyStore", "doc": "A local database: collections of records, live queries, transactions, saved on disk if asked. Owned by the thread that created it (the UI thread); rfWriteStore works from any thread."},
     {"kind": "handle", "name": "RfStoreQuery", "dispatchable": true, "own": "caller", "destroy": "rfDestroyStoreQuery", "doc": "A live query of a store: its rows follow every write, and it lists what changed (rfEnumerateStoreChanges). Owned by the store's thread."},
     {"kind": "enum", "name": "RfStoreBackend", "type": "int32_t", "doc": "Where a store is saved.", "values": [
@@ -3713,9 +3861,10 @@
       {"name": "RF_STORE_CHANGE_RESET", "value": 4, "doc": "Everything changed (another order or window): read all rows again."}
     ]},
     {"kind": "enum", "name": "RfStoreViewKind", "type": "int32_t", "doc": "What rfBindStoreQuery shows a query in.", "values": [
-      {"name": "RF_STORE_VIEW_LIST", "value": 0, "doc": "The data list path, for <repeat each={path}>: a row per record, keyed by the record key, a field per record field."},
+      {"name": "RF_STORE_VIEW_LIST", "value": 0, "doc": "The list signal path, for <repeat each={path}>: a row per record, keyed by the record key, a field per record field. An insert is a splice of one row, an update writes the fields that changed."},
       {"name": "RF_STORE_VIEW_DATA_GRID", "value": 1, "doc": "A data-grid node: a column per field of fields (needs rfEnableWidgets). An edit in a cell patches the record; a header click sorts the query."},
-      {"name": "RF_STORE_VIEW_TREE_VIEW", "value": 2, "doc": "A tree-view node: fields is 'label' or 'label,parent' (the field with the parent's key). Needs rfEnableWidgets."}
+      {"name": "RF_STORE_VIEW_TREE_VIEW", "value": 2, "doc": "A tree-view node: fields is 'label' or 'label,parent' (the field with the parent's key). Needs rfEnableWidgets."},
+      {"name": "RF_STORE_VIEW_RECORD", "value": 3, "doc": "The record signal path: the fields of the first row of the query are the signals '<path>.<field>' ({selected.title} in markup), for a detail panel. A change writes only the fields that differ. With no row the signals have no value."}
     ]},
     {"kind": "struct", "name": "RfStoreInfo", "sType": "RF_STRUCTURE_TYPE_STORE_INFO", "doc": "How rfCreateStore makes a store.", "fields": [
       {"name": "sType", "type": "RfStructureType", "array": null, "len": null, "nullable": false, "doc": ""},
@@ -4104,6 +4253,7 @@
       {"name": "scroll-snap-align", "kind": "string", "values": [], "default": "", "flags": [], "category": "Scrolling", "doc": "Where this item lines up in the view of its scroll container when it snaps: none (the default), start, center or end. Two values: the block (vertical) axis, then the inline (horizontal) one, e.g. 'start center'."},
       {"name": "scroll-padding", "kind": "edges", "values": [], "default": "0", "flags": [], "category": "Scrolling", "doc": "Space at the edges of a scroll container's view (a header that covers the content) that snapping and Ui::scroll_into_view leave out: top right bottom left."},
       {"name": "touch-action", "kind": "string", "values": [], "default": "auto", "flags": [], "category": "Scrolling", "doc": "Which pans a scroll container may take from a drag that starts on the node: auto (all), none, pan-x, pan-y, or pan-x pan-y. It counts for mouse drags of scroll-drag containers and for finger scrolls (RF_INPUT_SCROLL_TOUCH). The values of the node and of the nodes up to the container count together. manipulation is auto."},
+      {"name": "scrollbar-gutter", "kind": "string", "values": [], "default": "auto", "flags": [], "category": "Scrolling", "doc": "Space for the scroll bar of a scroll container. auto: the bar floats over the content. stable: the container keeps room for the bar at the end of the lines (the right side, the left with direction: rtl), so the bar never covers content, also while the bar is not shown. stable both-edges: the same room at both sides."},
       {"name": "scroll-drag", "kind": "enum", "values": ["none", "mouse"], "default": "none", "flags": [], "category": "Scrolling", "doc": "mouse: a press and drag with the mouse scrolls this scroll container, and it flings on when you let go (a carousel). A press that moves less than a few pixels is still a click. Text fields, sliders and other children that take their own drag keep it. Plain text in it cannot be selected with the mouse. none: only the wheel, touchpads and touch screens scroll it."}
     ], "events": [
       {"name": "click", "handler": "on-click", "payload": "none", "doc": "The node (or a child without its own handler) was clicked."},
@@ -4194,6 +4344,9 @@
     ], "events": []},
     {"kind": "nodeType", "name": "repeat", "base": "box", "doc": "Builds its children once per row of a data list (each={list.path}); {item.field} inside refers to the row. Rows are keyed: changes create, remove or move only what changed.", "properties": [
       {"name": "row-height", "kind": "float", "values": [], "default": "0", "flags": ["layout"], "category": "", "doc": "When > 0 the list is virtual: only rows inside the nearest scroll container's view are built. Every row must be this tall."}
+    ], "events": []},
+    {"kind": "nodeType", "name": "show", "base": "box", "doc": "Builds its children while when={expression} is true and removes them while it is false. It adds no box of its own (display: contents). Inside a component template the children are made with the instance and hidden while false.", "properties": [
+      {"name": "when", "kind": "bool", "values": [], "default": "false", "flags": ["layout"], "category": "", "doc": "The children are there while this is true. Bind it: when={user.loggedIn}."}
     ], "events": []},
     {"kind": "nodeType", "name": "image", "base": "node", "doc": "Pixels the app provides with Ui::set_image (a 3D view, a photo, a video frame), or a render target (Ui::create_target) the renderer fills. It takes the image's size unless width or height is set.", "properties": [
       {"name": "src", "kind": "string", "values": [], "default": "", "flags": ["layout"], "category": "", "doc": "Name given to Ui::set_image or Ui::create_target, or an asset file ('images/logo.png', a URL) decoded on a worker thread."},

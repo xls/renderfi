@@ -31,6 +31,8 @@ rf-app = { path = "../../crates/rf-app", default-features = false }
 # Code completion, hover docs, color squares and image previews in the two editors.
 rf-complete = { path = "../../crates/rf-complete", features = ["editor"] }
 rf-platform = { path = "../../crates/rf-platform" }
+# routes and history (the Routes demo)
+rf-router = { path = "../../crates/rf-router" }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 # form validation (the Forms demo); it turns on renderfi's default features

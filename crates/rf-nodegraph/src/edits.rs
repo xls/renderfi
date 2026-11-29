@@ -15,10 +15,16 @@
 use crate::Shared;
 use crate::graph::{Names, NodeGraph, word};
 use renderfi::native::Viewport;
-use renderfi::{Action, Atom, Input, NodeId, Ui, UiHook, Value};
+use renderfi::{Action, Atom, Input, Key, NodeId, Ui, UiHook, Value};
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
+
+/// The action of a `graph-button` (its `on-click` and `on-key`): the hook
+/// runs the button's command on its graph.
+pub(crate) const BUTTON: &str = "graph:button";
+/// The action of a pinch on a graph (its `on-pinch`): the hook zooms it.
+pub(crate) const PINCH: &str = "graph:pinch";
 
 /// A node that was dragged: where it was and where it is now.
 #[derive(Clone, Debug, PartialEq)]
@@ -391,6 +397,42 @@ impl GraphHook {
         }
     }
 
+    /// A click on a `graph-button` (or Enter or Space while it has the
+    /// focus) runs its command on the graph it is in. A pinch zooms the
+    /// graph about the middle of the fingers.
+    fn graph_action(&mut self, ui: &mut Ui, a: &Action) {
+        let n = self.names(ui);
+        if &*a.name == PINCH {
+            let graph = a.node;
+            let Some(content) = ui.layout(graph).map(|l| l.content) else { return };
+            let Some((x, y)) = ui.screen_point_to_node(graph, a.x, a.y) else { return };
+            let scale = match a.payload {
+                Value::Float(v) => v as f32,
+                _ => 1.0,
+            };
+            ui.with_native::<NodeGraph, _>(graph, |g, cx| g.pinch(cx, x - content.x, y - content.y, a.event, scale));
+            return;
+        }
+        let run = match a.event {
+            "click" => true,
+            "key" => matches!(a.key, Some(Key::Enter) | Some(Key::Char(' '))),
+            _ => false,
+        };
+        if !run {
+            return;
+        }
+        let ctx = ui.context();
+        let command = word(ctx, a.node, n.do_);
+        let mut cur = ctx.node(a.node).and_then(|x| x.parent);
+        while let Some(c) = cur {
+            if n.is(ctx, c, n.t_graph) {
+                ui.with_native::<NodeGraph, _>(c, |g, cx| g.run(cx, &command));
+                return;
+            }
+            cur = ctx.node(c).and_then(|x| x.parent);
+        }
+    }
+
     pub fn undo(&mut self, ui: &mut Ui, graph: NodeId) -> bool {
         let n = self.names(ui);
         let Some(h) = self.histories.get_mut(&graph) else { return false };
@@ -416,7 +458,17 @@ impl UiHook for GraphHook {
             return None;
         }
         // the event goes on; then the edits the graphs report are done
-        let actions = ui.input(input.clone());
+        let mut actions = ui.input(input.clone());
+        if actions.iter().any(|a| &*a.name == BUTTON || &*a.name == PINCH) {
+            // the buttons and pinches of graphs: the graph does them, the
+            // app gets what the graph reports
+            let (mine, rest): (Vec<Action>, Vec<Action>) = actions.into_iter().partition(|a| &*a.name == BUTTON || &*a.name == PINCH);
+            actions = rest;
+            for a in &mine {
+                self.graph_action(ui, a);
+            }
+            actions.extend(ui.take_actions());
+        }
         self.apply(ui, &actions);
         Some(actions)
     }

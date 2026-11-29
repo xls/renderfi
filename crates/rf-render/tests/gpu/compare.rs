@@ -85,8 +85,11 @@ fn rounded_rects_and_borders_match() {
     }
     // Only pixels on the corner arcs differ: fatmap turns an arc into a few
     // straight lines, the shader uses the true circle (checked against a
-    // supersampled circle: the shader is within 1/255 of it).
-    compare(&mut gpu, "rounded", &dl, &FontCollection::new(), 300, 210, 1.0, Limits { exact: 2, edge_fraction: 0.035, worst: 32 });
+    // supersampled circle: the shader is within 1/255 of it). Where a border
+    // that lets the fill through lies on a fill of the same shape, the
+    // shader works out both in one pixel; fatmap draws one after the other,
+    // so on the outer edge a little more of the fill shows.
+    compare(&mut gpu, "rounded", &dl, &FontCollection::new(), 300, 210, 1.0, Limits { exact: 2, edge_fraction: 0.04, worst: 32 });
     compare(&mut gpu, "rounded-2x", &dl, &FontCollection::new(), 600, 420, 2.0, Limits { exact: 2, edge_fraction: 0.02, worst: 32 });
 }
 

@@ -234,6 +234,7 @@ dependencies = [
  "rf-platform",
  "rf-plugin",
  "rf-render",
+ "rf-router",
  "rf-store",
  "rf-syslib",
  "rf-testkit",
@@ -508,6 +509,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "rf-router"
+version = "0.1.0"
+dependencies = [
+ "renderfi",
+]
+
+[[package]]
 name = "rf-services"
 version = "0.1.0"
 dependencies = [
@@ -662,6 +670,7 @@ dependencies = [
  "rf-platform",
  "rf-profiler",
  "rf-render",
+ "rf-router",
  "rf-store",
  "rf-testkit",
  "rf-trace",

@@ -150,25 +150,27 @@ box .ins-outer .ins-overlay [0 0 1400x900] display=flex
         text [1148 367.9 38x15] text="Access"
       box #ins-r52 .ins-tab [1191 365.4 41x20] on-click="rf-inspector:do" role=tab
         text [1195 367.9 33x15] text="Props"
-      box #ins-r53 .ins-tab [1233 365.4 36x20] on-click="rf-inspector:do" role=tab
-        text [1237 367.9 28x15] text="Lang"
-      box #ins-r54 .ins-tab [1270 365.4 48x20] on-click="rf-inspector:do" role=tab
-        text [1274 367.9 40x15] text="Palette"
-      box #ins-r55 .ins-tab .on [1319 365.4 67x20] on-click="rf-inspector:do" role=tab
-        text [1323 367.9 59x15] text="Changes *"
-      box #ins-r56 .ins-tab [985 386.4 72x20] on-click="rf-inspector:do" role=tab
-        text [989 388.9 64x15] text="Animations"
-      box #ins-r57 .ins-tab [1058 386.4 54x20] on-click="rf-inspector:do" role=tab
-        text [1062 388.9 46x15] text="Console"
+      box #ins-r53 .ins-tab [1233 365.4 49x20] on-click="rf-inspector:do" role=tab
+        text [1237 367.9 41x15] text="Signals"
+      box #ins-r54 .ins-tab [1283 365.4 36x20] on-click="rf-inspector:do" role=tab
+        text [1287 367.9 28x15] text="Lang"
+      box #ins-r55 .ins-tab [1320 365.4 48x20] on-click="rf-inspector:do" role=tab
+        text [1324 367.9 40x15] text="Palette"
+      box #ins-r56 .ins-tab .on [985 386.4 67x20] on-click="rf-inspector:do" role=tab
+        text [989 388.9 59x15] text="Changes *"
+      box #ins-r57 .ins-tab [1053 386.4 72x20] on-click="rf-inspector:do" role=tab
+        text [1057 388.9 64x15] text="Animations"
+      box #ins-r58 .ins-tab [1126 386.4 54x20] on-click="rf-inspector:do" role=tab
+        text [1130 388.9 46x15] text="Console"
     box .ins-panel [981 409.4 418x489.6]
       box .ins-actions [981 415.4 418x34]
-        box #ins-r58 .ins-btn [991 421.4 59x22] label="Save all" on-click="rf-inspector:do" role=button
+        box #ins-r59 .ins-btn [991 421.4 59x22] label="Save all" on-click="rf-inspector:do" role=button
           text [999 424.9 43x15] text="Save all"
-        box #ins-r59 .ins-btn [1056 421.4 53x22] label="Revert" on-click="rf-inspector:do" role=button
+        box #ins-r60 .ins-btn [1056 421.4 53x22] label="Revert" on-click="rf-inspector:do" role=button
           text [1064 424.9 37x15] text="Revert"
-        box #ins-r60 .ins-btn [1115 421.4 102x22] label="Undo: Set class" on-click="rf-inspector:do" role=button
+        box #ins-r61 .ins-btn [1115 421.4 102x22] label="Undo: Set class" on-click="rf-inspector:do" role=button
           text [1123 424.9 86x15] text="Undo: Set class"
-        box #ins-r61 .ins-btn [1223 421.4 125x22] label="Redo: Set flex-basis" on-click="rf-inspector:do" role=button
+        box #ins-r62 .ins-btn [1223 421.4 125x22] label="Redo: Set flex-basis" on-click="rf-inspector:do" role=button
           text [1231 424.9 109x15] text="Redo: Set flex-basis"
       text .ins-head [981 449.4 418x22] text="modeler.rfml"
       text .ins-diff .note [981 471.4 418x14] text="@@ -101,5 +101,5 @@"

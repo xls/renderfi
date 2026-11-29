@@ -381,6 +381,7 @@ Values that are not valid for the property are a warning: `CSS: width: 2em: expe
 | `scroll-snap-align` | `none`, `start`, `center`, `end` (one or two values) | `none` |
 | `scroll-padding` | edges: 1 to 4 numbers | `0` |
 | `scroll-drag` | `none`, `mouse` (a mouse drag scrolls the container, and it flings on) | `none` |
+| `scrollbar-gutter` | `auto`, `stable`, `stable both-edges` (room for the scroll bar as padding, so the bar never covers content) | `auto` |
 | `touch-action` | `auto`, `none`, `pan-x`, `pan-y`, `pan-x pan-y`, `manipulation` (the pans a scroll container may take from a drag that starts on the node: a mouse drag of a `scroll-drag` container, a finger on a touch screen) | `auto` |
 
 They are explained in [Scrolling](scrolling.md).
@@ -1572,7 +1573,7 @@ The web cannot keep a removed element on screen; React apps use Framer Motion's 
 - While it leaves, it takes no input and cannot have the focus (like `inert`). `ui.leaving(node)` tells if a node or a node above it is leaving.
 - It keeps its place in the layout. To give the place to the others at once (Framer's `mode="popLayout"`), take it out of the flow: `.item:exiting { position: absolute }`. With `transition: layout` on the others they glide into its place, and the node that leaves stays drawn where it was.
 - A node that leaves and cannot be seen goes at once. An exit animation must end: one that repeats forever keeps the node.
-- `<repeat>` lists remove the rows that go this way, and a row that leaves keeps its place among the rows that stay.
+- `<show when>` removes its children this way, and `<repeat>` lists remove their rows this way; a row that leaves keeps its place among the rows that stay.
 
 #### Layout glides
 
@@ -1611,6 +1612,7 @@ Only animatable properties change. The core runs the animation. No script runs p
 The shorthand is split into `animation-name`, `animation-duration`, `animation-timing-function`, `animation-delay`, `animation-iteration-count`, `animation-direction` (`normal`, `reverse`, `alternate`, `alternate-reverse`), `animation-fill-mode` (`none`, `forwards`, `backwards`, `both`) and `animation-play-state` (`running`, `paused`). They are comma lists like the transition longhands: `animation-name` says how many animations there are.
 A paused animation keeps its place and goes on from there when it runs again. Any other change of the animations starts them again from the beginning (CSS keeps the ones whose name stays).
 `em` and `rem` in keyframes are measured with the node's font size and the root's (for `font-size` itself: the parent's), as the node has them without the keyframes.
+`var()` in a keyframe reads the node's custom properties, as on the web: `@keyframes in { from { margin-left: var(--from, 0) } }`. A value that names a missing variable without a fallback is left out of that keyframe.
 
 ```css
 @keyframes pulse { from { opacity: 1 } 50% { opacity: 0.4 } to { opacity: 1 } }

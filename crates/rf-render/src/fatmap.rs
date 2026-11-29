@@ -1012,7 +1012,13 @@ impl FatmapRenderer {
                         }
                     }
                     Cmd::Rect { rect, radius, fill } => {
-                        let rect = &at(rect);
+                        // under an opaque border of the same shape (the next
+                        // command): see `under_border`
+                        let (shrunk, radius) = match cmds.get(i + 1) {
+                            Some(Cmd::Border { rect: b, radius: br, width, color }) if b == rect && br == radius => under_border(&at(rect), *radius, *width, *color),
+                            _ => (at(rect), *radius),
+                        };
+                        let (rect, radius) = (&shrunk, &radius);
                         let whole = *radius <= 0.0 && whole_pixels(rect, scale);
                         let Some(shape) = pass.begin_filling(whole.then_some(rect)) else { continue };
                         match *fill {
@@ -1178,7 +1184,7 @@ impl FatmapRenderer {
                         }
                         let mut b = (**b).clone();
                         b.move_by(dx, dy);
-                        self.draw_styled_box(ctx, &b);
+                        self.draw_styled_box(ctx, &b, scale);
                     }
                     Cmd::BoxShadow(shadow) => {
                         if !pass.begin() {
@@ -1232,10 +1238,11 @@ impl FatmapRenderer {
     }
 
     /// `Cmd::StyledBox`: the fill, then the border over it, as fatmap paths.
+    /// `scale`: device pixels per logical pixel.
     ///
     /// # Safety
     /// `ctx` must be a live fatmap canvas.
-    unsafe fn draw_styled_box(&mut self, ctx: *mut fm::fm2d_ctx, b: &StyledBox) {
+    unsafe fn draw_styled_box(&mut self, ctx: *mut fm::fm2d_ctx, b: &StyledBox, scale: f32) {
         let r = &b.rect;
         let radii = b.radii.clamped(r.width, r.height);
         let widths = b.widths();
@@ -1261,7 +1268,20 @@ impl FatmapRenderer {
                         self.use_gradient(ctx, paint, &stops, *repeating);
                     }
                 }
-                fm::fm2d_fill_path(ctx, outer.0, fm::FM_FILL_NONZERO);
+                // under opaque sides the fill stops in their middle (`under_border`)
+                let half = hiding_sides(b, widths);
+                if half == [0.0; 4] {
+                    fm::fm2d_fill_path(ctx, outer.0, fm::FM_FILL_NONZERO);
+                } else {
+                    let [t, rt, bt, l] = half;
+                    let inner = Rect::new(r.x + l, r.y + t, r.width - l - rt, r.height - t - bt);
+                    if !inner.is_empty() {
+                        let under = Path2D::new();
+                        path_radii(under.0, &inner, &radii.inset(half));
+                        fm::fm2d_fill_path(ctx, under.0, fm::FM_FILL_NONZERO);
+                        self.keep_paths.push(under);
+                    }
+                }
             }
             if widths != [0.0; 4] {
                 // the ring between the outer and the inner edge
@@ -1275,21 +1295,27 @@ impl FatmapRenderer {
                     fm::fm2d_set_fill_color(ctx, color);
                     fm::fm2d_fill_path(ctx, ring.0, fm::FM_FILL_EVENODD);
                 } else {
+                    // Where two sides meet, each covers part of the pixels on
+                    // the line between them, and what is under the box shows
+                    // through. When every side is opaque, a side reaches one
+                    // pixel into the parts of the sides after it (`side_region`
+                    // with `grow`): the soft edge of the later side then lies
+                    // over the color of the earlier one. Else solid sides of
+                    // one color are drawn together, so they join with no seam.
+                    let opaque = hides_under(b, widths);
                     let mut done = [false; 4];
                     for side in 0..4 {
                         if done[side] || widths[side] <= 0.0 {
                             continue;
                         }
                         let (style, color) = (b.border[side].style, b.border[side].color);
-                        // the part of the box that belongs to this side; solid
-                        // sides of one color are drawn together, so they join
-                        // with no seam
+                        // the part of the box that belongs to this side
                         let part = Path2D::new();
                         for other in side..4 {
-                            let same = other == side || (style == BorderStyle::Solid && b.border[other].style == BorderStyle::Solid && b.border[other].color == color);
+                            let same = other == side || (!opaque && style == BorderStyle::Solid && b.border[other].style == BorderStyle::Solid && b.border[other].color == color);
                             if same && !done[other] && widths[other] > 0.0 {
                                 done[other] = true;
-                                let region = side_region(r, widths, other);
+                                let region = side_region(r, widths, other, if opaque { 1.0 / scale } else { 0.0 });
                                 for (i, (x, y)) in region.iter().enumerate() {
                                     if i == 0 { fm::fm2d_path_move_to(part.0, *x, *y) } else { fm::fm2d_path_line_to(part.0, *x, *y) }
                                 }
@@ -1999,8 +2025,10 @@ fn fatmap_stops(stops: &[(f32, u32)], repeating: bool) -> (Vec<(f32, u32)>, f32,
 /// The part of the box `r` that belongs to one side of its border (0 top,
 /// 1 right, 2 bottom, 3 left): where that side is nearest, counted in
 /// widths of each side. Two sides meet on the line from the outer corner
-/// to the inner corner. A side without a width has no part.
-fn side_region(r: &Rect, widths: [f32; 4], side: usize) -> Vec<(f32, f32)> {
+/// to the inner corner. A side without a width has no part. `grow`: the
+/// part reaches that far (logical pixels) into the parts of the sides
+/// after it, which are drawn over it.
+fn side_region(r: &Rect, widths: [f32; 4], side: usize, grow: f32) -> Vec<(f32, f32)> {
     let (x0, y0, x1, y1) = (r.x, r.y, r.x + r.width, r.y + r.height);
     // how deep a point is in a side, in widths: a x + b y + c
     let depth = |i: usize| {
@@ -2016,8 +2044,11 @@ fn side_region(r: &Rect, widths: [f32; 4], side: usize) -> Vec<(f32, f32)> {
     let mine = depth(side);
     for other in (0..4).filter(|&i| i != side && widths[i] > 0.0) {
         let o = depth(other);
-        // keep where this side is not deeper than the other: f <= 0
-        let f = |p: (f32, f32)| (mine.0 - o.0) * p.0 + (mine.1 - o.1) * p.1 + (mine.2 - o.2);
+        let (a, b) = (mine.0 - o.0, mine.1 - o.1);
+        let shift = if other > side { grow * (a * a + b * b).sqrt() } else { 0.0 };
+        // keep where this side is not deeper than the other (or `grow` past
+        // that line): f <= 0
+        let f = |p: (f32, f32)| a * p.0 + b * p.1 + (mine.2 - o.2) - shift;
         let mut cut = Vec::with_capacity(polygon.len() + 1);
         for (i, &a) in polygon.iter().enumerate() {
             let b = polygon[(i + 1) % polygon.len()];
@@ -2075,6 +2106,39 @@ unsafe fn fill_round(ctx: *mut fm::fm2d_ctx, rect: &Rect, radius: f32) {
         fm::fm2d_round_rect(ctx, rect.x, rect.y, rect.width, rect.height, &r, 1);
         fm::fm2d_fill(ctx, fm::FM_FILL_NONZERO);
     }
+}
+
+/// The fill of a box (`rect`, `radius`) that an opaque border of the same
+/// shape covers, `width` wide. CSS draws the background under the border.
+/// fatmap draws the two shapes one after the other, and on the pixels of
+/// the outer edge each covers only a part: the fill then shows through the
+/// border's soft edge as a dark (or light) fringe. So the fill stops in the
+/// middle of the border, where the border hides it. The GPU works out both
+/// shapes in one pixel and needs no such step (`ui.frag`). A border that
+/// lets the fill show keeps the whole fill. (A vertical gradient spans the
+/// smaller box.)
+fn under_border(rect: &Rect, radius: f32, width: f32, color: u32) -> (Rect, f32) {
+    let w = width.min(rect.width / 2.0).min(rect.height / 2.0);
+    if color >> 24 != 0xFF || w.is_nan() || w <= 0.0 {
+        return (*rect, radius);
+    }
+    let half = w * 0.5;
+    let inner = Rect::new(rect.x + half, rect.y + half, rect.width - w, rect.height - w);
+    (inner, (clamp_radius(rect, radius) - half).max(0.0))
+}
+
+/// How far the fill of a styled box stops inside its sides (top, right,
+/// bottom, left): half the width of each, when every side that shows hides
+/// what is under it (solid and opaque); else 0 (the fill shows under a side
+/// that lets it through, up to the outer edge, also in the corners).
+/// `under_border` says why.
+fn hiding_sides(b: &StyledBox, widths: [f32; 4]) -> [f32; 4] {
+    if hides_under(b, widths) { widths.map(|w| w.max(0.0) * 0.5) } else { [0.0; 4] }
+}
+
+/// Every side of the border that shows is solid and opaque.
+fn hides_under(b: &StyledBox, widths: [f32; 4]) -> bool {
+    b.border.iter().zip(widths).all(|(side, w)| w <= 0.0 || (side.style == BorderStyle::Solid && side.color >> 24 == 0xFF))
 }
 
 pub(crate) fn clamp_radius(r: &Rect, radius: f32) -> f32 {

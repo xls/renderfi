@@ -108,6 +108,9 @@ int setArg(asIScriptContext* context, asUINT arg, const RfPropertyValue& value, 
 int setArg(asIScriptContext* context, asUINT arg, const RfNodeCreateInfo& value, Holder& holder);
 int setArg(asIScriptContext* context, asUINT arg, const RfDocumentPolicy& value, Holder& holder);
 int setArg(asIScriptContext* context, asUINT arg, const RfDocumentInfo& value, Holder& holder);
+int setArg(asIScriptContext* context, asUINT arg, const RfSignalWrite& value, Holder& holder);
+int setArg(asIScriptContext* context, asUINT arg, const RfWatchInfo& value, Holder& holder);
+int setArg(asIScriptContext* context, asUINT arg, const RfSignalChange& value, Holder& holder);
 int setArg(asIScriptContext* context, asUINT arg, const RfNodeBox& value, Holder& holder);
 int setArg(asIScriptContext* context, asUINT arg, const RfEventInfo& value, Holder& holder);
 int setArg(asIScriptContext* context, asUINT arg, const RfDestroyedNode& value, Holder& holder);
@@ -152,12 +155,15 @@ int setArg(asIScriptContext* context, asUINT arg, const RfMeshVertex& value, Hol
 int setArg(asIScriptContext* context, asUINT arg, const RfDraw3d& value, Holder& holder);
 int setArg(asIScriptContext* context, asUINT arg, const RfScene3d& value, Holder& holder);
 int setArg(asIScriptContext* context, asUINT arg, const RfTargetPass& value, Holder& holder);
+int setArg(asIScriptContext* context, asUINT arg, const RfCancelGroupInfo& value, Holder& holder);
 int setArg(asIScriptContext* context, asUINT arg, const RfHttpHeader& value, Holder& holder);
 int setArg(asIScriptContext* context, asUINT arg, const RfFormField& value, Holder& holder);
 int setArg(asIScriptContext* context, asUINT arg, const RfFetchInfo& value, Holder& holder);
 int setArg(asIScriptContext* context, asUINT arg, const RfFetchEvent& value, Holder& holder);
 int setArg(asIScriptContext* context, asUINT arg, const RfSocketInfo& value, Holder& holder);
 int setArg(asIScriptContext* context, asUINT arg, const RfSocketEvent& value, Holder& holder);
+int setArg(asIScriptContext* context, asUINT arg, const RfNavigateInfo& value, Holder& holder);
+int setArg(asIScriptContext* context, asUINT arg, const RfRouteInfo& value, Holder& holder);
 int setArg(asIScriptContext* context, asUINT arg, const RfStoreInfo& value, Holder& holder);
 int setArg(asIScriptContext* context, asUINT arg, const RfStoreField& value, Holder& holder);
 int setArg(asIScriptContext* context, asUINT arg, const RfStoreIndex& value, Holder& holder);

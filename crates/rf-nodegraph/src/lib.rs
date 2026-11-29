@@ -65,6 +65,41 @@ pub const STYLE: &str = include_str!("style.css");
 /// The name of the stylesheet with the default look.
 pub const STYLE_SHEET: &str = "nodegraph";
 
+/// The icons of the controls, registered as `<svg src="graph-...">`:
+/// lines in a 16 x 16 box that draw with `currentColor`.
+const ICONS: &[(&str, &str)] = &[
+    ("graph-zoom-in", r#"<path d="M3 8 L13 8 M8 3 L8 13"/>"#),
+    ("graph-zoom-out", r#"<path d="M3 8 L13 8"/>"#),
+    ("graph-fit", r#"<path d="M2.5 6 L2.5 2.5 L6 2.5 M10 2.5 L13.5 2.5 L13.5 6 M13.5 10 L13.5 13.5 L10 13.5 M6 13.5 L2.5 13.5 L2.5 10"/>"#),
+    ("graph-lock", r#"<rect x="3.5" y="7.5" width="9" height="6" rx="1.2"/><path d="M5.5 7.5 L5.5 5.2 C5.5 2 10.5 2 10.5 5.2 L10.5 7.5"/>"#),
+    ("graph-unlock", r#"<rect x="3.5" y="7.5" width="9" height="6" rx="1.2"/><path d="M5.5 7.5 L5.5 5.2 C5.5 2 10.5 2 10.5 4.2"/>"#),
+];
+
+/// The controls of a graph, as React Flow's `<Controls>`: zoom in, zoom
+/// out, show all and lock, in a column. The graph disables the zoom
+/// buttons at the limits and checks the lock while the graph is `readonly`.
+const CONTROLS: &str = r#"<component name="graph-controls" base="graph-panel" doc="Zoom buttons, show all and lock for a node-graph, as React Flow's Controls.">
+  <style scoped>
+    graph-button {
+      width: 28px; height: 28px; flex-shrink: 0; align-items: center; justify-content: center;
+      color: var(--graph-control-fg, var(--graph-text, #d8dbe0)); cursor: pointer;
+      border-bottom: 1px solid var(--graph-control-line, var(--graph-node-line, var(--border, #353a43)));
+    }
+    graph-button:last-child { border-bottom-width: 0 }
+    graph-button > svg { width: 14px; height: 14px; flex-shrink: 0; pointer-events: none }
+    graph-button:hover { background-color: var(--graph-control-hover, #ffffff18) }
+    graph-button:active { background-color: var(--graph-control-active, #ffffff28) }
+    graph-button:focus-visible { outline: 2px solid var(--focus-ring, var(--accent, #4a8cff)); outline-offset: -2px }
+    graph-button:disabled { opacity: 0.35; cursor: default; background-color: transparent }
+    graph-button:checked { color: var(--accent, #4a8cff) }
+    graph-button:checked > .unlocked, graph-button:not(:checked) > .locked { display: none }
+  </style>
+  <graph-button class="graph-control" part="button" do="zoom-in" label="Zoom in" tooltip="Zoom in"><svg src="graph-zoom-in"/></graph-button>
+  <graph-button class="graph-control" part="button" do="zoom-out" label="Zoom out" tooltip="Zoom out"><svg src="graph-zoom-out"/></graph-button>
+  <graph-button class="graph-control" part="button" do="fit" label="Show all" tooltip="Show all"><svg src="graph-fit"/></graph-button>
+  <graph-button class="graph-control" part="button" do="lock" label="Lock" tooltip="Lock: no edits"><svg class="unlocked" src="graph-unlock"/><svg class="locked" src="graph-lock"/></graph-button>
+</component>"#;
+
 /// What the graphs of one UI share with the hook that runs them.
 #[derive(Default)]
 pub(crate) struct Shared {
@@ -75,6 +110,9 @@ pub(crate) struct Shared {
     /// The places (x, y) of nodes that a drag moves now: their `x` and `y`
     /// are written on the drop. A minimap draws them here meanwhile.
     pub live: Mutex<HashMap<NodeId, (f32, f32)>>,
+    /// The size of the box of each graph, inside its border and padding:
+    /// the minimap shows the same part as the graph.
+    pub sizes: Mutex<HashMap<NodeId, renderfi::native::Size>>,
 }
 
 /// A property that the graph must hear about: a change marks the child as
@@ -127,22 +165,28 @@ pub fn install(ui: &mut Ui) -> Result<(), Error> {
     ctx.add_type(
         "graph-button",
         "box",
-        "A button that runs a command of the node-graph it is in: zoom-in, zoom-out, fit, delete, copy, paste, undo, redo.",
-        &[("role", Value::from("button"))],
-        vec![prop("do", Kind::String, "")],
+        "A button that runs a command of the node-graph it is in: zoom-in, zoom-out, zoom-reset, fit, lock, delete, select-all, copy, cut, paste, undo, redo.",
+        // a Tab stop; a click, Enter and Space run the command (edits.rs);
+        // with rf-widgets the tooltip shows
+        &[
+            ("role", Value::from("button")),
+            ("focusable", Value::Bool(true)),
+            ("cursor", Value::from("pointer")),
+            ("on-click", Value::from(edits::BUTTON)),
+            ("on-key", Value::from(edits::BUTTON)),
+            ("on-hover", Value::from("widget:tip")),
+        ],
+        vec![prop("do", Kind::String, ""), prop("tooltip", Kind::String, ""), prop("tooltip-key", Kind::String, "")],
     )?;
     ctx.add_type("node-toolbar", "box", "A toolbar over a graph-node, shown while the node is hovered or selected.", &[("role", Value::from("toolbar"))], vec![])?;
     ctx.add_type("node-resizer", "box", "A grip in a graph-node: drag it to change the node's w and h.", &[], vec![])?;
     graph::register(ui, &shared)?;
     minimap::register(ui, &shared)?;
-    ui.load_components(
-        r#"<component name="graph-controls" base="graph-panel" doc="Zoom buttons for a node-graph.">
-  <graph-button do="zoom-in" label="Zoom in"><text>+</text></graph-button>
-  <graph-button do="zoom-out" label="Zoom out"><text>-</text></graph-button>
-  <graph-button do="fit" label="Show all"><text>[ ]</text></graph-button>
-</component>"#,
-    )
-    .map_err(|_| Error::InvalidArgument("the graph-controls component does not load"))?;
+    for (name, body) in ICONS {
+        let svg = format!(r#"<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">{body}</svg>"#);
+        ui.add_svg(name, &svg).map_err(|_| Error::InvalidArgument("a node graph icon does not parse"))?;
+    }
+    ui.load_components(CONTROLS).map_err(|_| Error::InvalidArgument("the graph-controls component does not load"))?;
     if !ui.stylesheet_names().any(|n| n == STYLE_SHEET) {
         ui.set_stylesheet(STYLE_SHEET, STYLE).map_err(|_| Error::InvalidArgument("the node graph stylesheet does not parse"))?;
     }

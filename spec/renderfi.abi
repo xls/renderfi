@@ -111,6 +111,12 @@ enum RfStructureType
   RF_STRUCTURE_TYPE_COMPILE_SCRIPTS_INFO 74
   RF_STRUCTURE_TYPE_WIDGET_CHECK_INFO 75
   RF_STRUCTURE_TYPE_WIDGET_PROBLEM 76
+  RF_STRUCTURE_TYPE_SIGNAL_WRITE 77
+  RF_STRUCTURE_TYPE_WATCH_INFO 78
+  RF_STRUCTURE_TYPE_SIGNAL_CHANGE 79
+  RF_STRUCTURE_TYPE_CANCEL_GROUP_INFO 80
+  RF_STRUCTURE_TYPE_NAVIGATE_INFO 81
+  RF_STRUCTURE_TYPE_ROUTE_INFO 82
 enum RfInputType
   RF_INPUT_POINTER_MOVE 0
   RF_INPUT_POINTER_DOWN 1
@@ -205,6 +211,7 @@ enum RfActionEvent
   RF_ACTION_ROTATE 34
   RF_ACTION_ROTATE_END 35
   RF_ACTION_MOTION_END 36
+  RF_ACTION_NAVIGATE 37
 enum RfMotionKind
   RF_MOTION_KIND_SET 0
   RF_MOTION_KIND_SPRING 1
@@ -790,7 +797,7 @@ enum RfDocumentSourceType
   RF_DOCUMENT_SOURCE_MARKUP 0
   RF_DOCUMENT_SOURCE_FILE 1
   RF_DOCUMENT_SOURCE_BUNDLE 2
-struct RfDocumentPolicy size=216 align=8
+struct RfDocumentPolicy size=232 align=8
   sType offset=0 size=4
   pNext offset=8 size=8
   flags offset=16 size=4
@@ -800,27 +807,29 @@ struct RfDocumentPolicy size=216 align=8
   actionsLength offset=48 size=8
   dataPaths offset=56 size=8
   dataPathsLength offset=64 size=8
-  origins offset=72 size=8
-  originsLength offset=80 size=8
-  schemes offset=88 size=8
-  schemesLength offset=96 size=8
-  badge offset=104 size=8
-  badgeLength offset=112 size=8
-  capabilities offset=120 size=8
-  capabilitiesLength offset=128 size=8
-  scripts offset=136 size=8
-  scriptsLength offset=144 size=8
-  pSignerKey offset=152 size=8
-  maxMarkupBytes offset=160 size=8
-  maxStylesheetBytes offset=168 size=8
-  maxImagePixels offset=176 size=8
-  maxDecodedBytes offset=184 size=8
-  maxNodes offset=192 size=4
-  maxDepth offset=196 size=4
-  maxIncludes offset=200 size=4
-  maxIncludeDepth offset=204 size=4
-  maxSelectorParts offset=208 size=4
-  reserved offset=212 size=4
+  writePaths offset=72 size=8
+  writePathsLength offset=80 size=8
+  origins offset=88 size=8
+  originsLength offset=96 size=8
+  schemes offset=104 size=8
+  schemesLength offset=112 size=8
+  badge offset=120 size=8
+  badgeLength offset=128 size=8
+  capabilities offset=136 size=8
+  capabilitiesLength offset=144 size=8
+  scripts offset=152 size=8
+  scriptsLength offset=160 size=8
+  pSignerKey offset=168 size=8
+  maxMarkupBytes offset=176 size=8
+  maxStylesheetBytes offset=184 size=8
+  maxImagePixels offset=192 size=8
+  maxDecodedBytes offset=200 size=8
+  maxNodes offset=208 size=4
+  maxDepth offset=212 size=4
+  maxIncludes offset=216 size=4
+  maxIncludeDepth offset=220 size=4
+  maxSelectorParts offset=224 size=4
+  reserved offset=228 size=4
 struct RfDocumentInfo size=64 align=8
   sType offset=0 size=4
   pNext offset=8 size=8
@@ -851,10 +860,56 @@ fn rfDestroyTarget(RfContext, const char*, size_t) -> RfResult
 fn rfRenderNodeToTarget(RfContext, const char*, size_t, RfNode, float, uint32_t) -> RfResult
 fn rfLoadImage(RfContext, const char*, size_t, const uint8_t*, size_t) -> RfResult
 fn rfSetDrawing(RfContext, const char*, size_t, const RfDrawCommand*, size_t) -> RfResult
-fn rfSetData(RfContext, const char*, size_t, const RfValue*) -> RfResult
-fn rfSetList(RfContext, const char*, size_t, const RfRow*, uint32_t) -> RfResult
+enum RfSignalOp
+  RF_SIGNAL_OP_SET 0
+  RF_SIGNAL_OP_SET_RECORD 1
+  RF_SIGNAL_OP_SET_LIST 2
+  RF_SIGNAL_OP_SPLICE_LIST 3
+  RF_SIGNAL_OP_MOVE_ROW 4
+  RF_SIGNAL_OP_PATCH_ROW 5
+  RF_SIGNAL_OP_DEFINE_COMPUTED 6
+struct RfSignalWrite size=144 align=8
+  sType offset=0 size=4
+  pNext offset=8 size=8
+  op offset=16 size=4
+  path offset=24 size=8
+  pathLength offset=32 size=8
+  value offset=40 size=64
+  pFields offset=104 size=8
+  fieldCount offset=112 size=4
+  pRows offset=120 size=8
+  rowCount offset=128 size=4
+  index offset=132 size=4
+  removeCount offset=136 size=4
+  toIndex offset=140 size=4
+fn rfWriteSignals(RfContext, const RfSignalWrite*, uint32_t) -> RfResult
+fn rfGetSignal(RfContext, const char*, size_t, RfValue*) -> RfResult
+fn rfBindProperty(RfContext, RfNode, RfAtom, const char*, size_t) -> RfResult
+enum RfWatchKind
+  RF_WATCH_KIND_PATH 0
+  RF_WATCH_KIND_PREFIX 1
+  RF_WATCH_KIND_EXPRESSION 2
+struct RfWatchInfo size=40 align=8
+  sType offset=0 size=4
+  pNext offset=8 size=8
+  kind offset=16 size=4
+  text offset=24 size=8
+  textLength offset=32 size=8
+handle RfWatch uint64_t
+struct RfSignalChange size=112 align=8
+  sType offset=0 size=4
+  pNext offset=8 size=8
+  watch offset=16 size=8
+  path offset=24 size=8
+  pathLength offset=32 size=8
+  value offset=40 size=64
+  list offset=104 size=4
+callback RfWatchFn(void*, const RfSignalChange*) -> void
+fn rfCreateWatch(RfContext, const RfWatchInfo*, RfWatchFn, void*, RfWatch*) -> RfResult
+fn rfDestroyWatch(RfContext, RfWatch) -> RfResult
+fn rfNextSignalChange(RfContext, RfSignalChange*) -> RfResult
+fn rfDumpSignals(RfContext, const char**, size_t*) -> RfResult
 fn rfSetPropertySchema(RfContext, const char*, size_t, const RfPropertyField*, uint32_t) -> RfResult
-fn rfBind(RfContext, RfNode, RfAtom, const char*, size_t) -> RfResult
 fn rfInput(RfContext, const RfInputEvent*) -> RfResult
 fn rfScrollTo(RfContext, RfNode, const RfScrollToInfo*) -> RfResult
 fn rfScrollIntoView(RfContext, RfNode, RfScrollAlign, RfScrollAlign, RfScrollBehavior) -> RfResult
@@ -985,6 +1040,7 @@ flags RfFeatureFlags
   RF_FEATURE_CPU_RENDERER_BIT 33554432
   RF_FEATURE_NET_BIT 67108864
   RF_FEATURE_NODE_GRAPH_BIT 268435456
+  RF_FEATURE_ROUTER_BIT 536870912
 fn rfGetFeatures(RfFeatureFlags*) -> RfResult
 fn rfEnumerateExtensions(uint32_t*, RfExtensionProperties*) -> RfResult
 enum RfRendererPreference
@@ -1841,6 +1897,22 @@ struct RfTargetPass size=112 align=8
 callback RfTargetRenderFn(void*, const RfTargetPass*) -> void
 fn rfSetTargetRenderer(RfContext, const char*, size_t, RfTargetRenderFn, void*) -> RfResult
 fn rfMarkTargetDirty(RfContext, const char*, size_t) -> RfResult
+handle RfCancelGroup uint64_t
+enum RfCancelReason
+  RF_CANCEL_REASON_NONE 0
+  RF_CANCEL_REASON_CANCELLED 1
+  RF_CANCEL_REASON_TIMEOUT 2
+  RF_CANCEL_REASON_GONE 3
+struct RfCancelGroupInfo size=40 align=8
+  sType offset=0 size=4
+  pNext offset=8 size=8
+  parent offset=16 size=8
+  node offset=24 size=8
+  timeoutMs offset=32 size=4
+fn rfCreateCancelGroup(RfContext, const RfCancelGroupInfo*, RfCancelGroup*) -> RfResult
+fn rfCancel(RfContext, RfCancelGroup) -> RfResult
+fn rfGetCancelReason(RfContext, RfCancelGroup, RfCancelReason*) -> RfResult
+fn rfDestroyCancelGroup(RfContext, RfCancelGroup) -> RfResult
 handle RfFetch uint64_t
 handle RfSocket uint64_t
 enum RfHttpMethod
@@ -1892,7 +1964,7 @@ struct RfFormField size=64 align=8
   fileNameLength offset=40 size=8
   contentType offset=48 size=8
   contentTypeLength offset=56 size=8
-struct RfFetchInfo size=216 align=8
+struct RfFetchInfo size=224 align=8
   sType offset=0 size=4
   pNext offset=8 size=8
   url offset=16 size=8
@@ -1922,6 +1994,7 @@ struct RfFetchInfo size=216 align=8
   node offset=192 size=8
   actionName offset=200 size=8
   actionNameLength offset=208 size=8
+  cancelGroup offset=216 size=8
 enum RfFetchEventType
   RF_FETCH_EVENT_PROGRESS 0
   RF_FETCH_EVENT_HEAD 1
@@ -2010,6 +2083,34 @@ fn rfStorageRemoveItem(RfContext, const char*, size_t) -> RfResult
 fn rfStorageClear(RfContext) -> RfResult
 fn rfStorageGetKey(RfContext, uint32_t, const char**, size_t*) -> RfResult
 fn rfStorageGetCount(RfContext, uint32_t*) -> RfResult
+enum RfNavigateKind
+  RF_NAVIGATE_START 0
+  RF_NAVIGATE_PUSH 1
+  RF_NAVIGATE_REPLACE 2
+  RF_NAVIGATE_GO 3
+struct RfNavigateInfo size=64 align=8
+  sType offset=0 size=4
+  pNext offset=8 size=8
+  kind offset=16 size=4
+  url offset=24 size=8
+  urlLength offset=32 size=8
+  scheme offset=40 size=8
+  schemeLength offset=48 size=8
+  delta offset=56 size=4
+struct RfRouteInfo size=72 align=8
+  sType offset=0 size=4
+  pNext offset=8 size=8
+  url offset=16 size=8
+  urlLength offset=24 size=8
+  pattern offset=32 size=8
+  patternLength offset=40 size=8
+  found offset=48 size=4
+  canGoBack offset=52 size=4
+  canGoForward offset=56 size=4
+  historyIndex offset=60 size=4
+  historyLength offset=64 size=4
+fn rfNavigate(RfContext, const RfNavigateInfo*) -> RfResult
+fn rfGetRoute(RfContext, RfRouteInfo*) -> RfResult
 handle RfStore pointer
 handle RfStoreQuery pointer
 enum RfStoreBackend
@@ -2046,6 +2147,7 @@ enum RfStoreViewKind
   RF_STORE_VIEW_LIST 0
   RF_STORE_VIEW_DATA_GRID 1
   RF_STORE_VIEW_TREE_VIEW 2
+  RF_STORE_VIEW_RECORD 3
 struct RfStoreInfo size=40 align=8
   sType offset=0 size=4
   pNext offset=8 size=8

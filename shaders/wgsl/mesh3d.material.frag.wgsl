@@ -98,16 +98,28 @@ const MAT_EMISSIVE_MAP: u32 = 16u;
 const MAT_DOUBLE_SIDED: u32 = 32u;
 const MAT_ALPHA_MASK: u32 = 64u;
 const MAT_ALPHA_BLEND: u32 = 128u;
-// The smallest width of the highlight (roughness squared), and how much
-// light a surface that is not metal reflects straight back.
-const MATERIAL_MIN_A: f32 = 0.05;
+// How light a surface that is not metal reflects straight back, and the
+// smallest roughness (a smaller one makes a highlight thinner than a pixel).
 const DIELECTRIC_F0: f32 = 0.04;
-// The studio lights of mesh3d.vert.
+const MIN_ROUGHNESS: f32 = 0.045;
+// Specular anti-aliasing: where the normal turns fast from pixel to pixel,
+// the highlight gets wider, so it does not break into hard bright spots.
+const AA_VARIANCE: f32 = 0.15;
+const AA_THRESHOLD: f32 = 0.2;
+// The studio lights of mesh3d.vert: how strong the key and the fill light
+// are, and where the fill light is (view space, towards the light).
 const STUDIO_KEY: f32 = 0.75;
 const STUDIO_FILL: f32 = 0.25;
 const FILL_X: f32 = -0.48;
 const FILL_Y: f32 = -0.36;
 const FILL_Z: f32 = 0.8;
+// A soft light from above in the view, like the big soft box of a studio:
+// it only shows in reflections, so metal has something to reflect.
+const STUDIO_SKY: f32 = 0.6;
+// Khronos PBR Neutral tone mapping: colors up to TONE_START stay as they
+// are, brighter ones roll off towards white.
+const TONE_START: f32 = 0.76;
+const TONE_DESATURATION: f32 = 0.15;
 
 // A color packed as r g b a bytes (r lowest) as four numbers 0..1.
 fn unpack_color(c: u32) -> vec4f {
@@ -130,10 +142,19 @@ fn straight_alpha(t: vec4f) -> vec4f {
 }
 
 // The unit normal n bent by the texel t of a normal map (tangent space,
-// 0..1). The tangent frame is a cotangent frame: x follows u, y goes
-// against v (up in the picture), from the changes dp_* of the position and
-// duv_* of the texture coordinates between pixels.
+// 0..1, glTF: x along u, y up in the picture). The tangent frame is a
+// cotangent frame: x follows u, y goes against v (v grows down the
+// picture), from the changes dp_* of the position and duv_* of the texture
+// coordinates between pixels. It does not depend on which way the screen's
+// y axis points: when dp_dy and duv_dy change sign, `side` does too. Where
+// the texture coordinates do not span an area (a seam, a triangle whose
+// UVs lie on a line) the frame is not known, and n stays as it is.
 fn bend_normal(n: vec3f, dp_dx: vec3f, dp_dy: vec3f, duv_dx: vec2f, duv_dy: vec2f, t: vec3f, scale: f32) -> vec3f {
+    let uv_area: f32 = duv_dx.x * duv_dy.y - duv_dx.y * duv_dy.x;
+    let uv_size: f32 = dot(duv_dx, duv_dx) + dot(duv_dy, duv_dy);
+    if (abs(uv_area) <= 0.001 * uv_size || uv_size <= 0.0) {
+        return n;
+    }
     let c1: vec3f = cross(n, dp_dx);
     let c2: vec3f = cross(dp_dy, n);
     // its sign: whether the pixels run with or against the surface
@@ -142,30 +163,96 @@ fn bend_normal(n: vec3f, dp_dx: vec3f, dp_dy: vec3f, duv_dx: vec2f, duv_dy: vec2
     let tangent: vec3f = (c2 * duv_dx.x + c1 * duv_dy.x) * side;
     let bitangent: vec3f = -(c2 * duv_dx.y + c1 * duv_dy.y) * side;
     let len: f32 = max(dot(tangent, tangent), dot(bitangent, bitangent));
-    if (len <= 1e-20) {
+    if (len <= 1e-30) {
         return n;
     }
     let inv: f32 = 1.0 / sqrt(len);
     let v: vec3f = vec3f((t.xy * 2.0 - 1.0) * scale * inv, t.z * 2.0 - 1.0);
     let bent: vec3f = tangent * v.x + bitangent * v.y + n * v.z;
-    return bent / max(length(bent), 1e-12);
+    let bent_len: f32 = length(bent);
+    if (bent_len <= 1e-6) {
+        return n;
+    }
+    return bent / bent_len;
 }
 
-// The light (linear) a surface with the unit view space normal n sends to
-// the viewer. `ambient_light` is the ambient light after the occlusion.
-fn light_material(n: vec3f, base: vec3f, metallic: f32, roughness: f32, ambient_light: vec3f, light: vec3f) -> vec3f {
-    let key: f32 = max(-dot(n, light), 0.0);
-    let fill: f32 = max(dot(n, vec3f(FILL_X, FILL_Y, FILL_Z)), 0.0);
-    // the direction half way between the light and the viewer (0, 0, 1)
-    var half_way: vec3f = vec3f(-light.x, -light.y, 1.0 - light.z);
-    half_way /= max(length(half_way), 1e-12);
-    let a: f32 = max(roughness * roughness, MATERIAL_MIN_A);
-    let power: f32 = max(2.0 / (a * a) - 2.0, 1.0);
-    let highlight: f32 = select(0.0, (power + 2.0) / 8.0 * pow(max(dot(n, half_way), 0.0), power) * STUDIO_KEY * key, key > 0.0);
-    let lights: f32 = STUDIO_KEY * key + STUDIO_FILL * fill;
+// The roughness made wider where the normal changes fast between pixels
+// (dn_dx and dn_dy, the changes of the unit normal): specular
+// anti-aliasing after Kaplanyan and Tokuyoshi, as in Filament.
+fn filter_roughness(roughness: f32, dn_dx: vec3f, dn_dy: vec3f) -> f32 {
+    let variance: f32 = AA_VARIANCE * (dot(dn_dx, dn_dx) + dot(dn_dy, dn_dy));
+    let a2: f32 = roughness * roughness * roughness * roughness;
+    let wider: f32 = clamp(a2 + min(2.0 * variance, AA_THRESHOLD), 0.0, 1.0);
+    return sqrt(sqrt(wider));
+}
+
+// The light (linear) one light from the unit direction l (towards the
+// light) sends to the viewer: the glTF BRDF (Lambert diffuse, GGX
+// distribution, height-correlated Smith visibility, Schlick Fresnel), as in
+// the Khronos glTF Sample Viewer, times dot(n, l) and times pi (so a light
+// of strength 1 lights a white surface that faces it to 1). nv = dot(n, v) > 0.
+fn brdf(n: vec3f, l: vec3f, nv: f32, diffuse: vec3f, f0: vec3f, a2: f32) -> vec3f {
+    let nl: f32 = dot(n, l);
+    if (nl <= 0.0) {
+        return vec3f(0.0);
+    }
+    // the viewer looks along -z: v = (0, 0, 1)
+    var h: vec3f = l + vec3f(0.0, 0.0, 1.0);
+    h /= max(length(h), 1e-12);
+    let nh: f32 = max(dot(n, h), 0.0);
+    let vh: f32 = max(h.z, 0.0);
+    let k: f32 = 1.0 - vh;
+    let k2: f32 = k * k;
+    let fresnel: vec3f = f0 + (vec3f(1.0) - f0) * (k2 * k2 * k);
+    let d: f32 = nh * nh * (a2 - 1.0) + 1.0;
+    let distribution: f32 = a2 / (d * d);
+    let gv: f32 = nl * sqrt(nv * nv * (1.0 - a2) + a2);
+    let gl: f32 = nv * sqrt(nl * nl * (1.0 - a2) + a2);
+    let visibility: f32 = 0.5 / max(gv + gl, 1e-12);
+    return ((vec3f(1.0) - fresnel) * diffuse + fresnel * (distribution * visibility)) * nl;
+}
+
+// The light (linear, before the tone mapping) a surface with the unit
+// view space normal n sends to the viewer. `ambient_light` is the ambient
+// light after the occlusion; it lights the surface from all around (the
+// diffuse part, and the specular part with the split-sum approximation of
+// Karis). The specular part also reflects the soft light from above
+// (STUDIO_SKY, after the occlusion too).
+fn light_material(n: vec3f, base: vec3f, metallic: f32, roughness: f32, ambient_light: vec3f, occlusion: f32, light: vec3f) -> vec3f {
     let diffuse: vec3f = base * (1.0 - metallic);
     let f0: vec3f = mix(vec3f(DIELECTRIC_F0), base, metallic);
-    return diffuse * (ambient_light + lights) + f0 * (ambient_light + STUDIO_FILL * fill + highlight);
+    let a: f32 = roughness * roughness;
+    let a2: f32 = a * a;
+    let nv: f32 = clamp(n.z, 0.0001, 1.0);
+    var rgb: vec3f = brdf(n, -light, nv, diffuse, f0, a2) * STUDIO_KEY;
+    rgb += brdf(n, vec3f(FILL_X, FILL_Y, FILL_Z), nv, diffuse, f0, a2) * STUDIO_FILL;
+    // the light from all around: how much of it the specular lobe reflects
+    let r: vec4f = vec4f(-1.0, -0.0275, -0.572, 0.022) * roughness + vec4f(1.0, 0.0425, 1.04, -0.04);
+    let a004: f32 = min(r.x * r.x, exp2(-9.28 * nv)) * r.x + r.y;
+    let ab: vec2f = vec2f(-1.04, 1.04) * a004 + r.zw;
+    // the reflected direction r = reflect(-v, n) points up as far as
+    // r.y = 2 n.y n.z; a rough surface sees the mean of the sky (0.5)
+    let up: f32 = clamp(n.y * n.z + 0.5, 0.0, 1.0);
+    let sky: f32 = STUDIO_SKY * occlusion * (up + (0.5 - up) * roughness);
+    rgb += diffuse * ambient_light + (f0 * ab.x + vec3f(ab.y)) * (ambient_light + vec3f(sky));
+    return rgb;
+}
+
+// Linear light (any brightness) as linear light 0..1: the Khronos PBR
+// Neutral tone mapping. Base colors stay as they are; highlights roll off
+// to white instead of clipping.
+fn tone_map(c: vec3f) -> vec3f {
+    let low: f32 = min(c.r, min(c.g, c.b));
+    let offset: f32 = select(0.04, low - 6.25 * low * low, low < 0.08);
+    let x: vec3f = c - vec3f(offset);
+    let peak: f32 = max(x.r, max(x.g, x.b));
+    if (peak < TONE_START) {
+        return x;
+    }
+    let d: f32 = 1.0 - TONE_START;
+    let new_peak: f32 = 1.0 - d * d / (peak + d - TONE_START);
+    let g: f32 = 1.0 - 1.0 / (TONE_DESATURATION * (peak - new_peak) + 1.0);
+    return mix(x * (new_peak / peak), vec3f(new_peak), g);
 }
 
 @fragment
@@ -196,7 +283,8 @@ fn main(in: Varyings) -> @location(0) vec4f {
         roughness *= t.g;
         metallic *= t.b;
     }
-    var n: vec3f = v_mesh_normal / max(length(v_mesh_normal), 1e-12);
+    let normal_len: f32 = length(v_mesh_normal);
+    var n: vec3f = v_mesh_normal / max(normal_len, 1e-12);
     if (!in.front_facing && (flags & MAT_DOUBLE_SIDED) != 0u) {
         n = -n;
     }
@@ -206,6 +294,9 @@ fn main(in: Varyings) -> @location(0) vec4f {
     let dp_dy: vec3f = dpdy(v_mesh_position);
     let duv_dx: vec2f = dpdx(v_uv);
     let duv_dy: vec2f = dpdy(v_uv);
+    let dn_dx: vec3f = dpdx(v_mesh_normal) / max(normal_len, 1e-12);
+    let dn_dy: vec3f = dpdy(v_mesh_normal) / max(normal_len, 1e-12);
+    roughness = filter_roughness(clamp(roughness, MIN_ROUGHNESS, 1.0), dn_dx, dn_dy);
     if ((flags & MAT_NORMAL_MAP) != 0u) {
         n = bend_normal(n, dp_dx, dp_dy, duv_dx, duv_dy, straight_alpha(textureSample(normal_map, normal_map_sampler, v_uv)).rgb, material.normal_scale);
     }
@@ -218,13 +309,13 @@ fn main(in: Varyings) -> @location(0) vec4f {
     let ambient_color: vec4f = unpack_color(push.ambient);
     let ambient_light: vec3f = vec3f(srgb_to_linear(ambient_color.r), srgb_to_linear(ambient_color.g), srgb_to_linear(ambient_color.b)) * occlusion;
     let light: vec3f = vec3f(push.normal0.w, push.normal1.w, push.normal2.w);
-    var rgb: vec3f = light_material(n, base.rgb, metallic, roughness, ambient_light, light);
+    var rgb: vec3f = light_material(n, base.rgb, clamp(metallic, 0.0, 1.0), roughness, ambient_light, occlusion, light);
     var emissive: vec3f = material.emissive;
     if ((flags & MAT_EMISSIVE_MAP) != 0u) {
         let t: vec4f = straight_alpha(textureSample(emissive_map, emissive_map_sampler, v_uv));
         emissive *= vec3f(srgb_to_linear(t.r), srgb_to_linear(t.g), srgb_to_linear(t.b));
     }
-    rgb = clamp(rgb + emissive, vec3f(0.0), vec3f(1.0));
+    rgb = clamp(tone_map(max(rgb + emissive, vec3f(0.0))), vec3f(0.0), vec3f(1.0));
     rgb = vec3f(linear_to_srgb(rgb.r), linear_to_srgb(rgb.g), linear_to_srgb(rgb.b));
     out_color = vec4f(rgb * alpha, alpha);
     return out_color;

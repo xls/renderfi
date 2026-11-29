@@ -52,6 +52,10 @@ pub(crate) struct State {
     chunk_waker: Option<Waker>,
     /// Stops the work in an OS stack that runs on its own (the web).
     on_cancel: Option<Box<dyn FnOnce() + Send>>,
+    /// The request's cancel token and its listener there (removed with the
+    /// request). The token is kept: a child token lives as long as the
+    /// requests that use it.
+    signal: Option<(rf_util::cancel::CancelToken, rf_util::cancel::Listener)>,
 }
 
 impl Shared {
@@ -142,6 +146,12 @@ impl Shared {
     }
 
     pub(crate) fn cancel(&self) {
+        self.cancel_with(Error::Cancelled);
+    }
+
+    /// Stop the request; it ends with `e` (Cancelled, or Timeout for a
+    /// token that timed out).
+    pub(crate) fn cancel_with(&self, e: Error) {
         if self.cancel.swap(true, Ordering::Relaxed) {
             return;
         }
@@ -149,9 +159,20 @@ impl Shared {
         if let Some(stop) = stop {
             stop();
         }
-        self.finish(Err(Error::Cancelled));
-        self.end(Err(Error::Cancelled));
+        self.finish(Err(e.clone()));
+        self.end(Err(e));
         self.cond.notify_all();
+    }
+
+    /// Stop the request when `token` ends.
+    pub(crate) fn follow(self: &Arc<Shared>, token: &rf_util::cancel::CancelToken) {
+        let weak = Arc::downgrade(self);
+        let l = token.on_cancel(move |r| {
+            if let Some(s) = weak.upgrade() {
+                s.cancel_with(if r == rf_util::cancel::CancelReason::Timeout { Error::Timeout } else { Error::Cancelled });
+            }
+        });
+        self.lock().signal = Some((token.clone(), l));
     }
 
     fn poll_response(&self, cx: &mut Context) -> Poll<Result<Response, Error>> {

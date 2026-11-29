@@ -22,7 +22,7 @@
 //! `register_native_widget`, which keeps the ctypes callbacks alive).
 
 use crate::model::{Model, Shape, Ty};
-use crate::spec::{CType, Dir, Func, Item, Spec};
+use crate::spec::{CType, Channel, Dir, Func, Item, Spec};
 use std::fmt::Write;
 
 /// The ctypes expression for a C type.
@@ -167,6 +167,11 @@ pub fn binding(spec: &Spec) -> String {
     if spec.structs().any(|s| s.name == "RfNativeWidgetInfo") {
         o.push_str(include_str!("native_widget.py"));
     }
+    // signals as attributes of a model, and watches (plain Python; it uses
+    // to_value and from_value of the file above)
+    if spec.funcs().any(|f| f.name == "rfWriteSignals") && spec.funcs().any(|f| f.name == "rfCreateWatch") && spec.structs().any(|s| s.name == "RfNativeWidgetInfo") {
+        o.push_str(include_str!("signals.py"));
+    }
     o
 }
 
@@ -281,11 +286,20 @@ fn marked(o: &mut String, m: &Model) {
         let _ = writeln!(o, "    _ok(lib, {ctx}, {call}, \"{}\")\n    return Owned(lib.{destroy}, {out}, {})\n", f.name, parent.unwrap_or("None".into()));
     }
     // calls whose answer comes later: futures
-    let fns: Vec<_> = m.async_fns().filter(|(_, a)| a.done.is_some()).collect();
-    if fns.is_empty() {
+    let fns: Vec<_> = m.async_fns().filter(|(_, a)| a.done.is_some() && a.channel != Channel::Callback).collect();
+    let by_callback: Vec<_> = m.async_fns().filter(|(_, a)| a.channel == Channel::Callback).collect();
+    if fns.is_empty() && by_callback.is_empty() {
         return;
     }
     o.push_str(PENDING);
+    // (after the methods of Pending: module functions)
+    let mut tail = String::new();
+    if !by_callback.is_empty() {
+        tail.push_str(CALLBACK_FUTURES);
+    }
+    for (f, a) in by_callback {
+        callback_future(&mut tail, m, f, a);
+    }
     for (f, a) in fns {
         let Some((params, pre, call, out)) = py_call(m, f) else { continue };
         let (event, field, _) = a.channel.event_struct();
@@ -312,7 +326,76 @@ fn marked(o: &mut String, m: &Model) {
         }
         let _ = writeln!(o, "        _ok(lib, {ctx}, {call}, \"{}\")\n        return self._wait({event}, {done}, {fail}, lambda e: {event_key}, {key})\n", f.name);
     }
+    o.push_str(&tail);
 }
+
+/// `async=callback`: `name_async(lib, ...)` passes a callback of its own
+/// and returns a future of an Answer (with `.handle`, the handle the
+/// callback names) that completes when the callback gets the `done` event.
+fn callback_future(o: &mut String, m: &Model, f: &Func, a: &crate::spec::Async) {
+    let Some((cb, event, ev_param)) = m.spec.callback_event(f, a) else { return };
+    let (mut params, mut pass, mut pre) = (Vec::new(), Vec::new(), Vec::new());
+    for p in &f.params {
+        let name = py_name(&p.name);
+        let callback = m.callback(&p.ty.base);
+        if p.name == a.key_param {
+            pass.push("cb".to_string());
+        } else if callback.is_some() {
+            // a NULL function pointer (ctypes takes no None for a callback type)
+            pass.push(format!("{}()", p.ty.base));
+        } else if p.ty.base == "void" && p.ty.ptr == 1 {
+            pass.push("None".to_string());
+        } else if p.dir == Dir::Out {
+            pre.push(format!("{name} = {}()", p.ty.base));
+            pass.push(format!("ctypes.byref({name})"));
+        } else if m.struct_(&p.ty.base).is_some() && p.ty.ptr == 1 {
+            params.push(name.clone());
+            pass.push(format!("ctypes.byref({name})"));
+        } else {
+            params.push(name.clone());
+            pass.push(name);
+        }
+    }
+    let ctx = if m.receiver(f).is_some_and(|h| h.name == "RfContext") { py_name(&f.params[0].name) } else { "None".into() };
+    let done = a.done.as_deref().unwrap_or_default();
+    let cb_args: Vec<String> = cb.params.iter().map(|p| py_name(&p.name)).collect();
+    let handle = cb.params.iter().find(|p| m.handle(&p.ty.base).is_some()).map_or("None".to_string(), |p| format!("_key({})", py_name(&p.name)));
+    let _ = writeln!(
+        o,
+        "def {}_async(lib{}):\n    \"\"\"{} A future of an Answer (`event`, a copy of the {}, `texts`, `handle`) that completes when the callback gets {done}. Inside a running asyncio loop it is an asyncio future; else a concurrent.futures.Future. Events come in rfUpdate (rfRun calls it).\"\"\"",
+        snake(&f.name),
+        lead(&params),
+        f.doc.replace('"', "'"),
+        event.name
+    );
+    let _ = writeln!(
+        o,
+        "    fut = _new_future()\n    _cb_done.clear()  # callbacks of earlier calls that ended\n    def callback({}):\n        e = {ev}.contents\n        if e.{} != {done} or fut.done():\n            return\n        answer = Answer(e)\n        answer.handle = {handle}\n        _cb_done.append(_cb_live.pop(id(fut), None))\n        fut.set_result(answer)",
+        cb_args.join(", "),
+        a.key_field,
+        ev = py_name(ev_param)
+    );
+    let _ = writeln!(o, "    cb = {}(callback)\n    _cb_live[id(fut)] = cb", cb.name);
+    for l in &pre {
+        let _ = writeln!(o, "    {l}");
+    }
+    let _ = writeln!(o, "    try:\n        _ok(lib, {ctx}, lib.{}({}), \"{}\")\n    except Exception:\n        _cb_live.pop(id(fut), None)\n        raise\n    return fut\n", f.name, pass.join(", "), f.name);
+}
+
+/// The helpers of the `async=callback` functions.
+const CALLBACK_FUTURES: &str = r#"
+# ---- calls whose answer comes to their own callback (async=callback) ----
+
+_cb_live = {}  # the ctypes callbacks of running calls (they must stay alive)
+_cb_done = []  # callbacks of ended calls: freed at the next call, not inside themselves
+
+def _new_future():
+    try:
+        return asyncio.get_running_loop().create_future()
+    except RuntimeError:
+        return concurrent.futures.Future()
+
+"#;
 
 /// The base of the helpers made from the marks.
 const MARKED_HEAD: &str = r#"

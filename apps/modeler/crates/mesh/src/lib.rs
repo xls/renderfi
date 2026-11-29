@@ -77,7 +77,7 @@ pub use bvh::{Bvh, Hit};
 pub use math::{Aabb, Mat4, Quat, Ray, Transform, Vec3};
 pub use pick::{Pick, PickTarget, View};
 pub use polymesh::{MeshReport, PolyMesh, Stats};
-pub use render::TriBuffers;
+pub use render::{Normals, TriBuffers};
 pub use animation::{Animation, Channel, Key, Skin, SkinBinding, SkinWeights};
 pub use material::{AlphaMode, MapSlot, Material, Sampler, TexRef, UvTransform, Wrap};
 pub use scene::{Object, ObjectId, Scene, Texture};

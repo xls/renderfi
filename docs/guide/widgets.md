@@ -418,7 +418,9 @@ A panel that slides in from an edge (also called a sheet): navigation, filters, 
 - Escape closes it while the focus is inside. A modal drawer gives the focus to its first control when it opens; with none, keys go to the drawer itself, so Escape still closes it.
 - A swipe: the drawer follows the pointer (or a finger) towards its edge only. It closes when it moved more than half its size, or when the last move was a fling faster than `--drawer-fling-speed` (500 px/s by default); else it springs back. The swipe is a pan recognizer of the core (`on-pan` with `gesture-axis` along its side), so a list inside a left drawer still scrolls up and down; the drawer moves by [motion values](markup.md#motion-values), with no style or layout work per move.
 - Size it with CSS: `width` (left and right) or `height` (top and bottom), `max-width`, `@media` and `@container` rules. The widget sets its `position` and edges while it is open; keep a gap with a margin.
-- The default look slides it with CSS animations: `drawer.open` slides in, `drawer.closing` slides out (from where a swipe left it), a `push` drawer grows and shrinks. `--drawer-time` is the length of the slide and `--drawer-close-time` the time the widget waits before it hides the drawer; with reduced motion both are 0. While a swipe runs, the drawer has the class `dragging`.
+- The default look slides it with CSS animations: `drawer.open` slides in, `drawer.closing` slides out (from where a swipe left it).
+- A `push` drawer keeps its size while it slides, so the text in it does not wrap again and its content is not laid out again in any frame. Its margin at the edge of the parent it lies at goes from minus its size to 0: it comes in from beyond that edge, and the content next to it moves aside. The widget gives it the class `edge-left`, `edge-right`, `edge-top` or `edge-bottom` (the edge it lies at, from the layout: in a right-to-left row the first child lies at the right) and sets `--drawer-push` to minus its size. Give its parent `overflow: hidden`, else the drawer shows beyond the parent's edge while it slides.
+- `--drawer-time` is the length of the slide and `--drawer-close-time` the time the widget waits before it hides the drawer; with reduced motion both are 0. While a swipe runs, the drawer has the class `dragging`.
 - Roles: `dialog` when modal, `complementary` when not.
 - Parts: `drawer-handle`; the `dialog-backdrop` of a modal drawer has the class `drawer-backdrop` and is `drawer::part(backdrop)`.
 
@@ -1863,7 +1865,7 @@ Docking is splits, tab groups and panels you can drag around, like Blender or VS
       <dock-panel id="search" title="Search"><text>No results</text></dock-panel>
     </dock-area>
     <dock-split axis="column">
-      <dock-area><dock-panel id="editor" title="Editor"><text>fn main() {}</text></dock-panel></dock-area>
+      <dock-area><dock-panel id="editor" title="Editor"><text>fn main() &#123;&#125;</text></dock-panel></dock-area>
       <dock-area size="120"><dock-panel id="log" title="Log" hide-tab><text>Build finished</text></dock-panel></dock-area>
     </dock-split>
   </dock-split>

@@ -683,6 +683,58 @@ fn the_badge_marks_the_document() {
     assert_eq!(s.pixel(297, 101), 0xFFD9_7706, "the label's background, top right");
 }
 
+/// The badge's frame follows the round corners of a container with a
+/// border (the sandbox demo of the showcase): it lies along the inside of
+/// the clip of the document, 2 pixels wide in the corners as on the sides.
+/// It was drawn square around the border box, so the round clip cut it to
+/// a thin line with a step in each corner.
+#[test]
+fn the_badge_follows_round_corners() {
+    const FRAME: u32 = 0xFFD9_7706;
+    for scale in [1.0f32, 1.25, 1.5] {
+        let mut ui = Ui::with_threads(1);
+        let root = ui
+            .load_markup(
+                r#"<box style="width: 160; height: 120; background-color: #000000; padding: 20">
+                     <box id="frame" style="width: 120; height: 80; border-radius: 8; border-width: 1; border-color: #808080; background-color: #000000"/>
+                   </box>"#,
+            )
+            .unwrap();
+        ui.set_root(root).unwrap();
+        let frame = ui.find("frame").unwrap();
+        let page = r#"<box style="position: fixed; left: 0; top: 0; width: 3000; height: 3000; background-color: #e0505030"/>"#;
+        ui.load_document(frame, markup(page), &DocumentPolicy::untrusted().badge("x")).unwrap();
+        ui.update(160.0, 120.0);
+        let s = ui.render(160, 120, scale);
+        // the padding box: 21..139 x 21..99, corners of radius 7; the frame
+        // is the 2 pixels inside it. Only the left half: the label is top right.
+        let distance = |x: f32, y: f32| {
+            let (cx, cy) = (x.clamp(28.0, 132.0), y.clamp(28.0, 92.0));
+            let (dx, dy) = (x - cx, y - cy);
+            if dx == 0.0 && dy == 0.0 { -(x - 21.0).min(139.0 - x).min(y - 21.0).min(99.0 - y) } else { (dx * dx + dy * dy).sqrt() - 7.0 }
+        };
+        let half = 0.75 / scale; // half a pixel's diagonal, in logical pixels
+        let mut on_frame = 0;
+        for py in 0..(100.0 * scale) as u32 {
+            for px in 0..(80.0 * scale) as u32 {
+                let (x, y) = ((px as f32 + 0.5) / scale, (py as f32 + 0.5) / scale);
+                let d = distance(x, y);
+                let p = s.pixel(px, py);
+                let orange = ((p >> 8) & 0xFF).saturating_sub(p & 0xFF) > 30;
+                if d > half {
+                    assert!(!orange, "{scale}x: pixel {px},{py} ({p:08x}) is outside the clip but has the frame's color");
+                } else if d < -half && d > -2.0 + half {
+                    assert_eq!(p, FRAME, "{scale}x: pixel {px},{py} is on the frame, also in a corner");
+                    on_frame += 1;
+                } else if d < -2.0 - half {
+                    assert!(!orange, "{scale}x: pixel {px},{py} ({p:08x}) is inside the frame but has its color");
+                }
+            }
+        }
+        assert!(on_frame > 0, "{scale}x: some pixels are fully on the frame");
+    }
+}
+
 #[test]
 fn selector_searches_of_the_app_skip_documents() {
     let (mut ui, frame) = app();

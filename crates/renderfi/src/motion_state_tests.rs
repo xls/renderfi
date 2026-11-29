@@ -235,6 +235,30 @@ fn a_keyed_list_glides_on_reorder_insert_and_remove() {
     assert_eq!((drawn_top(&mut ui, b), drawn_top(&mut ui, r), drawn_top(&mut ui, w), drawn_top(&mut ui, g)), (Some(0.0), Some(20.0), Some(40.0), None));
 }
 
+#[test]
+fn the_children_of_show_come_and_leave_with_their_motion() {
+    let mut ui = Ui::with_threads(1);
+    ui.set_stylesheet("motion", LEAVE).unwrap();
+    ui.set_stylesheet("enter", "@starting-style { .item { opacity: 0 } }").unwrap();
+    ui.set_data("open", true);
+    let root = ui.load_markup(r#"<box style="flex-direction: column"><show when={open}><box class="item" style="height: 10"/></show></box>"#).unwrap();
+    ui.set_root(root).unwrap();
+    at(&mut ui, 0.0);
+    let show = ui.context().node(root).unwrap().children[0];
+    let item = ui.context().node(show).unwrap().children[0];
+    near(opacity(&ui, item), 0.0);
+    at(&mut ui, 0.05);
+    near(opacity(&ui, item), 0.5);
+    at(&mut ui, 0.2);
+    ui.set_data("open", false);
+    at(&mut ui, 1.0);
+    assert!(ui.context().node(item).is_some() && ui.leaving(item), "it leaves with its motion");
+    at(&mut ui, 1.05);
+    near(opacity(&ui, item), 0.5);
+    at(&mut ui, 1.1);
+    assert!(ui.context().node(item).is_none());
+}
+
 // ---- random changes: incremental against full ----------------------------------
 
 /// Motion on the classes of the random tests: starting styles, holds of

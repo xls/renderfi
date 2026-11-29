@@ -79,6 +79,7 @@ Status legend: **done**, **in progress** (an agent or branch is on it),
 | Undo/redo, form validation, locale number/date formatting | done |
 | Assets: bundles, includes, hot reload, async network loading | done |
 | Network layer for ported web apps (`rf-net`, optional): fetch-style HTTP (all methods, bodies, streaming download and upload with progress, timeouts, cancel, redirects, gzip and deflate, a cookie jar per client, auth), WebSockets, Server-Sent Events, a small `localStorage`; futures with a UI executor (no runtime); OS stacks: libcurl (Linux), WinHTTP, NSURLSession, the browser; a mock transport; C API (`rfFetch`, `rfSocketOpen`, `rfStorage*`, feature `net`); `examples/net_demo` | done on Linux (tested against a local server); WinHTTP and NSURLSession type-checked; the web type-checked, not run (guide: networking.md). Later: Android (JNI), saving the cookie jar, HTTP/3, a reactive store (`rf-store`) |
+| Async work and routes: cancel tokens (`AbortController`, `AbortSignal.timeout`, `any`) for rf-http and rf-net, promises and `spawn_blocking`, `Ui::scope(node)` (work that stops when its node goes), `UiExecutor::spawn_in`; cancel groups in the C API and awaitable `rfFetch` in Python, C++ and Swift (`async=callback`); `rf-router` (optional): a route table in markup with nested routes, outlets, index, redirects, not found and lazy pages, params and the query as data paths, `<nav-link>`, back and forward from keys and mouse buttons, scroll and focus per entry, deep links, the browser History API on the web, `rfNavigate` and `rfGetRoute`; the showcase demo `app/router` | done (guides: async.md, navigation.md). Later: route loaders, blockers, native back gestures, a base path on the web, a shared fetch cache, view transitions |
 | Security review of the loading paths (docs/security.md): fixes with tests for nesting, selectors, redirects, include chains, image bombs, SVG, the LSP workspace file | done |
 | Sandbox for documents that are not trusted: `Ui::load_document` with a `DocumentPolicy` (contained drawing, element and action lists, origin policy, limits while parsing and decoding, scoped style, data paths), signed bundles (Ed25519), C API, fuzz test, `examples/remote_ui` | done |
 | Sandbox, later: a time budget per document, frame limits for animations of the app's own loads, limits for fonts when documents can load them, the decoder cases listed in docs/security.md "What is left" | planned |
@@ -212,3 +213,21 @@ a host outside the core.
 | `dist` build profile for shipping (review 15) | done |
 | Cargo features for slim builds: core switches, widget groups, image decoders, tools, a slim C library; `scripts/check_features.sh`; a game HUD example on the core alone | done |
 | fatmap through a bootstrap script instead of a submodule | done |
+
+## 8. Reactive state: signals (built)
+
+[design/reactive-state.md](design/reactive-state.md) makes the data bindings of
+today (`{path}`, `set_data`, `set_list`) into signals in the core: named
+values that know who reads them (properties, expressions, repeats, `<show>`,
+CSS variables, native widgets, watches), flushed once per frame into the
+incremental pipeline with no virtual DOM. Markup gets small, pure expressions
+(`{count * 2}`, `{a ? "x" : "y"}`, a few built-ins; safe in sandboxed
+documents), two-way `value={bind form.name}`, `<show when>`, component
+`state=` and `bind` props. Code in every language watches signals through
+six C functions, with sugar per binding (typed handles in Rust and C++,
+`@Signal` in Swift, descriptors in Python).
+
+Status: built (2026-11-29). The guide page is [guide/state.md](guide/state.md),
+the numbers are in [perf-log.md](perf-log.md). Open: a native widget as a
+reader of a signal (a widget binds a property today); following single fields
+of a list in list functions; the Swift sugar is not compiled on Linux.

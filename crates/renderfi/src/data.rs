@@ -1,20 +1,21 @@
 //! Reactive data bindings (fine grained).
 //!
 //! Markup can bind a property to a data path: `<text text={scene.selected}/>`.
-//! `Ui::set_data("scene.selected", "Cube")` stores the value and sets exactly
-//! the bound properties. Nothing is diffed or rebuilt: the tree is retained,
-//! so a change goes straight to the properties that use it.
+//! `Ui::set_data("scene.selected", "Cube")` writes the signal of that path
+//! (signals.rs), and the flush sets exactly the bound properties. Nothing is
+//! diffed or rebuilt: the tree is retained, so a change goes straight to the
+//! properties that use it.
 //!
 //! Paths are dotted names (`a.b.c`).
 //!
 //! Lists: `<repeat each={scene.objects}>` builds its children once per row.
 //! Inside, `{item.name}` means `scene.objects.<row key>.name`, an ordinary
-//! data path. `Ui::set_list` stores the rows' fields as data and then syncs
-//! every repeat by key: new rows are built, removed rows destroyed, moved
-//! rows moved. Nodes of kept rows are never rebuilt.
+//! signal path. `Ui::set_list` writes the rows' fields as signals, and the
+//! flush syncs every repeat by key: new rows are built, removed rows
+//! destroyed, moved rows moved. Nodes of kept rows are never rebuilt.
 
-use crate::{Diagnostic, Error, NodeId, Ui, Value, atoms};
-use rf_core::Atom;
+use crate::signals::Sid;
+use crate::{Diagnostic, NodeId, Ui, Value, atoms};
 use rf_markup::Document;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -57,40 +58,8 @@ impl Row {
     }
 }
 
-/// A queued data change from another thread.
-enum DataOp {
-    Set(String, Value),
-    List(String, Vec<Row>),
-}
-
-/// Sends data changes from any thread. They are applied in order at the
-/// start of the next `Ui::update`. Cheap to clone.
-#[derive(Clone)]
-pub struct DataSender {
-    queue: Arc<std::sync::Mutex<Vec<DataOp>>>,
-}
-
-impl DataSender {
-    pub fn set(&self, path: impl Into<String>, value: impl Into<Value>) {
-        self.queue.lock().unwrap().push(DataOp::Set(path.into(), value.into()));
-    }
-    pub fn set_list(&self, path: impl Into<String>, rows: Vec<Row>) {
-        self.queue.lock().unwrap().push(DataOp::List(path.into(), rows));
-    }
-}
-
 #[derive(Default)]
 pub(crate) struct DataStore {
-    /// Changes sent from other threads, applied at the next update.
-    queue: Arc<std::sync::Mutex<Vec<DataOp>>>,
-    values: HashMap<String, Value>,
-    /// path -> properties that show it
-    bindings: HashMap<String, Vec<(NodeId, Atom)>>,
-    /// list path -> row keys in order
-    lists: HashMap<String, Vec<String>>,
-    /// list path -> the field names its rows had (to forget the data of a
-    /// removed row without looking at every value)
-    list_fields: HashMap<String, Vec<String>>,
     /// list path -> repeats showing it
     repeats: HashMap<String, Vec<Repeat>>,
     /// While building a row: what `item` stands for.
@@ -100,20 +69,22 @@ pub(crate) struct DataStore {
     pub(crate) template_types: Vec<rf_core::TypeId>,
     /// Template node -> its children as parsed markup.
     templates: HashMap<NodeId, Arc<Template>>,
+    /// `<show>` nodes of markup: their children as a template.
+    shows: rf_util::FastMap<NodeId, Show>,
+    /// A `<show>` of markup whose attributes are being set: it gets its
+    /// template when they are done.
+    pub(crate) show_in_work: Option<NodeId>,
+}
+
+/// A `<show>` of markup: its children are built while `when` is true.
+struct Show {
+    template: Arc<Template>,
+    /// What `item` stands for inside it (a show in a row of a repeat).
+    scope: Option<String>,
+    built: Vec<NodeId>,
 }
 
 impl DataStore {
-    /// For memory reports: about the bytes of the values, bindings and
-    /// lists, and how many values there are.
-    pub(crate) fn memory(&self) -> (usize, usize) {
-        use rf_util::mem::{map_bytes, vec_bytes};
-        let values: usize = self.values.iter().map(|(k, v)| k.capacity() + v.as_str().map_or(0, str::len)).sum();
-        let bindings: usize = self.bindings.iter().map(|(k, v)| k.capacity() + vec_bytes(v)).sum();
-        let lists: usize = self.lists.iter().map(|(k, v)| k.capacity() + vec_bytes(v) + v.iter().map(String::capacity).sum::<usize>()).sum();
-        let bytes = map_bytes(&self.values) + values + map_bytes(&self.bindings) + bindings + map_bytes(&self.lists) + lists + map_bytes(&self.repeats) + map_bytes(&self.templates);
-        (bytes, self.values.len())
-    }
-
     /// Resolve `item.x` against the row being built. None: `item` used outside a repeat.
     pub fn scoped(&self, path: &str) -> Option<String> {
         let rest = match path.strip_prefix("item") {
@@ -123,152 +94,140 @@ impl DataStore {
         };
         self.scope.as_ref().map(|s| format!("{s}{rest}"))
     }
+
+    /// The row that is being built: what `item` stands for.
+    pub(crate) fn scope(&self) -> Option<&str> {
+        self.scope.as_deref()
+    }
+    pub(crate) fn scope_take(&mut self) -> Option<String> {
+        self.scope.take()
+    }
+    pub(crate) fn scope_replace(&mut self, scope: &str) -> Option<String> {
+        self.scope.replace(scope.to_string())
+    }
+    pub(crate) fn scope_set(&mut self, scope: Option<String>) {
+        self.scope = scope;
+    }
 }
 
-/// A valid data path: dotted names (row keys may start with a digit).
-pub(crate) fn valid_path(p: &str) -> bool {
-    !p.is_empty()
-        && p.split('.').all(|part| {
-            let mut cs = part.chars();
-            cs.next().is_some_and(|c| c.is_ascii_alphanumeric() || c == '_')
-                && cs.all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
-        })
-}
+pub(crate) use crate::signals::valid_path;
 
 impl Ui {
-    /// Set a data value and update every property bound to `path`.
-    /// Returns the errors of bound properties that could not take the value.
-    pub fn set_data(&mut self, path: &str, value: impl Into<Value>) -> Vec<(NodeId, Error)> {
-        let value = value.into();
-        self.data.values.insert(path.to_string(), value.clone());
-        let mut errors = Vec::new();
-        if let Some(list) = self.data.bindings.get_mut(path) {
-            // forget bindings of destroyed nodes
-            list.retain(|(n, _)| self.ctx.node(*n).is_some());
-            for &(node, prop) in list.iter() {
-                if let Err(e) = self.ctx.set(node, prop, value.clone()) {
-                    errors.push((node, e));
-                }
+    /// Write the fields of rows as signals `<path>.<key>.<field>`, owned
+    /// by the list `list`.
+    fn write_rows(&mut self, path: &str, list: Sid, rows: &[Row]) {
+        let mut name = String::with_capacity(path.len() + 32);
+        for row in rows {
+            if !valid_path(&row.key) || row.key.contains('.') {
+                self.frame.warn(format!("list {path}: the row key '{}' is not a name (letters, digits, '_' and '-'): its fields are '{path}.<key>.<field>' signals, and no expression or set_data can name these", row.key));
+            }
+            for (field, value) in &row.fields {
+                name.clear();
+                name.push_str(path);
+                name.push('.');
+                name.push_str(&row.key);
+                name.push('.');
+                name.push_str(field);
+                let s = self.signals.intern(&name);
+                self.signals.set_owner(s, list);
+                self.signals.write(s, value.clone());
             }
         }
-        errors
+        self.note_fields(list, rows);
     }
 
-    pub fn data(&self, path: &str) -> Option<&Value> {
-        self.data.values.get(path)
-    }
-
-    /// Every data path that has a value, a binding or a list, sorted. For
-    /// tools: code completion offers them inside `{...}`.
-    pub fn data_paths(&self) -> Vec<String> {
-        let d = &self.data;
-        let mut out: Vec<String> = d.values.keys().chain(d.bindings.keys()).chain(d.lists.keys()).cloned().collect();
-        out.sort_unstable();
-        out.dedup();
-        out
-    }
-
-    /// Bind `prop` of `node` to `path`. Applies the current value now, if any.
-    pub fn bind(&mut self, node: NodeId, prop: &str, path: &str) -> Result<(), Error> {
-        if !valid_path(path) {
-            return Err(Error::InvalidArgument("data path must be dotted names, like scene.selected"));
-        }
-        let atom = self.ctx.intern(prop);
-        // check the property exists on this node
-        if self.ctx.type_info(node).and_then(|t| t.property(atom)).is_none() {
-            // (reading the property makes the error that names it)
-            return Err(self.ctx.get(node, atom).err().unwrap_or(Error::InvalidHandle { node }));
-        }
-        let list = self.data.bindings.entry(path.to_string()).or_default();
-        if !list.contains(&(node, atom)) {
-            list.push((node, atom));
-        }
-        if let Some(v) = self.data.values.get(path).cloned() {
-            self.ctx.set(node, atom, v)?;
-        }
-        Ok(())
-    }
-
-    /// The data path that `prop` of `node` is bound to, if any (for undo:
-    /// a widget changes its own property, the store still has the old value).
-    pub fn binding_of(&self, node: NodeId, prop: Atom) -> Option<&str> {
-        self.data.bindings.iter().find(|(_, list)| list.contains(&(node, prop))).map(|(p, _)| p.as_str())
-    }
-
-    /// Replace a list. Every `<repeat each={path}>` updates: rows are matched
-    /// by key, so kept rows keep their nodes (and their state).
-    pub fn set_list(&mut self, path: &str, rows: Vec<Row>) -> Vec<(NodeId, Error)> {
-        let mut errors = Vec::new();
-        // fields become ordinary data values: bound properties update now
-        for row in &rows {
-            for (name, value) in &row.fields {
-                errors.extend(self.set_data(&format!("{path}.{}.{name}", row.key), value.clone()));
+    /// The list signal of `path`. None (with a warning): not a path.
+    fn list_signal(&mut self, path: &str) -> Option<Sid> {
+        match self.writable(path) {
+            Ok(s) => Some(s),
+            Err(why) => {
+                self.frame.warn(why);
+                None
             }
         }
-        self.note_fields(path, &rows);
+    }
+
+    /// Forget the signals of the rows `gone` of a list.
+    fn drop_rows(&mut self, path: &str, list: Sid, gone: &[&String]) {
+        let fields = self.signals.list_mut(list).fields.clone();
+        for k in gone {
+            for f in &fields {
+                self.drop_signal(&format!("{path}.{k}.{f}"));
+            }
+        }
+    }
+
+    /// Replace a list. Every `<repeat each={path}>` follows at the next
+    /// flush: rows are matched by key, so kept rows keep their nodes (and
+    /// their state). The fields of a row are signals of their own:
+    /// `<path>.<key>.<field>`.
+    pub fn set_list(&mut self, path: &str, rows: Vec<Row>) {
+        let Some(list) = self.list_signal(path) else { return };
+        self.write_rows(path, list, &rows);
         let keys: Vec<String> = rows.into_iter().map(|r| r.key).collect();
-        // forget data of removed rows
-        if let Some(old) = self.data.lists.get(path) {
-            let new: HashSet<&String> = keys.iter().collect();
-            let gone: HashSet<&String> = old.iter().filter(|k| !new.contains(k)).collect();
-            if !gone.is_empty() {
-                let prefixes: Vec<String> = gone.iter().map(|k| format!("{path}.{k}.")).collect();
-                self.data.values.retain(|p, _| !prefixes.iter().any(|x| p.starts_with(x)));
-            }
+        let old = std::mem::take(&mut self.signals.list_mut(list).keys);
+        if old == keys {
+            self.signals.list_mut(list).keys = old;
+            return; // the same rows in the same order: only fields changed
         }
-        self.data.lists.insert(path.to_string(), keys);
-        self.sync_repeats(path);
-        errors
+        // forget the signals of removed rows
+        let new: HashSet<&String> = keys.iter().collect();
+        let gone: Vec<&String> = old.iter().filter(|k| !new.contains(k)).collect();
+        if !gone.is_empty() {
+            self.drop_rows(path, list, &gone);
+        }
+        self.signals.list_mut(list).keys = keys;
+        self.signals.list_changed(list, None);
     }
 
     /// Change a list in place: take out `remove` rows at `index` and put
-    /// `rows` there (C: no call yet; Rust views such as rf-store's use it).
-    /// Only those rows are built or destroyed; the nodes of the other rows
-    /// are not touched, so a change costs what changed, not the length of
-    /// the list (virtual lists rebuild only their window). A key that is
-    /// taken out and put back keeps its nodes (a move).
-    pub fn splice_list(&mut self, path: &str, index: usize, remove: usize, rows: Vec<Row>) -> Vec<(NodeId, Error)> {
-        let mut errors = Vec::new();
-        for row in &rows {
-            for (name, value) in &row.fields {
-                errors.extend(self.set_data(&format!("{path}.{}.{name}", row.key), value.clone()));
-            }
-        }
-        self.note_fields(path, &rows);
+    /// `rows` there. Only those rows are built or destroyed; the nodes of
+    /// the other rows are not touched, so a change costs what changed, not
+    /// the length of the list (virtual lists rebuild only their window). A
+    /// key that is taken out and put back keeps its nodes (a move).
+    pub fn splice_list(&mut self, path: &str, index: usize, remove: usize, rows: Vec<Row>) {
+        let Some(list) = self.list_signal(path) else { return };
+        self.write_rows(path, list, &rows);
         let added: Vec<String> = rows.into_iter().map(|r| r.key).collect();
-        let keys = self.data.lists.entry(path.to_string()).or_default();
+        let keys = &mut self.signals.list_mut(list).keys;
         let index = index.min(keys.len());
         let end = index.saturating_add(remove).min(keys.len());
         let removed: Vec<String> = keys.splice(index..end, added.iter().cloned()).collect();
-        let gone: Vec<&String> = removed.iter().filter(|k| !added.contains(k)).collect();
-        if let Some(names) = self.data.list_fields.get(path) {
-            for k in &gone {
-                for n in names {
-                    self.data.values.remove(&format!("{path}.{k}.{n}"));
-                }
-            }
+        if removed.is_empty() && added.is_empty() {
+            return;
         }
-        self.splice_repeats(path, index, &gone, &added);
-        errors
+        let gone: Vec<String> = removed.into_iter().filter(|k| !added.contains(k)).collect();
+        self.drop_rows(path, list, &gone.iter().collect::<Vec<_>>());
+        self.signals.list_changed(list, Some((index, gone, added)));
     }
 
     /// Move a row of a list from `from` to `to` (`to` counts after the
     /// row was taken out, like `Vec::remove` and `Vec::insert`). Its nodes
     /// move; no other row is touched.
     pub fn move_list_row(&mut self, path: &str, from: usize, to: usize) {
-        let Some(keys) = self.data.lists.get_mut(path) else { return };
+        let Some(list) = self.signals.find(path).filter(|&s| self.signals.sig(s).list.is_some()) else { return };
+        let keys = &mut self.signals.list_mut(list).keys;
         if from >= keys.len() {
             return;
         }
         let k = keys.remove(from);
         let to = to.min(keys.len());
         keys.insert(to, k.clone());
-        self.splice_repeats(path, to, &[], &[k]);
+        if from != to {
+            self.signals.list_changed(list, Some((to, Vec::new(), vec![k])));
+        }
+    }
+
+    /// Set fields of the row `key` of a list. The other fields and the
+    /// other rows are not touched. A key the list does not have does nothing.
+    pub fn patch_row(&mut self, path: &str, key: &str, fields: Vec<(String, Value)>) {
+        let Some(list) = self.signals.find(path).filter(|&s| self.signals.sig(s).list.as_ref().is_some_and(|l| l.keys.iter().any(|k| k == key))) else { return };
+        self.write_rows(path, list, &[Row { key: key.to_string(), fields }]);
     }
 
     /// Remember the field names of a list's rows.
-    fn note_fields(&mut self, path: &str, rows: &[Row]) {
-        let names = self.data.list_fields.entry(path.to_string()).or_default();
+    fn note_fields(&mut self, list: Sid, rows: &[Row]) {
+        let names = &mut self.signals.list_mut(list).fields;
         let mut last: Option<&Row> = None;
         for row in rows {
             let same = last.is_some_and(|l| l.fields.len() == row.fields.len() && l.fields.iter().zip(&row.fields).all(|(a, b)| a.0 == b.0));
@@ -285,7 +244,7 @@ impl Ui {
 
     /// Follow a splice in every repeat of a list: destroy the nodes of
     /// `gone` rows, and build (or move) the rows `added` at `index`.
-    fn splice_repeats(&mut self, path: &str, index: usize, gone: &[&String], added: &[String]) {
+    pub(crate) fn splice_repeats(&mut self, path: &str, index: usize, gone: &[&String], added: &[String]) {
         let Some(mut repeats) = self.data.repeats.remove(path) else { return };
         repeats.retain(|r| self.ctx.node(r.node).is_some());
         let mut windowed = false;
@@ -301,7 +260,7 @@ impl Ui {
                 }
             }
             // the first node of the row after the new ones, and its place
-            let keys = self.data.lists.get(path).map(Vec::as_slice).unwrap_or(&[]);
+            let keys = self.signals.list(path).map_or(&[][..], |l| &l.keys[..]);
             let next = keys.get(index + added.len()).and_then(|k| r.rows.get(k)).and_then(|n| n.first().copied());
             let children = self.ctx.node(r.node).map_or(&[][..], |n| &n.children[..]);
             let per_row = r.rows.values().next().map_or(1, Vec::len).max(1);
@@ -344,7 +303,7 @@ impl Ui {
 
     /// Row keys of a list, in order.
     pub fn list_keys(&self, path: &str) -> &[String] {
-        self.data.lists.get(path).map(|v| v.as_slice()).unwrap_or(&[])
+        self.signals.list(path).map_or(&[], |l| &l.keys[..])
     }
 
     pub(crate) fn add_repeat(&mut self, node: NodeId, path: &str, template: Arc<Template>) {
@@ -352,10 +311,74 @@ impl Ui {
         self.sync_repeats(path);
     }
 
+    /// The children of the `<show>` node `node` are a template from now on.
+    pub(crate) fn add_show(&mut self, node: NodeId, template: Arc<Template>, errors: &mut Vec<Diagnostic>) {
+        let ctx = &self.ctx;
+        self.data.shows.retain(|n, _| ctx.node(*n).is_some());
+        let scope = self.data.scope.clone();
+        self.data.shows.insert(node, Show { template: template.clone(), scope: scope.clone(), built: Vec::new() });
+        self.data.show_in_work = None;
+        self.sync_show(node);
+        if self.data.shows.get(&node).is_some_and(|s| s.built.is_empty()) {
+            // not shown now: build it once and throw it away, to report
+            // the mistakes in it at load time
+            let mut check = Vec::new();
+            for n in self.instantiate_in(&template, scope, &mut check) {
+                let _ = self.ctx.destroy(n);
+            }
+            errors.extend(check);
+        }
+    }
+
+    /// A `<show>`: build its children when `when` became true, remove
+    /// them when it became false. A show that has no template (made in
+    /// code, or inside a component template) hides its children instead.
+    pub(crate) fn sync_show(&mut self, node: NodeId) {
+        let Some(n) = self.ctx.node(node) else { return };
+        if self.data.show_in_work == Some(node) {
+            return;
+        }
+        let when = self.ctx.get(node, atoms::WHEN).is_ok_and(|v| crate::expr::truthy(&v));
+        let Some(show) = self.data.shows.get_mut(&node) else {
+            // (only <show> nodes have the property)
+            if n.ty == self.ctx.registry().find(atoms::SHOW).unwrap_or(rf_core::TypeId(u32::MAX)) || self.is_type(node, atoms::SHOW) {
+                let _ = self.ctx.set(node, atoms::DISPLAY, if when { "contents" } else { "none" });
+            }
+            return;
+        };
+        if when == !show.built.is_empty() {
+            return;
+        }
+        if !when {
+            // (with their exit motion, see `Ui::remove`)
+            for n in std::mem::take(&mut show.built) {
+                let _ = self.remove(n);
+            }
+            return;
+        }
+        let (template, scope) = (show.template.clone(), show.scope.clone());
+        let mut errs = Vec::new();
+        let nodes = self.instantiate_in(&template, scope, &mut errs);
+        for e in errs {
+            self.frame.warn(format!("show: {}:{}: {}", e.pos.line, e.pos.col, e.message));
+        }
+        for &n in &nodes {
+            let _ = self.ctx.append_child(node, n);
+        }
+        if let Some(show) = self.data.shows.get_mut(&node) {
+            show.built = nodes;
+        }
+    }
+
     /// Build the template once for the row whose data lives under `scope`.
     pub(crate) fn instantiate(&mut self, template: &Template, scope: &str, errors: &mut Vec<Diagnostic>) -> Vec<NodeId> {
+        self.instantiate_in(template, Some(scope.to_string()), errors)
+    }
+
+    /// Build the template once. `scope`: what `item` stands for in it.
+    fn instantiate_in(&mut self, template: &Template, scope: Option<String>, errors: &mut Vec<Diagnostic>) -> Vec<NodeId> {
         let doc = template.doc.clone();
-        let previous = self.data.scope.replace(scope.to_string());
+        let previous = std::mem::replace(&mut self.data.scope, scope);
         let outer = self.sandbox.enter_rows(template.sandbox);
         let mut created = Vec::new();
         let roots: Vec<NodeId> = template.children.iter().filter_map(|&c| self.build_element(&doc, c, errors, &mut created)).collect();
@@ -405,31 +428,9 @@ impl Ui {
         nodes
     }
 
-    /// The data bindings of the nodes in `nodes`: (node, property, path).
-    pub(crate) fn data_bindings_of<V>(&self, nodes: &HashMap<NodeId, V>) -> Vec<(NodeId, Atom, String)> {
-        let mut out = Vec::new();
-        for (path, list) in &self.data.bindings {
-            out.extend(list.iter().filter(|(n, _)| nodes.contains_key(n)).map(|&(n, a)| (n, a, path.clone())));
-        }
-        out
-    }
-
-    /// The bindings whose data path is below `scope`: (the rest of the
-    /// path, node, property). For widgets that write edits back.
-    pub fn bindings_under(&self, scope: &str) -> Vec<(String, NodeId, Atom)> {
-        let mut out = Vec::new();
-        for (path, list) in &self.data.bindings {
-            if let Some(rest) = path.strip_prefix(scope).and_then(|r| r.strip_prefix('.')) {
-                out.extend(list.iter().filter(|(n, _)| self.ctx.node(*n).is_some()).map(|&(n, a)| (rest.to_string(), n, a)));
-            }
-        }
-        out
-    }
-
-    fn sync_repeats(&mut self, path: &str) {
+    pub(crate) fn sync_repeats(&mut self, path: &str) {
         let Some(mut repeats) = self.data.repeats.remove(path) else { return };
-        let all: &[String] = self.data.lists.get(path).map(|v| v.as_slice()).unwrap_or(&[]);
-        let count = all.len();
+        let count = self.list_keys(path).len();
         repeats.retain(|r| self.ctx.node(r.node).is_some());
         for r in &mut repeats {
             let row_height = match self.ctx.get(r.node, atoms::ROW_HEIGHT) {
@@ -443,7 +444,7 @@ impl Ui {
                 (false, _) => (0, count),
             };
             // only the window's keys (all of them for normal lists)
-            let keys: Vec<String> = self.data.lists.get(path).map(|v| v[first..last].to_vec()).unwrap_or_default();
+            let keys: Vec<String> = self.list_keys(path)[first..last].to_vec();
             if row_height > 0.0 {
                 let _ = self.ctx.set(r.node, atoms::HEIGHT, count as f32 * row_height);
                 let _ = self.ctx.set(r.node, atoms::FLEX_SHRINK, 0.0);
@@ -525,7 +526,7 @@ impl Ui {
                 // no scroll container: the window is the whole viewport height
                 let (view_top, view_h) = view.unwrap_or((0.0, self.viewport.1));
                 let top = (view_top - rl.rect.y).max(0.0);
-                let count = self.data.lists.get(path).map_or(0, |k| k.len());
+                let count = self.signals.list(path).map_or(0, |l| l.keys.len());
                 let a = ((top / row_height) as usize).saturating_sub(OVERSCAN).min(count);
                 let b = (((top + view_h) / row_height).ceil() as usize + OVERSCAN).min(count);
                 if (a, b) != (first, last) {
@@ -542,32 +543,4 @@ impl Ui {
         !changed_paths.is_empty()
     }
 
-    /// A sender for data changes from other threads (see [`DataSender`]).
-    pub fn data_sender(&self) -> DataSender {
-        DataSender { queue: self.data.queue.clone() }
-    }
-
-    /// Apply data sent from other threads. Called by `update`.
-    /// True when no data change from another thread waits for the next update.
-    pub(crate) fn data_queue_is_empty(&self) -> bool {
-        self.data.queue.lock().unwrap().is_empty()
-    }
-
-    pub(crate) fn apply_sent_data(&mut self) {
-        let ops = std::mem::take(&mut *self.data.queue.lock().unwrap());
-        for op in ops {
-            let errors = match op {
-                DataOp::Set(p, v) => self.set_data(&p, v),
-                DataOp::List(p, rows) => self.set_list(&p, rows),
-            };
-            for (n, e) in errors {
-                self.frame.warn(format!("data from another thread: node {n:?}: {e}"));
-            }
-        }
-    }
-
-    /// Number of live bindings (for tests and the inspector).
-    pub fn binding_count(&self) -> usize {
-        self.data.bindings.values().map(|l| l.iter().filter(|(n, _)| self.ctx.node(*n).is_some()).count()).sum()
-    }
 }

@@ -4,8 +4,9 @@
 //! What is written:
 //! - Every object as a node with its name, translation, rotation and
 //!   scale, in the scene's tree.
-//! - Each mesh as triangles with flat normals (`POSITION`, `NORMAL`,
-//!   `TEXCOORD_0` when it has UVs), and `JOINTS_0` / `WEIGHTS_0` when the
+//! - Each mesh as triangles (`POSITION`, `NORMAL`, `TEXCOORD_0` when it
+//!   has UVs) with the mesh's own normals (those of an imported file), or
+//!   flat normals when it has none, and `JOINTS_0` / `WEIGHTS_0` when the
 //!   object has a skin whose weights fit the mesh.
 //! - Every material with its factors, alpha mode, double-sided and the
 //!   five maps; a map's sampler and its `KHR_texture_transform`. Images
@@ -22,6 +23,7 @@
 use crate::animation::{Channel, Interp, Key, Property, Target};
 use crate::gltf::{CHUNK_BIN, CHUNK_JSON, GLB_MAGIC, sniff_mime};
 use crate::material::{MapSlot, TexRef, Wrap};
+use crate::render::Normals;
 use crate::scene::{ObjectId, Scene};
 use std::collections::HashMap;
 use std::fmt::Write as _;
@@ -315,7 +317,7 @@ pub fn export_glb(scene: &Scene) -> Vec<u8> {
             let _ = write!(node, ",\"children\":[{}]", children.join(","));
         }
         if let Some(mesh) = o.mesh.as_deref().filter(|m| m.face_count() > 0) {
-            let tris = mesh.triangulate(false);
+            let tris = mesh.triangulate(if mesh.has_normals() { Normals::Own } else { Normals::Flat });
             let positions: Vec<f32> = tris.positions.iter().flatten().copied().collect();
             let normals: Vec<f32> = tris.normals.iter().flatten().copied().collect();
             let mut attributes = format!("\"POSITION\":{},\"NORMAL\":{}", bin.floats(&positions, 3, "VEC3", true, Some(34962)), bin.floats(&normals, 3, "VEC3", false, Some(34962)));

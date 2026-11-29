@@ -176,8 +176,10 @@ pub const DEMOS: &[Demo] = &[
     still("app/sandbox", "Untrusted markup", "a document in a box, with a policy: what it may draw and send"),
     still("app/own-widget", "Your own widget", "a native widget written in the app: painting, keys, actions"),
     still("app/devtools", "Developer tools", "the inspector, the profiler and the layout editor: how to open them"),
+    still("app/state", "State and signals", "signals: expressions, bind, show, and handlers that write, with no code"),
     still("app/store", "A store and live lists", "rf-store: live queries bound to repeat lists"),
     still("app/net", "Requests", "rf-net: GET from a server inside the program, no network"),
+    still("app/router", "Routes and history", "rf-router: a route table in markup, links, params, back and forward"),
     still("app/scripts", "Script sections", "script sections need a script host: the AngelScript example runs them"),
 ];
 

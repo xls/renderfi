@@ -225,6 +225,7 @@ undo.shade = Shading
 undo.parent = Parent
 undo.rename = Rename
 undo.visibility = Visibility
+undo.lock = Lock
 undo.open = Open File
 undo.import = Import File
 undo.new = New Scene

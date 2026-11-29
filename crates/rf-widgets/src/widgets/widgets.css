@@ -305,9 +305,13 @@ dialog-button[default]:focus { border-color: var(--accent-fg, #ffffff) }
                 border-color: var(--line, #3a3d44); background-color: var(--field, #1b1d21); cursor: text }
 .dialog-input:focus { border-color: var(--accent, #4a8cff) }
 
-/* drawers: they slide in from their side (a push drawer grows) and out
-   again; after a swipe they slide back from where the drag left them.
-   --drawer-time is the length of the slide (0s: none) */
+/* drawers: they slide in from their side and out again; after a swipe
+   they slide back from where the drag left them. A push drawer keeps its
+   size: its margin at the edge it lies at (the class edge-left, -right,
+   -top or -bottom) goes from --drawer-push (minus its size, set by the
+   widget) to 0, so it slides in and the content next to it moves aside;
+   its own content is not laid out again. --drawer-time is the length of
+   the slide (0s: none) */
 drawer { --drawer-time: 200ms; width: 280; max-width: 85%; padding: 12; gap: 8; background-color: var(--popup, var(--panel, #26282d));
          color: var(--fg, #d8dbe0); box-shadow: var(--drawer-shadow, 0 0 28px rgba(0, 0, 0, 0.45)); transition: transform var(--drawer-time) ease-out }
 drawer[side=top], drawer[side=bottom] { width: auto; max-width: 100%; height: 240; max-height: 85% }
@@ -325,12 +329,19 @@ drawer[side=bottom].closing { animation: rf-drawer-bottom var(--drawer-time) eas
 @keyframes rf-drawer-top { from { transform: translateY(-100%) } }
 @keyframes rf-drawer-bottom { from { transform: translateY(100%) } }
 drawer[mode=push] { box-shadow: none; overflow: hidden }
-drawer[mode=push].open { animation: rf-drawer-push-x var(--drawer-time) ease-out }
-drawer[mode=push].closing { animation: rf-drawer-push-x var(--drawer-time) ease-in reverse forwards }
-drawer[mode=push][side=top].open, drawer[mode=push][side=bottom].open { animation: rf-drawer-push-y var(--drawer-time) ease-out }
-drawer[mode=push][side=top].closing, drawer[mode=push][side=bottom].closing { animation: rf-drawer-push-y var(--drawer-time) ease-in reverse forwards }
-@keyframes rf-drawer-push-x { from { width: 0; min-width: 0; padding-left: 0; padding-right: 0 } }
-@keyframes rf-drawer-push-y { from { height: 0; min-height: 0; padding-top: 0; padding-bottom: 0 } }
+drawer[mode=push].open, drawer[mode=push].closing { animation: none }
+drawer[mode=push].open.edge-left { animation: rf-drawer-push-left var(--drawer-time) ease-out }
+drawer[mode=push].closing.edge-left { animation: rf-drawer-push-left var(--drawer-time) ease-in reverse forwards }
+drawer[mode=push].open.edge-right { animation: rf-drawer-push-right var(--drawer-time) ease-out }
+drawer[mode=push].closing.edge-right { animation: rf-drawer-push-right var(--drawer-time) ease-in reverse forwards }
+drawer[mode=push].open.edge-top { animation: rf-drawer-push-top var(--drawer-time) ease-out }
+drawer[mode=push].closing.edge-top { animation: rf-drawer-push-top var(--drawer-time) ease-in reverse forwards }
+drawer[mode=push].open.edge-bottom { animation: rf-drawer-push-bottom var(--drawer-time) ease-out }
+drawer[mode=push].closing.edge-bottom { animation: rf-drawer-push-bottom var(--drawer-time) ease-in reverse forwards }
+@keyframes rf-drawer-push-left { from { margin-left: var(--drawer-push, 0) } }
+@keyframes rf-drawer-push-right { from { margin-right: var(--drawer-push, 0) } }
+@keyframes rf-drawer-push-top { from { margin-top: var(--drawer-push, 0) } }
+@keyframes rf-drawer-push-bottom { from { margin-bottom: var(--drawer-push, 0) } }
 drawer-handle { width: 36; height: 4; margin: 0 0 4 0; border-radius: 2; background-color: var(--muted, #9aa0aa); opacity: 0.6 }
 @media (prefers-reduced-motion: reduce) {
   drawer { --drawer-time: 0s; --drawer-close-time: 0 }

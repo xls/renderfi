@@ -201,6 +201,7 @@ pub const VARS: &[Var] = &[
     var(Tests, "RF_RECORD", Path, "not set", "`rf_testkit::Recorder`", "rf-testkit writes the steps of a test to this file."),
     var(Tests, "RF_SECONDS", Number, "900", "none", "The random UI test of renderfi stops after this many seconds."),
     var(Tests, "RF_SEED", Number, "set by each test", "none", "The seed of the random tests. A failing test prints the seed to run again."),
+    var(Tests, "RF_SHOT_DIR", Path, "not set", "none", "The modeler's GPU picture tests write their GPU and CPU pictures into this folder."),
     var(Tests, "RF_TREE_PNG", Flag, "0", "none", "The tree picture tests of rf-widgets write their pictures as PNG files."),
     // ---- the build
     var(Build, "RF_BUILD_VERBOSE", Flag, "0", "none", "The build script of fatmap-sys prints the compiler commands."),

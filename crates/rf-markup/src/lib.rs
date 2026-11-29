@@ -235,6 +235,35 @@ pub struct MarkupNode {
     pub children: Vec<usize>,
     pub parent: Option<usize>,
     pub pos: Pos,
+    /// A text with bindings: `Hello {user.name}`. Its `{...}` pieces are
+    /// expressions. A brace that is text (written `&#123;` or `&#125;`)
+    /// is kept as a private character: [`plain_text`] gives the brace back.
+    /// False for every other node, and then the text is as it shows.
+    pub dynamic: bool,
+}
+
+/// The private characters that stand for `{` and `}` written as
+/// character references, in a text with bindings.
+const ESCAPED_OPEN: char = '\u{f87b}';
+const ESCAPED_CLOSE: char = '\u{f87d}';
+
+/// The private character for a brace that is text. None: not a brace.
+pub(crate) fn escape_brace(ch: char) -> Option<char> {
+    match ch {
+        '{' => Some(ESCAPED_OPEN),
+        '}' => Some(ESCAPED_CLOSE),
+        _ => None,
+    }
+}
+
+/// A piece of a text with bindings as it shows: the braces that were
+/// written as character references are braces again.
+pub fn plain_text(text: &str) -> std::borrow::Cow<'_, str> {
+    if text.contains([ESCAPED_OPEN, ESCAPED_CLOSE]) {
+        std::borrow::Cow::Owned(text.replace(ESCAPED_OPEN, "{").replace(ESCAPED_CLOSE, "}"))
+    } else {
+        std::borrow::Cow::Borrowed(text)
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -1250,6 +1279,16 @@ pub fn matches_in_scope<E: Element>(selector: &Selector, element: E, scope: u32)
 
 /// Custom properties (`--name`) in effect for an element (inherited from its parent).
 pub type Vars = HashMap<String, String>;
+
+/// `value` with every `var(--name[, fallback])` replaced from `vars`.
+/// `None` when a variable is missing and has no fallback. Keyframes use it:
+/// their values are read when they play, with the node's variables.
+pub fn substitute_vars<'a>(value: &'a str, vars: &Vars) -> Option<std::borrow::Cow<'a, str>> {
+    if !cascade::has_var(value) {
+        return Some(std::borrow::Cow::Borrowed(value));
+    }
+    cascade::substitute_with(value, vars).map(std::borrow::Cow::Owned)
+}
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Cascaded {

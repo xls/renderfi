@@ -52,6 +52,7 @@ pub fn register(ui: &mut Ui) -> Result<WidgetDemo, String> {
     #[cfg(not(target_arch = "wasm32"))]
     rf_app_kit::register(ui).map_err(err("forms"))?;
     own_widget::register(ui).map_err(err("dot-rating"))?;
+    rf_router::register(ui).map_err(err("router"))?;
     Ok(WidgetDemo {
         docks: Vec::new(),
         features: FeatureDemo::default(),

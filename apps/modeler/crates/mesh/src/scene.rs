@@ -299,6 +299,38 @@ impl Scene {
         false
     }
 
+    /// Is the object shown? It is when it and all objects above it are
+    /// visible: hiding an object hides everything below it.
+    pub fn is_visible(&self, id: ObjectId) -> bool {
+        let mut at = Some(id);
+        while let Some(i) = at {
+            let Some(o) = self.get(i) else { return false };
+            if !o.visible {
+                return false;
+            }
+            at = o.parent;
+        }
+        true
+    }
+
+    /// Can the object be picked and selected in the views? It must be
+    /// shown (see [`Scene::is_visible`]) and not locked.
+    pub fn is_pickable(&self, id: ObjectId) -> bool {
+        self.get(id).is_some_and(|o| o.selectable) && self.is_visible(id)
+    }
+
+    /// Takes the objects that are hidden or locked out of the selection.
+    /// True: the selection changed.
+    pub fn drop_unpickable(&mut self) -> bool {
+        let before = self.selected.len();
+        let keep: Vec<ObjectId> = self.selected.iter().copied().filter(|&id| self.is_pickable(id)).collect();
+        self.selected = keep;
+        if self.active.is_some_and(|a| !self.selected.contains(&a)) {
+            self.active = self.selected.last().copied();
+        }
+        before != self.selected.len()
+    }
+
     /// Moves an object below a new parent (`None` makes it a root), as the
     /// last child. With `keep_world`, the local transform changes so that
     /// the object stays where it is in the world (shear cannot be kept).
@@ -450,11 +482,7 @@ impl Scene {
 
     /// Selects every object that is visible and selectable.
     pub fn select_all(&mut self) {
-        self.selected = self
-            .iter()
-            .filter(|(_, o)| o.visible && o.selectable)
-            .map(|(id, _)| id)
-            .collect();
+        self.selected = self.iter().map(|(id, _)| id).filter(|&id| self.is_pickable(id)).collect();
         if self.active.is_none_or(|a| !self.selected.contains(&a)) {
             self.active = self.selected.last().copied();
         }

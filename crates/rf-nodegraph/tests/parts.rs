@@ -180,19 +180,28 @@ fn the_minimap_shows_the_view_and_moves_it_and_the_controls_zoom() {
     click(&mut ui, (map.x + 20.0, map.y + 20.0));
     let after = rf_nodegraph::view(&mut ui, g).unwrap();
     assert!(after.pan != before.pan && after.zoom == before.zoom, "{before:?} -> {after:?}");
-    // the buttons of the controls: zoom in, zoom out, show all
+    // the buttons of the controls: zoom in, zoom out, show all, lock (they
+    // glide: tests/zoom.rs; here the clock runs past the end)
     let controls = ui.find("controls").unwrap();
     let buttons: Vec<NodeId> = ui.context().node(controls).unwrap().children.clone();
-    assert_eq!(buttons.len(), 3);
+    assert_eq!(buttons.len(), 4);
+    let glide = |ui: &mut Ui| {
+        for _ in 0..30 {
+            ui.set_time(ui.now() + 1.0 / 60.0);
+            frame(ui);
+        }
+    };
     let at = |ui: &Ui, n: NodeId| {
         let r = ui.screen_rect(n).unwrap();
         (r.x + r.width / 2.0, r.y + r.height / 2.0)
     };
     let p = at(&ui, buttons[0]);
     click(&mut ui, p);
-    assert!((rf_nodegraph::view(&mut ui, g).unwrap().zoom - 1.875).abs() < 1e-4);
+    glide(&mut ui);
+    assert!((rf_nodegraph::view(&mut ui, g).unwrap().zoom - 1.8).abs() < 1e-4);
     let p = at(&ui, buttons[2]);
     click(&mut ui, p);
+    glide(&mut ui);
     let fit = rf_nodegraph::view(&mut ui, g).unwrap();
     assert!(fit.zoom <= 1.0 && fit.zoom > 0.5, "{fit:?}");
 }

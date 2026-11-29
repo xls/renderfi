@@ -1130,6 +1130,8 @@ pub(crate) struct KeyframeEnv<'a> {
     pub node: &'a rf_core::LenEnv,
     /// For `font-size` itself: `em` is the parent's font size.
     pub font_size: &'a rf_core::LenEnv,
+    /// The node's custom properties: `var()` in a keyframe reads them.
+    pub vars: &'a rf_markup::Vars,
 }
 
 /// A keyframe value as text -> a value of the same kind as `like`.
@@ -2119,10 +2121,16 @@ fn apply_keyframes(cs: &mut ComputedStyle, base: &ComputedStyle, kf: &rf_markup:
     for f in fields {
         let name = FIELDS[f].name;
         let own = (FIELDS[f].get)(base);
+        let vars = env.vars;
         let env = if name == "font-size" { env.font_size } else { env.node };
+        // (a value with `var()` is read with the node's variables; one that
+        // names a missing variable without a fallback is left out)
+        let read = |text: &str| match rf_markup::substitute_vars(text, vars) {
+            Some(t) => parse_val(&own, &t, env),
+            None => None,
+        };
         // (offset, value) of this property in every frame that sets it
-        let mut points: Vec<(f32, Val)> =
-            kf.frames.iter().filter_map(|(o, ds)| ds.iter().rev().find(|x| x.name == name).and_then(|x| parse_val(&own, &x.value, env)).map(|v| (*o, v))).collect();
+        let mut points: Vec<(f32, Val)> = kf.frames.iter().filter_map(|(o, ds)| ds.iter().rev().find(|x| x.name == name).and_then(|x| read(&x.value)).map(|v| (*o, v))).collect();
         if points.first().is_none_or(|x| x.0 > 0.0) {
             points.insert(0, (0.0, own.clone()));
         }

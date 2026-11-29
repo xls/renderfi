@@ -35,6 +35,9 @@
 //!   `position` and edges while it is open (use margins to keep a gap).
 //!   The default look slides it in and out with CSS animations
 //!   (`drawer.open`, `drawer.closing`), which stop with reduced motion.
+//!   A push drawer keeps its size while it slides: its margin at the edge
+//!   it lies at moves (see [`measure_push`]), so its content keeps its
+//!   layout and the content next to it moves aside.
 //!
 //! Parts: `drawer-handle` (a grip, shown with `handle`); `dialog-backdrop`
 //! with the class `drawer-backdrop` around a modal drawer
@@ -139,8 +142,52 @@ pub fn is_open(ui: &Ui, drawer: NodeId) -> bool {
     flag(ui, drawer, ui.context().intern("open"))
 }
 
-fn is_push(ui: &Ui, d: &DrawerNames, drawer: NodeId) -> bool {
+pub(crate) fn is_push(ui: &Ui, d: &DrawerNames, drawer: NodeId) -> bool {
     !flag(ui, drawer, atoms::MODAL) && string(ui, drawer, d.mode) == "push"
+}
+
+/// The classes that say at which edge of its parent a push drawer lies.
+const EDGES: [(Side, &str); 4] = [(Side::Left, "edge-left"), (Side::Right, "edge-right"), (Side::Top, "edge-top"), (Side::Bottom, "edge-bottom")];
+
+/// Get a push drawer ready to slide: the class `edge-left` (`-right`,
+/// `-top`, `-bottom`) names the edge of its parent it lies at, and
+/// `--drawer-push` is minus its size along that edge's axis.
+///
+/// A push drawer keeps its size while it opens and closes. Its outer
+/// margin at that edge goes from `--drawer-push` to 0 (the skin's
+/// keyframes): it slides in from beyond the edge and the content next to
+/// it moves aside. Its own subtree keeps its layout in every frame, so no
+/// text wraps again. (A width that grows from 0 would lay the content out
+/// again in every frame: the lines of text wrap and squash.)
+///
+/// The edge comes from the layout, not from `side`: in a right-to-left
+/// row the first child lies at the right. True if something changed.
+pub(crate) fn measure_push(ui: &mut Ui, drawer: NodeId) -> Result<bool, Error> {
+    let Some(r) = ui.layout(drawer).map(|l| l.rect) else { return Ok(false) };
+    let Some(p) = crate::tree::parent(ui, drawer).and_then(|p| ui.layout(p)).map(|l| l.rect) else { return Ok(false) };
+    let row = side(ui, drawer).horizontal();
+    // (compare the middles)
+    let edge = match row {
+        true if r.x + r.width / 2.0 <= p.x + p.width / 2.0 => Side::Left,
+        true => Side::Right,
+        false if r.y + r.height / 2.0 <= p.y + p.height / 2.0 => Side::Top,
+        false => Side::Bottom,
+    };
+    let size = if row { r.width } else { r.height };
+    let mut changed = false;
+    for (e, class) in EDGES {
+        let has = ui.has_class(drawer, class);
+        if has != (e == edge) {
+            changed = true;
+            if has { ui.remove_class(drawer, class)? } else { ui.add_class(drawer, class)? }
+        }
+    }
+    let push = format!("{}px", -size);
+    if ui.css_var(drawer, "--drawer-push") != Some(push.as_str()) {
+        ui.set_css_var(drawer, "--drawer-push", Some(&push))?;
+        changed = true;
+    }
+    Ok(changed)
 }
 
 /// Show the grip when `handle` is set; name the drawer by its title; its

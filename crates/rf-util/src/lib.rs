@@ -1,5 +1,6 @@
 //! Small helpers shared by renderfi crates, so no crate keeps its own copy.
 
+pub mod cancel;
 pub mod env;
 pub mod json;
 pub mod mem;
@@ -10,11 +11,14 @@ mod mode;
 pub mod paths;
 pub mod plugin;
 pub mod pool;
+pub mod promise;
 pub mod suggest;
 pub mod text;
 pub mod uri;
 
+pub use cancel::{CancelReason, CancelToken};
 pub use json::Json;
+pub use promise::Promise;
 pub use material::{Material, MaterialQuery};
 pub use mode::Mode;
 

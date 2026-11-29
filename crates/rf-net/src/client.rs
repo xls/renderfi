@@ -170,6 +170,9 @@ impl Client {
         };
         req.url = url;
         let shared = Shared::new(req.on_progress.clone());
+        if let Some(token) = req.signal.take() {
+            shared.follow(&token);
+        }
         #[cfg(target_arch = "wasm32")]
         if self.parts.browser {
             crate::web::fetch(self, req, shared.clone());

@@ -215,7 +215,7 @@ fn dock_demo() {
             <dock-panel id="files" title="Files"><text>main.rs</text></dock-panel>
             <dock-panel id="search" title="Search"><text>No results</text></dock-panel>
           </dock-area>
-          <dock-area><dock-panel id="editor" title="Editor"><text>fn main() {}</text></dock-panel></dock-area>
+          <dock-area><dock-panel id="editor" title="Editor"><text>fn main() &#123;&#125;</text></dock-panel></dock-area>
         </dock-split>
       </dock>
     </box>"##;

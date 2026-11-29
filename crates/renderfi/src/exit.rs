@@ -51,7 +51,7 @@ impl Ui {
     /// `:exiting` style (`position: absolute`) gives its place to the
     /// others at once.
     ///
-    /// `<repeat>` lists remove the rows that go this way. From C:
+    /// `<show when>` and `<repeat>` remove their nodes this way. From C:
     /// `rfRemoveNode`.
     pub fn remove(&mut self, node: NodeId) -> Result<(), Error> {
         if self.ctx.node(node).is_none() {

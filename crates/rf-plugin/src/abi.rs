@@ -199,6 +199,12 @@ pub const RF_STRUCTURE_TYPE_CODE_EDITOR_SCRIPT_INFO: RfStructureType = 73;
 pub const RF_STRUCTURE_TYPE_COMPILE_SCRIPTS_INFO: RfStructureType = 74;
 pub const RF_STRUCTURE_TYPE_WIDGET_CHECK_INFO: RfStructureType = 75;
 pub const RF_STRUCTURE_TYPE_WIDGET_PROBLEM: RfStructureType = 76;
+pub const RF_STRUCTURE_TYPE_SIGNAL_WRITE: RfStructureType = 77;
+pub const RF_STRUCTURE_TYPE_WATCH_INFO: RfStructureType = 78;
+pub const RF_STRUCTURE_TYPE_SIGNAL_CHANGE: RfStructureType = 79;
+pub const RF_STRUCTURE_TYPE_CANCEL_GROUP_INFO: RfStructureType = 80;
+pub const RF_STRUCTURE_TYPE_NAVIGATE_INFO: RfStructureType = 81;
+pub const RF_STRUCTURE_TYPE_ROUTE_INFO: RfStructureType = 82;
 
 /// Kind of an RfInputEvent.
 pub type RfInputType = i32;
@@ -374,6 +380,8 @@ pub const RF_ACTION_ROTATE: RfActionEvent = 34;
 pub const RF_ACTION_ROTATE_END: RfActionEvent = 35;
 /// A motion of rfSetMotion came to rest; name is its info's actionName, payload the value (rfUpdate queues it)
 pub const RF_ACTION_MOTION_END: RfActionEvent = 36;
+/// The router showed another page (rfNavigate, a link, back or forward); name is the new URL, payload the RfNavigateKind as an int (rfUpdate and rfInput queue it)
+pub const RF_ACTION_NAVIGATE: RfActionEvent = 37;
 
 /// How rfSetMotion moves a value.
 pub type RfMotionKind = i32;
@@ -1369,9 +1377,12 @@ pub struct RfDocumentPolicy {
     /// Action names that reach the app: 'name' (no payload), 'name:text' (text of at most 4096 bytes), 'name:number', 'name:any'. A name may end in * (every name with that start). All other actions are dropped and reported as warnings.
     pub actions: *const c_char,
     pub actionsLength: usize,
-    /// Data paths the document may bind to (a path or a prefix up to a dot).
+    /// Signal paths the document may read in bindings (a path or a prefix up to a dot).
     pub dataPaths: *const c_char,
     pub dataPathsLength: usize,
+    /// Signal paths the document may write, with {bind path} and with handlers like on-click={open = !open} (a path or a prefix up to a dot). Empty: it writes nothing.
+    pub writePaths: *const c_char,
+    pub writePathsLength: usize,
     /// Origin policy: other origins that may be loaded from, like 'https://cdn.example.com'.
     pub origins: *const c_char,
     pub originsLength: usize,
@@ -1427,6 +1438,93 @@ pub struct RfDocumentInfo {
     /// NULL: the strict policy.
     pub pPolicy: *const RfDocumentPolicy,
 }
+
+/// What one RfSignalWrite does.
+pub type RfSignalOp = i32;
+/// Set the signal at path to value. A value of RF_VALUE_TYPE_NULL takes the value away.
+pub const RF_SIGNAL_OP_SET: RfSignalOp = 0;
+/// Set the fields pFields below path ('user' and the field 'name' is 'user.name'). Other fields stay.
+pub const RF_SIGNAL_OP_SET_RECORD: RfSignalOp = 1;
+/// Replace the list at path with pRows, matched by key: a row that stays keeps its nodes. The fields of a row are the signals '<path>.<key>.<field>'.
+pub const RF_SIGNAL_OP_SET_LIST: RfSignalOp = 2;
+/// In the list at path, at index: take out removeCount rows and put in pRows.
+pub const RF_SIGNAL_OP_SPLICE_LIST: RfSignalOp = 3;
+/// Move the row at index of the list at path to toIndex (counted after the row was taken out).
+pub const RF_SIGNAL_OP_MOVE_ROW: RfSignalOp = 4;
+/// Set the fields pFields of the row of the list at path whose key is value (a string). Other fields and rows stay.
+pub const RF_SIGNAL_OP_PATCH_ROW: RfSignalOp = 5;
+/// Make path a computed signal: value is its expression as text ('cart.price * cart.qty'). It is computed when it is read and stale, never else.
+pub const RF_SIGNAL_OP_DEFINE_COMPUTED: RfSignalOp = 6;
+
+/// One write of rfWriteSignals. Zero it, set sType, op and path, then what the op needs.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct RfSignalWrite {
+    pub sType: RfStructureType,
+    pub pNext: *const c_void,
+    pub op: RfSignalOp,
+    /// The path of the signal: dotted names. The state of a component instance is '#<node id in hex>.<name>'.
+    pub path: *const c_char,
+    pub pathLength: usize,
+    /// SET: the value. PATCH_ROW: the key of the row. DEFINE_COMPUTED: the expression.
+    pub value: RfValue,
+    /// SET_RECORD, PATCH_ROW: the fields.
+    pub pFields: *const RfField,
+    pub fieldCount: u32,
+    /// SET_LIST, SPLICE_LIST: the rows.
+    pub pRows: *const RfRow,
+    pub rowCount: u32,
+    /// SPLICE_LIST, MOVE_ROW: the place in the list.
+    pub index: u32,
+    /// SPLICE_LIST: rows to take out.
+    pub removeCount: u32,
+    /// MOVE_ROW: the new place.
+    pub toIndex: u32,
+}
+
+/// What a watch looks at.
+pub type RfWatchKind = i32;
+/// One signal: 'cart.count'.
+pub const RF_WATCH_KIND_PATH: RfWatchKind = 0;
+/// Every signal below a path: 'form' hears 'form.name' and 'form.agree'.
+pub const RF_WATCH_KIND_PREFIX: RfWatchKind = 1;
+/// The value of an expression: 'cart.total > 100'. It is told when the value is another one.
+pub const RF_WATCH_KIND_EXPRESSION: RfWatchKind = 2;
+
+/// What rfCreateWatch watches.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct RfWatchInfo {
+    pub sType: RfStructureType,
+    pub pNext: *const c_void,
+    pub kind: RfWatchKind,
+    /// The path, the prefix or the expression.
+    pub text: *const c_char,
+    pub textLength: usize,
+}
+
+/// A watch on signals (rfCreateWatch). It belongs to the owner that was current when it was made: rfDestroyOwner ends it too. 0 is no watch. [own: caller, destroy: rfDestroyWatch]
+pub type RfWatch = u64;
+
+/// A change that a watch heard: the signal and its value now.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct RfSignalChange {
+    pub sType: RfStructureType,
+    pub pNext: *const c_void,
+    /// The watch that heard it.
+    pub watch: RfWatch,
+    /// The path of the signal; for an expression watch, the expression.
+    pub path: *const c_char,
+    pub pathLength: usize,
+    /// The value now. RF_VALUE_TYPE_NULL for a list and for a signal with no value.
+    pub value: RfValue,
+    /// 1: the signal is a list, and its rows changed.
+    pub list: RfBool32,
+}
+
+/// A signal that a watch looks at changed. Called inside rfUpdate, once per frame at most for one signal, after the UI has followed the change. Owner functions work during the call, but not rfUpdate (RF_ERROR_BUSY). A write of a signal in the call shows in the same frame. Use a watch for work outside the UI; state that follows from other state is a computed signal, not a watch that copies values. [thread: owner, reenter: limited]
+pub type RfWatchFn = Option<unsafe extern "C" fn(*mut c_void, *const RfSignalChange)>;
 
 /// Where a node is after the last rfUpdate, in logical pixels. The boxes are in layout coordinates (scrolling and transforms not applied) except screenBox.
 #[repr(C)]
@@ -1595,6 +1693,8 @@ pub const RF_FEATURE_CPU_RENDERER_BIT: RfFeatureFlags = 33554432;
 pub const RF_FEATURE_NET_BIT: RfFeatureFlags = 67108864;
 /// The node graph (rf-nodegraph, feature node-graph): the node-graph types of rfEnableWidgets and the rfNodeGraph functions.
 pub const RF_FEATURE_NODE_GRAPH_BIT: RfFeatureFlags = 268435456;
+/// The router (rf-router, feature router): rfNavigate, rfGetRoute and the routes, route, outlet and nav-link types.
+pub const RF_FEATURE_ROUTER_BIT: RfFeatureFlags = 536870912;
 
 /// Which renderer the windows of an app use.
 pub type RfRendererPreference = i32;
@@ -3029,6 +3129,34 @@ pub struct RfTargetPass {
 /// Fill a render target with your own GPU code. It runs inside the frame's GPU work, before the UI is drawn, only in frames that show the target while it is dirty (rfMarkTargetDirty, a new size). It may run on the render thread: do not call the library from it. [thread: worker, reenter: none]
 pub type RfTargetRenderFn = Option<unsafe extern "C" fn(*mut c_void, *const RfTargetPass)>;
 
+/// A group of work that stops together (the web's AbortController and its AbortSignal). 0 is none. Valid until rfDestroyCancelGroup or until the context is destroyed. [own: caller, destroy: rfDestroyCancelGroup]
+pub type RfCancelGroup = u64;
+
+/// Why a cancel group ended.
+pub type RfCancelReason = i32;
+/// It has not ended.
+pub const RF_CANCEL_REASON_NONE: RfCancelReason = 0;
+/// rfCancel (an AbortError on the web).
+pub const RF_CANCEL_REASON_CANCELLED: RfCancelReason = 1;
+/// Its timeoutMs passed (a TimeoutError on the web). Its requests end with RF_NET_ERROR_TIMEOUT.
+pub const RF_CANCEL_REASON_TIMEOUT: RfCancelReason = 2;
+/// Its node was destroyed (the screen or the route went away).
+pub const RF_CANCEL_REASON_GONE: RfCancelReason = 3;
+
+/// How a cancel group ends. Zero it and set sType; zero means none for the rest.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct RfCancelGroupInfo {
+    pub sType: RfStructureType,
+    pub pNext: *const c_void,
+    /// The group ends when this group ends, with its reason (a group inside a group). 0: none.
+    pub parent: RfCancelGroup,
+    /// The group ends with RF_CANCEL_REASON_GONE when this node is destroyed: work that belongs to a screen, a panel or a route stops when it goes. 0: none.
+    pub node: RfNode,
+    /// The group ends by itself after this many milliseconds (AbortSignal.timeout). 0: never.
+    pub timeoutMs: u32,
+}
+
 /// An HTTP request of rfFetch. 0 is none. Valid until rfFetchRelease or until the context is destroyed. [own: caller, destroy: rfFetchRelease]
 pub type RfFetch = u64;
 
@@ -3087,7 +3215,7 @@ pub const RF_NET_ERROR_IO: RfNetError = 3;
 pub const RF_NET_ERROR_TLS: RfNetError = 4;
 /// The time limit passed.
 pub const RF_NET_ERROR_TIMEOUT: RfNetError = 5;
-/// rfFetchCancel.
+/// rfFetchCancel, rfFetchRelease, or its cancel group ended.
 pub const RF_NET_ERROR_CANCELLED: RfNetError = 6;
 /// The body is larger than maxBytes.
 pub const RF_NET_ERROR_TOO_LARGE: RfNetError = 7;
@@ -3175,6 +3303,8 @@ pub struct RfFetchInfo {
     /// Also queue an RF_ACTION_NET action of this name for every event; payload: the RfFetch (an int). NULL: none.
     pub actionName: *const c_char,
     pub actionNameLength: usize,
+    /// The request stops when this group ends (fetch's signal): RF_NET_ERROR_CANCELLED, or RF_NET_ERROR_TIMEOUT for a group that timed out. 0: none.
+    pub cancelGroup: RfCancelGroup,
 }
 
 /// What happened to a request.
@@ -3303,6 +3433,55 @@ pub struct RfSocketEvent {
 /// An event of a socket of rfSocketOpen. Called on the owner thread in rfUpdate. It may call the rfFetch, rfSocket and rfStorage functions (rfSocketRelease too); the others return RF_ERROR_BUSY. [thread: owner, reenter: limited]
 pub type RfSocketFn = Option<unsafe extern "C" fn(*mut c_void, RfSocket, *const RfSocketEvent)>;
 
+/// What rfNavigate does.
+pub type RfNavigateKind = i32;
+/// Read the route table of the markup (<routes>) and show url: the first entry. Call it once, after the markup is loaded.
+pub const RF_NAVIGATE_START: RfNavigateKind = 0;
+/// Go to url (resolved like a link from the current page): a new entry.
+pub const RF_NAVIGATE_PUSH: RfNavigateKind = 1;
+/// Go to url in place of the current entry.
+pub const RF_NAVIGATE_REPLACE: RfNavigateKind = 2;
+/// Move delta entries in the history: -1 is back, 1 is forward.
+pub const RF_NAVIGATE_GO: RfNavigateKind = 3;
+
+/// Where rfNavigate goes. Zero it and set sType and kind.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct RfNavigateInfo {
+    pub sType: RfStructureType,
+    pub pNext: *const c_void,
+    pub kind: RfNavigateKind,
+    /// START, PUSH, REPLACE: the URL, like '/users/3?tab=posts' or a URL of the app's scheme ('myapp://users/3' with scheme set).
+    pub url: *const c_char,
+    pub urlLength: usize,
+    /// The app's own URL scheme ('myapp'), for a deep link from the OS. NULL: url is a path.
+    pub scheme: *const c_char,
+    pub schemeLength: usize,
+    /// GO: how many entries to move.
+    pub delta: i32,
+}
+
+/// Where the app is.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct RfRouteInfo {
+    pub sType: RfStructureType,
+    pub pNext: *const c_void,
+    /// The current URL: path, query and hash.
+    pub url: *const c_char,
+    pub urlLength: usize,
+    /// The full pattern of the route ('/users/:id'); empty when no route matched.
+    pub pattern: *const c_char,
+    pub patternLength: usize,
+    /// False when no route matched (and there is no '*' route).
+    pub found: RfBool32,
+    pub canGoBack: RfBool32,
+    pub canGoForward: RfBool32,
+    /// The place of the current entry in the history.
+    pub historyIndex: u32,
+    pub historyLength: u32,
+}
+
 /// A local database: collections of records, live queries, transactions, saved on disk if asked. Owned by the thread that created it (the UI thread); rfWriteStore works from any thread. [own: caller, destroy: rfDestroyStore]
 #[repr(C)]
 pub struct RfStore_T {
@@ -3374,12 +3553,14 @@ pub const RF_STORE_CHANGE_RESET: RfStoreChangeKind = 4;
 
 /// What rfBindStoreQuery shows a query in.
 pub type RfStoreViewKind = i32;
-/// The data list path, for <repeat each={path}>: a row per record, keyed by the record key, a field per record field.
+/// The list signal path, for <repeat each={path}>: a row per record, keyed by the record key, a field per record field. An insert is a splice of one row, an update writes the fields that changed.
 pub const RF_STORE_VIEW_LIST: RfStoreViewKind = 0;
 /// A data-grid node: a column per field of fields (needs rfEnableWidgets). An edit in a cell patches the record; a header click sorts the query.
 pub const RF_STORE_VIEW_DATA_GRID: RfStoreViewKind = 1;
 /// A tree-view node: fields is 'label' or 'label,parent' (the field with the parent's key). Needs rfEnableWidgets.
 pub const RF_STORE_VIEW_TREE_VIEW: RfStoreViewKind = 2;
+/// The record signal path: the fields of the first row of the query are the signals '<path>.<field>' ({selected.title} in markup), for a detail panel. A change writes only the fields that differ. With no row the signals have no value.
+pub const RF_STORE_VIEW_RECORD: RfStoreViewKind = 3;
 
 /// How rfCreateStore makes a store.
 #[repr(C)]
@@ -3667,10 +3848,14 @@ pub type PFN_rfDestroyTarget = unsafe extern "C" fn(RfContext, *const c_char, us
 pub type PFN_rfRenderNodeToTarget = unsafe extern "C" fn(RfContext, *const c_char, usize, RfNode, f32, u32) -> RfResult;
 pub type PFN_rfLoadImage = unsafe extern "C" fn(RfContext, *const c_char, usize, *const u8, usize) -> RfResult;
 pub type PFN_rfSetDrawing = unsafe extern "C" fn(RfContext, *const c_char, usize, *const RfDrawCommand, usize) -> RfResult;
-pub type PFN_rfSetData = unsafe extern "C" fn(RfContext, *const c_char, usize, *const RfValue) -> RfResult;
-pub type PFN_rfSetList = unsafe extern "C" fn(RfContext, *const c_char, usize, *const RfRow, u32) -> RfResult;
+pub type PFN_rfWriteSignals = unsafe extern "C" fn(RfContext, *const RfSignalWrite, u32) -> RfResult;
+pub type PFN_rfGetSignal = unsafe extern "C" fn(RfContext, *const c_char, usize, *mut RfValue) -> RfResult;
+pub type PFN_rfBindProperty = unsafe extern "C" fn(RfContext, RfNode, RfAtom, *const c_char, usize) -> RfResult;
+pub type PFN_rfCreateWatch = unsafe extern "C" fn(RfContext, *const RfWatchInfo, RfWatchFn, *mut c_void, *mut RfWatch) -> RfResult;
+pub type PFN_rfDestroyWatch = unsafe extern "C" fn(RfContext, RfWatch) -> RfResult;
+pub type PFN_rfNextSignalChange = unsafe extern "C" fn(RfContext, *mut RfSignalChange) -> RfResult;
+pub type PFN_rfDumpSignals = unsafe extern "C" fn(RfContext, *mut *const c_char, *mut usize) -> RfResult;
 pub type PFN_rfSetPropertySchema = unsafe extern "C" fn(RfContext, *const c_char, usize, *const RfPropertyField, u32) -> RfResult;
-pub type PFN_rfBind = unsafe extern "C" fn(RfContext, RfNode, RfAtom, *const c_char, usize) -> RfResult;
 pub type PFN_rfInput = unsafe extern "C" fn(RfContext, *const RfInputEvent) -> RfResult;
 pub type PFN_rfScrollTo = unsafe extern "C" fn(RfContext, RfNode, *const RfScrollToInfo) -> RfResult;
 pub type PFN_rfScrollIntoView = unsafe extern "C" fn(RfContext, RfNode, RfScrollAlign, RfScrollAlign, RfScrollBehavior) -> RfResult;
@@ -3852,6 +4037,10 @@ pub type PFN_rfDestroyMesh = unsafe extern "C" fn(RfContext, *const c_char, usiz
 pub type PFN_rfSetTargetScene = unsafe extern "C" fn(RfContext, *const c_char, usize, *const RfScene3d, *const RfDraw3d, u32) -> RfResult;
 pub type PFN_rfSetTargetRenderer = unsafe extern "C" fn(RfContext, *const c_char, usize, RfTargetRenderFn, *mut c_void) -> RfResult;
 pub type PFN_rfMarkTargetDirty = unsafe extern "C" fn(RfContext, *const c_char, usize) -> RfResult;
+pub type PFN_rfCreateCancelGroup = unsafe extern "C" fn(RfContext, *const RfCancelGroupInfo, *mut RfCancelGroup) -> RfResult;
+pub type PFN_rfCancel = unsafe extern "C" fn(RfContext, RfCancelGroup) -> RfResult;
+pub type PFN_rfGetCancelReason = unsafe extern "C" fn(RfContext, RfCancelGroup, *mut RfCancelReason) -> RfResult;
+pub type PFN_rfDestroyCancelGroup = unsafe extern "C" fn(RfContext, RfCancelGroup) -> RfResult;
 pub type PFN_rfFetch = unsafe extern "C" fn(RfContext, *const RfFetchInfo, RfFetchFn, *mut c_void, RfNetFreeFn, *mut RfFetch) -> RfResult;
 pub type PFN_rfFetchGetState = unsafe extern "C" fn(RfContext, RfFetch, *mut RfFetchEvent) -> RfResult;
 pub type PFN_rfFetchGetHeader = unsafe extern "C" fn(RfContext, RfFetch, *const c_char, usize, *mut *const c_char, *mut usize) -> RfResult;
@@ -3874,6 +4063,8 @@ pub type PFN_rfStorageRemoveItem = unsafe extern "C" fn(RfContext, *const c_char
 pub type PFN_rfStorageClear = unsafe extern "C" fn(RfContext) -> RfResult;
 pub type PFN_rfStorageGetKey = unsafe extern "C" fn(RfContext, u32, *mut *const c_char, *mut usize) -> RfResult;
 pub type PFN_rfStorageGetCount = unsafe extern "C" fn(RfContext, *mut u32) -> RfResult;
+pub type PFN_rfNavigate = unsafe extern "C" fn(RfContext, *const RfNavigateInfo) -> RfResult;
+pub type PFN_rfGetRoute = unsafe extern "C" fn(RfContext, *mut RfRouteInfo) -> RfResult;
 pub type PFN_rfCreateStore = unsafe extern "C" fn(*const RfStoreInfo, *mut RfStore) -> RfResult;
 pub type PFN_rfDestroyStore = unsafe extern "C" fn(RfStore) -> RfResult;
 pub type PFN_rfDefineStoreCollection = unsafe extern "C" fn(RfStore, *const RfStoreCollectionInfo) -> RfResult;
@@ -4003,10 +4194,14 @@ pub struct Api {
     pub rfRenderNodeToTarget: PFN_rfRenderNodeToTarget,
     pub rfLoadImage: PFN_rfLoadImage,
     pub rfSetDrawing: PFN_rfSetDrawing,
-    pub rfSetData: PFN_rfSetData,
-    pub rfSetList: PFN_rfSetList,
+    pub rfWriteSignals: PFN_rfWriteSignals,
+    pub rfGetSignal: PFN_rfGetSignal,
+    pub rfBindProperty: PFN_rfBindProperty,
+    pub rfCreateWatch: PFN_rfCreateWatch,
+    pub rfDestroyWatch: PFN_rfDestroyWatch,
+    pub rfNextSignalChange: PFN_rfNextSignalChange,
+    pub rfDumpSignals: PFN_rfDumpSignals,
     pub rfSetPropertySchema: PFN_rfSetPropertySchema,
-    pub rfBind: PFN_rfBind,
     pub rfInput: PFN_rfInput,
     pub rfScrollTo: PFN_rfScrollTo,
     pub rfScrollIntoView: PFN_rfScrollIntoView,
@@ -4188,6 +4383,10 @@ pub struct Api {
     pub rfSetTargetScene: PFN_rfSetTargetScene,
     pub rfSetTargetRenderer: PFN_rfSetTargetRenderer,
     pub rfMarkTargetDirty: PFN_rfMarkTargetDirty,
+    pub rfCreateCancelGroup: PFN_rfCreateCancelGroup,
+    pub rfCancel: PFN_rfCancel,
+    pub rfGetCancelReason: PFN_rfGetCancelReason,
+    pub rfDestroyCancelGroup: PFN_rfDestroyCancelGroup,
     pub rfFetch: PFN_rfFetch,
     pub rfFetchGetState: PFN_rfFetchGetState,
     pub rfFetchGetHeader: PFN_rfFetchGetHeader,
@@ -4210,6 +4409,8 @@ pub struct Api {
     pub rfStorageClear: PFN_rfStorageClear,
     pub rfStorageGetKey: PFN_rfStorageGetKey,
     pub rfStorageGetCount: PFN_rfStorageGetCount,
+    pub rfNavigate: PFN_rfNavigate,
+    pub rfGetRoute: PFN_rfGetRoute,
     pub rfCreateStore: PFN_rfCreateStore,
     pub rfDestroyStore: PFN_rfDestroyStore,
     pub rfDefineStoreCollection: PFN_rfDefineStoreCollection,
@@ -4349,10 +4550,14 @@ impl Api {
             rfRenderNodeToTarget: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfRenderNodeToTarget>(f("rfRenderNodeToTarget")?) },
             rfLoadImage: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfLoadImage>(f("rfLoadImage")?) },
             rfSetDrawing: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfSetDrawing>(f("rfSetDrawing")?) },
-            rfSetData: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfSetData>(f("rfSetData")?) },
-            rfSetList: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfSetList>(f("rfSetList")?) },
+            rfWriteSignals: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfWriteSignals>(f("rfWriteSignals")?) },
+            rfGetSignal: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfGetSignal>(f("rfGetSignal")?) },
+            rfBindProperty: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfBindProperty>(f("rfBindProperty")?) },
+            rfCreateWatch: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfCreateWatch>(f("rfCreateWatch")?) },
+            rfDestroyWatch: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfDestroyWatch>(f("rfDestroyWatch")?) },
+            rfNextSignalChange: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfNextSignalChange>(f("rfNextSignalChange")?) },
+            rfDumpSignals: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfDumpSignals>(f("rfDumpSignals")?) },
             rfSetPropertySchema: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfSetPropertySchema>(f("rfSetPropertySchema")?) },
-            rfBind: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfBind>(f("rfBind")?) },
             rfInput: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfInput>(f("rfInput")?) },
             rfScrollTo: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfScrollTo>(f("rfScrollTo")?) },
             rfScrollIntoView: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfScrollIntoView>(f("rfScrollIntoView")?) },
@@ -4534,6 +4739,10 @@ impl Api {
             rfSetTargetScene: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfSetTargetScene>(f("rfSetTargetScene")?) },
             rfSetTargetRenderer: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfSetTargetRenderer>(f("rfSetTargetRenderer")?) },
             rfMarkTargetDirty: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfMarkTargetDirty>(f("rfMarkTargetDirty")?) },
+            rfCreateCancelGroup: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfCreateCancelGroup>(f("rfCreateCancelGroup")?) },
+            rfCancel: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfCancel>(f("rfCancel")?) },
+            rfGetCancelReason: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfGetCancelReason>(f("rfGetCancelReason")?) },
+            rfDestroyCancelGroup: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfDestroyCancelGroup>(f("rfDestroyCancelGroup")?) },
             rfFetch: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfFetch>(f("rfFetch")?) },
             rfFetchGetState: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfFetchGetState>(f("rfFetchGetState")?) },
             rfFetchGetHeader: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfFetchGetHeader>(f("rfFetchGetHeader")?) },
@@ -4556,6 +4765,8 @@ impl Api {
             rfStorageClear: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfStorageClear>(f("rfStorageClear")?) },
             rfStorageGetKey: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfStorageGetKey>(f("rfStorageGetKey")?) },
             rfStorageGetCount: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfStorageGetCount>(f("rfStorageGetCount")?) },
+            rfNavigate: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfNavigate>(f("rfNavigate")?) },
+            rfGetRoute: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfGetRoute>(f("rfGetRoute")?) },
             rfCreateStore: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfCreateStore>(f("rfCreateStore")?) },
             rfDestroyStore: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfDestroyStore>(f("rfDestroyStore")?) },
             rfDefineStoreCollection: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfDefineStoreCollection>(f("rfDefineStoreCollection")?) },

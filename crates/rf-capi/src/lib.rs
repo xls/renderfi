@@ -33,6 +33,12 @@ mod net;
 #[cfg(not(feature = "net"))]
 #[path = "no_net.rs"]
 mod net;
+mod cancel;
+#[cfg(feature = "router")]
+mod router;
+#[cfg(not(feature = "router"))]
+#[path = "no_router.rs"]
+mod router;
 #[cfg(feature = "lsp")]
 mod lsp;
 #[cfg(not(feature = "lsp"))]
@@ -48,6 +54,7 @@ mod providers;
 mod reads;
 mod scene;
 mod schema;
+mod signals;
 mod script;
 #[cfg(feature = "store")]
 mod store;
@@ -58,7 +65,7 @@ mod panic_tests;
 mod native_contract_tests;
 
 use generated::*;
-use renderfi::{Action, Atom, Row, Error, Input, Key, Kind, Length, Modifiers, NodeId, Op, PointerButton, Remote, TypeId, Ui, Value};
+use renderfi::{Action, Atom, Error, Input, Key, Kind, Length, Modifiers, NodeId, Op, PointerButton, Remote, TypeId, Ui, Value};
 use renderfi::{ScrollAlign, ScrollBehavior, ScrollIntoView, ScrollOptions, ScrollPhase, ScrollSource};
 use renderfi::{MotionChannel, MotionInfo, MotionKind, PinchPhase};
 use std::collections::VecDeque;
@@ -146,6 +153,11 @@ struct CContext {
     actions: UnsafeCell<(VecDeque<Action>, Vec<Action>)>,
     /// Owner thread only: the text returned by the last dump call.
     dump: UnsafeCell<String>,
+    /// Writes of signals from other threads (signals.rs).
+    signal_sender: renderfi::SignalSender,
+    /// Owner thread only: the change returned by the last rfNextSignalChange
+    /// (it keeps the strings alive).
+    signal_change: UnsafeCell<Option<renderfi::SignalChange>>,
     /// Owner thread only: the MIME type returned by the last rfAcceptDrop.
     drop_accept: UnsafeCell<String>,
     /// Owner thread only: the text returned by the last rfGetText or rfGetTextContent.
@@ -646,6 +658,17 @@ fn submit_ops(c: &CContext, ops: impl IntoIterator<Item = Op>) -> Result<RfResul
 /// (rfEnableWidgets), else straight to the UI. Returns the app's actions.
 fn ui_input(c: &CContext, ui: &mut Ui, input: Input) -> Vec<Action> {
     c.forget_returned_actions();
+    let context = c as *const CContext as RfContext;
+    // back and forward (Alt+Left, the mouse's side buttons) are the router's
+    if let Some(navigated) = router::input(context, ui, &input) {
+        return navigated;
+    }
+    let mut actions = ui_input_actions(c, ui, input);
+    router::actions(context, ui, &mut actions); // links navigate
+    actions
+}
+
+fn ui_input_actions(c: &CContext, ui: &mut Ui, input: Input) -> Vec<Action> {
     match unsafe { &mut *c.widgets.get() } {
         Some(w) => {
             #[allow(unused_mut)]
@@ -687,6 +710,8 @@ fn after_update(c: &CContext, ui: &mut Ui) -> bool {
     owner::plugins(c).fire_timers(ui.now(), queue);
     // finished requests and socket messages (rf-net)
     net::update(c as *const CContext as RfContext, ui, queue);
+    // late outlets, scroll places, browser moves (rf-router)
+    router::update(c as *const CContext as RfContext, ui, queue);
     lifecycle::deliver(c, ui);
     changed
 }
@@ -731,7 +756,9 @@ pub unsafe extern "C" fn rfCreateContext(pCreateInfo: *const RfContextCreateInfo
             *ui.fonts_mut() = renderfi::FontCollection::new();
         }
         ui.context_mut().track_destroyed(true); // for the destroy callback (lifecycle.rs)
+        router::register(&mut ui); // <routes>, <route>, <outlet>, <nav-link> (rf-router)
         let remote = ui.remote();
+        let signal_sender = ui.signal_sender();
         let c = Box::new(CContext {
             magic: MAGIC,
             owner: std::thread::current().id(),
@@ -740,6 +767,8 @@ pub unsafe extern "C" fn rfCreateContext(pCreateInfo: *const RfContextCreateInfo
             types: Default::default(),
             actions: UnsafeCell::new((VecDeque::new(), Vec::new())),
             dump: UnsafeCell::new(String::new()),
+            signal_sender,
+            signal_change: UnsafeCell::new(None),
             drop_accept: UnsafeCell::new(String::new()),
             text: UnsafeCell::new(String::new()),
             image: UnsafeCell::new(Vec::new()),
@@ -800,6 +829,8 @@ unsafe fn destroy_context(p: *mut CContext) {
     lifecycle::deliver_all(c, unsafe { c.ui() }); // hosts drop what they keep for the nodes
     lsp::forget(p as RfContext);
     net::forget(p as RfContext);
+    router::forget(p as RfContext);
+    cancel::forget(p as RfContext);
     #[cfg(feature = "code-editor")]
     code::forget(p as RfContext);
     // an open transaction of this thread dies with the context: a later
@@ -1062,6 +1093,7 @@ fn action_event_to_c(name: &str) -> RfActionEvent {
         "drop" => RF_ACTION_DROP,
         "timer" => RF_ACTION_TIMER,
         "net" => RF_ACTION_NET,
+        "navigate" => RF_ACTION_NAVIGATE,
         "pan-start" => RF_ACTION_PAN_START,
         "pan" => RF_ACTION_PAN,
         "pan-end" => RF_ACTION_PAN_END,
@@ -1215,6 +1247,9 @@ pub unsafe extern "C" fn rfUpdate(context: RfContext, width: f32, height: f32) -
         }
         if !(width.is_finite() && height.is_finite() && width >= 0.0 && height >= 0.0) {
             return RF_ERROR_INVALID_ARGUMENT;
+        }
+        if !c.ui_now.get().is_null() {
+            return fail(RF_ERROR_BUSY, "rfUpdate was called from inside a callback of the update (a watch, a script host): the update that runs applies the changes");
         }
         let ui = unsafe { c.ui() };
         before_update(c, ui);
@@ -1415,6 +1450,7 @@ unsafe fn document_policy(p: *const RfDocumentPolicy) -> Result<renderfi::Docume
     let list = |p: *const c_char, n: usize| unsafe { str_arg(p, n) }.map(|s| s.split_whitespace().map(str::to_string).collect::<Vec<_>>()).ok_or("rfLoadDocument: a list of RfDocumentPolicy is not UTF-8");
     policy.elements = list(c.elements, c.elementsLength)?;
     policy.data = list(c.dataPaths, c.dataPathsLength)?;
+    policy.write = list(c.writePaths, c.writePathsLength)?;
     policy.capabilities = list(c.capabilities, c.capabilitiesLength)?;
     policy.scripts = list(c.scripts, c.scriptsLength)?.iter().map(|s| s.to_ascii_lowercase()).collect();
     for item in list(c.actions, c.actionsLength)? {
@@ -1945,71 +1981,6 @@ unsafe fn drawing_from_c(pCommands: *const RfDrawCommand, commandCount: usize) -
     Some(Drawing::from_commands(out))
 }
 
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn rfSetData(context: RfContext, path: *const c_char, pathLength: usize, pValue: *const RfValue) -> RfResult {
-    guard(|| {
-        let (_, ui) = match unsafe { owner_ui(context) } {
-            Ok(v) => v,
-            Err(r) => return r,
-        };
-        let (Some(p), false) = (unsafe { str_arg(path, pathLength) }, pValue.is_null()) else { return RF_ERROR_INVALID_ARGUMENT };
-        let Some(v) = value_from_c(unsafe { &*pValue }) else { return crate::bad_value("pValue") };
-        match ui.set_data(p, v).first() {
-            None => RF_SUCCESS,
-            Some((_, e)) => fail(err(e), format!("a property bound to '{p}' rejected the value: {e}")),
-        }
-    })
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn rfSetList(context: RfContext, path: *const c_char, pathLength: usize, pRows: *const RfRow, rowCount: u32) -> RfResult {
-    guard(|| {
-        let (_, ui) = match unsafe { owner_ui(context) } {
-            Ok(v) => v,
-            Err(r) => return r,
-        };
-        let Some(p) = (unsafe { str_arg(path, pathLength) }) else { return crate::bad_text("path") };
-        if pRows.is_null() && rowCount > 0 {
-            return RF_ERROR_INVALID_ARGUMENT;
-        }
-        let rows_c = if rowCount == 0 { &[][..] } else { unsafe { std::slice::from_raw_parts(pRows, rowCount as usize) } };
-        let mut rows = Vec::with_capacity(rows_c.len());
-        for r in rows_c {
-            let Some(key) = (unsafe { str_arg(r.key, r.keyLength) }) else { return RF_ERROR_INVALID_ARGUMENT };
-            if r.pFields.is_null() && r.fieldCount > 0 {
-                return RF_ERROR_INVALID_ARGUMENT;
-            }
-            let fields = if r.fieldCount == 0 { &[][..] } else { unsafe { std::slice::from_raw_parts(r.pFields, r.fieldCount as usize) } };
-            let mut row = Row::new(key);
-            for f in fields {
-                let (Some(name), Some(v)) = (unsafe { str_arg(f.name, f.nameLength) }, value_from_c(&f.value)) else { return RF_ERROR_INVALID_ARGUMENT };
-                row = row.with(name, v);
-            }
-            rows.push(row);
-        }
-        match ui.set_list(p, rows).first() {
-            None => RF_SUCCESS,
-            Some((_, e)) => fail(err(e), format!("a property bound to a row of '{p}' rejected a value: {e}")),
-        }
-    })
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn rfBind(context: RfContext, node: RfNode, property: RfAtom, path: *const c_char, pathLength: usize) -> RfResult {
-    guard(|| {
-        let (c, ui) = match unsafe { owner_ui(context) } {
-            Ok(v) => v,
-            Err(r) => return r,
-        };
-        let Some(p) = (unsafe { str_arg(path, pathLength) }) else { return crate::bad_text("path") };
-        let Some(prop) = c.remote.atom_name(Atom(property)) else { return RF_ERROR_UNKNOWN_PROPERTY };
-        match ui.bind(NodeId(node), &prop, p) {
-            Ok(()) => RF_SUCCESS,
-            Err(e) => fail(err(&e), e.to_string()),
-        }
-    })
-}
-
 fn input_from_c(e: &RfInputEvent) -> Option<Input> {
     let mods = Modifiers {
         shift: e.modifiers & RF_MODIFIER_SHIFT_BIT != 0,
@@ -2263,6 +2234,13 @@ unsafe fn dump(context: RfContext, pText: *mut *const c_char, pLength: *mut usiz
             *pLength = text.len();
         }
         RF_SUCCESS
+    })
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfDumpSignals(context: RfContext, pText: *mut *const c_char, pLength: *mut usize) -> RfResult {
+    guard(|| {
+        unsafe { dump(context, pText, pLength, Ui::dump_signals) }
     })
 }
 
@@ -2703,6 +2681,7 @@ fn features() -> RfFeatureFlags {
         (cfg!(feature = "code-editor"), RF_FEATURE_CODE_EDITOR_BIT),
         (cfg!(feature = "lsp"), RF_FEATURE_LANGUAGE_SERVER_BIT),
         (cfg!(feature = "net"), RF_FEATURE_NET_BIT),
+        (cfg!(feature = "router"), RF_FEATURE_ROUTER_BIT),
         (cfg!(feature = "tools"), RF_FEATURE_TOOLS_BIT),
         // (these gate functions of the library, so its own features count)
         (cfg!(feature = "accessibility"), RF_FEATURE_ACCESSIBILITY_BIT),
@@ -2785,12 +2764,16 @@ pub use net::{
     rfFetch, rfFetchCancel, rfFetchGetBody, rfFetchGetData, rfFetchGetHeader, rfFetchGetState, rfFetchRelease, rfSocketClose, rfSocketGetData, rfSocketGetState, rfSocketNextEvent, rfSocketOpen, rfSocketPing,
     rfSocketRelease, rfSocketSend, rfStorageClear, rfStorageGetCount, rfStorageGetItem, rfStorageGetKey, rfStorageOpen, rfStorageRemoveItem, rfStorageSetItem,
 };
+pub use cancel::{rfCancel, rfCreateCancelGroup, rfDestroyCancelGroup, rfGetCancelReason};
+#[cfg(feature = "router")]
+pub use router::{rfGetRoute, rfNavigate};
 #[cfg(feature = "lsp")]
 pub use lsp::{rfCodeEditorGetLanguageServerStatus, rfCodeEditorStartLanguageServer, rfCodeEditorStopLanguageServer, rfLanguageServerConfigure, rfLanguageServerSetWakeCallback, rfRunLanguageServer};
 pub use native::*;
 pub use reads::*;
 pub use app::*;
 pub use schema::*;
+pub use signals::*;
 #[cfg(feature = "widgets")]
 pub use dock::*;
 #[cfg(feature = "widgets")]

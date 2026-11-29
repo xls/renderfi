@@ -290,6 +290,44 @@ impl Ui {
         self.pointer_capture().or(hit)
     }
 
+    /// The node that holds the pressed pointer: a capture
+    /// ([`Ui::set_pointer_capture`]), a native widget that took the press,
+    /// a running `on-drag` drag (sliders, number fields, dock tabs), a
+    /// splitter, a pan or long press that won, a held scroll bar or a drag
+    /// scroll. While one holds it, no other node gets `:hover`. A text
+    /// selection and a drag of a `draggable` node (drag and drop) hold
+    /// nothing: the hover follows the pointer.
+    pub(crate) fn pointer_owner(&self) -> Option<NodeId> {
+        let alive = |n: NodeId| self.ctx.node(n).is_some();
+        let arena = self.input.gesture.as_ref().and_then(|a| match (a.won, a.long_fired) {
+            (Some(w), _) => Some(a.members[w].node),
+            (None, true) => a.long.as_ref().map(|l| l.0),
+            _ => None,
+        });
+        let bar = self.frame.bar.filter(|b| b.bar.is_pressed()).map(|b| b.node);
+        self.input
+            .capture
+            .or_else(|| self.native_capture())
+            .or(self.input.drag.as_ref().map(|d| d.0))
+            .or(self.input.split.map(|s| s.node))
+            .or(arena)
+            .or(bar)
+            .or_else(|| self.drag_scroll_node())
+            .filter(|&n| alive(n))
+    }
+
+    /// The node that gets `:hover` for a pointer over `hit`. While a node
+    /// holds the pointer ([`Ui::pointer_owner`]), the hover stays on it
+    /// and the nodes above it, as with `setPointerCapture` on the web: a
+    /// node inside it that had the hover when it took the pointer keeps
+    /// it (the knob of a slider), else the holder takes it.
+    pub(crate) fn hover_target(&self, hit: Option<NodeId>) -> Option<NodeId> {
+        match self.pointer_owner() {
+            Some(o) => Some(self.input.hovered.filter(|&h| self.ctx.tree().is_ancestor(o, h)).unwrap_or(o)),
+            None => hit,
+        }
+    }
+
     // ---- the arena --------------------------------------------------------
 
     /// The axis and threshold of the pan recognizer of `node`.

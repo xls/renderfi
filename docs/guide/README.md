@@ -10,7 +10,7 @@ This guide is written for an AI model that builds apps with renderfi, and for hu
 
 1. A UI is a **tree of nodes** (`box`, `text`, `input`, `svg`, `image`, `canvas`, and widgets). Each node has typed **properties**.
 2. **Markup** builds the tree. **CSS** styles it (flexbox, grid, variables for themes, transitions, animations).
-3. **Data bindings** (`text={user.name}`, `<repeat each={files}>`) show app data. The app calls `ui.set_data` and only the bound properties change.
+3. **Signals** hold the state by name. Markup reads them in braces (`<text>Hello {user.name}</text>`, `class={done ? "done" : ""}`, `<repeat each={files}>`). The app calls `ui.set_data`, and only the readers of that signal change.
 4. **Actions**: `on-click="file.save"` in the markup. The app calls `ui.input(event)` and gets `Action { name: "file.save", .. }` back, then decides what to do.
 5. **Widgets** (`rf-widgets`): select, slider, number field, checkbox, color picker, menus, tooltips, docking.
 6. A **frame** is `update` (styles and layout) and, only if the picture changed, a draw. An idle app does no work.
@@ -195,6 +195,7 @@ Run it: `cargo run --release -p renderfi --example guide_hello -- window`. Click
 | [showcase.md](showcase.md) | the showcase app: every CSS animation, transition and effect, live, with its CSS to edit; how to add a demo |
 | [css.md](css.md) | every selector, property and value form, `calc`, `var`, `@media`, transitions, keyframes, and what is not supported |
 | [porting-from-the-web.md](porting-from-the-web.md) | the HTML preset (`div`, `p`, `h1`, `a`, `ul`, `table` as elements), a web page and its renderfi version side by side, what differs from a browser |
+| [state.md](state.md) | state with signals: expressions in markup, computed signals, two-way `bind`, `<show>`, lists and list functions, state of components, handlers that write, watches for work outside the UI, threads, and how to see who reads what |
 | [components.md](components.md) | reusable markup components: `<component>`, props, `{prop}` bindings, slots, scoped style, `::part`, actions, files and hot reload |
 | [widgets.md](widgets.md) | `rf-widgets`: each widget with markup, actions and Rust helpers, the `property-grid` inspector, and docking |
 | [charts-and-markdown.md](charts-and-markdown.md) | `rf-charts` (line, area, bar, scatter, pie and sparkline charts, a million points) and `rf-markdown` (a Markdown viewer) |
@@ -205,6 +206,8 @@ Run it: `cargo run --release -p renderfi --example guide_hello -- window`. Click
 | [skinning.md](skinning.md) | skins: a whole look for every widget as one CSS file (macOS-inspired, Windows-11-inspired, flat), parts, icons, metrics, how to write a skin |
 | [app-kit.md](app-kit.md) | `rf-app-kit`: undo and redo, form validation; numbers and dates in the user's language |
 | [drawing.md](drawing.md) | `svg`, `image`, `canvas` and CPU 3D views |
+| [navigation.md](navigation.md) | `rf-router`: routes in markup (nested, index, redirects, not found, lazy pages), params and the query as data paths, links, back and forward, scroll and focus per entry, deep links, the browser's History API; porting React Router |
+| [async.md](async.md) | cancel tokens (`AbortController`), promises, work owned by a node or a route, cancel groups and awaitable requests from C, Python, C++ and Swift; porting `useEffect` fetches and React Query |
 | [networking.md](networking.md) | `rf-net`: fetch and axios, WebSockets, Server-Sent Events and `localStorage` for ported web apps, through the OS network stacks; the UI executor; tests with a mock; the C API |
 | [assets.md](assets.md) | files: one binary with its markup, CSS, languages and images inside, `<link>`, `<include>`, `@import`, the network, loading remote UI safely (documents with a policy), hot reload |
 | [c-and-bindings.md](c-and-bindings.md) | C, C++ and Python, and the rules every binding follows |

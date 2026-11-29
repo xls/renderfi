@@ -477,19 +477,25 @@ fn data_bindings_update_bound_properties() {
     // a value set before loading applies at load time
     assert_eq!(ui.get(name, "color").unwrap(), Value::Color(0xFFFF_0000));
     assert_eq!(ui.get(name, "text").unwrap(), Value::from("none"));
-    assert!(ui.set_data("scene.selected", "Cube").is_empty());
+    // a write shows at the next flush
+    ui.set_data("scene.selected", "Cube");
+    assert_eq!(ui.get(name, "text").unwrap(), Value::from("none"));
+    ui.flush_signals();
     assert_eq!(ui.get(name, "text").unwrap(), Value::from("Cube"));
     ui.set_data("scene.count", 3);
-    assert!(ui.set_data("layout.panel", 240).is_empty());
+    ui.set_data("layout.panel", 240);
     ui.update(400.0, 300.0);
     assert_eq!(ui.layout(ui.find("panel").unwrap()).unwrap().rect.width, 240.0);
+    assert_eq!(ui.take_warnings(), Vec::<String>::new());
     // values are converted per property and bad ones are reported
-    let errs = ui.set_data("layout.panel", "wide");
-    assert_eq!(errs.len(), 1);
+    ui.set_data("layout.panel", "wide");
+    ui.flush_signals();
+    let w = ui.take_warnings();
+    assert!(w.len() == 1 && w[0].contains("the signal 'layout.panel' could not set 'width' of <box>"), "{w:?}");
     assert_eq!(ui.binding_count(), 4);
     // bad binding syntax is a markup error
-    let e = ui.load_markup(r#"<text text={1 + 2}/>"#).unwrap_err();
-    assert!(e[0].message.contains("data path"), "{e:?}");
+    let e = ui.load_markup(r#"<text text={1 + }/>"#).unwrap_err();
+    assert!(e[0].message.contains("ends too early"), "{e:?}");
 }
 
 #[test]
@@ -792,6 +798,8 @@ fn repeat_builds_rows_by_key() {
             .collect()
     };
     ui.set_list("scene.objects", vec![Row::new("cam").with("name", "Camera"), Row::new("cube").with("name", "Cube")]);
+    assert!(names(&ui).is_empty(), "the rows are built at the next flush");
+    ui.flush_signals();
     assert_eq!(names(&ui), ["Camera", "Cube"]);
     let cube_row = ui.find_by_class("row")[1];
 
@@ -800,15 +808,18 @@ fn repeat_builds_rows_by_key() {
         "scene.objects",
         vec![Row::new("cube").with("name", "Cube.001"), Row::new("light").with("name", "Light"), Row::new("cam").with("name", "Camera")],
     );
+    ui.flush_signals();
     assert_eq!(names(&ui), ["Cube.001", "Light", "Camera"]);
     assert_eq!(ui.find_by_class("row")[0], cube_row, "kept rows keep their nodes");
 
     // remove
     ui.set_list("scene.objects", vec![Row::new("light").with("name", "Light")]);
+    ui.flush_signals();
     assert_eq!(names(&ui), ["Light"]);
     assert!(ui.context().node(cube_row).is_none(), "removed rows are destroyed");
     assert_eq!(ui.data("scene.objects.cube.name"), None, "and their data forgotten");
     ui.set_list("scene.objects", vec![]);
+    ui.flush_signals();
     assert!(names(&ui).is_empty());
     ui.update(200.0, 200.0);
     assert!(ui.take_warnings().is_empty());
@@ -972,6 +983,37 @@ fn keyframe_animations() {
     assert_eq!(ui.layout(g).unwrap().rect.width, 200.0);
     assert!(ui.is_animating(), "pulse is infinite");
     assert!(ui.take_warnings().is_empty(), "{:?}", ui.take_warnings());
+}
+
+/// `var()` in a keyframe reads the node's custom properties (set in CSS
+/// or from code); a missing one without a fallback leaves the keyframe out.
+#[test]
+fn keyframes_read_custom_properties() {
+    let mut ui = Ui::with_threads(1);
+    ui.set_stylesheet(
+        "t",
+        "@keyframes in { from { margin-left: var(--from, 0) } }
+         @keyframes bare { from { margin-left: var(--none) } }
+         .a { --from: -100px; width: 50; height: 10; animation: in 1s linear }
+         .b { width: 50; height: 10; animation: bare 1s linear }",
+    )
+    .unwrap();
+    let root = ui.add(None, "box", "flex-direction: column; align-items: flex-start").unwrap();
+    let a = ui.add(Some(root), "box", "").unwrap();
+    ui.set(a, "class", "a").unwrap();
+    let c = ui.add(Some(root), "box", "").unwrap();
+    ui.set(c, "class", "a").unwrap();
+    ui.set_css_var(c, "--from", Some("-40px")).unwrap();
+    let b = ui.add(Some(root), "box", "").unwrap();
+    ui.set(b, "class", "b").unwrap();
+    ui.set_root(root).unwrap();
+    ui.set_time(10.0);
+    ui.update(400.0, 200.0);
+    ui.set_time(10.5);
+    ui.update(400.0, 200.0);
+    assert_eq!(ui.layout(a).unwrap().rect.x, -50.0, "half way from -100px");
+    assert_eq!(ui.layout(c).unwrap().rect.x, -20.0, "the node's own value");
+    assert_eq!(ui.layout(b).unwrap().rect.x, 0.0, "no value: no change");
 }
 
 /// What tools see of animations (the inspector's Animations tab), and the
@@ -1271,7 +1313,7 @@ fn data_from_other_threads() {
         .load_markup(r#"<box><text id="status" text={job.status}>idle</text><repeat each={files}><text text={item.name}/></repeat></box>"#)
         .unwrap();
     ui.set_root(root).unwrap();
-    let sender = ui.data_sender();
+    let sender = ui.signal_sender();
     std::thread::spawn(move || {
         sender.set("job.status", "loading");
         sender.set_list("files", vec![Row::new("a").with("name", "a.png"), Row::new("b").with("name", "b.png")]);

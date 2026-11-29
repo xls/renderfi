@@ -193,6 +193,12 @@ enum RfStructureType int32_t "Identifies extensible structs (sType)."
   RF_STRUCTURE_TYPE_COMPILE_SCRIPTS_INFO 74 ""
   RF_STRUCTURE_TYPE_WIDGET_CHECK_INFO 75 ""
   RF_STRUCTURE_TYPE_WIDGET_PROBLEM 76 ""
+  RF_STRUCTURE_TYPE_SIGNAL_WRITE 77 ""
+  RF_STRUCTURE_TYPE_WATCH_INFO 78 ""
+  RF_STRUCTURE_TYPE_SIGNAL_CHANGE 79 ""
+  RF_STRUCTURE_TYPE_CANCEL_GROUP_INFO 80 ""
+  RF_STRUCTURE_TYPE_NAVIGATE_INFO 81 ""
+  RF_STRUCTURE_TYPE_ROUTE_INFO 82 ""
 end
 
 enum RfInputType int32_t "Kind of an RfInputEvent."
@@ -299,6 +305,7 @@ enum RfActionEvent int32_t "What triggered an RfAction."
   RF_ACTION_ROTATE 34 "on-rotate: payload the angle since the start, in degrees"
   RF_ACTION_ROTATE_END 35 "on-rotate: the turn ended; payload the last angle"
   RF_ACTION_MOTION_END 36 "A motion of rfSetMotion came to rest; name is its info's actionName, payload the value (rfUpdate queues it)"
+  RF_ACTION_NAVIGATE 37 "The router showed another page (rfNavigate, a link, back or forward); name is the new URL, payload the RfNavigateKind as an int (rfUpdate and rfInput queue it)"
 end
 
 enum RfMotionKind int32_t "How rfSetMotion moves a value."
@@ -1539,8 +1546,10 @@ struct RfDocumentPolicy stype=RF_STRUCTURE_TYPE_DOCUMENT_POLICY "What a document
   size_t elementsLength ""
   const char* actions "Action names that reach the app: 'name' (no payload), 'name:text' (text of at most 4096 bytes), 'name:number', 'name:any'. A name may end in * (every name with that start). All other actions are dropped and reported as warnings."
   size_t actionsLength ""
-  const char* dataPaths "Data paths the document may bind to (a path or a prefix up to a dot)."
+  const char* dataPaths "Signal paths the document may read in bindings (a path or a prefix up to a dot)."
   size_t dataPathsLength ""
+  const char* writePaths "Signal paths the document may write, with {bind path} and with handlers like on-click={open = !open} (a path or a prefix up to a dot). Empty: it writes nothing."
+  size_t writePathsLength ""
   const char* origins "Origin policy: other origins that may be loaded from, like 'https://cdn.example.com'."
   size_t originsLength ""
   const char* schemes "Origin policy: URL schemes that load (empty: https)."
@@ -1724,19 +1733,116 @@ fn rfSetDrawing -> RfResult thread=owner "Set or replace the drawing shown by <c
   in size_t commandCount ""
 end
 
-fn rfSetData -> RfResult thread=owner "Set a data value; every property bound to the path ({path} in markup) updates."
-  in RfContext context ""
-  in const char* path len=pathLength ""
-  in size_t pathLength ""
-  in const RfValue* pValue ""
+# ---- signals: the state of the UI by name -----------------------------------
+#
+# A signal is a named value in the context: 'count', 'user.name', 'todos'.
+# Markup reads signals in braces ({user.name}, {count * 2}); code writes them
+# with rfWriteSignals. A write goes to the readers of the signal at the next
+# rfUpdate and to nothing else. A value that follows from other values is a
+# computed signal (RF_SIGNAL_OP_DEFINE_COMPUTED) or an expression in markup:
+# it finds what it reads by itself. A watch runs code when a signal changed,
+# for work outside the UI (save a file, send a request).
+
+enum RfSignalOp int32_t "What one RfSignalWrite does."
+  RF_SIGNAL_OP_SET 0 "Set the signal at path to value. A value of RF_VALUE_TYPE_NULL takes the value away."
+  RF_SIGNAL_OP_SET_RECORD 1 "Set the fields pFields below path ('user' and the field 'name' is 'user.name'). Other fields stay."
+  RF_SIGNAL_OP_SET_LIST 2 "Replace the list at path with pRows, matched by key: a row that stays keeps its nodes. The fields of a row are the signals '<path>.<key>.<field>'."
+  RF_SIGNAL_OP_SPLICE_LIST 3 "In the list at path, at index: take out removeCount rows and put in pRows."
+  RF_SIGNAL_OP_MOVE_ROW 4 "Move the row at index of the list at path to toIndex (counted after the row was taken out)."
+  RF_SIGNAL_OP_PATCH_ROW 5 "Set the fields pFields of the row of the list at path whose key is value (a string). Other fields and rows stay."
+  RF_SIGNAL_OP_DEFINE_COMPUTED 6 "Make path a computed signal: value is its expression as text ('cart.price * cart.qty'). It is computed when it is read and stale, never else."
 end
 
-fn rfSetList -> RfResult thread=owner "Replace a data list; every <repeat each={path}> updates by key (kept rows keep their nodes)."
+struct RfSignalWrite stype=RF_STRUCTURE_TYPE_SIGNAL_WRITE "One write of rfWriteSignals. Zero it, set sType, op and path, then what the op needs."
+  RfStructureType sType ""
+  const void* pNext ""
+  RfSignalOp op ""
+  const char* path "The path of the signal: dotted names. The state of a component instance is '#<node id in hex>.<name>'."
+  size_t pathLength ""
+  RfValue value "SET: the value. PATCH_ROW: the key of the row. DEFINE_COMPUTED: the expression."
+  const RfField* pFields len=fieldCount nullable "SET_RECORD, PATCH_ROW: the fields."
+  uint32_t fieldCount ""
+  const RfRow* pRows len=rowCount nullable "SET_LIST, SPLICE_LIST: the rows."
+  uint32_t rowCount ""
+  uint32_t index "SPLICE_LIST, MOVE_ROW: the place in the list."
+  uint32_t removeCount "SPLICE_LIST: rows to take out."
+  uint32_t toIndex "MOVE_ROW: the new place."
+end
+
+fn rfWriteSignals -> RfResult thread=any "Apply writes of signals as one step, in order. The readers of the signals (bound properties, expressions, repeats, watches) follow at the next rfUpdate; a value that a bound property cannot take is a warning there. On the owner thread the values are stored at once. From another thread the writes are queued (RF_QUEUED) and applied together at the next rfUpdate, so a frame never shows half of them; the app's loop is woken. RF_ERROR_INVALID_ARGUMENT for a path that is no signal path, a write to an env.* signal or to a computed signal, an expression that does not parse; rfGetLastError says which."
+  in RfContext context ""
+  in const RfSignalWrite* pWrites len=writeCount ""
+  in uint32_t writeCount ""
+end
+
+fn rfGetSignal -> RfResult thread=owner read empty "Read a signal by its path, also a computed one (it is computed now when it is stale). '<list>.length' is the number of rows of a list. RF_EMPTY: the signal has no value. A string is valid until the signal changes."
   in RfContext context ""
   in const char* path len=pathLength ""
   in size_t pathLength ""
-  in const RfRow* pRows len=rowCount optional ""
-  in uint32_t rowCount ""
+  out RfValue* pValue life=change ""
+end
+
+fn rfBindProperty -> RfResult thread=owner "Bind a property of a node to signals. binding is what markup writes between the braces of attr={...}: a path ('user.name'), an expression ('count * 2'), or 'bind path' for a two-way binding (a change of the property by the user writes the signal). The value of now is set at once. A property named '--name' is a CSS custom property of the node; 'style' takes CSS declarations."
+  in RfContext context ""
+  in RfNode node ""
+  in RfAtom property ""
+  in const char* binding len=bindingLength ""
+  in size_t bindingLength ""
+end
+
+enum RfWatchKind int32_t "What a watch looks at."
+  RF_WATCH_KIND_PATH 0 "One signal: 'cart.count'."
+  RF_WATCH_KIND_PREFIX 1 "Every signal below a path: 'form' hears 'form.name' and 'form.agree'."
+  RF_WATCH_KIND_EXPRESSION 2 "The value of an expression: 'cart.total > 100'. It is told when the value is another one."
+end
+
+struct RfWatchInfo stype=RF_STRUCTURE_TYPE_WATCH_INFO "What rfCreateWatch watches."
+  RfStructureType sType ""
+  const void* pNext ""
+  RfWatchKind kind ""
+  const char* text "The path, the prefix or the expression."
+  size_t textLength ""
+end
+
+handle RfWatch u64 own=caller destroy=rfDestroyWatch "A watch on signals (rfCreateWatch). It belongs to the owner that was current when it was made: rfDestroyOwner ends it too. 0 is no watch."
+
+struct RfSignalChange stype=RF_STRUCTURE_TYPE_SIGNAL_CHANGE "A change that a watch heard: the signal and its value now."
+  RfStructureType sType ""
+  const void* pNext ""
+  RfWatch watch "The watch that heard it."
+  const char* path "The path of the signal; for an expression watch, the expression."
+  size_t pathLength ""
+  RfValue value "The value now. RF_VALUE_TYPE_NULL for a list and for a signal with no value."
+  RfBool32 list "1: the signal is a list, and its rows changed."
+end
+
+callback RfWatchFn -> void thread=owner reenter=limited "A signal that a watch looks at changed. Called inside rfUpdate, once per frame at most for one signal, after the UI has followed the change. Owner functions work during the call, but not rfUpdate (RF_ERROR_BUSY). A write of a signal in the call shows in the same frame. Use a watch for work outside the UI; state that follows from other state is a computed signal, not a watch that copies values."
+  in void* userData "The userData given to rfCreateWatch."
+  in const RfSignalChange* pChange "Valid during the call."
+end
+
+fn rfCreateWatch -> RfResult thread=owner "Watch a signal, the signals below a prefix, or the value of an expression. With a callback, the callback is called in rfUpdate. Without one (NULL), the changes wait for rfNextSignalChange: for hosts that poll. RF_ERROR_INVALID_ARGUMENT for a text that is no path or an expression that does not parse."
+  in RfContext context ""
+  in const RfWatchInfo* pInfo ""
+  in RfWatchFn callback optional "NULL: the changes queue for rfNextSignalChange."
+  in void* userData optional "Given back to the callback."
+  out RfWatch* pWatch destroy=rfDestroyWatch ""
+end
+
+fn rfDestroyWatch -> RfResult thread=owner "End a watch. Its callback is not called again, and its queued changes are dropped. RF_ERROR_INVALID_HANDLE for a watch that is not there."
+  in RfContext context ""
+  in RfWatch watch ""
+end
+
+fn rfNextSignalChange -> RfResult thread=owner empty "Take the oldest change of the watches that have no callback, or RF_EMPTY. Its strings are valid until the next rfNextSignalChange."
+  in RfContext context ""
+  out RfSignalChange* pChange life=next ""
+end
+
+fn rfDumpSignals -> RfResult thread=owner read "The signals as text: one line per signal with its value, and under it who reads it (a property of a node, an expression, a computed signal, a watch). It shows why something did or did not update. Valid until the next dump call."
+  in RfContext context ""
+  out const char** pText len=pLength life=next ""
+  out size_t* pLength ""
 end
 
 fn rfSetPropertySchema -> RfResult thread=owner "Keep a property schema under a name: what an app object's properties are (categories with typed fields). A property grid widget shows it (<property-grid schema='name'/>) and follows when the name gets another schema. The same as Ui::set_schema in Rust."
@@ -1745,14 +1851,6 @@ fn rfSetPropertySchema -> RfResult thread=owner "Keep a property schema under a 
   in size_t nameLength ""
   in const RfPropertyField* pFields len=fieldCount optional "The fields in row order. A field with a parent comes after it."
   in uint32_t fieldCount ""
-end
-
-fn rfBind -> RfResult thread=owner "Bind a node property to a data path."
-  in RfContext context ""
-  in RfNode node ""
-  in RfAtom property ""
-  in const char* path len=pathLength ""
-  in size_t pathLength ""
 end
 
 fn rfInput -> RfResult thread=owner "Feed an input event. Actions it triggers are read with rfNextAction."
@@ -2182,6 +2280,7 @@ flags RfFeatureFlags uint32_t "The parts this build of the library has (its Carg
   RF_FEATURE_CPU_RENDERER_BIT 33554432 "The CPU renderer (fatmap, feature cpu-renderer): rfRenderToImage, RF_RENDERER_PREFERENCE_CPU, the fallback of windows when no GPU works and the CPU path of rfSetTargetScene. Without it a window without a usable GPU shows nothing and its frames fail."
   RF_FEATURE_NET_BIT 67108864 "The network layer (rf-net, feature net): rfFetch, rfSocketOpen and the rfStorage functions."
   RF_FEATURE_NODE_GRAPH_BIT 268435456 "The node graph (rf-nodegraph, feature node-graph): the node-graph types of rfEnableWidgets and the rfNodeGraph functions."
+  RF_FEATURE_ROUTER_BIT 536870912 "The router (rf-router, feature router): rfNavigate, rfGetRoute and the routes, route, outlet and nav-link types."
 end
 
 fn rfGetFeatures -> RfResult thread=free read "The parts this build of the library has. A slim build (made with fewer Cargo features) leaves some out; their functions return RF_ERROR_FEATURE_NOT_PRESENT."
@@ -4064,6 +4163,51 @@ fn rfMarkTargetDirty -> RfResult thread=owner "The picture of an app renderer ch
   in size_t nameLength ""
 end
 
+# ---- cancel groups: work that stops together (AbortController, AbortSignal) ----
+# A group is a cancel token of rf-util. Requests (RfFetchInfo.cancelGroup) and
+# other long work watch it; rfCancel stops all of them. A group can end by
+# itself: after a time, when its node is destroyed (the screen the work was
+# for), or when its parent group ends.
+
+handle RfCancelGroup u64 own=caller destroy=rfDestroyCancelGroup "A group of work that stops together (the web's AbortController and its AbortSignal). 0 is none. Valid until rfDestroyCancelGroup or until the context is destroyed."
+
+enum RfCancelReason int32_t "Why a cancel group ended."
+  RF_CANCEL_REASON_NONE 0 "It has not ended."
+  RF_CANCEL_REASON_CANCELLED 1 "rfCancel (an AbortError on the web)."
+  RF_CANCEL_REASON_TIMEOUT 2 "Its timeoutMs passed (a TimeoutError on the web). Its requests end with RF_NET_ERROR_TIMEOUT."
+  RF_CANCEL_REASON_GONE 3 "Its node was destroyed (the screen or the route went away)."
+end
+
+struct RfCancelGroupInfo stype=RF_STRUCTURE_TYPE_CANCEL_GROUP_INFO "How a cancel group ends. Zero it and set sType; zero means none for the rest."
+  RfStructureType sType ""
+  const void* pNext ""
+  RfCancelGroup parent "The group ends when this group ends, with its reason (a group inside a group). 0: none."
+  RfNode node "The group ends with RF_CANCEL_REASON_GONE when this node is destroyed: work that belongs to a screen, a panel or a route stops when it goes. 0: none."
+  uint32_t timeoutMs "The group ends by itself after this many milliseconds (AbortSignal.timeout). 0: never."
+end
+
+fn rfCreateCancelGroup -> RfResult thread=owner "Make a cancel group. Give it to the work that should stop together (RfFetchInfo.cancelGroup); stop it all with rfCancel."
+  in RfContext context ""
+  in const RfCancelGroupInfo* pInfo ""
+  out RfCancelGroup* pGroup destroy=rfDestroyCancelGroup ""
+end
+
+fn rfCancel -> RfResult thread=owner "End a cancel group (controller.abort()): its requests stop with RF_NET_ERROR_CANCELLED and its child groups end. A group that ended keeps its first reason."
+  in RfContext context ""
+  in RfCancelGroup group ""
+end
+
+fn rfGetCancelReason -> RfResult thread=owner read "Why a group ended (signal.reason), or RF_CANCEL_REASON_NONE while it runs."
+  in RfContext context ""
+  in RfCancelGroup group ""
+  out RfCancelReason* pReason ""
+end
+
+fn rfDestroyCancelGroup -> RfResult thread=owner "Forget a group handle. Work that uses the group keeps it: it can still end through its parent, its node or its time limit. The handle becomes invalid."
+  in RfContext context ""
+  in RfCancelGroup group ""
+end
+
 # ---- network: HTTP, WebSockets, event streams, a key/value store (rf-net) ----
 # The network layer of rf-net (docs/guide/networking.md). Requests run on worker
 # threads or in the OS network stack (libcurl on Linux, WinHTTP, NSURLSession,
@@ -4108,7 +4252,7 @@ enum RfNetError int32_t "Why a request or a socket failed."
   RF_NET_ERROR_IO 3 "The connection failed: no such host, refused, reset."
   RF_NET_ERROR_TLS 4 "TLS failed, for example a certificate that is not valid."
   RF_NET_ERROR_TIMEOUT 5 "The time limit passed."
-  RF_NET_ERROR_CANCELLED 6 "rfFetchCancel."
+  RF_NET_ERROR_CANCELLED 6 "rfFetchCancel, rfFetchRelease, or its cancel group ended."
   RF_NET_ERROR_TOO_LARGE 7 "The body is larger than maxBytes."
   RF_NET_ERROR_TOO_MANY_REDIRECTS 8 "More redirects than maxRedirects."
   RF_NET_ERROR_PROTOCOL 9 "The server broke the HTTP or WebSocket rules."
@@ -4165,6 +4309,7 @@ struct RfFetchInfo stype=RF_STRUCTURE_TYPE_FETCH_INFO feature=net "What rfFetch 
   RfNode node "A node in a sandboxed document (rfLoadDocument): the request then follows the document's origin policy. 0: a request of the app."
   const char* actionName nullable "Also queue an RF_ACTION_NET action of this name for every event; payload: the RfFetch (an int). NULL: none."
   size_t actionNameLength ""
+  RfCancelGroup cancelGroup "The request stops when this group ends (fetch's signal): RF_NET_ERROR_CANCELLED, or RF_NET_ERROR_TIMEOUT for a group that timed out. 0: none."
 end
 
 enum RfFetchEventType int32_t "What happened to a request."
@@ -4198,7 +4343,7 @@ callback RfNetFreeFn -> void thread=owner reenter=none "The request or socket wa
   in void* userData ""
 end
 
-fn rfFetch -> RfResult thread=owner feature=net "Start an HTTP request (like fetch in a browser). Its events go to callback and, with an actionName, come as RF_ACTION_NET actions; the last one is RF_FETCH_EVENT_DONE. A failure to start comes as that event too (rfFetch itself fails only for bad arguments). Cookies are kept per context."
+fn rfFetch -> RfResult thread=owner feature=net async=callback key=callback:type done=RF_FETCH_EVENT_DONE "Start an HTTP request (like fetch in a browser). Its events go to callback and, with an actionName, come as RF_ACTION_NET actions; the last one is RF_FETCH_EVENT_DONE. A failure to start comes as that event too (rfFetch itself fails only for bad arguments). Cookies are kept per context."
   in RfContext context ""
   in const RfFetchInfo* pInfo ""
   in RfFetchFn callback optional "NULL: no callback (use actions or rfFetchGetState)."
@@ -4408,6 +4553,58 @@ fn rfStorageGetCount -> RfResult thread=owner read feature=net "How many keys th
   out uint32_t* pCount ""
 end
 
+# ---- the router (rf-router): routes, history, links ----
+# The route table is markup: <routes> with <route path="/users/:id"> (nested
+# routes, index, redirect, src, component), <outlet/> and <nav-link to>. The
+# router reads it at RF_NAVIGATE_START. From then on the links and the back
+# and forward input of the context are the router's: rfInput and rfUpdate
+# give an RF_ACTION_NAVIGATE action for every new page, not the link's own
+# action. The params and the query are data paths: route.params.<name>,
+# route.query.<key>, route.path, route.url (bind them in markup). See
+# docs/guide/navigation.md.
+
+enum RfNavigateKind int32_t "What rfNavigate does."
+  RF_NAVIGATE_START 0 "Read the route table of the markup (<routes>) and show url: the first entry. Call it once, after the markup is loaded."
+  RF_NAVIGATE_PUSH 1 "Go to url (resolved like a link from the current page): a new entry."
+  RF_NAVIGATE_REPLACE 2 "Go to url in place of the current entry."
+  RF_NAVIGATE_GO 3 "Move delta entries in the history: -1 is back, 1 is forward."
+end
+
+struct RfNavigateInfo stype=RF_STRUCTURE_TYPE_NAVIGATE_INFO feature=router "Where rfNavigate goes. Zero it and set sType and kind."
+  RfStructureType sType ""
+  const void* pNext ""
+  RfNavigateKind kind ""
+  const char* url nullable "START, PUSH, REPLACE: the URL, like '/users/3?tab=posts' or a URL of the app's scheme ('myapp://users/3' with scheme set)."
+  size_t urlLength ""
+  const char* scheme nullable "The app's own URL scheme ('myapp'), for a deep link from the OS. NULL: url is a path."
+  size_t schemeLength ""
+  int32_t delta "GO: how many entries to move."
+end
+
+struct RfRouteInfo stype=RF_STRUCTURE_TYPE_ROUTE_INFO feature=router "Where the app is."
+  RfStructureType sType ""
+  const void* pNext ""
+  const char* url "The current URL: path, query and hash."
+  size_t urlLength ""
+  const char* pattern "The full pattern of the route ('/users/:id'); empty when no route matched."
+  size_t patternLength ""
+  RfBool32 found "False when no route matched (and there is no '*' route)."
+  RfBool32 canGoBack ""
+  RfBool32 canGoForward ""
+  uint32_t historyIndex "The place of the current entry in the history."
+  uint32_t historyLength ""
+end
+
+fn rfNavigate -> RfResult thread=owner empty feature=router "Start the router, go to a URL, or move in the history. RF_EMPTY when there is nothing to go to (no such entry, a URL of another scheme); a URL that no route matches shows nothing and gives RF_SUCCESS (RfRouteInfo.found says so). An RF_ACTION_NAVIGATE action follows a move."
+  in RfContext context ""
+  in const RfNavigateInfo* pInfo ""
+end
+
+fn rfGetRoute -> RfResult thread=owner read empty feature=router "Where the app is: the URL, the route, the history. Its texts are valid until the next navigation. RF_EMPTY before RF_NAVIGATE_START."
+  in RfContext context ""
+  out RfRouteInfo* pInfo life=change ""
+end
+
 # ---- the local database (rf-store, docs/guide/data-store.md) ----
 
 handle RfStore dispatchable own=caller destroy=rfDestroyStore "A local database: collections of records, live queries, transactions, saved on disk if asked. Owned by the thread that created it (the UI thread); rfWriteStore works from any thread."
@@ -4454,9 +4651,10 @@ enum RfStoreChangeKind int32_t "One change of a live query's rows. Apply them in
 end
 
 enum RfStoreViewKind int32_t "What rfBindStoreQuery shows a query in."
-  RF_STORE_VIEW_LIST 0 "The data list path, for <repeat each={path}>: a row per record, keyed by the record key, a field per record field."
+  RF_STORE_VIEW_LIST 0 "The list signal path, for <repeat each={path}>: a row per record, keyed by the record key, a field per record field. An insert is a splice of one row, an update writes the fields that changed."
   RF_STORE_VIEW_DATA_GRID 1 "A data-grid node: a column per field of fields (needs rfEnableWidgets). An edit in a cell patches the record; a header click sorts the query."
   RF_STORE_VIEW_TREE_VIEW 2 "A tree-view node: fields is 'label' or 'label,parent' (the field with the parent's key). Needs rfEnableWidgets."
+  RF_STORE_VIEW_RECORD 3 "The record signal path: the fields of the first row of the query are the signals '<path>.<field>' ({selected.title} in markup), for a detail panel. A change writes only the fields that differ. With no row the signals have no value."
 end
 
 struct RfStoreInfo stype=RF_STRUCTURE_TYPE_STORE_INFO feature=store "How rfCreateStore makes a store."
@@ -4887,6 +5085,7 @@ type node "Base of every UI node: CSS box model + flexbox."
   prop scroll-snap-align string "" flags= "Where this item lines up in the view of its scroll container when it snaps: none (the default), start, center or end. Two values: the block (vertical) axis, then the inline (horizontal) one, e.g. 'start center'."
   prop scroll-padding edges 0 flags= "Space at the edges of a scroll container's view (a header that covers the content) that snapping and Ui::scroll_into_view leave out: top right bottom left."
   prop touch-action string "auto" flags= "Which pans a scroll container may take from a drag that starts on the node: auto (all), none, pan-x, pan-y, or pan-x pan-y. It counts for mouse drags of scroll-drag containers and for finger scrolls (RF_INPUT_SCROLL_TOUCH). The values of the node and of the nodes up to the container count together. manipulation is auto."
+  prop scrollbar-gutter string "auto" flags= "Space for the scroll bar of a scroll container. auto: the bar floats over the content. stable: the container keeps room for the bar at the end of the lines (the right side, the left with direction: rtl), so the bar never covers content, also while the bar is not shown. stable both-edges: the same room at both sides."
   prop scroll-drag enum(none|mouse) none flags= "mouse: a press and drag with the mouse scrolls this scroll container, and it flings on when you let go (a carousel). A press that moves less than a few pixels is still a click. Text fields, sliders and other children that take their own drag keep it. Plain text in it cannot be selected with the mouse. none: only the wheel, touchpads and touch screens scroll it."
   event click handler=on-click "The node (or a child without its own handler) was clicked."
   event press handler=on-press "A pointer button went down on the node."
@@ -4986,6 +5185,10 @@ end
 
 type repeat : box "Builds its children once per row of a data list (each={list.path}); {item.field} inside refers to the row. Rows are keyed: changes create, remove or move only what changed."
   prop row-height float 0 flags=layout "When > 0 the list is virtual: only rows inside the nearest scroll container's view are built. Every row must be this tall."
+end
+
+type show : box "Builds its children while when={expression} is true and removes them while it is false. It adds no box of its own (display: contents). Inside a component template the children are made with the instance and hidden while false."
+  prop when bool false flags=layout "The children are there while this is true. Bind it: when={user.loggedIn}."
 end
 
 type image : node "Pixels the app provides with Ui::set_image (a 3D view, a photo, a video frame), or a render target (Ui::create_target) the renderer fills. It takes the image's size unless width or height is set."

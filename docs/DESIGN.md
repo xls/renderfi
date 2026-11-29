@@ -155,29 +155,56 @@ A scriptable editor is one use case, not the product. The core supports it with:
   plugins: it is sandboxed, any language can target it, and WAMR's interpreter
   and ahead-of-time compiler work on iOS.
 
-### 2.4.1 Reactive data (fine grained)
+### 2.4.1 Reactive state: signals (2026-11-29)
 
-- Markup binds a property to a data path: `text={scene.selected}`,
-  `width={layout.panel}`. `Ui::set_data(path, value)` stores the value and
-  sets exactly the bound properties, through the normal `set` path, so value
-  conversion and errors behave as usual.
-- There is no virtual tree and no diffing. The tree is retained, so a
-  change goes straight to the properties that use it, like SolidJS signals.
-  This is the fastest model and needs no framework on top.
+The design is [design/reactive-state.md](design/reactive-state.md); the guide
+page is [guide/state.md](guide/state.md). In short:
+
+- The state of a UI is in **signals**: values with a name (`scene.selected`,
+  `todos`), stored in the `Ui`. A signal knows who reads it: properties,
+  expressions, computed signals, repeats, watches.
+- Markup reads signals in braces, in attributes and in text:
+  `text={scene.selected}`, `<text>Hello {user.name}</text>`, `{count * 2}`,
+  `class={["row", done && "done"]}`. The expression language is a strict
+  subset of JavaScript with a small, fixed set of functions. It is parsed
+  once into steps for a stack machine, and it has limits, so it is safe in
+  documents that are not trusted.
+- `Ui::set_data(path, value)` stores the value at once and puts the signal
+  on a dirty list. The **flush** at the start of `update` goes to the
+  readers of the written signals: each expression once, each property
+  once. A frame with no write does one check. There is no virtual tree and
+  no diffing: the tree is retained, and the set properties go through the
+  incremental pipeline (2.5.1).
+- A value that follows from other values is an expression or a **computed
+  signal**. It finds what it reads by itself (no dependency lists), it is
+  kept, and it is computed only when it is read and stale (no memo to write
+  by hand).
+- Markup writes signals with `{bind path}` (two-way) and with handlers of
+  one assignment (`on-click={open = !open}`). `<show when>` builds a part
+  while a condition is true. Components have props, `state=` and props of
+  kind `bind`; the state of an instance is the signal `#<node>.<name>`.
+- A **watch** runs code when a signal changed, once per frame, for work
+  outside the UI. It is not for keeping state in step with other state:
+  that is a derived value.
 - Lists: `<repeat each={scene.objects}>` builds its children once per row
-  of `Ui::set_list(path, rows)` (C: `rfSetList`). Inside, `{item.name}` is
-  the ordinary data path `scene.objects.<key>.name`. Rows are keyed: new
-  rows are built, removed rows destroyed, moved rows moved, and kept rows
-  keep their nodes and state.
+  of `Ui::set_list(path, rows)`. A field of a row is the signal
+  `scene.objects.<key>.name`. Rows are keyed: new rows are built, removed
+  rows destroyed, moved rows moved, and kept rows keep their nodes and
+  state. List functions (`len`, `count`, `sum`, `min`, `max`, `any`, `all`)
+  read the rows.
 - Virtual lists: `row-height="20"` on a repeat builds only the rows inside
   the nearest scroll container's view (plus a few extra), at their index.
   The repeat is as tall as all rows, so scrolling works. 100k rows: a
   scroll step (build rows coming into view, layout, display list) is
   about 0.14 ms.
-- Other threads: `ui.data_sender()` gives a `DataSender` (`Clone + Send`);
-  its `set` and `set_list` are applied in order at the start of the next
-  `update`.
-- Next: computed values.
+- Other threads: `ui.signal_sender()` gives a `SignalSender` (`Clone +
+  Send`). The writes of one call are applied together, in order, at the
+  start of the next `update`, and the loop is woken.
+- Every language uses the same signals through a few C functions
+  (`rfWriteSignals`, `rfGetSignal`, `rfBindProperty`, `rfCreateWatch`), with
+  sugar per binding (typed handles, descriptors, property wrappers).
+- Tools show every signal with its value and its readers
+  (`Ui::dump_signals`, the inspector, `Renderfi.getSignals`).
 
 ### 2.4.1.1 The local data store (`rf-store`, 2026-11-28)
 
@@ -3769,6 +3796,31 @@ through one `AssetSource` (renderfi `assets/`; guide: `docs/guide/assets.md`).
   `rf_util::pool`; streams get their own), and `UiExecutor` runs tasks on
   the UI thread when the platform's wake says one can go on. The C API
   polls with the context's wake callback in `rfUpdate`.
+- **Cancel tokens and scopes (rf-util, a small mechanism in the core).**
+  `rf_util::cancel::CancelToken` is `AbortController` and `AbortSignal` in
+  one type: children, `any`, time limits (one shared timer thread; the web
+  checks the time when asked), listeners that leave with their owner.
+  `rf_util::promise::Promise` is a one-shot `Future`. rf-http and rf-net
+  take a token per request; `UiExecutor::spawn_in` drops a task when its
+  token ends. `Ui::scope(node)` is the only core part: a list of (node,
+  token) that `Ui::destroy` and each update look at while it is not empty,
+  so "stop the work of a screen when it goes" costs nothing until used.
+  There are no effects with dependency lists: work starts where its reason
+  happens and is tied to a token. In C a token is an `RfCancelGroup`; the
+  spec mark `async=callback` makes `rfFetch` awaitable in the bindings
+  (guide: async.md).
+- **rf-router (optional, not in the core).** Routes and history as React
+  Router and the History API have them (guide: navigation.md). The table is
+  markup: `<route>` is a template type, so a route's content is built when
+  it shows and destroyed when it goes; nested `<route>` elements are read
+  once and kept out of the tree. Matching ranks static parts over params
+  over splats. Levels that stay keep their nodes. The router writes the
+  location into data paths (`route.params.id`), so markup shows it with
+  bindings. It never calls the app: it reads actions and input and reports
+  navigations. History entries keep scroll places and the focus by node
+  place. A `HistoryHost` lets a browser own the history (the web build);
+  the C API makes one router per context at `RF_NAVIGATE_START` and turns
+  links into `RF_ACTION_NAVIGATE` actions.
 
 ### 6.4 Documents that are not trusted (`renderfi/src/sandbox.rs`)
 
@@ -3791,7 +3843,10 @@ every hook starts with a test that is false while no document is loaded
   nothing of the document can be outside. Popups of widgets go into the
   container (`Ui::document_popup_scope`, used by rf-widgets). `modal` is
   refused (attribute and CSS). The badge is drawn when the container's
-  clip is popped, so it is over the document.
+  clip is popped, so it is over the document. Its frame lies along the
+  inside of that clip (the padding box, with the inner radii of the
+  corners), so a round corner shows the frame as wide as a side and not
+  cut off by the clip.
 - **Style isolation reuses the component scopes** (2.8.1), not a second
   scheme: the container is the `host` of the document's nodes, its style
   scope is a number above every type id (`Context::set_document_scope`),

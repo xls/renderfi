@@ -15,3 +15,4 @@ c++ -std=c++20 -Wall -Wextra -pedantic -O2 -Iinclude examples/cpp/guide.cpp \
 python3 examples/python/guide.py
 python3 examples/python/widget.py
 python3 examples/python/window.py --test
+python3 examples/python/async_fetch.py

@@ -736,6 +736,11 @@ fn find_close(v: &str, from: usize) -> Option<(usize, Option<usize>)> {
     None
 }
 
+/// [`substitute`] with the variables of a node.
+pub(crate) fn substitute_with(v: &str, vars: &Vars) -> Option<String> {
+    substitute(v, &mut |n| vars.get(n).cloned(), 0)
+}
+
 /// Replace every `var(--name[, fallback])` in `v`. Returns `None` when a
 /// variable is missing and has no fallback (or the value is malformed).
 fn substitute(v: &str, lookup: &mut dyn FnMut(&str) -> Option<String>, depth: u32) -> Option<String> {
