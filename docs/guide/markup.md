@@ -241,8 +241,8 @@ The list of properties is in [CSS](css.md#properties). `docs/api.json` has the s
 
 ## Data binding
 
-`attr={path}` ties a property to a data path. The app sets the value with `Ui::set_data(path, value)`.
-Only the bound properties change. Nothing is diffed or rebuilt.
+The state of the UI is in **signals**: values with a name, like `user.name`. `attr={path}` ties a property to a signal, and braces in text show one. The app writes the value with `Ui::set_data(path, value)`.
+Only the readers of that signal change. Nothing is diffed or rebuilt. [State: signals](state.md) is the full page; this is the short form.
 
 ```html
 <box style="flex-direction: column; gap: 4">
@@ -251,12 +251,27 @@ Only the bound properties change. Nothing is diffed or rebuilt.
 </box>
 ```
 
-- A path is dotted names: letters, digits, `_` and `-` (`user.name`, `scene.objects.3.x`).
-- A binding works on **attributes**. Braces in text content are plain text: `<text>{user.name}</text>` shows the braces.
-- Any property can be bound: `text`, `color`, `width`, `class`, `on-click`, `value` of a widget.
+- A path is dotted names (`user.name`, `scene.objects.3.x`).
+- Braces work in **attributes** (`text={user.name}`) and in **text content** (`<text>Hello {user.name}</text>`), as in JSX. A brace that is text is written `&#123;` and `&#125;`. In a text with `text-args`, `{name}` is a placeholder of the arguments ([languages](themes-and-languages.md#languages)).
+- Between the braces is a path or a small **expression**: `{count * 2}`, `{done ? "task done" : "task"}`, `{count(todos, "done")}`, `class={["row", done && "done"]}`. The language is a strict subset of JavaScript; [the table is in state.md](state.md#expressions).
+- Any property can be bound: `text`, `color`, `width`, `class`, `on-click`, `value` of a widget, a custom property (`--level={pct}`).
   The value is converted like the text of an attribute, so `set_data("user.progress", "40%")` is a width.
-- If the value is set before the markup loads, the property gets it at once.
-- A wrong value is returned by `set_data` as a list of `(node, error)`.
+- `attr={bind path}` is a **two-way** binding: a change by the user writes the signal.
+- `on-click={open = !open}` is a **handler** that writes a signal: no action goes to the app.
+- If the value is set before the markup loads, the property gets it at once. A later write shows at the next `update`.
+- A value that a property cannot take is a warning (`ui.take_warnings()`) that names the signal and the node.
+
+```html
+<box style="flex-direction: column; gap: 6">
+  <text>Hello {user.name}, you have {inbox.count} new mails.</text>
+  <text class={["badge", inbox.count > 0 && "on"]}>{inbox.count > 99 ? "99+" : inbox.count}</text>
+  <input text={bind user.name} placeholder="Your name"/>
+  <button on-click={inbox.count = 0}><text>Mark all as read</text></button>
+  <show when={inbox.count == 0}><text>Nothing new.</text></show>
+</box>
+```
+
+`<show when={expression}>` builds its children while the expression is true and removes them while it is false. It adds no box of its own.
 
 ```rust
 // from: crates/renderfi/examples/guide_api.rs#api-bindings
@@ -324,6 +339,7 @@ pub fn data_bindings() {
 - Rows are matched by key. New rows are built, removed rows are destroyed, moved rows move, and kept rows keep their nodes and state.
 - `item` works only inside `repeat`. The template is built once at load to find errors early.
 - The action of a row: bind the handler to a field, `on-click={item.open}`, with the field `"open:" + key`. See [actions](#events-and-actions).
+- Expressions read the list: `{len(files)}`, `{count(files, "selected")}`, `{sum(files, "size")}`. A field of a row is a signal (`files.<key>.<field>`), so `checked={bind item.selected}` writes the row. See [lists in state.md](state.md#lists).
 
 A **virtual list** builds only the rows in view. Put `row-height` on the `repeat` and put it inside a scroll container.
 Every row must be exactly that tall. 100 000 rows scroll at full speed.

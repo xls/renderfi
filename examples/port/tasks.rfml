@@ -2,22 +2,21 @@
 <link rel="preset" href="html">
 <html>
 <body>
-  <!-- React's TaskItem: its props are props, its callbacks are actions.
-       onRemove is the action `remove`: the button sends it with "@remove".
-       onToggle is the checkbox's own action, `task.toggle`. The app finds the
-       task through the instance's prop `key`.
-       (A widget's on-change cannot be "@name" yet: see the skill's notes.)
+  <!-- React's TaskItem. `title` is a prop. `done` is a prop of kind bind: the
+       signal of the row, read and written through, so the checkbox needs no
+       handler (React: checked + onChange). onRemove is the action `remove`:
+       the button sends it with "@remove".
        Rules of app.css that style the inside of a task (`.task label`,
        `.task.done .title`, `.remove`) are here as scoped style: a rule from
        outside stops at a component, as at a shadow root on the web. -->
-  <component name="task-item" props="key title done:bool=false" actions="remove" role="listitem">
+  <component name="task-item" props="title done:bind" actions="remove" role="listitem">
     <style scoped>
       label { flex: 1; display: flex; align-items: center; gap: 0.5rem }
       :host(.done) .title { text-decoration: line-through; color: var(--muted) }
       .remove { padding: 0.2rem 0.5rem; border: 0; border-radius: 6px; background-color: transparent; color: var(--muted); cursor: pointer }
     </style>
     <label>
-      <input type="checkbox" checked={done} on-change="task.toggle">
+      <input type="checkbox" checked={bind done}>
       <span class="title">{title}</span>
     </label>
     <button class="remove" aria-label="Remove" on-click="@remove">×</button>
@@ -25,15 +24,19 @@
 
   <div class="app">
     <h1>Tasks</h1>
+    <!-- useState("") for the draft is the signal `draft`: the field writes it -->
     <form class="add" on-submit="task.add">
-      <input id="draft" type="text" placeholder="A new task">
+      <input id="draft" type="text" placeholder="A new task" text={bind draft}>
       <button>Add</button>
     </form>
-    <!-- tasks.map(...) is a repeat. The repeat is the list's box, so it has the list's class. -->
+    <!-- tasks.map(...) is a repeat over the list signal `tasks`. The repeat is
+         the list's box, so it has the list's class. The className ternary of
+         the JSX is the same expression here. -->
     <repeat class="tasks" role="list" each={tasks}>
-      <task-item class={item.class} title={item.title} done={item.done} key={item.id} on-remove={item.remove}/>
+      <task-item class={item.done ? "task done" : "task"} title={item.title} done={bind item.done} on-remove={item.remove}/>
     </repeat>
-    <p id="count" class="count" text={count}></p>
+    <!-- tasks.filter(t => t.done).length and tasks.length, with no code -->
+    <p id="count" class="count">{count(tasks, "done")} of {len(tasks)} done</p>
   </div>
 </body>
 </html>

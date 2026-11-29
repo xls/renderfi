@@ -9,8 +9,9 @@ The port was not compared with a real browser. The expected values below come fr
 | item | port as | status |
 |---|---|---|
 | screen: the task list | one markup file with the HTML preset | done |
-| component TaskItem | `<component name="task-item">` | done, with the two notes below |
-| state: tasks, draft | the struct `Tasks`; the draft is the text of the field | done |
+| component TaskItem | `<component name="task-item">`; `done` is a prop of kind `bind` | done, with the note below |
+| state: tasks, draft | the signals `tasks` (a list) and `draft`; the count is an expression | done |
+| `useEffect` that saves | a watch on the signals below `tasks` | done |
 | `localStorage` "tasks" | text for `rf_net::Storage` (`to_text`, `from_text`) | done |
 | CSS: variables, flex, `rem`, `color-mix()`, `transition`, `@media` | the web's file, as it is | done |
 | CSS: rules that reach inside TaskItem | moved to the component's scoped style | done (by design) |
@@ -21,7 +22,7 @@ The port was not compared with a real browser. The expected values below come fr
 - Parity matrix: no row
 - Status in renderfi: missing
 - What happens: `on-change="@toggle"` on a checkbox inside a component template gives the app an action with the name `@toggle` and the checkbox as its node. A click handler (`on-click="@remove"` on a button) is routed to the instance as it should be.
-- Workaround in the port: the checkbox sends `task.toggle`, and the app finds the task with `ui.component_host(action.node)` and the instance's prop `key`.
+- Workaround in the port: none is needed any more. The checkbox is bound two-way to the row's signal (`checked={bind done}`, where `done` is a prop of kind `bind`), so there is no toggle action. The gap is still there for a widget whose change must be an action of its component.
 - What the user loses: nothing
 
 Minimal example:

@@ -223,7 +223,8 @@ fn errors_say_what_to_do() {
     assert_eq!(Expr::parse("  count +", false).unwrap_err().col, 10);
     // a wrong type is null and a flag, never a panic
     assert!(bad("upper(done ? todos : 1) * 'x'"));
-    assert!(bad("1 / 0"));
+    assert_eq!(eval("1 / 0"), Value::Null); // no number, and no warning: signals with no value yet are 0
+    assert_eq!(eval("(missing / missing ?? 0) + '%'"), Value::from("0%"));
     assert!(bad("'a' * 2"));
 }
 

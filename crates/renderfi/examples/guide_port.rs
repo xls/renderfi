@@ -2,7 +2,8 @@
 //!
 //! The web app is `examples/port/web/App.jsx` with `app.css`. The port is
 //! `examples/port/tasks.rfml` (the markup, with the HTML preset), the same
-//! `app.css`, and the state and logic below.
+//! `app.css`, and the code below. The state is in signals: the markup reads
+//! and writes them, and the code only adds and removes tasks and saves.
 //!
 //!   cargo run --release -p renderfi --example guide_port   # -> out/guide/port.png
 
@@ -10,7 +11,7 @@
 mod common;
 
 use common::Harness;
-use renderfi::{Action, Row, Ui};
+use renderfi::{Action, Row, Ui, Watch};
 
 // region: load
 /// The markup of the port, and the stylesheet of the web app as it is.
@@ -28,61 +29,43 @@ pub fn port_ui() -> Ui {
 // endregion
 
 // region: state
-/// React's `useState` values are fields of a plain struct. The UI holds no
-/// state of the app: it shows what `show` gives it.
+/// React's `useState` values are signals: `tasks` (a list) and `draft`. The
+/// markup reads and writes them; the checkbox of a row writes the row's
+/// `done` itself. What is left for code is what the event handlers of the
+/// React component did to the list: add a task, remove a task.
 #[derive(Default)]
 pub struct Tasks {
-    tasks: Vec<Task>,
     next_id: u32,
 }
 
-pub struct Task {
-    id: u32,
-    title: String,
-    done: bool,
-}
-
 impl Tasks {
-    /// What a React render does: show the state. Rows are matched by key
-    /// (React's `key`), so only the rows and properties that changed are touched.
-    pub fn show(&self, ui: &mut Ui) {
-        let rows = self.tasks.iter().map(|t| {
-            Row::new(t.id.to_string())
-                .with("title", t.title.as_str())
-                .with("done", t.done)
-                .with("class", if t.done { "task done" } else { "task" })
-                .with("id", t.id.to_string())
-                .with("remove", format!("task.remove:{}", t.id))
-        });
-        ui.set_list("tasks", rows.collect());
-        let done = self.tasks.iter().filter(|t| t.done).count();
-        ui.set_data("count", format!("{done} of {} done", self.tasks.len()));
+    /// A row of the list signal: the key is React's `key`.
+    fn row(id: u32, title: &str, done: bool) -> Row {
+        Row::new(id.to_string()).with("title", title).with("done", done).with("remove", format!("task.remove:{id}"))
     }
 
     /// The event handlers of the React components are one `match` over the
-    /// actions that `ui.input` returns. True: the state changed.
+    /// actions that `ui.input` returns. True: it was an action of the tasks.
     pub fn action(&mut self, ui: &mut Ui, a: &Action) -> bool {
         let (name, id) = a.name.split_once(':').unwrap_or((&a.name, ""));
-        // a row's action has the id in its name; the checkbox is inside the
-        // component, so its task is the instance's `key`
-        let key = || ui.component_host(a.node).and_then(|host| ui.get(host, "key").ok()).and_then(|v| v.as_str().map(str::to_string));
-        let id: u32 = if id.is_empty() { key().unwrap_or_default().parse().unwrap_or(0) } else { id.parse().unwrap_or(0) };
         match name {
             "task.add" => {
-                let Some(draft) = ui.find("draft") else { return false };
-                let title = ui.get(draft, "text").ok().and_then(|v| v.as_str().map(|s| s.trim().to_string())).unwrap_or_default();
+                // the draft is a signal that the field writes (text={bind draft})
+                let title = ui.data("draft").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
                 if title.is_empty() {
                     return false;
                 }
                 self.next_id += 1;
-                self.tasks.push(Task { id: self.next_id, title, done: false });
-                ui.set(draft, "text", "").ok(); // setDraft("")
+                let end = ui.list_keys("tasks").len();
+                ui.splice_list("tasks", end, 0, vec![Tasks::row(self.next_id, &title, false)]); // setTasks([...tasks, task])
+                ui.set_data("draft", ""); // setDraft("")
             }
-            "task.toggle" => self.tasks.iter_mut().filter(|t| t.id == id).for_each(|t| t.done = !t.done),
-            "task.remove" => self.tasks.retain(|t| t.id != id),
+            "task.remove" => {
+                let Some(at) = ui.list_keys("tasks").iter().position(|k| k == id) else { return false };
+                ui.splice_list("tasks", at, 1, Vec::new()); // setTasks(tasks.filter(...))
+            }
             _ => return false,
         }
-        self.show(ui);
         true
     }
 }
@@ -90,23 +73,36 @@ impl Tasks {
 
 // region: storage
 impl Tasks {
-    /// `JSON.stringify(tasks)` for `localStorage.setItem("tasks", ..)`: the app
-    /// gives this text to rf-net's `Storage::set_item` after each change.
-    pub fn to_text(&self) -> String {
-        self.tasks.iter().map(|t| format!("{}\t{}\t{}\n", t.id, t.done, t.title)).collect()
+    /// `JSON.stringify(tasks)` for `localStorage.setItem("tasks", ..)`: the
+    /// list signal as text.
+    pub fn to_text(ui: &Ui) -> String {
+        let field = |key: &str, name: &str| ui.data(&format!("tasks.{key}.{name}")).cloned().unwrap_or_default();
+        ui.list_keys("tasks").iter().map(|k| format!("{k}\t{}\t{}\n", field(k, "done") == true.into(), field(k, "title").as_str().unwrap_or(""))).collect()
     }
 
-    /// The other way, for the text of `Storage::get_item` at the start.
-    pub fn from_text(text: &str) -> Tasks {
+    /// The other way, for the text of `Storage::get_item` at the start: it
+    /// fills the list signal.
+    pub fn from_text(ui: &mut Ui, text: &str) -> Tasks {
         let mut out = Tasks::default();
+        let mut rows = Vec::new();
         for line in text.lines() {
             let mut parts = line.splitn(3, '\t');
             let (Some(id), Some(done), Some(title)) = (parts.next(), parts.next(), parts.next()) else { continue };
             let Ok(id) = id.parse() else { continue };
             out.next_id = out.next_id.max(id);
-            out.tasks.push(Task { id, title: title.to_string(), done: done == "true" });
+            rows.push(Tasks::row(id, title, done == "true"));
         }
+        ui.set_list("tasks", rows);
         out
+    }
+
+    /// React's `useEffect(() => localStorage.setItem(...), [tasks])` is a
+    /// watch: work outside the UI that runs when the state changed, once per
+    /// frame. `save` gets the text (an app gives it to rf-net's
+    /// `Storage::set_item`). There is no list of dependencies: the watch
+    /// hears every signal below `tasks`.
+    pub fn save_on_change(ui: &mut Ui, mut save: impl FnMut(String) + Send + 'static) {
+        ui.watch(Watch::prefix("tasks"), move |ui, _| save(Tasks::to_text(ui))).expect("a path");
     }
 }
 // endregion
@@ -114,31 +110,38 @@ impl Tasks {
 pub fn main() {
     // the size of the browser window the web app was compared at
     let mut h = Harness::new(port_ui(), MARKUP, (520.0, 360.0));
-    let mut state = Tasks::from_text("1\ttrue\tWrite the page\n2\tfalse\tPort it\n");
-    state.show(&mut h.ui);
+    let mut state = Tasks::from_text(&mut h.ui, "1\ttrue\tWrite the page\n2\tfalse\tPort it\n");
+    let saved = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let store = saved.clone();
+    Tasks::save_on_change(&mut h.ui, move |text| store.lock().unwrap().push(text));
     h.frame();
     h.no_problems("the port");
     assert_eq!(h.ui.select(".task").unwrap().len(), 2);
     assert_eq!(h.ui.select(".task.done").unwrap().len(), 1);
+    let count = h.ui.find("count").unwrap();
+    assert_eq!(h.ui.text_content(count).trim(), "1 of 2 done");
+    saved.lock().unwrap().clear();
 
-    // the user checks the second task: the action comes out, the state changes, the UI shows it
+    // the user checks the second task: the checkbox writes the row's signal.
+    // No action reaches the app; the class, the count and the storage follow.
     let boxes = h.ui.select(".task checkbox").unwrap();
     let at = h.center_of(boxes[1]);
     let actions = h.click_at(at, renderfi::PointerButton::Primary);
-    let changed = actions.iter().fold(false, |c, a| state.action(&mut h.ui, a) | c);
-    assert!(changed, "{actions:?}");
+    assert!(!actions.iter().any(|a| state.action(&mut h.ui, a)), "{actions:?}");
     h.frame();
     assert_eq!(h.ui.select(".task.done").unwrap().len(), 2);
-    let count = h.ui.find("count").unwrap();
-    assert_eq!(h.ui.shown_text(count), "2 of 2 done");
-    assert_eq!(Tasks::from_text(&state.to_text()).to_text(), state.to_text());
+    assert_eq!(h.ui.text_content(count).trim(), "2 of 2 done");
+    assert_eq!(*saved.lock().unwrap(), ["1\ttrue\tWrite the page\n2\ttrue\tPort it\n"], "the watch saved once");
 
-    // a new task through the form
+    // a new task through the form: the field wrote the draft, the action adds it
     h.type_into("draft", "Ship it");
     let actions = h.press_on("draft", renderfi::Key::Enter);
     assert!(actions.iter().fold(false, |c, a| state.action(&mut h.ui, a) | c), "{actions:?}");
     h.frame();
     assert_eq!(h.ui.select(".task").unwrap().len(), 3);
+    assert_eq!(h.ui.text_content(count).trim(), "2 of 3 done");
+    assert_eq!(h.ui.get(h.ui.find("draft").unwrap(), "text").unwrap().as_str(), Some(""), "the draft signal was cleared, and the field followed");
+    assert_eq!(saved.lock().unwrap().last().map(String::as_str), Some("1\ttrue\tWrite the page\n2\ttrue\tPort it\n3\tfalse\tShip it\n"));
     // the look: the card is centered, and the rules inside the component apply
     let rect = |h: &Harness, sel: &str| h.ui.layout(h.ui.select(sel).unwrap()[0]).unwrap().rect;
     let card = rect(&h, ".app");

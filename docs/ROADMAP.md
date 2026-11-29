@@ -210,7 +210,7 @@ a host outside the core.
 | Cargo features for slim builds: core switches, widget groups, image decoders, tools, a slim C library; `scripts/check_features.sh`; a game HUD example on the core alone | done |
 | fatmap through a bootstrap script instead of a submodule | done |
 
-## 8. Reactive state (design, waiting for approval)
+## 8. Reactive state: signals (built)
 
 [design/reactive-state.md](design/reactive-state.md) makes the data bindings of
 today (`{path}`, `set_data`, `set_list`) into signals in the core: named
@@ -221,5 +221,9 @@ incremental pipeline with no virtual DOM. Markup gets small, pure expressions
 documents), two-way `value={bind form.name}`, `<show when>`, component
 `state=` and `bind` props. Code in every language watches signals through
 six C functions, with sugar per binding (typed handles in Rust and C++,
-`@Signal` in Swift, descriptors in Python). Status: planned, after the open
-questions in the document are answered.
+`@Signal` in Swift, descriptors in Python).
+
+Status: built (2026-11-29). The guide page is [guide/state.md](guide/state.md),
+the numbers are in [perf-log.md](perf-log.md). Open: a native widget as a
+reader of a signal (a widget binds a property today); following single fields
+of a list in list functions; the Swift sugar is not compiled on Linux.

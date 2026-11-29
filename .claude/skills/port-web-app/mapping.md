@@ -9,14 +9,22 @@ The parity matrix [docs/parity.md](../../../docs/parity.md) has the full lists w
 | a component that shows props | a markup `<component>` with `props` | [components.md](../../../docs/guide/components.md) |
 | a callback prop (`onToggle`) | an action of the component (`actions="toggle"`, sent with `on-click="@toggle"`) | [components.md](../../../docs/guide/components.md#actions) |
 | `children`, named children | `<slot>`, `<slot name="..">` | [components.md](../../../docs/guide/components.md#slots) |
-| `useState`, a store (redux, zustand) | fields of your own struct; `show` sets the data | the region `state` of `crates/renderfi/examples/guide_port.rs` |
-| a render | `ui.set_data(path, value)` and `ui.set_list(path, rows)`: only bound properties change | [markup.md](../../../docs/guide/markup.md#data-binding) |
-| `list.map(item => <Row key=.. />)` | `<repeat each={list}>` with `Row::new(key)` | [markup.md](../../../docs/guide/markup.md#data-binding) |
+| `useState` in one component | `state=` of the component | [state.md](../../../docs/guide/state.md#state-of-a-component) |
+| `useState` shared, a store (redux, zustand) | signals by path; code writes them with `ui.set_data` and `ui.set_list` | [state.md](../../../docs/guide/state.md), the region `state` of `crates/renderfi/examples/guide_port.rs` |
+| `useMemo`, `useCallback`, dependency arrays | delete them: write the expression, or `ui.set_computed` | [state.md](../../../docs/guide/state.md#derived-values-and-computed-signals) |
+| `useEffect` that sets state from other state | delete it: a derived value (an expression, a computed signal) | [state.md](../../../docs/guide/state.md#watches-work-outside-the-ui) |
+| `useEffect` that does I/O | a watch (`ui.watch`), or the action that caused the change | [state.md](../../../docs/guide/state.md#watches-work-outside-the-ui) |
+| a render | nothing: a write of a signal changes its readers | [state.md](../../../docs/guide/state.md#reading-and-writing) |
+| JSX expressions (`{a ? b : c}`, `{n + 1}`, `{list.length}`) | the same in braces (a strict subset of JavaScript) | [state.md](../../../docs/guide/state.md#expressions) |
+| `list.map(item => <Row key=.. />)` | `<repeat each={list}>` with `Row::new(key)` | [state.md](../../../docs/guide/state.md#lists) |
+| a controlled input (`value`, `onChange`) | `text={bind path}` | [state.md](../../../docs/guide/state.md#two-way-binding) |
+| `className={clsx(...)}`, `style={{'--x': v}}` | `class={["a", cond && "b"]}`, `--x={v}` | [state.md](../../../docs/guide/state.md#expressions) |
 | a long list (react-window) | `<repeat row-height="..">` in a scroll box, or the data-grid | [cookbook.md](../../../docs/guide/cookbook.md#a-very-long-list) |
 | `onClick={() => ...}` | `on-click="name"`; the app handles the action | [markup.md](../../../docs/guide/markup.md#events-and-actions) |
-| `useEffect` that loads data | start a request when the screen is shown; the answer comes back on the UI thread | [networking.md](../../../docs/guide/networking.md#requests-in-the-event-loop) |
+| `useEffect` that loads data | start a request when the screen is shown; the answer comes back on the UI thread and writes signals | [networking.md](../../../docs/guide/networking.md#requests-in-the-event-loop) |
 | `useRef` to a DOM node | `ui.find(id)` gives the node | [markup.md](../../../docs/guide/markup.md#the-same-tree-in-code) |
-| a conditional (`cond && <X/>`) | a class or the `hidden` attribute from data, or add and remove the node in code | [markup.md](../../../docs/guide/markup.md#data-binding) |
+| a conditional (`cond && <X/>`) | `<show when={cond}>` | [state.md](../../../docs/guide/state.md#parts-that-are-there-or-not) |
+| a context | a shared signal path or a prop of kind `bind`; `env.dark`, `env.width`, `env.locale` for the system | [state.md](../../../docs/guide/state.md#the-environment) |
 | a context for the theme | CSS variables on `:root`, one stylesheet per theme | [themes-and-languages.md](../../../docs/guide/themes-and-languages.md) |
 | a portal for a dialog or a menu | the `dialog`, menu and tooltip widgets | [widgets.md](../../../docs/guide/widgets.md#dialog) |
 | a router | not in renderfi: keep the screen in your state and show one screen box. Write a gap when the app needs history | [parity.md](../../../docs/parity.md) |

@@ -1,6 +1,6 @@
 # Reactive state: signals in the core
 
-Status: **approved, being built**. The decisions on the open questions are in part 9. 2026-11-29.
+Status: **built** (2026-11-29). The decisions on the open questions are in part 9, and what was built differently is in part 10. The guide page is [../guide/state.md](../guide/state.md).
 
 ## The question and the answer
 
@@ -479,6 +479,19 @@ More rules, from the same review:
 - **The expression language is a strict subset of JavaScript.** Every expression that is valid here means the same in JavaScript (with the built-ins as functions). So the calls `len`, `count` and the others are functions, and there is no `bind` or other new operator inside an expression (`{bind path}` is a form of the attribute, not an expression).
 - **Tools show signals.** The tree text dump, the inspector and rf-inspect list the signals, their values and their readers (who depends on what), so a person or an agent can see why something did or did not update.
 - **One concept per need.** There is no second way to do the same thing, unless it is the web's way.
+
+## 10. What was built differently
+
+- `Ui::set_computed(path, expression)`, not `ui.computed`: `Ui::computed` is the computed style of a node.
+- `ui.bind(node, prop, text)` takes the text that markup writes between the braces (a path, an expression, `bind path`), not a `Binding` enum. The C function `rfBindProperty` takes the same text.
+- `rfCreateWatch` takes the callback and its user data as parameters (not in `RfWatchInfo`), so every binding generator makes the closure form from the marks. `rfDumpSignals` was added.
+- A computed signal is stale from the write (not from the flush), so a read between a write and an update is true without a flush.
+- The built-in functions are a fixed set with no `t`, `fmt_number` and `fmt_date`: texts of a language are `text-key` with `text-args`, which have the formats.
+- `<show>` has no `keep`: to keep the state of a part, hide it with a class. Inside a component template a `<show>` hides its children (they are part of the prototype), so a slot can be inside it.
+- An `on-*` attribute with `path = value` in braces is a handler; any other value in braces binds the name of the action (`on-click={item.open}`), as before.
+- CSS variable bindings are `--name={expression}` on the node's own style. For this, a node's own style can hold custom properties (`style="--x: 3px"`, `Ui::set_css_var`), inherited like the web.
+- Widget pools that show another row in the same nodes use `Ui::set_data_now`, which sets plain bindings at once and gives back the errors.
+- Not built: a native widget as a reader of a signal by reading it in a callback (a widget binds a property); `RF_STORE_VIEW_RECORD` is built, `todos.length` is `len(todos)` or `todos.length` in an expression.
 
 ## Steps to build it
 

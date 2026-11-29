@@ -63,8 +63,10 @@ Everything inside `<component>` but `<style>` is the template. It is built **onc
 </box>
 ```
 
-- A brace pair that does not name a prop is plain text.
+- In a quoted attribute value, a brace pair that does not name a prop is plain text. In text content and in `attr={...}`, braces are bindings as everywhere: a prop, a state, a [signal](state.md), or an expression over them (`{size > 1000 ? "big" : "small"}`).
 - `attr={name}` works too. `attr={a.path}` that is not a prop is a [data binding](markup.md#data-binding), as everywhere.
+- A component can have **state** of its own (`state="open:bool=false"`), props of kind **bind** that read and write a signal of the page (`props="value:bind"`), and handlers that write them (`on-click={open = !open}`). See [state of a component](state.md#state-of-a-component).
+- `style="--gap: {gap}px"` and `--gap="{gap}px"` set a custom property on a node of the template from a prop.
 - When a prop changes (from code, a data binding, the C API, a transaction), only the nodes that show it change, and the next frame lays out only those.
 - Not inside a template yet: `<repeat>` and `<include>` (put them in a slot), and a component that uses itself.
 

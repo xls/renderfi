@@ -578,9 +578,8 @@ fn prefix_and_expression_watches_and_the_queue() {
     ui.set_data("formless", 1);
     ui.set_data("cart.total", 50);
     ui.flush_signals();
-    let mut got = seen.lock().unwrap().clone();
-    got.sort();
-    assert_eq!(got, ["form.agree", "form.name"], "the expression did not change: false before and after");
+    let got = seen.lock().unwrap().clone();
+    assert!(got.len() == 1 && got[0].starts_with("form."), "a prefix watch is told once per frame, and the expression did not change (false before and after): {got:?}");
     ui.set_data("cart.total", 150);
     ui.flush_signals();
     assert_eq!(seen.lock().unwrap().last().map(String::as_str), Some("big=Bool(true)"));

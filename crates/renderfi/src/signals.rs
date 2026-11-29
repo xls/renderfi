@@ -127,7 +127,9 @@ struct Bound {
 pub enum Watch {
     /// One signal: `cart.count`.
     Path(String),
-    /// Every signal below a path: `form` hears `form.name` and `form.agree`.
+    /// Every signal below a path: `form` hears `form.name` and `form.agree`,
+    /// `todos` hears the list and the fields of its rows. It is told once
+    /// per frame, with one of the signals that changed.
     Prefix(String),
     /// The value of an expression: `cart.total > 100`.
     Expr(String),
@@ -1148,6 +1150,7 @@ impl Ui {
         let mut binds: Vec<u32> = Vec::new();
         let mut lists: Vec<Sid> = Vec::new();
         let mut watches: Vec<(u32, Sid)> = Vec::new();
+        let mut prefix_hits: Vec<u32> = Vec::new();
         // 1. mark the readers of what was written, through computed signals
         while let Some(s) = work.pop() {
             let sig = &mut self.signals.sigs[s as usize];
@@ -1191,9 +1194,12 @@ impl Ui {
             if self.signals.prefix_watches > 0 {
                 let path = &self.signals.sigs[s as usize].path;
                 for w in self.signals.watches.iter().flatten() {
+                    // (one call per round for a prefix watch, with the first changed signal)
                     if let Watch::Prefix(p) = &w.what
                         && path.strip_prefix(p.as_str()).is_some_and(|r| r.is_empty() || r.starts_with('.'))
+                        && !prefix_hits.contains(&w.id)
                     {
+                        prefix_hits.push(w.id);
                         watches.push((w.id, s));
                     }
                 }

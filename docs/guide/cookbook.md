@@ -1621,7 +1621,7 @@ pub fn knob_action(ui: &mut Ui, a: &renderfi::Action, start: &mut f32) {
 
 ### Work on a background thread
 
-A worker sends data with `DataSender` and nodes with a `Transaction`. The UI thread applies them at the next update. The `wake` function wakes a sleeping event loop. Picture: `worker`.
+A worker writes signals with a `SignalSender` and makes nodes with a `Transaction`. The UI thread applies them at the next update. The `wake` function wakes a sleeping event loop. Picture: `worker`.
 
 ```rust
 // from: crates/renderfi/examples/guide_data.rs#worker

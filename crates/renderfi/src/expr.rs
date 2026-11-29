@@ -969,8 +969,9 @@ fn binary(op: Op, a: &Value, b: &Value) -> Option<Value> {
         Op::Div | Op::Rem => {
             let (x, y) = (number(a)?, number(b)?);
             let r = if op == Op::Div { x / y } else { x % y };
-            // (a division by zero has no number as its result)
-            r.is_finite().then(|| num(r))
+            // (a division by zero has no number as its result: null, and
+            // no warning, because signals with no value yet are 0)
+            Some(if r.is_finite() { num(r) } else { Value::Null })
         }
         Op::Eq => Some(Value::Bool(loose_eq(a, b))),
         Op::Ne => Some(Value::Bool(!loose_eq(a, b))),
