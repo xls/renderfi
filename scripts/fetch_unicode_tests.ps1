@@ -6,6 +6,7 @@
 #
 # The files go to third_party/unicode/ (ignored by git). For a new Unicode
 # version, change $Version and the two checksums, here and in the .sh file.
+Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
 
 $Version = "18.0.0"
