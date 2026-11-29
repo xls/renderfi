@@ -300,7 +300,7 @@ fn checker(width: u32, height: u32, a: u32, b: u32, fade: bool) -> Arc<Texture3d
         let alpha = if fade { 255 - y * 200 / height.max(1) } else { 255 };
         alpha << 24 | color
     };
-    Arc::new(Texture3d { width, height, pixels: (0..height).flat_map(|y| (0..width).map(move |x| texel(x, y))).collect() })
+    Arc::new(Texture3d::new(width, height, (0..height).flat_map(|y| (0..width).map(move |x| texel(x, y))).collect()))
 }
 
 #[test]

@@ -13,8 +13,11 @@ use crate::scene3d::AMBIENT;
 use {
     crate::fatmap::Surface,
     crate::gpu::TextureCache,
-    crate::mesh3d::{ClipVertex, MeshPush, expand_indices, expand_vertices, vertex_stage},
-    crate::scene3d::{Cull, DrawStyle, Scene3d, Texture3d},
+    crate::mesh3d::{
+        ClipVertex, MAT_ALPHA_MASK, MAT_BASE_MAP, MAT_EMISSIVE_MAP, MAT_MR_MAP, MAT_NORMAL_MAP, MAT_OCCLUSION_MAP, MaterialLights, MaterialPixel, MaterialUniforms, MeshPush, PrimitiveKind,
+        expand_indices, expand_vertices, shade_material, vertex_stage,
+    },
+    crate::scene3d::{Cull, DrawStyle, MATERIAL_MAPS, Material3d, Primitive, Scene3d, Shade, Texture3d, Wrap},
     fatmap_sys as fm,
     std::sync::Arc,
 };
@@ -241,6 +244,22 @@ pub struct Soft3d {
     /// fatmap's copies of the textures of the draws. One is freed when the
     /// app dropped the texture and a later `render` did not use it.
     textures: TextureCache<*mut fm::fm3d_texture>,
+    /// The vertices of the draw call at work when it has a material.
+    material_vertices: Vec<MaterialVertex>,
+    /// The program fatmap has now: the plain one, or the one of materials
+    /// with or without dropped pixels.
+    program: Program,
+}
+
+/// The programs of [`Soft3d`].
+#[cfg(all(feature = "cpu-renderer", not(target_arch = "wasm32")))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Program {
+    /// The vertex stage in Rust ([`vertex_stage`]), fatmap's fixed
+    /// fragment stage (the texture times the color).
+    Plain,
+    /// The fragment stage of materials; `discards`: it may drop pixels.
+    Material { discards: bool },
 }
 
 #[cfg(all(feature = "cpu-renderer", not(target_arch = "wasm32")))]
@@ -266,6 +285,124 @@ unsafe extern "C" fn copy_clip_vertices(io: *const fm::fm3d_vs_io) {
     }
 }
 
+/// A vertex of a draw with a material, after the vertex stage: the clip
+/// space position, then the varyings u v, the mesh's position and normal.
+#[cfg(all(feature = "cpu-renderer", not(target_arch = "wasm32")))]
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+struct MaterialVertex {
+    position: [f32; 4],
+    uv: [f32; 2],
+    mesh_position: [f32; 3],
+    mesh_normal: [f32; 3],
+}
+
+#[cfg(all(feature = "cpu-renderer", not(target_arch = "wasm32")))]
+const MATERIAL_VARYINGS: usize = 8;
+
+/// The uniforms of a draw with a material on the CPU.
+#[cfg(all(feature = "cpu-renderer", not(target_arch = "wasm32")))]
+#[derive(Clone, Copy, Debug)]
+struct MaterialDraw {
+    lights: MaterialLights,
+    material: MaterialUniforms,
+}
+
+#[cfg(all(feature = "cpu-renderer", not(target_arch = "wasm32")))]
+/// fatmap's vertex stage for draws with a material: copy the position and
+/// the eight varyings of [`MaterialVertex`].
+unsafe extern "C" fn copy_material_vertices(io: *const fm::fm3d_vs_io) {
+    const POSITION: usize = 4;
+    const _: () = assert!(size_of::<MaterialVertex>() == (POSITION + MATERIAL_VARYINGS) * 4);
+    unsafe {
+        let io = &*io;
+        let vertices = std::slice::from_raw_parts(io.vertices as *const MaterialVertex, io.count as usize);
+        for (i, v) in vertices.iter().enumerate() {
+            let at = i * io.out_stride as usize;
+            let v = (v as *const MaterialVertex).cast::<f32>();
+            std::ptr::copy_nonoverlapping(v, io.pos.add(at), POSITION);
+            std::ptr::copy_nonoverlapping(v.add(POSITION), io.varyings.add(at), MATERIAL_VARYINGS);
+        }
+    }
+}
+
+#[cfg(all(feature = "cpu-renderer", not(target_arch = "wasm32")))]
+/// fatmap's fragment stage for draws with a material: one batch of two
+/// rows of 32 pixels. The maps are read for the whole batch (structure of
+/// arrays), then [`shade_material`] runs per pixel. The changes between
+/// pixels come from the 2 x 2 quads, like dFdx and dFdy on a GPU.
+unsafe extern "C" fn material_fragments(io: *const fm::fm3d_fs_io) {
+    const N: usize = fm::FM3D_BATCH_PIXELS;
+    const COLS: usize = N / 2;
+    unsafe {
+        let io = &*io;
+        let draw = std::ptr::read_unaligned(io.uniforms as *const MaterialDraw);
+        let varying = |k: usize| std::slice::from_raw_parts(*io.varyings.add(k), N);
+        let (u, v) = (varying(0), varying(1));
+        let position = [varying(2), varying(3), varying(4)];
+        let normal = [varying(5), varying(6), varying(7)];
+        let cols = (io.cols.max(0) as usize).min(COLS);
+        let mask = std::slice::from_raw_parts_mut(io.mask, N);
+        let out: [&mut [f32]; 4] = std::array::from_fn(|c| std::slice::from_raw_parts_mut(io.out[c], N));
+        // the texture coordinates of the batch; 0 past the columns, where they may be anything
+        let (mut us, mut vs) = ([0.0f32; N], [0.0f32; N]);
+        for row in 0..2 {
+            for col in 0..cols {
+                let i = row * COLS + col;
+                (us[i], vs[i]) = (u[i], v[i]);
+            }
+        }
+        // the maps: r g b a per map and pixel (white for a map that is not there)
+        let mut texels = [[[1.0f32; N]; 4]; MATERIAL_MAPS];
+        let bits = [MAT_BASE_MAP, MAT_MR_MAP, MAT_NORMAL_MAP, MAT_OCCLUSION_MAP, MAT_EMISSIVE_MAP];
+        for (unit, bit) in bits.into_iter().enumerate() {
+            let texture = *io.textures.add(unit);
+            if draw.material.flags & bit == 0 || texture.is_null() {
+                continue;
+            }
+            let [r, g, b, a] = &mut texels[unit];
+            fm::fm3d_sample(texture, io.samplers.add(unit), us.as_ptr(), vs.as_ptr(), N as i32, r.as_mut_ptr(), g.as_mut_ptr(), b.as_mut_ptr(), a.as_mut_ptr());
+        }
+        // the changes one pixel right (inside the quad) and one pixel down
+        let ddx = |a: &[f32], i: usize| a[i | 1] - a[i & !1];
+        let ddy = |a: &[f32], i: usize| a[(i & 31) + 32] - a[i & 31];
+        let back_facing = io.back_facing != 0;
+        for row in 0..2 {
+            for col in 0..cols {
+                let i = row * COLS + col;
+                if mask[i] == 0 {
+                    continue;
+                }
+                let pixel = MaterialPixel {
+                    normal: [normal[0][i], normal[1][i], normal[2][i]],
+                    dp_dx: [ddx(position[0], i), ddx(position[1], i), ddx(position[2], i)],
+                    dp_dy: [ddy(position[0], i), ddy(position[1], i), ddy(position[2], i)],
+                    duv_dx: [ddx(u, i), ddx(v, i)],
+                    duv_dy: [ddy(u, i), ddy(v, i)],
+                    back_facing,
+                    texels: std::array::from_fn(|m| [texels[m][0][i], texels[m][1][i], texels[m][2][i], texels[m][3][i]]),
+                };
+                match shade_material(&draw.lights, &draw.material, &pixel) {
+                    Some(color) => (0..4).for_each(|c| out[c][i] = color[c]),
+                    None => mask[i] = 0,
+                }
+            }
+        }
+    }
+}
+
+/// fatmap's sampler for a texture: its wraps and its filter.
+#[cfg(all(feature = "cpu-renderer", not(target_arch = "wasm32")))]
+fn sampler_of(texture: &Texture3d) -> fm::fm3d_sampler {
+    let wrap = |w: Wrap| match w {
+        Wrap::Repeat => fm::FM_WRAP_REPEAT,
+        Wrap::Clamp => fm::FM_WRAP_CLAMP,
+        Wrap::Mirror => fm::FM_WRAP_MIRROR,
+    };
+    let filter = if texture.nearest { fm::FM3D_FILTER_NEAREST } else { fm::FM3D_FILTER_BILINEAR };
+    fm::fm3d_sampler { filter, wrap_u: wrap(texture.wrap[0]), wrap_v: wrap(texture.wrap[1]), ..Default::default() }
+}
+
 #[cfg(all(feature = "cpu-renderer", not(target_arch = "wasm32")))]
 impl Soft3d {
     pub fn new(width: u32, height: u32) -> Soft3d {
@@ -274,14 +411,69 @@ impl Soft3d {
         assert!(!depth.is_null(), "out of memory");
         let ctx = unsafe { fm::fm3d_create() };
         assert!(!ctx.is_null(), "out of memory");
-        let mut s = Soft3d { ctx, color, depth, msaa: 1, camera: Scene3d::default(), vertices: Vec::new(), textures: TextureCache::default() };
-        let program = fm::fm3d_program { vs: Some(copy_clip_vertices), nvaryings: 6, ..Default::default() };
-        unsafe {
-            fm::fm3d_set_program(ctx, &program);
-            fm::fm3d_set_clip_depth(ctx, fm::FM3D_DEPTH_ZERO_ONE);
-        }
+        let mut s = Soft3d {
+            ctx,
+            color,
+            depth,
+            msaa: 1,
+            camera: Scene3d::default(),
+            vertices: Vec::new(),
+            textures: TextureCache::default(),
+            material_vertices: Vec::new(),
+            program: Program::Material { discards: true },
+        };
+        s.use_program(Program::Plain);
+        unsafe { fm::fm3d_set_clip_depth(ctx, fm::FM3D_DEPTH_ZERO_ONE) };
         s.bind();
         s
+    }
+
+    /// Give fatmap `program` if it has another one.
+    fn use_program(&mut self, program: Program) {
+        if self.program == program {
+            return;
+        }
+        let made = match program {
+            Program::Plain => fm::fm3d_program { vs: Some(copy_clip_vertices), nvaryings: 6, ..Default::default() },
+            Program::Material { discards } => fm::fm3d_program {
+                vs: Some(copy_material_vertices),
+                fs: Some(material_fragments),
+                nvaryings: MATERIAL_VARYINGS as i32,
+                discards: discards as i32,
+                ..Default::default()
+            },
+        };
+        unsafe { fm::fm3d_set_program(self.ctx, &made) };
+        self.program = program;
+    }
+
+    /// fatmap's copy of `texture`: made the first time it is drawn. Null
+    /// when it could not be made.
+    fn texture(&mut self, texture: &Arc<Texture3d>) -> *mut fm::fm3d_texture {
+        let made = self.textures.get(texture, (), || {
+            let mut image = Surface::new(texture.width, texture.height);
+            let (pixels, stride) = image.pixels_mut();
+            for (row, texels) in pixels.chunks_mut(stride as usize).zip(texture.premultiplied().chunks(texture.width as usize)) {
+                row[..texels.len()].copy_from_slice(texels);
+            }
+            let copy = unsafe { fm::fm3d_texture_create(image.raw(), 0) };
+            if copy.is_null() { Err(()) } else { Ok(copy) }
+        });
+        made.map_or(std::ptr::null_mut(), |index| *self.textures.value(index))
+    }
+
+    /// Set the culling and depth states of `style`.
+    fn set_state(&mut self, style: &DrawStyle) {
+        let state = style.state();
+        let cull = match state.cull {
+            Cull::None => fm::FM3D_CULL_NONE,
+            Cull::Back => fm::FM3D_CULL_BACK,
+            Cull::Front => fm::FM3D_CULL_FRONT,
+        };
+        unsafe {
+            fm::fm3d_set_cull(self.ctx, cull, fm::FM3D_FRONT_CCW);
+            fm::fm3d_set_depth_test(self.ctx, if state.depth_test { fm::FM3D_LEQUAL } else { fm::FM3D_ALWAYS }, state.depth_write as i32);
+        }
     }
 
     fn bind(&mut self) {
@@ -347,38 +539,56 @@ impl Soft3d {
 
     /// [`Soft3d::draw_styled`] with a base color texture (`Draw3d::texture`).
     pub fn draw_textured(&mut self, mesh: &Mesh, model: &Mat4, color: u32, style: &DrawStyle, texture: Option<&Arc<Texture3d>>) {
-        // fatmap's copy of the texture: made the first time it is drawn
-        let texture = style.base_texture(texture).map(|texture| {
-            let made = self.textures.get(texture, (), || {
-                let mut image = Surface::new(texture.width, texture.height);
-                let (pixels, stride) = image.pixels_mut();
-                for (row, texels) in pixels.chunks_mut(stride as usize).zip(texture.premultiplied().chunks(texture.width as usize)) {
-                    row[..texels.len()].copy_from_slice(texels);
-                }
-                let copy = unsafe { fm::fm3d_texture_create(image.raw(), 0) };
-                if copy.is_null() { Err(()) } else { Ok(copy) }
-            });
-            made.map_or(std::ptr::null_mut(), |index| *self.textures.value(index))
-        });
-        // smoothed between texels, repeated outside 0..1: as the GPU reads it
-        let sampler = fm::fm3d_sampler { filter: fm::FM3D_FILTER_BILINEAR, wrap_u: fm::FM_WRAP_REPEAT, wrap_v: fm::FM_WRAP_REPEAT, ..Default::default() };
-        unsafe { fm::fm3d_set_texture(self.ctx, texture.unwrap_or(std::ptr::null_mut()), &sampler) };
+        // fatmap's copy of the texture, read as the texture says (like the GPU)
+        let (texture, sampler) = match style.base_texture(texture) {
+            Some(texture) => (self.texture(texture), sampler_of(texture)),
+            None => (std::ptr::null_mut(), fm::fm3d_sampler::default()),
+        };
+        self.use_program(Program::Plain);
+        unsafe { fm::fm3d_set_texture(self.ctx, texture, &sampler) };
         let push = MeshPush::with(&self.camera, model, color, style, self.size());
         let kind = style.primitive.kind();
         self.vertices.clear();
         expand_vertices(mesh, kind, |v| self.vertices.push(vertex_stage(&push, &v)));
         let indices = expand_indices(mesh, kind);
+        self.set_state(style);
         // an index past the vertices: fatmap skips the draw
-        let state = style.state();
-        let cull = match state.cull {
-            Cull::None => fm::FM3D_CULL_NONE,
-            Cull::Back => fm::FM3D_CULL_BACK,
-            Cull::Front => fm::FM3D_CULL_FRONT,
-        };
         unsafe {
-            fm::fm3d_set_cull(self.ctx, cull, fm::FM3D_FRONT_CCW);
-            fm::fm3d_set_depth_test(self.ctx, if state.depth_test { fm::FM3D_LEQUAL } else { fm::FM3D_ALWAYS }, state.depth_write as i32);
             fm::fm3d_draw_vertices(self.ctx, self.vertices.as_ptr().cast(), size_of::<ClipVertex>() as i32, self.vertices.len() as i32, indices.as_ptr(), indices.len() as i32);
+        }
+    }
+
+    /// Draw a mesh with a material lit per pixel (`Draw3d::material`).
+    /// Lines, points and inflated outlines ignore the material: they are
+    /// drawn in its `Material3d::plain_color`.
+    pub fn draw_material(&mut self, mesh: &Mesh, model: &Mat4, style: &DrawStyle, material: &Material3d) {
+        if style.primitive != Primitive::Triangles || style.inflate != 0.0 {
+            self.draw_styled(mesh, model, material.plain_color(), style);
+            return;
+        }
+        // the maps, one texture unit each
+        let maps = material.maps();
+        for (unit, map) in maps.into_iter().enumerate() {
+            let (texture, sampler) = match map {
+                Some(map) => (self.texture(map), sampler_of(map)),
+                None => (std::ptr::null_mut(), fm::fm3d_sampler::default()),
+            };
+            unsafe { fm::fm3d_set_texture_unit(self.ctx, unit as i32, texture, &sampler) };
+        }
+        let uniforms = MaterialUniforms::new(material);
+        self.use_program(Program::Material { discards: uniforms.flags & MAT_ALPHA_MASK != 0 });
+        let push = MeshPush::with(&self.camera, model, 0xFFFF_FFFF, &DrawStyle { shade: Shade::Studio, ..*style }, self.size());
+        let draw = MaterialDraw { lights: MaterialLights::new(&push), material: uniforms };
+        unsafe { fm::fm3d_set_uniforms(self.ctx, (&raw const draw).cast(), size_of::<MaterialDraw>()) };
+        self.material_vertices.clear();
+        expand_vertices(mesh, PrimitiveKind::Triangles, |v| {
+            let clip = vertex_stage(&push, &v);
+            self.material_vertices.push(MaterialVertex { position: clip.position, uv: v.uv, mesh_position: v.position, mesh_normal: v.normal });
+        });
+        self.set_state(style);
+        let (vertices, indices) = (&self.material_vertices, &mesh.indices);
+        unsafe {
+            fm::fm3d_draw_vertices(self.ctx, vertices.as_ptr().cast(), size_of::<MaterialVertex>() as i32, vertices.len() as i32, indices.as_ptr(), indices.len() as i32);
         }
     }
 
@@ -391,7 +601,10 @@ impl Soft3d {
         (self.camera.light, self.camera.light_in_view, self.camera.ambient) = (scene.light, scene.light_in_view, scene.ambient);
         self.textures.begin_frame(0, |texture| unsafe { fm::fm3d_texture_release(*texture) });
         for d in &scene.draws {
-            self.draw_textured(&d.mesh, &d.model, d.color, &d.style, d.texture.as_ref());
+            match d.material() {
+                Some(material) => self.draw_material(&d.mesh, &d.model, &d.style, material),
+                None => self.draw_textured(&d.mesh, &d.model, d.color, &d.style, d.base_texture()),
+            }
         }
     }
 
@@ -759,7 +972,7 @@ mod tests {
     fn a_texture_colors_a_mesh_and_repeats() {
         // 2 x 2 texels: red, green / blue, half transparent white
         let (red, green, blue) = (0xFFFF_0000, 0xFF00_FF00, 0xFF00_00FF);
-        let texture = Arc::new(Texture3d { width: 2, height: 2, pixels: vec![red, green, blue, 0x80FF_FFFF] });
+        let texture = Arc::new(Texture3d::new(2, 2, vec![red, green, blue, 0x80FF_FFFF]));
         // A square, 40 pixels wide from pixel 12. The texture is on it twice
         // each way: one texel is 10 pixels. 0, 0 is at the top left.
         let mut quad = (*square(1.0, 0.0)).clone();
@@ -805,7 +1018,7 @@ mod tests {
         lines.draw_textured(&segment([-1.0, 0.0, 0.0], [1.0, 0.0, 0.0]), IDENTITY4, 0xFFFF_FFFF, DrawStyle::lines(4.0), &texture);
         assert_eq!(at(&picture(&lines), 32, 32), 0xFFFF_FFFF);
         drop(lines);
-        let broken = Arc::new(Texture3d { width: 2, height: 2, pixels: vec![red] });
+        let broken = Arc::new(Texture3d::new(2, 2, vec![red]));
         let mut plain = camera(true);
         plain.draw_textured(&quad, IDENTITY4, 0xFF12_3456, DrawStyle::flat(), &broken);
         assert_eq!(at(&picture(&plain), 17, 17), 0xFF12_3456);
@@ -826,6 +1039,286 @@ mod tests {
         assert!(held.upgrade().is_some(), "only a frame frees it");
         r.render(&scene);
         assert!(held.upgrade().is_none(), "the renderer let go of it");
+    }
+
+    // ---- materials ----------------------------------------------------------------
+
+    use crate::mesh3d::{MaterialLights, MaterialPixel, MaterialUniforms, shade_material};
+    use crate::scene3d::{AlphaMode3d, Material3d, Wrap, srgb_to_linear};
+
+    /// The square of `square(1.0, 0.0)` with texture coordinates: u from
+    /// left to right, v from top to bottom, both from `from` to `to`. With
+    /// the orthographic camera it covers the pixels 12..52 each way.
+    fn uv_square(from: f32, to: f32) -> Arc<Mesh> {
+        let mut quad = (*square(1.0, 0.0)).clone();
+        quad.uvs = vec![[from, to], [to, to], [to, from], [from, from]];
+        Arc::new(quad)
+    }
+
+    /// A texture of `width x height` texels, read without smoothing.
+    fn nearest(width: u32, height: u32, pixels: Vec<u32>) -> Arc<Texture3d> {
+        Arc::new(Texture3d { nearest: true, ..Texture3d::new(width, height, pixels) })
+    }
+
+    /// The orthographic camera with the light along `light` (in the world,
+    /// which is also the view here) and the ambient color `ambient`.
+    fn lit_scene(light: [f32; 3], ambient: u32) -> Scene3d {
+        let mut scene = camera(true);
+        (scene.light, scene.ambient) = (light, ambient);
+        scene
+    }
+
+    /// The picture of `material` on the square, in `scene`.
+    fn material_picture(mut scene: Scene3d, mesh: &Arc<Mesh>, material: Material3d) -> Vec<u32> {
+        scene.draw_material(mesh, IDENTITY4, DrawStyle::default(), &Arc::new(material));
+        picture(&scene)
+    }
+
+    fn channels(p: u32) -> [u32; 4] {
+        [(p >> 16) & 0xFF, (p >> 8) & 0xFF, p & 0xFF, p >> 24]
+    }
+
+    /// The sum of r g b: how bright a pixel is.
+    fn brightness_of(p: u32) -> u32 {
+        let [r, g, b, _] = channels(p);
+        r + g + b
+    }
+
+    /// `p` and `want` differ by at most `most` in every channel.
+    fn assert_near(p: u32, want: u32, most: u32, what: &str) {
+        let (a, b) = (channels(p), channels(want));
+        assert!((0..4).all(|c| a[c].abs_diff(b[c]) <= most), "{what}: {p:#010x}, not {want:#010x}");
+    }
+
+    /// A material that only glows: black metal (it reflects nothing), so
+    /// the pixel is exactly the emissive light.
+    fn glowing() -> Material3d {
+        Material3d { base_color: [0.0, 0.0, 0.0, 1.0], metallic: 1.0, emissive: [1.0; 3], ..Material3d::default() }
+    }
+
+    #[test]
+    fn srgb_curves_are_exact_and_inverse() {
+        assert_eq!(srgb_to_linear(0.0), 0.0);
+        assert!((srgb_to_linear(1.0) - 1.0).abs() < 1e-6);
+        assert!((srgb_to_linear(0.5) - 0.214_041).abs() < 1e-5);
+        for i in 0..=255 {
+            let c = i as f32 / 255.0;
+            assert!((crate::scene3d::linear_to_srgb(srgb_to_linear(c)) - c).abs() < 1e-5, "{i}");
+        }
+    }
+
+    #[test]
+    fn emissive_light_in_a_dark_scene_gives_back_the_texel() {
+        // no ambient light, the key light from behind: only the glow is seen
+        let dark = lit_scene([0.0, 0.0, 1.0], 0);
+        let texels = vec![0xFF80_4020, 0xFF10_C0F0, 0xFFFF_FFFF, 0xFF03_0201];
+        let map = nearest(2, 2, texels.clone());
+        let px = material_picture(dark.clone(), &uv_square(0.0, 1.0), Material3d { emissive_map: Some(map), ..glowing() });
+        // sRGB to linear and back: the texel again
+        for (x, y, texel) in [(20, 20, texels[0]), (44, 20, texels[1]), (20, 44, texels[2]), (44, 44, texels[3])] {
+            assert_near(at(&px, x, y), texel, 1, &format!("{x},{y}"));
+        }
+        // the factor scales the light (in linear light)
+        let px = material_picture(dark.clone(), &uv_square(0.0, 1.0), Material3d { emissive: [0.214_041, 0.0, 0.0], ..glowing() });
+        assert_near(at(&px, 32, 32), 0xFF80_0000, 1, "half red");
+        // without emissive light the black metal is black
+        let px = material_picture(dark, &uv_square(0.0, 1.0), Material3d { emissive: [0.0; 3], ..glowing() });
+        assert_eq!(at(&px, 32, 32), BLACK);
+    }
+
+    #[test]
+    fn a_base_map_is_lit_by_the_formula() {
+        // the key light along the view, some ambient light
+        let scene = lit_scene([0.0, 0.0, -1.0], 0x0030_2010);
+        let texel = 0xFF80_40C0;
+        let map = Arc::new(Texture3d::new(1, 1, vec![texel]));
+        let material = Material3d { base_color: [0.9, 1.0, 0.8, 1.0], base_map: Some(map), roughness: 0.6, ..Material3d::default() };
+        let px = material_picture(scene.clone(), &uv_square(0.0, 1.0), material.clone());
+        // the formula, for a normal towards the viewer
+        let push = MeshPush::with(&scene, &IDENTITY4, 0xFFFF_FFFF, &DrawStyle { shade: Shade::Studio, ..DrawStyle::default() }, (SIZE, SIZE));
+        let t = channels(texel).map(|c| c as f32 / 255.0);
+        let mut pixel = MaterialPixel { normal: [0.0, 0.0, 1.0], ..MaterialPixel::default() };
+        pixel.texels[0] = [t[0], t[1], t[2], 1.0];
+        let want = shade_material(&MaterialLights::new(&push), &MaterialUniforms::new(&material), &pixel).unwrap();
+        let byte = |c: f32| (c * 255.0).round() as u32;
+        let want = 0xFF00_0000 | byte(want[0]) << 16 | byte(want[1]) << 8 | byte(want[2]);
+        assert_near(at(&px, 32, 32), want, 1, "the formula");
+        // brighter than the texel: the key and fill light add up to more than 1
+        assert!(brightness_of(at(&px, 32, 32)) > brightness_of(texel));
+        // the light turned away: only the ambient and the fill light are left
+        let px_away = material_picture(lit_scene([0.0, 0.0, 1.0], 0x0030_2010), &uv_square(0.0, 1.0), material);
+        assert!(brightness_of(at(&px_away, 32, 32)) + 100 < brightness_of(at(&px, 32, 32)));
+    }
+
+    #[test]
+    fn a_metallic_roughness_map_changes_the_highlight() {
+        let scene = lit_scene([0.0, 0.0, -1.0], 0);
+        // left: rough; right: smooth (green is the roughness)
+        let map = nearest(2, 1, vec![0xFF00_FF00, 0xFF00_3000]);
+        let material = Material3d { base_color: [0.2, 0.2, 0.2, 1.0], metallic_roughness_map: Some(map), ..Material3d::default() };
+        let px = material_picture(scene.clone(), &uv_square(0.0, 1.0), material.clone());
+        let (rough, smooth) = (at(&px, 20, 32), at(&px, 44, 32));
+        assert!(brightness_of(smooth) > brightness_of(rough) + 150, "{rough:#x} {smooth:#x}");
+        // blue is the metallic part: a red metal reflects red, not white
+        let red = |blue: u32| {
+            let map = Arc::new(Texture3d::new(1, 1, vec![0xFF00_FF00 | blue]));
+            let material = Material3d { base_color: [0.8, 0.05, 0.05, 1.0], metallic: 1.0, metallic_roughness_map: Some(map), ..Material3d::default() };
+            at(&material_picture(scene.clone(), &uv_square(0.0, 1.0), material), 32, 32)
+        };
+        let (plastic, metal) = (channels(red(0)), channels(red(255)));
+        assert!(plastic[1] > metal[1] + 20, "the green of the white highlight: {plastic:?} {metal:?}");
+        assert!(metal[0] > metal[1] * 3, "{metal:?}");
+    }
+
+    #[test]
+    fn a_normal_map_tilts_the_lighting() {
+        // the light comes from the left, then from above
+        let from_left = lit_scene([1.0, 0.0, -1.0], 0);
+        let from_above = lit_scene([0.0, -1.0, -1.0], 0);
+        let flat = nearest(1, 1, vec![0xFF80_80FF]);
+        // left half: the normal leans left (x < 0); right half: right
+        let sideways = nearest(2, 1, vec![0xFF33_80E6, 0xFFCC_80E6]);
+        // top half: the normal leans up (y > 0, glTF: green is up); bottom half: down
+        let upwards = nearest(1, 2, vec![0xFF80_CCE6, 0xFF80_33E6]);
+        let mesh = uv_square(0.0, 1.0);
+        let lit = |scene: &Scene3d, map: &Arc<Texture3d>| material_picture(scene.clone(), &mesh, Material3d { normal_map: Some(map.clone()), ..Material3d::default() });
+        let px = lit(&from_left, &sideways);
+        let (left, right) = (brightness_of(at(&px, 20, 32)), brightness_of(at(&px, 44, 32)));
+        assert!(left > right + 60, "{left} {right}");
+        let px = lit(&from_above, &upwards);
+        let (top, bottom) = (brightness_of(at(&px, 32, 20)), brightness_of(at(&px, 32, 44)));
+        assert!(top > bottom + 60, "{top} {bottom}");
+        // a flat normal map (0.5, 0.5, 1) changes nothing
+        let plain = material_picture(from_left.clone(), &mesh, Material3d::default());
+        let px = lit(&from_left, &flat);
+        assert_near(at(&px, 32, 32), at(&plain, 32, 32), 2, "flat normal map");
+        // the scale 0 takes the bend away
+        let px = material_picture(from_left.clone(), &mesh, Material3d { normal_map: Some(sideways.clone()), normal_scale: 0.0, ..Material3d::default() });
+        assert_near(at(&px, 20, 32), at(&px, 44, 32), 1, "normal scale 0");
+        // Mirrored texture coordinates (u from right to left) turn the
+        // tangent around: the texel that leans to -u is on the right half
+        // now and leans right, away from the light.
+        let mut mirrored = (*mesh).clone();
+        mirrored.uvs = vec![[1.0, 1.0], [0.0, 1.0], [0.0, 0.0], [1.0, 0.0]];
+        let px = material_picture(from_left, &Arc::new(mirrored), Material3d { normal_map: Some(sideways), ..Material3d::default() });
+        assert!(brightness_of(at(&px, 20, 32)) > brightness_of(at(&px, 44, 32)) + 60);
+    }
+
+    #[test]
+    fn occlusion_darkens_the_ambient_light() {
+        // white ambient light, the key light from behind
+        let scene = lit_scene([0.0, 0.0, 1.0], 0x00FF_FFFF);
+        // left: occluded; right: open
+        let map = nearest(2, 1, vec![0xFF00_0000, 0xFFFF_FFFF]);
+        let occluded = |strength: f32| material_picture(scene.clone(), &uv_square(0.0, 1.0), Material3d { occlusion_map: Some(map.clone()), occlusion_strength: strength, ..Material3d::default() });
+        let px = occluded(1.0);
+        let (dark, open) = (brightness_of(at(&px, 20, 32)), brightness_of(at(&px, 44, 32)));
+        assert!(open > dark + 200, "{dark} {open}");
+        // the occlusion does not take the fill light away
+        assert!(dark > 0);
+        // strength 0: no occlusion
+        let px = occluded(0.0);
+        assert_eq!(at(&px, 20, 32), at(&px, 44, 32));
+        // the key light is not occluded
+        let px = material_picture(lit_scene([0.0, 0.0, -1.0], 0), &uv_square(0.0, 1.0), Material3d { occlusion_map: Some(map), ..Material3d::default() });
+        assert_eq!(at(&px, 20, 32), at(&px, 44, 32));
+    }
+
+    #[test]
+    fn alpha_modes_mask_blend_and_ignore() {
+        let scene = lit_scene([0.0, 0.0, -1.0], 0);
+        // left: alpha 0.25; right: alpha 1
+        let map = nearest(2, 1, vec![0x40FF_FFFF, 0xFFFF_FFFF]);
+        let with = |alpha: AlphaMode3d| material_picture(scene.clone(), &uv_square(0.0, 1.0), Material3d { base_map: Some(map.clone()), alpha, ..Material3d::default() });
+        // mask: the left half is not drawn, the right half is opaque
+        let px = with(AlphaMode3d::Mask(0.5));
+        assert_eq!(at(&px, 20, 32), BLACK);
+        assert!(brightness_of(at(&px, 44, 32)) > 600 && at(&px, 44, 32) >> 24 == 0xFF);
+        // a lower cutoff keeps it
+        assert_ne!(at(&with(AlphaMode3d::Mask(0.2)), 20, 32), BLACK);
+        // opaque: alpha does not matter
+        let px = with(AlphaMode3d::Opaque);
+        assert_eq!(at(&px, 20, 32), at(&px, 44, 32));
+        // blend: a quarter of the color over black
+        let px = with(AlphaMode3d::Blend);
+        let (quarter, full) = (channels(at(&px, 20, 32))[0], channels(at(&px, 44, 32))[0]);
+        assert!(quarter.abs_diff(full / 4) <= 2, "{quarter} {full}");
+        // a masked pixel writes no depth: what is drawn later behind it shows
+        let mut scene = scene.clone();
+        let material = Arc::new(Material3d { base_map: Some(map.clone()), alpha: AlphaMode3d::Mask(0.5), ..Material3d::default() });
+        scene.draw_material(&uv_square(0.0, 1.0), IDENTITY4, DrawStyle::default(), &material);
+        scene.draw(&square(1.5, -1.0), IDENTITY4, 0xFF00_00FF, DrawStyle::flat());
+        let px = picture(&scene);
+        assert_eq!(at(&px, 20, 32), 0xFF00_00FF);
+        assert_ne!(at(&px, 44, 32), 0xFF00_00FF);
+    }
+
+    #[test]
+    fn double_sided_materials_light_the_back() {
+        let scene = lit_scene([0.0, 0.0, -1.0], 0x0020_2020);
+        // the square turned around: the camera sees its back
+        let back = rotate_yx(std::f32::consts::PI, 0.0);
+        let draw = |double_sided: bool| {
+            let mut scene = scene.clone();
+            let material = Arc::new(Material3d { double_sided, ..Material3d::default() });
+            scene.draw_material(&uv_square(0.0, 1.0), back, DrawStyle { cull: Cull::None, ..DrawStyle::default() }, &material);
+            at(&picture(&scene), 32, 32)
+        };
+        let (one, two) = (draw(false), draw(true));
+        assert_ne!(one, BLACK, "the back is drawn (Cull::None)");
+        assert!(brightness_of(two) > brightness_of(one) + 300, "{one:#x} {two:#x}");
+    }
+
+    #[test]
+    fn wraps_and_nearest_are_honored() {
+        // two texels: red | green; the square has u from -1 to 2 (three copies)
+        let (red, green) = (0xFFFF_0000, 0xFF00_FF00);
+        let mesh = uv_square(-1.0, 2.0);
+        let texture = |wrap: Wrap, nearest: bool| Arc::new(Texture3d { wrap: [wrap; 2], nearest, ..Texture3d::new(2, 1, vec![red, green]) });
+        // The square is 40 pixels wide; one copy is 13.3 pixels, one texel
+        // 6.7. Pixels at the middle of the six texels across:
+        let xs = [15, 22, 28, 35, 42, 48];
+        let plain = |t: &Arc<Texture3d>| {
+            let mut scene = camera(true);
+            scene.draw_textured(&mesh, IDENTITY4, 0xFFFF_FFFF, DrawStyle::flat(), t);
+            picture(&scene)
+        };
+        let glowing_map = |t: &Arc<Texture3d>| material_picture(lit_scene([0.0, 0.0, 1.0], 0), &mesh, Material3d { emissive_map: Some(t.clone()), ..glowing() });
+        let cases = [
+            (Wrap::Repeat, [red, green, red, green, red, green]),
+            (Wrap::Clamp, [red, red, red, green, green, green]),
+            (Wrap::Mirror, [green, red, red, green, green, red]),
+        ];
+        for (wrap, want) in cases {
+            for (path, px) in [("plain", plain(&texture(wrap, true))), ("material", glowing_map(&texture(wrap, true)))] {
+                for (x, want) in xs.iter().zip(want) {
+                    assert_near(at(&px, *x, 32), want, 1, &format!("{wrap:?} {path} at {x}"));
+                }
+            }
+        }
+        // nearest: no colors in between; bilinear: red and green mix between texels
+        let mixed = |px: &[u32]| (12..52).map(|x| at(px, x, 32)).filter(|&p| (p >> 16) & 0xFF > 0x30 && (p >> 8) & 0xFF > 0x30).count();
+        for (path, sharp, smooth) in [("plain", plain(&texture(Wrap::Repeat, true)), plain(&texture(Wrap::Repeat, false))), ("material", glowing_map(&texture(Wrap::Repeat, true)), glowing_map(&texture(Wrap::Repeat, false)))] {
+            assert_eq!(mixed(&sharp), 0, "{path}: nearest");
+            assert!(mixed(&smooth) > 10, "{path}: bilinear: {}", mixed(&smooth));
+        }
+    }
+
+    #[test]
+    fn lines_ignore_the_material_and_other_draws_stay_the_same() {
+        let material = Arc::new(Material3d { base_color: [srgb_to_linear(128.0 / 255.0), 0.0, 0.0, 1.0], emissive: [1.0; 3], ..Material3d::default() });
+        assert_eq!(material.plain_color(), 0xFF80_0000);
+        let mut scene = camera(true);
+        scene.draw_material(&segment([-1.0, 0.0, 0.0], [1.0, 0.0, 0.0]), IDENTITY4, DrawStyle::lines(4.0), &material);
+        assert_eq!(at(&picture(&scene), 32, 32), 0xFF80_0000);
+        // a draw after a material draw is drawn as before (the plain program again)
+        let mut plain = camera(true);
+        plain.draw(&square(1.0, 0.0), IDENTITY4, 0xFF12_3456, DrawStyle::flat());
+        let want = picture(&plain);
+        plain.draws.insert(0, Draw3d { material: Some(material), ..plain.draws[0].clone() });
+        plain.draws[0].style.depth_write = false;
+        let px = picture(&plain);
+        assert!(px == want);
     }
 
     #[test]

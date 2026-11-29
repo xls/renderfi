@@ -125,7 +125,7 @@ fn draw_from_c(meshes: &FastMap<String, Arc<Mesh>>, d: &RfDraw3d) -> Result<Draw
         inflate: d.inflate,
         specular: d.specular,
     };
-    Ok(Draw3d { mesh: mesh.clone(), model: d.model, color: d.color, style, texture: None })
+    Ok(Draw3d { mesh: mesh.clone(), model: d.model, color: d.color, style, texture: None, material: None })
 }
 
 #[unsafe(no_mangle)]

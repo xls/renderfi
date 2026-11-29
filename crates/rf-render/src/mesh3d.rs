@@ -17,7 +17,7 @@
 //!   and constants. Change them together.
 //! - [`MeshState`]: the culling and depth states of a draw.
 
-use crate::scene3d::{AMBIENT, Cull, Draw3d, DrawStyle, Primitive, Scene3d, Shade, Texture3d};
+use crate::scene3d::{AMBIENT, AlphaMode3d, Cull, Draw3d, DrawStyle, MATERIAL_MAPS, Material3d, Primitive, Scene3d, Shade, Texture3d, linear_to_srgb, srgb_to_linear};
 use std::sync::Arc;
 use crate::soft3d::{Mat4, Mesh, dot, mat_mul, normal_matrix, unit_light};
 use std::borrow::Cow;
@@ -77,9 +77,19 @@ impl Draw3d {
         self.style.primitive.kind().index_count(self.mesh.indices.len())
     }
 
-    /// The texture this draw call is drawn with, if any.
+    /// The texture this draw call is drawn with, if any. None for a draw
+    /// that uses its material.
     pub fn base_texture(&self) -> Option<&Arc<Texture3d>> {
+        if self.material().is_some() {
+            return None;
+        }
         self.style.base_texture(self.texture.as_ref())
+    }
+
+    /// The material this draw call is lit with per pixel, if any: only
+    /// triangles that are not inflated use it.
+    pub fn material(&self) -> Option<&Arc<Material3d>> {
+        self.material.as_ref().filter(|_| self.style.primitive == Primitive::Triangles && self.style.inflate == 0.0)
     }
 }
 
@@ -243,7 +253,16 @@ fn rgba8(color: u32) -> u32 {
 impl MeshPush {
     /// The data of one draw call of `scene` into a target of `viewport`
     /// device pixels.
+    ///
+    /// A draw with a material is a `Shade::Studio` draw here: the rows are
+    /// the normal matrix and the light, which the material's pixel shader
+    /// reads. A renderer that does not draw materials draws it like that,
+    /// in the draw's color.
     pub fn new(scene: &Scene3d, draw: &Draw3d, viewport: (u32, u32)) -> MeshPush {
+        if draw.material().is_some() {
+            let style = DrawStyle { shade: Shade::Studio, ..draw.style };
+            return MeshPush::with(scene, &draw.model, draw.color, &style, viewport);
+        }
         MeshPush::with(scene, &draw.model, draw.color, &draw.style, viewport)
     }
 
@@ -478,6 +497,220 @@ pub fn vertex_stage(push: &MeshPush, v: &MeshVertex) -> ClipVertex {
     ClipVertex { position, uv: v.uv, color: [rgb[0], rgb[1], rgb[2], base[3]] }
 }
 
+// ---- the material pixel shader, in Rust -------------------------------------------
+//
+// A draw with a `Material3d` is lit per pixel. The vertex stage is the one
+// above (shaders/mesh3d.vert compiled with MATERIAL); it also hands the
+// mesh's position and normal to the pixel stage. The CPU renderer runs the
+// functions below for every pixel; shaders/mesh3d.material.frag has the
+// same functions and constants. Change them together.
+
+// The bits of `MaterialUniforms::flags`.
+pub const MAT_BASE_MAP: u32 = 1;
+pub const MAT_MR_MAP: u32 = 2;
+pub const MAT_NORMAL_MAP: u32 = 4;
+pub const MAT_OCCLUSION_MAP: u32 = 8;
+pub const MAT_EMISSIVE_MAP: u32 = 16;
+pub const MAT_DOUBLE_SIDED: u32 = 32;
+pub const MAT_ALPHA_MASK: u32 = 64;
+pub const MAT_ALPHA_BLEND: u32 = 128;
+// The smallest width of the highlight (roughness squared), and how much
+// light a surface that is not metal reflects straight back.
+const MATERIAL_MIN_A: f32 = 0.05;
+const DIELECTRIC_F0: f32 = 0.04;
+
+/// What a material gives the pixel shader: the uniform buffer of
+/// shaders/mesh3d.material.frag (std140), 64 bytes.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct MaterialUniforms {
+    /// Linear r g b and alpha.
+    pub base_color: [f32; 4],
+    /// Linear r g b.
+    pub emissive: [f32; 3],
+    /// `AlphaMode3d::Mask`: pixels with less alpha are not drawn.
+    pub alpha_cutoff: f32,
+    pub metallic: f32,
+    pub roughness: f32,
+    pub normal_scale: f32,
+    pub occlusion_strength: f32,
+    /// `MAT_*` bits: which maps there are, double sided, the alpha mode.
+    pub flags: u32,
+    pub pad: [u32; 3],
+}
+
+const _: () = assert!(size_of::<MaterialUniforms>() == 64);
+
+impl MaterialUniforms {
+    pub fn new(m: &Material3d) -> MaterialUniforms {
+        let maps = m.maps();
+        let mut flags = [MAT_BASE_MAP, MAT_MR_MAP, MAT_NORMAL_MAP, MAT_OCCLUSION_MAP, MAT_EMISSIVE_MAP].iter().zip(maps).filter(|(_, map)| map.is_some()).fold(0, |f, (bit, _)| f | bit);
+        if m.double_sided {
+            flags |= MAT_DOUBLE_SIDED;
+        }
+        let alpha_cutoff = match m.alpha {
+            AlphaMode3d::Opaque => 0.0,
+            AlphaMode3d::Mask(cutoff) => {
+                flags |= MAT_ALPHA_MASK;
+                cutoff
+            }
+            AlphaMode3d::Blend => {
+                flags |= MAT_ALPHA_BLEND;
+                0.0
+            }
+        };
+        MaterialUniforms {
+            base_color: m.base_color,
+            emissive: m.emissive,
+            alpha_cutoff,
+            metallic: m.metallic.clamp(0.0, 1.0),
+            roughness: m.roughness.clamp(0.0, 1.0),
+            normal_scale: m.normal_scale,
+            occlusion_strength: m.occlusion_strength.clamp(0.0, 1.0),
+            flags,
+            pad: [0; 3],
+        }
+    }
+}
+
+/// The lights of a draw with a material, from its [`MeshPush`]: made once
+/// per draw call.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct MaterialLights {
+    /// Mesh normals to view space (the normal matrix).
+    pub rows: [Vec3; 3],
+    /// The unit direction of the key light in view space.
+    pub light: Vec3,
+    /// The scene's ambient color, linear.
+    pub ambient: Vec3,
+}
+
+impl MaterialLights {
+    pub fn new(push: &MeshPush) -> MaterialLights {
+        let ambient = unpack_color(push.ambient);
+        MaterialLights {
+            rows: std::array::from_fn(|i| [push.normal[i][0], push.normal[i][1], push.normal[i][2]]),
+            light: push_w(push),
+            ambient: [srgb_to_linear(ambient[0]), srgb_to_linear(ambient[1]), srgb_to_linear(ambient[2])],
+        }
+    }
+}
+
+/// What the pixel shader of a material reads at one pixel.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct MaterialPixel {
+    /// The mesh's normal (model space), between the vertices.
+    pub normal: Vec3,
+    /// How the mesh's position (model space) and the texture coordinates
+    /// change one pixel to the right and one pixel down.
+    pub dp_dx: Vec3,
+    pub dp_dy: Vec3,
+    pub duv_dx: [f32; 2],
+    pub duv_dy: [f32; 2],
+    /// The pixel is on the back of its triangle.
+    pub back_facing: bool,
+    /// The texels of the maps (straight alpha r g b a, 0..1) in the order
+    /// of `Material3d::maps`. Only those whose `MAT_*` bit is set are read.
+    pub texels: [Vec4; MATERIAL_MAPS],
+}
+
+fn cross3(a: Vec3, b: Vec3) -> Vec3 {
+    [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
+}
+
+fn normalize3(v: Vec3) -> Vec3 {
+    let len = dot(v, v).sqrt().max(1e-12);
+    [v[0] / len, v[1] / len, v[2] / len]
+}
+
+/// The unit normal `n` bent by the texel `t` of a normal map (tangent
+/// space, 0..1). The tangent frame is a cotangent frame: x follows u, y
+/// goes against v (up in the picture), from the changes `dp_*` of the
+/// position and `duv_*` of the texture coordinates between pixels.
+fn bend_normal(n: Vec3, dp_dx: Vec3, dp_dy: Vec3, duv_dx: [f32; 2], duv_dy: [f32; 2], t: Vec3, scale: f32) -> Vec3 {
+    let c1 = cross3(n, dp_dx);
+    let c2 = cross3(dp_dy, n);
+    // its sign: whether the pixels run with or against the surface
+    let det = dot(dp_dx, c2);
+    let sign = if det < 0.0 { -1.0 } else { 1.0 };
+    let tangent: Vec3 = std::array::from_fn(|i| (c2[i] * duv_dx[0] + c1[i] * duv_dy[0]) * sign);
+    let bitangent: Vec3 = std::array::from_fn(|i| -(c2[i] * duv_dx[1] + c1[i] * duv_dy[1]) * sign);
+    let len = dot(tangent, tangent).max(dot(bitangent, bitangent));
+    if len <= 1e-20 {
+        return n;
+    }
+    let inv = 1.0 / len.sqrt();
+    let (x, y, z) = ((t[0] * 2.0 - 1.0) * scale * inv, (t[1] * 2.0 - 1.0) * scale * inv, t[2] * 2.0 - 1.0);
+    normalize3(std::array::from_fn(|i| tangent[i] * x + bitangent[i] * y + n[i] * z))
+}
+
+/// The light (linear) a surface with the unit view space normal `n` sends
+/// to the viewer. `ambient` is the ambient light after the occlusion.
+fn light_material(n: Vec3, base: Vec3, metallic: f32, roughness: f32, ambient: Vec3, light: Vec3) -> Vec3 {
+    let key = (-dot(n, light)).max(0.0);
+    let fill = dot(n, [FILL_X, FILL_Y, FILL_Z]).max(0.0);
+    // the direction half way between the light and the viewer (0, 0, 1)
+    let half_way = normalize3([-light[0], -light[1], 1.0 - light[2]]);
+    let a = (roughness * roughness).max(MATERIAL_MIN_A);
+    let power = (2.0 / (a * a) - 2.0).max(1.0);
+    let highlight = if key > 0.0 { (power + 2.0) / 8.0 * dot(n, half_way).max(0.0).powf(power) * STUDIO_KEY * key } else { 0.0 };
+    let lights = STUDIO_KEY * key + STUDIO_FILL * fill;
+    std::array::from_fn(|i| {
+        let diffuse = base[i] * (1.0 - metallic);
+        let f0 = DIELECTRIC_F0 + (base[i] - DIELECTRIC_F0) * metallic;
+        diffuse * (ambient[i] + lights) + f0 * (ambient[i] + STUDIO_FILL * fill + highlight)
+    })
+}
+
+/// The pixel shader of a material: the color of one pixel (straight alpha
+/// r g b a, sRGB, 0..1), or None when the pixel is not drawn
+/// (`AlphaMode3d::Mask`).
+pub fn shade_material(lights: &MaterialLights, m: &MaterialUniforms, p: &MaterialPixel) -> Option<Vec4> {
+    let has = |bit: u32| m.flags & bit != 0;
+    let mut base = m.base_color;
+    if has(MAT_BASE_MAP) {
+        let t = p.texels[0];
+        base = [base[0] * srgb_to_linear(t[0]), base[1] * srgb_to_linear(t[1]), base[2] * srgb_to_linear(t[2]), base[3] * t[3]];
+    }
+    let alpha = if has(MAT_ALPHA_MASK) {
+        if base[3] < m.alpha_cutoff {
+            return None;
+        }
+        1.0
+    } else if has(MAT_ALPHA_BLEND) {
+        clamp01(base[3])
+    } else {
+        1.0
+    };
+    let (mut metallic, mut roughness) = (m.metallic, m.roughness);
+    if has(MAT_MR_MAP) {
+        roughness *= p.texels[1][1];
+        metallic *= p.texels[1][2];
+    }
+    let mut n = normalize3(p.normal);
+    if p.back_facing && has(MAT_DOUBLE_SIDED) {
+        n = [-n[0], -n[1], -n[2]];
+    }
+    if has(MAT_NORMAL_MAP) {
+        let t = p.texels[2];
+        n = bend_normal(n, p.dp_dx, p.dp_dy, p.duv_dx, p.duv_dy, [t[0], t[1], t[2]], m.normal_scale);
+    }
+    let r = &lights.rows;
+    let n = normalize3([dot(r[0], n), dot(r[1], n), dot(r[2], n)]);
+    let occlusion = if has(MAT_OCCLUSION_MAP) { 1.0 + (p.texels[3][0] - 1.0) * m.occlusion_strength } else { 1.0 };
+    let ambient = lights.ambient.map(|c| c * occlusion);
+    let mut rgb = light_material(n, [base[0], base[1], base[2]], metallic, roughness, ambient, lights.light);
+    let mut emissive = m.emissive;
+    if has(MAT_EMISSIVE_MAP) {
+        let t = p.texels[4];
+        emissive = [emissive[0] * srgb_to_linear(t[0]), emissive[1] * srgb_to_linear(t[1]), emissive[2] * srgb_to_linear(t[2])];
+    }
+    for i in 0..3 {
+        rgb[i] = linear_to_srgb(clamp01(rgb[i] + emissive[i]));
+    }
+    Some([rgb[0], rgb[1], rgb[2], alpha])
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -555,7 +788,7 @@ mod tests {
         for (i, state) in MeshState::all().into_iter().enumerate() {
             assert_eq!(state.index(), i);
         }
-        let draw = Draw3d { mesh: m, model: IDENTITY4, color: 0, style: DrawStyle::lines(1.0), texture: None };
+        let draw = Draw3d { mesh: m, model: IDENTITY4, color: 0, style: DrawStyle::lines(1.0), texture: None, material: None };
         assert_eq!(draw.index_count(), 6);
     }
 }
