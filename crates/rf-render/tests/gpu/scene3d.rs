@@ -19,7 +19,7 @@ use rf_render::gpu::TargetPixels;
 // a backend that cannot read targets back has these calls only in the trait
 #[allow(unused_imports)]
 use rf_render::gpu::RenderTargets;
-use rf_render::scene3d::{Cull, DrawStyle, Scene3d, Shade, Texture3d};
+use rf_render::scene3d::{AlphaMode3d, Cull, DrawStyle, Material3d, Scene3d, Shade, Texture3d, Wrap};
 use rf_render::soft3d::{IDENTITY4, Mat4, Mesh, Soft3d, look_at, mat_mul, orthographic, perspective, rotate_yx};
 use rf_render::{DisplayList, Fill, Image, Rect, Surface};
 use rf_text::FontCollection;
@@ -360,6 +360,102 @@ fn textures_match_the_cpu() {
     }
     assert!(held.upgrade().is_none(), "the renderer let go of the texture the app dropped");
     check(&mut gpu, "style-textures-again", &scene);
+}
+
+// ---- materials lit per pixel -------------------------------------------------------
+
+/// A texture made by `texel(x, y)`, read as `wrap` and `nearest` say.
+fn made(width: u32, height: u32, wrap: Wrap, nearest: bool, texel: impl Fn(u32, u32) -> u32) -> Arc<Texture3d> {
+    let pixels = (0..height).flat_map(|y| (0..width).map(move |x| (x, y))).map(|(x, y)| texel(x, y)).collect();
+    Arc::new(Texture3d { wrap: [wrap; 2], nearest, ..Texture3d::new(width, height, pixels) })
+}
+
+/// A normal map of round bumps, `cells` across each way (tangent space,
+/// glTF: r g b are x y z).
+fn bumps(size: u32, cells: u32) -> Arc<Texture3d> {
+    made(size, size, Wrap::Repeat, false, |x, y| {
+        let cell = size as f32 / cells as f32;
+        let (dx, dy) = (((x as f32 + 0.5) % cell) / cell * 2.0 - 1.0, ((y as f32 + 0.5) % cell) / cell * 2.0 - 1.0);
+        let (nx, ny) = (dx * 0.7, -dy * 0.7);
+        let nz = (1.0 - nx * nx - ny * ny).max(0.0).sqrt();
+        let byte = |v: f32| ((v * 0.5 + 0.5) * 255.0).round() as u32;
+        0xFF00_0000 | byte(nx) << 16 | byte(ny) << 8 | byte(nz)
+    })
+}
+
+#[test]
+fn materials_match_the_cpu() {
+    let Some(mut gpu) = renderer() else { return };
+    if crate::backend::NAME != "Vulkan" {
+        eprintln!("SKIPPED: {NAME} draws materials in their plain color for now");
+        return;
+    }
+    let cube = Arc::new(Mesh::cube(0.8));
+    let ball = Arc::new(Mesh::sphere(0.9, 32));
+    let ground = Arc::new(Mesh {
+        positions: vec![[-2.5, 0.0, -2.5], [-2.5, 0.0, 2.5], [2.5, 0.0, 2.5], [2.5, 0.0, -2.5]],
+        normals: vec![[0.0, 1.0, 0.0]; 4],
+        uvs: vec![[-0.5, -0.5], [-0.5, 1.5], [1.5, 1.5], [1.5, -0.5]],
+        indices: vec![0, 1, 2, 0, 2, 3],
+        ..Mesh::default()
+    });
+    let wood = checker(4, 4, 0xC09060, 0x805030, false);
+    // roughness in green and metal in blue, in stripes
+    let stripes = made(8, 8, Wrap::Repeat, false, |x, _| if x < 4 { 0xFF00_E000 } else { 0xFF00_40FF });
+    let occlusion = made(16, 16, Wrap::Clamp, false, |x, y| {
+        let d = ((x as f32 - 7.5).powi(2) + (y as f32 - 7.5).powi(2)).sqrt() / 10.0;
+        let v = (255.0 * (1.0 - d).clamp(0.2, 1.0)) as u32;
+        0xFF00_0000 | v << 16 | v << 8 | v
+    });
+    // Nearest maps have colors close to each other: on a texel border the
+    // CPU and the GPU may pick different texels.
+    let glow = made(4, 4, Wrap::Mirror, true, |x, y| if (x + y) % 2 == 0 { 0xFFFF_9040 } else { 0xFFB0_6020 });
+    let leaves = checker(4, 4, 0x40A040, 0x206020, true);
+    let tiles_clamped = made(4, 2, Wrap::Clamp, true, |x, y| [0xFFA0_A0A0, 0xFF80_90B0, 0xFFB0_8080, 0xFF80_B080][((x + y) % 4) as usize]);
+    let rough_wood = Arc::new(Material3d { base_map: Some(wood.clone()), roughness: 0.7, normal_map: Some(bumps(32, 4)), occlusion_map: Some(occlusion), ..Material3d::default() });
+    let metal = Arc::new(Material3d { base_color: [0.9, 0.6, 0.3, 1.0], metallic: 1.0, roughness: 0.35, metallic_roughness_map: Some(stripes), ..Material3d::default() });
+    let shiny = Arc::new(Material3d { base_color: [0.1, 0.3, 0.8, 1.0], roughness: 0.25, normal_map: Some(bumps(64, 8)), normal_scale: 0.6, ..Material3d::default() });
+    let glowing = Arc::new(Material3d { base_color: [0.05, 0.05, 0.05, 1.0], emissive: [1.0, 0.8, 0.6], emissive_map: Some(glow), ..Material3d::default() });
+    let cutout = Arc::new(Material3d { base_map: Some(leaves.clone()), alpha: AlphaMode3d::Mask(0.6), double_sided: true, ..Material3d::default() });
+    let glass = Arc::new(Material3d { base_color: [0.6, 0.8, 1.0, 0.5], roughness: 0.2, alpha: AlphaMode3d::Blend, ..Material3d::default() });
+    let floor = Arc::new(Material3d { base_map: Some(tiles_clamped.clone()), roughness: 0.9, ..Material3d::default() });
+    for (name, ortho, samples) in [("style-materials", false, 4), ("style-materials-ortho", true, 4), ("style-materials-exact", false, 1)] {
+        let mut scene = camera(ortho);
+        scene.samples = samples;
+        scene.ambient = 0x0040_4850;
+        scene.draw_material(&ground, translate(0.0, -0.3, 0.0), DrawStyle::default(), &floor);
+        scene.draw_material(&cube, mat_mul(&translate(-1.9, 0.6, 0.0), &rotate_yx(0.5, 0.2)), DrawStyle::default(), &rough_wood);
+        scene.draw_material(&ball, translate(0.0, 0.7, -1.6), DrawStyle::default(), &metal);
+        scene.draw_material(&ball, translate(1.9, 0.7, 0.0), DrawStyle::default(), &shiny);
+        scene.draw_material(&cube, mat_mul(&translate(0.0, 0.5, 1.9), &rotate_yx(-0.3, 0.0)), DrawStyle::default(), &glowing);
+        // cut out, both sides drawn: the inside shows through the holes
+        scene.draw_material(&cube, mat_mul(&translate(-0.2, 0.9, 0.2), &rotate_yx(0.9, 0.3)), DrawStyle { cull: Cull::None, ..DrawStyle::default() }, &cutout);
+        // the old path with a clamped, nearest texture
+        scene.draw_textured(&ground, mat_mul(&translate(2.4, 1.9, -1.5), &rotate_yx(0.0, 1.2)), 0xFFFF_FFFF, DrawStyle { cull: Cull::None, ..DrawStyle::flat() }, &tiles_clamped);
+        // blended last, without depth writes
+        scene.draw_material(&ball, translate(-1.6, 1.3, 1.8), DrawStyle { depth_write: false, ..DrawStyle::default() }, &glass);
+        if samples == 1 {
+            // without anti-aliasing a pixel on an edge is of one side or the
+            // other, and the two rasterizers do not always agree which
+            let got = gpu_picture(&mut gpu, &scene, WIDTH, HEIGHT);
+            let want = cpu(&only(soft(&scene, WIDTH, HEIGHT), WIDTH, HEIGHT), WIDTH, HEIGHT);
+            compare_surfaces(name, &want, &got, Limits { exact: 3, edge_fraction: 0.002, worst: 255 });
+        } else {
+            check(&mut gpu, name, &scene);
+        }
+    }
+    // A material the app dropped is freed some frames later, and so are
+    // its maps; the validation layer checks that nothing is freed while a
+    // frame uses it.
+    let held = (Arc::downgrade(&rough_wood), Arc::downgrade(&wood));
+    drop((rough_wood, wood));
+    let mut scene = camera(false);
+    scene.draw_material(&ball, IDENTITY4, DrawStyle::default(), &metal);
+    for _ in 0..6 {
+        gpu_picture(&mut gpu, &scene, WIDTH, HEIGHT);
+    }
+    assert!(held.0.upgrade().is_none() && held.1.upgrade().is_none(), "the renderer let go of the material and the map the app dropped");
+    check(&mut gpu, "style-materials-again", &scene);
 }
 
 // ---- exact colors and reading a target back (picking) -----------------------------

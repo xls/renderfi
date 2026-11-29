@@ -13,7 +13,7 @@ use crate::Surface;
 use rf_trace::{Lane, LaneKind, Site};
 use rf_util::time::Instant;
 use crate::mesh3d::{MeshVertex, PrimitiveKind, expand_indices, expand_vertices};
-use crate::scene3d::{Scene3d, Texture3d};
+use crate::scene3d::{Material3d, Scene3d, Texture3d};
 use crate::soft3d::Mesh;
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -924,6 +924,9 @@ impl<T, K: PartialEq, B> ArcCache<T, K, B> {
 
 /// The textures of 3D draws a renderer has made, by `Arc` pointer.
 pub type TextureCache<B> = ArcCache<Texture3d, (), B>;
+
+/// The materials of 3D draws a renderer has made, by `Arc` pointer.
+pub type MaterialCache<B> = ArcCache<Material3d, (), B>;
 
 /// A mesh on the GPU: `buffer` holds the vertices, then the indices.
 pub struct CachedMesh<B> {

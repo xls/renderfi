@@ -143,11 +143,11 @@ pub use backend::{
     mipmap_quads, pipelines_needed, plan_uploads, read_back,
 };
 pub use backend::{
-    ArcCache, CachedMesh, FrameStats, LayerTextures, MeshCache, PipelineKind, ReadSource, TargetFill, TargetRead, TargetReads, TargetState, TargetTable, TargetWork, TextureCache,
+    ArcCache, CachedMesh, FrameStats, LayerTextures, MaterialCache, MeshCache, PipelineKind, ReadSource, TargetFill, TargetRead, TargetReads, TargetState, TargetTable, TargetWork, TextureCache,
     premultiplied_rgba, straight_pixels, straight_rgba,
 };
 pub use boxes::{BOX_BORDER, BOX_FILL_MASK, BOX_PATTERN, BOX_REPEAT, BOX_SIDE_COLORS, KIND_BOX, KIND_BOX_SHADOW, SHADOW_INSIDE, SHADOW_OUTSIDE};
-pub use crate::mesh3d::{MESH_VERTEX_SIZE, MeshPush, MeshState};
+pub use crate::mesh3d::{MESH_VERTEX_SIZE, MaterialUniforms, MeshPush, MeshState};
 pub use layers::{
     Clear, FLAG_BACKDROP, FLAG_BLEND_MASK, FLAG_CLAMP, FLAG_DEVICE, FLAG_DOWN, FLAG_MASK, FLAG_MATRIX, FLAG_RADII, FLAG_REPLACE, KEEP_FRAMES, LAYER_PAGE, LayerTexture,
     MAX_LAYER_TEXTURES, Step,
