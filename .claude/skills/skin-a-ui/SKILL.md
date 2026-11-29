@@ -22,11 +22,11 @@ Read [skinning.md](../../../docs/guide/skinning.md) and [themes-and-languages.md
 | skin | look | 
 |---|---|
 | `Skin::Default` | the default look |
-| `Skin::Harbor` | inspired by macOS; the platform skin on macOS |
-| `Skin::Slate` | inspired by Windows 11; the platform skin on Windows |
+| `Skin::Harbor` | looks like macOS (AppKit metrics, glass menus); the platform skin on macOS |
+| `Skin::Slate` | looks like Windows 11 (Fluent metrics, acrylic menus); the platform skin on Windows |
 | `Skin::Mono` | flat, square, monospace |
 
-The skins use no images or fonts of an operating system. `RF_SKIN=harbor` picks one in the showcase and the skins app.
+The skins use no images of an operating system; they name its fonts, which apply with system fonts on. `Harbor` and `Slate` take the system's accent color from `--system-accent`: `ui.set_system_accent(accent)` sets it, and rf-app does it for you. `RF_SKIN=harbor` picks one in the showcase and the skins app.
 
 ## Theme variables, dark and light
 

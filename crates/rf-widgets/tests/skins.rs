@@ -211,7 +211,7 @@ fn a_skin_switches_at_run_time_and_keeps_the_page() {
     let harbor = ui.context().tree().iter().find(|n| ui.get(n.id, "value") == Ok(Value::from("harbor"))).map(|n| n.id).expect("the Harbor segment");
     g.click(&mut ui, harbor);
     assert_eq!(g.skin, Skin::Harbor);
-    assert_eq!(radius(&ui), 6.0);
+    assert_eq!(radius(&ui), 5.0);
     g.set_skin(&mut ui, Skin::Mono);
     g.settle(&mut ui);
     assert_eq!(radius(&ui), 0.0);
