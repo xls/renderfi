@@ -302,13 +302,8 @@ impl<D: Device> GpuRenderer<D> {
         let slot = self.begin_frame()?;
         let attachment = self.device.offscreen(width, height)?;
         let pitch = read_pitch::<D>(width);
-        let bytes = pitch * height as usize;
-        if read_back && self.offscreen_read.as_ref().is_none_or(|b| D::read_buffer_size(b) < bytes) {
-            // no frame in flight copies into the old buffer: offscreen frames are waited for
-            let buffer = self.device.create_read_buffer(bytes.max(4))?;
-            if let Some(old) = self.offscreen_read.replace(buffer) {
-                self.device.destroy_read_buffer(old);
-            }
+        if read_back {
+            self.room_to_read(pitch * height as usize)?;
         }
         self.record(slot, &attachment, list, overlay, fonts, scale, clear)?;
         if read_back {
@@ -319,6 +314,18 @@ impl<D: Device> GpuRenderer<D> {
         self.submit(slot)?;
         self.wait_slot(slot)?;
         self.stats.gpu_micros = t0.elapsed().as_micros();
+        Ok(())
+    }
+
+    /// Make the buffer that gets the pixels of a frame hold `bytes`.
+    fn room_to_read(&mut self, bytes: usize) -> Result<(), D::Error> {
+        if self.offscreen_read.as_ref().is_none_or(|b| D::read_buffer_size(b) < bytes) {
+            // no frame in flight copies into the old buffer: these frames are waited for
+            let buffer = self.device.create_read_buffer(bytes.max(4))?;
+            if let Some(old) = self.offscreen_read.replace(buffer) {
+                self.device.destroy_read_buffer(old);
+            }
+        }
         Ok(())
     }
 
@@ -389,6 +396,41 @@ impl<D: Device> GpuRenderer<D> {
         }
         self.submitted(slot, t0);
         Ok(())
+    }
+
+    /// [`GpuRenderer::present`], and the pixels of the window image as the
+    /// frame left it. For tests of the window path (a frame that draws only
+    /// its damage must leave the same image as a frame drawn in full): it
+    /// waits for the GPU. `None`: no image came in time, nothing was drawn.
+    /// Only on a device that can read its window images
+    /// (`Device::READS_WINDOWS`; Vulkan, after `SwapchainTarget::set_readable`).
+    #[allow(clippy::too_many_arguments)]
+    pub fn present_and_read(&mut self, window: &mut D::Window, list: &DisplayList, fonts: &FontCollection, width: u32, height: u32, scale: f32, clear: u32) -> Result<Option<Surface>, D::Error> {
+        if !(D::WAITS && D::READS_WINDOWS) {
+            return Err(D::error("this GPU backend cannot read the image of a window".into()));
+        }
+        let _scope = self.device.scope();
+        let slot = self.begin_frame()?;
+        let Some(attachment) = self.device.acquire(window, slot, (width, height), scale, clear)? else { return Ok(None) };
+        let (w, h) = D::attachment_size(&attachment);
+        let pitch = read_pitch::<D>(w);
+        self.room_to_read(pitch * h as usize)?;
+        let before = self.kept.last;
+        self.record(slot, &attachment, list, None, fonts, scale, clear)?;
+        if let Some(rects) = self.builder.damage().filter(|_| before.is_some() && before == self.kept.last) {
+            let rects: Vec<[u32; 4]> = rects.iter().map(|r| [r.x0, r.y0, r.x1, r.y1].map(|v| v.max(0) as u32)).collect();
+            self.device.present_damage(window, &rects);
+        }
+        let buffer = self.offscreen_read.as_mut().expect("made above");
+        self.device.copy_to_buffer(slot, CopySource::Frame(&attachment), [0, 0, w, h], buffer, pitch);
+        let t0 = Instant::now();
+        self.device.present(slot, window, &attachment, &mut PresentHook { wait: true, before: None })?;
+        self.submitted(slot, t0);
+        self.wait_slot(slot)?;
+        let mut surface = Surface::new(w, h);
+        let buffer = self.offscreen_read.as_mut().expect("made above");
+        read_back(&mut surface, self.device.read_buffer(buffer, pitch * h as usize), pitch);
+        Ok(Some(surface))
     }
 
     // ---- render targets --------------------------------------------------------------------

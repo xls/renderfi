@@ -122,6 +122,9 @@ pub unsafe trait Device: Sized {
     /// do their work, and `begin_pass` with no clear color keeps what the
     /// frame's attachment holds. Without it every frame is drawn in full.
     const KEEPS_PICTURES: bool = false;
+    /// `copy_to_buffer` can read the image of a window after its frame
+    /// (for tests of the window path: `GpuRenderer::present_and_read`).
+    const READS_WINDOWS: bool = false;
 
     // ---- the device --------------------------------------------------------------
 

@@ -63,6 +63,8 @@ pub struct SwapchainTarget {
     /// The parts of the next image that differ from the image shown
     /// before, for the window system (`set_damage`). `None`: all of it.
     damage: Option<Vec<VkRectLayerKHR>>,
+    /// The images can be copied from (`set_readable`).
+    readable: bool,
 }
 
 // SAFETY: as for the renderer: plain handles, used through `&mut`.
@@ -133,6 +135,7 @@ impl VulkanDevice {
             one_to_one: false,
             surface_id: 0,
             damage: None,
+            readable: false,
         };
         let fns = gpu.surface_fns.as_ref().ok_or_else(|| missing("VK_KHR_surface"))?;
         gpu.swapchain_fns.as_ref().ok_or_else(|| missing("VK_KHR_swapchain"))?;
@@ -243,6 +246,16 @@ impl SwapchainTarget {
             return Ok(());
         }
         check("vkQueuePresentKHR", result).map(drop)
+    }
+
+    /// Make the window's images readable (`VulkanRenderer::present_and_read`,
+    /// for tests): the next frame makes a new swapchain whose images can
+    /// be copied from. Where the window system does not allow that, such
+    /// a read fails.
+    pub fn set_readable(&mut self, on: bool) {
+        if self.readable != on {
+            (self.readable, self.stale) = (on, true);
+        }
     }
 
     /// The parts of the next image shown that differ from the image shown
@@ -435,7 +448,7 @@ impl SwapchainTarget {
             imageColorSpace: self.format.colorSpace,
             imageExtent: extent,
             imageArrayLayers: 1,
-            imageUsage: VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT,
+            imageUsage: VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | if self.readable { caps.supportedUsageFlags & VK_IMAGE_USAGE_TRANSFER_SRC_BIT } else { 0 },
             imageSharingMode: VK_SHARING_MODE_EXCLUSIVE,
             preTransform: caps.currentTransform,
             compositeAlpha: alpha,

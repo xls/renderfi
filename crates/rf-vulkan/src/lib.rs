@@ -604,6 +604,7 @@ unsafe impl rf_render::gpu::Device for VulkanDevice {
     }
 
     const KEEPS_PICTURES: bool = true;
+    const READS_WINDOWS: bool = true;
 
     fn attachment_format(attachment: &Attachment) -> VkFormat {
         attachment.format
