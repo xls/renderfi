@@ -1275,3 +1275,62 @@ fn the_demos_of_the_app_parts_work() {
     t.click(text("GET api/moons (not there)"));
     assert!(wait_for_said(&mut t, "404").contains("404"), "{}", shown(&t, ".said"));
 }
+
+/// Press at `from`, move to `to` in `steps` moves of 10 ms each, release
+/// at once: a fast drag, a throw.
+fn throw(t: &mut TestApp<App>, from: (f32, f32), to: (f32, f32), steps: usize) {
+    use renderfi::{Modifiers, PointerButton};
+    t.send(Input::PointerMove { x: from.0, y: from.1 });
+    t.send(Input::PointerDown { x: from.0, y: from.1, button: PointerButton::Primary, mods: Modifiers::default() });
+    for i in 1..=steps {
+        let k = i as f32 / steps as f32;
+        t.ui.set_time(t.now() + 0.01);
+        t.send(Input::PointerMove { x: from.0 + (to.0 - from.0) * k, y: from.1 + (to.1 - from.1) * k });
+    }
+    t.send(Input::PointerUp { x: to.0, y: to.1, button: PointerButton::Primary });
+}
+
+#[test]
+fn the_swipe_demo_throws_cards_away_and_opens_rows() {
+    let mut t = open_app();
+    open_demo(&mut t, "input/swipe");
+    let cards = t.ui.select(".copy .card").unwrap();
+    let top = *cards.last().unwrap();
+    let r = t.ui.screen_rect(top).unwrap();
+    let mid = (r.x + r.width / 2.0, r.y + r.height / 2.0);
+    // a short, slow pull: the card comes back
+    t.drag_steps(mid, (mid.0 + 40.0, mid.1), 4);
+    t.advance(1.0);
+    assert_eq!(t.ui.motion_value(top, renderfi::MotionChannel::TranslateX).0, 0.0);
+    // a throw: it flies away and goes
+    throw(&mut t, mid, (mid.0 + 120.0, mid.1), 4);
+    t.advance(2.0);
+    assert!(!t.ui.is_displayed(top), "the card is gone");
+    // a row pulled to the left stays open and shows its buttons
+    let front = t.ui.select(".copy .front").unwrap()[0];
+    let r = t.ui.screen_rect(front).unwrap();
+    let at = (r.x + r.width - 20.0, r.y + r.height / 2.0);
+    t.drag_steps(at, (at.0 - 120.0, at.1), 6);
+    t.advance(1.0);
+    assert_eq!(t.ui.motion_value(front, renderfi::MotionChannel::TranslateX).0, -140.0);
+    let said = t.ui.select(".copy .said").unwrap()[0];
+    let archive = t.ui.select(".copy .act").unwrap()[0];
+    t.click(rf_testkit::node(archive));
+    assert_eq!(t.ui.get(said, "text").unwrap().as_str(), Some("Archive pressed."));
+}
+
+#[test]
+fn the_kanban_demo_moves_cards_between_columns() {
+    let mut t = open_app();
+    open_demo(&mut t, "widgets/kanban");
+    let columns = t.ui.select(".copy .column").unwrap();
+    let first = rf_widgets::tree::children(&t.ui, columns[0])[0];
+    let r = t.ui.screen_rect(first).unwrap();
+    let done = t.ui.screen_rect(columns[2]).unwrap();
+    t.drag_steps((r.x + 20.0, r.y + 10.0), (done.x + 40.0, done.y + 100.0), 6);
+    t.advance(1.0);
+    assert_eq!(rf_widgets::tree::children(&t.ui, columns[2]).len(), 2, "the card is in Done");
+    assert_eq!(rf_widgets::tree::parent(&t.ui, first), Some(columns[2]));
+    let said = t.ui.select(".copy .said").unwrap()[0];
+    assert_eq!(t.ui.get(said, "text").unwrap().as_str(), Some("'Write the guide page' moved to Done (0 1 todo)."));
+}

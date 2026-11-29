@@ -35,8 +35,9 @@
 //! `on-reorder`: the action sent after a move, with the event "reorder",
 //! `target` the moved item, and the payload "from to" (two indexes) or
 //! "from to source-id" when it came from another sortable (`source-id` is
-//! the `id` of that sortable). The node has moved already: an app that
-//! keeps a model moves its item the same way.
+//! the `id` of that sortable, or its node handle as a number when it has
+//! none). The node has moved already: an app that keeps a model moves its
+//! item the same way.
 //!
 //! An item that has an `on-drag` of its own keeps it, and is not sorted.
 
@@ -329,7 +330,9 @@ impl Widgets {
         a.payload = if from_list == list {
             Value::from(format!("{from} {to}"))
         } else {
-            Value::from(format!("{from} {to} {}", string(ui, from_list, atoms::ID)))
+            // (a sortable without an id is named by its node handle)
+            let id = string(ui, from_list, atoms::ID);
+            Value::from(format!("{from} {to} {}", if id.is_empty() { from_list.0.to_string() } else { id }))
         };
         self.out.push(a);
     }

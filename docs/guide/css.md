@@ -51,7 +51,8 @@ Values set on the node itself (inline style, attributes, code) beat all sheet ru
 | `:focus-visible` | `button:focus-visible` | the node has the focus and the user should see it: the focus came from the keyboard (Tab) or from code, or the node takes text. A press on a button gives `:focus` but not `:focus-visible`. Use it for focus rings |
 | `:disabled` | `.btn:disabled` | `disabled` is true |
 | `:checked` | `checkbox:checked` | `checked` is true |
-| `:drop-target` | `.zone:drop-target` | a drag from another app or window is over the node and its `on-drop` takes it |
+| `:drop-target` | `.zone:drop-target` | a drag (inside the app, or from another app or window) is over the node and its `on-drop` takes it |
+| `:dragging` | `.card:dragging` | the node is dragged: a pan of its `on-pan`, an `on-drag` drag, a drag of a `draggable` node with `drag-data`, or an item a [sortable](widgets.md#sortable) lifted |
 | `:valid`, `:invalid` | `input:invalid` | `validity` is `valid`, or `invalid` or `user-invalid` (form validation, see [App kit](app-kit.md#form-validation)) |
 | `:user-invalid` | `input:user-invalid` | `validity` is `user-invalid`: wrong after the user changed it, or after a submit |
 | `:focus-within` | `.field:focus-within` | the node or a node inside it has the focus |
@@ -374,6 +375,7 @@ Values that are not valid for the property are a warning: `CSS: width: 2em: expe
 | `scroll-snap-align` | `none`, `start`, `center`, `end` (one or two values) | `none` |
 | `scroll-padding` | edges: 1 to 4 numbers | `0` |
 | `scroll-drag` | `none`, `mouse` (a mouse drag scrolls the container, and it flings on) | `none` |
+| `touch-action` | `auto`, `none`, `pan-x`, `pan-y`, `pan-x pan-y`, `manipulation` (the pans a scroll container may take from a drag that starts on the node: a mouse drag of a `scroll-drag` container, a finger on a touch screen) | `auto` |
 
 They are explained in [Scrolling](scrolling.md).
 
@@ -1024,7 +1026,7 @@ How renderfi selects text, and where it differs from browsers:
 - `all`: a press selects the whole box at once (all text nodes in it), and a selection that reaches into the box takes all of it.
 - `contain`: a selection that starts inside the box stays inside it.
 - A drag selects only while the pointer is over text: over a gap or a box without text the selection stays as it was.
-- A press that starts a drag does not select: on a node with `on-drag` or `draggable` (or below one), and in a `scroll-drag: mouse` container. `draggable` is the HTML attribute; the HTML drag-and-drop API is not supported.
+- A press that starts a drag does not select: on a node with `on-drag`, `on-pan`, `on-swipe` or `draggable` (or below one), and in a `scroll-drag: mouse` container. `draggable` is the HTML attribute; with `drag-data` it is a drag source of [drag and drop inside the app](markup.md#drag-and-drop-inside-the-app).
 - Text fields (`input`, `textarea`) keep their own selection and always select, whatever `user-select` says. A press in a field drops the selection of plain text. There is one selection at a time.
 - A `readonly` field works like a browser's readonly input: the user can select and copy its text and use Select All, but not change it, and it shows no caret. A `disabled` field takes no input at all: no focus, no selection, no copy.
 - The copy joins the text nodes with line breaks. Keys (Shift with arrows, Ctrl+A) do not select plain text; the Select All of the right-click menu (rf-widgets) selects all the text of the UI, or of the `contain` box around the click.

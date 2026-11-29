@@ -374,7 +374,8 @@ impl Ui {
                     // the drag took the press: nothing looks pressed
                     self.set_state_chain(None, state::ACTIVE);
                 }
-                let hit = self.captured_or(self.hit_test(x, y));
+                // (a pan keeps the pointer like a capture: no hit test per move)
+                let hit = if panning { self.input.hovered } else { self.captured_or(self.hit_test(x, y)) };
                 self.set_hovered(hit);
                 self.bar_hover(hit, x, y);
                 self.edit_drag(x, y);
