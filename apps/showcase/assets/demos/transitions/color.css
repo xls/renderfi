@@ -1,14 +1,68 @@
-/* Colours: background-color, color and border-color, each with its own
-   time. The button toggles the class `on` on itself; :has() lets the
-   whole demo follow it. */
-.t-color .swatch {
-  width: 150; height: 90; align-items: center; justify-content: center;
-  border-radius: 8; border-width: 3; border-color: var(--line);
-  background-color: var(--panel); color: var(--fg);
-  transition: background-color 700ms ease, color 700ms ease, border-color 700ms ease;
+/* Colours: one rule per palette sets eight variables on its chip and,
+   while that chip is picked (`pick` puts the class `on` on it), on the
+   card. The card's colours come from the variables, so every colour
+   property moves to the new palette in a transition. */
+.t-color .tokyo, .t-color:has(.tokyo.on) .theme {
+  --p-bg: #1a1b26; --p-bar: #16161e; --p-fg: #c0caf5; --p-dim: #565f89;
+  --p1: #f7768e; --p2: #ff9e64; --p3: #e0af68; --p4: #9ece6a; --p5: #7aa2f7; --p6: #bb9af7 }
+.t-color .dracula, .t-color:has(.dracula.on) .theme {
+  --p-bg: #282a36; --p-bar: #21222c; --p-fg: #f8f8f2; --p-dim: #6272a4;
+  --p1: #ff5555; --p2: #ffb86c; --p3: #f1fa8c; --p4: #50fa7b; --p5: #8be9fd; --p6: #ff79c6 }
+.t-color .mocha, .t-color:has(.mocha.on) .theme {
+  --p-bg: #1e1e2e; --p-bar: #181825; --p-fg: #cdd6f4; --p-dim: #7f849c;
+  --p1: #f38ba8; --p2: #fab387; --p3: #f9e2af; --p4: #a6e3a1; --p5: #89b4fa; --p6: #cba6f7 }
+.t-color .nord, .t-color:has(.nord.on) .theme {
+  --p-bg: #2e3440; --p-bar: #272c36; --p-fg: #eceff4; --p-dim: #7b88a1;
+  --p1: #bf616a; --p2: #d08770; --p3: #ebcb8b; --p4: #a3be8c; --p5: #88c0d0; --p6: #b48ead }
+.t-color .gruvbox, .t-color:has(.gruvbox.on) .theme {
+  --p-bg: #282828; --p-bar: #1d2021; --p-fg: #ebdbb2; --p-dim: #928374;
+  --p1: #fb4934; --p2: #fe8019; --p3: #fabd2f; --p4: #b8bb26; --p5: #83a598; --p6: #d3869b }
+.t-color .rose, .t-color:has(.rose.on) .theme {
+  --p-bg: #191724; --p-bar: #1f1d2e; --p-fg: #e0def4; --p-dim: #6e6a86;
+  --p1: #eb6f92; --p2: #ebbcba; --p3: #f6c177; --p4: #9ccfd8; --p5: #31748f; --p6: #c4a7e7 }
+.t-color .latte, .t-color:has(.latte.on) .theme {
+  --p-bg: #eff1f5; --p-bar: #e6e9ef; --p-fg: #4c4f69; --p-dim: #8c8fa1;
+  --p1: #d20f39; --p2: #fe640b; --p3: #df8e1d; --p4: #40a02b; --p5: #1e66f5; --p6: #8839ef }
+
+/* the chips: a small wheel of the palette's colours */
+.t-color .chip { height: 30; padding: 0 12 0 8; gap: 8; border-radius: 15 }
+.t-color .chip.on { box-shadow: 0 0 0 2px var(--accent) }
+.t-color .dots { width: 16; height: 16; border-radius: 8;
+  background-image: conic-gradient(var(--p1), var(--p3), var(--p4), var(--p5), var(--p6), var(--p1)) }
+
+/* the card */
+.t-color .theme {
+  width: 560; flex-direction: column; border-radius: 14; border-width: 1; overflow: hidden;
+  background-color: var(--p-bg); color: var(--p-fg);
+  border-color: color-mix(in srgb, var(--p6) 45%, transparent);
+  box-shadow: 0 18px 48px color-mix(in srgb, var(--p6) 28%, transparent);
+  transition: background-color 600ms ease, color 600ms ease, border-color 600ms ease, box-shadow 600ms ease;
 }
-.t-color:has(.switch.on) .bg { background-color: #e5534b }
-.t-color:has(.switch.on) .fg { color: #3fb950 }
-.t-color:has(.switch.on) .line { border-color: #4a8cff }
-.t-color:has(.switch.on) .all { background-color: #f0b429; color: #1d1f23; border-color: #8f5f00 }
-.t-color .swatch:hover { border-color: var(--accent) }
+.t-color .title-bar { flex-direction: row; align-items: center; gap: 7; padding: 10 14;
+  background-color: var(--p-bar); transition: background-color 600ms ease;
+  border-bottom: 2px solid var(--p5);
+  background-image: linear-gradient(90deg, color-mix(in srgb, var(--p6) 22%, transparent), transparent 70%) }
+.t-color .dot { width: 11; height: 11; border-radius: 6; background-color: var(--p1); transition: background-color 600ms ease }
+.t-color .dot:nth-child(2) { background-color: var(--p3) }
+.t-color .dot:nth-child(3) { background-color: var(--p4) }
+.t-color .file { margin-left: 8; font-size: 12; color: var(--p-dim); transition: color 600ms ease }
+.t-color .code { flex-direction: column; padding: 14 18; gap: 3; font-family: mono; font-size: 13 }
+.t-color .code span { transition: color 600ms ease }
+.t-color .kw { color: var(--p6) }
+.t-color .fn { color: var(--p5) }
+.t-color .ty { color: var(--p3) }
+.t-color .st { color: var(--p4) }
+.t-color .nu { color: var(--p2) }
+.t-color .cm { color: var(--p-dim); font-style: italic }
+
+/* the swatches: each one a little later than the one before */
+.t-color .colors { flex-direction: row; gap: 12; padding: 4 18 18 }
+.t-color .swatch { width: 76; height: 44; flex-shrink: 0; border-radius: 10;
+  box-shadow: inset 0 1px 0 #ffffff40, 0 6px 16px color-mix(in srgb, var(--c) 45%, transparent);
+  background-color: var(--c); transition: background-color 500ms ease, box-shadow 500ms ease }
+.t-color .s1 { --c: var(--p1) }
+.t-color .s2 { --c: var(--p2); transition-delay: 50ms }
+.t-color .s3 { --c: var(--p3); transition-delay: 100ms }
+.t-color .s4 { --c: var(--p4); transition-delay: 150ms }
+.t-color .s5 { --c: var(--p5); transition-delay: 200ms }
+.t-color .s6 { --c: var(--p6); transition-delay: 250ms }

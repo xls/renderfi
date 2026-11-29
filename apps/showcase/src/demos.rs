@@ -64,9 +64,9 @@ const FILES: &str = "the image decoders and the files of the repository (the web
 
 /// Every demo, by group (the list shows them in this order).
 pub const DEMOS: &[Demo] = &[
-    live("transitions/color", "Colours", "background-color, color and border-color"),
+    live("transitions/color", "Colours", "theme palettes (Tokyo Night, Dracula, Nord ...) that move from one to the next"),
     live("transitions/accordion", "Accordion", "height to and from auto"),
-    live("transitions/box", "Box properties", "padding, border-radius, border-width, opacity"),
+    live("transitions/box", "Box properties", "radius, shadow, border, gradient, glow and padding"),
     live("transitions/transform", "Transform", "translate, rotate and scale"),
     live("transitions/origin", "Transform origin", "the point a node turns around"),
     live("transitions/font-size", "Font size", "text that grows, line by line"),
@@ -120,7 +120,7 @@ pub const DEMOS: &[Demo] = &[
     still("modern/top-layer", "The top layer", "top-layer: above every clip and turn, like a popover; the widgets' popups are there"),
     still("modern/colors", "Colors", "lab(), lch(), color(), relative colors, light-dark() with a toggle, accent-color and appearance"),
     live("components/card", "A card component", "props, scoped style and ::part()"),
-    waits("effects/glass", "Glass", "backdrop-filter over moving shapes", EFFECTS),
+    waits("effects/glass", "Glass", "backdrop-filter over CSS art that moves", EFFECTS),
     waits("effects/filters", "Filters", "blur, brightness, grayscale, hue-rotate ...", EFFECTS),
     waits("effects/blend", "Blend modes", "mix-blend-mode", EFFECTS),
     waits("effects/mask", "Masks", "mask-image with gradients", EFFECTS),
@@ -148,7 +148,7 @@ pub const DEMOS: &[Demo] = &[
     still_waits("input/math-editor", "Equation editor", "math with editable: a caret through fractions, scripts and matrices, templates by typing, a toolbar", "rf-math (the web build leaves it out)"),
     still_waits("input/forms", "Forms", "required, pattern, min and max; :user-invalid and field-error (rf-app-kit)", "rf-app-kit (the web build leaves it out)"),
     still("input/keyboard", "Keyboard", "the focus order, :focus-visible, shortcuts and menus by keys"),
-    still("widgets/buttons", "Buttons", "button: plain, primary, with an icon, a toggle group, disabled"),
+    still("widgets/buttons", "Buttons", "variants, icons, shapes and sizes, groups, toggles, a loading state and a floating button"),
     still("widgets/checkbox", "Checkbox and toggle", "checkbox and toggle: on, off, mixed, disabled, invalid"),
     still("widgets/radio", "Radio and segmented", "radio-group, radio, segmented and segment: one choice of a few"),
     still("widgets/slider", "Slider", "slider: a value between min and max, with steps"),
