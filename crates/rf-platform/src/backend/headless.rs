@@ -123,6 +123,8 @@ struct State {
     /// The window `Window::focus` gave the keyboard to.
     focused: Option<WindowId>,
     virtual_clock: Option<VirtualClock>,
+    /// The calls of `set_preferred_dark` (`Platform::preferred_dark_calls`).
+    preferred_dark: Vec<Option<bool>>,
 }
 
 impl State {
@@ -435,6 +437,14 @@ impl BackendImpl for HeadlessBackend {
             w.redraw_queued = true;
             events.push_back(Event::RedrawRequested { window });
         }
+    }
+
+    fn set_preferred_dark(&mut self, dark: Option<bool>) {
+        self.state.borrow_mut().preferred_dark.push(dark);
+    }
+
+    fn preferred_dark_calls(&self) -> Vec<Option<bool>> {
+        self.state.borrow().preferred_dark.clone()
     }
 
     fn inject_materials(&mut self, has: &[crate::Material]) {

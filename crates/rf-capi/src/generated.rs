@@ -910,6 +910,7 @@ macro_rules! rf_check_signatures {
         const _: $crate::generated::PFN_rfGetMode = rfGetMode;
         const _: $crate::generated::PFN_rfSetMode = rfSetMode;
         const _: $crate::generated::PFN_rfSetPreferredColorScheme = rfSetPreferredColorScheme;
+        const _: $crate::generated::PFN_rfSetCssEnv = rfSetCssEnv;
         const _: $crate::generated::PFN_rfSetSubpixelOrder = rfSetSubpixelOrder;
         const _: $crate::generated::PFN_rfSetTextContrast = rfSetTextContrast;
         const _: $crate::generated::PFN_rfSetClipboardKeys = rfSetClipboardKeys;
@@ -1372,6 +1373,7 @@ macro_rules! rf_proc_table {
             ("rfSetBeforeInputCallback", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetBeforeInputCallback, unsafe extern "C" fn()>(rfSetBeforeInputCallback) })),
             ("rfSetClipboardKeys", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetClipboardKeys, unsafe extern "C" fn()>(rfSetClipboardKeys) })),
             ("rfSetClipboardText", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetClipboardText, unsafe extern "C" fn()>(rfSetClipboardText) })),
+            ("rfSetCssEnv", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetCssEnv, unsafe extern "C" fn()>(rfSetCssEnv) })),
             ("rfSetCurrentOwner", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetCurrentOwner, unsafe extern "C" fn()>(rfSetCurrentOwner) })),
             ("rfSetDebugOverlay", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetDebugOverlay, unsafe extern "C" fn()>(rfSetDebugOverlay) })),
             ("rfSetDrawerOpen", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetDrawerOpen, unsafe extern "C" fn()>(rfSetDrawerOpen) })),
@@ -1640,6 +1642,7 @@ pub const FUNCTIONS: &[(&str, &str)] = &[
     ("rfGetMode", "owner"),
     ("rfSetMode", "owner"),
     ("rfSetPreferredColorScheme", "owner"),
+    ("rfSetCssEnv", "owner"),
     ("rfSetSubpixelOrder", "owner"),
     ("rfSetTextContrast", "owner"),
     ("rfSetClipboardKeys", "owner"),
@@ -1920,6 +1923,15 @@ const _: () = {
     assert!(offset_of!(RfScrollToInfo, setX) == 24);
     assert!(offset_of!(RfScrollToInfo, setY) == 28);
     assert!(offset_of!(RfScrollToInfo, behavior) == 32);
+    assert!(size_of::<RfCssEnvInfo>() == 56 && align_of::<RfCssEnvInfo>() == 8);
+    assert!(offset_of!(RfCssEnvInfo, sType) == 0);
+    assert!(offset_of!(RfCssEnvInfo, pNext) == 8);
+    assert!(offset_of!(RfCssEnvInfo, safeAreaInsetTop) == 16);
+    assert!(offset_of!(RfCssEnvInfo, safeAreaInsetRight) == 20);
+    assert!(offset_of!(RfCssEnvInfo, safeAreaInsetBottom) == 24);
+    assert!(offset_of!(RfCssEnvInfo, safeAreaInsetLeft) == 28);
+    assert!(offset_of!(RfCssEnvInfo, hasTitlebarArea) == 32);
+    assert!(offset_of!(RfCssEnvInfo, titlebarArea) == 36);
     assert!(size_of::<RfScrollToIndexInfo>() == 32 && align_of::<RfScrollToIndexInfo>() == 8);
     assert!(offset_of!(RfScrollToIndexInfo, sType) == 0);
     assert!(offset_of!(RfScrollToIndexInfo, pNext) == 8);

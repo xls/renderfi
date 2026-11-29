@@ -462,6 +462,9 @@ impl Ui {
     }
 
     fn make_observer(&mut self, info: &ObserverInfo, used: Use) -> Result<ObserverId, Error> {
+        if !cfg!(feature = "observers") {
+            return Err(Error::InvalidArgument("observers: this build leaves out the renderfi feature 'observers'"));
+        }
         if let Some(n) = info.owner.filter(|&n| self.ctx.node(n).is_none()) {
             return Err(Error::InvalidHandle { node: n });
         }
@@ -560,6 +563,9 @@ impl Ui {
     /// that lost them lose them. One search in the sorted properties of
     /// each changed node.
     pub(crate) fn observe_markup(&mut self) {
+        if !cfg!(feature = "observers") {
+            return; // (the markup properties do nothing)
+        }
         // nodes that went away (the lists of the tree are cleared by the layout)
         if !self.observers.is_empty() && !self.ctx.tree().detached().is_empty() {
             self.observers_forget_gone();
@@ -677,7 +683,7 @@ impl Ui {
     /// A `loading="lazy"` image whose file is not loaded yet: it loads when
     /// it comes within [`LAZY_MARGIN`] of the window. True: it waits.
     pub(crate) fn lazy_image(&mut self, node: NodeId, src: &str, svg: bool) -> bool {
-        if self.ctx.get_set(node, atoms::LOADING) != Some(&Value::Atom(atoms::LAZY)) {
+        if !cfg!(feature = "observers") || self.ctx.get_set(node, atoms::LOADING) != Some(&Value::Atom(atoms::LAZY)) {
             return false;
         }
         let id = match self.observers.lazy_observer.filter(|&id| self.observers.get(id).is_some()) {
@@ -708,7 +714,7 @@ impl Ui {
     /// observers watch, and tell what changed. `relayout`: the update laid
     /// something out. True: update again now (a lazy image is ready).
     pub(crate) fn observe_pass(&mut self, relayout: bool) -> bool {
-        if self.observers.is_empty() {
+        if !cfg!(feature = "observers") || self.observers.is_empty() {
             return false;
         }
         let layout = self.ctx.layout_version();

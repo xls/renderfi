@@ -115,6 +115,7 @@ enum RfStructureType
   RF_STRUCTURE_TYPE_WATCH_INFO 78
   RF_STRUCTURE_TYPE_SIGNAL_CHANGE 79
   RF_STRUCTURE_TYPE_CANCEL_GROUP_INFO 80
+  RF_STRUCTURE_TYPE_CSS_ENV_INFO 81
   RF_STRUCTURE_TYPE_NAVIGATE_INFO 81
   RF_STRUCTURE_TYPE_ROUTE_INFO 82
   RF_STRUCTURE_TYPE_OBSERVER_INFO 83
@@ -269,6 +270,16 @@ enum RfLengthUnit
   RF_LENGTH_UNIT_MIN_CONTENT 13
   RF_LENGTH_UNIT_MAX_CONTENT 14
   RF_LENGTH_UNIT_FIT_CONTENT 15
+  RF_LENGTH_UNIT_CQW 16
+  RF_LENGTH_UNIT_CQH 17
+  RF_LENGTH_UNIT_CQI 18
+  RF_LENGTH_UNIT_CQB 19
+  RF_LENGTH_UNIT_CQMIN 20
+  RF_LENGTH_UNIT_CQMAX 21
+  RF_LENGTH_UNIT_LH 22
+  RF_LENGTH_UNIT_RLH 23
+  RF_LENGTH_UNIT_CAP 24
+  RF_LENGTH_UNIT_IC 25
 enum RfSubpixelOrder
   RF_SUBPIXEL_ORDER_UNKNOWN 0
   RF_SUBPIXEL_ORDER_NONE 1
@@ -371,6 +382,15 @@ struct RfScrollToInfo size=40 align=8
   setX offset=24 size=4
   setY offset=28 size=4
   behavior offset=32 size=4
+struct RfCssEnvInfo size=56 align=8
+  sType offset=0 size=4
+  pNext offset=8 size=8
+  safeAreaInsetTop offset=16 size=4
+  safeAreaInsetRight offset=20 size=4
+  safeAreaInsetBottom offset=24 size=4
+  safeAreaInsetLeft offset=28 size=4
+  hasTitlebarArea offset=32 size=4
+  titlebarArea offset=36 size=16
 struct RfScrollToIndexInfo size=32 align=8
   sType offset=0 size=4
   pNext offset=8 size=8
@@ -963,6 +983,7 @@ fn rfSetDebugOverlay(RfContext, RfBool32) -> RfResult
 fn rfGetMode(RfContext, RfMode*) -> RfResult
 fn rfSetMode(RfContext, RfMode) -> RfResult
 fn rfSetPreferredColorScheme(RfContext, RfPreferredColorScheme) -> RfResult
+fn rfSetCssEnv(RfContext, const RfCssEnvInfo*) -> RfResult
 fn rfSetSubpixelOrder(RfContext, RfSubpixelOrder) -> RfResult
 fn rfSetTextContrast(RfContext, float) -> RfResult
 fn rfSetClipboardKeys(RfContext, RfBool32) -> RfResult

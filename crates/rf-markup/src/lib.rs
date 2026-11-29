@@ -872,13 +872,18 @@ pub struct MediaQuery {
     pub hover: Option<bool>,
     /// `(pointer: ...)` ([`MediaEnv::pointer`]; `any-pointer` is the same).
     pub pointer: Option<Pointer>,
+    /// `(min-resolution: 2dppx)`, `(max-resolution)`, `(resolution)` and
+    /// `(-webkit-device-pixel-ratio)` bounds, in dppx (device pixels per
+    /// CSS pixel: [`MediaEnv::resolution`]).
+    pub min_resolution: Option<f32>,
+    pub max_resolution: Option<f32>,
 }
 
 /// What the `@media` features that do not depend on the viewport ask:
 /// how the app runs, what the user asked for and what the window shows.
 /// [`StyleIndex::with_supports`] leaves out the rules whose query does not
 /// fit, so a change of one of these needs a new index.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct MediaEnv {
     pub mode: Mode,
     /// The user asked for less motion: `(prefers-reduced-motion: reduce)`.
@@ -894,11 +899,14 @@ pub struct MediaEnv {
     pub hover: bool,
     /// How exact the pointer is: `(pointer: fine)`.
     pub pointer: Pointer,
+    /// Device pixels per CSS pixel, the window's scale (2 on most HiDPI
+    /// screens): `(min-resolution: 2dppx)`.
+    pub resolution: f32,
 }
 
 impl Default for MediaEnv {
     fn default() -> Self {
-        MediaEnv { mode: Mode::default(), reduced_motion: false, material: Material::default(), color_scheme: ColorScheme::Light, contrast: Contrast::NoPreference, hover: true, pointer: Pointer::Fine }
+        MediaEnv { mode: Mode::default(), reduced_motion: false, material: Material::default(), color_scheme: ColorScheme::Light, contrast: Contrast::NoPreference, hover: true, pointer: Pointer::Fine, resolution: 1.0 }
     }
 }
 
@@ -912,6 +920,8 @@ impl MediaEnv {
             && mq.contrast.is_none_or(|wanted| wanted == self.contrast)
             && mq.hover.is_none_or(|wanted| wanted == self.hover)
             && mq.pointer.is_none_or(|wanted| wanted == self.pointer)
+            && mq.min_resolution.is_none_or(|m| self.resolution >= m)
+            && mq.max_resolution.is_none_or(|m| self.resolution <= m)
     }
 }
 
@@ -962,8 +972,12 @@ pub enum Supports {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ContainerQuery {
     pub name: Option<String>,
-    /// The bounds, for the container's content box (`mode` is not used).
+    /// The condition: bounds for the container's content box (`mode` is
+    /// not used) and `style()` queries ([`Media::Style`]).
     pub size: Media,
+    /// The query of the `@container` block around this one: both must
+    /// hold, each for its own container.
+    pub outer: Option<Box<ContainerQuery>>,
 }
 
 /// `@property --name { syntax: "<length>"; inherits: false; initial-value: 0px }`
@@ -1210,6 +1224,8 @@ impl fmt::Display for MediaQuery {
                 };
                 format!("(pointer: {v})")
             }),
+            self.min_resolution.map(|r| format!("(min-resolution: {r}dppx)")),
+            self.max_resolution.map(|r| format!("(max-resolution: {r}dppx)")),
         ];
         let parts: Vec<String> = parts.into_iter().flatten().collect();
         if parts.is_empty() {
@@ -1337,6 +1353,13 @@ pub trait Element: Copy {
     /// then do not match. Default: `None`.
     fn container_size(&self, _name: Option<&str>) -> Option<(f32, f32)> {
         None
+    }
+    /// For `@container style(--name: value)`: does the custom property
+    /// `var` of the style container have `value` (`None`: any value)? The
+    /// style container is the parent, or the nearest container above with
+    /// `name` when one is given. Default: false.
+    fn container_style(&self, _name: Option<&str>, _var: &str, _value: Option<&str>) -> bool {
+        false
     }
 }
 

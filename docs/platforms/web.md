@@ -135,6 +135,7 @@ Three more things differ from native code:
 | Markup, CSS, layout, text shaping, animations, widgets | the same code as native |
 | Renderer | WebGPU (`crates/rf-webgpu`) on the shared GPU builder: rectangles, borders, shadows, text, images, paths, clips, 2D and 3D transforms, styled boxes, render targets filled by a display list, and effect layers (filters with blur and colour matrices, blend modes, masks, group opacity, `backdrop-filter` with its cache), in the same render passes and copies as on Vulkan |
 | Window | the canvas; size from a `ResizeObserver`, scale from `devicePixelRatio` |
+| Safe area | the page's own `env(safe-area-inset-*)`, read from a hidden element; CSS `env()` in the UI gets these values |
 | Pointer | pointer events with capture (mouse, pen, one touch) |
 | Wheel | pixels, lines and pages (`deltaMode`) |
 | Keyboard | `key` and `code` to `rf_platform::Key` (`keycode::web_key`); on a Mac, Command is reported as Ctrl so shortcuts are the same everywhere |
