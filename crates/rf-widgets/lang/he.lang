@@ -1,0 +1,66 @@
+# rf-widgets: the words of the widgets in Hebrew (he).
+#
+# rf-widgets puts this table under the app's tables (Ui::add_language_layer).
+# When the app shows he (or a region of it), these words show, and a key
+# in the app's own table wins. A key that is not here comes from the
+# table of the parent tag, then from English (en.lang).
+# Month and day names, AM and PM are not here: they come from CLDR (rf-intl).
+# Every rf.* key of en.lang must be here (the test language_tables_are_complete).
+
+rf.ok = אישור
+rf.cancel = ביטול
+rf.close = סגירה
+rf.today = היום
+rf.week.short = שבוע
+rf.calendar = לוח שנה
+rf.more = עוד
+rf.clear = ניקוי
+rf.busy = טוען
+rf.browse = עיון
+rf.carousel = קרוסלה
+rf.data-grid = טבלת נתונים
+rf.code-editor = עורך קוד
+rf.password.show = הצגת סיסמה
+rf.password.hide = הסתרת סיסמה
+rf.dock.maximize = הגדלה
+rf.property.search = חיפוש…
+rf.property.copy = העתקת ערך
+rf.property.paste = הדבקת ערך
+rf.property.reset = איפוס לברירת המחדל
+rf.edit.undo = ביטול פעולה
+rf.edit.redo = ביצוע חוזר
+rf.edit.cut = גזירה
+rf.edit.copy = העתקה
+rf.edit.paste = הדבקה
+rf.edit.select-all = בחירת הכול
+rf.code.find = חיפוש
+rf.code.replace = החלפה
+rf.code.go-to-line = מעבר לשורה
+rf.code.find-next = חיפוש הבא
+rf.code.find-previous = חיפוש הקודם
+rf.code.add-next-match = הוספת ההתאמה הבאה
+rf.code.select-all-matches = בחירת כל ההתאמות
+rf.code.toggle-comment = החלפת מצב הערת שורה
+rf.code.indent = הגדלת הזחה
+rf.code.outdent = הקטנת הזחה
+rf.code.move-lines-up = העברת שורות למעלה
+rf.code.move-lines-down = העברת שורות למטה
+rf.code.copy-lines-up = העתקת שורות למעלה
+rf.code.copy-lines-down = העתקת שורות למטה
+rf.code.delete-lines = מחיקת שורות
+rf.code.insert-line-below = הוספת שורה מתחת
+rf.code.add-caret-above = הוספת סמן מעל
+rf.code.add-caret-below = הוספת סמן מתחת
+rf.code.fold = קיפול
+rf.code.unfold = פריסה
+rf.code.go-to-bracket = מעבר לסוגר
+rf.code.word-wrap = גלישת שורות
+rf.code.complete = הצגת השלמות
+rf.code.go-to-definition = מעבר להגדרה
+rf.code.save = שמירה
+rf.code.no-results = אין תוצאות
+rf.code.match-of = {i} מתוך {n}
+rf.code.match-case = התאמת רישיות (Alt+C)
+rf.code.whole-word = מילה שלמה (Alt+W)
+rf.code.regex = ביטוי רגולרי (Alt+R)
+rf.code.all = הכול

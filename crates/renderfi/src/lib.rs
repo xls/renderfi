@@ -110,7 +110,7 @@ pub use data::Row;
 pub use virtual_list::{ScrollToIndex, VirtualRange, Virtualizer};
 pub use signals::{ENV_SIGNALS, Signal, SignalChange, SignalInfo, SignalKind, SignalOp, SignalReader, SignalSender, SignalStats, SignalValue, Watch, WatchId};
 pub use declarations::{DeclError, DeclTarget, plan_declaration, plan_style};
-pub use lang::{LanguageInfo, parse_language, placeholders};
+pub use lang::{LanguageInfo, LanguageLayer, language_fallbacks, parse_language, placeholders};
 pub use frame::{BoxModel, FrameStats, Highlight, Mark, NodeLayout, TextStats};
 pub use inspect::{STYLE_CATEGORIES, TOOL_SHEET, DeclState, EditChange, MatchedStyles, NodeSource, StyleDecl, StyleEdit, StyleRule, StyleTarget};
 pub use rf_core::Mode;
@@ -1069,7 +1069,8 @@ impl Ui {
     /// is drawn fresh each frame instead of being kept in caches.
     pub fn set_drawing(&mut self, name: &str, drawing: &canvas::Drawing) {
         let volatile = self.drawings.contains_key(name);
-        self.drawings.insert(name.to_string(), canvas::Prepared::new(drawing, volatile));
+        let prepared = canvas::Prepared::replacing(drawing, volatile, self.drawings.get(name));
+        self.drawings.insert(name.to_string(), prepared);
         if volatile {
             // the canvases that show it are known
             self.frame.repaint_outside();

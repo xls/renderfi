@@ -8,7 +8,7 @@
 //! `on-press` that opens the app's own menu), and no widget opened a popup
 //! for it (a property grid's menu). [`Widgets::set_edit_menu`] turns it
 //! off. The items have language keys (`rf.edit.cut`, ...; see
-//! [`crate::LANG_EN`]) and show the keys of the platform (Ctrl+C, or Cmd+C
+//! [`crate::LANGUAGES`]) and show the keys of the platform (Ctrl+C, or Cmd+C
 //! on macOS). A chosen item runs `Ui::edit_command` on the field or the
 //! editor, so copy and paste go through the clipboard as the keys do.
 //!

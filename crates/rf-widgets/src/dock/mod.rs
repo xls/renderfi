@@ -129,7 +129,7 @@ pub(crate) fn register(ui: &mut Ui) -> Result<(), Error> {
     add_type(ctx, "dock-tabs", "box", "The tab strip of a dock-area. Made by the dock.", &[("flex-shrink", "0"), ("role", "tablist")], vec![])?;
     add_type(ctx, "dock-tab", "box", "One tab. Made by the dock.", &[("on-click", action::TAB), ("on-drag", action::TAB), ("cursor", "pointer"), ("role", "tab")], vec![])?;
     add_type(ctx, "dock-max", "box", "The maximize button of a dock-area. Made by the dock.",
-        &[("on-click", action::MAXIMIZE), ("cursor", "pointer"), ("role", "button"), ("label", "Maximize"), ("label-key", "dock.maximize")], vec![])?;
+        &[("on-click", action::MAXIMIZE), ("cursor", "pointer"), ("role", "button"), ("label", "Maximize"), ("label-key", "rf.dock.maximize")], vec![])?;
     // the cursor of a row split; handles of column splits set ns-resize
     add_type(ctx, "dock-handle", "box", "The bar between two children of a dock-split. Drag it to resize them. Made by the dock.",
         &[("flex-basis", "4"), ("flex-shrink", "0"), ("on-drag", action::RESIZE), ("cursor", "ew-resize"), ("role", "splitter")], vec![])?;

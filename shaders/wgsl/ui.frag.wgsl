@@ -765,11 +765,214 @@ fn box_shadow(p: vec2f, flags: u32) -> vec4f {
     return v_color0 * (alpha * box_clip(p, q));
 }
 
+// ---- lines (KIND_LINE) ------------------------------------------------------
+// A piece of a stroke from `a` to `b` with its neighbors: the same math as
+// rf-render/src/lines.rs (`coverage`), which is the reference for it.
+
+const KIND_LINE: u32 = 10u;
+
+// Distance from `p` to the segment `a b`.
+fn segment_distance(p: vec2f, a: vec2f, b: vec2f) -> f32 {
+    let ab: vec2f = b - a;
+    let ap: vec2f = p - a;
+    let l2: f32 = dot(ab, ab);
+    let t: f32 = select(0.0, clamp(dot(ap, ab) / l2, 0.0, 1.0), l2 > 0.0);
+    return length(ap - ab * t);
+}
+
+// Signed distance to the strip of half width `hw` along a piece of length
+// `l`, at `along` and `across`. `lo` and `hi`: how far the strip reaches
+// before the start and after the end, or negative where it does not end
+// (a join).
+fn strip_distance(along: f32, across: f32, l: f32, hw: f32, lo: f32, hi: f32) -> f32 {
+    let before: f32 = select(-1e9, -along - lo, lo >= 0.0);
+    let after: f32 = select(-1e9, along - l - hi, hi >= 0.0);
+    let e: vec2f = vec2f(max(before, after), across - hw);
+    return length(max(e, vec2f(0.0))) + min(max(e.x, e.y), 0.0);
+}
+
+fn line_dir(a: vec2f, b: vec2f) -> vec2f {
+    let ab: vec2f = b - a;
+    let l: f32 = length(ab);
+    return select(vec2f(1.0, 0.0), ab / l, l > 0.0);
+}
+
+// The normal of the line that splits two pieces at a join (directions `u`
+// in and `v` out). Its positive side is the side of the piece after it.
+fn split_normal(u: vec2f, v: vec2f) -> vec2f {
+    let m: vec2f = u + v;
+    let l: f32 = length(m);
+    return select(m / l, vec2f(-u.y, u.x), l < 1e-6);
+}
+
+// The corner of a miter or bevel join at `j` from `u` (in) to `v` (out),
+// cut from `d`: the line across the tip of the miter, or across the bevel
+// (also for a miter longer than the limit). `at_end`: the join is at the
+// end of the piece (else at its start).
+fn join_cut(d: f32, p: vec2f, j: vec2f, u: vec2f, v: vec2f, hw: f32, join: u32, limit: f32, at_end: bool) -> f32 {
+    let q: vec2f = p - j;
+    let c: f32 = u.x * v.y - u.y * v.x;
+    var cut: f32;
+    if (abs(c) < 1e-6) {
+        if (dot(u, v) > 0.0) {
+            return d;
+        }
+        // turned back: the strip ends at the join
+        cut = select(-dot(q, v), dot(q, u), at_end);
+    } else {
+        let s: f32 = select(-1.0, 1.0, c > 0.0);
+        let nu: vec2f = vec2f(u.y * s, -u.x * s);
+        let nv: vec2f = vec2f(v.y * s, -v.x * s);
+        let m: vec2f = line_dir(vec2f(0.0), nu + nv);
+        let cos_half: f32 = dot(m, nu);
+        cut = dot(q, m) - hw * cos_half;
+        if (join == 1u && cos_half * limit >= 1.0) {
+            cut = dot(q, m) - hw / cos_half;
+        }
+    }
+    // outside both: the distance to their corner
+    return length(max(vec2f(d, cut), vec2f(0.0))) + min(max(d, cut), 0.0);
+}
+
+// How a strip goes past the line that splits a join (see lines.rs, `past`):
+// `split` is how far the pixel is past it, `other` its distance to the strip
+// on the other side. Up to a pixel past, inside that strip too: no seam.
+fn past_split(split: f32, other: f32) -> f32 {
+    return select(max(split - 1.0, other), split - 1.0, split <= 0.0);
+}
+
+// Signed distance to one piece `a b` with miter or bevel joins: the strip,
+// reaching `lo` before `a` (negative: a join there, coming in along `u`)
+// and `hi` after `b` (negative: a join there, going on along `v`). At a
+// join the strip goes on to the line that splits the join and a pixel
+// further (so the two sides overlap and no seam shows), and the corner is cut.
+fn piece_distance(p: vec2f, a: vec2f, b: vec2f, hw: f32, lo: f32, hi: f32, u: vec2f, v: vec2f, join: u32, limit: f32) -> f32 {
+    let dir: vec2f = line_dir(a, b);
+    let q: vec2f = p - a;
+    var d: f32 = strip_distance(dot(q, dir), abs(dir.x * q.y - dir.y * q.x), length(b - a), hw, lo, hi);
+    if (lo < 0.0) {
+        d = max(d, past_split(-dot(q, split_normal(u, dir)), abs(u.x * q.y - u.y * q.x) - hw));
+        d = join_cut(d, p, a, u, dir, hw, join, limit, false);
+    }
+    if (hi < 0.0) {
+        let r: vec2f = p - b;
+        d = max(d, past_split(dot(r, split_normal(dir, v)), abs(v.x * r.y - v.y * r.x) - hw));
+        d = join_cut(d, p, b, dir, v, hw, join, limit, true);
+    }
+    return d;
+}
+
+// The part of the pixel at `p` the piece draws: 0 where a neighbor draws
+// it. The nearest center line draws the pixel (on a tie the later piece).
+// Round joins: the shape is the distance to that center line. Miter and
+// bevel: the nearest of the piece and its two neighbors, each a strip up
+// to the line that halves the angle of its join, cut across the corner.
+// Add to `c` (the coverage from the nearest edge) what the edge of the
+// neighbor `a b` covers, at distance `d` from its center line, where the
+// pixel is beside the neighbor and the join turns enough that the two edges
+// are apart: an inner corner (lines.rs, `inner_corner`).
+fn inner_corner(c: f32, p: vec2f, a: vec2f, b: vec2f, dir: vec2f, hw: f32, d: f32) -> f32 {
+    let ab: vec2f = b - a;
+    let l2: f32 = dot(ab, ab);
+    let t: f32 = select(0.0, dot(p - a, ab) / l2, l2 > 0.0);
+    let n: vec2f = line_dir(a, b);
+    let turn: f32 = abs(n.x * dir.y - n.y * dir.x);
+    let w: f32 = clamp((turn - 0.3) / 0.4, 0.0, 1.0);
+    if (t > 0.0 && t < 1.0 && w > 0.0) {
+        return c + w * clamp(0.5 - (d - hw), 0.0, 1.0) * (1.0 - c);
+    }
+    return c;
+}
+
+fn line_coverage(p: vec2f, f: u32) -> f32 {
+    let ax: bool = (f & 1u) != 0u;
+    let ay: bool = (f & 2u) != 0u;
+    let a: vec2f = vec2f(select(v_rect.x, v_rect.z, ax), select(v_rect.y, v_rect.w, ay));
+    let b: vec2f = vec2f(select(v_rect.z, v_rect.x, ax), select(v_rect.w, v_rect.y, ay));
+    let has_prev: bool = (f & 4u) != 0u;
+    let has_next: bool = (f & 8u) != 0u;
+    let pr: vec2f = v_color1.xy;
+    let nx: vec2f = v_color1.zw;
+    let hw: f32 = v_shape.x;
+    let limit: f32 = v_shape.y;
+    let join: u32 = (f >> 4u) & 3u;
+    let start: u32 = (f >> 6u) & 3u;
+    let end: u32 = (f >> 8u) & 3u;
+    let own: f32 = segment_distance(p, a, b);
+    var before: f32 = 1e9;
+    if (has_prev) {
+        before = segment_distance(p, pr, a);
+    }
+    var after: f32 = 1e9;
+    if (has_next) {
+        after = segment_distance(p, b, nx);
+    }
+    if (before < own || after <= own) {
+        return 0.0;
+    }
+    let dir: vec2f = line_dir(a, b);
+    // the ends of the line: butt (0), square (a half width more) or round (a disc)
+    let cap0: f32 = select(0.0, hw, start == 2u);
+    let cap1: f32 = select(0.0, hw, end == 2u);
+    var d: f32;
+    if (join == 0u) {
+        // pieces with round ends, except at a butt or square cap
+        let q: vec2f = p - a;
+        let l: f32 = length(b - a);
+        let along: f32 = dot(q, dir);
+        let round0: bool = has_prev || start == 1u;
+        let round1: bool = has_next || end == 1u;
+        if (round0 && along < 0.0) {
+            d = length(q) - hw;
+        } else if (round1 && along > l) {
+            d = length(p - b) - hw;
+        } else {
+            d = strip_distance(along, abs(dir.x * q.y - dir.y * q.x), l, hw, select(cap0, -1.0, round0), select(cap1, -1.0, round1));
+        }
+    } else {
+        var u: vec2f = dir;
+        if (has_prev) {
+            u = line_dir(pr, a);
+        }
+        var v: vec2f = dir;
+        if (has_next) {
+            v = line_dir(b, nx);
+        }
+        d = piece_distance(p, a, b, hw, select(cap0, -1.0, has_prev), select(cap1, -1.0, has_next), u, v, join, limit);
+        if (!has_prev && start == 1u) {
+            d = min(d, length(p - a) - hw);
+        }
+        if (!has_next && end == 1u) {
+            d = min(d, length(p - b) - hw);
+        }
+        // the neighbors (their far ends as butt ends)
+        if (has_prev) {
+            d = min(d, piece_distance(p, pr, a, hw, 0.0, -1.0, u, dir, join, limit));
+        }
+        if (has_next) {
+            d = min(d, piece_distance(p, b, nx, hw, -1.0, 0.0, dir, v, join, limit));
+        }
+    }
+    var c: f32 = clamp(0.5 - d, 0.0, 1.0);
+    // in the inner corner of a join two edges can cross one pixel
+    if (has_prev) {
+        c = inner_corner(c, p, pr, a, dir, hw, before);
+    }
+    if (has_next) {
+        c = inner_corner(c, p, b, nx, dir, hw, after);
+    }
+    return c;
+}
+
 // An effect instance: v_texel.x is the index of its parameters in the clip
 // table, v_texel.y its flags.
 fn effect(p: vec2f) -> vec4f {
     let flags: u32 = u32(v_texel.y);
     let what: u32 = v_kind & 0xFFu;
+    if (what == KIND_LINE) {
+        // (lines are only drawn without a transform)
+        return v_color0 * (line_coverage(p, flags) * min(box_coverage(p, v_clip_bounds), round_coverage(p, v_clip_round, v_clip_radius)));
+    }
     if (what == KIND_BLUR) {
         return blur_pass(vec2i(p), flags);
     }

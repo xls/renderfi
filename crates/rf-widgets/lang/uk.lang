@@ -1,0 +1,66 @@
+# rf-widgets: the words of the widgets in Ukrainian (uk).
+#
+# rf-widgets puts this table under the app's tables (Ui::add_language_layer).
+# When the app shows uk (or a region of it), these words show, and a key
+# in the app's own table wins. A key that is not here comes from the
+# table of the parent tag, then from English (en.lang).
+# Month and day names, AM and PM are not here: they come from CLDR (rf-intl).
+# Every rf.* key of en.lang must be here (the test language_tables_are_complete).
+
+rf.ok = ОК
+rf.cancel = Скасувати
+rf.close = Закрити
+rf.today = Сьогодні
+rf.week.short = Тиж.
+rf.calendar = Календар
+rf.more = Більше
+rf.clear = Очистити
+rf.busy = Завантаження
+rf.browse = Огляд
+rf.carousel = Карусель
+rf.data-grid = Таблиця даних
+rf.code-editor = Редактор коду
+rf.password.show = Показати пароль
+rf.password.hide = Сховати пароль
+rf.dock.maximize = Розгорнути
+rf.property.search = Пошук…
+rf.property.copy = Копіювати значення
+rf.property.paste = Вставити значення
+rf.property.reset = Скинути до типового
+rf.edit.undo = Скасувати
+rf.edit.redo = Повторити
+rf.edit.cut = Вирізати
+rf.edit.copy = Копіювати
+rf.edit.paste = Вставити
+rf.edit.select-all = Виділити все
+rf.code.find = Знайти
+rf.code.replace = Замінити
+rf.code.go-to-line = Перейти до рядка
+rf.code.find-next = Знайти далі
+rf.code.find-previous = Знайти попереднє
+rf.code.add-next-match = Додати наступний збіг
+rf.code.select-all-matches = Виділити всі збіги
+rf.code.toggle-comment = Перемкнути коментар рядка
+rf.code.indent = Збільшити відступ
+rf.code.outdent = Зменшити відступ
+rf.code.move-lines-up = Перемістити рядки вгору
+rf.code.move-lines-down = Перемістити рядки вниз
+rf.code.copy-lines-up = Копіювати рядки вгору
+rf.code.copy-lines-down = Копіювати рядки вниз
+rf.code.delete-lines = Видалити рядки
+rf.code.insert-line-below = Вставити рядок нижче
+rf.code.add-caret-above = Додати курсор вище
+rf.code.add-caret-below = Додати курсор нижче
+rf.code.fold = Згорнути
+rf.code.unfold = Розгорнути
+rf.code.go-to-bracket = Перейти до дужки
+rf.code.word-wrap = Перенесення рядків
+rf.code.complete = Показати підказки
+rf.code.go-to-definition = Перейти до визначення
+rf.code.save = Зберегти
+rf.code.no-results = Немає результатів
+rf.code.match-of = {i} з {n}
+rf.code.match-case = Враховувати регістр (Alt+C)
+rf.code.whole-word = Ціле слово (Alt+W)
+rf.code.regex = Регулярний вираз (Alt+R)
+rf.code.all = Усі

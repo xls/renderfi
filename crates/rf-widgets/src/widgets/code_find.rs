@@ -84,8 +84,8 @@ pub(crate) struct FindBar {
     error: Option<String>,
 }
 
-/// The toggles in their order: case, whole word, regex.
-const TOGGLES: [(&str, &str, &str); 3] = [("case", "Aa", "Match Case (Alt+C)"), ("word", "ab", "Match Whole Word (Alt+W)"), ("regex", ".*", "Use Regular Expression (Alt+R)")];
+/// The toggles in their order: case, whole word, regex (class, face, language key).
+const TOGGLES: [(&str, &str, &str); 3] = [("case", "Aa", "rf.code.match-case"), ("word", "ab", "rf.code.whole-word"), ("regex", ".*", "rf.code.regex")];
 
 /// What a button shows: an icon (by name) or a short text.
 enum Face<'a> {
@@ -127,13 +127,16 @@ impl FindBar {
         ui.set(input, atoms::PLACEHOLDER, "Find")?;
         ui.set(input, atoms::PLACEHOLDER_KEY, "rf.code.find")?;
         ui.set(input, atoms::LABEL, "Find")?;
+        ui.set(input, atoms::LABEL_KEY, "rf.code.find")?;
         let mut toggles = [NodeId::default(); 3];
-        for (i, (class, text, tip)) in TOGGLES.into_iter().enumerate() {
-            toggles[i] = button(ui, find_row, 2 + i, "code-find-toggle", class, Face::Text(text), tip)?;
+        for (i, (class, text, key)) in TOGGLES.into_iter().enumerate() {
+            toggles[i] = button(ui, find_row, 2 + i, "code-find-toggle", class, Face::Text(text), super::lang::english(key))?;
+            ui.set(toggles[i], atoms::LABEL_KEY, key)?;
+            ui.set(toggles[i], "tooltip-key", key)?;
             ui.set(toggles[i], atoms::CHECKED, false)?;
         }
         let count = add(ui, find_row, 5, "code-find-count", "")?;
-        ui.set(count, atoms::TEXT, "No results")?;
+        super::lang::set_text(ui, count, "rf.code.no-results")?;
         let next = keys::shortcut(keys, CodeCommand::FindNext);
         let prev = keys::shortcut(keys, CodeCommand::FindPrevious);
         button(ui, find_row, 6, "code-find-button", "prev", Face::Icon("rf-up"), &format!("Previous Match (Shift+Enter, {prev})"))?;
@@ -143,11 +146,18 @@ impl FindBar {
         ui.set(replace, atoms::PLACEHOLDER, "Replace")?;
         ui.set(replace, atoms::PLACEHOLDER_KEY, "rf.code.replace")?;
         ui.set(replace, atoms::LABEL, "Replace")?;
+        ui.set(replace, atoms::LABEL_KEY, "rf.code.replace")?;
         let all = if keys == EditKeys::Mac { "Cmd+Alt+Enter" } else { "Ctrl+Alt+Enter" };
-        button(ui, replace_row, 1, "code-find-button", "replace", Face::Text("Replace"), "Replace (Enter)")?;
-        button(ui, replace_row, 2, "code-find-button", "replace-all", Face::Text("All"), &format!("Replace All ({all})"))?;
+        let one = button(ui, replace_row, 1, "code-find-button", "replace", Face::Text("Replace"), "Replace (Enter)")?;
+        let every = button(ui, replace_row, 2, "code-find-button", "replace-all", Face::Text("All"), &format!("Replace All ({all})"))?;
+        for (b, key) in [(one, "rf.code.replace"), (every, "rf.code.all")] {
+            if let Some(&t) = crate::tree::children(ui, b).first() {
+                ui.set(t, atoms::TEXT_KEY, key)?;
+            }
+        }
         let goto = add(ui, goto_row, 0, "code-goto-input", "")?;
-        ui.set(goto, atoms::LABEL, "Go to line")?;
+        ui.set(goto, atoms::LABEL, "Go to Line")?;
+        ui.set(goto, atoms::LABEL_KEY, "rf.code.go-to-line")?;
         Ok(FindBar { editor, bar, find_row, replace_row, goto_row, input, replace, goto, count, expand, toggles, mode: FindMode::Find, open: false, error: None })
     }
 
@@ -175,19 +185,21 @@ impl FindBar {
     }
 }
 
-/// "3 of 12", "? of 12" (no match selected), "No results", or the error.
-fn count_text(ui: &mut Ui, bar: &FindBar) -> String {
+/// What the count shows: "3 of 12", "? of 12" (no match selected), "No
+/// results", or the error. (language key, English text, text-args)
+fn count_text(ui: &mut Ui, bar: &FindBar) -> (Option<&'static str>, String, String) {
     if let Some(e) = &bar.error {
-        return e.clone();
+        return (None, e.clone(), String::new());
     }
     let total = code::with_doc(ui, bar.editor, |d| d.find.as_ref().map_or(0, |f| f.matches.len())).unwrap_or(0);
     if total == 0 {
-        return "No results".into();
+        return (Some("rf.code.no-results"), super::lang::english("rf.code.no-results").into(), String::new());
     }
-    match code::find_position(ui, bar.editor) {
-        Some((i, n)) => format!("{} of {n}", i + 1),
-        None => format!("? of {total}"),
-    }
+    let (i, n) = match code::find_position(ui, bar.editor) {
+        Some((i, n)) => ((i + 1).to_string(), n),
+        None => ("?".into(), total),
+    };
+    (Some("rf.code.match-of"), format!("{i} of {n}"), format!("i={i};n={n}"))
 }
 
 /// `42` or `42:7` (from 1): the line and the column (from 0).
@@ -295,9 +307,11 @@ impl Widgets {
 
     /// Show the count of bar `i`.
     fn code_count(&mut self, ui: &mut Ui, i: usize) -> Result<(), Error> {
-        let text = count_text(ui, &self.code_bars[i]);
+        let (key, text, args) = count_text(ui, &self.code_bars[i]);
         let count = self.code_bars[i].count;
         if string(ui, count, atoms::TEXT) != text {
+            ui.set(count, atoms::TEXT_KEY, key.map_or(Value::Null, Value::from))?;
+            ui.set(count, atoms::TEXT_ARGS, args)?;
             ui.set(count, atoms::TEXT, text)?;
         }
         Ok(())

@@ -1,0 +1,66 @@
+# rf-widgets: the words of the widgets in Hindi (hi).
+#
+# rf-widgets puts this table under the app's tables (Ui::add_language_layer).
+# When the app shows hi (or a region of it), these words show, and a key
+# in the app's own table wins. A key that is not here comes from the
+# table of the parent tag, then from English (en.lang).
+# Month and day names, AM and PM are not here: they come from CLDR (rf-intl).
+# Every rf.* key of en.lang must be here (the test language_tables_are_complete).
+
+rf.ok = ठीक है
+rf.cancel = रद्द करें
+rf.close = बंद करें
+rf.today = आज
+rf.week.short = सप्ताह
+rf.calendar = कैलेंडर
+rf.more = अधिक
+rf.clear = साफ़ करें
+rf.busy = लोड हो रहा है
+rf.browse = ब्राउज़ करें
+rf.carousel = कैरोसेल
+rf.data-grid = डेटा ग्रिड
+rf.code-editor = कोड संपादक
+rf.password.show = पासवर्ड दिखाएँ
+rf.password.hide = पासवर्ड छिपाएँ
+rf.dock.maximize = बड़ा करें
+rf.property.search = खोजें…
+rf.property.copy = मान कॉपी करें
+rf.property.paste = मान चिपकाएँ
+rf.property.reset = डिफ़ॉल्ट पर रीसेट करें
+rf.edit.undo = पूर्ववत करें
+rf.edit.redo = फिर से करें
+rf.edit.cut = काटें
+rf.edit.copy = कॉपी करें
+rf.edit.paste = चिपकाएँ
+rf.edit.select-all = सभी चुनें
+rf.code.find = ढूँढें
+rf.code.replace = बदलें
+rf.code.go-to-line = पंक्ति पर जाएँ
+rf.code.find-next = अगला ढूँढें
+rf.code.find-previous = पिछला ढूँढें
+rf.code.add-next-match = अगला मिलान जोड़ें
+rf.code.select-all-matches = सभी मिलान चुनें
+rf.code.toggle-comment = पंक्ति टिप्पणी टॉगल करें
+rf.code.indent = इंडेंट बढ़ाएँ
+rf.code.outdent = इंडेंट घटाएँ
+rf.code.move-lines-up = पंक्तियाँ ऊपर ले जाएँ
+rf.code.move-lines-down = पंक्तियाँ नीचे ले जाएँ
+rf.code.copy-lines-up = पंक्तियाँ ऊपर कॉपी करें
+rf.code.copy-lines-down = पंक्तियाँ नीचे कॉपी करें
+rf.code.delete-lines = पंक्तियाँ हटाएँ
+rf.code.insert-line-below = नीचे पंक्ति डालें
+rf.code.add-caret-above = ऊपर कर्सर जोड़ें
+rf.code.add-caret-below = नीचे कर्सर जोड़ें
+rf.code.fold = संक्षिप्त करें
+rf.code.unfold = विस्तृत करें
+rf.code.go-to-bracket = कोष्ठक पर जाएँ
+rf.code.word-wrap = शब्द रैप
+rf.code.complete = सुझाव दिखाएँ
+rf.code.go-to-definition = परिभाषा पर जाएँ
+rf.code.save = सहेजें
+rf.code.no-results = कोई परिणाम नहीं
+rf.code.match-of = {n} में से {i}
+rf.code.match-case = अक्षर का केस मिलाएँ (Alt+C)
+rf.code.whole-word = पूरा शब्द मिलाएँ (Alt+W)
+rf.code.regex = रेगुलर एक्सप्रेशन का उपयोग करें (Alt+R)
+rf.code.all = सभी

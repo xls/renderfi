@@ -1,0 +1,66 @@
+# rf-widgets: the words of the widgets in Persian (fa).
+#
+# rf-widgets puts this table under the app's tables (Ui::add_language_layer).
+# When the app shows fa (or a region of it), these words show, and a key
+# in the app's own table wins. A key that is not here comes from the
+# table of the parent tag, then from English (en.lang).
+# Month and day names, AM and PM are not here: they come from CLDR (rf-intl).
+# Every rf.* key of en.lang must be here (the test language_tables_are_complete).
+
+rf.ok = تأیید
+rf.cancel = لغو
+rf.close = بستن
+rf.today = امروز
+rf.week.short = هفته
+rf.calendar = تقویم
+rf.more = بیشتر
+rf.clear = پاک کردن
+rf.busy = در حال بارگذاری
+rf.browse = مرور
+rf.carousel = نمایش چرخشی
+rf.data-grid = جدول داده
+rf.code-editor = ویرایشگر کد
+rf.password.show = نمایش گذرواژه
+rf.password.hide = پنهان کردن گذرواژه
+rf.dock.maximize = بزرگ کردن
+rf.property.search = جستجو…
+rf.property.copy = کپی مقدار
+rf.property.paste = چسباندن مقدار
+rf.property.reset = بازنشانی به پیش‌فرض
+rf.edit.undo = واگرد
+rf.edit.redo = ازنو
+rf.edit.cut = برش
+rf.edit.copy = کپی
+rf.edit.paste = چسباندن
+rf.edit.select-all = انتخاب همه
+rf.code.find = یافتن
+rf.code.replace = جایگزینی
+rf.code.go-to-line = رفتن به خط
+rf.code.find-next = یافتن بعدی
+rf.code.find-previous = یافتن قبلی
+rf.code.add-next-match = افزودن مورد منطبق بعدی
+rf.code.select-all-matches = انتخاب همه موارد منطبق
+rf.code.toggle-comment = تغییر توضیح خط
+rf.code.indent = افزایش تورفتگی
+rf.code.outdent = کاهش تورفتگی
+rf.code.move-lines-up = انتقال خطوط به بالا
+rf.code.move-lines-down = انتقال خطوط به پایین
+rf.code.copy-lines-up = کپی خطوط به بالا
+rf.code.copy-lines-down = کپی خطوط به پایین
+rf.code.delete-lines = حذف خطوط
+rf.code.insert-line-below = درج خط در زیر
+rf.code.add-caret-above = افزودن مکان‌نما در بالا
+rf.code.add-caret-below = افزودن مکان‌نما در پایین
+rf.code.fold = تا کردن
+rf.code.unfold = باز کردن
+rf.code.go-to-bracket = رفتن به پرانتز
+rf.code.word-wrap = شکستن خط
+rf.code.complete = نمایش پیشنهادها
+rf.code.go-to-definition = رفتن به تعریف
+rf.code.save = ذخیره
+rf.code.no-results = نتیجه‌ای یافت نشد
+rf.code.match-of = {i} از {n}
+rf.code.match-case = تطبیق بزرگی و کوچکی حروف (Alt+C)
+rf.code.whole-word = تطبیق کل واژه (Alt+W)
+rf.code.regex = استفاده از عبارت باقاعده (Alt+R)
+rf.code.all = همه
