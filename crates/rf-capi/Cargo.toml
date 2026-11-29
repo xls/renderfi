@@ -72,7 +72,7 @@ dds = ["renderfi/dds"]
 
 [dependencies]
 renderfi = { path = "../renderfi", default-features = false }
-rf-widgets = { path = "../rf-widgets", default-features = false, features = ["basic", "tree-view", "data-grid", "property-grid", "dock", "pickers", "skins"], optional = true }
+rf-widgets = { path = "../rf-widgets", default-features = false, features = ["basic", "tree-view", "data-grid", "property-grid", "dock", "pickers", "skins", "languages"], optional = true }
 rf-nodegraph = { path = "../rf-nodegraph", optional = true }
 rf-trace = { path = "../rf-trace" }
 rf-util = { path = "../rf-util" }

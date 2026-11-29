@@ -25,6 +25,7 @@ const H: f32 = 320.0;
 const BEHAVIOUR: &[(&str, &str)] = &[
     ("cursor", "the pointer's shape is not in the picture"),
     ("focusable", "it decides where Tab stops"),
+    ("loading", "it decides when the image file is fetched (lazy), not how it looks"),
     ("pointer-events", "it decides what a click hits"),
     ("tooltip", "it shows after the pointer rests on the widget"),
     ("tooltip-key", "it shows after the pointer rests on the widget"),
@@ -74,6 +75,7 @@ const NEEDS_CONTENT: &[(&str, &str, &str)] = &[
     ("*", "step", "it counts at the user's next change"),
     ("*", "password", "text to hide (the cases test input)"),
     ("textarea", "text-key", "(a text area shows its own text, not a language's)"),
+    ("dock-max", "label", "no language on show (its label-key rf.dock.maximize wins, the widgets' tables have it)"),
     ("textarea", "overflow", "more text than fits"),
     ("menu-item", "*", "an open menu (the cases)"),
     ("option", "*", "a select around it (the cases)"),

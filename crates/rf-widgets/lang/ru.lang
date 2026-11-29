@@ -1,0 +1,66 @@
+# rf-widgets: the words of the widgets in Russian (ru).
+#
+# rf-widgets puts this table under the app's tables (Ui::add_language_layer).
+# When the app shows ru (or a region of it), these words show, and a key
+# in the app's own table wins. A key that is not here comes from the
+# table of the parent tag, then from English (en.lang).
+# Month and day names, AM and PM are not here: they come from CLDR (rf-intl).
+# Every rf.* key of en.lang must be here (the test language_tables_are_complete).
+
+rf.ok = ОК
+rf.cancel = Отмена
+rf.close = Закрыть
+rf.today = Сегодня
+rf.week.short = Нед.
+rf.calendar = Календарь
+rf.more = Ещё
+rf.clear = Очистить
+rf.busy = Загрузка
+rf.browse = Обзор
+rf.carousel = Карусель
+rf.data-grid = Таблица данных
+rf.code-editor = Редактор кода
+rf.password.show = Показать пароль
+rf.password.hide = Скрыть пароль
+rf.dock.maximize = Развернуть
+rf.property.search = Поиск…
+rf.property.copy = Копировать значение
+rf.property.paste = Вставить значение
+rf.property.reset = Сбросить к значению по умолчанию
+rf.edit.undo = Отменить
+rf.edit.redo = Повторить
+rf.edit.cut = Вырезать
+rf.edit.copy = Копировать
+rf.edit.paste = Вставить
+rf.edit.select-all = Выделить всё
+rf.code.find = Найти
+rf.code.replace = Заменить
+rf.code.go-to-line = Перейти к строке
+rf.code.find-next = Найти далее
+rf.code.find-previous = Найти ранее
+rf.code.add-next-match = Добавить следующее совпадение
+rf.code.select-all-matches = Выделить все совпадения
+rf.code.toggle-comment = Переключить комментарий строки
+rf.code.indent = Увеличить отступ
+rf.code.outdent = Уменьшить отступ
+rf.code.move-lines-up = Переместить строки вверх
+rf.code.move-lines-down = Переместить строки вниз
+rf.code.copy-lines-up = Копировать строки вверх
+rf.code.copy-lines-down = Копировать строки вниз
+rf.code.delete-lines = Удалить строки
+rf.code.insert-line-below = Вставить строку ниже
+rf.code.add-caret-above = Добавить курсор выше
+rf.code.add-caret-below = Добавить курсор ниже
+rf.code.fold = Свернуть
+rf.code.unfold = Развернуть
+rf.code.go-to-bracket = Перейти к скобке
+rf.code.word-wrap = Перенос строк
+rf.code.complete = Показать подсказки
+rf.code.go-to-definition = Перейти к определению
+rf.code.save = Сохранить
+rf.code.no-results = Нет результатов
+rf.code.match-of = {i} из {n}
+rf.code.match-case = С учётом регистра (Alt+C)
+rf.code.whole-word = Слово целиком (Alt+W)
+rf.code.regex = Регулярное выражение (Alt+R)
+rf.code.all = Все

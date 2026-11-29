@@ -1016,9 +1016,17 @@ engine (`renderfi::locale`), because `text-args` placeholders use it.
   `Date`/`DateTime` are the one copy of the Gregorian calendar math
   (Hinnant's day counts, ISO weeks); date pickers use it too. Month and
   day names have one set of keys: the date picker's calendar shows them
-  through `{d:date:MMMM}` and `{d:date:EEE}` placeholders, and the time
-  picker reads `locale.am`/`locale.pm`. rf-widgets' `LANG_EN`/`LANG_DE`
-  hold them in the same format (English equals the engine's defaults).
+  through `{d:date:LLLL}` and `{d:date:EEE}` placeholders, and the time
+  picker reads `locale.am`/`locale.pm`. They come from rf-intl's CLDR
+  data for the language on show, under the app's table.
+- Language layers: a library's words sit under the app's tables
+  (`Ui::add_language_layer`). rf-widgets' layer is the files
+  `crates/rf-widgets/lang/<tag>.lang` (in the binary, 34 locales), added by
+  `rf_widgets::install`. The table the active language shows (CLDR names,
+  then each layer from `en` to the most specific tag, then the app's
+  table) is made when the language, a table, a layer or the format
+  locale changes, never per frame; lookups stay one hash map. So an app
+  adds a language with one file and writes no glue for the widgets.
 
 Timings (release, Ryzen; `cargo run --release -p rf-app-kit --example
 app_kit_bench`): a formatted placeholder text (`{n:number:2} on {d:date}`)
@@ -2454,7 +2462,14 @@ A plugin adds widget types, providers and functions (guide:
   There is no wgpu: each backend is thin. The API-neutral work lives once in
   `rf-render::gpu`: display list → instanced quads (rounded rects and borders
   drawn with SDF in the shader), glyph and path atlases (rasterized by
-  fatmap, uploaded), and clips. A backend only uploads and draws. UI shaders
+  fatmap, uploaded), and clips. A backend only uploads and draws. A
+  volatile path (a live chart, a canvas drawing set again, a wire being
+  dragged) with a stroke of one color is not rasterized at all: each
+  straight piece of it is one instance (`KIND_LINE`), and the shader
+  covers each pixel from its distance to the stroke, with the joins and
+  caps (`rf-render/src/lines.rs`, which is also the CPU reference of that
+  math). A line that changes in every frame then costs its instances, no
+  sprite and no atlas upload. UI shaders
   are written once in GLSL, compiled to SPIR-V offline (`.spv` files are
   checked in), and translated to HLSL for D3D12 (`shaders/hlsl/`), MSL for
   Metal (`shaders/msl/`) and WGSL for WebGPU (`shaders/wgsl/`) by our own

@@ -24,6 +24,7 @@ twice.
 | Switch | What it does |
 |---|---|
 | `RF_GPU_RETAIN=0` | The GPU renderers keep nothing from frame to frame: every frame is built, written and drawn in full (the way before section 6). Also tells whether a wrong picture comes from something kept. |
+| `RF_GPU_LINES=0` | The GPU renderers draw strokes of one color into the atlas, as before section "Live charts" (and not as line pieces). |
 | `RF_LAYOUT_CHECKS=0` | The layout does not end a change at the first node that keeps its size: it lays out every node above a change up to a box of a set size (the way before section 7). The layout is the same. |
 | `RF_PAINT_FLAT=1` | Builds every display list in one piece, with no kept pieces (the way before kept pieces). Also tells whether a wrong picture comes from a kept piece. |
 | `RF_STARTUP_TRACE=1` | Prints where the time from the start of `main` to the first frame went (`rf_trace::startup`). |
@@ -520,6 +521,86 @@ Not done, and why:
   24 bytes: that changes the type of a field that the whole layout code
   reads, so it was left.
 
+### Live charts: line pieces on the GPU (2026-11-30)
+
+The dashboard of `bench/` (4 live line charts of 200 points and 4 tiles,
+one new sample per frame) took 0.92 to 0.95 ms a frame on the GPU; egui
+takes 0.17 ms. `BENCH_PARTS=1` (new: the window bench prints where the
+time of each scripted frame goes) showed why:
+
+| Part (µs, median) | Before | After |
+|---|---|---|
+| the app's step (4 new drawings) | 22.6 | 17.8 |
+| update (styles, layout) | 14.1 | 8.8 |
+| draw, all of it | 928 | 71 |
+| of it: GPU build | 869 | 47 |
+| of it: record (with the atlas upload) | 30 | 4 |
+| of it: submit | 14 | 9 |
+| atlas bytes uploaded per frame | 1,001,720 | 0 |
+| sprites drawn by fatmap per frame | 16 | 0 |
+
+Before, each frame drew the 4 lines and the 12 grid lines with fatmap
+into sprites as big as their boxes and uploaded 1 MB of atlas.
+
+What changed:
+
+1. **Line pieces** (`rf-render/src/lines.rs`, `gpu/line.rs`, `KIND_LINE`
+   in `shaders/ui.frag`): the stroke of a volatile path in one color is
+   cut into straight pieces (curves too, 0.05 px from the curve), one
+   instance each, drawn by the effects shader from the distance of the
+   pixel to the stroke, with round, miter and bevel joins and butt,
+   round and square caps. No sprite, no atlas. Each pixel is drawn by one
+   piece only, so a translucent line is not darker where pieces meet.
+   `lines::coverage` is the same math on the CPU: the GPU must match it
+   (tests/gpu/lines.rs, at 1, 1.25 and 1.5).
+2. **The grid stays**: `set_drawing` keeps the path of the drawing before
+   where the points are the same (`canvas::Prepared::replacing`), so the
+   grid lines are the same paths in every frame: cached sprites, drawn
+   once.
+3. Damage: `add_rects` joins the boxes of instances that follow each other
+   before it searches the list (27 instead of 35 µs for 800 changed pieces).
+
+A path that stays (an SVG icon) is still drawn once into the atlas: one
+instance in the batch of the other sprites is cheaper than a batch of
+line pieces with the larger shader (the modeler would need many more
+draw calls). `RF_GPU_LINES=0` turns the pieces off.
+
+The bench (vsync off, 5 scripted runs, frame p50 / p95 in ms; one binary,
+`RF_GPU_LINES=0` for "off"):
+
+| Scenario | renderfi off | renderfi on | egui |
+|---|---|---|---|
+| dashboard | 0.89 / 0.91 | 0.10 / 0.15 | 0.17 / 0.21 |
+| hello | 0.03 / 0.06 | 0.03 / 0.07 | 0.13 / 0.18 |
+| list | 0.19 / 0.21 | 0.19 / 0.21 | 0.27 / 0.30 |
+| form | 0.07 / 0.12 | 0.06 / 0.10 | 0.36 / 0.42 |
+| editor | 0.24 / 0.30 | 0.24 / 0.30 | 37.7 / 46.4 |
+| cards | 0.96 / 0.98 | 0.99 / 1.01 | 1.37 / 1.60 |
+| app | 0.07 / 0.11 | 0.07 / 0.10 | 0.70 / 0.73 |
+
+The other scenarios draw no volatile strokes: they are the same within
+the noise. renderfi's "work" is the whole frame (the step, the update,
+the display list, the GPU build, the record and the submit): 0.10 ms.
+egui's "work" (0.02 ms) is only its UI pass, without the tessellation and
+the drawing, so the two are not the same measure.
+
+The damage of a dashboard frame is the 4 plot areas and the 4 changed
+values; together that is more than 60% of the window, so the whole
+window is drawn (`FULL_SHARE`). A chart in a larger UI draws only its
+plot area (`a_new_sample_damages_only_the_chart`).
+
+Not done, and why:
+
+- A ring buffer of points that the GPU keeps, with a transform that
+  scrolls the plot: a frame would upload one piece instead of 200 (40 KB
+  of instances now). But every pixel of the plot changes when the line
+  moves, so the damage stays the plot, and the build of 800 pieces is
+  47 µs. The frame is already under egui's.
+- Line pieces inside a transform that turns or animates, dashes, and
+  gradients along the line: those strokes go to the atlas as before.
+- A translucent line that crosses itself: drawn as a sprite (pieces that
+  are not neighbors would both draw the crossing).
+
 ## Tried, and what came of it
 
 | What | Result |
@@ -542,7 +623,7 @@ Not done, and why:
 | Timeline zoom, 202 µs | layout 108 µs (53%) | |
 | Terminal, all rows change (50 colors per row), 3.6 ms of UI work | layout 1.96 ms (54%: styles 0.85 of it), sync of the nodes 1.03 ms (29%), display list 0.46 ms (13%) | the CPU render of that frame is 5.7 ms |
 | Tree view with template rows, wheel step, 218 µs | style and layout of the row nodes that come into view | |
-| Live charts on the GPU, 0.92 ms per frame (`bench/`) | each of the 4 drawings is a new path of 200 points per frame; a path that is replaced is drawn into a sprite as big as its box on the CPU and uploaded, every frame | not done here. A stroked line of many points as short pieces (sprites that hug the line) or as line instances in the shader would cut it; the second needs new shaders for the three GPU backends |
+| Live charts on the GPU, 0.10 ms per frame (`bench/`, was 0.92) | GPU build 47 µs (cutting 4 lines of 200 points into pieces, and the damage of the 800 changed pieces, about half of it), the app's step 18 µs, update 9 µs | see "Live charts: line pieces on the GPU" |
 | A display list command is 200 bytes (`size_of::<Cmd>()`; a paint is 64, a stroke style 32) | every pass over a list (GPU builder, damage, CPU renderer) reads it | `Cmd::Path` holds two paints and a stroke style inline and sets the size of every command; a box for them would make all commands much smaller. It changes the shape of a public enum that five crates match on, so it was left for a time when no other work is in those files |
 
 ## Signals: what a write costs (2026-11-29)

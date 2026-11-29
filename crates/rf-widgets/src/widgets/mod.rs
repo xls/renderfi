@@ -94,7 +94,7 @@ pub mod menu;
 #[cfg(feature = "pickers")]
 pub mod time_picker;
 pub mod toast;
-pub use lang::{LANG_DE, LANG_EN};
+pub use lang::{LANGUAGES, LAYER as LANGUAGE_LAYER, english as english_text, language_text};
 pub mod number;
 #[cfg(feature = "property-grid")]
 pub mod property_grid;
