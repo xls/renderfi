@@ -250,7 +250,9 @@ impl Snapshot {
         }
         // the number of a native widget's part is only in its value text
         // (a scroll bar gives its range itself)
-        let range = n.range.map(|r| Range { value: r.value, min: r.min, max: r.max, step: r.step });
+        // (ordered, with no NaN: the backends clamp values to it, and a
+        // clamp with crossed bounds panics)
+        let range = n.range.filter(|r| !r.min.is_nan() && !r.max.is_nan()).map(|r| Range { value: r.value, min: r.min.min(r.max), max: r.max.max(r.min), step: r.step });
         let range = range.or_else(|| matches!(n.role.as_str(), "slider" | "spinbutton").then(|| range_of(ui, id, n.value.as_deref())).flatten());
         let at = self.items.len();
         self.index.insert(id, at);

@@ -494,6 +494,7 @@ Rules to know:
 - Name actions like `area.verb` (`file.save`, `tool.move`). Names starting with `widget:` and `dock:` belong to [rf-widgets](widgets.md); `Widgets::input` and `Dock::handle` take them.
 - To tell rows apart, bind the handler to a field of the row (`on-click={item.open}`), or read the `id` of `a.node`.
 - `disabled` nodes and nodes with `pointer-events: none` (and their children) get no input.
+- A `disabled` node still shows its own `cursor` when it has one (set on it or by a stylesheet, such as `button:disabled { cursor: not-allowed }`; the default cursor of its type does not count). rf-widgets sets `not-allowed` on its disabled widgets.
 - Tab and Shift+Tab move the focus through nodes with `on-click`, `on-key` or `focusable`, and inputs. `focusable="false"` opts out. The focused node matches `:focus`.
 - Hover, press and focus are CSS states (`:hover`, `:active`, `:focus`). Use them for looks: they cost no app code.
 - Escape during a drag sends `drag-cancel`.
@@ -517,9 +518,20 @@ Rules to know:
 ```
 
 - When a `modal` node shows (it is added, or `modal` is set), the focus moves to its first focusable node, unless the app has already put it inside. When it goes away (destroyed, hidden, or `modal` unset), the focus goes back to the node that had it before.
-- Only the last showing `modal` node in tree order is active, so scopes stack: a dialog opened from a dialog traps the focus; closing it makes the first one active again. `ui.modal_scope()` returns the active one.
+- Only the last showing `modal` node in tree order is active (a scope in a newer top layer counts as later), so scopes stack: a dialog opened from a dialog traps the focus; closing it makes the first one active again. `ui.modal_scope()` returns the active one.
 - Outside the active scope, presses hit nothing (and keep the focus), Escape dismisses only `on-dismiss` nodes inside it, and keys go to the scope's `on-key` when nothing inside has the focus.
 - `ui.is_inert(node)` and `ui.in_scope(node)` tell if a node takes input. Popups opened from inside a scope must be added inside it ([rf-widgets](widgets.md) does this).
+
+### The top layer
+
+| attribute | meaning |
+|---|---|
+| `top-layer` | The node is drawn in the top layer, as browsers draw popovers and modal dialogs: above everything else (every `z-index`), placed against the window like `position: fixed` (also under a transform), with none of the clips, scroll offsets, transforms and opacity of the nodes above it, and hit by the pointer first. |
+
+- The node stays where it is in the tree, so it is styled from there: selectors such as `.panel .menu` match it, and it inherits colors, fonts and variables from the nodes above it. That is the difference to moving it to the end of the root.
+- Nodes in the top layer are drawn in the order they joined it (set `top-layer`, or were added with it): the newest on top.
+- The actions of a node in the top layer go to its own handlers, then to the root's: a click in a list does not reach the button the list lies in.
+- `ui.in_top_layer(node)` tells if a node is in the top layer. [rf-widgets](widgets.md) puts its popups, tooltips, dialogs and modal drawers there.
 
 ## Accessibility attributes
 

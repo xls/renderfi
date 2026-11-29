@@ -2202,6 +2202,7 @@ typedef RfResult (RF_CALL *PFN_rfPropertyGridPaste)(RfContext context, RfNode gr
 typedef RfResult (RF_CALL *PFN_rfOpenContextMenu)(RfContext context, RfNode menu, float x, float y);
 typedef RfResult (RF_CALL *PFN_rfShowToast)(RfContext context, const char* text, size_t textLength, RfToastKind kind, uint32_t timeoutMs, const char* actionLabel, size_t actionLabelLength, const char* actionName, size_t actionNameLength, RfNode* pToast);
 typedef RfResult (RF_CALL *PFN_rfDismissToast)(RfContext context, RfNode toast);
+typedef RfResult (RF_CALL *PFN_rfSetDrawerOpen)(RfContext context, RfNode drawer, RfBool32 open);
 typedef RfResult (RF_CALL *PFN_rfInstallTools)(RfContext context, const RfToolsInfo* pInfo);
 typedef RfResult (RF_CALL *PFN_rfCreateWindow)(RfApp app, const RfWindowCreateInfo* pCreateInfo, RfWindow* pWindow);
 typedef void (RF_CALL *PFN_rfDestroyWindow)(RfWindow window);
@@ -3228,6 +3229,9 @@ RF_API RfResult RF_CALL rfShowToast(RfContext context, const char* text, size_t 
 
 /* Close a toast now. [thread: owner] [feature: widgets] */
 RF_API RfResult RF_CALL rfDismissToast(RfContext context, RfNode toast);
+
+/* Open or close a drawer node (a panel that slides in from an edge) now, as setting its open property does at the next update: the focus moves at once, and its on-open action, or its on-close action with the payload 'app', follows. RF_ERROR_INVALID_ARGUMENT when the node is not a drawer. [thread: owner] [feature: widgets] */
+RF_API RfResult RF_CALL rfSetDrawerOpen(RfContext context, RfNode drawer, RfBool32 open);
 
 /* Put the developer tools into a context, as add-ins of its UI: the profiler, the inspector, the layout editor and the inspection protocol. Nothing else is needed: the windows that show the context (rfRun, rfPollEvents, rfRenderWindow) give them their keys, turns and pictures, and open their own windows. Installing again replaces them. RF_TOOLS=1, RF_MODE=debug or RF_MODE=editor in the environment installs them in every window's context without this call. See docs/guide/inspecting.md. [thread: owner] [feature: tools]
  * pInfo (in, optional): NULL: all of them, the protocol in debug builds only.

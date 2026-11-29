@@ -13,7 +13,7 @@
 //! so tests can use `Ui::set_time`; apps wake up at [`Widgets::wake_at`].
 
 use super::{Anchor, TOOLTIP_DELAY, Widgets, place};
-use crate::tree::{ancestors, copy_props, root_rect, var_number};
+use crate::tree::{ancestors, copy_props, var_number};
 use renderfi::{NodeId, Rect, Ui, Value, atoms};
 
 /// Distance of the tooltip from the pointer, so the cursor does not hide
@@ -99,8 +99,7 @@ impl Widgets {
     }
 
     fn show_tooltip(&mut self, ui: &mut Ui, owner: NodeId, x: f32, y: f32) -> Result<(), renderfi::Error> {
-        let (root, _) = root_rect(ui).ok_or(renderfi::Error::NO_NODE)?;
-        let tip = ui.add(Some(root), "tooltip", "")?;
+        let tip = self.add_overlay(ui, owner, "tooltip")?;
         let text = ui.add(Some(tip), "text", "")?;
         copy_props(ui, owner, text, &[(self.n.tooltip, atoms::TEXT), (self.n.tooltip_key, atoms::TEXT_KEY)])?;
         // (an HTML title)

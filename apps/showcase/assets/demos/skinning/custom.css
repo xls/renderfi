@@ -42,3 +42,11 @@
                               background-color: var(--field); color: #111111; box-shadow: 3px 3px 0 #111111 }
 .retro segmented { border-width: 2; border-color: #111111; border-radius: 0; background-color: #ffffff }
 .retro segmented-thumb { border-radius: 0; background-color: var(--button) }
+
+/* 4. the list of the select: it opens in the top layer but stays in the
+   card in the tree, so these rules (and the card's variables, color and
+   font) reach it */
+.retro popup { padding: 0; border-width: 2; border-color: #111111; border-radius: 0;
+               background-color: var(--popup); color: #111111; box-shadow: 3px 3px 0 #111111 }
+.retro popup-item { height: 26; border-radius: 0 }
+.retro popup-item:hover, .retro popup-item.highlight { background-color: var(--accent); color: var(--accent-fg) }

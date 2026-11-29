@@ -2763,6 +2763,12 @@ public final class Context {
         return res__
     }
 
+    /// Open or close a drawer node (a panel that slides in from an edge) now, as setting its open property does at the next update: the focus moves at once, and its on-open action, or its on-close action with the payload 'app', follows. RF_ERROR_INVALID_ARGUMENT when the node is not a drawer.
+    @discardableResult public func setDrawerOpen(_ drawer: Node, _ open: RfBool32) throws -> Int32 {
+        let res__ = try check(rfSetDrawerOpen(handle, drawer.handle, open), "rfSetDrawerOpen")
+        return res__
+    }
+
     /// Put the developer tools into a context, as add-ins of its UI: the profiler, the inspector, the layout editor and the inspection protocol. Nothing else is needed: the windows that show the context (rfRun, rfPollEvents, rfRenderWindow) give them their keys, turns and pictures, and open their own windows. Installing again replaces them. RF_TOOLS=1, RF_MODE=debug or RF_MODE=editor in the environment installs them in every window's context without this call. See docs/guide/inspecting.md.
     @discardableResult public func installTools(_ pInfo: ToolsInfo) throws -> Int32 {
         var pInfo_ = RfToolsInfo()

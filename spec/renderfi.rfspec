@@ -2436,6 +2436,14 @@ fn rfDismissToast -> RfResult thread=owner feature=widgets "Close a toast now."
   in RfNode toast ""
 end
 
+# ---- drawers ----
+
+fn rfSetDrawerOpen -> RfResult thread=owner feature=widgets "Open or close a drawer node (a panel that slides in from an edge) now, as setting its open property does at the next update: the focus moves at once, and its on-open action, or its on-close action with the payload 'app', follows. RF_ERROR_INVALID_ARGUMENT when the node is not a drawer."
+  in RfContext context ""
+  in RfNode drawer ""
+  in RfBool32 open ""
+end
+
 flags RfToolFlags uint32_t "The developer tools rfInstallTools puts into a context."
   RF_TOOL_PROFILER_BIT 1 "The profiler: Ctrl+Shift+P shows and hides it."
   RF_TOOL_INSPECTOR_BIT 2 "The inspector: Ctrl+Shift+I shows and hides it, Ctrl+Shift+C picks an element."
@@ -3973,7 +3981,7 @@ type node "Base of every UI node: CSS box model + flexbox."
   prop transition-delay string "" flags= "The delays of the transitions: '0s, 50ms'."
   prop transition-behavior string "" flags= "normal or allow-discrete, per transition (allow-discrete changes nothing: values that cannot move switch at the end)."
   category Accessibility
-  prop role enum(auto|none|button|text|heading|textbox|checkbox|switch|slider|spinbutton|combobox|listbox|option|list|listitem|tab|tablist|tabpanel|menubar|menu|menuitem|dialog|alertdialog|status|alert|tooltip|image|group|toolbar|statusbar|splitter|tree|treeitem|radio|radiogroup|progressbar|separator|link|navigation|region|searchbox|terminal|table|grid|treegrid|row|cell|gridcell|columnheader|rowheader|math) auto flags= "What the node is for screen readers and automation. auto: from its type and handlers."
+  prop role enum(auto|none|button|text|heading|textbox|checkbox|switch|slider|spinbutton|combobox|listbox|option|list|listitem|tab|tablist|tabpanel|menubar|menu|menuitem|dialog|alertdialog|status|alert|tooltip|image|group|toolbar|statusbar|splitter|tree|treeitem|radio|radiogroup|progressbar|separator|link|navigation|region|complementary|searchbox|terminal|table|grid|treegrid|row|cell|gridcell|columnheader|rowheader|math) auto flags= "What the node is for screen readers and automation. auto: from its type and handlers."
   prop label string "" flags= "Accessible name. Default: a label text just before it in a row (for nodes with a value), or the text inside (buttons, tabs, options and similar, not containers)."
   prop label-key string "" flags= "Like label, from the active language table."
   prop value-text string "" flags= "Accessible value of sliders, spin buttons and similar (e.g. '0.35')."
@@ -3981,7 +3989,8 @@ type node "Base of every UI node: CSS box model + flexbox."
   prop expanded enum(none|true|false) none flags= "Accessible state of an item that can open (tree items, menus): true when its children show. none: it cannot open."
   prop selected bool false flags= "Accessible state: the item is selected (tree items, list options)."
   prop inert bool false flags= "The node and everything inside it get no pointer or keyboard input, cannot take the focus and are left out of the accessibility tree (like the HTML inert attribute). It still shows."
-  prop modal bool false flags= "The node is a focus scope (a modal dialog): while it shows and is the last such node in tree order, Tab and Shift+Tab stay inside it and everything outside it is inert. When it shows, the focus moves into it; when it goes away, the focus goes back to where it was."
+  prop modal bool false flags= "The node is a focus scope (a modal dialog): while it shows and is the last such node (in tree order; one in a newer top layer comes later), Tab and Shift+Tab stay inside it and everything outside it is inert. When it shows, the focus moves into it; when it goes away, the focus goes back to where it was."
+  prop top-layer bool false flags=layout "The node is drawn in the top layer, as browsers draw popovers and modal dialogs: above everything else, placed against the window like position: fixed (also under a transform), with none of the clips, scroll offsets, transforms and opacity of the nodes above it, and hit by the pointer first. It stays where it is in the tree, so its styles come from there (selectors, inherited values, variables), and its actions go to its own handlers, then to the root's. Top-layer nodes are drawn in the order they joined the top layer, the newest on top; a modal node in the newest one is the active focus scope. rf-widgets puts its popups, tooltips and dialogs there."
   prop active-descendant string "" flags= "id of the item the user is on inside a list that keeps the focus elsewhere (a combo box with its suggestions). Screen readers read that item as focused."
   prop labelled-by string "" flags= "id of a node whose text names this one (when it has no label). Screen readers also hear that this node labels it."
   prop controls string "" flags= "ids (space separated) of the nodes this one changes, such as the panel of a tab or the list of a combo box."

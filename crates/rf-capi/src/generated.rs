@@ -2931,6 +2931,7 @@ pub type PFN_rfPropertyGridPaste = unsafe extern "C" fn(RfContext, RfNode, *cons
 pub type PFN_rfOpenContextMenu = unsafe extern "C" fn(RfContext, RfNode, f32, f32) -> RfResult;
 pub type PFN_rfShowToast = unsafe extern "C" fn(RfContext, *const c_char, usize, RfToastKind, u32, *const c_char, usize, *const c_char, usize, *mut RfNode) -> RfResult;
 pub type PFN_rfDismissToast = unsafe extern "C" fn(RfContext, RfNode) -> RfResult;
+pub type PFN_rfSetDrawerOpen = unsafe extern "C" fn(RfContext, RfNode, RfBool32) -> RfResult;
 pub type PFN_rfInstallTools = unsafe extern "C" fn(RfContext, *const RfToolsInfo) -> RfResult;
 pub type PFN_rfCreateWindow = unsafe extern "C" fn(RfApp, *const RfWindowCreateInfo, *mut RfWindow) -> RfResult;
 pub type PFN_rfDestroyWindow = unsafe extern "C" fn(RfWindow);
@@ -3280,6 +3281,13 @@ pub unsafe extern "C" fn rfShowToast(_: RfContext, _: *const c_char, _: usize, _
 #[cfg(not(feature = "widgets"))]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfDismissToast(_: RfContext, _: RfNode) -> RfResult {
+    RF_ERROR_FEATURE_NOT_PRESENT
+}
+
+/// Without the `widgets` feature: returns RF_ERROR_FEATURE_NOT_PRESENT.
+#[cfg(not(feature = "widgets"))]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfSetDrawerOpen(_: RfContext, _: RfNode, _: RfBool32) -> RfResult {
     RF_ERROR_FEATURE_NOT_PRESENT
 }
 
@@ -3885,6 +3893,7 @@ macro_rules! rf_check_signatures {
         const _: $crate::generated::PFN_rfOpenContextMenu = rfOpenContextMenu;
         const _: $crate::generated::PFN_rfShowToast = rfShowToast;
         const _: $crate::generated::PFN_rfDismissToast = rfDismissToast;
+        const _: $crate::generated::PFN_rfSetDrawerOpen = rfSetDrawerOpen;
         const _: $crate::generated::PFN_rfInstallTools = rfInstallTools;
         const _: $crate::generated::PFN_rfCreateWindow = rfCreateWindow;
         const _: $crate::generated::PFN_rfDestroyWindow = rfDestroyWindow;
@@ -4189,6 +4198,7 @@ macro_rules! rf_proc_table {
             ("rfSetCurrentOwner", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetCurrentOwner, unsafe extern "C" fn()>(rfSetCurrentOwner) })),
             ("rfSetData", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetData, unsafe extern "C" fn()>(rfSetData) })),
             ("rfSetDebugOverlay", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetDebugOverlay, unsafe extern "C" fn()>(rfSetDebugOverlay) })),
+            ("rfSetDrawerOpen", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetDrawerOpen, unsafe extern "C" fn()>(rfSetDrawerOpen) })),
             ("rfSetDrawing", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetDrawing, unsafe extern "C" fn()>(rfSetDrawing) })),
             ("rfSetImage", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetImage, unsafe extern "C" fn()>(rfSetImage) })),
             ("rfSetImageBudget", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetImageBudget, unsafe extern "C" fn()>(rfSetImageBudget) })),
@@ -4491,6 +4501,7 @@ pub const FUNCTIONS: &[(&str, &str)] = &[
     ("rfOpenContextMenu", "owner"),
     ("rfShowToast", "owner"),
     ("rfDismissToast", "owner"),
+    ("rfSetDrawerOpen", "owner"),
     ("rfInstallTools", "owner"),
     ("rfCreateWindow", "owner"),
     ("rfDestroyWindow", "owner"),

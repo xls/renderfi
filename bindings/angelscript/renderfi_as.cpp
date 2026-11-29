@@ -4942,6 +4942,14 @@ void g_rfDismissToast(asIScriptGeneric* gen) {
     if (r < 0) { fail("rfDismissToast", r); return; }
 }
 
+void g_rfSetDrawerOpen(asIScriptGeneric* gen) {
+    RfContext self = static_cast<RfContext>(gen->GetObject());
+    RfNode v0 = *static_cast<RfNode*>(gen->GetArgObject(0));
+    RfBool32 v1 = (RfBool32)(gen->GetArgByte(1) != 0);
+    RfResult r = rfSetDrawerOpen(self, v0, v1);
+    if (r < 0) { fail("rfSetDrawerOpen", r); return; }
+}
+
 void g_rfInstallTools(asIScriptGeneric* gen) {
     RfContext self = static_cast<RfContext>(gen->GetObject());
     Scratch s;
@@ -7663,6 +7671,7 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"Context", "void openMenu(Node menu, float x, float y)", g_rfOpenContextMenu, RF_FEATURE_WIDGETS_BIT},
         {"Context", "Node showToast(const string &in text, ToastKind kind, uint timeoutMs, const string &in actionLabel, const string &in actionName)", g_rfShowToast, RF_FEATURE_WIDGETS_BIT},
         {"Context", "void dismissToast(Node toast)", g_rfDismissToast, RF_FEATURE_WIDGETS_BIT},
+        {"Context", "void setDrawerOpen(Node drawer, bool open)", g_rfSetDrawerOpen, RF_FEATURE_WIDGETS_BIT},
         {"Context", "void installTools(const ToolsInfo &in info)", g_rfInstallTools, RF_FEATURE_TOOLS_BIT},
         {"Context", "void installTools()", g_rfInstallTools_1, RF_FEATURE_TOOLS_BIT},
         {"Window", "WindowState getState()", g_rfGetWindowState, 0},

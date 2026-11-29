@@ -2210,6 +2210,7 @@ _SIGNATURES = {
     "rfOpenContextMenu": (RfResult, [RfContext, RfNode, ctypes.c_float, ctypes.c_float]),
     "rfShowToast": (RfResult, [RfContext, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t, RfToastKind, ctypes.c_uint32, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t, ctypes.POINTER(RfNode)]),
     "rfDismissToast": (RfResult, [RfContext, RfNode]),
+    "rfSetDrawerOpen": (RfResult, [RfContext, RfNode, RfBool32]),
     "rfInstallTools": (RfResult, [RfContext, ctypes.POINTER(RfToolsInfo)]),
     "rfCreateWindow": (RfResult, [RfApp, ctypes.POINTER(RfWindowCreateInfo), ctypes.POINTER(RfWindow)]),
     "rfDestroyWindow": (None, [RfWindow]),
