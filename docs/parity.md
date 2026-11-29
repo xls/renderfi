@@ -33,7 +33,7 @@ The check proves that the engine takes a feature. It does not prove that every c
 
 | part | done | partial | missing | not planned: legacy |
 |---|---|---|---|---|
-| 1. CSS | 59 | 17 | 47 | 3 |
+| 1. CSS | 61 | 17 | 45 | 3 |
 | 2. DOM and platform APIs | 27 | 19 | 5 | 1 |
 | 3. Library patterns | 25 | 5 | 2 | 0 |
 | 4. Renderfi-only features | 14 | 0 | 0 | 0 |
