@@ -332,16 +332,16 @@ fn the_navigator_the_slider_and_the_scrollbar_change_the_view() {
     let bar = h.rect(h.node("tl-hscroll"));
     assert!((h.rect(thumb).width - bar.width / 2.0).abs() < 4.0);
     let from = h.center(thumb);
-    h.drag(from, (from.0 + bar.width / 4.0, from.1));
+    h.drag(from, (from.0 + bar.width / 5.0, from.1));
     let (s2, e2) = h.view.view_range();
-    assert!((s2 - (start + (end - start) / 4.0)).abs() < 3.0 && ((e2 - s2) - (e - s)).abs() < 1e-6, "{s2}..{e2}");
+    assert!((s2 - (start + (end - start) / 5.0)).abs() < 3.0 && ((e2 - s2) - (e - s)).abs() < 1e-6, "{s2}..{e2}");
     // the zoom slider: all the way right is the deepest zoom
     let slider = h.rect(h.node("tl-zoom"));
     h.click((slider.x + slider.width - 2.0, slider.y + slider.height / 2.0));
     let (s3, e3) = h.view.view_range();
     assert!((e3 - s3 - 10.0).abs() < 0.5, "{s3}..{e3}");
     // the playhead (frame 62) was in view: it stays in view
-    assert!(s3 <= 62.0 && e3 >= 62.0);
+    assert!(s3 <= 62.0 && e3 >= 62.0, "{s2}..{e2} {s3}..{e3}");
 }
 
 #[test]
@@ -810,4 +810,79 @@ fn the_pick_whip_sets_the_parent() {
     let mask = h.center(text_node(&h, "Mask"));
     h.drag(h.center(whips[2]), mask);
     assert_eq!(h.model.tracks[2].parent, None);
+}
+
+/// The view never shows time before the start of the timeline.
+fn assert_view_at_start(h: &Harness) {
+    let (s, _) = h.view.view_range();
+    assert!(s >= h.model.start, "the view starts at {s}");
+    // the range bar and the scroll bar show the same start
+    assert_eq!(h.view.axis().range().0, h.model.start);
+}
+
+#[test]
+fn scrubbing_far_left_stops_at_frame_zero_and_the_view_stays() {
+    for zoomed in [false, true] {
+        let mut h = demo_view();
+        if zoomed {
+            h.view.set_view_range(&mut h.ui, &h.widgets, 0.0, 12.0).unwrap();
+            h.settle();
+        }
+        let ruler = h.rect(h.node("tl-ruler"));
+        let view = h.rect(h.node("tl-view"));
+        let y = ruler.y + 8.0;
+        h.press((h.x_of(10.0), y), PointerButton::Primary, Modifiers::default());
+        for out in [0.0f32, 5.0, 40.0, 300.0] {
+            h.move_to((view.x - out, y));
+            for _ in 0..10 {
+                h.wait(1, 0.05);
+                assert_eq!(h.model.playhead, 0.0);
+                assert_view_at_start(&h);
+            }
+        }
+        h.release((view.x - 300.0, y));
+        h.settle();
+        assert_eq!(h.model.playhead, 0.0);
+        assert_view_at_start(&h);
+        // frame 0 is at the left edge of the time area
+        assert!((h.x_of(0.0) - view.x).abs() < 1.0, "{} {}", h.x_of(0.0), view.x);
+        // zooming keeps the view at the start
+        h.wheel((view.x + 50.0, view.y + 30.0), -600.0, CTRL);
+        assert_view_at_start(&h);
+        h.wheel((view.x + 50.0, view.y + 30.0), 600.0, CTRL);
+        assert_view_at_start(&h);
+    }
+}
+
+#[test]
+fn the_wheel_cannot_pan_before_frame_zero() {
+    let mut h = demo_view();
+    let view = h.rect(h.node("tl-view"));
+    let at = (view.x + 100.0, view.y + 30.0);
+    h.view.set_view_range(&mut h.ui, &h.widgets, 0.0, 30.0).unwrap();
+    h.settle();
+    h.wheel(at, -5000.0, Modifiers::default());
+    assert_view_at_start(&h);
+    h.wheel(at, -120.0, CTRL);
+    h.wheel(at, -5000.0, Modifiers::default());
+    assert_view_at_start(&h);
+    assert!((h.x_of(0.0) - view.x).abs() < 1.0);
+}
+
+#[test]
+fn a_key_dragged_past_the_left_edge_stops_at_frame_zero() {
+    let mut h = demo_view();
+    h.view.set_view_range(&mut h.ui, &h.widgets, 0.0, 60.0).unwrap();
+    h.settle();
+    let view = h.rect(h.node("tl-view"));
+    let key = keys_of(&h, 0, 0)[1];
+    h.click(h.center(key));
+    let from = h.center(key);
+    h.drag_to(from, (view.x - 200.0, from.1));
+    h.wait(20, 0.05);
+    h.release((view.x - 200.0, from.1));
+    h.settle();
+    let first = h.model.tracks[0].properties[0].keys().iter().map(|k| k.time).fold(f64::MAX, f64::min);
+    assert!(first >= 0.0, "{first}");
+    assert_view_at_start(&h);
 }
