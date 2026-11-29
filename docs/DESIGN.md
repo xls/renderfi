@@ -1016,9 +1016,17 @@ engine (`renderfi::locale`), because `text-args` placeholders use it.
   `Date`/`DateTime` are the one copy of the Gregorian calendar math
   (Hinnant's day counts, ISO weeks); date pickers use it too. Month and
   day names have one set of keys: the date picker's calendar shows them
-  through `{d:date:MMMM}` and `{d:date:EEE}` placeholders, and the time
-  picker reads `locale.am`/`locale.pm`. rf-widgets' `LANG_EN`/`LANG_DE`
-  hold them in the same format (English equals the engine's defaults).
+  through `{d:date:LLLL}` and `{d:date:EEE}` placeholders, and the time
+  picker reads `locale.am`/`locale.pm`. They come from rf-intl's CLDR
+  data for the language on show, under the app's table.
+- Language layers: a library's words sit under the app's tables
+  (`Ui::add_language_layer`). rf-widgets' layer is the files
+  `crates/rf-widgets/lang/<tag>.lang` (in the binary, 34 locales), added by
+  `rf_widgets::install`. The table the active language shows (CLDR names,
+  then each layer from `en` to the most specific tag, then the app's
+  table) is made when the language, a table, a layer or the format
+  locale changes, never per frame; lookups stay one hash map. So an app
+  adds a language with one file and writes no glue for the widgets.
 
 Timings (release, Ryzen; `cargo run --release -p rf-app-kit --example
 app_kit_bench`): a formatted placeholder text (`{n:number:2} on {d:date}`)

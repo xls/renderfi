@@ -85,7 +85,7 @@ outliner.collapse = Alle zuklappen
 outliner.delete = Löschen
 anim.start = Zum Anfang
 anim.end = Zum Ende
-dock.maximize = Maximieren
+rf.dock.maximize = Maximieren
 tip.scrub = Ziehen, um durch die Animation zu fahren
 
 # the timeline panel (apps/modeler/crates/timeline)

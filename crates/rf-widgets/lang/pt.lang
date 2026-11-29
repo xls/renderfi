@@ -1,0 +1,66 @@
+# rf-widgets: the words of the widgets in Portuguese (Brazil) (pt).
+#
+# rf-widgets puts this table under the app's tables (Ui::add_language_layer).
+# When the app shows pt (or a region of it), these words show, and a key
+# in the app's own table wins. A key that is not here comes from the
+# table of the parent tag, then from English (en.lang).
+# Month and day names, AM and PM are not here: they come from CLDR (rf-intl).
+# Every rf.* key of en.lang must be here (the test language_tables_are_complete).
+
+rf.ok = OK
+rf.cancel = Cancelar
+rf.close = Fechar
+rf.today = Hoje
+rf.week.short = Sem.
+rf.calendar = Calendário
+rf.more = Mais
+rf.clear = Limpar
+rf.busy = Ocupado
+rf.browse = Procurar
+rf.carousel = Carrossel
+rf.data-grid = Grade de dados
+rf.code-editor = Editor de código
+rf.password.show = Mostrar senha
+rf.password.hide = Ocultar senha
+rf.dock.maximize = Maximizar
+rf.property.search = Pesquisar…
+rf.property.copy = Copiar valor
+rf.property.paste = Colar valor
+rf.property.reset = Redefinir para o padrão
+rf.edit.undo = Desfazer
+rf.edit.redo = Refazer
+rf.edit.cut = Recortar
+rf.edit.copy = Copiar
+rf.edit.paste = Colar
+rf.edit.select-all = Selecionar tudo
+rf.code.find = Localizar
+rf.code.replace = Substituir
+rf.code.go-to-line = Ir para a linha
+rf.code.find-next = Localizar próximo
+rf.code.find-previous = Localizar anterior
+rf.code.add-next-match = Adicionar próxima ocorrência
+rf.code.select-all-matches = Selecionar todas as ocorrências
+rf.code.toggle-comment = Alternar comentário de linha
+rf.code.indent = Aumentar recuo
+rf.code.outdent = Diminuir recuo
+rf.code.move-lines-up = Mover linhas para cima
+rf.code.move-lines-down = Mover linhas para baixo
+rf.code.copy-lines-up = Copiar linhas para cima
+rf.code.copy-lines-down = Copiar linhas para baixo
+rf.code.delete-lines = Excluir linhas
+rf.code.insert-line-below = Inserir linha abaixo
+rf.code.add-caret-above = Adicionar cursor acima
+rf.code.add-caret-below = Adicionar cursor abaixo
+rf.code.fold = Recolher
+rf.code.unfold = Expandir
+rf.code.go-to-bracket = Ir para o colchete
+rf.code.word-wrap = Quebra de linha
+rf.code.complete = Mostrar sugestões
+rf.code.go-to-definition = Ir para a definição
+rf.code.save = Salvar
+rf.code.no-results = Nenhum resultado
+rf.code.match-of = {i} de {n}
+rf.code.match-case = Diferenciar maiúsculas de minúsculas (Alt+C)
+rf.code.whole-word = Palavra inteira (Alt+W)
+rf.code.regex = Usar expressão regular (Alt+R)
+rf.code.all = Tudo

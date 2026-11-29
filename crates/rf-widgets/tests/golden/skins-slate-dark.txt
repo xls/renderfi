@@ -337,7 +337,7 @@ box #root .dark [0 0 1360x860]
                   slider-rail [219 406 192x4] part="rail"
                     slider-thumb [286.2 406 20x10] left=35% part="thumb"
           property-grid #props .tall [211 412 228x427] schema=""
-            prop-search [211 412 0x0] display=none part="search" placeholder="Search…" placeholder-key="property.search"
+            prop-search [211 412 0x0] display=none part="search" placeholder="Search…" placeholder-key="rf.property.search"
             prop-category [217 418 216x28]
               svg .prop-twirl [222 425.5 13x13] part="twirl" src="rf-down"
               prop-title [239 423.5 34x17] part="title" text="Light"

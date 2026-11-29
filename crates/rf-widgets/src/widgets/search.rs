@@ -41,7 +41,7 @@ pub(crate) fn register(ctx: &mut Context) -> Result<(), Error> {
     add_type(ctx, "search-input", "input", "The text of a search-field. Made by the widget.",
         &[("role", "searchbox"), ("on-change", action::SEARCH_INPUT), ("on-submit", action::SEARCH_SUBMIT), ("flex-grow", "1"), ("min-width", "0"), ("overflow", "hidden"), ("justify-content", "center")], vec![])?;
     add_type(ctx, "search-clear", "box", "The button that empties a search-field. Made by the widget.",
-        &[("role", "button"), ("label", "Clear"), ("on-click", action::SEARCH_CLEAR), ("focusable", "false"), ("cursor", "pointer"), ("display", "none"), ("flex-shrink", "0"),
+        &[("role", "button"), ("label", "Clear"), ("label-key", "rf.clear"), ("on-click", action::SEARCH_CLEAR), ("focusable", "false"), ("cursor", "pointer"), ("display", "none"), ("flex-shrink", "0"),
           ("justify-content", "center"), ("align-items", "center")], vec![])?;
     Ok(())
 }

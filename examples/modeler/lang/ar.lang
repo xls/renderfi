@@ -85,7 +85,7 @@ outliner.collapse = طي الكل
 outliner.delete = حذف
 anim.start = إلى البداية
 anim.end = إلى النهاية
-dock.maximize = تكبير
+rf.dock.maximize = تكبير
 tip.scrub = اسحب للتنقل في الحركة
 
 # the timeline panel (apps/modeler/crates/timeline)

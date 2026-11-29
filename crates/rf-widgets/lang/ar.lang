@@ -1,0 +1,66 @@
+# rf-widgets: the words of the widgets in Arabic (ar).
+#
+# rf-widgets puts this table under the app's tables (Ui::add_language_layer).
+# When the app shows ar (or a region of it), these words show, and a key
+# in the app's own table wins. A key that is not here comes from the
+# table of the parent tag, then from English (en.lang).
+# Month and day names, AM and PM are not here: they come from CLDR (rf-intl).
+# Every rf.* key of en.lang must be here (the test language_tables_are_complete).
+
+rf.ok = موافق
+rf.cancel = إلغاء
+rf.close = إغلاق
+rf.today = اليوم
+rf.week.short = أسبوع
+rf.calendar = التقويم
+rf.more = المزيد
+rf.clear = مسح
+rf.busy = جارٍ التحميل
+rf.browse = استعراض
+rf.carousel = عرض دوّار
+rf.data-grid = شبكة بيانات
+rf.code-editor = محرر الشيفرة
+rf.password.show = إظهار كلمة المرور
+rf.password.hide = إخفاء كلمة المرور
+rf.dock.maximize = تكبير
+rf.property.search = بحث…
+rf.property.copy = نسخ القيمة
+rf.property.paste = لصق القيمة
+rf.property.reset = إعادة التعيين إلى الافتراضي
+rf.edit.undo = تراجع
+rf.edit.redo = إعادة
+rf.edit.cut = قص
+rf.edit.copy = نسخ
+rf.edit.paste = لصق
+rf.edit.select-all = تحديد الكل
+rf.code.find = بحث
+rf.code.replace = استبدال
+rf.code.go-to-line = الانتقال إلى سطر
+rf.code.find-next = البحث عن التالي
+rf.code.find-previous = البحث عن السابق
+rf.code.add-next-match = إضافة التطابق التالي
+rf.code.select-all-matches = تحديد كل التطابقات
+rf.code.toggle-comment = تبديل تعليق السطر
+rf.code.indent = زيادة المسافة البادئة
+rf.code.outdent = إنقاص المسافة البادئة
+rf.code.move-lines-up = نقل الأسطر لأعلى
+rf.code.move-lines-down = نقل الأسطر لأسفل
+rf.code.copy-lines-up = نسخ الأسطر لأعلى
+rf.code.copy-lines-down = نسخ الأسطر لأسفل
+rf.code.delete-lines = حذف الأسطر
+rf.code.insert-line-below = إدراج سطر أسفل
+rf.code.add-caret-above = إضافة مؤشر أعلى
+rf.code.add-caret-below = إضافة مؤشر أسفل
+rf.code.fold = طي
+rf.code.unfold = توسيع
+rf.code.go-to-bracket = الانتقال إلى القوس
+rf.code.word-wrap = التفاف الأسطر
+rf.code.complete = إظهار الاقتراحات
+rf.code.go-to-definition = الانتقال إلى التعريف
+rf.code.save = حفظ
+rf.code.no-results = لا توجد نتائج
+rf.code.match-of = {i} من {n}
+rf.code.match-case = مطابقة حالة الأحرف (Alt+C)
+rf.code.whole-word = مطابقة الكلمة كاملة (Alt+W)
+rf.code.regex = استخدام تعبير نمطي (Alt+R)
+rf.code.all = الكل
