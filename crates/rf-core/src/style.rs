@@ -923,6 +923,69 @@ pub struct ScrollStyle {
     pub smooth: bool,
     /// `scroll-drag: mouse`: a mouse drag scrolls the container.
     pub mouse_drag: bool,
+    /// `touch-action` of a node: the pans that a scroll container around
+    /// it may take from a drag that starts on it.
+    pub touch: TouchAction,
+}
+
+/// `touch-action`: which pans a scroll container may take from a drag that
+/// starts on the node (a mouse drag with `scroll-drag: mouse`, a finger on
+/// a touch screen). The values of the node and of the nodes between it and
+/// the container count together: a pan must be allowed by all of them.
+/// `auto` and `manipulation`: both pans. `none`: no pan. `pan-x`, `pan-y`:
+/// that pan only (`pan-x pan-y`: both). `pan-left`, `pan-right`, `pan-up`
+/// and `pan-down` count as the axis they are on. `pinch-zoom` alone allows
+/// no pan.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TouchAction {
+    pub pan_x: bool,
+    pub pan_y: bool,
+}
+
+impl Default for TouchAction {
+    fn default() -> TouchAction {
+        TouchAction::AUTO
+    }
+}
+
+impl TouchAction {
+    pub const AUTO: TouchAction = TouchAction { pan_x: true, pan_y: true };
+    pub const NONE: TouchAction = TouchAction { pan_x: false, pan_y: false };
+
+    /// The value of `touch-action`. None: not valid.
+    pub fn parse(s: &str) -> Option<TouchAction> {
+        let words = split_spaces(s.trim());
+        match words[..] {
+            [] | ["auto"] | ["manipulation"] => return Some(TouchAction::AUTO),
+            ["none"] => return Some(TouchAction::NONE),
+            _ => {}
+        }
+        let mut t = TouchAction::NONE;
+        for w in words {
+            match w {
+                "pan-x" | "pan-left" | "pan-right" => t.pan_x = true,
+                "pan-y" | "pan-up" | "pan-down" => t.pan_y = true,
+                "pinch-zoom" => {}
+                _ => return None,
+            }
+        }
+        Some(t)
+    }
+
+    /// Both values must allow a pan.
+    pub fn and(self, other: TouchAction) -> TouchAction {
+        TouchAction { pan_x: self.pan_x && other.pan_x, pan_y: self.pan_y && other.pan_y }
+    }
+
+    /// The pans of either value.
+    pub fn or(self, other: TouchAction) -> TouchAction {
+        TouchAction { pan_x: self.pan_x || other.pan_x, pan_y: self.pan_y || other.pan_y }
+    }
+
+    /// True when the pan along the axis of a move by (dx, dy) is allowed.
+    pub fn allows(self, dx: f32, dy: f32) -> bool {
+        if dy.abs() > dx.abs() { self.pan_y } else { self.pan_x }
+    }
 }
 
 impl ScrollStyle {
@@ -2174,6 +2237,7 @@ fn apply<'v>(ctx: &Context, cs: &mut ComputedStyle, late: &mut Late<'v>, env: &L
         a::SCROLL_SNAP_ALIGN => cs.scroll.snap_align = ScrollStyle::parse_snap_align(text()).unwrap_or_default(),
         a::SCROLL_PADDING => cs.scroll.padding = edges(v()).map(|e| e.max(0.0)),
         a::SCROLL_DRAG => cs.scroll.mouse_drag = atom(v()) == a::MOUSE,
+        a::TOUCH_ACTION => cs.scroll.touch = TouchAction::parse(text()).unwrap_or_default(),
         _ => return false,
     }
     true

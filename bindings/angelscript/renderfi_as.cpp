@@ -599,6 +599,8 @@ struct M_RfAction {
     RfModifierFlags modifiers{};
     M_RfValue payload;
     std::string eventName;
+    float vx{};
+    float vy{};
 };
 inline void toC(const M_RfAction& m, RfAction& c, Scratch& s) {
     c.sType = RF_STRUCTURE_TYPE_ACTION;
@@ -619,6 +621,8 @@ inline void toC(const M_RfAction& m, RfAction& c, Scratch& s) {
     toC(m.payload, c.payload, s);
     c.eventName = m.eventName.data();
     c.eventNameLength = m.eventName.size();
+    c.vx = (float)(m.vx);
+    c.vy = (float)(m.vy);
 }
 inline void fromC(const RfAction& c, M_RfAction& m) {
     m.event = c.event;
@@ -635,6 +639,57 @@ inline void fromC(const RfAction& c, M_RfAction& m) {
     m.modifiers = c.modifiers;
     fromC(c.payload, m.payload);
     m.eventName.assign(c.eventName ? c.eventName : "", c.eventName ? c.eventNameLength : 0);
+    m.vx = (float)(c.vx);
+    m.vy = (float)(c.vy);
+}
+
+// A motion for rfSetMotion: one value of one node moves by a spring, a decay or a snap, or jumps. Zero it, set sType, node, channel and kind, then what the kind needs. stiffness and damping 0 take the defaults (170 and 26).
+struct M_RfMotionInfo {
+    RfNode node{};
+    RfMotionChannel channel{};
+    RfMotionKind kind{};
+    float to{};
+    float velocity{};
+    float stiffness{};
+    float damping{};
+    bool hasFrom{};
+    float from{};
+    ArrRef pPoints;
+    std::string actionName;
+};
+inline void toC(const M_RfMotionInfo& m, RfMotionInfo& c, Scratch& s) {
+    c.sType = RF_STRUCTURE_TYPE_MOTION_INFO;
+    c.pNext = nullptr;
+    c.node = m.node;
+    c.channel = m.channel;
+    c.kind = m.kind;
+    c.to = (float)(m.to);
+    c.velocity = (float)(m.velocity);
+    c.stiffness = (float)(m.stiffness);
+    c.damping = (float)(m.damping);
+    c.hasFrom = (RfBool32)((m.hasFrom) ? 1 : 0);
+    c.from = (float)(m.from);
+    if (m.pPoints.p && m.pPoints.p->GetSize()) {
+        asUINT n = m.pPoints.p->GetSize();
+        float* p = s.alloc<float>(n);
+        for (asUINT i = 0; i < n; i++) p[i] = (float)(*static_cast<const float*>(m.pPoints.p->At(i)));
+        c.pPoints = p;
+        c.pointCount = (uint32_t)n;
+    }
+    c.actionName = m.actionName.empty() ? nullptr : m.actionName.data();
+    c.actionNameLength = m.actionName.size();
+}
+inline void fromC(const RfMotionInfo& c, M_RfMotionInfo& m) {
+    m.node = c.node;
+    m.channel = c.channel;
+    m.kind = c.kind;
+    m.to = (float)(c.to);
+    m.velocity = (float)(c.velocity);
+    m.stiffness = (float)(c.stiffness);
+    m.damping = (float)(c.damping);
+    m.hasFrom = (c.hasFrom) != 0;
+    m.from = (float)(c.from);
+    m.actionName.assign(c.actionName ? c.actionName : "", c.actionName ? c.actionNameLength : 0);
 }
 
 // One named value of a data list row.
@@ -2904,6 +2959,11 @@ void ctor_RfSize_fields(asIScriptGeneric* gen) {
     m->height = (float)((float)gen->GetArgFloat(1));
 }
 
+void ctor_RfMotionInfo(asIScriptGeneric* gen) {
+    M_RfMotionInfo* m = new (gen->GetObject()) M_RfMotionInfo();
+    m->pPoints.p = CScriptArray::Create(arrayType(gen->GetEngine(), "array<float>"));
+}
+
 void ctor_RfTypeCreateInfo(asIScriptGeneric* gen) {
     M_RfTypeCreateInfo* m = new (gen->GetObject()) M_RfTypeCreateInfo();
     m->pProperties.p = CScriptArray::Create(arrayType(gen->GetEngine(), "array<PropertyDesc>"));
@@ -4413,6 +4473,34 @@ void g_rfFinishTransitions(asIScriptGeneric* gen) {
     RfNode v0 = *static_cast<RfNode*>(gen->GetArgObject(0));
     RfResult r = rfFinishTransitions(self, v0);
     if (r < 0) { fail("rfFinishTransitions", r); return; }
+}
+
+void g_rfSetMotion(asIScriptGeneric* gen) {
+    RfContext self = static_cast<RfContext>(gen->GetObject());
+    Scratch s;
+    RfMotionInfo c0{};
+    toC(*static_cast<const M_RfMotionInfo*>(gen->GetArgAddress(0)), c0, s);
+    RfResult r = rfSetMotion(self, &c0);
+    if (r < 0) { fail("rfSetMotion", r); return; }
+}
+
+void g_rfGetMotionValue(asIScriptGeneric* gen) {
+    RfContext self = static_cast<RfContext>(gen->GetObject());
+    RfNode v0 = *static_cast<RfNode*>(gen->GetArgObject(0));
+    RfMotionChannel v1 = (RfMotionChannel)(int32_t)gen->GetArgDWord(1);
+    float o3{};
+    RfBool32 o4{};
+    RfResult r = rfGetMotionValue(self, v0, v1, &o3, &o4);
+    if (r < 0) { fail("rfGetMotionValue", r); return; }
+    *static_cast<float*>(gen->GetArgAddress(2)) = (float)(o3);
+    *static_cast<bool*>(gen->GetArgAddress(3)) = (o4) != 0;
+}
+
+void g_rfSetPointerCapture(asIScriptGeneric* gen) {
+    RfContext self = static_cast<RfContext>(gen->GetObject());
+    RfNode v0 = *static_cast<RfNode*>(gen->GetArgObject(0));
+    RfResult r = rfSetPointerCapture(self, v0);
+    if (r < 0) { fail("rfSetPointerCapture", r); return; }
 }
 
 void g_rfAcceptDrop(asIScriptGeneric* gen) {
@@ -6310,6 +6398,8 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         "ScrollAlign",
         "Key",
         "ActionEvent",
+        "MotionKind",
+        "MotionChannel",
         "ValueType",
         "LengthUnit",
         "SubpixelOrder",
@@ -6442,6 +6532,7 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"StructureType", "RF_STRUCTURE_TYPE_NODE_GRAPH_VIEW_INFO", 56},
         {"StructureType", "RF_STRUCTURE_TYPE_NODE_GRAPH_VIEW", 57},
         {"StructureType", "RF_STRUCTURE_TYPE_NODE_GRAPH_POINT_INFO", 58},
+        {"StructureType", "RF_STRUCTURE_TYPE_MOTION_INFO", 59},
         {"InputType", "RF_INPUT_POINTER_MOVE", 0},
         {"InputType", "RF_INPUT_POINTER_DOWN", 1},
         {"InputType", "RF_INPUT_POINTER_UP", 2},
@@ -6462,6 +6553,9 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"InputType", "RF_INPUT_SCROLL_END", 17},
         {"InputType", "RF_INPUT_MOMENTUM_BEGIN", 18},
         {"InputType", "RF_INPUT_MOMENTUM_END", 19},
+        {"InputType", "RF_INPUT_PINCH_BEGIN", 20},
+        {"InputType", "RF_INPUT_PINCH", 21},
+        {"InputType", "RF_INPUT_PINCH_END", 22},
         {"ScrollBehavior", "RF_SCROLL_BEHAVIOR_AUTO", 0},
         {"ScrollBehavior", "RF_SCROLL_BEHAVIOR_SMOOTH", 1},
         {"ScrollBehavior", "RF_SCROLL_BEHAVIOR_INSTANT", 2},
@@ -6508,6 +6602,30 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"ActionEvent", "RF_ACTION_ERROR", 19},
         {"ActionEvent", "RF_ACTION_TIMER", 20},
         {"ActionEvent", "RF_ACTION_NET", 21},
+        {"ActionEvent", "RF_ACTION_PAN_START", 22},
+        {"ActionEvent", "RF_ACTION_PAN", 23},
+        {"ActionEvent", "RF_ACTION_PAN_END", 24},
+        {"ActionEvent", "RF_ACTION_PAN_CANCEL", 25},
+        {"ActionEvent", "RF_ACTION_SWIPE", 26},
+        {"ActionEvent", "RF_ACTION_TAP", 27},
+        {"ActionEvent", "RF_ACTION_DOUBLE_TAP", 28},
+        {"ActionEvent", "RF_ACTION_LONG_PRESS", 29},
+        {"ActionEvent", "RF_ACTION_PINCH_START", 30},
+        {"ActionEvent", "RF_ACTION_PINCH", 31},
+        {"ActionEvent", "RF_ACTION_PINCH_END", 32},
+        {"ActionEvent", "RF_ACTION_ROTATE_START", 33},
+        {"ActionEvent", "RF_ACTION_ROTATE", 34},
+        {"ActionEvent", "RF_ACTION_ROTATE_END", 35},
+        {"ActionEvent", "RF_ACTION_MOTION_END", 36},
+        {"MotionKind", "RF_MOTION_KIND_SET", 0},
+        {"MotionKind", "RF_MOTION_KIND_SPRING", 1},
+        {"MotionKind", "RF_MOTION_KIND_DECAY", 2},
+        {"MotionKind", "RF_MOTION_KIND_SNAP", 3},
+        {"MotionChannel", "RF_MOTION_CHANNEL_TRANSLATE_X", 0},
+        {"MotionChannel", "RF_MOTION_CHANNEL_TRANSLATE_Y", 1},
+        {"MotionChannel", "RF_MOTION_CHANNEL_SCALE", 2},
+        {"MotionChannel", "RF_MOTION_CHANNEL_ROTATE", 3},
+        {"MotionChannel", "RF_MOTION_CHANNEL_OPACITY", 4},
         {"ValueType", "RF_VALUE_TYPE_NULL", 0},
         {"ValueType", "RF_VALUE_TYPE_BOOL", 1},
         {"ValueType", "RF_VALUE_TYPE_INT", 2},
@@ -6932,6 +7050,7 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"InputEvent", (int)sizeof(M_RfInputEvent), asOBJ_VALUE | asGetTypeTraits<M_RfInputEvent>()},
         {"ScrollToInfo", (int)sizeof(M_RfScrollToInfo), asOBJ_VALUE | asOBJ_POD | asGetTypeTraits<M_RfScrollToInfo>()},
         {"Action", (int)sizeof(M_RfAction), asOBJ_VALUE | asGetTypeTraits<M_RfAction>()},
+        {"MotionInfo", (int)sizeof(M_RfMotionInfo), asOBJ_VALUE | asGetTypeTraits<M_RfMotionInfo>()},
         {"Field", (int)sizeof(M_RfField), asOBJ_VALUE | asGetTypeTraits<M_RfField>()},
         {"PropertyDesc", (int)sizeof(M_RfPropertyDesc), asOBJ_VALUE | asGetTypeTraits<M_RfPropertyDesc>()},
         {"EventDesc", (int)sizeof(M_RfEventDesc), asOBJ_VALUE | asGetTypeTraits<M_RfEventDesc>()},
@@ -7044,6 +7163,9 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"Action", asBEHAVE_CONSTRUCT, "void f()", valueCtor<M_RfAction>},
         {"Action", asBEHAVE_CONSTRUCT, "void f(const Action &in other)", valueCopy<M_RfAction>},
         {"Action", asBEHAVE_DESTRUCT, "void f()", valueDtor<M_RfAction>},
+        {"MotionInfo", asBEHAVE_CONSTRUCT, "void f()", ctor_RfMotionInfo},
+        {"MotionInfo", asBEHAVE_CONSTRUCT, "void f(const MotionInfo &in other)", valueCopy<M_RfMotionInfo>},
+        {"MotionInfo", asBEHAVE_DESTRUCT, "void f()", valueDtor<M_RfMotionInfo>},
         {"Field", asBEHAVE_CONSTRUCT, "void f()", valueCtor<M_RfField>},
         {"Field", asBEHAVE_CONSTRUCT, "void f(const Field &in other)", valueCopy<M_RfField>},
         {"Field", asBEHAVE_DESTRUCT, "void f()", valueDtor<M_RfField>},
@@ -7282,6 +7404,19 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"Action", "ModifierFlags modifiers", asOFFSET(M_RfAction, modifiers)},
         {"Action", "Value payload", asOFFSET(M_RfAction, payload)},
         {"Action", "string eventName", asOFFSET(M_RfAction, eventName)},
+        {"Action", "float vx", asOFFSET(M_RfAction, vx)},
+        {"Action", "float vy", asOFFSET(M_RfAction, vy)},
+        {"MotionInfo", "Node node", asOFFSET(M_RfMotionInfo, node)},
+        {"MotionInfo", "MotionChannel channel", asOFFSET(M_RfMotionInfo, channel)},
+        {"MotionInfo", "MotionKind kind", asOFFSET(M_RfMotionInfo, kind)},
+        {"MotionInfo", "float to", asOFFSET(M_RfMotionInfo, to)},
+        {"MotionInfo", "float velocity", asOFFSET(M_RfMotionInfo, velocity)},
+        {"MotionInfo", "float stiffness", asOFFSET(M_RfMotionInfo, stiffness)},
+        {"MotionInfo", "float damping", asOFFSET(M_RfMotionInfo, damping)},
+        {"MotionInfo", "bool hasFrom", asOFFSET(M_RfMotionInfo, hasFrom)},
+        {"MotionInfo", "float from_", asOFFSET(M_RfMotionInfo, from)},
+        {"MotionInfo", "array<float>@ points", asOFFSET(M_RfMotionInfo, pPoints)},
+        {"MotionInfo", "string actionName", asOFFSET(M_RfMotionInfo, actionName)},
         {"Field", "string name", asOFFSET(M_RfField, name)},
         {"Field", "Value value", asOFFSET(M_RfField, value)},
         {"PropertyDesc", "string name", asOFFSET(M_RfPropertyDesc, name)},
@@ -7732,6 +7867,7 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"ChildPlacement", "void set_transform(uint index, float value) property", fa_RfChildPlacement_transform_set, 0},
         {"InputEvent", "InputEvent &opAssign(const InputEvent &in other)", valueAssign<M_RfInputEvent>, 0},
         {"Action", "Action &opAssign(const Action &in other)", valueAssign<M_RfAction>, 0},
+        {"MotionInfo", "MotionInfo &opAssign(const MotionInfo &in other)", valueAssign<M_RfMotionInfo>, 0},
         {"Field", "Field &opAssign(const Field &in other)", valueAssign<M_RfField>, 0},
         {"PropertyDesc", "PropertyDesc &opAssign(const PropertyDesc &in other)", valueAssign<M_RfPropertyDesc>, 0},
         {"EventDesc", "EventDesc &opAssign(const EventDesc &in other)", valueAssign<M_RfEventDesc>, 0},
@@ -7921,6 +8057,9 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"Context", "void scrollTo(Node node, const ScrollToInfo &in info)", g_rfScrollTo, 0},
         {"Context", "void scrollIntoView(Node node, ScrollAlign block, ScrollAlign inlineAlign, ScrollBehavior behavior)", g_rfScrollIntoView, 0},
         {"Context", "void finishTransitions(Node node)", g_rfFinishTransitions, 0},
+        {"Context", "void setMotion(const MotionInfo &in info)", g_rfSetMotion, 0},
+        {"Context", "void getMotionValue(Node node, MotionChannel channel, float &out value, bool &out moving)", g_rfGetMotionValue, 0},
+        {"Context", "void setPointerCapture(Node node)", g_rfSetPointerCapture, 0},
         {"Context", "string acceptDrop()", g_rfAcceptDrop, 0},
         {"Context", "bool getImeArea(Rect &out rect)", g_rfGetImeArea, 0},
         {"Context", "string dumpTree()", g_rfDumpTree, 0},
@@ -8173,6 +8312,13 @@ int setArg(asIScriptContext* context, asUINT arg, const RfAction & value, Holder
     M_RfAction* m = new M_RfAction();
     fromC(value, *m);
     holder.keep(m, [](void* p) { delete static_cast<M_RfAction*>(p); });
+    return context->SetArgAddress(arg, m);
+}
+
+int setArg(asIScriptContext* context, asUINT arg, const RfMotionInfo & value, Holder& holder) {
+    M_RfMotionInfo* m = new M_RfMotionInfo();
+    fromC(value, *m);
+    holder.keep(m, [](void* p) { delete static_cast<M_RfMotionInfo*>(p); });
     return context->SetArgAddress(arg, m);
 }
 

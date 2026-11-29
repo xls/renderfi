@@ -108,6 +108,20 @@ impl FrameState {
     /// and moves above it). `None`: no transform.
     #[inline]
     pub(crate) fn placement(&self, ctx: &Context, scroll: &HashMap<NodeId, (f32, f32)>, id: NodeId, l: &NodeLayout, off: (f32, f32)) -> Option<Placement> {
+        let base = self.placement_own(ctx, scroll, id, l, off);
+        // motion values move it on top (motion.rs)
+        if self.poses.is_empty() {
+            return base;
+        }
+        match self.poses.get(&id) {
+            None => base,
+            Some(p) => Some(posed(p, l, off, base)),
+        }
+    }
+
+    /// `placement` without the pose of motion values.
+    #[inline]
+    fn placement_own(&self, ctx: &Context, scroll: &HashMap<NodeId, (f32, f32)>, id: NodeId, l: &NodeLayout, off: (f32, f32)) -> Option<Placement> {
         // a native widget placed it with a transform (placing.rs)
         if l.placing().is_some() {
             return self.placement_placed(ctx, scroll, id, l, off);
@@ -273,6 +287,22 @@ impl FrameState {
             // behind the eye: nothing sensible to say
             _ => [h[0], h[1], h[3], h[4], h[6], h[7]],
         }
+    }
+}
+
+/// `base` with the pose of motion values on top: moved, turned and scaled
+/// around the middle of the node's box.
+#[cold]
+fn posed(p: &crate::motion::Pose, l: &NodeLayout, off: (f32, f32), base: Option<Placement>) -> Placement {
+    let (x, y) = (l.rect.x - off.0, l.rect.y - off.1);
+    let m = p.matrix(x + l.rect.width / 2.0, y + l.rect.height / 2.0);
+    match base {
+        None if p.only_moves() => Placement::Offset((off.0 - p.tx(), off.1 - p.ty())),
+        None => Placement::Matrix(m),
+        Some(Placement::Offset(o)) if p.only_moves() => Placement::Offset((o.0 - p.tx(), o.1 - p.ty())),
+        Some(Placement::Offset(o)) => Placement::Matrix(rf_render::mul(&m, &[1.0, 0.0, 0.0, 1.0, off.0 - o.0, off.1 - o.1])),
+        Some(Placement::Matrix(b)) => Placement::Matrix(rf_render::mul(&m, &b)),
+        Some(Placement::Space { matrix, flatten, backface_hidden }) => Placement::Space { matrix: m3::mul(&m3::from_2d(&m), &matrix), flatten, backface_hidden },
     }
 }
 

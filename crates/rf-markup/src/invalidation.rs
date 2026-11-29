@@ -649,6 +649,7 @@ impl Sets {
                     | PseudoClass::ReadOnly
                     | PseudoClass::Checked
                     | PseudoClass::DropTarget
+                    | PseudoClass::Dragging
                     | PseudoClass::Valid
                     | PseudoClass::Invalid
                     | PseudoClass::UserInvalid

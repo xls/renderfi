@@ -29,7 +29,7 @@ pub(crate) enum Place {
 }
 
 /// The pseudo-classes the engine matches, with what they mean.
-const PSEUDO_CLASSES: [(&str, &str); 37] = [
+const PSEUDO_CLASSES: [(&str, &str); 38] = [
     ("hover", "The pointer is over the element."),
     ("active", "The element is being pressed."),
     ("focus", "The element has the keyboard focus."),
@@ -62,6 +62,7 @@ const PSEUDO_CLASSES: [(&str, &str); 37] = [
     ("invalid", "A form field whose value is not valid."),
     ("user-invalid", "A field the user changed to a value that is not valid."),
     ("drop-target", "The element a drag is over that accepts the drop."),
+    ("dragging", "The element that is being dragged."),
     ("loading", "An image that is still loading."),
     ("broken", "An image that could not be loaded."),
     ("dir()", "Elements whose text direction is ltr or rtl."),

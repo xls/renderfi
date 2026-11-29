@@ -133,10 +133,16 @@ pub enum Input {
     /// `<image src={...}>` shows it as soon as it is ready. The app owns
     /// that image: `remove_image(name)` when it is not needed any more.
     Drop { x: f32, y: f32, mime: String, data: Vec<u8> },
+    /// Two fingers on a touchpad or a touch screen pinch or turn at (x, y).
+    /// `scale` is the change of the scale since the last event (multiply
+    /// by it: 1.05 is 5 % bigger), `rotation` the change of the angle in
+    /// degrees, clockwise. Nodes with `on-pinch` and `on-rotate` get it
+    /// (see the gesture module).
+    Pinch { x: f32, y: f32, scale: f32, rotation: f32, phase: crate::gesture::PinchPhase },
 }
 
 /// The MIME type of UTF-8 text. Platforms give dropped text in it.
-const TEXT_MIME: &str = "text/plain;charset=utf-8";
+pub(crate) const TEXT_MIME: &str = "text/plain;charset=utf-8";
 
 /// What a drop target matched with: tells how to make the payload.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -153,9 +159,9 @@ enum DropKind {
 #[derive(Clone, Debug, Default)]
 pub(crate) struct DropState {
     /// The offered MIME types.
-    mimes: Vec<String>,
+    pub mimes: Vec<String>,
     /// The drop target: the handler node, its action, and the MIME type it takes.
-    target: Option<(NodeId, Arc<str>, String)>,
+    pub target: Option<(NodeId, Arc<str>, String)>,
 }
 
 /// Something the user did that the app may act on.
@@ -191,6 +197,10 @@ pub struct Action {
     pub mods: Modifiers,
     /// What a native widget sent with `WidgetCx::emit` ("emit" actions), else null.
     pub payload: Value,
+    /// The speed of the pointer in px/s: "pan", "pan-end" (the speed when
+    /// it went up, for a fling) and "swipe". Else 0.
+    pub vx: f32,
+    pub vy: f32,
 }
 
 #[derive(Default)]
@@ -267,6 +277,16 @@ pub(crate) struct InputState {
     pub dnd: Option<Box<DropState>>,
     /// The last drop: MIME type and data (until the next drag enters).
     pub last_drop: Option<(String, Vec<u8>)>,
+    /// The recognizers of the press (gesture.rs).
+    pub gesture: Option<Box<crate::gesture::Arena>>,
+    /// A pinch or turn that runs (gesture.rs).
+    pub pinch: Option<crate::gesture::PinchState>,
+    /// The node that has the pointer capture (gesture.rs).
+    pub capture: Option<NodeId>,
+    /// The last tap, for double taps.
+    pub last_tap: crate::gesture::LastTap,
+    /// A drag of a `draggable` node with `drag-data` (dnd.rs).
+    pub drag_out: Option<Box<crate::dnd::DragOut>>,
     /// Number of dropped images so far: names them `drop:1`, `drop:2`, ...
     pub dropped_images: u64,
 }
@@ -319,7 +339,7 @@ impl Ui {
 
     fn input_event(&mut self, event: Input) -> Vec<Action> {
         rf_trace::zone!("ui.input");
-        if matches!(event, Input::Key { .. } | Input::Text(_) | Input::PointerDown { .. } | Input::PointerUp { .. } | Input::Wheel { .. } | Input::Drop { .. }) {
+        if matches!(event, Input::Key { .. } | Input::Text(_) | Input::PointerDown { .. } | Input::PointerUp { .. } | Input::Wheel { .. } | Input::Drop { .. } | Input::Pinch { .. }) {
             self.input.serial += 1;
         }
         // native widgets (native.rs) get captured moves, the wheel and keys first
@@ -346,18 +366,23 @@ impl Ui {
         match event {
             Input::PointerMove { x, y } => {
                 self.input.pointer = Some((x, y));
+                // the recognizers of the press decide first (gesture.rs)
+                let panning = self.input.press_pos.is_some() && self.input.gesture.is_some() && self.gesture_move(x, y, &mut actions);
                 // a mouse drag in a `scroll-drag: mouse` container (scroll.rs)
                 let was = self.drag_scrolling();
-                if self.drag_scroll_move(x, y) && !was {
+                if !panning && self.drag_scroll_move(x, y) && !was {
                     // the drag took the press: nothing looks pressed
                     self.set_state_chain(None, state::ACTIVE);
                 }
-                let hit = self.hit_test(x, y);
+                let hit = self.captured_or(self.hit_test(x, y));
                 self.set_hovered(hit);
                 self.bar_hover(hit, x, y);
                 self.edit_drag(x, y);
                 self.split_drag(x, y);
-                self.drag_move(x, y, hit, &mut actions);
+                // a drag inside the app (dnd.rs), else an `on-drag` drag
+                if !panning && !self.drag_out_move(x, y, &mut actions) {
+                    self.drag_move(x, y, hit, &mut actions);
+                }
             }
             Input::PointerLeave => {
                 self.input.pointer = None;
@@ -367,6 +392,7 @@ impl Ui {
             Input::PointerDown { x, y, button, mods } => {
                 self.input.mods = mods;
                 self.input.pointer = Some((x, y));
+                self.input.capture = None;
                 let hit = self.hit_test(x, y);
                 self.dismiss_outside(hit, (x, y), &mut actions);
                 self.set_hovered(hit);
@@ -394,6 +420,7 @@ impl Ui {
                     self.edit_pointer_down(hit, x, y, mods);
                     self.split_start(hit, x, y);
                     self.input.press_pos = Some((x, y));
+                    self.gesture_press(hit, x, y); // the recognizers of the press (gesture.rs)
                 } else if button == PointerButton::Middle && self.input.clip.env.primary {
                     // X11 and Wayland: a middle click pastes the primary selection
                     self.paste_primary_at(hit, x, y);
@@ -406,7 +433,7 @@ impl Ui {
                 }
             }
             Input::PointerUp { x, y, button } => {
-                let hit = self.hit_test(x, y);
+                let hit = self.captured_or(self.hit_test(x, y));
                 if let Some(t) = hit {
                     self.bubble(t, atoms::ON_RELEASE, "release", (x, y), &mut actions);
                     if let Some(a) = actions.last_mut().filter(|a| a.event == "release") {
@@ -421,11 +448,18 @@ impl Ui {
                     let start = self.input.press_pos.take();
                     // a drag scroll flings on and is not a click
                     let scrolled = self.drag_scroll_release(true);
-                    if let Some((node, name)) = self.input.drag.take() {
+                    // a pan or a long press is not a click either (gesture.rs)
+                    let gestured = self.gesture_release(x, y, hit, &mut actions);
+                    self.input.capture = None;
+                    if self.drag_out_release(x, y, &mut actions) {
+                        // a drag inside the app dropped (dnd.rs): not a click
+                    } else if let Some((node, name)) = self.input.drag.take() {
+                        self.set_state_chain_single(Some(node), None, state::DRAGGING);
                         // a drag ends instead of clicking
                         let (dx, dy) = start.map_or((0.0, 0.0), |(sx, sy)| (x - sx, y - sy));
-                        actions.push(Action { name, event: "drag-end", node, target: hit.unwrap_or(node), x, y, dx, dy, button: crate::PointerButton::Primary, key: None, mods: self.input.mods, payload: Value::Null });
+                        actions.push(Action { name, event: "drag-end", node, target: hit.unwrap_or(node), x, y, dx, dy, button: crate::PointerButton::Primary, key: None, mods: self.input.mods, payload: Value::Null, ..Default::default() });
                     } else if !scrolled
+                        && !gestured
                         && let (Some(p), Some(t)) = (pressed, hit)
                         && self.ctx.tree().is_ancestor(p, t)
                     {
@@ -450,12 +484,23 @@ impl Ui {
             Input::Wheel { dx, dy } => self.scroll_input(dx, dy, ScrollSource::Touchpad),
             Input::Scroll { dx, dy, source } => self.scroll_input(dx, dy, source),
             Input::ScrollPhase(phase) => self.scroll_phase(phase),
+            Input::Key { key: Key::Escape, pressed: true, .. } if self.input.drag_out.is_some() => {
+                // Escape cancels a drag inside the app (dnd.rs)
+                self.drag_out_cancel(&mut actions);
+                self.input.press_pos = None;
+            }
+            Input::Key { key: Key::Escape, pressed: true, .. } if self.gesture_panning() => {
+                // Escape cancels a running pan (gesture.rs)
+                self.gesture_cancel(&mut actions);
+                self.input.press_pos = None;
+            }
             Input::Key { key: Key::Escape, pressed: true, .. } if self.input.drag.is_some() => {
                 // Escape cancels a running drag
                 let (node, name) = self.input.drag.take().unwrap();
+                self.set_state_chain_single(Some(node), None, state::DRAGGING);
                 let (x, y) = self.input.pointer.unwrap_or((0.0, 0.0));
                 self.input.press_pos = None;
-                actions.push(Action { name, event: "drag-cancel", node, target: node, x, y, dx: 0.0, dy: 0.0, button: crate::PointerButton::Primary, key: None, mods: self.input.mods, payload: Value::Null });
+                actions.push(Action { name, event: "drag-cancel", node, target: node, x, y, dx: 0.0, dy: 0.0, button: crate::PointerButton::Primary, key: None, mods: self.input.mods, payload: Value::Null, ..Default::default() });
             }
             Input::Key { key: Key::Escape, pressed: true, .. } if self.input.edit.is_none() && self.dismiss_last(&mut actions) => {}
             // a textarea with tab-inserts types the tab
@@ -491,7 +536,7 @@ impl Ui {
                 }
                 if let (Some(f), Some((node, name))) = (from, handler) {
                     let (x, y) = self.input.pointer.unwrap_or((0.0, 0.0));
-                    actions.push(Action { name, event: "key", node, target: f, x, y, dx: 0.0, dy: 0.0, button: crate::PointerButton::Primary, key: Some(key), mods, payload: Value::Null });
+                    actions.push(Action { name, event: "key", node, target: f, x, y, dx: 0.0, dy: 0.0, button: crate::PointerButton::Primary, key: Some(key), mods, payload: Value::Null, ..Default::default() });
                 }
             }
             Input::Key { .. } => {}
@@ -512,6 +557,7 @@ impl Ui {
                 self.input.dnd = None;
             }
             Input::Drop { x, y, mime, data } => self.drop(x, y, mime, data, &mut actions),
+            Input::Pinch { x, y, scale, rotation, phase } => self.pinch_input(x, y, scale, rotation, phase, &mut actions),
         }
         if let Some(e) = native_after {
             self.native_after(e); // native widgets (native.rs): pointer events
@@ -701,7 +747,7 @@ impl Ui {
                 if let Some(name) = self.handler_of(n, atoms::ON_HOVER) {
                     // (the action waits for `take_actions`: for a node of a sandboxed document the policy decides now)
                     let doc = self.document_for(n);
-                    self.queue_action_of(doc, Action { name, event, node: n, target: hit.unwrap_or(n), x, y, dx: 0.0, dy: 0.0, button: crate::PointerButton::Primary, key: None, mods: Modifiers::default(), payload: Value::Null });
+                    self.queue_action_of(doc, Action { name, event, node: n, target: hit.unwrap_or(n), x, y, dx: 0.0, dy: 0.0, button: crate::PointerButton::Primary, key: None, mods: Modifiers::default(), payload: Value::Null, ..Default::default() });
                 }
             }
         }
@@ -913,7 +959,7 @@ impl Ui {
 
     /// Move the :hover or :active bit from the nodes that have it to `new`
     /// and its ancestors (as in CSS).
-    fn set_state_chain(&mut self, new: Option<NodeId>, bit: u32) {
+    pub(crate) fn set_state_chain(&mut self, new: Option<NodeId>, bit: u32) {
         let new = self.chain(new);
         let kept = if bit == state::HOVER { &mut self.input.hover_chain } else { &mut self.input.active_chain };
         let old = std::mem::replace(kept, new.clone());
@@ -922,7 +968,7 @@ impl Ui {
     }
 
     /// Move a state bit from one node to another (no ancestors, like :focus).
-    fn set_state_chain_single(&mut self, old: Option<NodeId>, new: Option<NodeId>, bit: u32) {
+    pub(crate) fn set_state_chain_single(&mut self, old: Option<NodeId>, new: Option<NodeId>, bit: u32) {
         let changed = self.update_bits(old.into_iter().collect(), new.into_iter().collect(), bit);
         self.restyle(&changed, bit);
     }
@@ -1029,7 +1075,7 @@ impl Ui {
         for (n, name) in self.dismissable() {
             let inside = hit.is_some_and(|h| self.ctx.tree().is_ancestor(n, h));
             if !inside {
-                out.push(Action { name, event: "dismiss", node: n, target: hit.unwrap_or(n), x, y, dx: 0.0, dy: 0.0, button: crate::PointerButton::Primary, key: None, mods: Modifiers::default(), payload: Value::Null });
+                out.push(Action { name, event: "dismiss", node: n, target: hit.unwrap_or(n), x, y, dx: 0.0, dy: 0.0, button: crate::PointerButton::Primary, key: None, mods: Modifiers::default(), payload: Value::Null, ..Default::default() });
             }
         }
     }
@@ -1038,7 +1084,7 @@ impl Ui {
     fn dismiss_last(&mut self, out: &mut Vec<Action>) -> bool {
         match self.dismissable().pop() {
             Some((n, name)) => {
-                out.push(Action { name, event: "dismiss", node: n, target: n, x: 0.0, y: 0.0, dx: 0.0, dy: 0.0, button: crate::PointerButton::Primary, key: None, mods: Modifiers::default(), payload: Value::Null });
+                out.push(Action { name, event: "dismiss", node: n, target: n, x: 0.0, y: 0.0, dx: 0.0, dy: 0.0, button: crate::PointerButton::Primary, key: None, mods: Modifiers::default(), payload: Value::Null, ..Default::default() });
                 true
             }
             None => false,
@@ -1050,17 +1096,18 @@ impl Ui {
         let Some((sx, sy)) = self.input.press_pos else { return };
         let (dx, dy) = (x - sx, y - sy);
         if let Some((node, name)) = self.input.drag.clone() {
-            out.push(Action { name, event: "drag", node, target: hit.unwrap_or(node), x, y, dx, dy, button: crate::PointerButton::Primary, key: None, mods: self.input.mods, payload: Value::Null });
+            out.push(Action { name, event: "drag", node, target: hit.unwrap_or(node), x, y, dx, dy, button: crate::PointerButton::Primary, key: None, mods: self.input.mods, payload: Value::Null, ..Default::default() });
             return;
         }
-        // text selection and splitters own their drags
-        let busy = self.input.split.is_some() || self.input.edit.is_some_and(|e| e.dragging) || self.input.text_sel.is_some_and(|s| s.dragging) || self.drag_scrolling();
+        // text selection, splitters and recognizers (gesture.rs) own their drags
+        let busy = self.input.split.is_some() || self.input.edit.is_some_and(|e| e.dragging) || self.input.text_sel.is_some_and(|s| s.dragging) || self.drag_scrolling() || self.gesture_has_pointer();
         if busy || dx.hypot(dy) < DRAG_THRESHOLD {
             return;
         }
         if let Some((node, name)) = self.input.pressed.and_then(|p| self.find_handler(p, atoms::ON_DRAG)) {
             self.input.drag = Some((node, name.clone()));
-            out.push(Action { name, event: "drag-start", node, target: hit.unwrap_or(node), x, y, dx, dy, button: crate::PointerButton::Primary, key: None, mods: self.input.mods, payload: Value::Null });
+            self.set_state_chain_single(None, Some(node), state::DRAGGING);
+            out.push(Action { name, event: "drag-start", node, target: hit.unwrap_or(node), x, y, dx, dy, button: crate::PointerButton::Primary, key: None, mods: self.input.mods, payload: Value::Null, ..Default::default() });
         }
     }
 
@@ -1077,7 +1124,15 @@ impl Ui {
         self.input.pressed = None;
         self.set_state_chain(None, state::ACTIVE);
         self.input.press_pos = None;
+        self.input.capture = None;
+        self.gesture_cancel(out);
+        self.drag_out_cancel(out);
+        if self.input.pinch.is_some() {
+            let (x, y) = self.input.pointer.unwrap_or((0.0, 0.0));
+            self.pinch_input(x, y, 1.0, 0.0, crate::gesture::PinchPhase::End, out);
+        }
         if let Some((node, name)) = self.input.drag.take() {
+            self.set_state_chain_single(Some(node), None, state::DRAGGING);
             let (x, y) = self.input.pointer.unwrap_or((0.0, 0.0));
             out.push(Action { name, event: "drag-cancel", node, target: node, x, y, mods: self.input.mods, ..Default::default() });
         }
@@ -1126,7 +1181,7 @@ impl Ui {
     }
 
     /// `DropEnter` and `DropMove`: find the target under the pointer.
-    fn drop_update(&mut self, x: f32, y: f32, out: &mut Vec<Action>) {
+    pub(crate) fn drop_update(&mut self, x: f32, y: f32, out: &mut Vec<Action>) {
         let Some(dnd) = &self.input.dnd else { return };
         let found = self.find_drop_target(x, y, &dnd.mimes);
         let hit = found.as_ref().map(|f| f.4);
@@ -1135,7 +1190,7 @@ impl Ui {
 
     /// Move the drop target to `new` (None: no target): leave the old
     /// one, enter the new one, move `:drop-target`.
-    fn drop_retarget(&mut self, new: Option<(NodeId, Arc<str>, String)>, hit: Option<NodeId>, (x, y): (f32, f32), out: &mut Vec<Action>) {
+    pub(crate) fn drop_retarget(&mut self, new: Option<(NodeId, Arc<str>, String)>, hit: Option<NodeId>, (x, y): (f32, f32), out: &mut Vec<Action>) {
         let Some(d) = self.input.dnd.as_mut() else { return };
         let old = std::mem::replace(&mut d.target, new.clone());
         let (old_node, new_node) = (old.as_ref().map(|t| t.0), new.as_ref().map(|t| t.0));
@@ -1150,7 +1205,7 @@ impl Ui {
     }
 
     /// `Drop`: send "drop" to the target under (x, y) that takes `mime`.
-    fn drop(&mut self, x: f32, y: f32, mime: String, data: Vec<u8>, out: &mut Vec<Action>) {
+    pub(crate) fn drop(&mut self, x: f32, y: f32, mime: String, data: Vec<u8>, out: &mut Vec<Action>) {
         let found = self.find_drop_target(x, y, std::slice::from_ref(&mime));
         let hit = found.as_ref().map(|f| f.4);
         let kind = found.as_ref().map(|f| f.3);
@@ -1212,14 +1267,14 @@ impl Ui {
     /// Send the action of the nearest handler at or above `node`.
     fn bubble(&self, node: NodeId, prop: Atom, event: &'static str, (x, y): (f32, f32), out: &mut Vec<Action>) {
         if let Some((n, name)) = self.find_handler(node, prop) {
-            out.push(Action { name, event, node: n, target: node, x, y, dx: 0.0, dy: 0.0, button: crate::PointerButton::Primary, key: None, mods: self.input.mods, payload: Value::Null });
+            out.push(Action { name, event, node: n, target: node, x, y, dx: 0.0, dy: 0.0, button: crate::PointerButton::Primary, key: None, mods: self.input.mods, payload: Value::Null, ..Default::default() });
         }
     }
 }
 
 /// Is `name` one of the names of text? Platforms convert all of them to
 /// UTF-8 `text/plain;charset=utf-8`, so that is the type to ask for.
-fn is_text_name(name: &str) -> bool {
+pub(crate) fn is_text_name(name: &str) -> bool {
     [TEXT_MIME, "text/plain", "UTF8_STRING", "STRING", "TEXT"].iter().any(|t| same_mime(t, name))
 }
 
@@ -1266,6 +1321,8 @@ fn drop_payload(mime: &str, data: &[u8], kind: DropKind) -> Value {
             Value::String(lines.join("\n").into())
         }
         _ if is_text_name(mime) || mime.get(..5).is_some_and(|p| p.eq_ignore_ascii_case("text/")) => Value::String(text.into()),
-        _ => Value::Null,
+        // another type (a drag inside the app: `application/x-card`): the
+        // data as text when it is UTF-8
+        _ => std::str::from_utf8(&data[..end]).map_or(Value::Null, |s| Value::String(s.into())),
     }
 }

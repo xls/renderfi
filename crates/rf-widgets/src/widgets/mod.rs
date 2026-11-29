@@ -1200,7 +1200,7 @@ impl Widgets {
             (action::TREE_GRIP, "drag-start" | "drag") => self.tree_column_resize(ui, a),
             (action::DIALOG_BUTTON | action::DIALOG_CLOSE, "click") | (action::DIALOG_SUBMIT, "submit") => self.dialog_action(ui, a),
             (action::DIALOG_DRAG, "drag-start" | "drag" | "drag-end") => self.dialog_action(ui, a),
-            (action::DRAWER_DRAG, "drag-start" | "drag" | "drag-end" | "drag-cancel") => self.drawer_drag(ui, a),
+            (action::DRAWER_DRAG, "pan-start" | "pan" | "pan-end" | "pan-cancel") => self.drawer_drag(ui, a),
             (action::TOAST | action::TOAST_ACTION | action::TOAST_CLOSE, _) => {
                 self.toast_input(ui, a);
                 Ok(())
