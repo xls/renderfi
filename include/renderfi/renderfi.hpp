@@ -35,6 +35,8 @@ inline RfResult check(RfContext ctx, RfResult r, const char* what) {
 template <class T> T init();
 template <> inline RfInputEvent init<RfInputEvent>() { RfInputEvent v{}; v.sType = RF_STRUCTURE_TYPE_INPUT_EVENT; return v; }
 template <> inline RfScrollToInfo init<RfScrollToInfo>() { RfScrollToInfo v{}; v.sType = RF_STRUCTURE_TYPE_SCROLL_TO_INFO; return v; }
+template <> inline RfScrollToIndexInfo init<RfScrollToIndexInfo>() { RfScrollToIndexInfo v{}; v.sType = RF_STRUCTURE_TYPE_SCROLL_TO_INDEX_INFO; return v; }
+template <> inline RfVirtualRange init<RfVirtualRange>() { RfVirtualRange v{}; v.sType = RF_STRUCTURE_TYPE_VIRTUAL_RANGE; return v; }
 template <> inline RfAction init<RfAction>() { RfAction v{}; v.sType = RF_STRUCTURE_TYPE_ACTION; return v; }
 template <> inline RfMotionInfo init<RfMotionInfo>() { RfMotionInfo v{}; v.sType = RF_STRUCTURE_TYPE_MOTION_INFO; return v; }
 template <> inline RfPropertyDesc init<RfPropertyDesc>() { RfPropertyDesc v{}; v.sType = RF_STRUCTURE_TYPE_PROPERTY_DESC; return v; }
@@ -238,6 +240,65 @@ struct ScrollToInfo {
         return v;
     }
     operator RfScrollToInfo() const { return c(); }
+};
+
+/// How rfScrollToIndex shows a row of a virtual repeat.
+/// The C++ form of RfScrollToIndexInfo: `c()` gives the C struct.
+struct ScrollToIndexInfo {
+    RfStructureType sType = RF_STRUCTURE_TYPE_SCROLL_TO_INDEX_INFO;
+    const void* pNext = nullptr;
+    /// Where the row goes in the view. NEAREST: move as little as possible.
+    RfScrollAlign align{};
+    RfScrollBehavior behavior{};
+    /// 1: give the focus to the first node of the row that can take it, once the row is built.
+    RfBool32 focus{};
+    /// The C struct (the strings are not copied: keep them alive while it is used).
+    RfScrollToIndexInfo c() const {
+        RfScrollToIndexInfo v{};
+        v.sType = sType;
+        v.pNext = pNext;
+        v.align = align;
+        v.behavior = behavior;
+        v.focus = focus;
+        return v;
+    }
+    operator RfScrollToIndexInfo() const { return c(); }
+};
+
+/// What a virtual repeat shows after the last rfUpdate.
+/// The C++ form of RfVirtualRange: `c()` gives the C struct.
+struct VirtualRange {
+    RfStructureType sType = RF_STRUCTURE_TYPE_VIRTUAL_RANGE;
+    const void* pNext = nullptr;
+    /// All rows of the list.
+    uint32_t count{};
+    /// The first row in view.
+    uint32_t first{};
+    /// One past the last row in view.
+    uint32_t last{};
+    /// The first row that has nodes (the view and the overscan).
+    uint32_t builtFirst{};
+    /// One past the last row that has nodes.
+    uint32_t builtLast{};
+    /// How far the view is scrolled into the list, in logical pixels along its axis.
+    float offset{};
+    /// The length of all rows: measured rows with their size, the others with the estimate.
+    float totalSize{};
+    /// The C struct (the strings are not copied: keep them alive while it is used).
+    RfVirtualRange c() const {
+        RfVirtualRange v{};
+        v.sType = sType;
+        v.pNext = pNext;
+        v.count = count;
+        v.first = first;
+        v.last = last;
+        v.builtFirst = builtFirst;
+        v.builtLast = builtLast;
+        v.offset = offset;
+        v.totalSize = totalSize;
+        return v;
+    }
+    operator RfVirtualRange() const { return c(); }
 };
 
 /// Something the user did that the app may act on (see the on-* properties).
@@ -3475,6 +3536,11 @@ public:
     /// Scroll a scroll container (overflow: scroll) to an offset, gliding or jumping. The same as Ui::scroll_to in Rust. Needs a layout: call it after the first rfUpdate. RF_ERROR_INVALID_ARGUMENT when the node is not a scroll container.
     RfResult scrollTo(RfNode node, const RfScrollToInfo* pInfo) { return check(ctx_, rfScrollTo(ctx_, node, pInfo), "rfScrollTo"); }
     RfResult scrollTo(RfNode node, const rf::ScrollToInfo& pInfo) { RfScrollToInfo pInfo_ = pInfo.c(); return scrollTo(node, &pInfo_); }
+    /// Scroll the view of a virtual repeat (item-size, virtual or estimate-size) so that the row at index shows, also a row that has no nodes yet; with pInfo->focus the row gets the focus once it is built (keyboard focus into rows not made yet). Rows that are measured on the way move the target, and the scroll follows them until it rests. The same as Ui::scroll_to_index in Rust. RF_ERROR_INVALID_ARGUMENT when the node is not a virtual repeat or index is past the last row.
+    RfResult scrollToIndex(RfNode node, uint32_t index, const RfScrollToIndexInfo* pInfo) { return check(ctx_, rfScrollToIndex(ctx_, node, index, pInfo), "rfScrollToIndex"); }
+    RfResult scrollToIndex(RfNode node, uint32_t index, const rf::ScrollToIndexInfo& pInfo) { RfScrollToIndexInfo pInfo_ = pInfo.c(); return scrollToIndex(node, index, &pInfo_); }
+    /// The rows a virtual repeat shows and has built after the last rfUpdate. The same as Ui::virtual_range in Rust. RF_EMPTY when the node is not a virtual repeat or has no layout yet.
+    std::optional<RfVirtualRange> getVirtualRange(RfNode node) { RfVirtualRange pRange{}; pRange.sType = RF_STRUCTURE_TYPE_VIRTUAL_RANGE; if (check(ctx_, rfGetVirtualRange(ctx_, node, &pRange), "rfGetVirtualRange") == RF_EMPTY) return std::nullopt; return pRange; }
     /// Scroll every scroll container around a node so that the node shows, aligned as asked (scroll-padding is left free). The same as Ui::scroll_into_view in Rust.
     RfResult scrollIntoView(RfNode node, RfScrollAlign block, RfScrollAlign inlineAlign, RfScrollBehavior behavior) { return check(ctx_, rfScrollIntoView(ctx_, node, block, inlineAlign, behavior), "rfScrollIntoView"); }
     /// End the CSS transitions of a node now (like finish() of Web Animations). The changes made before the node is styled again start no transition: the node shows its new values at once. Later changes use the transitions again. For a value that code sets from a layout, where the first value is a place and not a move (an indicator put over the chosen tab). The same as Ui::finish_transitions in Rust.

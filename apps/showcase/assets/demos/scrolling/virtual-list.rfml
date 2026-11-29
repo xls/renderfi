@@ -1,0 +1,15 @@
+<box class="demo s-virtual">
+  <text class="hint">100 000 rows of many heights. Only the rows in view have nodes; they are measured as they come. The headers stick. The button goes to row 87 655 and focuses it; Tab walks on.</text>
+  <box class="bar">
+    <button class="try" on-click="vlist.go"><text>Go to row 87 655</text></button>
+    <button on-click="vlist.top"><text>To the top</text></button>
+  </box>
+  <box class="list" role="list">
+    <repeat class="rows" each={vlist} virtual estimate-size="48" sticky-field="head" on-range="vlist.range">
+      <box class={item.head ? "head" : "item"} role="listitem" focusable>
+        <text class="title">{item.title}</text>
+        <text class="body">{item.text}</text>
+      </box>
+    </repeat>
+  </box>
+</box>

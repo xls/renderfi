@@ -57,14 +57,17 @@ struct Computed {
     running: Cell<bool>,
 }
 
-/// One change of a list that its repeats have not followed yet.
+/// The changes of a list that its repeats have not followed yet.
 enum Pending {
     None,
-    /// Exactly one splice: (index, the keys taken out, the keys put in).
-    Splice(usize, Vec<String>, Vec<String>),
-    /// More than one change: the repeats sync as a whole.
+    /// Splices and moves, in order (a few).
+    Changes(Vec<crate::data::ListChange>),
+    /// Many changes, or a whole new list: the repeats sync as a whole.
     Sync,
 }
+
+/// More changes of a list in one frame than this: the repeats sync as a whole.
+const MAX_CHANGES: usize = 32;
 
 pub(crate) struct List {
     pub keys: Vec<String>,
@@ -353,12 +356,15 @@ impl Signals {
     }
 
     /// The rows of a list changed: its repeats follow at the flush.
-    /// `splice`: (index, the keys taken out, the keys put in) when the
-    /// change is one splice.
-    pub(crate) fn list_changed(&mut self, list: Sid, splice: Option<(usize, Vec<String>, Vec<String>)>) {
+    /// `change`: the splice or move it was; None: anything.
+    pub(crate) fn list_changed(&mut self, list: Sid, change: Option<crate::data::ListChange>) {
         let l = self.list_mut(list);
-        l.pending = match (&l.pending, splice) {
-            (Pending::None, Some((i, gone, added))) => Pending::Splice(i, gone, added),
+        l.pending = match (std::mem::replace(&mut l.pending, Pending::None), change) {
+            (Pending::None, Some(c)) => Pending::Changes(vec![c]),
+            (Pending::Changes(mut v), Some(c)) if v.len() < MAX_CHANGES => {
+                v.push(c);
+                Pending::Changes(v)
+            }
             _ => Pending::Sync,
         };
         self.touch(list);
@@ -1210,10 +1216,7 @@ impl Ui {
             let path = self.signals.sigs[s as usize].path.to_string();
             let Some(list) = self.signals.sigs[s as usize].list.as_mut() else { continue };
             match std::mem::replace(&mut list.pending, Pending::None) {
-                Pending::Splice(index, gone, added) => {
-                    let gone: Vec<&String> = gone.iter().collect();
-                    self.splice_repeats(&path, index, &gone, &added);
-                }
+                Pending::Changes(changes) => self.follow_list_changes(&path, &changes),
                 _ => self.sync_repeats(&path),
             }
         }

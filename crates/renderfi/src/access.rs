@@ -40,6 +40,12 @@ pub struct AccessNode {
     pub expanded: Option<bool>,
     /// Tree items: 1 for top-level items, 0 when not set.
     pub level: u32,
+    /// An item of a list or a group: how many items the set has, also
+    /// those not made (`set-size`, `aria-setsize`; a virtual repeat sets
+    /// it on its rows). 0 when not set.
+    pub set_size: u32,
+    /// Its place in the set, from 1 (`pos-in-set`, `aria-posinset`). 0 when not set.
+    pub pos_in_set: u32,
     pub selected: bool,
     /// Actions the node supports: "click", "drag", "dismiss", "edit".
     pub actions: Vec<&'static str>,
@@ -114,6 +120,8 @@ impl AccessNode {
             checked: None,
             expanded: None,
             level: 0,
+            set_size: 0,
+            pos_in_set: 0,
             selected: false,
             actions: Vec::new(),
             relations: Vec::new(),
@@ -442,6 +450,8 @@ impl Ui {
         n.actions = actions;
         n.relations = relations;
         n.caret = int(atoms::CARET_OFFSET).map(|c| c as usize);
+        n.set_size = int(atoms::SET_SIZE).unwrap_or(0);
+        n.pos_in_set = int(atoms::POS_IN_SET).unwrap_or(0);
         n.table = TableInfo { rows: int(atoms::ROW_COUNT), cols: int(atoms::COL_COUNT), row: int(atoms::ROW_INDEX), col: int(atoms::COL_INDEX) };
         Some(n)
     }

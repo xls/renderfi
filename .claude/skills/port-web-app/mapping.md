@@ -19,7 +19,12 @@ The parity matrix [docs/parity.md](../../../docs/parity.md) has the full lists w
 | `list.map(item => <Row key=.. />)` | `<repeat each={list}>` with `Row::new(key)` | [state.md](../../../docs/guide/state.md#lists) |
 | a controlled input (`value`, `onChange`) | `text={bind path}` | [state.md](../../../docs/guide/state.md#two-way-binding) |
 | `className={clsx(...)}`, `style={{'--x': v}}` | `class={["a", cond && "b"]}`, `--x={v}` | [state.md](../../../docs/guide/state.md#expressions) |
-| a long list (react-window) | `<repeat row-height="..">` in a scroll box, or the data-grid | [cookbook.md](../../../docs/guide/cookbook.md#a-very-long-list) |
+| a long list (react-window `FixedSizeList`) | `<repeat item-size="..">` in a scroll box | [virtual-lists.md](../../../docs/guide/virtual-lists.md) |
+| rows of any height (react-window `VariableSizeList`, TanStack Virtual with `measureElement`, react-virtuoso) | `<repeat virtual estimate-size="..">`: rows are measured by themselves; `scroll_to_index`, `on-range` | [virtual-lists.md](../../../docs/guide/virtual-lists.md#the-attributes) |
+| infinite loading (`endReached`, an IntersectionObserver sentinel at the end) | `on-end-reached` on the virtual `repeat`, then `splice_list` at the end | [virtual-lists.md](../../../docs/guide/virtual-lists.md#rows-of-any-height-and-more-at-the-end) |
+| a chat (react-virtuoso `followOutput`, `firstItemIndex`, `startReached`) | `stick-to-end`, `on-start-reached`; prepending keeps the view by itself | [virtual-lists.md](../../../docs/guide/virtual-lists.md#a-chat) |
+| a virtual grid (`FixedSizeGrid`, TanStack `lanes`) | `lanes` or `lane-size` on the virtual `repeat`; a wide table: the data-grid | [virtual-lists.md](../../../docs/guide/virtual-lists.md#a-grid) |
+| sticky group headers (`GroupedVirtuoso`) | `sticky-field` | [virtual-lists.md](../../../docs/guide/virtual-lists.md#the-attributes) |
 | `onClick={() => ...}` | `on-click="name"`; the app handles the action | [markup.md](../../../docs/guide/markup.md#events-and-actions) |
 | `useEffect` that loads data (with an `AbortController` that aborts at unmount) | no effects with dependency lists: start the request where its reason happens (an action, `router.take_navigations()`), give it `router.signal()` or `ui.scope(node)`, and write loading, error and data signals from the task's message (or start it from a watch) | [async.md](../../../docs/guide/async.md#porting-react-data-fetching) |
 | React Query, SWR (loading, error, retry, stale data) | the same pattern with three signals; a retry loop in the task; keep the old data while it reloads. No shared cache: write a gap when the app needs one | [async.md](../../../docs/guide/async.md#porting-react-data-fetching) |

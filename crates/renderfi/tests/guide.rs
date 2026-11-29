@@ -91,6 +91,9 @@ mod guide_scripts;
 #[path = "../examples/guide_scroll.rs"]
 mod guide_scroll;
 #[allow(dead_code, unused)]
+#[path = "../examples/guide_virtual.rs"]
+mod guide_virtual;
+#[allow(dead_code, unused)]
 #[path = "../examples/guide_tree.rs"]
 mod guide_tree;
 #[allow(dead_code, unused)]
@@ -186,6 +189,10 @@ fn example_overlays() {
 #[test]
 fn example_scroll() {
     guide_scroll::main();
+}
+#[test]
+fn example_virtual() {
+    guide_virtual::main();
 }
 #[test]
 fn example_port() {
@@ -921,7 +928,7 @@ fn parity_rows(text: &str) -> Vec<ParityRow> {
 /// Every other property of these groups is CSS or renderfi-only.
 const MARKUP_ATTRIBUTES: &[&str] = &[
     "disabled", "draggable", "drag-data", "drag-preview", "checked", "focusable", "role", "label", "label-key", "value-text", "level", "expanded", "selected", "inert", "modal", "top-layer",
-    "active-descendant", "labelled-by", "controls", "row-count", "col-count", "row-index", "col-index",
+    "active-descendant", "labelled-by", "controls", "row-count", "col-count", "row-index", "col-index", "set-size", "pos-in-set",
 ];
 
 /// The CSS properties of the spec: the properties of `type node` in the CSS

@@ -79,6 +79,7 @@ pub mod schema;
 pub mod viewport;
 mod targets;
 mod vectors;
+pub mod virtual_list;
 mod memory;
 
 pub use access::{AccessNode, AccessRange, Relation, TableInfo};
@@ -96,6 +97,7 @@ pub use script::{
 };
 pub use script_build::{SCRIPT_CACHE_FOLDER, ScriptCacheStats};
 pub use data::Row;
+pub use virtual_list::{ScrollToIndex, VirtualRange, Virtualizer};
 pub use signals::{ENV_SIGNALS, Signal, SignalChange, SignalInfo, SignalKind, SignalOp, SignalReader, SignalSender, SignalStats, SignalValue, Watch, WatchId};
 pub use declarations::{DeclError, DeclTarget, plan_declaration, plan_style};
 pub use lang::{LanguageInfo, parse_language, placeholders};
@@ -1218,9 +1220,10 @@ impl Ui {
             return self.update(width, height);
         }
         // virtual lists follow the scroll position: build what came into view
-        if self.sync_virtual() {
+        if self.data.has_virtual && self.sync_virtual(stats.relayout) {
             return self.update(width, height);
         }
+        self.data.virtual_passes = 0;
         // signals written while the frame was made (a widget in its layout)
         if self.signals.pending() && self.signal_reruns < 4 {
             self.signal_reruns += 1;

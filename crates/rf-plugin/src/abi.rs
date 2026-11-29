@@ -205,6 +205,8 @@ pub const RF_STRUCTURE_TYPE_SIGNAL_CHANGE: RfStructureType = 79;
 pub const RF_STRUCTURE_TYPE_CANCEL_GROUP_INFO: RfStructureType = 80;
 pub const RF_STRUCTURE_TYPE_NAVIGATE_INFO: RfStructureType = 81;
 pub const RF_STRUCTURE_TYPE_ROUTE_INFO: RfStructureType = 82;
+pub const RF_STRUCTURE_TYPE_SCROLL_TO_INDEX_INFO: RfStructureType = 83;
+pub const RF_STRUCTURE_TYPE_VIRTUAL_RANGE: RfStructureType = 84;
 
 /// Kind of an RfInputEvent.
 pub type RfInputType = i32;
@@ -382,6 +384,12 @@ pub const RF_ACTION_ROTATE_END: RfActionEvent = 35;
 pub const RF_ACTION_MOTION_END: RfActionEvent = 36;
 /// The router showed another page (rfNavigate, a link, back or forward); name is the new URL, payload the RfNavigateKind as an int (rfUpdate and rfInput queue it)
 pub const RF_ACTION_NAVIGATE: RfActionEvent = 37;
+/// on-end-reached of a virtual repeat: the view came near the last row; payload the number of rows (rfUpdate queues it)
+pub const RF_ACTION_END_REACHED: RfActionEvent = 38;
+/// on-start-reached of a virtual repeat: the view came near the first row; payload the number of rows (rfUpdate queues it)
+pub const RF_ACTION_START_REACHED: RfActionEvent = 39;
+/// on-range of a virtual repeat: the rows in view changed; payload 'first last', the indexes of the first and the last row in view (rfUpdate queues it)
+pub const RF_ACTION_RANGE: RfActionEvent = 40;
 
 /// How rfSetMotion moves a value.
 pub type RfMotionKind = i32;
@@ -683,6 +691,41 @@ pub struct RfScrollToInfo {
     pub setX: RfBool32,
     pub setY: RfBool32,
     pub behavior: RfScrollBehavior,
+}
+
+/// How rfScrollToIndex shows a row of a virtual repeat.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct RfScrollToIndexInfo {
+    pub sType: RfStructureType,
+    pub pNext: *const c_void,
+    /// Where the row goes in the view. NEAREST: move as little as possible.
+    pub align: RfScrollAlign,
+    pub behavior: RfScrollBehavior,
+    /// 1: give the focus to the first node of the row that can take it, once the row is built.
+    pub focus: RfBool32,
+}
+
+/// What a virtual repeat shows after the last rfUpdate.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct RfVirtualRange {
+    pub sType: RfStructureType,
+    pub pNext: *const c_void,
+    /// All rows of the list.
+    pub count: u32,
+    /// The first row in view.
+    pub first: u32,
+    /// One past the last row in view.
+    pub last: u32,
+    /// The first row that has nodes (the view and the overscan).
+    pub builtFirst: u32,
+    /// One past the last row that has nodes.
+    pub builtLast: u32,
+    /// How far the view is scrolled into the list, in logical pixels along its axis.
+    pub offset: f32,
+    /// The length of all rows: measured rows with their size, the others with the estimate.
+    pub totalSize: f32,
 }
 
 /// Something the user did that the app may act on (see the on-* properties).
@@ -3858,6 +3901,8 @@ pub type PFN_rfDumpSignals = unsafe extern "C" fn(RfContext, *mut *const c_char,
 pub type PFN_rfSetPropertySchema = unsafe extern "C" fn(RfContext, *const c_char, usize, *const RfPropertyField, u32) -> RfResult;
 pub type PFN_rfInput = unsafe extern "C" fn(RfContext, *const RfInputEvent) -> RfResult;
 pub type PFN_rfScrollTo = unsafe extern "C" fn(RfContext, RfNode, *const RfScrollToInfo) -> RfResult;
+pub type PFN_rfScrollToIndex = unsafe extern "C" fn(RfContext, RfNode, u32, *const RfScrollToIndexInfo) -> RfResult;
+pub type PFN_rfGetVirtualRange = unsafe extern "C" fn(RfContext, RfNode, *mut RfVirtualRange) -> RfResult;
 pub type PFN_rfScrollIntoView = unsafe extern "C" fn(RfContext, RfNode, RfScrollAlign, RfScrollAlign, RfScrollBehavior) -> RfResult;
 pub type PFN_rfFinishTransitions = unsafe extern "C" fn(RfContext, RfNode) -> RfResult;
 pub type PFN_rfSetMotion = unsafe extern "C" fn(RfContext, *const RfMotionInfo) -> RfResult;
@@ -4204,6 +4249,8 @@ pub struct Api {
     pub rfSetPropertySchema: PFN_rfSetPropertySchema,
     pub rfInput: PFN_rfInput,
     pub rfScrollTo: PFN_rfScrollTo,
+    pub rfScrollToIndex: PFN_rfScrollToIndex,
+    pub rfGetVirtualRange: PFN_rfGetVirtualRange,
     pub rfScrollIntoView: PFN_rfScrollIntoView,
     pub rfFinishTransitions: PFN_rfFinishTransitions,
     pub rfSetMotion: PFN_rfSetMotion,
@@ -4560,6 +4607,8 @@ impl Api {
             rfSetPropertySchema: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfSetPropertySchema>(f("rfSetPropertySchema")?) },
             rfInput: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfInput>(f("rfInput")?) },
             rfScrollTo: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfScrollTo>(f("rfScrollTo")?) },
+            rfScrollToIndex: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfScrollToIndex>(f("rfScrollToIndex")?) },
+            rfGetVirtualRange: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfGetVirtualRange>(f("rfGetVirtualRange")?) },
             rfScrollIntoView: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfScrollIntoView>(f("rfScrollIntoView")?) },
             rfFinishTransitions: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfFinishTransitions>(f("rfFinishTransitions")?) },
             rfSetMotion: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfSetMotion>(f("rfSetMotion")?) },

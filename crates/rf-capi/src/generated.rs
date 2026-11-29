@@ -851,6 +851,8 @@ macro_rules! rf_check_signatures {
         const _: $crate::generated::PFN_rfSetPropertySchema = rfSetPropertySchema;
         const _: $crate::generated::PFN_rfInput = rfInput;
         const _: $crate::generated::PFN_rfScrollTo = rfScrollTo;
+        const _: $crate::generated::PFN_rfScrollToIndex = rfScrollToIndex;
+        const _: $crate::generated::PFN_rfGetVirtualRange = rfGetVirtualRange;
         const _: $crate::generated::PFN_rfScrollIntoView = rfScrollIntoView;
         const _: $crate::generated::PFN_rfFinishTransitions = rfFinishTransitions;
         const _: $crate::generated::PFN_rfSetMotion = rfSetMotion;
@@ -1227,6 +1229,7 @@ macro_rules! rf_proc_table {
             ("rfGetText", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfGetText, unsafe extern "C" fn()>(rfGetText) })),
             ("rfGetTextContent", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfGetTextContent, unsafe extern "C" fn()>(rfGetTextContent) })),
             ("rfGetTypeInfo", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfGetTypeInfo, unsafe extern "C" fn()>(rfGetTypeInfo) })),
+            ("rfGetVirtualRange", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfGetVirtualRange, unsafe extern "C" fn()>(rfGetVirtualRange) })),
             ("rfGetWindowState", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfGetWindowState, unsafe extern "C" fn()>(rfGetWindowState) })),
             ("rfHitTest", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfHitTest, unsafe extern "C" fn()>(rfHitTest) })),
             ("rfInput", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfInput, unsafe extern "C" fn()>(rfInput) })),
@@ -1299,6 +1302,7 @@ macro_rules! rf_proc_table {
             ("rfRunLanguageServer", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfRunLanguageServer, unsafe extern "C" fn()>(rfRunLanguageServer) })),
             ("rfScrollIntoView", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfScrollIntoView, unsafe extern "C" fn()>(rfScrollIntoView) })),
             ("rfScrollTo", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfScrollTo, unsafe extern "C" fn()>(rfScrollTo) })),
+            ("rfScrollToIndex", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfScrollToIndex, unsafe extern "C" fn()>(rfScrollToIndex) })),
             ("rfSetAssetBundle", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetAssetBundle, unsafe extern "C" fn()>(rfSetAssetBundle) })),
             ("rfSetAssetBundleSigned", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetAssetBundleSigned, unsafe extern "C" fn()>(rfSetAssetBundleSigned) })),
             ("rfSetAssetDirectory", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetAssetDirectory, unsafe extern "C" fn()>(rfSetAssetDirectory) })),
@@ -1551,6 +1555,8 @@ pub const FUNCTIONS: &[(&str, &str)] = &[
     ("rfSetPropertySchema", "owner"),
     ("rfInput", "owner"),
     ("rfScrollTo", "owner"),
+    ("rfScrollToIndex", "owner"),
+    ("rfGetVirtualRange", "owner"),
     ("rfScrollIntoView", "owner"),
     ("rfFinishTransitions", "owner"),
     ("rfSetMotion", "owner"),
@@ -1833,6 +1839,22 @@ const _: () = {
     assert!(offset_of!(RfScrollToInfo, setX) == 24);
     assert!(offset_of!(RfScrollToInfo, setY) == 28);
     assert!(offset_of!(RfScrollToInfo, behavior) == 32);
+    assert!(size_of::<RfScrollToIndexInfo>() == 32 && align_of::<RfScrollToIndexInfo>() == 8);
+    assert!(offset_of!(RfScrollToIndexInfo, sType) == 0);
+    assert!(offset_of!(RfScrollToIndexInfo, pNext) == 8);
+    assert!(offset_of!(RfScrollToIndexInfo, align) == 16);
+    assert!(offset_of!(RfScrollToIndexInfo, behavior) == 20);
+    assert!(offset_of!(RfScrollToIndexInfo, focus) == 24);
+    assert!(size_of::<RfVirtualRange>() == 48 && align_of::<RfVirtualRange>() == 8);
+    assert!(offset_of!(RfVirtualRange, sType) == 0);
+    assert!(offset_of!(RfVirtualRange, pNext) == 8);
+    assert!(offset_of!(RfVirtualRange, count) == 16);
+    assert!(offset_of!(RfVirtualRange, first) == 20);
+    assert!(offset_of!(RfVirtualRange, last) == 24);
+    assert!(offset_of!(RfVirtualRange, builtFirst) == 28);
+    assert!(offset_of!(RfVirtualRange, builtLast) == 32);
+    assert!(offset_of!(RfVirtualRange, offset) == 36);
+    assert!(offset_of!(RfVirtualRange, totalSize) == 40);
     assert!(size_of::<RfAction>() == 176 && align_of::<RfAction>() == 8);
     assert!(offset_of!(RfAction, sType) == 0);
     assert!(offset_of!(RfAction, pNext) == 8);

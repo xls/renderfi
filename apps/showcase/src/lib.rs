@@ -26,6 +26,7 @@ pub mod demos;
 mod feature_demo;
 mod gesture_demo;
 mod motion_demo;
+mod virtual_demo;
 mod own_widget;
 mod tree_demo;
 mod widget_demo;
@@ -525,6 +526,7 @@ impl Showcase {
                 self.trees.fill(ui, &mut self.widgets, root);
                 self.extras.fill(ui, &mut self.widgets, root);
                 motion_demo::fill(ui, root);
+                virtual_demo::fill(ui, root);
                 self.nodes_per_copy = first_child(ui, root).map_or(0, |c| count_nodes(ui, c));
             }
             Err(errors) => {
@@ -732,7 +734,7 @@ impl Showcase {
             }
             return true;
         }
-        if self.trees.handle(ui, &mut self.widgets, a) || self.extras.handle(ui, &mut self.widgets, a) || gesture_demo::handle(ui, a) || motion_demo::handle(ui, a) {
+        if self.trees.handle(ui, &mut self.widgets, a) || self.extras.handle(ui, &mut self.widgets, a) || gesture_demo::handle(ui, a) || motion_demo::handle(ui, a) || virtual_demo::handle(ui, a) {
             return true;
         }
         if let Some(selector) = name.strip_prefix("scroll:") {

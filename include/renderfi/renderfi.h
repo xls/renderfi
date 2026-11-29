@@ -185,6 +185,8 @@ typedef enum RfStructureType {
     RF_STRUCTURE_TYPE_CANCEL_GROUP_INFO = 80,
     RF_STRUCTURE_TYPE_NAVIGATE_INFO = 81,
     RF_STRUCTURE_TYPE_ROUTE_INFO = 82,
+    RF_STRUCTURE_TYPE_SCROLL_TO_INDEX_INFO = 83,
+    RF_STRUCTURE_TYPE_VIRTUAL_RANGE = 84,
     RF_STRUCTURE_TYPE_MAX_ENUM = 0x7FFFFFFF
 } RfStructureType;
 
@@ -305,6 +307,9 @@ typedef enum RfActionEvent {
     RF_ACTION_ROTATE_END = 35, /* on-rotate: the turn ended; payload the last angle */
     RF_ACTION_MOTION_END = 36, /* A motion of rfSetMotion came to rest; name is its info's actionName, payload the value (rfUpdate queues it) */
     RF_ACTION_NAVIGATE = 37, /* The router showed another page (rfNavigate, a link, back or forward); name is the new URL, payload the RfNavigateKind as an int (rfUpdate and rfInput queue it) */
+    RF_ACTION_END_REACHED = 38, /* on-end-reached of a virtual repeat: the view came near the last row; payload the number of rows (rfUpdate queues it) */
+    RF_ACTION_START_REACHED = 39, /* on-start-reached of a virtual repeat: the view came near the first row; payload the number of rows (rfUpdate queues it) */
+    RF_ACTION_RANGE = 40, /* on-range of a virtual repeat: the rows in view changed; payload 'first last', the indexes of the first and the last row in view (rfUpdate queues it) */
     RF_ACTION_EVENT_MAX_ENUM = 0x7FFFFFFF
 } RfActionEvent;
 
@@ -522,6 +527,28 @@ typedef struct RfScrollToInfo {
     RfBool32 setY;
     RfScrollBehavior behavior;
 } RfScrollToInfo;
+
+/* How rfScrollToIndex shows a row of a virtual repeat. */
+typedef struct RfScrollToIndexInfo {
+    RfStructureType sType;
+    const void* pNext;
+    RfScrollAlign align; /* Where the row goes in the view. NEAREST: move as little as possible. */
+    RfScrollBehavior behavior;
+    RfBool32 focus; /* 1: give the focus to the first node of the row that can take it, once the row is built. */
+} RfScrollToIndexInfo;
+
+/* What a virtual repeat shows after the last rfUpdate. */
+typedef struct RfVirtualRange {
+    RfStructureType sType;
+    const void* pNext;
+    uint32_t count; /* All rows of the list. */
+    uint32_t first; /* The first row in view. */
+    uint32_t last; /* One past the last row in view. */
+    uint32_t builtFirst; /* The first row that has nodes (the view and the overscan). */
+    uint32_t builtLast; /* One past the last row that has nodes. */
+    float offset; /* How far the view is scrolled into the list, in logical pixels along its axis. */
+    float totalSize; /* The length of all rows: measured rows with their size, the others with the estimate. */
+} RfVirtualRange;
 
 /* Something the user did that the app may act on (see the on-* properties). */
 typedef struct RfAction {
@@ -2869,6 +2896,8 @@ typedef RfResult (RF_CALL *PFN_rfDumpSignals)(RfContext context, const char** pT
 typedef RfResult (RF_CALL *PFN_rfSetPropertySchema)(RfContext context, const char* name, size_t nameLength, const RfPropertyField* pFields, uint32_t fieldCount);
 typedef RfResult (RF_CALL *PFN_rfInput)(RfContext context, const RfInputEvent* pEvent);
 typedef RfResult (RF_CALL *PFN_rfScrollTo)(RfContext context, RfNode node, const RfScrollToInfo* pInfo);
+typedef RfResult (RF_CALL *PFN_rfScrollToIndex)(RfContext context, RfNode node, uint32_t index, const RfScrollToIndexInfo* pInfo);
+typedef RfResult (RF_CALL *PFN_rfGetVirtualRange)(RfContext context, RfNode node, RfVirtualRange* pRange);
 typedef RfResult (RF_CALL *PFN_rfScrollIntoView)(RfContext context, RfNode node, RfScrollAlign block, RfScrollAlign inlineAlign, RfScrollBehavior behavior);
 typedef RfResult (RF_CALL *PFN_rfFinishTransitions)(RfContext context, RfNode node);
 typedef RfResult (RF_CALL *PFN_rfSetMotion)(RfContext context, const RfMotionInfo* pInfo);
@@ -3671,6 +3700,17 @@ RF_API RfResult RF_CALL rfInput(RfContext context, const RfInputEvent* pEvent);
 
 /* Scroll a scroll container (overflow: scroll) to an offset, gliding or jumping. The same as Ui::scroll_to in Rust. Needs a layout: call it after the first rfUpdate. RF_ERROR_INVALID_ARGUMENT when the node is not a scroll container. [thread: owner] */
 RF_API RfResult RF_CALL rfScrollTo(RfContext context, RfNode node, const RfScrollToInfo* pInfo);
+
+/* Scroll the view of a virtual repeat (item-size, virtual or estimate-size) so that the row at index shows, also a row that has no nodes yet; with pInfo->focus the row gets the focus once it is built (keyboard focus into rows not made yet). Rows that are measured on the way move the target, and the scroll follows them until it rests. The same as Ui::scroll_to_index in Rust. RF_ERROR_INVALID_ARGUMENT when the node is not a virtual repeat or index is past the last row. [thread: owner]
+ * node (in): The repeat node.
+ */
+RF_API RfResult RF_CALL rfScrollToIndex(RfContext context, RfNode node, uint32_t index, const RfScrollToIndexInfo* pInfo);
+
+/* The rows a virtual repeat shows and has built after the last rfUpdate. The same as Ui::virtual_range in Rust. RF_EMPTY when the node is not a virtual repeat or has no layout yet. [thread: owner, read] [may return RF_EMPTY]
+ * node (in): The repeat node.
+ * pRange (out)
+ */
+RF_API RfResult RF_CALL rfGetVirtualRange(RfContext context, RfNode node, RfVirtualRange* pRange);
 
 /* Scroll every scroll container around a node so that the node shows, aligned as asked (scroll-padding is left free). The same as Ui::scroll_into_view in Rust. [thread: owner]
  * block (in): Vertical place.
