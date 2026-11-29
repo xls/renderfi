@@ -606,7 +606,7 @@ Not done, and why:
 ### 8. The display list follows the change (2026-11-30)
 
 Commits: "Display list: runs of children are kept pieces ..." and the
-four after it.
+commits after it.
 
 Section 7 left this: in a list of 1,000 rows, a new label cost 3 µs of
 update and 12 µs of display list. Two new counters measure the list:
@@ -700,13 +700,13 @@ with the default, three runs each, in turns.
 
 | Scenario | runs off | runs on | egui |
 |---|---|---|---|
-| dashboard | 0.104 | 0.100 | 0.164 |
-| form | 0.066 | 0.041 | 0.345 |
-| app | 0.071 | 0.049 | 0.745 |
-| list | 0.194 | 0.200 | 0.300 |
-| hello | | 0.026 | 0.139 |
-| editor | | 0.252 | 36.6 |
-| cards | | 0.991 | 1.29 |
+| dashboard | 0.101 | 0.101 | 0.158 |
+| form | 0.064 | 0.039 | 0.336 |
+| app | 0.068 | 0.048 | 0.741 |
+| list | 0.192 | 0.192 | 0.291 |
+| hello | | 0.025 | 0.133 |
+| editor | | 0.250 | 38.8 |
+| cards | | 0.988 | 1.39 |
 
 The dashboard stays at 0.10 ms. Its nodes have few children, so it
 gains only the allocations. Form and app lose a third of their frame.
