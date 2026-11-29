@@ -1,0 +1,144 @@
+//! Demos of the showcase in its real window loop (`rf_app::turn` on the
+//! headless platform), with input as the backends send it: the scroll-to
+//! buttons, the font weight animation, the counters and the container
+//! query splitter. Pictures go to
+//! out/demo-loop-*.png.
+use renderfi::NodeId;
+use rf_app::{App as _, Flow};
+use rf_platform as pf;
+use rf_widgets::skin::Scheme;
+use std::time::Duration;
+
+const DISPLAY: Duration = Duration::from_micros(16667);
+const NONE: pf::Modifiers = pf::Modifiers { shift: false, ctrl: false, alt: false, logo: false };
+
+struct T {
+    platform: pf::Platform,
+    app: showcase::app::App,
+}
+
+impl T {
+    fn open(demo: &str) -> T {
+        let mut platform = pf::Platform::headless();
+        platform.set_virtual_clock(DISPLAY);
+        let mut app = showcase::app::App::new();
+        app.init(&mut platform).expect("a headless window");
+        let mut t = T { platform, app };
+        t.turns(10);
+        let demo = showcase::demos::find(demo).unwrap();
+        let stage = &mut t.app.window().ui;
+        stage.show.open(&mut stage.ui, demo);
+        t.turns(30);
+        t
+    }
+
+    fn turns(&mut self, n: usize) {
+        for _ in 0..n {
+            self.platform.advance_clock(DISPLAY);
+            assert_eq!(rf_app::turn(&mut self.app, &mut self.platform, Some(Duration::ZERO)), Flow::Continue);
+        }
+    }
+
+    fn send(&mut self, events: impl IntoIterator<Item = pf::Event>) {
+        for e in events {
+            self.platform.inject(e);
+        }
+    }
+
+    fn window(&mut self) -> pf::WindowId {
+        self.app.window().id()
+    }
+
+    fn ui(&mut self) -> &mut renderfi::Ui {
+        &mut self.app.window().ui.ui
+    }
+
+    fn click(&mut self, node: NodeId) {
+        let r = self.ui().screen_rect(node).unwrap();
+        let (x, y) = (r.x + r.width / 2.0, r.y + r.height / 2.0);
+        let window = self.window();
+        let press = |pressed| pf::Event::PointerButton { window, x, y, button: pf::MouseButton::Left, pressed, mods: NONE };
+        self.send([pf::Event::PointerMoved { window, x, y }, press(true), press(false)]);
+        self.turns(2);
+    }
+
+    fn skin(&mut self, name: &str, scheme: Scheme) {
+        let stage = &mut self.app.window().ui;
+        assert!(stage.show.set_skin(&mut stage.ui, name, scheme), "no skin {name}");
+        self.turns(3);
+    }
+
+    /// The node of the demo on the stage with this class.
+    fn node(&mut self, selector: &str) -> NodeId {
+        let all = self.ui().select(&format!("#stage {selector}")).unwrap();
+        *all.first().unwrap_or_else(|| panic!("no {selector}"))
+    }
+
+    fn save(&mut self, name: &str) -> renderfi::Surface {
+        std::fs::create_dir_all("../../out").ok();
+        let s = self.ui().render(1280, 720, 1.0);
+        let _ = s.save(std::path::Path::new(&format!("../../out/demo-loop-{name}.png")));
+        s
+    }
+}
+
+fn color(v: Option<renderfi::Value>) -> u32 {
+    match v {
+        Some(renderfi::Value::Color(c)) => c,
+        other => panic!("not a colour: {other:?}"),
+    }
+}
+
+/// Relative luminance difference of two 0xAARRGGBB colours, 0 to 1.
+fn contrast(a: u32, b: u32) -> f32 {
+    let l = |c: u32| (0..3).map(|i| ((c >> (i * 8)) & 0xFF) as f32 / 255.0 * [0.07, 0.72, 0.21][i]).sum::<f32>();
+    (l(a) - l(b)).abs()
+}
+
+/// The scroll-to demo: the button scrolls to row 30, and row 30 shows
+/// highlighted (the accent background and its readable text colour). The
+/// rows 30 and 60 are even rows: the rule of the even rows was more
+/// specific than the rule of the target rows, so they had the dark text
+/// of the highlight on the plain background.
+#[test]
+fn the_scroll_to_target_row_is_highlighted_in_every_skin() {
+    let mut t = T::open("scrolling/scroll-to");
+    // a low code panel: the skins with large text put the list under it
+    let code = t.ui().find("code").unwrap();
+    t.ui().set(code, "height", 100.0).unwrap();
+    for reduced in [false, true] {
+        if reduced {
+            let switch = t.ui().find("reduced").unwrap();
+            t.click(switch);
+            assert!(t.ui().reduced_motion());
+        }
+        for (skin, scheme) in [("default", Scheme::Dark), ("default", Scheme::Light), ("harbor", Scheme::Dark), ("mono", Scheme::Light), ("slate", Scheme::Dark), ("platform", Scheme::Dark)] {
+            t.skin(skin, scheme);
+            // (to the top first: the "Row 1" button)
+            let top = t.node(".row button");
+            t.click(top);
+            t.turns(90);
+            let button = t.node(".row button.try");
+            t.click(button);
+            t.turns(90);
+            let (r1, r30, r60) = (t.node(".row-item.r1"), t.node(".row-item.r30"), t.node(".row-item.r60"));
+            let r29 = t.node(".row-item.r29");
+            let accent = color(t.ui().computed(r1, "background-color"));
+            for row in [r30, r60] {
+                assert_eq!(color(t.ui().computed(row, "background-color")), accent, "{skin}: the target row has the accent background");
+            }
+            let label = t.ui().context().node(r30).unwrap().children[0];
+            let ink = color(t.ui().computed(label, "color"));
+            assert!(contrast(ink, accent) > 0.3, "{skin}: the text of row 30 is readable on the accent ({ink:08x} on {accent:08x})");
+            // the picture: row 30 is in the list's view, drawn in the accent
+            let list = t.node(".list");
+            let (lr, rr) = (t.ui().screen_rect(list).unwrap(), t.ui().screen_rect(r30).unwrap());
+            assert!(rr.y >= lr.y - 0.5 && rr.y + rr.height <= lr.y + lr.height + 0.5, "{skin}: row 30 is in view: {rr:?} in {lr:?}");
+            let s = t.save(&format!("scroll-to-{skin}-{}", if reduced { "reduced" } else { "motion" }));
+            let px = s.pixel((rr.x + rr.width - 8.0) as u32, (rr.y + rr.height / 2.0) as u32);
+            let other = s.pixel((rr.x + rr.width - 8.0) as u32, (t.ui().screen_rect(r29).unwrap().y + rr.height / 2.0) as u32);
+            assert!(contrast(px, accent) < 0.02, "{skin}: row 30 is drawn in the accent: {px:08x}, not {accent:08x}");
+            assert!(contrast(px, other) > 0.05, "{skin}: row 30 stands out from row 29: {px:08x} and {other:08x}");
+        }
+    }
+}
