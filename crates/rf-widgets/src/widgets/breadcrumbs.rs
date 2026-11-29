@@ -36,7 +36,7 @@ pub(crate) fn register(ctx: &mut Context) -> Result<(), Error> {
         vec![prop("value", Kind::String, "", "What the crumb stands for (a path, an id), for the app.")])?;
     add_type(ctx, "crumb-separator", "svg", "The arrow between two crumbs. Made by the widget.", &[("role", "none"), ("pointer-events", "none"), ("flex-shrink", "0")], vec![])?;
     add_type(ctx, "crumb-more", "box", "The … button that lists the crumbs that do not fit. Made by the widget.",
-        &[("role", "button"), ("label", "More"), ("on-click", action::CRUMB_MORE), ("cursor", "pointer"), ("display", "none"), ("flex-shrink", "0"),
+        &[("role", "button"), ("label", "More"), ("label-key", "rf.more"), ("on-click", action::CRUMB_MORE), ("cursor", "pointer"), ("display", "none"), ("flex-shrink", "0"),
           ("justify-content", "center"), ("align-items", "center")], vec![])?;
     Ok(())
 }

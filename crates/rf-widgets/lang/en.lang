@@ -1,0 +1,66 @@
+# rf-widgets: the words of the widgets in English (en).
+#
+# This is the list of every key, and the English text that the widgets
+# show without a language. The other files translate these keys.
+# rf-widgets puts the tables under the app's tables (Ui::add_language_layer):
+# a key in the app's own table wins.
+# Month and day names, AM and PM are not here: they come from CLDR (rf-intl).
+# {i} and {n} are placeholders (the widget fills them).
+
+rf.ok = OK
+rf.cancel = Cancel
+rf.close = Close
+rf.today = Today
+rf.week.short = Wk
+rf.calendar = Calendar
+rf.more = More
+rf.clear = Clear
+rf.busy = Busy
+rf.browse = Browse
+rf.carousel = Carousel
+rf.data-grid = Data grid
+rf.code-editor = Code editor
+rf.password.show = Show password
+rf.password.hide = Hide password
+rf.dock.maximize = Maximize
+rf.property.search = Search…
+rf.property.copy = Copy value
+rf.property.paste = Paste value
+rf.property.reset = Reset to default
+rf.edit.undo = Undo
+rf.edit.redo = Redo
+rf.edit.cut = Cut
+rf.edit.copy = Copy
+rf.edit.paste = Paste
+rf.edit.select-all = Select All
+rf.code.find = Find
+rf.code.replace = Replace
+rf.code.go-to-line = Go to Line
+rf.code.find-next = Find Next
+rf.code.find-previous = Find Previous
+rf.code.add-next-match = Add Next Match
+rf.code.select-all-matches = Select All Matches
+rf.code.toggle-comment = Toggle Line Comment
+rf.code.indent = Indent Lines
+rf.code.outdent = Outdent Lines
+rf.code.move-lines-up = Move Lines Up
+rf.code.move-lines-down = Move Lines Down
+rf.code.copy-lines-up = Copy Lines Up
+rf.code.copy-lines-down = Copy Lines Down
+rf.code.delete-lines = Delete Lines
+rf.code.insert-line-below = Insert Line Below
+rf.code.add-caret-above = Add Caret Above
+rf.code.add-caret-below = Add Caret Below
+rf.code.fold = Fold
+rf.code.unfold = Unfold
+rf.code.go-to-bracket = Go to Bracket
+rf.code.word-wrap = Word Wrap
+rf.code.complete = Show Completions
+rf.code.go-to-definition = Go to Definition
+rf.code.save = Save
+rf.code.no-results = No results
+rf.code.match-of = {i} of {n}
+rf.code.match-case = Match Case (Alt+C)
+rf.code.whole-word = Match Whole Word (Alt+W)
+rf.code.regex = Use Regular Expression (Alt+R)
+rf.code.all = All

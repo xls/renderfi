@@ -1146,10 +1146,15 @@ fn readonly_selects_and_copies_disabled_does_not() {
 }
 
 #[test]
-fn contenteditable_says_what_to_use() {
+#[cfg(feature = "contenteditable")]
+fn contenteditable_makes_a_node_editable() {
+    // (rich_tests.rs has the rest)
     let mut ui = Ui::with_threads(1);
-    let e = ui.load_markup(r#"<box contenteditable="true"/>"#).unwrap_err();
-    assert!(e.iter().any(|d| d.message.contains("contenteditable is not supported") && d.message.contains("textarea")), "{e:?}");
+    let root = ui.load_markup(r#"<box contenteditable><text>x</text></box>"#).unwrap();
+    ui.set_root(root).unwrap();
+    ui.update(300.0, 200.0);
+    assert!(ui.is_contenteditable(root));
+    assert_eq!(ui.editable_text(root).as_deref(), Some("x"));
 }
 
 #[test]

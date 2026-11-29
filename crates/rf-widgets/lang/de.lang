@@ -1,0 +1,66 @@
+# rf-widgets: the words of the widgets in German (de).
+#
+# rf-widgets puts this table under the app's tables (Ui::add_language_layer).
+# When the app shows de (or a region of it), these words show, and a key
+# in the app's own table wins. A key that is not here comes from the
+# table of the parent tag, then from English (en.lang).
+# Month and day names, AM and PM are not here: they come from CLDR (rf-intl).
+# Every rf.* key of en.lang must be here (the test language_tables_are_complete).
+
+rf.ok = OK
+rf.cancel = Abbrechen
+rf.close = Schließen
+rf.today = Heute
+rf.week.short = KW
+rf.calendar = Kalender
+rf.more = Mehr
+rf.clear = Leeren
+rf.busy = Beschäftigt
+rf.browse = Durchsuchen
+rf.carousel = Karussell
+rf.data-grid = Datentabelle
+rf.code-editor = Code-Editor
+rf.password.show = Passwort anzeigen
+rf.password.hide = Passwort verbergen
+rf.dock.maximize = Maximieren
+rf.property.search = Suchen…
+rf.property.copy = Wert kopieren
+rf.property.paste = Wert einfügen
+rf.property.reset = Auf Standard zurücksetzen
+rf.edit.undo = Rückgängig
+rf.edit.redo = Wiederholen
+rf.edit.cut = Ausschneiden
+rf.edit.copy = Kopieren
+rf.edit.paste = Einfügen
+rf.edit.select-all = Alles auswählen
+rf.code.find = Suchen
+rf.code.replace = Ersetzen
+rf.code.go-to-line = Gehe zu Zeile
+rf.code.find-next = Weitersuchen
+rf.code.find-previous = Rückwärts suchen
+rf.code.add-next-match = Nächsten Treffer hinzufügen
+rf.code.select-all-matches = Alle Treffer auswählen
+rf.code.toggle-comment = Zeilenkommentar umschalten
+rf.code.indent = Zeilen einrücken
+rf.code.outdent = Zeilen ausrücken
+rf.code.move-lines-up = Zeilen nach oben
+rf.code.move-lines-down = Zeilen nach unten
+rf.code.copy-lines-up = Zeilen oben kopieren
+rf.code.copy-lines-down = Zeilen unten kopieren
+rf.code.delete-lines = Zeilen löschen
+rf.code.insert-line-below = Zeile darunter einfügen
+rf.code.add-caret-above = Cursor darüber hinzufügen
+rf.code.add-caret-below = Cursor darunter hinzufügen
+rf.code.fold = Einklappen
+rf.code.unfold = Ausklappen
+rf.code.go-to-bracket = Gehe zu Klammer
+rf.code.word-wrap = Zeilenumbruch
+rf.code.complete = Vorschläge zeigen
+rf.code.go-to-definition = Gehe zu Definition
+rf.code.save = Speichern
+rf.code.no-results = Keine Ergebnisse
+rf.code.match-of = {i} von {n}
+rf.code.match-case = Groß-/Kleinschreibung beachten (Alt+C)
+rf.code.whole-word = Nur ganzes Wort suchen (Alt+W)
+rf.code.regex = Regulären Ausdruck verwenden (Alt+R)
+rf.code.all = Alle

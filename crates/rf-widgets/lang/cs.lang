@@ -1,0 +1,66 @@
+# rf-widgets: the words of the widgets in Czech (cs).
+#
+# rf-widgets puts this table under the app's tables (Ui::add_language_layer).
+# When the app shows cs (or a region of it), these words show, and a key
+# in the app's own table wins. A key that is not here comes from the
+# table of the parent tag, then from English (en.lang).
+# Month and day names, AM and PM are not here: they come from CLDR (rf-intl).
+# Every rf.* key of en.lang must be here (the test language_tables_are_complete).
+
+rf.ok = OK
+rf.cancel = Zrušit
+rf.close = Zavřít
+rf.today = Dnes
+rf.week.short = Týd.
+rf.calendar = Kalendář
+rf.more = Více
+rf.clear = Vymazat
+rf.busy = Zaneprázdněno
+rf.browse = Procházet
+rf.carousel = Karusel
+rf.data-grid = Datová mřížka
+rf.code-editor = Editor kódu
+rf.password.show = Zobrazit heslo
+rf.password.hide = Skrýt heslo
+rf.dock.maximize = Maximalizovat
+rf.property.search = Hledat…
+rf.property.copy = Kopírovat hodnotu
+rf.property.paste = Vložit hodnotu
+rf.property.reset = Obnovit výchozí
+rf.edit.undo = Zpět
+rf.edit.redo = Znovu
+rf.edit.cut = Vyjmout
+rf.edit.copy = Kopírovat
+rf.edit.paste = Vložit
+rf.edit.select-all = Vybrat vše
+rf.code.find = Najít
+rf.code.replace = Nahradit
+rf.code.go-to-line = Přejít na řádek
+rf.code.find-next = Najít další
+rf.code.find-previous = Najít předchozí
+rf.code.add-next-match = Přidat další shodu
+rf.code.select-all-matches = Vybrat všechny shody
+rf.code.toggle-comment = Přepnout řádkový komentář
+rf.code.indent = Zvětšit odsazení
+rf.code.outdent = Zmenšit odsazení
+rf.code.move-lines-up = Přesunout řádky nahoru
+rf.code.move-lines-down = Přesunout řádky dolů
+rf.code.copy-lines-up = Kopírovat řádky nahoru
+rf.code.copy-lines-down = Kopírovat řádky dolů
+rf.code.delete-lines = Odstranit řádky
+rf.code.insert-line-below = Vložit řádek pod
+rf.code.add-caret-above = Přidat kurzor nad
+rf.code.add-caret-below = Přidat kurzor pod
+rf.code.fold = Sbalit
+rf.code.unfold = Rozbalit
+rf.code.go-to-bracket = Přejít na závorku
+rf.code.word-wrap = Zalamování řádků
+rf.code.complete = Zobrazit návrhy
+rf.code.go-to-definition = Přejít na definici
+rf.code.save = Uložit
+rf.code.no-results = Žádné výsledky
+rf.code.match-of = {i} z {n}
+rf.code.match-case = Rozlišovat velikost písmen (Alt+C)
+rf.code.whole-word = Celá slova (Alt+W)
+rf.code.regex = Použít regulární výraz (Alt+R)
+rf.code.all = Vše

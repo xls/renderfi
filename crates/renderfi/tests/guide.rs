@@ -53,6 +53,9 @@ mod guide_data;
 #[path = "../examples/guide_code.rs"]
 mod guide_code;
 #[allow(dead_code, unused)]
+#[path = "../examples/guide_rich.rs"]
+mod guide_rich;
+#[allow(dead_code, unused)]
 #[path = "../examples/guide_datagrid.rs"]
 mod guide_datagrid;
 #[allow(dead_code, unused)]
@@ -67,6 +70,9 @@ mod guide_forms;
 #[allow(dead_code, unused)]
 #[path = "../examples/guide_hello.rs"]
 mod guide_hello;
+#[allow(dead_code, unused)]
+#[path = "../examples/guide_intl.rs"]
+mod guide_intl;
 #[allow(dead_code, unused)]
 #[path = "../examples/guide_native.rs"]
 mod guide_native;
@@ -90,6 +96,9 @@ mod guide_scripts;
 #[allow(dead_code, unused)]
 #[path = "../examples/guide_scroll.rs"]
 mod guide_scroll;
+#[allow(dead_code, unused)]
+#[path = "../examples/guide_virtual.rs"]
+mod guide_virtual;
 #[allow(dead_code, unused)]
 #[path = "../examples/guide_tree.rs"]
 mod guide_tree;
@@ -152,6 +161,10 @@ fn example_code() {
     guide_code::main();
 }
 #[test]
+fn example_rich() {
+    guide_rich::main();
+}
+#[test]
 fn example_dialogs() {
     guide_dialogs::main();
 }
@@ -176,6 +189,10 @@ fn example_composite() {
     guide_composite::main();
 }
 #[test]
+fn example_intl() {
+    guide_intl::main();
+}
+#[test]
 fn example_native() {
     guide_native::main();
 }
@@ -186,6 +203,10 @@ fn example_overlays() {
 #[test]
 fn example_scroll() {
     guide_scroll::main();
+}
+#[test]
+fn example_virtual() {
+    guide_virtual::main();
 }
 #[test]
 fn example_port() {
@@ -928,7 +949,8 @@ fn parity_rows(text: &str) -> Vec<ParityRow> {
 /// Every other property of these groups is CSS or renderfi-only.
 const MARKUP_ATTRIBUTES: &[&str] = &[
     "disabled", "draggable", "drag-data", "drag-preview", "checked", "focusable", "role", "label", "label-key", "value-text", "level", "expanded", "selected", "inert", "modal", "top-layer",
-    "active-descendant", "labelled-by", "controls", "row-count", "col-count", "row-index", "col-index",
+    "active-descendant", "labelled-by", "controls", "row-count", "col-count", "row-index", "col-index", "set-size", "pos-in-set",
+    "contenteditable", "markup", "spellcheck", "on-beforeinput", "on-input", "on-selectionchange",
 ];
 
 /// The CSS properties of the spec: the properties of `type node` in the CSS

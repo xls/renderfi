@@ -1,0 +1,66 @@
+# rf-widgets: the words of the widgets in Korean (ko).
+#
+# rf-widgets puts this table under the app's tables (Ui::add_language_layer).
+# When the app shows ko (or a region of it), these words show, and a key
+# in the app's own table wins. A key that is not here comes from the
+# table of the parent tag, then from English (en.lang).
+# Month and day names, AM and PM are not here: they come from CLDR (rf-intl).
+# Every rf.* key of en.lang must be here (the test language_tables_are_complete).
+
+rf.ok = 확인
+rf.cancel = 취소
+rf.close = 닫기
+rf.today = 오늘
+rf.week.short = 주
+rf.calendar = 달력
+rf.more = 더보기
+rf.clear = 지우기
+rf.busy = 로드 중
+rf.browse = 찾아보기
+rf.carousel = 캐러셀
+rf.data-grid = 데이터 그리드
+rf.code-editor = 코드 편집기
+rf.password.show = 비밀번호 표시
+rf.password.hide = 비밀번호 숨기기
+rf.dock.maximize = 최대화
+rf.property.search = 검색…
+rf.property.copy = 값 복사
+rf.property.paste = 값 붙여넣기
+rf.property.reset = 기본값으로 재설정
+rf.edit.undo = 실행 취소
+rf.edit.redo = 다시 실행
+rf.edit.cut = 잘라내기
+rf.edit.copy = 복사
+rf.edit.paste = 붙여넣기
+rf.edit.select-all = 모두 선택
+rf.code.find = 찾기
+rf.code.replace = 바꾸기
+rf.code.go-to-line = 줄로 이동
+rf.code.find-next = 다음 찾기
+rf.code.find-previous = 이전 찾기
+rf.code.add-next-match = 다음 일치 항목 추가
+rf.code.select-all-matches = 일치 항목 모두 선택
+rf.code.toggle-comment = 줄 주석 전환
+rf.code.indent = 들여쓰기
+rf.code.outdent = 내어쓰기
+rf.code.move-lines-up = 줄 위로 이동
+rf.code.move-lines-down = 줄 아래로 이동
+rf.code.copy-lines-up = 줄 위로 복사
+rf.code.copy-lines-down = 줄 아래로 복사
+rf.code.delete-lines = 줄 삭제
+rf.code.insert-line-below = 아래에 줄 삽입
+rf.code.add-caret-above = 위에 커서 추가
+rf.code.add-caret-below = 아래에 커서 추가
+rf.code.fold = 접기
+rf.code.unfold = 펼치기
+rf.code.go-to-bracket = 괄호로 이동
+rf.code.word-wrap = 자동 줄 바꿈
+rf.code.complete = 추천 표시
+rf.code.go-to-definition = 정의로 이동
+rf.code.save = 저장
+rf.code.no-results = 결과 없음
+rf.code.match-of = {n}개 중 {i}
+rf.code.match-case = 대/소문자 구분 (Alt+C)
+rf.code.whole-word = 단어 단위로 (Alt+W)
+rf.code.regex = 정규식 사용 (Alt+R)
+rf.code.all = 모두

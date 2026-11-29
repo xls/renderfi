@@ -32,7 +32,7 @@ if ($argv.Count -gt 1) { $rest = @($argv[1..($argv.Count - 1)]) }
 # packages unless the arguments name some (`-- -D warnings` names none).
 $named = @($rest | Where-Object { $_ -ceq "-p" -or $_ -clike "--package*" -or $_ -ceq "--workspace" })
 if ($named.Count -eq 0) {
-    $rest = @("-p", "web-hello", "-p", "web-effects", "-p", "game-hud", "-p", "showcase", "-p", "rf-webgpu", "-p", "rf-net") + $rest
+    $rest = @("-p", "web-hello", "-p", "web-effects", "-p", "web-3d", "-p", "game-hud", "-p", "showcase", "-p", "rf-webgpu", "-p", "rf-net") + $rest
 }
 
 Push-Location $root

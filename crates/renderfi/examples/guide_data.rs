@@ -142,7 +142,24 @@ pub fn look_action(ui: &mut Ui, look: &mut Look, a: &Action) {
 }
 // endregion
 
+// region: widget-words
+/// The widgets speak the app's language: `rf_widgets::install` puts their
+/// words (OK, Cancel, Today, the edit menu...) under the app's tables. A
+/// new language is one file of the app; a key of the app's own wins.
+pub fn widget_words(ui: &mut Ui) {
+    rf_widgets::install(ui, &rf_widgets::WidgetsInfo::default()).unwrap();
+    // lang/fr.lang of the app: its own texts, and one widget word it wants otherwise
+    ui.set_language_text("fr", "title = Bibliothèque\nrf.today = Ce jour");
+    assert_eq!(ui.translate("rf.cancel"), Some("Annuler")); // from the widgets' table
+    assert_eq!(ui.translate("rf.today"), Some("Ce jour")); // the app's key wins
+    assert_eq!(ui.locale().month_name(3, false), "mars"); // month names from CLDR
+    // the widgets' table, to read it or to start a table of your own
+    assert!(rf_widgets::language_text("fr").unwrap().contains("rf.ok = OK"));
+}
+// endregion
+
 fn theme_and_language() {
+    widget_words(&mut Ui::new());
     let mut h = Harness::new(base_ui(), SETTINGS_BAR, (520.0, 170.0));
     apply_language(&mut h.ui, false);
     h.ui.set_data("library.args", "count=1204; shelves=18");
@@ -359,14 +376,14 @@ const BIG_LIST: &str = r##"
 <box class="app">
   <text class="muted" text={big.count}/>
   <box id="scroll" class="card grow" style="overflow: scroll; padding: 0">
-    <repeat each={lines} row-height="22" style="flex-direction: column">
+    <repeat each={lines} item-size="22" style="flex-direction: column">
       <box class="row" style="height: 22; padding: 0 8"><text class="muted" text={item.n} style="width: 70"/><text text={item.name}/></box>
     </repeat>
   </box>
 </box>"##;
 
 /// 100 000 rows. Only the rows in view (and a few more) are real nodes.
-/// Every row must have the height given as `row-height`.
+/// Every row is `item-size` tall: nothing is measured.
 pub fn fill_big_list(ui: &mut Ui, count: usize) {
     let rows = (0..count).map(|i| Row::new(i.to_string()).with("n", format!("{:06}", i + 1)).with("name", format!("Object {}", i + 1))).collect();
     ui.set_list("lines", rows);

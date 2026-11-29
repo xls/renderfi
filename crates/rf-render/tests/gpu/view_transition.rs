@@ -20,6 +20,8 @@ const CSS: &str = "
             padding: 8; view-transition-name: card; color: #ffffff; font-size: 14 }
     .card.open { left: 160; top: 60; width: 280; height: 200; background-color: #d9703d }
     .tag { position: absolute; left: 20; top: 260; width: 60; height: 30; background-color: #40c080; view-transition-name: tag }
+    .other { position: absolute; left: 180; top: 40; width: 120; height: 80; border-radius: 10; background-color: #8040c0; view-transition-name: other }
+    :has(.card.open)::view-transition-group(card) { z-index: 1 }
     ::view-transition-group(*), ::view-transition-old(*), ::view-transition-new(*) { animation-timing-function: linear }
 ";
 
@@ -38,6 +40,8 @@ fn a_view_transition_looks_the_same_on_the_gpu_and_keeps_its_old_pictures() {
     ui.set(card, "class", "card").unwrap();
     let label = ui.add(Some(card), "text", "").unwrap();
     ui.set(label, "text", "Card").unwrap();
+    let other = ui.add(Some(page), "box", "").unwrap();
+    ui.set(other, "class", "other").unwrap();
     let tag = ui.add(Some(page), "box", "").unwrap();
     ui.set(tag, "class", "tag").unwrap();
     ui.set_root(page).unwrap();
@@ -60,6 +64,6 @@ fn a_view_transition_looks_the_same_on_the_gpu_and_keeps_its_old_pictures() {
         compare_surfaces(&format!("view-transition-{i}"), &want, &got, LIMITS);
     }
     assert!(ui.view_transition_active());
-    // the old pictures (the card, the tag, the window) were drawn once and kept
+    // the old pictures (the cards, the tag, the window) were drawn once and kept
     assert!(kept >= 3, "kept layers in the frames after the first: {kept}");
 }

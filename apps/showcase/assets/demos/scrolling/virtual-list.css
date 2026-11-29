@@ -1,0 +1,14 @@
+/* A virtual list: <repeat virtual> builds only the rows near the view,
+   measures them, and keeps what you look at in place while rows above
+   it are measured. The rows are plain markup and CSS. */
+.s-virtual .bar { flex-direction: row; gap: 8 }
+.s-virtual .list { flex-direction: column; width: 340; height: 300; overflow: scroll;
+                   border-radius: 8; background-color: var(--panel) }
+.s-virtual .item { flex-direction: column; gap: 2; padding: 6 12; border-width: 0 0 1 0;
+                   border-color: var(--line) }
+.s-virtual .item:focus-visible { background-color: var(--bg) }
+.s-virtual .head { height: 28; padding: 0 12; justify-content: center; background-color: var(--header) }
+.s-virtual .head .title { font-weight: bold; color: var(--accent) }
+.s-virtual .head .body { display: none }
+.s-virtual .item .title { font-weight: bold }
+.s-virtual .item .body { color: var(--muted) }

@@ -476,7 +476,11 @@ impl Ui {
             // `--gap="8px"`: a custom property of the node's own style
             AttrValue::String(v) if a.name.starts_with("--") => self.set_css_var(node, &a.name, Some(v)),
             AttrValue::String(v) => self.ctx.set(node, a.name.as_str(), v.as_str()),
-            AttrValue::Flag => self.ctx.set(node, a.name.as_str(), true),
+            // (`<div contenteditable>`: a flag on a property that takes text is "")
+            AttrValue::Flag => self.ctx.set(node, a.name.as_str(), true).or_else(|e| match e {
+                Error::TypeMismatch { .. } => self.ctx.set(node, a.name.as_str(), ""),
+                e => Err(e),
+            }),
             // a handler: the action name is the assignment, run by the UI
             // itself (`Ui::run_signal_handlers`); no action goes to the app
             AttrValue::Binding(expr) if self.is_handler(&a.name, expr) => {
@@ -508,7 +512,7 @@ impl Ui {
             if self.data.scoped(target).is_none() || e.names.iter().any(|n| self.data.scoped(n).is_none()) {
                 return Err(at("item.* only works inside <repeat each={...}>".into()));
             }
-            if target.starts_with("env.") {
+            if target.starts_with("env.") && !crate::locales::is_locale_signal(target) {
                 return Err(at(format!("'{target}' is read-only: the env.* signals are written by renderfi")));
             }
             let names: Vec<&str> = e.names.iter().map(|n| &**n).collect();
@@ -608,9 +612,6 @@ impl Ui {
 
     pub(crate) fn explain_attr_error(&self, name: &str, e: &Error) -> String {
         match e {
-            Error::UnknownProperty { .. } if name.eq_ignore_ascii_case("contenteditable") => {
-                "contenteditable is not supported: use a textarea (with rich for styled text) or the code editor".to_string()
-            }
             Error::UnknownProperty { nearest: Some(n), .. } => format!("unknown attribute '{name}'; did you mean '{n}'?"),
             Error::UnknownProperty { .. } => format!("unknown attribute '{name}'"),
             Error::TypeMismatch { expected, got, .. } => format!("attribute '{name}': expected a {expected} value, got {got}"),

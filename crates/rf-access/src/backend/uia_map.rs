@@ -347,6 +347,10 @@ pub(crate) fn large_change(item: &Item) -> f64 {
 /// The 1-based place of a list item, tab, tree item or radio button
 /// among its siblings of the same role, and their number.
 pub(crate) fn set_position(snap: &Snapshot, item: &Item) -> Option<(i32, i32)> {
+    // (a row of a virtual list says its place in the whole list)
+    if item.pos_in_set > 0 && item.set_size > 0 {
+        return Some((item.pos_in_set as i32, item.set_size as i32));
+    }
     if !matches!(item.role.as_str(), "option" | "listitem" | "treeitem" | "tab" | "radio" | "menuitem") {
         return None;
     }
@@ -740,6 +744,8 @@ mod tests {
             selected: false,
             multiline: false,
             level: 0,
+            set_size: 0,
+            pos_in_set: 0,
             actions: Vec::new(),
             relations: Vec::new(),
             caret: None,

@@ -1,0 +1,66 @@
+# rf-widgets: the words of the widgets in Italian (it).
+#
+# rf-widgets puts this table under the app's tables (Ui::add_language_layer).
+# When the app shows it (or a region of it), these words show, and a key
+# in the app's own table wins. A key that is not here comes from the
+# table of the parent tag, then from English (en.lang).
+# Month and day names, AM and PM are not here: they come from CLDR (rf-intl).
+# Every rf.* key of en.lang must be here (the test language_tables_are_complete).
+
+rf.ok = OK
+rf.cancel = Annulla
+rf.close = Chiudi
+rf.today = Oggi
+rf.week.short = Sett.
+rf.calendar = Calendario
+rf.more = Altro
+rf.clear = Cancella
+rf.busy = Occupato
+rf.browse = Sfoglia
+rf.carousel = Carosello
+rf.data-grid = Griglia dati
+rf.code-editor = Editor di codice
+rf.password.show = Mostra password
+rf.password.hide = Nascondi password
+rf.dock.maximize = Ingrandisci
+rf.property.search = Cerca…
+rf.property.copy = Copia valore
+rf.property.paste = Incolla valore
+rf.property.reset = Ripristina predefinito
+rf.edit.undo = Annulla
+rf.edit.redo = Ripeti
+rf.edit.cut = Taglia
+rf.edit.copy = Copia
+rf.edit.paste = Incolla
+rf.edit.select-all = Seleziona tutto
+rf.code.find = Trova
+rf.code.replace = Sostituisci
+rf.code.go-to-line = Vai alla riga
+rf.code.find-next = Trova successivo
+rf.code.find-previous = Trova precedente
+rf.code.add-next-match = Aggiungi occorrenza successiva
+rf.code.select-all-matches = Seleziona tutte le occorrenze
+rf.code.toggle-comment = Attiva/disattiva commento riga
+rf.code.indent = Aumenta rientro
+rf.code.outdent = Riduci rientro
+rf.code.move-lines-up = Sposta righe in alto
+rf.code.move-lines-down = Sposta righe in basso
+rf.code.copy-lines-up = Copia righe sopra
+rf.code.copy-lines-down = Copia righe sotto
+rf.code.delete-lines = Elimina righe
+rf.code.insert-line-below = Inserisci riga sotto
+rf.code.add-caret-above = Aggiungi cursore sopra
+rf.code.add-caret-below = Aggiungi cursore sotto
+rf.code.fold = Comprimi
+rf.code.unfold = Espandi
+rf.code.go-to-bracket = Vai alla parentesi
+rf.code.word-wrap = A capo automatico
+rf.code.complete = Mostra suggerimenti
+rf.code.go-to-definition = Vai alla definizione
+rf.code.save = Salva
+rf.code.no-results = Nessun risultato
+rf.code.match-of = {i} di {n}
+rf.code.match-case = Maiuscole/minuscole (Alt+C)
+rf.code.whole-word = Parola intera (Alt+W)
+rf.code.regex = Usa espressione regolare (Alt+R)
+rf.code.all = Tutto

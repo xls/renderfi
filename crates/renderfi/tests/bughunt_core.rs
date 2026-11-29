@@ -268,7 +268,7 @@ fn rows_of_a_virtual_list_far_down_are_one_row_height_apart() {
         .load_markup(
             r#"<box>
                  <box id="scroller" style="flex-direction: column; width: 200; height: 205; overflow: scroll">
-                   <repeat each={big} row-height="250" style="flex-direction: column">
+                   <repeat each={big} item-size="250" style="flex-direction: column">
                      <box class="row"><text text={item.name}/></box>
                    </repeat>
                  </box>
@@ -294,14 +294,13 @@ fn rows_of_a_virtual_list_far_down_are_one_row_height_apart() {
 /// (data.rs:391) adds the overscan to a row number that is already
 /// `usize::MAX`: a panic in a debug build, a window of 3 rows in release.
 #[test]
-#[ignore = "bug: a virtual list with a tiny row-height overflows the row window"]
 fn a_virtual_list_with_tiny_rows_does_not_overflow() {
     use renderfi::Row;
     let mut ui = Ui::with_threads(1);
     let root = ui
         .load_markup(
             r#"<box><box style="flex-direction: column; width: 200; height: 200; overflow: scroll">
-                   <repeat each={big} row-height="1e-30" style="flex-direction: column"><box class="row"/></repeat>
+                   <repeat each={big} item-size="1e-30" style="flex-direction: column"><box class="row"/></repeat>
                </box></box>"#,
         )
         .unwrap();
