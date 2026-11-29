@@ -281,6 +281,10 @@ pub(crate) struct Signals {
     fresh: Vec<Sid>,
     /// Signals whose row went away: freed when nothing reads them.
     unused: Vec<Sid>,
+    /// The generation of a slot that is new at the end of `sigs`: above
+    /// the generations of the slots that `compact` took off the end, so
+    /// an old `Signal` handle never matches a new signal.
+    generation_floor: u32,
     /// Something reads an `env.*` signal.
     env: bool,
     flushing: bool,
@@ -332,7 +336,7 @@ impl Signals {
         if let Some(&s) = self.ids.get(path) {
             return s;
         }
-        let sig = Sig { path: path.into(), value: Value::Null, deps: Vec::new(), dead: 0, generation: 0, dirty: false, applied: false, feeds: false, mark: 0, done: 0, owner: NO_SIG, computed: None, list: None };
+        let sig = Sig { path: path.into(), value: Value::Null, deps: Vec::new(), dead: 0, generation: self.generation_floor, dirty: false, applied: false, feeds: false, mark: 0, done: 0, owner: NO_SIG, computed: None, list: None };
         let s = match self.free.pop() {
             Some(s) => {
                 let generation = self.sigs[s as usize].generation;
@@ -509,9 +513,50 @@ impl Signals {
         }
         self.ids.remove(&sig.path);
         sig.path = "".into();
+        sig.deps = Vec::new(); // (empty, but it kept the memory of its readers)
         sig.generation = sig.generation.wrapping_add(1);
         sig.owner = NO_SIG;
         self.free.push(s);
+    }
+
+    /// Give memory back after many signals were freed (a long list that
+    /// was replaced or emptied): free slots at the end of `sigs` go away,
+    /// and the tables shrink when they are less than a quarter full.
+    fn compact(&mut self) {
+        let free_at_end = |sigs: &[Sig], free: &[Sid]| sigs.last().is_some_and(|s| s.path.is_empty()) && free.contains(&((sigs.len() - 1) as Sid));
+        if self.free.len() * 2 >= self.sigs.len() && free_at_end(&self.sigs, &self.free) {
+            let mut free: Vec<Sid> = std::mem::take(&mut self.free);
+            free.sort_unstable();
+            while let (Some(last), Some(&f)) = (self.sigs.last(), free.last())
+                && f as usize == self.sigs.len() - 1
+                && last.path.is_empty()
+            {
+                self.generation_floor = self.generation_floor.max(last.generation);
+                self.sigs.pop();
+                free.pop();
+            }
+            // (pop gives the lowest slot first again)
+            free.reverse();
+            self.free = free;
+            let n = self.sigs.len() as Sid;
+            self.dirty.retain(|&s| s < n);
+            self.fresh.retain(|&s| s < n);
+        }
+        fn shrink<T>(v: &mut Vec<T>) {
+            if v.capacity() > 64 && v.len() * 4 < v.capacity() {
+                v.shrink_to(v.len() * 2);
+            }
+        }
+        shrink(&mut self.sigs);
+        shrink(&mut self.free);
+        shrink(&mut self.bindings);
+        shrink(&mut self.free_bindings);
+        if self.ids.capacity() > 64 && self.ids.len() * 4 < self.ids.capacity() {
+            self.ids.shrink_to(self.ids.len() * 2);
+        }
+        if self.bound.capacity() > 64 && self.bound.len() * 4 < self.bound.capacity() {
+            self.bound.shrink_to(self.bound.len() * 2);
+        }
     }
 }
 
@@ -1335,6 +1380,7 @@ impl Ui {
             });
             self.signals.release(s);
         }
+        self.signals.compact();
     }
 
     /// A signal of a removed row: free it at the next flush, if nothing
