@@ -395,6 +395,8 @@ fn kept_pieces_match_a_list_made_from_nothing() {
 #[test]
 fn a_new_list_records_what_changed() {
     let mut ui = Ui::with_threads(1);
+    // (pieces of single nodes: runs of children have a test of their own)
+    ui.frame.keep_runs(false);
     ui.set_stylesheet("main", ".row { flex-direction: row; height: 20; flex-shrink: 0 } .cell { width: 50 }").unwrap();
     let root = ui.add(None, "box", "flex-direction: column").unwrap();
     ui.set_root(root).unwrap();
@@ -440,6 +442,81 @@ fn a_new_list_records_what_changed() {
     assert_eq!(later.len(), 100);
     assert_eq!(later.iter().filter(|l| is_old(l)).count(), 99);
     check(&mut ui, "after a change of the root");
+}
+
+/// A change in a small row of a long list records the run of that row
+/// (kept.rs, "Runs of children"), and a change in a row out of view
+/// records no row at all: the other runs are the lists of before.
+#[test]
+fn a_change_in_a_long_list_records_one_run() {
+    let mut ui = Ui::with_threads(1);
+    // (a run of two rows is two commands)
+    ui.frame.keep_from(2);
+    ui.set_stylesheet("main", ".list { flex-direction: column; overflow: scroll; height: 200 } .row { flex-direction: row; height: 20; flex-shrink: 0 } .cell { width: 50 }").unwrap();
+    let root = ui.add(None, "box", "flex-direction: column").unwrap();
+    ui.set_root(root).unwrap();
+    let list = ui.add(Some(root), "box", "").unwrap();
+    ui.set(list, "class", "list").unwrap();
+    let mut cells = Vec::new();
+    for i in 0..200 {
+        // (a row is two nodes and one command: smaller than a piece)
+        let row = ui.add(Some(list), "box", "").unwrap();
+        ui.set(row, "class", "row").unwrap();
+        let cell = ui.add_text(row, &format!("cell {i}"), "").unwrap();
+        ui.set(cell, "class", "cell").unwrap();
+        cells.push(cell);
+    }
+    let mut k = 0;
+    let mut frame = |ui: &mut Ui, cell: NodeId| {
+        k += 1;
+        ui.set(cell, "text", format!("new {k}")).unwrap();
+        ui.update(400.0, 400.0);
+        let lists = |ui: &mut Ui| -> Vec<std::sync::Arc<DisplayList>> {
+            fn add(list: &DisplayList, out: &mut Vec<std::sync::Arc<DisplayList>>) {
+                for c in &list.cmds {
+                    if let rf_render::Cmd::List { list, .. } = c {
+                        out.push(list.clone());
+                        add(list, out);
+                    }
+                }
+            }
+            let mut out = Vec::new();
+            add(ui.display_list(), &mut out);
+            out
+        };
+        let pieces = lists(ui);
+        let stats = ui.stats();
+        check(ui, &format!("frame {k}"));
+        (stats, pieces)
+    };
+    for _ in 0..4 {
+        frame(&mut ui, cells[3]);
+    }
+    let (s, before) = frame(&mut ui, cells[3]);
+    // ten rows show: the root, the list, and the run of the changed row
+    assert!(s.painted <= 2 + 2 * crate::kept::RUN, "{} nodes recorded", s.painted);
+    assert!(s.reused >= 10 / crate::kept::RUN - 1, "{} pieces used again", s.reused);
+    // a change out of view (the first list after it makes a piece of the
+    // run that changed before)
+    frame(&mut ui, cells[150]);
+    let (s, after) = frame(&mut ui, cells[150]);
+    assert!(s.painted <= 2, "{} nodes recorded", s.painted);
+    let old = after.iter().filter(|l| before.iter().any(|b| std::sync::Arc::ptr_eq(b, l))).count();
+    assert!(old + 1 >= after.len(), "{old} of {} pieces are the ones of before", after.len());
+
+    // The list scrolls by whole pixels: the runs in view are used again at
+    // an offset; only the rows that come into view and the runs at the
+    // edges are recorded.
+    let mut painted = Vec::new();
+    for step in 1..=8 {
+        ui.set_scroll_offset(list, 0.0, step as f32 * 20.0);
+        ui.update(400.0, 400.0);
+        ui.display_list();
+        painted.push((ui.stats().painted, ui.stats().reused));
+        check(&mut ui, &format!("scroll step {step}"));
+    }
+    // (ten rows show: at most two runs at the edges, and the root and the list)
+    assert!(painted[3..].iter().all(|&(p, _)| p <= 2 + 2 * 2 * crate::kept::RUN), "nodes recorded and pieces used per step: {painted:?}");
 }
 
 /// Pixels replaced from outside reach a picture inside a layer whose

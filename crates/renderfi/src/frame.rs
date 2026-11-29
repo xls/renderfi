@@ -50,6 +50,11 @@ pub struct FrameStats {
     /// Texts shaped in the update: text that was not shaped before, or not
     /// for a long time. Text that is in the text cache is not shaped again.
     pub shaped: usize,
+    /// Nodes whose commands the last display list recorded. A node in a
+    /// kept piece that was used again is not counted.
+    pub painted: usize,
+    /// Kept pieces the last display list used again (kept.rs).
+    pub reused: usize,
 }
 
 /// Layout result of one node.
@@ -399,6 +404,10 @@ struct Ink {
     /// For nodes with many children: the ink bounds of the children in
     /// groups (see `InkGroups`).
     groups: FastMap<NodeId, InkGroups>,
+    /// By node index: the place of the node among its parent's children
+    /// when the parent's groups were made. A hint: `ink_sync` checks it,
+    /// and looks through the children only when it is wrong.
+    place: Vec<u32>,
 }
 
 /// The ink bounds of a node's children, `GROUP` children at a time: the box
@@ -533,6 +542,20 @@ const CLOSE_KEPT: u16 = 128;
 /// An entry of its own, right after the children of a node whose children
 /// are drawn in parts (space3d.rs): put the parts in paint order.
 const CLOSE_PARTS: u16 = 256;
+/// An entry of the display list's walk: (node, opacity, offset applied to
+/// this node (scrolling and moves), what to pop when leaving (0 =
+/// entering), snap boxes to pixels?, the lifted node an entry with PASS
+/// leads to, quiet (nothing is kept or looked up), the clip around it).
+type WalkEntry = (NodeId, f32, (f32, f32), u16, bool, NodeId, bool, Bounds);
+/// At most this many spare glyph lists are kept (`FrameState::spare_glyphs`).
+const SPARE_GLYPHS: usize = 4096;
+/// Entries of their own around a run of children that may become a kept
+/// piece (kept.rs, "Runs of children"): the run starts (the entry's node
+/// is its first child, its target the last), the run ends, or the run's
+/// kept piece goes here (`Kept::held`).
+const RUN_OPEN: u16 = 512;
+const RUN_CLOSE: u16 = 1024;
+const RUN_PIECE: u16 = 2048;
 
 /// What the display list needs to draw a text field being edited.
 #[derive(Clone, Copy, Debug)]
@@ -724,6 +747,11 @@ pub(crate) struct FrameState {
     display_list: DisplayList,
     /// The pieces the list is built from, kept between lists (kept.rs).
     kept: crate::kept::Kept,
+    /// The stack of the display list's walk, kept for the next list.
+    walk: Vec<WalkEntry>,
+    /// Glyph lists of the last display list, empty, for the text of the
+    /// next one: a list that records the same text again allocates nothing.
+    spare_glyphs: RefCell<Vec<Vec<rf_render::GlyphInstance>>>,
     /// Paint this node's subtree instead of the root's (see `subtree_list`).
     paint_root: Option<NodeId>,
     /// Build the list in one piece, with nothing kept (see `flat_list`).
@@ -3533,6 +3561,7 @@ impl FrameState {
         // (FrameState has a Drop: no struct update syntax)
         let mut frame = FrameState::default();
         frame.flat = rf_util::env::on("RF_PAINT_FLAT");
+        frame.kept.set_runs(rf_util::env::flag("RF_PAINT_RUNS") != Some(false));
         frame.cache.set_checks(rf_util::env::flag("RF_LAYOUT_CHECKS") != Some(false));
         if frame.flat {
             // nothing is kept: no need to note what changed
@@ -6577,6 +6606,12 @@ impl FrameState {
         self.kept.set_min_weight(weight);
     }
 
+    /// Keep runs of children as pieces (on by default; for tests).
+    #[cfg(test)]
+    pub(crate) fn keep_runs(&mut self, on: bool) {
+        self.kept.set_runs(on);
+    }
+
     /// How many pieces of the display list are kept (for tests).
     #[cfg(test)]
     pub(crate) fn kept_pieces(&self) -> usize {
@@ -6999,7 +7034,10 @@ impl FrameState {
                     && let Some(parent) = at
                     && let Some(groups) = ink.groups.get_mut(&parent)
                 {
-                    let place = ctx.node(parent).and_then(|p| p.children.iter().position(|&c| c == n));
+                    let place = ctx.node(parent).and_then(|p| {
+                        let hint = n.index().and_then(|i| ink.place.get(i)).map_or(usize::MAX, |&k| k as usize);
+                        if p.children.get(hint) == Some(&n) { Some(hint) } else { p.children.iter().position(|&c| c == n) }
+                    });
                     groups.dropped += 1;
                     match place.and_then(|k| groups.bounds.get_mut(k / GROUP)) {
                         Some(group) if groups.dropped <= GROUPS_DROPPED => *group = None,
@@ -7016,8 +7054,19 @@ impl FrameState {
     /// The groups of the children `kids` of `id` (in tree order), all made:
     /// `groups` is what was kept of them, if anything. The caller puts the
     /// result back into `Ink::groups`.
-    fn ink_groups(&self, ctx: &Context, at: &mut Vec<(u32, Bounds)>, groups: Option<InkGroups>, kids: &[NodeId]) -> InkGroups {
-        let mut groups = groups.filter(|g| g.children == kids.len()).unwrap_or_else(|| InkGroups { bounds: vec![None; kids.len().div_ceil(GROUP)], children: kids.len(), dropped: 0 });
+    fn ink_groups(&self, ctx: &Context, at: &mut Vec<(u32, Bounds)>, place: &mut Vec<u32>, groups: Option<InkGroups>, kids: &[NodeId]) -> InkGroups {
+        let mut groups = groups.filter(|g| g.children == kids.len()).unwrap_or_else(|| {
+            // (new groups: note where each child is, for `ink_sync`)
+            for (k, c) in kids.iter().enumerate() {
+                if let Some(i) = c.index() {
+                    if place.len() <= i {
+                        place.resize(i + 1, u32::MAX);
+                    }
+                    place[i] = k as u32;
+                }
+            }
+            InkGroups { bounds: vec![None; kids.len().div_ceil(GROUP)], children: kids.len(), dropped: 0 }
+        });
         for (group, chunk) in groups.bounds.iter_mut().zip(kids.chunks(GROUP)) {
             if group.is_none() {
                 *group = Some(chunk.iter().fold(NO_INK, |b, &c| union(b, self.ink_of(ctx, at, c))));
@@ -7068,6 +7117,13 @@ impl FrameState {
         #[cfg(not(test))]
         let all = false;
         !all
+    }
+
+    /// An empty glyph list for the text of the display list being built:
+    /// one of the last list, when there is one (`spare_glyphs`).
+    #[inline]
+    pub(crate) fn spare_glyphs(&self) -> Vec<rf_render::GlyphInstance> {
+        self.spare_glyphs.borrow_mut().pop().unwrap_or_default()
     }
 
     /// What node `id` itself can draw (see `ink_of`).
@@ -7125,6 +7181,19 @@ impl FrameState {
         rf_trace::zone!("ui.display_list");
         self.paint_key = key;
         let mut dl = std::mem::take(&mut self.display_list);
+        {
+            // (the glyph lists of the last list, for the text of this one, in
+            // the order they were made: the same text takes the same list)
+            let spare = self.spare_glyphs.get_mut();
+            for c in dl.cmds.drain(..).rev() {
+                if let rf_render::Cmd::Glyphs { mut glyphs, .. } = c
+                    && spare.len() < SPARE_GLYPHS
+                {
+                    glyphs.clear();
+                    spare.push(glyphs);
+                }
+            }
+        }
         dl.clear();
         // layers (layers.rs): the kept pictures, and the nodes being recorded
         self.paint_clock += 1;
@@ -7146,6 +7215,7 @@ impl FrameState {
         self.ink_sync(ctx);
         let mut kept = std::mem::take(&mut self.kept);
         let mut ink = std::mem::take(&mut self.ink.get_mut().at);
+        let (mut painted, mut reused) = (0usize, 0usize);
         if !fresh {
             // the tree changed after the last update: nothing says where
             ink.clear();
@@ -7180,7 +7250,9 @@ impl FrameState {
             // nothing is culled (the clip there is `ALL`).
             let cull = self.paint_root.is_none();
             let view = if cull { [0.0, 0.0, f32::from_bits(self.layout_key.1), f32::from_bits(self.layout_key.2)] } else { ALL };
-            let mut stack = vec![(root, 1.0f32, origin, first, true, NodeId::NULL, !keep, view)];
+            let mut stack = std::mem::take(&mut self.walk);
+            stack.clear();
+            stack.push((root, 1.0f32, origin, first, true, NodeId::NULL, !keep, view));
             // (tests: a walk that goes round fails at once)
             #[cfg(test)]
             let (mut steps, most) = (0usize, 64 * ctx.tree().capacity() + 4096);
@@ -7201,6 +7273,19 @@ impl FrameState {
                         p.starts.push(dl.cmds.len());
                     }
                 }
+                if leave & (RUN_OPEN | RUN_CLOSE | RUN_PIECE) != 0 {
+                    match leave {
+                        RUN_OPEN => kept.open_run(id, target, dl.cmds.len(), crate::kept::Above { opacity: parent_opacity, off, snapping, clip }, quiet),
+                        RUN_CLOSE => kept.close(&mut dl),
+                        _ => {
+                            if let Some(piece) = kept.held() {
+                                dl.cmds.push(piece);
+                                reused += 1;
+                            }
+                        }
+                    }
+                    continue;
+                }
                 if leave == 0 && clip != ALL && !(layered && self.lift_path.contains(&id)) && outside(self.ink_of(ctx, &mut ink, id), off, clip) {
                     continue;
                 }
@@ -7212,6 +7297,7 @@ impl FrameState {
                     match kept.reuse(id, above) {
                         crate::kept::Reuse::Piece(piece) => {
                             dl.cmds.push(piece);
+                            reused += 1;
                             continue;
                         }
                         crate::kept::Reuse::Moved => quiet = true,
@@ -7330,6 +7416,7 @@ impl FrameState {
                     continue;
                 }
                 let mut leave = if pass { PASS } else { 0 };
+                painted += 1;
                 // A node entered in tree order may become a kept piece: its
                 // commands and the ones of its subtree, from here on.
                 // (The root's commands are the frame's list itself; a lifted
@@ -7547,7 +7634,9 @@ impl FrameState {
                 } else {
                     clip
                 };
-                // what is below a scroll container that scrolled moves
+                // what is below a scroll container that scrolled moves (a
+                // run of its children may move as a whole: see below)
+                let above_quiet = quiet;
                 let quiet = quiet || (ps.clip && kept.scrolled(id));
                 // a lifted node below `id`: straight to it when it is a
                 // child, else through the nodes between
@@ -7594,18 +7683,63 @@ impl FrameState {
                 // made for a group of them at a time (`InkGroups`). Not
                 // when a child must be visited whatever it draws.
                 let groups = (cull && ordered.is_none() && kids.len() >= GROUPED && !(layered && self.lift_path.contains(&id))).then(|| {
-                    let kept = self.ink.borrow_mut().groups.remove(&id);
-                    self.ink_groups(ctx, &mut ink, kept, kids)
+                    let (kept, mut place) = {
+                        let mut i = self.ink.borrow_mut();
+                        (i.groups.remove(&id), std::mem::take(&mut i.place))
+                    };
+                    let groups = self.ink_groups(ctx, &mut ink, &mut place, kept, kids);
+                    self.ink.borrow_mut().place = place;
+                    groups
                 });
+                // Many children in tree order: in runs, each of which may be
+                // a kept piece (kept.rs). Not where nothing is kept, nor on
+                // the way to a lifted node.
+                let runs = !above_quiet && kept.runs() && ordered.is_none() && kids.len() >= crate::kept::RUN_MIN && !(layered && self.lift_path.contains(&id));
+                let run_len = if runs { crate::kept::RUN } else { GROUP };
+                let run_above = crate::kept::Above { opacity: op, off: child_off, snapping, clip };
                 for (k, chunk) in kids.chunks(GROUP).enumerate().rev() {
                     if groups.as_ref().is_some_and(|g| outside(g.bounds[k].unwrap_or(ALL), child_off, clip)) {
                         continue;
                     }
-                    for &c in chunk.iter().rev() {
-                        if cull && !(layered && self.lift_path.contains(&c)) && outside(self.ink_of(ctx, &mut ink, c), child_off, clip) {
-                            continue;
+                    for run in chunk.chunks(run_len).rev() {
+                        let mut run_quiet = quiet;
+                        // every child of the run in view: a kept run recorded
+                        // so can be moved by whole pixels (a list that scrolls)
+                        let whole = runs && (!cull || run.iter().all(|&c| !outside(self.ink_of(ctx, &mut ink, c), child_off, clip)));
+                        let marks = runs
+                            && match kept.reuse_run(id, run, run_above, whole, self.pixel_scale) {
+                                crate::kept::Reuse::Piece(piece) => {
+                                    kept.hold(piece);
+                                    stack.push((run[0], op, child_off, RUN_PIECE, snapping, NodeId::NULL, quiet, clip));
+                                    continue;
+                                }
+                                // (it moves, with everything in it)
+                                crate::kept::Reuse::Moved => {
+                                    run_quiet = true;
+                                    false
+                                }
+                                crate::kept::Reuse::Record => true,
+                            };
+                        let below = stack.len();
+                        if marks {
+                            stack.push((run[0], op, child_off, RUN_CLOSE, snapping, NodeId::NULL, quiet, clip));
                         }
-                        stack.push((c, op, child_off, 0, snapping, NodeId::NULL, quiet, clip));
+                        for &c in run.iter().rev() {
+                            if cull && !(layered && self.lift_path.contains(&c)) && outside(self.ink_of(ctx, &mut ink, c), child_off, clip) {
+                                continue;
+                            }
+                            stack.push((c, op, child_off, 0, snapping, NodeId::NULL, run_quiet, clip));
+                        }
+                        if marks {
+                            if stack.len() == below + 1 {
+                                // nothing of it in view
+                                stack.pop();
+                            } else {
+                                // (the entry's `quiet`: every child is in view)
+                                let whole = stack.len() == below + 1 + run.len();
+                                stack.push((run[0], op, child_off, RUN_OPEN, snapping, run[run.len() - 1], whole, clip));
+                            }
+                        }
                     }
                 }
                 if let Some(groups) = groups {
@@ -7615,6 +7749,7 @@ impl FrameState {
                     stack.extend(layer.iter().rev().filter(|e| e.z < 0).filter(holds).map(lifted));
                 }
             }
+            self.walk = stack;
         }
         self.ink.get_mut().at = ink;
         if self.ghost.is_some() {
@@ -7641,6 +7776,7 @@ impl FrameState {
             self.draw_marks(&mut dl, ctx.root());
         }
         self.stats.commands = dl.len() + kept.nested();
+        (self.stats.painted, self.stats.reused) = (painted, reused);
         self.kept = kept;
         self.stats.display_list_micros = t0.elapsed().as_micros();
         self.display_list = dl;
@@ -8070,7 +8206,8 @@ impl FrameState {
         let groups = (prune && ordered.is_none() && children.len() >= GROUPED).then(|| {
             let mut ink = self.ink.borrow_mut();
             let kept = ink.groups.remove(&id);
-            self.ink_groups(ctx, &mut ink.at, kept, children)
+            let Ink { at, place, .. } = &mut *ink;
+            self.ink_groups(ctx, at, place, kept, children)
         });
         let mut found = None;
         'children: for (k, chunk) in children[crossing..].chunks(GROUP).enumerate().rev() {
