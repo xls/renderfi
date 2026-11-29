@@ -740,7 +740,7 @@ fn light_material(n: Vec3, base: Vec3, metallic: f32, roughness: f32, ambient: V
 /// Linear light (any brightness) as linear light 0..1: the Khronos PBR
 /// Neutral tone mapping. Base colors stay as they are; highlights roll off
 /// to white instead of clipping.
-fn tone_map(c: Vec3) -> Vec3 {
+pub(crate) fn tone_map(c: Vec3) -> Vec3 {
     let low = c[0].min(c[1].min(c[2]));
     let offset = if low < 0.08 { low - 6.25 * low * low } else { 0.04 };
     let x = c.map(|v| v - offset);
