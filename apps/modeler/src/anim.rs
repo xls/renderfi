@@ -196,6 +196,10 @@ impl Anim {
             .collect();
         let fps = f64::from(scene.fps);
         let active = scene.active_animation.and_then(|i| Some((i, scene.animations.get(i)?.clone())));
+        // the playhead stays at the same second when the frame rate changes
+        if timeline.fps != fps && timeline.fps > 0.0 {
+            timeline.playhead *= fps / timeline.fps;
+        }
         timeline.fps = fps;
         timeline.tracks.clear();
         timeline.markers.clear();
@@ -246,7 +250,7 @@ impl Anim {
             (Some((i, a)), Some((j, b))) => *i == j && a == b,
             (None, None) => true,
             _ => false,
-        };
+        } && timeline.fps == f64::from(scene.fps);
         let names_same = self.targets.iter().zip(&timeline.tracks).all(|(&t, track)| match t {
             Target::Object(id) => scene.get(id).is_some_and(|o| o.name == track.name),
             Target::Material(m) => scene.materials.get(m).is_some_and(|m| track.name.ends_with(m.name.as_str())),
@@ -285,7 +289,7 @@ impl Anim {
             (Some((i, a)), Some((j, b))) => *i == j && a == b,
             (None, None) => true,
             _ => false,
-        };
+        } && timeline.fps == f64::from(scene.fps);
         if same {
             self.write_back(timeline, doc);
         } else {

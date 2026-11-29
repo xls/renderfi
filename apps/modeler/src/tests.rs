@@ -1428,3 +1428,170 @@ fn every_native_widget_of_the_modeler_keeps_the_rules() {
     let problems = check_native_widgets(&make, &cases);
     assert!(problems.is_empty(), "{}", problems.join("\n"));
 }
+
+// ---- frame all and the frame rate ----------------------------------------------------
+
+/// Every corner of the box around all visible objects is inside every 3D view.
+fn assert_all_in_view(t: &mut T) {
+    let b = t.doc().frame_all_bounds();
+    assert!(!b.is_empty());
+    for node in crate::views::Views::nodes(&t.ui) {
+        let r = t.ui.screen_rect(node).unwrap();
+        let cam = t.ui.with_native::<Viewport, _>(node, |v, _| v.cam).unwrap().camera(r.width, r.height);
+        for i in 0..8 {
+            let p = Vec3::new(if i & 1 == 0 { b.min.x } else { b.max.x }, if i & 2 == 0 { b.min.y } else { b.max.y }, if i & 4 == 0 { b.min.z } else { b.max.z });
+            let s = cam.project(p.to_array()).unwrap();
+            assert!(s[0] >= 0.0 && s[0] <= r.width && s[1] >= 0.0 && s[1] <= r.height, "{p:?} at {s:?} in {}x{}", r.width, r.height);
+        }
+    }
+}
+
+#[test]
+fn opening_a_file_frames_all_views_and_home_does_it_again() {
+    let dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../out/modeler-test");
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("rigged-frame.glb");
+    std::fs::write(&path, mesh::sample::rigged()).unwrap();
+    let mut t = T::new();
+    // an empty scene keeps the default view
+    t.doc().edit("undo.delete", |d| d.state.scene = mesh::Scene::new());
+    let before = t.cam("view-persp");
+    t.choose("view.frame-all");
+    assert_eq!(t.cam("view-persp"), before);
+    t.app.loader.open(&mut t.ui, &path, false);
+    for _ in 0..200 {
+        t.frame();
+        if !t.app.loader.is_loading() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    assert_ne!(t.cam("view-persp").distance, before.distance);
+    assert_all_in_view(&mut t);
+    // framing is not an undo step: the one step is the opening
+    assert_eq!(t.undo_item().as_deref(), Some("Undo Open File"));
+    // a huge object far away: Home (key, pointer over a view) and
+    // View > Frame All show it with the rest
+    let big = t.doc().add(doc::Primitive::Cube);
+    t.doc().edit("undo.move", |d| {
+        let o = d.state.scene.get_mut(big).unwrap();
+        o.transform.translation = Vec3::new(900.0, 40.0, -700.0);
+        o.transform.scale = Vec3::splat(300.0);
+    });
+    t.frame();
+    for id in ["view-persp", "view-top", "view-front", "view-right"] {
+        let node = t.view(id);
+        let r = t.ui.screen_rect(node).unwrap();
+        t.move_to((r.x + r.width * 0.5, r.y + r.height * 0.5));
+        t.key(Key::Home, NONE);
+    }
+    assert_all_in_view(&mut t);
+    // the menu item works on the active view; hidden objects do not count
+    t.doc().edit("undo.hide", |d| d.state.scene.get_mut(big).unwrap().visible = false);
+    let node = t.view("view-persp");
+    t.app.active_view = Some(node);
+    t.move_to((0.0, 0.0));
+    t.choose("view.frame-all");
+    let cam = t.cam("view-persp");
+    assert!(cam.distance < 100.0, "the far cube is hidden: {}", cam.distance);
+}
+
+fn set_fps_field(t: &mut T, id: &str, value: &str) {
+    let n = t.ui.find(id).unwrap();
+    let name = if id == "anim-fps" {
+        rf_widgets::select::set_value(&mut t.ui, n, value).unwrap();
+        "anim.fps"
+    } else {
+        rf_widgets::number::set_value(&mut t.ui, n, value.parse().unwrap()).unwrap();
+        "anim.fps-value"
+    };
+    let a = renderfi::Action { name: name.into(), event: "change", node: n, target: n, ..Default::default() };
+    t.actions(vec![a]);
+}
+
+#[test]
+fn the_frame_rate_keeps_key_times_in_seconds_and_is_one_undo_step() {
+    let mut t = rigged();
+    assert_eq!(t.doc().scene().fps, 24.0);
+    let times = |t: &T| t.doc().scene().animations[0].channels.iter().flat_map(|c| c.keys.iter().map(|k| k.time)).collect::<Vec<f32>>();
+    let seconds = times(&t);
+    let frames = |t: &T| t.scene.tracks[0].properties[1].keys().iter().map(|k| k.time).collect::<Vec<f64>>();
+    assert_eq!(frames(&t), [0.0, 24.0]);
+    t.app.show_frame(&mut t.ui, &t.widgets, &mut t.timeline, &mut t.scene, 12.0);
+    set_fps_field(&mut t, "anim-fps", "30");
+    assert_eq!(t.doc().scene().fps, 30.0);
+    assert_eq!(times(&t), seconds);
+    assert_eq!(frames(&t), [0.0, 30.0]);
+    assert_eq!((t.scene.fps, t.scene.work_area), (30.0, (0.0, 30.0)));
+    // the playhead stays at half a second
+    assert_eq!(t.scene.playhead, 15.0);
+    let field = t.ui.find("frame").unwrap();
+    assert_eq!(rf_widgets::number::value(&t.ui, field), 15.0);
+    let to = t.ui.find("anim-to").unwrap();
+    assert_eq!(rf_widgets::number::value(&t.ui, to), 30.0);
+    assert_eq!(rf_widgets::select::value(&t.ui, t.ui.find("anim-fps").unwrap()), "30");
+    assert_eq!(t.undo_item().as_deref(), Some("Undo Change Frame Rate"));
+    // a custom number: the select says so
+    set_fps_field(&mut t, "anim-fps-value", "12.5");
+    assert_eq!(t.doc().scene().fps, 12.5);
+    assert_eq!(times(&t), seconds);
+    assert_eq!(frames(&t), [0.0, 12.5]);
+    assert_eq!(rf_widgets::select::value(&t.ui, t.ui.find("anim-fps").unwrap()), "custom");
+    // undo and redo: one step each
+    t.choose("edit.undo");
+    assert_eq!((t.doc().scene().fps, frames(&t)), (30.0, vec![0.0, 30.0]));
+    assert_eq!(t.scene.playhead, 15.0);
+    t.choose("edit.undo");
+    assert_eq!((t.doc().scene().fps, frames(&t)), (24.0, vec![0.0, 24.0]));
+    assert_eq!((t.scene.fps, t.scene.playhead), (24.0, 12.0));
+    assert_eq!(times(&t), seconds);
+    t.choose("edit.redo");
+    assert_eq!((t.doc().scene().fps, frames(&t)), (30.0, vec![0.0, 30.0]));
+    assert_eq!(t.scene.playhead, 15.0);
+    assert_eq!(times(&t), seconds);
+}
+
+#[test]
+fn the_properties_panel_shows_the_whole_material_and_leads_to_the_materials_tab() {
+    let mut t = rigged();
+    let (body, boxed) = (object(&t, "Body"), object(&t, "Box"));
+    t.doc().edit("undo.select", |d| d.state.scene.select(body, false));
+    t.frame();
+    let (m0, m1) = {
+        let d = t.doc();
+        (d.scene().get(body).unwrap().material, d.scene().get(boxed).unwrap().material)
+    };
+    assert_ne!(m0, m1);
+    let select = t.ui.find("prop-material").unwrap();
+    assert_eq!(rf_widgets::select::options(&t.ui, select).len(), 2);
+    assert_eq!(rf_widgets::select::value(&t.ui, select), m0.unwrap().to_string());
+    // the maps of the material: names of their images
+    let used: Vec<String> = mesh::MapSlot::ALL.iter().map(|s| t.ui.shown_text(t.ui.find(&format!("prop-file-{}", s.name())).unwrap())).collect();
+    let material = t.doc().scene().material(m0).clone();
+    for (slot, shown) in mesh::MapSlot::ALL.iter().zip(&used) {
+        assert_eq!(shown == "—", material.map(*slot).is_none(), "{slot:?}: {shown}");
+    }
+    assert!(used.iter().any(|u| u != "—"), "the body has a map");
+    // the alpha mode edits the same material, one undo step
+    let grid = t.ui.find("props").unwrap();
+    assert!(t.widgets.paste_property(&mut t.ui, grid, "alpha-mode", "blend"));
+    let sent = t.widgets.take_actions();
+    t.actions(sent);
+    assert_eq!(t.doc().scene().material(m0).alpha, mesh::AlphaMode::Blend);
+    t.choose("edit.undo");
+    assert_eq!(t.doc().scene().material(m0).alpha, material.alpha);
+    // switching the material of the object: one undo step
+    rf_widgets::select::set_value(&mut t.ui, select, &m1.unwrap().to_string()).unwrap();
+    let a = renderfi::Action { name: "props.material".into(), event: "change", node: select, target: select, ..Default::default() };
+    t.actions(vec![a]);
+    assert_eq!(t.doc().scene().get(body).unwrap().material, m1);
+    assert_eq!(t.undo_item().as_deref(), Some("Undo Change Material"));
+    t.choose("edit.undo");
+    assert_eq!(t.doc().scene().get(body).unwrap().material, m0);
+    assert_eq!(rf_widgets::select::value(&t.ui, select), m0.unwrap().to_string());
+    // Edit in Materials: the Materials tab shows this material
+    t.app.materials.current = m1;
+    t.choose("props.edit-material");
+    assert_eq!(t.app.materials.current, m0);
+    assert!(t.app.show_materials);
+}
