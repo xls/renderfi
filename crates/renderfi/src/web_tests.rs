@@ -2010,3 +2010,30 @@ fn a_name_that_is_no_property_warns() {
     }
     assert_eq!(w.len(), 3, "{w:?}");
 }
+
+/// The `-webkit-` names that web CSS still writes give the same style as
+/// the standard properties.
+#[test]
+fn webkit_names_are_read_as_the_standard_properties() {
+    let text = "one two three four five six seven eight nine ten eleven twelve thirteen";
+    let style_of = |css: &str| {
+        let (mut ui, _, k) = page(css, "width: 60px", &[("text", "class: a")]);
+        ui.set(k[0], "text", text).unwrap();
+        ui.update(200.0, 200.0);
+        assert!(ui.take_warnings().is_empty(), "{css}");
+        let l = ui.layout(k[0]).unwrap();
+        (l.style.clone(), l.text.as_ref().map_or(0, |t| t.lines.len()))
+    };
+    let webkit = style_of(
+        ".a { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; \
+         background-image: linear-gradient(red, blue); -webkit-background-clip: text; -webkit-text-fill-color: transparent; \
+         -webkit-backdrop-filter: blur(4px); -webkit-mask: linear-gradient(black, transparent); -webkit-user-select: none }",
+    );
+    let standard = style_of(
+        ".a { display: block; line-clamp: 2; overflow: hidden; \
+         background-image: linear-gradient(red, blue); background-clip: text; color: transparent; \
+         backdrop-filter: blur(4px); mask-image: linear-gradient(black, transparent); user-select: none }",
+    );
+    assert_eq!(webkit.1, 2, "two lines");
+    assert_eq!(webkit, standard);
+}

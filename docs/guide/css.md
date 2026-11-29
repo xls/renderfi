@@ -1709,11 +1709,36 @@ A shorthand is split into its longhands when the sheet is parsed, as on the web,
 | `border-radius` (1 to 4 values, `a / b`) | `border-top-left-radius`, `border-top-right-radius`, `border-bottom-right-radius`, `border-bottom-left-radius` |
 | `outline` | `outline-width`, `outline-style`, `outline-color` |
 | `background` | `background-color`, `background-image`, `background-size`, `background-position`, `background-repeat` |
+| `mask` (one layer: a picture, a place, `/` a size, a repeat) | `mask-image`, `mask-position`, `mask-size`, `mask-repeat`. The words of `mask-mode` and `mask-composite` are read and left out |
 | `transition` | `transition-property`, `transition-duration`, `transition-timing-function`, `transition-delay`, `transition-behavior` |
 | `animation` | `animation-name`, `animation-duration`, `animation-timing-function`, `animation-delay`, `animation-iteration-count`, `animation-direction`, `animation-fill-mode`, `animation-play-state` |
 
 The alignment properties also take the web's `start`, `end` and `normal`. `font-weight` also takes `bolder` and `lighter` (they are `bold` and `normal`), and a number between two hundreds is the nearest hundred.
 A shorthand with `var()` is split when the variable is known.
+
+### -webkit- names
+
+Web CSS still writes some properties with the `-webkit-` prefix. renderfi reads these names as the standard property, so a stylesheet from a web app loads as it is:
+
+| the web writes | renderfi reads |
+|---|---|
+| `-webkit-line-clamp` | `line-clamp` |
+| `display: -webkit-box`, `display: -webkit-inline-box` | `display: block`, `display: inline-block` |
+| `-webkit-box-orient` | nothing: it is left out |
+| `-webkit-background-clip` | `background-clip` (`text` too) |
+| `-webkit-text-fill-color` | `color`. On the web it fills only the glyphs; here it also changes `currentColor`. Write it after `color` |
+| `-webkit-backdrop-filter` | `backdrop-filter` |
+| `-webkit-mask`, `-webkit-mask-image`, `-webkit-mask-size`, `-webkit-mask-position`, `-webkit-mask-repeat` | `mask` and its longhands |
+| `-webkit-user-select` | `user-select` |
+| `-webkit-appearance` | `appearance` |
+| `-webkit-font-smoothing`, `-moz-osx-font-smoothing` | `font-smooth` (`antialiased` is `grayscale`) |
+
+Other `-webkit-` properties are unknown properties: leave them out.
+
+```css
+.title { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden }
+.brand { background-image: linear-gradient(90deg, #f0a, #0af); -webkit-background-clip: text; -webkit-text-fill-color: transparent }
+```
 
 A box has one overflow mode: the stronger of `overflow-x` and `overflow-y` (`scroll` or `auto`, then `hidden` or `clip`, then `visible`).
 
