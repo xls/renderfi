@@ -176,6 +176,7 @@ pub const DEMOS: &[Demo] = &[
     still("app/state", "State and signals", "signals: expressions, bind, show, and handlers that write, with no code"),
     still("app/store", "A store and live lists", "rf-store: live queries bound to repeat lists"),
     still("app/net", "Requests", "rf-net: GET from a server inside the program, no network"),
+    still("app/router", "Routes and history", "rf-router: a route table in markup, links, params, back and forward"),
     still("app/scripts", "Script sections", "script sections need a script host: the AngelScript example runs them"),
 ];
 

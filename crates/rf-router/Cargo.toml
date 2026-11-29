@@ -1,0 +1,12 @@
+[package]
+name = "rf-router"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Routes and history for renderfi apps: a route table in markup, params, links, back and forward, scroll and focus per entry, deep links, the browser History API on the web. Optional: not part of the renderfi core."
+
+[dependencies]
+renderfi = { path = "../renderfi", default-features = false }
+
+[dev-dependencies]
+renderfi = { path = "../renderfi" }

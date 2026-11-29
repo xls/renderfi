@@ -2,6 +2,7 @@
 
 use crate::fetch::Progress;
 use crate::{Check, Error, Headers, Hop, Json};
+use rf_util::cancel::CancelToken;
 use std::fmt;
 use std::io::Read;
 use std::sync::Arc;
@@ -141,6 +142,10 @@ pub struct Request {
     /// Called on a worker thread whenever bytes were sent or received.
     /// Keep it short (store the numbers, wake the event loop).
     pub on_progress: Option<Arc<dyn Fn(Progress) + Send + Sync>>,
+    /// A cancel token (fetch's `signal`): when it ends, the request stops
+    /// with [`Error::Cancelled`] ([`Error::Timeout`] for a token that
+    /// timed out). One token can stop a whole group of requests.
+    pub signal: Option<CancelToken>,
     /// A mistake of the builder methods, reported when the request starts.
     pub(crate) error: Option<Error>,
 }
@@ -175,6 +180,7 @@ impl Request {
             danger_accept_invalid_certs: false,
             check: None,
             on_progress: None,
+            signal: None,
             error: None,
         }
     }
@@ -280,6 +286,14 @@ impl Request {
 
     pub fn timeout(mut self, limit: Duration) -> Request {
         self.timeout = Some(limit);
+        self
+    }
+
+    /// Stop the request when `token` ends, as `fetch(url, { signal })`.
+    /// Use one token for a group: a screen, a route, a search box whose
+    /// old requests must stop when a new one starts.
+    pub fn signal(mut self, token: &CancelToken) -> Request {
+        self.signal = Some(token.clone());
         self
     }
 

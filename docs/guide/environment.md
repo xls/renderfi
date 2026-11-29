@@ -126,6 +126,7 @@ This page lists every variable. The list is made from one table in the code (`rf
 | `RF_RECORD` | a path | not set | `rf_testkit::Recorder` | rf-testkit writes the steps of a test to this file. |
 | `RF_SECONDS` | a number | 900 | none | The random UI test of renderfi stops after this many seconds. |
 | `RF_SEED` | a number | set by each test | none | The seed of the random tests. A failing test prints the seed to run again. |
+| `RF_SHOT_DIR` | a path | not set | none | The modeler's GPU picture tests write their GPU and CPU pictures into this folder. |
 | `RF_TREE_PNG` | `1` or `0` | 0 | none | The tree picture tests of rf-widgets write their pictures as PNG files. |
 
 ### The build

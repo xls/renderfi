@@ -17,6 +17,7 @@
 //! | `rating.changed` | the action of the app's own widget (`dot-rating`) |
 //! | `store.add`, `store.clear`, `store.toggle:KEY` | write to the store of the rf-store demo |
 //! | `net.get:PATH` | a GET request through rf-net to the in-process server (`MockTransport`) |
+//! | `router:link`, `router:back`, `router:forward` | the links and buttons of the router demo (rf-router) |
 //! | `state.add`, `state.remove:KEY` | add the task of the signal `demo.draft` to the list signal `demo.todos`, take a task out |
 
 use crate::in_copy;
@@ -79,6 +80,8 @@ pub struct FeatureDemo {
     store: Option<store::StoreDemo>,
     #[cfg(not(target_arch = "wasm32"))]
     net: Option<net::NetDemo>,
+    /// The router demo (`app/router`).
+    router: Option<rf_router::Router>,
 }
 
 /// The pictures the demos name (set before the first update, so no image
@@ -167,6 +170,15 @@ impl FeatureDemo {
             }
             self.load_sandbox(ui, container, UNTRUSTED);
         }
+        // region: router-demo
+        // the router of the demo: its table is the <routes> of the markup
+        self.router = with_class(ui, root, "pages").first().map(|&routes| {
+            let mut router = rf_router::Router::new();
+            router.set_routes_node(routes);
+            router.start(ui, "/");
+            router
+        });
+        // endregion
         // the signals demo: its list starts with three tasks
         if !with_class(ui, root, "a-state").is_empty() && ui.list_keys("demo.todos").is_empty() {
             for title in ["Read about signals", "Write an expression", "Bind an input"] {
@@ -191,6 +203,7 @@ impl FeatureDemo {
             ui.destroy_target(TARGET);
         }
         self.anims.clear();
+        self.router = None;
         self.a11y_forms.clear();
         self.sandboxes.clear();
         #[cfg(not(target_arch = "wasm32"))]
@@ -218,6 +231,11 @@ impl FeatureDemo {
         }
         if let Some(code) = name.strip_prefix("lang:") {
             self.set_language(ui, a.node, code);
+            return true;
+        }
+        if let Some(router) = &mut self.router
+            && router.handle(ui, a)
+        {
             return true;
         }
         if let Some(key) = name.strip_prefix("state.remove:") {
@@ -296,6 +314,12 @@ impl FeatureDemo {
         {
             self.mirror_frames = self.mirror_frames.saturating_sub(1);
             let _ = ui.render_node_to_target(TARGET, src, 1.0, 0);
+        }
+        if let Some(router) = &mut self.router
+            && router.needs_poll()
+        {
+            router.poll(ui);
+            changed = true;
         }
         let reduced = ui.reduced_motion();
         if !self.anims.is_empty() && self.anims_paused != Some(reduced) {

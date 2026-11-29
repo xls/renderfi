@@ -1884,7 +1884,7 @@ impl GpuShot {
     /// Write both pictures as `<name>-gpu.ppm` and `<name>-cpu.ppm` into the
     /// folder `RF_SHOT_DIR`, when it is set (to look at them).
     fn save(&self, name: &str) {
-        let Some(dir) = std::env::var_os("RF_SHOT_DIR") else { return };
+        let Some(dir) = rf_util::env::text("RF_SHOT_DIR") else { return };
         let height = self.gpu.len() as u32 / self.width;
         for (which, pixels) in [("gpu", &self.gpu), ("cpu", &self.cpu)] {
             let mut out = format!("P6 {} {height} 255\n", self.width).into_bytes();

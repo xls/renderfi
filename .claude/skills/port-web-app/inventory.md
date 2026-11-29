@@ -51,7 +51,7 @@ Make these lists before you write code. Mark each line `done`, `partial` or `mis
 ## Libraries
 | library | used for | port as | status |
 |---|---|---|---|
-| react-router | two routes | a field `screen` and a class on the root | missing in renderfi: see the gap |
+| react-router | two routes | rf-router: `<routes>` with two `<route>` elements | done |
 ```
 
 ## How to find the CSS features fast

@@ -188,7 +188,27 @@ fn check_fn(spec: &Spec, f: &Func) -> Result<(), String> {
             f.name, p.name
         ));
     }
-    if let Some(a) = &f.asyncop {
+    if let Some(a) = f.asyncop.as_ref().filter(|a| a.channel == crate::spec::Channel::Callback) {
+        if !returns_result || f.thread != "owner" {
+            return Err(format!(" {}: an async function returns RfResult and runs on the owner thread", f.name));
+        }
+        let (cb, s, _) = spec.callback_event(f, a).ok_or_else(|| {
+            format!(" {}: async=callback key={}: the param must be a callback type whose events come as a `const <struct>*` param", f.name, a.key_param)
+        })?;
+        if cb.thread != "owner" {
+            return Err(format!(" {}: async=callback needs a callback called on the owner thread ({} is not)", f.name, cb.name));
+        }
+        let field = s.fields.iter().find(|x| x.name == a.key_field).ok_or_else(|| format!(" {}: {} is not a field of {}", f.name, a.key_field, s.name))?;
+        let values = spec.enums().find(|e| e.name == field.ty.base).ok_or_else(|| format!(" {}: {}.{} is not an enum", f.name, s.name, field.name))?;
+        if a.done.is_none() || a.fail.is_some() {
+            return Err(format!(" {}: async=callback needs done=<value of {}> and no fail=", f.name, values.name));
+        }
+        for v in [&a.done].into_iter().flatten() {
+            if !values.values.iter().any(|(n, _, _)| n == v) {
+                return Err(format!(" {}: {v} is not a value of {}", f.name, values.name));
+            }
+        }
+    } else if let Some(a) = &f.asyncop {
         let (event_struct, _, event_enum) = a.channel.event_struct();
         if !returns_result || f.thread != "owner" {
             return Err(format!(" {}: an async function returns RfResult and runs on the owner thread", f.name));
@@ -294,5 +314,17 @@ mod tests {
         refused(&f("async=app-event done=RF_APP_EVENT_DONE key=pRequest:window "), "window is not a field of RfAppEvent");
         let e = spec::parse(&format!("{BASE}{}", f("async=app-event "))).unwrap_err();
         assert!(e.contains("key=<param>:<event field>"), "{e}");
+    }
+
+    #[test]
+    fn async_callbacks_name_the_event_that_ends_them() {
+        let types = "enum RfDoneType int32_t \"\"\n  RF_DONE_PROGRESS 0 \"\"\n  RF_DONE_END 1 \"\"\nend\nstruct RfDone \"\"\n  RfDoneType type \"\"\nend\n";
+        let cb = |thread: &str| format!("callback RfDoneFn -> void thread={thread} reenter=none \"\"\n  in void* userData \"\"\n  in const RfDone* pEvent \"\"\nend\n");
+        let f = |thread: &str, marks: &str| format!("{types}{}fn rfWork -> RfResult thread=owner {marks}\"\"\n  in RfDoneFn callback \"\"\n  in void* userData \"\"\nend\n", cb(thread));
+        check(&f("owner", "async=callback key=callback:type done=RF_DONE_END ")).unwrap();
+        refused(&f("owner", "async=callback key=callback:type done=RF_NOPE "), "is not a value of RfDoneType");
+        refused(&f("owner", "async=callback key=callback:kind done=RF_DONE_END "), "kind is not a field of RfDone");
+        refused(&f("worker", "async=callback key=callback:type done=RF_DONE_END "), "on the owner thread");
+        refused(&f("owner", "async=callback key=userData:type done=RF_DONE_END "), "must be a callback type");
     }
 }

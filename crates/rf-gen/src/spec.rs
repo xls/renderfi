@@ -93,6 +93,10 @@ pub enum Channel {
     AppEvent,
     /// As an RfAction (rfNextAction).
     Action,
+    /// To the function's own callback (`key=<callback param>:<event field>`):
+    /// the call is done when the callback gets an event whose field is
+    /// `done`. Bindings pass a callback of their own and give a future.
+    Callback,
 }
 
 impl Channel {
@@ -100,6 +104,7 @@ impl Channel {
         match self {
             Channel::AppEvent => "app-event",
             Channel::Action => "action",
+            Channel::Callback => "callback",
         }
     }
     /// The function that takes the next event of the channel.
@@ -107,14 +112,17 @@ impl Channel {
         match self {
             Channel::AppEvent => "rfNextAppEvent",
             Channel::Action => "rfNextAction",
+            Channel::Callback => "",
         }
     }
     /// The struct the answer comes in, its field that says the kind, and
-    /// the enum of that field.
+    /// the enum of that field. Empty for `callback`: the struct is the one
+    /// the callback gets (see [`Spec::callback_event`]).
     pub fn event_struct(self) -> (&'static str, &'static str, &'static str) {
         match self {
             Channel::AppEvent => ("RfAppEvent", "type", "RfAppEventType"),
             Channel::Action => ("RfAction", "event", "RfActionEvent"),
+            Channel::Callback => ("", "", ""),
         }
     }
 }
@@ -598,6 +606,7 @@ pub fn parse(text: &str) -> Result<Spec, String> {
                         Some(("feature", v)) => feature = Some(v.to_string()),
                         Some(("async", "app-event")) => channel = Some(Channel::AppEvent),
                         Some(("async", "action")) => channel = Some(Channel::Action),
+                        Some(("async", "callback")) => channel = Some(Channel::Callback),
                         Some(("done", v)) => done = Some(v.to_string()),
                         Some(("fail", v)) => fail = Some(v.to_string()),
                         Some(("key", v)) => key = Some(v.to_string()),
@@ -613,7 +622,7 @@ pub fn parse(text: &str) -> Result<Spec, String> {
                         let (key_param, key_field) = key.split_once(':').ok_or_else(|| err(format!("key={key}: write key=<param>:<event field>")))?;
                         Some(Async { channel, done, fail, key_param: key_param.into(), key_field: key_field.into() })
                     }
-                    _ => return Err(err("an async function says async=app-event|action, key=<param>:<event field>, and done=<event> and/or fail=<event>".into())),
+                    _ => return Err(err("an async function says async=app-event|action|callback, key=<param>:<event field>, and done=<event> and/or fail=<event>".into())),
                 };
                 open = Some(Item::Fn(Func { name: t[1].clone(), ret, thread, read, feature, empty, ret_nullable, asyncop, reenter: None, doc, params: Vec::new() }));
             }
@@ -933,6 +942,16 @@ impl Spec {
     pub fn handle(&self, name: &str) -> Option<&Handle> {
         self.handles().find(|h| h.name == name)
     }
+    /// For `async=callback`: the callback type of the key param, the
+    /// struct its events come in (its `const X*` param) and the name of
+    /// that param.
+    pub fn callback_event(&self, f: &Func, a: &Async) -> Option<(&Func, &Struct, &str)> {
+        let key = f.params.iter().find(|p| p.name == a.key_param)?;
+        let cb = self.callbacks().find(|c| c.name == key.ty.base)?;
+        let ev = cb.params.iter().find(|p| p.ty.ptr == 1 && self.struct_(&p.ty.base).is_some())?;
+        Some((cb, self.struct_(&ev.ty.base)?, ev.name.as_str()))
+    }
+
     pub fn func(&self, name: &str) -> Option<&Func> {
         self.funcs().find(|f| f.name == name)
     }

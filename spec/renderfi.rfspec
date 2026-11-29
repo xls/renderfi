@@ -196,6 +196,9 @@ enum RfStructureType int32_t "Identifies extensible structs (sType)."
   RF_STRUCTURE_TYPE_SIGNAL_WRITE 77 ""
   RF_STRUCTURE_TYPE_WATCH_INFO 78 ""
   RF_STRUCTURE_TYPE_SIGNAL_CHANGE 79 ""
+  RF_STRUCTURE_TYPE_CANCEL_GROUP_INFO 80 ""
+  RF_STRUCTURE_TYPE_NAVIGATE_INFO 81 ""
+  RF_STRUCTURE_TYPE_ROUTE_INFO 82 ""
 end
 
 enum RfInputType int32_t "Kind of an RfInputEvent."
@@ -302,6 +305,7 @@ enum RfActionEvent int32_t "What triggered an RfAction."
   RF_ACTION_ROTATE 34 "on-rotate: payload the angle since the start, in degrees"
   RF_ACTION_ROTATE_END 35 "on-rotate: the turn ended; payload the last angle"
   RF_ACTION_MOTION_END 36 "A motion of rfSetMotion came to rest; name is its info's actionName, payload the value (rfUpdate queues it)"
+  RF_ACTION_NAVIGATE 37 "The router showed another page (rfNavigate, a link, back or forward); name is the new URL, payload the RfNavigateKind as an int (rfUpdate and rfInput queue it)"
 end
 
 enum RfMotionKind int32_t "How rfSetMotion moves a value."
@@ -2263,6 +2267,7 @@ flags RfFeatureFlags uint32_t "The parts this build of the library has (its Carg
   RF_FEATURE_CPU_RENDERER_BIT 33554432 "The CPU renderer (fatmap, feature cpu-renderer): rfRenderToImage, RF_RENDERER_PREFERENCE_CPU, the fallback of windows when no GPU works and the CPU path of rfSetTargetScene. Without it a window without a usable GPU shows nothing and its frames fail."
   RF_FEATURE_NET_BIT 67108864 "The network layer (rf-net, feature net): rfFetch, rfSocketOpen and the rfStorage functions."
   RF_FEATURE_NODE_GRAPH_BIT 268435456 "The node graph (rf-nodegraph, feature node-graph): the node-graph types of rfEnableWidgets and the rfNodeGraph functions."
+  RF_FEATURE_ROUTER_BIT 536870912 "The router (rf-router, feature router): rfNavigate, rfGetRoute and the routes, route, outlet and nav-link types."
 end
 
 fn rfGetFeatures -> RfResult thread=free read "The parts this build of the library has. A slim build (made with fewer Cargo features) leaves some out; their functions return RF_ERROR_FEATURE_NOT_PRESENT."
@@ -4145,6 +4150,51 @@ fn rfMarkTargetDirty -> RfResult thread=owner "The picture of an app renderer ch
   in size_t nameLength ""
 end
 
+# ---- cancel groups: work that stops together (AbortController, AbortSignal) ----
+# A group is a cancel token of rf-util. Requests (RfFetchInfo.cancelGroup) and
+# other long work watch it; rfCancel stops all of them. A group can end by
+# itself: after a time, when its node is destroyed (the screen the work was
+# for), or when its parent group ends.
+
+handle RfCancelGroup u64 own=caller destroy=rfDestroyCancelGroup "A group of work that stops together (the web's AbortController and its AbortSignal). 0 is none. Valid until rfDestroyCancelGroup or until the context is destroyed."
+
+enum RfCancelReason int32_t "Why a cancel group ended."
+  RF_CANCEL_REASON_NONE 0 "It has not ended."
+  RF_CANCEL_REASON_CANCELLED 1 "rfCancel (an AbortError on the web)."
+  RF_CANCEL_REASON_TIMEOUT 2 "Its timeoutMs passed (a TimeoutError on the web). Its requests end with RF_NET_ERROR_TIMEOUT."
+  RF_CANCEL_REASON_GONE 3 "Its node was destroyed (the screen or the route went away)."
+end
+
+struct RfCancelGroupInfo stype=RF_STRUCTURE_TYPE_CANCEL_GROUP_INFO "How a cancel group ends. Zero it and set sType; zero means none for the rest."
+  RfStructureType sType ""
+  const void* pNext ""
+  RfCancelGroup parent "The group ends when this group ends, with its reason (a group inside a group). 0: none."
+  RfNode node "The group ends with RF_CANCEL_REASON_GONE when this node is destroyed: work that belongs to a screen, a panel or a route stops when it goes. 0: none."
+  uint32_t timeoutMs "The group ends by itself after this many milliseconds (AbortSignal.timeout). 0: never."
+end
+
+fn rfCreateCancelGroup -> RfResult thread=owner "Make a cancel group. Give it to the work that should stop together (RfFetchInfo.cancelGroup); stop it all with rfCancel."
+  in RfContext context ""
+  in const RfCancelGroupInfo* pInfo ""
+  out RfCancelGroup* pGroup destroy=rfDestroyCancelGroup ""
+end
+
+fn rfCancel -> RfResult thread=owner "End a cancel group (controller.abort()): its requests stop with RF_NET_ERROR_CANCELLED and its child groups end. A group that ended keeps its first reason."
+  in RfContext context ""
+  in RfCancelGroup group ""
+end
+
+fn rfGetCancelReason -> RfResult thread=owner read "Why a group ended (signal.reason), or RF_CANCEL_REASON_NONE while it runs."
+  in RfContext context ""
+  in RfCancelGroup group ""
+  out RfCancelReason* pReason ""
+end
+
+fn rfDestroyCancelGroup -> RfResult thread=owner "Forget a group handle. Work that uses the group keeps it: it can still end through its parent, its node or its time limit. The handle becomes invalid."
+  in RfContext context ""
+  in RfCancelGroup group ""
+end
+
 # ---- network: HTTP, WebSockets, event streams, a key/value store (rf-net) ----
 # The network layer of rf-net (docs/guide/networking.md). Requests run on worker
 # threads or in the OS network stack (libcurl on Linux, WinHTTP, NSURLSession,
@@ -4189,7 +4239,7 @@ enum RfNetError int32_t "Why a request or a socket failed."
   RF_NET_ERROR_IO 3 "The connection failed: no such host, refused, reset."
   RF_NET_ERROR_TLS 4 "TLS failed, for example a certificate that is not valid."
   RF_NET_ERROR_TIMEOUT 5 "The time limit passed."
-  RF_NET_ERROR_CANCELLED 6 "rfFetchCancel."
+  RF_NET_ERROR_CANCELLED 6 "rfFetchCancel, rfFetchRelease, or its cancel group ended."
   RF_NET_ERROR_TOO_LARGE 7 "The body is larger than maxBytes."
   RF_NET_ERROR_TOO_MANY_REDIRECTS 8 "More redirects than maxRedirects."
   RF_NET_ERROR_PROTOCOL 9 "The server broke the HTTP or WebSocket rules."
@@ -4246,6 +4296,7 @@ struct RfFetchInfo stype=RF_STRUCTURE_TYPE_FETCH_INFO feature=net "What rfFetch 
   RfNode node "A node in a sandboxed document (rfLoadDocument): the request then follows the document's origin policy. 0: a request of the app."
   const char* actionName nullable "Also queue an RF_ACTION_NET action of this name for every event; payload: the RfFetch (an int). NULL: none."
   size_t actionNameLength ""
+  RfCancelGroup cancelGroup "The request stops when this group ends (fetch's signal): RF_NET_ERROR_CANCELLED, or RF_NET_ERROR_TIMEOUT for a group that timed out. 0: none."
 end
 
 enum RfFetchEventType int32_t "What happened to a request."
@@ -4279,7 +4330,7 @@ callback RfNetFreeFn -> void thread=owner reenter=none "The request or socket wa
   in void* userData ""
 end
 
-fn rfFetch -> RfResult thread=owner feature=net "Start an HTTP request (like fetch in a browser). Its events go to callback and, with an actionName, come as RF_ACTION_NET actions; the last one is RF_FETCH_EVENT_DONE. A failure to start comes as that event too (rfFetch itself fails only for bad arguments). Cookies are kept per context."
+fn rfFetch -> RfResult thread=owner feature=net async=callback key=callback:type done=RF_FETCH_EVENT_DONE "Start an HTTP request (like fetch in a browser). Its events go to callback and, with an actionName, come as RF_ACTION_NET actions; the last one is RF_FETCH_EVENT_DONE. A failure to start comes as that event too (rfFetch itself fails only for bad arguments). Cookies are kept per context."
   in RfContext context ""
   in const RfFetchInfo* pInfo ""
   in RfFetchFn callback optional "NULL: no callback (use actions or rfFetchGetState)."
@@ -4487,6 +4538,58 @@ end
 fn rfStorageGetCount -> RfResult thread=owner read feature=net "How many keys the store has."
   in RfContext context ""
   out uint32_t* pCount ""
+end
+
+# ---- the router (rf-router): routes, history, links ----
+# The route table is markup: <routes> with <route path="/users/:id"> (nested
+# routes, index, redirect, src, component), <outlet/> and <nav-link to>. The
+# router reads it at RF_NAVIGATE_START. From then on the links and the back
+# and forward input of the context are the router's: rfInput and rfUpdate
+# give an RF_ACTION_NAVIGATE action for every new page, not the link's own
+# action. The params and the query are data paths: route.params.<name>,
+# route.query.<key>, route.path, route.url (bind them in markup). See
+# docs/guide/navigation.md.
+
+enum RfNavigateKind int32_t "What rfNavigate does."
+  RF_NAVIGATE_START 0 "Read the route table of the markup (<routes>) and show url: the first entry. Call it once, after the markup is loaded."
+  RF_NAVIGATE_PUSH 1 "Go to url (resolved like a link from the current page): a new entry."
+  RF_NAVIGATE_REPLACE 2 "Go to url in place of the current entry."
+  RF_NAVIGATE_GO 3 "Move delta entries in the history: -1 is back, 1 is forward."
+end
+
+struct RfNavigateInfo stype=RF_STRUCTURE_TYPE_NAVIGATE_INFO feature=router "Where rfNavigate goes. Zero it and set sType and kind."
+  RfStructureType sType ""
+  const void* pNext ""
+  RfNavigateKind kind ""
+  const char* url nullable "START, PUSH, REPLACE: the URL, like '/users/3?tab=posts' or a URL of the app's scheme ('myapp://users/3' with scheme set)."
+  size_t urlLength ""
+  const char* scheme nullable "The app's own URL scheme ('myapp'), for a deep link from the OS. NULL: url is a path."
+  size_t schemeLength ""
+  int32_t delta "GO: how many entries to move."
+end
+
+struct RfRouteInfo stype=RF_STRUCTURE_TYPE_ROUTE_INFO feature=router "Where the app is."
+  RfStructureType sType ""
+  const void* pNext ""
+  const char* url "The current URL: path, query and hash."
+  size_t urlLength ""
+  const char* pattern "The full pattern of the route ('/users/:id'); empty when no route matched."
+  size_t patternLength ""
+  RfBool32 found "False when no route matched (and there is no '*' route)."
+  RfBool32 canGoBack ""
+  RfBool32 canGoForward ""
+  uint32_t historyIndex "The place of the current entry in the history."
+  uint32_t historyLength ""
+end
+
+fn rfNavigate -> RfResult thread=owner empty feature=router "Start the router, go to a URL, or move in the history. RF_EMPTY when there is nothing to go to (no such entry, a URL of another scheme); a URL that no route matches shows nothing and gives RF_SUCCESS (RfRouteInfo.found says so). An RF_ACTION_NAVIGATE action follows a move."
+  in RfContext context ""
+  in const RfNavigateInfo* pInfo ""
+end
+
+fn rfGetRoute -> RfResult thread=owner read empty feature=router "Where the app is: the URL, the route, the history. Its texts are valid until the next navigation. RF_EMPTY before RF_NAVIGATE_START."
+  in RfContext context ""
+  out RfRouteInfo* pInfo life=change ""
 end
 
 # ---- the local database (rf-store, docs/guide/data-store.md) ----

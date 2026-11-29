@@ -16,8 +16,8 @@
 // The names: the program imports `env.rf_*` (Rust asks the page) and
 // exports `rf_web_*`, `rf_http_*` and `rf_net_*` (the page tells Rust). The
 // Rust side is crates/rf-platform/src/backend/web, crates/rf-webgpu/src/js.rs,
-// crates/rf-http/src/web.rs, crates/rf-net/src/web.rs and
-// crates/rf-util/src/time.rs.
+// crates/rf-http/src/web.rs, crates/rf-net/src/web.rs,
+// crates/rf-router/src/web.rs and crates/rf-util/src/time.rs.
 //
 // Two layers, so tests can run a program without a browser:
 // - `instantiate(wasm, host)`: the program with a *host*, an object with
@@ -97,6 +97,7 @@ export async function instantiate(wasm, host) {
     );
   };
 
+  let routerListening = false;
   const env = {
     // the clock (crates/rf-util/src/time.rs)
     rf_now: () => host.now(),
@@ -139,6 +140,30 @@ export async function instantiate(wasm, host) {
           const [p, n] = giveText(String(error?.message ?? error));
           exports.rf_http_fetch_done(id, 0, p, n);
         });
+    },
+
+    // the router (crates/rf-router/src/web.rs): the History API and the URL.
+    // Each entry keeps its index in history.state.rf; a popstate gives it back.
+    rf_router_push: (index, ptr, len, replace) => {
+      const h = host.history ?? globalThis.history;
+      if (!h) return;
+      (replace ? h.replaceState : h.pushState).call(h, { rf: index }, "", text(ptr, len));
+    },
+    rf_router_go: (delta) => (host.history ?? globalThis.history)?.go(delta),
+    rf_router_location: () => {
+      const loc = host.location ?? globalThis.location;
+      const h = host.history ?? globalThis.history;
+      if (!routerListening) {
+        routerListening = true;
+        (host.window ?? globalThis).addEventListener?.("popstate", (e) => {
+          const l = host.location ?? globalThis.location;
+          const [p, n] = giveText(l ? l.pathname + l.search + l.hash : "/");
+          exports.rf_router_popstate(e.state?.rf ?? 0, p, n);
+          exports.rf_web_wake_up?.();
+        });
+      }
+      const [p, n] = giveText(loc ? loc.pathname + loc.search + loc.hash : "/");
+      exports.rf_router_location_text(h?.state?.rf ?? 0, p, n);
     },
 
     // rf-net (crates/rf-net/src/web.rs): fetch, WebSocket, localStorage

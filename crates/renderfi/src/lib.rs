@@ -18,6 +18,7 @@
 mod access;
 mod assets;
 mod pool;
+mod scope;
 pub mod canvas;
 mod anchor;
 mod animate;
@@ -101,6 +102,8 @@ pub use lang::{LanguageInfo, parse_language, placeholders};
 pub use frame::{BoxModel, FrameStats, Highlight, Mark, NodeLayout, TextStats};
 pub use inspect::{STYLE_CATEGORIES, TOOL_SHEET, DeclState, EditChange, MatchedStyles, NodeSource, StyleDecl, StyleEdit, StyleRule, StyleTarget};
 pub use rf_core::Mode;
+pub use rf_util::cancel::{CancelReason, CancelToken};
+pub use rf_util::promise::Promise;
 pub use rf_markup::{ColorScheme, Contrast, Pointer};
 pub use rf_markup::{AttrSpan, DeclSpan, NodeSpan, Pos, RuleSpan, Span};
 pub use clipboard::{ClipboardRequest, EditCommand, EditKeys};
@@ -314,6 +317,8 @@ pub struct Ui {
     scripts: script::Scripts,
     /// Motion values (motion.rs).
     motions: motion::Motions,
+    /// Cancel tokens of nodes (`Ui::scope`, scope.rs).
+    scopes: scope::Scopes,
 }
 
 /// Code that runs for each new node of a type, at the start of the next
@@ -380,6 +385,7 @@ impl Ui {
             hooks: hook::Hooks::default(),
             scripts: Default::default(),
             motions: Default::default(),
+            scopes: Default::default(),
         };
         ui.load_default_fonts();
         ui
@@ -617,6 +623,9 @@ impl Ui {
         rf_trace::zone!("ui.destroy");
         let from = self.ctx.tree().detached().len();
         self.ctx.destroy(node)?;
+        if !self.scopes.is_empty() {
+            self.end_scopes(); // work that belonged to the removed nodes (scope.rs)
+        }
         if self.native.get_mut().active() {
             // native widgets (native.rs) go with their nodes: the ones this
             // destroy removed are at the end of the detached list
@@ -1109,6 +1118,9 @@ impl Ui {
             self.apply_loaded_images();
         }
         self.prune_sources(); // of destroyed nodes (inspect.rs)
+        if !self.scopes.is_empty() {
+            self.end_scopes(); // work that belonged to destroyed nodes (scope.rs)
+        }
         self.sync_components(); // markup components (component.rs): new instances, changed props
         self.native_sync(); // native widgets (native.rs): new nodes, changed properties, frames
         self.run_type_hooks(); // new nodes of types with a hook: before they are styled

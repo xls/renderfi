@@ -127,7 +127,8 @@ pub(crate) struct OpenDialog {
     modal: Option<Value>,
     /// The focus before it opened.
     back: Option<NodeId>,
-    /// A floating dialog is placed once it has a size.
+    /// A floating dialog is placed once it has a size; a push drawer is
+    /// measured (`drawer::measure_push`).
     placed: bool,
     /// When the closing animation ends.
     closing: Option<f64>,
@@ -370,7 +371,8 @@ impl Widgets {
             ui.focus(Some(f));
         }
         self.tip.hide(ui);
-        self.dialogs.push(OpenDialog { node: dialog, backdrop, home, kind, modal: None, back, placed: modal || drawer, closing: None, drag_from: (0.0, 0.0) });
+        let placed = modal || (drawer && !super::drawer::is_push(ui, &self.n.dialog.drawer, dialog));
+        self.dialogs.push(OpenDialog { node: dialog, backdrop, home, kind, modal: None, back, placed, closing: None, drag_from: (0.0, 0.0) });
         if drawer {
             self.emit(ui, dialog, self.n.dialog.drawer.on_open, "open");
         }
@@ -418,7 +420,11 @@ impl Widgets {
         let (var, time) = if d.kind == Kind::Drawer { ("--drawer-close-time", super::drawer::CLOSE_TIME) } else { ("--dialog-close-time", CLOSE_TIME) };
         d.closing = Some(now + crate::tree::var_number(ui, dialog, var, time));
         d.modal = ui.context().get_set(dialog, atoms::MODAL).cloned();
-        let (back, backdrop) = (d.back, d.backdrop);
+        let (back, backdrop, drawer) = (d.back, d.backdrop, d.kind == Kind::Drawer);
+        // a push drawer slides out from the size it has now
+        if drawer && super::drawer::is_push(ui, &self.n.dialog.drawer, dialog) {
+            super::drawer::measure_push(ui, dialog)?;
+        }
         ui.set(dialog, self.n.dialog.open, false)?;
         ui.set(dialog, atoms::MODAL, false)?;
         ui.set(dialog, atoms::INERT, true)?;
@@ -509,7 +515,13 @@ impl Widgets {
                 changed = true;
                 continue;
             }
-            if !d.placed
+            if !d.placed && d.is_drawer() {
+                // a push drawer: its size and edge, for the slide
+                let r = super::drawer::measure_push(ui, d.node);
+                debug_assert!(r.is_ok(), "measure drawer: {r:?}");
+                changed |= r.unwrap_or(false);
+                self.dialogs[i].placed = true;
+            } else if !d.placed
                 && let (Some(l), Some((_, view))) = (ui.layout(d.node), root_rect(ui))
             {
                 // centered, a bit above the middle

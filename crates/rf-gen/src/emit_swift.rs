@@ -603,7 +603,7 @@ fn emit_method(o: &mut String, m: &Model, f: &Func, ctx: Option<&str>, lead: &st
         _ => {}
     }
     let _ = writeln!(o, "{lead}}}\n");
-    if let Some(a) = f.asyncop.as_ref().filter(|a| a.done.is_some()) {
+    if let Some(a) = f.asyncop.as_ref().filter(|a| a.done.is_some() && a.channel != Channel::Callback) {
         emit_async(o, m, f, a, &name, &args, class, lead);
     }
     true
@@ -626,6 +626,7 @@ fn emit_async(o: &mut String, m: &Model, f: &Func, a: &crate::spec::Async, name:
     let fits = match a.channel {
         Channel::AppEvent => matches!(class, Some("App" | "Window")),
         Channel::Action => class.is_none() && m.receiver(f).is_some_and(|h| h.name == "RfContext"),
+        Channel::Callback => false,
     };
     if !fits {
         return;
@@ -778,6 +779,9 @@ pub fn binding(spec: &Spec) -> String {
         o.push_str("}\n\n");
     }
 
+    for (f, a) in m.async_fns().filter(|(_, a)| a.channel == Channel::Callback) {
+        callback_async(&mut o, m, f, a);
+    }
     // a property wrapper and a model class for signals (plain Swift, kept in its own file)
     if spec.funcs().any(|f| f.name == "rfWriteSignals") && spec.funcs().any(|f| f.name == "rfCreateWatch") {
         o.push_str(include_str!("signals.swift"));
@@ -792,10 +796,75 @@ pub fn binding(spec: &Spec) -> String {
     o
 }
 
+/// `async=callback`: an extension of the receiver's class with
+/// `nameAsync(...) async throws -> XAnswer`. It passes a C callback of its
+/// own; the continuation lives behind userData until the free callback.
+fn callback_async(o: &mut String, m: &Model, f: &Func, a: &crate::spec::Async) {
+    let Some((cb, event, ev_param)) = m.spec.callback_event(f, a) else { return };
+    if !m.receiver(f).is_some_and(|h| h.name == "RfContext") {
+        return;
+    }
+    let free = f.params.iter().find(|p| p.name != a.key_param && m.callback(&p.ty.base).is_some_and(|c| m.is_free_callback(c)));
+    let Some(free) = free else { return };
+    let answer = format!("{}Answer", event.name.strip_prefix("Rf").unwrap_or(&event.name));
+    let handle = cb.params.iter().find(|p| m.handle(&p.ty.base).is_some());
+    let strings = m.string_fields(event);
+    let _ = writeln!(o, "/// The answer of {}Async: the {} it ended with and its strings, copied.\npublic struct {answer} {{", crate::emit_cpp::method_name(f, "rf"), event.name);
+    if let Some(h) = handle {
+        let _ = writeln!(o, "    public let handle: {}", h.ty.base);
+    }
+    let _ = writeln!(o, "    public let event: {}", event.name);
+    for x in &strings {
+        let _ = writeln!(o, "    public let {}: String", x.name);
+    }
+    o.push_str("}\n\n");
+    let (mut decls, mut pass, mut pre) = (Vec::new(), Vec::new(), Vec::new());
+    for p in f.params.iter().skip(1) {
+        if p.name == a.key_param {
+            pass.push("done".to_string());
+        } else if p.name == free.name {
+            pass.push("release".to_string());
+        } else if p.ty.base == "void" && p.ty.ptr == 1 {
+            pass.push("user".to_string());
+        } else if p.dir == Dir::Out {
+            pre.push(format!("var {}: {} = 0", p.name, p.ty.base));
+            pass.push(format!("&{}", p.name));
+        } else if p.ty.ptr == 1 {
+            decls.push(format!("_ {}: UnsafePointer<{}>", p.name, p.ty.base));
+            pass.push(p.name.clone());
+        } else {
+            decls.push(format!("_ {}: {}", p.name, p.ty.base));
+            pass.push(p.name.clone());
+        }
+    }
+    let done = a.done.as_deref().unwrap_or_default();
+    let cb_args: Vec<String> = cb.params.iter().map(|p| p.name.clone()).collect();
+    let user = cb.params.iter().find(|p| p.ty.base == "void" && p.ty.ptr == 1).map_or("userData".to_string(), |p| p.name.clone());
+    let _ = writeln!(o, "extension Context {{\n    /// {} Waits until the callback gets {done}. Events come in rfUpdate (rfRun calls it).", f.doc.replace('\n', " "));
+    let _ = writeln!(o, "    @available(macOS 10.15, iOS 13.0, *)\n    public func {}Async({}) async throws -> {answer} {{", crate::emit_cpp::method_name(f, "rf"), decls.join(", "));
+    let _ = writeln!(o, "        final class Call {{ var cont: CheckedContinuation<{answer}, Error>? }}\n        let call = Call()\n        let context = handle");
+    let _ = writeln!(o, "        return try await withCheckedThrowingContinuation {{ (cont: CheckedContinuation<{answer}, Error>) in\n            call.cont = cont\n            let user = Unmanaged.passRetained(call).toOpaque()");
+    let _ = writeln!(o, "            let done: {} = {{ {} in\n                guard let u = {user}, let e = {ev_param} else {{ return }}\n                let c = Unmanaged<Call>.fromOpaque(u).takeUnretainedValue()\n                guard e.pointee.{} == {done}, let k = c.cont else {{ return }}\n                c.cont = nil", cb.name, cb_args.join(", "), a.key_field);
+    let mut fields = Vec::new();
+    if let Some(h) = handle {
+        fields.push(format!("handle: {}", h.name));
+    }
+    fields.push("event: e.pointee".to_string());
+    for x in &strings {
+        fields.push(format!("{0}: String(decoding: UnsafeRawBufferPointer(start: e.pointee.{0}, count: e.pointee.{0}Length), as: UTF8.self)", x.name));
+    }
+    let _ = writeln!(o, "                k.resume(returning: {answer}({}))\n            }}", fields.join(", "));
+    let _ = writeln!(o, "            let release: {} = {{ u in\n                if let u = u {{ Unmanaged<Call>.fromOpaque(u).release() }}\n            }}", free.ty.base);
+    for l in &pre {
+        let _ = writeln!(o, "            {l}");
+    }
+    let _ = writeln!(o, "            let r = {}(context, {})\n            if Int32(truncatingIfNeeded: r.rawValue) < 0 {{\n                Unmanaged<Call>.fromOpaque(user).release()\n                call.cont = nil\n                do {{ _ = try RenderFi.check(context, r, \"{}\") }} catch {{ cont.resume(throwing: error) }}\n            }}\n        }}\n    }}\n}}\n", f.name, pass.join(", "), f.name);
+}
+
 /// The answer types of the async calls: the event and its strings, copied.
 fn emit_answers(o: &mut String, m: &Model) {
     let mut done: Vec<Channel> = Vec::new();
-    for (_, a) in m.async_fns().filter(|(_, a)| a.done.is_some()) {
+    for (_, a) in m.async_fns().filter(|(_, a)| a.done.is_some() && a.channel != Channel::Callback) {
         if done.contains(&a.channel) {
             continue;
         }

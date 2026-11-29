@@ -4883,7 +4883,7 @@ impl FrameState {
                 // (`em` in keyframes: the node's font size; for `font-size`, the parent's)
                 let node_env = rf_core::LenEnv::new(cs.text.font_size, self.root_font, pass.viewport);
                 let font_env = rf_core::LenEnv::new(parent.text.font_size, self.root_font, pass.viewport);
-                let env = crate::animate::KeyframeEnv { node: &node_env, font_size: &font_env };
+                let env = crate::animate::KeyframeEnv { node: &node_env, font_size: &font_env, vars: &vars };
                 let r = self.animator.animate(id, Arc::make_mut(&mut cs), a, pass.inputs.keyframes, now, env, &mut pass.warnings);
                 self.units_used |= node_env.used.get() | font_env.used.get();
                 pass.any_running |= r.any;

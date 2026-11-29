@@ -1264,6 +1264,16 @@ pub fn matches_in_scope<E: Element>(selector: &Selector, element: E, scope: u32)
 /// Custom properties (`--name`) in effect for an element (inherited from its parent).
 pub type Vars = HashMap<String, String>;
 
+/// `value` with every `var(--name[, fallback])` replaced from `vars`.
+/// `None` when a variable is missing and has no fallback. Keyframes use it:
+/// their values are read when they play, with the node's variables.
+pub fn substitute_vars<'a>(value: &'a str, vars: &Vars) -> Option<std::borrow::Cow<'a, str>> {
+    if !cascade::has_var(value) {
+        return Some(std::borrow::Cow::Borrowed(value));
+    }
+    cascade::substitute_with(value, vars).map(std::borrow::Cow::Owned)
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Cascaded {
     /// Winning declarations (name -> value, `var()` substituted), excluding

@@ -1,6 +1,7 @@
 //! Running futures without a runtime: [`UiExecutor`] on the UI thread and
 //! [`block_on`] for tools and tests.
 
+use rf_util::cancel::CancelToken;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::future::Future;
@@ -8,7 +9,8 @@ use std::pin::Pin;
 use std::sync::{Arc, Mutex};
 use std::task::{Context, Poll, Wake, Waker};
 
-type Task<M> = Pin<Box<dyn Future<Output = M>>>;
+/// A task; None: it was stopped by its cancel token and gives no message.
+type Task<M> = Pin<Box<dyn Future<Output = Option<M>>>>;
 
 /// The tasks that can go on, and how to wake the event loop for them.
 struct Ready {
@@ -73,9 +75,22 @@ impl<M: 'static> UiExecutor<M> {
 
     /// Start a task. It first runs at the next [`UiExecutor::run`].
     pub fn spawn(&self, task: impl Future<Output = M> + 'static) -> TaskId {
+        self.start(Box::pin(async move { Some(task.await) }))
+    }
+
+    /// Start a task that stops when `signal` ends: it is dropped (with the
+    /// requests it waits for, which are cancelled) and gives no message.
+    /// Give it the token of the screen or the node the work is for
+    /// (`ui.scope(node)`, a route's token), and leaving the screen stops it.
+    pub fn spawn_in(&self, signal: &CancelToken, task: impl Future<Output = M> + 'static) -> TaskId {
+        let run = signal.run(task);
+        self.start(Box::pin(async move { run.await.ok() }))
+    }
+
+    fn start(&self, task: Task<M>) -> TaskId {
         let id = self.next.get();
         self.next.set(id + 1);
-        self.tasks.borrow_mut().insert(id, Box::pin(task));
+        self.tasks.borrow_mut().insert(id, task);
         Arc::new(TaskWaker { id, ready: self.ready.clone() }).wake();
         TaskId(id)
     }
@@ -99,7 +114,7 @@ impl<M: 'static> UiExecutor<M> {
             let Some(mut task) = self.tasks.borrow_mut().remove(&id) else { continue };
             let waker = Waker::from(Arc::new(TaskWaker { id, ready: self.ready.clone() }));
             match task.as_mut().poll(&mut Context::from_waker(&waker)) {
-                Poll::Ready(m) => done.push(m),
+                Poll::Ready(m) => done.extend(m),
                 Poll::Pending => {
                     self.tasks.borrow_mut().insert(id, task);
                 }
@@ -206,6 +221,27 @@ mod tests {
         assert_eq!(out, [1, 7]);
         assert!(exec.is_empty() && !exec.has_ready());
     }
+
+    // region: spawn-in
+    #[test]
+    fn a_cancelled_token_drops_its_tasks_without_a_message() {
+        let exec: UiExecutor<u32> = UiExecutor::new(|| {});
+        let screen = CancelToken::new();
+        let shared = crate::fetch::Shared::new(None);
+        let fetch = crate::Fetch::new(shared.clone());
+        exec.spawn_in(&screen, async move { fetch.await.map(|_| 1).unwrap_or(2) });
+        exec.spawn_in(&screen.child(), std::future::pending::<u32>());
+        exec.spawn(async { 3 });
+        assert_eq!(exec.run(), [3]);
+        assert_eq!(exec.len(), 2);
+        // leaving the screen: both tasks go, and the request with them
+        screen.cancel();
+        assert!(exec.has_ready());
+        assert!(exec.run().is_empty());
+        assert!(exec.is_empty());
+        assert!(shared.is_cancelled());
+    }
+    // endregion
 
     #[test]
     fn block_on_waits_for_other_threads() {
