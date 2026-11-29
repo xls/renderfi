@@ -29,7 +29,7 @@ void load() {
     fields.insertLast(intensity);
     fields.insertLast(field("enabled", "Enabled", RF_PROPERTY_FIELD_BOOL));
     fields.insertLast(field("color", "Color", RF_PROPERTY_FIELD_COLOR));
-    ui.setPropertySchema("light", fields);
+    ui.data.setPropertySchema("light", fields);
 
     // the panel: found again after a reload, else made and docked
     if (ui.getNodeById("lights-panel").isNull()) {
@@ -40,11 +40,11 @@ void load() {
         Node area = ui.getNodeById("area-right");
         if (area.isNull()) {
             // no editor dock: show the panel in the host's main box
-            ui.appendChild(ui.getNodeById("host-main"), panel);
+            ui.getNodeById("host-main").appendChild(panel);
         } else {
             // a new area under the editor's properties: added next to what
             // is there (RF_DOCK_ZONE_CENTER would add a tab and show it in front)
-            ui.dockMovePanel(panel, area, RF_DOCK_ZONE_BOTTOM);
+            panel.dock.movePanel(area, RF_DOCK_ZONE_BOTTOM);
         }
     }
     // the menu item, in the editor's View menu
@@ -52,7 +52,7 @@ void load() {
         Node menu = ui.getNodeById("menu-view");
         if (!menu.isNull()) {
             Node item = ui.loadMarkup("""<menu-item id="lights-menu" on-click="lights.show">Lights</menu-item>""");
-            ui.appendChild(menu, item);
+            menu.appendChild(item);
         }
     }
     // a new property-grid takes values after its first update: show them
@@ -78,26 +78,26 @@ PropertyField field(const string &in id, const string &in label, PropertyFieldKi
 void show() {
     Node grid = ui.getNodeById("lights-grid");
     array<Value> v = {Value(light.name)};
-    ui.propertyGridSetValues(grid, "name", v);
+    grid.propertyGrid.setValues("name", v);
     v[0] = Value(double(light.intensity));
-    ui.propertyGridSetValues(grid, "intensity", v);
+    grid.propertyGrid.setValues("intensity", v);
     v[0] = Value(light.enabled);
-    ui.propertyGridSetValues(grid, "enabled", v);
+    grid.propertyGrid.setValues("enabled", v);
     Value c;
     c.type = RF_VALUE_TYPE_COLOR;
     c.integer = light.color;
     v[0] = c;
-    ui.propertyGridSetValues(grid, "color", v);
+    grid.propertyGrid.setValues("color", v);
 }
 
 void onAction(const Action &in a) {
     if (a.name == "lights.refresh") {
         show();
     } else if (a.name == "lights.show") {
-        ui.dockActivatePanel(ui.getNodeById("lights-panel"));
+        ui.getNodeById("lights-panel").dock.activatePanel();
     } else if (a.name == "lights.props") {
         PropertyEvent e;
-        while (ui.propertyGridNextEvent(ui.getNodeById("lights-grid"), e)) {
+        while (ui.getNodeById("lights-grid").propertyGrid.nextEvent(e)) {
             if (e.type != RF_PROPERTY_EVENT_CHANGE) continue;
             if (e.field == "name") light.name = e.value.string_;
             else if (e.field == "intensity") light.intensity = e.value.number[0];

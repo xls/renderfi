@@ -139,7 +139,7 @@ int main() {
     rf::Context ui;
     rf::registerNativeWidget<Scope>(ui, "scope", "box", {number_property("frequency", 2.0), number_property("gain", 1.0)});
 
-    RfNode root = ui.loadMarkup(R"(
+    rf::Node root = ui.loadMarkup(R"(
         <box style="flex-direction: column; padding: 20; gap: 12; background-color: #101214; color: #c8ccd2">
           <text style="font-size: 18">Oscilloscope: a native widget in C++</text>
           <box style="flex-direction: row; gap: 12">
@@ -167,7 +167,7 @@ int main() {
             std::printf("action %.*s = %.*s\n", (int)a.nameLength, a.name, (int)a.payload.stringLength, a.payload.string);
     }
 
-    std::string_view tree = ui.dumpAccessibility();
+    std::string_view tree = ui.tools.dumpAccessibility();
     std::printf("%.*s", (int)tree.size(), tree.data());
     const char* out = "out/scope_cpp.png";
     rf::RenderToImageInfo info;  // C++17 (no designated initializers): set the fields

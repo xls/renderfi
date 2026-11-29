@@ -55,14 +55,14 @@ do {
                 return try ui.createNode(ci)
             }
         }
-        try ui.setNodeUserData(node, Unmanaged.passRetained(Row(title)).toOpaque())
+        try node.setUserData(Unmanaged.passRetained(Row(title)).toOpaque())
     }
 
     // read the tree back
     try ui.update(480, 360)
-    for node in try ui.querySelectorAll(Node.null, "#list > text") {
-        let row = try ui.getNodeUserData(node).map { Unmanaged<Row>.fromOpaque($0).takeUnretainedValue() }
-        print("\(try ui.getText(node)) at y \(try ui.getNodeBox(node)?.borderBox.y ?? 0), row object: \(row?.title ?? "none")")
+    for node in try ui.querySelectorAll("#list > text") { // the whole tree; node.querySelectorAll: below a node
+        let row = try node.userData().map { Unmanaged<Row>.fromOpaque($0).takeUnretainedValue() }
+        print("\(try node.text()) at y \(try node.box()?.borderBox.y ?? 0), row object: \(row?.title ?? "none")")
     }
 
     // a picture without a window: the struct's init takes keyword arguments
@@ -84,10 +84,10 @@ do {
                 switch action.nameText {
                 case "add":
                     clicks += 1
-                    try ui.set(try ui.getNodeById("count"), "text", "Clicked \(clicks) times")
+                    try ui.getNodeById("count").set("text", "Clicked \(clicks) times")
                 case "volume":
-                    let v = try ui.getProperty(Node(action.node), value)
-                    try ui.set(try ui.getNodeById("level"), "text", "Volume \(Int(v.number.0))")
+                    let v = try ui.node(action.node).get(value) // a Node with its context, from the handle
+                    try ui.getNodeById("level").set("text", "Volume \(Int(v.number.0))")
                 default:
                     break
                 }
@@ -102,7 +102,7 @@ do {
         return true // false would end the loop
     }
     // the window closed: the list goes, the destroy callback releases the Row objects
-    try ui.destroyNode(list)
+    try list.destroy()
     try ui.update(480, 360)
     _ = window
 } catch {

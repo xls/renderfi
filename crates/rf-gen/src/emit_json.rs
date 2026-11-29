@@ -35,6 +35,7 @@ fn list(items: Vec<String>, indent: &str) -> String {
 }
 
 pub fn schema(spec: &Spec) -> String {
+    let m = &crate::model::Model::new(spec);
     let (ma, mi, pa) = spec.version;
     let mut items = Vec::new();
     for item in &spec.items {
@@ -136,8 +137,11 @@ pub fn schema(spec: &Spec) -> String {
                         )
                     });
                     format!(
-                        "{{\"kind\": \"function\", \"name\": {}, \"returns\": {}, \"returnsNullable\": {}, \"thread\": {}, \"read\": {}, \"empty\": {}, \"async\": {asyncop}, \"feature\": {}, \"doc\": {}, \"params\": {}}}",
+                        "{{\"kind\": \"function\", \"name\": {}, \"group\": {}, \"method\": {}, \"also\": {}, \"returns\": {}, \"returnsNullable\": {}, \"thread\": {}, \"read\": {}, \"empty\": {}, \"async\": {asyncop}, \"feature\": {}, \"doc\": {}, \"params\": {}}}",
                         q(&f.name),
+                        opt(m.group_of(f).map(|g| g.path.as_str())),
+                        q(&m.method(f)),
+                        opt(f.also.as_deref()),
                         q(&f.ret.c()),
                         f.ret_nullable.unwrap_or(false),
                         q(&f.thread),
@@ -149,6 +153,12 @@ pub fn schema(spec: &Spec) -> String {
                     )
                 }
             }
+            Item::Group(g) => format!(
+                "{{\"kind\": \"group\", \"path\": {}, \"handle\": {}, \"doc\": {}}}",
+                q(&g.path),
+                opt(g.handle.as_deref()),
+                q(&g.doc)
+            ),
             Item::Type(t) => {
                 let props: Vec<String> = t
                     .props

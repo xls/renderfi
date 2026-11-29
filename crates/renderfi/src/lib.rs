@@ -91,6 +91,7 @@ mod targets;
 mod vectors;
 pub mod virtual_list;
 mod memory;
+mod page;
 
 pub use access::{AccessNode, AccessRange, Relation, TableInfo};
 pub use anchor::Anchor3d;
@@ -107,6 +108,7 @@ pub use script::{
 };
 pub use script_build::{SCRIPT_CACHE_FOLDER, ScriptCacheStats};
 pub use data::Row;
+pub use page::PageState;
 pub use virtual_list::{ScrollToIndex, VirtualRange, Virtualizer};
 pub use signals::{BindingInfo, BindingKind, ENV_SIGNALS, Signal, SignalChange, SignalInfo, SignalKind, SignalLogState, SignalOp, SignalReader, SignalSender, SignalStats, SignalValue, SignalWrite, Watch, WatchId, WriteSource};
 pub use declarations::{DeclError, DeclTarget, plan_declaration, plan_style};
@@ -297,6 +299,8 @@ pub struct Ui {
     signal_reruns: u8,
     built: builder::Built,
     viewport: (f32, f32),
+    /// The window's life as the env signals show it (`Ui::set_page_state`).
+    page: page::PageState,
     /// Fixed time set by `set_time` (tests, recording); None = real time.
     fixed_time: Option<f64>,
     started: rf_util::time::Instant,
@@ -394,6 +398,7 @@ impl Ui {
             signal_reruns: 0,
             built: builder::Built::default(),
             viewport: (0.0, 0.0),
+            page: page::PageState::default(),
             fixed_time: None,
             started: rf_util::time::Instant::now(),
             present_time: 0.0,

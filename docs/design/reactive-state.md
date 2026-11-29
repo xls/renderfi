@@ -380,7 +380,7 @@ m.name = "Ada"
 def save(change): draft.save(change.value)
 ```
 
-**AngelScript**: `ui.setSignal("count", Value(3))`, `ui.getSignal("count")`, and generated classes `IntSignal`, `StringSignal`, `BoolSignal` with `get()`, `set()` and `opAssign`. A watch takes a script function (`funcdef`).
+**AngelScript**: `ui.data.set("count", Value(3))`, `ui.data.signal("count")`, and generated classes `IntSignal`, `StringSignal`, `BoolSignal` with `get()`, `set()` and `opAssign`. A watch takes a script function (`funcdef`).
 
 **Later hosts**: Lua makes a state table whose metatable writes signals (`state.count = state.count + 1`). JavaScript (QuickJS) uses a `Proxy` (`state.count++`) and can run `useState`-shaped helpers on top, so React-like code reads naturally.
 

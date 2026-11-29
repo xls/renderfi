@@ -262,6 +262,12 @@ typedef struct RfPluginApi {
     PFN_rfSetWindowVisible rfSetWindowVisible;
     PFN_rfFocusWindow rfFocusWindow;
     PFN_rfSetWindowFullscreen rfSetWindowFullscreen;
+    PFN_rfSetWindowMaximized rfSetWindowMaximized;
+    PFN_rfSetPreventQuit rfSetPreventQuit;
+    PFN_rfOpenSavedState rfOpenSavedState;
+    PFN_rfGetSavedValue rfGetSavedValue;
+    PFN_rfSetSavedValue rfSetSavedValue;
+    PFN_rfSaveState rfSaveState;
     PFN_rfSetWindowMaterial rfSetWindowMaterial;
     PFN_rfSetClipboardText rfSetClipboardText;
     PFN_rfRequestClipboardText rfRequestClipboardText;
@@ -631,6 +637,12 @@ static inline RfResult rf_plugin_load_api(const RfPluginContext* pContext) {
     rf_plugin_api.rfSetWindowVisible = (PFN_rfSetWindowVisible)pContext->getProcAddress("rfSetWindowVisible", 18);
     rf_plugin_api.rfFocusWindow = (PFN_rfFocusWindow)pContext->getProcAddress("rfFocusWindow", 13);
     rf_plugin_api.rfSetWindowFullscreen = (PFN_rfSetWindowFullscreen)pContext->getProcAddress("rfSetWindowFullscreen", 21);
+    rf_plugin_api.rfSetWindowMaximized = (PFN_rfSetWindowMaximized)pContext->getProcAddress("rfSetWindowMaximized", 20);
+    rf_plugin_api.rfSetPreventQuit = (PFN_rfSetPreventQuit)pContext->getProcAddress("rfSetPreventQuit", 16);
+    rf_plugin_api.rfOpenSavedState = (PFN_rfOpenSavedState)pContext->getProcAddress("rfOpenSavedState", 16);
+    rf_plugin_api.rfGetSavedValue = (PFN_rfGetSavedValue)pContext->getProcAddress("rfGetSavedValue", 15);
+    rf_plugin_api.rfSetSavedValue = (PFN_rfSetSavedValue)pContext->getProcAddress("rfSetSavedValue", 15);
+    rf_plugin_api.rfSaveState = (PFN_rfSaveState)pContext->getProcAddress("rfSaveState", 11);
     rf_plugin_api.rfSetWindowMaterial = (PFN_rfSetWindowMaterial)pContext->getProcAddress("rfSetWindowMaterial", 19);
     rf_plugin_api.rfSetClipboardText = (PFN_rfSetClipboardText)pContext->getProcAddress("rfSetClipboardText", 18);
     rf_plugin_api.rfRequestClipboardText = (PFN_rfRequestClipboardText)pContext->getProcAddress("rfRequestClipboardText", 22);
@@ -992,6 +1004,12 @@ static inline RfResult rf_plugin_load_api(const RfPluginContext* pContext) {
 #define rfSetWindowVisible rf_plugin_api.rfSetWindowVisible
 #define rfFocusWindow rf_plugin_api.rfFocusWindow
 #define rfSetWindowFullscreen rf_plugin_api.rfSetWindowFullscreen
+#define rfSetWindowMaximized rf_plugin_api.rfSetWindowMaximized
+#define rfSetPreventQuit rf_plugin_api.rfSetPreventQuit
+#define rfOpenSavedState rf_plugin_api.rfOpenSavedState
+#define rfGetSavedValue rf_plugin_api.rfGetSavedValue
+#define rfSetSavedValue rf_plugin_api.rfSetSavedValue
+#define rfSaveState rf_plugin_api.rfSaveState
 #define rfSetWindowMaterial rf_plugin_api.rfSetWindowMaterial
 #define rfSetClipboardText rf_plugin_api.rfSetClipboardText
 #define rfRequestClipboardText rf_plugin_api.rfRequestClipboardText

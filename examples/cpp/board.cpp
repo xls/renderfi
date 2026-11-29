@@ -121,7 +121,7 @@ int main() {
     RfField focusable = rf::Field{.name = "focusable", .value = yes};
     rf::registerNativeWidget<TestNote>(ui, "note", "box", {text}, {focusable});
 
-    RfNode root = ui.loadMarkup(R"(
+    rf::Node root = ui.loadMarkup(R"(
         <box style="flex-direction: column; padding: 16; gap: 10; background-color: #101214; color: #c8ccd2">
           <style> .card { background-color: #1c2026; border-radius: 6; padding: 10 } </style>
           <text style="font-size: 18">A masonry layout and a text view: native widgets in C++</text>
@@ -149,7 +149,7 @@ int main() {
     const char* out = "out/board_cpp.png";
     ui.renderToImage({.path = out, .width = 520, .height = 300});
     expect(the_note->lines_ >= 2, "the note wraps");
-    std::string_view tree = ui.dumpTree();
+    std::string_view tree = ui.tools.dumpTree();
     expect(tree.find("masonry #m [16 ") != std::string_view::npos, "the masonry is in the tree");
     std::printf("selection %zu..%zu, %u lines, caret area at %.0f,%.0f\nwrote %s\n", the_note->start_, the_note->end_, the_note->lines_, ime.x, ime.y, out);
 }

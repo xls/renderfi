@@ -636,6 +636,21 @@ extern "C" fn window_resigned_key(this: Id, _cmd: Sel, _notification: Id) {
     st.shared.push(Event::Focused { window: st.id, focused: false });
 }
 
+/// The window can be seen now, or not any more (minimized, covered by
+/// other windows, on another Space): `-[NSWindow occlusionState]`.
+extern "C" fn window_occlusion_changed(this: Id, _cmd: Sel, _notification: Id) {
+    let Some(st) = state(this) else { return };
+    // SAFETY: live window; main thread. NSWindowOcclusionStateVisible is 1 << 1.
+    let shown = unsafe { msg![NSUInteger; st.window, "occlusionState"] } & (1 << 1) != 0;
+    if st.told_shown.replace(shown) != shown {
+        let change = if shown { crate::Lifecycle::Shown } else { crate::Lifecycle::Hidden };
+        st.shared.push(Event::Lifecycle { window: st.id, change });
+        if shown {
+            st.want_redraw();
+        }
+    }
+}
+
 /// Back from the Dock: the content may be stale.
 extern "C" fn window_deminiaturized(this: Id, _cmd: Sel, _notification: Id) {
     if let Some(st) = state(this) {
@@ -975,6 +990,7 @@ fn build_class() -> Class {
         b.add_method(sel!("windowDidBecomeKey:"), imp!(window_became_key: WithId), &[VOID, ID]);
         b.add_method(sel!("windowDidResignKey:"), imp!(window_resigned_key: WithId), &[VOID, ID]);
         b.add_method(sel!("windowDidDeminiaturize:"), imp!(window_deminiaturized: WithId), &[VOID, ID]);
+        b.add_method(sel!("windowDidChangeOcclusionState:"), imp!(window_occlusion_changed: WithId), &[VOID, ID]);
 
         // NSDraggingDestination
         b.add_method(sel!("draggingEntered:"), imp!(dragging_entered: Operation), &[NSUINTEGER, ID]);

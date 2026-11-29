@@ -306,7 +306,12 @@ impl WindowState {
             }
             WM_SIZE => {
                 // A minimized window has no client area: keep the last size.
-                self.minimized.set(wparam == SIZE_MINIMIZED);
+                let minimized = wparam == SIZE_MINIMIZED;
+                if self.minimized.replace(minimized) != minimized {
+                    // a minimized window cannot be seen (Page Visibility)
+                    let change = if minimized { crate::Lifecycle::Hidden } else { crate::Lifecycle::Shown };
+                    self.push(Event::Lifecycle { window: self.id, change });
+                }
                 if wparam != SIZE_MINIMIZED {
                     let l = lparam as usize;
                     self.client.set((loword(l).max(1), hiword(l).max(1)));
@@ -368,6 +373,38 @@ impl WindowState {
             }
             // The app draws every pixel: erasing first would only flicker.
             WM_ERASEBKGND => Some(1),
+            WM_POWERBROADCAST => {
+                // every top-level window gets it: `Shared` tells the app once
+                match wparam {
+                    PBT_APMSUSPEND => self.shared.set_frozen(true),
+                    PBT_APMRESUMEAUTOMATIC | PBT_APMRESUMESUSPEND => self.shared.set_frozen(false),
+                    _ => {}
+                }
+                Some(1)
+            }
+            WM_QUERYENDSESSION => {
+                // log off or shut down: the app hears it once; with unsaved
+                // work (`Platform::set_prevent_quit`) Windows waits and
+                // shows why
+                self.shared.quit_requested();
+                if crate::quit_prevented() {
+                    let reason = to_wide("Unsaved work");
+                    // SAFETY: a live window, a NUL-ended text.
+                    unsafe { ShutdownBlockReasonCreate(hwnd, reason.as_ptr()) };
+                    Some(0)
+                } else {
+                    Some(1)
+                }
+            }
+            WM_ENDSESSION => {
+                if wparam == 0 {
+                    // the log off was cancelled: a later one is told again
+                    self.shared.quit_cancelled();
+                    // SAFETY: a live window.
+                    unsafe { ShutdownBlockReasonDestroy(hwnd) };
+                }
+                Some(0)
+            }
             WM_CLOSE => {
                 // The close button, Alt+F4, or the taskbar. The app
                 // decides; the window stays until it drops its `Window`.
@@ -804,7 +841,10 @@ impl WindowImpl for WindowsWindow {
     }
 
     fn set_visible(&mut self, visible: bool) {
-        self.state.visible.set(visible);
+        if self.state.visible.replace(visible) != visible && !self.state.minimized.get() {
+            let change = if visible { crate::Lifecycle::Shown } else { crate::Lifecycle::Hidden };
+            self.state.push(Event::Lifecycle { window: self.state.id, change });
+        }
         // SAFETY: a live window or 0 (then the call fails).
         unsafe { ShowWindow(self.state.hwnd(), if visible { SW_SHOW } else { SW_HIDE }) };
     }
@@ -845,6 +885,19 @@ impl WindowImpl for WindowsWindow {
 
     fn is_fullscreen(&self) -> bool {
         self.state.windowed.get().is_some()
+    }
+
+    fn set_maximized(&mut self, maximized: bool) {
+        if self.state.popup.is_some() || self.state.windowed.get().is_some() {
+            return;
+        }
+        // SAFETY: a live window or 0 (then the call fails). Sends WM_SIZE.
+        unsafe { ShowWindow(self.state.hwnd(), if maximized { SW_MAXIMIZE } else { SW_RESTORE }) };
+    }
+
+    fn is_maximized(&self) -> bool {
+        // SAFETY: a live window or 0 (then the answer is no).
+        unsafe { IsZoomed(self.state.hwnd()) != 0 }
     }
 
     fn set_cursor(&mut self, cursor: CursorIcon) {

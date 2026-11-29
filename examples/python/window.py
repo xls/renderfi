@@ -18,11 +18,6 @@ name = {"darwin": "librenderfi_c.dylib", "win32": "renderfi_c.dll"}.get(sys.plat
 lib = rf.load(os.path.join(root_dir, "target", "release", name))
 
 
-def check(result):
-    if result < 0:
-        raise RuntimeError(f"renderfi call failed ({result}): {rf.last_error(lib, None)}")
-    return result
-
 # region: py-window
 MARKUP = """
 <box style='flex-direction: column; gap: 12; padding: 20; background-color: #1d1f23; color: #d8dbe0'>
@@ -39,115 +34,93 @@ def make_app(headless=False):
     # sType is set; a str sets the pointer and the length of name
     info = rf.RfAppCreateInfo(apiVersion=rf.RF_HEADER_VERSION, name="Hello", renderer=rf.RF_RENDERER_PREFERENCE_AUTO,
                               flags=rf.RF_APP_HEADLESS_BIT if headless else 0)
-    app = rf.RfApp()
-    check(lib.rfCreateApp(ctypes.byref(info), ctypes.byref(app)))
-    return app
+    return rf.App.create(lib, info)  # an App: close() (or `with`) frees it
 
 
 def make_ui():
-    ci = rf.RfContextCreateInfo(apiVersion=rf.RF_HEADER_VERSION, loadDefaultFonts=1)
-    ctx = rf.RfContext()
-    check(lib.rfCreateContext(ctypes.byref(ci), ctypes.byref(ctx)))
-    check(lib.rfEnableWidgets(ctx))  # <button>, <slider>, <select>, <tree-view>, ...
-    root = rf.RfNode()
-    p, n = rf.utf8(MARKUP)
-    check(lib.rfLoadMarkup(ctx, p, n, ctypes.byref(root)))
-    check(lib.rfSetRoot(ctx, root))
-    return ctx
+    ui = rf.Context(lib)
+    ui.enable_widgets()  # <button>, <slider>, <select>, <tree-view>, ...
+    ui.set_root(ui.load_markup(MARKUP))
+    return ui
 
 
-def make_window(app, ctx):
-    # quitOnClose: the close button ends rfRun
-    wi = rf.RfWindowCreateInfo(context=ctx, title="renderfi from Python", width=480, height=320, resizable=1, decorations=1, quitOnClose=1)
-    window = rf.RfWindow()
-    check(lib.rfCreateWindow(app, ctypes.byref(wi), ctypes.byref(window)))
-    return window
-
-
-def node(ctx, id):
-    n = rf.RfNode()
-    p, size = rf.utf8(id)
-    check(lib.rfGetNodeById(ctx, p, size, ctypes.byref(n)))
-    return n
-
-
-def set_text(ctx, id, text):
-    v = rf.string_value(text)
-    check(lib.rfSetProperty(ctx, node(ctx, id), rf.atom(lib, ctx, "text"), ctypes.byref(v)))
+def make_window(app, ui):
+    # quitOnClose: the close button ends the run loop
+    wi = rf.RfWindowCreateInfo(context=ui.handle, title="renderfi from Python", width=480, height=320, resizable=1, decorations=1, quitOnClose=1)
+    return app.create_window(wi)  # a Window
 
 
 class Counter:
     """What the frame callback does: the actions change the UI."""
 
-    def __init__(self, ctx):
-        self.ctx, self.clicks = ctx, 0
+    def __init__(self, ui):
+        self.ui, self.clicks = ui, 0
 
     def handle_actions(self):
-        a = rf.RfAction()
-        while lib.rfNextAction(self.ctx, ctypes.byref(a)) == rf.RF_SUCCESS:
+        ui = self.ui
+        while (a := ui.next_action()) is not None:
             name = ctypes.string_at(a.name, a.nameLength).decode()
             if name == "add":
                 self.clicks += 1
-                set_text(self.ctx, "count", f"Clicked {self.clicks} times")
+                ui.get_node_by_id("count").set("text", f"Clicked {self.clicks} times")
             elif name == "volume":
-                v = rf.RfValue()
-                check(lib.rfGetProperty(self.ctx, a.node, rf.atom(lib, self.ctx, "value"), ctypes.byref(v)))
-                set_text(self.ctx, "level", f"Volume {v.number[0]:.0f}")
+                v = ui.node(a.node).get("value")  # a Node from the handle in the action
+                ui.get_node_by_id("level").set("text", f"Volume {v.number[0]:.0f}")
+
+
+def run(app, on_frame):
+    # rfRun takes a callback: the raw layer. Keep the ctypes callback alive while it runs.
+    frame = rf.RfFrameFn(on_frame)
+    rf._ok(lib, None, lib.rfRun(app.handle, frame, None), "rfRun")
 
 
 def main():
     app = make_app()
-    ctx = make_ui()
-    window = make_window(app, ctx)
-    counter = Counter(ctx)
-    # keep the ctypes callback alive while rfRun may call it
-    frame = rf.RfFrameFn(lambda user, app: (counter.handle_actions(), 1)[1])
-    check(lib.rfRun(app, frame, None))  # sleeps while nothing changes
-    lib.rfDestroyWindow(window)
-    lib.rfDestroyContext(ctx)
-    lib.rfDestroyApp(app)
+    ui = make_ui()
+    window = make_window(app, ui)
+    counter = Counter(ui)
+    run(app, lambda user, app_: (counter.handle_actions(), 1)[1])  # sleeps while nothing changes
+    window.close()
+    ui.close()
+    app.close()
 # endregion
 
 
 def test():
     """The same app on the headless backend, driven without a person."""
     app = make_app(headless=True)
-    ctx = make_ui()
-    window = make_window(app, ctx)
-    assert lib.rfPollEvents(app, 0) == rf.RF_SUCCESS
-    e = rf.RfAppEvent()
+    ui = make_ui()
+    window = make_window(app, ui)
+    assert app.poll_events(0) == rf.RF_SUCCESS
     events = []
-    while lib.rfNextAppEvent(app, ctypes.byref(e)) == rf.RF_SUCCESS:
+    while (e := app.next_event()) is not None:
         events.append(e.type)
     assert events == [rf.RF_APP_EVENT_RESIZED], events
-    assert lib.rfRenderWindow(window) == rf.RF_SUCCESS
-    assert lib.rfRenderWindow(window) == rf.RF_EMPTY  # idle: nothing drawn
-    state = rf.RfWindowState()
-    check(lib.rfGetWindowState(window, ctypes.byref(state)))
+    assert window.render() == rf.RF_SUCCESS
+    assert window.render() == rf.RF_EMPTY  # idle: nothing drawn
+    state = window.get_state()
     assert (state.width, state.height) == (480, 320), (state.width, state.height)
     # a click on the button (input given to the context the window shows)
-    r = rf.RfRect()
-    check(lib.rfGetLayout(ctx, node(ctx, "add"), ctypes.byref(r)))
+    r = ui.get_node_by_id("add").layout()
     ev = rf.RfInputEvent()
     ev.x, ev.y = r.x + r.width / 2, r.y + r.height / 2
     for t in (rf.RF_INPUT_POINTER_MOVE, rf.RF_INPUT_POINTER_DOWN, rf.RF_INPUT_POINTER_UP):
         ev.type = t
-        check(lib.rfInput(ctx, ctypes.byref(ev)))
-    counter = Counter(ctx)
+        ui.input(ev)
+    counter = Counter(ui)
     turns = []
 
     def on_frame(user, app_):
         counter.handle_actions()
         turns.append(1)
         return 0  # one turn is enough
-    frame = rf.RfFrameFn(on_frame)
-    lib.rfWakeApp(app)  # the headless loop would wait for a wake otherwise
-    check(lib.rfRun(app, frame, None))
+    app.wake()  # the headless loop would wait for a wake otherwise
+    run(app, on_frame)
     assert turns == [1] and counter.clicks == 1, (turns, counter.clicks)
-    assert lib.rfRenderWindow(window) == rf.RF_SUCCESS  # the new text is drawn
-    lib.rfDestroyWindow(window)
-    lib.rfDestroyContext(ctx)
-    lib.rfDestroyApp(app)
+    assert window.render() == rf.RF_SUCCESS  # the new text is drawn
+    window.close()
+    ui.close()
+    app.close()
     print("window.py: headless checks passed")
 
 

@@ -269,7 +269,7 @@ fn cargo_features(toml: &str) -> Vec<String> {
 fn load_spec(root: &Path) -> Result<spec::Spec, String> {
     let spec_path = root.join("spec/renderfi.rfspec");
     let text = std::fs::read_to_string(&spec_path).map_err(|e| format!("cannot read {}: {e}", spec_path.display()))?;
-    spec::parse(&text).and_then(|s| spec::validate(&s).map(|_| s)).map_err(|e| format!("{}:{e}", spec_path.display()))
+    spec::parse(&text).and_then(|s| spec::validate(&s).and_then(|_| marks::require_groups(&s)).map(|_| s)).map_err(|e| format!("{}:{e}", spec_path.display()))
 }
 
 fn outputs(root: &Path, spec: &spec::Spec) -> Result<Vec<(PathBuf, String)>, String> {
@@ -336,6 +336,31 @@ fn rel(root: &Path, p: &Path) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Every function of the spec has a group, no group is larger than
+    /// marks::MAX_GROUP, and the guide's table of objects names each group.
+    #[test]
+    fn every_function_has_a_group_and_the_guide_lists_them() {
+        let root = workspace_root();
+        let spec = load_spec(&root).unwrap();
+        marks::require_groups(&spec).unwrap();
+        let m = model::Model::new(&spec);
+        let guide = std::fs::read_to_string(root.join("docs/guide/c-and-bindings.md")).unwrap();
+        let mut sizes = Vec::new();
+        for g in spec.groups() {
+            let n = m.members(&g.path).len();
+            assert!(n <= marks::MAX_GROUP, "group {} has {n} methods", g.path);
+            assert!(n > 0 || !m.children(&g.path).is_empty(), "group {} has no methods and no parts", g.path);
+            assert!(guide.contains(&format!("`{}`", g.path)), "docs/guide/c-and-bindings.md#objects does not name the group `{}`", g.path);
+            sizes.push(format!("{} {n}", g.path));
+        }
+        // every function is a method of exactly one group (and of a second with also=)
+        for f in spec.funcs() {
+            let groups = spec.groups().filter(|g| m.members(&g.path).iter().any(|x| x.f.name == f.name)).count();
+            assert_eq!(groups, 1 + f.also.is_some() as usize, "{} is in {groups} groups", f.name);
+        }
+        eprintln!("groups: {}", sizes.join(", "));
+    }
 
     /// The checked-in ABI manifest matches the spec, and its version has a
     /// note. Fails when the spec changed the ABI and rf-gen was not run (or

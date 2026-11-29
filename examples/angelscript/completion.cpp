@@ -879,7 +879,7 @@ std::string widgetTemplate(const std::string& cls, const std::string& type, bool
         "\n"
         "    // once for each new node: read its properties\n"
         "    void create(Widget@ widget) {\n"
-        "        value = int(widget.getProperty(ui.intern(\"value\")).integer);\n"
+        "        value = int(widget.getProperty(ui.engine.types.intern(\"value\")).integer);\n"
         "    }\n"
         "\n"
         "    bool measure(Widget@ widget, float availableWidth, float availableHeight, float &out width, float &out height) {\n"
@@ -895,7 +895,7 @@ std::string widgetTemplate(const std::string& cls, const std::string& type, bool
         "    }\n"
         "\n"
         "    void propsChanged(Widget@ widget, const array<Atom>@ changed) {\n"
-        "        value = int(widget.getProperty(ui.intern(\"value\")).integer);\n"
+        "        value = int(widget.getProperty(ui.engine.types.intern(\"value\")).integer);\n"
         "    }\n"
         "\n"
         "    // screen readers: the node is there already; give its value\n"
@@ -917,7 +917,7 @@ std::string widgetTemplate(const std::string& cls, const std::string& type, bool
         "    value.flags = RF_PROPERTY_PAINT_BIT;\n"
         "    value.defaultValue = Value(int64(3));\n"
         "    info.properties.insertLast(value);\n"
-        "    ui.registerWidget(info, \"" + cls + "\");\n";
+        "    ui.engine.types.registerWidget(info, \"" + cls + "\");\n";
     if (withLoad) return s + "// the markup uses <" + type + "/> once this ran\nvoid load() {\n" + reg + "}\n";
     return s + "// call it from load(): the markup uses <" + type + "/> once it ran\nvoid register" + cls + "() {\n" + reg + "}\n";
 }

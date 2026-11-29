@@ -3,7 +3,6 @@
     cargo build --release -p rf-capi
     python3 examples/python/hello.py
 """
-import ctypes
 import os
 import sys
 
@@ -14,10 +13,8 @@ import renderfi as rf  # noqa: E402
 lib_name = {"darwin": "librenderfi_c.dylib", "win32": "renderfi_c.dll"}.get(sys.platform, "librenderfi_c.so")
 lib = rf.load(os.path.join(root, "target", "release", lib_name))
 
-# keyword arguments: sType is set, fields left out are zero
-info = rf.RfContextCreateInfo(apiVersion=rf.RF_HEADER_VERSION, loadDefaultFonts=1)
-ctx = rf.RfContext()
-assert lib.rfCreateContext(ctypes.byref(info), ctypes.byref(ctx)) == rf.RF_SUCCESS
+# a Context owns the context; its parts are objects (ui.styles, ui.data, ui.engine.plugins)
+ui = rf.Context(lib)
 
 markup = """
 <box style="flex-direction: column; padding: 24; gap: 10; background-color: #1d1f23; color: #d8dbe0">
@@ -29,29 +26,22 @@ markup = """
   </repeat>
 </box>
 """
-p, n = rf.utf8(markup)
-root_node = rf.RfNode()
-if lib.rfLoadMarkup(ctx, p, n, ctypes.byref(root_node)) != rf.RF_SUCCESS:
-    sys.exit("markup error: " + rf.last_error(lib, ctx))
-lib.rfSetRoot(ctx, root_node)
+ui.set_root(ui.load_markup(markup))  # a markup error raises rf.RenderFiError
 
 # a list signal: rows with a key and fields (the markup shows them in a repeat)
 names = ["C", "Rust", "Python", "Swift", "C#"]
-rf.set_list(lib, ctx, "langs", [(str(i), {"name": name}) for i, name in enumerate(names)])
+ui.data.set_list("langs", [(str(i), {"name": name}) for i, name in enumerate(names)])
 
 out = os.path.join(root, "out", "hello_python.png")
 os.makedirs(os.path.join(root, "out"), exist_ok=True)
-image = rf.RfRenderToImageInfo(path=out, width=640, height=200)  # PNG: from the extension
-assert lib.rfRenderToImage(ctx, ctypes.byref(image), None, None) == rf.RF_SUCCESS
+ui.render_to_image(rf.RfRenderToImageInfo(path=out, width=640, height=200))  # PNG: from the extension
 print("wrote", out)
 
-# no path: the bytes come back (valid until the next rfRenderToImage)
-image = rf.RfRenderToImageInfo(format=rf.RF_IMAGE_FORMAT_BMP, width=64, height=32)
-data, size = ctypes.POINTER(ctypes.c_uint8)(), ctypes.c_size_t()
-result = lib.rfRenderToImage(ctx, ctypes.byref(image), ctypes.byref(data), ctypes.byref(size))
-if result == rf.RF_SUCCESS:
-    assert ctypes.string_at(data, 2) == b"BM", "a BMP file starts with BM"
-    print("a BMP of", size.value, "bytes in memory")
-else:
-    assert result == rf.RF_ERROR_FEATURE_NOT_PRESENT, result  # a build without BMP
-lib.rfDestroyContext(ctx)
+# no path: the bytes come back (valid until the next render_to_image)
+try:
+    data = ui.render_to_image(rf.RfRenderToImageInfo(format=rf.RF_IMAGE_FORMAT_BMP, width=64, height=32))
+    assert data[:2] == b"BM", "a BMP file starts with BM"
+    print("a BMP of", len(data), "bytes in memory")
+except rf.RenderFiError as e:
+    assert e.code == rf.RF_ERROR_FEATURE_NOT_PRESENT, e.code  # a build without BMP
+ui.close()

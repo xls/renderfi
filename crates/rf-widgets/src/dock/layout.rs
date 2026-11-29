@@ -8,11 +8,19 @@
 //!   panels `a` and `b` (see [`Dock::panel_key`]); `@1` shows the second tab.
 //! - `320:` in front is a fixed size in pixels, `*2:` a share of the free
 //!   space (the default is `*1`).
+//! - `float(40,60,320,240 [console])` after the docked part is a floating
+//!   group at x 40, y 60 with a size of 320 x 240 pixels, and what it holds.
 
 use super::{Dock, FLEXIBLE, Flex, set_flex};
 use crate::tree::{children, is};
-use renderfi::{Error, NodeId, Ui};
+use renderfi::{Error, NodeId, Rect, Ui};
 use std::fmt::Write;
+
+/// A parsed layout: the docked part and the floating groups.
+struct Layout {
+    main: Spec,
+    floats: Vec<(Rect, Spec)>,
+}
 
 /// A parsed layout.
 enum Spec {
@@ -25,8 +33,15 @@ impl Dock {
     /// [`Dock::panel_key`], so give every panel an `id`.
     pub fn save(&self, ui: &Ui) -> String {
         let mut out = String::new();
-        if let Some(&item) = children(ui, self.root).first() {
+        if let Some(item) = self.main_item(ui) {
             self.write(ui, item, &mut out);
+        }
+        for float in self.floats(ui) {
+            let Some(&item) = children(ui, float).first() else { continue };
+            let r = self.float_rect(ui, float);
+            let _ = write!(out, " float({},{},{},{} ", r.x.round(), r.y.round(), r.width.round(), r.height.round());
+            self.write(ui, item, &mut out);
+            out.push(')');
         }
         out
     }
@@ -65,16 +80,14 @@ impl Dock {
     /// to the first area; names without a panel are skipped. On a syntax
     /// error nothing changes.
     pub fn restore(&mut self, ui: &mut Ui, layout: &str) -> Result<(), String> {
-        let mut rest = layout;
-        let (_, spec) = parse_item(&mut rest, 0)?;
-        if !rest.trim().is_empty() {
-            return Err(format!("dock layout: unexpected '{}'", rest.trim()));
-        }
-        self.rebuild(ui, &spec).map_err(|e| e.to_string())
+        let layout = parse_layout(layout)?;
+        self.rebuild(ui, &layout).map_err(|e| e.to_string())
     }
 
-    fn rebuild(&mut self, ui: &mut Ui, spec: &Spec) -> Result<(), Error> {
+    fn rebuild(&mut self, ui: &mut Ui, layout: &Layout) -> Result<(), Error> {
+        let spec = &layout.main;
         self.cancel_drag(ui)?;
+        self.moving = None;
         self.resize = None;
         self.entering.clear();
         self.maximized = None;
@@ -96,6 +109,12 @@ impl Dock {
             None => self.new_area(ui)?,
         };
         ui.append_child(self.root, item)?;
+        for (rect, spec) in &layout.floats {
+            if let Some(item) = self.build(ui, spec, &mut panels)? {
+                let float = self.new_float(ui, *rect)?;
+                ui.append_child(float, item)?;
+            }
+        }
         if let Some(&first) = self.areas(ui).first().filter(|_| !panels.is_empty()) {
             for (_, panel) in panels {
                 ui.append_child(first, panel)?;
@@ -150,6 +169,29 @@ impl Dock {
 /// and the builder call themselves once per level, and so does every walk
 /// of the nodes, so a damaged settings file must not choose the depth.
 pub const MAX_SPLIT_DEPTH: usize = 64;
+
+/// Parse a whole layout: the docked part, then the floating groups.
+fn parse_layout(text: &str) -> Result<Layout, String> {
+    let mut rest = text;
+    let (_, main) = parse_item(&mut rest, 0)?;
+    let mut floats = Vec::new();
+    loop {
+        rest = rest.trim_start();
+        if rest.is_empty() {
+            return Ok(Layout { main, floats });
+        }
+        let Some(inner) = rest.strip_prefix("float(") else {
+            return Err(format!("dock layout: unexpected '{}'", rest.chars().take(16).collect::<String>()));
+        };
+        let end = inner.find(|c: char| c.is_whitespace()).ok_or("dock layout: a float has no content")?;
+        let numbers: Vec<f32> = inner[..end].split(',').map(|n| n.parse::<f32>().ok().filter(|v| v.is_finite())).collect::<Option<_>>().ok_or("dock layout: a float needs x,y,width,height")?;
+        let &[x, y, w, h] = &numbers[..] else { return Err("dock layout: a float needs x,y,width,height".into()) };
+        rest = &inner[end..];
+        let (_, spec) = parse_item(&mut rest, 1)?;
+        rest = rest.trim_start().strip_prefix(')').ok_or("dock layout: expected ')' after a float")?;
+        floats.push((Rect::new(x, y, w, h), spec));
+    }
+}
 
 /// Parse one split or area with its optional size from the front of `s`.
 /// `depth`: how many splits are around it.

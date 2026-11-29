@@ -249,6 +249,7 @@ time-segment:focus { background-color: var(--fg); color: var(--bg) }
 /* ---- dock --------------------------------------------------------------------- */
 
 dock-area { background-color: var(--bg) }
+dock-float { border-width: 1; border-color: var(--fg); box-shadow: var(--popup-shadow) }
 dock-tabs { height: 22; padding: 0 6 0 0; background-color: var(--bg); border-width: 1; border-color: var(--fg) }
 dock-tab { padding: 0 10; align-items: center; color: var(--fg) }
 dock-tab:hover { background-color: var(--dim) }

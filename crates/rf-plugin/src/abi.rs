@@ -215,6 +215,7 @@ pub const RF_STRUCTURE_TYPE_TEXT_EDIT_INFO: RfStructureType = 89;
 pub const RF_STRUCTURE_TYPE_TEXT_FORMAT: RfStructureType = 90;
 pub const RF_STRUCTURE_TYPE_TEXT_SELECTION: RfStructureType = 91;
 pub const RF_STRUCTURE_TYPE_BEFORE_INPUT: RfStructureType = 92;
+pub const RF_STRUCTURE_TYPE_SAVED_STATE_INFO: RfStructureType = 93;
 
 /// Kind of an RfInputEvent.
 pub type RfInputType = i32;
@@ -1843,6 +1844,9 @@ pub struct RfWindowCreateInfo {
     pub anchor: RfRect,
     /// Popups: take the keyboard and the pointer while open (menus).
     pub grab: RfBool32,
+    /// With a saved state (rfOpenSavedState): the window's name in it, like 'main'. The window opens with its saved size, place, maximized and fullscreen (a place no screen shows any more moves to a screen that is there), and the state follows the window from then on. Empty: not kept.
+    pub stateKey: *const c_char,
+    pub stateKeyLength: usize,
 }
 
 /// What rfGetWindowState tells about a window.
@@ -1871,6 +1875,9 @@ pub struct RfWindowState {
     pub transparent: RfBool32,
     /// The material the window shows now: what the window system gave. It can be another one than the app asked for, or none.
     pub material: RfWindowMaterial,
+    pub maximized: RfBool32,
+    /// It can be seen and draws: not minimized, not covered or on another virtual desktop (where the system tells), and the app is not frozen. env.visible in markup.
+    pub shown: RfBool32,
 }
 
 /// What an RfAppEvent says.
@@ -1897,6 +1904,27 @@ pub const RF_APP_EVENT_CLIPBOARD_TEXT: RfAppEventType = 8;
 pub const RF_APP_EVENT_FILES_CHOSEN: RfAppEventType = 9;
 /// request, text: a file dialog or rfOpenUrl failed, and why.
 pub const RF_APP_EVENT_REQUEST_FAILED: RfAppEventType = 10;
+/// window (NULL for the whole app), lifecycle: the window was shown or hidden, or the app was frozen, resumed, asked to quit, went on or off line, or is low on memory (the web's Page Visibility and Page Lifecycle).
+pub const RF_APP_EVENT_LIFECYCLE: RfAppEventType = 11;
+
+/// What RF_APP_EVENT_LIFECYCLE says. SHOWN and HIDDEN name a window; the others are for the whole app.
+pub type RfLifecycle = i32;
+/// The window can be seen again (visibilitychange to visible). It draws one frame at once.
+pub const RF_LIFECYCLE_SHOWN: RfLifecycle = 0;
+/// The window cannot be seen: minimized, fully covered (where the system tells), on another virtual desktop, a hidden tab. It draws nothing and asks for no frames until SHOWN.
+pub const RF_LIFECYCLE_HIDDEN: RfLifecycle = 1;
+/// The system goes to sleep, or the browser freezes the page. Save what must not get lost. No window draws until RESUME.
+pub const RF_LIFECYCLE_FREEZE: RfLifecycle = 2;
+/// The system woke up, or the page was thawed. Times jumped: check timers and connections.
+pub const RF_LIFECYCLE_RESUME: RfLifecycle = 3;
+/// The system is low on memory: drop caches.
+pub const RF_LIFECYCLE_LOW_MEMORY: RfLifecycle = 4;
+/// The system or the user asks the app to quit (log out, shut down, Cmd+Q, the page closes: beforeunload, pagehide). Save now. With rfSetPreventQuit the system's quit is refused where it can be; quit by yourself after asking the user.
+pub const RF_LIFECYCLE_QUIT_REQUESTED: RfLifecycle = 5;
+/// The network can be reached again.
+pub const RF_LIFECYCLE_ONLINE: RfLifecycle = 6;
+/// The network cannot be reached.
+pub const RF_LIFECYCLE_OFFLINE: RfLifecycle = 7;
 
 /// Something that happened to the app or a window. Fields not used by the type are 0.
 #[repr(C)]
@@ -1922,6 +1950,24 @@ pub struct RfAppEvent {
     /// UTF-8, valid until the next rfNextAppEvent.
     pub text: *const c_char,
     pub textLength: usize,
+    /// RF_APP_EVENT_LIFECYCLE: what happened.
+    pub lifecycle: RfLifecycle,
+}
+
+/// Parameters for rfOpenSavedState.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct RfSavedStateInfo {
+    pub sType: RfStructureType,
+    pub pNext: *const c_void,
+    /// The app's folder in the user's settings folder ($XDG_CONFIG_HOME on Linux, %APPDATA% on Windows, ~/Library/Application Support on macOS; localStorage on the web). Empty: the id of rfCreateApp.
+    pub folder: *const c_char,
+    pub folderLength: usize,
+    /// A file to use instead of the settings folder (tests, portable apps). Empty: the settings folder.
+    pub path: *const c_char,
+    pub pathLength: usize,
+    /// 0: written only by rfSaveState. Else written this many milliseconds after the last change (a drag of a window edge writes once), and at once when a kept window is asked to close or the app is asked to quit or is frozen.
+    pub autosaveMs: u32,
 }
 
 /// What a file dialog asks for.
@@ -4426,6 +4472,12 @@ pub type PFN_rfSetWindowPosition = unsafe extern "C" fn(RfWindow, i32, i32) -> R
 pub type PFN_rfSetWindowVisible = unsafe extern "C" fn(RfWindow, RfBool32) -> RfResult;
 pub type PFN_rfFocusWindow = unsafe extern "C" fn(RfWindow) -> RfResult;
 pub type PFN_rfSetWindowFullscreen = unsafe extern "C" fn(RfWindow, RfBool32) -> RfResult;
+pub type PFN_rfSetWindowMaximized = unsafe extern "C" fn(RfWindow, RfBool32) -> RfResult;
+pub type PFN_rfSetPreventQuit = unsafe extern "C" fn(RfApp, RfBool32) -> RfResult;
+pub type PFN_rfOpenSavedState = unsafe extern "C" fn(RfApp, *const RfSavedStateInfo) -> RfResult;
+pub type PFN_rfGetSavedValue = unsafe extern "C" fn(RfApp, *const c_char, usize, *mut *const c_char, *mut usize) -> RfResult;
+pub type PFN_rfSetSavedValue = unsafe extern "C" fn(RfApp, *const c_char, usize, *const c_char, usize) -> RfResult;
+pub type PFN_rfSaveState = unsafe extern "C" fn(RfApp) -> RfResult;
 pub type PFN_rfSetWindowMaterial = unsafe extern "C" fn(RfWindow, RfWindowMaterial) -> RfResult;
 pub type PFN_rfSetClipboardText = unsafe extern "C" fn(RfWindow, *const c_char, usize) -> RfResult;
 pub type PFN_rfRequestClipboardText = unsafe extern "C" fn(RfWindow) -> RfResult;
@@ -4787,6 +4839,12 @@ pub struct Api {
     pub rfSetWindowVisible: PFN_rfSetWindowVisible,
     pub rfFocusWindow: PFN_rfFocusWindow,
     pub rfSetWindowFullscreen: PFN_rfSetWindowFullscreen,
+    pub rfSetWindowMaximized: PFN_rfSetWindowMaximized,
+    pub rfSetPreventQuit: PFN_rfSetPreventQuit,
+    pub rfOpenSavedState: PFN_rfOpenSavedState,
+    pub rfGetSavedValue: PFN_rfGetSavedValue,
+    pub rfSetSavedValue: PFN_rfSetSavedValue,
+    pub rfSaveState: PFN_rfSaveState,
     pub rfSetWindowMaterial: PFN_rfSetWindowMaterial,
     pub rfSetClipboardText: PFN_rfSetClipboardText,
     pub rfRequestClipboardText: PFN_rfRequestClipboardText,
@@ -5158,6 +5216,12 @@ impl Api {
             rfSetWindowVisible: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfSetWindowVisible>(f("rfSetWindowVisible")?) },
             rfFocusWindow: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfFocusWindow>(f("rfFocusWindow")?) },
             rfSetWindowFullscreen: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfSetWindowFullscreen>(f("rfSetWindowFullscreen")?) },
+            rfSetWindowMaximized: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfSetWindowMaximized>(f("rfSetWindowMaximized")?) },
+            rfSetPreventQuit: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfSetPreventQuit>(f("rfSetPreventQuit")?) },
+            rfOpenSavedState: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfOpenSavedState>(f("rfOpenSavedState")?) },
+            rfGetSavedValue: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfGetSavedValue>(f("rfGetSavedValue")?) },
+            rfSetSavedValue: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfSetSavedValue>(f("rfSetSavedValue")?) },
+            rfSaveState: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfSaveState>(f("rfSaveState")?) },
             rfSetWindowMaterial: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfSetWindowMaterial>(f("rfSetWindowMaterial")?) },
             rfSetClipboardText: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfSetClipboardText>(f("rfSetClipboardText")?) },
             rfRequestClipboardText: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfRequestClipboardText>(f("rfRequestClipboardText")?) },

@@ -123,7 +123,7 @@ fn host_serves_an_editor(root: &Path) {
     assert!(init.get("result").get("capabilities").get("signatureHelpProvider").get("triggerCharacters").items().iter().any(|t| t.as_str() == Some("(")));
     send(&mut to, r#"{"jsonrpc":"2.0","method":"initialized","params":{}}"#);
     let uri = rf_util::uri::path_to_file_uri(&root.join("examples/angelscript/scripts/widget.as"));
-    let text = "class Dial : NativeWidget {\n    \n}\nvoid f(Node n) {\n    ui.;\n    ui.setProperty(n, \n}\n";
+    let text = "class Dial : NativeWidget {\n    \n}\nvoid f(Node n) {\n    ui.;\n    ui.styles.set(\"a\", \n}\n";
     let quoted = rf_util::Json::from(text).to_string();
     send(&mut to, &format!(r#"{{"jsonrpc":"2.0","method":"textDocument/didOpen","params":{{"textDocument":{{"uri":"{uri}","languageId":"angelscript","version":1,"text":{quoted}}}}}}}"#));
     let at = |id: i64, method: &str, line: u32, ch: u32, to: &mut std::process::ChildStdin, from: &mut BufReader<std::process::ChildStdout>| {
@@ -133,16 +133,16 @@ fn host_serves_an_editor(root: &Path) {
     // members of the API after `ui.`, with the spec's docs
     let list = at(2, "textDocument/completion", 4, 7, &mut to, &mut from);
     let names = labels(&list);
-    assert!(names.iter().any(|l| l == "setProperty") && names.iter().any(|l| l == "querySelector"), "ui. completes: {:?}", &names[..names.len().min(10)]);
+    assert!(names.iter().any(|l| l == "loadMarkup") && names.iter().any(|l| l == "querySelector") && names.iter().any(|l| l == "styles"), "ui. completes: {:?}", &names[..names.len().min(10)]);
     // the callbacks a widget class does not have, as snippets
     let list = at(3, "textDocument/completion", 1, 4, &mut to, &mut from);
     let names = labels(&list);
     assert_eq!(names.first().map(String::as_str), Some("Implement missing members"), "{names:?}");
     assert!(names.iter().any(|l| l == "paint") && names.iter().any(|l| l == "event"));
     // signature help in a call, and the doc on hover
-    let sig = at(4, "textDocument/signatureHelp", 5, 22, &mut to, &mut from);
+    let sig = at(4, "textDocument/signatureHelp", 5, 23, &mut to, &mut from);
     assert_eq!(sig.get("result").get("activeParameter").as_i64(), Some(1), "{sig}");
-    assert!(sig.get("result").get("signatures").items()[0].get("label").as_str().unwrap().contains("setProperty(Node node"));
+    assert!(sig.get("result").get("signatures").items()[0].get("label").as_str().unwrap().contains("set(const string&in name"), "{sig}");
     let hover = at(5, "textDocument/hover", 4, 5, &mut to, &mut from);
     assert!(hover.get("result").get("contents").get("value").as_str().unwrap_or("").contains("context"), "{hover}");
     ask(&mut to, &mut from, 6, "shutdown", "null");

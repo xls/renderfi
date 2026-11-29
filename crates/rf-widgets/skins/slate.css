@@ -273,6 +273,7 @@ calendar-day.selected:hover { background-color: var(--accent-hover) }
 /* ---- dock --------------------------------------------------------------------- */
 
 dock-area { background-color: var(--panel) }
+dock-float { border-width: 1; border-color: var(--line); box-shadow: var(--popup-shadow) }
 dock-tabs { height: 28; padding: 3 6 0 3; gap: 2; background-color: var(--header) }
 dock-tab { padding: 0 12; align-items: center; border-radius: 4; color: var(--muted) }
 dock-tab:hover { background-color: var(--hover); color: var(--fg) }

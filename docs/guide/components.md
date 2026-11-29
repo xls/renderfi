@@ -278,8 +278,8 @@ From C, a component's props are properties: `rfSetProperty`, `rfGetProperty`, `r
   <component name="counter" props="count:int=0">
     <script type="text/angelscript">
       void inc(Node self) {
-          int n = int(ui.getProperty(self, "count").integer);
-          ui.setProperty(self, "count", Value(int64(n + 1)));
+          int n = int(self.get("count").integer);
+          self.set("count", Value(int64(n + 1)));
       }
     </script>
     <text>{count}</text>
