@@ -204,3 +204,45 @@
 .ins-log.input > .ins-log-head > .ins-log-text { color: #8fc7ff }
 .ins-log-node { padding: 0 0 0 40; height: 18; align-items: center }
 .ins-eval { gap: 6; align-items: center; padding: 6 10; flex-shrink: 0; border-top-width: 1; border-color: var(--line, #3a3d44) }
+
+/* the Bindings part of the Props tab */
+.ins-bind { flex-direction: column; flex-shrink: 0; gap: 1; padding: 3 10; font-family: mono; font-size: 11; border-left-width: 2; border-color: rgba(0, 0, 0, 0) }
+.ins-bind.bad { border-color: var(--danger, #e5534b) }
+.ins-bind-top { flex-direction: row; align-items: center; gap: 6; white-space: nowrap; overflow: hidden }
+.ins-bind-prop { color: #8fc7ff; flex-shrink: 0 }
+.ins-expr { color: #f3b86b; flex-shrink: 1; min-width: 0; overflow: hidden; white-space: nowrap; font-family: mono; font-size: 11 }
+.ins-badge { flex-shrink: 0; padding: 0 5; border-radius: 3; font-size: 10; color: #1b1d21; background-color: #9ddc8a }
+.ins-badge.bad { background-color: var(--danger, #e5534b); color: #ffffff }
+.ins-bind-value { color: var(--fg, #d8dbe0); padding: 0 0 0 12; white-space: nowrap; overflow: hidden }
+.ins-bind-error { color: #f0908a; padding: 0 0 0 12 }
+.ins-bind > .ins-chips { padding: 0 0 0 12 }
+.ins-sig-link { flex-direction: row; flex-shrink: 0; height: 18; padding: 0 6; align-items: center; border-radius: 9; background-color: var(--button, #383b42); color: #9ddc8a; font-family: mono; font-size: 11; cursor: pointer; white-space: nowrap }
+.ins-sig-link:hover { background-color: var(--button-hover, #454953) }
+
+/* the Signals tab */
+.ins-sig-row { flex-direction: row; align-items: center; flex-shrink: 0; min-height: 20; gap: 4; padding-right: 10; font-family: mono; font-size: 11 }
+.ins-sig-row:hover { background-color: var(--button, #383b42) }
+.ins-sig-row.sel { background-color: var(--button-hover, #454953) }
+.ins-sig-name { flex-direction: row; flex-shrink: 0; min-width: 90; cursor: pointer; white-space: nowrap }
+.ins-sig-path { color: #9ddc8a }
+.ins-sig-path.unread { color: var(--muted, #9aa0aa) }
+.ins-sig-row.group .ins-sig-path { color: #8fc7ff }
+.ins-sig-field { flex-direction: row; flex-grow: 1; flex-basis: 0; min-width: 0 }
+.ins-sig-text { flex-grow: 1; flex-basis: 0; min-width: 0; padding: 0 5; white-space: nowrap; overflow: hidden; color: var(--muted, #9aa0aa) }
+.ins-sig-text.computed { color: #c3a6ff }
+.ins-value.number { color: #c3a6ff }
+.ins-value.string { color: #f3b86b }
+.ins-switch { height: 18; padding: 0 8; flex-shrink: 0; justify-content: center; align-items: center; border-radius: 9; background-color: var(--button, #383b42); color: var(--muted, #9aa0aa); cursor: pointer }
+.ins-switch.on { background-color: var(--accent, #4a8cff); color: var(--accent-fg, #ffffff) }
+.ins-sig-detail { flex-direction: column; flex-shrink: 0; gap: 3; padding: 4 10 6 22; background-color: rgba(0, 0, 0, 0.18); font-family: mono; font-size: 11 }
+.ins-sig-detail > .ins-chips { padding: 0 }
+.ins-reader-link { flex-direction: row; flex-shrink: 0; cursor: pointer; color: var(--fg, #d8dbe0); white-space: nowrap; overflow: hidden }
+.ins-reader-link:hover > text { text-decoration: underline }
+.ins-write { flex-direction: column; flex-shrink: 0; gap: 1; padding: 3 10; border-bottom-width: 1; border-color: var(--line, #3a3d44); font-family: mono; font-size: 11 }
+.ins-write-top { flex-direction: row; align-items: center; gap: 6; white-space: nowrap; overflow: hidden }
+.ins-write-time { color: var(--muted, #9aa0aa); width: 52; flex-shrink: 0 }
+.ins-write-change { flex-shrink: 1; min-width: 0; overflow: hidden; white-space: nowrap }
+.ins-write-source { flex-direction: row; padding: 0 0 0 58; color: var(--muted, #9aa0aa); white-space: nowrap; overflow: hidden }
+.ins-write-source.link { cursor: pointer; color: #e0a3c1 }
+.ins-write-source.link:hover > text { text-decoration: underline }
+.ins-sig-note { color: var(--muted, #9aa0aa); flex-shrink: 0 }

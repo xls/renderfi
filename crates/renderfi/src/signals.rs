@@ -55,6 +55,9 @@ struct Computed {
     /// Empty: stale. It is filled when the signal is read.
     cache: OnceCell<Value>,
     running: Cell<bool>,
+    /// How often it was computed, and the UI time of the last time (for tools).
+    runs: Cell<u32>,
+    at: Cell<f64>,
 }
 
 /// The changes of a list that its repeats have not followed yet.
@@ -115,6 +118,10 @@ struct Binding {
     target: Target,
     dirty: bool,
     warned: Cell<bool>,
+    /// The text of a text node with bindings (`Hello {user.name}`).
+    template: bool,
+    /// Why the last run did not give the target a value (for tools).
+    error: Option<Box<str>>,
 }
 
 /// What signals a node reads, to forget them when the node is destroyed.
@@ -254,6 +261,9 @@ pub struct SignalStats {
     pub property_sets: u64,
     /// Calls of watches.
     pub watch_calls: u64,
+    /// Writes the change log recorded (`Ui::set_signal_log`). It stays 0
+    /// while the log is off: then a write costs one branch more.
+    pub logged: u64,
 }
 
 #[derive(Default)]
@@ -281,6 +291,10 @@ pub(crate) struct Signals {
     fresh: Vec<Sid>,
     /// Signals whose row went away: freed when nothing reads them.
     unused: Vec<Sid>,
+    /// The generation of a slot that is new at the end of `sigs`: above
+    /// the generations of the slots that `compact` took off the end, so
+    /// an old `Signal` handle never matches a new signal.
+    generation_floor: u32,
     /// Something reads an `env.*` signal.
     env: bool,
     flushing: bool,
@@ -291,6 +305,16 @@ pub(crate) struct Signals {
     owner: u64,
     /// Why the last `Ui::bind` with an expression failed.
     binding_error: Option<String>,
+    /// The change log (signal_tools.rs). `logging`: it is there and not
+    /// paused; the one thing a write checks.
+    log: Option<Box<tools::ChangeLog>>,
+    logging: bool,
+    /// Who writes now (for the change log; set only while it records).
+    source: tools::WriteSource,
+    /// The UI time of the last flush with work.
+    now: f64,
+    /// Grows with every change of a value, a list or a computed signal.
+    version: u64,
 }
 
 /// The built-in signals that the core writes.
@@ -332,7 +356,7 @@ impl Signals {
         if let Some(&s) = self.ids.get(path) {
             return s;
         }
-        let sig = Sig { path: path.into(), value: Value::Null, deps: Vec::new(), dead: 0, generation: 0, dirty: false, applied: false, feeds: false, mark: 0, done: 0, owner: NO_SIG, computed: None, list: None };
+        let sig = Sig { path: path.into(), value: Value::Null, deps: Vec::new(), dead: 0, generation: self.generation_floor, dirty: false, applied: false, feeds: false, mark: 0, done: 0, owner: NO_SIG, computed: None, list: None };
         let s = match self.free.pop() {
             Some(s) => {
                 let generation = self.sigs[s as usize].generation;
@@ -371,6 +395,9 @@ impl Signals {
     /// The rows of a list changed: its repeats follow at the flush.
     /// `change`: the splice or move it was; None: anything.
     pub(crate) fn list_changed(&mut self, list: Sid, change: Option<crate::data::ListChange>) {
+        if self.logging {
+            self.log_list(list, change.as_ref());
+        }
         let l = self.list_mut(list);
         l.pending = match (std::mem::replace(&mut l.pending, Pending::None), change) {
             (Pending::None, Some(c)) => Pending::Changes(vec![c]),
@@ -395,6 +422,8 @@ impl Signals {
             return &NULL;
         }
         self.evaluations.set(self.evaluations.get() + 1);
+        c.runs.set(c.runs.get().saturating_add(1));
+        c.at.set(self.now);
         let (v, bad) = c.expr.eval(&mut Reader { signals: self, sigs: &c.sigs });
         if bad {
             self.warnings.borrow_mut().push(format!("the computed signal '{}': a value in {{{}}} has a type that an operator or a function cannot use; the result is null", sig.path, c.expr.source));
@@ -410,6 +439,10 @@ impl Signals {
         if sig.value == value || sig.computed.is_some() {
             return false;
         }
+        if self.logging {
+            self.log_write(s, &value);
+        }
+        let sig = &mut self.sigs[s as usize];
         sig.value = value;
         self.touch(s);
         true
@@ -418,6 +451,7 @@ impl Signals {
     /// Put a signal on the dirty list (once). The computed signals that
     /// read it become stale now, so a read before the flush is true.
     pub(crate) fn touch(&mut self, s: Sid) {
+        self.version += 1;
         let sig = &mut self.sigs[s as usize];
         if !sig.dirty {
             sig.dirty = true;
@@ -509,9 +543,50 @@ impl Signals {
         }
         self.ids.remove(&sig.path);
         sig.path = "".into();
+        sig.deps = Vec::new(); // (empty, but it kept the memory of its readers)
         sig.generation = sig.generation.wrapping_add(1);
         sig.owner = NO_SIG;
         self.free.push(s);
+    }
+
+    /// Give memory back after many signals were freed (a long list that
+    /// was replaced or emptied): free slots at the end of `sigs` go away,
+    /// and the tables shrink when they are less than a quarter full.
+    fn compact(&mut self) {
+        let free_at_end = |sigs: &[Sig], free: &[Sid]| sigs.last().is_some_and(|s| s.path.is_empty()) && free.contains(&((sigs.len() - 1) as Sid));
+        if self.free.len() * 2 >= self.sigs.len() && free_at_end(&self.sigs, &self.free) {
+            let mut free: Vec<Sid> = std::mem::take(&mut self.free);
+            free.sort_unstable();
+            while let (Some(last), Some(&f)) = (self.sigs.last(), free.last())
+                && f as usize == self.sigs.len() - 1
+                && last.path.is_empty()
+            {
+                self.generation_floor = self.generation_floor.max(last.generation);
+                self.sigs.pop();
+                free.pop();
+            }
+            // (pop gives the lowest slot first again)
+            free.reverse();
+            self.free = free;
+            let n = self.sigs.len() as Sid;
+            self.dirty.retain(|&s| s < n);
+            self.fresh.retain(|&s| s < n);
+        }
+        fn shrink<T>(v: &mut Vec<T>) {
+            if v.capacity() > 64 && v.len() * 4 < v.capacity() {
+                v.shrink_to(v.len() * 2);
+            }
+        }
+        shrink(&mut self.sigs);
+        shrink(&mut self.free);
+        shrink(&mut self.bindings);
+        shrink(&mut self.free_bindings);
+        if self.ids.capacity() > 64 && self.ids.len() * 4 < self.ids.capacity() {
+            self.ids.shrink_to(self.ids.len() * 2);
+        }
+        if self.bound.capacity() > 64 && self.bound.len() * 4 < self.bound.capacity() {
+            self.bound.shrink_to(self.bound.len() * 2);
+        }
     }
 }
 
@@ -764,6 +839,9 @@ impl Ui {
     }
 
     pub(crate) fn write_signal(&mut self, s: Sid, value: Value) {
+        if self.signals.logging {
+            self.signals.now = self.now();
+        }
         self.signals.write(s, value);
     }
 
@@ -805,7 +883,7 @@ impl Ui {
         }
         let sig = &mut self.signals.sigs[s as usize];
         sig.value = Value::Null;
-        sig.computed = Some(Box::new(Computed { expr, sigs, cache: OnceCell::new(), running: Cell::new(false) }));
+        sig.computed = Some(Box::new(Computed { expr, sigs, cache: OnceCell::new(), running: Cell::new(false), runs: Cell::new(0), at: Cell::new(0.0) }));
         self.signals.touch(s);
         Ok(())
     }
@@ -957,7 +1035,7 @@ impl Ui {
             Target::Var(..) => self.unbind_where(node, |t| t == target),
             _ => self.unbind_where(node, |t| matches!(t, Target::Style(_))),
         }
-        let i = self.signals.add_binding(Binding { expr, sigs: sigs.into(), target, dirty: false, warned: Cell::new(false) });
+        let i = self.signals.add_binding(Binding { expr, sigs: sigs.into(), target, dirty: false, warned: Cell::new(false), template: false, error: None });
         self.signals.bound.entry(node).or_default().binds.push(i);
         self.run_binding(i);
         Ok(())
@@ -966,7 +1044,14 @@ impl Ui {
     /// Bind the text of `node` to a text with bindings: `Hello {user.name}`.
     pub(crate) fn bind_text(&mut self, node: NodeId, text: &str, host: Option<NodeId>) -> Result<(), String> {
         let expr = self.signals.exprs.get(text, Form::Text).map_err(|e| e.to_string())?;
-        self.bind_expr(node, atoms::TEXT, expr, host).map_err(|_| "item.* only works inside <repeat each={...}>".to_string())
+        self.bind_expr(node, atoms::TEXT, expr, host).map_err(|_| "item.* only works inside <repeat each={...}>".to_string())?;
+        // (tools show it as text with bindings, not as one expression)
+        if let Some(&i) = self.signals.bound.get(&node).and_then(|b| b.binds.last())
+            && let Some(b) = self.signals.bindings[i as usize].as_mut()
+        {
+            b.template = true;
+        }
+        Ok(())
     }
 
     /// Take the binding of `prop` of `node` away (the property keeps its value).
@@ -1097,6 +1182,8 @@ impl Ui {
             let w = format!("{{{}}}: a value has a type that an operator or a function cannot use; the result is null", b.expr.source);
             self.frame.warn(w);
         }
+        // what went wrong this time, for tools (an error that is gone is forgotten)
+        let mut error: Option<Box<str>> = bad.then(|| "a value has a type that an operator or a function cannot use; the result is null".into());
         match target {
             Target::Prop(node, prop) => {
                 self.signals.stats.property_sets += 1;
@@ -1110,6 +1197,7 @@ impl Ui {
                         let name = self.ctx.atom_name(prop).unwrap_or_default();
                         let tag = self.ctx.type_info(node).and_then(|t| self.ctx.atom_name(t.name)).unwrap_or_default();
                         let src = self.signals.bindings[i as usize].as_ref().map(|b| b.expr.source.to_string()).unwrap_or_default();
+                        error = Some(format!("could not set '{name}' of <{tag}>: {e}").into());
                         self.frame.warn(format!("{{{src}}} could not set '{name}' of <{tag}>: {e}"));
                     }
                 }
@@ -1118,6 +1206,7 @@ impl Ui {
                 self.signals.stats.property_sets += 1;
                 if let Err(e) = self.set_style(node, &expr::text(&v)) {
                     let src = self.signals.bindings[i as usize].as_ref().map(|b| b.expr.source.to_string()).unwrap_or_default();
+                    error = Some(e.to_string().into());
                     self.frame.warn(format!("style={{{src}}}: {e}"));
                 }
             }
@@ -1129,6 +1218,11 @@ impl Ui {
                 let _ = self.set_css_var(node, &name, text.as_deref());
             }
             Target::Watch(w) => self.watch_value(w, v),
+        }
+        if let Some(b) = self.signals.bindings.get_mut(i as usize).and_then(Option::as_mut)
+            && b.error != error
+        {
+            b.error = error;
         }
     }
 
@@ -1148,6 +1242,7 @@ impl Ui {
         }
         self.signals.flushing = true;
         self.signals.stats.flushes += 1;
+        self.signals.now = self.now();
         let mut rounds = 0;
         while !self.signals.dirty.is_empty() {
             rounds += 1;
@@ -1335,6 +1430,7 @@ impl Ui {
             });
             self.signals.release(s);
         }
+        self.signals.compact();
     }
 
     /// A signal of a removed row: free it at the next flush, if nothing
@@ -1400,6 +1496,14 @@ impl Ui {
             }
             return;
         }
+        if self.signals.logging {
+            // (the change log names the handler and its node)
+            let source = tools::WriteSource::Handler { node, expression: source.to_string() };
+            self.write_as(source, |ui| {
+                ui.signals.write(*to, v);
+            });
+            return;
+        }
         self.signals.write(*to, v);
     }
 
@@ -1438,11 +1542,19 @@ impl Ui {
                     && v != Value::Null
                     && !same_value(&v, self.signals.value(s))
                 {
-                    writes.push((s, v));
+                    writes.push((s, v, n, prop));
                 }
             }
         }
-        for (s, v) in writes {
+        for (s, v, node, prop) in writes {
+            if self.signals.logging {
+                // (the change log names the node and the property the user changed)
+                let source = tools::WriteSource::TwoWay { node, property: self.ctx.atom_name(prop).unwrap_or_default().to_string() };
+                self.write_as(source, |ui| {
+                    ui.signals.write(s, v);
+                });
+                continue;
+            }
             self.signals.write(s, v);
         }
     }
@@ -1497,19 +1609,33 @@ impl Ui {
             ("env.width", Value::Float(width as f64)),
             ("env.height", Value::Float(height as f64)),
         ];
+        let before = self.signals.logging.then(|| std::mem::replace(&mut self.signals.source, tools::WriteSource::Renderfi));
         for (path, v) in values {
             let s = self.signals.intern(path);
             if self.signals.sigs[s as usize].value != v {
                 self.signals.write(s, v);
             }
         }
+        if let Some(b) = before {
+            self.signals.source = b;
+        }
     }
 
     /// Apply the writes that other threads sent. Called by `update`.
     pub(crate) fn apply_sent_signals(&mut self) {
         let batches = std::mem::take(&mut *self.signals.shared.queue.lock().unwrap());
+        if batches.is_empty() {
+            return;
+        }
+        if self.signals.logging {
+            self.signals.now = self.now();
+        }
+        let before = self.signals.logging.then(|| std::mem::replace(&mut self.signals.source, tools::WriteSource::Thread));
         for op in batches.into_iter().flatten() {
             self.apply_signal_op(op);
+        }
+        if let Some(b) = before {
+            self.signals.source = b;
         }
     }
 
@@ -1629,7 +1755,7 @@ impl Ui {
                 let sigs: Box<[Sid]> = expr.names.iter().map(|n| self.signals.intern(n)).collect();
                 let (last, _) = expr.eval(&mut Reader { signals: &self.signals, sigs: &sigs });
                 entry.last = last;
-                entry.binding = self.signals.add_binding(Binding { expr, sigs, target: Target::Watch(id), dirty: false, warned: Cell::new(false) });
+                entry.binding = self.signals.add_binding(Binding { expr, sigs, target: Target::Watch(id), dirty: false, warned: Cell::new(false), template: false, error: None });
             }
         }
         if slot == self.signals.watches.len() {
@@ -1725,7 +1851,11 @@ impl Ui {
                 None => sig.value.clone(),
             };
             let readers = sig.deps.iter().filter_map(|d| self.reader_info(*d)).collect();
-            out.push(SignalInfo { path: path.to_string(), kind, value, stale, readers });
+            let (reads, runs, computed_at) = match &sig.computed {
+                Some(c) => (c.sigs.iter().map(|&r| self.signals.sigs[r as usize].path.to_string()).collect(), c.runs.get(), (c.runs.get() > 0).then(|| c.at.get())),
+                None => (Vec::new(), 0, None),
+            };
+            out.push(SignalInfo { path: path.to_string(), kind, value, stale, readers, reads, runs, computed_at });
         }
         out.sort_by(|a, b| a.path.cmp(&b.path));
         out
@@ -1864,7 +1994,17 @@ pub struct SignalInfo {
     /// A computed signal that was not read since its inputs changed.
     pub stale: bool,
     pub readers: Vec<SignalReader>,
+    /// What a computed signal reads (empty for others).
+    pub reads: Vec<String>,
+    /// How often a computed signal was computed, and the UI time
+    /// (`Ui::now`, at the flush before) of the last time.
+    pub runs: u32,
+    pub computed_at: Option<f64>,
 }
+
+#[path = "signal_tools.rs"]
+mod tools;
+pub use tools::{BindingInfo, BindingKind, SignalLogState, SignalWrite, WriteSource};
 
 #[cfg(test)]
 #[path = "signal_tests.rs"]
