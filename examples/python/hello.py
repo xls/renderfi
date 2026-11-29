@@ -10,6 +10,7 @@ root = os.path.join(os.path.dirname(__file__), "..", "..")
 sys.path.insert(0, os.path.join(root, "bindings", "python"))
 import renderfi as rf  # noqa: E402
 
+# region: readme
 lib_name = {"darwin": "librenderfi_c.dylib", "win32": "renderfi_c.dll"}.get(sys.platform, "librenderfi_c.so")
 lib = rf.load(os.path.join(root, "target", "release", lib_name))
 
@@ -36,6 +37,7 @@ out = os.path.join(root, "out", "hello_python.png")
 os.makedirs(os.path.join(root, "out"), exist_ok=True)
 ui.render_to_image(rf.RfRenderToImageInfo(path=out, width=640, height=200))  # PNG: from the extension
 print("wrote", out)
+# endregion
 
 # no path: the bytes come back (valid until the next render_to_image)
 try:
