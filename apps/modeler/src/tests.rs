@@ -1631,3 +1631,155 @@ fn the_material_extras_live_inside_the_material_category() {
     assert!((height(&t, cat_body) - open_height).abs() < 1.0);
     assert!(t.ui.screen_rect(extras).unwrap().y >= t.ui.screen_rect(alpha).unwrap().y);
 }
+
+/// The ids of the views on screen, and their rectangles.
+fn on_screen(t: &T) -> Vec<(&'static str, renderfi::Rect)> {
+    crate::layouts::VIEW_IDS
+        .iter()
+        .filter_map(|&id| t.ui.screen_rect(t.view(id)).filter(|r| r.width > 1.0 && r.height > 1.0).map(|r| (id, r)))
+        .collect()
+}
+
+#[test]
+fn each_layout_shows_the_right_views_in_the_right_sizes() {
+    let mut t = T::new();
+    let grid = t.ui.screen_rect(t.view("views-grid")).unwrap();
+    let near = |a: f32, b: f32| (a - b).abs() < 1.5;
+    // Four is the start: a 2x2 grid
+    let four = on_screen(&t);
+    assert_eq!(four.len(), 4);
+    for (_, r) in &four {
+        assert!(near(r.width, (grid.width - 2.0) / 2.0) && near(r.height, (grid.height - 2.0) / 2.0), "{r:?} in {grid:?}");
+    }
+    // Single: the active view (the perspective one) fills the grid
+    t.choose("view.layout.single");
+    let one = on_screen(&t);
+    assert_eq!(one.len(), 1);
+    assert_eq!(one[0].0, "view-persp");
+    assert!(near(one[0].1.width, grid.width) && near(one[0].1.height, grid.height));
+    // two side by side
+    t.choose("view.layout.two-h");
+    let two = on_screen(&t);
+    assert_eq!(two.len(), 2);
+    for (_, r) in &two {
+        assert!(near(r.width, (grid.width - 2.0) / 2.0) && near(r.height, grid.height), "{r:?}");
+    }
+    assert!(two[0].1.x < two[1].1.x && near(two[0].1.y, two[1].1.y));
+    // two stacked
+    t.choose("view.layout.two-v");
+    let two = on_screen(&t);
+    assert_eq!(two.len(), 2);
+    for (_, r) in &two {
+        assert!(near(r.width, grid.width) && near(r.height, (grid.height - 2.0) / 2.0), "{r:?}");
+    }
+    assert!(two[0].1.y < two[1].1.y && near(two[0].1.x, two[1].1.x));
+    // three: one big on the left (two thirds wide, full height), two small
+    t.choose("view.layout.three");
+    let three = on_screen(&t);
+    assert_eq!(three.len(), 3);
+    let big = three.iter().find(|(_, r)| r.height > grid.height - 2.0).expect("one tall view").1;
+    assert!(near(big.height, grid.height) && near(big.width, (grid.width - 2.0) * 2.0 / 3.0), "{big:?}");
+    let small: Vec<_> = three.iter().filter(|(_, r)| r.height < grid.height - 2.0).collect();
+    assert_eq!(small.len(), 2);
+    for (_, r) in small {
+        assert!(near(r.width, (grid.width - 2.0) / 3.0) && near(r.height, (grid.height - 2.0) / 2.0), "{r:?}");
+        assert!(r.x > big.x + big.width);
+    }
+    // the panel's select does the same as the menu
+    let select = t.ui.find("layout-select").unwrap();
+    rf_widgets::select::set_value(&mut t.ui, select, "four").unwrap();
+    let a = renderfi::Action { name: "view.layout".into(), event: "change", node: select, target: select, ..Default::default() };
+    t.actions(vec![a]);
+    assert_eq!(on_screen(&t).len(), 4);
+    let item = t.menu_item("view.layout.four");
+    assert!(rf_widgets::check::checked(&t.ui, item));
+    assert!(!rf_widgets::check::checked(&t.ui, t.menu_item("view.layout.three")));
+}
+
+#[test]
+fn a_type_dropdown_picks_the_view_of_its_place() {
+    let mut t = T::new();
+    t.choose("view.layout.two-h");
+    let before: Vec<_> = on_screen(&t).iter().map(|(id, _)| *id).collect();
+    assert_eq!(before.len(), 2);
+    let hidden = crate::layouts::VIEW_IDS.iter().find(|id| !before.contains(id)).unwrap();
+    let from = t.view(before[1]);
+    let dropdown = t.ui.find_by_class("view-type").into_iter().find(|&n| t.ui.context().tree().is_ancestor(from, n)).unwrap();
+    // choose the hidden view in the place of the second one
+    let ty = crate::layouts::VIEW_TYPES[crate::layouts::VIEW_IDS.iter().position(|id| id == hidden).unwrap()];
+    rf_widgets::select::set_value(&mut t.ui, dropdown, ty).unwrap();
+    let a = renderfi::Action { name: "view.type".into(), event: "change", node: dropdown, target: dropdown, ..Default::default() };
+    t.actions(vec![a]);
+    let after: Vec<_> = on_screen(&t).iter().map(|(id, _)| *id).collect();
+    assert_eq!(after.len(), 2);
+    assert!(after.contains(hidden) && !after.contains(&before[1]));
+}
+
+#[test]
+fn ctrl_space_over_a_view_maximizes_it_and_goes_back() {
+    let mut t = T::new();
+    t.choose("view.layout.three");
+    let before = on_screen(&t);
+    let target = before[1].0;
+    let at = t.part(target, 0.5, 0.5);
+    t.move_to(at);
+    assert!(t.app.toggle_maximize_view(&mut t.ui, true));
+    t.frame();
+    let one = on_screen(&t);
+    assert_eq!(one.len(), 1);
+    assert_eq!(one[0].0, target);
+    let grid = t.ui.screen_rect(t.view("views-grid")).unwrap();
+    assert!((one[0].1.width - grid.width).abs() < 1.5 && (one[0].1.height - grid.height).abs() < 1.5);
+    // the same key again: the layout from before, with the same views in the same places
+    let at = t.part(target, 0.5, 0.5);
+    t.move_to(at);
+    assert!(t.app.toggle_maximize_view(&mut t.ui, true));
+    t.frame();
+    let back = on_screen(&t);
+    assert_eq!(back.iter().map(|(id, _)| *id).collect::<Vec<_>>(), before.iter().map(|(id, _)| *id).collect::<Vec<_>>());
+    for ((_, a), (_, b)) in back.iter().zip(&before) {
+        assert!((a.x - b.x).abs() < 1.0 && (a.width - b.width).abs() < 1.0 && (a.height - b.height).abs() < 1.0);
+    }
+    // the menu item does it too, for the active view
+    t.choose("view.maximize");
+    assert_eq!(on_screen(&t).len(), 1);
+    t.choose("view.maximize");
+    assert_eq!(on_screen(&t).len(), 3);
+    // the pointer over the menu bar: no view is meant
+    t.move_to((200.0, 10.0));
+    assert!(!t.app.toggle_maximize_view(&mut t.ui, true));
+}
+
+#[test]
+fn hidden_views_keep_their_cameras_and_are_not_drawn() {
+    let mut t = T::new();
+    // an own camera for the Front view
+    let front = t.view("view-front");
+    t.ui.with_native::<Viewport, _>(front, |v, _| v.cam.distance = 17.5);
+    let cam = t.cam("view-front");
+    t.frame();
+    let drawn = |t: &T, name: &str| t.app.views.scenes.get(name).copied().unwrap_or(0);
+    // the layout hides the Front view: the document changes, only the shown view draws
+    t.choose("view.layout.single");
+    t.frame();
+    let (persp, top, front_n) = (drawn(&t, "view-persp-3d"), drawn(&t, "view-top-3d"), drawn(&t, "view-front-3d"));
+    t.doc().add(doc::Primitive::Cube);
+    t.frame();
+    assert!(drawn(&t, "view-persp-3d") > persp, "the shown view draws the change");
+    assert_eq!(drawn(&t, "view-top-3d"), top, "a hidden view is not drawn");
+    assert_eq!(drawn(&t, "view-front-3d"), front_n, "a hidden view is not drawn");
+    assert!(t.ui.has_class(front, "hidden"));
+    assert!(t.ui.screen_rect(front).is_none_or(|r| r.width < 1.0 || r.height < 1.0));
+    // shown again: the same camera, and it draws the changed document
+    t.choose("view.layout.four");
+    t.frame();
+    assert_eq!(t.cam("view-front"), cam);
+    assert!(drawn(&t, "view-front-3d") > front_n, "it catches up when shown");
+    // a view that is maximized and goes back keeps its camera too
+    let at = t.part("view-front", 0.5, 0.5);
+    t.move_to(at);
+    assert!(t.app.toggle_maximize_view(&mut t.ui, true));
+    t.frame();
+    assert_eq!(t.cam("view-front"), cam);
+    assert_eq!(on_screen(&t).len(), 1);
+}

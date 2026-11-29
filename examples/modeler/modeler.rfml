@@ -62,6 +62,15 @@
       <menu-item on-click="view.top" shortcut="Alt+7" text-key="view.top">Top</menu-item>
       <menu-item on-click="view.ortho" shortcut="Alt+5" text-key="view.ortho">Perspective or Orthographic</menu-item>
       <menu-item on-click="view.frame-all" shortcut="Home" text-key="view.frame-all">Frame All</menu-item>
+      <menu-separator/>
+      <!-- the layout of the views: the check mark is the chosen one -->
+      <menu-item id="layout-single" on-click="view.layout.single" text-key="view.layout.single">Layout: Single</menu-item>
+      <menu-item id="layout-two-h" on-click="view.layout.two-h" text-key="view.layout.two-h">Layout: Two Side by Side</menu-item>
+      <menu-item id="layout-two-v" on-click="view.layout.two-v" text-key="view.layout.two-v">Layout: Two Stacked</menu-item>
+      <menu-item id="layout-three" on-click="view.layout.three" text-key="view.layout.three">Layout: Three</menu-item>
+      <menu-item id="layout-four" on-click="view.layout.four" text-key="view.layout.four">Layout: Four</menu-item>
+      <menu-item on-click="view.maximize" shortcut="Ctrl+Space" text-key="view.maximize">Toggle Maximize View</menu-item>
+      <menu-separator/>
       <menu-item on-click="view.focus-selection" shortcut="F" text-key="view.focus-selection">Focus on the Selection</menu-item>
       <menu-item on-click="view.fly" shortcut="Shift+F" text-key="view.fly">Fly (W A S D, Esc ends)</menu-item>
       <menu-separator/>
@@ -144,37 +153,27 @@
 
         <dock-area>
           <dock-panel id="viewport" class="views" title="Viewport" title-key="panel.viewport">
-            <box class="views-row">
-              <!-- a native widget of the app (apps/modeler/src/viewport.rs) -->
-              <viewport-3d class="view" id="view-top" view="top">
-                <box class="view-title">
-                  <text class="name" text-key="view.top">Top</text>
-                  <select class="view-shading" value="solid" on-change="view.shading" tooltip="Viewport shading (Z)" tooltip-key="tip.shading">
-                    <option value="wire" text-key="shading.wire">Wireframe</option>
-                    <option value="solid" text-key="shading.solid">Solid</option>
-                    <option value="material" text-key="shading.material">Material</option>
-                    <option value="xray" text-key="shading.xray">X-Ray</option>
-                  </select>
-                </box>
-              </viewport-3d>
-              <!-- a native widget of the app (apps/modeler/src/viewport.rs) -->
-              <viewport-3d class="view" id="view-front" view="front">
-                <box class="view-title">
-                  <text class="name" text-key="view.front">Front</text>
-                  <select class="view-shading" value="solid" on-change="view.shading" tooltip="Viewport shading (Z)" tooltip-key="tip.shading">
-                    <option value="wire" text-key="shading.wire">Wireframe</option>
-                    <option value="solid" text-key="shading.solid">Solid</option>
-                    <option value="material" text-key="shading.material">Material</option>
-                    <option value="xray" text-key="shading.xray">X-Ray</option>
-                  </select>
-                </box>
-              </viewport-3d>
+            <!-- the layout of the views: a select here and View > Layout (apps/modeler/src/layouts.rs) -->
+            <box class="views-bar">
+              <select id="layout-select" class="layout-select" value="four" on-change="view.layout" tooltip="How many views, and where" tooltip-key="tip.layout">
+                <option value="single" text-key="layout.single">Single</option>
+                <option value="two-h" text-key="layout.two-h">Two side by side</option>
+                <option value="two-v" text-key="layout.two-v">Two stacked</option>
+                <option value="three" text-key="layout.three">Three</option>
+                <option value="four" text-key="layout.four">Four</option>
+              </select>
             </box>
-            <box class="views-row">
+            <!-- a CSS grid: the layout class of the grid and the slot class of each view place the views -->
+            <box id="views-grid" class="views-grid layout-four">
               <!-- a native widget of the app (apps/modeler/src/viewport.rs) -->
-              <viewport-3d class="view" id="view-right" view="right">
+              <viewport-3d class="view slot-1" id="view-top" view="top">
                 <box class="view-title">
-                  <text class="name" text-key="view.right">Right</text>
+                  <select class="view-type" value="top" on-change="view.type" tooltip="Which view this place shows" tooltip-key="tip.view-type">
+                    <option value="top" text-key="view.top">Top</option>
+                    <option value="front" text-key="view.front">Front</option>
+                    <option value="right" text-key="view.right">Right</option>
+                    <option value="persp" text-key="view.persp">Perspective</option>
+                  </select>
                   <select class="view-shading" value="solid" on-change="view.shading" tooltip="Viewport shading (Z)" tooltip-key="tip.shading">
                     <option value="wire" text-key="shading.wire">Wireframe</option>
                     <option value="solid" text-key="shading.solid">Solid</option>
@@ -184,9 +183,48 @@
                 </box>
               </viewport-3d>
               <!-- a native widget of the app (apps/modeler/src/viewport.rs) -->
-              <viewport-3d class="view active" id="view-persp" view="persp">
+              <viewport-3d class="view slot-2" id="view-front" view="front">
                 <box class="view-title">
-                  <text class="name" text-key="view.persp">Perspective</text>
+                  <select class="view-type" value="front" on-change="view.type" tooltip="Which view this place shows" tooltip-key="tip.view-type">
+                    <option value="top" text-key="view.top">Top</option>
+                    <option value="front" text-key="view.front">Front</option>
+                    <option value="right" text-key="view.right">Right</option>
+                    <option value="persp" text-key="view.persp">Perspective</option>
+                  </select>
+                  <select class="view-shading" value="solid" on-change="view.shading" tooltip="Viewport shading (Z)" tooltip-key="tip.shading">
+                    <option value="wire" text-key="shading.wire">Wireframe</option>
+                    <option value="solid" text-key="shading.solid">Solid</option>
+                    <option value="material" text-key="shading.material">Material</option>
+                    <option value="xray" text-key="shading.xray">X-Ray</option>
+                  </select>
+                </box>
+              </viewport-3d>
+              <!-- a native widget of the app (apps/modeler/src/viewport.rs) -->
+              <viewport-3d class="view slot-3" id="view-right" view="right">
+                <box class="view-title">
+                  <select class="view-type" value="right" on-change="view.type" tooltip="Which view this place shows" tooltip-key="tip.view-type">
+                    <option value="top" text-key="view.top">Top</option>
+                    <option value="front" text-key="view.front">Front</option>
+                    <option value="right" text-key="view.right">Right</option>
+                    <option value="persp" text-key="view.persp">Perspective</option>
+                  </select>
+                  <select class="view-shading" value="solid" on-change="view.shading" tooltip="Viewport shading (Z)" tooltip-key="tip.shading">
+                    <option value="wire" text-key="shading.wire">Wireframe</option>
+                    <option value="solid" text-key="shading.solid">Solid</option>
+                    <option value="material" text-key="shading.material">Material</option>
+                    <option value="xray" text-key="shading.xray">X-Ray</option>
+                  </select>
+                </box>
+              </viewport-3d>
+              <!-- a native widget of the app (apps/modeler/src/viewport.rs) -->
+              <viewport-3d class="view slot-4 active" id="view-persp" view="persp">
+                <box class="view-title">
+                  <select class="view-type" value="persp" on-change="view.type" tooltip="Which view this place shows" tooltip-key="tip.view-type">
+                    <option value="top" text-key="view.top">Top</option>
+                    <option value="front" text-key="view.front">Front</option>
+                    <option value="right" text-key="view.right">Right</option>
+                    <option value="persp" text-key="view.persp">Perspective</option>
+                  </select>
                   <select class="view-shading" value="solid" on-change="view.shading" tooltip="Viewport shading (Z)" tooltip-key="tip.shading">
                     <option value="wire" text-key="shading.wire">Wireframe</option>
                     <option value="solid" text-key="shading.solid">Solid</option>

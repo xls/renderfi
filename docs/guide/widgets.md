@@ -1230,6 +1230,8 @@ An inspector: the properties of the selected objects as rows of labels and edito
 | `Field::vec2`, `vec3`, `vec4` | a row of number fields; `.labels(&["X", "Y", "Z"])` | `PropValue::Vec2`, `Vec3`, `Vec4` |
 | `Field::group(id, label, fields)`, `Field::array(id, label, len, item)` | a row with a twirl; its fields are under it | none |
 
+**Your own content in a category.** `Category::new(..).slot("node-id")` names a node of your markup. The grid moves that node into the category's body, after the rows. It opens and closes with the category (it is hidden while the category is closed). Put the node beside the grid in the markup, not inside it: the grid makes its own nodes again when it gets a new schema, and it keeps your node safe.
+
 | option | meaning |
 |---|---|
 | `.range(min, max)`, `.step(s)`, `.precision(digits)`, `.unit(" m")` | for numbers (each number of a vector) |

@@ -13,6 +13,7 @@ Run the app with `cargo run --release -p modeler`. The head comment of `apps/mod
 | `views.rs` | fills the pictures of the views: a GPU render target, or CPU pixels |
 | `shading.rs` | the shading modes as draws of a `Scene3d` |
 | `gizmo.rs` | the move, rotate and scale handles: hit test, drag, paint |
+| `layouts.rs` | which of the four views are shown and where: Single, Two side by side, Two stacked, Three, Four |
 | `nav.rs` | the camera of a view: orbit, pan, zoom, axis views, fly |
 | `doc.rs` | the document all views share: scene, selection, undo by snapshot, draw caches, picking |
 | `history.rs` | the undo stack (`rf-app-kit`) |
@@ -136,9 +137,10 @@ The app fills the picture. `Views::update` runs once per turn of the loop, befor
     /// frame is needed).
     pub fn update<R: RenderTargets>(&mut self, ui: &mut Ui, scale: f32, mut gpu: Option<&mut R>) -> bool {
         let mut changed = false;
-        for node in Views::nodes(ui) {
+        for node in Views::shown(ui) {
             let Some(Some((name, width, height, scene))) = ui.with_native::<Viewport, _>(node, |view, cx| view.take_scene(cx, scale)) else { continue };
             changed = true;
+            *self.scenes.entry(name.clone()).or_default() += 1;
             match gpu.as_deref_mut() {
                 Some(gpu) => {
                     // the image shows the target; the GPU makes its texture
@@ -161,9 +163,21 @@ The app fills the picture. `Views::update` runs once per turn of the loop, befor
     }
 ```
 
+A view that is not shown (see the next section) is not asked at all.
+
 So a view draws again only when its own input changed. An orbit in one view draws one view. An edit of the document draws all four. An idle app draws nothing.
 
 The widget shows the picture with one `Painter::image` call. The name of the image is the node's id plus `-3d`.
+
+### Layouts of the views
+
+The Viewport panel has one, two, three or four views. The four `<viewport-3d>` widgets always exist, each with its own camera. A layout (`layouts.rs`) only says which of them are shown and in which place:
+
+- The markup puts the views in one CSS grid, `#views-grid`. The grid has a class (`layout-single`, `layout-two-h`, `layout-two-v`, `layout-three`, `layout-four`) that sets the tracks. Each view has a class `slot-1` to `slot-4` that sets its place. The CSS is in `examples/modeler/modeler.css`.
+- A view that is not shown has the class `hidden` (`display: none`). It is not laid out, not painted, and `Views::shown` leaves it out, so it gets no `take_scene` call and no draw. Its camera stays in the widget, so it comes back as it was. When it is shown again, it draws once if the document or its size changed.
+- Choose the layout with View > Layout (the check mark shows the current one) or with the select in the panel header. Each view has a type select (Top, Front, Right, Perspective) in its title. Choosing a type puts that view into this place: a view that is shown elsewhere swaps places. In the Single layout the select picks the view that is shown.
+- Ctrl+Space over a view makes it the only view. Ctrl+Space again (or View > Toggle Maximize View) brings back the layout from before. With the pointer over another panel, Ctrl+Space maximizes that panel, as before.
+- The layout is not part of the document and not an undo step. The modeler keeps no saved UI state, so the layout is not saved.
 
 ### Overlays
 
@@ -267,7 +281,7 @@ So the app routes the keys. It finds the view under the pointer and calls a meth
     /// The 3D view under the pointer.
     fn view_at(&self, ui: &Ui) -> Option<NodeId> {
         let (x, y) = self.pointer;
-        views::Views::nodes(ui).into_iter().find(|&n| ui.screen_rect(n).is_some_and(|r| x >= r.x && y >= r.y && x < r.x + r.width && y < r.y + r.height))
+        views::Views::shown(ui).into_iter().find(|&n| ui.screen_rect(n).is_some_and(|r| x >= r.x && y >= r.y && x < r.x + r.width && y < r.y + r.height))
     }
 
     /// Run `f` on a view's widget: `node`, else the view under the
@@ -632,7 +646,7 @@ The app sends the reads and hands out the answers, once per turn of the loop, be
 ```rust
 // from: apps/modeler/src/views.rs#views-pick
     pub fn pick<R: RenderTargets>(&mut self, ui: &mut Ui, scale: f32, gpu: &mut R) -> bool {
-        let nodes = Views::nodes(ui);
+        let nodes = Views::shown(ui);
         for read in gpu.take_target_pixels() {
             for &node in &nodes {
                 if ui.with_native::<Viewport, _>(node, |view, cx| view.id_result(cx, read.ticket, &read.pixels)) == Some(true) {
@@ -965,7 +979,7 @@ A bezier handle keeps its slope but not its length: glTF has tangents, not handl
 
 The bar above the timeline chooses the animation, adds, duplicates, renames and deletes one (each one undo step), plays and pauses (Space), stops, loops, sets the speed, the frame rate and the range, inserts keys on the selected objects (I in object mode, K, or the button) and has Auto Key: a finished move, turn or scale puts keys at the current frame. Playback follows the wall clock: the frame is the start frame plus the time since Play times the frame rate and the speed, so a slow frame skips frames instead of slowing down. The frame rate is a select (23.976, 24, 25, 29.97, 30, 48, 50, 60) and a number field for any other value. Key times are in seconds, so a new rate changes only the frame numbers: the ruler, the range and the current frame are shown again at the same seconds, and the animation plays as fast as before. It is one undo step. Opening a file frames all views (`Viewport::frame_all`): the camera keeps its direction and fits the box around all visible objects, the bounding sphere in a perspective view and the box in the width and height of an orthographic view. Home and View > Frame All do the same; F frames the selection. The camera is not part of the document, so framing is not an undo step.
 
-The Properties panel has a Material section for the active object: a select with the scene's materials (a pick is one undo step), the five map thumbnails with their image names, the color, metallic, roughness, emissive and alpha mode (the same scene material the Materials tab edits) and an Edit in Materials button that opens that tab with this material.
+The Properties panel has a Material category for the active object. Its rows are fields of the schema. The select, the thumbnails and the button are markup beside the grid, and `Category::slot("prop-mat")` makes the grid move that node into the category, after the rows, so it opens and closes with the category. The section has: a select with the scene's materials (a pick is one undo step), the five map thumbnails with their image names, the color, metallic, roughness, emissive and alpha mode (the same scene material the Materials tab edits) and an Edit in Materials button that opens that tab with this material.
 
 **Skins** are bent on the CPU (`Doc::ensure_pose`): when the joint matrices change, the draw meshes of the object are made again from the rest meshes, with one blended matrix per vertex. Nothing is done while the pose stays the same. Picking with the BVH uses the rest pose; the id picture on the GPU uses the bent mesh.
 
