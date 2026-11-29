@@ -6,9 +6,9 @@ license.workspace = true
 description = "A Language Server Protocol client for the renderfi code editor, and a language server for RFML markup and CSS (no dependencies outside the workspace)"
 
 [features]
-# The program `rfml-language-server` answers from a UI with every widget
-# of rf-widgets and every image decoder: `cargo install --path
-# crates/rf-lsp --features widgets`.
+# Every widget of rf-widgets and every image decoder (the tests use them).
+# The program `rfml-language-server` is the package in server/: it also
+# loads plugins, through the C library.
 widgets = ["rf-widgets/default", "renderfi/default"]
 
 [dependencies]
@@ -18,14 +18,6 @@ rf-widgets = { path = "../rf-widgets", default-features = false, features = ["co
 rf-syntax = { path = "../rf-syntax" }
 # The provider the language server answers from (`serve`).
 rf-complete = { path = "../rf-complete" }
-
-# The language server for RFML and CSS, on stdin and stdout.
-[[bin]]
-name = "rfml-language-server"
-path = "server/main.rs"
-required-features = ["widgets"]
-test = false
-doc = false
 
 # A fake language server that answers from a script, for the tests. It is
 # a binary so the tests can start it as a child process, as a real server.
@@ -40,5 +32,5 @@ doc = false
 renderfi = { path = "../renderfi" }
 rf-widgets = { path = "../rf-widgets" }
 rf-testkit = { path = "../rf-testkit" }
-# The tests build the language server program too.
+# The tests use every widget.
 rf-lsp = { path = ".", features = ["widgets"] }

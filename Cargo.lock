@@ -620,6 +620,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "rfml-language-server"
+version = "0.1.0"
+dependencies = [
+ "renderfi",
+ "rf-capi",
+ "rf-lsp",
+ "rf-util",
+]
+
+[[package]]
 name = "showcase"
 version = "0.1.0"
 dependencies = [
