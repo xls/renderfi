@@ -347,13 +347,23 @@ pub fn object(scene: &mut Scene3d, parts: &Parts, model: Mat4, look: &ViewLook, 
                 _ if look.matcap => (Shade::Matcap, SOLID, 0.0),
                 _ => (Shade::Studio, SOLID, 0.25),
             };
-            let style = DrawStyle { shade, specular, ..DrawStyle::default() };
-            match surface.texture.filter(|_| look.shading == Shading::Material) {
-                Some(texture) => scene.draw_textured(parts.solid, model, color, style, texture),
-                None => scene.draw(parts.solid, model, color, style),
+            let material = look.shading == Shading::Material;
+            let mut style = DrawStyle { shade, specular, ..DrawStyle::default() };
+            if material && surface.blend {
+                style.depth_write = false;
             }
-            // the inside of an open mesh, tinted
-            scene.draw(parts.solid, model, BACK_FACE, DrawStyle { cull: Cull::Front, ..DrawStyle::flat() });
+            if material && surface.double_sided {
+                style.cull = Cull::None;
+            }
+            match (surface.material.filter(|_| material), surface.texture.filter(|_| material)) {
+                (Some(m), _) => scene.draw_material(parts.solid, model, style, m),
+                (None, Some(texture)) => scene.draw_textured(parts.solid, model, color, style, texture),
+                (None, None) => scene.draw(parts.solid, model, color, style),
+            }
+            if !(material && surface.double_sided) {
+                // the inside of an open mesh, tinted
+                scene.draw(parts.solid, model, BACK_FACE, DrawStyle { cull: Cull::Front, ..DrawStyle::flat() });
+            }
         }
         Shading::Xray => {
             scene.draw(parts.solid, model, with_alpha(SOLID, 0x59), DrawStyle { shade: Shade::Studio, cull: Cull::None, depth_write: false, ..DrawStyle::default() });
@@ -367,7 +377,7 @@ pub fn object(scene: &mut Scene3d, parts: &Parts, model: Mat4, look: &ViewLook, 
 |---|---|
 | Wireframe | the edges as lines. With "hidden line": first the faces in the background color, so they hide the edges behind them |
 | Solid | the faces in one neutral color with `Shade::Studio` (or `Shade::Matcap`), then the back faces in a tint, so the inside of an open mesh shows |
-| Material | the same draws with the material's base color, highlight and base color texture (`draw_textured`). The scene's light is fixed in the world |
+| Material | the object's glTF material as an `rf_render::scene3d::Material3d` (`draw_material`): lit per pixel in linear light with the base color, metallic-roughness, normal, occlusion and emissive maps, their samplers, alpha mask or blend and double-sided. See-through objects are drawn after the others. The scene's light is fixed in the world. The CPU and Vulkan draw the maps; Direct3D 12 and Metal draw the base color factor only |
 | X-ray | the faces see-through (both sides, no depth write), then all edges with the depth test off |
 | a selected or hovered object (Solid, Material) | first the outline: the outline mesh with `Cull::Front`, `inflate` of 2 pixels and one flat color |
 | edit mode | the selected faces, the edges, the face normals and one dot per vertex, over the object |
@@ -798,10 +808,26 @@ Each holder takes the lock for a short time:
 // from: apps/modeler/src/main.rs#app-sync
     /// Finished edits go to the undo stack, and the panels show the document.
     fn sync(&mut self, ui: &mut Ui, widgets: &mut Widgets) {
+        self.autokey_steps();
         self.history.take_doc_steps(&self.doc);
         let mut doc = lock(&self.doc);
+        self.materials.sync(ui, widgets, &doc);
         if self.panels.sync(ui, widgets, &doc) {
             doc.trim_caches();
+        }
+    }
+
+    /// Auto Key: a finished move, turn or scale puts keys at the current
+    /// frame on the selected objects (its own undo step, after the move).
+    fn autokey_steps(&mut self) {
+        if !self.autokey {
+            return;
+        }
+        let mut doc = lock(&self.doc);
+        let moved = doc.outbox.iter().any(|s| matches!(s.label, "undo.move" | "undo.rotate" | "undo.scale" | "undo.transform"));
+        if moved && doc.state.mode == doc::Mode::Object {
+            let frame = self.playhead;
+            anim::insert_keys(&mut doc, frame);
         }
     }
 ```

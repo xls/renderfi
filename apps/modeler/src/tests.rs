@@ -1142,12 +1142,34 @@ fn gltf_textures_show_in_the_material_view() {
     // body shows the first column, red at the top and blue at the bottom
     let shot = Shot::take(&mut t, "view-front", Shading::Material);
     let [r, g, b] = shot.rgb(Vec3::new(-0.375, 1.5, 0.0));
-    assert!(r > 120 && g < 60 && b < 60, "red: {r} {g} {b}");
+    // (the material gives off a little light of its own: emissive 0.1)
+    assert!(r > g + 80 && r > b + 80, "red: {r} {g} {b}");
     let [r, g, b] = shot.rgb(Vec3::new(-0.375, 0.5, 0.0));
-    assert!(b > 120 && r < 60 && g < 60, "blue: {r} {g} {b}");
+    assert!(b > r + 80 && b > g + 80, "blue: {r} {g} {b}");
     // u 0.375 is the second column: green at the top
     let [r, g, b] = shot.rgb(Vec3::new(-0.125, 1.5, 0.0));
-    assert!(g > 120 && r < 60 && b < 60, "green: {r} {g} {b}");
+    assert!(g > r + 80 && g > b + 80, "green: {r} {g} {b}");
+    // the sampler is used (NEAREST): near the line between the red and
+    // the green texel a pixel is one of them, not a mix of both
+    let [r, g, _] = shot.rgb(Vec3::new(-0.252, 1.5, 0.0));
+    assert!(r.abs_diff(g) > 80, "one texel, not a mix: {r} {g}");
+    // an emissive map adds its colors even where little light falls
+    let body = object(&t, "Body");
+    {
+        let mut d = t.doc();
+        let m = d.scene().object_material(body).clone();
+        let painted = d.scene().materials.iter().position(|x| *x == m).unwrap();
+        let map = m.base_map;
+        d.edit("undo.material", |d| {
+            let mat = &mut d.state.scene.materials[painted];
+            mat.base_color = [0.0, 0.0, 0.0, 1.0];
+            mat.emissive = [1.0; 3];
+            mat.emissive_map = map;
+        });
+    }
+    let glow = Shot::take(&mut t, "view-front", Shading::Material);
+    let [r, g, b] = glow.rgb(Vec3::new(-0.375, 0.5, 0.0));
+    assert!(b > 200 && r < 40 && g < 40, "blue light: {r} {g} {b}");
     // the Solid mode has no textures: one gray
     let solid = Shot::take(&mut t, "view-front", Shading::Solid);
     let [r, g, b] = solid.rgb(Vec3::new(-0.375, 1.5, 0.0));

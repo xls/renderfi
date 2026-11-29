@@ -19,7 +19,7 @@
 use crate::gizmo::{Delta, Frame, Snap};
 use crate::nav::NavPreset;
 use crate::shading::{self, EditParts, Parts};
-use rf_render::scene3d::{Scene3d, Texture3d};
+use rf_render::scene3d::{AlphaMode3d, Material3d, Scene3d, Texture3d};
 use mesh::pick::{self, PickTarget, View};
 use mesh::tools::{self, MergeAt};
 use mesh::{Aabb, AlphaMode, Bvh, Mat4, Material, Object, ObjectId, PolyMesh, Quat, Sampler, Scene, SelectMode, Selection, UvTransform, Vec3};
@@ -249,6 +249,8 @@ pub struct Look {
     pub specular: f32,
     /// The base color map.
     pub texture: Option<Arc<Texture3d>>,
+    /// The whole material with its maps, for renderers that light per pixel.
+    pub material: Arc<Material3d>,
     /// See-through (alpha mode blend): drawn without depth writes.
     pub blend: bool,
     /// Both sides are drawn.
@@ -314,6 +316,10 @@ pub struct Doc {
     /// The scene's textures as the renderers take them, by the image's
     /// pointer and the sampler.
     textures: HashMap<(usize, Sampler), Arc<Texture3d>>,
+    /// The scene's materials as the renderers take them, by index (the
+    /// default material: `usize::MAX`), with the material and the image
+    /// pointers they were made from.
+    materials3d: HashMap<usize, (Material, [usize; 5], Arc<Material3d>)>,
 }
 
 /// What the numbers of an id picture stand for (see `Doc::id_scene`).
@@ -372,6 +378,7 @@ impl Doc {
             sel_rev: 0,
             caches: HashMap::new(),
             textures: HashMap::new(),
+            materials3d: HashMap::new(),
         }
     }
 
@@ -764,6 +771,7 @@ impl Doc {
         self.caches.retain(|id, _| scene.contains(*id));
         self.mesh_rev.retain(|id, _| scene.contains(*id));
         self.textures.retain(|(ptr, _), _| scene.textures.iter().any(|t| Arc::as_ptr(t) as usize == *ptr));
+        self.materials3d.retain(|&m, _| m == usize::MAX || m < scene.materials.len());
     }
 
     /// A texture of the scene as the renderers take it, made once per
@@ -780,15 +788,53 @@ impl Doc {
 
     /// How an object looks in the Material mode.
     pub fn look(&mut self, id: ObjectId) -> Look {
-        let m = self.state.scene.object_material(id).clone();
+        let scene = &self.state.scene;
+        let index = scene.get(id).and_then(|o| o.material).filter(|&m| m < scene.materials.len());
+        let m = scene.material(index).clone();
         let texture = m.base_map.and_then(|t| self.texture3d(t.image, t.sampler));
         Look {
             color: shading::srgb_color(m.base_color),
             specular: ((1.0 - m.roughness) * (0.35 + 0.65 * m.metallic)).clamp(0.0, 1.0),
             texture,
+            material: self.material3d(index.unwrap_or(usize::MAX), &m),
             blend: m.alpha == AlphaMode::Blend,
             double_sided: m.double_sided,
         }
+    }
+
+    /// A material as the renderers take it, made again only when the
+    /// material or one of its images changed.
+    fn material3d(&mut self, key: usize, m: &Material) -> Arc<Material3d> {
+        let textures = &self.state.scene.textures;
+        let ptrs = mesh::MapSlot::ALL.map(|slot| m.map(slot).and_then(|t| textures.get(t.image)).map_or(0, |t| Arc::as_ptr(t) as usize));
+        if let Some((made_from, p, made)) = self.materials3d.get(&key)
+            && made_from == m
+            && *p == ptrs
+        {
+            return made.clone();
+        }
+        let mut map = |slot: mesh::MapSlot| m.map(slot).and_then(|t| self.texture3d(t.image, t.sampler));
+        let made = Arc::new(Material3d {
+            base_color: m.base_color,
+            base_map: map(mesh::MapSlot::BaseColor),
+            metallic: m.metallic,
+            roughness: m.roughness,
+            metallic_roughness_map: map(mesh::MapSlot::MetallicRoughness),
+            normal_map: map(mesh::MapSlot::Normal),
+            normal_scale: m.normal_scale,
+            occlusion_map: map(mesh::MapSlot::Occlusion),
+            occlusion_strength: m.occlusion_strength,
+            emissive: m.emissive,
+            emissive_map: map(mesh::MapSlot::Emissive),
+            alpha: match m.alpha {
+                AlphaMode::Opaque => AlphaMode3d::Opaque,
+                AlphaMode::Mask(c) => AlphaMode3d::Mask(c),
+                AlphaMode::Blend => AlphaMode3d::Blend,
+            },
+            double_sided: m.double_sided,
+        });
+        self.materials3d.insert(key, (m.clone(), ptrs, made.clone()));
+        made
     }
 
     /// The scene as an id picture for picking on the GPU, and what its

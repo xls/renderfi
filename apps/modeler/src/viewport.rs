@@ -251,7 +251,7 @@ impl Viewport {
     #[allow(clippy::too_many_arguments)]
     fn draw_object(&self, scene: &mut Scene3d, doc: &mut Doc, id: ObjectId, world: mesh::Mat4, mark: Mark, surface: Option<&crate::doc::Look>, look: &ViewLook) {
         let surface = match surface {
-            Some(l) => Surface { color: l.color, specular: l.specular, texture: l.texture.as_ref(), blend: l.blend, double_sided: l.double_sided },
+            Some(l) => Surface { color: l.color, specular: l.specular, texture: l.texture.as_ref(), material: Some(&l.material), blend: l.blend, double_sided: l.double_sided },
             None => Surface::plain(shading::SOLID, 0.0),
         };
         doc.with_parts(id, |parts| shading::object(scene, parts, world.0, look, mark, surface));

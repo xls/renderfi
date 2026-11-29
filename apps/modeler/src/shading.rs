@@ -12,14 +12,17 @@
 //!   edges behind them are hidden.
 //! - **Solid**: one neutral color with a light that follows the camera
 //!   (studio light) or a matcap; back faces are tinted.
-//! - **Material**: the object's base color with a key light, a fill light
-//!   and a highlight, and the environment color as ambient light.
+//! - **Material**: the object's glTF material lit per pixel
+//!   (`rf_render::scene3d::Material3d`): the base color, metallic-roughness,
+//!   normal, occlusion and emissive maps, alpha (opaque, mask, blend) and
+//!   double-sided, with a key light, a fill light and the environment
+//!   color as ambient light.
 //! - **X-ray**: see-through faces and all edges.
 //!
 //! Lines and dots are one draw call each, however many there are: the
 //! vertex shader makes them as wide as asked (see `rf_render::mesh3d`).
 
-use rf_render::scene3d::{Cull, DrawStyle, Primitive, Scene3d, Shade, Texture3d};
+use rf_render::scene3d::{Cull, DrawStyle, Material3d, Primitive, Scene3d, Shade, Texture3d, Wrap};
 use rf_render::soft3d::{IDENTITY4, Mat4, Mesh, rotate_yx};
 use std::sync::Arc;
 
@@ -212,6 +215,9 @@ pub struct Surface<'a> {
     pub specular: f32,
     /// The base color texture (multiplied with the color).
     pub texture: Option<&'a Arc<Texture3d>>,
+    /// The whole material, lit per pixel with all its maps. When it is
+    /// there, `color` and `texture` are only for renderers without it.
+    pub material: Option<&'a Arc<Material3d>>,
     /// See-through: drawn after what is behind, without depth writes.
     pub blend: bool,
     /// Both sides are drawn and lit (no tinted back faces).
@@ -221,7 +227,7 @@ pub struct Surface<'a> {
 impl Surface<'_> {
     /// A plain surface of one color.
     pub fn plain(color: u32, specular: f32) -> Surface<'static> {
-        Surface { color, specular, texture: None, blend: false, double_sided: false }
+        Surface { color, specular, texture: None, material: None, blend: false, double_sided: false }
     }
 }
 
@@ -236,8 +242,12 @@ pub fn srgb_color(c: [f32; 4]) -> u32 {
 /// A decoded image of the scene as the renderers take it. The sampler
 /// says how it repeats outside 0..1 and whether it is smoothed.
 pub fn texture3d(texture: &mesh::Texture, sampler: mesh::Sampler) -> Texture3d {
-    let _ = sampler;
-    Texture3d { width: texture.width, height: texture.height, pixels: texture.pixels.clone() }
+    let wrap = |w: mesh::Wrap| match w {
+        mesh::Wrap::Repeat => Wrap::Repeat,
+        mesh::Wrap::Clamp => Wrap::Clamp,
+        mesh::Wrap::Mirror => Wrap::Mirror,
+    };
+    Texture3d { wrap: sampler.wrap.map(wrap), nearest: sampler.nearest, ..Texture3d::new(texture.width, texture.height, texture.pixels.clone()) }
 }
 
 /// Add one object in the view's shading mode. Only the Material mode
@@ -271,9 +281,10 @@ pub fn object(scene: &mut Scene3d, parts: &Parts, model: Mat4, look: &ViewLook, 
             if material && surface.double_sided {
                 style.cull = Cull::None;
             }
-            match surface.texture.filter(|_| material) {
-                Some(texture) => scene.draw_textured(parts.solid, model, color, style, texture),
-                None => scene.draw(parts.solid, model, color, style),
+            match (surface.material.filter(|_| material), surface.texture.filter(|_| material)) {
+                (Some(m), _) => scene.draw_material(parts.solid, model, style, m),
+                (None, Some(texture)) => scene.draw_textured(parts.solid, model, color, style, texture),
+                (None, None) => scene.draw(parts.solid, model, color, style),
             }
             if !(material && surface.double_sided) {
                 // the inside of an open mesh, tinted
