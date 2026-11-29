@@ -688,8 +688,25 @@ impl Builder {
             let mut rects = std::mem::take(&mut keep.damage);
             let (mut old_runs, mut new_runs) = (Runs { runs: &keep.runs, at: 0 }, Runs { runs: &keep.new_runs, at: 0 });
             // instances `a..b` of the frame before against `x..y` of this one
+            // (nearly always every run of instances has its old pipeline)
+            let same_runs = keep.runs == keep.new_runs;
+            // the clip entries before this one have the bytes they had
+            let clips_same = changed.clips.0;
             let mut between = |a: usize, b: usize, x: usize, y: usize, rects: &mut Vec<PixelRect>| {
                 let (mut a, mut b, mut x, mut y) = (a, b.min(old.len()), x, y);
+                // The quick way, for instances at the place they had: the
+                // same bytes, with a clip entry that did not change, and
+                // the same pipeline. (Boxes, targets and layers read more:
+                // they are compared the long way.)
+                if same_runs && a == x {
+                    let quick = |o: &Instance, n: &Instance| n.clip < clips_same && !matches!(n.kind & 0xFF, KIND_TARGET | KIND_LAYER | KIND_BLUR | KIND_BOX | KIND_BOX_SHADOW) && same_bytes(o, n);
+                    while a < b && x < y && quick(&old[a], &new[x]) {
+                        (a, x) = (a + 1, x + 1);
+                    }
+                    while b == y && a < b && quick(&old[b - 1], &new[y - 1]) {
+                        (b, y) = (b - 1, y - 1);
+                    }
+                }
                 let mut same = |o: usize, n: usize| same_instance(&old[o], old_clips, &new[n], new_clips) && old_runs.of(o as u32) == new_runs.of(n as u32);
                 while a < b && x < y && same(a, x) {
                     (a, x) = (a + 1, x + 1);
@@ -701,17 +718,25 @@ impl Builder {
                 // matched with the next one of the frame before that is
                 // the same, when one is near (so a shape that came or went
                 // does not unmatch the shapes after it). The order holds.
-                while x < y {
+                // (After some in a row without a match, all the rest
+                // counts as changed: content that moved as a whole, a list
+                // that scrolls, has no matches to find.)
+                let mut misses = 0;
+                while x < y && misses < NEAR {
                     match (a..b.min(a + NEAR)).find(|&o| same(o, x)) {
                         Some(o) => {
                             old[a..o].iter().for_each(|i| add_rect(rects, touched(i, old_clips)));
-                            a = o + 1;
+                            (a, misses) = (o + 1, 0);
                         }
-                        None => add_rect(rects, touched(&new[x], new_clips)),
+                        None => {
+                            add_rect(rects, touched(&new[x], new_clips));
+                            misses += 1;
+                        }
                     }
                     x += 1;
                 }
                 old[a..b].iter().for_each(|i| add_rect(rects, touched(i, old_clips)));
+                new[x..y].iter().for_each(|i| add_rect(rects, touched(i, new_clips)));
             };
             let (mut a, mut x) = (0, 0);
             for piece in &keep.copied {
@@ -724,8 +749,7 @@ impl Builder {
             between(a, old.len(), x, new.len(), &mut rects);
             // the copied pieces: the same instances; are they drawn with the same pipelines?
             let (mut old_runs, mut new_runs) = (Runs { runs: &keep.runs, at: 0 }, Runs { runs: &keep.new_runs, at: 0 });
-            // (nearly always every run is as it was: then a piece at its old place needs no look)
-            let same_runs = keep.runs == keep.new_runs;
+            // (every run as it was: a piece at its old place needs no look)
             for piece in &keep.copied {
                 let Some(before) = piece.before.filter(|&b| !(same_runs && b == piece.instance)) else { continue };
                 let (mut k, n) = (0, piece.instances);

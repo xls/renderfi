@@ -19,6 +19,7 @@ mod common;
 mod retain_ui;
 
 use common::renderer;
+use renderfi::Input;
 use retain_ui::{H, W, change, new_ui};
 use rf_util::Rng;
 
@@ -76,4 +77,43 @@ fn kept_frames_show_the_same_pixels_as_full_frames() {
     // the test must test something: most frames change little
     assert!(partial * 3 > frames, "only {partial} of {frames} frames drew a part of the picture");
     assert!(kept_instances > 0, "no instance was kept");
+}
+
+/// The GPU side of the budget of a hover frame (the UI and the builder
+/// have `renderfi/tests/hover_budget.rs`): the pointer goes from row to
+/// row, and each frame draws, writes and records little. The test fails
+/// when a change makes a hover frame draw or write more.
+#[test]
+fn a_hover_frame_draws_and_writes_little() {
+    /// The share of the picture's pixels drawn again: two rows of the list.
+    const DRAWN: f64 = 0.06;
+    /// Bytes of instances and clip entries written to the GPU's buffers.
+    const WRITTEN: usize = 8 * 1024;
+    /// Draw calls recorded.
+    const DRAWS: usize = 12;
+    let Some(mut gpu) = renderer() else { return };
+    gpu.set_keep(true);
+    let mut ui = new_ui();
+    let mut frame = |row: usize| {
+        ui.input(Input::PointerMove { x: 100.0, y: 47.0 + 22.0 * row as f32 });
+        let (list, fonts) = ui.prepare_frame(W, H);
+        gpu.draw_offscreen(list, fonts, W as u32, H as u32, 1.0, 0xFF16_181D, false).unwrap();
+        gpu.stats()
+    };
+    // the first moves make the kept pieces and their instances
+    for row in 0..8 {
+        frame(row);
+    }
+    let mut worst = (0.0f64, 0, 0);
+    for i in 0..60 {
+        let k = i % 14;
+        let stats = frame(if k < 7 { k } else { 14 - k });
+        let drawn = stats.drawn_pixels as f64 / (W * H) as f64;
+        assert!(drawn <= DRAWN, "frame {i}: {:.1}% of the picture was drawn again, the budget is {:.1}%", drawn * 100.0, DRAWN * 100.0);
+        assert!(stats.bytes_written <= WRITTEN, "frame {i}: {} bytes were written to the buffers, the budget is {WRITTEN}", stats.bytes_written);
+        assert!(stats.draws_recorded <= DRAWS, "frame {i}: {} draw calls were recorded, the budget is {DRAWS}", stats.draws_recorded);
+        worst = (worst.0.max(drawn), worst.1.max(stats.bytes_written), worst.2.max(stats.draws_recorded));
+    }
+    println!("{}: a hover frame draws at most {:.1}% of the picture again, writes {} bytes and records {} draw calls (of {})", crate::backend::NAME, worst.0 * 100.0, worst.1, worst.2, gpu.stats().draws);
+    assert!(worst.0 > 0.0 && worst.1 > 0, "the hover changed nothing: the test tests nothing");
 }
