@@ -135,7 +135,7 @@ This page lists every variable. The list is made from one table in the code (`rf
 
 ## Variables of the scripts
 
-The shell scripts in `scripts/` read a few variables of their own. They are not read by the library:
+The scripts in `scripts/` read a few variables of their own. They are not read by the library. The Windows twins of a script (`.ps1`, `.cmd`) read the same variables:
 
 | Variable | Read by | What it does |
 |---|---|---|

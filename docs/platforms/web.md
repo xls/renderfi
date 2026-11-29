@@ -24,6 +24,14 @@ python3 scripts/serve_web.py out/web/showcase
 # open http://localhost:8000/
 ```
 
+On Windows the scripts have the same names with `.cmd` (cmd.exe) or `.ps1`
+(PowerShell), and the same arguments:
+
+```bat
+scripts\build_web.cmd showcase
+python scripts\serve_web.py out\web\showcase
+```
+
 `build_web.sh <package> [binary]` writes `out/web/<package>/`:
 
 | File | What |
@@ -36,7 +44,8 @@ python3 scripts/serve_web.py out/web/showcase
 It needs a Rust toolchain with the standard library for
 `wasm32-unknown-unknown` (`rustup target add wasm32-unknown-unknown`;
 `scripts/web_env.sh` says where the scripts look, and `RF_TOOLCHAIN_BIN`
-names one). It runs `wasm-opt -Oz` when that is installed and skips the
+names one; on Windows `scripts\web_env.ps1` and `scripts\web_env.cmd` do
+the same search and set `PATH` and `RUSTC` in the session that runs them). It runs `wasm-opt -Oz` when that is installed and skips the
 step when not. `RF_WEB_PROFILE=release` builds faster than the default
 profile `web` (the `dist` profile with `opt-level = "s"`).
 
@@ -330,6 +339,16 @@ scripts/check_web.sh          # type-check the web build
 scripts/check_web.sh clippy
 scripts/test_web.sh           # build and run the apps without a browser
 ```
+
+```bat
+rem Windows (cmd.exe; in PowerShell the .ps1 files)
+scripts\check_web.cmd
+scripts\check_web.cmd clippy
+scripts\test_web.cmd
+```
+
+In PowerShell write a `--` for cargo in quotes, because PowerShell takes a
+bare one away: `scripts\check_web.ps1 clippy '--' -D warnings`.
 
 `test_web.sh` (see `web/tests/`) runs each app in Node or Deno with a
 host of the test in the place of the page:

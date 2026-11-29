@@ -15,7 +15,8 @@ sys.path.insert(0, os.path.join(root_dir, "bindings", "python"))
 # region: py-helpers
 import renderfi as rf
 
-lib = rf.load(os.path.join(root_dir, "target", "release", "librenderfi_c.so"))  # every function has its types
+lib_name = {"darwin": "librenderfi_c.dylib", "win32": "renderfi_c.dll"}.get(sys.platform, "librenderfi_c.so")
+lib = rf.load(os.path.join(root_dir, "target", "release", lib_name))  # every function has its types
 
 def check(result):
     """Negative results are errors. rfGetLastError has the details of a parse error."""

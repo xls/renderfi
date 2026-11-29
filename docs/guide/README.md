@@ -249,6 +249,16 @@ RF_GUIDE_SYNC=1 cargo test --release -p renderfi --test guide   # after you chan
 scripts/check_guide.sh                              # build and run the C, C++ and Python code
 ```
 
+On Windows: `scripts\check_guide.cmd` (cmd.exe) or `scripts\check_guide.ps1` (PowerShell).
+
+## The scripts on Windows
+
+Each script in `scripts/` that applies on Windows has two twins with the same name, the same arguments and the same results: a `.ps1` file for PowerShell and a `.cmd` file for cmd.exe. Where this guide shows `scripts/build_c_example.sh`, run `scripts\build_c_example.cmd` or `scripts\build_c_example.ps1`. The twins find Visual Studio's compiler by themselves (`clang-cl`, else `cl`), also outside a developer prompt.
+
+When PowerShell does not allow scripts, use the `.cmd` file, or run the `.ps1` file for this one time with `powershell -ExecutionPolicy Bypass -File scripts\build_c_example.ps1`. That changes no setting.
+
+[scripts/README.md](../../scripts/README.md) lists every script with its twins, the scripts that are not for Windows, and what is different there.
+
 ## Coming soon
 
 Other work is in progress. These are **not** in this guide because they do not exist yet:

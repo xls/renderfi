@@ -40,8 +40,8 @@ Linux x86-64, 2026-11-28. The small builds use the `slim` profile
 `opt-level = "z"`, `panic = "abort"`), the modeler and the full C library
 the `dist` profile. "Resident" is the peak memory of the app in its first
 two seconds on the headless platform. `scripts/check_features.sh size`
-makes this table, and fails when hello, slim or the game HUD grows over
-its limit.
+(Windows: `scripts\check_features.cmd size`) makes this table, and fails
+when hello, slim or the game HUD grows over its limit.
 
 | build | what is in | binary | resident |
 |---|---|---|---|
@@ -291,7 +291,7 @@ is still the HUD over a scripted demo, not the game. The top of
 cargo run --release -p game-hud
 cargo run --release -p game-hud -- --shots out/game_hud   # PNGs of five scenes, no window
 cargo run --release -p game-hud -- --demo                 # the game plays itself
-scripts/build_c_example.sh game_hud
+scripts/build_c_example.sh game_hud                       # Windows: scripts\build_c_example.cmd game_hud
 ```
 
 ## The `slim` profile
@@ -339,7 +339,8 @@ the slim and the game presets, and everything. It is not part of
 `cfg(feature = ...)`. `scripts/check_features.sh size` also makes the size
 table above, and fails when hello, slim or the game HUD is over its size
 limit (the limits are at the top of the script, a little above the sizes
-in the table).
+in the table). On Windows the script is `scripts\check_features.cmd` (or
+`.ps1`); it uses the same limits, which were set for the Linux builds.
 
 `scripts/bloat.py BINARY` shows where the bytes of a program go: bytes
 per crate, generic functions with the number of copies the compiler made

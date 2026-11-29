@@ -11,7 +11,8 @@ root_dir = os.path.join(os.path.dirname(__file__), "..", "..")
 sys.path.insert(0, os.path.join(root_dir, "bindings", "python"))
 import renderfi as rf  # noqa: E402
 
-lib = rf.load(os.path.join(root_dir, "target", "release", "librenderfi_c.so"))
+lib_name = {"darwin": "librenderfi_c.dylib", "win32": "renderfi_c.dll"}.get(sys.platform, "librenderfi_c.so")
+lib = rf.load(os.path.join(root_dir, "target", "release", lib_name))
 
 
 # region: py-widget
