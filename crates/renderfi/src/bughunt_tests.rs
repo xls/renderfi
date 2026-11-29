@@ -74,6 +74,13 @@ const EXTRA_CLASSES: &[&str] = &[
 const EXTRA_PROPS: &[(&str, &[&str])] = &[
     ("transform", &["none", "translate(5px, 9px)", "rotate(15deg)", "scale(1.3)", "scale(0)", "translate(50%, 0) rotate(3deg)", "matrix(1, 0.2, 0, 1, 4, 0)", "rotateX(40deg)", "perspective(200px) rotateY(20deg)"]),
     ("transform-origin", &["center", "0 0", "100% 50%", "10px 20px"]),
+    ("translate", &["none", "5px", "10px 20%", "1px 2px 30px"]),
+    ("rotate", &["none", "15deg", "x 40deg", "1 1 0 60deg"]),
+    ("scale", &["none", "1.3", "1 2", "50%", "0"]),
+    ("isolation", &["auto", "isolate"]),
+    ("object-fit", &["fill", "contain", "cover", "none", "scale-down"]),
+    ("object-position", &["center", "left top", "20% 10px"]),
+    ("image-rendering", &["auto", "pixelated"]),
     ("opacity", &["1", "0.5", "0", "0.99"]),
     ("filter", &["none", "blur(1px)", "brightness(1.2)", "drop-shadow(1px 1px 2px #000000)", "grayscale(1) blur(2px)"]),
     ("backdrop-filter", &["none", "blur(2px)"]),

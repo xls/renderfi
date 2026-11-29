@@ -7473,18 +7473,18 @@ impl FrameState {
                                 // the newest pixels (an image can change without a new layout)
                                 kept.shows_outside(id);
                                 let p = ctx.get_set(id, atoms::SRC).and_then(Value::as_str).and_then(|s| images.get(s)).unwrap_or(p);
-                                let fit = match ctx.get(id, atoms::FIT) {
-                                    Ok(Value::Atom(a)) => ctx.atom_name(a).map(|s| s.to_string()).unwrap_or_default(),
-                                    _ => String::new(),
-                                };
+                                // CSS `object-fit` and `object-position`, else the `fit` attribute
+                                let place = ps.object.as_deref();
+                                let fit = crate::vectors::object_fit(ctx, id, place);
                                 let (nw, nh) = p.natural_size();
-                                let r = fit_rect(content, nw as f32, nh as f32, &fit);
-                                let cut = r.width > content.width + 0.01 || r.height > content.height + 0.01;
+                                let r = fit_rect(content, nw as f32, nh as f32, fit, place.unwrap_or(&style::ObjectPlace::DEFAULT));
+                                let cut = r.x < content.x - 0.01 || r.y < content.y - 0.01 || r.x + r.width > content.x + content.width + 0.01 || r.y + r.height > content.y + content.height + 0.01;
                                 if cut {
                                     dl.push_clip(content, 0.0);
                                 }
                                 // app pixels and render targets take the node's opacity too
-                                dl.image_with_opacity(snapped(r), p.clone(), op);
+                                let sampling = if l.style.text.bits & style::TextStyle::PIXELATED != 0 { rf_render::Sampling::Nearest } else { rf_render::Sampling::Smooth };
+                                dl.image_sampled(snapped(r), p.clone(), op, sampling);
                                 if cut {
                                     dl.pop_clip();
                                 }

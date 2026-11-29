@@ -33,9 +33,9 @@ The check proves that the engine takes a feature. It does not prove that every c
 
 | part | done | partial | missing | not planned: legacy |
 |---|---|---|---|---|
-| 1. CSS | 56 | 17 | 50 | 3 |
-| 2. DOM and platform APIs | 21 | 19 | 5 | 1 |
-| 3. Library patterns | 24 | 5 | 2 | 0 |
+| 1. CSS | 59 | 17 | 47 | 3 |
+| 2. DOM and platform APIs | 24 | 18 | 4 | 1 |
+| 3. Library patterns | 25 | 5 | 2 | 0 |
 | 4. Renderfi-only features | 14 | 0 | 0 | 0 |
 
 <!-- end of the summary -->
@@ -47,7 +47,7 @@ The largest missing parts for a port of a React app:
 - **No touch events**: a touch screen comes in as one pointer and as finger scrolls, so there is no multi-touch of your own; pinches and turns come as one gesture event (from the platform on macOS only for now). Gestures, `touch-action`, pointer capture and drag and drop inside the app are there.
 - **No query cache:** rf-store keeps local data with live queries, but there is no fetch cache like React Query.
 - **No video and no rich text editor** (`contenteditable`).
-- **CSS**: no anchor positioning, no `writing-mode`, no `border-image`, no `::first-line` and `::first-letter`, no counters, no `lab()`, `lch()`, `color()` and relative colors, no `light-dark()`, no `dvh` units and no `env()`, no math functions past `calc()`, `min()`, `max()` and `clamp()`, no single transform properties (`translate`, `rotate`, `scale`), no `object-fit`, no logical sizes (`inline-size`), no `-webkit-` spellings past a few aliases.
+- **CSS**: no anchor positioning, no `writing-mode`, no `border-image`, no `::first-line` and `::first-letter`, no counters, no `lab()`, `lch()`, `color()` and relative colors, no `light-dark()`, no `dvh` units and no `env()`, no math functions past `calc()`, `min()`, `max()` and `clamp()`, no logical sizes (`inline-size`), no `-webkit-` spellings past a few aliases.
 
 ## 1. CSS
 
@@ -108,12 +108,12 @@ The largest missing parts for a port of a React app:
 | `transform: rotate(10deg) scale(1.2)`, `transform: matrix(1, 0, 0, 1, 10, 10)`, `transform-origin` | the same: [Transform](guide/css.md#transform) | done | `crates/renderfi/src/tests.rs` | `transitions/transform`, `transitions/origin` |
 | `transform-box: fill-box` | the box of a node is its border box | missing | | |
 | `perspective: 600px`, `perspective-origin`, `transform-style: preserve-3d`, `backface-visibility: hidden`, `transform: rotateY(40deg) translateZ(10px)` | the same: [3D transforms](guide/css.md#3d-transforms) | done | `crates/renderfi/src/space3d_tests.rs` | `effects/flip`, `effects/cube` |
-| `translate: 10px`, `rotate: 10deg`, `scale: 1.2` | the single transform properties: write `transform` | missing | | |
+| `translate: 10px`, `rotate: 10deg`, `scale: 1.2` | the same, applied before `transform` and animated each by itself: [Transform](guide/css.md#transform) | done | `crates/renderfi/src/single_transform_tests.rs`, `crates/rf-core/src/tests.rs` | `effects/single-transforms` |
 | `cursor: pointer`, `pointer-events: none`, `user-select: none`, `caret-color: red` | the same: [Identity, input and motion](guide/css.md#identity-input-and-motion) | done | `crates/renderfi/src/tests.rs`, `crates/renderfi/src/web_tests.rs` | `input/selection` |
 | `touch-action: none`, `touch-action: pan-y`, `touch-action: pan-x pan-y` | the pans a scroll container may take from a drag that starts on the node: mouse drags of `scroll-drag` containers and finger scrolls; it splits the axes with the gesture recognizers (`pinch-zoom` changes nothing): [Scrolling](guide/css.md#scrolling) | done | `crates/renderfi/src/gesture_tests.rs` (`touch_action_limits_the_pans_of_scroll_containers`), `crates/rf-widgets/tests/carousel.rs` (`a_vertical_drag_scrolls_the_list_around_the_carousel`) | `input/swipe`, `widgets/carousel` |
 | `resize: both`, `appearance: none`, `accent-color: red`, `color-scheme: dark` | a `splitter` resizes; widgets are styled by their parts ([skinning](guide/skinning.md)) | missing | | |
-| `object-fit: cover`, `object-position: center`, `image-rendering: pixelated` | the `fit` attribute of `image` ([drawing](guide/drawing.md#image)) | missing | | `pictures/fit` |
-| `isolation: isolate` | `z-index: 0` | missing | | |
+| `object-fit: cover`, `object-position: center`, `image-rendering: pixelated` | the same, for `image` (the `fit` attribute is the markup spelling): [drawing](guide/drawing.md#image) | done | `crates/renderfi/src/object_fit_tests.rs`, `crates/rf-render/tests/gpu/compare.rs` (`nearest_images_match_and_stay_sharp`) | `pictures/fit` |
+| `isolation: isolate` | the same: a stacking context and a group for `mix-blend-mode`: [Effects](guide/css.md#effects) | done | `crates/renderfi/src/layer_tests.rs` (`isolation_makes_a_group_for_blend_modes_and_a_stacking_context`) | `effects/blend` |
 | `fill: red`, `stroke: blue`, `stroke-width: 2` | the attributes of the shapes of an `svg` node ([drawing](guide/drawing.md)) | missing | | |
 | `-webkit-tap-highlight-color: transparent`, `-webkit-touch-callout: none`, `-webkit-user-drag: none`, `-webkit-text-size-adjust: 100%`, `text-size-adjust: 100%`, `-webkit-user-select: none`, `-webkit-appearance: none` | leave them out, or write the property without `-webkit-` (`user-select`). There is no tap highlight, no callout and no text zoom | missing | | |
 

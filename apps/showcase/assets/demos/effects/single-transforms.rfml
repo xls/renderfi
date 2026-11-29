@@ -1,0 +1,9 @@
+<box class="demo t-single">
+  <text class="hint">translate, rotate and scale are one transform each. They animate by themselves: hover a card to scale it while it turns. They come before transform, all around transform-origin.</text>
+  <box class="row">
+    <box class="cell"><box class="shape spin"/><text class="label">rotate: 1turn (keyframes)</text></box>
+    <box class="cell"><box class="shape hop"/><text class="label">translate: 0 -24px</text></box>
+    <box class="cell"><box class="shape spin grow"/><text class="label">hover: scale: 1.4</text></box>
+    <box class="cell"><box class="shape flip"/><text class="label">rotate: y 180deg</text></box>
+  </box>
+</box>

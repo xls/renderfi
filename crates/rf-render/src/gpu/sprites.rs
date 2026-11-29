@@ -137,7 +137,8 @@ fn path_bounds(verbs: &[PathVerb]) -> [f32; 4] {
 }
 
 /// (image id, version, device width, device height)
-type ImageKey = (u64, u64, u32, u32);
+/// Id, version, width, height, and the nearest pixel (`Sampling::Nearest`).
+type ImageKey = (u64, u64, u32, u32, bool);
 
 /// One tile of an image in the atlas. An image no larger than a page is one tile.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -317,11 +318,11 @@ impl Sprites {
     /// the smaller copy that fits when the image is shown much smaller
     /// (`crate::mip`). An image the size of its box (a 3D view rendered at
     /// its display size) is copied as is.
-    pub fn image(&mut self, image: &Image, width: u32, height: u32, out: &mut Vec<Tile>) {
+    pub fn image(&mut self, image: &Image, width: u32, height: u32, nearest: bool, out: &mut Vec<Tile>) {
         if width == 0 || height == 0 || image.width == 0 || image.height == 0 {
             return;
         }
-        let key = (image.id(), image.version(), width, height);
+        let key = (image.id(), image.version(), width, height, nearest);
         if let Some(tiles) = self.images.get(&key) {
             for t in tiles {
                 self.atlas.touch(t.region.page, self.frame);
@@ -358,6 +359,9 @@ impl Sprites {
         };
         let pixels: &[u32] = if (width, height) == (source_width, source_height) {
             source
+        } else if nearest {
+            scaled = resample_nearest(source, source_width, source_height, width, height);
+            &scaled
         } else {
             scaled = resample(source, source_width, source_height, width, height);
             &scaled
@@ -541,6 +545,19 @@ impl Sprites {
 /// often needs it again. The sums are the ones a pixel by pixel filter
 /// makes, in the same order, so the result is the same to the bit
 /// (`resample_matches_the_plain_filter`). Nothing here calls into libm.
+/// Scale with the nearest source pixel for each output pixel (CSS
+/// `image-rendering: pixelated`): pixel art stays sharp.
+fn resample_nearest(pixels: &[u32], source_width: u32, source_height: u32, width: u32, height: u32) -> Vec<u32> {
+    let pick = |i: u32, size: u32, source: u32| (((i as u64 * 2 + 1) * source as u64 / (size as u64 * 2)) as usize).min(source as usize - 1);
+    let columns: Vec<usize> = (0..width).map(|x| pick(x, width, source_width)).collect();
+    let mut out = Vec::with_capacity(width as usize * height as usize);
+    for y in 0..height {
+        let row = pick(y, height, source_height) * source_width as usize;
+        out.extend(columns.iter().map(|&x| pixels[row + x]));
+    }
+    out
+}
+
 fn resample(pixels: &[u32], source_width: u32, source_height: u32, width: u32, height: u32) -> Vec<u32> {
     let (sw, sh) = (source_width as f32, source_height as f32);
     // where an output pixel reads: (first source pixel, the next one, how

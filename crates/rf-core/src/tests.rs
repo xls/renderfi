@@ -481,6 +481,76 @@ fn transform_is_part_of_the_computed_style() {
 }
 
 #[test]
+fn the_single_transform_properties_parse_the_web_forms() {
+    use style::{Single, TransformFn as F};
+    let ok = |w: Single, s: &str| w.parse(s).unwrap_or_else(|e| panic!("{s}: {e}"));
+    assert_eq!(ok(Single::Translate, "none"), F::None);
+    assert_eq!(ok(Single::Translate, "10px"), F::Translate { x: 10.0, y: 0.0, x_percent: 0.0, y_percent: 0.0 });
+    assert_eq!(ok(Single::Translate, "10px 20%"), F::Translate { x: 10.0, y: 0.0, x_percent: 0.0, y_percent: 20.0 });
+    assert_eq!(ok(Single::Translate, "1px 2px 3px"), F::Translate3d { x: 1.0, y: 2.0, x_percent: 0.0, y_percent: 0.0, z: 3.0 });
+    assert_eq!(ok(Single::Rotate, "45deg"), F::Rotate(45.0));
+    assert_eq!(ok(Single::Rotate, "z 1turn"), F::Rotate(360.0));
+    assert_eq!(ok(Single::Rotate, "x 30deg"), F::Rotate3d { x: 1.0, y: 0.0, z: 0.0, degrees: 30.0 });
+    assert_eq!(ok(Single::Rotate, "30deg y"), F::Rotate3d { x: 0.0, y: 1.0, z: 0.0, degrees: 30.0 });
+    assert_eq!(ok(Single::Rotate, "1 1 0 60deg"), F::Rotate3d { x: 1.0, y: 1.0, z: 0.0, degrees: 60.0 });
+    assert_eq!(ok(Single::Scale, "1.2"), F::Scale(1.2, 1.2));
+    assert_eq!(ok(Single::Scale, "1 2"), F::Scale(1.0, 2.0));
+    assert_eq!(ok(Single::Scale, "50%"), F::Scale(0.5, 0.5));
+    assert_eq!(ok(Single::Scale, "1 2 3"), F::Scale3d(1.0, 2.0, 3.0));
+    assert_eq!(ok(Single::Scale, "none"), F::None);
+    for (w, s) in [(Single::Translate, "1px 2px 3px 4px"), (Single::Translate, "1px 2px 3%"), (Single::Rotate, "w 10deg"), (Single::Rotate, "1 1 60deg"), (Single::Scale, "big")] {
+        assert!(w.parse(s).is_err(), "{s}");
+    }
+}
+
+#[test]
+fn the_single_transforms_apply_before_transform_around_the_origin() {
+    let mut ctx = Context::new();
+    let a = ctx.create("box").unwrap();
+    let style_of = |ctx: &Context| {
+        let mut warnings = Vec::new();
+        let t = style::compute_layered(ctx, a, &style::TextStyle::ROOT, &[], &crate::LenEnv::default(), &mut warnings).paint.transform;
+        (t, warnings)
+    };
+    ctx.set(a, "translate", "10px 5px").unwrap();
+    ctx.set(a, "rotate", "90deg").unwrap();
+    ctx.set(a, "scale", "2").unwrap();
+    ctx.set(a, "transform", "translate(3px, 0)").unwrap();
+    let t = style_of(&ctx).0.expect("a transform");
+    // the same as one transform list in the order translate, rotate, scale, transform
+    let list = style::TransformList::parse("translate(10px, 5px) rotate(90deg) scale(2) translate(3px, 0)").unwrap();
+    let rect = [20.0, 30.0, 100.0, 40.0];
+    let (m, want) = (t.matrix(rect), list.matrix(&t.origin, rect));
+    for (a, b) in m.iter().zip(&want) {
+        assert!((a - b).abs() < 1e-3, "{m:?} != {want:?}");
+    }
+    // the point (x, y) of the box goes to: center + 10,5 + rotated(2 * (x - center + 3, ...))
+    let center = (70.0, 50.0);
+    let at = |x: f32, y: f32| (m[0] * x + m[2] * y + m[4], m[1] * x + m[3] * y + m[5]);
+    let p = at(center.0, center.1);
+    assert!((p.0 - 80.0).abs() < 1e-3 && (p.1 - 61.0).abs() < 1e-3, "{p:?}");
+    assert!(!t.is_3d() && t.moves());
+    // 3D: rotate around x makes the transform 3D
+    ctx.set(a, "rotate", "x 40deg").unwrap();
+    assert!(style_of(&ctx).0.unwrap().is_3d());
+    // none: the node needs no transform
+    for p in ["translate", "rotate", "scale", "transform"] {
+        ctx.set(a, p, "none").unwrap();
+    }
+    assert!(style_of(&ctx).0.is_none());
+    // a value that cannot be read gives a warning and counts as not set
+    ctx.set(a, "scale", "big").unwrap();
+    let (t, warnings) = style_of(&ctx);
+    assert!(t.is_none() && warnings.iter().any(|w| w.starts_with("scale: 'big'")), "{warnings:?}");
+    // set and read one of them, as an animation does
+    let mut paint = style::compute(&ctx, a, &style::TextStyle::ROOT).paint;
+    paint.set_single_transform(style::Single::Rotate, style::TransformFn::Rotate(10.0));
+    assert_eq!(paint.single_transform(style::Single::Rotate), style::TransformFn::Rotate(10.0));
+    paint.set_single_transform(style::Single::Rotate, style::TransformFn::None);
+    assert!(paint.transform.is_none());
+}
+
+#[test]
 fn structure_version_moves_only_with_tree_edits() {
     let mut ctx = Context::new();
     let root = ctx.create("box").unwrap();

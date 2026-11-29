@@ -153,7 +153,7 @@ fn command(rng: &mut Rng, p: &Parts) -> Cmd {
             let image = rng.pick(&p.images).clone();
             // its own size on whole pixels (a copy), or scaled
             let (w, h) = if rng.one_in(2) { (image.width as f32, image.height as f32) } else { (10.0 + coord(rng, 80.0), 8.0 + coord(rng, 60.0)) };
-            Cmd::Image { rect: Rect::new(coord(rng, W - 60.0), coord(rng, H - 40.0), w, h), image, opacity: *rng.pick(&[1.0, 1.0, 0.5]) }
+            Cmd::Image { rect: Rect::new(coord(rng, W - 60.0), coord(rng, H - 40.0), w, h), image, opacity: *rng.pick(&[1.0, 1.0, 0.5]), sampling: crate::Sampling::Smooth }
         }
     }
 }
@@ -189,7 +189,7 @@ fn group(rng: &mut Rng, p: &Parts, depth: u32) -> Group {
                 0 => inside.insert(0, Group::Plain(vec![Cmd::Rect { rect: whole, radius: 0.0, fill: if rng.one_in(2) { Fill::Solid(color(rng)) } else { Fill::VerticalGradient(color(rng), color(rng)) } }])),
                 1 => {
                     let image = Arc::new(Image::new(whole.width as u32, whole.height as u32, (0..whole.width as u32 * whole.height as u32).map(|i| 0xFF00_0000 | i.wrapping_mul(2_654_435_761) >> 8).collect()));
-                    inside.insert(0, Group::Plain(vec![Cmd::Image { rect: whole, image, opacity: *rng.pick(&[1.0, 0.6]) }]));
+                    inside.insert(0, Group::Plain(vec![Cmd::Image { rect: whole, image, opacity: *rng.pick(&[1.0, 0.6]), sampling: crate::Sampling::Smooth }]));
                 }
                 _ => {}
             }

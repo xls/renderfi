@@ -1636,6 +1636,10 @@ mod placing_tests;
 #[cfg(test)]
 mod space3d_tests;
 #[cfg(test)]
+mod single_transform_tests;
+#[cfg(test)]
+mod object_fit_tests;
+#[cfg(test)]
 mod kept_tests;
 mod exit;
 mod view_transition;

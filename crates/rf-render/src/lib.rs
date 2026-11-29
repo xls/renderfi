@@ -335,6 +335,16 @@ pub struct StrokeStyle {
     pub dash_offset: f32,
 }
 
+/// How an image is scaled to the size it is drawn at (CSS `image-rendering`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum Sampling {
+    /// Filtered: smooth at any size (CSS `auto`, `smooth`).
+    #[default]
+    Smooth,
+    /// The nearest pixel: pixel art stays sharp (CSS `pixelated`, `crisp-edges`).
+    Nearest,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum Cmd {
     Rect { rect: Rect, radius: f32, fill: Fill },
@@ -361,8 +371,9 @@ pub enum Cmd {
     PopTransform,
     /// An image scaled into `rect`. `opacity` (0 to 1) multiplies its pixels.
     /// An image shown smaller than it is, is read from smaller copies of
-    /// itself (mipmaps), so it does not flicker.
-    Image { rect: Rect, image: Arc<Image>, opacity: f32 },
+    /// itself (mipmaps), so it does not flicker. `sampling` says how it is
+    /// scaled (CSS `image-rendering`).
+    Image { rect: Rect, image: Arc<Image>, opacity: f32, sampling: Sampling },
     /// A blurred rounded-box shadow (CSS box-shadow). `rect` is the shadow's
     /// box (offset and spread applied); the blur reaches outside it.
     Shadow { rect: Rect, radius: f32, blur: f32, color: u32 },
@@ -541,8 +552,12 @@ impl DisplayList {
     }
     /// An image with `opacity` (0 to 1) applied to its pixels.
     pub fn image_with_opacity(&mut self, rect: Rect, image: Arc<Image>, opacity: f32) {
+        self.image_sampled(rect, image, opacity, Sampling::Smooth);
+    }
+    /// [`DisplayList::image_with_opacity`], scaled as `sampling` says.
+    pub fn image_sampled(&mut self, rect: Rect, image: Arc<Image>, opacity: f32, sampling: Sampling) {
         if !rect.is_empty() && image.width > 0 && image.height > 0 && opacity > 0.0 {
-            self.cmds.push(Cmd::Image { rect, image, opacity: opacity.min(1.0) });
+            self.cmds.push(Cmd::Image { rect, image, opacity: opacity.min(1.0), sampling });
         }
     }
     pub fn shadow(&mut self, rect: Rect, radius: f32, blur: f32, color: u32) {

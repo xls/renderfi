@@ -302,11 +302,16 @@ Values that are not valid for the property are a warning: `CSS: width: 2em: expe
 | `filter` | functions such as `blur(4px)`, `saturate(1.8)`, `drop-shadow(...)`, or `none` (see [Effects](#effects)) | none |
 | `backdrop-filter` | the same functions, for what is behind the node | none |
 | `mix-blend-mode` | `normal`, `multiply`, `screen`, `overlay`, `darken`, `lighten`, `color-dodge`, `color-burn`, `hard-light`, `soft-light`, `difference`, `exclusion` | `normal` |
+| `isolation` | `auto`, `isolate`: a stacking context and a group for the blend modes inside (see [Effects](#effects)) | `auto` |
+| `object-fit` | `fill`, `contain`, `cover`, `none`, `scale-down`: how an image's picture fills its box. Not set: the `fit` attribute (see [drawing](drawing.md#image)) | `fill` |
+| `object-position` | like `background-position`: where the picture sits in the box | the center |
+| `image-rendering` | `auto`, `smooth`, `high-quality`, `crisp-edges`, `pixelated` (inherited). The last two take the nearest pixel | `auto` |
 | `mask-image` | `linear-gradient(...)`, `radial-gradient(...)`, `conic-gradient(...)`, `url(name)`, or `none` | none |
 | `mask-size`, `mask-position`, `mask-repeat` | like `background-size`, `background-position`, `background-repeat` (`repeat`, `no-repeat`, `repeat-x`, `repeat-y`, `space`, `round`) | `auto`, top left, `repeat` |
 | `clip-path` | `inset(...)`, `circle(...)`, `ellipse(...)`, `polygon(...)`, or `none` | none |
 | `will-change` | `transform`, `opacity`, `filter` (a comma list), or `auto` | `auto` |
 | `transform` | up to six functions such as `translate`, `rotate`, `scale`, `skew`, `matrix`, `rotateY`, `translateZ`, `perspective`, or `none` (see [Transform](#transform) and [3D transforms](#3d-transforms)) | none |
+| `translate`, `rotate`, `scale` | one transform each: `10px 20%`, `45deg` or `y 30deg`, `1.2` or `1 2`, or `none`. Applied before `transform` (see [Transform](#transform)) | none |
 | `transform-origin` | one or two of `left`, `center`, `right`, `top`, `bottom`, a length or a percentage, then an optional z length | the center |
 | `perspective` | a length, or `none` (see [3D transforms](#3d-transforms)) | none |
 | `perspective-origin` | one or two of `left`, `center`, `right`, `top`, `bottom`, a length or a percentage | the center |
@@ -1292,6 +1297,15 @@ A function that does not exist gives a warning that lists the ones that do, and 
 
 `transform-origin` animates like `transform` (in `transition` and in `@keyframes`).
 
+**`translate`, `rotate` and `scale`** are one transform each, as in CSS Transforms 2. They are applied in this order, then `transform`, all around `transform-origin`. So `translate` moves along the page's axes even when the node is turned.
+
+- `translate`: one, two or three lengths: `10px`, `10px 20%`, `1px 2px 3px`. x and y are px or `%` of the node's size; z is px.
+- `rotate`: an angle (`45deg`); an axis and an angle (`x 30deg`, `y 30deg`, `z 1turn`); or three numbers for the axis and an angle (`1 1 0 60deg`).
+- `scale`: one, two or three numbers or percentages: `1.2`, `1 2`, `50%`. One value scales x and y.
+- `none` (the default) does nothing. A node with none of the four has no transform at all.
+
+Each one animates by itself, so a hover can scale a node while a keyframe animation turns it. A turn from one axis to another goes the short way, through the matrices.
+
 Code that must know where a transformed node is on screen asks the UI: `ui.screen_rect(node)` is its box in the window, `ui.node_to_screen(node)` the transform from layout coordinates to the window, `ui.screen_to_node(node)` the way back for a pointer position. `ui.layout(node).rect` stays the layout box (not scrolled, not transformed).
 
 A transform your code changes in every frame (a node that follows the pointer) is seen as animating from the second change on: its text is drawn from the same sprites until it rests, then sharp again.
@@ -1302,6 +1316,10 @@ A transform your code changes in every frame (a node that follows the pointer) i
 .btn:active { transform: scale(0.95) }
 .diamond { width: 10; height: 10; transform: rotate(45deg) }
 .badge { transform: translate(50%, -50%) scale(1.2); transform-origin: top right }
+.card { transition: scale 150ms ease-out }
+.card:hover { scale: 1.05 }
+.loader { animation: turn 1s linear infinite }
+@keyframes turn { to { rotate: 1turn } }
 @keyframes spin { from { transform: rotate(0deg) } to { transform: rotate(360deg) } }
 @keyframes pop-in { from { transform: scale(0.8); opacity: 0 } }
 @keyframes slide-in { from { transform: translateX(-100%) } }
@@ -1439,6 +1457,13 @@ The filtered picture is kept. It is made again only when the filter, the node's 
 .glow-line { mix-blend-mode: screen }
 ```
 
+**`isolation: isolate`** makes the node a stacking context, as `z-index: 0` on a positioned node does, and a group for blend modes: a child with `mix-blend-mode` mixes only with what the node draws, not with what is behind the node. The node is drawn as one picture (a layer).
+
+```css
+.logo { isolation: isolate }
+.logo > .shine { mix-blend-mode: screen }
+```
+
 **`mask-image`** hides parts of a node. By default a gradient fills the node's border box and a picture has its own size, repeated. Where the picture is transparent the node is hidden, where it is opaque the node shows. Only the alpha of the colours counts. `mask-size`, `mask-position` and `mask-repeat` place it like the `background-` properties do; `mask-size` and `mask-position` animate.
 
 - `linear-gradient([angle | to side,] color [place], color [place], ...)`. Without a direction the line runs from top to bottom. `to right`, `to bottom left` and angles such as `45deg` work as in CSS.
@@ -1493,7 +1518,7 @@ Things to know:
 
 The shorthand is split into `transition-property`, `transition-duration`, `transition-timing-function`, `transition-delay` and `transition-behavior`, so a rule can change one of them (`.slow { transition-duration: 1s }`) and the stronger rule wins per longhand. Each longhand is a comma list. There are as many transitions as `transition-property` has items; a shorter list repeats from its start (CSS does the same). `transition-behavior: allow-discrete` lets `display` and `overlay` take part (see [Exit with allow-discrete](#exit-with-allow-discrete)); other values that cannot move switch at the end anyway.
 
-Animatable properties: `background-color`, `background-gradient-to`, `border-color`, `border-width`, `border-radius`, `color`, `opacity`, `font-size`, `flex-grow`, `flex-shrink`, `width`, `height`, `min-width`, `min-height`, `max-width`, `max-height`, `flex-basis`, `left`, `top`, `right`, `bottom`, `gap`, `padding`, `margin`, `transform`, `transform-origin`, `perspective`, `perspective-origin`, `filter`, `backdrop-filter`, `clip-path`, `mask-image`, `mask-position`, `mask-size`, `mix-blend-mode`, `background-image`, `box-shadow`, `text-shadow`, `font-weight`, `font-variation-settings` (axis by axis, when both sides name the same axes), the four corner radii (`border-top-left-radius` and so on), the width and the color of each border side (`border-top-width`, `border-top-color` and so on), `outline-width`, `outline-color` and `outline-offset`.
+Animatable properties: `background-color`, `background-gradient-to`, `border-color`, `border-width`, `border-radius`, `color`, `opacity`, `font-size`, `flex-grow`, `flex-shrink`, `width`, `height`, `min-width`, `min-height`, `max-width`, `max-height`, `flex-basis`, `left`, `top`, `right`, `bottom`, `gap`, `padding`, `margin`, `transform`, `translate`, `rotate`, `scale`, `transform-origin`, `perspective`, `perspective-origin`, `filter`, `backdrop-filter`, `clip-path`, `mask-image`, `mask-position`, `mask-size`, `mix-blend-mode`, `object-position`, `background-image`, `box-shadow`, `text-shadow`, `font-weight`, `font-variation-settings` (axis by axis, when both sides name the same axes), the four corner radii (`border-top-left-radius` and so on), the width and the color of each border side (`border-top-width`, `border-top-color` and so on), `outline-width`, `outline-color` and `outline-offset`.
 
 How the new values blend:
 

@@ -357,6 +357,8 @@ unsafe extern "C" {
     pub fn fm2d_clip_path(ctx: *mut fm2d_ctx, path: *const fm2d_path, rule: c_int);
     pub fn fm2d_draw_image(ctx: *mut fm2d_ctx, img: *const fm_surface, dx: f32, dy: f32);
     pub fn fm2d_draw_image_scaled(ctx: *mut fm2d_ctx, img: *const fm_surface, dx: f32, dy: f32, dw: f32, dh: f32);
+    /// 0: images and patterns are read with the nearest pixel; else filtered (the default).
+    pub fn fm2d_set_image_smoothing(ctx: *mut fm2d_ctx, enabled: c_int);
 
     pub fn fm2d_path_create() -> *mut fm2d_path;
     pub fn fm2d_path_destroy(p: *mut fm2d_path);
