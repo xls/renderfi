@@ -8,7 +8,7 @@
 //! `number` property is what the gutter shows. Carets and selections are
 //! numbered as the document keeps them (in text order).
 
-use super::super::model::{EditKind, Metrics, Sel, TextEdit};
+use super::super::model::{EditKind, Metrics, Pos, Sel, TextEdit};
 use super::super::services::InlineKind;
 use super::{CodeEditor, MINIMAP_W, POPUP_ROWS};
 use renderfi::native::{Rect, WidgetCx};
@@ -42,8 +42,33 @@ impl CodeEditor {
         let prim = self.doc.primary_sel();
         let prim_line = self.doc.pos(prim.head).line;
         let caret_lines: Vec<usize> = self.doc.sels.iter().map(|s| self.doc.pos(s.head).line).collect();
-        let lines: Vec<usize> = (r0..r1).map(|r| self.doc.folds.line_of(r)).collect();
-        let row_of = |line: usize| lines.iter().position(|&l| l == line).map(|i| r0 + i);
+        // the lines in view, each with its first row and its rows in view
+        // (more than one when word wrap breaks it)
+        let mut shown: Vec<(usize, usize, usize)> = Vec::new();
+        for r in r0..r1 {
+            let line = self.row_line(r).0;
+            match shown.last_mut() {
+                Some(l) if l.0 == line => l.2 += 1,
+                _ => shown.push((line, r, 1)),
+            }
+        }
+        let lines: Vec<usize> = shown.iter().map(|l| l.0).collect();
+        let row_of = |line: usize| shown.iter().find(|l| l.0 == line).map(|l| l.1);
+        // the row of a place and its x from the start of the row
+        let xy = |m: &mut dyn Metrics, line: usize, col: usize| -> (usize, f32) {
+            let text = self.doc.line(line);
+            let (row, a) = self.place(Pos::new(line, col));
+            (row, m.x(line, text, col) - if a > 0 { m.x(line, text, a) } else { 0.0 })
+        };
+        // the box from (row, x) to (row, x) in the text: whole rows when
+        // they are not the same row (a wrapped line)
+        let span = |(ra, x0): (usize, f32), (rz, x1): (usize, f32), min_w: f32| {
+            if ra == rz {
+                Rect::new(ox + x0, self.row_y(ra), (x1 - x0).max(min_w), self.lh)
+            } else {
+                Rect::new(ox, self.row_y(ra), text_area.width, (rz - ra + 1) as f32 * self.lh)
+            }
+        };
 
         // ---- the gutter: markers and fold arrows
         b.begin("gutter", "", Rect::new(0.0, 0.0, gw, h));
@@ -62,7 +87,7 @@ impl CodeEditor {
             if !folded && !self.doc.foldable(line, &[]) {
                 continue;
             }
-            let rect = Rect::new(gw - self.m.change - self.m.fold, self.row_y(r0 + i), self.m.fold.max(1.0), self.lh).intersect(&Rect::new(0.0, 0.0, gw, h));
+            let rect = Rect::new(gw - self.m.change - self.m.fold, self.row_y(shown[i].1), self.m.fold.max(1.0), self.lh).intersect(&Rect::new(0.0, 0.0, gw, h));
             if rect.is_empty() {
                 continue;
             }
@@ -75,7 +100,7 @@ impl CodeEditor {
 
         // ---- the lines in view
         for (i, &line) in lines.iter().enumerate() {
-            let rect = Rect::new(gw, self.row_y(r0 + i), text_area.width, self.lh).intersect(&text_area);
+            let rect = Rect::new(gw, self.row_y(shown[i].1), text_area.width, self.lh * shown[i].2 as f32).intersect(&text_area);
             if rect.is_empty() {
                 continue;
             }
@@ -98,8 +123,9 @@ impl CodeEditor {
         let focused = cx.is_focused();
         for (si, s) in self.doc.sels.iter().enumerate() {
             let p = self.doc.pos(s.head);
-            if let Some(row) = row_of(p.line) {
-                let x = ox + m.x(p.line, self.doc.line(p.line), p.col);
+            if row_of(p.line).is_some() {
+                let (row, x) = xy(&mut m, p.line, p.col);
+                let x = ox + x;
                 let rect = Rect::new(x.round() - 0.5, self.row_y(row) + 1.0, 2.0, self.lh - 2.0).intersect(&text_area);
                 if !rect.is_empty() {
                     b.begin("caret", si, rect);
@@ -117,11 +143,11 @@ impl CodeEditor {
             // one box around the pieces of the selection in view
             let (a, z) = (self.doc.pos(s.start()), self.doc.pos(s.end()));
             let mut bound: Option<Rect> = None;
-            for (i, &line) in lines.iter().enumerate().filter(|(_, l)| **l >= a.line && **l <= z.line) {
-                let text = self.doc.line(line);
-                let x0 = if line == a.line { m.x(line, text, a.col) } else { 0.0 };
-                let x1 = if line == z.line { m.x(line, text, z.col) } else { m.x(line, text, text.len()) + self.cw * 0.5 };
-                let piece = Rect::new(ox + x0, self.row_y(r0 + i), (x1 - x0).max(1.0), self.lh);
+            for &line in lines.iter().filter(|l| **l >= a.line && **l <= z.line) {
+                let len = self.doc.line(line).len();
+                let p0 = xy(&mut m, line, if line == a.line { a.col } else { 0 });
+                let (r1, x1) = xy(&mut m, line, if line == z.line { z.col } else { len });
+                let piece = span(p0, (r1, x1 + if line == z.line { 0.0 } else { self.cw * 0.5 }), 1.0);
                 bound = Some(bound.map_or(piece, |r| union(r, piece)));
             }
             let Some(rect) = bound.map(|r| r.intersect(&text_area)).filter(|r| !r.is_empty()) else { continue };
@@ -137,12 +163,11 @@ impl CodeEditor {
         // ---- problems on the lines in view
         for (di, d) in self.doc.diagnostics.iter().enumerate() {
             let mut bound: Option<Rect> = None;
-            for (i, &line) in lines.iter().enumerate().filter(|(_, l)| **l >= d.start.line && **l <= d.end.line) {
-                let text = self.doc.line(line);
+            for &line in lines.iter().filter(|l| **l >= d.start.line && **l <= d.end.line) {
+                let len = self.doc.line(line).len();
                 let ca = if d.start.line == line { d.start.col } else { 0 };
-                let cz = if d.end.line == line { d.end.col } else { text.len() };
-                let (x0, x1) = (m.x(line, text, ca.min(text.len())), m.x(line, text, cz.min(text.len())));
-                let piece = Rect::new(ox + x0, self.row_y(r0 + i), (x1 - x0).max(self.cw), self.lh);
+                let cz = if d.end.line == line { d.end.col } else { len };
+                let piece = span(xy(&mut m, line, ca.min(len)), xy(&mut m, line, cz.min(len)), self.cw);
                 bound = Some(bound.map_or(piece, |r| union(r, piece)));
             }
             let Some(rect) = bound.map(|r| r.intersect(&text_area)).filter(|r| !r.is_empty()) else { continue };
@@ -158,18 +183,21 @@ impl CodeEditor {
         }
 
         // ---- the color squares and the numbers a drag changes
-        for (i, &line) in lines.iter().enumerate() {
+        for &line in &lines {
             let text = self.doc.line(line);
             let Some(ins) = self.deco.of(line, text) else { continue };
             let (mut squares, sw) = (0.0, self.deco.sw);
             for (k, d) in ins.iter().enumerate() {
+                // (a row of a wrapped line: moved left by the rows before it)
+                let (row, a) = self.place(Pos::new(line, d.start));
+                let ox = ox - if a > 0 { m.x(line, text, a) } else { 0.0 };
                 let x = ox + m.raw_x(text, d.start) + squares;
                 let (kind, rect) = match d.kind {
                     InlineKind::Color(_) => {
                         squares += sw;
-                        ("swatch", Rect::new(x, self.row_y(r0 + i), sw, self.lh))
+                        ("swatch", Rect::new(x, self.row_y(row), sw, self.lh))
                     }
-                    InlineKind::Number => ("number", Rect::new(x, self.row_y(r0 + i), m.raw_x(text, d.end) + squares - (x - ox), self.lh)),
+                    InlineKind::Number => ("number", Rect::new(x, self.row_y(row), m.raw_x(text, d.end) + squares - (x - ox), self.lh)),
                 };
                 let rect = rect.intersect(&text_area);
                 if rect.is_empty() {

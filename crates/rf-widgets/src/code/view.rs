@@ -9,6 +9,7 @@
 
 use super::inline::{self, Decos, colors as color_inlines};
 use super::model::{Doc, EditKind, Metrics, Pos, Sel, Severity, TextEdit};
+use super::wrap::{self, Wrap};
 use super::services::{CompletionPopup, Completions, HoverPicture, Inline, InlineKind, SignatureHelp};
 use super::keys::CodeCommand;
 use super::{CodeEvent, MarkerKind};
@@ -384,8 +385,12 @@ pub struct CodeEditor {
     /// The height of the find bar while it shows (a child node placed at
     /// the top right), else 0. The caret's line stays below it.
     bar_h: f32,
-    /// Word wrap is on (`word-wrap`).
+    /// Word wrap is on (`word-wrap`, Alt+Z).
     pub(crate) wrap: bool,
+    /// The rows of each line when word wrap is on.
+    wrapping: Wrap,
+    /// Lines changed that the minimap has not drawn again yet.
+    minimap_change: Option<renderfi::rf_text::Change>,
 }
 
 fn is_cmd(m: &Modifiers) -> bool {
@@ -434,6 +439,8 @@ impl CodeEditor {
             find_bar: true,
             bar_h: 0.0,
             wrap: false,
+            wrapping: Wrap::default(),
+            minimap_change: None,
         };
         let text = cx.prop_string("text");
         if !text.is_empty() {
@@ -460,11 +467,13 @@ impl CodeEditor {
         self.doc.read_only = cx.prop_bool("read-only");
         self.doc.tab_size = (cx.prop_f32("tab-size") as usize).clamp(1, 16);
         self.doc.use_tabs = cx.prop_bool("use-tabs");
+        if has("word-wrap") {
+            self.apply_wrap(cx.prop_bool("word-wrap"));
+        }
         self.alt_carets = &*cx.prop_string("multi-cursor-modifier") == "alt";
         self.triggers = cx.prop_string("completion-triggers").to_string();
         self.word_chars = cx.prop_string("completion-word-chars").to_string();
         self.find_bar = &*cx.prop_string("find-bar") != "none";
-        self.wrap = cx.prop_bool("word-wrap");
         self.minimap_on = cx.prop_bool("minimap") || matches!(cx.var("--code-minimap").map(str::trim), Some("on" | "1" | "true"));
     }
 
@@ -476,15 +485,6 @@ impl CodeEditor {
         self.completion = None;
         self.signature = None;
         self.minimap.clear();
-    }
-
-    /// Turn word wrap on or off (Alt+Z, the `word-wrap` property).
-    pub(crate) fn set_wrap(&mut self, cx: &mut WidgetCx, on: bool) {
-        if self.wrap != on {
-            self.wrap = on;
-            cx.set("word-wrap", on);
-            cx.request_repaint();
-        }
     }
 
     /// The find bar shows (it is a child node at the top right).
@@ -513,7 +513,73 @@ impl CodeEditor {
     }
 
     fn rows(&self) -> usize {
-        self.doc.folds.row_count(self.doc.line_count())
+        self.wrapping.rows(&self.doc)
+    }
+
+    /// Turn word wrap on or off (Alt+Z), and set the `word-wrap`
+    /// property so CSS and bindings see it.
+    pub(crate) fn set_wrap(&mut self, cx: &mut WidgetCx, on: bool) {
+        cx.set("word-wrap", on);
+        self.apply_wrap(on);
+        cx.request_repaint();
+    }
+
+    pub(crate) fn wrap_on(&self) -> bool {
+        self.wrap
+    }
+
+    fn apply_wrap(&mut self, on: bool) {
+        if self.wrap != on {
+            self.wrap = on;
+            self.wrapping.on = on;
+            self.scroll_x = 0.0;
+            self.minimap.clear();
+            self.reveal = true;
+            self.sync_rows();
+        }
+    }
+
+    /// Bring the rows in line with the text, the width and the folds:
+    /// call before the rows are used (input, paint, the API).
+    pub(crate) fn sync_rows(&mut self) {
+        let change = self.doc.take_line_changes();
+        if let Some(c) = change {
+            self.minimap_change = Some(match self.minimap_change.take() {
+                Some(p) => p.then(c),
+                None => c,
+            });
+        }
+        let cols = if self.wrap && self.size.width > 0.0 { ((self.text_w() / self.cw).floor() as usize).max(1) } else { 0 };
+        self.wrapping.sync(&self.doc, cols, change);
+        if self.wrap {
+            self.scroll_x = 0.0;
+        }
+    }
+
+    /// The line on `row` and which of its rows it is (0 without wrap).
+    fn row_line(&self, row: usize) -> (usize, usize) {
+        self.wrapping.row_line(&self.doc, row)
+    }
+
+    /// The first row of `line`.
+    fn line_row(&self, line: usize) -> usize {
+        self.wrapping.line_row(&self.doc, line)
+    }
+
+    /// The row of a place, and the column its row starts at.
+    fn place(&self, p: Pos) -> (usize, usize) {
+        self.wrapping.place(&self.doc, p)
+    }
+
+    /// How far the text of a row moves left: the x of the column `a` the
+    /// row starts at (0 for the first row of a line).
+    fn row_shift(&self, cx: &WidgetCx, line: usize, a: usize) -> f32 {
+        if a == 0 {
+            return 0.0;
+        }
+        let style = self.style;
+        let lay = |t: &str| cx.text_layout(t, &style, None);
+        self.meas(&lay).x(line, self.doc.line(line), a)
     }
 
     fn content_h(&self) -> f64 {
@@ -527,6 +593,10 @@ impl CodeEditor {
 
     fn clamp_scroll(&mut self) {
         self.scroll_y = self.scroll_y.clamp(0.0, self.max_scroll_y().max(0.0));
+        if self.wrap {
+            self.scroll_x = 0.0;
+            return;
+        }
         let max_x = (self.max_w + self.cw * 4.0 - self.text_w()).max(0.0);
         self.scroll_x = self.scroll_x.clamp(0.0, max_x);
     }
@@ -550,10 +620,11 @@ impl CodeEditor {
     fn hit(&self, cx: &WidgetCx, x: f32, y: f32) -> (usize, Pos) {
         let row = ((y as f64 + self.scroll_y) / self.lh as f64).floor().max(0.0) as usize;
         let row = row.min(self.rows() - 1);
-        let line = self.doc.folds.line_of(row);
+        let (line, sub) = self.row_line(row);
         let style = self.style;
         let lay = |t: &str| cx.text_layout(t, &style, None);
-        let col = self.meas(&lay).col(line, self.doc.line(line), x - self.text_x() + self.scroll_x);
+        let mut m = self.meas(&lay);
+        let col = self.wrapping.col_at(&self.doc, line, sub, x - self.text_x() + self.scroll_x, &mut m);
         let p = Pos::new(line, col);
         (self.doc.offset(p), p)
     }
@@ -562,7 +633,7 @@ impl CodeEditor {
     fn scroll_to_caret(&mut self, cx: &WidgetCx) {
         let s = self.doc.primary_sel();
         let p = self.doc.pos(s.head);
-        let row = self.doc.folds.row_of(p.line);
+        let row = self.place(p).0;
         let (top, h) = (row as f64 * self.lh as f64, self.size.height as f64);
         let margin = self.lh as f64 * 2.0;
         // the line stays out from under the find bar
@@ -574,6 +645,10 @@ impl CodeEditor {
         }
         let style = self.style;
         let lay = |t: &str| cx.text_layout(t, &style, None);
+        if self.wrap {
+            self.clamp_scroll();
+            return;
+        }
         let x = self.meas(&lay).x(p.line, self.doc.line(p.line), p.col);
         let w = self.text_w();
         if x < self.scroll_x + self.cw * 2.0 {
@@ -865,7 +940,13 @@ impl CodeEditor {
                 if matches!(key, Key::PageUp | Key::PageDown) {
                     self.scroll_y += rows as f64 * self.lh as f64;
                 }
-                d.move_carets(m.shift, |d, s| d.vertical(s, rows, &mut meas));
+                if self.wrap {
+                    // by rows on the screen: a wrapped line has several
+                    let wr = &self.wrapping;
+                    d.move_carets(m.shift, |d, s| wrap::vertical(wr, d, s, rows, &mut meas));
+                } else {
+                    d.move_carets(m.shift, |d, s| d.vertical(s, rows, &mut meas));
+                }
             }
             // a Mac: Cmd+Left and Cmd+Right go to the start and the end of the line
             Key::Left | Key::Right if cmd && mac => {
@@ -1069,7 +1150,7 @@ impl CodeEditor {
             if row >= self.rows() {
                 return Handled::Yes;
             }
-            let line = self.doc.folds.line_of(row);
+            let line = self.row_line(row).0;
             if x < self.m.marker {
                 self.notify(cx, CodeEvent::GutterClick { line });
             } else if x >= gw - self.m.fold - self.m.change {
@@ -1139,12 +1220,13 @@ impl CodeEditor {
         if row >= self.rows() {
             return None;
         }
-        let line = self.doc.folds.line_of(row);
+        let (line, sub) = self.row_line(row);
         let text = self.doc.line(line);
         let ins = self.deco.of(line, text)?;
         let lay = cx.text_layout(cut(text), &self.style, None);
         let raw = |c: usize| if c <= lay.text_len() { lay.caret(c).0 } else { lay.width() };
-        let (ox, top, sw) = (self.text_x() - self.scroll_x, self.row_y(row), self.deco.sw);
+        let shift = if sub == 0 { 0.0 } else { self.row_shift(cx, line, self.wrapping.segment(&self.doc, line, sub).0) };
+        let (ox, top, sw) = (self.text_x() - self.scroll_x - shift, self.row_y(row), self.deco.sw);
         let mut shift = 0.0;
         for i in ins.iter() {
             let xs = ox + raw(i.start) + shift;
@@ -1173,8 +1255,9 @@ impl CodeEditor {
             _ => None,
         })?;
         let lay = cx.text_layout(cut(text), &self.style, None);
-        let x = self.text_x() - self.scroll_x + if i.start <= lay.text_len() { lay.caret(i.start).0 } else { lay.width() } + k as f32 * self.deco.sw;
-        let rect = Rect::new(x, self.row_y(self.doc.folds.row_of(p.line)), self.deco.sw, self.lh);
+        let (row, a) = self.place(Pos::new(p.line, i.start));
+        let x = self.text_x() - self.scroll_x - self.row_shift(cx, p.line, a) + if i.start <= lay.text_len() { lay.caret(i.start).0 } else { lay.width() } + k as f32 * self.deco.sw;
+        let rect = Rect::new(x, self.row_y(row), self.deco.sw, self.lh);
         Some(ColorEdit { line: p.line, start: i.start, len: i.end - i.start, color, rect })
     }
 
@@ -1334,6 +1417,9 @@ impl CodeEditor {
             }
             BarGeom::new(Axis::Vertical, Rect::new(w - self.m.bar, 0.0, self.m.bar, h), false, h as f64, self.max_scroll_y(), self.scroll_y)
         } else {
+            if self.wrap {
+                return None;
+            }
             let (tw, total) = (self.text_w(), self.max_w + self.cw * 4.0);
             let t = self.bar_style.strip();
             (total > tw && tw > 0.0).then(|| BarGeom::new(Axis::Horizontal, Rect::new(self.text_x(), h - t, tw, t), false, tw as f64, (total - tw) as f64, self.scroll_x as f64)).flatten()
@@ -1365,7 +1451,7 @@ impl CodeEditor {
 
     /// The height of the overview mark of `line` in the scroll bar.
     fn mark_y(&self, line: usize) -> f32 {
-        (self.doc.folds.row_of(line) as f32 / self.rows().max(1) as f32 * (self.size.height - 2.0)).floor()
+        (self.line_row(line) as f32 / self.rows().max(1) as f32 * (self.size.height - 2.0)).floor()
     }
 
     /// Is an overview mark (a find match, a problem) at height `y` of the
@@ -1376,7 +1462,9 @@ impl CodeEditor {
     }
 
     fn drag_minimap(&mut self, y: f32) {
-        let row = self.minimap.first as f64 + (y / MINIMAP_LH) as f64;
+        // (the minimap has a row per line: the rows of a wrapped line are one)
+        let row = self.minimap.first + (y.max(0.0) / MINIMAP_LH) as usize;
+        let row = self.line_row(self.doc.folds.line_of(row)) as f64;
         self.scroll_y = row * self.lh as f64 - self.size.height as f64 / 2.0;
         self.clamp_scroll();
     }
@@ -1397,7 +1485,7 @@ impl CodeEditor {
         if self.working {
             let start = renderfi::time::Instant::now();
             let (r0, r1) = self.rows_in_view();
-            let last_visible = self.doc.folds.line_of(r1.max(r0 + 1) - 1);
+            let last_visible = self.row_line(r1.max(r0 + 1) - 1).0;
             let before = self.doc.hl.as_ref().map_or(0, |h| h.valid_lines());
             let n = self.doc.line_count();
             if let Some(h) = &mut self.doc.hl {
@@ -1453,7 +1541,10 @@ impl CodeEditor {
         if pos.col >= self.doc.line(pos.line).len() && !self.doc.line(pos.line).is_empty() && {
             let style = self.style;
             let lay = |t: &str| cx.text_layout(t, &style, None);
-            let w = self.meas(&lay).x(pos.line, self.doc.line(pos.line), pos.col);
+            let mut m = self.meas(&lay);
+            let text = self.doc.line(pos.line);
+            let a = self.place(pos).1;
+            let w = m.x(pos.line, text, pos.col) - if a > 0 { m.x(pos.line, text, a) } else { 0.0 };
             x - self.text_x() + self.scroll_x > w + self.cw
         } {
             return;
@@ -1531,7 +1622,7 @@ impl CodeEditor {
         let c = self.completion.as_ref()?;
         let rows = c.shown.len().min(POPUP_ROWS) as f32;
         let p = self.doc.pos(c.list.start.min(self.doc.len()));
-        let row = self.doc.folds.row_of(p.line);
+        let row = self.place(p).0;
         let w = 320.0f32.min(self.size.width - 8.0);
         let h = rows * self.lh + 4.0;
         let below = self.row_y(row) + self.lh;
@@ -1540,9 +1631,11 @@ impl CodeEditor {
         Some(Rect::new(x, y, w, h))
     }
 
+    /// About the x of a place in its row (cells times the width of a character).
     fn col_x_estimate(&self, p: Pos) -> f32 {
         let t = self.doc.line(p.line);
-        t[..t.floor_char_boundary(p.col)].chars().map(|c| if c == '\t' { 4.0 } else { 1.0 }).sum::<f32>() * self.cw
+        let a = self.place(p).1;
+        t[a.min(p.col)..t.floor_char_boundary(p.col)].chars().map(|c| if c == '\t' { 4.0 } else { 1.0 }).sum::<f32>() * self.cw
     }
 
     fn popup_row_at(&self, x: f32, y: f32) -> Option<usize> {
@@ -1570,6 +1663,7 @@ impl CodeEditor {
         let Some(col) = self.skin.take() else { return };
         (self.m, self.bar_style) = (col.m, col.scrollbar);
         let (w, h) = (self.size.width, self.size.height);
+        self.sync_rows();
         if self.reveal {
             self.reveal = false;
             self.scroll_to_caret(cx);
@@ -1577,7 +1671,23 @@ impl CodeEditor {
         self.clamp_scroll();
         let focused = cx.is_focused();
         let (r0, r1) = self.rows_in_view();
-        let lines: Vec<usize> = (r0..r1).map(|r| self.doc.folds.line_of(r)).collect();
+        // each row in view: its line, the columns it shows, and if it is
+        // the line's last row (a line is one row unless word wrap breaks it)
+        let mut vrows: Vec<(usize, usize, usize, bool)> = Vec::with_capacity(r1 - r0);
+        let mut br: Vec<usize> = Vec::new();
+        let mut br_line = usize::MAX;
+        for r in r0..r1 {
+            let (line, sub) = self.row_line(r);
+            if line != br_line {
+                br_line = line;
+                self.wrapping.segments(&self.doc, self.doc.line(line), &mut br);
+            }
+            let sub = sub.min(br.len());
+            let a = if sub == 0 { 0 } else { br[sub - 1] };
+            let (b, last) = br.get(sub).map_or((self.doc.line(line).len(), true), |&b| (b, false));
+            vrows.push((line, a, b, last));
+        }
+        let lines: Vec<usize> = vrows.iter().map(|r| r.0).collect();
         // tokenize up to the last line in view (within a budget)
         let n = self.doc.line_count();
         if let (Some(h), Some(&last)) = (&mut self.doc.hl, lines.last()) {
@@ -1588,7 +1698,7 @@ impl CodeEditor {
                 cx.request_frame();
             }
         }
-        let changes = self.doc.take_line_changes();
+        let changes = self.minimap_change.take();
         let gw = self.gutter_w();
         let tx = self.text_x();
         let text_right = w - self.right_w();
@@ -1606,7 +1716,8 @@ impl CodeEditor {
         // ---- gutter
         for (i, &line) in lines.iter().enumerate() {
             let y = self.row_y(r0 + i);
-            if self.line_numbers {
+            // (a number on the first row of a line only)
+            if self.line_numbers && vrows[i].1 == 0 {
                 let num = (line + 1).to_string();
                 let lay = p.text_layout(&num, &style, None);
                 let color = if caret_lines.contains(&line) { col.num_active } else { col.num };
@@ -1614,7 +1725,7 @@ impl CodeEditor {
             }
         }
         for mk in &self.doc.markers {
-            let row = self.doc.folds.row_of(mk.line);
+            let row = self.line_row(mk.line);
             if row < r0 || row >= r1 || (self.doc.folds.is_hidden(mk.line)) {
                 continue;
             }
@@ -1635,7 +1746,7 @@ impl CodeEditor {
         }
         // diagnostics with no breakpoint: a small mark in the marker column
         for d in &self.doc.diagnostics {
-            let row = self.doc.folds.row_of(d.start.line);
+            let row = self.line_row(d.start.line);
             if row < r0 || row >= r1 || d.severity > Severity::Warning || self.doc.markers.iter().any(|m| m.line == d.start.line && matches!(m.kind, MarkerKind::Breakpoint | MarkerKind::BreakpointDisabled)) {
                 continue;
             }
@@ -1656,7 +1767,7 @@ impl CodeEditor {
             }
             _ => Vec::new(),
         };
-        for (i, &line) in lines.iter().enumerate() {
+        for (i, &(line, seg_a, seg_b, last)) in vrows.iter().enumerate() {
             let y = self.row_y(r0 + i);
             toks.clear();
             self.doc.tokens_of(line, &mut toks);
@@ -1672,6 +1783,9 @@ impl CodeEditor {
             let start = self.doc.line_start(line);
             let raw_x = |c: usize| if c <= lay.text_len() { lay.caret(c).0 } else { lay.width() };
             let x_of = |c: usize| raw_x(c) + ins.as_ref().map_or(0.0, |v| sw * color_inlines(v).take_while(|i| i.start <= c).count() as f32);
+            // a row of a wrapped line: its text moves left by the rows before it
+            let shift = if seg_a == 0 { 0.0 } else { x_of(seg_a) };
+            let ox = ox - shift;
             let selected_here = self.doc.sels.iter().any(|s| !s.is_empty() && s.start() <= start + text.len() && s.end() >= start);
             if line == prim_line && !selected_here && focused {
                 p.rect(Rect::new(gw, y, text_right - gw, self.lh), col.current);
@@ -1679,7 +1793,7 @@ impl CodeEditor {
             // indent guides
             let indent = text.len() - text.trim_start_matches([' ', '\t']).len();
             let unit = self.doc.tab_size.max(1);
-            if !text.trim().is_empty() && !text.starts_with('\t') {
+            if seg_a == 0 && !text.trim().is_empty() && !text.starts_with('\t') {
                 let mut k = unit;
                 while k < indent + 1 && k <= indent {
                     let gx = ox + (k - unit) as f32 * self.cw;
@@ -1688,6 +1802,12 @@ impl CodeEditor {
                     }
                     k += unit;
                 }
+            }
+            // a row of a wrapped line shows its own columns only
+            let clipped = !(seg_a == 0 && last);
+            if clipped {
+                let right = if last { text_right } else { ox + x_of(seg_b) };
+                p.push_clip(Rect::new(ox + shift, y, (right - ox - shift).max(0.0), self.lh), 0.0);
             }
             // selections
             for (si, s) in self.doc.sels.iter().enumerate() {
@@ -1813,17 +1933,21 @@ impl CodeEditor {
                 }
                 p.stroke(verbs, c, 1.0);
             }
-            // carets
+            if clipped {
+                p.pop_clip();
+            }
+            // carets (a caret at the end of a row shows at the start of the next)
+            let on_row = |at: usize| at >= start + seg_a && (at < start + seg_b || (last && at <= start + text.len()));
             if focused || self.doc.sels.len() > 1 {
                 for s in &self.doc.sels {
-                    if s.head >= start && s.head <= start + text.len() {
+                    if on_row(s.head) {
                         let cx0 = ox + x_of(s.head - start);
                         p.rect(Rect::new(cx0.round() - 0.5, y + 1.0, 2.0, self.lh - 2.0), col.caret);
                     }
                 }
             }
             // the input method's text at the caret
-            if !self.preedit.is_empty() && line == prim_line {
+            if !self.preedit.is_empty() && line == prim_line && on_row(prim.head) {
                 let cx0 = ox + x_of(prim.head - start);
                 let pl = p.text_layout(&self.preedit, &style, None);
                 p.rect(Rect::new(cx0, y, pl.width(), self.lh), col.bg);
@@ -1835,6 +1959,9 @@ impl CodeEditor {
 
         // ---- fold markers
         for (i, &line) in lines.iter().enumerate() {
+            if vrows[i].1 != 0 {
+                continue;
+            }
             let folded = self.doc.folds.folded_end(line).is_some();
             if !folded && !self.doc.foldable(line, &line_toks[i]) {
                 continue;
@@ -1889,7 +2016,7 @@ impl CodeEditor {
         }
 
         // ---- popups: signature help, completions, the tooltip
-        let prim_row = self.doc.folds.row_of(prim_line);
+        let (prim_row, prim_a) = self.place(self.doc.pos(prim.head));
         // (the text of the popups wraps; the lines of the editor do not)
         let wrapped = TextStyle { nowrap: false, ..style };
         if let Some(sig) = &self.signature {
@@ -1990,7 +2117,7 @@ impl CodeEditor {
         if focused {
             let pl = self.doc.pos(prim.head);
             let lay = p.text_layout(cut(self.doc.line(pl.line)), &style, None);
-            let x = ox + if pl.col <= lay.text_len() { lay.caret(pl.col).0 } else { lay.width() } + self.deco.shift(pl.line, self.doc.line(pl.line), pl.col);
+            let x = ox + if pl.col <= lay.text_len() { lay.caret(pl.col).0 } else { lay.width() } + self.deco.shift(pl.line, self.doc.line(pl.line), pl.col) - self.row_shift(cx, pl.line, prim_a);
             cx.set_ime_area(Rect::new(x, self.row_y(prim_row), 2.0, self.lh));
         }
         let _ = n;
@@ -2091,7 +2218,9 @@ impl CodeEditor {
             self.minimap.tiles.insert(t, tile);
         }
         // the part in view
-        let top = ((self.scroll_y / self.lh as f64) - first as f64) as f32 * MINIMAP_LH;
+        // (with word wrap the minimap has a row per line: the line at the top of the view)
+        let view_row = if self.wrap { self.doc.folds.row_of(self.row_line((self.scroll_y / self.lh as f64) as usize).0) as f64 } else { self.scroll_y / self.lh as f64 };
+        let top = (view_row - first as f64) as f32 * MINIMAP_LH;
         let len = (self.size.height / self.lh) * MINIMAP_LH;
         p.rect(Rect::new(x, top, MINIMAP_W, len), col.slider);
     }
@@ -2134,6 +2263,7 @@ impl NativeWidget for CodeEditor {
         if self.size.width == 0.0 {
             self.size = cx.size();
         }
+        self.sync_rows();
         match event {
             Event::PointerDown { x, y, button, mods } => self.pointer_down(cx, *x, *y, *button, *mods),
             Event::PointerMove { x, y, mods, .. } => {
@@ -2234,6 +2364,7 @@ impl NativeWidget for CodeEditor {
 
     fn props_changed(&mut self, cx: &mut WidgetCx, changed: &[Atom]) {
         self.read_props(cx, Some(changed));
+        self.sync_rows();
         self.flush(cx);
     }
 
