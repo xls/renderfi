@@ -537,7 +537,7 @@ A hue is a number of degrees or an angle (`120deg`, `0.5turn`, `2rad`, `100grad`
 
 A color outside sRGB (`color(display-p3 1 0 0)`, `oklch(0.7 0.4 150)`, a large `lab()` a or b) is gamut mapped as CSS Color 4 says: in OkLCh the chroma goes down, with the lightness and the hue kept, until the color fits or the cut color is near enough (deltaE OK below 0.02). Browsers on an sRGB screen often cut each channel instead, so a very saturated color can differ a little from a browser.
 
-**Relative colors.** `rgb(from <color> r g b)`, `hsl(from <color> h s l)`, `hwb(from <color> h w b)`, `lab(from <color> l a b)`, `lch(from <color> l c h)`, `oklab(from <color> l a b)`, `oklch(from <color> l c h)` and `color(from <color> <space> r g b)` (`x y z` for the XYZ spaces) take the channels of a color in that space. Each channel keyword is a number, so you can do math on it with `calc()`, `min()`, `max()` and `clamp()`; `alpha` is the alpha. Without `/ alpha` the alpha of the origin stays.
+**Relative colors.** `rgb(from <color> r g b)`, `hsl(from <color> h s l)`, `hwb(from <color> h w b)`, `lab(from <color> l a b)`, `lch(from <color> l c h)`, `oklab(from <color> l a b)`, `oklch(from <color> l c h)` and `color(from <color> <space> r g b)` (`x y z` for the XYZ spaces) take the channels of a color in that space. Each channel keyword is a number, so you can do math on it with `calc()`, `min()`, `max()`, `clamp()` and the other math functions ([calc()](#calc)); `alpha` is the alpha. Without `/ alpha` the alpha of the origin stays.
 
 ```css
 :root { --brand: #3366cc }
@@ -615,7 +615,7 @@ The types are checked as in CSS: a sum adds values of one type, a product has a 
 A value that is infinite becomes the largest length (`calc(infinity * 1px)`, a common way to write "fully round"), and `NaN` becomes 0.
 The math works wherever a length, a number or an angle goes: sizes, `opacity`, `line-height`, `transform` (`rotate(calc(1turn / 8))`), `rotate` and `scale`.
 A function with a percentage inside waits for layout, like `min()`: `round(33%, 8px)` rounds a third of the containing block.
-Color channels do not take math yet.
+Color channels take the same functions on numbers (`rgb(round(up, 254.2) 0 0)`, `oklch(from var(--c) l c calc(h + 30))`). In a hue an angle is in degrees: `sin()` reads its argument as degrees and `asin()` gives degrees. In other channels a plain number is in radians, as in CSS.
 
 ```css
 .calc {

@@ -669,8 +669,10 @@ fn color_form(space: Space) -> Option<Form> {
 }
 
 /// One channel: `none` (NaN), a number, a percentage of `full`, an angle in
-/// degrees when `hue`, a keyword of `keys`, or math (`calc()`, `min()`,
-/// `max()`, `clamp()`) of these.
+/// degrees when `hue`, a keyword of `keys`, or math of these (`calc()`,
+/// `min()`, `max()`, `clamp()`, `round()`, `mod()`, `rem()`, `abs()`,
+/// `sign()`, `pow()`, `sqrt()`, `hypot()`, `log()`, `exp()` and the
+/// trigonometric functions).
 fn channel(word: &str, keys: &[(&str, f64)], full: f64, hue: bool) -> Option<f64> {
     if word == "none" {
         return Some(f64::NAN);
@@ -679,6 +681,22 @@ fn channel(word: &str, keys: &[(&str, f64)], full: f64, hue: bool) -> Option<f64
     let v = calc.sum()?;
     calc.space();
     (calc.i == calc.s.len() && v.is_finite()).then_some(v)
+}
+
+/// `round(how, v, step)` of CSS: `nearest` (halves go up), `up`, `down`
+/// or `to-zero`, to a multiple of `step`.
+fn round(how: &str, v: f64, step: f64) -> f64 {
+    if step == 0.0 {
+        return f64::NAN;
+    }
+    let n = v / step;
+    let n = match how {
+        "up" => n.ceil(),
+        "down" => n.floor(),
+        "to-zero" => n.trunc(),
+        _ => (n + 0.5).floor(),
+    };
+    n * step
 }
 
 /// A small reader of channel math.
@@ -753,6 +771,19 @@ impl Calc<'_> {
                 let name = std::str::from_utf8(&self.s[start..self.i]).ok()?;
                 if self.s.get(self.i) == Some(&b'(') {
                     self.i += 1;
+                    // (`round()` may start with how it rounds)
+                    let mut how = "nearest";
+                    if name == "round" {
+                        self.space();
+                        for word in ["nearest", "up", "down", "to-zero"] {
+                            if self.s[self.i..].starts_with(word.as_bytes()) && self.s[self.i + word.len()..].iter().find(|c| !c.is_ascii_whitespace()) == Some(&b',') {
+                                how = word;
+                                self.i += word.len();
+                                self.peek();
+                                self.i += 1;
+                            }
+                        }
+                    }
                     let mut args = vec![self.sum()?];
                     while self.peek()? == b',' {
                         self.i += 1;
@@ -764,6 +795,38 @@ impl Calc<'_> {
                         ("min", _) => args.iter().copied().reduce(f64::min),
                         ("max", _) => args.iter().copied().reduce(f64::max),
                         ("clamp", [lo, v, hi]) => Some(v.min(*hi).max(*lo)),
+                        ("round", [v]) => Some(round(how, *v, 1.0)),
+                        ("round", [v, step]) => Some(round(how, *v, *step)),
+                        ("mod", [a, b]) => Some(a - b * (a / b).floor()),
+                        ("rem", [a, b]) => Some(a % b),
+                        ("abs", [v]) => Some(v.abs()),
+                        ("sign", [v]) => Some(if *v == 0.0 { 0.0 } else { v.signum() }),
+                        ("pow", [a, b]) => Some(a.powf(*b)),
+                        ("sqrt", [v]) => Some(v.sqrt()),
+                        ("hypot", _) => Some(args.iter().map(|v| v * v).sum::<f64>().sqrt()),
+                        ("log", [v]) => Some(v.ln()),
+                        ("log", [v, base]) => Some(v.ln() / base.ln()),
+                        ("exp", [v]) => Some(v.exp()),
+                        // (in a hue an angle is in degrees; elsewhere a
+                        // plain number is in radians, as in CSS)
+                        ("sin" | "cos" | "tan", [v]) => {
+                            let r = if self.hue { v.to_radians() } else { *v };
+                            Some(match name {
+                                "sin" => r.sin(),
+                                "cos" => r.cos(),
+                                _ => r.tan(),
+                            })
+                        }
+                        ("asin" | "acos" | "atan" | "atan2", _) => {
+                            let r = match (name, &args[..]) {
+                                ("asin", [v]) => v.asin(),
+                                ("acos", [v]) => v.acos(),
+                                ("atan", [v]) => v.atan(),
+                                ("atan2", [y, x]) => y.atan2(*x),
+                                _ => return None,
+                            };
+                            Some(if self.hue { r.to_degrees() } else { r })
+                        }
                         _ => None,
                     };
                 }
@@ -1221,6 +1284,10 @@ mod tests {
         assert_eq!(parse_color("rgb(from red r g b / calc(alpha / 2))"), Some(0x80FF_0000));
         assert_eq!(parse_color("hsl(from red calc(h + 120) s l)"), Some(0xFF00_FF00));
         assert_eq!(parse_color("hsl(from red h s calc(l / 2))"), Some(0xFF80_0000));
+        assert_eq!(parse_color("rgb(round(up, 254.2) abs(-0) calc(255 * sign(-1) + 255))"), Some(0xFFFF_0000));
+        assert_eq!(parse_color("rgb(from red r mod(260, 255) calc(pow(2, 8) - hypot(0, 1)))"), Some(0xFFFF_05FF));
+        assert_eq!(parse_color("hsl(from red calc(atan2(1, 0) * 0 + 120) s l)"), Some(0xFF00_FF00));
+        assert_eq!(parse_color("hsl(calc(asin(1) + 30) 100% 50%)"), Some(0xFF00_FF00), "asin(1) is 90 degrees in a hue");
         assert_eq!(parse_color("hwb(from red h 0 50)"), Some(0xFF80_0000));
         assert!(near(parse_color("lab(from red l a b)"), 0xFFFF_0000, 1));
         assert!(near(parse_color("lch(from red l c h)"), 0xFFFF_0000, 1));
