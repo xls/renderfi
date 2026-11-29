@@ -794,6 +794,45 @@ fn children_of_a_3d_node_made_flat_are_drawn_again() {
     ]);
 }
 
+/// A width that slides to `auto` is measured again when its end style
+/// changes in the slide (a new padding). (Found by the random test with
+/// `RF_CASES=3000`, case 1048.)
+#[test]
+fn a_slide_to_auto_follows_a_new_end_style() {
+    let root = NodeId(4294967297);
+    let (field, text) = (NodeId(4294967298), NodeId(4294967299));
+    same_after(&[
+        Step::Op(Op::Add { parent: root, at: 5, kind: "input", class: "grow", word: "two words", made: field }),
+        Step::Op(Op::Toggle(field, "imp")),
+        Step::Op(Op::Toggle(field, "t-all")),
+        Step::Op(Op::Style(field, "max-width: min-content".into())),
+        Step::Update,
+        Step::Op(Op::Add { parent: root, at: 0, kind: "text", class: "regc", word: "render", made: text }),
+        Step::Op(Op::Toggle(field, "imp")),
+        Step::Time(19.278),
+        Step::Update,
+        Step::Time(19.328),
+        Step::Op(Op::Style(field, "padding: 4".into())),
+        Step::Update,
+    ]);
+}
+
+/// A node with `display: none` whose transform moves cannot be seen: it
+/// sleeps, also after every node is styled again. (Found by the random
+/// test with `RF_CASES=3000`, case 734.)
+#[test]
+fn a_spinning_node_with_display_none_sleeps() {
+    let root = NodeId(4294967297);
+    same_after(&[
+        Step::Op(Op::Toggle(root, "hide")),
+        Step::Op(Op::Toggle(root, "a-spin")),
+        Step::Op(Op::Style(root, "animation-play-state: paused".into())),
+        Step::Update,
+        Step::Op(Op::Style(root, "animation: spin 0.5s infinite".into())),
+        Step::Update,
+    ]);
+}
+
 /// A node that shows again (`display: none` goes) tells the nodes below
 /// it, also those it does not style again: a transition of one of them
 /// later starts from what it showed, it does not appear. (Found by the

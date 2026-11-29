@@ -7389,7 +7389,9 @@ impl FrameState {
                 }
                 false
             };
-            if (l.transform_animating || l.layout_animating || self.var_movers.contains(&id)) && !above_none() {
+            // (a node that is `display: none` itself cannot be seen either)
+            let none = l.style.layout.display == L::Display::None;
+            if (l.transform_animating || l.layout_animating || self.var_movers.contains(&id)) && !none && !above_none() {
                 return false;
             }
         }
