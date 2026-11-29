@@ -7,7 +7,7 @@ use renderfi::NodeId;
 use rf_app::{App as _, Flow};
 use rf_platform as pf;
 use rf_widgets::skin::Scheme;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 const DISPLAY: Duration = Duration::from_micros(16667);
 const NONE: pf::Modifiers = pf::Modifiers { shift: false, ctrl: false, alt: false, logo: false };
@@ -224,4 +224,38 @@ fn the_counters_demo_is_an_outline() {
     }
     assert_eq!(numerals, ["I", "II", "III"]);
     assert!(t.ui().take_warnings().is_empty());
+}
+
+/// The container query demo: dragging the splitter changes the width of
+/// the area in the same frame, although the area has a `transition` on
+/// its width (for the button). The drag once ran that transition: the
+/// width followed the pointer 1.5 s late.
+#[test]
+fn the_container_splitter_follows_the_pointer_at_once() {
+    let mut t = T::open("modern/container");
+    let (area, handle) = (t.node(".area"), t.node(".handle"));
+    let start = t.ui().screen_rect(area).unwrap().width;
+    let h = t.ui().screen_rect(handle).unwrap();
+    let (x, y) = (h.x + h.width / 2.0, h.y + h.height / 2.0);
+    let window = t.window();
+    t.send([pf::Event::PointerMoved { window, x, y }, pf::Event::PointerButton { window, x, y, button: pf::MouseButton::Left, pressed: true, mods: NONE }]);
+    t.turns(1);
+    let mut slowest = Duration::ZERO;
+    for step in 1..=30 {
+        let to = x - step as f32 * 10.0;
+        t.send([pf::Event::PointerMoved { window, x: to, y }]);
+        let at = Instant::now();
+        t.turns(1);
+        slowest = slowest.max(at.elapsed());
+        let w = t.ui().screen_rect(area).unwrap().width;
+        let want = (start - step as f32 * 10.0).max(160.0);
+        assert!((w - want).abs() <= 1.0, "step {step}: the area is {w} wide in the frame of the move, not {want}");
+    }
+    t.send([pf::Event::PointerButton { window, x: x - 300.0, y, button: pf::MouseButton::Left, pressed: false, mods: NONE }]);
+    t.turns(2);
+    t.save("container-dragged");
+    // the narrow layout of the cards: the art above the text
+    let (art, text) = (t.node(".art"), t.node(".card .text"));
+    assert!(t.ui().screen_rect(text).unwrap().y > t.ui().screen_rect(art).unwrap().y, "below 300 pixels the card is a column");
+    eprintln!("container drag: slowest turn {:.2} ms", slowest.as_secs_f64() * 1e3);
 }
