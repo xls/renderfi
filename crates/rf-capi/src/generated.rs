@@ -464,6 +464,13 @@ pub unsafe extern "C" fn rfRunLanguageServer(_: RfContext) -> RfResult {
     RF_ERROR_FEATURE_NOT_PRESENT
 }
 
+/// Without the `tools` feature: returns RF_ERROR_FEATURE_NOT_PRESENT.
+#[cfg(not(feature = "tools"))]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfCheckNativeWidgets(_: RfContext, _: *const RfWidgetCheckInfo, _: *mut u32, _: *mut RfWidgetProblem) -> RfResult {
+    RF_ERROR_FEATURE_NOT_PRESENT
+}
+
 /// Without the `net` feature: returns RF_ERROR_FEATURE_NOT_PRESENT.
 #[cfg(not(feature = "net"))]
 #[unsafe(no_mangle)]
@@ -983,6 +990,7 @@ macro_rules! rf_check_signatures {
         const _: $crate::generated::PFN_rfCompileScripts = rfCompileScripts;
         const _: $crate::generated::PFN_rfCodeEditorAttachScript = rfCodeEditorAttachScript;
         const _: $crate::generated::PFN_rfRunLanguageServer = rfRunLanguageServer;
+        const _: $crate::generated::PFN_rfCheckNativeWidgets = rfCheckNativeWidgets;
         const _: $crate::generated::PFN_rfWidgetFail = rfWidgetFail;
         const _: $crate::generated::PFN_rfSetTimer = rfSetTimer;
         const _: $crate::generated::PFN_rfCancelTimer = rfCancelTimer;
@@ -1063,6 +1071,7 @@ macro_rules! rf_proc_table {
             ("rfBind", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfBind, unsafe extern "C" fn()>(rfBind) })),
             ("rfBindStoreQuery", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfBindStoreQuery, unsafe extern "C" fn()>(rfBindStoreQuery) })),
             ("rfCancelTimer", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfCancelTimer, unsafe extern "C" fn()>(rfCancelTimer) })),
+            ("rfCheckNativeWidgets", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfCheckNativeWidgets, unsafe extern "C" fn()>(rfCheckNativeWidgets) })),
             ("rfChildrenGetCount", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfChildrenGetCount, unsafe extern "C" fn()>(rfChildrenGetCount) })),
             ("rfChildrenGetNode", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfChildrenGetNode, unsafe extern "C" fn()>(rfChildrenGetNode) })),
             ("rfChildrenMeasure", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfChildrenMeasure, unsafe extern "C" fn()>(rfChildrenMeasure) })),
@@ -1655,6 +1664,7 @@ pub const FUNCTIONS: &[(&str, &str)] = &[
     ("rfCompileScripts", "owner"),
     ("rfCodeEditorAttachScript", "owner"),
     ("rfRunLanguageServer", "owner"),
+    ("rfCheckNativeWidgets", "owner"),
     ("rfWidgetFail", "owner"),
     ("rfSetTimer", "owner"),
     ("rfCancelTimer", "owner"),
@@ -2449,6 +2459,21 @@ const _: () = {
     assert!(offset_of!(RfCodeEditorScriptInfo, script) == 16);
     assert!(offset_of!(RfCodeEditorScriptInfo, file) == 24);
     assert!(offset_of!(RfCodeEditorScriptInfo, fileLength) == 32);
+    assert!(size_of::<RfWidgetCheckInfo>() == 48 && align_of::<RfWidgetCheckInfo>() == 8);
+    assert!(offset_of!(RfWidgetCheckInfo, sType) == 0);
+    assert!(offset_of!(RfWidgetCheckInfo, pNext) == 8);
+    assert!(offset_of!(RfWidgetCheckInfo, setup) == 16);
+    assert!(offset_of!(RfWidgetCheckInfo, userData) == 24);
+    assert!(offset_of!(RfWidgetCheckInfo, types) == 32);
+    assert!(offset_of!(RfWidgetCheckInfo, typesLength) == 40);
+    assert!(size_of::<RfWidgetProblem>() == 56 && align_of::<RfWidgetProblem>() == 8);
+    assert!(offset_of!(RfWidgetProblem, sType) == 0);
+    assert!(offset_of!(RfWidgetProblem, pNext) == 8);
+    assert!(offset_of!(RfWidgetProblem, r#type) == 16);
+    assert!(offset_of!(RfWidgetProblem, typeLength) == 24);
+    assert!(offset_of!(RfWidgetProblem, rule) == 32);
+    assert!(offset_of!(RfWidgetProblem, message) == 40);
+    assert!(offset_of!(RfWidgetProblem, messageLength) == 48);
     assert!(size_of::<RfPluginContext>() == 80 && align_of::<RfPluginContext>() == 8);
     assert!(offset_of!(RfPluginContext, sType) == 0);
     assert!(offset_of!(RfPluginContext, pNext) == 8);

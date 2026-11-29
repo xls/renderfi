@@ -143,6 +143,7 @@ int setArg(asIScriptContext* context, asUINT arg, const RfScriptCompileInfo& val
 int setArg(asIScriptContext* context, asUINT arg, const RfScriptArtifact& value, Holder& holder);
 int setArg(asIScriptContext* context, asUINT arg, const RfCompileScriptsInfo& value, Holder& holder);
 int setArg(asIScriptContext* context, asUINT arg, const RfCodeEditorScriptInfo& value, Holder& holder);
+int setArg(asIScriptContext* context, asUINT arg, const RfWidgetProblem& value, Holder& holder);
 int setArg(asIScriptContext* context, asUINT arg, const RfPluginLoadInfo& value, Holder& holder);
 int setArg(asIScriptContext* context, asUINT arg, const RfPluginState& value, Holder& holder);
 int setArg(asIScriptContext* context, asUINT arg, const RfShapedGlyph& value, Holder& holder);

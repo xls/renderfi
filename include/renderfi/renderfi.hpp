@@ -86,6 +86,8 @@ template <> inline RfScriptArtifact init<RfScriptArtifact>() { RfScriptArtifact 
 template <> inline RfScriptHostInfo init<RfScriptHostInfo>() { RfScriptHostInfo v{}; v.sType = RF_STRUCTURE_TYPE_SCRIPT_HOST_INFO; return v; }
 template <> inline RfCompileScriptsInfo init<RfCompileScriptsInfo>() { RfCompileScriptsInfo v{}; v.sType = RF_STRUCTURE_TYPE_COMPILE_SCRIPTS_INFO; return v; }
 template <> inline RfCodeEditorScriptInfo init<RfCodeEditorScriptInfo>() { RfCodeEditorScriptInfo v{}; v.sType = RF_STRUCTURE_TYPE_CODE_EDITOR_SCRIPT_INFO; return v; }
+template <> inline RfWidgetCheckInfo init<RfWidgetCheckInfo>() { RfWidgetCheckInfo v{}; v.sType = RF_STRUCTURE_TYPE_WIDGET_CHECK_INFO; return v; }
+template <> inline RfWidgetProblem init<RfWidgetProblem>() { RfWidgetProblem v{}; v.sType = RF_STRUCTURE_TYPE_WIDGET_PROBLEM; return v; }
 template <> inline RfPluginContext init<RfPluginContext>() { RfPluginContext v{}; v.sType = RF_STRUCTURE_TYPE_PLUGIN_CONTEXT; return v; }
 template <> inline RfPluginInfo init<RfPluginInfo>() { RfPluginInfo v{}; v.sType = RF_STRUCTURE_TYPE_PLUGIN_INFO; return v; }
 template <> inline RfPluginLoadInfo init<RfPluginLoadInfo>() { RfPluginLoadInfo v{}; v.sType = RF_STRUCTURE_TYPE_PLUGIN_LOAD_INFO; return v; }
@@ -2167,6 +2169,53 @@ struct CodeEditorScriptInfo {
     operator RfCodeEditorScriptInfo() const { return c(); }
 };
 
+/// What rfCheckNativeWidgets checks.
+/// The C++ form of RfWidgetCheckInfo: `c()` gives the C struct.
+struct WidgetCheckInfo {
+    RfStructureType sType = RF_STRUCTURE_TYPE_WIDGET_CHECK_INFO;
+    const void* pNext = nullptr;
+    /// Registers the types in each new context.
+    RfWidgetCheckSetupFn setup{};
+    /// Passed to setup.
+    void* userData = nullptr;
+    /// The node types to check, separated by spaces ('level-meter'). Empty: every native widget type setup registers.
+    std::string_view types{};
+    /// The C struct (the strings are not copied: keep them alive while it is used).
+    RfWidgetCheckInfo c() const {
+        RfWidgetCheckInfo v{};
+        v.sType = sType;
+        v.pNext = pNext;
+        v.setup = setup;
+        v.userData = userData;
+        v.types = types.data(); v.typesLength = types.size();
+        return v;
+    }
+    operator RfWidgetCheckInfo() const { return c(); }
+};
+
+/// A rule a native widget type breaks.
+/// The C++ form of RfWidgetProblem: `c()` gives the C struct.
+struct WidgetProblem {
+    RfStructureType sType = RF_STRUCTURE_TYPE_WIDGET_PROBLEM;
+    const void* pNext = nullptr;
+    /// The node type.
+    std::string_view type{};
+    RfWidgetRule rule{};
+    /// What is wrong and what to do.
+    std::string_view message{};
+    /// The C struct (the strings are not copied: keep them alive while it is used).
+    RfWidgetProblem c() const {
+        RfWidgetProblem v{};
+        v.sType = sType;
+        v.pNext = pNext;
+        v.type = type.data(); v.typeLength = type.size();
+        v.rule = rule;
+        v.message = message.data(); v.messageLength = message.size();
+        return v;
+    }
+    operator RfWidgetProblem() const { return c(); }
+};
+
 /// What the entry of a plugin gets. Valid until the entry returns.
 /// The C++ form of RfPluginContext: `c()` gives the C struct.
 struct PluginContext {
@@ -3450,6 +3499,9 @@ public:
     RfResult codeEditorAttachScript(RfNode node, const rf::CodeEditorScriptInfo& pInfo) { RfCodeEditorScriptInfo pInfo_ = pInfo.c(); return codeEditorAttachScript(node, &pInfo_); }
     /// Serve the context as a language server on stdin and stdout until the client sends exit: completion, hover docs and colors for RFML markup and CSS from the context's registry, stylesheets and assets, and for the script files of the hosts' extensions the answers of the script hosts. What an app runs when an editor starts it with --language-server, so the editor completes against the running app. RF_SUCCESS when the client sent shutdown before exit, RF_ERROR_IO when the stream broke or ended.
     RfResult runLanguageServer() { return check(ctx_, rfRunLanguageServer(ctx_), "rfRunLanguageServer"); }
+    /// Run native widget types through the checklist of the engine's rules (RfWidgetRule), as the Rust tests do with rf_testkit::check_native_widgets. Each check makes a new context with the default fonts, lets setup register the types in it, shows the widget as <type id="w" style="width: 240; height: 120"/> and drives it with input; it takes a while, so run it after a change, not in every frame. Two-call idiom: the first call (pProblems NULL) runs the checks and keeps the problems, the next one copies them. A count of 0: every type keeps every rule. [The result is valid until the next call of this function.]
+    std::vector<RfWidgetProblem> checkNativeWidgets(const RfWidgetCheckInfo* pInfo) { uint32_t pCount = 0; check(ctx_, rfCheckNativeWidgets(ctx_, pInfo, &pCount, nullptr), "rfCheckNativeWidgets"); std::vector<RfWidgetProblem> out(pCount); check(ctx_, rfCheckNativeWidgets(ctx_, pInfo, &pCount, out.data()), "rfCheckNativeWidgets"); out.resize(pCount); return out; }
+    std::vector<RfWidgetProblem> checkNativeWidgets(const rf::WidgetCheckInfo& pInfo) { RfWidgetCheckInfo pInfo_ = pInfo.c(); return checkNativeWidgets(&pInfo_); }
     /// Start a timer: after intervalMs an RF_ACTION_TIMER action with this name comes from rfNextAction (rfUpdate queues it; rfRun wakes up for it). repeat: again every intervalMs until rfCancelTimer. A timer with the same name is replaced.
     RfResult setTimer(std::string_view name, uint32_t intervalMs, RfBool32 repeat) { return check(ctx_, rfSetTimer(ctx_, name.data(), name.size(), intervalMs, repeat), "rfSetTimer"); }
     /// Stop the timer with this name. RF_EMPTY when there is none.

@@ -2455,6 +2455,28 @@ struct M_RfCodeEditorScriptInfo {
     m.file.assign(c.file ? c.file : "", c.file ? c.fileLength : 0);
 }
 
+// A rule a native widget type breaks.
+struct M_RfWidgetProblem {
+    std::string type;
+    RfWidgetRule rule{};
+    std::string message;
+};
+[[maybe_unused]] inline void toC(const M_RfWidgetProblem& m, RfWidgetProblem& c, Scratch& s) {
+    (void)s;
+    c.sType = RF_STRUCTURE_TYPE_WIDGET_PROBLEM;
+    c.pNext = nullptr;
+    c.type = m.type.data();
+    c.typeLength = m.type.size();
+    c.rule = m.rule;
+    c.message = m.message.data();
+    c.messageLength = m.message.size();
+}
+[[maybe_unused]] inline void fromC(const RfWidgetProblem& c, M_RfWidgetProblem& m) {
+    m.type.assign(c.type ? c.type : "", c.type ? c.typeLength : 0);
+    m.rule = c.rule;
+    m.message.assign(c.message ? c.message : "", c.message ? c.messageLength : 0);
+}
+
 // Where rfLoadPlugins finds plugins.
 struct M_RfPluginLoadInfo {
     std::string path;
@@ -6207,6 +6229,7 @@ void g_rfCodeEditorAttachScript(asIScriptGeneric* gen) {
     gen->SetReturnByte(r == RF_SUCCESS ? 1 : 0);
 }
 
+// NOT BOUND: rfCheckNativeWidgets: pInfo: a pointer to RfWidgetCheckInfo without len=
 void g_rfWidgetFail(asIScriptGeneric* gen) {
     RfWidget self = static_cast<RfWidget>(gen->GetObject());
     if (!checkLive(self, "Widget")) return;
@@ -6894,6 +6917,7 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         "ScriptItemKind",
         "ScriptAnswerKind",
         "ScriptCompileMode",
+        "WidgetRule",
         "Shade",
         "Primitive",
         "Cull",
@@ -7349,6 +7373,15 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"ScriptAnswerKind", "RF_SCRIPT_ANSWER_SIGNATURE", 2},
         {"ScriptCompileMode", "RF_SCRIPT_COMPILE_SOURCE", 0},
         {"ScriptCompileMode", "RF_SCRIPT_COMPILE_CACHED", 1},
+        {"WidgetRule", "RF_WIDGET_RULE_SCREEN_READER", 0},
+        {"WidgetRule", "RF_WIDGET_RULE_TAB", 1},
+        {"WidgetRule", "RF_WIDGET_RULE_TAB_OUT", 2},
+        {"WidgetRule", "RF_WIDGET_RULE_FOCUS_RING", 3},
+        {"WidgetRule", "RF_WIDGET_RULE_DISABLED", 4},
+        {"WidgetRule", "RF_WIDGET_RULE_USER_SELECT", 5},
+        {"WidgetRule", "RF_WIDGET_RULE_COPY", 6},
+        {"WidgetRule", "RF_WIDGET_RULE_CURSOR", 7},
+        {"WidgetRule", "RF_WIDGET_RULE_NONE", 8},
         {"Shade", "RF_SHADE_FLAT", 0},
         {"Shade", "RF_SHADE_LIT", 1},
         {"Shade", "RF_SHADE_STUDIO", 2},
@@ -7623,6 +7656,7 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"ScriptArtifact", (int)sizeof(M_RfScriptArtifact), asOBJ_VALUE | asGetTypeTraits<M_RfScriptArtifact>()},
         {"CompileScriptsInfo", (int)sizeof(M_RfCompileScriptsInfo), asOBJ_VALUE | asGetTypeTraits<M_RfCompileScriptsInfo>()},
         {"CodeEditorScriptInfo", (int)sizeof(M_RfCodeEditorScriptInfo), asOBJ_VALUE | asGetTypeTraits<M_RfCodeEditorScriptInfo>()},
+        {"WidgetProblem", (int)sizeof(M_RfWidgetProblem), asOBJ_VALUE | asGetTypeTraits<M_RfWidgetProblem>()},
         {"PluginLoadInfo", (int)sizeof(M_RfPluginLoadInfo), asOBJ_VALUE | asGetTypeTraits<M_RfPluginLoadInfo>()},
         {"PluginState", (int)sizeof(M_RfPluginState), asOBJ_VALUE | asGetTypeTraits<M_RfPluginState>()},
         {"ShapedGlyph", (int)sizeof(M_RfShapedGlyph), asOBJ_VALUE | asOBJ_POD | asGetTypeTraits<M_RfShapedGlyph>()},
@@ -7830,6 +7864,9 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"CodeEditorScriptInfo", asBEHAVE_CONSTRUCT, "void f()", valueCtor<M_RfCodeEditorScriptInfo>},
         {"CodeEditorScriptInfo", asBEHAVE_CONSTRUCT, "void f(const CodeEditorScriptInfo &in other)", valueCopy<M_RfCodeEditorScriptInfo>},
         {"CodeEditorScriptInfo", asBEHAVE_DESTRUCT, "void f()", valueDtor<M_RfCodeEditorScriptInfo>},
+        {"WidgetProblem", asBEHAVE_CONSTRUCT, "void f()", valueCtor<M_RfWidgetProblem>},
+        {"WidgetProblem", asBEHAVE_CONSTRUCT, "void f(const WidgetProblem &in other)", valueCopy<M_RfWidgetProblem>},
+        {"WidgetProblem", asBEHAVE_DESTRUCT, "void f()", valueDtor<M_RfWidgetProblem>},
         {"PluginLoadInfo", asBEHAVE_CONSTRUCT, "void f()", valueCtor<M_RfPluginLoadInfo>},
         {"PluginLoadInfo", asBEHAVE_CONSTRUCT, "void f(const PluginLoadInfo &in other)", valueCopy<M_RfPluginLoadInfo>},
         {"PluginLoadInfo", asBEHAVE_DESTRUCT, "void f()", valueDtor<M_RfPluginLoadInfo>},
@@ -8326,6 +8363,9 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"CompileScriptsInfo", "string outputDirectory", asOFFSET(M_RfCompileScriptsInfo, outputDirectory)},
         {"CodeEditorScriptInfo", "Script script", asOFFSET(M_RfCodeEditorScriptInfo, script)},
         {"CodeEditorScriptInfo", "string file", asOFFSET(M_RfCodeEditorScriptInfo, file)},
+        {"WidgetProblem", "string type", asOFFSET(M_RfWidgetProblem, type)},
+        {"WidgetProblem", "WidgetRule rule", asOFFSET(M_RfWidgetProblem, rule)},
+        {"WidgetProblem", "string message", asOFFSET(M_RfWidgetProblem, message)},
         {"PluginLoadInfo", "string path", asOFFSET(M_RfPluginLoadInfo, path)},
         {"PluginLoadInfo", "PluginLoadFlags flags", asOFFSET(M_RfPluginLoadInfo, flags)},
         {"PluginState", "string name", asOFFSET(M_RfPluginState, name)},
@@ -8520,6 +8560,7 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"ScriptArtifact", "ScriptArtifact &opAssign(const ScriptArtifact &in other)", valueAssign<M_RfScriptArtifact>, 0},
         {"CompileScriptsInfo", "CompileScriptsInfo &opAssign(const CompileScriptsInfo &in other)", valueAssign<M_RfCompileScriptsInfo>, 0},
         {"CodeEditorScriptInfo", "CodeEditorScriptInfo &opAssign(const CodeEditorScriptInfo &in other)", valueAssign<M_RfCodeEditorScriptInfo>, 0},
+        {"WidgetProblem", "WidgetProblem &opAssign(const WidgetProblem &in other)", valueAssign<M_RfWidgetProblem>, 0},
         {"PluginLoadInfo", "PluginLoadInfo &opAssign(const PluginLoadInfo &in other)", valueAssign<M_RfPluginLoadInfo>, 0},
         {"PluginState", "PluginState &opAssign(const PluginState &in other)", valueAssign<M_RfPluginState>, 0},
         {"ImageData", "ImageData &opAssign(const ImageData &in other)", valueAssign<M_RfImageData>, 0},
@@ -9335,6 +9376,13 @@ int setArg(asIScriptContext* context, asUINT arg, const RfCodeEditorScriptInfo &
     M_RfCodeEditorScriptInfo* m = new M_RfCodeEditorScriptInfo();
     fromC(value, *m);
     holder.keep(m, [](void* p) { delete static_cast<M_RfCodeEditorScriptInfo*>(p); });
+    return context->SetArgAddress(arg, m);
+}
+
+int setArg(asIScriptContext* context, asUINT arg, const RfWidgetProblem & value, Holder& holder) {
+    M_RfWidgetProblem* m = new M_RfWidgetProblem();
+    fromC(value, *m);
+    holder.keep(m, [](void* p) { delete static_cast<M_RfWidgetProblem*>(p); });
     return context->SetArgAddress(arg, m);
 }
 
@@ -10522,6 +10570,15 @@ const DocEntry kDocs[] = {
     {"RF_WIDGET_EVENT_POINTER_UP", "x, y, button, modifiers"},
     {"RF_WIDGET_EVENT_TEXT", "text + textLength: committed text (while focused)"},
     {"RF_WIDGET_EVENT_WHEEL", "x, y, dx, dy, modifiers. Return true to keep the container from scrolling."},
+    {"RF_WIDGET_RULE_COPY", "Copy gives what the widget offers, and nothing when it offers nothing."},
+    {"RF_WIDGET_RULE_CURSOR", "The cursor the widget asks for is a CSS cursor keyword."},
+    {"RF_WIDGET_RULE_DISABLED", "With disabled, inert and pointer-events: none no input reaches the widget, no action comes out and nothing reaches the clipboard; the cursor of CSS shows; screen readers hear disabled."},
+    {"RF_WIDGET_RULE_FOCUS_RING", "With the focus from the keyboard the widget looks different (rfWidgetPaintFocusRing, or a :focus-visible rule)."},
+    {"RF_WIDGET_RULE_NONE", "Not a rule: the check could not run (the type is not registered, its markup does not load, it has no size)."},
+    {"RF_WIDGET_RULE_SCREEN_READER", "The node, or a part it describes in the access callback, has a role and a name."},
+    {"RF_WIDGET_RULE_TAB", "A widget that takes the focus is reached by Tab."},
+    {"RF_WIDGET_RULE_TAB_OUT", "Tab and Shift+Tab leave the widget again: it does not use the Tab key."},
+    {"RF_WIDGET_RULE_USER_SELECT", "A widget that user-select selects is not selected without it, and is with it."},
     {"RF_WIDGET_SELECT_NONE", "Nothing can be selected."},
     {"RF_WIDGET_SELECT_OWN", "The widget keeps a selection of its own, like a text field (an editor, a grid of cells). user-select does not apply. The copy callback gives the selected part: for Ctrl+C when the widget does not use RF_WIDGET_EVENT_COMMAND, for the edit menu and for the primary selection on Linux."},
     {"RF_WIDGET_SELECT_WHOLE", "The widget is selected as a whole, like an image in text (a formula, a chip). user-select on the node or above it decides whether the user may select it: a press or a drag over the text around it selects it, the engine paints the selection behind the widget's drawing, and Ctrl+C, the edit menu and Select All use the copy callback."},
@@ -10787,6 +10844,10 @@ const DocEntry kDocs[] = {
     {"WidgetEvent::text", "UTF-8, valid during the callback."},
     {"WidgetEvent::time", "Seconds on the UI clock."},
     {"WidgetEventType", "Kind of an RfWidgetEvent."},
+    {"WidgetProblem", "A rule a native widget type breaks."},
+    {"WidgetProblem::message", "What is wrong and what to do."},
+    {"WidgetProblem::type", "The node type."},
+    {"WidgetRule", "A rule of the checklist of native widgets (rfCheckNativeWidgets)."},
     {"WidgetSelectKind", "What a native widget offers the user to select and copy (RfNativeWidgetSelectInfo). The engine does the rest for every widget: it reads user-select, starts the selection on a press, paints it and copies it."},
     {"WidgetState", "What a native widget can ask about its node."},
     {"WidgetState::bold", "Computed font-weight is bold."},

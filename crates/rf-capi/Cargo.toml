@@ -21,7 +21,7 @@ default = [
 ]
 # The CPU renderer (fatmap): rfRenderToImage, RF_RENDERER_PREFERENCE_CPU, the
 # CPU fallback of windows and the CPU path of rfSetTargetScene.
-cpu-renderer = ["rf-app/cpu-renderer"]
+cpu-renderer = ["rf-app/cpu-renderer", "rf-contract?/cpu-renderer"]
 # rf-widgets: rfEnableWidgets and every widget group but the code editor.
 widgets = ["dep:rf-widgets", "rf-store?/widgets"]
 # The local database (rf-store): rfCreateStore and the other store functions.
@@ -35,7 +35,8 @@ lsp = ["code-editor", "dep:rf-lsp"]
 # The network layer (rf-net): rfFetch, rfSocketOpen, rfStorage*.
 net = ["dep:rf-net"]
 # The developer tools (rfInstallTools): the profiler, the inspector, the layout editor, the inspection protocol.
-tools = ["rf-app/tools"]
+# rfCheckNativeWidgets: the checklist of native widgets (rf-contract).
+tools = ["rf-app/tools", "dep:rf-contract"]
 accessibility = ["renderfi/accessibility", "rf-app/accessibility"]
 # The features of renderfi, under the same names.
 sandbox = ["renderfi/sandbox"]
@@ -75,6 +76,7 @@ rf-syslib = { path = "../rf-syslib" }
 rf-plugin = { path = "../rf-plugin" }
 rf-lsp = { path = "../rf-lsp", optional = true }
 rf-complete = { path = "../rf-complete", optional = true, features = ["editor"] }
+rf-contract = { path = "../rf-contract", optional = true, default-features = false }
 rf-net = { path = "../rf-net", optional = true }
 rf-app = { path = "../rf-app", default-features = false }
 rf-platform = { path = "../rf-platform" }

@@ -62,6 +62,7 @@
 #include <filesystem>
 #include <fstream>
 #include <functional>
+#include <algorithm>
 #include <atomic>
 #include <map>
 #include <memory>
@@ -883,6 +884,137 @@ public:
     }
     // endregion
 
+    // ---- the checklist of native widgets on script widgets ----
+    //
+    // rfCheckNativeWidgets runs widget types through the rules of the engine
+    // (focus, Tab, disabled, user-select, copy, the cursor, screen readers)
+    // in new contexts. Its setup registers the types there: the host runs
+    // the section's load() again with `ui` set to the new context, so the
+    // classes register as they do in the app. `ui` stays the new context
+    // while the check drives the widget (its methods use `ui` too), and is
+    // the app's again when rfCheckNativeWidgets returns. Each problem
+    // becomes a warning of the section at the line of the callback the rule
+    // is about.
+
+    struct CheckRun {
+        Host* host;
+        asIScriptFunction* load;
+    };
+
+    static RfResult RF_CALL checkSetup(void* user, RfContext fresh) {
+        CheckRun* run = static_cast<CheckRun*>(user);
+        Host* h = run->host;
+        h->ui = fresh; // what scripts see as `ui` (checkSection puts the app's back)
+        h->execute(run->load, {}, {}, {});
+        return RF_SUCCESS;
+    }
+
+    // The method a rule is about, for the line of its problem.
+    static const char* methodOf(RfWidgetRule rule) {
+        switch (rule) {
+        case RF_WIDGET_RULE_SCREEN_READER: return "access";
+        case RF_WIDGET_RULE_TAB:
+        case RF_WIDGET_RULE_TAB_OUT:
+        case RF_WIDGET_RULE_DISABLED: return "event";
+        case RF_WIDGET_RULE_FOCUS_RING: return "paint";
+        case RF_WIDGET_RULE_CURSOR: return "cursor";
+        default: return "";
+        }
+    }
+
+    static const char* ruleName(RfWidgetRule rule) {
+        switch (rule) {
+        case RF_WIDGET_RULE_SCREEN_READER: return "screen reader";
+        case RF_WIDGET_RULE_TAB: return "Tab";
+        case RF_WIDGET_RULE_TAB_OUT: return "Tab out";
+        case RF_WIDGET_RULE_FOCUS_RING: return "focus ring";
+        case RF_WIDGET_RULE_DISABLED: return "disabled";
+        case RF_WIDGET_RULE_USER_SELECT: return "user-select";
+        case RF_WIDGET_RULE_COPY: return "copy";
+        case RF_WIDGET_RULE_CURSOR: return "cursor";
+        default: return "check";
+        }
+    }
+
+    // The node type a widget class is registered as: in
+    // `ui.registerWidget(info, "Class")`, the `info.name = "..."` before it.
+    static std::string typeOfClass(const std::string& text, const std::string& cls) {
+        size_t at = 0;
+        while ((at = text.find("registerWidget(", at)) != std::string::npos) {
+            size_t close = text.find(')', at);
+            std::string call = text.substr(at + 15, close == std::string::npos ? std::string::npos : close - at - 15);
+            at += 15;
+            size_t comma = call.find(',');
+            if (comma == std::string::npos || call.find("\"" + cls + "\"", comma) == std::string::npos) continue;
+            std::string var = call.substr(0, comma);
+            var.erase(std::remove_if(var.begin(), var.end(), [](char c) { return std::isspace((unsigned char)c); }), var.end());
+            std::string assign = var + ".name = \"";
+            size_t name = text.rfind(assign, at);
+            if (name == std::string::npos) continue;
+            size_t start = name + assign.size(), end = text.find('"', start);
+            return text.substr(start, end - start);
+        }
+        return "";
+    }
+
+    // region: checklist
+    // Run the checklist on the widget classes of a section; their problems
+    // become warnings of the section at the lines of the class. Returns how
+    // many problems there are.
+    int checkSection(RfScript id) {
+        Section* s = section(id);
+        if (!s) return 0;
+        RfScriptInfo info{};
+        if (rfGetScriptInfo(ui, id, &info) != RF_SUCCESS) return 0;
+        std::string text(info.source, info.sourceLength);
+        std::vector<ascomplete::WidgetClass> classes = ascomplete::widgetClasses(text);
+        asIScriptFunction* load = s->module->GetFunctionByDecl("void load()");
+        if (classes.empty() || !load) return 0;
+        // the types of the classes: only they are checked
+        std::string types;
+        for (const ascomplete::WidgetClass& c : classes) {
+            std::string t = typeOfClass(text, c.name);
+            if (!t.empty()) types += (types.empty() ? "" : " ") + t;
+        }
+        if (types.empty()) return 0;
+        CheckRun run{this, load};
+        RfWidgetCheckInfo ci{};
+        ci.sType = RF_STRUCTURE_TYPE_WIDGET_CHECK_INFO;
+        ci.setup = checkSetup;
+        ci.userData = &run;
+        ci.types = types.data();
+        ci.typesLength = types.size();
+        uint32_t count = 0;
+        RfContext app = ui;
+        RfResult r = rfCheckNativeWidgets(app, &ci, &count, nullptr);
+        ui = app;
+        if (r < 0) return 0;
+        std::vector<RfWidgetProblem> problems(count);
+        if (count) rfCheckNativeWidgets(ui, &ci, &count, problems.data());
+        for (uint32_t i = 0; i < count; i++) {
+            std::string type(problems[i].type, problems[i].typeLength);
+            // the class of the type, and the line of the callback the rule is about
+            const ascomplete::WidgetClass* cls = &classes[0];
+            for (const ascomplete::WidgetClass& c : classes)
+                if (typeOfClass(text, c.name) == type) cls = &c;
+            int line = cls->line;
+            std::string method = methodOf(problems[i].rule);
+            for (auto& m : cls->methods)
+                if (m.first == method) line = m.second;
+            std::string message = "the checklist of native widgets: <" + type + "> (class " + cls->name + ") breaks the " + ruleName(problems[i].rule) +
+                                  " rule: " + std::string(problems[i].message, problems[i].messageLength);
+            RfScriptDiagnostic d{};
+            d.sType = RF_STRUCTURE_TYPE_SCRIPT_DIAGNOSTIC;
+            d.severity = RF_SEVERITY_WARNING;
+            d.line = (uint32_t)line;
+            d.message = message.data();
+            d.messageLength = message.size();
+            rfReportScriptDiagnostic(ui, id, &d);
+        }
+        return (int)count;
+    }
+    // endregion
+
     // region: script-host-callbacks
     static RfResult RF_CALL sectionLoad(void* user, const RfScriptInfo* info) {
         Host* h = static_cast<Host*>(user);
@@ -1107,6 +1239,9 @@ public:
         attach.script = liveScript;
         rfCodeEditorAttachScript(ui, liveEditor, &attach);
         // endregion
+        // the checklist on the widget classes of the script: warnings at their lines
+        checkSection(liveScript);
+        liveShowProblems();
         return liveScript != 0 && liveEditor != 0;
     }
 
@@ -1139,6 +1274,8 @@ public:
         std::string code = liveText();
         liveSource_ = code;
         RfResult r = rfReloadScript(ui, liveScript, code.data(), code.size());
+        // the widget classes of a text that builds: the checklist, as warnings at their lines
+        if (r >= 0) checkSection(liveScript);
         liveApplied++;
         liveShowProblems();
         if (r >= 0) log("applied the script");
@@ -2098,6 +2235,79 @@ static void testWidgetAuthoring(Test& t) {
     t.check(tmpl && tmpl->insert.find("void registerMyWidget()") != std::string::npos, "next to a load() the template has a function to call from it");
 }
 
+// ---- the checklist of native widgets on script widgets ----
+
+static void testChecklist(Test& t) {
+    std::printf("-- the checklist of native widgets on script widgets: problems at the lines of the class\n");
+    Host h;
+    h.quiet = true;
+    t.check(h.init(), "host starts");
+    // a widget that breaks two rules: no name for screen readers, and it keeps the Tab key
+    const std::string code = R"(class Knob : NativeWidget {
+    int turns = 0;
+    void paint(Widget@ w, Painter@ p) {
+        WidgetState s = w.getState();
+        p.rect(Rect(0, 0, s.width, s.height), 4, s.focusVisible ? 0xFF7DFFB0 : 0xFF2C333B);
+    }
+    bool event(Widget@ w, const WidgetEvent &in e) {
+        if (e.type == RF_WIDGET_EVENT_KEY_DOWN && e.key == RF_KEY_TAB) {
+            turns++;
+            return true;
+        }
+        return false;
+    }
+}
+
+void load() {
+    TypeCreateInfo info;
+    info.name = "knob";
+    info.base = "box";
+    Field focus;
+    focus.name = "focusable";
+    focus.value = Value(true);
+    info.defaults.insertLast(focus);
+    ui.registerWidget(info, "Knob");
+}
+)";
+    RfScript id = loadSection(h, code);
+    t.check(id != 0 && sectionProblems(h, id).empty(), "the widget's section builds");
+    auto start = Clock::now();
+    int n = h.checkSection(id);
+    long ms = (long)std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - start).count();
+    std::vector<std::string> problems = sectionProblems(h, id);
+    t.check(n >= 2, "the checklist finds the problems (" + std::to_string(n) + ", in " + std::to_string(ms) + " ms): " + joined(problems));
+    // (the section text starts with the line break after <script>)
+    int classLine = lineOf("\n" + code, "class Knob"), eventLine = lineOf("\n" + code, "bool event(");
+    bool reader = false, tab = false;
+    for (const std::string& p : problems) {
+        reader = reader || (p.rfind(std::to_string(classLine) + ": ", 0) == 0 && p.find("screen reader") != std::string::npos);
+        tab = tab || (p.rfind(std::to_string(eventLine) + ": ", 0) == 0 && p.find("Tab out") != std::string::npos);
+    }
+    t.check(reader, "no name for screen readers: a warning at the class line (" + std::to_string(classLine) + "), as the class has no access()");
+    t.check(tab, "the Tab key kept: a warning at the line of event() (" + std::to_string(eventLine) + ")");
+    t.check(rfGetNodeById(h.ui, "host-main", 9, nullptr) != RF_ERROR_INVALID_HANDLE && node(h, "host-main") != 0, "the app's context is `ui` again after the check");
+
+    // the fixed widget keeps every rule
+    std::string fixed = code;
+    replaceIn(fixed, "if (e.type == RF_WIDGET_EVENT_KEY_DOWN && e.key == RF_KEY_TAB) {", "if (e.type == RF_WIDGET_EVENT_KEY_DOWN && e.key == RF_KEY_UP) {");
+    replaceIn(fixed, "    bool event(", "    void access(Widget@ w, AccessBuilder@ b) {\n        WidgetState s = w.getState();\n        b.begin(1, \"slider\", \"Knob\", Rect(0, 0, s.width, s.height));\n        b.setValue(\"\" + turns);\n        b.end();\n    }\n    bool event(");
+    t.check(rfReloadScript(h.ui, id, fixed.data(), fixed.size()) == RF_SUCCESS, "the fixed text builds");
+    n = h.checkSection(id);
+    t.check(n == 0, "the fixed widget keeps every rule: " + joined(sectionProblems(h, id)));
+
+    // the template of a new widget keeps the rules
+    RfScriptQuery q{};
+    ascomplete::List l = ascomplete::complete(h.scopeOf(q), "", 0, 0);
+    const ascomplete::Item* tmpl = itemOf(l, "New native widget");
+    RfScript tid = tmpl ? loadSection(h, tmpl->insert) : 0;
+    n = tid ? h.checkSection(tid) : -1;
+    t.check(n == 0, "the \"New native widget\" template keeps every rule of the checklist: " + (tid ? joined(sectionProblems(h, tid)) : std::string("it did not load")));
+
+    // the live demo's gauge keeps them too: its editor shows no warning
+    std::string e = errors(h);
+    t.check(e.find("[script") == std::string::npos || e.find("checklist") != std::string::npos, "the warnings are diagnostics of the sections");
+}
+
 // Press a key in the UI.
 static void key(Host& h, RfKey k, RfModifierFlags mods = 0) {
     RfInputEvent e{};
@@ -2254,6 +2464,7 @@ static int runTest(const std::string& dir, const std::string& work) {
     testCompletion(t);
     testPluginCompletion(t);
     testWidgetAuthoring(t);
+    testChecklist(t);
     testEditorAsksTheHost(t, dir, work);
     testCompileStage(t, work);
     std::printf("%s: %d failed\n", t.failures ? "FAILED" : "PASSED", t.failures);

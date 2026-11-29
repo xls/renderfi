@@ -1910,6 +1910,49 @@ class RfCodeEditorScriptInfo(_Struct):
     _strings_ = ("file",)
     __setattr__ = _Struct._set_field
 
+RfWidgetRule = ctypes.c_int32
+RF_WIDGET_RULE_SCREEN_READER = 0
+RF_WIDGET_RULE_TAB = 1
+RF_WIDGET_RULE_TAB_OUT = 2
+RF_WIDGET_RULE_FOCUS_RING = 3
+RF_WIDGET_RULE_DISABLED = 4
+RF_WIDGET_RULE_USER_SELECT = 5
+RF_WIDGET_RULE_COPY = 6
+RF_WIDGET_RULE_CURSOR = 7
+RF_WIDGET_RULE_NONE = 8
+
+RfWidgetCheckSetupFn = ctypes.CFUNCTYPE(RfResult, ctypes.c_void_p, RfContext)
+
+class RfWidgetCheckInfo(_Struct):
+    """What rfCheckNativeWidgets checks."""
+    _fields_ = [
+        ("sType", RfStructureType),
+        ("pNext", ctypes.c_void_p),
+        ("setup", RfWidgetCheckSetupFn),
+        ("userData", ctypes.c_void_p),
+        ("types", ctypes.POINTER(ctypes.c_char)),
+        ("typesLength", ctypes.c_size_t),
+    ]
+    _stype_ = RF_STRUCTURE_TYPE_WIDGET_CHECK_INFO
+    _strings_ = ("types",)
+    __setattr__ = _Struct._set_field
+
+
+class RfWidgetProblem(_Struct):
+    """A rule a native widget type breaks."""
+    _fields_ = [
+        ("sType", RfStructureType),
+        ("pNext", ctypes.c_void_p),
+        ("type", ctypes.POINTER(ctypes.c_char)),
+        ("typeLength", ctypes.c_size_t),
+        ("rule", RfWidgetRule),
+        ("message", ctypes.POINTER(ctypes.c_char)),
+        ("messageLength", ctypes.c_size_t),
+    ]
+    _stype_ = RF_STRUCTURE_TYPE_WIDGET_PROBLEM
+    _strings_ = ("type", "message",)
+    __setattr__ = _Struct._set_field
+
 RfGetProcAddressFn = ctypes.CFUNCTYPE(RfVoidFunction, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t)
 
 class RfPluginContext(_Struct):
@@ -2882,6 +2925,7 @@ _SIGNATURES = {
     "rfCompileScripts": (RfResult, [RfContext, ctypes.POINTER(RfCompileScriptsInfo), ctypes.POINTER(ctypes.c_uint32)]),
     "rfCodeEditorAttachScript": (RfResult, [RfContext, RfNode, ctypes.POINTER(RfCodeEditorScriptInfo)]),
     "rfRunLanguageServer": (RfResult, [RfContext]),
+    "rfCheckNativeWidgets": (RfResult, [RfContext, ctypes.POINTER(RfWidgetCheckInfo), ctypes.POINTER(ctypes.c_uint32), ctypes.POINTER(RfWidgetProblem)]),
     "rfWidgetFail": (RfResult, [RfWidget, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t]),
     "rfSetTimer": (RfResult, [RfContext, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t, ctypes.c_uint32, RfBool32]),
     "rfCancelTimer": (RfResult, [RfContext, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t]),

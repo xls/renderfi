@@ -175,3 +175,33 @@ fn a_c_widget_copies_through_the_engine() {
     // the selection of the UI is the field's (the primary selection, `Ui::selected_text`)
     assert_eq!(ui.selected_text().as_deref(), Some("field text"));
 }
+
+/// The checklist from C (rfCheckNativeWidgets): the setup registers the
+/// types in each new context; a type without a name for screen readers is
+/// a problem of the screen reader rule.
+#[cfg(feature = "tools")]
+#[test]
+fn the_checklist_runs_from_c() {
+    unsafe extern "C" fn setup(user: *mut c_void, ctx: RfContext) -> RfResult {
+        let label = if user.is_null() { "Chip" } else { "" };
+        register(ctx, "c-chip", label, RF_WIDGET_SELECT_WHOLE, Some(copy_chip), None);
+        RF_SUCCESS
+    }
+    let app = make();
+    let run = |user: *mut c_void, types: &str| -> Vec<(String, RfWidgetRule, String)> {
+        let (t, tl) = text(types);
+        let info = RfWidgetCheckInfo { sType: RF_STRUCTURE_TYPE_WIDGET_CHECK_INFO, pNext: std::ptr::null(), setup: Some(setup), userData: user, types: t, typesLength: tl };
+        let mut count = 0;
+        assert_eq!(unsafe { rfCheckNativeWidgets(app.0, &info, &mut count, std::ptr::null_mut()) }, RF_SUCCESS);
+        let mut out: Vec<RfWidgetProblem> = (0..count).map(|_| unsafe { std::mem::zeroed() }).collect();
+        assert_eq!(unsafe { rfCheckNativeWidgets(app.0, &info, &mut count, out.as_mut_ptr()) }, RF_SUCCESS);
+        let s = |p: *const c_char, n: usize| String::from_utf8_lossy(unsafe { std::slice::from_raw_parts(p as *const u8, n) }).into_owned();
+        out.iter().map(|p| (s(p.r#type, p.typeLength), p.rule, s(p.message, p.messageLength))).collect()
+    };
+    assert_eq!(run(std::ptr::null_mut(), "c-chip"), [], "the chip keeps every rule");
+    let problems = run(std::ptr::dangling_mut::<c_void>(), "c-chip");
+    assert!(problems.iter().any(|(ty, rule, m)| ty == "c-chip" && *rule == RF_WIDGET_RULE_SCREEN_READER && m.contains("no name")), "{problems:?}");
+    let missing = run(std::ptr::null_mut(), "c-nothing");
+    assert_eq!(missing.len(), 1);
+    assert_eq!(missing[0].1, RF_WIDGET_RULE_NONE, "a type that setup does not register cannot be checked");
+}

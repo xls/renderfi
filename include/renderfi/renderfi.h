@@ -1904,6 +1904,44 @@ typedef struct RfCodeEditorScriptInfo {
     size_t fileLength;
 } RfCodeEditorScriptInfo;
 
+/* A rule of the checklist of native widgets (rfCheckNativeWidgets). */
+typedef enum RfWidgetRule {
+    RF_WIDGET_RULE_SCREEN_READER = 0, /* The node, or a part it describes in the access callback, has a role and a name. */
+    RF_WIDGET_RULE_TAB = 1, /* A widget that takes the focus is reached by Tab. */
+    RF_WIDGET_RULE_TAB_OUT = 2, /* Tab and Shift+Tab leave the widget again: it does not use the Tab key. */
+    RF_WIDGET_RULE_FOCUS_RING = 3, /* With the focus from the keyboard the widget looks different (rfWidgetPaintFocusRing, or a :focus-visible rule). */
+    RF_WIDGET_RULE_DISABLED = 4, /* With disabled, inert and pointer-events: none no input reaches the widget, no action comes out and nothing reaches the clipboard; the cursor of CSS shows; screen readers hear disabled. */
+    RF_WIDGET_RULE_USER_SELECT = 5, /* A widget that user-select selects is not selected without it, and is with it. */
+    RF_WIDGET_RULE_COPY = 6, /* Copy gives what the widget offers, and nothing when it offers nothing. */
+    RF_WIDGET_RULE_CURSOR = 7, /* The cursor the widget asks for is a CSS cursor keyword. */
+    RF_WIDGET_RULE_NONE = 8, /* Not a rule: the check could not run (the type is not registered, its markup does not load, it has no size). */
+    RF_WIDGET_RULE_MAX_ENUM = 0x7FFFFFFF
+} RfWidgetRule;
+
+/* Register the native widget types to check in a new context, as the app does (rfRegisterType with the widget's callbacks). Called once per check, each time with another new context. Return a negative code when it cannot. [thread: owner, reenter: limited] */
+typedef RfResult (RF_CALL *RfWidgetCheckSetupFn)(void* userData, RfContext context);
+
+/* What rfCheckNativeWidgets checks. */
+typedef struct RfWidgetCheckInfo {
+    RfStructureType sType;
+    const void* pNext;
+    RfWidgetCheckSetupFn setup; /* Registers the types in each new context. */
+    void* userData; /* Passed to setup. [nullable] */
+    const char* types; /* The node types to check, separated by spaces ('level-meter'). Empty: every native widget type setup registers. */
+    size_t typesLength;
+} RfWidgetCheckInfo;
+
+/* A rule a native widget type breaks. */
+typedef struct RfWidgetProblem {
+    RfStructureType sType;
+    const void* pNext;
+    const char* type; /* The node type. */
+    size_t typeLength;
+    RfWidgetRule rule;
+    const char* message; /* What is wrong and what to do. */
+    size_t messageLength;
+} RfWidgetProblem;
+
 /* rfGetProcAddress as a value: every function of the library by its name. [thread: any, reenter: none] */
 typedef RfVoidFunction (RF_CALL *RfGetProcAddressFn)(const char* name, size_t nameLength);
 
@@ -2852,6 +2890,7 @@ typedef RfResult (RF_CALL *PFN_rfSetScriptCacheDirectory)(RfContext context, con
 typedef RfResult (RF_CALL *PFN_rfCompileScripts)(RfContext context, const RfCompileScriptsInfo* pInfo, uint32_t* pCount);
 typedef RfResult (RF_CALL *PFN_rfCodeEditorAttachScript)(RfContext context, RfNode node, const RfCodeEditorScriptInfo* pInfo);
 typedef RfResult (RF_CALL *PFN_rfRunLanguageServer)(RfContext context);
+typedef RfResult (RF_CALL *PFN_rfCheckNativeWidgets)(RfContext context, const RfWidgetCheckInfo* pInfo, uint32_t* pCount, RfWidgetProblem* pProblems);
 typedef RfResult (RF_CALL *PFN_rfWidgetFail)(RfWidget widget, const char* message, size_t messageLength);
 typedef RfResult (RF_CALL *PFN_rfSetTimer)(RfContext context, const char* name, size_t nameLength, uint32_t intervalMs, RfBool32 repeat);
 typedef RfResult (RF_CALL *PFN_rfCancelTimer)(RfContext context, const char* name, size_t nameLength);
@@ -4203,6 +4242,12 @@ RF_API RfResult RF_CALL rfCodeEditorAttachScript(RfContext context, RfNode node,
 
 /* Serve the context as a language server on stdin and stdout until the client sends exit: completion, hover docs and colors for RFML markup and CSS from the context's registry, stylesheets and assets, and for the script files of the hosts' extensions the answers of the script hosts. What an app runs when an editor starts it with --language-server, so the editor completes against the running app. RF_SUCCESS when the client sent shutdown before exit, RF_ERROR_IO when the stream broke or ended. [thread: owner] [feature: lsp] */
 RF_API RfResult RF_CALL rfRunLanguageServer(RfContext context);
+
+/* Run native widget types through the checklist of the engine's rules (RfWidgetRule), as the Rust tests do with rf_testkit::check_native_widgets. Each check makes a new context with the default fonts, lets setup register the types in it, shows the widget as <type id="w" style="width: 240; height: 120"/> and drives it with input; it takes a while, so run it after a change, not in every frame. Two-call idiom: the first call (pProblems NULL) runs the checks and keeps the problems, the next one copies them. A count of 0: every type keeps every rule. [thread: owner] [feature: tools]
+ * pCount (inout)
+ * pProblems (out, len=pCount, optional, life=next)
+ */
+RF_API RfResult RF_CALL rfCheckNativeWidgets(RfContext context, const RfWidgetCheckInfo* pInfo, uint32_t* pCount, RfWidgetProblem* pProblems);
 
 /* Inside a native widget callback: the widget failed (a script threw). It gets an error diagnostic with this message, and its node gets no more callbacks but destroy (it draws nothing) until the type is registered again. The host never crashes because of it. [thread: owner]
  * message (in, len=messageLength)

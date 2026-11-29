@@ -1263,6 +1263,32 @@ public enum ScriptCompileMode: Int32 {
     public init?(_ c: RfScriptCompileMode) { self.init(rawValue: Int32(truncatingIfNeeded: c.rawValue)) }
 }
 
+/// A rule of the checklist of native widgets (rfCheckNativeWidgets).
+public enum WidgetRule: Int32 {
+    /// The node, or a part it describes in the access callback, has a role and a name.
+    case screenReader = 0
+    /// A widget that takes the focus is reached by Tab.
+    case tab = 1
+    /// Tab and Shift+Tab leave the widget again: it does not use the Tab key.
+    case tabOut = 2
+    /// With the focus from the keyboard the widget looks different (rfWidgetPaintFocusRing, or a :focus-visible rule).
+    case focusRing = 3
+    /// With disabled, inert and pointer-events: none no input reaches the widget, no action comes out and nothing reaches the clipboard; the cursor of CSS shows; screen readers hear disabled.
+    case disabled = 4
+    /// A widget that user-select selects is not selected without it, and is with it.
+    case userSelect = 5
+    /// Copy gives what the widget offers, and nothing when it offers nothing.
+    case copy = 6
+    /// The cursor the widget asks for is a CSS cursor keyword.
+    case cursor = 7
+    /// Not a rule: the check could not run (the type is not registered, its markup does not load, it has no size).
+    case none = 8
+    /// The C value, for the C functions.
+    public var c: RfWidgetRule { RfWidgetRule(rawValue: .init(truncatingIfNeeded: rawValue)) }
+    /// The Swift value of a C value; nil for a value this version does not know.
+    public init?(_ c: RfWidgetRule) { self.init(rawValue: Int32(truncatingIfNeeded: c.rawValue)) }
+}
+
 /// Options of rfLoadPlugins.
 public struct PluginLoadFlags: OptionSet {
     public let rawValue: UInt32
@@ -3559,6 +3585,18 @@ public final class Context {
     @discardableResult public func runLanguageServer() throws -> Int32 {
         let res__ = try check(rfRunLanguageServer(handle), "rfRunLanguageServer")
         return res__
+    }
+
+    /// Run native widget types through the checklist of the engine's rules (RfWidgetRule), as the Rust tests do with rf_testkit::check_native_widgets. Each check makes a new context with the default fonts, lets setup register the types in it, shows the widget as <type id="w" style="width: 240; height: 120"/> and drives it with input; it takes a while, so run it after a change, not in every frame. Two-call idiom: the first call (pProblems NULL) runs the checks and keeps the problems, the next one copies them. A count of 0: every type keeps every rule.
+    public func checkNativeWidgets(_ pInfo: RfWidgetCheckInfo) throws -> [RfWidgetProblem] {
+        var pInfo_ = pInfo
+        pInfo_.sType = RF_STRUCTURE_TYPE_WIDGET_CHECK_INFO
+        var pCount_: UInt32 = 0
+        _ = try check(rfCheckNativeWidgets(handle, &pInfo_, &pCount_, nil), "rfCheckNativeWidgets")
+        var buf__ = [RfWidgetProblem](repeating: RfWidgetProblem(), count: Int(pCount_))
+        let res__ = try check(rfCheckNativeWidgets(handle, &pInfo_, &pCount_, &buf__), "rfCheckNativeWidgets")
+        _ = res__
+        return Array(buf__.prefix(Int(pCount_)))
     }
 
     /// Start a timer: after intervalMs an RF_ACTION_TIMER action with this name comes from rfNextAction (rfUpdate queues it; rfRun wakes up for it). repeat: again every intervalMs until rfCancelTimer. A timer with the same name is replaced.

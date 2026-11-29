@@ -631,6 +631,19 @@ enum ScriptCompileMode {
     RF_SCRIPT_COMPILE_CACHED = 1,
 }
 
+// A rule of the checklist of native widgets (rfCheckNativeWidgets).
+enum WidgetRule {
+    RF_WIDGET_RULE_SCREEN_READER = 0,
+    RF_WIDGET_RULE_TAB = 1,
+    RF_WIDGET_RULE_TAB_OUT = 2,
+    RF_WIDGET_RULE_FOCUS_RING = 3,
+    RF_WIDGET_RULE_DISABLED = 4,
+    RF_WIDGET_RULE_USER_SELECT = 5,
+    RF_WIDGET_RULE_COPY = 6,
+    RF_WIDGET_RULE_CURSOR = 7,
+    RF_WIDGET_RULE_NONE = 8,
+}
+
 // How a draw is lit.
 enum Shade {
     RF_SHADE_FLAT = 0,
@@ -2717,6 +2730,18 @@ class CodeEditorScriptInfo {
     CodeEditorScriptInfo();
     CodeEditorScriptInfo(const CodeEditorScriptInfo &in other);
     CodeEditorScriptInfo &opAssign(const CodeEditorScriptInfo &in other);
+}
+
+// A rule a native widget type breaks.
+class WidgetProblem {
+    // The node type.
+    string type;
+    WidgetRule rule;
+    // What is wrong and what to do.
+    string message;
+    WidgetProblem();
+    WidgetProblem(const WidgetProblem &in other);
+    WidgetProblem &opAssign(const WidgetProblem &in other);
 }
 
 // Where rfLoadPlugins finds plugins.

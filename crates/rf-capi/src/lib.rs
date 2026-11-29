@@ -16,6 +16,8 @@ mod batch;
 mod create;
 #[cfg(feature = "code-editor")]
 mod code;
+#[cfg(feature = "tools")]
+mod check;
 #[cfg(feature = "widgets")]
 mod grid;
 #[cfg(feature = "widgets")]
@@ -2729,6 +2731,8 @@ pub unsafe extern "C" fn rfEnumerateExtensions(pCount: *mut u32, _pProperties: *
 
 // The compiler rejects the build if any function differs from the spec.
 pub use batch::*;
+#[cfg(feature = "tools")]
+pub use check::*;
 pub use create::*;
 pub use lifecycle::*;
 #[cfg(feature = "code-editor")]

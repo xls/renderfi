@@ -2611,6 +2611,60 @@ pub struct RfCodeEditorScriptInfo {
     pub fileLength: usize,
 }
 
+/// A rule of the checklist of native widgets (rfCheckNativeWidgets).
+pub type RfWidgetRule = i32;
+/// The node, or a part it describes in the access callback, has a role and a name.
+pub const RF_WIDGET_RULE_SCREEN_READER: RfWidgetRule = 0;
+/// A widget that takes the focus is reached by Tab.
+pub const RF_WIDGET_RULE_TAB: RfWidgetRule = 1;
+/// Tab and Shift+Tab leave the widget again: it does not use the Tab key.
+pub const RF_WIDGET_RULE_TAB_OUT: RfWidgetRule = 2;
+/// With the focus from the keyboard the widget looks different (rfWidgetPaintFocusRing, or a :focus-visible rule).
+pub const RF_WIDGET_RULE_FOCUS_RING: RfWidgetRule = 3;
+/// With disabled, inert and pointer-events: none no input reaches the widget, no action comes out and nothing reaches the clipboard; the cursor of CSS shows; screen readers hear disabled.
+pub const RF_WIDGET_RULE_DISABLED: RfWidgetRule = 4;
+/// A widget that user-select selects is not selected without it, and is with it.
+pub const RF_WIDGET_RULE_USER_SELECT: RfWidgetRule = 5;
+/// Copy gives what the widget offers, and nothing when it offers nothing.
+pub const RF_WIDGET_RULE_COPY: RfWidgetRule = 6;
+/// The cursor the widget asks for is a CSS cursor keyword.
+pub const RF_WIDGET_RULE_CURSOR: RfWidgetRule = 7;
+/// Not a rule: the check could not run (the type is not registered, its markup does not load, it has no size).
+pub const RF_WIDGET_RULE_NONE: RfWidgetRule = 8;
+
+/// Register the native widget types to check in a new context, as the app does (rfRegisterType with the widget's callbacks). Called once per check, each time with another new context. Return a negative code when it cannot. [thread: owner, reenter: limited]
+pub type RfWidgetCheckSetupFn = Option<unsafe extern "C" fn(*mut c_void, RfContext) -> RfResult>;
+
+/// What rfCheckNativeWidgets checks.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct RfWidgetCheckInfo {
+    pub sType: RfStructureType,
+    pub pNext: *const c_void,
+    /// Registers the types in each new context.
+    pub setup: RfWidgetCheckSetupFn,
+    /// Passed to setup.
+    pub userData: *mut c_void,
+    /// The node types to check, separated by spaces ('level-meter'). Empty: every native widget type setup registers.
+    pub types: *const c_char,
+    pub typesLength: usize,
+}
+
+/// A rule a native widget type breaks.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct RfWidgetProblem {
+    pub sType: RfStructureType,
+    pub pNext: *const c_void,
+    /// The node type.
+    pub r#type: *const c_char,
+    pub typeLength: usize,
+    pub rule: RfWidgetRule,
+    /// What is wrong and what to do.
+    pub message: *const c_char,
+    pub messageLength: usize,
+}
+
 /// rfGetProcAddress as a value: every function of the library by its name. [thread: any, reenter: none]
 pub type RfGetProcAddressFn = Option<unsafe extern "C" fn(*const c_char, usize) -> RfVoidFunction>;
 
@@ -3776,6 +3830,7 @@ pub type PFN_rfSetScriptCacheDirectory = unsafe extern "C" fn(RfContext, *const 
 pub type PFN_rfCompileScripts = unsafe extern "C" fn(RfContext, *const RfCompileScriptsInfo, *mut u32) -> RfResult;
 pub type PFN_rfCodeEditorAttachScript = unsafe extern "C" fn(RfContext, RfNode, *const RfCodeEditorScriptInfo) -> RfResult;
 pub type PFN_rfRunLanguageServer = unsafe extern "C" fn(RfContext) -> RfResult;
+pub type PFN_rfCheckNativeWidgets = unsafe extern "C" fn(RfContext, *const RfWidgetCheckInfo, *mut u32, *mut RfWidgetProblem) -> RfResult;
 pub type PFN_rfWidgetFail = unsafe extern "C" fn(RfWidget, *const c_char, usize) -> RfResult;
 pub type PFN_rfSetTimer = unsafe extern "C" fn(RfContext, *const c_char, usize, u32, RfBool32) -> RfResult;
 pub type PFN_rfCancelTimer = unsafe extern "C" fn(RfContext, *const c_char, usize) -> RfResult;
@@ -4108,6 +4163,7 @@ pub struct Api {
     pub rfCompileScripts: PFN_rfCompileScripts,
     pub rfCodeEditorAttachScript: PFN_rfCodeEditorAttachScript,
     pub rfRunLanguageServer: PFN_rfRunLanguageServer,
+    pub rfCheckNativeWidgets: PFN_rfCheckNativeWidgets,
     pub rfWidgetFail: PFN_rfWidgetFail,
     pub rfSetTimer: PFN_rfSetTimer,
     pub rfCancelTimer: PFN_rfCancelTimer,
@@ -4450,6 +4506,7 @@ impl Api {
             rfCompileScripts: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfCompileScripts>(f("rfCompileScripts")?) },
             rfCodeEditorAttachScript: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfCodeEditorAttachScript>(f("rfCodeEditorAttachScript")?) },
             rfRunLanguageServer: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfRunLanguageServer>(f("rfRunLanguageServer")?) },
+            rfCheckNativeWidgets: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfCheckNativeWidgets>(f("rfCheckNativeWidgets")?) },
             rfWidgetFail: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfWidgetFail>(f("rfWidgetFail")?) },
             rfSetTimer: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfSetTimer>(f("rfSetTimer")?) },
             rfCancelTimer: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfCancelTimer>(f("rfCancelTimer")?) },

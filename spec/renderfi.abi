@@ -1610,6 +1610,33 @@ struct RfCodeEditorScriptInfo size=40 align=8
   fileLength offset=32 size=8
 fn rfCodeEditorAttachScript(RfContext, RfNode, const RfCodeEditorScriptInfo*) -> RfResult
 fn rfRunLanguageServer(RfContext) -> RfResult
+enum RfWidgetRule
+  RF_WIDGET_RULE_SCREEN_READER 0
+  RF_WIDGET_RULE_TAB 1
+  RF_WIDGET_RULE_TAB_OUT 2
+  RF_WIDGET_RULE_FOCUS_RING 3
+  RF_WIDGET_RULE_DISABLED 4
+  RF_WIDGET_RULE_USER_SELECT 5
+  RF_WIDGET_RULE_COPY 6
+  RF_WIDGET_RULE_CURSOR 7
+  RF_WIDGET_RULE_NONE 8
+callback RfWidgetCheckSetupFn(void*, RfContext) -> RfResult
+struct RfWidgetCheckInfo size=48 align=8
+  sType offset=0 size=4
+  pNext offset=8 size=8
+  setup offset=16 size=8
+  userData offset=24 size=8
+  types offset=32 size=8
+  typesLength offset=40 size=8
+struct RfWidgetProblem size=56 align=8
+  sType offset=0 size=4
+  pNext offset=8 size=8
+  type offset=16 size=8
+  typeLength offset=24 size=8
+  rule offset=32 size=4
+  message offset=40 size=8
+  messageLength offset=48 size=8
+fn rfCheckNativeWidgets(RfContext, const RfWidgetCheckInfo*, uint32_t*, RfWidgetProblem*) -> RfResult
 fn rfWidgetFail(RfWidget, const char*, size_t) -> RfResult
 fn rfSetTimer(RfContext, const char*, size_t, uint32_t, RfBool32) -> RfResult
 fn rfCancelTimer(RfContext, const char*, size_t) -> RfResult

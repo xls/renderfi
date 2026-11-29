@@ -2978,6 +2978,44 @@
     {"kind": "function", "name": "rfRunLanguageServer", "returns": "RfResult", "returnsNullable": false, "thread": "owner", "read": false, "empty": false, "async": null, "feature": "lsp", "doc": "Serve the context as a language server on stdin and stdout until the client sends exit: completion, hover docs and colors for RFML markup and CSS from the context's registry, stylesheets and assets, and for the script files of the hosts' extensions the answers of the script hosts. What an app runs when an editor starts it with --language-server, so the editor completes against the running app. RF_SUCCESS when the client sent shutdown before exit, RF_ERROR_IO when the stream broke or ended.", "params": [
       {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""}
     ]},
+    {"kind": "enum", "name": "RfWidgetRule", "type": "int32_t", "doc": "A rule of the checklist of native widgets (rfCheckNativeWidgets).", "values": [
+      {"name": "RF_WIDGET_RULE_SCREEN_READER", "value": 0, "doc": "The node, or a part it describes in the access callback, has a role and a name."},
+      {"name": "RF_WIDGET_RULE_TAB", "value": 1, "doc": "A widget that takes the focus is reached by Tab."},
+      {"name": "RF_WIDGET_RULE_TAB_OUT", "value": 2, "doc": "Tab and Shift+Tab leave the widget again: it does not use the Tab key."},
+      {"name": "RF_WIDGET_RULE_FOCUS_RING", "value": 3, "doc": "With the focus from the keyboard the widget looks different (rfWidgetPaintFocusRing, or a :focus-visible rule)."},
+      {"name": "RF_WIDGET_RULE_DISABLED", "value": 4, "doc": "With disabled, inert and pointer-events: none no input reaches the widget, no action comes out and nothing reaches the clipboard; the cursor of CSS shows; screen readers hear disabled."},
+      {"name": "RF_WIDGET_RULE_USER_SELECT", "value": 5, "doc": "A widget that user-select selects is not selected without it, and is with it."},
+      {"name": "RF_WIDGET_RULE_COPY", "value": 6, "doc": "Copy gives what the widget offers, and nothing when it offers nothing."},
+      {"name": "RF_WIDGET_RULE_CURSOR", "value": 7, "doc": "The cursor the widget asks for is a CSS cursor keyword."},
+      {"name": "RF_WIDGET_RULE_NONE", "value": 8, "doc": "Not a rule: the check could not run (the type is not registered, its markup does not load, it has no size)."}
+    ]},
+    {"kind": "callback", "name": "RfWidgetCheckSetupFn", "returns": "RfResult", "returnsNullable": false, "thread": "owner", "reenter": "limited", "doc": "Register the native widget types to check in a new context, as the app does (rfRegisterType with the widget's callbacks). Called once per check, each time with another new context. Return a negative code when it cannot.", "params": [
+      {"name": "userData", "type": "void*", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": "The new context. It is destroyed after the check."}
+    ]},
+    {"kind": "struct", "name": "RfWidgetCheckInfo", "sType": "RF_STRUCTURE_TYPE_WIDGET_CHECK_INFO", "doc": "What rfCheckNativeWidgets checks.", "fields": [
+      {"name": "sType", "type": "RfStructureType", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "pNext", "type": "const void*", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "setup", "type": "RfWidgetCheckSetupFn", "array": null, "len": null, "nullable": false, "doc": "Registers the types in each new context."},
+      {"name": "userData", "type": "void*", "array": null, "len": null, "nullable": true, "doc": "Passed to setup."},
+      {"name": "types", "type": "const char*", "array": null, "len": null, "nullable": false, "doc": "The node types to check, separated by spaces ('level-meter'). Empty: every native widget type setup registers."},
+      {"name": "typesLength", "type": "size_t", "array": null, "len": null, "nullable": false, "doc": ""}
+    ]},
+    {"kind": "struct", "name": "RfWidgetProblem", "sType": "RF_STRUCTURE_TYPE_WIDGET_PROBLEM", "doc": "A rule a native widget type breaks.", "fields": [
+      {"name": "sType", "type": "RfStructureType", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "pNext", "type": "const void*", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "type", "type": "const char*", "array": null, "len": null, "nullable": false, "doc": "The node type."},
+      {"name": "typeLength", "type": "size_t", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "rule", "type": "RfWidgetRule", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "message", "type": "const char*", "array": null, "len": null, "nullable": false, "doc": "What is wrong and what to do."},
+      {"name": "messageLength", "type": "size_t", "array": null, "len": null, "nullable": false, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfCheckNativeWidgets", "returns": "RfResult", "returnsNullable": false, "thread": "owner", "read": false, "empty": false, "async": null, "feature": "tools", "doc": "Run native widget types through the checklist of the engine's rules (RfWidgetRule), as the Rust tests do with rf_testkit::check_native_widgets. Each check makes a new context with the default fonts, lets setup register the types in it, shows the widget as <type id=\"w\" style=\"width: 240; height: 120\"/> and drives it with input; it takes a while, so run it after a change, not in every frame. Two-call idiom: the first call (pProblems NULL) runs the checks and keeps the problems, the next one copies them. A count of 0: every type keeps every rule.", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "pInfo", "type": "const RfWidgetCheckInfo*", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "pCount", "type": "uint32_t*", "dir": "inout", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "pProblems", "type": "RfWidgetProblem*", "dir": "out", "len": "pCount", "optional": true, "nullable": false, "life": "next", "destroy": null, "doc": ""}
+    ]},
     {"kind": "function", "name": "rfWidgetFail", "returns": "RfResult", "returnsNullable": false, "thread": "owner", "read": false, "empty": false, "async": null, "feature": null, "doc": "Inside a native widget callback: the widget failed (a script threw). It gets an error diagnostic with this message, and its node gets no more callbacks but destroy (it draws nothing) until the type is registered again. The host never crashes because of it.", "params": [
       {"name": "widget", "type": "RfWidget", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
       {"name": "message", "type": "const char*", "dir": "in", "len": "messageLength", "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},

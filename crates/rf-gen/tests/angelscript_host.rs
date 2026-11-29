@@ -106,7 +106,7 @@ fn ask(to: &mut impl std::io::Write, from: &mut impl std::io::BufRead, id: i64, 
 /// The host as the language server of an editor (VS Code): completion,
 /// hover and signature help for an .as file, from the running engine.
 fn host_serves_an_editor(root: &Path) {
-    use std::io::{BufReader, Write};
+    use std::io::BufReader;
     use std::process::Stdio;
     let mut child = Command::new(root.join("out/angelscript/rf_as_host"))
         .args(["--language-server", "examples/angelscript/scripts/widget.as"])

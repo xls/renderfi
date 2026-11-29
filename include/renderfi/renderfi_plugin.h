@@ -316,6 +316,7 @@ typedef struct RfPluginApi {
     PFN_rfCompileScripts rfCompileScripts;
     PFN_rfCodeEditorAttachScript rfCodeEditorAttachScript;
     PFN_rfRunLanguageServer rfRunLanguageServer;
+    PFN_rfCheckNativeWidgets rfCheckNativeWidgets;
     PFN_rfWidgetFail rfWidgetFail;
     PFN_rfSetTimer rfSetTimer;
     PFN_rfCancelTimer rfCancelTimer;
@@ -656,6 +657,7 @@ static inline RfResult rf_plugin_load_api(const RfPluginContext* pContext) {
     rf_plugin_api.rfCompileScripts = (PFN_rfCompileScripts)pContext->getProcAddress("rfCompileScripts", 16);
     rf_plugin_api.rfCodeEditorAttachScript = (PFN_rfCodeEditorAttachScript)pContext->getProcAddress("rfCodeEditorAttachScript", 24);
     rf_plugin_api.rfRunLanguageServer = (PFN_rfRunLanguageServer)pContext->getProcAddress("rfRunLanguageServer", 19);
+    rf_plugin_api.rfCheckNativeWidgets = (PFN_rfCheckNativeWidgets)pContext->getProcAddress("rfCheckNativeWidgets", 20);
     rf_plugin_api.rfWidgetFail = (PFN_rfWidgetFail)pContext->getProcAddress("rfWidgetFail", 12);
     rf_plugin_api.rfSetTimer = (PFN_rfSetTimer)pContext->getProcAddress("rfSetTimer", 10);
     rf_plugin_api.rfCancelTimer = (PFN_rfCancelTimer)pContext->getProcAddress("rfCancelTimer", 13);
@@ -988,6 +990,7 @@ static inline RfResult rf_plugin_load_api(const RfPluginContext* pContext) {
 #define rfCompileScripts rf_plugin_api.rfCompileScripts
 #define rfCodeEditorAttachScript rf_plugin_api.rfCodeEditorAttachScript
 #define rfRunLanguageServer rf_plugin_api.rfRunLanguageServer
+#define rfCheckNativeWidgets rf_plugin_api.rfCheckNativeWidgets
 #define rfWidgetFail rf_plugin_api.rfWidgetFail
 #define rfSetTimer rf_plugin_api.rfSetTimer
 #define rfCancelTimer rf_plugin_api.rfCancelTimer
