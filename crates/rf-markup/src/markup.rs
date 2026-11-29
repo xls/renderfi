@@ -225,7 +225,8 @@ impl<'a> Parser<'a> {
             end += 1 + more.find(|c: char| !is_name_char(c)).unwrap_or(more.len());
         }
         self.c.advance_to(self.c.i + end);
-        rest[..end].to_ascii_lowercase()
+        // (the name of a custom property keeps its case, as in CSS)
+        if rest.starts_with("--") { rest[..end].to_string() } else { rest[..end].to_ascii_lowercase() }
     }
 
     /// Decode an entity at the cursor (`&...;`). Reports bad ones and returns
@@ -376,7 +377,8 @@ impl<'a> Parser<'a> {
                     }
                     return;
                 }
-                Some(ch) if is_name_start(ch) => {
+                // (`--gap="8px"`: a custom property of the element's own style)
+                Some(ch) if is_name_start(ch) || (ch == '-' && self.c.rest().starts_with("--") && self.c.rest()[2..].starts_with(is_name_start)) => {
                     if !had_ws && !after_bad_char {
                         self.error(apos, format!("missing space before attribute in <{tag}>"));
                     }

@@ -97,6 +97,10 @@ pub(crate) struct Sig {
 #[derive(Clone, Copy, PartialEq)]
 enum Target {
     Prop(NodeId, Atom),
+    /// `style={...}`: CSS declarations for the node (`"--level: " + pct`).
+    Style(NodeId),
+    /// `--level={...}`: a custom property of the node's own style.
+    Var(NodeId, Atom),
     Watch(u32),
 }
 
@@ -795,6 +799,19 @@ impl Ui {
             self.component_bind_arg(node, atom, s);
             return Ok(());
         }
+        // `style={"width: " + w + "px"}`: CSS declarations; `--level={pct +
+        // "%"}`: a custom property that the CSS reads with var()
+        if prop == "style" || prop.starts_with("--") {
+            let expr = match self.signals.exprs.get(text, Form::Value) {
+                Ok(e) => e,
+                Err(e) => {
+                    self.signals.warnings.borrow_mut().push(format!("{prop}={{{text}}}: {e}"));
+                    return Err(Error::InvalidArgument("the binding is not an expression (see the warning for the place)"));
+                }
+            };
+            let target = if prop == "style" { Target::Style(node) } else { Target::Var(node, atom) };
+            return self.bind_target(node, target, expr, host).map_err(|_| Error::InvalidArgument("item.* only works inside <repeat>"));
+        }
         // check the property exists on this node
         if self.ctx.type_info(node).and_then(|t| t.property(atom)).is_none() && !self.ctx.is_free_attribute(atom) {
             // (reading the property makes the error that names it)
@@ -854,12 +871,20 @@ impl Ui {
 
     /// `attr={expression}`: the property takes the value of the expression.
     pub(crate) fn bind_expr(&mut self, node: NodeId, prop: Atom, expr: Arc<Expr>, host: Option<NodeId>) -> Result<(), ()> {
+        self.bind_target(node, Target::Prop(node, prop), expr, host)
+    }
+
+    fn bind_target(&mut self, node: NodeId, target: Target, expr: Arc<Expr>, host: Option<NodeId>) -> Result<(), ()> {
         let mut sigs = Vec::with_capacity(expr.names.len());
         for n in expr.names.iter() {
             sigs.push(self.resolve_name(n, host)?);
         }
-        self.unbind(node, prop);
-        let i = self.signals.add_binding(Binding { expr, sigs: sigs.into(), target: Target::Prop(node, prop), dirty: false, warned: Cell::new(false) });
+        match target {
+            Target::Prop(_, prop) => self.unbind(node, prop),
+            Target::Var(..) => self.unbind_where(node, |t| t == target),
+            _ => self.unbind_where(node, |t| matches!(t, Target::Style(_))),
+        }
+        let i = self.signals.add_binding(Binding { expr, sigs: sigs.into(), target, dirty: false, warned: Cell::new(false) });
         self.signals.bound.entry(node).or_default().binds.push(i);
         self.run_binding(i);
         Ok(())
@@ -882,13 +907,18 @@ impl Ui {
             }
             a != prop
         });
-        let binds: Vec<u32> = b.binds.clone();
         for (s, two) in gone {
             self.signals.remove_dep(s, Dep::Prop(node, prop));
             self.signals.two_way -= two as usize;
         }
+        self.unbind_where(node, |t| t == Target::Prop(node, prop));
+    }
+
+    /// Drop the expression bindings of `node` whose target `which` picks.
+    fn unbind_where(&mut self, node: NodeId, which: impl Fn(Target) -> bool) {
+        let Some(binds) = self.signals.bound.get(&node).map(|b| b.binds.clone()) else { return };
         for i in binds {
-            if self.signals.bindings[i as usize].as_ref().is_some_and(|x| x.target == Target::Prop(node, prop)) {
+            if self.signals.bindings[i as usize].as_ref().is_some_and(|x| which(x.target)) {
                 self.signals.drop_binding(i);
                 if let Some(b) = self.signals.bound.get_mut(&node) {
                     b.binds.retain(|&x| x != i);
@@ -930,8 +960,11 @@ impl Ui {
             if nodes.contains_key(&node) {
                 out.extend(b.props.iter().map(|&(prop, s, two)| (node, prop, format!("{}{}", if two { "bind " } else { "" }, self.signals.sigs[s as usize].path))));
                 for &i in &b.binds {
-                    if let Some(Binding { expr, target: Target::Prop(_, prop), .. }) = &self.signals.bindings[i as usize] {
-                        out.push((node, *prop, expr.source.to_string()));
+                    match &self.signals.bindings[i as usize] {
+                        Some(Binding { expr, target: Target::Prop(_, prop), .. }) => out.push((node, *prop, expr.source.to_string())),
+                        Some(Binding { expr, target: Target::Style(_), .. }) => out.push((node, self.ctx.intern("style"), expr.source.to_string())),
+                        Some(Binding { expr, target: Target::Var(_, name), .. }) => out.push((node, *name, expr.source.to_string())),
+                        _ => {}
                     }
                 }
             }
@@ -979,7 +1012,7 @@ impl Ui {
         b.dirty = false;
         let Some(b) = self.signals.bindings[i as usize].as_ref() else { return };
         let target = b.target;
-        if let Target::Prop(node, _) = target
+        if let Target::Prop(node, _) | Target::Style(node) | Target::Var(node, _) = target
             && self.ctx.node(node).is_none()
         {
             self.signals.drop_binding(i);
@@ -1007,6 +1040,20 @@ impl Ui {
                         self.frame.warn(format!("{{{src}}} could not set '{name}' of <{tag}>: {e}"));
                     }
                 }
+            }
+            Target::Style(node) => {
+                self.signals.stats.property_sets += 1;
+                if let Err(e) = self.set_style(node, &expr::text(&v)) {
+                    let src = self.signals.bindings[i as usize].as_ref().map(|b| b.expr.source.to_string()).unwrap_or_default();
+                    self.frame.warn(format!("style={{{src}}}: {e}"));
+                }
+            }
+            Target::Var(node, name) => {
+                self.signals.stats.property_sets += 1;
+                let name = self.ctx.atom_name(name).unwrap_or_default();
+                // (no value: the property is taken away, and the sheets' value shows)
+                let text = (v != Value::Null).then(|| expr::text(&v));
+                let _ = self.set_css_var(node, &name, text.as_deref());
             }
             Target::Watch(w) => self.watch_value(w, v),
         }
@@ -1185,7 +1232,7 @@ impl Ui {
                 }
                 for i in b.binds {
                     // (the slot can hold a newer binding of another node)
-                    if self.signals.bindings.get(i as usize).is_some_and(|x| x.as_ref().is_some_and(|x| matches!(x.target, Target::Prop(node, _) if node == n))) {
+                    if self.signals.bindings.get(i as usize).is_some_and(|x| x.as_ref().is_some_and(|x| matches!(x.target, Target::Prop(node, _) | Target::Style(node) | Target::Var(node, _) if node == n))) {
                         self.signals.drop_binding(i);
                     }
                 }
@@ -1573,6 +1620,14 @@ impl Ui {
                     Target::Prop(node, prop) => {
                         self.ctx.node(node)?;
                         SignalReader::Property { node, property: self.ctx.atom_name(prop)?.to_string(), expression: Some(b.expr.source.to_string()) }
+                    }
+                    Target::Style(node) => {
+                        self.ctx.node(node)?;
+                        SignalReader::Property { node, property: "style".into(), expression: Some(b.expr.source.to_string()) }
+                    }
+                    Target::Var(node, name) => {
+                        self.ctx.node(node)?;
+                        SignalReader::Property { node, property: self.ctx.atom_name(name)?.to_string(), expression: Some(b.expr.source.to_string()) }
                     }
                     Target::Watch(_) => SignalReader::Watch(b.expr.source.to_string()),
                 }

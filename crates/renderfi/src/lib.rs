@@ -528,9 +528,45 @@ impl Ui {
     /// Apply CSS declarations: `"width: 200; flex-direction: column"`.
     /// These are set on the node itself, so they beat stylesheet rules
     /// (like an inline `style` attribute).
+    /// A custom property (`--gap: 8px`) is the node's own too: its subtree
+    /// inherits it and `var()` reads it ([`Ui::set_css_var`]).
     pub fn set_style(&mut self, node: NodeId, decls: &str) -> Result<(), Error> {
-        let plan = plan_style(&NodeDecls { ctx: &self.ctx, node }, decls).map_err(|e| e.error)?;
+        if !decls.contains("--") {
+            let plan = plan_style(&NodeDecls { ctx: &self.ctx, node }, decls).map_err(|e| e.error)?;
+            return self.apply_plan(node, plan);
+        }
+        // custom properties go to the cascade; the others are properties
+        let (mut vars, mut rest) = (Vec::new(), String::new());
+        for decl in decls.split(';') {
+            match decl.split_once(':') {
+                Some((k, v)) if k.trim().starts_with("--") => vars.push((k.trim(), v.trim())),
+                _ => {
+                    rest.push_str(decl);
+                    rest.push(';');
+                }
+            }
+        }
+        let plan = plan_style(&NodeDecls { ctx: &self.ctx, node }, &rest).map_err(|e| e.error)?;
+        for (k, v) in vars {
+            self.set_css_var(node, k, Some(v))?;
+        }
         self.apply_plan(node, plan)
+    }
+
+    /// Set a CSS custom property on the node's own style (`--level`,
+    /// `"40%"`), or take it away (None). It is what `style="--level: 40%"`
+    /// does in markup and `el.style.setProperty` on the web: the node and
+    /// its subtree inherit the value, and `var(--level)` in the rules
+    /// reads it. Only that subtree is styled again.
+    pub fn set_css_var(&mut self, node: NodeId, name: &str, value: Option<&str>) -> Result<(), Error> {
+        if !name.starts_with("--") || name.len() < 3 {
+            return Err(Error::InvalidArgument("a custom property starts with two dashes, like --level"));
+        }
+        if self.ctx.node(node).is_none() {
+            return Err(Error::InvalidHandle { node });
+        }
+        self.frame.set_own_var(node, name, value);
+        Ok(())
     }
 
     /// Set one CSS declaration on the node, the way a stylesheet reads it:

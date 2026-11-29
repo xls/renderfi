@@ -204,6 +204,62 @@ fn expressions_in_attributes_and_text() {
 }
 
 #[test]
+fn custom_properties_on_a_node_and_bound_to_signals() {
+    let mut ui = Ui::with_threads(1);
+    ui.load_components(r#"<component name="meter-bar" props="level:int=0"><style scoped>.fill { height: 4; width: var(--w); flex-shrink: 0 }</style><box class="fill" --w="{level}px"/></component>"#).unwrap();
+    load(
+        &mut ui,
+        r#"<box width="400" style="flex-direction: column">
+          <style>
+            .bar { height: 8; width: calc(var(--level) * 1px); flex-shrink: 0 }
+            .fill { height: 4; width: var(--w); flex-shrink: 0 }
+            .inner { height: 4; width: var(--gap, 5px); flex-shrink: 0 }
+          </style>
+          <box id="a" class="bar" --level={clamp(upload.pct, 0, 100)}/>
+          <box id="b" class="bar" style={"--level: " + upload.pct / 2 + "; height: 6"}/>
+          <box id="c" style="--gap: 30px; flex-direction: column"><box><box id="inner" class="inner"/></box></box>
+          <box id="d" --gap="12px" style="flex-direction: column"><box id="inner2" class="inner"/></box>
+          <meter-bar id="m" level="70"/>
+        </box>"#,
+    );
+    let width = |ui: &Ui, id: &str| ui.layout(ui.find(id).unwrap()).unwrap().rect.width;
+    ui.set_data("upload.pct", 40);
+    ui.update(400.0, 300.0);
+    assert_eq!(width(&ui, "a"), 40.0);
+    assert_eq!(width(&ui, "b"), 20.0);
+    assert_eq!(ui.layout(ui.find("b").unwrap()).unwrap().rect.height, 6.0);
+    // the subtree inherits a custom property of a node's own style
+    assert_eq!(width(&ui, "inner"), 30.0);
+    assert_eq!(width(&ui, "inner2"), 12.0);
+    assert_eq!(ui.css_var(ui.find("inner").unwrap(), "--gap"), Some("30px"));
+    // in a component template, from a prop
+    let fill = find_class(&ui, ui.find("m").unwrap(), "fill");
+    assert_eq!(ui.layout(fill).unwrap().rect.width, 70.0);
+    ui.set(ui.find("m").unwrap(), "level", 90).unwrap();
+    // a write restyles the node and what is below it, and nothing else
+    ui.set_data("upload.pct", 250);
+    let c = ui.find("c").unwrap();
+    ui.set_css_var(c, "--gap", Some("44px")).unwrap();
+    let stats = ui.update(400.0, 300.0);
+    assert_eq!(width(&ui, "a"), 100.0);
+    assert_eq!(width(&ui, "b"), 125.0);
+    assert_eq!(width(&ui, "inner"), 44.0);
+    assert_eq!(ui.layout(fill).unwrap().rect.width, 90.0);
+    assert!(stats.styled <= 8, "only the nodes with a new value and their subtrees are styled again: {}", stats.styled);
+    // taken away: the fallback of var() shows
+    ui.set_css_var(c, "--gap", None).unwrap();
+    ui.update(400.0, 300.0);
+    assert_eq!(width(&ui, "inner"), 5.0);
+    assert!(ui.set_css_var(c, "gap", Some("1px")).is_err());
+    assert_eq!(ui.take_warnings(), Vec::<String>::new());
+    // no node has a custom property of its own: nothing is kept
+    let mut plain = Ui::with_threads(1);
+    load(&mut plain, "<box><text>Hello</text></box>");
+    plain.update(400.0, 300.0);
+    assert!(plain.frame.own_vars(plain.ctx.root().unwrap()).is_empty());
+}
+
+#[test]
 fn markup_errors_name_the_place_and_the_fix() {
     let mut ui = Ui::with_threads(1);
     let err = |ui: &mut Ui, m: &str| ui.load_markup(m).unwrap_err().iter().map(|d| d.to_string()).collect::<Vec<_>>().join("\n");

@@ -73,6 +73,8 @@ struct PNode {
     children: Vec<PItem>,
     /// Data bindings (`attr={path}`) to make again for each instance.
     data: Vec<(Atom, Box<str>)>,
+    /// The custom properties of the node's own style (`style="--gap: 8px"`).
+    vars: Vec<(String, String)>,
 }
 
 /// A name that the template of a component can read besides signals.
@@ -984,7 +986,8 @@ impl Ui {
                 Some(a) => self.ctx.intern(a),
                 None => atoms::TEXT,
             };
-            if self.ctx.type_info(n).and_then(|t| t.property(prop)).is_none() {
+            let free = attr.as_deref().is_some_and(|a| a == "style" || a.starts_with("--"));
+            if !free && self.ctx.type_info(n).and_then(|t| t.property(prop)).is_none() {
                 let tag = self.ctx.type_info(n).and_then(|t| self.ctx.atom_name(t.name)).unwrap_or_default();
                 return Err(vec![diag(Pos::default(), format!("<component name=\"{}\">: <{tag}> has no attribute '{}'", s.name, attr.as_deref().unwrap_or("text")))]);
             }
@@ -1008,7 +1011,8 @@ impl Ui {
                 None => atoms::TEXT,
             };
             let nested_bind = attr.is_some() && source.starts_with("bind") && self.ctx.node(n).is_some_and(|x| self.components.defs.get(&x.ty).is_some_and(|d| d.binds.iter().any(|b| Some(&**b) == attr.as_deref())));
-            if !nested_bind && self.ctx.type_info(n).and_then(|t| t.property(prop)).is_none() {
+            let free = attr.as_deref().is_some_and(|a| a == "style" || a.starts_with("--"));
+            if !nested_bind && !free && self.ctx.type_info(n).and_then(|t| t.property(prop)).is_none() {
                 let tag = self.ctx.type_info(n).and_then(|t| self.ctx.atom_name(t.name)).unwrap_or_default();
                 return Err(vec![diag(Pos::default(), format!("<component name=\"{}\">: <{tag}> has no attribute '{}'", s.name, attr.as_deref().unwrap_or("text")))]);
             }
@@ -1038,7 +1042,7 @@ impl Ui {
         }
         let i = def.nodes.len() as u32;
         index.insert(n, i);
-        def.nodes.push(PNode { ty: node.ty, props: node.props.clone(), children: Vec::new(), data: Vec::new() });
+        def.nodes.push(PNode { ty: node.ty, props: node.props.clone(), children: Vec::new(), data: Vec::new(), vars: self.frame.own_vars(n) });
         let items = children.iter().map(|&c| self.snap_node(def, c, slot_of, index)).collect();
         def.nodes[i as usize].children = items;
         PItem::Node(i)
@@ -1110,6 +1114,9 @@ impl Ui {
             for (prop, path) in &p.data {
                 let name = self.ctx.atom_name(*prop).unwrap_or_default();
                 let _ = self.bind(nodes[i], &name, path);
+            }
+            for (name, value) in &p.vars {
+                let _ = self.set_css_var(nodes[i], name, Some(value));
             }
         }
         for &c in &light {
@@ -1245,6 +1252,16 @@ impl Ui {
     /// Set a bound property; a value of another kind is tried as text
     /// (an int prop shown in a text).
     fn set_bound(&mut self, node: NodeId, prop: Atom, value: Value) {
+        // `--gap="{gap}px"` and `style="--gap: {gap}px"` in a template
+        let name = self.ctx.atom_name(prop).unwrap_or_default();
+        if name.starts_with("--") || &*name == "style" {
+            let text = value_text(self, &value);
+            let r = if &*name == "style" { self.set_style(node, &text) } else { self.set_css_var(node, &name, Some(&text)) };
+            if let Err(e) = r {
+                self.frame.warn(format!("component binding {name}: {e}"));
+            }
+            return;
+        }
         let r = match self.ctx.set(node, prop, value.clone()) {
             Err(Error::TypeMismatch { .. }) if value.as_str().is_none() => {
                 let text = value_text(self, &value);

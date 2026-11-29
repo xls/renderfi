@@ -473,6 +473,8 @@ impl Ui {
     pub(crate) fn apply_attr(&mut self, node: NodeId, a: &Attr) -> Result<(), Error> {
         match &a.value {
             AttrValue::String(v) if a.name == "style" => self.set_style(node, v),
+            // `--gap="8px"`: a custom property of the node's own style
+            AttrValue::String(v) if a.name.starts_with("--") => self.set_css_var(node, &a.name, Some(v)),
             AttrValue::String(v) => self.ctx.set(node, a.name.as_str(), v.as_str()),
             AttrValue::Flag => self.ctx.set(node, a.name.as_str(), true),
             // a handler: the action name is the assignment, run by the UI

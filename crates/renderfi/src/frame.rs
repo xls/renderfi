@@ -4206,12 +4206,41 @@ impl FrameState {
             }
             let (px, py) = self.point_in_box(ctx, scroll, n, x, y);
             // (two decimals: enough for a pixel, and short text)
-            let decl = |name: &str, v: f32| Declaration { name: name.into(), value: format!("{}px", (v * 100.0).round() / 100.0), important: false, pos: Default::default() };
-            let own: Arc<[Declaration]> = Arc::new([decl("--press-x", px), decl("--press-y", py)]);
-            if self.press.get(&n).is_none_or(|old| **old != *own) {
-                self.press.insert(n, own);
-                self.press_dirty.push(n);
-            }
+            let (px, py) = (format!("{}px", (px * 100.0).round() / 100.0), format!("{}px", (py * 100.0).round() / 100.0));
+            self.set_own_var(n, "--press-x", Some(&px));
+            self.set_own_var(n, "--press-y", Some(&py));
+        }
+    }
+
+    /// Set a custom property (`--name`) of the node's own style, or take
+    /// it away (None). It is stronger than the rules of the sheets, the
+    /// subtree inherits it, and `var()` reads it. Only the node and what is
+    /// below it are styled again. A node with no own custom property costs
+    /// nothing: the map has no entry for it.
+    pub(crate) fn set_own_var(&mut self, node: NodeId, name: &str, value: Option<&str>) {
+        let old = self.press.get(&node);
+        if old.is_none() && value.is_none() {
+            return;
+        }
+        let mut decls: Vec<Declaration> = old.map(|d| d.iter().filter(|d| d.name != name).cloned().collect()).unwrap_or_default();
+        if let Some(v) = value {
+            decls.push(Declaration { name: name.into(), value: v.trim().to_string(), important: false, pos: Default::default() });
+        }
+        if old.is_some_and(|o| **o == *decls) {
+            return;
+        }
+        match decls.is_empty() {
+            true => self.press.remove(&node),
+            false => self.press.insert(node, decls.into()),
+        };
+        self.press_dirty.push(node);
+    }
+
+    /// The custom properties of the node's own style: (name, value).
+    pub(crate) fn own_vars(&self, node: NodeId) -> Vec<(String, String)> {
+        match self.press.is_empty() {
+            true => Vec::new(),
+            false => self.press.get(&node).map(|d| d.iter().map(|d| (d.name.clone(), d.value.clone())).collect()).unwrap_or_default(),
         }
     }
 

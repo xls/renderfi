@@ -859,6 +859,7 @@ fn the_state_demo_follows_its_signals() {
     assert_eq!(shown(&t, ".a-state .more-head .mark"), ["▾"]);
     assert_eq!(t.ui.take_warnings(), Vec::<String>::new());
     let here = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    t.advance(1.0); // (the check marks finish their transition)
     t.save_screenshot(&here.join("../../out/showcase/app-state.png"));
 }
 
