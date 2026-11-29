@@ -2072,7 +2072,9 @@ impl Widgets {
             }
             Some(row) => {
                 let list = ui.focus_order(Some(row));
-                match (list.iter().position(|&n| n == f), forward) {
+                // (a field being typed in counts as its widget's Tab stop)
+                let stop = ui.tab_stop(f);
+                match (list.iter().position(|&n| Some(n) == stop), forward) {
                     (Some(i), true) if i + 1 < list.len() => ui.focus(Some(list[i + 1])),
                     (Some(i), false) if i > 0 => ui.focus(Some(list[i - 1])),
                     (_, false) => ui.focus(Some(node)),

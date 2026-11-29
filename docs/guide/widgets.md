@@ -239,6 +239,8 @@ Helpers: `slider::value(ui, node) -> f64`, `slider::set_value(ui, node, v)`, `rf
 
 A number like in Blender. Drag left or right to change it (hold Shift for ten times finer), click to type (Enter keeps, Escape cancels), arrows at the sides and Up/Down/Left/Right on a focused field add or take away `step`.
 
+With the keyboard it works like a number input in a browser: Tab or Shift+Tab into the field starts typing, with the whole number selected, so a new number takes its place at once; the next Tab keeps it and goes on. The field and its text field are one Tab stop. After Enter or Escape the field itself has the focus: a digit, a sign or a decimal separator starts a new number (letters stay free for the app's shortcuts, and `Widgets::wants_key` tells which keys the field takes).
+
 ```html
 <box style="flex-direction: row; gap: 4">
   <number-field id="x" text="X" value="1.25" step="0.1" precision="2" unit=" m" on-change="loc.x" style="width: 110"/>

@@ -9,6 +9,11 @@
 //! - Click to type a number: the field turns into a text field with all
 //!   text selected. Enter or a click elsewhere keeps the number, Escape
 //!   throws it away.
+//! - Tab or Shift+Tab into the field starts typing in the same way, so a
+//!   new number can be typed at once, and the next Tab keeps it and goes
+//!   on. The field and its text field are one Tab stop.
+//! - A digit, a sign or a decimal separator typed on a focused field (after
+//!   Enter or Escape) starts typing a new number with that key.
 //! - The arrows at the sides (and Up/Down/Left/Right on a focused field)
 //!   add or take away one `step`.
 //!
@@ -30,7 +35,7 @@
 use super::{Names, Widgets, parts};
 use crate::tree::{copy_props, number, parent, string};
 use renderfi::locale::{Digits, Locale};
-use renderfi::{Action, Error, Key, NodeId, Ui, Value, atoms};
+use renderfi::{Action, Error, Key, Modifiers, NodeId, Ui, Value, atoms};
 
 /// Part positions.
 const DEC: usize = 0;
@@ -176,7 +181,7 @@ impl Widgets {
         self.set_number(ui, field, v)
     }
 
-    pub(crate) fn number_key(&mut self, ui: &mut Ui, field: NodeId, key: &Key) -> Result<bool, Error> {
+    pub(crate) fn number_key(&mut self, ui: &mut Ui, field: NodeId, key: &Key, mods: Modifiers) -> Result<bool, Error> {
         if is_readonly(ui, &self.n, field) {
             return Ok(false);
         }
@@ -186,9 +191,32 @@ impl Widgets {
             Key::Up | Key::Right => self.set_number(ui, field, v + step)?,
             Key::Down | Key::Left => self.set_number(ui, field, v - step)?,
             Key::Enter => self.start_edit(ui, field)?,
+            // the whole number is selected: the text event of this key
+            // (it comes after the key) takes its place
+            _ if self.starts_number(ui, field, key, mods) => self.start_edit(ui, field)?,
             _ => return Ok(false),
         }
         Ok(true)
+    }
+
+    /// True if `key` on the focused number-field `node` starts typing a
+    /// new number: a digit, a sign or a decimal separator. Letters stay
+    /// free for the app's shortcuts, as a number has none.
+    pub(crate) fn starts_number(&self, ui: &Ui, node: NodeId, key: &Key, mods: Modifiers) -> bool {
+        let typed = matches!(key, Key::Char(c) if c.is_ascii_digit() || matches!(c, '-' | '+' | '.' | ',')) && !mods.ctrl && !mods.alt && !mods.logo;
+        typed && crate::tree::is(ui, node, self.n.number) && !is_readonly(ui, &self.n, node)
+    }
+
+    /// The focus came to a widget by Tab or Shift+Tab. A widget whose text
+    /// is in an inner field (a number-field) gives the keyboard to that
+    /// field, with the whole text selected, so typing replaces the value
+    /// at once (like a number input in a browser). The field is no Tab
+    /// stop of its own (`focusable: false`), so the widget and its field
+    /// are one stop.
+    pub(crate) fn enter_field(&mut self, ui: &mut Ui) {
+        let Some(node) = ui.focused().filter(|&f| crate::tree::is(ui, f, self.n.number)) else { return };
+        let r = self.start_edit(ui, node);
+        debug_assert!(r.is_ok(), "enter field: {r:?}");
     }
 
     // ---- dragging ---------------------------------------------------------

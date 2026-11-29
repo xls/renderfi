@@ -109,9 +109,11 @@ fn tab_moves_through_the_widgets_and_keys_follow() {
     let sel = t.by_id("sel");
     assert!(t.app.key(&mut t.ui, &Key::Up));
     assert_eq!(select::value(&t.ui, sel), "b");
-    // Tab does not stop on the arrows of a number-field
+    // Tab does not stop on the arrows of a number-field; its text field
+    // takes the keyboard, and the two are one stop
     tab(&mut t, 4);
-    assert_eq!(t.ui.focused(), Some(t.by_id("nf")));
+    assert_eq!(t.ui.focused().and_then(|f| t.ui.tab_stop(f)), Some(t.by_id("nf")));
+    assert_eq!(number::editor_text(&t.ui, t.by_id("nf")).as_deref(), Some("1.00"));
     tab(&mut t, 1);
     assert_eq!(t.ui.focused(), Some(t.by_id("cp")));
 }

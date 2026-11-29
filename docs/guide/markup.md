@@ -496,7 +496,7 @@ Rules to know:
 - To tell rows apart, bind the handler to a field of the row (`on-click={item.open}`), or read the `id` of `a.node`.
 - `disabled` nodes and nodes with `pointer-events: none` (and their children) get no input.
 - A `disabled` node still shows its own `cursor` when it has one (set on it or by a stylesheet, such as `button:disabled { cursor: not-allowed }`; the default cursor of its type does not count). rf-widgets sets `not-allowed` on its disabled widgets.
-- Tab and Shift+Tab move the focus through nodes with `on-click`, `on-key` or `focusable`, and inputs. `focusable="false"` opts out. The focused node matches `:focus`.
+- Tab and Shift+Tab move the focus through nodes with `on-click`, `on-key` or `focusable`, and inputs. `focusable="false"` opts out. An input with `focusable="false"` is still edited by a press or by `Ui::focus`: it is one Tab stop together with the nearest focusable node around it (`Ui::tab_stop`), and Tab from it goes on from that node. Widgets with an inner text field use this (a number-field). The focused node matches `:focus`.
 - Hover, press and focus are CSS states (`:hover`, `:active`, `:focus`). Use them for looks: they cost no app code.
 - Escape during a drag sends `drag-cancel`.
 - A node with `on-dismiss` gets a `dismiss` for **every** press outside it, even when it is hidden with `display: none`. Create popups when they open and destroy them when they close.

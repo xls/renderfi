@@ -386,7 +386,7 @@ impl Ui {
                     self.input.pressed = hit;
                     // a press on inert content (outside a focus scope) keeps the focus
                     if hit.is_some() || self.input.scope.is_none() {
-                        let target = hit.and_then(|h| self.focusable_at(h)).or(hit);
+                        let target = hit.and_then(|h| self.focus_for_press(h)).or(hit);
                         self.input.focus_by_pointer = true;
                         self.set_focus(target);
                         self.input.focus_by_pointer = false;
@@ -774,7 +774,7 @@ impl Ui {
         // the action says where the node is on screen, like a real click
         let Some(r) = self.frame.layout(node).map(|l| l.rect) else { return Vec::new() };
         let center = rf_render::map_point(&self.frame.node_to_screen(&self.ctx, &self.input.scroll, node), r.x + r.width / 2.0, r.y + r.height / 2.0);
-        if let Some(f) = self.focusable_at(node) {
+        if let Some(f) = self.focus_for_press(node) {
             self.focus(Some(f));
         }
         let mut out = std::mem::take(&mut self.input.pending);
@@ -842,11 +842,6 @@ impl Ui {
             }
     }
 
-    /// The nearest focusable node at or above `n`.
-    fn focusable_at(&self, n: NodeId) -> Option<NodeId> {
-        self.chain(Some(n)).into_iter().find(|&x| self.is_focusable(x))
-    }
-
     /// The nodes Tab stops at, in order: the focusable, visible nodes at or
     /// below `within` (the active focus scope, else the root, when None), in tree order. For widgets that
     /// move the focus themselves (the rows of a tree-view).
@@ -868,14 +863,31 @@ impl Ui {
         list
     }
 
+    /// The node a press on `n` gives the focus: a text field takes it
+    /// itself (the press edits it), also one Tab skips, like the inner
+    /// field of a widget; any other node gives it to its Tab stop.
+    fn focus_for_press(&self, n: NodeId) -> Option<NodeId> {
+        if self.is_input(n) { Some(n) } else { self.tab_stop(n) }
+    }
+
+    /// The Tab stop a node belongs to: the node, else the nearest node
+    /// above it that Tab stops at. A widget that gives the keyboard to a
+    /// part Tab skips (`focusable: false`, like a number-field's text
+    /// field) is one Tab stop together with that part.
+    pub fn tab_stop(&self, node: NodeId) -> Option<NodeId> {
+        self.chain(Some(node)).into_iter().find(|&n| self.is_focusable(n))
+    }
+
     /// Tab / Shift+Tab: the next or previous focusable node in tree order.
-    /// Inside a focus scope, the focus goes round inside it.
+    /// Inside a focus scope, the focus goes round inside it. From a node
+    /// Tab does not stop at, it goes on from the stop the node belongs to
+    /// ([`Ui::tab_stop`]).
     fn focus_step(&mut self, forward: bool) {
         let list = self.focus_order(None);
         if list.is_empty() {
             return;
         }
-        let at = self.input.focused.and_then(|f| list.iter().position(|&n| n == f));
+        let at = self.chain(self.input.focused).into_iter().find_map(|f| list.iter().position(|&n| n == f));
         let next = match (at, forward) {
             (Some(i), true) => (i + 1) % list.len(),
             (Some(i), false) => (i + list.len() - 1) % list.len(),

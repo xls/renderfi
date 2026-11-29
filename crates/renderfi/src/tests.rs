@@ -689,6 +689,43 @@ fn focusable_false_opts_out_of_tab_and_click_focus() {
 }
 
 #[test]
+fn a_text_field_tab_skips_is_one_stop_with_the_node_around_it() {
+    // a widget with an inner text field: `focusable: false` on the field
+    let mut ui = Ui::with_threads(1);
+    let root = ui
+        .load_markup(
+            r#"<box style="flex-direction: row">
+                 <box id="a" on-click="a" style="width: 20; height: 20"/>
+                 <box id="b" on-click="b" on-key="k" style="width: 40; height: 20">
+                   <input id="inner" focusable="false" text="12" style="width: 30; height: 20"/>
+                 </box>
+                 <box id="c" on-click="c" style="width: 20; height: 20"/>
+               </box>"#,
+        )
+        .unwrap();
+    ui.set_root(root).unwrap();
+    ui.update(200.0, 100.0);
+    let (a, b, c, inner) = (ui.find("a").unwrap(), ui.find("b").unwrap(), ui.find("c").unwrap(), ui.find("inner").unwrap());
+    let tab = |ui: &mut Ui, shift: bool| {
+        ui.input(Input::Key { key: Key::Tab, pressed: true, mods: Modifiers { shift, ..Modifiers::default() } });
+        ui.focused()
+    };
+    assert_eq!(ui.focus_order(None), [a, b, c], "Tab skips the field");
+    assert_eq!((ui.tab_stop(inner), ui.tab_stop(b)), (Some(b), Some(b)));
+    // the widget gives its field the keyboard: Tab goes on from the widget
+    ui.focus(Some(inner));
+    assert_eq!((ui.editing(), ui.selection()), (Some(inner), Some((inner, 0, 2))));
+    assert_eq!(tab(&mut ui, false), Some(c));
+    ui.focus(Some(inner));
+    assert_eq!(tab(&mut ui, true), Some(a), "not the widget around the field");
+    // a press on the field edits it, and gives it the focus
+    click(&mut ui, 30.0, 10.0);
+    assert_eq!((ui.focused(), ui.editing()), (Some(inner), Some(inner)));
+    assert_eq!(tab(&mut ui, false), Some(c));
+    assert_eq!(tab(&mut ui, true), Some(b));
+}
+
+#[test]
 fn rich_text_spans() {
     let mut ui = Ui::with_threads(1);
     ui.set_stylesheet("t", ".warn { color: #ff0000 } .warn:hover { color: #00ff00 } text { font-size: 20 }").unwrap();
