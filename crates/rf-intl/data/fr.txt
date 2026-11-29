@@ -1,0 +1,302 @@
+
+
+,| |%|+|-|E|∞|NaN|‰|||≃
+
+
+
+
+#,##0 %
+
+#,##0.00 ¤
+^
+
+#,##0.00 ¤;(#,##0.00 ¤)
+^
+3:other=0 k|4:other=00 k|5:other=000 k|6:other=0 M|7:other=00 M|8:other=000 M|9:other=0 Md|10:other=00 Md|11:other=000 Md|12:other=0 Bn|13:other=00 Bn|14:other=000 Bn
+3:1=mille|3:one=0 millier|3:other=0 mille|4:other=00 mille|5:other=000 mille|6:one=0 million|6:other=0 millions|7:one=00 million|7:other=00 millions|8:one=000 million|8:other=000 millions|9:one=0 milliard|9:other=0 milliards|10:one=00 milliard|10:other=00 milliards|11:one=000 milliard|11:other=000 milliards|12:one=0 billion|12:other=0 billions|13:one=00 billion|13:other=00 billions|14:one=000 billion|14:other=000 billions
+3:other=0 k ¤|4:other=00 k ¤|5:other=000 k ¤|6:other=0 M ¤|7:other=00 M ¤|8:other=000 M ¤|9:other=0 Md ¤|10:other=00 Md ¤|11:other=000 Md ¤|12:other=0 Bn ¤|13:other=00 Bn ¤|14:other=000 Bn ¤
+
+
+janv.|févr.|mars|avr.|mai|juin|juil.|août|sept.|oct.|nov.|déc.
+janvier|février|mars|avril|mai|juin|juillet|août|septembre|octobre|novembre|décembre
+
+dim.|lun.|mar.|mer.|jeu.|ven.|sam.
+dimanche|lundi|mardi|mercredi|jeudi|vendredi|samedi
+D|L|M|M|J|V|S
+di|lu|ma|me|je|ve|sa
+janv.|févr.|mars|avr.|mai|juin|juil.|août|sept.|oct.|nov.|déc.
+janvier|février|mars|avril|mai|juin|juillet|août|septembre|octobre|novembre|décembre
+
+dim.|lun.|mar.|mer.|jeu.|ven.|sam.
+dimanche|lundi|mardi|mercredi|jeudi|vendredi|samedi
+D|L|M|M|J|V|S
+di|lu|ma|me|je|ve|sa
+
+
+^
+av. J.-C.|ap. J.-C.
+avant Jésus-Christ|après Jésus-Christ
+av. J.-C.|ap. J.-C.
+EEEE d MMMM y
+d MMMM y
+d MMM y
+dd/MM/y
+HH:mm:ss zzzz
+HH:mm:ss z
+HH:mm:ss
+HH:mm
+
+
+
+{1} {0}
+{1} 'à' {0}
+^
+
+{1} {0}
+d=d|E=E|Ed=E d|Eh=E h a|Ehm=E h:mm a|EHm=E HH:mm|Ehms=E h:mm:ss a|EHms=E HH:mm:ss|Gy=y G|GyM=MM/y G|GyMd=dd/MM/y GGGGG|GyMEd=E dd/MM/y GGGGG|GyMMM=MMM y G|GyMMMd=d MMM y G|GyMMMEd=E d MMM y G|h=h a|H=HH 'h'|hm=h:mm a|Hm=HH:mm|hms=h:mm:ss a|Hms=HH:mm:ss|hmsv=h:mm:ss a v|Hmsv=HH:mm:ss v|hmv=h:mm a v|Hmv=HH:mm v|hv=h a v|Hv=HH 'h' v|M=L|Md=dd/MM|MEd=E dd/MM|MMM=LLL|MMMd=d MMM|MMMEd=E d MMM|MMMMd=d MMMM|ms=mm:ss|y=y|yM=MM/y|yMd=dd/MM/y|yMEd=E dd/MM/y|yMMM=MMM y|yMMMd=d MMM y|yMMMEd=E d MMM y|yMMMM=MMMM y|yQQQ=QQQ y|yQQQQ=QQQQ y
+d:d=d–d|h:a=h a – h a|h:h=h – h a|H:H=HH – HH|hm:a=h:mm a – h:mm a|hm:h=h:mm – h:mm a|hm:m=h:mm – h:mm a|Hm:H=HH:mm – HH:mm|Hm:m=HH:mm – HH:mm|hmv:a=h:mm a – h:mm a v|hmv:h=h:mm – h:mm a v|hmv:m=h:mm – h:mm a v|Hmv:H=HH:mm – HH:mm v|Hmv:m=HH:mm – HH:mm v|M:M=M–M|Md:d=dd/MM – dd/MM|Md:M=dd/MM – dd/MM|MEd:d=E dd/MM – E dd/MM|MEd:M=E dd/MM – E dd/MM|MMM:M=MMM–MMM|MMMd:d=d–d MMM|MMMd:M=d MMM – d MMM|MMMEd:d=E d – E d MMM|MMMEd:M=E d MMM – E d MMM|y:y=y–y|yM:M=MM/y – MM/y|yM:y=MM/y – MM/y|yMd:d=dd/MM/y – dd/MM/y|yMd:M=dd/MM/y – dd/MM/y|yMd:y=dd/MM/y – dd/MM/y|yMEd:d=E dd/MM/y – E dd/MM/y|yMEd:M=E dd/MM/y – E dd/MM/y|yMEd:y=E dd/MM/y – E dd/MM/y|yMMM:M=MMM–MMM y|yMMM:y=MMM y – MMM y|yMMMd:d=d–d MMM y|yMMMd:M=d MMM – d MMM y|yMMMd:y=d MMM y – d MMM y|yMMMEd:d=E d – E d MMM y|yMMMEd:M=E d MMM – E d MMM y|yMMMEd:y=E d MMM y – E d MMM y|yMMMM:M=MMMM – MMMM y|yMMMM:y=MMMM y – MMMM y
+
+UTC{0}
+UTC
++HH:mm;−HH:mm
+temps universel coordonné|||UTC||
+|heure d’été britannique||||
+|heure d’été irlandaise||||
+{0}, {1}|{0}, {1}|{0} et {1}|{0} et {1}
+^
+
+{0}, {1}|{0}, {1}|{0} ou {1}|{0} ou {1}
+^
+^
+{0}, {1}|{0}, {1}|{0} et {1}|{0} et {1}
+^
+
+{0} par {1}|{0}/{1}|{0}/{1}
+symbol=$US|narrow=$|name=dollar des États-Unis|one=dollar des États-Unis|other=dollars des États-Unis
+symbol=€|name=euro|one=euro|other=euros
+symbol=£GB|narrow=£|name=livre sterling|one=livre sterling|other=livres sterling
+narrow=¥|name=yen japonais|one=yen japonais|other=yens japonais
+narrow=¥|name=yuan renminbi chinois|one=yuan renminbi chinois|other=yuans renminbi chinois
+name=franc suisse|one=franc suisse|other=francs suisses
+symbol=$CA|narrow=$|name=dollar canadien|one=dollar canadien|other=dollars canadiens
+symbol=$AU|narrow=$|name=dollar australien|one=dollar australien|other=dollars australiens
+symbol=$NZ|narrow=$|name=dollar néo-zélandais|one=dollar néo-zélandais|other=dollars néo-zélandais
+narrow=kr|name=couronne suédoise|one=couronne suédoise|other=couronnes suédoises
+narrow=kr|name=couronne norvégienne|one=couronne norvégienne|other=couronnes norvégiennes
+narrow=kr|name=couronne danoise|one=couronne danoise|other=couronnes danoises
+narrow=zł|name=zloty polonais|one=zloty polonais|other=zlotys polonais
+narrow=Kč|name=couronne tchèque|one=couronne tchèque|other=couronnes tchèques
+narrow=Ft|name=forint hongrois|one=forint hongrois|other=forints hongrois
+narrow=₺|name=livre turque|one=livre turque|other=livres turques
+narrow=₽|name=rouble russe|one=rouble russe|other=roubles russes
+narrow=₴|name=hryvnia ukrainienne|one=hryvnia ukrainienne|other=hryvnias ukrainiennes
+symbol=₹|name=roupie indienne|one=roupie indienne|other=roupies indiennes
+symbol=₪|name=nouveau shekel israélien|one=nouveau shekel israélien|other=nouveaux shekels israéliens
+name=riyal iranien|one=riyal iranien|other=riyals iraniens
+name=riyal saoudien|one=riyal saoudien|other=riyals saoudiens
+name=dirham des Émirats arabes unis|one=dirham des Émirats arabes unis|other=dirhams des Émirats arabes unis
+narrow=£E|name=livre égyptienne|one=livre égyptienne|other=livres égyptiennes
+symbol=₩|name=won sud-coréen|one=won sud-coréen|other=wons sud-coréens
+symbol=R$|name=réal brésilien|one=réal brésilien|other=réals brésiliens
+symbol=$MX|narrow=$|name=peso mexicain|one=peso mexicain|other=pesos mexicains
+narrow=$|name=dollar de Hong Kong|one=dollar de Hong Kong|other=dollars de Hong Kong
+narrow=NT$|name=nouveau dollar taïwanais|one=nouveau dollar taïwanais|other=nouveaux dollars taïwanais
+symbol=$SG|narrow=$|name=dollar de Singapour|one=dollar de Singapour|other=dollars de Singapour
+narrow=R|name=rand sud-africain|one=rand sud-africain|other=rands sud-africains
+narrow=฿|name=baht thaïlandais|one=baht thaïlandais|other=bahts thaïlandais
+one={0} acre anglo-saxonne|other={0} acres anglo-saxonnes
+other={0} ac
+
+one={0} bit|other={0} bits
+other={0} bit
+
+one={0} octet|other={0} octets
+other={0} o
+other={0}o
+one={0} degré Celsius|other={0} degrés Celsius
+other={0} °C
+
+one={0} centimètre|other={0} centimètres|per={0} par centimètre
+other={0} cm|per={0}/cm
+
+one={0} jour|other={0} jours|per={0} par jour
+other={0} j|per={0}/j
+other={0}j|per={0}/j
+one={0} degré|other={0} degrés
+other={0}°
+
+one={0} degré Fahrenheit|other={0} degrés Fahrenheit
+other={0} °F
+other={0}°F
+one={0} once liquide|other={0} onces liquides
+
+
+one={0} pied|other={0} pieds|per={0} par pied
+other={0} pi|per={0}/pi
+other={0}′|per={0}/pi
+one={0} gallon|other={0} gallons|per={0} par gallon
+other={0} gal|per={0}/gal
+
+one={0} gigabit|other={0} gigabits
+other={0} Gbit
+other={0}Gbit
+one={0} gigaoctet|other={0} gigaoctets
+other={0} Go
+other={0}Go
+one={0} gramme|other={0} grammes|per={0} par gramme
+other={0} g|per={0}/g
+
+one={0} hectare|other={0} hectares
+other={0} ha
+
+one={0} heure|other={0} heures|per={0} par heure
+other={0} h|per={0}/h
+
+one={0} pouce|other={0} pouces|per={0} par pouce
+other={0} po|per={0}/po
+other={0}″|per={0}/po
+one={0} kilobit|other={0} kilobits
+other={0} kbit
+other={0}kbit
+one={0} kilooctet|other={0} kilooctets
+other={0} ko
+other={0}ko
+one={0} kilogramme|other={0} kilogrammes|per={0} par kilogramme
+other={0} kg|per={0}/kg
+
+one={0} kilomètre|other={0} kilomètres|per={0} par kilomètre
+other={0} km|per={0}/km
+
+one={0} litre|other={0} litres|per={0} par litre
+other={0} l|per={0}/l
+other={0}l|per={0}/l
+one={0} mégabit|other={0} mégabits
+other={0} Mbit
+other={0}Mbit
+one={0} mégaoctet|other={0} mégaoctets
+other={0} Mo
+other={0}Mo
+one={0} mètre|other={0} mètres|per={0} par mètre
+other={0} m|per={0}/m
+
+one={0} microseconde|other={0} microsecondes
+other={0} μs
+
+one={0} mile|other={0} miles
+other={0} mi
+
+one={0} mille scandinave|other={0} milles scandinaves
+other={0} smi
+^
+one={0} millilitre|other={0} millilitres
+other={0} ml
+other={0}ml
+one={0} millimètre|other={0} millimètres
+other={0} mm
+
+one={0} milliseconde|other={0} millisecondes
+other={0} ms
+
+one={0} minute|other={0} minutes|per={0} par minute
+other={0} min|per={0}/min
+other={0}min|per={0}/min
+other={0} mois|per={0} par mois
+other={0} m.|per={0}/m.
+other={0}m.|per={0}/m.
+one={0} nanoseconde|other={0} nanosecondes
+other={0} ns
+
+one={0} once|other={0} onces|per={0} par once
+other={0} oz|per={0}/oz
+
+other={0} pour cent
+other={0} %
+^
+one={0} pétaoctet|other={0} pétaoctets
+other={0} Po
+other={0}Po
+one={0} livre|other={0} livres|per={0} par livre
+other={0} lb|per={0}/lb
+other={0}lb|per={0}/lb
+one={0} seconde|other={0} secondes|per={0} par seconde
+other={0} s|per={0}/s
+
+
+
+^
+one={0} térabit|other={0} térabits
+one={0} Tbit|other={0} Tbit
+other={0}Tbit
+one={0} téraoctet|other={0} téraoctets
+other={0} To
+other={0}To
+one={0} semaine|other={0} semaines|per={0} par semaine
+other={0} sem.|per={0}/sem.
+other={0}sem.|per={0}/sem.
+one={0} yard|other={0} yards
+other={0} yd
+
+one={0} an|other={0} ans|per={0} par an
+one={0} an|other={0} ans|per={0}/an
+other={0}a|per={0}/a
+one={0} kilomètre par heure|other={0} kilomètres par heure
+other={0} km/h
+
+one={0} mile par heure|other={0} miles par heure
+other={0} mi/h
+^
+one={0} mètre par seconde|other={0} mètres par seconde
+other={0} m/s
+one={0} m/s|other={0}m/s
+-1=l’année dernière|0=cette année|1=l’année prochaine|f.one=dans {0} an|f.other=dans {0} ans|p.one=il y a {0} an|p.other=il y a {0} ans
+-1=l’an dernier|0=cette année|1=l’an prochain|f.other=dans {0} a|p.other=il y a {0} a
+-1=l’an dernier|0=cette année|1=l’an prochain|f.other=+{0} a|p.other=-{0} a
+-1=le trimestre dernier|0=ce trimestre|1=le trimestre prochain|f.one=dans {0} trimestre|f.other=dans {0} trimestres|p.one=il y a {0} trimestre|p.other=il y a {0} trimestres
+-1=le trimestre dernier|0=ce trimestre|1=le trimestre prochain|f.other=dans {0} trim.|p.other=il y a {0} trim.
+-1=le trimestre dernier|0=ce trimestre|1=le trimestre prochain|f.other=+{0} trim.|p.other=-{0} trim.
+-1=le mois dernier|0=ce mois-ci|1=le mois prochain|f.other=dans {0} mois|p.other=il y a {0} mois
+-1=le mois dernier|0=ce mois-ci|1=le mois prochain|f.other=dans {0} m.|p.other=il y a {0} m.
+-1=le mois dernier|0=ce mois-ci|1=le mois prochain|f.other=+{0} m.|p.other=-{0} m.
+-1=la semaine dernière|0=cette semaine|1=la semaine prochaine|f.one=dans {0} semaine|f.other=dans {0} semaines|p.one=il y a {0} semaine|p.other=il y a {0} semaines
+-1=la semaine dernière|0=cette semaine|1=la semaine prochaine|f.other=dans {0} sem.|p.other=il y a {0} sem.
+-1=la semaine dernière|0=cette semaine|1=la semaine prochaine|f.other=+{0} sem.|p.other=-{0} sem.
+-2=avant-hier|-1=hier|0=aujourd’hui|1=demain|2=après-demain|f.one=dans {0} jour|f.other=dans {0} jours|p.one=il y a {0} jour|p.other=il y a {0} jours
+-2=avant-hier|-1=hier|0=aujourd’hui|1=demain|2=après-demain|f.other=dans {0} j|p.other=il y a {0} j
+-2=avant-hier|-1=hier|0=aujourd’hui|1=demain|2=après-demain|f.other=+{0} j|p.other=-{0} j
+0=cette heure-ci|f.one=dans {0} heure|f.other=dans {0} heures|p.one=il y a {0} heure|p.other=il y a {0} heures
+0=cette heure-ci|f.other=dans {0} h|p.other=il y a {0} h
+0=cette heure-ci|f.other=+{0} h|p.other=-{0} h
+0=cette minute-ci|f.one=dans {0} minute|f.other=dans {0} minutes|p.one=il y a {0} minute|p.other=il y a {0} minutes
+0=cette minute-ci|f.other=dans {0} min|p.other=il y a {0} min
+0=cette minute-ci|f.other=+{0} min|p.other=-{0} min
+0=maintenant|f.one=dans {0} seconde|f.other=dans {0} secondes|p.one=il y a {0} seconde|p.other=il y a {0} secondes
+0=maintenant|f.other=dans {0} s|p.other=il y a {0} s
+0=maintenant|f.other=+{0} s|p.other=-{0} s
+heure moyenne de Greenwich|||||
+heure normale d’Europe centrale|heure d’été d’Europe centrale|heure d’Europe centrale|||
+heure normale d’Europe de l’Est|heure d’été d’Europe de l’Est|heure d’Europe de l’Est|||
+heure normale d’Europe de l’Ouest|heure d’été d’Europe de l’Ouest|heure d’Europe de l’Ouest|||
+heure normale de l’Est nord-américain|heure d’été de l’Est nord-américain|heure de l’Est nord-américain|||
+heure normale du centre nord-américain|heure d’été du centre nord-américain|heure du centre nord-américain|||
+heure normale des Rocheuses|heure d’été des Rocheuses|heure des Rocheuses|||
+heure normale du Pacifique nord-américain|heure d’été du Pacifique nord-américain|heure du Pacifique nord-américain|||
+heure normale de l’Alaska|heure d’été de l’Alaska|heure de l’Alaska|||
+heure normale d’Hawaï - Aléoutiennes|heure d’été d’Hawaï - Aléoutiennes|heure d’Hawaï - Aléoutiennes|||
+heure normale de l’Atlantique|heure d’été de l’Atlantique|heure de l’Atlantique|||
+heure normale de Brasilia|heure d’été de Brasilia|heure de Brasilia|||
+heure normale du Japon|heure d’été du Japon|heure du Japon|||
+heure normale de la Chine|heure d’été de Chine|heure de la Chine|||
+heure normale de la Corée|heure d’été de Corée|heure de la Corée|||
+heure de l’Inde|||||
+heure normale de l’Est de l’Australie|heure d’été de l’Est de l’Australie|heure de l’Est de l’Australie|||
+heure normale du centre de l’Australie|heure d’été du centre de l’Australie|heure du centre de l’Australie|||
+heure normale de l’Ouest de l’Australie|heure d’été de l’Ouest de l’Australie|heure de l’Ouest de l’Australie|||
+heure normale de la Nouvelle-Zélande|heure d’été de la Nouvelle-Zélande|heure de la Nouvelle-Zélande|||
+heure normale de Moscou|heure d’été de Moscou|heure de Moscou|||
+heure normale d’Israël|heure d’été d’Israël|heure d’Israël|||
+heure normale d’Iran|heure d’été d’Iran|heure de l’Iran|||
+heure normale de l’Arabie|heure d’été de l’Arabie|heure de l’Arabie|||
+heure du Golfe|||||
+heure normale d’Afrique centrale|||||
+heure normale d’Afrique de l’Est|||||
+heure normale d’Afrique méridionale|||||

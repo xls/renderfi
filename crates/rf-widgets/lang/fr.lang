@@ -1,0 +1,66 @@
+# rf-widgets: the words of the widgets in French (fr).
+#
+# rf-widgets puts this table under the app's tables (Ui::add_language_layer).
+# When the app shows fr (or a region of it), these words show, and a key
+# in the app's own table wins. A key that is not here comes from the
+# table of the parent tag, then from English (en.lang).
+# Month and day names, AM and PM are not here: they come from CLDR (rf-intl).
+# Every rf.* key of en.lang must be here (the test language_tables_are_complete).
+
+rf.ok = OK
+rf.cancel = Annuler
+rf.close = Fermer
+rf.today = Aujourd’hui
+rf.week.short = Sem.
+rf.calendar = Calendrier
+rf.more = Plus
+rf.clear = Effacer
+rf.busy = Occupé
+rf.browse = Parcourir
+rf.carousel = Carrousel
+rf.data-grid = Grille de données
+rf.code-editor = Éditeur de code
+rf.password.show = Afficher le mot de passe
+rf.password.hide = Masquer le mot de passe
+rf.dock.maximize = Agrandir
+rf.property.search = Rechercher…
+rf.property.copy = Copier la valeur
+rf.property.paste = Coller la valeur
+rf.property.reset = Rétablir la valeur par défaut
+rf.edit.undo = Annuler
+rf.edit.redo = Rétablir
+rf.edit.cut = Couper
+rf.edit.copy = Copier
+rf.edit.paste = Coller
+rf.edit.select-all = Tout sélectionner
+rf.code.find = Rechercher
+rf.code.replace = Remplacer
+rf.code.go-to-line = Atteindre la ligne
+rf.code.find-next = Rechercher le suivant
+rf.code.find-previous = Rechercher le précédent
+rf.code.add-next-match = Ajouter l’occurrence suivante
+rf.code.select-all-matches = Sélectionner toutes les occurrences
+rf.code.toggle-comment = Basculer le commentaire de ligne
+rf.code.indent = Mettre en retrait
+rf.code.outdent = Diminuer le retrait
+rf.code.move-lines-up = Déplacer les lignes vers le haut
+rf.code.move-lines-down = Déplacer les lignes vers le bas
+rf.code.copy-lines-up = Copier les lignes vers le haut
+rf.code.copy-lines-down = Copier les lignes vers le bas
+rf.code.delete-lines = Supprimer les lignes
+rf.code.insert-line-below = Insérer une ligne en dessous
+rf.code.add-caret-above = Ajouter un curseur au-dessus
+rf.code.add-caret-below = Ajouter un curseur en dessous
+rf.code.fold = Replier
+rf.code.unfold = Déplier
+rf.code.go-to-bracket = Atteindre le crochet
+rf.code.word-wrap = Retour automatique à la ligne
+rf.code.complete = Afficher les suggestions
+rf.code.go-to-definition = Atteindre la définition
+rf.code.save = Enregistrer
+rf.code.no-results = Aucun résultat
+rf.code.match-of = {i} sur {n}
+rf.code.match-case = Respecter la casse (Alt+C)
+rf.code.whole-word = Mot entier uniquement (Alt+W)
+rf.code.regex = Utiliser une expression régulière (Alt+R)
+rf.code.all = Tout

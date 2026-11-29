@@ -53,7 +53,7 @@ pub(crate) fn register(ctx: &mut Context) -> Result<(), Error> {
         &[("role", "tab"), ("on-click", action::TAB), ("on-key", core_action::KEY), ("cursor", "pointer"), ("flex-direction", "row"), ("align-items", "center"), ("flex-shrink", "0")], vec![])?;
     add_type(ctx, "tab-title", "text", "The text of a tab. Made by the widget.", &[("pointer-events", "none"), ("white-space", "nowrap")], vec![])?;
     add_type(ctx, "tab-close", "svg", "The close button of a tab. Made by the widget.",
-        &[("on-click", action::TAB_CLOSE), ("role", "button"), ("label", "Close"), ("focusable", "false"), ("cursor", "pointer"), ("flex-shrink", "0")], vec![])?;
+        &[("on-click", action::TAB_CLOSE), ("role", "button"), ("label", "Close"), ("label-key", "rf.close"), ("focusable", "false"), ("cursor", "pointer"), ("flex-shrink", "0")], vec![])?;
     add_type(ctx, "tab-scroll", "box", "An arrow that scrolls the tabs (classes left, right). Made by the widget.",
         &[("on-click", action::TAB_SCROLL), ("role", "none"), ("focusable", "false"), ("cursor", "pointer"), ("display", "none"), ("flex-shrink", "0"),
           ("justify-content", "center"), ("align-items", "center")], vec![])?;

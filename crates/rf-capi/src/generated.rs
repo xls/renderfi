@@ -639,6 +639,13 @@ pub unsafe extern "C" fn rfGetRoute(_: RfContext, _: *mut RfRouteInfo) -> RfResu
     RF_ERROR_FEATURE_NOT_PRESENT
 }
 
+/// Without the `intl` feature: returns RF_ERROR_FEATURE_NOT_PRESENT.
+#[cfg(not(feature = "intl"))]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfFormat(_: RfContext, _: *const RfFormatInfo, _: *mut *const c_char, _: *mut usize) -> RfResult {
+    RF_ERROR_FEATURE_NOT_PRESENT
+}
+
 /// Without the `store` feature: returns RF_ERROR_FEATURE_NOT_PRESENT.
 #[cfg(not(feature = "store"))]
 #[unsafe(no_mangle)]
@@ -720,6 +727,41 @@ pub unsafe extern "C" fn rfEnumerateStoreChanges(_: RfStoreQuery, _: *mut u32, _
 #[cfg(not(feature = "store"))]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfBindStoreQuery(_: RfContext, _: RfStoreQuery, _: *const RfStoreViewInfo) -> RfResult {
+    RF_ERROR_FEATURE_NOT_PRESENT
+}
+
+/// Without the `contenteditable` feature: returns RF_ERROR_FEATURE_NOT_PRESENT.
+#[cfg(not(feature = "contenteditable"))]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfTextEdit(_: RfContext, _: *const RfTextEditInfo) -> RfResult {
+    RF_ERROR_FEATURE_NOT_PRESENT
+}
+
+/// Without the `contenteditable` feature: returns RF_ERROR_FEATURE_NOT_PRESENT.
+#[cfg(not(feature = "contenteditable"))]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfGetTextFormat(_: RfContext, _: RfNode, _: *mut RfTextFormat) -> RfResult {
+    RF_ERROR_FEATURE_NOT_PRESENT
+}
+
+/// Without the `contenteditable` feature: returns RF_ERROR_FEATURE_NOT_PRESENT.
+#[cfg(not(feature = "contenteditable"))]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfGetTextSelection(_: RfContext, _: RfNode, _: *mut RfTextSelection) -> RfResult {
+    RF_ERROR_FEATURE_NOT_PRESENT
+}
+
+/// Without the `contenteditable` feature: returns RF_ERROR_FEATURE_NOT_PRESENT.
+#[cfg(not(feature = "contenteditable"))]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfSetTextSelection(_: RfContext, _: *const RfTextSelection) -> RfResult {
+    RF_ERROR_FEATURE_NOT_PRESENT
+}
+
+/// Without the `contenteditable` feature: returns RF_ERROR_FEATURE_NOT_PRESENT.
+#[cfg(not(feature = "contenteditable"))]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfSetBeforeInputCallback(_: RfContext, _: RfNode, _: RfBeforeInputFn, _: *mut c_void) -> RfResult {
     RF_ERROR_FEATURE_NOT_PRESENT
 }
 
@@ -851,6 +893,8 @@ macro_rules! rf_check_signatures {
         const _: $crate::generated::PFN_rfSetPropertySchema = rfSetPropertySchema;
         const _: $crate::generated::PFN_rfInput = rfInput;
         const _: $crate::generated::PFN_rfScrollTo = rfScrollTo;
+        const _: $crate::generated::PFN_rfScrollToIndex = rfScrollToIndex;
+        const _: $crate::generated::PFN_rfGetVirtualRange = rfGetVirtualRange;
         const _: $crate::generated::PFN_rfScrollIntoView = rfScrollIntoView;
         const _: $crate::generated::PFN_rfFinishTransitions = rfFinishTransitions;
         const _: $crate::generated::PFN_rfSetMotion = rfSetMotion;
@@ -1064,6 +1108,8 @@ macro_rules! rf_check_signatures {
         const _: $crate::generated::PFN_rfStorageGetCount = rfStorageGetCount;
         const _: $crate::generated::PFN_rfNavigate = rfNavigate;
         const _: $crate::generated::PFN_rfGetRoute = rfGetRoute;
+        const _: $crate::generated::PFN_rfSetLocale = rfSetLocale;
+        const _: $crate::generated::PFN_rfFormat = rfFormat;
         const _: $crate::generated::PFN_rfCreateStore = rfCreateStore;
         const _: $crate::generated::PFN_rfDestroyStore = rfDestroyStore;
         const _: $crate::generated::PFN_rfDefineStoreCollection = rfDefineStoreCollection;
@@ -1076,6 +1122,11 @@ macro_rules! rf_check_signatures {
         const _: $crate::generated::PFN_rfGetStoreValue = rfGetStoreValue;
         const _: $crate::generated::PFN_rfEnumerateStoreChanges = rfEnumerateStoreChanges;
         const _: $crate::generated::PFN_rfBindStoreQuery = rfBindStoreQuery;
+        const _: $crate::generated::PFN_rfTextEdit = rfTextEdit;
+        const _: $crate::generated::PFN_rfGetTextFormat = rfGetTextFormat;
+        const _: $crate::generated::PFN_rfGetTextSelection = rfGetTextSelection;
+        const _: $crate::generated::PFN_rfSetTextSelection = rfSetTextSelection;
+        const _: $crate::generated::PFN_rfSetBeforeInputCallback = rfSetBeforeInputCallback;
     };
 }
 
@@ -1198,6 +1249,7 @@ macro_rules! rf_proc_table {
             ("rfFlushStore", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfFlushStore, unsafe extern "C" fn()>(rfFlushStore) })),
             ("rfFocus", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfFocus, unsafe extern "C" fn()>(rfFocus) })),
             ("rfFocusWindow", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfFocusWindow, unsafe extern "C" fn()>(rfFocusWindow) })),
+            ("rfFormat", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfFormat, unsafe extern "C" fn()>(rfFormat) })),
             ("rfGetApiVersion", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfGetApiVersion, unsafe extern "C" fn()>(rfGetApiVersion) })),
             ("rfGetAtomName", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfGetAtomName, unsafe extern "C" fn()>(rfGetAtomName) })),
             ("rfGetCancelReason", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfGetCancelReason, unsafe extern "C" fn()>(rfGetCancelReason) })),
@@ -1235,7 +1287,10 @@ macro_rules! rf_proc_table {
             ("rfGetStoreValue", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfGetStoreValue, unsafe extern "C" fn()>(rfGetStoreValue) })),
             ("rfGetText", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfGetText, unsafe extern "C" fn()>(rfGetText) })),
             ("rfGetTextContent", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfGetTextContent, unsafe extern "C" fn()>(rfGetTextContent) })),
+            ("rfGetTextFormat", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfGetTextFormat, unsafe extern "C" fn()>(rfGetTextFormat) })),
+            ("rfGetTextSelection", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfGetTextSelection, unsafe extern "C" fn()>(rfGetTextSelection) })),
             ("rfGetTypeInfo", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfGetTypeInfo, unsafe extern "C" fn()>(rfGetTypeInfo) })),
+            ("rfGetVirtualRange", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfGetVirtualRange, unsafe extern "C" fn()>(rfGetVirtualRange) })),
             ("rfGetWindowState", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfGetWindowState, unsafe extern "C" fn()>(rfGetWindowState) })),
             ("rfHitTest", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfHitTest, unsafe extern "C" fn()>(rfHitTest) })),
             ("rfInput", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfInput, unsafe extern "C" fn()>(rfInput) })),
@@ -1310,9 +1365,11 @@ macro_rules! rf_proc_table {
             ("rfRunLanguageServer", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfRunLanguageServer, unsafe extern "C" fn()>(rfRunLanguageServer) })),
             ("rfScrollIntoView", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfScrollIntoView, unsafe extern "C" fn()>(rfScrollIntoView) })),
             ("rfScrollTo", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfScrollTo, unsafe extern "C" fn()>(rfScrollTo) })),
+            ("rfScrollToIndex", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfScrollToIndex, unsafe extern "C" fn()>(rfScrollToIndex) })),
             ("rfSetAssetBundle", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetAssetBundle, unsafe extern "C" fn()>(rfSetAssetBundle) })),
             ("rfSetAssetBundleSigned", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetAssetBundleSigned, unsafe extern "C" fn()>(rfSetAssetBundleSigned) })),
             ("rfSetAssetDirectory", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetAssetDirectory, unsafe extern "C" fn()>(rfSetAssetDirectory) })),
+            ("rfSetBeforeInputCallback", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetBeforeInputCallback, unsafe extern "C" fn()>(rfSetBeforeInputCallback) })),
             ("rfSetClipboardKeys", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetClipboardKeys, unsafe extern "C" fn()>(rfSetClipboardKeys) })),
             ("rfSetClipboardText", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetClipboardText, unsafe extern "C" fn()>(rfSetClipboardText) })),
             ("rfSetCurrentOwner", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetCurrentOwner, unsafe extern "C" fn()>(rfSetCurrentOwner) })),
@@ -1322,6 +1379,7 @@ macro_rules! rf_proc_table {
             ("rfSetImage", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetImage, unsafe extern "C" fn()>(rfSetImage) })),
             ("rfSetImageBudget", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetImageBudget, unsafe extern "C" fn()>(rfSetImageBudget) })),
             ("rfSetLanguageText", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetLanguageText, unsafe extern "C" fn()>(rfSetLanguageText) })),
+            ("rfSetLocale", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetLocale, unsafe extern "C" fn()>(rfSetLocale) })),
             ("rfSetMode", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetMode, unsafe extern "C" fn()>(rfSetMode) })),
             ("rfSetMotion", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetMotion, unsafe extern "C" fn()>(rfSetMotion) })),
             ("rfSetNodeUserData", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetNodeUserData, unsafe extern "C" fn()>(rfSetNodeUserData) })),
@@ -1345,6 +1403,7 @@ macro_rules! rf_proc_table {
             ("rfSetTargetRenderer", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetTargetRenderer, unsafe extern "C" fn()>(rfSetTargetRenderer) })),
             ("rfSetTargetScene", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetTargetScene, unsafe extern "C" fn()>(rfSetTargetScene) })),
             ("rfSetTextContrast", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetTextContrast, unsafe extern "C" fn()>(rfSetTextContrast) })),
+            ("rfSetTextSelection", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetTextSelection, unsafe extern "C" fn()>(rfSetTextSelection) })),
             ("rfSetTimer", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetTimer, unsafe extern "C" fn()>(rfSetTimer) })),
             ("rfSetWindowFullscreen", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetWindowFullscreen, unsafe extern "C" fn()>(rfSetWindowFullscreen) })),
             ("rfSetWindowMaterial", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetWindowMaterial, unsafe extern "C" fn()>(rfSetWindowMaterial) })),
@@ -1372,6 +1431,7 @@ macro_rules! rf_proc_table {
             ("rfStorageOpen", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfStorageOpen, unsafe extern "C" fn()>(rfStorageOpen) })),
             ("rfStorageRemoveItem", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfStorageRemoveItem, unsafe extern "C" fn()>(rfStorageRemoveItem) })),
             ("rfStorageSetItem", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfStorageSetItem, unsafe extern "C" fn()>(rfStorageSetItem) })),
+            ("rfTextEdit", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfTextEdit, unsafe extern "C" fn()>(rfTextEdit) })),
             ("rfTextLayoutGetCaret", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfTextLayoutGetCaret, unsafe extern "C" fn()>(rfTextLayoutGetCaret) })),
             ("rfTextLayoutGetLine", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfTextLayoutGetLine, unsafe extern "C" fn()>(rfTextLayoutGetLine) })),
             ("rfTextLayoutGetMetrics", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfTextLayoutGetMetrics, unsafe extern "C" fn()>(rfTextLayoutGetMetrics) })),
@@ -1563,6 +1623,8 @@ pub const FUNCTIONS: &[(&str, &str)] = &[
     ("rfSetPropertySchema", "owner"),
     ("rfInput", "owner"),
     ("rfScrollTo", "owner"),
+    ("rfScrollToIndex", "owner"),
+    ("rfGetVirtualRange", "owner"),
     ("rfScrollIntoView", "owner"),
     ("rfFinishTransitions", "owner"),
     ("rfSetMotion", "owner"),
@@ -1776,6 +1838,8 @@ pub const FUNCTIONS: &[(&str, &str)] = &[
     ("rfStorageGetCount", "owner"),
     ("rfNavigate", "owner"),
     ("rfGetRoute", "owner"),
+    ("rfSetLocale", "owner"),
+    ("rfFormat", "owner"),
     ("rfCreateStore", "free"),
     ("rfDestroyStore", "owner"),
     ("rfDefineStoreCollection", "owner"),
@@ -1788,6 +1852,11 @@ pub const FUNCTIONS: &[(&str, &str)] = &[
     ("rfGetStoreValue", "owner"),
     ("rfEnumerateStoreChanges", "owner"),
     ("rfBindStoreQuery", "owner"),
+    ("rfTextEdit", "owner"),
+    ("rfGetTextFormat", "owner"),
+    ("rfGetTextSelection", "owner"),
+    ("rfSetTextSelection", "owner"),
+    ("rfSetBeforeInputCallback", "owner"),
 ];
 
 /// The struct layouts of spec/renderfi.abi, checked at compile time.
@@ -1851,6 +1920,22 @@ const _: () = {
     assert!(offset_of!(RfScrollToInfo, setX) == 24);
     assert!(offset_of!(RfScrollToInfo, setY) == 28);
     assert!(offset_of!(RfScrollToInfo, behavior) == 32);
+    assert!(size_of::<RfScrollToIndexInfo>() == 32 && align_of::<RfScrollToIndexInfo>() == 8);
+    assert!(offset_of!(RfScrollToIndexInfo, sType) == 0);
+    assert!(offset_of!(RfScrollToIndexInfo, pNext) == 8);
+    assert!(offset_of!(RfScrollToIndexInfo, align) == 16);
+    assert!(offset_of!(RfScrollToIndexInfo, behavior) == 20);
+    assert!(offset_of!(RfScrollToIndexInfo, focus) == 24);
+    assert!(size_of::<RfVirtualRange>() == 48 && align_of::<RfVirtualRange>() == 8);
+    assert!(offset_of!(RfVirtualRange, sType) == 0);
+    assert!(offset_of!(RfVirtualRange, pNext) == 8);
+    assert!(offset_of!(RfVirtualRange, count) == 16);
+    assert!(offset_of!(RfVirtualRange, first) == 20);
+    assert!(offset_of!(RfVirtualRange, last) == 24);
+    assert!(offset_of!(RfVirtualRange, builtFirst) == 28);
+    assert!(offset_of!(RfVirtualRange, builtLast) == 32);
+    assert!(offset_of!(RfVirtualRange, offset) == 36);
+    assert!(offset_of!(RfVirtualRange, totalSize) == 40);
     assert!(size_of::<RfAction>() == 176 && align_of::<RfAction>() == 8);
     assert!(offset_of!(RfAction, sType) == 0);
     assert!(offset_of!(RfAction, pNext) == 8);
@@ -2864,6 +2949,30 @@ const _: () = {
     assert!(offset_of!(RfRouteInfo, canGoForward) == 56);
     assert!(offset_of!(RfRouteInfo, historyIndex) == 60);
     assert!(offset_of!(RfRouteInfo, historyLength) == 64);
+    assert!(size_of::<RfLocaleInfo>() == 48 && align_of::<RfLocaleInfo>() == 8);
+    assert!(offset_of!(RfLocaleInfo, sType) == 0);
+    assert!(offset_of!(RfLocaleInfo, pNext) == 8);
+    assert!(offset_of!(RfLocaleInfo, language) == 16);
+    assert!(offset_of!(RfLocaleInfo, languageLength) == 24);
+    assert!(offset_of!(RfLocaleInfo, format) == 32);
+    assert!(offset_of!(RfLocaleInfo, formatLength) == 40);
+    assert!(size_of::<RfFormatItem>() == 16 && align_of::<RfFormatItem>() == 8);
+    assert!(offset_of!(RfFormatItem, text) == 0);
+    assert!(offset_of!(RfFormatItem, textLength) == 8);
+    assert!(size_of::<RfFormatInfo>() == 104 && align_of::<RfFormatInfo>() == 8);
+    assert!(offset_of!(RfFormatInfo, sType) == 0);
+    assert!(offset_of!(RfFormatInfo, pNext) == 8);
+    assert!(offset_of!(RfFormatInfo, kind) == 16);
+    assert!(offset_of!(RfFormatInfo, locale) == 24);
+    assert!(offset_of!(RfFormatInfo, localeLength) == 32);
+    assert!(offset_of!(RfFormatInfo, value) == 40);
+    assert!(offset_of!(RfFormatInfo, value2) == 48);
+    assert!(offset_of!(RfFormatInfo, unit) == 56);
+    assert!(offset_of!(RfFormatInfo, unitLength) == 64);
+    assert!(offset_of!(RfFormatInfo, pItems) == 72);
+    assert!(offset_of!(RfFormatInfo, itemCount) == 80);
+    assert!(offset_of!(RfFormatInfo, options) == 88);
+    assert!(offset_of!(RfFormatInfo, optionsLength) == 96);
     assert!(size_of::<RfStoreInfo>() == 40 && align_of::<RfStoreInfo>() == 8);
     assert!(offset_of!(RfStoreInfo, sType) == 0);
     assert!(offset_of!(RfStoreInfo, pNext) == 8);
@@ -2947,4 +3056,38 @@ const _: () = {
     assert!(offset_of!(RfStoreViewInfo, pathLength) == 40);
     assert!(offset_of!(RfStoreViewInfo, fields) == 48);
     assert!(offset_of!(RfStoreViewInfo, fieldsLength) == 56);
+    assert!(size_of::<RfTextEditInfo>() == 56 && align_of::<RfTextEditInfo>() == 8);
+    assert!(offset_of!(RfTextEditInfo, sType) == 0);
+    assert!(offset_of!(RfTextEditInfo, pNext) == 8);
+    assert!(offset_of!(RfTextEditInfo, node) == 16);
+    assert!(offset_of!(RfTextEditInfo, command) == 24);
+    assert!(offset_of!(RfTextEditInfo, pText) == 32);
+    assert!(offset_of!(RfTextEditInfo, pTextLength) == 40);
+    assert!(offset_of!(RfTextEditInfo, level) == 48);
+    assert!(size_of::<RfTextFormat>() == 48 && align_of::<RfTextFormat>() == 8);
+    assert!(offset_of!(RfTextFormat, sType) == 0);
+    assert!(offset_of!(RfTextFormat, pNext) == 8);
+    assert!(offset_of!(RfTextFormat, marks) == 16);
+    assert!(offset_of!(RfTextFormat, block) == 20);
+    assert!(offset_of!(RfTextFormat, level) == 24);
+    assert!(offset_of!(RfTextFormat, indent) == 28);
+    assert!(offset_of!(RfTextFormat, align) == 32);
+    assert!(offset_of!(RfTextFormat, canUndo) == 36);
+    assert!(offset_of!(RfTextFormat, canRedo) == 40);
+    assert!(size_of::<RfTextSelection>() == 56 && align_of::<RfTextSelection>() == 8);
+    assert!(offset_of!(RfTextSelection, sType) == 0);
+    assert!(offset_of!(RfTextSelection, pNext) == 8);
+    assert!(offset_of!(RfTextSelection, editable) == 16);
+    assert!(offset_of!(RfTextSelection, anchorNode) == 24);
+    assert!(offset_of!(RfTextSelection, anchorOffset) == 32);
+    assert!(offset_of!(RfTextSelection, focusNode) == 40);
+    assert!(offset_of!(RfTextSelection, focusOffset) == 48);
+    assert!(size_of::<RfBeforeInput>() == 104 && align_of::<RfBeforeInput>() == 8);
+    assert!(offset_of!(RfBeforeInput, sType) == 0);
+    assert!(offset_of!(RfBeforeInput, pNext) == 8);
+    assert!(offset_of!(RfBeforeInput, editable) == 16);
+    assert!(offset_of!(RfBeforeInput, inputType) == 24);
+    assert!(offset_of!(RfBeforeInput, pData) == 32);
+    assert!(offset_of!(RfBeforeInput, pDataLength) == 40);
+    assert!(offset_of!(RfBeforeInput, target) == 48);
 };

@@ -119,7 +119,7 @@ fn make_ui(photos: Photos, o: &Options) -> Ui {
         }
         Layout::List => {
             let cells: String = (0..PER_ROW).map(|c| format!(r#"<image class="thumb" fit="cover" src={{item.p{c}}}/>"#)).collect();
-            format!(r#"<box id="grid" class="grid"><repeat each={{rows}} row-height="{}" style="flex-direction: column"><box class="row" style="height: {}">{cells}</box></repeat></box>"#, THUMB.1 + GAP, THUMB.1 + GAP)
+            format!(r#"<box id="grid" class="grid"><repeat each={{rows}} item-size="{}" style="flex-direction: column"><box class="row" style="height: {}">{cells}</box></repeat></box>"#, THUMB.1 + GAP, THUMB.1 + GAP)
         }
     };
     let markup = format!(r#"<box class="app"><box class="bar"><text class="title">{} photos</text><text text={{status}}/></box>{grid}</box>"#, o.count);

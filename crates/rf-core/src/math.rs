@@ -31,16 +31,21 @@ pub struct LenEnv {
     pub container: (f32, f32),
     /// Which kinds of units were used ([`LenEnv::VIEWPORT`], [`LenEnv::REM`]):
     /// the caller then knows what a new window size or root font changes.
+    /// [`LenEnv::SCHEME`]: a color read the color scheme (`light-dark()`).
     pub used: Cell<u8>,
+    /// The dark side of `light-dark()`. Given to a style: the app's color
+    /// scheme is dark; a node's `color-scheme` may choose the other side.
+    pub dark: bool,
 }
 
 impl LenEnv {
     pub const VIEWPORT: u8 = 1;
     pub const REM: u8 = 2;
     pub const CONTAINER: u8 = 4;
+    pub const SCHEME: u8 = 8;
 
     pub fn new(em: f32, rem: f32, viewport: (f32, f32)) -> LenEnv {
-        LenEnv { em, rem, viewport, container: viewport, used: Cell::new(0) }
+        LenEnv { em, rem, viewport, container: viewport, used: Cell::new(0), dark: false }
     }
 
     /// One `unit` in px. `ch` and `ex` are half an em (what CSS says to use

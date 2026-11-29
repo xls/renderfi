@@ -32,7 +32,7 @@ pub(crate) fn register(ctx: &mut Context) -> Result<(), Error> {
         ])?;
     add_type(ctx, "progress-fill", "box", "The filled part of a progress bar. Made by the widget.",
         &[("position", "absolute"), ("left", "0"), ("top", "0"), ("bottom", "0"), ("pointer-events", "none"), ("role", "none")], vec![])?;
-    add_type(ctx, "spinner", "svg", "A turning arc that shows that something is busy.", &[("role", "progressbar"), ("label", "Busy"), ("flex-shrink", "0")], vec![])?;
+    add_type(ctx, "spinner", "svg", "A turning arc that shows that something is busy.", &[("role", "progressbar"), ("label", "Busy"), ("label-key", "rf.busy"), ("flex-shrink", "0")], vec![])?;
     Ok(())
 }
 

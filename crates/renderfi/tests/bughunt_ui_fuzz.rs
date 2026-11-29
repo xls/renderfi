@@ -151,6 +151,10 @@ const PROPS: &[(&str, &[&str])] = &[
         ],
     ),
     ("transform-origin", &["center", "0 0", "1e30px 1e30px", "-1000000% 50%", "NaN NaN", "left top 1e30px"]),
+    ("translate", &["none", "1e30px", "NaN", "10px 20% 1e30px", "1px 2px 3px 4px", "no"]),
+    ("rotate", &["none", "1e30deg", "x 30deg", "0 0 0 90deg", "NaN NaN NaN 1deg", "z 1turn"]),
+    ("scale", &["none", "0", "1e30", "-1 1", "NaN", "1 2 0"]),
+    ("isolation", &["auto", "isolate"]),
     ("perspective", &["none", "0", "0px", "1e-30px", "1e30px", "-100px", "NaN", "100px"]),
     ("perspective-origin", &["center", "1e30px 1e30px", "NaN"]),
     ("transform-style", &["flat", "preserve-3d"]),
@@ -176,7 +180,10 @@ const PROPS: &[(&str, &[&str])] = &[
         ],
     ),
     ("will-change", &["auto", "transform", "opacity", "transform, opacity", "contents"]),
-    ("color", &["#ffffff", "#00000000", "currentcolor", "rgb(1e30 0 0)", "red"]),
+    ("color", &["#ffffff", "#00000000", "currentcolor", "rgb(1e30 0 0)", "red", "lab(1e30 -1e30 NaN)", "light-dark(red, blue)", "rgb(from currentcolor r g b / 50%)", "color(display-p3 1e30 0 -1e30)", "oklch(from red calc(l / 0) c h)", "lch(50 1e30 1e30)"]),
+    ("color-scheme", &["normal", "light", "dark", "light dark", "only dark", "nonsense"]),
+    ("accent-color", &["auto", "red", "light-dark(red, blue)", "currentcolor", "nocolor"]),
+    ("appearance", &["auto", "none", "textfield"]),
     ("font-size", &["0", "1", "13", "0.0001", "1e-30", "500", "5000", "1e30", "-5", "NaN", "inf", "1e9em", "0em", "1000000%", "200%", "calc(1em * 1e30)", "smaller", "xx-large"]),
     ("font-weight", &["normal", "bold", "100", "900", "0", "1000", "1001", "1e30", "bolder"]),
     ("font-family", &["sans", "mono", "serif", "no-such-font", "\"\"", ",", "sans, , mono", "emoji"]),
@@ -283,8 +290,13 @@ const PROPS: &[(&str, &[&str])] = &[
     ("on-drag", &["d"]),
     ("on-drop", &["p"]),
     ("drop-accept", &["text/plain", "*/*", "", "image/*, text/uri-list"]),
-    ("class", &["a", "b", "a b", "c", "g", ""]),
+    ("class", &["a", "b", "a b", "c", "g", "k", "a k", ""]),
     ("id", &["x", "y", ""]),
+    ("all", &["unset", "initial", "inherit", "revert", "revert-layer"]),
+    ("color", &["inherit", "red !important", "revert-layer"]),
+    ("counter-reset", &["none", "n", "n 1e30", "n 99999999999999999999", "reversed(n)", "n -9223372036854775808"]),
+    ("counter-increment", &["none", "n", "n 9223372036854775807", "n -1"]),
+    ("counter-set", &["none", "n 2147483647"]),
 ];
 
 const CSS: &str = "
@@ -308,6 +320,8 @@ const CSS: &str = "
     @container (max-width: 1e30px) { box { margin: -1e30px } }
     @media (min-width: 100px) { .a { height: 1e30px } }
     box:hover > text { font-size: 0 } :focus { outline: 1e30px solid red } :active { transform: scale(1e30) }
+    @layer l1 { .k { width: 1e30px; all: initial } } .k { width: revert-layer; padding: 1e30px !important }
+    .k::before { counter-increment: n 9223372036854775807; content: counters(n, '.', upper-roman) counter(n, lower-greek) }
 ";
 
 const KINDS: &[&str] = &["box", "box", "box", "text", "text", "span", "b", "i", "code", "input", "textarea", "image", "svg", "canvas", "splitter"];

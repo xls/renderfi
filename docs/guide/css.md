@@ -172,6 +172,8 @@ What this means for big UIs (`cargo run --release -p renderfi --example selector
 |---|---|
 | `"text"`, `'text'` | the text; several strings and `attr()` in a row are joined; `\201C` is the character with that hex number |
 | `attr(name)` | the value of the node's property `name` (`attr(name, "fallback")` when it is not set) |
+| `counter(name)`, `counter(name, upper-roman)` | the value of a counter (see [counters](#counters)) |
+| `counters(name, ".")`, `counters(name, ".", lower-alpha)` | the values of the counter and the counters of that name around it, joined: `2.1.3` |
 | `""` | nothing, but the node is made: size it and give it a background for a drawn mark |
 | `none`, `normal`, no `content` | no node |
 
@@ -191,9 +193,36 @@ How it works, and what differs from the web:
 - In a **box** it is one more child: a flex item in a flex box (as on the web), a block of its own in a `display: block` box (on the web it would sit in the first line).
 - In a **text node** it is a box in the text: `::before` stands before the node's text, `::after` after it. It is one piece: it does not break across lines.
 - Spans (`span`, `b`, `i`, `code`) and text fields get none.
-- `content` reads strings and `attr()` only: `counter()`, `counters()`, `url()`, `open-quote` and images make no node.
+- `content` reads strings, `attr()`, `counter()` and `counters()`: `url()`, `open-quote` and images make no node.
 
 What it costs: nothing when no sheet has a `::before` or `::after` rule. With one, each update looks at the nodes it styled and asks the `::before` and `::after` rules what each should have. When a generated node is made, changed or removed, the update runs once more (at most four times in a row).
+
+### Counters
+
+CSS counters number things in the order of the tree, as on the web (CSS Lists 3). The properties are `counter-reset`, `counter-increment` and `counter-set`:
+
+| property | what it does |
+|---|---|
+| `counter-reset: item`, `counter-reset: item 5 note` | starts counters at the node (at 0, or at the number). `reversed(item)` counts down: it starts at the number of items |
+| `counter-increment: item`, `counter-increment: item 2` | adds to the counter (1, or the number). A counter that no node started is started here at 0 |
+| `counter-set: item 10` | gives the counter a value (after the reset and the increment of the node) |
+
+`counter(item)` and `counters(item, ".")` in the `content` of `::before` and `::after` show the values. A counter started at a node is seen by the node, its children, the nodes after it under the same parent and their children; a counter started inside another of the same name nests, and `counters()` shows all of them. The counter styles are `decimal` (the default), `decimal-leading-zero`, `lower-alpha` (`lower-latin`), `upper-alpha` (`upper-latin`), `lower-roman`, `upper-roman`, `lower-greek`, `disc`, `circle`, `square` and `none`.
+
+```css
+.toc { counter-reset: section }
+.toc .entry { counter-increment: section }
+.toc .entry::before { content: counter(section) ". " }
+.toc .sub { counter-reset: section }
+.toc .sub .entry::before { content: counters(section, ".") " " }
+h2::before { counter-increment: chapter; content: "Chapter " counter(chapter, upper-roman) ": " }
+```
+
+A node with `display: none` does nothing to counters. The `ol` and `ul` lists of the [HTML preset](porting-from-the-web.md) count their items with the `list-item` counter: `start`, `reversed` and the `value` of a `li` work as in HTML, the markers take `list-style-type` (`decimal`, `lower-roman`, `upper-alpha` and the others above, or a string), and `li::before { content: counter(list-item) }` reads the same number.
+
+What it costs: nothing without a sheet that names a counter and without the HTML preset. With them, the nodes that change counters or show them are kept in a list. After an update in which the tree changed or one of these nodes was styled, one walk goes over that list in tree order (its cost grows with the number of those nodes, not with the size of the tree) and the nodes whose numbers changed get their text again. No other node is styled again.
+
+Not supported: `@counter-style`, `symbols()`, `::marker { content: ... }` (the marker of a list item shows its `list-style-type`), and counters on the `::before` and `::after` of a text field or a span (they have none).
 
 ### More pseudo-elements and pseudo-classes
 
@@ -302,11 +331,16 @@ Values that are not valid for the property are a warning: `CSS: width: 2em: expe
 | `filter` | functions such as `blur(4px)`, `saturate(1.8)`, `drop-shadow(...)`, or `none` (see [Effects](#effects)) | none |
 | `backdrop-filter` | the same functions, for what is behind the node | none |
 | `mix-blend-mode` | `normal`, `multiply`, `screen`, `overlay`, `darken`, `lighten`, `color-dodge`, `color-burn`, `hard-light`, `soft-light`, `difference`, `exclusion` | `normal` |
+| `isolation` | `auto`, `isolate`: a stacking context and a group for the blend modes inside (see [Effects](#effects)) | `auto` |
+| `object-fit` | `fill`, `contain`, `cover`, `none`, `scale-down`: how an image's picture fills its box. Not set: the `fit` attribute (see [drawing](drawing.md#image)) | `fill` |
+| `object-position` | like `background-position`: where the picture sits in the box | the center |
+| `image-rendering` | `auto`, `smooth`, `high-quality`, `crisp-edges`, `pixelated` (inherited). The last two take the nearest pixel | `auto` |
 | `mask-image` | `linear-gradient(...)`, `radial-gradient(...)`, `conic-gradient(...)`, `url(name)`, or `none` | none |
 | `mask-size`, `mask-position`, `mask-repeat` | like `background-size`, `background-position`, `background-repeat` (`repeat`, `no-repeat`, `repeat-x`, `repeat-y`, `space`, `round`) | `auto`, top left, `repeat` |
 | `clip-path` | `inset(...)`, `circle(...)`, `ellipse(...)`, `polygon(...)`, or `none` | none |
 | `will-change` | `transform`, `opacity`, `filter` (a comma list), or `auto` | `auto` |
 | `transform` | up to six functions such as `translate`, `rotate`, `scale`, `skew`, `matrix`, `rotateY`, `translateZ`, `perspective`, or `none` (see [Transform](#transform) and [3D transforms](#3d-transforms)) | none |
+| `translate`, `rotate`, `scale` | one transform each: `10px 20%`, `45deg` or `y 30deg`, `1.2` or `1 2`, or `none`. Applied before `transform` (see [Transform](#transform)) | none |
 | `transform-origin` | one or two of `left`, `center`, `right`, `top`, `bottom`, a length or a percentage, then an optional z length | the center |
 | `perspective` | a length, or `none` (see [3D transforms](#3d-transforms)) | none |
 | `perspective-origin` | one or two of `left`, `center`, `right`, `top`, `bottom`, a length or a percentage | the center |
@@ -377,6 +411,7 @@ Values that are not valid for the property are a warning: `CSS: width: 2em: expe
 |---|---|---|
 | `scroll-behavior` | `auto`, `smooth` (programmatic scrolls glide) | `auto` |
 | `overscroll-behavior` | `auto`, `contain`, `none` (chaining to the parent and the rubber band) | `auto` |
+| `overflow-anchor` | `auto`, `none`. `auto`: when rows of a [virtual list](virtual-lists.md) above the view change their size or come and go, the scroll offset moves with them, so the view stays on what it showed (scroll anchoring) | `auto` |
 | `scroll-snap-type` | `none`, or `x`, `y`, `both`, then `mandatory` or `proximity` | `none` |
 | `scroll-snap-align` | `none`, `start`, `center`, `end` (one or two values) | `none` |
 | `scroll-padding` | edges: 1 to 4 numbers | `0` |
@@ -395,7 +430,7 @@ The handler properties (`on-click` ...) and the accessibility properties (`role`
 | number | lengths, floats | `8`, `8px`, `0.5`, `1.5em`, `50%` (for `opacity`, `font-size`, `line-height`) |
 | length | sizes and insets | `auto`, `120`, `120px`, `50%`, `-4px`, `2em`, `1.5rem`, `10vw`, `calc(100% - 2rem)`, `min(100%, 40rem)`, `clamp(1rem, 2.5vw, 2rem)` |
 | edges | `margin`, `padding` | `8`, `4 8`, `4 8 2`, `4 8 2 1` |
-| color | colors | `#rgb`, `#rgba`, `#rrggbb`, `#rrggbbaa`, `rgb(255, 128, 0)`, `rgba(0, 0, 0, 0.4)`, `rgb(0 128 255 / 50%)`, `hsl(210 50% 40%)`, `hsla()`, `hwb(120 20% 40%)`, `oklch(0.63 0.26 29)`, `oklab(0.63 0.22 0.13)`, `color-mix(in oklab, red 30%, blue)`, `transparent`, `currentColor`, and every CSS color name (`navy`, `rebeccapurple` ...) |
+| color | colors | `#rgb`, `#rgba`, `#rrggbb`, `#rrggbbaa`, `rgb(255, 128, 0)`, `rgba(0, 0, 0, 0.4)`, `rgb(0 128 255 / 50%)`, `hsl(210 50% 40%)`, `hsla()`, `hwb(120 20% 40%)`, `lab(50 20 20)`, `lch(54 107 41)`, `oklch(0.63 0.26 29)`, `oklab(0.63 0.22 0.13)`, `color(display-p3 1 0.5 0)`, `color-mix(in oklab, red 30%, blue)`, `light-dark(black, white)`, `rgb(from red r g b / 50%)`, `transparent`, `currentColor`, and every CSS color name (`navy`, `rebeccapurple` ...) |
 | keyword | enums | `column`, `space-between` |
 | `var()` | any value | `var(--accent)`, `var(--accent, #4a8cff)` |
 
@@ -414,7 +449,7 @@ These units become pixels when the style is computed, so layout pays nothing for
 A stylesheet that uses `vw`, `vh`, `vmin` or `vmax` makes a window resize restyle every node (as a media query that changes does); without them a resize restyles only the root.
 
 `currentColor` is the node's text color (for `color` itself: the parent's).
-`color-mix(in <space>, color [p%], color [p%])` mixes in `srgb`, `srgb-linear`, `oklab`, `oklch`, `hsl` or `hwb`, as CSS Color 5 says: with premultiplied alpha, and the shorter way round the hue unless `longer hue`, `increasing hue` or `decreasing hue` follows the space (`in oklch longer hue`). A gray has no hue: it takes the other color's. Shares that add up to more than 100% are scaled down; less than 100% makes the result more transparent. Other spaces (`lab`, `lch`, `display-p3` ...) are an error.
+
 `line-height: 1.4` is a multiple of the font size; `line-height: 20px` is 20 pixels.
 
 Sizes are **border-box** by default: `width`, `min-*`, `max-*` and `flex-basis` include padding and border, as if every sheet began with `* { box-sizing: border-box }`.
@@ -442,6 +477,76 @@ The root fills the window unless it is sized.
 }
 ```
 
+### Colors
+
+renderfi reads the color functions of CSS Color 4 and 5. Every color becomes a straight-alpha sRGB color (0xAARRGGBB) when the style is computed: the screen gets sRGB.
+
+| function | channels | 100% is |
+|---|---|---|
+| `rgb(r g b [/ a])`, `rgba()` | 0 to 255 | 255 |
+| `hsl(h s l)`, `hwb(h w b)` | a hue, then 0 to 100 | 100 |
+| `lab(l a b)` | lightness 0 to 100, a and b about -125 to 125 (CIE Lab, D50 white) | 100 for l, 125 for a and b |
+| `lch(l c h)` | lightness, chroma 0 to about 150, a hue | 100 for l, 150 for c |
+| `oklab(l a b)` | lightness 0 to 1, a and b about -0.4 to 0.4 | 1 for l, 0.4 for a and b |
+| `oklch(l c h)` | lightness 0 to 1, chroma 0 to about 0.4, a hue | 1 for l, 0.4 for c |
+| `color(<space> r g b)` | `srgb`, `srgb-linear`, `display-p3`, `a98-rgb`, `prophoto-rgb`, `rec2020`: 0 to 1; `xyz`, `xyz-d50`, `xyz-d65`: x y z | 1 |
+
+A hue is a number of degrees or an angle (`120deg`, `0.5turn`, `2rad`, `100grad`). A channel can be `none`: it counts as 0, and in `color-mix()` it takes the other color's value. The alpha after `/` is a number from 0 to 1 or a percentage. `lab()` and `lch()` use the D50 white; they reach sRGB through the Bradford step to D65, as CSS Color 4 says.
+
+A color outside sRGB (`color(display-p3 1 0 0)`, `oklch(0.7 0.4 150)`, a large `lab()` a or b) is gamut mapped as CSS Color 4 says: in OkLCh the chroma goes down, with the lightness and the hue kept, until the color fits or the cut color is near enough (deltaE OK below 0.02). Browsers on an sRGB screen often cut each channel instead, so a very saturated color can differ a little from a browser.
+
+**Relative colors.** `rgb(from <color> r g b)`, `hsl(from <color> h s l)`, `hwb(from <color> h w b)`, `lab(from <color> l a b)`, `lch(from <color> l c h)`, `oklab(from <color> l a b)`, `oklch(from <color> l c h)` and `color(from <color> <space> r g b)` (`x y z` for the XYZ spaces) take the channels of a color in that space. Each channel keyword is a number, so you can do math on it with `calc()`, `min()`, `max()` and `clamp()`; `alpha` is the alpha. Without `/ alpha` the alpha of the origin stays.
+
+```css
+:root { --brand: #3366cc }
+.lighter { background-color: oklch(from var(--brand) calc(l + 0.1) c h) }
+.faded   { color: rgb(from currentColor r g b / 50%) }
+.turned  { border-color: hsl(from #336699 calc(h + 180) s l) }
+```
+
+The origin can be any color: a name, `var()`, another function or `currentColor`. A color that reads `currentColor` is kept as text and read again when the node's style is computed (with the node's `color`), the same way `light-dark()` is.
+
+`color-mix([in <space>,] color [p%], color [p%])` mixes in `srgb`, `srgb-linear`, `display-p3`, `a98-rgb`, `prophoto-rgb`, `rec2020`, `lab`, `lch`, `oklab`, `oklch`, `xyz`, `xyz-d50`, `xyz-d65`, `hsl` or `hwb`, as CSS Color 5 says: with premultiplied alpha, and the shorter way round the hue unless `longer hue`, `increasing hue` or `decreasing hue` follows the space (`in oklch longer hue`). Without `in <space>` it mixes in `oklab`. A gray has no hue: it takes the other color's. Shares that add up to more than 100% are scaled down; less than 100% makes the result more transparent.
+
+### light-dark() and color-scheme
+
+`light-dark(<light color>, <dark color>)` is one of two colors, by the node's used color scheme. It works in every color property and in `var()` values.
+
+```css
+:root { color-scheme: light dark }
+.card {
+  color: light-dark(#1d2330, #e8ebf2);
+  background-color: light-dark(white, #1b1f27);
+  border-color: light-dark(rgb(0 0 0 / 15%), rgb(255 255 255 / 15%));
+}
+.always-dark { color-scheme: dark }
+```
+
+The used color scheme comes from `color-scheme` (inherited):
+
+| `color-scheme` | the side of `light-dark()` |
+|---|---|
+| `light`, `only light` | light |
+| `dark`, `only dark` | dark |
+| `light dark`, `normal` (the default) | the app's color scheme: [`Ui::preferred_color_scheme`](../../crates/renderfi/src/lib.rs), the one `@media (prefers-color-scheme)` sees (`Ui::set_system_color_scheme`, `Ui::set_preferred_color_scheme`, `rfSetPreferredColorScheme`) |
+
+On the web, `normal` is the light side until a page says it supports dark. In renderfi `normal` follows the app's scheme, as the built-in widgets do. Write `color-scheme: light` on the root to keep a page light.
+
+`light-dark()` is read when the style is computed, as `currentColor` is. When the app's scheme changes, the nodes are styled again only if a style read `light-dark()`; a page without it pays nothing. `color-scheme` does not pick the side of a [skin](skinning.md): a skin's sides are the classes `light` and `dark` (`skin::set_scheme`).
+
+### accent-color and appearance
+
+`accent-color` (inherited; `auto` or a color) colors the filled parts of the built-in `checkbox`, `toggle`, `radio` (and the thumb of a segmented `radio-group`), `slider` and `progress`: the box of a checked checkbox, the track of a toggle that is on, the dot of a checked radio, the fill of a slider and of a progress bar. `auto` keeps the skin's accent.
+
+A skin reads it with renderfi's `-rf-accent(<color>)`: the node's `accent-color`, or the color given when it is `auto`. The built-in skins write `background-color: -rf-accent(var(--accent))` for the filled parts.
+
+`appearance: none` (and `-webkit-appearance: none`) on a `checkbox`, `toggle`, `radio`, `slider` or `progress` hides its built-in parts (the box, the track, the fill, the thumb) but its label. Then the node's own CSS draws it: its background, border and radius, and rules with `:checked`. `auto` (the default) and the other values keep the built-in look. A slider without its parts shows no thumb: to change only how a part looks, style it with `::part()` (see [skinning](skinning.md)) and keep `appearance: auto`.
+
+```css
+checkbox.pill { appearance: none; width: 36; height: 20; border-radius: 10; border-width: 1; border-color: #8a93a3; background-color: white }
+checkbox.pill:checked { background-color: hotpink; border-color: hotpink }
+.brand { accent-color: #e0457b }
+```
 ### calc()
 
 `calc()` takes lengths in any unit and plain numbers with `+ - * /` and parentheses. `*` and `/` need a plain number on one side.
@@ -606,30 +711,41 @@ Not supported: `resolution` (pictures follow the scale by themselves) and the ol
 
 ### inherit, initial, unset, revert
 
-Every property takes the four keywords in a stylesheet rule.
+Every property takes these keywords, in any case, also in a `var()` fallback (`width: var(--w, inherit)`).
 
 | keyword | the value is |
 |---|---|
 | `inherit` | the parent's value |
 | `initial` | the default of the base type `node` (the property's initial value) |
 | `unset` | `inherit` for an inherited property, else `initial` |
-| `revert`, `revert-layer` | as if no rule had set it: the node type's own default, or what is inherited |
+| `revert` | as if no rule had set it: the node type's own default, or what is inherited |
+| `revert-layer` | the value of the [cascade layer](#layer) before the rule's layer; `revert` when there is none |
 
 For `color`, `font-size`, `font-weight`, `font-style`, `font-family`, `line-height`, `letter-spacing`, `text-align` and `visibility`, `inherit` copies the parent's computed value, also where the node's type has a default of its own (a link type with its own color).
-For every other property, `inherit` reads what the parent declares (set on it, from a rule, or its type's default) and applies that value at the node. A parent width of `50%` or `2em` is then worked out again at the child, where the web would copy the parent's result. The child is styled again whenever its parent is.
+For every other property, `inherit` reads what the parent declares (set on it, from a rule, or its type's default) and uses it at the node. A length in `em`, `ch` or `ex` is first made px with the parent's font size, so the child gets the parent's computed length, as on the web. A percentage stays a percentage, as in CSS (its computed value is the percentage): a parent `width: 50%` gives the child half of the parent's width. The child is styled again whenever its parent is. What is left: a length in container units (`cqw`) is measured at the child's container, and a value that the parent's own animation or transition moves is read without the motion.
 
-On a node (`set_style`, the `style` attribute), `initial`, `unset` and `revert` take the node's own value away; `inherit` there is an error: write it in a rule.
+A shorthand passes the keyword to each longhand (`margin: revert-layer`).
+
+On custom properties: `--x: initial` is the guaranteed-invalid value (`var(--x, fallback)` uses the fallback), or the `initial-value` of an `@property` rule; `--x: inherit` is the parent's value; `unset` and `revert` are the parent's value too (the initial value for an `@property` with `inherits: false`).
+
+On a node (`set_style`, the `style` attribute), `initial`, `unset` and `revert` take the node's own value away; `inherit` and `revert-layer` go through the cascade like a rule.
+
+`all: initial | inherit | unset | revert | revert-layer` sets every CSS property of the base `node` type but `direction`, `unicode-bidi` and the custom properties. The declarations after it in the cascade win over it.
 
 ```css
 .field { font: inherit; color: inherit }
 .plain { margin: revert; width: initial }
+.fresh { all: unset; display: flex }
 ```
+
+`!important` follows CSS Cascade 5: normal rules < the `style` attribute < `!important` rules < `!important` in the `style` attribute. An `!important` rule wins over a value set from code (`ui.set`, `set_style`) too. `!important` in a `@keyframes` block is not allowed: that declaration is dropped. Running transitions win over keyframe animations, as on the web (see [transitions](#transitions)).
 
 ### @layer
 
 `@layer reset, base, theme;` names cascade layers in their order; `@layer base { ... }` puts rules in one. A later layer wins over an earlier one, whatever the specificity. Rules in no layer win over every layer. With `!important` the order is the other way round, as in CSS.
 `@layer a { @layer b { ... } }` and `@layer a.b { ... }` are the layer `b` inside `a`: it comes before `a`'s own rules. `@layer { ... }` without a name is a layer of its own.
 Layers are the same across all stylesheets of the UI. They cost nothing when rules are matched: the layer is part of the number rules are sorted by.
+`revert-layer` takes the value the property has in the layers before the rule's layer (rules in no layer go back to the last layer; the `style` attribute goes back to the rules). For `!important` rules "before" is in their own order: from `a` to `b` for `@layer a, b`.
 
 ```css
 @layer reset, theme;
@@ -697,7 +813,7 @@ Not supported: `@container` inside `@container`, `not`, `or`, style queries, and
 When to use it:
 
 - You rarely need `contain` for speed. The layout stops by itself at the first box that keeps its size when something inside it changes: a label with a new text of the same height, a row of a list. See [What the layout costs](troubleshooting.md#what-the-layout-costs). `contain: strict` on a box with a set size saves the check of that size.
-- Use `content-visibility: auto` for a long list or a long page whose rows are real nodes. Rows out of view then cost one box each. A list from data is cheaper still with `repeat` and `row-height`, which makes nodes only for the rows in view.
+- Use `content-visibility: auto` for a long list or a long page whose rows are real nodes. Rows out of view then cost one box each. A list from data is cheaper still as a [virtual list](virtual-lists.md) (`repeat` with `item-size` or `virtual`), which makes nodes only for the rows in view.
 
 What differs from a browser: a node inside skipped content is found by `ui.find` but has no box, so `ui.layout(node)` gives none. A text selection inside does not keep the content shown. `contain-intrinsic-width`, `contain-intrinsic-height` and the event `contentvisibilityautostatechange` are not there. On a `text`, `image` or `svg` node and on a native widget `content-visibility` has no effect.
 
@@ -1292,6 +1408,15 @@ A function that does not exist gives a warning that lists the ones that do, and 
 
 `transform-origin` animates like `transform` (in `transition` and in `@keyframes`).
 
+**`translate`, `rotate` and `scale`** are one transform each, as in CSS Transforms 2. They are applied in this order, then `transform`, all around `transform-origin`. So `translate` moves along the page's axes even when the node is turned.
+
+- `translate`: one, two or three lengths: `10px`, `10px 20%`, `1px 2px 3px`. x and y are px or `%` of the node's size; z is px.
+- `rotate`: an angle (`45deg`); an axis and an angle (`x 30deg`, `y 30deg`, `z 1turn`); or three numbers for the axis and an angle (`1 1 0 60deg`).
+- `scale`: one, two or three numbers or percentages: `1.2`, `1 2`, `50%`. One value scales x and y.
+- `none` (the default) does nothing. A node with none of the four has no transform at all.
+
+Each one animates by itself, so a hover can scale a node while a keyframe animation turns it. A turn from one axis to another goes the short way, through the matrices.
+
 Code that must know where a transformed node is on screen asks the UI: `ui.screen_rect(node)` is its box in the window, `ui.node_to_screen(node)` the transform from layout coordinates to the window, `ui.screen_to_node(node)` the way back for a pointer position. `ui.layout(node).rect` stays the layout box (not scrolled, not transformed).
 
 A transform your code changes in every frame (a node that follows the pointer) is seen as animating from the second change on: its text is drawn from the same sprites until it rests, then sharp again.
@@ -1302,6 +1427,10 @@ A transform your code changes in every frame (a node that follows the pointer) i
 .btn:active { transform: scale(0.95) }
 .diamond { width: 10; height: 10; transform: rotate(45deg) }
 .badge { transform: translate(50%, -50%) scale(1.2); transform-origin: top right }
+.card { transition: scale 150ms ease-out }
+.card:hover { scale: 1.05 }
+.loader { animation: turn 1s linear infinite }
+@keyframes turn { to { rotate: 1turn } }
 @keyframes spin { from { transform: rotate(0deg) } to { transform: rotate(360deg) } }
 @keyframes pop-in { from { transform: scale(0.8); opacity: 0 } }
 @keyframes slide-in { from { transform: translateX(-100%) } }
@@ -1439,6 +1568,13 @@ The filtered picture is kept. It is made again only when the filter, the node's 
 .glow-line { mix-blend-mode: screen }
 ```
 
+**`isolation: isolate`** makes the node a stacking context, as `z-index: 0` on a positioned node does, and a group for blend modes: a child with `mix-blend-mode` mixes only with what the node draws, not with what is behind the node. The node is drawn as one picture (a layer).
+
+```css
+.logo { isolation: isolate }
+.logo > .shine { mix-blend-mode: screen }
+```
+
 **`mask-image`** hides parts of a node. By default a gradient fills the node's border box and a picture has its own size, repeated. Where the picture is transparent the node is hidden, where it is opaque the node shows. Only the alpha of the colours counts. `mask-size`, `mask-position` and `mask-repeat` place it like the `background-` properties do; `mask-size` and `mask-position` animate.
 
 - `linear-gradient([angle | to side,] color [place], color [place], ...)`. Without a direction the line runs from top to bottom. `to right`, `to bottom left` and angles such as `45deg` work as in CSS.
@@ -1493,7 +1629,7 @@ Things to know:
 
 The shorthand is split into `transition-property`, `transition-duration`, `transition-timing-function`, `transition-delay` and `transition-behavior`, so a rule can change one of them (`.slow { transition-duration: 1s }`) and the stronger rule wins per longhand. Each longhand is a comma list. There are as many transitions as `transition-property` has items; a shorter list repeats from its start (CSS does the same). `transition-behavior: allow-discrete` lets `display` and `overlay` take part (see [Exit with allow-discrete](#exit-with-allow-discrete)); other values that cannot move switch at the end anyway.
 
-Animatable properties: `background-color`, `background-gradient-to`, `border-color`, `border-width`, `border-radius`, `color`, `opacity`, `font-size`, `flex-grow`, `flex-shrink`, `width`, `height`, `min-width`, `min-height`, `max-width`, `max-height`, `flex-basis`, `left`, `top`, `right`, `bottom`, `gap`, `padding`, `margin`, `transform`, `transform-origin`, `perspective`, `perspective-origin`, `filter`, `backdrop-filter`, `clip-path`, `mask-image`, `mask-position`, `mask-size`, `mix-blend-mode`, `background-image`, `box-shadow`, `text-shadow`, `font-weight`, `font-variation-settings` (axis by axis, when both sides name the same axes), the four corner radii (`border-top-left-radius` and so on), the width and the color of each border side (`border-top-width`, `border-top-color` and so on), `outline-width`, `outline-color` and `outline-offset`.
+Animatable properties: `background-color`, `background-gradient-to`, `border-color`, `border-width`, `border-radius`, `color`, `opacity`, `font-size`, `flex-grow`, `flex-shrink`, `width`, `height`, `min-width`, `min-height`, `max-width`, `max-height`, `flex-basis`, `left`, `top`, `right`, `bottom`, `gap`, `padding`, `margin`, `transform`, `translate`, `rotate`, `scale`, `transform-origin`, `perspective`, `perspective-origin`, `filter`, `backdrop-filter`, `clip-path`, `mask-image`, `mask-position`, `mask-size`, `mix-blend-mode`, `object-position`, `background-image`, `box-shadow`, `text-shadow`, `font-weight`, `font-variation-settings` (axis by axis, when both sides name the same axes), the four corner radii (`border-top-left-radius` and so on), the width and the color of each border side (`border-top-width`, `border-top-color` and so on), `outline-width`, `outline-color` and `outline-offset`.
 
 How the new values blend:
 
@@ -1611,6 +1747,7 @@ Only animatable properties change. The core runs the animation. No script runs p
 
 The shorthand is split into `animation-name`, `animation-duration`, `animation-timing-function`, `animation-delay`, `animation-iteration-count`, `animation-direction` (`normal`, `reverse`, `alternate`, `alternate-reverse`), `animation-fill-mode` (`none`, `forwards`, `backwards`, `both`) and `animation-play-state` (`running`, `paused`). They are comma lists like the transition longhands: `animation-name` says how many animations there are.
 A paused animation keeps its place and goes on from there when it runs again. Any other change of the animations starts them again from the beginning (CSS keeps the ones whose name stays).
+When a transition and a keyframe animation move the same property, the running transition wins, as in the CSS cascade (transitions come last). A transition starts from the values of the rules, not from the animated ones: the frames of an animation start no transition.
 `em` and `rem` in keyframes are measured with the node's font size and the root's (for `font-size` itself: the parent's), as the node has them without the keyframes.
 `var()` in a keyframe reads the node's custom properties, as on the web: `@keyframes in { from { margin-left: var(--from, 0) } }`. A value that names a missing variable without a fallback is left out of that keyframe.
 
@@ -1672,7 +1809,8 @@ A name that is on a node before and after the change morphs that node: a card th
 
 - `::view-transition-group(name)`, `::view-transition-image-pair(name)`, `::view-transition-old(name)` and `::view-transition-new(name)` select the parts; `*` selects all. `::view-transition` is the part around them. `:root` or `html` in front changes nothing; other conditions in front (`.dark::view-transition-old(root)`) must hold for the root.
 - The default: every part takes 0.25 s with `ease`. The pictures and the pair take the group's time, easing and delay (`inherit`), so `::view-transition-group(*) { animation-duration: 1s }` slows all of it. A group moves with keyframes made for it (`-ua-view-transition-group-anim-...`); another `animation-name` replaces them.
-- The pictures keep their shape: they are as wide as the group, and as high as their width says.
+- The pictures keep their shape: they are as wide as the group, and as high as their width says. The old and the new picture of a name fade into each other so that their opacities add up, as `plus-lighter` does on the web: the box stays fully covered.
+- The groups are drawn in the paint order of the old state, the lowest first (`z-index` counts); names that only the new state has come after them, on top. As on the web, lift a group that must be on top with `z-index`: `:has(.card.open)::view-transition-group(card) { z-index: 1 }`. The group `root` is always at the bottom. Nodes without a name are part of the picture of `root` and never scale.
 - `ui.skip_view_transition()` (C: `rfSkipViewTransition`) ends it at once. A transition that starts while one runs ends the running one first. `ui.view_transition_active()` tells if one runs.
 - When the user asked for less motion, the change shows at once, with no transition.
 - The rest of the window (`root`) is drawn live under its old picture: `::view-transition-new(root)` styles nothing that shows. Only one document takes part: there is no `@view-transition` for pages.
@@ -1709,11 +1847,36 @@ A shorthand is split into its longhands when the sheet is parsed, as on the web,
 | `border-radius` (1 to 4 values, `a / b`) | `border-top-left-radius`, `border-top-right-radius`, `border-bottom-right-radius`, `border-bottom-left-radius` |
 | `outline` | `outline-width`, `outline-style`, `outline-color` |
 | `background` | `background-color`, `background-image`, `background-size`, `background-position`, `background-repeat` |
+| `mask` (one layer: a picture, a place, `/` a size, a repeat) | `mask-image`, `mask-position`, `mask-size`, `mask-repeat`. The words of `mask-mode` and `mask-composite` are read and left out |
 | `transition` | `transition-property`, `transition-duration`, `transition-timing-function`, `transition-delay`, `transition-behavior` |
 | `animation` | `animation-name`, `animation-duration`, `animation-timing-function`, `animation-delay`, `animation-iteration-count`, `animation-direction`, `animation-fill-mode`, `animation-play-state` |
 
 The alignment properties also take the web's `start`, `end` and `normal`. `font-weight` also takes `bolder` and `lighter` (they are `bold` and `normal`), and a number between two hundreds is the nearest hundred.
 A shorthand with `var()` is split when the variable is known.
+
+### -webkit- names
+
+Web CSS still writes some properties with the `-webkit-` prefix. renderfi reads these names as the standard property, so a stylesheet from a web app loads as it is:
+
+| the web writes | renderfi reads |
+|---|---|
+| `-webkit-line-clamp` | `line-clamp` |
+| `display: -webkit-box`, `display: -webkit-inline-box` | `display: block`, `display: inline-block` |
+| `-webkit-box-orient` | nothing: it is left out |
+| `-webkit-background-clip` | `background-clip` (`text` too) |
+| `-webkit-text-fill-color` | `color`. On the web it fills only the glyphs; here it also changes `currentColor`. Write it after `color` |
+| `-webkit-backdrop-filter` | `backdrop-filter` |
+| `-webkit-mask`, `-webkit-mask-image`, `-webkit-mask-size`, `-webkit-mask-position`, `-webkit-mask-repeat` | `mask` and its longhands |
+| `-webkit-user-select` | `user-select` |
+| `-webkit-appearance` | `appearance` |
+| `-webkit-font-smoothing`, `-moz-osx-font-smoothing` | `font-smooth` (`antialiased` is `grayscale`) |
+
+Other `-webkit-` properties are unknown properties: leave them out.
+
+```css
+.title { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden }
+.brand { background-image: linear-gradient(90deg, #f0a, #0af); -webkit-background-clip: text; -webkit-text-fill-color: transparent }
+```
 
 A box has one overflow mode: the stronger of `overflow-x` and `overflow-y` (`scroll` or `auto`, then `hidden` or `clip`, then `visible`).
 
@@ -1750,7 +1913,8 @@ Each row says what you write, what happens, and what to use.
 |---|---|---|
 | `::first-line`, `::first-letter`, `::backdrop` and other pseudo-elements | the rule is skipped with an error | `::before`, `::after`, `::marker`, `::placeholder`, `::selection`, `::part(name)` or a real child |
 | `:visited` | never matches | a class |
-| `content: counter(n)`, `counters()`, `url()`, `open-quote` | no generated node | `attr()` and strings or `ol` markers of the HTML preset |
+| `content: url()`, `open-quote`, `close-quote` | no generated node | strings (`"\201C"`), `attr()`, `counter()` |
+| `@counter-style`, `symbols()` | the rule is skipped with an error / decimal | the [counter styles](#counters) renderfi has, or strings |
 | `@namespace`, `@page`, `@charset` | the rule is skipped with an error | leave them out |
 | `@scope (a) to (b)` | the lower limit is left out, with an error | `@scope (a)` alone, or nesting |
 | `@font-face` with WOFF2 | a warning or the next `src` is tried | a `.ttf`, `.otf` or `.woff` file |

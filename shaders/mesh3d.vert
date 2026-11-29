@@ -8,18 +8,25 @@
 // Translated by hand to MSL in shaders/msl/mesh3d.metal and to HLSL in
 // shaders/hlsl: keep the functions there in sync with this file (the lists
 // are at their heads; crates/rf-d3d12/tests/shader_sync.rs checks the HLSL).
+// rf-shadergen makes the WGSL shader for WebGPU from this file
+// (shaders/wgsl/mesh3d.vert.wgsl), so it uses only the part of GLSL that
+// rf-shadergen knows (crates/rf-shadergen/src/lib.rs): no array, no
+// assignment to a parameter or to a swizzle of more than one part.
 
+// The push constants (rf_render::mesh3d::MeshPush). normal0 to normal2
+// are three rows (the bytes of a vec4[3]); what they hold depends on `mode`:
+// - shaded triangles: xyz is a row of the normal matrix (mesh normals to
+//   view space); the three w are the light's unit direction in view space
+// - inflated triangles: xyz is a row of the matrix from a mesh normal to
+//   a direction in clip space (x, y, w); the three w are the target's
+//   width, its height and the pixels to move
+// - lines and points: the three w are the target's width, its height
+//   and the line's width or the dot's size in pixels
 layout(push_constant) uniform Push {
     mat4 mvp;       // model to clip space: y up, depth 0..1
-    // Three rows; what they hold depends on `mode` (rf_render::mesh3d::MeshPush):
-    // - shaded triangles: xyz is a row of the normal matrix (mesh normals to
-    //   view space); the three w are the light's unit direction in view space
-    // - inflated triangles: xyz is a row of the matrix from a mesh normal to
-    //   a direction in clip space (x, y, w); the three w are the target's
-    //   width, its height and the pixels to move
-    // - lines and points: the three w are the target's width, its height
-    //   and the line's width or the dot's size in pixels
-    vec4 normal[3];
+    vec4 normal0;
+    vec4 normal1;
+    vec4 normal2;
     uint color;     // straight alpha, r in the lowest byte, then g, b, a
     uint ambient;   // the ambient color r g b; the top byte: the highlight's strength
     uint mode;      // SHADE_* or EXPAND_*
@@ -78,12 +85,12 @@ vec4 unpack_color(uint c) {
 
 // The three w of the rows: the light, or the target's size and a number of pixels.
 vec3 push_w() {
-    return vec3(push.normal[0].w, push.normal[1].w, push.normal[2].w);
+    return vec3(push.normal0.w, push.normal1.w, push.normal2.w);
 }
 
 // The 3x3 matrix of the rows times v.
 vec3 normal_rows(vec3 v) {
-    return vec3(dot(push.normal[0].xyz, v), dot(push.normal[1].xyz, v), dot(push.normal[2].xyz, v));
+    return vec3(dot(push.normal0.xyz, v), dot(push.normal1.xyz, v), dot(push.normal2.xyz, v));
 }
 
 // The lit color of a vertex. All in view space: the viewer looks along -z.
@@ -125,10 +132,12 @@ vec3 shade_vertex(vec3 albedo, vec3 mesh_normal) {
     return clamp(albedo * (ambient.rgb + vec3(STUDIO_KEY * key + STUDIO_FILL * fill)) + vec3(shine), 0.0, 1.0);
 }
 
-// A corner of the quad of a line segment. `here` is this end and `there`
+// A corner of the quad of a line segment. `here_end` is this end and `there_end`
 // the other end, in clip space; `side` is 1 or -1.
-vec4 expand_line(vec4 here, vec4 there, float side) {
+vec4 expand_line(vec4 here_end, vec4 there_end, float side) {
     vec3 view = push_w();
+    vec4 here = here_end;
+    vec4 there = there_end;
     // The part of the line behind the near plane has no place on the
     // screen: cut the line there first.
     if (here.z < 0.0 && there.z < 0.0) {
@@ -146,15 +155,17 @@ vec4 expand_line(vec4 here, vec4 there, float side) {
     dir = len > 1e-6 ? dir / len : vec2(1.0, 0.0);
     // half the width across the line
     float across = side * view.z * 0.5;
-    here.xy += vec2(-dir.y, dir.x) * across / half_size * here.w;
+    vec2 shift = vec2(-dir.y, dir.x) * across / half_size * here.w;
+    here.x += shift.x;
+    here.y += shift.y;
     return here;
 }
 
 // A corner of the square of a dot. `corner` is 1 or -1 each way.
 vec4 expand_point(vec4 here, vec2 corner) {
     vec3 view = push_w();
-    here.xy += corner * view.z / view.xy * here.w;
-    return here;
+    vec2 shift = corner * view.z / view.xy * here.w;
+    return vec4(here.x + shift.x, here.y + shift.y, here.z, here.w);
 }
 
 // Move a vertex along its normal as it shows on the screen.
@@ -167,7 +178,8 @@ vec4 inflate_vertex(vec4 here, vec3 mesh_normal) {
     vec2 dir = (d.xy * here.w - here.xy * d.z) * half_size;
     float len = length(dir);
     if (len > 1e-12 && here.w > 0.0) {
-        here.xy += dir / len * view.z / half_size * here.w;
+        vec2 shift = dir / len * view.z / half_size * here.w;
+        return vec4(here.x + shift.x, here.y + shift.y, here.z, here.w);
     }
     return here;
 }

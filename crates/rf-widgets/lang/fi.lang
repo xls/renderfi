@@ -1,0 +1,66 @@
+# rf-widgets: the words of the widgets in Finnish (fi).
+#
+# rf-widgets puts this table under the app's tables (Ui::add_language_layer).
+# When the app shows fi (or a region of it), these words show, and a key
+# in the app's own table wins. A key that is not here comes from the
+# table of the parent tag, then from English (en.lang).
+# Month and day names, AM and PM are not here: they come from CLDR (rf-intl).
+# Every rf.* key of en.lang must be here (the test language_tables_are_complete).
+
+rf.ok = OK
+rf.cancel = Peruuta
+rf.close = Sulje
+rf.today = Tänään
+rf.week.short = Vk
+rf.calendar = Kalenteri
+rf.more = Lisää
+rf.clear = Tyhjennä
+rf.busy = Varattu
+rf.browse = Selaa
+rf.carousel = Karuselli
+rf.data-grid = Tietoruudukko
+rf.code-editor = Koodieditori
+rf.password.show = Näytä salasana
+rf.password.hide = Piilota salasana
+rf.dock.maximize = Suurenna
+rf.property.search = Hae…
+rf.property.copy = Kopioi arvo
+rf.property.paste = Liitä arvo
+rf.property.reset = Palauta oletus
+rf.edit.undo = Kumoa
+rf.edit.redo = Tee uudelleen
+rf.edit.cut = Leikkaa
+rf.edit.copy = Kopioi
+rf.edit.paste = Liitä
+rf.edit.select-all = Valitse kaikki
+rf.code.find = Etsi
+rf.code.replace = Korvaa
+rf.code.go-to-line = Siirry riville
+rf.code.find-next = Etsi seuraava
+rf.code.find-previous = Etsi edellinen
+rf.code.add-next-match = Lisää seuraava osuma
+rf.code.select-all-matches = Valitse kaikki osumat
+rf.code.toggle-comment = Vaihda rivikommentti
+rf.code.indent = Sisennä rivit
+rf.code.outdent = Poista sisennys
+rf.code.move-lines-up = Siirrä rivejä ylös
+rf.code.move-lines-down = Siirrä rivejä alas
+rf.code.copy-lines-up = Kopioi rivit ylös
+rf.code.copy-lines-down = Kopioi rivit alas
+rf.code.delete-lines = Poista rivit
+rf.code.insert-line-below = Lisää rivi alle
+rf.code.add-caret-above = Lisää kohdistin yläpuolelle
+rf.code.add-caret-below = Lisää kohdistin alapuolelle
+rf.code.fold = Taita
+rf.code.unfold = Avaa taitto
+rf.code.go-to-bracket = Siirry sulkeeseen
+rf.code.word-wrap = Rivitys
+rf.code.complete = Näytä ehdotukset
+rf.code.go-to-definition = Siirry määritykseen
+rf.code.save = Tallenna
+rf.code.no-results = Ei tuloksia
+rf.code.match-of = {i}/{n}
+rf.code.match-case = Sama kirjainkoko (Alt+C)
+rf.code.whole-word = Koko sana (Alt+W)
+rf.code.regex = Käytä säännöllistä lauseketta (Alt+R)
+rf.code.all = Kaikki

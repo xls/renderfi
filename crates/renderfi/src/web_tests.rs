@@ -1146,10 +1146,15 @@ fn readonly_selects_and_copies_disabled_does_not() {
 }
 
 #[test]
-fn contenteditable_says_what_to_use() {
+#[cfg(feature = "contenteditable")]
+fn contenteditable_makes_a_node_editable() {
+    // (rich_tests.rs has the rest)
     let mut ui = Ui::with_threads(1);
-    let e = ui.load_markup(r#"<box contenteditable="true"/>"#).unwrap_err();
-    assert!(e.iter().any(|d| d.message.contains("contenteditable is not supported") && d.message.contains("textarea")), "{e:?}");
+    let root = ui.load_markup(r#"<box contenteditable><text>x</text></box>"#).unwrap();
+    ui.set_root(root).unwrap();
+    ui.update(300.0, 200.0);
+    assert!(ui.is_contenteditable(root));
+    assert_eq!(ui.editable_text(root).as_deref(), Some("x"));
 }
 
 #[test]
@@ -1998,15 +2003,42 @@ fn standard_forms_of_renderfi_properties() {
 }
 
 /// A name that the engine knows for another reason (an event like
-/// `rotate`, a keyword like `all` or `fill`) is still an unknown property:
+/// `pinch`, a keyword like `fill`) is still an unknown property:
 /// it gives a warning, not silence.
 #[test]
 fn a_name_that_is_no_property_warns() {
-    let (mut ui, _, _) = page(".a { rotate: 10deg; all: unset; fill: red; width: 4px }", "", &[("box", "class: a")]);
+    let (mut ui, _, _) = page(".a { pinch: 10deg; fill: red; width: 4px }", "", &[("box", "class: a")]);
     ui.update(100.0, 100.0);
     let w = ui.take_warnings();
-    for name in ["rotate", "all", "fill"] {
+    for name in ["pinch", "fill"] {
         assert!(w.iter().any(|x| x.contains(&format!("unknown property '{name}'"))), "{name}: {w:?}");
     }
-    assert_eq!(w.len(), 3, "{w:?}");
+    assert_eq!(w.len(), 2, "{w:?}");
+}
+
+/// The `-webkit-` names that web CSS still writes give the same style as
+/// the standard properties.
+#[test]
+fn webkit_names_are_read_as_the_standard_properties() {
+    let text = "one two three four five six seven eight nine ten eleven twelve thirteen";
+    let style_of = |css: &str| {
+        let (mut ui, _, k) = page(css, "width: 60px", &[("text", "class: a")]);
+        ui.set(k[0], "text", text).unwrap();
+        ui.update(200.0, 200.0);
+        assert!(ui.take_warnings().is_empty(), "{css}");
+        let l = ui.layout(k[0]).unwrap();
+        (l.style.clone(), l.text.as_ref().map_or(0, |t| t.lines.len()))
+    };
+    let webkit = style_of(
+        ".a { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; \
+         background-image: linear-gradient(red, blue); -webkit-background-clip: text; -webkit-text-fill-color: transparent; \
+         -webkit-backdrop-filter: blur(4px); -webkit-mask: linear-gradient(black, transparent); -webkit-user-select: none }",
+    );
+    let standard = style_of(
+        ".a { display: block; line-clamp: 2; overflow: hidden; \
+         background-image: linear-gradient(red, blue); background-clip: text; color: transparent; \
+         backdrop-filter: blur(4px); mask-image: linear-gradient(black, transparent); user-select: none }",
+    );
+    assert_eq!(webkit.1, 2, "two lines");
+    assert_eq!(webkit, standard);
 }

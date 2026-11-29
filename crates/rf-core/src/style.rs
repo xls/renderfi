@@ -146,7 +146,7 @@ pub struct TextStyle {
     /// text-shadow
     pub shadows: TextShadows,
     /// The rarer text properties, packed: see the constants of [`TextStyle`].
-    pub bits: u16,
+    pub bits: u32,
     /// `vertical-align` of a span as px above the baseline. Not inherited.
     pub rise: f32,
     /// The text values few nodes set ([`TextRare`]), as a number in a
@@ -541,45 +541,167 @@ impl TransformList {
         m
     }
 
+    /// The functions that are used (up to the first empty slot).
+    fn used(&self) -> impl Iterator<Item = &TransformFn> + Clone {
+        self.0.iter().take_while(|f| **f != TransformFn::None)
+    }
+
     /// The 4x4 matrix for a node with the border box `x, y, width, height`
     /// (column by column, as CSS `matrix3d()`), around `origin`.
     pub fn matrix3d(&self, origin: &TransformOrigin, rect: [f32; 4]) -> m3::Mat4 {
-        let [x, y, width, height] = rect;
-        let (ox, oy) = (x + origin.x + origin.x_percent * width / 100.0, y + origin.y + origin.y_percent * height / 100.0);
-        m3::mul(&m3::translate(ox, oy, origin.z), &m3::mul(&self.local3d(width, height), &m3::translate(-ox, -oy, -origin.z)))
+        matrix3d_of(self.used(), origin, rect)
     }
 
     /// The matrix `a b c d e f` (x' = a x + c y + e, y' = b x + d y + f) for a
     /// node with the border box `x, y, width, height`. For a list with 3D
     /// functions this is only the 2D part of [`TransformList::matrix3d`].
     pub fn matrix(&self, origin: &TransformOrigin, rect: [f32; 4]) -> [f32; 6] {
-        let [x, y, width, height] = rect;
-        let (ox, oy) = (x + origin.x + origin.x_percent * width / 100.0, y + origin.y + origin.y_percent * height / 100.0);
-        // move the origin to its place, apply the functions, move the origin to (0, 0) first
-        let mut m = [1.0, 0.0, 0.0, 1.0, ox, oy];
-        let translate = |m: &mut [f32; 6], tx: f32, ty: f32| {
-            m[4] += m[0] * tx + m[2] * ty;
-            m[5] += m[1] * tx + m[3] * ty;
+        matrix_of(self.used(), origin, rect)
+    }
+}
+
+/// The 4x4 matrix of the functions `fns` (the first is the outermost) for
+/// a node with the border box `x, y, width, height`, around `origin`.
+fn matrix3d_of<'f>(fns: impl Iterator<Item = &'f TransformFn>, origin: &TransformOrigin, rect: [f32; 4]) -> m3::Mat4 {
+    let [x, y, width, height] = rect;
+    let (ox, oy) = (x + origin.x + origin.x_percent * width / 100.0, y + origin.y + origin.y_percent * height / 100.0);
+    let local = fns.fold(m3::IDENTITY, |m, f| m3::mul(&m, &f.matrix3d(width, height)));
+    m3::mul(&m3::translate(ox, oy, origin.z), &m3::mul(&local, &m3::translate(-ox, -oy, -origin.z)))
+}
+
+/// [`matrix3d_of`] as a 2D matrix `a b c d e f`: only its 2D part when a
+/// function is 3D.
+fn matrix_of<'f>(fns: impl Iterator<Item = &'f TransformFn> + Clone, origin: &TransformOrigin, rect: [f32; 4]) -> [f32; 6] {
+    let [x, y, width, height] = rect;
+    let (ox, oy) = (x + origin.x + origin.x_percent * width / 100.0, y + origin.y + origin.y_percent * height / 100.0);
+    // move the origin to its place, apply the functions, move the origin to (0, 0) first
+    let mut m = [1.0, 0.0, 0.0, 1.0, ox, oy];
+    let translate = |m: &mut [f32; 6], tx: f32, ty: f32| {
+        m[4] += m[0] * tx + m[2] * ty;
+        m[5] += m[1] * tx + m[3] * ty;
+    };
+    // `n` is applied first
+    let then = |m: &[f32; 6], n: &[f32; 6]| [m[0] * n[0] + m[2] * n[1], m[1] * n[0] + m[3] * n[1], m[0] * n[2] + m[2] * n[3], m[1] * n[2] + m[3] * n[3], m[0] * n[4] + m[2] * n[5] + m[4], m[1] * n[4] + m[3] * n[5] + m[5]];
+    for f in fns.clone() {
+        match *f {
+            TransformFn::None => break,
+            TransformFn::Translate { x, y, x_percent, y_percent } => translate(&mut m, x + x_percent * width / 100.0, y + y_percent * height / 100.0),
+            TransformFn::Rotate(degrees) => {
+                let (sin, cos) = degrees.to_radians().sin_cos();
+                m = [m[0] * cos + m[2] * sin, m[1] * cos + m[3] * sin, m[2] * cos - m[0] * sin, m[3] * cos - m[1] * sin, m[4], m[5]];
+            }
+            TransformFn::Scale(sx, sy) => m = [m[0] * sx, m[1] * sx, m[2] * sy, m[3] * sy, m[4], m[5]],
+            TransformFn::Skew(ax, ay) => m = then(&m, &[1.0, ay.to_radians().tan(), ax.to_radians().tan(), 1.0, 0.0, 0.0]),
+            TransformFn::Matrix(n) => m = then(&m, &n),
+            // a 3D function: the whole list through 4x4 matrices
+            _ => return m3::affine_part(&matrix3d_of(fns, origin, rect)),
+        }
+    }
+    translate(&mut m, -ox, -oy);
+    m
+}
+
+/// Which of the single transform properties: `translate`, `rotate` or
+/// `scale`. They are applied in this order, before `transform`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Single {
+    Translate = 0,
+    Rotate = 1,
+    Scale = 2,
+}
+
+impl Single {
+    pub const ALL: [Single; 3] = [Single::Translate, Single::Rotate, Single::Scale];
+
+    /// The property's name.
+    pub fn name(self) -> &'static str {
+        match self {
+            Single::Translate => "translate",
+            Single::Rotate => "rotate",
+            Single::Scale => "scale",
+        }
+    }
+
+    /// Read a value of the property as one transform function.
+    /// `none` (and an empty value) is `TransformFn::None`.
+    /// - `translate`: one to three lengths, x and y in px or % of the box,
+    ///   z in px.
+    /// - `rotate`: an angle; an axis (`x`, `y`, `z` or three numbers) and
+    ///   an angle, in either order.
+    /// - `scale`: one to three numbers or percentages; one is for x and y.
+    ///
+    /// The error says what is wrong, for a warning.
+    pub fn parse(self, s: &str) -> Result<TransformFn, String> {
+        let s = s.trim();
+        let words = split_spaces(s);
+        let bad = || match self {
+            Single::Translate => format!("translate: '{s}' is not none or one to three lengths"),
+            Single::Rotate => format!("rotate: '{s}' is not none, an angle, or an axis (x, y, z or three numbers) and an angle"),
+            Single::Scale => format!("scale: '{s}' is not none or one to three numbers or percentages"),
         };
-        // `n` is applied first
-        let then = |m: &[f32; 6], n: &[f32; 6]| [m[0] * n[0] + m[2] * n[1], m[1] * n[0] + m[3] * n[1], m[0] * n[2] + m[2] * n[3], m[1] * n[2] + m[3] * n[3], m[0] * n[4] + m[2] * n[5] + m[4], m[1] * n[4] + m[3] * n[5] + m[5]];
-        for f in self.0 {
-            match f {
-                TransformFn::None => break,
-                TransformFn::Translate { x, y, x_percent, y_percent } => translate(&mut m, x + x_percent * width / 100.0, y + y_percent * height / 100.0),
-                TransformFn::Rotate(degrees) => {
-                    let (sin, cos) = degrees.to_radians().sin_cos();
-                    m = [m[0] * cos + m[2] * sin, m[1] * cos + m[3] * sin, m[2] * cos - m[0] * sin, m[3] * cos - m[1] * sin, m[4], m[5]];
+        if words.is_empty() || (words.len() == 1 && words[0].eq_ignore_ascii_case("none")) {
+            return Ok(TransformFn::None);
+        }
+        match self {
+            Single::Translate => {
+                // (the HTML attribute `translate="no"` is about the language, not this)
+                if matches!(s, "yes" | "no") {
+                    return Ok(TransformFn::None);
                 }
-                TransformFn::Scale(sx, sy) => m = [m[0] * sx, m[1] * sx, m[2] * sy, m[3] * sy, m[4], m[5]],
-                TransformFn::Skew(ax, ay) => m = then(&m, &[1.0, ay.to_radians().tan(), ax.to_radians().tan(), 1.0, 0.0, 0.0]),
-                TransformFn::Matrix(n) => m = then(&m, &n),
-                // a 3D function: the whole list through 4x4 matrices
-                _ => return m3::affine_part(&self.matrix3d(origin, rect)),
+                if words.len() > 3 {
+                    return Err(bad());
+                }
+                let length = |i: usize| words.get(i).map_or(Some((0.0, 0.0)), |w| px_percent(w)).ok_or_else(bad);
+                let ((x, x_percent), (y, y_percent)) = (length(0)?, length(1)?);
+                match words.get(2) {
+                    None => Ok(TransformFn::Translate { x, y, x_percent, y_percent }),
+                    Some(w) => {
+                        let z = px_percent(w).filter(|(_, percent)| *percent == 0.0).ok_or_else(bad)?.0;
+                        Ok(TransformFn::Translate3d { x, y, x_percent, y_percent, z })
+                    }
+                }
+            }
+            Single::Rotate => {
+                // the angle is the first or the last word
+                let (angle, axis) = match parse_angle_unit(words[0]) {
+                    Some(a) if words.len() > 1 => (a, &words[1..]),
+                    _ => (parse_angle_unit(words[words.len() - 1]).or_else(|| (words.len() == 1).then(|| parse_angle(words[0])).flatten()).ok_or_else(bad)?, &words[..words.len() - 1]),
+                };
+                let [x, y, z] = match axis {
+                    [] => [0.0, 0.0, 1.0],
+                    [w] => match w.to_ascii_lowercase().as_str() {
+                        "x" => [1.0, 0.0, 0.0],
+                        "y" => [0.0, 1.0, 0.0],
+                        "z" => [0.0, 0.0, 1.0],
+                        _ => return Err(bad()),
+                    },
+                    [a, b, c] => {
+                        let n = |w: &str| w.parse::<f32>().ok().filter(|v| v.is_finite()).ok_or_else(bad);
+                        [n(a)?, n(b)?, n(c)?]
+                    }
+                    _ => return Err(bad()),
+                };
+                // a turn around z stays in the plane
+                if x == 0.0 && y == 0.0 && z > 0.0 { Ok(TransformFn::Rotate(angle)) } else { Ok(TransformFn::Rotate3d { x, y, z, degrees: angle }) }
+            }
+            Single::Scale => {
+                if words.len() > 3 {
+                    return Err(bad());
+                }
+                let number = |w: &str| match w.strip_suffix('%') {
+                    Some(p) => p.trim().parse::<f32>().ok().map(|v| v / 100.0),
+                    None => w.parse::<f32>().ok(),
+                }
+                .filter(|v| v.is_finite())
+                .ok_or_else(bad);
+                let x = number(words[0])?;
+                let y = words.get(1).map_or(Ok(x), |w| number(w))?;
+                match words.get(2) {
+                    Some(w) if number(w)? != 1.0 => Ok(TransformFn::Scale3d(x, y, number(w)?)),
+                    _ => Ok(TransformFn::Scale(x, y)),
+                }
             }
         }
-        translate(&mut m, -ox, -oy);
-        m
     }
 }
 
@@ -605,6 +727,12 @@ fn split_functions(s: &str) -> Vec<&str> {
         out.push(s[start..].trim());
     }
     out
+}
+
+/// [`parse_angle`] for a value with a unit only (`45deg`, not `45`).
+fn parse_angle_unit(s: &str) -> Option<f32> {
+    let lower = s.to_ascii_lowercase();
+    ["deg", "grad", "rad", "turn"].iter().any(|u| lower.ends_with(u)).then(|| parse_angle(&lower)).flatten()
 }
 
 /// `45deg`, `0.5turn`, `1.57rad`, `50grad`, or a plain number (degrees). Result in degrees.
@@ -706,8 +834,82 @@ pub struct PaintStyle {
     /// `None` for nearly every node, and boxed so that their styles stay small.
     pub transform: Option<Box<NodeTransform>>,
     /// `filter`, `backdrop-filter`, `mix-blend-mode`, `mask-image`,
-    /// `clip-path` and `will-change`. `None` for nearly every node.
+    /// `clip-path`, `will-change` and `isolation`. `None` for nearly every node.
     pub effects: Option<Box<NodeEffects>>,
+    /// `object-fit` and `object-position`: how an image's picture fills
+    /// its box. `None` when neither is set.
+    pub object: Option<Box<ObjectPlace>>,
+}
+
+/// CSS `object-fit`: how a picture fills its box.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ObjectFit {
+    /// Stretched to the box.
+    Fill,
+    /// As large as fits, aspect kept.
+    Contain,
+    /// Covers the box, aspect kept; what is outside is cut.
+    Cover,
+    /// The natural size.
+    None,
+    /// `None` or `Contain`, the smaller.
+    ScaleDown,
+}
+
+impl ObjectFit {
+    /// From its name; `None` for a name that is not a fit.
+    pub fn parse(s: &str) -> Option<ObjectFit> {
+        Some(match s {
+            "fill" => ObjectFit::Fill,
+            "contain" => ObjectFit::Contain,
+            "cover" => ObjectFit::Cover,
+            "none" => ObjectFit::None,
+            "scale-down" => ObjectFit::ScaleDown,
+            _ => return None,
+        })
+    }
+
+    /// The size of a picture of the natural size `natural` (width, height)
+    /// in a box of the size `room`.
+    pub fn size(self, natural: (f32, f32), room: (f32, f32)) -> (f32, f32) {
+        let (nw, nh) = natural;
+        if nw <= 0.0 || nh <= 0.0 {
+            return room;
+        }
+        let (sx, sy) = (room.0 / nw, room.1 / nh);
+        match self {
+            ObjectFit::Fill => room,
+            ObjectFit::Contain => (nw * sx.min(sy), nh * sx.min(sy)),
+            ObjectFit::Cover => (nw * sx.max(sy), nh * sx.max(sy)),
+            ObjectFit::None => natural,
+            ObjectFit::ScaleDown => {
+                let k = sx.min(sy).min(1.0);
+                (nw * k, nh * k)
+            }
+        }
+    }
+}
+
+/// `object-fit` and `object-position` of a node that sets one.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ObjectPlace {
+    /// `None`: not set (an image uses its `fit` attribute).
+    pub fit: Option<ObjectFit>,
+    /// `object-position`: x and y. A percentage lines up that point of the
+    /// picture with that point of the box, as in `background-position`.
+    pub position: [crate::effects::Len; 2],
+}
+
+impl ObjectPlace {
+    pub const DEFAULT: ObjectPlace = ObjectPlace { fit: None, position: [crate::effects::Len::HALF, crate::effects::Len::HALF] };
+
+    /// Where a picture of the size `size` goes in the box `room` (x, y,
+    /// width, height): its top left corner.
+    pub fn place(&self, size: (f32, f32), room: [f32; 4]) -> (f32, f32) {
+        let [x, y, w, h] = room;
+        let at = |l: crate::effects::Len, free: f32| l.px + l.percent * free / 100.0;
+        (x + at(self.position[0], w - size.0), y + at(self.position[1], h - size.1))
+    }
 }
 
 /// The transform of one node: the function list and the point it turns and
@@ -716,6 +918,9 @@ pub struct PaintStyle {
 #[derive(Clone, Debug, PartialEq)]
 pub struct NodeTransform {
     pub list: TransformList,
+    /// CSS `translate`, `rotate` and `scale` (see [`Single`]), applied in
+    /// this order before `list`. `TransformFn::None`: not set.
+    pub single: [TransformFn; 3],
     pub origin: TransformOrigin,
     /// CSS `perspective`: the distance of the eye for the node's children.
     /// 0 = none.
@@ -732,7 +937,7 @@ pub struct NodeTransform {
 
 impl Default for NodeTransform {
     fn default() -> Self {
-        NodeTransform { list: TransformList::default(), origin: TransformOrigin::CENTER, perspective: 0.0, perspective_origin: TransformOrigin::CENTER, preserve_3d: false, backface_hidden: false }
+        NodeTransform { list: TransformList::default(), single: [TransformFn::None; 3], origin: TransformOrigin::CENTER, perspective: 0.0, perspective_origin: TransformOrigin::CENTER, preserve_3d: false, backface_hidden: false }
     }
 }
 
@@ -744,18 +949,35 @@ impl NodeTransform {
 
     /// Nothing is set: the node needs no `NodeTransform`.
     pub fn is_none(&self) -> bool {
-        self.list.is_none() && self.perspective <= 0.0 && !self.preserve_3d && !self.backface_hidden
+        !self.moves() && self.perspective <= 0.0 && !self.preserve_3d && !self.backface_hidden
+    }
+
+    /// A function is set: `transform`, `translate`, `rotate` or `scale`.
+    pub fn moves(&self) -> bool {
+        !self.list.is_none() || self.single != [TransformFn::None; 3]
+    }
+
+    /// True when a function can move things out of the plane: the node is
+    /// drawn through a 4x4 matrix.
+    pub fn is_3d(&self) -> bool {
+        self.list.is_3d() || self.single.iter().any(TransformFn::is_3d)
+    }
+
+    /// All functions in the order they apply: `translate`, `rotate`,
+    /// `scale`, then the `transform` list (the first is the outermost).
+    pub fn functions(&self) -> impl Iterator<Item = &TransformFn> + Clone {
+        self.single.iter().filter(|f| **f != TransformFn::None).chain(self.list.used())
     }
 
     /// The matrix for a node with the border box `x, y, width, height` (see [`TransformList::matrix`]).
     pub fn matrix(&self, rect: [f32; 4]) -> [f32; 6] {
-        self.list.matrix(&self.origin, rect)
+        matrix_of(self.functions(), &self.origin, rect)
     }
 
     /// The 4x4 matrix for a node with the border box `x, y, width, height`
     /// (see [`TransformList::matrix3d`]).
     pub fn matrix3d(&self, rect: [f32; 4]) -> m3::Mat4 {
-        self.list.matrix3d(&self.origin, rect)
+        matrix3d_of(self.functions(), &self.origin, rect)
     }
 
     /// The matrix of the node's `perspective` for its children: the eye is
@@ -789,6 +1011,7 @@ impl PaintStyle {
             && self.clip == other.clip
             && self.deco == other.deco
             && shape(self) == shape(other)
+            && self.object == other.object
     }
 
     /// The effects, made empty when the node has none (for an animation
@@ -861,6 +1084,31 @@ impl PaintStyle {
             }
             None if list.is_none() => {}
             None => self.transform = Some(Box::new(NodeTransform::of(list))),
+        }
+    }
+
+    /// The function of `translate`, `rotate` or `scale` (`TransformFn::None`
+    /// when it is not set).
+    pub fn single_transform(&self, which: Single) -> TransformFn {
+        self.transform.as_ref().map_or(TransformFn::None, |t| t.single[which as usize])
+    }
+
+    /// Set `translate`, `rotate` or `scale` and keep the rest, as
+    /// [`PaintStyle::set_transform_list`] does.
+    pub fn set_single_transform(&mut self, which: Single, f: TransformFn) {
+        match &mut self.transform {
+            Some(t) => {
+                t.single[which as usize] = f;
+                if t.is_none() {
+                    self.transform = None;
+                }
+            }
+            None if f == TransformFn::None => {}
+            None => {
+                let mut t = NodeTransform::default();
+                t.single[which as usize] = f;
+                self.transform = Some(Box::new(t));
+            }
         }
     }
 }
@@ -1185,6 +1433,9 @@ fn color(v: &Value, current: u32) -> u32 {
     match v {
         Value::Color(c) => *c,
         Value::Atom(a::CURRENTCOLOR) => current,
+        // a color that reads the node: `light-dark()`, `rgb(from currentColor ...)`
+        // (see `crate::types::coerce`; the scheme is in the context)
+        Value::String(s) => crate::color::with_current(current, || crate::value::parse_color(s)).unwrap_or(0),
         _ => 0,
     }
 }
@@ -1262,9 +1513,12 @@ pub struct TextRare {
     /// `caret-color`, used when [`TextRare::CARET`] is set (else the text
     /// color: `auto` and `currentcolor`). Transparent hides the caret.
     pub caret_color: u32,
-    /// The `TextRare::NO_*`, `BALANCE` and `CARET` bits (`hyphens`, `text-wrap`,
-    /// `font-variant-ligatures`).
+    /// The `TextRare::NO_*`, `BALANCE`, `CARET`, `SCHEME_*` and `ACCENT`
+    /// bits (`hyphens`, `text-wrap`, `font-variant-ligatures`,
+    /// `color-scheme`, `accent-color`).
     pub flags: u8,
+    /// `accent-color`, used when [`TextRare::ACCENT`] is set (else `auto`).
+    pub accent_color: u32,
 }
 
 impl TextRare {
@@ -1276,6 +1530,27 @@ impl TextRare {
     pub const NO_LIGATURES: u8 = 4;
     /// `caret-color` is a color of its own (`caret_color`).
     pub const CARET: u8 = 8;
+    /// `color-scheme` names `light`.
+    pub const SCHEME_LIGHT: u8 = 16;
+    /// `color-scheme` names `dark`.
+    pub const SCHEME_DARK: u8 = 32;
+    /// `accent-color` is a color (`accent_color`), not `auto`.
+    pub const ACCENT: u8 = 64;
+
+    /// The used color scheme is dark: `color-scheme` names only `dark`, or
+    /// names both or none (`normal`) and the app's scheme is dark.
+    pub fn dark(&self, app_dark: bool) -> bool {
+        match (self.flags & Self::SCHEME_LIGHT != 0, self.flags & Self::SCHEME_DARK != 0) {
+            (true, false) => false,
+            (false, true) => true,
+            _ => app_dark,
+        }
+    }
+
+    /// `accent-color`; None: `auto`.
+    pub fn accent(&self) -> Option<u32> {
+        (self.flags & Self::ACCENT != 0).then_some(self.accent_color)
+    }
 
     /// The caret color for text of the color `text`.
     pub fn caret(&self, text: u32) -> u32 {
@@ -1417,40 +1692,46 @@ impl TextStyle {
 
     // `bits`:
     /// text-decoration-line (three bits).
-    pub const UNDERLINE: u16 = 1;
-    pub const OVERLINE: u16 = 2;
-    pub const LINE_THROUGH: u16 = 4;
-    pub const DECORATION: u16 = 7;
+    pub const UNDERLINE: u32 = 1;
+    pub const OVERLINE: u32 = 2;
+    pub const LINE_THROUGH: u32 = 4;
+    pub const DECORATION: u32 = 7;
     /// text-decoration-style, in the three bits from [`TextStyle::DECORATION_STYLE_SHIFT`]:
     /// 0 solid, 1 double, 2 dotted, 3 dashed, 4 wavy.
-    pub const DECORATION_STYLE_SHIFT: u16 = 3;
+    pub const DECORATION_STYLE_SHIFT: u32 = 3;
     /// text-transform, in the two bits from [`TextStyle::TRANSFORM_SHIFT`]:
     /// 0 none, 1 uppercase, 2 lowercase, 3 capitalize.
-    pub const TRANSFORM_SHIFT: u16 = 6;
-    pub const TRANSFORM: u16 = 3 << 6;
+    pub const TRANSFORM_SHIFT: u32 = 6;
+    pub const TRANSFORM: u32 = 3 << 6;
     /// word-break: break-all.
-    pub const BREAK_ALL: u16 = 1 << 8;
+    pub const BREAK_ALL: u32 = 1 << 8;
     /// word-break: keep-all.
-    pub const KEEP_ALL: u16 = 1 << 9;
+    pub const KEEP_ALL: u32 = 1 << 9;
     /// overflow-wrap: normal (a word that is too wide is not cut).
-    pub const KEEP_WORDS: u16 = 1 << 10;
+    pub const KEEP_WORDS: u32 = 1 << 10;
     /// white-space: break-spaces.
-    pub const BREAK_SPACES: u16 = 1 << 11;
+    pub const BREAK_SPACES: u32 = 1 << 11;
     /// font-variant-numeric: tabular-nums.
-    pub const TABULAR: u16 = 1 << 12;
+    pub const TABULAR: u32 = 1 << 12;
     /// text-overflow: ellipsis. Not inherited.
-    pub const ELLIPSIS: u16 = 1 << 13;
+    pub const ELLIPSIS: u32 = 1 << 13;
     /// `indent` is a percentage of the text's width.
-    pub const INDENT_PERCENT: u16 = 1 << 14;
+    pub const INDENT_PERCENT: u32 = 1 << 14;
+    /// `image-rendering: pixelated` or `crisp-edges`: pictures are scaled
+    /// with the nearest pixel, not filtered.
+    pub const PIXELATED: u32 = 1 << 15;
+    /// `appearance: none`: the node's widget parts are not drawn (see
+    /// `is_look_part`). Not inherited: only the children read it.
+    pub const BARE: u32 = 1 << 16;
     /// The bits that change how text is laid out (the others only how it is drawn).
-    pub const LAYOUT_BITS: u16 = Self::TRANSFORM | Self::BREAK_ALL | Self::KEEP_ALL | Self::KEEP_WORDS | Self::BREAK_SPACES | Self::TABULAR | Self::ELLIPSIS | Self::INDENT_PERCENT;
+    pub const LAYOUT_BITS: u32 = Self::TRANSFORM | Self::BREAK_ALL | Self::KEEP_ALL | Self::KEEP_WORDS | Self::BREAK_SPACES | Self::TABULAR | Self::ELLIPSIS | Self::INDENT_PERCENT;
 
     /// text-decoration-style as its number (see [`TextStyle::DECORATION_STYLE_SHIFT`]).
     pub fn decoration_style(&self) -> u16 {
-        (self.bits >> Self::DECORATION_STYLE_SHIFT) & 7
+        ((self.bits >> Self::DECORATION_STYLE_SHIFT) & 7) as u16
     }
 
-    fn set_bits(&mut self, mask: u16, value: u16) {
+    fn set_bits(&mut self, mask: u32, value: u32) {
         self.bits = (self.bits & !mask) | (value & mask);
     }
 
@@ -1535,6 +1816,14 @@ pub fn compute_layered(ctx: &Context, node: NodeId, parent_text: &TextStyle, she
 /// `text` or `class`). An engine can learn from it which set values a style
 /// depends on, and share one style between nodes that differ only in others.
 pub fn compute_layered_own(ctx: &Context, node: NodeId, parent_text: &TextStyle, sheet: &[(Atom, Value)], env: &LenEnv, warnings: &mut Vec<String>, own: &mut dyn FnMut(Atom, bool)) -> ComputedStyle {
+    compute_layered_split(ctx, node, parent_text, sheet, sheet.len(), env, warnings, own)
+}
+
+/// [`compute_layered_own`] where `sheet[important..]` are the values of
+/// `!important` declarations: they win over the values set on the node
+/// itself (CSS: an `!important` rule beats the `style` attribute).
+#[allow(clippy::too_many_arguments)]
+pub fn compute_layered_split(ctx: &Context, node: NodeId, parent_text: &TextStyle, sheet: &[(Atom, Value)], important: usize, env: &LenEnv, warnings: &mut Vec<String>, own: &mut dyn FnMut(Atom, bool)) -> ComputedStyle {
     let base = ctx.type_info(node).map(|t| t.style_base.get_or_init(|| StyleBase::new(ctx, t)));
     let mut late = Late::default();
     let mut cs = match base {
@@ -1545,7 +1834,7 @@ pub fn compute_layered_own(ctx: &Context, node: NodeId, parent_text: &TextStyle,
         None => blank(*parent_text),
     };
     cs.text.bidi = UnicodeBidi::Normal;
-    cs.text.bits &= !TextStyle::ELLIPSIS;
+    cs.text.bits &= !(TextStyle::ELLIPSIS | TextStyle::BARE);
     cs.text.rise = 0.0;
     // (line-clamp is not inherited)
     if cs.text.rare != 0 && cs.text.rare().line_clamp != 0 {
@@ -1556,43 +1845,85 @@ pub fn compute_layered_own(ctx: &Context, node: NodeId, parent_text: &TextStyle,
     // browser's built-in stylesheet does.
     let inherited = base.map_or(&[][..], |b| &b.text);
     let set = ctx.node(node).map_or(&[][..], |n| &n.props);
-    // later values win: type defaults, then the sheet, then the node
-    let all = || inherited.iter().chain(sheet).chain(set);
-    // The font size and the text color first: `em` lengths and
-    // `currentColor` in the other values read them.
+    let (normal, over) = sheet.split_at(important.min(sheet.len()));
+    // later values win: type defaults, then the sheet, then the node, then
+    // the sheet's `!important` values
+    let all = || inherited.iter().chain(normal).chain(set).chain(over);
+    // The font size, the color scheme and the text color first: `em`
+    // lengths, `light-dark()` and `currentColor` in the other values read
+    // them. (The color and the accent color come after the scheme.)
     let is_root = env.rem.is_nan();
     let mut local = LenEnv::new(parent_text.font_size, if is_root { TextStyle::ROOT.font_size } else { env.rem }, env.viewport);
     local.container = env.container;
+    let (mut color, mut accent) = (None, None);
     // (a value of `Null` in the sheet is CSS `inherit` for a text property)
-    for (name, value) in all().filter(|(name, _)| matches!(*name, a::FONT_SIZE | a::COLOR)) {
-        match value {
-            Value::Null => inherit_text(&mut cs.text, parent_text, *name),
+    for (name, value) in all().filter(|(name, _)| matches!(*name, a::FONT_SIZE | a::COLOR | a::COLOR_SCHEME | a::ACCENT_COLOR)) {
+        match (*name, value) {
+            (a::COLOR, _) => color = Some(value),
+            (a::ACCENT_COLOR, _) => accent = Some(value),
+            (_, Value::Null) => inherit_text(&mut cs.text, parent_text, *name),
             _ => {
                 apply(ctx, &mut cs, &mut late, &local, *name, value);
             }
         }
     }
+    // the side of `light-dark()`: the node's `color-scheme`, else the app's
+    let rare = if cs.text.rare != 0 { Some(cs.text.rare()) } else { None };
+    local.dark = rare.map_or(env.dark, |r| r.dark(env.dark));
+    let mut cx = crate::color::ColorContext { current: cs.text.color, dark: local.dark, accent: rare.and_then(|r| r.accent()) };
+    let mut read = 0;
+    if let Some(value) = color {
+        read |= crate::color::with_context(cx, || match value {
+            Value::Null => inherit_text(&mut cs.text, parent_text, a::COLOR),
+            _ => _ = apply(ctx, &mut cs, &mut late, &local, a::COLOR, value),
+        })
+        .1;
+        cx.current = cs.text.color;
+    }
+    if let Some(value) = accent {
+        read |= crate::color::with_context(cx, || apply(ctx, &mut cs, &mut late, &local, a::ACCENT_COLOR, value)).1;
+        cx.accent = cs.text.rare().accent();
+    }
     local.em = cs.text.font_size;
     if is_root {
         local.rem = cs.text.font_size;
     }
-    let first = inherited.len() + sheet.len();
-    for (i, (name, value)) in all().enumerate() {
-        let used = match value {
-            _ if matches!(*name, a::FONT_SIZE | a::COLOR) => true,
-            Value::Null => {
-                inherit_text(&mut cs.text, parent_text, *name);
-                true
+    let first = inherited.len() + normal.len();
+    let last = first + set.len();
+    read |= crate::color::with_context(cx, || {
+        for (i, (name, value)) in all().enumerate() {
+            let used = match value {
+                _ if matches!(*name, a::FONT_SIZE | a::COLOR | a::COLOR_SCHEME | a::ACCENT_COLOR) => true,
+                Value::Null => {
+                    inherit_text(&mut cs.text, parent_text, *name);
+                    true
+                }
+                _ => apply(ctx, &mut cs, &mut late, &local, *name, value),
+            };
+            if (first..last).contains(&i) {
+                own(*name, used);
             }
-            _ => apply(ctx, &mut cs, &mut late, &local, *name, value),
-        };
-        if i >= first {
-            own(*name, used);
         }
+        // `appearance: none` on the widget above: its parts are not drawn,
+        // but its label (the node's own CSS draws the widget)
+        if parent_text.bits & TextStyle::BARE != 0 && is_look_part(ctx, node) {
+            cs.layout.display = L::Display::None;
+        }
+        finish(&mut cs, late, &local, warnings);
+    })
+    .1;
+    if read & crate::color::READ_SCHEME != 0 {
+        local.used.set(local.used.get() | LenEnv::SCHEME);
     }
-    finish(&mut cs, late, &local, warnings);
     env.used.set(env.used.get() | local.used.get());
     cs
+}
+
+/// A part of a widget (see `rf-widgets`) that is a piece of its look: not
+/// a label (its type name does not end with `-label`).
+fn is_look_part(ctx: &Context, node: NodeId) -> bool {
+    let Some(n) = ctx.node(node) else { return false };
+    !n.host.is_null() && n.get_set(a::PART).is_some() && ctx.type_info(node).and_then(|t| ctx.atom_name(t.name)).is_some_and(|name| !name.ends_with("-label"))
 }
 
 /// The text properties CSS `inherit` copies from the parent's computed
@@ -1674,7 +2005,7 @@ fn is_deco(name: Atom) -> bool {
 
 /// The effect properties (see `effects.rs`).
 fn is_effect(name: Atom) -> bool {
-    matches!(name, a::FILTER | a::BACKDROP_FILTER | a::MASK_IMAGE | a::MASK_SIZE | a::MASK_POSITION | a::MASK_REPEAT | a::CLIP_PATH | a::WILL_CHANGE | a::MIX_BLEND_MODE)
+    matches!(name, a::FILTER | a::BACKDROP_FILTER | a::MASK_IMAGE | a::MASK_SIZE | a::MASK_POSITION | a::MASK_REPEAT | a::CLIP_PATH | a::WILL_CHANGE | a::MIX_BLEND_MODE | a::ISOLATION)
 }
 
 impl StyleBase {
@@ -1691,7 +2022,7 @@ impl StyleBase {
                 a::COLOR | a::FONT_SIZE | a::FONT_WEIGHT | a::FONT_STYLE | a::FONT_FAMILY | a::LINE_HEIGHT | a::LETTER_SPACING | a::TEXT_ALIGN | a::DIRECTION | a::WHITE_SPACE | a::FONT_SMOOTH | a::TEXT_RENDERING | a::VISIBILITY
                 | a::TEXT_DECORATION_LINE | a::TEXT_DECORATION_STYLE | a::TEXT_DECORATION_COLOR | a::TEXT_DECORATION_THICKNESS | a::TEXT_TRANSFORM | a::WORD_BREAK | a::OVERFLOW_WRAP | a::TEXT_INDENT | a::FONT_VARIANT_NUMERIC | a::FONT_VARIATION_SETTINGS | a::FONT_FEATURE_SETTINGS
                 | a::WORD_SPACING | a::LINE_CLAMP | a::HYPHENS | a::TEXT_WRAP | a::FONT_VARIANT_LIGATURES
-                | a::PLACEHOLDER_COLOR | a::SELECTION_COLOR | a::SELECTION_BACKGROUND_COLOR | a::CARET_COLOR => {
+                | a::PLACEHOLDER_COLOR | a::SELECTION_COLOR | a::SELECTION_BACKGROUND_COLOR | a::CARET_COLOR | a::IMAGE_RENDERING => {
                     if declared {
                         text.push((p.name, p.default.clone()));
                     }
@@ -1702,7 +2033,9 @@ impl StyleBase {
                 // so do the longhands of margin, padding, gap and overflow:
                 // their defaults must not undo the shorthand of a type
                 a::MARGIN_TOP | a::MARGIN_RIGHT | a::MARGIN_BOTTOM | a::MARGIN_LEFT | a::PADDING_TOP | a::PADDING_RIGHT | a::PADDING_BOTTOM | a::PADDING_LEFT | a::ROW_GAP | a::COLUMN_GAP | a::OVERFLOW_X | a::OVERFLOW_Y => {}
-                a::TRANSFORM | a::TRANSFORM_ORIGIN | a::PERSPECTIVE | a::PERSPECTIVE_ORIGIN | a::TRANSFORM_STYLE | a::BACKFACE_VISIBILITY if !declared => {}
+                a::TRANSFORM | a::TRANSFORM_ORIGIN | a::PERSPECTIVE | a::PERSPECTIVE_ORIGIN | a::TRANSFORM_STYLE | a::BACKFACE_VISIBILITY | a::TRANSLATE | a::ROTATE | a::SCALE if !declared => {}
+                // set only where declared: an image without them uses its `fit`
+                a::OBJECT_FIT | a::OBJECT_POSITION if !declared => {}
                 // no gradient (the blank style has none): the default color,
                 // transparent, would be a gradient to transparent
                 a::BACKGROUND_GRADIENT_TO if !declared => {}
@@ -1779,7 +2112,7 @@ impl Logical {
 
 /// A style with nothing declared.
 fn blank(text: TextStyle) -> ComputedStyle {
-    let paint = PaintStyle { background: 0, gradient_to: 0, border_width: 0.0, border_color: 0, border_radius: 0.0, opacity: 1.0, clip: false, window_material: rf_util::Material::None, deco: None, transform: None, effects: None };
+    let paint = PaintStyle { background: 0, gradient_to: 0, border_width: 0.0, border_color: 0, border_radius: 0.0, opacity: 1.0, clip: false, window_material: rf_util::Material::None, deco: None, transform: None, effects: None, object: None };
     ComputedStyle { layout: L::Style::default(), paint, text, vertical_align: VerticalAlign::Baseline, scroll: ScrollStyle::default(), z_index: None, sticky: false, inline: false, column_rule: None, content_visibility: ContentVisibility::Visible }
 }
 
@@ -2020,8 +2353,13 @@ fn apply<'v>(ctx: &Context, cs: &mut ComputedStyle, late: &mut Late<'v>, env: &L
         a::OVERFLOW_X => late.overflow.0 = Some(overflow(atom(v()))),
         a::OVERFLOW_Y => late.overflow.1 = Some(overflow(atom(v()))),
         a::TRANSFORM => late.transform = Some(value),
+        a::OBJECT_FIT | a::OBJECT_POSITION => object_property(cs, late, name, value),
+        a::IMAGE_RENDERING => {
+            let near = matches!(value, Value::Atom(x) if *x == a::PIXELATED || *x == a::CRISP_EDGES);
+            cs.text.set_bits(TextStyle::PIXELATED, if near { TextStyle::PIXELATED } else { 0 });
+        }
         a::TRANSFORM_ORIGIN => late.origin = Some(value),
-        a::PERSPECTIVE | a::PERSPECTIVE_ORIGIN | a::TRANSFORM_STYLE | a::BACKFACE_VISIBILITY => space_property(late, name, value),
+        a::PERSPECTIVE | a::PERSPECTIVE_ORIGIN | a::TRANSFORM_STYLE | a::BACKFACE_VISIBILITY | a::TRANSLATE | a::ROTATE | a::SCALE => space_property(late, name, value),
         // effects: text values, read in `finish` (nearly never set)
         name if is_effect(name) => {
             if late.own.contains(&name) {
@@ -2029,7 +2367,8 @@ fn apply<'v>(ctx: &Context, cs: &mut ComputedStyle, late: &mut Late<'v>, env: &L
             }
             let set = match value {
                 Value::String(text) => !text.is_empty(),
-                Value::Atom(x) => *x != a::NORMAL,
+                // (`normal` blend, `auto` isolation: the defaults)
+                Value::Atom(x) => *x != a::NORMAL && *x != a::AUTO,
                 _ => false,
             };
             if set || late.effects.is_some() {
@@ -2068,7 +2407,7 @@ fn apply<'v>(ctx: &Context, cs: &mut ComputedStyle, late: &mut Late<'v>, env: &L
         a::BACKGROUND_GRADIENT_TO => {
             cs.paint.gradient_to = match color(value, current) {
                 // a transparent end is still a gradient (0 is none)
-                0 if matches!(value, Value::Color(_)) || matches!(value, Value::Atom(a::CURRENTCOLOR)) => GRADIENT_TO_CLEAR,
+                0 if matches!(value, Value::Color(_) | Value::String(_) | Value::Atom(a::CURRENTCOLOR)) => GRADIENT_TO_CLEAR,
                 c => c,
             }
         }
@@ -2243,6 +2582,33 @@ fn apply<'v>(ctx: &Context, cs: &mut ComputedStyle, late: &mut Late<'v>, env: &L
                 });
             }
         }
+        a::COLOR_SCHEME => {
+            let mut bits = 0;
+            for word in text().split_ascii_whitespace() {
+                bits |= match word {
+                    "light" => TextRare::SCHEME_LIGHT,
+                    "dark" => TextRare::SCHEME_DARK,
+                    _ => 0,
+                };
+            }
+            if bits != 0 || cs.text.rare != 0 {
+                cs.text.set_rare(|r| r.flags = r.flags & !(TextRare::SCHEME_LIGHT | TextRare::SCHEME_DARK) | bits);
+            }
+        }
+        a::ACCENT_COLOR => {
+            let own = match text().trim() {
+                t if t.eq_ignore_ascii_case("auto") || t.is_empty() => None,
+                t if t.eq_ignore_ascii_case("currentcolor") => Some(current),
+                t => crate::color::with_current(current, || crate::value::parse_color(t)),
+            };
+            if own.is_some() || cs.text.rare != 0 {
+                cs.text.set_rare(|r| {
+                    r.accent_color = own.unwrap_or(0);
+                    r.flags = if own.is_some() { r.flags | TextRare::ACCENT } else { r.flags & !TextRare::ACCENT };
+                });
+            }
+        }
+        a::APPEARANCE => cs.text.set_bits(TextStyle::BARE, if atom(v()) == a::NONE { TextStyle::BARE } else { 0 }),
         // `auto` and `currentColor` follow the text color when the caret is drawn
         a::CARET_COLOR => {
             let own = match value {
@@ -2558,8 +2924,9 @@ fn deco(set: &[(Atom, &Value)], env: &LenEnv, warnings: &mut Vec<String>) -> Opt
 }
 
 /// One of the 3D properties (`perspective`, `perspective-origin`,
-/// `transform-style`, `backface-visibility`). Kept out of `apply`: nearly
-/// no node sets one.
+/// `transform-style`, `backface-visibility`) or of the single transforms
+/// (`translate`, `rotate`, `scale`). Kept out of `apply`: nearly no node
+/// sets one.
 #[cold]
 fn space_property(late: &mut Late, name: Atom, value: &Value) {
     let text = value.as_str().unwrap_or_default().trim();
@@ -2575,7 +2942,50 @@ fn space_property(late: &mut Late, name: Atom, value: &Value) {
         },
         a::TRANSFORM_STYLE => space.preserve_3d = matches!(value, Value::Atom(x) if *x == a::PRESERVE_3D),
         a::BACKFACE_VISIBILITY => space.backface_hidden = matches!(value, Value::Atom(x) if *x == a::HIDDEN),
+        a::TRANSLATE | a::ROTATE | a::SCALE => {
+            let which = match name {
+                a::TRANSLATE => Single::Translate,
+                a::ROTATE => Single::Rotate,
+                _ => Single::Scale,
+            };
+            match which.parse(text) {
+                Ok(f) => space.single[which as usize] = f,
+                Err(e) => late.space_warnings.push(e),
+            }
+        }
         _ => {}
+    }
+}
+
+/// `object-fit` or `object-position`. Kept out of `apply`: nearly no
+/// node sets one.
+#[cold]
+fn object_property(cs: &mut ComputedStyle, late: &mut Late, name: Atom, value: &Value) {
+    let o = cs.paint.object.get_or_insert_with(|| Box::new(ObjectPlace::DEFAULT));
+    if name == a::OBJECT_FIT {
+        o.fit = match value {
+            Value::Atom(x) => Some(match *x {
+                a::CONTAIN => ObjectFit::Contain,
+                a::COVER => ObjectFit::Cover,
+                a::NONE => ObjectFit::None,
+                a::SCALE_DOWN => ObjectFit::ScaleDown,
+                _ => ObjectFit::Fill,
+            }),
+            _ => None,
+        };
+    } else {
+        let text = value.as_str().unwrap_or_default().trim().to_ascii_lowercase();
+        if text.is_empty() {
+            o.position = ObjectPlace::DEFAULT.position;
+        } else {
+            match crate::deco::parse_position(&text) {
+                Some((x, y)) => o.position = [x, y],
+                None => late.space_warnings.push(format!("object-position: '{text}' is not one or two of left, center, right, top, bottom, a length or a percentage")),
+            }
+        }
+    }
+    if **o == ObjectPlace::DEFAULT {
+        cs.paint.object = None;
     }
 }
 
@@ -2634,6 +3044,7 @@ fn effects(set: &[(Atom, &Value)], warnings: &mut Vec<String>) -> Option<Box<Nod
                     e.blend = blend_of(*x);
                 }
             }
+            a::ISOLATION => e.isolate = matches!(value, Value::Atom(x) if *x == a::ISOLATE),
             _ => {}
         }
     }

@@ -29,12 +29,24 @@ unsafe extern "C" {
     /// frame. The first pass or copy after a submit starts a new list of
     /// commands.
     fn rf_gpu_begin(view: u32, load: u32, r: f32, g: f32, b: f32, a: f32);
+    /// Start a render pass of the 3D pipeline: it clears `color` to the
+    /// color and `depth` to 1 (far). With a `resolve` view (not 0) the
+    /// samples of `color` are averaged into it at the end and `color` is
+    /// not kept; else `color` is kept. The depth is never kept.
+    fn rf_gpu_begin_3d(color: u32, resolve: u32, depth: u32, r: f32, g: f32, b: f32, a: f32);
     fn rf_gpu_set_pipeline(pipeline: u32);
     /// `offset` is the dynamic offset of the group's one dynamic buffer;
     /// `NO_OFFSET` for a group without one.
     fn rf_gpu_set_bind_group(index: u32, group: u32, offset: u32);
     fn rf_gpu_set_vertex_buffer(slot: u32, buffer: u32);
     fn rf_gpu_draw(vertices: u32, instances: u32, first_instance: u32);
+    /// Read 32-bit indices from `buffer`, from `offset` bytes on.
+    fn rf_gpu_set_index_buffer(buffer: u32, offset: u32);
+    /// Draw `count` indices (one instance).
+    fn rf_gpu_draw_indexed(count: u32);
+    /// A line in the browser's console: `level` 0 is a note, 1 a warning,
+    /// 2 an error (the import of rf-platform's `web::log`).
+    fn rf_web_log(level: u32, text: *const u8, len: usize);
     /// End the render pass.
     fn rf_gpu_end();
     /// Copy `width x height` texels at (`x`, `y`) of one texture to (`to_x`,
@@ -69,6 +81,7 @@ pub const KIND_BUFFER: u32 = 8;
 // `GPUBufferUsage`, `GPUTextureUsage` and `GPUShaderStage` flags.
 pub const BUFFER_MAP_READ: u32 = 1;
 pub const BUFFER_COPY_DST: u32 = 8;
+pub const BUFFER_INDEX: u32 = 16;
 pub const BUFFER_VERTEX: u32 = 32;
 pub const BUFFER_UNIFORM: u32 = 64;
 pub const BUFFER_STORAGE: u32 = 128;
@@ -159,6 +172,20 @@ pub fn canvas_transparent(on: bool) {
 pub fn begin(view: u32, clear: Option<[f32; 4]>) {
     let c = clear.unwrap_or_default();
     unsafe { rf_gpu_begin(view, clear.is_none() as u32, c[0], c[1], c[2], c[3]) }
+}
+/// Start a pass of the 3D pipeline (see `rf_gpu_begin_3d`).
+pub fn begin_3d(color: u32, resolve: u32, depth: u32, clear: [f32; 4]) {
+    unsafe { rf_gpu_begin_3d(color, resolve, depth, clear[0], clear[1], clear[2], clear[3]) }
+}
+pub fn set_index_buffer(buffer: u32, offset: u32) {
+    unsafe { rf_gpu_set_index_buffer(buffer, offset) }
+}
+pub fn draw_indexed(count: u32) {
+    unsafe { rf_gpu_draw_indexed(count) }
+}
+/// A line in the browser's console: 0 a note, 1 a warning, 2 an error.
+pub fn log(level: u32, text: &str) {
+    unsafe { rf_web_log(level, text.as_ptr(), text.len()) }
 }
 pub fn set_pipeline(pipeline: u32) {
     unsafe { rf_gpu_set_pipeline(pipeline) }

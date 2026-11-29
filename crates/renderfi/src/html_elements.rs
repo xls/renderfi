@@ -207,6 +207,8 @@ impl Ui {
                 "selected" => self.ctx.set(node, atoms::SELECTED, truth()),
                 "checked" if v != "mixed" => self.ctx.set(node, atoms::CHECKED, truth()),
                 "level" => self.ctx.set(node, atoms::LEVEL, v.as_str()),
+                "setsize" => self.ctx.set(node, atoms::SET_SIZE, v.as_str()),
+                "posinset" => self.ctx.set(node, atoms::POS_IN_SET, v.as_str()),
                 "modal" => self.ctx.set(node, atoms::MODAL, truth()),
                 // a live region is a status (polite) or an alert (assertive)
                 "live" if v == "polite" || v == "assertive" => match self.ctx.get_set(node, atoms::ROLE) {

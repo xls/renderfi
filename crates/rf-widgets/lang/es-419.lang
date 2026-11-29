@@ -1,0 +1,8 @@
+# rf-widgets: the words of the widgets in Spanish (Latin America: es-MX, es-AR...) (es-419).
+#
+# Only the keys that differ from es.lang are here; the others come
+# from es.lang, then from English (en.lang).
+
+rf.code.add-next-match = Agregar siguiente coincidencia
+rf.code.add-caret-above = Agregar cursor arriba
+rf.code.add-caret-below = Agregar cursor debajo

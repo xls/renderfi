@@ -1,0 +1,302 @@
+
+1
+.|,|%|+|-|E|∞|NaN|‰|||~
+
+
+
+
+#,##0%
+
+¤#,##0.00
+¤ #,##0.00
+
+¤#,##0.00
+¤ #,##0.00
+3:other=0 K|4:other=00 k|5:other=000 k|6:other=0 M|7:other=00 M|8:other=000 M|9:other=0000 M|10:other=00 mil M|11:other=000 mil M|12:other=0 B|13:other=00 B|14:other=000 B
+
+3:other=¤0 K|4:other=¤00 k|5:other=¤000 k|6:other=¤0 M|7:other=¤00 M|8:other=¤000 M|9:other=¤0000 M|10:other=¤00 mil M|11:other=¤000 mil M|12:other=¤0 B|13:other=¤00 B|14:other=¤000 B
+
+
+
+
+
+
+
+D|L|M|M|J|V|S
+
+
+
+
+
+
+D|L|M|M|J|V|S
+
+a.m.|p.m.
+^
+^
+a.C.|d.C.
+
+a.C.|d.C.
+
+
+
+
+h:mm:ss a zzzz
+h:mm:ss a z
+h:mm:ss a
+h:mm a
+
+
+
+
+
+
+
+
+d=d|E=ccc|Ed=E d|Eh=E h a|Ehm=E, h:mm a|EHm=E, HH:mm|Ehms=E, h:mm:ss a|EHms=E, HH:mm:ss|Gy=y G|GyM=M/y G|GyMd=d/M/y G|GyMEd=E, d/M/y G|GyMMM=MMM y G|GyMMMd=d 'de' MMM 'de' y G|GyMMMEd=E, d MMM y G|GyMMMM=MMMM 'de' y G|GyMMMMd=d 'de' MMMM 'de' y G|GyMMMMEd=E, d 'de' MMMM 'de' y G|h=h a|H=HH|hm=h:mm a|Hm=HH:mm|hms=h:mm:ss a|Hms=HH:mm:ss|hmsv=h:mm:ss a v|Hmsv=HH:mm:ss v|hmsvvvv=h:mm:ss a (vvvv)|Hmsvvvv=HH:mm:ss vvvv|hmv=h:mm a v|Hmv=HH:mm v|hv=h a v|Hv=H 'h' v|M=L|Md=d/M|MEd=E, d/M|MMd=d/M|MMdd=d/M|MMM=LLL|MMMd=d MMM|MMMdd=dd-MMM|MMMEd=E, d MMM|MMMMd=d 'de' MMMM|MMMMEd=E, d 'de' MMMM|ms=mm:ss|y=y|yM=M/y|yMd=d/M/y|yMEd=E d/M/y|yMM=M/y|yMMM=MMM y|yMMMd=d MMM y|yMMMEd=E, d MMM y|yMMMM=MMMM 'de' y|yMMMMd=d 'de' MMMM 'de' y|yMMMMEd=EEE, d 'de' MMMM 'de' y|yQQQ=QQQ 'de' y|yQQQQ=QQQQ 'de' y
+d:d=d–d|h:a=h a – h a|h:h=h–h a|H:H=H–H|hm:a=h:mm a – h:mm a|hm:h=h:mm – h:mm a|hm:m=h:mm – h:mm a|Hm:H=H:mm–H:mm|Hm:m=H:mm–H:mm|hmv:a=h:mm a – h:mm a v|hmv:h=h:mm–h:mm a v|hmv:m=h:mm–h:mm a v|Hmv:H=H:mm–H:mm v|Hmv:m=H:mm–H:mm v|M:M=M–M|Md:d=d/M–d/M|Md:M=d/M–d/M|MEd:d=E, d/M–E, d/M|MEd:M=E, d/M–E, d/M|MMM:M=MMM–MMM|MMMd:d=d – d 'de' MMM|MMMd:M=d 'de' MMM – d 'de' MMM|MMMEd:d=E, d 'de' MMM – E, d 'de' MMM|MMMEd:M=E, d 'de' MMM – E, d 'de' MMM|MMMMd:d=d–d 'de' MMMM|MMMMd:M=d 'de' MMMM – d 'de' MMMM|y:y=y–y|yM:M=M/y–M/y|yM:y=M/y–M/y|yMd:d=d/M/y–d/M/y|yMd:M=d/M/y–d/M/y|yMd:y=d/M/y–d/M/y|yMEd:d=E, d/M/y–E, d/M/y|yMEd:M=E, d/M/y–E, d/M/y|yMEd:y=E, d/M/y–E, d/M/y|yMMM:M=MMM–MMM y|yMMM:y=MMM 'de' y – MMM 'de' y|yMMMd:d=d – d 'de' MMM 'de' y|yMMMd:M=d 'de' MMM – d 'de' MMM 'de' y|yMMMd:y=d 'de' MMM 'de' y – d 'de' MMM 'de' y|yMMMEd:d=E, d 'de' MMM – E, d 'de' MMM 'de' y|yMMMEd:M=E, d 'de' MMM – E, d 'de' MMM 'de' y|yMMMEd:y=E, d 'de' MMM 'de' y – E, d 'de' MMM 'de' y|yMMMM:M=MMMM–MMMM 'de' y|yMMMM:y=MMMM 'de' y–MMMM 'de' y|yMMMMd:d=d–d 'de' MMMM 'de' y|yMMMMd:M=d 'de' MMMM – d 'de' MMMM 'de' y|yMMMMd:y=d 'de' MMMM 'de' y – d 'de' MMMM 'de' y
+
+
+
+
+hora universal coordinada|||UTC||
+
+|hora estándar de Irlanda||||
+
+
+
+
+
+
+
+
+
+
+narrow=$|name=dólar estadounidense|one=dólar estadounidense|other=dólares estadounidenses
+narrow=€|name=euro|one=euro|other=euros
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+narrow=E£|name=libra egipcia|one=libra egipcia|other=libras egipcias
+
+
+
+
+
+
+
+narrow=฿|name=baht tailandes|one=baht tailandes|other=bahts tailandeses
+
+
+
+
+
+
+
+other={0} byte
+
+
+
+
+
+
+
+
+one={0} d.|other={0} dd.|per={0}/d.
+one={0}d.|other={0}dd.|per={0}/d.
+
+
+
+
+
+
+one={0} onza fluida|other={0} onzas fluidas
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+other={0}mi esc.
+
+
+other={0}ml
+
+
+
+
+
+
+
+
+
+
+one={0} m.|other={0} mm.|per={0}/m.
+one={0}m.|other={0}mm.|per={0}/m.
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+one={0} sem.|other={0} sems.|per={0}/sem.
+one={0}sem.|other={0}sems.|per={0}/sem.
+
+
+
+
+one={0} a.|other={0} aa.|per={0}/a.
+one={0}a.|other={0}aa.|per={0}/a.
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+-1=sem. pas.|0=esta sem.|1=próx. sem.|f.other=dentro de {0} sem.|p.other=hace {0} sem.
+^
+
+^
+^
+
+
+
+
+
+
+
+
+
+hora del meridiano de Greenwich|||||
+hora estándar de Europa central|hora de verano de Europa central|hora de Europa central|||
+hora estándar de Europa del Este|hora de verano de Europa del Este|hora de Europa del Este|||
+hora estándar de Europa del Oeste|hora de verano de Europa del Oeste|hora de Europa del Oeste|||
+
+
+hora estándar de la montaña|hora de verano de la montaña|hora de la montaña|||
+
+
+
+
+
+
+
+
+hora de India|||||
+
+
+
+
+
+
+
+
+
+
+
+

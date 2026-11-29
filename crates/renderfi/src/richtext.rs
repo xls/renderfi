@@ -154,6 +154,9 @@ impl Ui {
     /// (`text/plain;charset=utf-8` and `text/html`).
     pub fn copy_selection(&self) -> Option<Clip> {
         if self.input.edit.is_none() {
+            if let Some(host) = self.rich_focused() {
+                return self.rich_clip(host);
+            }
             return self.unedited_clip();
         }
         let (n, a, b) = self.selection().filter(|&(n, a, b)| a < b && !self.is_password(n))?;

@@ -46,7 +46,7 @@ pub(crate) fn register(ctx: &mut Context) -> Result<(), Error> {
         vec![s("orientation", "'horizontal' (a row, the default) or 'vertical' (a column)."), s("on-change", "Action name sent when a button of a group gets checked (target: the button).")])?;
     add_type(ctx, "toolbar-separator", "box", "A line between groups of toolbar items.", &[("role", "separator"), ("flex-shrink", "0"), ("pointer-events", "none")], vec![])?;
     add_type(ctx, "toolbar-overflow", "box", "The » button of a toolbar: it lists the items that do not fit. Made by the widget.",
-        &[("role", "button"), ("label", "More"), ("on-click", action::TOOLBAR_MORE), ("cursor", "pointer"), ("display", "none"), ("flex-shrink", "0"),
+        &[("role", "button"), ("label", "More"), ("label-key", "rf.more"), ("on-click", action::TOOLBAR_MORE), ("cursor", "pointer"), ("display", "none"), ("flex-shrink", "0"),
           ("justify-content", "center"), ("align-items", "center")], vec![])?;
     Ok(())
 }

@@ -449,6 +449,7 @@ fn longhands(name: &str) -> Option<Vec<String>> {
         "background" => list(&["background-color", "background-image", "background-size", "background-position", "background-repeat", "background-gradient-to", "background-origin", "background-clip"]),
         "font" => list(&["font-style", "font-weight", "font-size", "line-height", "font-family"]),
         "list-style" => list(&["list-style-type"]),
+        "mask" => list(&["mask-image", "mask-position", "mask-size", "mask-repeat"]),
         "columns" => list(&["column-width", "column-count"]),
         "container" => list(&["container-name", "container-type"]),
         "column-rule" => list(&["column-rule-width", "column-rule-style", "column-rule-color"]),
@@ -469,6 +470,17 @@ fn alias(name: &str) -> Option<&'static str> {
         // (the old name)
         "word-wrap" => "overflow-wrap",
         "-webkit-line-clamp" => "line-clamp",
+        // (the `-webkit-` names that web CSS still writes for a standard property)
+        "-webkit-background-clip" => "background-clip",
+        "-webkit-backdrop-filter" => "backdrop-filter",
+        "-webkit-mask-image" => "mask-image",
+        "-webkit-mask-size" => "mask-size",
+        "-webkit-mask-position" => "mask-position",
+        "-webkit-mask-repeat" => "mask-repeat",
+        "-webkit-user-select" => "user-select",
+        "-webkit-appearance" => "appearance",
+        // (it fills the glyphs: renderfi takes it as the text color)
+        "-webkit-text-fill-color" => "color",
         // (the web's names of renderfi's `font-smooth`; `expand` maps the values)
         "font-smoothing" | "-webkit-font-smoothing" | "-moz-osx-font-smoothing" => "font-smooth",
         _ => return None,
@@ -508,6 +520,18 @@ fn auto_flow_value(value: &str) -> Option<String> {
 /// the block directions are top and bottom.
 pub fn expand(name: &str, value: &str, out: &mut dyn FnMut(&str, String)) -> Expanded {
     let value = value.trim();
+    if name == "-webkit-mask" {
+        return expand("mask", value, out);
+    }
+    // the old box of `-webkit-line-clamp`: `display: -webkit-box` with
+    // `-webkit-box-orient: vertical` is a block that `line-clamp` cuts
+    if name == "-webkit-box-orient" {
+        return Expanded::Yes;
+    }
+    if name == "display" && (value.eq_ignore_ascii_case("-webkit-box") || value.eq_ignore_ascii_case("-webkit-inline-box")) {
+        out(name, if value.eq_ignore_ascii_case("-webkit-box") { "block" } else { "inline-block" }.to_string());
+        return Expanded::Yes;
+    }
     if let Some(to) = alias(name) {
         out(to, if to == "font-smooth" { smoothing_value(value) } else { value.to_string() });
         return Expanded::Yes;
@@ -547,7 +571,7 @@ pub fn expand(name: &str, value: &str, out: &mut dyn FnMut(&str, String)) -> Exp
     let Some(names) = longhands(name) else { return Expanded::No };
     // the keywords every property takes go to every longhand, and so
     // does a value that still waits for the shorthand above this one
-    if matches!(value, "inherit" | "initial" | "unset" | "revert") || value.starts_with(PENDING) {
+    if crate::css_wide(value).is_some() || value.starts_with(PENDING) {
         for n in &names {
             out(n, value.to_string());
         }
@@ -601,6 +625,20 @@ fn split(name: &str, value: &str, names: &[String], out: &mut dyn FnMut(&str, St
                 None if name == "outline" => set(2, "transparent"),
                 None => {}
             }
+        }
+        // one layer: a picture, a place (`/` a size) and a repeat, as in
+        // `background`; the mode and composite words are taken and left out
+        "mask" => {
+            let words = ["alpha", "luminance", "match-source", "add", "subtract", "intersect", "exclude"];
+            let kept: Vec<&str> = tokens(value, "").into_iter().filter(|w| !words.iter().any(|x| w.eq_ignore_ascii_case(x))).collect();
+            let [color, image, size, place, repeat, ..] = background(&kept.join(" "))?;
+            if color.as_deref() != Some("transparent") || tokens(value, ",").contains(&",") {
+                return None;
+            }
+            out(&names[0], image.unwrap_or_else(|| "none".to_string()));
+            out(&names[1], place.unwrap_or_else(|| "0 0".to_string()));
+            out(&names[2], size.unwrap_or_else(|| "auto".to_string()));
+            out(&names[3], repeat.unwrap_or_else(|| "repeat".to_string()));
         }
         "background" => {
             for (n, v) in names.iter().zip(background(value)?) {
@@ -1056,6 +1094,13 @@ mod tests {
         assert_eq!(resolve_pending("flex-basis", "\u{1}flex\u{1}2 10px"), Some("10px".to_string()));
         assert_eq!(resolve_pending("flex-grow", "\u{1}flex\u{1}2 10px"), Some("2".to_string()));
         assert_eq!(resolve_pending("flex-grow", "\u{1}flex\u{1}1 2 3 4"), None);
+        assert_eq!(ex("mask", "url(m.svg) center / contain no-repeat"), "mask-image: url(m.svg); mask-position: center; mask-size: contain; mask-repeat: no-repeat");
+        assert_eq!(ex("-webkit-mask", "linear-gradient(black, transparent) luminance"), "mask-image: linear-gradient(black, transparent); mask-position: 0 0; mask-size: auto; mask-repeat: repeat");
+        assert_eq!(ex("mask", "red"), "invalid");
+        assert_eq!(ex("-webkit-background-clip", "text"), "background-clip: text");
+        assert_eq!(ex("-webkit-user-select", "none"), "user-select: none");
+        assert_eq!(ex("display", "-webkit-box"), "display: block");
+        assert_eq!(ex("-webkit-box-orient", "vertical"), "");
         assert_eq!(ex("margin", "inherit"), "margin-top: inherit; margin-right: inherit; margin-bottom: inherit; margin-left: inherit");
     }
 

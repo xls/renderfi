@@ -434,7 +434,8 @@ fn calendar_names_come_from_the_locale_keys() {
     assert_eq!(month, "November");
     assert_eq!(days, ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"], "week-start=7");
     // the same keys as {d:date} placeholders; the open calendar follows a switch
-    t.ui.set_language_text("de", rf_widgets::LANG_DE);
+    // an app with a German table of its own: the widgets speak German too
+    t.ui.set_language_text("de", "app.title = Mein Programm");
     t.update();
     let (month, days) = calendar_names(&t);
     assert_eq!(month, "November");
@@ -517,7 +518,8 @@ fn twelve_hour_clock_and_seconds() {
     t.key(Key::Down);
     assert_eq!(time_picker::value(&t.ui, t12), Time::new(12, 5, 59));
     // German names come from the language table
-    t.ui.set_language_text("de", &format!("{}\nlocale.pm = nachm.", rf_widgets::LANG_DE));
+    // the app's own key wins over the CLDR name
+    t.ui.set_language_text("de", "locale.pm = nachm.");
     t.update();
     assert!(t.ui.dump_tree().contains("nachm."), "{}", t.ui.dump_tree());
 }

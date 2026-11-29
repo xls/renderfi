@@ -248,9 +248,12 @@ impl From<Color> for Value {
 pub use crate::color::named_colors;
 
 /// "#rgb", "#rgba", "#rrggbb", "#rrggbbaa", "rgb()", "rgba()", "hsl()",
-/// "hsla()", "hwb()", "oklch()", "oklab()", "color-mix(in srgb, ...)", "transparent" and every
-/// CSS named color. Returns straight alpha 0xAARRGGBB. (`currentColor` is
-/// not a color by itself: see [`crate::types::coerce`].)
+/// "hsla()", "hwb()", "lab()", "lch()", "oklab()", "oklch()", "color()",
+/// "color-mix()", "light-dark()", the relative forms ("rgb(from red r g b)"),
+/// "transparent" and every CSS named color. Returns straight alpha
+/// 0xAARRGGBB in sRGB. (`currentColor` is not a color by itself: see
+/// [`crate::types::coerce`]. Inside a function it and `light-dark()` read
+/// [`crate::color::with_context`].)
 pub fn parse_color(s: &str) -> Option<u32> {
     let s = s.trim();
     // (`color-mix()` holds colors: one call per level)

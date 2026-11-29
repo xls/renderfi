@@ -60,6 +60,10 @@ pub struct Item {
     pub multiline: bool,
     /// Tree items and headings: the level (0 when not set).
     pub level: u32,
+    /// An item of a set (a row of a virtual list): how many items the set
+    /// has and its place in it, from 1. 0 when not set: the siblings count.
+    pub set_size: u32,
+    pub pos_in_set: u32,
     /// The renderfi actions: "click", "drag", "dismiss", "edit"; a native
     /// widget's part has its own ("select", "increment"...).
     pub actions: Vec<&'static str>,
@@ -274,6 +278,8 @@ impl Snapshot {
             selected: n.selected,
             multiline: n.multiline,
             level: n.level,
+            set_size: n.set_size,
+            pos_in_set: n.pos_in_set,
             actions: n.actions,
             relations: n.relations.into_iter().map(|(r, node)| (r, AccessId::node(node))).collect(),
             caret: n.caret,

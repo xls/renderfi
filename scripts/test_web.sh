@@ -1,8 +1,8 @@
 #!/bin/sh
 # Test the web build without a browser.
 #
-#   scripts/test_web.sh           # build and test hello, the effects gallery, the showcase, the game HUD
-#                                 # and the showcase's screen reader copy (showcase-access)
+#   scripts/test_web.sh           # build and test hello, the effects gallery, the 3D views, the showcase,
+#                                 # the game HUD and the showcase's screen reader copy (showcase-access)
 #   scripts/test_web.sh web-hello # one app
 #
 # What runs (see web/tests/):
@@ -23,6 +23,9 @@
 #    are compared with rf-vulkan's picture of the same frames (Linux).
 #    So are the effects gallery's (web-effects): blur, backdrop-filter,
 #    blend modes, masks, group opacity, 3D (web/tests/effects.mjs).
+#    And the 3D views of examples/web_3d (web-3d): the built-in 3D
+#    pipeline with every draw style, textures and materials, with 4x MSAA
+#    and with one sample (web/tests/scene3d.mjs).
 #    Pictures to look at are in out/web/test/.
 # 4. Screen reader support (showcase-access: the showcase with rf-app's
 #    `accessibility` feature): the loader's own DOM host runs on a small
@@ -54,7 +57,7 @@ run() {
     fi
 }
 
-apps=${*:-web-events web-hello web-hello-slim web-effects showcase showcase-access game-hud}
+apps=${*:-web-events web-hello web-hello-slim web-effects web-3d showcase showcase-access game-hud}
 shots=out/web/test
 mkdir -p "$shots"
 # The native reference needs a native build; the system's cargo does it.
@@ -105,6 +108,11 @@ for app in $apps; do
         mkdir -p "$shots/$app"
         env -u RUSTC PATH="$(echo "$PATH" | cut -d: -f2-)" "$native_cargo" run --release -q -p web-effects --example reference -- --pixels "$shots/$app" > "$shots/$app/reference.txt"
         run web/tests/effects.mjs "$wasm" "$shots/$app" || status=1
+        ;;
+    web-3d)
+        mkdir -p "$shots/$app"
+        env -u RUSTC PATH="$(echo "$PATH" | cut -d: -f2-)" "$native_cargo" run --release -q -p web-3d --example reference -- --pixels "$shots/$app" > "$shots/$app/reference.txt"
+        run web/tests/scene3d.mjs "$wasm" "$shots/$app" || status=1
         ;;
     showcase)
         run web/tests/smoke.mjs "$wasm" 1280 820 --pixels "$shots" || status=1

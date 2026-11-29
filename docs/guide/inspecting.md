@@ -103,7 +103,8 @@ The panel has the element tree at the top and tabs below it:
 - **Computed**: the value of every style property.
 - **Layout**: the box model with its numbers, the flex and grid values, and "Keep the overlay on" (the mark stays on the selected node).
 - **Access**: role, name, value, states and actions, as a screen reader gets them.
-- **Props**: the properties of the node's type (not the styles), also those of a native widget. Type a value and press Enter to set it. A text property that comes from a language key (`text` with `text-key`, `label` with `label-key`, `title`, `tooltip`, `placeholder`) shows the text of the language on show, and the line under it says `editing translation 'menu.file' (en)`. A change sets the key's text in that language, and every node with the key shows it. **Edit only this node** takes the key away from this node and gives it the text as its own. Placeholders such as `{count}` are marked, and a text that drops one that the markup passes gets a warning.
+- **Props**: first the node's **bindings** and **handlers** ([below](#data-bindings)), then the properties of the node's type (not the styles), also those of a native widget. Type a value and press Enter to set it. A text property that comes from a language key (`text` with `text-key`, `label` with `label-key`, `title`, `tooltip`, `placeholder`) shows the text of the language on show, and the line under it says `editing translation 'menu.file' (en)`. A change sets the key's text in that language, and every node with the key shows it. **Edit only this node** takes the key away from this node and gives it the text as its own. Placeholders such as `{count}` are marked, and a text that drops one that the markup passes gets a warning.
+- **Signals**: the state of the app by name, as a tree: edit values live, see who reads a signal, and the change log of every write ([below](#data-bindings)).
 - **Lang**: the key of the selected node in every loaded language side by side, each one editable (a language without the key is marked); a list of all keys with a search, a switch for the keys of the selected subtree, and a mark on keys that some language does not have; and a button to switch the app's language.
 - **Changes**: every live edit with a Revert button, the edits as a CSS diff, and Revert all.
 - **Animations**: the transitions and keyframe animations that run, and buttons for their clock ([below](#the-animations-tab)).
@@ -145,6 +146,41 @@ The buttons work on the **animation clock**: the time all transitions and animat
 | **Replay all** | Start every animation again from its beginning. |
 
 The clock is the app's (`Ui::set_animation_clock`, `Ui::seek_animations`, `Ui::replay_animations`): an app without a tool has none, and its animations run on the UI clock. While the clock is paused, the app's loop sleeps: a paused animation asks for no frames.
+
+### Data bindings
+
+The inspector shows the data bindings of the app, like the developer tools of Vue and Solid. It reads them through the protocol's `Signals` domain, so the stand-alone inspector shows the same.
+
+**Bindings of the selected node** (at the top of **Props**). Each bound attribute and text has a row:
+
+```text
+class  {["row", done && "done"]}                          line 12
+       = "row done"
+       reads  done
+text   "Total: {cart.total}"                               line 13
+       = "Total: 20"
+       reads  cart.total
+value  {bind form.name}  two-way                           line 14
+       = "Ada"
+```
+
+- the attribute, the expression as it is in the markup, and its line (in debug and editor mode, which keep source positions);
+- the value now;
+- the signals it reads. A click on one shows it in the **Signals** tab;
+- `two-way` marks a `{bind path}`;
+- an error shows at its binding in red: a value whose type an operator cannot take, or a value the property cannot take. An expression that does not parse stops the load of the markup; the Console shows that error with its line.
+
+Below them, the **handlers** (`on-click={count = count + 1}`) with the signal each one writes and its line.
+
+**The Signals tab** has three parts:
+
+- **Values**: every signal as a tree of its path (`cart` holds `cart.price`, `cart.qty` and `cart.total`). A click on an arrow closes or opens a group; the field at the top searches the paths (it also finds the fields of the rows of lists). A name in grey has no readers.
+  - Edit a value in its field and press Enter. The value keeps its type: a number stays a number (text that is not a number is not written, the field turns red), text stays text, a boolean is a switch. A computed signal cannot be written.
+  - The write goes through the normal write path of signals (`Signals.setValue`), as one step: everything that reads the signal follows in the same frame. **Undo** takes the last edit back; it counts the steps.
+- **The selected signal** (click its name): the nodes that read it are marked in the app with a green outline, and listed under it (a click selects the node). A computed signal shows its expression, the signals it reads (each a link), how often it was computed and when the last time was, and whether it is stale. A list shows its rows as JSON, and a group its values as a JSON object: edit them and press Enter to write them as one step.
+- **Changes**: the change log, newest first. Each write has its time (the UI clock), the path (a link to the signal), the old and the new value, and its source: `code` (Rust), `C API` (C, C++ and the language bindings), `another thread` (a `SignalSender`), `handler on-click {...}  line 4` (a click selects the node), `two-way text of input#name` (the user changed a bound field), `inspector` (an edit in this tab). **Pause** stops the recording and keeps what is there; **Clear** forgets it.
+
+**What the change log costs.** It is off until a tool turns it on: the inspector while its panel is open, the stand-alone inspector while it is attached, a client with `Signals.enable`. Off, a write checks one boolean more and records nothing (`SignalStats::logged` stays 0); the test `the_change_log_costs_nothing_while_it_is_off` checks that. On, it keeps the newest 1000 writes in a ring (`Signals.enable` takes another `capacity`), so its memory has a bound. In Rust: `ui.set_signal_log(Some(0))`, `ui.signal_log(since)`, `ui.node_bindings(node)`.
 
 ### The Console tab
 
@@ -418,8 +454,18 @@ One JSON message per line. A request has an `id`, a `method` and `params`; the a
 | `Renderfi.setProperty` | nodeId, name, value, thisNode? | Set a property (null resets it). A text with a language key: like `DOM.setAttributeValue`. |
 | `Renderfi.snapshot` | nodeId?, all? | The UI as text: role, name, state and ref per element. |
 | `Renderfi.dumpTree` | | The laid-out node tree as text. |
-| `Renderfi.getSignals` | nodeId?, prefix? | The signals: `path`, `kind` (`value`, `list` or `computed`), `value`, `expression` and `stale` of a computed signal, `rows` of a list, and `readers`: who reads the signal (a property of a node with `nodeId` and `expression`, a computed signal, a watch). `nodeId`: only the signals that node reads. |
+| `Renderfi.getSignals` | nodeId?, prefix?, search?, path? | The signals: `path`, `kind` (`value`, `list` or `computed`), `value`, `rows` of a list, and `readers`: who reads the signal (a property of a node with `nodeId`, `description` and `expression`, a computed signal, a watch). A computed signal has `expression`, `stale`, `reads` (what it reads), `runs` (how often it was computed) and `computedAt` (the UI time of the last time). `nodeId`: only the signals that node reads. `prefix`: paths that start with it. `search`: paths that have the text (any case). `path`: one signal; a list then has `items`, its rows as objects with `key` and the fields. |
 | `Renderfi.dumpSignals` | | The signals as text: a line per signal with its value, and under it who reads it. |
+| `Signals.getBindings` | nodeId | The data bindings of a node, in the order of its markup. `bindings`: `property`, `kind` (`path`, `two-way`, `expression`, `text`, `style`, `variable`), `expression`, `value`, `reads`, `writes` (of a two-way binding), `error`, and `file`, `line`, `column` in debug and editor mode. `handlers`: the `on-*` handlers that write a signal, with `property`, `expression`, `reads`, `writes` and the place. |
+| `Signals.getReaders` | path | Who reads a signal: `nodes` (`nodeId`, `type`, `description`, `property`, `expression`) and `others` (computed signals, watches). |
+| `Signals.setValue` | path, value or json | Write a signal through the normal write path, as one step; its readers follow at once. An object writes each field below the path, an array of objects replaces a list (a row's key is its `key` or `id` field, else its index). `json`: the same as JSON text. Returns `written` and `undo`. |
+| `Signals.undo` | | Take the newest `Signals.setValue` back. `done` false: there was none. |
+| `Signals.enable` | capacity? | Start the change log (the newest `capacity` writes, default 1000). Returns its state: `enabled`, `paused`, `capacity`, `next`, `dropped`, `count`, `undo`. |
+| `Signals.disable` | | Stop the change log and forget it. |
+| `Signals.pauseLog` | paused? | Stop recording (`paused` true, the default) and keep what is there, or record again. |
+| `Signals.clearLog` | | Forget the writes in the log. |
+| `Signals.getLog` | since?, path?, limit? | The writes with a `seq` of `since` or more, oldest first: `seq`, `time`, `path`, `old` and `new` (a list has `list`: what changed in its rows), and `source`: `kind` (`code`, `c-api`, `thread`, `handler`, `two-way`, `tool`, `renderfi`), with `nodeId`, `description`, `expression`, `property` and the place of a handler, and `nodeId` and `property` of a two-way binding. `path`: that signal and the paths below it. `limit`: the newest ones (default 500). And the state, as `Signals.enable` returns it. |
+| `Overlay.highlightNodes` | nodeIds | Mark these nodes with a green outline, beside `Overlay.highlightNode`: the readers of a signal. An empty list takes the marks away. |
 | `Renderfi.getBlockedActions` | | Actions of sandboxed documents that their policies dropped. |
 | `Renderfi.find` | &lt;locator&gt; or x, y | Elements with nodeId, role, name, bounds, visible, enabled. A selector with `>>` finds parts (with `heldNodeIds`, the real nodes a part holds). With x and y: the deepest node or part at that point. |
 | `Renderfi.getParts` | nodeId or partId | The parts inside a native widget or a part host: kind, id, label, bounds, states, properties (name, value, type, editable, choices), vars (name, value, styleId) and children. |
@@ -431,7 +477,7 @@ One JSON message per line. A request has an `id`, a `method` and `params`; the a
 | `Renderfi.scroll` | &lt;locator&gt; or x, y; deltaX?, deltaY? | Turn the wheel over an element. |
 | `Renderfi.waitFor` | &lt;locator&gt;, state?, timeout? | Wait until an element is `visible` (default), `hidden`, `attached` or `detached`. Timeout in milliseconds (default 5000). |
 | `Renderfi.getAncestors` | nodeId | The node and the nodes above it up to the root: `nodes` (`nodeId`, and `partId` when a part of a native widget holds the node), `attached`. |
-| `Inspector.getVersions` | | Numbers that grow when something changes (`tree`, `props`, `style`, `pick`, `edit`, `parts`, `log`), with `root`, `picked`, `pickedPart`, `pickMode`, `editing`. A remote inspector asks this to know when to ask again. |
+| `Inspector.getVersions` | | Numbers that grow when something changes (`tree`, `props`, `style`, `pick`, `edit`, `parts`, `log`, `signals`), with `root`, `picked`, `pickedPart`, `pickMode`, `editing`. A remote inspector asks this to know when to ask again. |
 | `Page.captureFrame` | scale?, since? | The UI as pixels for a remote tool: the box that changed since the frame `since`, or `unchanged: true` (then nothing is drawn). See [The inspector in its own program](#the-inspector-in-its-own-program). |
 
 The animations ([The Animations tab](#the-animations-tab)). Times are seconds on the animation clock.

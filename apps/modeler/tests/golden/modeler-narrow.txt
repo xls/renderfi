@@ -346,7 +346,7 @@ box #root [0 0 860x640]
               dock-max [844 248 10x10] part="max"
             dock-panel #properties .properties [620 264 240x0] title="Properties" title-key="panel.properties"
               property-grid #props [620 264 240x336] label-key="panel.properties" on-change="props" schema=""
-                prop-search [620 264 0x0] display=none part="search" placeholder="Search…" placeholder-key="property.search"
+                prop-search [620 264 0x0] display=none part="search" placeholder="Search…" placeholder-key="rf.property.search"
                 prop-category [626 270 228x24]
                   svg .prop-twirl [632 276 12x12] part="twirl" src="rf-down"
                   prop-title [648 274.5 62x15] part="title" text="Transform" text-key="panel.transform" shown="Transform"
@@ -755,7 +755,7 @@ box #root [0 0 860x640]
             box #mat-list .mat-list [0 246 0x0]
           box .mat-editor [0 246 0x0]
             property-grid #mat-props .mat-props [0 246 0x0] label-key="panel.materials" on-change="mat.props"
-              prop-search [0 246 0x0] display=none part="search" placeholder="Search…" placeholder-key="property.search"
+              prop-search [0 246 0x0] display=none part="search" placeholder="Search…" placeholder-key="rf.property.search"
             box .mat-maps [0 246 0x0]
               box .mat-map [0 246 0x0] drop-accept="files" label="Drop an image file here" label-key="tip.map-drop" on-drop="mat.drop.base"
                 image #map-thumb-base .mat-thumb [0 246 0x0]

@@ -104,7 +104,7 @@ impl Link for RemoteLink {
     }
     fn versions(&mut self) -> Versions {
         let n = |k: &str| self.state.get(k).as_u64().unwrap_or(0);
-        Versions { tree: n("tree"), props: n("props"), style: n("style"), pick: n("pick"), edit: n("edit"), parts: n("parts"), log: n("log") }
+        Versions { tree: n("tree"), props: n("props"), style: n("style"), pick: n("pick"), edit: n("edit"), parts: n("parts"), log: n("log"), signals: n("signals") }
     }
     fn pick_mode(&self) -> bool {
         self.state.get("pickMode").as_bool() == Some(true)
@@ -189,6 +189,8 @@ impl RemoteInspector {
         let title = format!("{} (pid {}, {})", text(info.get("app")), info.get("pid").as_u64().unwrap_or(0), text(info.get("mode")));
         ui.set(nodes.name, "text", title.as_str()).map_err(ui_err)?;
         let mut me = RemoteInspector { link, ui, view, place, nodes, picture: FrameBuffer::default(), scale: 1.0, info, polled: None, refreshed: None, holding: false, broken: None, closed: false };
+        // the Signals tab's change log, while the tool is attached
+        let _ = me.link.call("Signals.enable", &Json::Null);
         let root = me.link.root();
         me.view.select(&mut me.link, root);
         me.view.dirty = true;

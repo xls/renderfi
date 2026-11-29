@@ -1,0 +1,66 @@
+# rf-widgets: the words of the widgets in Norwegian Bokmål (nb).
+#
+# rf-widgets puts this table under the app's tables (Ui::add_language_layer).
+# When the app shows nb (or a region of it), these words show, and a key
+# in the app's own table wins. A key that is not here comes from the
+# table of the parent tag, then from English (en.lang).
+# Month and day names, AM and PM are not here: they come from CLDR (rf-intl).
+# Every rf.* key of en.lang must be here (the test language_tables_are_complete).
+
+rf.ok = OK
+rf.cancel = Avbryt
+rf.close = Lukk
+rf.today = I dag
+rf.week.short = Uke
+rf.calendar = Kalender
+rf.more = Mer
+rf.clear = Tøm
+rf.busy = Opptatt
+rf.browse = Bla gjennom
+rf.carousel = Karusell
+rf.data-grid = Datarutenett
+rf.code-editor = Koderedigering
+rf.password.show = Vis passord
+rf.password.hide = Skjul passord
+rf.dock.maximize = Maksimer
+rf.property.search = Søk…
+rf.property.copy = Kopier verdi
+rf.property.paste = Lim inn verdi
+rf.property.reset = Tilbakestill til standard
+rf.edit.undo = Angre
+rf.edit.redo = Gjør om
+rf.edit.cut = Klipp ut
+rf.edit.copy = Kopier
+rf.edit.paste = Lim inn
+rf.edit.select-all = Merk alt
+rf.code.find = Søk
+rf.code.replace = Erstatt
+rf.code.go-to-line = Gå til linje
+rf.code.find-next = Finn neste
+rf.code.find-previous = Finn forrige
+rf.code.add-next-match = Legg til neste treff
+rf.code.select-all-matches = Merk alle treff
+rf.code.toggle-comment = Slå linjekommentar av/på
+rf.code.indent = Øk innrykk
+rf.code.outdent = Reduser innrykk
+rf.code.move-lines-up = Flytt linjer opp
+rf.code.move-lines-down = Flytt linjer ned
+rf.code.copy-lines-up = Kopier linjer opp
+rf.code.copy-lines-down = Kopier linjer ned
+rf.code.delete-lines = Slett linjer
+rf.code.insert-line-below = Sett inn linje under
+rf.code.add-caret-above = Legg til markør over
+rf.code.add-caret-below = Legg til markør under
+rf.code.fold = Fold sammen
+rf.code.unfold = Fold ut
+rf.code.go-to-bracket = Gå til parentes
+rf.code.word-wrap = Tekstbryting
+rf.code.complete = Vis forslag
+rf.code.go-to-definition = Gå til definisjon
+rf.code.save = Lagre
+rf.code.no-results = Ingen resultater
+rf.code.match-of = {i} av {n}
+rf.code.match-case = Skill mellom store og små bokstaver (Alt+C)
+rf.code.whole-word = Bare hele ord (Alt+W)
+rf.code.regex = Bruk regulært uttrykk (Alt+R)
+rf.code.all = Alle

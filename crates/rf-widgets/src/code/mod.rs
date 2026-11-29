@@ -203,6 +203,7 @@ pub(crate) fn register(ui: &mut Ui) -> Result<TypeId, Error> {
         ("focusable", Value::Bool(true)),
         ("role", Value::from("textbox")),
         ("label", Value::from("Code editor")),
+        ("label-key", Value::from("rf.code-editor")),
         ("overflow", Value::from("hidden")),
         ("font-family", Value::from("mono")),
         ("cursor", Value::from("text")),

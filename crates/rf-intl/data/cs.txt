@@ -1,0 +1,302 @@
+
+
+,| |%|+|-|E|∞|NaN|‰|||~
+
+
+
+
+#,##0 %
+
+#,##0.00 ¤
+^
+
+#,##0.00 ¤
+^
+3:other=0 tis'.'|4:other=00 tis'.'|5:other=000 tis'.'|6:other=0 mil'.'|7:other=00 mil'.'|8:other=000 mil'.'|9:other=0 mld'.'|10:other=00 mld'.'|11:other=000 mld'.'|12:other=0 bil'.'|13:other=00 bil'.'|14:other=000 bil'.'
+3:few=0 tisíce|3:many=0 tisíce|3:other=0 tisíc|4:many=00 tisíce|4:other=00 tisíc|5:many=000 tisíce|5:other=000 tisíc|6:one=0 milion|6:few=0 miliony|6:many=0 milionu|6:other=0 milionů|7:many=00 milionu|7:other=00 milionů|8:many=000 milionu|8:other=000 milionů|9:one=0 miliarda|9:few=0 miliardy|9:many=0 miliardy|9:other=0 miliard|10:many=00 miliardy|10:other=00 miliard|11:many=000 miliardy|11:other=000 miliard|12:one=0 bilion|12:few=0 biliony|12:many=0 bilionu|12:other=0 bilionů|13:many=00 bilionu|13:other=00 bilionů|14:many=000 bilionu|14:other=000 bilionů
+3:other=0 tis'.' ¤|4:other=00 tis'.' ¤|5:other=000 tis'.' ¤|6:other=0 mil'.' ¤|7:other=00 mil'.' ¤|8:other=000 mil'.' ¤|9:other=0 mld'.' ¤|10:other=00 mld'.' ¤|11:other=000 mld'.' ¤|12:other=0 bil'.' ¤|13:other=00 bil'.' ¤|14:other=000 bil'.' ¤
+
+
+led|úno|bře|dub|kvě|čvn|čvc|srp|zář|říj|lis|pro
+ledna|února|března|dubna|května|června|července|srpna|září|října|listopadu|prosince
+1|2|3|4|5|6|7|8|9|10|11|12
+ne|po|út|st|čt|pá|so
+neděle|pondělí|úterý|středa|čtvrtek|pátek|sobota
+N|P|Ú|S|Č|P|S
+ne|po|út|st|čt|pá|so
+led|úno|bře|dub|kvě|čvn|čvc|srp|zář|říj|lis|pro
+leden|únor|březen|duben|květen|červen|červenec|srpen|září|říjen|listopad|prosinec
+1|2|3|4|5|6|7|8|9|10|11|12
+ne|po|út|st|čt|pá|so
+neděle|pondělí|úterý|středa|čtvrtek|pátek|sobota
+N|P|Ú|S|Č|P|S
+ne|po|út|st|čt|pá|so
+dop.|odp.
+^
+^
+př. n. l.|n. l.
+před naším letopočtem|našeho letopočtu
+př.n.l.|n.l.
+EEEE d. MMMM y
+d. MMMM y
+d. M. y
+dd.MM.yy
+H:mm:ss, zzzz
+H:mm:ss z
+H:mm:ss
+H:mm
+{1} {0}
+^
+^
+^
+{1} 'v' {0}
+^
+{1} {0}
+^
+d=d.|E=ccc|Ed=E d.|Eh=E h a|Ehm=E h:mm a|EHm=E H:mm|Ehms=E h:mm:ss a|EHms=E H:mm:ss|Gy=y G|GyM=M/y G|GyMd=d. M. y GGGGG|GyMEd=E, d. M. y G|GyMMM=LLLL y G|GyMMMd=d. M. y G|GyMMMEd=E d. M. y G|GyMMMMd=d. MMMM y G|GyMMMMEd=E d. MMMM y G|h=h a|H=H|hm=h:mm a|Hm=H:mm|hms=h:mm:ss a|Hms=H:mm:ss|hmsv=h:mm:ss a v|Hmsv=H:mm:ss v|hmsvvvv=h:mm:ss a, vvvv|Hmsvvvv=H:mm:ss, vvvv|hmv=h:mm a v|Hmv=H:mm v|hmvvvv=h:mm a, vvvv|Hmvvvv=H:mm, vvvv|hv=h a v|Hv=H 'h' v|M=L|Md=d. M.|MEd=E d. M.|MMM=LLL|MMMd=d. M.|MMMEd=E d. M.|MMMMd=d. MMMM|MMMMEd=E d. MMMM|ms=mm:ss|y=y|yM=M/y|yMd=d. M. y|yMEd=E d. M. y|yMMM=LLLL y|yMMMd=d. M. y|yMMMEd=E d. M. y|yMMMM=LLLL y|yMMMMd=d. MMMM y|yMMMMEd=E d. MMMM y|yQQQ=QQQ y|yQQQQ=QQQQ y
+d:d=d.–d.|h:a=h a – h a|h:h=h–h a|H:H=H–H|hm:a=h:mm a – h:mm a|hm:h=h:mm–h:mm a|hm:m=h:mm–h:mm a|Hm:H=H:mm–H:mm|Hm:m=H:mm–H:mm|hmv:a=h:mm a – h:mm a v|hmv:h=h:mm–h:mm a v|hmv:m=h:mm–h:mm a v|Hmv:H=H:mm–H:mm v|Hmv:m=H:mm–H:mm v|M:M=M–M|Md:d=d. M. – d. M.|Md:M=d. M. – d. M.|MEd:d=E d. M. – E d. M.|MEd:M=E d. M. – E d. M.|MMM:M=LLL–LLL|MMMd:d=d.–d. M.|MMMd:M=d. M. – d. M.|MMMEd:d=E d. M. – E d. M.|MMMEd:M=E d. M. – E d. M.|y:y=y–y|yM:M=M/y – M/y|yM:y=M/y – M/y|yMd:d=dd.MM.y – dd.MM.y|yMd:M=dd.MM.y – dd.MM.y|yMd:y=dd.MM.y – dd.MM.y|yMEd:d=E dd.MM.y – E dd.MM.y|yMEd:M=E dd.MM.y – E dd.MM.y|yMEd:y=E dd.MM.y – E dd.MM.y|yMMM:M=MMM–MMM y|yMMM:y=MMM y – MMM y|yMMMd:d=d.–d. M. y|yMMMd:M=d. M. – d. M. y|yMMMd:y=d. M. y – d. M. y|yMMMEd:d=E d. M. – E d. M. y|yMMMEd:M=E d. M. – E d. M. y|yMMMEd:y=E d. M. y – E d. M. y|yMMMM:M=LLLL–LLLL y|yMMMM:y=LLLL y – LLLL y
+
+
+
++H:mm;-H:mm
+koordinovaný světový čas|||UTC||
+|britský letní čas||||
+|irský letní čas||||
+{0}, {1}|{0}, {1}|{0} a {1}|{0} a {1}
+^
+
+{0}, {1}|{0}, {1}|{0} nebo {1}|{0} nebo {1}
+^
+^
+{0}, {1}|{0}, {1}|{0} a {1}|{0} a {1}
+{0}, {1}|{0}, {1}|{0} a {1}|{0}, {1}
+
+{0}/{1}|{0}/{1}|{0}/{1}
+symbol=US$|narrow=$|name=americký dolar|one=americký dolar|few=americké dolary|many=amerického dolaru|other=amerických dolarů
+symbol=€|name=euro|one=euro|few=eura|many=eura|other=eur
+symbol=£|name=britská libra|one=britská libra|few=britské libry|many=britské libry|other=britských liber
+symbol=JP¥|narrow=¥|name=japonský jen|one=japonský jen|few=japonské jeny|many=japonského jenu|other=japonských jenů
+symbol=CN¥|narrow=¥|name=čínský jüan|one=čínský jüan|few=čínské jüany|many=čínského jüanu|other=čínských jüanů
+name=švýcarský frank|one=švýcarský frank|few=švýcarské franky|many=švýcarského franku|other=švýcarských franků
+symbol=CA$|narrow=$|name=kanadský dolar|one=kanadský dolar|few=kanadské dolary|many=kanadského dolaru|other=kanadských dolarů
+symbol=AU$|narrow=$|name=australský dolar|one=australský dolar|few=australské dolary|many=australského dolaru|other=australských dolarů
+symbol=NZ$|narrow=$|name=novozélandský dolar|one=novozélandský dolar|few=novozélandské dolary|many=novozélandského dolaru|other=novozélandských dolarů
+narrow=kr|name=švédská koruna|one=švédská koruna|few=švédské koruny|many=švédské koruny|other=švédských korun
+narrow=kr|name=norská koruna|one=norská koruna|few=norské koruny|many=norské koruny|other=norských korun
+narrow=kr|name=dánská koruna|one=dánská koruna|few=dánské koruny|many=dánské koruny|other=dánských korun
+narrow=zł|name=polský zlotý|one=polský zlotý|few=polské zloté|many=polského zlotého|other=polských zlotých
+symbol=Kč|name=česká koruna|one=česká koruna|few=české koruny|many=české koruny|other=českých korun
+narrow=Ft|name=maďarský forint|one=maďarský forint|few=maďarské forinty|many=maďarského forintu|other=maďarských forintů
+narrow=₺|name=turecká lira|one=turecká lira|few=turecké liry|many=turecké liry|other=tureckých lir
+narrow=₽|name=ruský rubl|one=ruský rubl|few=ruské rubly|many=ruského rublu|other=ruských rublů
+narrow=₴|name=ukrajinská hřivna|one=ukrajinská hřivna|few=ukrajinské hřivny|many=ukrajinské hřivny|other=ukrajinských hřiven
+narrow=₹|name=indická rupie|one=indická rupie|few=indické rupie|many=indické rupie|other=indických rupií
+narrow=₪|name=izraelský nový šekel|one=izraelský nový šekel|few=izraelské nové šekely|many=izraelského nového šekelu|other=izraelských nových šekelů
+name=íránský rijál|one=íránský rijál|few=íránské rijály|many=íránského rijálu|other=íránských rijálů
+name=saúdský rijál|one=saúdský rijál|few=saúdské rijály|many=saúdského rijálu|other=saúdských rijálů
+name=SAE dirham|one=SAE dirham|few=SAE dirhamy|many=SAE dirhamu|other=SAE dirhamů
+narrow=E£|name=egyptská libra|one=egyptská libra|few=egyptské libry|many=egyptské libry|other=egyptských liber
+symbol=₩|name=jihokorejský won|one=jihokorejský won|few=jihokorejské wony|many=jihokorejského wonu|other=jihokorejských wonů
+symbol=R$|name=brazilský real|one=brazilský real|few=brazilské realy|many=brazilského realu|other=brazilských realů
+symbol=MX$|narrow=$|name=mexické peso|one=mexické peso|few=mexická pesa|many=mexického pesa|other=mexických pes
+symbol=HK$|narrow=$|name=hongkongský dolar|one=hongkongský dolar|few=hongkongské dolary|many=hongkongského dolaru|other=hongkongských dolarů
+symbol=NT$|name=tchajwanský dolar|one=tchajwanský dolar|few=tchajwanské dolary|many=tchajwanského dolaru|other=tchajwanských dolarů
+narrow=$|name=singapurský dolar|one=singapurský dolar|few=singapurské dolary|many=singapurského dolaru|other=singapurských dolarů
+narrow=R|name=jihoafrický rand|one=jihoafrický rand|few=jihoafrické randy|many=jihoafrického randu|other=jihoafrických randů
+narrow=฿|name=thajský baht|one=thajský baht|few=thajské bahty|many=thajského bahtu|other=thajských bahtů
+one={0} akr|few={0} akry|many={0} akru|other={0} akrů
+
+^
+one={0} bit|few={0} bity|many={0} bitu|other={0} bitů
+other={0} b
+^
+one={0} bajt|few={0} bajty|many={0} bajtu|other={0} bajtů
+other={0} B
+^
+one={0} stupeň Celsia|few={0} stupně Celsia|many={0} stupně Celsia|other={0} stupňů Celsia
+other={0} °C
+^
+one={0} centimetr|few={0} centimetry|many={0} centimetru|other={0} centimetrů|per={0} na centimetr
+
+^
+one={0} den|few={0} dny|many={0} dne|other={0} dnů|per={0} za den
+one={0} den|few={0} dny|many={0} dne|other={0} dnů|per={0}/den
+other={0} d.|per={0}/d.
+one={0} stupeň|few={0} stupně|many={0} stupně|other={0} stupňů
+other={0}°
+
+one={0} stupeň Fahrenheita|few={0} stupně Fahrenheita|many={0} stupně Fahrenheita|other={0} stupňů Fahrenheita
+other={0} °F
+^
+one={0} dutá unce|few={0} duté unce|many={0} duté unce|other={0} dutých uncí
+
+^
+one={0} stopa|few={0} stopy|many={0} stopy|other={0} stop|per={0} na stopu
+
+
+one={0} galon|few={0} galony|many={0} galonu|other={0} galonů|per={0} na galon
+other={0} gal|per={0}/gal
+^
+one={0} gigabit|few={0} gigabity|many={0} gigabitu|other={0} gigabitů
+
+^
+one={0} gigabajt|few={0} gigabajty|many={0} gigabajtu|other={0} gigabajtů
+
+^
+one={0} gram|few={0} gramy|many={0} gramu|other={0} gramů|per={0} na gram
+
+^
+one={0} hektar|few={0} hektary|many={0} hektaru|other={0} hektarů
+
+^
+one={0} hodina|few={0} hodiny|many={0} hodiny|other={0} hodin|per={0} za hodinu
+other={0} h|per={0}/h
+^
+one={0} palec|few={0} palce|many={0} palce|other={0} palců|per={0} na palec
+
+
+one={0} kilobit|few={0} kilobity|many={0} kilobitu|other={0} kilobitů
+
+^
+one={0} kilobajt|few={0} kilobajty|many={0} kilobajtu|other={0} kilobajtů
+
+^
+one={0} kilogram|few={0} kilogramy|many={0} kilogramu|other={0} kilogramů|per={0} na kilogram
+
+^
+one={0} kilometr|few={0} kilometry|many={0} kilometru|other={0} kilometrů|per={0} na kilometr
+
+^
+one={0} litr|few={0} litry|many={0} litru|other={0} litrů|per={0} na litr
+other={0} l|per={0}/l
+^
+one={0} megabit|few={0} megabity|many={0} megabitu|other={0} megabitů
+
+^
+one={0} megabajt|few={0} megabajty|many={0} megabajtu|other={0} megabajtů
+
+^
+one={0} metr|few={0} metry|many={0} metru|other={0} metrů|per={0} na metr
+
+^
+one={0} mikrosekunda|few={0} mikrosekundy|many={0} mikrosekundy|other={0} mikrosekund
+
+^
+one={0} míle|few={0} míle|many={0} míle|other={0} mil
+
+^
+one={0} skandinávská míle|few={0} skandinávské míle|many={0} skandinávské míle|other={0} skandinávských mil
+
+^
+one={0} mililitr|few={0} mililitry|many={0} mililitru|other={0} mililitrů
+other={0} ml
+^
+one={0} milimetr|few={0} milimetry|many={0} milimetru|other={0} milimetrů
+
+^
+one={0} milisekunda|few={0} milisekundy|many={0} milisekundy|other={0} milisekund
+
+^
+one={0} minuta|few={0} minuty|many={0} minuty|other={0} minut|per={0} za minutu
+
+other={0} m|per={0}/m
+one={0} měsíc|few={0} měsíce|many={0} měsíce|other={0} měsíců|per={0} za měsíc
+other={0} měs.|per={0}/měs.
+other={0} m.|per={0}/m.
+one={0} nanosekunda|few={0} nanosekundy|many={0} nanosekundy|other={0} nanosekund
+
+^
+one={0} unce|few={0} unce|many={0} unce|other={0} uncí|per={0} na unci
+
+^
+one={0} procento|few={0} procenta|many={0} procenta|other={0} procent
+other={0} %
+^
+one={0} petabajt|few={0} petabajty|many={0} petabajtu|other={0} petabajtů
+
+^
+one={0} libra|few={0} libry|many={0} libry|other={0} liber|per={0} na libru
+
+^
+one={0} sekunda|few={0} sekundy|many={0} sekundy|other={0} sekund|per={0} za sekundu
+other={0} s|per={0}/s
+^
+one={0} kámen|few={0} kameny|many={0} kamene|other={0} kamenů
+
+^
+one={0} terabit|few={0} terabity|many={0} terabitu|other={0} terabitů
+
+^
+one={0} terabajt|few={0} terabajty|many={0} terabajtu|other={0} terabajtů
+
+^
+one={0} týden|few={0} týdny|many={0} týdne|other={0} týdnů|per={0} za týden
+other={0} týd.|per={0}/týd.
+other={0} t.|per={0}/t.
+one={0} yard|few={0} yardy|many={0} yardu|other={0} yardů
+
+^
+one={0} rok|few={0} roky|many={0} roku|other={0} let|per={0} za rok
+one={0} rok|few={0} roky|many={0} roku|other={0} let|per={0}/rok
+one={0} r.|few={0} r.|many={0} r.|other={0} l.|per={0}/r.
+one={0} kilometr za hodinu|few={0} kilometry za hodinu|many={0} kilometru za hodinu|other={0} kilometrů za hodinu
+
+^
+one={0} míle za hodinu|few={0} míle za hodinu|many={0} míle za hodinu|other={0} mil za hodinu
+other={0} mi/h
+^
+one={0} metr za sekundu|few={0} metry za sekundu|many={0} metru za sekundu|other={0} metrů za sekundu
+
+^
+-1=minulý rok|0=tento rok|1=příští rok|f.one=za {0} rok|f.few=za {0} roky|f.many=za {0} roku|f.other=za {0} let|p.one=před {0} rokem|p.many=před {0} roku|p.other=před {0} lety
+-1=minulý rok|0=tento rok|1=příští rok|f.one=za {0} r.|f.few=za {0} r.|f.many=za {0} r.|f.other=za {0} l.|p.one=před {0} r.|p.few=před {0} r.|p.many=před {0} r.|p.other=před {0} l.
+^
+-1=minulé čtvrtletí|0=toto čtvrtletí|1=příští čtvrtletí|f.other=za {0} čtvrtletí|p.one=před {0} čtvrtletím|p.many=před {0} čtvrtletí|p.other=před {0} čtvrtletími
+-1=minulé čtvrtletí|0=toto čtvrtletí|1=příští čtvrtletí|f.other=+{0} Q|p.other=-{0} Q
+^
+-1=minulý měsíc|0=tento měsíc|1=příští měsíc|f.one=za {0} měsíc|f.few=za {0} měsíce|f.many=za {0} měsíce|f.other=za {0} měsíců|p.one=před {0} měsícem|p.many=před {0} měsíce|p.other=před {0} měsíci
+-1=minulý měs.|0=tento měs.|1=příští měs.|f.other=za {0} měs.|p.other=před {0} měs.
+^
+-1=minulý týden|0=tento týden|1=příští týden|f.one=za {0} týden|f.few=za {0} týdny|f.many=za {0} týdne|f.other=za {0} týdnů|p.one=před {0} týdnem|p.many=před {0} týdne|p.other=před {0} týdny
+-1=minulý týd.|0=tento týd.|1=příští týd.|f.other=za {0} týd.|p.other=před {0} týd.
+^
+-2=předevčírem|-1=včera|0=dnes|1=zítra|2=pozítří|f.one=za {0} den|f.few=za {0} dny|f.many=za {0} dne|f.other=za {0} dní|p.one=před {0} dnem|p.many=před {0} dne|p.other=před {0} dny
+^
+^
+0=tuto hodinu|f.one=za {0} hodinu|f.few=za {0} hodiny|f.many=za {0} hodiny|f.other=za {0} hodin|p.one=před {0} hodinou|p.many=před {0} hodiny|p.other=před {0} hodinami
+0=tuto hodinu|f.other=za {0} h|p.other=před {0} h
+^
+0=tuto minutu|f.one=za {0} minutu|f.few=za {0} minuty|f.many=za {0} minuty|f.other=za {0} minut|p.one=před {0} minutou|p.many=před {0} minuty|p.other=před {0} minutami
+0=tuto minutu|f.other=za {0} min|p.other=před {0} min
+^
+0=nyní|f.one=za {0} sekundu|f.few=za {0} sekundy|f.many=za {0} sekundy|f.other=za {0} sekund|p.one=před {0} sekundou|p.many=před {0} sekundy|p.other=před {0} sekundami
+0=nyní|f.other=za {0} s|p.other=před {0} s
+^
+greenwichský střední čas|||||
+středoevropský standardní čas|středoevropský letní čas|středoevropský čas|SEČ|SELČ|SEČ
+východoevropský standardní čas|východoevropský letní čas|východoevropský čas|||
+západoevropský standardní čas|západoevropský letní čas|západoevropský čas|||
+severoamerický východní standardní čas|severoamerický východní letní čas|severoamerický východní čas|EST|EDT|ET
+severoamerický centrální standardní čas|severoamerický centrální letní čas|severoamerický centrální čas|CST|CDT|CT
+severoamerický horský standardní čas|severoamerický horský letní čas|severoamerický horský čas|MST|MDT|MT
+severoamerický pacifický standardní čas|severoamerický pacifický letní čas|severoamerický pacifický čas|PST|PDT|PT
+aljašský standardní čas|aljašský letní čas|aljašský čas|AKST|AKDT|AKT
+havajsko-aleutský standardní čas|havajsko-aleutský letní čas|havajsko-aleutský čas|||
+atlantický standardní čas|atlantický letní čas|atlantický čas|AST|ADT|AT
+brasilijský standardní čas|brasilijský letní čas|brasilijský čas|||
+japonský standardní čas|japonský letní čas|japonský čas|||
+čínský standardní čas|čínský letní čas|čínský čas|||
+korejský standardní čas|korejský letní čas|korejský čas|||
+indický čas|||||
+východoaustralský standardní čas|východoaustralský letní čas|východoaustralský čas|||
+středoaustralský standardní čas|středoaustralský letní čas|středoaustralský čas|||
+západoaustralský standardní čas|západoaustralský letní čas|západoaustralský čas|||
+novozélandský standardní čas|novozélandský letní čas|novozélandský čas|||
+moskevský standardní čas|moskevský letní čas|moskevský čas|||
+izraelský standardní čas|izraelský letní čas|izraelský čas|||
+íránský standardní čas|íránský letní čas|íránský čas|||
+arabský standardní čas|arabský letní čas|arabský čas|||
+standardní čas Perského zálivu|||||
+středoafrický čas|||||
+východoafrický čas|||||
+jihoafrický čas|||||

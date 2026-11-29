@@ -4,7 +4,7 @@
 
 pub mod atom;
 pub mod builtin;
-mod color;
+pub mod color;
 pub mod context;
 pub mod deco;
 pub mod effects;

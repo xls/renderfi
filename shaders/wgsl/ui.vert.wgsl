@@ -63,6 +63,7 @@ struct Varyings {
 
 const KIND_RECT: u32 = 0u;
 const KIND_LAYER: u32 = 6u; // an effect instance (and KIND_BLUR = 7): see ui.frag
+const KIND_LINE: u32 = 10u; // a piece of a stroke: see rf-render/src/lines.rs
 const KIND_LOCAL: u32 = 0x100u; // the instance is in local pixels
 const KIND_TRANSFORMED: u32 = 0x200u; // the group has a transform (set here for the fragment shader)
 const CLIP_SHIFT: u32 = 16u; // with a transform, the clip index sits above the kind
@@ -92,6 +93,23 @@ fn perspective_corner(local: vec2f, out_dir: vec2f, clip: Clip) -> vec4f {
     return vec4f(h / push.viewport * 2.0 - w, 0.0, w);
 }
 
+// An offset to a neighbor of a line piece, sent as a color (see
+// rf-render/src/lines.rs, `encode_offset`): x in G and B, y in A and R, in
+// 1/32 pixel, two's complement.
+fn line_offset(c: vec4f) -> vec2f {
+    let b: vec4f = floor(c * 255.0 + 0.5);
+    var x: f32 = b.g * 256.0 + b.b;
+    var y: f32 = b.a * 256.0 + b.r;
+    x = select(x, x - 65536.0, x >= 32768.0);
+    y = select(y, y - 65536.0, y >= 32768.0);
+    return vec2f(x, y) / 32.0;
+}
+
+// How far a line piece can draw from its center line (lines.rs, `reach`).
+fn line_reach(half_width: f32, limit: f32, flags: u32) -> f32 {
+    return select(half_width, half_width * max(limit, 1.0), ((flags >> 4u) & 3u) == 1u);
+}
+
 @vertex
 fn main(in: Instance) -> Varyings {
     var out: Varyings;
@@ -112,6 +130,28 @@ fn main(in: Instance) -> Varyings {
     out.v_texel = select(vec2i(in.in_uv) - vec2i(in.in_rect.xy), vec2i(in.in_uv), (kind & 0xFFu) >= KIND_LAYER);
 
     let corner: vec2f = vec2f(vec2i(i32(in.vertex_index) & 1, i32(in.vertex_index) >> 1u));
+    if (kind == KIND_LINE) {
+        // A piece of a line: `in_rect` is the box of its center line, and
+        // flags 1 and 2 say which corners are its ends. The quad lies along
+        // the piece, as far out as it can draw, plus two pixels (the soft edge,
+        // and the corners of a bevel or miter seen from outside).
+        let flags: u32 = in.in_uv.y;
+        let ax: bool = (flags & 1u) != 0u;
+        let ay: bool = (flags & 2u) != 0u;
+        let a: vec2f = vec2f(select(in.in_rect.x, in.in_rect.z, ax), select(in.in_rect.y, in.in_rect.w, ay));
+        let b: vec2f = vec2f(select(in.in_rect.z, in.in_rect.x, ax), select(in.in_rect.w, in.in_rect.y, ay));
+        // the neighbors: the point before `a` and the point after `b`
+        out.v_color1 = vec4f(a + line_offset(in.in_color1.bgra), b + line_offset(in.in_border.bgra));
+        let e: f32 = line_reach(in.in_shape.x, in.in_shape.y, flags) + 2.0;
+        let ab: vec2f = b - a;
+        let len: f32 = length(ab);
+        let d: vec2f = select(vec2f(1.0, 0.0), ab / len, len > 0.0);
+        let n: vec2f = vec2f(-d.y, d.x);
+        let at: vec2f = a + d * mix(-e, len + e, corner.x) + n * mix(-e, e, corner.y);
+        out.position = vec4f(at / push.viewport * 2.0 - 1.0, 0.0, 1.0);
+        out.position.y = -out.position.y; // WebGPU's y points up
+        return out;
+    }
     var pos: vec2f;
     if ((kind & KIND_LOCAL) == 0u) {
         // A rectangle can cover part of a pixel whose center is outside it, so

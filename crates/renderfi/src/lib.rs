@@ -39,6 +39,12 @@ mod edit;
 mod fontface;
 mod textfield;
 mod richtext;
+#[cfg(feature = "contenteditable")]
+pub mod rich;
+#[cfg(not(feature = "contenteditable"))]
+mod rich_off;
+#[cfg(not(feature = "contenteditable"))]
+use rich_off as rich;
 mod sandbox;
 pub mod script;
 mod script_build;
@@ -49,6 +55,7 @@ mod frame;
 mod kept;
 mod match_memo;
 mod generated;
+mod counters;
 mod html;
 mod hook;
 mod html_elements;
@@ -69,6 +76,8 @@ mod lang;
 mod image_cache;
 mod images;
 pub mod locale;
+mod locales;
+pub use locales::{LocaleChoice, LocaleInfo, negotiate_language, plural_form};
 mod markup;
 mod material;
 pub mod links;
@@ -81,6 +90,7 @@ pub mod schema;
 pub mod viewport;
 mod targets;
 mod vectors;
+pub mod virtual_list;
 mod memory;
 
 pub use access::{AccessNode, AccessRange, Relation, TableInfo};
@@ -98,9 +108,10 @@ pub use script::{
 };
 pub use script_build::{SCRIPT_CACHE_FOLDER, ScriptCacheStats};
 pub use data::Row;
-pub use signals::{ENV_SIGNALS, Signal, SignalChange, SignalInfo, SignalKind, SignalOp, SignalReader, SignalSender, SignalStats, SignalValue, Watch, WatchId};
+pub use virtual_list::{ScrollToIndex, VirtualRange, Virtualizer};
+pub use signals::{BindingInfo, BindingKind, ENV_SIGNALS, Signal, SignalChange, SignalInfo, SignalKind, SignalLogState, SignalOp, SignalReader, SignalSender, SignalStats, SignalValue, SignalWrite, Watch, WatchId, WriteSource};
 pub use declarations::{DeclError, DeclTarget, plan_declaration, plan_style};
-pub use lang::{LanguageInfo, parse_language, placeholders};
+pub use lang::{LanguageInfo, LanguageLayer, language_fallbacks, parse_language, placeholders};
 pub use frame::{BoxModel, FrameStats, Highlight, Mark, NodeLayout, TextStats};
 pub use inspect::{STYLE_CATEGORIES, TOOL_SHEET, DeclState, EditChange, MatchedStyles, NodeSource, StyleDecl, StyleEdit, StyleRule, StyleTarget};
 pub use rf_core::Mode;
@@ -140,6 +151,8 @@ pub use cpu_render::{ImageOptions, ImageTarget};
 pub use rf_image::ImageFormat;
 pub use rf_render::{Cmd, DisplayList, Fill, FillRule, Image, Paint, Path, PathVerb, PixelRect, Rect, SubpixelOrder, Surface, Transform, map_point, map_rect};
 pub use richtext::{Clip, FieldStyle};
+#[cfg(feature = "contenteditable")]
+pub use rich::{Align, BeforeInput, BeforeInputFn, Block, BlockKind, EditInputType, EditableSelection, Pos as EditPos, Sel as EditSel, TextCommand, TextEditInfo, TextFormat, TextPoint};
 pub use rf_text::{Attrs, Font, FontCollection, FontId, RichText, TextBlock, TextBuffer};
 pub use rf_render::gpu::TargetJob;
 /// Image decoders: implement [`rf_image::DecoderProvider`] to add formats.
@@ -166,9 +179,12 @@ pub const FEATURES: &[(&str, bool)] = &[
     ("components", cfg!(feature = "components")),
     ("sandbox", cfg!(feature = "sandbox")),
     ("html-preset", cfg!(feature = "html-preset")),
+    ("contenteditable", cfg!(feature = "contenteditable")),
     ("inspect", cfg!(feature = "inspect")),
     ("accessibility", cfg!(feature = "accessibility")),
     ("animations", cfg!(feature = "animations")),
+    ("intl", cfg!(feature = "intl")),
+    ("intl-locales", cfg!(feature = "intl-locales")),
 ];
 
 /// True when this build of renderfi has the Cargo feature `name`.
@@ -309,8 +325,13 @@ pub struct Ui {
     sandbox: sandbox::Sandbox,
     /// The HTML preset, when it is on (html.rs).
     html: Option<Box<html::Html>>,
+    /// Editable nodes (contenteditable, rich/).
+    #[cfg_attr(not(feature = "contenteditable"), allow(dead_code))]
+    rich: rich::RichStore,
     /// The nodes `::before` and `::after` rules made (generated.rs).
     generated: generated::GeneratedNodes,
+    /// CSS counters (counters.rs).
+    counters: counters::Counters,
     /// Why some element types are not there, by tag (markup.rs).
     missing_elements: HashMap<Box<str>, Box<str>>,
     /// Code that runs for new nodes of some types (`set_type_hook`).
@@ -388,7 +409,9 @@ impl Ui {
             components: Default::default(),
             sandbox: Default::default(),
             html: None,
+            rich: Default::default(),
             generated: Default::default(),
+            counters: Default::default(),
             missing_elements: HashMap::new(),
             type_hooks: HashMap::new(),
             memory_log: memory::MemoryLog::from_env(),
@@ -554,6 +577,11 @@ impl Ui {
         {
             return Ok(Value::String(t));
         }
+        if prop == atoms::MARKUP
+            && let Some(m) = self.rich_newer_markup(node)
+        {
+            return Ok(Value::String(m));
+        }
         self.ctx.get(node, prop)
     }
 
@@ -562,25 +590,74 @@ impl Ui {
     /// (like an inline `style` attribute).
     /// A custom property (`--gap: 8px`) is the node's own too: its subtree
     /// inherits it and `var()` reads it ([`Ui::set_css_var`]).
+    ///
+    /// Like the web's `style` attribute, a declaration with `!important`
+    /// wins over `!important` rules, and `inherit` and `revert-layer`
+    /// work. Those go through the cascade with the custom properties.
     pub fn set_style(&mut self, node: NodeId, decls: &str) -> Result<(), Error> {
-        if !decls.contains("--") {
+        // (the common case: plain values, set on the node)
+        if !decls.contains("--") && !decls.contains('!') && !has_cascade_keyword(decls) {
             let plan = plan_style(&NodeDecls { ctx: &self.ctx, node }, decls).map_err(|e| e.error)?;
-            return self.apply_plan(node, plan);
+            return self.drop_own_decls(node, plan);
         }
-        // custom properties go to the cascade; the others are properties
-        let (mut vars, mut rest) = (Vec::new(), String::new());
+        // custom properties, `!important` and the keywords that need the
+        // cascade go to it; the others are properties
+        let (mut own, mut rest) = (Vec::new(), String::new());
         for decl in decls.split(';') {
-            match decl.split_once(':') {
-                Some((k, v)) if k.trim().starts_with("--") => vars.push((k.trim(), v.trim())),
-                _ => {
-                    rest.push_str(decl);
-                    rest.push(';');
-                }
+            let Some((k, v)) = decl.split_once(':') else {
+                rest.push_str(decl);
+                rest.push(';');
+                continue;
+            };
+            let (k, v) = (k.trim(), v.trim());
+            let (v, important) = match v.rsplit_once('!') {
+                Some((v, imp)) if imp.trim().eq_ignore_ascii_case("important") => (v.trim(), true),
+                _ => (v, false),
+            };
+            let keyword = matches!(rf_markup::css_wide(v), Some(rf_markup::CssWide::Inherit | rf_markup::CssWide::RevertLayer)) && frame::is_css_property(&self.ctx, k);
+            if k.starts_with("--") || important || keyword {
+                own.push((k.to_ascii_lowercase(), v.to_string(), important));
+            } else {
+                rest.push_str(decl);
+                rest.push(';');
             }
         }
         let plan = plan_style(&NodeDecls { ctx: &self.ctx, node }, &rest).map_err(|e| e.error)?;
-        for (k, v) in vars {
-            self.set_css_var(node, k, Some(v))?;
+        if self.ctx.node(node).is_none() {
+            return Err(Error::InvalidHandle { node });
+        }
+        for (k, v, important) in own {
+            if k.starts_with("--") {
+                self.set_css_var(node, &k, Some(&v))?;
+                continue;
+            }
+            // the longhands of a shorthand, each its own declaration
+            let mut parts = Vec::new();
+            if rf_markup::expand_shorthand(&k, &v, &mut |name, value| parts.push((name.to_string(), value))) != rf_markup::Expanded::Yes {
+                parts = vec![(k, v)];
+            }
+            for (name, value) in parts {
+                // (the node's own value would win over the cascade's)
+                if let Some(a) = self.ctx.lookup_atom(&name)
+                    && self.ctx.get_set(node, a).is_some()
+                {
+                    self.ctx.set(node, a, Value::Null)?;
+                }
+                self.frame.set_own_decl(node, &name, Some(&value), important);
+            }
+        }
+        self.drop_own_decls(node, plan)
+    }
+
+    /// Apply `plan` (values set on the node); a declaration of the node's
+    /// own style for the same property (`!important`, `inherit`) goes.
+    fn drop_own_decls(&mut self, node: NodeId, plan: Vec<(Atom, Value)>) -> Result<(), Error> {
+        if self.frame.has_own_decls(node) {
+            for (a, _) in &plan {
+                if let Some(name) = self.ctx.atom_name(*a) {
+                    self.frame.set_own_decl(node, &name, None, false);
+                }
+            }
         }
         self.apply_plan(node, plan)
     }
@@ -830,8 +907,12 @@ impl Ui {
     /// Change the look and make a new index when a sheet asks about it.
     fn set_look(&mut self, look: Look) {
         if look != self.look {
+            let scheme = self.preferred_color_scheme();
             self.look = look;
             self.reduced_motion_changed();
+            if scheme != self.preferred_color_scheme() {
+                self.frame.scheme_changed();
+            }
         }
     }
 
@@ -1034,7 +1115,8 @@ impl Ui {
     /// is drawn fresh each frame instead of being kept in caches.
     pub fn set_drawing(&mut self, name: &str, drawing: &canvas::Drawing) {
         let volatile = self.drawings.contains_key(name);
-        self.drawings.insert(name.to_string(), canvas::Prepared::new(drawing, volatile));
+        let prepared = canvas::Prepared::replacing(drawing, volatile, self.drawings.get(name));
+        self.drawings.insert(name.to_string(), prepared);
         if volatile {
             // the canvases that show it are known
             self.frame.repaint_outside();
@@ -1145,6 +1227,7 @@ impl Ui {
         }
         self.sync_components(); // markup components (component.rs): new instances, changed props
         self.native_sync(); // native widgets (native.rs): new nodes, changed properties, frames
+        self.rich_sync(); // editable nodes (rich/): new ones, markup set by the app
         self.run_type_hooks(); // new nodes of types with a hook: before they are styled
         if self.html.is_some() {
             self.html_tables(); // the places of table cells (html.rs)
@@ -1183,6 +1266,7 @@ impl Ui {
             focused: self.input.focused,
             reduced_motion: self.reduced_motion(),
             exiting: self.exits_pending(),
+            dark: self.preferred_color_scheme() == ColorScheme::Dark,
         };
         let stats = self.frame.update(&mut self.ctx, &self.fonts, self.font_set, &inputs, width, height);
         if self.exits_pending() {
@@ -1224,7 +1308,7 @@ impl Ui {
             return self.update(width, height);
         }
         // virtual lists follow the scroll position: build what came into view
-        if self.sync_virtual() {
+        if self.data.has_virtual && self.sync_virtual(stats.relayout) {
             return self.update(width, height);
         }
         // resize and intersection observers: after the layout, before the
@@ -1232,6 +1316,7 @@ impl Ui {
         if self.observe_pass(stats.relayout) {
             return self.update(width, height);
         }
+        self.data.virtual_passes = 0;
         // signals written while the frame was made (a widget in its layout)
         if self.signals.pending() && self.signal_reruns < 4 {
             self.signal_reruns += 1;
@@ -1239,6 +1324,8 @@ impl Ui {
         }
         self.signal_reruns = 0;
         self.observers_frame_done(); // the loop rule starts again next frame
+        // CSS counters follow the tree (counters.rs)
+        self.counters_pass();
         // the HTML preset: list items have their markers (html.rs)
         if self.html_preset() && self.html_sync(&stats) {
             return self.update(width, height);
@@ -1636,6 +1723,10 @@ mod placing_tests;
 #[cfg(test)]
 mod space3d_tests;
 #[cfg(test)]
+mod single_transform_tests;
+#[cfg(test)]
+mod object_fit_tests;
+#[cfg(test)]
 mod kept_tests;
 mod exit;
 mod view_transition;
@@ -1651,6 +1742,10 @@ mod html_tests;
 mod html_elements_tests;
 #[cfg(test)]
 mod web_tests;
+#[cfg(test)]
+mod cascade_tests;
+#[cfg(test)]
+mod counters_tests;
 #[cfg(test)]
 mod inspect_tests;
 #[cfg(test)]
@@ -1673,6 +1768,8 @@ mod rtl_tests;
 mod component_tests;
 #[cfg(test)]
 mod clipboard_tests;
+#[cfg(all(test, feature = "contenteditable"))]
+mod rich_tests;
 
 /// The declarations of a node that exists: its type tells what it takes.
 struct NodeDecls<'a> {
@@ -1687,6 +1784,13 @@ impl DeclTarget for NodeDecls<'_> {
     fn takes(&self, prop: Atom, value: &Value) -> Result<(), Error> {
         self.ctx.convert(self.node, prop, value).map(drop)
     }
+}
+
+/// `decls` may have a value that only the cascade can work out (`inherit`,
+/// `revert-layer`), in any case. (A quick look: a false yes costs a little.)
+fn has_cascade_keyword(decls: &str) -> bool {
+    let b = decls.as_bytes();
+    b.windows(7).any(|w| w.eq_ignore_ascii_case(b"inherit")) || b.windows(12).any(|w| w.eq_ignore_ascii_case(b"revert-layer"))
 }
 
 /// A box whose size does not depend on what it shows (the natural size of

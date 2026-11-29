@@ -64,20 +64,36 @@ const EXTRA_CSS: &str = "
     .t-all:hover::before { margin-left: 10px; color: #ff0000 }
     @container (min-width: 100px) { .t-layout { padding: 8px } .a-grow { animation-duration: 0.2s } }
     @media (min-width: 500px) { .t-size { width: 55px } .tf { transform: none } }
+    @layer base { .lb { width: 40px; color: #00ff00 } .lr { padding: 7px } }
+    .lr { width: revert-layer; padding: revert-layer }
+    .imp { width: 66px !important; opacity: 0.7 !important }
+    .all-u { all: unset; display: flex }
+    .inh { padding: inherit; width: inherit; color: inherit }
+    .cnt { counter-reset: n } .cnt > * { counter-increment: n } .cnt > *::before { content: counter(n) '.' counters(n, '-', lower-roman) }
+    .a-grow.t-size, .a-pad.t-layout { transition: width 0.3s, padding 0.2s }
 ";
 
 const EXTRA_CLASSES: &[&str] = &[
     "t-all", "t-size", "t-paint", "t-layout", "a-spin", "a-grow", "a-tint", "a-pad", "a-paused", "tf", "tf2", "op", "blur", "sh", "grad", "clipc", "clipi", "mask", "blend", "back", "p3d", "r3d", "will", "out", "tsh", "clamp", "rtl", "snap", "smooth", "g2", "g3", "ga",
-    "gb", "gs", "jc", "bd",
+    "gb", "gs", "jc", "bd", "lb", "lr", "imp", "all-u", "inh", "cnt",
 ];
 
 const EXTRA_PROPS: &[(&str, &[&str])] = &[
     ("transform", &["none", "translate(5px, 9px)", "rotate(15deg)", "scale(1.3)", "scale(0)", "translate(50%, 0) rotate(3deg)", "matrix(1, 0.2, 0, 1, 4, 0)", "rotateX(40deg)", "perspective(200px) rotateY(20deg)"]),
     ("transform-origin", &["center", "0 0", "100% 50%", "10px 20px"]),
+    ("translate", &["none", "5px", "10px 20%", "1px 2px 30px"]),
+    ("rotate", &["none", "15deg", "x 40deg", "1 1 0 60deg"]),
+    ("scale", &["none", "1.3", "1 2", "50%", "0"]),
+    ("isolation", &["auto", "isolate"]),
+    ("object-fit", &["fill", "contain", "cover", "none", "scale-down"]),
+    ("object-position", &["center", "left top", "20% 10px"]),
+    ("image-rendering", &["auto", "pixelated"]),
     ("opacity", &["1", "0.5", "0", "0.99"]),
     ("filter", &["none", "blur(1px)", "brightness(1.2)", "drop-shadow(1px 1px 2px #000000)", "grayscale(1) blur(2px)"]),
     ("backdrop-filter", &["none", "blur(2px)"]),
-    ("box-shadow", &["none", "0 1px 3px #000000", "inset 0 0 4px #ff0000", "2px 2px 0 1px #00ff00, 0 0 9px #0000ff"]),
+    ("box-shadow", &["none", "0 1px 3px #000000", "inset 0 0 4px #ff0000", "2px 2px 0 1px #00ff00, 0 0 9px #0000ff", "0 0 4px light-dark(#ff0000, #0000ff)"]),
+    ("background-color", &["transparent", "light-dark(#ffffff, #000000)", "rgb(from currentcolor r g b / 25%)", "color(display-p3 1 0 0)"]),
+    ("color-scheme", &["normal", "light", "dark", "light dark"]),
     ("border-radius", &["0", "4", "50%", "2px 8px"]),
     ("background-image", &["none", "linear-gradient(#ff0000, #00ff00)", "radial-gradient(circle, #ffffff, #000000)", "conic-gradient(#ff0000, #0000ff)", "repeating-linear-gradient(45deg, #000000 0, #ffffff 6px)"]),
     ("background-size", &["auto", "cover", "10px 10px", "50%"]),
@@ -121,6 +137,11 @@ const EXTRA_PROPS: &[(&str, &[&str])] = &[
     ("height", &["auto", "25", "80"]),
     ("padding", &["0", "6"]),
     ("left", &["auto", "15"]),
+    ("all", &["unset", "initial", "revert"]),
+    ("width", &["inherit", "50px !important", "revert-layer"]),
+    ("counter-reset", &["none", "n", "n 3", "reversed(n)"]),
+    ("counter-increment", &["none", "n", "n 2"]),
+    ("counter-set", &["none", "n 7"]),
 ];
 
 /// A step of a run.

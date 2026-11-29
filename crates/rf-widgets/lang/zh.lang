@@ -1,0 +1,66 @@
+# rf-widgets: the words of the widgets in Chinese (Simplified) (zh).
+#
+# rf-widgets puts this table under the app's tables (Ui::add_language_layer).
+# When the app shows zh (or a region of it), these words show, and a key
+# in the app's own table wins. A key that is not here comes from the
+# table of the parent tag, then from English (en.lang).
+# Month and day names, AM and PM are not here: they come from CLDR (rf-intl).
+# Every rf.* key of en.lang must be here (the test language_tables_are_complete).
+
+rf.ok = 确定
+rf.cancel = 取消
+rf.close = 关闭
+rf.today = 今天
+rf.week.short = 周
+rf.calendar = 日历
+rf.more = 更多
+rf.clear = 清除
+rf.busy = 加载中
+rf.browse = 浏览
+rf.carousel = 轮播
+rf.data-grid = 数据表格
+rf.code-editor = 代码编辑器
+rf.password.show = 显示密码
+rf.password.hide = 隐藏密码
+rf.dock.maximize = 最大化
+rf.property.search = 搜索…
+rf.property.copy = 复制值
+rf.property.paste = 粘贴值
+rf.property.reset = 恢复默认值
+rf.edit.undo = 撤销
+rf.edit.redo = 重做
+rf.edit.cut = 剪切
+rf.edit.copy = 复制
+rf.edit.paste = 粘贴
+rf.edit.select-all = 全选
+rf.code.find = 查找
+rf.code.replace = 替换
+rf.code.go-to-line = 转到行
+rf.code.find-next = 查找下一个
+rf.code.find-previous = 查找上一个
+rf.code.add-next-match = 添加下一个匹配项
+rf.code.select-all-matches = 选择所有匹配项
+rf.code.toggle-comment = 切换行注释
+rf.code.indent = 增加缩进
+rf.code.outdent = 减少缩进
+rf.code.move-lines-up = 上移行
+rf.code.move-lines-down = 下移行
+rf.code.copy-lines-up = 向上复制行
+rf.code.copy-lines-down = 向下复制行
+rf.code.delete-lines = 删除行
+rf.code.insert-line-below = 在下方插入行
+rf.code.add-caret-above = 在上方添加光标
+rf.code.add-caret-below = 在下方添加光标
+rf.code.fold = 折叠
+rf.code.unfold = 展开
+rf.code.go-to-bracket = 转到括号
+rf.code.word-wrap = 自动换行
+rf.code.complete = 显示补全
+rf.code.go-to-definition = 转到定义
+rf.code.save = 保存
+rf.code.no-results = 无结果
+rf.code.match-of = 第 {i} 项，共 {n} 项
+rf.code.match-case = 区分大小写 (Alt+C)
+rf.code.whole-word = 全字匹配 (Alt+W)
+rf.code.regex = 使用正则表达式 (Alt+R)
+rf.code.all = 全部

@@ -254,6 +254,7 @@ def observers():
 | `new IntersectionObserver(cb, options)` | `ui.create_observer(&ObserverInfo { kind: ObserverKind::Intersection, .. })` |
 | the cleanup `observer.disconnect()` | nothing: a destroyed node is no longer watched; `owner` ends an observer with its screen |
 | `<img loading="lazy">` | `<image loading="lazy">` (`<img>` with the HTML preset) |
-| infinite scroll: a sentinel at the end of the list | `on-intersect="feed.more"` on a node after the `repeat` |
+| infinite scroll: a sentinel at the end of the list | `on-intersect="feed.more"` on a node after the `repeat`; a [virtual list](virtual-lists.md) has `on-end-reached` itself |
+| a list of thousands of rows that builds only what is near the view | a [virtual list](virtual-lists.md): `repeat` with `item-size` or `virtual` |
 
 The showcase has a live demo: "Observers" (`apps/showcase/assets/demos/scrolling/observers.rfml`).
