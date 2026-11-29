@@ -90,10 +90,14 @@
 //! - A drag that ends over the node it started on still counts as a click
 //!   on that node (a button inside a slide).
 //! - A vertical wheel does not move the carousel (the page scrolls); a
-//!   sideways wheel or a two finger swipe does.
+//!   sideways wheel or a two finger swipe does. The same for drags: the
+//!   swipe is a pan recognizer locked to the x axis
+//!   ([`renderfi::gesture::Pan`]), and the carousel has `touch-action:
+//!   pan-y`, so a vertical drag goes to the scroll container around it.
 //! - There is no live region: the roles of rf-access have none yet.
 
 use crate::tree;
+use renderfi::gesture::{Axis, Pan, PanStep};
 use renderfi::native::*;
 use renderfi::scroll::Kinetic;
 use renderfi::{Error, Key, Kind, NodeId, PointerButton, TypeId, Ui, Value, atoms};
@@ -310,12 +314,19 @@ const BLOB_CLASSES: [&str; 3] = ["tail", "bridge", "head"];
 const DOT_VARS: [&str; 6] = ["--carousel-indicator", "--carousel-dot-size", "--carousel-dot-gap", "--carousel-dot-color", "--carousel-dot-active-color", "--carousel-dots"];
 
 struct Drag {
-    start: f32,
+    /// The swipe: it starts past [`CLICK_SLOP`] along x; until then the
+    /// press is a click.
+    pan: Pan,
     last: f32,
-    /// The pointer went far enough: it is a swipe, not a click.
-    moved: bool,
     /// What was under the pointer when it went down.
     on: Option<Part>,
+}
+
+impl Drag {
+    /// It is a swipe, not a click.
+    fn moved(&self) -> bool {
+        self.pan.is_active()
+    }
 }
 
 const AUTO_OFF: f64 = f64::INFINITY;
@@ -912,26 +923,39 @@ impl NativeWidget for Carousel {
                 if on.is_none() && self.kinetic.is_moving() {
                     self.kinetic.stop();
                 }
-                self.drag = Some(Drag { start: *x, last: *x, moved: false, on });
+                let mut pan = Pan::new(Axis::X, CLICK_SLOP);
+                pan.press(*x, *y);
+                self.drag = Some(Drag { pan, last: *x, on });
                 Handled::Yes
             }
-            Event::PointerMove { x, buttons, .. } if buttons & 1 != 0 => {
+            Event::PointerMove { x, y, buttons, .. } if buttons & 1 != 0 => {
+                let now = cx.time();
                 let Some(drag) = &mut self.drag else { return Handled::No };
                 if drag.on.is_some() || self.step <= 0.0 {
                     return Handled::Yes;
                 }
-                let delta = drag.last - *x;
-                if !drag.moved && (*x - drag.start).abs() < CLICK_SLOP {
-                    return Handled::Yes;
+                match drag.pan.moved(*x, *y, now) {
+                    PanStep::Wait => return Handled::Yes,
+                    PanStep::Rejected => {
+                        // up or down: the scroll container around takes it
+                        let held = self.moving;
+                        self.drag = None;
+                        cx.release_pointer();
+                        if held {
+                            self.release(cx);
+                        }
+                        return Handled::No;
+                    }
+                    PanStep::Start | PanStep::Move => {}
                 }
-                drag.moved = true;
+                let delta = drag.last - *x;
                 drag.last = *x;
                 self.pull(cx, delta);
                 Handled::Yes
             }
             Event::PointerUp { x, y, button: PointerButton::Primary, .. } => {
                 let Some(drag) = self.drag.take() else { return Handled::No };
-                if drag.moved {
+                if drag.moved() {
                     self.release(cx);
                 } else if let Some((part, rect)) = self.part_at(*x, *y).filter(|p| Some(p.0) == drag.on) {
                     self.click(cx, part, rect, *x);
@@ -977,7 +1001,7 @@ impl NativeWidget for Carousel {
     }
 
     fn cursor(&self, _x: f32, _y: f32) -> Option<&str> {
-        self.drag.as_ref().is_some_and(|d| d.moved).then_some("grabbing")
+        self.drag.as_ref().is_some_and(|d| d.moved()).then_some("grabbing")
     }
 
     fn access(&self, cx: &WidgetCx, b: &mut AccessBuilder) {
@@ -1067,7 +1091,8 @@ pub(crate) fn register(ui: &mut Ui) -> Result<TypeId, Error> {
         prop("on-change", Kind::String, ""),
     ];
     // the slides are cut at the carousel's edges
-    let defaults = [("focusable", Value::Bool(true)), ("role", Value::from("group")), ("label", Value::from("Carousel")), ("overflow", Value::from("hidden"))];
+    // a vertical drag is left to the scroll container around it
+    let defaults = [("focusable", Value::Bool(true)), ("role", Value::from("group")), ("label", Value::from("Carousel")), ("overflow", Value::from("hidden")), ("touch-action", Value::from("pan-y"))];
     ui.register_native("carousel", "box", props, &defaults, |cx| Box::new(Carousel::new(cx)))
 }
 

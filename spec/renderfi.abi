@@ -93,8 +93,9 @@ enum RfStructureType
   RF_STRUCTURE_TYPE_NODE_GRAPH_VIEW_INFO 56
   RF_STRUCTURE_TYPE_NODE_GRAPH_VIEW 57
   RF_STRUCTURE_TYPE_NODE_GRAPH_POINT_INFO 58
-  RF_STRUCTURE_TYPE_NATIVE_WIDGET_SELECT_INFO 59
-  RF_STRUCTURE_TYPE_CLIPBOARD_CONTENT 60
+  RF_STRUCTURE_TYPE_MOTION_INFO 59
+  RF_STRUCTURE_TYPE_NATIVE_WIDGET_SELECT_INFO 60
+  RF_STRUCTURE_TYPE_CLIPBOARD_CONTENT 61
 enum RfInputType
   RF_INPUT_POINTER_MOVE 0
   RF_INPUT_POINTER_DOWN 1
@@ -116,6 +117,9 @@ enum RfInputType
   RF_INPUT_SCROLL_END 17
   RF_INPUT_MOMENTUM_BEGIN 18
   RF_INPUT_MOMENTUM_END 19
+  RF_INPUT_PINCH_BEGIN 20
+  RF_INPUT_PINCH 21
+  RF_INPUT_PINCH_END 22
 enum RfScrollBehavior
   RF_SCROLL_BEHAVIOR_AUTO 0
   RF_SCROLL_BEHAVIOR_SMOOTH 1
@@ -171,6 +175,32 @@ enum RfActionEvent
   RF_ACTION_ERROR 19
   RF_ACTION_TIMER 20
   RF_ACTION_NET 21
+  RF_ACTION_PAN_START 22
+  RF_ACTION_PAN 23
+  RF_ACTION_PAN_END 24
+  RF_ACTION_PAN_CANCEL 25
+  RF_ACTION_SWIPE 26
+  RF_ACTION_TAP 27
+  RF_ACTION_DOUBLE_TAP 28
+  RF_ACTION_LONG_PRESS 29
+  RF_ACTION_PINCH_START 30
+  RF_ACTION_PINCH 31
+  RF_ACTION_PINCH_END 32
+  RF_ACTION_ROTATE_START 33
+  RF_ACTION_ROTATE 34
+  RF_ACTION_ROTATE_END 35
+  RF_ACTION_MOTION_END 36
+enum RfMotionKind
+  RF_MOTION_KIND_SET 0
+  RF_MOTION_KIND_SPRING 1
+  RF_MOTION_KIND_DECAY 2
+  RF_MOTION_KIND_SNAP 3
+enum RfMotionChannel
+  RF_MOTION_CHANNEL_TRANSLATE_X 0
+  RF_MOTION_CHANNEL_TRANSLATE_Y 1
+  RF_MOTION_CHANNEL_SCALE 2
+  RF_MOTION_CHANNEL_ROTATE 3
+  RF_MOTION_CHANNEL_OPACITY 4
 enum RfValueType
   RF_VALUE_TYPE_NULL 0
   RF_VALUE_TYPE_BOOL 1
@@ -301,7 +331,7 @@ struct RfScrollToInfo size=40 align=8
   setX offset=24 size=4
   setY offset=28 size=4
   behavior offset=32 size=4
-struct RfAction size=168 align=8
+struct RfAction size=176 align=8
   sType offset=0 size=4
   pNext offset=8 size=8
   event offset=16 size=4
@@ -320,6 +350,24 @@ struct RfAction size=168 align=8
   payload offset=88 size=64
   eventName offset=152 size=8
   eventNameLength offset=160 size=8
+  vx offset=168 size=4
+  vy offset=172 size=4
+struct RfMotionInfo size=88 align=8
+  sType offset=0 size=4
+  pNext offset=8 size=8
+  node offset=16 size=8
+  channel offset=24 size=4
+  kind offset=28 size=4
+  to offset=32 size=4
+  velocity offset=36 size=4
+  stiffness offset=40 size=4
+  damping offset=44 size=4
+  hasFrom offset=48 size=4
+  from offset=52 size=4
+  pPoints offset=56 size=8
+  pointCount offset=64 size=4
+  actionName offset=72 size=8
+  actionNameLength offset=80 size=8
 struct RfField size=80 align=8
   name offset=0 size=8
   nameLength offset=8 size=8
@@ -793,6 +841,9 @@ fn rfInput(RfContext, const RfInputEvent*) -> RfResult
 fn rfScrollTo(RfContext, RfNode, const RfScrollToInfo*) -> RfResult
 fn rfScrollIntoView(RfContext, RfNode, RfScrollAlign, RfScrollAlign, RfScrollBehavior) -> RfResult
 fn rfFinishTransitions(RfContext, RfNode) -> RfResult
+fn rfSetMotion(RfContext, const RfMotionInfo*) -> RfResult
+fn rfGetMotionValue(RfContext, RfNode, RfMotionChannel, float*, RfBool32*) -> RfResult
+fn rfSetPointerCapture(RfContext, RfNode) -> RfResult
 fn rfAcceptDrop(RfContext, const char**, size_t*) -> RfResult
 fn rfGetImeArea(RfContext, RfRect*) -> RfResult
 fn rfDumpTree(RfContext, const char**, size_t*) -> RfResult

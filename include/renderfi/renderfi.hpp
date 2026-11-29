@@ -34,6 +34,7 @@ template <class T> T init();
 template <> inline RfInputEvent init<RfInputEvent>() { RfInputEvent v{}; v.sType = RF_STRUCTURE_TYPE_INPUT_EVENT; return v; }
 template <> inline RfScrollToInfo init<RfScrollToInfo>() { RfScrollToInfo v{}; v.sType = RF_STRUCTURE_TYPE_SCROLL_TO_INFO; return v; }
 template <> inline RfAction init<RfAction>() { RfAction v{}; v.sType = RF_STRUCTURE_TYPE_ACTION; return v; }
+template <> inline RfMotionInfo init<RfMotionInfo>() { RfMotionInfo v{}; v.sType = RF_STRUCTURE_TYPE_MOTION_INFO; return v; }
 template <> inline RfPropertyDesc init<RfPropertyDesc>() { RfPropertyDesc v{}; v.sType = RF_STRUCTURE_TYPE_PROPERTY_DESC; return v; }
 template <> inline RfEventDesc init<RfEventDesc>() { RfEventDesc v{}; v.sType = RF_STRUCTURE_TYPE_EVENT_DESC; return v; }
 template <> inline RfTypeCreateInfo init<RfTypeCreateInfo>() { RfTypeCreateInfo v{}; v.sType = RF_STRUCTURE_TYPE_TYPE_CREATE_INFO; return v; }
@@ -246,6 +247,9 @@ struct Action {
     RfValue payload{};
     /// The event as text ('click', 'drag-start', or a widget's own: 'preview', 'close', 'cell-edit'). It tells apart the events that come as RF_ACTION_EMIT. Valid for the process lifetime.
     std::string_view eventName{};
+    /// Pan and swipe actions: the speed of the pointer in logical pixels per second (pan-end: when it went up), else 0.
+    float vx{};
+    float vy{};
     /// The C struct (the strings are not copied: keep them alive while it is used).
     RfAction c() const {
         RfAction v{};
@@ -265,9 +269,58 @@ struct Action {
         v.modifiers = modifiers;
         v.payload = payload;
         v.eventName = eventName.data(); v.eventNameLength = eventName.size();
+        v.vx = vx;
+        v.vy = vy;
         return v;
     }
     operator RfAction() const { return c(); }
+};
+
+/// A motion for rfSetMotion: one value of one node moves by a spring, a decay or a snap, or jumps. Zero it, set sType, node, channel and kind, then what the kind needs. stiffness and damping 0 take the defaults (170 and 26).
+/// The C++ form of RfMotionInfo: `c()` gives the C struct.
+struct MotionInfo {
+    RfStructureType sType = RF_STRUCTURE_TYPE_MOTION_INFO;
+    const void* pNext = nullptr;
+    /// The node that moves.
+    RfNode node{};
+    RfMotionChannel channel{};
+    RfMotionKind kind{};
+    /// SET and SPRING: the value to go to.
+    float to{};
+    /// The start speed, units per second (px/s, degrees/s, or per second for scale and opacity).
+    float velocity{};
+    /// SPRING and SNAP: how hard the spring pulls. 0: 170.
+    float stiffness{};
+    /// SPRING and SNAP: how much it slows down; damping below 2 * sqrt(stiffness) swings past the goal. 0: 26.
+    float damping{};
+    /// Start from `from` instead of the value now.
+    RfBool32 hasFrom{};
+    float from{};
+    /// SNAP: the values it may rest at.
+    const float* pPoints = nullptr;
+    uint32_t pointCount{};
+    /// When the motion comes to rest: an action with this name and the event RF_ACTION_MOTION_END. NULL or empty: none.
+    std::string_view actionName{};
+    /// The C struct (the strings are not copied: keep them alive while it is used).
+    RfMotionInfo c() const {
+        RfMotionInfo v{};
+        v.sType = sType;
+        v.pNext = pNext;
+        v.node = node;
+        v.channel = channel;
+        v.kind = kind;
+        v.to = to;
+        v.velocity = velocity;
+        v.stiffness = stiffness;
+        v.damping = damping;
+        v.hasFrom = hasFrom;
+        v.from = from;
+        v.pPoints = pPoints;
+        v.pointCount = pointCount;
+        v.actionName = actionName.data(); v.actionNameLength = actionName.size();
+        return v;
+    }
+    operator RfMotionInfo() const { return c(); }
 };
 
 /// One named value of a data list row.
@@ -2662,6 +2715,13 @@ public:
     RfResult scrollIntoView(RfNode node, RfScrollAlign block, RfScrollAlign inlineAlign, RfScrollBehavior behavior) { return check(ctx_, rfScrollIntoView(ctx_, node, block, inlineAlign, behavior), "rfScrollIntoView"); }
     /// End the CSS transitions of a node now (like finish() of Web Animations). The changes made before the node is styled again start no transition: the node shows its new values at once. Later changes use the transitions again. For a value that code sets from a layout, where the first value is a place and not a move (an indicator put over the chosen tab). The same as Ui::finish_transitions in Rust.
     RfResult finishTransitions(RfNode node) { return check(ctx_, rfFinishTransitions(ctx_, node), "rfFinishTransitions"); }
+    /// Move one value of a node (its x or y offset, scale, turn or opacity) by a spring, a decay or a snap, or set it now. It is drawn on top of the node's CSS transform and opacity, without style or layout work, and moves the hit area too. A new motion of the same value replaces the running one and keeps its speed when velocity is 0 and the kind is SPRING. The same as Ui::set_motion in Rust.
+    RfResult setMotion(const RfMotionInfo* pInfo) { return check(ctx_, rfSetMotion(ctx_, pInfo), "rfSetMotion"); }
+    RfResult setMotion(const rf::MotionInfo& pInfo) { RfMotionInfo pInfo_ = pInfo.c(); return setMotion(&pInfo_); }
+    /// The value of a channel of a node now, and whether a motion still moves it. A node without motions has 0 offsets and turn, and scale and opacity 1.
+    float getMotionValue(RfNode node, RfMotionChannel channel, RfBool32* pMoving = nullptr) { float pValue{}; check(ctx_, rfGetMotionValue(ctx_, node, channel, &pValue, pMoving), "rfGetMotionValue"); return pValue; }
+    /// Send the pointer's moves, its release and the click to this node until the button goes up, wherever the pointer is (like setPointerCapture on the web). The null node ends the capture. A capture ends by itself when the button goes up or the system takes the pointer.
+    RfResult setPointerCapture(RfNode node) { return check(ctx_, rfSetPointerCapture(ctx_, node), "rfSetPointerCapture"); }
     /// After RF_INPUT_DROP_ENTER and RF_INPUT_DROP_MOVE: the MIME type that the node under the drag takes (its on-drop and drop-accept). Accept the platform's drag in it; RF_EMPTY means refuse. The text is valid until the next rfAcceptDrop call. [The result is valid until the next call of this function.]
     std::string_view acceptDrop() { const char* pMime = nullptr; size_t pMimeLength = 0; check(ctx_, rfAcceptDrop(ctx_, &pMime, &pMimeLength), "rfAcceptDrop"); return std::string_view(pMime, pMimeLength); }
     /// The caret of the edited text field, or the area the focused native widget gave with rfWidgetSetImeArea (window coordinates, logical px), for the IME candidate window. RF_EMPTY when there is none.

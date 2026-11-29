@@ -133,8 +133,9 @@ RF_STRUCTURE_TYPE_SCRIPT_DIAGNOSTIC = 55
 RF_STRUCTURE_TYPE_NODE_GRAPH_VIEW_INFO = 56
 RF_STRUCTURE_TYPE_NODE_GRAPH_VIEW = 57
 RF_STRUCTURE_TYPE_NODE_GRAPH_POINT_INFO = 58
-RF_STRUCTURE_TYPE_NATIVE_WIDGET_SELECT_INFO = 59
-RF_STRUCTURE_TYPE_CLIPBOARD_CONTENT = 60
+RF_STRUCTURE_TYPE_MOTION_INFO = 59
+RF_STRUCTURE_TYPE_NATIVE_WIDGET_SELECT_INFO = 60
+RF_STRUCTURE_TYPE_CLIPBOARD_CONTENT = 61
 
 RfInputType = ctypes.c_int32
 RF_INPUT_POINTER_MOVE = 0
@@ -157,6 +158,9 @@ RF_INPUT_SCROLL_BEGIN = 16
 RF_INPUT_SCROLL_END = 17
 RF_INPUT_MOMENTUM_BEGIN = 18
 RF_INPUT_MOMENTUM_END = 19
+RF_INPUT_PINCH_BEGIN = 20
+RF_INPUT_PINCH = 21
+RF_INPUT_PINCH_END = 22
 
 RfScrollBehavior = ctypes.c_int32
 RF_SCROLL_BEHAVIOR_AUTO = 0
@@ -217,6 +221,34 @@ RF_ACTION_LOAD = 18
 RF_ACTION_ERROR = 19
 RF_ACTION_TIMER = 20
 RF_ACTION_NET = 21
+RF_ACTION_PAN_START = 22
+RF_ACTION_PAN = 23
+RF_ACTION_PAN_END = 24
+RF_ACTION_PAN_CANCEL = 25
+RF_ACTION_SWIPE = 26
+RF_ACTION_TAP = 27
+RF_ACTION_DOUBLE_TAP = 28
+RF_ACTION_LONG_PRESS = 29
+RF_ACTION_PINCH_START = 30
+RF_ACTION_PINCH = 31
+RF_ACTION_PINCH_END = 32
+RF_ACTION_ROTATE_START = 33
+RF_ACTION_ROTATE = 34
+RF_ACTION_ROTATE_END = 35
+RF_ACTION_MOTION_END = 36
+
+RfMotionKind = ctypes.c_int32
+RF_MOTION_KIND_SET = 0
+RF_MOTION_KIND_SPRING = 1
+RF_MOTION_KIND_DECAY = 2
+RF_MOTION_KIND_SNAP = 3
+
+RfMotionChannel = ctypes.c_int32
+RF_MOTION_CHANNEL_TRANSLATE_X = 0
+RF_MOTION_CHANNEL_TRANSLATE_Y = 1
+RF_MOTION_CHANNEL_SCALE = 2
+RF_MOTION_CHANNEL_ROTATE = 3
+RF_MOTION_CHANNEL_OPACITY = 4
 
 RfValueType = ctypes.c_int32
 RF_VALUE_TYPE_NULL = 0
@@ -426,9 +458,35 @@ class RfAction(_Struct):
         ("payload", RfValue),
         ("eventName", ctypes.POINTER(ctypes.c_char)),
         ("eventNameLength", ctypes.c_size_t),
+        ("vx", ctypes.c_float),
+        ("vy", ctypes.c_float),
     ]
     _stype_ = RF_STRUCTURE_TYPE_ACTION
     _strings_ = ("name", "eventName",)
+    __setattr__ = _Struct._set_field
+
+
+class RfMotionInfo(_Struct):
+    """A motion for rfSetMotion: one value of one node moves by a spring, a decay or a snap, or jumps. Zero it, set sType, node, channel and kind, then what the kind needs. stiffness and damping 0 take the defaults (170 and 26)."""
+    _fields_ = [
+        ("sType", RfStructureType),
+        ("pNext", ctypes.c_void_p),
+        ("node", RfNode),
+        ("channel", RfMotionChannel),
+        ("kind", RfMotionKind),
+        ("to", ctypes.c_float),
+        ("velocity", ctypes.c_float),
+        ("stiffness", ctypes.c_float),
+        ("damping", ctypes.c_float),
+        ("hasFrom", RfBool32),
+        ("from", ctypes.c_float),
+        ("pPoints", ctypes.POINTER(ctypes.c_float)),
+        ("pointCount", ctypes.c_uint32),
+        ("actionName", ctypes.POINTER(ctypes.c_char)),
+        ("actionNameLength", ctypes.c_size_t),
+    ]
+    _stype_ = RF_STRUCTURE_TYPE_MOTION_INFO
+    _strings_ = ("actionName",)
     __setattr__ = _Struct._set_field
 
 
@@ -2312,6 +2370,9 @@ _SIGNATURES = {
     "rfScrollTo": (RfResult, [RfContext, RfNode, ctypes.POINTER(RfScrollToInfo)]),
     "rfScrollIntoView": (RfResult, [RfContext, RfNode, RfScrollAlign, RfScrollAlign, RfScrollBehavior]),
     "rfFinishTransitions": (RfResult, [RfContext, RfNode]),
+    "rfSetMotion": (RfResult, [RfContext, ctypes.POINTER(RfMotionInfo)]),
+    "rfGetMotionValue": (RfResult, [RfContext, RfNode, RfMotionChannel, ctypes.POINTER(ctypes.c_float), ctypes.POINTER(RfBool32)]),
+    "rfSetPointerCapture": (RfResult, [RfContext, RfNode]),
     "rfAcceptDrop": (RfResult, [RfContext, ctypes.POINTER(ctypes.POINTER(ctypes.c_char)), ctypes.POINTER(ctypes.c_size_t)]),
     "rfGetImeArea": (RfResult, [RfContext, ctypes.POINTER(RfRect)]),
     "rfDumpTree": (RfResult, [RfContext, ctypes.POINTER(ctypes.POINTER(ctypes.c_char)), ctypes.POINTER(ctypes.c_size_t)]),

@@ -50,6 +50,10 @@ mod html_elements;
 mod html_forms;
 pub use html_forms::{RESET as FORM_RESET, SUBMIT as FORM_SUBMIT, encode_form_data};
 mod input;
+pub mod gesture;
+mod dnd;
+pub use dnd::{AUTO_SCROLL_EDGE, AUTO_SCROLL_SPEED};
+pub mod motion;
 mod layers;
 mod placing;
 mod space3d;
@@ -92,6 +96,8 @@ pub use rf_markup::{ColorScheme, Contrast, Pointer};
 pub use rf_markup::{AttrSpan, DeclSpan, NodeSpan, Pos, RuleSpan, Span};
 pub use clipboard::{ClipboardRequest, EditCommand, EditKeys};
 pub use input::{Action, Input, Key, Modifiers, PointerButton};
+pub use gesture::{Axis, Pan, PanStep, PinchPhase};
+pub use motion::{MotionChannel, MotionInfo, MotionKind};
 pub use scroll::{ScrollAlign, ScrollBehavior, ScrollConfig, ScrollIntoView, ScrollOptions, ScrollPhase, ScrollSource};
 pub use rf_core::{
     Atom, Color, Context, Error, EventDesc, EventInfo, IntoAtom, Kind, Length, LengthUnit, Node, NodeId, Op, OpError, PropDesc, PropertyInfo, Registry, Remote,
@@ -293,6 +299,8 @@ pub struct Ui {
     hooks: hook::Hooks,
     /// Script sections and their hosts (script.rs).
     scripts: script::Scripts,
+    /// Motion values (motion.rs).
+    motions: motion::Motions,
 }
 
 /// Code that runs for each new node of a type, at the start of the next
@@ -356,6 +364,7 @@ impl Ui {
             memory_log: memory::MemoryLog::from_env(),
             hooks: hook::Hooks::default(),
             scripts: Default::default(),
+            motions: Default::default(),
         };
         ui.load_default_fonts();
         ui
@@ -1053,7 +1062,14 @@ impl Ui {
         self.place_generated(); // ::before first, ::after last, also around new children (generated.rs)
         self.native_adopt(); // native widgets of nodes the hooks above made
         drop(apply);
+        if self.input.gesture.is_some() {
+            self.gesture_tick(); // a long press that is due (gesture.rs)
+        }
         self.scroll_tick(); // glides, flings, bounces and snaps (scroll.rs): offsets only
+        self.motions_tick(); // motion values (motion.rs): poses only
+        if self.input.drag_out.is_some() {
+            self.drag_out_autoscroll(); // a drag near the edge of a scroll container (dnd.rs)
+        }
         self.viewport = (width, height);
         self.sync_styles(); // (a sheet from a file that arrived, a component's sheet)
         let inputs = frame::StyleInputs {
@@ -1205,7 +1221,7 @@ impl Ui {
     /// (scroll.rs) or a drag selection scrolls its field: draw another frame soon.
     pub fn is_animating(&self) -> bool {
         // (a clock a tool paused moves nothing: the loop may sleep)
-        (self.frame.is_animating() && !self.anim_clock.is_some_and(|c| c.paused())) || self.input.autoscroll.is_some() || self.native_animating() || self.is_scrolling()
+        (self.frame.is_animating() && !self.anim_clock.is_some_and(|c| c.paused())) || self.input.autoscroll.is_some() || self.native_animating() || self.is_scrolling() || self.motions_running() || self.drag_out_scrolling()
     }
 
     /// Layout of a node from the last update (absolute border box, not
@@ -1499,6 +1515,10 @@ mod scroll_tests;
 mod scrollbar_tests;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod gesture_tests;
+#[cfg(test)]
+mod dnd_tests;
 #[cfg(test)]
 mod rtl_tests;
 #[cfg(test)]

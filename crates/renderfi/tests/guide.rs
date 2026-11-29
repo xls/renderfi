@@ -913,7 +913,7 @@ fn parity_rows(text: &str) -> Vec<ParityRow> {
 /// that are markup attributes (the web has them as HTML or ARIA attributes).
 /// Every other property of these groups is CSS or renderfi-only.
 const MARKUP_ATTRIBUTES: &[&str] = &[
-    "disabled", "draggable", "checked", "focusable", "role", "label", "label-key", "value-text", "level", "expanded", "selected", "inert", "modal", "top-layer",
+    "disabled", "draggable", "drag-data", "drag-preview", "checked", "focusable", "role", "label", "label-key", "value-text", "level", "expanded", "selected", "inert", "modal", "top-layer",
     "active-descendant", "labelled-by", "controls", "row-count", "col-count", "row-index", "col-index",
 ];
 

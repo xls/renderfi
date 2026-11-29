@@ -33,10 +33,10 @@ The check proves that the engine takes a feature. It does not prove that every c
 
 | part | done | partial | missing | not planned: legacy |
 |---|---|---|---|---|
-| 1. CSS | 50 | 16 | 30 | 3 |
-| 2. DOM and platform APIs | 18 | 19 | 6 | 1 |
-| 3. Library patterns | 13 | 7 | 4 | 0 |
-| 4. Renderfi-only features | 13 | 0 | 0 | 0 |
+| 1. CSS | 51 | 16 | 29 | 3 |
+| 2. DOM and platform APIs | 19 | 18 | 6 | 1 |
+| 3. Library patterns | 15 | 5 | 4 | 0 |
+| 4. Renderfi-only features | 14 | 0 | 0 | 0 |
 
 <!-- end of the summary -->
 
@@ -44,7 +44,7 @@ The largest missing parts for a port of a React app:
 
 - **No events from layout and scrolling**: no ResizeObserver, IntersectionObserver or scroll event. The app reads `ui.layout(node)` and `ui.scroll_offset(node)` after an update.
 - **No animation events and no animation handles**: no `animationend` or `transitionend`, no `element.animate()`, no `@starting-style`, no scroll-driven animations, no view transitions.
-- **No touch events**, no `touch-action`, and pinch only on macOS. No pointer capture API (a drag keeps the pointer by itself).
+- **No touch events**: a touch screen comes in as one pointer and as finger scrolls, so there is no multi-touch of your own; pinches and turns come as one gesture event (from the platform on macOS only for now). Gestures, `touch-action`, pointer capture and drag and drop inside the app are there.
 - **No router and no history.**
 - **No query cache:** rf-store keeps local data with live queries, but there is no fetch cache like React Query.
 - **No video and no rich text editor** (`contenteditable`).
@@ -99,7 +99,7 @@ The largest missing parts for a port of a React app:
 | `perspective: 600px`, `perspective-origin`, `transform-style: preserve-3d`, `backface-visibility: hidden`, `transform: rotateY(40deg) translateZ(10px)` | the same: [3D transforms](guide/css.md#3d-transforms) | done | `crates/renderfi/src/space3d_tests.rs` | `effects/flip`, `effects/cube` |
 | `translate: 10px`, `rotate: 10deg`, `scale: 1.2` | the single transform properties: write `transform` | missing | | |
 | `cursor: pointer`, `pointer-events: none`, `user-select: none`, `caret-color: red` | the same: [Identity, input and motion](guide/css.md#identity-input-and-motion) | done | `crates/renderfi/src/tests.rs`, `crates/renderfi/src/web_tests.rs` | `input/selection` |
-| `touch-action: none` | no touch events yet (part 2) | missing | | |
+| `touch-action: none`, `touch-action: pan-y`, `touch-action: pan-x pan-y` | the pans a scroll container may take from a drag that starts on the node: mouse drags of `scroll-drag` containers and finger scrolls; it splits the axes with the gesture recognizers (`pinch-zoom` changes nothing): [Scrolling](guide/css.md#scrolling) | done | `crates/renderfi/src/gesture_tests.rs` (`touch_action_limits_the_pans_of_scroll_containers`), `crates/rf-widgets/tests/carousel.rs` (`a_vertical_drag_scrolls_the_list_around_the_carousel`) | `input/swipe`, `widgets/carousel` |
 | `resize: both`, `appearance: none`, `accent-color: red`, `color-scheme: dark` | a `splitter` resizes; widgets are styled by their parts ([skinning](guide/skinning.md)) | missing | | |
 | `object-fit: cover`, `object-position: center`, `image-rendering: pixelated` | the `fit` attribute of `image` ([drawing](guide/drawing.md#image)) | missing | | `pictures/fit` |
 | `isolation: isolate` | `z-index: 0` | missing | | |
@@ -190,14 +190,14 @@ The largest missing parts for a port of a React app:
 
 | web feature | renderfi | status | proof | demo |
 |---|---|---|---|---|
-| Pointer Events (`pointerdown`, `pointermove`, `pointerup`, `pointercancel`) | `on-press`, `on-release`, `on-click`, `on-double-click`, `on-hover`, `on-drag` give actions. No pointer type, pressure or pointer id: [Events and actions](guide/markup.md#events-and-actions) | partial | `crates/renderfi/src/tests.rs` (`press_and_click_actions_carry_the_modifier_keys`) | |
-| `setPointerCapture` | no call. A node with `on-drag` keeps the drag wherever the pointer goes; scroll bars, splitters and text selection too. `on-release` goes to the node under the pointer: [Events and actions](guide/markup.md#events-and-actions) | partial | `crates/renderfi/src/tests.rs` (`drag_events_and_drop_target`) | |
+| Pointer Events (`pointerdown`, `pointermove`, `pointerup`, `pointercancel`) | `on-press`, `on-release`, `on-click`, `on-double-click`, `on-hover`, `on-drag`, and the gesture recognizers (`on-pan` with the speed, `on-tap`, `on-long-press` ...) give actions; mouse, pen and touch are one pointer. No pointer type, pressure or pointer id, so no multi-touch of your own: [Events and actions](guide/markup.md#events-and-actions) | partial | `crates/renderfi/src/tests.rs` (`press_and_click_actions_carry_the_modifier_keys`), `crates/renderfi/src/gesture_tests.rs` | `input/swipe` |
+| `setPointerCapture` | `ui.set_pointer_capture(Some(node))` (C: `rfSetPointerCapture`): the moves, the release and the click go to the node until the button goes up; a pan, an `on-drag` drag, scroll bars, splitters and text selection keep the pointer by themselves: [Events and actions](guide/markup.md#events-and-actions) | done | `crates/renderfi/src/gesture_tests.rs` (`pointer_capture_keeps_the_release_and_the_click`) | |
 | pointer lock | `window.set_pointer_lock` with relative motion: [Pointer lock](guide/app-loop.md#pointer-lock) | done | `crates/rf-platform/tests/pointer_lock.rs` | |
-| touch events, `touch-action`, pinch | no touch events. A touch screen scrolls and flings through the scroll input; pinch events come on macOS only: [Input from the platform](guide/scrolling.md#input-from-the-platform) | partial | `crates/renderfi/src/scroll_tests.rs` (`a_finger_on_a_touch_screen_drags_and_flings`) | |
+| touch events, `touch-action`, pinch | no touch events: a touch screen is one pointer and scrolls and flings through the scroll input, limited by `touch-action`. Pinches and turns are `Input::Pinch` for `on-pinch` and `on-rotate`; the platforms send them on macOS only: [Gestures](guide/markup.md#gestures) | partial | `crates/renderfi/src/scroll_tests.rs` (`a_finger_on_a_touch_screen_drags_and_flings`), `crates/renderfi/src/gesture_tests.rs` (`pinches_and_turns_go_to_the_node_under_the_fingers`) | |
 | wheel and scroll events | wheel input scrolls. There is no scroll action: the app reads `ui.scroll_offset(node)`: [Scrolling from code](guide/scrolling.md#scrolling-from-code) | partial | `crates/renderfi/src/tests.rs` (`wheel_scrolls_and_clamps`) | |
 | keyboard events | `on-key` gives the key and the modifiers; menu items have shortcuts. No key-up action, no repeat flag, no physical key code: [Events and actions](guide/markup.md#events-and-actions) | partial | `crates/renderfi/src/tests.rs` (`focus_tab_keys_hover_nowrap_and_access_state`) | `input/keyboard` |
 | IME, composition events | text fields take input methods. The app gets no composition events: [Input methods](guide/app-loop.md#input-methods-ime) | partial | `crates/renderfi/src/tests.rs` (`ime_preedit_in_text_field`) | |
-| HTML5 drag and drop | in the app: `on-drag` with `drag-start`, `drag`, `drag-end`. From and to other apps: `on-drop`, `drop-accept`, `:drop-target`, `window.start_drag`. No `dataTransfer` for drags inside the app: [Drag and drop](guide/app-loop.md#drag-and-drop) | done | `crates/renderfi/src/tests.rs` (`a_drop_gives_file_paths_or_text`), `crates/renderfi/examples/guide_dialogs.rs` | `input/drop`, `layout/tree` |
+| HTML5 drag and drop | in the app: `draggable` with `drag-data` (a typed payload) carries data to the same `on-drop` targets as drags from other apps (`drop-accept`, `:drop-target`), with a picture under the pointer (`drag-preview`), auto-scroll near edges, Escape, and on to the app's other windows. The HTML preset maps `ondragstart`, `ondrop` and the other drag attributes; there is no `dataTransfer` object. From and to other apps: `on-drop`, `window.start_drag`: [Drag and drop inside the app](guide/markup.md#drag-and-drop-inside-the-app) | done | `crates/renderfi/src/dnd_tests.rs` (`a_card_moves_to_another_list`), `crates/rf-app/tests/drag_windows.rs`, `crates/renderfi/src/tests.rs` (`a_drop_gives_file_paths_or_text`) | `widgets/kanban`, `input/drop`, `layout/tree` |
 | ResizeObserver | no event. Read `ui.layout(node)` after an update, or use `@container` in CSS | missing | | |
 | IntersectionObserver | no event. Pictures decode when they come into view by themselves, and a `repeat` with `row-height` builds only the rows in view: [Many pictures](guide/assets.md#many-pictures-photo-grids-and-thumbnails) | partial | `crates/renderfi/tests/image_cache.rs` | |
 | MutationObserver | none: only the app changes the tree | missing | | |
@@ -239,10 +239,10 @@ The largest missing parts for a port of a React app:
 
 | web feature | renderfi | status | proof | demo |
 |---|---|---|---|---|
-| gesture libraries (use-gesture) | `on-drag` gives the offset from the start, `on-hover`, wheel input, `scroll-drag: mouse` with a fling. No velocity in an action, no pinch, no long press: [Events and actions](guide/markup.md#events-and-actions) | partial | `crates/renderfi/src/tests.rs` (`drag_events_and_drop_target`) | |
-| drag and drop kits (dnd-kit, react-beautiful-dnd) | `on-drag` with the action's `target`; the tree-view and the dock drag by themselves. No sortable helper and no drag overlay: [Drag to reorder](guide/cookbook.md#drag-to-reorder) | partial | `crates/renderfi/examples/guide_dialogs.rs`, `crates/rf-widgets/tests/tree_view.rs` | `layout/tree`, `widgets/dock` |
+| gesture libraries (use-gesture) | recognizers on any node: `on-pan` (the offset and the speed), `on-swipe`, `on-tap`, `on-double-tap`, `on-long-press`, `on-pinch`, `on-rotate`, with `gesture-axis` and `gesture-threshold`; nested recognizers and scroll containers split the axes: [Gestures](guide/markup.md#gestures) | done | `crates/renderfi/src/gesture_tests.rs` (`a_horizontal_swipe_inside_a_vertical_list`) | `input/swipe` |
+| drag and drop kits (dnd-kit, react-beautiful-dnd) | `sortable` of rf-widgets: lists and grids, several lists of one group, the items glide aside, a drag picture, auto-scroll, reorder by keys: [sortable](guide/widgets.md#sortable) | done | `crates/rf-widgets/tests/sortable.rs` | `widgets/kanban`, `layout/tree`, `widgets/dock` |
 | virtual lists (react-window, TanStack Virtual) | `repeat` with `row-height`, the data-grid, the tree-view. Rows of a `repeat` have one fixed height: [A very long list](guide/cookbook.md#a-very-long-list) | done | `crates/renderfi/src/tests.rs` (`virtual_repeat_builds_only_visible_rows`), `crates/rf-widgets/tests/data_grid.rs` | |
-| animation libraries (framer-motion, react-spring, GSAP) | CSS transitions, keyframes, `linear()` easing, layout glides. No spring physics, no exit animations, no end events: [Transitions](guide/css.md#transitions) | partial | `crates/renderfi/src/glide_tests.rs` | `transitions/springs`, `keyframes/chain` |
+| animation libraries (framer-motion, react-spring, GSAP) | CSS transitions, keyframes, `linear()` easing, layout glides, and motion values from code: springs, decays and snaps of a node's offset, scale, turn and opacity, with an end action ([Motion values](guide/markup.md#motion-values)). No exit animations, no timelines: [Transitions](guide/css.md#transitions) | partial | `crates/renderfi/src/glide_tests.rs`, `crates/renderfi/src/gesture_tests.rs` (`a_spring_moves_the_node_without_a_layout_and_ends_with_an_action`) | `transitions/springs`, `keyframes/chain`, `input/swipe` |
 | routers (react-router) | none. Keep the screen in the app's state and show one screen box | missing | | |
 | form libraries (react-hook-form, formik) | rf-app-kit forms: rules, patterns, messages, `:user-invalid`, submit. No schema library: [Form validation](guide/app-kit.md#form-validation) | done | `crates/rf-app-kit/tests/forms.rs` | `input/forms` |
 | state stores (redux, zustand, jotai) | the app's own struct with `ui.set_data` and `ui.set_list`, or rf-store with live queries and undo: [Data binding](guide/markup.md#data-binding), [Data store](guide/data-store.md) | partial | `crates/renderfi/examples/guide_port.rs`, `crates/renderfi/examples/guide_appkit.rs` | `app/store` |
@@ -279,6 +279,7 @@ The test checks that every CSS property of `type node` in `spec/renderfi.rfspec`
 | `debug-only` (an attribute) | the element is made only in debug and editor mode: [Modes](guide/markup.md#modes-debug-only-and-editor-only) | done | `crates/renderfi/src/inspect_tests.rs` | |
 | `editor-only` (an attribute) | the element is made only in editor mode: [Modes](guide/markup.md#modes-debug-only-and-editor-only) | done | `crates/renderfi/src/inspect_tests.rs` | |
 | `.zone:drop-target { color: red }` | a node that takes a drag from outside matches while the drag is over it. The web has no such class; it uses `dragenter` and `dragleave`: [app loop](guide/app-loop.md) | done | `crates/renderfi/src/tests.rs` | |
+| `.card:dragging { opacity: 0.5 }` | a node matches while it is dragged: a pan, an `on-drag` drag, a drag of a `draggable` node, an item a sortable lifted. The web has no such class; it sets a class in `dragstart` and `dragend`: [Selectors](guide/css.md#selectors) | done | `crates/renderfi/src/dnd_tests.rs` | `widgets/kanban` |
 | `width: 120` | a number without a unit is pixels. The web needs `px` (except for `0`): [Value forms](guide/css.md#value-forms) | done | `crates/renderfi/src/web_tests.rs` | |
 | `font-family: mono` | the words `sans` and `mono` name the built-in fonts. The web writes `sans-serif` and `monospace`, which work too: [Fonts](guide/css.md#fonts-emoji-and-other-scripts) | done | `crates/renderfi/src/web_tests.rs` | |
 | `placeholder-color: #888` | the same as `::placeholder { color: #888 }`: [Pseudo-elements](guide/css.md#more-pseudo-elements-and-pseudo-classes) | done | `crates/renderfi/src/web_tests.rs` | `input/selection` |

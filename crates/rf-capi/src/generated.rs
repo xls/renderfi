@@ -179,8 +179,9 @@ pub const RF_STRUCTURE_TYPE_SCRIPT_DIAGNOSTIC: RfStructureType = 55;
 pub const RF_STRUCTURE_TYPE_NODE_GRAPH_VIEW_INFO: RfStructureType = 56;
 pub const RF_STRUCTURE_TYPE_NODE_GRAPH_VIEW: RfStructureType = 57;
 pub const RF_STRUCTURE_TYPE_NODE_GRAPH_POINT_INFO: RfStructureType = 58;
-pub const RF_STRUCTURE_TYPE_NATIVE_WIDGET_SELECT_INFO: RfStructureType = 59;
-pub const RF_STRUCTURE_TYPE_CLIPBOARD_CONTENT: RfStructureType = 60;
+pub const RF_STRUCTURE_TYPE_MOTION_INFO: RfStructureType = 59;
+pub const RF_STRUCTURE_TYPE_NATIVE_WIDGET_SELECT_INFO: RfStructureType = 60;
+pub const RF_STRUCTURE_TYPE_CLIPBOARD_CONTENT: RfStructureType = 61;
 
 /// Kind of an RfInputEvent.
 pub type RfInputType = i32;
@@ -223,6 +224,12 @@ pub const RF_INPUT_SCROLL_END: RfInputType = 17;
 pub const RF_INPUT_MOMENTUM_BEGIN: RfInputType = 18;
 /// the system's momentum scroll ended
 pub const RF_INPUT_MOMENTUM_END: RfInputType = 19;
+/// x, y: two fingers on a touchpad or a touch screen started a pinch or a turn there
+pub const RF_INPUT_PINCH_BEGIN: RfInputType = 20;
+/// x, y; dx = the change of the scale (multiply the scale by it: 1.05 is 5 % bigger); dy = the change of the angle, degrees clockwise
+pub const RF_INPUT_PINCH: RfInputType = 21;
+/// the fingers left; a pinch or turn ended
+pub const RF_INPUT_PINCH_END: RfInputType = 22;
 
 /// How rfScrollTo and rfScrollIntoView move the view.
 pub type RfScrollBehavior = i32;
@@ -320,6 +327,60 @@ pub const RF_ACTION_ERROR: RfActionEvent = 19;
 pub const RF_ACTION_TIMER: RfActionEvent = 20;
 /// A request of rfFetch or a socket of rfSocketOpen has news (its info's actionName); payload is the RfFetch or RfSocket as an int (rfUpdate queues it)
 pub const RF_ACTION_NET: RfActionEvent = 21;
+/// on-pan: a press moved past gesture-threshold along gesture-axis; dx, dy from the press
+pub const RF_ACTION_PAN_START: RfActionEvent = 22;
+/// on-pan: the pointer moved; dx, dy from the press, vx, vy the speed
+pub const RF_ACTION_PAN: RfActionEvent = 23;
+/// on-pan: the pointer went up; vx, vy is the speed then
+pub const RF_ACTION_PAN_END: RfActionEvent = 24;
+/// on-pan: Escape, or the system took the pointer
+pub const RF_ACTION_PAN_CANCEL: RfActionEvent = 25;
+/// on-swipe: a fast pan was let go; payload left, right, up or down
+pub const RF_ACTION_SWIPE: RfActionEvent = 26;
+/// on-tap: a press was let go without moving
+pub const RF_ACTION_TAP: RfActionEvent = 27;
+/// on-double-tap: a second tap within 0.4 s
+pub const RF_ACTION_DOUBLE_TAP: RfActionEvent = 28;
+/// on-long-press: a press was held for 0.5 s without moving (rfUpdate queues it)
+pub const RF_ACTION_LONG_PRESS: RfActionEvent = 29;
+/// on-pinch: a pinch started; payload the scale (1)
+pub const RF_ACTION_PINCH_START: RfActionEvent = 30;
+/// on-pinch: payload the scale since the start
+pub const RF_ACTION_PINCH: RfActionEvent = 31;
+/// on-pinch: the pinch ended; payload the last scale
+pub const RF_ACTION_PINCH_END: RfActionEvent = 32;
+/// on-rotate: a two finger turn started; payload the angle (0)
+pub const RF_ACTION_ROTATE_START: RfActionEvent = 33;
+/// on-rotate: payload the angle since the start, in degrees
+pub const RF_ACTION_ROTATE: RfActionEvent = 34;
+/// on-rotate: the turn ended; payload the last angle
+pub const RF_ACTION_ROTATE_END: RfActionEvent = 35;
+/// A motion of rfSetMotion came to rest; name is its info's actionName, payload the value (rfUpdate queues it)
+pub const RF_ACTION_MOTION_END: RfActionEvent = 36;
+
+/// How rfSetMotion moves a value.
+pub type RfMotionKind = i32;
+/// Jump to `to` now (a finger that drags). A running motion stops.
+pub const RF_MOTION_KIND_SET: RfMotionKind = 0;
+/// A spring to `to`, from the value now (or `from`), with the start speed `velocity`. stiffness and damping shape it.
+pub const RF_MOTION_KIND_SPRING: RfMotionKind = 1;
+/// Slow down from the speed `velocity` and rest where it stops (a fling). `to` is not used.
+pub const RF_MOTION_KIND_DECAY: RfMotionKind = 2;
+/// A fling with `velocity` that comes to rest on the point of pPoints nearest to where a plain decay would rest, by a spring (a carousel, a sheet with stops).
+pub const RF_MOTION_KIND_SNAP: RfMotionKind = 3;
+
+/// What value of a node rfSetMotion drives. Each is drawn on top of the node's CSS transform and opacity; no style and no layout work is done.
+pub type RfMotionChannel = i32;
+/// Move right by this many logical pixels.
+pub const RF_MOTION_CHANNEL_TRANSLATE_X: RfMotionChannel = 0;
+/// Move down.
+pub const RF_MOTION_CHANNEL_TRANSLATE_Y: RfMotionChannel = 1;
+/// Scale around the middle of the box (1: no change).
+pub const RF_MOTION_CHANNEL_SCALE: RfMotionChannel = 2;
+/// Turn around the middle of the box, degrees clockwise.
+pub const RF_MOTION_CHANNEL_ROTATE: RfMotionChannel = 3;
+/// Multiply the opacity (1: no change).
+pub const RF_MOTION_CHANNEL_OPACITY: RfMotionChannel = 4;
 
 /// Kind of an RfValue.
 pub type RfValueType = i32;
@@ -632,6 +693,38 @@ pub struct RfAction {
     /// The event as text ('click', 'drag-start', or a widget's own: 'preview', 'close', 'cell-edit'). It tells apart the events that come as RF_ACTION_EMIT. Valid for the process lifetime.
     pub eventName: *const c_char,
     pub eventNameLength: usize,
+    /// Pan and swipe actions: the speed of the pointer in logical pixels per second (pan-end: when it went up), else 0.
+    pub vx: f32,
+    pub vy: f32,
+}
+
+/// A motion for rfSetMotion: one value of one node moves by a spring, a decay or a snap, or jumps. Zero it, set sType, node, channel and kind, then what the kind needs. stiffness and damping 0 take the defaults (170 and 26).
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct RfMotionInfo {
+    pub sType: RfStructureType,
+    pub pNext: *const c_void,
+    /// The node that moves.
+    pub node: RfNode,
+    pub channel: RfMotionChannel,
+    pub kind: RfMotionKind,
+    /// SET and SPRING: the value to go to.
+    pub to: f32,
+    /// The start speed, units per second (px/s, degrees/s, or per second for scale and opacity).
+    pub velocity: f32,
+    /// SPRING and SNAP: how hard the spring pulls. 0: 170.
+    pub stiffness: f32,
+    /// SPRING and SNAP: how much it slows down; damping below 2 * sqrt(stiffness) swings past the goal. 0: 26.
+    pub damping: f32,
+    /// Start from `from` instead of the value now.
+    pub hasFrom: RfBool32,
+    pub from: f32,
+    /// SNAP: the values it may rest at.
+    pub pPoints: *const f32,
+    pub pointCount: u32,
+    /// When the motion comes to rest: an action with this name and the event RF_ACTION_MOTION_END. NULL or empty: none.
+    pub actionName: *const c_char,
+    pub actionNameLength: usize,
 }
 
 /// One named value of a data list row.
@@ -3080,6 +3173,9 @@ pub type PFN_rfInput = unsafe extern "C" fn(RfContext, *const RfInputEvent) -> R
 pub type PFN_rfScrollTo = unsafe extern "C" fn(RfContext, RfNode, *const RfScrollToInfo) -> RfResult;
 pub type PFN_rfScrollIntoView = unsafe extern "C" fn(RfContext, RfNode, RfScrollAlign, RfScrollAlign, RfScrollBehavior) -> RfResult;
 pub type PFN_rfFinishTransitions = unsafe extern "C" fn(RfContext, RfNode) -> RfResult;
+pub type PFN_rfSetMotion = unsafe extern "C" fn(RfContext, *const RfMotionInfo) -> RfResult;
+pub type PFN_rfGetMotionValue = unsafe extern "C" fn(RfContext, RfNode, RfMotionChannel, *mut f32, *mut RfBool32) -> RfResult;
+pub type PFN_rfSetPointerCapture = unsafe extern "C" fn(RfContext, RfNode) -> RfResult;
 pub type PFN_rfAcceptDrop = unsafe extern "C" fn(RfContext, *mut *const c_char, *mut usize) -> RfResult;
 pub type PFN_rfGetImeArea = unsafe extern "C" fn(RfContext, *mut RfRect) -> RfResult;
 pub type PFN_rfDumpTree = unsafe extern "C" fn(RfContext, *mut *const c_char, *mut usize) -> RfResult;
@@ -4077,6 +4173,9 @@ macro_rules! rf_check_signatures {
         const _: $crate::generated::PFN_rfScrollTo = rfScrollTo;
         const _: $crate::generated::PFN_rfScrollIntoView = rfScrollIntoView;
         const _: $crate::generated::PFN_rfFinishTransitions = rfFinishTransitions;
+        const _: $crate::generated::PFN_rfSetMotion = rfSetMotion;
+        const _: $crate::generated::PFN_rfGetMotionValue = rfGetMotionValue;
+        const _: $crate::generated::PFN_rfSetPointerCapture = rfSetPointerCapture;
         const _: $crate::generated::PFN_rfAcceptDrop = rfAcceptDrop;
         const _: $crate::generated::PFN_rfGetImeArea = rfGetImeArea;
         const _: $crate::generated::PFN_rfDumpTree = rfDumpTree;
@@ -4388,6 +4487,7 @@ macro_rules! rf_proc_table {
             ("rfGetLastError", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfGetLastError, unsafe extern "C" fn()>(rfGetLastError) })),
             ("rfGetLayout", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfGetLayout, unsafe extern "C" fn()>(rfGetLayout) })),
             ("rfGetMode", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfGetMode, unsafe extern "C" fn()>(rfGetMode) })),
+            ("rfGetMotionValue", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfGetMotionValue, unsafe extern "C" fn()>(rfGetMotionValue) })),
             ("rfGetNextSibling", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfGetNextSibling, unsafe extern "C" fn()>(rfGetNextSibling) })),
             ("rfGetNodeBox", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfGetNodeBox, unsafe extern "C" fn()>(rfGetNodeBox) })),
             ("rfGetNodeById", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfGetNodeById, unsafe extern "C" fn()>(rfGetNodeById) })),
@@ -4486,9 +4586,11 @@ macro_rules! rf_proc_table {
             ("rfSetLanguageText", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetLanguageText, unsafe extern "C" fn()>(rfSetLanguageText) })),
             ("rfSetList", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetList, unsafe extern "C" fn()>(rfSetList) })),
             ("rfSetMode", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetMode, unsafe extern "C" fn()>(rfSetMode) })),
+            ("rfSetMotion", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetMotion, unsafe extern "C" fn()>(rfSetMotion) })),
             ("rfSetNodeUserData", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetNodeUserData, unsafe extern "C" fn()>(rfSetNodeUserData) })),
             ("rfSetNodesDestroyedCallback", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetNodesDestroyedCallback, unsafe extern "C" fn()>(rfSetNodesDestroyedCallback) })),
             ("rfSetOwnerBudget", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetOwnerBudget, unsafe extern "C" fn()>(rfSetOwnerBudget) })),
+            ("rfSetPointerCapture", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetPointerCapture, unsafe extern "C" fn()>(rfSetPointerCapture) })),
             ("rfSetPreferredColorScheme", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetPreferredColorScheme, unsafe extern "C" fn()>(rfSetPreferredColorScheme) })),
             ("rfSetProperties", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetProperties, unsafe extern "C" fn()>(rfSetProperties) })),
             ("rfSetProperty", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetProperty, unsafe extern "C" fn()>(rfSetProperty) })),
@@ -4713,6 +4815,9 @@ pub const FUNCTIONS: &[(&str, &str)] = &[
     ("rfScrollTo", "owner"),
     ("rfScrollIntoView", "owner"),
     ("rfFinishTransitions", "owner"),
+    ("rfSetMotion", "owner"),
+    ("rfGetMotionValue", "owner"),
+    ("rfSetPointerCapture", "owner"),
     ("rfAcceptDrop", "owner"),
     ("rfGetImeArea", "owner"),
     ("rfDumpTree", "owner"),
@@ -4968,7 +5073,7 @@ const _: () = {
     assert!(offset_of!(RfScrollToInfo, setX) == 24);
     assert!(offset_of!(RfScrollToInfo, setY) == 28);
     assert!(offset_of!(RfScrollToInfo, behavior) == 32);
-    assert!(size_of::<RfAction>() == 168 && align_of::<RfAction>() == 8);
+    assert!(size_of::<RfAction>() == 176 && align_of::<RfAction>() == 8);
     assert!(offset_of!(RfAction, sType) == 0);
     assert!(offset_of!(RfAction, pNext) == 8);
     assert!(offset_of!(RfAction, event) == 16);
@@ -4987,6 +5092,24 @@ const _: () = {
     assert!(offset_of!(RfAction, payload) == 88);
     assert!(offset_of!(RfAction, eventName) == 152);
     assert!(offset_of!(RfAction, eventNameLength) == 160);
+    assert!(offset_of!(RfAction, vx) == 168);
+    assert!(offset_of!(RfAction, vy) == 172);
+    assert!(size_of::<RfMotionInfo>() == 88 && align_of::<RfMotionInfo>() == 8);
+    assert!(offset_of!(RfMotionInfo, sType) == 0);
+    assert!(offset_of!(RfMotionInfo, pNext) == 8);
+    assert!(offset_of!(RfMotionInfo, node) == 16);
+    assert!(offset_of!(RfMotionInfo, channel) == 24);
+    assert!(offset_of!(RfMotionInfo, kind) == 28);
+    assert!(offset_of!(RfMotionInfo, to) == 32);
+    assert!(offset_of!(RfMotionInfo, velocity) == 36);
+    assert!(offset_of!(RfMotionInfo, stiffness) == 40);
+    assert!(offset_of!(RfMotionInfo, damping) == 44);
+    assert!(offset_of!(RfMotionInfo, hasFrom) == 48);
+    assert!(offset_of!(RfMotionInfo, from) == 52);
+    assert!(offset_of!(RfMotionInfo, pPoints) == 56);
+    assert!(offset_of!(RfMotionInfo, pointCount) == 64);
+    assert!(offset_of!(RfMotionInfo, actionName) == 72);
+    assert!(offset_of!(RfMotionInfo, actionNameLength) == 80);
     assert!(size_of::<RfField>() == 80 && align_of::<RfField>() == 8);
     assert!(offset_of!(RfField, name) == 0);
     assert!(offset_of!(RfField, nameLength) == 8);
