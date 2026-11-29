@@ -18,8 +18,9 @@ The modes are release, debug and editor (see [modes](markup.md#modes-debug-only-
 
 Edit Layout switches the running app to editor mode, and back to the mode it had. While it is on:
 
-- the pointer and the keys in the app's window are the editor's: a click selects an element and does not press it;
+- the pointer and the keys in the app's window are the editor's, as in a design tool: a click selects an element and does not press it. The **Edit** button of the inspector shows that the editor is on;
 - the wheel still scrolls the app;
+- a pick (Ctrl+Shift+C) selects the element under the next click too;
 - the app keeps running: its nodes stay the same nodes, with their ids and their state. The editor changes them in place and never builds the tree again.
 
 Elements made from markup can be edited. A node that code made (the rows of a list widget, the parts inside a button) has no markup: a click on it selects the element around it.
@@ -39,7 +40,7 @@ Elements made from markup can be edited. A node that code made (the rows of a li
 | Delete | delete the selection |
 | Ctrl+D | a copy right after each selected element |
 | Ctrl+Z, Ctrl+Shift+Z or Ctrl+Y | undo, redo |
-| Escape | end a drag; else select nothing |
+| Escape | end a drag; else select nothing; with nothing selected, end the layout editor |
 
 What a resize writes depends on the parent's layout:
 

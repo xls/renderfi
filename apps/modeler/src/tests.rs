@@ -14,6 +14,8 @@ use renderfi::{Input, Key, Modifiers, NodeId, PointerButton, Ui, Value, atoms};
 use timeline::{Timeline, TimelineView};
 use rf_widgets::Widgets;
 
+mod inspector_input;
+
 const W: f32 = 1600.0;
 const H: f32 = 1000.0;
 
