@@ -62,14 +62,16 @@ A widget says what it offers, with `selectable`:
     /// A formula is selected as a whole, like an image in text. The
     /// engine does it: `user-select` decides whether a press selects, the
     /// selection joins that of the text around the formula, and the
-    /// engine paints it and copies it.
+    /// engine paints it and copies it. An editable formula keeps a
+    /// selection of its own.
     fn selectable(&self) -> Selectable<'_> {
-        Selectable::Whole
+        if self.live.is_some() { Selectable::Own } else { Selectable::Whole }
     }
 
-    /// For the clipboard: the source as text, MathML as HTML.
+    /// For the clipboard: the source as text, MathML as HTML (with
+    /// `editable`: the selection, its linear form as text).
     fn copy(&self, _cx: &WidgetCx, _range: std::ops::Range<usize>) -> Option<Clip> {
-        Some(self.clip())
+        if self.live.is_some() { self.selection_clip() } else { Some(self.clip()) }
     }
 ```
 
@@ -293,7 +295,7 @@ Run it: `cargo run --release -p renderfi --example guide_native` (writes `out/gu
 | `set_region(cx, path, name, value) -> Result` | a tool changes a part's property | change the data as a user's edit does; `Err` says why not |
 | `places_children() -> bool` | once, when the instance is made | `true`: the widget places its child nodes in `layout` (see [Children](#children)) |
 | `layout(cx, size, children)` | the widget's layout is computed again | give each child a rectangle |
-| `takes_text() -> bool` | once, when the instance is made | `true`: the widget takes typed text (a code editor, a terminal). While it has the focus, `ui.takes_text()` is true: the app loop passes typed text to it, turns the input method on, and keys are not app shortcuts. Default `false`: a viewport, a graph or a chart, whose letter keys stay shortcuts |
+| `takes_text() -> bool` | when the instance is made, and after its properties change (`editable` on `math` turns it on) | `true`: the widget takes typed text (a code editor, a terminal). While it has the focus, `ui.takes_text()` is true: the app loop passes typed text to it, turns the input method on, and keys are not app shortcuts. Default `false`: a viewport, a graph or a chart, whose letter keys stay shortcuts |
 | `baseline() -> Option<f32>` | the widget is a box inside a `text`, after `measure` | how far below the top of the content box the text's baseline goes (a formula, a chip with a label). `None`: the bottom of the box sits on the baseline, or what `vertical-align` says |
 | `Drop` | the node was destroyed | |
 
@@ -321,6 +323,7 @@ Run it: `cargo run --release -p renderfi --example guide_native` (writes `out/gu
 | `request_layout()` | measure and lay out again |
 | `request_frame()` | an `Event::Frame { time }` with the next frame (animation); ask again from that event to keep going. `ui.is_animating()` is true meanwhile. |
 | `emit(name, payload)` | an action for the app: event `"emit"`, `Action::payload` |
+| `fire(event, payload)` | the action of one of the node's handlers, as the engine's own editors send it: `fire("input", "insertText")` sends what `on-input` names, with the event `"input"` (also `beforeinput`, `selectionchange`, `change`). Nothing when the node has no such handler |
 | `set(name, value)` | set a property of the node (a zoom level the user changed) |
 | `set_on(node, name, value)` | set a property of another node: a child that is part of the widget, or a widget this one works with |
 | `request_repaint_of(node)` | ask another native widget to paint again (one that shows what this widget holds) |

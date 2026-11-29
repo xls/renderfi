@@ -137,6 +137,7 @@ pub const DEMOS: &[Demo] = &[
 
     still("input/selection", "Selecting text", "user-select: text, Ctrl+C and the edit menu"),
     still("input/rich-text", "Rich text editor", "contenteditable with a toolbar: commands, undo, lists, and the styles at the selection"),
+    still_waits("input/math-editor", "Equation editor", "math with editable: a caret through fractions, scripts and matrices, templates by typing, a toolbar", "rf-math (the web build leaves it out)"),
     still_waits("input/forms", "Forms", "required, pattern, min and max; :user-invalid and field-error (rf-app-kit)", "rf-app-kit (the web build leaves it out)"),
     still("input/keyboard", "Keyboard", "the focus order, :focus-visible, shortcuts and menus by keys"),
     still("widgets/buttons", "Buttons", "button: plain, primary, with an icon, a toggle group, disabled"),

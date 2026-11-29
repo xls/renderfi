@@ -111,14 +111,16 @@ A native widget is a node, and the engine applies the rules of nodes to it befor
     /// A formula is selected as a whole, like an image in text. The
     /// engine does it: `user-select` decides whether a press selects, the
     /// selection joins that of the text around the formula, and the
-    /// engine paints it and copies it.
+    /// engine paints it and copies it. An editable formula keeps a
+    /// selection of its own.
     fn selectable(&self) -> Selectable<'_> {
-        Selectable::Whole
+        if self.live.is_some() { Selectable::Own } else { Selectable::Whole }
     }
 
-    /// For the clipboard: the source as text, MathML as HTML.
+    /// For the clipboard: the source as text, MathML as HTML (with
+    /// `editable`: the selection, its linear form as text).
     fn copy(&self, _cx: &WidgetCx, _range: std::ops::Range<usize>) -> Option<Clip> {
-        Some(self.clip())
+        if self.live.is_some() { self.selection_clip() } else { Some(self.clip()) }
     }
 ```
 

@@ -1,0 +1,29 @@
+<box class="demo i-math">
+  <text class="hint">An equation editor: math with editable. Type x^2, 1/2, (a+b), sqrt, sin, pi, or \alpha and a space. The arrows move into fractions, scripts, roots and matrix cells and out again; Shift with an arrow selects whole parts; Backspace takes parts apart. Ctrl+M makes a matrix, Ctrl+C copies TeX and MathML. The toolbar runs commands (rf_math::edit) and follows the caret (rf_math::edit_state). The formula is bound to a signal as MathML.</text>
+  <box class="row toolbar">
+    <button class="tb" id="me-frac" on-click="math.frac" tooltip="Fraction (/)"><text>a/b</text></button>
+    <button class="tb" id="me-sqrt" on-click="math.sqrt" tooltip="Square root"><text>√x</text></button>
+    <button class="tb" id="me-root" on-click="math.root" tooltip="Root with an index"><text>ⁿ√x</text></button>
+    <button class="tb" id="me-sup" on-click="math.sup" tooltip="Superscript (^)"><text>x²</text></button>
+    <button class="tb" id="me-sub" on-click="math.sub" tooltip="Subscript (_)"><text>xᵢ</text></button>
+    <button class="tb" id="me-paren" on-click="math.paren" tooltip="Parentheses"><text>( )</text></button>
+    <box class="sep"/>
+    <button class="tb" id="me-matrix" on-click="math.matrix" tooltip="Matrix (Ctrl+M)"><text>Matrix</text></button>
+    <button class="tb" id="me-row" on-click="math.row"><text>+ Row</text></button>
+    <button class="tb" id="me-col" on-click="math.col"><text>+ Column</text></button>
+    <box class="sep"/>
+    <button class="tb" on-click="math.alpha"><text>α</text></button>
+    <button class="tb" on-click="math.pi"><text>π</text></button>
+    <button class="tb" on-click="math.leq"><text>≤</text></button>
+    <button class="tb" on-click="math.sum"><text>∑</text></button>
+    <button class="tb" on-click="math.int"><text>∫</text></button>
+    <box class="sep"/>
+    <button class="tb" id="me-undo" on-click="math.undo"><text>Undo</text></button>
+    <button class="tb" id="me-redo" on-click="math.redo"><text>Redo</text></button>
+  </box>
+  <box class="eq">
+    <math id="math-eq" editable="true" display="block" text={bind math.eq} on-input="math.input" on-selectionchange="math.moved"/>
+  </box>
+  <text class="said" id="math-where">Click into the formula.</text>
+  <text class="said linear" id="math-tex"> </text>
+</box>
