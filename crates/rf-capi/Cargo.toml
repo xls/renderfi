@@ -22,8 +22,9 @@ default = [
 # The CPU renderer (fatmap): rfRenderToImage, RF_RENDERER_PREFERENCE_CPU, the
 # CPU fallback of windows and the CPU path of rfSetTargetScene.
 cpu-renderer = ["rf-app/cpu-renderer", "rf-contract?/cpu-renderer"]
-# rf-widgets: rfEnableWidgets and every widget group but the code editor.
-widgets = ["dep:rf-widgets", "rf-store?/widgets"]
+# rf-widgets: rfEnableWidgets and every widget group but the code editor;
+# rf-math: rfEnableMath and the equation editor.
+widgets = ["dep:rf-widgets", "rf-store?/widgets", "dep:rf-math"]
 # The local database (rf-store): rfCreateStore and the other store functions.
 store = ["dep:rf-store"]
 # (rf-complete: the glue between the editor and the script hosts' editor help)
@@ -74,6 +75,7 @@ dds = ["renderfi/dds"]
 # Observers and virtual lists are in every build of the C library (it has
 # no feature bits for them).
 renderfi = { path = "../renderfi", default-features = false, features = ["observers", "virtual-lists"] }
+rf-math = { path = "../rf-math", optional = true }
 rf-widgets = { path = "../rf-widgets", default-features = false, features = ["basic", "tree-view", "data-grid", "property-grid", "dock", "pickers", "skins", "languages"], optional = true }
 rf-nodegraph = { path = "../rf-nodegraph", optional = true }
 rf-trace = { path = "../rf-trace" }

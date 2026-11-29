@@ -28,6 +28,7 @@
     {"kind": "group", "path": "node.dataGrid", "handle": null, "doc": "The data of a data-grid node."},
     {"kind": "group", "path": "node.dock", "handle": null, "doc": "The panels of a dock node."},
     {"kind": "group", "path": "node.codeEditor", "handle": null, "doc": "The text, language and language server of a code-editor node."},
+    {"kind": "group", "path": "node.math", "handle": null, "doc": "An editable formula (math with editable): its commands and the state for a toolbar."},
     {"kind": "group", "path": "node.propertyGrid", "handle": null, "doc": "The values of a property-grid node."},
     {"kind": "group", "path": "node.nodeGraph", "handle": null, "doc": "The view of a node-graph node."},
     {"kind": "group", "path": "node.controls", "handle": null, "doc": "Context menus, toasts and drawers."},
@@ -169,7 +170,9 @@
       {"name": "RF_STRUCTURE_TYPE_TEXT_FORMAT", "value": 90, "doc": ""},
       {"name": "RF_STRUCTURE_TYPE_TEXT_SELECTION", "value": 91, "doc": ""},
       {"name": "RF_STRUCTURE_TYPE_BEFORE_INPUT", "value": 92, "doc": ""},
-      {"name": "RF_STRUCTURE_TYPE_SAVED_STATE_INFO", "value": 93, "doc": ""}
+      {"name": "RF_STRUCTURE_TYPE_SAVED_STATE_INFO", "value": 93, "doc": ""},
+      {"name": "RF_STRUCTURE_TYPE_MATH_EDIT_INFO", "value": 94, "doc": ""},
+      {"name": "RF_STRUCTURE_TYPE_MATH_EDIT_STATE", "value": 95, "doc": ""}
     ]},
     {"kind": "enum", "name": "RfInputType", "type": "int32_t", "doc": "Kind of an RfInputEvent.", "values": [
       {"name": "RF_INPUT_POINTER_MOVE", "value": 0, "doc": "x, y"},
@@ -1957,7 +1960,7 @@
       {"name": "specVersion", "type": "uint32_t", "array": null, "len": null, "nullable": false, "doc": "The version of the extension."}
     ]},
     {"kind": "flags", "name": "RfFeatureFlags", "type": "uint32_t", "doc": "The parts this build of the library has (its Cargo features, see docs/guide/slim-builds.md). A function of a part that is not in returns RF_ERROR_FEATURE_NOT_PRESENT.", "values": [
-      {"name": "RF_FEATURE_WIDGETS_BIT", "value": 1, "doc": "rf-widgets: rfEnableWidgets, the data grid (feature widgets)."},
+      {"name": "RF_FEATURE_WIDGETS_BIT", "value": 1, "doc": "rf-widgets: rfEnableWidgets, the data grid, and math with rfEnableMath (feature widgets)."},
       {"name": "RF_FEATURE_CODE_EDITOR_BIT", "value": 2, "doc": "The code editor: the rfCodeEditor functions (feature code-editor)."},
       {"name": "RF_FEATURE_LANGUAGE_SERVER_BIT", "value": 4, "doc": "Language servers for the code editor (feature lsp)."},
       {"name": "RF_FEATURE_TOOLS_BIT", "value": 8, "doc": "The developer tools of rfInstallTools: the profiler, the inspector, the layout editor and the inspection protocol (feature tools)."},
@@ -4439,6 +4442,77 @@
       {"name": "node", "type": "RfNode", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
       {"name": "callback", "type": "RfBeforeInputFn", "dir": "in", "len": null, "optional": true, "nullable": false, "life": null, "destroy": null, "doc": ""},
       {"name": "userData", "type": "void*", "dir": "in", "len": null, "optional": true, "nullable": false, "life": null, "destroy": null, "doc": "Given back to the callback."}
+    ]},
+    {"kind": "enum", "name": "RfMathCommand", "type": "int32_t", "doc": "What rfMathEdit does to an editable formula (a math node with editable): the commands of a toolbar and of the keys. Each one that changes the formula is one undo step and sends beforeinput and input like the user's own edits.", "values": [
+      {"name": "RF_MATH_COMMAND_INSERT_TEXT", "value": 0, "doc": "pText as typed on the keyboard: letters become identifiers, digits numbers, signs operators; / ^ _ and ( make templates; sin, sqrt and pi typed as letters become what they name; \\name starts a command."},
+      {"name": "RF_MATH_COMMAND_INSERT_SYMBOL", "value": 1, "doc": "One symbol in pText: a TeX name without the backslash (alpha, leq, sum, sin, frac) or the symbol itself."},
+      {"name": "RF_MATH_COMMAND_INSERT_TEX", "value": 2, "doc": "TeX (the linear form) or MathML in pText, put in at the caret in place of the selection."},
+      {"name": "RF_MATH_COMMAND_SET_MATHML", "value": 3, "doc": "The whole formula from MathML in pText (one undo step)."},
+      {"name": "RF_MATH_COMMAND_FRACTION", "value": 4, "doc": "A fraction: the selection, or the operand before the caret, is the numerator."},
+      {"name": "RF_MATH_COMMAND_SQUARE_ROOT", "value": 5, "doc": "A square root around the selection."},
+      {"name": "RF_MATH_COMMAND_ROOT", "value": 6, "doc": "A root with an index around the selection; the caret goes to the index."},
+      {"name": "RF_MATH_COMMAND_SUPERSCRIPT", "value": 7, "doc": "A superscript on the item before the caret, or on the selection."},
+      {"name": "RF_MATH_COMMAND_SUBSCRIPT", "value": 8, "doc": "A subscript on the item before the caret, or on the selection."},
+      {"name": "RF_MATH_COMMAND_PARENTHESES", "value": 9, "doc": "Parentheses that grow with their content, around the selection."},
+      {"name": "RF_MATH_COMMAND_MATRIX", "value": 10, "doc": "A matrix of rows x columns (1 to 50 each) in parentheses."},
+      {"name": "RF_MATH_COMMAND_ADD_ROW", "value": 11, "doc": "A row after the caret's row of the matrix the caret is in."},
+      {"name": "RF_MATH_COMMAND_ADD_COLUMN", "value": 12, "doc": "A column after the caret's column."},
+      {"name": "RF_MATH_COMMAND_REMOVE_ROW", "value": 13, "doc": "Remove the caret's row (not the last one)."},
+      {"name": "RF_MATH_COMMAND_REMOVE_COLUMN", "value": 14, "doc": "Remove the caret's column (not the last one)."},
+      {"name": "RF_MATH_COMMAND_DELETE_BACKWARD", "value": 15, "doc": "Backspace: into a part from the right; an empty template or script goes; at the start of a part it is taken apart."},
+      {"name": "RF_MATH_COMMAND_DELETE_FORWARD", "value": 16, "doc": "Delete."},
+      {"name": "RF_MATH_COMMAND_SELECT_ALL", "value": 17, "doc": "Select the whole formula."},
+      {"name": "RF_MATH_COMMAND_UNDO", "value": 18, "doc": ""},
+      {"name": "RF_MATH_COMMAND_REDO", "value": 19, "doc": ""},
+      {"name": "RF_MATH_COMMAND_COPY", "value": 20, "doc": "Copy the selection: TeX as text, MathML as HTML."},
+      {"name": "RF_MATH_COMMAND_CUT", "value": 21, "doc": "Copy the selection and delete it."},
+      {"name": "RF_MATH_COMMAND_PASTE", "value": 22, "doc": "Ask the host for the clipboard: MathML or TeX goes in as a formula, other text is typed."}
+    ]},
+    {"kind": "enum", "name": "RfMathStructure", "type": "int32_t", "doc": "The part of a formula the caret is in (the nearest one).", "values": [
+      {"name": "RF_MATH_STRUCTURE_FORMULA", "value": 0, "doc": "The content of the formula itself."},
+      {"name": "RF_MATH_STRUCTURE_FRACTION", "value": 1, "doc": "A numerator or a denominator."},
+      {"name": "RF_MATH_STRUCTURE_ROOT", "value": 2, "doc": "A square root, or the base or index of a root."},
+      {"name": "RF_MATH_STRUCTURE_SCRIPT", "value": 3, "doc": "A superscript, a subscript or their base."},
+      {"name": "RF_MATH_STRUCTURE_LIMITS", "value": 4, "doc": "The limits of a big operator, or what is over or under a base."},
+      {"name": "RF_MATH_STRUCTURE_MATRIX", "value": 5, "doc": "A cell of a matrix."},
+      {"name": "RF_MATH_STRUCTURE_FENCE", "value": 6, "doc": "Between two fences (parentheses)."},
+      {"name": "RF_MATH_STRUCTURE_GROUP", "value": 7, "doc": "A styled or framed group."}
+    ]},
+    {"kind": "struct", "name": "RfMathEditInfo", "sType": "RF_STRUCTURE_TYPE_MATH_EDIT_INFO", "doc": "What rfMathEdit does.", "fields": [
+      {"name": "sType", "type": "RfStructureType", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "pNext", "type": "const void*", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "command", "type": "RfMathCommand", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "pText", "type": "const char*", "array": null, "len": "pTextLength", "nullable": true, "doc": "RF_MATH_COMMAND_INSERT_TEXT, RF_MATH_COMMAND_INSERT_SYMBOL, RF_MATH_COMMAND_INSERT_TEX and RF_MATH_COMMAND_SET_MATHML: the text. Else NULL."},
+      {"name": "pTextLength", "type": "size_t", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "rows", "type": "uint32_t", "array": null, "len": null, "nullable": false, "doc": "RF_MATH_COMMAND_MATRIX: the rows (1 to 50). Else 0."},
+      {"name": "columns", "type": "uint32_t", "array": null, "len": null, "nullable": false, "doc": "RF_MATH_COMMAND_MATRIX: the columns (1 to 50). Else 0."}
+    ]},
+    {"kind": "struct", "name": "RfMathEditState", "sType": "RF_STRUCTURE_TYPE_MATH_EDIT_STATE", "doc": "The state of an editable formula for a toolbar.", "fields": [
+      {"name": "sType", "type": "RfStructureType", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "pNext", "type": "const void*", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "canUndo", "type": "RfBool32", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "canRedo", "type": "RfBool32", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "hasSelection", "type": "RfBool32", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "empty", "type": "RfBool32", "array": null, "len": null, "nullable": false, "doc": "The formula has nothing in it."},
+      {"name": "structure", "type": "RfMathStructure", "array": null, "len": null, "nullable": false, "doc": "The part the caret is in."},
+      {"name": "depth", "type": "uint32_t", "array": null, "len": null, "nullable": false, "doc": "How deep the caret is: 0 in the content of the formula."},
+      {"name": "rows", "type": "uint32_t", "array": null, "len": null, "nullable": false, "doc": "In a matrix (the nearest one around the caret): its rows. Else 0."},
+      {"name": "columns", "type": "uint32_t", "array": null, "len": null, "nullable": false, "doc": "Its columns, else 0."},
+      {"name": "row", "type": "uint32_t", "array": null, "len": null, "nullable": false, "doc": "The caret's row in the matrix, from 0."},
+      {"name": "column", "type": "uint32_t", "array": null, "len": null, "nullable": false, "doc": "The caret's column in the matrix, from 0."}
+    ]},
+    {"kind": "function", "name": "rfEnableMath", "group": "ui.engine.types", "method": "enableMath", "also": null, "returns": "RfResult", "returnsNullable": false, "thread": "owner", "read": false, "empty": false, "async": null, "feature": "widgets", "doc": "Register the math node type of rf-math with its bundled font (Latin Modern Math): <math tex=\"...\"/>, or MathML as the content of the element. Set the bool property editable (<math editable=\"true\">) and the formula is an equation editor: a caret that moves into numerators, scripts, roots, matrix cells and out, Shift+arrows that select whole parts, typing with templates, undo and the clipboard. Each edit writes the formula back to its text property as MathML (to tex when that is set), so a two-way binding {bind path} follows, and sends the actions of on-beforeinput, on-input and on-selectionchange. A second call does nothing.", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfMathEdit", "group": "node.math", "method": "edit", "also": null, "returns": "RfResult", "returnsNullable": false, "thread": "owner", "read": false, "empty": true, "async": null, "feature": "widgets", "doc": "Run a command on an editable formula, like a button of a toolbar (the caret and the selection are the formula's own). The actions it gives (beforeinput, input, selectionchange) are queued like those of user input. RF_EMPTY when nothing changed; RF_ERROR_INVALID_ARGUMENT when the node is not a math node with editable.", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "node", "type": "RfNode", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": "The math node (0: the focused node)."},
+      {"name": "pInfo", "type": "const RfMathEditInfo*", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfMathGetEditState", "group": "node.math", "method": "getEditState", "also": null, "returns": "RfResult", "returnsNullable": false, "thread": "owner", "read": true, "empty": false, "async": null, "feature": "widgets", "doc": "The state of an editable formula for a toolbar: undo, redo, the selection, the part the caret is in. RF_ERROR_INVALID_ARGUMENT when the node is not a math node with editable.", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "node", "type": "RfNode", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": "The math node (0: the focused node)."},
+      {"name": "pState", "type": "RfMathEditState*", "dir": "out", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""}
     ]},
     {"kind": "nodeType", "name": "node", "base": null, "doc": "Base of every UI node: CSS box model + flexbox.", "properties": [
       {"name": "display", "kind": "enum", "values": ["flex", "block", "grid", "none", "inline", "inline-block", "inline-flex", "inline-grid", "contents"], "default": "flex", "flags": ["layout"], "category": "Layout", "doc": "How the node lays out its children: flex (default), block (HTML normal flow), grid (CSS grid), none (removed from layout and painting). inline-block and inline lay out like block, inline-flex like flex, inline-grid like grid. contents: the children are laid out as children of the parent (a grid item can be inside it); the node gets the box around them, which shows its background and takes hover, but adds no padding, border or margin. Inline flow exists only inside a text node: every child of a text node that is not a span flows in the text like a word, whatever its display is."},

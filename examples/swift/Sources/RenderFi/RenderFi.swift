@@ -145,6 +145,8 @@ public enum StructureType: Int32 {
     case textSelection = 91
     case beforeInput = 92
     case savedStateInfo = 93
+    case mathEditInfo = 94
+    case mathEditState = 95
     /// The C value, for the C functions.
     public var c: RfStructureType { RfStructureType(rawValue: .init(truncatingIfNeeded: rawValue)) }
     /// The Swift value of a C value; nil for a value this version does not know.
@@ -1976,6 +1978,82 @@ public enum EditInputType: Int32 {
     public init?(_ c: RfEditInputType) { self.init(rawValue: Int32(truncatingIfNeeded: c.rawValue)) }
 }
 
+/// What rfMathEdit does to an editable formula (a math node with editable): the commands of a toolbar and of the keys. Each one that changes the formula is one undo step and sends beforeinput and input like the user's own edits.
+public enum MathCommand: Int32 {
+    /// pText as typed on the keyboard: letters become identifiers, digits numbers, signs operators; / ^ _ and ( make templates; sin, sqrt and pi typed as letters become what they name; \name starts a command.
+    case insertText = 0
+    /// One symbol in pText: a TeX name without the backslash (alpha, leq, sum, sin, frac) or the symbol itself.
+    case insertSymbol = 1
+    /// TeX (the linear form) or MathML in pText, put in at the caret in place of the selection.
+    case insertTex = 2
+    /// The whole formula from MathML in pText (one undo step).
+    case setMathml = 3
+    /// A fraction: the selection, or the operand before the caret, is the numerator.
+    case fraction = 4
+    /// A square root around the selection.
+    case squareRoot = 5
+    /// A root with an index around the selection; the caret goes to the index.
+    case root = 6
+    /// A superscript on the item before the caret, or on the selection.
+    case superscript = 7
+    /// A subscript on the item before the caret, or on the selection.
+    case `subscript` = 8
+    /// Parentheses that grow with their content, around the selection.
+    case parentheses = 9
+    /// A matrix of rows x columns (1 to 50 each) in parentheses.
+    case matrix = 10
+    /// A row after the caret's row of the matrix the caret is in.
+    case addRow = 11
+    /// A column after the caret's column.
+    case addColumn = 12
+    /// Remove the caret's row (not the last one).
+    case removeRow = 13
+    /// Remove the caret's column (not the last one).
+    case removeColumn = 14
+    /// Backspace: into a part from the right; an empty template or script goes; at the start of a part it is taken apart.
+    case deleteBackward = 15
+    /// Delete.
+    case deleteForward = 16
+    /// Select the whole formula.
+    case selectAll = 17
+    case undo = 18
+    case redo = 19
+    /// Copy the selection: TeX as text, MathML as HTML.
+    case copy = 20
+    /// Copy the selection and delete it.
+    case cut = 21
+    /// Ask the host for the clipboard: MathML or TeX goes in as a formula, other text is typed.
+    case paste = 22
+    /// The C value, for the C functions.
+    public var c: RfMathCommand { RfMathCommand(rawValue: .init(truncatingIfNeeded: rawValue)) }
+    /// The Swift value of a C value; nil for a value this version does not know.
+    public init?(_ c: RfMathCommand) { self.init(rawValue: Int32(truncatingIfNeeded: c.rawValue)) }
+}
+
+/// The part of a formula the caret is in (the nearest one).
+public enum MathStructure: Int32 {
+    /// The content of the formula itself.
+    case formula = 0
+    /// A numerator or a denominator.
+    case fraction = 1
+    /// A square root, or the base or index of a root.
+    case root = 2
+    /// A superscript, a subscript or their base.
+    case script = 3
+    /// The limits of a big operator, or what is over or under a base.
+    case limits = 4
+    /// A cell of a matrix.
+    case matrix = 5
+    /// Between two fences (parentheses).
+    case fence = 6
+    /// A styled or framed group.
+    case group = 7
+    /// The C value, for the C functions.
+    public var c: RfMathStructure { RfMathStructure(rawValue: .init(truncatingIfNeeded: rawValue)) }
+    /// The Swift value of a C value; nil for a value this version does not know.
+    public init?(_ c: RfMathStructure) { self.init(rawValue: Int32(truncatingIfNeeded: c.rawValue)) }
+}
+
 /// A failed call: the RfResult code and the message of rfGetLastError.
 public struct RenderFiError: Error, CustomStringConvertible {
     public let code: Int32
@@ -2689,6 +2767,26 @@ public struct TextSelection {
         self.anchorOffset = anchorOffset
         self.focusNode = focusNode
         self.focusOffset = focusOffset
+    }
+}
+
+/// What rfMathEdit does. (the Swift form of RfMathEditInfo: sType is set by the functions that take it)
+public struct MathEditInfo {
+    public var pNext: UnsafeRawPointer?
+    public var command: MathCommand
+    /// RF_MATH_COMMAND_INSERT_TEXT, RF_MATH_COMMAND_INSERT_SYMBOL, RF_MATH_COMMAND_INSERT_TEX and RF_MATH_COMMAND_SET_MATHML: the text. Else NULL.
+    public var pText: String?
+    /// RF_MATH_COMMAND_MATRIX: the rows (1 to 50). Else 0.
+    public var rows: UInt32
+    /// RF_MATH_COMMAND_MATRIX: the columns (1 to 50). Else 0.
+    public var columns: UInt32
+
+    public init(pNext: UnsafeRawPointer? = nil, command: MathCommand = .insertText, pText: String? = nil, rows: UInt32 = 0, columns: UInt32 = 0) {
+        self.pNext = pNext
+        self.command = command
+        self.pText = pText
+        self.rows = rows
+        self.columns = columns
     }
 }
 
@@ -3959,6 +4057,12 @@ public struct UiEngineTypes {
         return res__
     }
 
+    /// Register the math node type of rf-math with its bundled font (Latin Modern Math): <math tex="..."/>, or MathML as the content of the element. Set the bool property editable (<math editable="true">) and the formula is an equation editor: a caret that moves into numerators, scripts, roots, matrix cells and out, Shift+arrows that select whole parts, typing with templates, undo and the clipboard. Each edit writes the formula back to its text property as MathML (to tex when that is set), so a two-way binding {bind path} follows, and sends the actions of on-beforeinput, on-input and on-selectionchange. A second call does nothing.
+    @discardableResult public func enableMath() throws -> Int32 {
+        let res__ = try ui.check(rfEnableMath(ui.handle), "rfEnableMath")
+        return res__
+    }
+
 }
 
 /// Plugins: load, unload, reload, their functions and the text and image providers. (`ui.engine.plugins`)
@@ -4577,6 +4681,9 @@ extension Node {
     /// The text, language and language server of a code-editor node.
     public var codeEditor: NodeCodeEditor { NodeCodeEditor(node: self) }
 
+    /// An editable formula (math with editable): its commands and the state for a toolbar.
+    public var math: NodeMath { NodeMath(node: self) }
+
     /// The values of a property-grid node.
     public var propertyGrid: NodePropertyGrid { NodePropertyGrid(node: self) }
 
@@ -4971,6 +5078,39 @@ public struct NodeCodeEditor {
         pInfo_.sType = RF_STRUCTURE_TYPE_CODE_EDITOR_SCRIPT_INFO
         let res__ = try ui.check(rfCodeEditorAttachScript(ui.handle, node.handle, &pInfo_), "rfCodeEditorAttachScript")
         return res__
+    }
+
+}
+
+/// An editable formula (math with editable): its commands and the state for a toolbar. (`node.math`)
+public struct NodeMath {
+    public let node: Node
+
+    /// Run a command on an editable formula, like a button of a toolbar (the caret and the selection are the formula's own). The actions it gives (beforeinput, input, selectionchange) are queued like those of user input. RF_EMPTY when nothing changed; RF_ERROR_INVALID_ARGUMENT when the node is not a math node with editable.
+    @discardableResult public func edit(_ pInfo: MathEditInfo) throws -> Int32 {
+        let ui = try node.owner()
+        var pInfo_ = RfMathEditInfo()
+        pInfo_.pNext = pInfo.pNext
+        pInfo_.command = pInfo.command.c
+        let pInfo_pText_ = pInfo.pText.map { copyString($0) }
+        defer { pInfo_pText_?.0.deallocate() }
+        pInfo_.pText = pInfo_pText_.map { UnsafePointer($0.0) }
+        pInfo_.pTextLength = pInfo_pText_?.1 ?? 0
+        pInfo_.rows = pInfo.rows
+        pInfo_.columns = pInfo.columns
+        pInfo_.sType = RF_STRUCTURE_TYPE_MATH_EDIT_INFO
+        let res__ = try ui.check(rfMathEdit(ui.handle, node.handle, &pInfo_), "rfMathEdit")
+        return res__
+    }
+
+    /// The state of an editable formula for a toolbar: undo, redo, the selection, the part the caret is in. RF_ERROR_INVALID_ARGUMENT when the node is not a math node with editable.
+    public func getEditState() throws -> RfMathEditState {
+        let ui = try node.owner()
+        var pState_ = RfMathEditState()
+        pState_.sType = RF_STRUCTURE_TYPE_MATH_EDIT_STATE
+        let res__ = try ui.check(rfMathGetEditState(ui.handle, node.handle, &pState_), "rfMathGetEditState")
+        _ = res__
+        return pState_
     }
 
 }

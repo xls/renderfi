@@ -168,6 +168,8 @@ RF_STRUCTURE_TYPE_TEXT_FORMAT = 90
 RF_STRUCTURE_TYPE_TEXT_SELECTION = 91
 RF_STRUCTURE_TYPE_BEFORE_INPUT = 92
 RF_STRUCTURE_TYPE_SAVED_STATE_INFO = 93
+RF_STRUCTURE_TYPE_MATH_EDIT_INFO = 94
+RF_STRUCTURE_TYPE_MATH_EDIT_STATE = 95
 
 RfInputType = ctypes.c_int32
 RF_INPUT_POINTER_MOVE = 0
@@ -3144,6 +3146,76 @@ class RfBeforeInput(_Struct):
     __setattr__ = _Struct._set_field
 
 RfBeforeInputFn = ctypes.CFUNCTYPE(RfBool32, ctypes.c_void_p, ctypes.POINTER(RfBeforeInput))
+RfMathCommand = ctypes.c_int32
+RF_MATH_COMMAND_INSERT_TEXT = 0
+RF_MATH_COMMAND_INSERT_SYMBOL = 1
+RF_MATH_COMMAND_INSERT_TEX = 2
+RF_MATH_COMMAND_SET_MATHML = 3
+RF_MATH_COMMAND_FRACTION = 4
+RF_MATH_COMMAND_SQUARE_ROOT = 5
+RF_MATH_COMMAND_ROOT = 6
+RF_MATH_COMMAND_SUPERSCRIPT = 7
+RF_MATH_COMMAND_SUBSCRIPT = 8
+RF_MATH_COMMAND_PARENTHESES = 9
+RF_MATH_COMMAND_MATRIX = 10
+RF_MATH_COMMAND_ADD_ROW = 11
+RF_MATH_COMMAND_ADD_COLUMN = 12
+RF_MATH_COMMAND_REMOVE_ROW = 13
+RF_MATH_COMMAND_REMOVE_COLUMN = 14
+RF_MATH_COMMAND_DELETE_BACKWARD = 15
+RF_MATH_COMMAND_DELETE_FORWARD = 16
+RF_MATH_COMMAND_SELECT_ALL = 17
+RF_MATH_COMMAND_UNDO = 18
+RF_MATH_COMMAND_REDO = 19
+RF_MATH_COMMAND_COPY = 20
+RF_MATH_COMMAND_CUT = 21
+RF_MATH_COMMAND_PASTE = 22
+
+RfMathStructure = ctypes.c_int32
+RF_MATH_STRUCTURE_FORMULA = 0
+RF_MATH_STRUCTURE_FRACTION = 1
+RF_MATH_STRUCTURE_ROOT = 2
+RF_MATH_STRUCTURE_SCRIPT = 3
+RF_MATH_STRUCTURE_LIMITS = 4
+RF_MATH_STRUCTURE_MATRIX = 5
+RF_MATH_STRUCTURE_FENCE = 6
+RF_MATH_STRUCTURE_GROUP = 7
+
+
+class RfMathEditInfo(_Struct):
+    """What rfMathEdit does."""
+    _fields_ = [
+        ("sType", RfStructureType),
+        ("pNext", ctypes.c_void_p),
+        ("command", RfMathCommand),
+        ("pText", ctypes.POINTER(ctypes.c_char)),
+        ("pTextLength", ctypes.c_size_t),
+        ("rows", ctypes.c_uint32),
+        ("columns", ctypes.c_uint32),
+    ]
+    _stype_ = RF_STRUCTURE_TYPE_MATH_EDIT_INFO
+    _strings_ = ("pText",)
+    __setattr__ = _Struct._set_field
+
+
+class RfMathEditState(_Struct):
+    """The state of an editable formula for a toolbar."""
+    _fields_ = [
+        ("sType", RfStructureType),
+        ("pNext", ctypes.c_void_p),
+        ("canUndo", RfBool32),
+        ("canRedo", RfBool32),
+        ("hasSelection", RfBool32),
+        ("empty", RfBool32),
+        ("structure", RfMathStructure),
+        ("depth", ctypes.c_uint32),
+        ("rows", ctypes.c_uint32),
+        ("columns", ctypes.c_uint32),
+        ("row", ctypes.c_uint32),
+        ("column", ctypes.c_uint32),
+    ]
+    _stype_ = RF_STRUCTURE_TYPE_MATH_EDIT_STATE
+
 
 _SIGNATURES = {
     "rfGetApiVersion": (ctypes.c_uint32, []),
@@ -3509,6 +3581,9 @@ _SIGNATURES = {
     "rfGetTextSelection": (RfResult, [RfContext, RfNode, ctypes.POINTER(RfTextSelection)]),
     "rfSetTextSelection": (RfResult, [RfContext, ctypes.POINTER(RfTextSelection)]),
     "rfSetBeforeInputCallback": (RfResult, [RfContext, RfNode, RfBeforeInputFn, ctypes.c_void_p]),
+    "rfEnableMath": (RfResult, [RfContext]),
+    "rfMathEdit": (RfResult, [RfContext, RfNode, ctypes.POINTER(RfMathEditInfo)]),
+    "rfMathGetEditState": (RfResult, [RfContext, RfNode, ctypes.POINTER(RfMathEditState)]),
 }
 
 def load(path):
@@ -5723,6 +5798,12 @@ class UiEngineTypes:
         lib = ui.lib
         return _ok(lib, ui.handle, lib.rfCodeEditorRegister(ui.handle), "rfCodeEditorRegister")
 
+    def enable_math(self):
+        """Register the math node type of rf-math with its bundled font (Latin Modern Math): <math tex='...'/>, or MathML as the content of the element. Set the bool property editable (<math editable='true'>) and the formula is an equation editor: a caret that moves into numerators, scripts, roots, matrix cells and out, Shift+arrows that select whole parts, typing with templates, undo and the clipboard. Each edit writes the formula back to its text property as MathML (to tex when that is set), so a two-way binding {bind path} follows, and sends the actions of on-beforeinput, on-input and on-selectionchange. A second call does nothing. (rfEnableMath)"""
+        ui = self._ui
+        lib = ui.lib
+        return _ok(lib, ui.handle, lib.rfEnableMath(ui.handle), "rfEnableMath")
+
 class UiEnginePlugins:
     """Plugins: load, unload, reload, their functions and the text and image providers. (`ui.engine.plugins`)"""
     __slots__ = ("_ui",)
@@ -6081,6 +6162,11 @@ class Node:
     def code_editor(self):
         """The text, language and language server of a code-editor node."""
         return NodeCodeEditor(self)
+
+    @property
+    def math(self):
+        """An editable formula (math with editable): its commands and the state for a toolbar."""
+        return NodeMath(self)
 
     @property
     def property_grid(self):
@@ -6664,6 +6750,27 @@ class NodeCodeEditor:
         ui = self.ui
         lib = ui.lib
         return _ok(lib, ui.handle, lib.rfCodeEditorAttachScript(ui.handle, self.handle, ctypes.byref(pInfo)), "rfCodeEditorAttachScript")
+
+class NodeMath:
+    """An editable formula (math with editable): its commands and the state for a toolbar. (`node.math`)"""
+    __slots__ = ("ui", "handle")
+
+    def __init__(self, node):
+        self.ui, self.handle = node.ui, node.handle
+
+    def edit(self, pInfo):
+        """Run a command on an editable formula, like a button of a toolbar (the caret and the selection are the formula's own). The actions it gives (beforeinput, input, selectionchange) are queued like those of user input. RF_EMPTY when nothing changed; RF_ERROR_INVALID_ARGUMENT when the node is not a math node with editable. (rfMathEdit)"""
+        ui = self.ui
+        lib = ui.lib
+        return _ok(lib, ui.handle, lib.rfMathEdit(ui.handle, self.handle, ctypes.byref(pInfo)), "rfMathEdit")
+
+    def get_edit_state(self):
+        """The state of an editable formula for a toolbar: undo, redo, the selection, the part the caret is in. RF_ERROR_INVALID_ARGUMENT when the node is not a math node with editable. (rfMathGetEditState)"""
+        ui = self.ui
+        lib = ui.lib
+        pState = RfMathEditState()
+        _ok(lib, ui.handle, lib.rfMathGetEditState(ui.handle, self.handle, ctypes.byref(pState)), "rfMathGetEditState")
+        return pState
 
 class NodePropertyGrid:
     """The values of a property-grid node. (`node.propertyGrid`)"""

@@ -195,6 +195,8 @@ int setArg(asIScriptContext* context, asUINT arg, const RfTextEditInfo& value, H
 int setArg(asIScriptContext* context, asUINT arg, const RfTextFormat& value, Holder& holder);
 int setArg(asIScriptContext* context, asUINT arg, const RfTextSelection& value, Holder& holder);
 int setArg(asIScriptContext* context, asUINT arg, const RfBeforeInput& value, Holder& holder);
+int setArg(asIScriptContext* context, asUINT arg, const RfMathEditInfo& value, Holder& holder);
+int setArg(asIScriptContext* context, asUINT arg, const RfMathEditState& value, Holder& holder);
 
 /// The doc of an item of the API, from the spec, for editors (completion,
 /// hover): `Context`, `Context::setProperty`, `Rect::width`, `getFeatures`,

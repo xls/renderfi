@@ -16,7 +16,7 @@ declare namespace rf {
     type Result = "success" | "incomplete" | "queued" | "empty" | "errorInvalidArgument" | "errorInvalidHandle" | "errorWrongThread" | "errorUnknownType" | "errorUnknownProperty" | "errorTypeMismatch" | "errorIncompatibleVersion" | "errorIo" | "errorCycle" | "errorReadOnly" | "errorInternal" | "errorParse" | "errorBusy" | "errorFeatureNotPresent";
 
     /** Identifies extensible structs (sType). */
-    type StructureType = "contextCreateInfo" | "typeInfo" | "propertyInfo" | "renderToImageInfo" | "typeCreateInfo" | "nativeWidgetInfo" | "inputEvent" | "action" | "widgetEvent" | "widgetState" | "textStyle" | "textMetrics" | "textLine" | "scrollToInfo" | "propertyDesc" | "propertyField" | "eventDesc" | "eventInfo" | "nodeBox" | "command" | "extensionProperties" | "codeDiagnostic" | "codeMarker" | "codeEvent" | "appCreateInfo" | "windowCreateInfo" | "windowState" | "appEvent" | "fileDialogInfo" | "documentPolicy" | "documentInfo" | "nativeWidgetInspectInfo" | "diagnostic" | "propertyEvent" | "scene3d" | "draw3d" | "targetPass" | "undoState" | "gridEvent" | "gridColumn" | "propertyValue" | "nodeCreateInfo" | "toolsInfo" | "fetchInfo" | "fetchEvent" | "socketInfo" | "socketEvent" | "storeInfo" | "storeCollectionInfo" | "storeWriteInfo" | "storeQueryInfo" | "storeViewInfo" | "scriptInfo" | "scriptHostInfo" | "scriptDiagnostic" | "nodeGraphViewInfo" | "nodeGraphView" | "nodeGraphPointInfo" | "motionInfo" | "nativeWidgetSelectInfo" | "clipboardContent" | "pluginContext" | "pluginInfo" | "pluginLoadInfo" | "pluginState" | "functionInfo" | "textProviderInfo" | "imageProviderInfo" | "scriptQuery" | "scriptAnswer" | "scriptCompileInfo" | "scriptArtifact" | "codeEditorScriptInfo" | "compileScriptsInfo" | "widgetCheckInfo" | "widgetProblem" | "signalWrite" | "watchInfo" | "signalChange" | "cancelGroupInfo" | "navigateInfo" | "routeInfo" | "observerInfo" | "observerEntry" | "formatInfo" | "localeInfo" | "scrollToIndexInfo" | "virtualRange" | "textEditInfo" | "textFormat" | "textSelection" | "beforeInput" | "savedStateInfo";
+    type StructureType = "contextCreateInfo" | "typeInfo" | "propertyInfo" | "renderToImageInfo" | "typeCreateInfo" | "nativeWidgetInfo" | "inputEvent" | "action" | "widgetEvent" | "widgetState" | "textStyle" | "textMetrics" | "textLine" | "scrollToInfo" | "propertyDesc" | "propertyField" | "eventDesc" | "eventInfo" | "nodeBox" | "command" | "extensionProperties" | "codeDiagnostic" | "codeMarker" | "codeEvent" | "appCreateInfo" | "windowCreateInfo" | "windowState" | "appEvent" | "fileDialogInfo" | "documentPolicy" | "documentInfo" | "nativeWidgetInspectInfo" | "diagnostic" | "propertyEvent" | "scene3d" | "draw3d" | "targetPass" | "undoState" | "gridEvent" | "gridColumn" | "propertyValue" | "nodeCreateInfo" | "toolsInfo" | "fetchInfo" | "fetchEvent" | "socketInfo" | "socketEvent" | "storeInfo" | "storeCollectionInfo" | "storeWriteInfo" | "storeQueryInfo" | "storeViewInfo" | "scriptInfo" | "scriptHostInfo" | "scriptDiagnostic" | "nodeGraphViewInfo" | "nodeGraphView" | "nodeGraphPointInfo" | "motionInfo" | "nativeWidgetSelectInfo" | "clipboardContent" | "pluginContext" | "pluginInfo" | "pluginLoadInfo" | "pluginState" | "functionInfo" | "textProviderInfo" | "imageProviderInfo" | "scriptQuery" | "scriptAnswer" | "scriptCompileInfo" | "scriptArtifact" | "codeEditorScriptInfo" | "compileScriptsInfo" | "widgetCheckInfo" | "widgetProblem" | "signalWrite" | "watchInfo" | "signalChange" | "cancelGroupInfo" | "navigateInfo" | "routeInfo" | "observerInfo" | "observerEntry" | "formatInfo" | "localeInfo" | "scrollToIndexInfo" | "virtualRange" | "textEditInfo" | "textFormat" | "textSelection" | "beforeInput" | "savedStateInfo" | "mathEditInfo" | "mathEditState";
 
     /** Kind of an RfInputEvent. */
     type InputType = "pointerMove" | "pointerDown" | "pointerUp" | "pointerLeave" | "wheel" | "keyDown" | "keyUp" | "text" | "imePreedit" | "dropEnter" | "dropMove" | "dropLeave" | "drop" | "pointerCancel" | "scrollWheel" | "scrollTouch" | "scrollBegin" | "scrollEnd" | "momentumBegin" | "momentumEnd" | "pinchBegin" | "pinch" | "pinchEnd";
@@ -304,6 +304,12 @@ declare namespace rf {
 
     /** The inputType of a beforeinput or input event, as in the Input Events spec of the web (rfGetEditInputTypeName gives the web name, such as insertText). */
     type EditInputType = "insertText" | "insertReplacementText" | "insertLineBreak" | "insertParagraph" | "insertOrderedList" | "insertUnorderedList" | "insertFromPaste" | "insertFromDrop" | "insertCompositionText" | "insertLink" | "deleteContentBackward" | "deleteContentForward" | "deleteWordBackward" | "deleteWordForward" | "deleteByCut" | "deleteByDrag" | "historyUndo" | "historyRedo" | "formatBold" | "formatItalic" | "formatUnderline" | "formatStrikeThrough" | "formatCode" | "formatRemove" | "formatBlock" | "formatIndent" | "formatOutdent" | "formatJustifyLeft" | "formatJustifyCenter" | "formatJustifyRight" | "formatJustifyFull" | "formatFontColor" | "formatBackColor" | "formatFontName" | "formatFontSize";
+
+    /** What rfMathEdit does to an editable formula (a math node with editable): the commands of a toolbar and of the keys. Each one that changes the formula is one undo step and sends beforeinput and input like the user's own edits. */
+    type MathCommand = "insertText" | "insertSymbol" | "insertTex" | "setMathml" | "fraction" | "squareRoot" | "root" | "superscript" | "subscript" | "parentheses" | "matrix" | "addRow" | "addColumn" | "removeRow" | "removeColumn" | "deleteBackward" | "deleteForward" | "selectAll" | "undo" | "redo" | "copy" | "cut" | "paste";
+
+    /** The part of a formula the caret is in (the nearest one). */
+    type MathStructure = "formula" | "fraction" | "root" | "script" | "limits" | "matrix" | "fence" | "group";
 
     /** A watch on signals (rfCreateWatch). It belongs to the owner that was current when it was made: rfDestroyOwner ends it too. 0 is no watch. [own: caller, destroy: rfDestroyWatch] */
     type Watch = number;
@@ -1896,6 +1902,38 @@ declare namespace rf {
         target: TextSelection;
     }
 
+    /** What rfMathEdit does. */
+    interface MathEditInfo {
+        command: MathCommand;
+        /** RF_MATH_COMMAND_INSERT_TEXT, RF_MATH_COMMAND_INSERT_SYMBOL, RF_MATH_COMMAND_INSERT_TEX and RF_MATH_COMMAND_SET_MATHML: the text. Else NULL. */
+        text: string | null;
+        /** RF_MATH_COMMAND_MATRIX: the rows (1 to 50). Else 0. */
+        rows: number;
+        /** RF_MATH_COMMAND_MATRIX: the columns (1 to 50). Else 0. */
+        columns: number;
+    }
+
+    /** The state of an editable formula for a toolbar. */
+    interface MathEditState {
+        canUndo: boolean;
+        canRedo: boolean;
+        hasSelection: boolean;
+        /** The formula has nothing in it. */
+        empty: boolean;
+        /** The part the caret is in. */
+        structure: MathStructure;
+        /** How deep the caret is: 0 in the content of the formula. */
+        depth: number;
+        /** In a matrix (the nearest one around the caret): its rows. Else 0. */
+        rows: number;
+        /** Its columns, else 0. */
+        columns: number;
+        /** The caret's row in the matrix, from 0. */
+        row: number;
+        /** The caret's column in the matrix, from 0. */
+        column: number;
+    }
+
     /** A signal that a watch looks at changed. Called inside rfUpdate, once per frame at most for one signal, after the UI has followed the change. Owner functions work during the call, but not rfUpdate (RF_ERROR_BUSY). A write of a signal in the call shows in the same frame. Use a watch for work outside the UI; state that follows from other state is a computed signal, not a watch that copies values. [thread: owner, reenter: limited] */
     type WatchFn = (change: SignalChange) => void;
 
@@ -2325,6 +2363,8 @@ declare namespace rf {
         getEventInfo(type: number, index: number): EventInfo;
         /** Register the code-editor node type (syntax colors, many carets, folding, find, a minimap). Its properties: text, language, line-numbers, minimap, read-only, tab-size, use-tabs, multi-cursor-modifier, completion-triggers and the actions on-change, on-cursor, on-save, on-clipboard, on-find, on-request, on-gutter. The same as rf_widgets::code::register in Rust. The popups (the completion list, signature help, hover) and the find bar need the widgets too: call rfEnableWidgets. (Only in a library with the feature code-editor.) */
         registerCodeEditor(): void;
+        /** Register the math node type of rf-math with its bundled font (Latin Modern Math): <math tex="..."/>, or MathML as the content of the element. Set the bool property editable (<math editable="true">) and the formula is an equation editor: a caret that moves into numerators, scripts, roots, matrix cells and out, Shift+arrows that select whole parts, typing with templates, undo and the clipboard. Each edit writes the formula back to its text property as MathML (to tex when that is set), so a two-way binding {bind path} follows, and sends the actions of on-beforeinput, on-input and on-selectionchange. A second call does nothing. (Only in a library with the feature widgets.) */
+        enableMath(): void;
         /** Register a JS class as the node type info.name (a native widget). Its methods are the callbacks (see NativeWidget); an optional create(widget) runs for each new node. Registering the same name again (a hot reload) moves the existing nodes to the new class and keeps their own fields. */
         registerWidget(info: Init<TypeCreateInfo>, widgetClass: new () => NativeWidget): number;
     }
@@ -2413,6 +2453,8 @@ declare namespace rf {
         readonly dock: NodeDock;
         /** The text, language and language server of a code-editor node. */
         readonly codeEditor: NodeCodeEditor;
+        /** An editable formula (math with editable): its commands and the state for a toolbar. */
+        readonly math: NodeMath;
         /** The values of a property-grid node. */
         readonly propertyGrid: NodePropertyGrid;
         /** The view of a node-graph node. */
@@ -2583,6 +2625,14 @@ declare namespace rf {
         getLanguageServerStatus(): string;
         /** Let the script host of the code a code editor shows answer the editor's requests: the completion list, the doc beside it and on hover, and signature help come from its complete, hover and signature callbacks. rfCodeEditorNextEvent answers the requests before it gives the events to the app. A script of 0 and an empty file detach the editor. RF_EMPTY when no host takes the code. (Only in a library with the feature code-editor.) */
         attachScript(info: Init<CodeEditorScriptInfo>): boolean;
+    }
+
+    /** An editable formula (math with editable): its commands and the state for a toolbar. */
+    interface NodeMath {
+        /** Run a command on an editable formula, like a button of a toolbar (the caret and the selection are the formula's own). The actions it gives (beforeinput, input, selectionchange) are queued like those of user input. RF_EMPTY when nothing changed; RF_ERROR_INVALID_ARGUMENT when the node is not a math node with editable. (Only in a library with the feature widgets.) */
+        edit(info: Init<MathEditInfo>): boolean;
+        /** The state of an editable formula for a toolbar: undo, redo, the selection, the part the caret is in. RF_ERROR_INVALID_ARGUMENT when the node is not a math node with editable. (Only in a library with the feature widgets.) */
+        getEditState(): MathEditState;
     }
 
     /** The values of a property-grid node. */

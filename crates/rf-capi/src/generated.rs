@@ -765,6 +765,27 @@ pub unsafe extern "C" fn rfSetBeforeInputCallback(_: RfContext, _: RfNode, _: Rf
     RF_ERROR_FEATURE_NOT_PRESENT
 }
 
+/// Without the `widgets` feature: returns RF_ERROR_FEATURE_NOT_PRESENT.
+#[cfg(not(feature = "widgets"))]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfEnableMath(_: RfContext) -> RfResult {
+    RF_ERROR_FEATURE_NOT_PRESENT
+}
+
+/// Without the `widgets` feature: returns RF_ERROR_FEATURE_NOT_PRESENT.
+#[cfg(not(feature = "widgets"))]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfMathEdit(_: RfContext, _: RfNode, _: *const RfMathEditInfo) -> RfResult {
+    RF_ERROR_FEATURE_NOT_PRESENT
+}
+
+/// Without the `widgets` feature: returns RF_ERROR_FEATURE_NOT_PRESENT.
+#[cfg(not(feature = "widgets"))]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfMathGetEditState(_: RfContext, _: RfNode, _: *mut RfMathEditState) -> RfResult {
+    RF_ERROR_FEATURE_NOT_PRESENT
+}
+
 /// Compile-time check that every exported function matches the spec exactly.
 /// Invoke once in the crate that defines the `#[unsafe(no_mangle)] extern "C"` functions.
 #[macro_export]
@@ -1133,6 +1154,9 @@ macro_rules! rf_check_signatures {
         const _: $crate::generated::PFN_rfGetTextSelection = rfGetTextSelection;
         const _: $crate::generated::PFN_rfSetTextSelection = rfSetTextSelection;
         const _: $crate::generated::PFN_rfSetBeforeInputCallback = rfSetBeforeInputCallback;
+        const _: $crate::generated::PFN_rfEnableMath = rfEnableMath;
+        const _: $crate::generated::PFN_rfMathEdit = rfMathEdit;
+        const _: $crate::generated::PFN_rfMathGetEditState = rfMathGetEditState;
     };
 }
 
@@ -1233,6 +1257,7 @@ macro_rules! rf_proc_table {
             ("rfDumpRegions", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfDumpRegions, unsafe extern "C" fn()>(rfDumpRegions) })),
             ("rfDumpSignals", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfDumpSignals, unsafe extern "C" fn()>(rfDumpSignals) })),
             ("rfDumpTree", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfDumpTree, unsafe extern "C" fn()>(rfDumpTree) })),
+            ("rfEnableMath", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfEnableMath, unsafe extern "C" fn()>(rfEnableMath) })),
             ("rfEnableWidgets", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfEnableWidgets, unsafe extern "C" fn()>(rfEnableWidgets) })),
             ("rfEndOwnerReload", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfEndOwnerReload, unsafe extern "C" fn()>(rfEndOwnerReload) })),
             ("rfEnumerateComponents", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfEnumerateComponents, unsafe extern "C" fn()>(rfEnumerateComponents) })),
@@ -1324,6 +1349,8 @@ macro_rules! rf_proc_table {
             ("rfLoadMarkupFile", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfLoadMarkupFile, unsafe extern "C" fn()>(rfLoadMarkupFile) })),
             ("rfLoadPlugins", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfLoadPlugins, unsafe extern "C" fn()>(rfLoadPlugins) })),
             ("rfMarkTargetDirty", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfMarkTargetDirty, unsafe extern "C" fn()>(rfMarkTargetDirty) })),
+            ("rfMathEdit", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfMathEdit, unsafe extern "C" fn()>(rfMathEdit) })),
+            ("rfMathGetEditState", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfMathGetEditState, unsafe extern "C" fn()>(rfMathGetEditState) })),
             ("rfNavigate", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfNavigate, unsafe extern "C" fn()>(rfNavigate) })),
             ("rfNextAction", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfNextAction, unsafe extern "C" fn()>(rfNextAction) })),
             ("rfNextAppEvent", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfNextAppEvent, unsafe extern "C" fn()>(rfNextAppEvent) })),
@@ -1875,6 +1902,9 @@ pub const FUNCTIONS: &[(&str, &str)] = &[
     ("rfGetTextSelection", "owner"),
     ("rfSetTextSelection", "owner"),
     ("rfSetBeforeInputCallback", "owner"),
+    ("rfEnableMath", "owner"),
+    ("rfMathEdit", "owner"),
+    ("rfMathGetEditState", "owner"),
 ];
 
 /// The struct layouts of spec/renderfi.abi, checked at compile time.
@@ -3126,4 +3156,25 @@ const _: () = {
     assert!(offset_of!(RfBeforeInput, pData) == 32);
     assert!(offset_of!(RfBeforeInput, pDataLength) == 40);
     assert!(offset_of!(RfBeforeInput, target) == 48);
+    assert!(size_of::<RfMathEditInfo>() == 48 && align_of::<RfMathEditInfo>() == 8);
+    assert!(offset_of!(RfMathEditInfo, sType) == 0);
+    assert!(offset_of!(RfMathEditInfo, pNext) == 8);
+    assert!(offset_of!(RfMathEditInfo, command) == 16);
+    assert!(offset_of!(RfMathEditInfo, pText) == 24);
+    assert!(offset_of!(RfMathEditInfo, pTextLength) == 32);
+    assert!(offset_of!(RfMathEditInfo, rows) == 40);
+    assert!(offset_of!(RfMathEditInfo, columns) == 44);
+    assert!(size_of::<RfMathEditState>() == 56 && align_of::<RfMathEditState>() == 8);
+    assert!(offset_of!(RfMathEditState, sType) == 0);
+    assert!(offset_of!(RfMathEditState, pNext) == 8);
+    assert!(offset_of!(RfMathEditState, canUndo) == 16);
+    assert!(offset_of!(RfMathEditState, canRedo) == 20);
+    assert!(offset_of!(RfMathEditState, hasSelection) == 24);
+    assert!(offset_of!(RfMathEditState, empty) == 28);
+    assert!(offset_of!(RfMathEditState, structure) == 32);
+    assert!(offset_of!(RfMathEditState, depth) == 36);
+    assert!(offset_of!(RfMathEditState, rows) == 40);
+    assert!(offset_of!(RfMathEditState, columns) == 44);
+    assert!(offset_of!(RfMathEditState, row) == 48);
+    assert!(offset_of!(RfMathEditState, column) == 52);
 };

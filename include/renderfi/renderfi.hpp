@@ -126,6 +126,8 @@ template <> inline RfTextEditInfo init<RfTextEditInfo>() { RfTextEditInfo v{}; v
 template <> inline RfTextFormat init<RfTextFormat>() { RfTextFormat v{}; v.sType = RF_STRUCTURE_TYPE_TEXT_FORMAT; return v; }
 template <> inline RfTextSelection init<RfTextSelection>() { RfTextSelection v{}; v.sType = RF_STRUCTURE_TYPE_TEXT_SELECTION; return v; }
 template <> inline RfBeforeInput init<RfBeforeInput>() { RfBeforeInput v{}; v.sType = RF_STRUCTURE_TYPE_BEFORE_INPUT; return v; }
+template <> inline RfMathEditInfo init<RfMathEditInfo>() { RfMathEditInfo v{}; v.sType = RF_STRUCTURE_TYPE_MATH_EDIT_INFO; return v; }
+template <> inline RfMathEditState init<RfMathEditState>() { RfMathEditState v{}; v.sType = RF_STRUCTURE_TYPE_MATH_EDIT_STATE; return v; }
 
 /// Bytes the library owns (valid as long as its function says).
 struct Bytes {
@@ -3611,6 +3613,74 @@ struct BeforeInput {
     operator RfBeforeInput() const { return c(); }
 };
 
+/// What rfMathEdit does.
+/// The C++ form of RfMathEditInfo: `c()` gives the C struct.
+struct MathEditInfo {
+    RfStructureType sType = RF_STRUCTURE_TYPE_MATH_EDIT_INFO;
+    const void* pNext = nullptr;
+    RfMathCommand command{};
+    /// RF_MATH_COMMAND_INSERT_TEXT, RF_MATH_COMMAND_INSERT_SYMBOL, RF_MATH_COMMAND_INSERT_TEX and RF_MATH_COMMAND_SET_MATHML: the text. Else NULL.
+    std::string_view pText{};
+    /// RF_MATH_COMMAND_MATRIX: the rows (1 to 50). Else 0.
+    uint32_t rows{};
+    /// RF_MATH_COMMAND_MATRIX: the columns (1 to 50). Else 0.
+    uint32_t columns{};
+    /// The C struct (the strings are not copied: keep them alive while it is used).
+    RfMathEditInfo c() const {
+        RfMathEditInfo v{};
+        v.sType = sType;
+        v.pNext = pNext;
+        v.command = command;
+        v.pText = pText.data(); v.pTextLength = pText.size();
+        v.rows = rows;
+        v.columns = columns;
+        return v;
+    }
+    operator RfMathEditInfo() const { return c(); }
+};
+
+/// The state of an editable formula for a toolbar.
+/// The C++ form of RfMathEditState: `c()` gives the C struct.
+struct MathEditState {
+    RfStructureType sType = RF_STRUCTURE_TYPE_MATH_EDIT_STATE;
+    const void* pNext = nullptr;
+    RfBool32 canUndo{};
+    RfBool32 canRedo{};
+    RfBool32 hasSelection{};
+    /// The formula has nothing in it.
+    RfBool32 empty{};
+    /// The part the caret is in.
+    RfMathStructure structure{};
+    /// How deep the caret is: 0 in the content of the formula.
+    uint32_t depth{};
+    /// In a matrix (the nearest one around the caret): its rows. Else 0.
+    uint32_t rows{};
+    /// Its columns, else 0.
+    uint32_t columns{};
+    /// The caret's row in the matrix, from 0.
+    uint32_t row{};
+    /// The caret's column in the matrix, from 0.
+    uint32_t column{};
+    /// The C struct (the strings are not copied: keep them alive while it is used).
+    RfMathEditState c() const {
+        RfMathEditState v{};
+        v.sType = sType;
+        v.pNext = pNext;
+        v.canUndo = canUndo;
+        v.canRedo = canRedo;
+        v.hasSelection = hasSelection;
+        v.empty = empty;
+        v.structure = structure;
+        v.depth = depth;
+        v.rows = rows;
+        v.columns = columns;
+        v.row = row;
+        v.column = column;
+        return v;
+    }
+    operator RfMathEditState() const { return c(); }
+};
+
 /// A watch on signals (rfCreateWatch). It belongs to the owner that was current when it was made: rfDestroyOwner ends it too. 0 is no watch.
 /// Owns the handle: rfDestroyWatch frees it when this goes (`release()` keeps it).
 class Watch {
@@ -3745,6 +3815,7 @@ class NodeTree;
 class NodeDataGrid;
 class NodeDock;
 class NodeCodeEditor;
+class NodeMath;
 class NodePropertyGrid;
 class NodeNodeGraph;
 class NodeControls;
@@ -3836,6 +3907,8 @@ public:
     NodeDock dock() const;
     /// The text, language and language server of a code-editor node.
     NodeCodeEditor codeEditor() const;
+    /// An editable formula (math with editable): its commands and the state for a toolbar.
+    NodeMath math() const;
     /// The values of a property-grid node.
     NodePropertyGrid propertyGrid() const;
     /// The view of a node-graph node.
@@ -4002,6 +4075,24 @@ private:
     RfNode h_ = 0;
 };
 
+/// An editable formula (math with editable): its commands and the state for a toolbar.
+/// A view of a node (`node.math`): it holds the context and the node handle.
+class NodeMath {
+public:
+    NodeMath(RfContext context, RfNode node) : ctx_(context), h_(node) {}
+    Node node() const { return Node(ctx_, h_); }
+
+    /// Run a command on an editable formula, like a button of a toolbar (the caret and the selection are the formula's own). The actions it gives (beforeinput, input, selectionchange) are queued like those of user input. RF_EMPTY when nothing changed; RF_ERROR_INVALID_ARGUMENT when the node is not a math node with editable.
+    RfResult edit(const RfMathEditInfo* pInfo) const { return check(ctx_, rfMathEdit(ctx_, h_, pInfo), "rfMathEdit"); }
+    RfResult edit(const rf::MathEditInfo& pInfo) const { RfMathEditInfo pInfo_ = pInfo.c(); return edit(&pInfo_); }
+    /// The state of an editable formula for a toolbar: undo, redo, the selection, the part the caret is in. RF_ERROR_INVALID_ARGUMENT when the node is not a math node with editable.
+    RfMathEditState getEditState() const { RfMathEditState pState{}; pState.sType = RF_STRUCTURE_TYPE_MATH_EDIT_STATE; check(ctx_, rfMathGetEditState(ctx_, h_, &pState), "rfMathGetEditState"); return pState; }
+
+private:
+    RfContext ctx_ = nullptr;
+    RfNode h_ = 0;
+};
+
 /// The values of a property-grid node.
 /// A view of a node (`node.propertyGrid`): it holds the context and the node handle.
 class NodePropertyGrid {
@@ -4063,6 +4154,7 @@ inline NodeTree Node::tree() const { return NodeTree(ctx_, h_); }
 inline NodeDataGrid Node::dataGrid() const { return NodeDataGrid(ctx_, h_); }
 inline NodeDock Node::dock() const { return NodeDock(ctx_, h_); }
 inline NodeCodeEditor Node::codeEditor() const { return NodeCodeEditor(ctx_, h_); }
+inline NodeMath Node::math() const { return NodeMath(ctx_, h_); }
 inline NodePropertyGrid Node::propertyGrid() const { return NodePropertyGrid(ctx_, h_); }
 inline NodeNodeGraph Node::nodeGraph() const { return NodeNodeGraph(ctx_, h_); }
 inline NodeControls Node::controls() const { return NodeControls(ctx_, h_); }
@@ -4250,6 +4342,8 @@ public:
     RfEventInfo getEventInfo(RfTypeId type, uint32_t index) const { RfEventInfo pInfo{}; pInfo.sType = RF_STRUCTURE_TYPE_EVENT_INFO; check(ctx_, rfGetEventInfo(ctx_, type, index, &pInfo), "rfGetEventInfo"); return pInfo; }
     /// Register the code-editor node type (syntax colors, many carets, folding, find, a minimap). Its properties: text, language, line-numbers, minimap, read-only, tab-size, use-tabs, multi-cursor-modifier, completion-triggers and the actions on-change, on-cursor, on-save, on-clipboard, on-find, on-request, on-gutter. The same as rf_widgets::code::register in Rust. The popups (the completion list, signature help, hover) and the find bar need the widgets too: call rfEnableWidgets.
     RfResult registerCodeEditor() const { return check(ctx_, rfCodeEditorRegister(ctx_), "rfCodeEditorRegister"); }
+    /// Register the math node type of rf-math with its bundled font (Latin Modern Math): <math tex="..."/>, or MathML as the content of the element. Set the bool property editable (<math editable="true">) and the formula is an equation editor: a caret that moves into numerators, scripts, roots, matrix cells and out, Shift+arrows that select whole parts, typing with templates, undo and the clipboard. Each edit writes the formula back to its text property as MathML (to tex when that is set), so a two-way binding {bind path} follows, and sends the actions of on-beforeinput, on-input and on-selectionchange. A second call does nothing.
+    RfResult enableMath() const { return check(ctx_, rfEnableMath(ctx_), "rfEnableMath"); }
 };
 
 /// The engine under the document: types, plugins, scripts and owners.
