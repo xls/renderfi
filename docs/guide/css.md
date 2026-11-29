@@ -347,7 +347,7 @@ Values that are not valid for the property are a warning: `CSS: width: 2em: expe
 | `mask-clip`, `mask-origin` | `border-box`, `padding-box`, `content-box` (`fill-box` is the content box, `stroke-box` and `view-box` the border box); `mask-clip` also takes `no-clip`. One per layer | `border-box` |
 | `mask-composite` | `add`, `subtract`, `intersect`, `exclude`, one per layer (see [Effects](#effects)) | `add` |
 | `mask-mode` | `match-source`, `alpha`, `luminance`, one per layer | `match-source` |
-| `clip-path` | `inset(...)`, `circle(...)`, `ellipse(...)`, `polygon(...)`, or `none` | none |
+| `clip-path` | `inset(...)`, `rect(...)`, `xywh(...)`, `circle(...)`, `ellipse(...)`, `polygon(...)`, `path(...)`, `shape(...)`, each with an optional box; a box alone; `url(#id)`; or `none` (see [Effects](#effects)) | none |
 | `will-change` | `transform`, `opacity`, `filter` (a comma list), or `auto` | `auto` |
 | `transform` | up to six functions such as `translate`, `rotate`, `scale`, `skew`, `matrix`, `rotateY`, `translateZ`, `perspective`, or `none` (see [Transform](#transform) and [3D transforms](#3d-transforms)) | none |
 | `translate`, `rotate`, `scale` | one transform each: `10px 20%`, `45deg` or `y 30deg`, `1.2` or `1 2`, or `none`. Applied before `transform` (see [Transform](#transform)) | none |
@@ -1726,12 +1726,17 @@ The `mask` shorthand sets all of them for each layer: an image, a place, `/` a s
 
 A mask is drawn once while the node keeps its size and its mask properties: a node that only moves or fades uses the same mask again.
 
-**`clip-path`** cuts a node to a shape. Nothing outside the shape is drawn, and the pointer does not hit the node there. Lengths are `px` or `%` of the border box.
+**`clip-path`** cuts a node to a shape. Nothing outside the shape is drawn, and the pointer does not hit the node there. Lengths are `px` or `%` of the reference box, the border box by default.
 
-- `inset(top right bottom left round radius)`. One to four lengths, like `margin`. `round` is optional.
-- `circle(radius at x y)`. Without a radius the circle touches the nearest side. Without a place it is in the middle.
-- `ellipse(rx ry at x y)`.
-- `polygon(x y, x y, ...)`. Three points or more.
+- `inset(top right bottom left round radii)`. One to four lengths, like `margin`. `round` is optional and takes what `border-radius` takes: `round 8px`, `round 10px 0`, `round 50% / 20%`.
+- `rect(top right bottom left)`: the edges, measured from the top and the left (`auto` is the edge of the box). `xywh(x y width height)`. Both take `round` too, and both are an `inset()`.
+- `circle(radius at x y)`. The radius is a length, `closest-side` (the default) or `farthest-side`. Without a place it is in the middle.
+- `ellipse(rx ry at x y)`, with the same radii.
+- `polygon(x y, x y, ...)`. Three points or more. `polygon(evenodd, ...)` uses the even-odd rule.
+- `path('M 0 0 L 100 0 ...')`: SVG path data in `px` of the box. `path(evenodd, '...')` uses the even-odd rule.
+- `shape(from x y, command, ...)`: a path with lengths and percentages. The commands are `move`, `line`, `hline`, `vline`, `curve` (`with` one or two control points), `smooth` (`with` one or none), `arc` (`of` one or two radii, then `cw` or `ccw`, `large` or `small`, `rotate` and an angle) and `close`. Each but `close` is followed by `to` and a point in the box, or `by` and a distance from where the path is.
+- A box after the shape: the box its lengths are measured in: `border-box`, `padding-box`, `content-box` or `margin-box` (`fill-box` is the content box, `stroke-box` and `view-box` the border box). A box alone cuts the node to that box with its rounded corners.
+- `url(#id)`: the `clipPath` with that id in an SVG of the app: an inline `<svg>` or one added with `ui.add_svg`. `url(name#id)` names the SVG. Its user space is the border box; `clipPathUnits="objectBoundingBox"` measures in parts of it. A `url()` that names no `clipPath` cuts nothing, as in CSS.
 
 ```css
 .avatar { clip-path: circle(50%) }
@@ -1739,9 +1744,14 @@ A mask is drawn once while the node keeps its size and its mask properties: a no
 .reveal.open { clip-path: inset(0 0 0 0) }
 .egg { clip-path: ellipse(50% 40% at 50% 50%) }
 .arrow-right { clip-path: polygon(0 0, 100% 50%, 0 100%) }
+.ticket { clip-path: path(evenodd, 'M 0 0 H 200 V 80 H 0 Z M 90 30 H 110 V 50 H 90 Z') }
+.tab { clip-path: shape(from 0 100%, line to 10% 0, hline to 90%, line to 100% 100%, close) }
+.inner { clip-path: padding-box }
+.badge { clip-path: circle(farthest-side at 0 0) content-box }
+.svg-cut { clip-path: url(#wave) }
 ```
 
-`inset()` and `circle()` cost nothing extra. An ellipse, a polygon, a mask, a filter and a blend mode draw the node into a picture of its own first (a layer).
+`inset()` with one round radius, `circle()` and a box with the same radius at every corner cost nothing extra. Other corners, an ellipse, a polygon, a path, a mask, a filter and a blend mode draw the node into a picture of its own first (a layer).
 
 **`will-change`** keeps a node's picture as a layer without an effect. Write `will-change: transform`, `opacity` or `filter`. While nothing inside the node changes, a fade or a move of the node does not draw its content again. Use it for a large panel that slides or fades. Do not put it on everything: each layer uses a texture.
 
@@ -1755,9 +1765,9 @@ A node with an effect or a group opacity keeps its picture in the same way. An a
 Things to know:
 
 - Text inside a layer is drawn gray, not with LCD smoothing.
-- `filter`, `backdrop-filter` and `clip-path` animate. Filter lists blend function by function. A function that is missing in one list counts as one that changes nothing, so `filter: none` blends to `blur(8px)`. Lists with different functions at the same place switch at the end. Shapes of the same kind blend, polygons need the same number of points.
+- `filter`, `backdrop-filter` and `clip-path` animate. Filter lists blend function by function. A function that is missing in one list counts as one that changes nothing, so `filter: none` blends to `blur(8px)`. Lists with different functions at the same place switch at the end. Shapes of the same kind in the same box blend: polygons need the same number of points, `path()` and `shape()` the same commands. `rect()`, `xywh()` and `inset()` blend with each other.
 - A node type with a property of its own that is called `filter` (the search text of `tree-view`, `property-grid` and `combo-box`) keeps that meaning. Put the CSS filter on a `box` around it.
-- Not supported: `clip-path: path()` and `url()`, the blend modes `hue`, `saturation`, `color` and `luminosity`.
+- Not supported: the blend modes `hue`, `saturation`, `color` and `luminosity`.
 
 ### Transitions
 
@@ -2063,7 +2073,6 @@ Each row says what you write, what happens, and what to use.
 |---|---|---|
 | `border-image` | unknown property | `border-style`, a background picture |
 | `background-attachment` | unknown property | not supported |
-| `clip-path: path()` | error | `polygon()`, `circle()`, `ellipse()`, `inset()` |
 | `font-family: Arial` | **silently** the built-in `sans` unless system fonts are on and Arial is installed, or an `@font-face` names it | `ui.enable_system_fonts()` or `@font-face`, and end the list with `sans` or `mono` |
 | `font-feature-settings` other than `liga`, `clig`, `rlig`, `tnum`, `kern`, `smcp`, `c2sc`, `pcap`, `c2pc`, `unic`, `titl` | read, no effect | not supported |
 | `hyphens: auto` | works like `manual` (soft hyphens only) | put `&shy;` in long words |

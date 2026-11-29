@@ -8,3 +8,4 @@ description = "renderfi core: node tree, runtime reflection, values, threading m
 [dependencies]
 rf-layout = { path = "../rf-layout" }
 rf-util = { path = "../rf-util" }
+rf-svg = { path = "../rf-svg" }

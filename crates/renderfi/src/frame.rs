@@ -684,6 +684,9 @@ pub(crate) struct Canvas {
 /// The color of a page whose root and body have no background.
 const CANVAS_DEFAULT: u32 = 0xFFFF_FFFF;
 
+/// The shapes of `clip-path: url()`: (url, box size in bits) to the shape.
+type ClipUrls = FastMap<(String, [u32; 2]), Option<rf_core::effects::ClipShape>>;
+
 #[derive(Default)]
 pub(crate) struct FrameState {
     /// Style and place of every node, by node index. Kept between updates:
@@ -724,6 +727,11 @@ pub(crate) struct FrameState {
     declared_fixed: FastSet<NodeId>,
     /// The `position: sticky` nodes.
     sticky: FastSet<NodeId>,
+    /// SVG documents with a `clipPath`, by name, for `clip-path: url()`.
+    pub(crate) clip_svgs: FastMap<String, Arc<str>>,
+    /// The shapes of `clip-path: url()` made so far: (url, box size) to
+    /// the shape (`None`: no such `clipPath`).
+    clip_urls: RefCell<ClipUrls>,
     /// Per stacking context: its lifted nodes, in paint order (by z-index,
     /// then tree order). Made in `update` when `lifted` is not empty.
     layers: FastMap<NodeId, Vec<Lifted>>,
@@ -7705,6 +7713,45 @@ impl FrameState {
         b
     }
 
+    /// The node's `clip-path` in px, with the corner of its border box at
+    /// 0,0. `None` without one, and for a `url()` that names no SVG
+    /// `clipPath` (CSS: then the node is not clipped).
+    pub(crate) fn clip_shape(&self, l: &NodeLayout) -> Option<rf_core::effects::ClipShape> {
+        let clip = l.style.paint.effects.as_deref()?.clip_path.as_ref()?;
+        let m = &l.style.layout.margin;
+        let boxes = crate::layers::clip_boxes(&l.style.paint, &l.rect, &l.content, [px(m.top), px(m.right), px(m.bottom), px(m.left)]);
+        if let Some(shape) = clip.geometry_in(&boxes) {
+            return Some(shape);
+        }
+        let url = clip.url()?;
+        let key = (url.to_string(), [l.rect.width.to_bits(), l.rect.height.to_bits()]);
+        if let Some(found) = self.clip_urls.borrow().get(&key) {
+            return found.clone();
+        }
+        let (name, id) = url.split_once('#').unwrap_or(("", url));
+        let bbox = [0.0, 0.0, l.rect.width, l.rect.height];
+        let parts = if name.is_empty() {
+            // `url(#id)`: the SVG documents that have an element with that id
+            self.clip_svgs.values().filter(|src| src.contains(&format!("id=\"{id}\"")) || src.contains(&format!("id='{id}'"))).find_map(|src| rf_svg::clip_path(src, id, bbox))
+        } else {
+            self.clip_svgs.get(name).and_then(|src| rf_svg::clip_path(src, id, bbox))
+        };
+        let shape = parts.map(|parts| rf_core::effects::ClipShape::Path(parts.into_iter().map(|(cmds, even_odd)| rf_core::effects::ClipPart { cmds, even_odd }).collect()));
+        let mut cache = self.clip_urls.borrow_mut();
+        if cache.len() > 256 {
+            cache.clear();
+        }
+        cache.insert(key, shape.clone());
+        shape
+    }
+
+    /// An SVG document named `name` that has a `clipPath` (for
+    /// `clip-path: url()`).
+    pub(crate) fn add_clip_svg(&mut self, name: &str, source: &str) {
+        self.clip_svgs.insert(name.to_string(), source.into());
+        self.clip_urls.get_mut().clear();
+    }
+
     pub fn display_list(
         &mut self,
         ctx: &Context,
@@ -7874,7 +7921,7 @@ impl FrameState {
                         let list = std::mem::replace(&mut dl, parent);
                         let ps = &l.style.paint;
                         let effects = ps.effects.as_deref();
-                        let shape = effects.and_then(|e| e.clip_path.as_ref()).map(|c| c.geometry(l.rect.width, l.rect.height));
+                        let shape = self.clip_shape(l);
                         if let Some(bounds) = rf_render::bounds_of(&list.cmds) {
                             let key = effects.and_then(|e| crate::layers::mask_key(e, shape, crate::layers::mask_boxes(ps, &l.rect, &l.content), bounds, images));
                             // the mask of the last recording, when it is the same
@@ -8012,6 +8059,8 @@ impl FrameState {
                 // nearly no node: an effect, or a fade (a node that is only
                 // passed on the way to a lifted one draws nothing)
                 if !pass && (own_opacity < 1.0 || ps.effects.is_some() || moving) {
+                    // the node's `clip-path` in px (nearly no node has one)
+                    let shape = ps.effects.as_deref().and_then(|e| e.clip_path.as_ref()).and_then(|_| self.clip_shape(l));
                     if let Some(e) = ps.effects.as_deref() {
                         if !e.backdrop.is_none() && !l.style.text.hidden {
                             // the node names the backdrop: a GPU keeps its picture while nothing behind it changes
@@ -8019,7 +8068,7 @@ impl FrameState {
                             kept.unmovable();
                         }
                         // inset() and circle() are rounded clips
-                        if let Some(rf_core::effects::ClipShape::Round { rect: [x0, y0, x1, y1], radius }) = e.clip_path.as_ref().map(|c| c.geometry(l.rect.width, l.rect.height)) {
+                        if let Some(rf_core::effects::ClipShape::Round { rect: [x0, y0, x1, y1], radius }) = shape {
                             dl.push_clip(Rect::new(r.x + x0, r.y + y0, x1 - x0, y1 - y0), radius);
                             leave |= POP_SHAPE;
                         }
@@ -8028,7 +8077,7 @@ impl FrameState {
                     // the children fade as one picture
                     let group = own_opacity < 1.0 && ctx.node(id).is_some_and(|n| n.children.iter().filter(|c| self.layout(**c).is_some_and(|c| !c.is_span && c.style.layout.display != L::Display::None && c.style.paint.opacity > 0.0)).nth(1).is_some());
                     // (a child its widget moves: the kept picture is moved)
-                    if group || moving || ps.effects.as_deref().is_some_and(|e| crate::layers::effect_layer(e, None)) {
+                    if group || moving || ps.effects.as_deref().is_some_and(|e| crate::layers::effect_layer(e, shape.as_ref()) || (e.clip_path.is_some() && shape.is_none())) {
                         let at = (r.x, r.y);
                         let grid = snapping.then_some(self.pixel_scale);
                         // where the node's true corner is inside its pixel
@@ -8720,8 +8769,9 @@ impl FrameState {
             return None;
         }
         // outside the node's `clip-path` nothing of it is drawn or hit
-        if let Some(shape) = l.style.paint.effects.as_deref().and_then(|e| e.clip_path.as_ref())
-            && !shape.contains(r.width, r.height, x - r.x, y - r.y)
+        if l.style.paint.effects.as_deref().is_some_and(|e| e.clip_path.is_some())
+            && let Some(shape) = self.clip_shape(l)
+            && !shape.contains(x - r.x, y - r.y)
         {
             return None;
         }

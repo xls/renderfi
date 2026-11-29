@@ -4,6 +4,7 @@
 
 pub mod atom;
 pub mod builtin;
+pub mod clip_path;
 pub mod color;
 pub mod context;
 pub mod deco;

@@ -1101,6 +1101,10 @@ impl Ui {
     /// Register an SVG under `name`, for `<svg src="name"/>`.
     pub fn add_svg(&mut self, name: &str, source: &str) -> Result<(), rf_svg::Error> {
         self.add_vector(name, VectorImage::parse(source)?);
+        // (a `clipPath` in it can be the `clip-path: url()` of a node)
+        if source.contains("clipPath") {
+            self.frame.add_clip_svg(name, source);
+        }
         Ok(())
     }
 

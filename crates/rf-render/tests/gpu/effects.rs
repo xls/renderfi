@@ -537,6 +537,38 @@ fn mask_layers_match() {
     }
 }
 
+/// `clip-path` of every kind from CSS (a path with a hole, `shape()`, a
+/// box, an SVG `clipPath`, corners that differ): the GPU and fatmap agree.
+#[test]
+fn clip_paths_match() {
+    let Some(mut gpu) = renderer() else { return };
+    let mut ui = renderfi::Ui::with_threads(0);
+    ui.add_svg("clips", r#"<svg xmlns="http://www.w3.org/2000/svg"><clipPath id="half"><rect x="0" y="40" width="80" height="40"/></clipPath></svg>"#).unwrap();
+    let css = "
+        .root { width: 400; height: 80; flex-direction: row; background-color: #102030 }
+        .c { width: 80; height: 80; flex-shrink: 0; background-image: linear-gradient(90deg, #ff8000, #2060ff); border: 8px solid #ffffff; padding: 8px }
+        .p { clip-path: path(evenodd, 'M 0 0 H 80 V 80 H 0 Z M 20 20 H 60 V 60 H 20 Z') }
+        .s { clip-path: shape(from 0 100%, line to 20% 0, hline to 80%, line to 100% 100%, close) }
+        .b { clip-path: padding-box; border-radius: 20px }
+        .u { clip-path: url(#half) }
+        .r { clip-path: inset(4px round 30px 0 10px 0) }";
+    ui.set_stylesheet("clips", css).unwrap();
+    let root = ui.load_markup(r#"<box class="root"><box class="c p"/><box class="c s"/><box class="c b"/><box class="c u"/><box class="c r"/></box>"#).unwrap();
+    ui.set_root(root).unwrap();
+    let (list, fonts) = ui.prepare_frame(400.0, 80.0);
+    let (_, got) = compare_on(&mut gpu, "fx-clip-paths", list, fonts, 400, 80, 1.0, CLEAR, SHAPES);
+    let mut want = rf_render::Surface::new(400, 80);
+    rf_render::FatmapRenderer::new(0).render(list, fonts, &mut want, 1.0, CLEAR);
+    for (who, s) in [("fatmap", &want), ("gpu", &got)] {
+        let bg = |x: u32, y: u32| s.pixel(x, y) & 0xFF_FFFF == 0x10_2030;
+        assert!(!bg(10, 10) && bg(40, 40), "{who}: the hole of the path");
+        assert!(bg(81, 20) && !bg(120, 40), "{who}: shape()");
+        assert!(bg(162, 4) && !bg(200, 40), "{who}: padding-box");
+        assert!(bg(280, 20) && !bg(280, 60), "{who}: url()");
+        assert!(bg(326, 6) && !bg(394, 6), "{who}: one round corner");
+    }
+}
+
 /// The brightest green channel in the rows `y0..y1` and columns `x0..x1`.
 fn brightest(s: &rf_render::Surface, x0: u32, x1: u32, y0: u32, y1: u32) -> u32 {
     (y0..y1).flat_map(|y| (x0..x1).map(move |x| (x, y))).map(|(x, y)| (s.pixel(x, y) >> 8) & 0xFF).max().unwrap_or(0)

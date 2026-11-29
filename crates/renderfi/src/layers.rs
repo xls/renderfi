@@ -77,7 +77,7 @@ pub(crate) struct MaskKey {
 pub(crate) fn effect_layer(e: &NodeEffects, shape: Option<&ClipShape>) -> bool {
     let masked = match (shape, &e.clip_path) {
         (Some(s), _) => !matches!(s, ClipShape::Round { .. }),
-        (None, Some(c)) => !matches!(c, rf_core::effects::ClipPath::Inset { .. } | rf_core::effects::ClipPath::Circle { .. }),
+        (None, Some(c)) => !c.may_be_round(),
         (None, None) => false,
     };
     !e.filter.is_none() || e.blend != Blend::Normal || !e.masks.is_empty() || e.will_change || e.isolate || masked
@@ -182,26 +182,23 @@ fn composite_mode(c: Composite) -> BlendMode {
 pub(crate) fn mask_list(key: &MaskKey, images: &HashMap<String, Arc<Image>>) -> DisplayList {
     let mut dl = DisplayList::new();
     let white = Paint::Solid(0xFFFF_FFFF);
-    let shape_path = key.shape.as_ref().map(|shape| match shape {
-        ClipShape::Polygon(points) => {
-            let mut verbs: Vec<PathVerb> = points.iter().enumerate().map(|(i, p)| if i == 0 { PathVerb::MoveTo(p.0, p.1) } else { PathVerb::LineTo(p.0, p.1) }).collect();
-            verbs.push(PathVerb::Close);
-            Arc::new(Path::new(verbs))
+    // the shape as white paths (a rounded box is a clip, not a mask: `mask_key` leaves it out)
+    let shape_paths = key.shape.as_ref().map(shape_paths);
+    let draw_shape = |dl: &mut DisplayList, paths: &[(Arc<Path>, FillRule)]| {
+        for (path, rule) in paths {
+            dl.path(path.clone(), rf_render::IDENTITY, Some((white.clone(), *rule)), None);
         }
-        ClipShape::Ellipse { cx, cy, rx, ry } => Arc::new(ellipse(*cx, *cy, *rx, *ry)),
-        // (a rounded box is a clip, not a mask: `mask_key` leaves it out)
-        ClipShape::Round { rect, .. } => rect_path(rect[2] - rect[0], rect[3] - rect[1]),
-    });
+    };
     if key.masks.is_empty() {
-        if let Some(path) = shape_path {
-            dl.path(path, rf_render::IDENTITY, Some((white, FillRule::NonZero)), None);
+        if let Some(paths) = &shape_paths {
+            draw_shape(&mut dl, paths);
         }
         return dl;
     }
     // mask layers inside a shape: the shape is the mask of a layer with them
-    if let Some(path) = &shape_path {
+    if let Some(paths) = &shape_paths {
         let mut shape = DisplayList::new();
-        shape.path(path.clone(), rf_render::IDENTITY, Some((white, FillRule::NonZero)), None);
+        draw_shape(&mut shape, paths);
         dl.push_layer(Layer { mask: Some(Arc::new(shape)), ..Layer::new(key.area) });
     }
     let last = key.masks.len() - 1;
@@ -224,10 +221,55 @@ pub(crate) fn mask_list(key: &MaskKey, images: &HashMap<String, Arc<Image>>) -> 
             dl.cmds.extend(one.cmds);
         }
     }
-    if shape_path.is_some() {
+    if shape_paths.is_some() {
         dl.pop_layer();
     }
     dl
+}
+
+/// A `clip-path` shape as paths with their fill rules.
+fn shape_paths(shape: &ClipShape) -> Vec<(Arc<Path>, FillRule)> {
+    match shape {
+        ClipShape::Polygon(points) => {
+            let mut verbs: Vec<PathVerb> = points.iter().enumerate().map(|(i, p)| if i == 0 { PathVerb::MoveTo(p.0, p.1) } else { PathVerb::LineTo(p.0, p.1) }).collect();
+            verbs.push(PathVerb::Close);
+            vec![(Arc::new(Path::new(verbs)), FillRule::NonZero)]
+        }
+        ClipShape::Ellipse { cx, cy, rx, ry } => vec![(Arc::new(ellipse(*cx, *cy, *rx, *ry)), FillRule::NonZero)],
+        ClipShape::Round { rect, .. } => vec![(rect_path(rect[2] - rect[0], rect[3] - rect[1]), FillRule::NonZero)],
+        ClipShape::Path(parts) => parts
+            .iter()
+            .map(|p| {
+                let verbs = p
+                    .cmds
+                    .iter()
+                    .map(|c| match *c {
+                        rf_svg::PathCmd::MoveTo(x, y) => PathVerb::MoveTo(x, y),
+                        rf_svg::PathCmd::LineTo(x, y) => PathVerb::LineTo(x, y),
+                        rf_svg::PathCmd::QuadTo(a, b, x, y) => PathVerb::QuadTo(a, b, x, y),
+                        rf_svg::PathCmd::CubicTo(a, b, c, d, x, y) => PathVerb::CubicTo(a, b, c, d, x, y),
+                        rf_svg::PathCmd::Close => PathVerb::Close,
+                    })
+                    .collect();
+                (Arc::new(Path::new(verbs)), if p.even_odd { FillRule::EvenOdd } else { FillRule::NonZero })
+            })
+            .collect(),
+    }
+}
+
+/// The boxes of a node for `clip-path` (`margins`: top, right, bottom,
+/// left), with its border box at 0,0.
+pub(crate) fn clip_boxes(ps: &PaintStyle, rect: &Rect, content: &Rect, margins: [f32; 4]) -> rf_core::effects::ClipBoxes {
+    let (w, h) = (rect.width, rect.height);
+    let b = ps.border_sides().map(|s| s.0);
+    let (cx, cy) = (content.x - rect.x, content.y - rect.y);
+    rf_core::effects::ClipBoxes {
+        border: [0.0, 0.0, w, h],
+        padding: [b[3], b[0], (w - b[1]).max(b[3]), (h - b[2]).max(b[0])],
+        content: [cx, cy, cx + content.width, cy + content.height],
+        margin: [-margins[3], -margins[0], w + margins[1], h + margins[2]],
+        radii: ps.radii_in(w, h),
+    }
 }
 
 /// One mask layer: its image in tiles (`mask-size`, `-position`,

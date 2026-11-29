@@ -33,7 +33,7 @@ The check proves that the engine takes a feature. It does not prove that every c
 
 | part | done | partial | missing | not planned: legacy |
 |---|---|---|---|---|
-| 1. CSS | 80 | 19 | 33 | 3 |
+| 1. CSS | 81 | 18 | 33 | 3 |
 | 2. DOM and platform APIs | 33 | 21 | 5 | 1 |
 | 3. Library patterns | 25 | 7 | 1 | 0 |
 | 4. Renderfi-only features | 14 | 0 | 0 | 0 |
@@ -106,7 +106,7 @@ The largest missing parts for a port of a React app:
 | `filter: url(#f)` | the filter functions; SVG filters are not drawn | missing | | |
 | `mask-image`, `mask-size`, `mask-position`, `mask-repeat`, `mask: url(m.svg) center / contain no-repeat`, `mask-image: linear-gradient(black, black), radial-gradient(black, transparent)`, `mask-composite: intersect`, `mask-mode: luminance`, `mask-clip: content-box`, `mask-origin: padding-box`, `mask: url(a.png) no-clip subtract, linear-gradient(black, black) luminance`, `-webkit-mask-composite: source-in` | the same, with several layers: [Effects](guide/css.md#effects) | done | `crates/renderfi/src/layer_tests.rs` (`mask_layers_are_drawn_bottom_up_with_their_composite_and_change_with_their_properties`), `crates/rf-render/tests/gpu/effects.rs` (`mask_layers_match`), `crates/renderfi/src/deco_tests.rs` | `effects/mask` |
 | `mask-border: url(frame.png) 30 round` | a mask layer, `clip-path` | missing | | |
-| `clip-path: circle(50%)` | `polygon()`, `circle()`, `ellipse()`, `inset()`; not `path()`: [Effects](guide/css.md#effects) | partial | `crates/renderfi/src/layer_tests.rs` | `effects/clip-path` |
+| `clip-path: circle(50%)`, `clip-path: inset(10px round 8px 0)`, `clip-path: rect(0 100% 50% 0)`, `clip-path: xywh(0 0 50% 50%)`, `clip-path: ellipse(closest-side farthest-side)`, `clip-path: polygon(evenodd, 0 0, 100% 0, 0 100%)`, `clip-path: path('M 0 0 L 100 0 L 0 100 Z')`, `clip-path: shape(from 0 0, line to 100% 0, arc to 0 100% of 50% cw, close)`, `clip-path: circle() padding-box`, `clip-path: content-box`, `clip-path: url(#clip)` | the same; it animates between shapes of one kind and hit tests follow it: [Effects](guide/css.md#effects) | done | `crates/renderfi/src/layer_tests.rs` (`clip_paths_of_every_kind_cut_the_picture`, `a_click_outside_the_clip_path_misses`), `crates/rf-core/src/tests.rs` (`masks_and_clip_paths_parse`), `crates/rf-render/tests/gpu/effects.rs` (`clip_paths_match`) | `effects/clip-path` |
 | `transform: rotate(10deg) scale(1.2)`, `transform: matrix(1, 0, 0, 1, 10, 10)`, `transform-origin` | the same: [Transform](guide/css.md#transform) | done | `crates/renderfi/src/tests.rs` | `transitions/transform`, `transitions/origin` |
 | `transform-box: fill-box` | the box of a node is its border box | missing | | |
 | `perspective: 600px`, `perspective-origin`, `transform-style: preserve-3d`, `backface-visibility: hidden`, `transform: rotateY(40deg) translateZ(10px)` | the same: [3D transforms](guide/css.md#3d-transforms) | done | `crates/renderfi/src/space3d_tests.rs` | `effects/flip`, `effects/cube` |

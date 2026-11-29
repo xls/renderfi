@@ -305,8 +305,8 @@ fn clip_path_shapes_of_one_kind_animate_and_keyframes_read_filters() {
     ui.set_time(0.05);
     frame(&mut ui);
     let shape = ui.layout(panel).unwrap().style.paint.effects.as_ref().unwrap().clip_path.clone().unwrap();
-    let ClipPath::Inset { top, right, radius, .. } = shape else { panic!("an inset") };
-    assert_eq!((top.px, right.px, radius), (10.0, 20.0, 5.0));
+    let ClipPath::Shape(rf_core::effects::BasicShape::Inset { top, right, radii, .. }, _) = shape else { panic!("an inset") };
+    assert_eq!((top.px, right.px, radii[0][0].px), (10.0, 20.0, 5.0));
 
     let a = ui.find("a").unwrap();
     ui.set(a, "animation", "glow 1s linear forwards").unwrap();
@@ -336,6 +336,52 @@ fn a_click_outside_the_clip_path_misses() {
     ui.set_style(disc, "clip-path: inset(0 50% 0 0)").unwrap();
     ui.update(400.0, 300.0);
     assert_eq!((ui.hit_test(20.0, 50.0), ui.hit_test(80.0, 50.0)), (Some(child), Some(page)));
+    // a path with a hole (even-odd)
+    ui.set_style(disc, "clip-path: path(evenodd, 'M 0 0 H 100 V 100 H 0 Z M 25 25 H 75 V 75 H 25 Z')").unwrap();
+    ui.update(400.0, 300.0);
+    assert_eq!((ui.hit_test(10.0, 10.0), ui.hit_test(50.0, 50.0)), (Some(child), Some(page)), "the hole is not hit");
+    // shape(): a triangle in percentages
+    ui.set_style(disc, "clip-path: shape(from 0 0, line to 100% 0, line to 0 100%, close)").unwrap();
+    ui.update(400.0, 300.0);
+    assert_eq!((ui.hit_test(20.0, 20.0), ui.hit_test(90.0, 90.0)), (Some(child), Some(page)));
+    // an SVG clipPath, in the units of the box
+    ui.add_svg("clips", r#"<svg xmlns="http://www.w3.org/2000/svg"><clipPath id="left" clipPathUnits="objectBoundingBox"><rect x="0" y="0" width="0.5" height="1"/></clipPath></svg>"#).unwrap();
+    ui.set_style(disc, "clip-path: url(#left)").unwrap();
+    ui.update(400.0, 300.0);
+    assert_eq!((ui.hit_test(20.0, 50.0), ui.hit_test(80.0, 50.0)), (Some(child), Some(page)));
+    // a url to nothing: no clip, as in CSS
+    ui.set_style(disc, "clip-path: url(#nothing)").unwrap();
+    ui.update(400.0, 300.0);
+    assert_eq!(ui.hit_test(80.0, 50.0), Some(child));
+}
+
+#[test]
+fn clip_paths_of_every_kind_cut_the_picture() {
+    // boxes of 100 x 100 with a 10 px border and 10 px padding, red, on white
+    let markup = r#"<box style="width: 400; height: 300; background-color: #ffffff; flex-direction: row; align-items: flex-start">
+         <box class="c" id="p" style="clip-path: path('M 0 0 L 100 0 L 0 100 Z')"/>
+         <box class="c" id="b" style="clip-path: content-box"/>
+         <box class="c" id="u" style="clip-path: url(#half)"/>
+         <box class="c" id="r" style="clip-path: inset(0 round 50px 0 0 0)"/>
+       </box>"#;
+    let css = ".c { width: 100; height: 100; flex-shrink: 0; border: 10px solid #ff0000; padding: 10px; background-color: #ff0000 }";
+    let mut ui = Ui::with_threads(1);
+    ui.add_svg("clips", r#"<svg xmlns="http://www.w3.org/2000/svg"><clipPath id="half"><rect x="0" y="50" width="100" height="50"/></clipPath></svg>"#).unwrap();
+    ui.set_stylesheet("t", css).unwrap();
+    let root = ui.load_markup(markup).unwrap();
+    ui.set_root(root).unwrap();
+    ui.update(400.0, 300.0);
+    let s = ui.render(400, 300, 1.0);
+    let red = |x: u32, y: u32| s.pixel(x, y) == 0xFFFF_0000;
+    // path(): the top left triangle
+    assert!(red(10, 10) && !red(90, 90));
+    // content-box: the border and the padding are cut away
+    assert!(!red(105, 5) && !red(115, 15) && red(150, 50));
+    // url(): the bottom half (user space: the border box)
+    assert!(!red(250, 25) && red(250, 75));
+    // one round corner (top left): a mask
+    assert!(!red(302, 2) && red(397, 2) && red(302, 97));
+    assert!(ui.take_warnings().is_empty());
 }
 
 #[test]
