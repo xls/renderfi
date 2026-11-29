@@ -1688,8 +1688,10 @@ pub fn apply_locales(ui: &mut Ui) -> u64 {
 /// runs.
 /// Give the UI the system's look: reduced motion, the scroll bar setting,
 /// dark mode (`@media (prefers-color-scheme: dark)`) and high contrast
-/// (`@media (prefers-contrast: more)`). `AppWindow` does it when it
-/// opens; call it again when `Platform::appearance` changes.
+/// (`@media (prefers-contrast: more)`), and the accent color for the
+/// platform skins (`Ui::set_system_accent`). `AppWindow`
+/// does it when it opens; call it again when `Platform::appearance`
+/// changes.
 pub fn apply_appearance(ui: &mut Ui, look: &pf::Appearance) {
     ui.set_reduced_motion(look.reduced_motion);
     ui.set_jump_to_click(look.scroll_jump);
@@ -1699,6 +1701,8 @@ pub fn apply_appearance(ui: &mut Ui, look: &pf::Appearance) {
     }
     ui.set_system_color_scheme(if look.dark { renderfi::ColorScheme::Dark } else { renderfi::ColorScheme::Light });
     ui.set_contrast(if look.high_contrast { renderfi::Contrast::More } else { renderfi::Contrast::NoPreference });
+    // the platform skins take their accent color from the system
+    ui.set_system_accent(look.accent);
 }
 
 pub fn update_access(access: &mut rf_access::Bridge, window: &pf::Window, ui: &Ui, drew: bool) {

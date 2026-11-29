@@ -7,11 +7,17 @@ Three skins are built in, next to the default look. All have a dark and a light 
 | skin | what it looks like |
 |---|---|
 | `Skin::Default` | the default look (`rf_widgets::STYLE`) with a look for `button`, `input` and the dock |
-| `Skin::Harbor` | inspired by macOS ("aqua-like"): round push buttons with a soft gradient, a blue focus ring, popup buttons with a double arrow, switches, segmented controls, filled disclosure triangles |
+| `Skin::Harbor` | made to look like macOS (Sonoma, Sequoia) with the metrics of AppKit's regular controls: push buttons 20 points high with a radius of 5, a default button in the accent color, check boxes and radio buttons of 14 points, a small switch of 26 x 15 points, segmented controls with a raised selected segment, popup buttons with an accent cap and an up-down chevron, a focus ring of 3 points in the accent color at half alpha, glass menus. The platform skin on macOS |
 | `Skin::Mono` | flat: square corners, outlines only, one text color, monospace. Chosen things are shown inverted |
-| `Skin::Slate` | inspired by Windows 11: quiet boxes with a small radius, an accent line under the field that has the focus, soft fills for chosen rows |
+| `Skin::Slate` | made to look like Windows 11 (the Fluent controls of WinUI): boxes of 32 pixels with a radius of 4, text of 14 pixels, an accent line under the field that has the focus, soft fills for chosen rows, acrylic menus. The platform skin on Windows |
 
-The skins are drawn with CSS and their own SVG icons. They use no images, fonts or other assets of an operating system.
+The skins are drawn with CSS and their own SVG icons. They use no images or other assets of an operating system. They name the system's fonts, which apply when the app turns system fonts on (see **Fonts** below).
+
+**Glass menus.** In `Harbor` and `Slate` the lists that pop up (menus, context menus, the list of a select, the calendar and color popups) are glass: `backdrop-filter` blurs what the app drew behind them, and a tint lies over that (macOS: the menu material; Windows: acrylic). It works with every renderer, also in an opaque window. A skin sets the look with `--menu` (the tint), `--menu-filter` (the filter) and the `popup` rule.
+
+**The system's accent color.** `ui.set_system_accent(Some(0xFFFF2D55))` sets three variables on the root (a stylesheet called `system-accent`): `--system-accent`, `--system-accent-on-dark` (a lighter shade for dark backgrounds) and `--system-accent-on-light` (a darker shade). rf-app's `AppWindow` does it with the accent of `Platform::appearance` when the window opens. `Harbor` takes its `--accent` from `--system-accent`; `Slate` takes the two shades, as Windows shows its accent. Without them both use the blue of their system. The other skins keep their own accent.
+
+**Less motion.** The knob of the switch slides in every skin; in `Harbor` and `Slate` the track fades to the accent too. With `ui.set_reduced_motion(true)` (rf-app sets it from the system) it flips at once: the default look has a `@media (prefers-reduced-motion: reduce)` rule for the knob and the track that wins over the skins' rules.
 
 The gallery shows every widget in every skin: `cargo run --release -p skins` (a window), or `cargo run --release -p rf-widgets --example skins` (PNGs in `out/`).
 
@@ -53,7 +59,7 @@ pub fn settings_page() -> Harness {
 pub fn built_in_skins(h: &mut Harness) {
     let apply = h.ui.find("apply").unwrap();
     let radius = |ui: &Ui| ui.layout(apply).unwrap().style.paint.border_radius;
-    assert_eq!(radius(&h.ui), 6.0); // Harbor: round push buttons
+    assert_eq!(radius(&h.ui), 5.0); // Harbor: the push buttons of macOS
     h.png("skin-harbor");
 
     skin::set(&mut h.ui, Skin::Mono).unwrap();
@@ -83,7 +89,7 @@ pub fn built_in_skins(h: &mut Harness) {
 
 **Dark and light.** A skin sets its variables for the dark side on `:root, .dark` and for the light side on `.light`. The class also works on any other node: the nodes below it get that side, so one window can show both.
 
-**Fonts.** `Harbor`, `Mono` and `Slate` name font families with fallbacks (`"SF Pro Text", "Helvetica Neue", "Inter", sans`). The names apply when the app calls `ui.enable_system_fonts()` and the system has one of them. Without that, the built-in fonts are used and the app looks the same on every machine.
+**Fonts.** `Harbor`, `Mono` and `Slate` name font families with fallbacks. `Harbor` names the system font of macOS (the file `SFNS.ttf` names it `.SF NS` or `System Font`), then `"SF Pro Text"`, `"Helvetica Neue"`; `Slate` names `"Segoe UI Variable"`, `"Segoe UI"`. The names apply when the app calls `ui.enable_system_fonts()` and the system has one of them. Without that, the built-in fonts are used and the app looks the same on every machine.
 
 ## What a skin can change
 
