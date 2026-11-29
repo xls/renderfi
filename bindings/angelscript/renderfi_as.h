@@ -213,4 +213,9 @@ struct WidgetMethod {
 /// spec), for editors: what a widget class can implement.
 const WidgetMethod* widgetMethods(size_t* count);
 
+/// A flag of the native widget info that the script class set with a method
+/// (`takesText`), as it was read when `registerWidget` ran for `type` in
+/// `context`. False for an unknown type or flag.
+bool widgetFlag(asIScriptEngine* engine, RfContext context, const std::string& type, const std::string& flag);
+
 } // namespace rfas

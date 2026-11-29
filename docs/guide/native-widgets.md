@@ -1148,6 +1148,19 @@ class BarChart(rf.NativeWidget):
 
 An exception in a method is printed and the call does nothing: it never crosses into the engine. The wrapper objects are valid only during the call. Run the example with `python3 examples/python/widget.py` (writes `out/widget_python.png`); `scripts/check_guide.sh` runs it too. A callback in Python costs some microseconds: fine for a chart or a control, since paint is cached; write widgets with many thousands of shapes in Rust, C or C++.
 
+## Typed text in the bindings
+
+A native widget that takes typed text (a code editor, a terminal) must say so. While it has the focus, the app loop passes typed text to it, turns the input method on, and keys are not app shortcuts. Without it, the letters stay shortcuts of the app. Every binding sets the field `RfNativeWidgetInfo.takesText`:
+
+| language | how |
+|---|---|
+| Rust | `fn takes_text(&self) -> bool { true }` in `NativeWidget` |
+| C | `info.takesText = 1;` |
+| C++ | `static constexpr bool takesText = true;` in the class |
+| Python | `takes_text = True` as a class attribute |
+| AngelScript | `bool takesText() { return true; }` in the script class. It is read once, when `registerWidget` runs, from a temporary object of the class. Not there, or it throws: false. A hot reload reads it again |
+| Swift | there is no helper class yet: fill the field of the struct, `info.takesText = 1` |
+
 ## How fast
 
 Measured at 1600 x 1000 on a Ryzen with a Radeon 8060S (`cargo run --release -p rf-vulkan --example native_stress`):

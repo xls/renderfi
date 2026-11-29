@@ -33,6 +33,8 @@ struct TypeSlot {
     asITypeInfo* type = nullptr;
     asIScriptFunction* create = nullptr;
     std::vector<asIScriptFunction*> methods;
+    // the flag fields of the widget info (takesText), as the class answered
+    std::map<std::string, bool> flags;
     uint32_t generation = 0;
 };
 
@@ -7915,6 +7917,23 @@ RfResult RF_CALL w_setRegion(void* instance, RfWidget widget, const char* path, 
     return (RfResult)(int32_t)call.ctx->GetReturnDWord();
 }
 
+inline RfBool32 readWidgetFlag(asITypeInfo* type, const char* decl) {
+    asIScriptFunction* fn = type ? type->GetMethodByDecl(decl) : nullptr;
+    if (!fn) return 0;
+    asIScriptObject* obj = static_cast<asIScriptObject*>(type->GetEngine()->CreateScriptObject(type));
+    if (!obj) return 0;
+    RfBool32 out = 0;
+    {
+        ScriptCall call(fn);
+        if (call.ctx) {
+            call.ctx->SetObject(obj);
+            if (call.run()) out = call.ctx->GetReturnByte() ? 1 : 0;
+        }
+    }
+    obj->Release();
+    return out;
+}
+
 inline void fillWidgetTables(WidgetTables& t, TypeSlot* slot) {
     t.main = {};
     t.main.sType = RF_STRUCTURE_TYPE_NATIVE_WIDGET_INFO;
@@ -7935,6 +7954,13 @@ inline void fillWidgetTables(WidgetTables& t, TypeSlot* slot) {
     const void** next = &t.main.pNext;
     if (t.c1.inspect || t.c1.setRegion) { *next = &t.c1; next = &t.c1.pNext; }
     (void)next;
+}
+
+inline void fillWidgetFlags(WidgetTables& t, TypeSlot* slot) {
+    (void)t;
+    (void)slot;
+    t.main.takesText = readWidgetFlag(slot->type, "bool takesText()");
+    slot->flags["takesText"] = t.main.takesText != 0;
 }
 
 // Context.registerWidget(const TypeCreateInfo &in info, const string &in className)
@@ -7966,6 +7992,7 @@ void g_registerWidget(asIScriptGeneric* gen) {
     for (size_t i = 0; i < kWidgetMethodCount; i++) slot->methods[i] = type->GetMethodByDecl(kWidgetMethods[i]);
     WidgetTables tables;
     fillWidgetTables(tables, slot);
+    fillWidgetFlags(tables, slot);
     Scratch s;
     RfTypeCreateInfo c{};
     toC(info, c, s);
@@ -11766,6 +11793,7 @@ const DocEntry kDocs[] = {
     {"NativeWidget::paint", "Draw the widget with the rfPaint functions. The result is cached: called again only after rfWidgetRequestRepaint or when the size, scale, style or a property changed. The engine paints it again when it gets or loses the focus. A ring around the whole node is CSS (:focus-visible); for a ring around a part use rfWidgetPaintFocusRing. CSS dims a disabled widget: leave out only what a live widget shows, such as a caret (RfWidgetState.disabled)."},
     {"NativeWidget::propsChanged", "Properties of the node changed (markup, data bindings, rfSetProperty from any thread). The widget is painted again after this."},
     {"NativeWidget::setRegion", "A tool changes a property that the inspect callback gave as editable. pValue has the property's type. Change the data as a user edit does (send the same actions, so the app's undo sees it) and call rfWidgetRequestRepaint. Return a negative code when it cannot be done, and say why with rfWidgetSetRegionError. NULL: no property can be changed (except values of accessibility nodes)."},
+    {"NativeWidget::takesText", "Optional, read once when the type is registered (from a temporary object of the class). 1: the widget takes typed text (a code editor, a terminal). While it has the focus, the app loop passes typed text to it and turns the input method on, and keys are not app shortcuts. 0: letters stay shortcuts (a viewport, a chart)."},
     {"NavigateInfo", "Where rfNavigate goes. Zero it and set sType and kind."},
     {"NavigateInfo::delta", "GO: how many entries to move."},
     {"NavigateInfo::scheme", "The app's own URL scheme ('myapp'), for a deep link from the OS. NULL: url is a path."},
@@ -13135,10 +13163,20 @@ const WidgetMethod* widgetMethods(size_t* count) {
         {"layout", "void layout(Widget@ widget, float width, float height, Children@ children)", "Place the child nodes of the widget with the rfChildren functions. Having this callback makes the widget place its children itself: the engine then lays out what is inside each child for the rectangle given, and the measure callback is used (it may ask children for their sizes with rfWidgetMeasureChild). NULL: child nodes are laid out by the node's display (flex, grid, block)."},
         {"inspect", "void inspect(Widget@ widget, InspectBuilder@ builder)", "Describe the parts inside the widget for tools (rows, cells, keys, ports) with the rfInspect functions. Called only when a tool asks, never in a frame. Rectangles are local, as for painting. Describe only what is in view. The widget may only read here. NULL: the parts are the accessibility nodes."},
         {"setRegion", "Result setRegion(Widget@ widget, const string &in path, const string &in name, const Value &in value)", "A tool changes a property that the inspect callback gave as editable. pValue has the property's type. Change the data as a user edit does (send the same actions, so the app's undo sees it) and call rfWidgetRequestRepaint. Return a negative code when it cannot be done, and say why with rfWidgetSetRegionError. NULL: no property can be changed (except values of accessibility nodes)."},
+        {"takesText", "bool takesText()", "Optional, read once when the type is registered (from a temporary object of the class). 1: the widget takes typed text (a code editor, a terminal). While it has the focus, the app loop passes typed text to it and turns the input method on, and keys are not app shortcuts. 0: letters stay shortcuts (a viewport, a chart)."},
         {nullptr, nullptr, nullptr},
     };
     *count = sizeof k / sizeof k[0] - 1;
     return k;
+}
+
+bool widgetFlag(asIScriptEngine* engine, RfContext context, const std::string& type, const std::string& flag) {
+    Runtime* rt = static_cast<Runtime*>(engine->GetUserData(kUserData));
+    if (!rt) return false;
+    auto t = rt->widgetTypes.find({context, type});
+    if (t == rt->widgetTypes.end()) return false;
+    auto f = t->second->flags.find(flag);
+    return f != t->second->flags.end() && f->second;
 }
 
 

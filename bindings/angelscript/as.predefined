@@ -4014,6 +4014,8 @@ interface NativeWidget {
     void inspect(Widget@ widget, InspectBuilder@ builder);
     // A tool changes a property that the inspect callback gave as editable. pValue has the property's type. Change the data as a user edit does (send the same actions, so the app's undo sees it) and call rfWidgetRequestRepaint. Return a negative code when it cannot be done, and say why with rfWidgetSetRegionError. NULL: no property can be changed (except values of accessibility nodes).
     Result setRegion(Widget@ widget, const string &in path, const string &in name, const Value &in value);
+    // Optional, read once when the type is registered (from a temporary object of the class). 1: the widget takes typed text (a code editor, a terminal). While it has the focus, the app loop passes typed text to it and turns the input method on, and keys are not app shortcuts. 0: letters stay shortcuts (a viewport, a chart).
+    bool takesText();
 }
 
 
