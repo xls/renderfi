@@ -71,6 +71,7 @@ template <> inline RfAppCreateInfo init<RfAppCreateInfo>() { RfAppCreateInfo v{}
 template <> inline RfWindowCreateInfo init<RfWindowCreateInfo>() { RfWindowCreateInfo v{}; v.sType = RF_STRUCTURE_TYPE_WINDOW_CREATE_INFO; return v; }
 template <> inline RfWindowState init<RfWindowState>() { RfWindowState v{}; v.sType = RF_STRUCTURE_TYPE_WINDOW_STATE; return v; }
 template <> inline RfAppEvent init<RfAppEvent>() { RfAppEvent v{}; v.sType = RF_STRUCTURE_TYPE_APP_EVENT; return v; }
+template <> inline RfSavedStateInfo init<RfSavedStateInfo>() { RfSavedStateInfo v{}; v.sType = RF_STRUCTURE_TYPE_SAVED_STATE_INFO; return v; }
 template <> inline RfFileDialogInfo init<RfFileDialogInfo>() { RfFileDialogInfo v{}; v.sType = RF_STRUCTURE_TYPE_FILE_DIALOG_INFO; return v; }
 template <> inline RfNodeGraphViewInfo init<RfNodeGraphViewInfo>() { RfNodeGraphViewInfo v{}; v.sType = RF_STRUCTURE_TYPE_NODE_GRAPH_VIEW_INFO; return v; }
 template <> inline RfNodeGraphView init<RfNodeGraphView>() { RfNodeGraphView v{}; v.sType = RF_STRUCTURE_TYPE_NODE_GRAPH_VIEW; return v; }
@@ -1477,6 +1478,8 @@ struct WindowCreateInfo {
     RfRect anchor{};
     /// Popups: take the keyboard and the pointer while open (menus).
     RfBool32 grab{};
+    /// With a saved state (rfOpenSavedState): the window's name in it, like 'main'. The window opens with its saved size, place, maximized and fullscreen (a place no screen shows any more moves to a screen that is there), and the state follows the window from then on. Empty: not kept.
+    std::string_view stateKey{};
     /// The C struct (the strings are not copied: keep them alive while it is used).
     RfWindowCreateInfo c() const {
         RfWindowCreateInfo v{};
@@ -1497,6 +1500,7 @@ struct WindowCreateInfo {
         v.parent = parent;
         v.anchor = anchor;
         v.grab = grab;
+        v.stateKey = stateKey.data(); v.stateKeyLength = stateKey.size();
         return v;
     }
     operator RfWindowCreateInfo() const { return c(); }
@@ -1527,6 +1531,9 @@ struct WindowState {
     RfBool32 transparent{};
     /// The material the window shows now: what the window system gave. It can be another one than the app asked for, or none.
     RfWindowMaterial material{};
+    RfBool32 maximized{};
+    /// It can be seen and draws: not minimized, not covered or on another virtual desktop (where the system tells), and the app is not frozen. env.visible in markup.
+    RfBool32 shown{};
     /// The C struct (the strings are not copied: keep them alive while it is used).
     RfWindowState c() const {
         RfWindowState v{};
@@ -1544,6 +1551,8 @@ struct WindowState {
         v.gpu = gpu;
         v.transparent = transparent;
         v.material = material;
+        v.maximized = maximized;
+        v.shown = shown;
         return v;
     }
     operator RfWindowState() const { return c(); }
@@ -1571,6 +1580,8 @@ struct AppEvent {
     uint64_t request{};
     /// UTF-8, valid until the next rfNextAppEvent.
     std::string_view text{};
+    /// RF_APP_EVENT_LIFECYCLE: what happened.
+    RfLifecycle lifecycle{};
     /// The C struct (the strings are not copied: keep them alive while it is used).
     RfAppEvent c() const {
         RfAppEvent v{};
@@ -1590,9 +1601,34 @@ struct AppEvent {
         v.accentColor = accentColor;
         v.request = request;
         v.text = text.data(); v.textLength = text.size();
+        v.lifecycle = lifecycle;
         return v;
     }
     operator RfAppEvent() const { return c(); }
+};
+
+/// Parameters for rfOpenSavedState.
+/// The C++ form of RfSavedStateInfo: `c()` gives the C struct.
+struct SavedStateInfo {
+    RfStructureType sType = RF_STRUCTURE_TYPE_SAVED_STATE_INFO;
+    const void* pNext = nullptr;
+    /// The app's folder in the user's settings folder ($XDG_CONFIG_HOME on Linux, %APPDATA% on Windows, ~/Library/Application Support on macOS; localStorage on the web). Empty: the id of rfCreateApp.
+    std::string_view folder{};
+    /// A file to use instead of the settings folder (tests, portable apps). Empty: the settings folder.
+    std::string_view path{};
+    /// 0: written only by rfSaveState. Else written this many milliseconds after the last change (a drag of a window edge writes once), and at once when a kept window is asked to close or the app is asked to quit or is frozen.
+    uint32_t autosaveMs{};
+    /// The C struct (the strings are not copied: keep them alive while it is used).
+    RfSavedStateInfo c() const {
+        RfSavedStateInfo v{};
+        v.sType = sType;
+        v.pNext = pNext;
+        v.folder = folder.data(); v.folderLength = folder.size();
+        v.path = path.data(); v.pathLength = path.size();
+        v.autosaveMs = autosaveMs;
+        return v;
+    }
+    operator RfSavedStateInfo() const { return c(); }
 };
 
 /// Parameters for rfShowFileDialog. Empty strings take the system's default.
@@ -4301,6 +4337,8 @@ public:
     RfResult focus() { return check(nullptr, rfFocusWindow(h_), "rfFocusWindow"); }
     /// Fill the screen, or go back. RF_APP_EVENT_RESIZED follows.
     RfResult setFullscreen(RfBool32 fullscreen) { return check(nullptr, rfSetWindowFullscreen(h_, fullscreen), "rfSetWindowFullscreen"); }
+    /// Make the window as large as the screen allows, with its frame, or go back to its normal size. RF_APP_EVENT_RESIZED follows. The web ignores it.
+    RfResult setMaximized(RfBool32 maximized) { return check(nullptr, rfSetWindowMaximized(h_, maximized), "rfSetWindowMaximized"); }
     /// Ask the OS for a material behind a transparent window. The system gives the closest one it has, or none: RfWindowState.material says which. A window that is not transparent shows none. A root node with the CSS property window-material asks too; its wish goes to the window when it changes.
     RfResult setMaterial(RfWindowMaterial material) { return check(nullptr, rfSetWindowMaterial(h_, material), "rfSetWindowMaterial"); }
     /// Put text on the clipboard. Wayland takes it only right after input in one of the app's windows (a key or a click). Text fields and the code editor copy, cut and paste by themselves (see rfSetClipboardKeys).
@@ -4357,6 +4395,17 @@ public:
     /// Open a window that shows a context. It draws whenever the context changes (rfRun, rfRenderWindow); an idle window costs nothing. [The result is owned by the caller: free it with rfDestroyWindow.]
     Window createWindow(const RfWindowCreateInfo* pCreateInfo) { RfWindow pWindow{}; check(nullptr, rfCreateWindow(h_, pCreateInfo, &pWindow), "rfCreateWindow"); return Window(pWindow); }
     Window createWindow(const rf::WindowCreateInfo& pCreateInfo) { RfWindowCreateInfo pCreateInfo_ = pCreateInfo.c(); return createWindow(&pCreateInfo_); }
+    /// The app has unsaved work: when the system asks the app to quit (RF_LIFECYCLE_QUIT_REQUESTED), refuse where the system allows it (Windows: log off and shut down wait and show why; macOS: Cmd+Q and log out are cancelled; the web: the browser asks the user before the page goes). Quit by yourself after asking the user.
+    RfResult setPreventQuit(RfBool32 prevent) { return check(nullptr, rfSetPreventQuit(h_, prevent), "rfSetPreventQuit"); }
+    /// Read the app's saved state (window places, dock layouts, values of the app's own): a small text file in the user's settings folder, or localStorage on the web. Windows with a stateKey open where they were and are followed from then on. A missing or damaged file gives an empty state. A second call replaces the state.
+    RfResult openSavedState(const RfSavedStateInfo* pInfo) { return check(nullptr, rfOpenSavedState(h_, pInfo), "rfOpenSavedState"); }
+    RfResult openSavedState(const rf::SavedStateInfo& pInfo) { RfSavedStateInfo pInfo_ = pInfo.c(); return openSavedState(&pInfo_); }
+    /// A value of the saved state (a dock layout from rfDockSaveLayout, a setting). RF_EMPTY when there is none, or no saved state is open. Window places are under 'window.<stateKey>'. [The result is valid until the next call of this function.]
+    std::string_view getSavedValue(std::string_view key) { const char* pValue = nullptr; size_t pValueLength = 0; check(nullptr, rfGetSavedValue(h_, key.data(), key.size(), &pValue, &pValueLength), "rfGetSavedValue"); return std::string_view(pValue, pValueLength); }
+    /// Keep a value in the saved state (written with the autosave, or by rfSaveState). RF_ERROR_INVALID_ARGUMENT when no saved state is open.
+    RfResult setSavedValue(std::string_view key, std::string_view value) { return check(nullptr, rfSetSavedValue(h_, key.data(), key.size(), value.data(), value.size()), "rfSetSavedValue"); }
+    /// Write the saved state now, with the places of the kept windows. RF_ERROR_IO when the file cannot be written (rfGetLastError says why).
+    RfResult saveState() { return check(nullptr, rfSaveState(h_), "rfSaveState"); }
     /// Open the system's file dialog without waiting for it. The answer comes as RF_APP_EVENT_FILES_CHOSEN (or RF_APP_EVENT_REQUEST_FAILED) with the same request id.
     uint64_t showFileDialog(const RfFileDialogInfo* pInfo) { uint64_t pRequest{}; check(nullptr, rfShowFileDialog(h_, pInfo, &pRequest), "rfShowFileDialog"); return pRequest; }
     uint64_t showFileDialog(const rf::FileDialogInfo& pInfo) { RfFileDialogInfo pInfo_ = pInfo.c(); return showFileDialog(&pInfo_); }

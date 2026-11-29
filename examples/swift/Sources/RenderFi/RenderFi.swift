@@ -140,6 +140,7 @@ public enum StructureType: Int32 {
     case localeInfo = 86
     case scrollToIndexInfo = 87
     case virtualRange = 88
+    case savedStateInfo = 89
     /// The C value, for the C functions.
     public var c: RfStructureType { RfStructureType(rawValue: .init(truncatingIfNeeded: rawValue)) }
     /// The Swift value of a C value; nil for a value this version does not know.
@@ -912,10 +913,36 @@ public enum AppEventType: Int32 {
     case filesChosen = 9
     /// request, text: a file dialog or rfOpenUrl failed, and why.
     case requestFailed = 10
+    /// window (NULL for the whole app), lifecycle: the window was shown or hidden, or the app was frozen, resumed, asked to quit, went on or off line, or is low on memory (the web's Page Visibility and Page Lifecycle).
+    case lifecycle = 11
     /// The C value, for the C functions.
     public var c: RfAppEventType { RfAppEventType(rawValue: .init(truncatingIfNeeded: rawValue)) }
     /// The Swift value of a C value; nil for a value this version does not know.
     public init?(_ c: RfAppEventType) { self.init(rawValue: Int32(truncatingIfNeeded: c.rawValue)) }
+}
+
+/// What RF_APP_EVENT_LIFECYCLE says. SHOWN and HIDDEN name a window; the others are for the whole app.
+public enum Lifecycle: Int32 {
+    /// The window can be seen again (visibilitychange to visible). It draws one frame at once.
+    case shown = 0
+    /// The window cannot be seen: minimized, fully covered (where the system tells), on another virtual desktop, a hidden tab. It draws nothing and asks for no frames until SHOWN.
+    case hidden = 1
+    /// The system goes to sleep, or the browser freezes the page. Save what must not get lost. No window draws until RESUME.
+    case freeze = 2
+    /// The system woke up, or the page was thawed. Times jumped: check timers and connections.
+    case resume = 3
+    /// The system is low on memory: drop caches.
+    case lowMemory = 4
+    /// The system or the user asks the app to quit (log out, shut down, Cmd+Q, the page closes: beforeunload, pagehide). Save now. With rfSetPreventQuit the system's quit is refused where it can be; quit by yourself after asking the user.
+    case quitRequested = 5
+    /// The network can be reached again.
+    case online = 6
+    /// The network cannot be reached.
+    case offline = 7
+    /// The C value, for the C functions.
+    public var c: RfLifecycle { RfLifecycle(rawValue: .init(truncatingIfNeeded: rawValue)) }
+    /// The Swift value of a C value; nil for a value this version does not know.
+    public init?(_ c: RfLifecycle) { self.init(rawValue: Int32(truncatingIfNeeded: c.rawValue)) }
 }
 
 /// What a file dialog asks for.
@@ -2111,6 +2138,24 @@ public struct AppCreateInfo {
         self.version = version
         self.renderer = renderer
         self.flags = flags
+    }
+}
+
+/// Parameters for rfOpenSavedState. (the Swift form of RfSavedStateInfo: sType is set by the functions that take it)
+public struct SavedStateInfo {
+    public var pNext: UnsafeRawPointer?
+    /// The app's folder in the user's settings folder ($XDG_CONFIG_HOME on Linux, %APPDATA% on Windows, ~/Library/Application Support on macOS; localStorage on the web). Empty: the id of rfCreateApp.
+    public var folder: String
+    /// A file to use instead of the settings folder (tests, portable apps). Empty: the settings folder.
+    public var path: String
+    /// 0: written only by rfSaveState. Else written this many milliseconds after the last change (a drag of a window edge writes once), and at once when a kept window is asked to close or the app is asked to quit or is frozen.
+    public var autosaveMs: UInt32
+
+    public init(pNext: UnsafeRawPointer? = nil, folder: String = "", path: String = "", autosaveMs: UInt32 = 0) {
+        self.pNext = pNext
+        self.folder = folder
+        self.path = path
+        self.autosaveMs = autosaveMs
     }
 }
 
@@ -4519,6 +4564,54 @@ public final class App {
     }
 
     // rfCreateWindow: not wrapped by the rules, call the C function.
+    /// The app has unsaved work: when the system asks the app to quit (RF_LIFECYCLE_QUIT_REQUESTED), refuse where the system allows it (Windows: log off and shut down wait and show why; macOS: Cmd+Q and log out are cancelled; the web: the browser asks the user before the page goes). Quit by yourself after asking the user.
+    @discardableResult public func setPreventQuit(_ prevent: RfBool32) throws -> Int32 {
+        let res__ = try check(rfSetPreventQuit(handle, prevent), "rfSetPreventQuit")
+        return res__
+    }
+
+    /// Read the app's saved state (window places, dock layouts, values of the app's own): a small text file in the user's settings folder, or localStorage on the web. Windows with a stateKey open where they were and are followed from then on. A missing or damaged file gives an empty state. A second call replaces the state.
+    @discardableResult public func openSavedState(_ pInfo: SavedStateInfo) throws -> Int32 {
+        var pInfo_ = RfSavedStateInfo()
+        pInfo_.pNext = pInfo.pNext
+        let pInfo_folder_ = copyString(pInfo.folder)
+        defer { pInfo_folder_.0.deallocate() }
+        pInfo_.folder = UnsafePointer(pInfo_folder_.0)
+        pInfo_.folderLength = pInfo_folder_.1
+        let pInfo_path_ = copyString(pInfo.path)
+        defer { pInfo_path_.0.deallocate() }
+        pInfo_.path = UnsafePointer(pInfo_path_.0)
+        pInfo_.pathLength = pInfo_path_.1
+        pInfo_.autosaveMs = pInfo.autosaveMs
+        pInfo_.sType = RF_STRUCTURE_TYPE_SAVED_STATE_INFO
+        let res__ = try check(rfOpenSavedState(handle, &pInfo_), "rfOpenSavedState")
+        return res__
+    }
+
+    /// A value of the saved state (a dock layout from rfDockSaveLayout, a setting). RF_EMPTY when there is none, or no saved state is open. Window places are under 'window.<stateKey>'.
+    public func getSavedValue(_ key: String) throws -> String {
+        let key_ = Array(key.utf8CString)
+        var pValue_: UnsafePointer<CChar>? = nil
+        var pValue_n = 0
+        let res__ = try check(rfGetSavedValue(handle, key_, key_.count - 1, &pValue_, &pValue_n), "rfGetSavedValue")
+        _ = res__
+        return String(decoding: UnsafeRawBufferPointer(start: pValue_, count: pValue_n), as: UTF8.self)
+    }
+
+    /// Keep a value in the saved state (written with the autosave, or by rfSaveState). RF_ERROR_INVALID_ARGUMENT when no saved state is open.
+    @discardableResult public func setSavedValue(_ key: String, _ value: String) throws -> Int32 {
+        let key_ = Array(key.utf8CString)
+        let value_ = Array(value.utf8CString)
+        let res__ = try check(rfSetSavedValue(handle, key_, key_.count - 1, value_, value_.count - 1), "rfSetSavedValue")
+        return res__
+    }
+
+    /// Write the saved state now, with the places of the kept windows. RF_ERROR_IO when the file cannot be written (rfGetLastError says why).
+    @discardableResult public func saveState() throws -> Int32 {
+        let res__ = try check(rfSaveState(handle), "rfSaveState")
+        return res__
+    }
+
     /// Open the system's file dialog without waiting for it. The answer comes as RF_APP_EVENT_FILES_CHOSEN (or RF_APP_EVENT_REQUEST_FAILED) with the same request id.
     public func showFileDialog(_ pInfo: FileDialogInfo) throws -> UInt64 {
         var pInfo_ = RfFileDialogInfo()
@@ -4661,6 +4754,12 @@ public final class Window {
     /// Fill the screen, or go back. RF_APP_EVENT_RESIZED follows.
     @discardableResult public func setFullscreen(_ fullscreen: RfBool32) throws -> Int32 {
         let res__ = try check(rfSetWindowFullscreen(handle, fullscreen), "rfSetWindowFullscreen")
+        return res__
+    }
+
+    /// Make the window as large as the screen allows, with its frame, or go back to its normal size. RF_APP_EVENT_RESIZED follows. The web ignores it.
+    @discardableResult public func setMaximized(_ maximized: RfBool32) throws -> Int32 {
+        let res__ = try check(rfSetWindowMaximized(handle, maximized), "rfSetWindowMaximized")
         return res__
     }
 

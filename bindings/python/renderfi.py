@@ -163,6 +163,7 @@ RF_STRUCTURE_TYPE_FORMAT_INFO = 85
 RF_STRUCTURE_TYPE_LOCALE_INFO = 86
 RF_STRUCTURE_TYPE_SCROLL_TO_INDEX_INFO = 87
 RF_STRUCTURE_TYPE_VIRTUAL_RANGE = 88
+RF_STRUCTURE_TYPE_SAVED_STATE_INFO = 89
 
 RfInputType = ctypes.c_int32
 RF_INPUT_POINTER_MOVE = 0
@@ -1314,9 +1315,11 @@ class RfWindowCreateInfo(_Struct):
         ("parent", RfWindow),
         ("anchor", RfRect),
         ("grab", RfBool32),
+        ("stateKey", ctypes.POINTER(ctypes.c_char)),
+        ("stateKeyLength", ctypes.c_size_t),
     ]
     _stype_ = RF_STRUCTURE_TYPE_WINDOW_CREATE_INFO
-    _strings_ = ("title",)
+    _strings_ = ("title", "stateKey",)
     __setattr__ = _Struct._set_field
 
 
@@ -1337,6 +1340,8 @@ class RfWindowState(_Struct):
         ("gpu", RfBool32),
         ("transparent", RfBool32),
         ("material", RfWindowMaterial),
+        ("maximized", RfBool32),
+        ("shown", RfBool32),
     ]
     _stype_ = RF_STRUCTURE_TYPE_WINDOW_STATE
 
@@ -1352,6 +1357,17 @@ RF_APP_EVENT_REOPEN = 7
 RF_APP_EVENT_CLIPBOARD_TEXT = 8
 RF_APP_EVENT_FILES_CHOSEN = 9
 RF_APP_EVENT_REQUEST_FAILED = 10
+RF_APP_EVENT_LIFECYCLE = 11
+
+RfLifecycle = ctypes.c_int32
+RF_LIFECYCLE_SHOWN = 0
+RF_LIFECYCLE_HIDDEN = 1
+RF_LIFECYCLE_FREEZE = 2
+RF_LIFECYCLE_RESUME = 3
+RF_LIFECYCLE_LOW_MEMORY = 4
+RF_LIFECYCLE_QUIT_REQUESTED = 5
+RF_LIFECYCLE_ONLINE = 6
+RF_LIFECYCLE_OFFLINE = 7
 
 
 class RfAppEvent(_Struct):
@@ -1374,9 +1390,26 @@ class RfAppEvent(_Struct):
         ("request", ctypes.c_uint64),
         ("text", ctypes.POINTER(ctypes.c_char)),
         ("textLength", ctypes.c_size_t),
+        ("lifecycle", RfLifecycle),
     ]
     _stype_ = RF_STRUCTURE_TYPE_APP_EVENT
     _strings_ = ("text",)
+    __setattr__ = _Struct._set_field
+
+
+class RfSavedStateInfo(_Struct):
+    """Parameters for rfOpenSavedState."""
+    _fields_ = [
+        ("sType", RfStructureType),
+        ("pNext", ctypes.c_void_p),
+        ("folder", ctypes.POINTER(ctypes.c_char)),
+        ("folderLength", ctypes.c_size_t),
+        ("path", ctypes.POINTER(ctypes.c_char)),
+        ("pathLength", ctypes.c_size_t),
+        ("autosaveMs", ctypes.c_uint32),
+    ]
+    _stype_ = RF_STRUCTURE_TYPE_SAVED_STATE_INFO
+    _strings_ = ("folder", "path",)
     __setattr__ = _Struct._set_field
 
 RfFileDialogType = ctypes.c_int32
@@ -3160,6 +3193,12 @@ _SIGNATURES = {
     "rfSetWindowVisible": (RfResult, [RfWindow, RfBool32]),
     "rfFocusWindow": (RfResult, [RfWindow]),
     "rfSetWindowFullscreen": (RfResult, [RfWindow, RfBool32]),
+    "rfSetWindowMaximized": (RfResult, [RfWindow, RfBool32]),
+    "rfSetPreventQuit": (RfResult, [RfApp, RfBool32]),
+    "rfOpenSavedState": (RfResult, [RfApp, ctypes.POINTER(RfSavedStateInfo)]),
+    "rfGetSavedValue": (RfResult, [RfApp, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t, ctypes.POINTER(ctypes.POINTER(ctypes.c_char)), ctypes.POINTER(ctypes.c_size_t)]),
+    "rfSetSavedValue": (RfResult, [RfApp, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t]),
+    "rfSaveState": (RfResult, [RfApp]),
     "rfSetWindowMaterial": (RfResult, [RfWindow, RfWindowMaterial]),
     "rfSetClipboardText": (RfResult, [RfWindow, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t]),
     "rfRequestClipboardText": (RfResult, [RfWindow]),

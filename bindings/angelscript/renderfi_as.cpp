@@ -1708,6 +1708,7 @@ struct M_RfWindowCreateInfo {
     RfWindow parent{};
     M_RfRect anchor;
     bool grab{};
+    std::string stateKey;
 };
 [[maybe_unused]] inline void toC(const M_RfWindowCreateInfo& m, RfWindowCreateInfo& c, Scratch& s) {
     c.sType = RF_STRUCTURE_TYPE_WINDOW_CREATE_INFO;
@@ -1728,6 +1729,8 @@ struct M_RfWindowCreateInfo {
     c.parent = m.parent;
     toC(m.anchor, c.anchor, s);
     c.grab = (RfBool32)((m.grab) ? 1 : 0);
+    c.stateKey = m.stateKey.data();
+    c.stateKeyLength = m.stateKey.size();
 }
 [[maybe_unused]] inline void fromC(const RfWindowCreateInfo& c, M_RfWindowCreateInfo& m) {
     m.context = c.context;
@@ -1745,6 +1748,7 @@ struct M_RfWindowCreateInfo {
     m.parent = c.parent;
     fromC(c.anchor, m.anchor);
     m.grab = (c.grab) != 0;
+    m.stateKey.assign(c.stateKey ? c.stateKey : "", c.stateKey ? c.stateKeyLength : 0);
 }
 
 // What rfGetWindowState tells about a window.
@@ -1761,6 +1765,8 @@ struct M_RfWindowState {
     bool gpu{};
     bool transparent{};
     RfWindowMaterial material{};
+    bool maximized{};
+    bool shown{};
 };
 [[maybe_unused]] inline void toC(const M_RfWindowState& m, RfWindowState& c, Scratch& s) {
     (void)s;
@@ -1778,6 +1784,8 @@ struct M_RfWindowState {
     c.gpu = (RfBool32)((m.gpu) ? 1 : 0);
     c.transparent = (RfBool32)((m.transparent) ? 1 : 0);
     c.material = m.material;
+    c.maximized = (RfBool32)((m.maximized) ? 1 : 0);
+    c.shown = (RfBool32)((m.shown) ? 1 : 0);
 }
 [[maybe_unused]] inline void fromC(const RfWindowState& c, M_RfWindowState& m) {
     m.width = (uint32_t)(c.width);
@@ -1792,6 +1800,8 @@ struct M_RfWindowState {
     m.gpu = (c.gpu) != 0;
     m.transparent = (c.transparent) != 0;
     m.material = c.material;
+    m.maximized = (c.maximized) != 0;
+    m.shown = (c.shown) != 0;
 }
 
 // Something that happened to the app or a window. Fields not used by the type are 0.
@@ -1810,6 +1820,7 @@ struct M_RfAppEvent {
     uint32_t accentColor{};
     uint64_t request{};
     std::string text;
+    RfLifecycle lifecycle{};
 };
 [[maybe_unused]] inline void toC(const M_RfAppEvent& m, RfAppEvent& c, Scratch& s) {
     (void)s;
@@ -1830,6 +1841,7 @@ struct M_RfAppEvent {
     c.request = (uint64_t)(m.request);
     c.text = m.text.data();
     c.textLength = m.text.size();
+    c.lifecycle = m.lifecycle;
 }
 [[maybe_unused]] inline void fromC(const RfAppEvent& c, M_RfAppEvent& m) {
     m.type = c.type;
@@ -1846,6 +1858,29 @@ struct M_RfAppEvent {
     m.accentColor = (uint32_t)(c.accentColor);
     m.request = (uint64_t)(c.request);
     m.text.assign(c.text ? c.text : "", c.text ? c.textLength : 0);
+    m.lifecycle = c.lifecycle;
+}
+
+// Parameters for rfOpenSavedState.
+struct M_RfSavedStateInfo {
+    std::string folder;
+    std::string path;
+    uint32_t autosaveMs{};
+};
+[[maybe_unused]] inline void toC(const M_RfSavedStateInfo& m, RfSavedStateInfo& c, Scratch& s) {
+    (void)s;
+    c.sType = RF_STRUCTURE_TYPE_SAVED_STATE_INFO;
+    c.pNext = nullptr;
+    c.folder = m.folder.data();
+    c.folderLength = m.folder.size();
+    c.path = m.path.data();
+    c.pathLength = m.path.size();
+    c.autosaveMs = (uint32_t)(m.autosaveMs);
+}
+[[maybe_unused]] inline void fromC(const RfSavedStateInfo& c, M_RfSavedStateInfo& m) {
+    m.folder.assign(c.folder ? c.folder : "", c.folder ? c.folderLength : 0);
+    m.path.assign(c.path ? c.path : "", c.path ? c.pathLength : 0);
+    m.autosaveMs = (uint32_t)(c.autosaveMs);
 }
 
 // Parameters for rfShowFileDialog. Empty strings take the system's default.
@@ -6207,6 +6242,54 @@ void g_rfSetWindowFullscreen(asIScriptGeneric* gen) {
     if (r < 0) { fail("rfSetWindowFullscreen", r); return; }
 }
 
+void g_rfSetWindowMaximized(asIScriptGeneric* gen) {
+    RfWindow self = static_cast<RfWindow>(gen->GetObject());
+    RfBool32 v0 = (RfBool32)(gen->GetArgByte(0) != 0);
+    RfResult r = rfSetWindowMaximized(self, v0);
+    if (r < 0) { fail("rfSetWindowMaximized", r); return; }
+}
+
+void g_rfSetPreventQuit(asIScriptGeneric* gen) {
+    RfApp self = static_cast<RfApp>(gen->GetObject());
+    RfBool32 v0 = (RfBool32)(gen->GetArgByte(0) != 0);
+    RfResult r = rfSetPreventQuit(self, v0);
+    if (r < 0) { fail("rfSetPreventQuit", r); return; }
+}
+
+void g_rfOpenSavedState(asIScriptGeneric* gen) {
+    RfApp self = static_cast<RfApp>(gen->GetObject());
+    Scratch s;
+    RfSavedStateInfo c0{};
+    toC(*static_cast<const M_RfSavedStateInfo*>(gen->GetArgAddress(0)), c0, s);
+    RfResult r = rfOpenSavedState(self, &c0);
+    if (r < 0) { fail("rfOpenSavedState", r); return; }
+}
+
+void g_rfGetSavedValue(asIScriptGeneric* gen) {
+    RfApp self = static_cast<RfApp>(gen->GetObject());
+    const std::string& a0 = *static_cast<const std::string*>(gen->GetArgAddress(0));
+    const char* o3 = nullptr;
+    size_t o3n = 0;
+    RfResult r = rfGetSavedValue(self, a0.data(), a0.size(), &o3, &o3n);
+    if (r < 0) { fail("rfGetSavedValue", r); return; }
+    std::string rv = std::string(o3 ? o3 : "", o3 ? o3n : 0);
+    gen->SetReturnObject(&rv);
+}
+
+void g_rfSetSavedValue(asIScriptGeneric* gen) {
+    RfApp self = static_cast<RfApp>(gen->GetObject());
+    const std::string& a0 = *static_cast<const std::string*>(gen->GetArgAddress(0));
+    const std::string& a1 = *static_cast<const std::string*>(gen->GetArgAddress(1));
+    RfResult r = rfSetSavedValue(self, a0.data(), a0.size(), a1.data(), a1.size());
+    if (r < 0) { fail("rfSetSavedValue", r); return; }
+}
+
+void g_rfSaveState(asIScriptGeneric* gen) {
+    RfApp self = static_cast<RfApp>(gen->GetObject());
+    RfResult r = rfSaveState(self);
+    if (r < 0) { fail("rfSaveState", r); return; }
+}
+
 void g_rfSetWindowMaterial(asIScriptGeneric* gen) {
     RfWindow self = static_cast<RfWindow>(gen->GetObject());
     RfWindowMaterial v0 = (RfWindowMaterial)(int32_t)gen->GetArgDWord(0);
@@ -7612,6 +7695,7 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         "RendererPreference",
         "WindowMaterial",
         "AppEventType",
+        "Lifecycle",
         "FileDialogType",
         "Skin",
         "SkinScheme",
@@ -7768,6 +7852,7 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"StructureType", "RF_STRUCTURE_TYPE_LOCALE_INFO", 86},
         {"StructureType", "RF_STRUCTURE_TYPE_SCROLL_TO_INDEX_INFO", 87},
         {"StructureType", "RF_STRUCTURE_TYPE_VIRTUAL_RANGE", 88},
+        {"StructureType", "RF_STRUCTURE_TYPE_SAVED_STATE_INFO", 89},
         {"InputType", "RF_INPUT_POINTER_MOVE", 0},
         {"InputType", "RF_INPUT_POINTER_DOWN", 1},
         {"InputType", "RF_INPUT_POINTER_UP", 2},
@@ -8005,6 +8090,15 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"AppEventType", "RF_APP_EVENT_CLIPBOARD_TEXT", 8},
         {"AppEventType", "RF_APP_EVENT_FILES_CHOSEN", 9},
         {"AppEventType", "RF_APP_EVENT_REQUEST_FAILED", 10},
+        {"AppEventType", "RF_APP_EVENT_LIFECYCLE", 11},
+        {"Lifecycle", "RF_LIFECYCLE_SHOWN", 0},
+        {"Lifecycle", "RF_LIFECYCLE_HIDDEN", 1},
+        {"Lifecycle", "RF_LIFECYCLE_FREEZE", 2},
+        {"Lifecycle", "RF_LIFECYCLE_RESUME", 3},
+        {"Lifecycle", "RF_LIFECYCLE_LOW_MEMORY", 4},
+        {"Lifecycle", "RF_LIFECYCLE_QUIT_REQUESTED", 5},
+        {"Lifecycle", "RF_LIFECYCLE_ONLINE", 6},
+        {"Lifecycle", "RF_LIFECYCLE_OFFLINE", 7},
         {"FileDialogType", "RF_FILE_DIALOG_OPEN", 0},
         {"FileDialogType", "RF_FILE_DIALOG_OPEN_MULTIPLE", 1},
         {"FileDialogType", "RF_FILE_DIALOG_SAVE", 2},
@@ -8410,6 +8504,7 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"WindowCreateInfo", (int)sizeof(M_RfWindowCreateInfo), asOBJ_VALUE | asGetTypeTraits<M_RfWindowCreateInfo>()},
         {"WindowState", (int)sizeof(M_RfWindowState), asOBJ_VALUE | asOBJ_POD | asGetTypeTraits<M_RfWindowState>()},
         {"AppEvent", (int)sizeof(M_RfAppEvent), asOBJ_VALUE | asGetTypeTraits<M_RfAppEvent>()},
+        {"SavedStateInfo", (int)sizeof(M_RfSavedStateInfo), asOBJ_VALUE | asGetTypeTraits<M_RfSavedStateInfo>()},
         {"FileDialogInfo", (int)sizeof(M_RfFileDialogInfo), asOBJ_VALUE | asGetTypeTraits<M_RfFileDialogInfo>()},
         {"NodeGraphViewInfo", (int)sizeof(M_RfNodeGraphViewInfo), asOBJ_VALUE | asOBJ_POD | asGetTypeTraits<M_RfNodeGraphViewInfo>()},
         {"NodeGraphView", (int)sizeof(M_RfNodeGraphView), asOBJ_VALUE | asOBJ_POD | asGetTypeTraits<M_RfNodeGraphView>()},
@@ -8609,6 +8704,9 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"AppEvent", asBEHAVE_CONSTRUCT, "void f()", valueCtor<M_RfAppEvent>},
         {"AppEvent", asBEHAVE_CONSTRUCT, "void f(const AppEvent &in other)", valueCopy<M_RfAppEvent>},
         {"AppEvent", asBEHAVE_DESTRUCT, "void f()", valueDtor<M_RfAppEvent>},
+        {"SavedStateInfo", asBEHAVE_CONSTRUCT, "void f()", valueCtor<M_RfSavedStateInfo>},
+        {"SavedStateInfo", asBEHAVE_CONSTRUCT, "void f(const SavedStateInfo &in other)", valueCopy<M_RfSavedStateInfo>},
+        {"SavedStateInfo", asBEHAVE_DESTRUCT, "void f()", valueDtor<M_RfSavedStateInfo>},
         {"FileDialogInfo", asBEHAVE_CONSTRUCT, "void f()", valueCtor<M_RfFileDialogInfo>},
         {"FileDialogInfo", asBEHAVE_CONSTRUCT, "void f(const FileDialogInfo &in other)", valueCopy<M_RfFileDialogInfo>},
         {"FileDialogInfo", asBEHAVE_DESTRUCT, "void f()", valueDtor<M_RfFileDialogInfo>},
@@ -9070,6 +9168,7 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"WindowCreateInfo", "Window@ parent", asOFFSET(M_RfWindowCreateInfo, parent)},
         {"WindowCreateInfo", "Rect anchor", asOFFSET(M_RfWindowCreateInfo, anchor)},
         {"WindowCreateInfo", "bool grab", asOFFSET(M_RfWindowCreateInfo, grab)},
+        {"WindowCreateInfo", "string stateKey", asOFFSET(M_RfWindowCreateInfo, stateKey)},
         {"WindowState", "uint width", asOFFSET(M_RfWindowState, width)},
         {"WindowState", "uint height", asOFFSET(M_RfWindowState, height)},
         {"WindowState", "float scale", asOFFSET(M_RfWindowState, scale)},
@@ -9082,6 +9181,8 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"WindowState", "bool gpu", asOFFSET(M_RfWindowState, gpu)},
         {"WindowState", "bool transparent", asOFFSET(M_RfWindowState, transparent)},
         {"WindowState", "WindowMaterial material", asOFFSET(M_RfWindowState, material)},
+        {"WindowState", "bool maximized", asOFFSET(M_RfWindowState, maximized)},
+        {"WindowState", "bool shown", asOFFSET(M_RfWindowState, shown)},
         {"AppEvent", "AppEventType type", asOFFSET(M_RfAppEvent, type)},
         {"AppEvent", "Window@ window", asOFFSET(M_RfAppEvent, window)},
         {"AppEvent", "uint width", asOFFSET(M_RfAppEvent, width)},
@@ -9096,6 +9197,10 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"AppEvent", "uint accentColor", asOFFSET(M_RfAppEvent, accentColor)},
         {"AppEvent", "uint64 request", asOFFSET(M_RfAppEvent, request)},
         {"AppEvent", "string text", asOFFSET(M_RfAppEvent, text)},
+        {"AppEvent", "Lifecycle lifecycle", asOFFSET(M_RfAppEvent, lifecycle)},
+        {"SavedStateInfo", "string folder", asOFFSET(M_RfSavedStateInfo, folder)},
+        {"SavedStateInfo", "string path", asOFFSET(M_RfSavedStateInfo, path)},
+        {"SavedStateInfo", "uint autosaveMs", asOFFSET(M_RfSavedStateInfo, autosaveMs)},
         {"FileDialogInfo", "FileDialogType type", asOFFSET(M_RfFileDialogInfo, type)},
         {"FileDialogInfo", "Window@ parent", asOFFSET(M_RfFileDialogInfo, parent)},
         {"FileDialogInfo", "string title", asOFFSET(M_RfFileDialogInfo, title)},
@@ -9469,6 +9574,7 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"AppCreateInfo", "AppCreateInfo &opAssign(const AppCreateInfo &in other)", valueAssign<M_RfAppCreateInfo>, 0},
         {"WindowCreateInfo", "WindowCreateInfo &opAssign(const WindowCreateInfo &in other)", valueAssign<M_RfWindowCreateInfo>, 0},
         {"AppEvent", "AppEvent &opAssign(const AppEvent &in other)", valueAssign<M_RfAppEvent>, 0},
+        {"SavedStateInfo", "SavedStateInfo &opAssign(const SavedStateInfo &in other)", valueAssign<M_RfSavedStateInfo>, 0},
         {"FileDialogInfo", "FileDialogInfo &opAssign(const FileDialogInfo &in other)", valueAssign<M_RfFileDialogInfo>, 0},
         {"PropertyEvent", "PropertyEvent &opAssign(const PropertyEvent &in other)", valueAssign<M_RfPropertyEvent>, 0},
         {"ToolsInfo", "ToolsInfo &opAssign(const ToolsInfo &in other)", valueAssign<M_RfToolsInfo>, 0},
@@ -9754,6 +9860,12 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"Window", "void setVisible(bool visible)", g_rfSetWindowVisible, 0},
         {"Window", "void focus()", g_rfFocusWindow, 0},
         {"Window", "void setFullscreen(bool fullscreen)", g_rfSetWindowFullscreen, 0},
+        {"Window", "void setMaximized(bool maximized)", g_rfSetWindowMaximized, 0},
+        {"App", "void setPreventQuit(bool prevent)", g_rfSetPreventQuit, 0},
+        {"App", "void openSavedState(const SavedStateInfo &in info)", g_rfOpenSavedState, 0},
+        {"App", "string getSavedValue(const string &in key)", g_rfGetSavedValue, 0},
+        {"App", "void setSavedValue(const string &in key, const string &in value)", g_rfSetSavedValue, 0},
+        {"App", "void saveState()", g_rfSaveState, 0},
         {"Window", "void setMaterial(WindowMaterial material)", g_rfSetWindowMaterial, 0},
         {"Window", "void setClipboardText(const string &in text)", g_rfSetClipboardText, 0},
         {"Window", "void requestClipboardText()", g_rfRequestClipboardText, 0},
@@ -10208,6 +10320,13 @@ int setArg(asIScriptContext* context, asUINT arg, const RfAppEvent & value, Hold
     M_RfAppEvent* m = new M_RfAppEvent();
     fromC(value, *m);
     holder.keep(m, [](void* p) { delete static_cast<M_RfAppEvent*>(p); });
+    return context->SetArgAddress(arg, m);
+}
+
+int setArg(asIScriptContext* context, asUINT arg, const RfSavedStateInfo & value, Holder& holder) {
+    M_RfSavedStateInfo* m = new M_RfSavedStateInfo();
+    fromC(value, *m);
+    holder.keep(m, [](void* p) { delete static_cast<M_RfSavedStateInfo*>(p); });
     return context->SetArgAddress(arg, m);
 }
 
@@ -10673,8 +10792,13 @@ const DocEntry kDocs[] = {
     {"Action::x", "Pointer position, logical pixels."},
     {"ActionEvent", "What triggered an RfAction."},
     {"App", "A running app: the connection to the window system, the windows, the run loop and the desktop services. One per process, owned by the thread that made it (on macOS the main thread). [own: caller, destroy: rfDestroyApp]"},
+    {"App::getSavedValue", "A value of the saved state (a dock layout from rfDockSaveLayout, a setting). RF_EMPTY when there is none, or no saved state is open. Window places are under 'window.<stateKey>'."},
+    {"App::openSavedState", "Read the app's saved state (window places, dock layouts, values of the app's own): a small text file in the user's settings folder, or localStorage on the web. Windows with a stateKey open where they were and are followed from then on. A missing or damaged file gives an empty state. A second call replaces the state."},
     {"App::openUrl", "Open a URL (http, https, mailto, file) in the app the user chose for it. RF_ERROR_INVALID_ARGUMENT for another scheme. A failure later comes as RF_APP_EVENT_REQUEST_FAILED."},
     {"App::quit", "End rfRun after the current turn (and rfPollEvents then says the app should quit). Callable from any thread."},
+    {"App::saveState", "Write the saved state now, with the places of the kept windows. RF_ERROR_IO when the file cannot be written (rfGetLastError says why)."},
+    {"App::setPreventQuit", "The app has unsaved work: when the system asks the app to quit (RF_LIFECYCLE_QUIT_REQUESTED), refuse where the system allows it (Windows: log off and shut down wait and show why; macOS: Cmd+Q and log out are cancelled; the web: the browser asks the user before the page goes). Quit by yourself after asking the user."},
+    {"App::setSavedValue", "Keep a value in the saved state (written with the autosave, or by rfSaveState). RF_ERROR_INVALID_ARGUMENT when no saved state is open."},
     {"App::showFileDialog", "Open the system's file dialog without waiting for it. The answer comes as RF_APP_EVENT_FILES_CHOSEN (or RF_APP_EVENT_REQUEST_FAILED) with the same request id."},
     {"App::wake", "Make a waiting rfRun or rfPollEvents return soon. Callable from any thread (a worker that finished, a network answer)."},
     {"AppCreateInfo", "Parameters for rfCreateApp."},
@@ -10684,6 +10808,7 @@ const DocEntry kDocs[] = {
     {"AppCreateInfo::version", "The app's own version, as RF_MAKE_VERSION (for logs and the about box)."},
     {"AppEvent", "Something that happened to the app or a window. Fields not used by the type are 0."},
     {"AppEvent::accentColor", "Straight alpha 0xAARRGGBB; 0 when the system has none."},
+    {"AppEvent::lifecycle", "RF_APP_EVENT_LIFECYCLE: what happened."},
     {"AppEvent::request", "The id rfShowFileDialog or rfOpenUrl gave."},
     {"AppEvent::text", "UTF-8, valid until the next rfNextAppEvent."},
     {"AppEventType", "What an RfAppEvent says."},
@@ -11154,6 +11279,7 @@ const DocEntry kDocs[] = {
     {"IntSignal::set", "Write the value. An equal value does nothing."},
     {"Key", "Named keys. Printable keys use RF_KEY_CHARACTER with the Unicode code point in RfInputEvent.character."},
     {"LengthUnit", "Unit of a RF_VALUE_TYPE_LENGTH value."},
+    {"Lifecycle", "What RF_APP_EVENT_LIFECYCLE says. SHOWN and HIDDEN name a window; the others are for the whole app."},
     {"LocaleInfo", "What rfSetLocale changes. Zero it and set sType; a text left NULL keeps its setting."},
     {"LocaleInfo::format", "The locale of numbers, dates, plural rules and lists: a tag ('de-AT'), or 'system' for the system's regional format. NULL: keep."},
     {"LocaleInfo::language", "The language table to show: a BCP 47 tag ('de-AT' shows the loaded table that matches best, here 'de'), or 'system' to follow the system's languages again. NULL: keep."},
@@ -11355,6 +11481,7 @@ const DocEntry kDocs[] = {
     {"RF_APP_EVENT_FILES_CHOSEN", "request, text: a file dialog closed; the chosen paths one per line, empty when it was cancelled."},
     {"RF_APP_EVENT_FILE_DROP", "window, x, y, text: files dropped where no node takes them (acceptFileDrops), their paths one per line."},
     {"RF_APP_EVENT_FOCUS_CHANGED", "window, focused: it got or lost the keyboard."},
+    {"RF_APP_EVENT_LIFECYCLE", "window (NULL for the whole app), lifecycle: the window was shown or hidden, or the app was frozen, resumed, asked to quit, went on or off line, or is low on memory (the web's Page Visibility and Page Lifecycle)."},
     {"RF_APP_EVENT_OPEN_URLS", "text: URLs the system asks the app to open (files as file://), one per line."},
     {"RF_APP_EVENT_REOPEN", "macOS: the Dock icon was clicked while the app runs. Show a window if none is open."},
     {"RF_APP_EVENT_REQUEST_FAILED", "request, text: a file dialog or rfOpenUrl failed, and why."},
@@ -11565,6 +11692,14 @@ const DocEntry kDocs[] = {
     {"RF_LENGTH_UNIT_VMAX", "Percent of the larger side of the window."},
     {"RF_LENGTH_UNIT_VMIN", "Percent of the smaller side of the window."},
     {"RF_LENGTH_UNIT_VW", "Percent of the window's width."},
+    {"RF_LIFECYCLE_FREEZE", "The system goes to sleep, or the browser freezes the page. Save what must not get lost. No window draws until RESUME."},
+    {"RF_LIFECYCLE_HIDDEN", "The window cannot be seen: minimized, fully covered (where the system tells), on another virtual desktop, a hidden tab. It draws nothing and asks for no frames until SHOWN."},
+    {"RF_LIFECYCLE_LOW_MEMORY", "The system is low on memory: drop caches."},
+    {"RF_LIFECYCLE_OFFLINE", "The network cannot be reached."},
+    {"RF_LIFECYCLE_ONLINE", "The network can be reached again."},
+    {"RF_LIFECYCLE_QUIT_REQUESTED", "The system or the user asks the app to quit (log out, shut down, Cmd+Q, the page closes: beforeunload, pagehide). Save now. With rfSetPreventQuit the system's quit is refused where it can be; quit by yourself after asking the user."},
+    {"RF_LIFECYCLE_RESUME", "The system woke up, or the page was thawed. Times jumped: check timers and connections."},
+    {"RF_LIFECYCLE_SHOWN", "The window can be seen again (visibilitychange to visible). It draws one frame at once."},
     {"RF_MODE_DEBUG", "For the developer: the inspector and the inspection protocol are on, source positions are kept."},
     {"RF_MODE_EDITOR", "Inside an editor that shows and changes the app. Everything of debug mode holds too."},
     {"RF_MODE_RELEASE", "For users: no debug tools, no editor parts."},
@@ -11803,6 +11938,10 @@ const DocEntry kDocs[] = {
     {"RouteInfo::pattern", "The full pattern of the route ('/users/:id'); empty when no route matched."},
     {"RouteInfo::url", "The current URL: path, query and hash."},
     {"Row", "One row of a data list: a key unique in the list, and its fields."},
+    {"SavedStateInfo", "Parameters for rfOpenSavedState."},
+    {"SavedStateInfo::autosaveMs", "0: written only by rfSaveState. Else written this many milliseconds after the last change (a drag of a window edge writes once), and at once when a kept window is asked to close or the app is asked to quit or is frozen."},
+    {"SavedStateInfo::folder", "The app's folder in the user's settings folder ($XDG_CONFIG_HOME on Linux, %APPDATA% on Windows, ~/Library/Application Support on macOS; localStorage on the web). Empty: the id of rfCreateApp."},
+    {"SavedStateInfo::path", "A file to use instead of the settings folder (tests, portable apps). Empty: the settings folder."},
     {"Scene3d", "The camera and the light of a scene (rfSetTargetScene)."},
     {"Scene3d::ambient", "Ambient color, 0xAARRGGBB."},
     {"Scene3d::clearColor", "Straight alpha 0xAARRGGBB."},
@@ -12107,6 +12246,7 @@ const DocEntry kDocs[] = {
     {"Window::setClipboardText", "Put text on the clipboard. Wayland takes it only right after input in one of the app's windows (a key or a click). Text fields and the code editor copy, cut and paste by themselves (see rfSetClipboardKeys)."},
     {"Window::setFullscreen", "Fill the screen, or go back. RF_APP_EVENT_RESIZED follows."},
     {"Window::setMaterial", "Ask the OS for a material behind a transparent window. The system gives the closest one it has, or none: RfWindowState.material says which. A window that is not transparent shows none. A root node with the CSS property window-material asks too; its wish goes to the window when it changes."},
+    {"Window::setMaximized", "Make the window as large as the screen allows, with its frame, or go back to its normal size. RF_APP_EVENT_RESIZED follows. The web ignores it."},
     {"Window::setMinSize", "The smallest logical size the user can make the window; 0 x 0: no limit."},
     {"Window::setPosition", "Move the window, in the units RfWindowState gives (X11 and Windows: device pixels from the top left of the screen; macOS: points from the bottom left). Wayland does not let apps place windows: there it does nothing."},
     {"Window::setSize", "Ask for a new logical size. RF_APP_EVENT_RESIZED comes when the window system agrees (a tiling window manager may not)."},
@@ -12121,6 +12261,7 @@ const DocEntry kDocs[] = {
     {"WindowCreateInfo::minWidth", "The smallest logical size the user can make it; 0: no limit."},
     {"WindowCreateInfo::parent", "NULL: a normal window. Else the window is a popup of parent (a menu that may reach out of it): no frame, placed below anchor, and closed with a close request when the user presses elsewhere."},
     {"WindowCreateInfo::quitOnClose", "A close request (the close button) ends rfRun. The event still comes."},
+    {"WindowCreateInfo::stateKey", "With a saved state (rfOpenSavedState): the window's name in it, like 'main'. The window opens with its saved size, place, maximized and fullscreen (a place no screen shows any more moves to a screen that is there), and the state follows the window from then on. Empty: not kept."},
     {"WindowCreateInfo::transparent", "The parts of the window the UI leaves clear show the desktop (give the root a background with alpha). It cannot be changed later. RfWindowState.transparent says if the window system could do it."},
     {"WindowCreateInfo::width", "Logical size (0: 800 x 600)."},
     {"WindowMaterial", "What the OS draws behind the clear parts of a transparent window. Each window system has some of them: it gives the closest one it has, or none."},
@@ -12130,6 +12271,7 @@ const DocEntry kDocs[] = {
     {"WindowState::hasPosition", "0 when the window system does not tell (Wayland)."},
     {"WindowState::material", "The material the window shows now: what the window system gave. It can be another one than the app asked for, or none."},
     {"WindowState::scale", "Device pixels per logical pixel."},
+    {"WindowState::shown", "It can be seen and draws: not minimized, not covered or on another virtual desktop (where the system tells), and the app is not frozen. env.visible in markup."},
     {"WindowState::transparent", "The window system shows the desktop through the clear parts: transparent was asked for and the system can do it (X11 needs a compositing manager)."},
     {"WindowState::width", "Logical size."},
     {"WindowState::x", "Where the window is, in the window system's units (see rfSetWindowPosition)."},

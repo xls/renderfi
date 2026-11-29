@@ -191,6 +191,7 @@ typedef enum RfStructureType {
     RF_STRUCTURE_TYPE_LOCALE_INFO = 86,
     RF_STRUCTURE_TYPE_SCROLL_TO_INDEX_INFO = 87,
     RF_STRUCTURE_TYPE_VIRTUAL_RANGE = 88,
+    RF_STRUCTURE_TYPE_SAVED_STATE_INFO = 89,
     RF_STRUCTURE_TYPE_MAX_ENUM = 0x7FFFFFFF
 } RfStructureType;
 
@@ -1317,6 +1318,8 @@ typedef struct RfWindowCreateInfo {
     RfWindow parent; /* NULL: a normal window. Else the window is a popup of parent (a menu that may reach out of it): no frame, placed below anchor, and closed with a close request when the user presses elsewhere. [nullable] */
     RfRect anchor; /* Popups: a rectangle in the parent (logical pixels). The popup's top left corner goes to its bottom left corner. */
     RfBool32 grab; /* Popups: take the keyboard and the pointer while open (menus). */
+    const char* stateKey; /* With a saved state (rfOpenSavedState): the window's name in it, like 'main'. The window opens with its saved size, place, maximized and fullscreen (a place no screen shows any more moves to a screen that is there), and the state follows the window from then on. Empty: not kept. */
+    size_t stateKeyLength;
 } RfWindowCreateInfo;
 
 /* What rfGetWindowState tells about a window. */
@@ -1335,6 +1338,8 @@ typedef struct RfWindowState {
     RfBool32 gpu; /* It is drawn by the GPU (else by the CPU renderer). */
     RfBool32 transparent; /* The window system shows the desktop through the clear parts: transparent was asked for and the system can do it (X11 needs a compositing manager). */
     RfWindowMaterial material; /* The material the window shows now: what the window system gave. It can be another one than the app asked for, or none. */
+    RfBool32 maximized;
+    RfBool32 shown; /* It can be seen and draws: not minimized, not covered or on another virtual desktop (where the system tells), and the app is not frozen. env.visible in markup. */
 } RfWindowState;
 
 /* What an RfAppEvent says. */
@@ -1350,8 +1355,22 @@ typedef enum RfAppEventType {
     RF_APP_EVENT_CLIPBOARD_TEXT = 8, /* window, text: the answer to rfRequestClipboardText (empty when the clipboard has no text). */
     RF_APP_EVENT_FILES_CHOSEN = 9, /* request, text: a file dialog closed; the chosen paths one per line, empty when it was cancelled. */
     RF_APP_EVENT_REQUEST_FAILED = 10, /* request, text: a file dialog or rfOpenUrl failed, and why. */
+    RF_APP_EVENT_LIFECYCLE = 11, /* window (NULL for the whole app), lifecycle: the window was shown or hidden, or the app was frozen, resumed, asked to quit, went on or off line, or is low on memory (the web's Page Visibility and Page Lifecycle). */
     RF_APP_EVENT_TYPE_MAX_ENUM = 0x7FFFFFFF
 } RfAppEventType;
+
+/* What RF_APP_EVENT_LIFECYCLE says. SHOWN and HIDDEN name a window; the others are for the whole app. */
+typedef enum RfLifecycle {
+    RF_LIFECYCLE_SHOWN = 0, /* The window can be seen again (visibilitychange to visible). It draws one frame at once. */
+    RF_LIFECYCLE_HIDDEN = 1, /* The window cannot be seen: minimized, fully covered (where the system tells), on another virtual desktop, a hidden tab. It draws nothing and asks for no frames until SHOWN. */
+    RF_LIFECYCLE_FREEZE = 2, /* The system goes to sleep, or the browser freezes the page. Save what must not get lost. No window draws until RESUME. */
+    RF_LIFECYCLE_RESUME = 3, /* The system woke up, or the page was thawed. Times jumped: check timers and connections. */
+    RF_LIFECYCLE_LOW_MEMORY = 4, /* The system is low on memory: drop caches. */
+    RF_LIFECYCLE_QUIT_REQUESTED = 5, /* The system or the user asks the app to quit (log out, shut down, Cmd+Q, the page closes: beforeunload, pagehide). Save now. With rfSetPreventQuit the system's quit is refused where it can be; quit by yourself after asking the user. */
+    RF_LIFECYCLE_ONLINE = 6, /* The network can be reached again. */
+    RF_LIFECYCLE_OFFLINE = 7, /* The network cannot be reached. */
+    RF_LIFECYCLE_MAX_ENUM = 0x7FFFFFFF
+} RfLifecycle;
 
 /* Something that happened to the app or a window. Fields not used by the type are 0. */
 typedef struct RfAppEvent {
@@ -1372,7 +1391,19 @@ typedef struct RfAppEvent {
     uint64_t request; /* The id rfShowFileDialog or rfOpenUrl gave. */
     const char* text; /* UTF-8, valid until the next rfNextAppEvent. */
     size_t textLength;
+    RfLifecycle lifecycle; /* RF_APP_EVENT_LIFECYCLE: what happened. */
 } RfAppEvent;
+
+/* Parameters for rfOpenSavedState. */
+typedef struct RfSavedStateInfo {
+    RfStructureType sType;
+    const void* pNext;
+    const char* folder; /* The app's folder in the user's settings folder ($XDG_CONFIG_HOME on Linux, %APPDATA% on Windows, ~/Library/Application Support on macOS; localStorage on the web). Empty: the id of rfCreateApp. */
+    size_t folderLength;
+    const char* path; /* A file to use instead of the settings folder (tests, portable apps). Empty: the settings folder. */
+    size_t pathLength;
+    uint32_t autosaveMs; /* 0: written only by rfSaveState. Else written this many milliseconds after the last change (a drag of a window edge writes once), and at once when a kept window is asked to close or the app is asked to quit or is frozen. */
+} RfSavedStateInfo;
 
 /* What a file dialog asks for. */
 typedef enum RfFileDialogType {
@@ -3098,6 +3129,12 @@ typedef RfResult (RF_CALL *PFN_rfSetWindowPosition)(RfWindow window, int32_t x, 
 typedef RfResult (RF_CALL *PFN_rfSetWindowVisible)(RfWindow window, RfBool32 visible);
 typedef RfResult (RF_CALL *PFN_rfFocusWindow)(RfWindow window);
 typedef RfResult (RF_CALL *PFN_rfSetWindowFullscreen)(RfWindow window, RfBool32 fullscreen);
+typedef RfResult (RF_CALL *PFN_rfSetWindowMaximized)(RfWindow window, RfBool32 maximized);
+typedef RfResult (RF_CALL *PFN_rfSetPreventQuit)(RfApp app, RfBool32 prevent);
+typedef RfResult (RF_CALL *PFN_rfOpenSavedState)(RfApp app, const RfSavedStateInfo* pInfo);
+typedef RfResult (RF_CALL *PFN_rfGetSavedValue)(RfApp app, const char* key, size_t keyLength, const char** pValue, size_t* pLength);
+typedef RfResult (RF_CALL *PFN_rfSetSavedValue)(RfApp app, const char* key, size_t keyLength, const char* value, size_t valueLength);
+typedef RfResult (RF_CALL *PFN_rfSaveState)(RfApp app);
 typedef RfResult (RF_CALL *PFN_rfSetWindowMaterial)(RfWindow window, RfWindowMaterial material);
 typedef RfResult (RF_CALL *PFN_rfSetClipboardText)(RfWindow window, const char* text, size_t textLength);
 typedef RfResult (RF_CALL *PFN_rfRequestClipboardText)(RfWindow window);
@@ -4282,6 +4319,31 @@ RF_API RfResult RF_CALL rfFocusWindow(RfWindow window);
 
 /* Fill the screen, or go back. RF_APP_EVENT_RESIZED follows. [thread: owner] */
 RF_API RfResult RF_CALL rfSetWindowFullscreen(RfWindow window, RfBool32 fullscreen);
+
+/* Make the window as large as the screen allows, with its frame, or go back to its normal size. RF_APP_EVENT_RESIZED follows. The web ignores it. [thread: owner] */
+RF_API RfResult RF_CALL rfSetWindowMaximized(RfWindow window, RfBool32 maximized);
+
+/* The app has unsaved work: when the system asks the app to quit (RF_LIFECYCLE_QUIT_REQUESTED), refuse where the system allows it (Windows: log off and shut down wait and show why; macOS: Cmd+Q and log out are cancelled; the web: the browser asks the user before the page goes). Quit by yourself after asking the user. [thread: owner] */
+RF_API RfResult RF_CALL rfSetPreventQuit(RfApp app, RfBool32 prevent);
+
+/* Read the app's saved state (window places, dock layouts, values of the app's own): a small text file in the user's settings folder, or localStorage on the web. Windows with a stateKey open where they were and are followed from then on. A missing or damaged file gives an empty state. A second call replaces the state. [thread: owner] */
+RF_API RfResult RF_CALL rfOpenSavedState(RfApp app, const RfSavedStateInfo* pInfo);
+
+/* A value of the saved state (a dock layout from rfDockSaveLayout, a setting). RF_EMPTY when there is none, or no saved state is open. Window places are under 'window.<stateKey>'. [thread: owner, read] [may return RF_EMPTY]
+ * key (in, len=keyLength)
+ * pValue (out, len=pLength, life=next)
+ * pLength (out)
+ */
+RF_API RfResult RF_CALL rfGetSavedValue(RfApp app, const char* key, size_t keyLength, const char** pValue, size_t* pLength);
+
+/* Keep a value in the saved state (written with the autosave, or by rfSaveState). RF_ERROR_INVALID_ARGUMENT when no saved state is open. [thread: owner]
+ * key (in, len=keyLength)
+ * value (in, len=valueLength)
+ */
+RF_API RfResult RF_CALL rfSetSavedValue(RfApp app, const char* key, size_t keyLength, const char* value, size_t valueLength);
+
+/* Write the saved state now, with the places of the kept windows. RF_ERROR_IO when the file cannot be written (rfGetLastError says why). [thread: owner] */
+RF_API RfResult RF_CALL rfSaveState(RfApp app);
 
 /* Ask the OS for a material behind a transparent window. The system gives the closest one it has, or none: RfWindowState.material says which. A window that is not transparent shows none. A root node with the CSS property window-material asks too; its wish goes to the window when it changes. [thread: owner] */
 RF_API RfResult RF_CALL rfSetWindowMaterial(RfWindow window, RfWindowMaterial material);
