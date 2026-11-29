@@ -1,0 +1,14 @@
+/* View transitions: the code calls ui.start_view_transition and changes
+   a class inside it. Each card has its own view-transition-name, so it
+   morphs from its old box to its new one, and the rest of the window
+   cross-fades. The parts are styled with ::view-transition-group() and
+   the others. */
+.t-view .grid { flex-direction: row; flex-wrap: wrap; gap: 10; width: 520; height: 300; position: relative }
+.t-view .card { width: 150; height: 100; border-radius: 10; padding: 12; align-items: flex-end }
+.t-view .card text { color: #ffffff; font-size: 16 }
+.t-view .a { background-color: #d9703d; view-transition-name: card-a }
+.t-view .b { background-color: #3d6fd9; view-transition-name: card-b }
+.t-view .c { background-color: #2f9a4a; view-transition-name: card-c }
+.t-view .card.open { position: absolute; left: 0; top: 0; width: 520; height: 300; border-radius: 16; z-index: 1 }
+.t-view .card.open text { font-size: 28 }
+::view-transition-group(*) { animation-duration: 400ms; animation-timing-function: cubic-bezier(0.2, 0, 0, 1) }

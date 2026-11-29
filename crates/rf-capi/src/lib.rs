@@ -2477,6 +2477,43 @@ pub unsafe extern "C" fn rfScrollIntoView(context: RfContext, node: RfNode, bloc
 }
 
 #[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfStartViewTransition(context: RfContext) -> RfResult {
+    guard(|| {
+        let (_, ui) = match unsafe { owner_ui(context) } {
+            Ok(v) => v,
+            Err(r) => return r,
+        };
+        ui.capture_view_transition();
+        RF_SUCCESS
+    })
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfSkipViewTransition(context: RfContext) -> RfResult {
+    guard(|| {
+        let (_, ui) = match unsafe { owner_ui(context) } {
+            Ok(v) => v,
+            Err(r) => return r,
+        };
+        if ui.skip_view_transition() { RF_SUCCESS } else { RF_EMPTY }
+    })
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfRemoveNode(context: RfContext, node: RfNode) -> RfResult {
+    guard(|| {
+        let (_, ui) = match unsafe { owner_ui(context) } {
+            Ok(v) => v,
+            Err(r) => return r,
+        };
+        match ui.remove(NodeId(node)) {
+            Ok(()) => RF_SUCCESS,
+            Err(_) => RF_ERROR_INVALID_HANDLE,
+        }
+    })
+}
+
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfFinishTransitions(context: RfContext, node: RfNode) -> RfResult {
     guard(|| {
         let (_, ui) = match unsafe { owner_ui(context) } {

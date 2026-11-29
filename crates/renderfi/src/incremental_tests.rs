@@ -370,8 +370,9 @@ pub(crate) fn apply(op: &Op, ui: &mut Ui, size: &mut (f32, f32), mut ids: Option
         Op::Text(n, word) => drop(ui.set(m(ui, *n)?, "text", *word)),
         Op::Destroy(n) => {
             let n = m(ui, *n)?;
+            // (with an exit motion where a rule asks for one)
             if Some(n) != ui.context().root() {
-                ui.destroy(n).unwrap();
+                ui.remove(n).unwrap();
             }
         }
         Op::Move { n, to, at } => {
@@ -460,6 +461,15 @@ pub(crate) fn sleeps(ui: &Ui, node: NodeId) -> bool {
 
 #[track_caller]
 pub(crate) fn assert_same(a: &mut Ui, b: &mut Ui, what: &str) {
+    assert_same_with(a, b, what, false);
+}
+
+/// [`assert_same`]; `sleepy`: the style of a node that sleeps in `a`
+/// (the incremental UI) is not compared, also when it is awake in `b`
+/// (for tests whose clock moves: such a node shows the values of the
+/// last time it was styled).
+#[track_caller]
+pub(crate) fn assert_same_with(a: &mut Ui, b: &mut Ui, what: &str, sleepy: bool) {
     for n in a.context().tree().iter().map(|n| n.id).collect::<Vec<_>>() {
         let (la, lb) = (a.layout(n), b.layout(n));
         // the node's type and the types above it, for the message
@@ -475,7 +485,7 @@ pub(crate) fn assert_same(a: &mut Ui, b: &mut Ui, what: &str) {
         // (a moving node that cannot be seen sleeps: it and the nodes
         // below it keep the values of the last time it was styled; the
         // full update styles them for now, and may find nothing moving)
-        if sleeps(a, n) {
+        if sleeps(a, n) || (sleepy && a.frame.is_asleep(n)) {
             continue;
         }
         assert_eq!(la.style, lb.style, "{name}: style");

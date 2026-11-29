@@ -1379,6 +1379,31 @@ without old quirks such as floats or table layout.
   `infinite`, `alternate`, `forwards`, delay, easing; run by the core, never
   by scripts); `display: block` and `display: grid`; `box-shadow`;
   `rgb()`/`rgba()`.
+- **Also now:** motion between states (animate.rs, exit.rs,
+  view_transition.rs).
+  - `@starting-style` rules get an internal pseudo-class on their subject
+    that matches only while the engine makes the starting style of one
+    node (`ElEnv::starting`). A node appears when it has no style yet, or
+    when it or a node above it was `display: none` (`NodeLayout::hidden`);
+    its transitions then start from that style. Made only for a node with
+    a transition that appears, in sheets that have such rules.
+  - `transition-behavior: allow-discrete` on `display` and `overlay`
+    (`top-layer`): the animator keeps the shown value (a hold) for the
+    delay and the duration. A node that is held does not appear again.
+  - Removed nodes: the web has no way to keep them, so renderfi adds
+    `Ui::remove` and the state `:exiting`. With a rule that reacts to it,
+    the node stays (inert) until no transition or animation moves in its
+    subtree on the clock, then it is destroyed. A node that cannot be
+    seen goes at once. Rejected: an `exit` class (it would collide with
+    the app's classes) and a timeout prop (CSS says the time).
+  - View transitions: the pictures are display lists of the subtrees;
+    the old ones go into layers with a cache key, so a GPU draws each
+    into a texture once. The parts are real nodes in the top layer, so
+    the cascade and the animator style and move them with no new code;
+    their rules (with keyframes per group) are a sheet put first in the
+    cascade. Rejected: animating the parts in code (CSS could not change
+    them) and a sheet per frame. The window (`root`) is drawn live under
+    its old picture instead of in `::view-transition-new(root)`.
 - **Also now:** boxes in text (`inline-block`, `vertical-align`; §2.5).
 - **Also now:** `transform` and `transform-origin`:
   - Functions: `translate`, `translateX`, `translateY` (px or % of the

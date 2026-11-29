@@ -142,7 +142,7 @@ fn recovery_per_declaration_and_rule() {
         vec![
             "1:6: missing value for 'color'; write 'color: <value>'",
             "1:35: expected ':' after property name 'height', found '5'",
-            "2:3: the pseudo-element '::first-line' is not supported; supported: ::before, ::after, ::marker, ::placeholder, ::selection, ::part(name); the rule was skipped",
+            "2:3: the pseudo-element '::first-line' is not supported; supported: ::before, ::after, ::marker, ::placeholder, ::selection, ::part(name), ::view-transition-old(name) and the other view transition parts; the rule was skipped",
         ]
     );
 }
@@ -153,7 +153,7 @@ fn unknown_at_rules_are_skipped() {
     assert_eq!(s.rules.len(), 1);
     assert_eq!(e.len(), 2);
     assert_eq!(e[0].pos, pos(1, 1));
-    assert_eq!(e[0].message, "unsupported at-rule '@charset' was skipped; supported: @media, @keyframes, @import, @layer, @supports, @container, @property, @font-face, @scope");
+    assert_eq!(e[0].message, "unsupported at-rule '@charset' was skipped; supported: @media, @keyframes, @import, @layer, @supports, @container, @property, @font-face, @scope, @starting-style");
     assert_eq!(e[1].pos, pos(2, 1));
     assert!(e[1].message.ends_with("there is no printing: leave it out"), "{}", e[1].message);
 }

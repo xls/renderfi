@@ -102,6 +102,10 @@ pub struct NodeLayout {
     /// The node has a place in the layout. False for a node that only has
     /// a style so far (`FrameState::layout` does not show it).
     pub(crate) placed: bool,
+    /// The node or one above it is `display: none`. A node that is not
+    /// hidden any more appears: its transitions start from its starting
+    /// style (`@starting-style`).
+    pub(crate) hidden: bool,
     /// What few nodes have (images, rich text, clips, scroll bars): kept
     /// apart, so that a plain box stays small. `None`: all of it empty.
     rare: Option<Box<Rare>>,
@@ -603,6 +607,8 @@ pub(crate) struct StyleInputs<'a> {
     pub focused: Option<NodeId>,
     /// The user asked for less motion: layout glides jump.
     pub reduced_motion: bool,
+    /// Some nodes leave with an exit motion (`:exiting`, exit.rs).
+    pub exiting: bool,
 }
 
 /// The HTML preset paints the page like a browser: the background of the
@@ -801,6 +807,9 @@ pub(crate) struct FrameState {
     pub(crate) poses: FastMap<NodeId, crate::motion::Pose>,
     /// The picture of a node dragged inside the app (dnd.rs).
     pub(crate) ghost: Option<crate::dnd::Ghost>,
+    /// A view transition: the named nodes it draws, and its pictures
+    /// (view_transition.rs). Empty nearly always.
+    pub(crate) vt: crate::view_transition::Paint,
     /// A transition is running: the next update must restyle.
     animating: bool,
     /// Every style may have changed (stylesheets): restyle all nodes.
@@ -1183,6 +1192,8 @@ struct Inherited {
     /// Why it ignores the pointer (`POINTER_NONE`, `POINTER_OFF`); 0: it does not.
     pointer: u8,
     inert: bool,
+    /// `display: none` here or above (see `NodeLayout::hidden`).
+    hidden: bool,
 }
 
 /// What the style pass does with a node (bits, see `FrameState::update`;
@@ -2612,6 +2623,9 @@ pub(crate) struct ElEnv<'a> {
     /// one); 0 while no sheet has `::before` or `::after`. Selectors do
     /// not count these nodes as children.
     pub generated: u32,
+    /// The node whose starting style is made (`@starting-style` rules
+    /// match it, see `FrameState::starting_style`); NULL nearly always.
+    pub starting: NodeId,
 }
 
 /// A node with a `container-type`: what `@container` rules ask about.
@@ -2778,6 +2792,9 @@ impl Element for El<'_> {
     }
     fn state(&self) -> u32 {
         let mut s = self.env.states.get(&self.id).copied().unwrap_or(0);
+        if self.id == self.env.starting {
+            s |= rf_markup::state::STARTING;
+        }
         if self.node().get_set(atoms::DISABLED) == Some(&Value::Bool(true)) {
             s |= rf_markup::state::DISABLED;
         }
@@ -3553,7 +3570,7 @@ impl FrameState {
     /// out at once, so that most pointer moves cost no update.
     pub(crate) fn invalidate_states(&mut self, ctx: &Context, index: &StyleIndex, states: &HashMap<NodeId, u32>, nodes: &[NodeId], bits: u32) {
         let names = self.names(ctx);
-        let env = ElEnv { type_names: &names.types, atom_names: &names.atoms, states, containers: &NO_CONTAINERS, generated: self.generated };
+        let env = ElEnv { type_names: &names.types, atom_names: &names.atoms, states, containers: &NO_CONTAINERS, generated: self.generated, starting: rf_core::NodeId::NULL };
         for &id in nodes {
             if ctx.node(id).is_some() && index.reacts_to_state(El { ctx, id, env: &env }, bits) {
                 *self.state_changes.entry(id).or_insert(0) |= bits;
@@ -3715,6 +3732,28 @@ impl FrameState {
 
     pub fn layout(&self, node: NodeId) -> Option<&NodeLayout> {
         self.layouts.get(node.index()?)?.as_ref().filter(|l| l.id == node && l.placed)
+    }
+
+    /// Something moves at `node` or inside it at `now`: a transition,
+    /// keyframes that have not ended, a layout glide (for nodes that
+    /// leave, exit.rs). Costs the moving nodes, not the subtree.
+    pub(crate) fn moves_under(&self, ctx: &Context, node: NodeId, now: f64) -> bool {
+        self.animator.active().any(|n| (n == node || is_under(ctx, n, node)) && self.animator.moves(n, now)) || (!self.glides.is_empty() && self.glides.moving().any(|n| n == node || is_under(ctx, n, node)))
+    }
+
+    /// A view transition hides or shows other nodes now: no kept piece of
+    /// the list holds (it may hold a named node, or lack one).
+    pub(crate) fn vt_changed(&mut self) {
+        self.kept.drop_all();
+        self.chunks.clear();
+        self.repaint();
+    }
+
+    /// The style of `node` (and its layout when it has one), also when it
+    /// is not placed (`display: none` here or above).
+    #[cfg(test)]
+    pub(crate) fn styled(&self, node: NodeId) -> Option<&NodeLayout> {
+        self.layouts.get(node.index()?)?.as_ref().filter(|l| l.id == node)
     }
 
     /// The CSS custom property `name` (with its `--`) in effect at `node`
@@ -3912,7 +3951,7 @@ impl FrameState {
             Some((_, below)) => below.clone(),
             None => self.vars.get(i)?.clone()?,
         };
-        Some(Inherited { text: l.style.text, vars, cursor: l.cursor, pointer: l.pointer, inert: l.inert })
+        Some(Inherited { text: l.style.text, vars, cursor: l.cursor, pointer: l.pointer, inert: l.inert, hidden: l.hidden })
     }
 
     /// Style `node` and go down from it: into a child when the node's
@@ -3946,7 +3985,7 @@ impl FrameState {
             if all_children || (!self.inheriting.is_empty() && n.children.iter().any(|c| self.inheriting.contains(c))) {
                 pass.path.push(id);
                 if pass.synced {
-                    let el = El { ctx, id, env: &ElEnv { type_names: &pass.names.types, atom_names: &pass.names.atoms, states: pass.inputs.states, containers: &self.containers, generated: self.generated } };
+                    let el = El { ctx, id, env: &ElEnv { type_names: &pass.names.types, atom_names: &pass.names.atoms, states: pass.inputs.states, containers: &self.containers, generated: self.generated, starting: rf_core::NodeId::NULL } };
                     let chain_id = match pass.last_chain {
                         (n, c) if n == id => c,
                         _ => pass.memo.chain(el, pass.chain_ids.last().copied().unwrap_or(TOP)),
@@ -3985,7 +4024,7 @@ impl FrameState {
             pass.chain_ids.pop();
             pass.filter.pop();
         }
-        let env = ElEnv { type_names: &pass.names.types, atom_names: &pass.names.atoms, states: pass.inputs.states, containers: &self.containers, generated: self.generated };
+        let env = ElEnv { type_names: &pass.names.types, atom_names: &pass.names.atoms, states: pass.inputs.states, containers: &self.containers, generated: self.generated, starting: rf_core::NodeId::NULL };
         for &a in &want[keep..] {
             let el = El { ctx, id: a, env: &env };
             let chain_id = pass.memo.chain(el, pass.chain_ids.last().copied().unwrap_or(TOP));
@@ -4006,7 +4045,7 @@ impl FrameState {
     fn mark_changes(&self, ctx: &Context, pass: &mut StylePass, root: NodeId, same_size: bool, dirty: &FastSet<NodeId>, states: &FastMap<NodeId, u32>, press: &[NodeId]) {
         use rf_core::tree::dirty::{CHILDREN, SELECTORS};
         let names = pass.names.clone();
-        let env = ElEnv { type_names: &names.types, atom_names: &names.atoms, states: pass.inputs.states, containers: &self.containers, generated: self.generated };
+        let env = ElEnv { type_names: &names.types, atom_names: &names.atoms, states: pass.inputs.states, containers: &self.containers, generated: self.generated, starting: rf_core::NodeId::NULL };
         let el = |id: NodeId| El { ctx, id, env: &env };
         let index = pass.inputs.index;
         // what each node's changes restyle
@@ -4308,7 +4347,7 @@ impl FrameState {
     /// list): it is made once and shared.
     fn cascade<'a>(&mut self, ctx: &Context, pass: &mut StylePass<'a, '_>, index: &'a StyleIndex, node: NodeId, parent_vars: &Arc<Vars>) -> Arc<Sheet> {
         pass.matched += 1;
-        let el = El { ctx, id: node, env: &ElEnv { type_names: &pass.names.types, atom_names: &pass.names.atoms, states: pass.inputs.states, containers: &self.containers, generated: self.generated } };
+        let el = El { ctx, id: node, env: &ElEnv { type_names: &pass.names.types, atom_names: &pass.names.atoms, states: pass.inputs.states, containers: &self.containers, generated: self.generated, starting: rf_core::NodeId::NULL } };
         let ty = ctx.node(node).map_or(TypeId(0), |n| n.ty);
         let filter = pass.synced.then_some(&pass.filter);
         let mut matched = std::mem::take(&mut pass.rules);
@@ -4394,6 +4433,29 @@ impl FrameState {
             self.sheet_cache_len += 1;
         }
         sheet
+    }
+
+    /// The starting style of `node`, a node that appears: its style with
+    /// the rules of `@starting-style` blocks that match it (CSS
+    /// Transitions 2). Its transitions start from there. None when no such
+    /// rule matches it. Made only for a node with a transition that
+    /// appears, in sheets that have such rules.
+    fn starting_style(&mut self, ctx: &Context, pass: &mut StylePass, node: NodeId, parent: &Inherited, sheet: Option<&Sheet>) -> Option<ComputedStyle> {
+        let index = pass.inputs.index?;
+        let env = ElEnv { type_names: &pass.names.types, atom_names: &pass.names.atoms, states: pass.inputs.states, containers: &self.containers, generated: self.generated, starting: node };
+        let el = El { ctx, id: node, env: &env };
+        let mut matched = Vec::new();
+        index.matching_into(el, pass.viewport, None, &mut matched);
+        // (the same rules as the node's own style: no starting rule matched)
+        if sheet.is_some_and(|s| s.rules.len() == matched.len() && s.rules.iter().zip(&matched).all(|(a, b)| *a == b.1)) {
+            return None;
+        }
+        let ty = ctx.node(node).map_or(TypeId(0), |n| n.ty);
+        let mut decls = Vec::new();
+        let (_, values, _) = self.cascade_values(ctx, index, &matched, &[], &parent.vars, node, ty, &mut pass.warnings, &mut decls);
+        let rem = if node == pass.root { f32::NAN } else { self.root_font };
+        let env = rf_core::LenEnv::new(0.0, rem, pass.viewport);
+        Some(style::compute_layered_own(ctx, node, &parent.text, &values, &env, &mut pass.warnings, &mut |_, _| {}))
     }
 
     /// One declaration the cascade gave `node` (of type `ty`), converted to
@@ -4486,7 +4548,7 @@ impl FrameState {
         }
         let index = pass.inputs.index?;
         let strongest: Vec<Declaration> = moving.into_iter().map(|(name, value)| Declaration { name: name.to_string(), value, important: true, pos: Default::default() }).collect();
-        let el = El { ctx, id, env: &ElEnv { type_names: &pass.names.types, atom_names: &pass.names.atoms, states: pass.inputs.states, containers: &self.containers, generated: self.generated } };
+        let el = El { ctx, id, env: &ElEnv { type_names: &pass.names.types, atom_names: &pass.names.atoms, states: pass.inputs.states, containers: &self.containers, generated: self.generated, starting: rf_core::NodeId::NULL } };
         let mut matched = Vec::new();
         index.matching_into(el, pass.viewport, None, &mut matched);
         let ty = ctx.node(id).map_or(TypeId(0), |n| n.ty);
@@ -4841,16 +4903,29 @@ impl FrameState {
         let now = pass.inputs.now;
         let (mut transform_animating, mut origin_animated, mut layout_animating) = (false, false, false);
         let no_transform = cs.paint.transform.is_none();
+        // the sheets have `@starting-style` rules (few do)
+        let starting = pass.inputs.index.is_some_and(|x| x.state_bits() & rf_markup::state::STARTING != 0);
         match &transition {
             Some(t) => {
                 let specs = self.animator.specs(t, &mut pass.warnings);
+                // A node that appears (it is new, or it or a node above it
+                // was `display: none`) has no style to start from: its
+                // starting style is that (CSS Transitions 2). A node that a
+                // transition keeps shown (`allow-discrete`) does not appear.
+                let shown_before = self.layouts[i].as_ref().or_else(|| self.before.get(i)?.as_ref()).filter(|l| l.id == id).map(|l| !l.hidden);
+                let appears = !parent.hidden && cs.layout.display != L::Display::None && shown_before != Some(true) && !self.animator.is_held(id);
+                let start = match appears && starting {
+                    true => self.starting_style(ctx, pass, id, parent, sheet.as_deref()),
+                    false => None,
+                };
+                let before = if appears { crate::animate::Before::Starting(start.as_ref()) } else { crate::animate::Before::Last };
                 // (the size in the box that `width` and `height` measure)
                 let content_box = cs.layout.content_box;
                 let last = self
                     .layout(id)
                     .or_else(|| self.before.get(i)?.as_ref().filter(|l| l.id == id && l.placed))
                     .map(|l| if content_box { (l.content.width, l.content.height) } else { (l.rect.width, l.rect.height) });
-                let r = self.animator.apply(id, Arc::make_mut(&mut cs), &specs, now, last);
+                let r = self.animator.apply(id, Arc::make_mut(&mut cs), &specs, now, last, before);
                 pass.any_running |= r.any;
                 if r.any {
                     pass.running.push(id);
@@ -4896,6 +4971,8 @@ impl FrameState {
             }
             _ => self.animator.stop_animations(id),
         }
+        // (after the transitions: one with `allow-discrete` may keep the node shown)
+        let hidden = parent.hidden || cs.layout.display == L::Display::None;
         if cs.paint.transform.as_ref().is_some_and(|t| t.preserve_3d) {
             self.spaces = true;
         }
@@ -4959,7 +5036,8 @@ impl FrameState {
             Some(Value::Atom(c)) => *c,
             _ => parent.cursor,
         };
-        let inert = parent.inert || matches!(prop(OWN_INERT), Some(Value::Bool(true)));
+        // (a node that leaves, `Ui::remove`, takes no input)
+        let inert = parent.inert || matches!(prop(OWN_INERT), Some(Value::Bool(true))) || (pass.inputs.exiting && pass.inputs.states.get(&id).is_some_and(|s| s & rf_markup::state::EXITING != 0));
         // `pointer-events` is inherited, and a node can set `auto` again;
         // `disabled` and `inert` hold for everything below
         let mut pointer = parent.pointer;
@@ -4984,10 +5062,18 @@ impl FrameState {
         // the top layer: placed against the window whatever is above it
         // (a span has no box: it cannot be in it; a node of a sandboxed
         // document cannot be in it either: it would leave the container)
-        let top = id != pass.root
+        let mut top = id != pass.root
             && matches!(prop(OWN_TOP_LAYER), Some(Value::Bool(true)))
             && !(flows(ctx, id, pass.types, cs.inline) && in_text(ctx, id, pass.types))
             && !self.in_contained(ctx, id);
+        // `transition: overlay ... allow-discrete`: a node that leaves the
+        // top layer stays there until the transition ends
+        if let Some(t) = &transition
+            && (self.animator.is_held(id) || (!top && !self.top.is_empty() && self.top.contains_key(&id)))
+        {
+            let specs = self.animator.specs(t, &mut pass.warnings);
+            top = self.animator.hold_overlay(id, &specs, self.top.contains_key(&id), top, now);
+        }
         if top {
             if cs.layout.position != L::Position::Fixed {
                 Arc::make_mut(&mut cs).layout.position = L::Position::Fixed;
@@ -5072,7 +5158,9 @@ impl FrameState {
         // what the children inherit stays the same unless one of these
         // changed (the variables are looked at below)
         let kept = match &self.layouts[i] {
-            Some(l) if l.id == id && l.style.text == text && l.cursor == cursor && l.pointer == pointer && l.inert == inert => match self.child_vars.get(&id) {
+            // (a node that appears or goes: the nodes inside appear or go
+            // too, which matters for `@starting-style` only)
+            Some(l) if l.id == id && l.style.text == text && l.cursor == cursor && l.pointer == pointer && l.inert == inert && (l.hidden == hidden || !starting) => match self.child_vars.get(&id) {
                 Some((_, below)) => Some(below.clone()),
                 None => self.vars[i].clone(),
             },
@@ -5121,6 +5209,7 @@ impl FrameState {
                 (l.inert, l.modal) = (inert, modal);
                 l.transform_animating = transform_animating;
                 l.layout_animating = layout_animating;
+                l.hidden = hidden;
                 // (what can be seen where: a transform, a clip, `visibility`, the paint order)
                 if !equal && (l.style.paint.transform != cs.paint.transform || l.style.paint.clip != cs.paint.clip || l.style.text.hidden != cs.text.hidden || (l.style.z_index, l.style.sticky) != (cs.z_index, cs.sticky)) {
                     self.style_moved = true;
@@ -5168,6 +5257,7 @@ impl FrameState {
                     transform_animating,
                     layout_animating,
                     placed: false,
+                    hidden,
                     rare: None,
                 };
                 l.edit_rare(bar == ScrollbarStyle::DEFAULT && icon.is_none(), |r| (r.bar, r.icon) = (bar, icon));
@@ -5233,7 +5323,7 @@ impl FrameState {
             self.child_vars.remove(&id);
         }
         let changed = kept.is_none_or(|v| !(Arc::ptr_eq(&v, &below) || *v == *below));
-        (Inherited { text, vars: below, cursor, pointer, inert }, changed)
+        (Inherited { text, vars: below, cursor, pointer, inert, hidden }, changed)
     }
 
     /// Frame boundary: bring styles, layout and text up to date with the
@@ -5418,7 +5508,7 @@ impl FrameState {
         if let Some(index) = inputs.index {
             pass.memo.prepare(ctx, index, pass.viewport);
         }
-        let top = Inherited { text: TextStyle::ROOT, vars: inputs.registered.top.clone(), cursor: atoms::AUTO, pointer: 0, inert: false };
+        let top = Inherited { text: TextStyle::ROOT, vars: inputs.registered.top.clone(), cursor: atoms::AUTO, pointer: 0, inert: false, hidden: false };
         if all {
             pass.marks.insert(root, MATCH_ALL);
             self.style_walk(ctx, &mut pass, root, top);
@@ -6429,12 +6519,13 @@ impl FrameState {
         drawings: &HashMap<String, crate::canvas::Prepared>,
         native: Option<crate::native::PaintHook>,
     ) -> DisplayList {
-        let (frame_list, stats) = (std::mem::take(&mut self.display_list), self.stats);
+        let (frame_list, stats, key) = (std::mem::take(&mut self.display_list), self.stats, self.paint_key);
         self.paint_root = Some(node);
         // the kept list is empty now, so this paints
         self.display_list(ctx, scroll, edit, images, drawings, native);
         self.paint_root = None;
-        self.stats = stats;
+        // (the frame's list is the one of that key)
+        (self.stats, self.paint_key) = (stats, key);
         std::mem::replace(&mut self.display_list, frame_list)
     }
 
@@ -7093,6 +7184,10 @@ impl FrameState {
                 if l.style.layout.display == L::Display::None {
                     continue;
                 }
+                // a named node of a view transition: its part draws it
+                if !self.vt.hidden.is_empty() && leave & PASS == 0 && self.paint_root != Some(id) && self.vt.hidden.contains(&id) {
+                    continue;
+                }
                 if l.is_span {
                     // a piece of text is drawn by its text node; a box in it
                     // (an icon in a link) is drawn here, in tree order
@@ -7270,6 +7365,13 @@ impl FrameState {
                     // a native widget (native.rs): its own drawing, cached per node
                     if let Some(n) = &native {
                         n.paint(&mut dl, crate::native::PaintArgs { ctx, layout: l, rect: r, off, opacity: op, scale: self.pixel_scale, cache: &self.text_cache, vars: self.vars_of(id), sheet: self.sheet_of(id), images, frame: self });
+                    }
+                    // a part of a view transition: a picture of a node
+                    if !self.vt.pictures.is_empty()
+                        && let Some(p) = self.vt.pictures.get(&id)
+                    {
+                        crate::view_transition::draw(&mut dl, p, r, op);
+                        kept.shows_outside(id);
                     }
                     if let Some(img) = l.image() {
                         let c = l.content;

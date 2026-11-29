@@ -223,6 +223,7 @@ pub fn derived_values() {
 - What is not built reads nothing and costs nothing.
 - The children are built again each time, so state inside them starts again (as in React and SwiftUI). To keep it, hide the part with a class: `class={["panel", !open && "hidden"]}` and `.hidden { display: none }`.
 - Inside a component template, the children of a `<show>` are made with the instance and are hidden while false, so a `<slot>` can be inside it.
+- The children come in with their `@starting-style` and leave with their `:exiting` motion, as with Framer Motion's `AnimatePresence` (see [Exit motion](css.md#exit-motion-of-removed-nodes)). Rows of a `<repeat>` do the same.
 
 ## Lists
 

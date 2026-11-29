@@ -254,8 +254,9 @@ impl Ui {
                 continue;
             }
             for k in gone {
+                // (with its exit motion, see `Ui::remove`)
                 for n in r.rows.remove(*k).unwrap_or_default() {
-                    let _ = self.ctx.destroy(n);
+                    let _ = self.remove(n);
                 }
             }
             // the first node of the row after the new ones, and its place
@@ -349,8 +350,9 @@ impl Ui {
             return;
         }
         if !when {
+            // (with their exit motion, see `Ui::remove`)
             for n in std::mem::take(&mut show.built) {
-                let _ = self.ctx.destroy(n);
+                let _ = self.remove(n);
             }
             return;
         }
@@ -452,8 +454,9 @@ impl Ui {
             let wanted: HashSet<&String> = keys.iter().collect();
             let gone: Vec<String> = r.rows.keys().filter(|k| !wanted.contains(k)).cloned().collect();
             for k in gone {
+                // (with its exit motion, see `Ui::remove`; not the rows a virtual list leaves out)
                 for n in r.rows.remove(&k).unwrap_or_default() {
-                    let _ = self.ctx.destroy(n);
+                    let _ = if row_height > 0.0 { self.ctx.destroy(n) } else { self.remove(n) };
                 }
             }
             // build new rows
@@ -483,6 +486,8 @@ impl Ui {
             // order children by key order (append moves a node to the end)
             let want: Vec<NodeId> = keys.iter().flat_map(|k| r.rows[k].iter().copied()).collect();
             let have = self.ctx.node(r.node).map(|n| n.children.clone()).unwrap_or_default();
+            // (rows that leave keep their place among the others)
+            let want = self.order_with_leaving(&have, want);
             if have != want {
                 for n in want {
                     let _ = self.ctx.append_child(r.node, n);

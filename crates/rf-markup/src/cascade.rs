@@ -156,6 +156,8 @@ pub(crate) fn state_bit(p: &PseudoClass) -> u32 {
         PseudoClass::Enabled => state::DISABLED,
         PseudoClass::ReadWrite | PseudoClass::ReadOnly => state::READ_WRITE,
         PseudoClass::Target => state::TARGET,
+        PseudoClass::Exiting => state::EXITING,
+        PseudoClass::Starting => state::STARTING,
         // the states the selectors inside read on this same element
         PseudoClass::Not(list) | PseudoClass::Is(list) | PseudoClass::Where(list) => same_element_bits(list.iter()),
         PseudoClass::Nth(n) => same_element_bits(n.of.iter().flatten()),

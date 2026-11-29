@@ -766,6 +766,9 @@ struct RfNodeCreateInfo size=136 align=8
   userData offset=128 size=8
 fn rfCreateNode(RfContext, const RfNodeCreateInfo*, RfNode*) -> RfResult
 fn rfDestroyNode(RfContext, RfNode) -> RfResult
+fn rfRemoveNode(RfContext, RfNode) -> RfResult
+fn rfStartViewTransition(RfContext) -> RfResult
+fn rfSkipViewTransition(RfContext) -> RfResult
 fn rfAppendChild(RfContext, RfNode, RfNode) -> RfResult
 fn rfInsertChild(RfContext, RfNode, uint32_t, RfNode) -> RfResult
 fn rfDetachNode(RfContext, RfNode) -> RfResult
