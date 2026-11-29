@@ -609,7 +609,7 @@ Text selection is opt-in: plain text can be selected with the mouse and copied (
 - buttons: `button`, `dialog-button`, `toast-action`, `search-clear`, `password-toggle`, `crumb`, `crumb-more`, `carousel-arrow`, `carousel-dots`;
 - controls with their labels: `select`, `checkbox`, `toggle`, `radio`, `segmented`, `slider`, `number-field` (unless `readonly`), `color-picker`, `time-picker`;
 - menus and popups: `menu-bar`, `menu`, `menu-item`, `context-menu`, `popup`, `tooltip`;
-- strips, bars and headers: `tab-strip`, `toolbar`, `accordion-header`, `prop-category`, the group rows of a property grid, `dialog-header` (the title bar), `dock-tabs`, `dock-handle` (the splitters), `time-ruler`, `timeline`;
+- strips, bars and headers: `tab-strip`, `toolbar`, `accordion-header`, `prop-category`, the group rows of a property grid, `dialog-header` (the title bar), `dock-tabs`, `dock-handle` (the splitters), `time-ruler`;
 - rows that a press selects: `tree-row`, `tree-columns`;
 - the calendar: `calendar-day`, `calendar-nav`, `calendar-today`.
 
@@ -648,47 +648,6 @@ pub fn set_frame(ui: &mut Ui, frame: f64) {
     ui.set(ruler, "value", frame).unwrap();
 }
 ```
-
-## timeline
-
-A whole timeline editor in the style of After Effects and Final Cut Pro, from the crate `rf-timeline`: layers with keyframes, a graph editor with bezier handles, audio clips with waveforms and video clips with film strips. It is built on rf-widgets (`select`, `number-field`, `checkbox`, `slider`, `time-ruler`, context menus) and on `canvas` and `image` nodes.
-
-```html
-<timeline id="timeline" style="width: 900; height: 300"/>
-```
-
-The node is empty in markup. `TimelineView::new` fills it and shows a `Timeline` (the data: tracks, properties, keyframes; it has no UI types):
-
-```text
-let mut widgets = Widgets::install(&mut ui, &WidgetsInfo::default())?;
-rf_timeline::register(&mut ui)?;                              // the node types and icons
-ui.set_stylesheet("timeline", rf_timeline::STYLE)?;           // after the widgets' style
-let mut model = rf_timeline::demo::timeline();                // or your own Timeline
-let node = ui.find("timeline").unwrap();
-let mut timeline = TimelineView::new(&mut ui, &widgets, node, &model)?;
-// events: instead of widgets.input
-for action in timeline.input(&mut ui, &mut widgets, &mut model, event) { /* the app's own actions */ }
-for e in timeline.take_events() { /* Event::Playhead(frame), KeysChanged, SelectionChanged, ... */ }
-// once per frame, after ui.update and widgets.frame
-timeline.frame(&mut ui, &widgets, &mut model);              // waveforms, film strips, curves; scrolls while dragging
-```
-
-- The view changes the model itself and tells the app with events. After the app changed the model, call `timeline.sync`; for a new playhead frame only (playback) the much cheaper `timeline.set_playhead`.
-- Undo: every change (keys, handles, interpolation, values, clips, the work area, markers, switches, parents) also comes as one `Event::Edit` (one per drag, sent when it ends). Keep it on your undo stack; `edit.revert(&mut model)` and `edit.apply(&mut model)`, then `timeline.sync`. Its `key` is a language key (`timeline.undo.move-keyframes`; all are in `rf_timeline::edit::LABELS` with English text). For rf-app-kit's `UndoStack` wrap it in a small command type (see `rf_timeline::edit` and apps/modeler/src/history.rs).
-- Graph editor: the button at its top right switches between the value graph (bezier handles) and the speed graph (speed and influence of each key side, as in After Effects). On continuous keys, and on easy ease and auto bezier keys, the two handles stay on one line; Alt while dragging breaks the tangent. Each value of a property (x, y) has its own handle time.
-- Dragging keys, a clip, the work area, a marker or the playhead past the left or right edge scrolls the view, faster the further out the pointer is (that is why `frame` takes the model).
-- Switches: the shy switch of a layer and the "hide shy layers" tool hide shy layers from the list; frame blending and motion blur are flags of the model (`Event::SwitchChanged`); drag from a layer's pick whip (the spiral) onto another layer to make it the parent.
-- `Property::evaluate(frame)` gives the values of an animated property; `TimeAxis` is the zoom and pan math without UI types.
-- Mouse and keys: drag in the ruler to scrub; click keys (Shift or Ctrl adds), drag a box around them, drag them (they snap to frames, the playhead and markers); right-click a key for its interpolation; F9 easy ease; Delete; Ctrl+wheel zooms at the pointer, the wheel pans; J and K jump to the previous and next key.
-
-| type | what |
-|---|---|
-| `timeline` | the editor; `TimelineView::new` fills it |
-| `tl-key` | a keyframe in a lane (an `svg`; its icon shows the interpolation); `checked` when selected |
-| `tl-graph-key` | a keyframe on a curve of the graph editor; `checked` when selected |
-| `tl-graph-handle` | the end of a bezier handle in the graph editor |
-
-Everything else is boxes with `tl-` classes (`tl-row`, `tl-lane`, `tl-bar`, `tl-clip`, `tl-wave`, `tl-playhead`, `tl-shy`, `tl-whip`, the row the pick whip points at gets `tl-whip-target`, ...); see `crates/rf-timeline/src/timeline.css`. Theme variables (all with fallbacks to the widget ones): `--tl-row`, `--tl-line`, `--tl-header`, `--tl-accent`, `--tl-key`, `--tl-value`, `--tl-lane`, `--tl-grid`, `--tl-curve-x`, `--tl-whip-target` ... The colors of what is drawn in code (curves, grid) are the `color` of the nodes `tl-c-grid`, `tl-c-axis`, `tl-c-curve-0` to `tl-c-curve-5`.
 
 ## tree-view
 

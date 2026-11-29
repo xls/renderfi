@@ -124,7 +124,7 @@ Every widget is styled with CSS only and comes in three built-in skins
 | Forms | button, text field, text area, search and password fields, select, combo box, checkbox, toggle, radio, segmented control, slider, number field |
 | Layout | tabs, toolbar, accordion, breadcrumbs, docking (splits, tab groups, drag to dock, save and restore), carousel |
 | Data | tree view, data grid (widgets in cells, fast with a million rows), property grid |
-| Editors | code editor (syntax highlighting, folding, multiple carets, minimap, language servers), node graph, timeline editor (keyframes, graph editor) |
+| Editors | code editor (syntax highlighting, folding, multiple carets, minimap, language servers), node graph |
 | Content | charts (line, area, bar, scatter, pie, sparkline), Markdown viewer, math |
 | Pickers | colour, date and time pickers |
 | Overlays | menus, tooltips, dialogs, toasts, progress, spinner |
@@ -162,7 +162,7 @@ features leave out what an app does not use
 | Crate | What it is |
 |---|---|
 | `rf-widgets` | the widgets above, in feature groups |
-| `rf-charts`, `rf-markdown`, `rf-math`, `rf-timeline` | charts, Markdown, math typesetting, a timeline editor |
+| `rf-charts`, `rf-markdown`, `rf-math` | charts, Markdown, math typesetting |
 | `rf-image` | own image decoders (PNG, JPEG, WebP, GIF, TIFF, BMP, ICO, TGA, QOI, PSD, HDR, DDS) and a thumbnail pipeline that decodes at the size on screen |
 | `rf-lsp`, `rf-syntax` | a language server client and syntax highlighting for the code editor |
 | `rf-term` | terminal emulation (used by the `vterm` app) |

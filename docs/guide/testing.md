@@ -201,7 +201,7 @@ fn the_counter_counts() {
 }
 ```
 
-`Widgets` and `Dock` are drivers already, and two drivers make one as a tuple: `TestApp<(Widgets, Dock)>`. The modeler's driver (`crates/renderfi/tests/common/modeler_app.rs`) adds the timeline; `crates/renderfi/tests/modeler.rs` uses it to open a menu, type into a number field and drag a panel tab.
+`Widgets` and `Dock` are drivers already, and two drivers make one as a tuple: `TestApp<(Widgets, Dock)>`. The modeler's driver (`apps/modeler/tests/app/mod.rs`) adds the timeline; `apps/modeler/tests/smoke.rs` uses it to open a menu, type into a number field and drag a panel tab.
 
 ## Recording a test
 
