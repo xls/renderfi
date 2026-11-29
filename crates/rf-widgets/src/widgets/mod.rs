@@ -1476,7 +1476,10 @@ impl Widgets {
         changed |= self.edit_ended(ui);
         changed |= self.rename_ended(ui);
         changed |= self.field_ended(ui);
+        // (a push drawer that was measured: lay out again for its slide)
+        let v = ui.context().paint_version();
         changed |= self.dialogs_frame(ui);
+        moved |= ui.context().paint_version() != v;
         changed |= self.toasts_frame(ui);
         changed |= self.grid_frame(ui); // data-grid
         #[cfg(feature = "code-editor")]
