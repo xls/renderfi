@@ -1,5 +1,5 @@
 //! rf-gen: spec/renderfi.rfspec -> C header, Rust FFI types, reflection tables, JSON schema,
-//! bindings (C++, Python, Swift, AngelScript) and the ABI manifest; and the
+//! bindings (C++, Python, Swift, AngelScript, QuickJS with TypeScript declarations) and the ABI manifest; and the
 //! headers, bindings and tables of plugins.
 //!
 //!   cargo run -p rf-gen            regenerate all outputs
@@ -25,6 +25,7 @@ mod emit_c;
 mod emit_cpp;
 mod emit_json;
 mod emit_python;
+mod emit_quickjs;
 mod emit_rust;
 mod emit_swift;
 mod marks;
@@ -135,6 +136,7 @@ fn plugin_mode(root: &Path, spec: &spec::Spec, args: &[String]) -> Result<Option
                 merged = p.merged;
             }
             let script = emit_angelscript::generate(&merged);
+            let js = emit_quickjs::generate(&merged);
             Ok(Some(vec![
                 (dir.join("renderfi/renderfi.h"), emit_c::header(&merged)),
                 (dir.join("renderfi/renderfi.hpp"), emit_cpp::header(&merged)),
@@ -143,6 +145,9 @@ fn plugin_mode(root: &Path, spec: &spec::Spec, args: &[String]) -> Result<Option
                 (dir.join("renderfi_as.h"), script.header),
                 (dir.join("renderfi_as.cpp"), script.source),
                 (dir.join("as.predefined"), script.predefined),
+                (dir.join("renderfi_qjs.h"), js.header),
+                (dir.join("renderfi_qjs.cpp"), js.source),
+                (dir.join("renderfi.d.ts"), js.dts),
             ]))
         }
         _ => {
@@ -274,6 +279,7 @@ fn load_spec(root: &Path) -> Result<spec::Spec, String> {
 
 fn outputs(root: &Path, spec: &spec::Spec) -> Result<Vec<(PathBuf, String)>, String> {
     let script = emit_angelscript::generate(spec);
+    let js = emit_quickjs::generate(spec);
     Ok(vec![
         (root.join("include/renderfi/renderfi.h"), emit_c::header(spec)),
         (root.join("include/renderfi/renderfi.hpp"), emit_cpp::header(spec)),
@@ -286,6 +292,9 @@ fn outputs(root: &Path, spec: &spec::Spec) -> Result<Vec<(PathBuf, String)>, Str
         (root.join("bindings/angelscript/renderfi_as.h"), script.header),
         (root.join("bindings/angelscript/renderfi_as.cpp"), script.source),
         (root.join("bindings/angelscript/as.predefined"), script.predefined),
+        (root.join("bindings/quickjs/renderfi_qjs.h"), js.header),
+        (root.join("bindings/quickjs/renderfi_qjs.cpp"), js.source),
+        (root.join("bindings/quickjs/renderfi.d.ts"), js.dts),
         (root.join(ABI_PATH), abi::manifest(spec)),
         (root.join("crates/rf-capi/tests/abi_check.c"), abi::c_check(spec)),
         (root.join("include/renderfi/renderfi_plugin.h"), plugin::dispatch_header(spec)),
