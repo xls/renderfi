@@ -3601,6 +3601,18 @@ impl Adapter<'_> {
     /// `measure` for a text node.
     fn measure_text(&self, node: NodeId, known: L::Size<Option<f32>>, available: L::Size<L::AvailableSpace>, set: FontSet, ts: &TextStyle) -> Option<L::Size<f32>> {
         let p = self.pieces(node);
+        // `field-sizing: content`: the field is as large as its text (or its
+        // placeholder), with room for the caret; an input keeps one line
+        if ts.bits & TextStyle::FIELD_CONTENT != 0 && is_kind(self.ctx, node, self.types.input) {
+            let one_line = !is_kind(self.ctx, node, self.types.textarea);
+            let max = if one_line { None } else { known.width.or(match available.width {
+                L::AvailableSpace::Definite(w) => Some(w),
+                _ => None,
+            }) };
+            let tl = self.paragraph(&set, &p, ts, Widths::wrap(max.map(|w| (w - 1.0).max(1.0))));
+            let (w, h) = ((tl.width + 1.0).ceil(), tl.height.ceil());
+            return Some(L::Size { width: known.width.unwrap_or(w), height: known.height.unwrap_or(h) });
+        }
         if is_kind(self.ctx, node, self.types.input) {
             // an input does not grow with its text either (it scrolls), as
             // in CSS: 10 em wide whatever is typed, one line high. Else a
@@ -5630,7 +5642,9 @@ impl FrameState {
             }
         }
         // `scrollbar-gutter`: the room of the bar is padding, so content never lies under it
-        if cs.scroll.gutter != style::Gutter::Auto && cs.layout.overflow == L::Overflow::Scroll {
+        // (also with `overflow: hidden`, not with `clip`)
+        let bars = cs.layout.overflow == L::Overflow::Scroll || (cs.layout.overflow == L::Overflow::Hidden && cs.scroll.axes & style::ScrollStyle::CLIPPED == 0);
+        if cs.scroll.gutter != style::Gutter::Auto && bars {
             let t = bar.strip();
             if t > 0.0 {
                 let more = |d: L::Dimension| match d {
@@ -7026,7 +7040,13 @@ impl FrameState {
     /// Largest scroll offset of a scroll container (0 when content fits).
     pub fn max_scroll(&self, node: NodeId) -> (f32, f32) {
         match self.layout(node) {
-            Some(l) => ((l.content_size.0 - l.rect.width).max(0.0), (l.content_size.1 - l.rect.height).max(0.0)),
+            Some(l) => {
+                // (an axis with `overflow: hidden` in a box that scrolls: not along it)
+                let fixed = |bit: u8| l.style.scroll.axes & bit != 0;
+                let x = if fixed(style::ScrollStyle::FIXED_X) { 0.0 } else { (l.content_size.0 - l.rect.width).max(0.0) };
+                let y = if fixed(style::ScrollStyle::FIXED_Y) { 0.0 } else { (l.content_size.1 - l.rect.height).max(0.0) };
+                (x, y)
+            }
             None => (0.0, 0.0),
         }
     }
@@ -8163,6 +8183,11 @@ impl FrameState {
                     }
                 }
                 let mut child_off = off;
+                // a clip along one axis, or one with a margin (`overflow-clip-margin`)
+                if !ps.clip && let Some(c) = axis_clip(l, &r) {
+                    dl.push_clip(c, 0.0);
+                    leave |= POP_CLIP;
+                }
                 if ps.clip {
                     // (corners that differ: a layer with the shape as its mask)
                     let (clip, radii) = crate::deco::child_clip(ps, &r);
@@ -8725,6 +8750,11 @@ impl FrameState {
         if l.style.paint.clip && !inside {
             return None;
         }
+        if let Some(c) = axis_clip(l, &r)
+            && !(x >= c.x && y >= c.y && x < c.x + c.width && y < c.y + c.height)
+        {
+            return None;
+        }
         // outside the node's `clip-path` nothing of it is drawn or hit
         if let Some(shape) = l.style.paint.effects.as_deref().and_then(|e| e.clip_path.as_ref())
             && !shape.contains(r.width, r.height, x - r.x, y - r.y)
@@ -8981,4 +9011,22 @@ fn column_rule(dl: &mut DisplayList, x: f32, y: f32, w: f32, h: f32, color: u32,
         }
         _ => dl.rect(Rect::new(x, y, w, h), 0.0, Fill::Solid(color)),
     }
+}
+
+/// The clip of a node that clips along one axis only (`overflow-x: clip`
+/// with `overflow-y: visible`), or with a margin (`overflow-clip-margin`):
+/// its padding box grown by the margin, and endless along an axis that
+/// does not clip. `None` for every other node.
+fn axis_clip(l: &NodeLayout, r: &Rect) -> Option<Rect> {
+    let sc = &l.style.scroll;
+    let (cx, cy) = (sc.axes & style::ScrollStyle::CLIP_X != 0, sc.axes & style::ScrollStyle::CLIP_Y != 0);
+    if !cx && !cy {
+        return None;
+    }
+    let (pb, _) = crate::deco::child_clip(&l.style.paint, r);
+    let m = sc.clip_margin;
+    const FAR: f32 = 1.0e7;
+    let (x, w) = if cx { (pb.x - m, pb.width + 2.0 * m) } else { (-FAR, 2.0 * FAR) };
+    let (y, h) = if cy { (pb.y - m, pb.height + 2.0 * m) } else { (-FAR, 2.0 * FAR) };
+    Some(Rect::new(x, y, w, h))
 }

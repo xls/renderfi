@@ -304,6 +304,9 @@ Values that are not valid for the property are a warning: `CSS: width: 2em: expe
 | `justify-items` | `stretch`, `flex-start`, `flex-end`, `center` | `stretch` |
 | `justify-self` | `auto`, `stretch`, `flex-start`, `flex-end`, `center` | `auto` |
 | `overflow`, `overflow-x`, `overflow-y` | `visible`, `hidden`, `scroll`, `auto`, `clip` | `visible` |
+| `overflow-clip-margin` | a length, after `padding-box`, `border-box` or `content-box`: how far `clip` still draws outside the box (see [Position and stacking](#position-and-stacking)) | `0px` |
+| `field-sizing` | `fixed`, `content`: an `input` or `textarea` as large as its text (see [Sizes](#sizes)) | `fixed` |
+| `interpolate-size` | `numeric-only`, `allow-keywords`: read; sizes animate to and from `auto` in any case | `numeric-only` |
 | `vertical-align` | `baseline`, `middle`, `top`, `bottom`, `sub`, `super`, `text-top`, `text-bottom`, a length or a percentage of the line height (for a box or a span inside a `text`; see [Text extras](#text-extras)) | `baseline` |
 
 ### Paint
@@ -993,6 +996,16 @@ The number is the `list-item` counter (see [Counters](#counters)): every list it
 
 ### Sizes
 
+`field-sizing: content` makes an `input` or a `textarea` as large as its text (or its placeholder, when it is empty), within its `min-` and `max-` sizes: an input is one line as wide as its text, a textarea gets as many lines as its text needs. It grows while the user types. The default, `fixed`, keeps an input 10em wide.
+
+`calc-size(basis, size)` is read: the basis (`auto`, `min-content`, `max-content`, `fit-content` or a length), with `size` in the expression standing for it: `calc-size(80px, size + 20px)` is 100px. With a keyword basis the expression counts as `size` (`calc-size(auto, size + 20px)` is `auto`). `interpolate-size: allow-keywords` is read too; renderfi animates to and from `auto` and the content sizes without it (see [Transitions](#transitions)).
+
+```css
+.search { field-sizing: content; min-width: 8em; max-width: 30em }
+.note { field-sizing: content; min-height: 3lh }
+.panel { interpolate-size: allow-keywords; height: calc-size(auto, size); transition: height 0.2s }
+```
+
 `box-sizing: content-box` makes `width`, `height`, their `min-` and `max-` forms and `flex-basis` the size of the content box: padding and border come on top. The default is `border-box` (see [Value forms](#value-forms)).
 
 `aspect-ratio: 16 / 9` (or one number, width divided by height) gives the other size of a box that has one size set and the other `auto`. It works in flex, block and grid layout and for absolute boxes, and stays inside `min-` and `max-` sizes. The ratio is that of the border box, also with `content-box`. An `image` or `svg` keeps the ratio of its picture unless the property is set.
@@ -1108,7 +1121,10 @@ Where this is not the web's rule:
 
 `visibility: hidden` (and `collapse`) keeps the node's box but draws nothing of it and gives it no pointer input, no place in the Tab order and no accessible node. It is inherited; a child with `visibility: visible` shows again.
 
-`overflow: auto` is `scroll`: the scroll bar lies over the content and shows only when there is more than fits, so the two look the same. `overflow: clip` is `hidden`: both cut the content, and the wheel does not scroll them.
+`overflow: auto` is `scroll`: the scroll bar lies over the content and shows only when there is more than fits, so the two look the same. `overflow: clip` and `hidden` both cut the content, and the wheel does not scroll them.
+
+Each axis has its own value, as on the web. `overflow-x: hidden; overflow-y: auto` scrolls up and down only. `visible` next to `hidden`, `scroll` or `auto` is `auto`, and `clip` next to them is `hidden`. `overflow-x: clip; overflow-y: visible` cuts only along x: the content shows above and below the box. `overflow-clip-margin: 8px` (or `border-box 4px`, `content-box 2px`) lets `overflow: clip` draw that far outside the box. `scrollbar-gutter: stable` keeps room for the bar with `hidden`, `scroll` and `auto`, not with `clip`.
+For the layout a box has one mode, the stronger of the two axes, so a box with `clip` in both axes counts as `hidden` there (its margins do not collapse with its children's, its automatic minimum size is 0).
 A scroll container scrolls to all of its content, also to what sticks out of a child below it (a box stretched to the height of a row, with taller content in it, say), as on the web. What a box with `overflow: hidden` (or `clip`, or `scroll`) cuts off does not count for the containers above it.
 
 ```css

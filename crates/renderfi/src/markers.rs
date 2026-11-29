@@ -119,12 +119,27 @@ impl Ui {
             if self.ctx.node(li).is_none_or(|n| n.parent.is_none()) {
                 continue;
             }
+            // an item in a hidden part of the tree is no list item (it is
+            // not styled there): it has no marker and counts for nothing
+            if !self.shown(li) {
+                self.markers.items.remove(&li);
+                self.counters.set_user(li, crate::counters::user::LIST_ITEM, false);
+                if let Some(m) = self.find_marker(li) {
+                    changed |= self.ctx.destroy(m).is_ok();
+                }
+                continue;
+            }
             let want = self.marker_want(li);
             // (a text holds no boxes outside its lines: its marker is its first word)
             let inside = self.is_text(li) || self.inherited_value(li, atoms::LIST_STYLE_POSITION).is_some_and(|v| self.word(&v).as_deref() == Some("inside"));
             changed |= self.set_list_marker(li, want, inside).unwrap_or(false);
         }
         changed
+    }
+
+    /// The node and the nodes above it are laid out and not `display: none`.
+    fn shown(&self, node: NodeId) -> bool {
+        std::iter::successors(Some(node), |&n| self.ctx.node(n).and_then(|x| x.parent)).all(|n| self.frame.layout(n).is_some_and(|l| l.style.layout.display != rf_layout::Display::None))
     }
 
     /// The value of inherited property `prop` at `node`: declared on it or

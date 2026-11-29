@@ -716,3 +716,34 @@ fn column_rule_styles_on_the_cpu_and_the_gpu() {
         }
     }
 }
+
+/// `overflow-x: clip` with `overflow-y: visible` cuts along x only, and
+/// `overflow-clip-margin` draws that far outside the box: on the CPU the
+/// green child shows below the first box but not right of it, and 6 px
+/// around the second; the GPU draws what the CPU draws.
+#[test]
+fn axis_clips_and_clip_margins_on_the_cpu_and_the_gpu() {
+    let mut gpu = renderer();
+    let markup = r#"<box style="width: 300; height: 200; background-color: #ffffff; padding: 20; gap: 60">
+      <box style="width: 60; height: 40; overflow-x: clip; overflow-y: visible"><box style="width: 120; height: 120; flex-shrink: 0; background-color: #00c000"/></box>
+      <box style="width: 60; height: 40; overflow: clip; overflow-clip-margin: 6px"><box style="width: 120; height: 120; flex-shrink: 0; background-color: #00c000"/></box>
+    </box>"#;
+    let mut ui = renderfi::Ui::with_threads(1);
+    let root = ui.load_markup(markup).unwrap();
+    ui.set_root(root).unwrap();
+    ui.update(300.0, 200.0);
+    let (dl, fonts) = ui.prepare_frame(300.0, 200.0);
+    for scale in [1.0, 1.5] {
+        let (w, h) = ((300.0 * scale) as u32, (200.0 * scale) as u32);
+        let mut cpu = Surface::new(w, h);
+        rf_render::FatmapRenderer::new(0).render(dl, fonts, &mut cpu, scale, 0xFF00_0000);
+        let at = |x: f32, y: f32| cpu.pixel((x * scale) as u32, (y * scale) as u32) & 0xFF_FFFF;
+        // first box: 20..80 x 20..60; below it the child shows, right of it not
+        assert_eq!((at(50.0, 100.0), at(90.0, 30.0)), (0x00_C000, 0xFF_FFFF), "scale {scale}");
+        // second box: 140..200 x 20..60, with 6 px more around it
+        assert_eq!((at(203.0, 30.0), at(209.0, 30.0), at(170.0, 63.0), at(170.0, 69.0)), (0x00_C000, 0xFF_FFFF, 0x00_C000, 0xFF_FFFF), "scale {scale}");
+        if let Some(gpu) = gpu.as_mut() {
+            compare(gpu, &format!("axis-clips-{scale}"), dl, fonts, w, h, scale, SHAPES);
+        }
+    }
+}

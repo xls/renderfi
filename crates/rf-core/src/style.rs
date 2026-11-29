@@ -1293,6 +1293,27 @@ pub struct ScrollStyle {
     pub touch: TouchAction,
     /// `scrollbar-gutter`: room kept for the scroll bar.
     pub gutter: Gutter,
+    /// The overflow of each axis, as bits ([`ScrollStyle::CLIP_X`] ...):
+    /// what the one mode of the layout does not say.
+    pub axes: u8,
+    /// `overflow-clip-margin` in px, from the padding box.
+    pub clip_margin: f32,
+}
+
+impl ScrollStyle {
+    /// The paint clips the x axis only, the node's own clip (`clip`) is
+    /// off: `overflow-x: clip` with `overflow-y: visible`, or a clip with
+    /// a margin.
+    pub const CLIP_X: u8 = 1;
+    /// The same for the y axis.
+    pub const CLIP_Y: u8 = 2;
+    /// `overflow-x: hidden` (or clip) in a box that scrolls: the user does
+    /// not scroll along x.
+    pub const FIXED_X: u8 = 4;
+    /// The same for the y axis.
+    pub const FIXED_Y: u8 = 8;
+    /// Both axes are `clip`: the box clips, but scrolls never (no gutter).
+    pub const CLIPPED: u8 = 16;
 }
 
 /// `scrollbar-width`: the thickness of the built-in scroll bars.
@@ -1556,6 +1577,36 @@ fn parsed<T: Default>(value: Option<Value>, parse: fn(&str) -> Result<T, String>
 /// transform later (an animation) reads it with this.
 pub fn transform_origin(value: Option<Value>, warnings: &mut Vec<String>) -> TransformOrigin {
     parsed(value, TransformOrigin::parse, warnings)
+}
+
+/// The kind of an `overflow` value: 0 visible, 1 clip, 2 hidden, 3 scroll or auto.
+fn overflow_kind(x: Atom) -> u8 {
+    match x {
+        a::CLIP => 1,
+        a::HIDDEN => 2,
+        a::SCROLL | a::AUTO => 3,
+        _ => 0,
+    }
+}
+
+/// `overflow-clip-margin`: px, after an optional box keyword, measured
+/// from the padding box (`border-box` adds the border, `content-box`
+/// takes the padding off).
+fn clip_margin(value: &str, s: &L::Style, env: &LenEnv) -> f32 {
+    let mut px = 0.0;
+    let mut from = 0.0;
+    for word in value.split_ascii_whitespace() {
+        match word {
+            "padding-box" => {}
+            "border-box" => from = s.border.top.max(0.0),
+            "content-box" => from = -match s.padding.top {
+                L::Dimension::Px(p) => p,
+                _ => 0.0,
+            },
+            w => px = Length::parse(w).and_then(|l| l.resolve_px(env)).unwrap_or(0.0).max(0.0),
+        }
+    }
+    px + from
 }
 
 fn overflow(x: Atom) -> L::Overflow {
@@ -1886,8 +1937,11 @@ impl TextStyle {
     pub const NO_KERNING: u32 = 1 << 20;
     /// text-underline-position: under.
     pub const UNDERLINE_UNDER: u32 = 1 << 21;
+    /// `field-sizing: content`: an input or textarea is as large as its
+    /// text. Not inherited.
+    pub const FIELD_CONTENT: u32 = 1 << 22;
     /// The bits that change how text is laid out (the others only how it is drawn).
-    pub const LAYOUT_BITS: u32 = Self::TRANSFORM | Self::BREAK_ALL | Self::KEEP_ALL | Self::KEEP_WORDS | Self::BREAK_SPACES | Self::TABULAR | Self::ELLIPSIS | Self::INDENT_PERCENT | Self::CAPS | Self::NO_KERNING;
+    pub const LAYOUT_BITS: u32 = Self::TRANSFORM | Self::BREAK_ALL | Self::KEEP_ALL | Self::KEEP_WORDS | Self::BREAK_SPACES | Self::TABULAR | Self::ELLIPSIS | Self::INDENT_PERCENT | Self::CAPS | Self::NO_KERNING | Self::FIELD_CONTENT;
 
     /// font-variant-caps as its number (see [`TextStyle::CAPS_SHIFT`]).
     pub fn caps(&self) -> u8 {
@@ -2045,7 +2099,7 @@ pub fn compute_layered_split(ctx: &Context, node: NodeId, parent_text: &TextStyl
         None => blank(*parent_text),
     };
     cs.text.bidi = UnicodeBidi::Normal;
-    cs.text.bits &= !(TextStyle::ELLIPSIS | TextStyle::BARE);
+    cs.text.bits &= !(TextStyle::ELLIPSIS | TextStyle::BARE | TextStyle::FIELD_CONTENT);
     cs.text.rise = 0.0;
     // (line-clamp is not inherited)
     if cs.text.rare != 0 && cs.text.rare().line_clamp != 0 {
@@ -2305,6 +2359,9 @@ struct Late<'v> {
     scroll_logical: Option<Box<[Option<f32>; 4]>>,
     /// `overflow-x` and `overflow-y`, where set after `overflow`.
     overflow: (Option<L::Overflow>, Option<L::Overflow>),
+    /// The overflow kinds of `overflow`, `overflow-x` and `overflow-y` (see `overflow_kind`).
+    overflow_kinds: (Option<u8>, Option<u8>, Option<u8>),
+    clip_margin: Option<&'v Value>,
     /// A column gap was declared (else it is 1em between columns).
     gap_set: bool,
     /// `column-rule-width` (default 3), `-style` is a line, `-color`
@@ -2594,9 +2651,19 @@ fn apply<'v>(ctx: &Context, cs: &mut ComputedStyle, late: &mut Late<'v>, env: &L
         a::OVERFLOW => {
             s.overflow = overflow(atom(v()));
             late.overflow = (None, None);
+            late.overflow_kinds = (Some(overflow_kind(atom(v()))), None, None);
         }
-        a::OVERFLOW_X => late.overflow.0 = Some(overflow(atom(v()))),
-        a::OVERFLOW_Y => late.overflow.1 = Some(overflow(atom(v()))),
+        a::OVERFLOW_X => {
+            late.overflow.0 = Some(overflow(atom(v())));
+            late.overflow_kinds.1 = Some(overflow_kind(atom(v())));
+        }
+        a::OVERFLOW_Y => {
+            late.overflow.1 = Some(overflow(atom(v())));
+            late.overflow_kinds.2 = Some(overflow_kind(atom(v())));
+        }
+        a::OVERFLOW_CLIP_MARGIN => late.clip_margin = Some(value),
+        a::FIELD_SIZING => cs.text.set_bits(TextStyle::FIELD_CONTENT, if atom(v()) == a::CONTENT { TextStyle::FIELD_CONTENT } else { 0 }),
+        a::INTERPOLATE_SIZE => {}
         a::TRANSFORM => late.transform = Some(value),
         a::OBJECT_FIT | a::OBJECT_POSITION => object_property(cs, late, name, value),
         a::IMAGE_RENDERING => {
@@ -3156,12 +3223,53 @@ fn finish(cs: &mut ComputedStyle, mut late: Late, env: &LenEnv, warnings: &mut V
         let (x, y) = (x.unwrap_or(s.overflow), y.unwrap_or(s.overflow));
         s.overflow = if rank(x) >= rank(y) { x } else { y };
     }
+    // what each axis does (CSS: visible or clip next to a scrolling axis
+    // is auto or hidden)
+    cs.scroll.axes = 0;
+    cs.scroll.clip_margin = 0.0;
+    if let (whole, kx, ky) = late.overflow_kinds
+        && (whole.is_some() || kx.is_some() || ky.is_some())
+    {
+        let base = whole.unwrap_or(match s.overflow {
+            L::Overflow::Visible => 0,
+            L::Overflow::Hidden => 2,
+            L::Overflow::Scroll => 3,
+        });
+        let (mut x, mut y) = (kx.unwrap_or(base), ky.unwrap_or(base));
+        if (x <= 1) != (y <= 1) {
+            let fix = |k: u8| match k {
+                0 => 3,
+                1 => 2,
+                k => k,
+            };
+            (x, y) = (fix(x), fix(y));
+        }
+        s.overflow = match x.max(y) {
+            0 => L::Overflow::Visible,
+            3 => L::Overflow::Scroll,
+            _ => L::Overflow::Hidden,
+        };
+        let sc = &mut cs.scroll;
+        if s.overflow == L::Overflow::Scroll {
+            sc.axes |= if x == 2 { ScrollStyle::FIXED_X } else { 0 } | if y == 2 { ScrollStyle::FIXED_Y } else { 0 };
+        }
+        if x == 1 && y == 1 {
+            sc.axes |= ScrollStyle::CLIPPED;
+        }
+        let margin = late.clip_margin.and_then(Value::as_str).map_or(0.0, |v| clip_margin(v, s, env));
+        // one axis clips, or a clip reaches out: the paint clips by itself
+        if (x == 1 && y == 0) || (x == 0 && y == 1) || (x == 1 && y == 1 && margin > 0.0) {
+            sc.axes |= if x == 1 { ScrollStyle::CLIP_X } else { 0 } | if y == 1 { ScrollStyle::CLIP_Y } else { 0 };
+            sc.clip_margin = margin;
+            s.overflow = if x == 1 && y == 1 { L::Overflow::Hidden } else { L::Overflow::Visible };
+        }
+    }
     // `content-visibility: auto` and `hidden` contain the layout and the paint
     let skips = cs.content_visibility != ContentVisibility::Visible;
     if skips {
         s.contain |= L::Style::CONTAIN_LAYOUT;
     }
-    cs.paint.clip = s.overflow != L::Overflow::Visible || s.contain & CONTAIN_PAINT != 0 || skips;
+    cs.paint.clip = (s.overflow != L::Overflow::Visible && cs.scroll.axes & (ScrollStyle::CLIP_X | ScrollStyle::CLIP_Y) == 0) || s.contain & CONTAIN_PAINT != 0 || skips;
     // columns are for block boxes
     if s.display != L::Display::Block {
         s.columns = L::Columns::default();
