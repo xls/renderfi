@@ -57,6 +57,14 @@ pub struct SwapchainTarget {
     fixed_size: bool,
     /// The last swapchain was made with present scaling one to one.
     one_to_one: bool,
+    /// A number for the images of this swapchain (see `Attachment::surface`):
+    /// a new one for each swapchain.
+    surface_id: u64,
+    /// The parts of the next image that differ from the image shown
+    /// before, for the window system (`set_damage`). `None`: all of it.
+    damage: Option<Vec<VkRectLayerKHR>>,
+    /// The images can be copied from (`set_readable`).
+    readable: bool,
 }
 
 // SAFETY: as for the renderer: plain handles, used through `&mut`.
@@ -125,6 +133,9 @@ impl VulkanDevice {
             skipped: false,
             fixed_size,
             one_to_one: false,
+            surface_id: 0,
+            damage: None,
+            readable: false,
         };
         let fns = gpu.surface_fns.as_ref().ok_or_else(|| missing("VK_KHR_surface"))?;
         gpu.swapchain_fns.as_ref().ok_or_else(|| missing("VK_KHR_swapchain"))?;
@@ -189,6 +200,7 @@ impl SwapchainTarget {
             height: self.height,
             final_layout: VK_IMAGE_LAYOUT_PRESENT_SRC_KHR,
             image_index: index,
+            surface: self.surface_id,
         }))
     }
 
@@ -205,7 +217,21 @@ impl SwapchainTarget {
     /// Give image `index` to the window system (after its frame was submitted).
     pub(crate) fn show(&mut self, index: u32) -> Result<(), Error> {
         let fns = self.gpu.swapchain_fns.as_ref().ok_or_else(|| missing("VK_KHR_swapchain"))?;
+        // The parts that changed since the image shown before, when they
+        // are known: the window system then composes only those. (No
+        // rectangle means "all of it" there, so a frame that changed
+        // nothing names one pixel.)
+        let damage = self.damage.take().filter(|_| self.gpu.incremental_present);
+        let one_pixel = [VkRectLayerKHR { extent: VkExtent2D { width: 1, height: 1 }, ..Default::default() }];
+        let rects: &[VkRectLayerKHR] = match &damage {
+            Some(rects) if rects.is_empty() => &one_pixel,
+            Some(rects) => rects,
+            None => &[],
+        };
+        let region = VkPresentRegionKHR { rectangleCount: rects.len() as u32, pRectangles: rects.as_ptr() };
+        let regions = VkPresentRegionsKHR { swapchainCount: 1, pRegions: &region, ..Default::default() };
         let info = VkPresentInfoKHR {
+            pNext: if damage.is_some() { &regions as *const _ as *const std::ffi::c_void } else { std::ptr::null() },
             waitSemaphoreCount: 1,
             pWaitSemaphores: &self.drawn[index as usize],
             swapchainCount: 1,
@@ -220,6 +246,27 @@ impl SwapchainTarget {
             return Ok(());
         }
         check("vkQueuePresentKHR", result).map(drop)
+    }
+
+    /// Make the window's images readable (`VulkanRenderer::present_and_read`,
+    /// for tests): the next frame makes a new swapchain whose images can
+    /// be copied from. Where the window system does not allow that, such
+    /// a read fails.
+    pub fn set_readable(&mut self, on: bool) {
+        if self.readable != on {
+            (self.readable, self.stale) = (on, true);
+        }
+    }
+
+    /// The parts of the next image shown that differ from the image shown
+    /// before it (x0, y0, x1, y1 each). It holds for one present.
+    pub(crate) fn set_damage(&mut self, rects: &[[u32; 4]]) {
+        let (w, h) = (self.width, self.height);
+        let layer = |r: &[u32; 4]| {
+            let (x0, y0, x1, y1) = (r[0].min(w), r[1].min(h), r[2].min(w), r[3].min(h));
+            VkRectLayerKHR { offset: VkOffset2D { x: x0 as i32, y: y0 as i32 }, extent: VkExtent2D { width: x1.saturating_sub(x0), height: y1.saturating_sub(y0) }, layer: 0 }
+        };
+        self.damage = Some(rects.iter().map(layer).filter(|r| r.extent.width > 0 && r.extent.height > 0).collect());
     }
 
     /// The size of the swapchain images in device pixels (0 before the first frame).
@@ -347,6 +394,9 @@ impl SwapchainTarget {
             (gpu.surface_fns.as_ref().expect("checked in create_target"), gpu.swapchain_fns.as_ref().expect("checked in create_target"));
         gpu.wait_idle(); // no frame may still use the old images
         self.destroy_images();
+        // new images: what the old ones showed is gone
+        self.surface_id = crate::new_surface();
+        self.damage = None;
 
         let mut caps = VkSurfaceCapabilitiesKHR::default();
         check("vkGetPhysicalDeviceSurfaceCapabilitiesKHR", unsafe {
@@ -398,7 +448,7 @@ impl SwapchainTarget {
             imageColorSpace: self.format.colorSpace,
             imageExtent: extent,
             imageArrayLayers: 1,
-            imageUsage: VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT,
+            imageUsage: VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | if self.readable { caps.supportedUsageFlags & VK_IMAGE_USAGE_TRANSFER_SRC_BIT } else { 0 },
             imageSharingMode: VK_SHARING_MODE_EXCLUSIVE,
             preTransform: caps.currentTransform,
             compositeAlpha: alpha,

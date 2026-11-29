@@ -386,7 +386,34 @@ struct Ink {
     at: Vec<(u32, Bounds)>,
     /// Counts the calls of `ink_sync` that dropped bounds.
     round: u32,
+    /// For nodes with many children: the ink bounds of the children in
+    /// groups (see `InkGroups`).
+    groups: FastMap<NodeId, InkGroups>,
 }
+
+/// The ink bounds of a node's children, `GROUP` children at a time: the box
+/// around all a group draws. A long list (thousands of rows in a scroll
+/// container) is then culled and hit-tested a group at a time: when a
+/// group's box is outside, every child in it is outside. The groups follow
+/// the kept bounds: `ink_sync` drops the group of a child whose bounds it
+/// drops.
+struct InkGroups {
+    /// By group: the box, or `None` when it must be made again.
+    bounds: Vec<Option<Bounds>>,
+    /// The number of children the groups were made for.
+    children: usize,
+    /// Groups dropped since they were all made.
+    dropped: u32,
+}
+
+/// Children in a group of `InkGroups` (few in tests, so that the random
+/// tests use groups).
+const GROUP: usize = if cfg!(test) { 3 } else { 32 };
+/// A node gets groups from this many children on.
+const GROUPED: usize = if cfg!(test) { 7 } else { 256 };
+/// With more dropped groups than this, the groups of a node are forgotten
+/// (finding the group of a child costs a look through the children).
+const GROUPS_DROPPED: u32 = 16;
 
 /// The stamp of ink bounds that hold.
 const INK_VALID: u32 = u32::MAX;
@@ -572,6 +599,23 @@ pub(crate) struct StyleInputs<'a> {
     pub reduced_motion: bool,
 }
 
+/// The HTML preset paints the page like a browser: the background of the
+/// root element, or of `body` when the root has none, fills the whole
+/// window. The root paints it (it fills the window), and `body` then
+/// paints no background of its own.
+#[derive(Default)]
+pub(crate) struct Canvas {
+    /// The type of `body`; None when the preset is off.
+    pub body: Option<TypeId>,
+    /// The root element has a background of its own.
+    own: bool,
+    /// The background that `body` gave to the root.
+    from_body: Option<u32>,
+}
+
+/// The color of a page whose root and body have no background.
+const CANVAS_DEFAULT: u32 = 0xFFFF_FFFF;
+
 #[derive(Default)]
 pub(crate) struct FrameState {
     /// Style and place of every node, by node index. Kept between updates:
@@ -740,6 +784,11 @@ pub(crate) struct FrameState {
     code_moves: crate::animate::CodeMoves,
     /// Nodes that glide to a new place (`transition: layout ...`).
     glides: crate::animate::Glides,
+    /// The poses of nodes that motion values move (motion.rs): drawn on
+    /// top of their transform and opacity. Empty in most UIs.
+    pub(crate) poses: FastMap<NodeId, crate::motion::Pose>,
+    /// The picture of a node dragged inside the app (dnd.rs).
+    pub(crate) ghost: Option<crate::dnd::Ghost>,
     /// A transition is running: the next update must restyle.
     animating: bool,
     /// Every style may have changed (stylesheets): restyle all nodes.
@@ -749,6 +798,8 @@ pub(crate) struct FrameState {
     /// Nodes to restyle with their subtrees, matching every selector again
     /// (a rule a tool edited matches them).
     style_dirty: FastSet<NodeId>,
+    /// The page background of the HTML preset (`Canvas`).
+    canvas: Canvas,
     /// Nodes whose own state changed (hover, focus...), with the state bits
     /// that changed: the selectors say what they restyle.
     state_changes: FastMap<NodeId, u32>,
@@ -3327,6 +3378,20 @@ impl FrameState {
         self.animating
     }
 
+    /// The pose of `node` from motion values (motion.rs), `None` for none:
+    /// a new display list, in which only the node's picture moves.
+    pub(crate) fn set_pose(&mut self, node: NodeId, pose: Option<crate::motion::Pose>) {
+        let old = match pose {
+            Some(p) => self.poses.insert(node, p),
+            None => self.poses.remove(&node),
+        };
+        if old != pose {
+            self.visual_version += 1;
+            self.kept.touch(node);
+            self.layers_stale();
+        }
+    }
+
     /// The animation clock was moved (a tool): the next update styles the
     /// animated nodes again, also when nothing else changed.
     /// End the layout glide of `node`; its next place starts none.
@@ -3442,6 +3507,7 @@ impl FrameState {
         self.root = None;
         self.count = 0;
         self.glides.clear();
+        self.poses.clear();
         self.kept.drop_all();
     }
 
@@ -3487,6 +3553,9 @@ impl FrameState {
                 }
                 self.kept.forget(n);
                 self.glides.forget(n);
+                if !self.poses.is_empty() {
+                    self.poses.remove(&n);
+                }
                 self.count -= 1;
                 self.vars[i] = None;
                 self.sheets[i] = None;
@@ -4253,6 +4322,35 @@ impl FrameState {
         None
     }
 
+    /// Turn the page background of the HTML preset on (see `Canvas`).
+    pub(crate) fn set_canvas_body(&mut self, body: Option<TypeId>) {
+        self.canvas.body = body;
+        self.restyle = true;
+    }
+
+    /// The page background of the HTML preset (see `Canvas`): the root
+    /// takes the background of `body` (or white) when it has none, and
+    /// `body` then has none. When the background of `body` changes, the
+    /// root is styled again.
+    fn canvas_style(&mut self, ctx: &Context, root: NodeId, id: NodeId, cs: &mut Arc<ComputedStyle>) {
+        if id == root {
+            self.canvas.own = cs.paint.background >> 24 != 0 || cs.paint.gradient_to != 0;
+            if !self.canvas.own {
+                Arc::make_mut(cs).paint.background = self.canvas.from_body.unwrap_or(CANVAS_DEFAULT);
+            }
+        } else if !self.canvas.own && is_kind(ctx, id, self.canvas.body) && ctx.node(id).is_some_and(|n| n.parent == Some(root)) {
+            // (a gradient or an image stays on the body)
+            let bg = (cs.paint.background >> 24 != 0 && cs.paint.gradient_to == 0).then_some(cs.paint.background);
+            if bg.is_some() {
+                Arc::make_mut(cs).paint.background = 0;
+            }
+            if bg != self.canvas.from_body {
+                self.canvas.from_body = bg;
+                self.style_dirty.insert(root);
+            }
+        }
+    }
+
     /// After a layout: note the new sizes of the containers. True when a
     /// size changed what a `@container` rule says; the nodes inside such a
     /// container are then marked for a new style.
@@ -4406,6 +4504,9 @@ impl FrameState {
         }
         if let Some(set) = &pass.font_set {
             remember_family(ctx, pass.fonts, set, &cs.text);
+        }
+        if self.canvas.body.is_some() {
+            self.canvas_style(ctx, pass.root, id, &mut cs);
         }
         if id == pass.root {
             // the root fills the viewport unless sized explicitly (like html, body { height: 100% })
@@ -5984,7 +6085,7 @@ impl FrameState {
         // where the display list does not cull (see `display_list`)
         let moves = |n: NodeId, l: &NodeLayout| {
             let ps = &l.style.paint;
-            ps.transform.is_some() || l.transform_animating || l.layout_animating || ps.opacity < 1.0 || ps.effects.is_some() || l.placing().is_some() || l.child_space().is_some() || self.lifted.contains(&n) || self.glides.offset(n).is_some()
+            ps.transform.is_some() || l.transform_animating || l.layout_animating || ps.opacity < 1.0 || ps.effects.is_some() || l.placing().is_some() || l.child_space().is_some() || self.lifted.contains(&n) || self.glides.offset(n).is_some() || (!self.poses.is_empty() && self.poses.contains_key(&n))
         };
         // (the node itself is culled by its ink, which is `ALL` when it is drawn
         // somewhere else than its box: `own_ink`)
@@ -6182,6 +6283,7 @@ impl FrameState {
         let ink = self.ink.get_mut();
         let (all, changed) = self.kept.ink_changes();
         if std::mem::take(all) || changed.len() > ctx.tree().len() {
+            ink.groups.clear();
             ink.at.clear();
             changed.clear();
             return;
@@ -6198,6 +6300,10 @@ impl FrameState {
         }
         let round = ink.round;
         for &node in changed.iter() {
+            // (the node itself changed: its children may be others)
+            if !ink.groups.is_empty() {
+                ink.groups.remove(&node);
+            }
             let mut at = Some(node);
             while let Some(n) = at {
                 let Some(i) = n.index() else { break };
@@ -6209,9 +6315,37 @@ impl FrameState {
                     None => {}
                 }
                 at = ctx.node(n).and_then(|n| n.parent);
+                // the group of `n` among its parent's children holds no more
+                if !ink.groups.is_empty()
+                    && let Some(parent) = at
+                    && let Some(groups) = ink.groups.get_mut(&parent)
+                {
+                    let place = ctx.node(parent).and_then(|p| p.children.iter().position(|&c| c == n));
+                    groups.dropped += 1;
+                    match place.and_then(|k| groups.bounds.get_mut(k / GROUP)) {
+                        Some(group) if groups.dropped <= GROUPS_DROPPED => *group = None,
+                        _ => {
+                            ink.groups.remove(&parent);
+                        }
+                    }
+                }
             }
         }
         changed.clear();
+    }
+
+    /// The groups of the children `kids` of `id` (in tree order), all made:
+    /// `groups` is what was kept of them, if anything. The caller puts the
+    /// result back into `Ink::groups`.
+    fn ink_groups(&self, ctx: &Context, at: &mut Vec<(u32, Bounds)>, groups: Option<InkGroups>, kids: &[NodeId]) -> InkGroups {
+        let mut groups = groups.filter(|g| g.children == kids.len()).unwrap_or_else(|| InkGroups { bounds: vec![None; kids.len().div_ceil(GROUP)], children: kids.len(), dropped: 0 });
+        for (group, chunk) in groups.bounds.iter_mut().zip(kids.chunks(GROUP)) {
+            if group.is_none() {
+                *group = Some(chunk.iter().fold(NO_INK, |b, &c| union(b, self.ink_of(ctx, at, c))));
+            }
+        }
+        groups.dropped = 0;
+        groups
     }
 
     /// True when the tree is the one the last update saw: the layouts and
@@ -6234,6 +6368,16 @@ impl FrameState {
             let Some(e) = n.id.index().and_then(|i| kept.get(i)).filter(|e| e.0 == INK_VALID) else { continue };
             let b = self.ink_of(ctx, &mut fresh, n.id);
             assert!(e.1 == b, "{what}: the kept ink bounds of {:?} are {:?}, made new they are {b:?}", n.id, e.1);
+        }
+        // the groups of children: each kept box is the box of its children made new
+        let groups: Vec<(NodeId, Vec<Option<Bounds>>, usize)> = self.ink.get_mut().groups.iter().map(|(n, g)| (*n, g.bounds.clone(), g.children)).collect();
+        for (node, bounds, children) in groups {
+            let kids = ctx.node(node).map_or(&[][..], |n| &n.children[..]);
+            assert!(kids.len() == children, "{what}: the groups of {node:?} are for {children} children, it has {}", kids.len());
+            for (k, (kept, chunk)) in bounds.iter().zip(kids.chunks(GROUP)).enumerate() {
+                let made = chunk.iter().fold(NO_INK, |b, &c| union(b, self.ink_of(ctx, &mut fresh, c)));
+                assert!(kept.is_none_or(|kept| kept == made), "{what}: group {k} of the children of {node:?} has the bounds {kept:?}, made new they are {made:?}");
+            }
         }
     }
 
@@ -6260,6 +6404,7 @@ impl FrameState {
             || l.layout_animating
             || l.transform_animating
             || self.glides.offset(id).is_some()
+            || (!self.poses.is_empty() && self.poses.contains_key(&id))
             || (!self.sticky.is_empty() && self.sticky.contains(&id))
             || (canvas.is_some() && is_kind(ctx, id, canvas))
         {
@@ -6460,13 +6605,21 @@ impl FrameState {
                 // the node's opacity, and whether its transform changes from
                 // frame to frame: from CSS, or from the widget that placed
                 // it (placing.rs)
-                let (own_opacity, animating, moving) = match l.placing() {
+                let (mut own_opacity, mut animating, mut moving) = match l.placing() {
                     None => (ps.opacity, l.transform_animating, false),
                     Some(p) => {
                         let moving = self.placed_animating(ctx, id);
                         (ps.opacity * p.opacity, l.transform_animating || moving, moving)
                     }
                 };
+                // a pose of motion values (motion.rs): moved like a placed child
+                if !self.poses.is_empty()
+                    && let Some(p) = self.poses.get(&id)
+                {
+                    own_opacity *= p.opacity();
+                    animating |= p.moving;
+                    moving |= p.moving;
+                }
                 // (a node with a layer is drawn as it is; the layer fades)
                 let mut op = parent_opacity * own_opacity;
                 if op <= 0.0 {
@@ -6707,8 +6860,33 @@ impl FrameState {
                     parted.push(Parted { children: children.to_vec(), starts: Vec::with_capacity(children.len()), parts: parts.map(|(child, cut)| (child, cut.map(|c| Box::new(*c)))).collect() });
                     stack.push((id, op, child_off, CLOSE_PARTS, snapping, NodeId::NULL, quiet, ALL));
                 }
-                for &c in ordered.as_ref().map_or(&n.children, |o| &o.order).iter().rev() {
-                    stack.push((c, op, child_off, 0, snapping, NodeId::NULL, quiet, clip));
+                // A child that draws only outside the clip is not put on
+                // the stack: the test of the loop's start, made here, so
+                // that a long list costs little for the rows out of view.
+                // (Not for children drawn in parts: each one notes where
+                // its commands start when it is taken from the stack.)
+                let cull = clip != ALL && !ordered.as_ref().is_some_and(|o| o.parts().is_some());
+                let kids = ordered.as_ref().map_or(&n.children[..], |o| &o.order[..]);
+                // Many children in tree order (a long list): the test is
+                // made for a group of them at a time (`InkGroups`). Not
+                // when a child must be visited whatever it draws.
+                let groups = (cull && ordered.is_none() && kids.len() >= GROUPED && !(layered && self.lift_path.contains(&id))).then(|| {
+                    let kept = self.ink.borrow_mut().groups.remove(&id);
+                    self.ink_groups(ctx, &mut ink, kept, kids)
+                });
+                for (k, chunk) in kids.chunks(GROUP).enumerate().rev() {
+                    if groups.as_ref().is_some_and(|g| outside(g.bounds[k].unwrap_or(ALL), child_off, clip)) {
+                        continue;
+                    }
+                    for &c in chunk.iter().rev() {
+                        if cull && !(layered && self.lift_path.contains(&c)) && outside(self.ink_of(ctx, &mut ink, c), child_off, clip) {
+                            continue;
+                        }
+                        stack.push((c, op, child_off, 0, snapping, NodeId::NULL, quiet, clip));
+                    }
+                }
+                if let Some(groups) = groups {
+                    self.ink.borrow_mut().groups.insert(id, groups);
                 }
                 if let Some(layer) = layer {
                     stack.extend(layer.iter().rev().filter(|e| e.z < 0).map(lifted));
@@ -6716,6 +6894,9 @@ impl FrameState {
             }
         }
         self.ink.get_mut().at = ink;
+        if self.ghost.is_some() {
+            self.draw_ghost(&mut dl);
+        }
         for overlay in [&self.debug, &self.highlight] {
             if let Some((node, look, font_set, fonts)) = overlay.as_ref().and_then(|d| Some((d.node?, d.look, d.font_set?, d.fonts.clone()?))) {
                 let label = overlay.as_ref().and_then(|d| d.label.as_deref());
@@ -7154,16 +7335,33 @@ impl FrameState {
         // not while a change waits for `ink_sync`.
         let prune = !layered && !self.spaces && self.kept.ink_clean() && self.tree_fresh(ctx) && self.hit_prunes();
         let at = (x + child_off.0, y + child_off.1);
-        for &c in children[crossing..].iter().rev() {
-            if prune && {
-                let b = self.ink_of(ctx, &mut self.ink.borrow_mut().at, c);
-                at.0 < b[0] - CULL_MARGIN || at.0 > b[2] + CULL_MARGIN || at.1 < b[1] - CULL_MARGIN || at.1 > b[3] + CULL_MARGIN
-            } {
+        let away = |b: Bounds| at.0 < b[0] - CULL_MARGIN || at.0 > b[2] + CULL_MARGIN || at.1 < b[1] - CULL_MARGIN || at.1 > b[3] + CULL_MARGIN;
+        // (many children in tree order: a group of them at a time, see `InkGroups`)
+        let groups = (prune && ordered.is_none() && children.len() >= GROUPED).then(|| {
+            let mut ink = self.ink.borrow_mut();
+            let kept = ink.groups.remove(&id);
+            self.ink_groups(ctx, &mut ink.at, kept, children)
+        });
+        let mut found = None;
+        'children: for (k, chunk) in children[crossing..].chunks(GROUP).enumerate().rev() {
+            if groups.as_ref().is_some_and(|g| away(g.bounds[k].unwrap_or(ALL))) {
                 continue;
             }
-            if let Some(h) = self.hit(ctx, scroll, c, x, y, child_off, all, Visit::Tree, inner.as_ref()) {
-                return Some(h);
+            for &c in chunk.iter().rev() {
+                if prune && away(self.ink_of(ctx, &mut self.ink.borrow_mut().at, c)) {
+                    continue;
+                }
+                if let Some(h) = self.hit(ctx, scroll, c, x, y, child_off, all, Visit::Tree, inner.as_ref()) {
+                    found = Some(h);
+                    break 'children;
+                }
             }
+        }
+        if let Some(groups) = groups {
+            self.ink.borrow_mut().groups.insert(id, groups);
+        }
+        if found.is_some() {
+            return found;
         }
         if crossing > 0 {
             // the 3D space of the children, and the pointer in it

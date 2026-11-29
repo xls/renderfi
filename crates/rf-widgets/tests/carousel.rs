@@ -151,6 +151,37 @@ fn a_drag_follows_the_pointer_and_snaps_to_a_slide() {
 }
 
 #[test]
+fn a_vertical_drag_scrolls_the_list_around_the_carousel() {
+    // a carousel in a list that a mouse drags: the carousel swipes
+    // sideways (a pan locked to x), the list takes up and down
+    // (touch-action: pan-y on the carousel)
+    let mut m = String::from(r#"<box style="width: 800; height: 600"><box id="list" style="overflow: scroll; scroll-drag: mouse; width: 400; height: 300; flex-direction: column"><carousel id="c" style="width: 400; height: 200; flex-shrink: 0">"#);
+    for (i, color) in COLORS.iter().take(3).enumerate() {
+        m += &format!(r#"<box id="s{i}" style="background-color: {color}"/>"#);
+    }
+    m += r#"</carousel><box style="height: 600; flex-shrink: 0"/></box></box>"#;
+    let mut t = Test::open(&m);
+    let list = t.by_id("list");
+    t.send(Input::PointerMove { x: 200.0, y: 150.0 });
+    t.send(Input::PointerDown { x: 200.0, y: 150.0, button: PointerButton::Primary, mods: Modifiers::default() });
+    for dy in [10.0, 30.0, 60.0] {
+        t.send(Input::PointerMove { x: 201.0, y: 150.0 - dy });
+    }
+    t.send(Input::PointerUp { x: 201.0, y: 90.0, button: PointerButton::Primary });
+    assert_eq!(position(&mut t), (0.0, false), "the slides stay");
+    assert!(t.ui.scroll_offset(list).1 >= 50.0, "the list follows: {:?}", t.ui.scroll_offset(list));
+    run(&mut t, 2.0);
+    let at = t.ui.scroll_offset(list);
+    // sideways: the carousel moves, the list stays
+    t.send(Input::PointerMove { x: 300.0, y: 100.0 });
+    t.send(Input::PointerDown { x: 300.0, y: 100.0, button: PointerButton::Primary, mods: Modifiers::default() });
+    t.send(Input::PointerMove { x: 200.0, y: 102.0 });
+    assert_eq!(position(&mut t), (0.25, true));
+    assert_eq!(t.ui.scroll_offset(list), at);
+    t.send(Input::PointerUp { x: 200.0, y: 102.0, button: PointerButton::Primary });
+}
+
+#[test]
 fn a_fling_goes_on_and_rests_on_a_slide() {
     let mut t = open("", 6);
     // a short, fast swipe: less than half a slide, but it goes on

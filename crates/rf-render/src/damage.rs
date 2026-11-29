@@ -1049,7 +1049,7 @@ fn waste(a: &PixelRect, b: &PixelRect) -> u64 {
 
 /// Add `r` to the list: into a box it touches or is near, else as a new
 /// box. The list stays at most `MAX_RECTS` long.
-fn add_rect(rects: &mut Vec<PixelRect>, r: PixelRect) {
+pub(crate) fn add_rect(rects: &mut Vec<PixelRect>, r: PixelRect) {
     if r.is_empty() {
         return;
     }

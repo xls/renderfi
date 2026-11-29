@@ -43,7 +43,8 @@ The C API is the same engine through a generic interface. It is for apps in othe
 | render targets | `rfCreateTarget`, `rfResizeTarget`, `rfDestroyTarget`, `rfRenderNodeToTarget` |
 | your own types | `rfRegisterType` (a widget type for markup, with new properties and defaults) |
 | frames | `rfUpdate`, `rfGetLayout`, `rfRenderToImage` |
-| input | `rfInput`, `rfNextAction`, `rfFocus`, `rfGetImeArea`, `rfAcceptDrop` |
+| input | `rfInput`, `rfNextAction`, `rfFocus`, `rfGetImeArea`, `rfAcceptDrop`, `rfSetPointerCapture`; the gestures come as actions (`RF_ACTION_PAN` ..., `RfAction.vx` and `vy`), pinches as `RF_INPUT_PINCH_BEGIN`, `RF_INPUT_PINCH`, `RF_INPUT_PINCH_END` |
+| motion values | `rfSetMotion` (`RfMotionInfo`: a spring, a decay, a snap or a jump of a node's offset, scale, turn or opacity), `rfGetMotionValue` |
 | debugging | `rfDumpTree`, `rfDumpAccessibility`, `rfDumpRegions`, `rfSetRegionProperty`, `rfSetDebugOverlay`, `rfGetLastError` |
 | threads | `rfBeginTransaction`, `rfCommitTransaction` |
 | apps and windows ([below](#a-windowed-app-from-c-c-python-and-swift)) | `rfCreateApp`, `rfDestroyApp`, `rfCreateWindow`, `rfDestroyWindow`, `rfGetWindowState`, `rfSetWindowTitle`, `rfSetWindowSize`, `rfSetWindowMinSize`, `rfSetWindowPosition`, `rfSetWindowVisible`, `rfFocusWindow`, `rfSetWindowFullscreen`, `rfSetWindowMaterial` |

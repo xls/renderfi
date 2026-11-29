@@ -2,7 +2,7 @@
 //! screenshots, goldens and replay.
 
 use renderfi::{Key, Modifiers, PointerButton, Value};
-use rf_testkit::{Golden, Recorder, TestApp, Tolerance, css, id, role, text, text_contains};
+use rf_testkit::{Golden, Recorder, TestApp, css, id, role, text, text_contains};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::PathBuf;
 
@@ -255,7 +255,7 @@ fn wait_for_an_image_that_loads_on_another_thread() {
 // ---- pictures and goldens ------------------------------------------------------------
 
 #[test]
-fn screenshots_compare_with_goldens_and_write_a_diff() {
+fn screenshots_compare_with_hash_goldens() {
     let mut app = app();
     let golden = Golden::new(scratch("golden"), scratch("out"));
     let s = app.screenshot_of(&id("ok"));
@@ -263,14 +263,12 @@ fn screenshots_compare_with_goldens_and_write_a_diff() {
     assert_eq!((s.width() as f32, s.height() as f32), (r.width.round(), r.height.round()));
     // store a golden by hand (RF_BLESS would do the same), then compare
     std::fs::create_dir_all(scratch("golden")).unwrap();
-    s.save(&scratch("golden/ok.png")).unwrap();
-    app.expect_screenshot_of(&id("ok"), &golden, "ok", Tolerance::EXACT);
+    std::fs::write(scratch("golden/ok.hash"), format!("{:016x}\n", s.hash())).unwrap();
+    app.expect_golden_of(&id("ok"), &golden, "ok");
     app.hover(id("ok"));
-    let msg = failure(|| app.expect_screenshot_of(&id("ok"), &golden, "ok", Tolerance::EXACT));
-    assert!(msg.contains("golden ok: png:") && msg.contains("pixels differ") && msg.contains("RF_BLESS"), "{msg}");
-    assert!(scratch("out/ok.diff.png").exists() && scratch("out/ok.png").exists());
-    // the hover color changes every pixel of the background: a tolerance can allow it
-    app.expect_screenshot_of(&id("ok"), &golden, "ok", Tolerance::new(255, 0));
+    let msg = failure(|| app.expect_golden_of(&id("ok"), &golden, "ok"));
+    assert!(msg.contains("golden ok: hash: the pixels changed") && msg.contains("RF_BLESS"), "{msg}");
+    assert!(scratch("out/ok.png").exists());
     let msg = failure(|| golden.check("missing").text("txt", "x").finish());
     assert!(msg.contains("txt: differs from line 1"), "{msg}");
 }

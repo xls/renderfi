@@ -28,7 +28,7 @@
 use crate::app::{Actions, TestApp};
 use crate::driver::Driver;
 use crate::keys;
-use renderfi::{Input, Modifiers, ScrollPhase, ScrollSource};
+use renderfi::{Input, Modifiers, PinchPhase, ScrollPhase, ScrollSource};
 use std::fmt::Write;
 use std::path::PathBuf;
 
@@ -112,6 +112,9 @@ pub fn line(event: &Input) -> String {
         Input::DropLeave => "drop-leave".into(),
         // the data as text: drops are file lists and text
         Input::Drop { x, y, mime, data } => format!("drop {x} {y} {mime:?} {:?}", String::from_utf8_lossy(data)),
+        Input::Pinch { x, y, phase: PinchPhase::Begin, .. } => format!("pinch-begin {x} {y}"),
+        Input::Pinch { x, y, phase: PinchPhase::End, .. } => format!("pinch-end {x} {y}"),
+        Input::Pinch { x, y, scale, rotation, phase: PinchPhase::Change } => format!("pinch {x} {y} {scale} {rotation}"),
     }
 }
 
@@ -210,6 +213,16 @@ pub fn parse(script: &str) -> Result<Vec<ScriptStep>, String> {
                     ("drop", _) => return Err(bad("needs a quoted type and quoted data")),
                     _ => Input::DropEnter { x, y, mimes: texts },
                 }
+            }
+            "pinch-begin" | "pinch-end" => {
+                let (x, y) = xy()?;
+                let phase = if word == "pinch-begin" { PinchPhase::Begin } else { PinchPhase::End };
+                Input::Pinch { x, y, scale: 1.0, rotation: 0.0, phase }
+            }
+            "pinch" => {
+                let n: Vec<f32> = rest.split_whitespace().map(|n| n.parse().map_err(|_| bad("not a number"))).collect::<Result<_, _>>()?;
+                let [x, y, scale, rotation] = n[..] else { return Err(bad("needs x, y, the scale change and the angle change")) };
+                Input::Pinch { x, y, scale, rotation, phase: PinchPhase::Change }
             }
             "wait" => {
                 out.push(ScriptStep::Wait(rest.trim().parse().map_err(|_| bad("not a number"))?));

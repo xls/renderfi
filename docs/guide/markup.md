@@ -354,7 +354,14 @@ This is the same in every language, so a C or Python app works exactly like a Ru
 | `on-hover` | `enter`, `leave` | the pointer enters or leaves the node |
 | `on-dismiss` | `dismiss` | a press goes down outside the node, or Escape (for popups and dialogs) |
 | `on-drag` | `drag-start`, `drag`, `drag-end`, `drag-cancel` | the node is dragged. It starts after 4 px. A drag does not also click. Escape cancels |
-| `on-drop` | `drop-enter`, `drop-leave`, `drop` | a drag from another app or window moves onto or off the node, or is dropped on it. `drop-accept` says what it takes (`files`, `text`, `uri`, `html`, `image` or MIME types; empty: files and text). The `drop` payload is the file paths, one per line, or the text; for an image it is the name of the image it is decoded into (`drop:1`, ...), ready for `<image src>`. See [the app loop](app-loop.md) for the window side |
+| `on-drop` | `drop-enter`, `drop-leave`, `drop` | a drag moves onto or off the node, or is dropped on it: a drag inside the app (see [Drag and drop inside the app](#drag-and-drop-inside-the-app)), or from another app or window. `drop-accept` says what it takes (`files`, `text`, `uri`, `html`, `image` or MIME types; empty: files and text). The `drop` payload is the file paths, one per line, or the text (data of another MIME type comes as text when it is UTF-8); for an image it is the name of the image it is decoded into (`drop:1`, ...), ready for `<image src>`. See [the app loop](app-loop.md) for the window side |
+| `on-pan` | `pan-start`, `pan`, `pan-end`, `pan-cancel` | a press moves past `gesture-threshold` along `gesture-axis` (see [Gestures](#gestures)) |
+| `on-swipe` | `swipe` | a pan is let go faster than 300 px/s; the payload is `left`, `right`, `up` or `down` |
+| `on-tap` | `tap` | a press is let go without moving past 4 px |
+| `on-double-tap` | `double-tap` | a second tap on the same node within 0.4 s |
+| `on-long-press` | `long-press` | a press is held for 0.5 s without moving; no tap and no click follow. It fires in `ui.update`: take it with `ui.take_actions()`, like hover actions (`ui.next_frame_in()` says when to wake up for it) |
+| `on-pinch` | `pinch-start`, `pinch`, `pinch-end` | two fingers pinch over the node; the payload is the scale since the start |
+| `on-rotate` | `rotate-start`, `rotate`, `rotate-end` | two fingers turn over the node; the payload is the angle since the start, in degrees |
 | `on-change` | `change` | an `input` was edited (and widgets: their value changed) |
 | `on-submit` | `submit` | Enter in an `input` |
 
@@ -372,11 +379,12 @@ What `ui.input(...)` returns is a `Vec<Action>`:
 | field | meaning |
 |---|---|
 | `name` | The value of the handler property, like `"file.save"`. |
-| `event` | `"click"`, `"press"`, `"release"`, `"double-click"`, `"key"`, `"enter"`, `"leave"`, `"dismiss"`, `"drag-start"`, `"drag"`, `"drag-end"`, `"drag-cancel"`, `"change"`, `"submit"`. |
+| `event` | `"click"`, `"press"`, `"release"`, `"double-click"`, `"key"`, `"enter"`, `"leave"`, `"dismiss"`, `"drag-start"`, `"drag"`, `"drag-end"`, `"drag-cancel"`, `"change"`, `"submit"`, the gesture events (`"pan"`, `"tap"` ...) and `"motion-end"`. |
 | `node` | The node that has the handler. |
 | `target` | The deepest node under the pointer. For `drag-end`, the drop target. |
 | `x`, `y` | Pointer position in logical pixels. |
-| `dx`, `dy` | For drag events: the offset from where the drag started. |
+| `dx`, `dy` | For drag and pan events: the offset from where the drag started. |
+| `vx`, `vy` | For `pan`, `pan-end` and `swipe`: the speed of the pointer in px/s (at `pan-end`: when it went up, for a fling). |
 | `button` | `PointerButton::Primary`, `Middle` or `Secondary` (right click). In C and the bindings it is a number, as on the web: 0 primary, 1 middle, 2 secondary, 3 back, 4 forward. |
 | `key`, `mods` | For `key` actions (and drags: the modifiers held). |
 
@@ -500,6 +508,70 @@ Rules to know:
 - Hover, press and focus are CSS states (`:hover`, `:active`, `:focus`). Use them for looks: they cost no app code.
 - Escape during a drag sends `drag-cancel`.
 - A node with `on-dismiss` gets a `dismiss` for **every** press outside it, even when it is hidden with `display: none`. Create popups when they open and destroy them when they close.
+- `ui.set_pointer_capture(Some(node))` (C: `rfSetPointerCapture`), like `setPointerCapture` on the web: until the button goes up, the moves, the release and the click go to `node` and it keeps `:hover`, wherever the pointer is. Call it for the `press` action. It ends by itself when the button goes up or the system takes the pointer.
+
+### Gestures
+
+A node asks for gestures with handler properties: `on-pan`, `on-swipe`, `on-tap`, `on-double-tap`, `on-long-press`, `on-pinch` and `on-rotate`. Mouse, pen and touch come in as the same pointer events, so one handler serves all three. `gesture-axis` locks `on-pan` and `on-swipe` to `x` or `y` (`both` takes any drag), and `gesture-threshold` (4 px) is how far a press moves before it is a pan; until then it is still a tap or a click. A pan that started does not click.
+
+**Who wins.** A press collects the recognizers on its node and the nodes above it. When the pointer passes a threshold, the innermost recognizer whose axis takes the move wins and gets the pointer; the others get nothing for this press. A scroll container with `scroll-drag: mouse` takes only the pans no node inside it claims, and only those its `touch-action` (and the one of the nodes in between) allows. So a row with `on-swipe` and `gesture-axis="x"` in a vertical list swipes sideways, and the list scrolls when the drag goes up or down. A node that takes every drag itself (a text field, `on-drag`, a `draggable` node with `drag-data`) hides its presses from the recognizers above it. A long press that fired wins over everything. Escape sends `pan-cancel`.
+
+Pinches and turns come from touchpads and touch screens as `Input::Pinch` (rf-app sends the ones of the platform: macOS for now). With a pan they are all a gesture library needs: rf-widgets builds its drawer and carousel on them.
+
+```html
+<box style="flex-direction: column; gap: 8; padding: 8">
+  <box on-pan="sheet.pan" gesture-axis="y" style="height: 80; background-color: #26282d"/>
+  <box on-swipe="row.swipe" on-tap="row.open" on-long-press="row.menu" gesture-axis="x" style="height: 40; background-color: #383b42"/>
+  <box on-pinch="photo.zoom" on-rotate="photo.turn" style="height: 80; background-color: #26282d"/>
+</box>
+```
+
+### Motion values
+
+`ui.set_motion(&MotionInfo { .. })` (C: `rfSetMotion`) moves one value of a node: its x or y offset, its scale, its turn or its opacity (`MotionChannel`). It jumps (`MotionKind::Set`, for a finger that drags), follows a spring (`Spring`, with `stiffness` and `damping`), slows down from a speed (`Decay`, a fling) or flings to the nearest of some points (`Snap`). The values are drawn on top of the node's CSS transform and opacity, and the node is hit where it is drawn. A frame of motion does no style and no layout work. `ui.motion_value(node, channel)` reads the value; with `action` set, a `motion-end` action (payload: the value) comes from the `ui.update` in which it rests (take it with `ui.take_actions()`). `ui.clear_motion(node)` puts all values of a node back at once. When the user asked for less motion, every motion jumps to its end. The curves are functions of the UI clock, like transitions.
+
+A swipe-to-dismiss card is a few lines of app code (the [showcase](showcase.md) demo `input/swipe`):
+
+```rust
+// from: apps/showcase/src/gesture_demo.rs#swipe-card
+/// A card that follows a sideways drag (`on-pan="card" gesture-axis="x"`)
+/// and fades as it goes. Let go: it flies away when it was thrown or
+/// pulled far enough, else it springs back.
+fn swipe_card(ui: &mut Ui, a: &Action) {
+    let width = ui.layout(a.node).map_or(300.0, |l| l.rect.width);
+    let x = |kind, to: f32| MotionInfo { node: a.node, channel: MotionChannel::TranslateX, kind, to, ..Default::default() };
+    let fade = |to: f32| MotionInfo { node: a.node, channel: MotionChannel::Opacity, kind: MotionKind::Set, to, ..Default::default() };
+    let _ = match a.event {
+        "pan-start" | "pan" => ui.set_motion(&x(MotionKind::Set, a.dx)).and_then(|_| ui.set_motion(&fade(1.0 - (a.dx.abs() / width).min(0.7)))),
+        // rest at one of three places: away to the left, home, away to the right
+        "pan-end" | "pan-cancel" => {
+            let away = [-width * 1.5, 0.0, width * 1.5];
+            ui.set_motion(&MotionInfo { velocity: a.vx, points: &away, action: "card.gone", ..x(MotionKind::Snap, 0.0) }).and_then(|_| ui.set_motion(&fade(1.0)))
+        }
+        _ => Ok(()),
+    };
+}
+```
+
+### Drag and drop inside the app
+
+A node with `draggable="true"` and `drag-data` is a drag source. `drag-data` is a MIME type, a space and the data: `application/x-card 42`. A press on it that moves past 4 px starts a drag:
+
+- The drop targets are the same as for drags from other apps: a node whose `on-drop` has the MIME type in `drop-accept` gets `drop-enter` and `drop-leave` while the drag is over it (and matches `:drop-target`), and `drop` with the data as its payload. One drop zone takes both.
+- The source's `on-drag` (on it or above it) gets `drag-start` (payload: the data), `drag` for each move (`target`: the drop target), and `drag-end` (payload: true when a target took it) or `drag-cancel`. The source matches `:dragging`.
+- A picture of the source follows the pointer above everything. `drag-preview` names another node to show (its `id`), or `none` for no picture. The picture is taken once, when the drag starts.
+- A scroll container scrolls by itself while the pointer is near its edge. Escape cancels.
+- When the pointer leaves the window, rf-app's `AppWindow` gives the drag to the system (`rf_app::drag_out_of_window`): the other windows of the app, and other apps, take it like any drop.
+- The HTML preset maps the drag attributes of HTML: `ondragstart`, `ondrag` and `ondragend` are `on-drag`; `ondragenter`, `ondragover`, `ondragleave` and `ondrop` are `on-drop`.
+
+```html
+<box style="flex-direction: row; gap: 12; padding: 8">
+  <box draggable="true" drag-data="application/x-card 42" on-drag="card.drag" style="width: 80; height: 40; background-color: #383b42"/>
+  <box on-drop="column.drop" drop-accept="application/x-card" style="width: 160; height: 120; background-color: #26282d"/>
+</box>
+```
+
+Lists and grids that the user reorders, with the keys too, are the [sortable](widgets.md#sortable) of rf-widgets, built on these blocks.
 
 ### Focus scopes and inert
 

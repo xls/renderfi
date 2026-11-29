@@ -52,6 +52,7 @@ impl Builder {
     /// pixels, or local pixels when `local` is `KIND_LOCAL` (else 0).
     /// `tint` is white with the opacity as alpha.
     pub(super) fn push_target(&mut self, image: &Arc<Image>, rect: [f32; 4], local: u32, tint: u32) {
+        self.keep.passing();
         let name = image.target_name();
         let index = match self.targets.iter().position(|t| t.target_name() == name) {
             Some(i) => i,

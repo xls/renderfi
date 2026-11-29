@@ -22,7 +22,11 @@
 //!   column), so the content next to it gets narrower.
 //! - Escape (while the focus is inside) closes it. So does a drag towards
 //!   its edge (`swipe`, on by default; not for `push`): past half of its
-//!   size, or a fling faster than `--drawer-fling-speed` (px/s).
+//!   size, or a fling faster than `--drawer-fling-speed` (px/s). The drag
+//!   is a pan recognizer (`on-pan` with `gesture-axis` along its side, so
+//!   a list inside it still scrolls the other way); the drawer follows the
+//!   pointer and springs back with motion values, which cost no style and
+//!   no layout work.
 //! - `on-open` is sent with the event "open" when it opens, `on-close`
 //!   with the event "close" when it closes; the payload of "close" says
 //!   why: "escape", "backdrop", "swipe" or "app" (the app cleared `open`).
@@ -40,7 +44,7 @@
 
 use super::{Names, Widgets, action, parts};
 use crate::tree::{add_type, flag, is, mark_part, prop, string, type_id, var_number};
-use renderfi::{Action, Atom, Context, Error, Kind, NodeId, TypeId, Ui, Value, atoms};
+use renderfi::{Action, Atom, Context, Error, Kind, MotionChannel, MotionInfo, MotionKind, NodeId, TypeId, Ui, Value, atoms};
 
 /// Seconds the closing animation of a drawer runs before it goes. A skin
 /// changes it with `--drawer-close-time`.
@@ -69,12 +73,17 @@ impl Side {
     fn sign(self) -> f32 {
         if matches!(self, Side::Left | Side::Top) { -1.0 } else { 1.0 }
     }
+
+    /// The motion channel that moves the drawer towards its edge.
+    fn channel(self) -> MotionChannel {
+        if self.horizontal() { MotionChannel::TranslateX } else { MotionChannel::TranslateY }
+    }
 }
 
 pub(crate) fn register(ctx: &mut Context) -> Result<(), Error> {
     let s = |name: &str, doc: &str| prop(name, Kind::String, "", doc);
     add_type(ctx, "drawer", "box", "A panel that slides in from an edge (a sheet). Shows while `open` is set; `modal` makes it a focus scope with a backdrop.",
-        &[("display", "none"), ("flex-direction", "column"), ("flex-shrink", "0"), ("role", "complementary"), ("on-key", action::KEY), ("on-drag", action::DRAWER_DRAG), ("focusable", "false")],
+        &[("display", "none"), ("flex-direction", "column"), ("flex-shrink", "0"), ("role", "complementary"), ("on-key", action::KEY), ("on-pan", action::DRAWER_DRAG), ("focusable", "false")],
         vec![
             prop("open", Kind::Bool, false, "The drawer shows. Setting it opens the drawer; closing it clears it."),
             prop("side", Kind::String, "left", "The edge it comes from: left, right, top or bottom."),
@@ -152,6 +161,11 @@ pub(crate) fn sync(ui: &mut Ui, n: &Names, drawer: NodeId) -> Result<(), Error> 
     let title = ui.context().intern("title");
     let title_key = ui.context().intern("title-key");
     crate::tree::copy_props(ui, drawer, drawer, &[(title, atoms::LABEL), (title_key, atoms::LABEL_KEY)])?;
+    // the swipe takes drags along its side only
+    let axis = if side(ui, drawer).horizontal() { atoms::X } else { atoms::Y };
+    if ui.get(drawer, atoms::GESTURE_AXIS) != Ok(Value::Atom(axis)) {
+        ui.set(drawer, atoms::GESTURE_AXIS, Value::Atom(axis))?;
+    }
     let role = if flag(ui, drawer, atoms::MODAL) { "dialog" } else { "complementary" };
     if ui.get(drawer, atoms::ROLE) != Ok(Value::Atom(ui.context().intern(role))) {
         ui.set(drawer, atoms::ROLE, role)?;
@@ -191,6 +205,7 @@ pub(crate) fn unplace(ui: &mut Ui, drawer: NodeId) -> Result<(), Error> {
     for p in [atoms::POSITION, atoms::RIGHT, atoms::BOTTOM, atoms::TRANSFORM] {
         ui.set(drawer, p, Value::Null)?;
     }
+    ui.clear_motion(drawer);
     ui.remove_class(drawer, "dragging")
 }
 
@@ -230,52 +245,48 @@ impl Widgets {
         true
     }
 
-    /// A drag on a drawer: it follows the pointer towards its edge; at the
-    /// end it closes (far enough, or a fling) or slides back.
+    /// A pan of a drawer: it follows the pointer towards its edge; at the
+    /// end it closes (far enough, or a fling) or springs back. The moves
+    /// are motion values: no style and no layout work per move.
     pub(crate) fn drawer_drag(&mut self, ui: &mut Ui, a: &Action) -> Result<(), Error> {
         let names = self.n.dialog.drawer;
         let Some(drawer) = crate::tree::closest(ui, a.node, names.drawer) else { return Ok(()) };
-        let Some(i) = self.dialogs.iter().position(|d| d.node() == drawer && d.is_open()) else { return Ok(()) };
+        if !self.dialogs.iter().any(|d| d.node() == drawer && d.is_open()) {
+            return Ok(());
+        }
         if !flag(ui, drawer, names.swipe) || is_push(ui, &names, drawer) {
             return Ok(());
         }
         let side = side(ui, drawer);
-        let moved = if side.horizontal() { a.dx } else { a.dy };
+        let (moved, speed) = if side.horizontal() { (a.dx, a.vx) } else { (a.dy, a.vy) };
         // only towards the edge
         let off = if side.sign() < 0.0 { moved.min(0.0) } else { moved.max(0.0) };
-        let now = ui.now();
+        let go = |ui: &mut Ui, kind: MotionKind, to: f32| ui.set_motion(&MotionInfo { node: drawer, channel: side.channel(), kind, to, ..Default::default() });
         match a.event {
-            "drag-start" => {
-                self.dialogs[i].swipe = [(now, 0.0); 2];
+            "pan-start" => {
                 ui.add_class(drawer, "dragging")?;
+                go(ui, MotionKind::Set, off)?;
             }
-            "drag" => {
-                let s = &mut self.dialogs[i].swipe;
-                if now > s[1].0 {
-                    s[0] = s[1];
-                }
-                s[1] = (now, off);
-                let axis = if side.horizontal() { "translateX" } else { "translateY" };
-                ui.set(drawer, atoms::TRANSFORM, format!("{axis}({off}px)"))?;
-            }
-            "drag-end" => {
-                let [(t0, o0), (t1, o1)] = self.dialogs[i].swipe;
-                // the speed of the last move, towards the edge
-                let speed = if t1 > t0 && now - t1 < 0.1 { f64::from((o1 - o0) * side.sign()) / (t1 - t0) } else { 0.0 };
+            "pan" => go(ui, MotionKind::Set, off)?,
+            "pan-end" => {
                 let size = ui.layout(drawer).map_or(0.0, |l| if side.horizontal() { l.rect.width } else { l.rect.height });
                 let fling = var_number(ui, drawer, "--drawer-fling-speed", FLING_SPEED);
                 let far = off.abs() > size * 0.5;
-                if far || (speed > fling && off.abs() > 4.0) {
-                    // (the closing animation starts where the drag left it)
+                if far || (f64::from(speed * side.sign()) > fling && off.abs() > 4.0) {
+                    // the closing animation starts where the drag left it:
+                    // the offset becomes the drawer's transform
+                    let axis = if side.horizontal() { "translateX" } else { "translateY" };
+                    ui.set(drawer, atoms::TRANSFORM, format!("{axis}({off}px)"))?;
+                    ui.clear_motion(drawer);
                     self.pick(ui, drawer, "swipe")?;
                 } else {
                     ui.remove_class(drawer, "dragging")?;
-                    ui.set(drawer, atoms::TRANSFORM, Value::Null)?;
+                    go(ui, MotionKind::Spring, 0.0)?;
                 }
             }
             _ => {
                 ui.remove_class(drawer, "dragging")?;
-                ui.set(drawer, atoms::TRANSFORM, Value::Null)?;
+                go(ui, MotionKind::Spring, 0.0)?;
             }
         }
         Ok(())

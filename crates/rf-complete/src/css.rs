@@ -29,7 +29,7 @@ pub(crate) enum Place {
 }
 
 /// The pseudo-classes the engine matches, with what they mean.
-const PSEUDO_CLASSES: [(&str, &str); 37] = [
+const PSEUDO_CLASSES: [(&str, &str); 38] = [
     ("hover", "The pointer is over the element."),
     ("active", "The element is being pressed."),
     ("focus", "The element has the keyboard focus."),
@@ -62,6 +62,7 @@ const PSEUDO_CLASSES: [(&str, &str); 37] = [
     ("invalid", "A form field whose value is not valid."),
     ("user-invalid", "A field the user changed to a value that is not valid."),
     ("drop-target", "The element a drag is over that accepts the drop."),
+    ("dragging", "The element that is being dragged."),
     ("loading", "An image that is still loading."),
     ("broken", "An image that could not be loaded."),
     ("dir()", "Elements whose text direction is ltr or rtl."),
@@ -215,7 +216,7 @@ fn var_items(p: &mut Provider, ui: &Ui, wrap: bool) -> Vec<Item> {
         .vars
         .iter()
         .map(|v| {
-            let mut item = Item::new(&v.name, ItemKind::Variable).detail(&v.value).doc(format!("{}: {}\nA custom property of the stylesheet \"{}\".", v.name, v.value, v.sheet));
+            let mut item = Item::new(&v.name, ItemKind::Variable).detail(&v.value).doc(format!("{}: {}\n\nA custom property of the stylesheet \"{}\".", v.name, v.value, v.sheet));
             item.color = v.color;
             if wrap {
                 item.insert = Some(format!("var({})", v.name));
@@ -436,7 +437,7 @@ pub(crate) fn hover(p: &mut Provider, ui: &Ui, text: &str, offset: usize, scope:
     if word.starts_with("--") {
         let names = p.sheet_names(ui);
         let v = names.vars.iter().find(|v| v.name == word)?;
-        return hover(format!("{}: {}\nA custom property of the stylesheet \"{}\".", v.name, v.value, v.sheet));
+        return hover(format!("{}: {}\n\nA custom property of the stylesheet \"{}\".", v.name, v.value, v.sheet));
     }
     match place(text, end, scope) {
         Place::Property { .. } => hover(catalog.css_prop(&word.to_ascii_lowercase())?.hover()),
