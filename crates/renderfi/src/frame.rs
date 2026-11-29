@@ -2876,7 +2876,7 @@ impl Element for El<'_> {
         let ranged = info.is_some_and(|t| t.property(atoms::MIN).is_some());
         let (min, max) = if ranged { (range_bound(get(atoms::MIN)), range_bound(get(atoms::MAX))) } else { (None, None) };
         if min.is_some() || max.is_some() {
-            let value = ctx.lookup_atom("value").and_then(&get).filter(|v| !matches!(v, Value::Null)).or_else(|| n.get_set(atoms::TEXT).cloned());
+            let value = ctx.lookup_atom("value").and_then(get).filter(|v| !matches!(v, Value::Null)).or_else(|| n.get_set(atoms::TEXT).cloned());
             let out = match range_bound(value) {
                 None => false, // (no value: not out of range, as on the web)
                 Some(v) => min.is_some_and(|m| v.below(&m)) || max.is_some_and(|m| m.below(&v)),
