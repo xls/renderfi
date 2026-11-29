@@ -4,5 +4,7 @@
               border-radius: 8; background-color: var(--panel); scroll-padding: 8 0 }
 .s-to .row-item { height: 32; padding: 0 12; flex-shrink: 0; align-items: center }
 .s-to .row-item:nth-child(even) { background-color: #ffffff08 }
-.s-to .r1, .s-to .r30, .s-to .r60 { background-color: var(--accent) }
-.s-to .r1 text, .s-to .r30 text, .s-to .r60 text { color: var(--accent-fg) }
+/* the target rows: .row-item.r30 is as specific as the even rows' rule
+   above and comes after it, so it wins on the even rows 30 and 60 too */
+.s-to .row-item.r1, .s-to .row-item.r30, .s-to .row-item.r60 { background-color: var(--accent) }
+.s-to .row-item.r1 text, .s-to .row-item.r30 text, .s-to .row-item.r60 text { color: var(--accent-fg) }

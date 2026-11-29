@@ -1,13 +1,20 @@
 /* CSS counters: the numbers come from the order of the nodes, with
-   counter-reset, counter-increment and counter() in ::before. */
+   counter-reset, counter-increment and counter() in ::before.
+   A counter-reset reaches the node's children and the nodes after it
+   under the same parent. So a sub list sits in a group with its entry,
+   like an <ol> inside its <li>: the entry after the group counts on
+   with the outer counter (3), not with the inner one (2.3). */
 .m-counters { flex-direction: row; gap: 24; align-items: flex-start }
-.m-counters .toc { counter-reset: section; gap: 4; width: 220 }
-.m-counters .sub { counter-reset: section; padding: 0 0 0 16; gap: 4 }
+.m-counters .toc { flex-direction: column; counter-reset: section; gap: 4; width: 220 }
+.m-counters .group { flex-direction: column; gap: 4 }
+.m-counters .sub { flex-direction: column; counter-reset: section; padding: 0 0 0 16; gap: 4 }
 .m-counters .entry { counter-increment: section }
-.m-counters .entry::before { content: counters(section, ".") "  "; color: var(--accent) }
+.m-counters .entry::before { content: counters(section, "."); margin: 0 6 0 0; color: var(--accent) }
 .m-counters .hidden { display: none }
-.m-counters .steps { counter-reset: step; gap: 8 }
-.m-counters .step { counter-increment: step; flex-direction: row; align-items: center }
-.m-counters .step::before { content: counter(step, upper-roman); width: 28; height: 28; margin: 0 8 0 0;
-                            border-radius: 14; text-align: center; line-height: 28;
+.m-counters .steps { flex-direction: column; counter-reset: step; gap: 8 }
+.m-counters .step { counter-increment: step; line-height: 28px }
+/* in a text node the ::before is a box in the line, like an inline-block;
+   line-height needs px here: a plain number is a factor of the font size */
+.m-counters .step::before { content: counter(step, upper-roman); display: inline-block; width: 28; height: 28;
+                            margin: 0 8 0 0; border-radius: 14; text-align: center; line-height: 28px;
                             background-color: var(--accent); color: #ffffff }

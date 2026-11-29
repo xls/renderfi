@@ -1102,3 +1102,127 @@ fn a_sticky_node_in_a_layer_follows_a_move() {
         Step::Update,
     ]);
 }
+
+/// A padding that moves in a hidden span moves the text: the span does
+/// not sleep, also after its text was placed again (a placed text set
+/// `layout_animating` of its spans to false in a full update, not in an
+/// incremental one). (Random test with `RF_CASES=3000`, case 1036.)
+#[test]
+fn a_moving_padding_in_a_hidden_span_does_not_sleep() {
+    same_after(&[
+        Step::Op(Op::Add { parent: n(1), at: 3, kind: "text", class: "ghost", word: "a paragraph of many short words that goes on and on, long enough to fill a few columns of a box with columns", made: n(2) }),
+        Step::Op(Op::Add { parent: n(2), at: 6, kind: "span", class: "gen", word: "e\u{301}te\u{301} cafe\u{301}", made: n(3) }),
+        Step::Op(Op::Toggle(n(3), "envp")),
+        Step::Op(Op::Toggle(n(3), "t-layout")),
+        Step::Op(Op::Toggle(n(3), "sq")),
+        Step::Update,
+        Step::Op(Op::Style(n(1), "--k: 1".into())),
+        Step::Update,
+    ]);
+}
+
+/// The `perspective` of a node is in the matrices of its children: when
+/// it changes, their kept pieces are not used again. (Random test with
+/// `RF_CASES=3000`, case 901.)
+#[test]
+fn a_new_perspective_draws_the_children_again() {
+    same_after(&[
+        Step::Op(Op::Add { parent: n(1), at: 0, kind: "text", class: "short", word: "x y z", made: n(2) }),
+        Step::Op(Op::Toggle(n(2), "bd")),
+        Step::Op(Op::Toggle(n(2), "clipi")),
+        Step::Op(Op::Add { parent: n(2), at: 6, kind: "box", class: "gen", word: "a longer line of text that wraps in a narrow box", made: NodeId(8589934598) }),
+        Step::Op(Op::Toggle(n(2), "r3d")),
+        Step::Update,
+        Step::Op(Op::Toggle(NodeId(8589934598), "mask")),
+        Step::Update,
+        Step::Op(Op::Scroll(n(1), 23.0, 5.0)),
+        Step::Update,
+        Step::Op(Op::Style(n(1), "perspective: 150px".into())),
+        Step::Update,
+    ]);
+}
+
+/// A node that slides to `auto` and is destroyed leaves nothing behind:
+/// the next node in its slot does not get its slide. (Random test with
+/// `RF_CASES=3000`, case 2588.)
+#[test]
+fn a_destroyed_node_gives_its_slide_to_nobody() {
+    same_after(&[
+        Step::Op(Op::Toggle(n(1), "g3")),
+        Step::Op(Op::Add { parent: n(1), at: 7, kind: "text", class: "base", word: "a", made: n(2) }),
+        Step::Op(Op::Toggle(n(2), "t-size")),
+        Step::Update,
+        Step::Time(1.4),
+        Step::Op(Op::Style(n(2), "height: auto".into())),
+        Step::Op(Op::Add { parent: n(1), at: 3, kind: "tagged", class: "clipped", word: FAMILY, made: n(3) }),
+        Step::Update,
+        Step::Op(Op::Toggle(n(1), "t-all")),
+        Step::Op(Op::Destroy(n(2))),
+        Step::Update,
+        Step::Op(Op::Style(n(3), "width: round(30%, 7px)".into())),
+        Step::Time(1.784),
+        Step::Update,
+    ]);
+}
+
+/// A native widget reads the variables: a new variable on it changes the
+/// kept picture of a layer above it. (Random test with `RF_CASES=3000`,
+/// case 1140.)
+#[test]
+fn a_new_variable_on_a_widget_in_a_layer_draws_it_again() {
+    same_after(&[
+        Step::Op(Op::Add { parent: n(1), at: 2, kind: "text", class: "regc", word: "two words", made: n(2) }),
+        Step::Op(Op::Add { parent: n(2), at: 7, kind: "text", class: "units", word: FAMILY, made: n(3) }),
+        Step::Op(Op::Add { parent: n(3), at: 6, kind: "meter", class: "fit", word: "render", made: n(5) }),
+        Step::Update,
+        Step::Op(Op::Style(n(3), "transform-style: preserve-3d".into())),
+        Step::Op(Op::Style(n(2), "filter: grayscale(1) blur(2px)".into())),
+        Step::Update,
+        Step::Op(Op::Style(n(5), "--k: 0".into())),
+        Step::Update,
+    ]);
+}
+
+/// A node that glides and gets no place (moved into a field) stops
+/// gliding, also in an update that starts over. (Random test with
+/// `RF_CASES=3000`, case 2894.)
+#[test]
+fn a_node_without_a_place_does_not_glide() {
+    same_after(&[
+        Step::Op(Op::Add { parent: n(1), at: 0, kind: "box", class: "regc", word: "x y z", made: n(2) }),
+        Step::Update,
+        Step::Op(Op::Style(n(2), "transition: layout 0.2s".into())),
+        Step::Op(Op::Style(n(1), "border-left-width: 4px".into())),
+        Step::Op(Op::Add { parent: n(1), at: 7, kind: "textarea", class: "revwrap", word: "two words", made: n(6) }),
+        Step::Update,
+        Step::Op(Op::Move { n: n(2), to: n(6), at: 6 }),
+        Step::Update,
+    ]);
+}
+
+/// The size of a slide to `auto` measured in an update is a new layout
+/// style for the node, also when the node was not styled again: a grid
+/// around it sizes its tracks with it. (Random test with `RF_CASES=3000`,
+/// case 2797.)
+#[test]
+fn a_measured_slide_is_laid_out_again() {
+    same_after(&[
+        Step::Op(Op::Add { parent: n(1), at: 2, kind: "tagged", class: "var", word: FAMILY, made: n(2) }),
+        Step::Op(Op::Toggle(n(2), "g3")),
+        Step::Op(Op::Toggle(n(2), "cbox")),
+        Step::Op(Op::Toggle(n(1), "a-grow")),
+        Step::Op(Op::Toggle(n(1), "g3")),
+        Step::Op(Op::Toggle(n(2), "t-size")),
+        Step::Time(6.434),
+        Step::Update,
+        Step::Op(Op::Style(n(2), "width: inherit".into())),
+        Step::Update,
+        Step::Time(6.541999999999999),
+        Step::Op(Op::Toggle(n(1), "lr")),
+        Step::Op(Op::Toggle(n(2), "smooth")),
+        Step::Op(Op::Toggle(n(1), "t-all")),
+        Step::Update,
+        Step::Op(Op::Toggle(n(1), "a-tint")),
+        Step::Update,
+    ]);
+}

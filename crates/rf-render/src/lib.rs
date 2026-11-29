@@ -576,14 +576,27 @@ impl DisplayList {
     pub fn push_clip(&mut self, rect: Rect, radius: f32) {
         self.cmds.push(Cmd::PushClip { rect, radius });
     }
+    /// Close the last clip. A clip with nothing in it is taken out of the
+    /// list: it draws nothing, and every list of the same picture is the
+    /// same (an incremental update and a full one agree).
     pub fn pop_clip(&mut self) {
-        self.cmds.push(Cmd::PopClip);
+        if matches!(self.cmds.last(), Some(Cmd::PushClip { .. })) {
+            self.cmds.pop();
+        } else {
+            self.cmds.push(Cmd::PopClip);
+        }
     }
     pub fn push_transform(&mut self, transform: Transform, animating: bool) {
         self.cmds.push(Cmd::PushTransform { transform, animating });
     }
+    /// Close the last transform. A transform with nothing in it is taken
+    /// out of the list, as in [`DisplayList::pop_clip`].
     pub fn pop_transform(&mut self) {
-        self.cmds.push(Cmd::PopTransform);
+        if matches!(self.cmds.last(), Some(Cmd::PushTransform { .. } | Cmd::PushTransform3d { .. })) {
+            self.cmds.pop();
+        } else {
+            self.cmds.push(Cmd::PopTransform);
+        }
     }
     /// A box with the whole CSS look (see [`StyledBox`]). A box with one
     /// circular radius, one solid border and a plain fill (or a two color
@@ -712,8 +725,16 @@ impl DisplayList {
     pub fn push_layer(&mut self, layer: Layer) {
         self.cmds.push(Cmd::PushLayer(Box::new(layer)));
     }
+    /// Close the last layer. A layer with nothing in it draws nothing, but
+    /// for a colour matrix that adds alpha (an SVG `feColorMatrix`): it is
+    /// taken out of the list, as in [`DisplayList::pop_clip`].
     pub fn pop_layer(&mut self) {
-        self.cmds.push(Cmd::PopLayer);
+        let makes_alpha = |l: &Layer| l.filter.as_deref().is_some_and(|f| f.iter().any(|op| matches!(op, FilterOp::Color(m) if m.0[19] > 0.0)));
+        if matches!(self.cmds.last(), Some(Cmd::PushLayer(l)) if !makes_alpha(l)) {
+            self.cmds.pop();
+        } else {
+            self.cmds.push(Cmd::PopLayer);
+        }
     }
     /// Filter what is drawn so far under the rounded box (see [`Cmd::Backdrop`]).
     pub fn backdrop(&mut self, rect: Rect, radii: Radii, filter: Filter, cache: Option<u64>) {
