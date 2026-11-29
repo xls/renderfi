@@ -21,7 +21,7 @@
 //! on the canvas, which is a repaint and no layout.
 
 use super::{Drag, Event, GraphKind, Mode, TimelineView};
-use crate::axis::nice_step;
+use rf_charts::nice_step;
 use crate::edit::Target;
 use crate::model::{Ease, Handle, Interp, Property, Timeline};
 use renderfi::canvas::Drawing;

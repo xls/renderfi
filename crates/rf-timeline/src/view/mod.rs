@@ -15,7 +15,7 @@ mod nav;
 mod parts;
 mod rows;
 
-use crate::axis::TimeAxis;
+use rf_charts::TimeAxis;
 use crate::edit::{Edit, Target};
 use crate::model::Timeline;
 use renderfi::{Action, Atom, Error, Input, Length, NodeId, Rect, Ui, atoms};

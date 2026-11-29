@@ -3,7 +3,7 @@
 //! No UI code: the widgets read and change this, the tests check it.
 
 use crate::history::History;
-use rf_timeline::TimeAxis;
+use rf_charts::TimeAxis;
 use rf_trace::{Capture, Collector, Frame, LaneKind, ZoneRec};
 use std::collections::HashMap;
 

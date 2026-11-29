@@ -6,7 +6,7 @@ use crate::ticks::{Ticks, label, nice_range, ticks, value_text};
 use renderfi::native::{AccessBuilder, Event, Handled, InspectBuilder, NativeWidget, Painter, RegionPath, Rect, Size, TextLayout, WidgetCx};
 use renderfi::style::TextStyle;
 use renderfi::{Atom, Key, Paint, Path, PathVerb, PointerButton, Value};
-use rf_timeline::TimeAxis;
+use crate::axis::TimeAxis;
 use std::ops::Range;
 use std::sync::Arc;
 

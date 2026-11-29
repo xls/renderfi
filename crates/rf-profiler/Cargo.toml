@@ -9,7 +9,7 @@ description = "A profiler viewer for rf-trace made with renderfi: frame bars, a 
 rf-util = { path = "../rf-util" }
 renderfi = { path = "../renderfi" }
 rf-widgets = { path = "../rf-widgets" }
-rf-timeline = { path = "../rf-timeline" }
+rf-charts = { path = "../rf-charts" }
 rf-trace = { path = "../rf-trace" }
 rf-tool = { path = "../rf-tool" }
 

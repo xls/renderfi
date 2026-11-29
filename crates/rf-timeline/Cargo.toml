@@ -8,3 +8,4 @@ description = "A timeline editor for renderfi (layers, keyframes, a graph editor
 [dependencies]
 renderfi = { path = "../renderfi" }
 rf-widgets = { path = "../rf-widgets" }
+rf-charts = { path = "../rf-charts" }

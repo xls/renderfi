@@ -1,6 +1,6 @@
 //! Axis ticks at round numbers, and their labels.
 
-use rf_timeline::nice_step;
+use crate::axis::nice_step;
 
 /// The ticks of an axis: round values `step` apart, from `first` up to `max`.
 #[derive(Clone, Debug, PartialEq)]

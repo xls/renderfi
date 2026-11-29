@@ -115,7 +115,7 @@
 //! # Parts
 //!
 //! - [`flame`]: the flame chart drawing and hit testing over any
-//!   [`flame::FlameSource`] and an `rf_timeline::TimeAxis`. Reusable.
+//!   [`flame::FlameSource`] and an `rf_charts::TimeAxis`. Reusable.
 //! - [`model`]: frames, selection, table rows. No UI.
 //! - [`history`]: the gap of every frame split into parts, the numbers
 //!   since the last clear, the slowest frames. No UI.

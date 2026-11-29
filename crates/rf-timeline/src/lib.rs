@@ -69,14 +69,14 @@
 //! selection change only paint (`:hover`, `:checked`). Waveforms and curves
 //! are canvases: a new drawing is a repaint, not a layout.
 
-pub mod axis;
 pub mod demo;
 pub mod edit;
 mod icons;
 pub mod model;
 mod view;
 
-pub use axis::{TimeAxis, nice_step};
+// the time axis math is shared with charts and the profiler
+pub use rf_charts::{TimeAxis, nice_step};
 pub use edit::{Edit, Part, Target};
 pub use model::*;
 pub use view::{Event, GraphKind, Mode, Switch, TimelineView};

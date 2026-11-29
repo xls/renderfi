@@ -229,7 +229,6 @@ name = "rf-charts"
 version = "0.1.0"
 dependencies = [
  "renderfi",
- "rf-timeline",
  "rf-util",
 ]
 
@@ -424,7 +423,7 @@ name = "rf-profiler"
 version = "0.1.0"
 dependencies = [
  "renderfi",
- "rf-timeline",
+ "rf-charts",
  "rf-tool",
  "rf-trace",
  "rf-util",
@@ -520,6 +519,7 @@ name = "rf-timeline"
 version = "0.1.0"
 dependencies = [
  "renderfi",
+ "rf-charts",
  "rf-widgets",
 ]
 

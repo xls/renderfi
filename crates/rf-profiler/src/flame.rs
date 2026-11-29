@@ -1,6 +1,6 @@
 //! A flame chart: lanes of nested boxes over a time axis. It knows nothing
 //! about traces: the boxes come from a [`FlameSource`], the time axis is an
-//! `rf_timeline::TimeAxis`, and the drawing goes to a native widget's
+//! `rf_charts::TimeAxis`, and the drawing goes to a native widget's
 //! `Painter`. A timeline or any other view of ranges over time can use it.
 //!
 //! - [`layout`] stacks the lanes: a header line, then one row per depth.
@@ -13,7 +13,7 @@
 
 use renderfi::native::{Painter, Rect, TextLayout};
 use renderfi::style::{FontFamily, TextStyle};
-use rf_timeline::TimeAxis;
+use rf_charts::TimeAxis;
 
 /// One box: a range of time and what it is.
 #[derive(Clone, Copy, Debug, PartialEq)]
