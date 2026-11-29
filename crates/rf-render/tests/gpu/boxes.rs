@@ -747,3 +747,37 @@ fn axis_clips_and_clip_margins_on_the_cpu_and_the_gpu() {
         }
     }
 }
+
+/// Spans with a background, padding and a rounded border, one broken
+/// across two lines: on the CPU the red box shows behind the span's
+/// letters and its padding, and the GPU draws what the CPU draws.
+#[test]
+fn span_boxes_across_lines_on_the_cpu_and_the_gpu() {
+    let mut gpu = renderer();
+    let markup = r#"<box style="width: 300; height: 120; background-color: #ffffff; padding: 10; color: #000000; font-size: 16">
+      <text style="width: 160">a <span style="background-color: #ff0000; padding: 2px 6px">red words that break</span> and <span style="border: 2px solid #0000ff; border-radius: 6px; padding: 0 4px">box</span></text>
+    </box>"#;
+    let mut ui = renderfi::Ui::with_threads(1);
+    let root = ui.load_markup(markup).unwrap();
+    ui.set_root(root).unwrap();
+    ui.update(300.0, 120.0);
+    let (dl, fonts) = ui.prepare_frame(300.0, 120.0);
+    for scale in [1.0, 1.5] {
+        let (w, h) = ((300.0 * scale) as u32, (120.0 * scale) as u32);
+        let mut cpu = Surface::new(w, h);
+        rf_render::FatmapRenderer::new(0).render(dl, fonts, &mut cpu, scale, 0xFF00_0000);
+        let mut red_rows = 0;
+        for y in 0..h {
+            if (0..w).any(|x| cpu.pixel(x, y) & 0xFF_FFFF == 0xFF_0000) {
+                red_rows += 1;
+            }
+        }
+        // two lines of red, each taller than the letters
+        assert!(red_rows as f32 > 2.0 * 18.0 * scale, "scale {scale}: {red_rows} rows");
+        let blue = (0..w * h).filter(|&i| cpu.pixel(i % w, i / w) & 0xFF_FFFF == 0x00_00FF).count();
+        assert!(blue > 20, "scale {scale}: the border of the second span");
+        if let Some(gpu) = gpu.as_mut() {
+            compare(gpu, &format!("span-boxes-{scale}"), dl, fonts, w, h, scale, SHAPES);
+        }
+    }
+}

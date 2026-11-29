@@ -1940,6 +1940,9 @@ impl TextStyle {
     /// `field-sizing: content`: an input or textarea is as large as its
     /// text. Not inherited.
     pub const FIELD_CONTENT: u32 = 1 << 22;
+    /// `box-decoration-break: clone`: every piece of a span broken across
+    /// lines has its border and padding on both ends. Not inherited.
+    pub const DECORATION_CLONE: u32 = 1 << 23;
     /// The bits that change how text is laid out (the others only how it is drawn).
     pub const LAYOUT_BITS: u32 = Self::TRANSFORM | Self::BREAK_ALL | Self::KEEP_ALL | Self::KEEP_WORDS | Self::BREAK_SPACES | Self::TABULAR | Self::ELLIPSIS | Self::INDENT_PERCENT | Self::CAPS | Self::NO_KERNING | Self::FIELD_CONTENT;
 
@@ -2099,7 +2102,7 @@ pub fn compute_layered_split(ctx: &Context, node: NodeId, parent_text: &TextStyl
         None => blank(*parent_text),
     };
     cs.text.bidi = UnicodeBidi::Normal;
-    cs.text.bits &= !(TextStyle::ELLIPSIS | TextStyle::BARE | TextStyle::FIELD_CONTENT);
+    cs.text.bits &= !(TextStyle::ELLIPSIS | TextStyle::BARE | TextStyle::FIELD_CONTENT | TextStyle::DECORATION_CLONE);
     cs.text.rise = 0.0;
     // (line-clamp is not inherited)
     if cs.text.rare != 0 && cs.text.rare().line_clamp != 0 {
@@ -2664,6 +2667,7 @@ fn apply<'v>(ctx: &Context, cs: &mut ComputedStyle, late: &mut Late<'v>, env: &L
         a::OVERFLOW_CLIP_MARGIN => late.clip_margin = Some(value),
         a::FIELD_SIZING => cs.text.set_bits(TextStyle::FIELD_CONTENT, if atom(v()) == a::CONTENT { TextStyle::FIELD_CONTENT } else { 0 }),
         a::INTERPOLATE_SIZE => {}
+        a::BOX_DECORATION_BREAK => cs.text.set_bits(TextStyle::DECORATION_CLONE, if atom(v()) == a::CLONE { TextStyle::DECORATION_CLONE } else { 0 }),
         a::TRANSFORM => late.transform = Some(value),
         a::OBJECT_FIT | a::OBJECT_POSITION => object_property(cs, late, name, value),
         a::IMAGE_RENDERING => {

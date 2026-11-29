@@ -14,7 +14,7 @@
 //! the edit) for a long one, so typing never copies a big text. When the
 //! app sets `text`, the buffer takes over the difference.
 
-use crate::frame::{DECORATION_WAVY, Decoration, EditView, FrameState, NodeLayout, Piece, Widths, text_layout};
+use crate::frame::{DECORATION_WAVY, Decoration, EditView, FrameState, NodeLayout, Piece, SPAN_BOX, SPAN_END, SPAN_START, Widths, text_layout};
 use crate::{FontSet, atoms};
 use rf_core::style::TextStyle;
 use rf_core::{Context, NodeId, Value};
@@ -393,6 +393,9 @@ pub(crate) fn paint_text(frame: &FrameState, dl: &mut DisplayList, l: &NodeLayou
                     });
                 }
             }
+            if let Some(lines) = &l.decorations {
+                paint_span_boxes(frame, dl, lines, (cx, cy), op);
+            }
             paint_glyphs(frame, dl, l, &t.glyphs, origin, (rx, ry), 0, false, op, moving);
             if let Some(c) = selected_color {
                 let all: Vec<GlyphInstance> = t.glyphs.iter().map(|g| GlyphInstance { font: g.font, glyph: g.glyph, x: rx + g.x, y: ry + g.y, size: g.size }).collect();
@@ -534,11 +537,48 @@ fn paint_range(dl: &mut DisplayList, b: &TextBlock, range: (usize, usize), band:
     range_rects(b, range, band, full, |r| dl.rect(shape(Rect::new(ox + r.x, oy + r.y, r.width, r.height)), 0.0, fill));
 }
 
+/// Draw the boxes of the spans of a text node whose text starts at (x, y):
+/// the background, then the border. A piece with both ends has the
+/// span's radius; a piece cut at a line end has square corners.
+fn paint_span_boxes(frame: &FrameState, dl: &mut DisplayList, lines: &[Decoration], (x, y): (f32, f32), op: f32) {
+    for d in lines.iter().filter(|d| d.style & SPAN_BOX != 0) {
+        let Some(s) = frame.layout(d.node).map(|s| &s.style) else { continue };
+        let r = Rect::new(x + d.rect.x, y + d.rect.y, d.rect.width, d.rect.height);
+        let whole = d.style & (SPAN_START | SPAN_END) == SPAN_START | SPAN_END;
+        let radius = if whole { s.paint.border_radius.min(r.height * 0.5).min(r.width * 0.5) } else { 0.0 };
+        if s.paint.background >> 24 != 0 {
+            dl.rect(r, radius, Fill::Solid(with_opacity(s.paint.background, op)));
+        }
+        let sides = s.paint.border_sides();
+        let b = s.layout.border;
+        if b.top + b.right + b.bottom + b.left <= 0.0 {
+            continue;
+        }
+        let color = |i: usize| Fill::Solid(with_opacity(sides[i].1, op));
+        if whole && radius > 0.0 && b.top == b.right && b.top == b.bottom && b.top == b.left && sides.iter().all(|s| s.1 == sides[0].1) {
+            dl.border(r, radius, b.top, with_opacity(sides[0].1, op));
+            continue;
+        }
+        if b.top > 0.0 {
+            dl.rect(Rect::new(r.x, r.y, r.width, b.top), 0.0, color(0));
+        }
+        if b.bottom > 0.0 {
+            dl.rect(Rect::new(r.x, r.y + r.height - b.bottom, r.width, b.bottom), 0.0, color(2));
+        }
+        if b.left > 0.0 && d.style & SPAN_START != 0 {
+            dl.rect(Rect::new(r.x, r.y, b.left, r.height), 0.0, color(3));
+        }
+        if b.right > 0.0 && d.style & SPAN_END != 0 {
+            dl.rect(Rect::new(r.x + r.width - b.right, r.y, b.right, r.height), 0.0, color(1));
+        }
+    }
+}
+
 /// Draw the lines of `text-decoration` of a text node whose text starts at
 /// (x, y). The color is read now: the line's own, else the text color of
 /// the node or span it belongs to.
 fn paint_decorations(frame: &FrameState, dl: &mut DisplayList, l: &NodeLayout, lines: &[Decoration], (x, y): (f32, f32), op: f32) {
-    for d in lines {
+    for d in lines.iter().filter(|d| d.style & SPAN_BOX == 0) {
         let st = if d.node == l.id { &l.style.text } else { frame.layout(d.node).map_or(&l.style.text, |s| &s.style.text) };
         let own = st.rare().decoration_color;
         let color = if own >> 24 != 0 { own } else { st.color };

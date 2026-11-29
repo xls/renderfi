@@ -1818,6 +1818,8 @@ mod display_tests;
 #[cfg(test)]
 mod overflow_tests;
 #[cfg(test)]
+mod inline_box_tests;
+#[cfg(test)]
 mod deco_tests;
 #[cfg(test)]
 mod layer_tests;

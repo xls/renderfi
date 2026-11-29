@@ -5529,6 +5529,7 @@ type node "Base of every UI node: CSS box model + flexbox."
   prop overflow-x enum(visible|hidden|scroll|auto|clip) visible flags=layout,paint "overflow for the horizontal direction. The box has one overflow mode: the stronger of overflow-x and overflow-y (scroll, then hidden, then visible)."
   prop overflow-y enum(visible|hidden|scroll|auto|clip) visible flags=layout,paint "overflow for the vertical direction."
   prop overflow-clip-margin string "0px" flags=paint "How far outside the box overflow: clip still draws: a length, after an optional box (padding-box, the default, border-box or content-box) it is measured from."
+  prop box-decoration-break enum(slice|clone) slice flags=paint "For a span (or an inline text) with a background, a border or padding that breaks across lines. slice: the box is cut at the line ends, so only its first piece has the start border and padding and only its last piece the end ones. clone: every piece has them all."
   prop field-sizing enum(fixed|content) fixed flags=layout "content: an input or textarea is as large as its text (or its placeholder), within its min and max sizes; a textarea grows with its lines. fixed: an input is 10em wide, a textarea as its CSS says."
   prop interpolate-size enum(numeric-only|allow-keywords) numeric-only flags=layout,inherited "Read for the web; renderfi always animates sizes to and from auto, min-content, max-content and fit-content."
   category Appearance

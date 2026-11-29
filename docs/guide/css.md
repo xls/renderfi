@@ -305,6 +305,7 @@ Values that are not valid for the property are a warning: `CSS: width: 2em: expe
 | `justify-self` | `auto`, `stretch`, `flex-start`, `flex-end`, `center` | `auto` |
 | `overflow`, `overflow-x`, `overflow-y` | `visible`, `hidden`, `scroll`, `auto`, `clip` | `visible` |
 | `overflow-clip-margin` | a length, after `padding-box`, `border-box` or `content-box`: how far `clip` still draws outside the box (see [Position and stacking](#position-and-stacking)) | `0px` |
+| `box-decoration-break` | `slice`, `clone`: the box of a span broken across lines (see [Inline boxes](#inline-boxes)) | `slice` |
 | `field-sizing` | `fixed`, `content`: an `input` or `textarea` as large as its text (see [Sizes](#sizes)) | `fixed` |
 | `interpolate-size` | `numeric-only`, `allow-keywords`: read; sizes animate to and from `auto` in any case | `numeric-only` |
 | `vertical-align` | `baseline`, `middle`, `top`, `bottom`, `sub`, `super`, `text-top`, `text-bottom`, a length or a percentage of the line height (for a box or a span inside a `text`; see [Text extras](#text-extras)) | `baseline` |
@@ -1246,6 +1247,18 @@ Things to know:
 - `backdrop-filter` follows the corners too, each with its own radius.
 - `outline-style` takes the same styles; `double`, `groove`, `ridge`, `inset`, `outset` and `auto` draw it solid.
 - Not supported: `border-image`, and `outline` with a different width per side.
+
+### Inline boxes
+
+A `span` (or a `text` with `display: inline` inside a `text`) can have a background, a border, a radius, padding and margins, as on the web. Its margin, border and padding on the left and right make room in the line at its two ends; on the top and bottom they are drawn around its letters (the font's ascent and descent) and do not move the lines. The box is drawn behind the text, on every line the span is on.
+
+`box-decoration-break` says what happens where the span breaks across lines: `slice` (the default) cuts the box at the line ends, so only the first piece has the start side and only the last the end side, and a cut piece has square corners. `clone` gives every piece both sides. With `clone` the room at a cut is not made: the side is drawn over the line's end.
+
+```css
+.tag { background-color: #fde68a; padding: 1px 6px; border-radius: 4px; margin: 0 2px }
+code { background-color: #f1f5f9; border: 1px solid #cbd5e1; padding: 0 3px }
+.quote { background-color: #e0f2fe; padding: 2px 4px; box-decoration-break: clone }
+```
 
 ### Text extras
 

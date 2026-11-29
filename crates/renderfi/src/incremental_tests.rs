@@ -141,6 +141,7 @@ const PROPS: &[(&str, &[&str])] = &[
     ("overflow-y", &["visible", "auto", "clip"]),
     ("overflow-clip-margin", &["0px", "6px", "border-box 3px"]),
     ("field-sizing", &["fixed", "content"]),
+    ("box-decoration-break", &["slice", "clone"]),
     ("column-count", &["auto", "2", "4"]),
     ("column-width", &["auto", "50px", "8em"]),
     ("column-span", &["none", "all"]),
