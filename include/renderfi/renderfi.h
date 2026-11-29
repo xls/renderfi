@@ -185,6 +185,10 @@ typedef enum RfStructureType {
     RF_STRUCTURE_TYPE_CANCEL_GROUP_INFO = 80,
     RF_STRUCTURE_TYPE_NAVIGATE_INFO = 81,
     RF_STRUCTURE_TYPE_ROUTE_INFO = 82,
+    RF_STRUCTURE_TYPE_OBSERVER_INFO = 83,
+    RF_STRUCTURE_TYPE_OBSERVER_ENTRY = 84,
+    RF_STRUCTURE_TYPE_FORMAT_INFO = 85,
+    RF_STRUCTURE_TYPE_LOCALE_INFO = 86,
     RF_STRUCTURE_TYPE_MAX_ENUM = 0x7FFFFFFF
 } RfStructureType;
 
@@ -305,6 +309,8 @@ typedef enum RfActionEvent {
     RF_ACTION_ROTATE_END = 35, /* on-rotate: the turn ended; payload the last angle */
     RF_ACTION_MOTION_END = 36, /* A motion of rfSetMotion came to rest; name is its info's actionName, payload the value (rfUpdate queues it) */
     RF_ACTION_NAVIGATE = 37, /* The router showed another page (rfNavigate, a link, back or forward); name is the new URL, payload the RfNavigateKind as an int (rfUpdate and rfInput queue it) */
+    RF_ACTION_RESIZE = 38, /* on-resize: the content box of the node got another size after a layout; dx, dy are its width and height (rfUpdate queues it) */
+    RF_ACTION_INTERSECT = 39, /* on-intersect: the node came into view, left it, or crossed a value of intersect-threshold; payload is true while it is in view, dx the part of it that shows, 0 to 1 (rfUpdate queues it) */
     RF_ACTION_EVENT_MAX_ENUM = 0x7FFFFFFF
 } RfActionEvent;
 
@@ -1220,6 +1226,7 @@ typedef enum RfFeatureFlagBits {
     RF_FEATURE_NET_BIT = 0x04000000, /* The network layer (rf-net, feature net): rfFetch, rfSocketOpen and the rfStorage functions. */
     RF_FEATURE_NODE_GRAPH_BIT = 0x10000000, /* The node graph (rf-nodegraph, feature node-graph): the node-graph types of rfEnableWidgets and the rfNodeGraph functions. */
     RF_FEATURE_ROUTER_BIT = 0x20000000, /* The router (rf-router, feature router): rfNavigate, rfGetRoute and the routes, route, outlet and nav-link types. */
+    RF_FEATURE_INTL_BIT = 0x40000000, /* Locale formatting like JavaScript's Intl (rf-intl, feature intl): rfFormat, and formatNumber, formatDate, relativeTime, plural and formatList in expressions in about 30 locales. Without it the expressions write plain numbers and dates. */
     RF_FEATURE_FLAG_BITS_MAX_ENUM = 0x7FFFFFFF
 } RfFeatureFlagBits;
 typedef uint32_t RfFeatureFlags;
@@ -2312,6 +2319,58 @@ typedef struct RfCancelGroupInfo {
     uint32_t timeoutMs; /* The group ends by itself after this many milliseconds (AbortSignal.timeout). 0: never. */
 } RfCancelGroupInfo;
 
+/* A resize or an intersection observer. 0 is none. Valid until rfDestroyObserver, until its owner node is destroyed, or until the context is destroyed. [own: caller, destroy: rfDestroyObserver] */
+typedef uint64_t RfObserver;
+
+/* What an observer watches. */
+typedef enum RfObserverKind {
+    RF_OBSERVER_KIND_RESIZE = 0, /* The size of a box of the node (ResizeObserver). */
+    RF_OBSERVER_KIND_INTERSECTION = 1, /* How much of the node is in the view of a root (IntersectionObserver). */
+    RF_OBSERVER_KIND_MAX_ENUM = 0x7FFFFFFF
+} RfObserverKind;
+
+/* Which box of a node a resize observer measures. */
+typedef enum RfResizeBox {
+    RF_RESIZE_BOX_CONTENT_BOX = 0, /* Inside the padding (the default, as on the web). */
+    RF_RESIZE_BOX_BORDER_BOX = 1, /* With the padding and the border. */
+    RF_RESIZE_BOX_DEVICE_PIXEL_CONTENT_BOX = 2, /* The content box in device pixels (times the pixel scale, rounded), for a canvas or a render target that must match the screen. */
+    RF_RESIZE_BOX_MAX_ENUM = 0x7FFFFFFF
+} RfResizeBox;
+
+/* How an observer watches. Zero it, set sType and kind; zero means the default for the rest. */
+typedef struct RfObserverInfo {
+    RfStructureType sType;
+    const void* pNext;
+    RfObserverKind kind;
+    RfResizeBox resizeBox; /* RESIZE: the box whose size counts. An entry has all three sizes. */
+    RfNode root; /* INTERSECTION: the node whose box is the view (a scroll container above the observed nodes). 0: the window. */
+    const char* rootMargin; /* INTERSECTION: grows (or shrinks, with negative values) the view of the root, as CSS margin: '200px', '0px 0px -50% 0px'. Percent of the root's height (top, bottom) or width (left, right). NULL or empty: 0px. [nullable] */
+    size_t rootMarginLength;
+    const float* pThresholds; /* INTERSECTION: the parts of a node (0 to 1) at which an entry comes when the visible part crosses one. None: 0. */
+    uint32_t thresholdCount;
+    const char* scrollMargin; /* INTERSECTION: grows the box of every scroll container between a node and the root, as rootMargin grows the root (scrollMargin): rows near the view of a list count as in view. Percent of each container's size. NULL or empty: 0px. [nullable] */
+    size_t scrollMarginLength;
+    RfNode owner; /* The observer ends (as rfDestroyObserver) when this node is destroyed: an observer for a screen or a panel. 0: none. */
+} RfObserverInfo;
+
+/* What an observer saw for one node in one frame (ResizeObserverEntry, IntersectionObserverEntry). Rectangles are in window coordinates (scrolled and transformed; a turned box is the upright box around it). */
+typedef struct RfObserverEntry {
+    RfStructureType sType;
+    const void* pNext;
+    RfObserver observer;
+    RfNode node; /* The observed node. */
+    RfObserverKind kind;
+    double time; /* The UI clock (seconds) of the frame. */
+    RfSize contentBox; /* The size of the content box (0 for a node that is not laid out or is inside display: none). */
+    RfSize borderBox; /* The size of the border box. */
+    RfSize devicePixelContentBox; /* The content box in device pixels. */
+    RfRect boundingRect; /* INTERSECTION: the border box of the node on screen (boundingClientRect). */
+    RfRect intersectionRect; /* INTERSECTION: the part of boundingRect that is in view: cut by every box between the node and the root that clips, and by the root's view (0 size when it does not show). */
+    RfRect rootBounds; /* INTERSECTION: the view of the root, grown by rootMargin. */
+    float intersectionRatio; /* INTERSECTION: the part of the node that shows, 0 to 1 (by area). */
+    RfBool32 isIntersecting; /* INTERSECTION: some of the node is in view (also a box of no area that touches the view). */
+} RfObserverEntry;
+
 /* An HTTP request of rfFetch. 0 is none. Valid until rfFetchRelease or until the context is destroyed. [own: caller, destroy: rfFetchRelease] */
 typedef uint64_t RfFetch;
 
@@ -2556,6 +2615,50 @@ typedef struct RfRouteInfo {
     uint32_t historyIndex; /* The place of the current entry in the history. */
     uint32_t historyLength;
 } RfRouteInfo;
+
+/* What rfSetLocale changes. Zero it and set sType; a text left NULL keeps its setting. */
+typedef struct RfLocaleInfo {
+    RfStructureType sType;
+    const void* pNext;
+    const char* language; /* The language table to show: a BCP 47 tag ('de-AT' shows the loaded table that matches best, here 'de'), or 'system' to follow the system's languages again. NULL: keep. [nullable] */
+    size_t languageLength;
+    const char* format; /* The locale of numbers, dates, plural rules and lists: a tag ('de-AT'), or 'system' for the system's regional format. NULL: keep. [nullable] */
+    size_t formatLength;
+} RfLocaleInfo;
+
+/* What rfFormat makes. */
+typedef enum RfFormatKind {
+    RF_FORMAT_NUMBER = 0, /* value as Intl.NumberFormat writes it. */
+    RF_FORMAT_DATE = 1, /* value (milliseconds since 1970-01-01 UTC, like a JavaScript Date) as Intl.DateTimeFormat writes it. */
+    RF_FORMAT_DATE_RANGE = 2, /* value to value2 as one range (formatRange of Intl.DateTimeFormat). */
+    RF_FORMAT_RELATIVE_TIME = 3, /* value of unit from now, as Intl.RelativeTimeFormat writes it: 'in 3 days', '2 hours ago'. */
+    RF_FORMAT_PLURAL = 4, /* The plural form of value (Intl.PluralRules select): 'zero', 'one', 'two', 'few', 'many' or 'other'. */
+    RF_FORMAT_LIST = 5, /* The texts of pItems as one list (Intl.ListFormat): 'a, b, and c'. */
+    RF_FORMAT_KIND_MAX_ENUM = 0x7FFFFFFF
+} RfFormatKind;
+
+/* One text of an RF_FORMAT_LIST. */
+typedef struct RfFormatItem {
+    const char* text;
+    size_t textLength;
+} RfFormatItem;
+
+/* What rfFormat formats. Zero it, set sType and kind, then what the kind needs. */
+typedef struct RfFormatInfo {
+    RfStructureType sType;
+    const void* pNext;
+    RfFormatKind kind;
+    const char* locale; /* A BCP 47 tag ('de-AT', 'ar-EG-u-nu-arab'). NULL: the context's format locale (env.locale). [nullable] */
+    size_t localeLength;
+    double value; /* The number, the time (ms since 1970 UTC), the start of a range, the amount of a relative time. */
+    double value2; /* RF_FORMAT_DATE_RANGE: the end of the range. */
+    const char* unit; /* RF_FORMAT_RELATIVE_TIME: year, quarter, month, week, day, hour, minute or second. [nullable] */
+    size_t unitLength;
+    const RfFormatItem* pItems; /* RF_FORMAT_LIST: the texts. */
+    uint32_t itemCount;
+    const char* options; /* The options of Intl as a JavaScript object or JSON: {style: 'currency', currency: 'EUR'}, {dateStyle: 'medium', timeZone: 'Europe/Berlin'}, {type: 'ordinal'}. NULL: none. [nullable] */
+    size_t optionsLength;
+} RfFormatInfo;
 
 /* A local database: collections of records, live queries, transactions, saved on disk if asked. Owned by the thread that created it (the UI thread); rfWriteStore works from any thread. [own: caller, destroy: rfDestroyStore] */
 typedef struct RfStore_T* RfStore;
@@ -3052,6 +3155,12 @@ typedef RfResult (RF_CALL *PFN_rfCreateCancelGroup)(RfContext context, const RfC
 typedef RfResult (RF_CALL *PFN_rfCancel)(RfContext context, RfCancelGroup group);
 typedef RfResult (RF_CALL *PFN_rfGetCancelReason)(RfContext context, RfCancelGroup group, RfCancelReason* pReason);
 typedef RfResult (RF_CALL *PFN_rfDestroyCancelGroup)(RfContext context, RfCancelGroup group);
+typedef RfResult (RF_CALL *PFN_rfCreateObserver)(RfContext context, const RfObserverInfo* pInfo, RfObserver* pObserver);
+typedef RfResult (RF_CALL *PFN_rfObserve)(RfContext context, RfObserver observer, RfNode node);
+typedef RfResult (RF_CALL *PFN_rfUnobserve)(RfContext context, RfObserver observer, RfNode node);
+typedef RfResult (RF_CALL *PFN_rfDisconnectObserver)(RfContext context, RfObserver observer);
+typedef RfResult (RF_CALL *PFN_rfDestroyObserver)(RfContext context, RfObserver observer);
+typedef RfResult (RF_CALL *PFN_rfNextObserverEntry)(RfContext context, RfObserverEntry* pEntry);
 typedef RfResult (RF_CALL *PFN_rfFetch)(RfContext context, const RfFetchInfo* pInfo, RfFetchFn callback, void* userData, RfNetFreeFn freeData, RfFetch* pFetch);
 typedef RfResult (RF_CALL *PFN_rfFetchGetState)(RfContext context, RfFetch fetch, RfFetchEvent* pState);
 typedef RfResult (RF_CALL *PFN_rfFetchGetHeader)(RfContext context, RfFetch fetch, const char* name, size_t nameLength, const char** pValue, size_t* pValueLength);
@@ -3076,6 +3185,8 @@ typedef RfResult (RF_CALL *PFN_rfStorageGetKey)(RfContext context, uint32_t inde
 typedef RfResult (RF_CALL *PFN_rfStorageGetCount)(RfContext context, uint32_t* pCount);
 typedef RfResult (RF_CALL *PFN_rfNavigate)(RfContext context, const RfNavigateInfo* pInfo);
 typedef RfResult (RF_CALL *PFN_rfGetRoute)(RfContext context, RfRouteInfo* pInfo);
+typedef RfResult (RF_CALL *PFN_rfSetLocale)(RfContext context, const RfLocaleInfo* pInfo);
+typedef RfResult (RF_CALL *PFN_rfFormat)(RfContext context, const RfFormatInfo* pInfo, const char** pText, size_t* pLength);
 typedef RfResult (RF_CALL *PFN_rfCreateStore)(const RfStoreInfo* pInfo, RfStore* pStore);
 typedef RfResult (RF_CALL *PFN_rfDestroyStore)(RfStore store);
 typedef RfResult (RF_CALL *PFN_rfDefineStoreCollection)(RfStore store, const RfStoreCollectionInfo* pInfo);
@@ -4530,6 +4641,28 @@ RF_API RfResult RF_CALL rfGetCancelReason(RfContext context, RfCancelGroup group
 /* Forget a group handle. Work that uses the group keeps it: it can still end through its parent, its node or its time limit. The handle becomes invalid. [thread: owner] */
 RF_API RfResult RF_CALL rfDestroyCancelGroup(RfContext context, RfCancelGroup group);
 
+/* Make an observer (new ResizeObserver, new IntersectionObserver). Then give it nodes with rfObserve. RF_ERROR_INVALID_ARGUMENT for a rootMargin that does not parse, a threshold outside 0 to 1, or a root or owner that does not exist. [thread: owner]
+ * pObserver (out, destroy=rfDestroyObserver)
+ */
+RF_API RfResult RF_CALL rfCreateObserver(RfContext context, const RfObserverInfo* pInfo, RfObserver* pObserver);
+
+/* Watch a node (observer.observe). The first entry for it comes after the next layout, whatever its size or place. A node that is destroyed is no longer watched. Observing a node again does nothing. [thread: owner] */
+RF_API RfResult RF_CALL rfObserve(RfContext context, RfObserver observer, RfNode node);
+
+/* Stop watching a node (observer.unobserve). RF_EMPTY when the observer did not watch it. [thread: owner] [may return RF_EMPTY] */
+RF_API RfResult RF_CALL rfUnobserve(RfContext context, RfObserver observer, RfNode node);
+
+/* Stop watching all nodes (observer.disconnect). The observer can watch nodes again. [thread: owner] */
+RF_API RfResult RF_CALL rfDisconnectObserver(RfContext context, RfObserver observer);
+
+/* End an observer: it watches nothing and its entries that were not taken are dropped. The handle becomes invalid. [thread: owner] */
+RF_API RfResult RF_CALL rfDestroyObserver(RfContext context, RfObserver observer);
+
+/* Take the next entry of the observers, or RF_EMPTY. rfUpdate makes them: one per node whose size or view changed in that frame, by observer and in document order. [thread: owner] [may return RF_EMPTY]
+ * pEntry (out)
+ */
+RF_API RfResult RF_CALL rfNextObserverEntry(RfContext context, RfObserverEntry* pEntry);
+
 /* Start an HTTP request (like fetch in a browser). Its events go to callback and, with an actionName, come as RF_ACTION_NET actions; the last one is RF_FETCH_EVENT_DONE. A failure to start comes as that event too (rfFetch itself fails only for bad arguments). Cookies are kept per context. [thread: owner] [feature: net] [async: done when callback gets an event whose type is RF_FETCH_EVENT_DONE]
  * callback (in, optional): NULL: no callback (use actions or rfFetchGetState).
  * userData (in, optional): Given to callback and to freeData.
@@ -4654,6 +4787,15 @@ RF_API RfResult RF_CALL rfNavigate(RfContext context, const RfNavigateInfo* pInf
  * pInfo (out, life=change)
  */
 RF_API RfResult RF_CALL rfGetRoute(RfContext context, RfRouteInfo* pInfo);
+
+/* Choose the language of the texts and the locale of numbers and dates, or go back to the system's. Every text and every expression that uses them follows at the next rfUpdate. RF_ERROR_INVALID_ARGUMENT when no loaded language table matches the language tag (rfGetLastError lists the loaded ones). The same as Ui::set_locale in Rust. [thread: owner] */
+RF_API RfResult RF_CALL rfSetLocale(RfContext context, const RfLocaleInfo* pInfo);
+
+/* Write a number, a time, a range of times, a relative time, a plural form or a list as JavaScript's Intl does, in a locale. RF_ERROR_INVALID_ARGUMENT for options that Intl refuses or that do not parse (rfGetLastError says which). The text is valid until the next rfFormat. [thread: owner, read] [feature: intl]
+ * pText (out, len=pLength, life=next)
+ * pLength (out)
+ */
+RF_API RfResult RF_CALL rfFormat(RfContext context, const RfFormatInfo* pInfo, const char** pText, size_t* pLength);
 
 /* Make a store. The calling thread becomes its owner (call it on the UI thread). With a backend other than MEMORY, define the collections first: the saved records are read by the first call that uses the store after that (rfWriteStore, rfApplyStore, rfCreateStoreQuery). RF_ERROR_IO when the files cannot be used (rfGetLastError says why). See docs/guide/data-store.md. [thread: free] [feature: store]
  * pStore (out, destroy=rfDestroyStore)

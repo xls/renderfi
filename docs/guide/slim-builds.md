@@ -119,6 +119,8 @@ renderer (fatmap), the developer tools or the screen reader bridge.
 | `accessibility` | the accessibility tree for screen readers (`accessibility_tree`) |
 | `animations` | CSS `transition` and `animation`; without them style changes jump |
 | `images` | all image decoders below |
+| `intl` | locale formatting like JavaScript's `Intl` (rf-intl): `formatNumber`, `formatDate`, `relativeTime`, `plural`, `formatList` in expressions and the plural rules of language tables, in English. Without it the functions write plain numbers and dates ([locale-formatting.md](locale-formatting.md)) |
+| `intl-locales` | `intl` with the tables of 34 locales (about 360 KB of text) |
 | `jpeg`, `webp`, `gif`, `tiff`, `bmp`, `ico`, `tga`, `qoi`, `psd`, `hdr`, `dds` | one image decoder each (PNG is always in); animated images play for the decoders that are in |
 
 `renderfi::has_feature("bidi")` tells what a build has.

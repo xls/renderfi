@@ -1,5 +1,6 @@
 //! Vector images: SVG parsed once into display-list paths, then reused.
 
+use rf_core::style::{ObjectFit, ObjectPlace};
 use rf_render::svg::{DrawEnv, Picture};
 use rf_render::{DisplayList, Rect};
 use std::cell::RefCell;
@@ -82,20 +83,27 @@ impl Graphic {
     }
 }
 
-/// Where an image of natural size `(nw, nh)` goes in `box_` for a CSS `fit`.
-/// `cover` returns a rect larger than the box (the caller clips).
-pub fn fit_rect(box_: Rect, nw: f32, nh: f32, fit: &str) -> Rect {
+/// Where a picture of the natural size `nw x nh` goes in `box_`, by CSS
+/// `object-fit` and `object-position`.
+pub fn fit_rect(box_: Rect, nw: f32, nh: f32, fit: ObjectFit, place: &ObjectPlace) -> Rect {
     if nw <= 0.0 || nh <= 0.0 {
         return box_;
     }
-    let s = match fit {
-        "fill" => return box_,
-        "none" => 1.0,
-        "cover" => (box_.width / nw).max(box_.height / nh),
-        _ => (box_.width / nw).min(box_.height / nh), // contain
-    };
-    let (w, h) = (nw * s, nh * s);
-    Rect::new(box_.x + (box_.width - w) / 2.0, box_.y + (box_.height - h) / 2.0, w, h)
+    let (w, h) = fit.size((nw, nh), (box_.width, box_.height));
+    let (x, y) = place.place((w, h), [box_.x, box_.y, box_.width, box_.height]);
+    Rect::new(x, y, w, h)
+}
+
+/// The `object-fit` of a node: CSS when it sets one, else the `fit`
+/// attribute of an image (its markup spelling; default `contain`).
+pub(crate) fn object_fit(ctx: &rf_core::Context, id: rf_core::NodeId, place: Option<&ObjectPlace>) -> ObjectFit {
+    if let Some(fit) = place.and_then(|p| p.fit) {
+        return fit;
+    }
+    match ctx.get(id, rf_core::atoms::FIT) {
+        Ok(rf_core::Value::Atom(a)) => ctx.atom_name(a).and_then(|s| ObjectFit::parse(&s)).unwrap_or(ObjectFit::Contain),
+        _ => ObjectFit::Contain,
+    }
 }
 
 /// Named images plus a cache of inline sources (parsed once).

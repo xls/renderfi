@@ -244,13 +244,13 @@ fn hash_cmd(cmd: &Cmd) -> Option<Hash128> {
                 hash_stroke(&mut h, style);
             }
         }
-        Cmd::Image { rect, image, opacity } => {
+        Cmd::Image { rect, image, opacity, sampling } => {
             h = Hash128::seed(7);
             h.rect(rect);
             // new pixels have a new version
             h.u64(image.id());
             h.u64(image.version());
-            h.u32s(opacity.to_bits(), image.pixels.is_empty() as u32);
+            h.u32s(opacity.to_bits(), image.pixels.is_empty() as u32 | (*sampling as u32) << 1);
         }
         Cmd::Shadow { rect, radius, blur, color } => {
             h = Hash128::seed(8);

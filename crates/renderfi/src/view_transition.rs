@@ -33,6 +33,9 @@ pub(crate) struct Paint {
     pub hidden: FastSet<NodeId>,
     /// The parts that draw a picture: `view-transition-old` and `-new` nodes.
     pub pictures: FastMap<NodeId, Picture>,
+    /// While the old state is taken: the named nodes in the order the
+    /// display list meets them (paint order, `z-index` too).
+    pub order: Option<std::cell::RefCell<Vec<NodeId>>>,
 }
 
 /// A picture of a node: its display list (its corner at 0,0) and its size.
@@ -43,6 +46,18 @@ pub(crate) struct Picture {
     /// The layer key and version for a picture that does not change (the
     /// old state): a GPU keeps its texture.
     pub cache: Option<(u64, u64)>,
+    /// For an old picture: the new part of the same pair. The two fade into
+    /// each other so that their opacities add up (see [`old_opacity`]).
+    pub pair: Option<NodeId>,
+}
+
+/// The opacity to draw an old picture with, under the new picture of its
+/// pair. The web blends the two with `plus-lighter`, so an old picture at
+/// opacity `old` and a new one at `new` (with `old + new = 1`) cover the
+/// box fully. Drawn one over the other, the old one needs
+/// `old / (1 - new)` for the same sum.
+pub(crate) fn old_opacity(old: f32, new: f32) -> f32 {
+    if new >= 1.0 { old } else { (old / (1.0 - new)).min(1.0) }
 }
 
 /// Draw `p` scaled into the box `r` with the opacity `op`.
@@ -145,19 +160,36 @@ impl Ui {
         if self.reduced_motion() {
             return;
         }
-        let named = self.named_nodes(root);
+        let mut named = self.named_nodes(root);
         // (each named node has a picture of its own: it is left out of the
         // pictures of the nodes around it)
         self.frame.vt.hidden = named.iter().map(|n| n.1).filter(|&n| n != root).collect();
         self.frame.vt_changed();
+        // The groups go in the paint order of the old state, the lowest
+        // first (CSS View Transitions 1): the picture of the root meets the
+        // named nodes in that order. A named node inside another one is
+        // not met: it comes after the others.
+        self.frame.vt.order = Some(Default::default());
+        let root_list = self.node_display_list(root).ok();
+        let order = self.frame.vt.order.take().map(|o| o.into_inner()).unwrap_or_default();
+        // (a lifted node is met twice: in tree order, where it waits, and
+        // where it is drawn; the last one counts)
+        named.sort_by_key(|&(_, n)| if n == root { 0 } else { order.iter().rposition(|&o| o == n).map_or(usize::MAX, |i| i + 1) });
+        let mut root_list = root_list;
         let mut old = Vec::new();
         let mut root_old = None;
         for (name, n) in named {
             let Some(rect) = self.screen_rect(n) else { continue };
-            let Ok(list) = self.node_display_list(n) else { continue };
+            let list = match root_list.take().filter(|_| n == root) {
+                Some(l) => l,
+                None => match self.node_display_list(n) {
+                    Ok(l) => l,
+                    Err(_) => continue,
+                },
+            };
             self.vt.shots += 1;
             let size = self.frame.layout(n).map_or((rect.width, rect.height), |l| (l.rect.width, l.rect.height));
-            let picture = Picture { list: Arc::new(list), size, cache: Some((0x5654_0000_0000_0000 ^ self.vt.shots, self.vt.shots)) };
+            let picture = Picture { list: Arc::new(list), size, cache: Some((0x5654_0000_0000_0000 ^ self.vt.shots, self.vt.shots)), pair: None };
             let rect = if n == root { window } else { rect };
             let o = Old { name, rect, picture };
             if n == root { root_old = Some(o) } else { old.push(o) }
@@ -319,17 +351,18 @@ impl Ui {
             };
             let Some(group) = part(self, overlay, "view-transition-group") else { continue };
             let Some(pair) = part(self, group, "view-transition-image-pair") else { continue };
-            if let Some(o) = o
-                && let Some(n) = part(self, pair, "view-transition-old")
-            {
-                paint.pictures.insert(n, o.picture.clone());
+            let old_part = o.and_then(|o| Some((part(self, pair, "view-transition-old")?, o)));
+            let new_part = new.and_then(|(node, _)| Some((part(self, pair, "view-transition-new")?, node)));
+            if let Some((n, o)) = old_part {
+                // (the window's new state is drawn live under its old picture: no pair)
+                let pair = new_part.filter(|(_, node)| *node != root).map(|(p, _)| p);
+                paint.pictures.insert(n, Picture { pair, ..o.picture.clone() });
             }
-            if let Some((node, _)) = new
-                && let Some(n) = part(self, pair, "view-transition-new")
-                && *node != root
+            if let Some((n, node)) = new_part
+                && node != root
             {
-                live.push((n, *node));
-                paint.hidden.insert(*node);
+                live.push((n, node));
+                paint.hidden.insert(node);
             }
         }
         self.frame.vt = paint;
@@ -370,7 +403,7 @@ impl Ui {
                 continue;
             };
             if let Ok(list) = self.node_display_list(node) {
-                self.frame.vt.pictures.insert(part, Picture { list: Arc::new(list), size, cache: None });
+                self.frame.vt.pictures.insert(part, Picture { list: Arc::new(list), size, cache: None, pair: None });
             }
         }
         self.frame.repaint();

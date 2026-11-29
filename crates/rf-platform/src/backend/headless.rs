@@ -272,6 +272,7 @@ pub struct HeadlessBackend {
 
 impl HeadlessBackend {
     pub fn new() -> Self {
+        crate::locale::set_headless();
         HeadlessBackend { state: Rc::default(), wake: Arc::default() }
     }
 

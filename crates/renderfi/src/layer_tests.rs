@@ -377,3 +377,42 @@ fn wrong_effect_values_warn_and_count_as_not_set() {
     assert!(w.contains("clip-path: 'star(5)' is not none, inset(...)"), "{w}");
     assert!(w.contains("mask-image: 'sweep-gradient(red, blue)' is not none"), "{w}");
 }
+
+#[test]
+fn isolation_makes_a_group_for_blend_modes_and_a_stacking_context() {
+    // a green child that multiplies, over a red page: green times red is black
+    let markup = |iso: &str| {
+        format!(
+            r#"<box style="width: 400; height: 300; background-color: #ff0000">
+                 <box id="group" style="width: 200; height: 100; isolation: {iso}">
+                   <box style="width: 100; height: 100; background-color: #00ff00; mix-blend-mode: multiply"/>
+                 </box>
+               </box>"#
+        )
+    };
+    let mut ui = ui_with("", &markup("auto"));
+    assert_eq!(ui.render(400, 300, 1.0).pixel(50, 50), 0xFF00_0000, "not isolated: the child mixes with the page");
+    let mut ui = ui_with("", &markup("isolate"));
+    let list = frame(&mut ui);
+    let found = layers(&list);
+    assert_eq!(found.len(), 1, "the group (the child that blends is inside its chunk)");
+    assert_eq!((found[0].blend, found[0].opacity, found[0].filter.is_none()), (BlendMode::Normal, 1.0, true), "the group changes nothing by itself");
+    assert_eq!(layers(&chunk(&list)).first().map(|l| l.blend), Some(BlendMode::Multiply));
+    assert_eq!(ui.render(400, 300, 1.0).pixel(50, 50), 0xFF00_FF00, "isolated: the child mixes inside the group only");
+    assert!(ui.take_warnings().is_empty());
+
+    // a stacking context: a child with a negative z-index stays above the node's own background
+    let markup = |iso: &str| {
+        format!(
+            r#"<box style="width: 400; height: 300; background-color: #ffffff">
+                 <box style="width: 200; height: 100; background-color: #0000ff; isolation: {iso}">
+                   <box style="position: relative; z-index: -1; width: 100; height: 100; background-color: #00ff00"/>
+                 </box>
+               </box>"#
+        )
+    };
+    let mut ui = ui_with("", &markup("auto"));
+    assert_eq!(ui.render(400, 300, 1.0).pixel(50, 50), 0xFF00_00FF, "not isolated: the child is behind its parent");
+    let mut ui = ui_with("", &markup("isolate"));
+    assert_eq!(ui.render(400, 300, 1.0).pixel(50, 50), 0xFF00_FF00, "isolated: the child is in the node's own stacking context");
+}

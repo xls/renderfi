@@ -1,9 +1,20 @@
 /* The picture is 160 x 100 pixels; the boxes change their size. */
+.p-fit .row { flex-wrap: wrap }
 .p-fit .frame { flex-direction: column; gap: 6; width: 170; height: 130; padding: 6; border-radius: 8;
                 border-width: 1; border-color: var(--line); background-color: var(--panel);
                 animation: p-fit-size 3s ease-in-out infinite alternate }
 .p-fit image { flex-grow: 1; min-height: 0; border-radius: 4; background-color: var(--bg) }
+.p-fit .fill { object-fit: fill }
+.p-fit .contain { object-fit: contain }
+.p-fit .cover { object-fit: cover }
+.p-fit .none { object-fit: none }
+.p-fit .down { object-fit: scale-down }
+.p-fit .corner { object-fit: cover; object-position: right top }
 @keyframes p-fit-size { from { width: 120; height: 150 } to { width: 220; height: 100 } }
+/* the 8 x 8 face, drawn 96 x 96 */
+.p-fit .frame.still { animation: none; width: 120; height: 130 }
+.p-fit .sprite { flex-grow: 0; width: 96; height: 96; align-self: center; object-fit: fill }
+.p-fit .pixelated { image-rendering: pixelated }
 /* with reduced motion the boxes keep one size */
 @media (prefers-reduced-motion: reduce) {
   .p-fit .frame { animation: none }

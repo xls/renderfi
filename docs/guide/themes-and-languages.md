@@ -180,7 +180,9 @@ Word order can differ per language: `{count} books on {shelves} shelves` and `{s
 
 **Numbers and dates.** A placeholder can say how to write its value: `{total:currency}`, `{n:number:2}`, `{part:percent}`, `{when:date}`, `{when:time}`. The `locale.*` lines of the table say how the language writes them (`locale.decimal = ,`, `locale.date = dd.MM.yyyy`, month and day names), so `total=1234.5` shows `$1,234.50` in English and `1.234,50 €` in German. See [App kit](app-kit.md#numbers-and-dates). `ui.locale()` gives the same formats to code, `ui.translate(key)` one text of the table, and `ui.shown_text(node)` what a text node shows.
 
-**Plural forms** are not built in. Use two keys (`books.one`, `books.many`) and pick the key in the app, or write the number into the text.
+**Plural forms.** Give a key one line per form (`books.one = {count} book`, `books.other = {count} books`) and the number as the argument `count`: the plural rules of the language pick the line. See [Plural forms in language tables](locale-formatting.md#plural-forms-in-language-tables). For numbers, money and dates that follow the locale everywhere (also outside language tables), use the format functions of expressions: [Locale formatting](locale-formatting.md).
+
+**Which language shows.** Without a choice of the app, the UI shows the table that best matches the system's languages (`de-AT` shows `de`), and follows the system when the user changes it. `set_language`, `use_language` and `load_language_file` choose; `ui.set_locale` chooses or goes back to the system: [The locale of the UI](locale-formatting.md#the-locale-of-the-ui).
 
 **Files.** A good layout is the one of `examples/modeler/`:
 

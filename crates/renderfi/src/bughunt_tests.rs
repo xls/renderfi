@@ -10,7 +10,7 @@
 //!
 //! `RF_SEED` and `RF_CASES` make a longer run.
 
-use crate::incremental_tests::{Op, apply, live, new_ui, random_op, type_name};
+use crate::incremental_tests::{Op, apply, live, new_ui, random_op, sleeps, type_name};
 use crate::*;
 use rf_util::Rng;
 
@@ -74,6 +74,13 @@ const EXTRA_CLASSES: &[&str] = &[
 const EXTRA_PROPS: &[(&str, &[&str])] = &[
     ("transform", &["none", "translate(5px, 9px)", "rotate(15deg)", "scale(1.3)", "scale(0)", "translate(50%, 0) rotate(3deg)", "matrix(1, 0.2, 0, 1, 4, 0)", "rotateX(40deg)", "perspective(200px) rotateY(20deg)"]),
     ("transform-origin", &["center", "0 0", "100% 50%", "10px 20px"]),
+    ("translate", &["none", "5px", "10px 20%", "1px 2px 30px"]),
+    ("rotate", &["none", "15deg", "x 40deg", "1 1 0 60deg"]),
+    ("scale", &["none", "1.3", "1 2", "50%", "0"]),
+    ("isolation", &["auto", "isolate"]),
+    ("object-fit", &["fill", "contain", "cover", "none", "scale-down"]),
+    ("object-position", &["center", "left top", "20% 10px"]),
+    ("image-rendering", &["auto", "pixelated"]),
     ("opacity", &["1", "0.5", "0", "0.99"]),
     ("filter", &["none", "blur(1px)", "brightness(1.2)", "drop-shadow(1px 1px 2px #000000)", "grayscale(1) blur(2px)"]),
     ("backdrop-filter", &["none", "blur(2px)"]),
@@ -206,21 +213,26 @@ fn assert_same(a: &mut Ui, b: &mut Ui, what: &str) {
             assert_eq!(la.is_some(), lb.is_some(), "{name}: has a layout");
             continue;
         };
-        // (a moving node that cannot be seen sleeps: it has the values of
-        // the last time it was styled, in a full update those of now)
-        if !(a.frame.is_asleep(n) && b.frame.is_asleep(n)) {
-            assert_eq!(la.style, lb.style, "{name}: style");
+        assert_eq!((la.cursor, la.ignores_pointer, la.placeholder, la.is_span), (lb.cursor, lb.ignores_pointer, lb.placeholder, lb.is_span), "{name}: flags");
+        assert_eq!((la.inert, la.modal), (lb.inert, lb.modal), "{name}: inert, modal");
+        // (a moving node that cannot be seen sleeps: it and the nodes
+        // below it keep the values of the last time it was styled; the
+        // full update styles them for now, and may find nothing moving)
+        if sleeps(a, n) {
+            continue;
         }
+        assert_eq!(la.style, lb.style, "{name}: style");
         assert_eq!(la.rect, lb.rect, "{name}: rect");
         assert_eq!(la.content, lb.content, "{name}: content box");
         assert_eq!(la.content_size, lb.content_size, "{name}: content size");
-        assert_eq!((la.cursor, la.ignores_pointer, la.placeholder, la.is_span), (lb.cursor, lb.ignores_pointer, lb.placeholder, lb.is_span), "{name}: flags");
-        assert_eq!((la.inert, la.modal), (lb.inert, lb.modal), "{name}: inert, modal");
         assert_eq!(la.spans(), lb.spans(), "{name}: spans");
         assert_eq!(la.decorations, lb.decorations, "{name}: text decorations");
         assert_eq!(la.text.as_deref().map(text_shape), lb.text.as_deref().map(text_shape), "{name}: text");
     }
-    assert_eq!(a.dump_tree(), b.dump_tree(), "{what}: dump");
+    // (the boxes of nodes asleep are in the dump)
+    if !a.context().tree().iter().any(|n| a.frame.is_asleep(n.id)) {
+        assert_eq!(a.dump_tree(), b.dump_tree(), "{what}: dump");
+    }
     assert_eq!(a.is_animating(), b.is_animating(), "{what}: is_animating");
     for n in live(a) {
         assert_eq!(a.scroll_offset(n), b.scroll_offset(n), "{what}: scroll offset of {n:?}");
@@ -583,4 +595,30 @@ fn bughunt_changes_drawn_equal_everything_drawn() {
 #[test]
 fn bughunt_changes_drawn_equal_everything_drawn_while_moving() {
     report("pixels, moving", hunt_pixels(env_number("RF_SEED", 0xB06_0007), env_number("RF_CASES", 25), Mix { clock: true, input: true, moving: true }));
+}
+
+/// Make `steps` (with the ids of a first run) and fail with the first
+/// difference.
+fn same_after(steps: &[Step]) {
+    if let Some(e) = replay(steps) {
+        panic!("{e}");
+    }
+}
+
+/// A moving node that cannot be seen sleeps and does not keep the UI
+/// animating, also when another change (the focus) styles it again.
+/// (Found by the random test, case 83 of 3000.)
+#[test]
+fn a_node_asleep_styled_again_does_not_animate_the_ui() {
+    let root = NodeId(4294967297);
+    same_after(&[Step::Op(Op::Style(root, "display: none".into())), Step::Op(Op::Toggle(root, "a-tint")), Step::Update, Step::Op(Op::Focus(Some(root))), Step::Update]);
+}
+
+/// A moving node that becomes `visibility: hidden` cannot be seen: it goes
+/// to sleep at once, and the UI stops animating. (Found by the random
+/// test, case 570 of 3000.)
+#[test]
+fn a_moving_node_hidden_goes_to_sleep() {
+    let root = NodeId(4294967297);
+    same_after(&[Step::Op(Op::Toggle(root, "a-tint")), Step::Update, Step::Op(Op::Style(root, "visibility: hidden".into())), Step::Update]);
 }

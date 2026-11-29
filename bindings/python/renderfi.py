@@ -157,6 +157,10 @@ RF_STRUCTURE_TYPE_SIGNAL_CHANGE = 79
 RF_STRUCTURE_TYPE_CANCEL_GROUP_INFO = 80
 RF_STRUCTURE_TYPE_NAVIGATE_INFO = 81
 RF_STRUCTURE_TYPE_ROUTE_INFO = 82
+RF_STRUCTURE_TYPE_OBSERVER_INFO = 83
+RF_STRUCTURE_TYPE_OBSERVER_ENTRY = 84
+RF_STRUCTURE_TYPE_FORMAT_INFO = 85
+RF_STRUCTURE_TYPE_LOCALE_INFO = 86
 
 RfInputType = ctypes.c_int32
 RF_INPUT_POINTER_MOVE = 0
@@ -258,6 +262,8 @@ RF_ACTION_ROTATE = 34
 RF_ACTION_ROTATE_END = 35
 RF_ACTION_MOTION_END = 36
 RF_ACTION_NAVIGATE = 37
+RF_ACTION_RESIZE = 38
+RF_ACTION_INTERSECT = 39
 
 RfMotionKind = ctypes.c_int32
 RF_MOTION_KIND_SET = 0
@@ -1217,6 +1223,7 @@ RF_FEATURE_CPU_RENDERER_BIT = 33554432
 RF_FEATURE_NET_BIT = 67108864
 RF_FEATURE_NODE_GRAPH_BIT = 268435456
 RF_FEATURE_ROUTER_BIT = 536870912
+RF_FEATURE_INTL_BIT = 1073741824
 
 RfRendererPreference = ctypes.c_int32
 RF_RENDERER_PREFERENCE_AUTO = 0
@@ -2330,6 +2337,58 @@ class RfCancelGroupInfo(_Struct):
     ]
     _stype_ = RF_STRUCTURE_TYPE_CANCEL_GROUP_INFO
 
+RfObserver = ctypes.c_uint64
+RfObserverKind = ctypes.c_int32
+RF_OBSERVER_KIND_RESIZE = 0
+RF_OBSERVER_KIND_INTERSECTION = 1
+
+RfResizeBox = ctypes.c_int32
+RF_RESIZE_BOX_CONTENT_BOX = 0
+RF_RESIZE_BOX_BORDER_BOX = 1
+RF_RESIZE_BOX_DEVICE_PIXEL_CONTENT_BOX = 2
+
+
+class RfObserverInfo(_Struct):
+    """How an observer watches. Zero it, set sType and kind; zero means the default for the rest."""
+    _fields_ = [
+        ("sType", RfStructureType),
+        ("pNext", ctypes.c_void_p),
+        ("kind", RfObserverKind),
+        ("resizeBox", RfResizeBox),
+        ("root", RfNode),
+        ("rootMargin", ctypes.POINTER(ctypes.c_char)),
+        ("rootMarginLength", ctypes.c_size_t),
+        ("pThresholds", ctypes.POINTER(ctypes.c_float)),
+        ("thresholdCount", ctypes.c_uint32),
+        ("scrollMargin", ctypes.POINTER(ctypes.c_char)),
+        ("scrollMarginLength", ctypes.c_size_t),
+        ("owner", RfNode),
+    ]
+    _stype_ = RF_STRUCTURE_TYPE_OBSERVER_INFO
+    _strings_ = ("rootMargin", "scrollMargin",)
+    __setattr__ = _Struct._set_field
+
+
+class RfObserverEntry(_Struct):
+    """What an observer saw for one node in one frame (ResizeObserverEntry, IntersectionObserverEntry). Rectangles are in window coordinates (scrolled and transformed; a turned box is the upright box around it)."""
+    _fields_ = [
+        ("sType", RfStructureType),
+        ("pNext", ctypes.c_void_p),
+        ("observer", RfObserver),
+        ("node", RfNode),
+        ("kind", RfObserverKind),
+        ("time", ctypes.c_double),
+        ("contentBox", RfSize),
+        ("borderBox", RfSize),
+        ("devicePixelContentBox", RfSize),
+        ("boundingRect", RfRect),
+        ("intersectionRect", RfRect),
+        ("rootBounds", RfRect),
+        ("intersectionRatio", ctypes.c_float),
+        ("isIntersecting", RfBool32),
+    ]
+    _stype_ = RF_STRUCTURE_TYPE_OBSERVER_ENTRY
+
 RfFetch = ctypes.c_uint64
 RfSocket = ctypes.c_uint64
 RfHttpMethod = ctypes.c_int32
@@ -2573,6 +2632,61 @@ class RfRouteInfo(_Struct):
     ]
     _stype_ = RF_STRUCTURE_TYPE_ROUTE_INFO
     _strings_ = ("url", "pattern",)
+    __setattr__ = _Struct._set_field
+
+
+class RfLocaleInfo(_Struct):
+    """What rfSetLocale changes. Zero it and set sType; a text left NULL keeps its setting."""
+    _fields_ = [
+        ("sType", RfStructureType),
+        ("pNext", ctypes.c_void_p),
+        ("language", ctypes.POINTER(ctypes.c_char)),
+        ("languageLength", ctypes.c_size_t),
+        ("format", ctypes.POINTER(ctypes.c_char)),
+        ("formatLength", ctypes.c_size_t),
+    ]
+    _stype_ = RF_STRUCTURE_TYPE_LOCALE_INFO
+    _strings_ = ("language", "format",)
+    __setattr__ = _Struct._set_field
+
+RfFormatKind = ctypes.c_int32
+RF_FORMAT_NUMBER = 0
+RF_FORMAT_DATE = 1
+RF_FORMAT_DATE_RANGE = 2
+RF_FORMAT_RELATIVE_TIME = 3
+RF_FORMAT_PLURAL = 4
+RF_FORMAT_LIST = 5
+
+
+class RfFormatItem(_Struct):
+    """One text of an RF_FORMAT_LIST."""
+    _fields_ = [
+        ("text", ctypes.POINTER(ctypes.c_char)),
+        ("textLength", ctypes.c_size_t),
+    ]
+    _strings_ = ("text",)
+    __setattr__ = _Struct._set_field
+
+
+class RfFormatInfo(_Struct):
+    """What rfFormat formats. Zero it, set sType and kind, then what the kind needs."""
+    _fields_ = [
+        ("sType", RfStructureType),
+        ("pNext", ctypes.c_void_p),
+        ("kind", RfFormatKind),
+        ("locale", ctypes.POINTER(ctypes.c_char)),
+        ("localeLength", ctypes.c_size_t),
+        ("value", ctypes.c_double),
+        ("value2", ctypes.c_double),
+        ("unit", ctypes.POINTER(ctypes.c_char)),
+        ("unitLength", ctypes.c_size_t),
+        ("pItems", ctypes.POINTER(RfFormatItem)),
+        ("itemCount", ctypes.c_uint32),
+        ("options", ctypes.POINTER(ctypes.c_char)),
+        ("optionsLength", ctypes.c_size_t),
+    ]
+    _stype_ = RF_STRUCTURE_TYPE_FORMAT_INFO
+    _strings_ = ("locale", "unit", "options",)
     __setattr__ = _Struct._set_field
 
 RfStore = ctypes.c_void_p
@@ -3097,6 +3211,12 @@ _SIGNATURES = {
     "rfCancel": (RfResult, [RfContext, RfCancelGroup]),
     "rfGetCancelReason": (RfResult, [RfContext, RfCancelGroup, ctypes.POINTER(RfCancelReason)]),
     "rfDestroyCancelGroup": (RfResult, [RfContext, RfCancelGroup]),
+    "rfCreateObserver": (RfResult, [RfContext, ctypes.POINTER(RfObserverInfo), ctypes.POINTER(RfObserver)]),
+    "rfObserve": (RfResult, [RfContext, RfObserver, RfNode]),
+    "rfUnobserve": (RfResult, [RfContext, RfObserver, RfNode]),
+    "rfDisconnectObserver": (RfResult, [RfContext, RfObserver]),
+    "rfDestroyObserver": (RfResult, [RfContext, RfObserver]),
+    "rfNextObserverEntry": (RfResult, [RfContext, ctypes.POINTER(RfObserverEntry)]),
     "rfFetch": (RfResult, [RfContext, ctypes.POINTER(RfFetchInfo), RfFetchFn, ctypes.c_void_p, RfNetFreeFn, ctypes.POINTER(RfFetch)]),
     "rfFetchGetState": (RfResult, [RfContext, RfFetch, ctypes.POINTER(RfFetchEvent)]),
     "rfFetchGetHeader": (RfResult, [RfContext, RfFetch, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t, ctypes.POINTER(ctypes.POINTER(ctypes.c_char)), ctypes.POINTER(ctypes.c_size_t)]),
@@ -3121,6 +3241,8 @@ _SIGNATURES = {
     "rfStorageGetCount": (RfResult, [RfContext, ctypes.POINTER(ctypes.c_uint32)]),
     "rfNavigate": (RfResult, [RfContext, ctypes.POINTER(RfNavigateInfo)]),
     "rfGetRoute": (RfResult, [RfContext, ctypes.POINTER(RfRouteInfo)]),
+    "rfSetLocale": (RfResult, [RfContext, ctypes.POINTER(RfLocaleInfo)]),
+    "rfFormat": (RfResult, [RfContext, ctypes.POINTER(RfFormatInfo), ctypes.POINTER(ctypes.POINTER(ctypes.c_char)), ctypes.POINTER(ctypes.c_size_t)]),
     "rfCreateStore": (RfResult, [ctypes.POINTER(RfStoreInfo), ctypes.POINTER(RfStore)]),
     "rfDestroyStore": (RfResult, [RfStore]),
     "rfDefineStoreCollection": (RfResult, [RfStore, ctypes.POINTER(RfStoreCollectionInfo)]),
@@ -3370,6 +3492,13 @@ def find_function(lib, context, name):
         return None
     return pInfo
 
+def next_observer_entry(lib, context):
+    """Take the next entry of the observers, or RF_EMPTY. rfUpdate makes them: one per node whose size or view changed in that frame, by observer and in document order. Returns None for RF_EMPTY."""
+    pEntry = RfObserverEntry()
+    if _ok(lib, context, lib.rfNextObserverEntry(context, ctypes.byref(pEntry)), "rfNextObserverEntry") == RF_EMPTY:
+        return None
+    return pEntry
+
 def socket_next_event(lib, context, socket):
     """Take the next event of a socket that has no callback. RF_EMPTY when there is none. Returns None for RF_EMPTY."""
     pEvent = RfSocketEvent()
@@ -3414,6 +3543,12 @@ def create_cancel_group(lib, context, pInfo):
     pGroup = RfCancelGroup()
     _ok(lib, context, lib.rfCreateCancelGroup(context, ctypes.byref(pInfo), ctypes.byref(pGroup)), "rfCreateCancelGroup")
     return Owned(lib.rfDestroyCancelGroup, pGroup, context)
+
+def create_observer(lib, context, pInfo):
+    """Make an observer (new ResizeObserver, new IntersectionObserver). Then give it nodes with rfObserve. RF_ERROR_INVALID_ARGUMENT for a rootMargin that does not parse, a threshold outside 0 to 1, or a root or owner that does not exist. Returns an Owned: `with` (or close()) frees it with rfDestroyObserver."""
+    pObserver = RfObserver()
+    _ok(lib, context, lib.rfCreateObserver(context, ctypes.byref(pInfo), ctypes.byref(pObserver)), "rfCreateObserver")
+    return Owned(lib.rfDestroyObserver, pObserver, context)
 
 def create_store(lib, pInfo):
     """Make a store. The calling thread becomes its owner (call it on the UI thread). With a backend other than MEMORY, define the collections first: the saved records are read by the first call that uses the store after that (rfWriteStore, rfApplyStore, rfCreateStoreQuery). RF_ERROR_IO when the files cannot be used (rfGetLastError says why). See docs/guide/data-store.md. Returns an Owned: `with` (or close()) frees it with rfDestroyStore."""
@@ -4299,3 +4434,72 @@ class Model:
         for w in self._watches:
             w.close()
         self._watches = []
+
+# ---- locale formatting (written by hand, on rfFormat and rfSetLocale) ----
+#
+# Intl of JavaScript for Python: the options are keyword arguments with
+# Intl's names. The locale is the context's (env.locale) unless `locale`
+# is given.
+
+def _intl(lib, ctx, kind, value=0.0, value2=0.0, unit=None, items=None, locale=None, options=None):
+    import json
+    info = RfFormatInfo(sType=RF_STRUCTURE_TYPE_FORMAT_INFO, kind=kind, value=float(value), value2=float(value2))
+    if locale:
+        info.locale = locale
+    if unit:
+        info.unit = unit
+    if options:
+        info.options = json.dumps(options)
+    keep = []
+    if items:
+        array = (RfFormatItem * len(items))()
+        for i, text in enumerate(items):
+            b = str(text).encode("utf-8")
+            keep.append(b)
+            array[i].text = ctypes.cast(ctypes.c_char_p(b), ctypes.POINTER(ctypes.c_char))
+            array[i].textLength = len(b)
+        info.pItems = array
+        info.itemCount = len(items)
+    p = ctypes.POINTER(ctypes.c_char)()
+    n = ctypes.c_size_t()
+    _ok(lib, ctx, lib.rfFormat(ctx, ctypes.byref(info), ctypes.byref(p), ctypes.byref(n)), "rfFormat")
+    return ctypes.string_at(p, n.value).decode("utf-8")
+
+def _millis(t):
+    """A datetime (aware or UTC), or milliseconds since 1970."""
+    if hasattr(t, "timestamp"):
+        return t.timestamp() * 1000.0
+    return float(t)
+
+def format_number(lib, ctx, x, locale=None, **options):
+    """`format_number(lib, ctx, 1234.5, style="currency", currency="EUR")`, as Intl.NumberFormat."""
+    return _intl(lib, ctx, RF_FORMAT_NUMBER, x, locale=locale, options=options)
+
+def format_date(lib, ctx, t, locale=None, **options):
+    """A datetime or ms since 1970: `format_date(lib, ctx, t, dateStyle="medium", timeZone="UTC")`."""
+    return _intl(lib, ctx, RF_FORMAT_DATE, _millis(t), locale=locale, options=options)
+
+def format_date_range(lib, ctx, start, end, locale=None, **options):
+    """Two times as one range (formatRange)."""
+    return _intl(lib, ctx, RF_FORMAT_DATE_RANGE, _millis(start), _millis(end), locale=locale, options=options)
+
+def relative_time(lib, ctx, value, unit, locale=None, **options):
+    """`relative_time(lib, ctx, -1, "day", numeric="auto")` -> "yesterday"."""
+    return _intl(lib, ctx, RF_FORMAT_RELATIVE_TIME, value, unit=unit, locale=locale, options=options)
+
+def plural(lib, ctx, n, locale=None, **options):
+    """The plural form of n: "one", "few", "other"... (`type="ordinal"` for 1st, 2nd)."""
+    return _intl(lib, ctx, RF_FORMAT_PLURAL, n, locale=locale, options=options)
+
+def format_list(lib, ctx, items, locale=None, **options):
+    """`format_list(lib, ctx, ["a", "b", "c"])` -> "a, b, and c"."""
+    return _intl(lib, ctx, RF_FORMAT_LIST, items=list(items), locale=locale, options=options)
+
+def set_locale(lib, ctx, language=None, format=None):
+    """The language of the texts and the locale of numbers and dates: a tag, "system", or None to keep it."""
+    info = RfLocaleInfo(sType=RF_STRUCTURE_TYPE_LOCALE_INFO)
+    if language is not None:
+        info.language = language
+    if format is not None:
+        info.format = format
+    return _ok(lib, ctx, lib.rfSetLocale(ctx, ctypes.byref(info)), "rfSetLocale")

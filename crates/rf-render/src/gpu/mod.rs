@@ -853,7 +853,7 @@ impl Builder {
                     }
                     self.path_sprites = sprites;
                 }
-                Cmd::Image { rect, image, opacity } => {
+                Cmd::Image { rect, image, opacity, sampling } => {
                     // whole pixels: the shader copies texels 1:1. A transform that
                     // only scales and moves, and stays, is applied here: scaled
                     // once, sharp. (One that animates would scale the image
@@ -871,10 +871,11 @@ impl Builder {
                         continue;
                     }
                     let (w, h) = ((r[2] - r[0]) as u32, (r[3] - r[1]) as u32);
+                    let nearest = *sampling == crate::Sampling::Nearest;
                     if local == 0 {
-                        self.push_image(image, [r[0] as i32, r[1] as i32], w, h, 0, tint);
+                        self.push_image(image, [r[0] as i32, r[1] as i32], w, h, 0, tint, nearest);
                     } else {
-                        self.push_filtered_image(image, r, w, h, tint);
+                        self.push_filtered_image(image, r, w, h, tint, nearest);
                     }
                 }
                 Cmd::StyledBox(b) => self.styled_box(b, off, scale),
@@ -926,16 +927,31 @@ impl Builder {
     /// sprite's pixels to the box. Sizes change in steps of two only, so an
     /// image that shrinks or grows draws few new sprites.
     #[inline(never)]
-    fn push_filtered_image(&mut self, image: &crate::Image, r: [f32; 4], width: u32, height: u32, tint: u32) {
+    fn push_filtered_image(&mut self, image: &crate::Image, r: [f32; 4], width: u32, height: u32, tint: u32, nearest: bool) {
         let (sx, sy) = self.clips[self.top().0].scale_at((r[0] + r[2]) * 0.5, (r[1] + r[3]) * 0.5);
         let level = crate::mip::level_for(width, height, width as f32 * sx, height as f32 * sy);
+        // The nearest pixel through a transform that makes it larger: the
+        // sprite is scaled up with the nearest pixel first, by a power of
+        // two at least as large as the transform's scale, so the shader's
+        // filter only makes it smaller and the pixels stay sharp.
+        let up = |s: f32| if s > 1.0 { s.log2().ceil().exp2().min(16.0) } else { 1.0 };
+        let (ux, uy) = if nearest { (up(sx), up(sy)) } else { (1.0, 1.0) };
+        if (ux > 1.0 || uy > 1.0) && (width as f32 * ux).max(height as f32 * uy) <= 4096.0 {
+            let (w, h) = ((width as f32 * ux) as u32, (height as f32 * uy) as u32);
+            self.push_device_transform(&[1.0 / ux, 0.0, 0.0, 1.0 / uy, r[0], r[1]], false);
+            if self.top().1 != Space::Hidden {
+                self.push_image(image, [0, 0], w, h, KIND_LOCAL, tint, true);
+            }
+            self.pop_transform();
+            return;
+        }
         if level == 0 {
-            return self.push_image(image, [r[0] as i32, r[1] as i32], width, height, KIND_LOCAL, tint);
+            return self.push_image(image, [r[0] as i32, r[1] as i32], width, height, KIND_LOCAL, tint, nearest);
         }
         let (w, h) = ((width >> level).max(1), (height >> level).max(1));
         self.push_device_transform(&[width as f32 / w as f32, 0.0, 0.0, height as f32 / h as f32, r[0], r[1]], false);
         if self.top().1 != Space::Hidden {
-            self.push_image(image, [0, 0], w, h, KIND_LOCAL, tint);
+            self.push_image(image, [0, 0], w, h, KIND_LOCAL, tint, nearest);
         }
         self.pop_transform();
     }
@@ -943,10 +959,11 @@ impl Builder {
     /// The tiles of an image `width x height` device pixels with its top
     /// left corner at `at`. Kept out of `walk`, like `walk_nested`.
     #[inline(never)]
-    fn push_image(&mut self, image: &crate::Image, at: [i32; 2], width: u32, height: u32, local: u32, tint: u32) {
+    #[allow(clippy::too_many_arguments)]
+    fn push_image(&mut self, image: &crate::Image, at: [i32; 2], width: u32, height: u32, local: u32, tint: u32, nearest: bool) {
         let mut tiles = std::mem::take(&mut self.image_tiles);
         tiles.clear();
-        self.sprites.image(image, width, height, &mut tiles);
+        self.sprites.image(image, width, height, nearest, &mut tiles);
         for tile in &tiles {
             // Texel for pixel, each pixel is in one tile: nothing to join.
             // Filtered through a transform, the shader needs the shared edges.
