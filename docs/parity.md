@@ -35,7 +35,7 @@ The check proves that the engine takes a feature. It does not prove that every c
 |---|---|---|---|---|
 | 1. CSS | 52 | 16 | 28 | 3 |
 | 2. DOM and platform APIs | 19 | 18 | 6 | 1 |
-| 3. Library patterns | 15 | 5 | 4 | 0 |
+| 3. Library patterns | 23 | 4 | 4 | 0 |
 | 4. Renderfi-only features | 14 | 0 | 0 | 0 |
 
 <!-- end of the summary -->
