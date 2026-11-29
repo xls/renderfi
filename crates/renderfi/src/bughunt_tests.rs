@@ -615,3 +615,227 @@ fn a_moving_node_hidden_goes_to_sleep() {
     let root = NodeId(4294967297);
     same_after(&[Step::Op(Op::Toggle(root, "a-tint")), Step::Update, Step::Op(Op::Style(root, "visibility: hidden".into())), Step::Update]);
 }
+
+/// A node of the first run of a recorded case.
+fn n(i: u64) -> NodeId {
+    NodeId(4294967296 + i)
+}
+
+const FAMILY: &str = "\u{1F468}\u{200d}\u{1F469}\u{200d}\u{1F467} family \u{1F1E9}\u{1F1EA}";
+
+/// Keyframes come first, transitions over them (the CSS cascade): a width
+/// that slides to `auto` goes on over a paused animation of the width, the
+/// same in an update that starts over. (Random test, case 537 of 3000.)
+#[test]
+fn a_running_transition_is_shown_over_an_animation() {
+    same_after(&[
+        Step::Op(Op::Add { parent: n(1), at: 5, kind: "box", class: "under", word: FAMILY, made: n(2) }),
+        Step::Op(Op::Add { parent: n(1), at: 1, kind: "textarea", class: "under", word: FAMILY, made: n(3) }),
+        Step::Op(Op::Add { parent: n(3), at: 6, kind: "box", class: "big", word: "a", made: n(4) }),
+        Step::Op(Op::Style(n(3), "transition: width 0.3s linear".into())),
+        Step::Update,
+        Step::Op(Op::Style(n(3), "width: auto".into())),
+        Step::Update,
+        Step::Op(Op::Toggle(n(3), "a-paused")),
+        Step::Update,
+    ]);
+}
+
+/// A field that keyframes set starts no transition when its target
+/// changes: before and after the change it shows the animation's value.
+/// (Random test, seed 23770.)
+#[test]
+fn an_animated_field_starts_no_transition() {
+    same_after(&[
+        Step::Op(Op::Add { parent: n(1), at: 0, kind: "pile", class: "auto", word: "", made: n(3) }),
+        Step::Op(Op::Focus(Some(n(3)))),
+        Step::Op(Op::Toggle(n(3), "t-size")),
+        Step::Time(11.0),
+        Step::Op(Op::Style(n(3), "display: none".into())),
+        Step::Op(Op::Toggle(n(3), "t-all")),
+        Step::Update,
+        Step::Op(Op::Toggle(n(3), "a-grow")),
+        Step::Op(Op::Focus(Some(n(1)))),
+        Step::Update,
+        Step::Time(11.33),
+        Step::Update,
+    ]);
+    // and the rule itself: a running animation of `opacity` hides the
+    // change of its target from the transitions
+    let mut ui = extra_ui();
+    let root = ui.context().root().unwrap();
+    let b = ui.add(Some(root), "box", "height: 40px; transition: opacity 1s linear; animation: grow 1s infinite; opacity: 1").unwrap();
+    ui.update(200.0, 200.0);
+    ui.set_style(b, "opacity: 0").unwrap();
+    ui.update(200.0, 200.0);
+    assert!(!ui.frame.animator.has_track(b), "no transition starts");
+}
+
+/// The glyphs of a span with `visibility: hidden` are not drawn (a moving
+/// span that cannot be seen sleeps, and its color is not looked at).
+/// (Random test, seed 23770.)
+#[test]
+fn a_hidden_span_draws_no_glyphs() {
+    same_after(&[
+        Step::Op(Op::Add { parent: n(1), at: 6, kind: "text", class: "units", word: "two words", made: n(2) }),
+        Step::Op(Op::Add { parent: n(2), at: 5, kind: "span", class: "ghost", word: "", made: n(4) }),
+        Step::Op(Op::Toggle(n(4), "a-pad")),
+        Step::Update,
+        Step::Time(10.532),
+        Step::Update,
+    ]);
+    let mut ui = extra_ui();
+    let root = ui.context().root().unwrap();
+    let t = ui.add(Some(root), "text", "").unwrap();
+    let s = ui.add(Some(t), "span", "visibility: hidden").unwrap();
+    ui.set(s, "text", "hidden").unwrap();
+    ui.update(200.0, 100.0);
+    assert!(!ui.display_list().flatten().cmds.iter().any(|c| matches!(c, rf_render::Cmd::Glyphs { .. })), "nothing of the span is drawn");
+}
+
+/// A text that is not shown keeps the old size of a moving box inside it
+/// that sleeps: nothing of it can be seen. (Random test, seed 79203.)
+#[test]
+fn a_hidden_text_with_a_box_asleep() {
+    same_after(&[
+        Step::Op(Op::Add { parent: n(1), at: 7, kind: "text", class: "cbox", word: "a", made: n(2) }),
+        Step::Op(Op::Add { parent: n(2), at: 5, kind: "meter", class: "theme", word: "a longer line of text that wraps in a narrow box", made: n(3) }),
+        Step::Time(2.106),
+        Step::Op(Op::Toggle(n(3), "a-grow")),
+        Step::Op(Op::Style(n(2), "display: none".into())),
+        Step::Update,
+        Step::Time(2.254),
+        Step::Update,
+    ]);
+}
+
+/// A node inside a hidden one starts no transition; a node that shows
+/// again tells the nodes inside it, which then do not appear when styled
+/// next. (Random test, case 1134 of 3000.)
+#[test]
+fn transitions_start_only_where_nodes_show() {
+    same_after(&[
+        Step::Op(Op::Add { parent: n(1), at: 2, kind: "box", class: "hide", word: "a", made: n(2) }),
+        Step::Op(Op::Toggle(n(2), "t-all")),
+        Step::Update,
+        Step::Op(Op::Toggle(n(2), "cols")),
+        Step::Update,
+        Step::Op(Op::Toggle(n(2), "tsh")),
+        Step::Update,
+    ]);
+}
+
+/// An animation keeps its clock when its duration changes (here by a
+/// `@container` rule): in CSS an animation is known by its name.
+/// (Random test, case 1262 of 3000.)
+#[test]
+fn an_animation_with_a_new_duration_goes_on() {
+    same_after(&[
+        Step::Op(Op::Add { parent: n(1), at: 0, kind: "pile", class: "cqs", word: "x y z", made: n(2) }),
+        Step::Op(Op::Add { parent: n(2), at: 4, kind: "text", class: "stick", word: "", made: n(3) }),
+        Step::Op(Op::Add { parent: n(1), at: 6, kind: "meter", class: "clipped", word: "fi ffl 0123", made: n(6) }),
+        Step::Op(Op::Toggle(n(6), "a-grow")),
+        Step::Op(Op::Move { n: n(6), to: n(3), at: 0 }),
+        Step::Time(11.352),
+        Step::Update,
+        Step::Op(Op::Toggle(n(3), "cqs")),
+        Step::Time(11.468),
+        Step::Update,
+    ]);
+    let mut ui = extra_ui();
+    let root = ui.context().root().unwrap();
+    let b = ui.add(Some(root), "box", "width: 40px; height: 40px; animation: tint 1s linear infinite").unwrap();
+    ui.set_time(0.0);
+    ui.update(200.0, 200.0);
+    ui.set_time(0.25);
+    ui.set_style(b, "animation: tint 2s linear infinite").unwrap();
+    ui.update(200.0, 200.0);
+    // an eighth of the way from red to blue, not red (a new start)
+    let color = ui.layout(b).unwrap().style.paint.background;
+    assert!(color != 0xFFFF_0000 && color & 0xFF > 0x10, "{color:08x}");
+}
+
+/// A span with `display: none` has no text and no boxes in the text it is
+/// in. (Random test, case 2650 of 3000.)
+#[test]
+fn a_span_not_shown_is_not_in_the_text() {
+    same_after(&[
+        Step::Op(Op::Add { parent: n(1), at: 6, kind: "text", class: "cqs", word: "two words", made: n(2) }),
+        Step::Op(Op::Add { parent: n(2), at: 7, kind: "span", class: "hide", word: "a paragraph of many short words", made: n(3) }),
+        Step::Op(Op::Add { parent: n(3), at: 6, kind: "box", class: "theme", word: "", made: n(5) }),
+        Step::Op(Op::Style(n(5), "animation: pad 0.4s both".into())),
+        Step::Update,
+        Step::Time(7.782),
+        Step::Update,
+    ]);
+    let mut ui = extra_ui();
+    let root = ui.context().root().unwrap();
+    let t = ui.add(Some(root), "text", "").unwrap();
+    let a = ui.add(Some(t), "span", "").unwrap();
+    ui.set(a, "text", "shown").unwrap();
+    let b = ui.add(Some(t), "span", "display: none").unwrap();
+    ui.set(b, "text", " not shown").unwrap();
+    ui.update(300.0, 100.0);
+    // ("shown", not "shown not shown")
+    let glyphs = ui.layout(t).unwrap().text.as_ref().unwrap().glyphs.len();
+    assert!(glyphs < 10, "{glyphs} glyphs");
+}
+
+/// A width that slides to `auto` follows its room: a new window size
+/// measures its end again. (Random test, case 1006 of 3000.)
+#[test]
+fn a_slide_to_auto_follows_the_window() {
+    same_after(&[
+        Step::Op(Op::Add { parent: n(1), at: 3, kind: "meter", class: "cq", word: "two words", made: n(2) }),
+        Step::Op(Op::Add { parent: n(1), at: 5, kind: "textarea", class: "cq", word: "", made: n(7) }),
+        Step::Op(Op::Add { parent: n(2), at: 6, kind: "input", class: "big", word: "x y z", made: NodeId(4294967301) }),
+        Step::Op(Op::Toggle(n(7), "t-size")),
+        Step::Op(Op::Size(800.0, 200.0)),
+        Step::Op(Op::Move { n: NodeId(4294967301), to: n(7), at: 0 }),
+        Step::Time(4.586),
+        Step::Update,
+        Step::Op(Op::Size(480.0, 200.0)),
+        Step::Update,
+        Step::Time(4.602),
+        Step::Op(Op::Size(300.0, 200.0)),
+        Step::Update,
+    ]);
+}
+
+/// A span shows where the text it is in shows (it has no box of its own):
+/// a moving span in view does not sleep. (Random test, seed 134636.)
+#[test]
+fn a_moving_span_in_view_is_awake() {
+    same_after(&[
+        Step::Op(Op::Add { parent: n(1), at: 4, kind: "text", class: "regc", word: "fi ffl 0123", made: n(2) }),
+        Step::Op(Op::Add { parent: n(2), at: 1, kind: "i", class: "base", word: "x y z", made: n(3) }),
+        Step::Update,
+        Step::Op(Op::Style(n(3), "animation: pad 0.4s both".into())),
+        Step::Update,
+    ]);
+    let mut ui = extra_ui();
+    let root = ui.context().root().unwrap();
+    let t = ui.add(Some(root), "text", "").unwrap();
+    let s = ui.add(Some(t), "span", "animation: tint 1s infinite").unwrap();
+    ui.set(s, "text", "tinted").unwrap();
+    ui.set_time(0.0);
+    ui.update(200.0, 100.0);
+    ui.set_time(0.5);
+    ui.update(200.0, 100.0);
+    assert!(!ui.frame.is_asleep(s) && ui.is_animating(), "the span's color moves on screen");
+}
+
+/// A modal node that takes the focus away shows the styles of the new
+/// focus in the same frame: the window that draws only the changes shows
+/// what a full drawing shows. (Random test, seed 31689.)
+#[test]
+fn a_focus_scope_restyles_in_the_same_frame() {
+    let steps = [
+        Step::Op(Op::Add { parent: n(1), at: 2, kind: "box", class: "under", word: "a longer line of text that wraps in a narrow box", made: n(2) }),
+        Step::Update,
+        Step::In(Input::PointerDown { x: 436.0, y: 137.0, button: PointerButton::Primary, mods: Modifiers::default() }),
+        Step::Op(Op::Style(n(2), "modal: true".into())),
+        Step::Update,
+    ];
+    assert_eq!(replay_pixels(&steps), None);
+}

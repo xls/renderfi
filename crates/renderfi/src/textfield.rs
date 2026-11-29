@@ -559,13 +559,21 @@ fn paint_underlines(dl: &mut DisplayList, b: &TextBlock, doc: &TextBuffer, band:
 
 /// Glyphs at (x, y). Rich text takes each span's current color; `base` is
 /// the byte offset of the glyphs' layout in the whole text. With `colored`
-/// the glyphs carry their colours (0: the node's colour).
+/// the glyphs carry their colours (0: the node's colour). The glyphs of a
+/// span with `visibility: hidden` are not drawn.
 #[allow(clippy::too_many_arguments)]
 fn paint_glyphs(frame: &FrameState, dl: &mut DisplayList, l: &NodeLayout, glyphs: &[PositionedGlyph], (x, y): (f32, f32), base: usize, colored: bool, op: f32, moving: bool) {
     let glyph = |g: &PositionedGlyph| GlyphInstance { font: g.font, glyph: g.glyph, x: x + g.x, y: y + g.y, size: g.size };
+    // the style of the span a glyph is in (None: the node's own)
+    let span_of = |g: &PositionedGlyph| {
+        let spans = l.spans();
+        let i = spans.partition_point(|&(end, _)| end <= base + g.cluster).min(spans.len() - 1);
+        frame.layout(spans[i].1).map(|s| &s.style)
+    };
+    let shown = |g: &&PositionedGlyph| colored || l.spans().is_empty() || span_of(g).is_none_or(|s| !s.text.hidden);
     // text-shadow: under the text, the last one at the bottom (nearly no text has one)
     if !l.style.text.shadows.is_none() {
-        let all: Vec<GlyphInstance> = glyphs.iter().map(glyph).collect();
+        let all: Vec<GlyphInstance> = glyphs.iter().filter(shown).map(glyph).collect();
         for s in l.style.text.shadows.visible().iter().rev() {
             let color = with_opacity(s.color, op);
             dl.text_shadow(color, &all, frame.text_render(&l.style.text, color, moving), s.dx, s.dy, s.blur);
@@ -583,14 +591,12 @@ fn paint_glyphs(frame: &FrameState, dl: &mut DisplayList, l: &NodeLayout, glyphs
         if colored {
             return if g.color == 0 { l.style.text.color } else { g.color };
         }
-        let spans = l.spans();
-        let i = spans.partition_point(|&(end, _)| end <= base + g.cluster).min(spans.len() - 1);
-        frame.layout(spans[i].1).map_or(l.style.text.color, |s| s.style.text.color)
+        span_of(g).map_or(l.style.text.color, |s| s.text.color)
     };
     let flush = |dl: &mut DisplayList, color: u32, run: Vec<GlyphInstance>| dl.glyphs_with(color, run, frame.text_render(&l.style.text, color, moving));
     let mut run = Vec::new();
     let mut color = None;
-    for g in glyphs {
+    for g in glyphs.iter().filter(shown) {
         let c = with_opacity(color_at(g), op);
         if color.is_some_and(|x| x != c) {
             flush(dl, color.unwrap(), std::mem::take(&mut run));

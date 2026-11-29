@@ -455,8 +455,24 @@ fn picture(ui: &mut Ui) -> rf_render::DisplayList {
 
 /// `node` or a node above it is a moving node that sleeps (it cannot be
 /// seen): the values below it are the ones of the last time it was styled.
+/// Also a node that is not shown (`display: none` at or above it) with a
+/// node asleep in the same hidden subtree: a node asleep whose size moves
+/// sleeps only there (`may_sleep`), and the nodes around it are laid out
+/// with its old size.
 pub(crate) fn sleeps(ui: &Ui, node: NodeId) -> bool {
-    std::iter::successors(Some(node), |&n| ui.context().node(n)?.parent).any(|n| ui.frame.is_asleep(n))
+    let tree = ui.context().tree();
+    if std::iter::successors(Some(node), |&n| ui.context().node(n)?.parent).any(|n| ui.frame.is_asleep(n)) {
+        return true;
+    }
+    if !ui.layout(node).is_some_and(|l| l.hidden) {
+        return false;
+    }
+    // the top of the hidden subtree
+    let mut top = node;
+    while let Some(p) = ui.context().node(top).and_then(|n| n.parent).filter(|&p| ui.layout(p).is_some_and(|l| l.hidden)) {
+        top = p;
+    }
+    tree.iter().any(|n| ui.frame.is_asleep(n.id) && tree.is_ancestor(top, n.id))
 }
 
 #[track_caller]

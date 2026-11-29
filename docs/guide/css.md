@@ -1611,7 +1611,8 @@ To filter a list in one step, as good web galleries do: give the items that leav
 Only animatable properties change. The core runs the animation. No script runs per frame.
 
 The shorthand is split into `animation-name`, `animation-duration`, `animation-timing-function`, `animation-delay`, `animation-iteration-count`, `animation-direction` (`normal`, `reverse`, `alternate`, `alternate-reverse`), `animation-fill-mode` (`none`, `forwards`, `backwards`, `both`) and `animation-play-state` (`running`, `paused`). They are comma lists like the transition longhands: `animation-name` says how many animations there are.
-A paused animation keeps its place and goes on from there when it runs again. Any other change of the animations starts them again from the beginning (CSS keeps the ones whose name stays).
+A paused animation keeps its place and goes on from there when it runs again. As in CSS, an animation is known by its name: when the list changes, an animation whose name stays goes on with its clock (a new duration, delay, direction or play state does not start it again), and a new name starts now. To play the same frames again (a slide out after a slide in), give them a second name.
+A transition that runs is shown over an animation of the same property (the CSS cascade puts transitions above animations). A property that an animation sets starts no transition when its value changes. A node that is not shown (`display: none` at or above it) starts no transition.
 `em` and `rem` in keyframes are measured with the node's font size and the root's (for `font-size` itself: the parent's), as the node has them without the keyframes.
 `var()` in a keyframe reads the node's custom properties, as on the web: `@keyframes in { from { margin-left: var(--from, 0) } }`. A value that names a missing variable without a fallback is left out of that keyframe.
 
