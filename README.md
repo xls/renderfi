@@ -435,7 +435,7 @@ The skills in [.claude/skills](.claude/skills) give the procedures:
 
   | part | done | partial | missing |
   |---|---|---|---|
-  | CSS | 80 | 21 | 31 |
+  | CSS | 81 | 21 | 30 |
   | DOM and platform APIs | 33 | 21 | 5 |
   | library patterns (React and the like) | 25 | 7 | 1 |
 

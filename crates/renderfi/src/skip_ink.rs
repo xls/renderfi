@@ -18,13 +18,16 @@ const MAX_ENTRIES: usize = 1 << 14;
 /// Steps a curve of an outline is cut into.
 const CURVE_STEPS: u32 = 8;
 
+/// A glyph at a size and a band: (font, glyph, size bits, band top and
+/// bottom in 1/16 px from the baseline, y down).
+type BandKey = (u32, u32, u32, i32, i32);
+
 /// What the glyphs cover in the bands of decoration lines.
 #[derive(Default)]
 pub(crate) struct InkCache {
-    /// (font, glyph, size bits, band top and bottom in 1/16 px from the
-    /// baseline, y down) -> the left and right edge of the ink in the band,
-    /// in px from the glyph's origin.
-    map: FastMap<(u32, u32, u32, i32, i32), Option<(f32, f32)>>,
+    /// The left and right edge of the ink in the band, in px from the
+    /// glyph's origin (None: no ink there).
+    map: FastMap<BandKey, Option<(f32, f32)>>,
 }
 
 impl InkCache {
@@ -102,7 +105,7 @@ fn band_ink(fonts: &FontCollection, font: FontId, glyph: GlyphId, size: f32, top
     if !fonts.outline(font, glyph, &rf_text::Fit::default(), &mut sink) {
         return None;
     }
-    (sink.min <= sink.max).then(|| (sink.min * k, sink.max * k))
+    (sink.min <= sink.max).then_some((sink.min * k, sink.max * k))
 }
 
 /// Takes an outline and keeps the leftmost and rightmost x of its parts
