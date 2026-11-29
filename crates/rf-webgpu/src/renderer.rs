@@ -3,6 +3,7 @@
 
 use crate::js::{self, json_string};
 use crate::shaders::{self, Variant};
+use crate::mesh3d::Mesh3d;
 use crate::targets::{TargetPass, TargetTexture};
 use rf_render::gpu::{
     Atlas, BuilderOptions, Clip, CopySource, FRAMES_IN_FLIGHT, GpuRenderer, Instance, PageFormat, PageUpload, PassTarget, PipelineKind, PresentHook, PresentMode,
@@ -185,6 +186,8 @@ pub struct WebGpuDevice {
     /// The read buffers copied into by the frames of each slot that were
     /// not read yet; `true` once their mapping was asked for.
     reads: [Vec<(u32, bool)>; FRAMES_IN_FLIGHT],
+    /// The 3D pipeline: made with the first frame that draws a scene.
+    mesh3d: Option<Mesh3d>,
 }
 
 impl WebGpuDevice {
@@ -250,6 +253,7 @@ impl WebGpuDevice {
 
 impl Drop for WebGpuDevice {
     fn drop(&mut self) {
+        self.mesh3d = None;
         for page in &self.dummies {
             page.free();
         }
@@ -319,6 +323,7 @@ unsafe impl rf_render::gpu::Device for WebGpuDevice {
             frame_group: 0,
             dummies: [empty(), empty()],
             reads: Default::default(),
+            mesh3d: None,
         };
         for format in [PageFormat::A8, PageFormat::Bgra8] {
             // never read, but a bound texture needs defined contents
@@ -481,14 +486,21 @@ unsafe impl rf_render::gpu::Device for WebGpuDevice {
 
     // ---- render targets ----
 
-    /// No 3D pipeline here yet: a scene's target stays empty.
-    fn prepare_scenes(&mut self, _scenes: &mut dyn Iterator<Item = (&Scene3d, u32, u32)>) -> Result<(), Error> {
+    /// The 3D pipeline is made with the first frame that draws a scene.
+    fn prepare_scenes(&mut self, scenes: &mut dyn Iterator<Item = (&Scene3d, u32, u32)>) -> Result<(), Error> {
+        let mut scenes = scenes.peekable();
+        if scenes.peek().is_none() {
+            return Ok(());
+        }
+        self.mesh3d.get_or_insert_with(Mesh3d::new).prepare(&mut scenes);
         Ok(())
     }
 
     fn fill_target(&mut self, _slot: usize, texture: &TargetTexture, width: u32, height: u32, _ready: bool, fill: &mut TargetFill<TargetPass>) -> Result<(), Error> {
-        if let TargetFill::Custom(renderer) = fill {
-            renderer(&TargetPass { texture: texture.texture, view: texture.view, width, height });
+        match fill {
+            TargetFill::Scene(scene) => self.mesh3d.as_mut().ok_or_else(|| Error("prepare_scenes was not called for this frame".into()))?.draw(scene, texture.view, width, height),
+            TargetFill::Custom(renderer) => renderer(&TargetPass { texture: texture.texture, view: texture.view, width, height }),
+            TargetFill::None => {}
         }
         Ok(())
     }

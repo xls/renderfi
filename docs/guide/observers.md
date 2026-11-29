@@ -11,6 +11,8 @@ Some parts of a UI depend on the layout: a chart that draws for its own width, a
 | a picture that loads when it comes near the view | `<image loading="lazy">` |
 | the full entries in code (rects, ratios, all boxes) | `ui.create_observer`, `ui.observe`, `ui.take_observer_entries` |
 
+Observers are the renderfi Cargo feature `observers` (on by default; see [slim builds](slim-builds.md)).
+
 Both kinds look **after the layout of a frame and before the frame is drawn**, as on the web. So a signal that a binding writes shows in the same frame: no frame shows the old size or the old state. There is no effect and no dependency list: the value is a property of the node, and the readers follow it like any other signal ([state.md](state.md)).
 
 ## In markup
@@ -254,6 +256,7 @@ def observers():
 | `new IntersectionObserver(cb, options)` | `ui.create_observer(&ObserverInfo { kind: ObserverKind::Intersection, .. })` |
 | the cleanup `observer.disconnect()` | nothing: a destroyed node is no longer watched; `owner` ends an observer with its screen |
 | `<img loading="lazy">` | `<image loading="lazy">` (`<img>` with the HTML preset) |
-| infinite scroll: a sentinel at the end of the list | `on-intersect="feed.more"` on a node after the `repeat` |
+| infinite scroll: a sentinel at the end of the list | `on-intersect="feed.more"` on a node after the `repeat`; a [virtual list](virtual-lists.md) has `on-end-reached` itself |
+| a list of thousands of rows that builds only what is near the view | a [virtual list](virtual-lists.md): `repeat` with `item-size` or `virtual` |
 
 The showcase has a live demo: "Observers" (`apps/showcase/assets/demos/scrolling/observers.rfml`).

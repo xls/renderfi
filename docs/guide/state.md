@@ -253,7 +253,7 @@ A list signal holds rows. A row has a **key**, unique in the list, and fields. `
 
 - The fields of a row are signals of their own: `todos.<key>.<field>`. A change of one field runs the readers of that field, and the list functions over the list.
 - A key follows the path rules (letters, digits, `_`, `-`). Use ids, not names.
-- `on-click={item.remove}` binds the name of an action to a field (`"todo.remove:" + key`). The app gets that action. See [markup.md](markup.md#lists-with-repeat) for virtual lists (`row-height`).
+- `on-click={item.remove}` binds the name of an action to a field (`"todo.remove:" + key`). The app gets that action. A list of any length can be virtual: only the rows in view have nodes ([virtual-lists.md](virtual-lists.md)).
 - Sorting and filtering are not markup: set the list in the order to show, or use an [rf-store](data-store.md) query, whose views write list signals.
 
 ## Handlers that write a signal
@@ -517,6 +517,8 @@ user.nmae (no value)
     assert_eq!(ui.take_warnings(), ["a binding reads the signal 'user.nmae', which has no value; did you mean 'user.name'?"]);
 }
 ```
+
+The inspector shows more ([inspecting.md](inspecting.md#data-bindings)): at the selected node each binding with its expression, its value, the signals it reads and its error; in the Signals tab the values to edit live, the nodes that read a signal marked in the app, how often a computed signal ran, and a change log of every write with its old and new value and its source (a handler with its line, Rust code, the C API, a two-way binding).
 
 How to read it:
 

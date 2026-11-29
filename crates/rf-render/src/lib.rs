@@ -25,6 +25,7 @@ mod fatmap_text;
 mod raster;
 pub mod glyph;
 pub mod gpu;
+pub mod lines;
 pub mod mesh3d;
 pub mod mip;
 pub mod scene3d;

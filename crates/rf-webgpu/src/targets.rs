@@ -9,8 +9,8 @@
 //! - Custom renderers of dirty targets run before the UI pass. They get the
 //!   numbers of the texture and its view in the loader's table
 //!   ([`TargetPass`]) and draw with JavaScript of their own.
-//! - 3D scenes are not drawn yet: `set_target_scene` keeps the scene and
-//!   the target stays empty.
+//! - A target with a 3D scene (`set_target_scene`) is drawn by the
+//!   built-in 3D pipeline (`mesh3d.rs`) before the UI pass.
 
 use crate::js;
 use crate::renderer::{CanvasTarget, Error, TARGET_FORMAT, WebGpuDevice};

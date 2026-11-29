@@ -183,6 +183,23 @@ enum Curve {
 }
 
 impl Curve {
+    /// Move the curve and its target by `delta`.
+    fn shift(&mut self, delta: f32) {
+        match self {
+            Curve::Still => {}
+            Curve::Glide { from, to, .. } | Curve::Timed { from, to, .. } => (*from, *to) = (*from + delta, *to + delta),
+            Curve::Fling { to, .. } | Curve::Spring { to, .. } => *to += delta,
+        }
+    }
+
+    /// The same curve, resting at `to` instead.
+    fn retarget(&mut self, new: f32) {
+        match self {
+            Curve::Still => {}
+            Curve::Glide { to, .. } | Curve::Timed { to, .. } | Curve::Fling { to, .. } | Curve::Spring { to, .. } => *to = new,
+        }
+    }
+
     /// Position and speed at `now`, and whether the curve has ended (then the
     /// position is where it rests). None for `Still`.
     fn at(&self, now: f64) -> Option<(f32, f32, bool)> {
@@ -343,11 +360,7 @@ impl Kinetic {
     /// Move the running motion and its target by `delta` (the content
     /// wrapped around: a carousel that loops).
     pub fn shift(&mut self, delta: f32) {
-        match &mut self.curve {
-            Curve::Still => {}
-            Curve::Glide { from, to, .. } | Curve::Timed { from, to, .. } => (*from, *to) = (*from + delta, *to + delta),
-            Curve::Fling { to, .. } | Curve::Spring { to, .. } => *to += delta,
-        }
+        self.curve.shift(delta);
     }
 
     pub fn is_moving(&self) -> bool {
@@ -1074,6 +1087,37 @@ impl Ui {
     pub(crate) fn scroll_hold(&mut self, node: NodeId, pos: (f32, f32)) {
         self.input.physics.motions.retain(|m| m.node != node);
         self.place(node, pos);
+    }
+
+    /// Move the scroll offset of `node` and what moves it by (dx, dy): the
+    /// content moved under the view (scroll anchoring of virtual lists).
+    pub(crate) fn scroll_shift(&mut self, node: NodeId, dx: f32, dy: f32) {
+        let (x, y) = self.scroll_offset(node);
+        for m in self.input.physics.motions.iter_mut().filter(|m| m.node == node) {
+            m.axes[0].shift(dx);
+            m.axes[1].shift(dy);
+            m.origin = [m.origin[0] + dx, m.origin[1] + dy];
+        }
+        self.place(node, ((x + dx).max(0.0), (y + dy).max(0.0)));
+    }
+
+    /// Let the motion of `node` along one axis (`x`, else y) come to rest
+    /// at `to` instead. False when nothing moves `node` along it.
+    pub(crate) fn scroll_retarget(&mut self, node: NodeId, x: bool, to: f32) -> bool {
+        let axis = usize::from(!x);
+        match self.input.physics.motions.iter_mut().find(|m| m.node == node && m.axes[axis] != Curve::Still) {
+            Some(m) => {
+                m.axes[axis].retarget(to);
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// True while `node` moves by itself or under the fingers.
+    pub(crate) fn scroll_moving(&self, node: NodeId) -> bool {
+        let p = &self.input.physics;
+        p.touching || p.momentum || p.motions.iter().any(|m| m.node == node && m.curves_run())
     }
 
     /// A scroll bar let go of `node`: a snapping container snaps.

@@ -164,7 +164,6 @@ pub const RF_STRUCTURE_TYPE_UNDO_STATE: RfStructureType = 38;
 pub const RF_STRUCTURE_TYPE_GRID_EVENT: RfStructureType = 39;
 pub const RF_STRUCTURE_TYPE_GRID_COLUMN: RfStructureType = 40;
 pub const RF_STRUCTURE_TYPE_PROPERTY_VALUE: RfStructureType = 41;
-pub const RF_STRUCTURE_TYPE_CSS_ENV_INFO: RfStructureType = 42;
 pub const RF_STRUCTURE_TYPE_NODE_CREATE_INFO: RfStructureType = 42;
 pub const RF_STRUCTURE_TYPE_TOOLS_INFO: RfStructureType = 43;
 pub const RF_STRUCTURE_TYPE_FETCH_INFO: RfStructureType = 44;
@@ -204,12 +203,19 @@ pub const RF_STRUCTURE_TYPE_SIGNAL_WRITE: RfStructureType = 77;
 pub const RF_STRUCTURE_TYPE_WATCH_INFO: RfStructureType = 78;
 pub const RF_STRUCTURE_TYPE_SIGNAL_CHANGE: RfStructureType = 79;
 pub const RF_STRUCTURE_TYPE_CANCEL_GROUP_INFO: RfStructureType = 80;
+pub const RF_STRUCTURE_TYPE_CSS_ENV_INFO: RfStructureType = 81;
 pub const RF_STRUCTURE_TYPE_NAVIGATE_INFO: RfStructureType = 81;
 pub const RF_STRUCTURE_TYPE_ROUTE_INFO: RfStructureType = 82;
 pub const RF_STRUCTURE_TYPE_OBSERVER_INFO: RfStructureType = 83;
 pub const RF_STRUCTURE_TYPE_OBSERVER_ENTRY: RfStructureType = 84;
 pub const RF_STRUCTURE_TYPE_FORMAT_INFO: RfStructureType = 85;
 pub const RF_STRUCTURE_TYPE_LOCALE_INFO: RfStructureType = 86;
+pub const RF_STRUCTURE_TYPE_SCROLL_TO_INDEX_INFO: RfStructureType = 87;
+pub const RF_STRUCTURE_TYPE_VIRTUAL_RANGE: RfStructureType = 88;
+pub const RF_STRUCTURE_TYPE_TEXT_EDIT_INFO: RfStructureType = 89;
+pub const RF_STRUCTURE_TYPE_TEXT_FORMAT: RfStructureType = 90;
+pub const RF_STRUCTURE_TYPE_TEXT_SELECTION: RfStructureType = 91;
+pub const RF_STRUCTURE_TYPE_BEFORE_INPUT: RfStructureType = 92;
 
 /// Kind of an RfInputEvent.
 pub type RfInputType = i32;
@@ -391,6 +397,18 @@ pub const RF_ACTION_NAVIGATE: RfActionEvent = 37;
 pub const RF_ACTION_RESIZE: RfActionEvent = 38;
 /// on-intersect: the node came into view, left it, or crossed a value of intersect-threshold; payload is true while it is in view, dx the part of it that shows, 0 to 1 (rfUpdate queues it)
 pub const RF_ACTION_INTERSECT: RfActionEvent = 39;
+/// on-end-reached of a virtual repeat: the view came near the last row; payload the number of rows (rfUpdate queues it)
+pub const RF_ACTION_END_REACHED: RfActionEvent = 40;
+/// on-start-reached of a virtual repeat: the view came near the first row; payload the number of rows (rfUpdate queues it)
+pub const RF_ACTION_START_REACHED: RfActionEvent = 41;
+/// on-range of a virtual repeat: the rows in view changed; payload 'first last', the indexes of the first and the last row in view (rfUpdate queues it)
+pub const RF_ACTION_RANGE: RfActionEvent = 42;
+/// on-beforeinput: editable content is about to change; payload is the inputType (insertText ...). It cannot cancel: rfSetBeforeInputCallback can
+pub const RF_ACTION_BEFORE_INPUT: RfActionEvent = 43;
+/// on-input: editable content changed; payload is the inputType
+pub const RF_ACTION_INPUT: RfActionEvent = 44;
+/// on-selectionchange: the selection or the caret of editable content moved
+pub const RF_ACTION_SELECTION_CHANGE: RfActionEvent = 45;
 
 /// How rfSetMotion moves a value.
 pub type RfMotionKind = i32;
@@ -728,6 +746,41 @@ pub struct RfCssEnvInfo {
     /// True when the window shows a title bar over its content: then titlebarArea is env(titlebar-area-x, -y, -width, -height). Else env() gives its fallback.
     pub hasTitlebarArea: RfBool32,
     pub titlebarArea: RfRect,
+}
+
+/// How rfScrollToIndex shows a row of a virtual repeat.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct RfScrollToIndexInfo {
+    pub sType: RfStructureType,
+    pub pNext: *const c_void,
+    /// Where the row goes in the view. NEAREST: move as little as possible.
+    pub align: RfScrollAlign,
+    pub behavior: RfScrollBehavior,
+    /// 1: give the focus to the first node of the row that can take it, once the row is built.
+    pub focus: RfBool32,
+}
+
+/// What a virtual repeat shows after the last rfUpdate.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct RfVirtualRange {
+    pub sType: RfStructureType,
+    pub pNext: *const c_void,
+    /// All rows of the list.
+    pub count: u32,
+    /// The first row in view.
+    pub first: u32,
+    /// One past the last row in view.
+    pub last: u32,
+    /// The first row that has nodes (the view and the overscan).
+    pub builtFirst: u32,
+    /// One past the last row that has nodes.
+    pub builtLast: u32,
+    /// How far the view is scrolled into the list, in logical pixels along its axis.
+    pub offset: f32,
+    /// The length of all rows: measured rows with their size, the others with the estimate.
+    pub totalSize: f32,
 }
 
 /// Something the user did that the app may act on (see the on-* properties).
@@ -1742,6 +1795,8 @@ pub const RF_FEATURE_NODE_GRAPH_BIT: RfFeatureFlags = 268435456;
 pub const RF_FEATURE_ROUTER_BIT: RfFeatureFlags = 536870912;
 /// Locale formatting like JavaScript's Intl (rf-intl, feature intl): rfFormat, and formatNumber, formatDate, relativeTime, plural and formatList in expressions in about 30 locales. Without it the expressions write plain numbers and dates.
 pub const RF_FEATURE_INTL_BIT: RfFeatureFlags = 1073741824;
+/// Rich text editing in place (feature contenteditable): the contenteditable property, rfTextEdit and the other rfText functions.
+pub const RF_FEATURE_CONTENTEDITABLE_BIT: RfFeatureFlags = 2147483648;
 
 /// Which renderer the windows of an app use.
 pub type RfRendererPreference = i32;
@@ -3917,6 +3972,241 @@ pub struct RfStoreViewInfo {
     pub fieldsLength: usize,
 }
 
+/// What rfTextEdit does to editable content (a node with contenteditable): the commands of a toolbar, of the keys and of scripts. Each one is one undo step and sends beforeinput and input like the user's own edits.
+pub type RfTextCommand = i32;
+/// Put pText in place of the selection, in the style typing gives.
+pub const RF_TEXT_COMMAND_INSERT_TEXT: RfTextCommand = 0;
+/// Split the block at the caret (Enter).
+pub const RF_TEXT_COMMAND_INSERT_PARAGRAPH: RfTextCommand = 1;
+/// A line break inside the block (Shift+Enter, a br).
+pub const RF_TEXT_COMMAND_INSERT_LINE_BREAK: RfTextCommand = 2;
+/// Backspace.
+pub const RF_TEXT_COMMAND_DELETE_BACKWARD: RfTextCommand = 3;
+/// Delete.
+pub const RF_TEXT_COMMAND_DELETE_FORWARD: RfTextCommand = 4;
+/// Bold on for the selection, or off when all of it is bold. With only a caret: for the next typed text.
+pub const RF_TEXT_COMMAND_BOLD: RfTextCommand = 5;
+/// Italic on or off, as RF_TEXT_COMMAND_BOLD.
+pub const RF_TEXT_COMMAND_ITALIC: RfTextCommand = 6;
+/// Underline on or off.
+pub const RF_TEXT_COMMAND_UNDERLINE: RfTextCommand = 7;
+/// A line through the text on or off.
+pub const RF_TEXT_COMMAND_STRIKETHROUGH: RfTextCommand = 8;
+/// Inline code on or off.
+pub const RF_TEXT_COMMAND_CODE: RfTextCommand = 9;
+/// Make the selection a link to pText. An empty pText takes the links away.
+pub const RF_TEXT_COMMAND_LINK: RfTextCommand = 10;
+/// Take every inline style (and link) off the selection.
+pub const RF_TEXT_COMMAND_REMOVE_FORMAT: RfTextCommand = 11;
+/// Make the selected blocks plain paragraphs.
+pub const RF_TEXT_COMMAND_PARAGRAPH: RfTextCommand = 12;
+/// Make the selected blocks headings of level (1 to 6).
+pub const RF_TEXT_COMMAND_HEADING: RfTextCommand = 13;
+/// Make the selected blocks quotes, or paragraphs again when all are quotes.
+pub const RF_TEXT_COMMAND_BLOCKQUOTE: RfTextCommand = 14;
+/// Make the selected blocks items of a bullet list (ul), or paragraphs again when all are.
+pub const RF_TEXT_COMMAND_BULLET_LIST: RfTextCommand = 15;
+/// Make the selected blocks items of a numbered list (ol), or paragraphs again when all are.
+pub const RF_TEXT_COMMAND_NUMBERED_LIST: RfTextCommand = 16;
+/// One level in: a list item goes into a list inside the list, another block moves in by 40 px.
+pub const RF_TEXT_COMMAND_INDENT: RfTextCommand = 17;
+/// One level out. A list item at the first level becomes a paragraph.
+pub const RF_TEXT_COMMAND_OUTDENT: RfTextCommand = 18;
+/// text-align: start for the selected blocks.
+pub const RF_TEXT_COMMAND_ALIGN_START: RfTextCommand = 19;
+/// text-align: center.
+pub const RF_TEXT_COMMAND_ALIGN_CENTER: RfTextCommand = 20;
+/// text-align: end.
+pub const RF_TEXT_COMMAND_ALIGN_END: RfTextCommand = 21;
+/// text-align: justify.
+pub const RF_TEXT_COMMAND_ALIGN_JUSTIFY: RfTextCommand = 22;
+/// Take back the last edit.
+pub const RF_TEXT_COMMAND_UNDO: RfTextCommand = 23;
+/// Do the edit taken back last again.
+pub const RF_TEXT_COMMAND_REDO: RfTextCommand = 24;
+/// Select all the content.
+pub const RF_TEXT_COMMAND_SELECT_ALL: RfTextCommand = 25;
+/// Copy the selection (markup and plain text) to the clipboard.
+pub const RF_TEXT_COMMAND_COPY: RfTextCommand = 26;
+/// Copy, then delete the selection.
+pub const RF_TEXT_COMMAND_CUT: RfTextCommand = 27;
+/// Ask the host for the clipboard, with its styles.
+pub const RF_TEXT_COMMAND_PASTE: RfTextCommand = 28;
+/// Ask the host for the clipboard as plain text (Ctrl+Shift+V).
+pub const RF_TEXT_COMMAND_PASTE_PLAIN: RfTextCommand = 29;
+/// Replace all the content with the markup in pText, as one undo step.
+pub const RF_TEXT_COMMAND_SET_MARKUP: RfTextCommand = 30;
+
+/// The inline styles of text in editable content.
+pub type RfTextMarkFlags = u32;
+/// strong (b without the HTML preset).
+pub const RF_TEXT_MARK_BOLD_BIT: RfTextMarkFlags = 1;
+/// em (i).
+pub const RF_TEXT_MARK_ITALIC_BIT: RfTextMarkFlags = 2;
+/// u.
+pub const RF_TEXT_MARK_UNDERLINE_BIT: RfTextMarkFlags = 4;
+/// s.
+pub const RF_TEXT_MARK_STRIKETHROUGH_BIT: RfTextMarkFlags = 8;
+/// code.
+pub const RF_TEXT_MARK_CODE_BIT: RfTextMarkFlags = 16;
+/// a with href.
+pub const RF_TEXT_MARK_LINK_BIT: RfTextMarkFlags = 32;
+
+/// What a block of editable content is.
+pub type RfTextBlockKind = i32;
+/// p.
+pub const RF_TEXT_BLOCK_PARAGRAPH: RfTextBlockKind = 0;
+/// h1 to h6 (RfTextFormat.level).
+pub const RF_TEXT_BLOCK_HEADING: RfTextBlockKind = 1;
+/// blockquote.
+pub const RF_TEXT_BLOCK_QUOTE: RfTextBlockKind = 2;
+/// li in a ul.
+pub const RF_TEXT_BLOCK_BULLET_ITEM: RfTextBlockKind = 3;
+/// li in an ol.
+pub const RF_TEXT_BLOCK_NUMBERED_ITEM: RfTextBlockKind = 4;
+
+/// text-align of a block of editable content.
+pub type RfTextAlign = i32;
+pub const RF_TEXT_ALIGN_START: RfTextAlign = 0;
+pub const RF_TEXT_ALIGN_CENTER: RfTextAlign = 1;
+pub const RF_TEXT_ALIGN_END: RfTextAlign = 2;
+pub const RF_TEXT_ALIGN_JUSTIFY: RfTextAlign = 3;
+
+/// The inputType of a beforeinput or input event, as in the Input Events spec of the web (rfGetEditInputTypeName gives the web name, such as insertText).
+pub type RfEditInputType = i32;
+/// insertText
+pub const RF_EDIT_INPUT_INSERT_TEXT: RfEditInputType = 0;
+/// insertReplacementText
+pub const RF_EDIT_INPUT_INSERT_REPLACEMENT_TEXT: RfEditInputType = 1;
+/// insertLineBreak
+pub const RF_EDIT_INPUT_INSERT_LINE_BREAK: RfEditInputType = 2;
+/// insertParagraph
+pub const RF_EDIT_INPUT_INSERT_PARAGRAPH: RfEditInputType = 3;
+/// insertOrderedList
+pub const RF_EDIT_INPUT_INSERT_ORDERED_LIST: RfEditInputType = 4;
+/// insertUnorderedList
+pub const RF_EDIT_INPUT_INSERT_UNORDERED_LIST: RfEditInputType = 5;
+/// insertFromPaste
+pub const RF_EDIT_INPUT_INSERT_FROM_PASTE: RfEditInputType = 6;
+/// insertFromDrop
+pub const RF_EDIT_INPUT_INSERT_FROM_DROP: RfEditInputType = 7;
+/// insertCompositionText: the input method committed its text.
+pub const RF_EDIT_INPUT_INSERT_COMPOSITION_TEXT: RfEditInputType = 8;
+/// insertLink
+pub const RF_EDIT_INPUT_INSERT_LINK: RfEditInputType = 9;
+/// deleteContentBackward
+pub const RF_EDIT_INPUT_DELETE_CONTENT_BACKWARD: RfEditInputType = 10;
+/// deleteContentForward
+pub const RF_EDIT_INPUT_DELETE_CONTENT_FORWARD: RfEditInputType = 11;
+/// deleteWordBackward
+pub const RF_EDIT_INPUT_DELETE_WORD_BACKWARD: RfEditInputType = 12;
+/// deleteWordForward
+pub const RF_EDIT_INPUT_DELETE_WORD_FORWARD: RfEditInputType = 13;
+/// deleteByCut
+pub const RF_EDIT_INPUT_DELETE_BY_CUT: RfEditInputType = 14;
+/// deleteByDrag
+pub const RF_EDIT_INPUT_DELETE_BY_DRAG: RfEditInputType = 15;
+/// historyUndo
+pub const RF_EDIT_INPUT_HISTORY_UNDO: RfEditInputType = 16;
+/// historyRedo
+pub const RF_EDIT_INPUT_HISTORY_REDO: RfEditInputType = 17;
+/// formatBold
+pub const RF_EDIT_INPUT_FORMAT_BOLD: RfEditInputType = 18;
+/// formatItalic
+pub const RF_EDIT_INPUT_FORMAT_ITALIC: RfEditInputType = 19;
+/// formatUnderline
+pub const RF_EDIT_INPUT_FORMAT_UNDERLINE: RfEditInputType = 20;
+/// formatStrikeThrough
+pub const RF_EDIT_INPUT_FORMAT_STRIKE_THROUGH: RfEditInputType = 21;
+/// formatCode (not in the web's list; editors use it for inline code)
+pub const RF_EDIT_INPUT_FORMAT_CODE: RfEditInputType = 22;
+/// formatRemove
+pub const RF_EDIT_INPUT_FORMAT_REMOVE: RfEditInputType = 23;
+/// formatBlock (not in the web's list; a heading, a quote or a paragraph)
+pub const RF_EDIT_INPUT_FORMAT_BLOCK: RfEditInputType = 24;
+/// formatIndent
+pub const RF_EDIT_INPUT_FORMAT_INDENT: RfEditInputType = 25;
+/// formatOutdent
+pub const RF_EDIT_INPUT_FORMAT_OUTDENT: RfEditInputType = 26;
+/// formatJustifyLeft
+pub const RF_EDIT_INPUT_FORMAT_JUSTIFY_LEFT: RfEditInputType = 27;
+/// formatJustifyCenter
+pub const RF_EDIT_INPUT_FORMAT_JUSTIFY_CENTER: RfEditInputType = 28;
+/// formatJustifyRight
+pub const RF_EDIT_INPUT_FORMAT_JUSTIFY_RIGHT: RfEditInputType = 29;
+/// formatJustifyFull
+pub const RF_EDIT_INPUT_FORMAT_JUSTIFY_FULL: RfEditInputType = 30;
+
+/// What rfTextEdit does, and where.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct RfTextEditInfo {
+    pub sType: RfStructureType,
+    pub pNext: *const c_void,
+    /// The editable node (contenteditable), or a node inside it. 0: the editable node that has the focus.
+    pub node: RfNode,
+    pub command: RfTextCommand,
+    /// RF_TEXT_COMMAND_INSERT_TEXT: the text; RF_TEXT_COMMAND_LINK: the target; RF_TEXT_COMMAND_SET_MARKUP: the markup. Else NULL.
+    pub pText: *const c_char,
+    pub pTextLength: usize,
+    /// RF_TEXT_COMMAND_HEADING: 1 to 6. Else 0.
+    pub level: u32,
+}
+
+/// The styles at the selection of editable content, for the state of a toolbar (is the selection bold?).
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct RfTextFormat {
+    pub sType: RfStructureType,
+    pub pNext: *const c_void,
+    /// The styles all of the selected text has; with only a caret, what typing there gives.
+    pub marks: RfTextMarkFlags,
+    /// The kind of the block of the selection's focus.
+    pub block: RfTextBlockKind,
+    /// Its heading level (1 to 6), else 0.
+    pub level: u32,
+    /// Its indent: the depth of a list item (0 at the first level), else the steps of 40 px.
+    pub indent: u32,
+    pub align: RfTextAlign,
+    pub canUndo: RfBool32,
+    pub canRedo: RfBool32,
+}
+
+/// A selection in editable content, as the web's Selection: an anchor (where it started) and a focus (where the caret is), each a text node (the node of one block: p, h1, the text of a li) and a byte offset in its text. Equal ends: only a caret.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct RfTextSelection {
+    pub sType: RfStructureType,
+    pub pNext: *const c_void,
+    /// The editable node (contenteditable).
+    pub editable: RfNode,
+    pub anchorNode: RfNode,
+    /// Bytes in the text of anchorNode.
+    pub anchorOffset: u32,
+    pub focusNode: RfNode,
+    /// Bytes in the text of focusNode.
+    pub focusOffset: u32,
+}
+
+/// An edit that is about to happen (the web's beforeinput), given to RfBeforeInputFn.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct RfBeforeInput {
+    pub sType: RfStructureType,
+    pub pNext: *const c_void,
+    /// The editable node.
+    pub editable: RfNode,
+    pub inputType: RfEditInputType,
+    /// The text it inserts (insertText, insertFromPaste as plain text, insertLink: the target), else NULL.
+    pub pData: *const c_char,
+    pub pDataLength: usize,
+    /// The range it changes (the web's getTargetRanges): from the anchor to the focus, in text order.
+    pub target: RfTextSelection,
+}
+
+/// Decide about an edit before it happens (cancelable beforeinput). Return 1 to let it happen, 0 to cancel it (preventDefault). It must not call the library. [thread: owner, reenter: none]
+pub type RfBeforeInputFn = Option<unsafe extern "C" fn(*mut c_void, *const RfBeforeInput) -> RfBool32>;
+
 pub type PFN_rfGetApiVersion = unsafe extern "C" fn() -> u32;
 pub type PFN_rfCreateContext = unsafe extern "C" fn(*const RfContextCreateInfo, *mut RfContext) -> RfResult;
 pub type PFN_rfDestroyContext = unsafe extern "C" fn(RfContext);
@@ -4040,6 +4330,8 @@ pub type PFN_rfDumpSignals = unsafe extern "C" fn(RfContext, *mut *const c_char,
 pub type PFN_rfSetPropertySchema = unsafe extern "C" fn(RfContext, *const c_char, usize, *const RfPropertyField, u32) -> RfResult;
 pub type PFN_rfInput = unsafe extern "C" fn(RfContext, *const RfInputEvent) -> RfResult;
 pub type PFN_rfScrollTo = unsafe extern "C" fn(RfContext, RfNode, *const RfScrollToInfo) -> RfResult;
+pub type PFN_rfScrollToIndex = unsafe extern "C" fn(RfContext, RfNode, u32, *const RfScrollToIndexInfo) -> RfResult;
+pub type PFN_rfGetVirtualRange = unsafe extern "C" fn(RfContext, RfNode, *mut RfVirtualRange) -> RfResult;
 pub type PFN_rfScrollIntoView = unsafe extern "C" fn(RfContext, RfNode, RfScrollAlign, RfScrollAlign, RfScrollBehavior) -> RfResult;
 pub type PFN_rfFinishTransitions = unsafe extern "C" fn(RfContext, RfNode) -> RfResult;
 pub type PFN_rfSetMotion = unsafe extern "C" fn(RfContext, *const RfMotionInfo) -> RfResult;
@@ -4268,6 +4560,11 @@ pub type PFN_rfGetStoreQueryState = unsafe extern "C" fn(RfStoreQuery, *mut RfSt
 pub type PFN_rfGetStoreValue = unsafe extern "C" fn(RfStoreQuery, u32, *const c_char, usize, *mut RfValue) -> RfResult;
 pub type PFN_rfEnumerateStoreChanges = unsafe extern "C" fn(RfStoreQuery, *mut u32, *mut RfStoreChange) -> RfResult;
 pub type PFN_rfBindStoreQuery = unsafe extern "C" fn(RfContext, RfStoreQuery, *const RfStoreViewInfo) -> RfResult;
+pub type PFN_rfTextEdit = unsafe extern "C" fn(RfContext, *const RfTextEditInfo) -> RfResult;
+pub type PFN_rfGetTextFormat = unsafe extern "C" fn(RfContext, RfNode, *mut RfTextFormat) -> RfResult;
+pub type PFN_rfGetTextSelection = unsafe extern "C" fn(RfContext, RfNode, *mut RfTextSelection) -> RfResult;
+pub type PFN_rfSetTextSelection = unsafe extern "C" fn(RfContext, *const RfTextSelection) -> RfResult;
+pub type PFN_rfSetBeforeInputCallback = unsafe extern "C" fn(RfContext, RfNode, RfBeforeInputFn, *mut c_void) -> RfResult;
 
 /// Every function of the library, as a pointer. A plugin that is a
 /// shared library calls the API through this table ([`Api::load`]).
@@ -4395,6 +4692,8 @@ pub struct Api {
     pub rfSetPropertySchema: PFN_rfSetPropertySchema,
     pub rfInput: PFN_rfInput,
     pub rfScrollTo: PFN_rfScrollTo,
+    pub rfScrollToIndex: PFN_rfScrollToIndex,
+    pub rfGetVirtualRange: PFN_rfGetVirtualRange,
     pub rfScrollIntoView: PFN_rfScrollIntoView,
     pub rfFinishTransitions: PFN_rfFinishTransitions,
     pub rfSetMotion: PFN_rfSetMotion,
@@ -4623,6 +4922,11 @@ pub struct Api {
     pub rfGetStoreValue: PFN_rfGetStoreValue,
     pub rfEnumerateStoreChanges: PFN_rfEnumerateStoreChanges,
     pub rfBindStoreQuery: PFN_rfBindStoreQuery,
+    pub rfTextEdit: PFN_rfTextEdit,
+    pub rfGetTextFormat: PFN_rfGetTextFormat,
+    pub rfGetTextSelection: PFN_rfGetTextSelection,
+    pub rfSetTextSelection: PFN_rfSetTextSelection,
+    pub rfSetBeforeInputCallback: PFN_rfSetBeforeInputCallback,
 }
 
 impl Api {
@@ -4760,6 +5064,8 @@ impl Api {
             rfSetPropertySchema: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfSetPropertySchema>(f("rfSetPropertySchema")?) },
             rfInput: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfInput>(f("rfInput")?) },
             rfScrollTo: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfScrollTo>(f("rfScrollTo")?) },
+            rfScrollToIndex: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfScrollToIndex>(f("rfScrollToIndex")?) },
+            rfGetVirtualRange: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfGetVirtualRange>(f("rfGetVirtualRange")?) },
             rfScrollIntoView: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfScrollIntoView>(f("rfScrollIntoView")?) },
             rfFinishTransitions: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfFinishTransitions>(f("rfFinishTransitions")?) },
             rfSetMotion: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfSetMotion>(f("rfSetMotion")?) },
@@ -4988,6 +5294,11 @@ impl Api {
             rfGetStoreValue: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfGetStoreValue>(f("rfGetStoreValue")?) },
             rfEnumerateStoreChanges: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfEnumerateStoreChanges>(f("rfEnumerateStoreChanges")?) },
             rfBindStoreQuery: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfBindStoreQuery>(f("rfBindStoreQuery")?) },
+            rfTextEdit: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfTextEdit>(f("rfTextEdit")?) },
+            rfGetTextFormat: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfGetTextFormat>(f("rfGetTextFormat")?) },
+            rfGetTextSelection: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfGetTextSelection>(f("rfGetTextSelection")?) },
+            rfSetTextSelection: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfSetTextSelection>(f("rfSetTextSelection")?) },
+            rfSetBeforeInputCallback: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfSetBeforeInputCallback>(f("rfSetBeforeInputCallback")?) },
         })
     }
 }

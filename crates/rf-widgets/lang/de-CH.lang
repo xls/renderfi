@@ -1,0 +1,7 @@
+# rf-widgets: the words of the widgets in German (Switzerland) (de-CH).
+#
+# Only the keys that differ from de.lang are here; the others come
+# from de.lang, then from English (en.lang).
+
+rf.close = Schliessen
+rf.code.match-case = Gross-/Kleinschreibung beachten (Alt+C)

@@ -1092,7 +1092,7 @@ pub(crate) fn register(ui: &mut Ui) -> Result<TypeId, Error> {
     ];
     // the slides are cut at the carousel's edges
     // a vertical drag is left to the scroll container around it
-    let defaults = [("focusable", Value::Bool(true)), ("role", Value::from("group")), ("label", Value::from("Carousel")), ("overflow", Value::from("hidden")), ("touch-action", Value::from("pan-y"))];
+    let defaults = [("focusable", Value::Bool(true)), ("role", Value::from("group")), ("label", Value::from("Carousel")), ("label-key", Value::from("rf.carousel")), ("overflow", Value::from("hidden")), ("touch-action", Value::from("pan-y"))];
     ui.register_native("carousel", "box", props, &defaults, |cx| Box::new(Carousel::new(cx)))
 }
 

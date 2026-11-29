@@ -1,7 +1,8 @@
 //! The `data-grid` native widget: geometry, selection, input, painting and
 //! the accessibility subtree. Only what is in view is touched: columns are
-//! found with prefix sums, rows have one height, group rows are a short
-//! sorted list.
+//! found with prefix sums, rows have one height (or heights of their own,
+//! kept in a `renderfi::Virtualizer`, as virtual lists keep theirs), group
+//! rows are a short sorted list.
 
 use super::cells::Cells;
 use super::source::{Aggregate, Align, CellTemplate, CellValue, Column, ColumnKind, GridSource, SortOrder, format_number, parse_value};
@@ -318,10 +319,11 @@ pub struct DataGrid {
     data_version: u64,
     /// `place_key` at the last `layout`: the children are where it says.
     placed_key: u64,
-    /// Rows of their own heights (`GridSource::row_height`): the top of
-    /// every shown row and the bottom of the last; empty when all rows
-    /// are `row_h` high. And the lowest row.
-    tops: Vec<f64>,
+    /// Rows of their own heights (`GridSource::row_height`): the height
+    /// of every shown row, with their tops in a Fenwick tree (the same
+    /// math as virtual lists); None when all rows are `row_h` high. And
+    /// the lowest row.
+    heights: Option<renderfi::Virtualizer>,
     min_row_h: f32,
 }
 
@@ -368,7 +370,7 @@ impl DataGrid {
             cells: Cells::default(),
             data_version: 0,
             placed_key: 0,
-            tops: Vec::new(),
+            heights: None,
             min_row_h: 24.0,
         };
         g.read_props(cx);
@@ -404,21 +406,21 @@ impl DataGrid {
 
     /// The tops of the rows, when the source gives rows heights of their own.
     fn layout_rows(&mut self) {
-        self.tops.clear();
+        self.heights = None;
         self.min_row_h = self.row_h;
         let Some(src) = self.source.as_ref().filter(|s| s.has_row_heights()) else { return };
-        let mut y = 0.0f64;
-        self.tops.reserve(self.rows.total + 1);
+        let mut sizes = Vec::with_capacity(self.rows.total);
         for r in 0..self.rows.total {
-            self.tops.push(y);
             let h = match self.rows.at(r) {
                 RowRef::Data(row) => src.row_height(row).filter(|h| h.is_finite() && *h > 0.0).unwrap_or(self.row_h).max(4.0),
                 RowRef::Group(_) => self.row_h,
             };
             self.min_row_h = self.min_row_h.min(h);
-            y += h as f64;
+            sizes.push(Some(h));
         }
-        self.tops.push(y);
+        let mut v = renderfi::Virtualizer::new(0, self.row_h, 0.0);
+        v.splice(0, 0, sizes);
+        self.heights = Some(v);
     }
 
     // ---- the source ---------------------------------------------------------
@@ -563,22 +565,26 @@ impl DataGrid {
 
     /// The height of all rows.
     fn content_h(&self) -> f64 {
-        self.tops.last().copied().unwrap_or(self.nrows() as f64 * self.row_h as f64)
+        self.heights.as_ref().map_or(self.nrows() as f64 * self.row_h as f64, |v| v.total())
     }
 
     /// The top of shown row `r` in the rows (not scrolled).
     fn row_top(&self, r: usize) -> f64 {
-        if self.tops.is_empty() { r as f64 * self.row_h as f64 } else { self.tops[r.min(self.tops.len() - 1)] }
+        self.heights.as_ref().map_or(r as f64 * self.row_h as f64, |v| v.start(r))
     }
 
     fn row_height(&self, r: usize) -> f32 {
-        if self.tops.len() > r + 1 { (self.tops[r + 1] - self.tops[r]) as f32 } else { self.row_h }
+        self.heights.as_ref().map_or(self.row_h, |v| v.size(r))
     }
 
     /// The shown row at `offset` pixels below the top of the rows (it may
     /// be past the last one).
     fn row_index(&self, offset: f64) -> usize {
-        if self.tops.is_empty() { (offset.max(0.0) / self.row_h as f64) as usize } else { self.tops.partition_point(|&t| t <= offset).saturating_sub(1) }
+        match &self.heights {
+            None => (offset.max(0.0) / self.row_h as f64) as usize,
+            Some(v) if offset >= v.total() => v.len(),
+            Some(v) => v.index_at(offset),
+        }
     }
 
     fn clamp_scroll(&mut self) {

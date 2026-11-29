@@ -58,6 +58,8 @@ mod scene;
 mod schema;
 mod signals;
 mod script;
+#[cfg(feature = "contenteditable")]
+mod rich;
 #[cfg(feature = "store")]
 mod store;
 mod undo;
@@ -1127,6 +1129,12 @@ fn action_event_to_c(name: &str) -> RfActionEvent {
         "motion-end" => RF_ACTION_MOTION_END,
         "resize" => RF_ACTION_RESIZE,
         "intersect" => RF_ACTION_INTERSECT,
+        "end-reached" => RF_ACTION_END_REACHED,
+        "start-reached" => RF_ACTION_START_REACHED,
+        "range" => RF_ACTION_RANGE,
+        "beforeinput" => RF_ACTION_BEFORE_INPUT,
+        "input" => RF_ACTION_INPUT,
+        "selectionchange" => RF_ACTION_SELECTION_CHANGE,
         _ => RF_ACTION_EMIT,
     }
 }
@@ -2499,6 +2507,60 @@ pub unsafe extern "C" fn rfScrollTo(context: RfContext, node: RfNode, pInfo: *co
 }
 
 #[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfScrollToIndex(context: RfContext, node: RfNode, index: u32, pInfo: *const RfScrollToIndexInfo) -> RfResult {
+    guard(|| {
+        let (_, ui) = match unsafe { owner_ui(context) } {
+            Ok(v) => v,
+            Err(r) => return r,
+        };
+        let Some(info) = (unsafe { pInfo.as_ref() }) else { return crate::null_arg("pInfo") };
+        if info.sType != RF_STRUCTURE_TYPE_SCROLL_TO_INDEX_INFO {
+            return fail(RF_ERROR_INVALID_ARGUMENT, "rfScrollToIndex: RfScrollToIndexInfo.sType must be RF_STRUCTURE_TYPE_SCROLL_TO_INDEX_INFO");
+        }
+        let (Some(align), Some(behavior)) = (scroll_align(info.align), scroll_behavior(info.behavior)) else {
+            return fail(RF_ERROR_INVALID_ARGUMENT, "rfScrollToIndex: align must be an RfScrollAlign and behavior an RfScrollBehavior");
+        };
+        if ui.context().node(NodeId(node)).is_none() {
+            return crate::no_node(node);
+        }
+        let options = renderfi::ScrollToIndex { align, behavior, focus: info.focus != 0 };
+        if ui.scroll_to_index(NodeId(node), index as usize, options) {
+            RF_SUCCESS
+        } else {
+            fail(RF_ERROR_INVALID_ARGUMENT, format!("rfScrollToIndex: node {node} is not a virtual repeat (item-size, virtual or estimate-size), or index {index} is past its last row"))
+        }
+    })
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfGetVirtualRange(context: RfContext, node: RfNode, pRange: *mut RfVirtualRange) -> RfResult {
+    guard(|| {
+        let Some(out) = (unsafe { pRange.as_mut() }) else { return crate::null_arg("pRange") };
+        let (_, ui) = match unsafe { owner_ui(context) } {
+            Ok(v) => v,
+            Err(r) => return r,
+        };
+        if ui.context().node(NodeId(node)).is_none() {
+            return crate::no_node(node);
+        }
+        let Some(r) = ui.virtual_range(NodeId(node)) else { return RF_EMPTY };
+        let n = |v: usize| v.min(u32::MAX as usize) as u32;
+        *out = RfVirtualRange {
+            sType: RF_STRUCTURE_TYPE_VIRTUAL_RANGE,
+            pNext: std::ptr::null(),
+            count: n(r.count),
+            first: n(r.first),
+            last: n(r.last),
+            builtFirst: n(r.built_first),
+            builtLast: n(r.built_last),
+            offset: r.offset,
+            totalSize: r.total_size,
+        };
+        RF_SUCCESS
+    })
+}
+
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfScrollIntoView(context: RfContext, node: RfNode, block: RfScrollAlign, inlineAlign: RfScrollAlign, behavior: RfScrollBehavior) -> RfResult {
     guard(|| {
         let (_, ui) = match unsafe { owner_ui(context) } {
@@ -2723,6 +2785,7 @@ fn features() -> RfFeatureFlags {
         (cfg!(feature = "net"), RF_FEATURE_NET_BIT),
         (cfg!(feature = "router"), RF_FEATURE_ROUTER_BIT),
         (cfg!(feature = "intl"), RF_FEATURE_INTL_BIT),
+        (cfg!(feature = "contenteditable"), RF_FEATURE_CONTENTEDITABLE_BIT),
         (cfg!(feature = "tools"), RF_FEATURE_TOOLS_BIT),
         // (these gate functions of the library, so its own features count)
         (cfg!(feature = "accessibility"), RF_FEATURE_ACCESSIBILITY_BIT),
@@ -2831,6 +2894,8 @@ pub use script::*;
 pub use undo::*;
 #[cfg(feature = "store")]
 pub use store::*;
+#[cfg(feature = "contenteditable")]
+pub use rich::*;
 crate::rf_check_signatures!();
 crate::rf_proc_table!();
 
