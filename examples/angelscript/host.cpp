@@ -2310,11 +2310,12 @@ void load() {
     t.check(!rfas::widgetFlag(h.engine, h.ui, "ts-none", "takesText"), "an unknown type takes no text");
     // the typed text reaches the widget that takes it
     RfNode n = 0;
-    std::string markup = "<ts-editor id=\"ts-ed\" tabindex=\"0\" style=\"width: 100; height: 40\"/>";
-    t.check(rfLoadMarkup(h.ui, markup.data(), markup.size(), &n) == RF_SUCCESS, "a node of the type is made");
+    std::string markup = "<box><ts-editor id=\"ts-ed\" style=\"width: 100; height: 40\"/></box>";
+    RfResult made = rfLoadMarkup(h.ui, markup.data(), markup.size(), &n);
+    t.check(made == RF_SUCCESS, "a node of the type is made (" + std::to_string((int)made) + ")");
     rfAppendChild(h.ui, node(h, "host-main"), n);
     h.frame();
-    rfFocus(h.ui, n);
+    rfFocus(h.ui, node(h, "ts-ed"));
     RfInputEvent e{};
     e.sType = RF_STRUCTURE_TYPE_INPUT_EVENT;
     e.type = RF_INPUT_TEXT;
