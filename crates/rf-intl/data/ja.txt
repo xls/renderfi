@@ -1,0 +1,302 @@
+
+
+.|,|%|+|-|E|∞|NaN|‰|||約
+
+
+
+
+
+
+
+
+
+
+
+3:other=0|4:other=0万|5:other=00万|6:other=000万|7:other=0000万|8:other=0億|9:other=00億|10:other=000億|11:other=0000億|12:other=0兆|13:other=00兆|14:other=000兆|15:other=0000兆|16:other=0京|17:other=00京|18:other=000京|19:other=0000京
+^
+3:other=0|4:other=¤0万|5:other=¤00万|6:other=¤000万|7:other=¤0000万|8:other=¤0億|9:other=¤00億|10:other=¤000億|11:other=¤0000億|12:other=¤0兆|13:other=¤00兆|14:other=¤000兆|15:other=¤0000兆|16:other=¤0京|17:other=¤00京|18:other=¤000京|19:other=¤0000京
+
+other={0}{1}
+1月|2月|3月|4月|5月|6月|7月|8月|9月|10月|11月|12月
+^
+1|2|3|4|5|6|7|8|9|10|11|12
+日|月|火|水|木|金|土
+日曜日|月曜日|火曜日|水曜日|木曜日|金曜日|土曜日
+日|月|火|水|木|金|土
+^
+1月|2月|3月|4月|5月|6月|7月|8月|9月|10月|11月|12月
+^
+1|2|3|4|5|6|7|8|9|10|11|12
+日|月|火|水|木|金|土
+日曜日|月曜日|火曜日|水曜日|木曜日|金曜日|土曜日
+日|月|火|水|木|金|土
+^
+午前|午後
+^
+^
+紀元前|西暦
+^
+BC|AD
+y年M月d日EEEE
+y年M月d日
+y/MM/dd
+^
+H時mm分ss秒 zzzz
+H:mm:ss z
+H:mm:ss
+H:mm
+{1} {0}
+^
+^
+^
+^
+^
+^
+^
+d=d日|E=ccc|Ed=d日(E)|EEEEd=d日EEEE|Eh=aK時 (E)|Ehm=aK:mm (E)|EHm=H:mm (E)|Ehms=aK:mm:ss (E)|EHms=H:mm:ss (E)|Gy=Gy年|GyM=Gy/M|GyMd=Gy/M/d|GyMEd=Gy/M/d(E)|GyMMM=Gy年M月|GyMMMd=Gy年M月d日|GyMMMEd=Gy年M月d日(E)|GyMMMEEEEd=Gy年M月d日EEEE|h=aK時|H=H時|hm=aK:mm|Hm=H:mm|hms=aK:mm:ss|Hms=H:mm:ss|hmsv=aK:mm:ss v|Hmsv=H:mm:ss v|hmv=aK:mm v|Hmv=H:mm v|hv=aK時 v|Hv=H時 v|M=M月|Md=M/d|MEd=M/d(E)|MEEEEd=M/dEEEE|MMM=M月|MMMd=M月d日|MMMEd=M月d日(E)|MMMEEEEd=M月d日EEEE|MMMMd=M月d日|ms=mm:ss|y=y年|yM=y/M|yMd=y/M/d|yMEd=y/M/d(E)|yMEEEEd=y/M/dEEEE|yMM=y/MM|yMMM=y年M月|yMMMd=y年M月d日|yMMMEd=y年M月d日(E)|yMMMEEEEd=y年M月d日EEEE|yMMMM=y年M月|yQQQ=y/QQQ|yQQQQ=y年QQQQ
+d:d=d日～d日|h:a=aK時～aK時|h:h=aK時～K時|H:H=H時～H時|hm:a=aK時mm分～aK時mm分|hm:h=aK時mm分～K時mm分|hm:m=aK時mm分～K時mm分|Hm:H=H時mm分～H時mm分|Hm:m=H時mm分～H時mm分|hmv:a=aK時mm分～aK時mm分(v)|hmv:h=aK時mm分～K時mm分(v)|hmv:m=aK時mm分～K時mm分(v)|Hmv:H=H時mm分～H時mm分(v)|Hmv:m=H時mm分～H時mm分(v)|M:M=M月～M月|Md:d=MM/dd～MM/dd|Md:M=MM/dd～MM/dd|MEd:d=MM/dd(E)～MM/dd(E)|MEd:M=MM/dd(E)～MM/dd(E)|MMM:M=M月～M月|MMMd:d=M月d日～d日|MMMd:M=M月d日～M月d日|MMMEd:d=M月d日(E)～d日(E)|MMMEd:M=M月d日(E)～M月d日(E)|y:y=y年～y年|yM:M=y/MM～y/MM|yM:y=y/MM～y/MM|yMd:d=y/MM/dd～y/MM/dd|yMd:M=y/MM/dd～y/MM/dd|yMd:y=y/MM/dd～y/MM/dd|yMEd:d=y/MM/dd(E)～y/MM/dd(E)|yMEd:M=y/MM/dd(E)～y/MM/dd(E)|yMEd:y=y/MM/dd(E)～y/MM/dd(E)|yMMM:M=y年M月～M月|yMMM:y=y年M月～y年M月|yMMMd:d=y年M月d日～d日|yMMMd:M=y年M月d日～M月d日|yMMMd:y=y年M月d日～y年M月d日|yMMMEd:d=y年M月d日(E)～d日(E)|yMMMEd:M=y年M月d日(E)～M月d日(E)|yMMMEd:y=y年M月d日(E)～y年M月d日(E)|yMMMM:M=y年M月～M月|yMMMM:y=y年M月～y年M月
+{0}～{1}
+
+
+
+協定世界時|||UTC||
+|英国夏時間||||
+|アイルランド標準時||||
+{0}、{1}|{0}、{1}|{0}、{1}|{0}、{1}
+^
+^
+{0}、{1}|{0}、{1}|{0}、または{1}|{0}または{1}
+^
+^
+{0} {1}|{0} {1}|{0} {1}|{0} {1}
+^
+{0}{1}|{0}{1}|{0}{1}|{0}{1}
+{0}毎{1}|{0}/{1}|{0}/{1}
+symbol=$|name=米ドル
+symbol=€|name=ユーロ
+symbol=£|name=英国ポンド
+symbol=￥|name=日本円|other=円
+symbol=元|narrow=￥|name=中国人民元
+name=スイス フラン
+symbol=CA$|narrow=$|name=カナダ ドル
+symbol=A$|narrow=$|name=オーストラリア ドル
+symbol=NZ$|narrow=$|name=ニュージーランド ドル
+narrow=kr|name=スウェーデン クローナ
+narrow=kr|name=ノルウェー クローネ
+narrow=kr|name=デンマーク クローネ
+narrow=zł|name=ポーランド ズウォティ
+narrow=Kč|name=チェコ コルナ
+narrow=Ft|name=ハンガリー フォリント
+narrow=₺|name=トルコ リラ
+narrow=₽|name=ロシア ルーブル
+narrow=₴|name=ウクライナ フリヴニャ
+symbol=₹|name=インド ルピー
+symbol=₪|name=イスラエル新シェケル
+name=イラン リアル
+name=サウジ リヤル
+name=アラブ首長国連邦ディルハム|other=UAE ディルハム
+narrow=E£|name=エジプト ポンド
+symbol=₩|name=韓国ウォン
+symbol=R$|name=ブラジル レアル
+symbol=MX$|narrow=$|name=メキシコ ペソ
+symbol=HK$|narrow=$|name=香港ドル
+symbol=NT$|narrow=$|name=新台湾ドル
+narrow=$|name=シンガポール ドル
+narrow=R|name=南アフリカ ランド
+narrow=฿|name=タイ バーツ
+other={0} エーカー
+
+
+other={0} ビット
+
+other={0}b
+other={0} バイト
+
+
+other=摂氏 {0} 度
+
+
+other={0} センチメートル|per={0}/センチメートル
+
+
+other={0} 日|per={0}/日
+^
+other={0}d|per={0}/日
+other={0} 度
+^
+
+other=華氏 {0} 度
+
+^
+other={0} 液量オンス
+
+
+other={0} フィート|per={0}/フィート
+
+
+other={0} ガロン|per={0}/ガロン
+other={0} gal|per={0}/gal
+
+other={0} ギガビット
+
+
+other={0} ギガバイト
+
+
+other={0} グラム|per={0}/グラム
+
+
+other={0} ヘクタール
+
+
+other={0} 時間|per={0}/時間
+^
+other={0}h|per={0}/時間
+other={0} インチ|per={0}/インチ
+
+
+other={0} キロビット
+
+
+other={0} キロバイト
+other={0} KB
+other={0}KB
+other={0} キログラム|per={0}/キログラム
+
+
+other={0} キロメートル|per={0}/キロメートル
+
+
+other={0} リットル|per={0}/リットル
+
+
+other={0} メガビット
+
+
+other={0} メガバイト
+
+
+other={0} メートル|per={0}/メートル
+
+
+other={0} マイクロ秒
+
+
+other={0} マイル
+
+
+other={0} スカンジナビアマイル
+
+
+other={0} ミリリットル
+other={0} ml
+other={0}ml
+other={0} ミリメートル
+
+
+other={0} ミリ秒
+
+
+other={0} 分|per={0}/分
+^
+other={0}m|per={0}/分
+other={0} か月|per={0}/月
+^
+other={0}m|per={0}/月
+other={0} ナノ秒
+
+
+other={0} オンス|per={0}/オンス
+
+
+other={0} パーセント
+
+
+other={0} ペタバイト
+
+
+other={0} ポンド|per={0}/ポンド
+
+other={0}lb|per={0}/lb
+other={0} 秒|per={0}/秒
+^
+other={0}s|per={0}/秒
+other={0} ストーン
+
+
+other={0} テラビット
+
+
+other={0} テラバイト
+
+
+other={0} 週間|per={0}/週
+^
+other={0}w|per={0}/週
+other={0} ヤード
+
+
+other={0} 年|per={0}/年
+^
+other={0}y|per={0}/年
+other=時速 {0} キロメートル
+
+
+other=時速 {0} マイル
+
+other={0}mi/h
+other=秒速 {0} メートル
+
+
+-1=昨年|0=今年|1=来年|f.other={0} 年後|p.other={0} 年前
+^
+-1=昨年|0=今年|1=来年|f.other={0}年後|p.other={0}年前
+-1=前四半期|0=今四半期|1=翌四半期|f.other={0} 四半期後|p.other={0} 四半期前
+^
+-1=前四半期|0=今四半期|1=翌四半期|f.other={0}四半期後|p.other={0}四半期前
+-1=先月|0=今月|1=来月|f.other={0} か月後|p.other={0} か月前
+^
+-1=先月|0=今月|1=来月|f.other={0}か月後|p.other={0}か月前
+-1=先週|0=今週|1=来週|f.other={0} 週間後|p.other={0} 週間前
+^
+-1=先週|0=今週|1=来週|f.other={0}週間後|p.other={0}週間前
+-2=一昨日|-1=昨日|0=今日|1=明日|2=明後日|f.other={0} 日後|p.other={0} 日前
+^
+-2=一昨日|-1=昨日|0=今日|1=明日|2=明後日|f.other={0}日後|p.other={0}日前
+0=1 時間以内|f.other={0} 時間後|p.other={0} 時間前
+^
+0=1 時間以内|f.other={0}時間後|p.other={0}時間前
+0=1 分以内|f.other={0} 分後|p.other={0} 分前
+^
+0=1 分以内|f.other={0}分後|p.other={0}分前
+0=今|f.other={0} 秒後|p.other={0} 秒前
+^
+0=今|f.other={0}秒後|p.other={0}秒前
+グリニッジ標準時|||||
+中央ヨーロッパ標準時|中央ヨーロッパ夏時間|中央ヨーロッパ時間|||
+東ヨーロッパ標準時|東ヨーロッパ夏時間|東ヨーロッパ時間|||
+西ヨーロッパ標準時|西ヨーロッパ夏時間|西ヨーロッパ時間|||
+米国東部標準時|米国東部夏時間|米国東部時間|||
+米国中部標準時|米国中部夏時間|米国中部時間|||
+米国山岳標準時|米国山岳夏時間|米国山岳部時間|||
+米国太平洋標準時|米国太平洋夏時間|米国太平洋時間|||
+アラスカ標準時|アラスカ夏時間|アラスカ時間|||
+ハワイ・アリューシャン標準時|ハワイ・アリューシャン夏時間|ハワイ・アリューシャン時間|||
+大西洋標準時|大西洋夏時間|大西洋時間|||
+ブラジリア標準時|ブラジリア夏時間|ブラジリア時間|||
+日本標準時|日本夏時間|日本時間|JST|JDT|
+中国標準時|中国夏時間|中国時間|||
+韓国標準時|韓国夏時間|韓国時間|||
+インド標準時|||||
+オーストラリア東部標準時|オーストラリア東部夏時間|オーストラリア東部時間|||
+オーストラリア中部標準時|オーストラリア中部夏時間|オーストラリア中部時間|||
+オーストラリア西部標準時|オーストラリア西部夏時間|オーストラリア西部時間|||
+ニュージーランド標準時|ニュージーランド夏時間|ニュージーランド時間|||
+モスクワ標準時|モスクワ夏時間|モスクワ時間|||
+イスラエル標準時|イスラエル夏時間|イスラエル時間|||
+イラン標準時|イラン夏時間|イラン時間|||
+アラビア標準時|アラビア夏時間|アラビア時間|||
+湾岸標準時|||||
+中央アフリカ時間|||||
+東アフリカ時間|||||
+南アフリカ標準時|||||

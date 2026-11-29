@@ -40,8 +40,39 @@ pub const FUNCTIONS: &[(&str, &str)] = &[
     ("lower", "lower(text)"),
     ("trim", "trim(text)"),
     ("contains", "contains(text, part)"),
-    ("plural", "plural(n, \"item\", \"items\"): the first text when n is 1"),
+    ("plural", "plural(n) or plural(n, {type: \"ordinal\"}): the plural form of n (\"one\", \"few\", \"other\"...) in the locale; plural(n, {one: \"# item\", other: \"# items\"}): the text of that form (# is n); plural(n, \"item\", \"items\"): the first text when n is 1"),
+    ("formatNumber", "formatNumber(x, {style: \"currency\", currency: \"EUR\"}): x as Intl.NumberFormat writes it in env.locale (the options are optional)"),
+    ("formatDate", "formatDate(d, {dateStyle: \"medium\"}): a time (ms since 1970, or ISO text) as Intl.DateTimeFormat writes it"),
+    ("formatDateRange", "formatDateRange(a, b, {dateStyle: \"medium\"}): two times as one range (formatRange)"),
+    ("relativeTime", "relativeTime(-3, \"day\", {numeric: \"auto\"}): \"3 days ago\" (Intl.RelativeTimeFormat)"),
+    ("formatList", "formatList(list, \"field\", {type: \"disjunction\"}): a field of the rows as \"a, b, and c\" (Intl.ListFormat)"),
 ];
+
+/// The functions of Intl. Each takes an options object as its last
+/// value, and reads the locale from `env.locale` (or `locale` of the options).
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum IntlFunc {
+    Number,
+    Date,
+    DateRange,
+    Relative,
+    List,
+    Plural,
+}
+
+impl IntlFunc {
+    fn of(name: &str) -> Option<(IntlFunc, u8, u8)> {
+        Some(match name {
+            "formatNumber" => (IntlFunc::Number, 1, 1),
+            "formatDate" => (IntlFunc::Date, 1, 1),
+            "formatDateRange" => (IntlFunc::DateRange, 2, 2),
+            "relativeTime" => (IntlFunc::Relative, 2, 2),
+            "formatList" => (IntlFunc::List, 1, 1),
+            "plural" => (IntlFunc::Plural, 1, 1),
+            _ => return None,
+        })
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Func {
@@ -64,6 +95,8 @@ enum Func {
 /// What a list function does with a field of the rows.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Agg {
+    /// The field of each row, joined by U+001F (for formatList).
+    Items,
     Count,
     Sum,
     Min,
@@ -108,6 +141,9 @@ enum Op {
     Rows(Agg, u16, u16),
     /// `[a, b, c]`: the truthy items as texts, joined with a space.
     Classes(u8),
+    /// A function of Intl: (which, values before the options, options, the
+    /// option names `consts[i]` joined by newlines). The locale is on top.
+    Intl(IntlFunc, u8, u8, u16),
     /// A piece of a text with bindings: null, true and false are no text.
     Piece,
     /// Join the top `n` texts.
@@ -244,7 +280,7 @@ enum Tok {
     End,
 }
 
-const PUNCT: &[&str] = &["===", "!==", "==", "!=", "<=", ">=", "&&", "||", "??", "+", "-", "*", "/", "%", "<", ">", "!", "?", ":", "(", ")", "[", "]", ",", "=", "."];
+const PUNCT: &[&str] = &["===", "!==", "==", "!=", "<=", ">=", "&&", "||", "??", "+", "-", "*", "/", "%", "<", ">", "!", "?", ":", "(", ")", "[", "]", "{", "}", ",", "=", "."];
 
 struct Parser<'a> {
     src: &'a str,
@@ -603,12 +639,101 @@ impl<'a> Parser<'a> {
             }
             Tok::End => return self.err("the expression ends too early"),
             Tok::P("=") => return self.err("'=' writes a value: it is only allowed as `path = value` in a handler like on-click={open = !open}; to compare use =="),
+            Tok::P("{" | "}") => return self.err("'{' is not part of the expression language: objects are only the options of formatNumber, formatDate, formatDateRange, relativeTime, formatList and plural"),
             Tok::P(p) => return self.err(format!("unexpected '{p}'")),
         }
         Ok(())
     }
 
+    /// `formatNumber(x, {style: "percent"})`: the values, the options object, the locale.
+    fn intl_call(&mut self, name: &str, func: IntlFunc, min: u8, extra: u8) -> Res<()> {
+        let func_at = self.at;
+        self.expect("(")?;
+        let mut n: u8 = 0;
+        let mut keys: Vec<String> = Vec::new();
+        // formatList(list, "field"): the field of the rows
+        if func == IntlFunc::List {
+            let Tok::Path(list) = self.tok.clone() else {
+                self.at = func_at;
+                return self.err("formatList takes a list and the name of a field: formatList(people, \"name\")");
+            };
+            self.next()?;
+            self.expect(",")?;
+            let Tok::Str(field) = self.tok.clone() else {
+                self.at = func_at;
+                return self.err("formatList takes a list and the name of a field: formatList(people, \"name\")");
+            };
+            self.next()?;
+            let l = self.name(&list);
+            let c = self.constant(Value::from(field))?;
+            self.push(Op::Rows(Agg::Items, l, c))?;
+            n = 1;
+            if !self.eat(",")? {
+                self.expect(")")?;
+                return self.intl_end(func, n, &keys);
+            }
+        }
+        while self.tok != Tok::P(")") {
+            if self.tok == Tok::P("{") {
+                self.next()?;
+                while self.tok != Tok::P("}") {
+                    let key = match std::mem::replace(&mut self.tok, Tok::End) {
+                        Tok::Path(k) if !k.contains('.') => k,
+                        Tok::Str(k) => k,
+                        _ => return self.err("an option is name: value, like {style: \"percent\"}"),
+                    };
+                    self.next()?;
+                    self.expect(":")?;
+                    self.ternary()?;
+                    if keys.len() >= 32 {
+                        return self.err("at most 32 options");
+                    }
+                    keys.push(key);
+                    if !self.eat(",")? {
+                        break;
+                    }
+                }
+                self.expect("}")?;
+                self.eat(",")?;
+                if self.tok != Tok::P(")") {
+                    return self.err("the options {...} are the last value of the call");
+                }
+                break;
+            }
+            self.ternary()?;
+            n += 1;
+            if !self.eat(",")? {
+                break;
+            }
+        }
+        self.expect(")")?;
+        // plural(n, "item", "items"): the old form
+        if func == IntlFunc::Plural && n == 3 && keys.is_empty() {
+            self.push(Op::Call(Func::Plural, 3))?;
+            return Ok(());
+        }
+        if n < min || n > min + extra {
+            self.at = func_at;
+            let usage = FUNCTIONS.iter().find(|f| f.0 == name).map_or("", |f| f.1);
+            return self.err(format!("{name} got {n} values; use it as {usage}"));
+        }
+        self.intl_end(func, n, &keys)
+    }
+
+    fn intl_end(&mut self, func: IntlFunc, n: u8, keys: &[String]) -> Res<()> {
+        let k = self.constant(Value::from(keys.join("\n")))?;
+        let locale = self.name("env.locale");
+        self.push(Op::Name(locale))?;
+        self.push(Op::Intl(func, n, keys.len() as u8, k))?;
+        Ok(())
+    }
+
     fn call(&mut self, name: &str) -> Res<()> {
+        if let Some((func, min, _)) = IntlFunc::of(name) {
+            // plural also takes two texts after n
+            let extra = if func == IntlFunc::Plural { 2 } else { 0 };
+            return self.intl_call(name, func, min, extra);
+        }
         let func_at = self.at;
         self.expect("(")?;
         // list functions take a path and the name of a field
@@ -669,7 +794,6 @@ impl<'a> Parser<'a> {
             "lower" => (Func::Lower, 1, 1),
             "trim" => (Func::Trim, 1, 1),
             "contains" => (Func::Contains, 2, 2),
-            "plural" => (Func::Plural, 3, 3),
             _ => {
                 self.at = func_at;
                 let names = FUNCTIONS.iter().map(|f| f.0);
@@ -787,6 +911,7 @@ impl Expr {
                             Op::Name(n) => Op::Name(map[n as usize]),
                             Op::Len(n) => Op::Len(map[n as usize]),
                             Op::Rows(a, n, c) => Op::Rows(a, map[n as usize], c + cbase),
+                            Op::Intl(f, n, k, c) => Op::Intl(f, n, k, c + cbase),
                             Op::AndJump(t) => Op::AndJump(t + base),
                             Op::OrJump(t) => Op::OrJump(t + base),
                             Op::NullJump(t) => Op::NullJump(t + base),
@@ -896,6 +1021,14 @@ impl Expr {
                 Op::Rows(agg, n, c) => {
                     let field = self.consts[c as usize].as_str().unwrap_or("");
                     stack.push(rows(agg, n as usize, field, scope));
+                }
+                Op::Intl(f, n, nkeys, k) => {
+                    let names = self.consts[k as usize].as_str().unwrap_or("");
+                    let at = stack.len().saturating_sub(n as usize + nkeys as usize + 1);
+                    let v = intl(f, &stack[at..], n as usize, names);
+                    stack.truncate(at);
+                    bad |= v.is_none();
+                    stack.push(v.unwrap_or_default());
                 }
                 Op::Classes(n) => {
                     let at = stack.len().saturating_sub(n as usize);
@@ -1026,7 +1159,99 @@ fn call(f: Func, args: &[Value]) -> Option<Value> {
     })
 }
 
+/// One function of Intl: `args` are the values, then the option values,
+/// then the locale (`env.locale`). None: a value or an option that does not work.
+fn intl(f: IntlFunc, args: &[Value], n: usize, names: &str) -> Option<Value> {
+    let locale = args.last().and_then(Value::as_str).unwrap_or("");
+    let opt_values = &args[n..args.len().saturating_sub(1)];
+    let names: Vec<&str> = if names.is_empty() { Vec::new() } else { names.split('\n').collect() };
+    // a value that is not there yet (data still loading) shows nothing, with no warning
+    if args.first().is_none_or(|v| *v == Value::Null) && n > 0 {
+        return Some(Value::Null);
+    }
+    intl_impl(f, &args[..n], &names, opt_values, locale)
+}
+
+#[cfg(feature = "intl")]
+fn intl_impl(f: IntlFunc, vals: &[Value], names: &[&str], opt_values: &[Value], locale: &str) -> Option<Value> {
+    use rf_intl::{OptValue, Options};
+    let mut o = Options::new();
+    for (k, v) in names.iter().zip(opt_values) {
+        match v {
+            Value::Null => {}
+            Value::Bool(b) => o.set(k, *b),
+            Value::Int(_) | Value::Float(_) => o.set(k, number(v)?),
+            other => o.set(k, OptValue::Str(text(other))),
+        }
+    }
+    let tag = o.str("locale").filter(|s| !s.is_empty()).unwrap_or_else(|| if locale.is_empty() { "en".into() } else { locale.to_string() });
+    let l = rf_intl::Locale::new(&tag);
+    let time = |v: &Value| -> Option<f64> {
+        match v {
+            Value::String(s) => rf_intl::parse_iso(s, &rf_intl::TimeZone::local()),
+            other => number(other),
+        }
+    };
+    Some(Value::from(match f {
+        IntlFunc::Number => l.format_number(number(vals.first()?)?, &rf_intl::NumberOptions::from_options(&o).ok()?),
+        IntlFunc::Date => l.format_date(time(vals.first()?)?, &rf_intl::DateOptions::from_options(&o).ok()?),
+        IntlFunc::DateRange => l.format_date_range(time(vals.first()?)?, time(vals.get(1)?)?, &rf_intl::DateOptions::from_options(&o).ok()?),
+        IntlFunc::Relative => {
+            let unit = rf_intl::RelativeUnit::parse(vals.get(1)?.as_str()?)?;
+            l.format_relative(number(vals.first()?)?, unit, &rf_intl::RelativeOptions::from_options(&o).ok()?)
+        }
+        IntlFunc::List => {
+            let items = text(vals.first()?);
+            let items: Vec<&str> = if items.is_empty() { Vec::new() } else { items.split('\u{1f}').collect() };
+            l.format_list(&items, &rf_intl::ListOptions::from_options(&o).ok()?)
+        }
+        IntlFunc::Plural => {
+            let x = number(vals.first()?)?;
+            let kind = o.choice("type", &[("cardinal", rf_intl::PluralType::Cardinal), ("ordinal", rf_intl::PluralType::Ordinal)]).ok()?.unwrap_or_default();
+            let form = l.plural(x, kind).name();
+            // {one: "# item", other: "# items"}: the text of the form
+            match o.str(form).or_else(|| o.str("other")) {
+                Some(t) => t.replace('#', &l.format_number(x, &rf_intl::NumberOptions::default())),
+                None => form.to_string(),
+            }
+        }
+    }))
+}
+
+/// Without rf-intl: plain numbers, the times as they came, English plural forms.
+#[cfg(not(feature = "intl"))]
+fn intl_impl(f: IntlFunc, vals: &[Value], names: &[&str], opt_values: &[Value], _locale: &str) -> Option<Value> {
+    let opt = |k: &str| names.iter().position(|n| *n == k).and_then(|i| opt_values.get(i)).map(text);
+    Some(Value::from(match f {
+        IntlFunc::Number => text(vals.first()?),
+        IntlFunc::Date => text(vals.first()?),
+        IntlFunc::DateRange => format!("{} – {}", text(vals.first()?), text(vals.get(1)?)),
+        IntlFunc::Relative => format!("{} {}", text(vals.first()?), text(vals.get(1)?)),
+        IntlFunc::List => text(vals.first()?).split('\u{1f}').collect::<Vec<_>>().join(", "),
+        IntlFunc::Plural => {
+            let x = number(vals.first()?)?;
+            let form = if x == 1.0 { "one" } else { "other" };
+            match opt(form).or_else(|| opt("other")) {
+                Some(t) => t.replace('#', &number_text(x)),
+                None => form.to_string(),
+            }
+        }
+    }))
+}
+
 fn rows(agg: Agg, name: usize, field: &str, scope: &mut dyn Scope) -> Value {
+    if agg == Agg::Items {
+        let mut out = String::new();
+        let mut first = true;
+        scope.each(name, field, &mut |v| {
+            if !first {
+                out.push('\u{1f}');
+            }
+            first = false;
+            out.push_str(&text(v));
+        });
+        return Value::from(out);
+    }
     let (mut count, mut sum, mut low, mut high, mut all) = (0i64, 0.0f64, f64::INFINITY, f64::NEG_INFINITY, true);
     scope.each(name, field, &mut |v| {
         if truthy(v) {
@@ -1041,6 +1266,7 @@ fn rows(agg: Agg, name: usize, field: &str, scope: &mut dyn Scope) -> Value {
         }
     });
     match agg {
+        Agg::Items => Value::Null,
         Agg::Count => Value::Int(count),
         Agg::Sum => num(sum),
         Agg::Any => Value::Bool(count > 0),

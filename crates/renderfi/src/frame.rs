@@ -593,7 +593,7 @@ pub(crate) struct StyleInputs<'a> {
     /// Interaction state bits per node (`rf_markup::state`).
     pub states: &'a HashMap<NodeId, u32>,
     /// Active language table.
-    pub language: Option<&'a HashMap<String, String>>,
+    pub language: Option<crate::lang::ActiveLang<'a>>,
     pub vectors: &'a VectorStore,
     pub images: &'a HashMap<String, Arc<rf_render::Image>>,
     /// Seconds, for transitions and animations.
@@ -2306,7 +2306,7 @@ fn pieces<'a>(
     ctx: &'a Context,
     node: NodeId,
     ime: Ime<'_>,
-    language: Option<&'a HashMap<String, String>>,
+    language: Option<crate::lang::ActiveLang<'a>>,
     types: TextTypes,
     styles: &dyn Fn(NodeId) -> Option<(TextStyle, bool)>,
 ) -> Pieces<'a> {
@@ -2355,7 +2355,7 @@ fn add_pieces<'a>(
     ctx: &'a Context,
     children: &'a [NodeId],
     start: usize,
-    language: Option<&'a HashMap<String, String>>,
+    language: Option<crate::lang::ActiveLang<'a>>,
     types: TextTypes,
     styles: &dyn Fn(NodeId) -> Option<(TextStyle, bool)>,
     boxes: bool,
@@ -2424,21 +2424,21 @@ fn takes_pointer(ctx: &Context, node: NodeId) -> bool {
 
 /// The text a text node shows: the translation of `text-key` if there is one,
 /// else `text`. `{name}` placeholders are filled from `text-args` (see `locale::fill`).
-pub(crate) fn resolve_text<'a>(ctx: &'a Context, node: NodeId, language: Option<&'a HashMap<String, String>>) -> Cow<'a, str> {
+pub(crate) fn resolve_text<'a>(ctx: &'a Context, node: NodeId, language: Option<crate::lang::ActiveLang<'a>>) -> Cow<'a, str> {
     let Some(n) = ctx.node(node) else { return Cow::Borrowed("") };
     let plain = n.get_set(atoms::TEXT).and_then(Value::as_str).unwrap_or("");
     let key = n.get_set(atoms::TEXT_KEY).and_then(Value::as_str).unwrap_or("");
+    let args = n.get_set(atoms::TEXT_ARGS).and_then(Value::as_str).unwrap_or("");
     let template = match (key.is_empty(), language) {
-        (false, Some(table)) => table.get(key).map(|s| s.as_str()).unwrap_or(plain),
+        (false, Some(l)) => crate::lang::plural_text(l, key, args).or_else(|| l.table.get(key).map(|s| s.as_str())).unwrap_or(plain),
         _ => plain,
     };
-    let args = n.get_set(atoms::TEXT_ARGS).and_then(Value::as_str).unwrap_or("");
     if args.is_empty() || !template.contains('{') {
         return Cow::Borrowed(template);
     }
     // `{n:number:2}` writes the value the language's way; plain `{n}` needs no locale
     let locale = match language {
-        Some(table) if template.contains(':') => crate::locale::Locale::from_table(table),
+        Some(l) if template.contains(':') => crate::locale::Locale::from_table(l.table),
         _ => crate::locale::Locale::ENGLISH,
     };
     crate::locale::fill(template, args, &locale)
@@ -2473,13 +2473,13 @@ pub(crate) fn unmask_offset(text: &str, i: usize) -> usize {
 }
 
 /// Text to lay out for a text or input node, and whether it is a placeholder.
-fn shown_text<'a>(ctx: &'a Context, node: NodeId, language: Option<&'a HashMap<String, String>>, input_type: Option<TypeId>) -> (Cow<'a, str>, bool) {
+fn shown_text<'a>(ctx: &'a Context, node: NodeId, language: Option<crate::lang::ActiveLang<'a>>, input_type: Option<TypeId>) -> (Cow<'a, str>, bool) {
     let t = resolve_text(ctx, node, language);
     if t.is_empty() && is_kind(ctx, node, input_type) {
         let n = ctx.node(node);
         let get = |p| n.and_then(|n| n.get_set(p)).and_then(Value::as_str).filter(|s| !s.is_empty());
         // placeholder-key (translated), else placeholder
-        let shown = get(atoms::PLACEHOLDER_KEY).and_then(|k| language.and_then(|t| t.get(k)).map(|s| s.as_str())).or_else(|| get(atoms::PLACEHOLDER));
+        let shown = get(atoms::PLACEHOLDER_KEY).and_then(|k| language.and_then(|t| t.table.get(k)).map(|s| s.as_str())).or_else(|| get(atoms::PLACEHOLDER));
         if let Some(p) = shown {
             return (Cow::Owned(p.to_string()), true);
         }
@@ -2832,7 +2832,7 @@ struct Adapter<'a> {
     svg_type: Option<TypeId>,
     /// The `image` type (asked for every leaf the layout meets).
     image_type: Option<TypeId>,
-    language: Option<&'a HashMap<String, String>>,
+    language: Option<crate::lang::ActiveLang<'a>>,
     ime: Ime<'a>,
     vectors: &'a VectorStore,
     images: &'a HashMap<String, Arc<rf_render::Image>>,
@@ -3766,7 +3766,7 @@ impl FrameState {
     /// The text a text node lays out (its own text or its spans', with
     /// `text-transform`) as one string: the offsets of its layout are
     /// offsets in it.
-    pub(crate) fn laid_text(&self, ctx: &Context, node: NodeId, language: Option<&HashMap<String, String>>) -> String {
+    pub(crate) fn laid_text(&self, ctx: &Context, node: NodeId, language: Option<crate::lang::ActiveLang<'_>>) -> String {
         let styles = |n: NodeId| self.layout_style(n).map(|c| (c.text, c.inline));
         pieces(ctx, node, None, language, TextTypes::of(ctx, self.generated), &styles).list.iter().map(|p| &*p.text).collect()
     }
@@ -7271,6 +7271,9 @@ impl FrameState {
                 }
                 // a named node of a view transition: its part draws it
                 if !self.vt.hidden.is_empty() && leave & PASS == 0 && self.paint_root != Some(id) && self.vt.hidden.contains(&id) {
+                    if let Some(order) = &self.vt.order {
+                        order.borrow_mut().push(id);
+                    }
                     continue;
                 }
                 if l.is_span {
@@ -7308,6 +7311,12 @@ impl FrameState {
                 // (a node with a layer is drawn as it is; the layer fades)
                 let mut op = parent_opacity * own_opacity;
                 if op <= 0.0 {
+                    continue;
+                }
+                // a hidden node with nothing inside draws nothing, not even
+                // a clip (whatever its opacity: a moving node that sleeps
+                // out of sight keeps an old one)
+                if !pass && l.style.text.hidden && ctx.node(id).is_none_or(|n| n.children.is_empty()) {
                     continue;
                 }
                 let mut leave = if pass { PASS } else { 0 };
@@ -7455,6 +7464,11 @@ impl FrameState {
                     if !self.vt.pictures.is_empty()
                         && let Some(p) = self.vt.pictures.get(&id)
                     {
+                        // (an old picture under the new one of its pair: their opacities add up)
+                        let op = match p.pair.and_then(|n| self.layout(n)) {
+                            Some(new) => op / own_opacity.max(1e-6) * crate::view_transition::old_opacity(own_opacity, new.style.paint.opacity),
+                            None => op,
+                        };
                         crate::view_transition::draw(&mut dl, p, r, op);
                         kept.shows_outside(id);
                     }
@@ -8130,7 +8144,7 @@ impl FrameState {
         None
     }
 
-    pub fn dump(&self, ctx: &Context, language: Option<&HashMap<String, String>>) -> String {
+    pub fn dump(&self, ctx: &Context, language: Option<crate::lang::ActiveLang<'_>>) -> String {
         let mut out = String::new();
         let Some(root) = ctx.root() else { return "(no root)\n".into() };
         let mut stack = vec![(root, 0usize)];

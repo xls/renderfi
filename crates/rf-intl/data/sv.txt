@@ -1,0 +1,302 @@
+
+
+,| |%|+|−|×10^|∞|NaN|‰|||~
+
+
+
+
+#,##0 %
+
+#,##0.00 ¤
+^
+
+#,##0.00 ¤
+^
+3:other=0 tn|4:other=00 tn|5:other=000 tn|6:other=0 mn|7:other=00 mn|8:other=000 mn|9:other=0 md|10:other=00 md|11:other=000 md|12:other=0 bn|13:other=00 bn|14:other=000 bn
+3:other=0 tusen|4:other=00 tusen|5:other=000 tusen|6:one=0 miljon|6:other=0 miljoner|7:one=00 miljon|7:other=00 miljoner|8:other=000 miljoner|9:one=0 miljard|9:other=0 miljarder|10:other=00 miljarder|11:other=000 miljarder|12:one=0 biljon|12:other=0 biljoner|13:other=00 biljoner|14:other=000 biljoner
+3:other=0 tn ¤|4:other=00 tn ¤|5:other=000 tn ¤|6:other=0 mn ¤|7:other=00 mn ¤|8:other=000 mn ¤|9:other=0 md ¤|10:other=00 md ¤|11:other=000 md ¤|12:other=0 bn ¤|13:other=00 bn ¤|14:other=000 bn ¤
+
+
+jan.|feb.|mars|apr.|maj|juni|juli|aug.|sep.|okt.|nov.|dec.
+januari|februari|mars|april|maj|juni|juli|augusti|september|oktober|november|december
+
+sön|mån|tis|ons|tors|fre|lör
+söndag|måndag|tisdag|onsdag|torsdag|fredag|lördag
+S|M|T|O|T|F|L
+sö|må|ti|on|to|fr|lö
+jan.|feb.|mars|apr.|maj|juni|juli|aug.|sep.|okt.|nov.|dec.
+januari|februari|mars|april|maj|juni|juli|augusti|september|oktober|november|december
+
+sön|mån|tis|ons|tors|fre|lör
+söndag|måndag|tisdag|onsdag|torsdag|fredag|lördag
+S|M|T|O|T|F|L
+sö|må|ti|on|to|fr|lö
+fm|em
+^
+^
+f.Kr.|e.Kr.
+före Kristus|efter Kristus
+f.Kr.|e.Kr.
+EEEE d MMMM y
+d MMMM y
+d MMM y
+y-MM-dd
+HH:mm:ss zzzz
+HH:mm:ss z
+HH:mm:ss
+HH:mm
+{1} {0}
+^
+^
+^
+{1} 'kl'. {0}
+^
+{1} {0}
+^
+d=d|E=ccc|Ed=E d|Eh=E h a|Ehm=E h:mm a|EHm=E HH:mm|Ehms=E h:mm:ss a|EHms=E HH:mm:ss|Gy=y G|GyM=y-MM G|GyMd=y-MM-dd GGGGG|GyMEd=E M-d-y G|GyMMM=MMM y G|GyMMMd=d MMM y G|GyMMMEd=E d MMM y G|h=h a|H=HH|hm=h:mm a|Hm=HH:mm|hms=h:mm:ss a|Hms=HH:mm:ss|hmsv=h:mm:ss a v|Hmsv=HH:mm:ss v|hmv=h:mm a v|Hmv=HH:mm v|hv=h a v|Hv=HH'h' v|M=L|Md=d/M|MEd=E d/M|MMd=d/M|MMdd=dd/MM|MMM=LLL|MMMd=d MMM|MMMEd=E d MMM|MMMMd=d MMMM|MMMMEd=E d MMMM|ms=mm:ss|y=y|yM=y-MM|yMd=y-MM-dd|yMEd=E, y-MM-dd|yMM=y-MM|yMMM=MMM y|yMMMd=d MMM y|yMMMEd=E d MMM y|yMMMM=MMMM y|yQQQ=QQQ y|yQQQQ=QQQQ y
+d:d=d–d|h:a=h a–h a|h:h=h–h a|H:H=HH–HH|hm:a=h:mm a–h:mm a|hm:h=h:mm–h:mm a|hm:m=h:mm–h:mm a|Hm:H=HH:mm–HH:mm|Hm:m=HH:mm–HH:mm|hmv:a=h:mm a–h:mm a v|hmv:h=h:mm–h:mm a v|hmv:m=h:mm–h:mm a v|Hmv:H=HH:mm–HH:mm v|Hmv:m=HH:mm–HH:mm v|M:M=M–M|Md:d=d–d/M|Md:M=d/M–d/M|MEd:d=E d/M–E d/M|MEd:M=E d/M–E d/M|MMM:M=MMM–MMM|MMMd:d=d–d MMM|MMMd:M=d MMM–d MMM|MMMEd:d=E d–E d MMM|MMMEd:M=E d MMM–E d MMM|y:y=y–y|yM:M=y-MM–MM|yM:y=y-MM–y-MM|yMd:d=y-MM-dd–dd|yMd:M=y-MM-dd–MM-dd|yMd:y=y-MM-dd–y-MM-dd|yMEd:d=E y-MM-dd–E y-MM-dd|yMEd:M=E y-MM-dd–E y-MM-dd|yMEd:y=E y-MM-dd–E y-MM-dd|yMMM:M=MMM–MMM y|yMMM:y=MMM y–MMM y|yMMMd:d=d–d MMM y|yMMMd:M=d MMM–d MMM y|yMMMd:y=d MMM y–d MMM y|yMMMEd:d=E dd MMM–E dd MMM y|yMMMEd:M=E dd MMM–E dd MMM y|yMMMEd:y=E dd MMM y–E dd MMM y|yMMMM:M=MMMM–MMMM y|yMMMM:y=MMMM y–MMMM y
+{0}–{1}
+
+
++HH:mm;−HH:mm
+koordinerad universell tid|||UTC||
+|brittisk sommartid||||
+|irländsk sommartid||||
+{0}, {1}|{0}, {1}|{0} och {1}|{0} och {1}
+^
+
+{0}, {1}|{0}, {1}|{0} eller {1}|{0} eller {1}
+^
+^
+
+
+
+
+symbol=US$|narrow=$|name=amerikansk dollar|one=amerikansk dollar|other=amerikanska dollar
+symbol=€|name=euro
+narrow=£|name=brittiskt pund|one=brittiskt pund|other=brittiska pund
+narrow=¥|name=japansk yen|one=japansk yen|other=japanska yen
+narrow=¥|name=kinesisk yuan|one=kinesisk yuan|other=kinesiska yuan
+name=schweizisk franc|one=schweizisk franc|other=schweiziska franc
+symbol=CA$|narrow=$|name=kanadensisk dollar|one=kanadensisk dollar|other=kanadensiska dollar
+narrow=$|name=australisk dollar|one=australisk dollar|other=australiska dollar
+narrow=$|name=nyzeeländsk dollar|one=nyzeeländsk dollar|other=nyzeeländska dollar
+symbol=kr|name=svensk krona|one=svensk krona|other=svenska kronor
+symbol=Nkr|narrow=kr|name=norsk krona|one=norsk krona|other=norska kronor
+symbol=Dkr|narrow=kr|name=dansk krona|one=dansk krona|other=danska kronor
+narrow=zł|name=polsk zloty|one=polsk zloty|other=polska zloty
+narrow=Kč|name=tjeckisk koruna|one=tjeckisk koruna|other=tjeckiska koruna
+narrow=Ft|name=ungersk forint|one=ungersk forint|other=ungerska forinter
+narrow=₺|name=turkisk lira|one=turkisk lira|other=turkiska lira
+narrow=₽|name=rysk rubel|one=rysk rubel|other=ryska rubel
+narrow=₴|name=ukrainsk hryvnia|one=ukrainsk hryvnia|other=ukrainska hryvnia
+narrow=₹|name=indisk rupie|one=indisk rupie|other=indiska rupier
+symbol=₪|name=israelisk ny shekel|one=israelisk ny shekel|other=israeliska nya shekel
+name=iransk rial|one=iransk rial|other=iranska rial
+name=saudisk riyal|one=saudisk riyal|other=saudiska riyal
+name=emiratisk dirham
+symbol=EG£|narrow=E£|name=egyptiskt pund|one=egyptiskt pund|other=egyptiska pund
+narrow=₩|name=sydkoreansk won|one=sydkoreansk won|other=sydkoreanska won
+symbol=BR$|narrow=R$|name=brasiliansk real|one=brasiliansk real|other=brasilianska real
+symbol=MX$|narrow=$|name=mexikansk peso|one=mexikansk peso|other=mexikanska pesos
+narrow=$|name=Hongkongdollar
+narrow=NT$|name=taiwanesisk dollar|one=taiwanesisk dollar|other=taiwanesiska dollar
+narrow=$|name=singaporiansk dollar|one=singaporiansk dollar|other=singaporianska dollar
+narrow=R|name=sydafrikansk rand|one=sydafrikansk rand|other=sydafrikanska rand
+narrow=฿|name=thailändsk baht|one=thailändsk baht|other=thailändska baht
+one={0} engelskt tunnland|other={0} engelska tunnland
+
+
+other={0} bit
+other={0} b
+other={0}b
+other={0} byte
+other={0} B
+
+one={0} grad Celsius|other={0} grader Celsius
+other={0} °C
+
+other={0} centimeter|per={0} per centimeter
+
+
+other={0} dygn|per={0} per dygn
+other={0} d|per={0}/d
+
+one={0} grad|other={0} grader
+other={0}°
+
+one={0} grad Fahrenheit|other={0} grader Fahrenheit
+other={0} °F
+other={0}°F
+
+
+
+other={0} fot|per={0} per fot
+other={0} fot|per={0}/fot
+other={0}fot|per={0}/fot
+other={0} gallon|per={0} per gallon
+
+other={0}gal|per={0}/gal US
+other={0} gigabit
+
+
+other={0} gigabyte
+
+
+other={0} gram|per={0} per gram
+
+
+other={0} hektar
+
+
+one={0} timme|other={0} timmar|per={0} per timme
+other={0} tim|per={0}/tim
+other={0}h|per={0}/tim
+other={0} tum|per={0} per tum
+other={0} tum|per={0}/tum
+other={0}″|per={0}/tum
+other={0} kilobit
+
+
+other={0} kilobyte
+
+
+other={0} kilogram|per={0} per kilogram
+
+
+other={0} kilometer|per={0} per kilometer
+
+
+other={0} liter|per={0} per liter
+other={0} l|per={0}/l
+other={0}l|per={0}/l
+other={0} megabit
+
+
+other={0} megabyte
+
+
+other={0} meter|per={0} per meter
+
+
+one={0} mikrosekund|other={0} mikrosekunder
+
+
+other={0} mile
+
+
+other={0} mil
+^
+other={0}mil
+other={0} milliliter
+other={0} ml
+other={0}ml
+other={0} millimeter
+
+
+one={0} millisekund|other={0} millisekunder
+
+
+one={0} minut|other={0} minuter|per={0} per minut
+
+other={0}m|per={0}/m
+one={0} månad|other={0} månader|per={0} per månad
+other={0} mån|per={0}/mån
+
+one={0} nanosekund|other={0} nanosekunder
+
+
+other={0} uns|per={0} per uns
+other={0} uns|per={0}/uns
+other={0}uns|per={0}/uns
+other={0} procent
+other={0} %
+
+other={0} petabyte
+
+
+other={0} pund|per={0} per pund
+other={0} pund|per={0}/pund
+other={0}lb|per={0}/pund
+one={0} sekund|other={0} sekunder|per={0} per sekund
+other={0} s|per={0}/s
+
+one={0} engelsk sten|other={0} engelska stenar
+other={0} eng. sten
+other={0} eng. s:n
+other={0} terabit
+
+
+other={0} terabyte
+
+
+one={0} vecka|other={0} veckor|per={0} per vecka
+other={0} v|per={0}/v
+other={0}v|per={0}/v
+other={0} yard
+
+one={0} yd|other={0}yd
+other={0} år|per={0} per år
+other={0} år|per={0}/år
+other={0}å|per={0}/år
+other={0} kilometer per timme
+
+
+other={0} mile per timme
+other={0} mi/h
+other={0}mi/h
+other={0} meter per sekund
+
+
+-1=förra året|0=i år|1=nästa år|f.other=om {0} år|p.other=för {0} år sedan
+-1=förra året|0=i år|1=nästa år|f.other=om {0} år|p.other=för {0} år sen
+-1=förra året|0=i år|1=nästa år|f.other=+{0} år|p.other=−{0} år
+-1=förra kvartalet|0=detta kvartal|1=nästa kvartal|f.other=om {0} kvartal|p.other=för {0} kvartal sedan
+-1=förra kv.|0=detta kv.|1=nästa kv.|f.other=om {0} kv.|p.other=för {0} kv. sen
+-1=förra kv.|0=detta kv.|1=nästa kv.|f.other=+{0} kv.|p.other=−{0} kv
+-1=förra månaden|0=den här månaden|1=nästa månad|f.one=om {0} månad|f.other=om {0} månader|p.one=för {0} månad sedan|p.other=för {0} månader sedan
+-1=förra mån.|0=denna mån.|1=nästa mån.|f.other=om {0} mån.|p.other=för {0} mån. sen
+-1=förra mån.|0=denna mån.|1=nästa mån.|f.other=+{0} mån.|p.other=−{0} mån
+-1=förra veckan|0=denna vecka|1=nästa vecka|f.one=om {0} vecka|f.other=om {0} veckor|p.one=för {0} vecka sedan|p.other=för {0} veckor sedan
+-1=förra v.|0=denna v.|1=nästa v.|f.other=om {0} v.|p.other=för {0} v. sedan
+-1=förra v.|0=denna v.|1=nästa v.|f.other=+{0} v.|p.other=−{0} v
+-2=i förrgår|-1=i går|0=i dag|1=i morgon|2=i övermorgon|f.one=om {0} dag|f.other=om {0} dagar|p.one=för {0} dag sedan|p.other=för {0} dagar sedan
+-2=i förrgår|-1=i går|0=i dag|1=i morgon|2=i övermorgon|f.other=om {0} d|p.one=för {0} d sedan|p.other=för {0} d sedan
+-2=i förrgår|-1=igår|0=idag|1=imorgon|2=i övermorgon|f.other=+{0} d|p.other=−{0} d
+0=denna timme|f.one=om {0} timme|f.other=om {0} timmar|p.one=för {0} timme sedan|p.other=för {0} timmar sedan
+0=denna timme|f.other=om {0} tim|p.other=för {0} tim sedan
+0=denna timme|f.other=+{0} h|p.other=−{0} h
+0=denna minut|f.one=om {0} minut|f.other=om {0} minuter|p.one=för {0} minut sedan|p.other=för {0} minuter sedan
+0=denna minut|f.other=om {0} min|p.other=för {0} min sen
+0=denna minut|f.other=+{0} min|p.other=−{0} min
+0=nu|f.one=om {0} sekund|f.other=om {0} sekunder|p.one=för {0} sekund sedan|p.other=för {0} sekunder sedan
+0=nu|f.one=om {0} sek|f.other=om {0} sek|p.other=för {0} s sen
+0=nu|f.other=+{0} s|p.other=−{0} s
+Greenwichtid|||GMT||
+centraleuropeisk normaltid|centraleuropeisk sommartid|centraleuropeisk tid|CET|CEST|CET
+östeuropeisk normaltid|östeuropeisk sommartid|östeuropeisk tid|EET|EEST|EET
+västeuropeisk normaltid|västeuropeisk sommartid|västeuropeisk tid|WET|WEST|WET
+östnordamerikansk normaltid|östnordamerikansk sommartid|östnordamerikansk tid|||
+centralnordamerikansk normaltid|centralnordamerikansk sommartid|centralnordamerikansk tid|||
+Klippiga bergen, normaltid|Klippiga bergen, sommartid|Klippiga bergentid|||
+västnordamerikansk normaltid|västnordamerikansk sommartid|västnordamerikansk tid|||
+Alaska, normaltid|Alaska, sommartid|Alaskatid|||
+aleutisk normaltid|aleutisk sommartid|aleutisk tid|||
+nordamerikansk atlantnormaltid|nordamerikansk atlantsommartid|nordamerikansk atlanttid|||
+Brasilia, normaltid|Brasilia, sommartid|Brasiliatid|||
+japansk normaltid|japansk sommartid|japansk tid|||
+kinesisk normaltid|kinesisk sommartid|kinesisk tid|||
+koreansk normaltid|koreansk sommartid|koreansk tid|||
+indisk tid|||||
+östaustralisk normaltid|östaustralisk sommartid|östaustralisk tid|||
+centralaustralisk normaltid|centralaustralisk sommartid|centralaustralisk tid|||
+västaustralisk normaltid|västaustralisk sommartid|västaustralisk tid|||
+nyzeeländsk normaltid|nyzeeländsk sommartid|nyzeeländsk tid|||
+Moskva, normaltid|Moskva, sommartid|Moskvatid|||
+israelisk normaltid|israelisk sommartid|israelisk tid|||
+iransk normaltid|iransk sommartid|iransk tid|||
+saudiarabisk normaltid|saudiarabisk sommartid|saudiarabisk tid|||
+Persiska vikentid|||||
+centralafrikansk tid|||||
+östafrikansk tid|||||
+sydafrikansk tid|||||

@@ -12,3 +12,12 @@
 .t-view .card.open { position: absolute; left: 0; top: 0; width: 520; height: 300; border-radius: 16; z-index: 1 }
 .t-view .card.open text { font-size: 28 }
 ::view-transition-group(*) { animation-duration: 400ms; animation-timing-function: cubic-bezier(0.2, 0, 0, 1) }
+/* The groups are drawn in the order of the old state (as on the web): the
+   card that opens is lifted above the others while it grows. (When it
+   closes, its z-index in the old state puts it on top already.) */
+:has(.t-view .card.a.open)::view-transition-group(card-a),
+:has(.t-view .card.b.open)::view-transition-group(card-b),
+:has(.t-view .card.c.open)::view-transition-group(card-c) { z-index: 1 }
+/* The old picture is scaled with its group, text too (as on the web): it
+   fades out fast, so the new card shows soon. */
+::view-transition-old(card-a), ::view-transition-old(card-b), ::view-transition-old(card-c) { animation-duration: 120ms }

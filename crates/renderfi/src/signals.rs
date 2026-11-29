@@ -294,7 +294,8 @@ pub(crate) struct Signals {
 pub const ENV_SIGNALS: &[(&str, &str)] = &[
     ("env.dark", "true when the color scheme is dark"),
     ("env.reduced_motion", "true when the user asked for less motion"),
-    ("env.locale", "the code of the language of the UI, like \"en\""),
+    ("env.locale", "the locale of numbers and dates, like \"de-AT\" (Ui::format_locale)"),
+    ("env.language", "the code of the language table the UI shows, like \"de\"; \"\" for none"),
     ("env.width", "the width of the UI in pixels"),
     ("env.height", "the height of the UI in pixels"),
 ];
@@ -695,6 +696,13 @@ impl Ui {
     /// value away. A value that a bound property cannot take becomes a
     /// warning (`take_warnings`) that names the signal and the node.
     pub fn set_data(&mut self, path: &str, value: impl Into<Value>) {
+        if crate::locales::is_locale_signal(path) {
+            let v = value.into();
+            if let Err(why) = self.write_env_locale(path, &v) {
+                self.frame.warn(format!("{path}: {why}"));
+            }
+            return;
+        }
         match self.writable(path) {
             Ok(s) => self.write_signal(s, value.into()),
             Err(why) => self.frame.warn(why),
@@ -1345,6 +1353,7 @@ impl Ui {
             Err(e) => return self.frame.warn(format!("handler {{{source}}}: {e}")),
         };
         let target = expr.assign.clone().unwrap_or_default();
+        let locale_write = crate::locales::is_locale_signal(&target);
         // a document that is not trusted writes and reads only what its policy lists
         if let Some(why) = self.document_handler(node, &expr) {
             return self.frame.warn(format!("handler {{{source}}}: {why}"));
@@ -1357,6 +1366,7 @@ impl Ui {
         let sigs: Result<Vec<Sid>, ()> = expr.names.iter().map(|n| self.resolve_name(n, host)).collect();
         let local = host.and_then(|h| self.component_local(h, &target));
         let to = match local {
+            _ if locale_write => Ok(0),
             Some((_, false)) => Err(format!("'{target}' is a prop of the component; only its state and its bind props can be written")),
             Some((s, true)) => Ok(s),
             None => match self.data.scoped(&target) {
@@ -1373,6 +1383,13 @@ impl Ui {
         let (v, bad) = expr.eval(&mut Reader { signals: &self.signals, sigs: &sigs });
         if bad {
             return self.frame.warn(format!("handler {{{source}}}: a value has a type that an operator or a function cannot use; nothing is written"));
+        }
+        if locale_write {
+            // `env.language = "de"`: the app's choice, as Ui::set_locale
+            if let Err(why) = self.write_env_locale(&target, &v) {
+                self.frame.warn(format!("handler {{{source}}}: {why}"));
+            }
+            return;
         }
         self.signals.write(*to, v);
     }
@@ -1466,7 +1483,8 @@ impl Ui {
         let values = [
             ("env.dark", Value::Bool(dark)),
             ("env.reduced_motion", Value::Bool(self.reduced_motion())),
-            ("env.locale", Value::from(self.language().unwrap_or(""))),
+            ("env.locale", Value::from(self.format_locale())),
+            ("env.language", Value::from(self.language().unwrap_or(""))),
             ("env.width", Value::Float(width as f64)),
             ("env.height", Value::Float(height as f64)),
         ];
@@ -1503,12 +1521,19 @@ impl Ui {
                     }
                     self.signals.exprs.get(e, Form::Value).map_err(|err| format!("computed signal '{path}': {{{e}}}: {err}"))?;
                 }
+                SignalOp::Set(p, _) if crate::locales::is_locale_signal(p) => {}
                 _ => {
                     self.writable(path)?;
                 }
             }
         }
         for op in ops {
+            if let SignalOp::Set(p, v) = &op
+                && crate::locales::is_locale_signal(p)
+            {
+                self.write_env_locale(p, v)?;
+                continue;
+            }
             self.apply_signal_op(op);
         }
         Ok(())
