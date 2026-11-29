@@ -1446,14 +1446,11 @@ fn plain_box(dl: &mut DisplayList, ps: &rf_core::style::PaintStyle, r: Rect, op:
         Some((top, bottom)) => Fill::VerticalGradient(with_opacity(top, op), with_opacity(bottom, op)),
         None => Fill::Solid(with_opacity(ps.background, op)),
     };
-    let border = with_opacity(ps.border_color, op);
-    // Under an opaque border, end the background in the middle of
-    // the border: else its soft (antialiased) edge shows through
-    // the border's soft edge as a light rim around round shapes.
-    let inset = if ps.border_width > 0.0 && border >> 24 == 0xFF { ps.border_width * 0.5 } else { 0.0 };
-    let bg = Rect::new(r.x + inset, r.y + inset, r.width - 2.0 * inset, r.height - 2.0 * inset);
-    dl.rect(bg, (ps.border_radius - inset).max(0.0), fill);
-    dl.border(r, ps.border_radius, ps.border_width, border);
+    // the background on the whole border box, under the border: the
+    // renderers keep its soft edge from showing through an opaque border
+    // (the GPU draws both as one shape)
+    dl.rect(r, ps.border_radius, fill);
+    dl.border(r, ps.border_radius, ps.border_width, with_opacity(ps.border_color, op));
 }
 
 /// The font of a text style. Plain sans and mono text (nearly all text)
