@@ -311,6 +311,13 @@ impl Context {
         }
     }
 
+    /// Mark `ty` as retired: its owner is gone (see `TypeInfo::retired`).
+    pub fn retire_type(&mut self, ty: TypeId) {
+        if self.registry.get(ty).is_some_and(|t| !t.retired) {
+            self.edit_registry(|r| r.set_retired(ty, true));
+        }
+    }
+
     /// What the node tree holds, for memory reports (`rf_util::mem`):
     /// `nodes/tree` (nodes, child lists, properties, the slot table) and
     /// `nodes/names` (atoms and shared class lists). With `details`, the

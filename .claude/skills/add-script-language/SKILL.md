@@ -22,6 +22,7 @@ The model is AngelScript: the emitter `crates/rf-gen/src/emit_angelscript.rs`, t
 | native widgets written in script | on master |
 | a script host registry in the library: a host registers itself for MIME types (`rfRegisterScriptHost` with load, unload, reload and call; `Ui::register_script_host` in Rust) | on master |
 | script sections in markup (`<script type="text/angelscript">`, inline or `src=`), each under its own owner, reload from text or file, diagnostics mapped to `.rfml` lines; the live demo `examples/angelscript/live/counter.rfml` | on master |
+| native plugins in the host (`rf_as_host --plugins DIR`): their functions bound from the registry (`rfEnumerateFunctions`) with one generic trampoline, kept over a hot reload of the plugin (the skill `write-a-plugin`) | on master |
 | a Lua host, then QuickJS: to show that scripting does not depend on one language | planned (`docs/ROADMAP.md`, part 5) |
 
 A new host registers for its MIME type and gets the sections of that type; see [scripting.md](../../../docs/guide/scripting.md) for the host interface and the section rules. Sandboxed documents run no script unless their policy lists the type.

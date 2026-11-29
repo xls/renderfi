@@ -159,6 +159,10 @@ pub struct TypeInfo {
     /// A markup component: its nodes have an inside made from a template,
     /// with scoped styles (renderfi's component.rs sets it).
     pub component: bool,
+    /// The owner that registered it is gone (a plugin was unloaded): the
+    /// type keeps its id for a later reload, but tools such as completion
+    /// do not offer it. Registering the type again clears it.
+    pub retired: bool,
     /// The style its nodes start from, made when first needed.
     pub(crate) style_base: std::sync::OnceLock<crate::style::StyleBase>,
 }
@@ -321,7 +325,7 @@ impl Registry {
                 None => events.push(info),
             }
         }
-        let info = Arc::new(TypeInfo { id, name, base, doc: desc.doc.into(), props, events, slots, component: false, style_base: Default::default() });
+        let info = Arc::new(TypeInfo { id, name, base, doc: desc.doc.into(), props, events, slots, component: false, retired: false, style_base: Default::default() });
         if (id.0 as usize) <= self.types.len() {
             self.types[id.0 as usize - 1] = info;
         } else {
@@ -338,6 +342,13 @@ impl Registry {
     pub fn set_component(&mut self, id: TypeId, on: bool) {
         if let Some(t) = id.0.checked_sub(1).and_then(|i| self.types.get_mut(i as usize)) {
             Arc::make_mut(t).component = on;
+        }
+    }
+
+    /// Mark a type as retired (see `TypeInfo::retired`).
+    pub fn set_retired(&mut self, id: TypeId, on: bool) {
+        if let Some(t) = id.0.checked_sub(1).and_then(|i| self.types.get_mut(i as usize)) {
+            Arc::make_mut(t).retired = on;
         }
     }
 

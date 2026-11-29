@@ -87,6 +87,13 @@ enum StructureType {
     RF_STRUCTURE_TYPE_MOTION_INFO = 59,
     RF_STRUCTURE_TYPE_NATIVE_WIDGET_SELECT_INFO = 60,
     RF_STRUCTURE_TYPE_CLIPBOARD_CONTENT = 61,
+    RF_STRUCTURE_TYPE_PLUGIN_CONTEXT = 62,
+    RF_STRUCTURE_TYPE_PLUGIN_INFO = 63,
+    RF_STRUCTURE_TYPE_PLUGIN_LOAD_INFO = 64,
+    RF_STRUCTURE_TYPE_PLUGIN_STATE = 65,
+    RF_STRUCTURE_TYPE_FUNCTION_INFO = 66,
+    RF_STRUCTURE_TYPE_TEXT_PROVIDER_INFO = 67,
+    RF_STRUCTURE_TYPE_IMAGE_PROVIDER_INFO = 68,
 }
 
 // Kind of an RfInputEvent.
@@ -742,6 +749,8 @@ typedef uint FeatureFlags;
 typedef uint AppFlags;
 typedef uint ToolFlags;
 typedef uint GridColumnFlags;
+typedef uint PluginLoadFlags;
+typedef uint ImageProviderFlags;
 typedef uint FetchFlags;
 typedef uint Atom;
 typedef uint TypeId;
@@ -810,6 +819,8 @@ const ToolFlags RF_TOOL_EDITOR_BIT = 4;
 const GridColumnFlags RF_GRID_COLUMN_READ_ONLY_BIT = 1;
 const GridColumnFlags RF_GRID_COLUMN_NOT_SORTABLE_BIT = 2;
 const GridColumnFlags RF_GRID_COLUMN_THOUSANDS_BIT = 4;
+const PluginLoadFlags RF_PLUGIN_LOAD_COPY_BIT = 1;
+const ImageProviderFlags RF_IMAGE_PROVIDER_FIRST_BIT = 1;
 const FetchFlags RF_FETCH_STREAM_BIT = 1;
 const FetchFlags RF_FETCH_NO_REDIRECTS_BIT = 2;
 const FetchFlags RF_FETCH_NO_COOKIES_BIT = 4;
@@ -1192,6 +1203,14 @@ class Context {
     void setTimer(const string &in name, uint intervalMs, bool repeat);
     // Stop the timer with this name. RF_EMPTY when there is none.
     bool cancelTimer(const string &in name);
+    // Load the plugins of a folder or of one manifest: read each manifest, open its library, look up rf_plugin_<name>_install and call it with a new owner current. A plugin that fails is skipped with an error diagnostic (rfNextDiagnostic) that names the manifest; the others load. A plugin whose name is loaded already is skipped. A library is never closed (see rfUnloadPlugin). RF_ERROR_IO when the path is not there; RF_ERROR_FEATURE_NOT_PRESENT on a system that cannot load libraries (the web).
+    uint loadPlugins(const PluginLoadInfo &in info);
+    // Unload a plugin: its uninstall, then its owner is destroyed (its nodes, types, providers and functions go). Its library stays loaded until the process ends: the render thread and the image workers may still run its code for a moment. RF_EMPTY when no plugin has that name.
+    bool unloadPlugin(const string &in name);
+    // Hot reload a plugin: open its library file again (a plugin that is linked into the app: the same code) and call install with reload set, between rfBeginOwnerReload and rfEndOwnerReload. What install registers again stays in place, with the new code; the rest goes. The file is opened from a copy, so the new build runs; the old library stays loaded until the process ends. When the new library cannot be opened or install fails, the old code stays and the error is returned. RF_ERROR_INVALID_ARGUMENT when no plugin has that name.
+    void reloadPlugin(const string &in name);
+    // The plugins that are loaded, in the order they were loaded. Two-call idiom: pass NULL to get the count, then an array.
+    array<PluginState>@ enumeratePlugins();
     // Keep a mesh under a name for the draws of rfSetTargetScene. The same name again replaces it (scenes set before keep the old one). The data is copied.
     void createMesh(const string &in name, const array<MeshVertex>@+ vertices, const array<uint>@+ indices);
     // Forget a mesh. Scenes set before keep it until they are replaced. RF_EMPTY when there is no mesh of that name.
@@ -2544,6 +2563,53 @@ class ScriptDiagnostic {
     ScriptDiagnostic();
     ScriptDiagnostic(const ScriptDiagnostic &in other);
     ScriptDiagnostic &opAssign(const ScriptDiagnostic &in other);
+}
+
+// Where rfLoadPlugins finds plugins.
+class PluginLoadInfo {
+    // A folder (each *.rfplugin manifest in it and in its direct subfolders), or one manifest file.
+    string path;
+    PluginLoadFlags flags;
+    PluginLoadInfo();
+    PluginLoadInfo(const PluginLoadInfo &in other);
+    PluginLoadInfo &opAssign(const PluginLoadInfo &in other);
+}
+
+// A plugin that is loaded. The strings are valid until the next rfEnumeratePlugins.
+class PluginState {
+    string name;
+    string version;
+    // The manifest; empty for a plugin that is linked into the app.
+    string path;
+    // The widget types it adds, separated by commas.
+    string widgets;
+    // The providers it adds, separated by commas.
+    string providers;
+    Owner owner;
+    // 1: loaded from a library file; 0: linked into the app.
+    bool dynamic;
+    PluginState();
+    PluginState(const PluginState &in other);
+    PluginState &opAssign(const PluginState &in other);
+}
+
+// One glyph of a shaped run (RfTextShapeFn).
+class ShapedGlyph {
+    uint glyph;
+    // How many characters of the run it stands for: 1, more for a ligature.
+    uint count;
+    ShapedGlyph();
+    ShapedGlyph(uint glyph, uint count);
+}
+
+// An image in memory: straight alpha 0xAARRGGBB pixels, rows top to bottom.
+class ImageData {
+    uint width;
+    uint height;
+    array<uint>@ pixels;
+    ImageData();
+    ImageData(const ImageData &in other);
+    ImageData &opAssign(const ImageData &in other);
 }
 
 // One vertex of a mesh (rfCreateMesh).

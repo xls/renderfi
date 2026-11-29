@@ -137,6 +137,10 @@ int setArg(asIScriptContext* context, asUINT arg, const RfUndoState& value, Hold
 int setArg(asIScriptContext* context, asUINT arg, const RfDiagnostic& value, Holder& holder);
 int setArg(asIScriptContext* context, asUINT arg, const RfScriptInfo& value, Holder& holder);
 int setArg(asIScriptContext* context, asUINT arg, const RfScriptDiagnostic& value, Holder& holder);
+int setArg(asIScriptContext* context, asUINT arg, const RfPluginLoadInfo& value, Holder& holder);
+int setArg(asIScriptContext* context, asUINT arg, const RfPluginState& value, Holder& holder);
+int setArg(asIScriptContext* context, asUINT arg, const RfShapedGlyph& value, Holder& holder);
+int setArg(asIScriptContext* context, asUINT arg, const RfImageData& value, Holder& holder);
 int setArg(asIScriptContext* context, asUINT arg, const RfMeshVertex& value, Holder& holder);
 int setArg(asIScriptContext* context, asUINT arg, const RfDraw3d& value, Holder& holder);
 int setArg(asIScriptContext* context, asUINT arg, const RfScene3d& value, Holder& holder);

@@ -113,6 +113,13 @@ public enum StructureType: Int32 {
     case motionInfo = 59
     case nativeWidgetSelectInfo = 60
     case clipboardContent = 61
+    case pluginContext = 62
+    case pluginInfo = 63
+    case pluginLoadInfo = 64
+    case pluginState = 65
+    case functionInfo = 66
+    case textProviderInfo = 67
+    case imageProviderInfo = 68
     /// The C value, for the C functions.
     public var c: RfStructureType { RfStructureType(rawValue: .init(truncatingIfNeeded: rawValue)) }
     /// The Swift value of a C value; nil for a value this version does not know.
@@ -1185,6 +1192,20 @@ public enum Severity: Int32 {
     public init?(_ c: RfSeverity) { self.init(rawValue: Int32(truncatingIfNeeded: c.rawValue)) }
 }
 
+/// Options of rfLoadPlugins.
+public struct PluginLoadFlags: OptionSet {
+    public let rawValue: UInt32
+    public init(rawValue: UInt32) { self.rawValue = rawValue }
+    public static let bit = PluginLoadFlags(rawValue: 1)
+}
+
+/// Options of an image provider.
+public struct ImageProviderFlags: OptionSet {
+    public let rawValue: UInt32
+    public init(rawValue: UInt32) { self.rawValue = rawValue }
+    public static let bit = ImageProviderFlags(rawValue: 1)
+}
+
 /// How a draw is lit.
 public enum Shade: Int32 {
     /// The color as it is.
@@ -1949,6 +1970,20 @@ public struct ScriptDiagnostic {
         self.column = column
         self.node = node
         self.message = message
+    }
+}
+
+/// Where rfLoadPlugins finds plugins. (the Swift form of RfPluginLoadInfo: sType is set by the functions that take it)
+public struct PluginLoadInfo {
+    public var pNext: UnsafeRawPointer?
+    /// A folder (each *.rfplugin manifest in it and in its direct subfolders), or one manifest file.
+    public var path: String
+    public var flags: PluginLoadFlags
+
+    public init(pNext: UnsafeRawPointer? = nil, path: String = "", flags: PluginLoadFlags = []) {
+        self.pNext = pNext
+        self.path = path
+        self.flags = flags
     }
 }
 
@@ -3411,6 +3446,83 @@ public final class Context {
     @discardableResult public func cancelTimer(_ name: String) throws -> Int32 {
         let name_ = Array(name.utf8CString)
         let res__ = try check(rfCancelTimer(handle, name_, name_.count - 1), "rfCancelTimer")
+        return res__
+    }
+
+    /// Install a plugin that is linked into the app: make its owner, make it current and call install. RF_ERROR_INVALID_ARGUMENT when a plugin with that name is there already; the result of install when it fails (then nothing of it stays).
+    @discardableResult public func installPlugin(_ pInfo: RfPluginInfo) throws -> Int32 {
+        var pInfo_ = pInfo
+        pInfo_.sType = RF_STRUCTURE_TYPE_PLUGIN_INFO
+        let res__ = try check(rfInstallPlugin(handle, &pInfo_), "rfInstallPlugin")
+        return res__
+    }
+
+    // rfLoadPlugins: not wrapped by the rules, call the C function.
+    /// Unload a plugin: its uninstall, then its owner is destroyed (its nodes, types, providers and functions go). Its library stays loaded until the process ends: the render thread and the image workers may still run its code for a moment. RF_EMPTY when no plugin has that name.
+    @discardableResult public func unloadPlugin(_ name: String) throws -> Int32 {
+        let name_ = Array(name.utf8CString)
+        let res__ = try check(rfUnloadPlugin(handle, name_, name_.count - 1), "rfUnloadPlugin")
+        return res__
+    }
+
+    /// Hot reload a plugin: open its library file again (a plugin that is linked into the app: the same code) and call install with reload set, between rfBeginOwnerReload and rfEndOwnerReload. What install registers again stays in place, with the new code; the rest goes. The file is opened from a copy, so the new build runs; the old library stays loaded until the process ends. When the new library cannot be opened or install fails, the old code stays and the error is returned. RF_ERROR_INVALID_ARGUMENT when no plugin has that name.
+    @discardableResult public func reloadPlugin(_ name: String) throws -> Int32 {
+        let name_ = Array(name.utf8CString)
+        let res__ = try check(rfReloadPlugin(handle, name_, name_.count - 1), "rfReloadPlugin")
+        return res__
+    }
+
+    /// The plugins that are loaded, in the order they were loaded. Two-call idiom: pass NULL to get the count, then an array.
+    public func enumeratePlugins() throws -> [RfPluginState] {
+        var pCount_: UInt32 = 0
+        _ = try check(rfEnumeratePlugins(handle, &pCount_, nil), "rfEnumeratePlugins")
+        var buf__ = [RfPluginState](repeating: RfPluginState(), count: Int(pCount_))
+        let res__ = try check(rfEnumeratePlugins(handle, &pCount_, &buf__), "rfEnumeratePlugins")
+        _ = res__
+        return Array(buf__.prefix(Int(pCount_)))
+    }
+
+    /// Add a function for script hosts and other bindings that find functions at run time. It belongs to the current owner: it goes with the plugin, and a hot reload that registers it again replaces it. A function with the same name is replaced. RF_ERROR_INVALID_ARGUMENT for an empty name, a NULL call or a type a script cannot give.
+    @discardableResult public func registerFunction(_ pInfo: RfFunctionInfo) throws -> Int32 {
+        var pInfo_ = pInfo
+        pInfo_.sType = RF_STRUCTURE_TYPE_FUNCTION_INFO
+        let res__ = try check(rfRegisterFunction(handle, &pInfo_), "rfRegisterFunction")
+        return res__
+    }
+
+    /// The functions plugins added, in the order they were added. A script host binds them after it loads plugins, and again after a reload. Two-call idiom: pass NULL to get the count, then an array.
+    public func enumerateFunctions() throws -> [RfFunctionInfo] {
+        var pCount_: UInt32 = 0
+        _ = try check(rfEnumerateFunctions(handle, &pCount_, nil), "rfEnumerateFunctions")
+        var buf__ = [RfFunctionInfo](repeating: RfFunctionInfo(), count: Int(pCount_))
+        let res__ = try check(rfEnumerateFunctions(handle, &pCount_, &buf__), "rfEnumerateFunctions")
+        _ = res__
+        return Array(buf__.prefix(Int(pCount_)))
+    }
+
+    /// A function plugins added, by its name. RF_EMPTY when there is none.
+    public func findFunction(_ name: String) throws -> RfFunctionInfo? {
+        let name_ = Array(name.utf8CString)
+        var pInfo_ = RfFunctionInfo()
+        pInfo_.sType = RF_STRUCTURE_TYPE_FUNCTION_INFO
+        let res__ = try check(rfFindFunction(handle, name_, name_.count - 1, &pInfo_), "rfFindFunction")
+        if res__ == Int32(RF_EMPTY.rawValue) { return nil }
+        return pInfo_
+    }
+
+    /// Add a text provider as a face of a family. Text with that font-family is laid out and drawn through its callbacks. It belongs to the current owner: unloading the plugin takes the face out, and text falls back to the other faces. RF_ERROR_INVALID_ARGUMENT for an empty family, a NULL glyph, advance or outline callback, or a glyph count above 65535.
+    @discardableResult public func addTextProvider(_ pInfo: RfTextProviderInfo) throws -> Int32 {
+        var pInfo_ = pInfo
+        pInfo_.sType = RF_STRUCTURE_TYPE_TEXT_PROVIDER_INFO
+        let res__ = try check(rfAddTextProvider(handle, &pInfo_), "rfAddTextProvider")
+        return res__
+    }
+
+    /// Add an image decoder or encoder (or both). Images of its format then load like the built-in ones (src, rfLoadImage), and rfRenderToImage writes its extension. It belongs to the current owner: unloading the plugin takes it out and brings a built-in codec with the same id back. RF_ERROR_INVALID_ARGUMENT for an empty id, no extension, or neither decode nor encode.
+    @discardableResult public func addImageProvider(_ pInfo: RfImageProviderInfo) throws -> Int32 {
+        var pInfo_ = pInfo
+        pInfo_.sType = RF_STRUCTURE_TYPE_IMAGE_PROVIDER_INFO
+        let res__ = try check(rfAddImageProvider(handle, &pInfo_), "rfAddImageProvider")
         return res__
     }
 

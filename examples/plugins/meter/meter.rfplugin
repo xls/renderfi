@@ -1,0 +1,9 @@
+# The manifest of the example plugin written in Rust (src/lib.rs). The
+# library is the crate's cdylib: librf_plugin_meter.so, rf_plugin_meter.dll
+# or librf_plugin_meter.dylib next to this file.
+name meter
+version 0.1.0
+library rf_plugin_meter
+widgets plugin-meter
+providers image:pgm
+spec meter.rfspec

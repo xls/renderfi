@@ -1,0 +1,20 @@
+[package]
+name = "rf-plugin-meter"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "The example renderfi plugin written in Rust: a widget type, a PGM image decoder and a function. A dependency of a Rust app (static) or a shared library in a plugin folder (dynamic)."
+publish = false
+
+[lib]
+# rlib: the static way (a dependency of a Rust app); cdylib: the dynamic
+# way (librf_plugin_meter.so next to meter.rfplugin, loaded with rfLoadPlugins).
+crate-type = ["rlib", "cdylib"]
+
+[dependencies]
+# The C ABI types and the table of functions: no renderfi code is linked in.
+rf-plugin = { path = "../../../crates/rf-plugin" }
+
+[dev-dependencies]
+# The test installs the plugin into a context (the static way).
+rf-capi = { path = "../../../crates/rf-capi" }

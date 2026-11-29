@@ -164,6 +164,13 @@ typedef enum RfStructureType {
     RF_STRUCTURE_TYPE_MOTION_INFO = 59,
     RF_STRUCTURE_TYPE_NATIVE_WIDGET_SELECT_INFO = 60,
     RF_STRUCTURE_TYPE_CLIPBOARD_CONTENT = 61,
+    RF_STRUCTURE_TYPE_PLUGIN_CONTEXT = 62,
+    RF_STRUCTURE_TYPE_PLUGIN_INFO = 63,
+    RF_STRUCTURE_TYPE_PLUGIN_LOAD_INFO = 64,
+    RF_STRUCTURE_TYPE_PLUGIN_STATE = 65,
+    RF_STRUCTURE_TYPE_FUNCTION_INFO = 66,
+    RF_STRUCTURE_TYPE_TEXT_PROVIDER_INFO = 67,
+    RF_STRUCTURE_TYPE_IMAGE_PROVIDER_INFO = 68,
     RF_STRUCTURE_TYPE_MAX_ENUM = 0x7FFFFFFF
 } RfStructureType;
 
@@ -1744,6 +1751,185 @@ typedef struct RfScriptDiagnostic {
     size_t messageLength;
 } RfScriptDiagnostic;
 
+/* rfGetProcAddress as a value: every function of the library by its name. [thread: any, reenter: none] */
+typedef RfVoidFunction (RF_CALL *RfGetProcAddressFn)(const char* name, size_t nameLength);
+
+/* What the entry of a plugin gets. Valid until the entry returns. */
+typedef struct RfPluginContext {
+    RfStructureType sType;
+    const void* pNext;
+    RfContext context;
+    RfOwner owner; /* The plugin's owner. It is current during the call: what the plugin registers belongs to it. */
+    RfGetProcAddressFn getProcAddress; /* Every function of the library by its name. A plugin that is a shared library calls the API through it (renderfi_plugin.h and the Rust crate rf-plugin do it for you). */
+    const char* name; /* The plugin's name, from its manifest. */
+    size_t nameLength;
+    const char* folder; /* The folder of the manifest, for the plugin's own files. Empty for a plugin that is linked into the app. */
+    size_t folderLength;
+    RfBool32 reload; /* 1 in a hot reload: find what the plugin made before (rfGetNodeById) and register its types, providers and functions again. What it does not register again goes away. */
+} RfPluginContext;
+
+/* The entry of a plugin, named rf_plugin_<name>_install: register the widget types, providers and functions of the plugin. A negative result: the plugin is not loaded, and what it registered goes away. [thread: owner, reenter: all] */
+typedef RfResult (RF_CALL *RfPluginInstallFn)(const RfPluginContext* pContext);
+
+/* The exit of a plugin, named rf_plugin_<name>_uninstall (optional): free what the owner does not know of. Called before the plugin's owner is destroyed, not before a hot reload. [thread: owner, reenter: all] */
+typedef void (RF_CALL *RfPluginUninstallFn)(const RfPluginContext* pContext);
+
+/* A plugin that is linked into the app (static mode). `rf-gen --static-plugins` writes a table of them from the manifests. */
+typedef struct RfPluginInfo {
+    RfStructureType sType;
+    const void* pNext;
+    const char* name; /* As in the manifest: letters, digits and '_'. */
+    size_t nameLength;
+    const char* version; /* As in the manifest: '0.1.0'. */
+    size_t versionLength;
+    const char* widgets; /* The widget types it adds, separated by commas (for tools). */
+    size_t widgetsLength;
+    const char* providers; /* The providers it adds, separated by commas: 'text:Plugin Sans, image:pgm' (for tools). */
+    size_t providersLength;
+    RfPluginInstallFn install;
+    RfPluginUninstallFn uninstall; /* [nullable] */
+} RfPluginInfo;
+
+/* Options of rfLoadPlugins. */
+typedef enum RfPluginLoadFlagBits {
+    RF_PLUGIN_LOAD_COPY_BIT = 0x00000001, /* Load a copy of each library file (made in the system's temp folder), so the file can be built again while the app runs. Hot reload on Windows needs it: there a loaded file cannot be written. */
+    RF_PLUGIN_LOAD_FLAG_BITS_MAX_ENUM = 0x7FFFFFFF
+} RfPluginLoadFlagBits;
+typedef uint32_t RfPluginLoadFlags;
+
+/* Where rfLoadPlugins finds plugins. */
+typedef struct RfPluginLoadInfo {
+    RfStructureType sType;
+    const void* pNext;
+    const char* path; /* A folder (each *.rfplugin manifest in it and in its direct subfolders), or one manifest file. */
+    size_t pathLength;
+    RfPluginLoadFlags flags;
+} RfPluginLoadInfo;
+
+/* A plugin that is loaded. The strings are valid until the next rfEnumeratePlugins. */
+typedef struct RfPluginState {
+    RfStructureType sType;
+    const void* pNext;
+    const char* name;
+    size_t nameLength;
+    const char* version;
+    size_t versionLength;
+    const char* path; /* The manifest; empty for a plugin that is linked into the app. */
+    size_t pathLength;
+    const char* widgets; /* The widget types it adds, separated by commas. */
+    size_t widgetsLength;
+    const char* providers; /* The providers it adds, separated by commas. */
+    size_t providersLength;
+    RfOwner owner;
+    RfBool32 dynamic; /* 1: loaded from a library file; 0: linked into the app. */
+} RfPluginState;
+
+/* A function of a plugin with its arguments as values, the way a script host calls it. rf-gen writes one for each function of a plugin's spec. Return a negative code for an error (with the text in rfGetLastError). [thread: owner, reenter: all] */
+typedef RfResult (RF_CALL *RfFunctionCallFn)(RfContext context, const RfValue* pArgs, uint32_t argCount, RfValue* pResult);
+
+/* A function that a plugin adds at run time (rfRegisterFunction): what a script host needs to bind it. rf-gen writes these from the plugin's spec. */
+typedef struct RfFunctionInfo {
+    RfStructureType sType;
+    const void* pNext;
+    const char* name; /* As in the plugin's spec: 'rfGaugeSetLevel'. */
+    size_t nameLength;
+    const char* doc; /* From the spec. */
+    size_t docLength;
+    const RfValueType* pParamTypes; /* The types of the arguments a script gives: RF_VALUE_TYPE_BOOL, INT, FLOAT, STRING, COLOR or NODE. The context is not one of them: the call gets it. */
+    uint32_t paramCount;
+    RfValueType resultType; /* What the call gives back in pResult: RF_VALUE_TYPE_NULL for nothing. */
+    RfFunctionCallFn call; /* The call with values. */
+    RfVoidFunction function; /* The typed C function, for C and C++ code that casts it to its PFN_ type. NULL when there is none. [nullable] */
+    RfOwner owner; /* Filled by the library: the owner that registered it. */
+} RfFunctionInfo;
+
+/* The glyph of a character (a Unicode code point), or 0 when the provider has none (then the fallback fonts are asked). [thread: any, reenter: none] */
+typedef uint32_t (RF_CALL *RfTextGlyphFn)(void* userData, uint32_t codepoint);
+
+/* How far the pen moves after a glyph, in font units. [thread: any, reenter: none] */
+typedef float (RF_CALL *RfTextAdvanceFn)(void* userData, uint32_t glyph);
+
+/* The kerning between two glyphs, in font units: added to the advance of the left one. [thread: any, reenter: none] */
+typedef float (RF_CALL *RfTextKerningFn)(void* userData, uint32_t left, uint32_t right);
+
+/* One glyph of a shaped run (RfTextShapeFn). */
+typedef struct RfShapedGlyph {
+    uint32_t glyph;
+    uint32_t count; /* How many characters of the run it stands for: 1, more for a ligature. */
+} RfShapedGlyph;
+
+/* Shape one run: characters of one font and one style, with no line break, space or control character inside. Change glyphs, and join glyphs into a ligature (one glyph with a count above 1). The counts must add up to the number of characters, or the run stays as it was. [thread: any, reenter: none] */
+typedef RfResult (RF_CALL *RfTextShapeFn)(void* userData, RfShapedGlyph* pGlyphs, uint32_t* pCount);
+
+/* The outline of a glyph as path commands (RF_DRAW_VERB_MOVE_TO, LINE_TO, QUAD_TO, CUBIC_TO, CLOSE) in font units, y up. Return RF_EMPTY for a glyph with no outline (a space), and RF_INCOMPLETE with *pCount set to the number needed when there is not room for all. [thread: any, reenter: none] */
+typedef RfResult (RF_CALL *RfTextOutlineFn)(void* userData, uint32_t glyph, RfDrawCommand* pCommands, uint32_t* pCount);
+
+/* Code that shapes text and gives glyph outlines for a font family, in place of a font file (rfAddTextProvider). Values are in font units, y up. The callbacks run on any thread, also at the same time: they must be thread safe. The built-in text code (rf-text) is the provider of every other face. */
+typedef struct RfTextProviderInfo {
+    RfStructureType sType;
+    const void* pNext;
+    const char* family; /* The family name that font-family picks it by. When the family has faces already, the provider wins over a face of the same weight and slant. */
+    size_t familyLength;
+    uint32_t weight; /* The weight of the face, 1 to 1000; 0 is 400. */
+    RfBool32 italic;
+    uint32_t unitsPerEm; /* Font units per em; 0 is 1000. */
+    float ascender; /* Above the baseline (positive). */
+    float descender; /* Below the baseline (negative). */
+    float lineGap;
+    uint32_t glyphCount; /* Glyph ids are below this; at most 65535. */
+    void* userData; /* Passed to the callbacks. */
+    RfTextGlyphFn glyph;
+    RfTextAdvanceFn advance;
+    RfTextKerningFn kerning; /* NULL: no kerning. [nullable] */
+    RfTextShapeFn shape; /* NULL: one glyph per character. [nullable] */
+    RfTextOutlineFn outline;
+} RfTextProviderInfo;
+
+/* An image in memory: straight alpha 0xAARRGGBB pixels, rows top to bottom. */
+typedef struct RfImageData {
+    uint32_t width;
+    uint32_t height;
+    const uint32_t* pPixels;
+    size_t pixelCount; /* width * height. */
+} RfImageData;
+
+/* 1 when a file starts with the signature of this format. [thread: any, reenter: none] */
+typedef RfBool32 (RF_CALL *RfImageSniffFn)(void* userData, const uint8_t* pHeader, size_t headerLength);
+
+/* Decode a file. Fill pImage; its pixels stay valid until the release callback gets them (without one: until decode is called again on this thread). A negative result: the file is broken or not of this format. [thread: any, reenter: none] */
+typedef RfResult (RF_CALL *RfImageDecodeFn)(void* userData, const uint8_t* pData, size_t dataLength, RfImageData* pImage);
+
+/* Write an image in this format. The bytes stay valid until the release callback gets them (without one: until encode is called again on this thread). [thread: any, reenter: none] */
+typedef RfResult (RF_CALL *RfImageEncodeFn)(void* userData, const RfImageData* pImage, uint32_t quality, const uint8_t** ppData, size_t* pSize);
+
+/* Free memory that decode (the pixels) or encode (the bytes) gave. [thread: any, reenter: none] */
+typedef void (RF_CALL *RfImageReleaseFn)(void* userData, const void* pMemory);
+
+/* Options of an image provider. */
+typedef enum RfImageProviderFlagBits {
+    RF_IMAGE_PROVIDER_FIRST_BIT = 0x00000001, /* Ask its decoder before the built-in ones. */
+    RF_IMAGE_PROVIDER_FLAG_BITS_MAX_ENUM = 0x7FFFFFFF
+} RfImageProviderFlagBits;
+typedef uint32_t RfImageProviderFlags;
+
+/* An image codec of your own: a decoder, an encoder or both (rfAddImageProvider). The callbacks run on any thread (images decode on worker threads), also at the same time: they must be thread safe. */
+typedef struct RfImageProviderInfo {
+    RfStructureType sType;
+    const void* pNext;
+    const char* id; /* Lowercase, like the built-in ones ('png', 'jpeg'): 'pgm'. A built-in decoder or encoder with the same id is replaced while the provider is there. */
+    size_t idLength;
+    const char* name; /* For people: 'PGM image'. */
+    size_t nameLength;
+    const char* extensions; /* Lowercase file extensions without the dot, separated by spaces: 'pgm pnm'. Encode writes the first one. */
+    size_t extensionsLength;
+    RfImageProviderFlags flags;
+    void* userData; /* Passed to the callbacks. */
+    RfImageSniffFn sniff; /* NULL: files are matched by their extension only. [nullable] */
+    RfImageDecodeFn decode; /* NULL: no decoder. [nullable] */
+    RfImageEncodeFn encode; /* NULL: no encoder. [nullable] */
+    RfImageReleaseFn release; /* [nullable] */
+} RfImageProviderInfo;
+
 /* One vertex of a mesh (rfCreateMesh). */
 typedef struct RfMeshVertex {
     float position[3];
@@ -2511,6 +2697,16 @@ typedef RfResult (RF_CALL *PFN_rfGetScriptDiagnostics)(RfContext context, RfScri
 typedef RfResult (RF_CALL *PFN_rfWidgetFail)(RfWidget widget, const char* message, size_t messageLength);
 typedef RfResult (RF_CALL *PFN_rfSetTimer)(RfContext context, const char* name, size_t nameLength, uint32_t intervalMs, RfBool32 repeat);
 typedef RfResult (RF_CALL *PFN_rfCancelTimer)(RfContext context, const char* name, size_t nameLength);
+typedef RfResult (RF_CALL *PFN_rfInstallPlugin)(RfContext context, const RfPluginInfo* pInfo);
+typedef RfResult (RF_CALL *PFN_rfLoadPlugins)(RfContext context, const RfPluginLoadInfo* pInfo, uint32_t* pLoaded);
+typedef RfResult (RF_CALL *PFN_rfUnloadPlugin)(RfContext context, const char* name, size_t nameLength);
+typedef RfResult (RF_CALL *PFN_rfReloadPlugin)(RfContext context, const char* name, size_t nameLength);
+typedef RfResult (RF_CALL *PFN_rfEnumeratePlugins)(RfContext context, uint32_t* pCount, RfPluginState* pPlugins);
+typedef RfResult (RF_CALL *PFN_rfRegisterFunction)(RfContext context, const RfFunctionInfo* pInfo);
+typedef RfResult (RF_CALL *PFN_rfEnumerateFunctions)(RfContext context, uint32_t* pCount, RfFunctionInfo* pFunctions);
+typedef RfResult (RF_CALL *PFN_rfFindFunction)(RfContext context, const char* name, size_t nameLength, RfFunctionInfo* pInfo);
+typedef RfResult (RF_CALL *PFN_rfAddTextProvider)(RfContext context, const RfTextProviderInfo* pInfo);
+typedef RfResult (RF_CALL *PFN_rfAddImageProvider)(RfContext context, const RfImageProviderInfo* pInfo);
 typedef RfResult (RF_CALL *PFN_rfCreateMesh)(RfContext context, const char* name, size_t nameLength, const RfMeshVertex* pVertices, uint32_t vertexCount, const uint32_t* pIndices, uint32_t indexCount);
 typedef RfResult (RF_CALL *PFN_rfDestroyMesh)(RfContext context, const char* name, size_t nameLength);
 typedef RfResult (RF_CALL *PFN_rfSetTargetScene)(RfContext context, const char* name, size_t nameLength, const RfScene3d* pScene, const RfDraw3d* pDraws, uint32_t drawCount);
@@ -3845,6 +4041,51 @@ RF_API RfResult RF_CALL rfSetTimer(RfContext context, const char* name, size_t n
  * name (in, len=nameLength)
  */
 RF_API RfResult RF_CALL rfCancelTimer(RfContext context, const char* name, size_t nameLength);
+
+/* Install a plugin that is linked into the app: make its owner, make it current and call install. RF_ERROR_INVALID_ARGUMENT when a plugin with that name is there already; the result of install when it fails (then nothing of it stays). [thread: owner] */
+RF_API RfResult RF_CALL rfInstallPlugin(RfContext context, const RfPluginInfo* pInfo);
+
+/* Load the plugins of a folder or of one manifest: read each manifest, open its library, look up rf_plugin_<name>_install and call it with a new owner current. A plugin that fails is skipped with an error diagnostic (rfNextDiagnostic) that names the manifest; the others load. A plugin whose name is loaded already is skipped. A library is never closed (see rfUnloadPlugin). RF_ERROR_IO when the path is not there; RF_ERROR_FEATURE_NOT_PRESENT on a system that cannot load libraries (the web). [thread: owner]
+ * pLoaded (out, optional): How many plugins were loaded.
+ */
+RF_API RfResult RF_CALL rfLoadPlugins(RfContext context, const RfPluginLoadInfo* pInfo, uint32_t* pLoaded);
+
+/* Unload a plugin: its uninstall, then its owner is destroyed (its nodes, types, providers and functions go). Its library stays loaded until the process ends: the render thread and the image workers may still run its code for a moment. RF_EMPTY when no plugin has that name. [thread: owner] [may return RF_EMPTY]
+ * name (in, len=nameLength)
+ */
+RF_API RfResult RF_CALL rfUnloadPlugin(RfContext context, const char* name, size_t nameLength);
+
+/* Hot reload a plugin: open its library file again (a plugin that is linked into the app: the same code) and call install with reload set, between rfBeginOwnerReload and rfEndOwnerReload. What install registers again stays in place, with the new code; the rest goes. The file is opened from a copy, so the new build runs; the old library stays loaded until the process ends. When the new library cannot be opened or install fails, the old code stays and the error is returned. RF_ERROR_INVALID_ARGUMENT when no plugin has that name. [thread: owner]
+ * name (in, len=nameLength)
+ */
+RF_API RfResult RF_CALL rfReloadPlugin(RfContext context, const char* name, size_t nameLength);
+
+/* The plugins that are loaded, in the order they were loaded. Two-call idiom: pass NULL to get the count, then an array. [thread: owner, read]
+ * pCount (inout)
+ * pPlugins (out, len=pCount, optional, life=next)
+ */
+RF_API RfResult RF_CALL rfEnumeratePlugins(RfContext context, uint32_t* pCount, RfPluginState* pPlugins);
+
+/* Add a function for script hosts and other bindings that find functions at run time. It belongs to the current owner: it goes with the plugin, and a hot reload that registers it again replaces it. A function with the same name is replaced. RF_ERROR_INVALID_ARGUMENT for an empty name, a NULL call or a type a script cannot give. [thread: owner] */
+RF_API RfResult RF_CALL rfRegisterFunction(RfContext context, const RfFunctionInfo* pInfo);
+
+/* The functions plugins added, in the order they were added. A script host binds them after it loads plugins, and again after a reload. Two-call idiom: pass NULL to get the count, then an array. [thread: owner, read]
+ * pCount (inout)
+ * pFunctions (out, len=pCount, optional, life=change)
+ */
+RF_API RfResult RF_CALL rfEnumerateFunctions(RfContext context, uint32_t* pCount, RfFunctionInfo* pFunctions);
+
+/* A function plugins added, by its name. RF_EMPTY when there is none. [thread: owner, read] [may return RF_EMPTY]
+ * name (in, len=nameLength)
+ * pInfo (out, life=change)
+ */
+RF_API RfResult RF_CALL rfFindFunction(RfContext context, const char* name, size_t nameLength, RfFunctionInfo* pInfo);
+
+/* Add a text provider as a face of a family. Text with that font-family is laid out and drawn through its callbacks. It belongs to the current owner: unloading the plugin takes the face out, and text falls back to the other faces. RF_ERROR_INVALID_ARGUMENT for an empty family, a NULL glyph, advance or outline callback, or a glyph count above 65535. [thread: owner] */
+RF_API RfResult RF_CALL rfAddTextProvider(RfContext context, const RfTextProviderInfo* pInfo);
+
+/* Add an image decoder or encoder (or both). Images of its format then load like the built-in ones (src, rfLoadImage), and rfRenderToImage writes its extension. It belongs to the current owner: unloading the plugin takes it out and brings a built-in codec with the same id back. RF_ERROR_INVALID_ARGUMENT for an empty id, no extension, or neither decode nor encode. [thread: owner] */
+RF_API RfResult RF_CALL rfAddImageProvider(RfContext context, const RfImageProviderInfo* pInfo);
 
 /* Keep a mesh under a name for the draws of rfSetTargetScene. The same name again replaces it (scenes set before keep the old one). The data is copied. [thread: owner]
  * name (in, len=nameLength)

@@ -225,13 +225,16 @@ dependencies = [
  "rf-app",
  "rf-app-kit",
  "rf-bundle",
+ "rf-complete",
  "rf-image",
  "rf-lsp",
  "rf-net",
  "rf-nodegraph",
  "rf-platform",
+ "rf-plugin",
  "rf-render",
  "rf-store",
+ "rf-syslib",
  "rf-testkit",
  "rf-trace",
  "rf-util",
@@ -299,6 +302,9 @@ dependencies = [
 [[package]]
 name = "rf-gen"
 version = "0.1.0"
+dependencies = [
+ "rf-util",
+]
 
 [[package]]
 name = "rf-http"
@@ -456,6 +462,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "rf-plugin"
+version = "0.1.0"
+
+[[package]]
+name = "rf-plugin-meter"
+version = "0.1.0"
+dependencies = [
+ "rf-capi",
+ "rf-plugin",
+]
+
+[[package]]
 name = "rf-profiler"
 version = "0.1.0"
 dependencies = [
@@ -604,6 +622,16 @@ dependencies = [
  "rf-syntax",
  "rf-testkit",
  "rf-trace",
+ "rf-util",
+]
+
+[[package]]
+name = "rfml-language-server"
+version = "0.1.0"
+dependencies = [
+ "renderfi",
+ "rf-capi",
+ "rf-lsp",
  "rf-util",
 ]
 
