@@ -225,6 +225,16 @@ tl-graph-handle:hover { background-color: #ffffff }
   .tl-mode, .tl-t, .tl-matte, .tl-search-box { display: none }
 }
 
+/* The plain timeline (class `tl-plain` on the <timeline> node): keys and
+   curves of properties, without the compositing parts of a video editor
+   (blend modes, mattes, parents, audio, solo, shy layers, frame blending,
+   motion blur, render time). The 3D modeler uses it. */
+.tl-plain .tl-mode, .tl-plain .tl-t, .tl-plain .tl-matte, .tl-plain .tl-whip, .tl-plain .tl-parent,
+.tl-plain .tl-col-parent, .tl-plain .tl-shy, .tl-plain .tl-audible, .tl-plain .tl-solo,
+.tl-plain .tl-col-icon, .tl-plain .tl-shy-btn, .tl-plain .tl-blend-btn, .tl-plain .tl-blur-btn,
+.tl-plain .tl-text-button, .tl-plain .tl-status, .tl-plain .tl-foot-icon { display: none }
+.tl-plain .tl-left { width: 420 }
+
 /* ---- colors of the drawings ---------------------------------------------- */
 /* Curves and grids are drawn in code with the `color` of these nodes. */
 .tl-colors { position: absolute; width: 0; height: 0; overflow: hidden; pointer-events: none }

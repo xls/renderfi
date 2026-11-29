@@ -14,8 +14,9 @@
 //!   `nav.rs`: the camera; `shading.rs`: the shading modes as draws;
 //! - `views.rs`: fills the views' pictures (GPU render targets, or the CPU);
 //! - `panels.rs`: outliner, Properties, header and status bar bound to
-//!   the document; `files.rs`: the File menu; `anim.rs`: keyframes;
-//!   `history.rs`: the undo stack.
+//!   the document; `files.rs`: the File menu; `anim.rs`: the animations
+//!   in the timeline; `materials.rs`: the Materials panel; `history.rs`:
+//!   the undo stack.
 //!
 //! In a 3D view (keys go to the view under the pointer):
 //!
@@ -23,7 +24,7 @@
 //!   the wheel zooms (Alt + left button also orbits; the header has a Maya
 //!   preset); two fingers on a touchpad orbit, a pinch zooms; Alt+1, 3, 7:
 //!   front, right, top (with Ctrl: the other side), Alt+5: perspective or
-//!   orthographic; F: focus on the selection; click the axes in the corner;
+//!   orthographic; Home: frame all objects; F: focus on the selection; click the axes in the corner;
 //!   the number pad does the same: 1, 3, 7 (with Ctrl: the other side), 5
 //!   and `.` (focus);
 //!   Shift+F: fly (W A S D Q E, the mouse looks, Esc ends);
@@ -39,7 +40,9 @@
 //!   edge under the pointer), M merge, X delete, Shift+D duplicate,
 //!   Shift+N recalculate normals, Alt+N flip; more in the Mesh menu;
 //! - Shift + right click puts the 3D cursor; right click opens a menu;
-//! - K puts a keyframe on the selected objects (the timeline plays them).
+//! - K (or I in object mode) puts keys on the selected objects in the
+//!   active animation (the timeline shows and plays it); Space plays and
+//!   pauses.
 //!
 //! Elsewhere: Ctrl+Z, Ctrl+Shift+Z and Ctrl+Y undo and redo every edit
 //! (Edit > Undo names the step); F5 = switch theme, F6 = switch language,
@@ -81,6 +84,7 @@ mod anim;
 mod doc;
 mod files;
 mod gizmo;
+mod materials;
 mod nav;
 mod panels;
 mod shading;
@@ -187,7 +191,7 @@ fn main() {
         // need no timer: the display's frame events wake the loop.
         // (the live profiler looks for new records ten times a second)
         let tooltip = widgets.wake_at().map(|t| Duration::from_secs_f64((t - ui.now()).max(0.0)));
-        let play = app.playing.map(|next| next.saturating_duration_since(Instant::now()));
+        let play = app.playing.as_ref().map(|_| Duration::from_secs_f64(1.0 / 60.0));
         // (files on their way in are looked for often)
         let loading = app.loader.is_loading().then(|| Duration::from_millis(20));
         let timeout = [clock.timeout(), tooltip, play, loading, auto_close.map(|_| Duration::from_millis(50))].into_iter().flatten().min();
@@ -258,6 +262,13 @@ fn main() {
                 // endregion
                 // wheel notches glide, touchpads follow and fling (rf_app::map_event)
                 e @ (pf::Event::Wheel { .. } | pf::Event::ScrollPhase { .. }) => rf_app::map_event(&e).map(|i| input(&mut ui, &mut widgets, i)).unwrap_or_default(),
+                // Space plays and pauses (Ctrl+Space maximizes a panel)
+                pf::Event::Key { key: pf::Key::Space, pressed, mods, .. } if !mods.ctrl && !mods.alt && ui.editing().is_none() && !widgets.popup_open() => {
+                    if pressed {
+                        app.toggle_play(&mut ui, &widgets, &mut timeline, &mut scene);
+                    }
+                    Vec::new()
+                }
                 pf::Event::Key { key, pressed, mods, .. } => {
                     // Shift held during a number-field drag makes it fine;
                     // Ctrl held over the timeline makes the wheel zoom
@@ -342,6 +353,11 @@ fn main() {
                 }
                 if !dock.handle(&mut ui, &a) {
                     app.handle(&mut ui, &mut widgets, &mut timeline, &mut scene, &a);
+                }
+                if std::mem::take(&mut app.show_materials)
+                    && let Some(panel) = dock.find_panel(&ui, "materials")
+                {
+                    let _ = dock.activate(&mut ui, panel);
                 }
             }
             for e in timeline.take_events() {
@@ -476,8 +492,10 @@ struct App {
     panels: panels::Panels,
     /// Files being opened.
     loader: files::Loader,
-    /// Object transforms in the timeline.
+    /// The active animation in the timeline.
     anim: anim::Anim,
+    /// The Materials panel.
+    materials: materials::Materials,
     /// Where the pointer is in the window.
     pointer: (f32, f32),
     /// The view that menu commands go to (the last one clicked).
@@ -485,8 +503,18 @@ struct App {
     /// The view in fly mode, and a pointer lock to ask the window for.
     fly: Option<NodeId>,
     want_lock: Option<bool>,
-    /// While the animation plays: when the next frame is due.
-    playing: Option<Instant>,
+    /// While the animation plays: when it started and from which frame.
+    playing: Option<(Instant, f64)>,
+    /// Play the range again and again.
+    looping: bool,
+    /// Playback speed (1: real time).
+    speed: f64,
+    /// Moves, turns and scales put keys at the current frame.
+    autokey: bool,
+    /// The animation bar as last shown: the names and the active one.
+    anim_bar: (Vec<String>, Option<usize>, (f32, f32), f32),
+    /// Set by "Edit in Materials": the main loop shows the Materials tab.
+    show_materials: bool,
     /// Undo and redo: document edits and timeline edits.
     history: history::History,
     /// Text to put on the clipboard ("Copy value" in the Properties panel).
@@ -494,6 +522,8 @@ struct App {
     /// The field "Paste value" was chosen for: it gets the clipboard text when it arrives.
     paste_into: Option<String>,
     want_paste: bool,
+    /// The frame on show.
+    playhead: f64,
     /// File > Open…, Save and Export (None in tests: no system services).
     files: Option<files::Dialogs>,
 }
@@ -507,7 +537,8 @@ impl App {
     /// The app for a loaded modeler (dark, English) that shows `doc`.
     fn new(ui: &mut Ui, widgets: &mut Widgets, timeline: &mut TimelineView, scene: &mut Timeline, doc: doc::Shared) -> App {
         let panels = panels::Panels::new(ui, widgets);
-        // the timeline shows the objects' transforms; the demo cube turns
+        let materials = materials::Materials::new(ui, widgets);
+        // the timeline shows the active animation of the scene
         let anim = anim::Anim::new(ui, widgets, timeline, scene, &lock(&doc));
         let history = history::History::new(ui);
         let active_view = ui.find("view-persp");
@@ -520,6 +551,12 @@ impl App {
             panels,
             loader: files::Loader::default(),
             anim,
+            materials,
+            looping: true,
+            speed: 1.0,
+            autokey: false,
+            anim_bar: (Vec::new(), None, (0.0, 0.0), 0.0),
+            show_materials: false,
             pointer: (0.0, 0.0),
             active_view,
             fly: None,
@@ -528,6 +565,7 @@ impl App {
             copy: None,
             paste_into: None,
             want_paste: false,
+            playhead: 0.0,
             history,
             files: None,
         };
@@ -567,23 +605,141 @@ impl App {
 
     /// Once per turn of the loop: loaded files, undo steps, panels.
     fn frame(&mut self, ui: &mut Ui, widgets: &mut Widgets, timeline: &mut TimelineView, scene: &mut Timeline) {
-        for loaded in self.loader.frame(ui, &mut lock(&self.doc)) {
+        let done = self.loader.frame(ui, &mut lock(&self.doc));
+        for loaded in done {
             match loaded {
-                files::Loaded::Opened(path) => println!("opened {}", path.display()),
+                files::Loaded::Opened { path, textured } => {
+                    println!("opened {}", path.display());
+                    // pictures show in the Material mode: views in Solid switch to it
+                    if textured {
+                        for view in views::Views::nodes(ui) {
+                            let solid = ui.get(view, "shading").ok().and_then(|v| v.as_str().map(|s| s == "solid")).unwrap_or(false);
+                            if solid {
+                                let material = shading::Shading::Material.name();
+                                let _ = ui.set(view, "shading", material);
+                                // the view's dropdown says so
+                                for n in ui.find_by_class("view-shading") {
+                                    if ui.context().tree().is_ancestor(view, n) {
+                                        let _ = select::set_value(ui, n, material);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    // every view shows the whole scene
+                    for view in views::Views::nodes(ui) {
+                        ui.with_native::<Viewport, _>(view, |v, cx| v.frame_all(cx));
+                    }
+                    // the timeline starts at the first frame of the new animation
+                    self.anim.sync(ui, widgets, timeline, scene, &lock(&self.doc));
+                    self.show_frame(ui, widgets, timeline, scene, scene.work_area.0);
+                }
+                files::Loaded::Image(path) => println!("image {}", path.display()),
                 files::Loaded::Failed(why) => eprintln!("cannot open {why}"),
             }
         }
-        self.anim.frame(ui, widgets, timeline, scene, &lock(&self.doc));
+        self.sync_anim(ui, widgets, timeline, scene);
         self.sync(ui, widgets);
+    }
+
+    /// The timeline and the animation bar follow the document.
+    fn sync_anim(&mut self, ui: &mut Ui, widgets: &mut Widgets, timeline: &mut TimelineView, scene: &mut Timeline) {
+        let doc = lock(&self.doc);
+        self.anim.sync(ui, widgets, timeline, scene, &doc);
+        let names: Vec<String> = doc.scene().animations.iter().map(|a| a.name.clone()).collect();
+        let active = doc.scene().active_animation;
+        let range = doc.scene().active_animation().map_or((0.0, 0.0), |a| a.range);
+        let fps = doc.scene().fps;
+        drop(doc);
+        // a new frame rate: the playhead moved to the same second, and playing goes on from there
+        if fps != self.anim_bar.3 && self.anim_bar.3 > 0.0 {
+            if self.playing.is_some() {
+                self.playing = Some((Instant::now(), scene.playhead));
+            }
+            self.frame_changed(ui, scene, scene.playhead);
+        }
+        if (&names, active, range, fps) == (&self.anim_bar.0, self.anim_bar.1, self.anim_bar.2, self.anim_bar.3) {
+            return;
+        }
+        if let Some(select) = ui.find("anim-select") {
+            if names != self.anim_bar.0 {
+                for o in rf_widgets::select::options(ui, select) {
+                    let _ = ui.destroy(o);
+                }
+                for (i, name) in names.iter().enumerate() {
+                    if let Ok(option) = rf_widgets::tree::add(ui, select, usize::MAX, "option", "") {
+                        let _ = ui.set(option, "value", i.to_string());
+                        let _ = ui.set(option, atoms::TEXT, name.as_str());
+                    }
+                }
+            }
+            let _ = select::set_value(ui, select, &active.map_or(String::new(), |i| i.to_string()));
+        }
+        if let Some(n) = ui.find("anim-name") {
+            let name = active.and_then(|i| names.get(i)).cloned().unwrap_or_default();
+            let _ = ui.set(n, atoms::TEXT, name);
+        }
+        self.show_fps(ui, fps);
+        let fps = f64::from(fps);
+        for (id, v) in [("anim-from", range.0), ("anim-to", range.1)] {
+            if let Some(n) = ui.find(id) {
+                let _ = number::set_value(ui, n, (f64::from(v) * fps).round());
+            }
+        }
+        if let Some(n) = ui.find("frame") {
+            let _ = ui.set(n, "max", scene.end);
+        }
+        self.anim_bar = (names, active, range, fps as f32);
+    }
+
+    /// Change the frame rate (one undo step). Key times are in seconds, so
+    /// they stay: the animation plays as fast as before and only the
+    /// frame numbers change.
+    fn set_fps(&mut self, fps: f32) {
+        let fps = fps.clamp(1.0, 240.0);
+        let mut d = lock(&self.doc);
+        if d.scene().fps != fps {
+            d.edit("undo.frame-rate", |d| d.state.scene.fps = fps);
+        }
+    }
+
+    /// The frame rate select and number field show `fps`.
+    fn show_fps(&self, ui: &mut Ui, fps: f32) {
+        if let Some(n) = ui.find("anim-fps-value") {
+            let _ = number::set_value(ui, n, f64::from(fps));
+        }
+        if let Some(n) = ui.find("anim-fps") {
+            let preset = rf_widgets::select::options(ui, n).into_iter().find_map(|o| {
+                let v = ui.get(o, "value").ok().and_then(|v| v.as_str().map(str::to_string))?;
+                (v.parse::<f32>() == Ok(fps)).then_some(v)
+            });
+            let _ = select::set_value(ui, n, preset.as_deref().unwrap_or("custom"));
+        }
     }
 
     // region: app-sync
     /// Finished edits go to the undo stack, and the panels show the document.
     fn sync(&mut self, ui: &mut Ui, widgets: &mut Widgets) {
+        self.autokey_steps();
         self.history.take_doc_steps(&self.doc);
         let mut doc = lock(&self.doc);
+        self.materials.sync(ui, widgets, &doc);
         if self.panels.sync(ui, widgets, &doc) {
             doc.trim_caches();
+        }
+    }
+
+    /// Auto Key: a finished move, turn or scale puts keys at the current
+    /// frame on the selected objects (its own undo step, after the move).
+    fn autokey_steps(&mut self) {
+        if !self.autokey {
+            return;
+        }
+        let mut doc = lock(&self.doc);
+        let moved = doc.outbox.iter().any(|s| matches!(s.label, "undo.move" | "undo.rotate" | "undo.scale" | "undo.transform"));
+        if moved && doc.state.mode == doc::Mode::Object {
+            let frame = self.playhead;
+            anim::insert_keys(&mut doc, frame);
         }
     }
     // endregion
@@ -606,27 +762,60 @@ impl App {
     }
 
     /// The playhead is at `frame` now: the Frame field follows, and the
-    /// objects with keyframes take their place for this frame.
-    fn frame_changed(&mut self, ui: &mut Ui, scene: &Timeline, frame: f64) {
-        self.anim.apply(scene, frame, &mut lock(&self.doc));
+    /// animated properties take their values for this frame.
+    fn frame_changed(&mut self, ui: &mut Ui, _scene: &Timeline, frame: f64) {
+        self.playhead = frame;
+        self.anim.apply(frame, &mut lock(&self.doc));
         if let Some(field) = ui.find("frame") {
-            let _ = number::set_value(ui, field, frame);
+            let _ = number::set_value(ui, field, frame.round());
         }
     }
 
-    /// While playing: show the next frame when it is due. The work area loops.
-    fn play(&mut self, ui: &mut Ui, widgets: &Widgets, timeline: &mut TimelineView, scene: &mut Timeline) {
-        let Some(due) = self.playing else { return };
-        let now = Instant::now();
-        if now < due {
-            return;
+    /// Play or pause.
+    fn toggle_play(&mut self, ui: &mut Ui, widgets: &Widgets, timeline: &mut TimelineView, scene: &mut Timeline) {
+        self.playing = match self.playing {
+            Some(_) => None,
+            None => {
+                // from the start when the playhead is outside the range
+                let (first, last) = scene.work_area;
+                let from = if scene.playhead >= last || scene.playhead < first { first } else { scene.playhead };
+                self.show_frame(ui, widgets, timeline, scene, from);
+                Some((Instant::now(), from))
+            }
+        };
+        self.show_playing(ui);
+    }
+
+    /// The Play button says Play or Pause.
+    fn show_playing(&self, ui: &mut Ui) {
+        if let Some(button) = ui.find("anim-play") {
+            let _ = ui.set_class(button, "active", self.playing.is_some());
+            if let Some(text) = rf_widgets::tree::children(ui, button).first().copied() {
+                let key = if self.playing.is_some() { "anim.pause" } else { "anim.play" };
+                let _ = ui.set(text, "text-key", key);
+            }
         }
+    }
+
+    /// While playing: the frame for the time now, at the playback speed,
+    /// on the wall clock (frames are skipped when drawing is slow). The
+    /// range loops, or playback stops at its end.
+    fn play(&mut self, ui: &mut Ui, widgets: &Widgets, timeline: &mut TimelineView, scene: &mut Timeline) {
+        let Some((started, from)) = self.playing else { return };
         let (first, last) = scene.work_area;
-        let next = if scene.playhead >= last || scene.playhead < first { first } else { scene.playhead + 1.0 };
-        self.show_frame(ui, widgets, timeline, scene, next);
-        // keep the pace; after a long stop start counting from now
-        let step = Duration::from_secs_f64(1.0 / scene.fps);
-        self.playing = Some(if now > due + 4 * step { now + step } else { due + step });
+        let mut frame = from + started.elapsed().as_secs_f64() * scene.fps * self.speed;
+        if frame > last {
+            if self.looping && last > first {
+                frame = first + (frame - first) % (last - first);
+            } else {
+                frame = last;
+                self.playing = None;
+                self.show_playing(ui);
+            }
+        }
+        if frame != scene.playhead {
+            self.show_frame(ui, widgets, timeline, scene, frame);
+        }
     }
 
     /// The user did something in the timeline (it changed `scene` itself).
@@ -636,12 +825,13 @@ impl App {
         match e {
             timeline::Event::Playhead(frame) => self.frame_changed(ui, scene, frame),
             timeline::Event::ViewChanged | timeline::Event::SelectionChanged => {}
-            // keys changed: the objects follow at once
-            timeline::Event::Edit(edit) => {
-                println!("timeline: {}", edit.label());
+            timeline::Event::ValueChanged { track, property } => self.anim.value_changed(track, property),
+            // keys changed: into the document, and the objects follow at once
+            timeline::Event::Edit(_) => {
+                self.anim.write_back(scene, &mut lock(&self.doc));
                 self.frame_changed(ui, scene, scene.playhead);
             }
-            e => println!("timeline: {e:?} ({} keys selected)", scene.selected_keys()),
+            _ => {}
         }
     }
 
@@ -659,9 +849,11 @@ impl App {
         let doc = self.doc.clone();
         let mut parts = history::Parts { ui, widgets, timeline, scene, doc: &doc };
         if self.history.action(&mut parts, a) {
-            // an undone timeline edit moves the objects it animates
+            // a document step put back another animation: the timeline shows
+            // it; a timeline step changed the timeline: into the document
+            self.anim.after_undo(parts.ui, parts.widgets, parts.timeline, parts.scene, &mut lock(&self.doc));
             let frame = parts.scene.playhead;
-            self.anim.apply(parts.scene, frame, &mut lock(&self.doc));
+            self.anim.apply(frame, &mut lock(&self.doc));
             return;
         }
         let history::Parts { ui, widgets, timeline, scene, .. } = parts;
@@ -671,8 +863,30 @@ impl App {
             self.show_frame(ui, widgets, timeline, scene, frame);
             return;
         }
+        if name.starts_with("anim.") && self.animation(ui, widgets, timeline, scene, a) {
+            return;
+        }
+        if name.starts_with("mat.") {
+            let mut doc = lock(&self.doc);
+            self.materials.action(ui, widgets, &mut doc, &mut self.loader, self.files.as_mut(), a);
+            return;
+        }
         if name.starts_with("outliner.") {
             self.outliner(ui, widgets, a);
+            return;
+        }
+        if name == "props.material" && a.event == "change" {
+            self.panels.material_picked(ui, &mut lock(&self.doc), a);
+            return;
+        }
+        if name == "props.edit-material" {
+            let doc = lock(&self.doc);
+            let m = doc.scene().active().and_then(|id| doc.scene().get(id)?.material);
+            drop(doc);
+            if let Some(m) = m {
+                self.materials.show(m);
+            }
+            self.show_materials = true;
             return;
         }
         if name == "props" {
@@ -694,6 +908,11 @@ impl App {
                             let _ = select::set_value(ui, n, &value);
                         }
                     }
+                }
+                // I in object mode
+                "anim.key" => {
+                    let frame = self.playhead;
+                    anim::insert_keys(&mut lock(&self.doc), frame);
                 }
                 "view.menu" => {
                     if let Some(menu) = ui.find("view-menu") {
@@ -749,8 +968,8 @@ impl App {
             for sent in ui.take_actions() {
                 self.action(ui, widgets, timeline, scene, &sent);
             }
-        } else if name.starts_with("mesh.") || name == "view.focus-selection" {
-            if edit_mode || name == "view.focus-selection" {
+        } else if name.starts_with("mesh.") || name == "view.focus-selection" || name == "view.frame-all" {
+            if edit_mode || !name.starts_with("mesh.") {
                 self.with_view(ui, self.active_view, |v, cx| v.command(cx, name));
             }
         } else if let Some(primitive) = name.strip_prefix("add.").and_then(doc::Primitive::from_name) {
@@ -776,17 +995,6 @@ impl App {
                 _ => set.show_normals = !set.show_normals,
             }
             d.touch();
-        } else if name == "anim.key" {
-            if let Some(edit) = self.anim.insert_keys(ui, widgets, timeline, scene, &lock(&self.doc)) {
-                self.history.timeline_event(&timeline::Event::Edit(edit));
-            }
-        } else if name == "anim.start" {
-            self.show_frame(ui, widgets, timeline, scene, scene.work_area.0);
-        } else if name == "anim.end" {
-            self.show_frame(ui, widgets, timeline, scene, scene.work_area.1);
-        } else if name == "anim.play" {
-            self.playing = if self.playing.is_some() { None } else { Some(Instant::now()) };
-            let _ = ui.set_class(a.node, "active", self.playing.is_some());
         } else if name == "file.quit" {
             self.quit = true;
         } else if name == "file.new" {
@@ -798,10 +1006,109 @@ impl App {
                 "file.open" => f.open(),
                 "file.save" => f.save(),
                 "file.export" => f.export(),
+                "file.export-gltf" => f.export_gltf(),
                 _ => {}
             }
         }
         println!("action: {name}");
+    }
+
+    /// The animation bar: which animation, new, duplicate, rename, delete,
+    /// playback, the range, keys. True when the action was one of them.
+    fn animation(&mut self, ui: &mut Ui, widgets: &mut Widgets, timeline: &mut TimelineView, scene: &mut Timeline, a: &Action) -> bool {
+        let name = a.name.strip_prefix("anim.").unwrap_or_default();
+        match (name, a.event) {
+            ("select", "change") => {
+                let index: Option<usize> = select::value(ui, a.node).parse().ok();
+                let mut d = lock(&self.doc);
+                if index.is_some() && index != d.scene().active_animation {
+                    d.edit("undo.animation-select", |d| d.state.scene.active_animation = index);
+                }
+            }
+            ("rename", "change") => {
+                let text = ui.get(a.node, atoms::TEXT).ok().and_then(|v| v.as_str().map(str::to_string)).unwrap_or_default();
+                let mut d = lock(&self.doc);
+                if let Some(i) = d.scene().active_animation.filter(|_| !text.trim().is_empty()) {
+                    let unique = d.scene().unique_animation_name(text.trim());
+                    if d.scene().animations.get(i).is_some_and(|an| an.name != text.trim()) {
+                        d.edit("undo.animation-rename", |d| d.state.scene.animations[i].name = unique);
+                    }
+                }
+            }
+            ("new", "click") => {
+                lock(&self.doc).edit("undo.animation-new", |d| anim::new_animation(&mut d.state.scene, "Action"));
+            }
+            ("duplicate", "click") => {
+                let mut d = lock(&self.doc);
+                if let Some(source) = d.scene().active_animation().cloned() {
+                    d.edit("undo.animation-duplicate", |d| {
+                        let scene = &mut d.state.scene;
+                        let mut copy = source;
+                        copy.name = scene.unique_animation_name(&copy.name);
+                        scene.animations.push(copy);
+                        scene.active_animation = Some(scene.animations.len() - 1);
+                    });
+                }
+            }
+            ("delete", "click") => {
+                let mut d = lock(&self.doc);
+                if let Some(i) = d.scene().active_animation.filter(|&i| i < d.scene().animations.len()) {
+                    d.edit("undo.animation-delete", |d| {
+                        let scene = &mut d.state.scene;
+                        scene.animations.remove(i);
+                        scene.active_animation = (!scene.animations.is_empty()).then(|| i.min(scene.animations.len() - 1));
+                    });
+                }
+            }
+            ("range", "change") => {
+                let fps = f64::from(lock(&self.doc).scene().fps);
+                let from = ui.find("anim-from").map_or(0.0, |n| number::value(ui, n));
+                let to = ui.find("anim-to").map_or(0.0, |n| number::value(ui, n)).max(from + 1.0);
+                let mut d = lock(&self.doc);
+                if d.scene().active_animation().is_some() {
+                    d.edit("undo.frame-range", |d| {
+                        if let Some(an) = d.state.scene.active_animation_mut() {
+                            an.range = ((from / fps) as f32, (to / fps) as f32);
+                        }
+                    });
+                }
+            }
+            ("fps", "change") => {
+                // "custom" only says that the number field is in use
+                if let Ok(fps) = select::value(ui, a.node).parse::<f32>() {
+                    self.set_fps(fps);
+                }
+            }
+            ("fps-value", "change") => self.set_fps(number::value(ui, a.node) as f32),
+            ("loop", "change") => self.looping = check::checked(ui, a.node),
+            ("autokey", "change") => self.autokey = check::checked(ui, a.node),
+            ("speed", "change") => {
+                // keep the frame on show while the speed changes
+                self.speed = select::value(ui, a.node).parse().unwrap_or(1.0);
+                if self.playing.is_some() {
+                    self.playing = Some((Instant::now(), scene.playhead));
+                }
+            }
+            ("key", "click") => {
+                let frame = self.playhead;
+                anim::insert_keys(&mut lock(&self.doc), frame);
+            }
+            ("play", "click") => self.toggle_play(ui, widgets, timeline, scene),
+            ("stop", "click") => {
+                self.playing = None;
+                self.show_playing(ui);
+                self.show_frame(ui, widgets, timeline, scene, scene.work_area.0);
+            }
+            ("start", "click") => self.show_frame(ui, widgets, timeline, scene, scene.work_area.0),
+            ("end", "click") => self.show_frame(ui, widgets, timeline, scene, scene.work_area.1),
+            _ => return false,
+        }
+        // the timeline and the bar show what changed at once
+        self.history.take_doc_steps(&self.doc);
+        self.sync_anim(ui, widgets, timeline, scene);
+        let frame = scene.playhead;
+        self.anim.apply(frame, &mut lock(&self.doc));
+        true
     }
 
     /// The outliner (a tree-view) and its search box.

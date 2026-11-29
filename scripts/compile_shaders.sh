@@ -28,4 +28,8 @@ compile ui.frag ui.transform.frag.spv "-DTRANSFORMS -DLCD"
 compile ui.frag ui.effects.frag.spv "-DEFFECTS -DLCD" vulkan1.2
 # the 3D fragment shader for draws with a base color texture (see mesh3d.frag)
 compile mesh3d.frag mesh3d.textured.frag.spv -DTEXTURED
+# the 3D shaders for draws with a material (see mesh3d.material.frag); the
+# pixel shader uses `discard`, so it is made for Vulkan 1.2 like the effects
+compile mesh3d.vert mesh3d.material.vert.spv -DMATERIAL
+compile mesh3d.material.frag mesh3d.material.frag.spv "" vulkan1.2
 ls -l ./*.spv

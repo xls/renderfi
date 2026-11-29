@@ -113,6 +113,26 @@ fn the_3d_vertex_stage_is_the_same_in_every_language() {
     }
 }
 
+/// The pixel shader of 3D materials exists twice: in GLSL
+/// (shaders/mesh3d.material.frag, for Vulkan) and in Rust
+/// (`rf_render::mesh3d::shade_material`, for the CPU). Direct3D 12 and
+/// Metal do not draw materials yet.
+#[test]
+fn the_3d_material_shader_is_the_same_in_glsl_and_rust() {
+    let glsl = read("mesh3d.material.frag");
+    let rust = read("../crates/rf-render/src/mesh3d.rs") + &read("../crates/rf-render/src/scene3d.rs");
+    let constants = constants(&glsl);
+    assert!(constants.len() > 10, "mesh3d.material.frag: no constants found; did the code style change?");
+    for (kind, name, value) in constants {
+        let (rust_kind, rust_value) = if kind == "uint" { ("u32", value.trim_end_matches('u')) } else { ("f32", value.as_str()) };
+        assert!(rust.contains(&format!("const {name}: {rust_kind} = {rust_value};")), "rf-render mesh3d.rs: {name} is missing or differs");
+    }
+    // read_map reads a GPU texture; on the CPU fatmap reads the maps
+    for function in functions(&glsl).iter().filter(|f| *f != "main" && *f != "read_map") {
+        assert!(rust.contains(&format!("fn {function}(")), "rf-render mesh3d.rs: no function {function}");
+    }
+}
+
 #[test]
 fn the_variants_of_the_ui_pixel_shader_are_the_ones_the_scripts_build() {
     // the defines the HLSL source knows, and the ones the script compiles

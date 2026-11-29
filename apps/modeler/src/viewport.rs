@@ -221,6 +221,8 @@ impl Viewport {
         let mut scene = shading::begin(view.0, projection.0, &look);
         self.floor.draw(&mut scene, self.grid_plane(), &look);
         let edit = doc.edit_object();
+        // see-through objects are drawn after the others
+        let mut later = Vec::new();
         for (id, world) in doc.scene().world_matrices() {
             let s = doc.scene();
             if s.get(id).is_none_or(|o| !o.visible) {
@@ -233,19 +235,34 @@ impl Viewport {
                 _ if doc.hover == Hover::Object(id) => Mark::Hover,
                 _ => Mark::None,
             };
-            let (color, specular) = doc.material_look(id);
-            let texture = if self.shading == Shading::Material { doc.texture(id) } else { None };
-            let surface = Surface { color, specular, texture: texture.as_ref() };
-            doc.with_parts(id, |parts| shading::object(&mut scene, parts, world.0, &look, mark, surface));
-            if matches!(mark, Mark::Active | Mark::Selected) {
-                shading::origin(&mut scene, &self.dot, world.0, &look, mark);
+            let surface = if self.shading == Shading::Material { Some(doc.look(id)) } else { None };
+            if surface.as_ref().is_some_and(|l| l.blend) {
+                later.push((id, world, mark, surface));
+                continue;
             }
+            self.draw_object(&mut scene, doc, id, world, mark, surface.as_ref(), &look);
+        }
+        for (id, world, mark, surface) in later {
+            self.draw_object(&mut scene, doc, id, world, mark, surface.as_ref(), &look);
         }
         if let Some(id) = edit {
             let world = doc.scene().world_matrix(id);
             doc.with_edit_parts(|parts| shading::edit_overlays(&mut scene, parts, world.0, &look));
         }
         scene
+    }
+
+    /// Add one object (and its origin dot when selected) to the view.
+    #[allow(clippy::too_many_arguments)]
+    fn draw_object(&self, scene: &mut Scene3d, doc: &mut Doc, id: ObjectId, world: mesh::Mat4, mark: Mark, surface: Option<&crate::doc::Look>, look: &ViewLook) {
+        let surface = match surface {
+            Some(l) => Surface { color: l.color, specular: l.specular, texture: l.texture.as_ref(), material: Some(&l.material), blend: l.blend, double_sided: l.double_sided },
+            None => Surface::plain(shading::SOLID, 0.0),
+        };
+        doc.with_parts(id, |parts| shading::object(scene, parts, world.0, look, mark, surface));
+        if matches!(mark, Mark::Active | Mark::Selected) {
+            shading::origin(scene, &self.dot, world.0, look, mark);
+        }
     }
 
     // ---- picking on the GPU ---------------------------------------------------------
@@ -352,6 +369,14 @@ impl Viewport {
     pub fn focus_selection(&mut self, cx: &mut WidgetCx) {
         let bounds = self.lock().focus_bounds();
         self.cam.focus(&bounds);
+        cx.request_repaint();
+    }
+
+    /// Show all visible objects, fully and centered.
+    pub fn frame_all(&mut self, cx: &mut WidgetCx) {
+        let bounds = self.lock().frame_all_bounds();
+        let s = cx.size();
+        self.cam.fit(&bounds, s.width / s.height.max(1.0));
         cx.request_repaint();
     }
 
@@ -795,7 +820,8 @@ impl Viewport {
                 let next = if edit { Mode::Object } else { Mode::Edit };
                 d.set_mode(next);
             }
-            (Key::Home, ..) | (_, Some('f'), false, false, false) => self.focus_selection(cx),
+            (Key::Home, ..) => self.frame_all(cx),
+            (_, Some('f'), false, false, false) => self.focus_selection(cx),
             // region: fly-start
             (_, Some('f'), false, true, false) => {
                 self.fly = Some((0, cx.time()));
@@ -858,6 +884,8 @@ impl Viewport {
                 return self.begin_drag(cx, Kind::Move, handle, frame, "undo.extrude", false);
             }
             (_, Some('i'), false, false, false) if edit => self.begin_amount(cx, MeshTool::Inset(0.0)),
+            // object mode: keys on the selected objects (the app does it)
+            (_, Some('i'), false, false, false) => cx.emit("anim.key", ""),
             (_, Some('b'), true, false, false) if edit => self.begin_amount(cx, MeshTool::Bevel(0.0)),
             (_, Some('r'), true, false, false) if edit => {
                 let (view, (x, y)) = (self.pick_view(cx), self.pointer);
@@ -903,6 +931,10 @@ impl Viewport {
             "mesh.dissolve" => MeshTool::Dissolve,
             "mesh.flip" => MeshTool::Flip,
             "mesh.recalc" => MeshTool::Recalc,
+            "view.frame-all" => {
+                self.frame_all(cx);
+                return true;
+            }
             "view.focus-selection" => {
                 self.focus_selection(cx);
                 return true;

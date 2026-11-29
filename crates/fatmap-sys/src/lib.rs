@@ -103,6 +103,7 @@ pub const FM3D_FILTER_NEAREST: c_int = 0;
 pub const FM3D_FILTER_BILINEAR: c_int = 1;
 pub const FM_WRAP_REPEAT: c_int = 0;
 pub const FM_WRAP_CLAMP: c_int = 1;
+pub const FM_WRAP_MIRROR: c_int = 2;
 
 /// How a texture is read (fm3d.h).
 #[repr(C)]
@@ -140,8 +141,49 @@ pub struct fm3d_vs_io {
 }
 
 pub type fm3d_vertex_shader = Option<unsafe extern "C" fn(io: *const fm3d_vs_io)>;
-/// A fragment shader (not used here: always `None`, the fixed stage).
-pub type fm3d_fragment_shader = Option<unsafe extern "C" fn(io: *const c_void)>;
+
+/// Pixels in a fragment batch: two rows of 32.
+pub const FM3D_BATCH_PIXELS: usize = 64;
+/// Texture units of the programmable stages.
+pub const FM3D_MAX_TEXTURE_UNITS: usize = 8;
+
+/// What a fragment shader gets (fm3d.h): one batch of two rows of 32
+/// pixels. Pixel i = row * 32 + col is at (x + col, y + row). Covered
+/// pixels have `mask[i] = 255`. The shader writes straight alpha r g b a
+/// (0..1) to `out[0..4][i]`, or sets `mask[i] = 0` to drop the pixel.
+#[repr(C)]
+pub struct fm3d_fs_io {
+    pub x: c_int,
+    pub y: c_int,
+    pub cols: c_int,
+    /// `nvaryings` arrays of 64.
+    pub varyings: *const *const f32,
+    pub z: *const f32,
+    pub mask: *mut u8,
+    pub out: [*mut f32; 4],
+    pub uniforms: *const c_void,
+    pub texture: *const fm3d_texture,
+    pub sampler: *const fm3d_sampler,
+    pub user: *mut c_void,
+    /// `FM3D_MAX_TEXTURE_UNITS` textures (entries may be null).
+    pub textures: *const *const fm3d_texture,
+    /// `FM3D_MAX_TEXTURE_UNITS` samplers.
+    pub samplers: *const fm3d_sampler,
+    pub uniform_size: usize,
+    pub blocks: *const *const c_void,
+    pub block_sizes: *const usize,
+    /// The batch's triangle is a back face.
+    pub back_facing: c_int,
+    pub depth_out: *mut f32,
+    pub planes: *const f32,
+    pub dx: *const f32,
+    pub dy: *const f32,
+    pub w: *const f32,
+    pub color: *mut u32,
+}
+
+/// A fragment shader: one batch of pixels.
+pub type fm3d_fragment_shader = Option<unsafe extern "C" fn(io: *const fm3d_fs_io)>;
 
 /// Programmable stages (fm3d.h). `None` is the fixed function stage. The
 /// fixed fragment stage reads the varyings 0..5 as u, v, r, g, b, a
@@ -243,6 +285,14 @@ unsafe extern "C" {
     pub fn fm3d_set_texture(ctx: *mut fm3d_ctx, tex: *mut fm3d_texture, sampler: *const fm3d_sampler);
     /// `NULL`: the fixed function pipeline. The program is copied.
     pub fn fm3d_set_program(ctx: *mut fm3d_ctx, program: *const fm3d_program);
+    /// A texture of the programmable stages: unit 0 is `fm3d_set_texture`'s,
+    /// 1 .. 7 are extra. The texture is retained. `NULL`: none.
+    pub fn fm3d_set_texture_unit(ctx: *mut fm3d_ctx, unit: c_int, tex: *mut fm3d_texture, sampler: *const fm3d_sampler);
+    /// The uniform block both stages get (`io.uniforms`). It is copied.
+    pub fn fm3d_set_uniforms(ctx: *mut fm3d_ctx, data: *const c_void, bytes: usize);
+    /// Read `n` texels at (u, v) (0..1 spans the texture) with the
+    /// sampler's filter and wraps. Straight alpha r g b a out.
+    pub fn fm3d_sample(t: *const fm3d_texture, s: *const fm3d_sampler, u: *const f32, v: *const f32, n: c_int, r: *mut f32, g: *mut f32, b: *mut f32, a: *mut f32);
     /// Draw vertices of any layout through the program's vertex shader.
     pub fn fm3d_draw_vertices(ctx: *mut fm3d_ctx, vertices: *const c_void, stride: c_int, vertex_count: c_int, indices: *const u32, index_count: c_int);
 
