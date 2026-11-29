@@ -17,8 +17,8 @@
     <box class="code">
       <text><span class="cm">// a lamp that fades in</span></text>
       <text><span class="kw">fn</span> <span class="fn">glow</span>(level: <span class="ty">f32</span>) -&gt; <span class="ty">Color</span> &#123;</text>
-      <text>    <span class="kw">let</span> warm = <span class="st">"#ffb86c"</span>;</text>
-      <text>    mix(warm, <span class="nu">0.75</span> * level)</text>
+      <text>&#160;&#160;&#160;&#160;<span class="kw">let</span> warm = <span class="st">"#ffb86c"</span>;</text>
+      <text>&#160;&#160;&#160;&#160;mix(warm, <span class="nu">0.75</span> * level)</text>
       <text>&#125;</text>
     </box>
     <box class="colors">

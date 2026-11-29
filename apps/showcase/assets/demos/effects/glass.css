@@ -41,7 +41,7 @@
 .e-glass .done { width: 62%; height: 5; border-radius: 3; background-image: linear-gradient(90deg, #ffffff, #c4b5fd) }
 .e-glass .time { font-size: 12; font-variant-numeric: tabular-nums }
 /* a thin glass: little blur, the shapes stay sharp */
-.e-glass .chip { position: absolute; left: 470; top: 236; padding: 8 14; border-radius: 16; border: 1px solid #ffffff59;
+.e-glass .chip { position: absolute; left: 430; top: 206; padding: 8 14; border-radius: 16; border: 1px solid #ffffff59;
   background-color: #ffffff1a; backdrop-filter: blur(4px) }
 .e-glass .chip text { color: #ffffff; font-size: 12 }
 

@@ -14,7 +14,7 @@
 .e-blend .screen .disc { mix-blend-mode: screen }
 .e-blend .overlay .disc { mix-blend-mode: overlay }
 .e-blend .soft-light .disc { mix-blend-mode: soft-light }
-.e-blend .color-dodge .disc { mix-blend-mode: color-dodge }
+.e-blend .hard-light .disc { mix-blend-mode: hard-light }
 .e-blend .difference .disc { mix-blend-mode: difference }
 .e-blend .exclusion .disc { mix-blend-mode: exclusion }
 /* isolation: isolate makes a group: the disc mixes only with the group,
