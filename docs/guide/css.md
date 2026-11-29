@@ -395,7 +395,7 @@ The handler properties (`on-click` ...) and the accessibility properties (`role`
 | number | lengths, floats | `8`, `8px`, `0.5`, `1.5em`, `50%` (for `opacity`, `font-size`, `line-height`) |
 | length | sizes and insets | `auto`, `120`, `120px`, `50%`, `-4px`, `2em`, `1.5rem`, `10vw`, `calc(100% - 2rem)`, `min(100%, 40rem)`, `clamp(1rem, 2.5vw, 2rem)` |
 | edges | `margin`, `padding` | `8`, `4 8`, `4 8 2`, `4 8 2 1` |
-| color | colors | `#rgb`, `#rgba`, `#rrggbb`, `#rrggbbaa`, `rgb(255, 128, 0)`, `rgba(0, 0, 0, 0.4)`, `rgb(0 128 255 / 50%)`, `hsl(210 50% 40%)`, `hsla()`, `hwb(120 20% 40%)`, `oklch(0.63 0.26 29)`, `oklab(0.63 0.22 0.13)`, `color-mix(in oklab, red 30%, blue)`, `transparent`, `currentColor`, and every CSS color name (`navy`, `rebeccapurple` ...) |
+| color | colors | `#rgb`, `#rgba`, `#rrggbb`, `#rrggbbaa`, `rgb(255, 128, 0)`, `rgba(0, 0, 0, 0.4)`, `rgb(0 128 255 / 50%)`, `hsl(210 50% 40%)`, `hsla()`, `hwb(120 20% 40%)`, `lab(50 20 20)`, `lch(54 107 41)`, `oklch(0.63 0.26 29)`, `oklab(0.63 0.22 0.13)`, `color(display-p3 1 0.5 0)`, `color-mix(in oklab, red 30%, blue)`, `light-dark(black, white)`, `rgb(from red r g b / 50%)`, `transparent`, `currentColor`, and every CSS color name (`navy`, `rebeccapurple` ...) |
 | keyword | enums | `column`, `space-between` |
 | `var()` | any value | `var(--accent)`, `var(--accent, #4a8cff)` |
 
@@ -414,7 +414,7 @@ These units become pixels when the style is computed, so layout pays nothing for
 A stylesheet that uses `vw`, `vh`, `vmin` or `vmax` makes a window resize restyle every node (as a media query that changes does); without them a resize restyles only the root.
 
 `currentColor` is the node's text color (for `color` itself: the parent's).
-`color-mix(in <space>, color [p%], color [p%])` mixes in `srgb`, `srgb-linear`, `oklab`, `oklch`, `hsl` or `hwb`, as CSS Color 5 says: with premultiplied alpha, and the shorter way round the hue unless `longer hue`, `increasing hue` or `decreasing hue` follows the space (`in oklch longer hue`). A gray has no hue: it takes the other color's. Shares that add up to more than 100% are scaled down; less than 100% makes the result more transparent. Other spaces (`lab`, `lch`, `display-p3` ...) are an error.
+
 `line-height: 1.4` is a multiple of the font size; `line-height: 20px` is 20 pixels.
 
 Sizes are **border-box** by default: `width`, `min-*`, `max-*` and `flex-basis` include padding and border, as if every sheet began with `* { box-sizing: border-box }`.
@@ -442,6 +442,76 @@ The root fills the window unless it is sized.
 }
 ```
 
+### Colors
+
+renderfi reads the color functions of CSS Color 4 and 5. Every color becomes a straight-alpha sRGB color (0xAARRGGBB) when the style is computed: the screen gets sRGB.
+
+| function | channels | 100% is |
+|---|---|---|
+| `rgb(r g b [/ a])`, `rgba()` | 0 to 255 | 255 |
+| `hsl(h s l)`, `hwb(h w b)` | a hue, then 0 to 100 | 100 |
+| `lab(l a b)` | lightness 0 to 100, a and b about -125 to 125 (CIE Lab, D50 white) | 100 for l, 125 for a and b |
+| `lch(l c h)` | lightness, chroma 0 to about 150, a hue | 100 for l, 150 for c |
+| `oklab(l a b)` | lightness 0 to 1, a and b about -0.4 to 0.4 | 1 for l, 0.4 for a and b |
+| `oklch(l c h)` | lightness 0 to 1, chroma 0 to about 0.4, a hue | 1 for l, 0.4 for c |
+| `color(<space> r g b)` | `srgb`, `srgb-linear`, `display-p3`, `a98-rgb`, `prophoto-rgb`, `rec2020`: 0 to 1; `xyz`, `xyz-d50`, `xyz-d65`: x y z | 1 |
+
+A hue is a number of degrees or an angle (`120deg`, `0.5turn`, `2rad`, `100grad`). A channel can be `none`: it counts as 0, and in `color-mix()` it takes the other color's value. The alpha after `/` is a number from 0 to 1 or a percentage. `lab()` and `lch()` use the D50 white; they reach sRGB through the Bradford step to D65, as CSS Color 4 says.
+
+A color outside sRGB (`color(display-p3 1 0 0)`, `oklch(0.7 0.4 150)`, a large `lab()` a or b) is gamut mapped as CSS Color 4 says: in OkLCh the chroma goes down, with the lightness and the hue kept, until the color fits or the cut color is near enough (deltaE OK below 0.02). Browsers on an sRGB screen often cut each channel instead, so a very saturated color can differ a little from a browser.
+
+**Relative colors.** `rgb(from <color> r g b)`, `hsl(from <color> h s l)`, `hwb(from <color> h w b)`, `lab(from <color> l a b)`, `lch(from <color> l c h)`, `oklab(from <color> l a b)`, `oklch(from <color> l c h)` and `color(from <color> <space> r g b)` (`x y z` for the XYZ spaces) take the channels of a color in that space. Each channel keyword is a number, so you can do math on it with `calc()`, `min()`, `max()` and `clamp()`; `alpha` is the alpha. Without `/ alpha` the alpha of the origin stays.
+
+```css
+:root { --brand: #3366cc }
+.lighter { background-color: oklch(from var(--brand) calc(l + 0.1) c h) }
+.faded   { color: rgb(from currentColor r g b / 50%) }
+.turned  { border-color: hsl(from #336699 calc(h + 180) s l) }
+```
+
+The origin can be any color: a name, `var()`, another function or `currentColor`. A color that reads `currentColor` is kept as text and read again when the node's style is computed (with the node's `color`), the same way `light-dark()` is.
+
+`color-mix([in <space>,] color [p%], color [p%])` mixes in `srgb`, `srgb-linear`, `display-p3`, `a98-rgb`, `prophoto-rgb`, `rec2020`, `lab`, `lch`, `oklab`, `oklch`, `xyz`, `xyz-d50`, `xyz-d65`, `hsl` or `hwb`, as CSS Color 5 says: with premultiplied alpha, and the shorter way round the hue unless `longer hue`, `increasing hue` or `decreasing hue` follows the space (`in oklch longer hue`). Without `in <space>` it mixes in `oklab`. A gray has no hue: it takes the other color's. Shares that add up to more than 100% are scaled down; less than 100% makes the result more transparent.
+
+### light-dark() and color-scheme
+
+`light-dark(<light color>, <dark color>)` is one of two colors, by the node's used color scheme. It works in every color property and in `var()` values.
+
+```css
+:root { color-scheme: light dark }
+.card {
+  color: light-dark(#1d2330, #e8ebf2);
+  background-color: light-dark(white, #1b1f27);
+  border-color: light-dark(rgb(0 0 0 / 15%), rgb(255 255 255 / 15%));
+}
+.always-dark { color-scheme: dark }
+```
+
+The used color scheme comes from `color-scheme` (inherited):
+
+| `color-scheme` | the side of `light-dark()` |
+|---|---|
+| `light`, `only light` | light |
+| `dark`, `only dark` | dark |
+| `light dark`, `normal` (the default) | the app's color scheme: [`Ui::preferred_color_scheme`](../../crates/renderfi/src/lib.rs), the one `@media (prefers-color-scheme)` sees (`Ui::set_system_color_scheme`, `Ui::set_preferred_color_scheme`, `rfSetPreferredColorScheme`) |
+
+On the web, `normal` is the light side until a page says it supports dark. In renderfi `normal` follows the app's scheme, as the built-in widgets do. Write `color-scheme: light` on the root to keep a page light.
+
+`light-dark()` is read when the style is computed, as `currentColor` is. When the app's scheme changes, the nodes are styled again only if a style read `light-dark()`; a page without it pays nothing. `color-scheme` does not pick the side of a [skin](skinning.md): a skin's sides are the classes `light` and `dark` (`skin::set_scheme`).
+
+### accent-color and appearance
+
+`accent-color` (inherited; `auto` or a color) colors the filled parts of the built-in `checkbox`, `toggle`, `radio` (and the thumb of a segmented `radio-group`), `slider` and `progress`: the box of a checked checkbox, the track of a toggle that is on, the dot of a checked radio, the fill of a slider and of a progress bar. `auto` keeps the skin's accent.
+
+A skin reads it with renderfi's `-rf-accent(<color>)`: the node's `accent-color`, or the color given when it is `auto`. The built-in skins write `background-color: -rf-accent(var(--accent))` for the filled parts.
+
+`appearance: none` (and `-webkit-appearance: none`) on a `checkbox`, `toggle`, `radio`, `slider` or `progress` hides its built-in parts (the box, the track, the fill, the thumb) but its label. Then the node's own CSS draws it: its background, border and radius, and rules with `:checked`. `auto` (the default) and the other values keep the built-in look. A slider without its parts shows no thumb: to change only how a part looks, style it with `::part()` (see [skinning](skinning.md)) and keep `appearance: auto`.
+
+```css
+checkbox.pill { appearance: none; width: 36; height: 20; border-radius: 10; border-width: 1; border-color: #8a93a3; background-color: white }
+checkbox.pill:checked { background-color: hotpink; border-color: hotpink }
+.brand { accent-color: #e0457b }
+```
 ### calc()
 
 `calc()` takes lengths in any unit and plain numbers with `+ - * /` and parentheses. `*` and `/` need a plain number on one side.

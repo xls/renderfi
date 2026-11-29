@@ -830,8 +830,12 @@ impl Ui {
     /// Change the look and make a new index when a sheet asks about it.
     fn set_look(&mut self, look: Look) {
         if look != self.look {
+            let scheme = self.preferred_color_scheme();
             self.look = look;
             self.reduced_motion_changed();
+            if scheme != self.preferred_color_scheme() {
+                self.frame.scheme_changed();
+            }
         }
     }
 
@@ -1183,6 +1187,7 @@ impl Ui {
             focused: self.input.focused,
             reduced_motion: self.reduced_motion(),
             exiting: self.exits_pending(),
+            dark: self.preferred_color_scheme() == ColorScheme::Dark,
         };
         let stats = self.frame.update(&mut self.ctx, &self.fonts, self.font_set, &inputs, width, height);
         if self.exits_pending() {

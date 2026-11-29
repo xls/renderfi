@@ -518,7 +518,13 @@ pub fn coerce(v: &Value, kind: &Kind, interner: &mut Interner) -> Result<Value, 
         // (`auto` is the same: `caret-color: auto` is the text color)
         (Kind::Color, Value::String(s)) if s.trim().eq_ignore_ascii_case("currentcolor") || s.trim().eq_ignore_ascii_case("auto") => Value::Atom(crate::builtin::atoms::CURRENTCOLOR),
         (Kind::Color, Value::Atom(a)) if *a == crate::builtin::atoms::CURRENTCOLOR => Value::Atom(*a),
-        (Kind::Color, Value::String(s)) => Value::Color(parse_color(s).ok_or_else(mismatch)?),
+        // a color that reads the node (`light-dark()`, `rgb(from currentColor ...)`)
+        // stays text: it is read again when the style is computed
+        (Kind::Color, Value::String(s)) => match crate::color::with_context(crate::color::ColorContext::default(), || parse_color(s)) {
+            (Some(_), read) if read != 0 => Value::String(s.clone()),
+            (Some(c), _) => Value::Color(c),
+            (None, _) => return Err(mismatch()),
+        },
         (Kind::Length, Value::Length(l)) if l.value.is_finite() => Value::Length(*l),
         (Kind::Length, Value::Float(f)) if f.is_finite() => Value::Length(Length::px(*f as f32)),
         (Kind::Length, Value::Int(i)) => Value::Length(Length::px(*i as f32)),

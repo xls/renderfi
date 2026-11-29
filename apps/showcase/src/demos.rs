@@ -110,6 +110,7 @@ pub const DEMOS: &[Demo] = &[
     live("modern/clamp", "clamp(), min(), max()", "fluid sizes"),
     live("modern/aspect", "aspect-ratio", "boxes that keep their shape"),
     still("modern/top-layer", "The top layer", "top-layer: above every clip and turn, like a popover; the widgets' popups are there"),
+    still("modern/colors", "Colors", "lab(), lch(), color(), relative colors, light-dark() with a toggle, accent-color and appearance"),
     live("components/card", "A card component", "props, scoped style and ::part()"),
     waits("effects/glass", "Glass", "backdrop-filter over moving shapes", EFFECTS),
     waits("effects/filters", "Filters", "blur, brightness, grayscale, hue-rotate ...", EFFECTS),

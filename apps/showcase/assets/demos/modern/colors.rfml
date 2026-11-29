@@ -1,0 +1,20 @@
+<box class="demo m-colors">
+  <box class="bar">
+    <toggle class="scheme">Dark side</toggle>
+    <text class="note">light-dark() picks a color by color-scheme</text>
+  </box>
+  <box class="cards">
+    <box class="card"><text class="name">lab()</text><box class="sw lab1"/><box class="sw lab2"/><box class="sw lab3"/></box>
+    <box class="card"><text class="name">lch()</text><box class="sw lch1"/><box class="sw lch2"/><box class="sw lch3"/></box>
+    <box class="card"><text class="name">color()</text><box class="sw p3"/><box class="sw rec"/><box class="sw xyz"/></box>
+    <box class="card"><text class="name">relative</text><box class="sw rel1"/><box class="sw rel2"/><box class="sw rel3"/></box>
+    <box class="card"><text class="name">color-mix()</text><box class="sw mix1"/><box class="sw mix2"/><box class="sw mix3"/></box>
+  </box>
+  <box class="controls">
+    <checkbox checked>accent-color</checkbox>
+    <radio checked>on the</radio>
+    <slider value="0.6" style="width: 120"/>
+    <progress value="0.4" style="width: 120"/>
+    <checkbox class="pill" checked>appearance: none</checkbox>
+  </box>
+</box>

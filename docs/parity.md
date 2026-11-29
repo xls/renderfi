@@ -33,7 +33,7 @@ The check proves that the engine takes a feature. It does not prove that every c
 
 | part | done | partial | missing | not planned: legacy |
 |---|---|---|---|---|
-| 1. CSS | 58 | 17 | 48 | 3 |
+| 1. CSS | 60 | 17 | 47 | 3 |
 | 2. DOM and platform APIs | 21 | 19 | 5 | 1 |
 | 3. Library patterns | 24 | 5 | 2 | 0 |
 | 4. Renderfi-only features | 14 | 0 | 0 | 0 |
@@ -47,7 +47,7 @@ The largest missing parts for a port of a React app:
 - **No touch events**: a touch screen comes in as one pointer and as finger scrolls, so there is no multi-touch of your own; pinches and turns come as one gesture event (from the platform on macOS only for now). Gestures, `touch-action`, pointer capture and drag and drop inside the app are there.
 - **No query cache:** rf-store keeps local data with live queries, but there is no fetch cache like React Query.
 - **No video and no rich text editor** (`contenteditable`).
-- **CSS**: no anchor positioning, no `writing-mode`, no `border-image`, no `::first-line` and `::first-letter`, no counters, no `lab()`, `lch()`, `color()` and relative colors, no `light-dark()`, no `dvh` units and no `env()`, no math functions past `calc()`, `min()`, `max()` and `clamp()`, no single transform properties (`translate`, `rotate`, `scale`), no `object-fit`, no logical sizes (`inline-size`), no `-webkit-` spellings past a few aliases.
+- **CSS**: no anchor positioning, no `writing-mode`, no `border-image`, no `::first-line` and `::first-letter`, no counters, no `dvh` units and no `env()`, no math functions past `calc()`, `min()`, `max()` and `clamp()`, no single transform properties (`translate`, `rotate`, `scale`), no `object-fit`, no logical sizes (`inline-size`), no `-webkit-` spellings past a few aliases.
 
 ## 1. CSS
 
@@ -111,11 +111,12 @@ The largest missing parts for a port of a React app:
 | `translate: 10px`, `rotate: 10deg`, `scale: 1.2` | the single transform properties: write `transform` | missing | | |
 | `cursor: pointer`, `pointer-events: none`, `user-select: none`, `caret-color: red` | the same: [Identity, input and motion](guide/css.md#identity-input-and-motion) | done | `crates/renderfi/src/tests.rs`, `crates/renderfi/src/web_tests.rs` | `input/selection` |
 | `touch-action: none`, `touch-action: pan-y`, `touch-action: pan-x pan-y` | the pans a scroll container may take from a drag that starts on the node: mouse drags of `scroll-drag` containers and finger scrolls; it splits the axes with the gesture recognizers (`pinch-zoom` changes nothing): [Scrolling](guide/css.md#scrolling) | done | `crates/renderfi/src/gesture_tests.rs` (`touch_action_limits_the_pans_of_scroll_containers`), `crates/rf-widgets/tests/carousel.rs` (`a_vertical_drag_scrolls_the_list_around_the_carousel`) | `input/swipe`, `widgets/carousel` |
-| `resize: both`, `appearance: none`, `accent-color: red`, `color-scheme: dark` | a `splitter` resizes; widgets are styled by their parts ([skinning](guide/skinning.md)) | missing | | |
+| `resize: both` | a `splitter` resizes | missing | | |
+| `appearance: none`, `-webkit-appearance: none`, `accent-color: red`, `color-scheme: dark`, `color-scheme: light dark` | the same: [accent-color and appearance](guide/css.md#accent-color-and-appearance), [light-dark() and color-scheme](guide/css.md#light-dark-and-color-scheme). `appearance: none` hides the parts of the built-in checkbox, toggle, radio, slider and progress but the label; other widgets keep their look. `color-scheme` picks the side of `light-dark()`, not the side of a skin (that is the class `light` or `dark`); `normal` follows the app's scheme, where the web stays light | done | `crates/rf-widgets/tests/accent.rs`, `crates/renderfi/tests/colors.rs` | `modern/colors` |
 | `object-fit: cover`, `object-position: center`, `image-rendering: pixelated` | the `fit` attribute of `image` ([drawing](guide/drawing.md#image)) | missing | | `pictures/fit` |
 | `isolation: isolate` | `z-index: 0` | missing | | |
 | `fill: red`, `stroke: blue`, `stroke-width: 2` | the attributes of the shapes of an `svg` node ([drawing](guide/drawing.md)) | missing | | |
-| `-webkit-tap-highlight-color: transparent`, `-webkit-touch-callout: none`, `-webkit-user-drag: none`, `-webkit-text-size-adjust: 100%`, `text-size-adjust: 100%`, `-webkit-appearance: none` | leave them out (`-webkit-user-select` is read as `user-select`: [-webkit- names](guide/css.md#-webkit--names)). There is no tap highlight, no callout and no text zoom | missing | | |
+| `-webkit-tap-highlight-color: transparent`, `-webkit-touch-callout: none`, `-webkit-user-drag: none`, `-webkit-text-size-adjust: 100%`, `text-size-adjust: 100%` | leave them out (`-webkit-user-select` is read as `user-select`: [-webkit- names](guide/css.md#-webkit--names)). There is no tap highlight, no callout and no text zoom | missing | | |
 
 ### Text and fonts
 
@@ -192,7 +193,7 @@ The largest missing parts for a port of a React app:
 | `height: 2lh`, `height: 2rlh`, `width: 2cap`, `width: 2ic` | `em` and `rem` | missing | | |
 | `color: rgb(0 0 0 / 50%)`, `color: hsl(120 50% 50%)`, `color: hwb(120 10% 10%)`, `color: color-mix(in srgb, red 20%, blue)`, `color: rebeccapurple`, `color: currentColor`, `color: transparent` | the same: [Value forms](guide/css.md#value-forms) | done | `crates/rf-markup/tests/css.rs`, `crates/renderfi/tests/css_parity.rs` | `transitions/color` |
 | `color: oklch(0.7 0.1 120)`, `color: oklab(0.5 0.1 -0.1)` | the same: [Value forms](guide/css.md#value-forms) | done | `crates/rf-core/src/color.rs` | |
-| `color: lab(50 20 20)`, `color: light-dark(black, white)`, `color: rgb(from red r g b)` | `oklab()`, `oklch()`, `rgb()`, `hsl()`; theme variables per side; `color-mix()` | missing | | |
+| `color: lab(50 20 20)`, `color: lch(54 107 41)`, `color: color(display-p3 1 0.5 0)`, `color: color(srgb-linear 0.5 0.5 0.5)`, `color: color(xyz-d50 0.4 0.2 0.1)`, `color: color(rec2020 0.5 0.5 0.5)`, `color: color-mix(in lab, red, blue)`, `color: light-dark(black, white)`, `color: rgb(from red r g b)`, `color: oklch(from #336699 calc(l + 0.1) c h)`, `color: rgb(from currentColor r g b / 50%)` | the same: [Colors](guide/css.md#colors), [light-dark() and color-scheme](guide/css.md#light-dark-and-color-scheme). Every color becomes sRGB; a color outside it is gamut mapped as CSS Color 4 says (browsers often cut the channels, so a very saturated color can differ a little) | done | `crates/rf-core/src/color.rs`, `crates/renderfi/tests/colors.rs` | `modern/colors` |
 | `.a { --x: 4px; width: var(--x, 8px) }` | custom properties, inherited, with fallbacks, also in `@keyframes`. Not in `style="..."`: [Custom properties and var()](guide/css.md#custom-properties-and-var) | done | `crates/rf-markup/tests/cascade.rs`, `crates/renderfi/src/tests.rs` | |
 | `width: env(safe-area-inset-left)` | none | missing | | |
 | `width: attr(data-w px)`, `width: if(style(--x: 1): 10px; else: 20px)`, `width: calc(sibling-index() * 10px)`, `opacity: progress(50px, 0px, 100px)`, `color: contrast-color(red)` | `attr()` in `content`; classes and variables; `:nth-child()` | missing | | |

@@ -609,6 +609,9 @@ pub(crate) struct StyleInputs<'a> {
     pub reduced_motion: bool,
     /// Some nodes leave with an exit motion (`:exiting`, exit.rs).
     pub exiting: bool,
+    /// The app's color scheme is dark (`Ui::preferred_color_scheme`): the
+    /// side of `light-dark()` where `color-scheme` does not choose one.
+    pub dark: bool,
 }
 
 /// The HTML preset paints the page like a browser: the background of the
@@ -3545,6 +3548,14 @@ impl FrameState {
         self.restyle = true;
     }
 
+    /// The app's color scheme changed: when a style read it
+    /// (`light-dark()`), every node is styled again.
+    pub(crate) fn scheme_changed(&mut self) {
+        if self.units_used & rf_core::LenEnv::SCHEME != 0 {
+            self.restyle = true;
+        }
+    }
+
     /// The style index was made again: its rules have new numbers.
     pub(crate) fn new_style_index(&mut self) {
         self.sheet_cache.clear();
@@ -4454,7 +4465,8 @@ impl FrameState {
         let mut decls = Vec::new();
         let (_, values, _) = self.cascade_values(ctx, index, &matched, &[], &parent.vars, node, ty, &mut pass.warnings, &mut decls);
         let rem = if node == pass.root { f32::NAN } else { self.root_font };
-        let env = rf_core::LenEnv::new(0.0, rem, pass.viewport);
+        let mut env = rf_core::LenEnv::new(0.0, rem, pass.viewport);
+        env.dark = pass.inputs.dark;
         Some(style::compute_layered_own(ctx, node, &parent.text, &values, &env, &mut pass.warnings, &mut |_, _| {}))
     }
 
@@ -4840,6 +4852,7 @@ impl FrameState {
         // (the root's own font size is its `rem`: see `compute_layered`)
         let rem = if id == pass.root { f32::NAN } else { self.root_font };
         let mut env = rf_core::LenEnv::new(0.0, rem, pass.viewport);
+        env.dark = pass.inputs.dark;
         if !self.containers.is_empty() && pass.inputs.index.is_some_and(|i| i.has_container_queries()) {
             env.container = self.container_of(ctx, id).unwrap_or(pass.viewport);
         }
@@ -4961,7 +4974,8 @@ impl FrameState {
         match &animation {
             Some(a) => {
                 // (`em` in keyframes: the node's font size; for `font-size`, the parent's)
-                let node_env = rf_core::LenEnv::new(cs.text.font_size, self.root_font, pass.viewport);
+                let mut node_env = rf_core::LenEnv::new(cs.text.font_size, self.root_font, pass.viewport);
+                node_env.dark = if cs.text.rare != 0 { cs.text.rare().dark(pass.inputs.dark) } else { pass.inputs.dark };
                 let font_env = rf_core::LenEnv::new(parent.text.font_size, self.root_font, pass.viewport);
                 let env = crate::animate::KeyframeEnv { node: &node_env, font_size: &font_env, vars: &vars };
                 let r = self.animator.animate(id, Arc::make_mut(&mut cs), a, pass.inputs.keyframes, now, env, &mut pass.warnings);

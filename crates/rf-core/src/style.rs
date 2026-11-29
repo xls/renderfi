@@ -1185,6 +1185,9 @@ fn color(v: &Value, current: u32) -> u32 {
     match v {
         Value::Color(c) => *c,
         Value::Atom(a::CURRENTCOLOR) => current,
+        // a color that reads the node: `light-dark()`, `rgb(from currentColor ...)`
+        // (see `crate::types::coerce`; the scheme is in the context)
+        Value::String(s) => crate::color::with_current(current, || crate::value::parse_color(s)).unwrap_or(0),
         _ => 0,
     }
 }
@@ -1262,9 +1265,12 @@ pub struct TextRare {
     /// `caret-color`, used when [`TextRare::CARET`] is set (else the text
     /// color: `auto` and `currentcolor`). Transparent hides the caret.
     pub caret_color: u32,
-    /// The `TextRare::NO_*`, `BALANCE` and `CARET` bits (`hyphens`, `text-wrap`,
-    /// `font-variant-ligatures`).
+    /// The `TextRare::NO_*`, `BALANCE`, `CARET`, `SCHEME_*` and `ACCENT`
+    /// bits (`hyphens`, `text-wrap`, `font-variant-ligatures`,
+    /// `color-scheme`, `accent-color`).
     pub flags: u8,
+    /// `accent-color`, used when [`TextRare::ACCENT`] is set (else `auto`).
+    pub accent_color: u32,
 }
 
 impl TextRare {
@@ -1276,6 +1282,27 @@ impl TextRare {
     pub const NO_LIGATURES: u8 = 4;
     /// `caret-color` is a color of its own (`caret_color`).
     pub const CARET: u8 = 8;
+    /// `color-scheme` names `light`.
+    pub const SCHEME_LIGHT: u8 = 16;
+    /// `color-scheme` names `dark`.
+    pub const SCHEME_DARK: u8 = 32;
+    /// `accent-color` is a color (`accent_color`), not `auto`.
+    pub const ACCENT: u8 = 64;
+
+    /// The used color scheme is dark: `color-scheme` names only `dark`, or
+    /// names both or none (`normal`) and the app's scheme is dark.
+    pub fn dark(&self, app_dark: bool) -> bool {
+        match (self.flags & Self::SCHEME_LIGHT != 0, self.flags & Self::SCHEME_DARK != 0) {
+            (true, false) => false,
+            (false, true) => true,
+            _ => app_dark,
+        }
+    }
+
+    /// `accent-color`; None: `auto`.
+    pub fn accent(&self) -> Option<u32> {
+        (self.flags & Self::ACCENT != 0).then_some(self.accent_color)
+    }
 
     /// The caret color for text of the color `text`.
     pub fn caret(&self, text: u32) -> u32 {
@@ -1442,6 +1469,9 @@ impl TextStyle {
     pub const ELLIPSIS: u16 = 1 << 13;
     /// `indent` is a percentage of the text's width.
     pub const INDENT_PERCENT: u16 = 1 << 14;
+    /// `appearance: none`: the node's widget parts are not drawn (see
+    /// `is_look_part`). Not inherited: only the children read it.
+    pub const BARE: u16 = 1 << 15;
     /// The bits that change how text is laid out (the others only how it is drawn).
     pub const LAYOUT_BITS: u16 = Self::TRANSFORM | Self::BREAK_ALL | Self::KEEP_ALL | Self::KEEP_WORDS | Self::BREAK_SPACES | Self::TABULAR | Self::ELLIPSIS | Self::INDENT_PERCENT;
 
@@ -1545,7 +1575,7 @@ pub fn compute_layered_own(ctx: &Context, node: NodeId, parent_text: &TextStyle,
         None => blank(*parent_text),
     };
     cs.text.bidi = UnicodeBidi::Normal;
-    cs.text.bits &= !TextStyle::ELLIPSIS;
+    cs.text.bits &= !(TextStyle::ELLIPSIS | TextStyle::BARE);
     cs.text.rise = 0.0;
     // (line-clamp is not inherited)
     if cs.text.rare != 0 && cs.text.rare().line_clamp != 0 {
@@ -1558,41 +1588,80 @@ pub fn compute_layered_own(ctx: &Context, node: NodeId, parent_text: &TextStyle,
     let set = ctx.node(node).map_or(&[][..], |n| &n.props);
     // later values win: type defaults, then the sheet, then the node
     let all = || inherited.iter().chain(sheet).chain(set);
-    // The font size and the text color first: `em` lengths and
-    // `currentColor` in the other values read them.
+    // The font size, the color scheme and the text color first: `em`
+    // lengths, `light-dark()` and `currentColor` in the other values read
+    // them. (The color and the accent color come after the scheme.)
     let is_root = env.rem.is_nan();
     let mut local = LenEnv::new(parent_text.font_size, if is_root { TextStyle::ROOT.font_size } else { env.rem }, env.viewport);
     local.container = env.container;
+    let (mut color, mut accent) = (None, None);
     // (a value of `Null` in the sheet is CSS `inherit` for a text property)
-    for (name, value) in all().filter(|(name, _)| matches!(*name, a::FONT_SIZE | a::COLOR)) {
-        match value {
-            Value::Null => inherit_text(&mut cs.text, parent_text, *name),
+    for (name, value) in all().filter(|(name, _)| matches!(*name, a::FONT_SIZE | a::COLOR | a::COLOR_SCHEME | a::ACCENT_COLOR)) {
+        match (*name, value) {
+            (a::COLOR, _) => color = Some(value),
+            (a::ACCENT_COLOR, _) => accent = Some(value),
+            (_, Value::Null) => inherit_text(&mut cs.text, parent_text, *name),
             _ => {
                 apply(ctx, &mut cs, &mut late, &local, *name, value);
             }
         }
+    }
+    // the side of `light-dark()`: the node's `color-scheme`, else the app's
+    let rare = if cs.text.rare != 0 { Some(cs.text.rare()) } else { None };
+    local.dark = rare.map_or(env.dark, |r| r.dark(env.dark));
+    let mut cx = crate::color::ColorContext { current: cs.text.color, dark: local.dark, accent: rare.and_then(|r| r.accent()) };
+    let mut read = 0;
+    if let Some(value) = color {
+        read |= crate::color::with_context(cx, || match value {
+            Value::Null => inherit_text(&mut cs.text, parent_text, a::COLOR),
+            _ => _ = apply(ctx, &mut cs, &mut late, &local, a::COLOR, value),
+        })
+        .1;
+        cx.current = cs.text.color;
+    }
+    if let Some(value) = accent {
+        read |= crate::color::with_context(cx, || apply(ctx, &mut cs, &mut late, &local, a::ACCENT_COLOR, value)).1;
+        cx.accent = cs.text.rare().accent();
     }
     local.em = cs.text.font_size;
     if is_root {
         local.rem = cs.text.font_size;
     }
     let first = inherited.len() + sheet.len();
-    for (i, (name, value)) in all().enumerate() {
-        let used = match value {
-            _ if matches!(*name, a::FONT_SIZE | a::COLOR) => true,
-            Value::Null => {
-                inherit_text(&mut cs.text, parent_text, *name);
-                true
+    read |= crate::color::with_context(cx, || {
+        for (i, (name, value)) in all().enumerate() {
+            let used = match value {
+                _ if matches!(*name, a::FONT_SIZE | a::COLOR | a::COLOR_SCHEME | a::ACCENT_COLOR) => true,
+                Value::Null => {
+                    inherit_text(&mut cs.text, parent_text, *name);
+                    true
+                }
+                _ => apply(ctx, &mut cs, &mut late, &local, *name, value),
+            };
+            if i >= first {
+                own(*name, used);
             }
-            _ => apply(ctx, &mut cs, &mut late, &local, *name, value),
-        };
-        if i >= first {
-            own(*name, used);
         }
+        // `appearance: none` on the widget above: its parts are not drawn,
+        // but its label (the node's own CSS draws the widget)
+        if parent_text.bits & TextStyle::BARE != 0 && is_look_part(ctx, node) {
+            cs.layout.display = L::Display::None;
+        }
+        finish(&mut cs, late, &local, warnings);
+    })
+    .1;
+    if read & crate::color::READ_SCHEME != 0 {
+        local.used.set(local.used.get() | LenEnv::SCHEME);
     }
-    finish(&mut cs, late, &local, warnings);
     env.used.set(env.used.get() | local.used.get());
     cs
+}
+
+/// A part of a widget (see `rf-widgets`) that is a piece of its look: not
+/// a label (its type name does not end with `-label`).
+fn is_look_part(ctx: &Context, node: NodeId) -> bool {
+    let Some(n) = ctx.node(node) else { return false };
+    !n.host.is_null() && n.get_set(a::PART).is_some() && ctx.type_info(node).and_then(|t| ctx.atom_name(t.name)).is_some_and(|name| !name.ends_with("-label"))
 }
 
 /// The text properties CSS `inherit` copies from the parent's computed
@@ -2068,7 +2137,7 @@ fn apply<'v>(ctx: &Context, cs: &mut ComputedStyle, late: &mut Late<'v>, env: &L
         a::BACKGROUND_GRADIENT_TO => {
             cs.paint.gradient_to = match color(value, current) {
                 // a transparent end is still a gradient (0 is none)
-                0 if matches!(value, Value::Color(_)) || matches!(value, Value::Atom(a::CURRENTCOLOR)) => GRADIENT_TO_CLEAR,
+                0 if matches!(value, Value::Color(_) | Value::String(_) | Value::Atom(a::CURRENTCOLOR)) => GRADIENT_TO_CLEAR,
                 c => c,
             }
         }
@@ -2243,6 +2312,33 @@ fn apply<'v>(ctx: &Context, cs: &mut ComputedStyle, late: &mut Late<'v>, env: &L
                 });
             }
         }
+        a::COLOR_SCHEME => {
+            let mut bits = 0;
+            for word in text().split_ascii_whitespace() {
+                bits |= match word {
+                    "light" => TextRare::SCHEME_LIGHT,
+                    "dark" => TextRare::SCHEME_DARK,
+                    _ => 0,
+                };
+            }
+            if bits != 0 || cs.text.rare != 0 {
+                cs.text.set_rare(|r| r.flags = r.flags & !(TextRare::SCHEME_LIGHT | TextRare::SCHEME_DARK) | bits);
+            }
+        }
+        a::ACCENT_COLOR => {
+            let own = match text().trim() {
+                t if t.eq_ignore_ascii_case("auto") || t.is_empty() => None,
+                t if t.eq_ignore_ascii_case("currentcolor") => Some(current),
+                t => crate::color::with_current(current, || crate::value::parse_color(t)),
+            };
+            if own.is_some() || cs.text.rare != 0 {
+                cs.text.set_rare(|r| {
+                    r.accent_color = own.unwrap_or(0);
+                    r.flags = if own.is_some() { r.flags | TextRare::ACCENT } else { r.flags & !TextRare::ACCENT };
+                });
+            }
+        }
+        a::APPEARANCE => cs.text.set_bits(TextStyle::BARE, if atom(v()) == a::NONE { TextStyle::BARE } else { 0 }),
         // `auto` and `currentColor` follow the text color when the caret is drawn
         a::CARET_COLOR => {
             let own = match value {
