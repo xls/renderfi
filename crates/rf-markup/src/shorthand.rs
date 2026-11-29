@@ -473,6 +473,7 @@ fn longhands(name: &str) -> Option<Vec<String>> {
         "container" => list(&["container-name", "container-type"]),
         "column-rule" => list(&["column-rule-width", "column-rule-style", "column-rule-color"]),
         "text-decoration" => list(&["text-decoration-line", "text-decoration-style", "text-decoration-color", "text-decoration-thickness"]),
+        "position-try" => list(&["position-try-order", "position-try-fallbacks"]),
         _ => return None,
     })
 }
@@ -689,6 +690,24 @@ fn split(name: &str, value: &str, names: &[String], out: &mut dyn FnMut(&str, St
             }
             set(0, t[0]);
             set(1, t.get(1).unwrap_or(&t[0]));
+        }
+        // an order (optional), then the list of fallbacks
+        "position-try" => {
+            let order = ["normal", "most-width", "most-height", "most-block-size", "most-inline-size"];
+            let rest = match order.iter().find(|o| t[0].eq_ignore_ascii_case(o)) {
+                Some(o) => {
+                    set(0, o);
+                    value.trim_start()[o.len()..].trim()
+                }
+                None => {
+                    set(0, "normal");
+                    value
+                }
+            };
+            if rest.is_empty() {
+                return None;
+            }
+            set(1, rest);
         }
         "place-items" | "place-content" | "place-self" => {
             if t.len() > 2 {

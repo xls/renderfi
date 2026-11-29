@@ -3,6 +3,47 @@
 use crate::cursor::diag;
 use crate::{ContainerQuery, Declaration, Diagnostic, FontFace, FontSrc, Pos, PropertyRule, Supports, Syntax, SyntaxKind, SyntaxList, SyntaxPart, ValueCheck};
 
+/// The properties an `@position-try` rule may set (longhands; the web's
+/// logical names of one side are made physical by the parser).
+const POSITION_TRY_PROPERTIES: [&str; 22] = [
+    "top", "right", "bottom", "left", "inset-inline-start", "inset-inline-end",
+    "margin-top", "margin-right", "margin-bottom", "margin-left", "margin-inline-start", "margin-inline-end",
+    "width", "height", "min-width", "min-height", "max-width", "max-height",
+    "align-self", "justify-self", "position-anchor", "position-area",
+];
+
+/// `@position-try --name { ... }`: the name and the declarations it may
+/// have. Others are reported (`warn`) and left out; `margin` is split into
+/// its sides.
+pub(crate) fn position_try(prelude: &str, decls: Vec<Declaration>, pos: Pos, warn: &mut dyn FnMut(Pos, String)) -> Result<crate::PositionTry, Diagnostic> {
+    let dashed = prelude.len() > 2 && prelude.starts_with("--") && prelude.chars().all(|c| c.is_alphanumeric() || c == '-' || c == '_');
+    if !dashed {
+        return Err(diag(pos, format!("'{prelude}' is not a name for @position-try; write @position-try --name {{ ... }}")));
+    }
+    let mut out = Vec::new();
+    for d in decls {
+        let mut parts = Vec::new();
+        if matches!(d.name.as_str(), "margin" | "inset") {
+            if crate::shorthand::expand(&d.name, &d.value, &mut |n, v| parts.push(Declaration { name: n.to_string(), value: v, ..d.clone() })) != crate::Expanded::Yes {
+                warn(d.pos, format!("'{}' is not a value of '{}'; the declaration was skipped", d.value, d.name));
+                continue;
+            }
+        } else {
+            parts.push(d);
+        }
+        for p in parts {
+            if p.important {
+                warn(p.pos, format!("!important is not allowed in @position-try; '{}' was skipped", p.name));
+            } else if POSITION_TRY_PROPERTIES.contains(&p.name.as_str()) {
+                out.push(p);
+            } else {
+                warn(p.pos, format!("'{}' is not allowed in @position-try (only insets, margins, sizes, self-alignment, position-anchor and position-area); it was skipped", p.name));
+            }
+        }
+    }
+    Ok(crate::PositionTry { name: prelude.to_string(), declarations: out, pos })
+}
+
 /// The byte offset of the `)` that closes the `(` at `open`.
 fn closing(s: &str, open: usize) -> Option<usize> {
     let (mut depth, mut quote) = (0u32, 0u8);

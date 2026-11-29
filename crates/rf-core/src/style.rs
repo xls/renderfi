@@ -7,13 +7,14 @@ use crate::builtin::atoms as a;
 use crate::context::Context;
 use crate::tree::NodeId;
 use crate::types::TypeInfo;
+use crate::anchoring::{self, AnchorExpr, AnchorStyle, PositionAnchor, PositionArea, TryOption, TryOrder};
 use crate::math::LenEnv;
 use crate::value::{Length, LengthUnit, Value};
 use crate::deco::{BoxDeco, Line, Side, TextShadows};
 use crate::effects::{Blend, ClipPath, FilterList, MaskImage, NodeEffects};
 use crate::intern::{Interned, Table};
 use rf_util::mem::Counter;
-use std::sync::LazyLock;
+use std::sync::{Arc, LazyLock};
 
 use rf_layout as L;
 
@@ -1168,6 +1169,9 @@ pub struct ComputedStyle {
     pub column_rule: Option<Box<ColumnRule>>,
     /// `content-visibility`.
     pub content_visibility: ContentVisibility,
+    /// The anchor positioning values (`anchor-name`, `position-anchor`,
+    /// `anchor()` in an inset ...): `None` for nearly every node.
+    pub anchor: Option<Arc<AnchorStyle>>,
 }
 
 /// `content-visibility`: whether what is inside the node is laid out and
@@ -2304,6 +2308,34 @@ struct Late<'v> {
     /// `grid-column-end`, where set: they win over `grid-row` and
     /// `grid-column`.
     lines: [Option<L::GridLine>; 4],
+    /// The anchor positioning values, where one is set (nearly never).
+    anchor: Option<Box<AnchorLate<'v>>>,
+}
+
+/// The anchor positioning values of a style while it is made. Some of
+/// them depend on the direction, which is known at the end.
+#[derive(Default)]
+struct AnchorLate<'v> {
+    style: AnchorStyle,
+    /// `inset-inline-start` and `-end` with anchor functions.
+    inset_inline: [Option<Arc<AnchorExpr>>; 2],
+    /// `margin-inline-start` and `-end` with `anchor-size()`.
+    margin_inline: [Option<Arc<AnchorExpr>>; 2],
+    /// `position-area` and `position-try-fallbacks`, as written.
+    area: Option<&'v str>,
+    tries: Option<&'v str>,
+}
+
+/// Note a length that may hold anchor functions, for the slot `slot` of
+/// the anchor values (a later value without them clears the slot).
+fn anchored<'v>(late: &mut Late<'v>, value: &Value, env: &LenEnv, slot: for<'a> fn(&'a mut AnchorLate<'v>) -> &'a mut Option<Arc<AnchorExpr>>) {
+    let e = match value {
+        Value::Length(l) => crate::math::anchor_expr(l, env),
+        _ => None,
+    };
+    if e.is_some() || late.anchor.is_some() {
+        *slot(late.anchor.get_or_insert_default()) = e.map(Arc::new);
+    }
 }
 
 /// `margin-inline-start`, `margin-inline-end`, `padding-inline-start` and
@@ -2330,10 +2362,18 @@ impl Logical {
     }
 }
 
+/// `anchor-center` in `justify-self` (bit 1) or `align-self` (bit 2).
+fn anchor_center(late: &mut Late, bit: u8, on: bool) {
+    if on || late.anchor.is_some() {
+        let a = &mut late.anchor.get_or_insert_default().style;
+        a.center = if on { a.center | bit } else { a.center & !bit };
+    }
+}
+
 /// A style with nothing declared.
 fn blank(text: TextStyle) -> ComputedStyle {
     let paint = PaintStyle { background: 0, gradient_to: 0, border_width: 0.0, border_color: 0, border_radius: 0.0, opacity: 1.0, clip: false, window_material: rf_util::Material::None, deco: None, transform: None, effects: None, object: None };
-    ComputedStyle { layout: L::Style::default(), paint, text, vertical_align: VerticalAlign::Baseline, scroll: ScrollStyle::default(), z_index: None, sticky: false, inline: false, column_rule: None, content_visibility: ContentVisibility::Visible }
+    ComputedStyle { layout: L::Style::default(), paint, text, vertical_align: VerticalAlign::Baseline, scroll: ScrollStyle::default(), z_index: None, sticky: false, inline: false, column_rule: None, content_visibility: ContentVisibility::Visible, anchor: None }
 }
 
 /// Apply one declared value (already of the property's kind) to a style.
@@ -2386,25 +2426,111 @@ fn apply<'v>(ctx: &Context, cs: &mut ComputedStyle, late: &mut Late<'v>, env: &L
         }
         a::Z_INDEX => cs.z_index = text().trim().parse().ok(),
         a::VISIBILITY => cs.text.hidden = atom(v()) != a::VISIBLE,
-        a::TOP => s.inset.top = len(value, env),
-        a::RIGHT => s.inset.right = len(value, env),
-        a::BOTTOM => s.inset.bottom = len(value, env),
-        a::LEFT => s.inset.left = len(value, env),
-        a::WIDTH => s.size.width = len(value, env),
-        a::HEIGHT => s.size.height = len(value, env),
-        a::MIN_WIDTH => s.min_size.width = len(value, env),
-        a::MIN_HEIGHT => s.min_size.height = len(value, env),
-        a::MAX_WIDTH => s.max_size.width = len(value, env),
-        a::MAX_HEIGHT => s.max_size.height = len(value, env),
+        a::TOP => {
+            s.inset.top = len(value, env);
+            anchored(late, value, env, |a| &mut a.style.inset[0]);
+        }
+        a::RIGHT => {
+            s.inset.right = len(value, env);
+            anchored(late, value, env, |a| &mut a.style.inset[1]);
+        }
+        a::BOTTOM => {
+            s.inset.bottom = len(value, env);
+            anchored(late, value, env, |a| &mut a.style.inset[2]);
+        }
+        a::LEFT => {
+            s.inset.left = len(value, env);
+            anchored(late, value, env, |a| &mut a.style.inset[3]);
+        }
+        a::WIDTH => {
+            s.size.width = len(value, env);
+            anchored(late, value, env, |a| &mut a.style.size[0]);
+        }
+        a::HEIGHT => {
+            s.size.height = len(value, env);
+            anchored(late, value, env, |a| &mut a.style.size[1]);
+        }
+        a::MIN_WIDTH => {
+            s.min_size.width = len(value, env);
+            anchored(late, value, env, |a| &mut a.style.size[2]);
+        }
+        a::MIN_HEIGHT => {
+            s.min_size.height = len(value, env);
+            anchored(late, value, env, |a| &mut a.style.size[3]);
+        }
+        a::MAX_WIDTH => {
+            s.max_size.width = len(value, env);
+            anchored(late, value, env, |a| &mut a.style.size[4]);
+        }
+        a::MAX_HEIGHT => {
+            s.max_size.height = len(value, env);
+            anchored(late, value, env, |a| &mut a.style.size[5]);
+        }
+        a::ANCHOR_NAME | a::ANCHOR_SCOPE => {
+            let names = anchoring::parse_names(text(), name == a::ANCHOR_SCOPE).unwrap_or_default();
+            if !names.is_empty() || late.anchor.is_some() {
+                let a = &mut late.anchor.get_or_insert_default().style;
+                if name == a::ANCHOR_NAME {
+                    a.names = names;
+                } else {
+                    a.scope = names;
+                }
+            }
+        }
+        a::POSITION_ANCHOR => {
+            let p = PositionAnchor::parse(text()).unwrap_or_default();
+            if p != PositionAnchor::Auto || late.anchor.is_some() {
+                late.anchor.get_or_insert_default().style.default = p;
+            }
+        }
+        a::POSITION_AREA | a::POSITION_TRY_FALLBACKS => {
+            let t = value.as_str().filter(|t| !t.trim().eq_ignore_ascii_case("none"));
+            if t.is_some() || late.anchor.is_some() {
+                let a = late.anchor.get_or_insert_default();
+                if name == a::POSITION_AREA {
+                    a.area = t;
+                } else {
+                    a.tries = t;
+                }
+            }
+        }
+        a::POSITION_TRY_ORDER => {
+            let order = match atom(v()) {
+                a::MOST_WIDTH | a::MOST_INLINE_SIZE => TryOrder::MostWidth,
+                a::MOST_HEIGHT | a::MOST_BLOCK_SIZE => TryOrder::MostHeight,
+                _ => TryOrder::Normal,
+            };
+            if order != TryOrder::Normal || late.anchor.is_some() {
+                late.anchor.get_or_insert_default().style.order = order;
+            }
+        }
+        a::POSITION_VISIBILITY => {
+            let bits = anchoring::parse_visibility(text()).unwrap_or(0);
+            if bits != 0 || late.anchor.is_some() {
+                late.anchor.get_or_insert_default().style.visibility = bits;
+            }
+        }
         a::FLEX_GROW => s.flex_grow = f(v(), 0.0),
         a::FLEX_SHRINK => s.flex_shrink = f(v(), 1.0),
         a::FLEX_BASIS => s.flex_basis = len(value, env),
         a::MARGIN => s.margin = px(edges(v())),
         a::PADDING => s.padding = px(edges(v())),
-        a::MARGIN_TOP => s.margin.top = len(value, env),
-        a::MARGIN_RIGHT => s.margin.right = len(value, env),
-        a::MARGIN_BOTTOM => s.margin.bottom = len(value, env),
-        a::MARGIN_LEFT => s.margin.left = len(value, env),
+        a::MARGIN_TOP => {
+            s.margin.top = len(value, env);
+            anchored(late, value, env, |a| &mut a.style.margin[0]);
+        }
+        a::MARGIN_RIGHT => {
+            s.margin.right = len(value, env);
+            anchored(late, value, env, |a| &mut a.style.margin[1]);
+        }
+        a::MARGIN_BOTTOM => {
+            s.margin.bottom = len(value, env);
+            anchored(late, value, env, |a| &mut a.style.margin[2]);
+        }
+        a::MARGIN_LEFT => {
+            s.margin.left = len(value, env);
+            anchored(late, value, env, |a| &mut a.style.margin[3]);
+        }
         // (padding has no auto)
         a::PADDING_TOP => s.padding.top = no_auto(len(value, env)),
         a::PADDING_RIGHT => s.padding.right = no_auto(len(value, env)),
@@ -2462,6 +2588,13 @@ fn apply<'v>(ctx: &Context, cs: &mut ComputedStyle, late: &mut Late<'v>, env: &L
                     _ => l.inset.1 = d,
                 }
             }
+            match name {
+                a::INSET_INLINE_START => anchored(late, value, env, |a| &mut a.inset_inline[0]),
+                a::INSET_INLINE_END => anchored(late, value, env, |a| &mut a.inset_inline[1]),
+                a::MARGIN_INLINE_START => anchored(late, value, env, |a| &mut a.margin_inline[0]),
+                a::MARGIN_INLINE_END => anchored(late, value, env, |a| &mut a.margin_inline[1]),
+                _ => {}
+            }
         }
         a::BORDER_WIDTH => {
             let bw = num(value, env).unwrap_or(0.0).max(0.0);
@@ -2503,7 +2636,11 @@ fn apply<'v>(ctx: &Context, cs: &mut ComputedStyle, late: &mut Late<'v>, env: &L
             }
         }
         a::ALIGN_ITEMS => s.align_items = items(atom(v())),
-        a::ALIGN_SELF => s.align_self = own(atom(v())),
+        a::ALIGN_SELF => {
+            let x = atom(v());
+            s.align_self = own(x);
+            anchor_center(late, 2, x == a::ANCHOR_CENTER);
+        }
         a::ALIGN_CONTENT => {
             s.align_content = match atom(v()) {
                 x if x == a::FLEX_START => L::AlignContent::FlexStart,
@@ -2565,7 +2702,11 @@ fn apply<'v>(ctx: &Context, cs: &mut ComputedStyle, late: &mut Late<'v>, env: &L
             let line = L::parse_placement(text()).ok().filter(|_| !text().contains('/')).map(|p| p.start);
             late.lines[k] = Some(line.unwrap_or(L::GridLine::Auto));
         }
-        a::JUSTIFY_SELF => s.justify_self = own(atom(v())),
+        a::JUSTIFY_SELF => {
+            let x = atom(v());
+            s.justify_self = own(x);
+            anchor_center(late, 1, x == a::ANCHOR_CENTER);
+        }
         a::OVERFLOW => {
             s.overflow = overflow(atom(v()));
             late.overflow = (None, None);
@@ -3078,6 +3219,25 @@ fn apply<'v>(ctx: &Context, cs: &mut ComputedStyle, late: &mut Late<'v>, env: &L
     true
 }
 
+/// The anchor values of a style, with the logical sides made physical.
+fn finish_anchor(late: AnchorLate, rtl: bool) -> Option<Arc<AnchorStyle>> {
+    let mut a = late.style;
+    let (start, end) = if rtl { (1, 3) } else { (3, 1) };
+    for (side, e) in [(start, &late.inset_inline[0]), (end, &late.inset_inline[1])] {
+        if e.is_some() {
+            a.inset[side] = e.clone();
+        }
+    }
+    for (side, e) in [(start, &late.margin_inline[0]), (end, &late.margin_inline[1])] {
+        if e.is_some() {
+            a.margin[side] = e.clone();
+        }
+    }
+    a.area = late.area.and_then(|t| PositionArea::parse(t, rtl)).flatten();
+    a.tries = late.tries.and_then(|t| TryOption::parse_list(t, rtl)).unwrap_or_default();
+    (!a.is_default()).then(|| Arc::new(a))
+}
+
 /// What depends on several values: grid properties count on a grid only,
 /// the box clips when it does not show its overflow, and the transform.
 fn finish(cs: &mut ComputedStyle, mut late: Late, env: &LenEnv, warnings: &mut Vec<String>) {
@@ -3091,6 +3251,10 @@ fn finish(cs: &mut ComputedStyle, mut late: Late, env: &LenEnv, warnings: &mut V
     if let Some(logical) = &late.logical {
         logical.apply(s);
     }
+    if let Some(a) = late.anchor.take() {
+        cs.anchor = finish_anchor(*a, s.rtl);
+    }
+    let s = &mut cs.layout;
     if let Some(l) = &late.scroll_logical {
         // [start, end] become [left, right], or [right, left] in rtl
         let sides = if s.rtl { [1, 3] } else { [3, 1] };

@@ -153,7 +153,7 @@ fn unknown_at_rules_are_skipped() {
     assert_eq!(s.rules.len(), 1);
     assert_eq!(e.len(), 2);
     assert_eq!(e[0].pos, pos(1, 1));
-    assert_eq!(e[0].message, "unsupported at-rule '@charset' was skipped; supported: @media, @keyframes, @import, @layer, @supports, @container, @property, @font-face, @scope, @starting-style");
+    assert_eq!(e[0].message, "unsupported at-rule '@charset' was skipped; supported: @media, @keyframes, @import, @layer, @supports, @container, @property, @font-face, @scope, @starting-style, @position-try");
     assert_eq!(e[1].pos, pos(2, 1));
     assert!(e[1].message.ends_with("there is no printing: leave it out"), "{}", e[1].message);
 }
@@ -348,4 +348,52 @@ fn media_window_material() {
     assert!(e.message.contains("is not a window material"), "{}", e.message);
     // two materials never hold together
     assert_eq!(parse_media_query("(window-material: blur) and (window-material: mica)").unwrap(), Media::Or(Vec::new()));
+}
+
+// ---- anchor positioning --------------------------------------------------------
+
+#[test]
+fn anchor_positioning_declarations_keep_their_web_spelling() {
+    let s = sheet(
+        ".btn { anchor-name: --menu, --tip }
+         .menu { position: absolute; position-anchor: --menu; top: anchor(bottom); left: anchor(--menu left, 0px);
+                 width: anchor-size(width); margin-top: calc(anchor-size(height) / 4); position-area: bottom span-right;
+                 justify-self: anchor-center; position-visibility: anchors-visible no-overflow }",
+    );
+    let d = decls(&s.rules[1].declarations);
+    assert!(d.contains(&("top", "anchor(bottom)", false)));
+    assert!(d.contains(&("left", "anchor(--menu left, 0px)", false)));
+    assert!(d.contains(&("width", "anchor-size(width)", false)));
+    assert!(d.contains(&("position-area", "bottom span-right", false)));
+    assert!(d.contains(&("justify-self", "anchor-center", false)));
+    assert_eq!(decls(&s.rules[0].declarations), vec![("anchor-name", "--menu, --tip", false)]);
+}
+
+#[test]
+fn the_position_try_shorthand_splits_into_order_and_fallbacks() {
+    let s = sheet(".a { position-try: most-height flip-block, --wide } .b { position-try: flip-inline, bottom span-all }");
+    assert_eq!(decls(&s.rules[0].declarations), vec![("position-try-order", "most-height", false), ("position-try-fallbacks", "flip-block, --wide", false)]);
+    assert_eq!(decls(&s.rules[1].declarations), vec![("position-try-order", "normal", false), ("position-try-fallbacks", "flip-inline, bottom span-all", false)]);
+}
+
+#[test]
+fn position_try_rules_keep_the_properties_a_place_may_set() {
+    let s = sheet("@position-try --above { bottom: anchor(top); top: auto; margin: 0 4px; inset-block-start: auto; justify-self: anchor-center; position-area: top }");
+    assert_eq!(s.position_tries.len(), 1);
+    let t = &s.position_tries[0];
+    assert_eq!(t.name, "--above");
+    let d = decls(&t.declarations);
+    assert!(d.contains(&("bottom", "anchor(top)", false)));
+    assert!(d.contains(&("margin-left", "4px", false)), "margin is split into its sides: {d:?}");
+    assert!(d.contains(&("justify-self", "anchor-center", false)));
+    assert!(d.contains(&("position-area", "top", false)));
+    // other properties are reported and left out; the rule stays
+    let (s, errors) = partial("@position-try --x { color: red; top: 1px; left: 2px !important }");
+    assert_eq!(s.position_tries[0].declarations.len(), 1);
+    assert!(errors.iter().any(|e| e.message.contains("'color' is not allowed in @position-try")), "{errors:?}");
+    assert!(errors.iter().any(|e| e.message.contains("!important")), "{errors:?}");
+    // a name is needed, and the rule is at the top level
+    assert!(partial("@position-try above { top: 0 }").1[0].message.contains("not a name for @position-try"));
+    assert!(partial(".a { @position-try --x { top: 0 } }").1.iter().any(|e| e.message.contains("top level")));
+    assert!(partial("@position-try --x;").1[0].message.contains("needs a '{ ... }' block"));
 }
