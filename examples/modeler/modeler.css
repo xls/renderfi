@@ -136,8 +136,7 @@ tree-row { border-radius: 3 }
 }
 
 /* the material section of the Properties panel */
-.prop-mat { flex-shrink: 0; padding: 6 8; gap: 6; border-width: 1 0 0 0; border-color: var(--line) }
-.prop-mat-title { font-weight: bold }
+.prop-mat { flex-shrink: 0; padding: 6 0; gap: 6 }
 .prop-material { height: 22 }
 .prop-maps { flex-direction: row; flex-wrap: wrap; gap: 6 }
 .prop-map { width: 130; flex-direction: row; align-items: center; gap: 4 }

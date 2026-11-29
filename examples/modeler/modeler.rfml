@@ -215,9 +215,9 @@
             <dock-panel id="properties" class="properties" title="Properties" title-key="panel.properties">
               <!-- the rows come from a PropertySchema the app sets (rf-widgets property-grid) -->
               <property-grid id="props" on-change="props" label-key="panel.properties"/>
-              <!-- the material of the active object: its name, its maps, and a way to the Materials tab -->
-              <box class="prop-mat">
-                <box class="prop-mat-title"><text text-key="panel.material">Material</text></box>
+              <!-- the material of the active object: its name, its maps, and a way to the Materials tab.
+                   The grid moves it into its Material category (Category::slot), after the rows. -->
+              <box id="prop-mat" class="prop-mat">
                 <select id="prop-material" class="prop-material" on-change="props.material" tooltip="The material of the active object" tooltip-key="tip.prop-material"/>
                 <box class="prop-maps">
                 <box class="prop-map">

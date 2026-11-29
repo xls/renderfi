@@ -1595,3 +1595,39 @@ fn the_properties_panel_shows_the_whole_material_and_leads_to_the_materials_tab(
     assert_eq!(t.app.materials.current, m0);
     assert!(t.app.show_materials);
 }
+
+#[test]
+fn the_material_extras_live_inside_the_material_category() {
+    let mut t = rigged();
+    let body = object(&t, "Body");
+    t.doc().edit("undo.select", |d| d.state.scene.select(body, false));
+    t.frame();
+    let grid = t.ui.find("props").unwrap();
+    let extras = t.ui.find("prop-mat").unwrap();
+    let alpha = t.widgets.property_grid(grid).unwrap().row_node("alpha-mode").unwrap();
+    let cat_body = rf_widgets::tree::parent(&t.ui, extras).unwrap();
+    // the extras are in the body that holds the Material rows, after them
+    assert!(t.ui.context().tree().is_ancestor(cat_body, alpha));
+    assert!(t.ui.context().tree().is_ancestor(grid, extras));
+    let height = |t: &T, n| t.ui.layout(n).unwrap().rect.height;
+    let shown = t.ui.screen_rect(extras).expect("shown");
+    let alpha_rect = t.ui.screen_rect(alpha).unwrap();
+    assert!(shown.height > 20.0);
+    assert!(shown.y >= alpha_rect.y + alpha_rect.height - 1.0, "after the Alpha Mode row");
+    let open_height = height(&t, cat_body);
+    // collapse: the body, with the extras, shuts
+    t.widgets.property_grid_mut(grid).unwrap().set_collapsed("material", true);
+    for step in 1..=10 {
+        t.ui.set_time(step as f64 * 0.2);
+        t.frame();
+    }
+    assert!(height(&t, cat_body) < 1.0, "the body is shut");
+    // open again: they are back after the rows
+    t.widgets.property_grid_mut(grid).unwrap().set_collapsed("material", false);
+    for step in 11..=20 {
+        t.ui.set_time(step as f64 * 0.2);
+        t.frame();
+    }
+    assert!((height(&t, cat_body) - open_height).abs() < 1.0);
+    assert!(t.ui.screen_rect(extras).unwrap().y >= t.ui.screen_rect(alpha).unwrap().y);
+}

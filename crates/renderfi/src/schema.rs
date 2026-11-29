@@ -448,15 +448,27 @@ pub struct Category {
     /// Starts closed.
     pub collapsed: bool,
     pub fields: Vec<Field>,
+    /// The id of a node of the UI to show after the rows, inside the
+    /// category: it closes and opens with it. Empty: none.
+    pub slot: String,
 }
 
 impl Category {
     pub fn new(id: &str, title: &str) -> Category {
-        Category { id: id.into(), title: title.into(), title_key: String::new(), collapsed: false, fields: Vec::new() }
+        Category { id: id.into(), title: title.into(), title_key: String::new(), collapsed: false, fields: Vec::new(), slot: String::new() }
     }
 
     pub fn field(mut self, field: Field) -> Category {
         self.fields.push(field);
+        self
+    }
+
+    /// Show the node with this id after the rows of the category (custom
+    /// markup: a picture, a button). The grid moves the node into the
+    /// category's body, so it closes and opens with the category. Put the
+    /// node beside the grid in the markup, not inside it.
+    pub fn slot(mut self, node_id: &str) -> Category {
+        self.slot = node_id.into();
         self
     }
 
