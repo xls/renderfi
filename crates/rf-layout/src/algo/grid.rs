@@ -785,14 +785,14 @@ impl<'t, T: LayoutTree> Ctx<'t, T> {
             }
         }
         let (mut count, off) = place_items(&mut items, explicit, gt.auto_flow);
-        for a in 0..2 {
+        for (a, c) in count.iter_mut().enumerate() {
             if let Some(l) = lent(a) {
                 let n = l.count;
                 for it in items.iter_mut().filter(|it| it.span[a].1 > n) {
                     let len = (it.span[a].1 - it.span[a].0).min(n);
                     it.span[a] = (n - len, n);
                 }
-                count[a] = n;
+                *c = n;
             }
         }
         let mut tracks = [make_tracks(&cols.tracks, &gt.auto_columns, off[0], count[0], f.pct.width), make_tracks(&rows.tracks, &gt.auto_rows, off[1], count[1], f.pct.height)];
@@ -805,17 +805,17 @@ impl<'t, T: LayoutTree> Ctx<'t, T> {
         // the margin, border and padding of a subgrid at the start and end
         // of each lent axis (in its own direction)
         let mut edges = [(0.0, 0.0); 2];
-        for a in 0..2 {
+        for (a, edge) in edges.iter_mut().enumerate() {
             if let Some(l) = lent(a) {
                 let (s, e) = match (a, style.rtl) {
                     (0, false) => (bx.left(), bx.bor.right + bx.pad.right),
                     (0, true) => (bx.bor.right + bx.pad.right, bx.left()),
                     _ => (bx.top(), bx.bor.bottom + bx.pad.bottom),
                 };
-                edges[a] = (l.margin.0 + s, l.margin.1 + e);
+                *edge = (l.margin.0 + s, l.margin.1 + e);
                 if !l.tracks.is_empty() {
-                    let inner = ax(f.inner, a).unwrap_or_else(|| l.tracks.last().map_or(0.0, |t| t.1) - edges[a].0 - edges[a].1).max(0.0);
-                    fit_tracks(&mut g.tracks[a], l, edges[a].0, inner, g.gap[a]);
+                    let inner = ax(f.inner, a).unwrap_or_else(|| l.tracks.last().map_or(0.0, |t| t.1) - edge.0 - edge.1).max(0.0);
+                    fit_tracks(&mut g.tracks[a], l, edge.0, inner, g.gap[a]);
                     g.lent[a] = true;
                 }
             }
