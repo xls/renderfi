@@ -156,6 +156,27 @@ pub unsafe extern "C" fn rfCodeEditorGetLanguageServerStatus(context: RfContext,
     })
 }
 
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfRunLanguageServer(context: RfContext) -> RfResult {
+    guard(|| {
+        if let Err(r) = unsafe { owner_ui(context) } {
+            return r;
+        }
+        // each message gets the UI anew: a script host's callback may run
+        // in between (it borrows the UI through the context)
+        fn ui_of(c: &mut RfContext) -> &mut Ui {
+            unsafe { owner_ui(*c) }.map(|(_, ui)| ui).expect("the context of the language server")
+        }
+        let (input, output) = (std::io::stdin(), std::io::stdout());
+        let mut c = context;
+        match rf_lsp::serve::run_with(&mut c, ui_of, |_| {}, &mut input.lock(), &mut output.lock()) {
+            Ok(true) => RF_SUCCESS,
+            Ok(false) => fail(RF_ERROR_IO, "rfRunLanguageServer: the client ended the session without shutdown"),
+            Err(e) => fail(RF_ERROR_IO, format!("rfRunLanguageServer: {e}")),
+        }
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

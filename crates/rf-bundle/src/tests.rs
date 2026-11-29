@@ -213,3 +213,19 @@ fn embed_writes_table() {
     assert_eq!(blobs.len(), 1);
     std::fs::remove_dir_all(&d).unwrap();
 }
+
+/// `--compile-scripts`: the app's command writes the artifacts, they go
+/// into the bundle under rf-script-cache/. (A shell stands in for the app.)
+#[cfg(unix)]
+#[test]
+fn compiled_scripts_go_into_the_bundle() {
+    let mut files = sample();
+    let dir = std::env::temp_dir();
+    let command = ["sh", "-c", "printf bytecode > \"$2/0123.rfsc\"; printf x > \"$2/notes.txt\"", "app"].map(String::from);
+    assert_eq!(add_compiled_scripts(&mut files, &dir, &command), Ok(1));
+    let b = Bundle::from_rfb(write_rfb(&files, true)).unwrap();
+    assert_eq!(b.get("rf-script-cache/0123.rfsc").as_deref(), Some(&b"bytecode"[..]));
+    assert!(!b.paths().any(|p| p.ends_with("notes.txt")), "only artifacts are added");
+    let failing = ["sh", "-c", "exit 3", "app"].map(String::from);
+    assert!(add_compiled_scripts(&mut files, &dir, &failing).unwrap_err().contains("did not build"));
+}

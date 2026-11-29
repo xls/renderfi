@@ -58,6 +58,29 @@ box #root [0 0 860x640]
       menu-item [399 2 0x0] on-click="view.top" shortcut="Alt+7" text="Top" text-key="view.top" shown="Top"
       menu-item [399 2 0x0] on-click="view.ortho" shortcut="Alt+5" text="Perspective or Orthographic" text-key="view.ortho" shown="Perspective or Orthographic"
       menu-item [399 2 0x0] on-click="view.frame-all" shortcut="Home" text="Frame All" text-key="view.frame-all" shown="Frame All"
+      menu-separator [399 2 0x0]
+      menu-item [399 2 0x0] text="Layout" text-key="view.layout.menu" shown="Layout"
+        menu-item #layout-single [399 14 0x0] on-click="view.layout.single" text-key="layout.single" shown="Single"
+          svg [399 14 12x12] src="layout-single"
+          span [399 14 0x0] text="Single"
+        span [399 2 0x0] text=" "
+        menu-item #layout-two-h [399 29 0x0] on-click="view.layout.two-h" text-key="layout.two-h" shown="Side by side"
+          svg [399 29 12x12] src="layout-two-h"
+          span [399 29 0x0] text="Side by side"
+        span [399 2 0x0] text=" "
+        menu-item #layout-two-v [399 44 0x0] on-click="view.layout.two-v" text-key="layout.two-v" shown="Stacked"
+          svg [399 44 12x12] src="layout-two-v"
+          span [399 44 0x0] text="Stacked"
+        span [399 2 0x0] text=" "
+        menu-item #layout-three [399 59 0x0] on-click="view.layout.three" text-key="layout.three" shown="1 + 2"
+          svg [399 59 12x12] src="layout-three"
+          span [399 59 0x0] text="1 + 2"
+        span [399 2 0x0] text=" "
+        menu-item #layout-four [399 62 0x0] on-click="view.layout.four" text-key="layout.four" shown="2×2"
+          svg [399 62 12x12] src="layout-four"
+          span [399 62 0x0] text="2×2"
+      menu-item [399 2 0x0] on-click="view.maximize" shortcut="Ctrl+Space" text="Toggle Maximize View" text-key="view.maximize" shown="Toggle Maximize View"
+      menu-separator [399 2 0x0]
       menu-item [399 2 0x0] on-click="view.focus-selection" shortcut="F" text="Focus on the Selection" text-key="view.focus-selection" shown="Focus on the Selection"
       menu-item [399 2 0x0] on-click="view.fly" shortcut="Shift+F" text="Fly (W A S D, Esc ends)" text-key="view.fly" shown="Fly (W A S D, Esc ends)"
       menu-separator [399 2 0x0]
@@ -158,51 +181,92 @@ box #root [0 0 860x640]
           dock-tabs [50 64 566x22] part="tabs"
             dock-tab .active [50 64 75x22] part="tab"
               text [60 67.5 55x15] text="Viewport" text-key="panel.viewport" shown="Viewport"
-            box [125 64 475x22] flex-grow=1
+            box [125 64 343x22] flex-grow=1
+            select #layout-select .layout-select [474 66 120x18] on-change="view.layout" part="select" tooltip="How many views, and where" tooltip-key="tip.layout" value="four"
+              select-text [483 68 91x14] part="text" text-key="layout.four" shown="2×2"
+              svg .select-arrow [578 69.5 11x11] part="arrow" src="rf-down"
+              option [474 66 0x0] part="option" text-key="layout.single" value="single" shown="Single"
+                svg [474 66 0x0] part="icon" src="layout-single"
+                span [474 66 0x0] part="span" text="Single"
+              option [474 66 0x0] part="option" text-key="layout.two-h" value="two-h" shown="Side by side"
+                svg [474 66 0x0] part="icon" src="layout-two-h"
+                span [474 66 0x0] part="span" text="Side by side"
+              option [474 66 0x0] part="option" text-key="layout.two-v" value="two-v" shown="Stacked"
+                svg [474 66 0x0] part="icon" src="layout-two-v"
+                span [474 66 0x0] part="span" text="Stacked"
+              option [474 66 0x0] part="option" text-key="layout.three" value="three" shown="1 + 2"
+                svg [474 66 0x0] part="icon" src="layout-three"
+                span [474 66 0x0] part="span" text="1 + 2"
+              option [474 66 0x0] part="option" text-key="layout.four" value="four" shown="2×2"
+                svg [474 66 0x0] part="icon" src="layout-four"
+                span [474 66 0x0] part="span" text="2×2"
             dock-max [600 70 10x10] part="max"
-          dock-panel #viewport .views [50 86 566x156] title="Viewport" title-key="panel.viewport"
-            box .views-row [52 88 562x75]
-              viewport-3d #view-top .view [52 88 280x75] view="top"
-                box .view-title [61 95 134x20]
-                  text .name [61 97.5 22x15] text="Top" text-key="view.top" shown="Top"
-                  select .view-shading [91 95 104x20] on-change="view.shading" tooltip="Viewport shading (Z)" tooltip-key="tip.shading" value="solid"
-                    select-text [100 98 75x14] part="text" text="Solid" text-key="shading.solid" shown="Solid"
-                    svg .select-arrow [179 99.5 11x11] part="arrow" src="rf-down"
-                    option [91 95 0x0] text="Wireframe" text-key="shading.wire" value="wire" shown="Wireframe"
-                    option [91 95 0x0] text="Solid" text-key="shading.solid" value="solid" shown="Solid"
-                    option [91 95 0x0] text="Material" text-key="shading.material" value="material" shown="Material"
-                    option [91 95 0x0] text="X-Ray" text-key="shading.xray" value="xray" shown="X-Ray"
-              viewport-3d #view-front .view [334 88 280x75] view="front"
-                box .view-title [343 95 145x20]
-                  text .name [343 97.5 33x15] text="Front" text-key="view.front" shown="Front"
-                  select .view-shading [384 95 104x20] on-change="view.shading" tooltip="Viewport shading (Z)" tooltip-key="tip.shading" value="solid"
-                    select-text [393 98 75x14] part="text" text="Solid" text-key="shading.solid" shown="Solid"
-                    svg .select-arrow [472 99.5 11x11] part="arrow" src="rf-down"
-                    option [384 95 0x0] text="Wireframe" text-key="shading.wire" value="wire" shown="Wireframe"
-                    option [384 95 0x0] text="Solid" text-key="shading.solid" value="solid" shown="Solid"
-                    option [384 95 0x0] text="Material" text-key="shading.material" value="material" shown="Material"
-                    option [384 95 0x0] text="X-Ray" text-key="shading.xray" value="xray" shown="X-Ray"
-            box .views-row [52 165 562x75]
-              viewport-3d #view-right .view [52 165 280x75] view="right"
-                box .view-title [61 172 145x20]
-                  text .name [61 174.5 33x15] text="Right" text-key="view.right" shown="Right"
-                  select .view-shading [102 172 104x20] on-change="view.shading" tooltip="Viewport shading (Z)" tooltip-key="tip.shading" value="solid"
-                    select-text [111 175 75x14] part="text" text="Solid" text-key="shading.solid" shown="Solid"
-                    svg .select-arrow [190 176.5 11x11] part="arrow" src="rf-down"
-                    option [102 172 0x0] text="Wireframe" text-key="shading.wire" value="wire" shown="Wireframe"
-                    option [102 172 0x0] text="Solid" text-key="shading.solid" value="solid" shown="Solid"
-                    option [102 172 0x0] text="Material" text-key="shading.material" value="material" shown="Material"
-                    option [102 172 0x0] text="X-Ray" text-key="shading.xray" value="xray" shown="X-Ray"
-              viewport-3d #view-persp .view .active [334 165 280x75] view="persp"
-                box .view-title [343 172 182x20]
-                  text .name [343 174.5 70x15] text="Perspective" text-key="view.persp" shown="Perspective"
-                  select .view-shading [421 172 104x20] on-change="view.shading" tooltip="Viewport shading (Z)" tooltip-key="tip.shading" value="solid"
-                    select-text [430 175 75x14] part="text" text="Solid" text-key="shading.solid" shown="Solid"
-                    svg .select-arrow [509 176.5 11x11] part="arrow" src="rf-down"
-                    option [421 172 0x0] text="Wireframe" text-key="shading.wire" value="wire" shown="Wireframe"
-                    option [421 172 0x0] text="Solid" text-key="shading.solid" value="solid" shown="Solid"
-                    option [421 172 0x0] text="Material" text-key="shading.material" value="material" shown="Material"
-                    option [421 172 0x0] text="X-Ray" text-key="shading.xray" value="xray" shown="X-Ray"
+          dock-panel #viewport .views [50 86 566x156] header-slot="layout-select" title="Viewport" title-key="panel.viewport"
+            box #views-grid .views-grid .layout-four [52 88 562x152]
+              viewport-3d #view-top .view .slot-1 [52 88 280x75] view="top"
+                box .view-title [61 95 222x20]
+                  select .view-type [61 95 110x20] on-change="view.type" tooltip="Which view this place shows" tooltip-key="tip.view-type" value="top"
+                    select-text [70 98 81x14] part="text" text="Top" text-key="view.top" shown="Top"
+                    svg .select-arrow [155 99.5 11x11] part="arrow" src="rf-down"
+                    option [61 95 0x0] text="Top" text-key="view.top" value="top" shown="Top"
+                    option [61 95 0x0] text="Front" text-key="view.front" value="front" shown="Front"
+                    option [61 95 0x0] text="Right" text-key="view.right" value="right" shown="Right"
+                    option [61 95 0x0] text="Perspective" text-key="view.persp" value="persp" shown="Perspective"
+                  select .view-shading [179 95 104x20] on-change="view.shading" tooltip="Viewport shading (Z)" tooltip-key="tip.shading" value="solid"
+                    select-text [188 98 75x14] part="text" text="Solid" text-key="shading.solid" shown="Solid"
+                    svg .select-arrow [267 99.5 11x11] part="arrow" src="rf-down"
+                    option [179 95 0x0] text="Wireframe" text-key="shading.wire" value="wire" shown="Wireframe"
+                    option [179 95 0x0] text="Solid" text-key="shading.solid" value="solid" shown="Solid"
+                    option [179 95 0x0] text="Material" text-key="shading.material" value="material" shown="Material"
+                    option [179 95 0x0] text="X-Ray" text-key="shading.xray" value="xray" shown="X-Ray"
+              viewport-3d #view-front .view .slot-2 [334 88 280x75] view="front"
+                box .view-title [343 95 222x20]
+                  select .view-type [343 95 110x20] on-change="view.type" tooltip="Which view this place shows" tooltip-key="tip.view-type" value="front"
+                    select-text [352 98 81x14] part="text" text="Front" text-key="view.front" shown="Front"
+                    svg .select-arrow [437 99.5 11x11] part="arrow" src="rf-down"
+                    option [343 95 0x0] text="Top" text-key="view.top" value="top" shown="Top"
+                    option [343 95 0x0] text="Front" text-key="view.front" value="front" shown="Front"
+                    option [343 95 0x0] text="Right" text-key="view.right" value="right" shown="Right"
+                    option [343 95 0x0] text="Perspective" text-key="view.persp" value="persp" shown="Perspective"
+                  select .view-shading [461 95 104x20] on-change="view.shading" tooltip="Viewport shading (Z)" tooltip-key="tip.shading" value="solid"
+                    select-text [470 98 75x14] part="text" text="Solid" text-key="shading.solid" shown="Solid"
+                    svg .select-arrow [549 99.5 11x11] part="arrow" src="rf-down"
+                    option [461 95 0x0] text="Wireframe" text-key="shading.wire" value="wire" shown="Wireframe"
+                    option [461 95 0x0] text="Solid" text-key="shading.solid" value="solid" shown="Solid"
+                    option [461 95 0x0] text="Material" text-key="shading.material" value="material" shown="Material"
+                    option [461 95 0x0] text="X-Ray" text-key="shading.xray" value="xray" shown="X-Ray"
+              viewport-3d #view-right .view .slot-3 [52 165 280x75] view="right"
+                box .view-title [61 172 222x20]
+                  select .view-type [61 172 110x20] on-change="view.type" tooltip="Which view this place shows" tooltip-key="tip.view-type" value="right"
+                    select-text [70 175 81x14] part="text" text="Right" text-key="view.right" shown="Right"
+                    svg .select-arrow [155 176.5 11x11] part="arrow" src="rf-down"
+                    option [61 172 0x0] text="Top" text-key="view.top" value="top" shown="Top"
+                    option [61 172 0x0] text="Front" text-key="view.front" value="front" shown="Front"
+                    option [61 172 0x0] text="Right" text-key="view.right" value="right" shown="Right"
+                    option [61 172 0x0] text="Perspective" text-key="view.persp" value="persp" shown="Perspective"
+                  select .view-shading [179 172 104x20] on-change="view.shading" tooltip="Viewport shading (Z)" tooltip-key="tip.shading" value="solid"
+                    select-text [188 175 75x14] part="text" text="Solid" text-key="shading.solid" shown="Solid"
+                    svg .select-arrow [267 176.5 11x11] part="arrow" src="rf-down"
+                    option [179 172 0x0] text="Wireframe" text-key="shading.wire" value="wire" shown="Wireframe"
+                    option [179 172 0x0] text="Solid" text-key="shading.solid" value="solid" shown="Solid"
+                    option [179 172 0x0] text="Material" text-key="shading.material" value="material" shown="Material"
+                    option [179 172 0x0] text="X-Ray" text-key="shading.xray" value="xray" shown="X-Ray"
+              viewport-3d #view-persp .view .slot-4 .active [334 165 280x75] view="persp"
+                box .view-title [343 172 222x20]
+                  select .view-type [343 172 110x20] on-change="view.type" tooltip="Which view this place shows" tooltip-key="tip.view-type" value="persp"
+                    select-text [352 175 81x14] part="text" text="Perspective" text-key="view.persp" shown="Perspective"
+                    svg .select-arrow [437 176.5 11x11] part="arrow" src="rf-down"
+                    option [343 172 0x0] text="Top" text-key="view.top" value="top" shown="Top"
+                    option [343 172 0x0] text="Front" text-key="view.front" value="front" shown="Front"
+                    option [343 172 0x0] text="Right" text-key="view.right" value="right" shown="Right"
+                    option [343 172 0x0] text="Perspective" text-key="view.persp" value="persp" shown="Perspective"
+                  select .view-shading [461 172 104x20] on-change="view.shading" tooltip="Viewport shading (Z)" tooltip-key="tip.shading" value="solid"
+                    select-text [470 175 75x14] part="text" text="Solid" text-key="shading.solid" shown="Solid"
+                    svg .select-arrow [549 176.5 11x11] part="arrow" src="rf-down"
+                    option [461 172 0x0] text="Wireframe" text-key="shading.wire" value="wire" shown="Wireframe"
+                    option [461 172 0x0] text="Solid" text-key="shading.solid" value="solid" shown="Solid"
+                    option [461 172 0x0] text="Material" text-key="shading.material" value="material" shown="Material"
+                    option [461 172 0x0] text="X-Ray" text-key="shading.xray" value="xray" shown="X-Ray"
         dock-handle [616 64 4x178]
         dock-split #side [620 64 240x178] axis=column flex-basis=320px flex-direction=column flex-grow=0
           dock-area [620 64 240x174] active=0 flex-basis=210px flex-grow=0
@@ -409,40 +473,38 @@ box #root [0 0 860x640]
                         check-box [634 570 14x14] part="box"
                           svg .check-mark [635 571 12x12] part="mark" src="rf-check"
                         check-label [654 569.5 65x15] part="label" text="Subdivision" text-key="mod.subdivision" shown="Subdivision"
-              box .prop-mat [620 600 240x177]
-                box .prop-mat-title [628 607 51x164]
-                  text [628 607 51x164] text="Material" text-key="panel.material" shown="Material"
-                select #prop-material .prop-material [685 607 30x22] on-change="props.material" tooltip="The material of the active object" tooltip-key="tip.prop-material"
-                  select-text [694 610.5 0x15] part="text" text=""
-                  svg .select-arrow [698 612 12x12] part="arrow" src="rf-down"
-                box .prop-maps [721 607 130x164]
-                  box .prop-map [721 607 130x28]
-                    image #prop-thumb-base .prop-thumb [721 607 28x28]
-                    box .prop-map-side [753 614 98x14]
-                      text .prop-map-name [753 614 56x14] text="Base Color" text-key="map.base" shown="Base Color"
-                      text #prop-file-base .prop-map-file [809 614 10x14] text="—"
-                  box .prop-map [721 641 130x28]
-                    image #prop-thumb-metal-rough .prop-thumb [721 641 28x28]
-                    box .prop-map-side [753 648 98x14]
-                      text .prop-map-name [753 648 102x14] text="Metallic-Roughness" text-key="map.metal-rough" shown="Metallic-Roughness"
-                      text #prop-file-metal-rough .prop-map-file [855 648 0x14] text="—"
-                  box .prop-map [721 675 130x28]
-                    image #prop-thumb-normal .prop-thumb [721 675 28x28]
-                    box .prop-map-side [753 682 98x14]
-                      text .prop-map-name [753 682 39x14] text="Normal" text-key="map.normal" shown="Normal"
-                      text #prop-file-normal .prop-map-file [792 682 10x14] text="—"
-                  box .prop-map [721 709 130x28]
-                    image #prop-thumb-occlusion .prop-thumb [721 709 28x28]
-                    box .prop-map-side [753 716 98x14]
-                      text .prop-map-name [753 716 51x14] text="Occlusion" text-key="map.occlusion" shown="Occlusion"
-                      text #prop-file-occlusion .prop-map-file [804 716 10x14] text="—"
-                  box .prop-map [721 743 130x28]
-                    image #prop-thumb-emissive .prop-thumb [721 743 28x28]
-                    box .prop-map-side [753 750 98x14]
-                      text .prop-map-name [753 750 45x14] text="Emissive" text-key="map.emissive" shown="Emissive"
-                      text #prop-file-emissive .prop-map-file [798 750 10x14] text="—"
-                button .button [857 607 71x36] on-click="props.edit-material" tooltip="Show this material in the Materials tab" tooltip-key="tip.prop-edit-material"
-                  text [866 610 53x30] text="Edit in Materials" text-key="props.edit-material" shown="Edit in Materials"
+              box #prop-mat .prop-mat [620 600 240x176]
+                select #prop-material .prop-material [620 606 30x22] on-change="props.material" tooltip="The material of the active object" tooltip-key="tip.prop-material"
+                  select-text [629 609.5 0x15] part="text" text=""
+                  svg .select-arrow [633 611 12x12] part="arrow" src="rf-down"
+                box .prop-maps [656 606 130x164]
+                  box .prop-map [656 606 130x28]
+                    image #prop-thumb-base .prop-thumb [656 606 28x28]
+                    box .prop-map-side [688 613 98x14]
+                      text .prop-map-name [688 613 56x14] text="Base Color" text-key="map.base" shown="Base Color"
+                      text #prop-file-base .prop-map-file [744 613 10x14] text="—"
+                  box .prop-map [656 640 130x28]
+                    image #prop-thumb-metal-rough .prop-thumb [656 640 28x28]
+                    box .prop-map-side [688 647 98x14]
+                      text .prop-map-name [688 647 102x14] text="Metallic-Roughness" text-key="map.metal-rough" shown="Metallic-Roughness"
+                      text #prop-file-metal-rough .prop-map-file [790 647 0x14] text="—"
+                  box .prop-map [656 674 130x28]
+                    image #prop-thumb-normal .prop-thumb [656 674 28x28]
+                    box .prop-map-side [688 681 98x14]
+                      text .prop-map-name [688 681 39x14] text="Normal" text-key="map.normal" shown="Normal"
+                      text #prop-file-normal .prop-map-file [727 681 10x14] text="—"
+                  box .prop-map [656 708 130x28]
+                    image #prop-thumb-occlusion .prop-thumb [656 708 28x28]
+                    box .prop-map-side [688 715 98x14]
+                      text .prop-map-name [688 715 51x14] text="Occlusion" text-key="map.occlusion" shown="Occlusion"
+                      text #prop-file-occlusion .prop-map-file [739 715 10x14] text="—"
+                  box .prop-map [656 742 130x28]
+                    image #prop-thumb-emissive .prop-thumb [656 742 28x28]
+                    box .prop-map-side [688 749 98x14]
+                      text .prop-map-name [688 749 45x14] text="Emissive" text-key="map.emissive" shown="Emissive"
+                      text #prop-file-emissive .prop-map-file [733 749 10x14] text="—"
+                button .button [792 606 71x36] on-click="props.edit-material" tooltip="Show this material in the Materials tab" tooltip-key="tip.prop-edit-material"
+                  text [801 609 53x30] text="Edit in Materials" text-key="props.edit-material" shown="Edit in Materials"
       dock-handle [0 242 860x4] cursor=ns-resize
       dock-area [0 246 860x372] active=0 flex-basis=372px flex-grow=0
         dock-tabs [0 246 860x22] part="tabs"
@@ -539,7 +601,7 @@ box #root [0 0 860x640]
                 toggle-knob [1018 277 12x12] part="knob"
               check-label [1049 268 27x30] part="label" text="Auto Key" text-key="anim.autokey" shown="Auto Key"
           timeline #timeline .tl-plain .tl [0 298 860x320]
-            box #tl-left-248 .tl-left [0 298 420x320]
+            box #tl-left-300 .tl-left [0 298 420x320]
               box .tl-info [0 298 420x30]
                 box .tl-clock [0 299.5 104x27]
                   text .tl-timecode [8 299.5 96x17] text="0:00:00:00"
@@ -587,7 +649,7 @@ box #root [0 0 860x640]
                 box .tl-grow [34 607 378x0]
                 button .tl-text-button [0 596 0x0] on-click="timeline:toggle-modes" tooltip="Show or hide the Mode and Track Matte columns" tooltip-key="timeline.tip.toggle"
                   text [0 596 0x0] text="Toggle Switches / Modes" text-key="timeline.toggle" shown="Toggle Switches / Modes"
-            splitter .tl-split [420 298 3x320] resizes="tl-left-248"
+            splitter .tl-split [420 298 3x320] resizes="tl-left-300"
             box .tl-right [423 298 437x320]
               box .tl-nav [423 298 437x14] on-press="timeline:nav-jump"
                 box .tl-nav-thumb [423 301 437x8] left=0% on-drag="timeline:nav" width=100%
@@ -636,7 +698,7 @@ box #root [0 0 860x640]
                     box .tl-shade .tl-shade-before [423 346 5.1210938x250] width=1.171875%
                     box .tl-shade .tl-shade-after [854.8789 346 5.1210938x250] left=98.828125%
                 box .tl-graph [423 346 0x0] on-click="timeline:graph" on-drag="timeline:graph"
-                  canvas .tl-graph-canvas [423 346 0x0] src="tl248-graph"
+                  canvas .tl-graph-canvas [423 346 0x0] src="tl300-graph"
                   box .tl-graph-labels [423 346 0x0]
                   box .tl-scaled .tl-graph-world [423 346 0x0] left=-0% width=100%
                   box .tl-graph-tools [423 346 0x0]

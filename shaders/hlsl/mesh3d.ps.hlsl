@@ -4,8 +4,8 @@
 //
 // Compiled plain, or with TEXTURED for draws with a base color texture
 // (`Draw3d::texture`): the color is then multiplied with the texel.
-// rf-d3d12 does not use the TEXTURED variant yet (it draws such a mesh
-// without its texture); scripts/check_hlsl_on_vulkan.sh runs it on Vulkan.
+// scripts/check_hlsl_on_vulkan.sh runs both on Vulkan. Draws with a
+// material use mesh3d.material.ps.hlsl (made by rf-shadergen).
 //
 // This is shaders/mesh3d.frag, translated by hand. Keep the two in sync.
 //
@@ -29,8 +29,8 @@ SamplerState base_sampler : register(s0);
 
 // The output of mesh3d.vs.hlsl: the same list in the same order.
 struct PsIn {
-    float4 v_color : COLOR0; // straight alpha
-    float2 v_uv : TEXCOORD0;
+    float4 v_color : COLOR; // straight alpha
+    float2 v_uv : UV;
     float4 position : SV_Position;
 };
 

@@ -226,6 +226,7 @@ dependencies = [
  "rf-app-kit",
  "rf-bundle",
  "rf-complete",
+ "rf-contract",
  "rf-image",
  "rf-lsp",
  "rf-net",
@@ -258,6 +259,13 @@ dependencies = [
  "rf-markup",
  "rf-testkit",
  "rf-widgets",
+]
+
+[[package]]
+name = "rf-contract"
+version = "0.1.0"
+dependencies = [
+ "renderfi",
 ]
 
 [[package]]
@@ -557,6 +565,7 @@ name = "rf-testkit"
 version = "0.1.0"
 dependencies = [
  "renderfi",
+ "rf-contract",
  "rf-layout",
  "rf-render",
  "rf-util",

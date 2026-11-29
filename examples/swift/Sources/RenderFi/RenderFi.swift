@@ -120,6 +120,14 @@ public enum StructureType: Int32 {
     case functionInfo = 66
     case textProviderInfo = 67
     case imageProviderInfo = 68
+    case scriptQuery = 69
+    case scriptAnswer = 70
+    case scriptCompileInfo = 71
+    case scriptArtifact = 72
+    case codeEditorScriptInfo = 73
+    case compileScriptsInfo = 74
+    case widgetCheckInfo = 75
+    case widgetProblem = 76
     /// The C value, for the C functions.
     public var c: RfStructureType { RfStructureType(rawValue: .init(truncatingIfNeeded: rawValue)) }
     /// The Swift value of a C value; nil for a value this version does not know.
@@ -1192,6 +1200,95 @@ public enum Severity: Int32 {
     public init?(_ c: RfSeverity) { self.init(rawValue: Int32(truncatingIfNeeded: c.rawValue)) }
 }
 
+/// When a script section runs, in the words of the web.
+public enum ScriptTiming: Int32 {
+    /// A plain <script>: built and started before the markup around it is built.
+    case now = 0
+    /// <script defer>: a host with a compile stage builds it on a worker thread while the markup shows. It starts when it is built and its markup is built, after the defer sections before it in the same document or component. Actions for it wait until it runs. A host without compile starts it right after its markup is built.
+    case `defer` = 1
+    /// <script async>: like defer, but it starts as soon as it is built, in any order.
+    case async = 2
+    /// The C value, for the C functions.
+    public var c: RfScriptTiming { RfScriptTiming(rawValue: .init(truncatingIfNeeded: rawValue)) }
+    /// The Swift value of a C value; nil for a value this version does not know.
+    public init?(_ c: RfScriptTiming) { self.init(rawValue: Int32(truncatingIfNeeded: c.rawValue)) }
+}
+
+/// What a completion item of a script host is: its icon in the list.
+public enum ScriptItemKind: Int32 {
+    case text = 0
+    case keyword = 1
+    case function = 2
+    case method = 3
+    case field = 4
+    case property = 5
+    case variable = 6
+    case type = 7
+    case interface = 8
+    case `enum` = 9
+    case enumMember = 10
+    case constant = 11
+    case namespace = 12
+    /// A piece of code to put in: a method skeleton, a template.
+    case snippet = 13
+    /// The C value, for the C functions.
+    public var c: RfScriptItemKind { RfScriptItemKind(rawValue: .init(truncatingIfNeeded: rawValue)) }
+    /// The Swift value of a C value; nil for a value this version does not know.
+    public init?(_ c: RfScriptItemKind) { self.init(rawValue: Int32(truncatingIfNeeded: c.rawValue)) }
+}
+
+/// What an RfScriptAnswer gives.
+public enum ScriptAnswerKind: Int32 {
+    /// One item of a completion list: call rfAnswerScriptQuery once per item.
+    case item = 0
+    /// The doc of the thing at the place.
+    case hover = 1
+    /// The signature of the call around the place.
+    case signature = 2
+    /// The C value, for the C functions.
+    public var c: RfScriptAnswerKind { RfScriptAnswerKind(rawValue: .init(truncatingIfNeeded: rawValue)) }
+    /// The Swift value of a C value; nil for a value this version does not know.
+    public init?(_ c: RfScriptAnswerKind) { self.init(rawValue: Int32(truncatingIfNeeded: c.rawValue)) }
+}
+
+/// What a compile callback is asked to do.
+public enum ScriptCompileMode: Int32 {
+    /// Build the text into an artifact, and give its bytes for the cache when it can.
+    case source = 0
+    /// Make the artifact from bytes that an earlier build gave (pCached). Return a negative code when they do not fit: the text is then built from source.
+    case cached = 1
+    /// The C value, for the C functions.
+    public var c: RfScriptCompileMode { RfScriptCompileMode(rawValue: .init(truncatingIfNeeded: rawValue)) }
+    /// The Swift value of a C value; nil for a value this version does not know.
+    public init?(_ c: RfScriptCompileMode) { self.init(rawValue: Int32(truncatingIfNeeded: c.rawValue)) }
+}
+
+/// A rule of the checklist of native widgets (rfCheckNativeWidgets).
+public enum WidgetRule: Int32 {
+    /// The node, or a part it describes in the access callback, has a role and a name.
+    case screenReader = 0
+    /// A widget that takes the focus is reached by Tab.
+    case tab = 1
+    /// Tab and Shift+Tab leave the widget again: it does not use the Tab key.
+    case tabOut = 2
+    /// With the focus from the keyboard the widget looks different (rfWidgetPaintFocusRing, or a :focus-visible rule).
+    case focusRing = 3
+    /// With disabled, inert and pointer-events: none no input reaches the widget, no action comes out and nothing reaches the clipboard; the cursor of CSS shows; screen readers hear disabled.
+    case disabled = 4
+    /// A widget that user-select selects is not selected without it, and is with it.
+    case userSelect = 5
+    /// Copy gives what the widget offers, and nothing when it offers nothing.
+    case copy = 6
+    /// The cursor the widget asks for is a CSS cursor keyword.
+    case cursor = 7
+    /// Not a rule: the check could not run (the type is not registered, its markup does not load, it has no size).
+    case none = 8
+    /// The C value, for the C functions.
+    public var c: RfWidgetRule { RfWidgetRule(rawValue: .init(truncatingIfNeeded: rawValue)) }
+    /// The Swift value of a C value; nil for a value this version does not know.
+    public init?(_ c: RfWidgetRule) { self.init(rawValue: Int32(truncatingIfNeeded: c.rawValue)) }
+}
+
 /// Options of rfLoadPlugins.
 public struct PluginLoadFlags: OptionSet {
     public let rawValue: UInt32
@@ -1970,6 +2067,33 @@ public struct ScriptDiagnostic {
         self.column = column
         self.node = node
         self.message = message
+    }
+}
+
+/// What rfCompileScripts builds ahead of time. (the Swift form of RfCompileScriptsInfo: sType is set by the functions that take it)
+public struct CompileScriptsInfo {
+    public var pNext: UnsafeRawPointer?
+    /// The folder the artifacts are written to, as KEY.rfsc files. The bundle tool packs them under rf-script-cache/ (SCRIPT_CACHE_FOLDER).
+    public var outputDirectory: String
+
+    public init(pNext: UnsafeRawPointer? = nil, outputDirectory: String = "") {
+        self.pNext = pNext
+        self.outputDirectory = outputDirectory
+    }
+}
+
+/// The script code a code editor shows, for rfCodeEditorAttachScript. (the Swift form of RfCodeEditorScriptInfo: sType is set by the functions that take it)
+public struct CodeEditorScriptInfo {
+    public var pNext: UnsafeRawPointer?
+    /// A script section, or 0.
+    public var script: RfScript
+    /// Or a script file of a host: its extension picks the host (RfScriptHostInfo.extensions). The host gets the path as it is.
+    public var file: String
+
+    public init(pNext: UnsafeRawPointer? = nil, script: RfScript = 0, file: String = "") {
+        self.pNext = pNext
+        self.script = script
+        self.file = file
     }
 }
 
@@ -3359,6 +3483,14 @@ public final class Context {
         return pDiagnostic_
     }
 
+    /// Inside a complete, hover or signature callback of a script host: give an answer to its question. RF_ERROR_INVALID_ARGUMENT outside such a callback, or when the kind of the answer is not the kind of the question.
+    @discardableResult public func answerScriptQuery(_ pAnswer: RfScriptAnswer) throws -> Int32 {
+        var pAnswer_ = pAnswer
+        pAnswer_.sType = RF_STRUCTURE_TYPE_SCRIPT_ANSWER
+        let res__ = try check(rfAnswerScriptQuery(handle, &pAnswer_), "rfAnswerScriptQuery")
+        return res__
+    }
+
     /// Register the host of the script sections of some MIME types. Do it before markup with such sections is loaded: a <script> whose type has no host is a load error that names the type. Each section gets an owner of its own (RfScriptInfo.owner), current during the host's callbacks, so unloading a document or a component removes what its script registered. RF_ERROR_INVALID_ARGUMENT when a type has a host already or load, unload or reload is NULL.
     @discardableResult public func registerScriptHost(_ pInfo: RfScriptHostInfo) throws -> Int32 {
         var pInfo_ = pInfo
@@ -3423,6 +3555,46 @@ public final class Context {
         _ = try check(rfGetScriptDiagnostics(handle, script, &pCount_, nil), "rfGetScriptDiagnostics")
         var buf__ = [RfScriptDiagnostic](repeating: RfScriptDiagnostic(), count: Int(pCount_))
         let res__ = try check(rfGetScriptDiagnostics(handle, script, &pCount_, &buf__), "rfGetScriptDiagnostics")
+        _ = res__
+        return Array(buf__.prefix(Int(pCount_)))
+    }
+
+    /// Keep the artifacts of script hosts with a compile stage in this folder too (made when the first one is written), so that the next start of the app takes them from there and compiles nothing. Empty: in memory only.
+    @discardableResult public func setScriptCacheDirectory(_ path: String) throws -> Int32 {
+        let path_ = Array(path.utf8CString)
+        let res__ = try check(rfSetScriptCacheDirectory(handle, path_, path_.count - 1), "rfSetScriptCacheDirectory")
+        return res__
+    }
+
+    // rfCompileScripts: not wrapped by the rules, call the C function.
+    /// Let the script host of the code a code editor shows answer the editor's requests: the completion list, the doc beside it and on hover, and signature help come from its complete, hover and signature callbacks. rfCodeEditorNextEvent answers the requests before it gives the events to the app. A script of 0 and an empty file detach the editor. RF_EMPTY when no host takes the code.
+    @discardableResult public func codeEditorAttachScript(_ node: Node, _ pInfo: CodeEditorScriptInfo) throws -> Int32 {
+        var pInfo_ = RfCodeEditorScriptInfo()
+        pInfo_.pNext = pInfo.pNext
+        pInfo_.script = pInfo.script
+        let pInfo_file_ = copyString(pInfo.file)
+        defer { pInfo_file_.0.deallocate() }
+        pInfo_.file = UnsafePointer(pInfo_file_.0)
+        pInfo_.fileLength = pInfo_file_.1
+        pInfo_.sType = RF_STRUCTURE_TYPE_CODE_EDITOR_SCRIPT_INFO
+        let res__ = try check(rfCodeEditorAttachScript(handle, node.handle, &pInfo_), "rfCodeEditorAttachScript")
+        return res__
+    }
+
+    /// Serve the context as a language server on stdin and stdout until the client sends exit: completion, hover docs and colors for RFML markup and CSS from the context's registry, stylesheets and assets, and for the script files of the hosts' extensions the answers of the script hosts. What an app runs when an editor starts it with --language-server, so the editor completes against the running app. RF_SUCCESS when the client sent shutdown before exit, RF_ERROR_IO when the stream broke or ended.
+    @discardableResult public func runLanguageServer() throws -> Int32 {
+        let res__ = try check(rfRunLanguageServer(handle), "rfRunLanguageServer")
+        return res__
+    }
+
+    /// Run native widget types through the checklist of the engine's rules (RfWidgetRule), as the Rust tests do with rf_testkit::check_native_widgets. Each check makes a new context with the default fonts, lets setup register the types in it, shows the widget as <type id="w" style="width: 240; height: 120"/> and drives it with input; it takes a while, so run it after a change, not in every frame. Two-call idiom: the first call (pProblems NULL) runs the checks and keeps the problems, the next one copies them. A count of 0: every type keeps every rule.
+    public func checkNativeWidgets(_ pInfo: RfWidgetCheckInfo) throws -> [RfWidgetProblem] {
+        var pInfo_ = pInfo
+        pInfo_.sType = RF_STRUCTURE_TYPE_WIDGET_CHECK_INFO
+        var pCount_: UInt32 = 0
+        _ = try check(rfCheckNativeWidgets(handle, &pInfo_, &pCount_, nil), "rfCheckNativeWidgets")
+        var buf__ = [RfWidgetProblem](repeating: RfWidgetProblem(), count: Int(pCount_))
+        let res__ = try check(rfCheckNativeWidgets(handle, &pInfo_, &pCount_, &buf__), "rfCheckNativeWidgets")
         _ = res__
         return Array(buf__.prefix(Int(pCount_)))
     }

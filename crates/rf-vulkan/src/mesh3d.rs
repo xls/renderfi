@@ -31,6 +31,11 @@
 //!   textures like the base color textures, uploaded once per `Arc`.
 //! - A texture is read as it says (`Texture3d::wrap`, `nearest`): there is
 //!   one sampler for each way, made when first needed.
+//! - Textures and materials are shared by all targets, so by all 3D views:
+//!   a picture is uploaded once.
+//! - When a texture or a material cannot be made (too large, out of
+//!   memory), a warning goes to stderr once and the draw is drawn without
+//!   it: in its plain color.
 //!
 //! The shaders are `shaders/mesh3d.vert` (also compiled with `MATERIAL`),
 //! `shaders/mesh3d.frag` (also compiled with `TEXTURED`) and
@@ -39,7 +44,7 @@
 use crate::gpu::{COLOR_LAYERS, Error, Gpu, HostBuffer, Image, check};
 use crate::targets::{TARGET_FORMAT, TargetPass};
 use crate::vk::*;
-use rf_render::gpu::{FRAMES_IN_FLIGHT, MESH_VERTEX_SIZE, MaterialCache, MaterialUniforms, MeshCache, MeshPush, TextureCache, as_bytes, premultiplied_rgba};
+use rf_render::gpu::{FRAMES_IN_FLIGHT, MESH_VERTEX_SIZE, MaterialCache, MaterialUniforms, MeshCache, MeshPush, SAMPLER_KINDS, TextureCache, as_bytes, premultiplied_rgba, sampler_kind, white_texture};
 use rf_render::scene3d::{Cull, MATERIAL_MAPS, Material3d, Scene3d, Texture3d, Wrap};
 use std::ffi::c_void;
 use std::ptr::null;
@@ -60,15 +65,6 @@ const SAMPLES: [VkFlags; 2] = [VK_SAMPLE_COUNT_4_BIT, VK_SAMPLE_COUNT_1_BIT];
 
 /// The stages that read the push constants in the pipeline of materials.
 const MATERIAL_PUSH_STAGES: VkFlags = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;
-
-/// How many ways there are to read a texture: three wraps for u, three
-/// for v, smooth or nearest.
-const SAMPLER_KINDS: usize = 18;
-
-/// Which sampler reads `texture`: a number below [`SAMPLER_KINDS`].
-fn sampler_kind(texture: &Texture3d) -> usize {
-    texture.wrap[0] as usize * 6 + texture.wrap[1] as usize * 2 + texture.nearest as usize
-}
 
 /// Which entry of [`SAMPLES`] a scene uses.
 pub fn sample_class(scene: &Scene3d) -> usize {
@@ -154,6 +150,8 @@ pub struct Mesh3d {
     samplers: [VkSampler; SAMPLER_KINDS],
     materials_pipeline: Option<Materials>,
     materials: MaterialCache<Material>,
+    /// A texture or material could not be made: the warning was given.
+    warned: bool,
 }
 
 impl Mesh3d {
@@ -173,6 +171,7 @@ impl Mesh3d {
             samplers: [VK_NULL_HANDLE; SAMPLER_KINDS],
             materials_pipeline: None,
             materials: MaterialCache::default(),
+            warned: false,
         };
         match m.init(gpu) {
             Ok(()) => Ok(m),
@@ -280,7 +279,7 @@ impl Mesh3d {
                 set_layout: VK_NULL_HANDLE,
                 layout: VK_NULL_HANDLE,
                 pipelines: [VK_NULL_HANDLE; 2],
-                white: Arc::new(Texture3d::new(1, 1, vec![0xFFFF_FFFF])),
+                white: white_texture(),
             });
             Self::shader(gpu, MATERIAL_VERTEX_SPIRV, &mut m.vertex_shader)?;
             Self::shader(gpu, MATERIAL_FRAGMENT_SPIRV, &mut m.fragment_shader)?;
@@ -428,29 +427,41 @@ impl Mesh3d {
 
     /// Before the pass of a scene begins: make the pipelines, textures and
     /// materials of its draws, and record the copies of new texels into
-    /// their images. (A copy cannot be recorded inside a pass.)
-    fn prepare_draws(&mut self, gpu: &Gpu, cmd: VkCommandBuffer, scene: &Scene3d) -> Result<(), Error> {
-        let class = sample_class(scene);
+    /// their images. (A copy cannot be recorded inside a pass.) A draw whose
+    /// texture or material cannot be made is drawn without it (`draw`
+    /// finds none), and a warning goes to stderr once.
+    fn prepare_draws(&mut self, gpu: &Gpu, cmd: VkCommandBuffer, scene: &Scene3d) {
         for d in scene.draws.iter().filter(|d| d.index_count() > 0) {
-            if let Some(material) = d.material() {
-                self.material_pipeline(gpu, class)?;
-                let materials = self.materials_pipeline.as_ref().expect("made with the pipeline");
-                let (white, set_layout) = (materials.white.clone(), materials.set_layout);
-                // the maps, white where the material has none
-                let mut maps = [(VK_NULL_HANDLE, VK_NULL_HANDLE); MATERIAL_MAPS];
-                for (slot, map) in maps.iter_mut().zip(material.maps()) {
-                    let index = self.upload_texture(gpu, cmd, map.unwrap_or(&white))?;
-                    let t = self.textures.value(index);
-                    *slot = (t.image.map_or(VK_NULL_HANDLE, |image| image.view), t.sampler);
-                }
-                self.materials.get(material, (), || Self::create_material(gpu, set_layout, material, &maps))?;
-            } else if let Some(texture) = d.base_texture() {
-                self.textured_pipeline(gpu, class)?;
-                let index = self.upload_texture(gpu, cmd, texture)?;
-                let textured = self.textured.as_ref().expect("made with the pipeline");
-                if let Some(t) = self.textures.values_mut().nth(index) {
-                    Self::create_texture_set(gpu, textured, t)?;
-                }
+            if let Err(e) = self.prepare_draw(gpu, cmd, scene, d)
+                && !self.warned
+            {
+                self.warned = true;
+                eprintln!("[vulkan] a 3D draw's texture or material cannot be made ({e}); it is drawn in its plain color");
+            }
+        }
+    }
+
+    /// What `prepare_draws` does for one draw.
+    fn prepare_draw(&mut self, gpu: &Gpu, cmd: VkCommandBuffer, scene: &Scene3d, d: &rf_render::scene3d::Draw3d) -> Result<(), Error> {
+        let class = sample_class(scene);
+        if let Some(material) = d.material() {
+            self.material_pipeline(gpu, class)?;
+            let materials = self.materials_pipeline.as_ref().expect("made with the pipeline");
+            let (white, set_layout) = (materials.white.clone(), materials.set_layout);
+            // the maps, white where the material has none
+            let mut maps = [(VK_NULL_HANDLE, VK_NULL_HANDLE); MATERIAL_MAPS];
+            for (slot, map) in maps.iter_mut().zip(material.maps()) {
+                let index = self.upload_texture(gpu, cmd, map.unwrap_or(&white))?;
+                let t = self.textures.value(index);
+                *slot = (t.image.map_or(VK_NULL_HANDLE, |image| image.view), t.sampler);
+            }
+            self.materials.get(material, (), || Self::create_material(gpu, set_layout, material, &maps))?;
+        } else if let Some(texture) = d.base_texture() {
+            self.textured_pipeline(gpu, class)?;
+            let index = self.upload_texture(gpu, cmd, texture)?;
+            let textured = self.textured.as_ref().expect("made with the pipeline");
+            if let Some(t) = self.textures.values_mut().nth(index) {
+                Self::create_texture_set(gpu, textured, t)?;
             }
         }
         Ok(())
@@ -586,7 +597,7 @@ impl Mesh3d {
         let f = &gpu.fns;
         let cmd = pass.command_buffer;
         let class = sample_class(scene);
-        self.prepare_draws(gpu, cmd, scene)?;
+        self.prepare_draws(gpu, cmd, scene);
         let images = &mut self.images[class];
         let Some(depth) = images.depth else { return Ok(()) };
         assert!(pass.width <= images.size.0 && pass.height <= images.size.1, "Mesh3d::prepare was not called for this size");
@@ -655,13 +666,13 @@ impl Mesh3d {
             let plain = (self.pipelines[class], self.layout, VK_NULL_HANDLE, VK_SHADER_STAGE_VERTEX_BIT);
             let (pipeline, layout, set, push_stages) = if let Some(material) = d.material() {
                 match (&self.materials_pipeline, self.materials.get(material, (), || Err(()))) {
-                    (Some(m), Ok(index)) => (m.pipelines[class], m.layout, self.materials.value(index).set, MATERIAL_PUSH_STAGES),
+                    (Some(m), Ok(index)) if m.pipelines[class] != VK_NULL_HANDLE => (m.pipelines[class], m.layout, self.materials.value(index).set, MATERIAL_PUSH_STAGES),
                     _ => plain,
                 }
             } else {
                 match (d.base_texture(), &self.textured) {
                     (Some(texture), Some(textured)) => match self.textures.get(texture, (), || Err(())) {
-                        Ok(index) if self.textures.value(index).set != VK_NULL_HANDLE => (textured.pipelines[class], textured.layout, self.textures.value(index).set, VK_SHADER_STAGE_VERTEX_BIT),
+                        Ok(index) if self.textures.value(index).set != VK_NULL_HANDLE && textured.pipelines[class] != VK_NULL_HANDLE => (textured.pipelines[class], textured.layout, self.textures.value(index).set, VK_SHADER_STAGE_VERTEX_BIT),
                         _ => plain,
                     },
                     _ => plain,

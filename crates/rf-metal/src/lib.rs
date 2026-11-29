@@ -206,6 +206,7 @@ impl MetalDevice {
         let library = shaders::library(&self.gpu, which)?;
         let info = PipelineInfo {
             library: &library,
+            fragment_library: None,
             vertex: "ui_vertex",
             fragment: "ui_fragment",
             format,

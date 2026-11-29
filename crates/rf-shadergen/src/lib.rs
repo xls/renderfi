@@ -1,7 +1,8 @@
-//! rf-shadergen makes the HLSL, MSL and WGSL UI shaders from the GLSL ones.
+//! rf-shadergen makes the HLSL, MSL and WGSL shaders from the GLSL ones.
 //!
 //! The UI shader is written once, in GLSL: `shaders/ui.vert` and
-//! `shaders/ui.frag`. glslc compiles them to SPIR-V for Vulkan
+//! `shaders/ui.frag`. So is the pixel shader of 3D materials:
+//! `shaders/mesh3d.material.frag`. glslc compiles them to SPIR-V for Vulkan
 //! (`scripts/compile_shaders.sh`). This crate translates them to the
 //! other languages and writes the files the other backends load:
 //!
@@ -10,6 +11,12 @@
 //! | `shaders/hlsl/ui.vs.hlsl`, `ui.ps.hlsl` | rf-d3d12 |
 //! | `shaders/msl/ui.metal` (both stages) | rf-metal |
 //! | `shaders/wgsl/ui.vert.wgsl`, `ui.frag.wgsl` | rf-webgpu |
+//! | `shaders/hlsl/mesh3d.material.ps.hlsl` | rf-d3d12 |
+//! | `shaders/msl/mesh3d.material.metal` | rf-metal |
+//! | `shaders/wgsl/mesh3d.material.frag.wgsl` | none yet (rf-webgpu has no 3D pipeline) |
+//!
+//! The other 3D shaders (`mesh3d.vert`, `mesh3d.frag`) are still
+//! translated by hand: they use matrices and arrays.
 //!
 //! `cargo run -p rf-shadergen` writes them; `-- --check` only says whether
 //! they are current (exit code 1 when not), and so does
@@ -28,13 +35,14 @@
 //!
 //! # The GLSL it reads
 //!
-//! A part of GLSL 4.50, the part the UI shader needs:
+//! A part of GLSL 4.50, the part these shaders need:
 //!
 //! - Types: `bool int uint float`, their vectors, structs, `sampler2D`.
 //!   No matrices, arrays only as the array of a storage buffer.
 //! - Declarations: constants (a number), structs, global variables of the
-//!   invocation, a push constant block, readonly std430 buffers of structs,
-//!   `sampler2D` uniforms, `in` and `out` variables with a location
+//!   invocation, a push constant block, uniform blocks (`layout(set,
+//!   binding) uniform Block { ... } name;`), readonly std430 buffers of
+//!   structs, `sampler2D` uniforms, `in` and `out` variables with a location
 //!   (`flat` or not; outputs may have an `index` for dual-source
 //!   blending), functions (no overloads, no recursion; parameters may be
 //!   `out`).
@@ -44,8 +52,11 @@
 //! - `#ifdef NAME` / `#ifndef NAME` / `#endif` around whole declarations or
 //!   whole statements, and `#define NAME`.
 //! - Built-in functions: see `check::builtin_type`. Textures are read with
-//!   `texelFetch` (any texture) and `textureLod` / `textureGrad` (only a
-//!   texture declared at the top: it gets the linear sampler).
+//!   `texelFetch` (any texture), `textureLod` / `textureGrad` (only a
+//!   texture declared at the top: it gets the linear sampler) and
+//!   `texture` (only a texture declared at the top: it gets a sampler of
+//!   its own, `<name>_sampler`, which the app sets up like Vulkan's combined
+//!   image sampler). `dFdx`, `dFdy` and `gl_FrontFacing` are known too.
 //! - Comments: `//` only, on their own line or at the end of a line.
 //!
 //! Rules that keep the translation simple and exact:
@@ -69,8 +80,13 @@
 //!   `#ifdef`, as in GLSL. Inputs and outputs are structs with semantics
 //!   made from the names (`v_clip_bounds` is `CLIPBOUNDS`). The fragment
 //!   inputs are copied into static globals, so functions read them as in
-//!   GLSL. Registers: `t<set>` for buffers and textures, `b0` for the push
-//!   constants, `s0` for the linear sampler. `mix` is `lerp`. A vector made
+//!   GLSL. Registers: `t<set>` for buffers and textures (or the number
+//!   `Config::hlsl_registers` gives), `b0` for the push constants, `s0`
+//!   for the linear sampler; a texture read with `texture()` has its
+//!   sampler in the `s` register of its number. A uniform block is a
+//!   struct inside a `cbuffer`, so it is read as `name.field` as in GLSL;
+//!   the fields of the push constants are globals, so no local may have
+//!   one of their names. `mix` is `lerp`. A vector made
 //!   from one number names every part (`float3(x, x, x)`): Microsoft's
 //!   compiler rejects `float3(x)`. Vector `==` / `!=` become `all` / `any`.
 //!   Lines in `#ifdef VULKAN_CHECK` are for
@@ -83,7 +99,8 @@
 //!   functions it calls) as parameters: the varyings (`Varyings in`), the
 //!   textures, the buffers, the push constants (`constant Push& push`), and
 //!   the invocation's globals by reference (`thread float4& inverse`).
-//!   `out` parameters are references too.
+//!   `out` parameters are references too. A `vec3` in a uniform block is
+//!   a `packed_float3`, so the block has the bytes of GLSL's.
 //! - WGSL (WebGPU): no preprocessor, so the parts of the variants
 //!   TRANSFORMS and EFFECTS sit between `// #ifdef X` and `// #endif`
 //!   lines that rf-webgpu cuts (`rf_webgpu::shaders::variant`). Parts for
@@ -137,6 +154,30 @@ struct Instance {
         // format unorm8x4-bgra yet
         wgsl_bgra: &["in_color0", "in_color1", "in_border"],
         wgsl_variants: &["TRANSFORMS", "EFFECTS"],
+        hlsl_registers: &[],
+        wgsl_sampler_shift: 0,
+    }
+}
+
+/// The interface of the 3D material pixel shader (shaders/mesh3d.material.frag)
+/// that the GLSL does not say.
+///
+/// - HLSL: the push constants are b0 (root constants), the material is b1,
+///   the five maps are t0 to t4 with their samplers s0 to s4.
+/// - MSL: buffer 0 is the push constants, buffer 1 the material; the maps
+///   are textures 0 to 4 with samplers 0 to 4.
+/// - WGSL: the material and the maps are group 0 (bindings 0 to 5), the
+///   samplers of the maps bindings 6 to 10, the push constants group 1.
+pub fn material_config() -> Config {
+    Config {
+        msl_instance: "",
+        msl_inputs: &[],
+        msl_buffers: &[("push", 0), ("material", 1)],
+        wgsl_push: (1, 0),
+        wgsl_bgra: &[],
+        wgsl_variants: &[],
+        hlsl_registers: &[("material", 1), ("base_map", 0), ("metallic_roughness_map", 1), ("normal_map", 2), ("occlusion_map", 3), ("emissive_map", 4)],
+        wgsl_sampler_shift: 5,
     }
 }
 
@@ -165,7 +206,7 @@ fn declared_names(m: &Module) -> Vec<String> {
                 names.push(name.clone());
                 names.extend(fields.iter().map(|f| f.name.clone()));
             }
-            ItemKind::Push { block, name, fields } => {
+            ItemKind::Push { block, name, fields } | ItemKind::Uniform { block, name, fields, .. } => {
                 names.push(block.clone());
                 names.push(name.clone());
                 names.extend(fields.iter().map(|f| f.name.clone()));
@@ -192,6 +233,22 @@ fn declared_names(m: &Module) -> Vec<String> {
 }
 
 fn check_names(c: &Checked, t: Target) -> Result<(), String> {
+    if t == Target::Hlsl {
+        // the fields of the push constants are globals in HLSL: a local or a
+        // parameter of the same name would hide them
+        let push: Vec<&str> = c.module.flat_items().into_iter().filter_map(|(item, _)| if let ItemKind::Push { fields, .. } = &item.kind { Some(fields) } else { None }).flatten().map(|f| f.name.as_str()).collect();
+        for (name, _, params, body) in c.module.functions() {
+            let mut locals: Vec<String> = params.iter().map(|p| p.name.clone()).collect();
+            walk_stmts(&body.stmts, &mut |s| {
+                if let StmtKind::Decl { name, .. } = &s.kind {
+                    locals.push(name.clone());
+                }
+            });
+            if let Some(l) = locals.iter().find(|l| push.contains(&l.as_str())) {
+                return Err(format!("{}: in {name}: `{l}` is a field of the push constants, a global in HLSL: use another name", c.module.path));
+            }
+        }
+    }
     for name in declared_names(&c.module) {
         if reserved(t).contains(&name.as_str()) {
             return Err(format!("{}: the name `{name}` cannot be used: {t:?} reserves it (or the generated code uses it)", c.module.path));
@@ -283,9 +340,9 @@ const WGSL_FRAGMENT_NOTES: &str = "\
 // tell the layout of the screen's stripes. rf-webgpu never asks for LCD text.
 ";
 
-fn emit_one(t: Target, c: &Checked, cfg: &Config) -> Result<String, String> {
+fn emit_one(t: Target, c: &Checked, cfg: &Config, stem: &str) -> Result<String, String> {
     check_names(c, t)?;
-    let mut e = Emitter::new(t, c, cfg, "ui");
+    let mut e = Emitter::new(t, c, cfg, stem);
     e.module().map_err(|err| format!("{} ({t:?}): {err}", c.module.path))?;
     Ok(e.out.text.replace(emit::KEEP, ""))
 }
@@ -313,7 +370,7 @@ pub fn generate(root: &Path) -> Result<Vec<(String, String)>, String> {
         text.push_str("//\n");
         head(&mut text, &c.module);
         text.push('\n');
-        text.push_str(&emit_one(Target::Hlsl, c, &cfg)?);
+        text.push_str(&emit_one(Target::Hlsl, c, &cfg, "ui")?);
         files.push((path.to_string(), text));
     }
 
@@ -350,11 +407,68 @@ pub fn generate(root: &Path) -> Result<Vec<(String, String)>, String> {
         text.push_str("//\n");
         head(&mut text, &c.module);
         text.push('\n');
-        text.push_str(&emit_one(Target::Wgsl, c, &cfg)?);
+        text.push_str(&emit_one(Target::Wgsl, c, &cfg, "ui")?);
         files.push((path.to_string(), text));
+    }
+
+    // the pixel shader of 3D materials, in all three languages
+    let material = read("shaders/mesh3d.material.frag", Stage::Fragment)?;
+    let cfg = material_config();
+    {
+        let mut text = generated_header(&[&material.module.path], "The pixel shader of 3D materials for Direct3D 12 (rf-d3d12).");
+        text.push_str(&hlsl_table(&material));
+        text.push_str(MATERIAL_HLSL_NOTES);
+        text.push_str("//\n");
+        head(&mut text, &material.module);
+        text.push('\n');
+        text.push_str(&emit_one(Target::Hlsl, &material, &cfg, "mesh3d_material")?);
+        files.push(("shaders/hlsl/mesh3d.material.ps.hlsl".to_string(), text));
+    }
+    {
+        let mut text = generated_header(&[&material.module.path], "The pixel shader of 3D materials for Metal (rf-metal): entry point mesh3d_material_fragment.");
+        text.push_str("//\n");
+        text.push_str(MATERIAL_MSL_NOTES);
+        text.push_str("//\n");
+        head(&mut text, &material.module);
+        text.push_str("\n#include <metal_stdlib>\nusing namespace metal;\n\n");
+        text.push_str(&emit_one(Target::Msl, &material, &cfg, "mesh3d_material")?);
+        files.push(("shaders/msl/mesh3d.material.metal".to_string(), text));
+    }
+    {
+        let mut text = generated_header(&[&material.module.path], "The pixel shader of 3D materials for WebGPU.");
+        text.push_str("//\n");
+        text.push_str(MATERIAL_WGSL_NOTES);
+        text.push_str("//\n");
+        head(&mut text, &material.module);
+        text.push('\n');
+        text.push_str(&emit_one(Target::Wgsl, &material, &cfg, "mesh3d_material")?);
+        files.push(("shaders/wgsl/mesh3d.material.frag.wgsl".to_string(), text));
     }
     Ok(files)
 }
+
+const MATERIAL_HLSL_NOTES: &str = "\
+// Registers: b0 = the push constants (root constants of mesh3d.vs.hlsl),
+// b1 = the material, t0 to t4 = the maps, s0 to s4 = their samplers.
+// The vertex shader is shaders/hlsl/mesh3d.vs.hlsl compiled with MATERIAL.
+//
+// The lines inside `#ifdef VULKAN_CHECK` are for
+// scripts/check_hlsl_on_vulkan.sh only: it compiles this file for Vulkan to
+// test it on a Linux machine. Direct3D never sees them.
+";
+
+const MATERIAL_MSL_NOTES: &str = "\
+// Buffers: 0 = the push constants, 1 = the material. Textures 0 to 4 are
+// the maps, samplers 0 to 4 their samplers. The vertex function is
+// mesh3d_vertex_material in shaders/msl/mesh3d.metal: its output struct
+// has the members of `Varyings` (Metal links them by name).
+";
+
+const MATERIAL_WGSL_NOTES: &str = "\
+// Group 0: the material (binding 0), the maps (bindings 1 to 5) and their
+// samplers (bindings 6 to 10). Group 1: the push constants (binding 0).
+// rf-webgpu has no 3D pipeline yet: nothing loads this file so far.
+";
 
 /// The files of `generate` whose checked-in text differs.
 pub fn stale(root: &Path) -> Result<Vec<String>, String> {

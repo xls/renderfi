@@ -336,9 +336,16 @@ fn script_without_type_has_an_empty_type() {
 }
 
 #[test]
+fn script_defer_and_async() {
+    let doc = parse("<box><script type=\"text/x\">a</script><script type=\"text/x\" defer>b</script><script type=\"text/x\" async defer>c</script></box>");
+    let timing: Vec<rf_markup::ScriptTiming> = doc.scripts.iter().map(|s| s.timing).collect();
+    assert_eq!(timing, [rf_markup::ScriptTiming::Now, rf_markup::ScriptTiming::Defer, rf_markup::ScriptTiming::Async], "async wins over defer, as on the web");
+}
+
+#[test]
 fn script_errors() {
-    let e = one_error("<box><script type=\"text/x\" defer>x</script></box>");
-    assert_eq!(e.message, "unknown attribute 'defer' in <script>; it takes type and src");
+    let e = one_error("<box><script type=\"text/x\" nomodule>x</script></box>");
+    assert_eq!(e.message, "unknown attribute 'nomodule' in <script>; it takes type, src, defer and async");
     let e = one_error("<box><script type=\"text/x\" src=\"a.x\">code</script></box>");
     assert_eq!(e.message, "a <script> with src takes its text from the file: remove the text inside it, or remove src");
     assert_eq!(e.pos, pos(1, 6));

@@ -74,9 +74,48 @@ impl NativeWidget for Blinker {
     }
 }
 
+/// A native widget that places its children in a column and moves them
+/// all to the right with a press, without a layout (`WidgetCx::move_child`,
+/// as a node graph drags its nodes).
+struct Shifter {
+    at: f32,
+}
+
+impl NativeWidget for Shifter {
+    fn places_children(&self) -> bool {
+        true
+    }
+    fn measure(&mut self, _cx: &mut WidgetCx, _available: Size) -> Option<Size> {
+        Some(Size::new(90.0, 60.0))
+    }
+    fn paint(&mut self, _cx: &mut WidgetCx, _p: &mut Painter) {}
+    fn layout(&mut self, _cx: &mut WidgetCx, size: Size, children: &mut native::Children) {
+        let mut y = 0.0;
+        for i in 0..children.len() {
+            let s = children.measure(i, Size::new(size.width, f32::INFINITY));
+            children.place_with(i, native::Rect::new(0.0, y, s.width, s.height), native::matrix::translate(self.at, 0.0, 0.0), 1.0);
+            y += s.height;
+        }
+    }
+    fn event(&mut self, cx: &mut WidgetCx, e: &Event) -> Handled {
+        match e {
+            Event::PointerDown { .. } => {
+                self.at = (self.at + 3.5) % 20.0;
+                let count = cx.context().node(cx.node()).map_or(0, |n| n.children.len());
+                for i in 0..count {
+                    cx.move_child(i, native::matrix::translate(self.at, 0.0, 0.0), 1.0);
+                }
+                Handled::Yes
+            }
+            _ => Handled::No,
+        }
+    }
+}
+
 fn ui() -> Ui {
     let mut ui = new_ui();
     ui.register_native("blinker", "box", Vec::new(), &[], |_| Box::new(Blinker { presses: 0, frames: 0 })).unwrap();
+    ui.register_native("shifter", "box", Vec::new(), &[], |_| Box::new(Shifter { at: 0.0 })).unwrap();
     ui.set_stylesheet("more", MORE_CSS).unwrap();
     ui
 }
@@ -137,9 +176,13 @@ fn step(r: &mut Rng, ui: &mut Ui, st: &mut State) {
         }
         // new nodes that show things from outside the tree, and native ones
         31 | 32 if holds_boxes => {
-            let kind = *r.pick(&["canvas", "image", "blinker", "blinker"]);
+            let kind = *r.pick(&["canvas", "image", "blinker", "blinker", "shifter"]);
             let c = ui.context_mut().create(kind).unwrap();
-            if kind != "blinker" {
+            if kind == "shifter" {
+                // (children for it to move: a box with a text)
+                let b = ui.add(Some(c), "box", "padding: 2; background-color: #406080").unwrap();
+                ui.add_text(b, "moved", "").unwrap();
+            } else if kind != "blinker" {
                 ui.set(c, "src", *r.pick(&["one", "two", "none"])).unwrap();
             }
             ui.insert_child(n, r.below(4), c).unwrap();

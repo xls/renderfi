@@ -22,9 +22,16 @@
 //! picker). Documents are synced whole. A CSS document is also a
 //! stylesheet of the `Ui`, so its variables complete in the other
 //! documents; the classes and ids of the markup documents complete in CSS.
+//!
+//! A script file whose extension a script host of the `Ui` registered
+//! (`ScriptHost::extensions`: `.as` for the AngelScript host) gets its
+//! completion, hover docs and signature help (`textDocument/signatureHelp`)
+//! from that host. So an app that serves itself completes its scripts
+//! against what runs: the types and functions its host and its plugins
+//! registered.
 
 use crate::framing::{read_message, write_message};
-use renderfi::Ui;
+use renderfi::{ScriptItemKind, ScriptTarget, Ui};
 use rf_complete::color::{self, Notation};
 use rf_complete::{Item, ItemKind, Language, Provider};
 use rf_util::Json;
@@ -36,6 +43,8 @@ const WINDOW: usize = 64 * 1024;
 
 struct Doc {
     language: Language,
+    /// A script file of a script host: its path (the host answers).
+    script: Option<String>,
     text: String,
     /// Where each line starts.
     lines: Vec<usize>,
@@ -44,7 +53,7 @@ struct Doc {
 impl Doc {
     fn new(language: Language, text: String) -> Doc {
         let lines = std::iter::once(0).chain(text.match_indices('\n').map(|(i, _)| i + 1)).collect();
-        Doc { language, text, lines }
+        Doc { language, script: None, text, lines }
     }
 
     fn line(&self, i: usize) -> &str {
@@ -92,6 +101,32 @@ impl Doc {
 
 fn obj<const N: usize>(pairs: [(&str, Json); N]) -> Json {
     Json::obj(pairs)
+}
+
+/// The path of a script file of a script host of the UI (by its extension).
+fn script_path(ui: &Ui, uri: &str) -> Option<String> {
+    let path = rf_util::uri::file_uri_to_path(uri).map_or_else(|| uri.to_string(), |p| p.display().to_string());
+    ui.script_type_of_file(&path).map(|_| path)
+}
+
+/// The LSP number of the kind of a script host's item.
+fn script_kind_number(kind: ScriptItemKind) -> i64 {
+    match kind {
+        ScriptItemKind::Text => 1,
+        ScriptItemKind::Method => 2,
+        ScriptItemKind::Function => 3,
+        ScriptItemKind::Field => 5,
+        ScriptItemKind::Variable => 6,
+        ScriptItemKind::Type => 7,
+        ScriptItemKind::Interface => 8,
+        ScriptItemKind::Namespace => 9,
+        ScriptItemKind::Property => 10,
+        ScriptItemKind::Enum => 13,
+        ScriptItemKind::Keyword => 14,
+        ScriptItemKind::Snippet => 15,
+        ScriptItemKind::EnumMember => 20,
+        ScriptItemKind::Constant => 21,
+    }
 }
 
 fn language_of(uri: &str, id: &str) -> Option<Language> {
@@ -184,11 +219,16 @@ impl Server {
             }
             "textDocument/didOpen" => {
                 let d = params.get("textDocument");
-                if let (Some(uri), Some(text)) = (d.get("uri").as_str(), d.get("text").as_str())
-                    && let Some(language) = language_of(uri, d.get("languageId").as_str().unwrap_or(""))
-                {
-                    self.docs.insert(uri.to_string(), Doc::new(language, text.to_string()));
-                    self.sync(ui, uri);
+                if let (Some(uri), Some(text)) = (d.get("uri").as_str(), d.get("text").as_str()) {
+                    // a script file of a script host first: `.as` is not markup
+                    if let Some(path) = script_path(ui, uri) {
+                        let mut doc = Doc::new(Language::Markup, text.to_string());
+                        doc.script = Some(path);
+                        self.docs.insert(uri.to_string(), doc);
+                    } else if let Some(language) = language_of(uri, d.get("languageId").as_str().unwrap_or("")) {
+                        self.docs.insert(uri.to_string(), Doc::new(language, text.to_string()));
+                        self.sync(ui, uri);
+                    }
                 }
                 return None;
             }
@@ -196,20 +236,26 @@ impl Server {
                 let uri = params.get("textDocument").get("uri").as_str()?;
                 // (documents are synced whole: the last change is the text)
                 let text = params.get("contentChanges").items().last()?.get("text").as_str()?;
-                let language = self.docs.get(uri)?.language;
-                self.docs.insert(uri.to_string(), Doc::new(language, text.to_string()));
-                self.sync(ui, uri);
+                let old = self.docs.get(uri)?;
+                let mut doc = Doc::new(old.language, text.to_string());
+                doc.script = old.script.clone();
+                let script = doc.script.is_some();
+                self.docs.insert(uri.to_string(), doc);
+                if !script {
+                    self.sync(ui, uri);
+                }
                 return None;
             }
             "textDocument/didClose" => {
                 let uri = params.get("textDocument").get("uri").as_str()?;
-                if self.docs.remove(uri).is_some_and(|d| d.language == Language::Css) {
+                if self.docs.remove(uri).is_some_and(|d| d.language == Language::Css && d.script.is_none()) {
                     ui.remove_stylesheet(uri);
                 }
                 return None;
             }
             "textDocument/completion" => Ok(self.completion(ui, params).unwrap_or(Json::Null)),
             "textDocument/hover" => Ok(self.hover(ui, params).unwrap_or(Json::Null)),
+            "textDocument/signatureHelp" => Ok(self.signature(ui, params).unwrap_or(Json::Null)),
             "textDocument/documentColor" => Ok(self.colors(ui, params).unwrap_or_else(|| Json::Arr(Vec::new()))),
             "textDocument/colorPresentation" => Ok(self.presentations(params).unwrap_or_else(|| Json::Arr(Vec::new()))),
             _ if id.is_null() => return None,
@@ -236,7 +282,7 @@ impl Server {
                 let _ = ui.set_stylesheet(uri, &doc.text);
             }
             Language::Markup => {
-                let all: String = self.docs.values().filter(|d| d.language == Language::Markup).map(|d| d.text.as_str()).collect::<Vec<_>>().join("\n");
+                let all: String = self.docs.values().filter(|d| d.language == Language::Markup && d.script.is_none()).map(|d| d.text.as_str()).collect::<Vec<_>>().join("\n");
                 self.provider.set_markup(&all);
             }
         }
@@ -245,6 +291,31 @@ impl Server {
 
     fn completion(&mut self, ui: &mut Ui, params: &Json) -> Option<Json> {
         let (doc, offset) = doc_and_offset(&self.docs, params)?;
+        if let Some(path) = &doc.script {
+            let trigger = params.get("context").get("triggerCharacter").as_str().and_then(|t| t.chars().next());
+            let list = ui.script_complete(&ScriptTarget::File(path.clone()), &doc.text, offset, trigger)?;
+            let range = doc.range(list.start, offset);
+            let items = list.items.iter().enumerate().map(|(n, i)| {
+                let text = if i.insert.is_empty() { &i.label } else { &i.insert };
+                let new_text = if i.caret_back > 0 { snippet(text, i.caret_back) } else { text.to_string() };
+                let mut item = obj([
+                    ("label", i.label.as_str().into()),
+                    ("kind", Json::Int(script_kind_number(i.kind))),
+                    ("sortText", format!("{n:05}").into()),
+                    ("filterText", i.label.as_str().into()),
+                    ("textEdit", obj([("range", range.clone()), ("newText", new_text.into())])),
+                    ("insertTextFormat", Json::Int(if i.caret_back > 0 { 2 } else { 1 })),
+                ]);
+                if !i.detail.is_empty() {
+                    item.set("detail", i.detail.as_str());
+                }
+                if !i.doc.is_empty() {
+                    item.set("documentation", obj([("kind", "markdown".into()), ("value", i.doc.as_str().into())]));
+                }
+                item
+            });
+            return Some(obj([("isIncomplete", false.into()), ("items", Json::Arr(items.collect()))]));
+        }
         let (from, to) = doc.window(offset);
         let list = self.provider.complete(ui, doc.language, &doc.text[from..to], offset - from)?;
         let range = doc.range(from + list.start, from + list.end);
@@ -255,6 +326,10 @@ impl Server {
 
     fn hover(&mut self, ui: &mut Ui, params: &Json) -> Option<Json> {
         let (doc, offset) = doc_and_offset(&self.docs, params)?;
+        if let Some(path) = &doc.script {
+            let h = ui.script_hover(&ScriptTarget::File(path.clone()), &doc.text, offset)?;
+            return Some(obj([("contents", obj([("kind", "markdown".into()), ("value", h.text.into())])), ("range", doc.range(h.start, h.end))]));
+        }
         let (from, to) = doc.window(offset);
         let text = &doc.text[from..to];
         if let Some((a, b, preview)) = self.provider.image_at(ui, doc.language, text, offset - from) {
@@ -270,8 +345,27 @@ impl Server {
         Some(obj([("contents", obj([("kind", "plaintext".into()), ("value", h.text.into())])), ("range", doc.range(from + h.start, from + h.end))]))
     }
 
+    /// Signature help: only script files have it (their host answers).
+    fn signature(&mut self, ui: &mut Ui, params: &Json) -> Option<Json> {
+        let (doc, offset) = doc_and_offset(&self.docs, params)?;
+        let path = doc.script.as_ref()?;
+        let trigger = params.get("context").get("triggerCharacter").as_str().and_then(|t| t.chars().next());
+        let s = ui.script_signature(&ScriptTarget::File(path.clone()), &doc.text, offset, trigger)?;
+        // LSP counts the places in the label in UTF-16 code units
+        let units = |end: usize| s.label.get(..end).map_or(0, |t| t.chars().map(char::len_utf16).sum::<usize>());
+        let params: Vec<Json> = s.params.iter().map(|&(a, b)| obj([("label", Json::Arr(vec![units(a).into(), units(b).into()]))])).collect();
+        let mut signature = obj([("label", s.label.as_str().into()), ("parameters", Json::Arr(params))]);
+        if !s.doc.is_empty() {
+            signature.set("documentation", obj([("kind", "markdown".into()), ("value", s.doc.as_str().into())]));
+        }
+        Some(obj([("signatures", Json::Arr(vec![signature])), ("activeSignature", Json::Int(0)), ("activeParameter", Json::Int(s.active as i64))]))
+    }
+
     fn colors(&mut self, ui: &mut Ui, params: &Json) -> Option<Json> {
         let doc = self.docs.get(params.get("textDocument").get("uri").as_str()?)?;
+        if doc.script.is_some() {
+            return Some(Json::Arr(Vec::new()));
+        }
         let scanner = self.provider.scanner(ui, doc.language);
         let mut out = Vec::new();
         for (n, &start) in doc.lines.iter().enumerate() {
@@ -320,6 +414,8 @@ fn initialize_result() -> Json {
                 ("textDocumentSync", Json::Int(1)),
                 ("completionProvider", obj([("triggerCharacters", Json::Arr(triggers.to_vec()))])),
                 ("hoverProvider", true.into()),
+                // (script files: their script host answers)
+                ("signatureHelpProvider", obj([("triggerCharacters", Json::Arr(vec!["(".into(), ",".into()]))])),
                 ("colorProvider", true.into()),
             ]),
         ),

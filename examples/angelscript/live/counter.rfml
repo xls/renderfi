@@ -30,6 +30,14 @@ class Gauge : NativeWidget {
             p.rect(Rect(2 + i * cell, 2, cell - 2, s.height - 4), 2, i < value ? 0xFF39C27A : 0xFF2C333B);
         }
     }
+
+    // screen readers: the node is in the tree already; say what it shows
+    void access(Widget@ w, AccessBuilder@ b) {
+        WidgetState s = w.getState();
+        b.begin(1, "meter", "Count", Rect(0, 0, s.width, s.height));
+        b.setValue("" + w.getProperty(ui.intern("value")).integer);
+        b.end();
+    }
 }
 
 // Runs when the script is loaded and after every reload, before the

@@ -18,6 +18,9 @@ struct Queue {
     events: VecDeque<CodeEvent>,
     last: Option<CodeEvent>,
     text: String,
+    /// The script code the editor shows (rfCodeEditorAttachScript): its
+    /// host answers the editor's requests.
+    script: Option<renderfi::ScriptTarget>,
 }
 
 thread_local! {
@@ -219,8 +222,12 @@ pub unsafe extern "C" fn rfCodeEditorNextEvent(context: RfContext, node: RfNode,
         }
         with_editor(context, node, |ui, n| {
             let new = code::take_events(ui, n);
+            let script = QUEUES.with(|q| q.borrow().get(&(context as usize, node)).and_then(|e| e.script.clone()));
             for ev in &new {
                 crate::lsp::handle(context, ui, n, ev);
+                if let Some(target) = &script {
+                    rf_complete::script_request(ui, n, target, ev);
+                }
             }
             QUEUES.with(|q| {
                 let mut q = q.borrow_mut();
@@ -293,6 +300,35 @@ pub unsafe extern "C" fn rfCodeEditorNextEvent(context: RfContext, node: RfNode,
                 unsafe { *pEvent = out };
                 RF_SUCCESS
             })
+        })
+    })
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfCodeEditorAttachScript(context: RfContext, node: RfNode, pInfo: *const RfCodeEditorScriptInfo) -> RfResult {
+    guard(|| {
+        let Some(info) = (unsafe { pInfo.as_ref() }) else { return crate::null_arg("pInfo") };
+        with_editor(context, node, |ui, n| {
+            if info.sType != RF_STRUCTURE_TYPE_CODE_EDITOR_SCRIPT_INFO {
+                return fail(RF_ERROR_INVALID_ARGUMENT, "rfCodeEditorAttachScript: sType must be RF_STRUCTURE_TYPE_CODE_EDITOR_SCRIPT_INFO");
+            }
+            let Some(file) = (unsafe { str_arg(info.file, info.fileLength) }) else { return crate::bad_text("file") };
+            let target = match (info.script, file) {
+                (0, "") => None,
+                (0, f) => Some(renderfi::ScriptTarget::File(f.to_string())),
+                (s, _) => Some(renderfi::ScriptTarget::Section(renderfi::ScriptId(s))),
+            };
+            let known = match &target {
+                None => true,
+                Some(renderfi::ScriptTarget::Section(id)) => ui.script(*id).is_some_and(|s| ui.has_script_host(&s.mime)),
+                Some(renderfi::ScriptTarget::File(f)) => ui.script_type_of_file(f).is_some(),
+            };
+            if target.is_some() {
+                // `.` and `::` ask for members; `(` and `,` ask for signature help by themselves
+                let _ = ui.set(n, "completion-triggers", ".:");
+            }
+            QUEUES.with(|q| q.borrow_mut().entry((context as usize, node)).or_default().script = target.filter(|_| known));
+            if known { RF_SUCCESS } else { RF_EMPTY }
         })
     })
 }

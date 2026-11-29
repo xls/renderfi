@@ -92,7 +92,8 @@ if [ ! -f "$out/renderfi_as.o" ] || [ bindings/angelscript/renderfi_as.cpp -nt "
     $cxx $flags -c bindings/angelscript/renderfi_as.cpp -o "$out/renderfi_as.o"
 fi
 $cxx $flags -c examples/angelscript/host.cpp -o "$out/host.o"
-$cxx -o "$out/rf_as_host" "$out/host.o" "$out/renderfi_as.o" "$aslib" "$lib" -lpthread -ldl -lm
+$cxx $flags -c examples/angelscript/completion.cpp -o "$out/completion.o"
+$cxx -o "$out/rf_as_host" "$out/host.o" "$out/completion.o" "$out/renderfi_as.o" "$aslib" "$lib" -lpthread -ldl -lm
 echo "built $out/rf_as_host"
 
 # the example plugin in C as a shared library, for the test of native plugins

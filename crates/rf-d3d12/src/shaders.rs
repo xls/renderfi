@@ -70,6 +70,13 @@ pub static UI_PIXEL_EFFECTS: Shader = shader!("ui.effects.ps", "ui.ps.hlsl", c"p
 pub static UI_PIXEL_LCD: Shader = shader!("ui.lcd.ps", "ui.ps.hlsl", c"ps_5_0", [c"LCD"]);
 pub static MESH_VERTEX: Shader = shader!("mesh3d.vs", "mesh3d.vs.hlsl", c"vs_5_0", []);
 pub static MESH_PIXEL: Shader = shader!("mesh3d.ps", "mesh3d.ps.hlsl", c"ps_5_0", []);
+/// For draws with a base color texture (`Draw3d::texture`).
+pub static MESH_PIXEL_TEXTURED: Shader = shader!("mesh3d.textured.ps", "mesh3d.ps.hlsl", c"ps_5_0", [c"TEXTURED"]);
+/// For draws with a material (`Draw3d::material`): the vertex shader gives
+/// the mesh's position and normal too, the pixel shader is made by
+/// rf-shadergen from shaders/mesh3d.material.frag.
+pub static MESH_VERTEX_MATERIAL: Shader = shader!("mesh3d.material.vs", "mesh3d.vs.hlsl", c"vs_5_0", [c"MATERIAL"]);
+pub static MESH_PIXEL_MATERIAL: Shader = shader!("mesh3d.material.ps", "mesh3d.material.ps.hlsl", c"ps_5_0", []);
 
 impl Shader {
     /// The bytecode: from the program, from the cache, or compiled now.

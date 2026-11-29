@@ -46,8 +46,8 @@
 //!
 //! Elsewhere: Ctrl+Z, Ctrl+Shift+Z and Ctrl+Y undo and redo every edit
 //! (Edit > Undo names the step); F5 = switch theme, F6 = switch language,
-//! F7 = back to the first panel layout, Ctrl+Space = maximize the panel
-//! under the pointer, Ctrl+Shift+P = the profiler, Ctrl+Q = quit.
+//! F7 = back to the first panel layout, Ctrl+Space = maximize the 3D view
+//! under the pointer (and back), or the panel under it, Ctrl+Shift+P = the profiler, Ctrl+Q = quit.
 //! The outliner shows the scene: click to select, F2 or a double-click
 //! renames, drag a row onto another to make it its child, the eye and the
 //! lock switch visibility and selectability; drop OBJ or glTF files on it
@@ -84,6 +84,7 @@ mod anim;
 mod doc;
 mod files;
 mod gizmo;
+mod layouts;
 mod materials;
 mod nav;
 mod panels;
@@ -290,7 +291,9 @@ fn main() {
                             pf::Key::F(5) => app.switch_theme(&mut ui),
                             pf::Key::F(6) => app.switch_language(&mut ui),
                             pf::Key::F(7) => dock.restore(&mut ui, &first_layout).expect("a saved layout loads"),
-                            pf::Key::Space if mods.ctrl => dock.toggle_maximize_hovered(&mut ui).expect("dock"),
+                            // over a 3D view: that view fills the area (and back); elsewhere the panel does
+                            // (the guard does the view's part: it is true when the pointer is not over a view)
+                            pf::Key::Space if mods.ctrl && !app.toggle_maximize_view(&mut ui, true) => dock.toggle_maximize_hovered(&mut ui).expect("dock"),
                             _ => {}
                         }
                     }
@@ -500,6 +503,8 @@ struct App {
     pointer: (f32, f32),
     /// The view that menu commands go to (the last one clicked).
     active_view: Option<NodeId>,
+    /// Which views are shown, and where (View > Layout, Ctrl+Space).
+    layouts: layouts::Layouts,
     /// The view in fly mode, and a pointer lock to ask the window for.
     fly: Option<NodeId>,
     want_lock: Option<bool>,
@@ -559,6 +564,7 @@ impl App {
             show_materials: false,
             pointer: (0.0, 0.0),
             active_view,
+            layouts: layouts::Layouts::default(),
             fly: None,
             want_lock: None,
             playing: None,
@@ -571,14 +577,71 @@ impl App {
         };
         app.frame_changed(ui, scene, scene.playhead);
         app.sync(ui, widgets);
+        app.apply_layout(ui);
         app
+    }
+
+    /// Show `self.layouts`: the grid, the views, the dropdowns and the menu's
+    /// check marks. The active view is always one that is shown.
+    fn apply_layout(&mut self, ui: &mut Ui) {
+        let shown = layouts::apply(ui, &self.layouts);
+        if self.active_view.is_none_or(|v| !shown.contains(&v))
+            && let Some(&first) = shown.first()
+        {
+            self.active_view = Some(first);
+            select_one(ui, "view", "active", first);
+        }
+        // each dropdown says which view it belongs to
+        for (id, ty) in layouts::VIEW_IDS.iter().zip(layouts::VIEW_TYPES) {
+            let Some(view) = ui.find(id) else { continue };
+            for n in ui.find_by_class("view-type") {
+                if ui.context().tree().is_ancestor(view, n) && select::value(ui, n) != ty {
+                    let _ = select::set_value(ui, n, ty);
+                }
+            }
+        }
+        for l in layouts::Layout::ALL {
+            if let Some(item) = ui.find(&format!("layout-{}", l.name()))
+                && check::checked(ui, item) != (l == self.layouts.layout)
+            {
+                let _ = check::set_checked(ui, item, l == self.layouts.layout);
+            }
+        }
+    }
+
+    fn set_layout(&mut self, ui: &mut Ui, layout: layouts::Layout) {
+        let active = self.active_view.and_then(|n| App::view_index(ui, n)).unwrap_or(3);
+        self.layouts.set(layout, active);
+        self.apply_layout(ui);
+    }
+
+    /// The index of a view node in `layouts::VIEW_IDS`.
+    fn view_index(ui: &Ui, node: NodeId) -> Option<usize> {
+        layouts::VIEW_IDS.iter().position(|id| ui.find(id) == Some(node))
+    }
+
+    /// Ctrl+Space over a 3D view (or, with none under the pointer, the
+    /// active view): maximize it, or bring the layout from before back.
+    /// False when nothing was done: the pointer is not over a view and
+    /// `only_over` is set.
+    fn toggle_maximize_view(&mut self, ui: &mut Ui, only_over: bool) -> bool {
+        let node = self.view_at(ui).or(if only_over { None } else { self.active_view });
+        let Some(view) = node.and_then(|n| App::view_index(ui, n)) else { return false };
+        self.layouts.toggle_maximize(view);
+        // the view that fills the area is the active one
+        self.active_view = node;
+        self.apply_layout(ui);
+        if let Some(n) = node {
+            select_one(ui, "view", "active", n);
+        }
+        true
     }
 
     // region: view-under-pointer
     /// The 3D view under the pointer.
     fn view_at(&self, ui: &Ui) -> Option<NodeId> {
         let (x, y) = self.pointer;
-        views::Views::nodes(ui).into_iter().find(|&n| ui.screen_rect(n).is_some_and(|r| x >= r.x && y >= r.y && x < r.x + r.width && y < r.y + r.height))
+        views::Views::shown(ui).into_iter().find(|&n| ui.screen_rect(n).is_some_and(|r| x >= r.x && y >= r.y && x < r.x + r.width && y < r.y + r.height))
     }
 
     /// Run `f` on a view's widget: `node`, else the view under the
@@ -927,6 +990,33 @@ impl App {
                 }
                 // endregion
                 _ => {}
+            }
+            return;
+        }
+        // the layout: the select of the panel, the View menu, Ctrl+Space
+        if name == "view.layout" && a.event == "change" {
+            if let Some(l) = layouts::Layout::from_name(&select::value(ui, a.node)) {
+                self.set_layout(ui, l);
+            }
+            return;
+        }
+        if let Some(l) = name.strip_prefix("view.layout.").and_then(layouts::Layout::from_name) {
+            if a.event == "click" {
+                self.set_layout(ui, l);
+            }
+            return;
+        }
+        if name == "view.maximize" && a.event == "click" {
+            self.toggle_maximize_view(ui, false);
+            return;
+        }
+        // the type dropdown of a view: that view takes the place
+        if name == "view.type" && a.event == "change" {
+            let wanted = layouts::VIEW_TYPES.iter().position(|t| *t == select::value(ui, a.node));
+            let from = views::Views::nodes(ui).into_iter().find(|&v| ui.context().tree().is_ancestor(v, a.node)).and_then(|v| App::view_index(ui, v));
+            if let (Some(from), Some(wanted)) = (from, wanted) {
+                self.layouts.pick(from, wanted);
+                self.apply_layout(ui);
             }
             return;
         }

@@ -8,7 +8,7 @@ const HELP: &str = "\
 rf-bundle: pack app assets for renderfi
 
 Usage:
-  rf-bundle pack <dir> -o <out.rfb|out.c> [--no-compress] [--symbol NAME]
+  rf-bundle pack <dir> -o <out.rfb|out.c> [--no-compress] [--symbol NAME] [--compile-scripts CMD]
   rf-bundle unpack <file.rfb> -o <dir>
   rf-bundle list <file.rfb>
   rf-bundle keygen -o <name>
@@ -19,7 +19,13 @@ Usage:
 pack     Pack all files under <dir> (hidden files are skipped). The output
          extension picks the format: .rfb is an archive, .c is a C source
          with `const unsigned char NAME[]` and `NAME_size` (default NAME:
-         assets) for rfSetAssetBundle.
+         assets) for rfSetAssetBundle. --compile-scripts builds the script
+         sections of the markup ahead of time, for a release build: CMD (one
+         argument, words split at spaces) is a
+         program of the app with its script hosts (rf_as_host
+         --compile-scripts), run with <dir> and an empty folder; the
+         artifacts it writes go into rf-script-cache/, and the app starts
+         the sections from them without a compile.
 unpack   Write all files of an archive under <dir>.
 list     Print path, raw size, stored size and method of each file.
 keygen   Make an Ed25519 key pair: <name>.key (secret, keep it out of the
@@ -50,6 +56,7 @@ struct Args<'a> {
     key: Option<&'a str>,
     public: Option<&'a str>,
     compress: bool,
+    compile: Option<&'a str>,
 }
 
 fn parse(args: &[String]) -> Result<Args<'_>, String> {
@@ -60,6 +67,7 @@ fn parse(args: &[String]) -> Result<Args<'_>, String> {
         key: None,
         public: None,
         compress: true,
+        compile: None,
     };
     let mut it = args.iter();
     while let Some(arg) = it.next() {
@@ -74,6 +82,7 @@ fn parse(args: &[String]) -> Result<Args<'_>, String> {
             "--key" => a.key = Some(value(arg)?),
             "--pub" => a.public = Some(value(arg)?),
             "--no-compress" => a.compress = false,
+            "--compile-scripts" => a.compile = Some(value(arg)?),
             s if s.starts_with('-') && s.len() > 1 => {
                 return Err(format!("unknown option {s} (see --help)"));
             }
@@ -104,7 +113,7 @@ fn run(args: &[String]) -> Result<(), String> {
     match args[0].as_str() {
         "pack" => {
             need(1)?;
-            pack(Path::new(a.pos[0]), Path::new(out()?), a.compress, a.symbol)
+            pack(Path::new(a.pos[0]), Path::new(out()?), a.compress, a.symbol, a.compile)
         }
         "unpack" => {
             need(1)?;
@@ -191,7 +200,7 @@ fn write(path: &Path, data: &[u8]) -> Result<(), String> {
     std::fs::write(path, data).map_err(|e| format!("{}: {e}", path.display()))
 }
 
-fn pack(dir: &Path, out: &Path, compress: bool, symbol: Option<&str>) -> Result<(), String> {
+fn pack(dir: &Path, out: &Path, compress: bool, symbol: Option<&str>, compile: Option<&str>) -> Result<(), String> {
     let ext = out.extension().and_then(|e| e.to_str()).unwrap_or("");
     if ext != "rfb" && ext != "c" {
         return Err(format!(
@@ -213,7 +222,12 @@ fn pack(dir: &Path, out: &Path, compress: bool, symbol: Option<&str>) -> Result<
     if !c_name {
         return Err(format!("{symbol:?} is not a C name"));
     }
-    let files = rf_bundle::collect(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    let mut files = rf_bundle::collect(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    if let Some(command) = compile {
+        let command: Vec<String> = command.split_whitespace().map(str::to_string).collect();
+        let n = rf_bundle::add_compiled_scripts(&mut files, dir, &command)?;
+        println!("{n} script sections compiled ahead of time");
+    }
     if ext == "c" {
         write(out, rf_bundle::write_c(&files, symbol, compress).as_bytes())
     } else {

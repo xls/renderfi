@@ -3615,6 +3615,14 @@ impl FrameState {
         self.touch(ctx, node, true);
     }
 
+    /// A child got another place from the widget that placed it. The kept
+    /// piece of the child holds its commands at the old place (the place
+    /// is applied inside the piece, not from above): it is made again. The
+    /// pictures of its layers stay.
+    pub(crate) fn child_moved(&mut self, child: NodeId) {
+        self.kept.touch(child);
+    }
+
     /// A change the kept pictures of layers (layers.rs) do not follow by
     /// node (a scroll offset, a caret, pixels from outside): none of them
     /// holds. Costs nothing while no layer picture is kept.

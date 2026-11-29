@@ -114,9 +114,11 @@ impl FrameState {
         let children = ctx.node(node).map_or(&[][..], |n| &n.children);
         let mut changed = false;
         for (index, p) in moves {
-            if let Some(l) = children.get(*index).and_then(|&c| self.layout_mut(c)).filter(|l| l.placing() != Some(p)) {
+            let Some(&child) = children.get(*index) else { continue };
+            if let Some(l) = self.layout_mut(child).filter(|l| l.placing() != Some(p)) {
                 l.set_placing(Some(*p));
                 changed = true;
+                self.child_moved(child);
             }
         }
         if let Some(space) = space

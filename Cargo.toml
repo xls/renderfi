@@ -42,6 +42,7 @@ members = [
     "crates/rf-services",
     "crates/rf-app",
     "crates/rf-testkit",
+    "crates/rf-contract",
     "crates/rf-app-kit",
     "crates/rf-bundle",
     "crates/rf-syslib",
