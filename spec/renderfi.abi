@@ -93,6 +93,13 @@ enum RfStructureType
   RF_STRUCTURE_TYPE_NODE_GRAPH_VIEW_INFO 56
   RF_STRUCTURE_TYPE_NODE_GRAPH_VIEW 57
   RF_STRUCTURE_TYPE_NODE_GRAPH_POINT_INFO 58
+  RF_STRUCTURE_TYPE_PLUGIN_CONTEXT 59
+  RF_STRUCTURE_TYPE_PLUGIN_INFO 60
+  RF_STRUCTURE_TYPE_PLUGIN_LOAD_INFO 61
+  RF_STRUCTURE_TYPE_PLUGIN_STATE 62
+  RF_STRUCTURE_TYPE_FUNCTION_INFO 63
+  RF_STRUCTURE_TYPE_TEXT_PROVIDER_INFO 64
+  RF_STRUCTURE_TYPE_IMAGE_PROVIDER_INFO 65
 enum RfInputType
   RF_INPUT_POINTER_MOVE 0
   RF_INPUT_POINTER_DOWN 1
@@ -1398,6 +1405,132 @@ fn rfGetScriptDiagnostics(RfContext, RfScript, uint32_t*, RfScriptDiagnostic*) -
 fn rfWidgetFail(RfWidget, const char*, size_t) -> RfResult
 fn rfSetTimer(RfContext, const char*, size_t, uint32_t, RfBool32) -> RfResult
 fn rfCancelTimer(RfContext, const char*, size_t) -> RfResult
+callback RfGetProcAddressFn(const char*, size_t) -> RfVoidFunction
+struct RfPluginContext size=80 align=8
+  sType offset=0 size=4
+  pNext offset=8 size=8
+  context offset=16 size=8
+  owner offset=24 size=8
+  getProcAddress offset=32 size=8
+  name offset=40 size=8
+  nameLength offset=48 size=8
+  folder offset=56 size=8
+  folderLength offset=64 size=8
+  reload offset=72 size=4
+callback RfPluginInstallFn(const RfPluginContext*) -> RfResult
+callback RfPluginUninstallFn(const RfPluginContext*) -> void
+struct RfPluginInfo size=96 align=8
+  sType offset=0 size=4
+  pNext offset=8 size=8
+  name offset=16 size=8
+  nameLength offset=24 size=8
+  version offset=32 size=8
+  versionLength offset=40 size=8
+  widgets offset=48 size=8
+  widgetsLength offset=56 size=8
+  providers offset=64 size=8
+  providersLength offset=72 size=8
+  install offset=80 size=8
+  uninstall offset=88 size=8
+fn rfInstallPlugin(RfContext, const RfPluginInfo*) -> RfResult
+flags RfPluginLoadFlags
+  RF_PLUGIN_LOAD_COPY_BIT 1
+struct RfPluginLoadInfo size=40 align=8
+  sType offset=0 size=4
+  pNext offset=8 size=8
+  path offset=16 size=8
+  pathLength offset=24 size=8
+  flags offset=32 size=4
+fn rfLoadPlugins(RfContext, const RfPluginLoadInfo*, uint32_t*) -> RfResult
+fn rfUnloadPlugin(RfContext, const char*, size_t) -> RfResult
+fn rfReloadPlugin(RfContext, const char*, size_t) -> RfResult
+struct RfPluginState size=112 align=8
+  sType offset=0 size=4
+  pNext offset=8 size=8
+  name offset=16 size=8
+  nameLength offset=24 size=8
+  version offset=32 size=8
+  versionLength offset=40 size=8
+  path offset=48 size=8
+  pathLength offset=56 size=8
+  widgets offset=64 size=8
+  widgetsLength offset=72 size=8
+  providers offset=80 size=8
+  providersLength offset=88 size=8
+  owner offset=96 size=8
+  dynamic offset=104 size=4
+fn rfEnumeratePlugins(RfContext, uint32_t*, RfPluginState*) -> RfResult
+callback RfFunctionCallFn(RfContext, const RfValue*, uint32_t, RfValue*) -> RfResult
+struct RfFunctionInfo size=88 align=8
+  sType offset=0 size=4
+  pNext offset=8 size=8
+  name offset=16 size=8
+  nameLength offset=24 size=8
+  doc offset=32 size=8
+  docLength offset=40 size=8
+  pParamTypes offset=48 size=8
+  paramCount offset=56 size=4
+  resultType offset=60 size=4
+  call offset=64 size=8
+  function offset=72 size=8
+  owner offset=80 size=8
+fn rfRegisterFunction(RfContext, const RfFunctionInfo*) -> RfResult
+fn rfEnumerateFunctions(RfContext, uint32_t*, RfFunctionInfo*) -> RfResult
+fn rfFindFunction(RfContext, const char*, size_t, RfFunctionInfo*) -> RfResult
+callback RfTextGlyphFn(void*, uint32_t) -> uint32_t
+callback RfTextAdvanceFn(void*, uint32_t) -> float
+callback RfTextKerningFn(void*, uint32_t, uint32_t) -> float
+struct RfShapedGlyph size=8 align=4
+  glyph offset=0 size=4
+  count offset=4 size=4
+callback RfTextShapeFn(void*, RfShapedGlyph*, uint32_t*) -> RfResult
+callback RfTextOutlineFn(void*, uint32_t, RfDrawCommand*, uint32_t*) -> RfResult
+struct RfTextProviderInfo size=112 align=8
+  sType offset=0 size=4
+  pNext offset=8 size=8
+  family offset=16 size=8
+  familyLength offset=24 size=8
+  weight offset=32 size=4
+  italic offset=36 size=4
+  unitsPerEm offset=40 size=4
+  ascender offset=44 size=4
+  descender offset=48 size=4
+  lineGap offset=52 size=4
+  glyphCount offset=56 size=4
+  userData offset=64 size=8
+  glyph offset=72 size=8
+  advance offset=80 size=8
+  kerning offset=88 size=8
+  shape offset=96 size=8
+  outline offset=104 size=8
+fn rfAddTextProvider(RfContext, const RfTextProviderInfo*) -> RfResult
+struct RfImageData size=24 align=8
+  width offset=0 size=4
+  height offset=4 size=4
+  pPixels offset=8 size=8
+  pixelCount offset=16 size=8
+callback RfImageSniffFn(void*, const uint8_t*, size_t) -> RfBool32
+callback RfImageDecodeFn(void*, const uint8_t*, size_t, RfImageData*) -> RfResult
+callback RfImageEncodeFn(void*, const RfImageData*, uint32_t, const uint8_t**, size_t*) -> RfResult
+callback RfImageReleaseFn(void*, const void*) -> void
+flags RfImageProviderFlags
+  RF_IMAGE_PROVIDER_FIRST_BIT 1
+struct RfImageProviderInfo size=112 align=8
+  sType offset=0 size=4
+  pNext offset=8 size=8
+  id offset=16 size=8
+  idLength offset=24 size=8
+  name offset=32 size=8
+  nameLength offset=40 size=8
+  extensions offset=48 size=8
+  extensionsLength offset=56 size=8
+  flags offset=64 size=4
+  userData offset=72 size=8
+  sniff offset=80 size=8
+  decode offset=88 size=8
+  encode offset=96 size=8
+  release offset=104 size=8
+fn rfAddImageProvider(RfContext, const RfImageProviderInfo*) -> RfResult
 struct RfMeshVertex size=36 align=4
   position offset=0 size=12
   normal offset=12 size=12

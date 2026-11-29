@@ -345,6 +345,22 @@ impl Registry {
         }
     }
 
+    /// Take the decoder with this id out. A built-in decoder that it
+    /// replaced does not come back by itself (add it again from
+    /// [`Registry::standard`]). False when there was none.
+    pub fn remove_decoder(&mut self, id: &str) -> bool {
+        let before = self.decoders.len();
+        self.decoders.retain(|p| p.id() != id);
+        self.decoders.len() != before
+    }
+
+    /// Take the encoder with this id out. False when there was none.
+    pub fn remove_encoder(&mut self, id: &str) -> bool {
+        let before = self.encoders.len();
+        self.encoders.retain(|p| p.id() != id);
+        self.encoders.len() != before
+    }
+
     /// All decoders, in the order they are asked.
     pub fn decoders(&self) -> &[Arc<dyn DecoderProvider>] {
         &self.decoders

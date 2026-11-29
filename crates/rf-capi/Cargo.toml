@@ -68,6 +68,10 @@ rf-widgets = { path = "../rf-widgets", default-features = false, features = ["ba
 rf-nodegraph = { path = "../rf-nodegraph", optional = true }
 rf-trace = { path = "../rf-trace" }
 rf-util = { path = "../rf-util" }
+# plugin libraries (rfLoadPlugins)
+rf-syslib = { path = "../rf-syslib" }
+# the types of the C ABI (generated; shared with plugins written in Rust)
+rf-plugin = { path = "../rf-plugin" }
 rf-lsp = { path = "../rf-lsp", optional = true }
 rf-net = { path = "../rf-net", optional = true }
 rf-app = { path = "../rf-app", default-features = false }
@@ -83,3 +87,5 @@ rf-bundle = { path = "../rf-bundle" }
 # The network test uses rf-net's local test server.
 rf-net = { path = "../rf-net" }
 rf-image = { path = "../rf-image", default-features = false }
+# The plugin test asks the completion of a context that loaded a plugin.
+rf-complete = { path = "../rf-complete" }

@@ -2173,6 +2173,98 @@ inline void fromC(const RfScriptDiagnostic& c, M_RfScriptDiagnostic& m) {
     m.message.assign(c.message ? c.message : "", c.message ? c.messageLength : 0);
 }
 
+// Where rfLoadPlugins finds plugins.
+struct M_RfPluginLoadInfo {
+    std::string path;
+    RfPluginLoadFlags flags{};
+};
+inline void toC(const M_RfPluginLoadInfo& m, RfPluginLoadInfo& c, Scratch& s) {
+    (void)s;
+    c.sType = RF_STRUCTURE_TYPE_PLUGIN_LOAD_INFO;
+    c.pNext = nullptr;
+    c.path = m.path.data();
+    c.pathLength = m.path.size();
+    c.flags = m.flags;
+}
+inline void fromC(const RfPluginLoadInfo& c, M_RfPluginLoadInfo& m) {
+    m.path.assign(c.path ? c.path : "", c.path ? c.pathLength : 0);
+    m.flags = c.flags;
+}
+
+// A plugin that is loaded. The strings are valid until the next rfEnumeratePlugins.
+struct M_RfPluginState {
+    std::string name;
+    std::string version;
+    std::string path;
+    std::string widgets;
+    std::string providers;
+    RfOwner owner{};
+    bool dynamic{};
+};
+inline void toC(const M_RfPluginState& m, RfPluginState& c, Scratch& s) {
+    (void)s;
+    c.sType = RF_STRUCTURE_TYPE_PLUGIN_STATE;
+    c.pNext = nullptr;
+    c.name = m.name.data();
+    c.nameLength = m.name.size();
+    c.version = m.version.data();
+    c.versionLength = m.version.size();
+    c.path = m.path.data();
+    c.pathLength = m.path.size();
+    c.widgets = m.widgets.data();
+    c.widgetsLength = m.widgets.size();
+    c.providers = m.providers.data();
+    c.providersLength = m.providers.size();
+    c.owner = m.owner;
+    c.dynamic = (RfBool32)((m.dynamic) ? 1 : 0);
+}
+inline void fromC(const RfPluginState& c, M_RfPluginState& m) {
+    m.name.assign(c.name ? c.name : "", c.name ? c.nameLength : 0);
+    m.version.assign(c.version ? c.version : "", c.version ? c.versionLength : 0);
+    m.path.assign(c.path ? c.path : "", c.path ? c.pathLength : 0);
+    m.widgets.assign(c.widgets ? c.widgets : "", c.widgets ? c.widgetsLength : 0);
+    m.providers.assign(c.providers ? c.providers : "", c.providers ? c.providersLength : 0);
+    m.owner = c.owner;
+    m.dynamic = (c.dynamic) != 0;
+}
+
+// One glyph of a shaped run (RfTextShapeFn).
+struct M_RfShapedGlyph {
+    uint32_t glyph{};
+    uint32_t count{};
+};
+inline void toC(const M_RfShapedGlyph& m, RfShapedGlyph& c, Scratch& s) {
+    (void)s;
+    c.glyph = (uint32_t)(m.glyph);
+    c.count = (uint32_t)(m.count);
+}
+inline void fromC(const RfShapedGlyph& c, M_RfShapedGlyph& m) {
+    m.glyph = (uint32_t)(c.glyph);
+    m.count = (uint32_t)(c.count);
+}
+
+// An image in memory: straight alpha 0xAARRGGBB pixels, rows top to bottom.
+struct M_RfImageData {
+    uint32_t width{};
+    uint32_t height{};
+    ArrRef pPixels;
+};
+inline void toC(const M_RfImageData& m, RfImageData& c, Scratch& s) {
+    c.width = (uint32_t)(m.width);
+    c.height = (uint32_t)(m.height);
+    if (m.pPixels.p && m.pPixels.p->GetSize()) {
+        asUINT n = m.pPixels.p->GetSize();
+        uint32_t* p = s.alloc<uint32_t>(n);
+        for (asUINT i = 0; i < n; i++) p[i] = (uint32_t)(*static_cast<const uint32_t*>(m.pPixels.p->At(i)));
+        c.pPixels = p;
+        c.pixelCount = (size_t)n;
+    }
+}
+inline void fromC(const RfImageData& c, M_RfImageData& m) {
+    m.width = (uint32_t)(c.width);
+    m.height = (uint32_t)(c.height);
+}
+
 // One vertex of a mesh (rfCreateMesh).
 struct M_RfMeshVertex {
     float position[3]{};
@@ -2953,6 +3045,17 @@ void ctor_RfGridRange_fields(asIScriptGeneric* gen) {
     m->row1 = (uint32_t)((uint32_t)gen->GetArgDWord(1));
     m->column0 = (uint32_t)((uint32_t)gen->GetArgDWord(2));
     m->column1 = (uint32_t)((uint32_t)gen->GetArgDWord(3));
+}
+
+void ctor_RfShapedGlyph_fields(asIScriptGeneric* gen) {
+    M_RfShapedGlyph* m = new (gen->GetObject()) M_RfShapedGlyph();
+    m->glyph = (uint32_t)((uint32_t)gen->GetArgDWord(0));
+    m->count = (uint32_t)((uint32_t)gen->GetArgDWord(1));
+}
+
+void ctor_RfImageData(asIScriptGeneric* gen) {
+    M_RfImageData* m = new (gen->GetObject()) M_RfImageData();
+    m->pPixels.p = CScriptArray::Create(arrayType(gen->GetEngine(), "array<uint>"));
 }
 
 void fa_RfMeshVertex_position_get(asIScriptGeneric* gen) {
@@ -5732,6 +5835,48 @@ void g_rfCancelTimer(asIScriptGeneric* gen) {
     gen->SetReturnByte(r == RF_SUCCESS ? 1 : 0);
 }
 
+void g_rfLoadPlugins(asIScriptGeneric* gen) {
+    RfContext self = static_cast<RfContext>(gen->GetObject());
+    Scratch s;
+    RfPluginLoadInfo c0{};
+    toC(*static_cast<const M_RfPluginLoadInfo*>(gen->GetArgAddress(0)), c0, s);
+    uint32_t o2{};
+    RfResult r = rfLoadPlugins(self, &c0, &o2);
+    if (r < 0) { fail("rfLoadPlugins", r); return; }
+    gen->SetReturnDWord((asDWORD)(o2));
+}
+
+void g_rfUnloadPlugin(asIScriptGeneric* gen) {
+    RfContext self = static_cast<RfContext>(gen->GetObject());
+    const std::string& a0 = *static_cast<const std::string*>(gen->GetArgAddress(0));
+    RfResult r = rfUnloadPlugin(self, a0.data(), a0.size());
+    if (r < 0) { fail("rfUnloadPlugin", r); return; }
+    gen->SetReturnByte(r == RF_SUCCESS ? 1 : 0);
+}
+
+void g_rfReloadPlugin(asIScriptGeneric* gen) {
+    RfContext self = static_cast<RfContext>(gen->GetObject());
+    const std::string& a0 = *static_cast<const std::string*>(gen->GetArgAddress(0));
+    RfResult r = rfReloadPlugin(self, a0.data(), a0.size());
+    if (r < 0) { fail("rfReloadPlugin", r); return; }
+}
+
+void g_rfEnumeratePlugins(asIScriptGeneric* gen) {
+    RfContext self = static_cast<RfContext>(gen->GetObject());
+    uint32_t o2n = 0;
+    std::vector<RfPluginState> o2;
+    RfResult r = rfEnumeratePlugins(self, &o2n, nullptr);
+    if (r < 0) { fail("rfEnumeratePlugins", r); return; }
+    o2.resize(o2n);
+    r = rfEnumeratePlugins(self, &o2n, o2.data());
+    if (r < 0) { fail("rfEnumeratePlugins", r); return; }
+    o2.resize(o2n);
+    CScriptArray* ao2 = CScriptArray::Create(arrayType(gen->GetEngine(), "array<PluginState>"), (asUINT)(o2n));
+    for (asUINT i = 0; i < (asUINT)(o2n); i++) fromC(o2.data()[i], *static_cast<M_RfPluginState*>(ao2->At(i)));
+    gen->SetReturnObject(ao2);
+    ao2->Release();
+}
+
 void g_rfCreateMesh(asIScriptGeneric* gen) {
     RfContext self = static_cast<RfContext>(gen->GetObject());
     Scratch s;
@@ -6442,6 +6587,13 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"StructureType", "RF_STRUCTURE_TYPE_NODE_GRAPH_VIEW_INFO", 56},
         {"StructureType", "RF_STRUCTURE_TYPE_NODE_GRAPH_VIEW", 57},
         {"StructureType", "RF_STRUCTURE_TYPE_NODE_GRAPH_POINT_INFO", 58},
+        {"StructureType", "RF_STRUCTURE_TYPE_PLUGIN_CONTEXT", 59},
+        {"StructureType", "RF_STRUCTURE_TYPE_PLUGIN_INFO", 60},
+        {"StructureType", "RF_STRUCTURE_TYPE_PLUGIN_LOAD_INFO", 61},
+        {"StructureType", "RF_STRUCTURE_TYPE_PLUGIN_STATE", 62},
+        {"StructureType", "RF_STRUCTURE_TYPE_FUNCTION_INFO", 63},
+        {"StructureType", "RF_STRUCTURE_TYPE_TEXT_PROVIDER_INFO", 64},
+        {"StructureType", "RF_STRUCTURE_TYPE_IMAGE_PROVIDER_INFO", 65},
         {"InputType", "RF_INPUT_POINTER_MOVE", 0},
         {"InputType", "RF_INPUT_POINTER_DOWN", 1},
         {"InputType", "RF_INPUT_POINTER_UP", 2},
@@ -6819,13 +6971,15 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"AppFlags", "uint"},
         {"ToolFlags", "uint"},
         {"GridColumnFlags", "uint"},
+        {"PluginLoadFlags", "uint"},
+        {"ImageProviderFlags", "uint"},
         {"FetchFlags", "uint"},
         {"Atom", "uint"},
         {"TypeId", "uint"},
     };
     for (const Pair& t : kTypedefs)
         if ((r = e->RegisterTypedef(t.a, t.b)) < 0) return bad(r, t.a);
-    static const asQWORD kConstValues[] = {1u, 2u, 4u, 8u, 1u, 2u, 4u, 8u, 16u, 1u, 2u, 4u, 8u, 1u, 2u, 4u, 8u, 1u, 2u, 4u, 8u, 16u, 1u, 2u, 4u, 8u, 16u, 32u, 1u, 2u, 4u, 8u, 16u, 32u, 64u, 128u, 256u, 512u, 1024u, 2048u, 4096u, 8192u, 16384u, 32768u, 65536u, 131072u, 262144u, 524288u, 1048576u, 2097152u, 4194304u, 8388608u, 16777216u, 134217728u, 33554432u, 67108864u, 268435456u, 4u, 1u, 2u, 4u, 1u, 2u, 4u, 1u, 2u, 4u, 8u, };
+    static const asQWORD kConstValues[] = {1u, 2u, 4u, 8u, 1u, 2u, 4u, 8u, 16u, 1u, 2u, 4u, 8u, 1u, 2u, 4u, 8u, 1u, 2u, 4u, 8u, 16u, 1u, 2u, 4u, 8u, 16u, 32u, 1u, 2u, 4u, 8u, 16u, 32u, 64u, 128u, 256u, 512u, 1024u, 2048u, 4096u, 8192u, 16384u, 32768u, 65536u, 131072u, 262144u, 524288u, 1048576u, 2097152u, 4194304u, 8388608u, 16777216u, 134217728u, 33554432u, 67108864u, 268435456u, 4u, 1u, 2u, 4u, 1u, 2u, 4u, 1u, 1u, 1u, 2u, 4u, 8u, };
     static const char* const kConsts[] = {
         "const ModifierFlags RF_MODIFIER_SHIFT_BIT",
         "const ModifierFlags RF_MODIFIER_CTRL_BIT",
@@ -6891,6 +7045,8 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         "const GridColumnFlags RF_GRID_COLUMN_READ_ONLY_BIT",
         "const GridColumnFlags RF_GRID_COLUMN_NOT_SORTABLE_BIT",
         "const GridColumnFlags RF_GRID_COLUMN_THOUSANDS_BIT",
+        "const PluginLoadFlags RF_PLUGIN_LOAD_COPY_BIT",
+        "const ImageProviderFlags RF_IMAGE_PROVIDER_FIRST_BIT",
         "const FetchFlags RF_FETCH_STREAM_BIT",
         "const FetchFlags RF_FETCH_NO_REDIRECTS_BIT",
         "const FetchFlags RF_FETCH_NO_COOKIES_BIT",
@@ -6980,6 +7136,10 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"Diagnostic", (int)sizeof(M_RfDiagnostic), asOBJ_VALUE | asGetTypeTraits<M_RfDiagnostic>()},
         {"ScriptInfo", (int)sizeof(M_RfScriptInfo), asOBJ_VALUE | asGetTypeTraits<M_RfScriptInfo>()},
         {"ScriptDiagnostic", (int)sizeof(M_RfScriptDiagnostic), asOBJ_VALUE | asGetTypeTraits<M_RfScriptDiagnostic>()},
+        {"PluginLoadInfo", (int)sizeof(M_RfPluginLoadInfo), asOBJ_VALUE | asGetTypeTraits<M_RfPluginLoadInfo>()},
+        {"PluginState", (int)sizeof(M_RfPluginState), asOBJ_VALUE | asGetTypeTraits<M_RfPluginState>()},
+        {"ShapedGlyph", (int)sizeof(M_RfShapedGlyph), asOBJ_VALUE | asOBJ_POD | asGetTypeTraits<M_RfShapedGlyph>()},
+        {"ImageData", (int)sizeof(M_RfImageData), asOBJ_VALUE | asGetTypeTraits<M_RfImageData>()},
         {"MeshVertex", (int)sizeof(M_RfMeshVertex), asOBJ_VALUE | asOBJ_POD | asGetTypeTraits<M_RfMeshVertex>()},
         {"Draw3d", (int)sizeof(M_RfDraw3d), asOBJ_VALUE | asGetTypeTraits<M_RfDraw3d>()},
         {"Scene3d", (int)sizeof(M_RfScene3d), asOBJ_VALUE | asOBJ_POD | asGetTypeTraits<M_RfScene3d>()},
@@ -7159,6 +7319,17 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"ScriptDiagnostic", asBEHAVE_CONSTRUCT, "void f()", valueCtor<M_RfScriptDiagnostic>},
         {"ScriptDiagnostic", asBEHAVE_CONSTRUCT, "void f(const ScriptDiagnostic &in other)", valueCopy<M_RfScriptDiagnostic>},
         {"ScriptDiagnostic", asBEHAVE_DESTRUCT, "void f()", valueDtor<M_RfScriptDiagnostic>},
+        {"PluginLoadInfo", asBEHAVE_CONSTRUCT, "void f()", valueCtor<M_RfPluginLoadInfo>},
+        {"PluginLoadInfo", asBEHAVE_CONSTRUCT, "void f(const PluginLoadInfo &in other)", valueCopy<M_RfPluginLoadInfo>},
+        {"PluginLoadInfo", asBEHAVE_DESTRUCT, "void f()", valueDtor<M_RfPluginLoadInfo>},
+        {"PluginState", asBEHAVE_CONSTRUCT, "void f()", valueCtor<M_RfPluginState>},
+        {"PluginState", asBEHAVE_CONSTRUCT, "void f(const PluginState &in other)", valueCopy<M_RfPluginState>},
+        {"PluginState", asBEHAVE_DESTRUCT, "void f()", valueDtor<M_RfPluginState>},
+        {"ShapedGlyph", asBEHAVE_CONSTRUCT, "void f()", valueCtor<M_RfShapedGlyph>},
+        {"ShapedGlyph", asBEHAVE_CONSTRUCT, "void f(uint glyph, uint count)", ctor_RfShapedGlyph_fields},
+        {"ImageData", asBEHAVE_CONSTRUCT, "void f()", ctor_RfImageData},
+        {"ImageData", asBEHAVE_CONSTRUCT, "void f(const ImageData &in other)", valueCopy<M_RfImageData>},
+        {"ImageData", asBEHAVE_DESTRUCT, "void f()", valueDtor<M_RfImageData>},
         {"MeshVertex", asBEHAVE_CONSTRUCT, "void f()", valueCtor<M_RfMeshVertex>},
         {"Draw3d", asBEHAVE_CONSTRUCT, "void f()", valueCtor<M_RfDraw3d>},
         {"Draw3d", asBEHAVE_CONSTRUCT, "void f(const Draw3d &in other)", valueCopy<M_RfDraw3d>},
@@ -7594,6 +7765,20 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"ScriptDiagnostic", "uint column", asOFFSET(M_RfScriptDiagnostic, column)},
         {"ScriptDiagnostic", "Node node", asOFFSET(M_RfScriptDiagnostic, node)},
         {"ScriptDiagnostic", "string message", asOFFSET(M_RfScriptDiagnostic, message)},
+        {"PluginLoadInfo", "string path", asOFFSET(M_RfPluginLoadInfo, path)},
+        {"PluginLoadInfo", "PluginLoadFlags flags", asOFFSET(M_RfPluginLoadInfo, flags)},
+        {"PluginState", "string name", asOFFSET(M_RfPluginState, name)},
+        {"PluginState", "string version", asOFFSET(M_RfPluginState, version)},
+        {"PluginState", "string path", asOFFSET(M_RfPluginState, path)},
+        {"PluginState", "string widgets", asOFFSET(M_RfPluginState, widgets)},
+        {"PluginState", "string providers", asOFFSET(M_RfPluginState, providers)},
+        {"PluginState", "Owner owner", asOFFSET(M_RfPluginState, owner)},
+        {"PluginState", "bool dynamic", asOFFSET(M_RfPluginState, dynamic)},
+        {"ShapedGlyph", "uint glyph", asOFFSET(M_RfShapedGlyph, glyph)},
+        {"ShapedGlyph", "uint count", asOFFSET(M_RfShapedGlyph, count)},
+        {"ImageData", "uint width", asOFFSET(M_RfImageData, width)},
+        {"ImageData", "uint height", asOFFSET(M_RfImageData, height)},
+        {"ImageData", "array<uint>@ pixels", asOFFSET(M_RfImageData, pPixels)},
         {"MeshVertex", "uint color", asOFFSET(M_RfMeshVertex, color)},
         {"Draw3d", "string mesh", asOFFSET(M_RfDraw3d, mesh)},
         {"Draw3d", "uint color", asOFFSET(M_RfDraw3d, color)},
@@ -7766,6 +7951,9 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"Diagnostic", "Diagnostic &opAssign(const Diagnostic &in other)", valueAssign<M_RfDiagnostic>, 0},
         {"ScriptInfo", "ScriptInfo &opAssign(const ScriptInfo &in other)", valueAssign<M_RfScriptInfo>, 0},
         {"ScriptDiagnostic", "ScriptDiagnostic &opAssign(const ScriptDiagnostic &in other)", valueAssign<M_RfScriptDiagnostic>, 0},
+        {"PluginLoadInfo", "PluginLoadInfo &opAssign(const PluginLoadInfo &in other)", valueAssign<M_RfPluginLoadInfo>, 0},
+        {"PluginState", "PluginState &opAssign(const PluginState &in other)", valueAssign<M_RfPluginState>, 0},
+        {"ImageData", "ImageData &opAssign(const ImageData &in other)", valueAssign<M_RfImageData>, 0},
         {"MeshVertex", "float get_position(uint index) const property", fa_RfMeshVertex_position_get, 0},
         {"MeshVertex", "void set_position(uint index, float value) property", fa_RfMeshVertex_position_set, 0},
         {"MeshVertex", "float get_normal(uint index) const property", fa_RfMeshVertex_normal_get, 0},
@@ -8063,6 +8251,10 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"Widget", "void fail(const string &in message)", g_rfWidgetFail, 0},
         {"Context", "void setTimer(const string &in name, uint intervalMs, bool repeat)", g_rfSetTimer, 0},
         {"Context", "bool cancelTimer(const string &in name)", g_rfCancelTimer, 0},
+        {"Context", "uint loadPlugins(const PluginLoadInfo &in info)", g_rfLoadPlugins, 0},
+        {"Context", "bool unloadPlugin(const string &in name)", g_rfUnloadPlugin, 0},
+        {"Context", "void reloadPlugin(const string &in name)", g_rfReloadPlugin, 0},
+        {"Context", "array<PluginState>@ enumeratePlugins()", g_rfEnumeratePlugins, 0},
         {"Context", "void createMesh(const string &in name, const array<MeshVertex>@+ vertices, const array<uint>@+ indices)", g_rfCreateMesh, 0},
         {"Context", "bool destroyMesh(const string &in name)", g_rfDestroyMesh, 0},
         {"Context", "void setTargetScene(const string &in name, const Scene3d &in scene, const array<Draw3d>@+ draws)", g_rfSetTargetScene, 0},
@@ -8509,6 +8701,34 @@ int setArg(asIScriptContext* context, asUINT arg, const RfScriptDiagnostic & val
     M_RfScriptDiagnostic* m = new M_RfScriptDiagnostic();
     fromC(value, *m);
     holder.keep(m, [](void* p) { delete static_cast<M_RfScriptDiagnostic*>(p); });
+    return context->SetArgAddress(arg, m);
+}
+
+int setArg(asIScriptContext* context, asUINT arg, const RfPluginLoadInfo & value, Holder& holder) {
+    M_RfPluginLoadInfo* m = new M_RfPluginLoadInfo();
+    fromC(value, *m);
+    holder.keep(m, [](void* p) { delete static_cast<M_RfPluginLoadInfo*>(p); });
+    return context->SetArgAddress(arg, m);
+}
+
+int setArg(asIScriptContext* context, asUINT arg, const RfPluginState & value, Holder& holder) {
+    M_RfPluginState* m = new M_RfPluginState();
+    fromC(value, *m);
+    holder.keep(m, [](void* p) { delete static_cast<M_RfPluginState*>(p); });
+    return context->SetArgAddress(arg, m);
+}
+
+int setArg(asIScriptContext* context, asUINT arg, const RfShapedGlyph & value, Holder& holder) {
+    M_RfShapedGlyph* m = new M_RfShapedGlyph();
+    fromC(value, *m);
+    holder.keep(m, [](void* p) { delete static_cast<M_RfShapedGlyph*>(p); });
+    return context->SetArgAddress(arg, m);
+}
+
+int setArg(asIScriptContext* context, asUINT arg, const RfImageData & value, Holder& holder) {
+    M_RfImageData* m = new M_RfImageData();
+    fromC(value, *m);
+    holder.keep(m, [](void* p) { delete static_cast<M_RfImageData*>(p); });
     return context->SetArgAddress(arg, m);
 }
 

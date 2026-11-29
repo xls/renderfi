@@ -133,6 +133,13 @@ RF_STRUCTURE_TYPE_SCRIPT_DIAGNOSTIC = 55
 RF_STRUCTURE_TYPE_NODE_GRAPH_VIEW_INFO = 56
 RF_STRUCTURE_TYPE_NODE_GRAPH_VIEW = 57
 RF_STRUCTURE_TYPE_NODE_GRAPH_POINT_INFO = 58
+RF_STRUCTURE_TYPE_PLUGIN_CONTEXT = 59
+RF_STRUCTURE_TYPE_PLUGIN_INFO = 60
+RF_STRUCTURE_TYPE_PLUGIN_LOAD_INFO = 61
+RF_STRUCTURE_TYPE_PLUGIN_STATE = 62
+RF_STRUCTURE_TYPE_FUNCTION_INFO = 63
+RF_STRUCTURE_TYPE_TEXT_PROVIDER_INFO = 64
+RF_STRUCTURE_TYPE_IMAGE_PROVIDER_INFO = 65
 
 RfInputType = ctypes.c_int32
 RF_INPUT_POINTER_MOVE = 0
@@ -1630,6 +1637,190 @@ class RfScriptDiagnostic(_Struct):
     _strings_ = ("message",)
     __setattr__ = _Struct._set_field
 
+RfGetProcAddressFn = ctypes.CFUNCTYPE(RfVoidFunction, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t)
+
+class RfPluginContext(_Struct):
+    """What the entry of a plugin gets. Valid until the entry returns."""
+    _fields_ = [
+        ("sType", RfStructureType),
+        ("pNext", ctypes.c_void_p),
+        ("context", RfContext),
+        ("owner", RfOwner),
+        ("getProcAddress", RfGetProcAddressFn),
+        ("name", ctypes.POINTER(ctypes.c_char)),
+        ("nameLength", ctypes.c_size_t),
+        ("folder", ctypes.POINTER(ctypes.c_char)),
+        ("folderLength", ctypes.c_size_t),
+        ("reload", RfBool32),
+    ]
+    _stype_ = RF_STRUCTURE_TYPE_PLUGIN_CONTEXT
+    _strings_ = ("name", "folder",)
+    __setattr__ = _Struct._set_field
+
+RfPluginInstallFn = ctypes.CFUNCTYPE(RfResult, ctypes.POINTER(RfPluginContext))
+RfPluginUninstallFn = ctypes.CFUNCTYPE(None, ctypes.POINTER(RfPluginContext))
+
+class RfPluginInfo(_Struct):
+    """A plugin that is linked into the app (static mode). `rf-gen --static-plugins` writes a table of them from the manifests."""
+    _fields_ = [
+        ("sType", RfStructureType),
+        ("pNext", ctypes.c_void_p),
+        ("name", ctypes.POINTER(ctypes.c_char)),
+        ("nameLength", ctypes.c_size_t),
+        ("version", ctypes.POINTER(ctypes.c_char)),
+        ("versionLength", ctypes.c_size_t),
+        ("widgets", ctypes.POINTER(ctypes.c_char)),
+        ("widgetsLength", ctypes.c_size_t),
+        ("providers", ctypes.POINTER(ctypes.c_char)),
+        ("providersLength", ctypes.c_size_t),
+        ("install", RfPluginInstallFn),
+        ("uninstall", RfPluginUninstallFn),
+    ]
+    _stype_ = RF_STRUCTURE_TYPE_PLUGIN_INFO
+    _strings_ = ("name", "version", "widgets", "providers",)
+    __setattr__ = _Struct._set_field
+
+RfPluginLoadFlags = ctypes.c_uint32
+RF_PLUGIN_LOAD_COPY_BIT = 1
+
+
+class RfPluginLoadInfo(_Struct):
+    """Where rfLoadPlugins finds plugins."""
+    _fields_ = [
+        ("sType", RfStructureType),
+        ("pNext", ctypes.c_void_p),
+        ("path", ctypes.POINTER(ctypes.c_char)),
+        ("pathLength", ctypes.c_size_t),
+        ("flags", RfPluginLoadFlags),
+    ]
+    _stype_ = RF_STRUCTURE_TYPE_PLUGIN_LOAD_INFO
+    _strings_ = ("path",)
+    __setattr__ = _Struct._set_field
+
+
+class RfPluginState(_Struct):
+    """A plugin that is loaded. The strings are valid until the next rfEnumeratePlugins."""
+    _fields_ = [
+        ("sType", RfStructureType),
+        ("pNext", ctypes.c_void_p),
+        ("name", ctypes.POINTER(ctypes.c_char)),
+        ("nameLength", ctypes.c_size_t),
+        ("version", ctypes.POINTER(ctypes.c_char)),
+        ("versionLength", ctypes.c_size_t),
+        ("path", ctypes.POINTER(ctypes.c_char)),
+        ("pathLength", ctypes.c_size_t),
+        ("widgets", ctypes.POINTER(ctypes.c_char)),
+        ("widgetsLength", ctypes.c_size_t),
+        ("providers", ctypes.POINTER(ctypes.c_char)),
+        ("providersLength", ctypes.c_size_t),
+        ("owner", RfOwner),
+        ("dynamic", RfBool32),
+    ]
+    _stype_ = RF_STRUCTURE_TYPE_PLUGIN_STATE
+    _strings_ = ("name", "version", "path", "widgets", "providers",)
+    __setattr__ = _Struct._set_field
+
+RfFunctionCallFn = ctypes.CFUNCTYPE(RfResult, RfContext, ctypes.POINTER(RfValue), ctypes.c_uint32, ctypes.POINTER(RfValue))
+
+class RfFunctionInfo(_Struct):
+    """A function that a plugin adds at run time (rfRegisterFunction): what a script host needs to bind it. rf-gen writes these from the plugin's spec."""
+    _fields_ = [
+        ("sType", RfStructureType),
+        ("pNext", ctypes.c_void_p),
+        ("name", ctypes.POINTER(ctypes.c_char)),
+        ("nameLength", ctypes.c_size_t),
+        ("doc", ctypes.POINTER(ctypes.c_char)),
+        ("docLength", ctypes.c_size_t),
+        ("pParamTypes", ctypes.POINTER(RfValueType)),
+        ("paramCount", ctypes.c_uint32),
+        ("resultType", RfValueType),
+        ("call", RfFunctionCallFn),
+        ("function", RfVoidFunction),
+        ("owner", RfOwner),
+    ]
+    _stype_ = RF_STRUCTURE_TYPE_FUNCTION_INFO
+    _strings_ = ("name", "doc",)
+    __setattr__ = _Struct._set_field
+
+RfTextGlyphFn = ctypes.CFUNCTYPE(ctypes.c_uint32, ctypes.c_void_p, ctypes.c_uint32)
+RfTextAdvanceFn = ctypes.CFUNCTYPE(ctypes.c_float, ctypes.c_void_p, ctypes.c_uint32)
+RfTextKerningFn = ctypes.CFUNCTYPE(ctypes.c_float, ctypes.c_void_p, ctypes.c_uint32, ctypes.c_uint32)
+
+class RfShapedGlyph(_Struct):
+    """One glyph of a shaped run (RfTextShapeFn)."""
+    _fields_ = [
+        ("glyph", ctypes.c_uint32),
+        ("count", ctypes.c_uint32),
+    ]
+
+RfTextShapeFn = ctypes.CFUNCTYPE(RfResult, ctypes.c_void_p, ctypes.POINTER(RfShapedGlyph), ctypes.POINTER(ctypes.c_uint32))
+RfTextOutlineFn = ctypes.CFUNCTYPE(RfResult, ctypes.c_void_p, ctypes.c_uint32, ctypes.POINTER(RfDrawCommand), ctypes.POINTER(ctypes.c_uint32))
+
+class RfTextProviderInfo(_Struct):
+    """Code that shapes text and gives glyph outlines for a font family, in place of a font file (rfAddTextProvider). Values are in font units, y up. The callbacks run on any thread, also at the same time: they must be thread safe. The built-in text code (rf-text) is the provider of every other face."""
+    _fields_ = [
+        ("sType", RfStructureType),
+        ("pNext", ctypes.c_void_p),
+        ("family", ctypes.POINTER(ctypes.c_char)),
+        ("familyLength", ctypes.c_size_t),
+        ("weight", ctypes.c_uint32),
+        ("italic", RfBool32),
+        ("unitsPerEm", ctypes.c_uint32),
+        ("ascender", ctypes.c_float),
+        ("descender", ctypes.c_float),
+        ("lineGap", ctypes.c_float),
+        ("glyphCount", ctypes.c_uint32),
+        ("userData", ctypes.c_void_p),
+        ("glyph", RfTextGlyphFn),
+        ("advance", RfTextAdvanceFn),
+        ("kerning", RfTextKerningFn),
+        ("shape", RfTextShapeFn),
+        ("outline", RfTextOutlineFn),
+    ]
+    _stype_ = RF_STRUCTURE_TYPE_TEXT_PROVIDER_INFO
+    _strings_ = ("family",)
+    __setattr__ = _Struct._set_field
+
+
+class RfImageData(_Struct):
+    """An image in memory: straight alpha 0xAARRGGBB pixels, rows top to bottom."""
+    _fields_ = [
+        ("width", ctypes.c_uint32),
+        ("height", ctypes.c_uint32),
+        ("pPixels", ctypes.POINTER(ctypes.c_uint32)),
+        ("pixelCount", ctypes.c_size_t),
+    ]
+
+RfImageSniffFn = ctypes.CFUNCTYPE(RfBool32, ctypes.c_void_p, ctypes.POINTER(ctypes.c_uint8), ctypes.c_size_t)
+RfImageDecodeFn = ctypes.CFUNCTYPE(RfResult, ctypes.c_void_p, ctypes.POINTER(ctypes.c_uint8), ctypes.c_size_t, ctypes.POINTER(RfImageData))
+RfImageEncodeFn = ctypes.CFUNCTYPE(RfResult, ctypes.c_void_p, ctypes.POINTER(RfImageData), ctypes.c_uint32, ctypes.POINTER(ctypes.POINTER(ctypes.c_uint8)), ctypes.POINTER(ctypes.c_size_t))
+RfImageReleaseFn = ctypes.CFUNCTYPE(None, ctypes.c_void_p, ctypes.c_void_p)
+RfImageProviderFlags = ctypes.c_uint32
+RF_IMAGE_PROVIDER_FIRST_BIT = 1
+
+
+class RfImageProviderInfo(_Struct):
+    """An image codec of your own: a decoder, an encoder or both (rfAddImageProvider). The callbacks run on any thread (images decode on worker threads), also at the same time: they must be thread safe."""
+    _fields_ = [
+        ("sType", RfStructureType),
+        ("pNext", ctypes.c_void_p),
+        ("id", ctypes.POINTER(ctypes.c_char)),
+        ("idLength", ctypes.c_size_t),
+        ("name", ctypes.POINTER(ctypes.c_char)),
+        ("nameLength", ctypes.c_size_t),
+        ("extensions", ctypes.POINTER(ctypes.c_char)),
+        ("extensionsLength", ctypes.c_size_t),
+        ("flags", RfImageProviderFlags),
+        ("userData", ctypes.c_void_p),
+        ("sniff", RfImageSniffFn),
+        ("decode", RfImageDecodeFn),
+        ("encode", RfImageEncodeFn),
+        ("release", RfImageReleaseFn),
+    ]
+    _stype_ = RF_STRUCTURE_TYPE_IMAGE_PROVIDER_INFO
+    _strings_ = ("id", "name", "extensions",)
+    __setattr__ = _Struct._set_field
+
 
 class RfMeshVertex(_Struct):
     """One vertex of a mesh (rfCreateMesh)."""
@@ -2410,6 +2601,16 @@ _SIGNATURES = {
     "rfWidgetFail": (RfResult, [RfWidget, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t]),
     "rfSetTimer": (RfResult, [RfContext, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t, ctypes.c_uint32, RfBool32]),
     "rfCancelTimer": (RfResult, [RfContext, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t]),
+    "rfInstallPlugin": (RfResult, [RfContext, ctypes.POINTER(RfPluginInfo)]),
+    "rfLoadPlugins": (RfResult, [RfContext, ctypes.POINTER(RfPluginLoadInfo), ctypes.POINTER(ctypes.c_uint32)]),
+    "rfUnloadPlugin": (RfResult, [RfContext, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t]),
+    "rfReloadPlugin": (RfResult, [RfContext, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t]),
+    "rfEnumeratePlugins": (RfResult, [RfContext, ctypes.POINTER(ctypes.c_uint32), ctypes.POINTER(RfPluginState)]),
+    "rfRegisterFunction": (RfResult, [RfContext, ctypes.POINTER(RfFunctionInfo)]),
+    "rfEnumerateFunctions": (RfResult, [RfContext, ctypes.POINTER(ctypes.c_uint32), ctypes.POINTER(RfFunctionInfo)]),
+    "rfFindFunction": (RfResult, [RfContext, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t, ctypes.POINTER(RfFunctionInfo)]),
+    "rfAddTextProvider": (RfResult, [RfContext, ctypes.POINTER(RfTextProviderInfo)]),
+    "rfAddImageProvider": (RfResult, [RfContext, ctypes.POINTER(RfImageProviderInfo)]),
     "rfCreateMesh": (RfResult, [RfContext, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t, ctypes.POINTER(RfMeshVertex), ctypes.c_uint32, ctypes.POINTER(ctypes.c_uint32), ctypes.c_uint32]),
     "rfDestroyMesh": (RfResult, [RfContext, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t]),
     "rfSetTargetScene": (RfResult, [RfContext, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t, ctypes.POINTER(RfScene3d), ctypes.POINTER(RfDraw3d), ctypes.c_uint32]),
@@ -2662,6 +2863,14 @@ def next_diagnostic(lib, context):
     if _ok(lib, context, lib.rfNextDiagnostic(context, ctypes.byref(pDiagnostic)), "rfNextDiagnostic") == RF_EMPTY:
         return None
     return pDiagnostic
+
+def find_function(lib, context, name):
+    """A function plugins added, by its name. RF_EMPTY when there is none. Returns None for RF_EMPTY."""
+    name_ = utf8(name)
+    pInfo = RfFunctionInfo()
+    if _ok(lib, context, lib.rfFindFunction(context, name_[0], name_[1], ctypes.byref(pInfo)), "rfFindFunction") == RF_EMPTY:
+        return None
+    return pInfo
 
 def socket_next_event(lib, context, socket):
     """Take the next event of a socket that has no callback. RF_EMPTY when there is none. Returns None for RF_EMPTY."""

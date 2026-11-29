@@ -93,7 +93,14 @@
       {"name": "RF_STRUCTURE_TYPE_SCRIPT_DIAGNOSTIC", "value": 55, "doc": ""},
       {"name": "RF_STRUCTURE_TYPE_NODE_GRAPH_VIEW_INFO", "value": 56, "doc": ""},
       {"name": "RF_STRUCTURE_TYPE_NODE_GRAPH_VIEW", "value": 57, "doc": ""},
-      {"name": "RF_STRUCTURE_TYPE_NODE_GRAPH_POINT_INFO", "value": 58, "doc": ""}
+      {"name": "RF_STRUCTURE_TYPE_NODE_GRAPH_POINT_INFO", "value": 58, "doc": ""},
+      {"name": "RF_STRUCTURE_TYPE_PLUGIN_CONTEXT", "value": 59, "doc": ""},
+      {"name": "RF_STRUCTURE_TYPE_PLUGIN_INFO", "value": 60, "doc": ""},
+      {"name": "RF_STRUCTURE_TYPE_PLUGIN_LOAD_INFO", "value": 61, "doc": ""},
+      {"name": "RF_STRUCTURE_TYPE_PLUGIN_STATE", "value": 62, "doc": ""},
+      {"name": "RF_STRUCTURE_TYPE_FUNCTION_INFO", "value": 63, "doc": ""},
+      {"name": "RF_STRUCTURE_TYPE_TEXT_PROVIDER_INFO", "value": 64, "doc": ""},
+      {"name": "RF_STRUCTURE_TYPE_IMAGE_PROVIDER_INFO", "value": 65, "doc": ""}
     ]},
     {"kind": "enum", "name": "RfInputType", "type": "int32_t", "doc": "Kind of an RfInputEvent.", "values": [
       {"name": "RF_INPUT_POINTER_MOVE", "value": 0, "doc": "x, y"},
@@ -2709,6 +2716,229 @@
       {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
       {"name": "name", "type": "const char*", "dir": "in", "len": "nameLength", "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
       {"name": "nameLength", "type": "size_t", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""}
+    ]},
+    {"kind": "callback", "name": "RfGetProcAddressFn", "returns": "RfVoidFunction", "returnsNullable": true, "thread": "any", "reenter": "none", "doc": "rfGetProcAddress as a value: every function of the library by its name.", "params": [
+      {"name": "name", "type": "const char*", "dir": "in", "len": "nameLength", "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "nameLength", "type": "size_t", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""}
+    ]},
+    {"kind": "struct", "name": "RfPluginContext", "sType": "RF_STRUCTURE_TYPE_PLUGIN_CONTEXT", "doc": "What the entry of a plugin gets. Valid until the entry returns.", "fields": [
+      {"name": "sType", "type": "RfStructureType", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "pNext", "type": "const void*", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "context", "type": "RfContext", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "owner", "type": "RfOwner", "array": null, "len": null, "nullable": false, "doc": "The plugin's owner. It is current during the call: what the plugin registers belongs to it."},
+      {"name": "getProcAddress", "type": "RfGetProcAddressFn", "array": null, "len": null, "nullable": false, "doc": "Every function of the library by its name. A plugin that is a shared library calls the API through it (renderfi_plugin.h and the Rust crate rf-plugin do it for you)."},
+      {"name": "name", "type": "const char*", "array": null, "len": null, "nullable": false, "doc": "The plugin's name, from its manifest."},
+      {"name": "nameLength", "type": "size_t", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "folder", "type": "const char*", "array": null, "len": null, "nullable": false, "doc": "The folder of the manifest, for the plugin's own files. Empty for a plugin that is linked into the app."},
+      {"name": "folderLength", "type": "size_t", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "reload", "type": "RfBool32", "array": null, "len": null, "nullable": false, "doc": "1 in a hot reload: find what the plugin made before (rfGetNodeById) and register its types, providers and functions again. What it does not register again goes away."}
+    ]},
+    {"kind": "callback", "name": "RfPluginInstallFn", "returns": "RfResult", "returnsNullable": false, "thread": "owner", "reenter": "all", "doc": "The entry of a plugin, named rf_plugin_<name>_install: register the widget types, providers and functions of the plugin. A negative result: the plugin is not loaded, and what it registered goes away.", "params": [
+      {"name": "pContext", "type": "const RfPluginContext*", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""}
+    ]},
+    {"kind": "callback", "name": "RfPluginUninstallFn", "returns": "void", "returnsNullable": false, "thread": "owner", "reenter": "all", "doc": "The exit of a plugin, named rf_plugin_<name>_uninstall (optional): free what the owner does not know of. Called before the plugin's owner is destroyed, not before a hot reload.", "params": [
+      {"name": "pContext", "type": "const RfPluginContext*", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""}
+    ]},
+    {"kind": "struct", "name": "RfPluginInfo", "sType": "RF_STRUCTURE_TYPE_PLUGIN_INFO", "doc": "A plugin that is linked into the app (static mode). `rf-gen --static-plugins` writes a table of them from the manifests.", "fields": [
+      {"name": "sType", "type": "RfStructureType", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "pNext", "type": "const void*", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "name", "type": "const char*", "array": null, "len": null, "nullable": false, "doc": "As in the manifest: letters, digits and '_'."},
+      {"name": "nameLength", "type": "size_t", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "version", "type": "const char*", "array": null, "len": null, "nullable": false, "doc": "As in the manifest: '0.1.0'."},
+      {"name": "versionLength", "type": "size_t", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "widgets", "type": "const char*", "array": null, "len": null, "nullable": false, "doc": "The widget types it adds, separated by commas (for tools)."},
+      {"name": "widgetsLength", "type": "size_t", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "providers", "type": "const char*", "array": null, "len": null, "nullable": false, "doc": "The providers it adds, separated by commas: 'text:Plugin Sans, image:pgm' (for tools)."},
+      {"name": "providersLength", "type": "size_t", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "install", "type": "RfPluginInstallFn", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "uninstall", "type": "RfPluginUninstallFn", "array": null, "len": null, "nullable": true, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfInstallPlugin", "returns": "RfResult", "returnsNullable": false, "thread": "owner", "read": false, "empty": false, "async": null, "feature": null, "doc": "Install a plugin that is linked into the app: make its owner, make it current and call install. RF_ERROR_INVALID_ARGUMENT when a plugin with that name is there already; the result of install when it fails (then nothing of it stays).", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "pInfo", "type": "const RfPluginInfo*", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""}
+    ]},
+    {"kind": "flags", "name": "RfPluginLoadFlags", "type": "uint32_t", "doc": "Options of rfLoadPlugins.", "values": [
+      {"name": "RF_PLUGIN_LOAD_COPY_BIT", "value": 1, "doc": "Load a copy of each library file (made in the system's temp folder), so the file can be built again while the app runs. Hot reload on Windows needs it: there a loaded file cannot be written."}
+    ]},
+    {"kind": "struct", "name": "RfPluginLoadInfo", "sType": "RF_STRUCTURE_TYPE_PLUGIN_LOAD_INFO", "doc": "Where rfLoadPlugins finds plugins.", "fields": [
+      {"name": "sType", "type": "RfStructureType", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "pNext", "type": "const void*", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "path", "type": "const char*", "array": null, "len": null, "nullable": false, "doc": "A folder (each *.rfplugin manifest in it and in its direct subfolders), or one manifest file."},
+      {"name": "pathLength", "type": "size_t", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "flags", "type": "RfPluginLoadFlags", "array": null, "len": null, "nullable": false, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfLoadPlugins", "returns": "RfResult", "returnsNullable": false, "thread": "owner", "read": false, "empty": false, "async": null, "feature": null, "doc": "Load the plugins of a folder or of one manifest: read each manifest, open its library, look up rf_plugin_<name>_install and call it with a new owner current. A plugin that fails is skipped with an error diagnostic (rfNextDiagnostic) that names the manifest; the others load. A plugin whose name is loaded already is skipped. A library is never closed (see rfUnloadPlugin). RF_ERROR_IO when the path is not there; RF_ERROR_FEATURE_NOT_PRESENT on a system that cannot load libraries (the web).", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "pInfo", "type": "const RfPluginLoadInfo*", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "pLoaded", "type": "uint32_t*", "dir": "out", "len": null, "optional": true, "nullable": false, "life": null, "destroy": null, "doc": "How many plugins were loaded."}
+    ]},
+    {"kind": "function", "name": "rfUnloadPlugin", "returns": "RfResult", "returnsNullable": false, "thread": "owner", "read": false, "empty": true, "async": null, "feature": null, "doc": "Unload a plugin: its uninstall, then its owner is destroyed (its nodes, types, providers and functions go). Its library stays loaded until the process ends: the render thread and the image workers may still run its code for a moment. RF_EMPTY when no plugin has that name.", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "name", "type": "const char*", "dir": "in", "len": "nameLength", "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "nameLength", "type": "size_t", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfReloadPlugin", "returns": "RfResult", "returnsNullable": false, "thread": "owner", "read": false, "empty": false, "async": null, "feature": null, "doc": "Hot reload a plugin: open its library file again (a plugin that is linked into the app: the same code) and call install with reload set, between rfBeginOwnerReload and rfEndOwnerReload. What install registers again stays in place, with the new code; the rest goes. The file is opened from a copy, so the new build runs; the old library stays loaded until the process ends. When the new library cannot be opened or install fails, the old code stays and the error is returned. RF_ERROR_INVALID_ARGUMENT when no plugin has that name.", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "name", "type": "const char*", "dir": "in", "len": "nameLength", "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "nameLength", "type": "size_t", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""}
+    ]},
+    {"kind": "struct", "name": "RfPluginState", "sType": "RF_STRUCTURE_TYPE_PLUGIN_STATE", "doc": "A plugin that is loaded. The strings are valid until the next rfEnumeratePlugins.", "fields": [
+      {"name": "sType", "type": "RfStructureType", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "pNext", "type": "const void*", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "name", "type": "const char*", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "nameLength", "type": "size_t", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "version", "type": "const char*", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "versionLength", "type": "size_t", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "path", "type": "const char*", "array": null, "len": null, "nullable": false, "doc": "The manifest; empty for a plugin that is linked into the app."},
+      {"name": "pathLength", "type": "size_t", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "widgets", "type": "const char*", "array": null, "len": null, "nullable": false, "doc": "The widget types it adds, separated by commas."},
+      {"name": "widgetsLength", "type": "size_t", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "providers", "type": "const char*", "array": null, "len": null, "nullable": false, "doc": "The providers it adds, separated by commas."},
+      {"name": "providersLength", "type": "size_t", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "owner", "type": "RfOwner", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "dynamic", "type": "RfBool32", "array": null, "len": null, "nullable": false, "doc": "1: loaded from a library file; 0: linked into the app."}
+    ]},
+    {"kind": "function", "name": "rfEnumeratePlugins", "returns": "RfResult", "returnsNullable": false, "thread": "owner", "read": true, "empty": false, "async": null, "feature": null, "doc": "The plugins that are loaded, in the order they were loaded. Two-call idiom: pass NULL to get the count, then an array.", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "pCount", "type": "uint32_t*", "dir": "inout", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "pPlugins", "type": "RfPluginState*", "dir": "out", "len": "pCount", "optional": true, "nullable": false, "life": "next", "destroy": null, "doc": ""}
+    ]},
+    {"kind": "callback", "name": "RfFunctionCallFn", "returns": "RfResult", "returnsNullable": false, "thread": "owner", "reenter": "all", "doc": "A function of a plugin with its arguments as values, the way a script host calls it. rf-gen writes one for each function of a plugin's spec. Return a negative code for an error (with the text in rfGetLastError).", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "pArgs", "type": "const RfValue*", "dir": "in", "len": "argCount", "optional": false, "nullable": false, "life": null, "destroy": null, "doc": "One per parameter, of the types in RfFunctionInfo.pParamTypes."},
+      {"name": "argCount", "type": "uint32_t", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "pResult", "type": "RfValue*", "dir": "out", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": "Set it to the result of the type RfFunctionInfo.resultType; leave it for RF_VALUE_TYPE_NULL. A string in it is valid until the next call of the function."}
+    ]},
+    {"kind": "struct", "name": "RfFunctionInfo", "sType": "RF_STRUCTURE_TYPE_FUNCTION_INFO", "doc": "A function that a plugin adds at run time (rfRegisterFunction): what a script host needs to bind it. rf-gen writes these from the plugin's spec.", "fields": [
+      {"name": "sType", "type": "RfStructureType", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "pNext", "type": "const void*", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "name", "type": "const char*", "array": null, "len": null, "nullable": false, "doc": "As in the plugin's spec: 'rfGaugeSetLevel'."},
+      {"name": "nameLength", "type": "size_t", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "doc", "type": "const char*", "array": null, "len": null, "nullable": false, "doc": "From the spec."},
+      {"name": "docLength", "type": "size_t", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "pParamTypes", "type": "const RfValueType*", "array": null, "len": "paramCount", "nullable": false, "doc": "The types of the arguments a script gives: RF_VALUE_TYPE_BOOL, INT, FLOAT, STRING, COLOR or NODE. The context is not one of them: the call gets it."},
+      {"name": "paramCount", "type": "uint32_t", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "resultType", "type": "RfValueType", "array": null, "len": null, "nullable": false, "doc": "What the call gives back in pResult: RF_VALUE_TYPE_NULL for nothing."},
+      {"name": "call", "type": "RfFunctionCallFn", "array": null, "len": null, "nullable": false, "doc": "The call with values."},
+      {"name": "function", "type": "RfVoidFunction", "array": null, "len": null, "nullable": true, "doc": "The typed C function, for C and C++ code that casts it to its PFN_ type. NULL when there is none."},
+      {"name": "owner", "type": "RfOwner", "array": null, "len": null, "nullable": false, "doc": "Filled by the library: the owner that registered it."}
+    ]},
+    {"kind": "function", "name": "rfRegisterFunction", "returns": "RfResult", "returnsNullable": false, "thread": "owner", "read": false, "empty": false, "async": null, "feature": null, "doc": "Add a function for script hosts and other bindings that find functions at run time. It belongs to the current owner: it goes with the plugin, and a hot reload that registers it again replaces it. A function with the same name is replaced. RF_ERROR_INVALID_ARGUMENT for an empty name, a NULL call or a type a script cannot give.", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "pInfo", "type": "const RfFunctionInfo*", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfEnumerateFunctions", "returns": "RfResult", "returnsNullable": false, "thread": "owner", "read": true, "empty": false, "async": null, "feature": null, "doc": "The functions plugins added, in the order they were added. A script host binds them after it loads plugins, and again after a reload. Two-call idiom: pass NULL to get the count, then an array.", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "pCount", "type": "uint32_t*", "dir": "inout", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "pFunctions", "type": "RfFunctionInfo*", "dir": "out", "len": "pCount", "optional": true, "nullable": false, "life": "change", "destroy": null, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfFindFunction", "returns": "RfResult", "returnsNullable": false, "thread": "owner", "read": true, "empty": true, "async": null, "feature": null, "doc": "A function plugins added, by its name. RF_EMPTY when there is none.", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "name", "type": "const char*", "dir": "in", "len": "nameLength", "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "nameLength", "type": "size_t", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "pInfo", "type": "RfFunctionInfo*", "dir": "out", "len": null, "optional": false, "nullable": false, "life": "change", "destroy": null, "doc": ""}
+    ]},
+    {"kind": "callback", "name": "RfTextGlyphFn", "returns": "uint32_t", "returnsNullable": false, "thread": "any", "reenter": "none", "doc": "The glyph of a character (a Unicode code point), or 0 when the provider has none (then the fallback fonts are asked).", "params": [
+      {"name": "userData", "type": "void*", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "codepoint", "type": "uint32_t", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""}
+    ]},
+    {"kind": "callback", "name": "RfTextAdvanceFn", "returns": "float", "returnsNullable": false, "thread": "any", "reenter": "none", "doc": "How far the pen moves after a glyph, in font units.", "params": [
+      {"name": "userData", "type": "void*", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "glyph", "type": "uint32_t", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""}
+    ]},
+    {"kind": "callback", "name": "RfTextKerningFn", "returns": "float", "returnsNullable": false, "thread": "any", "reenter": "none", "doc": "The kerning between two glyphs, in font units: added to the advance of the left one.", "params": [
+      {"name": "userData", "type": "void*", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "left", "type": "uint32_t", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "right", "type": "uint32_t", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""}
+    ]},
+    {"kind": "struct", "name": "RfShapedGlyph", "sType": null, "doc": "One glyph of a shaped run (RfTextShapeFn).", "fields": [
+      {"name": "glyph", "type": "uint32_t", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "count", "type": "uint32_t", "array": null, "len": null, "nullable": false, "doc": "How many characters of the run it stands for: 1, more for a ligature."}
+    ]},
+    {"kind": "callback", "name": "RfTextShapeFn", "returns": "RfResult", "returnsNullable": false, "thread": "any", "reenter": "none", "doc": "Shape one run: characters of one font and one style, with no line break, space or control character inside. Change glyphs, and join glyphs into a ligature (one glyph with a count above 1). The counts must add up to the number of characters, or the run stays as it was.", "params": [
+      {"name": "userData", "type": "void*", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "pGlyphs", "type": "RfShapedGlyph*", "dir": "inout", "len": "pCount", "optional": false, "nullable": false, "life": null, "destroy": null, "doc": "In: one per character with count 1 and the glyph that RfTextGlyphFn gave. Out: the shaped run."},
+      {"name": "pCount", "type": "uint32_t*", "dir": "inout", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": "In: the number of characters. Out: the number of glyphs (not more)."}
+    ]},
+    {"kind": "callback", "name": "RfTextOutlineFn", "returns": "RfResult", "returnsNullable": false, "thread": "any", "reenter": "none", "doc": "The outline of a glyph as path commands (RF_DRAW_VERB_MOVE_TO, LINE_TO, QUAD_TO, CUBIC_TO, CLOSE) in font units, y up. Return RF_EMPTY for a glyph with no outline (a space), and RF_INCOMPLETE with *pCount set to the number needed when there is not room for all.", "params": [
+      {"name": "userData", "type": "void*", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "glyph", "type": "uint32_t", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "pCommands", "type": "RfDrawCommand*", "dir": "out", "len": "pCount", "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "pCount", "type": "uint32_t*", "dir": "inout", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": "In: the room in pCommands. Out: the number written (or needed)."}
+    ]},
+    {"kind": "struct", "name": "RfTextProviderInfo", "sType": "RF_STRUCTURE_TYPE_TEXT_PROVIDER_INFO", "doc": "Code that shapes text and gives glyph outlines for a font family, in place of a font file (rfAddTextProvider). Values are in font units, y up. The callbacks run on any thread, also at the same time: they must be thread safe. The built-in text code (rf-text) is the provider of every other face.", "fields": [
+      {"name": "sType", "type": "RfStructureType", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "pNext", "type": "const void*", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "family", "type": "const char*", "array": null, "len": null, "nullable": false, "doc": "The family name that font-family picks it by. When the family has faces already, the provider wins over a face of the same weight and slant."},
+      {"name": "familyLength", "type": "size_t", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "weight", "type": "uint32_t", "array": null, "len": null, "nullable": false, "doc": "The weight of the face, 1 to 1000; 0 is 400."},
+      {"name": "italic", "type": "RfBool32", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "unitsPerEm", "type": "uint32_t", "array": null, "len": null, "nullable": false, "doc": "Font units per em; 0 is 1000."},
+      {"name": "ascender", "type": "float", "array": null, "len": null, "nullable": false, "doc": "Above the baseline (positive)."},
+      {"name": "descender", "type": "float", "array": null, "len": null, "nullable": false, "doc": "Below the baseline (negative)."},
+      {"name": "lineGap", "type": "float", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "glyphCount", "type": "uint32_t", "array": null, "len": null, "nullable": false, "doc": "Glyph ids are below this; at most 65535."},
+      {"name": "userData", "type": "void*", "array": null, "len": null, "nullable": false, "doc": "Passed to the callbacks."},
+      {"name": "glyph", "type": "RfTextGlyphFn", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "advance", "type": "RfTextAdvanceFn", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "kerning", "type": "RfTextKerningFn", "array": null, "len": null, "nullable": true, "doc": "NULL: no kerning."},
+      {"name": "shape", "type": "RfTextShapeFn", "array": null, "len": null, "nullable": true, "doc": "NULL: one glyph per character."},
+      {"name": "outline", "type": "RfTextOutlineFn", "array": null, "len": null, "nullable": false, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfAddTextProvider", "returns": "RfResult", "returnsNullable": false, "thread": "owner", "read": false, "empty": false, "async": null, "feature": null, "doc": "Add a text provider as a face of a family. Text with that font-family is laid out and drawn through its callbacks. It belongs to the current owner: unloading the plugin takes the face out, and text falls back to the other faces. RF_ERROR_INVALID_ARGUMENT for an empty family, a NULL glyph, advance or outline callback, or a glyph count above 65535.", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "pInfo", "type": "const RfTextProviderInfo*", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""}
+    ]},
+    {"kind": "struct", "name": "RfImageData", "sType": null, "doc": "An image in memory: straight alpha 0xAARRGGBB pixels, rows top to bottom.", "fields": [
+      {"name": "width", "type": "uint32_t", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "height", "type": "uint32_t", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "pPixels", "type": "const uint32_t*", "array": null, "len": "pixelCount", "nullable": false, "doc": ""},
+      {"name": "pixelCount", "type": "size_t", "array": null, "len": null, "nullable": false, "doc": "width * height."}
+    ]},
+    {"kind": "callback", "name": "RfImageSniffFn", "returns": "RfBool32", "returnsNullable": false, "thread": "any", "reenter": "none", "doc": "1 when a file starts with the signature of this format.", "params": [
+      {"name": "userData", "type": "void*", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "pHeader", "type": "const uint8_t*", "dir": "in", "len": "headerLength", "optional": false, "nullable": false, "life": null, "destroy": null, "doc": "The first bytes of the file (at most 64)."},
+      {"name": "headerLength", "type": "size_t", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""}
+    ]},
+    {"kind": "callback", "name": "RfImageDecodeFn", "returns": "RfResult", "returnsNullable": false, "thread": "any", "reenter": "none", "doc": "Decode a file. Fill pImage; its pixels stay valid until the release callback gets them (without one: until decode is called again on this thread). A negative result: the file is broken or not of this format.", "params": [
+      {"name": "userData", "type": "void*", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "pData", "type": "const uint8_t*", "dir": "in", "len": "dataLength", "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "dataLength", "type": "size_t", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "pImage", "type": "RfImageData*", "dir": "out", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""}
+    ]},
+    {"kind": "callback", "name": "RfImageEncodeFn", "returns": "RfResult", "returnsNullable": false, "thread": "any", "reenter": "none", "doc": "Write an image in this format. The bytes stay valid until the release callback gets them (without one: until encode is called again on this thread).", "params": [
+      {"name": "userData", "type": "void*", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "pImage", "type": "const RfImageData*", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "quality", "type": "uint32_t", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": "1 (smallest) to 100 (best); formats without a choice ignore it."},
+      {"name": "ppData", "type": "const uint8_t**", "dir": "out", "len": "pSize", "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "pSize", "type": "size_t*", "dir": "out", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""}
+    ]},
+    {"kind": "callback", "name": "RfImageReleaseFn", "returns": "void", "returnsNullable": false, "thread": "any", "reenter": "none", "doc": "Free memory that decode (the pixels) or encode (the bytes) gave.", "params": [
+      {"name": "userData", "type": "void*", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "pMemory", "type": "const void*", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""}
+    ]},
+    {"kind": "flags", "name": "RfImageProviderFlags", "type": "uint32_t", "doc": "Options of an image provider.", "values": [
+      {"name": "RF_IMAGE_PROVIDER_FIRST_BIT", "value": 1, "doc": "Ask its decoder before the built-in ones."}
+    ]},
+    {"kind": "struct", "name": "RfImageProviderInfo", "sType": "RF_STRUCTURE_TYPE_IMAGE_PROVIDER_INFO", "doc": "An image codec of your own: a decoder, an encoder or both (rfAddImageProvider). The callbacks run on any thread (images decode on worker threads), also at the same time: they must be thread safe.", "fields": [
+      {"name": "sType", "type": "RfStructureType", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "pNext", "type": "const void*", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "id", "type": "const char*", "array": null, "len": null, "nullable": false, "doc": "Lowercase, like the built-in ones ('png', 'jpeg'): 'pgm'. A built-in decoder or encoder with the same id is replaced while the provider is there."},
+      {"name": "idLength", "type": "size_t", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "name", "type": "const char*", "array": null, "len": null, "nullable": false, "doc": "For people: 'PGM image'."},
+      {"name": "nameLength", "type": "size_t", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "extensions", "type": "const char*", "array": null, "len": null, "nullable": false, "doc": "Lowercase file extensions without the dot, separated by spaces: 'pgm pnm'. Encode writes the first one."},
+      {"name": "extensionsLength", "type": "size_t", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "flags", "type": "RfImageProviderFlags", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "userData", "type": "void*", "array": null, "len": null, "nullable": false, "doc": "Passed to the callbacks."},
+      {"name": "sniff", "type": "RfImageSniffFn", "array": null, "len": null, "nullable": true, "doc": "NULL: files are matched by their extension only."},
+      {"name": "decode", "type": "RfImageDecodeFn", "array": null, "len": null, "nullable": true, "doc": "NULL: no decoder."},
+      {"name": "encode", "type": "RfImageEncodeFn", "array": null, "len": null, "nullable": true, "doc": "NULL: no encoder."},
+      {"name": "release", "type": "RfImageReleaseFn", "array": null, "len": null, "nullable": true, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfAddImageProvider", "returns": "RfResult", "returnsNullable": false, "thread": "owner", "read": false, "empty": false, "async": null, "feature": null, "doc": "Add an image decoder or encoder (or both). Images of its format then load like the built-in ones (src, rfLoadImage), and rfRenderToImage writes its extension. It belongs to the current owner: unloading the plugin takes it out and brings a built-in codec with the same id back. RF_ERROR_INVALID_ARGUMENT for an empty id, no extension, or neither decode nor encode.", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "pInfo", "type": "const RfImageProviderInfo*", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""}
     ]},
     {"kind": "struct", "name": "RfMeshVertex", "sType": null, "doc": "One vertex of a mesh (rfCreateMesh).", "fields": [
       {"name": "position", "type": "float", "array": 3, "len": null, "nullable": false, "doc": ""},

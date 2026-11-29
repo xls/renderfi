@@ -18,6 +18,7 @@ members = [
     "crates/fatmap-sys",
     "crates/rf-gen",
     "crates/rf-shadergen",
+    "crates/rf-plugin",
     "crates/rf-capi",
     "crates/renderfi",
     "crates/rf-widgets",

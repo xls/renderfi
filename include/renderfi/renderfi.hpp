@@ -77,6 +77,13 @@ template <> inline RfDiagnostic init<RfDiagnostic>() { RfDiagnostic v{}; v.sType
 template <> inline RfScriptInfo init<RfScriptInfo>() { RfScriptInfo v{}; v.sType = RF_STRUCTURE_TYPE_SCRIPT_INFO; return v; }
 template <> inline RfScriptHostInfo init<RfScriptHostInfo>() { RfScriptHostInfo v{}; v.sType = RF_STRUCTURE_TYPE_SCRIPT_HOST_INFO; return v; }
 template <> inline RfScriptDiagnostic init<RfScriptDiagnostic>() { RfScriptDiagnostic v{}; v.sType = RF_STRUCTURE_TYPE_SCRIPT_DIAGNOSTIC; return v; }
+template <> inline RfPluginContext init<RfPluginContext>() { RfPluginContext v{}; v.sType = RF_STRUCTURE_TYPE_PLUGIN_CONTEXT; return v; }
+template <> inline RfPluginInfo init<RfPluginInfo>() { RfPluginInfo v{}; v.sType = RF_STRUCTURE_TYPE_PLUGIN_INFO; return v; }
+template <> inline RfPluginLoadInfo init<RfPluginLoadInfo>() { RfPluginLoadInfo v{}; v.sType = RF_STRUCTURE_TYPE_PLUGIN_LOAD_INFO; return v; }
+template <> inline RfPluginState init<RfPluginState>() { RfPluginState v{}; v.sType = RF_STRUCTURE_TYPE_PLUGIN_STATE; return v; }
+template <> inline RfFunctionInfo init<RfFunctionInfo>() { RfFunctionInfo v{}; v.sType = RF_STRUCTURE_TYPE_FUNCTION_INFO; return v; }
+template <> inline RfTextProviderInfo init<RfTextProviderInfo>() { RfTextProviderInfo v{}; v.sType = RF_STRUCTURE_TYPE_TEXT_PROVIDER_INFO; return v; }
+template <> inline RfImageProviderInfo init<RfImageProviderInfo>() { RfImageProviderInfo v{}; v.sType = RF_STRUCTURE_TYPE_IMAGE_PROVIDER_INFO; return v; }
 template <> inline RfDraw3d init<RfDraw3d>() { RfDraw3d v{}; v.sType = RF_STRUCTURE_TYPE_DRAW_3D; return v; }
 template <> inline RfScene3d init<RfScene3d>() { RfScene3d v{}; v.sType = RF_STRUCTURE_TYPE_SCENE_3D; return v; }
 template <> inline RfTargetPass init<RfTargetPass>() { RfTargetPass v{}; v.sType = RF_STRUCTURE_TYPE_TARGET_PASS; return v; }
@@ -1828,6 +1835,252 @@ struct ScriptDiagnostic {
     operator RfScriptDiagnostic() const { return c(); }
 };
 
+/// What the entry of a plugin gets. Valid until the entry returns.
+/// The C++ form of RfPluginContext: `c()` gives the C struct.
+struct PluginContext {
+    RfStructureType sType = RF_STRUCTURE_TYPE_PLUGIN_CONTEXT;
+    const void* pNext = nullptr;
+    RfContext context{};
+    /// The plugin's owner. It is current during the call: what the plugin registers belongs to it.
+    RfOwner owner{};
+    /// Every function of the library by its name. A plugin that is a shared library calls the API through it (renderfi_plugin.h and the Rust crate rf-plugin do it for you).
+    RfGetProcAddressFn getProcAddress{};
+    /// The plugin's name, from its manifest.
+    std::string_view name{};
+    /// The folder of the manifest, for the plugin's own files. Empty for a plugin that is linked into the app.
+    std::string_view folder{};
+    /// 1 in a hot reload: find what the plugin made before (rfGetNodeById) and register its types, providers and functions again. What it does not register again goes away.
+    RfBool32 reload{};
+    /// The C struct (the strings are not copied: keep them alive while it is used).
+    RfPluginContext c() const {
+        RfPluginContext v{};
+        v.sType = sType;
+        v.pNext = pNext;
+        v.context = context;
+        v.owner = owner;
+        v.getProcAddress = getProcAddress;
+        v.name = name.data(); v.nameLength = name.size();
+        v.folder = folder.data(); v.folderLength = folder.size();
+        v.reload = reload;
+        return v;
+    }
+    operator RfPluginContext() const { return c(); }
+};
+
+/// A plugin that is linked into the app (static mode). `rf-gen --static-plugins` writes a table of them from the manifests.
+/// The C++ form of RfPluginInfo: `c()` gives the C struct.
+struct PluginInfo {
+    RfStructureType sType = RF_STRUCTURE_TYPE_PLUGIN_INFO;
+    const void* pNext = nullptr;
+    /// As in the manifest: letters, digits and '_'.
+    std::string_view name{};
+    /// As in the manifest: '0.1.0'.
+    std::string_view version{};
+    /// The widget types it adds, separated by commas (for tools).
+    std::string_view widgets{};
+    /// The providers it adds, separated by commas: 'text:Plugin Sans, image:pgm' (for tools).
+    std::string_view providers{};
+    RfPluginInstallFn install{};
+    RfPluginUninstallFn uninstall{};
+    /// The C struct (the strings are not copied: keep them alive while it is used).
+    RfPluginInfo c() const {
+        RfPluginInfo v{};
+        v.sType = sType;
+        v.pNext = pNext;
+        v.name = name.data(); v.nameLength = name.size();
+        v.version = version.data(); v.versionLength = version.size();
+        v.widgets = widgets.data(); v.widgetsLength = widgets.size();
+        v.providers = providers.data(); v.providersLength = providers.size();
+        v.install = install;
+        v.uninstall = uninstall;
+        return v;
+    }
+    operator RfPluginInfo() const { return c(); }
+};
+
+/// Where rfLoadPlugins finds plugins.
+/// The C++ form of RfPluginLoadInfo: `c()` gives the C struct.
+struct PluginLoadInfo {
+    RfStructureType sType = RF_STRUCTURE_TYPE_PLUGIN_LOAD_INFO;
+    const void* pNext = nullptr;
+    /// A folder (each *.rfplugin manifest in it and in its direct subfolders), or one manifest file.
+    std::string_view path{};
+    RfPluginLoadFlags flags{};
+    /// The C struct (the strings are not copied: keep them alive while it is used).
+    RfPluginLoadInfo c() const {
+        RfPluginLoadInfo v{};
+        v.sType = sType;
+        v.pNext = pNext;
+        v.path = path.data(); v.pathLength = path.size();
+        v.flags = flags;
+        return v;
+    }
+    operator RfPluginLoadInfo() const { return c(); }
+};
+
+/// A plugin that is loaded. The strings are valid until the next rfEnumeratePlugins.
+/// The C++ form of RfPluginState: `c()` gives the C struct.
+struct PluginState {
+    RfStructureType sType = RF_STRUCTURE_TYPE_PLUGIN_STATE;
+    const void* pNext = nullptr;
+    std::string_view name{};
+    std::string_view version{};
+    /// The manifest; empty for a plugin that is linked into the app.
+    std::string_view path{};
+    /// The widget types it adds, separated by commas.
+    std::string_view widgets{};
+    /// The providers it adds, separated by commas.
+    std::string_view providers{};
+    RfOwner owner{};
+    /// 1: loaded from a library file; 0: linked into the app.
+    RfBool32 dynamic{};
+    /// The C struct (the strings are not copied: keep them alive while it is used).
+    RfPluginState c() const {
+        RfPluginState v{};
+        v.sType = sType;
+        v.pNext = pNext;
+        v.name = name.data(); v.nameLength = name.size();
+        v.version = version.data(); v.versionLength = version.size();
+        v.path = path.data(); v.pathLength = path.size();
+        v.widgets = widgets.data(); v.widgetsLength = widgets.size();
+        v.providers = providers.data(); v.providersLength = providers.size();
+        v.owner = owner;
+        v.dynamic = dynamic;
+        return v;
+    }
+    operator RfPluginState() const { return c(); }
+};
+
+/// A function that a plugin adds at run time (rfRegisterFunction): what a script host needs to bind it. rf-gen writes these from the plugin's spec.
+/// The C++ form of RfFunctionInfo: `c()` gives the C struct.
+struct FunctionInfo {
+    RfStructureType sType = RF_STRUCTURE_TYPE_FUNCTION_INFO;
+    const void* pNext = nullptr;
+    /// As in the plugin's spec: 'rfGaugeSetLevel'.
+    std::string_view name{};
+    /// From the spec.
+    std::string_view doc{};
+    /// The types of the arguments a script gives: RF_VALUE_TYPE_BOOL, INT, FLOAT, STRING, COLOR or NODE. The context is not one of them: the call gets it.
+    const RfValueType* pParamTypes = nullptr;
+    uint32_t paramCount{};
+    /// What the call gives back in pResult: RF_VALUE_TYPE_NULL for nothing.
+    RfValueType resultType{};
+    /// The call with values.
+    RfFunctionCallFn call{};
+    /// The typed C function, for C and C++ code that casts it to its PFN_ type. NULL when there is none.
+    RfVoidFunction function{};
+    /// Filled by the library: the owner that registered it.
+    RfOwner owner{};
+    /// The C struct (the strings are not copied: keep them alive while it is used).
+    RfFunctionInfo c() const {
+        RfFunctionInfo v{};
+        v.sType = sType;
+        v.pNext = pNext;
+        v.name = name.data(); v.nameLength = name.size();
+        v.doc = doc.data(); v.docLength = doc.size();
+        v.pParamTypes = pParamTypes;
+        v.paramCount = paramCount;
+        v.resultType = resultType;
+        v.call = call;
+        v.function = function;
+        v.owner = owner;
+        return v;
+    }
+    operator RfFunctionInfo() const { return c(); }
+};
+
+/// Code that shapes text and gives glyph outlines for a font family, in place of a font file (rfAddTextProvider). Values are in font units, y up. The callbacks run on any thread, also at the same time: they must be thread safe. The built-in text code (rf-text) is the provider of every other face.
+/// The C++ form of RfTextProviderInfo: `c()` gives the C struct.
+struct TextProviderInfo {
+    RfStructureType sType = RF_STRUCTURE_TYPE_TEXT_PROVIDER_INFO;
+    const void* pNext = nullptr;
+    /// The family name that font-family picks it by. When the family has faces already, the provider wins over a face of the same weight and slant.
+    std::string_view family{};
+    /// The weight of the face, 1 to 1000; 0 is 400.
+    uint32_t weight{};
+    RfBool32 italic{};
+    /// Font units per em; 0 is 1000.
+    uint32_t unitsPerEm{};
+    /// Above the baseline (positive).
+    float ascender{};
+    /// Below the baseline (negative).
+    float descender{};
+    float lineGap{};
+    /// Glyph ids are below this; at most 65535.
+    uint32_t glyphCount{};
+    /// Passed to the callbacks.
+    void* userData = nullptr;
+    RfTextGlyphFn glyph{};
+    RfTextAdvanceFn advance{};
+    /// NULL: no kerning.
+    RfTextKerningFn kerning{};
+    /// NULL: one glyph per character.
+    RfTextShapeFn shape{};
+    RfTextOutlineFn outline{};
+    /// The C struct (the strings are not copied: keep them alive while it is used).
+    RfTextProviderInfo c() const {
+        RfTextProviderInfo v{};
+        v.sType = sType;
+        v.pNext = pNext;
+        v.family = family.data(); v.familyLength = family.size();
+        v.weight = weight;
+        v.italic = italic;
+        v.unitsPerEm = unitsPerEm;
+        v.ascender = ascender;
+        v.descender = descender;
+        v.lineGap = lineGap;
+        v.glyphCount = glyphCount;
+        v.userData = userData;
+        v.glyph = glyph;
+        v.advance = advance;
+        v.kerning = kerning;
+        v.shape = shape;
+        v.outline = outline;
+        return v;
+    }
+    operator RfTextProviderInfo() const { return c(); }
+};
+
+/// An image codec of your own: a decoder, an encoder or both (rfAddImageProvider). The callbacks run on any thread (images decode on worker threads), also at the same time: they must be thread safe.
+/// The C++ form of RfImageProviderInfo: `c()` gives the C struct.
+struct ImageProviderInfo {
+    RfStructureType sType = RF_STRUCTURE_TYPE_IMAGE_PROVIDER_INFO;
+    const void* pNext = nullptr;
+    /// Lowercase, like the built-in ones ('png', 'jpeg'): 'pgm'. A built-in decoder or encoder with the same id is replaced while the provider is there.
+    std::string_view id{};
+    /// For people: 'PGM image'.
+    std::string_view name{};
+    /// Lowercase file extensions without the dot, separated by spaces: 'pgm pnm'. Encode writes the first one.
+    std::string_view extensions{};
+    RfImageProviderFlags flags{};
+    /// Passed to the callbacks.
+    void* userData = nullptr;
+    /// NULL: files are matched by their extension only.
+    RfImageSniffFn sniff{};
+    /// NULL: no decoder.
+    RfImageDecodeFn decode{};
+    /// NULL: no encoder.
+    RfImageEncodeFn encode{};
+    RfImageReleaseFn release{};
+    /// The C struct (the strings are not copied: keep them alive while it is used).
+    RfImageProviderInfo c() const {
+        RfImageProviderInfo v{};
+        v.sType = sType;
+        v.pNext = pNext;
+        v.id = id.data(); v.idLength = id.size();
+        v.name = name.data(); v.nameLength = name.size();
+        v.extensions = extensions.data(); v.extensionsLength = extensions.size();
+        v.flags = flags;
+        v.userData = userData;
+        v.sniff = sniff;
+        v.decode = decode;
+        v.encode = encode;
+        v.release = release;
+        return v;
+    }
+    operator RfImageProviderInfo() const { return c(); }
+};
+
 /// One draw call of a scene. Zero it, set sType, then what the draw needs; a zeroed draw is a flat, unculled triangle mesh with the depth test off.
 /// The C++ form of RfDraw3d: `c()` gives the C struct.
 struct Draw3d {
@@ -2849,6 +3102,31 @@ public:
     RfResult setTimer(std::string_view name, uint32_t intervalMs, RfBool32 repeat) { return check(ctx_, rfSetTimer(ctx_, name.data(), name.size(), intervalMs, repeat), "rfSetTimer"); }
     /// Stop the timer with this name. RF_EMPTY when there is none.
     RfResult cancelTimer(std::string_view name) { return check(ctx_, rfCancelTimer(ctx_, name.data(), name.size()), "rfCancelTimer"); }
+    /// Install a plugin that is linked into the app: make its owner, make it current and call install. RF_ERROR_INVALID_ARGUMENT when a plugin with that name is there already; the result of install when it fails (then nothing of it stays).
+    RfResult installPlugin(const RfPluginInfo* pInfo) { return check(ctx_, rfInstallPlugin(ctx_, pInfo), "rfInstallPlugin"); }
+    RfResult installPlugin(const rf::PluginInfo& pInfo) { RfPluginInfo pInfo_ = pInfo.c(); return installPlugin(&pInfo_); }
+    /// Load the plugins of a folder or of one manifest: read each manifest, open its library, look up rf_plugin_<name>_install and call it with a new owner current. A plugin that fails is skipped with an error diagnostic (rfNextDiagnostic) that names the manifest; the others load. A plugin whose name is loaded already is skipped. A library is never closed (see rfUnloadPlugin). RF_ERROR_IO when the path is not there; RF_ERROR_FEATURE_NOT_PRESENT on a system that cannot load libraries (the web).
+    RfResult loadPlugins(const RfPluginLoadInfo* pInfo, uint32_t* pLoaded = nullptr) { return check(ctx_, rfLoadPlugins(ctx_, pInfo, pLoaded), "rfLoadPlugins"); }
+    RfResult loadPlugins(const rf::PluginLoadInfo& pInfo, uint32_t* pLoaded = nullptr) { RfPluginLoadInfo pInfo_ = pInfo.c(); return loadPlugins(&pInfo_, pLoaded); }
+    /// Unload a plugin: its uninstall, then its owner is destroyed (its nodes, types, providers and functions go). Its library stays loaded until the process ends: the render thread and the image workers may still run its code for a moment. RF_EMPTY when no plugin has that name.
+    RfResult unloadPlugin(std::string_view name) { return check(ctx_, rfUnloadPlugin(ctx_, name.data(), name.size()), "rfUnloadPlugin"); }
+    /// Hot reload a plugin: open its library file again (a plugin that is linked into the app: the same code) and call install with reload set, between rfBeginOwnerReload and rfEndOwnerReload. What install registers again stays in place, with the new code; the rest goes. The file is opened from a copy, so the new build runs; the old library stays loaded until the process ends. When the new library cannot be opened or install fails, the old code stays and the error is returned. RF_ERROR_INVALID_ARGUMENT when no plugin has that name.
+    RfResult reloadPlugin(std::string_view name) { return check(ctx_, rfReloadPlugin(ctx_, name.data(), name.size()), "rfReloadPlugin"); }
+    /// The plugins that are loaded, in the order they were loaded. Two-call idiom: pass NULL to get the count, then an array. [The result is valid until the next call of this function.]
+    std::vector<RfPluginState> enumeratePlugins() { uint32_t pCount = 0; check(ctx_, rfEnumeratePlugins(ctx_, &pCount, nullptr), "rfEnumeratePlugins"); std::vector<RfPluginState> out(pCount); check(ctx_, rfEnumeratePlugins(ctx_, &pCount, out.data()), "rfEnumeratePlugins"); out.resize(pCount); return out; }
+    /// Add a function for script hosts and other bindings that find functions at run time. It belongs to the current owner: it goes with the plugin, and a hot reload that registers it again replaces it. A function with the same name is replaced. RF_ERROR_INVALID_ARGUMENT for an empty name, a NULL call or a type a script cannot give.
+    RfResult registerFunction(const RfFunctionInfo* pInfo) { return check(ctx_, rfRegisterFunction(ctx_, pInfo), "rfRegisterFunction"); }
+    RfResult registerFunction(const rf::FunctionInfo& pInfo) { RfFunctionInfo pInfo_ = pInfo.c(); return registerFunction(&pInfo_); }
+    /// The functions plugins added, in the order they were added. A script host binds them after it loads plugins, and again after a reload. Two-call idiom: pass NULL to get the count, then an array. [The result is valid until what it describes changes.]
+    std::vector<RfFunctionInfo> enumerateFunctions() { uint32_t pCount = 0; check(ctx_, rfEnumerateFunctions(ctx_, &pCount, nullptr), "rfEnumerateFunctions"); std::vector<RfFunctionInfo> out(pCount); check(ctx_, rfEnumerateFunctions(ctx_, &pCount, out.data()), "rfEnumerateFunctions"); out.resize(pCount); return out; }
+    /// A function plugins added, by its name. RF_EMPTY when there is none. [The result is valid until what it describes changes.]
+    std::optional<RfFunctionInfo> findFunction(std::string_view name) { RfFunctionInfo pInfo{}; pInfo.sType = RF_STRUCTURE_TYPE_FUNCTION_INFO; if (check(ctx_, rfFindFunction(ctx_, name.data(), name.size(), &pInfo), "rfFindFunction") == RF_EMPTY) return std::nullopt; return pInfo; }
+    /// Add a text provider as a face of a family. Text with that font-family is laid out and drawn through its callbacks. It belongs to the current owner: unloading the plugin takes the face out, and text falls back to the other faces. RF_ERROR_INVALID_ARGUMENT for an empty family, a NULL glyph, advance or outline callback, or a glyph count above 65535.
+    RfResult addTextProvider(const RfTextProviderInfo* pInfo) { return check(ctx_, rfAddTextProvider(ctx_, pInfo), "rfAddTextProvider"); }
+    RfResult addTextProvider(const rf::TextProviderInfo& pInfo) { RfTextProviderInfo pInfo_ = pInfo.c(); return addTextProvider(&pInfo_); }
+    /// Add an image decoder or encoder (or both). Images of its format then load like the built-in ones (src, rfLoadImage), and rfRenderToImage writes its extension. It belongs to the current owner: unloading the plugin takes it out and brings a built-in codec with the same id back. RF_ERROR_INVALID_ARGUMENT for an empty id, no extension, or neither decode nor encode.
+    RfResult addImageProvider(const RfImageProviderInfo* pInfo) { return check(ctx_, rfAddImageProvider(ctx_, pInfo), "rfAddImageProvider"); }
+    RfResult addImageProvider(const rf::ImageProviderInfo& pInfo) { RfImageProviderInfo pInfo_ = pInfo.c(); return addImageProvider(&pInfo_); }
     /// Keep a mesh under a name for the draws of rfSetTargetScene. The same name again replaces it (scenes set before keep the old one). The data is copied.
     RfResult createMesh(std::string_view name, const RfMeshVertex* pVertices, uint32_t vertexCount, const uint32_t* pIndices, uint32_t indexCount) { return check(ctx_, rfCreateMesh(ctx_, name.data(), name.size(), pVertices, vertexCount, pIndices, indexCount), "rfCreateMesh"); }
     /// Forget a mesh. Scenes set before keep it until they are replaced. RF_EMPTY when there is no mesh of that name.

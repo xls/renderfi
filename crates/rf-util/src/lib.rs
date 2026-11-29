@@ -8,6 +8,7 @@ mod material;
 pub mod time;
 mod mode;
 pub mod paths;
+pub mod plugin;
 pub mod pool;
 pub mod suggest;
 pub mod text;

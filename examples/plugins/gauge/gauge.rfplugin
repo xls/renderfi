@@ -1,0 +1,10 @@
+# The manifest of the example plugin written in C (gauge.c).
+# rfLoadPlugins reads it; rf-gen --static-plugins reads it for the table of
+# plugins linked into an app.
+name gauge
+version 0.1.0
+library gauge
+widgets plugin-gauge
+providers text:Gauge Digits
+spec gauge.rfspec
+uninstall yes

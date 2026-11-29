@@ -203,7 +203,8 @@ impl Catalog {
         let mut types = Vec::with_capacity(reg.len());
         let mut css: Vec<Prop> = Vec::new();
         let mut css_index: HashMap<String, usize> = HashMap::new();
-        for t in reg.ids().filter_map(|id| reg.get(id)) {
+        // (a retired type belongs to a plugin that is unloaded)
+        for t in reg.ids().filter_map(|id| reg.get(id)).filter(|t| !t.retired) {
             let type_name = name(t.name);
             if type_name.is_empty() {
                 continue;

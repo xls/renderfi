@@ -224,13 +224,16 @@ dependencies = [
  "rf-app",
  "rf-app-kit",
  "rf-bundle",
+ "rf-complete",
  "rf-image",
  "rf-lsp",
  "rf-net",
  "rf-nodegraph",
  "rf-platform",
+ "rf-plugin",
  "rf-render",
  "rf-store",
+ "rf-syslib",
  "rf-trace",
  "rf-util",
  "rf-widgets",
@@ -296,6 +299,9 @@ dependencies = [
 [[package]]
 name = "rf-gen"
 version = "0.1.0"
+dependencies = [
+ "rf-util",
+]
 
 [[package]]
 name = "rf-http"
@@ -449,6 +455,10 @@ dependencies = [
  "rf-trace",
  "rf-util",
 ]
+
+[[package]]
+name = "rf-plugin"
+version = "0.1.0"
 
 [[package]]
 name = "rf-profiler"

@@ -1,0 +1,8 @@
+[package]
+name = "rf-plugin"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Write renderfi plugins in Rust: the C ABI as Rust types, the table of functions a plugin calls the library through, and the macro that makes the plugin's entry (no dependencies)"
+
+[dependencies]
