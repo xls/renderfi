@@ -3308,6 +3308,20 @@ through one `AssetSource` (renderfi `assets/`; guide: `docs/guide/assets.md`).
   through the OS stack (libcurl via rf-syslib on Linux, NSURLSession on
   Apple, WinHTTP on Windows; Apple and Windows untested so far; Android:
   later, through JNI). Apps with their own TLS plug in an async source.
+- **rf-net (optional, not in the core).** The network layer an app ported
+  from the web needs: fetch-style HTTP, WebSockets, Server-Sent Events and
+  a small `localStorage` (guide: networking.md). It shares rf-http's OS
+  tables (`rf_http::curl_sys`, `rf_http::winhttp_sys`, so libcurl is opened
+  once) and adds NSURLSession, the browser's `fetch` and `WebSocket`, and a
+  mock. A transport does one exchange and nothing else; the client does
+  redirects, cookies (a jar per client) and the `Check` of every URL, so
+  they behave the same on every stack. libcurl has no WebSocket API before
+  7.86 (and distributions build it without), so on Linux its connect-only
+  mode carries rf-net's own framing (RFC 6455). Async without a runtime:
+  a request is a `Future` fed by a worker thread (a few threads of
+  `rf_util::pool`; streams get their own), and `UiExecutor` runs tasks on
+  the UI thread when the platform's wake says one can go on. The C API
+  polls with the context's wake callback in `rfUpdate`.
 
 ### 6.4 Documents that are not trusted (`renderfi/src/sandbox.rs`)
 

@@ -1,0 +1,22 @@
+[package]
+name = "rf-net"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "The network layer for apps ported from the web: fetch, WebSockets, Server-Sent Events and a small key/value store, through the OS network stacks. Optional: not part of the renderfi core."
+
+[features]
+default = []
+# Link libcurl statically (Linux), as rf-http's feature of the same name.
+curl-static = ["rf-http/curl-static"]
+# No libcurl: on Linux every request fails with Error::Unsupported.
+no-curl = ["rf-http/no-curl"]
+
+[dependencies]
+rf-http = { path = "../rf-http" }
+rf-util = { path = "../rf-util" }
+# only the inflate code (gzip and deflate bodies)
+rf-image = { path = "../rf-image", default-features = false }
+
+[target.'cfg(target_vendor = "apple")'.dependencies]
+rf-objc = { path = "../rf-objc" }

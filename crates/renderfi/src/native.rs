@@ -1424,6 +1424,30 @@ impl NativeStore {
     }
 }
 
+/// A slot that is out of the store for a callback of its widget. It goes
+/// back on every way out, also when the callback panics. Without this a
+/// panic that the app catches (the C API does) would drop the widget: the
+/// node would stay, but as a node without its widget.
+struct Taken<'a> {
+    store: &'a std::cell::RefCell<NativeStore>,
+    slot: Option<Box<Slot>>,
+}
+
+impl Taken<'_> {
+    fn slot(&mut self) -> &mut Slot {
+        self.slot.as_mut().expect("out until the drop")
+    }
+}
+
+impl Drop for Taken<'_> {
+    fn drop(&mut self) {
+        // (the store is free here: a callback has no access to it)
+        if let (Some(slot), Ok(mut store)) = (self.slot.take(), self.store.try_borrow_mut()) {
+            store.put(slot);
+        }
+    }
+}
+
 /// All native widget types and instances of one `Ui`.
 #[derive(Default)]
 pub(crate) struct NativeStore {
@@ -1589,16 +1613,17 @@ impl<'a> LayoutHook<'a> {
     /// sizes of children that are native widgets too.
     #[allow(clippy::too_many_arguments)]
     fn call<R>(&self, ctx: &Context, node: NodeId, style: Option<&ComputedStyle>, text: TextEnv, size: Size, sizer: Option<&dyn ChildSizer>, f: impl FnOnce(&mut Slot, &mut WidgetCx) -> R) -> Option<(R, Outbox)> {
-        let (mut slot, scroll) = {
+        let (slot, scroll) = {
             let mut store = self.store.borrow_mut();
             (store.take(node)?, store.scroll)
         };
+        let mut taken = Taken { store: self.store, slot: Some(slot) };
         let mut out = Outbox::default();
         let vars = self.vars.get(node.index()?).and_then(|v| v.as_ref());
         let focus_within = focus_within(ctx, self.focused, node);
         let mut cx = WidgetCx { node, ctx, text, style, vars, size, scale: self.scale, now: self.now, focused: self.focused == Some(node), focus_within, scroll, sizer, edit: EditEnv::default(), out: &mut out };
-        let r = f(&mut slot, &mut cx);
-        self.store.borrow_mut().put(slot);
+        let r = f(taken.slot(), &mut cx);
+        drop(taken); // the slot goes back
         Some((r, out))
     }
 
@@ -1901,7 +1926,8 @@ impl Ui {
 
     /// Call the widget of `node` with a context, then apply what it asked for.
     fn native_call<R>(&mut self, node: NodeId, f: impl FnOnce(&mut dyn NativeWidget, &mut WidgetCx) -> R) -> Option<R> {
-        let mut slot = self.native.get_mut().take(node)?;
+        let slot = self.native.get_mut().take(node)?;
+        let mut taken = Taken { store: &self.native, slot: Some(slot) };
         let mut out = Outbox::default();
         let r = {
             let l = self.frame.layout(node);
@@ -1921,9 +1947,9 @@ impl Ui {
                 edit: self.edit_env(),
                 out: &mut out,
             };
-            f(&mut *slot.widget, &mut cx)
+            f(&mut *taken.slot().widget, &mut cx)
         };
-        self.native.get_mut().put(slot);
+        drop(taken); // the slot goes back
         self.native_apply(node, out);
         Some(r)
     }

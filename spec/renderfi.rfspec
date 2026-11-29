@@ -160,11 +160,15 @@ enum RfStructureType int32_t "Identifies extensible structs (sType)."
   RF_STRUCTURE_TYPE_PROPERTY_VALUE 41 ""
   RF_STRUCTURE_TYPE_NODE_CREATE_INFO 42 ""
   RF_STRUCTURE_TYPE_TOOLS_INFO 43 ""
-  RF_STRUCTURE_TYPE_STORE_INFO 44 ""
-  RF_STRUCTURE_TYPE_STORE_COLLECTION_INFO 45 ""
-  RF_STRUCTURE_TYPE_STORE_WRITE_INFO 46 ""
-  RF_STRUCTURE_TYPE_STORE_QUERY_INFO 47 ""
-  RF_STRUCTURE_TYPE_STORE_VIEW_INFO 48 ""
+  RF_STRUCTURE_TYPE_FETCH_INFO 44 ""
+  RF_STRUCTURE_TYPE_FETCH_EVENT 45 ""
+  RF_STRUCTURE_TYPE_SOCKET_INFO 46 ""
+  RF_STRUCTURE_TYPE_SOCKET_EVENT 47 ""
+  RF_STRUCTURE_TYPE_STORE_INFO 48 ""
+  RF_STRUCTURE_TYPE_STORE_COLLECTION_INFO 49 ""
+  RF_STRUCTURE_TYPE_STORE_WRITE_INFO 50 ""
+  RF_STRUCTURE_TYPE_STORE_QUERY_INFO 51 ""
+  RF_STRUCTURE_TYPE_STORE_VIEW_INFO 52 ""
 end
 
 enum RfInputType int32_t "Kind of an RfInputEvent."
@@ -252,6 +256,7 @@ enum RfActionEvent int32_t "What triggered an RfAction."
   RF_ACTION_LOAD 18 "on-load: the file of an image, svg, include or link arrived; payload is its path (rfUpdate queues it)"
   RF_ACTION_ERROR 19 "on-error: that file could not be loaded; payload is 'path: reason' (rfUpdate queues it)"
   RF_ACTION_TIMER 20 "A timer of rfSetTimer is due; name is the timer's name (rfUpdate queues it)"
+  RF_ACTION_NET 21 "A request of rfFetch or a socket of rfSocketOpen has news (its info's actionName); payload is the RfFetch or RfSocket as an int (rfUpdate queues it)"
 end
 
 enum RfValueType int32_t "Kind of an RfValue."
@@ -424,7 +429,7 @@ struct RfAction stype=RF_STRUCTURE_TYPE_ACTION "Something the user did that the 
   RfStructureType sType ""
   const void* pNext ""
   RfActionEvent event ""
-  const char* name "The handler property's value, e.g. 'save'. Valid until the next rfInput or rfUpdate."
+  const char* name "The handler property's value, e.g. 'save'. Like every string of the action (eventName, a string payload) it is valid until the next rfInput or rfUpdate of the context; with a window: until the next rfPollEvents or rfRenderWindow, or the return of the frame callback of rfRun. Taking more actions does not end it."
   size_t nameLength ""
   RfNode node "The node with the handler."
   RfNode target "The deepest node under the pointer (the drop target for drag-end)."
@@ -805,7 +810,7 @@ fn rfCreateContext -> RfResult thread=free "Create a context. The calling thread
   out RfContext* pContext destroy=rfDestroyContext ""
 end
 
-fn rfDestroyContext -> void thread=owner "Destroy a context and everything it owns."
+fn rfDestroyContext -> void thread=owner "Destroy a context and everything it owns. Allowed inside a callback of the context (a native widget, the destroy callback, an undo step) and while its window handles events or draws: then the context is destroyed when the function that uses it returns, and the handle is valid until then. Do not use the handle after that."
   in RfContext context ""
 end
 
@@ -834,7 +839,7 @@ fn rfEnumerateTypes -> RfResult thread=free read "Two-call idiom: pass NULL to g
   out RfTypeId* pTypes len=pCount optional ""
 end
 
-fn rfRegisterType -> RfResult thread=owner "Register a node type that markup can use by name (a widget). Its events come back as actions from rfInput, named by its on-* defaults. With an RfNativeWidgetInfo in pNext the type is a native widget."
+fn rfRegisterType -> RfResult thread=owner "Register a node type that markup can use by name (a widget). Its events come back as actions from rfInput, named by its on-* defaults. With an RfNativeWidgetInfo in pNext the type is a native widget. Registering a native type again (hot reload) gives its instances the new callbacks and userData for every later callback, also destroy: the old code may be unloaded then. A base type that derives from this type (a cycle) is refused with RF_ERROR_INVALID_ARGUMENT."
   in RfContext context ""
   in const RfTypeCreateInfo* pCreateInfo ""
   out RfTypeId* pType ""
@@ -1996,8 +2001,9 @@ flags RfFeatureFlags uint32_t "The parts this build of the library has (its Carg
   RF_FEATURE_PSD_BIT 4194304 "PSD images."
   RF_FEATURE_HDR_BIT 8388608 "Radiance HDR images."
   RF_FEATURE_DDS_BIT 16777216 "DDS textures."
-  RF_FEATURE_STORE_BIT 67108864 "The local database rf-store (feature store): rfCreateStore and the other store functions."
+  RF_FEATURE_STORE_BIT 134217728 "The local database rf-store (feature store): rfCreateStore and the other store functions."
   RF_FEATURE_CPU_RENDERER_BIT 33554432 "The CPU renderer (fatmap, feature cpu-renderer): rfRenderToImage, RF_RENDERER_PREFERENCE_CPU, the fallback of windows when no GPU works and the CPU path of rfSetTargetScene. Without it a window without a usable GPU shows nothing and its frames fail."
+  RF_FEATURE_NET_BIT 67108864 "The network layer (rf-net, feature net): rfFetch, rfSocketOpen and the rfStorage functions."
 end
 
 fn rfGetFeatures -> RfResult thread=free read "The parts this build of the library has. A slim build (made with fewer Cargo features) leaves some out; their functions return RF_ERROR_FEATURE_NOT_PRESENT."
@@ -2154,7 +2160,7 @@ fn rfCreateApp -> RfResult thread=free "Connect to the window system. The callin
   out RfApp* pApp destroy=rfDestroyApp ""
 end
 
-fn rfDestroyApp -> void thread=owner "Close the app. Windows still open are destroyed with it (their handles become invalid); contexts are not."
+fn rfDestroyApp -> void thread=owner "Close the app. Windows still open are destroyed with it (their handles become invalid); contexts are not. Allowed inside the frame callback of rfRun and inside engine callbacks: then rfRun returns as soon as it can, the app is destroyed when the function that uses it returns, and the handle is valid until then."
   in RfApp app ""
 end
 
@@ -2462,7 +2468,7 @@ fn rfCreateWindow -> RfResult thread=owner "Open a window that shows a context. 
   out RfWindow* pWindow destroy=rfDestroyWindow ""
 end
 
-fn rfDestroyWindow -> void thread=owner "Close a window. Its context stays (show it in another window, or destroy it). Destroying a context closes its window; the handle stays valid until rfDestroyWindow."
+fn rfDestroyWindow -> void thread=owner "Close a window. Its context stays (show it in another window, or destroy it). Destroying a context closes its window; the handle stays valid until rfDestroyWindow. The events of the window that still wait for rfNextAppEvent are dropped, so no event names a destroyed window. Inside an engine callback while the app hands out events or draws, the window is destroyed when that step is over."
   in RfWindow window ""
 end
 
@@ -2537,7 +2543,7 @@ fn rfOpenUrl -> RfResult thread=owner async=app-event fail=RF_APP_EVENT_REQUEST_
   out uint64_t* pRequest ""
 end
 
-fn rfNextAppEvent -> RfResult thread=owner empty "Take the next app or window event, or RF_EMPTY."
+fn rfNextAppEvent -> RfResult thread=owner empty "Take the next app or window event, or RF_EMPTY. The window of an event is alive: the events of a destroyed window are dropped."
   in RfApp app ""
   out RfAppEvent* pEvent life=next ""
 end
@@ -2931,7 +2937,7 @@ struct RfUndoState stype=RF_STRUCTURE_TYPE_UNDO_STATE "What rfUndoGetState tells
   uint32_t redoCount ""
 end
 
-fn rfUndoPush -> RfResult thread=owner "Add a step to the context's undo stack. The stack knows nothing about your data: the callback makes and takes back the change. Steps with the same mergeKey within one second become one step (a drag); their callbacks run in order for redo and in reverse for undo. A new step drops the steps that could be redone. Inside rfUndoBeginGroup the step joins the group."
+fn rfUndoPush -> RfResult thread=owner "Add a step to the context's undo stack. The stack knows nothing about your data: the callback makes and takes back the change. Steps with the same mergeKey within one second become one step (a drag); their callbacks run in order for redo and in reverse for undo. A new step drops the steps that could be redone. Inside rfUndoBeginGroup the step joins the group. Inside the callback and inside freeData the rfUndo functions of the context return RF_ERROR_BUSY; other functions work, and rfDestroyContext waits until the rfUndo function returns."
   in RfContext context ""
   in const char* label len=labelLength "What an Edit menu shows after 'Undo': 'Move Cube' (or a language key)."
   in size_t labelLength ""
@@ -3197,6 +3203,350 @@ fn rfMarkTargetDirty -> RfResult thread=owner "The picture of an app renderer ch
   in RfContext context ""
   in const char* name len=nameLength ""
   in size_t nameLength ""
+end
+
+# ---- network: HTTP, WebSockets, event streams, a key/value store (rf-net) ----
+# The network layer of rf-net (docs/guide/networking.md). Requests run on worker
+# threads or in the OS network stack (libcurl on Linux, WinHTTP, NSURLSession,
+# the browser); their events come on the owner thread in rfUpdate (rfRun calls it
+# and wakes up for them): to a callback, and as RF_ACTION_NET actions when the
+# info names an action. Results stay until rfFetchRelease or rfSocketRelease.
+
+handle RfFetch u64 own=caller destroy=rfFetchRelease "An HTTP request of rfFetch. 0 is none. Valid until rfFetchRelease or until the context is destroyed."
+handle RfSocket u64 own=caller destroy=rfSocketRelease "A WebSocket or an event stream of rfSocketOpen. 0 is none. Valid until rfSocketRelease or until the context is destroyed."
+
+enum RfHttpMethod int32_t "The method of an HTTP request."
+  RF_HTTP_METHOD_GET 0 ""
+  RF_HTTP_METHOD_HEAD 1 ""
+  RF_HTTP_METHOD_POST 2 ""
+  RF_HTTP_METHOD_PUT 3 ""
+  RF_HTTP_METHOD_PATCH 4 ""
+  RF_HTTP_METHOD_DELETE 5 ""
+  RF_HTTP_METHOD_OPTIONS 6 ""
+  RF_HTTP_METHOD_CUSTOM 7 "RfFetchInfo.customMethod names it."
+end
+
+enum RfFetchBodyKind int32_t "What the body of an RfFetchInfo is."
+  RF_FETCH_BODY_NONE 0 "No body."
+  RF_FETCH_BODY_BYTES 1 "pBody as it is; contentType says what it is."
+  RF_FETCH_BODY_TEXT 2 "pBody is UTF-8 text: text/plain unless contentType says otherwise."
+  RF_FETCH_BODY_JSON 3 "pBody is JSON text: application/json unless contentType says otherwise."
+  RF_FETCH_BODY_FORM 4 "pFields as an HTML form (application/x-www-form-urlencoded)."
+  RF_FETCH_BODY_MULTIPART 5 "pFields as multipart/form-data: a field with a fileName is a file."
+end
+
+flags RfFetchFlags uint32_t "Options of a request or a socket."
+  RF_FETCH_STREAM_BIT 1 "The body comes in pieces (RF_FETCH_EVENT_DATA, rfFetchGetData) and is not kept."
+  RF_FETCH_NO_REDIRECTS_BIT 2 "Do not follow redirects: the 3xx response is the answer."
+  RF_FETCH_NO_COOKIES_BIT 4 "Neither send nor store cookies. Without it the context keeps a cookie jar (not on the web, where the browser keeps them)."
+  RF_FETCH_ACCEPT_INVALID_CERTS_BIT 8 "Do not check the TLS certificate. Only for a test server with a certificate of its own."
+end
+
+enum RfNetError int32_t "Why a request or a socket failed."
+  RF_NET_OK 0 "No error."
+  RF_NET_ERROR_INVALID_URL 1 "The URL does not parse, or its scheme is not http(s) or ws(s)."
+  RF_NET_ERROR_INVALID_REQUEST 2 "A header with a line break, a bad method or a bad close code."
+  RF_NET_ERROR_IO 3 "The connection failed: no such host, refused, reset."
+  RF_NET_ERROR_TLS 4 "TLS failed, for example a certificate that is not valid."
+  RF_NET_ERROR_TIMEOUT 5 "The time limit passed."
+  RF_NET_ERROR_CANCELLED 6 "rfFetchCancel."
+  RF_NET_ERROR_TOO_LARGE 7 "The body is larger than maxBytes."
+  RF_NET_ERROR_TOO_MANY_REDIRECTS 8 "More redirects than maxRedirects."
+  RF_NET_ERROR_PROTOCOL 9 "The server broke the HTTP or WebSocket rules."
+  RF_NET_ERROR_BLOCKED 10 "The policy of the node's sandboxed document refused a URL or an address."
+  RF_NET_ERROR_UNSUPPORTED 11 "No network stack can do this here (https on Linux without libcurl)."
+  RF_NET_ERROR_CLOSED 12 "The socket is closed."
+end
+
+struct RfHttpHeader "One HTTP header."
+  const char* name ""
+  size_t nameLength ""
+  const char* value ""
+  size_t valueLength ""
+end
+
+struct RfFormField "One field of a form body (RF_FETCH_BODY_FORM, RF_FETCH_BODY_MULTIPART)."
+  const char* name ""
+  size_t nameLength ""
+  const char* value "The text, or the bytes of a file."
+  size_t valueLength ""
+  const char* fileName nullable "MULTIPART: the name of a file field. NULL: a text field."
+  size_t fileNameLength ""
+  const char* contentType nullable "MULTIPART: the type of a file, or NULL (application/octet-stream)."
+  size_t contentTypeLength ""
+end
+
+struct RfFetchInfo stype=RF_STRUCTURE_TYPE_FETCH_INFO feature=net "What rfFetch sends. Zero it, set sType and the url; zero means the default for the rest."
+  RfStructureType sType ""
+  const void* pNext ""
+  const char* url "An absolute http:// or https:// URL."
+  size_t urlLength ""
+  RfHttpMethod method ""
+  const char* customMethod nullable "RF_HTTP_METHOD_CUSTOM: the method, like 'PURGE'. Else NULL."
+  size_t customMethodLength ""
+  const RfHttpHeader* pHeaders len=headerCount ""
+  uint32_t headerCount ""
+  RfFetchBodyKind bodyKind ""
+  const uint8_t* pBody len=bodyLength "BYTES, TEXT, JSON."
+  size_t bodyLength ""
+  const RfFormField* pFields len=fieldCount "FORM, MULTIPART."
+  uint32_t fieldCount ""
+  const char* contentType nullable "The Content-Type of the body, or NULL for the kind's own."
+  size_t contentTypeLength ""
+  const char* bearerToken nullable "Authorization: Bearer with this token, or NULL. It is never logged."
+  size_t bearerTokenLength ""
+  const char* userName nullable "Authorization: Basic with this user and password, or NULL. Never logged."
+  size_t userNameLength ""
+  const char* password nullable "The password of userName, or NULL for an empty one."
+  size_t passwordLength ""
+  uint32_t timeoutMs "Limit for the whole request. 0: 30 seconds; 0xFFFFFFFF: none."
+  uint32_t maxRedirects "0: 20."
+  uint64_t maxBytes "Largest body. 0: 256 MiB."
+  RfFetchFlags flags ""
+  RfNode node "A node in a sandboxed document (rfLoadDocument): the request then follows the document's origin policy. 0: a request of the app."
+  const char* actionName nullable "Also queue an RF_ACTION_NET action of this name for every event; payload: the RfFetch (an int). NULL: none."
+  size_t actionNameLength ""
+end
+
+enum RfFetchEventType int32_t "What happened to a request."
+  RF_FETCH_EVENT_PROGRESS 0 "Bytes were sent or received; the counts say how many."
+  RF_FETCH_EVENT_HEAD 1 "The status and the headers are there (rfFetchGetHeader)."
+  RF_FETCH_EVENT_DATA 2 "RF_FETCH_STREAM_BIT: a piece of the body is there (rfFetchGetData)."
+  RF_FETCH_EVENT_DONE 3 "The request ended: the body is there (rfFetchGetBody), or error says why it failed. The last event."
+end
+
+struct RfFetchEvent stype=RF_STRUCTURE_TYPE_FETCH_EVENT "What happened to a request (the callback), or where it is (rfFetchGetState)."
+  RfStructureType sType ""
+  const void* pNext ""
+  RfFetchEventType type ""
+  uint32_t status "The HTTP status, 0 before the head. A 404 is a response, not an error."
+  RfNetError error "DONE: RF_NET_OK, or why it failed."
+  const char* message "Why it failed, as text. Valid until the next event of this request."
+  size_t messageLength ""
+  uint64_t bytesSent ""
+  uint64_t bytesToSend "0: not known."
+  uint64_t bytesReceived ""
+  uint64_t bytesToReceive "0: not known."
+end
+
+callback RfFetchFn -> void thread=owner reenter=limited "Something happened to a request of rfFetch. Called on the owner thread in rfUpdate. It may call the rfFetch, rfSocket and rfStorage functions (rfFetchRelease too); the others return RF_ERROR_BUSY."
+  in void* userData "What rfFetch got."
+  in RfFetch fetch ""
+  in const RfFetchEvent* pEvent ""
+end
+
+callback RfNetFreeFn -> void thread=owner reenter=none "The request or socket was released (or its context destroyed): free userData. Do not call the library from it."
+  in void* userData ""
+end
+
+fn rfFetch -> RfResult thread=owner feature=net "Start an HTTP request (like fetch in a browser). Its events go to callback and, with an actionName, come as RF_ACTION_NET actions; the last one is RF_FETCH_EVENT_DONE. A failure to start comes as that event too (rfFetch itself fails only for bad arguments). Cookies are kept per context."
+  in RfContext context ""
+  in const RfFetchInfo* pInfo ""
+  in RfFetchFn callback optional "NULL: no callback (use actions or rfFetchGetState)."
+  in void* userData optional "Given to callback and to freeData."
+  in RfNetFreeFn freeData optional "Called once when the request is released."
+  out RfFetch* pFetch destroy=rfFetchRelease ""
+end
+
+fn rfFetchGetState -> RfResult thread=owner read feature=net "Where a request is now: type is DONE once it ended."
+  in RfContext context ""
+  in RfFetch fetch ""
+  out RfFetchEvent* pState life=change "Its message is valid until the next event of this request."
+end
+
+fn rfFetchGetHeader -> RfResult thread=owner read empty feature=net "A header of the response: the first one with this name (in any case). RF_EMPTY when there is none (or no head yet). Valid until the next call of this function."
+  in RfContext context ""
+  in RfFetch fetch ""
+  in const char* name len=nameLength ""
+  in size_t nameLength ""
+  out const char** pValue len=pValueLength life=next nullable ""
+  out size_t* pValueLength ""
+end
+
+fn rfFetchGetBody -> RfResult thread=owner read feature=net "The body of a finished response (gzip and deflate are decoded). Empty before DONE and with RF_FETCH_STREAM_BIT. Valid until rfFetchRelease."
+  in RfContext context ""
+  in RfFetch fetch ""
+  out const uint8_t** ppData len=pSize life=change ""
+  out size_t* pSize ""
+end
+
+fn rfFetchGetData -> RfResult thread=owner feature=net "RF_FETCH_STREAM_BIT: the body as it comes. With a callback: the piece of the last RF_FETCH_EVENT_DATA, valid until the next event. Without one: every piece since the last call (the call takes them), valid until the next call."
+  in RfContext context ""
+  in RfFetch fetch ""
+  out const uint8_t** ppData len=pSize life=next ""
+  out size_t* pSize ""
+end
+
+fn rfFetchCancel -> RfResult thread=owner feature=net "Stop a request: it ends with RF_NET_ERROR_CANCELLED (a finished one stays as it is)."
+  in RfContext context ""
+  in RfFetch fetch ""
+end
+
+fn rfFetchRelease -> RfResult thread=owner feature=net "Forget a request: it is cancelled when it runs, its response is freed and freeData is called. The handle becomes invalid."
+  in RfContext context ""
+  in RfFetch fetch ""
+end
+
+enum RfSocketKind int32_t "What rfSocketOpen opens."
+  RF_SOCKET_WEBSOCKET 0 "A WebSocket (ws:// or wss://)."
+  RF_SOCKET_EVENT_SOURCE 1 "Server-Sent Events (an http:// or https:// text/event-stream), like EventSource. It connects again after an error."
+end
+
+enum RfSocketState int32_t "Where a socket is."
+  RF_SOCKET_CONNECTING 0 ""
+  RF_SOCKET_OPEN 1 ""
+  RF_SOCKET_CLOSING 2 ""
+  RF_SOCKET_CLOSED 3 ""
+end
+
+struct RfSocketInfo stype=RF_STRUCTURE_TYPE_SOCKET_INFO feature=net "What rfSocketOpen opens. Zero it, set sType, the url and the kind."
+  RfStructureType sType ""
+  const void* pNext ""
+  const char* url ""
+  size_t urlLength ""
+  RfSocketKind kind ""
+  const char* protocols nullable "WEBSOCKET: the subprotocols to offer, separated by commas, or NULL."
+  size_t protocolsLength ""
+  const RfHttpHeader* pHeaders len=headerCount "More headers for the opening request (not on the web)."
+  uint32_t headerCount ""
+  const char* bearerToken nullable "Authorization: Bearer with this token, or NULL."
+  size_t bearerTokenLength ""
+  uint32_t timeoutMs "WEBSOCKET: the limit for connecting. 0: 30 seconds."
+  RfFetchFlags flags "RF_FETCH_NO_COOKIES_BIT and RF_FETCH_ACCEPT_INVALID_CERTS_BIT."
+  RfNode node "A node in a sandboxed document: the socket follows the document's origin policy. 0: the app's."
+  const char* actionName nullable "Also queue an RF_ACTION_NET action of this name for every event; payload: the RfSocket (an int). NULL: none."
+  size_t actionNameLength ""
+end
+
+enum RfSocketEventType int32_t "What a socket says."
+  RF_SOCKET_EVENT_OPEN 0 "Connected (again, for an event source); text is the WebSocket's subprotocol."
+  RF_SOCKET_EVENT_TEXT 1 "A WebSocket text message in text."
+  RF_SOCKET_EVENT_BINARY 2 "A WebSocket binary message (rfSocketGetData)."
+  RF_SOCKET_EVENT_PONG 3 "The answer to rfSocketPing."
+  RF_SOCKET_EVENT_MESSAGE 4 "An event-stream event: name is its type ('message' when the server gave none), text its data, id its id."
+  RF_SOCKET_EVENT_ERROR 5 "Something failed (error, text). A WebSocket closes after it; an event source connects again unless it is closed."
+  RF_SOCKET_EVENT_CLOSE 6 "The last event: code and the reason in text. clean: both sides sent a close frame. Code 1006: the connection broke."
+end
+
+struct RfSocketEvent stype=RF_STRUCTURE_TYPE_SOCKET_EVENT "One event of a socket. The texts are valid until the next event of this socket."
+  RfStructureType sType ""
+  const void* pNext ""
+  RfSocketEventType type ""
+  const char* text "See the event type."
+  size_t textLength ""
+  const char* name "MESSAGE: the event type."
+  size_t nameLength ""
+  const char* id "MESSAGE: the event id."
+  size_t idLength ""
+  uint32_t code "CLOSE: the close code."
+  RfBool32 clean "CLOSE: both sides sent a close frame."
+  RfNetError error "ERROR: why."
+end
+
+callback RfSocketFn -> void thread=owner reenter=limited "An event of a socket of rfSocketOpen. Called on the owner thread in rfUpdate. It may call the rfFetch, rfSocket and rfStorage functions (rfSocketRelease too); the others return RF_ERROR_BUSY."
+  in void* userData "What rfSocketOpen got."
+  in RfSocket socket ""
+  in const RfSocketEvent* pEvent ""
+end
+
+fn rfSocketOpen -> RfResult thread=owner feature=net "Open a WebSocket or an event stream. It connects in the background: RF_SOCKET_EVENT_OPEN or ERROR follows. Messages sent before it is open wait. Without a callback read the events with rfSocketNextEvent."
+  in RfContext context ""
+  in const RfSocketInfo* pInfo ""
+  in RfSocketFn callback optional ""
+  in void* userData optional "Given to callback and to freeData."
+  in RfNetFreeFn freeData optional "Called once when the socket is released."
+  out RfSocket* pSocket destroy=rfSocketRelease ""
+end
+
+fn rfSocketNextEvent -> RfResult thread=owner empty feature=net "Take the next event of a socket that has no callback. RF_EMPTY when there is none."
+  in RfContext context ""
+  in RfSocket socket ""
+  out RfSocketEvent* pEvent life=next ""
+end
+
+fn rfSocketGetData -> RfResult thread=owner read feature=net "The bytes of the socket's last RF_SOCKET_EVENT_BINARY. Valid until its next event."
+  in RfContext context ""
+  in RfSocket socket ""
+  out const uint8_t** ppData len=pSize life=change ""
+  out size_t* pSize ""
+end
+
+fn rfSocketGetState -> RfResult thread=owner read feature=net "Where a socket is."
+  in RfContext context ""
+  in RfSocket socket ""
+  out RfSocketState* pState ""
+end
+
+fn rfSocketSend -> RfResult thread=owner empty feature=net "Send a WebSocket message: text (UTF-8) or binary. It is queued and sent by a worker thread. RF_ERROR_INVALID_ARGUMENT for an event source or text that is not UTF-8; RF_EMPTY when the socket is closed."
+  in RfContext context ""
+  in RfSocket socket ""
+  in const uint8_t* pData len=dataLength ""
+  in size_t dataLength ""
+  in RfBool32 binary ""
+end
+
+fn rfSocketPing -> RfResult thread=owner feature=net "Send a WebSocket ping (at most 125 bytes); RF_SOCKET_EVENT_PONG answers. Where the OS stack cannot send pings (WinHTTP, the web) an RF_SOCKET_EVENT_ERROR follows."
+  in RfContext context ""
+  in RfSocket socket ""
+  in const uint8_t* pData len=dataLength optional ""
+  in size_t dataLength ""
+end
+
+fn rfSocketClose -> RfResult thread=owner feature=net "Close a socket: a WebSocket sends a close frame (code 1000, or 3000 to 4999; reason at most 123 bytes) and RF_SOCKET_EVENT_CLOSE follows when the server answered; an event source stops at once."
+  in RfContext context ""
+  in RfSocket socket ""
+  in uint32_t code ""
+  in const char* reason len=reasonLength optional ""
+  in size_t reasonLength ""
+end
+
+fn rfSocketRelease -> RfResult thread=owner feature=net "Forget a socket: it is closed (code 1001, going away) when it is open, and freeData is called. The handle becomes invalid."
+  in RfContext context ""
+  in RfSocket socket ""
+end
+
+fn rfStorageOpen -> RfResult thread=owner feature=net "Open the key/value store of the app (like localStorage): a file in the app's settings folder, or the page's localStorage on the web. Other rfStorage calls of the context use it. RF_ERROR_IO when the file cannot be read."
+  in RfContext context ""
+  in const char* appName len=appNameLength "The app's folder name, like 'my-app'."
+  in size_t appNameLength ""
+end
+
+fn rfStorageGetItem -> RfResult thread=owner read empty feature=net "The value of a key. RF_EMPTY when the key is not there. Valid until the next call of this function. RF_ERROR_INVALID_ARGUMENT before rfStorageOpen."
+  in RfContext context ""
+  in const char* key len=keyLength ""
+  in size_t keyLength ""
+  out const char** pValue len=pValueLength life=next nullable ""
+  out size_t* pValueLength ""
+end
+
+fn rfStorageSetItem -> RfResult thread=owner feature=net "Store a value (the file is written at once). RF_ERROR_IO when it cannot be written or the store would hold more than 5 MiB."
+  in RfContext context ""
+  in const char* key len=keyLength ""
+  in size_t keyLength ""
+  in const char* value len=valueLength ""
+  in size_t valueLength ""
+end
+
+fn rfStorageRemoveItem -> RfResult thread=owner empty feature=net "Remove a key. RF_EMPTY when it was not there."
+  in RfContext context ""
+  in const char* key len=keyLength ""
+  in size_t keyLength ""
+end
+
+fn rfStorageClear -> RfResult thread=owner feature=net "Remove every key."
+  in RfContext context ""
+end
+
+fn rfStorageGetKey -> RfResult thread=owner read empty feature=net "The key at an index (0 to the count less one, in sorted order natively). RF_EMPTY past the end. Valid until the next call of this function."
+  in RfContext context ""
+  in uint32_t index ""
+  out const char** pKey len=pKeyLength life=next nullable ""
+  out size_t* pKeyLength ""
+end
+
+fn rfStorageGetCount -> RfResult thread=owner read feature=net "How many keys the store has."
+  in RfContext context ""
+  out uint32_t* pCount ""
 end
 
 # ---- the local database (rf-store, docs/guide/data-store.md) ----
@@ -3600,7 +3950,7 @@ type node "Base of every UI node: CSS box model + flexbox."
   category Behavior
   prop cursor enum(auto|default|none|context-menu|help|pointer|progress|wait|cell|crosshair|text|vertical-text|alias|copy|move|no-drop|not-allowed|grab|grabbing|all-scroll|col-resize|row-resize|n-resize|e-resize|s-resize|w-resize|ne-resize|nw-resize|se-resize|sw-resize|ew-resize|ns-resize|nesw-resize|nwse-resize|zoom-in|zoom-out) auto flags=inherited "Mouse cursor shown over the node: every CSS cursor keyword. auto (the default): the text cursor over text the user can select and over text fields, else the arrow (default). The platform shows the nearest cursor it has (col-resize is the horizontal resize arrow, wait is the default arrow, and so on)."
   prop pointer-events enum(auto|none) auto flags= "none: the node and its children ignore the pointer. A child with pointer-events: auto set on it (or by a rule) takes the pointer again."
-  prop user-select enum(auto|text|none|all|contain) auto flags=inherited "Who can select the text of text nodes with the mouse: text, all (the whole box at once) and contain (a selection that starts inside stays inside) make it selectable, none not; auto takes the value from above, and at the top means text (as in browsers). Widget chrome (buttons, menus, tabs, rows) is none by default. Text fields always select."
+  prop user-select enum(auto|text|none|all|contain) auto flags=inherited "Who can select the text of text nodes with the mouse: text, all (the whole box at once) and contain (a selection that starts inside stays inside) make it selectable, none not; auto takes the value from above, and at the top means none: selection is opt-in (the HTML preset sets text on :root, as browsers do). Widget chrome (buttons, menus, tabs, rows) is none by default. Text fields always select."
   prop disabled bool false flags=paint "Disabled nodes get no input and match :disabled."
   prop draggable bool false flags= "Like the HTML attribute: true says a press on the node starts a drag, so the press does not start a text selection. A node with on-drag is the same. The HTML drag-and-drop API is not supported."
   prop checked bool false flags=paint "On/off state of checkboxes, toggles and menu items; matches :checked."

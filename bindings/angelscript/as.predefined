@@ -69,11 +69,15 @@ enum StructureType {
     RF_STRUCTURE_TYPE_PROPERTY_VALUE = 41,
     RF_STRUCTURE_TYPE_NODE_CREATE_INFO = 42,
     RF_STRUCTURE_TYPE_TOOLS_INFO = 43,
-    RF_STRUCTURE_TYPE_STORE_INFO = 44,
-    RF_STRUCTURE_TYPE_STORE_COLLECTION_INFO = 45,
-    RF_STRUCTURE_TYPE_STORE_WRITE_INFO = 46,
-    RF_STRUCTURE_TYPE_STORE_QUERY_INFO = 47,
-    RF_STRUCTURE_TYPE_STORE_VIEW_INFO = 48,
+    RF_STRUCTURE_TYPE_FETCH_INFO = 44,
+    RF_STRUCTURE_TYPE_FETCH_EVENT = 45,
+    RF_STRUCTURE_TYPE_SOCKET_INFO = 46,
+    RF_STRUCTURE_TYPE_SOCKET_EVENT = 47,
+    RF_STRUCTURE_TYPE_STORE_INFO = 48,
+    RF_STRUCTURE_TYPE_STORE_COLLECTION_INFO = 49,
+    RF_STRUCTURE_TYPE_STORE_WRITE_INFO = 50,
+    RF_STRUCTURE_TYPE_STORE_QUERY_INFO = 51,
+    RF_STRUCTURE_TYPE_STORE_VIEW_INFO = 52,
 }
 
 // Kind of an RfInputEvent.
@@ -159,6 +163,7 @@ enum ActionEvent {
     RF_ACTION_LOAD = 18,
     RF_ACTION_ERROR = 19,
     RF_ACTION_TIMER = 20,
+    RF_ACTION_NET = 21,
 }
 
 // Kind of an RfValue.
@@ -523,6 +528,78 @@ enum GpuApi {
     RF_GPU_API_WEBGPU = 4,
 }
 
+// The method of an HTTP request.
+enum HttpMethod {
+    RF_HTTP_METHOD_GET = 0,
+    RF_HTTP_METHOD_HEAD = 1,
+    RF_HTTP_METHOD_POST = 2,
+    RF_HTTP_METHOD_PUT = 3,
+    RF_HTTP_METHOD_PATCH = 4,
+    RF_HTTP_METHOD_DELETE = 5,
+    RF_HTTP_METHOD_OPTIONS = 6,
+    RF_HTTP_METHOD_CUSTOM = 7,
+}
+
+// What the body of an RfFetchInfo is.
+enum FetchBodyKind {
+    RF_FETCH_BODY_NONE = 0,
+    RF_FETCH_BODY_BYTES = 1,
+    RF_FETCH_BODY_TEXT = 2,
+    RF_FETCH_BODY_JSON = 3,
+    RF_FETCH_BODY_FORM = 4,
+    RF_FETCH_BODY_MULTIPART = 5,
+}
+
+// Why a request or a socket failed.
+enum NetError {
+    RF_NET_OK = 0,
+    RF_NET_ERROR_INVALID_URL = 1,
+    RF_NET_ERROR_INVALID_REQUEST = 2,
+    RF_NET_ERROR_IO = 3,
+    RF_NET_ERROR_TLS = 4,
+    RF_NET_ERROR_TIMEOUT = 5,
+    RF_NET_ERROR_CANCELLED = 6,
+    RF_NET_ERROR_TOO_LARGE = 7,
+    RF_NET_ERROR_TOO_MANY_REDIRECTS = 8,
+    RF_NET_ERROR_PROTOCOL = 9,
+    RF_NET_ERROR_BLOCKED = 10,
+    RF_NET_ERROR_UNSUPPORTED = 11,
+    RF_NET_ERROR_CLOSED = 12,
+}
+
+// What happened to a request.
+enum FetchEventType {
+    RF_FETCH_EVENT_PROGRESS = 0,
+    RF_FETCH_EVENT_HEAD = 1,
+    RF_FETCH_EVENT_DATA = 2,
+    RF_FETCH_EVENT_DONE = 3,
+}
+
+// What rfSocketOpen opens.
+enum SocketKind {
+    RF_SOCKET_WEBSOCKET = 0,
+    RF_SOCKET_EVENT_SOURCE = 1,
+}
+
+// Where a socket is.
+enum SocketState {
+    RF_SOCKET_CONNECTING = 0,
+    RF_SOCKET_OPEN = 1,
+    RF_SOCKET_CLOSING = 2,
+    RF_SOCKET_CLOSED = 3,
+}
+
+// What a socket says.
+enum SocketEventType {
+    RF_SOCKET_EVENT_OPEN = 0,
+    RF_SOCKET_EVENT_TEXT = 1,
+    RF_SOCKET_EVENT_BINARY = 2,
+    RF_SOCKET_EVENT_PONG = 3,
+    RF_SOCKET_EVENT_MESSAGE = 4,
+    RF_SOCKET_EVENT_ERROR = 5,
+    RF_SOCKET_EVENT_CLOSE = 6,
+}
+
 // Where a store is saved.
 enum StoreBackend {
     RF_STORE_BACKEND_MEMORY = 0,
@@ -585,6 +662,7 @@ typedef uint FeatureFlags;
 typedef uint AppFlags;
 typedef uint ToolFlags;
 typedef uint GridColumnFlags;
+typedef uint FetchFlags;
 typedef uint Atom;
 typedef uint TypeId;
 
@@ -641,8 +719,9 @@ const FeatureFlags RF_FEATURE_QOI_BIT = 2097152;
 const FeatureFlags RF_FEATURE_PSD_BIT = 4194304;
 const FeatureFlags RF_FEATURE_HDR_BIT = 8388608;
 const FeatureFlags RF_FEATURE_DDS_BIT = 16777216;
-const FeatureFlags RF_FEATURE_STORE_BIT = 67108864;
+const FeatureFlags RF_FEATURE_STORE_BIT = 134217728;
 const FeatureFlags RF_FEATURE_CPU_RENDERER_BIT = 33554432;
+const FeatureFlags RF_FEATURE_NET_BIT = 67108864;
 const AppFlags RF_APP_HEADLESS_BIT = 4;
 const ToolFlags RF_TOOL_PROFILER_BIT = 1;
 const ToolFlags RF_TOOL_INSPECTOR_BIT = 2;
@@ -650,12 +729,22 @@ const ToolFlags RF_TOOL_EDITOR_BIT = 4;
 const GridColumnFlags RF_GRID_COLUMN_READ_ONLY_BIT = 1;
 const GridColumnFlags RF_GRID_COLUMN_NOT_SORTABLE_BIT = 2;
 const GridColumnFlags RF_GRID_COLUMN_THOUSANDS_BIT = 4;
+const FetchFlags RF_FETCH_STREAM_BIT = 1;
+const FetchFlags RF_FETCH_NO_REDIRECTS_BIT = 2;
+const FetchFlags RF_FETCH_NO_COOKIES_BIT = 4;
+const FetchFlags RF_FETCH_ACCEPT_INVALID_CERTS_BIT = 8;
 
 // Nodes were destroyed. Called on the owner thread at the end of rfUpdate with all nodes destroyed since the last call, in any way (rfDestroyNode with its subtree, markup reloads, data lists), and in rfDestroyContext with every node that still has user data. Owner functions return RF_ERROR_BUSY during the call.
 funcdef void NodesDestroyedFn(const array<DestroyedNode>@ nodes);
 
 // Make a change of an undo step (redo = 1: apply or redo it) or take it back (redo = 0). It may call the library, but not the rfUndo functions. A negative result is reported as an error diagnostic; the stack moves on as if it had worked.
 funcdef Result UndoFn(bool redo);
+
+// Something happened to a request of rfFetch. Called on the owner thread in rfUpdate. It may call the rfFetch, rfSocket and rfStorage functions (rfFetchRelease too); the others return RF_ERROR_BUSY.
+funcdef void FetchFn(Fetch fetch, const FetchEvent &in event);
+
+// An event of a socket of rfSocketOpen. Called on the owner thread in rfUpdate. It may call the rfFetch, rfSocket and rfStorage functions (rfSocketRelease too); the others return RF_ERROR_BUSY.
+funcdef void SocketFn(Socket socket, const SocketEvent &in event);
 
 // One UI runtime: node tree, type registry, fonts, renderer. Owned by the thread that created it. [own: caller, destroy: rfDestroyContext]
 class Context {
@@ -669,7 +758,7 @@ class Context {
     string getAtomName(const string &in atom);
     // Two-call idiom: pass NULL to get the count, then an array.
     array<TypeId>@ enumerateTypes();
-    // Register a node type that markup can use by name (a widget). Its events come back as actions from rfInput, named by its on-* defaults. With an RfNativeWidgetInfo in pNext the type is a native widget.
+    // Register a node type that markup can use by name (a widget). Its events come back as actions from rfInput, named by its on-* defaults. With an RfNativeWidgetInfo in pNext the type is a native widget. Registering a native type again (hot reload) gives its instances the new callbacks and userData for every later callback, also destroy: the old code may be unloaded then. A base type that derives from this type (a cycle) is refused with RF_ERROR_INVALID_ARGUMENT.
     TypeId registerType(const TypeCreateInfo &in createInfo);
     // Look a type up by name.
     TypeId findType(Atom name);
@@ -958,7 +1047,7 @@ class Context {
     void dataGridGetSelection(Node grid, uint &out activeRow, uint &out activeColumn, array<GridRange>@ &out ranges);
     // Paste text (TSV, as from a spreadsheet) at the active cell, the answer to RF_GRID_EVENT_PASTE. Each changed cell sends RF_GRID_EVENT_CHANGE.
     void dataGridPaste(Node grid, const string &in text);
-    // Add a step to the context's undo stack. The stack knows nothing about your data: the callback makes and takes back the change. Steps with the same mergeKey within one second become one step (a drag); their callbacks run in order for redo and in reverse for undo. A new step drops the steps that could be redone. Inside rfUndoBeginGroup the step joins the group.
+    // Add a step to the context's undo stack. The stack knows nothing about your data: the callback makes and takes back the change. Steps with the same mergeKey within one second become one step (a drag); their callbacks run in order for redo and in reverse for undo. A new step drops the steps that could be redone. Inside rfUndoBeginGroup the step joins the group. Inside the callback and inside freeData the rfUndo functions of the context return RF_ERROR_BUSY; other functions work, and rfDestroyContext waits until the rfUndo function returns.
     void undoPush(const string &in label, uint64 mergeKey, UndoFn@+ callback, bool applyNow);
     // Take back the newest step (open groups are ended first). RF_EMPTY when there is nothing to undo.
     bool undo();
@@ -1004,6 +1093,50 @@ class Context {
     void setTargetScene(const string &in name, const Scene3d &in scene, const array<Draw3d>@+ draws);
     // The picture of an app renderer changed: call it again in the next frame that shows the target. Does nothing without a GPU window.
     void markTargetDirty(const string &in name);
+    // Start an HTTP request (like fetch in a browser). Its events go to callback and, with an actionName, come as RF_ACTION_NET actions; the last one is RF_FETCH_EVENT_DONE. A failure to start comes as that event too (rfFetch itself fails only for bad arguments). Cookies are kept per context.
+    Fetch fetch(const FetchInfo &in info, FetchFn@+ callback);
+    // Where a request is now: type is DONE once it ended.
+    FetchEvent fetchGetState(Fetch fetch);
+    // A header of the response: the first one with this name (in any case). RF_EMPTY when there is none (or no head yet). Valid until the next call of this function.
+    string fetchGetHeader(Fetch fetch, const string &in name);
+    // The body of a finished response (gzip and deflate are decoded). Empty before DONE and with RF_FETCH_STREAM_BIT. Valid until rfFetchRelease.
+    array<uint8>@ fetchGetBody(Fetch fetch);
+    // RF_FETCH_STREAM_BIT: the body as it comes. With a callback: the piece of the last RF_FETCH_EVENT_DATA, valid until the next event. Without one: every piece since the last call (the call takes them), valid until the next call.
+    array<uint8>@ fetchGetData(Fetch fetch);
+    // Stop a request: it ends with RF_NET_ERROR_CANCELLED (a finished one stays as it is).
+    void fetchCancel(Fetch fetch);
+    // Forget a request: it is cancelled when it runs, its response is freed and freeData is called. The handle becomes invalid.
+    void fetchRelease(Fetch fetch);
+    // Open a WebSocket or an event stream. It connects in the background: RF_SOCKET_EVENT_OPEN or ERROR follows. Messages sent before it is open wait. Without a callback read the events with rfSocketNextEvent.
+    Socket socketOpen(const SocketInfo &in info, SocketFn@+ callback);
+    // Take the next event of a socket that has no callback. RF_EMPTY when there is none.
+    bool socketNextEvent(Socket socket, SocketEvent &out event);
+    // The bytes of the socket's last RF_SOCKET_EVENT_BINARY. Valid until its next event.
+    array<uint8>@ socketGetData(Socket socket);
+    // Where a socket is.
+    SocketState socketGetState(Socket socket);
+    // Send a WebSocket message: text (UTF-8) or binary. It is queued and sent by a worker thread. RF_ERROR_INVALID_ARGUMENT for an event source or text that is not UTF-8; RF_EMPTY when the socket is closed.
+    bool socketSend(Socket socket, const array<uint8>@+ data, bool binary);
+    // Send a WebSocket ping (at most 125 bytes); RF_SOCKET_EVENT_PONG answers. Where the OS stack cannot send pings (WinHTTP, the web) an RF_SOCKET_EVENT_ERROR follows.
+    void socketPing(Socket socket, const array<uint8>@+ data);
+    // Close a socket: a WebSocket sends a close frame (code 1000, or 3000 to 4999; reason at most 123 bytes) and RF_SOCKET_EVENT_CLOSE follows when the server answered; an event source stops at once.
+    void socketClose(Socket socket, uint code, const string &in reason);
+    // Forget a socket: it is closed (code 1001, going away) when it is open, and freeData is called. The handle becomes invalid.
+    void socketRelease(Socket socket);
+    // Open the key/value store of the app (like localStorage): a file in the app's settings folder, or the page's localStorage on the web. Other rfStorage calls of the context use it. RF_ERROR_IO when the file cannot be read.
+    void storageOpen(const string &in appName);
+    // The value of a key. RF_EMPTY when the key is not there. Valid until the next call of this function. RF_ERROR_INVALID_ARGUMENT before rfStorageOpen.
+    string storageGetItem(const string &in key);
+    // Store a value (the file is written at once). RF_ERROR_IO when it cannot be written or the store would hold more than 5 MiB.
+    void storageSetItem(const string &in key, const string &in value);
+    // Remove a key. RF_EMPTY when it was not there.
+    bool storageRemoveItem(const string &in key);
+    // Remove every key.
+    void storageClear();
+    // The key at an index (0 to the count less one, in sorted order natively). RF_EMPTY past the end. Valid until the next call of this function.
+    string storageGetKey(uint index);
+    // How many keys the store has.
+    uint storageGetCount();
     // Show a live query in a context: a data list, a data grid or a tree view. Each rfUpdate (and each frame of a window) applies the query's changes to it, touching only the rows that changed. The view stops when the query is destroyed.
     void bindStoreQuery(StoreQuery@ query, const StoreViewInfo &in info);
     // Register a script class of the calling module as the node type info.name (a native widget). Its methods are the callbacks (see NativeWidget); an optional `void create(Widget@)` runs for each new node. Registering the same name again (a hot reload) moves the existing nodes to the new class and keeps their fields.
@@ -1233,6 +1366,26 @@ class Owner {
     bool isNull() const;
 }
 
+// An HTTP request of rfFetch. 0 is none. Valid until rfFetchRelease or until the context is destroyed. [own: caller, destroy: rfFetchRelease]
+class Fetch {
+    uint64 id;
+    Fetch();
+    Fetch(uint64 id) explicit;
+    bool opEquals(const Fetch &in other) const;
+    // True for the null handle (0).
+    bool isNull() const;
+}
+
+// A WebSocket or an event stream of rfSocketOpen. 0 is none. Valid until rfSocketRelease or until the context is destroyed. [own: caller, destroy: rfSocketRelease]
+class Socket {
+    uint64 id;
+    Socket();
+    Socket(uint64 id) explicit;
+    bool opEquals(const Socket &in other) const;
+    // True for the null handle (0).
+    bool isNull() const;
+}
+
 // A tagged value. Deliberately not a union so every FFI can bind it.
 class Value {
     // Which fields are meaningful.
@@ -1349,7 +1502,7 @@ class ScrollToInfo {
 // Something the user did that the app may act on (see the on-* properties).
 class Action {
     ActionEvent event;
-    // The handler property's value, e.g. 'save'. Valid until the next rfInput or rfUpdate.
+    // The handler property's value, e.g. 'save'. Like every string of the action (eventName, a string payload) it is valid until the next rfInput or rfUpdate of the context; with a window: until the next rfPollEvents or rfRenderWindow, or the return of the frame callback of rfRun. Taking more actions does not end it.
     string name;
     // The node with the handler.
     Node node;
@@ -2224,6 +2377,129 @@ class TargetPass {
     uint frameIndex;
     uint framesInFlight;
     TargetPass();
+}
+
+// One HTTP header.
+class HttpHeader {
+    string name;
+    string value;
+    HttpHeader();
+    HttpHeader(const HttpHeader &in other);
+    HttpHeader &opAssign(const HttpHeader &in other);
+}
+
+// One field of a form body (RF_FETCH_BODY_FORM, RF_FETCH_BODY_MULTIPART).
+class FormField {
+    string name;
+    // The text, or the bytes of a file.
+    string value;
+    // MULTIPART: the name of a file field. NULL: a text field.
+    string fileName;
+    // MULTIPART: the type of a file, or NULL (application/octet-stream).
+    string contentType;
+    FormField();
+    FormField(const FormField &in other);
+    FormField &opAssign(const FormField &in other);
+}
+
+// What rfFetch sends. Zero it, set sType and the url; zero means the default for the rest.
+class FetchInfo {
+    // An absolute http:// or https:// URL.
+    string url;
+    HttpMethod method;
+    // RF_HTTP_METHOD_CUSTOM: the method, like 'PURGE'. Else NULL.
+    string customMethod;
+    array<HttpHeader>@ headers;
+    FetchBodyKind bodyKind;
+    // BYTES, TEXT, JSON.
+    array<uint8>@ body;
+    // FORM, MULTIPART.
+    array<FormField>@ fields;
+    // The Content-Type of the body, or NULL for the kind's own.
+    string contentType;
+    // Authorization: Bearer with this token, or NULL. It is never logged.
+    string bearerToken;
+    // Authorization: Basic with this user and password, or NULL. Never logged.
+    string userName;
+    // The password of userName, or NULL for an empty one.
+    string password;
+    // Limit for the whole request. 0: 30 seconds; 0xFFFFFFFF: none.
+    uint timeoutMs;
+    // 0: 20.
+    uint maxRedirects;
+    // Largest body. 0: 256 MiB.
+    uint64 maxBytes;
+    FetchFlags flags;
+    // A node in a sandboxed document (rfLoadDocument): the request then follows the document's origin policy. 0: a request of the app.
+    Node node;
+    // Also queue an RF_ACTION_NET action of this name for every event; payload: the RfFetch (an int). NULL: none.
+    string actionName;
+    FetchInfo();
+    FetchInfo(const FetchInfo &in other);
+    FetchInfo &opAssign(const FetchInfo &in other);
+}
+
+// What happened to a request (the callback), or where it is (rfFetchGetState).
+class FetchEvent {
+    FetchEventType type;
+    // The HTTP status, 0 before the head. A 404 is a response, not an error.
+    uint status;
+    // DONE: RF_NET_OK, or why it failed.
+    NetError error;
+    // Why it failed, as text. Valid until the next event of this request.
+    string message;
+    uint64 bytesSent;
+    // 0: not known.
+    uint64 bytesToSend;
+    uint64 bytesReceived;
+    // 0: not known.
+    uint64 bytesToReceive;
+    FetchEvent();
+    FetchEvent(const FetchEvent &in other);
+    FetchEvent &opAssign(const FetchEvent &in other);
+}
+
+// What rfSocketOpen opens. Zero it, set sType, the url and the kind.
+class SocketInfo {
+    string url;
+    SocketKind kind;
+    // WEBSOCKET: the subprotocols to offer, separated by commas, or NULL.
+    string protocols;
+    // More headers for the opening request (not on the web).
+    array<HttpHeader>@ headers;
+    // Authorization: Bearer with this token, or NULL.
+    string bearerToken;
+    // WEBSOCKET: the limit for connecting. 0: 30 seconds.
+    uint timeoutMs;
+    // RF_FETCH_NO_COOKIES_BIT and RF_FETCH_ACCEPT_INVALID_CERTS_BIT.
+    FetchFlags flags;
+    // A node in a sandboxed document: the socket follows the document's origin policy. 0: the app's.
+    Node node;
+    // Also queue an RF_ACTION_NET action of this name for every event; payload: the RfSocket (an int). NULL: none.
+    string actionName;
+    SocketInfo();
+    SocketInfo(const SocketInfo &in other);
+    SocketInfo &opAssign(const SocketInfo &in other);
+}
+
+// One event of a socket. The texts are valid until the next event of this socket.
+class SocketEvent {
+    SocketEventType type;
+    // See the event type.
+    string text;
+    // MESSAGE: the event type.
+    string name;
+    // MESSAGE: the event id.
+    string id;
+    // CLOSE: the close code.
+    uint code;
+    // CLOSE: both sides sent a close frame.
+    bool clean;
+    // ERROR: why.
+    NetError error;
+    SocketEvent();
+    SocketEvent(const SocketEvent &in other);
+    SocketEvent &opAssign(const SocketEvent &in other);
 }
 
 // How rfCreateStore makes a store.

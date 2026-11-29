@@ -1130,6 +1130,7 @@ impl Renderer {
                 Ok(())
             }
             Renderer::Cpu(cpu) => {
+                check_cpu_size(pw, ph)?;
                 cpu.surface_for(pw, ph);
                 #[cfg(all(feature = "cpu-renderer", not(target_arch = "wasm32")))]
                 if let CpuTarget { surface: Some(s), damage, .. } = cpu {
@@ -1146,6 +1147,7 @@ impl Renderer {
                     None
                 } else {
                     // their pixels are images of the UI: they stay here
+                    check_cpu_size(pw, ph)?;
                     #[cfg(all(feature = "cpu-renderer", not(target_arch = "wasm32")))]
                     ui.fill_cpu_targets();
                     cpu.surface_for(pw, ph);
@@ -1305,6 +1307,17 @@ fn log_present(window: &pf::Window, took: std::time::Duration) {
         );
         cell.set((None, 0, 0, Duration::ZERO));
     });
+}
+
+/// The CPU renderer draws into one surface, and a surface is at most
+/// 32767 pixels wide and high (`Surface::new`). A larger window gets an
+/// error for each frame, not a panic.
+fn check_cpu_size(pw: u32, ph: u32) -> Result<(), String> {
+    const MAX_SIDE: u32 = 32767;
+    if pw > MAX_SIDE || ph > MAX_SIDE {
+        return Err(format!("the window is {pw} x {ph} pixels: the CPU renderer draws at most {MAX_SIDE} x {MAX_SIDE}"));
+    }
+    Ok(())
 }
 
 fn finish_frame(done: render_thread::FrameDone, is_gpu: bool, cpu: &mut CpuTarget, redo: &mut Redo, overlays: Vec<OverlayFrame>, window: &mut pf::Window, scale: f32) {

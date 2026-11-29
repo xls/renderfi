@@ -74,6 +74,10 @@ template <> inline RfDiagnostic init<RfDiagnostic>() { RfDiagnostic v{}; v.sType
 template <> inline RfDraw3d init<RfDraw3d>() { RfDraw3d v{}; v.sType = RF_STRUCTURE_TYPE_DRAW_3D; return v; }
 template <> inline RfScene3d init<RfScene3d>() { RfScene3d v{}; v.sType = RF_STRUCTURE_TYPE_SCENE_3D; return v; }
 template <> inline RfTargetPass init<RfTargetPass>() { RfTargetPass v{}; v.sType = RF_STRUCTURE_TYPE_TARGET_PASS; return v; }
+template <> inline RfFetchInfo init<RfFetchInfo>() { RfFetchInfo v{}; v.sType = RF_STRUCTURE_TYPE_FETCH_INFO; return v; }
+template <> inline RfFetchEvent init<RfFetchEvent>() { RfFetchEvent v{}; v.sType = RF_STRUCTURE_TYPE_FETCH_EVENT; return v; }
+template <> inline RfSocketInfo init<RfSocketInfo>() { RfSocketInfo v{}; v.sType = RF_STRUCTURE_TYPE_SOCKET_INFO; return v; }
+template <> inline RfSocketEvent init<RfSocketEvent>() { RfSocketEvent v{}; v.sType = RF_STRUCTURE_TYPE_SOCKET_EVENT; return v; }
 template <> inline RfStoreInfo init<RfStoreInfo>() { RfStoreInfo v{}; v.sType = RF_STRUCTURE_TYPE_STORE_INFO; return v; }
 template <> inline RfStoreCollectionInfo init<RfStoreCollectionInfo>() { RfStoreCollectionInfo v{}; v.sType = RF_STRUCTURE_TYPE_STORE_COLLECTION_INFO; return v; }
 template <> inline RfStoreWriteInfo init<RfStoreWriteInfo>() { RfStoreWriteInfo v{}; v.sType = RF_STRUCTURE_TYPE_STORE_WRITE_INFO; return v; }
@@ -210,7 +214,7 @@ struct Action {
     RfStructureType sType = RF_STRUCTURE_TYPE_ACTION;
     const void* pNext = nullptr;
     RfActionEvent event{};
-    /// The handler property's value, e.g. 'save'. Valid until the next rfInput or rfUpdate.
+    /// The handler property's value, e.g. 'save'. Like every string of the action (eventName, a string payload) it is valid until the next rfInput or rfUpdate of the context; with a window: until the next rfPollEvents or rfRenderWindow, or the return of the frame callback of rfRun. Taking more actions does not end it.
     std::string_view name{};
     /// The node with the handler.
     RfNode node{};
@@ -1768,6 +1772,224 @@ struct TargetPass {
     operator RfTargetPass() const { return c(); }
 };
 
+/// One HTTP header.
+/// The C++ form of RfHttpHeader: `c()` gives the C struct.
+struct HttpHeader {
+    std::string_view name{};
+    std::string_view value{};
+    /// The C struct (the strings are not copied: keep them alive while it is used).
+    RfHttpHeader c() const {
+        RfHttpHeader v{};
+        v.name = name.data(); v.nameLength = name.size();
+        v.value = value.data(); v.valueLength = value.size();
+        return v;
+    }
+    operator RfHttpHeader() const { return c(); }
+};
+
+/// One field of a form body (RF_FETCH_BODY_FORM, RF_FETCH_BODY_MULTIPART).
+/// The C++ form of RfFormField: `c()` gives the C struct.
+struct FormField {
+    std::string_view name{};
+    /// The text, or the bytes of a file.
+    std::string_view value{};
+    /// MULTIPART: the name of a file field. NULL: a text field.
+    std::string_view fileName{};
+    /// MULTIPART: the type of a file, or NULL (application/octet-stream).
+    std::string_view contentType{};
+    /// The C struct (the strings are not copied: keep them alive while it is used).
+    RfFormField c() const {
+        RfFormField v{};
+        v.name = name.data(); v.nameLength = name.size();
+        v.value = value.data(); v.valueLength = value.size();
+        v.fileName = fileName.data(); v.fileNameLength = fileName.size();
+        v.contentType = contentType.data(); v.contentTypeLength = contentType.size();
+        return v;
+    }
+    operator RfFormField() const { return c(); }
+};
+
+/// What rfFetch sends. Zero it, set sType and the url; zero means the default for the rest.
+/// The C++ form of RfFetchInfo: `c()` gives the C struct.
+struct FetchInfo {
+    RfStructureType sType = RF_STRUCTURE_TYPE_FETCH_INFO;
+    const void* pNext = nullptr;
+    /// An absolute http:// or https:// URL.
+    std::string_view url{};
+    RfHttpMethod method{};
+    /// RF_HTTP_METHOD_CUSTOM: the method, like 'PURGE'. Else NULL.
+    std::string_view customMethod{};
+    const RfHttpHeader* pHeaders = nullptr;
+    uint32_t headerCount{};
+    RfFetchBodyKind bodyKind{};
+    /// BYTES, TEXT, JSON.
+    const uint8_t* pBody = nullptr;
+    size_t bodyLength{};
+    /// FORM, MULTIPART.
+    const RfFormField* pFields = nullptr;
+    uint32_t fieldCount{};
+    /// The Content-Type of the body, or NULL for the kind's own.
+    std::string_view contentType{};
+    /// Authorization: Bearer with this token, or NULL. It is never logged.
+    std::string_view bearerToken{};
+    /// Authorization: Basic with this user and password, or NULL. Never logged.
+    std::string_view userName{};
+    /// The password of userName, or NULL for an empty one.
+    std::string_view password{};
+    /// Limit for the whole request. 0: 30 seconds; 0xFFFFFFFF: none.
+    uint32_t timeoutMs{};
+    /// 0: 20.
+    uint32_t maxRedirects{};
+    /// Largest body. 0: 256 MiB.
+    uint64_t maxBytes{};
+    RfFetchFlags flags{};
+    /// A node in a sandboxed document (rfLoadDocument): the request then follows the document's origin policy. 0: a request of the app.
+    RfNode node{};
+    /// Also queue an RF_ACTION_NET action of this name for every event; payload: the RfFetch (an int). NULL: none.
+    std::string_view actionName{};
+    /// The C struct (the strings are not copied: keep them alive while it is used).
+    RfFetchInfo c() const {
+        RfFetchInfo v{};
+        v.sType = sType;
+        v.pNext = pNext;
+        v.url = url.data(); v.urlLength = url.size();
+        v.method = method;
+        v.customMethod = customMethod.data(); v.customMethodLength = customMethod.size();
+        v.pHeaders = pHeaders;
+        v.headerCount = headerCount;
+        v.bodyKind = bodyKind;
+        v.pBody = pBody;
+        v.bodyLength = bodyLength;
+        v.pFields = pFields;
+        v.fieldCount = fieldCount;
+        v.contentType = contentType.data(); v.contentTypeLength = contentType.size();
+        v.bearerToken = bearerToken.data(); v.bearerTokenLength = bearerToken.size();
+        v.userName = userName.data(); v.userNameLength = userName.size();
+        v.password = password.data(); v.passwordLength = password.size();
+        v.timeoutMs = timeoutMs;
+        v.maxRedirects = maxRedirects;
+        v.maxBytes = maxBytes;
+        v.flags = flags;
+        v.node = node;
+        v.actionName = actionName.data(); v.actionNameLength = actionName.size();
+        return v;
+    }
+    operator RfFetchInfo() const { return c(); }
+};
+
+/// What happened to a request (the callback), or where it is (rfFetchGetState).
+/// The C++ form of RfFetchEvent: `c()` gives the C struct.
+struct FetchEvent {
+    RfStructureType sType = RF_STRUCTURE_TYPE_FETCH_EVENT;
+    const void* pNext = nullptr;
+    RfFetchEventType type{};
+    /// The HTTP status, 0 before the head. A 404 is a response, not an error.
+    uint32_t status{};
+    /// DONE: RF_NET_OK, or why it failed.
+    RfNetError error{};
+    /// Why it failed, as text. Valid until the next event of this request.
+    std::string_view message{};
+    uint64_t bytesSent{};
+    /// 0: not known.
+    uint64_t bytesToSend{};
+    uint64_t bytesReceived{};
+    /// 0: not known.
+    uint64_t bytesToReceive{};
+    /// The C struct (the strings are not copied: keep them alive while it is used).
+    RfFetchEvent c() const {
+        RfFetchEvent v{};
+        v.sType = sType;
+        v.pNext = pNext;
+        v.type = type;
+        v.status = status;
+        v.error = error;
+        v.message = message.data(); v.messageLength = message.size();
+        v.bytesSent = bytesSent;
+        v.bytesToSend = bytesToSend;
+        v.bytesReceived = bytesReceived;
+        v.bytesToReceive = bytesToReceive;
+        return v;
+    }
+    operator RfFetchEvent() const { return c(); }
+};
+
+/// What rfSocketOpen opens. Zero it, set sType, the url and the kind.
+/// The C++ form of RfSocketInfo: `c()` gives the C struct.
+struct SocketInfo {
+    RfStructureType sType = RF_STRUCTURE_TYPE_SOCKET_INFO;
+    const void* pNext = nullptr;
+    std::string_view url{};
+    RfSocketKind kind{};
+    /// WEBSOCKET: the subprotocols to offer, separated by commas, or NULL.
+    std::string_view protocols{};
+    /// More headers for the opening request (not on the web).
+    const RfHttpHeader* pHeaders = nullptr;
+    uint32_t headerCount{};
+    /// Authorization: Bearer with this token, or NULL.
+    std::string_view bearerToken{};
+    /// WEBSOCKET: the limit for connecting. 0: 30 seconds.
+    uint32_t timeoutMs{};
+    /// RF_FETCH_NO_COOKIES_BIT and RF_FETCH_ACCEPT_INVALID_CERTS_BIT.
+    RfFetchFlags flags{};
+    /// A node in a sandboxed document: the socket follows the document's origin policy. 0: the app's.
+    RfNode node{};
+    /// Also queue an RF_ACTION_NET action of this name for every event; payload: the RfSocket (an int). NULL: none.
+    std::string_view actionName{};
+    /// The C struct (the strings are not copied: keep them alive while it is used).
+    RfSocketInfo c() const {
+        RfSocketInfo v{};
+        v.sType = sType;
+        v.pNext = pNext;
+        v.url = url.data(); v.urlLength = url.size();
+        v.kind = kind;
+        v.protocols = protocols.data(); v.protocolsLength = protocols.size();
+        v.pHeaders = pHeaders;
+        v.headerCount = headerCount;
+        v.bearerToken = bearerToken.data(); v.bearerTokenLength = bearerToken.size();
+        v.timeoutMs = timeoutMs;
+        v.flags = flags;
+        v.node = node;
+        v.actionName = actionName.data(); v.actionNameLength = actionName.size();
+        return v;
+    }
+    operator RfSocketInfo() const { return c(); }
+};
+
+/// One event of a socket. The texts are valid until the next event of this socket.
+/// The C++ form of RfSocketEvent: `c()` gives the C struct.
+struct SocketEvent {
+    RfStructureType sType = RF_STRUCTURE_TYPE_SOCKET_EVENT;
+    const void* pNext = nullptr;
+    RfSocketEventType type{};
+    /// See the event type.
+    std::string_view text{};
+    /// MESSAGE: the event type.
+    std::string_view name{};
+    /// MESSAGE: the event id.
+    std::string_view id{};
+    /// CLOSE: the close code.
+    uint32_t code{};
+    /// CLOSE: both sides sent a close frame.
+    RfBool32 clean{};
+    /// ERROR: why.
+    RfNetError error{};
+    /// The C struct (the strings are not copied: keep them alive while it is used).
+    RfSocketEvent c() const {
+        RfSocketEvent v{};
+        v.sType = sType;
+        v.pNext = pNext;
+        v.type = type;
+        v.text = text.data(); v.textLength = text.size();
+        v.name = name.data(); v.nameLength = name.size();
+        v.id = id.data(); v.idLength = id.size();
+        v.code = code;
+        v.clean = clean;
+        v.error = error;
+        return v;
+    }
+    operator RfSocketEvent() const { return c(); }
+};
+
 /// How rfCreateStore makes a store.
 /// The C++ form of RfStoreInfo: `c()` gives the C struct.
 struct StoreInfo {
@@ -2008,6 +2230,46 @@ private:
     RfOwner h_;
 };
 
+/// An HTTP request of rfFetch. 0 is none. Valid until rfFetchRelease or until the context is destroyed.
+/// Owns the handle: rfFetchRelease frees it when this goes (`release()` keeps it).
+class Fetch {
+public:
+    Fetch(RfContext parent, RfFetch h) : parent_(parent), h_(h) {}
+    ~Fetch() { if (h_) rfFetchRelease(parent_, h_); }
+    Fetch(const Fetch&) = delete;
+    Fetch& operator=(const Fetch&) = delete;
+    Fetch(Fetch&& o) noexcept : parent_(o.parent_), h_(std::exchange(o.h_, 0)) {}
+    Fetch& operator=(Fetch&& o) noexcept { std::swap(parent_, o.parent_); std::swap(h_, o.h_); return *this; }
+    RfFetch handle() const { return h_; }
+    operator RfFetch() const { return h_; }
+    /// Give up ownership: the handle is not freed by this object.
+    RfFetch release() { return std::exchange(h_, 0); }
+
+private:
+    RfContext parent_;
+    RfFetch h_;
+};
+
+/// A WebSocket or an event stream of rfSocketOpen. 0 is none. Valid until rfSocketRelease or until the context is destroyed.
+/// Owns the handle: rfSocketRelease frees it when this goes (`release()` keeps it).
+class Socket {
+public:
+    Socket(RfContext parent, RfSocket h) : parent_(parent), h_(h) {}
+    ~Socket() { if (h_) rfSocketRelease(parent_, h_); }
+    Socket(const Socket&) = delete;
+    Socket& operator=(const Socket&) = delete;
+    Socket(Socket&& o) noexcept : parent_(o.parent_), h_(std::exchange(o.h_, 0)) {}
+    Socket& operator=(Socket&& o) noexcept { std::swap(parent_, o.parent_); std::swap(h_, o.h_); return *this; }
+    RfSocket handle() const { return h_; }
+    operator RfSocket() const { return h_; }
+    /// Give up ownership: the handle is not freed by this object.
+    RfSocket release() { return std::exchange(h_, 0); }
+
+private:
+    RfContext parent_;
+    RfSocket h_;
+};
+
 /// An RfValue holding a string view (the view must outlive the call).
 inline RfValue value(std::string_view s) { RfValue v{}; v.type = RF_VALUE_TYPE_STRING; v.string = s.data(); v.stringLength = s.size(); return v; }
 inline RfValue value(double f) { RfValue v{}; v.type = RF_VALUE_TYPE_FLOAT; v.number[0] = f; return v; }
@@ -2039,7 +2301,7 @@ public:
     std::string_view getAtomName(RfAtom atom) { const char* pName = nullptr; size_t pNameLength = 0; check(ctx_, rfGetAtomName(ctx_, atom, &pName, &pNameLength), "rfGetAtomName"); return std::string_view(pName, pNameLength); }
     /// Two-call idiom: pass NULL to get the count, then an array.
     std::vector<RfTypeId> enumerateTypes() { uint32_t pCount = 0; check(ctx_, rfEnumerateTypes(ctx_, &pCount, nullptr), "rfEnumerateTypes"); std::vector<RfTypeId> out(pCount); check(ctx_, rfEnumerateTypes(ctx_, &pCount, out.data()), "rfEnumerateTypes"); out.resize(pCount); return out; }
-    /// Register a node type that markup can use by name (a widget). Its events come back as actions from rfInput, named by its on-* defaults. With an RfNativeWidgetInfo in pNext the type is a native widget.
+    /// Register a node type that markup can use by name (a widget). Its events come back as actions from rfInput, named by its on-* defaults. With an RfNativeWidgetInfo in pNext the type is a native widget. Registering a native type again (hot reload) gives its instances the new callbacks and userData for every later callback, also destroy: the old code may be unloaded then. A base type that derives from this type (a cycle) is refused with RF_ERROR_INVALID_ARGUMENT.
     RfTypeId registerType(const RfTypeCreateInfo* pCreateInfo) { RfTypeId pType{}; check(ctx_, rfRegisterType(ctx_, pCreateInfo, &pType), "rfRegisterType"); return pType; }
     RfTypeId registerType(const rf::TypeCreateInfo& pCreateInfo) { RfTypeCreateInfo pCreateInfo_ = pCreateInfo.c(); return registerType(&pCreateInfo_); }
     /// Look a type up by name.
@@ -2332,7 +2594,7 @@ public:
     std::vector<RfGridRange> dataGridGetSelection(RfNode grid, uint32_t* pActiveRow = nullptr, uint32_t* pActiveColumn = nullptr) { uint32_t pCount = 0; check(ctx_, rfDataGridGetSelection(ctx_, grid, pActiveRow, pActiveColumn, &pCount, nullptr), "rfDataGridGetSelection"); std::vector<RfGridRange> out(pCount); check(ctx_, rfDataGridGetSelection(ctx_, grid, pActiveRow, pActiveColumn, &pCount, out.data()), "rfDataGridGetSelection"); out.resize(pCount); return out; }
     /// Paste text (TSV, as from a spreadsheet) at the active cell, the answer to RF_GRID_EVENT_PASTE. Each changed cell sends RF_GRID_EVENT_CHANGE.
     RfResult dataGridPaste(RfNode grid, std::string_view text) { return check(ctx_, rfDataGridPaste(ctx_, grid, text.data(), text.size()), "rfDataGridPaste"); }
-    /// Add a step to the context's undo stack. The stack knows nothing about your data: the callback makes and takes back the change. Steps with the same mergeKey within one second become one step (a drag); their callbacks run in order for redo and in reverse for undo. A new step drops the steps that could be redone. Inside rfUndoBeginGroup the step joins the group.
+    /// Add a step to the context's undo stack. The stack knows nothing about your data: the callback makes and takes back the change. Steps with the same mergeKey within one second become one step (a drag); their callbacks run in order for redo and in reverse for undo. A new step drops the steps that could be redone. Inside rfUndoBeginGroup the step joins the group. Inside the callback and inside freeData the rfUndo functions of the context return RF_ERROR_BUSY; other functions work, and rfDestroyContext waits until the rfUndo function returns.
     RfResult undoPush(std::string_view label, uint64_t mergeKey, RfUndoFn callback, void* userData, RfUndoFreeFn freeData, RfBool32 applyNow) { return check(ctx_, rfUndoPush(ctx_, label.data(), label.size(), mergeKey, callback, userData, freeData, applyNow), "rfUndoPush"); }
     /// Take back the newest step (open groups are ended first). RF_EMPTY when there is nothing to undo.
     RfResult undo() { return check(ctx_, rfUndo(ctx_), "rfUndo"); }
@@ -2382,6 +2644,52 @@ public:
     RfResult setTargetRenderer(std::string_view name, RfTargetRenderFn renderer, void* userData = nullptr) { return check(ctx_, rfSetTargetRenderer(ctx_, name.data(), name.size(), renderer, userData), "rfSetTargetRenderer"); }
     /// The picture of an app renderer changed: call it again in the next frame that shows the target. Does nothing without a GPU window.
     RfResult markTargetDirty(std::string_view name) { return check(ctx_, rfMarkTargetDirty(ctx_, name.data(), name.size()), "rfMarkTargetDirty"); }
+    /// Start an HTTP request (like fetch in a browser). Its events go to callback and, with an actionName, come as RF_ACTION_NET actions; the last one is RF_FETCH_EVENT_DONE. A failure to start comes as that event too (rfFetch itself fails only for bad arguments). Cookies are kept per context. [The result is owned by the caller: free it with rfFetchRelease.]
+    Fetch fetch(const RfFetchInfo* pInfo, RfFetchFn callback, void* userData, RfNetFreeFn freeData) { RfFetch pFetch{}; check(ctx_, rfFetch(ctx_, pInfo, callback, userData, freeData, &pFetch), "rfFetch"); return Fetch(ctx_, pFetch); }
+    Fetch fetch(const rf::FetchInfo& pInfo, RfFetchFn callback, void* userData, RfNetFreeFn freeData) { RfFetchInfo pInfo_ = pInfo.c(); return fetch(&pInfo_, callback, userData, freeData); }
+    /// Where a request is now: type is DONE once it ended. [The result is valid until what it describes changes.]
+    RfFetchEvent fetchGetState(RfFetch fetch) { RfFetchEvent pState{}; pState.sType = RF_STRUCTURE_TYPE_FETCH_EVENT; check(ctx_, rfFetchGetState(ctx_, fetch, &pState), "rfFetchGetState"); return pState; }
+    /// A header of the response: the first one with this name (in any case). RF_EMPTY when there is none (or no head yet). Valid until the next call of this function. [The result is valid until the next call of this function.]
+    std::string_view fetchGetHeader(RfFetch fetch, std::string_view name) { const char* pValue = nullptr; size_t pValueLength = 0; check(ctx_, rfFetchGetHeader(ctx_, fetch, name.data(), name.size(), &pValue, &pValueLength), "rfFetchGetHeader"); return std::string_view(pValue, pValueLength); }
+    /// The body of a finished response (gzip and deflate are decoded). Empty before DONE and with RF_FETCH_STREAM_BIT. Valid until rfFetchRelease. [The result is valid until what it describes changes.]
+    RfResult fetchGetBody(RfFetch fetch, const uint8_t** ppData, size_t* pSize) { return check(ctx_, rfFetchGetBody(ctx_, fetch, ppData, pSize), "rfFetchGetBody"); }
+    /// RF_FETCH_STREAM_BIT: the body as it comes. With a callback: the piece of the last RF_FETCH_EVENT_DATA, valid until the next event. Without one: every piece since the last call (the call takes them), valid until the next call. [The result is valid until the next call of this function.]
+    RfResult fetchGetData(RfFetch fetch, const uint8_t** ppData, size_t* pSize) { return check(ctx_, rfFetchGetData(ctx_, fetch, ppData, pSize), "rfFetchGetData"); }
+    /// Stop a request: it ends with RF_NET_ERROR_CANCELLED (a finished one stays as it is).
+    RfResult fetchCancel(RfFetch fetch) { return check(ctx_, rfFetchCancel(ctx_, fetch), "rfFetchCancel"); }
+    /// Forget a request: it is cancelled when it runs, its response is freed and freeData is called. The handle becomes invalid.
+    RfResult fetchRelease(RfFetch fetch) { return check(ctx_, rfFetchRelease(ctx_, fetch), "rfFetchRelease"); }
+    /// Open a WebSocket or an event stream. It connects in the background: RF_SOCKET_EVENT_OPEN or ERROR follows. Messages sent before it is open wait. Without a callback read the events with rfSocketNextEvent. [The result is owned by the caller: free it with rfSocketRelease.]
+    Socket socketOpen(const RfSocketInfo* pInfo, RfSocketFn callback, void* userData, RfNetFreeFn freeData) { RfSocket pSocket{}; check(ctx_, rfSocketOpen(ctx_, pInfo, callback, userData, freeData, &pSocket), "rfSocketOpen"); return Socket(ctx_, pSocket); }
+    Socket socketOpen(const rf::SocketInfo& pInfo, RfSocketFn callback, void* userData, RfNetFreeFn freeData) { RfSocketInfo pInfo_ = pInfo.c(); return socketOpen(&pInfo_, callback, userData, freeData); }
+    /// Take the next event of a socket that has no callback. RF_EMPTY when there is none. [The result is valid until the next call of this function.]
+    std::optional<RfSocketEvent> socketNextEvent(RfSocket socket) { RfSocketEvent pEvent{}; pEvent.sType = RF_STRUCTURE_TYPE_SOCKET_EVENT; if (check(ctx_, rfSocketNextEvent(ctx_, socket, &pEvent), "rfSocketNextEvent") == RF_EMPTY) return std::nullopt; return pEvent; }
+    /// The bytes of the socket's last RF_SOCKET_EVENT_BINARY. Valid until its next event. [The result is valid until what it describes changes.]
+    RfResult socketGetData(RfSocket socket, const uint8_t** ppData, size_t* pSize) { return check(ctx_, rfSocketGetData(ctx_, socket, ppData, pSize), "rfSocketGetData"); }
+    /// Where a socket is.
+    RfSocketState socketGetState(RfSocket socket) { RfSocketState pState{}; check(ctx_, rfSocketGetState(ctx_, socket, &pState), "rfSocketGetState"); return pState; }
+    /// Send a WebSocket message: text (UTF-8) or binary. It is queued and sent by a worker thread. RF_ERROR_INVALID_ARGUMENT for an event source or text that is not UTF-8; RF_EMPTY when the socket is closed.
+    RfResult socketSend(RfSocket socket, const uint8_t* pData, size_t dataLength, RfBool32 binary) { return check(ctx_, rfSocketSend(ctx_, socket, pData, dataLength, binary), "rfSocketSend"); }
+    /// Send a WebSocket ping (at most 125 bytes); RF_SOCKET_EVENT_PONG answers. Where the OS stack cannot send pings (WinHTTP, the web) an RF_SOCKET_EVENT_ERROR follows.
+    RfResult socketPing(RfSocket socket, const uint8_t* pData, size_t dataLength) { return check(ctx_, rfSocketPing(ctx_, socket, pData, dataLength), "rfSocketPing"); }
+    /// Close a socket: a WebSocket sends a close frame (code 1000, or 3000 to 4999; reason at most 123 bytes) and RF_SOCKET_EVENT_CLOSE follows when the server answered; an event source stops at once.
+    RfResult socketClose(RfSocket socket, uint32_t code, std::string_view reason) { return check(ctx_, rfSocketClose(ctx_, socket, code, reason.data(), reason.size()), "rfSocketClose"); }
+    /// Forget a socket: it is closed (code 1001, going away) when it is open, and freeData is called. The handle becomes invalid.
+    RfResult socketRelease(RfSocket socket) { return check(ctx_, rfSocketRelease(ctx_, socket), "rfSocketRelease"); }
+    /// Open the key/value store of the app (like localStorage): a file in the app's settings folder, or the page's localStorage on the web. Other rfStorage calls of the context use it. RF_ERROR_IO when the file cannot be read.
+    RfResult storageOpen(std::string_view appName) { return check(ctx_, rfStorageOpen(ctx_, appName.data(), appName.size()), "rfStorageOpen"); }
+    /// The value of a key. RF_EMPTY when the key is not there. Valid until the next call of this function. RF_ERROR_INVALID_ARGUMENT before rfStorageOpen. [The result is valid until the next call of this function.]
+    std::string_view storageGetItem(std::string_view key) { const char* pValue = nullptr; size_t pValueLength = 0; check(ctx_, rfStorageGetItem(ctx_, key.data(), key.size(), &pValue, &pValueLength), "rfStorageGetItem"); return std::string_view(pValue, pValueLength); }
+    /// Store a value (the file is written at once). RF_ERROR_IO when it cannot be written or the store would hold more than 5 MiB.
+    RfResult storageSetItem(std::string_view key, std::string_view value) { return check(ctx_, rfStorageSetItem(ctx_, key.data(), key.size(), value.data(), value.size()), "rfStorageSetItem"); }
+    /// Remove a key. RF_EMPTY when it was not there.
+    RfResult storageRemoveItem(std::string_view key) { return check(ctx_, rfStorageRemoveItem(ctx_, key.data(), key.size()), "rfStorageRemoveItem"); }
+    /// Remove every key.
+    RfResult storageClear() { return check(ctx_, rfStorageClear(ctx_), "rfStorageClear"); }
+    /// The key at an index (0 to the count less one, in sorted order natively). RF_EMPTY past the end. Valid until the next call of this function. [The result is valid until the next call of this function.]
+    std::string_view storageGetKey(uint32_t index) { const char* pKey = nullptr; size_t pKeyLength = 0; check(ctx_, rfStorageGetKey(ctx_, index, &pKey, &pKeyLength), "rfStorageGetKey"); return std::string_view(pKey, pKeyLength); }
+    /// How many keys the store has.
+    uint32_t storageGetCount() { uint32_t pCount{}; check(ctx_, rfStorageGetCount(ctx_, &pCount), "rfStorageGetCount"); return pCount; }
     /// Show a live query in a context: a data list, a data grid or a tree view. Each rfUpdate (and each frame of a window) applies the query's changes to it, touching only the rows that changed. The view stops when the query is destroyed.
     RfResult bindStoreQuery(RfStoreQuery query, const RfStoreViewInfo* pInfo) { return check(ctx_, rfBindStoreQuery(ctx_, query, pInfo), "rfBindStoreQuery"); }
     RfResult bindStoreQuery(RfStoreQuery query, const rf::StoreViewInfo& pInfo) { RfStoreViewInfo pInfo_ = pInfo.c(); return bindStoreQuery(query, &pInfo_); }
@@ -2629,7 +2937,7 @@ public:
     uint64_t showFileDialog(const rf::FileDialogInfo& pInfo) { RfFileDialogInfo pInfo_ = pInfo.c(); return showFileDialog(&pInfo_); }
     /// Open a URL (http, https, mailto, file) in the app the user chose for it. RF_ERROR_INVALID_ARGUMENT for another scheme. A failure later comes as RF_APP_EVENT_REQUEST_FAILED.
     uint64_t openUrl(std::string_view url) { uint64_t pRequest{}; check(nullptr, rfOpenUrl(h_, url.data(), url.size(), &pRequest), "rfOpenUrl"); return pRequest; }
-    /// Take the next app or window event, or RF_EMPTY. [The result is valid until the next call of this function.]
+    /// Take the next app or window event, or RF_EMPTY. The window of an event is alive: the events of a destroyed window are dropped. [The result is valid until the next call of this function.]
     std::optional<RfAppEvent> nextEvent() { RfAppEvent pEvent{}; pEvent.sType = RF_STRUCTURE_TYPE_APP_EVENT; if (check(nullptr, rfNextAppEvent(h_, &pEvent), "rfNextAppEvent") == RF_EMPTY) return std::nullopt; return pEvent; }
     /// Run the app until rfQuit, a frame callback returns 0, a quitOnClose window is asked to close, or no window is left. Each turn waits for events (the thread sleeps while nothing changes: no CPU is used), gives them to the windows, calls frame, then draws the windows whose picture changed. Animations, the next frame of an animated image, tooltips and the developer tools wake it in time. RF_AUTOCLOSE_MS in the environment ends it after that many milliseconds (for checks without a person). RF_ERROR_BUSY when called from inside frame.
     RfResult run(RfFrameFn frame, void* userData) { return check(nullptr, rfRun(h_, frame, userData), "rfRun"); }

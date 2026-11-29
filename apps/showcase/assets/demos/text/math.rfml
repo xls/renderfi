@@ -1,0 +1,24 @@
+<box class="demo x-math">
+  <text class="hint">The math element: TeX in the tex attribute, or MathML as its content. It follows CSS like text: size, colour, and its place in a line.</text>
+  <box class="card">
+    <text class="label">TeX, as a block</text>
+    <math class="big" display="block" tex="x = \frac{-b \pm \sqrt{b^2 - 4ac}}{2a}"/>
+    <math display="block" tex="\int_0^\infty e^{-x^2}\,dx = \frac{\sqrt{\pi}}{2}"/>
+  </box>
+  <box class="card">
+    <text class="label">MathML, as content</text>
+    <math display="block">
+      <msup><mi>e</mi><mi>x</mi></msup><mo>=</mo>
+      <munderover><mo>&#x2211;</mo><mrow><mi>n</mi><mo>=</mo><mn>0</mn></mrow><mi>&#x221E;</mi></munderover>
+      <mfrac><msup><mi>x</mi><mi>n</mi></msup><mrow><mi>n</mi><mo>!</mo></mrow></mfrac>
+    </math>
+    <math display="block">
+      <mrow><mo>(</mo><mtable><mtr><mtd><mn>1</mn></mtd><mtd><mn>0</mn></mtd></mtr><mtr><mtd><mn>0</mn></mtd><mtd><mn>1</mn></mtd></mtr></mtable><mo>)</mo></mrow>
+    </math>
+  </box>
+  <box class="card">
+    <text class="label">In a line of text</text>
+    <text class="line">Euler's identity <math tex="e^{i\pi} + 1 = 0"/> joins five constants, and the area of a circle is <math tex="\pi r^2"/>.</text>
+    <text class="line glow">A formula takes the colour of its text: <math tex="\sum_{k=1}^{n} k = \frac{n(n+1)}{2}"/></text>
+  </box>
+</box>

@@ -52,6 +52,7 @@ use rf_render::FatmapRenderer;
 use rf_render::gpu::{RenderTargets, TargetRenderer};
 use rf_render::scene3d::Scene3d;
 use std::collections::{HashMap, VecDeque};
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
 use std::sync::mpsc;
 
@@ -111,6 +112,18 @@ pub struct FrameDone {
     pub waitable: Option<usize>,
 }
 
+impl FrameDone {
+    /// The answer for a frame that was not drawn. `error` says why.
+    fn failed(error: String) -> FrameDone {
+        FrameDone { error: Some(error), skipped: false, waiting: false, surface: None, damage: Vec::new(), at: rf_util::time::Instant::now(), waitable: None }
+    }
+}
+
+/// The message of a caught panic.
+fn panic_text(panic: &(dyn std::any::Any + Send)) -> &str {
+    panic.downcast_ref::<&str>().copied().or_else(|| panic.downcast_ref::<String>().map(String::as_str)).unwrap_or("(no message)")
+}
+
 /// The handle that is signaled when the target's swapchain can take the
 /// next frame (Direct3D 12; `None` elsewhere and before the first frame).
 /// The window's frame clock waits for it: `Window::set_frame_waitable`.
@@ -163,6 +176,19 @@ impl Backend {
                 let damage = renderer.render_changes(&p.list, &p.fonts, &mut surface, p.scale, p.clear).to_vec();
                 FrameDone { error: None, skipped: false, waiting: false, surface: Some(surface), damage, at: rf_util::time::Instant::now(), waitable: None }
             }
+        }
+    }
+}
+
+impl Backend {
+    /// A frame failed half way: the next frame must not build on it. The
+    /// CPU renderer draws only what changed since the last frame, so it
+    /// forgets that frame and draws the next one in full.
+    fn forget_frame(&mut self) {
+        match self {
+            Backend::Gpu { .. } => {} // every GPU frame is drawn in full
+            #[cfg(all(feature = "cpu-renderer", not(target_arch = "wasm32")))]
+            Backend::Cpu(renderer) => renderer.forget_target(),
         }
     }
 }
@@ -247,6 +273,9 @@ impl RenderTargets for TargetQueue {
     }
 }
 
+/// The error of a frame whose render thread is gone.
+const DEAD: &str = "the render thread ended: this window cannot draw any more";
+
 /// A message to the render thread.
 enum Msg {
     Frame(FramePacket),
@@ -298,13 +327,26 @@ impl RenderThread {
                 while let Ok(msg) = rx.recv() {
                     match msg {
                         Msg::Frame(packet) => {
-                            let answer = backend.frame(packet);
+                            // A panic in a frame (a renderer bug, an app's
+                            // target renderer) must not end the thread: the
+                            // UI thread would wait for an answer for ever.
+                            // The frame fails with an error and the next
+                            // frame is drawn in full.
+                            let answer = catch_unwind(AssertUnwindSafe(|| backend.frame(packet))).unwrap_or_else(|panic| {
+                                backend.forget_frame();
+                                FrameDone::failed(format!("the render thread panicked: {}", panic_text(&*panic)))
+                            });
                             if done_tx.send(answer).is_err() {
                                 break;
                             }
                             waker.wake();
                         }
-                        Msg::Call(f) => f(&mut backend),
+                        // (a panic drops the answer's sender: `call` gives None)
+                        Msg::Call(f) => {
+                            if let Err(panic) = catch_unwind(AssertUnwindSafe(|| f(&mut backend))) {
+                                note!("a call on the render thread panicked: {}", panic_text(&*panic));
+                            }
+                        }
                     }
                 }
                 // the backend (and its window target) is dropped here,
@@ -355,9 +397,13 @@ impl RenderThread {
         match &mut self.exec {
             Exec::Inline(backend) => self.ready.push_back(backend.frame(packet)),
             Exec::Thread { tx, .. } => {
-                // (a dead render thread: the answer never comes, and the
-                // panic message is on stderr already)
-                let _ = tx.as_ref().expect("open until drop").send(Msg::Frame(packet));
+                if tx.as_ref().expect("open until drop").send(Msg::Frame(packet)).is_err() {
+                    // The render thread is gone (it cannot be started
+                    // again: the renderer died with it). The frame gets an
+                    // answer all the same, so it is not counted as "on its
+                    // way" for ever, and the error is reported.
+                    self.ready.push_back(FrameDone::failed(DEAD.into()));
+                }
             }
         }
     }
@@ -366,7 +412,12 @@ impl RenderThread {
     pub fn poll(&mut self) -> Option<FrameDone> {
         let done = match &mut self.exec {
             Exec::Inline(_) => self.ready.pop_front(),
-            Exec::Thread { done, .. } => done.try_recv().ok(),
+            Exec::Thread { done, .. } => match done.try_recv() {
+                Ok(d) => Some(d),
+                Err(mpsc::TryRecvError::Empty) => self.ready.pop_front(),
+                // the thread is gone: the frames that were on their way fail
+                Err(mpsc::TryRecvError::Disconnected) => self.ready.pop_front().or_else(|| (self.pending > 0).then(|| FrameDone::failed(DEAD.into()))),
+            },
         }?;
         self.pending = self.pending.saturating_sub(1);
         Some(done)
@@ -378,11 +429,12 @@ impl RenderThread {
         while self.pending > 0 {
             let done = match &mut self.exec {
                 Exec::Inline(_) => self.ready.pop_front(),
-                Exec::Thread { done, .. } => done.recv().ok(),
+                // (the thread is gone: each frame that was on its way fails)
+                Exec::Thread { done, .. } => Some(done.recv().unwrap_or_else(|_| self.ready.pop_front().unwrap_or_else(|| FrameDone::failed(DEAD.into())))),
             };
             match done {
                 Some(d) => all.push(d),
-                None => break, // the thread is gone
+                None => break,
             }
             self.pending -= 1;
         }

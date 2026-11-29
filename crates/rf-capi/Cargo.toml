@@ -17,7 +17,7 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 [features]
 default = [
     "cpu-renderer", "widgets", "code-editor", "lsp", "tools", "accessibility", "sandbox", "components", "default-fonts", "bidi",
-    "color-emoji", "system-fonts", "html-preset", "inspect", "animations", "images", "store",
+    "color-emoji", "system-fonts", "html-preset", "inspect", "animations", "images", "net", "store",
 ]
 # The CPU renderer (fatmap): rfRenderToImage, RF_RENDERER_PREFERENCE_CPU, the
 # CPU fallback of windows and the CPU path of rfSetTargetScene.
@@ -29,6 +29,8 @@ store = ["dep:rf-store"]
 code-editor = ["widgets", "rf-widgets/code-editor"]
 # Language servers for the code editor (rf-lsp).
 lsp = ["code-editor", "dep:rf-lsp"]
+# The network layer (rf-net): rfFetch, rfSocketOpen, rfStorage*.
+net = ["dep:rf-net"]
 # The developer tools (rfInstallTools): the profiler, the inspector, the layout editor, the inspection protocol.
 tools = ["rf-app/tools"]
 accessibility = ["renderfi/accessibility", "rf-app/accessibility"]
@@ -64,6 +66,7 @@ rf-widgets = { path = "../rf-widgets", default-features = false, features = ["ba
 rf-trace = { path = "../rf-trace" }
 rf-util = { path = "../rf-util" }
 rf-lsp = { path = "../rf-lsp", optional = true }
+rf-net = { path = "../rf-net", optional = true }
 rf-app = { path = "../rf-app", default-features = false }
 rf-platform = { path = "../rf-platform" }
 rf-render = { path = "../rf-render", default-features = false }
@@ -74,3 +77,6 @@ rf-store = { path = "../rf-store", default-features = false, features = ["ui", "
 [dev-dependencies]
 # The document tests sign a bundle.
 rf-bundle = { path = "../rf-bundle" }
+# The network test uses rf-net's local test server.
+rf-net = { path = "../rf-net" }
+rf-image = { path = "../rf-image", default-features = false }
