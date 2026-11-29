@@ -103,7 +103,15 @@
       {"name": "RF_STRUCTURE_TYPE_PLUGIN_STATE", "value": 65, "doc": ""},
       {"name": "RF_STRUCTURE_TYPE_FUNCTION_INFO", "value": 66, "doc": ""},
       {"name": "RF_STRUCTURE_TYPE_TEXT_PROVIDER_INFO", "value": 67, "doc": ""},
-      {"name": "RF_STRUCTURE_TYPE_IMAGE_PROVIDER_INFO", "value": 68, "doc": ""}
+      {"name": "RF_STRUCTURE_TYPE_IMAGE_PROVIDER_INFO", "value": 68, "doc": ""},
+      {"name": "RF_STRUCTURE_TYPE_SCRIPT_QUERY", "value": 69, "doc": ""},
+      {"name": "RF_STRUCTURE_TYPE_SCRIPT_ANSWER", "value": 70, "doc": ""},
+      {"name": "RF_STRUCTURE_TYPE_SCRIPT_COMPILE_INFO", "value": 71, "doc": ""},
+      {"name": "RF_STRUCTURE_TYPE_SCRIPT_ARTIFACT", "value": 72, "doc": ""},
+      {"name": "RF_STRUCTURE_TYPE_CODE_EDITOR_SCRIPT_INFO", "value": 73, "doc": ""},
+      {"name": "RF_STRUCTURE_TYPE_COMPILE_SCRIPTS_INFO", "value": 74, "doc": ""},
+      {"name": "RF_STRUCTURE_TYPE_WIDGET_CHECK_INFO", "value": 75, "doc": ""},
+      {"name": "RF_STRUCTURE_TYPE_WIDGET_PROBLEM", "value": 76, "doc": ""}
     ]},
     {"kind": "enum", "name": "RfInputType", "type": "int32_t", "doc": "Kind of an RfInputEvent.", "values": [
       {"name": "RF_INPUT_POINTER_MOVE", "value": 0, "doc": "x, y"},
@@ -560,17 +568,17 @@
       {"name": "pWidth", "type": "float*", "dir": "out", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
       {"name": "pHeight", "type": "float*", "dir": "out", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""}
     ]},
-    {"kind": "callback", "name": "RfWidgetPaintFn", "returns": "void", "returnsNullable": false, "thread": "owner", "reenter": "limited", "doc": "Draw the widget with the rfPaint functions. The result is cached: called again only after rfWidgetRequestRepaint or when the size, scale, style or a property changed.", "params": [
+    {"kind": "callback", "name": "RfWidgetPaintFn", "returns": "void", "returnsNullable": false, "thread": "owner", "reenter": "limited", "doc": "Draw the widget with the rfPaint functions. The result is cached: called again only after rfWidgetRequestRepaint or when the size, scale, style or a property changed. The engine paints it again when it gets or loses the focus. A ring around the whole node is CSS (:focus-visible); for a ring around a part use rfWidgetPaintFocusRing. CSS dims a disabled widget: leave out only what a live widget shows, such as a caret (RfWidgetState.disabled).", "params": [
       {"name": "instance", "type": "void*", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
       {"name": "widget", "type": "RfWidget", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
       {"name": "painter", "type": "RfPainter", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""}
     ]},
-    {"kind": "callback", "name": "RfWidgetEventFn", "returns": "RfBool32", "returnsNullable": false, "thread": "owner", "reenter": "limited", "doc": "Input for the widget. Return 1 when the event was used.", "params": [
+    {"kind": "callback", "name": "RfWidgetEventFn", "returns": "RfBool32", "returnsNullable": false, "thread": "owner", "reenter": "limited", "doc": "Input for the widget. Return 1 when the event was used. The engine does this before the widget sees an event, so the widget does not: a press gives the focus to a widget that Tab stops at (no rfWidgetFocus); Tab and Shift+Tab move the focus (return 0 for them); a widget that is disabled, inert or outside the open modal gets no input; copy, cut, paste, select all, undo and redo come as RF_WIDGET_EVENT_COMMAND from the keys of the platform (no key table); user-select decides whether a press selects.", "params": [
       {"name": "instance", "type": "void*", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
       {"name": "widget", "type": "RfWidget", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
       {"name": "pEvent", "type": "const RfWidgetEvent*", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""}
     ]},
-    {"kind": "callback", "name": "RfWidgetCursorFn", "returns": "RfAtom", "returnsNullable": false, "thread": "owner", "reenter": "limited", "doc": "The cursor keyword (an atom, e.g. of 'grab') at a local position, or 0 for the node's cursor property.", "params": [
+    {"kind": "callback", "name": "RfWidgetCursorFn", "returns": "RfAtom", "returnsNullable": false, "thread": "owner", "reenter": "limited", "doc": "The cursor keyword (an atom, e.g. of 'grab') at a local position, or 0 for the node's cursor property. Only for a part that needs another cursor: the engine shows the node's CSS cursor, the text cursor over text the user may select, and not-allowed for a disabled widget.", "params": [
       {"name": "instance", "type": "void*", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
       {"name": "x", "type": "float", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
       {"name": "y", "type": "float", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""}
@@ -581,7 +589,7 @@
       {"name": "pChanged", "type": "const RfAtom*", "dir": "in", "len": "changedCount", "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
       {"name": "changedCount", "type": "uint32_t", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""}
     ]},
-    {"kind": "callback", "name": "RfWidgetAccessFn", "returns": "void", "returnsNullable": false, "thread": "owner", "reenter": "limited", "doc": "Describe the parts inside the widget (cells, graph nodes) with the rfAccess functions.", "params": [
+    {"kind": "callback", "name": "RfWidgetAccessFn", "returns": "void", "returnsNullable": false, "thread": "owner", "reenter": "limited", "doc": "Describe the parts inside the widget (cells, graph nodes) with the rfAccess functions. The node itself is in the accessibility tree already, with its role, its name (label) and its states such as disabled and focused: give it a role and a label default, and describe here only what is inside.", "params": [
       {"name": "instance", "type": "void*", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
       {"name": "widget", "type": "RfWidget", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
       {"name": "builder", "type": "RfAccessBuilder", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""}
@@ -2727,6 +2735,11 @@
       {"name": "pDiagnostic", "type": "RfDiagnostic*", "dir": "out", "len": null, "optional": false, "nullable": false, "life": "next", "destroy": null, "doc": ""}
     ]},
     {"kind": "handle", "name": "RfScript", "dispatchable": false, "own": "weak", "destroy": null, "doc": "A script section of markup: one <script> element of a document or of a component. The handle stays the same when the section is reloaded. 0 is no section."},
+    {"kind": "enum", "name": "RfScriptTiming", "type": "int32_t", "doc": "When a script section runs, in the words of the web.", "values": [
+      {"name": "RF_SCRIPT_TIMING_NOW", "value": 0, "doc": "A plain <script>: built and started before the markup around it is built."},
+      {"name": "RF_SCRIPT_TIMING_DEFER", "value": 1, "doc": "<script defer>: a host with a compile stage builds it on a worker thread while the markup shows. It starts when it is built and its markup is built, after the defer sections before it in the same document or component. Actions for it wait until it runs. A host without compile starts it right after its markup is built."},
+      {"name": "RF_SCRIPT_TIMING_ASYNC", "value": 2, "doc": "<script async>: like defer, but it starts as soon as it is built, in any order."}
+    ]},
     {"kind": "struct", "name": "RfScriptInfo", "sType": "RF_STRUCTURE_TYPE_SCRIPT_INFO", "doc": "A script section as the library keeps it. In a host callback the strings are valid until the callback returns; from rfGetScriptInfo until the next rfGetScriptInfo.", "fields": [
       {"name": "sType", "type": "RfStructureType", "array": null, "len": null, "nullable": false, "doc": ""},
       {"name": "pNext", "type": "const void*", "array": null, "len": null, "nullable": false, "doc": ""},
@@ -2744,7 +2757,9 @@
       {"name": "document", "type": "RfNode", "array": null, "len": null, "nullable": false, "doc": "The container of the sandboxed document it is in (rfLoadDocument), or 0 for markup of the app itself. The host must keep such a script to what the policy's capabilities allow (rfGetDocumentCapabilities)."},
       {"name": "owner", "type": "RfOwner", "array": null, "len": null, "nullable": false, "doc": "The owner of the section: what its script registers belongs to it and goes away with the section. 0 when it is not loaded."},
       {"name": "external", "type": "RfBool32", "array": null, "len": null, "nullable": false, "doc": "The text came from a src file."},
-      {"name": "running", "type": "RfBool32", "array": null, "len": null, "nullable": false, "doc": "The host has it loaded. 0 after a load that failed, until a reload builds."}
+      {"name": "running", "type": "RfBool32", "array": null, "len": null, "nullable": false, "doc": "The host has it loaded. 0 after a load that failed, until a reload builds."},
+      {"name": "timing", "type": "RfScriptTiming", "array": null, "len": null, "nullable": false, "doc": "When it runs: <script>, <script defer> or <script async>."},
+      {"name": "artifact", "type": "void*", "array": null, "len": null, "nullable": true, "doc": "In load and reload of a host with a compile stage: what compile made of this text (RfScriptArtifact.artifact). The host owns it from the call on. NULL for a host without compile, and outside load and reload."}
     ]},
     {"kind": "callback", "name": "RfScriptLoadFn", "returns": "RfResult", "returnsNullable": false, "thread": "owner", "reenter": "limited", "doc": "Build and start a script section. Called before the nodes of its document or component are made, so the script can register the widget types its markup uses. The section's owner is current during the call. Return RF_SUCCESS, or a negative code when it does not build (say why with rfReportScriptDiagnostic); the markup loads all the same, and rfReloadScript with a text that builds calls load again. Owner functions work during the call. It may call the owner thread functions that read and change nodes, types, styles and assets; not rfUpdate, rfDestroyContext or rfUnregisterScriptHost.", "params": [
       {"name": "userData", "type": "void*", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
@@ -2766,6 +2781,116 @@
       {"name": "instance", "type": "RfNode", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": "The component instance the action came from; 0 for a script of a document. Its properties (rfGetProperty, rfSetProperty) are where a script keeps the state of one instance."},
       {"name": "pAction", "type": "const RfAction*", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": "Valid until the callback returns."}
     ]},
+    {"kind": "struct", "name": "RfScriptDiagnostic", "sType": "RF_STRUCTURE_TYPE_SCRIPT_DIAGNOSTIC", "doc": "A problem in a script section, with its place in the section's text.", "fields": [
+      {"name": "sType", "type": "RfStructureType", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "pNext", "type": "const void*", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "severity", "type": "RfSeverity", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "line", "type": "uint32_t", "array": null, "len": null, "nullable": false, "doc": "The line in the section's text, from 1; 0 when it is not known."},
+      {"name": "column", "type": "uint32_t", "array": null, "len": null, "nullable": false, "doc": "The column, from 1; 0 when it is not known."},
+      {"name": "node", "type": "RfNode", "array": null, "len": null, "nullable": false, "doc": "The node it is about (a widget that failed), or 0."},
+      {"name": "message", "type": "const char*", "array": null, "len": null, "nullable": false, "doc": "UTF-8. From rfGetScriptDiagnostics: valid until the next call of a script function."},
+      {"name": "messageLength", "type": "size_t", "array": null, "len": null, "nullable": false, "doc": ""}
+    ]},
+    {"kind": "enum", "name": "RfScriptItemKind", "type": "int32_t", "doc": "What a completion item of a script host is: its icon in the list.", "values": [
+      {"name": "RF_SCRIPT_ITEM_TEXT", "value": 0, "doc": ""},
+      {"name": "RF_SCRIPT_ITEM_KEYWORD", "value": 1, "doc": ""},
+      {"name": "RF_SCRIPT_ITEM_FUNCTION", "value": 2, "doc": ""},
+      {"name": "RF_SCRIPT_ITEM_METHOD", "value": 3, "doc": ""},
+      {"name": "RF_SCRIPT_ITEM_FIELD", "value": 4, "doc": ""},
+      {"name": "RF_SCRIPT_ITEM_PROPERTY", "value": 5, "doc": ""},
+      {"name": "RF_SCRIPT_ITEM_VARIABLE", "value": 6, "doc": ""},
+      {"name": "RF_SCRIPT_ITEM_TYPE", "value": 7, "doc": ""},
+      {"name": "RF_SCRIPT_ITEM_INTERFACE", "value": 8, "doc": ""},
+      {"name": "RF_SCRIPT_ITEM_ENUM", "value": 9, "doc": ""},
+      {"name": "RF_SCRIPT_ITEM_ENUM_MEMBER", "value": 10, "doc": ""},
+      {"name": "RF_SCRIPT_ITEM_CONSTANT", "value": 11, "doc": ""},
+      {"name": "RF_SCRIPT_ITEM_NAMESPACE", "value": 12, "doc": ""},
+      {"name": "RF_SCRIPT_ITEM_SNIPPET", "value": 13, "doc": "A piece of code to put in: a method skeleton, a template."}
+    ]},
+    {"kind": "enum", "name": "RfScriptAnswerKind", "type": "int32_t", "doc": "What an RfScriptAnswer gives.", "values": [
+      {"name": "RF_SCRIPT_ANSWER_ITEM", "value": 0, "doc": "One item of a completion list: call rfAnswerScriptQuery once per item."},
+      {"name": "RF_SCRIPT_ANSWER_HOVER", "value": 1, "doc": "The doc of the thing at the place."},
+      {"name": "RF_SCRIPT_ANSWER_SIGNATURE", "value": 2, "doc": "The signature of the call around the place."}
+    ]},
+    {"kind": "struct", "name": "RfScriptQuery", "sType": "RF_STRUCTURE_TYPE_SCRIPT_QUERY", "doc": "A question of a code editor or a language server about a place in script code. Valid during the callback.", "fields": [
+      {"name": "sType", "type": "RfStructureType", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "pNext", "type": "const void*", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "script", "type": "RfScript", "array": null, "len": null, "nullable": false, "doc": "The section the code is, or 0 for a script file."},
+      {"name": "type", "type": "const char*", "array": null, "len": null, "nullable": false, "doc": "The MIME type of the code."},
+      {"name": "typeLength", "type": "size_t", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "file", "type": "const char*", "array": null, "len": null, "nullable": false, "doc": "The file the code is in: the markup file or src file of a section, the path of a script file. Empty when it is not known."},
+      {"name": "fileLength", "type": "size_t", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "text", "type": "const char*", "array": null, "len": null, "nullable": false, "doc": "The whole text as the editor has it now. It may differ from the code that runs."},
+      {"name": "textLength", "type": "size_t", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "offset", "type": "size_t", "array": null, "len": null, "nullable": false, "doc": "The place: a byte offset into text."},
+      {"name": "trigger", "type": "uint32_t", "array": null, "len": null, "nullable": false, "doc": "The character that asked ('.', '(', ','), or 0."}
+    ]},
+    {"kind": "callback", "name": "RfScriptAssistFn", "returns": "RfResult", "returnsNullable": false, "thread": "owner", "reenter": "limited", "doc": "Answer a question of an editor about script code: call rfAnswerScriptQuery with the answers (one call per completion item), then return RF_SUCCESS, or RF_EMPTY when there is nothing to say. It may call the functions that read the UI and the registry; it must not change the UI.", "params": [
+      {"name": "userData", "type": "void*", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "pQuery", "type": "const RfScriptQuery*", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""}
+    ]},
+    {"kind": "struct", "name": "RfScriptAnswer", "sType": "RF_STRUCTURE_TYPE_SCRIPT_ANSWER", "doc": "An answer to an RfScriptQuery, for rfAnswerScriptQuery. The library copies the strings.", "fields": [
+      {"name": "sType", "type": "RfStructureType", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "pNext", "type": "const void*", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "kind", "type": "RfScriptAnswerKind", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "itemKind", "type": "RfScriptItemKind", "array": null, "len": null, "nullable": false, "doc": "ITEM: the icon."},
+      {"name": "label", "type": "const char*", "array": null, "len": null, "nullable": false, "doc": "ITEM: the text in the list. SIGNATURE: the declaration."},
+      {"name": "labelLength", "type": "size_t", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "detail", "type": "const char*", "array": null, "len": null, "nullable": false, "doc": "ITEM: a short text at the right of the item (a type, a declaration)."},
+      {"name": "detailLength", "type": "size_t", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "insert", "type": "const char*", "array": null, "len": null, "nullable": false, "doc": "ITEM: what goes in; empty: the label."},
+      {"name": "insertLength", "type": "size_t", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "doc", "type": "const char*", "array": null, "len": null, "nullable": false, "doc": "The doc, as Markdown-like rich text: a line is a paragraph, a line that starts with # is a heading, - a list item, three backticks start and end a code block; in a line `code`, **bold** and *italic*."},
+      {"name": "docLength", "type": "size_t", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "start", "type": "size_t", "array": null, "len": null, "nullable": false, "doc": "ITEM: where the text that the item replaces starts, in bytes of the query's text (it ends at the query's offset; the items of one list share it). HOVER: where the thing starts."},
+      {"name": "end", "type": "size_t", "array": null, "len": null, "nullable": false, "doc": "HOVER: where the thing ends."},
+      {"name": "caretBack", "type": "uint32_t", "array": null, "len": null, "nullable": false, "doc": "ITEM: the caret goes this many bytes before the end of the inserted text (into the body of a method)."},
+      {"name": "pParamRanges", "type": "const uint32_t*", "array": null, "len": "paramRangeCount", "nullable": false, "doc": "SIGNATURE: where each parameter is in label, in bytes: its start and its end, two numbers per parameter."},
+      {"name": "paramRangeCount", "type": "uint32_t", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "activeParam", "type": "uint32_t", "array": null, "len": null, "nullable": false, "doc": "SIGNATURE: the parameter the place is in, from 0."}
+    ]},
+    {"kind": "function", "name": "rfAnswerScriptQuery", "returns": "RfResult", "returnsNullable": false, "thread": "owner", "read": false, "empty": false, "async": null, "feature": null, "doc": "Inside a complete, hover or signature callback of a script host: give an answer to its question. RF_ERROR_INVALID_ARGUMENT outside such a callback, or when the kind of the answer is not the kind of the question.", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "pAnswer", "type": "const RfScriptAnswer*", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""}
+    ]},
+    {"kind": "enum", "name": "RfScriptCompileMode", "type": "int32_t", "doc": "What a compile callback is asked to do.", "values": [
+      {"name": "RF_SCRIPT_COMPILE_SOURCE", "value": 0, "doc": "Build the text into an artifact, and give its bytes for the cache when it can."},
+      {"name": "RF_SCRIPT_COMPILE_CACHED", "value": 1, "doc": "Make the artifact from bytes that an earlier build gave (pCached). Return a negative code when they do not fit: the text is then built from source."}
+    ]},
+    {"kind": "struct", "name": "RfScriptCompileInfo", "sType": "RF_STRUCTURE_TYPE_SCRIPT_COMPILE_INFO", "doc": "What a compile callback builds. Valid during the callback.", "fields": [
+      {"name": "sType", "type": "RfStructureType", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "pNext", "type": "const void*", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "mode", "type": "RfScriptCompileMode", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "script", "type": "RfScript", "array": null, "len": null, "nullable": false, "doc": "The section, or 0 for a build ahead of time (rfCompileScripts)."},
+      {"name": "type", "type": "const char*", "array": null, "len": null, "nullable": false, "doc": "The MIME type."},
+      {"name": "typeLength", "type": "size_t", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "source", "type": "const char*", "array": null, "len": null, "nullable": false, "doc": "The text."},
+      {"name": "sourceLength", "type": "size_t", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "file", "type": "const char*", "array": null, "len": null, "nullable": false, "doc": "The markup file or the src file the text is in. Empty: markup given in code."},
+      {"name": "fileLength", "type": "size_t", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "line", "type": "uint32_t", "array": null, "len": null, "nullable": false, "doc": "The line of file where the text starts, from 1. Give it to the compiler, so that the lines of what it makes are lines of the file."},
+      {"name": "column", "type": "uint32_t", "array": null, "len": null, "nullable": false, "doc": "The column where the text starts, from 1."},
+      {"name": "pCached", "type": "const uint8_t*", "array": null, "len": "cachedSize", "nullable": true, "doc": "CACHED: the bytes an earlier build gave; else NULL."},
+      {"name": "cachedSize", "type": "size_t", "array": null, "len": null, "nullable": false, "doc": ""}
+    ]},
+    {"kind": "struct", "name": "RfScriptArtifact", "sType": "RF_STRUCTURE_TYPE_SCRIPT_ARTIFACT", "doc": "What a compile callback made. The library reads it when the callback returns and copies the bytes and the problems at once: keep them valid until then (a buffer of the thread works).", "fields": [
+      {"name": "sType", "type": "RfStructureType", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "pNext", "type": "const void*", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "artifact", "type": "void*", "array": null, "len": null, "nullable": true, "doc": "The host's own value (a module, bytecode). It comes back in RfScriptInfo.artifact of load or reload, or to the free callback when it is not started. NULL when the text does not build."},
+      {"name": "pData", "type": "const uint8_t*", "array": null, "len": "dataSize", "nullable": true, "doc": "SOURCE: the artifact as bytes for the cache, or NULL when it cannot be kept."},
+      {"name": "dataSize", "type": "size_t", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "pDiagnostics", "type": "const RfScriptDiagnostic*", "array": null, "len": "diagnosticCount", "nullable": true, "doc": "The problems of a text that does not build, with places in the text (line and column from 1). They become diagnostics of the section, as from load. NULL when there are none."},
+      {"name": "diagnosticCount", "type": "uint32_t", "array": null, "len": null, "nullable": false, "doc": ""}
+    ]},
+    {"kind": "callback", "name": "RfScriptCompileFn", "returns": "RfResult", "returnsNullable": false, "thread": "any", "reenter": "none", "doc": "Build the text of a section into an artifact. load (or reload) starts it later on the owner thread. It may run on a worker thread (defer and async sections) while the owner thread runs scripts: it must not call the library and must not touch code that runs. Return RF_SUCCESS with pArtifact->artifact set, or a negative code (with pArtifact->pDiagnostics) when the text does not build or the cached bytes do not fit.", "params": [
+      {"name": "userData", "type": "void*", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "pInfo", "type": "const RfScriptCompileInfo*", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "pArtifact", "type": "RfScriptArtifact*", "dir": "out", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""}
+    ]},
+    {"kind": "callback", "name": "RfScriptFreeFn", "returns": "void", "returnsNullable": false, "thread": "any", "reenter": "none", "doc": "Free an artifact that will not be started: a newer text came, its section is gone, or it was made ahead of time. It may run on any thread.", "params": [
+      {"name": "userData", "type": "void*", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "artifact", "type": "void*", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""}
+    ]},
     {"kind": "struct", "name": "RfScriptHostInfo", "sType": "RF_STRUCTURE_TYPE_SCRIPT_HOST_INFO", "doc": "A script host: the app code that runs the script sections of some MIME types. All callbacks run on the owner thread.", "fields": [
       {"name": "sType", "type": "RfStructureType", "array": null, "len": null, "nullable": false, "doc": ""},
       {"name": "pNext", "type": "const void*", "array": null, "len": null, "nullable": false, "doc": ""},
@@ -2775,7 +2900,16 @@
       {"name": "load", "type": "RfScriptLoadFn", "array": null, "len": null, "nullable": false, "doc": ""},
       {"name": "unload", "type": "RfScriptUnloadFn", "array": null, "len": null, "nullable": false, "doc": ""},
       {"name": "reload", "type": "RfScriptReloadFn", "array": null, "len": null, "nullable": false, "doc": ""},
-      {"name": "call", "type": "RfScriptCallFn", "array": null, "len": null, "nullable": true, "doc": "NULL: no action goes to the scripts."}
+      {"name": "call", "type": "RfScriptCallFn", "array": null, "len": null, "nullable": true, "doc": "NULL: no action goes to the scripts."},
+      {"name": "extensions", "type": "const char*", "array": null, "len": null, "nullable": true, "doc": "The file extensions of the host's script files, separated by spaces ('as'): code editors and the language server ask this host about such files. NULL: none."},
+      {"name": "extensionsLength", "type": "size_t", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "complete", "type": "RfScriptAssistFn", "array": null, "len": null, "nullable": true, "doc": "What can be typed at a place of the code (a completion list). NULL: no completion."},
+      {"name": "hover", "type": "RfScriptAssistFn", "array": null, "len": null, "nullable": true, "doc": "The doc of the thing at a place. NULL: none."},
+      {"name": "signature", "type": "RfScriptAssistFn", "array": null, "len": null, "nullable": true, "doc": "The signature of the call around a place. NULL: none."},
+      {"name": "version", "type": "const char*", "array": null, "len": null, "nullable": true, "doc": "With compile: the version of the compiler and of the API it compiles against, a part of the cache key. Change it when old artifacts do not fit any more."},
+      {"name": "versionLength", "type": "size_t", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "compile", "type": "RfScriptCompileFn", "array": null, "len": null, "nullable": true, "doc": "The compile stage: build a text into an artifact apart from starting it (any thread). load and reload then get the artifact in RfScriptInfo.artifact. NULL: load and reload build and start in one step (no cache, defer and async start after the markup is built)."},
+      {"name": "free", "type": "RfScriptFreeFn", "array": null, "len": null, "nullable": true, "doc": "Free an artifact that is not started. NULL: artifacts need no freeing."}
     ]},
     {"kind": "function", "name": "rfRegisterScriptHost", "returns": "RfResult", "returnsNullable": false, "thread": "owner", "read": false, "empty": false, "async": null, "feature": null, "doc": "Register the host of the script sections of some MIME types. Do it before markup with such sections is loaded: a <script> whose type has no host is a load error that names the type. Each section gets an owner of its own (RfScriptInfo.owner), current during the host's callbacks, so unloading a document or a component removes what its script registered. RF_ERROR_INVALID_ARGUMENT when a type has a host already or load, unload or reload is NULL.", "params": [
       {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
@@ -2802,16 +2936,6 @@
       {"name": "source", "type": "const char*", "dir": "in", "len": "sourceLength", "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
       {"name": "sourceLength", "type": "size_t", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""}
     ]},
-    {"kind": "struct", "name": "RfScriptDiagnostic", "sType": "RF_STRUCTURE_TYPE_SCRIPT_DIAGNOSTIC", "doc": "A problem in a script section, with its place in the section's text.", "fields": [
-      {"name": "sType", "type": "RfStructureType", "array": null, "len": null, "nullable": false, "doc": ""},
-      {"name": "pNext", "type": "const void*", "array": null, "len": null, "nullable": false, "doc": ""},
-      {"name": "severity", "type": "RfSeverity", "array": null, "len": null, "nullable": false, "doc": ""},
-      {"name": "line", "type": "uint32_t", "array": null, "len": null, "nullable": false, "doc": "The line in the section's text, from 1; 0 when it is not known."},
-      {"name": "column", "type": "uint32_t", "array": null, "len": null, "nullable": false, "doc": "The column, from 1; 0 when it is not known."},
-      {"name": "node", "type": "RfNode", "array": null, "len": null, "nullable": false, "doc": "The node it is about (a widget that failed), or 0."},
-      {"name": "message", "type": "const char*", "array": null, "len": null, "nullable": false, "doc": "UTF-8. From rfGetScriptDiagnostics: valid until the next call of a script function."},
-      {"name": "messageLength", "type": "size_t", "array": null, "len": null, "nullable": false, "doc": ""}
-    ]},
     {"kind": "function", "name": "rfReportScriptDiagnostic", "returns": "RfResult", "returnsNullable": false, "thread": "owner", "read": false, "empty": false, "async": null, "feature": null, "doc": "For hosts: report a problem of a script section (a compiler error in load or reload, an error while it runs). It is kept with the section (rfGetScriptDiagnostics; a load or reload starts the list again), and added to the context's diagnostics (rfNextDiagnostic) with the file and the line in the file: for a script inside markup the line of the .rfml file. Allowed inside callbacks.", "params": [
       {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
       {"name": "script", "type": "RfScript", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
@@ -2822,6 +2946,75 @@
       {"name": "script", "type": "RfScript", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
       {"name": "pCount", "type": "uint32_t*", "dir": "inout", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
       {"name": "pDiagnostics", "type": "RfScriptDiagnostic*", "dir": "out", "len": "pCount", "optional": true, "nullable": false, "life": "next", "destroy": null, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfSetScriptCacheDirectory", "returns": "RfResult", "returnsNullable": false, "thread": "owner", "read": false, "empty": false, "async": null, "feature": null, "doc": "Keep the artifacts of script hosts with a compile stage in this folder too (made when the first one is written), so that the next start of the app takes them from there and compiles nothing. Empty: in memory only.", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "path", "type": "const char*", "dir": "in", "len": "pathLength", "optional": true, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "pathLength", "type": "size_t", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""}
+    ]},
+    {"kind": "struct", "name": "RfCompileScriptsInfo", "sType": "RF_STRUCTURE_TYPE_COMPILE_SCRIPTS_INFO", "doc": "What rfCompileScripts builds ahead of time.", "fields": [
+      {"name": "sType", "type": "RfStructureType", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "pNext", "type": "const void*", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "outputDirectory", "type": "const char*", "array": null, "len": null, "nullable": false, "doc": "The folder the artifacts are written to, as KEY.rfsc files. The bundle tool packs them under rf-script-cache/ (SCRIPT_CACHE_FOLDER)."},
+      {"name": "outputDirectoryLength", "type": "size_t", "array": null, "len": null, "nullable": false, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfCompileScripts", "returns": "RfResult", "returnsNullable": false, "thread": "owner", "read": false, "empty": false, "async": null, "feature": null, "doc": "Build the script sections of every markup file of the assets (rfSetAssetDirectory) ahead of time, with the registered hosts whose compile stage gives bytes, and write the artifacts to a folder: what `rf-bundle pack --compile-scripts` runs for a release build. An app that loads the bundle starts them from there and compiles nothing. pCount gets the number of files written. RF_ERROR_PARSE when a section does not build (rfNextDiagnostic says where); the others are written.", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "pInfo", "type": "const RfCompileScriptsInfo*", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "pCount", "type": "uint32_t*", "dir": "out", "len": null, "optional": true, "nullable": false, "life": null, "destroy": null, "doc": ""}
+    ]},
+    {"kind": "struct", "name": "RfCodeEditorScriptInfo", "sType": "RF_STRUCTURE_TYPE_CODE_EDITOR_SCRIPT_INFO", "doc": "The script code a code editor shows, for rfCodeEditorAttachScript.", "fields": [
+      {"name": "sType", "type": "RfStructureType", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "pNext", "type": "const void*", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "script", "type": "RfScript", "array": null, "len": null, "nullable": false, "doc": "A script section, or 0."},
+      {"name": "file", "type": "const char*", "array": null, "len": null, "nullable": false, "doc": "Or a script file of a host: its extension picks the host (RfScriptHostInfo.extensions). The host gets the path as it is."},
+      {"name": "fileLength", "type": "size_t", "array": null, "len": null, "nullable": false, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfCodeEditorAttachScript", "returns": "RfResult", "returnsNullable": false, "thread": "owner", "read": false, "empty": true, "async": null, "feature": "code-editor", "doc": "Let the script host of the code a code editor shows answer the editor's requests: the completion list, the doc beside it and on hover, and signature help come from its complete, hover and signature callbacks. rfCodeEditorNextEvent answers the requests before it gives the events to the app. A script of 0 and an empty file detach the editor. RF_EMPTY when no host takes the code.", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "node", "type": "RfNode", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "pInfo", "type": "const RfCodeEditorScriptInfo*", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfRunLanguageServer", "returns": "RfResult", "returnsNullable": false, "thread": "owner", "read": false, "empty": false, "async": null, "feature": "lsp", "doc": "Serve the context as a language server on stdin and stdout until the client sends exit: completion, hover docs and colors for RFML markup and CSS from the context's registry, stylesheets and assets, and for the script files of the hosts' extensions the answers of the script hosts. What an app runs when an editor starts it with --language-server, so the editor completes against the running app. RF_SUCCESS when the client sent shutdown before exit, RF_ERROR_IO when the stream broke or ended.", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""}
+    ]},
+    {"kind": "enum", "name": "RfWidgetRule", "type": "int32_t", "doc": "A rule of the checklist of native widgets (rfCheckNativeWidgets).", "values": [
+      {"name": "RF_WIDGET_RULE_SCREEN_READER", "value": 0, "doc": "The node, or a part it describes in the access callback, has a role and a name."},
+      {"name": "RF_WIDGET_RULE_TAB", "value": 1, "doc": "A widget that takes the focus is reached by Tab."},
+      {"name": "RF_WIDGET_RULE_TAB_OUT", "value": 2, "doc": "Tab and Shift+Tab leave the widget again: it does not use the Tab key."},
+      {"name": "RF_WIDGET_RULE_FOCUS_RING", "value": 3, "doc": "With the focus from the keyboard the widget looks different (rfWidgetPaintFocusRing, or a :focus-visible rule)."},
+      {"name": "RF_WIDGET_RULE_DISABLED", "value": 4, "doc": "With disabled, inert and pointer-events: none no input reaches the widget, no action comes out and nothing reaches the clipboard; the cursor of CSS shows; screen readers hear disabled."},
+      {"name": "RF_WIDGET_RULE_USER_SELECT", "value": 5, "doc": "A widget that user-select selects is not selected without it, and is with it."},
+      {"name": "RF_WIDGET_RULE_COPY", "value": 6, "doc": "Copy gives what the widget offers, and nothing when it offers nothing."},
+      {"name": "RF_WIDGET_RULE_CURSOR", "value": 7, "doc": "The cursor the widget asks for is a CSS cursor keyword."},
+      {"name": "RF_WIDGET_RULE_NONE", "value": 8, "doc": "Not a rule: the check could not run (the type is not registered, its markup does not load, it has no size)."}
+    ]},
+    {"kind": "callback", "name": "RfWidgetCheckSetupFn", "returns": "RfResult", "returnsNullable": false, "thread": "owner", "reenter": "limited", "doc": "Register the native widget types to check in a new context, as the app does (rfRegisterType with the widget's callbacks). Called once per check, each time with another new context. Return a negative code when it cannot.", "params": [
+      {"name": "userData", "type": "void*", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": "The new context. It is destroyed after the check."}
+    ]},
+    {"kind": "struct", "name": "RfWidgetCheckInfo", "sType": "RF_STRUCTURE_TYPE_WIDGET_CHECK_INFO", "doc": "What rfCheckNativeWidgets checks.", "fields": [
+      {"name": "sType", "type": "RfStructureType", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "pNext", "type": "const void*", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "setup", "type": "RfWidgetCheckSetupFn", "array": null, "len": null, "nullable": false, "doc": "Registers the types in each new context."},
+      {"name": "userData", "type": "void*", "array": null, "len": null, "nullable": true, "doc": "Passed to setup."},
+      {"name": "types", "type": "const char*", "array": null, "len": null, "nullable": false, "doc": "The node types to check, separated by spaces ('level-meter'). Empty: every native widget type setup registers."},
+      {"name": "typesLength", "type": "size_t", "array": null, "len": null, "nullable": false, "doc": ""}
+    ]},
+    {"kind": "struct", "name": "RfWidgetProblem", "sType": "RF_STRUCTURE_TYPE_WIDGET_PROBLEM", "doc": "A rule a native widget type breaks.", "fields": [
+      {"name": "sType", "type": "RfStructureType", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "pNext", "type": "const void*", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "type", "type": "const char*", "array": null, "len": null, "nullable": false, "doc": "The node type."},
+      {"name": "typeLength", "type": "size_t", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "rule", "type": "RfWidgetRule", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "message", "type": "const char*", "array": null, "len": null, "nullable": false, "doc": "What is wrong and what to do."},
+      {"name": "messageLength", "type": "size_t", "array": null, "len": null, "nullable": false, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfCheckNativeWidgets", "returns": "RfResult", "returnsNullable": false, "thread": "owner", "read": false, "empty": false, "async": null, "feature": "tools", "doc": "Run native widget types through the checklist of the engine's rules (RfWidgetRule), as the Rust tests do with rf_testkit::check_native_widgets. Each check makes a new context with the default fonts, lets setup register the types in it, shows the widget as <type id=\"w\" style=\"width: 240; height: 120\"/> and drives it with input; it takes a while, so run it after a change, not in every frame. Two-call idiom: the first call (pProblems NULL) runs the checks and keeps the problems, the next one copies them. A count of 0: every type keeps every rule.", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "pInfo", "type": "const RfWidgetCheckInfo*", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "pCount", "type": "uint32_t*", "dir": "inout", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "pProblems", "type": "RfWidgetProblem*", "dir": "out", "len": "pCount", "optional": true, "nullable": false, "life": "next", "destroy": null, "doc": ""}
     ]},
     {"kind": "function", "name": "rfWidgetFail", "returns": "RfResult", "returnsNullable": false, "thread": "owner", "read": false, "empty": false, "async": null, "feature": null, "doc": "Inside a native widget callback: the widget failed (a script threw). It gets an error diagnostic with this message, and its node gets no more callbacks but destroy (it draws nothing) until the type is registered again. The host never crashes because of it.", "params": [
       {"name": "widget", "type": "RfWidget", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
@@ -3710,6 +3903,9 @@
       {"name": "column-fill", "kind": "enum", "values": ["balance", "auto", "balance-all"], "default": "balance", "flags": ["layout"], "category": "Layout", "doc": "balance: the columns get the same height. auto: each column is filled to the height of the box before the next one starts."},
       {"name": "container-type", "kind": "enum", "values": ["normal", "inline-size", "size"], "default": "normal", "flags": ["layout"], "category": "Layout", "doc": "Makes the node a container that @container rules of the nodes inside it can ask for its size. inline-size: its width; size: its width and height. The asked sizes of a container never come from its content: where they would, the box is sized as if it were empty (give it a width, or let its parent stretch it)."},
       {"name": "container-name", "kind": "string", "values": [], "default": "", "flags": ["layout"], "category": "Layout", "doc": "Names (space separated) that @container rules can ask for: '@container card (min-width: 400px)'."},
+      {"name": "contain", "kind": "string", "values": [], "default": "none", "flags": ["layout", "paint"], "category": "Layout", "doc": "Says what of the node does not depend on the rest of the page, as words with spaces between them. size: its size never comes from its content (where it would, the box is sized as if it were empty, or as contain-intrinsic-size says); inline-size: the same for its width only. layout: nothing inside changes the layout outside but through the size of the box: the margins of its children stay inside, it has no baseline, what sticks out of it is not scrolled to, and a position: fixed node inside is placed against it. paint: nothing inside is drawn outside its padding box, and a z-index inside counts inside only. style: read, no effect. strict: size layout paint. content: layout paint. A box with size and layout is laid out on its own when something inside it changes."},
+      {"name": "content-visibility", "kind": "enum", "values": ["visible", "auto", "hidden"], "default": "visible", "flags": ["layout", "paint"], "category": "Layout", "doc": "auto: while the node is out of view, what is inside it is not laid out and not drawn; the node then has the size contain-intrinsic-size gives. It is laid out when it comes into view (or holds the focus). hidden: what is inside is never laid out or drawn. auto and hidden also give the node contain: layout paint."},
+      {"name": "contain-intrinsic-size", "kind": "string", "values": [], "default": "none", "flags": ["layout"], "category": "Layout", "doc": "The size the content of a node counts as while the node's size does not come from its content (contain: size, or content-visibility while the content is skipped): one length for both directions, or a width and a height. 'auto' before the lengths: the size the content had when it was last laid out is used once it is known, so a list keeps its length when its rows go out of view. none: as if empty."},
       {"name": "column-span", "kind": "enum", "values": ["none", "all"], "default": "none", "flags": ["layout"], "category": "Layout", "doc": "all: this child of a box with columns takes the whole width; the columns end above it and start again below it."},
       {"name": "break-inside", "kind": "enum", "values": ["auto", "avoid", "avoid-column", "avoid-page"], "default": "auto", "flags": ["layout"], "category": "Layout", "doc": "avoid (and avoid-column, avoid-page): this child of a box with columns is never broken across two columns. auto: a text node may break between two lines (two lines at least on each side); other boxes always stay whole."},
       {"name": "column-rule-width", "kind": "float", "values": [], "default": "3", "flags": ["paint"], "category": "Layout", "doc": "Width of the line between two columns (also thin, medium, thick). The line takes no space: it is drawn in the middle of the gap."},

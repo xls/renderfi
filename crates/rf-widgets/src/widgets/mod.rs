@@ -502,7 +502,7 @@ pub(crate) fn register(ui: &mut Ui) -> Result<(), Error> {
     // popups and tooltips
     add_type(ctx, "popup", "box", "A list or panel on top of everything (select lists, menus, the color picker). Made by the widgets.",
         &[("position", "absolute"), ("top-layer", "true"), ("flex-direction", "column"), ("on-dismiss", action::DISMISS), ("on-key", action::KEY)], vec![])?;
-    add_type(ctx, "popup-item", "box", "One row of a popup list. Made by the widgets.", &[("on-click", action::ITEM), ("cursor", "pointer"), row[0], row[1]], vec![])?;
+    add_type(ctx, "popup-item", "box", "One row of a popup list. Made by the widgets.", &[("on-click", action::ITEM), ("cursor", "pointer"), ("on-hover", action::ITEM), row[0], row[1]], vec![])?;
     add_type(ctx, "popup-text", "text", "Text in a row of a popup list (the row is named by it). Made by the widgets.", &[], vec![])?;
     add_type(ctx, "popup-separator", "box", "A line between rows of a popup list. Made by the widgets.", &[("flex-shrink", "0")], vec![])?;
     add_type(ctx, "tooltip", "box", "A tooltip. Made by the widgets.", &[("position", "absolute"), ("top-layer", "true"), ("pointer-events", "none"), ("role", "tooltip")], vec![])?;
@@ -722,6 +722,9 @@ pub enum Anchor {
     Side(Rect),
     /// At a point (moved left / up if there is no room).
     Point(f32, f32),
+    /// Right of this rect with the top edges level (left of it if there is
+    /// no room): a submenu next to the row that opened it.
+    Submenu(Rect),
 }
 
 /// What an open popup shows.
@@ -752,6 +755,9 @@ pub struct Widgets {
     link: Arc<Link>,
     pub(crate) n: Names,
     pub(crate) popup: Option<Popup>,
+    /// The open submenus of the open menu, outermost first. Each one is a
+    /// popup node inside the one before it.
+    pub(crate) subs: Vec<list::Sub>,
     pub(crate) drag: Option<number::Drag>,
     /// The number-field being typed in.
     pub(crate) edit: Option<NodeId>,
@@ -892,6 +898,7 @@ impl Widgets {
             link,
             n: Names::new(ui)?,
             popup: None,
+            subs: Vec::new(),
             drag: None,
             edit: None,
             tip: tooltip::Tip::default(),
@@ -1226,6 +1233,7 @@ impl Widgets {
                 Ok(())
             }
             (action::ITEM, "click") => self.choose_row(ui, a.node),
+            (action::ITEM, "enter") => self.item_hover(ui, a.node),
             (action::SELECT | action::MENU | action::COLOR, "click") if self.suppress.take() == Some(a.node) => Ok(()),
             (action::SELECT, "click") => self.open_select(ui, a.node),
             (action::MENU, "click") => self.open_menu(ui, a.node),
@@ -1664,7 +1672,7 @@ impl Widgets {
         // a first guess; `place_popup` fixes it once the size is known
         let (x, y) = match anchor {
             Anchor::Below(r) => (r.x, r.y + r.height),
-            Anchor::Side(r) => (r.x + r.width, r.y),
+            Anchor::Side(r) | Anchor::Submenu(r) => (r.x + r.width, r.y),
             Anchor::Point(x, y) => (x, y),
         };
         crate::tree::place_at(ui, node, x, y)?;
@@ -1750,6 +1758,8 @@ impl Widgets {
 
     /// Close the open popup, if any.
     pub fn close_popup(&mut self, ui: &mut Ui) {
+        // (the submenu nodes are inside the popup node and go with it)
+        self.subs.clear();
         if let Some(p) = self.popup.take() {
             if ui.focused().is_some_and(|f| inside(ui, f, p.node)) {
                 ui.focus(p.back);
@@ -1761,6 +1771,15 @@ impl Widgets {
 
     /// A press outside the popup, or Escape.
     fn dismiss(&mut self, ui: &mut Ui, a: &Action) {
+        // a submenu: a press outside it closes it (and the ones inside it);
+        // a press outside the whole menu gives the menu's own dismiss too
+        if let Some(i) = self.subs.iter().position(|sub| sub.node == a.node) {
+            let inside_menu = self.popup.as_ref().is_some_and(|p| inside(ui, a.target, p.node));
+            if inside_menu {
+                self.close_subs_from(ui, i);
+            }
+            return;
+        }
         let Some(p) = &self.popup else {
             // a popup we do not know (left from another Widgets): remove it
             let _ = ui.destroy(a.node);
@@ -1779,6 +1798,13 @@ impl Widgets {
     /// Put the open popup under (or above) its anchor, inside the window.
     fn place_popup(&mut self, ui: &mut Ui) {
         let n = self.n;
+        for sub in self.subs.iter_mut().filter(|s| !s.placed) {
+            if let Some(true) = place(ui, sub.node, sub.anchor) {
+                sub.placed = true;
+                let inner_widget = |ui: &Ui, node: NodeId| crate::tree::type_of(ui, node).is_some_and(|t| n.kind(t).is_some());
+                let _ = crate::tree::adopt_parts(ui, sub.node, sub.node, &inner_widget);
+            }
+        }
         let Some(p) = self.popup.as_mut().filter(|p| !p.placed) else { return };
         if let Some(true) = place(ui, p.node, p.anchor) {
             p.placed = true;
@@ -1839,6 +1865,13 @@ pub(crate) fn place(ui: &mut Ui, node: NodeId, anchor: Anchor) -> Option<bool> {
             let fits_right = right + w <= view.x + view.width;
             let x = if rtl { if left >= view.x || !fits_right { left } else { right } } else if !fits_right && left >= view.x { left } else { right };
             (x, r.y + (r.height - h) / 2.0)
+        }
+        Anchor::Submenu(r) => {
+            let gap = crate::tree::var_number(ui, node, "--popup-gap", 0.0) as f32;
+            let (right, left) = (r.x + r.width + gap, r.x - gap - w);
+            let fits_right = right + w <= view.x + view.width;
+            let x = if rtl { if left >= view.x || !fits_right { left } else { right } } else if !fits_right && left >= view.x { left } else { right };
+            (x, r.y)
         }
         Anchor::Point(x, y) => {
             let x = if rtl { if x - w >= view.x { x - w } else { x } } else if x + w > view.x + view.width { x - w } else { x };

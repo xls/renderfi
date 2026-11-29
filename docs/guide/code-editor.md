@@ -559,6 +559,31 @@ Measured on a Ryzen in release mode (`cargo test --release -p rf-complete --test
 | a painted frame of the 200,000 line file, with color squares | 0.024 ms |
 | the same frame with no decorator | 0.021 ms |
 
+## Completion for script code
+
+An editor can show script code: a `<script>` section of markup, or a script
+file of a script host (`plugin.as`). Then the host of that code answers the
+requests of the editor. It gives the completion list, the doc beside the
+list and on hover, and signature help. renderfi has no language of its own.
+The host knows its language and the code that runs.
+
+```rust
+// from: crates/rf-complete/tests/editor.rs#attach-script
+    // the editor shows the code of a script section (or a script file of a
+    // host: ScriptTarget::File); the host of the code answers its requests,
+    // as `assist.handle` gets them
+    let id = t.ui.scripts()[0].id;
+    t.app.assist.attach_script(&mut t.ui, css, renderfi::ScriptTarget::Section(id));
+```
+
+`attach_script` makes `.` and `:` ask for a list. `(` and `,` ask for
+signature help by themselves. The error marks stay the app's: it puts the
+section's diagnostics into the editor, as before. In C,
+`rfCodeEditorAttachScript` does the same, and `rfCodeEditorNextEvent`
+answers the requests. The AngelScript host completes from its engine. In a
+widget class it also gives the callbacks that are missing, as method
+skeletons. See [editor help](scripting.md#editor-help-completion-hover-and-signature-help).
+
 ## Language servers
 
 `rf-lsp` connects editors to language servers: programs such as rust-analyzer or clangd that know a language. A server gives diagnostics, completion, hover text, signature help, definitions, references, semantic colors, inlay hints, formatting, rename and fixes ("code actions"). The client speaks the Language Server Protocol (LSP) with each server and puts the answers into the editors through the `code::` functions above.
@@ -713,6 +738,7 @@ rfml-language-server --assets assets --components assets/components.rfml --css a
 | `textDocument/hover` | The docs. For an image path: the picture (a file of the asset folder), its size and its format. |
 | `textDocument/documentColor` | Every color value of the document. The editor draws its own color squares. |
 | `textDocument/colorPresentation` | The texts for a color that the editor's picker picked. The notation of the value comes first, then hex, `rgb()`, `hsl()`, `hwb()` and `oklch()`. |
+| `textDocument/signatureHelp` | For a script file of a script host (its extension, such as `.as`): the signature of the call, from the host. Completion and hover of such a file come from the host too. See [editor help](scripting.md#editor-help-completion-hover-and-signature-help). |
 
 The editor sends the whole text with each change. The open documents work together:
 

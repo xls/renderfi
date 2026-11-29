@@ -18,6 +18,8 @@ use std::collections::HashMap;
 pub struct Views {
     /// The CPU renderers by image name (made when there is no GPU renderer).
     soft: HashMap<String, Soft3d>,
+    /// How many scenes each view image got (tests count draws with it).
+    pub scenes: HashMap<String, u64>,
     /// The views were told that the GPU may pick for them.
     asked: bool,
 }
@@ -32,15 +34,22 @@ impl Views {
         ui.find_by_class("view").into_iter().filter(|&n| ui.is_native(n)).collect()
     }
 
+    /// The 3D views on show. A hidden view (a layout without it) has the
+    /// class `hidden`: it is not drawn and takes no pointer.
+    pub fn shown(ui: &Ui) -> Vec<NodeId> {
+        Views::nodes(ui).into_iter().filter(|&n| !ui.has_class(n, "hidden")).collect()
+    }
+
     // region: views-update
     /// Draw the views that changed. `scale`: device pixels per logical
     /// pixel (sharp on HiDPI). Returns true when a view changed (a new
     /// frame is needed).
     pub fn update<R: RenderTargets>(&mut self, ui: &mut Ui, scale: f32, mut gpu: Option<&mut R>) -> bool {
         let mut changed = false;
-        for node in Views::nodes(ui) {
+        for node in Views::shown(ui) {
             let Some(Some((name, width, height, scene))) = ui.with_native::<Viewport, _>(node, |view, cx| view.take_scene(cx, scale)) else { continue };
             changed = true;
+            *self.scenes.entry(name.clone()).or_default() += 1;
             match gpu.as_deref_mut() {
                 Some(gpu) => {
                     // the image shows the target; the GPU makes its texture
@@ -71,7 +80,7 @@ impl Views {
     /// carries it must be drawn. Call it before `update`.
     // region: views-pick
     pub fn pick<R: RenderTargets>(&mut self, ui: &mut Ui, scale: f32, gpu: &mut R) -> bool {
-        let nodes = Views::nodes(ui);
+        let nodes = Views::shown(ui);
         for read in gpu.take_target_pixels() {
             for &node in &nodes {
                 if ui.with_native::<Viewport, _>(node, |view, cx| view.id_result(cx, read.ticket, &read.pixels)) == Some(true) {

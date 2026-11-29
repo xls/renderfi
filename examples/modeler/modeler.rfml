@@ -62,6 +62,18 @@
       <menu-item on-click="view.top" shortcut="Alt+7" text-key="view.top">Top</menu-item>
       <menu-item on-click="view.ortho" shortcut="Alt+5" text-key="view.ortho">Perspective or Orthographic</menu-item>
       <menu-item on-click="view.frame-all" shortcut="Home" text-key="view.frame-all">Frame All</menu-item>
+      <menu-separator/>
+      <!-- the layout of the views: the check mark is the chosen one -->
+      <!-- a submenu: the item with items inside it; the check mark is the chosen layout -->
+      <menu-item text-key="view.layout.menu" text="Layout">
+        <menu-item id="layout-single" on-click="view.layout.single" text-key="layout.single"><svg src="layout-single"/>Single</menu-item>
+        <menu-item id="layout-two-h" on-click="view.layout.two-h" text-key="layout.two-h"><svg src="layout-two-h"/>Side by side</menu-item>
+        <menu-item id="layout-two-v" on-click="view.layout.two-v" text-key="layout.two-v"><svg src="layout-two-v"/>Stacked</menu-item>
+        <menu-item id="layout-three" on-click="view.layout.three" text-key="layout.three"><svg src="layout-three"/>1 + 2</menu-item>
+        <menu-item id="layout-four" on-click="view.layout.four" text-key="layout.four"><svg src="layout-four"/>2×2</menu-item>
+      </menu-item>
+      <menu-item on-click="view.maximize" shortcut="Ctrl+Space" text-key="view.maximize">Toggle Maximize View</menu-item>
+      <menu-separator/>
       <menu-item on-click="view.focus-selection" shortcut="F" text-key="view.focus-selection">Focus on the Selection</menu-item>
       <menu-item on-click="view.fly" shortcut="Shift+F" text-key="view.fly">Fly (W A S D, Esc ends)</menu-item>
       <menu-separator/>
@@ -143,12 +155,27 @@
         </dock-area>
 
         <dock-area>
-          <dock-panel id="viewport" class="views" title="Viewport" title-key="panel.viewport">
-            <box class="views-row">
+          <dock-panel id="viewport" class="views" title="Viewport" title-key="panel.viewport" header-slot="layout-select">
+            <!-- the layout of the views (apps/modeler/src/layouts.rs): the dock moves this select into the
+                 panel's tab strip (header-slot); View > Layout does the same -->
+            <select id="layout-select" class="layout-select" value="four" on-change="view.layout" tooltip="How many views, and where" tooltip-key="tip.layout">
+              <option value="single" text-key="layout.single"><svg src="layout-single"/>Single</option>
+              <option value="two-h" text-key="layout.two-h"><svg src="layout-two-h"/>Side by side</option>
+              <option value="two-v" text-key="layout.two-v"><svg src="layout-two-v"/>Stacked</option>
+              <option value="three" text-key="layout.three"><svg src="layout-three"/>1 + 2</option>
+              <option value="four" text-key="layout.four"><svg src="layout-four"/>2×2</option>
+            </select>
+            <!-- a CSS grid: the layout class of the grid and the slot class of each view place the views -->
+            <box id="views-grid" class="views-grid layout-four">
               <!-- a native widget of the app (apps/modeler/src/viewport.rs) -->
-              <viewport-3d class="view" id="view-top" view="top">
+              <viewport-3d class="view slot-1" id="view-top" view="top">
                 <box class="view-title">
-                  <text class="name" text-key="view.top">Top</text>
+                  <select class="view-type" value="top" on-change="view.type" tooltip="Which view this place shows" tooltip-key="tip.view-type">
+                    <option value="top" text-key="view.top">Top</option>
+                    <option value="front" text-key="view.front">Front</option>
+                    <option value="right" text-key="view.right">Right</option>
+                    <option value="persp" text-key="view.persp">Perspective</option>
+                  </select>
                   <select class="view-shading" value="solid" on-change="view.shading" tooltip="Viewport shading (Z)" tooltip-key="tip.shading">
                     <option value="wire" text-key="shading.wire">Wireframe</option>
                     <option value="solid" text-key="shading.solid">Solid</option>
@@ -158,23 +185,14 @@
                 </box>
               </viewport-3d>
               <!-- a native widget of the app (apps/modeler/src/viewport.rs) -->
-              <viewport-3d class="view" id="view-front" view="front">
+              <viewport-3d class="view slot-2" id="view-front" view="front">
                 <box class="view-title">
-                  <text class="name" text-key="view.front">Front</text>
-                  <select class="view-shading" value="solid" on-change="view.shading" tooltip="Viewport shading (Z)" tooltip-key="tip.shading">
-                    <option value="wire" text-key="shading.wire">Wireframe</option>
-                    <option value="solid" text-key="shading.solid">Solid</option>
-                    <option value="material" text-key="shading.material">Material</option>
-                    <option value="xray" text-key="shading.xray">X-Ray</option>
+                  <select class="view-type" value="front" on-change="view.type" tooltip="Which view this place shows" tooltip-key="tip.view-type">
+                    <option value="top" text-key="view.top">Top</option>
+                    <option value="front" text-key="view.front">Front</option>
+                    <option value="right" text-key="view.right">Right</option>
+                    <option value="persp" text-key="view.persp">Perspective</option>
                   </select>
-                </box>
-              </viewport-3d>
-            </box>
-            <box class="views-row">
-              <!-- a native widget of the app (apps/modeler/src/viewport.rs) -->
-              <viewport-3d class="view" id="view-right" view="right">
-                <box class="view-title">
-                  <text class="name" text-key="view.right">Right</text>
                   <select class="view-shading" value="solid" on-change="view.shading" tooltip="Viewport shading (Z)" tooltip-key="tip.shading">
                     <option value="wire" text-key="shading.wire">Wireframe</option>
                     <option value="solid" text-key="shading.solid">Solid</option>
@@ -184,9 +202,31 @@
                 </box>
               </viewport-3d>
               <!-- a native widget of the app (apps/modeler/src/viewport.rs) -->
-              <viewport-3d class="view active" id="view-persp" view="persp">
+              <viewport-3d class="view slot-3" id="view-right" view="right">
                 <box class="view-title">
-                  <text class="name" text-key="view.persp">Perspective</text>
+                  <select class="view-type" value="right" on-change="view.type" tooltip="Which view this place shows" tooltip-key="tip.view-type">
+                    <option value="top" text-key="view.top">Top</option>
+                    <option value="front" text-key="view.front">Front</option>
+                    <option value="right" text-key="view.right">Right</option>
+                    <option value="persp" text-key="view.persp">Perspective</option>
+                  </select>
+                  <select class="view-shading" value="solid" on-change="view.shading" tooltip="Viewport shading (Z)" tooltip-key="tip.shading">
+                    <option value="wire" text-key="shading.wire">Wireframe</option>
+                    <option value="solid" text-key="shading.solid">Solid</option>
+                    <option value="material" text-key="shading.material">Material</option>
+                    <option value="xray" text-key="shading.xray">X-Ray</option>
+                  </select>
+                </box>
+              </viewport-3d>
+              <!-- a native widget of the app (apps/modeler/src/viewport.rs) -->
+              <viewport-3d class="view slot-4 active" id="view-persp" view="persp">
+                <box class="view-title">
+                  <select class="view-type" value="persp" on-change="view.type" tooltip="Which view this place shows" tooltip-key="tip.view-type">
+                    <option value="top" text-key="view.top">Top</option>
+                    <option value="front" text-key="view.front">Front</option>
+                    <option value="right" text-key="view.right">Right</option>
+                    <option value="persp" text-key="view.persp">Perspective</option>
+                  </select>
                   <select class="view-shading" value="solid" on-change="view.shading" tooltip="Viewport shading (Z)" tooltip-key="tip.shading">
                     <option value="wire" text-key="shading.wire">Wireframe</option>
                     <option value="solid" text-key="shading.solid">Solid</option>
@@ -215,9 +255,9 @@
             <dock-panel id="properties" class="properties" title="Properties" title-key="panel.properties">
               <!-- the rows come from a PropertySchema the app sets (rf-widgets property-grid) -->
               <property-grid id="props" on-change="props" label-key="panel.properties"/>
-              <!-- the material of the active object: its name, its maps, and a way to the Materials tab -->
-              <box class="prop-mat">
-                <box class="prop-mat-title"><text text-key="panel.material">Material</text></box>
+              <!-- the material of the active object: its name, its maps, and a way to the Materials tab.
+                   The grid moves it into its Material category (Category::slot), after the rows. -->
+              <box id="prop-mat" class="prop-mat">
                 <select id="prop-material" class="prop-material" on-change="props.material" tooltip="The material of the active object" tooltip-key="tip.prop-material"/>
                 <box class="prop-maps">
                 <box class="prop-map">

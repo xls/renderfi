@@ -903,16 +903,31 @@ impl TextLayout {
         best.map_or(0, |(s, e)| s + at_y(&self.lines[s..e]))
     }
 
+    /// This layout of one line that is not wrapped, aligned in `width`
+    /// pixels. `self` must be the layout made with no `max_width` and no
+    /// `align_width` (its line then sits where it starts); the result is
+    /// the layout the same text gets with `align_width: Some(width)`, with
+    /// no shaping. `None` when it has more than one line, or a line that
+    /// starts left of 0 (a negative indent): lay it out.
+    pub fn aligned(&self, align: TextAlign, width: f32) -> Option<TextLayout> {
+        layout::aligned(self, align, width)
+    }
+
+    /// True when [`TextLayout::ellipsize`] would cut this layout at `width`.
+    pub fn overflows(&self, width: f32) -> bool {
+        self.lines.len() == 1 && self.runs.is_empty() && self.inlines.is_empty() && self.lines[0].width > width + 0.01
+    }
+
     /// This one-line layout cut to `width` with "…" at the end (CSS
     /// `text-overflow: ellipsis`). `None` when it fits, or when it has more
     /// than one line, right-to-left parts or boxes: then nothing is cut.
     /// The glyphs that stay keep their clusters; the "…" has the cluster of
     /// the first character it hides.
     pub fn ellipsize(&self, fonts: &FontCollection, width: f32) -> Option<TextLayout> {
-        let line = *self.lines.first()?;
-        if self.lines.len() != 1 || !self.runs.is_empty() || !self.inlines.is_empty() || line.width <= width + 0.01 {
+        if !self.overflows(width) {
             return None;
         }
+        let line = self.lines[0];
         let glyphs = &self.glyphs[line.glyph_start..line.glyph_end];
         let (term, shown) = glyphs.split_last()?;
         let first = shown.first()?;
@@ -1048,6 +1063,20 @@ pub fn layout_inline(fonts: &FontCollection, spans: &[Span], inlines: &[InlineBo
 pub fn layout_inline_features(fonts: &FontCollection, spans: &[Span], inlines: &[InlineBox], options: &LayoutOptions, features: &Features) -> TextLayout {
     layout::layout(fonts, spans, inlines, options, features)
 }
+
+/// Shape a text without breaking it into lines: the glyphs are chosen,
+/// joined (ligatures, marks, right-to-left runs) and kerned. This is the
+/// costly part of a layout, and no width is in it. [`ShapedText::layout`]
+/// then gives the lines for a wrap width and an alignment, as often as
+/// wanted: text whose box changes its width is shaped once.
+///
+/// `options` gives the direction, the breaking rules and `no_hyphens`
+/// (its widths, alignment and indent are not read here).
+pub fn shape(fonts: &FontCollection, spans: &[Span], inlines: &[InlineBox], options: &LayoutOptions, features: &Features) -> ShapedText {
+    layout::shape_text(fonts, spans, inlines, options, features)
+}
+
+pub use layout::ShapedText;
 
 /// Like [`layout`], with a choice of OpenType features.
 ///

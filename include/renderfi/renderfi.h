@@ -171,6 +171,14 @@ typedef enum RfStructureType {
     RF_STRUCTURE_TYPE_FUNCTION_INFO = 66,
     RF_STRUCTURE_TYPE_TEXT_PROVIDER_INFO = 67,
     RF_STRUCTURE_TYPE_IMAGE_PROVIDER_INFO = 68,
+    RF_STRUCTURE_TYPE_SCRIPT_QUERY = 69,
+    RF_STRUCTURE_TYPE_SCRIPT_ANSWER = 70,
+    RF_STRUCTURE_TYPE_SCRIPT_COMPILE_INFO = 71,
+    RF_STRUCTURE_TYPE_SCRIPT_ARTIFACT = 72,
+    RF_STRUCTURE_TYPE_CODE_EDITOR_SCRIPT_INFO = 73,
+    RF_STRUCTURE_TYPE_COMPILE_SCRIPTS_INFO = 74,
+    RF_STRUCTURE_TYPE_WIDGET_CHECK_INFO = 75,
+    RF_STRUCTURE_TYPE_WIDGET_PROBLEM = 76,
     RF_STRUCTURE_TYPE_MAX_ENUM = 0x7FFFFFFF
 } RfStructureType;
 
@@ -723,19 +731,19 @@ typedef void (RF_CALL *RfWidgetDestroyFn)(void* userData, void* instance);
 /* The content size the widget wants. CSS width/height win over it. Return 0 for no size of its own. Results are cached until a layout property changes or rfWidgetRequestLayout. [thread: owner, reenter: limited] */
 typedef RfBool32 (RF_CALL *RfWidgetMeasureFn)(void* instance, RfWidget widget, float availableWidth, float availableHeight, float* pWidth, float* pHeight);
 
-/* Draw the widget with the rfPaint functions. The result is cached: called again only after rfWidgetRequestRepaint or when the size, scale, style or a property changed. [thread: owner, reenter: limited] */
+/* Draw the widget with the rfPaint functions. The result is cached: called again only after rfWidgetRequestRepaint or when the size, scale, style or a property changed. The engine paints it again when it gets or loses the focus. A ring around the whole node is CSS (:focus-visible); for a ring around a part use rfWidgetPaintFocusRing. CSS dims a disabled widget: leave out only what a live widget shows, such as a caret (RfWidgetState.disabled). [thread: owner, reenter: limited] */
 typedef void (RF_CALL *RfWidgetPaintFn)(void* instance, RfWidget widget, RfPainter painter);
 
-/* Input for the widget. Return 1 when the event was used. [thread: owner, reenter: limited] */
+/* Input for the widget. Return 1 when the event was used. The engine does this before the widget sees an event, so the widget does not: a press gives the focus to a widget that Tab stops at (no rfWidgetFocus); Tab and Shift+Tab move the focus (return 0 for them); a widget that is disabled, inert or outside the open modal gets no input; copy, cut, paste, select all, undo and redo come as RF_WIDGET_EVENT_COMMAND from the keys of the platform (no key table); user-select decides whether a press selects. [thread: owner, reenter: limited] */
 typedef RfBool32 (RF_CALL *RfWidgetEventFn)(void* instance, RfWidget widget, const RfWidgetEvent* pEvent);
 
-/* The cursor keyword (an atom, e.g. of 'grab') at a local position, or 0 for the node's cursor property. [thread: owner, reenter: limited] */
+/* The cursor keyword (an atom, e.g. of 'grab') at a local position, or 0 for the node's cursor property. Only for a part that needs another cursor: the engine shows the node's CSS cursor, the text cursor over text the user may select, and not-allowed for a disabled widget. [thread: owner, reenter: limited] */
 typedef RfAtom (RF_CALL *RfWidgetCursorFn)(void* instance, float x, float y);
 
 /* Properties of the node changed (markup, data bindings, rfSetProperty from any thread). The widget is painted again after this. [thread: owner, reenter: limited] */
 typedef void (RF_CALL *RfWidgetPropsChangedFn)(void* instance, RfWidget widget, const RfAtom* pChanged, uint32_t changedCount);
 
-/* Describe the parts inside the widget (cells, graph nodes) with the rfAccess functions. [thread: owner, reenter: limited] */
+/* Describe the parts inside the widget (cells, graph nodes) with the rfAccess functions. The node itself is in the accessibility tree already, with its role, its name (label) and its states such as disabled and focused: give it a role and a label default, and describe here only what is inside. [thread: owner, reenter: limited] */
 typedef void (RF_CALL *RfWidgetAccessFn)(void* instance, RfWidget widget, RfAccessBuilder builder);
 
 /* Place the child nodes of the widget with the rfChildren functions. Having this callback makes the widget place its children itself: the engine then lays out what is inside each child for the rectangle given, and the measure callback is used (it may ask children for their sizes with rfWidgetMeasureChild). [thread: owner, reenter: limited] */
@@ -1693,6 +1701,14 @@ typedef struct RfDiagnostic {
 /* A script section of markup: one <script> element of a document or of a component. The handle stays the same when the section is reloaded. 0 is no section. [own: weak] */
 typedef uint64_t RfScript;
 
+/* When a script section runs, in the words of the web. */
+typedef enum RfScriptTiming {
+    RF_SCRIPT_TIMING_NOW = 0, /* A plain <script>: built and started before the markup around it is built. */
+    RF_SCRIPT_TIMING_DEFER = 1, /* <script defer>: a host with a compile stage builds it on a worker thread while the markup shows. It starts when it is built and its markup is built, after the defer sections before it in the same document or component. Actions for it wait until it runs. A host without compile starts it right after its markup is built. */
+    RF_SCRIPT_TIMING_ASYNC = 2, /* <script async>: like defer, but it starts as soon as it is built, in any order. */
+    RF_SCRIPT_TIMING_MAX_ENUM = 0x7FFFFFFF
+} RfScriptTiming;
+
 /* A script section as the library keeps it. In a host callback the strings are valid until the callback returns; from rfGetScriptInfo until the next rfGetScriptInfo. */
 typedef struct RfScriptInfo {
     RfStructureType sType;
@@ -1712,6 +1728,8 @@ typedef struct RfScriptInfo {
     RfOwner owner; /* The owner of the section: what its script registers belongs to it and goes away with the section. 0 when it is not loaded. */
     RfBool32 external; /* The text came from a src file. */
     RfBool32 running; /* The host has it loaded. 0 after a load that failed, until a reload builds. */
+    RfScriptTiming timing; /* When it runs: <script>, <script defer> or <script async>. */
+    void* artifact; /* In load and reload of a host with a compile stage: what compile made of this text (RfScriptArtifact.artifact). The host owns it from the call on. NULL for a host without compile, and outside load and reload. [nullable] */
 } RfScriptInfo;
 
 /* Build and start a script section. Called before the nodes of its document or component are made, so the script can register the widget types its markup uses. The section's owner is current during the call. Return RF_SUCCESS, or a negative code when it does not build (say why with rfReportScriptDiagnostic); the markup loads all the same, and rfReloadScript with a text that builds calls load again. Owner functions work during the call. It may call the owner thread functions that read and change nodes, types, styles and assets; not rfUpdate, rfDestroyContext or rfUnregisterScriptHost. [thread: owner, reenter: limited] */
@@ -1726,19 +1744,6 @@ typedef RfResult (RF_CALL *RfScriptReloadFn)(void* userData, const RfScriptInfo*
 /* Call the script function named pAction->name. An action of a node inside the section's component or document comes here before the app sees it (on-click="inc" calls inc); and when the tree of a document is built its scripts get the call 'ready' (the action's node is the root). The section's owner is current during the call. Return RF_SUCCESS when the script has the function (the app then does not get the action), RF_EMPTY when it has none (the action goes on to the next script, at last to the app). It may call the owner thread functions that read and change nodes, types, styles and assets; not rfUpdate, rfDestroyContext or rfUnregisterScriptHost. [thread: owner, reenter: limited] */
 typedef RfResult (RF_CALL *RfScriptCallFn)(void* userData, const RfScriptInfo* pScript, RfNode instance, const RfAction* pAction);
 
-/* A script host: the app code that runs the script sections of some MIME types. All callbacks run on the owner thread. */
-typedef struct RfScriptHostInfo {
-    RfStructureType sType;
-    const void* pNext;
-    const char* types; /* The MIME types it takes, separated by spaces: 'text/angelscript'. */
-    size_t typesLength;
-    void* userData; /* Passed to the callbacks. */
-    RfScriptLoadFn load;
-    RfScriptUnloadFn unload;
-    RfScriptReloadFn reload;
-    RfScriptCallFn call; /* NULL: no action goes to the scripts. [nullable] */
-} RfScriptHostInfo;
-
 /* A problem in a script section, with its place in the section's text. */
 typedef struct RfScriptDiagnostic {
     RfStructureType sType;
@@ -1750,6 +1755,192 @@ typedef struct RfScriptDiagnostic {
     const char* message; /* UTF-8. From rfGetScriptDiagnostics: valid until the next call of a script function. */
     size_t messageLength;
 } RfScriptDiagnostic;
+
+/* What a completion item of a script host is: its icon in the list. */
+typedef enum RfScriptItemKind {
+    RF_SCRIPT_ITEM_TEXT = 0,
+    RF_SCRIPT_ITEM_KEYWORD = 1,
+    RF_SCRIPT_ITEM_FUNCTION = 2,
+    RF_SCRIPT_ITEM_METHOD = 3,
+    RF_SCRIPT_ITEM_FIELD = 4,
+    RF_SCRIPT_ITEM_PROPERTY = 5,
+    RF_SCRIPT_ITEM_VARIABLE = 6,
+    RF_SCRIPT_ITEM_TYPE = 7,
+    RF_SCRIPT_ITEM_INTERFACE = 8,
+    RF_SCRIPT_ITEM_ENUM = 9,
+    RF_SCRIPT_ITEM_ENUM_MEMBER = 10,
+    RF_SCRIPT_ITEM_CONSTANT = 11,
+    RF_SCRIPT_ITEM_NAMESPACE = 12,
+    RF_SCRIPT_ITEM_SNIPPET = 13, /* A piece of code to put in: a method skeleton, a template. */
+    RF_SCRIPT_ITEM_KIND_MAX_ENUM = 0x7FFFFFFF
+} RfScriptItemKind;
+
+/* What an RfScriptAnswer gives. */
+typedef enum RfScriptAnswerKind {
+    RF_SCRIPT_ANSWER_ITEM = 0, /* One item of a completion list: call rfAnswerScriptQuery once per item. */
+    RF_SCRIPT_ANSWER_HOVER = 1, /* The doc of the thing at the place. */
+    RF_SCRIPT_ANSWER_SIGNATURE = 2, /* The signature of the call around the place. */
+    RF_SCRIPT_ANSWER_KIND_MAX_ENUM = 0x7FFFFFFF
+} RfScriptAnswerKind;
+
+/* A question of a code editor or a language server about a place in script code. Valid during the callback. */
+typedef struct RfScriptQuery {
+    RfStructureType sType;
+    const void* pNext;
+    RfScript script; /* The section the code is, or 0 for a script file. */
+    const char* type; /* The MIME type of the code. */
+    size_t typeLength;
+    const char* file; /* The file the code is in: the markup file or src file of a section, the path of a script file. Empty when it is not known. */
+    size_t fileLength;
+    const char* text; /* The whole text as the editor has it now. It may differ from the code that runs. */
+    size_t textLength;
+    size_t offset; /* The place: a byte offset into text. */
+    uint32_t trigger; /* The character that asked ('.', '(', ','), or 0. */
+} RfScriptQuery;
+
+/* Answer a question of an editor about script code: call rfAnswerScriptQuery with the answers (one call per completion item), then return RF_SUCCESS, or RF_EMPTY when there is nothing to say. It may call the functions that read the UI and the registry; it must not change the UI. [thread: owner, reenter: limited] */
+typedef RfResult (RF_CALL *RfScriptAssistFn)(void* userData, const RfScriptQuery* pQuery);
+
+/* An answer to an RfScriptQuery, for rfAnswerScriptQuery. The library copies the strings. */
+typedef struct RfScriptAnswer {
+    RfStructureType sType;
+    const void* pNext;
+    RfScriptAnswerKind kind;
+    RfScriptItemKind itemKind; /* ITEM: the icon. */
+    const char* label; /* ITEM: the text in the list. SIGNATURE: the declaration. */
+    size_t labelLength;
+    const char* detail; /* ITEM: a short text at the right of the item (a type, a declaration). */
+    size_t detailLength;
+    const char* insert; /* ITEM: what goes in; empty: the label. */
+    size_t insertLength;
+    const char* doc; /* The doc, as Markdown-like rich text: a line is a paragraph, a line that starts with # is a heading, - a list item, three backticks start and end a code block; in a line `code`, **bold** and *italic*. */
+    size_t docLength;
+    size_t start; /* ITEM: where the text that the item replaces starts, in bytes of the query's text (it ends at the query's offset; the items of one list share it). HOVER: where the thing starts. */
+    size_t end; /* HOVER: where the thing ends. */
+    uint32_t caretBack; /* ITEM: the caret goes this many bytes before the end of the inserted text (into the body of a method). */
+    const uint32_t* pParamRanges; /* SIGNATURE: where each parameter is in label, in bytes: its start and its end, two numbers per parameter. */
+    uint32_t paramRangeCount;
+    uint32_t activeParam; /* SIGNATURE: the parameter the place is in, from 0. */
+} RfScriptAnswer;
+
+/* What a compile callback is asked to do. */
+typedef enum RfScriptCompileMode {
+    RF_SCRIPT_COMPILE_SOURCE = 0, /* Build the text into an artifact, and give its bytes for the cache when it can. */
+    RF_SCRIPT_COMPILE_CACHED = 1, /* Make the artifact from bytes that an earlier build gave (pCached). Return a negative code when they do not fit: the text is then built from source. */
+    RF_SCRIPT_COMPILE_MODE_MAX_ENUM = 0x7FFFFFFF
+} RfScriptCompileMode;
+
+/* What a compile callback builds. Valid during the callback. */
+typedef struct RfScriptCompileInfo {
+    RfStructureType sType;
+    const void* pNext;
+    RfScriptCompileMode mode;
+    RfScript script; /* The section, or 0 for a build ahead of time (rfCompileScripts). */
+    const char* type; /* The MIME type. */
+    size_t typeLength;
+    const char* source; /* The text. */
+    size_t sourceLength;
+    const char* file; /* The markup file or the src file the text is in. Empty: markup given in code. */
+    size_t fileLength;
+    uint32_t line; /* The line of file where the text starts, from 1. Give it to the compiler, so that the lines of what it makes are lines of the file. */
+    uint32_t column; /* The column where the text starts, from 1. */
+    const uint8_t* pCached; /* CACHED: the bytes an earlier build gave; else NULL. [nullable] */
+    size_t cachedSize;
+} RfScriptCompileInfo;
+
+/* What a compile callback made. The library reads it when the callback returns and copies the bytes and the problems at once: keep them valid until then (a buffer of the thread works). */
+typedef struct RfScriptArtifact {
+    RfStructureType sType;
+    const void* pNext;
+    void* artifact; /* The host's own value (a module, bytecode). It comes back in RfScriptInfo.artifact of load or reload, or to the free callback when it is not started. NULL when the text does not build. [nullable] */
+    const uint8_t* pData; /* SOURCE: the artifact as bytes for the cache, or NULL when it cannot be kept. [nullable] */
+    size_t dataSize;
+    const RfScriptDiagnostic* pDiagnostics; /* The problems of a text that does not build, with places in the text (line and column from 1). They become diagnostics of the section, as from load. NULL when there are none. [nullable] */
+    uint32_t diagnosticCount;
+} RfScriptArtifact;
+
+/* Build the text of a section into an artifact. load (or reload) starts it later on the owner thread. It may run on a worker thread (defer and async sections) while the owner thread runs scripts: it must not call the library and must not touch code that runs. Return RF_SUCCESS with pArtifact->artifact set, or a negative code (with pArtifact->pDiagnostics) when the text does not build or the cached bytes do not fit. [thread: any, reenter: none] */
+typedef RfResult (RF_CALL *RfScriptCompileFn)(void* userData, const RfScriptCompileInfo* pInfo, RfScriptArtifact* pArtifact);
+
+/* Free an artifact that will not be started: a newer text came, its section is gone, or it was made ahead of time. It may run on any thread. [thread: any, reenter: none] */
+typedef void (RF_CALL *RfScriptFreeFn)(void* userData, void* artifact);
+
+/* A script host: the app code that runs the script sections of some MIME types. All callbacks run on the owner thread. */
+typedef struct RfScriptHostInfo {
+    RfStructureType sType;
+    const void* pNext;
+    const char* types; /* The MIME types it takes, separated by spaces: 'text/angelscript'. */
+    size_t typesLength;
+    void* userData; /* Passed to the callbacks. */
+    RfScriptLoadFn load;
+    RfScriptUnloadFn unload;
+    RfScriptReloadFn reload;
+    RfScriptCallFn call; /* NULL: no action goes to the scripts. [nullable] */
+    const char* extensions; /* The file extensions of the host's script files, separated by spaces ('as'): code editors and the language server ask this host about such files. NULL: none. [nullable] */
+    size_t extensionsLength;
+    RfScriptAssistFn complete; /* What can be typed at a place of the code (a completion list). NULL: no completion. [nullable] */
+    RfScriptAssistFn hover; /* The doc of the thing at a place. NULL: none. [nullable] */
+    RfScriptAssistFn signature; /* The signature of the call around a place. NULL: none. [nullable] */
+    const char* version; /* With compile: the version of the compiler and of the API it compiles against, a part of the cache key. Change it when old artifacts do not fit any more. [nullable] */
+    size_t versionLength;
+    RfScriptCompileFn compile; /* The compile stage: build a text into an artifact apart from starting it (any thread). load and reload then get the artifact in RfScriptInfo.artifact. NULL: load and reload build and start in one step (no cache, defer and async start after the markup is built). [nullable] */
+    RfScriptFreeFn free; /* Free an artifact that is not started. NULL: artifacts need no freeing. [nullable] */
+} RfScriptHostInfo;
+
+/* What rfCompileScripts builds ahead of time. */
+typedef struct RfCompileScriptsInfo {
+    RfStructureType sType;
+    const void* pNext;
+    const char* outputDirectory; /* The folder the artifacts are written to, as KEY.rfsc files. The bundle tool packs them under rf-script-cache/ (SCRIPT_CACHE_FOLDER). */
+    size_t outputDirectoryLength;
+} RfCompileScriptsInfo;
+
+/* The script code a code editor shows, for rfCodeEditorAttachScript. */
+typedef struct RfCodeEditorScriptInfo {
+    RfStructureType sType;
+    const void* pNext;
+    RfScript script; /* A script section, or 0. */
+    const char* file; /* Or a script file of a host: its extension picks the host (RfScriptHostInfo.extensions). The host gets the path as it is. */
+    size_t fileLength;
+} RfCodeEditorScriptInfo;
+
+/* A rule of the checklist of native widgets (rfCheckNativeWidgets). */
+typedef enum RfWidgetRule {
+    RF_WIDGET_RULE_SCREEN_READER = 0, /* The node, or a part it describes in the access callback, has a role and a name. */
+    RF_WIDGET_RULE_TAB = 1, /* A widget that takes the focus is reached by Tab. */
+    RF_WIDGET_RULE_TAB_OUT = 2, /* Tab and Shift+Tab leave the widget again: it does not use the Tab key. */
+    RF_WIDGET_RULE_FOCUS_RING = 3, /* With the focus from the keyboard the widget looks different (rfWidgetPaintFocusRing, or a :focus-visible rule). */
+    RF_WIDGET_RULE_DISABLED = 4, /* With disabled, inert and pointer-events: none no input reaches the widget, no action comes out and nothing reaches the clipboard; the cursor of CSS shows; screen readers hear disabled. */
+    RF_WIDGET_RULE_USER_SELECT = 5, /* A widget that user-select selects is not selected without it, and is with it. */
+    RF_WIDGET_RULE_COPY = 6, /* Copy gives what the widget offers, and nothing when it offers nothing. */
+    RF_WIDGET_RULE_CURSOR = 7, /* The cursor the widget asks for is a CSS cursor keyword. */
+    RF_WIDGET_RULE_NONE = 8, /* Not a rule: the check could not run (the type is not registered, its markup does not load, it has no size). */
+    RF_WIDGET_RULE_MAX_ENUM = 0x7FFFFFFF
+} RfWidgetRule;
+
+/* Register the native widget types to check in a new context, as the app does (rfRegisterType with the widget's callbacks). Called once per check, each time with another new context. Return a negative code when it cannot. [thread: owner, reenter: limited] */
+typedef RfResult (RF_CALL *RfWidgetCheckSetupFn)(void* userData, RfContext context);
+
+/* What rfCheckNativeWidgets checks. */
+typedef struct RfWidgetCheckInfo {
+    RfStructureType sType;
+    const void* pNext;
+    RfWidgetCheckSetupFn setup; /* Registers the types in each new context. */
+    void* userData; /* Passed to setup. [nullable] */
+    const char* types; /* The node types to check, separated by spaces ('level-meter'). Empty: every native widget type setup registers. */
+    size_t typesLength;
+} RfWidgetCheckInfo;
+
+/* A rule a native widget type breaks. */
+typedef struct RfWidgetProblem {
+    RfStructureType sType;
+    const void* pNext;
+    const char* type; /* The node type. */
+    size_t typeLength;
+    RfWidgetRule rule;
+    const char* message; /* What is wrong and what to do. */
+    size_t messageLength;
+} RfWidgetProblem;
 
 /* rfGetProcAddress as a value: every function of the library by its name. [thread: any, reenter: none] */
 typedef RfVoidFunction (RF_CALL *RfGetProcAddressFn)(const char* name, size_t nameLength);
@@ -2687,6 +2878,7 @@ typedef RfResult (RF_CALL *PFN_rfEndOwnerReload)(RfContext context, RfOwner owne
 typedef RfResult (RF_CALL *PFN_rfSetOwnerBudget)(RfContext context, RfOwner owner, uint32_t microseconds);
 typedef RfResult (RF_CALL *PFN_rfReportDiagnostic)(RfContext context, const RfDiagnostic* pDiagnostic);
 typedef RfResult (RF_CALL *PFN_rfNextDiagnostic)(RfContext context, RfDiagnostic* pDiagnostic);
+typedef RfResult (RF_CALL *PFN_rfAnswerScriptQuery)(RfContext context, const RfScriptAnswer* pAnswer);
 typedef RfResult (RF_CALL *PFN_rfRegisterScriptHost)(RfContext context, const RfScriptHostInfo* pInfo);
 typedef RfResult (RF_CALL *PFN_rfUnregisterScriptHost)(RfContext context, const char* type, size_t typeLength);
 typedef RfResult (RF_CALL *PFN_rfEnumerateScripts)(RfContext context, uint32_t* pCount, RfScript* pScripts);
@@ -2694,6 +2886,11 @@ typedef RfResult (RF_CALL *PFN_rfGetScriptInfo)(RfContext context, RfScript scri
 typedef RfResult (RF_CALL *PFN_rfReloadScript)(RfContext context, RfScript script, const char* source, size_t sourceLength);
 typedef RfResult (RF_CALL *PFN_rfReportScriptDiagnostic)(RfContext context, RfScript script, const RfScriptDiagnostic* pDiagnostic);
 typedef RfResult (RF_CALL *PFN_rfGetScriptDiagnostics)(RfContext context, RfScript script, uint32_t* pCount, RfScriptDiagnostic* pDiagnostics);
+typedef RfResult (RF_CALL *PFN_rfSetScriptCacheDirectory)(RfContext context, const char* path, size_t pathLength);
+typedef RfResult (RF_CALL *PFN_rfCompileScripts)(RfContext context, const RfCompileScriptsInfo* pInfo, uint32_t* pCount);
+typedef RfResult (RF_CALL *PFN_rfCodeEditorAttachScript)(RfContext context, RfNode node, const RfCodeEditorScriptInfo* pInfo);
+typedef RfResult (RF_CALL *PFN_rfRunLanguageServer)(RfContext context);
+typedef RfResult (RF_CALL *PFN_rfCheckNativeWidgets)(RfContext context, const RfWidgetCheckInfo* pInfo, uint32_t* pCount, RfWidgetProblem* pProblems);
 typedef RfResult (RF_CALL *PFN_rfWidgetFail)(RfWidget widget, const char* message, size_t messageLength);
 typedef RfResult (RF_CALL *PFN_rfSetTimer)(RfContext context, const char* name, size_t nameLength, uint32_t intervalMs, RfBool32 repeat);
 typedef RfResult (RF_CALL *PFN_rfCancelTimer)(RfContext context, const char* name, size_t nameLength);
@@ -3994,6 +4191,9 @@ RF_API RfResult RF_CALL rfReportDiagnostic(RfContext context, const RfDiagnostic
  */
 RF_API RfResult RF_CALL rfNextDiagnostic(RfContext context, RfDiagnostic* pDiagnostic);
 
+/* Inside a complete, hover or signature callback of a script host: give an answer to its question. RF_ERROR_INVALID_ARGUMENT outside such a callback, or when the kind of the answer is not the kind of the question. [thread: owner] */
+RF_API RfResult RF_CALL rfAnswerScriptQuery(RfContext context, const RfScriptAnswer* pAnswer);
+
 /* Register the host of the script sections of some MIME types. Do it before markup with such sections is loaded: a <script> whose type has no host is a load error that names the type. Each section gets an owner of its own (RfScriptInfo.owner), current during the host's callbacks, so unloading a document or a component removes what its script registered. RF_ERROR_INVALID_ARGUMENT when a type has a host already or load, unload or reload is NULL. [thread: owner] */
 RF_API RfResult RF_CALL rfRegisterScriptHost(RfContext context, const RfScriptHostInfo* pInfo);
 
@@ -4026,6 +4226,28 @@ RF_API RfResult RF_CALL rfReportScriptDiagnostic(RfContext context, RfScript scr
  * pDiagnostics (out, len=pCount, optional, life=next)
  */
 RF_API RfResult RF_CALL rfGetScriptDiagnostics(RfContext context, RfScript script, uint32_t* pCount, RfScriptDiagnostic* pDiagnostics);
+
+/* Keep the artifacts of script hosts with a compile stage in this folder too (made when the first one is written), so that the next start of the app takes them from there and compiles nothing. Empty: in memory only. [thread: owner]
+ * path (in, len=pathLength, optional)
+ */
+RF_API RfResult RF_CALL rfSetScriptCacheDirectory(RfContext context, const char* path, size_t pathLength);
+
+/* Build the script sections of every markup file of the assets (rfSetAssetDirectory) ahead of time, with the registered hosts whose compile stage gives bytes, and write the artifacts to a folder: what `rf-bundle pack --compile-scripts` runs for a release build. An app that loads the bundle starts them from there and compiles nothing. pCount gets the number of files written. RF_ERROR_PARSE when a section does not build (rfNextDiagnostic says where); the others are written. [thread: owner]
+ * pCount (out, optional)
+ */
+RF_API RfResult RF_CALL rfCompileScripts(RfContext context, const RfCompileScriptsInfo* pInfo, uint32_t* pCount);
+
+/* Let the script host of the code a code editor shows answer the editor's requests: the completion list, the doc beside it and on hover, and signature help come from its complete, hover and signature callbacks. rfCodeEditorNextEvent answers the requests before it gives the events to the app. A script of 0 and an empty file detach the editor. RF_EMPTY when no host takes the code. [thread: owner] [feature: code-editor] [may return RF_EMPTY] */
+RF_API RfResult RF_CALL rfCodeEditorAttachScript(RfContext context, RfNode node, const RfCodeEditorScriptInfo* pInfo);
+
+/* Serve the context as a language server on stdin and stdout until the client sends exit: completion, hover docs and colors for RFML markup and CSS from the context's registry, stylesheets and assets, and for the script files of the hosts' extensions the answers of the script hosts. What an app runs when an editor starts it with --language-server, so the editor completes against the running app. RF_SUCCESS when the client sent shutdown before exit, RF_ERROR_IO when the stream broke or ended. [thread: owner] [feature: lsp] */
+RF_API RfResult RF_CALL rfRunLanguageServer(RfContext context);
+
+/* Run native widget types through the checklist of the engine's rules (RfWidgetRule), as the Rust tests do with rf_testkit::check_native_widgets. Each check makes a new context with the default fonts, lets setup register the types in it, shows the widget as <type id="w" style="width: 240; height: 120"/> and drives it with input; it takes a while, so run it after a change, not in every frame. Two-call idiom: the first call (pProblems NULL) runs the checks and keeps the problems, the next one copies them. A count of 0: every type keeps every rule. [thread: owner] [feature: tools]
+ * pCount (inout)
+ * pProblems (out, len=pCount, optional, life=next)
+ */
+RF_API RfResult RF_CALL rfCheckNativeWidgets(RfContext context, const RfWidgetCheckInfo* pInfo, uint32_t* pCount, RfWidgetProblem* pProblems);
 
 /* Inside a native widget callback: the widget failed (a script threw). It gets an error diagnostic with this message, and its node gets no more callbacks but destroy (it draws nothing) until the type is registered again. The host never crashes because of it. [thread: owner]
  * message (in, len=messageLength)

@@ -159,12 +159,16 @@ fn check_name(c: &CContext, name: &str) -> Result<(), RfResult> {
 }
 
 /// A copy of a library file in the temp folder, so that the file can be
-/// built again while its code runs, and a reload gets the new build.
+/// built again while its code runs, and a reload gets the new build. Every
+/// copy of the process has a path of its own: a second context that loads
+/// the same plugin must not write over a copy that is still mapped.
 fn copy_of(lib: &Path, name: &str, n: u32) -> Result<PathBuf, String> {
+    static COPIES: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
     let dir = std::env::temp_dir().join(format!("rf-plugins-{}", std::process::id()));
     std::fs::create_dir_all(&dir).map_err(|e| format!("cannot make {}: {e}", dir.display()))?;
     let ext = lib.extension().and_then(|e| e.to_str()).unwrap_or("lib");
-    let copy = dir.join(format!("{name}-{n}.{ext}"));
+    let unique = COPIES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let copy = dir.join(format!("{name}-{n}-{unique}.{ext}"));
     std::fs::copy(lib, &copy).map_err(|e| format!("cannot copy {} to {}: {e}", lib.display(), copy.display()))?;
     Ok(copy)
 }

@@ -2200,6 +2200,8 @@ struct M_RfScriptInfo {
     RfOwner owner{};
     bool external{};
     bool running{};
+    RfScriptTiming timing{};
+    // artifact: not in scripts (a void pointer is for native code)
 };
 [[maybe_unused]] inline void toC(const M_RfScriptInfo& m, RfScriptInfo& c, Scratch& s) {
     (void)s;
@@ -2220,6 +2222,7 @@ struct M_RfScriptInfo {
     c.owner = m.owner;
     c.external = (RfBool32)((m.external) ? 1 : 0);
     c.running = (RfBool32)((m.running) ? 1 : 0);
+    c.timing = m.timing;
 }
 [[maybe_unused]] inline void fromC(const RfScriptInfo& c, M_RfScriptInfo& m) {
     m.script = c.script;
@@ -2234,6 +2237,7 @@ struct M_RfScriptInfo {
     m.owner = c.owner;
     m.external = (c.external) != 0;
     m.running = (c.running) != 0;
+    m.timing = c.timing;
 }
 
 // A problem in a script section, with its place in the section's text.
@@ -2260,6 +2264,216 @@ struct M_RfScriptDiagnostic {
     m.line = (uint32_t)(c.line);
     m.column = (uint32_t)(c.column);
     m.node = c.node;
+    m.message.assign(c.message ? c.message : "", c.message ? c.messageLength : 0);
+}
+
+// A question of a code editor or a language server about a place in script code. Valid during the callback.
+struct M_RfScriptQuery {
+    RfScript script{};
+    std::string type;
+    std::string file;
+    std::string text;
+    uint64_t offset{};
+    uint32_t trigger{};
+};
+[[maybe_unused]] inline void toC(const M_RfScriptQuery& m, RfScriptQuery& c, Scratch& s) {
+    (void)s;
+    c.sType = RF_STRUCTURE_TYPE_SCRIPT_QUERY;
+    c.pNext = nullptr;
+    c.script = m.script;
+    c.type = m.type.data();
+    c.typeLength = m.type.size();
+    c.file = m.file.data();
+    c.fileLength = m.file.size();
+    c.text = m.text.data();
+    c.textLength = m.text.size();
+    c.offset = (size_t)(m.offset);
+    c.trigger = (uint32_t)(m.trigger);
+}
+[[maybe_unused]] inline void fromC(const RfScriptQuery& c, M_RfScriptQuery& m) {
+    m.script = c.script;
+    m.type.assign(c.type ? c.type : "", c.type ? c.typeLength : 0);
+    m.file.assign(c.file ? c.file : "", c.file ? c.fileLength : 0);
+    m.text.assign(c.text ? c.text : "", c.text ? c.textLength : 0);
+    m.offset = (uint64_t)(c.offset);
+    m.trigger = (uint32_t)(c.trigger);
+}
+
+// An answer to an RfScriptQuery, for rfAnswerScriptQuery. The library copies the strings.
+struct M_RfScriptAnswer {
+    RfScriptAnswerKind kind{};
+    RfScriptItemKind itemKind{};
+    std::string label;
+    std::string detail;
+    std::string insert;
+    std::string doc;
+    uint64_t start{};
+    uint64_t end{};
+    uint32_t caretBack{};
+    ArrRef pParamRanges;
+    uint32_t activeParam{};
+};
+[[maybe_unused]] inline void toC(const M_RfScriptAnswer& m, RfScriptAnswer& c, Scratch& s) {
+    c.sType = RF_STRUCTURE_TYPE_SCRIPT_ANSWER;
+    c.pNext = nullptr;
+    c.kind = m.kind;
+    c.itemKind = m.itemKind;
+    c.label = m.label.data();
+    c.labelLength = m.label.size();
+    c.detail = m.detail.data();
+    c.detailLength = m.detail.size();
+    c.insert = m.insert.data();
+    c.insertLength = m.insert.size();
+    c.doc = m.doc.data();
+    c.docLength = m.doc.size();
+    c.start = (size_t)(m.start);
+    c.end = (size_t)(m.end);
+    c.caretBack = (uint32_t)(m.caretBack);
+    if (m.pParamRanges.p && m.pParamRanges.p->GetSize()) {
+        asUINT n = m.pParamRanges.p->GetSize();
+        uint32_t* p = s.alloc<uint32_t>(n);
+        for (asUINT i = 0; i < n; i++) p[i] = (uint32_t)(*static_cast<const uint32_t*>(m.pParamRanges.p->At(i)));
+        c.pParamRanges = p;
+        c.paramRangeCount = (uint32_t)n;
+    }
+    c.activeParam = (uint32_t)(m.activeParam);
+}
+[[maybe_unused]] inline void fromC(const RfScriptAnswer& c, M_RfScriptAnswer& m) {
+    m.kind = c.kind;
+    m.itemKind = c.itemKind;
+    m.label.assign(c.label ? c.label : "", c.label ? c.labelLength : 0);
+    m.detail.assign(c.detail ? c.detail : "", c.detail ? c.detailLength : 0);
+    m.insert.assign(c.insert ? c.insert : "", c.insert ? c.insertLength : 0);
+    m.doc.assign(c.doc ? c.doc : "", c.doc ? c.docLength : 0);
+    m.start = (uint64_t)(c.start);
+    m.end = (uint64_t)(c.end);
+    m.caretBack = (uint32_t)(c.caretBack);
+    m.activeParam = (uint32_t)(c.activeParam);
+}
+
+// What a compile callback builds. Valid during the callback.
+struct M_RfScriptCompileInfo {
+    RfScriptCompileMode mode{};
+    RfScript script{};
+    std::string type;
+    std::string source;
+    std::string file;
+    uint32_t line{};
+    uint32_t column{};
+    ArrRef pCached;
+};
+[[maybe_unused]] inline void toC(const M_RfScriptCompileInfo& m, RfScriptCompileInfo& c, Scratch& s) {
+    c.sType = RF_STRUCTURE_TYPE_SCRIPT_COMPILE_INFO;
+    c.pNext = nullptr;
+    c.mode = m.mode;
+    c.script = m.script;
+    c.type = m.type.data();
+    c.typeLength = m.type.size();
+    c.source = m.source.data();
+    c.sourceLength = m.source.size();
+    c.file = m.file.data();
+    c.fileLength = m.file.size();
+    c.line = (uint32_t)(m.line);
+    c.column = (uint32_t)(m.column);
+    if (m.pCached.p && m.pCached.p->GetSize()) {
+        asUINT n = m.pCached.p->GetSize();
+        uint8_t* p = s.alloc<uint8_t>(n);
+        for (asUINT i = 0; i < n; i++) p[i] = (uint8_t)(*static_cast<const uint8_t*>(m.pCached.p->At(i)));
+        c.pCached = p;
+        c.cachedSize = (size_t)n;
+    }
+}
+[[maybe_unused]] inline void fromC(const RfScriptCompileInfo& c, M_RfScriptCompileInfo& m) {
+    m.mode = c.mode;
+    m.script = c.script;
+    m.type.assign(c.type ? c.type : "", c.type ? c.typeLength : 0);
+    m.source.assign(c.source ? c.source : "", c.source ? c.sourceLength : 0);
+    m.file.assign(c.file ? c.file : "", c.file ? c.fileLength : 0);
+    m.line = (uint32_t)(c.line);
+    m.column = (uint32_t)(c.column);
+}
+
+// What a compile callback made. The library reads it when the callback returns and copies the bytes and the problems at once: keep them valid until then (a buffer of the thread works).
+struct M_RfScriptArtifact {
+    // artifact: not in scripts (a void pointer is for native code)
+    ArrRef pData;
+    ArrRef pDiagnostics;
+};
+[[maybe_unused]] inline void toC(const M_RfScriptArtifact& m, RfScriptArtifact& c, Scratch& s) {
+    c.sType = RF_STRUCTURE_TYPE_SCRIPT_ARTIFACT;
+    c.pNext = nullptr;
+    if (m.pData.p && m.pData.p->GetSize()) {
+        asUINT n = m.pData.p->GetSize();
+        uint8_t* p = s.alloc<uint8_t>(n);
+        for (asUINT i = 0; i < n; i++) p[i] = (uint8_t)(*static_cast<const uint8_t*>(m.pData.p->At(i)));
+        c.pData = p;
+        c.dataSize = (size_t)n;
+    }
+    if (m.pDiagnostics.p && m.pDiagnostics.p->GetSize()) {
+        asUINT n = m.pDiagnostics.p->GetSize();
+        RfScriptDiagnostic* p = s.alloc<RfScriptDiagnostic>(n);
+        for (asUINT i = 0; i < n; i++) toC(*static_cast<const M_RfScriptDiagnostic*>(m.pDiagnostics.p->At(i)), p[i], s);
+        c.pDiagnostics = p;
+        c.diagnosticCount = (uint32_t)n;
+    }
+}
+[[maybe_unused]] inline void fromC(const RfScriptArtifact& c, M_RfScriptArtifact& m) {
+    (void)c;
+    (void)m;
+}
+
+// What rfCompileScripts builds ahead of time.
+struct M_RfCompileScriptsInfo {
+    std::string outputDirectory;
+};
+[[maybe_unused]] inline void toC(const M_RfCompileScriptsInfo& m, RfCompileScriptsInfo& c, Scratch& s) {
+    (void)s;
+    c.sType = RF_STRUCTURE_TYPE_COMPILE_SCRIPTS_INFO;
+    c.pNext = nullptr;
+    c.outputDirectory = m.outputDirectory.data();
+    c.outputDirectoryLength = m.outputDirectory.size();
+}
+[[maybe_unused]] inline void fromC(const RfCompileScriptsInfo& c, M_RfCompileScriptsInfo& m) {
+    m.outputDirectory.assign(c.outputDirectory ? c.outputDirectory : "", c.outputDirectory ? c.outputDirectoryLength : 0);
+}
+
+// The script code a code editor shows, for rfCodeEditorAttachScript.
+struct M_RfCodeEditorScriptInfo {
+    RfScript script{};
+    std::string file;
+};
+[[maybe_unused]] inline void toC(const M_RfCodeEditorScriptInfo& m, RfCodeEditorScriptInfo& c, Scratch& s) {
+    (void)s;
+    c.sType = RF_STRUCTURE_TYPE_CODE_EDITOR_SCRIPT_INFO;
+    c.pNext = nullptr;
+    c.script = m.script;
+    c.file = m.file.data();
+    c.fileLength = m.file.size();
+}
+[[maybe_unused]] inline void fromC(const RfCodeEditorScriptInfo& c, M_RfCodeEditorScriptInfo& m) {
+    m.script = c.script;
+    m.file.assign(c.file ? c.file : "", c.file ? c.fileLength : 0);
+}
+
+// A rule a native widget type breaks.
+struct M_RfWidgetProblem {
+    std::string type;
+    RfWidgetRule rule{};
+    std::string message;
+};
+[[maybe_unused]] inline void toC(const M_RfWidgetProblem& m, RfWidgetProblem& c, Scratch& s) {
+    (void)s;
+    c.sType = RF_STRUCTURE_TYPE_WIDGET_PROBLEM;
+    c.pNext = nullptr;
+    c.type = m.type.data();
+    c.typeLength = m.type.size();
+    c.rule = m.rule;
+    c.message = m.message.data();
+    c.messageLength = m.message.size();
+}
+[[maybe_unused]] inline void fromC(const RfWidgetProblem& c, M_RfWidgetProblem& m) {
+    m.type.assign(c.type ? c.type : "", c.type ? c.typeLength : 0);
+    m.rule = c.rule;
     m.message.assign(c.message ? c.message : "", c.message ? c.messageLength : 0);
 }
 
@@ -3145,6 +3359,22 @@ void ctor_RfGridRange_fields(asIScriptGeneric* gen) {
     m->row1 = (uint32_t)((uint32_t)gen->GetArgDWord(1));
     m->column0 = (uint32_t)((uint32_t)gen->GetArgDWord(2));
     m->column1 = (uint32_t)((uint32_t)gen->GetArgDWord(3));
+}
+
+void ctor_RfScriptAnswer(asIScriptGeneric* gen) {
+    M_RfScriptAnswer* m = new (gen->GetObject()) M_RfScriptAnswer();
+    m->pParamRanges.p = CScriptArray::Create(arrayType(gen->GetEngine(), "array<uint>"));
+}
+
+void ctor_RfScriptCompileInfo(asIScriptGeneric* gen) {
+    M_RfScriptCompileInfo* m = new (gen->GetObject()) M_RfScriptCompileInfo();
+    m->pCached.p = CScriptArray::Create(arrayType(gen->GetEngine(), "array<uint8>"));
+}
+
+void ctor_RfScriptArtifact(asIScriptGeneric* gen) {
+    M_RfScriptArtifact* m = new (gen->GetObject()) M_RfScriptArtifact();
+    m->pData.p = CScriptArray::Create(arrayType(gen->GetEngine(), "array<uint8>"));
+    m->pDiagnostics.p = CScriptArray::Create(arrayType(gen->GetEngine(), "array<ScriptDiagnostic>"));
 }
 
 void ctor_RfShapedGlyph_fields(asIScriptGeneric* gen) {
@@ -5970,6 +6200,35 @@ void g_rfGetScriptDiagnostics(asIScriptGeneric* gen) {
     ao3->Release();
 }
 
+void g_rfSetScriptCacheDirectory(asIScriptGeneric* gen) {
+    RfContext self = static_cast<RfContext>(gen->GetObject());
+    const std::string& a0 = *static_cast<const std::string*>(gen->GetArgAddress(0));
+    RfResult r = rfSetScriptCacheDirectory(self, a0.empty() ? nullptr : a0.data(), a0.size());
+    if (r < 0) { fail("rfSetScriptCacheDirectory", r); return; }
+}
+
+void g_rfCompileScripts(asIScriptGeneric* gen) {
+    RfContext self = static_cast<RfContext>(gen->GetObject());
+    Scratch s;
+    RfCompileScriptsInfo c0{};
+    toC(*static_cast<const M_RfCompileScriptsInfo*>(gen->GetArgAddress(0)), c0, s);
+    uint32_t o2{};
+    RfResult r = rfCompileScripts(self, &c0, &o2);
+    if (r < 0) { fail("rfCompileScripts", r); return; }
+    gen->SetReturnDWord((asDWORD)(o2));
+}
+
+void g_rfCodeEditorAttachScript(asIScriptGeneric* gen) {
+    RfContext self = static_cast<RfContext>(gen->GetObject());
+    Scratch s;
+    RfNode v0 = *static_cast<RfNode*>(gen->GetArgObject(0));
+    RfCodeEditorScriptInfo c1{};
+    toC(*static_cast<const M_RfCodeEditorScriptInfo*>(gen->GetArgAddress(1)), c1, s);
+    RfResult r = rfCodeEditorAttachScript(self, v0, &c1);
+    if (r < 0) { fail("rfCodeEditorAttachScript", r); return; }
+    gen->SetReturnByte(r == RF_SUCCESS ? 1 : 0);
+}
+
 void g_rfWidgetFail(asIScriptGeneric* gen) {
     RfWidget self = static_cast<RfWidget>(gen->GetObject());
     if (!checkLive(self, "Widget")) return;
@@ -6653,6 +6912,11 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         "GridEventType",
         "GridSortOrder",
         "Severity",
+        "ScriptTiming",
+        "ScriptItemKind",
+        "ScriptAnswerKind",
+        "ScriptCompileMode",
+        "WidgetRule",
         "Shade",
         "Primitive",
         "Cull",
@@ -6761,6 +7025,14 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"StructureType", "RF_STRUCTURE_TYPE_FUNCTION_INFO", 66},
         {"StructureType", "RF_STRUCTURE_TYPE_TEXT_PROVIDER_INFO", 67},
         {"StructureType", "RF_STRUCTURE_TYPE_IMAGE_PROVIDER_INFO", 68},
+        {"StructureType", "RF_STRUCTURE_TYPE_SCRIPT_QUERY", 69},
+        {"StructureType", "RF_STRUCTURE_TYPE_SCRIPT_ANSWER", 70},
+        {"StructureType", "RF_STRUCTURE_TYPE_SCRIPT_COMPILE_INFO", 71},
+        {"StructureType", "RF_STRUCTURE_TYPE_SCRIPT_ARTIFACT", 72},
+        {"StructureType", "RF_STRUCTURE_TYPE_CODE_EDITOR_SCRIPT_INFO", 73},
+        {"StructureType", "RF_STRUCTURE_TYPE_COMPILE_SCRIPTS_INFO", 74},
+        {"StructureType", "RF_STRUCTURE_TYPE_WIDGET_CHECK_INFO", 75},
+        {"StructureType", "RF_STRUCTURE_TYPE_WIDGET_PROBLEM", 76},
         {"InputType", "RF_INPUT_POINTER_MOVE", 0},
         {"InputType", "RF_INPUT_POINTER_DOWN", 1},
         {"InputType", "RF_INPUT_POINTER_UP", 2},
@@ -7078,6 +7350,37 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"Severity", "RF_SEVERITY_INFO", 0},
         {"Severity", "RF_SEVERITY_WARNING", 1},
         {"Severity", "RF_SEVERITY_ERROR", 2},
+        {"ScriptTiming", "RF_SCRIPT_TIMING_NOW", 0},
+        {"ScriptTiming", "RF_SCRIPT_TIMING_DEFER", 1},
+        {"ScriptTiming", "RF_SCRIPT_TIMING_ASYNC", 2},
+        {"ScriptItemKind", "RF_SCRIPT_ITEM_TEXT", 0},
+        {"ScriptItemKind", "RF_SCRIPT_ITEM_KEYWORD", 1},
+        {"ScriptItemKind", "RF_SCRIPT_ITEM_FUNCTION", 2},
+        {"ScriptItemKind", "RF_SCRIPT_ITEM_METHOD", 3},
+        {"ScriptItemKind", "RF_SCRIPT_ITEM_FIELD", 4},
+        {"ScriptItemKind", "RF_SCRIPT_ITEM_PROPERTY", 5},
+        {"ScriptItemKind", "RF_SCRIPT_ITEM_VARIABLE", 6},
+        {"ScriptItemKind", "RF_SCRIPT_ITEM_TYPE", 7},
+        {"ScriptItemKind", "RF_SCRIPT_ITEM_INTERFACE", 8},
+        {"ScriptItemKind", "RF_SCRIPT_ITEM_ENUM", 9},
+        {"ScriptItemKind", "RF_SCRIPT_ITEM_ENUM_MEMBER", 10},
+        {"ScriptItemKind", "RF_SCRIPT_ITEM_CONSTANT", 11},
+        {"ScriptItemKind", "RF_SCRIPT_ITEM_NAMESPACE", 12},
+        {"ScriptItemKind", "RF_SCRIPT_ITEM_SNIPPET", 13},
+        {"ScriptAnswerKind", "RF_SCRIPT_ANSWER_ITEM", 0},
+        {"ScriptAnswerKind", "RF_SCRIPT_ANSWER_HOVER", 1},
+        {"ScriptAnswerKind", "RF_SCRIPT_ANSWER_SIGNATURE", 2},
+        {"ScriptCompileMode", "RF_SCRIPT_COMPILE_SOURCE", 0},
+        {"ScriptCompileMode", "RF_SCRIPT_COMPILE_CACHED", 1},
+        {"WidgetRule", "RF_WIDGET_RULE_SCREEN_READER", 0},
+        {"WidgetRule", "RF_WIDGET_RULE_TAB", 1},
+        {"WidgetRule", "RF_WIDGET_RULE_TAB_OUT", 2},
+        {"WidgetRule", "RF_WIDGET_RULE_FOCUS_RING", 3},
+        {"WidgetRule", "RF_WIDGET_RULE_DISABLED", 4},
+        {"WidgetRule", "RF_WIDGET_RULE_USER_SELECT", 5},
+        {"WidgetRule", "RF_WIDGET_RULE_COPY", 6},
+        {"WidgetRule", "RF_WIDGET_RULE_CURSOR", 7},
+        {"WidgetRule", "RF_WIDGET_RULE_NONE", 8},
         {"Shade", "RF_SHADE_FLAT", 0},
         {"Shade", "RF_SHADE_LIT", 1},
         {"Shade", "RF_SHADE_STUDIO", 2},
@@ -7346,6 +7649,13 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"Diagnostic", (int)sizeof(M_RfDiagnostic), asOBJ_VALUE | asGetTypeTraits<M_RfDiagnostic>()},
         {"ScriptInfo", (int)sizeof(M_RfScriptInfo), asOBJ_VALUE | asGetTypeTraits<M_RfScriptInfo>()},
         {"ScriptDiagnostic", (int)sizeof(M_RfScriptDiagnostic), asOBJ_VALUE | asGetTypeTraits<M_RfScriptDiagnostic>()},
+        {"ScriptQuery", (int)sizeof(M_RfScriptQuery), asOBJ_VALUE | asGetTypeTraits<M_RfScriptQuery>()},
+        {"ScriptAnswer", (int)sizeof(M_RfScriptAnswer), asOBJ_VALUE | asGetTypeTraits<M_RfScriptAnswer>()},
+        {"ScriptCompileInfo", (int)sizeof(M_RfScriptCompileInfo), asOBJ_VALUE | asGetTypeTraits<M_RfScriptCompileInfo>()},
+        {"ScriptArtifact", (int)sizeof(M_RfScriptArtifact), asOBJ_VALUE | asGetTypeTraits<M_RfScriptArtifact>()},
+        {"CompileScriptsInfo", (int)sizeof(M_RfCompileScriptsInfo), asOBJ_VALUE | asGetTypeTraits<M_RfCompileScriptsInfo>()},
+        {"CodeEditorScriptInfo", (int)sizeof(M_RfCodeEditorScriptInfo), asOBJ_VALUE | asGetTypeTraits<M_RfCodeEditorScriptInfo>()},
+        {"WidgetProblem", (int)sizeof(M_RfWidgetProblem), asOBJ_VALUE | asGetTypeTraits<M_RfWidgetProblem>()},
         {"PluginLoadInfo", (int)sizeof(M_RfPluginLoadInfo), asOBJ_VALUE | asGetTypeTraits<M_RfPluginLoadInfo>()},
         {"PluginState", (int)sizeof(M_RfPluginState), asOBJ_VALUE | asGetTypeTraits<M_RfPluginState>()},
         {"ShapedGlyph", (int)sizeof(M_RfShapedGlyph), asOBJ_VALUE | asOBJ_POD | asGetTypeTraits<M_RfShapedGlyph>()},
@@ -7535,6 +7845,27 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"ScriptDiagnostic", asBEHAVE_CONSTRUCT, "void f()", valueCtor<M_RfScriptDiagnostic>},
         {"ScriptDiagnostic", asBEHAVE_CONSTRUCT, "void f(const ScriptDiagnostic &in other)", valueCopy<M_RfScriptDiagnostic>},
         {"ScriptDiagnostic", asBEHAVE_DESTRUCT, "void f()", valueDtor<M_RfScriptDiagnostic>},
+        {"ScriptQuery", asBEHAVE_CONSTRUCT, "void f()", valueCtor<M_RfScriptQuery>},
+        {"ScriptQuery", asBEHAVE_CONSTRUCT, "void f(const ScriptQuery &in other)", valueCopy<M_RfScriptQuery>},
+        {"ScriptQuery", asBEHAVE_DESTRUCT, "void f()", valueDtor<M_RfScriptQuery>},
+        {"ScriptAnswer", asBEHAVE_CONSTRUCT, "void f()", ctor_RfScriptAnswer},
+        {"ScriptAnswer", asBEHAVE_CONSTRUCT, "void f(const ScriptAnswer &in other)", valueCopy<M_RfScriptAnswer>},
+        {"ScriptAnswer", asBEHAVE_DESTRUCT, "void f()", valueDtor<M_RfScriptAnswer>},
+        {"ScriptCompileInfo", asBEHAVE_CONSTRUCT, "void f()", ctor_RfScriptCompileInfo},
+        {"ScriptCompileInfo", asBEHAVE_CONSTRUCT, "void f(const ScriptCompileInfo &in other)", valueCopy<M_RfScriptCompileInfo>},
+        {"ScriptCompileInfo", asBEHAVE_DESTRUCT, "void f()", valueDtor<M_RfScriptCompileInfo>},
+        {"ScriptArtifact", asBEHAVE_CONSTRUCT, "void f()", ctor_RfScriptArtifact},
+        {"ScriptArtifact", asBEHAVE_CONSTRUCT, "void f(const ScriptArtifact &in other)", valueCopy<M_RfScriptArtifact>},
+        {"ScriptArtifact", asBEHAVE_DESTRUCT, "void f()", valueDtor<M_RfScriptArtifact>},
+        {"CompileScriptsInfo", asBEHAVE_CONSTRUCT, "void f()", valueCtor<M_RfCompileScriptsInfo>},
+        {"CompileScriptsInfo", asBEHAVE_CONSTRUCT, "void f(const CompileScriptsInfo &in other)", valueCopy<M_RfCompileScriptsInfo>},
+        {"CompileScriptsInfo", asBEHAVE_DESTRUCT, "void f()", valueDtor<M_RfCompileScriptsInfo>},
+        {"CodeEditorScriptInfo", asBEHAVE_CONSTRUCT, "void f()", valueCtor<M_RfCodeEditorScriptInfo>},
+        {"CodeEditorScriptInfo", asBEHAVE_CONSTRUCT, "void f(const CodeEditorScriptInfo &in other)", valueCopy<M_RfCodeEditorScriptInfo>},
+        {"CodeEditorScriptInfo", asBEHAVE_DESTRUCT, "void f()", valueDtor<M_RfCodeEditorScriptInfo>},
+        {"WidgetProblem", asBEHAVE_CONSTRUCT, "void f()", valueCtor<M_RfWidgetProblem>},
+        {"WidgetProblem", asBEHAVE_CONSTRUCT, "void f(const WidgetProblem &in other)", valueCopy<M_RfWidgetProblem>},
+        {"WidgetProblem", asBEHAVE_DESTRUCT, "void f()", valueDtor<M_RfWidgetProblem>},
         {"PluginLoadInfo", asBEHAVE_CONSTRUCT, "void f()", valueCtor<M_RfPluginLoadInfo>},
         {"PluginLoadInfo", asBEHAVE_CONSTRUCT, "void f(const PluginLoadInfo &in other)", valueCopy<M_RfPluginLoadInfo>},
         {"PluginLoadInfo", asBEHAVE_DESTRUCT, "void f()", valueDtor<M_RfPluginLoadInfo>},
@@ -7995,11 +8326,45 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"ScriptInfo", "Owner owner", asOFFSET(M_RfScriptInfo, owner)},
         {"ScriptInfo", "bool external_", asOFFSET(M_RfScriptInfo, external)},
         {"ScriptInfo", "bool running", asOFFSET(M_RfScriptInfo, running)},
+        {"ScriptInfo", "ScriptTiming timing", asOFFSET(M_RfScriptInfo, timing)},
         {"ScriptDiagnostic", "Severity severity", asOFFSET(M_RfScriptDiagnostic, severity)},
         {"ScriptDiagnostic", "uint line", asOFFSET(M_RfScriptDiagnostic, line)},
         {"ScriptDiagnostic", "uint column", asOFFSET(M_RfScriptDiagnostic, column)},
         {"ScriptDiagnostic", "Node node", asOFFSET(M_RfScriptDiagnostic, node)},
         {"ScriptDiagnostic", "string message", asOFFSET(M_RfScriptDiagnostic, message)},
+        {"ScriptQuery", "Script script", asOFFSET(M_RfScriptQuery, script)},
+        {"ScriptQuery", "string type", asOFFSET(M_RfScriptQuery, type)},
+        {"ScriptQuery", "string file", asOFFSET(M_RfScriptQuery, file)},
+        {"ScriptQuery", "string text", asOFFSET(M_RfScriptQuery, text)},
+        {"ScriptQuery", "uint64 offset", asOFFSET(M_RfScriptQuery, offset)},
+        {"ScriptQuery", "uint trigger", asOFFSET(M_RfScriptQuery, trigger)},
+        {"ScriptAnswer", "ScriptAnswerKind kind", asOFFSET(M_RfScriptAnswer, kind)},
+        {"ScriptAnswer", "ScriptItemKind itemKind", asOFFSET(M_RfScriptAnswer, itemKind)},
+        {"ScriptAnswer", "string label", asOFFSET(M_RfScriptAnswer, label)},
+        {"ScriptAnswer", "string detail", asOFFSET(M_RfScriptAnswer, detail)},
+        {"ScriptAnswer", "string insert", asOFFSET(M_RfScriptAnswer, insert)},
+        {"ScriptAnswer", "string doc", asOFFSET(M_RfScriptAnswer, doc)},
+        {"ScriptAnswer", "uint64 start", asOFFSET(M_RfScriptAnswer, start)},
+        {"ScriptAnswer", "uint64 end", asOFFSET(M_RfScriptAnswer, end)},
+        {"ScriptAnswer", "uint caretBack", asOFFSET(M_RfScriptAnswer, caretBack)},
+        {"ScriptAnswer", "array<uint>@ paramRanges", asOFFSET(M_RfScriptAnswer, pParamRanges)},
+        {"ScriptAnswer", "uint activeParam", asOFFSET(M_RfScriptAnswer, activeParam)},
+        {"ScriptCompileInfo", "ScriptCompileMode mode", asOFFSET(M_RfScriptCompileInfo, mode)},
+        {"ScriptCompileInfo", "Script script", asOFFSET(M_RfScriptCompileInfo, script)},
+        {"ScriptCompileInfo", "string type", asOFFSET(M_RfScriptCompileInfo, type)},
+        {"ScriptCompileInfo", "string source", asOFFSET(M_RfScriptCompileInfo, source)},
+        {"ScriptCompileInfo", "string file", asOFFSET(M_RfScriptCompileInfo, file)},
+        {"ScriptCompileInfo", "uint line", asOFFSET(M_RfScriptCompileInfo, line)},
+        {"ScriptCompileInfo", "uint column", asOFFSET(M_RfScriptCompileInfo, column)},
+        {"ScriptCompileInfo", "array<uint8>@ cached", asOFFSET(M_RfScriptCompileInfo, pCached)},
+        {"ScriptArtifact", "array<uint8>@ data", asOFFSET(M_RfScriptArtifact, pData)},
+        {"ScriptArtifact", "array<ScriptDiagnostic>@ diagnostics", asOFFSET(M_RfScriptArtifact, pDiagnostics)},
+        {"CompileScriptsInfo", "string outputDirectory", asOFFSET(M_RfCompileScriptsInfo, outputDirectory)},
+        {"CodeEditorScriptInfo", "Script script", asOFFSET(M_RfCodeEditorScriptInfo, script)},
+        {"CodeEditorScriptInfo", "string file", asOFFSET(M_RfCodeEditorScriptInfo, file)},
+        {"WidgetProblem", "string type", asOFFSET(M_RfWidgetProblem, type)},
+        {"WidgetProblem", "WidgetRule rule", asOFFSET(M_RfWidgetProblem, rule)},
+        {"WidgetProblem", "string message", asOFFSET(M_RfWidgetProblem, message)},
         {"PluginLoadInfo", "string path", asOFFSET(M_RfPluginLoadInfo, path)},
         {"PluginLoadInfo", "PluginLoadFlags flags", asOFFSET(M_RfPluginLoadInfo, flags)},
         {"PluginState", "string name", asOFFSET(M_RfPluginState, name)},
@@ -8188,6 +8553,13 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"Diagnostic", "Diagnostic &opAssign(const Diagnostic &in other)", valueAssign<M_RfDiagnostic>, 0},
         {"ScriptInfo", "ScriptInfo &opAssign(const ScriptInfo &in other)", valueAssign<M_RfScriptInfo>, 0},
         {"ScriptDiagnostic", "ScriptDiagnostic &opAssign(const ScriptDiagnostic &in other)", valueAssign<M_RfScriptDiagnostic>, 0},
+        {"ScriptQuery", "ScriptQuery &opAssign(const ScriptQuery &in other)", valueAssign<M_RfScriptQuery>, 0},
+        {"ScriptAnswer", "ScriptAnswer &opAssign(const ScriptAnswer &in other)", valueAssign<M_RfScriptAnswer>, 0},
+        {"ScriptCompileInfo", "ScriptCompileInfo &opAssign(const ScriptCompileInfo &in other)", valueAssign<M_RfScriptCompileInfo>, 0},
+        {"ScriptArtifact", "ScriptArtifact &opAssign(const ScriptArtifact &in other)", valueAssign<M_RfScriptArtifact>, 0},
+        {"CompileScriptsInfo", "CompileScriptsInfo &opAssign(const CompileScriptsInfo &in other)", valueAssign<M_RfCompileScriptsInfo>, 0},
+        {"CodeEditorScriptInfo", "CodeEditorScriptInfo &opAssign(const CodeEditorScriptInfo &in other)", valueAssign<M_RfCodeEditorScriptInfo>, 0},
+        {"WidgetProblem", "WidgetProblem &opAssign(const WidgetProblem &in other)", valueAssign<M_RfWidgetProblem>, 0},
         {"PluginLoadInfo", "PluginLoadInfo &opAssign(const PluginLoadInfo &in other)", valueAssign<M_RfPluginLoadInfo>, 0},
         {"PluginState", "PluginState &opAssign(const PluginState &in other)", valueAssign<M_RfPluginState>, 0},
         {"ImageData", "ImageData &opAssign(const ImageData &in other)", valueAssign<M_RfImageData>, 0},
@@ -8491,6 +8863,9 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"Context", "void reloadScript(Script script, const string &in source)", g_rfReloadScript, 0},
         {"Context", "void reportScriptDiagnostic(Script script, const ScriptDiagnostic &in diagnostic)", g_rfReportScriptDiagnostic, 0},
         {"Context", "array<ScriptDiagnostic>@ getScriptDiagnostics(Script script)", g_rfGetScriptDiagnostics, 0},
+        {"Context", "void setScriptCacheDirectory(const string &in path)", g_rfSetScriptCacheDirectory, 0},
+        {"Context", "uint compileScripts(const CompileScriptsInfo &in info)", g_rfCompileScripts, 0},
+        {"Context", "bool codeEditorAttachScript(Node node, const CodeEditorScriptInfo &in info)", g_rfCodeEditorAttachScript, RF_FEATURE_CODE_EDITOR_BIT},
         {"Widget", "void fail(const string &in message)", g_rfWidgetFail, 0},
         {"Context", "void setTimer(const string &in name, uint intervalMs, bool repeat)", g_rfSetTimer, 0},
         {"Context", "bool cancelTimer(const string &in name)", g_rfCancelTimer, 0},
@@ -8961,6 +9336,55 @@ int setArg(asIScriptContext* context, asUINT arg, const RfScriptDiagnostic & val
     return context->SetArgAddress(arg, m);
 }
 
+int setArg(asIScriptContext* context, asUINT arg, const RfScriptQuery & value, Holder& holder) {
+    M_RfScriptQuery* m = new M_RfScriptQuery();
+    fromC(value, *m);
+    holder.keep(m, [](void* p) { delete static_cast<M_RfScriptQuery*>(p); });
+    return context->SetArgAddress(arg, m);
+}
+
+int setArg(asIScriptContext* context, asUINT arg, const RfScriptAnswer & value, Holder& holder) {
+    M_RfScriptAnswer* m = new M_RfScriptAnswer();
+    fromC(value, *m);
+    holder.keep(m, [](void* p) { delete static_cast<M_RfScriptAnswer*>(p); });
+    return context->SetArgAddress(arg, m);
+}
+
+int setArg(asIScriptContext* context, asUINT arg, const RfScriptCompileInfo & value, Holder& holder) {
+    M_RfScriptCompileInfo* m = new M_RfScriptCompileInfo();
+    fromC(value, *m);
+    holder.keep(m, [](void* p) { delete static_cast<M_RfScriptCompileInfo*>(p); });
+    return context->SetArgAddress(arg, m);
+}
+
+int setArg(asIScriptContext* context, asUINT arg, const RfScriptArtifact & value, Holder& holder) {
+    M_RfScriptArtifact* m = new M_RfScriptArtifact();
+    fromC(value, *m);
+    holder.keep(m, [](void* p) { delete static_cast<M_RfScriptArtifact*>(p); });
+    return context->SetArgAddress(arg, m);
+}
+
+int setArg(asIScriptContext* context, asUINT arg, const RfCompileScriptsInfo & value, Holder& holder) {
+    M_RfCompileScriptsInfo* m = new M_RfCompileScriptsInfo();
+    fromC(value, *m);
+    holder.keep(m, [](void* p) { delete static_cast<M_RfCompileScriptsInfo*>(p); });
+    return context->SetArgAddress(arg, m);
+}
+
+int setArg(asIScriptContext* context, asUINT arg, const RfCodeEditorScriptInfo & value, Holder& holder) {
+    M_RfCodeEditorScriptInfo* m = new M_RfCodeEditorScriptInfo();
+    fromC(value, *m);
+    holder.keep(m, [](void* p) { delete static_cast<M_RfCodeEditorScriptInfo*>(p); });
+    return context->SetArgAddress(arg, m);
+}
+
+int setArg(asIScriptContext* context, asUINT arg, const RfWidgetProblem & value, Holder& holder) {
+    M_RfWidgetProblem* m = new M_RfWidgetProblem();
+    fromC(value, *m);
+    holder.keep(m, [](void* p) { delete static_cast<M_RfWidgetProblem*>(p); });
+    return context->SetArgAddress(arg, m);
+}
+
 int setArg(asIScriptContext* context, asUINT arg, const RfPluginLoadInfo & value, Holder& holder) {
     M_RfPluginLoadInfo* m = new M_RfPluginLoadInfo();
     fromC(value, *m);
@@ -9148,6 +9572,1371 @@ int setArg(asIScriptContext* context, asUINT arg, const RfStoreViewInfo & value,
     fromC(value, *m);
     holder.keep(m, [](void* p) { delete static_cast<M_RfStoreViewInfo*>(p); });
     return context->SetArgAddress(arg, m);
+}
+
+// ---- docs of the API, for editors ----
+
+namespace {
+struct DocEntry {
+    const char* key;
+    const char* doc;
+};
+const DocEntry kDocs[] = {
+    {"AccessBuilder", "Builds the accessibility nodes inside a native widget. Valid only during the access callback. [own: callback]"},
+    {"AccessBuilder::addAction", "An action the node begun last supports ('click', 'select'...)."},
+    {"AccessBuilder::begin", "Start an accessibility node inside the widget. Nodes begun before its rfAccessEnd are its children."},
+    {"AccessBuilder::end", "Finish the node begun last."},
+    {"AccessBuilder::setValue", "The value of the node begun last (a cell's text, a meter's level)."},
+    {"Action", "Something the user did that the app may act on (see the on-* properties)."},
+    {"Action::button", "The pointer button of press, release and click. RF_POINTER_BUTTON_SECONDARY is a right click (context menus)."},
+    {"Action::character", "RF_ACTION_KEY with RF_KEY_CHARACTER: the Unicode code point."},
+    {"Action::dx", "Offset from where the drag started (drag events), else 0."},
+    {"Action::eventName", "The event as text ('click', 'drag-start', or a widget's own: 'preview', 'close', 'cell-edit'). It tells apart the events that come as RF_ACTION_EMIT. Valid for the process lifetime."},
+    {"Action::key", "RF_ACTION_KEY: the key."},
+    {"Action::modifiers", "Modifier keys held (key and pointer actions)."},
+    {"Action::name", "The handler property's value, e.g. 'save'. Like every string of the action (eventName, a string payload) it is valid until the next rfInput or rfUpdate of the context; with a window: until the next rfPollEvents or rfRenderWindow, or the return of the frame callback of rfRun. Taking more actions does not end it."},
+    {"Action::node", "The node with the handler."},
+    {"Action::payload", "RF_ACTION_EMIT: what the widget sent along; RF_ACTION_DROP: the file paths, the text or the image name; else NULL typed. String data is valid as long as name."},
+    {"Action::target", "The deepest node under the pointer (the drop target for drag-end)."},
+    {"Action::vx", "Pan and swipe actions: the speed of the pointer in logical pixels per second (pan-end: when it went up), else 0."},
+    {"Action::x", "Pointer position, logical pixels."},
+    {"ActionEvent", "What triggered an RfAction."},
+    {"App", "A running app: the connection to the window system, the windows, the run loop and the desktop services. One per process, owned by the thread that made it (on macOS the main thread). [own: caller, destroy: rfDestroyApp]"},
+    {"App::openUrl", "Open a URL (http, https, mailto, file) in the app the user chose for it. RF_ERROR_INVALID_ARGUMENT for another scheme. A failure later comes as RF_APP_EVENT_REQUEST_FAILED."},
+    {"App::quit", "End rfRun after the current turn (and rfPollEvents then says the app should quit). Callable from any thread."},
+    {"App::showFileDialog", "Open the system's file dialog without waiting for it. The answer comes as RF_APP_EVENT_FILES_CHOSEN (or RF_APP_EVENT_REQUEST_FAILED) with the same request id."},
+    {"App::wake", "Make a waiting rfRun or rfPollEvents return soon. Callable from any thread (a worker that finished, a network answer)."},
+    {"AppCreateInfo", "Parameters for rfCreateApp."},
+    {"AppCreateInfo::apiVersion", "RF_MAKE_API_VERSION of the API the caller was written against."},
+    {"AppCreateInfo::id", "A reverse-DNS id like 'org.example.Notes': the Wayland app id, the X11 class, the single-instance name. Empty: 'renderfi'."},
+    {"AppCreateInfo::name", "The app's name: screen readers say it, notifications show it."},
+    {"AppCreateInfo::version", "The app's own version, as RF_MAKE_VERSION (for logs and the about box)."},
+    {"AppEvent", "Something that happened to the app or a window. Fields not used by the type are 0."},
+    {"AppEvent::accentColor", "Straight alpha 0xAARRGGBB; 0 when the system has none."},
+    {"AppEvent::request", "The id rfShowFileDialog or rfOpenUrl gave."},
+    {"AppEvent::text", "UTF-8, valid until the next rfNextAppEvent."},
+    {"AppEventType", "What an RfAppEvent says."},
+    {"ChildPlacement", "How a native widget draws a child it placed (rfChildrenPlaceWith, rfWidgetMoveChild)."},
+    {"ChildPlacement::get_transform", "A 4 x 4 matrix in the order of CSS matrix3d(). It works around the middle of the child's rectangle, like a CSS transform with the default transform-origin, and comes on top of the child's own CSS transform. A matrix that stays in the plane takes the 2D path. (16 values)"},
+    {"ChildPlacement::opacity", "0 to 1. It multiplies the child's own opacity. A child with opacity 0 is not drawn and does not get the pointer."},
+    {"ChildSpace", "How the placed children of a native widget are drawn together (rfChildrenSetSpace, rfWidgetSetChildSpace)."},
+    {"ChildSpace::originX", "Where the eye looks at, in local coordinates (with RF_CHILD_SPACE_ORIGIN_BIT)."},
+    {"ChildSpace::perspective", "CSS perspective for the placed children: the distance of the eye from the widget's plane in pixels. 0: no perspective."},
+    {"Children", "The child nodes of a native widget during the layout callback. Valid only until the callback returns. [own: callback]"},
+    {"Children::getCount", "How many child nodes the widget has."},
+    {"Children::getNode", "The child at an index, in tree order."},
+    {"Children::measure", "Like rfWidgetMeasureChild, by index."},
+    {"Children::place", "Put the border box of a child at a rectangle in the widget's local coordinates. The size given wins over the child's CSS size. A child that is not placed is hidden."},
+    {"Children::placeWith", "Like rfChildrenPlace, and draw the child through a transform with an opacity (a carousel, a card stack). Nothing is styled or laid out for it: the values go straight to painting and hit testing. Change them between layouts with rfWidgetMoveChild."},
+    {"Children::setSpace", "How the placed children are drawn together: a shared perspective, depth order, moving. It stays until it is set again."},
+    {"ClipboardContent", "What a native widget gives the clipboard (rfWidgetSetClipboard)."},
+    {"ClipboardContent::html", "A richer form as HTML (text/html next to the text), or NULL."},
+    {"ClipboardContent::text", "The plain text (UTF-8)."},
+    {"CodeDiagnostic", "A problem in the text: a squiggly line with a message on hover."},
+    {"CodeDiagnostic::source", "Who found it (shown before the message), or NULL."},
+    {"CodeEditorScriptInfo", "The script code a code editor shows, for rfCodeEditorAttachScript."},
+    {"CodeEditorScriptInfo::file", "Or a script file of a host: its extension picks the host (RfScriptHostInfo.extensions). The host gets the path as it is."},
+    {"CodeEditorScriptInfo::script", "A script section, or 0."},
+    {"CodeEvent", "One event of a code editor. Strings stay valid until the next rfCodeEditorNextEvent call."},
+    {"CodeEvent::line", "GUTTER_CLICK: the line."},
+    {"CodeEvent::offset", "The byte offset it is about (CHANGE: where the replaced range starts)."},
+    {"CodeEvent::removed", "CHANGE: bytes replaced."},
+    {"CodeEvent::start", "CHANGE: the replaced range, in the text before the change."},
+    {"CodeEvent::startUtf16", "CHANGE: the columns of start and end in UTF-16 code units (as language servers count)."},
+    {"CodeEvent::text", "CHANGE: the new text. COPY, CUT: the text for the clipboard."},
+    {"CodeEvent::trigger", "COMPLETION, SIGNATURE: the typed character (a code point), or 0."},
+    {"CodeEventType", "What the user did in a code editor (rfCodeEditorNextEvent)."},
+    {"CodeFoldRange", "Lines that can fold: the first stays visible, the rest up to the last hide."},
+    {"CodeMarker", "A gutter marker."},
+    {"CodeMarkerKind", "What a gutter marker shows."},
+    {"CodePosition", "A place in a code editor's text: line (from 0) and byte column."},
+    {"CodePosition::column", "Bytes from the line start (UTF-8)."},
+    {"CodeSeverity", "How bad a diagnostic is."},
+    {"CodeTextEdit", "Replace the bytes start..end of the text with new text."},
+    {"Command", "One change for rfApplyCommands. Zero it, set sType, then the fields its type uses."},
+    {"Command::index", "INSERT_CHILD: the position."},
+    {"Command::name", "CREATE_NODE: the type name. SET_PROPERTY: the property."},
+    {"Command::node", "The node the command changes (the parent for APPEND_CHILD and INSERT_CHILD)."},
+    {"Command::nodeRef", "Not 0: instead of `node`, the node made by the CREATE_NODE command at index nodeRef - 1 of this batch."},
+    {"Command::other", "APPEND_CHILD and INSERT_CHILD: the child."},
+    {"Command::otherRef", "Not 0: the same for `other`."},
+    {"Command::value", "SET_PROPERTY: the value. SET_STYLE: the CSS text, a STRING. String data is copied."},
+    {"CommandType", "What one RfCommand does."},
+    {"CompileScriptsInfo", "What rfCompileScripts builds ahead of time."},
+    {"CompileScriptsInfo::outputDirectory", "The folder the artifacts are written to, as KEY.rfsc files. The bundle tool packs them under rf-script-cache/ (SCRIPT_CACHE_FOLDER)."},
+    {"Context", "One UI runtime: node tree, type registry, fonts, renderer. Owned by the thread that created it. [own: caller, destroy: rfDestroyContext]"},
+    {"Context::acceptDrop", "After RF_INPUT_DROP_ENTER and RF_INPUT_DROP_MOVE: the MIME type that the node under the drag takes (its on-drop and drop-accept). Accept the platform's drag in it; RF_EMPTY means refuse. The text is valid until the next rfAcceptDrop call."},
+    {"Context::addSvg", "Register an SVG under a name for <svg src='name'/>."},
+    {"Context::appendChild", "Move `child` to the end of `parent`'s children."},
+    {"Context::applyCommands", "Make many changes with one call: for script hosts and bindings where each call costs (about a microsecond through ctypes). The commands are one transaction. On the owner thread they apply at once and in order; the first one that fails stops the batch, the ones before it stay applied, and rfGetLastError names its index. Off the owner thread they are queued (RF_QUEUED); inside an open transaction they join it. Bad commands (a wrong sType, type, reference or value) are refused before anything changes."},
+    {"Context::assetsPending", "How many asset files are still loading (from the network or decoding)."},
+    {"Context::beginOwnerReload", "Hot reload, step 1: every named registration of the owner (types, components, stylesheets, schemas, images, drawings, targets, meshes, timers) is marked old, and the owner becomes current. Run the new code: what it registers again under the same name is kept in place. A type registered again keeps its id, and its existing nodes keep their instances and get the new callbacks (and failed widgets get another try). Nodes are never marked: keep or destroy them yourself (find them again with rfGetNodeById)."},
+    {"Context::beginTransaction", "Group this thread's following changes; they apply together at rfCommitTransaction."},
+    {"Context::bind", "Bind a node property to a data path."},
+    {"Context::bindStoreQuery", "Show a live query in a context: a data list, a data grid or a tree view. Each rfUpdate (and each frame of a window) applies the query's changes to it, touching only the rows that changed. The view stops when the query is destroyed."},
+    {"Context::cancelTimer", "Stop the timer with this name. RF_EMPTY when there is none."},
+    {"Context::codeEditorApplyEdits", "Apply edits (byte ranges of the current text that do not overlap, such as a formatter's) as one undo step."},
+    {"Context::codeEditorAttachScript", "Let the script host of the code a code editor shows answer the editor's requests: the completion list, the doc beside it and on hover, and signature help come from its complete, hover and signature callbacks. rfCodeEditorNextEvent answers the requests before it gives the events to the app. A script of 0 and an empty file detach the editor. RF_EMPTY when no host takes the code."},
+    {"Context::codeEditorFold", "Fold (or unfold) the block that starts at a line. RF_EMPTY when nothing changed."},
+    {"Context::codeEditorGetLanguageServerStatus", "The state of the language server of a code editor in a few words, for a status bar (\"clangd: indexing 40%\"); empty when none. Valid until the next call of this function."},
+    {"Context::codeEditorGetText", "The whole text of a code editor. Valid until the next call of this function or a dump call."},
+    {"Context::codeEditorNextEvent", "Take the next event of a code editor, or RF_EMPTY. Call it when one of its on-* actions arrives."},
+    {"Context::codeEditorPaste", "Paste text at every caret (one line per caret when the counts match)."},
+    {"Context::codeEditorRegister", "Register the code-editor node type (syntax colors, many carets, folding, find, a minimap). Its properties: text, language, line-numbers, minimap, read-only, tab-size, use-tabs, multi-cursor-modifier, completion-triggers and the actions on-change, on-cursor, on-save, on-clipboard, on-find, on-request, on-gutter. The same as rf_widgets::code::register in Rust."},
+    {"Context::codeEditorSetDiagnostics", "Set the diagnostics of a code editor (they replace the ones before)."},
+    {"Context::codeEditorSetFoldRanges", "Ranges that can fold, from the app (a language server). They come before the language's own rule (brackets or indentation)."},
+    {"Context::codeEditorSetLanguage", "Color the text as a language: a name or file extension (rust, rs, glsl, tsx); empty for plain text."},
+    {"Context::codeEditorSetMarkers", "Set the gutter markers of a code editor (they replace the ones before)."},
+    {"Context::codeEditorSetText", "Give a code editor a new text (undo, folds and diagnostics start over)."},
+    {"Context::codeEditorStartLanguageServer", "Give the file of a code editor to the language server of its language (started if needed): diagnostics, completion, hover, signature help, definitions in the same file and semantic colors then come from it. path is the file on disk; its extension picks the language. Events the app takes with rfCodeEditorNextEvent go to the server too, and rfUpdate applies its answers. RF_EMPTY when no server takes the language (or its program is not found)."},
+    {"Context::codeEditorStopLanguageServer", "The language server forgets the file of this code editor (the server keeps running for other files). RF_EMPTY when no server had it."},
+    {"Context::commitTransaction", "Apply (owner thread) or queue (other threads) the changes since rfBeginTransaction."},
+    {"Context::compileScripts", "Build the script sections of every markup file of the assets (rfSetAssetDirectory) ahead of time, with the registered hosts whose compile stage gives bytes, and write the artifacts to a folder: what `rf-bundle pack --compile-scripts` runs for a release build. An app that loads the bundle starts them from there and compiles nothing. pCount gets the number of files written. RF_ERROR_PARSE when a section does not build (rfNextDiagnostic says where); the others are written."},
+    {"Context::createMesh", "Keep a mesh under a name for the draws of rfSetTargetScene. The same name again replaces it (scenes set before keep the old one). The data is copied."},
+    {"Context::createNode", "Make a node of a registered type (a built-in one or one made with rfRegisterType before this call, on any thread), with its parent, id, classes, CSS, text and properties, in one call. The handle is valid immediately, even when queued. Everything is checked first, so a bad type, parent, declaration or property makes no node at all (RF_ERROR_UNKNOWN_TYPE, RF_ERROR_INVALID_HANDLE or RF_ERROR_INVALID_ARGUMENT, and rfGetLastError names the part). Off the owner thread the node is queued like every other change and the parent is only checked at the frame."},
+    {"Context::createOwner", "Make an owner (a plugin, a script file). It is not current yet: see rfSetCurrentOwner."},
+    {"Context::createTarget", "Make <image src='name'/> show a render target: a texture of width x height device pixels that the renderer fills (rfRenderNodeToTarget; a GPU backend can also fill it with a 3D scene or app code). An existing target gets the new size and loses its content."},
+    {"Context::dataGridGetCell", "Read a cell. String data is valid until the next rfDataGridGetCell."},
+    {"Context::dataGridGetDataRow", "The index in the rows given to rfDataGridSetData of a grid row (sorting moves rows)."},
+    {"Context::dataGridGetSelection", "The active cell and the selected blocks (the current one last). Two-call idiom for the blocks: pass NULL to get the count, then an array."},
+    {"Context::dataGridNextEvent", "Take the oldest thing the user did in a data grid, or RF_EMPTY. Read them when an action of the grid arrives (its on-change, on-select, on-sort, on-clipboard, on-column or on-toggle)."},
+    {"Context::dataGridPaste", "Paste text (TSV, as from a spreadsheet) at the active cell, the answer to RF_GRID_EVENT_PASTE. Each changed cell sends RF_GRID_EVENT_CHANGE."},
+    {"Context::dataGridSetCell", "Set a cell from code, as the user would: an RF_GRID_EVENT_CHANGE follows (with the on-change action), so undo and redo can use it. RF_ERROR_INVALID_ARGUMENT when the cell does not exist or the value does not fit."},
+    {"Context::dataGridSetColumnTemplate", "Show a column of a data-grid with template cells: every cell in view is a real node of a type (a markup component from rfLoadComponents, or a widget such as checkbox or progress) whose props come from the row, written as 'name:col(0) done:col(2) progress:value index:row label:'Done'' (col(N): a column of the row; value: the column's own cell; row: the row number; quoted text or a number: always that value). Only the rows in view have nodes; scrolling reuses them. A change the user makes in a cell goes back to the column the prop is bound to, with the grid's on-change action. An empty type uses the markup inside the grid's <grid-template column=N> child; a NULL type shows the column as its own kind again. Needs rfEnableWidgets. The same as rf_widgets::datagrid::set_column_template in Rust. RF_ERROR_PARSE when the props cannot be read."},
+    {"Context::dataGridSetData", "Show columns and rows in a data-grid, kept in memory by the grid (it sorts and edits them itself). Each RfRow has one field per column, found by the column's key; a missing field is an empty cell. Values: STRING is text (CHOICE too), FLOAT or INT a number, BOOL a check box, COLOR a color, NULL empty. Calling it again replaces everything. Needs rfEnableWidgets."},
+    {"Context::destroyMesh", "Forget a mesh. Scenes set before keep it until they are replaced. RF_EMPTY when there is no mesh of that name."},
+    {"Context::destroyNode", "Destroy a node and its subtree."},
+    {"Context::destroyOwner", "Remove everything the owner registered: its nodes are destroyed (with their children); the nodes of its types and components are destroyed, and the types stay known but draw nothing and get no callbacks until they are registered again; its stylesheets, property schemas, images, drawings, render targets, meshes and timers are removed. If it was current, the app (0) is current again. The handle becomes invalid."},
+    {"Context::destroyTarget", "Forget a render target; its image nodes show nothing. RF_ERROR_INVALID_ARGUMENT when there is no such target."},
+    {"Context::detachNode", "Remove a node from its parent (it stays alive)."},
+    {"Context::dismissToast", "Close a toast now."},
+    {"Context::dockActivatePanel", "Bring a panel's tab to the front."},
+    {"Context::dockAttach", "Make a <dock> node (dock-split, dock-area, dock-panel from markup) a live dock: tab strips, handles, dragging tabs to other places, resizing, maximizing. Its own actions are handled inside rfInput and windows and never come from rfNextAction. Attaching again does nothing. Needs rfEnableWidgets."},
+    {"Context::dockMovePanel", "Move a dock-panel to an area: as a new tab, or into a new area on one side. The node moves, so what is inside keeps its state. A new dock-panel node that is not in the dock yet is added this way (a plugin's panel)."},
+    {"Context::dockRemovePanel", "Take a panel out of its dock. The node stays alive and detached: destroy it, or add it again later with rfDockMovePanel. An owner that is destroyed does this for its panels."},
+    {"Context::dockRestoreLayout", "Put the panels back as a saved layout says. RF_ERROR_PARSE when the text is not a layout (rfGetLastError says why)."},
+    {"Context::dockSaveLayout", "The layout of a dock as text (areas, sizes, which panel is where, by panel id or title), for rfDockRestoreLayout. The text is valid until the next rfDockSaveLayout."},
+    {"Context::dockToggleMaximize", "Let the area of a node fill the whole dock, or give it back its place."},
+    {"Context::dumpAccessibility", "The accessibility tree as text (role, name, value, bounds, state, actions). Valid until the next dump call."},
+    {"Context::dumpRegions", "The parts inside a native widget as text, one line per part: kind#id \"label\" [x y w h] :states, children indented, in window coordinates. Built now (the inspect callback runs). RF_EMPTY for a node without parts. Valid until the next dump call."},
+    {"Context::dumpTree", "The laid-out tree as text (one line per node: type, id, classes, rect, properties). Valid until the next dump call."},
+    {"Context::enableWidgets", "Turn on rf-widgets for a context: the node types (button, select, slider, checkbox, menus, tree-view, property-grid, dialogs, the dock, the code-editor and more; with the feature node-graph also node-graph, graph-node, node-port, graph-edge and the other types of rf-nodegraph, with their look and their editing), their look (the default skin, as Rust apps get it: the stylesheets 'widgets' and 'widgets-skin' with the theme colors, the dock's tabs, handles and drag preview) and their input handling in rfInput, rfUpdate and windows. Their actions come from rfNextAction. Call it once, before loading markup that uses them and before the app's own stylesheets (so the app's rules win); a second call does nothing. rfSetSkin picks another skin."},
+    {"Context::endOwnerReload", "Hot reload, step 2: remove what is still marked old (the new code did not register it again), as rfDestroyOwner would. The app (0) is current again."},
+    {"Context::enumerateComponents", "The types defined by markup components. Two-call idiom: pass NULL to get the count, then an array. Names, props and events come from rfGetTypeInfo."},
+    {"Context::enumeratePlugins", "The plugins that are loaded, in the order they were loaded. Two-call idiom: pass NULL to get the count, then an array."},
+    {"Context::enumerateScripts", "The script sections, in the order they were loaded. Two-call idiom: pass NULL to get the count, then an array."},
+    {"Context::enumerateTypes", "Two-call idiom: pass NULL to get the count, then an array."},
+    {"Context::fetch", "Start an HTTP request (like fetch in a browser). Its events go to callback and, with an actionName, come as RF_ACTION_NET actions; the last one is RF_FETCH_EVENT_DONE. A failure to start comes as that event too (rfFetch itself fails only for bad arguments). Cookies are kept per context."},
+    {"Context::fetchCancel", "Stop a request: it ends with RF_NET_ERROR_CANCELLED (a finished one stays as it is)."},
+    {"Context::fetchGetBody", "The body of a finished response (gzip and deflate are decoded). Empty before DONE and with RF_FETCH_STREAM_BIT. Valid until rfFetchRelease."},
+    {"Context::fetchGetData", "RF_FETCH_STREAM_BIT: the body as it comes. With a callback: the piece of the last RF_FETCH_EVENT_DATA, valid until the next event. Without one: every piece since the last call (the call takes them), valid until the next call."},
+    {"Context::fetchGetHeader", "A header of the response: the first one with this name (in any case). RF_EMPTY when there is none (or no head yet). Valid until the next call of this function."},
+    {"Context::fetchGetState", "Where a request is now: type is DONE once it ended."},
+    {"Context::fetchRelease", "Forget a request: it is cancelled when it runs, its response is freed and freeData is called. The handle becomes invalid."},
+    {"Context::findType", "Look a type up by name."},
+    {"Context::finishTransitions", "End the CSS transitions of a node now (like finish() of Web Animations). The changes made before the node is styled again start no transition: the node shows its new values at once. Later changes use the transitions again. For a value that code sets from a layout, where the first value is a place and not a move (an indicator put over the chosen tab). The same as Ui::finish_transitions in Rust."},
+    {"Context::focus", "Give a node the keyboard focus (an input starts editing with its text selected). Node 0 clears the focus."},
+    {"Context::getAtomName", "The string of an atom; the pointer is valid for the context's lifetime."},
+    {"Context::getChildCount", "How many children a node has."},
+    {"Context::getChildren", "The children of a node in order. Two-call idiom: pass NULL to get the count, then an array."},
+    {"Context::getComputedValue", "The value a property has at a node after the last rfUpdate: set on the node, else from the stylesheets, else inherited, else the default. Colors and opacity are the values painted, so a running transition shows its current step. RF_EMPTY when the node is not laid out. String data is valid until the next rfGetComputedValue call."},
+    {"Context::getDocument", "The container of the sandboxed document a node is in. RF_EMPTY (and a null node) for the app's own nodes. Script hosts ask this before they run anything for a node."},
+    {"Context::getEventInfo", "Event `index` (0..eventCount of RfTypeInfo) of a type, base type events first."},
+    {"Context::getFirstChild", "The first child of a node. Node 0 and RF_EMPTY when it has none."},
+    {"Context::getImageStats", "Counters of the image cache: bytes of decoded pixels held now and at most, decodes finished, pictures dropped. Any pointer may be NULL."},
+    {"Context::getImeArea", "The caret of the edited text field, or the area the focused native widget gave with rfWidgetSetImeArea (window coordinates, logical px), for the IME candidate window. RF_EMPTY when there is none."},
+    {"Context::getLastChild", "The last child of a node. Node 0 and RF_EMPTY when it has none."},
+    {"Context::getLastError", "The message of the last failed call on this thread, for every error code. It says what was wrong, names the value (the node, the type, the property, the argument) and says what is allowed or what to do: 'type 'slider' has no property 'valeu'; did you mean 'value'?'. RF_ERROR_PARSE has 'line:col: message' lines. A call that fails always replaces the text; a call that succeeds leaves it. Valid until the next failing call on this thread."},
+    {"Context::getLayout", "Border box of a node in viewport coordinates, from the last rfUpdate."},
+    {"Context::getMode", "How the app runs: release, debug or editor. At the start it is the environment variable RF_MODE (release, debug or editor), else debug in a debug build of the library and release in a release build."},
+    {"Context::getMotionValue", "The value of a channel of a node now, and whether a motion still moves it. A node without motions has 0 offsets and turn, and scale and opacity 1."},
+    {"Context::getNextSibling", "The node after this one in its parent's children. Node 0 and RF_EMPTY for the last child or a node without a parent."},
+    {"Context::getNodeBox", "The border box, content box and scroll size of a node from the last rfUpdate. RF_EMPTY when the node is not laid out (detached, display: none, or no rfUpdate since it was made)."},
+    {"Context::getNodeById", "The node whose id property is `id` (markup: id='save'). Node 0 and RF_EMPTY when there is none."},
+    {"Context::getNodeType", "The type of a node (rfGetTypeInfo tells its name and properties)."},
+    {"Context::getParent", "The parent of a node. Node 0 and RF_EMPTY for a root or a detached node."},
+    {"Context::getPreviousSibling", "The node before this one in its parent's children. Node 0 and RF_EMPTY for the first child or a node without a parent."},
+    {"Context::getProperty", "Read a property (the default when unset). String data is valid until the node changes."},
+    {"Context::getPropertyInfo", "Property `index` (0..propertyCount) of a type, base type properties first."},
+    {"Context::getRoot", "The root node (rfSetRoot). Node 0 and RF_EMPTY when there is none."},
+    {"Context::getSchemaJson", "The full API + reflection schema as JSON (docs/api.json), valid for the process lifetime."},
+    {"Context::getScriptDiagnostics", "The problems of a section since its last load or reload, with places in the section's text (what an editor that shows the text marks in its gutter). Two-call idiom: pass NULL to get the count, then an array."},
+    {"Context::getScriptInfo", "A script section: its type, text, place in its file, component or document, owner. RF_ERROR_INVALID_HANDLE when it is gone."},
+    {"Context::getText", "The text a text node, span or text field shows: its text-key translated (else its text), with the placeholders filled in. Empty for other nodes. Valid until the next rfGetText or rfGetTextContent call."},
+    {"Context::getTextContent", "All the text shown inside a node: its own and its descendants', in tree order, translated, joined by spaces, without the hidden (display: none) parts and without the text of text fields (rfGetText reads that). What tests and screen readers read. Valid until the next rfGetText or rfGetTextContent call."},
+    {"Context::hitTest", "The deepest node at a point of the viewport that takes pointer input: what a click there hits, from the last rfUpdate. Node 0 and RF_EMPTY over nothing."},
+    {"Context::input", "Feed an input event. Actions it triggers are read with rfNextAction."},
+    {"Context::insertChild", "Move `child` to position `index` among `parent`'s children (a large index appends)."},
+    {"Context::installTools", "Put the developer tools into a context, as add-ins of its UI: the profiler, the inspector, the layout editor and the inspection protocol. Nothing else is needed: the windows that show the context (rfRun, rfPollEvents, rfRenderWindow) give them their keys, turns and pictures, and open their own windows. Installing again replaces them. RF_TOOLS=1, RF_MODE=debug or RF_MODE=editor in the environment installs them in every window's context without this call. See docs/guide/inspecting.md."},
+    {"Context::intern", "Intern a UTF-8 string. Returns 0 on invalid arguments."},
+    {"Context::languageServerConfigure", "Set up the language servers of the context: the built-in servers (each used only when its program is on PATH), then the file at configPath (TOML-like, see the guide's Language servers section; may set commands), then the workspace's .lsp.toml (may not set commands). workspace is the opened folder: servers start in it. Servers already running stop. RF_ERROR_IO when configPath cannot be read; a file with mistakes still applies its good lines and returns RF_ERROR_INVALID_ARGUMENT (rfGetLastError says where)."},
+    {"Context::loadComponents", "Define the markup components in source: one or more <component name=... props=... actions=...> elements with their templates. Each becomes a node type that markup and rfCreateNode use by name; its props are properties (rfSetProperty, rfGetProperty, reflection) and its actions are events. Defining a name again replaces it, and its instances are made again in place. A <component base=...> on a type from rfRegisterType with an RfNativeWidgetInfo is a native widget with a template."},
+    {"Context::loadComponentsFile", "Like rfLoadComponents, from an asset file. A file from a folder is watched: when it changes, its components are defined again. A URL loads without blocking. RF_ERROR_IO when the file is missing."},
+    {"Context::loadDocument", "Load a document that is not trusted (markup from a server, a user or a plugin) into a container node, in a sandbox: it draws and takes the pointer only inside the container's box, builds only allowed elements, loads files only as its policy says, sends only listed actions, and stays under its limits. What was in the container before is destroyed. RF_ERROR_PARSE when the markup has errors, is over a limit, or the bundle is broken or not signed as asked (rfGetLastError says why; the container is then empty). See docs/security.md."},
+    {"Context::loadImage", "Decode an image file in memory (PNG, APNG, JPEG, GIF, WebP, TIFF, BMP, ICO, TGA, QOI, PSD, HDR, DDS) and show it in <image src='name'/>; animated files play. On failure the image is unchanged and RF_ERROR_PARSE is returned; rfGetLastError has the reason."},
+    {"Context::loadLanguageFile", "Like rfSetLanguageText, from an asset file. RF_ERROR_IO when the file is missing."},
+    {"Context::loadMarkup", "Build markup into a new detached node tree. Its <style> blocks become a stylesheet."},
+    {"Context::loadMarkupFile", "Like rfLoadMarkup, from an asset file (with its <link> and <include> files). RF_ERROR_IO when the file is missing."},
+    {"Context::loadPlugins", "Load the plugins of a folder or of one manifest: read each manifest, open its library, look up rf_plugin_<name>_install and call it with a new owner current. A plugin that fails is skipped with an error diagnostic (rfNextDiagnostic) that names the manifest; the others load. A plugin whose name is loaded already is skipped. A library is never closed (see rfUnloadPlugin). RF_ERROR_IO when the path is not there; RF_ERROR_FEATURE_NOT_PRESENT on a system that cannot load libraries (the web)."},
+    {"Context::markTargetDirty", "The picture of an app renderer changed: call it again in the next frame that shows the target. Does nothing without a GPU window."},
+    {"Context::nextAction", "Take the next queued action, or RF_EMPTY."},
+    {"Context::nextDiagnostic", "Take the oldest diagnostic, or RF_EMPTY when there is none."},
+    {"Context::nodeGraphConvertPoint", "Convert a point between a node-graph and the window (pInfo->space). Scrolling and CSS transforms around the graph are taken into account. Use it to add a node where the pointer is, or to put something of the app over a node. RF_EMPTY when the node-graph has no layout yet (call rfUpdate first); RF_ERROR_INVALID_HANDLE when the node is not a node-graph."},
+    {"Context::nodeGraphGetView", "The pan and zoom of a node-graph node. RF_ERROR_INVALID_HANDLE when the node is not a node-graph."},
+    {"Context::nodeGraphSetView", "Change the view of a node-graph node: set its pan and zoom, or fit it to the graph (pInfo->mode). Nothing is laid out for it. Call it after an rfUpdate: the widget must know its size to fit. The pan-x, pan-y and zoom properties follow, and the action 'graph.view' comes from rfNextAction. RF_ERROR_INVALID_HANDLE when the node is not a node-graph; RF_ERROR_INVALID_ARGUMENT for a wrong sType or an unknown mode. Needs rfEnableWidgets. The same as rf_nodegraph::set_view in Rust."},
+    {"Context::openMenu", "Open a context-menu node at a point (logical pixels, in the window). Its items send their on-click actions as usual."},
+    {"Context::propertyGridNextEvent", "Take the oldest event of a property grid, or RF_EMPTY. Read them after the grid's on-change action (its eventName says which kind: 'preview', 'change', 'browse', 'copy', 'paste')."},
+    {"Context::propertyGridPaste", "Answer a PASTE event: the clipboard text becomes the field's value if it fits (then a CHANGE event with commit follows). RF_EMPTY when the text does not fit the field."},
+    {"Context::propertyGridSetValues", "Show the value of a field: one value per selected object. Values that differ show as mixed ('—'), and an edit gives all of them the new value. No values: the field shows no value. Values are BOOL, INT, FLOAT, COLOR or STRING to fit the kind; vectors are EDGES."},
+    {"Context::querySelector", "The first node, in tree order, that matches a CSS selector list ('.row > text, #save'). With a scope node only its descendants are searched; scope 0 searches the tree from the root, the root included. State pseudo-classes (:hover, :focus, :checked) see the current input state. Node 0 and RF_EMPTY when nothing matches; RF_ERROR_PARSE for a bad selector."},
+    {"Context::querySelectorAll", "All nodes that match a CSS selector list, in tree order (scope as in rfQuerySelector). Two-call idiom; each call matches again, so pass a large array to match once."},
+    {"Context::redo", "Do the step taken back last again. RF_EMPTY when there is nothing to redo."},
+    {"Context::registerType", "Register a node type that markup can use by name (a widget). Its events come back as actions from rfInput, named by its on-* defaults. With an RfNativeWidgetInfo in pNext the type is a native widget. Registering a native type again (hot reload) gives its instances the new callbacks and userData for every later callback, also destroy: the old code may be unloaded then. A base type that derives from this type (a cycle) is refused with RF_ERROR_INVALID_ARGUMENT."},
+    {"Context::registerWidget", "Register a script class of the calling module as the node type info.name (a native widget). Its methods are the callbacks (see NativeWidget); an optional `void create(Widget@)` runs for each new node. Registering the same name again (a hot reload) moves the existing nodes to the new class and keeps their fields."},
+    {"Context::reloadPlugin", "Hot reload a plugin: open its library file again (a plugin that is linked into the app: the same code) and call install with reload set, between rfBeginOwnerReload and rfEndOwnerReload. What install registers again stays in place, with the new code; the rest goes. The file is opened from a copy, so the new build runs; the old library stays loaded until the process ends. When the new library cannot be opened or install fails, the old code stays and the error is returned. RF_ERROR_INVALID_ARGUMENT when no plugin has that name."},
+    {"Context::reloadScript", "Give a script section a new text and reload it now (the host's reload callback, or load when it never built): what a code editor calls when the user stops typing. The markup file is not changed. RF_ERROR_PARSE when the host refuses the text: the old code keeps running and rfGetScriptDiagnostics says why."},
+    {"Context::renderNodeToTarget", "Draw a node and its subtree into a render target before the next frame (thumbnails, cached panels), with the node's top left corner at the target's. Uses the layout of the last rfUpdate."},
+    {"Context::renderToImage", "Update and render the root headlessly (CPU backend) into an image file (pInfo->path) or into memory (an empty path: the bytes come back in ppData and pSize, valid until the next rfRenderToImage or until the context is destroyed). RF_ERROR_INVALID_ARGUMENT for a bad size, scale or node, or memory output without ppData and pSize; RF_ERROR_FEATURE_NOT_PRESENT when no encoder writes the format (an unknown extension, or a format left out of this build); RF_ERROR_IO when the file cannot be written. rfGetLastError says why."},
+    {"Context::reportDiagnostic", "Add a diagnostic to the context's list (a script host reports a script error with file and line). Allowed inside callbacks. The list keeps the last 256; older ones are dropped."},
+    {"Context::reportScriptDiagnostic", "For hosts: report a problem of a script section (a compiler error in load or reload, an error while it runs). It is kept with the section (rfGetScriptDiagnostics; a load or reload starts the list again), and added to the context's diagnostics (rfNextDiagnostic) with the file and the line in the file: for a script inside markup the line of the .rfml file. Allowed inside callbacks."},
+    {"Context::resizeTarget", "Give a render target a new size in device pixels (its content is lost; the same size does nothing). RF_ERROR_INVALID_ARGUMENT when there is no such target."},
+    {"Context::scrollIntoView", "Scroll every scroll container around a node so that the node shows, aligned as asked (scroll-padding is left free). The same as Ui::scroll_into_view in Rust."},
+    {"Context::scrollTo", "Scroll a scroll container (overflow: scroll) to an offset, gliding or jumping. The same as Ui::scroll_to in Rust. Needs a layout: call it after the first rfUpdate. RF_ERROR_INVALID_ARGUMENT when the node is not a scroll container."},
+    {"Context::setAssetBundle", "Read files (markup, CSS, languages, SVGs, images, fonts) from an .rfb archive made with 'rf-bundle pack'. The bytes are copied. <link>, <include>, @import, image and svg src, and the rf*File functions read from it. RF_ERROR_PARSE when the archive is broken."},
+    {"Context::setAssetBundleSigned", "Like rfSetAssetBundle, but only for an archive signed with the secret key of pPublicKey ('rf-bundle sign', scripts/sign_bundle.sh). Nothing of the archive is read before its Ed25519 signature is checked. The RF_ASSETS_DIR environment variable is not used here: a signed app does not take its files from a folder. RF_ERROR_PARSE when the archive is not signed, changed or broken."},
+    {"Context::setAssetDirectory", "Read files from a folder on disk instead (development). Changed files reload live at rfUpdate (stylesheets, languages, SVGs, images; markup loaded with rfLoadMarkupFile is rebuilt). The RF_ASSETS_DIR environment variable, when set, wins over rfSetAssetBundle."},
+    {"Context::setClipboardKeys", "On by default: copy, cut and paste in text fields, rich text and the code editor work by themselves, with the keys of the platform (Cmd+C, X, V on macOS; Ctrl+C, X, V, Ctrl+Insert, Shift+Insert and Shift+Delete on Windows and Linux) and through the window's clipboard in the rfRun loop. Off: the UI leaves these keys to the app, which handles them with rfSetClipboardText and rfRequestClipboardText."},
+    {"Context::setCurrentOwner", "From now on, what is registered on the owner thread belongs to owner (0: the app). Allowed inside callbacks, so a host can set the owner around each call into a plugin. Calls from other threads are never counted."},
+    {"Context::setData", "Set a data value; every property bound to the path ({path} in markup) updates."},
+    {"Context::setDebugOverlay", "Outline and label the hovered node (type, id, classes, size)."},
+    {"Context::setDrawerOpen", "Open or close a drawer node (a panel that slides in from an edge) now, as setting its open property does at the next update: the focus moves at once, and its on-open action, or its on-close action with the payload 'app', follows. RF_ERROR_INVALID_ARGUMENT when the node is not a drawer."},
+    {"Context::setDrawing", "Set or replace the drawing shown by <canvas src='name'/> (curves, graphs, waveforms). Repaint only, no relayout."},
+    {"Context::setImage", "Set or update the pixels of <image src='name'/> (premultiplied 0xAARRGGBB, rows top to bottom). Same size = repaint only."},
+    {"Context::setImageBudget", "The most bytes of decoded pixels the image cache keeps (128 MiB by default). Over it, pictures off screen the longest are dropped and decoded again when they come back."},
+    {"Context::setLanguageText", "Use a language table given as 'key = value' lines for text-key properties."},
+    {"Context::setList", "Replace a data list; every <repeat each={path}> updates by key (kept rows keep their nodes)."},
+    {"Context::setMode", "Set the mode. Call it before loading markup: debug-only and editor-only elements are left out while loading. Styles in '@media (renderfi-mode: ...)' blocks follow at once."},
+    {"Context::setMotion", "Move one value of a node (its x or y offset, scale, turn or opacity) by a spring, a decay or a snap, or set it now. It is drawn on top of the node's CSS transform and opacity, without style or layout work, and moves the hit area too. A new motion of the same value replaces the running one and keeps its speed when velocity is 0 and the kind is SPRING. The same as Ui::set_motion in Rust."},
+    {"Context::setNodesDestroyedCallback", "Set the one destroy callback of the context; a second call replaces it, NULL removes it."},
+    {"Context::setOwnerBudget", "A time budget for each callback into the owner's native widget types. A callback that takes longer adds a warning diagnostic. 0 (the default) measures nothing. It reports, it does not stop the callback: native code cannot be stopped from outside; a script host stops runaway scripts itself."},
+    {"Context::setPointerCapture", "Send the pointer's moves, its release and the click to this node until the button goes up, wherever the pointer is (like setPointerCapture on the web). The null node ends the capture. A capture ends by itself when the button goes up or the system takes the pointer."},
+    {"Context::setPreferredColorScheme", "Choose the color scheme of '@media (prefers-color-scheme: ...)' rules: light or dark whatever the system says, or the system's again. The rules follow at once. (rfSetSkinScheme picks the side of a widget skin.)"},
+    {"Context::setProperties", "Set many properties of one node with one call, as one transaction. On the owner thread every value is checked first: when one is bad (RF_ERROR_UNKNOWN_PROPERTY, RF_ERROR_TYPE_MISMATCH, RF_ERROR_INVALID_ARGUMENT; rfGetLastError names its index), nothing changes. From another thread the changes are queued."},
+    {"Context::setProperty", "Set a property. A NULL-typed value resets it to the default."},
+    {"Context::setPropertySchema", "Keep a property schema under a name: what an app object's properties are (categories with typed fields). A property grid widget shows it (<property-grid schema='name'/>) and follows when the name gets another schema. The same as Ui::set_schema in Rust."},
+    {"Context::setRegionProperty", "Change a property of a part inside a native widget, as a tool does: path is kind:id pieces joined by '/'. The value is brought to the property's type first (the text '1.5' for a number). Only editable properties change; the widget's setRegion callback gets the change. rfGetLastError says why it failed."},
+    {"Context::setRoot", "The node laid out and rendered as the window content."},
+    {"Context::setScriptCacheDirectory", "Keep the artifacts of script hosts with a compile stage in this folder too (made when the first one is written), so that the next start of the app takes them from there and compiles nothing. Empty: in memory only."},
+    {"Context::setSkin", "Use a built-in skin. Only the stylesheet 'widgets-skin' changes (in place, so the app's later stylesheets still win); the nodes stay. Needs rfEnableWidgets."},
+    {"Context::setSkinCss", "Use a skin given as CSS text (the stylesheet 'widgets-skin'). A sheet that does not parse changes nothing: RF_ERROR_PARSE, and rfGetLastError has the problems. Needs rfEnableWidgets."},
+    {"Context::setSkinScheme", "Show the dark or the light side of the skin: the class 'dark' or 'light' on the root node. Call it after rfSetRoot (and again after a new root). RF_EMPTY when there is no root yet."},
+    {"Context::setStyle", "Set CSS declarations on a node, like the style attribute of HTML: 'color: red; padding: 8px 16px'. The text is read once. Shorthands (padding, margin, flex, border, inset...) set their longhands, and a later declaration wins. The declarations beat stylesheet rules. var() is for stylesheets: it is not read here. All or nothing: when a declaration is bad, RF_ERROR_INVALID_ARGUMENT comes back, rfGetLastError names it, and the node does not change."},
+    {"Context::setStylesheet", "Add or replace a named stylesheet (replacing keeps its cascade position: themes)."},
+    {"Context::setStylesheetFile", "Like rfSetStylesheet, from an asset file (with its @import files). RF_ERROR_IO when the file is missing; CSS errors become warnings."},
+    {"Context::setSubpixelOrder", "Tell the UI how the screen's color stripes are laid out. With a known order, font-smooth: auto draws LCD (subpixel) text. The window layer of the host knows it (Wayland wl_output.subpixel, X11 Xft.rgba)."},
+    {"Context::setTargetScene", "Fill the render target with a 3D scene. When a window drawn by the GPU shows the context, the GPU draws it (into the target, before the frame that shows it); otherwise the CPU draws the same picture now, into pixels under the target's name. Without the CPU renderer (RF_FEATURE_CPU_RENDERER_BIT) that case returns RF_ERROR_FEATURE_NOT_PRESENT. Call it again when anything in the scene changes."},
+    {"Context::setTextContrast", "How much light text is strengthened and the stems of small text are widened: 0 (plain coverage) to 1. The default is 0.5."},
+    {"Context::setTimer", "Start a timer: after intervalMs an RF_ACTION_TIMER action with this name comes from rfNextAction (rfUpdate queues it; rfRun wakes up for it). repeat: again every intervalMs until rfCancelTimer. A timer with the same name is replaced."},
+    {"Context::showToast", "Show a short notice in the corner of the window. It goes away after timeoutMs (0: when the user closes it). With actionLabel, it has a button that sends an action named actionName."},
+    {"Context::socketClose", "Close a socket: a WebSocket sends a close frame (code 1000, or 3000 to 4999; reason at most 123 bytes) and RF_SOCKET_EVENT_CLOSE follows when the server answered; an event source stops at once."},
+    {"Context::socketGetData", "The bytes of the socket's last RF_SOCKET_EVENT_BINARY. Valid until its next event."},
+    {"Context::socketGetState", "Where a socket is."},
+    {"Context::socketNextEvent", "Take the next event of a socket that has no callback. RF_EMPTY when there is none."},
+    {"Context::socketOpen", "Open a WebSocket or an event stream. It connects in the background: RF_SOCKET_EVENT_OPEN or ERROR follows. Messages sent before it is open wait. Without a callback read the events with rfSocketNextEvent."},
+    {"Context::socketPing", "Send a WebSocket ping (at most 125 bytes); RF_SOCKET_EVENT_PONG answers. Where the OS stack cannot send pings (WinHTTP, the web) an RF_SOCKET_EVENT_ERROR follows."},
+    {"Context::socketRelease", "Forget a socket: it is closed (code 1001, going away) when it is open, and freeData is called. The handle becomes invalid."},
+    {"Context::socketSend", "Send a WebSocket message: text (UTF-8) or binary. It is queued and sent by a worker thread. RF_ERROR_INVALID_ARGUMENT for an event source or text that is not UTF-8; RF_EMPTY when the socket is closed."},
+    {"Context::storageClear", "Remove every key."},
+    {"Context::storageGetCount", "How many keys the store has."},
+    {"Context::storageGetItem", "The value of a key. RF_EMPTY when the key is not there. Valid until the next call of this function. RF_ERROR_INVALID_ARGUMENT before rfStorageOpen."},
+    {"Context::storageGetKey", "The key at an index (0 to the count less one, in sorted order natively). RF_EMPTY past the end. Valid until the next call of this function."},
+    {"Context::storageOpen", "Open the key/value store of the app (like localStorage): a file in the app's settings folder, or the page's localStorage on the web. Other rfStorage calls of the context use it. RF_ERROR_IO when the file cannot be read."},
+    {"Context::storageRemoveItem", "Remove a key. RF_EMPTY when it was not there."},
+    {"Context::storageSetItem", "Store a value (the file is written at once). RF_ERROR_IO when it cannot be written or the store would hold more than 5 MiB."},
+    {"Context::treeAddItem", "Add an item to the model of a tree-view, as the last child of parent (0xFFFFFFFF: a root). The view follows at the next update."},
+    {"Context::treeApplyMove", "Do the move of the last RF_TREE_EVENT_MOVE. RF_ERROR_INVALID_ARGUMENT when there is none or it is not possible (into one of the moved items)."},
+    {"Context::treeClear", "Give a tree-view an empty model with toggleCount toggle icons at the right of every row (the eye and the lock first, as in Toggle::visible and Toggle::lock). Needs rfEnableWidgets. The same as Widgets::set_tree_model in Rust."},
+    {"Context::treeGetEvent", "What the tree-view's last action was about (call it while handling the action)."},
+    {"Context::treeGetMovedItems", "The items of the last RF_TREE_EVENT_MOVE, in tree order. Two-call idiom."},
+    {"Context::treeGetSelection", "The selected items in tree order. Two-call idiom: pass NULL to get the count, then an array."},
+    {"Context::treeRemoveItem", "Remove an item of a tree-view and everything inside it."},
+    {"Context::treeSetItem", "Set a value of an item: 'label', 'icon' (an svg name), 'kind' (its row template), 'expanded' (it slides open or shut), 'lazy' (its children come later; set it false when they came), 'selected', 'active', 'data' (an int of yours), 'toggle0'..'toggle31' (a toggle flag); any other name is a field for the {item.name} bindings of row templates."},
+    {"Context::treeSetSort", "Sort the items of a tree-view and keep them sorted (items added or moved later go to their place), as a click on a tree-column does. The children of each item are sorted among themselves. The column whose sort key is key shows the arrow. An empty key ends the order (the items stay where they are)."},
+    {"Context::undo", "Take back the newest step (open groups are ended first). RF_EMPTY when there is nothing to undo."},
+    {"Context::undoBeginGroup", "Start a group: the steps until rfUndoEndGroup are one step with this label. Groups nest; only the outermost makes a step."},
+    {"Context::undoClear", "Drop every step (a new document). The state is clean."},
+    {"Context::undoEndGroup", "End the innermost group. cancel = 1: take back its steps and drop it. RF_EMPTY when no group is open."},
+    {"Context::undoGetState", "What can be undone and redone, with the labels, and whether the document is clean."},
+    {"Context::undoPush", "Add a step to the context's undo stack. The stack knows nothing about your data: the callback makes and takes back the change. Steps with the same mergeKey within one second become one step (a drag); their callbacks run in order for redo and in reverse for undo. A new step drops the steps that could be redone. Inside rfUndoBeginGroup the step joins the group. Inside the callback and inside freeData the rfUndo functions of the context return RF_ERROR_BUSY; other functions work, and rfDestroyContext waits until the rfUndo function returns."},
+    {"Context::undoSeal", "The newest step takes no more merges (a drag ended, a field lost the focus)."},
+    {"Context::undoSetClean", "The document was saved: this state is clean (RfUndoState.clean), also when undo or redo comes back to it."},
+    {"Context::unloadDocument", "Take the document out of a container: its nodes are destroyed and its stylesheets removed. RF_EMPTY when the container holds no document."},
+    {"Context::unloadPlugin", "Unload a plugin: its uninstall, then its owner is destroyed (its nodes, types, providers and functions go). Its library stays loaded until the process ends: the render thread and the image workers may still run its code for a moment. RF_EMPTY when no plugin has that name."},
+    {"Context::update", "Frame boundary: apply queued changes, resolve styles, lay out for a viewport."},
+    {"Context::useLanguage", "Switch to a language table loaded before (rfSetLanguageText, rfLoadLanguageFile), by its code. RF_ERROR_INVALID_ARGUMENT when no table has that code."},
+    {"ContextCreateInfo", "Parameters for rfCreateContext."},
+    {"ContextCreateInfo::apiVersion", "RF_MAKE_API_VERSION of the API the caller was written against."},
+    {"ContextCreateInfo::loadDefaultFonts", "Load the bundled Noto Sans fonts."},
+    {"ContextCreateInfo::workerThreads", "Render worker threads: 0 = one per CPU core, 1 = render on the calling thread."},
+    {"Cull", "Which side of triangles is not drawn."},
+    {"DestroyedNode", "A node that was destroyed, with the user data it had."},
+    {"DestroyedNode::node", "Its handle (already invalid)."},
+    {"Diagnostic", "An error or warning about app or plugin code. The library makes them (rfWidgetFail, time budgets) and hosts add their own (rfReportDiagnostic); the app reads them with rfNextDiagnostic."},
+    {"Diagnostic::message", "UTF-8. From rfNextDiagnostic: valid until the next rfNextDiagnostic."},
+    {"Diagnostic::node", "The node it is about, or 0."},
+    {"Diagnostic::owner", "Whose code it is about (0: the app)."},
+    {"Diagnostic::type", "The native widget type whose callback it is about, or 0."},
+    {"DockZone", "Where rfDockMovePanel puts a panel in the target area."},
+    {"DocumentInfo", "What rfLoadDocument loads, and under which policy."},
+    {"DocumentInfo::base", "MARKUP: the URL or asset path the text came from. BUNDLE: the markup file in the archive. FILE: not used."},
+    {"DocumentInfo::data", "Markup text, a path or URL, or the bytes of an .rfb archive (see sourceType)."},
+    {"DocumentPolicy", "What a document that is not trusted may do. Zero it and set sType for the strict policy: built-in elements only, no action reaches the app, no data bindings, its CSS styles only itself, default limits. Lists are UTF-8 text with the items separated by spaces."},
+    {"DocumentPolicy::actions", "Action names that reach the app: 'name' (no payload), 'name:text' (text of at most 4096 bytes), 'name:number', 'name:any'. A name may end in * (every name with that start). All other actions are dropped and reported as warnings."},
+    {"DocumentPolicy::badge", "When not empty: a frame around the container with this label, drawn over the document."},
+    {"DocumentPolicy::capabilities", "For script hosts: what a script of this document may use (rfGetDocumentCapabilities)."},
+    {"DocumentPolicy::dataPaths", "Data paths the document may bind to (a path or a prefix up to a dot)."},
+    {"DocumentPolicy::elements", "Element names allowed besides the built-in ones (native widgets, components)."},
+    {"DocumentPolicy::maxDecodedBytes", "Bytes of all decoded images together (default 256 MiB)."},
+    {"DocumentPolicy::maxDepth", "Nesting of elements below the container (default 64)."},
+    {"DocumentPolicy::maxImagePixels", "Pixels of one image (default 16 million)."},
+    {"DocumentPolicy::maxIncludeDepth", "How deep includes nest (default 4)."},
+    {"DocumentPolicy::maxIncludes", "Files <include> may load in all (default 16)."},
+    {"DocumentPolicy::maxMarkupBytes", "Limits; 0 means the default. Bytes of one markup file (default 1 MiB)."},
+    {"DocumentPolicy::maxNodes", "Nodes of the document (default 10000)."},
+    {"DocumentPolicy::maxSelectorParts", "Parts of one CSS selector (default 8)."},
+    {"DocumentPolicy::maxStylesheetBytes", "Bytes of CSS (default 256 KiB)."},
+    {"DocumentPolicy::origins", "Origin policy: other origins that may be loaded from, like 'https://cdn.example.com'."},
+    {"DocumentPolicy::reserved", "Set to 0."},
+    {"DocumentPolicy::schemes", "Origin policy: URL schemes that load (empty: https)."},
+    {"DocumentPolicy::scripts", "The MIME types of script sections that may run in the document ('text/angelscript'). Empty: a <script> in the document is an error and nothing runs. A listed type still needs a registered host (rfRegisterScriptHost), and that host must keep the script to what capabilities allows."},
+    {"DocumentSourceType", "What RfDocumentInfo.pData is."},
+    {"Draw3d", "One draw call of a scene. Zero it, set sType, then what the draw needs; a zeroed draw is a flat, unculled triangle mesh with the depth test off."},
+    {"Draw3d::color", "Straight alpha 0xAARRGGBB."},
+    {"Draw3d::depthBias", "z -= depthBias * w in clip space (lines in faces: a small positive bias)."},
+    {"Draw3d::get_model", "Model matrix, column-major (the glm layout). (16 values)"},
+    {"Draw3d::inflate", "Moves each vertex this many pixels along its normal on the screen."},
+    {"Draw3d::mesh", "The name given to rfCreateMesh."},
+    {"Draw3d::size", "Lines: the width; points: the size (device pixels)."},
+    {"Draw3d::specular", "Strength of the highlight of RF_SHADE_STUDIO."},
+    {"DrawCommand", "One command of a canvas drawing, like a 2D canvas API. Logical pixels from the top left of the canvas's content box."},
+    {"DrawCommand::color", "FILL, STROKE and FILL_RECT: straight alpha 0xAARRGGBB."},
+    {"DrawCommand::get_v", "Coordinates (see RfDrawVerb). (6 values)"},
+    {"DrawVerb", "One command of a canvas drawing (see RfDrawCommand)."},
+    {"EditCommand", "An edit command (RF_WIDGET_EVENT_COMMAND)."},
+    {"EventDesc", "An event a type made with rfRegisterType sends, for tools and script hosts (rfGetEventInfo lists it). A native widget sends it with rfWidgetEmit."},
+    {"EventDesc::handler", "The handler property that holds the action name, or NULL for none (rfWidgetEmit names the action itself)."},
+    {"EventDesc::name", "The event name (the name rfWidgetEmit sends), e.g. 'value-changed'."},
+    {"EventDesc::payloadType", "What RfAction.payload holds: RF_VALUE_TYPE_NULL for nothing."},
+    {"EventInfo", "Reflection data of an event a node type sends as an action."},
+    {"EventInfo::doc", "NUL terminated UTF-8, valid for the context's lifetime."},
+    {"EventInfo::event", "RfAction.event of its actions (RF_ACTION_EMIT for events of native widgets)."},
+    {"EventInfo::handler", "The handler property that holds the action name, e.g. 'on-drag'; 0 for none."},
+    {"EventInfo::name", "The event, e.g. 'drag-start'."},
+    {"EventInfo::payloadType", "What RfAction.payload holds: RF_VALUE_TYPE_NULL for nothing."},
+    {"ExtensionProperties", "An extension the library has."},
+    {"ExtensionProperties::name", "UTF-8, valid for the process lifetime."},
+    {"ExtensionProperties::specVersion", "The version of the extension."},
+    {"Fetch", "An HTTP request of rfFetch. 0 is none. Valid until rfFetchRelease or until the context is destroyed. [own: caller, destroy: rfFetchRelease]"},
+    {"Fetch::isNull", "True for the null handle (0)."},
+    {"FetchBodyKind", "What the body of an RfFetchInfo is."},
+    {"FetchEvent", "What happened to a request (the callback), or where it is (rfFetchGetState)."},
+    {"FetchEvent::bytesToReceive", "0: not known."},
+    {"FetchEvent::bytesToSend", "0: not known."},
+    {"FetchEvent::error", "DONE: RF_NET_OK, or why it failed."},
+    {"FetchEvent::message", "Why it failed, as text. Valid until the next event of this request."},
+    {"FetchEvent::status", "The HTTP status, 0 before the head. A 404 is a response, not an error."},
+    {"FetchEventType", "What happened to a request."},
+    {"FetchFn", "Something happened to a request of rfFetch. Called on the owner thread in rfUpdate. It may call the rfFetch, rfSocket and rfStorage functions (rfFetchRelease too); the others return RF_ERROR_BUSY."},
+    {"FetchInfo", "What rfFetch sends. Zero it, set sType and the url; zero means the default for the rest."},
+    {"FetchInfo::actionName", "Also queue an RF_ACTION_NET action of this name for every event; payload: the RfFetch (an int). NULL: none."},
+    {"FetchInfo::bearerToken", "Authorization: Bearer with this token, or NULL. It is never logged."},
+    {"FetchInfo::body", "BYTES, TEXT, JSON."},
+    {"FetchInfo::contentType", "The Content-Type of the body, or NULL for the kind's own."},
+    {"FetchInfo::customMethod", "RF_HTTP_METHOD_CUSTOM: the method, like 'PURGE'. Else NULL."},
+    {"FetchInfo::fields", "FORM, MULTIPART."},
+    {"FetchInfo::maxBytes", "Largest body. 0: 256 MiB."},
+    {"FetchInfo::maxRedirects", "0: 20."},
+    {"FetchInfo::node", "A node in a sandboxed document (rfLoadDocument): the request then follows the document's origin policy. 0: a request of the app."},
+    {"FetchInfo::password", "The password of userName, or NULL for an empty one."},
+    {"FetchInfo::timeoutMs", "Limit for the whole request. 0: 30 seconds; 0xFFFFFFFF: none."},
+    {"FetchInfo::url", "An absolute http:// or https:// URL."},
+    {"FetchInfo::userName", "Authorization: Basic with this user and password, or NULL. Never logged."},
+    {"Field", "One named value of a data list row."},
+    {"FileDialogInfo", "Parameters for rfShowFileDialog. Empty strings take the system's default."},
+    {"FileDialogInfo::acceptLabel", "The text of the OK button."},
+    {"FileDialogInfo::filters", "File types, one per line: 'Images|*.png;*.jpg'. A pattern with a / is a MIME type (Linux only)."},
+    {"FileDialogInfo::folder", "The folder it starts in."},
+    {"FileDialogInfo::name", "SAVE: the suggested file name."},
+    {"FileDialogInfo::parent", "The window it belongs to (a sheet on macOS), or NULL."},
+    {"FileDialogType", "What a file dialog asks for."},
+    {"FormField", "One field of a form body (RF_FETCH_BODY_FORM, RF_FETCH_BODY_MULTIPART)."},
+    {"FormField::contentType", "MULTIPART: the type of a file, or NULL (application/octet-stream)."},
+    {"FormField::fileName", "MULTIPART: the name of a file field. NULL: a text field."},
+    {"FormField::value", "The text, or the bytes of a file."},
+    {"GpuApi", "The GPU API behind a render target pass."},
+    {"GridColumn", "One column of a data grid (rfDataGridSetData). Zero it, set sType, then what the column needs."},
+    {"GridColumn::key", "The field name of the column in each RfRow."},
+    {"GridColumn::options", "CHOICE: the texts, as 'a|b|c'. Else NULL."},
+    {"GridColumn::precision", "NUMBER: digits after the point."},
+    {"GridColumn::prefix", "NUMBER: text before the number, like '$', or NULL."},
+    {"GridColumn::suffix", "NUMBER: text after the number, like ' kg', or NULL."},
+    {"GridColumn::title", "The header text."},
+    {"GridColumn::width", "The first width in pixels; 0: the default."},
+    {"GridColumnKind", "What a data-grid column holds: how its cells are drawn and edited."},
+    {"GridEvent", "One thing the user did in a data grid (rfDataGridNextEvent). Fields the type does not use are 0 or NULL typed."},
+    {"GridEvent::collapsed", "GROUP_TOGGLE: the group is closed now."},
+    {"GridEvent::column", "The source column, or 0xFFFFFFFF."},
+    {"GridEvent::dataRow", "The index of that row in the rows given to rfDataGridSetData, or 0xFFFFFFFF."},
+    {"GridEvent::index", "COLUMN_MOVE: the new position; GROUP_TOGGLE: the group."},
+    {"GridEvent::name", "CELL_EDIT: the prop; CELL_ACTION: the action name. Valid until the next rfDataGridNextEvent."},
+    {"GridEvent::oldValue", "CHANGE: the value before."},
+    {"GridEvent::row", "The grid row, or 0xFFFFFFFF."},
+    {"GridEvent::sortOrder", "SORT."},
+    {"GridEvent::value", "CHANGE: the new value; COPY, CUT: the text; COLUMN_RESIZE: the width; CELL_EDIT: the prop's value. String data is valid until the next rfDataGridNextEvent."},
+    {"GridEventType", "What an RfGridEvent says the user did in a data grid."},
+    {"GridRange", "A block of cells of a data grid, both ends included: grid rows and column positions on screen."},
+    {"GridSortOrder", "How a data grid is sorted."},
+    {"HttpHeader", "One HTTP header."},
+    {"HttpMethod", "The method of an HTTP request."},
+    {"ImageData", "An image in memory: straight alpha 0xAARRGGBB pixels, rows top to bottom."},
+    {"ImageFormat", "The file format of a picture from rfRenderToImage. Each value is an encoder of the image registry; a new format is a new value."},
+    {"InputEvent", "One input event in logical pixels. Zero it, set sType, then the fields the type uses; the others are ignored."},
+    {"InputEvent::button", "The button that went down or up."},
+    {"InputEvent::character", "Unicode code point for RF_KEY_CHARACTER."},
+    {"InputEvent::modifiers", "Modifier keys held (any event type may set it)."},
+    {"InputEvent::pointerId", "Pointer events: tells pointers apart (the fingers of a multi-touch, a pen, the mouse). 0 for the mouse. Not used yet."},
+    {"InputEvent::pointerKind", "Pointer events: mouse, pen or touch. Kept for touch and pen support: not used yet."},
+    {"InputEvent::pressure", "Pen and touch: 0 to 1 (0.5 when the device cannot tell). Not used yet."},
+    {"InputEvent::text", "RF_INPUT_TEXT: UTF-8. RF_INPUT_DROP_ENTER: the MIME types, one per line. RF_INPUT_DROP: the MIME type."},
+    {"InputEvent::tiltX", "Pen: the angle from upright towards +x, -90 to 90 degrees. Not used yet."},
+    {"InputEvent::tiltY", "Pen: the same towards +y. Not used yet."},
+    {"InputEvent::timestampNs", "When it happened, in nanoseconds on a monotonic clock; 0 when not known. Kept for gestures and latency measurements: not used yet."},
+    {"InputType", "Kind of an RfInputEvent."},
+    {"InspectBuilder", "Builds the parts inside a native widget for tools (the inspector, rf-inspect, tests). Valid only during the inspect callback. [own: callback]"},
+    {"InspectBuilder::addChoice", "A property of the part begun last that is one of some words (an ease: linear, bezier, hold). Editable as in rfInspectAddProperty; setRegion gets a STRING."},
+    {"InspectBuilder::addProperty", "A property of the part begun last (a key's time, a cell's text). Editable: a tool may change it, and the setRegion callback gets the change with a value of the same type."},
+    {"InspectBuilder::addVariable", "A CSS variable that styles the part begun last ('--grid-row-height'). Tools show its value at the node; a variable that is not set there is left out."},
+    {"InspectBuilder::begin", "Start a part inside the widget. Parts begun before its rfInspectEnd are inside it."},
+    {"InspectBuilder::end", "Finish the part begun last."},
+    {"InspectBuilder::setAccessId", "The part begun last is the accessibility node with this id (rfAccessBegin)."},
+    {"InspectBuilder::setLabel", "What a person reads for the part begun last (a column's title)."},
+    {"InspectBuilder::setState", "The states of the part begun last."},
+    {"InspectProtocol", "When the socket of the inspection protocol (rf-inspect) opens. It lets a client read the UI and click and type in it."},
+    {"Key", "Named keys. Printable keys use RF_KEY_CHARACTER with the Unicode code point in RfInputEvent.character."},
+    {"LengthUnit", "Unit of a RF_VALUE_TYPE_LENGTH value."},
+    {"MeshVertex", "One vertex of a mesh (rfCreateMesh)."},
+    {"MeshVertex::color", "Straight alpha 0xAARRGGBB, multiplied with the color of the draw. When every vertex has 0 the mesh has no colors of its own (white)."},
+    {"MeshVertex::get_normal", "For lighting. Not used by lines and points. (3 values)"},
+    {"MeshVertex::get_position", " (3 values)"},
+    {"MeshVertex::get_uv", "Texture coordinates (kept for later). (2 values)"},
+    {"Mode", "How the app runs. Styles ask with '@media (renderfi-mode: debug)', markup with the debug-only and editor-only attributes, native widgets with rfWidgetGetMode. Debug includes the editor: RF_MODE_EDITOR also counts as debug."},
+    {"MotionChannel", "What value of a node rfSetMotion drives. Each is drawn on top of the node's CSS transform and opacity; no style and no layout work is done."},
+    {"MotionInfo", "A motion for rfSetMotion: one value of one node moves by a spring, a decay or a snap, or jumps. Zero it, set sType, node, channel and kind, then what the kind needs. stiffness and damping 0 take the defaults (170 and 26)."},
+    {"MotionInfo::actionName", "When the motion comes to rest: an action with this name and the event RF_ACTION_MOTION_END. NULL or empty: none."},
+    {"MotionInfo::damping", "SPRING and SNAP: how much it slows down; damping below 2 * sqrt(stiffness) swings past the goal. 0: 26."},
+    {"MotionInfo::hasFrom", "Start from `from` instead of the value now."},
+    {"MotionInfo::node", "The node that moves."},
+    {"MotionInfo::points", "SNAP: the values it may rest at."},
+    {"MotionInfo::stiffness", "SPRING and SNAP: how hard the spring pulls. 0: 170."},
+    {"MotionInfo::to", "SET and SPRING: the value to go to."},
+    {"MotionInfo::velocity", "The start speed, units per second (px/s, degrees/s, or per second for scale and opacity)."},
+    {"MotionKind", "How rfSetMotion moves a value."},
+    {"NativeWidget", "The methods a native widget class may have (see Context.registerWidget). All are optional."},
+    {"NativeWidget::access", "Describe the parts inside the widget (cells, graph nodes) with the rfAccess functions. The node itself is in the accessibility tree already, with its role, its name (label) and its states such as disabled and focused: give it a role and a label default, and describe here only what is inside."},
+    {"NativeWidget::cursor", "The cursor keyword (an atom, e.g. of 'grab') at a local position, or 0 for the node's cursor property. Only for a part that needs another cursor: the engine shows the node's CSS cursor, the text cursor over text the user may select, and not-allowed for a disabled widget."},
+    {"NativeWidget::event", "Input for the widget. Return 1 when the event was used. The engine does this before the widget sees an event, so the widget does not: a press gives the focus to a widget that Tab stops at (no rfWidgetFocus); Tab and Shift+Tab move the focus (return 0 for them); a widget that is disabled, inert or outside the open modal gets no input; copy, cut, paste, select all, undo and redo come as RF_WIDGET_EVENT_COMMAND from the keys of the platform (no key table); user-select decides whether a press selects."},
+    {"NativeWidget::inspect", "Describe the parts inside the widget for tools (rows, cells, keys, ports) with the rfInspect functions. Called only when a tool asks, never in a frame. Rectangles are local, as for painting. Describe only what is in view. The widget may only read here. NULL: the parts are the accessibility nodes."},
+    {"NativeWidget::layout", "Place the child nodes of the widget with the rfChildren functions. Having this callback makes the widget place its children itself: the engine then lays out what is inside each child for the rectangle given, and the measure callback is used (it may ask children for their sizes with rfWidgetMeasureChild). NULL: child nodes are laid out by the node's display (flex, grid, block)."},
+    {"NativeWidget::measure", "The content size the widget wants. CSS width/height win over it. Return 0 for no size of its own. Results are cached until a layout property changes or rfWidgetRequestLayout."},
+    {"NativeWidget::paint", "Draw the widget with the rfPaint functions. The result is cached: called again only after rfWidgetRequestRepaint or when the size, scale, style or a property changed. The engine paints it again when it gets or loses the focus. A ring around the whole node is CSS (:focus-visible); for a ring around a part use rfWidgetPaintFocusRing. CSS dims a disabled widget: leave out only what a live widget shows, such as a caret (RfWidgetState.disabled)."},
+    {"NativeWidget::propsChanged", "Properties of the node changed (markup, data bindings, rfSetProperty from any thread). The widget is painted again after this."},
+    {"NativeWidget::setRegion", "A tool changes a property that the inspect callback gave as editable. pValue has the property's type. Change the data as a user edit does (send the same actions, so the app's undo sees it) and call rfWidgetRequestRepaint. Return a negative code when it cannot be done, and say why with rfWidgetSetRegionError. NULL: no property can be changed (except values of accessibility nodes)."},
+    {"NetError", "Why a request or a socket failed."},
+    {"Node", "Generational node handle. 0 is the null node; a destroyed node's handle stays invalid forever. [own: weak]"},
+    {"Node::isNull", "True for the null handle (0)."},
+    {"NodeBox", "Where a node is after the last rfUpdate, in logical pixels. The boxes are in layout coordinates (scrolling and transforms not applied) except screenBox."},
+    {"NodeBox::borderBox", "The border box (the same as rfGetLayout)."},
+    {"NodeBox::contentBox", "Inside the border and the padding: where the children and the text go."},
+    {"NodeBox::get_toScreen", "From the coordinates of borderBox to the window: x' = a x + c y + e, y' = b x + d y + f for the values a b c d e f. It holds the scroll offsets and the CSS transforms of the node and the nodes above it. (6 values)"},
+    {"NodeBox::screenBox", "The border box on screen: scrolled and transformed (for a turned node, the upright box around it)."},
+    {"NodeBox::scrollSize", "The size of the children's area (more than the content box when it scrolls)."},
+    {"NodeCreateInfo", "Parameters for rfCreateNode: a node with its place in the tree, its id, classes, CSS, text and properties, made in one call. Zero the struct, set sType and typeName, then what the node needs."},
+    {"NodeCreateInfo::classes", "The class list, separated by spaces ('card wide'). NULL: none."},
+    {"NodeCreateInfo::hasInsertIndex", "0: the node is the last child of the parent. 1: it goes to insertIndex."},
+    {"NodeCreateInfo::id", "The id property. NULL: none."},
+    {"NodeCreateInfo::insertIndex", "The position among the children of the parent (a large index appends). Used when hasInsertIndex is 1."},
+    {"NodeCreateInfo::parent", "Not 0: the node becomes a child of this node."},
+    {"NodeCreateInfo::style", "CSS declarations, as in rfSetStyle ('padding: 8px 16px; color: red'). NULL: none."},
+    {"NodeCreateInfo::text", "The text property. NULL: none."},
+    {"NodeCreateInfo::typeName", "The node type: a built-in one, a component, or one made with rfRegisterType ('box', 'text', 'button')."},
+    {"NodeGraphPointInfo", "A point to convert, for rfNodeGraphConvertPoint."},
+    {"NodeGraphPointSpace", "Which way rfNodeGraphConvertPoint goes."},
+    {"NodeGraphView", "The view of a node-graph, from rfNodeGraphGetView: view = graph * zoom + pan."},
+    {"NodeGraphView::panX", "Where the graph's origin is in the widget's content box, in pixels."},
+    {"NodeGraphView::zoom", "Pixels per graph unit."},
+    {"NodeGraphViewInfo", "A change of the view of a node-graph, for rfNodeGraphSetView. Zero it, set sType and mode, then the fields the mode uses."},
+    {"NodeGraphViewInfo::padding", "FIT and FIT_SELECTION: room around the nodes, in pixels."},
+    {"NodeGraphViewInfo::panX", "SET: where the graph's origin is in the widget, in pixels. CENTER: the x of the graph point to show."},
+    {"NodeGraphViewInfo::panY", "As panX."},
+    {"NodeGraphViewInfo::zoom", "SET and CENTER: pixels per graph unit. It is kept between the widget's min-zoom and max-zoom."},
+    {"NodeGraphViewMode", "What rfNodeGraphSetView does with the view of a node-graph."},
+    {"NodesDestroyedFn", "Nodes were destroyed. Called on the owner thread at the end of rfUpdate with all nodes destroyed since the last call, in any way (rfDestroyNode with its subtree, markup reloads, data lists), and in rfDestroyContext with every node that still has user data. Owner functions return RF_ERROR_BUSY during the call."},
+    {"Owner", "A registration scope. What is registered on the owner thread while an owner is current (rfSetCurrentOwner) belongs to it: nodes made with rfCreateNode, rfLoadMarkup and rfApplyCommands (with everything inside them: dock panels, menu items with their shortcuts), types (rfRegisterType), components, stylesheets, property schemas, images, drawings, render targets, meshes and timers. rfDestroyOwner removes it all. 0 is the app itself; it is never destroyed. [own: caller, destroy: rfDestroyOwner]"},
+    {"Owner::isNull", "True for the null handle (0)."},
+    {"Painter", "Draws a native widget in local coordinates (logical pixels from the top left of the content box). Valid only during the paint callback. [own: callback]"},
+    {"Painter::border", "A border drawn inside a rectangle."},
+    {"Painter::gradient", "A rectangle filled with a gradient from top to bottom."},
+    {"Painter::image", "An app image (rfSetImage) scaled into a rectangle. RF_EMPTY: no image with that name."},
+    {"Painter::path", "Draw canvas commands (paths with fills and strokes, like rfSetDrawing)."},
+    {"Painter::pushClip", "Cut what is drawn next to a rectangle, until rfPaintPopClip."},
+    {"Painter::pushTransform", "Map what is drawn next through an affine transform (pan, zoom), until rfPaintPopTransform. Rectangles and text follow translation and scale; under rotation rectangles become paths and text keeps its direction."},
+    {"Painter::rect", "A filled rectangle with optional round corners."},
+    {"Painter::text", "One line of text with its top left corner at (x, y), shaped with the engine's fonts."},
+    {"Painter::textLayout", "Draw a text layout with its top left corner at (x, y)."},
+    {"PluginLoadInfo", "Where rfLoadPlugins finds plugins."},
+    {"PluginLoadInfo::path", "A folder (each *.rfplugin manifest in it and in its direct subfolders), or one manifest file."},
+    {"PluginState", "A plugin that is loaded. The strings are valid until the next rfEnumeratePlugins."},
+    {"PluginState::dynamic", "1: loaded from a library file; 0: linked into the app."},
+    {"PluginState::path", "The manifest; empty for a plugin that is linked into the app."},
+    {"PluginState::providers", "The providers it adds, separated by commas."},
+    {"PluginState::widgets", "The widget types it adds, separated by commas."},
+    {"PointerButton", "A pointer button, with the numbers of the web's MouseEvent.button. A number of 5 and up is one more button of the device."},
+    {"PointerKind", "What made a pointer event."},
+    {"PreferredColorScheme", "The color scheme '@media (prefers-color-scheme)' sees."},
+    {"Primitive", "What the indices of a draw make."},
+    {"PropertyDesc", "A new property of a type made with rfRegisterType."},
+    {"PropertyDesc::category", "Optional: the group the property belongs to in tools such as a property grid ('Layout', 'Material'). NULL: none."},
+    {"PropertyDesc::defaultValue", "The default. A STRING is parsed like CSS text ('12px', '#ff0000', 'small')."},
+    {"PropertyDesc::doc", "Shown in docs and tools."},
+    {"PropertyDesc::flags", "What it affects (layout, paint, inherited...)."},
+    {"PropertyDesc::keywords", "ATOM properties: the allowed keywords separated by '|', e.g. 'small|medium|large'. Else NULL."},
+    {"PropertyDesc::name", "e.g. 'value'."},
+    {"PropertyDesc::valueType", "BOOL, INT, FLOAT, STRING, COLOR, LENGTH, EDGES or ATOM (keywords)."},
+    {"PropertyEvent", "What a property-grid tells the app (rfPropertyGridNextEvent). The grid never changes app objects: the app applies a change and records its undo step. Strings are valid until the next rfPropertyGridNextEvent."},
+    {"PropertyEvent::commit", "CHANGE: 0 while the user drags or types (show it live), 1 once at the end (one undo step)."},
+    {"PropertyEvent::component", "CHANGE: -1 when value is the whole value; else number i of a vector was edited and value is that number."},
+    {"PropertyEvent::field", "The id of the field."},
+    {"PropertyEvent::oldValue", "CHANGE: the whole value before the drag or typing began; NULL type when it was mixed or not set."},
+    {"PropertyEvent::text", "COPY: the value as text."},
+    {"PropertyEvent::value", "CHANGE: the new value (vectors as EDGES)."},
+    {"PropertyEventType", "What an RfPropertyEvent says."},
+    {"PropertyField", "One field of a property schema (see rfSetPropertySchema). Zero the struct, set sType, then set what the field needs."},
+    {"PropertyField::category", "Title of the section the field is in. Fields that follow each other with the same category make one section. Not used for fields with a parent."},
+    {"PropertyField::defaultValue", "The value 'Reset' goes back to: BOOL, INT, FLOAT, COLOR or STRING to fit the kind; vectors are EDGES with number[0..n]. NULL type: no default."},
+    {"PropertyField::doc", "Shown as a tooltip on the row, or NULL."},
+    {"PropertyField::editor", "A node type to edit the value with instead of the kind's editor (a script's own widget), or NULL. The type needs a value property and an on-change property; it sets value and then sends its on-change action (rfWidgetEmit with that name). Vectors come and go as EDGES."},
+    {"PropertyField::id", "The name the app uses for the property. Unique in the schema."},
+    {"PropertyField::label", "Shown in the label column."},
+    {"PropertyField::labelKey", "Language key of the label, or NULL."},
+    {"PropertyField::maxValue", "Largest number."},
+    {"PropertyField::minValue", "Smallest number. No limits when minValue >= maxValue."},
+    {"PropertyField::options", "ENUM: the choices as 'value=Label|value=Label' (a choice without '=' is its own label). Else NULL."},
+    {"PropertyField::parent", "The id of the GROUP field this field is inside (given earlier in the array), or NULL."},
+    {"PropertyField::precision", "Digits after the point. Negative: the default of the kind."},
+    {"PropertyField::step", "Change per arrow or key press. 0: the default of the kind."},
+    {"PropertyField::unit", "Text after a number, like ' m', or NULL."},
+    {"PropertyField::visibleValue", "See visibleWhen."},
+    {"PropertyField::visibleWhen", "The id of another field: this field shows only while that one has visibleValue. NULL: always."},
+    {"PropertyFieldKind", "What a field of a property schema holds, and so which editor a property grid gives it."},
+    {"PropertyInfo", "Reflection data of a property."},
+    {"PropertyInfo::category", "The group the property belongs to in tools ('Layout', 'Text'...), or 0."},
+    {"PropertyInfo::defaultValue", "String data valid for the context's lifetime."},
+    {"PropertyInfo::doc", "NUL terminated UTF-8, valid for the context's lifetime."},
+    {"PropertyInfo::name", "e.g. 'flex-direction'"},
+    {"PropertyValue", "One property and its value, for rfSetProperties and RfNodeCreateInfo. Zero the struct, set sType, name the property with `property` or with `name`, and set `value`."},
+    {"PropertyValue::name", "The property name, when `property` is 0."},
+    {"PropertyValue::property_", "The property, as rfIntern gave it. 0: use `name` instead."},
+    {"PropertyValue::value", "The value (string data is copied). A NULL-typed value resets the property to the default."},
+    {"RF_ACTION_CHANGE", "on-change (input edited)"},
+    {"RF_ACTION_CLICK", "on-click"},
+    {"RF_ACTION_DISMISS", "on-dismiss: a press outside the node, or Escape"},
+    {"RF_ACTION_DOUBLE_CLICK", "on-double-click"},
+    {"RF_ACTION_DOUBLE_TAP", "on-double-tap: a second tap within 0.4 s"},
+    {"RF_ACTION_DRAG", "on-drag: the pointer moved during a drag"},
+    {"RF_ACTION_DRAG_CANCEL", "on-drag: Escape was pressed during the drag"},
+    {"RF_ACTION_DRAG_END", "on-drag: the button was released; target is the drop target"},
+    {"RF_ACTION_DRAG_START", "on-drag: the pointer moved 4 px while pressed"},
+    {"RF_ACTION_DROP", "on-drop: dropped on the node; payload is the file paths (one per line), the text, or for an image the name of the image it is decoded into (drop:1, drop:2, ...)"},
+    {"RF_ACTION_DROP_ENTER", "on-drop: a drag from another app or window moved onto the node"},
+    {"RF_ACTION_DROP_LEAVE", "on-drop: the drag moved off the node, left the window or was dropped elsewhere"},
+    {"RF_ACTION_EMIT", "Sent by a native widget (rfWidgetEmit): name and payload are the widget's"},
+    {"RF_ACTION_ENTER", "on-hover: the pointer entered the node"},
+    {"RF_ACTION_ERROR", "on-error: that file could not be loaded; payload is 'path: reason' (rfUpdate queues it)"},
+    {"RF_ACTION_KEY", "on-key: key and character say which key"},
+    {"RF_ACTION_LEAVE", "on-hover: the pointer left the node"},
+    {"RF_ACTION_LOAD", "on-load: the file of an image, svg, include or link arrived; payload is its path (rfUpdate queues it)"},
+    {"RF_ACTION_LONG_PRESS", "on-long-press: a press was held for 0.5 s without moving (rfUpdate queues it)"},
+    {"RF_ACTION_MOTION_END", "A motion of rfSetMotion came to rest; name is its info's actionName, payload the value (rfUpdate queues it)"},
+    {"RF_ACTION_NET", "A request of rfFetch or a socket of rfSocketOpen has news (its info's actionName); payload is the RfFetch or RfSocket as an int (rfUpdate queues it)"},
+    {"RF_ACTION_PAN", "on-pan: the pointer moved; dx, dy from the press, vx, vy the speed"},
+    {"RF_ACTION_PAN_CANCEL", "on-pan: Escape, or the system took the pointer"},
+    {"RF_ACTION_PAN_END", "on-pan: the pointer went up; vx, vy is the speed then"},
+    {"RF_ACTION_PAN_START", "on-pan: a press moved past gesture-threshold along gesture-axis; dx, dy from the press"},
+    {"RF_ACTION_PINCH", "on-pinch: payload the scale since the start"},
+    {"RF_ACTION_PINCH_END", "on-pinch: the pinch ended; payload the last scale"},
+    {"RF_ACTION_PINCH_START", "on-pinch: a pinch started; payload the scale (1)"},
+    {"RF_ACTION_PRESS", "on-press"},
+    {"RF_ACTION_RELEASE", "on-release"},
+    {"RF_ACTION_ROTATE", "on-rotate: payload the angle since the start, in degrees"},
+    {"RF_ACTION_ROTATE_END", "on-rotate: the turn ended; payload the last angle"},
+    {"RF_ACTION_ROTATE_START", "on-rotate: a two finger turn started; payload the angle (0)"},
+    {"RF_ACTION_SUBMIT", "on-submit (Enter in an input, Ctrl+Enter in a textarea)"},
+    {"RF_ACTION_SWIPE", "on-swipe: a fast pan was let go; payload left, right, up or down"},
+    {"RF_ACTION_TAP", "on-tap: a press was let go without moving"},
+    {"RF_ACTION_TIMER", "A timer of rfSetTimer is due; name is the timer's name (rfUpdate queues it)"},
+    {"RF_APP_EVENT_APPEARANCE_CHANGED", "dark, accentColor, reducedMotion, highContrast: the user changed the system's look."},
+    {"RF_APP_EVENT_CLIPBOARD_TEXT", "window, text: the answer to rfRequestClipboardText (empty when the clipboard has no text)."},
+    {"RF_APP_EVENT_CLOSE_REQUESTED", "window: the user asked to close it (the close button, Alt+F4, a press outside a popup). It stays open until rfDestroyWindow; with quitOnClose rfRun returns."},
+    {"RF_APP_EVENT_FILES_CHOSEN", "request, text: a file dialog closed; the chosen paths one per line, empty when it was cancelled."},
+    {"RF_APP_EVENT_FILE_DROP", "window, x, y, text: files dropped where no node takes them (acceptFileDrops), their paths one per line."},
+    {"RF_APP_EVENT_FOCUS_CHANGED", "window, focused: it got or lost the keyboard."},
+    {"RF_APP_EVENT_OPEN_URLS", "text: URLs the system asks the app to open (files as file://), one per line."},
+    {"RF_APP_EVENT_REOPEN", "macOS: the Dock icon was clicked while the app runs. Show a window if none is open."},
+    {"RF_APP_EVENT_REQUEST_FAILED", "request, text: a file dialog or rfOpenUrl failed, and why."},
+    {"RF_APP_EVENT_RESIZED", "window, width, height, scale: the window got a new size."},
+    {"RF_APP_EVENT_SCALE_CHANGED", "window, scale: the window moved to a screen with another scale (RESIZED comes too)."},
+    {"RF_APP_HEADLESS_BIT", "Invisible windows that only get the events you inject (tests, CI): the headless backend and the CPU renderer. RF_PLATFORM=headless does the same."},
+    {"RF_CHILD_SPACE_ANIMATING_BIT", "The transforms change from frame to frame: the engine keeps the picture of each placed child and only moves it (text in it is gray while it moves). Clear it when the motion ends."},
+    {"RF_CHILD_SPACE_BACKFACE_HIDDEN_BIT", "A child that shows its back is not drawn and not hit."},
+    {"RF_CHILD_SPACE_ORIGIN_BIT", "originX and originY are set. Without it the eye looks at the middle of the content box."},
+    {"RF_CHILD_SPACE_SHARED_BIT", "The children are in one 3D space, like the children of a transform-style: preserve-3d node: painted from back to front by the depth of the middle of each box. Children whose planes cross are drawn in parts, so each one is in front where it is nearer to the eye. The child that is nearest to the eye under the pointer gets it."},
+    {"RF_CODE_EVENT_CHANGE", "The text changed: offset and removed (bytes), start and end (the replaced range in the text before) and text (the new text). Changes come in the order they were applied."},
+    {"RF_CODE_EVENT_COMPLETION", "A completion list is wanted at offset (trigger: the typed character, or 0)."},
+    {"RF_CODE_EVENT_COMPLETION_ACCEPTED", "An item of the completion list went in: offset is its index in the list."},
+    {"RF_CODE_EVENT_COPY", "Ctrl+C: put text on the clipboard."},
+    {"RF_CODE_EVENT_CURSOR", "A caret or selection moved."},
+    {"RF_CODE_EVENT_CUT", "Ctrl+X: put text on the clipboard (it was removed)."},
+    {"RF_CODE_EVENT_DEFINITION", "Go to the definition of what is at offset (Alt+click, F12)."},
+    {"RF_CODE_EVENT_FIND", "Ctrl+F (Cmd+F on macOS). The editor's own find bar opens unless find-bar is none; then show your own."},
+    {"RF_CODE_EVENT_GO_TO_LINE", "Ctrl+G: go to a line. Like RF_CODE_EVENT_FIND: the editor's own bar asks for the line unless find-bar is none."},
+    {"RF_CODE_EVENT_GUTTER_CLICK", "The marker column was clicked on line (toggle a breakpoint)."},
+    {"RF_CODE_EVENT_HOVER", "The pointer rests on offset."},
+    {"RF_CODE_EVENT_PASTE", "Ctrl+V: read the clipboard and call rfCodeEditorPaste."},
+    {"RF_CODE_EVENT_REPLACE", "Ctrl+H (Cmd+Alt+F on macOS): like RF_CODE_EVENT_FIND, with the replace field."},
+    {"RF_CODE_EVENT_RESYNC", "Many changes at once or a new text: read the whole text."},
+    {"RF_CODE_EVENT_SAVE", "Ctrl+S."},
+    {"RF_CODE_EVENT_SIGNATURE", "Signature help is wanted at offset (trigger: an opening bracket or a comma)."},
+    {"RF_CODE_MARKER_ADDED", "A line added since the last commit (a green bar)."},
+    {"RF_CODE_MARKER_BOOKMARK", "A bookmark."},
+    {"RF_CODE_MARKER_BREAKPOINT", "A red dot."},
+    {"RF_CODE_MARKER_BREAKPOINT_DISABLED", "A hollow dot."},
+    {"RF_CODE_MARKER_CURRENT", "The line where a debugger stopped."},
+    {"RF_CODE_MARKER_DELETED", "Lines were deleted after this line (a red wedge)."},
+    {"RF_CODE_MARKER_MODIFIED", "A changed line (a blue bar)."},
+    {"RF_CODE_SEVERITY_ERROR", "A red squiggle."},
+    {"RF_CODE_SEVERITY_HINT", "A thin gray line."},
+    {"RF_CODE_SEVERITY_INFO", "A blue squiggle."},
+    {"RF_CODE_SEVERITY_WARNING", "A yellow squiggle."},
+    {"RF_COMMAND_APPEND_CHILD", "Move `other` to the end of the children of `node`."},
+    {"RF_COMMAND_CREATE_NODE", "Make a node of the type `name` (an atom). Its handle goes to pNodes; later commands of the batch name it with nodeRef or otherRef."},
+    {"RF_COMMAND_DESTROY_NODE", "Destroy `node` and its subtree."},
+    {"RF_COMMAND_DETACH_NODE", "Take `node` out of its parent (it stays alive)."},
+    {"RF_COMMAND_INSERT_CHILD", "Move `other` to position `index` among the children of `node` (a large index appends)."},
+    {"RF_COMMAND_SET_PROPERTY", "Set the property `name` of `node` to `value`; a NULL-typed value resets it."},
+    {"RF_COMMAND_SET_ROOT", "Make `node` the root."},
+    {"RF_COMMAND_SET_STYLE", "Set the CSS declarations in `value` (a STRING) on `node`, as rfSetStyle does. Off the owner thread `node` must be nodeRef (a node made by this batch), else the batch is refused with RF_ERROR_WRONG_THREAD."},
+    {"RF_CULL_FRONT", "With inflate and one color: an outline around a mesh."},
+    {"RF_DOCK_ZONE_CENTER", "A new tab in the area."},
+    {"RF_DOCK_ZONE_LEFT", "A new area left of the target; the target keeps the other half."},
+    {"RF_DOCUMENT_APP_STYLES_BIT", "The app's stylesheets also style the document."},
+    {"RF_DOCUMENT_ATTRIBUTE_SELECTORS_BIT", "[attr=value] selectors work in the document's CSS."},
+    {"RF_DOCUMENT_CROSS_ORIGIN_INCLUDES_BIT", "Origin policy: <include> may load markup from the other listed origins too."},
+    {"RF_DOCUMENT_ORIGIN_POLICY_BIT", "Use the origin policy: files load only from the document's own origin and the origins and schemes listed, never from local files of a remote document. Without it the rules of all markup hold (a remote file loads from its own origin)."},
+    {"RF_DOCUMENT_POPUPS_BIT", "Popups of widgets in the document (menus, lists) may leave the container."},
+    {"RF_DOCUMENT_PRIVATE_HOSTS_BIT", "Origin policy: hosts on this computer or the local network may be loaded from."},
+    {"RF_DOCUMENT_SOURCE_BUNDLE", "The bytes of an .rfb archive. base is the markup file in it to show. The document reads its files from the archive only."},
+    {"RF_DOCUMENT_SOURCE_FILE", "An asset path or a URL (UTF-8). A URL is fetched without blocking; the content appears when it arrives."},
+    {"RF_DOCUMENT_SOURCE_MARKUP", "Markup text (UTF-8). base is the URL or asset path it came from (may be empty: the document then loads no files)."},
+    {"RF_DRAW_VERB_CLOSE", "Close the subpath."},
+    {"RF_DRAW_VERB_CUBIC_TO", "Cubic curve: controls (v[0], v[1]) and (v[2], v[3]), end (v[4], v[5])."},
+    {"RF_DRAW_VERB_FILL", "Fill the path made since the last fill/stroke with color."},
+    {"RF_DRAW_VERB_FILL_RECT", "Fill the rectangle at (v[0], v[1]), v[2] wide and v[3] high, corners rounded by v[4], with color. Not part of the path. Much cheaper than a path: use it for many boxes (bars, flame charts)."},
+    {"RF_DRAW_VERB_LINE_TO", "Line to (v[0], v[1])."},
+    {"RF_DRAW_VERB_MOVE_TO", "Start a subpath at (v[0], v[1])."},
+    {"RF_DRAW_VERB_QUAD_TO", "Quadratic curve: control (v[0], v[1]), end (v[2], v[3])."},
+    {"RF_DRAW_VERB_STROKE", "Stroke that path with color, v[0] pixels wide (round joins)."},
+    {"RF_EMPTY", "Nothing to return (for example no more actions)."},
+    {"RF_ERROR_BUSY", "Called from inside a native widget callback: use the rfWidget functions there, or make the change after the callback."},
+    {"RF_ERROR_CYCLE", "The operation would make a node its own ancestor."},
+    {"RF_ERROR_FEATURE_NOT_PRESENT", "The library was built without the Cargo feature this function needs (a slim build); rfGetFeatures says what is in."},
+    {"RF_ERROR_INCOMPATIBLE_VERSION", "The requested API version is not supported."},
+    {"RF_ERROR_INTERNAL", "An internal error (a bug was caught at the API boundary)."},
+    {"RF_ERROR_INVALID_ARGUMENT", "A pointer was NULL or a value out of range."},
+    {"RF_ERROR_INVALID_HANDLE", "A context or node handle is invalid or was destroyed."},
+    {"RF_ERROR_IO", "A file could not be read or written."},
+    {"RF_ERROR_PARSE", "Markup, CSS or SVG could not be parsed; rfGetLastError has the details."},
+    {"RF_ERROR_READ_ONLY", "The property is computed by the engine and cannot be set."},
+    {"RF_ERROR_TYPE_MISMATCH", "The value cannot be converted to the property's type."},
+    {"RF_ERROR_UNKNOWN_PROPERTY", "The node's type has no property with that name."},
+    {"RF_ERROR_UNKNOWN_TYPE", "No type with that name is registered."},
+    {"RF_ERROR_WRONG_THREAD", "An owner-thread function was called from another thread."},
+    {"RF_FEATURE_ACCESSIBILITY_BIT", "Screen readers: the accessibility tree and the bridge of the OS (feature accessibility)."},
+    {"RF_FEATURE_ANIMATIONS_BIT", "CSS transition and animation (feature animations)."},
+    {"RF_FEATURE_BIDI_BIT", "Right-to-left and mixed text, Arabic joining (feature bidi). Without it text is left to right."},
+    {"RF_FEATURE_BMP_BIT", "BMP images."},
+    {"RF_FEATURE_CODE_EDITOR_BIT", "The code editor: the rfCodeEditor functions (feature code-editor)."},
+    {"RF_FEATURE_COLOR_EMOJI_BIT", "Colour glyphs (feature color-emoji). Without it colour fonts draw in one colour."},
+    {"RF_FEATURE_COMPONENTS_BIT", "Markup components: rfLoadComponents, <component> (feature components)."},
+    {"RF_FEATURE_CPU_RENDERER_BIT", "The CPU renderer (fatmap, feature cpu-renderer): rfRenderToImage, RF_RENDERER_PREFERENCE_CPU, the fallback of windows when no GPU works and the CPU path of rfSetTargetScene. Without it a window without a usable GPU shows nothing and its frames fail."},
+    {"RF_FEATURE_DDS_BIT", "DDS textures."},
+    {"RF_FEATURE_DEFAULT_FONTS_BIT", "The bundled Noto Sans fonts (feature default-fonts, or font-sans alone: then bold is made by drawing)."},
+    {"RF_FEATURE_GIF_BIT", "GIF images."},
+    {"RF_FEATURE_HDR_BIT", "Radiance HDR images."},
+    {"RF_FEATURE_HTML_PRESET_BIT", "The HTML preset (feature html-preset)."},
+    {"RF_FEATURE_ICO_BIT", "ICO and CUR images."},
+    {"RF_FEATURE_INSPECT_BIT", "Source positions of nodes and rules for tools (feature inspect)."},
+    {"RF_FEATURE_JPEG_BIT", "JPEG images. PNG is always in."},
+    {"RF_FEATURE_LANGUAGE_SERVER_BIT", "Language servers for the code editor (feature lsp)."},
+    {"RF_FEATURE_NET_BIT", "The network layer (rf-net, feature net): rfFetch, rfSocketOpen and the rfStorage functions."},
+    {"RF_FEATURE_NODE_GRAPH_BIT", "The node graph (rf-nodegraph, feature node-graph): the node-graph types of rfEnableWidgets and the rfNodeGraph functions."},
+    {"RF_FEATURE_PSD_BIT", "PSD images."},
+    {"RF_FEATURE_QOI_BIT", "QOI images."},
+    {"RF_FEATURE_SANDBOX_BIT", "Documents that are not trusted: rfLoadDocument (feature sandbox)."},
+    {"RF_FEATURE_STORE_BIT", "The local database rf-store (feature store): rfCreateStore and the other store functions."},
+    {"RF_FEATURE_SYSTEM_FONTS_BIT", "The fonts installed on the system (feature system-fonts)."},
+    {"RF_FEATURE_TGA_BIT", "TGA images."},
+    {"RF_FEATURE_TIFF_BIT", "TIFF images."},
+    {"RF_FEATURE_TOOLS_BIT", "The developer tools of rfInstallTools: the profiler, the inspector, the layout editor and the inspection protocol (feature tools)."},
+    {"RF_FEATURE_WEBP_BIT", "WebP images."},
+    {"RF_FEATURE_WIDGETS_BIT", "rf-widgets: rfEnableWidgets, the data grid (feature widgets)."},
+    {"RF_FETCH_ACCEPT_INVALID_CERTS_BIT", "Do not check the TLS certificate. Only for a test server with a certificate of its own."},
+    {"RF_FETCH_BODY_BYTES", "pBody as it is; contentType says what it is."},
+    {"RF_FETCH_BODY_FORM", "pFields as an HTML form (application/x-www-form-urlencoded)."},
+    {"RF_FETCH_BODY_JSON", "pBody is JSON text: application/json unless contentType says otherwise."},
+    {"RF_FETCH_BODY_MULTIPART", "pFields as multipart/form-data: a field with a fileName is a file."},
+    {"RF_FETCH_BODY_NONE", "No body."},
+    {"RF_FETCH_BODY_TEXT", "pBody is UTF-8 text: text/plain unless contentType says otherwise."},
+    {"RF_FETCH_EVENT_DATA", "RF_FETCH_STREAM_BIT: a piece of the body is there (rfFetchGetData)."},
+    {"RF_FETCH_EVENT_DONE", "The request ended: the body is there (rfFetchGetBody), or error says why it failed. The last event."},
+    {"RF_FETCH_EVENT_HEAD", "The status and the headers are there (rfFetchGetHeader)."},
+    {"RF_FETCH_EVENT_PROGRESS", "Bytes were sent or received; the counts say how many."},
+    {"RF_FETCH_NO_COOKIES_BIT", "Neither send nor store cookies. Without it the context keeps a cookie jar (not on the web, where the browser keeps them)."},
+    {"RF_FETCH_NO_REDIRECTS_BIT", "Do not follow redirects: the 3xx response is the answer."},
+    {"RF_FETCH_STREAM_BIT", "The body comes in pieces (RF_FETCH_EVENT_DATA, rfFetchGetData) and is not kept."},
+    {"RF_FILE_DIALOG_FOLDER", "A folder."},
+    {"RF_FILE_DIALOG_OPEN", "One file to open."},
+    {"RF_FILE_DIALOG_OPEN_MULTIPLE", "One or more files to open."},
+    {"RF_FILE_DIALOG_SAVE", "Where to save a file (it may not exist yet)."},
+    {"RF_GRID_COLUMN_BOOL", "A check box."},
+    {"RF_GRID_COLUMN_CHOICE", "One of `options`, edited with a drop-down list."},
+    {"RF_GRID_COLUMN_COLOR", "A color swatch, edited with the color picker."},
+    {"RF_GRID_COLUMN_NOT_SORTABLE_BIT", "A click on the header does not sort."},
+    {"RF_GRID_COLUMN_NUMBER", "Numbers, right aligned."},
+    {"RF_GRID_COLUMN_READ_ONLY_BIT", "Cells cannot be edited."},
+    {"RF_GRID_COLUMN_TEXT", "Text, edited in a text field."},
+    {"RF_GRID_COLUMN_THOUSANDS_BIT", "Numbers group their digits in threes: 1,234,567."},
+    {"RF_GRID_EVENT_CELL_ACTION", "A widget in a template cell sent the action `name` (it also comes from rfNextAction): row, column."},
+    {"RF_GRID_EVENT_CELL_EDIT", "The user changed prop `name` of a template cell bound to no column: row, column, value."},
+    {"RF_GRID_EVENT_CHANGE", "A cell was edited (typed, toggled, pasted, cleared, or rfDataGridSetCell): row, column, value (new) and oldValue. The grid has the new value already."},
+    {"RF_GRID_EVENT_COLUMN_MOVE", "The user dragged column to position index."},
+    {"RF_GRID_EVENT_COLUMN_RESIZE", "The user dragged a column edge: column, value (FLOAT: the width)."},
+    {"RF_GRID_EVENT_COPY", "Ctrl+C: put value (text, TSV) on the clipboard."},
+    {"RF_GRID_EVENT_CUT", "Ctrl+X: the same, and the cells were cleared."},
+    {"RF_GRID_EVENT_GROUP_TOGGLE", "A group row index was opened or closed (collapsed)."},
+    {"RF_GRID_EVENT_PASTE", "Ctrl+V: get the clipboard text and call rfDataGridPaste."},
+    {"RF_GRID_EVENT_SELECT", "The selection or the active cell changed (rfDataGridGetSelection)."},
+    {"RF_GRID_EVENT_SORT", "A header was clicked: column (or 0xFFFFFFFF for none) and sortOrder. The grid sorted itself."},
+    {"RF_GRID_SORT_NONE", "The order the rows were given in."},
+    {"RF_HTTP_METHOD_CUSTOM", "RfFetchInfo.customMethod names it."},
+    {"RF_IMAGE_FORMAT_AUTO", "From the extension of the path (.png, .jpg, .bmp, .rgba); PNG for memory output."},
+    {"RF_IMAGE_FORMAT_BMP", "BMP, lossless, with alpha. Needs the bmp feature."},
+    {"RF_IMAGE_FORMAT_JPEG", "JPEG, lossy (quality applies), no alpha. Needs the jpeg feature."},
+    {"RF_IMAGE_FORMAT_PNG", "PNG, lossless, with alpha."},
+    {"RF_IMAGE_FORMAT_RAW_RGBA8", "Raw pixels: 4 bytes per pixel (R, G, B, A), straight alpha, rows top to bottom, no header."},
+    {"RF_IMAGE_PROVIDER_FIRST_BIT", "Ask its decoder before the built-in ones."},
+    {"RF_INCOMPLETE", "The output array was too small; the count holds the number written."},
+    {"RF_INPUT_DROP", "x, y, text + textLength = the MIME type, data + dataLength = the bytes: the user dropped"},
+    {"RF_INPUT_DROP_ENTER", "x, y, text + textLength: a drag from another app or window entered; text is the offered MIME types, one per line. Then ask rfAcceptDrop what to accept"},
+    {"RF_INPUT_DROP_LEAVE", "the drag left the window or was cancelled"},
+    {"RF_INPUT_DROP_MOVE", "x, y: the drag moved over the window. Then ask rfAcceptDrop again"},
+    {"RF_INPUT_IME_PREEDIT", "text + textLength: an input method's composition, not committed yet (empty clears it)"},
+    {"RF_INPUT_KEY_DOWN", "key, modifiers"},
+    {"RF_INPUT_KEY_UP", "key, modifiers"},
+    {"RF_INPUT_MOMENTUM_BEGIN", "the system scrolls on by itself after the fingers left (macOS): no fling of our own"},
+    {"RF_INPUT_MOMENTUM_END", "the system's momentum scroll ended"},
+    {"RF_INPUT_PINCH", "x, y; dx = the change of the scale (multiply the scale by it: 1.05 is 5 % bigger); dy = the change of the angle, degrees clockwise"},
+    {"RF_INPUT_PINCH_BEGIN", "x, y: two fingers on a touchpad or a touch screen started a pinch or a turn there"},
+    {"RF_INPUT_PINCH_END", "the fingers left; a pinch or turn ended"},
+    {"RF_INPUT_POINTER_CANCEL", "the system took the pointer (an OS drag started): ends a press or drag without a click"},
+    {"RF_INPUT_POINTER_DOWN", "x, y, button, modifiers"},
+    {"RF_INPUT_POINTER_MOVE", "x, y"},
+    {"RF_INPUT_POINTER_UP", "x, y, button"},
+    {"RF_INPUT_SCROLL_BEGIN", "fingers touched the touchpad or the screen: a running fling stops"},
+    {"RF_INPUT_SCROLL_END", "the fingers left: the view flings on (or springs back from a rubber band, or snaps)"},
+    {"RF_INPUT_SCROLL_TOUCH", "dx, dy: a finger on a touch screen moved (between RF_INPUT_SCROLL_BEGIN and RF_INPUT_SCROLL_END)"},
+    {"RF_INPUT_SCROLL_WHEEL", "dx, dy from a mouse wheel with notches: the view glides to the new place (RF_INPUT_WHEEL follows exactly, for touchpads and precise wheels)"},
+    {"RF_INPUT_TEXT", "text + textLength: committed text (typing, IME)"},
+    {"RF_INPUT_WHEEL", "dx, dy (positive dy scrolls content up)"},
+    {"RF_INSPECT_PROTOCOL_LOCAL_ONLY", "In a debug build of the library, in debug and editor mode (RF_MODE) or when RF_INSPECT is set. Local only: a socket in a folder only the user can read (TCP on 127.0.0.1 on Windows)."},
+    {"RF_INSPECT_PROTOCOL_LOCAL_ONLY_IN_RELEASE", "As LOCAL_ONLY, in a release build too. Only for an app that asks the user first (a command line flag, a setting)."},
+    {"RF_INSPECT_PROTOCOL_OFF", "Never."},
+    {"RF_KEY_FUNCTION", "A function key: RfInputEvent.character (or RfAction.character) is its number, 1 for F1."},
+    {"RF_KEY_INSERT", "Insert. Ctrl+Insert copies and Shift+Insert pastes in text fields (Windows, Linux)."},
+    {"RF_LENGTH_UNIT_AUTO", "Automatic (number ignored)."},
+    {"RF_LENGTH_UNIT_CALC", "calc(): number[0] percent plus number[1] px."},
+    {"RF_LENGTH_UNIT_CH", "The width of a '0' (taken as half an em)."},
+    {"RF_LENGTH_UNIT_EM", "Times the node's font size."},
+    {"RF_LENGTH_UNIT_EX", "The height of an 'x' (taken as half an em)."},
+    {"RF_LENGTH_UNIT_EXPR", "A math expression (calc() with other units, min(), max(), clamp()): number[0] names it in this process. To set one, pass the CSS text as a string value."},
+    {"RF_LENGTH_UNIT_FIT_CONTENT", "fit-content: the content's size, within the space offered (number ignored)."},
+    {"RF_LENGTH_UNIT_MAX_CONTENT", "max-content: the size of the content without wrapping (number ignored)."},
+    {"RF_LENGTH_UNIT_MIN_CONTENT", "min-content: the smallest size the content can take (number ignored)."},
+    {"RF_LENGTH_UNIT_PERCENT", "Percent of the containing block (50 = 50%)."},
+    {"RF_LENGTH_UNIT_PX", "Logical pixels."},
+    {"RF_LENGTH_UNIT_REM", "Times the root node's font size."},
+    {"RF_LENGTH_UNIT_VH", "Percent of the window's height."},
+    {"RF_LENGTH_UNIT_VMAX", "Percent of the larger side of the window."},
+    {"RF_LENGTH_UNIT_VMIN", "Percent of the smaller side of the window."},
+    {"RF_LENGTH_UNIT_VW", "Percent of the window's width."},
+    {"RF_MODE_DEBUG", "For the developer: the inspector and the inspection protocol are on, source positions are kept."},
+    {"RF_MODE_EDITOR", "Inside an editor that shows and changes the app. Everything of debug mode holds too."},
+    {"RF_MODE_RELEASE", "For users: no debug tools, no editor parts."},
+    {"RF_MODIFIER_LOGO_BIT", "Super / Command / Windows."},
+    {"RF_MOTION_CHANNEL_OPACITY", "Multiply the opacity (1: no change)."},
+    {"RF_MOTION_CHANNEL_ROTATE", "Turn around the middle of the box, degrees clockwise."},
+    {"RF_MOTION_CHANNEL_SCALE", "Scale around the middle of the box (1: no change)."},
+    {"RF_MOTION_CHANNEL_TRANSLATE_X", "Move right by this many logical pixels."},
+    {"RF_MOTION_CHANNEL_TRANSLATE_Y", "Move down."},
+    {"RF_MOTION_KIND_DECAY", "Slow down from the speed `velocity` and rest where it stops (a fling). `to` is not used."},
+    {"RF_MOTION_KIND_SET", "Jump to `to` now (a finger that drags). A running motion stops."},
+    {"RF_MOTION_KIND_SNAP", "A fling with `velocity` that comes to rest on the point of pPoints nearest to where a plain decay would rest, by a spring (a carousel, a sheet with stops)."},
+    {"RF_MOTION_KIND_SPRING", "A spring to `to`, from the value now (or `from`), with the start speed `velocity`. stiffness and damping shape it."},
+    {"RF_NET_ERROR_BLOCKED", "The policy of the node's sandboxed document refused a URL or an address."},
+    {"RF_NET_ERROR_CANCELLED", "rfFetchCancel."},
+    {"RF_NET_ERROR_CLOSED", "The socket is closed."},
+    {"RF_NET_ERROR_INVALID_REQUEST", "A header with a line break, a bad method or a bad close code."},
+    {"RF_NET_ERROR_INVALID_URL", "The URL does not parse, or its scheme is not http(s) or ws(s)."},
+    {"RF_NET_ERROR_IO", "The connection failed: no such host, refused, reset."},
+    {"RF_NET_ERROR_PROTOCOL", "The server broke the HTTP or WebSocket rules."},
+    {"RF_NET_ERROR_TIMEOUT", "The time limit passed."},
+    {"RF_NET_ERROR_TLS", "TLS failed, for example a certificate that is not valid."},
+    {"RF_NET_ERROR_TOO_LARGE", "The body is larger than maxBytes."},
+    {"RF_NET_ERROR_TOO_MANY_REDIRECTS", "More redirects than maxRedirects."},
+    {"RF_NET_ERROR_UNSUPPORTED", "No network stack can do this here (https on Linux without libcurl)."},
+    {"RF_NET_OK", "No error."},
+    {"RF_NODE_GRAPH_POINT_SPACE_GRAPH_TO_WINDOW", "From a point of the graph (the units of x and y of a graph-node) to the window."},
+    {"RF_NODE_GRAPH_POINT_SPACE_WINDOW_TO_GRAPH", "From a window point (the pointer) to the graph."},
+    {"RF_NODE_GRAPH_VIEW_MODE_CENTER", "Put the graph point (panX, panY) in the middle of the widget, at zoom (0: the zoom stays)."},
+    {"RF_NODE_GRAPH_VIEW_MODE_FIT", "Show the whole graph, with padding pixels of room around it."},
+    {"RF_NODE_GRAPH_VIEW_MODE_FIT_SELECTION", "Show the selected nodes (the whole graph when nothing is selected), with padding pixels of room."},
+    {"RF_NODE_GRAPH_VIEW_MODE_SET", "Use panX, panY and zoom as given."},
+    {"RF_PLUGIN_LOAD_COPY_BIT", "Load a copy of each library file (made in the system's temp folder), so the file can be built again while the app runs. Hot reload on Windows needs it: there a loaded file cannot be written."},
+    {"RF_POINTER_BUTTON_BACK", "The back button on the side of a mouse."},
+    {"RF_POINTER_BUTTON_FORWARD", "The forward button on the side of a mouse."},
+    {"RF_POINTER_BUTTON_MIDDLE", "The wheel button."},
+    {"RF_POINTER_BUTTON_PRIMARY", "The main button: the left one of a right-handed mouse, a touch, a pen tip."},
+    {"RF_POINTER_BUTTON_SECONDARY", "The button of context menus: the right one of a right-handed mouse."},
+    {"RF_POINTER_KIND_MOUSE", "A mouse or a touchpad (also when not known)."},
+    {"RF_POINTER_KIND_PEN", "A pen on a tablet: pressure and tilt mean something."},
+    {"RF_POINTER_KIND_TOUCH", "A finger on a touch screen."},
+    {"RF_PREFERRED_COLOR_SCHEME_DARK", "Dark, whatever the system says."},
+    {"RF_PREFERRED_COLOR_SCHEME_LIGHT", "Light, whatever the system says."},
+    {"RF_PREFERRED_COLOR_SCHEME_SYSTEM", "Follow the system (light when nothing says otherwise)."},
+    {"RF_PRIMITIVE_LINES", "Two indices per segment; RfDraw3d.size is the width in device pixels."},
+    {"RF_PRIMITIVE_POINTS", "One dot per index; RfDraw3d.size is its size in device pixels."},
+    {"RF_PRIMITIVE_TRIANGLES", "Three indices per triangle."},
+    {"RF_PROPERTY_ANIMATABLE_BIT", "Can be animated and keyframed."},
+    {"RF_PROPERTY_EVENT_BROWSE", "The browse button of a PATH field was clicked: show a file dialog, then set the value."},
+    {"RF_PROPERTY_EVENT_CHANGE", "The user changed a value: field, component, value, oldValue, commit."},
+    {"RF_PROPERTY_EVENT_COPY", "'Copy value' from the row's menu: put text on the clipboard."},
+    {"RF_PROPERTY_EVENT_PASTE", "'Paste value': answer with rfPropertyGridPaste and the clipboard text."},
+    {"RF_PROPERTY_FIELD_ANGLE", "A number in degrees."},
+    {"RF_PROPERTY_FIELD_BOOL", "A checkbox."},
+    {"RF_PROPERTY_FIELD_COLLAPSED_BIT", "On the first field of a category: the category starts closed."},
+    {"RF_PROPERTY_FIELD_COLOR", "A color picker."},
+    {"RF_PROPERTY_FIELD_ENUM", "One of `options`: a drop-down list."},
+    {"RF_PROPERTY_FIELD_GROUP", "A nested object or an array: a row with a twirl. Fields name it as their parent."},
+    {"RF_PROPERTY_FIELD_HIDDEN_BIT", "Not shown."},
+    {"RF_PROPERTY_FIELD_INLINE_BIT", "The editor takes the whole row and shows the label itself (a checkbox with its text)."},
+    {"RF_PROPERTY_FIELD_INT", "A whole number."},
+    {"RF_PROPERTY_FIELD_NUMBER", "A number: a number field, or a slider with RF_PROPERTY_FIELD_SLIDER_BIT."},
+    {"RF_PROPERTY_FIELD_PATH", "A file path: a text field and a browse button."},
+    {"RF_PROPERTY_FIELD_READ_ONLY_BIT", "Shown, but not editable."},
+    {"RF_PROPERTY_FIELD_SLIDER_BIT", "Show a number as a slider (give it a range)."},
+    {"RF_PROPERTY_FIELD_TEXT", "A text field."},
+    {"RF_PROPERTY_FIELD_VEC2", "Two numbers in one row."},
+    {"RF_PROPERTY_FIELD_VEC3", "Three numbers in one row."},
+    {"RF_PROPERTY_FIELD_VEC4", "Four numbers in one row."},
+    {"RF_PROPERTY_INHERITED_BIT", "Unset values inherit from the parent (like CSS color)."},
+    {"RF_PROPERTY_LAYOUT_BIT", "Changing it invalidates layout."},
+    {"RF_PROPERTY_PAINT_BIT", "Changing it invalidates painting only."},
+    {"RF_PROPERTY_READ_ONLY_BIT", "Computed by the engine; cannot be set."},
+    {"RF_QUEUED", "Called off the owner thread: the change was queued for the next frame."},
+    {"RF_RENDERER_PREFERENCE_AUTO", "The GPU renderer of the OS (Metal, Direct3D 12 or Vulkan); the CPU renderer when it cannot start. RF_RENDERER=cpu in the environment forces the CPU one."},
+    {"RF_RENDERER_PREFERENCE_CPU", "The CPU renderer (fatmap): the same pixels everywhere, no GPU needed. rfCreateApp returns RF_ERROR_FEATURE_NOT_PRESENT when the library has no CPU renderer (RF_FEATURE_CPU_RENDERER_BIT)."},
+    {"RF_RENDERER_PREFERENCE_GPU", "The same as AUTO today: the GPU renderer, with the CPU renderer as the fallback (a note goes to stderr)."},
+    {"RF_SCRIPT_ANSWER_HOVER", "The doc of the thing at the place."},
+    {"RF_SCRIPT_ANSWER_ITEM", "One item of a completion list: call rfAnswerScriptQuery once per item."},
+    {"RF_SCRIPT_ANSWER_SIGNATURE", "The signature of the call around the place."},
+    {"RF_SCRIPT_COMPILE_CACHED", "Make the artifact from bytes that an earlier build gave (pCached). Return a negative code when they do not fit: the text is then built from source."},
+    {"RF_SCRIPT_COMPILE_SOURCE", "Build the text into an artifact, and give its bytes for the cache when it can."},
+    {"RF_SCRIPT_ITEM_SNIPPET", "A piece of code to put in: a method skeleton, a template."},
+    {"RF_SCRIPT_TIMING_ASYNC", "<script async>: like defer, but it starts as soon as it is built, in any order."},
+    {"RF_SCRIPT_TIMING_DEFER", "<script defer>: a host with a compile stage builds it on a worker thread while the markup shows. It starts when it is built and its markup is built, after the defer sections before it in the same document or component. Actions for it wait until it runs. A host without compile starts it right after its markup is built."},
+    {"RF_SCRIPT_TIMING_NOW", "A plain <script>: built and started before the markup around it is built."},
+    {"RF_SCROLL_ALIGN_CENTER", "In the middle."},
+    {"RF_SCROLL_ALIGN_END", "At the end (bottom or right)."},
+    {"RF_SCROLL_ALIGN_NEAREST", "Move as little as possible: not at all when the node shows already."},
+    {"RF_SCROLL_ALIGN_START", "At the start (top or left) of the view."},
+    {"RF_SCROLL_BEHAVIOR_AUTO", "As the scroll container's scroll-behavior says."},
+    {"RF_SCROLL_BEHAVIOR_INSTANT", "Jump."},
+    {"RF_SCROLL_BEHAVIOR_SMOOTH", "Glide (a jump when the system asks for reduced motion)."},
+    {"RF_SEVERITY_ERROR", "Something failed: a widget gave up (rfWidgetFail), or a host reported a script error."},
+    {"RF_SEVERITY_INFO", "For the log."},
+    {"RF_SEVERITY_WARNING", "Slow or odd, but it works: a callback took longer than its owner's budget."},
+    {"RF_SHADE_FLAT", "The color as it is."},
+    {"RF_SHADE_LIT", "Ambient light plus the scene's light."},
+    {"RF_SHADE_MATCAP", "A fixed clay look from the normal in the view; no light."},
+    {"RF_SHADE_STUDIO", "The ambient color, the key light, a fill light and a highlight of strength specular."},
+    {"RF_SKIN_DEFAULT", "The default look, the one the Rust apps use."},
+    {"RF_SKIN_HARBOR", "Inspired by macOS: round push buttons, a blue focus ring."},
+    {"RF_SKIN_MONO", "Flat: square corners, outlines, monospace."},
+    {"RF_SKIN_PLATFORM", "The skin made for the running system: Harbor on macOS and iOS, Slate on Windows, else the default."},
+    {"RF_SKIN_SCHEME_DARK", "The dark side (what a skin shows without a class)."},
+    {"RF_SKIN_SLATE", "Inspired by Windows 11."},
+    {"RF_SOCKET_EVENT_BINARY", "A WebSocket binary message (rfSocketGetData)."},
+    {"RF_SOCKET_EVENT_CLOSE", "The last event: code and the reason in text. clean: both sides sent a close frame. Code 1006: the connection broke."},
+    {"RF_SOCKET_EVENT_ERROR", "Something failed (error, text). A WebSocket closes after it; an event source connects again unless it is closed."},
+    {"RF_SOCKET_EVENT_MESSAGE", "An event-stream event: name is its type ('message' when the server gave none), text its data, id its id."},
+    {"RF_SOCKET_EVENT_OPEN", "Connected (again, for an event source); text is the WebSocket's subprotocol."},
+    {"RF_SOCKET_EVENT_PONG", "The answer to rfSocketPing."},
+    {"RF_SOCKET_EVENT_SOURCE", "Server-Sent Events (an http:// or https:// text/event-stream), like EventSource. It connects again after an error."},
+    {"RF_SOCKET_EVENT_TEXT", "A WebSocket text message in text."},
+    {"RF_SOCKET_WEBSOCKET", "A WebSocket (ws:// or wss://)."},
+    {"RF_STORE_BACKEND_INDEXED_DB", "The page's IndexedDB database named path (the web only). The saved records come at a later rfApplyStore."},
+    {"RF_STORE_BACKEND_LOG", "An append log and a snapshot in the folder path (crash safe)."},
+    {"RF_STORE_BACKEND_MEMORY", "Not saved."},
+    {"RF_STORE_BACKEND_SQLITE", "The SQLite database file path, through the system's libsqlite3 (RF_ERROR_FEATURE_NOT_PRESENT when the system has none)."},
+    {"RF_STORE_CHANGE_INSERT", "A row was put at index."},
+    {"RF_STORE_CHANGE_MOVE", "The row at index was taken out and put at toIndex."},
+    {"RF_STORE_CHANGE_REMOVE", "The row at index was taken out."},
+    {"RF_STORE_CHANGE_RESET", "Everything changed (another order or window): read all rows again."},
+    {"RF_STORE_CHANGE_UPDATE", "The row at index has other values; its place is the same."},
+    {"RF_STORE_COMPARE_IS_NULL", "The field is empty (the value is not used)."},
+    {"RF_STORE_FIELD_KIND_ANY", "A bool, int, float, string or color."},
+    {"RF_STORE_FIELD_KIND_FLOAT", "A number; ints are stored as numbers."},
+    {"RF_STORE_VIEW_DATA_GRID", "A data-grid node: a column per field of fields (needs rfEnableWidgets). An edit in a cell patches the record; a header click sorts the query."},
+    {"RF_STORE_VIEW_LIST", "The data list path, for <repeat each={path}>: a row per record, keyed by the record key, a field per record field."},
+    {"RF_STORE_VIEW_TREE_VIEW", "A tree-view node: fields is 'label' or 'label,parent' (the field with the parent's key). Needs rfEnableWidgets."},
+    {"RF_STORE_WRITE_DELETE", "Remove the record (nothing happens when there is none)."},
+    {"RF_STORE_WRITE_PATCH", "Change the given fields of a record that exists."},
+    {"RF_STORE_WRITE_PUT", "Add the record or replace it; fields not given are empty."},
+    {"RF_SUBPIXEL_ORDER_BGR", "Blue, green, red from left to right."},
+    {"RF_SUBPIXEL_ORDER_NONE", "No stripes (OLED, e-paper, a projector): gray smoothing."},
+    {"RF_SUBPIXEL_ORDER_RGB", "Red, green, blue from left to right (most LCD screens)."},
+    {"RF_SUBPIXEL_ORDER_UNKNOWN", "Not known: text uses gray smoothing."},
+    {"RF_SUBPIXEL_ORDER_VERTICAL_BGR", "Blue, green, red from top to bottom."},
+    {"RF_SUBPIXEL_ORDER_VERTICAL_RGB", "Red, green, blue from top to bottom (a rotated screen)."},
+    {"RF_SUCCESS", "The call succeeded."},
+    {"RF_TOOL_EDITOR_BIT", "The layout editor: Ctrl+Shift+E. Its panel is the inspector's."},
+    {"RF_TOOL_INSPECTOR_BIT", "The inspector: Ctrl+Shift+I shows and hides it, Ctrl+Shift+C picks an element."},
+    {"RF_TOOL_PROFILER_BIT", "The profiler: Ctrl+Shift+P shows and hides it."},
+    {"RF_TREE_DROP_AFTER", "After the target, under the same parent."},
+    {"RF_TREE_DROP_BEFORE", "Before the target, under the same parent."},
+    {"RF_TREE_DROP_INTO", "Into the target, as its last children."},
+    {"RF_TREE_EVENT_ACTIVATE", "Enter or a double-click on item."},
+    {"RF_TREE_EVENT_CONTEXT_MENU", "A right-click on item (RF_TREE_NO_ITEM: on empty space)."},
+    {"RF_TREE_EVENT_EDIT", "The user changed a widget in a template row of item."},
+    {"RF_TREE_EVENT_EXPAND", "The user opened (on true) or closed item."},
+    {"RF_TREE_EVENT_LOAD", "The lazy item was opened: add its children, then set its 'lazy' to false."},
+    {"RF_TREE_EVENT_MOVE", "Items were dropped on target at position (rfTreeGetMovedItems). Nothing moved yet: rfTreeApplyMove."},
+    {"RF_TREE_EVENT_NONE", "No event yet."},
+    {"RF_TREE_EVENT_RENAME", "item has a new label."},
+    {"RF_TREE_EVENT_SELECT", "The selection or the active item changed (rfTreeGetSelection)."},
+    {"RF_TREE_EVENT_SORT", "A click on column number index; on: descending. The view has sorted the items by the column's sort key already."},
+    {"RF_TREE_EVENT_TOGGLE", "Toggle number index of item is now on."},
+    {"RF_VALUE_TYPE_ATOM", "integer: an RfAtom (enumerated keywords like 'column')"},
+    {"RF_VALUE_TYPE_BOOL", "integer: 0 or 1"},
+    {"RF_VALUE_TYPE_COLOR", "integer: straight alpha 0xAARRGGBB"},
+    {"RF_VALUE_TYPE_EDGES", "number[0..4]: top, right, bottom, left (pixels)"},
+    {"RF_VALUE_TYPE_FLOAT", "number[0]"},
+    {"RF_VALUE_TYPE_INT", "integer"},
+    {"RF_VALUE_TYPE_LENGTH", "number[0] with unit"},
+    {"RF_VALUE_TYPE_NODE", "integer: an RfNode handle"},
+    {"RF_VALUE_TYPE_NULL", "No value / reset to default."},
+    {"RF_VALUE_TYPE_STRING", "string + stringLength (UTF-8)"},
+    {"RF_WIDGET_EVENT_ACCESS_ACTION", "accessId, text + textLength (the action name): an accessibility action on a part of the widget"},
+    {"RF_WIDGET_EVENT_COMMAND", "command: an edit command (copy, cut, paste, select all, undo, redo). The engine maps the edit keys of the platform for every widget (Ctrl+C, Cmd+C, Ctrl+Insert ...), and the edit menu and screen readers send the same event: do not map these keys yourself. Copy and cut give the content with rfWidgetSetClipboard, paste asks with rfWidgetRequestPaste. Return true when the command was used; else a key comes as RF_WIDGET_EVENT_KEY_DOWN after it, and for copy the engine asks the copy callback of RfNativeWidgetSelectInfo."},
+    {"RF_WIDGET_EVENT_DROP", "x, y, text + textLength (the MIME type), pData + dataLength: the data was dropped here. The app gets the on-drop action as for any node."},
+    {"RF_WIDGET_EVENT_DROP_LEAVE", "The drag left, or the node no longer takes it."},
+    {"RF_WIDGET_EVENT_DROP_OVER", "x, y: a drag from outside the window is over the widget and the node takes it (on-drop, drop-accept). Sent for every move, until RF_WIDGET_EVENT_DROP_LEAVE or RF_WIDGET_EVENT_DROP: show where a drop would land."},
+    {"RF_WIDGET_EVENT_FRAME", "time: the frame asked for with rfWidgetRequestFrame"},
+    {"RF_WIDGET_EVENT_IME_PREEDIT", "text + textLength: an input method's composition (empty clears it)"},
+    {"RF_WIDGET_EVENT_KEY_DOWN", "key, character, modifiers (while focused). Return true to keep the key from the engine (Tab, on-key)."},
+    {"RF_WIDGET_EVENT_KEY_UP", "key, character, modifiers"},
+    {"RF_WIDGET_EVENT_POINTER_DOWN", "x, y, button, modifiers. Return true to capture the pointer until all buttons are up."},
+    {"RF_WIDGET_EVENT_POINTER_MOVE", "x, y, buttons, modifiers"},
+    {"RF_WIDGET_EVENT_POINTER_UP", "x, y, button, modifiers"},
+    {"RF_WIDGET_EVENT_TEXT", "text + textLength: committed text (while focused)"},
+    {"RF_WIDGET_EVENT_WHEEL", "x, y, dx, dy, modifiers. Return true to keep the container from scrolling."},
+    {"RF_WIDGET_RULE_COPY", "Copy gives what the widget offers, and nothing when it offers nothing."},
+    {"RF_WIDGET_RULE_CURSOR", "The cursor the widget asks for is a CSS cursor keyword."},
+    {"RF_WIDGET_RULE_DISABLED", "With disabled, inert and pointer-events: none no input reaches the widget, no action comes out and nothing reaches the clipboard; the cursor of CSS shows; screen readers hear disabled."},
+    {"RF_WIDGET_RULE_FOCUS_RING", "With the focus from the keyboard the widget looks different (rfWidgetPaintFocusRing, or a :focus-visible rule)."},
+    {"RF_WIDGET_RULE_NONE", "Not a rule: the check could not run (the type is not registered, its markup does not load, it has no size)."},
+    {"RF_WIDGET_RULE_SCREEN_READER", "The node, or a part it describes in the access callback, has a role and a name."},
+    {"RF_WIDGET_RULE_TAB", "A widget that takes the focus is reached by Tab."},
+    {"RF_WIDGET_RULE_TAB_OUT", "Tab and Shift+Tab leave the widget again: it does not use the Tab key."},
+    {"RF_WIDGET_RULE_USER_SELECT", "A widget that user-select selects is not selected without it, and is with it."},
+    {"RF_WIDGET_SELECT_NONE", "Nothing can be selected."},
+    {"RF_WIDGET_SELECT_OWN", "The widget keeps a selection of its own, like a text field (an editor, a grid of cells). user-select does not apply. The copy callback gives the selected part: for Ctrl+C when the widget does not use RF_WIDGET_EVENT_COMMAND, for the edit menu and for the primary selection on Linux."},
+    {"RF_WIDGET_SELECT_WHOLE", "The widget is selected as a whole, like an image in text (a formula, a chip). user-select on the node or above it decides whether the user may select it: a press or a drag over the text around it selects it, the engine paints the selection behind the widget's drawing, and Ctrl+C, the edit menu and Select All use the copy callback."},
+    {"RF_WINDOW_MATERIAL_ACRYLIC", "The Acrylic backdrop of Windows 11."},
+    {"RF_WINDOW_MATERIAL_BLUR", "The desktop behind the window, blurred: Wayland compositors with a blur protocol, macOS."},
+    {"RF_WINDOW_MATERIAL_MICA", "The Mica backdrop of Windows 11."},
+    {"RF_WINDOW_MATERIAL_NONE", "Nothing: the window shows the desktop as it is."},
+    {"RF_WINDOW_MATERIAL_VIBRANCY", "The macOS material of windows and sidebars."},
+    {"Rect", "Axis aligned rectangle in logical pixels."},
+    {"RenderToImageInfo", "Headless rendering into an image file or into memory. Zero means the default for every field but width and height."},
+    {"RenderToImageInfo::background", "The color under the UI when useBackground is 1, straight alpha 0xAARRGGBB."},
+    {"RenderToImageInfo::format", "RF_IMAGE_FORMAT_AUTO: from the extension of the path, PNG for memory output."},
+    {"RenderToImageInfo::height", "Logical height, as width."},
+    {"RenderToImageInfo::node", "0: the whole root. Else only this node and its subtree, with its top left corner at the picture's; the picture has the size of the node's border box."},
+    {"RenderToImageInfo::path", "UTF-8 file path. Empty: the bytes come back through ppData and pSize instead."},
+    {"RenderToImageInfo::quality", "1 (smallest) to 100 (best), for lossy formats (JPEG). 0: 90."},
+    {"RenderToImageInfo::scale", "Device pixels per logical pixel (e.g. 2.0 for HiDPI). 0: 1."},
+    {"RenderToImageInfo::useBackground", "1: the picture starts from background. 0: from the clear color of the context (opaque black)."},
+    {"RenderToImageInfo::width", "Logical width the root is laid out in; also the width of the picture without a node."},
+    {"RendererPreference", "Which renderer the windows of an app use."},
+    {"Result", "Result codes. Negative values are errors."},
+    {"Row", "One row of a data list: a key unique in the list, and its fields."},
+    {"Scene3d", "The camera and the light of a scene (rfSetTargetScene)."},
+    {"Scene3d::ambient", "Ambient color, 0xAARRGGBB."},
+    {"Scene3d::clearColor", "Straight alpha 0xAARRGGBB."},
+    {"Scene3d::get_light", "Direction of the light in the world (or in the view with lightInView). (3 values)"},
+    {"Scene3d::get_projection", "Projection matrix, column-major, depth 0..1 (Vulkan style). (16 values)"},
+    {"Scene3d::get_view", "View matrix, column-major. (16 values)"},
+    {"Scene3d::samples", "4 smooths edges; 1 gives exact colors (object ids for picking). 0 means 4."},
+    {"Script", "A script section of markup: one <script> element of a document or of a component. The handle stays the same when the section is reloaded. 0 is no section. [own: weak]"},
+    {"Script::isNull", "True for the null handle (0)."},
+    {"ScriptAnswer", "An answer to an RfScriptQuery, for rfAnswerScriptQuery. The library copies the strings."},
+    {"ScriptAnswer::activeParam", "SIGNATURE: the parameter the place is in, from 0."},
+    {"ScriptAnswer::caretBack", "ITEM: the caret goes this many bytes before the end of the inserted text (into the body of a method)."},
+    {"ScriptAnswer::detail", "ITEM: a short text at the right of the item (a type, a declaration)."},
+    {"ScriptAnswer::doc", "The doc, as Markdown-like rich text: a line is a paragraph, a line that starts with # is a heading, - a list item, three backticks start and end a code block; in a line `code`, **bold** and *italic*."},
+    {"ScriptAnswer::end", "HOVER: where the thing ends."},
+    {"ScriptAnswer::insert", "ITEM: what goes in; empty: the label."},
+    {"ScriptAnswer::itemKind", "ITEM: the icon."},
+    {"ScriptAnswer::label", "ITEM: the text in the list. SIGNATURE: the declaration."},
+    {"ScriptAnswer::paramRanges", "SIGNATURE: where each parameter is in label, in bytes: its start and its end, two numbers per parameter."},
+    {"ScriptAnswer::start", "ITEM: where the text that the item replaces starts, in bytes of the query's text (it ends at the query's offset; the items of one list share it). HOVER: where the thing starts."},
+    {"ScriptAnswerKind", "What an RfScriptAnswer gives."},
+    {"ScriptArtifact", "What a compile callback made. The library reads it when the callback returns and copies the bytes and the problems at once: keep them valid until then (a buffer of the thread works)."},
+    {"ScriptArtifact::data", "SOURCE: the artifact as bytes for the cache, or NULL when it cannot be kept."},
+    {"ScriptArtifact::diagnostics", "The problems of a text that does not build, with places in the text (line and column from 1). They become diagnostics of the section, as from load. NULL when there are none."},
+    {"ScriptCompileInfo", "What a compile callback builds. Valid during the callback."},
+    {"ScriptCompileInfo::cached", "CACHED: the bytes an earlier build gave; else NULL."},
+    {"ScriptCompileInfo::column", "The column where the text starts, from 1."},
+    {"ScriptCompileInfo::file", "The markup file or the src file the text is in. Empty: markup given in code."},
+    {"ScriptCompileInfo::line", "The line of file where the text starts, from 1. Give it to the compiler, so that the lines of what it makes are lines of the file."},
+    {"ScriptCompileInfo::script", "The section, or 0 for a build ahead of time (rfCompileScripts)."},
+    {"ScriptCompileInfo::source", "The text."},
+    {"ScriptCompileInfo::type", "The MIME type."},
+    {"ScriptCompileMode", "What a compile callback is asked to do."},
+    {"ScriptDiagnostic", "A problem in a script section, with its place in the section's text."},
+    {"ScriptDiagnostic::column", "The column, from 1; 0 when it is not known."},
+    {"ScriptDiagnostic::line", "The line in the section's text, from 1; 0 when it is not known."},
+    {"ScriptDiagnostic::message", "UTF-8. From rfGetScriptDiagnostics: valid until the next call of a script function."},
+    {"ScriptDiagnostic::node", "The node it is about (a widget that failed), or 0."},
+    {"ScriptInfo", "A script section as the library keeps it. In a host callback the strings are valid until the callback returns; from rfGetScriptInfo until the next rfGetScriptInfo."},
+    {"ScriptInfo::column", "The column where the text starts, from 1."},
+    {"ScriptInfo::component", "The component it belongs to (one script for all its instances), or 0 for a script of a document."},
+    {"ScriptInfo::document", "The container of the sandboxed document it is in (rfLoadDocument), or 0 for markup of the app itself. The host must keep such a script to what the policy's capabilities allow (rfGetDocumentCapabilities)."},
+    {"ScriptInfo::external_", "The text came from a src file."},
+    {"ScriptInfo::file", "The file the text is in: the markup file, or the src file. Empty: markup given in code."},
+    {"ScriptInfo::line", "The line of file where the text starts, from 1 (1 for a src file). Line n of the script is line (line + n - 1) of the file; rfReportScriptDiagnostic does this."},
+    {"ScriptInfo::owner", "The owner of the section: what its script registers belongs to it and goes away with the section. 0 when it is not loaded."},
+    {"ScriptInfo::root", "A script of a document: the root node of the document (the container of a sandboxed one); 0 while the document is built. 0 for a script of a component."},
+    {"ScriptInfo::running", "The host has it loaded. 0 after a load that failed, until a reload builds."},
+    {"ScriptInfo::source", "The text, as written in the markup (or the text of the src file)."},
+    {"ScriptInfo::timing", "When it runs: <script>, <script defer> or <script async>."},
+    {"ScriptInfo::type", "The MIME type in lower case: 'text/angelscript'."},
+    {"ScriptItemKind", "What a completion item of a script host is: its icon in the list."},
+    {"ScriptQuery", "A question of a code editor or a language server about a place in script code. Valid during the callback."},
+    {"ScriptQuery::file", "The file the code is in: the markup file or src file of a section, the path of a script file. Empty when it is not known."},
+    {"ScriptQuery::offset", "The place: a byte offset into text."},
+    {"ScriptQuery::script", "The section the code is, or 0 for a script file."},
+    {"ScriptQuery::text", "The whole text as the editor has it now. It may differ from the code that runs."},
+    {"ScriptQuery::trigger", "The character that asked ('.', '(', ','), or 0."},
+    {"ScriptQuery::type", "The MIME type of the code."},
+    {"ScriptTiming", "When a script section runs, in the words of the web."},
+    {"ScrollAlign", "Where rfScrollIntoView puts a node in the view of a scroll container."},
+    {"ScrollBehavior", "How rfScrollTo and rfScrollIntoView move the view."},
+    {"ScrollToInfo", "Where rfScrollTo scrolls a scroll container."},
+    {"ScrollToInfo::x", "The new horizontal offset in logical pixels, used when setX is true."},
+    {"ScrollToInfo::y", "The new vertical offset, used when setY is true."},
+    {"Severity", "How bad a diagnostic is."},
+    {"Shade", "How a draw is lit."},
+    {"ShapedGlyph", "One glyph of a shaped run (RfTextShapeFn)."},
+    {"ShapedGlyph::count", "How many characters of the run it stands for: 1, more for a ligature."},
+    {"Size", "A width and a height in logical pixels."},
+    {"Skin", "A built-in skin: a whole look for every widget (docs/guide/skinning.md)."},
+    {"SkinScheme", "The dark or the light side of a skin. (Not the color scheme of '@media (prefers-color-scheme)': that is RfPreferredColorScheme.)"},
+    {"Socket", "A WebSocket or an event stream of rfSocketOpen. 0 is none. Valid until rfSocketRelease or until the context is destroyed. [own: caller, destroy: rfSocketRelease]"},
+    {"Socket::isNull", "True for the null handle (0)."},
+    {"SocketEvent", "One event of a socket. The texts are valid until the next event of this socket."},
+    {"SocketEvent::clean", "CLOSE: both sides sent a close frame."},
+    {"SocketEvent::code", "CLOSE: the close code."},
+    {"SocketEvent::error", "ERROR: why."},
+    {"SocketEvent::id", "MESSAGE: the event id."},
+    {"SocketEvent::name", "MESSAGE: the event type."},
+    {"SocketEvent::text", "See the event type."},
+    {"SocketEventType", "What a socket says."},
+    {"SocketFn", "An event of a socket of rfSocketOpen. Called on the owner thread in rfUpdate. It may call the rfFetch, rfSocket and rfStorage functions (rfSocketRelease too); the others return RF_ERROR_BUSY."},
+    {"SocketInfo", "What rfSocketOpen opens. Zero it, set sType, the url and the kind."},
+    {"SocketInfo::actionName", "Also queue an RF_ACTION_NET action of this name for every event; payload: the RfSocket (an int). NULL: none."},
+    {"SocketInfo::bearerToken", "Authorization: Bearer with this token, or NULL."},
+    {"SocketInfo::flags", "RF_FETCH_NO_COOKIES_BIT and RF_FETCH_ACCEPT_INVALID_CERTS_BIT."},
+    {"SocketInfo::headers", "More headers for the opening request (not on the web)."},
+    {"SocketInfo::node", "A node in a sandboxed document: the socket follows the document's origin policy. 0: the app's."},
+    {"SocketInfo::protocols", "WEBSOCKET: the subprotocols to offer, separated by commas, or NULL."},
+    {"SocketInfo::timeoutMs", "WEBSOCKET: the limit for connecting. 0: 30 seconds."},
+    {"SocketKind", "What rfSocketOpen opens."},
+    {"SocketState", "Where a socket is."},
+    {"Store", "A local database: collections of records, live queries, transactions, saved on disk if asked. Owned by the thread that created it (the UI thread); rfWriteStore works from any thread. [own: caller, destroy: rfDestroyStore]"},
+    {"Store::apply", "Apply the transactions other threads queued, in order. Call it once per frame, before rfUpdate (whose views then follow the queries). The first call after the collections are defined also reads the saved records."},
+    {"Store::defineCollection", "Add a collection. RF_ERROR_INVALID_ARGUMENT for a name defined already or an index of a field that does not exist."},
+    {"Store::flush", "Wait until every committed change is on disk (fsync). Saving runs on its own thread; this is the only call that waits for it."},
+    {"Store::write", "Commit a transaction. On the owner thread it is applied now (RF_ERROR_INVALID_ARGUMENT, and nothing of it is applied, when a write fails: a unique index, a value that does not fit, a patch of a missing record; rfGetLastError says why). From another thread it is queued and applied at the next rfApplyStore (RF_QUEUED)."},
+    {"StoreApplyResult", "What rfApplyStore did."},
+    {"StoreApplyResult::changes", "Records changed."},
+    {"StoreApplyResult::committed", "Transactions applied."},
+    {"StoreApplyResult::errors", "Transactions refused (rfGetLastError says why the last one was)."},
+    {"StoreBackend", "Where a store is saved."},
+    {"StoreChange", "One change of a live query (rfEnumerateStoreChanges)."},
+    {"StoreChange::key", "The record's key (a string is valid until the next rfEnumerateStoreChanges on the query)."},
+    {"StoreChange::toIndex", "MOVE: where the row went."},
+    {"StoreChangeKind", "One change of a live query's rows. Apply them in order, like edits of an array."},
+    {"StoreCollectionInfo", "A collection for rfDefineStoreCollection."},
+    {"StoreCollectionInfo::indexes", "May be NULL when indexCount is 0."},
+    {"StoreCompare", "How a condition of a query compares a field with its value."},
+    {"StoreCondition", "A condition of a query: field compare value. All conditions must hold."},
+    {"StoreField", "One field of a collection."},
+    {"StoreFieldKind", "What a field of a collection holds. Every field may also be empty (RF_VALUE_TYPE_NULL)."},
+    {"StoreIndex", "An index of a collection."},
+    {"StoreIndex::fields", "The field names, separated by commas: 'status' or 'status,order' (a compound index)."},
+    {"StoreIndex::unique", "No two records may have the same values in these fields."},
+    {"StoreInfo", "How rfCreateStore makes a store."},
+    {"StoreInfo::path", "The folder (LOG), the file (SQLITE) or the database name (INDEXED_DB)."},
+    {"StoreQuery", "A live query of a store: its rows follow every write, and it lists what changed (rfEnumerateStoreChanges). Owned by the store's thread. [own: caller, destroy: rfDestroyStoreQuery]"},
+    {"StoreQuery::enumerateStoreChanges", "Take the changes of a live query's rows since the last call, in order. Two-call idiom: pass NULL to get the count, then an array (the changes given are taken; RF_INCOMPLETE when more wait)."},
+    {"StoreQuery::getState", "The number of rows of a live query and how many changes wait."},
+    {"StoreQuery::getStoreValue", "A field of a row of a live query; an empty field name gives the record's key. A string is valid until the next rfGetStoreValue on the query. RF_ERROR_INVALID_ARGUMENT for a row past the end or an unknown field."},
+    {"StoreQueryInfo", "A query for rfCreateStoreQuery: which records, in which order, which part."},
+    {"StoreQueryInfo::conditions", "May be NULL when conditionCount is 0."},
+    {"StoreQueryInfo::limit", "The most rows; 0: all."},
+    {"StoreQueryInfo::offset", "Rows to skip."},
+    {"StoreQueryInfo::sortKeys", "Most important first; equal records are in key order. May be NULL when sortKeyCount is 0."},
+    {"StoreQueryInfo::text", "Text match: every word must be in one of textFields, in any case. Empty: no text match."},
+    {"StoreQueryInfo::textFields", "The fields the text is searched in, separated by commas."},
+    {"StoreQueryState", "The size of a live query's result."},
+    {"StoreQueryState::pendingChanges", "Changes not taken with rfEnumerateStoreChanges yet."},
+    {"StoreQueryState::rowCount", "Rows (after offset and limit)."},
+    {"StoreQueryState::total", "Records that pass the conditions."},
+    {"StoreQueryState::version", "Changes whenever the rows change."},
+    {"StoreSortKey", "A sort key of a query."},
+    {"StoreViewInfo", "Where rfBindStoreQuery shows a query."},
+    {"StoreViewInfo::fields", "DATA_GRID: the fields shown as columns, separated by commas; TREE_VIEW: 'label' or 'label,parent'."},
+    {"StoreViewInfo::node", "DATA_GRID and TREE_VIEW: the widget."},
+    {"StoreViewInfo::path", "LIST: the data list path."},
+    {"StoreViewKind", "What rfBindStoreQuery shows a query in."},
+    {"StoreWrite", "One write of a transaction."},
+    {"StoreWrite::fields", "PUT and PATCH: the field values (NULL when fieldCount is 0)."},
+    {"StoreWrite::key", "The record key: an INT or a STRING."},
+    {"StoreWriteInfo", "A transaction for rfWriteStore: its writes happen together or not at all."},
+    {"StoreWriteInfo::origin", "Who made it, for the app's own bookkeeping: 0 the user (local), 1 a server, 2 undo; your own numbers from 100 on."},
+    {"StoreWriteKind", "One write of rfWriteStore."},
+    {"StructureType", "Identifies extensible structs (sType)."},
+    {"SubpixelOrder", "How the color stripes of the screen's pixels are laid out (for LCD text)."},
+    {"TargetPass", "The native handles for one fill of a render target by app code (RfTargetRenderFn). A field the API does not have is 0. Record into commandBuffer only (do not begin, end or submit it); leave the image in the layout it came in (Vulkan: COLOR_ATTACHMENT_OPTIMAL); write premultiplied alpha; keep framesInFlight copies of data that changes per frame."},
+    {"TargetPass::format", "VkFormat, DXGI_FORMAT or MTLPixelFormat."},
+    {"TargetPass::frameIndex", "Which frame in flight this is: 0 to framesInFlight - 1."},
+    {"TargetPass::image", "VkImage, ID3D12Resource*, id<MTLTexture> or the WebGPU texture's handle."},
+    {"TargetPass::queueFamily", "Vulkan: the family of the queue the frame goes to."},
+    {"TargetPass::view", "VkImageView of the first mip level, the Direct3D 12 render target view (CPU descriptor handle), or the WebGPU view's handle."},
+    {"TargetPass::width", "Size in device pixels."},
+    {"TextLayout", "Text shaped by rfWidgetLayoutText: measure it, find characters in it, paint it. It belongs to the RfWidget that made it: valid only until the callback returns (make it again in the next callback; the engine keeps shaped text, so that is cheap). [own: callback]"},
+    {"TextLayout::getCaret", "Where a caret at a byte offset goes: x, the top of its line and the line height (width is 0). Offsets inside a character snap to its start."},
+    {"TextLayout::getLine", "Line `index` (0..lineCount)."},
+    {"TextLayout::getMetrics", "Width, height, line count and byte length."},
+    {"TextLayout::getSelectionRects", "The rectangles that cover the bytes start..end, one per line: what a selection paints. Two-call idiom."},
+    {"TextLayout::hitTest", "The byte offset of the character boundary nearest to a point (relative to the top left of the text)."},
+    {"TextLine", "One line of a text layout. Positions are relative to the top left of the text."},
+    {"TextLine::baseline", "From the top of the text, like top."},
+    {"TextLine::end", "For a wrapped line: the start of the next line. Else the place of the line break (or the end of the text)."},
+    {"TextLine::start", "Byte offset of the first character."},
+    {"TextLine::width", "Without trailing spaces."},
+    {"TextMetrics", "The size of a text layout."},
+    {"TextMetrics::height", "Sum of the line heights."},
+    {"TextMetrics::textLength", "Byte length of the text."},
+    {"TextMetrics::width", "Width of the widest line."},
+    {"TextStyle", "How to draw or measure text in a native widget. Start from the RfWidgetState values."},
+    {"TextStyle::color", "Straight alpha 0xAARRGGBB."},
+    {"ToastKind", "How a toast looks."},
+    {"ToolsInfo", "Which developer tools rfInstallTools puts in. A zeroed struct (with sType) means all of them, with the protocol in debug builds only."},
+    {"ToolsInfo::appName", "The name tools show for the app (rf-inspect list). Empty: the program's file name."},
+    {"ToolsInfo::flags", "The tools. 0: all of them."},
+    {"TreeDropPosition", "Where dropped items go, next to the target item."},
+    {"TreeEvent", "The details of a tree-view event. Items are the ids of rfTreeAddItem; 0xFFFFFFFF (RF_TREE_NO_ITEM in the docs) is none."},
+    {"TreeEvent::index", "The toggle (RF_TREE_EVENT_TOGGLE) or the column (RF_TREE_EVENT_SORT)."},
+    {"TreeEvent::item", "The item the event is about."},
+    {"TreeEvent::on", "EXPAND: opened; TOGGLE: on; SORT: descending."},
+    {"TreeEvent::position", "RF_TREE_EVENT_MOVE: where."},
+    {"TreeEvent::target", "RF_TREE_EVENT_MOVE: the item the others were dropped on."},
+    {"TreeEventType", "What happened in a tree-view, for the action it just sent (rfTreeGetEvent)."},
+    {"TypeCreateInfo", "A new node type for markup (a widget): new properties plus new defaults for the base type's properties."},
+    {"TypeCreateInfo::base", "The type it derives from, e.g. 'box' (empty: 'node')."},
+    {"TypeCreateInfo::defaults", "New defaults for properties of the base: handlers (on-click, on-drag...), role, cursor, styles."},
+    {"TypeCreateInfo::events", "New events (the base type's events are kept)."},
+    {"TypeCreateInfo::name", "Its markup name, e.g. 'knob'."},
+    {"TypeCreateInfo::properties", "New properties."},
+    {"TypeInfo", "Reflection data of a node type."},
+    {"TypeInfo::base", "Base type or 0."},
+    {"TypeInfo::doc", "NUL terminated UTF-8, valid for the context's lifetime."},
+    {"TypeInfo::eventCount", "Events including inherited ones (index them with rfGetEventInfo)."},
+    {"TypeInfo::name", "e.g. 'box'"},
+    {"TypeInfo::propertyCount", "Properties including inherited ones (index them with rfGetPropertyInfo)."},
+    {"UndoFn", "Make a change of an undo step (redo = 1: apply or redo it) or take it back (redo = 0). It may call the library, but not the rfUndo functions. A negative result is reported as an error diagnostic; the stack moves on as if it had worked."},
+    {"UndoState", "What rfUndoGetState tells: for an Edit menu and for 'unsaved changes'."},
+    {"UndoState::clean", "The document is as it was at the last rfUndoSetClean."},
+    {"UndoState::redoLabel", "The label of the step rfRedo would do again, or NULL."},
+    {"UndoState::undoLabel", "The label of the step rfUndo would take back, or NULL. Valid until the next rfUndo call of any kind."},
+    {"Value", "A tagged value. Deliberately not a union so every FFI can bind it."},
+    {"Value::get_number", "FLOAT, LENGTH (number[0]), EDGES (all four). (4 values)"},
+    {"Value::integer", "BOOL, INT, COLOR, ATOM, NODE."},
+    {"Value::string_", "STRING: UTF-8, not necessarily NUL terminated."},
+    {"Value::type", "Which fields are meaningful."},
+    {"Value::unit", "RF_VALUE_TYPE_LENGTH only."},
+    {"ValueType", "Kind of an RfValue."},
+    {"Widget", "A native widget's view of its node during one callback. Valid only until the callback returns. [own: callback]"},
+    {"Widget::emit", "Send an action to the app: rfNextAction returns it with RF_ACTION_EMIT, this name and payload."},
+    {"Widget::fail", "Inside a native widget callback: the widget failed (a script threw). It gets an error diagnostic with this message, and its node gets no more callbacks but destroy (it draws nothing) until the type is registered again. The host never crashes because of it."},
+    {"Widget::focus", "Take the keyboard focus. Not needed for a press: the engine gives the focus to a widget that Tab stops at (focusable, or an on-click or on-key handler) before the widget gets the press. Refused for a widget that takes no input (disabled, inert, outside the open modal)."},
+    {"Widget::getChildren", "The child nodes of the widget's node, in tree order. Two-call idiom."},
+    {"Widget::getMode", "How the app runs (as rfGetMode says), for a native widget during a callback: draw editor handles or debug read-outs with it."},
+    {"Widget::getProperty", "A property of the widget's node (the default when unset). String data is valid until the callback returns."},
+    {"Widget::getState", "Size, scale, time, focus and computed text style of the widget's node."},
+    {"Widget::getVariable", "A CSS variable in effect at the node ('--accent'): how themes reach native code. RF_EMPTY when it is not set. Valid until the callback returns."},
+    {"Widget::layoutText", "Shape text with the engine's fonts. The layout is valid until the callback returns."},
+    {"Widget::measureChild", "The size (border box) a child node wants in the room offered: its CSS size where set, else the size of its content. Infinity: as much as wanted. Works in the measure and layout callbacks of a widget that places its children; the size is 0 elsewhere."},
+    {"Widget::measureText", "The size of text shaped with the engine's fonts."},
+    {"Widget::moveChild", "Change how a child placed with rfChildrenPlaceWith is drawn, with no layout and no style work. Neither the widget nor the child is painted again. The child keeps its rectangle."},
+    {"Widget::paintFocusRing", "In paint: draw the focus ring around a part of the widget (the active cell, the focused key) when the focus shows (RfWidgetState.focusVisible); else nothing is drawn. The ring is the skin's: the color --focus-ring (else --accent), the width --focus-ring-width (else 2). For a ring around the whole node use CSS (:focus-visible). The engine paints the widget again when it gets or loses the focus."},
+    {"Widget::requestFrame", "Ask for an RF_WIDGET_EVENT_FRAME with the next frame (animation). Ask again from that event to keep going."},
+    {"Widget::requestLayout", "Measure and lay out again (the wanted size changed)."},
+    {"Widget::requestPaste", "Ask for the text of the clipboard (RF_WIDGET_EVENT_COMMAND with paste): it comes as RF_WIDGET_EVENT_TEXT while the widget has the focus. Nothing happens when the app serves the clipboard keys itself."},
+    {"Widget::requestRepaint", "Paint the widget again before the next frame is shown."},
+    {"Widget::requestTick", "Ask for an RF_WIDGET_EVENT_FRAME with the next frame, like rfWidgetRequestFrame, but the widget is not painted again for it: for a widget that only moves its children (rfWidgetMoveChild)."},
+    {"Widget::requestTickAt", "Ask for an RF_WIDGET_EVENT_FRAME when the UI clock reaches a time: a timer. Nothing is painted for it and the app can sleep until then. A widget has one timer: a new request replaces the old one."},
+    {"Widget::setChildSpace", "rfChildrenSetSpace between layouts."},
+    {"Widget::setClipboard", "Give content to the clipboard. In the copy callback (RfWidgetCopyFn): this is what the widget gives. In an event (RF_WIDGET_EVENT_COMMAND with copy or cut): the host puts it on the clipboard after the event; nothing happens when the app serves the clipboard keys itself (rfSetClipboardKeys off). The texts are copied."},
+    {"Widget::setImeArea", "Tell the input method where the caret is (local coordinates), so its candidate window opens next to it: rfGetImeArea returns the rectangle in window coordinates while the widget has the focus. Call it again when the caret moves."},
+    {"Widget::setProperty", "Set a property of the widget's node (applied when the callback returns)."},
+    {"Widget::setRegionError", "In the setRegion callback: why the change cannot be done. The tool gets it with the error code the callback returns. The text is copied."},
+    {"WidgetEvent", "One event for a native widget. Positions are local: logical pixels from the top left of the content box. Fields not used by the type are 0."},
+    {"WidgetEvent::accessId", "The id given to rfAccessBegin."},
+    {"WidgetEvent::button", "The button that went down or up."},
+    {"WidgetEvent::buttons", "Buttons held, with the bits of the web's MouseEvent.buttons: bit 0 primary, bit 1 secondary, bit 2 middle."},
+    {"WidgetEvent::character", "Unicode code point for RF_KEY_CHARACTER; the number for RF_KEY_FUNCTION."},
+    {"WidgetEvent::command", "RF_WIDGET_EVENT_COMMAND: the command."},
+    {"WidgetEvent::data", "RF_WIDGET_EVENT_DROP: the dropped bytes, valid during the callback."},
+    {"WidgetEvent::text", "UTF-8, valid during the callback."},
+    {"WidgetEvent::time", "Seconds on the UI clock."},
+    {"WidgetEventType", "Kind of an RfWidgetEvent."},
+    {"WidgetProblem", "A rule a native widget type breaks."},
+    {"WidgetProblem::message", "What is wrong and what to do."},
+    {"WidgetProblem::type", "The node type."},
+    {"WidgetRule", "A rule of the checklist of native widgets (rfCheckNativeWidgets)."},
+    {"WidgetSelectKind", "What a native widget offers the user to select and copy (RfNativeWidgetSelectInfo). The engine does the rest for every widget: it reads user-select, starts the selection on a press, paints it and copies it."},
+    {"WidgetState", "What a native widget can ask about its node."},
+    {"WidgetState::bold", "Computed font-weight is bold."},
+    {"WidgetState::color", "Computed CSS color (straight alpha 0xAARRGGBB)."},
+    {"WidgetState::context", "The context, for rfIntern and the other thread=free functions. Owner functions return RF_ERROR_BUSY during a callback."},
+    {"WidgetState::disabled", "The node is disabled or inert, or below such a node. The engine gives such a widget no input; CSS dims it (:disabled). For paint: leave out what only a live widget shows."},
+    {"WidgetState::focusVisible", "The focus is on the node and it shows (CSS :focus-visible): it came from the keyboard or from code, not from a press. rfWidgetPaintFocusRing draws the ring by this."},
+    {"WidgetState::focused", "The node has the keyboard focus."},
+    {"WidgetState::fontSize", "Computed font-size."},
+    {"WidgetState::monospace", "Computed font-family is monospace."},
+    {"WidgetState::pixelScale", "Device pixels per logical pixel."},
+    {"WidgetState::time", "Seconds on the UI clock."},
+    {"WidgetState::width", "Width of the content box from the last layout (0 while measuring)."},
+    {"Window", "A native window that shows one context. Owned by the app's thread. [own: caller, destroy: rfDestroyWindow]"},
+    {"Window::focus", "Bring the window to the front and give it the keyboard. The system may refuse (Wayland always does); RF_APP_EVENT_FOCUS_CHANGED says when it happened."},
+    {"Window::getState", "Size, scale, place, visibility, focus and fullscreen of a window."},
+    {"Window::render", "Update the window's context and draw it when its picture changed. RF_EMPTY when nothing had to be drawn (an idle window costs nothing)."},
+    {"Window::requestClipboardText", "Ask for the clipboard's text. It comes later as RF_APP_EVENT_CLIPBOARD_TEXT (other apps may take a moment to send it)."},
+    {"Window::setClipboardText", "Put text on the clipboard. Wayland takes it only right after input in one of the app's windows (a key or a click). Text fields and the code editor copy, cut and paste by themselves (see rfSetClipboardKeys)."},
+    {"Window::setFullscreen", "Fill the screen, or go back. RF_APP_EVENT_RESIZED follows."},
+    {"Window::setMaterial", "Ask the OS for a material behind a transparent window. The system gives the closest one it has, or none: RfWindowState.material says which. A window that is not transparent shows none. A root node with the CSS property window-material asks too; its wish goes to the window when it changes."},
+    {"Window::setMinSize", "The smallest logical size the user can make the window; 0 x 0: no limit."},
+    {"Window::setPosition", "Move the window, in the units RfWindowState gives (X11 and Windows: device pixels from the top left of the screen; macOS: points from the bottom left). Wayland does not let apps place windows: there it does nothing."},
+    {"Window::setSize", "Ask for a new logical size. RF_APP_EVENT_RESIZED comes when the window system agrees (a tiling window manager may not)."},
+    {"Window::setVisible", "Show or hide a window. Wayland cannot hide a window: there it is minimized."},
+    {"WindowCreateInfo", "Parameters for rfCreateWindow."},
+    {"WindowCreateInfo::acceptFileDrops", "Files dropped where no node takes them come as RF_APP_EVENT_FILE_DROP."},
+    {"WindowCreateInfo::anchor", "Popups: a rectangle in the parent (logical pixels). The popup's top left corner goes to its bottom left corner."},
+    {"WindowCreateInfo::context", "The UI the window shows. One window per context, and the context must be owned by the app's thread."},
+    {"WindowCreateInfo::decorations", "A title bar and a frame from the window system."},
+    {"WindowCreateInfo::grab", "Popups: take the keyboard and the pointer while open (menus)."},
+    {"WindowCreateInfo::material", "What the OS draws behind the clear parts. Needs transparent. See rfSetWindowMaterial."},
+    {"WindowCreateInfo::minWidth", "The smallest logical size the user can make it; 0: no limit."},
+    {"WindowCreateInfo::parent", "NULL: a normal window. Else the window is a popup of parent (a menu that may reach out of it): no frame, placed below anchor, and closed with a close request when the user presses elsewhere."},
+    {"WindowCreateInfo::quitOnClose", "A close request (the close button) ends rfRun. The event still comes."},
+    {"WindowCreateInfo::transparent", "The parts of the window the UI leaves clear show the desktop (give the root a background with alpha). It cannot be changed later. RfWindowState.transparent says if the window system could do it."},
+    {"WindowCreateInfo::width", "Logical size (0: 800 x 600)."},
+    {"WindowMaterial", "What the OS draws behind the clear parts of a transparent window. Each window system has some of them: it gives the closest one it has, or none."},
+    {"WindowState", "What rfGetWindowState tells about a window."},
+    {"WindowState::focused", "It has the keyboard."},
+    {"WindowState::gpu", "It is drawn by the GPU (else by the CPU renderer)."},
+    {"WindowState::hasPosition", "0 when the window system does not tell (Wayland)."},
+    {"WindowState::material", "The material the window shows now: what the window system gave. It can be another one than the app asked for, or none."},
+    {"WindowState::scale", "Device pixels per logical pixel."},
+    {"WindowState::transparent", "The window system shows the desktop through the clear parts: transparent was asked for and the system can do it (X11 needs a compositing manager)."},
+    {"WindowState::width", "Logical size."},
+    {"WindowState::x", "Where the window is, in the window system's units (see rfSetWindowPosition)."},
+    {"enumerateExtensions", "The extensions this library has. Two-call idiom. There are none yet: the count is 0."},
+    {"getApiVersion", "Version of the library, as RF_MAKE_VERSION. Compare it with RF_HEADER_VERSION before rfCreateContext: the same major version (and for 0.x the same minor version) works."},
+    {"getFeatures", "The parts this build of the library has. A slim build (made with fewer Cargo features) leaves some out; their functions return RF_ERROR_FEATURE_NOT_PRESENT."},
+    {"traceBegin", "Start a timed zone on the calling thread. Each rfTraceBegin needs one rfTraceEnd on the same thread. Zones nest."},
+    {"traceCounter", "Record a number that changes over time (nodes, draw calls). It is shown as a graph."},
+    {"traceEnd", "End the zone of the last rfTraceBegin on the calling thread."},
+    {"traceFrameMark", "Mark the end of a frame on the calling thread. Call it once per shown frame; it also gathers what the threads recorded."},
+    {"traceName", "The id of a zone or counter name, for rfTraceBegin and rfTraceCounter. Call it once per name and keep the id. Returns 0 on invalid arguments."},
+    {"traceSave", "Write what was recorded to a file: Chrome trace event JSON (open it in Perfetto or chrome://tracing) when the path ends in .json, else a binary capture the renderfi profiler loads."},
+    {"traceSetEnabled", "Turn profiling on or off for the whole process: zones, counters and frame marks are recorded while it is on, and the last 30 seconds are kept. Off (the default) costs nothing."},
+};
+} // namespace
+
+const char* doc(const std::string& key) {
+    size_t lo = 0, hi = sizeof kDocs / sizeof kDocs[0];
+    while (lo < hi) {
+        size_t mid = (lo + hi) / 2;
+        int c = std::strcmp(kDocs[mid].key, key.c_str());
+        if (c == 0) return kDocs[mid].doc;
+        if (c < 0)
+            lo = mid + 1;
+        else
+            hi = mid;
+    }
+    return nullptr;
+}
+
+const WidgetMethod* widgetMethods(size_t* count) {
+    static const WidgetMethod k[] = {
+        {"create", "void create(Widget@ widget)", "Runs once for each new node of the type, before its first callback: read the node's properties into fields here. Optional."},
+        {"measure", "bool measure(Widget@ widget, float availableWidth, float availableHeight, float &out width, float &out height)", "The content size the widget wants. CSS width/height win over it. Return 0 for no size of its own. Results are cached until a layout property changes or rfWidgetRequestLayout."},
+        {"paint", "void paint(Widget@ widget, Painter@ painter)", "Draw the widget with the rfPaint functions. The result is cached: called again only after rfWidgetRequestRepaint or when the size, scale, style or a property changed. The engine paints it again when it gets or loses the focus. A ring around the whole node is CSS (:focus-visible); for a ring around a part use rfWidgetPaintFocusRing. CSS dims a disabled widget: leave out only what a live widget shows, such as a caret (RfWidgetState.disabled)."},
+        {"event", "bool event(Widget@ widget, const WidgetEvent &in event)", "Input for the widget. Return 1 when the event was used. The engine does this before the widget sees an event, so the widget does not: a press gives the focus to a widget that Tab stops at (no rfWidgetFocus); Tab and Shift+Tab move the focus (return 0 for them); a widget that is disabled, inert or outside the open modal gets no input; copy, cut, paste, select all, undo and redo come as RF_WIDGET_EVENT_COMMAND from the keys of the platform (no key table); user-select decides whether a press selects."},
+        {"cursor", "Atom cursor(float x, float y)", "The cursor keyword (an atom, e.g. of 'grab') at a local position, or 0 for the node's cursor property. Only for a part that needs another cursor: the engine shows the node's CSS cursor, the text cursor over text the user may select, and not-allowed for a disabled widget."},
+        {"propsChanged", "void propsChanged(Widget@ widget, const array<Atom>@ changed)", "Properties of the node changed (markup, data bindings, rfSetProperty from any thread). The widget is painted again after this."},
+        {"access", "void access(Widget@ widget, AccessBuilder@ builder)", "Describe the parts inside the widget (cells, graph nodes) with the rfAccess functions. The node itself is in the accessibility tree already, with its role, its name (label) and its states such as disabled and focused: give it a role and a label default, and describe here only what is inside."},
+        {"layout", "void layout(Widget@ widget, float width, float height, Children@ children)", "Place the child nodes of the widget with the rfChildren functions. Having this callback makes the widget place its children itself: the engine then lays out what is inside each child for the rectangle given, and the measure callback is used (it may ask children for their sizes with rfWidgetMeasureChild). NULL: child nodes are laid out by the node's display (flex, grid, block)."},
+        {"inspect", "void inspect(Widget@ widget, InspectBuilder@ builder)", "Describe the parts inside the widget for tools (rows, cells, keys, ports) with the rfInspect functions. Called only when a tool asks, never in a frame. Rectangles are local, as for painting. Describe only what is in view. The widget may only read here. NULL: the parts are the accessibility nodes."},
+        {"setRegion", "Result setRegion(Widget@ widget, const string &in path, const string &in name, const Value &in value)", "A tool changes a property that the inspect callback gave as editable. pValue has the property's type. Change the data as a user edit does (send the same actions, so the app's undo sees it) and call rfWidgetRequestRepaint. Return a negative code when it cannot be done, and say why with rfWidgetSetRegionError. NULL: no property can be changed (except values of accessibility nodes)."},
+        {nullptr, nullptr, nullptr},
+    };
+    *count = sizeof k / sizeof k[0] - 1;
+    return k;
 }
 
 

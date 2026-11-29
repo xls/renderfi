@@ -191,6 +191,14 @@ pub const RF_STRUCTURE_TYPE_PLUGIN_STATE: RfStructureType = 65;
 pub const RF_STRUCTURE_TYPE_FUNCTION_INFO: RfStructureType = 66;
 pub const RF_STRUCTURE_TYPE_TEXT_PROVIDER_INFO: RfStructureType = 67;
 pub const RF_STRUCTURE_TYPE_IMAGE_PROVIDER_INFO: RfStructureType = 68;
+pub const RF_STRUCTURE_TYPE_SCRIPT_QUERY: RfStructureType = 69;
+pub const RF_STRUCTURE_TYPE_SCRIPT_ANSWER: RfStructureType = 70;
+pub const RF_STRUCTURE_TYPE_SCRIPT_COMPILE_INFO: RfStructureType = 71;
+pub const RF_STRUCTURE_TYPE_SCRIPT_ARTIFACT: RfStructureType = 72;
+pub const RF_STRUCTURE_TYPE_CODE_EDITOR_SCRIPT_INFO: RfStructureType = 73;
+pub const RF_STRUCTURE_TYPE_COMPILE_SCRIPTS_INFO: RfStructureType = 74;
+pub const RF_STRUCTURE_TYPE_WIDGET_CHECK_INFO: RfStructureType = 75;
+pub const RF_STRUCTURE_TYPE_WIDGET_PROBLEM: RfStructureType = 76;
 
 /// Kind of an RfInputEvent.
 pub type RfInputType = i32;
@@ -978,19 +986,19 @@ pub type RfWidgetDestroyFn = Option<unsafe extern "C" fn(*mut c_void, *mut c_voi
 /// The content size the widget wants. CSS width/height win over it. Return 0 for no size of its own. Results are cached until a layout property changes or rfWidgetRequestLayout. [thread: owner, reenter: limited]
 pub type RfWidgetMeasureFn = Option<unsafe extern "C" fn(*mut c_void, RfWidget, f32, f32, *mut f32, *mut f32) -> RfBool32>;
 
-/// Draw the widget with the rfPaint functions. The result is cached: called again only after rfWidgetRequestRepaint or when the size, scale, style or a property changed. [thread: owner, reenter: limited]
+/// Draw the widget with the rfPaint functions. The result is cached: called again only after rfWidgetRequestRepaint or when the size, scale, style or a property changed. The engine paints it again when it gets or loses the focus. A ring around the whole node is CSS (:focus-visible); for a ring around a part use rfWidgetPaintFocusRing. CSS dims a disabled widget: leave out only what a live widget shows, such as a caret (RfWidgetState.disabled). [thread: owner, reenter: limited]
 pub type RfWidgetPaintFn = Option<unsafe extern "C" fn(*mut c_void, RfWidget, RfPainter)>;
 
-/// Input for the widget. Return 1 when the event was used. [thread: owner, reenter: limited]
+/// Input for the widget. Return 1 when the event was used. The engine does this before the widget sees an event, so the widget does not: a press gives the focus to a widget that Tab stops at (no rfWidgetFocus); Tab and Shift+Tab move the focus (return 0 for them); a widget that is disabled, inert or outside the open modal gets no input; copy, cut, paste, select all, undo and redo come as RF_WIDGET_EVENT_COMMAND from the keys of the platform (no key table); user-select decides whether a press selects. [thread: owner, reenter: limited]
 pub type RfWidgetEventFn = Option<unsafe extern "C" fn(*mut c_void, RfWidget, *const RfWidgetEvent) -> RfBool32>;
 
-/// The cursor keyword (an atom, e.g. of 'grab') at a local position, or 0 for the node's cursor property. [thread: owner, reenter: limited]
+/// The cursor keyword (an atom, e.g. of 'grab') at a local position, or 0 for the node's cursor property. Only for a part that needs another cursor: the engine shows the node's CSS cursor, the text cursor over text the user may select, and not-allowed for a disabled widget. [thread: owner, reenter: limited]
 pub type RfWidgetCursorFn = Option<unsafe extern "C" fn(*mut c_void, f32, f32) -> RfAtom>;
 
 /// Properties of the node changed (markup, data bindings, rfSetProperty from any thread). The widget is painted again after this. [thread: owner, reenter: limited]
 pub type RfWidgetPropsChangedFn = Option<unsafe extern "C" fn(*mut c_void, RfWidget, *const RfAtom, u32)>;
 
-/// Describe the parts inside the widget (cells, graph nodes) with the rfAccess functions. [thread: owner, reenter: limited]
+/// Describe the parts inside the widget (cells, graph nodes) with the rfAccess functions. The node itself is in the accessibility tree already, with its role, its name (label) and its states such as disabled and focused: give it a role and a label default, and describe here only what is inside. [thread: owner, reenter: limited]
 pub type RfWidgetAccessFn = Option<unsafe extern "C" fn(*mut c_void, RfWidget, RfAccessBuilder)>;
 
 /// Place the child nodes of the widget with the rfChildren functions. Having this callback makes the widget place its children itself: the engine then lays out what is inside each child for the rectangle given, and the measure callback is used (it may ask children for their sizes with rfWidgetMeasureChild). [thread: owner, reenter: limited]
@@ -2325,6 +2333,15 @@ pub struct RfDiagnostic {
 /// A script section of markup: one <script> element of a document or of a component. The handle stays the same when the section is reloaded. 0 is no section. [own: weak]
 pub type RfScript = u64;
 
+/// When a script section runs, in the words of the web.
+pub type RfScriptTiming = i32;
+/// A plain <script>: built and started before the markup around it is built.
+pub const RF_SCRIPT_TIMING_NOW: RfScriptTiming = 0;
+/// <script defer>: a host with a compile stage builds it on a worker thread while the markup shows. It starts when it is built and its markup is built, after the defer sections before it in the same document or component. Actions for it wait until it runs. A host without compile starts it right after its markup is built.
+pub const RF_SCRIPT_TIMING_DEFER: RfScriptTiming = 1;
+/// <script async>: like defer, but it starts as soon as it is built, in any order.
+pub const RF_SCRIPT_TIMING_ASYNC: RfScriptTiming = 2;
+
 /// A script section as the library keeps it. In a host callback the strings are valid until the callback returns; from rfGetScriptInfo until the next rfGetScriptInfo.
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
@@ -2357,6 +2374,10 @@ pub struct RfScriptInfo {
     pub external: RfBool32,
     /// The host has it loaded. 0 after a load that failed, until a reload builds.
     pub running: RfBool32,
+    /// When it runs: <script>, <script defer> or <script async>.
+    pub timing: RfScriptTiming,
+    /// In load and reload of a host with a compile stage: what compile made of this text (RfScriptArtifact.artifact). The host owns it from the call on. NULL for a host without compile, and outside load and reload.
+    pub artifact: *mut c_void,
 }
 
 /// Build and start a script section. Called before the nodes of its document or component are made, so the script can register the widget types its markup uses. The section's owner is current during the call. Return RF_SUCCESS, or a negative code when it does not build (say why with rfReportScriptDiagnostic); the markup loads all the same, and rfReloadScript with a text that builds calls load again. Owner functions work during the call. It may call the owner thread functions that read and change nodes, types, styles and assets; not rfUpdate, rfDestroyContext or rfUnregisterScriptHost. [thread: owner, reenter: limited]
@@ -2370,6 +2391,167 @@ pub type RfScriptReloadFn = Option<unsafe extern "C" fn(*mut c_void, *const RfSc
 
 /// Call the script function named pAction->name. An action of a node inside the section's component or document comes here before the app sees it (on-click="inc" calls inc); and when the tree of a document is built its scripts get the call 'ready' (the action's node is the root). The section's owner is current during the call. Return RF_SUCCESS when the script has the function (the app then does not get the action), RF_EMPTY when it has none (the action goes on to the next script, at last to the app). It may call the owner thread functions that read and change nodes, types, styles and assets; not rfUpdate, rfDestroyContext or rfUnregisterScriptHost. [thread: owner, reenter: limited]
 pub type RfScriptCallFn = Option<unsafe extern "C" fn(*mut c_void, *const RfScriptInfo, RfNode, *const RfAction) -> RfResult>;
+
+/// A problem in a script section, with its place in the section's text.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct RfScriptDiagnostic {
+    pub sType: RfStructureType,
+    pub pNext: *const c_void,
+    pub severity: RfSeverity,
+    /// The line in the section's text, from 1; 0 when it is not known.
+    pub line: u32,
+    /// The column, from 1; 0 when it is not known.
+    pub column: u32,
+    /// The node it is about (a widget that failed), or 0.
+    pub node: RfNode,
+    /// UTF-8. From rfGetScriptDiagnostics: valid until the next call of a script function.
+    pub message: *const c_char,
+    pub messageLength: usize,
+}
+
+/// What a completion item of a script host is: its icon in the list.
+pub type RfScriptItemKind = i32;
+pub const RF_SCRIPT_ITEM_TEXT: RfScriptItemKind = 0;
+pub const RF_SCRIPT_ITEM_KEYWORD: RfScriptItemKind = 1;
+pub const RF_SCRIPT_ITEM_FUNCTION: RfScriptItemKind = 2;
+pub const RF_SCRIPT_ITEM_METHOD: RfScriptItemKind = 3;
+pub const RF_SCRIPT_ITEM_FIELD: RfScriptItemKind = 4;
+pub const RF_SCRIPT_ITEM_PROPERTY: RfScriptItemKind = 5;
+pub const RF_SCRIPT_ITEM_VARIABLE: RfScriptItemKind = 6;
+pub const RF_SCRIPT_ITEM_TYPE: RfScriptItemKind = 7;
+pub const RF_SCRIPT_ITEM_INTERFACE: RfScriptItemKind = 8;
+pub const RF_SCRIPT_ITEM_ENUM: RfScriptItemKind = 9;
+pub const RF_SCRIPT_ITEM_ENUM_MEMBER: RfScriptItemKind = 10;
+pub const RF_SCRIPT_ITEM_CONSTANT: RfScriptItemKind = 11;
+pub const RF_SCRIPT_ITEM_NAMESPACE: RfScriptItemKind = 12;
+/// A piece of code to put in: a method skeleton, a template.
+pub const RF_SCRIPT_ITEM_SNIPPET: RfScriptItemKind = 13;
+
+/// What an RfScriptAnswer gives.
+pub type RfScriptAnswerKind = i32;
+/// One item of a completion list: call rfAnswerScriptQuery once per item.
+pub const RF_SCRIPT_ANSWER_ITEM: RfScriptAnswerKind = 0;
+/// The doc of the thing at the place.
+pub const RF_SCRIPT_ANSWER_HOVER: RfScriptAnswerKind = 1;
+/// The signature of the call around the place.
+pub const RF_SCRIPT_ANSWER_SIGNATURE: RfScriptAnswerKind = 2;
+
+/// A question of a code editor or a language server about a place in script code. Valid during the callback.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct RfScriptQuery {
+    pub sType: RfStructureType,
+    pub pNext: *const c_void,
+    /// The section the code is, or 0 for a script file.
+    pub script: RfScript,
+    /// The MIME type of the code.
+    pub r#type: *const c_char,
+    pub typeLength: usize,
+    /// The file the code is in: the markup file or src file of a section, the path of a script file. Empty when it is not known.
+    pub file: *const c_char,
+    pub fileLength: usize,
+    /// The whole text as the editor has it now. It may differ from the code that runs.
+    pub text: *const c_char,
+    pub textLength: usize,
+    /// The place: a byte offset into text.
+    pub offset: usize,
+    /// The character that asked ('.', '(', ','), or 0.
+    pub trigger: u32,
+}
+
+/// Answer a question of an editor about script code: call rfAnswerScriptQuery with the answers (one call per completion item), then return RF_SUCCESS, or RF_EMPTY when there is nothing to say. It may call the functions that read the UI and the registry; it must not change the UI. [thread: owner, reenter: limited]
+pub type RfScriptAssistFn = Option<unsafe extern "C" fn(*mut c_void, *const RfScriptQuery) -> RfResult>;
+
+/// An answer to an RfScriptQuery, for rfAnswerScriptQuery. The library copies the strings.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct RfScriptAnswer {
+    pub sType: RfStructureType,
+    pub pNext: *const c_void,
+    pub kind: RfScriptAnswerKind,
+    /// ITEM: the icon.
+    pub itemKind: RfScriptItemKind,
+    /// ITEM: the text in the list. SIGNATURE: the declaration.
+    pub label: *const c_char,
+    pub labelLength: usize,
+    /// ITEM: a short text at the right of the item (a type, a declaration).
+    pub detail: *const c_char,
+    pub detailLength: usize,
+    /// ITEM: what goes in; empty: the label.
+    pub insert: *const c_char,
+    pub insertLength: usize,
+    /// The doc, as Markdown-like rich text: a line is a paragraph, a line that starts with # is a heading, - a list item, three backticks start and end a code block; in a line `code`, **bold** and *italic*.
+    pub doc: *const c_char,
+    pub docLength: usize,
+    /// ITEM: where the text that the item replaces starts, in bytes of the query's text (it ends at the query's offset; the items of one list share it). HOVER: where the thing starts.
+    pub start: usize,
+    /// HOVER: where the thing ends.
+    pub end: usize,
+    /// ITEM: the caret goes this many bytes before the end of the inserted text (into the body of a method).
+    pub caretBack: u32,
+    /// SIGNATURE: where each parameter is in label, in bytes: its start and its end, two numbers per parameter.
+    pub pParamRanges: *const u32,
+    pub paramRangeCount: u32,
+    /// SIGNATURE: the parameter the place is in, from 0.
+    pub activeParam: u32,
+}
+
+/// What a compile callback is asked to do.
+pub type RfScriptCompileMode = i32;
+/// Build the text into an artifact, and give its bytes for the cache when it can.
+pub const RF_SCRIPT_COMPILE_SOURCE: RfScriptCompileMode = 0;
+/// Make the artifact from bytes that an earlier build gave (pCached). Return a negative code when they do not fit: the text is then built from source.
+pub const RF_SCRIPT_COMPILE_CACHED: RfScriptCompileMode = 1;
+
+/// What a compile callback builds. Valid during the callback.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct RfScriptCompileInfo {
+    pub sType: RfStructureType,
+    pub pNext: *const c_void,
+    pub mode: RfScriptCompileMode,
+    /// The section, or 0 for a build ahead of time (rfCompileScripts).
+    pub script: RfScript,
+    /// The MIME type.
+    pub r#type: *const c_char,
+    pub typeLength: usize,
+    /// The text.
+    pub source: *const c_char,
+    pub sourceLength: usize,
+    /// The markup file or the src file the text is in. Empty: markup given in code.
+    pub file: *const c_char,
+    pub fileLength: usize,
+    /// The line of file where the text starts, from 1. Give it to the compiler, so that the lines of what it makes are lines of the file.
+    pub line: u32,
+    /// The column where the text starts, from 1.
+    pub column: u32,
+    /// CACHED: the bytes an earlier build gave; else NULL.
+    pub pCached: *const u8,
+    pub cachedSize: usize,
+}
+
+/// What a compile callback made. The library reads it when the callback returns and copies the bytes and the problems at once: keep them valid until then (a buffer of the thread works).
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct RfScriptArtifact {
+    pub sType: RfStructureType,
+    pub pNext: *const c_void,
+    /// The host's own value (a module, bytecode). It comes back in RfScriptInfo.artifact of load or reload, or to the free callback when it is not started. NULL when the text does not build.
+    pub artifact: *mut c_void,
+    /// SOURCE: the artifact as bytes for the cache, or NULL when it cannot be kept.
+    pub pData: *const u8,
+    pub dataSize: usize,
+    /// The problems of a text that does not build, with places in the text (line and column from 1). They become diagnostics of the section, as from load. NULL when there are none.
+    pub pDiagnostics: *const RfScriptDiagnostic,
+    pub diagnosticCount: u32,
+}
+
+/// Build the text of a section into an artifact. load (or reload) starts it later on the owner thread. It may run on a worker thread (defer and async sections) while the owner thread runs scripts: it must not call the library and must not touch code that runs. Return RF_SUCCESS with pArtifact->artifact set, or a negative code (with pArtifact->pDiagnostics) when the text does not build or the cached bytes do not fit. [thread: any, reenter: none]
+pub type RfScriptCompileFn = Option<unsafe extern "C" fn(*mut c_void, *const RfScriptCompileInfo, *mut RfScriptArtifact) -> RfResult>;
+
+/// Free an artifact that will not be started: a newer text came, its section is gone, or it was made ahead of time. It may run on any thread. [thread: any, reenter: none]
+pub type RfScriptFreeFn = Option<unsafe extern "C" fn(*mut c_void, *mut c_void)>;
 
 /// A script host: the app code that runs the script sections of some MIME types. All callbacks run on the owner thread.
 #[repr(C)]
@@ -2387,22 +2569,98 @@ pub struct RfScriptHostInfo {
     pub reload: RfScriptReloadFn,
     /// NULL: no action goes to the scripts.
     pub call: RfScriptCallFn,
+    /// The file extensions of the host's script files, separated by spaces ('as'): code editors and the language server ask this host about such files. NULL: none.
+    pub extensions: *const c_char,
+    pub extensionsLength: usize,
+    /// What can be typed at a place of the code (a completion list). NULL: no completion.
+    pub complete: RfScriptAssistFn,
+    /// The doc of the thing at a place. NULL: none.
+    pub hover: RfScriptAssistFn,
+    /// The signature of the call around a place. NULL: none.
+    pub signature: RfScriptAssistFn,
+    /// With compile: the version of the compiler and of the API it compiles against, a part of the cache key. Change it when old artifacts do not fit any more.
+    pub version: *const c_char,
+    pub versionLength: usize,
+    /// The compile stage: build a text into an artifact apart from starting it (any thread). load and reload then get the artifact in RfScriptInfo.artifact. NULL: load and reload build and start in one step (no cache, defer and async start after the markup is built).
+    pub compile: RfScriptCompileFn,
+    /// Free an artifact that is not started. NULL: artifacts need no freeing.
+    pub free: RfScriptFreeFn,
 }
 
-/// A problem in a script section, with its place in the section's text.
+/// What rfCompileScripts builds ahead of time.
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
-pub struct RfScriptDiagnostic {
+pub struct RfCompileScriptsInfo {
     pub sType: RfStructureType,
     pub pNext: *const c_void,
-    pub severity: RfSeverity,
-    /// The line in the section's text, from 1; 0 when it is not known.
-    pub line: u32,
-    /// The column, from 1; 0 when it is not known.
-    pub column: u32,
-    /// The node it is about (a widget that failed), or 0.
-    pub node: RfNode,
-    /// UTF-8. From rfGetScriptDiagnostics: valid until the next call of a script function.
+    /// The folder the artifacts are written to, as KEY.rfsc files. The bundle tool packs them under rf-script-cache/ (SCRIPT_CACHE_FOLDER).
+    pub outputDirectory: *const c_char,
+    pub outputDirectoryLength: usize,
+}
+
+/// The script code a code editor shows, for rfCodeEditorAttachScript.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct RfCodeEditorScriptInfo {
+    pub sType: RfStructureType,
+    pub pNext: *const c_void,
+    /// A script section, or 0.
+    pub script: RfScript,
+    /// Or a script file of a host: its extension picks the host (RfScriptHostInfo.extensions). The host gets the path as it is.
+    pub file: *const c_char,
+    pub fileLength: usize,
+}
+
+/// A rule of the checklist of native widgets (rfCheckNativeWidgets).
+pub type RfWidgetRule = i32;
+/// The node, or a part it describes in the access callback, has a role and a name.
+pub const RF_WIDGET_RULE_SCREEN_READER: RfWidgetRule = 0;
+/// A widget that takes the focus is reached by Tab.
+pub const RF_WIDGET_RULE_TAB: RfWidgetRule = 1;
+/// Tab and Shift+Tab leave the widget again: it does not use the Tab key.
+pub const RF_WIDGET_RULE_TAB_OUT: RfWidgetRule = 2;
+/// With the focus from the keyboard the widget looks different (rfWidgetPaintFocusRing, or a :focus-visible rule).
+pub const RF_WIDGET_RULE_FOCUS_RING: RfWidgetRule = 3;
+/// With disabled, inert and pointer-events: none no input reaches the widget, no action comes out and nothing reaches the clipboard; the cursor of CSS shows; screen readers hear disabled.
+pub const RF_WIDGET_RULE_DISABLED: RfWidgetRule = 4;
+/// A widget that user-select selects is not selected without it, and is with it.
+pub const RF_WIDGET_RULE_USER_SELECT: RfWidgetRule = 5;
+/// Copy gives what the widget offers, and nothing when it offers nothing.
+pub const RF_WIDGET_RULE_COPY: RfWidgetRule = 6;
+/// The cursor the widget asks for is a CSS cursor keyword.
+pub const RF_WIDGET_RULE_CURSOR: RfWidgetRule = 7;
+/// Not a rule: the check could not run (the type is not registered, its markup does not load, it has no size).
+pub const RF_WIDGET_RULE_NONE: RfWidgetRule = 8;
+
+/// Register the native widget types to check in a new context, as the app does (rfRegisterType with the widget's callbacks). Called once per check, each time with another new context. Return a negative code when it cannot. [thread: owner, reenter: limited]
+pub type RfWidgetCheckSetupFn = Option<unsafe extern "C" fn(*mut c_void, RfContext) -> RfResult>;
+
+/// What rfCheckNativeWidgets checks.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct RfWidgetCheckInfo {
+    pub sType: RfStructureType,
+    pub pNext: *const c_void,
+    /// Registers the types in each new context.
+    pub setup: RfWidgetCheckSetupFn,
+    /// Passed to setup.
+    pub userData: *mut c_void,
+    /// The node types to check, separated by spaces ('level-meter'). Empty: every native widget type setup registers.
+    pub types: *const c_char,
+    pub typesLength: usize,
+}
+
+/// A rule a native widget type breaks.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct RfWidgetProblem {
+    pub sType: RfStructureType,
+    pub pNext: *const c_void,
+    /// The node type.
+    pub r#type: *const c_char,
+    pub typeLength: usize,
+    pub rule: RfWidgetRule,
+    /// What is wrong and what to do.
     pub message: *const c_char,
     pub messageLength: usize,
 }
@@ -3560,6 +3818,7 @@ pub type PFN_rfEndOwnerReload = unsafe extern "C" fn(RfContext, RfOwner) -> RfRe
 pub type PFN_rfSetOwnerBudget = unsafe extern "C" fn(RfContext, RfOwner, u32) -> RfResult;
 pub type PFN_rfReportDiagnostic = unsafe extern "C" fn(RfContext, *const RfDiagnostic) -> RfResult;
 pub type PFN_rfNextDiagnostic = unsafe extern "C" fn(RfContext, *mut RfDiagnostic) -> RfResult;
+pub type PFN_rfAnswerScriptQuery = unsafe extern "C" fn(RfContext, *const RfScriptAnswer) -> RfResult;
 pub type PFN_rfRegisterScriptHost = unsafe extern "C" fn(RfContext, *const RfScriptHostInfo) -> RfResult;
 pub type PFN_rfUnregisterScriptHost = unsafe extern "C" fn(RfContext, *const c_char, usize) -> RfResult;
 pub type PFN_rfEnumerateScripts = unsafe extern "C" fn(RfContext, *mut u32, *mut RfScript) -> RfResult;
@@ -3567,6 +3826,11 @@ pub type PFN_rfGetScriptInfo = unsafe extern "C" fn(RfContext, RfScript, *mut Rf
 pub type PFN_rfReloadScript = unsafe extern "C" fn(RfContext, RfScript, *const c_char, usize) -> RfResult;
 pub type PFN_rfReportScriptDiagnostic = unsafe extern "C" fn(RfContext, RfScript, *const RfScriptDiagnostic) -> RfResult;
 pub type PFN_rfGetScriptDiagnostics = unsafe extern "C" fn(RfContext, RfScript, *mut u32, *mut RfScriptDiagnostic) -> RfResult;
+pub type PFN_rfSetScriptCacheDirectory = unsafe extern "C" fn(RfContext, *const c_char, usize) -> RfResult;
+pub type PFN_rfCompileScripts = unsafe extern "C" fn(RfContext, *const RfCompileScriptsInfo, *mut u32) -> RfResult;
+pub type PFN_rfCodeEditorAttachScript = unsafe extern "C" fn(RfContext, RfNode, *const RfCodeEditorScriptInfo) -> RfResult;
+pub type PFN_rfRunLanguageServer = unsafe extern "C" fn(RfContext) -> RfResult;
+pub type PFN_rfCheckNativeWidgets = unsafe extern "C" fn(RfContext, *const RfWidgetCheckInfo, *mut u32, *mut RfWidgetProblem) -> RfResult;
 pub type PFN_rfWidgetFail = unsafe extern "C" fn(RfWidget, *const c_char, usize) -> RfResult;
 pub type PFN_rfSetTimer = unsafe extern "C" fn(RfContext, *const c_char, usize, u32, RfBool32) -> RfResult;
 pub type PFN_rfCancelTimer = unsafe extern "C" fn(RfContext, *const c_char, usize) -> RfResult;
@@ -3887,6 +4151,7 @@ pub struct Api {
     pub rfSetOwnerBudget: PFN_rfSetOwnerBudget,
     pub rfReportDiagnostic: PFN_rfReportDiagnostic,
     pub rfNextDiagnostic: PFN_rfNextDiagnostic,
+    pub rfAnswerScriptQuery: PFN_rfAnswerScriptQuery,
     pub rfRegisterScriptHost: PFN_rfRegisterScriptHost,
     pub rfUnregisterScriptHost: PFN_rfUnregisterScriptHost,
     pub rfEnumerateScripts: PFN_rfEnumerateScripts,
@@ -3894,6 +4159,11 @@ pub struct Api {
     pub rfReloadScript: PFN_rfReloadScript,
     pub rfReportScriptDiagnostic: PFN_rfReportScriptDiagnostic,
     pub rfGetScriptDiagnostics: PFN_rfGetScriptDiagnostics,
+    pub rfSetScriptCacheDirectory: PFN_rfSetScriptCacheDirectory,
+    pub rfCompileScripts: PFN_rfCompileScripts,
+    pub rfCodeEditorAttachScript: PFN_rfCodeEditorAttachScript,
+    pub rfRunLanguageServer: PFN_rfRunLanguageServer,
+    pub rfCheckNativeWidgets: PFN_rfCheckNativeWidgets,
     pub rfWidgetFail: PFN_rfWidgetFail,
     pub rfSetTimer: PFN_rfSetTimer,
     pub rfCancelTimer: PFN_rfCancelTimer,
@@ -4224,6 +4494,7 @@ impl Api {
             rfSetOwnerBudget: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfSetOwnerBudget>(f("rfSetOwnerBudget")?) },
             rfReportDiagnostic: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfReportDiagnostic>(f("rfReportDiagnostic")?) },
             rfNextDiagnostic: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfNextDiagnostic>(f("rfNextDiagnostic")?) },
+            rfAnswerScriptQuery: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfAnswerScriptQuery>(f("rfAnswerScriptQuery")?) },
             rfRegisterScriptHost: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfRegisterScriptHost>(f("rfRegisterScriptHost")?) },
             rfUnregisterScriptHost: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfUnregisterScriptHost>(f("rfUnregisterScriptHost")?) },
             rfEnumerateScripts: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfEnumerateScripts>(f("rfEnumerateScripts")?) },
@@ -4231,6 +4502,11 @@ impl Api {
             rfReloadScript: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfReloadScript>(f("rfReloadScript")?) },
             rfReportScriptDiagnostic: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfReportScriptDiagnostic>(f("rfReportScriptDiagnostic")?) },
             rfGetScriptDiagnostics: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfGetScriptDiagnostics>(f("rfGetScriptDiagnostics")?) },
+            rfSetScriptCacheDirectory: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfSetScriptCacheDirectory>(f("rfSetScriptCacheDirectory")?) },
+            rfCompileScripts: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfCompileScripts>(f("rfCompileScripts")?) },
+            rfCodeEditorAttachScript: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfCodeEditorAttachScript>(f("rfCodeEditorAttachScript")?) },
+            rfRunLanguageServer: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfRunLanguageServer>(f("rfRunLanguageServer")?) },
+            rfCheckNativeWidgets: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfCheckNativeWidgets>(f("rfCheckNativeWidgets")?) },
             rfWidgetFail: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfWidgetFail>(f("rfWidgetFail")?) },
             rfSetTimer: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfSetTimer>(f("rfSetTimer")?) },
             rfCancelTimer: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfCancelTimer>(f("rfCancelTimer")?) },

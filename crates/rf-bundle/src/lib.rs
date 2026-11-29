@@ -488,6 +488,45 @@ pub fn collect(dir: &Path) -> io::Result<Vec<(String, Vec<u8>)>> {
         .collect()
 }
 
+/// The folder of a bundle where script artifacts made ahead of time are
+/// (the engine's `renderfi::SCRIPT_CACHE_FOLDER`).
+pub const SCRIPT_CACHE_FOLDER: &str = "rf-script-cache";
+
+/// Build the script sections of the markup in `dir` ahead of time and add
+/// the artifacts to `files` under [`SCRIPT_CACHE_FOLDER`]. `command` is a
+/// program of the app with its first arguments: it is run with `dir` and a
+/// new empty folder as the last two arguments, and writes one `KEY.rfsc`
+/// file per section into that folder. The app does this with
+/// `rfCompileScripts` (C) or `Ui::compile_scripts_ahead` (Rust), with its
+/// script hosts registered: `rf_as_host --compile-scripts` is the
+/// AngelScript host's. Returns how many artifacts were added. Err: the
+/// command could not run or failed (its output says why).
+pub fn add_compiled_scripts(files: &mut Vec<(String, Vec<u8>)>, dir: &Path, command: &[String]) -> Result<usize, String> {
+    let (program, args) = command.split_first().ok_or("--compile-scripts needs a command")?;
+    let out = std::env::temp_dir().join(format!("rf-bundle-scripts-{}-{}", std::process::id(), files.len()));
+    let _ = std::fs::remove_dir_all(&out);
+    std::fs::create_dir_all(&out).map_err(|e| format!("{}: {e}", out.display()))?;
+    let status = std::process::Command::new(program).args(args).arg(dir).arg(&out).status().map_err(|e| format!("{program}: {e}"))?;
+    let result = if status.success() {
+        let mut added = 0;
+        let mut names: Vec<_> = std::fs::read_dir(&out).map_err(|e| format!("{}: {e}", out.display()))?.flatten().map(|e| e.path()).collect();
+        names.sort();
+        for path in names.into_iter().filter(|p| p.extension().is_some_and(|x| x == "rfsc")) {
+            let name = format!("{SCRIPT_CACHE_FOLDER}/{}", path.file_name().unwrap_or_default().to_string_lossy());
+            let bytes = std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+            files.retain(|(p, _)| *p != name);
+            files.push((name, bytes));
+            added += 1;
+        }
+        files.sort_by(|a, b| a.0.cmp(&b.0));
+        Ok(added)
+    } else {
+        Err(format!("{program} failed ({status}): the scripts did not build"))
+    };
+    let _ = std::fs::remove_dir_all(&out);
+    result
+}
+
 /// Embed `dir` from `build.rs` with compression on. See [`Embed`].
 pub fn embed(dir: impl AsRef<Path>, out_file: &str) -> io::Result<()> {
     Embed::new(dir).write(out_file)

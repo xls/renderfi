@@ -38,7 +38,9 @@ mod textfield;
 mod richtext;
 mod sandbox;
 pub mod script;
+mod script_build;
 mod select;
+mod skip;
 mod sheet_cache;
 mod frame;
 mod kept;
@@ -85,11 +87,15 @@ pub use targets::MAX_TARGET_SIDE;
 pub use sandbox::{ActionRule, BlockedAction, DocumentLimits, DocumentPolicy, DocumentSource, OriginPolicy, PayloadKind};
 pub use builder::{Builder, NodeRef};
 pub use hook::UiHook;
-pub use script::{ScriptCall, ScriptDiagnostic, ScriptHost, ScriptId, ScriptSection, ScriptSeverity};
+pub use script::{
+    ScriptArtifact, ScriptCall, ScriptCompiler, ScriptCompletions, ScriptDiagnostic, ScriptHost, ScriptHover, ScriptId, ScriptItem, ScriptItemKind, ScriptJob, ScriptQuery, ScriptSection, ScriptSeverity, ScriptSignature, ScriptTarget,
+    ScriptTiming,
+};
+pub use script_build::{SCRIPT_CACHE_FOLDER, ScriptCacheStats};
 pub use data::{DataSender, Row};
 pub use declarations::{DeclError, DeclTarget, plan_declaration, plan_style};
 pub use lang::{LanguageInfo, parse_language, placeholders};
-pub use frame::{BoxModel, FrameStats, Highlight, Mark, NodeLayout};
+pub use frame::{BoxModel, FrameStats, Highlight, Mark, NodeLayout, TextStats};
 pub use inspect::{STYLE_CATEGORIES, TOOL_SHEET, DeclState, EditChange, MatchedStyles, NodeSource, StyleDecl, StyleEdit, StyleRule, StyleTarget};
 pub use rf_core::Mode;
 pub use rf_markup::{ColorScheme, Contrast, Pointer};
@@ -1097,6 +1103,14 @@ impl Ui {
         if !self.frame.missing.is_empty() && self.assets_after_update() {
             return self.update(width, height);
         }
+        // `content-visibility`: what came into view is laid out now, what
+        // went far out of view is skipped (skip.rs)
+        if !self.frame.skips.is_empty() {
+            let view = self.view_key() ^ self.input.focused.and_then(|n| n.index()).map_or(0, |i| (i as u64 + 1).wrapping_mul(0x9E37_79B9_7F4A_7C15));
+            if self.frame.skip_pass(&self.ctx, &self.input.scroll, self.input.focused, view, stats.relayout) {
+                return self.update(width, height);
+            }
+        }
         // what moved on screen: for the passes that follow what can be seen
         let (view_changed, native_view_changed) = self.view_changed(&stats);
         // pictures from asset files: sizes, decode order, memory (image_cache.rs)
@@ -1426,6 +1440,13 @@ impl Ui {
         self.frame.stats
     }
 
+    /// What the text cache holds and did: how many texts were shaped, how
+    /// many layouts came from text that was shaped before, the entries and
+    /// bytes it holds, and how many entries it dropped when it was full.
+    pub fn text_stats(&self) -> TextStats {
+        self.frame.text_cache().borrow().stats()
+    }
+
     /// Queued changes that failed when applied.
     pub fn take_errors(&mut self) -> Vec<OpError> {
         self.ctx.take_errors()
@@ -1483,6 +1504,8 @@ mod incremental_tests;
 mod bughunt_tests;
 #[cfg(test)]
 mod cache_tests;
+#[cfg(test)]
+mod skip_tests;
 #[cfg(test)]
 mod columns_tests;
 #[cfg(test)]

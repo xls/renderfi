@@ -304,6 +304,7 @@ typedef struct RfPluginApi {
     PFN_rfSetOwnerBudget rfSetOwnerBudget;
     PFN_rfReportDiagnostic rfReportDiagnostic;
     PFN_rfNextDiagnostic rfNextDiagnostic;
+    PFN_rfAnswerScriptQuery rfAnswerScriptQuery;
     PFN_rfRegisterScriptHost rfRegisterScriptHost;
     PFN_rfUnregisterScriptHost rfUnregisterScriptHost;
     PFN_rfEnumerateScripts rfEnumerateScripts;
@@ -311,6 +312,11 @@ typedef struct RfPluginApi {
     PFN_rfReloadScript rfReloadScript;
     PFN_rfReportScriptDiagnostic rfReportScriptDiagnostic;
     PFN_rfGetScriptDiagnostics rfGetScriptDiagnostics;
+    PFN_rfSetScriptCacheDirectory rfSetScriptCacheDirectory;
+    PFN_rfCompileScripts rfCompileScripts;
+    PFN_rfCodeEditorAttachScript rfCodeEditorAttachScript;
+    PFN_rfRunLanguageServer rfRunLanguageServer;
+    PFN_rfCheckNativeWidgets rfCheckNativeWidgets;
     PFN_rfWidgetFail rfWidgetFail;
     PFN_rfSetTimer rfSetTimer;
     PFN_rfCancelTimer rfCancelTimer;
@@ -639,6 +645,7 @@ static inline RfResult rf_plugin_load_api(const RfPluginContext* pContext) {
     rf_plugin_api.rfSetOwnerBudget = (PFN_rfSetOwnerBudget)pContext->getProcAddress("rfSetOwnerBudget", 16);
     rf_plugin_api.rfReportDiagnostic = (PFN_rfReportDiagnostic)pContext->getProcAddress("rfReportDiagnostic", 18);
     rf_plugin_api.rfNextDiagnostic = (PFN_rfNextDiagnostic)pContext->getProcAddress("rfNextDiagnostic", 16);
+    rf_plugin_api.rfAnswerScriptQuery = (PFN_rfAnswerScriptQuery)pContext->getProcAddress("rfAnswerScriptQuery", 19);
     rf_plugin_api.rfRegisterScriptHost = (PFN_rfRegisterScriptHost)pContext->getProcAddress("rfRegisterScriptHost", 20);
     rf_plugin_api.rfUnregisterScriptHost = (PFN_rfUnregisterScriptHost)pContext->getProcAddress("rfUnregisterScriptHost", 22);
     rf_plugin_api.rfEnumerateScripts = (PFN_rfEnumerateScripts)pContext->getProcAddress("rfEnumerateScripts", 18);
@@ -646,6 +653,11 @@ static inline RfResult rf_plugin_load_api(const RfPluginContext* pContext) {
     rf_plugin_api.rfReloadScript = (PFN_rfReloadScript)pContext->getProcAddress("rfReloadScript", 14);
     rf_plugin_api.rfReportScriptDiagnostic = (PFN_rfReportScriptDiagnostic)pContext->getProcAddress("rfReportScriptDiagnostic", 24);
     rf_plugin_api.rfGetScriptDiagnostics = (PFN_rfGetScriptDiagnostics)pContext->getProcAddress("rfGetScriptDiagnostics", 22);
+    rf_plugin_api.rfSetScriptCacheDirectory = (PFN_rfSetScriptCacheDirectory)pContext->getProcAddress("rfSetScriptCacheDirectory", 25);
+    rf_plugin_api.rfCompileScripts = (PFN_rfCompileScripts)pContext->getProcAddress("rfCompileScripts", 16);
+    rf_plugin_api.rfCodeEditorAttachScript = (PFN_rfCodeEditorAttachScript)pContext->getProcAddress("rfCodeEditorAttachScript", 24);
+    rf_plugin_api.rfRunLanguageServer = (PFN_rfRunLanguageServer)pContext->getProcAddress("rfRunLanguageServer", 19);
+    rf_plugin_api.rfCheckNativeWidgets = (PFN_rfCheckNativeWidgets)pContext->getProcAddress("rfCheckNativeWidgets", 20);
     rf_plugin_api.rfWidgetFail = (PFN_rfWidgetFail)pContext->getProcAddress("rfWidgetFail", 12);
     rf_plugin_api.rfSetTimer = (PFN_rfSetTimer)pContext->getProcAddress("rfSetTimer", 10);
     rf_plugin_api.rfCancelTimer = (PFN_rfCancelTimer)pContext->getProcAddress("rfCancelTimer", 13);
@@ -966,6 +978,7 @@ static inline RfResult rf_plugin_load_api(const RfPluginContext* pContext) {
 #define rfSetOwnerBudget rf_plugin_api.rfSetOwnerBudget
 #define rfReportDiagnostic rf_plugin_api.rfReportDiagnostic
 #define rfNextDiagnostic rf_plugin_api.rfNextDiagnostic
+#define rfAnswerScriptQuery rf_plugin_api.rfAnswerScriptQuery
 #define rfRegisterScriptHost rf_plugin_api.rfRegisterScriptHost
 #define rfUnregisterScriptHost rf_plugin_api.rfUnregisterScriptHost
 #define rfEnumerateScripts rf_plugin_api.rfEnumerateScripts
@@ -973,6 +986,11 @@ static inline RfResult rf_plugin_load_api(const RfPluginContext* pContext) {
 #define rfReloadScript rf_plugin_api.rfReloadScript
 #define rfReportScriptDiagnostic rf_plugin_api.rfReportScriptDiagnostic
 #define rfGetScriptDiagnostics rf_plugin_api.rfGetScriptDiagnostics
+#define rfSetScriptCacheDirectory rf_plugin_api.rfSetScriptCacheDirectory
+#define rfCompileScripts rf_plugin_api.rfCompileScripts
+#define rfCodeEditorAttachScript rf_plugin_api.rfCodeEditorAttachScript
+#define rfRunLanguageServer rf_plugin_api.rfRunLanguageServer
+#define rfCheckNativeWidgets rf_plugin_api.rfCheckNativeWidgets
 #define rfWidgetFail rf_plugin_api.rfWidgetFail
 #define rfSetTimer rf_plugin_api.rfSetTimer
 #define rfCancelTimer rf_plugin_api.rfCancelTimer
