@@ -1,0 +1,9 @@
+/* :focus-visible holds for the focused node after a key (Tab, arrows),
+   not after a press with the mouse. The skins draw their own ring; this
+   one is thicker, so you see the order. */
+.i-keys .widget-card button:focus-visible, .i-keys .field:focus-visible, .i-keys checkbox:focus-visible,
+.i-keys .slide:focus-visible, .i-keys .stop:focus-visible { outline: 2px solid var(--accent); outline-offset: 2 }
+.i-keys .field { width: 140 }
+.i-keys .slide { width: 140 }
+.i-keys .stop { padding: 6 10; border-radius: 6; border-width: 1; border-color: var(--line) }
+.i-keys .said { font-family: mono; font-size: 13; color: var(--accent) }

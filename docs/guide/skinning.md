@@ -94,7 +94,7 @@ Everything a widget shows is one of these four things.
 | a **part** (a node the widget makes: a thumb, a track, a label) | normal CSS on the part's name: every [property](css.md#properties) works on every part |
 | an **icon** (a check mark, an arrow, a close cross) | the `icon` property on the icon's part |
 | a **metric** the widget's code reads (a row height, a delay, a gap) | a CSS property of the widget, or a CSS variable |
-| the paint of a **native widget** (data grid, node graph, code editor) | CSS variables on the widget, and its CSS font and `color` |
+| the paint of a **native widget** (data grid, code editor) | CSS variables on the widget, and its CSS font and `color` |
 
 The parts of every widget, with their states, icons and metrics, are listed in [Styling each widget](widgets.md#styling-each-widget).
 
@@ -222,14 +222,14 @@ The shadows and a few colors of the default look are variables too, so a skin ca
 
 ### Native widgets
 
-The data grid, the node graph and the code editor paint in code. A skin reaches them in two ways:
+The data grid and the code editor paint in code. A skin reaches them in two ways:
 
 - **CSS on the node**: `font-family`, `font-size`, `font-weight`, `font-style`, `letter-spacing` and `color` are the font and the text color of the widget. `background-color`, `border-*`, `border-radius` and `box-shadow` are its box.
 - **CSS variables** for everything inside. The widget parses them once when they change, not at every paint.
 
 ```css
 data-grid { font-size: 12; --grid-row-height: 22; --grid-header-bg: #ffffff; --grid-cell-line: transparent; --grid-stripe: #00000009 }
-node-graph { --graph-node-radius: 0; --graph-wire-width: 1; --graph-node-line: #141414 }
+node-graph { --graph-node-radius: 0; --graph-wire-width: 1; --graph-node-line: #141414 }   /* rf-nodegraph: its nodes are boxes, these feed its default look */
 code-editor { font-family: mono; font-size: 13; --code-scrollbar-size: 8; --code-popup-radius: 8 }
 ```
 
@@ -254,18 +254,18 @@ code-editor { font-family: mono; font-size: 13; --code-scrollbar-size: 8; --code
 
 The editor over a cell is a node with the class `.grid-editor` (an `input`, a `select` or a `color-picker`): style it with rules.
 
-**node-graph**
+**node-graph** (the crate [rf-nodegraph](node-graph.md))
+
+The nodes of a graph are boxes, so rules style them (`graph-node`, `node-port`, `graph-edge`). The default look of rf-nodegraph reads these variables, so a skin sets the look of every graph in one place:
 
 | variable | default | meaning |
 |---|---|---|
-| `--graph-bg`, `--graph-grid` | dark gray | the background and its grid lines |
-| `--graph-node`, `--graph-header`, `--graph-node-line` | grays, no line | the body of a node, its header, a line around it |
-| `--graph-text`, `--graph-title` | light, the text color | port names, and the title in the header |
-| `--graph-wire`, `--graph-port`, `--graph-wire-width` | gray, the wire color, `2` | wires and ports |
-| `--graph-accent` | `--accent` | the selected node, a port under the pointer, the focus |
-| `--graph-shadow`, `--graph-node-radius` | black at 38%, `6` | the shadow and the corners of a node |
-| `--graph-title-size`, `--graph-label-size`, `--graph-title-weight` | `12`, `11`, `bold` | text sizes (the family is the CSS font) |
-| `--graph-node-width`, `--graph-header-height`, `--graph-row-height`, `--graph-port-radius` | `150`, `24`, `20`, `5` | the sizes of a node, in graph units |
+| `--graph-bg`, `--graph-grid` | dark gray | the background and its grid marks |
+| `--graph-node`, `--graph-header`, `--graph-node-line` | grays | the body of a node, its title bar, its border |
+| `--graph-text`, `--graph-title` | the text color | the text in a graph, and the title of a node |
+| `--graph-wire`, `--graph-port`, `--graph-wire-width` | grays, `2` | wires and ports |
+| `--graph-shadow`, `--graph-node-radius` | black at 31%, `8` | the shadow and the corners of a node |
+| `--graph-select`, `--graph-lod`, `--graph-panel` | `--accent`, the wire color, `--surface` | the selection box, a node far away, the panels over the graph |
 
 **code-editor**
 

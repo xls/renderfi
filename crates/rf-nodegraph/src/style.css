@@ -1,0 +1,117 @@
+/* The default look of rf-nodegraph. Every value reads a variable with a
+   fallback, so a theme or a skin changes it. The --graph-* variables are
+   the ones the skins of rf-widgets set:
+   --graph-bg, --graph-grid, --graph-text, --graph-node, --graph-node-line,
+   --graph-node-radius, --graph-header, --graph-title, --graph-shadow,
+   --graph-port, --graph-wire, --graph-wire-width, --graph-panel,
+   --graph-select (the selection box), --graph-lod (a node far away). */
+
+@property --edge-dash-offset { syntax: "<number>"; inherits: false; initial-value: 0 }
+
+node-graph {
+  overflow: hidden;
+  background-color: var(--graph-bg, var(--bg, #15171b));
+  color: var(--graph-text, var(--text, #d8dbe0));
+}
+node-graph:focus-visible { outline: 2px solid var(--focus-ring, var(--accent, #4a8cff)); outline-offset: -2px }
+
+graph-node {
+  flex-direction: column;
+  min-width: 120px;
+  padding: 0 12px 8px 12px;
+  gap: 4px;
+  border-radius: var(--graph-node-radius, 8);
+  border: 1px solid var(--graph-node-line, var(--border, #353a43));
+  background-color: var(--graph-node, var(--surface, #23272e));
+  box-shadow: 0 2px 6px var(--graph-shadow, #00000050);
+  cursor: grab;
+}
+graph-node[selected] { border-color: var(--accent, #4a8cff); box-shadow: 0 0 0 1px var(--accent, #4a8cff), 0 2px 8px var(--graph-shadow, #00000060) }
+graph-node[type=group] { background-color: #ffffff0a; border-style: dashed; box-shadow: none }
+
+/* The first child with the class is the title bar. */
+graph-node > .node-title {
+  margin: 0 -12px;
+  padding: 6px 12px;
+  border-radius: var(--graph-node-radius, 8) var(--graph-node-radius, 8) 0 0;
+  background-color: var(--graph-header, #ffffff10);
+  color: var(--graph-title, inherit);
+  font-weight: 600;
+}
+/* A row of a node: a port, a label, a widget. */
+graph-node .node-row { flex-direction: row; align-items: center; gap: 8px; min-height: 22px }
+graph-node .node-row > .grow { flex-grow: 1 }
+
+node-port {
+  width: 10px;
+  height: 10px;
+  flex-shrink: 0;
+  border-radius: 5px;
+  border: 1px solid var(--graph-port-border, #0c0d10);
+  background-color: var(--graph-port, #8a93a1);
+  cursor: crosshair;
+}
+/* In a row, a port sits on the border of its node. */
+graph-node .node-row > node-port[side=left] { margin-left: -17px }
+graph-node .node-row > node-port[side=right] { margin-right: -17px }
+node-port:hover { background-color: var(--accent, #4a8cff) }
+node-port.connect-ok { background-color: var(--accent, #4a8cff); outline: 2px solid var(--accent, #4a8cff) }
+
+/* A wire: `color` is its stroke. */
+graph-edge {
+  color: var(--graph-wire, #7c8696);
+  --edge-width: var(--graph-wire-width, 2);
+  font-size: 12px;
+}
+graph-edge[selected] { color: var(--accent, #4a8cff); --edge-width: 3 }
+graph-edge[animated] { --edge-dash: 6 4; animation: graph-edge-flow 0.5s linear infinite }
+@keyframes graph-edge-flow { from { --edge-dash-offset: 0 } to { --edge-dash-offset: -10 } }
+
+/* Parts over the graph: they do not pan or zoom. */
+graph-panel, graph-controls, graph-minimap {
+  border-radius: 6px;
+  border: 1px solid var(--border, #353a43);
+  background-color: var(--graph-panel, var(--surface, #1d2026));
+}
+graph-panel, graph-controls { flex-direction: column; padding: 2px; gap: 2px }
+graph-minimap { width: 160px; height: 110px; --minimap-node: #8a93a180; --minimap-view: var(--accent, #4a8cff) }
+graph-button {
+  width: 26px;
+  height: 26px;
+  align-items: center;
+  justify-content: center;
+  border-radius: 4px;
+  cursor: pointer;
+  font-size: 15px;
+}
+graph-button:hover { background-color: #ffffff18 }
+graph-button:active { background-color: #ffffff28 }
+
+/* A toolbar over a node: shown while the node is hovered or selected. */
+node-toolbar {
+  display: none;
+  position: absolute;
+  left: 0;
+  bottom: 100%;
+  margin-bottom: 6px;
+  flex-direction: row;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 6px;
+  border: 1px solid var(--border, #353a43);
+  background-color: var(--graph-panel, var(--surface, #1d2026));
+  cursor: default;
+}
+graph-node:hover > node-toolbar, graph-node[selected] > node-toolbar { display: flex }
+
+/* A grip in the corner of a node: drag it to change the node's size. */
+node-resizer {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  width: 12px;
+  height: 12px;
+  cursor: nwse-resize;
+  border-radius: 0 0 var(--graph-node-radius, 8) 0;
+  background: linear-gradient(135deg, transparent 50%, var(--graph-node-line, var(--border, #5a6170)) 50%);
+}

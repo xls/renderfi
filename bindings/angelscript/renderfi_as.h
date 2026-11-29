@@ -116,6 +116,9 @@ int setArg(asIScriptContext* context, asUINT arg, const RfWindowCreateInfo& valu
 int setArg(asIScriptContext* context, asUINT arg, const RfWindowState& value, Holder& holder);
 int setArg(asIScriptContext* context, asUINT arg, const RfAppEvent& value, Holder& holder);
 int setArg(asIScriptContext* context, asUINT arg, const RfFileDialogInfo& value, Holder& holder);
+int setArg(asIScriptContext* context, asUINT arg, const RfNodeGraphViewInfo& value, Holder& holder);
+int setArg(asIScriptContext* context, asUINT arg, const RfNodeGraphView& value, Holder& holder);
+int setArg(asIScriptContext* context, asUINT arg, const RfNodeGraphPointInfo& value, Holder& holder);
 int setArg(asIScriptContext* context, asUINT arg, const RfTreeEvent& value, Holder& holder);
 int setArg(asIScriptContext* context, asUINT arg, const RfPropertyEvent& value, Holder& holder);
 int setArg(asIScriptContext* context, asUINT arg, const RfToolsInfo& value, Holder& holder);

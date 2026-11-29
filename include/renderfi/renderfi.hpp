@@ -62,6 +62,9 @@ template <> inline RfWindowCreateInfo init<RfWindowCreateInfo>() { RfWindowCreat
 template <> inline RfWindowState init<RfWindowState>() { RfWindowState v{}; v.sType = RF_STRUCTURE_TYPE_WINDOW_STATE; return v; }
 template <> inline RfAppEvent init<RfAppEvent>() { RfAppEvent v{}; v.sType = RF_STRUCTURE_TYPE_APP_EVENT; return v; }
 template <> inline RfFileDialogInfo init<RfFileDialogInfo>() { RfFileDialogInfo v{}; v.sType = RF_STRUCTURE_TYPE_FILE_DIALOG_INFO; return v; }
+template <> inline RfNodeGraphViewInfo init<RfNodeGraphViewInfo>() { RfNodeGraphViewInfo v{}; v.sType = RF_STRUCTURE_TYPE_NODE_GRAPH_VIEW_INFO; return v; }
+template <> inline RfNodeGraphView init<RfNodeGraphView>() { RfNodeGraphView v{}; v.sType = RF_STRUCTURE_TYPE_NODE_GRAPH_VIEW; return v; }
+template <> inline RfNodeGraphPointInfo init<RfNodeGraphPointInfo>() { RfNodeGraphPointInfo v{}; v.sType = RF_STRUCTURE_TYPE_NODE_GRAPH_POINT_INFO; return v; }
 template <> inline RfPropertyEvent init<RfPropertyEvent>() { RfPropertyEvent v{}; v.sType = RF_STRUCTURE_TYPE_PROPERTY_EVENT; return v; }
 template <> inline RfToolsInfo init<RfToolsInfo>() { RfToolsInfo v{}; v.sType = RF_STRUCTURE_TYPE_TOOLS_INFO; return v; }
 template <> inline RfCodeDiagnostic init<RfCodeDiagnostic>() { RfCodeDiagnostic v{}; v.sType = RF_STRUCTURE_TYPE_CODE_DIAGNOSTIC; return v; }
@@ -1336,6 +1339,79 @@ struct FileDialogInfo {
     operator RfFileDialogInfo() const { return c(); }
 };
 
+/// A change of the view of a node-graph, for rfNodeGraphSetView. Zero it, set sType and mode, then the fields the mode uses.
+/// The C++ form of RfNodeGraphViewInfo: `c()` gives the C struct.
+struct NodeGraphViewInfo {
+    RfStructureType sType = RF_STRUCTURE_TYPE_NODE_GRAPH_VIEW_INFO;
+    const void* pNext = nullptr;
+    RfNodeGraphViewMode mode{};
+    /// SET: where the graph's origin is in the widget, in pixels. CENTER: the x of the graph point to show.
+    float panX{};
+    /// As panX.
+    float panY{};
+    /// SET and CENTER: pixels per graph unit. It is kept between the widget's min-zoom and max-zoom.
+    float zoom{};
+    /// FIT and FIT_SELECTION: room around the nodes, in pixels.
+    float padding{};
+    /// The C struct (the strings are not copied: keep them alive while it is used).
+    RfNodeGraphViewInfo c() const {
+        RfNodeGraphViewInfo v{};
+        v.sType = sType;
+        v.pNext = pNext;
+        v.mode = mode;
+        v.panX = panX;
+        v.panY = panY;
+        v.zoom = zoom;
+        v.padding = padding;
+        return v;
+    }
+    operator RfNodeGraphViewInfo() const { return c(); }
+};
+
+/// The view of a node-graph, from rfNodeGraphGetView: view = graph * zoom + pan.
+/// The C++ form of RfNodeGraphView: `c()` gives the C struct.
+struct NodeGraphView {
+    RfStructureType sType = RF_STRUCTURE_TYPE_NODE_GRAPH_VIEW;
+    const void* pNext = nullptr;
+    /// Where the graph's origin is in the widget's content box, in pixels.
+    float panX{};
+    float panY{};
+    /// Pixels per graph unit.
+    float zoom{};
+    /// The C struct (the strings are not copied: keep them alive while it is used).
+    RfNodeGraphView c() const {
+        RfNodeGraphView v{};
+        v.sType = sType;
+        v.pNext = pNext;
+        v.panX = panX;
+        v.panY = panY;
+        v.zoom = zoom;
+        return v;
+    }
+    operator RfNodeGraphView() const { return c(); }
+};
+
+/// A point to convert, for rfNodeGraphConvertPoint.
+/// The C++ form of RfNodeGraphPointInfo: `c()` gives the C struct.
+struct NodeGraphPointInfo {
+    RfStructureType sType = RF_STRUCTURE_TYPE_NODE_GRAPH_POINT_INFO;
+    const void* pNext = nullptr;
+    RfNodeGraphPointSpace space{};
+    float x{};
+    float y{};
+    /// The C struct (the strings are not copied: keep them alive while it is used).
+    RfNodeGraphPointInfo c() const {
+        RfNodeGraphPointInfo v{};
+        v.sType = sType;
+        v.pNext = pNext;
+        v.space = space;
+        v.x = x;
+        v.y = y;
+        return v;
+    }
+    operator RfNodeGraphPointInfo() const { return c(); }
+};
+
 /// What a property-grid tells the app (rfPropertyGridNextEvent). The grid never changes app objects: the app applies a change and records its undo step. Strings are valid until the next rfPropertyGridNextEvent.
 /// The C++ form of RfPropertyEvent: `c()` gives the C struct.
 struct PropertyEvent {
@@ -2607,12 +2683,17 @@ public:
     RfResult getNodeUserData(RfNode node, void** ppUserData) { return check(ctx_, rfGetNodeUserData(ctx_, node, ppUserData), "rfGetNodeUserData"); }
     /// Make many changes with one call: for script hosts and bindings where each call costs (about a microsecond through ctypes). The commands are one transaction. On the owner thread they apply at once and in order; the first one that fails stops the batch, the ones before it stay applied, and rfGetLastError names its index. Off the owner thread they are queued (RF_QUEUED); inside an open transaction they join it. Bad commands (a wrong sType, type, reference or value) are refused before anything changes.
     RfResult applyCommands(const RfCommand* pCommands, uint32_t commandCount, RfNode* pNodes = nullptr) { return check(ctx_, rfApplyCommands(ctx_, pCommands, commandCount, pNodes), "rfApplyCommands"); }
-    /// Turn on rf-widgets for a context: the node types (button, select, slider, checkbox, menus, tree-view, property-grid, dialogs, the dock, the code-editor and more), their look (the default skin, as Rust apps get it: the stylesheets 'widgets' and 'widgets-skin' with the theme colors, the dock's tabs, handles and drag preview) and their input handling in rfInput, rfUpdate and windows. Their actions come from rfNextAction. Call it once, before loading markup that uses them and before the app's own stylesheets (so the app's rules win); a second call does nothing. rfSetSkin picks another skin.
+    /// Turn on rf-widgets for a context: the node types (button, select, slider, checkbox, menus, tree-view, property-grid, dialogs, the dock, the code-editor and more; with the feature node-graph also node-graph, graph-node, node-port, graph-edge and the other types of rf-nodegraph, with their look and their editing), their look (the default skin, as Rust apps get it: the stylesheets 'widgets' and 'widgets-skin' with the theme colors, the dock's tabs, handles and drag preview) and their input handling in rfInput, rfUpdate and windows. Their actions come from rfNextAction. Call it once, before loading markup that uses them and before the app's own stylesheets (so the app's rules win); a second call does nothing. rfSetSkin picks another skin.
     RfResult enableWidgets() { return check(ctx_, rfEnableWidgets(ctx_), "rfEnableWidgets"); }
     /// Use a built-in skin. Only the stylesheet 'widgets-skin' changes (in place, so the app's later stylesheets still win); the nodes stay. Needs rfEnableWidgets.
     RfResult setSkin(RfSkin skin) { return check(ctx_, rfSetSkin(ctx_, skin), "rfSetSkin"); }
     /// Use a skin given as CSS text (the stylesheet 'widgets-skin'). A sheet that does not parse changes nothing: RF_ERROR_PARSE, and rfGetLastError has the problems. Needs rfEnableWidgets.
     RfResult setSkinCss(std::string_view css) { return check(ctx_, rfSetSkinCss(ctx_, css.data(), css.size()), "rfSetSkinCss"); }
+    /// Change the view of a node-graph node: set its pan and zoom, or fit it to the graph (pInfo->mode). Nothing is laid out for it. Call it after an rfUpdate: the widget must know its size to fit. The pan-x, pan-y and zoom properties follow, and the action 'graph.view' comes from rfNextAction. RF_ERROR_INVALID_HANDLE when the node is not a node-graph; RF_ERROR_INVALID_ARGUMENT for a wrong sType or an unknown mode. Needs rfEnableWidgets. The same as rf_nodegraph::set_view in Rust.
+    RfResult nodeGraphSetView(RfNode node, const RfNodeGraphViewInfo* pInfo) { return check(ctx_, rfNodeGraphSetView(ctx_, node, pInfo), "rfNodeGraphSetView"); }
+    RfResult nodeGraphSetView(RfNode node, const rf::NodeGraphViewInfo& pInfo) { RfNodeGraphViewInfo pInfo_ = pInfo.c(); return nodeGraphSetView(node, &pInfo_); }
+    /// The pan and zoom of a node-graph node. RF_ERROR_INVALID_HANDLE when the node is not a node-graph.
+    RfNodeGraphView nodeGraphGetView(RfNode node) { RfNodeGraphView pView{}; pView.sType = RF_STRUCTURE_TYPE_NODE_GRAPH_VIEW; check(ctx_, rfNodeGraphGetView(ctx_, node, &pView), "rfNodeGraphGetView"); return pView; }
     /// Show the dark or the light side of the skin: the class 'dark' or 'light' on the root node. Call it after rfSetRoot (and again after a new root). RF_EMPTY when there is no root yet.
     RfResult setSkinScheme(RfSkinScheme scheme) { return check(ctx_, rfSetSkinScheme(ctx_, scheme), "rfSetSkinScheme"); }
     /// Show a column of a data-grid with template cells: every cell in view is a real node of a type (a markup component from rfLoadComponents, or a widget such as checkbox or progress) whose props come from the row, written as 'name:col(0) done:col(2) progress:value index:row label:'Done'' (col(N): a column of the row; value: the column's own cell; row: the row number; quoted text or a number: always that value). Only the rows in view have nodes; scrolling reuses them. A change the user makes in a cell goes back to the column the prop is bound to, with the grid's on-change action. An empty type uses the markup inside the grid's <grid-template column=N> child; a NULL type shows the column as its own kind again. Needs rfEnableWidgets. The same as rf_widgets::datagrid::set_column_template in Rust. RF_ERROR_PARSE when the props cannot be read.

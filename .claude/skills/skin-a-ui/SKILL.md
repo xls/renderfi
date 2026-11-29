@@ -62,7 +62,7 @@ select::part(arrow) { width: 16; height: 16; border-radius: 4; background-color:
 | a part | normal CSS on the part's name; every property works |
 | an icon | the `icon` property on the icon's part: inline SVG in single quotes, a registered name, or `url(file.svg)` |
 | a metric that the widget's code reads (a row height, a delay) | a CSS property of the widget or a CSS variable |
-| the paint of a native widget (data grid, code editor, node graph) | CSS variables on the widget, its font and its `color` |
+| the paint of a native widget (data grid, code editor) | CSS variables on the widget, its font and its `color` |
 | a part that needs more than one box | a template: a component with the part's type name and `-skin` at the end |
 
 Components of your own have the same hooks: `part="name"` on a node of the template, and `my-card::part(name)` from outside. See [components.md](../../../docs/guide/components.md#scoped-style).

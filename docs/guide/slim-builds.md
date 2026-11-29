@@ -134,7 +134,6 @@ renderer (fatmap), the developer tools or the screen reader bridge.
 | `dock` | docking: splits, tab groups, panels |
 | `pickers` | the date, time and colour pickers (needs `basic`) |
 | `code-editor` | the `code-editor` (pulls in rf-syntax) |
-| `node-graph` | the `node-graph` editor |
 | `skins` | the built-in skins (harbor, mono, slate) and skin switching (needs `basic`) |
 
 The shared pieces (the CSS-variable helpers of `skin`, the row pooling of

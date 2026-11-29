@@ -1,0 +1,9 @@
+<box class="demo a-own">
+  <text class="hint">The dots are a widget written in Rust inside the showcase (apps/showcase/src/own_widget.rs): one node whose painting, input and screen reader text are app code, registered with Ui::register_native (rfRegisterType in C). Markup uses it by name, CSS sizes and colours it, and it sends actions like any widget. Click a dot, or Tab to it and press Left and Right.</text>
+  <box class="widget-card">
+    <box class="line"><text class="name">Coffee</text><dot-rating class="try" value="4"/></box>
+    <box class="line"><text class="name">Tea, of 7</text><dot-rating value="2" max="7"/></box>
+    <box class="line"><text class="name">Another colour</text><dot-rating class="warm" value="3"/></box>
+  </box>
+  <text class="said">rating.changed: nothing yet</text>
+</box>

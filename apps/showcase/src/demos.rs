@@ -52,9 +52,15 @@ pub const GROUPS: &[(&str, &str)] = &[
     ("modern", "Modern CSS"),
     ("components", "Components"),
     ("effects", "Effects"),
+    ("pictures", "Images and SVG"),
+    ("input", "Input"),
     ("widgets", "Widgets"),
     ("skinning", "Skinning"),
+    ("app", "App parts"),
 ];
+
+/// What the Images and Fonts demos wait for in the web build.
+const FILES: &str = "the image decoders and the files of the repository (the web build leaves them out)";
 
 /// Every demo, by group (the list shows them in this order).
 pub const DEMOS: &[Demo] = &[
@@ -92,11 +98,14 @@ pub const DEMOS: &[Demo] = &[
     live("text/color-cycle", "Colour cycling", "text and gradient colours through the hues"),
     live("text/scripts", "Emoji and right to left", "colour emoji, Hebrew and Arabic"),
     still_waits("text/math", "Math", "math: TeX and MathML, as a block and in a line", "rf-math (the web build leaves it out)"),
+    waits("text/fonts", "Fonts", "@font-face, OpenType features (liga, tnum) and a variable axis", FILES),
+    still("text/languages", "Languages", "text-key translations that switch while the app runs, and right to left"),
     live("modern/has", "The :has() selector", "parents that follow their children"),
     live("modern/pseudo", "::before and ::after", "text and marks from CSS"),
     live("modern/container", "Container queries", "cards that follow their container"),
     live("modern/clamp", "clamp(), min(), max()", "fluid sizes"),
     live("modern/aspect", "aspect-ratio", "boxes that keep their shape"),
+    still("modern/top-layer", "The top layer", "top-layer: above every clip and turn, like a popover; the widgets' popups are there"),
     live("components/card", "A card component", "props, scoped style and ::part()"),
     waits("effects/glass", "Glass", "backdrop-filter over moving shapes", EFFECTS),
     waits("effects/filters", "Filters", "blur, brightness, grayscale, hue-rotate ...", EFFECTS),
@@ -112,6 +121,15 @@ pub const DEMOS: &[Demo] = &[
     waits("effects/borders", "Borders and outline", "per side, dashed, outline-offset", EFFECTS),
     waits("effects/text-shadow", "Text shadow", "soft, neon, hard", EFFECTS),
     waits("effects/weights", "Font weights", "100 to 900 and a variable axis", EFFECTS),
+    waits("pictures/formats", "Image files", "PNG, JPEG, and animated GIF, APNG and WebP", FILES),
+    live("pictures/fit", "Image fit", "the fit attribute: contain, cover, fill, none (CSS object-fit)"),
+    live("pictures/render-target", "Render target", "a live panel drawn into a texture, shown by an image"),
+    live("pictures/svg", "SVG", "inline SVG, currentColor and var(), moved by CSS"),
+    still("pictures/icons", "Icons from files", "svg src=\"icons/star.svg\" and the icon property"),
+    still("input/drop", "Drops from other apps", "on-drop, drop-accept and :drop-target: drag files or text in"),
+    still("input/selection", "Selecting text", "user-select: text, Ctrl+C and the edit menu"),
+    still_waits("input/forms", "Forms", "required, pattern, min and max; :user-invalid and field-error (rf-app-kit)", "rf-app-kit (the web build leaves it out)"),
+    still("input/keyboard", "Keyboard", "the focus order, :focus-visible, shortcuts and menus by keys"),
     still("widgets/buttons", "Buttons", "button: plain, primary, with an icon, a toggle group, disabled"),
     still("widgets/checkbox", "Checkbox and toggle", "checkbox and toggle: on, off, mixed, disabled, invalid"),
     still("widgets/radio", "Radio and segmented", "radio-group, radio, segmented and segment: one choice of a few"),
@@ -136,7 +154,7 @@ pub const DEMOS: &[Demo] = &[
     still("widgets/property-grid", "Property grid", "property-grid: an inspector made from a schema"),
     still("widgets/dock", "Docking", "dock, dock-split, dock-area and dock-panel: drag the tabs around"),
     still("widgets/code-editor", "Code editor", "code-editor: colours, folding, many carets, find"),
-    still("widgets/node-graph", "Node graph", "node-graph: nodes and wires from one attribute"),
+    live("widgets/node-graph", "Node graph", "node-graph (rf-nodegraph): nodes are real UI with widgets inside, the graph draws the wires"),
     still("widgets/time-ruler", "Time ruler", "time-ruler: the header of a timeline, to scrub"),
     live("widgets/carousel", "Carousel", "carousel: slides with swipe, keys, arrows, dots and autoplay; the glide comes from CSS"),
     still("widgets/splitter", "Splitter and scroll area", "splitter and overflow: auto, with the scroll bar variables"),
@@ -148,6 +166,13 @@ pub const DEMOS: &[Demo] = &[
     still("skinning/icons", "Icons", "the icon property: new pictures for marks and arrows"),
     still("skinning/overrides", "One widget, one look", "classes, variables on a panel, and style on one node"),
     still("skinning/schemes", "Dark and light", "the dark and the light side of the skin, side by side"),
+    still("app/accessibility", "Accessibility tree", "the roles, names and states a screen reader gets, as text"),
+    still("app/sandbox", "Untrusted markup", "a document in a box, with a policy: what it may draw and send"),
+    still("app/own-widget", "Your own widget", "a native widget written in the app: painting, keys, actions"),
+    still("app/devtools", "Developer tools", "the inspector, the profiler and the layout editor: how to open them"),
+    still("app/store", "A store and live lists", "rf-store: live queries bound to repeat lists"),
+    still("app/net", "Requests", "rf-net: GET from a server inside the program, no network"),
+    still("app/scripts", "Script sections", "script sections need a script host: the AngelScript example runs them"),
 ];
 
 impl Demo {

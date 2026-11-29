@@ -53,7 +53,7 @@ fn the_gallery_has_every_widget() {
     let widgets = [
         "button", "input", "select", "combo-box", "checkbox", "toggle", "radio-group", "radio", "segmented", "slider", "number-field", "color-picker",
         "date-picker", "time-picker", "search-field", "password-field", "progress", "spinner", "menu-bar", "menu", "toolbar", "tabs", "breadcrumbs",
-        "accordion", "time-ruler", "tree-view", "property-grid", "data-grid", "code-editor", "node-graph", "dock", "dialog", "context-menu",
+        "accordion", "time-ruler", "tree-view", "property-grid", "data-grid", "code-editor", "dock", "dialog", "context-menu",
     ];
     for w in widgets {
         assert!(have.iter().any(|t| t == w), "the gallery has no <{w}>");
@@ -462,7 +462,7 @@ fn every_text_is_readable_in_every_skin_and_state() {
             // the buttons that open popups and show no text
             let popups = [descendant(&ui, node(&ui, "combo"), "combo-arrow"), descendant(&ui, node(&ui, "date"), "date-button"), node(&ui, "color")];
             // native widgets: their text has no nodes
-            let native = [node(&ui, "grid"), node(&ui, "code"), node(&ui, "graph")];
+            let native = [node(&ui, "grid"), node(&ui, "code")];
             for n in targets.into_iter().chain(popups).chain(native) {
                 if ui.context().node(n).is_none() || ui.layout(n).is_none() {
                     continue;

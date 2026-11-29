@@ -1,0 +1,19 @@
+<box class="demo i-drop">
+  <text class="hint">Drag files from your file manager, or text or a picture from a browser, onto a zone. Each zone takes what its drop-accept attribute names: files, text, uri, html, image or MIME types. While a drag it takes is over it, it matches :drop-target. On the drop the app gets the action of on-drop, with the file paths or the text.</text>
+  <box class="row">
+    <box class="zone try" on-drop="drop.show" drop-accept="files">
+      <text class="big">Files</text>
+      <text class="label">drop-accept="files"</text>
+    </box>
+    <box class="zone" on-drop="drop.show" drop-accept="text">
+      <text class="big">Text</text>
+      <text class="label">drop-accept="text"</text>
+    </box>
+    <box class="zone" on-drop="drop.show" drop-accept="image">
+      <image class="dropped" src="drop-empty"/>
+      <text class="big">A picture</text>
+      <text class="label">drop-accept="image"</text>
+    </box>
+  </box>
+  <text class="said">Nothing dropped yet.</text>
+</box>

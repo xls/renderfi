@@ -1,3 +1,9 @@
-/* node-graph paints in code: --graph-* variables give its colours and
-   sizes, the CSS font its text. */
-.w-graph node-graph.graph { height: 340; border-radius: 8; --graph-node-radius: 8; --graph-wire-width: 2 }
+/* The nodes are boxes: CSS styles them like everything else. A wire takes
+   its look from the CSS of its graph-edge: color, --edge-width,
+   --edge-dash, --edge-marker-end. */
+.w-graph node-graph.graph { height: 360; border-radius: 8; border: 1px solid var(--border) }
+.w-graph graph-node { width: 170 }
+.w-graph graph-node .value { color: var(--accent); font-family: monospace }
+.w-graph .ramp { height: 18; border-radius: 4; background: linear-gradient(90deg, #1d3a6e, #4a8cff, #ffd27a) }
+.w-graph graph-edge.signal { color: #e0a13c; --edge-width: 2.5; --edge-marker-end: arrow }
+.w-graph graph-edge select { min-width: 74 }

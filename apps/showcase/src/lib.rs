@@ -15,13 +15,16 @@
 //! | `open:ID` | opens another demo (`open:layout/tree`) |
 //!
 //! The Widgets demos have a few more (toasts, dialogs, context menus), in
-//! `widget_demo.rs`.
+//! `widget_demo.rs`, and the demos of the app's parts (forms, drops,
+//! languages, the sandbox, the store ...) theirs in `feature_demo.rs`.
 //!
 //! The window loop is in `app.rs`; the tests drive the same [`Showcase`]
 //! headless.
 
 pub mod app;
 pub mod demos;
+mod feature_demo;
+mod own_widget;
 mod tree_demo;
 mod widget_demo;
 
@@ -52,6 +55,8 @@ const CHECK_SIZE: (f32, f32) = (900.0, 500.0);
 pub enum Effect {
     /// Show or hide the profiler.
     Profiler,
+    /// Show or hide the inspector.
+    Inspector,
 }
 
 /// Which code editor an edit came from.
@@ -165,8 +170,43 @@ pub fn new_ui(threads: Option<u32>) -> Ui {
         Some(n) => Ui::with_threads(n),
         None => Ui::new(),
     };
-    ui.set_assets(renderfi::BundleAssets::new(ASSETS));
+    ui.set_assets(files());
     ui
+}
+
+/// The app's files: the bundle of `assets/`, then a few files of the
+/// repository that demos load (image files of rf-image's tests and a font
+/// of the bundled ones). They are not copied into `assets/`, so the
+/// repository keeps one copy. The web build leaves them out: its demos
+/// that need them show their card.
+fn files() -> renderfi::ChainAssets {
+    renderfi::ChainAssets::new().then(renderfi::BundleAssets::new(ASSETS)).then(RepoFiles)
+}
+
+/// See [`files`].
+struct RepoFiles;
+
+impl RepoFiles {
+    #[cfg(not(target_arch = "wasm32"))]
+    const FILES: &[(&str, &[u8])] = &[
+        ("images/anim.gif", include_bytes!("../../../crates/rf-image/tests/data/anim.gif")),
+        ("images/anim.png", include_bytes!("../../../crates/rf-image/tests/data/anim.png")),
+        ("images/anim.webp", include_bytes!("../../../crates/rf-image/tests/data/anim_lossy.webp")),
+        ("images/photo.jpg", include_bytes!("../../../crates/rf-image/tests/data/g444.jpg")),
+        ("fonts/mono.ttf", include_bytes!("../../../assets/fonts/NotoSansMono-Regular.ttf")),
+    ];
+    #[cfg(target_arch = "wasm32")]
+    const FILES: &[(&str, &[u8])] = &[];
+}
+
+impl renderfi::AssetSource for RepoFiles {
+    fn read(&self, path: &str) -> Option<std::borrow::Cow<'_, [u8]>> {
+        Self::FILES.iter().find(|(p, _)| *p == path).map(|(_, bytes)| std::borrow::Cow::Borrowed(*bytes))
+    }
+
+    fn list(&self, dir: &str) -> Vec<String> {
+        Self::FILES.iter().map(|(p, _)| p.to_string()).filter(|p| p.starts_with(dir)).collect()
+    }
 }
 
 /// A text file of the app's assets.
@@ -252,7 +292,7 @@ pub fn load_named(ui: &mut Ui, skin_name: &str, scheme: Scheme) -> Showcase {
 /// each warning only once.)
 pub fn check_demo(css: &str, markup: &str) -> Check {
     let mut ui = Ui::with_threads(1);
-    ui.set_assets(renderfi::BundleAssets::new(ASSETS));
+    ui.set_assets(files());
     let mut problems = Vec::new();
     let Ok(mut extras) = widget_demo::register(&mut ui) else {
         return Check { problems: vec!["the widgets do not load".into()] };
@@ -299,8 +339,8 @@ pub fn check_demo(css: &str, markup: &str) -> Check {
 /// The declarations of a stylesheet that a box can take by itself: the
 /// innermost `{ ... }` blocks, without custom properties, values with
 /// `var()`, and the properties that only some nodes have (`content`) or
-/// that the styling pass checks (`transition`, `animation`), and `icon`
-/// (an `svg` node takes it, a box does not).
+/// that the styling pass checks (`transition`, `animation`), `icon`
+/// (an `svg` node takes it, a box does not) and `src` (of `@font-face`).
 fn declarations(css: &str) -> Vec<(String, String)> {
     let mut text = String::new();
     let mut rest = css;
@@ -309,7 +349,7 @@ fn declarations(css: &str) -> Vec<(String, String)> {
         rest = rest[start..].find("*/").map_or("", |end| &rest[start + end + 2..]);
     }
     text.push_str(rest);
-    let skip = ["content", "transition", "animation", "icon"];
+    let skip = ["content", "transition", "animation", "icon", "src"];
     let mut out = Vec::new();
     for block in text.split('{').skip(1) {
         let Some(end) = block.find('}') else { continue };
@@ -632,7 +672,7 @@ impl Showcase {
 
     /// When the loop must run without input: a waiting edit, a tooltip.
     pub fn wake_at(&self) -> Option<f64> {
-        [self.pending.map(|(_, at)| at), self.widgets.wake_at(), self.trees.wake_at()].into_iter().flatten().reduce(f64::min)
+        [self.pending.map(|(_, at)| at), self.widgets.wake_at(), self.trees.wake_at(), self.extras.wake_at()].into_iter().flatten().reduce(f64::min)
     }
 
     /// One input event; the showcase's own actions are handled here, the
@@ -744,6 +784,7 @@ impl Showcase {
                 }
             }
             ("app.profiler", "click") => self.effects.push(Effect::Profiler),
+            ("app.inspector", "click") => self.effects.push(Effect::Inspector),
             ("edit.css", _) => self.edited(ui, Source::Css),
             ("edit.markup", _) => self.edited(ui, Source::Markup),
             _ => return false,

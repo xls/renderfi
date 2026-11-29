@@ -107,6 +107,9 @@ public enum StructureType: Int32 {
     case scriptInfo = 53
     case scriptHostInfo = 54
     case scriptDiagnostic = 55
+    case nodeGraphViewInfo = 56
+    case nodeGraphView = 57
+    case nodeGraphPointInfo = 58
     /// The C value, for the C functions.
     public var c: RfStructureType { RfStructureType(rawValue: .init(truncatingIfNeeded: rawValue)) }
     /// The Swift value of a C value; nil for a value this version does not know.
@@ -657,6 +660,7 @@ public struct FeatureFlags: OptionSet {
     public static let store = FeatureFlags(rawValue: 134217728)
     public static let cpuRenderer = FeatureFlags(rawValue: 33554432)
     public static let net = FeatureFlags(rawValue: 67108864)
+    public static let nodeGraph = FeatureFlags(rawValue: 268435456)
 }
 
 /// Which renderer the windows of an app use.
@@ -771,6 +775,34 @@ public enum SkinScheme: Int32 {
     public var c: RfSkinScheme { RfSkinScheme(rawValue: .init(truncatingIfNeeded: rawValue)) }
     /// The Swift value of a C value; nil for a value this version does not know.
     public init?(_ c: RfSkinScheme) { self.init(rawValue: Int32(truncatingIfNeeded: c.rawValue)) }
+}
+
+/// What rfNodeGraphSetView does with the view of a node-graph.
+public enum NodeGraphViewMode: Int32 {
+    /// Use panX, panY and zoom as given.
+    case set = 0
+    /// Show the whole graph, with padding pixels of room around it.
+    case fit = 1
+    /// Show the selected nodes (the whole graph when nothing is selected), with padding pixels of room.
+    case fitSelection = 2
+    /// Put the graph point (panX, panY) in the middle of the widget, at zoom (0: the zoom stays).
+    case center = 3
+    /// The C value, for the C functions.
+    public var c: RfNodeGraphViewMode { RfNodeGraphViewMode(rawValue: .init(truncatingIfNeeded: rawValue)) }
+    /// The Swift value of a C value; nil for a value this version does not know.
+    public init?(_ c: RfNodeGraphViewMode) { self.init(rawValue: Int32(truncatingIfNeeded: c.rawValue)) }
+}
+
+/// Which way rfNodeGraphConvertPoint goes.
+public enum NodeGraphPointSpace: Int32 {
+    /// From a point of the graph (the units of x and y of a graph-node) to the window.
+    case graphToWindow = 0
+    /// From a window point (the pointer) to the graph.
+    case windowToGraph = 1
+    /// The C value, for the C functions.
+    public var c: RfNodeGraphPointSpace { RfNodeGraphPointSpace(rawValue: .init(truncatingIfNeeded: rawValue)) }
+    /// The Swift value of a C value; nil for a value this version does not know.
+    public init?(_ c: RfNodeGraphPointSpace) { self.init(rawValue: Int32(truncatingIfNeeded: c.rawValue)) }
 }
 
 /// What happened in a tree-view, for the action it just sent (rfTreeGetEvent).
@@ -1695,6 +1727,44 @@ public struct FileDialogInfo {
     }
 }
 
+/// A change of the view of a node-graph, for rfNodeGraphSetView. Zero it, set sType and mode, then the fields the mode uses. (the Swift form of RfNodeGraphViewInfo: sType is set by the functions that take it)
+public struct NodeGraphViewInfo {
+    public var pNext: UnsafeRawPointer?
+    public var mode: NodeGraphViewMode
+    /// SET: where the graph's origin is in the widget, in pixels. CENTER: the x of the graph point to show.
+    public var panX: Float
+    /// As panX.
+    public var panY: Float
+    /// SET and CENTER: pixels per graph unit. It is kept between the widget's min-zoom and max-zoom.
+    public var zoom: Float
+    /// FIT and FIT_SELECTION: room around the nodes, in pixels.
+    public var padding: Float
+
+    public init(pNext: UnsafeRawPointer? = nil, mode: NodeGraphViewMode = .set, panX: Float = 0, panY: Float = 0, zoom: Float = 0, padding: Float = 0) {
+        self.pNext = pNext
+        self.mode = mode
+        self.panX = panX
+        self.panY = panY
+        self.zoom = zoom
+        self.padding = padding
+    }
+}
+
+/// A point to convert, for rfNodeGraphConvertPoint. (the Swift form of RfNodeGraphPointInfo: sType is set by the functions that take it)
+public struct NodeGraphPointInfo {
+    public var pNext: UnsafeRawPointer?
+    public var space: NodeGraphPointSpace
+    public var x: Float
+    public var y: Float
+
+    public init(pNext: UnsafeRawPointer? = nil, space: NodeGraphPointSpace = .graphToWindow, x: Float = 0, y: Float = 0) {
+        self.pNext = pNext
+        self.space = space
+        self.x = x
+        self.y = y
+    }
+}
+
 /// Which developer tools rfInstallTools puts in. A zeroed struct (with sType) means all of them, with the protocol in debug builds only. (the Swift form of RfToolsInfo: sType is set by the functions that take it)
 public struct ToolsInfo {
     public var pNext: UnsafeRawPointer?
@@ -2611,7 +2681,7 @@ public final class Context {
         return pNodes_.map { Node($0) }
     }
 
-    /// Turn on rf-widgets for a context: the node types (button, select, slider, checkbox, menus, tree-view, property-grid, dialogs, the dock, the code-editor and more), their look (the default skin, as Rust apps get it: the stylesheets 'widgets' and 'widgets-skin' with the theme colors, the dock's tabs, handles and drag preview) and their input handling in rfInput, rfUpdate and windows. Their actions come from rfNextAction. Call it once, before loading markup that uses them and before the app's own stylesheets (so the app's rules win); a second call does nothing. rfSetSkin picks another skin.
+    /// Turn on rf-widgets for a context: the node types (button, select, slider, checkbox, menus, tree-view, property-grid, dialogs, the dock, the code-editor and more; with the feature node-graph also node-graph, graph-node, node-port, graph-edge and the other types of rf-nodegraph, with their look and their editing), their look (the default skin, as Rust apps get it: the stylesheets 'widgets' and 'widgets-skin' with the theme colors, the dock's tabs, handles and drag preview) and their input handling in rfInput, rfUpdate and windows. Their actions come from rfNextAction. Call it once, before loading markup that uses them and before the app's own stylesheets (so the app's rules win); a second call does nothing. rfSetSkin picks another skin.
     @discardableResult public func enableWidgets() throws -> Int32 {
         let res__ = try check(rfEnableWidgets(handle), "rfEnableWidgets")
         return res__
@@ -2630,6 +2700,30 @@ public final class Context {
         return res__
     }
 
+    /// Change the view of a node-graph node: set its pan and zoom, or fit it to the graph (pInfo->mode). Nothing is laid out for it. Call it after an rfUpdate: the widget must know its size to fit. The pan-x, pan-y and zoom properties follow, and the action 'graph.view' comes from rfNextAction. RF_ERROR_INVALID_HANDLE when the node is not a node-graph; RF_ERROR_INVALID_ARGUMENT for a wrong sType or an unknown mode. Needs rfEnableWidgets. The same as rf_nodegraph::set_view in Rust.
+    @discardableResult public func nodeGraphSetView(_ node: Node, _ pInfo: NodeGraphViewInfo) throws -> Int32 {
+        var pInfo_ = RfNodeGraphViewInfo()
+        pInfo_.pNext = pInfo.pNext
+        pInfo_.mode = pInfo.mode.c
+        pInfo_.panX = pInfo.panX
+        pInfo_.panY = pInfo.panY
+        pInfo_.zoom = pInfo.zoom
+        pInfo_.padding = pInfo.padding
+        pInfo_.sType = RF_STRUCTURE_TYPE_NODE_GRAPH_VIEW_INFO
+        let res__ = try check(rfNodeGraphSetView(handle, node.handle, &pInfo_), "rfNodeGraphSetView")
+        return res__
+    }
+
+    /// The pan and zoom of a node-graph node. RF_ERROR_INVALID_HANDLE when the node is not a node-graph.
+    public func nodeGraphGetView(_ node: Node) throws -> RfNodeGraphView {
+        var pView_ = RfNodeGraphView()
+        pView_.sType = RF_STRUCTURE_TYPE_NODE_GRAPH_VIEW
+        let res__ = try check(rfNodeGraphGetView(handle, node.handle, &pView_), "rfNodeGraphGetView")
+        _ = res__
+        return pView_
+    }
+
+    // rfNodeGraphConvertPoint: not wrapped by the rules, call the C function.
     /// Show the dark or the light side of the skin: the class 'dark' or 'light' on the root node. Call it after rfSetRoot (and again after a new root). RF_EMPTY when there is no root yet.
     @discardableResult public func setSkinScheme(_ scheme: SkinScheme) throws -> Int32 {
         let res__ = try check(rfSetSkinScheme(handle, scheme.c), "rfSetSkinScheme")

@@ -1,0 +1,9 @@
+# Hebrew texts of the Languages demo (demos/text/languages.rfml)
+lang.title = הגדרות
+lang.name = שם
+lang.name-hint = השם שלך
+lang.volume = עוצמת קול
+lang.notify = הצגת התראות
+lang.files = {count} קבצים, {size} MB
+lang.cancel = ביטול
+lang.save = שמירה

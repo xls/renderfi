@@ -38,6 +38,8 @@ mod lsp;
 mod lsp;
 mod defer;
 mod native;
+#[cfg(feature = "node-graph")]
+mod nodegraph;
 mod owner;
 mod reads;
 mod scene;
@@ -2503,6 +2505,7 @@ fn features() -> RfFeatureFlags {
     let own = [
         (cfg!(feature = "widgets"), RF_FEATURE_WIDGETS_BIT),
         (cfg!(feature = "store"), RF_FEATURE_STORE_BIT),
+        (cfg!(feature = "node-graph"), RF_FEATURE_NODE_GRAPH_BIT),
         (cfg!(feature = "code-editor"), RF_FEATURE_CODE_EDITOR_BIT),
         (cfg!(feature = "lsp"), RF_FEATURE_LANGUAGE_SERVER_BIT),
         (cfg!(feature = "net"), RF_FEATURE_NET_BIT),
@@ -2577,6 +2580,8 @@ pub use lifecycle::*;
 pub use code::*;
 #[cfg(feature = "widgets")]
 pub use grid::*;
+#[cfg(feature = "node-graph")]
+pub use nodegraph::*;
 #[cfg(feature = "widgets")]
 pub use tree::*;
 #[cfg(feature = "net")]

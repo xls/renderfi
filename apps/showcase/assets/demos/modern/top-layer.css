@@ -1,0 +1,8 @@
+/* The note in the top layer keeps the styles of its place in the tree
+   (.m-top .note), but not the clip or the turn of .clip. */
+.m-top .clip { flex-direction: column; align-items: flex-start; width: 260; height: 170; gap: 8; padding: 12; overflow: hidden; border-radius: 8;
+               transform: rotate(-4deg); border-width: 1; border-color: var(--line); background-color: var(--panel) }
+.m-top .note { padding: 8 12; border-radius: 6; background-color: var(--accent); color: #ffffff }
+.m-top .inside { position: absolute; left: 160; top: 130; width: 220 }
+.m-top .float { position: fixed; right: 24; top: 70; display: none; box-shadow: 0 6 20 #00000060 }
+.m-top .clip:has(.try.on) .float { display: flex }

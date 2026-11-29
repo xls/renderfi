@@ -1,0 +1,13 @@
+<box class="demo a-net">
+  <text class="hint">rf-net makes HTTP requests without blocking the UI: a request returns at once, and its answer comes in a later frame. This demo asks a server inside the program (rf-net's MockTransport, made for tests), so it uses no network. A real app makes its client with Client::new().</text>
+  <box class="row net-demo">
+    <button class="try primary" on-click="net.get:api/planets"><text>GET api/planets</text></button>
+    <button on-click="net.get:api/moons"><text>GET api/moons (not there)</text></button>
+  </box>
+  <text class="said">No request yet.</text>
+  <box class="planets">
+    <repeat each={net_items} class="rows">
+      <box class="planet"><text class="pname" text={item.name}/><text class="moons" text={item.moons}/></box>
+    </repeat>
+  </box>
+</box>

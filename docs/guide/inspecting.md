@@ -258,7 +258,7 @@ timeline >> key                          every key of the timeline
 timeline >> key[layer=2][time=12]        a property's value (numbers compare as numbers: 12 is 12.0)
 timeline >> lane[property=Position] key  a key somewhere inside a lane
 data-grid >> row:selected cell#3         a state, and an id
-node-graph >> node#7 > port[name=out]    a port right inside node 7
+node-graph >> edge[from=noise.out]       a wire of a node graph, by a property
 code-editor >> line[text~=fn main]       ~= contains, ^= starts with, $= ends with
 chart >> point[y>=100][y<200]            = != < <= > >=
 *[label="Scale X"]                       any kind; a quoted value may have spaces
@@ -287,7 +287,7 @@ What each widget describes:
 | Timeline | `ruler`, `playhead` (frame), `work-area` (start, end), `marker` (time), `layer` (start and the switches visible, audible, solo, locked, shy) with the parts of its row that hold their real nodes (`switch` (on) for each switch, `label`, `number`, `twirl`, `icon`, `name`, and for a layer `mode`, `preserve-transparency`, `track-matte`, `pick-whip`, `parent`; `meter` for a clip), `bar`, `waveform`, `film-strip` and `lane` parts, `key` in each lane (time, value, ease-in, ease-out), and in the graph editor `graph` > `curve` > `key`, `handle` |
 | Data grid | `header` cells, `row` and `cell` parts in view (value; a template cell holds its real node), the selection, the cell `editor` |
 | Code editor | `gutter`, `line` parts in view, `caret`, `selection`, `fold`, `diagnostic`, `minimap`, `completion` |
-| Node graph | `node` (title, place), `port`, `wire` |
+| Node graph (rf-nodegraph) | `edge` (from, to, animated). The nodes and ports are real nodes of the tree |
 | Charts | `series`, `point` (in view), `axis`, `legend` |
 | Modeler 3D view | `camera`, `object` (position, rotation, scale, visible, name), the edit-mode `selection`, `gizmo` > `handle` |
 | Any other native widget | the nodes it gives screen readers (`NativeWidget::access`) |
