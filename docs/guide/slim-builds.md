@@ -45,13 +45,13 @@ its limit.
 
 | build | what is in | binary | resident |
 |---|---|---|---|
-| hello | core only: `font-sans`, PNG; rf-app without tools, GPU renderer only | 3.88 MB | 6 MB |
-| game HUD | core only: `font-sans`, `animations`, PNG; rf-app without tools, GPU renderer only; its own native widget | 3.95 MB | 7 MB |
-| slim | core with `font-sans`, PNG and JPEG; rf-widgets `basic`; rf-app without tools, GPU renderer only | 4.19 MB | 10 MB |
-| full | the modeler: every feature, every widget, the tools (`dist`) | 12.95 MB | 77 MB |
+| hello | core only: `font-sans`, PNG; rf-app without tools, GPU renderer only | 4.09 MB | 6 MB |
+| game HUD | core only: `font-sans`, `animations`, PNG; rf-app without tools, GPU renderer only; its own native widget | 4.11 MB | 7 MB |
+| slim | core with `font-sans`, PNG and JPEG; rf-widgets `basic`; rf-app without tools, GPU renderer only | 4.43 MB | 10 MB |
+| full | the modeler: every feature, every widget, the tools (`dist`) | 13.59 MB | 78 MB |
 
-The C library: `librenderfi_c.so` is 13.8 MB with every feature (`dist`)
-and 7.9 MB with `--no-default-features --features font-sans,animations`
+The C library: `librenderfi_c.so` is 14.6 MB with every feature (`dist`)
+and 8.25 MB with `--no-default-features --features font-sans,animations`
 (`slim`).
 
 The headless platform has no GPU, so the builds without the CPU renderer

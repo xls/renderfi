@@ -721,6 +721,8 @@ pub(crate) struct FrameState {
     asleep_changes: u64,
     /// The nodes asleep and every node above them.
     asleep_above: FastSet<NodeId>,
+    /// The nodes the last style pass found moving (they made `animating` true).
+    ran: Vec<NodeId>,
     /// A node of `asleep_above` got another transform, clip or
     /// `visibility`: nodes asleep may show now (`sleep_pass` looks).
     pub(crate) sleep_moved: bool,
@@ -1113,6 +1115,8 @@ struct StylePass<'a, 'i> {
     /// before still holds (`same_layout`; None: a new node).
     restyled: Vec<(NodeId, Option<bool>)>,
     any_running: bool,
+    /// The nodes that made `any_running` true.
+    running: Vec<NodeId>,
     /// How many nodes had their selectors matched.
     matched: usize,
     /// Of those, how many took their stable rules from the memo.
@@ -3988,6 +3992,9 @@ impl FrameState {
         };
         let (moving, running) = self.animator.move_vars(id, &inputs, &mut pass.warnings);
         pass.any_running |= running;
+        if running {
+            pass.running.push(id);
+        }
         if running || !moving.is_empty() {
             self.var_movers.insert(id);
         } else if !self.var_movers.is_empty() {
@@ -4298,6 +4305,9 @@ impl FrameState {
                 let last = self.layout(id).or_else(|| self.before.get(i)?.as_ref().filter(|l| l.id == id && l.placed)).map(|l| (l.rect.width, l.rect.height));
                 let r = self.animator.apply(id, Arc::make_mut(&mut cs), &specs, now, last);
                 pass.any_running |= r.any;
+                if r.any {
+                    pass.running.push(id);
+                }
                 transform_animating |= r.transform;
                 layout_animating |= r.layout;
                 let glide = crate::animate::layout_glide(&specs);
@@ -4330,6 +4340,9 @@ impl FrameState {
                 let r = self.animator.animate(id, Arc::make_mut(&mut cs), a, pass.inputs.keyframes, now, env, &mut pass.warnings);
                 self.units_used |= node_env.used.get() | font_env.used.get();
                 pass.any_running |= r.any;
+                if r.any {
+                    pass.running.push(id);
+                }
                 transform_animating |= r.transform;
                 layout_animating |= r.layout;
                 origin_animated = r.origin;
@@ -4791,6 +4804,11 @@ impl FrameState {
             warnings: Vec::new(),
             restyled: Vec::new(),
             any_running: false,
+            running: {
+                let mut r = std::mem::take(&mut self.ran);
+                r.clear();
+                r
+            },
             matched: 0,
             memo_hits: 0,
         };
@@ -4827,7 +4845,8 @@ impl FrameState {
         pass.filter.clear();
         self.filter = std::mem::take(&mut pass.filter);
         self.memo = std::mem::take(&mut pass.memo);
-        let StylePass { warnings, restyled, any_running, types, matched, memo_hits, .. } = pass;
+        let StylePass { warnings, restyled, any_running, types, matched, memo_hits, running, .. } = pass;
+        self.ran = running;
         for w in warnings {
             self.warn(w);
         }
@@ -5878,8 +5897,13 @@ impl FrameState {
         self.asleep = asleep;
         self.asleep_changes += 1;
         self.ink = ink;
-        // (the next update styles the nodes that woke)
-        self.animating |= woke;
+        if woke {
+            // (the next update styles the nodes that woke)
+            self.animating = true;
+        } else if self.animating && !self.asleep.is_empty() {
+            // a node that went to sleep does not keep the UI animating
+            self.animating = self.ran.iter().any(|n| !self.asleep.contains(n)) || self.code_moves.any_moving();
+        }
         woke
     }
 
@@ -5919,6 +5943,13 @@ impl FrameState {
         }
     }
 
+    /// (tests) `node` moves and sleeps: its style is the one of the last
+    /// time it was styled, not the one of now.
+    #[cfg(test)]
+    pub(crate) fn is_asleep(&self, node: NodeId) -> bool {
+        self.asleep.contains(&node)
+    }
+
     /// A call of `sleep_pass` may have work without a change on screen:
     /// a node began to move.
     pub(crate) fn sleep_wanted(&self) -> bool {
@@ -5929,9 +5960,6 @@ impl FrameState {
     pub(crate) fn sleep_used(&self) -> bool {
         !self.asleep.is_empty() || !self.animator.is_idle()
     }
-
-    /// The style of `id` changed, or how it is drawn: the kept ink of the
-    /// node and of the nodes above it does not hold.
 
     /// What the subtree of `id` can draw, in layout coordinates
     /// (scrolling not applied): its boxes and its text. `ALL` when that is

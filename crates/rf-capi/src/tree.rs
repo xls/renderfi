@@ -214,12 +214,14 @@ pub unsafe extern "C" fn rfTreeApplyMove(context: RfContext, tree: RfNode) -> Rf
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfTreeSetSort(context: RfContext, tree: RfNode, key: *const c_char, keyLength: usize, descending: RfBool32, foldersFirst: RfBool32) -> RfResult {
-    let Some(key) = (unsafe { str_arg(key, keyLength) }) else { return RF_ERROR_INVALID_ARGUMENT };
-    let key = key.trim();
-    unsafe {
-        with_model(context, tree, |m| {
-            m.set_sort((!key.is_empty()).then(|| TreeSort { key: key.into(), descending: descending != 0, folders_first: foldersFirst != 0 }));
-            RF_SUCCESS
-        })
-    }
+    guard(|| {
+        let Some(key) = (unsafe { str_arg(key, keyLength) }) else { return crate::bad_text("key") };
+        let key = key.trim();
+        unsafe {
+            with_model(context, tree, |m| {
+                m.set_sort((!key.is_empty()).then(|| TreeSort { key: key.into(), descending: descending != 0, folders_first: foldersFirst != 0 }));
+                RF_SUCCESS
+            })
+        }
+    })
 }
