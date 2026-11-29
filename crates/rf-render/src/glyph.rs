@@ -261,12 +261,21 @@ impl GlyphRun {
 /// new places. `None`: the transform turns or scales. `device` maps the
 /// run's pixels to device pixels (so it holds `scale`). Text that is only
 /// moved stays on the pixel grid and is drawn like any other text, hinted.
-pub(crate) fn moved(glyphs: &[GlyphInstance], device: &Transform, scale: f32) -> Option<Vec<GlyphInstance>> {
+pub(crate) fn moved(glyphs: &[GlyphInstance], origin: (f32, f32), device: &Transform, scale: f32) -> Option<Vec<GlyphInstance>> {
     if device[..4] != [scale, 0.0, 0.0, scale] {
         return None;
     }
     let (dx, dy) = (device[4] / scale, device[5] / scale);
-    Some(glyphs.iter().map(|g| GlyphInstance { x: g.x + dx, y: g.y + dy, ..*g }).collect())
+    Some(glyphs.iter().map(|g| GlyphInstance { x: g.x + (origin.0 + dx), y: g.y + (origin.1 + dy), ..*g }).collect())
+}
+
+/// The glyphs of a run placed from `origin` (`Cmd::Glyphs`) at their
+/// places, for the ways of drawing that want them so (in a transform).
+pub(crate) fn placed(glyphs: &[GlyphInstance], origin: (f32, f32)) -> std::borrow::Cow<'_, [GlyphInstance]> {
+    if origin == (0.0, 0.0) {
+        return std::borrow::Cow::Borrowed(glyphs);
+    }
+    std::borrow::Cow::Owned(glyphs.iter().map(|g| GlyphInstance { x: g.x + origin.0, y: g.y + origin.1, ..*g }).collect())
 }
 
 /// The pixels of one glyph. Gray and on/off: the coverage is in the top

@@ -68,7 +68,7 @@ This page lists every variable. The list is made from one table in the code (`rf
 | `RF_LAYOUT_CHECKS` | `1` or `0` | 1 | `rf_util::env::set` | The layout ends a change at the first node that keeps its size. `0` lays out every node above a change up to a box of a fixed size: the layout is the same. |
 | `RF_MEMORY_LOG` | a number | off | `Ui::set_memory_log` | Print the memory use every so many seconds (`1` means every 5 seconds). |
 | `RF_PAINT_FLAT` | `1` or `0` | 0 | `rf_util::env::set` | Build every display list in one piece, with no kept pieces. It tells whether a wrong picture comes from a kept piece. |
-| `RF_PAINT_MOVES` | `1` or `0` | 0 | none | `1`: a kept run of children that only scrolled by whole pixels is used again with an offset. |
+| `RF_PAINT_MOVES` | `1` or `0` | 1 | none | A kept run of children that only scrolled by whole pixels is used again with an offset; the picture is the same. `0` records it again (to measure). |
 | `RF_PAINT_RUNS` | `1` or `0` | 1 | none | `0`: long child lists are not kept in runs of children in the display list (to measure). |
 | `RF_PLATFORM_LOG` | `1` or `0` | 0 | `rf_util::env::set` | rf-platform prints what the window system says. |
 | `RF_PROFILE` | `0`, `1`, `open`, `window`, `panel` | 0 | `rf_profiler::Options::background` | The profiler records from the start. `open`, `window` and `panel` also show it. |

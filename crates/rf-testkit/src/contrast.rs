@@ -268,14 +268,14 @@ fn text_runs(dl: &DisplayList, faded: f32) -> (Vec<Run>, Vec<Area>) {
                     transforms.pop();
                 }
             }
-            Cmd::Glyphs { color, glyphs, .. } => {
+            Cmd::Glyphs { color, origin, glyphs, .. } => {
                 if ((color >> 24) as f32 / 255.0) < faded || glyphs.is_empty() {
                     continue;
                 }
                 // the ink box of the run: from the first pen position to the last, one em high
                 let size = glyphs.iter().fold(0.0f32, |m, g| m.max(g.size));
-                let (x0, x1) = glyphs.iter().fold((f32::MAX, f32::MIN), |(a, b), g| (a.min(g.x), b.max(g.x + g.size * 0.5)));
-                let y = glyphs[0].y;
+                let (x0, x1) = glyphs.iter().fold((f32::MAX, f32::MIN), |(a, b), g| (a.min(origin.0 + g.x), b.max(origin.0 + g.x + g.size * 0.5)));
+                let y = origin.1 + glyphs[0].y;
                 let local = Rect::new(x0, y - size * 0.75, x1 - x0, size);
                 let rect = map_rect(&t, &local);
                 let (cx, cy) = map_point(&t, (x0 + x1) / 2.0, y - size * 0.3);

@@ -1254,21 +1254,35 @@ measured sizes during one update.
      round of the last change in its subtree and the round of the last
      change of the node itself (its list of children too); a run holds
      while no child and not the parent have a later round than the run.
-   - **A run that moved** (`RF_PAINT_MOVES=1`, off by default). A run
-     whose children were all in view when it was recorded and are all in
-     view now, and that only moved by a whole number of pixels (a list
+   - **A run that moved** (2026-11-30, on unless `RF_PAINT_MOVES=0`). A
+     run whose children were all in view when it was recorded and are all
+     in view now, and that only moved by a whole number of pixels (a list
      that scrolls), is used again with an offset (`Cmd::List::offset`).
      Not when something in it is drawn in a transform, a layer, a backdrop
      or at a fixed place (`Kept::unmovable`): their numbers do not follow
      an offset. A scroll step then records the rows that come into view and
-     the runs at the edges, not every row (list_bench: 13.3 to 4.1 µs). It
-     is off because it is not exact: boxes snapped to pixels land on the
-     same pixels, but glyph positions can differ from a new recording in
-     their last bits, and the CPU renderer then draws a pixel at the edge
-     of a glyph otherwise (rf-widgets `tree_pictures`, seed 5). Exact
-     moves need text positions that an offset cannot change (an origin per
-     glyph run on the pixel grid); that is a change of `Cmd::Glyphs` for
-     every backend.
+     the runs at the edges, not every row. It is exact, bit for bit:
+     - A glyph run has an origin (`Cmd::Glyphs::origin`), and each glyph's
+       place is from there. The text of a node is placed from the whole
+       pixels of its layout box less the scroll offsets; the glyph places
+       hold only the part within the pixel and the place in the text
+       (`textfield::TextAt`). A text that only moved keeps its glyph
+       places bit for bit, and only its origin moves. Every backend adds
+       the offset of a nested list to the origin first (the CPU renderer
+       and the GPU builder shared by Vulkan, Direct3D 12, Metal and
+       WebGPU), so the run at an offset has the places of a new recording.
+     - A box snapped to the pixel grid is snapped first and moved after
+       when the offset is on the grid (`frame::snap_off`), so its edges
+       move with it.
+     - The scale is a power of two (1, 2, 4) and the offsets are on the
+       pixel grid (`Above::moved_to`): every number there is exact. At
+       other scales (1.25, 1.5) a run that moved is recorded again.
+     - "All in view" means the ink of every child is inside the clip, in
+       the direction of the move: a child only partly in view may have
+       parts left out of the list for the clip, and they would be missing
+       at the new place (`kept::Whole`).
+     `kept_tests::runs_moved_by_an_offset_are_exact` compares the list and
+     the pixels with a new recording at scales 1 and 2.
    - What else a list costs is kept small: the walk's stack and the glyph
      lists of the last list are used again (a list that records the same
      text again allocates nothing), and the ink bounds note each child's

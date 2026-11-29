@@ -818,23 +818,24 @@ impl Builder {
                         }
                     }
                 }
-                Cmd::Glyphs { color, glyphs, render } if space == Space::Fixed => {
+                Cmd::Glyphs { color, origin, glyphs, render } if space == Space::Fixed => {
                     let m = self.clips[group].matrix();
-                    match crate::glyph::moved(glyphs, &[m[0] * scale, m[1], m[2], m[3] * scale, m[4], m[5]], scale) {
+                    match crate::glyph::moved(glyphs, *origin, &[m[0] * scale, m[1], m[2], m[3] * scale, m[4], m[5]], scale) {
                         // only moved: still on the pixel grid, so hinted as usual
                         // (gray: the shader for transforms has no LCD text)
                         Some(moved) => self.push_glyphs(*color, &moved, render, fonts, scale, false, 0, (0.0, 0.0)),
-                        None => self.push_fixed_glyphs(*color, glyphs, fonts, scale),
+                        None => self.push_fixed_glyphs(*color, &crate::glyph::placed(glyphs, *origin), fonts, scale),
                     }
                 }
                 // Inside a transform that changes: the plain outlines, gray (the
                 // pixel rows and color stripes of the screen do not turn or grow
                 // with the text), and the same sprites every frame.
-                Cmd::Glyphs { color, glyphs, .. } if space.reads_sprites() => {
+                Cmd::Glyphs { color, origin, glyphs, .. } if space.reads_sprites() => {
                     let plain = TextRender { smoothing: Smoothing::Gray, hint: false, contrast: 0.0 };
-                    self.push_glyphs(*color, glyphs, &plain, fonts, scale, false, KIND_LOCAL, (0.0, 0.0))
+                    self.push_glyphs(*color, glyphs, &plain, fonts, scale, false, KIND_LOCAL, *origin)
                 }
-                Cmd::Glyphs { color, glyphs, render } => self.push_glyphs(*color, glyphs, render, fonts, scale, self.lcd, 0, off),
+                // (the offset is added to the origin first: see `Cmd::Glyphs`)
+                Cmd::Glyphs { color, origin, glyphs, render } => self.push_glyphs(*color, glyphs, render, fonts, scale, self.lcd, 0, (origin.0 + off.0, origin.1 + off.1)),
                 Cmd::Path { path, transform, fill, stroke } => {
                     let clip = &self.clips[group];
                     let t = transform;

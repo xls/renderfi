@@ -258,11 +258,11 @@ fn tiled_images_text_shadows_and_clips_with_radii() {
         dl.image_tiled(Rect::new(290.0, 10.0, 120.0, 60.0), Rect::new(330.0, 30.0, 96.0, 64.0), image.clone(), 1.0, false, false, scale);
         // text shadows: sharp, blurred, and two under one text
         let glyphs = text(&fonts, font, "Shadow", 16.0, 120.0, 30.0);
-        dl.text_shadow(0xFF10_1010, &glyphs, TextRender::default(), 2.0, 2.0, 0.0);
+        dl.text_shadow(0xFF10_1010, (0.0, 0.0), &glyphs, TextRender::default(), 2.0, 2.0, 0.0);
         dl.glyphs(0xFFF0_C040, glyphs);
         let glyphs = text(&fonts, font, "Glow", 150.0, 120.0, 30.0);
-        dl.text_shadow(0xFF30_90FF, &glyphs, TextRender::default(), 0.0, 0.0, 8.0);
-        dl.text_shadow(0xFF10_1010, &glyphs, TextRender::default(), 1.0, 3.0, 3.0);
+        dl.text_shadow(0xFF30_90FF, (0.0, 0.0), &glyphs, TextRender::default(), 0.0, 0.0, 8.0);
+        dl.text_shadow(0xFF10_1010, (0.0, 0.0), &glyphs, TextRender::default(), 1.0, 3.0, 3.0);
         dl.glyphs(0xFFFF_FFFF, glyphs);
         // a clip with a radius per corner: what is inside is cut to the shape
         let rect = Rect::new(280.0, 90.0, 120.0, 110.0);

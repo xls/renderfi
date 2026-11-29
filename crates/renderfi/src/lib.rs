@@ -1402,7 +1402,12 @@ impl Ui {
         }
         self.generated.depth = 0;
         self.edit_autoscroll();
-        self.sync_scopes(); // focus scopes (input.rs): modal nodes that opened or closed
+        // focus scopes (input.rs): modal nodes that opened or closed. A
+        // scope that moves the focus changes `:focus` styles: they show in
+        // this frame. (The next round finds the same scope: no loop.)
+        if self.sync_scopes() {
+            return self.update(width, height);
+        }
         self.input.focus_seen = self.input.focused;
         if self.has_hooks() {
             self.hook_updated(); // rf-widgets in the UI: popups and parts follow the new layout

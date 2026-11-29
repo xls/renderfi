@@ -1095,13 +1095,6 @@ enum Direction {
     AlternateReverse,
 }
 
-impl Animation {
-    /// The same animation, perhaps paused or playing otherwise.
-    fn same_but_state(&self, other: &Animation) -> bool {
-        *self == Animation { paused: self.paused, ..other.clone() }
-    }
-}
-
 /// Parse an `animation` value (comma-separated list).
 pub fn parse_animations(value: &str, errors: &mut Vec<String>) -> Vec<Animation> {
     let Some(l) = lists("animation", value) else {
@@ -1396,6 +1389,9 @@ pub(crate) struct Running {
     pub transform: bool,
     /// Keyframes set the `transform-origin` in this frame.
     pub origin: bool,
+    /// The fields (bits by their index in `FIELDS`) that keyframes set in
+    /// this frame.
+    pub fields: u128,
 }
 
 /// `width` and `height`: sizes that can animate to and from `auto`.
@@ -1413,11 +1409,8 @@ impl Animator {
         p
     }
 
-    /// `cs` is the new target style: the cascade's, without the values of
-    /// keyframe animations (browsers do not start a transition for them).
-    /// Start tracks for changed fields. Then call [`Animator::play`] to
-    /// write the values the transitions have now into `cs`: after the
-    /// keyframe animations, as transitions come last in the CSS cascade.
+    /// `cs` is the new target style. Start tracks for changed fields, then
+    /// write the current animated values into `cs`.
     ///
     /// `width`/`height` animate to and from `auto` (like CSS
     /// `interpolate-size: allow-keywords`): `auto` at the start is the size
@@ -1427,8 +1420,21 @@ impl Animator {
     /// `before`: what the transitions start from. A node that appears
     /// starts from its starting style; a running transition of it is
     /// dropped (it was hidden).
+    ///
+    /// Keyframe animations come first (see [`Animator::animate`]): the CSS
+    /// cascade puts running transitions above animations. Then `target` is
+    /// the style without the animations (None: `cs` is that style), and
+    /// `animated` the fields the animations set now. A change of such a
+    /// field starts no transition: in CSS the style before and after the
+    /// change both show the animation's value. A transition that already
+    /// runs goes on and is shown over the animation.
+    ///
+    /// A node that is not shown (`display: none`, or `hidden_above`: a node
+    /// above it is) starts no transition, and its running ones end, as in
+    /// CSS. A transition with `allow-discrete` that keeps it shown is the
+    /// exception.
     #[allow(clippy::too_many_arguments)]
-    pub fn apply(&mut self, node: NodeId, cs: &ComputedStyle, specs: &[Transition], now: f64, last_size: Option<(f32, f32)>, before: Before) {
+    pub fn apply(&mut self, node: NodeId, cs: &mut ComputedStyle, target: Option<&ComputedStyle>, animated: u128, hidden_above: bool, specs: &[Transition], now: f64, last_size: Option<(f32, f32)>, before: Before) -> Running {
         let spec_for = |f: usize| specs.iter().rev().find(|s| s.target.covers_field(f));
         let prev = match before {
             Before::Last => self.targets.get(&node),
@@ -1439,19 +1445,28 @@ impl Animator {
                 start
             }
         };
+        let new_target = target.unwrap_or(&*cs);
         // `display: none` with `transition: display ... allow-discrete`:
         // the node keeps the display it had until the transition ends
-        let hide = prev.is_some_and(|p| p.layout.display != rf_layout::Display::None) && cs.layout.display == rf_layout::Display::None;
+        let hide = prev.is_some_and(|p| p.layout.display != rf_layout::Display::None) && new_target.layout.display == rf_layout::Display::None;
         if hide && let Some(time) = specs.iter().rev().find_map(|s| s.holds(Discrete::Display)) {
             let shown = prev.map_or(rf_layout::Display::Flex, |p| p.layout.display);
             self.holds.entry(node).or_default().display = Some((shown, now + time));
             self.started += 1;
-        } else if cs.layout.display != rf_layout::Display::None && !self.holds.is_empty() {
+        } else if new_target.layout.display != rf_layout::Display::None && !self.holds.is_empty() {
             drop_hold(&mut self.holds, node, |h| h.display = None);
         }
-        if let Some(prev) = prev {
+        let held = || self.holds.get(&node).and_then(|h| h.display).is_some_and(|(_, until)| now < until);
+        let hidden = hidden_above || (new_target.layout.display == rf_layout::Display::None && !held());
+        if hidden && !self.tracks.is_empty() {
+            self.tracks.remove(&node);
+        }
+        if let Some(prev) = prev.filter(|_| !hidden) {
             for (f, field) in FIELDS.iter().enumerate() {
-                let (old, new) = ((field.get)(prev), (field.get)(cs));
+                if animated & (1 << f) != 0 {
+                    continue;
+                }
+                let (old, new) = ((field.get)(prev), (field.get)(new_target));
                 if old == new || old.is_unknown() || new.is_unknown() {
                     continue;
                 }
@@ -1495,20 +1510,19 @@ impl Animator {
             }
         }
         // (a target style is read when a transition starts: it holds its shared values)
-        rf_core::style::TextStyle::pin(cs.text.handles());
-        if let Some(old) = self.targets.insert(node, cs.clone()) {
-            // a size that slides to `auto` is measured with the end style:
-            // another end style (a new padding) measures it again
-            if self.tracks.get(&node).is_some_and(|ts| ts.iter().any(|t| !t.pending && is_size(t.field) && t.end == Val::D(Dimension::Auto))) && !self.pending.contains(&node) && *cs != old {
-                self.pending.push(node);
-            }
+        let new_target = new_target.clone();
+        rf_core::style::TextStyle::pin(new_target.text.handles());
+        let slides_to_auto = self.tracks.get(&node).is_some_and(|ts| ts.iter().any(|t| !t.pending && is_size(t.field) && t.end == Val::D(Dimension::Auto)));
+        let new_end = slides_to_auto && !self.pending.contains(&node) && self.targets.get(&node).is_some_and(|old| *old != new_target);
+        if let Some(old) = self.targets.insert(node, new_target) {
             rf_core::style::TextStyle::unpin(old.text.handles());
         }
-    }
+        // a size that slides to `auto` is measured with the end style:
+        // another end style (a new padding) measures it again
+        if new_end {
+            self.pending.push(node);
+        }
 
-    /// Write the values the transitions of `node` have at `now` into `cs`
-    /// (see [`Animator::apply`]), and forget the ones that are over.
-    pub fn play(&mut self, node: NodeId, cs: &mut ComputedStyle, now: f64) -> Running {
         let mut running = Running::default();
         if !self.holds.is_empty()
             && let Some((shown, until)) = self.holds.get(&node).and_then(|h| h.display)
@@ -1628,7 +1642,8 @@ impl Animator {
         }
     }
 
-    /// Play the node's keyframe animations into `cs` (after transitions).
+    /// Play the node's keyframe animations into `cs` (before transitions:
+    /// see [`Animator::apply`]).
     #[allow(clippy::too_many_arguments)]
     pub fn animate(
         &mut self,
@@ -1662,6 +1677,7 @@ impl Animator {
             running.layout |= fields.layout;
             running.transform |= fields.transform && !finished;
             running.origin |= fields.origin;
+            running.fields |= fields.fields;
         }
         running
     }
@@ -1683,13 +1699,30 @@ impl Animator {
         }
         let p = self.playing.entry(node).or_insert_with(fresh);
         if p.value != *value {
-            let same = p.list.len() == list.len() && p.list.iter().zip(list.iter()).all(|(a, b)| a.same_but_state(b));
-            if same {
-                (p.value, p.list) = (value.clone(), list.clone());
-            } else {
-                *p = fresh();
-                self.started += 1;
-            }
+            // As in CSS, an animation is known by its name: one that was in
+            // the list goes on with its clock (a new duration, delay or play
+            // state does not start it again); a new name starts now.
+            let mut used = vec![false; p.list.len()];
+            let mut began = false;
+            let clocks = list
+                .iter()
+                .enumerate()
+                .map(|(j, a)| {
+                    let same = |k: usize| !used[k] && p.list[k].name == a.name;
+                    match (j < p.list.len() && same(j)).then_some(j).or_else(|| (0..p.list.len()).find(|&k| same(k))) {
+                        Some(k) => {
+                            used[k] = true;
+                            p.clocks[k]
+                        }
+                        None => {
+                            began = true;
+                            Clock { start: now, paused: None }
+                        }
+                    }
+                })
+                .collect();
+            (p.value, p.list, p.clocks) = (value.clone(), list.clone(), clocks);
+            self.started += began as u64;
         }
         let played = list
             .iter()
@@ -1847,6 +1880,18 @@ impl Animator {
     /// `node` is one of [`Animator::active`].
     pub fn is_active(&self, node: NodeId) -> bool {
         self.tracks.contains_key(&node) || self.playing.contains_key(&node) || self.var_tracks.contains_key(&node) || self.holds.contains_key(&node)
+    }
+
+    /// Some node has transitions: whether a node was shown before decides
+    /// where they start (see [`Before`]).
+    pub fn has_transitions(&self) -> bool {
+        !self.targets.is_empty()
+    }
+
+    /// (tests) `node` has a transition that runs.
+    #[cfg(test)]
+    pub fn has_track(&self, node: NodeId) -> bool {
+        self.tracks.contains_key(&node)
     }
 
     /// No node moves.
@@ -2237,6 +2282,7 @@ fn apply_keyframes(cs: &mut ComputedStyle, base: &ComputedStyle, kf: &rf_markup:
         let value = lerp(&points[i - 1].1, &points[i].1, easing.apply(t));
         let unknown = value.is_unknown();
         (FIELDS[f].set)(cs, value);
+        running.fields |= 1 << f;
         running.layout |= is_layout(f);
         running.transform |= is_transform(f);
         running.origin |= is_origin(f) && !unknown;
@@ -2556,6 +2602,12 @@ impl Glides {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `Running::fields` has one bit per field.
+    #[test]
+    fn the_fields_fit_in_a_mask() {
+        assert!(FIELDS.len() <= 128);
+    }
 
     #[test]
     fn linear_easing_goes_through_its_points() {

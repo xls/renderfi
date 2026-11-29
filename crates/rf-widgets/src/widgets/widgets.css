@@ -319,31 +319,41 @@ drawer { --drawer-time: 200ms; width: 280; max-width: 85%; padding: 12; gap: 8; 
 drawer[side=top], drawer[side=bottom] { width: auto; max-width: 100%; height: 240; max-height: 85% }
 drawer.dragging { transition: none }
 drawer.open { animation: rf-drawer-left var(--drawer-time) ease-out }
-drawer.closing { animation: rf-drawer-left var(--drawer-time) ease-in reverse forwards }
+drawer.closing { animation: rf-drawer-left-out var(--drawer-time) ease-in reverse forwards }
 drawer[side=right].open { animation: rf-drawer-right var(--drawer-time) ease-out }
-drawer[side=right].closing { animation: rf-drawer-right var(--drawer-time) ease-in reverse forwards }
+drawer[side=right].closing { animation: rf-drawer-right-out var(--drawer-time) ease-in reverse forwards }
 drawer[side=top].open { animation: rf-drawer-top var(--drawer-time) ease-out }
-drawer[side=top].closing { animation: rf-drawer-top var(--drawer-time) ease-in reverse forwards }
+drawer[side=top].closing { animation: rf-drawer-top-out var(--drawer-time) ease-in reverse forwards }
 drawer[side=bottom].open { animation: rf-drawer-bottom var(--drawer-time) ease-out }
-drawer[side=bottom].closing { animation: rf-drawer-bottom var(--drawer-time) ease-in reverse forwards }
+drawer[side=bottom].closing { animation: rf-drawer-bottom-out var(--drawer-time) ease-in reverse forwards }
 @keyframes rf-drawer-left { from { transform: translateX(-100%) } }
 @keyframes rf-drawer-right { from { transform: translateX(100%) } }
 @keyframes rf-drawer-top { from { transform: translateY(-100%) } }
 @keyframes rf-drawer-bottom { from { transform: translateY(100%) } }
+/* (the same frames under other names: an animation of the same name goes
+   on with its clock, as in CSS, and the slide out must start now) */
+@keyframes rf-drawer-left-out { from { transform: translateX(-100%) } }
+@keyframes rf-drawer-right-out { from { transform: translateX(100%) } }
+@keyframes rf-drawer-top-out { from { transform: translateY(-100%) } }
+@keyframes rf-drawer-bottom-out { from { transform: translateY(100%) } }
 drawer[mode=push] { box-shadow: none; overflow: hidden }
 drawer[mode=push].open, drawer[mode=push].closing { animation: none }
 drawer[mode=push].open.edge-left { animation: rf-drawer-push-left var(--drawer-time) ease-out }
-drawer[mode=push].closing.edge-left { animation: rf-drawer-push-left var(--drawer-time) ease-in reverse forwards }
+drawer[mode=push].closing.edge-left { animation: rf-drawer-push-left-out var(--drawer-time) ease-in reverse forwards }
 drawer[mode=push].open.edge-right { animation: rf-drawer-push-right var(--drawer-time) ease-out }
-drawer[mode=push].closing.edge-right { animation: rf-drawer-push-right var(--drawer-time) ease-in reverse forwards }
+drawer[mode=push].closing.edge-right { animation: rf-drawer-push-right-out var(--drawer-time) ease-in reverse forwards }
 drawer[mode=push].open.edge-top { animation: rf-drawer-push-top var(--drawer-time) ease-out }
-drawer[mode=push].closing.edge-top { animation: rf-drawer-push-top var(--drawer-time) ease-in reverse forwards }
+drawer[mode=push].closing.edge-top { animation: rf-drawer-push-top-out var(--drawer-time) ease-in reverse forwards }
 drawer[mode=push].open.edge-bottom { animation: rf-drawer-push-bottom var(--drawer-time) ease-out }
-drawer[mode=push].closing.edge-bottom { animation: rf-drawer-push-bottom var(--drawer-time) ease-in reverse forwards }
+drawer[mode=push].closing.edge-bottom { animation: rf-drawer-push-bottom-out var(--drawer-time) ease-in reverse forwards }
 @keyframes rf-drawer-push-left { from { margin-left: var(--drawer-push, 0) } }
 @keyframes rf-drawer-push-right { from { margin-right: var(--drawer-push, 0) } }
 @keyframes rf-drawer-push-top { from { margin-top: var(--drawer-push, 0) } }
 @keyframes rf-drawer-push-bottom { from { margin-bottom: var(--drawer-push, 0) } }
+@keyframes rf-drawer-push-left-out { from { margin-left: var(--drawer-push, 0) } }
+@keyframes rf-drawer-push-right-out { from { margin-right: var(--drawer-push, 0) } }
+@keyframes rf-drawer-push-top-out { from { margin-top: var(--drawer-push, 0) } }
+@keyframes rf-drawer-push-bottom-out { from { margin-bottom: var(--drawer-push, 0) } }
 drawer-handle { width: 36; height: 4; margin: 0 0 4 0; border-radius: 2; background-color: var(--muted, #9aa0aa); opacity: 0.6 }
 @media (prefers-reduced-motion: reduce) {
   drawer { --drawer-time: 0s; --drawer-close-time: 0 }

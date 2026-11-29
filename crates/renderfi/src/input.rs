@@ -639,8 +639,9 @@ impl Ui {
 
     /// After styling: open and close focus scopes. A scope that opens takes
     /// the focus (unless it has it already); a scope that closes gives the
-    /// focus back to the node that had it before.
-    pub(crate) fn sync_scopes(&mut self) {
+    /// focus back to the node that had it before. True when the focus
+    /// moved.
+    pub(crate) fn sync_scopes(&mut self) -> bool {
         let showing: Vec<NodeId> = self.frame.modals.iter().copied().filter(|&m| !self.is_inert(m) && self.shows(m)).collect();
         let before = self.input.scope;
         let mut back = None;
@@ -668,19 +669,21 @@ impl Ui {
         self.input.scopes = scopes;
         self.input.scope = top;
         if top == before {
-            return;
+            return false;
         }
         // keep a focus the app (or a new scope) has given already
         let in_closed = |f: NodeId| back.is_some_and(|(s, _)| self.ctx.tree().is_ancestor(s, f));
         if self.input.focused.is_some_and(|f| self.takes_input(f) && !in_closed(f)) {
-            return;
+            return false;
         }
         // give the focus back, else to the first focusable node of the scope
         let saved = back.and_then(|b| b.1).filter(|&n| self.ctx.node(n).is_some() && self.is_focusable(n));
         let target = saved.or_else(|| top.and_then(|_| self.focus_order(None).first().copied()));
         if target != self.input.focused {
             self.focus(target);
+            return true;
         }
+        false
     }
 
     pub fn hovered(&self) -> Option<NodeId> {

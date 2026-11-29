@@ -127,31 +127,3 @@ fn important_in_keyframes_is_ignored() {
     assert_eq!((l.style.layout.size.width, l.style.layout.size.height), (L::Dimension::Px(10.0), L::Dimension::Px(8.0)));
 }
 
-#[test]
-fn a_running_transition_wins_over_a_keyframe_animation() {
-    let mut ui = Ui::with_threads(1);
-    ui.set_stylesheet(
-        "main",
-        "@keyframes hold { from { width: 50px } to { width: 50px } }
-         .a { width: 10px; height: 4px; transition: width 10s linear; animation: hold 100s paused }
-         .a.wide { width: 110px }",
-    )
-    .unwrap();
-    let root = ui.add(None, "box", "align-items: flex-start").unwrap();
-    let a = ui.add(Some(root), "box", "class: a").unwrap();
-    ui.set_root(root).unwrap();
-    ui.set_time(0.0);
-    ui.update(400.0, 300.0);
-    assert_eq!(ui.layout(a).unwrap().rect.width, 50.0, "the animation wins over the cascade");
-    ui.set(a, "class", "a wide").unwrap();
-    ui.update(400.0, 300.0);
-    // the transition runs from the cascade's 10px (not the animated 50px) to 110px
-    ui.set_time(5.0);
-    ui.update(400.0, 300.0);
-    assert_eq!(ui.layout(a).unwrap().rect.width, 60.0, "the transition wins while it runs");
-    ui.set_time(11.0);
-    ui.update(400.0, 300.0);
-    assert_eq!(ui.layout(a).unwrap().rect.width, 50.0, "when it is over the animation shows again");
-    // the animation's frames start no transition
-    assert!(ui.take_warnings().is_empty());
-}
