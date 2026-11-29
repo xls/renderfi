@@ -1,7 +1,8 @@
 <box class="demo k-bounce">
-  <text class="hint">Two balls, the second 0.3 s behind. Fast at the floor, slow at the top.</text>
+  <text class="hint">Three balls, each a little later. Fast at the floor, slow at the top; they squash when they land, and their shadows grow and darken as they come down.</text>
   <box class="floor">
-    <box class="slot"><box class="ball"/><box class="shadow"/></box>
-    <box class="slot"><box class="ball late"/><box class="shadow late"/></box>
+    <box class="slot"><box class="shadow"/><box class="ball"/></box>
+    <box class="slot b"><box class="shadow"/><box class="ball"/></box>
+    <box class="slot c"><box class="shadow"/><box class="ball"/></box>
   </box>
 </box>

@@ -77,7 +77,7 @@ pub const DEMOS: &[Demo] = &[
     live("transitions/view", "View transitions", "a card that morphs into a page: start_view_transition"),
     live("keyframes/spinner", "Loading spinners", "rotate, staggered dots, rising bars"),
     live("keyframes/pulse", "Pulse", "radar, heart beat, badge, breathing orb and ripples"),
-    live("keyframes/bounce", "Bounce", "alternate with an ease-out curve"),
+    live("keyframes/bounce", "Bounce", "alternate with an ease-out curve, squash and a soft shadow"),
     live("keyframes/shake", "Shake", "many keyframes, then a rest"),
     live("keyframes/typewriter", "Typewriter", "steps(): one jump per letter"),
     live("keyframes/marquee", "Marquee", "a ticker through a clipping box"),
