@@ -7,8 +7,9 @@
 //!   cargo run --release -p renderfi --example virtual_bench -- 20000 plain
 //!
 //! For each form it prints: the first frame (set_list, update, display
-//! list), a scroll step of 7 px (with the time of its display list and
-//! the nodes the list recorded) and a jump of 20 000 px (update and
+//! list), a scroll step of 7 px (with the time of the call that makes its
+//! display list, which also brings the update up to date when a row came
+//! into view, and the nodes the list recorded) and a jump of 20 000 px (update and
 //! display list), one row put in the middle of the list (splice_list),
 //! one row taken out of it, the nodes in the tree and the live heap.
 //! Nothing draws and no window opens.
@@ -138,7 +139,7 @@ fn main() {
         forms.push("plain");
     }
     println!("{n} rows, a view of 700 px, release; per step: update and display list\n");
-    println!("| form | first frame | scroll step 7 px (display list, nodes recorded) | jump 20 000 px | insert in the middle | remove in the middle | nodes | heap |");
+    println!("| form | first frame | scroll step 7 px (`display_list()`, nodes recorded) | jump 20 000 px | insert in the middle | remove in the middle | nodes | heap |");
     println!("|---|---|---|---|---|---|---|---|");
     for f in forms {
         bench(f, n);

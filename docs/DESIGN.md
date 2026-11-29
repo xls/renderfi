@@ -1242,6 +1242,35 @@ measured sizes during one update.
    - The pieces are the very commands a list in one piece has, so the
      picture is the same bit for bit (`DisplayList::flatten`).
      `RF_PAINT_FLAT=1` builds every list in one piece.
+   - **Runs of children** (2026-11-30). A row of a list is mostly too
+     small for a piece of its own, so before, a change in one row recorded
+     every row on the screen again (134 nodes in a list of 1,000 rows),
+     and so did a change in a row out of view. Now the children of a node
+     with 16 or more children are in runs of 4, and a run is a piece with
+     the same rules. A change records the run of its row, and each other
+     run in view is one command. A run is not dropped when something in it
+     changes (that needs the place of the child among the children): it is
+     checked when it is about to be used. `Kept::begin` notes per node the
+     round of the last change in its subtree and the round of the last
+     change of the node itself (its list of children too); a run holds
+     while no child and not the parent have a later round than the run.
+   - **A run that moved.** A run whose children were all in view when it
+     was recorded and are all in view now, and that only moved by a whole
+     number of pixels (a list that scrolls), is used again with an offset
+     (`Cmd::List::offset`). Boxes snapped to pixels land on the same
+     pixels; glyph positions can differ from a new recording in their last
+     bits (the random test allows a thousandth). Not when something in it
+     is drawn in a transform, a layer, a backdrop or at a fixed place
+     (`Kept::unmovable`): their numbers do not follow an offset. So a
+     scroll step records the rows that come into view and the runs at the
+     edges, not every row.
+   - What else a list costs is kept small: the walk's stack and the glyph
+     lists of the last list are used again (a list that records the same
+     text again allocates nothing), and the ink bounds note each child's
+     place among its parent's children, so a changed row does not cost a
+     search through 10,000 siblings. `FrameStats::painted` and
+     `FrameStats::reused` count the nodes a list recorded and the pieces it
+     used again. `RF_PAINT_RUNS=0` turns the runs off.
    - Code: `crates/renderfi/src/kept.rs`.
 
 Checked by tests: `rf-layout` lays out random trees (flex, block with

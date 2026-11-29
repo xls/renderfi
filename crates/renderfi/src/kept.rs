@@ -73,7 +73,7 @@
 
 use rf_core::{Context, NodeId};
 use rf_render::{Cmd, DisplayList};
-use rf_util::FastSet;
+use rf_util::{FastMap, FastSet};
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -135,16 +135,22 @@ struct Piece {
     list: Option<Arc<DisplayList>>,
     above: Above,
     /// Commands in the list and in the pieces nested in it.
-    total: usize,
-    /// For a run: its last child, and the round it was recorded or noted in.
-    last: NodeId,
-    made: u32,
-    /// For a run: every child was in view when it was recorded.
-    whole: bool,
+    total: u32,
     /// Its commands, moved by an offset, are the commands made at the new
     /// place: nothing in it is drawn in a transform, a layer, a backdrop
     /// or at a fixed place (`Kept::unmovable`).
     movable: bool,
+}
+
+/// What is kept of a run of children (see the module's docs).
+struct Run {
+    piece: Piece,
+    /// Its last child.
+    last: NodeId,
+    /// The round it was recorded or noted in.
+    made: u32,
+    /// Every child was in view when it was recorded.
+    whole: bool,
 }
 
 /// What `Kept::reuse` found for a node.
@@ -162,8 +168,8 @@ pub(crate) enum Reuse {
 pub(crate) struct Kept {
     /// By node index.
     pieces: Vec<Option<Piece>>,
-    /// The runs of children, by the node index of their first child.
-    runs: Vec<Option<Piece>>,
+    /// The runs of children, by their first child (few: the runs in view).
+    runs: FastMap<NodeId, Run>,
     /// Per node index: the round in which the node itself changed last.
     own_at: Vec<u32>,
     /// Nodes that changed since the last list.
@@ -250,9 +256,9 @@ impl Kept {
     /// and how many pieces there are. The pieces' lists go into `seen`.
     pub(crate) fn memory(&self, seen: &mut rf_util::FastSet<usize>) -> (usize, usize) {
         use rf_util::mem::{map_bytes, set_bytes, vec_bytes};
-        let mut bytes = vec_bytes(&self.pieces) + vec_bytes(&self.runs) + vec_bytes(&self.own_at) + vec_bytes(&self.touched) + vec_bytes(&self.changed) + vec_bytes(&self.dropped_at) + set_bytes(&self.outside) + map_bytes(&self.scroll);
+        let mut bytes = vec_bytes(&self.pieces) + map_bytes(&self.runs) + vec_bytes(&self.own_at) + vec_bytes(&self.touched) + vec_bytes(&self.changed) + vec_bytes(&self.dropped_at) + set_bytes(&self.outside) + map_bytes(&self.scroll);
         let mut count = 0;
-        for list in self.pieces.iter().chain(&self.runs).flatten().filter_map(|p| p.list.as_ref()) {
+        for list in self.pieces.iter().flatten().chain(self.runs.values().map(|r| &r.piece)).filter_map(|p| p.list.as_ref()) {
             count += 1;
             if seen.insert(Arc::as_ptr(list) as usize) {
                 bytes += size_of::<DisplayList>() + list.heap_bytes(seen);
@@ -315,10 +321,11 @@ impl Kept {
 
     /// `node` left the tree.
     pub(crate) fn forget(&mut self, node: NodeId) {
-        if let Some(i) = node.index() {
-            for p in [self.pieces.get_mut(i), self.runs.get_mut(i)].into_iter().flatten() {
-                *p = None;
-            }
+        if let Some(p) = node.index().and_then(|i| self.pieces.get_mut(i)) {
+            *p = None;
+        }
+        if !self.runs.is_empty() {
+            self.runs.remove(&node);
         }
         if !self.outside.is_empty() {
             self.outside.remove(&node);
@@ -454,7 +461,7 @@ impl Kept {
         }
         match &p.list {
             Some(list) => {
-                self.nested += p.total - 1;
+                self.nested += p.total as usize - 1;
                 self.unmovable += !p.movable as u32;
                 Reuse::Piece(Cmd::List { list: list.clone(), offset: (0.0, 0.0) })
             }
@@ -476,24 +483,22 @@ impl Kept {
     /// A kept run that only moved by whole pixels, with every child in view
     /// then and now (`whole`), is used again at an offset: a list that
     /// scrolls records only the rows that come into view.
-    pub(crate) fn reuse_run(&mut self, parent: NodeId, kids: &[NodeId], above: Above, whole: bool, scale: f32) -> Reuse {
+    pub(crate) fn reuse_run(&mut self, parent: NodeId, kids: &[NodeId], above: Above, whole: impl FnOnce() -> bool, scale: f32) -> Reuse {
         let (Some(&first), Some(&last)) = (kids.first(), kids.last()) else { return Reuse::Record };
-        let Some(i) = first.index() else { return Reuse::Record };
-        let Some(Some(p)) = self.runs.get_mut(i) else { return Reuse::Record };
+        let Some(r) = self.runs.get_mut(&first) else { return Reuse::Record };
         let round = |v: &Vec<u32>, n: NodeId| n.index().and_then(|i| v.get(i)).copied().unwrap_or(0);
-        let made = p.made;
-        let holds = p.id == first && p.last == last && round(&self.own_at, parent) <= made && kids.iter().all(|&c| round(&self.dropped_at, c) <= made);
+        let made = r.made;
+        let holds = r.last == last && round(&self.own_at, parent) <= made && kids.iter().all(|&c| round(&self.dropped_at, c) <= made);
         if !holds {
-            self.runs[i] = None;
+            self.runs.remove(&first);
             return Reuse::Record;
         }
+        let p = &mut r.piece;
         if !p.above.same(&above) {
+            let whole = whole();
             // (its commands stay made for the old values: the offset is
             // always from there, so moves do not add up)
-            if p.whole
-                && whole
-                && let Some(offset) = p.above.moved_to(&above, scale)
-            {
+            if r.whole && whole && let Some(offset) = p.above.moved_to(&above, scale) {
                 match &p.list {
                     // recorded once, and it only moved: record it again,
                     // as a piece (`recorded` sees the move)
@@ -502,7 +507,7 @@ impl Kept {
                         return Reuse::Record;
                     }
                     Some(list) if p.movable => {
-                        self.nested += p.total - 1;
+                        self.nested += p.total as usize - 1;
                         return Reuse::Piece(Cmd::List { list: list.clone(), offset });
                     }
                     Some(_) => {}
@@ -511,15 +516,15 @@ impl Kept {
             if whole {
                 // (recorded, it is noted with every child in view: it may
                 // move by whole pixels next)
-                self.runs[i] = None;
+                self.runs.remove(&first);
                 return Reuse::Record;
             }
-            (p.list, p.above, p.total, p.made) = (None, above, 0, self.round);
+            (p.list, p.above, p.total, r.made) = (None, above, 0, self.round);
             return Reuse::Moved;
         }
         match &p.list {
             Some(list) => {
-                self.nested += p.total - 1;
+                self.nested += p.total as usize - 1;
                 self.unmovable += !p.movable as u32;
                 Reuse::Piece(Cmd::List { list: list.clone(), offset: (0.0, 0.0) })
             }
@@ -581,26 +586,31 @@ impl Kept {
             return;
         }
         let run = o.last != NodeId::NULL;
-        let table = if run { &mut self.runs } else { &mut self.pieces };
-        if table.len() <= i {
-            table.resize_with(i + 1, || None);
-        }
+        let movable = self.unmovable == o.unmovable;
         // (an entry that is still there is this node's, for these values:
         // `reuse` saw it before the node was recorded, and a run that
-        // `reuse_run` kept holds)
-        let again = table[i].as_ref().is_some_and(|p| p.id == o.id && p.last == o.last && (p.above.same(&o.above) || (run && p.whole && o.whole && self.unmovable == o.unmovable && p.above.moved_to(&o.above, self.scale).is_some())));
-        let mut piece = Piece { id: o.id, list: None, above: o.above, total: 0, last: o.last, made: self.round, whole: o.whole, movable: self.unmovable == o.unmovable };
+        // `reuse_run` kept holds; a run may also have moved by whole pixels)
+        let again = if run {
+            self.runs.get(&o.id).is_some_and(|r| r.last == o.last && (r.piece.above.same(&o.above) || (r.whole && o.whole && movable && r.piece.above.moved_to(&o.above, self.scale).is_some())))
+        } else {
+            self.pieces.get(i).and_then(Option::as_ref).is_some_and(|p| p.id == o.id && p.above.same(&o.above))
+        };
+        let mut piece = Piece { id: o.id, list: None, above: o.above, total: 0, movable };
         if again {
             let cmds: Vec<Cmd> = dl.cmds.drain(o.start..).collect();
-            piece.total = cmds.len() + (self.nested - o.nested);
+            let total = cmds.len() + (self.nested - o.nested);
+            piece.total = total as u32;
             let list = Arc::new(DisplayList { cmds });
             dl.cmds.push(Cmd::List { list: list.clone(), offset: (0.0, 0.0) });
-            self.nested = o.nested + piece.total - 1;
+            self.nested = o.nested + total - 1;
             piece.list = Some(list);
         }
         if run {
-            self.runs[i] = Some(piece);
+            self.runs.insert(o.id, Run { piece, last: o.last, made: self.round, whole: o.whole });
         } else {
+            if self.pieces.len() <= i {
+                self.pieces.resize_with(i + 1, || None);
+            }
             self.pieces[i] = Some(piece);
         }
     }
@@ -632,6 +642,6 @@ impl Kept {
     /// How many pieces are kept (for tests).
     #[cfg(test)]
     pub(crate) fn len(&self) -> usize {
-        self.pieces.iter().chain(&self.runs).flatten().filter(|p| p.list.is_some()).count()
+        self.pieces.iter().flatten().chain(self.runs.values().map(|r| &r.piece)).filter(|p| p.list.is_some()).count()
     }
 }

@@ -421,8 +421,10 @@ struct InkGroups {
     bounds: Vec<Option<Bounds>>,
     /// The number of children the groups were made for.
     children: usize,
-    /// Groups dropped since they were all made.
+    /// Searches for the group of a child since the groups were all made.
     dropped: u32,
+    /// The groups that are made (`Some`).
+    made: u32,
 }
 
 /// Children in a group of `InkGroups` (few in tests, so that the random
@@ -430,8 +432,9 @@ struct InkGroups {
 const GROUP: usize = if cfg!(test) { 3 } else { 32 };
 /// A node gets groups from this many children on.
 const GROUPED: usize = if cfg!(test) { 7 } else { 256 };
-/// With more dropped groups than this, the groups of a node are forgotten
-/// (finding the group of a child costs a look through the children).
+/// With more searches for the group of a child than this, the groups of a
+/// node are forgotten (a search looks through the children; most children
+/// are found at the place noted for them, `Ink::place`).
 const GROUPS_DROPPED: u32 = 16;
 
 /// The stamp of ink bounds that hold.
@@ -7034,13 +7037,28 @@ impl FrameState {
                     && let Some(parent) = at
                     && let Some(groups) = ink.groups.get_mut(&parent)
                 {
+                    // (a search through the children counts: after many
+                    // of them, the groups are made again instead)
                     let place = ctx.node(parent).and_then(|p| {
                         let hint = n.index().and_then(|i| ink.place.get(i)).map_or(usize::MAX, |&k| k as usize);
-                        if p.children.get(hint) == Some(&n) { Some(hint) } else { p.children.iter().position(|&c| c == n) }
+                        if p.children.get(hint) == Some(&n) {
+                            Some(hint)
+                        } else {
+                            groups.dropped += 1;
+                            p.children.iter().position(|&c| c == n)
+                        }
                     });
-                    groups.dropped += 1;
                     match place.and_then(|k| groups.bounds.get_mut(k / GROUP)) {
-                        Some(group) if groups.dropped <= GROUPS_DROPPED => *group = None,
+                        Some(group) if groups.dropped <= GROUPS_DROPPED => {
+                            // (with every group dropped, the groups go: the
+                            // next changes need not look for them)
+                            if group.take().is_some() {
+                                groups.made -= 1;
+                                if groups.made == 0 {
+                                    ink.groups.remove(&parent);
+                                }
+                            }
+                        }
                         _ => {
                             ink.groups.remove(&parent);
                         }
@@ -7065,7 +7083,7 @@ impl FrameState {
                     place[i] = k as u32;
                 }
             }
-            InkGroups { bounds: vec![None; kids.len().div_ceil(GROUP)], children: kids.len(), dropped: 0 }
+            InkGroups { bounds: vec![None; kids.len().div_ceil(GROUP)], children: kids.len(), dropped: 0, made: 0 }
         });
         for (group, chunk) in groups.bounds.iter_mut().zip(kids.chunks(GROUP)) {
             if group.is_none() {
@@ -7073,6 +7091,7 @@ impl FrameState {
             }
         }
         groups.dropped = 0;
+        groups.made = groups.bounds.len() as u32;
         groups
     }
 
@@ -7713,9 +7732,10 @@ impl FrameState {
                     }
                     for run in chunk.chunks(run_len).rev() {
                         let mut run_quiet = quiet;
-                        // every child of the run in view: a kept run recorded
-                        // so can be moved by whole pixels (a list that scrolls)
-                        let whole = runs && (!cull || run.iter().all(|&c| !outside(self.ink_of(ctx, &mut ink, c), child_off, clip)));
+                        // (every child of the run in view: a kept run recorded
+                        // so can be moved by whole pixels, as in a list that
+                        // scrolls; asked only for a run that moved)
+                        let whole = || !cull || run.iter().all(|&c| !outside(self.ink_of(ctx, &mut ink, c), child_off, clip));
                         let marks = runs
                             && match kept.reuse_run(id, run, run_above, whole, self.pixel_scale) {
                                 crate::kept::Reuse::Piece(piece) => {
