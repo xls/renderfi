@@ -1,5 +1,7 @@
 //! `rf-lsp`: a Language Server Protocol client for the renderfi code
-//! editor (`rf_widgets::code`).
+//! editor (`rf_widgets::code`), and a language server for RFML markup and
+//! CSS ([`serve`], the program `rfml-language-server`) that gives other
+//! editors the completion the code editor has.
 //!
 //! ```no_run
 //! # use renderfi::{Ui, NodeId};
@@ -47,6 +49,7 @@ mod client;
 pub mod config;
 pub mod framing;
 pub mod protocol;
+pub mod serve;
 mod server;
 mod transport;
 
