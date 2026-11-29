@@ -84,6 +84,8 @@ enum StructureType {
     RF_STRUCTURE_TYPE_NODE_GRAPH_VIEW_INFO = 56,
     RF_STRUCTURE_TYPE_NODE_GRAPH_VIEW = 57,
     RF_STRUCTURE_TYPE_NODE_GRAPH_POINT_INFO = 58,
+    RF_STRUCTURE_TYPE_NATIVE_WIDGET_SELECT_INFO = 59,
+    RF_STRUCTURE_TYPE_CLIPBOARD_CONTENT = 60,
 }
 
 // Kind of an RfInputEvent.
@@ -274,6 +276,27 @@ enum WidgetEventType {
     RF_WIDGET_EVENT_FOCUS_OUT = 11,
     RF_WIDGET_EVENT_FRAME = 12,
     RF_WIDGET_EVENT_ACCESS_ACTION = 13,
+    RF_WIDGET_EVENT_COMMAND = 14,
+    RF_WIDGET_EVENT_DROP_OVER = 15,
+    RF_WIDGET_EVENT_DROP_LEAVE = 16,
+    RF_WIDGET_EVENT_DROP = 17,
+}
+
+// An edit command (RF_WIDGET_EVENT_COMMAND).
+enum EditCommand {
+    RF_EDIT_COMMAND_COPY = 0,
+    RF_EDIT_COMMAND_CUT = 1,
+    RF_EDIT_COMMAND_PASTE = 2,
+    RF_EDIT_COMMAND_SELECT_ALL = 3,
+    RF_EDIT_COMMAND_UNDO = 4,
+    RF_EDIT_COMMAND_REDO = 5,
+}
+
+// What a native widget offers the user to select and copy (RfNativeWidgetSelectInfo). The engine does the rest for every widget: it reads user-select, starts the selection on a press, paints it and copies it.
+enum WidgetSelectKind {
+    RF_WIDGET_SELECT_NONE = 0,
+    RF_WIDGET_SELECT_WHOLE = 1,
+    RF_WIDGET_SELECT_OWN = 2,
 }
 
 // What a field of a property schema holds, and so which editor a property grid gives it.
@@ -1242,8 +1265,14 @@ class Widget {
     void moveChild(uint index, const ChildPlacement &in placement);
     // rfChildrenSetSpace between layouts.
     void setChildSpace(const ChildSpace &in space);
-    // Take the keyboard focus.
+    // Take the keyboard focus. Not needed for a press: the engine gives the focus to a widget that Tab stops at (focusable, or an on-click or on-key handler) before the widget gets the press. Refused for a widget that takes no input (disabled, inert, outside the open modal).
     void focus();
+    // Give content to the clipboard. In the copy callback (RfWidgetCopyFn): this is what the widget gives. In an event (RF_WIDGET_EVENT_COMMAND with copy or cut): the host puts it on the clipboard after the event; nothing happens when the app serves the clipboard keys itself (rfSetClipboardKeys off). The texts are copied.
+    void setClipboard(const ClipboardContent &in content);
+    // Ask for the text of the clipboard (RF_WIDGET_EVENT_COMMAND with paste): it comes as RF_WIDGET_EVENT_TEXT while the widget has the focus. Nothing happens when the app serves the clipboard keys itself.
+    void requestPaste();
+    // In paint: draw the focus ring around a part of the widget (the active cell, the focused key) when the focus shows (RfWidgetState.focusVisible); else nothing is drawn. The ring is the skin's: the color --focus-ring (else --accent), the width --focus-ring-width (else 2). For a ring around the whole node use CSS (:focus-visible). The engine paints the widget again when it gets or loses the focus.
+    bool paintFocusRing(Painter@ painter, const Rect &in rect, float radius);
     // Send an action to the app: rfNextAction returns it with RF_ACTION_EMIT, this name and payload.
     void emit(const string &in name, const Value &in payload);
     // Send an action to the app: rfNextAction returns it with RF_ACTION_EMIT, this name and payload.
@@ -1665,6 +1694,10 @@ class WidgetEvent {
     double time;
     // The id given to rfAccessBegin.
     uint64 accessId;
+    // RF_WIDGET_EVENT_COMMAND: the command.
+    EditCommand command;
+    // RF_WIDGET_EVENT_DROP: the dropped bytes, valid during the callback.
+    array<uint8>@ data;
     WidgetEvent();
     WidgetEvent(const WidgetEvent &in other);
     WidgetEvent &opAssign(const WidgetEvent &in other);
@@ -1692,6 +1725,10 @@ class WidgetState {
     bool bold;
     // Computed font-family is monospace.
     bool monospace;
+    // The focus is on the node and it shows (CSS :focus-visible): it came from the keyboard or from code, not from a press. rfWidgetPaintFocusRing draws the ring by this.
+    bool focusVisible;
+    // The node is disabled or inert, or below such a node. The engine gives such a widget no input; CSS dims it (:disabled). For paint: leave out what only a live widget shows.
+    bool disabled;
     WidgetState();
 }
 
@@ -1730,6 +1767,17 @@ class TextLine {
     // Without trailing spaces.
     float width;
     TextLine();
+}
+
+// What a native widget gives the clipboard (rfWidgetSetClipboard).
+class ClipboardContent {
+    // The plain text (UTF-8).
+    string text;
+    // A richer form as HTML (text/html next to the text), or NULL.
+    string html;
+    ClipboardContent();
+    ClipboardContent(const ClipboardContent &in other);
+    ClipboardContent &opAssign(const ClipboardContent &in other);
 }
 
 // One row of a data list: a key unique in the list, and its fields.

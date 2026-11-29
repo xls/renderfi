@@ -508,7 +508,9 @@ impl Ui {
             }
             Input::DropMove { x, y } => self.drop_update(x, y, &mut actions),
             Input::DropLeave => {
+                let old = self.drop_target();
                 self.drop_retarget(None, None, (0.0, 0.0), &mut actions);
+                self.native_dropping(old, None, (0.0, 0.0), None);
                 self.input.dnd = None;
             }
             Input::Drop { x, y, mime, data } => self.drop(x, y, mime, data, &mut actions),
@@ -643,7 +645,8 @@ impl Ui {
         }
         let Some((n, c)) = self.input.hovered.and_then(|n| Some((n, self.frame.layout(n)?.cursor))) else { return atoms::DEFAULT };
         match c {
-            atoms::AUTO if self.is_input(n) || self.text_selectable(n) => atoms::TEXT,
+            // (a native widget that is selected as a whole keeps the arrow, like an image)
+            atoms::AUTO if self.is_input(n) || (self.text_selectable(n) && !self.native_selects_whole(n)) => atoms::TEXT,
             atoms::AUTO => atoms::DEFAULT,
             c => c,
         }
@@ -1130,7 +1133,9 @@ impl Ui {
         let Some(dnd) = &self.input.dnd else { return };
         let found = self.find_drop_target(x, y, &dnd.mimes);
         let hit = found.as_ref().map(|f| f.4);
+        let old = self.drop_target();
         self.drop_retarget(found.map(|(n, name, mime, _, _)| (n, name, mime)), hit, (x, y), out);
+        self.native_dropping(old, self.drop_target(), (x, y), None); // native widgets (native.rs)
     }
 
     /// Move the drop target to `new` (None: no target): leave the old
@@ -1174,6 +1179,7 @@ impl Ui {
             };
             out.push(Action { name, event: "drop", node, target: hit, x, y, mods: self.input.mods, payload, ..Default::default() });
         }
+        self.native_dropping(old_node, found.as_ref().map(|f| f.0), (x, y), Some((&mime, &data))); // native widgets (native.rs)
         self.input.last_drop = Some((mime, data));
     }
 

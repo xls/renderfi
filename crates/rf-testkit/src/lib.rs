@@ -35,10 +35,14 @@
 //!   on what is behind it.
 //! - **Pictures**: screenshots, and [`Golden`] files compared with a
 //!   tolerance (`RF_BLESS=1` stores new ones).
+//! - **Native widgets**: [`check_native_widgets`] runs every native widget
+//!   type of a `Ui` through the checklist of the engine's rules (Tab, the
+//!   focus ring, disabled, `user-select`, copy, the cursor, screen readers).
 //! - **Recording**: [`Recorder`] writes a live app's input as a script that
 //!   [`TestApp::replay`] plays.
 
 mod app;
+mod contract;
 mod contrast;
 mod driver;
 mod expect;
@@ -49,6 +53,7 @@ pub mod record;
 mod report;
 
 pub use app::{Actions, DRAG_STEPS, STEP, TIMEOUT, Target, TestApp};
+pub use contract::{NativeCase, Rule, check_native_widgets};
 pub use contrast::{Contrast, LowContrast, low_contrast, ratio as contrast_ratio};
 pub use driver::Driver;
 pub use expect::Expect;

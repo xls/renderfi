@@ -1090,6 +1090,13 @@ const POINTER_OFF: u8 = 2;
 /// cursor (`cursor: not-allowed`), though the node takes no input.
 const POINTER_DISABLED_CURSOR: u8 = 4;
 
+impl NodeLayout {
+    /// `disabled` or `inert` here or above: the node takes no input.
+    pub(crate) fn is_off(&self) -> bool {
+        self.pointer & POINTER_OFF != 0
+    }
+}
+
 /// What a node hands down to its children when styles are computed.
 #[derive(Clone)]
 struct Inherited {

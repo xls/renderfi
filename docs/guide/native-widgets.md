@@ -62,9 +62,10 @@ impl NativeWidget for LevelMeter {
         p.gradient_rect(Rect::new(0.0, 0.0, s.width * self.value, s.height), 0.0, accent, 0xFF20_4080);
         p.pop_clip();
         p.text(&format!("{:.0}%", self.value * 100.0), &cx.text_style(), 6.0, 4.0);
-        if cx.is_focused() {
-            p.border(Rect::new(0.0, 0.0, s.width, s.height), 4.0, 1.0, accent);
-        }
+        // the skin's focus ring, drawn only while the focus shows (it came
+        // from the keyboard); the engine paints the widget again when the
+        // focus moves
+        cx.focus_ring(p, Rect::new(0.0, 0.0, s.width, s.height), 4.0);
     }
 
     fn event(&mut self, cx: &mut WidgetCx, event: &Event) -> Handled {
@@ -91,11 +92,9 @@ impl NativeWidget for LevelMeter {
                 self.set(cx, self.value - 0.05);
                 Handled::Yes
             }
-            Event::FocusIn | Event::FocusOut => {
-                cx.request_repaint();
-                Handled::No
-            }
-            _ => Handled::No, // Tab, the wheel...: the engine handles them
+            // Tab, the wheel, the focus on a press, the edit keys, no input
+            // while disabled: the engine does these for every widget
+            _ => Handled::No,
         }
     }
 
@@ -589,10 +588,21 @@ impl NativeWidget for NameTag {
                 self.move_caret(cx, a + t.len(), false);
             }
             Event::FocusIn => self.move_caret(cx, self.caret, true),
-            Event::FocusOut => cx.request_repaint(),
             _ => return Handled::No,
         }
         Handled::Yes
+    }
+
+    /// The widget keeps a selection of its own, like a text field. With
+    /// this and `copy`, Ctrl+C, the edit menu and the primary selection
+    /// work: the engine maps the keys and talks to the clipboard.
+    fn selectable(&self) -> Selectable<'_> {
+        Selectable::Own
+    }
+
+    fn copy(&self, _cx: &WidgetCx, _range: std::ops::Range<usize>) -> Option<Clip> {
+        let (a, z) = (self.anchor.min(self.caret), self.anchor.max(self.caret));
+        (a < z).then(|| Clip { text: self.text[a..z].to_string(), html: None })
     }
 }
 ```

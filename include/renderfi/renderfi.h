@@ -161,6 +161,8 @@ typedef enum RfStructureType {
     RF_STRUCTURE_TYPE_NODE_GRAPH_VIEW_INFO = 56,
     RF_STRUCTURE_TYPE_NODE_GRAPH_VIEW = 57,
     RF_STRUCTURE_TYPE_NODE_GRAPH_POINT_INFO = 58,
+    RF_STRUCTURE_TYPE_NATIVE_WIDGET_SELECT_INFO = 59,
+    RF_STRUCTURE_TYPE_CLIPBOARD_CONTENT = 60,
     RF_STRUCTURE_TYPE_MAX_ENUM = 0x7FFFFFFF
 } RfStructureType;
 
@@ -554,8 +556,23 @@ typedef enum RfWidgetEventType {
     RF_WIDGET_EVENT_FOCUS_OUT = 11,
     RF_WIDGET_EVENT_FRAME = 12, /* time: the frame asked for with rfWidgetRequestFrame */
     RF_WIDGET_EVENT_ACCESS_ACTION = 13, /* accessId, text + textLength (the action name): an accessibility action on a part of the widget */
+    RF_WIDGET_EVENT_COMMAND = 14, /* command: an edit command (copy, cut, paste, select all, undo, redo). The engine maps the edit keys of the platform for every widget (Ctrl+C, Cmd+C, Ctrl+Insert ...), and the edit menu and screen readers send the same event: do not map these keys yourself. Copy and cut give the content with rfWidgetSetClipboard, paste asks with rfWidgetRequestPaste. Return true when the command was used; else a key comes as RF_WIDGET_EVENT_KEY_DOWN after it, and for copy the engine asks the copy callback of RfNativeWidgetSelectInfo. */
+    RF_WIDGET_EVENT_DROP_OVER = 15, /* x, y: a drag from outside the window is over the widget and the node takes it (on-drop, drop-accept). Sent for every move, until RF_WIDGET_EVENT_DROP_LEAVE or RF_WIDGET_EVENT_DROP: show where a drop would land. */
+    RF_WIDGET_EVENT_DROP_LEAVE = 16, /* The drag left, or the node no longer takes it. */
+    RF_WIDGET_EVENT_DROP = 17, /* x, y, text + textLength (the MIME type), pData + dataLength: the data was dropped here. The app gets the on-drop action as for any node. */
     RF_WIDGET_EVENT_TYPE_MAX_ENUM = 0x7FFFFFFF
 } RfWidgetEventType;
+
+/* An edit command (RF_WIDGET_EVENT_COMMAND). */
+typedef enum RfEditCommand {
+    RF_EDIT_COMMAND_COPY = 0,
+    RF_EDIT_COMMAND_CUT = 1,
+    RF_EDIT_COMMAND_PASTE = 2,
+    RF_EDIT_COMMAND_SELECT_ALL = 3,
+    RF_EDIT_COMMAND_UNDO = 4,
+    RF_EDIT_COMMAND_REDO = 5,
+    RF_EDIT_COMMAND_MAX_ENUM = 0x7FFFFFFF
+} RfEditCommand;
 
 /* One event for a native widget. Positions are local: logical pixels from the top left of the content box. Fields not used by the type are 0. */
 typedef struct RfWidgetEvent {
@@ -575,6 +592,9 @@ typedef struct RfWidgetEvent {
     size_t textLength;
     double time; /* Seconds on the UI clock. */
     uint64_t accessId; /* The id given to rfAccessBegin. */
+    RfEditCommand command; /* RF_WIDGET_EVENT_COMMAND: the command. */
+    const uint8_t* pData; /* RF_WIDGET_EVENT_DROP: the dropped bytes, valid during the callback. [nullable] */
+    size_t dataLength;
 } RfWidgetEvent;
 
 /* What a native widget can ask about its node. */
@@ -592,6 +612,8 @@ typedef struct RfWidgetState {
     float fontSize; /* Computed font-size. */
     RfBool32 bold; /* Computed font-weight is bold. */
     RfBool32 monospace; /* Computed font-family is monospace. */
+    RfBool32 focusVisible; /* The focus is on the node and it shows (CSS :focus-visible): it came from the keyboard or from code, not from a press. rfWidgetPaintFocusRing draws the ring by this. */
+    RfBool32 disabled; /* The node is disabled or inert, or below such a node. The engine gives such a widget no input; CSS dims it (:disabled). For paint: leave out what only a live widget shows. */
 } RfWidgetState;
 
 /* How to draw or measure text in a native widget. Start from the RfWidgetState values. */
@@ -682,6 +704,35 @@ typedef struct RfNativeWidgetInspectInfo {
     RfWidgetInspectFn inspect; /* NULL: the parts are the accessibility nodes. [nullable] */
     RfWidgetSetRegionFn setRegion; /* NULL: no property can be changed (except values of accessibility nodes). [nullable] */
 } RfNativeWidgetInspectInfo;
+
+/* What a native widget offers the user to select and copy (RfNativeWidgetSelectInfo). The engine does the rest for every widget: it reads user-select, starts the selection on a press, paints it and copies it. */
+typedef enum RfWidgetSelectKind {
+    RF_WIDGET_SELECT_NONE = 0, /* Nothing can be selected. */
+    RF_WIDGET_SELECT_WHOLE = 1, /* The widget is selected as a whole, like an image in text (a formula, a chip). user-select on the node or above it decides whether the user may select it: a press or a drag over the text around it selects it, the engine paints the selection behind the widget's drawing, and Ctrl+C, the edit menu and Select All use the copy callback. */
+    RF_WIDGET_SELECT_OWN = 2, /* The widget keeps a selection of its own, like a text field (an editor, a grid of cells). user-select does not apply. The copy callback gives the selected part: for Ctrl+C when the widget does not use RF_WIDGET_EVENT_COMMAND, for the edit menu and for the primary selection on Linux. */
+    RF_WIDGET_SELECT_KIND_MAX_ENUM = 0x7FFFFFFF
+} RfWidgetSelectKind;
+
+/* What a native widget gives the clipboard (rfWidgetSetClipboard). */
+typedef struct RfClipboardContent {
+    RfStructureType sType;
+    const void* pNext;
+    const char* text; /* The plain text (UTF-8). */
+    size_t textLength;
+    const char* html; /* A richer form as HTML (text/html next to the text), or NULL. [nullable] */
+    size_t htmlLength;
+} RfClipboardContent;
+
+/* Give the content for the clipboard with rfWidgetSetClipboard: the whole widget for RF_WIDGET_SELECT_WHOLE, the selected part for RF_WIDGET_SELECT_OWN. Return 0 when there is nothing to copy. The widget may only read here. [thread: owner, reenter: limited] */
+typedef RfBool32 (RF_CALL *RfWidgetCopyFn)(void* instance, RfWidget widget);
+
+/* Chain it to RfNativeWidgetInfo.pNext to say what the widget offers for selection and copy. Without it nothing of the widget can be selected. */
+typedef struct RfNativeWidgetSelectInfo {
+    RfStructureType sType;
+    const void* pNext;
+    RfWidgetSelectKind kind;
+    RfWidgetCopyFn copy; /* NULL: nothing is copied. [nullable] */
+} RfNativeWidgetSelectInfo;
 
 /* The states of a part (rfInspectSetState). */
 typedef enum RfRegionStateFlagBits {
@@ -2147,6 +2198,9 @@ typedef RfResult (RF_CALL *PFN_rfWidgetRequestTickAt)(RfWidget widget, double ti
 typedef RfResult (RF_CALL *PFN_rfWidgetMoveChild)(RfWidget widget, uint32_t index, const RfChildPlacement* pPlacement);
 typedef RfResult (RF_CALL *PFN_rfWidgetSetChildSpace)(RfWidget widget, const RfChildSpace* pSpace);
 typedef RfResult (RF_CALL *PFN_rfWidgetFocus)(RfWidget widget);
+typedef RfResult (RF_CALL *PFN_rfWidgetSetClipboard)(RfWidget widget, const RfClipboardContent* pContent);
+typedef RfResult (RF_CALL *PFN_rfWidgetRequestPaste)(RfWidget widget);
+typedef RfResult (RF_CALL *PFN_rfWidgetPaintFocusRing)(RfWidget widget, RfPainter painter, const RfRect* pRect, float radius, RfBool32* pDrawn);
 typedef RfResult (RF_CALL *PFN_rfWidgetEmit)(RfWidget widget, const char* name, size_t nameLength, const RfValue* pPayload);
 typedef RfResult (RF_CALL *PFN_rfWidgetSetProperty)(RfWidget widget, RfAtom property, const RfValue* pValue);
 typedef RfResult (RF_CALL *PFN_rfWidgetSetImeArea)(RfWidget widget, const RfRect* pCaret);
@@ -2529,8 +2583,20 @@ RF_API RfResult RF_CALL rfWidgetMoveChild(RfWidget widget, uint32_t index, const
 /* rfChildrenSetSpace between layouts. [thread: owner] */
 RF_API RfResult RF_CALL rfWidgetSetChildSpace(RfWidget widget, const RfChildSpace* pSpace);
 
-/* Take the keyboard focus. [thread: owner] */
+/* Take the keyboard focus. Not needed for a press: the engine gives the focus to a widget that Tab stops at (focusable, or an on-click or on-key handler) before the widget gets the press. Refused for a widget that takes no input (disabled, inert, outside the open modal). [thread: owner] */
 RF_API RfResult RF_CALL rfWidgetFocus(RfWidget widget);
+
+/* Give content to the clipboard. In the copy callback (RfWidgetCopyFn): this is what the widget gives. In an event (RF_WIDGET_EVENT_COMMAND with copy or cut): the host puts it on the clipboard after the event; nothing happens when the app serves the clipboard keys itself (rfSetClipboardKeys off). The texts are copied. [thread: owner] */
+RF_API RfResult RF_CALL rfWidgetSetClipboard(RfWidget widget, const RfClipboardContent* pContent);
+
+/* Ask for the text of the clipboard (RF_WIDGET_EVENT_COMMAND with paste): it comes as RF_WIDGET_EVENT_TEXT while the widget has the focus. Nothing happens when the app serves the clipboard keys itself. [thread: owner] */
+RF_API RfResult RF_CALL rfWidgetRequestPaste(RfWidget widget);
+
+/* In paint: draw the focus ring around a part of the widget (the active cell, the focused key) when the focus shows (RfWidgetState.focusVisible); else nothing is drawn. The ring is the skin's: the color --focus-ring (else --accent), the width --focus-ring-width (else 2). For a ring around the whole node use CSS (:focus-visible). The engine paints the widget again when it gets or loses the focus. [thread: owner]
+ * pRect (in): Local coordinates.
+ * pDrawn (out, optional): 1 when the ring was drawn.
+ */
+RF_API RfResult RF_CALL rfWidgetPaintFocusRing(RfWidget widget, RfPainter painter, const RfRect* pRect, float radius, RfBool32* pDrawn);
 
 /* Send an action to the app: rfNextAction returns it with RF_ACTION_EMIT, this name and payload. [thread: owner]
  * name (in, len=nameLength)

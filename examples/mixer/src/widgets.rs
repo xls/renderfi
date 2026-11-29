@@ -102,10 +102,6 @@ impl NativeWidget for Fader {
                 self.set(cx, self.value - 0.01);
                 Handled::Yes
             }
-            Event::FocusIn | Event::FocusOut => {
-                cx.request_repaint();
-                Handled::No
-            }
             _ => Handled::No,
         }
     }

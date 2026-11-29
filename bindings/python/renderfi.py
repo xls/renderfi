@@ -133,6 +133,8 @@ RF_STRUCTURE_TYPE_SCRIPT_DIAGNOSTIC = 55
 RF_STRUCTURE_TYPE_NODE_GRAPH_VIEW_INFO = 56
 RF_STRUCTURE_TYPE_NODE_GRAPH_VIEW = 57
 RF_STRUCTURE_TYPE_NODE_GRAPH_POINT_INFO = 58
+RF_STRUCTURE_TYPE_NATIVE_WIDGET_SELECT_INFO = 59
+RF_STRUCTURE_TYPE_CLIPBOARD_CONTENT = 60
 
 RfInputType = ctypes.c_int32
 RF_INPUT_POINTER_MOVE = 0
@@ -518,6 +520,18 @@ RF_WIDGET_EVENT_FOCUS_IN = 10
 RF_WIDGET_EVENT_FOCUS_OUT = 11
 RF_WIDGET_EVENT_FRAME = 12
 RF_WIDGET_EVENT_ACCESS_ACTION = 13
+RF_WIDGET_EVENT_COMMAND = 14
+RF_WIDGET_EVENT_DROP_OVER = 15
+RF_WIDGET_EVENT_DROP_LEAVE = 16
+RF_WIDGET_EVENT_DROP = 17
+
+RfEditCommand = ctypes.c_int32
+RF_EDIT_COMMAND_COPY = 0
+RF_EDIT_COMMAND_CUT = 1
+RF_EDIT_COMMAND_PASTE = 2
+RF_EDIT_COMMAND_SELECT_ALL = 3
+RF_EDIT_COMMAND_UNDO = 4
+RF_EDIT_COMMAND_REDO = 5
 
 
 class RfWidgetEvent(_Struct):
@@ -539,6 +553,9 @@ class RfWidgetEvent(_Struct):
         ("textLength", ctypes.c_size_t),
         ("time", ctypes.c_double),
         ("accessId", ctypes.c_uint64),
+        ("command", RfEditCommand),
+        ("pData", ctypes.POINTER(ctypes.c_uint8)),
+        ("dataLength", ctypes.c_size_t),
     ]
     _stype_ = RF_STRUCTURE_TYPE_WIDGET_EVENT
     _strings_ = ("text",)
@@ -561,6 +578,8 @@ class RfWidgetState(_Struct):
         ("fontSize", ctypes.c_float),
         ("bold", RfBool32),
         ("monospace", RfBool32),
+        ("focusVisible", RfBool32),
+        ("disabled", RfBool32),
     ]
     _stype_ = RF_STRUCTURE_TYPE_WIDGET_STATE
 
@@ -645,6 +664,38 @@ class RfNativeWidgetInspectInfo(_Struct):
         ("setRegion", RfWidgetSetRegionFn),
     ]
     _stype_ = RF_STRUCTURE_TYPE_NATIVE_WIDGET_INSPECT_INFO
+
+RfWidgetSelectKind = ctypes.c_int32
+RF_WIDGET_SELECT_NONE = 0
+RF_WIDGET_SELECT_WHOLE = 1
+RF_WIDGET_SELECT_OWN = 2
+
+
+class RfClipboardContent(_Struct):
+    """What a native widget gives the clipboard (rfWidgetSetClipboard)."""
+    _fields_ = [
+        ("sType", RfStructureType),
+        ("pNext", ctypes.c_void_p),
+        ("text", ctypes.POINTER(ctypes.c_char)),
+        ("textLength", ctypes.c_size_t),
+        ("html", ctypes.POINTER(ctypes.c_char)),
+        ("htmlLength", ctypes.c_size_t),
+    ]
+    _stype_ = RF_STRUCTURE_TYPE_CLIPBOARD_CONTENT
+    _strings_ = ("text", "html",)
+    __setattr__ = _Struct._set_field
+
+RfWidgetCopyFn = ctypes.CFUNCTYPE(RfBool32, ctypes.c_void_p, RfWidget)
+
+class RfNativeWidgetSelectInfo(_Struct):
+    """Chain it to RfNativeWidgetInfo.pNext to say what the widget offers for selection and copy. Without it nothing of the widget can be selected."""
+    _fields_ = [
+        ("sType", RfStructureType),
+        ("pNext", ctypes.c_void_p),
+        ("kind", RfWidgetSelectKind),
+        ("copy", RfWidgetCopyFn),
+    ]
+    _stype_ = RF_STRUCTURE_TYPE_NATIVE_WIDGET_SELECT_INFO
 
 RfRegionStateFlags = ctypes.c_uint32
 RF_REGION_STATE_SELECTED_BIT = 1
@@ -2163,6 +2214,9 @@ _SIGNATURES = {
     "rfWidgetMoveChild": (RfResult, [RfWidget, ctypes.c_uint32, ctypes.POINTER(RfChildPlacement)]),
     "rfWidgetSetChildSpace": (RfResult, [RfWidget, ctypes.POINTER(RfChildSpace)]),
     "rfWidgetFocus": (RfResult, [RfWidget]),
+    "rfWidgetSetClipboard": (RfResult, [RfWidget, ctypes.POINTER(RfClipboardContent)]),
+    "rfWidgetRequestPaste": (RfResult, [RfWidget]),
+    "rfWidgetPaintFocusRing": (RfResult, [RfWidget, RfPainter, ctypes.POINTER(RfRect), ctypes.c_float, ctypes.POINTER(RfBool32)]),
     "rfWidgetEmit": (RfResult, [RfWidget, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t, ctypes.POINTER(RfValue)]),
     "rfWidgetSetProperty": (RfResult, [RfWidget, RfAtom, ctypes.POINTER(RfValue)]),
     "rfWidgetSetImeArea": (RfResult, [RfWidget, ctypes.POINTER(RfRect)]),
@@ -3168,6 +3222,17 @@ class NativeWidget:
         Return None when done, or a text that says why it cannot be done."""
         return "the widget does not change parts"
 
+    select = RF_WIDGET_SELECT_NONE
+    """What the widget offers the user to select and copy: a class sets
+    RF_WIDGET_SELECT_WHOLE (selected as a whole, by user-select) or
+    RF_WIDGET_SELECT_OWN (it keeps its own selection). The engine does the
+    rest: the press, the highlight, Ctrl+C, the edit menu."""
+
+    def copy(self, widget):
+        """The content for the clipboard: the text, or (text, html). None:
+        nothing to copy."""
+        return None
+
     def destroy(self):
         """The node was destroyed."""
 
@@ -3279,6 +3344,19 @@ def register_native_widget(lib, ctx, name, cls, base="box", properties=None, def
         lib.rfWidgetSetRegionError(widget, p, n)
         return RF_ERROR_INVALID_ARGUMENT
 
+    @guard(0)
+    def copy(instance, widget):
+        clip = instances[instance].copy(Widget(lib, widget))
+        if clip is None:
+            return 0
+        text, html = (clip, None) if isinstance(clip, str) else clip
+        content = RfClipboardContent()
+        content.sType = RF_STRUCTURE_TYPE_CLIPBOARD_CONTENT
+        content.text, content.textLength = chars(text)
+        if html:
+            content.html, content.htmlLength = chars(html)
+        return 1 if lib.rfWidgetSetClipboard(widget, ctypes.byref(content)) >= 0 else 0
+
     info = RfNativeWidgetInfo()
     info.sType = RF_STRUCTURE_TYPE_NATIVE_WIDGET_INFO
     info.create = RfWidgetCreateFn(create)
@@ -3306,8 +3384,16 @@ def register_native_widget(lib, ctx, name, cls, base="box", properties=None, def
         tools.setRegion = RfWidgetSetRegionFn(set_region)
     if overrides("inspect") or overrides("set_region"):
         info.pNext = ctypes.cast(ctypes.pointer(tools), ctypes.c_void_p)
+    # what the class offers for selection and copy, chained too
+    select = RfNativeWidgetSelectInfo()
+    select.sType = RF_STRUCTURE_TYPE_NATIVE_WIDGET_SELECT_INFO
+    select.kind = cls.select
+    select.copy = RfWidgetCopyFn(copy)
+    if cls.select != RF_WIDGET_SELECT_NONE:
+        select.pNext = info.pNext
+        info.pNext = ctypes.cast(ctypes.pointer(select), ctypes.c_void_p)
 
-    keep = [info, tools, instances, create, destroy, measure, paint, event, cursor, props_changed, access, layout, inspect, set_region]
+    keep = [info, tools, select, instances, create, destroy, measure, paint, event, cursor, props_changed, access, layout, inspect, set_region, copy]
 
     def chars(text):
         b = text.encode("utf-8")

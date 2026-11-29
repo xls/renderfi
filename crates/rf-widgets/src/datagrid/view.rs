@@ -8,9 +8,9 @@ use super::source::{Aggregate, Align, CellTemplate, CellValue, Column, ColumnKin
 use super::tsv;
 use super::{CellRange, GridEvent, INTERNAL_ACTION, Selection};
 use crate::reuse::Window;
-use renderfi::native::{AccessBuilder, Children, Event, Handled, NativeWidget, Painter, Rect, Size, WidgetCx};
+use renderfi::native::{AccessBuilder, Children, Event, Handled, NativeWidget, Painter, Rect, Selectable, Size, WidgetCx};
 use renderfi::scrollbar::{Axis, BarGeom, Scrollbar, ScrollbarStyle};
-use renderfi::{Atom, EditCommand, Key, Modifiers, PathVerb, PointerButton};
+use renderfi::{Atom, Clip, EditCommand, Key, Modifiers, PathVerb, PointerButton};
 use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 
@@ -842,6 +842,9 @@ impl DataGrid {
     /// Keep an event for `take_events` and send the action named by the
     /// property `prop` (when set), with `kind` as its payload.
     fn notify(&mut self, cx: &mut WidgetCx, prop: &str, kind: &str, event: GridEvent) {
+        if matches!(event, GridEvent::Select) {
+            cx.selection_changed(); // (the primary selection on Linux)
+        }
         self.push_event(event);
         let name = cx.prop_string(prop);
         if !name.is_empty() {
@@ -922,7 +925,7 @@ impl DataGrid {
     }
 
     /// The current block as TSV.
-    pub(crate) fn copy(&self) -> Option<String> {
+    pub(crate) fn copy_tsv(&self) -> Option<String> {
         if self.empty() {
             return None;
         }
@@ -1569,7 +1572,7 @@ impl DataGrid {
     fn edit_command(&mut self, cx: &mut WidgetCx, command: EditCommand) -> Handled {
         match command {
             EditCommand::Copy | EditCommand::Cut => {
-                let Some(text) = self.copy() else { return Handled::Yes };
+                let Some(text) = self.copy_tsv() else { return Handled::Yes };
                 cx.copy_to_clipboard(text.clone());
                 if command == EditCommand::Cut {
                     self.clear_selected(cx);
@@ -1599,10 +1602,8 @@ impl DataGrid {
             RowRef::Group(g) => Some(g),
             RowRef::Data(_) => None,
         };
-        // copy, cut, paste and select all: the keys of every editable widget
-        if let Some(command) = cx.edit_command(key, mods) {
-            return self.edit_command(cx, command);
-        }
+        // (copy, cut, paste and select all: the engine maps these keys for
+        // every widget and they come as `command`)
         match key {
             Key::Up => self.go(cx, (if mods.ctrl { 0 } else { r.saturating_sub(1) }, c), mods.shift),
             Key::Down => self.go(cx, (if mods.ctrl { last_r } else { r + 1 }, c), mods.shift),
@@ -2024,6 +2025,16 @@ impl NativeWidget for DataGrid {
         if self.empty() { Handled::No } else { self.edit_command(cx, command) }
     }
 
+    /// The grid keeps its own selection (cells).
+    fn selectable(&self) -> Selectable<'_> {
+        Selectable::Own
+    }
+
+    /// The selected cells as TSV (the primary selection on Linux, `Ui::selected_text`).
+    fn copy(&self, _cx: &WidgetCx, _range: std::ops::Range<usize>) -> Option<Clip> {
+        self.copy_tsv().map(|text| Clip { text, html: None })
+    }
+
     fn paste(&mut self, cx: &mut WidgetCx, text: &str) -> Handled {
         self.paste(cx, text);
         Handled::Yes
@@ -2101,10 +2112,7 @@ impl NativeWidget for DataGrid {
                     }
                 }
             }
-            Event::FocusIn | Event::FocusOut => {
-                self.changed(cx);
-                Handled::No
-            }
+            // (the engine paints the grid again when the focus moves)
             Event::AccessAction { id, action } => {
                 let per_row = self.ncols() as u64 + 1;
                 let Some(n) = id.checked_sub(ACCESS_CELLS) else { return Handled::No };

@@ -508,7 +508,7 @@ impl Ui {
     /// widget (the code editor), else of plain text (see
     /// [`Ui::text_selection`]; the text nodes are joined by line breaks).
     pub fn selected_text(&self) -> Option<String> {
-        let Some((n, a, b)) = self.selection() else { return self.native_selected_text().unwrap_or_else(|| self.selected_plain_text()) };
+        let Some((n, a, b)) = self.selection() else { return self.unedited_clip().map(|c| c.text) };
         // a password is never copied
         (a < b && !self.is_password(n)).then(|| self.doc_view(n).slice(a, b))
     }

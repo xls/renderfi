@@ -44,6 +44,8 @@ template <> inline RfTextMetrics init<RfTextMetrics>() { RfTextMetrics v{}; v.sT
 template <> inline RfTextLine init<RfTextLine>() { RfTextLine v{}; v.sType = RF_STRUCTURE_TYPE_TEXT_LINE; return v; }
 template <> inline RfNativeWidgetInfo init<RfNativeWidgetInfo>() { RfNativeWidgetInfo v{}; v.sType = RF_STRUCTURE_TYPE_NATIVE_WIDGET_INFO; return v; }
 template <> inline RfNativeWidgetInspectInfo init<RfNativeWidgetInspectInfo>() { RfNativeWidgetInspectInfo v{}; v.sType = RF_STRUCTURE_TYPE_NATIVE_WIDGET_INSPECT_INFO; return v; }
+template <> inline RfClipboardContent init<RfClipboardContent>() { RfClipboardContent v{}; v.sType = RF_STRUCTURE_TYPE_CLIPBOARD_CONTENT; return v; }
+template <> inline RfNativeWidgetSelectInfo init<RfNativeWidgetSelectInfo>() { RfNativeWidgetSelectInfo v{}; v.sType = RF_STRUCTURE_TYPE_NATIVE_WIDGET_SELECT_INFO; return v; }
 template <> inline RfPropertyField init<RfPropertyField>() { RfPropertyField v{}; v.sType = RF_STRUCTURE_TYPE_PROPERTY_FIELD; return v; }
 template <> inline RfContextCreateInfo init<RfContextCreateInfo>() { RfContextCreateInfo v{}; v.sType = RF_STRUCTURE_TYPE_CONTEXT_CREATE_INFO; return v; }
 template <> inline RfTypeInfo init<RfTypeInfo>() { RfTypeInfo v{}; v.sType = RF_STRUCTURE_TYPE_TYPE_INFO; return v; }
@@ -407,6 +409,11 @@ struct WidgetEvent {
     double time{};
     /// The id given to rfAccessBegin.
     uint64_t accessId{};
+    /// RF_WIDGET_EVENT_COMMAND: the command.
+    RfEditCommand command{};
+    /// RF_WIDGET_EVENT_DROP: the dropped bytes, valid during the callback.
+    const uint8_t* pData = nullptr;
+    size_t dataLength{};
     /// The C struct (the strings are not copied: keep them alive while it is used).
     RfWidgetEvent c() const {
         RfWidgetEvent v{};
@@ -425,6 +432,9 @@ struct WidgetEvent {
         v.text = text.data(); v.textLength = text.size();
         v.time = time;
         v.accessId = accessId;
+        v.command = command;
+        v.pData = pData;
+        v.dataLength = dataLength;
         return v;
     }
     operator RfWidgetEvent() const { return c(); }
@@ -455,6 +465,10 @@ struct WidgetState {
     RfBool32 bold{};
     /// Computed font-family is monospace.
     RfBool32 monospace{};
+    /// The focus is on the node and it shows (CSS :focus-visible): it came from the keyboard or from code, not from a press. rfWidgetPaintFocusRing draws the ring by this.
+    RfBool32 focusVisible{};
+    /// The node is disabled or inert, or below such a node. The engine gives such a widget no input; CSS dims it (:disabled). For paint: leave out what only a live widget shows.
+    RfBool32 disabled{};
     /// The C struct (the strings are not copied: keep them alive while it is used).
     RfWidgetState c() const {
         RfWidgetState v{};
@@ -471,6 +485,8 @@ struct WidgetState {
         v.fontSize = fontSize;
         v.bold = bold;
         v.monospace = monospace;
+        v.focusVisible = focusVisible;
+        v.disabled = disabled;
         return v;
     }
     operator RfWidgetState() const { return c(); }
@@ -614,6 +630,47 @@ struct NativeWidgetInspectInfo {
         return v;
     }
     operator RfNativeWidgetInspectInfo() const { return c(); }
+};
+
+/// What a native widget gives the clipboard (rfWidgetSetClipboard).
+/// The C++ form of RfClipboardContent: `c()` gives the C struct.
+struct ClipboardContent {
+    RfStructureType sType = RF_STRUCTURE_TYPE_CLIPBOARD_CONTENT;
+    const void* pNext = nullptr;
+    /// The plain text (UTF-8).
+    std::string_view text{};
+    /// A richer form as HTML (text/html next to the text), or NULL.
+    std::string_view html{};
+    /// The C struct (the strings are not copied: keep them alive while it is used).
+    RfClipboardContent c() const {
+        RfClipboardContent v{};
+        v.sType = sType;
+        v.pNext = pNext;
+        v.text = text.data(); v.textLength = text.size();
+        v.html = html.data(); v.htmlLength = html.size();
+        return v;
+    }
+    operator RfClipboardContent() const { return c(); }
+};
+
+/// Chain it to RfNativeWidgetInfo.pNext to say what the widget offers for selection and copy. Without it nothing of the widget can be selected.
+/// The C++ form of RfNativeWidgetSelectInfo: `c()` gives the C struct.
+struct NativeWidgetSelectInfo {
+    RfStructureType sType = RF_STRUCTURE_TYPE_NATIVE_WIDGET_SELECT_INFO;
+    const void* pNext = nullptr;
+    RfWidgetSelectKind kind{};
+    /// NULL: nothing is copied.
+    RfWidgetCopyFn copy{};
+    /// The C struct (the strings are not copied: keep them alive while it is used).
+    RfNativeWidgetSelectInfo c() const {
+        RfNativeWidgetSelectInfo v{};
+        v.sType = sType;
+        v.pNext = pNext;
+        v.kind = kind;
+        v.copy = copy;
+        return v;
+    }
+    operator RfNativeWidgetSelectInfo() const { return c(); }
 };
 
 /// One row of a data list: a key unique in the list, and its fields.
@@ -2989,8 +3046,15 @@ public:
     RfResult moveChild(uint32_t index, const RfChildPlacement* pPlacement) { return check(nullptr, rfWidgetMoveChild(h_, index, pPlacement), "rfWidgetMoveChild"); }
     /// rfChildrenSetSpace between layouts.
     RfResult setChildSpace(const RfChildSpace* pSpace) { return check(nullptr, rfWidgetSetChildSpace(h_, pSpace), "rfWidgetSetChildSpace"); }
-    /// Take the keyboard focus.
+    /// Take the keyboard focus. Not needed for a press: the engine gives the focus to a widget that Tab stops at (focusable, or an on-click or on-key handler) before the widget gets the press. Refused for a widget that takes no input (disabled, inert, outside the open modal).
     RfResult focus() { return check(nullptr, rfWidgetFocus(h_), "rfWidgetFocus"); }
+    /// Give content to the clipboard. In the copy callback (RfWidgetCopyFn): this is what the widget gives. In an event (RF_WIDGET_EVENT_COMMAND with copy or cut): the host puts it on the clipboard after the event; nothing happens when the app serves the clipboard keys itself (rfSetClipboardKeys off). The texts are copied.
+    RfResult setClipboard(const RfClipboardContent* pContent) { return check(nullptr, rfWidgetSetClipboard(h_, pContent), "rfWidgetSetClipboard"); }
+    RfResult setClipboard(const rf::ClipboardContent& pContent) { RfClipboardContent pContent_ = pContent.c(); return setClipboard(&pContent_); }
+    /// Ask for the text of the clipboard (RF_WIDGET_EVENT_COMMAND with paste): it comes as RF_WIDGET_EVENT_TEXT while the widget has the focus. Nothing happens when the app serves the clipboard keys itself.
+    RfResult requestPaste() { return check(nullptr, rfWidgetRequestPaste(h_), "rfWidgetRequestPaste"); }
+    /// In paint: draw the focus ring around a part of the widget (the active cell, the focused key) when the focus shows (RfWidgetState.focusVisible); else nothing is drawn. The ring is the skin's: the color --focus-ring (else --accent), the width --focus-ring-width (else 2). For a ring around the whole node use CSS (:focus-visible). The engine paints the widget again when it gets or loses the focus.
+    RfResult paintFocusRing(RfPainter painter, const RfRect* pRect, float radius, RfBool32* pDrawn = nullptr) { return check(nullptr, rfWidgetPaintFocusRing(h_, painter, pRect, radius, pDrawn), "rfWidgetPaintFocusRing"); }
     /// Send an action to the app: rfNextAction returns it with RF_ACTION_EMIT, this name and payload.
     RfResult emit(std::string_view name, const RfValue* pPayload = nullptr) { return check(nullptr, rfWidgetEmit(h_, name.data(), name.size(), pPayload), "rfWidgetEmit"); }
     /// Set a property of the widget's node (applied when the callback returns).
@@ -3283,6 +3347,16 @@ public:
     /// `row:12/cell:3`). Return a negative code (and `widget.setRegionError`)
     /// when it cannot be done.
     virtual RfResult setRegion(Widget, std::string_view /*path*/, std::string_view /*name*/, const RfValue&) { return RF_ERROR_INVALID_ARGUMENT; }
+    /// What the widget offers the user to select and copy. A class that
+    /// offers something declares its own `select`:
+    /// `static constexpr RfWidgetSelectKind select = RF_WIDGET_SELECT_WHOLE;`.
+    /// The engine does the rest: `user-select`, the press, the highlight,
+    /// Ctrl+C, the edit menu.
+    static constexpr RfWidgetSelectKind select = RF_WIDGET_SELECT_NONE;
+    /// The content for the clipboard (`html` may stay empty): the whole
+    /// widget for RF_WIDGET_SELECT_WHOLE, the selected part for
+    /// RF_WIDGET_SELECT_OWN. Return false for nothing to copy.
+    virtual bool copy(Widget, std::string& /*text*/, std::string& /*html*/) { return false; }
 };
 
 /// Register `T` (a `NativeWidget` with a constructor taking `rf::Widget`) as
@@ -3326,6 +3400,29 @@ RfTypeId registerNativeWidget(Context& ctx, std::string_view name, std::string_v
     }
     if (tools.inspect || tools.setRegion) {
         w.pNext = &tools;
+    }
+    // what the class offers for selection and copy, chained too
+    RfNativeWidgetSelectInfo select{};
+    select.sType = RF_STRUCTURE_TYPE_NATIVE_WIDGET_SELECT_INFO;
+    select.kind = T::select;
+    select.copy = [](void* p, RfWidget h) -> RfBool32 {
+        try {
+            std::string text, html;
+            if (!static_cast<NativeWidget*>(p)->copy(Widget(h), text, html)) return 0;
+            RfClipboardContent c{};
+            c.sType = RF_STRUCTURE_TYPE_CLIPBOARD_CONTENT;
+            c.text = text.data();
+            c.textLength = text.size();
+            if (!html.empty()) {
+                c.html = html.data();
+                c.htmlLength = html.size();
+            }
+            return rfWidgetSetClipboard(h, &c) >= 0;
+        } catch (...) { return 0; }
+    };
+    if (select.kind != RF_WIDGET_SELECT_NONE) {
+        select.pNext = w.pNext;
+        w.pNext = &select;
     }
     RfTypeCreateInfo ci{};
     ci.sType = RF_STRUCTURE_TYPE_TYPE_CREATE_INFO;

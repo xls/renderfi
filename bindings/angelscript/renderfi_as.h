@@ -96,6 +96,7 @@ int setArg(asIScriptContext* context, asUINT arg, const RfWidgetState& value, Ho
 int setArg(asIScriptContext* context, asUINT arg, const RfTextStyle& value, Holder& holder);
 int setArg(asIScriptContext* context, asUINT arg, const RfTextMetrics& value, Holder& holder);
 int setArg(asIScriptContext* context, asUINT arg, const RfTextLine& value, Holder& holder);
+int setArg(asIScriptContext* context, asUINT arg, const RfClipboardContent& value, Holder& holder);
 int setArg(asIScriptContext* context, asUINT arg, const RfRow& value, Holder& holder);
 int setArg(asIScriptContext* context, asUINT arg, const RfPropertyField& value, Holder& holder);
 int setArg(asIScriptContext* context, asUINT arg, const RfContextCreateInfo& value, Holder& holder);

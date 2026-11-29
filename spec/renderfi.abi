@@ -93,6 +93,8 @@ enum RfStructureType
   RF_STRUCTURE_TYPE_NODE_GRAPH_VIEW_INFO 56
   RF_STRUCTURE_TYPE_NODE_GRAPH_VIEW 57
   RF_STRUCTURE_TYPE_NODE_GRAPH_POINT_INFO 58
+  RF_STRUCTURE_TYPE_NATIVE_WIDGET_SELECT_INFO 59
+  RF_STRUCTURE_TYPE_CLIPBOARD_CONTENT 60
 enum RfInputType
   RF_INPUT_POINTER_MOVE 0
   RF_INPUT_POINTER_DOWN 1
@@ -376,7 +378,18 @@ enum RfWidgetEventType
   RF_WIDGET_EVENT_FOCUS_OUT 11
   RF_WIDGET_EVENT_FRAME 12
   RF_WIDGET_EVENT_ACCESS_ACTION 13
-struct RfWidgetEvent size=88 align=8
+  RF_WIDGET_EVENT_COMMAND 14
+  RF_WIDGET_EVENT_DROP_OVER 15
+  RF_WIDGET_EVENT_DROP_LEAVE 16
+  RF_WIDGET_EVENT_DROP 17
+enum RfEditCommand
+  RF_EDIT_COMMAND_COPY 0
+  RF_EDIT_COMMAND_CUT 1
+  RF_EDIT_COMMAND_PASTE 2
+  RF_EDIT_COMMAND_SELECT_ALL 3
+  RF_EDIT_COMMAND_UNDO 4
+  RF_EDIT_COMMAND_REDO 5
+struct RfWidgetEvent size=112 align=8
   sType offset=0 size=4
   pNext offset=8 size=8
   type offset=16 size=4
@@ -393,7 +406,10 @@ struct RfWidgetEvent size=88 align=8
   textLength offset=64 size=8
   time offset=72 size=8
   accessId offset=80 size=8
-struct RfWidgetState size=80 align=8
+  command offset=88 size=4
+  pData offset=96 size=8
+  dataLength offset=104 size=8
+struct RfWidgetState size=88 align=8
   sType offset=0 size=4
   pNext offset=8 size=8
   context offset=16 size=8
@@ -407,6 +423,8 @@ struct RfWidgetState size=80 align=8
   fontSize offset=64 size=4
   bold offset=68 size=4
   monospace offset=72 size=4
+  focusVisible offset=76 size=4
+  disabled offset=80 size=4
 struct RfTextStyle size=32 align=8
   sType offset=0 size=4
   pNext offset=8 size=8
@@ -459,6 +477,23 @@ struct RfNativeWidgetInspectInfo size=32 align=8
   pNext offset=8 size=8
   inspect offset=16 size=8
   setRegion offset=24 size=8
+enum RfWidgetSelectKind
+  RF_WIDGET_SELECT_NONE 0
+  RF_WIDGET_SELECT_WHOLE 1
+  RF_WIDGET_SELECT_OWN 2
+struct RfClipboardContent size=48 align=8
+  sType offset=0 size=4
+  pNext offset=8 size=8
+  text offset=16 size=8
+  textLength offset=24 size=8
+  html offset=32 size=8
+  htmlLength offset=40 size=8
+callback RfWidgetCopyFn(void*, RfWidget) -> RfBool32
+struct RfNativeWidgetSelectInfo size=32 align=8
+  sType offset=0 size=4
+  pNext offset=8 size=8
+  kind offset=16 size=4
+  copy offset=24 size=8
 flags RfRegionStateFlags
   RF_REGION_STATE_SELECTED_BIT 1
   RF_REGION_STATE_HOVER_BIT 2
@@ -584,6 +619,9 @@ fn rfWidgetRequestTickAt(RfWidget, double) -> RfResult
 fn rfWidgetMoveChild(RfWidget, uint32_t, const RfChildPlacement*) -> RfResult
 fn rfWidgetSetChildSpace(RfWidget, const RfChildSpace*) -> RfResult
 fn rfWidgetFocus(RfWidget) -> RfResult
+fn rfWidgetSetClipboard(RfWidget, const RfClipboardContent*) -> RfResult
+fn rfWidgetRequestPaste(RfWidget) -> RfResult
+fn rfWidgetPaintFocusRing(RfWidget, RfPainter, const RfRect*, float, RfBool32*) -> RfResult
 fn rfWidgetEmit(RfWidget, const char*, size_t, const RfValue*) -> RfResult
 fn rfWidgetSetProperty(RfWidget, RfAtom, const RfValue*) -> RfResult
 fn rfWidgetSetImeArea(RfWidget, const RfRect*) -> RfResult

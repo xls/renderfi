@@ -93,7 +93,9 @@
       {"name": "RF_STRUCTURE_TYPE_SCRIPT_DIAGNOSTIC", "value": 55, "doc": ""},
       {"name": "RF_STRUCTURE_TYPE_NODE_GRAPH_VIEW_INFO", "value": 56, "doc": ""},
       {"name": "RF_STRUCTURE_TYPE_NODE_GRAPH_VIEW", "value": 57, "doc": ""},
-      {"name": "RF_STRUCTURE_TYPE_NODE_GRAPH_POINT_INFO", "value": 58, "doc": ""}
+      {"name": "RF_STRUCTURE_TYPE_NODE_GRAPH_POINT_INFO", "value": 58, "doc": ""},
+      {"name": "RF_STRUCTURE_TYPE_NATIVE_WIDGET_SELECT_INFO", "value": 59, "doc": ""},
+      {"name": "RF_STRUCTURE_TYPE_CLIPBOARD_CONTENT", "value": 60, "doc": ""}
     ]},
     {"kind": "enum", "name": "RfInputType", "type": "int32_t", "doc": "Kind of an RfInputEvent.", "values": [
       {"name": "RF_INPUT_POINTER_MOVE", "value": 0, "doc": "x, y"},
@@ -406,7 +408,19 @@
       {"name": "RF_WIDGET_EVENT_FOCUS_IN", "value": 10, "doc": ""},
       {"name": "RF_WIDGET_EVENT_FOCUS_OUT", "value": 11, "doc": ""},
       {"name": "RF_WIDGET_EVENT_FRAME", "value": 12, "doc": "time: the frame asked for with rfWidgetRequestFrame"},
-      {"name": "RF_WIDGET_EVENT_ACCESS_ACTION", "value": 13, "doc": "accessId, text + textLength (the action name): an accessibility action on a part of the widget"}
+      {"name": "RF_WIDGET_EVENT_ACCESS_ACTION", "value": 13, "doc": "accessId, text + textLength (the action name): an accessibility action on a part of the widget"},
+      {"name": "RF_WIDGET_EVENT_COMMAND", "value": 14, "doc": "command: an edit command (copy, cut, paste, select all, undo, redo). The engine maps the edit keys of the platform for every widget (Ctrl+C, Cmd+C, Ctrl+Insert ...), and the edit menu and screen readers send the same event: do not map these keys yourself. Copy and cut give the content with rfWidgetSetClipboard, paste asks with rfWidgetRequestPaste. Return true when the command was used; else a key comes as RF_WIDGET_EVENT_KEY_DOWN after it, and for copy the engine asks the copy callback of RfNativeWidgetSelectInfo."},
+      {"name": "RF_WIDGET_EVENT_DROP_OVER", "value": 15, "doc": "x, y: a drag from outside the window is over the widget and the node takes it (on-drop, drop-accept). Sent for every move, until RF_WIDGET_EVENT_DROP_LEAVE or RF_WIDGET_EVENT_DROP: show where a drop would land."},
+      {"name": "RF_WIDGET_EVENT_DROP_LEAVE", "value": 16, "doc": "The drag left, or the node no longer takes it."},
+      {"name": "RF_WIDGET_EVENT_DROP", "value": 17, "doc": "x, y, text + textLength (the MIME type), pData + dataLength: the data was dropped here. The app gets the on-drop action as for any node."}
+    ]},
+    {"kind": "enum", "name": "RfEditCommand", "type": "int32_t", "doc": "An edit command (RF_WIDGET_EVENT_COMMAND).", "values": [
+      {"name": "RF_EDIT_COMMAND_COPY", "value": 0, "doc": ""},
+      {"name": "RF_EDIT_COMMAND_CUT", "value": 1, "doc": ""},
+      {"name": "RF_EDIT_COMMAND_PASTE", "value": 2, "doc": ""},
+      {"name": "RF_EDIT_COMMAND_SELECT_ALL", "value": 3, "doc": ""},
+      {"name": "RF_EDIT_COMMAND_UNDO", "value": 4, "doc": ""},
+      {"name": "RF_EDIT_COMMAND_REDO", "value": 5, "doc": ""}
     ]},
     {"kind": "struct", "name": "RfWidgetEvent", "sType": "RF_STRUCTURE_TYPE_WIDGET_EVENT", "doc": "One event for a native widget. Positions are local: logical pixels from the top left of the content box. Fields not used by the type are 0.", "fields": [
       {"name": "sType", "type": "RfStructureType", "array": null, "len": null, "nullable": false, "doc": ""},
@@ -424,7 +438,10 @@
       {"name": "text", "type": "const char*", "array": null, "len": null, "nullable": false, "doc": "UTF-8, valid during the callback."},
       {"name": "textLength", "type": "size_t", "array": null, "len": null, "nullable": false, "doc": ""},
       {"name": "time", "type": "double", "array": null, "len": null, "nullable": false, "doc": "Seconds on the UI clock."},
-      {"name": "accessId", "type": "uint64_t", "array": null, "len": null, "nullable": false, "doc": "The id given to rfAccessBegin."}
+      {"name": "accessId", "type": "uint64_t", "array": null, "len": null, "nullable": false, "doc": "The id given to rfAccessBegin."},
+      {"name": "command", "type": "RfEditCommand", "array": null, "len": null, "nullable": false, "doc": "RF_WIDGET_EVENT_COMMAND: the command."},
+      {"name": "pData", "type": "const uint8_t*", "array": null, "len": "dataLength", "nullable": true, "doc": "RF_WIDGET_EVENT_DROP: the dropped bytes, valid during the callback."},
+      {"name": "dataLength", "type": "size_t", "array": null, "len": null, "nullable": false, "doc": ""}
     ]},
     {"kind": "struct", "name": "RfWidgetState", "sType": "RF_STRUCTURE_TYPE_WIDGET_STATE", "doc": "What a native widget can ask about its node.", "fields": [
       {"name": "sType", "type": "RfStructureType", "array": null, "len": null, "nullable": false, "doc": ""},
@@ -439,7 +456,9 @@
       {"name": "color", "type": "uint32_t", "array": null, "len": null, "nullable": false, "doc": "Computed CSS color (straight alpha 0xAARRGGBB)."},
       {"name": "fontSize", "type": "float", "array": null, "len": null, "nullable": false, "doc": "Computed font-size."},
       {"name": "bold", "type": "RfBool32", "array": null, "len": null, "nullable": false, "doc": "Computed font-weight is bold."},
-      {"name": "monospace", "type": "RfBool32", "array": null, "len": null, "nullable": false, "doc": "Computed font-family is monospace."}
+      {"name": "monospace", "type": "RfBool32", "array": null, "len": null, "nullable": false, "doc": "Computed font-family is monospace."},
+      {"name": "focusVisible", "type": "RfBool32", "array": null, "len": null, "nullable": false, "doc": "The focus is on the node and it shows (CSS :focus-visible): it came from the keyboard or from code, not from a press. rfWidgetPaintFocusRing draws the ring by this."},
+      {"name": "disabled", "type": "RfBool32", "array": null, "len": null, "nullable": false, "doc": "The node is disabled or inert, or below such a node. The engine gives such a widget no input; CSS dims it (:disabled). For paint: leave out what only a live widget shows."}
     ]},
     {"kind": "struct", "name": "RfTextStyle", "sType": "RF_STRUCTURE_TYPE_TEXT_STYLE", "doc": "How to draw or measure text in a native widget. Start from the RfWidgetState values.", "fields": [
       {"name": "sType", "type": "RfStructureType", "array": null, "len": null, "nullable": false, "doc": ""},
@@ -549,6 +568,29 @@
       {"name": "pNext", "type": "const void*", "array": null, "len": null, "nullable": false, "doc": ""},
       {"name": "inspect", "type": "RfWidgetInspectFn", "array": null, "len": null, "nullable": true, "doc": "NULL: the parts are the accessibility nodes."},
       {"name": "setRegion", "type": "RfWidgetSetRegionFn", "array": null, "len": null, "nullable": true, "doc": "NULL: no property can be changed (except values of accessibility nodes)."}
+    ]},
+    {"kind": "enum", "name": "RfWidgetSelectKind", "type": "int32_t", "doc": "What a native widget offers the user to select and copy (RfNativeWidgetSelectInfo). The engine does the rest for every widget: it reads user-select, starts the selection on a press, paints it and copies it.", "values": [
+      {"name": "RF_WIDGET_SELECT_NONE", "value": 0, "doc": "Nothing can be selected."},
+      {"name": "RF_WIDGET_SELECT_WHOLE", "value": 1, "doc": "The widget is selected as a whole, like an image in text (a formula, a chip). user-select on the node or above it decides whether the user may select it: a press or a drag over the text around it selects it, the engine paints the selection behind the widget's drawing, and Ctrl+C, the edit menu and Select All use the copy callback."},
+      {"name": "RF_WIDGET_SELECT_OWN", "value": 2, "doc": "The widget keeps a selection of its own, like a text field (an editor, a grid of cells). user-select does not apply. The copy callback gives the selected part: for Ctrl+C when the widget does not use RF_WIDGET_EVENT_COMMAND, for the edit menu and for the primary selection on Linux."}
+    ]},
+    {"kind": "struct", "name": "RfClipboardContent", "sType": "RF_STRUCTURE_TYPE_CLIPBOARD_CONTENT", "doc": "What a native widget gives the clipboard (rfWidgetSetClipboard).", "fields": [
+      {"name": "sType", "type": "RfStructureType", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "pNext", "type": "const void*", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "text", "type": "const char*", "array": null, "len": null, "nullable": false, "doc": "The plain text (UTF-8)."},
+      {"name": "textLength", "type": "size_t", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "html", "type": "const char*", "array": null, "len": null, "nullable": true, "doc": "A richer form as HTML (text/html next to the text), or NULL."},
+      {"name": "htmlLength", "type": "size_t", "array": null, "len": null, "nullable": false, "doc": ""}
+    ]},
+    {"kind": "callback", "name": "RfWidgetCopyFn", "returns": "RfBool32", "returnsNullable": false, "thread": "owner", "reenter": "limited", "doc": "Give the content for the clipboard with rfWidgetSetClipboard: the whole widget for RF_WIDGET_SELECT_WHOLE, the selected part for RF_WIDGET_SELECT_OWN. Return 0 when there is nothing to copy. The widget may only read here.", "params": [
+      {"name": "instance", "type": "void*", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "widget", "type": "RfWidget", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""}
+    ]},
+    {"kind": "struct", "name": "RfNativeWidgetSelectInfo", "sType": "RF_STRUCTURE_TYPE_NATIVE_WIDGET_SELECT_INFO", "doc": "Chain it to RfNativeWidgetInfo.pNext to say what the widget offers for selection and copy. Without it nothing of the widget can be selected.", "fields": [
+      {"name": "sType", "type": "RfStructureType", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "pNext", "type": "const void*", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "kind", "type": "RfWidgetSelectKind", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "copy", "type": "RfWidgetCopyFn", "array": null, "len": null, "nullable": true, "doc": "NULL: nothing is copied."}
     ]},
     {"kind": "flags", "name": "RfRegionStateFlags", "type": "uint32_t", "doc": "The states of a part (rfInspectSetState).", "values": [
       {"name": "RF_REGION_STATE_SELECTED_BIT", "value": 1, "doc": ""},
@@ -752,8 +794,22 @@
       {"name": "widget", "type": "RfWidget", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
       {"name": "pSpace", "type": "const RfChildSpace*", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""}
     ]},
-    {"kind": "function", "name": "rfWidgetFocus", "returns": "RfResult", "returnsNullable": false, "thread": "owner", "read": false, "empty": false, "async": null, "feature": null, "doc": "Take the keyboard focus.", "params": [
+    {"kind": "function", "name": "rfWidgetFocus", "returns": "RfResult", "returnsNullable": false, "thread": "owner", "read": false, "empty": false, "async": null, "feature": null, "doc": "Take the keyboard focus. Not needed for a press: the engine gives the focus to a widget that Tab stops at (focusable, or an on-click or on-key handler) before the widget gets the press. Refused for a widget that takes no input (disabled, inert, outside the open modal).", "params": [
       {"name": "widget", "type": "RfWidget", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfWidgetSetClipboard", "returns": "RfResult", "returnsNullable": false, "thread": "owner", "read": false, "empty": false, "async": null, "feature": null, "doc": "Give content to the clipboard. In the copy callback (RfWidgetCopyFn): this is what the widget gives. In an event (RF_WIDGET_EVENT_COMMAND with copy or cut): the host puts it on the clipboard after the event; nothing happens when the app serves the clipboard keys itself (rfSetClipboardKeys off). The texts are copied.", "params": [
+      {"name": "widget", "type": "RfWidget", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "pContent", "type": "const RfClipboardContent*", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfWidgetRequestPaste", "returns": "RfResult", "returnsNullable": false, "thread": "owner", "read": false, "empty": false, "async": null, "feature": null, "doc": "Ask for the text of the clipboard (RF_WIDGET_EVENT_COMMAND with paste): it comes as RF_WIDGET_EVENT_TEXT while the widget has the focus. Nothing happens when the app serves the clipboard keys itself.", "params": [
+      {"name": "widget", "type": "RfWidget", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfWidgetPaintFocusRing", "returns": "RfResult", "returnsNullable": false, "thread": "owner", "read": false, "empty": false, "async": null, "feature": null, "doc": "In paint: draw the focus ring around a part of the widget (the active cell, the focused key) when the focus shows (RfWidgetState.focusVisible); else nothing is drawn. The ring is the skin's: the color --focus-ring (else --accent), the width --focus-ring-width (else 2). For a ring around the whole node use CSS (:focus-visible). The engine paints the widget again when it gets or loses the focus.", "params": [
+      {"name": "widget", "type": "RfWidget", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "painter", "type": "RfPainter", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "pRect", "type": "const RfRect*", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": "Local coordinates."},
+      {"name": "radius", "type": "float", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "pDrawn", "type": "RfBool32*", "dir": "out", "len": null, "optional": true, "nullable": false, "life": null, "destroy": null, "doc": "1 when the ring was drawn."}
     ]},
     {"kind": "function", "name": "rfWidgetEmit", "returns": "RfResult", "returnsNullable": false, "thread": "owner", "read": false, "empty": false, "async": null, "feature": null, "doc": "Send an action to the app: rfNextAction returns it with RF_ACTION_EMIT, this name and payload.", "params": [
       {"name": "widget", "type": "RfWidget", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},

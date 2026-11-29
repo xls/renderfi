@@ -110,6 +110,8 @@ public enum StructureType: Int32 {
     case nodeGraphViewInfo = 56
     case nodeGraphView = 57
     case nodeGraphPointInfo = 58
+    case nativeWidgetSelectInfo = 59
+    case clipboardContent = 60
     /// The C value, for the C functions.
     public var c: RfStructureType { RfStructureType(rawValue: .init(truncatingIfNeeded: rawValue)) }
     /// The Swift value of a C value; nil for a value this version does not know.
@@ -501,10 +503,46 @@ public enum WidgetEventType: Int32 {
     case frame = 12
     /// accessId, text + textLength (the action name): an accessibility action on a part of the widget
     case accessAction = 13
+    /// command: an edit command (copy, cut, paste, select all, undo, redo). The engine maps the edit keys of the platform for every widget (Ctrl+C, Cmd+C, Ctrl+Insert ...), and the edit menu and screen readers send the same event: do not map these keys yourself. Copy and cut give the content with rfWidgetSetClipboard, paste asks with rfWidgetRequestPaste. Return true when the command was used; else a key comes as RF_WIDGET_EVENT_KEY_DOWN after it, and for copy the engine asks the copy callback of RfNativeWidgetSelectInfo.
+    case command = 14
+    /// x, y: a drag from outside the window is over the widget and the node takes it (on-drop, drop-accept). Sent for every move, until RF_WIDGET_EVENT_DROP_LEAVE or RF_WIDGET_EVENT_DROP: show where a drop would land.
+    case dropOver = 15
+    /// The drag left, or the node no longer takes it.
+    case dropLeave = 16
+    /// x, y, text + textLength (the MIME type), pData + dataLength: the data was dropped here. The app gets the on-drop action as for any node.
+    case drop = 17
     /// The C value, for the C functions.
     public var c: RfWidgetEventType { RfWidgetEventType(rawValue: .init(truncatingIfNeeded: rawValue)) }
     /// The Swift value of a C value; nil for a value this version does not know.
     public init?(_ c: RfWidgetEventType) { self.init(rawValue: Int32(truncatingIfNeeded: c.rawValue)) }
+}
+
+/// An edit command (RF_WIDGET_EVENT_COMMAND).
+public enum EditCommand: Int32 {
+    case copy = 0
+    case cut = 1
+    case paste = 2
+    case selectAll = 3
+    case undo = 4
+    case redo = 5
+    /// The C value, for the C functions.
+    public var c: RfEditCommand { RfEditCommand(rawValue: .init(truncatingIfNeeded: rawValue)) }
+    /// The Swift value of a C value; nil for a value this version does not know.
+    public init?(_ c: RfEditCommand) { self.init(rawValue: Int32(truncatingIfNeeded: c.rawValue)) }
+}
+
+/// What a native widget offers the user to select and copy (RfNativeWidgetSelectInfo). The engine does the rest for every widget: it reads user-select, starts the selection on a press, paints it and copies it.
+public enum WidgetSelectKind: Int32 {
+    /// Nothing can be selected.
+    case none = 0
+    /// The widget is selected as a whole, like an image in text (a formula, a chip). user-select on the node or above it decides whether the user may select it: a press or a drag over the text around it selects it, the engine paints the selection behind the widget's drawing, and Ctrl+C, the edit menu and Select All use the copy callback.
+    case whole = 1
+    /// The widget keeps a selection of its own, like a text field (an editor, a grid of cells). user-select does not apply. The copy callback gives the selected part: for Ctrl+C when the widget does not use RF_WIDGET_EVENT_COMMAND, for the edit menu and for the primary selection on Linux.
+    case own = 2
+    /// The C value, for the C functions.
+    public var c: RfWidgetSelectKind { RfWidgetSelectKind(rawValue: .init(truncatingIfNeeded: rawValue)) }
+    /// The Swift value of a C value; nil for a value this version does not know.
+    public init?(_ c: RfWidgetSelectKind) { self.init(rawValue: Int32(truncatingIfNeeded: c.rawValue)) }
 }
 
 /// The states of a part (rfInspectSetState).
@@ -1614,6 +1652,21 @@ public struct TextStyle {
         self.fontSize = fontSize
         self.bold = bold
         self.monospace = monospace
+    }
+}
+
+/// What a native widget gives the clipboard (rfWidgetSetClipboard). (the Swift form of RfClipboardContent: sType is set by the functions that take it)
+public struct ClipboardContent {
+    public var pNext: UnsafeRawPointer?
+    /// The plain text (UTF-8).
+    public var text: String
+    /// A richer form as HTML (text/html next to the text), or NULL.
+    public var html: String?
+
+    public init(pNext: UnsafeRawPointer? = nil, text: String = "", html: String? = nil) {
+        self.pNext = pNext
+        self.text = text
+        self.html = html
     }
 }
 

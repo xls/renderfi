@@ -315,6 +315,19 @@ fn scroll_of(scroll: &std::collections::HashMap<NodeId, (f32, f32)>, id: NodeId)
     scroll.get(&id).copied().unwrap_or((0.0, 0.0))
 }
 
+/// What is behind selected content: the background of `::selection`, else
+/// `color` at 30%.
+fn selection_fill_of(own: u32, color: u32, op: f32) -> Fill {
+    if own >> 24 != 0 { Fill::Solid(with_opacity(own, op)) } else { Fill::Solid(with_opacity(color, 0.3 * op)) }
+}
+
+/// What is behind the selected part of a node with this text style (text
+/// nodes, and native widgets that take part in the text selection).
+pub(crate) fn selection_fill(text: &rf_core::style::TextStyle, op: f32) -> Fill {
+    let own = if text.rare != 0 { text.rare().selection_background } else { 0 };
+    selection_fill_of(own, text.color, op)
+}
+
 /// Paint the text of a text node whose content box starts at (cx, cy) on
 /// screen; for the edited field also the selection, composition and caret.
 /// `moving`: the text is drawn off the pixel grid (see `FrameState::text_render`).
@@ -325,10 +338,7 @@ pub(crate) fn paint_text(frame: &FrameState, dl: &mut DisplayList, l: &NodeLayou
     let op = if l.placeholder && !own_placeholder { op * 0.45 } else { op };
     // what is behind selected text (::selection), else the text color at 30%
     let rare = if l.style.text.rare != 0 { l.style.text.rare() } else { Default::default() };
-    let selection = |color: u32| {
-        let own = rare.selection_background;
-        if own >> 24 != 0 { Fill::Solid(with_opacity(own, op)) } else { Fill::Solid(with_opacity(color, 0.3 * op)) }
-    };
+    let selection = |color: u32| selection_fill_of(rare.selection_background, color, op);
     // the color of selected text (::selection { color }), when it has one
     let selected_color = (rare.selection_color >> 24 != 0).then(|| with_opacity(rare.selection_color, op));
     let render = |color: u32| frame.text_render(&l.style.text, color, moving);

@@ -23,7 +23,7 @@ pub fn ui() -> Ui {
 pub const PAGE: &str = r##"
 <box class="page">
   <style>
-    .page { flex-direction: column; gap: 10; padding: 16; background-color: #ffffff; color: #1a1a1a; font-size: 18 }
+    .page { flex-direction: column; gap: 10; padding: 16; background-color: #ffffff; color: #1a1a1a; font-size: 18; user-select: text }
     .note { font-size: 14 }
     .note math { font-size: 15; color: #0b57d0 }
   </style>
@@ -51,11 +51,14 @@ pub fn set_radius_formula(ui: &mut Ui, tex: &str) -> String {
 // endregion
 
 // region: copy
-/// Ctrl+C in the app: a formula the user pressed on is selected as a whole
-/// and comes first, then the selection of a text field. The app puts the
-/// text (the TeX source) and the HTML (MathML) on its clipboard.
+/// The formulas of this page can be selected: `user-select: text` on the
+/// page opts in (the HTML preset sets it on `:root`). A press selects a
+/// formula as a whole, a drag selects it with the text around it. Ctrl+C
+/// copies by itself. An app that serves the clipboard itself asks for the
+/// selection: a formula alone gives its source as text (TeX) and MathML
+/// as HTML.
 pub fn copy(ui: &mut Ui) -> Option<Clip> {
-    rf_math::copy_selection(ui).or_else(|| ui.copy_selection())
+    ui.copy_selection()
 }
 // endregion
 

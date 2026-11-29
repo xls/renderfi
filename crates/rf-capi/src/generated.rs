@@ -179,6 +179,8 @@ pub const RF_STRUCTURE_TYPE_SCRIPT_DIAGNOSTIC: RfStructureType = 55;
 pub const RF_STRUCTURE_TYPE_NODE_GRAPH_VIEW_INFO: RfStructureType = 56;
 pub const RF_STRUCTURE_TYPE_NODE_GRAPH_VIEW: RfStructureType = 57;
 pub const RF_STRUCTURE_TYPE_NODE_GRAPH_POINT_INFO: RfStructureType = 58;
+pub const RF_STRUCTURE_TYPE_NATIVE_WIDGET_SELECT_INFO: RfStructureType = 59;
+pub const RF_STRUCTURE_TYPE_CLIPBOARD_CONTENT: RfStructureType = 60;
 
 /// Kind of an RfInputEvent.
 pub type RfInputType = i32;
@@ -736,6 +738,23 @@ pub const RF_WIDGET_EVENT_FOCUS_OUT: RfWidgetEventType = 11;
 pub const RF_WIDGET_EVENT_FRAME: RfWidgetEventType = 12;
 /// accessId, text + textLength (the action name): an accessibility action on a part of the widget
 pub const RF_WIDGET_EVENT_ACCESS_ACTION: RfWidgetEventType = 13;
+/// command: an edit command (copy, cut, paste, select all, undo, redo). The engine maps the edit keys of the platform for every widget (Ctrl+C, Cmd+C, Ctrl+Insert ...), and the edit menu and screen readers send the same event: do not map these keys yourself. Copy and cut give the content with rfWidgetSetClipboard, paste asks with rfWidgetRequestPaste. Return true when the command was used; else a key comes as RF_WIDGET_EVENT_KEY_DOWN after it, and for copy the engine asks the copy callback of RfNativeWidgetSelectInfo.
+pub const RF_WIDGET_EVENT_COMMAND: RfWidgetEventType = 14;
+/// x, y: a drag from outside the window is over the widget and the node takes it (on-drop, drop-accept). Sent for every move, until RF_WIDGET_EVENT_DROP_LEAVE or RF_WIDGET_EVENT_DROP: show where a drop would land.
+pub const RF_WIDGET_EVENT_DROP_OVER: RfWidgetEventType = 15;
+/// The drag left, or the node no longer takes it.
+pub const RF_WIDGET_EVENT_DROP_LEAVE: RfWidgetEventType = 16;
+/// x, y, text + textLength (the MIME type), pData + dataLength: the data was dropped here. The app gets the on-drop action as for any node.
+pub const RF_WIDGET_EVENT_DROP: RfWidgetEventType = 17;
+
+/// An edit command (RF_WIDGET_EVENT_COMMAND).
+pub type RfEditCommand = i32;
+pub const RF_EDIT_COMMAND_COPY: RfEditCommand = 0;
+pub const RF_EDIT_COMMAND_CUT: RfEditCommand = 1;
+pub const RF_EDIT_COMMAND_PASTE: RfEditCommand = 2;
+pub const RF_EDIT_COMMAND_SELECT_ALL: RfEditCommand = 3;
+pub const RF_EDIT_COMMAND_UNDO: RfEditCommand = 4;
+pub const RF_EDIT_COMMAND_REDO: RfEditCommand = 5;
 
 /// One event for a native widget. Positions are local: logical pixels from the top left of the content box. Fields not used by the type are 0.
 #[repr(C)]
@@ -763,6 +782,11 @@ pub struct RfWidgetEvent {
     pub time: f64,
     /// The id given to rfAccessBegin.
     pub accessId: u64,
+    /// RF_WIDGET_EVENT_COMMAND: the command.
+    pub command: RfEditCommand,
+    /// RF_WIDGET_EVENT_DROP: the dropped bytes, valid during the callback.
+    pub pData: *const u8,
+    pub dataLength: usize,
 }
 
 /// What a native widget can ask about its node.
@@ -791,6 +815,10 @@ pub struct RfWidgetState {
     pub bold: RfBool32,
     /// Computed font-family is monospace.
     pub monospace: RfBool32,
+    /// The focus is on the node and it shows (CSS :focus-visible): it came from the keyboard or from code, not from a press. rfWidgetPaintFocusRing draws the ring by this.
+    pub focusVisible: RfBool32,
+    /// The node is disabled or inert, or below such a node. The engine gives such a widget no input; CSS dims it (:disabled). For paint: leave out what only a live widget shows.
+    pub disabled: RfBool32,
 }
 
 /// How to draw or measure text in a native widget. Start from the RfWidgetState values.
@@ -903,6 +931,43 @@ pub struct RfNativeWidgetInspectInfo {
     pub inspect: RfWidgetInspectFn,
     /// NULL: no property can be changed (except values of accessibility nodes).
     pub setRegion: RfWidgetSetRegionFn,
+}
+
+/// What a native widget offers the user to select and copy (RfNativeWidgetSelectInfo). The engine does the rest for every widget: it reads user-select, starts the selection on a press, paints it and copies it.
+pub type RfWidgetSelectKind = i32;
+/// Nothing can be selected.
+pub const RF_WIDGET_SELECT_NONE: RfWidgetSelectKind = 0;
+/// The widget is selected as a whole, like an image in text (a formula, a chip). user-select on the node or above it decides whether the user may select it: a press or a drag over the text around it selects it, the engine paints the selection behind the widget's drawing, and Ctrl+C, the edit menu and Select All use the copy callback.
+pub const RF_WIDGET_SELECT_WHOLE: RfWidgetSelectKind = 1;
+/// The widget keeps a selection of its own, like a text field (an editor, a grid of cells). user-select does not apply. The copy callback gives the selected part: for Ctrl+C when the widget does not use RF_WIDGET_EVENT_COMMAND, for the edit menu and for the primary selection on Linux.
+pub const RF_WIDGET_SELECT_OWN: RfWidgetSelectKind = 2;
+
+/// What a native widget gives the clipboard (rfWidgetSetClipboard).
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct RfClipboardContent {
+    pub sType: RfStructureType,
+    pub pNext: *const c_void,
+    /// The plain text (UTF-8).
+    pub text: *const c_char,
+    pub textLength: usize,
+    /// A richer form as HTML (text/html next to the text), or NULL.
+    pub html: *const c_char,
+    pub htmlLength: usize,
+}
+
+/// Give the content for the clipboard with rfWidgetSetClipboard: the whole widget for RF_WIDGET_SELECT_WHOLE, the selected part for RF_WIDGET_SELECT_OWN. Return 0 when there is nothing to copy. The widget may only read here. [thread: owner, reenter: limited]
+pub type RfWidgetCopyFn = Option<unsafe extern "C" fn(*mut c_void, RfWidget) -> RfBool32>;
+
+/// Chain it to RfNativeWidgetInfo.pNext to say what the widget offers for selection and copy. Without it nothing of the widget can be selected.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct RfNativeWidgetSelectInfo {
+    pub sType: RfStructureType,
+    pub pNext: *const c_void,
+    pub kind: RfWidgetSelectKind,
+    /// NULL: nothing is copied.
+    pub copy: RfWidgetCopyFn,
 }
 
 /// The states of a part (rfInspectSetState).
@@ -2916,6 +2981,9 @@ pub type PFN_rfWidgetRequestTickAt = unsafe extern "C" fn(RfWidget, f64) -> RfRe
 pub type PFN_rfWidgetMoveChild = unsafe extern "C" fn(RfWidget, u32, *const RfChildPlacement) -> RfResult;
 pub type PFN_rfWidgetSetChildSpace = unsafe extern "C" fn(RfWidget, *const RfChildSpace) -> RfResult;
 pub type PFN_rfWidgetFocus = unsafe extern "C" fn(RfWidget) -> RfResult;
+pub type PFN_rfWidgetSetClipboard = unsafe extern "C" fn(RfWidget, *const RfClipboardContent) -> RfResult;
+pub type PFN_rfWidgetRequestPaste = unsafe extern "C" fn(RfWidget) -> RfResult;
+pub type PFN_rfWidgetPaintFocusRing = unsafe extern "C" fn(RfWidget, RfPainter, *const RfRect, f32, *mut RfBool32) -> RfResult;
 pub type PFN_rfWidgetEmit = unsafe extern "C" fn(RfWidget, *const c_char, usize, *const RfValue) -> RfResult;
 pub type PFN_rfWidgetSetProperty = unsafe extern "C" fn(RfWidget, RfAtom, *const RfValue) -> RfResult;
 pub type PFN_rfWidgetSetImeArea = unsafe extern "C" fn(RfWidget, *const RfRect) -> RfResult;
@@ -3910,6 +3978,9 @@ macro_rules! rf_check_signatures {
         const _: $crate::generated::PFN_rfWidgetMoveChild = rfWidgetMoveChild;
         const _: $crate::generated::PFN_rfWidgetSetChildSpace = rfWidgetSetChildSpace;
         const _: $crate::generated::PFN_rfWidgetFocus = rfWidgetFocus;
+        const _: $crate::generated::PFN_rfWidgetSetClipboard = rfWidgetSetClipboard;
+        const _: $crate::generated::PFN_rfWidgetRequestPaste = rfWidgetRequestPaste;
+        const _: $crate::generated::PFN_rfWidgetPaintFocusRing = rfWidgetPaintFocusRing;
         const _: $crate::generated::PFN_rfWidgetEmit = rfWidgetEmit;
         const _: $crate::generated::PFN_rfWidgetSetProperty = rfWidgetSetProperty;
         const _: $crate::generated::PFN_rfWidgetSetImeArea = rfWidgetSetImeArea;
@@ -4503,12 +4574,15 @@ macro_rules! rf_proc_table {
             ("rfWidgetMeasureChild", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfWidgetMeasureChild, unsafe extern "C" fn()>(rfWidgetMeasureChild) })),
             ("rfWidgetMeasureText", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfWidgetMeasureText, unsafe extern "C" fn()>(rfWidgetMeasureText) })),
             ("rfWidgetMoveChild", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfWidgetMoveChild, unsafe extern "C" fn()>(rfWidgetMoveChild) })),
+            ("rfWidgetPaintFocusRing", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfWidgetPaintFocusRing, unsafe extern "C" fn()>(rfWidgetPaintFocusRing) })),
             ("rfWidgetRequestFrame", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfWidgetRequestFrame, unsafe extern "C" fn()>(rfWidgetRequestFrame) })),
             ("rfWidgetRequestLayout", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfWidgetRequestLayout, unsafe extern "C" fn()>(rfWidgetRequestLayout) })),
+            ("rfWidgetRequestPaste", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfWidgetRequestPaste, unsafe extern "C" fn()>(rfWidgetRequestPaste) })),
             ("rfWidgetRequestRepaint", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfWidgetRequestRepaint, unsafe extern "C" fn()>(rfWidgetRequestRepaint) })),
             ("rfWidgetRequestTick", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfWidgetRequestTick, unsafe extern "C" fn()>(rfWidgetRequestTick) })),
             ("rfWidgetRequestTickAt", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfWidgetRequestTickAt, unsafe extern "C" fn()>(rfWidgetRequestTickAt) })),
             ("rfWidgetSetChildSpace", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfWidgetSetChildSpace, unsafe extern "C" fn()>(rfWidgetSetChildSpace) })),
+            ("rfWidgetSetClipboard", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfWidgetSetClipboard, unsafe extern "C" fn()>(rfWidgetSetClipboard) })),
             ("rfWidgetSetImeArea", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfWidgetSetImeArea, unsafe extern "C" fn()>(rfWidgetSetImeArea) })),
             ("rfWidgetSetProperty", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfWidgetSetProperty, unsafe extern "C" fn()>(rfWidgetSetProperty) })),
             ("rfWidgetSetRegionError", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfWidgetSetRegionError, unsafe extern "C" fn()>(rfWidgetSetRegionError) })),
@@ -4540,6 +4614,9 @@ pub const FUNCTIONS: &[(&str, &str)] = &[
     ("rfWidgetMoveChild", "owner"),
     ("rfWidgetSetChildSpace", "owner"),
     ("rfWidgetFocus", "owner"),
+    ("rfWidgetSetClipboard", "owner"),
+    ("rfWidgetRequestPaste", "owner"),
+    ("rfWidgetPaintFocusRing", "owner"),
     ("rfWidgetEmit", "owner"),
     ("rfWidgetSetProperty", "owner"),
     ("rfWidgetSetImeArea", "owner"),
@@ -4951,7 +5028,7 @@ const _: () = {
     assert!(offset_of!(RfTypeCreateInfo, defaultCount) == 88);
     assert!(offset_of!(RfTypeCreateInfo, pEvents) == 96);
     assert!(offset_of!(RfTypeCreateInfo, eventCount) == 104);
-    assert!(size_of::<RfWidgetEvent>() == 88 && align_of::<RfWidgetEvent>() == 8);
+    assert!(size_of::<RfWidgetEvent>() == 112 && align_of::<RfWidgetEvent>() == 8);
     assert!(offset_of!(RfWidgetEvent, sType) == 0);
     assert!(offset_of!(RfWidgetEvent, pNext) == 8);
     assert!(offset_of!(RfWidgetEvent, r#type) == 16);
@@ -4968,7 +5045,10 @@ const _: () = {
     assert!(offset_of!(RfWidgetEvent, textLength) == 64);
     assert!(offset_of!(RfWidgetEvent, time) == 72);
     assert!(offset_of!(RfWidgetEvent, accessId) == 80);
-    assert!(size_of::<RfWidgetState>() == 80 && align_of::<RfWidgetState>() == 8);
+    assert!(offset_of!(RfWidgetEvent, command) == 88);
+    assert!(offset_of!(RfWidgetEvent, pData) == 96);
+    assert!(offset_of!(RfWidgetEvent, dataLength) == 104);
+    assert!(size_of::<RfWidgetState>() == 88 && align_of::<RfWidgetState>() == 8);
     assert!(offset_of!(RfWidgetState, sType) == 0);
     assert!(offset_of!(RfWidgetState, pNext) == 8);
     assert!(offset_of!(RfWidgetState, context) == 16);
@@ -4982,6 +5062,8 @@ const _: () = {
     assert!(offset_of!(RfWidgetState, fontSize) == 64);
     assert!(offset_of!(RfWidgetState, bold) == 68);
     assert!(offset_of!(RfWidgetState, monospace) == 72);
+    assert!(offset_of!(RfWidgetState, focusVisible) == 76);
+    assert!(offset_of!(RfWidgetState, disabled) == 80);
     assert!(size_of::<RfTextStyle>() == 32 && align_of::<RfTextStyle>() == 8);
     assert!(offset_of!(RfTextStyle, sType) == 0);
     assert!(offset_of!(RfTextStyle, pNext) == 8);
@@ -5023,6 +5105,18 @@ const _: () = {
     assert!(offset_of!(RfNativeWidgetInspectInfo, pNext) == 8);
     assert!(offset_of!(RfNativeWidgetInspectInfo, inspect) == 16);
     assert!(offset_of!(RfNativeWidgetInspectInfo, setRegion) == 24);
+    assert!(size_of::<RfClipboardContent>() == 48 && align_of::<RfClipboardContent>() == 8);
+    assert!(offset_of!(RfClipboardContent, sType) == 0);
+    assert!(offset_of!(RfClipboardContent, pNext) == 8);
+    assert!(offset_of!(RfClipboardContent, text) == 16);
+    assert!(offset_of!(RfClipboardContent, textLength) == 24);
+    assert!(offset_of!(RfClipboardContent, html) == 32);
+    assert!(offset_of!(RfClipboardContent, htmlLength) == 40);
+    assert!(size_of::<RfNativeWidgetSelectInfo>() == 32 && align_of::<RfNativeWidgetSelectInfo>() == 8);
+    assert!(offset_of!(RfNativeWidgetSelectInfo, sType) == 0);
+    assert!(offset_of!(RfNativeWidgetSelectInfo, pNext) == 8);
+    assert!(offset_of!(RfNativeWidgetSelectInfo, kind) == 16);
+    assert!(offset_of!(RfNativeWidgetSelectInfo, copy) == 24);
     assert!(size_of::<RfRow>() == 32 && align_of::<RfRow>() == 8);
     assert!(offset_of!(RfRow, key) == 0);
     assert!(offset_of!(RfRow, keyLength) == 8);
