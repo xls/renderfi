@@ -134,6 +134,8 @@ pub const VARS: &[Var] = &[
     var(Library, "RF_CPU_CACHE_MB", Number, "96", SET, "The most megabytes of clip masks that the CPU renderer keeps from one frame for the next."),
     var(Library, "RF_CPU_THREADS", Number, "one per CPU core", "`Renderer::with_options` (`cpu_threads`)", "The threads of the CPU renderer when the app asks for the default. `1` renders on the calling thread."),
     var(Library, "RF_FRAME_CLOCK", Choice(&["timer", "early", "off"]), "the display's frame events", SET, "`timer`: a timer at the refresh rate in place of the display's events. `early`: frames start at the display's frame, never later. `off`: no pacing."),
+    var(Library, "RF_LANG", Text, "the system's", "`Ui::set_locale` (`language`)", "The languages of the UI as if the system had them, best liked first: `de-AT,en`. The UI shows the language table that matches best."),
+    var(Library, "RF_LOCALE", Text, "the system's regional format", "`Ui::set_locale` (`format`)", "The locale of numbers and dates as if it were the system's regional format: `de-AT`."),
     var(Library, "RF_MAX_FPS", Number, "the display's rate", "`AppOptions::max_animation_fps`", "The most frames per second for animations (1 to 1000). Input still gets every display frame. On macOS it also caps the display's frame events."),
     var(Library, "RF_MODE", Choice(&["release", "debug", "editor"]), "debug in a debug build, else release", "`Ui::set_mode`", "The mode the UI starts in. Debug mode turns the developer tools on."),
     var(Library, "RF_PLATFORM", Choice(&["auto", "headless", "wayland", "x11", "macos", "windows", "ios", "web"]), "auto", "`Platform::headless`, `rf_app::run_on`", "The window system to use. `headless` opens no window: for tests and servers."),

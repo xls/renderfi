@@ -68,6 +68,9 @@ mod guide_forms;
 #[path = "../examples/guide_hello.rs"]
 mod guide_hello;
 #[allow(dead_code, unused)]
+#[path = "../examples/guide_intl.rs"]
+mod guide_intl;
+#[allow(dead_code, unused)]
 #[path = "../examples/guide_native.rs"]
 mod guide_native;
 #[allow(dead_code, unused)]
@@ -174,6 +177,10 @@ fn example_widgets() {
 #[test]
 fn example_composite() {
     guide_composite::main();
+}
+#[test]
+fn example_intl() {
+    guide_intl::main();
 }
 #[test]
 fn example_native() {

@@ -71,11 +71,12 @@ try {
         Invoke-CheckCrate "rf-image" "jpeg webp gif tiff bmp ico tga qoi psd hdr dds"
         Invoke-CheckCrate "rf-text" "bidi color-emoji system-fonts"
         Invoke-CheckCrate "rf-render" "cpu-renderer"
-        Invoke-CheckCrate "renderfi" "cpu-renderer default-fonts font-sans font-sans-bold font-mono bidi color-emoji system-fonts components sandbox html-preset inspect accessibility animations images jpeg"
+        Invoke-CheckCrate "renderfi" "cpu-renderer default-fonts font-sans font-sans-bold font-mono bidi color-emoji system-fonts components sandbox html-preset inspect accessibility animations images jpeg intl intl-locales"
+        Invoke-CheckCrate "rf-intl" "locales"
         Invoke-CheckCrate "rf-widgets" "basic tree-view data-grid property-grid dock pickers code-editor skins"
         Invoke-CheckCrate "rf-access" "bridge"
         Invoke-CheckCrate "rf-app" "cpu-renderer tools accessibility"
-        Invoke-CheckCrate "rf-capi" "cpu-renderer widgets code-editor node-graph lsp tools accessibility images font-sans store net router"
+        Invoke-CheckCrate "rf-capi" "cpu-renderer widgets code-editor node-graph lsp tools accessibility images font-sans store net router intl"
 
         # the presets of the guide
         Invoke-Check @("-p", "slim-builds")                          # core + basic widgets, no tools, no CPU renderer, PNG and JPEG

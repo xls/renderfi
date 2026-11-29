@@ -69,6 +69,8 @@ mod lang;
 mod image_cache;
 mod images;
 pub mod locale;
+mod locales;
+pub use locales::{LocaleChoice, LocaleInfo, negotiate_language, plural_form};
 mod markup;
 mod material;
 pub mod links;
@@ -169,6 +171,8 @@ pub const FEATURES: &[(&str, bool)] = &[
     ("inspect", cfg!(feature = "inspect")),
     ("accessibility", cfg!(feature = "accessibility")),
     ("animations", cfg!(feature = "animations")),
+    ("intl", cfg!(feature = "intl")),
+    ("intl-locales", cfg!(feature = "intl-locales")),
 ];
 
 /// True when this build of renderfi has the Cargo feature `name`.
