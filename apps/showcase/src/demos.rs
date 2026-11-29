@@ -65,7 +65,7 @@ const FILES: &str = "the image decoders and the files of the repository (the web
 /// Every demo, by group (the list shows them in this order).
 pub const DEMOS: &[Demo] = &[
     live("transitions/color", "Colours", "background-color, color and border-color"),
-    live("transitions/accordion", "Accordion", "height to and from auto"),
+    live("transitions/accordion", "Accordion", "height to and from auto, with a card, a chart and a form inside"),
     live("transitions/box", "Box properties", "padding, border-radius, border-width, opacity"),
     live("transitions/transform", "Transform", "translate, rotate and scale"),
     live("transitions/origin", "Transform origin", "the point a node turns around"),
