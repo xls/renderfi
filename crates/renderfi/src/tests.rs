@@ -2095,6 +2095,7 @@ fn canvas_draws_the_apps_drawing_clipped_without_relayout() {
 // ---- transform ---------------------------------------------------------------
 
 /// The `PushTransform` commands of the display list: (matrix, animating).
+/// (A node that draws nothing has none: give the nodes a background.)
 fn transforms(ui: &mut Ui) -> Vec<(rf_render::Transform, bool)> {
     let cmds = &ui.display_list().cmds;
     cmds.iter().filter_map(|c| if let rf_render::Cmd::PushTransform { transform, animating } = c { Some((*transform, *animating)) } else { None }).collect()
@@ -2184,7 +2185,7 @@ fn transform_origin_animates() {
     .unwrap();
     let root = ui.add(None, "box", "flex-direction: column; align-items: flex-start").unwrap();
     let mut make = |class: &str| {
-        let n = ui.add(Some(root), "box", "").unwrap();
+        let n = ui.add(Some(root), "box", "background-color: #808080").unwrap();
         ui.set(n, "class", class).unwrap();
         n
     };
@@ -2407,7 +2408,7 @@ fn transform_transitions_and_keyframes() {
     .unwrap();
     let root = ui.add(None, "box", "flex-direction: column; align-items: flex-start").unwrap();
     let mut make = |class: &str| {
-        let n = ui.add(Some(root), "box", "").unwrap();
+        let n = ui.add(Some(root), "box", "background-color: #808080").unwrap();
         ui.set(n, "class", class).unwrap();
         n
     };
@@ -2476,7 +2477,7 @@ fn unsupported_transforms_warn() {
     ui.set_stylesheet("t", ".a { transform: turn(1) } .b { transform: rotateX(45deg, 2) } .c { transform-origin: 1px 2px 3%; transform: scale(2) }").unwrap();
     let root = ui.add(None, "box", "").unwrap();
     for class in ["a", "b", "c"] {
-        let n = ui.add(Some(root), "box", "width: 10; height: 10").unwrap();
+        let n = ui.add(Some(root), "box", "width: 10; height: 10; background-color: #808080").unwrap();
         ui.set(n, "class", class).unwrap();
     }
     let skew = ui.add(Some(root), "box", "transform: skew(10px)").unwrap();

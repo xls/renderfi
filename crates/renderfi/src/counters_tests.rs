@@ -68,6 +68,44 @@ fn counters_nest_and_take_styles() {
     assert_eq!(befores(&ui, &[a, a1, a2, b]), ["1 ", "1.1 ", "b|01-02", "II"]);
 }
 
+/// The scope of a `counter-reset` as in CSS Lists 3 (and in Chrome and
+/// Firefox): the node, its children, and the nodes after it under the same
+/// parent. A sub list that is a sibling of the entries keeps its counter
+/// for the entry after it (2.3); a sub list inside a group with its entry,
+/// like an `<ol>` in its `<li>`, does not (3). The showcase's counters
+/// demo had the first form and showed 2.3 where it meant 3.
+#[test]
+fn a_reset_reaches_the_next_siblings_but_not_out_of_a_group() {
+    let css = ".toc { counter-reset: s } .sub { counter-reset: s } .e { counter-increment: s }
+               .e::before { content: counters(s, '.') }";
+    // entry, entry, sub (entry, entry), entry
+    let (mut ui, root) = page(css);
+    let toc = ui.add(Some(root), "box", "class: toc").unwrap();
+    let e1 = ui.add(Some(toc), "text", "class: e").unwrap();
+    let e2 = ui.add(Some(toc), "text", "class: e").unwrap();
+    let sub = ui.add(Some(toc), "box", "class: sub").unwrap();
+    let s1 = ui.add(Some(sub), "text", "class: e").unwrap();
+    let s2 = ui.add(Some(sub), "text", "class: e").unwrap();
+    let e3 = ui.add(Some(toc), "text", "class: e").unwrap();
+    ui.update(400.0, 300.0);
+    assert_eq!(befores(&ui, &[e1, e2, s1, s2, e3]), ["1", "2", "2.1", "2.2", "2.3"]);
+    // entry, group (entry, sub (entry, entry)), group (entry)
+    let (mut ui, root) = page(css);
+    let toc = ui.add(Some(root), "box", "class: toc").unwrap();
+    let e1 = ui.add(Some(toc), "text", "class: e").unwrap();
+    let g = ui.add(Some(toc), "box", "class: g").unwrap();
+    let e2 = ui.add(Some(g), "text", "class: e").unwrap();
+    let sub = ui.add(Some(g), "box", "class: sub").unwrap();
+    let s1 = ui.add(Some(sub), "text", "class: e").unwrap();
+    let s2 = ui.add(Some(sub), "text", "class: e").unwrap();
+    let g2 = ui.add(Some(toc), "box", "class: g").unwrap();
+    let e3 = ui.add(Some(g2), "text", "class: e").unwrap();
+    let sub2 = ui.add(Some(g2), "box", "class: sub").unwrap();
+    let s3 = ui.add(Some(sub2), "text", "class: e").unwrap();
+    ui.update(400.0, 300.0);
+    assert_eq!(befores(&ui, &[e1, e2, s1, s2, e3, s3]), ["1", "2", "2.1", "2.2", "3", "3.1"]);
+}
+
 #[test]
 fn counter_set_reversed_and_increment_on_the_generated_node() {
     let (mut ui, root) = page(
