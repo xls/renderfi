@@ -18,7 +18,9 @@ use rf_objc::{Id, NIL, Obj, class, msg, nsstring};
 use std::sync::Mutex;
 
 /// The shader libraries. The four UI ones are variants of one source
-/// (see the head of shaders/msl/ui.metal).
+/// (see the head of shaders/msl/ui.metal). `Mesh3dMaterial` has the pixel
+/// shader of 3D materials (made by rf-shadergen); its vertex shader is in
+/// `Mesh3d`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Library {
     Ui,
@@ -26,6 +28,7 @@ pub enum Library {
     UiEffects,
     UiLcd,
     Mesh3d,
+    Mesh3dMaterial,
 }
 
 #[cfg(not(rf_metallib))]
@@ -34,12 +37,14 @@ impl Library {
     fn source(self) -> (&'static str, &'static str) {
         const UI: &str = include_str!("../../../shaders/msl/ui.metal");
         const MESH3D: &str = include_str!("../../../shaders/msl/mesh3d.metal");
+        const MATERIAL: &str = include_str!("../../../shaders/msl/mesh3d.material.metal");
         match self {
             Library::Ui => ("", UI),
             Library::UiTransforms => ("#define TRANSFORMS 1\n", UI),
             Library::UiEffects => ("#define EFFECTS 1\n", UI),
             Library::UiLcd => ("#define LCD 1\n", UI),
             Library::Mesh3d => ("", MESH3D),
+            Library::Mesh3dMaterial => ("", MATERIAL),
         }
     }
 
@@ -72,6 +77,7 @@ impl Library {
             Library::UiEffects => include_bytes!("../../../shaders/msl/ui.effects.metallib"),
             Library::UiLcd => include_bytes!("../../../shaders/msl/ui.lcd.metallib"),
             Library::Mesh3d => include_bytes!("../../../shaders/msl/mesh3d.metallib"),
+            Library::Mesh3dMaterial => include_bytes!("../../../shaders/msl/mesh3d.material.metallib"),
         }
     }
 
@@ -124,7 +130,10 @@ pub fn function(library: &Obj, name: &'static str) -> Result<Obj, Error> {
 
 /// What a render pipeline is made of.
 pub struct PipelineInfo<'a> {
+    /// The library of the vertex function.
     pub library: &'a Obj,
+    /// The library of the fragment function, when it is another one.
+    pub fragment_library: Option<&'a Obj>,
     pub vertex: &'static str,
     pub fragment: &'static str,
     /// `MTLPixelFormat` of the color attachment.
@@ -151,7 +160,7 @@ pub fn pipeline(gpu: &Gpu, info: &PipelineInfo) -> Result<Obj, Error> {
     const ONE_MINUS_SOURCE1_ALPHA: usize = 18;
     let (color_factor, alpha_factor) = if info.lcd { (ONE_MINUS_SOURCE1_COLOR, ONE_MINUS_SOURCE1_ALPHA) } else { (ONE_MINUS_SOURCE_ALPHA, ONE_MINUS_SOURCE_ALPHA) };
     let vertex = function(info.library, info.vertex)?;
-    let fragment = function(info.library, info.fragment)?;
+    let fragment = function(info.fragment_library.unwrap_or(info.library), info.fragment)?;
     unsafe {
         let d = made("MTLRenderPipelineDescriptor", msg![Id: msg![Id: class!("MTLRenderPipelineDescriptor"), "alloc"], "init"], NIL)?;
         msg![(): d.id(), "setVertexFunction:", vertex.id() => Id];

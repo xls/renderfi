@@ -142,7 +142,7 @@ fn the_variants_of_the_ui_pixel_shader_are_the_ones_the_scripts_build() {
         assert!(hlsl.contains(&format!("#ifdef {define}")), "ui.ps.hlsl has no variant {define}");
         assert!(script.contains(define), "compile_shaders_hlsl.ps1 does not build the variant {define}");
     }
-    for name in ["ui.vs", "ui.ps", "ui.transforms.ps", "ui.effects.ps", "ui.lcd.ps", "mesh3d.vs", "mesh3d.ps"] {
+    for name in ["ui.vs", "ui.ps", "ui.transforms.ps", "ui.effects.ps", "ui.lcd.ps", "mesh3d.vs", "mesh3d.ps", "mesh3d.textured.ps", "mesh3d.material.vs", "mesh3d.material.ps"] {
         assert!(script.contains(&format!("\"{name}\"")), "compile_shaders_hlsl.ps1 does not build {name}.cso");
     }
 }

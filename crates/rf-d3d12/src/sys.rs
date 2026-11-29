@@ -196,6 +196,7 @@ pub const DXGI_MWA_NO_ALT_ENTER: u32 = 2;
 pub const D3D12_COMMAND_LIST_TYPE_DIRECT: i32 = 0;
 
 pub const D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV: i32 = 0;
+pub const D3D12_DESCRIPTOR_HEAP_TYPE_SAMPLER: i32 = 1;
 pub const D3D12_DESCRIPTOR_HEAP_TYPE_RTV: i32 = 2;
 pub const D3D12_DESCRIPTOR_HEAP_TYPE_DSV: i32 = 3;
 pub const D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE: u32 = 1;
@@ -233,14 +234,21 @@ pub const D3D12_TEXTURE_DATA_PLACEMENT_ALIGNMENT: usize = 512;
 
 pub const D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE: i32 = 0;
 pub const D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS: i32 = 1;
+pub const D3D12_ROOT_PARAMETER_TYPE_CBV: i32 = 2;
 pub const D3D12_ROOT_PARAMETER_TYPE_SRV: i32 = 3;
 pub const D3D12_SHADER_VISIBILITY_ALL: i32 = 0;
 pub const D3D12_SHADER_VISIBILITY_VERTEX: i32 = 1;
 pub const D3D12_SHADER_VISIBILITY_PIXEL: i32 = 5;
 pub const D3D12_DESCRIPTOR_RANGE_TYPE_SRV: i32 = 0;
+pub const D3D12_DESCRIPTOR_RANGE_TYPE_SAMPLER: i32 = 3;
 pub const D3D12_ROOT_SIGNATURE_FLAG_ALLOW_INPUT_ASSEMBLER_INPUT_LAYOUT: u32 = 1;
+pub const D3D12_FILTER_MIN_MAG_MIP_POINT: i32 = 0;
+pub const D3D12_FILTER_MIN_MAG_LINEAR_MIP_POINT: i32 = 0x14;
 pub const D3D12_FILTER_MIN_MAG_MIP_LINEAR: i32 = 0x15;
+pub const D3D12_TEXTURE_ADDRESS_MODE_WRAP: i32 = 1;
+pub const D3D12_TEXTURE_ADDRESS_MODE_MIRROR: i32 = 2;
 pub const D3D12_TEXTURE_ADDRESS_MODE_CLAMP: i32 = 3;
+pub const D3D12_COMPARISON_FUNC_NEVER: i32 = 1;
 pub const D3D12_COMPARISON_FUNC_LESS_EQUAL: i32 = 4;
 pub const D3D12_COMPARISON_FUNC_ALWAYS: i32 = 8;
 pub const D3D12_FLOAT32_MAX: f32 = 3.402_823_5e38;
@@ -642,6 +650,22 @@ pub struct D3D12_STATIC_SAMPLER_DESC {
     pub ShaderVisibility: i32,
 }
 
+/// A sampler in a descriptor heap (`ID3D12Device::CreateSampler`).
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct D3D12_SAMPLER_DESC {
+    pub Filter: i32,
+    pub AddressU: i32,
+    pub AddressV: i32,
+    pub AddressW: i32,
+    pub MipLODBias: f32,
+    pub MaxAnisotropy: u32,
+    pub ComparisonFunc: i32,
+    pub BorderColor: [f32; 4],
+    pub MinLOD: f32,
+    pub MaxLOD: f32,
+}
+
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct D3D12_ROOT_SIGNATURE_DESC {
@@ -764,6 +788,7 @@ const _: () = {
     assert!(size_of::<D3D12_GRAPHICS_PIPELINE_STATE_DESC>() == 656);
     assert!(size_of::<D3D12_ROOT_PARAMETER>() == 32);
     assert!(size_of::<D3D12_STATIC_SAMPLER_DESC>() == 52);
+    assert!(size_of::<D3D12_SAMPLER_DESC>() == 52);
     assert!(size_of::<D3D12_SHADER_RESOURCE_VIEW_DESC>() == 40);
     assert!(size_of::<D3D12_TEXTURE_COPY_LOCATION>() == 48);
     assert!(size_of::<D3D12_CLEAR_VALUE>() == 20);
@@ -805,6 +830,7 @@ com_interface!(ID3D12Device(0x189819f1_1db6_4b57_be54_1821339b85f7) {
     18 CreateShaderResourceView(resource: *const ID3D12Resource, desc: *const D3D12_SHADER_RESOURCE_VIEW_DESC, dest: D3D12_CPU_DESCRIPTOR_HANDLE);
     20 CreateRenderTargetView(resource: *const ID3D12Resource, desc: *const c_void, dest: D3D12_CPU_DESCRIPTOR_HANDLE);
     21 CreateDepthStencilView(resource: *const ID3D12Resource, desc: *const c_void, dest: D3D12_CPU_DESCRIPTOR_HANDLE);
+    22 CreateSampler(desc: *const D3D12_SAMPLER_DESC, dest: D3D12_CPU_DESCRIPTOR_HANDLE);
     27 CreateCommittedResource(heap: *const D3D12_HEAP_PROPERTIES, heap_flags: u32, desc: *const D3D12_RESOURCE_DESC, initial_state: u32, clear: *const D3D12_CLEAR_VALUE, riid: *const GUID, out: *mut *mut c_void) -> HRESULT;
     36 CreateFence(initial: u64, flags: u32, riid: *const GUID, out: *mut *mut c_void) -> HRESULT;
     37 GetDeviceRemovedReason() -> HRESULT;
@@ -857,6 +883,7 @@ com_interface!(ID3D12GraphicsCommandList(0x5b160d0f_ac1b_4185_8ba8_b3ae42a5a455)
     30 SetGraphicsRootSignature(signature: *const ID3D12RootSignature);
     32 SetGraphicsRootDescriptorTable(index: u32, base: D3D12_GPU_DESCRIPTOR_HANDLE);
     36 SetGraphicsRoot32BitConstants(index: u32, count: u32, data: *const c_void, offset: u32);
+    38 SetGraphicsRootConstantBufferView(index: u32, location: u64);
     40 SetGraphicsRootShaderResourceView(index: u32, location: u64);
     43 IASetIndexBuffer(view: *const D3D12_INDEX_BUFFER_VIEW);
     44 IASetVertexBuffers(first_slot: u32, count: u32, views: *const D3D12_VERTEX_BUFFER_VIEW);

@@ -6,7 +6,7 @@ use std::path::Path;
 
 fn main() {
     let dir = Path::new(&std::env::var("CARGO_MANIFEST_DIR").unwrap()).join("../../shaders/msl");
-    let names = ["ui.metallib", "ui.transform.metallib", "ui.effects.metallib", "ui.lcd.metallib", "mesh3d.metallib"];
+    let names = ["ui.metallib", "ui.transform.metallib", "ui.effects.metallib", "ui.lcd.metallib", "mesh3d.metallib", "mesh3d.material.metallib"];
     for name in names {
         println!("cargo:rerun-if-changed={}", dir.join(name).display());
     }
