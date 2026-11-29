@@ -1,9 +1,14 @@
 <box class="demo t-enter">
-  <text class="hint">Open and close the panel and the popup: they come in from their @starting-style, and allow-discrete keeps them shown while they leave.</text>
+  <text class="hint">Open and close the panel and the popup: they come in from their @starting-style, and allow-discrete keeps them shown while they leave. The popup closes with its button, its close mark, Escape or a click outside.</text>
   <box class="buttons">
-    <button class="switch try" on-click="toggle"><text>Panel</text></button>
-    <button class="pop-switch" on-click="toggle"><text>Popup</text></button>
+    <button class="play switch try" on-click="toggle"><svg/><text>Panel</text></button>
+    <box class="anchor">
+      <button class="play pop-switch" on-click="toggle"><svg/><text>Popup</text></button>
+      <box class="popup" on-dismiss="off:.pop-switch">
+        <box class="top"><text class="title">A popup in the top layer</text><button class="close" on-click="off:.pop-switch" label="Close"><svg/></button></box>
+        <text class="small">It opens under its button, so the button stays free to close it.</text>
+      </box>
+    </box>
   </box>
   <box class="panel"><text>A panel that slides in and fades out</text></box>
-  <box class="popup"><text>A popup in the top layer</text></box>
 </box>
