@@ -299,7 +299,12 @@ fn pointer_events_are_local_and_a_used_press_captures() {
     s.ui.input(Input::PointerMove { x: 20.0, y: 15.0 });
     assert_eq!(s.take(), ["move 285 -30 b1", "move 5 -30 b1"]);
     assert_ne!(s.ui.hovered(), s.ui.find("other"), "other nodes do not hover during the capture");
+    let other = s.ui.find("other").unwrap();
+    assert!(s.ui.input.states.get(&other).is_none_or(|b| b & rf_markup::state::HOVER == 0), "no :hover on the other node");
+    assert!(s.ui.input.states.get(&p).is_some_and(|b| b & rf_markup::state::HOVER != 0), "the widget keeps :hover");
+    assert_eq!(s.ui.context().atom_name(s.ui.cursor()).unwrap().as_ref(), "grab", "the widget still picks the cursor");
     s.ui.input(up(20.0, 15.0));
+    assert!(s.ui.input.states.get(&other).is_some_and(|b| b & rf_markup::state::HOVER != 0), ":hover in the frame of the release");
     assert_eq!(s.take(), ["up 5 -30", "leave"], "released, and the pointer is over another node now");
     assert_eq!(s.ui.hovered(), s.ui.find("other"));
     // no capture any more

@@ -383,6 +383,34 @@ fn slider_click_drag_and_keys() {
     assert_eq!(slider::value(&t.ui, sl), 30.0);
 }
 
+#[test]
+fn dragging_a_slider_holds_the_hover() {
+    let mut t = Test::open(FORM);
+    t.ui.set_stylesheet("hot", "#area { background-color: #000000 } #area:hover { background-color: #ff0000 }").unwrap();
+    t.update();
+    let (sl, area) = (t.by_id("sl"), t.by_id("area"));
+    let red = |t: &mut Test| {
+        t.update();
+        t.ui.layout(area).unwrap().style.paint.background == 0xFFFF_0000
+    };
+    let r = t.rect_of(sl);
+    let start = (r.x + 100.0, r.y + 7.0);
+    let over = t.center_of(area);
+    let tree_has = |t: &Test, top: renderfi::NodeId| t.ui.hovered().is_some_and(|h| t.ui.context().tree().is_ancestor(top, h));
+    t.input(Input::PointerMove { x: start.0, y: start.1 });
+    t.input(Input::PointerDown { x: start.0, y: start.1, button: PointerButton::Primary, mods: Modifiers::default() });
+    for i in 1..=6 {
+        let f = i as f32 / 6.0;
+        let a = t.input(Input::PointerMove { x: start.0 + (over.0 - start.0) * f, y: start.1 + (over.1 - start.1) * f });
+        assert!(a.iter().all(|a| a.node != area), "no actions for the area while the slider holds the pointer");
+        assert!(tree_has(&t, sl), "the slider keeps :hover");
+        assert!(!red(&mut t), "the area under the pointer gets no :hover");
+    }
+    t.input(Input::PointerUp { x: over.0, y: over.1, button: PointerButton::Primary });
+    assert_eq!(t.ui.hovered(), Some(area), "the release gives the hover to the node under the pointer");
+    assert!(red(&mut t), "in the frame of the release");
+}
+
 /// Widgets in a pane drawn at one and a half times its size (a popup that
 /// grows, a zoomed panel).
 const SCALED: &str = r##"<box style="width: 800; height: 600">
