@@ -34,6 +34,7 @@ mod net;
 #[path = "no_net.rs"]
 mod net;
 mod cancel;
+mod intl;
 #[cfg(feature = "router")]
 mod router;
 #[cfg(not(feature = "router"))]
@@ -153,6 +154,9 @@ struct CContext {
     actions: UnsafeCell<(VecDeque<Action>, Vec<Action>)>,
     /// Owner thread only: the text returned by the last dump call.
     dump: UnsafeCell<String>,
+    /// Owner thread only: the text returned by the last rfFormat.
+    #[cfg_attr(not(feature = "intl"), allow(dead_code))]
+    format: UnsafeCell<String>,
     /// Writes of signals from other threads (signals.rs).
     signal_sender: renderfi::SignalSender,
     /// Owner thread only: the change returned by the last rfNextSignalChange
@@ -767,6 +771,7 @@ pub unsafe extern "C" fn rfCreateContext(pCreateInfo: *const RfContextCreateInfo
             types: Default::default(),
             actions: UnsafeCell::new((VecDeque::new(), Vec::new())),
             dump: UnsafeCell::new(String::new()),
+            format: UnsafeCell::new(String::new()),
             signal_sender,
             signal_change: UnsafeCell::new(None),
             drop_accept: UnsafeCell::new(String::new()),
@@ -2645,6 +2650,7 @@ fn features() -> RfFeatureFlags {
         (cfg!(feature = "lsp"), RF_FEATURE_LANGUAGE_SERVER_BIT),
         (cfg!(feature = "net"), RF_FEATURE_NET_BIT),
         (cfg!(feature = "router"), RF_FEATURE_ROUTER_BIT),
+        (cfg!(feature = "intl"), RF_FEATURE_INTL_BIT),
         (cfg!(feature = "tools"), RF_FEATURE_TOOLS_BIT),
         // (these gate functions of the library, so its own features count)
         (cfg!(feature = "accessibility"), RF_FEATURE_ACCESSIBILITY_BIT),
@@ -2728,6 +2734,9 @@ pub use net::{
     rfSocketRelease, rfSocketSend, rfStorageClear, rfStorageGetCount, rfStorageGetItem, rfStorageGetKey, rfStorageOpen, rfStorageRemoveItem, rfStorageSetItem,
 };
 pub use cancel::{rfCancel, rfCreateCancelGroup, rfDestroyCancelGroup, rfGetCancelReason};
+pub use intl::rfSetLocale;
+#[cfg(feature = "intl")]
+pub use intl::rfFormat;
 #[cfg(feature = "router")]
 pub use router::{rfGetRoute, rfNavigate};
 #[cfg(feature = "lsp")]

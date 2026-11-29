@@ -203,6 +203,7 @@ Run it: `cargo run --release -p renderfi --example guide_hello -- window`. Click
 | [scrolling.md](scrolling.md) | scroll containers: gliding wheel, touchpad flings, the rubber band, snapping, `scroll_to` and `scroll_into_view`, keys, reduced motion, scroll bars (drag, page, jump, hover) and their look |
 | [app-loop.md](app-loop.md) | the window, input mapping, `needs_render`, the GPU renderers and the CPU one, clipboard, pointer lock, IME, threads |
 | [themes-and-languages.md](themes-and-languages.md) | switching themes and languages at run time |
+| [locale-formatting.md](locale-formatting.md) | numbers, money, units, dates and times with time zones, relative time, plural forms and lists as JavaScript's `Intl` writes them, in 34 locales; the system's language and regional format; porting date-fns, dayjs and moment |
 | [skinning.md](skinning.md) | skins: a whole look for every widget as one CSS file (macOS-inspired, Windows-11-inspired, flat), parts, icons, metrics, how to write a skin |
 | [app-kit.md](app-kit.md) | `rf-app-kit`: undo and redo, form validation; numbers and dates in the user's language |
 | [drawing.md](drawing.md) | `svg`, `image`, `canvas` and CPU 3D views |

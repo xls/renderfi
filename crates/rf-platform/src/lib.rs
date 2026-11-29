@@ -90,10 +90,12 @@ mod backend;
 mod data;
 mod keycode;
 mod keysym;
+mod locale;
 mod utf16;
 mod vkey;
 
 pub use rf_util::Material;
+pub use locale::{SystemLocales, from_posix_env, locales_serial, posix_to_bcp47, system_locales};
 pub use data::{DataItem, DragAction, DragIcon, MimeData, Selection, mime, same_mime};
 
 /// The web backend's own calls: the driver of an app's loop (a browser
@@ -702,6 +704,7 @@ impl Platform {
     /// Connect to the best available backend (see module docs).
     pub fn new() -> Result<Platform, Error> {
         let _start = rf_trace::startup::span("platform (connect to the window system)");
+        locale::watch();
         Ok(Platform::from_backend(backend::select()?))
     }
     /// A backend that creates invisible windows and only produces events you inject (tests).
@@ -759,6 +762,18 @@ impl Platform {
     /// call too and return the event from the next `wait_events`.
     pub fn inject(&mut self, event: Event) {
         self.imp().inject(event);
+    }
+    /// Headless only: the user changed the languages or the regional
+    /// format of the system ([`system_locales`] gives them from now on;
+    /// `None`: the real ones again). Every window gets a `RedrawRequested`,
+    /// and [`locales_serial`] changes. Real backends ignore the call.
+    pub fn inject_locales(&mut self, locales: Option<SystemLocales>) {
+        if self.backend() == Backend::Headless {
+            locale::inject(locales);
+            let appearance = self.imp().appearance();
+            // (the same redraw as for a change of the look)
+            self.imp().inject_appearance(appearance);
+        }
     }
     /// Headless only: the user changed the desktop settings. Real
     /// backends ignore the call.

@@ -117,6 +117,8 @@ enum RfStructureType
   RF_STRUCTURE_TYPE_CANCEL_GROUP_INFO 80
   RF_STRUCTURE_TYPE_NAVIGATE_INFO 81
   RF_STRUCTURE_TYPE_ROUTE_INFO 82
+  RF_STRUCTURE_TYPE_FORMAT_INFO 83
+  RF_STRUCTURE_TYPE_LOCALE_INFO 84
 enum RfInputType
   RF_INPUT_POINTER_MOVE 0
   RF_INPUT_POINTER_DOWN 1
@@ -1038,6 +1040,7 @@ flags RfFeatureFlags
   RF_FEATURE_NET_BIT 67108864
   RF_FEATURE_NODE_GRAPH_BIT 268435456
   RF_FEATURE_ROUTER_BIT 536870912
+  RF_FEATURE_INTL_BIT 1073741824
 fn rfGetFeatures(RfFeatureFlags*) -> RfResult
 fn rfEnumerateExtensions(uint32_t*, RfExtensionProperties*) -> RfResult
 enum RfRendererPreference
@@ -2108,6 +2111,39 @@ struct RfRouteInfo size=72 align=8
   historyLength offset=64 size=4
 fn rfNavigate(RfContext, const RfNavigateInfo*) -> RfResult
 fn rfGetRoute(RfContext, RfRouteInfo*) -> RfResult
+struct RfLocaleInfo size=48 align=8
+  sType offset=0 size=4
+  pNext offset=8 size=8
+  language offset=16 size=8
+  languageLength offset=24 size=8
+  format offset=32 size=8
+  formatLength offset=40 size=8
+fn rfSetLocale(RfContext, const RfLocaleInfo*) -> RfResult
+enum RfFormatKind
+  RF_FORMAT_NUMBER 0
+  RF_FORMAT_DATE 1
+  RF_FORMAT_DATE_RANGE 2
+  RF_FORMAT_RELATIVE_TIME 3
+  RF_FORMAT_PLURAL 4
+  RF_FORMAT_LIST 5
+struct RfFormatItem size=16 align=8
+  text offset=0 size=8
+  textLength offset=8 size=8
+struct RfFormatInfo size=104 align=8
+  sType offset=0 size=4
+  pNext offset=8 size=8
+  kind offset=16 size=4
+  locale offset=24 size=8
+  localeLength offset=32 size=8
+  value offset=40 size=8
+  value2 offset=48 size=8
+  unit offset=56 size=8
+  unitLength offset=64 size=8
+  pItems offset=72 size=8
+  itemCount offset=80 size=4
+  options offset=88 size=8
+  optionsLength offset=96 size=8
+fn rfFormat(RfContext, const RfFormatInfo*, const char**, size_t*) -> RfResult
 handle RfStore pointer
 handle RfStoreQuery pointer
 enum RfStoreBackend

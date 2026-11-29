@@ -205,6 +205,8 @@ pub const RF_STRUCTURE_TYPE_SIGNAL_CHANGE: RfStructureType = 79;
 pub const RF_STRUCTURE_TYPE_CANCEL_GROUP_INFO: RfStructureType = 80;
 pub const RF_STRUCTURE_TYPE_NAVIGATE_INFO: RfStructureType = 81;
 pub const RF_STRUCTURE_TYPE_ROUTE_INFO: RfStructureType = 82;
+pub const RF_STRUCTURE_TYPE_FORMAT_INFO: RfStructureType = 83;
+pub const RF_STRUCTURE_TYPE_LOCALE_INFO: RfStructureType = 84;
 
 /// Kind of an RfInputEvent.
 pub type RfInputType = i32;
@@ -1695,6 +1697,8 @@ pub const RF_FEATURE_NET_BIT: RfFeatureFlags = 67108864;
 pub const RF_FEATURE_NODE_GRAPH_BIT: RfFeatureFlags = 268435456;
 /// The router (rf-router, feature router): rfNavigate, rfGetRoute and the routes, route, outlet and nav-link types.
 pub const RF_FEATURE_ROUTER_BIT: RfFeatureFlags = 536870912;
+/// Locale formatting like JavaScript's Intl (rf-intl, feature intl): rfFormat, and formatNumber, formatDate, relativeTime, plural and formatList in expressions in about 30 locales. Without it the expressions write plain numbers and dates.
+pub const RF_FEATURE_INTL_BIT: RfFeatureFlags = 1073741824;
 
 /// Which renderer the windows of an app use.
 pub type RfRendererPreference = i32;
@@ -3482,6 +3486,68 @@ pub struct RfRouteInfo {
     pub historyLength: u32,
 }
 
+/// What rfSetLocale changes. Zero it and set sType; a text left NULL keeps its setting.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct RfLocaleInfo {
+    pub sType: RfStructureType,
+    pub pNext: *const c_void,
+    /// The language table to show: a BCP 47 tag ('de-AT' shows the loaded table that matches best, here 'de'), or 'system' to follow the system's languages again. NULL: keep.
+    pub language: *const c_char,
+    pub languageLength: usize,
+    /// The locale of numbers, dates, plural rules and lists: a tag ('de-AT'), or 'system' for the system's regional format. NULL: keep.
+    pub format: *const c_char,
+    pub formatLength: usize,
+}
+
+/// What rfFormat makes.
+pub type RfFormatKind = i32;
+/// value as Intl.NumberFormat writes it.
+pub const RF_FORMAT_NUMBER: RfFormatKind = 0;
+/// value (milliseconds since 1970-01-01 UTC, like a JavaScript Date) as Intl.DateTimeFormat writes it.
+pub const RF_FORMAT_DATE: RfFormatKind = 1;
+/// value to value2 as one range (formatRange of Intl.DateTimeFormat).
+pub const RF_FORMAT_DATE_RANGE: RfFormatKind = 2;
+/// value of unit from now, as Intl.RelativeTimeFormat writes it: 'in 3 days', '2 hours ago'.
+pub const RF_FORMAT_RELATIVE_TIME: RfFormatKind = 3;
+/// The plural form of value (Intl.PluralRules select): 'zero', 'one', 'two', 'few', 'many' or 'other'.
+pub const RF_FORMAT_PLURAL: RfFormatKind = 4;
+/// The texts of pItems as one list (Intl.ListFormat): 'a, b, and c'.
+pub const RF_FORMAT_LIST: RfFormatKind = 5;
+
+/// One text of an RF_FORMAT_LIST.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct RfFormatItem {
+    pub text: *const c_char,
+    pub textLength: usize,
+}
+
+/// What rfFormat formats. Zero it, set sType and kind, then what the kind needs.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct RfFormatInfo {
+    pub sType: RfStructureType,
+    pub pNext: *const c_void,
+    pub kind: RfFormatKind,
+    /// A BCP 47 tag ('de-AT', 'ar-EG-u-nu-arab'). NULL: the context's format locale (env.locale).
+    pub locale: *const c_char,
+    pub localeLength: usize,
+    /// The number, the time (ms since 1970 UTC), the start of a range, the amount of a relative time.
+    pub value: f64,
+    /// RF_FORMAT_DATE_RANGE: the end of the range.
+    pub value2: f64,
+    /// RF_FORMAT_RELATIVE_TIME: year, quarter, month, week, day, hour, minute or second.
+    pub unit: *const c_char,
+    pub unitLength: usize,
+    /// RF_FORMAT_LIST: the texts.
+    pub pItems: *const RfFormatItem,
+    pub itemCount: u32,
+    /// The options of Intl as a JavaScript object or JSON: {style: 'currency', currency: 'EUR'}, {dateStyle: 'medium', timeZone: 'Europe/Berlin'}, {type: 'ordinal'}. NULL: none.
+    pub options: *const c_char,
+    pub optionsLength: usize,
+}
+
 /// A local database: collections of records, live queries, transactions, saved on disk if asked. Owned by the thread that created it (the UI thread); rfWriteStore works from any thread. [own: caller, destroy: rfDestroyStore]
 #[repr(C)]
 pub struct RfStore_T {
@@ -4062,6 +4128,8 @@ pub type PFN_rfStorageGetKey = unsafe extern "C" fn(RfContext, u32, *mut *const 
 pub type PFN_rfStorageGetCount = unsafe extern "C" fn(RfContext, *mut u32) -> RfResult;
 pub type PFN_rfNavigate = unsafe extern "C" fn(RfContext, *const RfNavigateInfo) -> RfResult;
 pub type PFN_rfGetRoute = unsafe extern "C" fn(RfContext, *mut RfRouteInfo) -> RfResult;
+pub type PFN_rfSetLocale = unsafe extern "C" fn(RfContext, *const RfLocaleInfo) -> RfResult;
+pub type PFN_rfFormat = unsafe extern "C" fn(RfContext, *const RfFormatInfo, *mut *const c_char, *mut usize) -> RfResult;
 pub type PFN_rfCreateStore = unsafe extern "C" fn(*const RfStoreInfo, *mut RfStore) -> RfResult;
 pub type PFN_rfDestroyStore = unsafe extern "C" fn(RfStore) -> RfResult;
 pub type PFN_rfDefineStoreCollection = unsafe extern "C" fn(RfStore, *const RfStoreCollectionInfo) -> RfResult;
@@ -4405,6 +4473,8 @@ pub struct Api {
     pub rfStorageGetCount: PFN_rfStorageGetCount,
     pub rfNavigate: PFN_rfNavigate,
     pub rfGetRoute: PFN_rfGetRoute,
+    pub rfSetLocale: PFN_rfSetLocale,
+    pub rfFormat: PFN_rfFormat,
     pub rfCreateStore: PFN_rfCreateStore,
     pub rfDestroyStore: PFN_rfDestroyStore,
     pub rfDefineStoreCollection: PFN_rfDefineStoreCollection,
@@ -4758,6 +4828,8 @@ impl Api {
             rfStorageGetCount: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfStorageGetCount>(f("rfStorageGetCount")?) },
             rfNavigate: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfNavigate>(f("rfNavigate")?) },
             rfGetRoute: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfGetRoute>(f("rfGetRoute")?) },
+            rfSetLocale: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfSetLocale>(f("rfSetLocale")?) },
+            rfFormat: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfFormat>(f("rfFormat")?) },
             rfCreateStore: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfCreateStore>(f("rfCreateStore")?) },
             rfDestroyStore: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfDestroyStore>(f("rfDestroyStore")?) },
             rfDefineStoreCollection: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfDefineStoreCollection>(f("rfDefineStoreCollection")?) },

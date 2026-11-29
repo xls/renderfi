@@ -199,6 +199,8 @@ enum RfStructureType int32_t "Identifies extensible structs (sType)."
   RF_STRUCTURE_TYPE_CANCEL_GROUP_INFO 80 ""
   RF_STRUCTURE_TYPE_NAVIGATE_INFO 81 ""
   RF_STRUCTURE_TYPE_ROUTE_INFO 82 ""
+  RF_STRUCTURE_TYPE_FORMAT_INFO 83 ""
+  RF_STRUCTURE_TYPE_LOCALE_INFO 84 ""
 end
 
 enum RfInputType int32_t "Kind of an RfInputEvent."
@@ -2268,6 +2270,7 @@ flags RfFeatureFlags uint32_t "The parts this build of the library has (its Carg
   RF_FEATURE_NET_BIT 67108864 "The network layer (rf-net, feature net): rfFetch, rfSocketOpen and the rfStorage functions."
   RF_FEATURE_NODE_GRAPH_BIT 268435456 "The node graph (rf-nodegraph, feature node-graph): the node-graph types of rfEnableWidgets and the rfNodeGraph functions."
   RF_FEATURE_ROUTER_BIT 536870912 "The router (rf-router, feature router): rfNavigate, rfGetRoute and the routes, route, outlet and nav-link types."
+  RF_FEATURE_INTL_BIT 1073741824 "Locale formatting like JavaScript's Intl (rf-intl, feature intl): rfFormat, and formatNumber, formatDate, relativeTime, plural and formatList in expressions in about 30 locales. Without it the expressions write plain numbers and dates."
 end
 
 fn rfGetFeatures -> RfResult thread=free read "The parts this build of the library has. A slim build (made with fewer Cargo features) leaves some out; their functions return RF_ERROR_FEATURE_NOT_PRESENT."
@@ -4590,6 +4593,64 @@ end
 fn rfGetRoute -> RfResult thread=owner read empty feature=router "Where the app is: the URL, the route, the history. Its texts are valid until the next navigation. RF_EMPTY before RF_NAVIGATE_START."
   in RfContext context ""
   out RfRouteInfo* pInfo life=change ""
+end
+
+# ---- languages and locale formatting (docs/guide/locale-formatting.md) ----
+# The UI shows the language table that best matches the system's languages
+# and writes numbers and dates in the system's regional format, unless the
+# app chooses (rfSetLocale, or a write of env.language / env.locale).
+# rfGetSignal("env.language") and rfGetSignal("env.locale") read the
+# active values.
+
+struct RfLocaleInfo stype=RF_STRUCTURE_TYPE_LOCALE_INFO "What rfSetLocale changes. Zero it and set sType; a text left NULL keeps its setting."
+  RfStructureType sType ""
+  const void* pNext ""
+  const char* language nullable "The language table to show: a BCP 47 tag ('de-AT' shows the loaded table that matches best, here 'de'), or 'system' to follow the system's languages again. NULL: keep."
+  size_t languageLength ""
+  const char* format nullable "The locale of numbers, dates, plural rules and lists: a tag ('de-AT'), or 'system' for the system's regional format. NULL: keep."
+  size_t formatLength ""
+end
+
+fn rfSetLocale -> RfResult thread=owner "Choose the language of the texts and the locale of numbers and dates, or go back to the system's. Every text and every expression that uses them follows at the next rfUpdate. RF_ERROR_INVALID_ARGUMENT when no loaded language table matches the language tag (rfGetLastError lists the loaded ones). The same as Ui::set_locale in Rust."
+  in RfContext context ""
+  in const RfLocaleInfo* pInfo ""
+end
+
+enum RfFormatKind int32_t "What rfFormat makes."
+  RF_FORMAT_NUMBER 0 "value as Intl.NumberFormat writes it."
+  RF_FORMAT_DATE 1 "value (milliseconds since 1970-01-01 UTC, like a JavaScript Date) as Intl.DateTimeFormat writes it."
+  RF_FORMAT_DATE_RANGE 2 "value to value2 as one range (formatRange of Intl.DateTimeFormat)."
+  RF_FORMAT_RELATIVE_TIME 3 "value of unit from now, as Intl.RelativeTimeFormat writes it: 'in 3 days', '2 hours ago'."
+  RF_FORMAT_PLURAL 4 "The plural form of value (Intl.PluralRules select): 'zero', 'one', 'two', 'few', 'many' or 'other'."
+  RF_FORMAT_LIST 5 "The texts of pItems as one list (Intl.ListFormat): 'a, b, and c'."
+end
+
+struct RfFormatItem "One text of an RF_FORMAT_LIST."
+  const char* text ""
+  size_t textLength ""
+end
+
+struct RfFormatInfo stype=RF_STRUCTURE_TYPE_FORMAT_INFO feature=intl "What rfFormat formats. Zero it, set sType and kind, then what the kind needs."
+  RfStructureType sType ""
+  const void* pNext ""
+  RfFormatKind kind ""
+  const char* locale nullable "A BCP 47 tag ('de-AT', 'ar-EG-u-nu-arab'). NULL: the context's format locale (env.locale)."
+  size_t localeLength ""
+  double value "The number, the time (ms since 1970 UTC), the start of a range, the amount of a relative time."
+  double value2 "RF_FORMAT_DATE_RANGE: the end of the range."
+  const char* unit nullable "RF_FORMAT_RELATIVE_TIME: year, quarter, month, week, day, hour, minute or second."
+  size_t unitLength ""
+  const RfFormatItem* pItems len=itemCount "RF_FORMAT_LIST: the texts."
+  uint32_t itemCount ""
+  const char* options nullable "The options of Intl as a JavaScript object or JSON: {style: 'currency', currency: 'EUR'}, {dateStyle: 'medium', timeZone: 'Europe/Berlin'}, {type: 'ordinal'}. NULL: none."
+  size_t optionsLength ""
+end
+
+fn rfFormat -> RfResult thread=owner read feature=intl "Write a number, a time, a range of times, a relative time, a plural form or a list as JavaScript's Intl does, in a locale. RF_ERROR_INVALID_ARGUMENT for options that Intl refuses or that do not parse (rfGetLastError says which). The text is valid until the next rfFormat."
+  in RfContext context ""
+  in const RfFormatInfo* pInfo ""
+  out const char** pText len=pLength life=next ""
+  out size_t* pLength ""
 end
 
 # ---- the local database (rf-store, docs/guide/data-store.md) ----

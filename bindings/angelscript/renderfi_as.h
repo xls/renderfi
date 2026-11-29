@@ -164,6 +164,9 @@ int setArg(asIScriptContext* context, asUINT arg, const RfSocketInfo& value, Hol
 int setArg(asIScriptContext* context, asUINT arg, const RfSocketEvent& value, Holder& holder);
 int setArg(asIScriptContext* context, asUINT arg, const RfNavigateInfo& value, Holder& holder);
 int setArg(asIScriptContext* context, asUINT arg, const RfRouteInfo& value, Holder& holder);
+int setArg(asIScriptContext* context, asUINT arg, const RfLocaleInfo& value, Holder& holder);
+int setArg(asIScriptContext* context, asUINT arg, const RfFormatItem& value, Holder& holder);
+int setArg(asIScriptContext* context, asUINT arg, const RfFormatInfo& value, Holder& holder);
 int setArg(asIScriptContext* context, asUINT arg, const RfStoreInfo& value, Holder& holder);
 int setArg(asIScriptContext* context, asUINT arg, const RfStoreField& value, Holder& holder);
 int setArg(asIScriptContext* context, asUINT arg, const RfStoreIndex& value, Holder& holder);

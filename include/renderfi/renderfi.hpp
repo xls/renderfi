@@ -110,6 +110,8 @@ template <> inline RfSocketInfo init<RfSocketInfo>() { RfSocketInfo v{}; v.sType
 template <> inline RfSocketEvent init<RfSocketEvent>() { RfSocketEvent v{}; v.sType = RF_STRUCTURE_TYPE_SOCKET_EVENT; return v; }
 template <> inline RfNavigateInfo init<RfNavigateInfo>() { RfNavigateInfo v{}; v.sType = RF_STRUCTURE_TYPE_NAVIGATE_INFO; return v; }
 template <> inline RfRouteInfo init<RfRouteInfo>() { RfRouteInfo v{}; v.sType = RF_STRUCTURE_TYPE_ROUTE_INFO; return v; }
+template <> inline RfLocaleInfo init<RfLocaleInfo>() { RfLocaleInfo v{}; v.sType = RF_STRUCTURE_TYPE_LOCALE_INFO; return v; }
+template <> inline RfFormatInfo init<RfFormatInfo>() { RfFormatInfo v{}; v.sType = RF_STRUCTURE_TYPE_FORMAT_INFO; return v; }
 template <> inline RfStoreInfo init<RfStoreInfo>() { RfStoreInfo v{}; v.sType = RF_STRUCTURE_TYPE_STORE_INFO; return v; }
 template <> inline RfStoreCollectionInfo init<RfStoreCollectionInfo>() { RfStoreCollectionInfo v{}; v.sType = RF_STRUCTURE_TYPE_STORE_COLLECTION_INFO; return v; }
 template <> inline RfStoreWriteInfo init<RfStoreWriteInfo>() { RfStoreWriteInfo v{}; v.sType = RF_STRUCTURE_TYPE_STORE_WRITE_INFO; return v; }
@@ -3001,6 +3003,77 @@ struct RouteInfo {
     operator RfRouteInfo() const { return c(); }
 };
 
+/// What rfSetLocale changes. Zero it and set sType; a text left NULL keeps its setting.
+/// The C++ form of RfLocaleInfo: `c()` gives the C struct.
+struct LocaleInfo {
+    RfStructureType sType = RF_STRUCTURE_TYPE_LOCALE_INFO;
+    const void* pNext = nullptr;
+    /// The language table to show: a BCP 47 tag ('de-AT' shows the loaded table that matches best, here 'de'), or 'system' to follow the system's languages again. NULL: keep.
+    std::string_view language{};
+    /// The locale of numbers, dates, plural rules and lists: a tag ('de-AT'), or 'system' for the system's regional format. NULL: keep.
+    std::string_view format{};
+    /// The C struct (the strings are not copied: keep them alive while it is used).
+    RfLocaleInfo c() const {
+        RfLocaleInfo v{};
+        v.sType = sType;
+        v.pNext = pNext;
+        v.language = language.data(); v.languageLength = language.size();
+        v.format = format.data(); v.formatLength = format.size();
+        return v;
+    }
+    operator RfLocaleInfo() const { return c(); }
+};
+
+/// One text of an RF_FORMAT_LIST.
+/// The C++ form of RfFormatItem: `c()` gives the C struct.
+struct FormatItem {
+    std::string_view text{};
+    /// The C struct (the strings are not copied: keep them alive while it is used).
+    RfFormatItem c() const {
+        RfFormatItem v{};
+        v.text = text.data(); v.textLength = text.size();
+        return v;
+    }
+    operator RfFormatItem() const { return c(); }
+};
+
+/// What rfFormat formats. Zero it, set sType and kind, then what the kind needs.
+/// The C++ form of RfFormatInfo: `c()` gives the C struct.
+struct FormatInfo {
+    RfStructureType sType = RF_STRUCTURE_TYPE_FORMAT_INFO;
+    const void* pNext = nullptr;
+    RfFormatKind kind{};
+    /// A BCP 47 tag ('de-AT', 'ar-EG-u-nu-arab'). NULL: the context's format locale (env.locale).
+    std::string_view locale{};
+    /// The number, the time (ms since 1970 UTC), the start of a range, the amount of a relative time.
+    double value{};
+    /// RF_FORMAT_DATE_RANGE: the end of the range.
+    double value2{};
+    /// RF_FORMAT_RELATIVE_TIME: year, quarter, month, week, day, hour, minute or second.
+    std::string_view unit{};
+    /// RF_FORMAT_LIST: the texts.
+    const RfFormatItem* pItems = nullptr;
+    uint32_t itemCount{};
+    /// The options of Intl as a JavaScript object or JSON: {style: 'currency', currency: 'EUR'}, {dateStyle: 'medium', timeZone: 'Europe/Berlin'}, {type: 'ordinal'}. NULL: none.
+    std::string_view options{};
+    /// The C struct (the strings are not copied: keep them alive while it is used).
+    RfFormatInfo c() const {
+        RfFormatInfo v{};
+        v.sType = sType;
+        v.pNext = pNext;
+        v.kind = kind;
+        v.locale = locale.data(); v.localeLength = locale.size();
+        v.value = value;
+        v.value2 = value2;
+        v.unit = unit.data(); v.unitLength = unit.size();
+        v.pItems = pItems;
+        v.itemCount = itemCount;
+        v.options = options.data(); v.optionsLength = options.size();
+        return v;
+    }
+    operator RfFormatInfo() const { return c(); }
+};
+
 /// How rfCreateStore makes a store.
 /// The C++ form of RfStoreInfo: `c()` gives the C struct.
 struct StoreInfo {
@@ -3836,6 +3909,12 @@ public:
     RfResult navigate(const rf::NavigateInfo& pInfo) { RfNavigateInfo pInfo_ = pInfo.c(); return navigate(&pInfo_); }
     /// Where the app is: the URL, the route, the history. Its texts are valid until the next navigation. RF_EMPTY before RF_NAVIGATE_START. [The result is valid until what it describes changes.]
     std::optional<RfRouteInfo> getRoute() { RfRouteInfo pInfo{}; pInfo.sType = RF_STRUCTURE_TYPE_ROUTE_INFO; if (check(ctx_, rfGetRoute(ctx_, &pInfo), "rfGetRoute") == RF_EMPTY) return std::nullopt; return pInfo; }
+    /// Choose the language of the texts and the locale of numbers and dates, or go back to the system's. Every text and every expression that uses them follows at the next rfUpdate. RF_ERROR_INVALID_ARGUMENT when no loaded language table matches the language tag (rfGetLastError lists the loaded ones). The same as Ui::set_locale in Rust.
+    RfResult setLocale(const RfLocaleInfo* pInfo) { return check(ctx_, rfSetLocale(ctx_, pInfo), "rfSetLocale"); }
+    RfResult setLocale(const rf::LocaleInfo& pInfo) { RfLocaleInfo pInfo_ = pInfo.c(); return setLocale(&pInfo_); }
+    /// Write a number, a time, a range of times, a relative time, a plural form or a list as JavaScript's Intl does, in a locale. RF_ERROR_INVALID_ARGUMENT for options that Intl refuses or that do not parse (rfGetLastError says which). The text is valid until the next rfFormat. [The result is valid until the next call of this function.]
+    std::string_view format(const RfFormatInfo* pInfo) { const char* pText = nullptr; size_t pTextLength = 0; check(ctx_, rfFormat(ctx_, pInfo, &pText, &pTextLength), "rfFormat"); return std::string_view(pText, pTextLength); }
+    std::string_view format(const rf::FormatInfo& pInfo) { RfFormatInfo pInfo_ = pInfo.c(); return format(&pInfo_); }
     /// Show a live query in a context: a data list, a data grid or a tree view. Each rfUpdate (and each frame of a window) applies the query's changes to it, touching only the rows that changed. The view stops when the query is destroyed.
     RfResult bindStoreQuery(RfStoreQuery query, const RfStoreViewInfo* pInfo) { return check(ctx_, rfBindStoreQuery(ctx_, query, pInfo), "rfBindStoreQuery"); }
     RfResult bindStoreQuery(RfStoreQuery query, const rf::StoreViewInfo& pInfo) { RfStoreViewInfo pInfo_ = pInfo.c(); return bindStoreQuery(query, &pInfo_); }
@@ -4291,6 +4370,54 @@ private:
 inline SignalWatch watch(Context& ui, std::string_view path, SignalWatch::Fn fn) { return SignalWatch(ui, RF_WATCH_KIND_PATH, path, std::move(fn)); }
 /// Watch the value of an expression: the callable runs when it is another value.
 inline SignalWatch watchExpression(Context& ui, std::string_view expression, SignalWatch::Fn fn) { return SignalWatch(ui, RF_WATCH_KIND_EXPRESSION, expression, std::move(fn)); }
+
+// ---- locale formatting: Intl of JavaScript (written by hand, on rfFormat) ----
+// `options` are Intl's options as a JavaScript object or JSON:
+// rf::formatNumber(ui, 1234.5, "{style: 'currency', currency: 'EUR'}").
+// An empty locale is the context's (env.locale).
+
+namespace detail {
+inline std::string intl(Context& ui, RfFormatKind kind, double value, double value2, std::string_view unit, const RfFormatItem* items, uint32_t count, std::string_view options, std::string_view locale) {
+    FormatInfo i;
+    i.kind = kind;
+    i.value = value;
+    i.value2 = value2;
+    i.unit = unit;
+    i.pItems = items;
+    i.itemCount = count;
+    i.options = options;
+    i.locale = locale;
+    return std::string(ui.format(i));
+}
+} // namespace detail
+
+/// A number as Intl.NumberFormat writes it.
+inline std::string formatNumber(Context& ui, double x, std::string_view options = {}, std::string_view locale = {}) {
+    return detail::intl(ui, RF_FORMAT_NUMBER, x, 0, {}, nullptr, 0, options, locale);
+}
+/// A time (ms since 1970 UTC) as Intl.DateTimeFormat writes it.
+inline std::string formatDate(Context& ui, double ms, std::string_view options = {}, std::string_view locale = {}) {
+    return detail::intl(ui, RF_FORMAT_DATE, ms, 0, {}, nullptr, 0, options, locale);
+}
+/// Two times as one range (formatRange).
+inline std::string formatDateRange(Context& ui, double start, double end, std::string_view options = {}, std::string_view locale = {}) {
+    return detail::intl(ui, RF_FORMAT_DATE_RANGE, start, end, {}, nullptr, 0, options, locale);
+}
+/// `rf::relativeTime(ui, -1, "day", "{numeric: 'auto'}")` -> "yesterday".
+inline std::string relativeTime(Context& ui, double value, std::string_view unit, std::string_view options = {}, std::string_view locale = {}) {
+    return detail::intl(ui, RF_FORMAT_RELATIVE_TIME, value, 0, unit, nullptr, 0, options, locale);
+}
+/// The plural form of n: "one", "few", "other"... ("{type: 'ordinal'}" for 1st, 2nd).
+inline std::string plural(Context& ui, double n, std::string_view options = {}, std::string_view locale = {}) {
+    return detail::intl(ui, RF_FORMAT_PLURAL, n, 0, {}, nullptr, 0, options, locale);
+}
+/// `rf::formatList(ui, {"a", "b", "c"})` -> "a, b, and c".
+inline std::string formatList(Context& ui, std::initializer_list<std::string_view> items, std::string_view options = {}, std::string_view locale = {}) {
+    std::vector<RfFormatItem> c;
+    c.reserve(items.size());
+    for (std::string_view s : items) c.push_back(RfFormatItem{s.data(), s.size()});
+    return detail::intl(ui, RF_FORMAT_LIST, 0, 0, {}, c.data(), static_cast<uint32_t>(c.size()), options, locale);
+}
 
 /// A widget written in C++: derive from it, override what the widget needs
 /// (only `paint` is required) and register the class with

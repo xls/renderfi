@@ -157,6 +157,8 @@ RF_STRUCTURE_TYPE_SIGNAL_CHANGE = 79
 RF_STRUCTURE_TYPE_CANCEL_GROUP_INFO = 80
 RF_STRUCTURE_TYPE_NAVIGATE_INFO = 81
 RF_STRUCTURE_TYPE_ROUTE_INFO = 82
+RF_STRUCTURE_TYPE_FORMAT_INFO = 83
+RF_STRUCTURE_TYPE_LOCALE_INFO = 84
 
 RfInputType = ctypes.c_int32
 RF_INPUT_POINTER_MOVE = 0
@@ -1217,6 +1219,7 @@ RF_FEATURE_CPU_RENDERER_BIT = 33554432
 RF_FEATURE_NET_BIT = 67108864
 RF_FEATURE_NODE_GRAPH_BIT = 268435456
 RF_FEATURE_ROUTER_BIT = 536870912
+RF_FEATURE_INTL_BIT = 1073741824
 
 RfRendererPreference = ctypes.c_int32
 RF_RENDERER_PREFERENCE_AUTO = 0
@@ -2575,6 +2578,61 @@ class RfRouteInfo(_Struct):
     _strings_ = ("url", "pattern",)
     __setattr__ = _Struct._set_field
 
+
+class RfLocaleInfo(_Struct):
+    """What rfSetLocale changes. Zero it and set sType; a text left NULL keeps its setting."""
+    _fields_ = [
+        ("sType", RfStructureType),
+        ("pNext", ctypes.c_void_p),
+        ("language", ctypes.POINTER(ctypes.c_char)),
+        ("languageLength", ctypes.c_size_t),
+        ("format", ctypes.POINTER(ctypes.c_char)),
+        ("formatLength", ctypes.c_size_t),
+    ]
+    _stype_ = RF_STRUCTURE_TYPE_LOCALE_INFO
+    _strings_ = ("language", "format",)
+    __setattr__ = _Struct._set_field
+
+RfFormatKind = ctypes.c_int32
+RF_FORMAT_NUMBER = 0
+RF_FORMAT_DATE = 1
+RF_FORMAT_DATE_RANGE = 2
+RF_FORMAT_RELATIVE_TIME = 3
+RF_FORMAT_PLURAL = 4
+RF_FORMAT_LIST = 5
+
+
+class RfFormatItem(_Struct):
+    """One text of an RF_FORMAT_LIST."""
+    _fields_ = [
+        ("text", ctypes.POINTER(ctypes.c_char)),
+        ("textLength", ctypes.c_size_t),
+    ]
+    _strings_ = ("text",)
+    __setattr__ = _Struct._set_field
+
+
+class RfFormatInfo(_Struct):
+    """What rfFormat formats. Zero it, set sType and kind, then what the kind needs."""
+    _fields_ = [
+        ("sType", RfStructureType),
+        ("pNext", ctypes.c_void_p),
+        ("kind", RfFormatKind),
+        ("locale", ctypes.POINTER(ctypes.c_char)),
+        ("localeLength", ctypes.c_size_t),
+        ("value", ctypes.c_double),
+        ("value2", ctypes.c_double),
+        ("unit", ctypes.POINTER(ctypes.c_char)),
+        ("unitLength", ctypes.c_size_t),
+        ("pItems", ctypes.POINTER(RfFormatItem)),
+        ("itemCount", ctypes.c_uint32),
+        ("options", ctypes.POINTER(ctypes.c_char)),
+        ("optionsLength", ctypes.c_size_t),
+    ]
+    _stype_ = RF_STRUCTURE_TYPE_FORMAT_INFO
+    _strings_ = ("locale", "unit", "options",)
+    __setattr__ = _Struct._set_field
+
 RfStore = ctypes.c_void_p
 RfStoreQuery = ctypes.c_void_p
 RfStoreBackend = ctypes.c_int32
@@ -3118,6 +3176,8 @@ _SIGNATURES = {
     "rfStorageGetCount": (RfResult, [RfContext, ctypes.POINTER(ctypes.c_uint32)]),
     "rfNavigate": (RfResult, [RfContext, ctypes.POINTER(RfNavigateInfo)]),
     "rfGetRoute": (RfResult, [RfContext, ctypes.POINTER(RfRouteInfo)]),
+    "rfSetLocale": (RfResult, [RfContext, ctypes.POINTER(RfLocaleInfo)]),
+    "rfFormat": (RfResult, [RfContext, ctypes.POINTER(RfFormatInfo), ctypes.POINTER(ctypes.POINTER(ctypes.c_char)), ctypes.POINTER(ctypes.c_size_t)]),
     "rfCreateStore": (RfResult, [ctypes.POINTER(RfStoreInfo), ctypes.POINTER(RfStore)]),
     "rfDestroyStore": (RfResult, [RfStore]),
     "rfDefineStoreCollection": (RfResult, [RfStore, ctypes.POINTER(RfStoreCollectionInfo)]),
@@ -4296,3 +4356,72 @@ class Model:
         for w in self._watches:
             w.close()
         self._watches = []
+
+# ---- locale formatting (written by hand, on rfFormat and rfSetLocale) ----
+#
+# Intl of JavaScript for Python: the options are keyword arguments with
+# Intl's names. The locale is the context's (env.locale) unless `locale`
+# is given.
+
+def _intl(lib, ctx, kind, value=0.0, value2=0.0, unit=None, items=None, locale=None, options=None):
+    import json
+    info = RfFormatInfo(sType=RF_STRUCTURE_TYPE_FORMAT_INFO, kind=kind, value=float(value), value2=float(value2))
+    if locale:
+        info.locale = locale
+    if unit:
+        info.unit = unit
+    if options:
+        info.options = json.dumps(options)
+    keep = []
+    if items:
+        array = (RfFormatItem * len(items))()
+        for i, text in enumerate(items):
+            b = str(text).encode("utf-8")
+            keep.append(b)
+            array[i].text = ctypes.cast(ctypes.c_char_p(b), ctypes.POINTER(ctypes.c_char))
+            array[i].textLength = len(b)
+        info.pItems = array
+        info.itemCount = len(items)
+    p = ctypes.POINTER(ctypes.c_char)()
+    n = ctypes.c_size_t()
+    _ok(lib, ctx, lib.rfFormat(ctx, ctypes.byref(info), ctypes.byref(p), ctypes.byref(n)), "rfFormat")
+    return ctypes.string_at(p, n.value).decode("utf-8")
+
+def _millis(t):
+    """A datetime (aware or UTC), or milliseconds since 1970."""
+    if hasattr(t, "timestamp"):
+        return t.timestamp() * 1000.0
+    return float(t)
+
+def format_number(lib, ctx, x, locale=None, **options):
+    """`format_number(lib, ctx, 1234.5, style="currency", currency="EUR")`, as Intl.NumberFormat."""
+    return _intl(lib, ctx, RF_FORMAT_NUMBER, x, locale=locale, options=options)
+
+def format_date(lib, ctx, t, locale=None, **options):
+    """A datetime or ms since 1970: `format_date(lib, ctx, t, dateStyle="medium", timeZone="UTC")`."""
+    return _intl(lib, ctx, RF_FORMAT_DATE, _millis(t), locale=locale, options=options)
+
+def format_date_range(lib, ctx, start, end, locale=None, **options):
+    """Two times as one range (formatRange)."""
+    return _intl(lib, ctx, RF_FORMAT_DATE_RANGE, _millis(start), _millis(end), locale=locale, options=options)
+
+def relative_time(lib, ctx, value, unit, locale=None, **options):
+    """`relative_time(lib, ctx, -1, "day", numeric="auto")` -> "yesterday"."""
+    return _intl(lib, ctx, RF_FORMAT_RELATIVE_TIME, value, unit=unit, locale=locale, options=options)
+
+def plural(lib, ctx, n, locale=None, **options):
+    """The plural form of n: "one", "few", "other"... (`type="ordinal"` for 1st, 2nd)."""
+    return _intl(lib, ctx, RF_FORMAT_PLURAL, n, locale=locale, options=options)
+
+def format_list(lib, ctx, items, locale=None, **options):
+    """`format_list(lib, ctx, ["a", "b", "c"])` -> "a, b, and c"."""
+    return _intl(lib, ctx, RF_FORMAT_LIST, items=list(items), locale=locale, options=options)
+
+def set_locale(lib, ctx, language=None, format=None):
+    """The language of the texts and the locale of numbers and dates: a tag, "system", or None to keep it."""
+    info = RfLocaleInfo(sType=RF_STRUCTURE_TYPE_LOCALE_INFO)
+    if language is not None:
+        info.language = language
+    if format is not None:
+        info.format = format
+    return _ok(lib, ctx, lib.rfSetLocale(ctx, ctypes.byref(info)), "rfSetLocale")

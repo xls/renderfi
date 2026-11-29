@@ -134,6 +134,8 @@ public enum StructureType: Int32 {
     case cancelGroupInfo = 80
     case navigateInfo = 81
     case routeInfo = 82
+    case formatInfo = 83
+    case localeInfo = 84
     /// The C value, for the C functions.
     public var c: RfStructureType { RfStructureType(rawValue: .init(truncatingIfNeeded: rawValue)) }
     /// The Swift value of a C value; nil for a value this version does not know.
@@ -830,6 +832,7 @@ public struct FeatureFlags: OptionSet {
     public static let net = FeatureFlags(rawValue: 67108864)
     public static let nodeGraph = FeatureFlags(rawValue: 268435456)
     public static let router = FeatureFlags(rawValue: 536870912)
+    public static let intl = FeatureFlags(rawValue: 1073741824)
 }
 
 /// Which renderer the windows of an app use.
@@ -1577,6 +1580,26 @@ public enum NavigateKind: Int32 {
     public init?(_ c: RfNavigateKind) { self.init(rawValue: Int32(truncatingIfNeeded: c.rawValue)) }
 }
 
+/// What rfFormat makes.
+public enum FormatKind: Int32 {
+    /// value as Intl.NumberFormat writes it.
+    case number = 0
+    /// value (milliseconds since 1970-01-01 UTC, like a JavaScript Date) as Intl.DateTimeFormat writes it.
+    case date = 1
+    /// value to value2 as one range (formatRange of Intl.DateTimeFormat).
+    case dateRange = 2
+    /// value of unit from now, as Intl.RelativeTimeFormat writes it: 'in 3 days', '2 hours ago'.
+    case relativeTime = 3
+    /// The plural form of value (Intl.PluralRules select): 'zero', 'one', 'two', 'few', 'many' or 'other'.
+    case plural = 4
+    /// The texts of pItems as one list (Intl.ListFormat): 'a, b, and c'.
+    case list = 5
+    /// The C value, for the C functions.
+    public var c: RfFormatKind { RfFormatKind(rawValue: .init(truncatingIfNeeded: rawValue)) }
+    /// The Swift value of a C value; nil for a value this version does not know.
+    public init?(_ c: RfFormatKind) { self.init(rawValue: Int32(truncatingIfNeeded: c.rawValue)) }
+}
+
 /// Where a store is saved.
 public enum StoreBackend: Int32 {
     /// Not saved.
@@ -2239,6 +2262,21 @@ public struct NavigateInfo {
         self.url = url
         self.scheme = scheme
         self.delta = delta
+    }
+}
+
+/// What rfSetLocale changes. Zero it and set sType; a text left NULL keeps its setting. (the Swift form of RfLocaleInfo: sType is set by the functions that take it)
+public struct LocaleInfo {
+    public var pNext: UnsafeRawPointer?
+    /// The language table to show: a BCP 47 tag ('de-AT' shows the loaded table that matches best, here 'de'), or 'system' to follow the system's languages again. NULL: keep.
+    public var language: String?
+    /// The locale of numbers, dates, plural rules and lists: a tag ('de-AT'), or 'system' for the system's regional format. NULL: keep.
+    public var format: String?
+
+    public init(pNext: UnsafeRawPointer? = nil, language: String? = nil, format: String? = nil) {
+        self.pNext = pNext
+        self.language = language
+        self.format = format
     }
 }
 
@@ -4110,6 +4148,34 @@ public final class Context {
         return pInfo_
     }
 
+    /// Choose the language of the texts and the locale of numbers and dates, or go back to the system's. Every text and every expression that uses them follows at the next rfUpdate. RF_ERROR_INVALID_ARGUMENT when no loaded language table matches the language tag (rfGetLastError lists the loaded ones). The same as Ui::set_locale in Rust.
+    @discardableResult public func setLocale(_ pInfo: LocaleInfo) throws -> Int32 {
+        var pInfo_ = RfLocaleInfo()
+        pInfo_.pNext = pInfo.pNext
+        let pInfo_language_ = pInfo.language.map { copyString($0) }
+        defer { pInfo_language_?.0.deallocate() }
+        pInfo_.language = pInfo_language_.map { UnsafePointer($0.0) }
+        pInfo_.languageLength = pInfo_language_?.1 ?? 0
+        let pInfo_format_ = pInfo.format.map { copyString($0) }
+        defer { pInfo_format_?.0.deallocate() }
+        pInfo_.format = pInfo_format_.map { UnsafePointer($0.0) }
+        pInfo_.formatLength = pInfo_format_?.1 ?? 0
+        pInfo_.sType = RF_STRUCTURE_TYPE_LOCALE_INFO
+        let res__ = try check(rfSetLocale(handle, &pInfo_), "rfSetLocale")
+        return res__
+    }
+
+    /// Write a number, a time, a range of times, a relative time, a plural form or a list as JavaScript's Intl does, in a locale. RF_ERROR_INVALID_ARGUMENT for options that Intl refuses or that do not parse (rfGetLastError says which). The text is valid until the next rfFormat.
+    public func format(_ pInfo: RfFormatInfo) throws -> String {
+        var pInfo_ = pInfo
+        pInfo_.sType = RF_STRUCTURE_TYPE_FORMAT_INFO
+        var pText_: UnsafePointer<CChar>? = nil
+        var pText_n = 0
+        let res__ = try check(rfFormat(handle, &pInfo_, &pText_, &pText_n), "rfFormat")
+        _ = res__
+        return String(decoding: UnsafeRawBufferPointer(start: pText_, count: pText_n), as: UTF8.self)
+    }
+
     /// Show a live query in a context: a data list, a data grid or a tree view. Each rfUpdate (and each frame of a window) applies the query's changes to it, touching only the rows that changed. The view stops when the query is destroyed.
     @discardableResult public func bindStoreQuery(_ query: OpaquePointer?, _ pInfo: StoreViewInfo) throws -> Int32 {
         var pInfo_ = RfStoreViewInfo()
@@ -4809,6 +4875,74 @@ public struct Signal<Value: SignalValue>: SignalStart {
 
     func start(_ context: Context) {
         if (try? context.getSignal(path)) == nil { try? context.setSignal(path, initial) }
+    }
+}
+
+// ---- locale formatting: Intl of JavaScript (written by hand, on rfFormat) ----
+
+extension Context {
+    /// One rfFormat call; the texts live while it runs. `options` is Intl's
+    /// options as a JavaScript object or JSON: `"{style: 'percent'}"`.
+    private func intl(_ kind: RfFormatKind, _ value: Double, _ value2: Double = 0, unit: String? = nil, items: [String] = [], options: String, locale: String?) throws -> String {
+        var info = RfFormatInfo()
+        info.kind = kind
+        info.value = value
+        info.value2 = value2
+        let o = copyString(options)
+        defer { o.0.deallocate() }
+        info.options = UnsafePointer(o.0)
+        info.optionsLength = o.1
+        let u = unit.map { copyString($0) }
+        defer { u?.0.deallocate() }
+        info.unit = u.map { UnsafePointer($0.0) }
+        info.unitLength = u?.1 ?? 0
+        let l = locale.map { copyString($0) }
+        defer { l?.0.deallocate() }
+        info.locale = l.map { UnsafePointer($0.0) }
+        info.localeLength = l?.1 ?? 0
+        let texts = items.map { copyString($0) }
+        defer { texts.forEach { $0.0.deallocate() } }
+        var array = texts.map { t -> RfFormatItem in
+            var item = RfFormatItem()
+            item.text = UnsafePointer(t.0)
+            item.textLength = t.1
+            return item
+        }
+        return try array.withUnsafeMutableBufferPointer { buf in
+            info.pItems = UnsafePointer(buf.baseAddress)
+            info.itemCount = UInt32(buf.count)
+            return try format(info)
+        }
+    }
+
+    /// `try ui.formatNumber(1234.5, options: "{style: 'currency', currency: 'EUR'}")`, as Intl.NumberFormat.
+    public func formatNumber(_ x: Double, options: String = "", locale: String? = nil) throws -> String {
+        try intl(RF_FORMAT_NUMBER, x, options: options, locale: locale)
+    }
+
+    /// A time (seconds since 1970, like Date.timeIntervalSince1970) as Intl.DateTimeFormat writes it.
+    public func formatDate(_ secondsSince1970: Double, options: String = "", locale: String? = nil) throws -> String {
+        try intl(RF_FORMAT_DATE, secondsSince1970 * 1000, options: options, locale: locale)
+    }
+
+    /// Two times (seconds since 1970) as one range.
+    public func formatDateRange(_ start: Double, _ end: Double, options: String = "", locale: String? = nil) throws -> String {
+        try intl(RF_FORMAT_DATE_RANGE, start * 1000, end * 1000, options: options, locale: locale)
+    }
+
+    /// `try ui.relativeTime(-1, "day", options: "{numeric: 'auto'}")` -> "yesterday".
+    public func relativeTime(_ value: Double, _ unit: String, options: String = "", locale: String? = nil) throws -> String {
+        try intl(RF_FORMAT_RELATIVE_TIME, value, unit: unit, options: options, locale: locale)
+    }
+
+    /// The plural form of n: "one", "few", "other"... (`"{type: 'ordinal'}"` for 1st, 2nd).
+    public func plural(_ n: Double, options: String = "", locale: String? = nil) throws -> String {
+        try intl(RF_FORMAT_PLURAL, n, options: options, locale: locale)
+    }
+
+    /// `try ui.formatList(["a", "b", "c"])` -> "a, b, and c".
+    public func formatList(_ items: [String], options: String = "", locale: String? = nil) throws -> String {
+        try intl(RF_FORMAT_LIST, 0, items: items, options: options, locale: locale)
     }
 }
 

@@ -11,7 +11,7 @@ description = "renderfi: GPU-first retained UI engine (milestone 1: CPU backend 
 # nothing when it is off: the code it gates is not in the program.
 default = [
     "cpu-renderer", "default-fonts", "bidi", "color-emoji", "system-fonts", "components", "sandbox", "html-preset", "inspect",
-    "accessibility", "animations", "images",
+    "accessibility", "animations", "images", "intl-locales",
 ]
 # The CPU renderer (fatmap): `Ui::render`, `render_to_png`, `render_into`,
 # `FatmapRenderer` and the CPU 3D renderer. Without it fatmap (C code) is
@@ -62,6 +62,14 @@ qoi = ["rf-image/qoi"]
 psd = ["rf-image/psd"]
 hdr = ["rf-image/hdr"]
 dds = ["rf-image/dds"]
+# Locale formatting like JavaScript's Intl (rf-intl): `formatNumber`,
+# `formatDate`, `relativeTime`, `plural`, `formatList` in expressions and
+# the plural rules of language tables, in English only. Without it the
+# expression functions write plain numbers and ISO dates, and plural
+# forms follow English.
+intl = ["dep:rf-intl"]
+# ... and the tables of about 30 locales (CLDR, about 360 KB of text).
+intl-locales = ["intl", "rf-intl/locales"]
 # HTTPS for HttpAssets on Linux (see crates/rf-http): libcurl loaded at run
 # time is the default; curl-static links it; no-curl leaves it out.
 curl-static = ["rf-http/curl-static"]
@@ -79,6 +87,7 @@ rf-svg = { path = "../rf-svg" }
 rf-image = { path = "../rf-image", default-features = false }
 rf-bundle = { path = "../rf-bundle" }
 rf-http = { path = "../rf-http" }
+rf-intl = { path = "../rf-intl", default-features = false, optional = true }
 
 [dev-dependencies]
 # The modeler (tests, examples) uses the dock widget.
@@ -99,6 +108,8 @@ rf-complete = { path = "../rf-complete", features = ["editor"] }
 # The guide examples: a window (guide_hello, guide_app).
 rf-platform = { path = "../rf-platform" }
 rf-app = { path = "../rf-app" }
+# The guide: locale formatting in Rust (rf-intl).
+rf-intl = { path = "../rf-intl" }
 # The guide: undo, form validation (rf-app-kit).
 rf-app-kit = { path = "../rf-app-kit" }
 rf-vulkan = { path = "../rf-vulkan" }
