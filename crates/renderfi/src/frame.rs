@@ -6995,7 +6995,15 @@ impl FrameState {
             let cull = self.paint_root.is_none();
             let view = if cull { [0.0, 0.0, f32::from_bits(self.layout_key.1), f32::from_bits(self.layout_key.2)] } else { ALL };
             let mut stack = vec![(root, 1.0f32, origin, first, true, NodeId::NULL, !keep, view)];
+            // (tests: a walk that goes round fails at once)
+            #[cfg(test)]
+            let (mut steps, most) = (0usize, 64 * ctx.tree().capacity() + 4096);
             while let Some((id, parent_opacity, mut off, leave, mut snapping, target, mut quiet, clip)) = stack.pop() {
+                #[cfg(test)]
+                {
+                    steps += 1;
+                    assert!(steps < most, "the display list walk takes more than {most} steps");
+                }
                 if let Some(p) = parted.last_mut() {
                     if leave == CLOSE_PARTS {
                         // all children of `id` are in the list: now their parts, in paint order
@@ -7344,8 +7352,15 @@ impl FrameState {
                 let layer = if layered { self.layers.get(&id).map(Vec::as_slice) } else { None };
                 // (the stack gives back the last entry first)
                 let lifted = |e: &Lifted| if e.fixed { (e.node, e.opacity * op, origin, LIFTED, true, NodeId::NULL, quiet, ALL) } else { toward(e.node) };
+                // The layers are the ones of the last update. A list made
+                // after a node moved, before the update, leaves out a lifted
+                // node that is not below the layer's node any more (or, for
+                // a fixed one, that is above it now): else the walk could go
+                // from the layer to the node and back to the layer for ever.
+                let tree = ctx.tree();
+                let holds = |e: &&Lifted| if e.fixed { !tree.is_ancestor(e.node, id) } else { e.node != id && tree.is_ancestor(id, e.node) };
                 if let Some(layer) = layer {
-                    stack.extend(layer.iter().rev().filter(|e| e.z >= 0).map(lifted));
+                    stack.extend(layer.iter().rev().filter(|e| e.z >= 0).filter(holds).map(lifted));
                 }
                 // the order of the children: the one their widget asked for,
                 // in a 3D space from back to front, else the tree's
@@ -7386,7 +7401,7 @@ impl FrameState {
                     self.ink.borrow_mut().groups.insert(id, groups);
                 }
                 if let Some(layer) = layer {
-                    stack.extend(layer.iter().rev().filter(|e| e.z < 0).map(lifted));
+                    stack.extend(layer.iter().rev().filter(|e| e.z < 0).filter(holds).map(lifted));
                 }
             }
         }
@@ -7816,6 +7831,10 @@ impl FrameState {
         }
         let layer = if layered { self.layers.get(&id).map(Vec::as_slice) } else { None };
         let lifted = |e: &Lifted| if e.fixed { self.hit(ctx, scroll, e.node, x, y, (0.0, 0.0), all, Visit::Lifted, None) } else { toward(e.node) };
+        // (as in the display list: a lifted node moved since the last update
+        // is left out where its layer no longer holds)
+        let tree = ctx.tree();
+        let lifted = |e: &Lifted| if (e.fixed && tree.is_ancestor(e.node, id)) || (!e.fixed && (e.node == id || !tree.is_ancestor(id, e.node))) { None } else { lifted(e) };
         if let Some(h) = layer.and_then(|layer| layer.iter().rev().filter(|e| e.z >= 0).find_map(lifted)) {
             return Some(h);
         }

@@ -571,3 +571,94 @@ fn the_check_sees_a_moved_drawing_as_the_same_picture() {
     assert_eq!(first_difference(&a, &layer(6.6)), Some(3));
     assert_eq!(first_difference(&a, &layer(8.0)), Some(0));
 }
+
+/// A node with a z-index moves out of the box whose layer draws it, into
+/// another box, and a list is made before the update: the layers are still
+/// the ones of the update before. The list draws each lifted node once,
+/// and its size stays bounded. (Found by the random test, seed 30: the
+/// list grew until the memory ran out.)
+#[test]
+fn a_list_made_after_a_lifted_node_moved_stays_bounded() {
+    let mut ui = ui();
+    let node = |ui: &mut Ui, parent: Option<NodeId>, kind: &str, class: &str, style: &str, text: Option<&str>| {
+        let n = ui.context_mut().create(kind).unwrap();
+        ui.set(n, "class", class).unwrap();
+        if !style.is_empty() {
+            ui.set_style(n, style).unwrap();
+        }
+        if let Some(t) = text {
+            ui.set(n, "text", t).unwrap();
+        }
+        if let Some(p) = parent {
+            ui.append_child(p, n).unwrap();
+        }
+        n
+    };
+    let root = node(&mut ui, None, "box", "sliding moved dim regc tall row", "flex-direction: column; visibility: hidden", None);
+    ui.set_root(root).unwrap();
+    let t1 = node(&mut ui, Some(root), "text", "big under abs grid", "align-items: center; flex-basis: 40px; flex-grow: 0; flex-shrink: 0; overflow-wrap: normal; text-indent: 15px", Some("ok done"));
+    node(&mut ui, Some(t1), "i", "over sliding hide turning dim", "min-height: auto", Some("ete cafe"));
+    node(&mut ui, Some(t1), "textarea", "reg soft pulsing dim", "", Some(""));
+    let t2 = node(&mut ui, Some(root), "text", "reg brk span", "vertical-align: super", Some(""));
+    let b = node(&mut ui, Some(t2), "b", "over", "", Some("two words"));
+    let fixed = node(&mut ui, Some(b), "box", "short turning fixed span soft", "", None);
+    node(&mut ui, Some(fixed), "box", "cqs", "", None);
+    let tagged = node(&mut ui, Some(fixed), "tagged", "stick dim sliding", "column-width: 50px; min-height: auto; width: 30px", None);
+    let image = node(&mut ui, Some(tagged), "image", "pulsing small moved", "", None);
+    ui.set(image, "src", "one").unwrap();
+    let pile = node(&mut ui, Some(tagged), "pile", "grow short tall", "", None);
+    node(&mut ui, Some(pile), "blinker", "", "", None);
+    let lifted = node(&mut ui, Some(tagged), "box", "grow", "z-index: 2", None);
+    let image = node(&mut ui, Some(lifted), "image", "", "", None);
+    ui.set(image, "src", "two").unwrap();
+    let generated = node(&mut ui, Some(b), "box", "gen sliding rev", "", None);
+    let other = node(&mut ui, Some(generated), "box", "grow sliding big", "display: block", None);
+    let canvas = node(&mut ui, Some(other), "canvas", "", "", None);
+    ui.set(canvas, "src", "two").unwrap();
+    let t3 = node(&mut ui, Some(other), "text", "hide", "", Some("render"));
+    node(&mut ui, Some(t3), "span", "units", "", Some("render"));
+    for t in [0.1, 0.2] {
+        ui.set_time(t);
+        ui.update(480.0, 600.0);
+        ui.display_list();
+    }
+    ui.insert_child(other, 3, lifted).unwrap();
+    let len = ui.display_list().flatten().len();
+    assert!(len < 400, "a list of {len} commands for 20 nodes");
+    check(&mut ui, "after the move");
+}
+
+/// Nodes drawn out of tree order (z-index) move in the tree, and a list is
+/// made before the update: the layers are still the ones of the update
+/// before, and a node can be below a node of its own layer. The list draws
+/// each lifted node once: its size stays bounded. (Found by the random
+/// test, seed 30: the list grew until the memory ran out.)
+#[test]
+fn a_list_made_after_moves_of_lifted_nodes_stays_bounded() {
+    let mut r = Rng::new(30);
+    let mut ui = ui();
+    let root = ui.add(None, "box", "flex-direction: column").unwrap();
+    ui.set_root(root).unwrap();
+    let mut nodes = vec![root];
+    for i in 0..8 {
+        let parent = *r.pick(&nodes);
+        let n = ui.add(Some(parent), "box", &format!("position: relative; z-index: {}; padding: 2; min-height: 6; background-color: #20{:02x}40", i % 3 - 1, i * 20)).unwrap();
+        nodes.push(n);
+    }
+    for _ in 0..300 {
+        ui.update(480.0, 600.0);
+        for _ in 0..1 + r.below(3) {
+            let (n, to) = (*r.pick(&nodes[1..]), *r.pick(&nodes));
+            if n != to && !ui.context().tree().is_ancestor(n, to) {
+                let at = r.below(3);
+                let _ = ui.insert_child(to, at, n);
+            }
+        }
+        let len = ui.display_list().flatten().len();
+        assert!(len < 400, "a list of {len} commands for 9 boxes");
+        // (the hit test walks the same layers)
+        for (x, y) in [(5.0, 5.0), (12.0, 20.0), (3.0, 40.0)] {
+            ui.hit_test(x, y);
+        }
+    }
+}
