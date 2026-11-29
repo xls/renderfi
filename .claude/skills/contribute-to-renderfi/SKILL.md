@@ -36,6 +36,7 @@ The purpose of renderfi: AI agents port HTML/CSS (React) web apps to native apps
 | a shader | `shaders`, then `scripts/compile_shaders.sh` and `cargo run -p rf-shadergen` | the HLSL, MSL and WGSL shaders are generated |
 | a platform backend | `crates/rf-platform/src/backend` | the page in `docs/platforms` |
 | an environment variable | the table `VARS` in `crates/rf-util/src/env.rs` | [environment.md](../../../docs/guide/environment.md) is made from it |
+| a plugin, a provider | `examples/plugins` (a plugin), `crates/rf-capi/src/providers.rs` (a kind of provider) | [plugins.md](../../../docs/guide/plugins.md), the skill `write-a-plugin` |
 | a skill | `.claude/skills` | the list in `CLAUDE.md` |
 
 ## The checks before a merge
@@ -52,6 +53,7 @@ scripts/check_windows.sh clippy                               # the Windows code
 scripts/check_web.sh clippy -- -D warnings                    # the web build, type-checked
 scripts/check_guide.sh                                        # the C, C++ and Python code of the guide
 scripts/build_angelscript_example.sh                          # the script host and its headless test
+scripts/build_plugin_example.sh                               # the example plugins static and dynamic, and their app
 scripts/check_features.sh size                                # feature combinations, and the size limits
 ```
 

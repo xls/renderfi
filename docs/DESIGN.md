@@ -2022,7 +2022,9 @@ regenerates:
 | output | purpose |
 |---|---|
 | `include/renderfi/renderfi.h` | C header (also usable from Swift, Zig, …) |
-| `crates/rf-capi/src/generated.rs` | `repr(C)` types, `PFN_*` types, and the `rf_check_signatures!` compile-time check |
+| `crates/rf-plugin/src/abi.rs` | `repr(C)` types, `PFN_*` types and the table of every function, shared by rf-capi and the plugins written in Rust |
+| `crates/rf-capi/src/generated.rs` | the stubs of features that are off, and the `rf_check_signatures!` compile-time check |
+| `include/renderfi/renderfi_plugin.h` | the header of plugins written in C: one source builds static or as a shared library that calls the API through `getProcAddress` |
 | `crates/rf-core/src/builtin.rs` | built-in types, properties and stable atoms |
 | `docs/api.json` | schema for tools, AI and dynamic bindings (`rfGetSchemaJson`) |
 | `bindings/python/renderfi.py` | Python `ctypes` binding (exact C signatures) |
@@ -2092,6 +2094,38 @@ The C compiler (`crates/rf-capi/tests/abi.rs`) and the Rust compiler
 (asserts in `generated.rs`) check the header and the FFI types against it,
 and rf-gen refuses a changed manifest without a new version and a note in
 `spec/ABI-CHANGES.md`. Loaders find functions by name with `rfGetProcAddress`.
+
+### 3.1 Plugins
+
+A plugin adds widget types, providers and functions (guide:
+`docs/guide/plugins.md`). Decisions:
+
+- **One plugin, two link modes, chosen at build time.** Static: a crate
+  dependency (Rust) or a static library (C) that the app installs with
+  `rfInstallPlugin`. Dynamic: a shared library and its `.rfplugin` manifest,
+  loaded with `rfLoadPlugins`. A plugin calls the API through the table its
+  entry loads with `getProcAddress`, so the same code runs both ways and a
+  plugin library has no renderfi code of its own.
+- **The owner is the plugin.** Unload is `rfDestroyOwner`; hot reload is
+  mark and sweep of the owner. The types of an owner that goes are retired
+  (`TypeInfo::retired`): ids stay for a later reload, and tools such as
+  completion skip them.
+- **Libraries are never closed.** The render thread and the image workers
+  may still hold a provider of the old code; a reload opens a copy of the
+  file instead, so the new build runs.
+- **Providers replace core parts behind a trait.** `rf_text::TextProvider`
+  (rf-text's `Font` is the default one) is a face of a family; the font code
+  looks for a provider only where a font file has no data of its own, so a
+  collection without providers runs none of it. Image codecs are rf-image's
+  `DecoderProvider` and `EncoderProvider`. The C API has one function and
+  one info struct with callbacks for each kind (`rfAddTextProvider`,
+  `rfAddImageProvider`).
+- **Functions of plugins.** A plugin spec has the syntax and the marks of
+  the core spec. rf-gen writes the plugin's header, a call with values for
+  each function (`RfFunctionCallFn`) and its registration. Static: rf-gen
+  merges the specs into one header and binding set. Dynamic: the registry
+  (`rfRegisterFunction`, `rfEnumerateFunctions`) gives script hosts the
+  argument types, and one generic trampoline per host calls any function.
 
 ## 4. Rendering
 

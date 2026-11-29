@@ -118,7 +118,7 @@ The largest missing parts for a port of a React app:
 | `hyphens` | `auto` works like `manual`: only soft hyphens break: [what is not supported](guide/css.md#what-is-not-supported) | partial | `crates/rf-text/tests/web.rs`, `crates/rf-text/tests/layout.rs` | |
 | `text-underline-offset: 2px`, `tab-size: 4`, `font-kerning: none`, `font-stretch: condensed`, `font-variant-caps: small-caps`, `text-emphasis: dot` | none | missing | | |
 | inline elements with a border, padding or margin | the color, font, decoration and background of an inline element are drawn; its border, padding and margin are not. Use `display: inline-block`: [porting](guide/porting-from-the-web.md#what-is-different-from-a-browser) | partial | `crates/renderfi/src/html_tests.rs` | |
-| complex scripts | Latin, Greek, Cyrillic, Arabic and Hebrew with bidi, emoji. Indic shaping is not done: [Fonts, emoji and other scripts](guide/css.md#fonts-emoji-and-other-scripts) | partial | `crates/rf-text/tests/rtl.rs`, `crates/rf-text/tests/emoji.rs` | `text/scripts` |
+| complex scripts | Latin, Greek, Cyrillic, Arabic and Hebrew with bidi, emoji. Indic shaping is not done: [Fonts, emoji and other scripts](guide/css.md#fonts-emoji-and-other-scripts); a text provider of a plugin can shape a family its own way: [Text: shaping and glyph outlines](guide/plugins.md#text-shaping-and-glyph-outlines) | partial | `crates/rf-text/tests/rtl.rs`, `crates/rf-text/tests/emoji.rs` | `text/scripts` |
 
 ### Selectors
 

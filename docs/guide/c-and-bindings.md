@@ -74,6 +74,7 @@ For hosts that run code they cannot trust to be right, such as the script plugin
 - **Hot reload.** `rfBeginOwnerReload`, run the new code, `rfEndOwnerReload`: what the new code registers again under the same name stays in place (a type keeps its id, and its nodes keep their instances and get the new callbacks); the rest is removed. Nodes are kept: find them again with `rfGetNodeById`.
 - **Errors.** In a callback, `rfWidgetFail` stops a failed widget (it draws nothing until its type is registered again) and adds an error diagnostic. `rfReportDiagnostic` adds a host's own (a script error with file and line). Read them with `rfNextDiagnostic`.
 - **Time budget.** `rfSetOwnerBudget`: a callback into the owner's widget types that takes longer adds a warning diagnostic.
+- **Native plugins.** `rfInstallPlugin` (linked in) and `rfLoadPlugins` (a folder of `*.rfplugin` manifests and their libraries) make an owner per plugin and run its entry; `rfReloadPlugin` and `rfUnloadPlugin` use the owner. Plugins add providers (`rfAddTextProvider`, `rfAddImageProvider`) and functions (`rfRegisterFunction`, `rfEnumerateFunctions`, `rfFindFunction`). See [plugins.md](plugins.md).
 
 Everything else is generic. Any node type and property in [markup](markup.md) and [CSS](css.md) works from C.
 
