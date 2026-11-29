@@ -87,6 +87,9 @@ enum RfStructureType
   RF_STRUCTURE_TYPE_STORE_WRITE_INFO 50
   RF_STRUCTURE_TYPE_STORE_QUERY_INFO 51
   RF_STRUCTURE_TYPE_STORE_VIEW_INFO 52
+  RF_STRUCTURE_TYPE_SCRIPT_INFO 53
+  RF_STRUCTURE_TYPE_SCRIPT_HOST_INFO 54
+  RF_STRUCTURE_TYPE_SCRIPT_DIAGNOSTIC 55
 enum RfInputType
   RF_INPUT_POINTER_MOVE 0
   RF_INPUT_POINTER_DOWN 1
@@ -680,7 +683,7 @@ enum RfDocumentSourceType
   RF_DOCUMENT_SOURCE_MARKUP 0
   RF_DOCUMENT_SOURCE_FILE 1
   RF_DOCUMENT_SOURCE_BUNDLE 2
-struct RfDocumentPolicy size=200 align=8
+struct RfDocumentPolicy size=216 align=8
   sType offset=0 size=4
   pNext offset=8 size=8
   flags offset=16 size=4
@@ -698,17 +701,19 @@ struct RfDocumentPolicy size=200 align=8
   badgeLength offset=112 size=8
   capabilities offset=120 size=8
   capabilitiesLength offset=128 size=8
-  pSignerKey offset=136 size=8
-  maxMarkupBytes offset=144 size=8
-  maxStylesheetBytes offset=152 size=8
-  maxImagePixels offset=160 size=8
-  maxDecodedBytes offset=168 size=8
-  maxNodes offset=176 size=4
-  maxDepth offset=180 size=4
-  maxIncludes offset=184 size=4
-  maxIncludeDepth offset=188 size=4
-  maxSelectorParts offset=192 size=4
-  reserved offset=196 size=4
+  scripts offset=136 size=8
+  scriptsLength offset=144 size=8
+  pSignerKey offset=152 size=8
+  maxMarkupBytes offset=160 size=8
+  maxStylesheetBytes offset=168 size=8
+  maxImagePixels offset=176 size=8
+  maxDecodedBytes offset=184 size=8
+  maxNodes offset=192 size=4
+  maxDepth offset=196 size=4
+  maxIncludes offset=200 size=4
+  maxIncludeDepth offset=204 size=4
+  maxSelectorParts offset=208 size=4
+  reserved offset=212 size=4
 struct RfDocumentInfo size=64 align=8
   sType offset=0 size=4
   pNext offset=8 size=8
@@ -1306,6 +1311,55 @@ fn rfEndOwnerReload(RfContext, RfOwner) -> RfResult
 fn rfSetOwnerBudget(RfContext, RfOwner, uint32_t) -> RfResult
 fn rfReportDiagnostic(RfContext, const RfDiagnostic*) -> RfResult
 fn rfNextDiagnostic(RfContext, RfDiagnostic*) -> RfResult
+handle RfScript uint64_t
+struct RfScriptInfo size=120 align=8
+  sType offset=0 size=4
+  pNext offset=8 size=8
+  script offset=16 size=8
+  type offset=24 size=8
+  typeLength offset=32 size=8
+  source offset=40 size=8
+  sourceLength offset=48 size=8
+  file offset=56 size=8
+  fileLength offset=64 size=8
+  line offset=72 size=4
+  column offset=76 size=4
+  component offset=80 size=4
+  root offset=88 size=8
+  document offset=96 size=8
+  owner offset=104 size=8
+  external offset=112 size=4
+  running offset=116 size=4
+callback RfScriptLoadFn(void*, const RfScriptInfo*) -> RfResult
+callback RfScriptUnloadFn(void*, const RfScriptInfo*) -> void
+callback RfScriptReloadFn(void*, const RfScriptInfo*, const char*, size_t) -> RfResult
+callback RfScriptCallFn(void*, const RfScriptInfo*, RfNode, const RfAction*) -> RfResult
+struct RfScriptHostInfo size=72 align=8
+  sType offset=0 size=4
+  pNext offset=8 size=8
+  types offset=16 size=8
+  typesLength offset=24 size=8
+  userData offset=32 size=8
+  load offset=40 size=8
+  unload offset=48 size=8
+  reload offset=56 size=8
+  call offset=64 size=8
+fn rfRegisterScriptHost(RfContext, const RfScriptHostInfo*) -> RfResult
+fn rfUnregisterScriptHost(RfContext, const char*, size_t) -> RfResult
+fn rfEnumerateScripts(RfContext, uint32_t*, RfScript*) -> RfResult
+fn rfGetScriptInfo(RfContext, RfScript, RfScriptInfo*) -> RfResult
+fn rfReloadScript(RfContext, RfScript, const char*, size_t) -> RfResult
+struct RfScriptDiagnostic size=56 align=8
+  sType offset=0 size=4
+  pNext offset=8 size=8
+  severity offset=16 size=4
+  line offset=20 size=4
+  column offset=24 size=4
+  node offset=32 size=8
+  message offset=40 size=8
+  messageLength offset=48 size=8
+fn rfReportScriptDiagnostic(RfContext, RfScript, const RfScriptDiagnostic*) -> RfResult
+fn rfGetScriptDiagnostics(RfContext, RfScript, uint32_t*, RfScriptDiagnostic*) -> RfResult
 fn rfWidgetFail(RfWidget, const char*, size_t) -> RfResult
 fn rfSetTimer(RfContext, const char*, size_t, uint32_t, RfBool32) -> RfResult
 fn rfCancelTimer(RfContext, const char*, size_t) -> RfResult

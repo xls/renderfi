@@ -155,6 +155,9 @@ typedef enum RfStructureType {
     RF_STRUCTURE_TYPE_STORE_WRITE_INFO = 50,
     RF_STRUCTURE_TYPE_STORE_QUERY_INFO = 51,
     RF_STRUCTURE_TYPE_STORE_VIEW_INFO = 52,
+    RF_STRUCTURE_TYPE_SCRIPT_INFO = 53,
+    RF_STRUCTURE_TYPE_SCRIPT_HOST_INFO = 54,
+    RF_STRUCTURE_TYPE_SCRIPT_DIAGNOSTIC = 55,
     RF_STRUCTURE_TYPE_MAX_ENUM = 0x7FFFFFFF
 } RfStructureType;
 
@@ -888,6 +891,8 @@ typedef struct RfDocumentPolicy {
     size_t badgeLength;
     const char* capabilities; /* For script hosts: what a script of this document may use (rfGetDocumentCapabilities). */
     size_t capabilitiesLength;
+    const char* scripts; /* The MIME types of script sections that may run in the document ('text/angelscript'). Empty: a <script> in the document is an error and nothing runs. A listed type still needs a registered host (rfRegisterScriptHost), and that host must keep the script to what capabilities allows. */
+    size_t scriptsLength;
     const uint8_t* pSignerKey; /* NULL, or the 32 bytes of a public key: a bundle must be signed with its secret key (other sources are then refused). [nullable] */
     uint64_t maxMarkupBytes; /* Limits; 0 means the default. Bytes of one markup file (default 1 MiB). */
     uint64_t maxStylesheetBytes; /* Bytes of CSS (default 256 KiB). */
@@ -1517,6 +1522,67 @@ typedef struct RfDiagnostic {
     const char* message; /* UTF-8. From rfNextDiagnostic: valid until the next rfNextDiagnostic. */
     size_t messageLength;
 } RfDiagnostic;
+
+/* A script section of markup: one <script> element of a document or of a component. The handle stays the same when the section is reloaded. 0 is no section. [own: weak] */
+typedef uint64_t RfScript;
+
+/* A script section as the library keeps it. In a host callback the strings are valid until the callback returns; from rfGetScriptInfo until the next rfGetScriptInfo. */
+typedef struct RfScriptInfo {
+    RfStructureType sType;
+    const void* pNext;
+    RfScript script;
+    const char* type; /* The MIME type in lower case: 'text/angelscript'. */
+    size_t typeLength;
+    const char* source; /* The text, as written in the markup (or the text of the src file). */
+    size_t sourceLength;
+    const char* file; /* The file the text is in: the markup file, or the src file. Empty: markup given in code. */
+    size_t fileLength;
+    uint32_t line; /* The line of file where the text starts, from 1 (1 for a src file). Line n of the script is line (line + n - 1) of the file; rfReportScriptDiagnostic does this. */
+    uint32_t column; /* The column where the text starts, from 1. */
+    RfTypeId component; /* The component it belongs to (one script for all its instances), or 0 for a script of a document. */
+    RfNode root; /* A script of a document: the root node of the document (the container of a sandboxed one); 0 while the document is built. 0 for a script of a component. */
+    RfNode document; /* The container of the sandboxed document it is in (rfLoadDocument), or 0 for markup of the app itself. The host must keep such a script to what the policy's capabilities allow (rfGetDocumentCapabilities). */
+    RfOwner owner; /* The owner of the section: what its script registers belongs to it and goes away with the section. 0 when it is not loaded. */
+    RfBool32 external; /* The text came from a src file. */
+    RfBool32 running; /* The host has it loaded. 0 after a load that failed, until a reload builds. */
+} RfScriptInfo;
+
+/* Build and start a script section. Called before the nodes of its document or component are made, so the script can register the widget types its markup uses. The section's owner is current during the call. Return RF_SUCCESS, or a negative code when it does not build (say why with rfReportScriptDiagnostic); the markup loads all the same, and rfReloadScript with a text that builds calls load again. Owner functions work during the call. It may call the owner thread functions that read and change nodes, types, styles and assets; not rfUpdate, rfDestroyContext or rfUnregisterScriptHost. [thread: owner, reenter: limited] */
+typedef RfResult (RF_CALL *RfScriptLoadFn)(void* userData, const RfScriptInfo* pScript);
+
+/* Stop a running section and free what the host keeps for it. After the call the library destroys the section's owner: everything the script registered goes away. It may call the owner thread functions that read and change nodes, types, styles and assets; not rfUpdate, rfDestroyContext or rfUnregisterScriptHost. [thread: owner, reenter: limited] */
+typedef void (RF_CALL *RfScriptUnloadFn)(void* userData, const RfScriptInfo* pScript);
+
+/* A running section has a new text (pScript->source). Build it, keep the state of the old code where the language can, and run it. The call is between rfBeginOwnerReload and rfEndOwnerReload of the section's owner: what the new code does not register again goes away. Return a negative code when the new text does not build (say why with rfReportScriptDiagnostic): the old code must keep running, and nothing it registered is removed. It may call the owner thread functions that read and change nodes, types, styles and assets; not rfUpdate, rfDestroyContext or rfUnregisterScriptHost. [thread: owner, reenter: limited] */
+typedef RfResult (RF_CALL *RfScriptReloadFn)(void* userData, const RfScriptInfo* pScript, const char* oldSource, size_t oldSourceLength);
+
+/* Call the script function named pAction->name. An action of a node inside the section's component or document comes here before the app sees it (on-click="inc" calls inc); and when the tree of a document is built its scripts get the call 'ready' (the action's node is the root). The section's owner is current during the call. Return RF_SUCCESS when the script has the function (the app then does not get the action), RF_EMPTY when it has none (the action goes on to the next script, at last to the app). It may call the owner thread functions that read and change nodes, types, styles and assets; not rfUpdate, rfDestroyContext or rfUnregisterScriptHost. [thread: owner, reenter: limited] */
+typedef RfResult (RF_CALL *RfScriptCallFn)(void* userData, const RfScriptInfo* pScript, RfNode instance, const RfAction* pAction);
+
+/* A script host: the app code that runs the script sections of some MIME types. All callbacks run on the owner thread. */
+typedef struct RfScriptHostInfo {
+    RfStructureType sType;
+    const void* pNext;
+    const char* types; /* The MIME types it takes, separated by spaces: 'text/angelscript'. */
+    size_t typesLength;
+    void* userData; /* Passed to the callbacks. */
+    RfScriptLoadFn load;
+    RfScriptUnloadFn unload;
+    RfScriptReloadFn reload;
+    RfScriptCallFn call; /* NULL: no action goes to the scripts. [nullable] */
+} RfScriptHostInfo;
+
+/* A problem in a script section, with its place in the section's text. */
+typedef struct RfScriptDiagnostic {
+    RfStructureType sType;
+    const void* pNext;
+    RfSeverity severity;
+    uint32_t line; /* The line in the section's text, from 1; 0 when it is not known. */
+    uint32_t column; /* The column, from 1; 0 when it is not known. */
+    RfNode node; /* The node it is about (a widget that failed), or 0. */
+    const char* message; /* UTF-8. From rfGetScriptDiagnostics: valid until the next call of a script function. */
+    size_t messageLength;
+} RfScriptDiagnostic;
 
 /* One vertex of a mesh (rfCreateMesh). */
 typedef struct RfMeshVertex {
@@ -2266,6 +2332,13 @@ typedef RfResult (RF_CALL *PFN_rfEndOwnerReload)(RfContext context, RfOwner owne
 typedef RfResult (RF_CALL *PFN_rfSetOwnerBudget)(RfContext context, RfOwner owner, uint32_t microseconds);
 typedef RfResult (RF_CALL *PFN_rfReportDiagnostic)(RfContext context, const RfDiagnostic* pDiagnostic);
 typedef RfResult (RF_CALL *PFN_rfNextDiagnostic)(RfContext context, RfDiagnostic* pDiagnostic);
+typedef RfResult (RF_CALL *PFN_rfRegisterScriptHost)(RfContext context, const RfScriptHostInfo* pInfo);
+typedef RfResult (RF_CALL *PFN_rfUnregisterScriptHost)(RfContext context, const char* type, size_t typeLength);
+typedef RfResult (RF_CALL *PFN_rfEnumerateScripts)(RfContext context, uint32_t* pCount, RfScript* pScripts);
+typedef RfResult (RF_CALL *PFN_rfGetScriptInfo)(RfContext context, RfScript script, RfScriptInfo* pInfo);
+typedef RfResult (RF_CALL *PFN_rfReloadScript)(RfContext context, RfScript script, const char* source, size_t sourceLength);
+typedef RfResult (RF_CALL *PFN_rfReportScriptDiagnostic)(RfContext context, RfScript script, const RfScriptDiagnostic* pDiagnostic);
+typedef RfResult (RF_CALL *PFN_rfGetScriptDiagnostics)(RfContext context, RfScript script, uint32_t* pCount, RfScriptDiagnostic* pDiagnostics);
 typedef RfResult (RF_CALL *PFN_rfWidgetFail)(RfWidget widget, const char* message, size_t messageLength);
 typedef RfResult (RF_CALL *PFN_rfSetTimer)(RfContext context, const char* name, size_t nameLength, uint32_t intervalMs, RfBool32 repeat);
 typedef RfResult (RF_CALL *PFN_rfCancelTimer)(RfContext context, const char* name, size_t nameLength);
@@ -3511,6 +3584,39 @@ RF_API RfResult RF_CALL rfReportDiagnostic(RfContext context, const RfDiagnostic
  * pDiagnostic (out, life=next)
  */
 RF_API RfResult RF_CALL rfNextDiagnostic(RfContext context, RfDiagnostic* pDiagnostic);
+
+/* Register the host of the script sections of some MIME types. Do it before markup with such sections is loaded: a <script> whose type has no host is a load error that names the type. Each section gets an owner of its own (RfScriptInfo.owner), current during the host's callbacks, so unloading a document or a component removes what its script registered. RF_ERROR_INVALID_ARGUMENT when a type has a host already or load, unload or reload is NULL. [thread: owner] */
+RF_API RfResult RF_CALL rfRegisterScriptHost(RfContext context, const RfScriptHostInfo* pInfo);
+
+/* Take the host of a MIME type out; its running sections are unloaded first (the unload callback). Call it before the host's language engine is shut down. rfDestroyContext calls no host callback. RF_EMPTY when the type has no host. [thread: owner] [may return RF_EMPTY]
+ * type (in, len=typeLength)
+ */
+RF_API RfResult RF_CALL rfUnregisterScriptHost(RfContext context, const char* type, size_t typeLength);
+
+/* The script sections, in the order they were loaded. Two-call idiom: pass NULL to get the count, then an array. [thread: owner, read]
+ * pCount (inout)
+ * pScripts (out, len=pCount, optional)
+ */
+RF_API RfResult RF_CALL rfEnumerateScripts(RfContext context, uint32_t* pCount, RfScript* pScripts);
+
+/* A script section: its type, text, place in its file, component or document, owner. RF_ERROR_INVALID_HANDLE when it is gone. [thread: owner, read]
+ * pInfo (out, life=next)
+ */
+RF_API RfResult RF_CALL rfGetScriptInfo(RfContext context, RfScript script, RfScriptInfo* pInfo);
+
+/* Give a script section a new text and reload it now (the host's reload callback, or load when it never built): what a code editor calls when the user stops typing. The markup file is not changed. RF_ERROR_PARSE when the host refuses the text: the old code keeps running and rfGetScriptDiagnostics says why. [thread: owner]
+ * source (in, len=sourceLength)
+ */
+RF_API RfResult RF_CALL rfReloadScript(RfContext context, RfScript script, const char* source, size_t sourceLength);
+
+/* For hosts: report a problem of a script section (a compiler error in load or reload, an error while it runs). It is kept with the section (rfGetScriptDiagnostics; a load or reload starts the list again), and added to the context's diagnostics (rfNextDiagnostic) with the file and the line in the file: for a script inside markup the line of the .rfml file. Allowed inside callbacks. [thread: owner] */
+RF_API RfResult RF_CALL rfReportScriptDiagnostic(RfContext context, RfScript script, const RfScriptDiagnostic* pDiagnostic);
+
+/* The problems of a section since its last load or reload, with places in the section's text (what an editor that shows the text marks in its gutter). Two-call idiom: pass NULL to get the count, then an array. [thread: owner, read]
+ * pCount (inout)
+ * pDiagnostics (out, len=pCount, optional, life=next)
+ */
+RF_API RfResult RF_CALL rfGetScriptDiagnostics(RfContext context, RfScript script, uint32_t* pCount, RfScriptDiagnostic* pDiagnostics);
 
 /* Inside a native widget callback: the widget failed (a script threw). It gets an error diagnostic with this message, and its node gets no more callbacks but destroy (it draws nothing) until the type is registered again. The host never crashes because of it. [thread: owner]
  * message (in, len=messageLength)

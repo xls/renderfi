@@ -173,6 +173,9 @@ pub const RF_STRUCTURE_TYPE_STORE_COLLECTION_INFO: RfStructureType = 49;
 pub const RF_STRUCTURE_TYPE_STORE_WRITE_INFO: RfStructureType = 50;
 pub const RF_STRUCTURE_TYPE_STORE_QUERY_INFO: RfStructureType = 51;
 pub const RF_STRUCTURE_TYPE_STORE_VIEW_INFO: RfStructureType = 52;
+pub const RF_STRUCTURE_TYPE_SCRIPT_INFO: RfStructureType = 53;
+pub const RF_STRUCTURE_TYPE_SCRIPT_HOST_INFO: RfStructureType = 54;
+pub const RF_STRUCTURE_TYPE_SCRIPT_DIAGNOSTIC: RfStructureType = 55;
 
 /// Kind of an RfInputEvent.
 pub type RfInputType = i32;
@@ -1203,6 +1206,9 @@ pub struct RfDocumentPolicy {
     /// For script hosts: what a script of this document may use (rfGetDocumentCapabilities).
     pub capabilities: *const c_char,
     pub capabilitiesLength: usize,
+    /// The MIME types of script sections that may run in the document ('text/angelscript'). Empty: a <script> in the document is an error and nothing runs. A listed type still needs a registered host (rfRegisterScriptHost), and that host must keep the script to what capabilities allows.
+    pub scripts: *const c_char,
+    pub scriptsLength: usize,
     /// NULL, or the 32 bytes of a public key: a bundle must be signed with its secret key (other sources are then refused).
     pub pSignerKey: *const u8,
     /// Limits; 0 means the default. Bytes of one markup file (default 1 MiB).
@@ -2079,6 +2085,91 @@ pub struct RfDiagnostic {
     /// The native widget type whose callback it is about, or 0.
     pub r#type: RfTypeId,
     /// UTF-8. From rfNextDiagnostic: valid until the next rfNextDiagnostic.
+    pub message: *const c_char,
+    pub messageLength: usize,
+}
+
+/// A script section of markup: one <script> element of a document or of a component. The handle stays the same when the section is reloaded. 0 is no section. [own: weak]
+pub type RfScript = u64;
+
+/// A script section as the library keeps it. In a host callback the strings are valid until the callback returns; from rfGetScriptInfo until the next rfGetScriptInfo.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct RfScriptInfo {
+    pub sType: RfStructureType,
+    pub pNext: *const c_void,
+    pub script: RfScript,
+    /// The MIME type in lower case: 'text/angelscript'.
+    pub r#type: *const c_char,
+    pub typeLength: usize,
+    /// The text, as written in the markup (or the text of the src file).
+    pub source: *const c_char,
+    pub sourceLength: usize,
+    /// The file the text is in: the markup file, or the src file. Empty: markup given in code.
+    pub file: *const c_char,
+    pub fileLength: usize,
+    /// The line of file where the text starts, from 1 (1 for a src file). Line n of the script is line (line + n - 1) of the file; rfReportScriptDiagnostic does this.
+    pub line: u32,
+    /// The column where the text starts, from 1.
+    pub column: u32,
+    /// The component it belongs to (one script for all its instances), or 0 for a script of a document.
+    pub component: RfTypeId,
+    /// A script of a document: the root node of the document (the container of a sandboxed one); 0 while the document is built. 0 for a script of a component.
+    pub root: RfNode,
+    /// The container of the sandboxed document it is in (rfLoadDocument), or 0 for markup of the app itself. The host must keep such a script to what the policy's capabilities allow (rfGetDocumentCapabilities).
+    pub document: RfNode,
+    /// The owner of the section: what its script registers belongs to it and goes away with the section. 0 when it is not loaded.
+    pub owner: RfOwner,
+    /// The text came from a src file.
+    pub external: RfBool32,
+    /// The host has it loaded. 0 after a load that failed, until a reload builds.
+    pub running: RfBool32,
+}
+
+/// Build and start a script section. Called before the nodes of its document or component are made, so the script can register the widget types its markup uses. The section's owner is current during the call. Return RF_SUCCESS, or a negative code when it does not build (say why with rfReportScriptDiagnostic); the markup loads all the same, and rfReloadScript with a text that builds calls load again. Owner functions work during the call. It may call the owner thread functions that read and change nodes, types, styles and assets; not rfUpdate, rfDestroyContext or rfUnregisterScriptHost. [thread: owner, reenter: limited]
+pub type RfScriptLoadFn = Option<unsafe extern "C" fn(*mut c_void, *const RfScriptInfo) -> RfResult>;
+
+/// Stop a running section and free what the host keeps for it. After the call the library destroys the section's owner: everything the script registered goes away. It may call the owner thread functions that read and change nodes, types, styles and assets; not rfUpdate, rfDestroyContext or rfUnregisterScriptHost. [thread: owner, reenter: limited]
+pub type RfScriptUnloadFn = Option<unsafe extern "C" fn(*mut c_void, *const RfScriptInfo)>;
+
+/// A running section has a new text (pScript->source). Build it, keep the state of the old code where the language can, and run it. The call is between rfBeginOwnerReload and rfEndOwnerReload of the section's owner: what the new code does not register again goes away. Return a negative code when the new text does not build (say why with rfReportScriptDiagnostic): the old code must keep running, and nothing it registered is removed. It may call the owner thread functions that read and change nodes, types, styles and assets; not rfUpdate, rfDestroyContext or rfUnregisterScriptHost. [thread: owner, reenter: limited]
+pub type RfScriptReloadFn = Option<unsafe extern "C" fn(*mut c_void, *const RfScriptInfo, *const c_char, usize) -> RfResult>;
+
+/// Call the script function named pAction->name. An action of a node inside the section's component or document comes here before the app sees it (on-click="inc" calls inc); and when the tree of a document is built its scripts get the call 'ready' (the action's node is the root). The section's owner is current during the call. Return RF_SUCCESS when the script has the function (the app then does not get the action), RF_EMPTY when it has none (the action goes on to the next script, at last to the app). It may call the owner thread functions that read and change nodes, types, styles and assets; not rfUpdate, rfDestroyContext or rfUnregisterScriptHost. [thread: owner, reenter: limited]
+pub type RfScriptCallFn = Option<unsafe extern "C" fn(*mut c_void, *const RfScriptInfo, RfNode, *const RfAction) -> RfResult>;
+
+/// A script host: the app code that runs the script sections of some MIME types. All callbacks run on the owner thread.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct RfScriptHostInfo {
+    pub sType: RfStructureType,
+    pub pNext: *const c_void,
+    /// The MIME types it takes, separated by spaces: 'text/angelscript'.
+    pub types: *const c_char,
+    pub typesLength: usize,
+    /// Passed to the callbacks.
+    pub userData: *mut c_void,
+    pub load: RfScriptLoadFn,
+    pub unload: RfScriptUnloadFn,
+    pub reload: RfScriptReloadFn,
+    /// NULL: no action goes to the scripts.
+    pub call: RfScriptCallFn,
+}
+
+/// A problem in a script section, with its place in the section's text.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct RfScriptDiagnostic {
+    pub sType: RfStructureType,
+    pub pNext: *const c_void,
+    pub severity: RfSeverity,
+    /// The line in the section's text, from 1; 0 when it is not known.
+    pub line: u32,
+    /// The column, from 1; 0 when it is not known.
+    pub column: u32,
+    /// The node it is about (a widget that failed), or 0.
+    pub node: RfNode,
+    /// UTF-8. From rfGetScriptDiagnostics: valid until the next call of a script function.
     pub message: *const c_char,
     pub messageLength: usize,
 }
@@ -2995,6 +3086,13 @@ pub type PFN_rfEndOwnerReload = unsafe extern "C" fn(RfContext, RfOwner) -> RfRe
 pub type PFN_rfSetOwnerBudget = unsafe extern "C" fn(RfContext, RfOwner, u32) -> RfResult;
 pub type PFN_rfReportDiagnostic = unsafe extern "C" fn(RfContext, *const RfDiagnostic) -> RfResult;
 pub type PFN_rfNextDiagnostic = unsafe extern "C" fn(RfContext, *mut RfDiagnostic) -> RfResult;
+pub type PFN_rfRegisterScriptHost = unsafe extern "C" fn(RfContext, *const RfScriptHostInfo) -> RfResult;
+pub type PFN_rfUnregisterScriptHost = unsafe extern "C" fn(RfContext, *const c_char, usize) -> RfResult;
+pub type PFN_rfEnumerateScripts = unsafe extern "C" fn(RfContext, *mut u32, *mut RfScript) -> RfResult;
+pub type PFN_rfGetScriptInfo = unsafe extern "C" fn(RfContext, RfScript, *mut RfScriptInfo) -> RfResult;
+pub type PFN_rfReloadScript = unsafe extern "C" fn(RfContext, RfScript, *const c_char, usize) -> RfResult;
+pub type PFN_rfReportScriptDiagnostic = unsafe extern "C" fn(RfContext, RfScript, *const RfScriptDiagnostic) -> RfResult;
+pub type PFN_rfGetScriptDiagnostics = unsafe extern "C" fn(RfContext, RfScript, *mut u32, *mut RfScriptDiagnostic) -> RfResult;
 pub type PFN_rfWidgetFail = unsafe extern "C" fn(RfWidget, *const c_char, usize) -> RfResult;
 pub type PFN_rfSetTimer = unsafe extern "C" fn(RfContext, *const c_char, usize, u32, RfBool32) -> RfResult;
 pub type PFN_rfCancelTimer = unsafe extern "C" fn(RfContext, *const c_char, usize) -> RfResult;
@@ -3958,6 +4056,13 @@ macro_rules! rf_check_signatures {
         const _: $crate::generated::PFN_rfSetOwnerBudget = rfSetOwnerBudget;
         const _: $crate::generated::PFN_rfReportDiagnostic = rfReportDiagnostic;
         const _: $crate::generated::PFN_rfNextDiagnostic = rfNextDiagnostic;
+        const _: $crate::generated::PFN_rfRegisterScriptHost = rfRegisterScriptHost;
+        const _: $crate::generated::PFN_rfUnregisterScriptHost = rfUnregisterScriptHost;
+        const _: $crate::generated::PFN_rfEnumerateScripts = rfEnumerateScripts;
+        const _: $crate::generated::PFN_rfGetScriptInfo = rfGetScriptInfo;
+        const _: $crate::generated::PFN_rfReloadScript = rfReloadScript;
+        const _: $crate::generated::PFN_rfReportScriptDiagnostic = rfReportScriptDiagnostic;
+        const _: $crate::generated::PFN_rfGetScriptDiagnostics = rfGetScriptDiagnostics;
         const _: $crate::generated::PFN_rfWidgetFail = rfWidgetFail;
         const _: $crate::generated::PFN_rfSetTimer = rfSetTimer;
         const _: $crate::generated::PFN_rfCancelTimer = rfCancelTimer;
@@ -4089,6 +4194,7 @@ macro_rules! rf_proc_table {
             ("rfEndOwnerReload", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfEndOwnerReload, unsafe extern "C" fn()>(rfEndOwnerReload) })),
             ("rfEnumerateComponents", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfEnumerateComponents, unsafe extern "C" fn()>(rfEnumerateComponents) })),
             ("rfEnumerateExtensions", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfEnumerateExtensions, unsafe extern "C" fn()>(rfEnumerateExtensions) })),
+            ("rfEnumerateScripts", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfEnumerateScripts, unsafe extern "C" fn()>(rfEnumerateScripts) })),
             ("rfEnumerateStoreChanges", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfEnumerateStoreChanges, unsafe extern "C" fn()>(rfEnumerateStoreChanges) })),
             ("rfEnumerateTypes", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfEnumerateTypes, unsafe extern "C" fn()>(rfEnumerateTypes) })),
             ("rfFetch", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfFetch, unsafe extern "C" fn()>(rfFetch) })),
@@ -4130,6 +4236,8 @@ macro_rules! rf_proc_table {
             ("rfGetPropertyInfo", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfGetPropertyInfo, unsafe extern "C" fn()>(rfGetPropertyInfo) })),
             ("rfGetRoot", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfGetRoot, unsafe extern "C" fn()>(rfGetRoot) })),
             ("rfGetSchemaJson", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfGetSchemaJson, unsafe extern "C" fn()>(rfGetSchemaJson) })),
+            ("rfGetScriptDiagnostics", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfGetScriptDiagnostics, unsafe extern "C" fn()>(rfGetScriptDiagnostics) })),
+            ("rfGetScriptInfo", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfGetScriptInfo, unsafe extern "C" fn()>(rfGetScriptInfo) })),
             ("rfGetStoreQueryState", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfGetStoreQueryState, unsafe extern "C" fn()>(rfGetStoreQueryState) })),
             ("rfGetStoreValue", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfGetStoreValue, unsafe extern "C" fn()>(rfGetStoreValue) })),
             ("rfGetText", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfGetText, unsafe extern "C" fn()>(rfGetText) })),
@@ -4183,11 +4291,14 @@ macro_rules! rf_proc_table {
             ("rfQuerySelectorAll", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfQuerySelectorAll, unsafe extern "C" fn()>(rfQuerySelectorAll) })),
             ("rfQuit", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfQuit, unsafe extern "C" fn()>(rfQuit) })),
             ("rfRedo", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfRedo, unsafe extern "C" fn()>(rfRedo) })),
+            ("rfRegisterScriptHost", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfRegisterScriptHost, unsafe extern "C" fn()>(rfRegisterScriptHost) })),
             ("rfRegisterType", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfRegisterType, unsafe extern "C" fn()>(rfRegisterType) })),
+            ("rfReloadScript", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfReloadScript, unsafe extern "C" fn()>(rfReloadScript) })),
             ("rfRenderNodeToTarget", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfRenderNodeToTarget, unsafe extern "C" fn()>(rfRenderNodeToTarget) })),
             ("rfRenderToImage", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfRenderToImage, unsafe extern "C" fn()>(rfRenderToImage) })),
             ("rfRenderWindow", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfRenderWindow, unsafe extern "C" fn()>(rfRenderWindow) })),
             ("rfReportDiagnostic", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfReportDiagnostic, unsafe extern "C" fn()>(rfReportDiagnostic) })),
+            ("rfReportScriptDiagnostic", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfReportScriptDiagnostic, unsafe extern "C" fn()>(rfReportScriptDiagnostic) })),
             ("rfRequestClipboardText", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfRequestClipboardText, unsafe extern "C" fn()>(rfRequestClipboardText) })),
             ("rfResizeTarget", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfResizeTarget, unsafe extern "C" fn()>(rfResizeTarget) })),
             ("rfRun", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfRun, unsafe extern "C" fn()>(rfRun) })),
@@ -4282,6 +4393,7 @@ macro_rules! rf_proc_table {
             ("rfUndoSeal", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfUndoSeal, unsafe extern "C" fn()>(rfUndoSeal) })),
             ("rfUndoSetClean", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfUndoSetClean, unsafe extern "C" fn()>(rfUndoSetClean) })),
             ("rfUnloadDocument", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfUnloadDocument, unsafe extern "C" fn()>(rfUnloadDocument) })),
+            ("rfUnregisterScriptHost", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfUnregisterScriptHost, unsafe extern "C" fn()>(rfUnregisterScriptHost) })),
             ("rfUpdate", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfUpdate, unsafe extern "C" fn()>(rfUpdate) })),
             ("rfUseLanguage", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfUseLanguage, unsafe extern "C" fn()>(rfUseLanguage) })),
             ("rfWakeApp", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfWakeApp, unsafe extern "C" fn()>(rfWakeApp) })),
@@ -4568,6 +4680,13 @@ pub const FUNCTIONS: &[(&str, &str)] = &[
     ("rfSetOwnerBudget", "owner"),
     ("rfReportDiagnostic", "owner"),
     ("rfNextDiagnostic", "owner"),
+    ("rfRegisterScriptHost", "owner"),
+    ("rfUnregisterScriptHost", "owner"),
+    ("rfEnumerateScripts", "owner"),
+    ("rfGetScriptInfo", "owner"),
+    ("rfReloadScript", "owner"),
+    ("rfReportScriptDiagnostic", "owner"),
+    ("rfGetScriptDiagnostics", "owner"),
     ("rfWidgetFail", "owner"),
     ("rfSetTimer", "owner"),
     ("rfCancelTimer", "owner"),
@@ -4907,7 +5026,7 @@ const _: () = {
     assert!(offset_of!(RfNodeCreateInfo, pProperties) == 112);
     assert!(offset_of!(RfNodeCreateInfo, propertyCount) == 120);
     assert!(offset_of!(RfNodeCreateInfo, userData) == 128);
-    assert!(size_of::<RfDocumentPolicy>() == 200 && align_of::<RfDocumentPolicy>() == 8);
+    assert!(size_of::<RfDocumentPolicy>() == 216 && align_of::<RfDocumentPolicy>() == 8);
     assert!(offset_of!(RfDocumentPolicy, sType) == 0);
     assert!(offset_of!(RfDocumentPolicy, pNext) == 8);
     assert!(offset_of!(RfDocumentPolicy, flags) == 16);
@@ -4925,17 +5044,19 @@ const _: () = {
     assert!(offset_of!(RfDocumentPolicy, badgeLength) == 112);
     assert!(offset_of!(RfDocumentPolicy, capabilities) == 120);
     assert!(offset_of!(RfDocumentPolicy, capabilitiesLength) == 128);
-    assert!(offset_of!(RfDocumentPolicy, pSignerKey) == 136);
-    assert!(offset_of!(RfDocumentPolicy, maxMarkupBytes) == 144);
-    assert!(offset_of!(RfDocumentPolicy, maxStylesheetBytes) == 152);
-    assert!(offset_of!(RfDocumentPolicy, maxImagePixels) == 160);
-    assert!(offset_of!(RfDocumentPolicy, maxDecodedBytes) == 168);
-    assert!(offset_of!(RfDocumentPolicy, maxNodes) == 176);
-    assert!(offset_of!(RfDocumentPolicy, maxDepth) == 180);
-    assert!(offset_of!(RfDocumentPolicy, maxIncludes) == 184);
-    assert!(offset_of!(RfDocumentPolicy, maxIncludeDepth) == 188);
-    assert!(offset_of!(RfDocumentPolicy, maxSelectorParts) == 192);
-    assert!(offset_of!(RfDocumentPolicy, reserved) == 196);
+    assert!(offset_of!(RfDocumentPolicy, scripts) == 136);
+    assert!(offset_of!(RfDocumentPolicy, scriptsLength) == 144);
+    assert!(offset_of!(RfDocumentPolicy, pSignerKey) == 152);
+    assert!(offset_of!(RfDocumentPolicy, maxMarkupBytes) == 160);
+    assert!(offset_of!(RfDocumentPolicy, maxStylesheetBytes) == 168);
+    assert!(offset_of!(RfDocumentPolicy, maxImagePixels) == 176);
+    assert!(offset_of!(RfDocumentPolicy, maxDecodedBytes) == 184);
+    assert!(offset_of!(RfDocumentPolicy, maxNodes) == 192);
+    assert!(offset_of!(RfDocumentPolicy, maxDepth) == 196);
+    assert!(offset_of!(RfDocumentPolicy, maxIncludes) == 200);
+    assert!(offset_of!(RfDocumentPolicy, maxIncludeDepth) == 204);
+    assert!(offset_of!(RfDocumentPolicy, maxSelectorParts) == 208);
+    assert!(offset_of!(RfDocumentPolicy, reserved) == 212);
     assert!(size_of::<RfDocumentInfo>() == 64 && align_of::<RfDocumentInfo>() == 8);
     assert!(offset_of!(RfDocumentInfo, sType) == 0);
     assert!(offset_of!(RfDocumentInfo, pNext) == 8);
@@ -5182,6 +5303,43 @@ const _: () = {
     assert!(offset_of!(RfDiagnostic, r#type) == 40);
     assert!(offset_of!(RfDiagnostic, message) == 48);
     assert!(offset_of!(RfDiagnostic, messageLength) == 56);
+    assert!(size_of::<RfScriptInfo>() == 120 && align_of::<RfScriptInfo>() == 8);
+    assert!(offset_of!(RfScriptInfo, sType) == 0);
+    assert!(offset_of!(RfScriptInfo, pNext) == 8);
+    assert!(offset_of!(RfScriptInfo, script) == 16);
+    assert!(offset_of!(RfScriptInfo, r#type) == 24);
+    assert!(offset_of!(RfScriptInfo, typeLength) == 32);
+    assert!(offset_of!(RfScriptInfo, source) == 40);
+    assert!(offset_of!(RfScriptInfo, sourceLength) == 48);
+    assert!(offset_of!(RfScriptInfo, file) == 56);
+    assert!(offset_of!(RfScriptInfo, fileLength) == 64);
+    assert!(offset_of!(RfScriptInfo, line) == 72);
+    assert!(offset_of!(RfScriptInfo, column) == 76);
+    assert!(offset_of!(RfScriptInfo, component) == 80);
+    assert!(offset_of!(RfScriptInfo, root) == 88);
+    assert!(offset_of!(RfScriptInfo, document) == 96);
+    assert!(offset_of!(RfScriptInfo, owner) == 104);
+    assert!(offset_of!(RfScriptInfo, external) == 112);
+    assert!(offset_of!(RfScriptInfo, running) == 116);
+    assert!(size_of::<RfScriptHostInfo>() == 72 && align_of::<RfScriptHostInfo>() == 8);
+    assert!(offset_of!(RfScriptHostInfo, sType) == 0);
+    assert!(offset_of!(RfScriptHostInfo, pNext) == 8);
+    assert!(offset_of!(RfScriptHostInfo, types) == 16);
+    assert!(offset_of!(RfScriptHostInfo, typesLength) == 24);
+    assert!(offset_of!(RfScriptHostInfo, userData) == 32);
+    assert!(offset_of!(RfScriptHostInfo, load) == 40);
+    assert!(offset_of!(RfScriptHostInfo, unload) == 48);
+    assert!(offset_of!(RfScriptHostInfo, reload) == 56);
+    assert!(offset_of!(RfScriptHostInfo, call) == 64);
+    assert!(size_of::<RfScriptDiagnostic>() == 56 && align_of::<RfScriptDiagnostic>() == 8);
+    assert!(offset_of!(RfScriptDiagnostic, sType) == 0);
+    assert!(offset_of!(RfScriptDiagnostic, pNext) == 8);
+    assert!(offset_of!(RfScriptDiagnostic, severity) == 16);
+    assert!(offset_of!(RfScriptDiagnostic, line) == 20);
+    assert!(offset_of!(RfScriptDiagnostic, column) == 24);
+    assert!(offset_of!(RfScriptDiagnostic, node) == 32);
+    assert!(offset_of!(RfScriptDiagnostic, message) == 40);
+    assert!(offset_of!(RfScriptDiagnostic, messageLength) == 48);
     assert!(size_of::<RfMeshVertex>() == 36 && align_of::<RfMeshVertex>() == 4);
     assert!(offset_of!(RfMeshVertex, position) == 0);
     assert!(offset_of!(RfMeshVertex, normal) == 12);

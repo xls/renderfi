@@ -1,6 +1,6 @@
 # Markup
 
-Markup is the way to write the UI tree. It looks like HTML. It has no scripts and no logic.
+Markup is the way to write the UI tree. It looks like HTML. It has no logic of its own, and renderfi runs no code: a `<script>` section goes to a script host of the app ([script sections](#script-sections)).
 Every element makes one node, and every attribute sets one property of that node.
 Anything markup can do, code can do with `Ui::add` and `Ui::set` (see [the Rust API by example](#the-same-tree-in-code)).
 
@@ -18,7 +18,8 @@ Anything markup can do, code can do with `Ui::add` and `Ui::set` (see [the Rust 
 - `<style>` holds CSS. Its rules apply to the whole UI, not only to this markup. `<style scoped>` inside a `<component>` applies to the component only.
 - `<component name="...">` defines a reusable piece of UI, used by its name: see [Components](components.md). It does not count as the root.
 - `<!-- comments -->`, and the entities `&amp; &lt; &gt; &quot; &apos; &nbsp; &#NN; &#xNN;`.
-- No `<script>`, no `<!DOCTYPE>`, no bare `&`, no unquoted values.
+- `<script type="...">` holds code for a script host of the app: see [Script sections](#script-sections). It makes no node.
+- No `<!DOCTYPE>`, no bare `&`, no unquoted values.
 
 ```html
 <box id="app" class="panel" style="flex-direction: column; padding: 16; gap: 8">
@@ -583,6 +584,27 @@ An app runs in one of three modes: `release` (for users), `debug` (for the devel
 ## Hot reload
 
 `ui.reload_markup(old_root, src)` builds `src` and, if it loads, puts it in place of `old_root` (same position, same root status). On errors the old UI stays. Markup loaded with `ui.load_markup_file(path)` from a folder does this by itself when the file changes: see [files and hot reload](assets.md#hot-reload) and [the cookbook](cookbook.md#hot-reload).
+
+## Script sections
+
+```html
+<box id="page">
+  <script type="text/angelscript">
+    void save() { /* ... */ }
+  </script>
+  <button on-click="save"><text>Save</text></button>
+</box>
+```
+
+A `<script>` holds code in a script language. renderfi does not run it. It keeps the section and gives it to the script host that the app registered for the `type` ([scripting](scripting.md#script-sections-in-markup)).
+
+- `type` is the MIME type of the language (`text/angelscript`). It is required. A type without a registered host is a load error that names the type.
+- `src` takes the text from an asset file: `<script type="text/angelscript" src="page.as"/>`. The element then has no text.
+- The text is kept as written. Nothing is trimmed, and entities are not decoded: `a < b` and `&` are fine inside. The text ends at `</script>`.
+- A script in a document belongs to the document. A script inside `<component>` belongs to the component ([components](components.md#a-script-in-a-component)).
+- An action of the document (`on-click="save"`) calls the script function of that name. If there is none, the app gets the action.
+- A `<script>` in a file that `<include>` loads is not loaded.
+- A document that is not trusted (`load_document`) loads no script, unless its policy allows the type ([security](../security.md)).
 
 ## The same tree in code
 

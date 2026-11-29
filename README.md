@@ -385,7 +385,7 @@ The full list is in [docs/ROADMAP.md](docs/ROADMAP.md).
 | [Porting from the web](docs/guide/porting-from-the-web.md) | what carries over from HTML and CSS, and what is different |
 | [CSS reference](docs/guide/css.md) | every property and selector |
 | [C and other languages](docs/guide/c-and-bindings.md) | the C API, C++, Python, Swift and the binding rules |
-| [Scripting](docs/guide/scripting.md) | AngelScript: plugins, hot reload, the generated bindings |
+| [Scripting](docs/guide/scripting.md) | Script sections in markup, script hosts for any language, AngelScript: plugins, hot reload, the generated bindings |
 | [Inspecting a running app](docs/guide/inspecting.md) | the inspector, the protocol, and how an AI agent drives an app |
 | [Slim builds](docs/guide/slim-builds.md) | Cargo features and sizes |
 | [Security](docs/security.md) | the sandbox for markup that is not trusted, signed bundles |

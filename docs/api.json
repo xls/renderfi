@@ -87,7 +87,10 @@
       {"name": "RF_STRUCTURE_TYPE_STORE_COLLECTION_INFO", "value": 49, "doc": ""},
       {"name": "RF_STRUCTURE_TYPE_STORE_WRITE_INFO", "value": 50, "doc": ""},
       {"name": "RF_STRUCTURE_TYPE_STORE_QUERY_INFO", "value": 51, "doc": ""},
-      {"name": "RF_STRUCTURE_TYPE_STORE_VIEW_INFO", "value": 52, "doc": ""}
+      {"name": "RF_STRUCTURE_TYPE_STORE_VIEW_INFO", "value": 52, "doc": ""},
+      {"name": "RF_STRUCTURE_TYPE_SCRIPT_INFO", "value": 53, "doc": ""},
+      {"name": "RF_STRUCTURE_TYPE_SCRIPT_HOST_INFO", "value": 54, "doc": ""},
+      {"name": "RF_STRUCTURE_TYPE_SCRIPT_DIAGNOSTIC", "value": 55, "doc": ""}
     ]},
     {"kind": "enum", "name": "RfInputType", "type": "int32_t", "doc": "Kind of an RfInputEvent.", "values": [
       {"name": "RF_INPUT_POINTER_MOVE", "value": 0, "doc": "x, y"},
@@ -1160,6 +1163,8 @@
       {"name": "badgeLength", "type": "size_t", "array": null, "len": null, "nullable": false, "doc": ""},
       {"name": "capabilities", "type": "const char*", "array": null, "len": null, "nullable": false, "doc": "For script hosts: what a script of this document may use (rfGetDocumentCapabilities)."},
       {"name": "capabilitiesLength", "type": "size_t", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "scripts", "type": "const char*", "array": null, "len": null, "nullable": false, "doc": "The MIME types of script sections that may run in the document ('text/angelscript'). Empty: a <script> in the document is an error and nothing runs. A listed type still needs a registered host (rfRegisterScriptHost), and that host must keep the script to what capabilities allows."},
+      {"name": "scriptsLength", "type": "size_t", "array": null, "len": null, "nullable": false, "doc": ""},
       {"name": "pSignerKey", "type": "const uint8_t*", "array": null, "len": null, "nullable": true, "doc": "NULL, or the 32 bytes of a public key: a bundle must be signed with its secret key (other sources are then refused)."},
       {"name": "maxMarkupBytes", "type": "uint64_t", "array": null, "len": null, "nullable": false, "doc": "Limits; 0 means the default. Bytes of one markup file (default 1 MiB)."},
       {"name": "maxStylesheetBytes", "type": "uint64_t", "array": null, "len": null, "nullable": false, "doc": "Bytes of CSS (default 256 KiB)."},
@@ -2536,6 +2541,103 @@
     {"kind": "function", "name": "rfNextDiagnostic", "returns": "RfResult", "returnsNullable": false, "thread": "owner", "read": false, "empty": true, "async": null, "feature": null, "doc": "Take the oldest diagnostic, or RF_EMPTY when there is none.", "params": [
       {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
       {"name": "pDiagnostic", "type": "RfDiagnostic*", "dir": "out", "len": null, "optional": false, "nullable": false, "life": "next", "destroy": null, "doc": ""}
+    ]},
+    {"kind": "handle", "name": "RfScript", "dispatchable": false, "own": "weak", "destroy": null, "doc": "A script section of markup: one <script> element of a document or of a component. The handle stays the same when the section is reloaded. 0 is no section."},
+    {"kind": "struct", "name": "RfScriptInfo", "sType": "RF_STRUCTURE_TYPE_SCRIPT_INFO", "doc": "A script section as the library keeps it. In a host callback the strings are valid until the callback returns; from rfGetScriptInfo until the next rfGetScriptInfo.", "fields": [
+      {"name": "sType", "type": "RfStructureType", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "pNext", "type": "const void*", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "script", "type": "RfScript", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "type", "type": "const char*", "array": null, "len": null, "nullable": false, "doc": "The MIME type in lower case: 'text/angelscript'."},
+      {"name": "typeLength", "type": "size_t", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "source", "type": "const char*", "array": null, "len": null, "nullable": false, "doc": "The text, as written in the markup (or the text of the src file)."},
+      {"name": "sourceLength", "type": "size_t", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "file", "type": "const char*", "array": null, "len": null, "nullable": false, "doc": "The file the text is in: the markup file, or the src file. Empty: markup given in code."},
+      {"name": "fileLength", "type": "size_t", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "line", "type": "uint32_t", "array": null, "len": null, "nullable": false, "doc": "The line of file where the text starts, from 1 (1 for a src file). Line n of the script is line (line + n - 1) of the file; rfReportScriptDiagnostic does this."},
+      {"name": "column", "type": "uint32_t", "array": null, "len": null, "nullable": false, "doc": "The column where the text starts, from 1."},
+      {"name": "component", "type": "RfTypeId", "array": null, "len": null, "nullable": false, "doc": "The component it belongs to (one script for all its instances), or 0 for a script of a document."},
+      {"name": "root", "type": "RfNode", "array": null, "len": null, "nullable": false, "doc": "A script of a document: the root node of the document (the container of a sandboxed one); 0 while the document is built. 0 for a script of a component."},
+      {"name": "document", "type": "RfNode", "array": null, "len": null, "nullable": false, "doc": "The container of the sandboxed document it is in (rfLoadDocument), or 0 for markup of the app itself. The host must keep such a script to what the policy's capabilities allow (rfGetDocumentCapabilities)."},
+      {"name": "owner", "type": "RfOwner", "array": null, "len": null, "nullable": false, "doc": "The owner of the section: what its script registers belongs to it and goes away with the section. 0 when it is not loaded."},
+      {"name": "external", "type": "RfBool32", "array": null, "len": null, "nullable": false, "doc": "The text came from a src file."},
+      {"name": "running", "type": "RfBool32", "array": null, "len": null, "nullable": false, "doc": "The host has it loaded. 0 after a load that failed, until a reload builds."}
+    ]},
+    {"kind": "callback", "name": "RfScriptLoadFn", "returns": "RfResult", "returnsNullable": false, "thread": "owner", "reenter": "limited", "doc": "Build and start a script section. Called before the nodes of its document or component are made, so the script can register the widget types its markup uses. The section's owner is current during the call. Return RF_SUCCESS, or a negative code when it does not build (say why with rfReportScriptDiagnostic); the markup loads all the same, and rfReloadScript with a text that builds calls load again. Owner functions work during the call. It may call the owner thread functions that read and change nodes, types, styles and assets; not rfUpdate, rfDestroyContext or rfUnregisterScriptHost.", "params": [
+      {"name": "userData", "type": "void*", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "pScript", "type": "const RfScriptInfo*", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""}
+    ]},
+    {"kind": "callback", "name": "RfScriptUnloadFn", "returns": "void", "returnsNullable": false, "thread": "owner", "reenter": "limited", "doc": "Stop a running section and free what the host keeps for it. After the call the library destroys the section's owner: everything the script registered goes away. It may call the owner thread functions that read and change nodes, types, styles and assets; not rfUpdate, rfDestroyContext or rfUnregisterScriptHost.", "params": [
+      {"name": "userData", "type": "void*", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "pScript", "type": "const RfScriptInfo*", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""}
+    ]},
+    {"kind": "callback", "name": "RfScriptReloadFn", "returns": "RfResult", "returnsNullable": false, "thread": "owner", "reenter": "limited", "doc": "A running section has a new text (pScript->source). Build it, keep the state of the old code where the language can, and run it. The call is between rfBeginOwnerReload and rfEndOwnerReload of the section's owner: what the new code does not register again goes away. Return a negative code when the new text does not build (say why with rfReportScriptDiagnostic): the old code must keep running, and nothing it registered is removed. It may call the owner thread functions that read and change nodes, types, styles and assets; not rfUpdate, rfDestroyContext or rfUnregisterScriptHost.", "params": [
+      {"name": "userData", "type": "void*", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "pScript", "type": "const RfScriptInfo*", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "oldSource", "type": "const char*", "dir": "in", "len": "oldSourceLength", "optional": false, "nullable": false, "life": null, "destroy": null, "doc": "The text before."},
+      {"name": "oldSourceLength", "type": "size_t", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""}
+    ]},
+    {"kind": "callback", "name": "RfScriptCallFn", "returns": "RfResult", "returnsNullable": false, "thread": "owner", "reenter": "limited", "doc": "Call the script function named pAction->name. An action of a node inside the section's component or document comes here before the app sees it (on-click=\"inc\" calls inc); and when the tree of a document is built its scripts get the call 'ready' (the action's node is the root). The section's owner is current during the call. Return RF_SUCCESS when the script has the function (the app then does not get the action), RF_EMPTY when it has none (the action goes on to the next script, at last to the app). It may call the owner thread functions that read and change nodes, types, styles and assets; not rfUpdate, rfDestroyContext or rfUnregisterScriptHost.", "params": [
+      {"name": "userData", "type": "void*", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "pScript", "type": "const RfScriptInfo*", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "instance", "type": "RfNode", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": "The component instance the action came from; 0 for a script of a document. Its properties (rfGetProperty, rfSetProperty) are where a script keeps the state of one instance."},
+      {"name": "pAction", "type": "const RfAction*", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": "Valid until the callback returns."}
+    ]},
+    {"kind": "struct", "name": "RfScriptHostInfo", "sType": "RF_STRUCTURE_TYPE_SCRIPT_HOST_INFO", "doc": "A script host: the app code that runs the script sections of some MIME types. All callbacks run on the owner thread.", "fields": [
+      {"name": "sType", "type": "RfStructureType", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "pNext", "type": "const void*", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "types", "type": "const char*", "array": null, "len": null, "nullable": false, "doc": "The MIME types it takes, separated by spaces: 'text/angelscript'."},
+      {"name": "typesLength", "type": "size_t", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "userData", "type": "void*", "array": null, "len": null, "nullable": false, "doc": "Passed to the callbacks."},
+      {"name": "load", "type": "RfScriptLoadFn", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "unload", "type": "RfScriptUnloadFn", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "reload", "type": "RfScriptReloadFn", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "call", "type": "RfScriptCallFn", "array": null, "len": null, "nullable": true, "doc": "NULL: no action goes to the scripts."}
+    ]},
+    {"kind": "function", "name": "rfRegisterScriptHost", "returns": "RfResult", "returnsNullable": false, "thread": "owner", "read": false, "empty": false, "async": null, "feature": null, "doc": "Register the host of the script sections of some MIME types. Do it before markup with such sections is loaded: a <script> whose type has no host is a load error that names the type. Each section gets an owner of its own (RfScriptInfo.owner), current during the host's callbacks, so unloading a document or a component removes what its script registered. RF_ERROR_INVALID_ARGUMENT when a type has a host already or load, unload or reload is NULL.", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "pInfo", "type": "const RfScriptHostInfo*", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfUnregisterScriptHost", "returns": "RfResult", "returnsNullable": false, "thread": "owner", "read": false, "empty": true, "async": null, "feature": null, "doc": "Take the host of a MIME type out; its running sections are unloaded first (the unload callback). Call it before the host's language engine is shut down. rfDestroyContext calls no host callback. RF_EMPTY when the type has no host.", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "type", "type": "const char*", "dir": "in", "len": "typeLength", "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "typeLength", "type": "size_t", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfEnumerateScripts", "returns": "RfResult", "returnsNullable": false, "thread": "owner", "read": true, "empty": false, "async": null, "feature": null, "doc": "The script sections, in the order they were loaded. Two-call idiom: pass NULL to get the count, then an array.", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "pCount", "type": "uint32_t*", "dir": "inout", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "pScripts", "type": "RfScript*", "dir": "out", "len": "pCount", "optional": true, "nullable": false, "life": null, "destroy": null, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfGetScriptInfo", "returns": "RfResult", "returnsNullable": false, "thread": "owner", "read": true, "empty": false, "async": null, "feature": null, "doc": "A script section: its type, text, place in its file, component or document, owner. RF_ERROR_INVALID_HANDLE when it is gone.", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "script", "type": "RfScript", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "pInfo", "type": "RfScriptInfo*", "dir": "out", "len": null, "optional": false, "nullable": false, "life": "next", "destroy": null, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfReloadScript", "returns": "RfResult", "returnsNullable": false, "thread": "owner", "read": false, "empty": false, "async": null, "feature": null, "doc": "Give a script section a new text and reload it now (the host's reload callback, or load when it never built): what a code editor calls when the user stops typing. The markup file is not changed. RF_ERROR_PARSE when the host refuses the text: the old code keeps running and rfGetScriptDiagnostics says why.", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "script", "type": "RfScript", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "source", "type": "const char*", "dir": "in", "len": "sourceLength", "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "sourceLength", "type": "size_t", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""}
+    ]},
+    {"kind": "struct", "name": "RfScriptDiagnostic", "sType": "RF_STRUCTURE_TYPE_SCRIPT_DIAGNOSTIC", "doc": "A problem in a script section, with its place in the section's text.", "fields": [
+      {"name": "sType", "type": "RfStructureType", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "pNext", "type": "const void*", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "severity", "type": "RfSeverity", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "line", "type": "uint32_t", "array": null, "len": null, "nullable": false, "doc": "The line in the section's text, from 1; 0 when it is not known."},
+      {"name": "column", "type": "uint32_t", "array": null, "len": null, "nullable": false, "doc": "The column, from 1; 0 when it is not known."},
+      {"name": "node", "type": "RfNode", "array": null, "len": null, "nullable": false, "doc": "The node it is about (a widget that failed), or 0."},
+      {"name": "message", "type": "const char*", "array": null, "len": null, "nullable": false, "doc": "UTF-8. From rfGetScriptDiagnostics: valid until the next call of a script function."},
+      {"name": "messageLength", "type": "size_t", "array": null, "len": null, "nullable": false, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfReportScriptDiagnostic", "returns": "RfResult", "returnsNullable": false, "thread": "owner", "read": false, "empty": false, "async": null, "feature": null, "doc": "For hosts: report a problem of a script section (a compiler error in load or reload, an error while it runs). It is kept with the section (rfGetScriptDiagnostics; a load or reload starts the list again), and added to the context's diagnostics (rfNextDiagnostic) with the file and the line in the file: for a script inside markup the line of the .rfml file. Allowed inside callbacks.", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "script", "type": "RfScript", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "pDiagnostic", "type": "const RfScriptDiagnostic*", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfGetScriptDiagnostics", "returns": "RfResult", "returnsNullable": false, "thread": "owner", "read": true, "empty": false, "async": null, "feature": null, "doc": "The problems of a section since its last load or reload, with places in the section's text (what an editor that shows the text marks in its gutter). Two-call idiom: pass NULL to get the count, then an array.", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "script", "type": "RfScript", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "pCount", "type": "uint32_t*", "dir": "inout", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "pDiagnostics", "type": "RfScriptDiagnostic*", "dir": "out", "len": "pCount", "optional": true, "nullable": false, "life": "next", "destroy": null, "doc": ""}
     ]},
     {"kind": "function", "name": "rfWidgetFail", "returns": "RfResult", "returnsNullable": false, "thread": "owner", "read": false, "empty": false, "async": null, "feature": null, "doc": "Inside a native widget callback: the widget failed (a script threw). It gets an error diagnostic with this message, and its node gets no more callbacks but destroy (it draws nothing) until the type is registered again. The host never crashes because of it.", "params": [
       {"name": "widget", "type": "RfWidget", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},

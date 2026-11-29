@@ -104,6 +104,9 @@ public enum StructureType: Int32 {
     case storeWriteInfo = 50
     case storeQueryInfo = 51
     case storeViewInfo = 52
+    case scriptInfo = 53
+    case scriptHostInfo = 54
+    case scriptDiagnostic = 55
     /// The C value, for the C functions.
     public var c: RfStructureType { RfStructureType(rawValue: .init(truncatingIfNeeded: rawValue)) }
     /// The Swift value of a C value; nil for a value this version does not know.
@@ -1730,6 +1733,29 @@ public struct Diagnostic {
     }
 }
 
+/// A problem in a script section, with its place in the section's text. (the Swift form of RfScriptDiagnostic: sType is set by the functions that take it)
+public struct ScriptDiagnostic {
+    public var pNext: UnsafeRawPointer?
+    public var severity: Severity
+    /// The line in the section's text, from 1; 0 when it is not known.
+    public var line: UInt32
+    /// The column, from 1; 0 when it is not known.
+    public var column: UInt32
+    /// The node it is about (a widget that failed), or 0.
+    public var node: Node
+    /// UTF-8. From rfGetScriptDiagnostics: valid until the next call of a script function.
+    public var message: String
+
+    public init(pNext: UnsafeRawPointer? = nil, severity: Severity = .info, line: UInt32 = 0, column: UInt32 = 0, node: Node = Node.null, message: String = "") {
+        self.pNext = pNext
+        self.severity = severity
+        self.line = line
+        self.column = column
+        self.node = node
+        self.message = message
+    }
+}
+
 /// How rfCreateStore makes a store. (the Swift form of RfStoreInfo: sType is set by the functions that take it)
 public struct StoreInfo {
     public var pNext: UnsafeRawPointer?
@@ -3061,6 +3087,74 @@ public final class Context {
         let res__ = try check(rfNextDiagnostic(handle, &pDiagnostic_), "rfNextDiagnostic")
         if res__ == Int32(RF_EMPTY.rawValue) { return nil }
         return pDiagnostic_
+    }
+
+    /// Register the host of the script sections of some MIME types. Do it before markup with such sections is loaded: a <script> whose type has no host is a load error that names the type. Each section gets an owner of its own (RfScriptInfo.owner), current during the host's callbacks, so unloading a document or a component removes what its script registered. RF_ERROR_INVALID_ARGUMENT when a type has a host already or load, unload or reload is NULL.
+    @discardableResult public func registerScriptHost(_ pInfo: RfScriptHostInfo) throws -> Int32 {
+        var pInfo_ = pInfo
+        pInfo_.sType = RF_STRUCTURE_TYPE_SCRIPT_HOST_INFO
+        let res__ = try check(rfRegisterScriptHost(handle, &pInfo_), "rfRegisterScriptHost")
+        return res__
+    }
+
+    /// Take the host of a MIME type out; its running sections are unloaded first (the unload callback). Call it before the host's language engine is shut down. rfDestroyContext calls no host callback. RF_EMPTY when the type has no host.
+    @discardableResult public func unregisterScriptHost(_ type: String) throws -> Int32 {
+        let type_ = Array(type.utf8CString)
+        let res__ = try check(rfUnregisterScriptHost(handle, type_, type_.count - 1), "rfUnregisterScriptHost")
+        return res__
+    }
+
+    /// The script sections, in the order they were loaded. Two-call idiom: pass NULL to get the count, then an array.
+    public func enumerateScripts() throws -> [RfScript] {
+        var pCount_: UInt32 = 0
+        _ = try check(rfEnumerateScripts(handle, &pCount_, nil), "rfEnumerateScripts")
+        var buf__ = [RfScript](repeating: RfScript(), count: Int(pCount_))
+        let res__ = try check(rfEnumerateScripts(handle, &pCount_, &buf__), "rfEnumerateScripts")
+        _ = res__
+        return Array(buf__.prefix(Int(pCount_)))
+    }
+
+    /// A script section: its type, text, place in its file, component or document, owner. RF_ERROR_INVALID_HANDLE when it is gone.
+    public func getScriptInfo(_ script: RfScript) throws -> RfScriptInfo {
+        var pInfo_ = RfScriptInfo()
+        pInfo_.sType = RF_STRUCTURE_TYPE_SCRIPT_INFO
+        let res__ = try check(rfGetScriptInfo(handle, script, &pInfo_), "rfGetScriptInfo")
+        _ = res__
+        return pInfo_
+    }
+
+    /// Give a script section a new text and reload it now (the host's reload callback, or load when it never built): what a code editor calls when the user stops typing. The markup file is not changed. RF_ERROR_PARSE when the host refuses the text: the old code keeps running and rfGetScriptDiagnostics says why.
+    @discardableResult public func reloadScript(_ script: RfScript, _ source: String) throws -> Int32 {
+        let source_ = Array(source.utf8CString)
+        let res__ = try check(rfReloadScript(handle, script, source_, source_.count - 1), "rfReloadScript")
+        return res__
+    }
+
+    /// For hosts: report a problem of a script section (a compiler error in load or reload, an error while it runs). It is kept with the section (rfGetScriptDiagnostics; a load or reload starts the list again), and added to the context's diagnostics (rfNextDiagnostic) with the file and the line in the file: for a script inside markup the line of the .rfml file. Allowed inside callbacks.
+    @discardableResult public func reportScriptDiagnostic(_ script: RfScript, _ pDiagnostic: ScriptDiagnostic) throws -> Int32 {
+        var pDiagnostic_ = RfScriptDiagnostic()
+        pDiagnostic_.pNext = pDiagnostic.pNext
+        pDiagnostic_.severity = pDiagnostic.severity.c
+        pDiagnostic_.line = pDiagnostic.line
+        pDiagnostic_.column = pDiagnostic.column
+        pDiagnostic_.node = pDiagnostic.node.handle
+        let pDiagnostic_message_ = copyString(pDiagnostic.message)
+        defer { pDiagnostic_message_.0.deallocate() }
+        pDiagnostic_.message = UnsafePointer(pDiagnostic_message_.0)
+        pDiagnostic_.messageLength = pDiagnostic_message_.1
+        pDiagnostic_.sType = RF_STRUCTURE_TYPE_SCRIPT_DIAGNOSTIC
+        let res__ = try check(rfReportScriptDiagnostic(handle, script, &pDiagnostic_), "rfReportScriptDiagnostic")
+        return res__
+    }
+
+    /// The problems of a section since its last load or reload, with places in the section's text (what an editor that shows the text marks in its gutter). Two-call idiom: pass NULL to get the count, then an array.
+    public func getScriptDiagnostics(_ script: RfScript) throws -> [RfScriptDiagnostic] {
+        var pCount_: UInt32 = 0
+        _ = try check(rfGetScriptDiagnostics(handle, script, &pCount_, nil), "rfGetScriptDiagnostics")
+        var buf__ = [RfScriptDiagnostic](repeating: RfScriptDiagnostic(), count: Int(pCount_))
+        let res__ = try check(rfGetScriptDiagnostics(handle, script, &pCount_, &buf__), "rfGetScriptDiagnostics")
+        _ = res__
+        return Array(buf__.prefix(Int(pCount_)))
     }
 
     /// Start a timer: after intervalMs an RF_ACTION_TIMER action with this name comes from rfNextAction (rfUpdate queues it; rfRun wakes up for it). repeat: again every intervalMs until rfCancelTimer. A timer with the same name is replaced.

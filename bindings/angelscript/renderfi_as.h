@@ -45,6 +45,16 @@ std::string describe(asIScriptContext* context);
 /// on stderr without a context.
 void report(RfContext context, RfOwner owner, RfSeverity severity, const std::string& message);
 
+/// Called when a script callback (a method of a script widget, a callback
+/// function) stopped with an exception, before the bindings report it.
+/// `failed` is the script context in its exception state, so a host that
+/// knows where the code came from (a script section of markup) can add a
+/// report of its own with the line (rfReportScriptDiagnostic).
+typedef void (*ErrorHook)(asIScriptContext* failed, RfContext context, void* user);
+
+/// Set the error hook of the process (NULL: none).
+void setErrorHook(ErrorHook hook, void* user);
+
 /// Copy the global variables of `from` into the ones of `to` that have the
 /// same name and type (numbers, bools, strings, registered value types and
 /// arrays of them): what a hot reload keeps of a module.
@@ -120,6 +130,8 @@ int setArg(asIScriptContext* context, asUINT arg, const RfGridEvent& value, Hold
 int setArg(asIScriptContext* context, asUINT arg, const RfGridRange& value, Holder& holder);
 int setArg(asIScriptContext* context, asUINT arg, const RfUndoState& value, Holder& holder);
 int setArg(asIScriptContext* context, asUINT arg, const RfDiagnostic& value, Holder& holder);
+int setArg(asIScriptContext* context, asUINT arg, const RfScriptInfo& value, Holder& holder);
+int setArg(asIScriptContext* context, asUINT arg, const RfScriptDiagnostic& value, Holder& holder);
 int setArg(asIScriptContext* context, asUINT arg, const RfMeshVertex& value, Holder& holder);
 int setArg(asIScriptContext* context, asUINT arg, const RfDraw3d& value, Holder& holder);
 int setArg(asIScriptContext* context, asUINT arg, const RfScene3d& value, Holder& holder);

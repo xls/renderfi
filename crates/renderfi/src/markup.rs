@@ -70,7 +70,13 @@ impl Ui {
         }
         // <component> elements and <link rel="component"> (component.rs)
         rf_trace::zone!(step => "load.components");
+        let replacing = self.scripts.replacing.take();
         self.take_components(&mut doc, file).map_err(in_file)?;
+        // the document's own script sections (script.rs): checked now,
+        // loaded before the tree is built
+        let blocks = std::mem::take(&mut doc.scripts);
+        let old_root = replacing.filter(|&r| self.scripts.has_root(r));
+        let pending = if blocks.is_empty() { Vec::new() } else { self.prepare_scripts(blocks, file, doc.html || self.html_preset(), None).map_err(in_file)? };
         self.assets.new_includes.clear();
         self.sandbox.depth = 0;
         let (doc, files, notes) = self.expand_includes(doc, file);
@@ -81,6 +87,7 @@ impl Ui {
             let pos = roots.get(1).map_or(Pos { line: 1, col: 1 }, |&i| doc.nodes[i].pos);
             return Err(in_file(vec![diag(pos, format!("markup must have exactly one root element, found {}; wrap them in <box>", roots.len()))]));
         }
+        let scripts = (!pending.is_empty() || old_root.is_some()).then(|| self.start_scripts(pending, None, old_root.unwrap_or_default(), None));
         let mut errors = Vec::new();
         let mut created = Vec::new();
         rf_trace::zone!(step => "load.build");
@@ -107,6 +114,12 @@ impl Ui {
                 self.assets.chain = file.map(|f| vec![f.to_string()]).unwrap_or_default();
                 self.finish_includes(root, notes);
                 self.assets.chain = saved;
+                if let Some(st) = scripts {
+                    self.scripts_built(st, root);
+                    if replacing.is_none() {
+                        self.scripts_ready();
+                    } // (else when the new tree is in place: replace_tree)
+                }
                 Ok(root)
             }
             _ => {
@@ -115,6 +128,9 @@ impl Ui {
                     let _ = self.ctx.destroy(n);
                 }
                 self.assets.new_includes.clear();
+                if let Some(st) = scripts {
+                    self.scripts_failed(st);
+                }
                 Err(in_file(errors))
             }
         }
@@ -123,7 +139,11 @@ impl Ui {
     /// Hot reload: build `src`, and if it loads, put it in place of `old`
     /// (same parent position, root status kept). On errors `old` stays.
     pub fn reload_markup(&mut self, old: NodeId, src: &str) -> Result<NodeId, Vec<Diagnostic>> {
-        let new = self.load_markup(src)?;
+        // script sections of the old tree go on in the new one (script.rs)
+        self.scripts.replacing = Some(old);
+        let new = self.load_markup(src);
+        self.scripts.replacing = None;
+        let new = new?;
         self.replace_tree(old, new);
         Ok(new)
     }
@@ -136,7 +156,10 @@ impl Ui {
             return;
         }
         let Some(text) = self.read_asset(&path) else { return };
-        match self.load_markup_from(&String::from_utf8_lossy(&text), Some(&path)) {
+        self.scripts.replacing = Some(old);
+        let loaded = self.load_markup_from(&String::from_utf8_lossy(&text), Some(&path));
+        self.scripts.replacing = None;
+        match loaded {
             Ok(new) => {
                 self.replace_tree(old, new);
                 self.assets.markup.remove(&old);
@@ -168,6 +191,9 @@ impl Ui {
         }
         self.remove_stylesheet(&sheet_name(old));
         let _ = self.ctx.destroy(old);
+        if !self.scripts.is_empty() {
+            self.scripts_ready(); // the scripts of the new tree: it is in place now
+        }
     }
 
     /// The element children of markup node `i` as a template. One row is
