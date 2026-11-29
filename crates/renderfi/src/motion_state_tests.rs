@@ -222,7 +222,7 @@ fn a_keyed_list_glides_on_reorder_insert_and_remove() {
     // the rows that stay start where they were; green stays drawn where it was
     assert_eq!(drawn_top(&mut ui, b), Some(40.0));
     assert_eq!(drawn_top(&mut ui, r), Some(0.0));
-    assert_eq!(drawn_top(&mut ui, g), Some(20.0));
+    assert_eq!(drawn_top(&mut ui, g), Some(20.0), "{}", ui.dump_tree());
     at(&mut ui, 2.05);
     // half way: blue glides up, red down; green fades; white fades in at its place
     assert_eq!(drawn_top(&mut ui, b), Some(20.0));
@@ -392,6 +392,7 @@ fn rows_of_a_list_leave_with_their_exit_motion() {
     let list = ui.context().node(root).unwrap().children[0];
     let kids = ui.context().node(list).unwrap().children.clone();
     ui.set_list("rows", rows(&["c", "a"]));
+    at(&mut ui, 0.5);
     // b leaves where it was: before c, the row after it, which moved
     let now = ui.context().node(list).unwrap().children.clone();
     assert_eq!(now, vec![kids[1], kids[2], kids[0]], "b stays before c");
