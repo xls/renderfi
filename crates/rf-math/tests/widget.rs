@@ -258,7 +258,7 @@ fn a_press_selects_the_formula_and_copy_gives_tex_and_mathml() {
         assert_eq!(clip.text, r"\frac{a}{b}");
         assert_eq!(clip.html.as_deref(), Some("<math xmlns=\"http://www.w3.org/1998/Math/MathML\"><mfrac><mi>a</mi><mi>b</mi></mfrac></math>"));
         // Ctrl+C puts the same on the clipboard: no app code
-        assert_eq!(ctrl_c(&mut ui), [clip.clone()]);
+        assert_eq!(ctrl_c(&mut ui), std::slice::from_ref(&clip));
         // the Copy of the edit menu: the same path
         ui.take_clipboard_requests();
         ui.edit_command(renderfi::EditCommand::Copy);

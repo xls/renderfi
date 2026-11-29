@@ -161,7 +161,7 @@ impl<H: DerefMut<Target = Ui>> Scene<H> {
         let w = ui.find("w").ok_or("the markup has no element with id=\"w\"")?;
         ui.update(W, H);
         if let Some(setup) = &case.setup {
-            setup(&mut *ui, w);
+            setup(&mut ui, w);
         }
         let mut s = Scene { ui, w };
         s.frame();
