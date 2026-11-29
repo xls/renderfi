@@ -2164,6 +2164,248 @@ inline void fromC(const RfTargetPass& c, M_RfTargetPass& m) {
     m.framesInFlight = (uint32_t)(c.framesInFlight);
 }
 
+// One HTTP header.
+struct M_RfHttpHeader {
+    std::string name;
+    std::string value;
+};
+inline void toC(const M_RfHttpHeader& m, RfHttpHeader& c, Scratch& s) {
+    (void)s;
+    c.name = m.name.data();
+    c.nameLength = m.name.size();
+    c.value = m.value.data();
+    c.valueLength = m.value.size();
+}
+inline void fromC(const RfHttpHeader& c, M_RfHttpHeader& m) {
+    m.name.assign(c.name ? c.name : "", c.name ? c.nameLength : 0);
+    m.value.assign(c.value ? c.value : "", c.value ? c.valueLength : 0);
+}
+
+// One field of a form body (RF_FETCH_BODY_FORM, RF_FETCH_BODY_MULTIPART).
+struct M_RfFormField {
+    std::string name;
+    std::string value;
+    std::string fileName;
+    std::string contentType;
+};
+inline void toC(const M_RfFormField& m, RfFormField& c, Scratch& s) {
+    (void)s;
+    c.name = m.name.data();
+    c.nameLength = m.name.size();
+    c.value = m.value.data();
+    c.valueLength = m.value.size();
+    c.fileName = m.fileName.empty() ? nullptr : m.fileName.data();
+    c.fileNameLength = m.fileName.size();
+    c.contentType = m.contentType.empty() ? nullptr : m.contentType.data();
+    c.contentTypeLength = m.contentType.size();
+}
+inline void fromC(const RfFormField& c, M_RfFormField& m) {
+    m.name.assign(c.name ? c.name : "", c.name ? c.nameLength : 0);
+    m.value.assign(c.value ? c.value : "", c.value ? c.valueLength : 0);
+    m.fileName.assign(c.fileName ? c.fileName : "", c.fileName ? c.fileNameLength : 0);
+    m.contentType.assign(c.contentType ? c.contentType : "", c.contentType ? c.contentTypeLength : 0);
+}
+
+// What rfFetch sends. Zero it, set sType and the url; zero means the default for the rest.
+struct M_RfFetchInfo {
+    std::string url;
+    RfHttpMethod method{};
+    std::string customMethod;
+    ArrRef pHeaders;
+    RfFetchBodyKind bodyKind{};
+    ArrRef pBody;
+    ArrRef pFields;
+    std::string contentType;
+    std::string bearerToken;
+    std::string userName;
+    std::string password;
+    uint32_t timeoutMs{};
+    uint32_t maxRedirects{};
+    uint64_t maxBytes{};
+    RfFetchFlags flags{};
+    RfNode node{};
+    std::string actionName;
+};
+inline void toC(const M_RfFetchInfo& m, RfFetchInfo& c, Scratch& s) {
+    c.sType = RF_STRUCTURE_TYPE_FETCH_INFO;
+    c.pNext = nullptr;
+    c.url = m.url.data();
+    c.urlLength = m.url.size();
+    c.method = m.method;
+    c.customMethod = m.customMethod.empty() ? nullptr : m.customMethod.data();
+    c.customMethodLength = m.customMethod.size();
+    if (m.pHeaders.p && m.pHeaders.p->GetSize()) {
+        asUINT n = m.pHeaders.p->GetSize();
+        RfHttpHeader* p = s.alloc<RfHttpHeader>(n);
+        for (asUINT i = 0; i < n; i++) toC(*static_cast<const M_RfHttpHeader*>(m.pHeaders.p->At(i)), p[i], s);
+        c.pHeaders = p;
+        c.headerCount = (uint32_t)n;
+    }
+    c.bodyKind = m.bodyKind;
+    if (m.pBody.p && m.pBody.p->GetSize()) {
+        asUINT n = m.pBody.p->GetSize();
+        uint8_t* p = s.alloc<uint8_t>(n);
+        for (asUINT i = 0; i < n; i++) p[i] = (uint8_t)(*static_cast<const uint8_t*>(m.pBody.p->At(i)));
+        c.pBody = p;
+        c.bodyLength = (size_t)n;
+    }
+    if (m.pFields.p && m.pFields.p->GetSize()) {
+        asUINT n = m.pFields.p->GetSize();
+        RfFormField* p = s.alloc<RfFormField>(n);
+        for (asUINT i = 0; i < n; i++) toC(*static_cast<const M_RfFormField*>(m.pFields.p->At(i)), p[i], s);
+        c.pFields = p;
+        c.fieldCount = (uint32_t)n;
+    }
+    c.contentType = m.contentType.empty() ? nullptr : m.contentType.data();
+    c.contentTypeLength = m.contentType.size();
+    c.bearerToken = m.bearerToken.empty() ? nullptr : m.bearerToken.data();
+    c.bearerTokenLength = m.bearerToken.size();
+    c.userName = m.userName.empty() ? nullptr : m.userName.data();
+    c.userNameLength = m.userName.size();
+    c.password = m.password.empty() ? nullptr : m.password.data();
+    c.passwordLength = m.password.size();
+    c.timeoutMs = (uint32_t)(m.timeoutMs);
+    c.maxRedirects = (uint32_t)(m.maxRedirects);
+    c.maxBytes = (uint64_t)(m.maxBytes);
+    c.flags = m.flags;
+    c.node = m.node;
+    c.actionName = m.actionName.empty() ? nullptr : m.actionName.data();
+    c.actionNameLength = m.actionName.size();
+}
+inline void fromC(const RfFetchInfo& c, M_RfFetchInfo& m) {
+    m.url.assign(c.url ? c.url : "", c.url ? c.urlLength : 0);
+    m.method = c.method;
+    m.customMethod.assign(c.customMethod ? c.customMethod : "", c.customMethod ? c.customMethodLength : 0);
+    m.bodyKind = c.bodyKind;
+    m.contentType.assign(c.contentType ? c.contentType : "", c.contentType ? c.contentTypeLength : 0);
+    m.bearerToken.assign(c.bearerToken ? c.bearerToken : "", c.bearerToken ? c.bearerTokenLength : 0);
+    m.userName.assign(c.userName ? c.userName : "", c.userName ? c.userNameLength : 0);
+    m.password.assign(c.password ? c.password : "", c.password ? c.passwordLength : 0);
+    m.timeoutMs = (uint32_t)(c.timeoutMs);
+    m.maxRedirects = (uint32_t)(c.maxRedirects);
+    m.maxBytes = (uint64_t)(c.maxBytes);
+    m.flags = c.flags;
+    m.node = c.node;
+    m.actionName.assign(c.actionName ? c.actionName : "", c.actionName ? c.actionNameLength : 0);
+}
+
+// What happened to a request (the callback), or where it is (rfFetchGetState).
+struct M_RfFetchEvent {
+    RfFetchEventType type{};
+    uint32_t status{};
+    RfNetError error{};
+    std::string message;
+    uint64_t bytesSent{};
+    uint64_t bytesToSend{};
+    uint64_t bytesReceived{};
+    uint64_t bytesToReceive{};
+};
+inline void toC(const M_RfFetchEvent& m, RfFetchEvent& c, Scratch& s) {
+    (void)s;
+    c.sType = RF_STRUCTURE_TYPE_FETCH_EVENT;
+    c.pNext = nullptr;
+    c.type = m.type;
+    c.status = (uint32_t)(m.status);
+    c.error = m.error;
+    c.message = m.message.data();
+    c.messageLength = m.message.size();
+    c.bytesSent = (uint64_t)(m.bytesSent);
+    c.bytesToSend = (uint64_t)(m.bytesToSend);
+    c.bytesReceived = (uint64_t)(m.bytesReceived);
+    c.bytesToReceive = (uint64_t)(m.bytesToReceive);
+}
+inline void fromC(const RfFetchEvent& c, M_RfFetchEvent& m) {
+    m.type = c.type;
+    m.status = (uint32_t)(c.status);
+    m.error = c.error;
+    m.message.assign(c.message ? c.message : "", c.message ? c.messageLength : 0);
+    m.bytesSent = (uint64_t)(c.bytesSent);
+    m.bytesToSend = (uint64_t)(c.bytesToSend);
+    m.bytesReceived = (uint64_t)(c.bytesReceived);
+    m.bytesToReceive = (uint64_t)(c.bytesToReceive);
+}
+
+// What rfSocketOpen opens. Zero it, set sType, the url and the kind.
+struct M_RfSocketInfo {
+    std::string url;
+    RfSocketKind kind{};
+    std::string protocols;
+    ArrRef pHeaders;
+    std::string bearerToken;
+    uint32_t timeoutMs{};
+    RfFetchFlags flags{};
+    RfNode node{};
+    std::string actionName;
+};
+inline void toC(const M_RfSocketInfo& m, RfSocketInfo& c, Scratch& s) {
+    c.sType = RF_STRUCTURE_TYPE_SOCKET_INFO;
+    c.pNext = nullptr;
+    c.url = m.url.data();
+    c.urlLength = m.url.size();
+    c.kind = m.kind;
+    c.protocols = m.protocols.empty() ? nullptr : m.protocols.data();
+    c.protocolsLength = m.protocols.size();
+    if (m.pHeaders.p && m.pHeaders.p->GetSize()) {
+        asUINT n = m.pHeaders.p->GetSize();
+        RfHttpHeader* p = s.alloc<RfHttpHeader>(n);
+        for (asUINT i = 0; i < n; i++) toC(*static_cast<const M_RfHttpHeader*>(m.pHeaders.p->At(i)), p[i], s);
+        c.pHeaders = p;
+        c.headerCount = (uint32_t)n;
+    }
+    c.bearerToken = m.bearerToken.empty() ? nullptr : m.bearerToken.data();
+    c.bearerTokenLength = m.bearerToken.size();
+    c.timeoutMs = (uint32_t)(m.timeoutMs);
+    c.flags = m.flags;
+    c.node = m.node;
+    c.actionName = m.actionName.empty() ? nullptr : m.actionName.data();
+    c.actionNameLength = m.actionName.size();
+}
+inline void fromC(const RfSocketInfo& c, M_RfSocketInfo& m) {
+    m.url.assign(c.url ? c.url : "", c.url ? c.urlLength : 0);
+    m.kind = c.kind;
+    m.protocols.assign(c.protocols ? c.protocols : "", c.protocols ? c.protocolsLength : 0);
+    m.bearerToken.assign(c.bearerToken ? c.bearerToken : "", c.bearerToken ? c.bearerTokenLength : 0);
+    m.timeoutMs = (uint32_t)(c.timeoutMs);
+    m.flags = c.flags;
+    m.node = c.node;
+    m.actionName.assign(c.actionName ? c.actionName : "", c.actionName ? c.actionNameLength : 0);
+}
+
+// One event of a socket. The texts are valid until the next event of this socket.
+struct M_RfSocketEvent {
+    RfSocketEventType type{};
+    std::string text;
+    std::string name;
+    std::string id;
+    uint32_t code{};
+    bool clean{};
+    RfNetError error{};
+};
+inline void toC(const M_RfSocketEvent& m, RfSocketEvent& c, Scratch& s) {
+    (void)s;
+    c.sType = RF_STRUCTURE_TYPE_SOCKET_EVENT;
+    c.pNext = nullptr;
+    c.type = m.type;
+    c.text = m.text.data();
+    c.textLength = m.text.size();
+    c.name = m.name.data();
+    c.nameLength = m.name.size();
+    c.id = m.id.data();
+    c.idLength = m.id.size();
+    c.code = (uint32_t)(m.code);
+    c.clean = (RfBool32)((m.clean) ? 1 : 0);
+    c.error = m.error;
+}
+inline void fromC(const RfSocketEvent& c, M_RfSocketEvent& m) {
+    m.type = c.type;
+    m.text.assign(c.text ? c.text : "", c.text ? c.textLength : 0);
+    m.name.assign(c.name ? c.name : "", c.name ? c.nameLength : 0);
+    m.id.assign(c.id ? c.id : "", c.id ? c.idLength : 0);
+    m.code = (uint32_t)(c.code);
+    m.clean = (c.clean) != 0;
+    m.error = c.error;
+}
+
 void fa_RfValue_number_get(asIScriptGeneric* gen) {
     M_RfValue* m = static_cast<M_RfValue*>(gen->GetObject());
     asUINT i = gen->GetArgDWord(0);
@@ -2369,6 +2611,18 @@ void fa_RfScene3d_light_set(asIScriptGeneric* gen) {
     m->light[i] = (float)((float)gen->GetArgFloat(1));
 }
 
+void ctor_RfFetchInfo(asIScriptGeneric* gen) {
+    M_RfFetchInfo* m = new (gen->GetObject()) M_RfFetchInfo();
+    m->pHeaders.p = CScriptArray::Create(arrayType(gen->GetEngine(), "array<HttpHeader>"));
+    m->pBody.p = CScriptArray::Create(arrayType(gen->GetEngine(), "array<uint8>"));
+    m->pFields.p = CScriptArray::Create(arrayType(gen->GetEngine(), "array<FormField>"));
+}
+
+void ctor_RfSocketInfo(asIScriptGeneric* gen) {
+    M_RfSocketInfo* m = new (gen->GetObject()) M_RfSocketInfo();
+    m->pHeaders.p = CScriptArray::Create(arrayType(gen->GetEngine(), "array<HttpHeader>"));
+}
+
 // ---- Value constructors ----
 
 void valueFromString(asIScriptGeneric* g) {
@@ -2425,6 +2679,32 @@ RfResult RF_CALL t_RfUndoFn(void* userData, RfBool32 redo) {
     call.ctx->SetArgByte(0, (redo) ? 1 : 0);
     if (!call.run()) { callbackError(cb, call.ctx, "UndoFn"); return RF_ERROR_INTERNAL; }
     return (RfResult)(int32_t)call.ctx->GetReturnDWord();
+}
+
+// called on thread=owner, may call the library: limited
+void RF_CALL t_RfFetchFn(void* userData, RfFetch fetch, const RfFetchEvent* pEvent) {
+    Callback* cb = static_cast<Callback*>(userData);
+    if (!cb) return;
+    ScriptCall call(cb->fn);
+    if (!call.ctx) return;
+    call.ctx->SetArgObject(0, (void*)&(fetch));
+    M_RfFetchEvent m_pEvent;
+    if (pEvent) fromC(*pEvent, m_pEvent);
+    call.ctx->SetArgAddress(1, &m_pEvent);
+    if (!call.run()) { callbackError(cb, call.ctx, "FetchFn"); return; }
+}
+
+// called on thread=owner, may call the library: limited
+void RF_CALL t_RfSocketFn(void* userData, RfSocket socket, const RfSocketEvent* pEvent) {
+    Callback* cb = static_cast<Callback*>(userData);
+    if (!cb) return;
+    ScriptCall call(cb->fn);
+    if (!call.ctx) return;
+    call.ctx->SetArgObject(0, (void*)&(socket));
+    M_RfSocketEvent m_pEvent;
+    if (pEvent) fromC(*pEvent, m_pEvent);
+    call.ctx->SetArgAddress(1, &m_pEvent);
+    if (!call.run()) { callbackError(cb, call.ctx, "SocketFn"); return; }
 }
 
 // ---- functions ----
@@ -4915,6 +5195,228 @@ void g_rfMarkTargetDirty(asIScriptGeneric* gen) {
     if (r < 0) { fail("rfMarkTargetDirty", r); return; }
 }
 
+void g_rfFetch(asIScriptGeneric* gen) {
+    RfContext self = static_cast<RfContext>(gen->GetObject());
+    Scratch s;
+    RfFetchInfo c0{};
+    toC(*static_cast<const M_RfFetchInfo*>(gen->GetArgAddress(0)), c0, s);
+    asIScriptFunction* f1 = static_cast<asIScriptFunction*>(gen->GetArgObject(1));
+    Callback* cb1 = f1 ? newCallback(f1, self) : nullptr;
+    RfFetch o5{};
+    RfResult r = rfFetch(self, &c0, cb1 ? &t_RfFetchFn : nullptr, static_cast<void*>(cb1), &freeCallback, &o5);
+    if (r < 0) { releaseCallback(cb1); fail("rfFetch", r); return; }
+    gen->SetReturnObject((void*)&(o5));
+}
+
+void g_rfFetchGetState(asIScriptGeneric* gen) {
+    RfContext self = static_cast<RfContext>(gen->GetObject());
+    RfFetch v0 = *static_cast<RfFetch*>(gen->GetArgObject(0));
+    RfFetchEvent o2{};
+    o2.sType = RF_STRUCTURE_TYPE_FETCH_EVENT;
+    RfResult r = rfFetchGetState(self, v0, &o2);
+    if (r < 0) { fail("rfFetchGetState", r); return; }
+    M_RfFetchEvent rv_; fromC(o2, rv_); gen->SetReturnObject(&rv_);
+}
+
+void g_rfFetchGetHeader(asIScriptGeneric* gen) {
+    RfContext self = static_cast<RfContext>(gen->GetObject());
+    RfFetch v0 = *static_cast<RfFetch*>(gen->GetArgObject(0));
+    const std::string& a1 = *static_cast<const std::string*>(gen->GetArgAddress(1));
+    const char* o4 = nullptr;
+    size_t o4n = 0;
+    RfResult r = rfFetchGetHeader(self, v0, a1.data(), a1.size(), &o4, &o4n);
+    if (r < 0) { fail("rfFetchGetHeader", r); return; }
+    std::string rv = std::string(o4 ? o4 : "", o4 ? o4n : 0);
+    gen->SetReturnObject(&rv);
+}
+
+void g_rfFetchGetBody(asIScriptGeneric* gen) {
+    RfContext self = static_cast<RfContext>(gen->GetObject());
+    RfFetch v0 = *static_cast<RfFetch*>(gen->GetArgObject(0));
+    const uint8_t* o2 = nullptr;
+    size_t o2n = 0;
+    RfResult r = rfFetchGetBody(self, v0, &o2, &o2n);
+    if (r < 0) { fail("rfFetchGetBody", r); return; }
+    CScriptArray* ao2 = CScriptArray::Create(arrayType(gen->GetEngine(), "array<uint8>"), (asUINT)(o2n));
+    for (asUINT i = 0; i < (asUINT)(o2n); i++) *static_cast<uint8_t*>(ao2->At(i)) = (uint8_t)(o2[i]);
+    gen->SetReturnObject(ao2);
+    ao2->Release();
+}
+
+void g_rfFetchGetData(asIScriptGeneric* gen) {
+    RfContext self = static_cast<RfContext>(gen->GetObject());
+    RfFetch v0 = *static_cast<RfFetch*>(gen->GetArgObject(0));
+    const uint8_t* o2 = nullptr;
+    size_t o2n = 0;
+    RfResult r = rfFetchGetData(self, v0, &o2, &o2n);
+    if (r < 0) { fail("rfFetchGetData", r); return; }
+    CScriptArray* ao2 = CScriptArray::Create(arrayType(gen->GetEngine(), "array<uint8>"), (asUINT)(o2n));
+    for (asUINT i = 0; i < (asUINT)(o2n); i++) *static_cast<uint8_t*>(ao2->At(i)) = (uint8_t)(o2[i]);
+    gen->SetReturnObject(ao2);
+    ao2->Release();
+}
+
+void g_rfFetchCancel(asIScriptGeneric* gen) {
+    RfContext self = static_cast<RfContext>(gen->GetObject());
+    RfFetch v0 = *static_cast<RfFetch*>(gen->GetArgObject(0));
+    RfResult r = rfFetchCancel(self, v0);
+    if (r < 0) { fail("rfFetchCancel", r); return; }
+}
+
+void g_rfFetchRelease(asIScriptGeneric* gen) {
+    RfContext self = static_cast<RfContext>(gen->GetObject());
+    RfFetch v0 = *static_cast<RfFetch*>(gen->GetArgObject(0));
+    RfResult r = rfFetchRelease(self, v0);
+    if (r < 0) { fail("rfFetchRelease", r); return; }
+}
+
+void g_rfSocketOpen(asIScriptGeneric* gen) {
+    RfContext self = static_cast<RfContext>(gen->GetObject());
+    Scratch s;
+    RfSocketInfo c0{};
+    toC(*static_cast<const M_RfSocketInfo*>(gen->GetArgAddress(0)), c0, s);
+    asIScriptFunction* f1 = static_cast<asIScriptFunction*>(gen->GetArgObject(1));
+    Callback* cb1 = f1 ? newCallback(f1, self) : nullptr;
+    RfSocket o5{};
+    RfResult r = rfSocketOpen(self, &c0, cb1 ? &t_RfSocketFn : nullptr, static_cast<void*>(cb1), &freeCallback, &o5);
+    if (r < 0) { releaseCallback(cb1); fail("rfSocketOpen", r); return; }
+    gen->SetReturnObject((void*)&(o5));
+}
+
+void g_rfSocketNextEvent(asIScriptGeneric* gen) {
+    RfContext self = static_cast<RfContext>(gen->GetObject());
+    RfSocket v0 = *static_cast<RfSocket*>(gen->GetArgObject(0));
+    RfSocketEvent o2{};
+    o2.sType = RF_STRUCTURE_TYPE_SOCKET_EVENT;
+    RfResult r = rfSocketNextEvent(self, v0, &o2);
+    if (r < 0) { fail("rfSocketNextEvent", r); return; }
+    fromC(o2, *static_cast<M_RfSocketEvent*>(gen->GetArgAddress(1)));
+    gen->SetReturnByte(r == RF_SUCCESS ? 1 : 0);
+}
+
+void g_rfSocketGetData(asIScriptGeneric* gen) {
+    RfContext self = static_cast<RfContext>(gen->GetObject());
+    RfSocket v0 = *static_cast<RfSocket*>(gen->GetArgObject(0));
+    const uint8_t* o2 = nullptr;
+    size_t o2n = 0;
+    RfResult r = rfSocketGetData(self, v0, &o2, &o2n);
+    if (r < 0) { fail("rfSocketGetData", r); return; }
+    CScriptArray* ao2 = CScriptArray::Create(arrayType(gen->GetEngine(), "array<uint8>"), (asUINT)(o2n));
+    for (asUINT i = 0; i < (asUINT)(o2n); i++) *static_cast<uint8_t*>(ao2->At(i)) = (uint8_t)(o2[i]);
+    gen->SetReturnObject(ao2);
+    ao2->Release();
+}
+
+void g_rfSocketGetState(asIScriptGeneric* gen) {
+    RfContext self = static_cast<RfContext>(gen->GetObject());
+    RfSocket v0 = *static_cast<RfSocket*>(gen->GetArgObject(0));
+    RfSocketState o2{};
+    RfResult r = rfSocketGetState(self, v0, &o2);
+    if (r < 0) { fail("rfSocketGetState", r); return; }
+    gen->SetReturnDWord((asDWORD)(o2));
+}
+
+void g_rfSocketSend(asIScriptGeneric* gen) {
+    RfContext self = static_cast<RfContext>(gen->GetObject());
+    Scratch s;
+    RfSocket v0 = *static_cast<RfSocket*>(gen->GetArgObject(0));
+    CScriptArray* a1 = static_cast<CScriptArray*>(gen->GetArgObject(1));
+    asUINT na1 = a1 ? a1->GetSize() : 0;
+    uint8_t* ca1 = s.alloc<uint8_t>(na1);
+    for (asUINT i = 0; i < na1; i++) ca1[i] = (uint8_t)(*static_cast<const uint8_t*>(a1->At(i)));
+    RfBool32 v2 = (RfBool32)(gen->GetArgByte(2) != 0);
+    RfResult r = rfSocketSend(self, v0, ca1, (size_t)na1, v2);
+    if (r < 0) { fail("rfSocketSend", r); return; }
+    gen->SetReturnByte(r == RF_SUCCESS ? 1 : 0);
+}
+
+void g_rfSocketPing(asIScriptGeneric* gen) {
+    RfContext self = static_cast<RfContext>(gen->GetObject());
+    Scratch s;
+    RfSocket v0 = *static_cast<RfSocket*>(gen->GetArgObject(0));
+    CScriptArray* a1 = static_cast<CScriptArray*>(gen->GetArgObject(1));
+    asUINT na1 = a1 ? a1->GetSize() : 0;
+    uint8_t* ca1 = s.alloc<uint8_t>(na1);
+    for (asUINT i = 0; i < na1; i++) ca1[i] = (uint8_t)(*static_cast<const uint8_t*>(a1->At(i)));
+    RfResult r = rfSocketPing(self, v0, ca1, (size_t)na1);
+    if (r < 0) { fail("rfSocketPing", r); return; }
+}
+
+void g_rfSocketClose(asIScriptGeneric* gen) {
+    RfContext self = static_cast<RfContext>(gen->GetObject());
+    RfSocket v0 = *static_cast<RfSocket*>(gen->GetArgObject(0));
+    uint32_t v1 = (uint32_t)gen->GetArgDWord(1);
+    const std::string& a2 = *static_cast<const std::string*>(gen->GetArgAddress(2));
+    RfResult r = rfSocketClose(self, v0, v1, a2.empty() ? nullptr : a2.data(), a2.size());
+    if (r < 0) { fail("rfSocketClose", r); return; }
+}
+
+void g_rfSocketRelease(asIScriptGeneric* gen) {
+    RfContext self = static_cast<RfContext>(gen->GetObject());
+    RfSocket v0 = *static_cast<RfSocket*>(gen->GetArgObject(0));
+    RfResult r = rfSocketRelease(self, v0);
+    if (r < 0) { fail("rfSocketRelease", r); return; }
+}
+
+void g_rfStorageOpen(asIScriptGeneric* gen) {
+    RfContext self = static_cast<RfContext>(gen->GetObject());
+    const std::string& a0 = *static_cast<const std::string*>(gen->GetArgAddress(0));
+    RfResult r = rfStorageOpen(self, a0.data(), a0.size());
+    if (r < 0) { fail("rfStorageOpen", r); return; }
+}
+
+void g_rfStorageGetItem(asIScriptGeneric* gen) {
+    RfContext self = static_cast<RfContext>(gen->GetObject());
+    const std::string& a0 = *static_cast<const std::string*>(gen->GetArgAddress(0));
+    const char* o3 = nullptr;
+    size_t o3n = 0;
+    RfResult r = rfStorageGetItem(self, a0.data(), a0.size(), &o3, &o3n);
+    if (r < 0) { fail("rfStorageGetItem", r); return; }
+    std::string rv = std::string(o3 ? o3 : "", o3 ? o3n : 0);
+    gen->SetReturnObject(&rv);
+}
+
+void g_rfStorageSetItem(asIScriptGeneric* gen) {
+    RfContext self = static_cast<RfContext>(gen->GetObject());
+    const std::string& a0 = *static_cast<const std::string*>(gen->GetArgAddress(0));
+    const std::string& a1 = *static_cast<const std::string*>(gen->GetArgAddress(1));
+    RfResult r = rfStorageSetItem(self, a0.data(), a0.size(), a1.data(), a1.size());
+    if (r < 0) { fail("rfStorageSetItem", r); return; }
+}
+
+void g_rfStorageRemoveItem(asIScriptGeneric* gen) {
+    RfContext self = static_cast<RfContext>(gen->GetObject());
+    const std::string& a0 = *static_cast<const std::string*>(gen->GetArgAddress(0));
+    RfResult r = rfStorageRemoveItem(self, a0.data(), a0.size());
+    if (r < 0) { fail("rfStorageRemoveItem", r); return; }
+    gen->SetReturnByte(r == RF_SUCCESS ? 1 : 0);
+}
+
+void g_rfStorageClear(asIScriptGeneric* gen) {
+    RfContext self = static_cast<RfContext>(gen->GetObject());
+    RfResult r = rfStorageClear(self);
+    if (r < 0) { fail("rfStorageClear", r); return; }
+}
+
+void g_rfStorageGetKey(asIScriptGeneric* gen) {
+    RfContext self = static_cast<RfContext>(gen->GetObject());
+    uint32_t v0 = (uint32_t)gen->GetArgDWord(0);
+    const char* o2 = nullptr;
+    size_t o2n = 0;
+    RfResult r = rfStorageGetKey(self, v0, &o2, &o2n);
+    if (r < 0) { fail("rfStorageGetKey", r); return; }
+    std::string rv = std::string(o2 ? o2 : "", o2 ? o2n : 0);
+    gen->SetReturnObject(&rv);
+}
+
+void g_rfStorageGetCount(asIScriptGeneric* gen) {
+    RfContext self = static_cast<RfContext>(gen->GetObject());
+    uint32_t o1{};
+    RfResult r = rfStorageGetCount(self, &o1);
+    if (r < 0) { fail("rfStorageGetCount", r); return; }
+    gen->SetReturnDWord((asDWORD)(o1));
+}
+
 // ---- native widgets written in script ----
 
 constexpr size_t kWidgetMethodCount = 9;
@@ -5186,6 +5688,13 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         "Primitive",
         "Cull",
         "GpuApi",
+        "HttpMethod",
+        "FetchBodyKind",
+        "NetError",
+        "FetchEventType",
+        "SocketKind",
+        "SocketState",
+        "SocketEventType",
     };
     for (const char* n : kEnums)
         if ((r = e->RegisterEnum(n)) < 0) return bad(r, n);
@@ -5252,6 +5761,10 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"StructureType", "RF_STRUCTURE_TYPE_PROPERTY_VALUE", 41},
         {"StructureType", "RF_STRUCTURE_TYPE_NODE_CREATE_INFO", 42},
         {"StructureType", "RF_STRUCTURE_TYPE_TOOLS_INFO", 43},
+        {"StructureType", "RF_STRUCTURE_TYPE_FETCH_INFO", 44},
+        {"StructureType", "RF_STRUCTURE_TYPE_FETCH_EVENT", 45},
+        {"StructureType", "RF_STRUCTURE_TYPE_SOCKET_INFO", 46},
+        {"StructureType", "RF_STRUCTURE_TYPE_SOCKET_EVENT", 47},
         {"InputType", "RF_INPUT_POINTER_MOVE", 0},
         {"InputType", "RF_INPUT_POINTER_DOWN", 1},
         {"InputType", "RF_INPUT_POINTER_UP", 2},
@@ -5317,6 +5830,7 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"ActionEvent", "RF_ACTION_LOAD", 18},
         {"ActionEvent", "RF_ACTION_ERROR", 19},
         {"ActionEvent", "RF_ACTION_TIMER", 20},
+        {"ActionEvent", "RF_ACTION_NET", 21},
         {"ValueType", "RF_VALUE_TYPE_NULL", 0},
         {"ValueType", "RF_VALUE_TYPE_BOOL", 1},
         {"ValueType", "RF_VALUE_TYPE_INT", 2},
@@ -5535,6 +6049,50 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"GpuApi", "RF_GPU_API_D3D12", 2},
         {"GpuApi", "RF_GPU_API_METAL", 3},
         {"GpuApi", "RF_GPU_API_WEBGPU", 4},
+        {"HttpMethod", "RF_HTTP_METHOD_GET", 0},
+        {"HttpMethod", "RF_HTTP_METHOD_HEAD", 1},
+        {"HttpMethod", "RF_HTTP_METHOD_POST", 2},
+        {"HttpMethod", "RF_HTTP_METHOD_PUT", 3},
+        {"HttpMethod", "RF_HTTP_METHOD_PATCH", 4},
+        {"HttpMethod", "RF_HTTP_METHOD_DELETE", 5},
+        {"HttpMethod", "RF_HTTP_METHOD_OPTIONS", 6},
+        {"HttpMethod", "RF_HTTP_METHOD_CUSTOM", 7},
+        {"FetchBodyKind", "RF_FETCH_BODY_NONE", 0},
+        {"FetchBodyKind", "RF_FETCH_BODY_BYTES", 1},
+        {"FetchBodyKind", "RF_FETCH_BODY_TEXT", 2},
+        {"FetchBodyKind", "RF_FETCH_BODY_JSON", 3},
+        {"FetchBodyKind", "RF_FETCH_BODY_FORM", 4},
+        {"FetchBodyKind", "RF_FETCH_BODY_MULTIPART", 5},
+        {"NetError", "RF_NET_OK", 0},
+        {"NetError", "RF_NET_ERROR_INVALID_URL", 1},
+        {"NetError", "RF_NET_ERROR_INVALID_REQUEST", 2},
+        {"NetError", "RF_NET_ERROR_IO", 3},
+        {"NetError", "RF_NET_ERROR_TLS", 4},
+        {"NetError", "RF_NET_ERROR_TIMEOUT", 5},
+        {"NetError", "RF_NET_ERROR_CANCELLED", 6},
+        {"NetError", "RF_NET_ERROR_TOO_LARGE", 7},
+        {"NetError", "RF_NET_ERROR_TOO_MANY_REDIRECTS", 8},
+        {"NetError", "RF_NET_ERROR_PROTOCOL", 9},
+        {"NetError", "RF_NET_ERROR_BLOCKED", 10},
+        {"NetError", "RF_NET_ERROR_UNSUPPORTED", 11},
+        {"NetError", "RF_NET_ERROR_CLOSED", 12},
+        {"FetchEventType", "RF_FETCH_EVENT_PROGRESS", 0},
+        {"FetchEventType", "RF_FETCH_EVENT_HEAD", 1},
+        {"FetchEventType", "RF_FETCH_EVENT_DATA", 2},
+        {"FetchEventType", "RF_FETCH_EVENT_DONE", 3},
+        {"SocketKind", "RF_SOCKET_WEBSOCKET", 0},
+        {"SocketKind", "RF_SOCKET_EVENT_SOURCE", 1},
+        {"SocketState", "RF_SOCKET_CONNECTING", 0},
+        {"SocketState", "RF_SOCKET_OPEN", 1},
+        {"SocketState", "RF_SOCKET_CLOSING", 2},
+        {"SocketState", "RF_SOCKET_CLOSED", 3},
+        {"SocketEventType", "RF_SOCKET_EVENT_OPEN", 0},
+        {"SocketEventType", "RF_SOCKET_EVENT_TEXT", 1},
+        {"SocketEventType", "RF_SOCKET_EVENT_BINARY", 2},
+        {"SocketEventType", "RF_SOCKET_EVENT_PONG", 3},
+        {"SocketEventType", "RF_SOCKET_EVENT_MESSAGE", 4},
+        {"SocketEventType", "RF_SOCKET_EVENT_ERROR", 5},
+        {"SocketEventType", "RF_SOCKET_EVENT_CLOSE", 6},
     };
     for (const EnumValue& v : kEnumValues)
         if ((r = e->RegisterEnumValue(v.type, v.name, v.value)) < 0) return bad(r, v.name);
@@ -5550,12 +6108,13 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"AppFlags", "uint"},
         {"ToolFlags", "uint"},
         {"GridColumnFlags", "uint"},
+        {"FetchFlags", "uint"},
         {"Atom", "uint"},
         {"TypeId", "uint"},
     };
     for (const Pair& t : kTypedefs)
         if ((r = e->RegisterTypedef(t.a, t.b)) < 0) return bad(r, t.a);
-    static const asQWORD kConstValues[] = {1u, 2u, 4u, 8u, 1u, 2u, 4u, 8u, 16u, 1u, 2u, 4u, 8u, 1u, 2u, 4u, 8u, 1u, 2u, 4u, 8u, 16u, 1u, 2u, 4u, 8u, 16u, 32u, 1u, 2u, 4u, 8u, 16u, 32u, 64u, 128u, 256u, 512u, 1024u, 2048u, 4096u, 8192u, 16384u, 32768u, 65536u, 131072u, 262144u, 524288u, 1048576u, 2097152u, 4194304u, 8388608u, 16777216u, 33554432u, 4u, 1u, 2u, 4u, 1u, 2u, 4u, };
+    static const asQWORD kConstValues[] = {1u, 2u, 4u, 8u, 1u, 2u, 4u, 8u, 16u, 1u, 2u, 4u, 8u, 1u, 2u, 4u, 8u, 1u, 2u, 4u, 8u, 16u, 1u, 2u, 4u, 8u, 16u, 32u, 1u, 2u, 4u, 8u, 16u, 32u, 64u, 128u, 256u, 512u, 1024u, 2048u, 4096u, 8192u, 16384u, 32768u, 65536u, 131072u, 262144u, 524288u, 1048576u, 2097152u, 4194304u, 8388608u, 16777216u, 33554432u, 67108864u, 4u, 1u, 2u, 4u, 1u, 2u, 4u, 1u, 2u, 4u, 8u, };
     static const char* const kConsts[] = {
         "const ModifierFlags RF_MODIFIER_SHIFT_BIT",
         "const ModifierFlags RF_MODIFIER_CTRL_BIT",
@@ -5611,6 +6170,7 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         "const FeatureFlags RF_FEATURE_HDR_BIT",
         "const FeatureFlags RF_FEATURE_DDS_BIT",
         "const FeatureFlags RF_FEATURE_CPU_RENDERER_BIT",
+        "const FeatureFlags RF_FEATURE_NET_BIT",
         "const AppFlags RF_APP_HEADLESS_BIT",
         "const ToolFlags RF_TOOL_PROFILER_BIT",
         "const ToolFlags RF_TOOL_INSPECTOR_BIT",
@@ -5618,6 +6178,10 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         "const GridColumnFlags RF_GRID_COLUMN_READ_ONLY_BIT",
         "const GridColumnFlags RF_GRID_COLUMN_NOT_SORTABLE_BIT",
         "const GridColumnFlags RF_GRID_COLUMN_THOUSANDS_BIT",
+        "const FetchFlags RF_FETCH_STREAM_BIT",
+        "const FetchFlags RF_FETCH_NO_REDIRECTS_BIT",
+        "const FetchFlags RF_FETCH_NO_COOKIES_BIT",
+        "const FetchFlags RF_FETCH_ACCEPT_INVALID_CERTS_BIT",
     };
     static asDWORD constStore[sizeof(kConsts) / sizeof(kConsts[0])];
     for (size_t i = 0; i < sizeof(kConsts) / sizeof(kConsts[0]); i++) {
@@ -5641,6 +6205,8 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
     static const ValueType kValueTypes[] = {
         {"Node", (int)sizeof(RfNode), asOBJ_VALUE | asOBJ_POD | asOBJ_APP_PRIMITIVE},
         {"Owner", (int)sizeof(RfOwner), asOBJ_VALUE | asOBJ_POD | asOBJ_APP_PRIMITIVE},
+        {"Fetch", (int)sizeof(RfFetch), asOBJ_VALUE | asOBJ_POD | asOBJ_APP_PRIMITIVE},
+        {"Socket", (int)sizeof(RfSocket), asOBJ_VALUE | asOBJ_POD | asOBJ_APP_PRIMITIVE},
         {"Value", (int)sizeof(M_RfValue), asOBJ_VALUE | asGetTypeTraits<M_RfValue>()},
         {"DrawCommand", (int)sizeof(M_RfDrawCommand), asOBJ_VALUE | asOBJ_POD | asGetTypeTraits<M_RfDrawCommand>()},
         {"ChildPlacement", (int)sizeof(M_RfChildPlacement), asOBJ_VALUE | asOBJ_POD | asGetTypeTraits<M_RfChildPlacement>()},
@@ -5697,6 +6263,12 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"Draw3d", (int)sizeof(M_RfDraw3d), asOBJ_VALUE | asGetTypeTraits<M_RfDraw3d>()},
         {"Scene3d", (int)sizeof(M_RfScene3d), asOBJ_VALUE | asOBJ_POD | asGetTypeTraits<M_RfScene3d>()},
         {"TargetPass", (int)sizeof(M_RfTargetPass), asOBJ_VALUE | asOBJ_POD | asGetTypeTraits<M_RfTargetPass>()},
+        {"HttpHeader", (int)sizeof(M_RfHttpHeader), asOBJ_VALUE | asGetTypeTraits<M_RfHttpHeader>()},
+        {"FormField", (int)sizeof(M_RfFormField), asOBJ_VALUE | asGetTypeTraits<M_RfFormField>()},
+        {"FetchInfo", (int)sizeof(M_RfFetchInfo), asOBJ_VALUE | asGetTypeTraits<M_RfFetchInfo>()},
+        {"FetchEvent", (int)sizeof(M_RfFetchEvent), asOBJ_VALUE | asGetTypeTraits<M_RfFetchEvent>()},
+        {"SocketInfo", (int)sizeof(M_RfSocketInfo), asOBJ_VALUE | asGetTypeTraits<M_RfSocketInfo>()},
+        {"SocketEvent", (int)sizeof(M_RfSocketEvent), asOBJ_VALUE | asGetTypeTraits<M_RfSocketEvent>()},
     };
     for (const ValueType& t : kValueTypes)
         if ((r = e->RegisterObjectType(t.name, t.size, t.flags)) < 0) return bad(r, t.name);
@@ -5704,6 +6276,8 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
     static const char* const kFuncdefs[] = {
         "void NodesDestroyedFn(const array<DestroyedNode>@ nodes)",
         "Result UndoFn(bool redo)",
+        "void FetchFn(Fetch fetch, const FetchEvent &in event)",
+        "void SocketFn(Socket socket, const SocketEvent &in event)",
     };
     for (const char* d : kFuncdefs)
         if ((r = e->RegisterFuncdef(d)) < 0) return bad(r, d);
@@ -5713,6 +6287,10 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"Node", asBEHAVE_CONSTRUCT, "void f(uint64 id) explicit", u64CtorValue<RfNode>},
         {"Owner", asBEHAVE_CONSTRUCT, "void f()", u64Ctor<RfOwner>},
         {"Owner", asBEHAVE_CONSTRUCT, "void f(uint64 id) explicit", u64CtorValue<RfOwner>},
+        {"Fetch", asBEHAVE_CONSTRUCT, "void f()", u64Ctor<RfFetch>},
+        {"Fetch", asBEHAVE_CONSTRUCT, "void f(uint64 id) explicit", u64CtorValue<RfFetch>},
+        {"Socket", asBEHAVE_CONSTRUCT, "void f()", u64Ctor<RfSocket>},
+        {"Socket", asBEHAVE_CONSTRUCT, "void f(uint64 id) explicit", u64CtorValue<RfSocket>},
         {"Value", asBEHAVE_CONSTRUCT, "void f()", valueCtor<M_RfValue>},
         {"Value", asBEHAVE_CONSTRUCT, "void f(const Value &in other)", valueCopy<M_RfValue>},
         {"Value", asBEHAVE_DESTRUCT, "void f()", valueDtor<M_RfValue>},
@@ -5842,6 +6420,24 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"Draw3d", asBEHAVE_DESTRUCT, "void f()", valueDtor<M_RfDraw3d>},
         {"Scene3d", asBEHAVE_CONSTRUCT, "void f()", valueCtor<M_RfScene3d>},
         {"TargetPass", asBEHAVE_CONSTRUCT, "void f()", valueCtor<M_RfTargetPass>},
+        {"HttpHeader", asBEHAVE_CONSTRUCT, "void f()", valueCtor<M_RfHttpHeader>},
+        {"HttpHeader", asBEHAVE_CONSTRUCT, "void f(const HttpHeader &in other)", valueCopy<M_RfHttpHeader>},
+        {"HttpHeader", asBEHAVE_DESTRUCT, "void f()", valueDtor<M_RfHttpHeader>},
+        {"FormField", asBEHAVE_CONSTRUCT, "void f()", valueCtor<M_RfFormField>},
+        {"FormField", asBEHAVE_CONSTRUCT, "void f(const FormField &in other)", valueCopy<M_RfFormField>},
+        {"FormField", asBEHAVE_DESTRUCT, "void f()", valueDtor<M_RfFormField>},
+        {"FetchInfo", asBEHAVE_CONSTRUCT, "void f()", ctor_RfFetchInfo},
+        {"FetchInfo", asBEHAVE_CONSTRUCT, "void f(const FetchInfo &in other)", valueCopy<M_RfFetchInfo>},
+        {"FetchInfo", asBEHAVE_DESTRUCT, "void f()", valueDtor<M_RfFetchInfo>},
+        {"FetchEvent", asBEHAVE_CONSTRUCT, "void f()", valueCtor<M_RfFetchEvent>},
+        {"FetchEvent", asBEHAVE_CONSTRUCT, "void f(const FetchEvent &in other)", valueCopy<M_RfFetchEvent>},
+        {"FetchEvent", asBEHAVE_DESTRUCT, "void f()", valueDtor<M_RfFetchEvent>},
+        {"SocketInfo", asBEHAVE_CONSTRUCT, "void f()", ctor_RfSocketInfo},
+        {"SocketInfo", asBEHAVE_CONSTRUCT, "void f(const SocketInfo &in other)", valueCopy<M_RfSocketInfo>},
+        {"SocketInfo", asBEHAVE_DESTRUCT, "void f()", valueDtor<M_RfSocketInfo>},
+        {"SocketEvent", asBEHAVE_CONSTRUCT, "void f()", valueCtor<M_RfSocketEvent>},
+        {"SocketEvent", asBEHAVE_CONSTRUCT, "void f(const SocketEvent &in other)", valueCopy<M_RfSocketEvent>},
+        {"SocketEvent", asBEHAVE_DESTRUCT, "void f()", valueDtor<M_RfSocketEvent>},
     };
     for (const Behaviour& b : kBehaviours)
         if ((r = e->RegisterObjectBehaviour(b.type, b.beh, b.decl, asFUNCTION(b.fn), asCALL_GENERIC)) < 0) return bad(r, b.decl);
@@ -5849,6 +6445,8 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
     static const Property kProperties[] = {
         {"Node", "uint64 id", 0},
         {"Owner", "uint64 id", 0},
+        {"Fetch", "uint64 id", 0},
+        {"Socket", "uint64 id", 0},
         {"Value", "ValueType type", asOFFSET(M_RfValue, type)},
         {"Value", "LengthUnit unit", asOFFSET(M_RfValue, unit)},
         {"Value", "int64 integer", asOFFSET(M_RfValue, integer)},
@@ -6209,6 +6807,53 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"TargetPass", "uint height", asOFFSET(M_RfTargetPass, height)},
         {"TargetPass", "uint frameIndex", asOFFSET(M_RfTargetPass, frameIndex)},
         {"TargetPass", "uint framesInFlight", asOFFSET(M_RfTargetPass, framesInFlight)},
+        {"HttpHeader", "string name", asOFFSET(M_RfHttpHeader, name)},
+        {"HttpHeader", "string value", asOFFSET(M_RfHttpHeader, value)},
+        {"FormField", "string name", asOFFSET(M_RfFormField, name)},
+        {"FormField", "string value", asOFFSET(M_RfFormField, value)},
+        {"FormField", "string fileName", asOFFSET(M_RfFormField, fileName)},
+        {"FormField", "string contentType", asOFFSET(M_RfFormField, contentType)},
+        {"FetchInfo", "string url", asOFFSET(M_RfFetchInfo, url)},
+        {"FetchInfo", "HttpMethod method", asOFFSET(M_RfFetchInfo, method)},
+        {"FetchInfo", "string customMethod", asOFFSET(M_RfFetchInfo, customMethod)},
+        {"FetchInfo", "array<HttpHeader>@ headers", asOFFSET(M_RfFetchInfo, pHeaders)},
+        {"FetchInfo", "FetchBodyKind bodyKind", asOFFSET(M_RfFetchInfo, bodyKind)},
+        {"FetchInfo", "array<uint8>@ body", asOFFSET(M_RfFetchInfo, pBody)},
+        {"FetchInfo", "array<FormField>@ fields", asOFFSET(M_RfFetchInfo, pFields)},
+        {"FetchInfo", "string contentType", asOFFSET(M_RfFetchInfo, contentType)},
+        {"FetchInfo", "string bearerToken", asOFFSET(M_RfFetchInfo, bearerToken)},
+        {"FetchInfo", "string userName", asOFFSET(M_RfFetchInfo, userName)},
+        {"FetchInfo", "string password", asOFFSET(M_RfFetchInfo, password)},
+        {"FetchInfo", "uint timeoutMs", asOFFSET(M_RfFetchInfo, timeoutMs)},
+        {"FetchInfo", "uint maxRedirects", asOFFSET(M_RfFetchInfo, maxRedirects)},
+        {"FetchInfo", "uint64 maxBytes", asOFFSET(M_RfFetchInfo, maxBytes)},
+        {"FetchInfo", "FetchFlags flags", asOFFSET(M_RfFetchInfo, flags)},
+        {"FetchInfo", "Node node", asOFFSET(M_RfFetchInfo, node)},
+        {"FetchInfo", "string actionName", asOFFSET(M_RfFetchInfo, actionName)},
+        {"FetchEvent", "FetchEventType type", asOFFSET(M_RfFetchEvent, type)},
+        {"FetchEvent", "uint status", asOFFSET(M_RfFetchEvent, status)},
+        {"FetchEvent", "NetError error", asOFFSET(M_RfFetchEvent, error)},
+        {"FetchEvent", "string message", asOFFSET(M_RfFetchEvent, message)},
+        {"FetchEvent", "uint64 bytesSent", asOFFSET(M_RfFetchEvent, bytesSent)},
+        {"FetchEvent", "uint64 bytesToSend", asOFFSET(M_RfFetchEvent, bytesToSend)},
+        {"FetchEvent", "uint64 bytesReceived", asOFFSET(M_RfFetchEvent, bytesReceived)},
+        {"FetchEvent", "uint64 bytesToReceive", asOFFSET(M_RfFetchEvent, bytesToReceive)},
+        {"SocketInfo", "string url", asOFFSET(M_RfSocketInfo, url)},
+        {"SocketInfo", "SocketKind kind", asOFFSET(M_RfSocketInfo, kind)},
+        {"SocketInfo", "string protocols", asOFFSET(M_RfSocketInfo, protocols)},
+        {"SocketInfo", "array<HttpHeader>@ headers", asOFFSET(M_RfSocketInfo, pHeaders)},
+        {"SocketInfo", "string bearerToken", asOFFSET(M_RfSocketInfo, bearerToken)},
+        {"SocketInfo", "uint timeoutMs", asOFFSET(M_RfSocketInfo, timeoutMs)},
+        {"SocketInfo", "FetchFlags flags", asOFFSET(M_RfSocketInfo, flags)},
+        {"SocketInfo", "Node node", asOFFSET(M_RfSocketInfo, node)},
+        {"SocketInfo", "string actionName", asOFFSET(M_RfSocketInfo, actionName)},
+        {"SocketEvent", "SocketEventType type", asOFFSET(M_RfSocketEvent, type)},
+        {"SocketEvent", "string text", asOFFSET(M_RfSocketEvent, text)},
+        {"SocketEvent", "string name", asOFFSET(M_RfSocketEvent, name)},
+        {"SocketEvent", "string id", asOFFSET(M_RfSocketEvent, id)},
+        {"SocketEvent", "uint code", asOFFSET(M_RfSocketEvent, code)},
+        {"SocketEvent", "bool clean", asOFFSET(M_RfSocketEvent, clean)},
+        {"SocketEvent", "NetError error", asOFFSET(M_RfSocketEvent, error)},
     };
     for (const Property& p : kProperties)
         if ((r = e->RegisterObjectProperty(p.type, p.decl, p.offset)) < 0) return bad(r, p.decl);
@@ -6218,6 +6863,10 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"Node", "bool isNull() const", u64IsNull<RfNode>, 0},
         {"Owner", "bool opEquals(const Owner &in other) const", u64Equals<RfOwner>, 0},
         {"Owner", "bool isNull() const", u64IsNull<RfOwner>, 0},
+        {"Fetch", "bool opEquals(const Fetch &in other) const", u64Equals<RfFetch>, 0},
+        {"Fetch", "bool isNull() const", u64IsNull<RfFetch>, 0},
+        {"Socket", "bool opEquals(const Socket &in other) const", u64Equals<RfSocket>, 0},
+        {"Socket", "bool isNull() const", u64IsNull<RfSocket>, 0},
         {"Value", "double get_number(uint index) const property", fa_RfValue_number_get, 0},
         {"Value", "void set_number(uint index, double value) property", fa_RfValue_number_set, 0},
         {"Value", "Value &opAssign(const Value &in other)", valueAssign<M_RfValue>, 0},
@@ -6274,6 +6923,12 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"Scene3d", "void set_projection(uint index, float value) property", fa_RfScene3d_projection_set, 0},
         {"Scene3d", "float get_light(uint index) const property", fa_RfScene3d_light_get, 0},
         {"Scene3d", "void set_light(uint index, float value) property", fa_RfScene3d_light_set, 0},
+        {"HttpHeader", "HttpHeader &opAssign(const HttpHeader &in other)", valueAssign<M_RfHttpHeader>, 0},
+        {"FormField", "FormField &opAssign(const FormField &in other)", valueAssign<M_RfFormField>, 0},
+        {"FetchInfo", "FetchInfo &opAssign(const FetchInfo &in other)", valueAssign<M_RfFetchInfo>, 0},
+        {"FetchEvent", "FetchEvent &opAssign(const FetchEvent &in other)", valueAssign<M_RfFetchEvent>, 0},
+        {"SocketInfo", "SocketInfo &opAssign(const SocketInfo &in other)", valueAssign<M_RfSocketInfo>, 0},
+        {"SocketEvent", "SocketEvent &opAssign(const SocketEvent &in other)", valueAssign<M_RfSocketEvent>, 0},
         {nullptr, "uint getApiVersion()", g_rfGetApiVersion, 0},
         {"Context", "string getSchemaJson()", g_rfGetSchemaJson, 0},
         {"Context", "Atom intern(const string &in name)", g_rfIntern, 0},
@@ -6534,6 +7189,28 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"Context", "bool destroyMesh(const string &in name)", g_rfDestroyMesh, 0},
         {"Context", "void setTargetScene(const string &in name, const Scene3d &in scene, const array<Draw3d>@+ draws)", g_rfSetTargetScene, 0},
         {"Context", "void markTargetDirty(const string &in name)", g_rfMarkTargetDirty, 0},
+        {"Context", "Fetch fetch(const FetchInfo &in info, FetchFn@+ callback)", g_rfFetch, RF_FEATURE_NET_BIT},
+        {"Context", "FetchEvent fetchGetState(Fetch fetch)", g_rfFetchGetState, RF_FEATURE_NET_BIT},
+        {"Context", "string fetchGetHeader(Fetch fetch, const string &in name)", g_rfFetchGetHeader, RF_FEATURE_NET_BIT},
+        {"Context", "array<uint8>@ fetchGetBody(Fetch fetch)", g_rfFetchGetBody, RF_FEATURE_NET_BIT},
+        {"Context", "array<uint8>@ fetchGetData(Fetch fetch)", g_rfFetchGetData, RF_FEATURE_NET_BIT},
+        {"Context", "void fetchCancel(Fetch fetch)", g_rfFetchCancel, RF_FEATURE_NET_BIT},
+        {"Context", "void fetchRelease(Fetch fetch)", g_rfFetchRelease, RF_FEATURE_NET_BIT},
+        {"Context", "Socket socketOpen(const SocketInfo &in info, SocketFn@+ callback)", g_rfSocketOpen, RF_FEATURE_NET_BIT},
+        {"Context", "bool socketNextEvent(Socket socket, SocketEvent &out event)", g_rfSocketNextEvent, RF_FEATURE_NET_BIT},
+        {"Context", "array<uint8>@ socketGetData(Socket socket)", g_rfSocketGetData, RF_FEATURE_NET_BIT},
+        {"Context", "SocketState socketGetState(Socket socket)", g_rfSocketGetState, RF_FEATURE_NET_BIT},
+        {"Context", "bool socketSend(Socket socket, const array<uint8>@+ data, bool binary)", g_rfSocketSend, RF_FEATURE_NET_BIT},
+        {"Context", "void socketPing(Socket socket, const array<uint8>@+ data)", g_rfSocketPing, RF_FEATURE_NET_BIT},
+        {"Context", "void socketClose(Socket socket, uint code, const string &in reason)", g_rfSocketClose, RF_FEATURE_NET_BIT},
+        {"Context", "void socketRelease(Socket socket)", g_rfSocketRelease, RF_FEATURE_NET_BIT},
+        {"Context", "void storageOpen(const string &in appName)", g_rfStorageOpen, RF_FEATURE_NET_BIT},
+        {"Context", "string storageGetItem(const string &in key)", g_rfStorageGetItem, RF_FEATURE_NET_BIT},
+        {"Context", "void storageSetItem(const string &in key, const string &in value)", g_rfStorageSetItem, RF_FEATURE_NET_BIT},
+        {"Context", "bool storageRemoveItem(const string &in key)", g_rfStorageRemoveItem, RF_FEATURE_NET_BIT},
+        {"Context", "void storageClear()", g_rfStorageClear, RF_FEATURE_NET_BIT},
+        {"Context", "string storageGetKey(uint index)", g_rfStorageGetKey, RF_FEATURE_NET_BIT},
+        {"Context", "uint storageGetCount()", g_rfStorageGetCount, RF_FEATURE_NET_BIT},
         {"Context", "TypeId registerWidget(const TypeCreateInfo &in info, const string &in className)", g_registerWidget, 0},
     };
     for (const Method& m : kMethods) {
@@ -6939,6 +7616,48 @@ int setArg(asIScriptContext* context, asUINT arg, const RfTargetPass & value, Ho
     M_RfTargetPass* m = new M_RfTargetPass();
     fromC(value, *m);
     holder.keep(m, [](void* p) { delete static_cast<M_RfTargetPass*>(p); });
+    return context->SetArgAddress(arg, m);
+}
+
+int setArg(asIScriptContext* context, asUINT arg, const RfHttpHeader & value, Holder& holder) {
+    M_RfHttpHeader* m = new M_RfHttpHeader();
+    fromC(value, *m);
+    holder.keep(m, [](void* p) { delete static_cast<M_RfHttpHeader*>(p); });
+    return context->SetArgAddress(arg, m);
+}
+
+int setArg(asIScriptContext* context, asUINT arg, const RfFormField & value, Holder& holder) {
+    M_RfFormField* m = new M_RfFormField();
+    fromC(value, *m);
+    holder.keep(m, [](void* p) { delete static_cast<M_RfFormField*>(p); });
+    return context->SetArgAddress(arg, m);
+}
+
+int setArg(asIScriptContext* context, asUINT arg, const RfFetchInfo & value, Holder& holder) {
+    M_RfFetchInfo* m = new M_RfFetchInfo();
+    fromC(value, *m);
+    holder.keep(m, [](void* p) { delete static_cast<M_RfFetchInfo*>(p); });
+    return context->SetArgAddress(arg, m);
+}
+
+int setArg(asIScriptContext* context, asUINT arg, const RfFetchEvent & value, Holder& holder) {
+    M_RfFetchEvent* m = new M_RfFetchEvent();
+    fromC(value, *m);
+    holder.keep(m, [](void* p) { delete static_cast<M_RfFetchEvent*>(p); });
+    return context->SetArgAddress(arg, m);
+}
+
+int setArg(asIScriptContext* context, asUINT arg, const RfSocketInfo & value, Holder& holder) {
+    M_RfSocketInfo* m = new M_RfSocketInfo();
+    fromC(value, *m);
+    holder.keep(m, [](void* p) { delete static_cast<M_RfSocketInfo*>(p); });
+    return context->SetArgAddress(arg, m);
+}
+
+int setArg(asIScriptContext* context, asUINT arg, const RfSocketEvent & value, Holder& holder) {
+    M_RfSocketEvent* m = new M_RfSocketEvent();
+    fromC(value, *m);
+    holder.keep(m, [](void* p) { delete static_cast<M_RfSocketEvent*>(p); });
     return context->SetArgAddress(arg, m);
 }
 

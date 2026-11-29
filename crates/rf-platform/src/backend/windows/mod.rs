@@ -280,29 +280,14 @@ impl Shared {
         if (first_frame..count).contains(&signaled) {
             waiting[signaled - first_frame].display_frame();
         }
-        if super::log_enabled() {
-            // 0: a swapchain said the display takes a frame, 1: a message
-            // (input, a wake-up from another thread), 2: the timer or the time
-            let kind = if (first_frame..count).contains(&signaled) {
-                0
-            } else if signaled == count {
-                1
-            } else {
-                2
-            };
-            let mut tally = self.wait_log.get();
-            if let Some((secs, [frames, messages, timer])) = tally.add(kind, Instant::now()) {
-                let per = |n: u32| n as f64 / secs;
-                trace!(
-                    "waits ended per second: {:.0} by a swapchain's frame (waited on {} of them this time), {:.0} by messages (input, wake-ups), {:.0} by the timer or the time",
-                    per(frames),
-                    count - first_frame,
-                    per(messages),
-                    per(timer)
-                );
-            }
-            self.wait_log.set(tally);
-        }
+        let kind = if (first_frame..count).contains(&signaled) {
+            0
+        } else if signaled == count {
+            1
+        } else {
+            2
+        };
+        self.log_wait(kind, count - first_frame);
         if result == WAIT_FAILED {
             // Should not happen. Do not spin at full speed if it does.
             trace!("MsgWaitForMultipleObjectsEx failed: {:?}", last_error("wait"));
@@ -347,23 +332,50 @@ impl Shared {
         }
     }
 
+    /// Looks at the swapchains without waiting: a window whose display
+    /// takes a new frame gets its frame event. `wait_events` does this in
+    /// every call that does not wait (`pacer::pump_until_ready` says why):
+    /// messages in the queue or a timeout of zero must not keep the
+    /// frames away.
+    fn look_at_frames(&self) {
+        for w in self.open_windows() {
+            let Some(handle) = w.frame_waitable() else { continue };
+            // SAFETY: one valid handle (see `wait_for_messages`). No time
+            // to wait and no kind of message to wake for: the call only
+            // says whether the handle is signaled, and takes the signal.
+            let result = unsafe { MsgWaitForMultipleObjectsEx(1, &handle, 0, 0, 0) };
+            if result == WAIT_OBJECT_0 {
+                w.display_frame();
+                self.log_wait(0, 1);
+            }
+        }
+    }
+
+    /// `RF_PLATFORM_LOG`: counts why a wait ended and writes the line once
+    /// a second. 0: a swapchain said the display takes a frame, 1: a
+    /// message (input, a wake-up from another thread), 2: the timer or
+    /// the time. `frames`: the swapchains the wait looked at.
+    fn log_wait(&self, kind: usize, frames: usize) {
+        if !super::log_enabled() {
+            return;
+        }
+        let mut tally = self.wait_log.get();
+        if let Some((secs, [by_frame, messages, timer])) = tally.add(kind, Instant::now()) {
+            let per = |n: u32| n as f64 / secs;
+            trace!(
+                "waits ended per second: {:.0} by a swapchain's frame (waited on {} of them this time), {:.0} by messages (input, wake-ups), {:.0} by the timer or the time",
+                per(by_frame),
+                frames,
+                per(messages),
+                per(timer)
+            );
+        }
+        self.wait_log.set(tally);
+    }
+
     /// The message loop: runs until `wait_events` has something to return.
     fn pump_until_ready(&self) {
-        loop {
-            // Take the drag out of the cell first: the drag runs for a
-            // long time and calls back into us.
-            let drag = self.pending_drag.borrow_mut().take();
-            if let Some(drag) = drag {
-                self.run_drag(drag);
-            }
-            self.dispatch_pending();
-            let now = Instant::now();
-            let next_redraw = self.collect_redraws(now);
-            if self.ready(now) {
-                return;
-            }
-            self.wait_for_messages(self.wait_time(now, next_redraw));
-        }
+        crate::backend::pacer::pump_until_ready(&MessagePump { shared: self, wait: Cell::new(None) });
     }
 
     /// Called at the end of every window procedure call. Inside one of
@@ -417,6 +429,40 @@ impl Shared {
             // SAFETY: the helper window is ours; no timer is fine too.
             unsafe { KillTimer(self.helper, MODAL_TIMER) };
         }
+    }
+}
+
+/// The backend's message loop as the parts of `pacer::pump_until_ready`.
+struct MessagePump<'a> {
+    shared: &'a Shared,
+    /// How long the next wait may take: set by `ready`.
+    wait: Cell<Option<Duration>>,
+}
+
+impl crate::backend::pacer::Pump for MessagePump<'_> {
+    fn dispatch(&self) {
+        // Take the drag out of the cell first: the drag runs for a long
+        // time and calls back into us.
+        let drag = self.shared.pending_drag.borrow_mut().take();
+        if let Some(drag) = drag {
+            self.shared.run_drag(drag);
+        }
+        self.shared.dispatch_pending();
+    }
+
+    fn ready(&self) -> bool {
+        let now = Instant::now();
+        let next_redraw = self.shared.collect_redraws(now);
+        self.wait.set(self.shared.wait_time(now, next_redraw));
+        self.shared.ready(now)
+    }
+
+    fn look_at_frames(&self) {
+        self.shared.look_at_frames();
+    }
+
+    fn wait(&self) {
+        self.shared.wait_for_messages(self.wait.get());
     }
 }
 

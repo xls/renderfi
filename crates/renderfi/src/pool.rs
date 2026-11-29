@@ -1,64 +1,15 @@
-//! Worker threads. [`Pool`]: a few threads that share one queue of jobs,
-//! first in first out (asset requests of network sources). [`Queue`]:
+//! Worker threads. [`Pool`] (from rf-util): a few threads that share one
+//! queue of jobs, first in first out (asset requests of network sources). [`Queue`]:
 //! jobs with a priority that can change while they wait, and that can be
 //! dropped before they start (image decodes). The threads start with the
 //! first job and end when the pool or queue is dropped.
 
 use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
-use std::sync::{Arc, Condvar, Mutex, mpsc};
+use std::sync::{Arc, Condvar, Mutex};
+
+pub use rf_util::pool::Pool;
 
 type Task = Box<dyn FnOnce() + Send>;
-
-// (the web uses it only for HTTP, which it does not have)
-#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
-pub struct Pool {
-    name: &'static str,
-    threads: usize,
-    jobs: Mutex<Option<mpsc::Sender<Task>>>,
-}
-
-#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
-impl Pool {
-    /// `threads`: how many workers at most (at least 1).
-    pub const fn new(name: &'static str, threads: usize) -> Pool {
-        Pool { name, threads, jobs: Mutex::new(None) }
-    }
-
-    /// Run `f` on a worker thread. The web has no threads: there `f` runs
-    /// now, on the calling thread.
-    pub fn run(&self, f: impl FnOnce() + Send + 'static) {
-        if cfg!(target_arch = "wasm32") {
-            return f();
-        }
-        let Ok(mut jobs) = self.jobs.lock() else { return };
-        let tx = jobs.get_or_insert_with(|| spawn(self.name, self.threads.max(1)));
-        // Workers live as long as the sender, so this cannot fail.
-        let _ = tx.send(Box::new(f));
-    }
-}
-
-#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
-fn spawn(name: &str, n: usize) -> mpsc::Sender<Task> {
-    let (tx, rx) = mpsc::channel::<Task>();
-    let rx = Arc::new(Mutex::new(rx));
-    for i in 0..n {
-        let rx = rx.clone();
-        let spawned = std::thread::Builder::new().name(format!("{name}-{i}")).spawn(move || {
-            loop {
-                let task = match rx.lock() {
-                    Ok(guard) => guard.recv(),
-                    Err(_) => return,
-                };
-                let Ok(task) = task else { return };
-                task();
-            }
-        });
-        if spawned.is_err() {
-            break;
-        }
-    }
-    tx
-}
 
 /// The priority and the cancel flag of one job of a [`Queue`], shared by
 /// the job and the code that asked for it. Lower priorities run first.

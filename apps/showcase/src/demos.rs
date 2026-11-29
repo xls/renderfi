@@ -91,6 +91,7 @@ pub const DEMOS: &[Demo] = &[
     live("text/columns", "Columns", "multi-column flow with a rule"),
     live("text/color-cycle", "Colour cycling", "text and gradient colours through the hues"),
     live("text/scripts", "Emoji and right to left", "colour emoji, Hebrew and Arabic"),
+    still_waits("text/math", "Math", "math: TeX and MathML, as a block and in a line", "rf-math (the web build leaves it out)"),
     live("modern/has", "The :has() selector", "parents that follow their children"),
     live("modern/pseudo", "::before and ::after", "text and marks from CSS"),
     live("modern/container", "Container queries", "cards that follow their container"),

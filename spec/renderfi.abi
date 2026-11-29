@@ -78,6 +78,10 @@ enum RfStructureType
   RF_STRUCTURE_TYPE_PROPERTY_VALUE 41
   RF_STRUCTURE_TYPE_NODE_CREATE_INFO 42
   RF_STRUCTURE_TYPE_TOOLS_INFO 43
+  RF_STRUCTURE_TYPE_FETCH_INFO 44
+  RF_STRUCTURE_TYPE_FETCH_EVENT 45
+  RF_STRUCTURE_TYPE_SOCKET_INFO 46
+  RF_STRUCTURE_TYPE_SOCKET_EVENT 47
 enum RfInputType
   RF_INPUT_POINTER_MOVE 0
   RF_INPUT_POINTER_DOWN 1
@@ -153,6 +157,7 @@ enum RfActionEvent
   RF_ACTION_LOAD 18
   RF_ACTION_ERROR 19
   RF_ACTION_TIMER 20
+  RF_ACTION_NET 21
 enum RfValueType
   RF_VALUE_TYPE_NULL 0
   RF_VALUE_TYPE_BOOL 1
@@ -856,6 +861,7 @@ flags RfFeatureFlags
   RF_FEATURE_HDR_BIT 8388608
   RF_FEATURE_DDS_BIT 16777216
   RF_FEATURE_CPU_RENDERER_BIT 33554432
+  RF_FEATURE_NET_BIT 67108864
 fn rfGetFeatures(RfFeatureFlags*) -> RfResult
 fn rfEnumerateExtensions(uint32_t*, RfExtensionProperties*) -> RfResult
 enum RfRendererPreference
@@ -1368,3 +1374,172 @@ struct RfTargetPass size=112 align=8
 callback RfTargetRenderFn(void*, const RfTargetPass*) -> void
 fn rfSetTargetRenderer(RfContext, const char*, size_t, RfTargetRenderFn, void*) -> RfResult
 fn rfMarkTargetDirty(RfContext, const char*, size_t) -> RfResult
+handle RfFetch uint64_t
+handle RfSocket uint64_t
+enum RfHttpMethod
+  RF_HTTP_METHOD_GET 0
+  RF_HTTP_METHOD_HEAD 1
+  RF_HTTP_METHOD_POST 2
+  RF_HTTP_METHOD_PUT 3
+  RF_HTTP_METHOD_PATCH 4
+  RF_HTTP_METHOD_DELETE 5
+  RF_HTTP_METHOD_OPTIONS 6
+  RF_HTTP_METHOD_CUSTOM 7
+enum RfFetchBodyKind
+  RF_FETCH_BODY_NONE 0
+  RF_FETCH_BODY_BYTES 1
+  RF_FETCH_BODY_TEXT 2
+  RF_FETCH_BODY_JSON 3
+  RF_FETCH_BODY_FORM 4
+  RF_FETCH_BODY_MULTIPART 5
+flags RfFetchFlags
+  RF_FETCH_STREAM_BIT 1
+  RF_FETCH_NO_REDIRECTS_BIT 2
+  RF_FETCH_NO_COOKIES_BIT 4
+  RF_FETCH_ACCEPT_INVALID_CERTS_BIT 8
+enum RfNetError
+  RF_NET_OK 0
+  RF_NET_ERROR_INVALID_URL 1
+  RF_NET_ERROR_INVALID_REQUEST 2
+  RF_NET_ERROR_IO 3
+  RF_NET_ERROR_TLS 4
+  RF_NET_ERROR_TIMEOUT 5
+  RF_NET_ERROR_CANCELLED 6
+  RF_NET_ERROR_TOO_LARGE 7
+  RF_NET_ERROR_TOO_MANY_REDIRECTS 8
+  RF_NET_ERROR_PROTOCOL 9
+  RF_NET_ERROR_BLOCKED 10
+  RF_NET_ERROR_UNSUPPORTED 11
+  RF_NET_ERROR_CLOSED 12
+struct RfHttpHeader size=32 align=8
+  name offset=0 size=8
+  nameLength offset=8 size=8
+  value offset=16 size=8
+  valueLength offset=24 size=8
+struct RfFormField size=64 align=8
+  name offset=0 size=8
+  nameLength offset=8 size=8
+  value offset=16 size=8
+  valueLength offset=24 size=8
+  fileName offset=32 size=8
+  fileNameLength offset=40 size=8
+  contentType offset=48 size=8
+  contentTypeLength offset=56 size=8
+struct RfFetchInfo size=216 align=8
+  sType offset=0 size=4
+  pNext offset=8 size=8
+  url offset=16 size=8
+  urlLength offset=24 size=8
+  method offset=32 size=4
+  customMethod offset=40 size=8
+  customMethodLength offset=48 size=8
+  pHeaders offset=56 size=8
+  headerCount offset=64 size=4
+  bodyKind offset=68 size=4
+  pBody offset=72 size=8
+  bodyLength offset=80 size=8
+  pFields offset=88 size=8
+  fieldCount offset=96 size=4
+  contentType offset=104 size=8
+  contentTypeLength offset=112 size=8
+  bearerToken offset=120 size=8
+  bearerTokenLength offset=128 size=8
+  userName offset=136 size=8
+  userNameLength offset=144 size=8
+  password offset=152 size=8
+  passwordLength offset=160 size=8
+  timeoutMs offset=168 size=4
+  maxRedirects offset=172 size=4
+  maxBytes offset=176 size=8
+  flags offset=184 size=4
+  node offset=192 size=8
+  actionName offset=200 size=8
+  actionNameLength offset=208 size=8
+enum RfFetchEventType
+  RF_FETCH_EVENT_PROGRESS 0
+  RF_FETCH_EVENT_HEAD 1
+  RF_FETCH_EVENT_DATA 2
+  RF_FETCH_EVENT_DONE 3
+struct RfFetchEvent size=80 align=8
+  sType offset=0 size=4
+  pNext offset=8 size=8
+  type offset=16 size=4
+  status offset=20 size=4
+  error offset=24 size=4
+  message offset=32 size=8
+  messageLength offset=40 size=8
+  bytesSent offset=48 size=8
+  bytesToSend offset=56 size=8
+  bytesReceived offset=64 size=8
+  bytesToReceive offset=72 size=8
+callback RfFetchFn(void*, RfFetch, const RfFetchEvent*) -> void
+callback RfNetFreeFn(void*) -> void
+fn rfFetch(RfContext, const RfFetchInfo*, RfFetchFn, void*, RfNetFreeFn, RfFetch*) -> RfResult
+fn rfFetchGetState(RfContext, RfFetch, RfFetchEvent*) -> RfResult
+fn rfFetchGetHeader(RfContext, RfFetch, const char*, size_t, const char**, size_t*) -> RfResult
+fn rfFetchGetBody(RfContext, RfFetch, const uint8_t**, size_t*) -> RfResult
+fn rfFetchGetData(RfContext, RfFetch, const uint8_t**, size_t*) -> RfResult
+fn rfFetchCancel(RfContext, RfFetch) -> RfResult
+fn rfFetchRelease(RfContext, RfFetch) -> RfResult
+enum RfSocketKind
+  RF_SOCKET_WEBSOCKET 0
+  RF_SOCKET_EVENT_SOURCE 1
+enum RfSocketState
+  RF_SOCKET_CONNECTING 0
+  RF_SOCKET_OPEN 1
+  RF_SOCKET_CLOSING 2
+  RF_SOCKET_CLOSED 3
+struct RfSocketInfo size=120 align=8
+  sType offset=0 size=4
+  pNext offset=8 size=8
+  url offset=16 size=8
+  urlLength offset=24 size=8
+  kind offset=32 size=4
+  protocols offset=40 size=8
+  protocolsLength offset=48 size=8
+  pHeaders offset=56 size=8
+  headerCount offset=64 size=4
+  bearerToken offset=72 size=8
+  bearerTokenLength offset=80 size=8
+  timeoutMs offset=88 size=4
+  flags offset=92 size=4
+  node offset=96 size=8
+  actionName offset=104 size=8
+  actionNameLength offset=112 size=8
+enum RfSocketEventType
+  RF_SOCKET_EVENT_OPEN 0
+  RF_SOCKET_EVENT_TEXT 1
+  RF_SOCKET_EVENT_BINARY 2
+  RF_SOCKET_EVENT_PONG 3
+  RF_SOCKET_EVENT_MESSAGE 4
+  RF_SOCKET_EVENT_ERROR 5
+  RF_SOCKET_EVENT_CLOSE 6
+struct RfSocketEvent size=88 align=8
+  sType offset=0 size=4
+  pNext offset=8 size=8
+  type offset=16 size=4
+  text offset=24 size=8
+  textLength offset=32 size=8
+  name offset=40 size=8
+  nameLength offset=48 size=8
+  id offset=56 size=8
+  idLength offset=64 size=8
+  code offset=72 size=4
+  clean offset=76 size=4
+  error offset=80 size=4
+callback RfSocketFn(void*, RfSocket, const RfSocketEvent*) -> void
+fn rfSocketOpen(RfContext, const RfSocketInfo*, RfSocketFn, void*, RfNetFreeFn, RfSocket*) -> RfResult
+fn rfSocketNextEvent(RfContext, RfSocket, RfSocketEvent*) -> RfResult
+fn rfSocketGetData(RfContext, RfSocket, const uint8_t**, size_t*) -> RfResult
+fn rfSocketGetState(RfContext, RfSocket, RfSocketState*) -> RfResult
+fn rfSocketSend(RfContext, RfSocket, const uint8_t*, size_t, RfBool32) -> RfResult
+fn rfSocketPing(RfContext, RfSocket, const uint8_t*, size_t) -> RfResult
+fn rfSocketClose(RfContext, RfSocket, uint32_t, const char*, size_t) -> RfResult
+fn rfSocketRelease(RfContext, RfSocket) -> RfResult
+fn rfStorageOpen(RfContext, const char*, size_t) -> RfResult
+fn rfStorageGetItem(RfContext, const char*, size_t, const char**, size_t*) -> RfResult
+fn rfStorageSetItem(RfContext, const char*, size_t, const char*, size_t) -> RfResult
+fn rfStorageRemoveItem(RfContext, const char*, size_t) -> RfResult
+fn rfStorageClear(RfContext) -> RfResult
+fn rfStorageGetKey(RfContext, uint32_t, const char**, size_t*) -> RfResult
+fn rfStorageGetCount(RfContext, uint32_t*) -> RfResult

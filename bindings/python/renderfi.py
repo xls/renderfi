@@ -118,6 +118,10 @@ RF_STRUCTURE_TYPE_GRID_COLUMN = 40
 RF_STRUCTURE_TYPE_PROPERTY_VALUE = 41
 RF_STRUCTURE_TYPE_NODE_CREATE_INFO = 42
 RF_STRUCTURE_TYPE_TOOLS_INFO = 43
+RF_STRUCTURE_TYPE_FETCH_INFO = 44
+RF_STRUCTURE_TYPE_FETCH_EVENT = 45
+RF_STRUCTURE_TYPE_SOCKET_INFO = 46
+RF_STRUCTURE_TYPE_SOCKET_EVENT = 47
 
 RfInputType = ctypes.c_int32
 RF_INPUT_POINTER_MOVE = 0
@@ -199,6 +203,7 @@ RF_ACTION_DROP = 17
 RF_ACTION_LOAD = 18
 RF_ACTION_ERROR = 19
 RF_ACTION_TIMER = 20
+RF_ACTION_NET = 21
 
 RfValueType = ctypes.c_int32
 RF_VALUE_TYPE_NULL = 0
@@ -994,6 +999,7 @@ RF_FEATURE_PSD_BIT = 4194304
 RF_FEATURE_HDR_BIT = 8388608
 RF_FEATURE_DDS_BIT = 16777216
 RF_FEATURE_CPU_RENDERER_BIT = 33554432
+RF_FEATURE_NET_BIT = 67108864
 
 RfRendererPreference = ctypes.c_int32
 RF_RENDERER_PREFERENCE_AUTO = 0
@@ -1591,6 +1597,207 @@ class RfTargetPass(_Struct):
     _stype_ = RF_STRUCTURE_TYPE_TARGET_PASS
 
 RfTargetRenderFn = ctypes.CFUNCTYPE(None, ctypes.c_void_p, ctypes.POINTER(RfTargetPass))
+RfFetch = ctypes.c_uint64
+RfSocket = ctypes.c_uint64
+RfHttpMethod = ctypes.c_int32
+RF_HTTP_METHOD_GET = 0
+RF_HTTP_METHOD_HEAD = 1
+RF_HTTP_METHOD_POST = 2
+RF_HTTP_METHOD_PUT = 3
+RF_HTTP_METHOD_PATCH = 4
+RF_HTTP_METHOD_DELETE = 5
+RF_HTTP_METHOD_OPTIONS = 6
+RF_HTTP_METHOD_CUSTOM = 7
+
+RfFetchBodyKind = ctypes.c_int32
+RF_FETCH_BODY_NONE = 0
+RF_FETCH_BODY_BYTES = 1
+RF_FETCH_BODY_TEXT = 2
+RF_FETCH_BODY_JSON = 3
+RF_FETCH_BODY_FORM = 4
+RF_FETCH_BODY_MULTIPART = 5
+
+RfFetchFlags = ctypes.c_uint32
+RF_FETCH_STREAM_BIT = 1
+RF_FETCH_NO_REDIRECTS_BIT = 2
+RF_FETCH_NO_COOKIES_BIT = 4
+RF_FETCH_ACCEPT_INVALID_CERTS_BIT = 8
+
+RfNetError = ctypes.c_int32
+RF_NET_OK = 0
+RF_NET_ERROR_INVALID_URL = 1
+RF_NET_ERROR_INVALID_REQUEST = 2
+RF_NET_ERROR_IO = 3
+RF_NET_ERROR_TLS = 4
+RF_NET_ERROR_TIMEOUT = 5
+RF_NET_ERROR_CANCELLED = 6
+RF_NET_ERROR_TOO_LARGE = 7
+RF_NET_ERROR_TOO_MANY_REDIRECTS = 8
+RF_NET_ERROR_PROTOCOL = 9
+RF_NET_ERROR_BLOCKED = 10
+RF_NET_ERROR_UNSUPPORTED = 11
+RF_NET_ERROR_CLOSED = 12
+
+
+class RfHttpHeader(_Struct):
+    """One HTTP header."""
+    _fields_ = [
+        ("name", ctypes.POINTER(ctypes.c_char)),
+        ("nameLength", ctypes.c_size_t),
+        ("value", ctypes.POINTER(ctypes.c_char)),
+        ("valueLength", ctypes.c_size_t),
+    ]
+    _strings_ = ("name", "value",)
+    __setattr__ = _Struct._set_field
+
+
+class RfFormField(_Struct):
+    """One field of a form body (RF_FETCH_BODY_FORM, RF_FETCH_BODY_MULTIPART)."""
+    _fields_ = [
+        ("name", ctypes.POINTER(ctypes.c_char)),
+        ("nameLength", ctypes.c_size_t),
+        ("value", ctypes.POINTER(ctypes.c_char)),
+        ("valueLength", ctypes.c_size_t),
+        ("fileName", ctypes.POINTER(ctypes.c_char)),
+        ("fileNameLength", ctypes.c_size_t),
+        ("contentType", ctypes.POINTER(ctypes.c_char)),
+        ("contentTypeLength", ctypes.c_size_t),
+    ]
+    _strings_ = ("name", "value", "fileName", "contentType",)
+    __setattr__ = _Struct._set_field
+
+
+class RfFetchInfo(_Struct):
+    """What rfFetch sends. Zero it, set sType and the url; zero means the default for the rest."""
+    _fields_ = [
+        ("sType", RfStructureType),
+        ("pNext", ctypes.c_void_p),
+        ("url", ctypes.POINTER(ctypes.c_char)),
+        ("urlLength", ctypes.c_size_t),
+        ("method", RfHttpMethod),
+        ("customMethod", ctypes.POINTER(ctypes.c_char)),
+        ("customMethodLength", ctypes.c_size_t),
+        ("pHeaders", ctypes.POINTER(RfHttpHeader)),
+        ("headerCount", ctypes.c_uint32),
+        ("bodyKind", RfFetchBodyKind),
+        ("pBody", ctypes.POINTER(ctypes.c_uint8)),
+        ("bodyLength", ctypes.c_size_t),
+        ("pFields", ctypes.POINTER(RfFormField)),
+        ("fieldCount", ctypes.c_uint32),
+        ("contentType", ctypes.POINTER(ctypes.c_char)),
+        ("contentTypeLength", ctypes.c_size_t),
+        ("bearerToken", ctypes.POINTER(ctypes.c_char)),
+        ("bearerTokenLength", ctypes.c_size_t),
+        ("userName", ctypes.POINTER(ctypes.c_char)),
+        ("userNameLength", ctypes.c_size_t),
+        ("password", ctypes.POINTER(ctypes.c_char)),
+        ("passwordLength", ctypes.c_size_t),
+        ("timeoutMs", ctypes.c_uint32),
+        ("maxRedirects", ctypes.c_uint32),
+        ("maxBytes", ctypes.c_uint64),
+        ("flags", RfFetchFlags),
+        ("node", RfNode),
+        ("actionName", ctypes.POINTER(ctypes.c_char)),
+        ("actionNameLength", ctypes.c_size_t),
+    ]
+    _stype_ = RF_STRUCTURE_TYPE_FETCH_INFO
+    _strings_ = ("url", "customMethod", "contentType", "bearerToken", "userName", "password", "actionName",)
+    __setattr__ = _Struct._set_field
+
+RfFetchEventType = ctypes.c_int32
+RF_FETCH_EVENT_PROGRESS = 0
+RF_FETCH_EVENT_HEAD = 1
+RF_FETCH_EVENT_DATA = 2
+RF_FETCH_EVENT_DONE = 3
+
+
+class RfFetchEvent(_Struct):
+    """What happened to a request (the callback), or where it is (rfFetchGetState)."""
+    _fields_ = [
+        ("sType", RfStructureType),
+        ("pNext", ctypes.c_void_p),
+        ("type", RfFetchEventType),
+        ("status", ctypes.c_uint32),
+        ("error", RfNetError),
+        ("message", ctypes.POINTER(ctypes.c_char)),
+        ("messageLength", ctypes.c_size_t),
+        ("bytesSent", ctypes.c_uint64),
+        ("bytesToSend", ctypes.c_uint64),
+        ("bytesReceived", ctypes.c_uint64),
+        ("bytesToReceive", ctypes.c_uint64),
+    ]
+    _stype_ = RF_STRUCTURE_TYPE_FETCH_EVENT
+    _strings_ = ("message",)
+    __setattr__ = _Struct._set_field
+
+RfFetchFn = ctypes.CFUNCTYPE(None, ctypes.c_void_p, RfFetch, ctypes.POINTER(RfFetchEvent))
+RfNetFreeFn = ctypes.CFUNCTYPE(None, ctypes.c_void_p)
+RfSocketKind = ctypes.c_int32
+RF_SOCKET_WEBSOCKET = 0
+RF_SOCKET_EVENT_SOURCE = 1
+
+RfSocketState = ctypes.c_int32
+RF_SOCKET_CONNECTING = 0
+RF_SOCKET_OPEN = 1
+RF_SOCKET_CLOSING = 2
+RF_SOCKET_CLOSED = 3
+
+
+class RfSocketInfo(_Struct):
+    """What rfSocketOpen opens. Zero it, set sType, the url and the kind."""
+    _fields_ = [
+        ("sType", RfStructureType),
+        ("pNext", ctypes.c_void_p),
+        ("url", ctypes.POINTER(ctypes.c_char)),
+        ("urlLength", ctypes.c_size_t),
+        ("kind", RfSocketKind),
+        ("protocols", ctypes.POINTER(ctypes.c_char)),
+        ("protocolsLength", ctypes.c_size_t),
+        ("pHeaders", ctypes.POINTER(RfHttpHeader)),
+        ("headerCount", ctypes.c_uint32),
+        ("bearerToken", ctypes.POINTER(ctypes.c_char)),
+        ("bearerTokenLength", ctypes.c_size_t),
+        ("timeoutMs", ctypes.c_uint32),
+        ("flags", RfFetchFlags),
+        ("node", RfNode),
+        ("actionName", ctypes.POINTER(ctypes.c_char)),
+        ("actionNameLength", ctypes.c_size_t),
+    ]
+    _stype_ = RF_STRUCTURE_TYPE_SOCKET_INFO
+    _strings_ = ("url", "protocols", "bearerToken", "actionName",)
+    __setattr__ = _Struct._set_field
+
+RfSocketEventType = ctypes.c_int32
+RF_SOCKET_EVENT_OPEN = 0
+RF_SOCKET_EVENT_TEXT = 1
+RF_SOCKET_EVENT_BINARY = 2
+RF_SOCKET_EVENT_PONG = 3
+RF_SOCKET_EVENT_MESSAGE = 4
+RF_SOCKET_EVENT_ERROR = 5
+RF_SOCKET_EVENT_CLOSE = 6
+
+
+class RfSocketEvent(_Struct):
+    """One event of a socket. The texts are valid until the next event of this socket."""
+    _fields_ = [
+        ("sType", RfStructureType),
+        ("pNext", ctypes.c_void_p),
+        ("type", RfSocketEventType),
+        ("text", ctypes.POINTER(ctypes.c_char)),
+        ("textLength", ctypes.c_size_t),
+        ("name", ctypes.POINTER(ctypes.c_char)),
+        ("nameLength", ctypes.c_size_t),
+        ("id", ctypes.POINTER(ctypes.c_char)),
+        ("idLength", ctypes.c_size_t),
+        ("code", ctypes.c_uint32),
+        ("clean", RfBool32),
+        ("error", RfNetError),
+    ]
+    _stype_ = RF_STRUCTURE_TYPE_SOCKET_EVENT
+    _strings_ = ("text", "name", "id",)
+    __setattr__ = _Struct._set_field
+
+RfSocketFn = ctypes.CFUNCTYPE(None, ctypes.c_void_p, RfSocket, ctypes.POINTER(RfSocketEvent))
 
 _SIGNATURES = {
     "rfGetApiVersion": (ctypes.c_uint32, []),
@@ -1855,6 +2062,28 @@ _SIGNATURES = {
     "rfSetTargetScene": (RfResult, [RfContext, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t, ctypes.POINTER(RfScene3d), ctypes.POINTER(RfDraw3d), ctypes.c_uint32]),
     "rfSetTargetRenderer": (RfResult, [RfContext, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t, RfTargetRenderFn, ctypes.c_void_p]),
     "rfMarkTargetDirty": (RfResult, [RfContext, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t]),
+    "rfFetch": (RfResult, [RfContext, ctypes.POINTER(RfFetchInfo), RfFetchFn, ctypes.c_void_p, RfNetFreeFn, ctypes.POINTER(RfFetch)]),
+    "rfFetchGetState": (RfResult, [RfContext, RfFetch, ctypes.POINTER(RfFetchEvent)]),
+    "rfFetchGetHeader": (RfResult, [RfContext, RfFetch, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t, ctypes.POINTER(ctypes.POINTER(ctypes.c_char)), ctypes.POINTER(ctypes.c_size_t)]),
+    "rfFetchGetBody": (RfResult, [RfContext, RfFetch, ctypes.POINTER(ctypes.POINTER(ctypes.c_uint8)), ctypes.POINTER(ctypes.c_size_t)]),
+    "rfFetchGetData": (RfResult, [RfContext, RfFetch, ctypes.POINTER(ctypes.POINTER(ctypes.c_uint8)), ctypes.POINTER(ctypes.c_size_t)]),
+    "rfFetchCancel": (RfResult, [RfContext, RfFetch]),
+    "rfFetchRelease": (RfResult, [RfContext, RfFetch]),
+    "rfSocketOpen": (RfResult, [RfContext, ctypes.POINTER(RfSocketInfo), RfSocketFn, ctypes.c_void_p, RfNetFreeFn, ctypes.POINTER(RfSocket)]),
+    "rfSocketNextEvent": (RfResult, [RfContext, RfSocket, ctypes.POINTER(RfSocketEvent)]),
+    "rfSocketGetData": (RfResult, [RfContext, RfSocket, ctypes.POINTER(ctypes.POINTER(ctypes.c_uint8)), ctypes.POINTER(ctypes.c_size_t)]),
+    "rfSocketGetState": (RfResult, [RfContext, RfSocket, ctypes.POINTER(RfSocketState)]),
+    "rfSocketSend": (RfResult, [RfContext, RfSocket, ctypes.POINTER(ctypes.c_uint8), ctypes.c_size_t, RfBool32]),
+    "rfSocketPing": (RfResult, [RfContext, RfSocket, ctypes.POINTER(ctypes.c_uint8), ctypes.c_size_t]),
+    "rfSocketClose": (RfResult, [RfContext, RfSocket, ctypes.c_uint32, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t]),
+    "rfSocketRelease": (RfResult, [RfContext, RfSocket]),
+    "rfStorageOpen": (RfResult, [RfContext, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t]),
+    "rfStorageGetItem": (RfResult, [RfContext, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t, ctypes.POINTER(ctypes.POINTER(ctypes.c_char)), ctypes.POINTER(ctypes.c_size_t)]),
+    "rfStorageSetItem": (RfResult, [RfContext, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t]),
+    "rfStorageRemoveItem": (RfResult, [RfContext, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t]),
+    "rfStorageClear": (RfResult, [RfContext]),
+    "rfStorageGetKey": (RfResult, [RfContext, ctypes.c_uint32, ctypes.POINTER(ctypes.POINTER(ctypes.c_char)), ctypes.POINTER(ctypes.c_size_t)]),
+    "rfStorageGetCount": (RfResult, [RfContext, ctypes.POINTER(ctypes.c_uint32)]),
 }
 
 def load(path):
@@ -2042,7 +2271,7 @@ def property_grid_next_event(lib, context, grid):
     return pEvent
 
 def next_app_event(lib, app):
-    """Take the next app or window event, or RF_EMPTY. Returns None for RF_EMPTY."""
+    """Take the next app or window event, or RF_EMPTY. The window of an event is alive: the events of a destroyed window are dropped. Returns None for RF_EMPTY."""
     pEvent = RfAppEvent()
     if _ok(lib, None, lib.rfNextAppEvent(app, ctypes.byref(pEvent)), "rfNextAppEvent") == RF_EMPTY:
         return None
@@ -2068,6 +2297,13 @@ def next_diagnostic(lib, context):
     if _ok(lib, context, lib.rfNextDiagnostic(context, ctypes.byref(pDiagnostic)), "rfNextDiagnostic") == RF_EMPTY:
         return None
     return pDiagnostic
+
+def socket_next_event(lib, context, socket):
+    """Take the next event of a socket that has no callback. RF_EMPTY when there is none. Returns None for RF_EMPTY."""
+    pEvent = RfSocketEvent()
+    if _ok(lib, context, lib.rfSocketNextEvent(context, socket, ctypes.byref(pEvent)), "rfSocketNextEvent") == RF_EMPTY:
+        return None
+    return pEvent
 
 def create_context(lib, pCreateInfo):
     """Create a context. The calling thread becomes its owner. Returns an Owned: `with` (or close()) frees it with rfDestroyContext."""

@@ -124,5 +124,11 @@ int setArg(asIScriptContext* context, asUINT arg, const RfMeshVertex& value, Hol
 int setArg(asIScriptContext* context, asUINT arg, const RfDraw3d& value, Holder& holder);
 int setArg(asIScriptContext* context, asUINT arg, const RfScene3d& value, Holder& holder);
 int setArg(asIScriptContext* context, asUINT arg, const RfTargetPass& value, Holder& holder);
+int setArg(asIScriptContext* context, asUINT arg, const RfHttpHeader& value, Holder& holder);
+int setArg(asIScriptContext* context, asUINT arg, const RfFormField& value, Holder& holder);
+int setArg(asIScriptContext* context, asUINT arg, const RfFetchInfo& value, Holder& holder);
+int setArg(asIScriptContext* context, asUINT arg, const RfFetchEvent& value, Holder& holder);
+int setArg(asIScriptContext* context, asUINT arg, const RfSocketInfo& value, Holder& holder);
+int setArg(asIScriptContext* context, asUINT arg, const RfSocketEvent& value, Holder& holder);
 
 } // namespace rfas
