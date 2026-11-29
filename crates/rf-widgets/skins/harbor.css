@@ -4,8 +4,13 @@
    radio buttons of 14 points, a small switch of 26 x 15 points, segmented
    controls with a raised selected segment, popup buttons with a cap in the
    accent color, and a focus ring of 3 points outside the control in the
-   accent color at half alpha. Menus and lists that pop up are glass: they
-   blur and tint what is behind them.
+   accent color at half alpha. Glass is where macOS has it: menus and
+   lists that pop up, popovers, dialogs and sheets, drawers, toasts and
+   floating panels blur, saturate and tint what is behind them, with a
+   light line at the top edge. A sidebar (the class `sidebar`) and a title
+   bar (the class `titlebar`) are glass too. With
+   `prefers-reduced-transparency` or `prefers-contrast: more` all of it is
+   opaque.
 
    The accent color is the system's when the app sets it
    (Ui::set_system_accent, which rf-app's AppWindow calls):
@@ -34,8 +39,13 @@
   --switch-off: #ffffff29; --knob: #ffffff; --knob-edge: 0 0 0 0.5px #00000026, 0 1px 1.5px #00000059;
   /* text fields: a dark well with a thin line */
   --field: #ffffff0d; --field-edge: 0 0 0 0.5px #ffffff26; --field-line: #ffffff26;
-  /* the glass of menus and lists that pop up */
-  --menu: #2a2a2ab8; --menu-filter: blur(24px) saturate(1.8); --menu-edge: inset 0 0 0 0.5px #ffffff1f;
+  /* the glass of menus and lists that pop up: a tint over a blur, a sheen
+     at the top and a light line inside the edge */
+  --menu: #2a2a2cb3; --menu-filter: blur(24px) saturate(2); --menu-edge: inset 0 0 0 0.5px #ffffff26, inset 0 1px 0 #ffffff1a;
+  --menu-sheen: linear-gradient(#ffffff12, #ffffff00 45%);
+  /* the glass of dialogs, sheets, drawers, toasts and floating panels */
+  --sheet: #2b2b2dcc; --sheet-filter: blur(30px) saturate(1.8); --sheet-edge: inset 0 0 0 0.5px #ffffff26, inset 0 1px 0 #ffffff1f;
+  --toast-glass: #2b2b2dbf;
   --menu-line: #00000099; --menu-separator: #ffffff1a;
   --popup: #2c2c2c; --popup-line: #4a4a4a;
   --tooltip: #383838; --tooltip-fg: #dfdfdf;
@@ -44,7 +54,7 @@
   --hover: #ffffff14; --pressed: #ffffff26;
   --selection: color-mix(in srgb, var(--accent), #000000 22%); --selection-fg: #ffffff;
   --tree-active: color-mix(in srgb, var(--accent), #000000 22%); --tree-odd: transparent; --tree-hover: #ffffff0f;
-  --sidebar: #2a2a2acc;
+  --sidebar: #2a2a2cbf; --sidebar-clear: #2a2a2c66; --titlebar: #323234cc;
   --ok: #30d158; --warn: #ffd60a; --danger: #ff453a;
   --shadow: rgba(0, 0, 0, 0.3);
   --popup-shadow: 0 0 0 0.5px #00000099, 0 10px 30px rgba(0, 0, 0, 0.45); --dialog-shadow: 0 22px 60px rgba(0, 0, 0, 0.6);
@@ -90,14 +100,17 @@
   --control: #ffffff; --control-edge: 0 0 0 0.5px #00000047, 0 0.5px 1px #0000001f;
   --switch-off: #0000001a; --knob: #ffffff; --knob-edge: 0 0 0 0.5px #0000002e, 0 1px 1.5px #00000040;
   --field: #ffffff; --field-edge: 0 0 0 0.5px #00000038, inset 0 0.5px 0 #0000000f; --field-line: #00000038;
-  --menu: #f0f0f0c7; --menu-edge: inset 0 0 0 0.5px #ffffff59; --menu-line: #0000002e; --menu-separator: #0000001a;
+  --menu: #f4f4f6bf; --menu-edge: inset 0 0 0 0.5px #ffffff80, inset 0 1px 0 #ffffffb3; --menu-line: #0000002e; --menu-separator: #0000001a;
+  --menu-sheen: linear-gradient(#ffffff66, #ffffff00 50%);
+  --sheet: #f6f6f8d4; --sheet-edge: inset 0 0 0 0.5px #ffffff99, inset 0 1px 0 #ffffffcc, 0 0 0 0.5px #0000001f;
+  --toast-glass: #f6f6f8c7;
   --popup: #f6f6f6; --popup-line: #c9c9c9;
   --tooltip: #f6f6f6; --tooltip-fg: #262626;
   --track: #0000001a; --slider-track: #0000001a; --slider-thumb: #ffffff; --progress-track: #0000001a;
   --seg-track: #0000000f; --seg-thumb: #ffffff; --seg-edge: 0 0 0 0.5px #0000001f, 0 0.5px 1.5px #00000033;
   --hover: #0000000d; --pressed: #0000001c;
   --selection: var(--accent); --selection-fg: #ffffff; --tree-active: var(--accent); --tree-odd: transparent; --tree-hover: #0000000a;
-  --sidebar: #e4e4e6cc;
+  --sidebar: #e8e8eabf; --sidebar-clear: #e8e8ea66; --titlebar: #ececeecc;
   --ok: #28a745; --warn: #c79400; --danger: #e0352b;
   --shadow: rgba(0, 0, 0, 0.14);
   --popup-shadow: 0 0 0 0.5px #0000002e, 0 10px 30px rgba(0, 0, 0, 0.2); --dialog-shadow: 0 22px 60px rgba(0, 0, 0, 0.3);
@@ -208,8 +221,13 @@ color-sv, color-hue { border-radius: 5 }
 
 /* The menu material: a tint over a blur of what is behind, a hairline
    inside and a dark line and a shadow outside. */
-popup { padding: 5; border-radius: 8; border-width: 0; background-color: var(--menu); backdrop-filter: var(--menu-filter, blur(24px) saturate(1.8));
-        box-shadow: var(--menu-edge), var(--popup-shadow) }
+popup { padding: 5; border-radius: 8; border-width: 0; background-color: var(--menu); background-image: var(--menu-sheen);
+        backdrop-filter: var(--menu-filter, blur(24px) saturate(2)); box-shadow: var(--menu-edge), var(--popup-shadow) }
+/* the code editor's lists and the popovers of the app (classes) */
+native-popup, native-popup-details, .popover, .command-palette {
+  border-width: 0; background-color: var(--menu); background-image: var(--menu-sheen);
+  backdrop-filter: var(--menu-filter, blur(24px) saturate(2)); box-shadow: var(--menu-edge), var(--popup-shadow) }
+.popover, .command-palette { border-radius: 10; color: var(--fg) }
 popup-item { height: 22; padding: 0 10 0 8; border-radius: 4 }
 popup-item:hover, popup-item.highlight { background-color: var(--accent); color: var(--accent-fg) }
 popup-separator { margin: 5 10; background-color: var(--menu-separator) }
@@ -218,7 +236,9 @@ menu-bar { gap: 0 }
 menu { height: 22; padding: 0 9; border-radius: 5 }
 menu:hover { background-color: transparent }
 menu.open { background-color: var(--pressed) }
-tooltip { padding: 3 7; border-radius: 5; border-color: var(--popup-line); background-color: var(--tooltip); color: var(--tooltip-fg); font-size: 11 }
+/* the tooltip of macOS: a small light chip on the light side, a gray one on the dark side */
+tooltip { padding: 3 7; border-radius: 6; border-width: 0; background-color: var(--tooltip); color: var(--tooltip-fg); font-size: 12;
+          box-shadow: 0 0 0 0.5px var(--menu-line), var(--tooltip-shadow) }
 
 /* ---- checkbox, radio, switch ---------------------------------------------- */
 
@@ -303,8 +323,12 @@ tree-row.selected, tree-row.active { background-color: var(--selection); color: 
 tree-row.selected tree-twirl, tree-row.active tree-twirl, tree-row.selected tree-toggle, tree-row.active tree-toggle { color: var(--selection-fg) }
 tree-row.drop-into { border-radius: 5 }
 tree-columns { background-color: transparent; color: var(--muted) }
-/* a sidebar that lets the window show through (a class for the app to use) */
-.sidebar { background-color: var(--sidebar) }
+/* a sidebar and a title bar of glass (classes for the app to use). In a
+   window with a material of the system (the CSS property window-material)
+   the sidebar lets more of it through, as the sidebars of macOS do. */
+.sidebar { background-color: var(--sidebar); backdrop-filter: var(--sheet-filter) }
+.titlebar { background-color: var(--titlebar); backdrop-filter: var(--sheet-filter); box-shadow: inset 0 -0.5px 0 var(--line) }
+@media (window-material: any) { .sidebar { background-color: var(--sidebar-clear) } }
 
 /* ---- progress, spinner, breadcrumbs, ruler ------------------------------- */
 
@@ -319,7 +343,10 @@ ruler-badge { border-radius: 4 }
 
 /* ---- dialogs and toasts ------------------------------------------------------ */
 
-dialog { padding: 0 20 18 20; gap: 12; border-radius: 12; border-color: var(--popup-line); background-color: var(--popup) }
+/* dialogs, sheets and drawers: the thick glass of macOS's sheets */
+dialog { padding: 0 20 18 20; gap: 12; border-radius: 12; border-width: 0; background-color: var(--sheet);
+         backdrop-filter: var(--sheet-filter); box-shadow: var(--sheet-edge), var(--dialog-shadow) }
+drawer { background-color: var(--sheet); backdrop-filter: var(--sheet-filter); box-shadow: var(--sheet-edge), var(--drawer-shadow, 0 0 28px rgba(0, 0, 0, 0.45)) }
 /* the close button is a red dot at the left; its cross shows under the pointer */
 dialog-header { flex-direction: row-reverse; height: 36; margin: 0 -8; gap: 8 }
 dialog-title { padding: 0 20 0 0; text-align: center; font-size: 13 }
@@ -328,8 +355,9 @@ dialog-close:hover { color: #6e1a14; background-color: #ff5f57 }
 [dir=rtl] dialog-header { margin: 0 -8 }
 [dir=rtl] dialog-title { padding: 0 0 0 20 }
 dialog-buttons { gap: 10 }
-toast { padding: 10 10 10 14; border-radius: 12; border-color: var(--popup-line); background-color: var(--popup) }
-toast.success, toast.warning, toast.error { border-color: var(--popup-line) }
+/* toasts: glass cards, like the notifications of macOS */
+toast { padding: 10 10 10 14; border-radius: 14; border-width: 0; background-color: var(--toast-glass);
+        backdrop-filter: var(--sheet-filter); box-shadow: var(--sheet-edge), var(--toast-shadow) }
 toast-action { border-radius: 6; font-weight: normal }
 toast-action:hover, toast-close:hover { background-color: var(--hover) }
 toast-close { border-radius: 10 }
@@ -346,7 +374,7 @@ calendar-today { border-radius: 6 }
 /* ---- dock --------------------------------------------------------------------- */
 
 dock-area { background-color: var(--panel) }
-dock-float { border-width: 1; border-color: var(--line); box-shadow: var(--popup-shadow) }
+dock-float { border-width: 0; background-color: var(--sheet); backdrop-filter: var(--sheet-filter); box-shadow: var(--sheet-edge), var(--popup-shadow) }
 dock-tabs { height: 24; padding: 2 6 2 2; gap: 2; background-color: var(--header) }
 dock-tab { padding: 0 10; align-items: center; border-radius: 5; color: var(--muted) }
 dock-tab:hover { color: var(--fg) }
@@ -362,3 +390,15 @@ dock-handle:hover, dock-handle:active { background-color: var(--accent) }
 /* data-grid editors */
 .grid-editor { border-color: var(--accent-top) }
 select.grid-editor { background-gradient-to: none; box-shadow: none; border-radius: 0 }
+
+/* ---- less glass ------------------------------------------------------------- */
+
+/* The user asks for less transparency or more contrast: every glass part
+   is opaque. (renderfi answers prefers-reduced-transparency with
+   no-preference for now; prefers-contrast follows the system.) */
+@media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
+  popup, native-popup, native-popup-details, .popover, .command-palette { background-color: var(--popup); background-image: none; backdrop-filter: none }
+  dialog, drawer, toast, dock-float { background-color: var(--popup); backdrop-filter: none }
+  .sidebar { background-color: var(--panel); backdrop-filter: none }
+  .titlebar { background-color: var(--header); backdrop-filter: none }
+}

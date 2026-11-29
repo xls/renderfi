@@ -166,6 +166,15 @@ color-picker:hover, color-picker.open { border-color: var(--strong) }
 /* acrylic: a tint over a blur of what is behind */
 popup { padding: 4; border-radius: 8; border-color: var(--menu-line); background-color: var(--menu);
         backdrop-filter: var(--menu-filter, blur(30px) saturate(1.25)) }
+/* the code editor's lists, the app's popovers (classes), toasts and
+   drawers are acrylic too, as flyouts and notifications are on Windows */
+native-popup, native-popup-details, .popover, .command-palette, toast, drawer {
+  background-color: var(--menu); backdrop-filter: var(--menu-filter, blur(30px) saturate(1.25)) }
+native-popup, native-popup-details, .popover, .command-palette { border-color: var(--menu-line) }
+.popover, .command-palette { border-width: 1; border-radius: 8; color: var(--fg) }
+@media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
+  popup, native-popup, native-popup-details, .popover, .command-palette, toast, drawer { background-color: var(--popup); backdrop-filter: none }
+}
 popup-item { height: 32; padding: 0 12 0 8; border-radius: 4 }
 popup-item:hover, popup-item.highlight { background-color: var(--chosen); color: var(--fg) }
 popup-item:hover .popup-shortcut, popup-item.highlight .popup-shortcut { color: var(--muted) }
@@ -261,7 +270,7 @@ dialog-close { width: 28; height: 28; padding: 7; border-radius: 4 }
 dialog-close:hover { background-color: var(--danger); color: #ffffff }
 [dir=rtl] dialog-header { margin: 0 0 0 -12 }
 dialog-buttons { gap: 8; margin: 10 0 0 0 }
-toast { padding: 10 10 10 14; border-radius: 8; border-color: var(--popup-line); background-color: var(--popup) }
+toast { padding: 10 10 10 14; border-radius: 8; border-color: var(--popup-line) }
 toast.success, toast.warning, toast.error { border-color: var(--popup-line) }
 toast-action { border-radius: 4 }
 toast-action:hover, toast-close:hover { background-color: var(--hover) }

@@ -1,10 +1,29 @@
 <box class="demo t-color">
-  <text class="hint">Press play. Each swatch changes one colour property; hover a swatch for its border.</text>
-  <button class="play switch try" on-click="toggle"><svg/><text>Play</text></button>
-  <box class="row">
-    <box class="swatch bg"><text>background-color</text></box>
-    <box class="swatch fg"><text>color</text></box>
-    <box class="swatch line"><text>border-color</text></box>
-    <box class="swatch all"><text>all three</text></box>
+  <text class="hint">Pick a palette. The card's background, text, borders, shadows and gradient move to the new colours.</text>
+  <box class="row chips">
+    <button class="chip tokyo on" on-click="pick"><box class="dots"/><text>Tokyo Night</text></button>
+    <button class="chip dracula try" on-click="pick"><box class="dots"/><text>Dracula</text></button>
+    <button class="chip mocha" on-click="pick"><box class="dots"/><text>Catppuccin</text></button>
+    <button class="chip nord" on-click="pick"><box class="dots"/><text>Nord</text></button>
+    <button class="chip gruvbox" on-click="pick"><box class="dots"/><text>Gruvbox</text></button>
+    <button class="chip rose" on-click="pick"><box class="dots"/><text>Rosé Pine</text></button>
+    <button class="chip latte" on-click="pick"><box class="dots"/><text>Latte (light)</text></button>
+  </box>
+  <box class="theme">
+    <box class="title-bar">
+      <box class="dot"/><box class="dot"/><box class="dot"/>
+      <text class="file">glow.rs</text>
+    </box>
+    <box class="code">
+      <text><span class="cm">// a lamp that fades in</span></text>
+      <text><span class="kw">fn</span> <span class="fn">glow</span>(level: <span class="ty">f32</span>) -&gt; <span class="ty">Color</span> &#123;</text>
+      <text>&#160;&#160;&#160;&#160;<span class="kw">let</span> warm = <span class="st">"#ffb86c"</span>;</text>
+      <text>&#160;&#160;&#160;&#160;mix(warm, <span class="nu">0.75</span> * level)</text>
+      <text>&#125;</text>
+    </box>
+    <box class="colors">
+      <box class="swatch s1"/><box class="swatch s2"/><box class="swatch s3"/>
+      <box class="swatch s4"/><box class="swatch s5"/><box class="swatch s6"/>
+    </box>
   </box>
 </box>

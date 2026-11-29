@@ -1,16 +1,44 @@
-/* Padding, border-radius, border-width and opacity. Hover a tile, or
-   press the button for all of them at once. */
+/* Box properties in transitions: border-radius, box-shadow, border,
+   background-image, a glow made of shadows, and padding. Hover a tile,
+   or press the button (it toggles the class `on`) for all of them. */
+.t-box .switch { align-self: flex-start }
+.t-box .tiles { gap: 18; align-items: flex-start }
 .t-box .tile {
-  width: 130; height: 110; flex-shrink: 0; padding: 6; border-radius: 4; border-width: 1;
-  border-color: var(--accent); background-color: var(--panel);
-  /* the inside follows the rounded corners (without it, a square inner
-     box shows inside a round border, as in browsers) */
-  overflow: hidden;
-  transition: padding 400ms ease, border-radius 400ms ease, border-width 400ms ease, opacity 400ms ease;
+  width: 150; height: 124; flex-shrink: 0; flex-direction: column; padding: 14; gap: 2; justify-content: flex-end;
+  border-radius: 14; color: #ffffff;
+  transition: border-radius 500ms ease, box-shadow 500ms ease, border-width 400ms ease, border-color 400ms ease,
+              background-image 600ms ease, padding 400ms ease, transform 500ms ease;
 }
-.t-box .inner { flex-grow: 1; border-radius: 3; background-color: var(--accent); align-items: center; justify-content: center }
-.t-box .inner text { color: var(--accent-fg) }
-.t-box .pad:hover, .t-box:has(.switch.on) .pad { padding: 28 }
-.t-box .round:hover, .t-box:has(.switch.on) .round { border-radius: 55 }
-.t-box .thick:hover, .t-box:has(.switch.on) .thick { border-width: 12 }
-.t-box .fade:hover, .t-box:has(.switch.on) .fade { opacity: 0.2 }
+.t-box .name { font-size: 16; font-weight: bold }
+.t-box .what { font-size: 12; opacity: 0.85 }
+
+/* radius: a square that becomes a round blob */
+.t-box .round { background-image: linear-gradient(135deg, #ff9a9e, #fe6b8b) }
+.t-box .round:hover, .t-box:has(.switch.on) .round { border-radius: 62 62 62 20 }
+
+/* shadow: the tile lifts, its shadow takes its colour */
+.t-box .lift { background-image: linear-gradient(135deg, #a78bfa, #6d5dfc);
+  box-shadow: 0 2px 4px #4c1d9540, 0 1px 1px #4c1d9530 }
+.t-box .lift:hover, .t-box:has(.switch.on) .lift { transform: translateY(-8px);
+  box-shadow: 0 22px 36px #6d28d966, 0 6px 12px #4c1d9540 }
+
+/* border: thin and teal, then thick and amber */
+.t-box .frame { background-color: #12303a; border-width: 2; border-color: #2dd4bf; color: #ccfbf1 }
+.t-box .frame:hover, .t-box:has(.switch.on) .frame { border-width: 10; border-color: #fbbf24; color: #fef3c7 }
+
+/* gradient: a sunset that turns into the sea (same number of stops) */
+.t-box .sky { background-image: linear-gradient(160deg, #ffcf71, #ff8a65, #e0558a) }
+.t-box .sky:hover, .t-box:has(.switch.on) .sky { background-image: linear-gradient(160deg, #6ee7b7, #38bdf8, #6366f1) }
+
+/* glow: a ring, a halo and a light inside, all from nothing */
+.t-box .neon { background-color: #191a2e; color: #a5f3fc;
+  box-shadow: 0 0 0 1px #22d3ee40, 0 0 0 0 #22d3ee00, inset 0 0 0 0 #22d3ee00 }
+.t-box .neon:hover, .t-box:has(.switch.on) .neon {
+  box-shadow: 0 0 0 2px #22d3ee, 0 0 32px 4px #22d3ee88, inset 0 0 20px #22d3ee55 }
+
+/* padding: the frame grows inward */
+.t-box .pad { padding: 8; background-image: linear-gradient(135deg, #fde68a, #fb923c) }
+.t-box .inner { flex-grow: 1; border-radius: 9; align-items: center; justify-content: center;
+  background-color: #ffffffd9; color: #9a3412; transition: border-radius 400ms ease }
+.t-box .pad:hover, .t-box:has(.switch.on) .pad { padding: 30 }
+.t-box .pad:hover .inner, .t-box:has(.switch.on) .pad .inner { border-radius: 30 }

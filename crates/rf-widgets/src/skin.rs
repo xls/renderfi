@@ -11,6 +11,8 @@
 //! - [`MONO`]: flat, square, outlines only, monospace.
 //! - [`SLATE`]: looks like Windows 11 (the Fluent controls, acrylic
 //!   menus); the platform skin there.
+//! - [`TOKYO`]: the colors of the Tokyo Night theme (deep navy, soft
+//!   blue, purple and cyan, a gentle glow); Tokyo Night Day on the light side.
 //!
 //! ```no_run
 //! use renderfi::Ui;
@@ -48,6 +50,9 @@ pub const MONO: &str = include_str!("../skins/mono.css");
 #[cfg(feature = "skins")]
 /// The skin that looks like Windows 11.
 pub const SLATE: &str = include_str!("../skins/slate.css");
+#[cfg(feature = "skins")]
+/// The skin with the colors of Tokyo Night.
+pub const TOKYO: &str = include_str!("../skins/tokyo.css");
 
 /// The name of the default look's stylesheet ([`crate::STYLE`]).
 pub const STYLE_SHEET: &str = "widgets";
@@ -71,11 +76,13 @@ pub enum Skin {
     Mono,
     /// Looks like Windows 11.
     Slate,
+    /// The colors of Tokyo Night.
+    Tokyo,
 }
 
 #[cfg(feature = "skins")]
 impl Skin {
-    pub const ALL: [Skin; 4] = [Skin::Default, Skin::Harbor, Skin::Mono, Skin::Slate];
+    pub const ALL: [Skin; 5] = [Skin::Default, Skin::Harbor, Skin::Mono, Skin::Slate, Skin::Tokyo];
 
     /// The skin's stylesheet. The default look has none of its own: its
     /// sheet only gives the light scheme its colors.
@@ -85,16 +92,18 @@ impl Skin {
             Skin::Harbor => HARBOR,
             Skin::Mono => MONO,
             Skin::Slate => SLATE,
+            Skin::Tokyo => TOKYO,
         }
     }
 
-    /// A short name: `default`, `harbor`, `mono`, `slate`.
+    /// A short name: `default`, `harbor`, `mono`, `slate`, `tokyo`.
     pub fn name(self) -> &'static str {
         match self {
             Skin::Default => "default",
             Skin::Harbor => "harbor",
             Skin::Mono => "mono",
             Skin::Slate => "slate",
+            Skin::Tokyo => "tokyo",
         }
     }
 
