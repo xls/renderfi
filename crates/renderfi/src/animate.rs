@@ -421,6 +421,8 @@ enum Val {
     Corner([f32; 2]),
     /// A `font-weight`, 1 to 1000.
     Weight(f32),
+    /// A `font-stretch` as a percentage (100 is normal).
+    Stretch(f32),
     TextShadows(Vec<rf_core::deco::TextShadow>),
     /// A `mask-image` (`None`: no mask).
     Mask(Option<MaskImage>),
@@ -454,6 +456,7 @@ impl Val {
         };
         match self {
             Val::F(v) | Val::Weight(v) => n(*v),
+            Val::Stretch(v) => format!("{}%", n(*v)),
             Val::C(c) => format!("#{:06x}{}", c & 0xFF_FFFF, if c >> 24 == 0xFF { String::new() } else { format!("{:02x}", c >> 24) }),
             Val::D(v) => d(v),
             Val::E(e) => e.iter().map(|v| format!("{}px", n(*v))).collect::<Vec<_>>().join(" "),
@@ -501,6 +504,7 @@ fn lerp(a: &Val, b: &Val, t: f32) -> Val {
         (Val::Layers(x), Val::Layers(y)) => Val::Layers(rf_core::deco::mix_layers(x, y, t)),
         (Val::Corner(x), Val::Corner(y)) => Val::Corner([l(x[0], y[0]), l(x[1], y[1])]),
         (Val::Weight(x), Val::Weight(y)) => Val::Weight(l(*x, *y)),
+        (Val::Stretch(x), Val::Stretch(y)) => Val::Stretch(l(*x, *y)),
         (Val::TextShadows(x), Val::TextShadows(y)) => Val::TextShadows(TextShadows::mix_lists(x, y, t)),
         (Val::Mask(Some(x)), Val::Mask(Some(y))) => rf_core::deco::mix_image(x, y, t).map_or_else(|| flip(a, b, t), |m| Val::Mask(Some(m))),
         (Val::Mask(_), Val::Mask(_)) | (Val::Blend(_), Val::Blend(_)) => flip(a, b, t),
@@ -867,6 +871,28 @@ static FIELDS: &[Field] = &[
     },
     Field { name: "text-shadow", get: |s| Val::TextShadows(s.text.shadows.list()), set: |s, v| if let Val::TextShadows(x) = v { s.text.shadows = TextShadows::from_list(&x) } },
     Field { name: "font-variation-settings", get: |s| Val::Tags(s.text.variations()), set: |s, v| if let Val::Tags(x) = v { s.text.set_variations(x) } },
+    Field { name: "font-stretch", get: |s| Val::Stretch(s.text.rare().stretch()), set: |s, v| if let Val::Stretch(x) = v { s.text.set_stretch(x) } },
+    // (px for the node's font size: a percentage is resolved; auto is 0)
+    Field { name: "text-decoration-thickness", get: |s| Val::F(s.text.rare().thickness(s.text.font_size).unwrap_or(0.0)), set: |s, v| if let Val::F(x) = v { s.text.set_thickness(x) } },
+    Field {
+        name: "text-underline-offset",
+        // (auto moves like 0: the offset of the font is not known here)
+        get: |s| Val::F(s.text.rare().underline_offset(s.text.font_size).unwrap_or(0.0)),
+        set: |s, v| if let Val::F(x) = v { s.text.set_underline_offset(Some(x)) },
+    },
+    Field {
+        name: "tab-size",
+        get: |s| {
+            let r = s.text.rare();
+            Val::F(if r.more & rf_core::style::TextRare::TAB != 0 { r.tab_size } else { 8.0 })
+        },
+        set: |s, v| {
+            if let Val::F(x) = v {
+                let px = s.text.rare().more & rf_core::style::TextRare::TAB_PX != 0;
+                s.text.set_tab_size(x, px)
+            }
+        },
+    },
     Field { name: "font-weight", get: |s| Val::Weight(s.text.weight as f32), set: |s, v| if let Val::Weight(x) = v { s.text.weight = x.round().clamp(1.0, 1000.0) as u16 } },
     field!("font-size", F, text.font_size),
     field!("flex-grow", F, layout.flex_grow),
@@ -1226,6 +1252,7 @@ fn parse_val(like: &Val, text: &str, env: &rf_core::LenEnv) -> Option<Val> {
                 _ => return None,
             },
         }),
+        Val::Stretch(_) => Val::Stretch(rf_util::text::font_stretch(t)?),
         Val::Weight(_) => Val::Weight(match t {
             "normal" => 400.0,
             "bold" => 700.0,

@@ -51,7 +51,13 @@ pub mod words;
 pub use color::{BitmapGlyph, Brush, ColorPainter, ColorStop, CompositeMode, Extend, GlyphKind};
 pub use bytes::FontBytes;
 pub use bidi::Direction;
-pub use collection::{FaceDesc, FontCollection, quantize_weight};
+pub use collection::{FaceDesc, FontCollection, quantize_weight, width_distance};
+
+/// The CSS `font-stretch` percentage of an OS/2 width class (1 to 9; 5
+/// is normal: 100).
+pub fn width_percent(class: u8) -> f32 {
+    [50.0, 62.5, 75.0, 87.5, 100.0, 112.5, 125.0, 150.0, 200.0][class.clamp(1, 9) as usize - 1]
+}
 pub use hint::{Fit, Zone, Zones};
 pub use math::{Math, MathConstant, MathCorner, MathPart};
 pub use provider::TextProvider;
@@ -275,6 +281,11 @@ impl Font {
     pub fn traits(&self) -> system::Want {
         let s = &self.info.style;
         system::Want { weight: s.weight, italic: s.italic, monospace: s.monospace, serif: false, emoji: false }
+    }
+    /// The width of the face as a CSS `font-stretch` percentage (50 to
+    /// 200; 100 is normal), from its OS/2 width class.
+    pub fn width(&self) -> f32 {
+        width_percent(self.info.style.width as u8)
     }
     pub fn metrics(&self) -> FontMetrics {
         self.info.metrics
@@ -533,11 +544,22 @@ impl Font {
             None => glyph,
         }
     }
-    /// The tabular form of `glyph` from the font's `tnum` feature; `None`
-    /// when the font has none for it.
-    pub(crate) fn gsub_tabular(&self, glyph: u16) -> Option<u16> {
+    /// The form of `glyph` that the single substitutions of a feature of
+    /// [`gsub::SINGLE_FEATURES`] give (tabular digits, a capital form);
+    /// `None` when the font has none for it.
+    pub(crate) fn gsub_single(&self, feature: usize, glyph: u16) -> Option<u16> {
         let (tab, g) = self.info.gsub.as_ref()?;
-        g.tabular(tab.get(&self.data), glyph)
+        g.single(tab.get(&self.data), feature, glyph)
+    }
+    /// Whether the font has the feature `feature` of [`gsub::SINGLE_FEATURES`].
+    pub(crate) fn has_gsub_single(&self, feature: usize) -> bool {
+        self.info.gsub.as_ref().is_some_and(|(_, g)| g.has_single(feature))
+    }
+    /// Whether the font has the OpenType feature `tag` among the ones that
+    /// change single glyphs (`tnum`, `smcp`, `c2sc`, `pcap`, `c2pc`,
+    /// `unic`, `titl`).
+    pub fn has_feature(&self, tag: [u8; 4]) -> bool {
+        gsub::SINGLE_FEATURES.iter().position(|t| *t == tag).is_some_and(|k| self.has_gsub_single(k))
     }
     /// Whether the font places marks on other glyphs (GPOS `mark`, `mkmk`).
     pub(crate) fn has_marks(&self) -> bool {
@@ -600,11 +622,61 @@ pub struct TextStyle {
     pub tabular: bool,
     /// Extra pixels after every space (CSS `word-spacing`).
     pub word_spacing: f32,
+    /// Capital forms (CSS `font-variant-caps`).
+    pub caps: Caps,
+    /// Pair kerning between the glyphs (CSS `font-kerning`; `none` is
+    /// false). Default true.
+    pub kerning: bool,
 }
 
 impl Default for TextStyle {
     fn default() -> Self {
-        TextStyle { font: FontId(0), size: 14.0, line_height: 1.2, letter_spacing: 0.0, color: 0xFF00_0000, rise: 0.0, tabular: false, word_spacing: 0.0 }
+        TextStyle { font: FontId(0), size: 14.0, line_height: 1.2, letter_spacing: 0.0, color: 0xFF00_0000, rise: 0.0, tabular: false, word_spacing: 0.0, caps: Caps::Normal, kerning: true }
+    }
+}
+
+/// CSS `font-variant-caps`: which capital forms the letters take. The
+/// font's OpenType forms are used when it has them. A font without small
+/// capitals gets them made, as browsers do: the capital letter at
+/// [`SMALL_CAPS_SCALE`] of the size.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum Caps {
+    #[default]
+    Normal,
+    /// Small letters as small capitals (`smcp`).
+    SmallCaps,
+    /// All letters as small capitals (`c2sc` and `smcp`).
+    AllSmallCaps,
+    /// Small letters as petite capitals (`pcap`); without them small
+    /// capitals.
+    PetiteCaps,
+    /// All letters as petite capitals (`c2pc` and `pcap`); without them
+    /// small capitals.
+    AllPetiteCaps,
+    /// Capital and small letters of one height (`unic`); without it the
+    /// capital letters are made small.
+    Unicase,
+    /// Capitals for titles (`titl`); without them the usual capitals.
+    TitlingCaps,
+}
+
+/// The size of a capital letter made small (a font without small capitals),
+/// as a share of the font size.
+pub const SMALL_CAPS_SCALE: f32 = 0.7;
+
+/// CSS `tab-size`: how far apart the tab stops are.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum TabSize {
+    /// That many spaces (the advance of the space, with letter and word
+    /// spacing). CSS's default is 8.
+    Spaces(f32),
+    /// That many pixels.
+    Px(f32),
+}
+
+impl Default for TabSize {
+    fn default() -> Self {
+        TabSize::Spaces(8.0)
     }
 }
 
@@ -659,6 +731,10 @@ pub struct LayoutOptions {
     /// A soft hyphen (U+00AD) is no place to break (CSS `hyphens: none`).
     /// By default a line may break there, and then shows a hyphen.
     pub no_hyphens: bool,
+    /// How far apart the tab stops are (CSS `tab-size`). A tab goes on to
+    /// the next stop, counted from the start of the line box. In lines
+    /// with right-to-left parts a tab is one tab size wide.
+    pub tab_size: TabSize,
 }
 
 /// CSS `word-break`.

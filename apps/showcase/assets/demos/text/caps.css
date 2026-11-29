@@ -1,0 +1,12 @@
+/* font-variant-caps, font-kerning, tab-size and font-stretch. tab-size
+   animates: the tab stops of the last line move. */
+.t-caps .caps, .t-caps .kern, .t-caps .wide { font-size: 18 }
+.t-caps .sc { font-variant-caps: small-caps }
+.t-caps .all { font-variant-caps: all-small-caps }
+.t-caps .uni { font-variant-caps: unicase }
+.t-caps .kern.off { font-kerning: none }
+.t-caps .tabs { white-space: pre; font-family: mono; font-size: 14 }
+.t-caps .tabs.four { tab-size: 4 }
+.t-caps .tabs.px { tab-size: 60px; animation: t-caps-tabs 2s ease-in-out infinite alternate }
+@keyframes t-caps-tabs { from { tab-size: 30px } to { tab-size: 90px } }
+.t-caps .narrow { font-stretch: condensed }

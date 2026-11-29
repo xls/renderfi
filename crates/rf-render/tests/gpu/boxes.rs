@@ -577,3 +577,52 @@ fn layered_ui(cases: &[Corners]) -> renderfi::Ui {
     ui.set_root(root).unwrap();
     ui
 }
+
+/// Underlines moved by `text-underline-offset`, as thick as
+/// `text-decoration-thickness` says (px and a percentage of the font
+/// size), and under the descenders: on the CPU the white rows are where
+/// the offset and the thickness put them; the GPU draws what the CPU draws.
+#[test]
+fn underline_offset_and_thickness_on_the_cpu_and_the_gpu() {
+    let mut gpu = renderer();
+    // black text on black: only the white lines show
+    let markup = r#"<box style="width: 300; height: 200; background-color: #000000; flex-direction: column; padding: 6; gap: 6; font-size: 20; color: #000000">
+      <text id="px" style="text-decoration: underline #ffffff; text-underline-offset: 5px; text-decoration-thickness: 3px">gap under</text>
+      <text id="pc" style="text-decoration: underline #ffffff; text-underline-offset: 30%; text-decoration-thickness: 20%">percent</text>
+      <text id="under" style="text-decoration: underline #ffffff; text-underline-position: under; text-decoration-thickness: 2px">quay below</text>
+      <text style="text-decoration: underline wavy #ffffff; text-underline-offset: 6px; text-decoration-thickness: 2px">wave</text>
+    </box>"#;
+    let mut ui = renderfi::Ui::with_threads(1);
+    let root = ui.load_markup(markup).unwrap();
+    ui.set_root(root).unwrap();
+    ui.update(300.0, 200.0);
+    // (the left of the text, the top of its box, the baseline in the box) of a text node
+    let place = |ui: &renderfi::Ui, id: &str| {
+        let l = ui.layout(ui.find(id).unwrap()).unwrap();
+        (l.content.x + 2.0, l.content.y, l.text.as_ref().unwrap().lines[0].baseline)
+    };
+    // (left, baseline, top of the line below the baseline, thickness)
+    let want = [(place(&ui, "px"), 5.0, 3.0), (place(&ui, "pc"), 6.0, 4.0)];
+    let under = place(&ui, "under");
+    let (dl, fonts) = ui.prepare_frame(300.0, 200.0);
+    for scale in [1.0, 1.5] {
+        let (w, h) = ((300.0 * scale) as u32, (200.0 * scale) as u32);
+        let mut cpu = Surface::new(w, h);
+        rf_render::FatmapRenderer::new(0).render(dl, fonts, &mut cpu, scale, 0xFF00_0000);
+        // the white rows of the column at x, from y on (layout pixels)
+        let white = |x: f32, from: f32| -> Vec<f32> { (0..30).map(|k| from.floor() + k as f32).filter(|&y| cpu.pixel(((x + 0.5) * scale) as u32, ((y + 0.5) * scale) as u32) & 0xFF > 128).collect() };
+        // (the line's top is rounded to a whole pixel of the text box)
+        for ((x, y, baseline), offset, thick) in want {
+            let top = y + (baseline + offset).round();
+            let rows = white(x, y + baseline - 10.0);
+            assert_eq!(rows, (0..thick as i32).map(|k| top + k as f32).collect::<Vec<_>>(), "scale {scale}: the line at {top}, {thick} rows");
+        }
+        // under: below the descenders, lower than the font's own place (about 2 px below the baseline)
+        let rows = white(under.0, under.1 + under.2 - 10.0);
+        assert_eq!(rows.len(), 2, "scale {scale}: {rows:?}");
+        assert!(rows[0] > under.1 + under.2 + 3.0, "scale {scale}: {rows:?} below {}", under.1 + under.2);
+        if let Some(gpu) = gpu.as_mut() {
+            compare(gpu, &format!("underline-offset-{scale}"), dl, fonts, w, h, scale, SHAPES);
+        }
+    }
+}

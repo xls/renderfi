@@ -90,6 +90,7 @@ pub const DEMOS: &[Demo] = &[
     live("scrolling/bar-styles", "Scroll bar styles", "scrollbar-width, scrollbar-color, scroll-margin and scroll-snap-stop"),
     live("modern/backdrop", "A backdrop", "dialog::backdrop with a color, a blur and @starting-style"),
     live("input/form-states", "Form states", ":required, :in-range, :out-of-range, :indeterminate, :default"),
+    live("text/caps", "Caps, kerning and tabs", "font-variant-caps, font-kerning, tab-size and font-stretch"),
     live("modern/values", "Math, env() and style queries", "round(), mod(), sin(), env() and @container style()"),
     live("layout/presence", "A keyed list", "rows that come, go with :exiting and glide, like Framer Motion"),
     live("layout/order", "Order", "flex items placed with order"),

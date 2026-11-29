@@ -9,5 +9,8 @@
     <text class="double">double underline</text>
     <text class="wavy">wavy underline (drawn solid for now)</text>
     <text class="both">underline and overline</text>
+    <text class="offset">text-underline-offset: 6px, thickness 10%</text>
+    <text class="under-pos">text-underline-position: under (fig, quay)</text>
+    <text class="moves">hover: the offset and thickness move</text>
   </box>
 </box>

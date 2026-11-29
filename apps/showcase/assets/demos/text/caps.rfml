@@ -1,0 +1,28 @@
+<box class="demo t-caps">
+  <text class="hint">Capital forms, kerning, tab stops and widths. The bundled fonts have small capitals (smcp, c2sc) and kerning; forms they lack are made from the capitals, as browsers do.</text>
+  <box class="row cards">
+    <box class="widget-card">
+      <text class="label">font-variant-caps</text>
+      <text class="caps">normal: Small Capitals</text>
+      <text class="caps sc">small-caps: Small Capitals</text>
+      <text class="caps all">all-small-caps: Small Capitals</text>
+      <text class="caps uni">unicase: Small Capitals</text>
+    </box>
+    <box class="widget-card">
+      <text class="label">font-kerning: auto, then none</text>
+      <text class="kern">AVATAR, To, Ty, WAVE</text>
+      <text class="kern off">AVATAR, To, Ty, WAVE</text>
+    </box>
+    <box class="widget-card">
+      <text class="label">tab-size: 8, 4, and 30px to 90px (white-space: pre)</text>
+      <text class="tabs" text="a&#9;b&#9;c&#9;d" />
+      <text class="tabs four" text="a&#9;b&#9;c&#9;d" />
+      <text class="tabs px" text="a&#9;b&#9;c&#9;d" />
+    </box>
+    <box class="widget-card">
+      <text class="label">font-stretch: normal, condensed (a family with one width keeps it)</text>
+      <text class="wide">The quick brown fox</text>
+      <text class="wide narrow">The quick brown fox</text>
+    </box>
+  </box>
+</box>

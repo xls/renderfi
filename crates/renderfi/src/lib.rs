@@ -1829,6 +1829,8 @@ mod html_tests;
 #[cfg(test)]
 mod html_elements_tests;
 #[cfg(test)]
+mod fontvariant_tests;
+#[cfg(test)]
 mod web_tests;
 #[cfg(test)]
 mod cascade_tests;
