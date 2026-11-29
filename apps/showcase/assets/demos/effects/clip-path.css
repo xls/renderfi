@@ -1,7 +1,7 @@
 /* clip-path: a circle that opens to reveal a picture, and shapes made
    with polygon(). */
 .e-clip .row { gap: 20 }
-.e-clip .pic { width: 160; height: 120; border-radius: 8; background-color: #4a8cff; background-gradient-to: #e5534b }
+.e-clip .pic { width: 160; height: 120; border-radius: 8; background-image: linear-gradient(#4a8cff, #e5534b) }
 .e-clip .reveal { clip-path: circle(10% at 50% 50%); animation: e-clip-open 2.5s ease-in-out infinite alternate }
 .e-clip .star { clip-path: polygon(50% 0%, 61% 35%, 98% 35%, 68% 57%, 79% 91%, 50% 70%, 21% 91%, 32% 57%, 2% 35%, 39% 35%) }
 .e-clip .arrow { clip-path: polygon(0% 30%, 60% 30%, 60% 0%, 100% 50%, 60% 100%, 60% 70%, 0% 70%) }

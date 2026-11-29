@@ -2,7 +2,7 @@
    as wide as the view and moves by half its width, so the loop has no
    seam. Only transforms change: the compositor does it all. */
 .s-parallax .view { width: 560; height: 220; overflow: hidden; border-radius: 10;
-                    background-color: #10183a; background-gradient-to: #3a2a6a }
+                    background-image: linear-gradient(#10183a, #3a2a6a) }
 .s-parallax .layer { position: absolute; left: 0; bottom: 0; width: 1120; flex-direction: row; align-items: flex-end }
 .s-parallax .layer box { flex-shrink: 0 }
 .s-parallax .far { animation: s-parallax-slide 24s linear infinite }
