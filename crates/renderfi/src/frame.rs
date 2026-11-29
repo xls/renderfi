@@ -699,6 +699,13 @@ pub(crate) struct FrameState {
     root_font: f32,
     /// Which relative units the styles use (`LenEnv::VIEWPORT`, `LenEnv::REM`).
     units_used: u8,
+    /// The root node's line height in px: what `rlh` means.
+    root_lh: f32,
+    /// What CSS `env()` reads (`Ui::set_css_env`).
+    css_env: rf_core::CssEnv,
+    /// The nodes whose styles read `env()`: a new [`rf_core::CssEnv`]
+    /// styles only these again.
+    env_nodes: FastSet<NodeId>,
     /// Which `@media` rules held in the last update (`StyleIndex::media_state`).
     media: u64,
     /// How many nodes are under the root (the ones with a style).
@@ -849,7 +856,7 @@ pub(crate) struct FrameState {
     /// false`: (their own variables, the variables their children get).
     child_vars: FastMap<NodeId, (Arc<Vars>, Arc<Vars>)>,
     /// CSS variables in effect at each node (by node index), for reuse.
-    vars: Vec<Option<Arc<Vars>>>,
+    pub(crate) vars: Vec<Option<Arc<Vars>>>,
     /// `--press-x` and `--press-y` of the nodes a press gave them (see
     /// `press_point`), as declarations set on the node itself. They stay
     /// after the release, so that a fade-out still starts at the point.
@@ -1110,8 +1117,8 @@ struct Computed {
     /// (kept so that its address names no other sheet)
     _sheet: Option<Arc<Sheet>>,
     parent_text: TextStyle,
-    /// `rem`, viewport and container sizes, as bits.
-    units: [u32; 5],
+    /// `rem`, viewport and container sizes and `rlh`, as bits.
+    units: [u32; 6],
     /// The units the style used (`LenEnv::used`).
     used: u8,
     style: Arc<ComputedStyle>,
@@ -1139,8 +1146,8 @@ impl ComputeCache {
         props.iter().all(|(a, _)| self.kinds.get(a.0 as usize) == Some(&2))
     }
 
-    fn units(env: &rf_core::LenEnv) -> [u32; 5] {
-        [env.rem.to_bits(), env.viewport.0.to_bits(), env.viewport.1.to_bits(), env.container.0.to_bits(), env.container.1.to_bits()]
+    fn units(env: &rf_core::LenEnv) -> [u32; 6] {
+        [env.rem.to_bits(), env.viewport.0.to_bits(), env.viewport.1.to_bits(), env.container.0.to_bits(), env.container.1.to_bits(), env.rlh.to_bits()]
     }
 
     fn key(ty: TypeId, sheet: Option<&Arc<Sheet>>) -> (TypeId, usize) {
@@ -2619,6 +2626,9 @@ pub(crate) struct ElEnv<'a> {
     pub states: &'a HashMap<NodeId, u32>,
     /// The nodes with a `container-type` (for `@container` rules).
     pub containers: &'a Containers,
+    /// The CSS variables of each node styled so far, by node index (for
+    /// `@container style()`: a parent is styled before its children).
+    pub vars: &'a [Option<Arc<Vars>>],
     /// The type number of `pseudo-before` (`pseudo-after` is the next
     /// one); 0 while no sheet has `::before` or `::after`. Selectors do
     /// not count these nodes as children.
@@ -2746,6 +2756,21 @@ impl Element for El<'_> {
     fn type_scope(&self) -> u32 {
         let ty = self.node().ty;
         if self.ctx.registry().get(ty).is_some_and(|t| t.component) { ty.0 } else { self.ctx.document_scope(self.id).map_or(0, |s| s.0) }
+    }
+    fn container_style(&self, name: Option<&str>, var: &str, value: Option<&str>) -> bool {
+        // the style container: the parent, or the nearest named container
+        let mut at = self.node().parent;
+        if let Some(n) = name {
+            while let Some(p) = at {
+                if self.env.containers.get(&p).is_some_and(|c| c.names.split_ascii_whitespace().any(|x| x == n)) {
+                    break;
+                }
+                at = self.ctx.node(p).and_then(|p| p.parent);
+            }
+        }
+        let Some(vars) = at.and_then(|p| self.env.vars.get(p.index()?)?.as_ref()) else { return false };
+        // (a value is compared as written, without the spaces around it)
+        vars.get(var).is_some_and(|v| value.is_none_or(|want| v.trim() == want))
     }
     fn container_size(&self, name: Option<&str>) -> Option<(f32, f32)> {
         if self.env.containers.is_empty() {
@@ -3570,7 +3595,7 @@ impl FrameState {
     /// out at once, so that most pointer moves cost no update.
     pub(crate) fn invalidate_states(&mut self, ctx: &Context, index: &StyleIndex, states: &HashMap<NodeId, u32>, nodes: &[NodeId], bits: u32) {
         let names = self.names(ctx);
-        let env = ElEnv { type_names: &names.types, atom_names: &names.atoms, states, containers: &NO_CONTAINERS, generated: self.generated, starting: rf_core::NodeId::NULL };
+        let env = ElEnv { type_names: &names.types, atom_names: &names.atoms, states, containers: &NO_CONTAINERS, vars: &[], generated: self.generated, starting: rf_core::NodeId::NULL };
         for &id in nodes {
             if ctx.node(id).is_some() && index.reacts_to_state(El { ctx, id, env: &env }, bits) {
                 *self.state_changes.entry(id).or_insert(0) |= bits;
@@ -3899,6 +3924,9 @@ impl FrameState {
                 self.inline.remove(&n);
                 self.boxed.remove(&n);
                 self.placing.remove(&n);
+                if !self.env_nodes.is_empty() {
+                    self.env_nodes.remove(&n);
+                }
                 if !self.containers.is_empty() {
                     self.containers.remove(&n);
                 }
@@ -3985,7 +4013,7 @@ impl FrameState {
             if all_children || (!self.inheriting.is_empty() && n.children.iter().any(|c| self.inheriting.contains(c))) {
                 pass.path.push(id);
                 if pass.synced {
-                    let el = El { ctx, id, env: &ElEnv { type_names: &pass.names.types, atom_names: &pass.names.atoms, states: pass.inputs.states, containers: &self.containers, generated: self.generated, starting: rf_core::NodeId::NULL } };
+                    let el = El { ctx, id, env: &ElEnv { type_names: &pass.names.types, atom_names: &pass.names.atoms, states: pass.inputs.states, containers: &self.containers, vars: &self.vars, generated: self.generated, starting: rf_core::NodeId::NULL } };
                     let chain_id = match pass.last_chain {
                         (n, c) if n == id => c,
                         _ => pass.memo.chain(el, pass.chain_ids.last().copied().unwrap_or(TOP)),
@@ -4024,7 +4052,7 @@ impl FrameState {
             pass.chain_ids.pop();
             pass.filter.pop();
         }
-        let env = ElEnv { type_names: &pass.names.types, atom_names: &pass.names.atoms, states: pass.inputs.states, containers: &self.containers, generated: self.generated, starting: rf_core::NodeId::NULL };
+        let env = ElEnv { type_names: &pass.names.types, atom_names: &pass.names.atoms, states: pass.inputs.states, containers: &self.containers, vars: &self.vars, generated: self.generated, starting: rf_core::NodeId::NULL };
         for &a in &want[keep..] {
             let el = El { ctx, id: a, env: &env };
             let chain_id = pass.memo.chain(el, pass.chain_ids.last().copied().unwrap_or(TOP));
@@ -4045,7 +4073,7 @@ impl FrameState {
     fn mark_changes(&self, ctx: &Context, pass: &mut StylePass, root: NodeId, same_size: bool, dirty: &FastSet<NodeId>, states: &FastMap<NodeId, u32>, press: &[NodeId]) {
         use rf_core::tree::dirty::{CHILDREN, SELECTORS};
         let names = pass.names.clone();
-        let env = ElEnv { type_names: &names.types, atom_names: &names.atoms, states: pass.inputs.states, containers: &self.containers, generated: self.generated, starting: rf_core::NodeId::NULL };
+        let env = ElEnv { type_names: &names.types, atom_names: &names.atoms, states: pass.inputs.states, containers: &self.containers, vars: &self.vars, generated: self.generated, starting: rf_core::NodeId::NULL };
         let el = |id: NodeId| El { ctx, id, env: &env };
         let index = pass.inputs.index;
         // what each node's changes restyle
@@ -4347,7 +4375,7 @@ impl FrameState {
     /// list): it is made once and shared.
     fn cascade<'a>(&mut self, ctx: &Context, pass: &mut StylePass<'a, '_>, index: &'a StyleIndex, node: NodeId, parent_vars: &Arc<Vars>) -> Arc<Sheet> {
         pass.matched += 1;
-        let el = El { ctx, id: node, env: &ElEnv { type_names: &pass.names.types, atom_names: &pass.names.atoms, states: pass.inputs.states, containers: &self.containers, generated: self.generated, starting: rf_core::NodeId::NULL } };
+        let el = El { ctx, id: node, env: &ElEnv { type_names: &pass.names.types, atom_names: &pass.names.atoms, states: pass.inputs.states, containers: &self.containers, vars: &self.vars, generated: self.generated, starting: rf_core::NodeId::NULL } };
         let ty = ctx.node(node).map_or(TypeId(0), |n| n.ty);
         let filter = pass.synced.then_some(&pass.filter);
         let mut matched = std::mem::take(&mut pass.rules);
@@ -4442,7 +4470,7 @@ impl FrameState {
     /// appears, in sheets that have such rules.
     fn starting_style(&mut self, ctx: &Context, pass: &mut StylePass, node: NodeId, parent: &Inherited, sheet: Option<&Sheet>) -> Option<ComputedStyle> {
         let index = pass.inputs.index?;
-        let env = ElEnv { type_names: &pass.names.types, atom_names: &pass.names.atoms, states: pass.inputs.states, containers: &self.containers, generated: self.generated, starting: node };
+        let env = ElEnv { type_names: &pass.names.types, atom_names: &pass.names.atoms, states: pass.inputs.states, containers: &self.containers, vars: &self.vars, generated: self.generated, starting: node };
         let el = El { ctx, id: node, env: &env };
         let mut matched = Vec::new();
         index.matching_into(el, pass.viewport, None, &mut matched);
@@ -4454,7 +4482,7 @@ impl FrameState {
         let mut decls = Vec::new();
         let (_, values, _) = self.cascade_values(ctx, index, &matched, &[], &parent.vars, node, ty, &mut pass.warnings, &mut decls);
         let rem = if node == pass.root { f32::NAN } else { self.root_font };
-        let env = rf_core::LenEnv::new(0.0, rem, pass.viewport);
+        let env = self.len_env(0.0, rem, pass.viewport);
         Some(style::compute_layered_own(ctx, node, &parent.text, &values, &env, &mut pass.warnings, &mut |_, _| {}))
     }
 
@@ -4528,7 +4556,7 @@ impl FrameState {
             return None;
         }
         let rem = if id == pass.root { parent.text.font_size } else { self.root_font };
-        let env = rf_core::LenEnv::new(parent.text.font_size, rem, pass.viewport);
+        let env = self.len_env(parent.text.font_size, rem, pass.viewport);
         let inputs = crate::animate::VarInputs {
             vars,
             transition,
@@ -4553,7 +4581,7 @@ impl FrameState {
         }
         let index = pass.inputs.index?;
         let strongest: Vec<Declaration> = moving.into_iter().map(|(name, value)| Declaration { name: name.to_string(), value, important: true, pos: Default::default() }).collect();
-        let el = El { ctx, id, env: &ElEnv { type_names: &pass.names.types, atom_names: &pass.names.atoms, states: pass.inputs.states, containers: &self.containers, generated: self.generated, starting: rf_core::NodeId::NULL } };
+        let el = El { ctx, id, env: &ElEnv { type_names: &pass.names.types, atom_names: &pass.names.atoms, states: pass.inputs.states, containers: &self.containers, vars: &self.vars, generated: self.generated, starting: rf_core::NodeId::NULL } };
         let mut matched = Vec::new();
         index.matching_into(el, pass.viewport, None, &mut matched);
         let ty = ctx.node(id).map_or(TypeId(0), |n| n.ty);
@@ -4691,6 +4719,31 @@ impl FrameState {
                 return Some(info.default.clone());
             }
             node = ctx.node(node)?.parent?;
+        }
+    }
+
+    /// What lengths are measured against (`em` and `rem` as given; the
+    /// root's line height, the window and `env()` of this frame).
+    fn len_env(&self, em: f32, rem: f32, viewport: (f32, f32)) -> rf_core::LenEnv {
+        let mut env = rf_core::LenEnv::new(em, rem, viewport);
+        if self.root_lh > 0.0 {
+            env.rlh = self.root_lh;
+        }
+        env.css_env = self.css_env;
+        env
+    }
+
+    /// Set what CSS `env()` reads. Only the nodes whose styles read
+    /// `env()` are styled again.
+    pub(crate) fn set_css_env(&mut self, css_env: rf_core::CssEnv) {
+        if css_env == self.css_env {
+            return;
+        }
+        self.css_env = css_env;
+        if !self.env_nodes.is_empty() {
+            // (the shared styles were measured with the old values)
+            self.computed.clear();
+            self.style_dirty.extend(self.env_nodes.iter().copied());
         }
     }
 
@@ -4839,7 +4892,7 @@ impl FrameState {
         let lookup = |a: Atom| values.iter().find(|(x, _)| *x == a).map(|(_, v)| v.clone());
         // (the root's own font size is its `rem`: see `compute_layered`)
         let rem = if id == pass.root { f32::NAN } else { self.root_font };
-        let mut env = rf_core::LenEnv::new(0.0, rem, pass.viewport);
+        let mut env = self.len_env(0.0, rem, pass.viewport);
         if !self.containers.is_empty() && pass.inputs.index.is_some_and(|i| i.has_container_queries()) {
             env.container = self.container_of(ctx, id).unwrap_or(pass.viewport);
         }
@@ -4873,14 +4926,22 @@ impl FrameState {
             }
         };
         self.units_used |= env.used.get();
+        // (the nodes that read `env()`: a new `CssEnv` styles them again)
+        if env.used.get() & rf_core::LenEnv::ENV != 0 {
+            self.env_nodes.insert(id);
+        } else if !self.env_nodes.is_empty() {
+            self.env_nodes.remove(&id);
+        }
         if id == pass.root {
-            // A new `rem`: a node that uses it may sit below a node whose
-            // children inherit the same as before, where this walk stops.
-            // Style every node again in one more round (rare).
-            if self.root_font.to_bits() != cs.text.font_size.to_bits() && self.units_used & rf_core::LenEnv::REM != 0 {
+            // A new `rem` or `rlh`: a node that uses it may sit below a node
+            // whose children inherit the same as before, where this walk
+            // stops. Style every node again in one more round (rare).
+            let lh = cs.text.font_size * cs.text.line_height;
+            if (self.root_font.to_bits() != cs.text.font_size.to_bits() && self.units_used & rf_core::LenEnv::REM != 0) || (self.root_lh.to_bits() != lh.to_bits() && self.units_used & rf_core::LenEnv::RLH != 0) {
                 self.style_dirty.insert(id);
             }
             self.root_font = cs.text.font_size;
+            self.root_lh = lh;
         }
         if !self.contained.is_empty() && self.contained.contains_key(&id) {
             // the container of a sandboxed document: nothing of it is
@@ -4961,8 +5022,10 @@ impl FrameState {
         match &animation {
             Some(a) => {
                 // (`em` in keyframes: the node's font size; for `font-size`, the parent's)
-                let node_env = rf_core::LenEnv::new(cs.text.font_size, self.root_font, pass.viewport);
-                let font_env = rf_core::LenEnv::new(parent.text.font_size, self.root_font, pass.viewport);
+                let mut node_env = self.len_env(cs.text.font_size, self.root_font, pass.viewport);
+                node_env.lh = cs.text.font_size * cs.text.line_height;
+                let mut font_env = self.len_env(parent.text.font_size, self.root_font, pass.viewport);
+                font_env.lh = parent.text.font_size * parent.text.line_height;
                 let env = crate::animate::KeyframeEnv { node: &node_env, font_size: &font_env, vars: &vars };
                 let r = self.animator.animate(id, Arc::make_mut(&mut cs), a, pass.inputs.keyframes, now, env, &mut pass.warnings);
                 self.units_used |= node_env.used.get() | font_env.used.get();

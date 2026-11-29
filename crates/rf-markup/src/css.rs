@@ -485,10 +485,9 @@ impl<'a> CssParser<'a> {
                 }
             },
             ("container", Some(open)) => {
-                let query = match crate::atrule::parse_container(prelude, pos) {
-                    Ok(_) if scope.at.as_ref().is_some_and(|a| a.container.is_some()) => Err(diag(pos, "@container inside @container is not supported; use one query")),
-                    r => r,
-                };
+                // (inside another `@container`: both hold)
+                let outer = scope.at.as_ref().and_then(|a| a.container.clone()).map(Box::new);
+                let query = crate::atrule::parse_container(prelude, pos).map(|q| crate::ContainerQuery { outer, ..q });
                 match query {
                     Ok(q) => self.group_block(&scope.with(|a| a.container = Some(q)), parent, pos, open, out),
                     Err(d) => {
@@ -1066,6 +1065,8 @@ impl MediaQuery {
             contrast: same(self.contrast, other.contrast).ok()?,
             hover: same(self.hover, other.hover).ok()?,
             pointer: same(self.pointer, other.pointer).ok()?,
+            min_resolution: tight(self.min_resolution, other.min_resolution, f32::max),
+            max_resolution: tight(self.max_resolution, other.max_resolution, f32::min),
         })
     }
 }

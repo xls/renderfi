@@ -93,7 +93,7 @@ public enum StructureType: Int32 {
     case gridEvent = 39
     case gridColumn = 40
     case propertyValue = 41
-    case nodeCreateInfo = 42
+    case cssEnvInfo = 42
     case toolsInfo = 43
     case fetchInfo = 44
     case fetchEvent = 45
@@ -448,6 +448,26 @@ public enum LengthUnit: Int32 {
     case maxContent = 14
     /// fit-content: the content's size, within the space offered (number ignored).
     case fitContent = 15
+    /// Percent of the nearest container's width.
+    case cqw = 16
+    /// Percent of the nearest container's height.
+    case cqh = 17
+    /// Percent of the nearest container's inline size (its width).
+    case cqi = 18
+    /// Percent of the nearest container's block size (its height).
+    case cqb = 19
+    /// Percent of the smaller side of the nearest container.
+    case cqmin = 20
+    /// Percent of the larger side of the nearest container.
+    case cqmax = 21
+    /// Times the node's line height.
+    case lh = 22
+    /// Times the root node's line height.
+    case rlh = 23
+    /// The height of a capital letter (taken as 0.7 em).
+    case cap = 24
+    /// The width of a CJK ideograph (taken as one em).
+    case ic = 25
     /// The C value, for the C functions.
     public var c: RfLengthUnit { RfLengthUnit(rawValue: .init(truncatingIfNeeded: rawValue)) }
     /// The Swift value of a C value; nil for a value this version does not know.
@@ -2997,6 +3017,14 @@ public final class Context {
     /// Choose the color scheme of '@media (prefers-color-scheme: ...)' rules: light or dark whatever the system says, or the system's again. The rules follow at once. (rfSetSkinScheme picks the side of a widget skin.)
     @discardableResult public func setPreferredColorScheme(_ scheme: PreferredColorScheme) throws -> Int32 {
         let res__ = try check(rfSetPreferredColorScheme(handle, scheme.c), "rfSetPreferredColorScheme")
+        return res__
+    }
+
+    /// Set what CSS env() reads: the safe area insets and the title bar area. Only the nodes whose styles use env() are styled again. The window layer of the host calls it when the platform reports a change; it is all 0 on a desktop window.
+    @discardableResult public func setCssEnv(_ pInfo: RfCssEnvInfo) throws -> Int32 {
+        var pInfo_ = pInfo
+        pInfo_.sType = RF_STRUCTURE_TYPE_CSS_ENV_INFO
+        let res__ = try check(rfSetCssEnv(handle, &pInfo_), "rfSetCssEnv")
         return res__
     }
 

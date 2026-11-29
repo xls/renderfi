@@ -391,17 +391,28 @@ impl Index {
 
     /// Does the nearest container of `el` fit query number `c`?
     fn container_fits<E: Element>(&self, c: u32, el: E) -> bool {
-        let q = &self.containers[c as usize];
-        el.container_size(q.name.as_deref()).is_some_and(|size| q.matches(size))
+        self.containers[c as usize].parts().all(|q| {
+            let name = q.name.as_deref();
+            let size = match q.size.reads_size() {
+                true => match el.container_size(name) {
+                    Some(size) => Some(size),
+                    None => return false,
+                },
+                false => None,
+            };
+            q.size.matches_container(size, &|var, value| el.container_style(name, var, value))
+        })
     }
 
     /// Which container queries a container with `names` and `size` fits.
     pub(crate) fn container_state(&self, names: &str, size: (f32, f32)) -> u64 {
         use std::hash::Hasher;
         let mut h = rf_util::FastHasher::default();
-        for q in &self.containers {
+        for q in self.containers.iter().flat_map(crate::ContainerQuery::parts) {
             let named = q.name.as_deref().is_none_or(|n| names.split_ascii_whitespace().any(|x| x == n));
-            h.write_u8((named && q.matches(size)) as u8);
+            for leaf in q.size.leaves() {
+                h.write_u8((named && leaf.matches(size)) as u8);
+            }
         }
         // container units: every size is a state of its own
         if self.cq_units {

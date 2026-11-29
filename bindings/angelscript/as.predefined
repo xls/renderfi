@@ -67,6 +67,7 @@ enum StructureType {
     RF_STRUCTURE_TYPE_GRID_EVENT = 39,
     RF_STRUCTURE_TYPE_GRID_COLUMN = 40,
     RF_STRUCTURE_TYPE_PROPERTY_VALUE = 41,
+    RF_STRUCTURE_TYPE_CSS_ENV_INFO = 42,
     RF_STRUCTURE_TYPE_NODE_CREATE_INFO = 42,
     RF_STRUCTURE_TYPE_TOOLS_INFO = 43,
     RF_STRUCTURE_TYPE_FETCH_INFO = 44,
@@ -270,6 +271,16 @@ enum LengthUnit {
     RF_LENGTH_UNIT_MIN_CONTENT = 13,
     RF_LENGTH_UNIT_MAX_CONTENT = 14,
     RF_LENGTH_UNIT_FIT_CONTENT = 15,
+    RF_LENGTH_UNIT_CQW = 16,
+    RF_LENGTH_UNIT_CQH = 17,
+    RF_LENGTH_UNIT_CQI = 18,
+    RF_LENGTH_UNIT_CQB = 19,
+    RF_LENGTH_UNIT_CQMIN = 20,
+    RF_LENGTH_UNIT_CQMAX = 21,
+    RF_LENGTH_UNIT_LH = 22,
+    RF_LENGTH_UNIT_RLH = 23,
+    RF_LENGTH_UNIT_CAP = 24,
+    RF_LENGTH_UNIT_IC = 25,
 }
 
 // How the color stripes of the screen's pixels are laid out (for LCD text).
@@ -1140,6 +1151,8 @@ class Context {
     void setMode(Mode mode);
     // Choose the color scheme of '@media (prefers-color-scheme: ...)' rules: light or dark whatever the system says, or the system's again. The rules follow at once. (rfSetSkinScheme picks the side of a widget skin.)
     void setPreferredColorScheme(PreferredColorScheme scheme);
+    // Set what CSS env() reads: the safe area insets and the title bar area. Only the nodes whose styles use env() are styled again. The window layer of the host calls it when the platform reports a change; it is all 0 on a desktop window.
+    void setCssEnv(const CssEnvInfo &in info);
     // Tell the UI how the screen's color stripes are laid out. With a known order, font-smooth: auto draws LCD (subpixel) text. The window layer of the host knows it (Wayland wl_output.subpixel, X11 Xft.rgba).
     void setSubpixelOrder(SubpixelOrder order);
     // How much light text is strengthened and the stems of small text are widened: 0 (plain coverage) to 1. The default is 0.5.
@@ -1858,6 +1871,19 @@ class ScrollToInfo {
     bool setY;
     ScrollBehavior behavior;
     ScrollToInfo();
+}
+
+// What CSS env() reads (rfSetCssEnv): the safe area of a screen with a notch or round corners, and the title bar area of a window whose content goes under the title bar. Zero it, set sType, then what the platform reports.
+class CssEnvInfo {
+    // env(safe-area-inset-top) in logical pixels.
+    float safeAreaInsetTop;
+    float safeAreaInsetRight;
+    float safeAreaInsetBottom;
+    float safeAreaInsetLeft;
+    // True when the window shows a title bar over its content: then titlebarArea is env(titlebar-area-x, -y, -width, -height). Else env() gives its fallback.
+    bool hasTitlebarArea;
+    Rect titlebarArea;
+    CssEnvInfo();
 }
 
 // Something the user did that the app may act on (see the on-* properties).

@@ -24,7 +24,7 @@ pub use error::Error;
 pub use rf_util::Mode;
 pub use tree::{Node, NodeId};
 pub use types::{EventDesc, EventInfo, Kind, PropDesc, PropertyInfo, Registry, TypeDesc, TypeId, TypeInfo, flags};
-pub use math::LenEnv;
+pub use math::{CssEnv, LenEnv};
 pub use value::{Color, Length, LengthUnit, Value};
 
 #[cfg(test)]

@@ -109,3 +109,38 @@ fn printing() {
     let again = parse_media_query(&m.to_string()).unwrap();
     assert_eq!(again, m);
 }
+
+#[test]
+fn resolution() {
+    let at = |scale: f32| MediaEnv { resolution: scale, ..MediaEnv::default() };
+    let vp = (800.0, 600.0);
+    for (src, yes, no) in [
+        ("(min-resolution: 2dppx)", 2.0, 1.5),
+        ("(min-resolution: 2x)", 2.0, 1.0),
+        ("(min-resolution: 192dpi)", 2.0, 1.0),
+        ("(min-resolution: 75.6dpcm)", 2.0, 1.0),
+        ("(max-resolution: 1dppx)", 1.0, 1.25),
+        ("(resolution: 1dppx)", 1.0, 2.0),
+        ("(resolution >= 2dppx)", 3.0, 1.0),
+        ("(1dppx < resolution <= 2dppx)", 2.0, 1.0),
+        ("(-webkit-min-device-pixel-ratio: 2)", 2.0, 1.0),
+        ("(-webkit-max-device-pixel-ratio: 1.5)", 1.5, 2.0),
+        ("(-webkit-device-pixel-ratio: 2)", 2.0, 3.0),
+        ("not (min-resolution: 2dppx)", 1.0, 2.0),
+        ("(min-width: 600px) and (min-resolution: 2dppx)", 2.0, 1.0),
+    ] {
+        assert!(holds(src, &at(yes), vp), "{src} at {yes}");
+        assert!(!holds(src, &at(no), vp), "{src} at {no}");
+    }
+    assert!(holds("(resolution)", &at(1.0), vp));
+    for bad in ["(min-resolution: 2px)", "(min-resolution: 2)", "(-webkit-min-device-pixel-ratio: 2x)"] {
+        assert!(parse_media_query(bad).is_err(), "{bad}");
+    }
+    // the index decides it once; a new scale needs a new index
+    let m = parse_media_query("(min-resolution: 2dppx)").unwrap();
+    assert!(m.reads_resolution() && m.reads_env());
+    assert!(!parse_media_query("(min-width: 1px)").unwrap().reads_resolution());
+    assert_eq!(m.to_string(), "(min-resolution: 2dppx)");
+    // a resolution is no size of a container
+    assert!(rf_markup::parse_stylesheet("@container (min-resolution: 2dppx) { .a { color: red } }").is_err());
+}

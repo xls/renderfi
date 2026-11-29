@@ -23,6 +23,9 @@ pub enum Media {
     And(Vec<Media>),
     /// One must hold (empty: never). A comma list is one too.
     Or(Vec<Media>),
+    /// `style(--name: value)` of `@container` (`None`: `style(--name)`,
+    /// the property has a value). Never holds in `@media`.
+    Style(String, Option<String>),
 }
 
 /// `prefers-color-scheme`.
@@ -54,7 +57,7 @@ pub enum Pointer {
     Fine,
 }
 
-const SUPPORTED: &str = "supported: width, height (min-/max- and the range form like (width >= 600px)), aspect-ratio, orientation, prefers-color-scheme, prefers-contrast, prefers-reduced-motion, prefers-reduced-transparency, forced-colors, hover, any-hover, pointer, any-pointer, color, scripting, update, renderfi-mode, window-material; joined with and, or, not and commas";
+const SUPPORTED: &str = "supported: width, height (min-/max- and the range form like (width >= 600px)), aspect-ratio, orientation, resolution (min-/max-, -webkit-device-pixel-ratio), prefers-color-scheme, prefers-contrast, prefers-reduced-motion, prefers-reduced-transparency, forced-colors, hover, any-hover, pointer, any-pointer, color, scripting, update, renderfi-mode, window-material; joined with and, or, not and commas";
 
 impl Default for Media {
     fn default() -> Self {
@@ -73,6 +76,7 @@ impl Media {
             Media::Not(m) => !m.matches_env(env, viewport),
             Media::And(list) => list.iter().all(|m| m.matches_env(env, viewport)),
             Media::Or(list) => list.iter().any(|m| m.matches_env(env, viewport)),
+            Media::Style(..) => false,
         }
     }
 
@@ -84,6 +88,36 @@ impl Media {
             Media::Not(m) => !m.matches(viewport),
             Media::And(list) => list.iter().all(|m| m.matches(viewport)),
             Media::Or(list) => list.iter().any(|m| m.matches(viewport)),
+            Media::Style(..) => false,
+        }
+    }
+
+    /// Does the condition of `@container` hold for a container of `size`
+    /// (`None`: no size container; the size features do not hold) whose
+    /// custom properties `style` reads: `style(name, value)` says whether
+    /// the property `name` has `value` (`None`: any value)?
+    pub fn matches_container(&self, size: Option<(f32, f32)>, style: &dyn Fn(&str, Option<&str>) -> bool) -> bool {
+        match self {
+            Media::Query(q) => size.is_some_and(|s| q.matches(s)),
+            Media::Not(m) => !m.matches_container(size, style),
+            Media::And(list) => list.iter().all(|m| m.matches_container(size, style)),
+            Media::Or(list) => list.iter().any(|m| m.matches_container(size, style)),
+            Media::Style(name, value) => style(name, value.as_deref()),
+        }
+    }
+
+    /// Does the condition ask about a size (not only `style()`)?
+    pub fn reads_size(&self) -> bool {
+        !self.leaves().is_empty()
+    }
+
+    /// Does the condition have a `style()` query?
+    pub fn reads_style(&self) -> bool {
+        match self {
+            Media::Style(..) => true,
+            Media::Query(_) => false,
+            Media::Not(m) => m.reads_style(),
+            Media::And(l) | Media::Or(l) => l.iter().any(Media::reads_style),
         }
     }
 
@@ -125,6 +159,7 @@ impl Media {
                 }
                 if out.len() <= 1 { out.pop().ok_or(false) } else { Ok(Media::Or(out)) }
             }
+            Media::Style(..) => Ok(self.clone()),
         }
     }
 
@@ -136,6 +171,7 @@ impl Media {
                 Media::Query(q) => out.push(q),
                 Media::Not(m) => walk(m, out),
                 Media::And(l) | Media::Or(l) => l.iter().for_each(|m| walk(m, out)),
+                Media::Style(..) => {}
             }
         }
         walk(self, &mut out);
@@ -143,9 +179,14 @@ impl Media {
     }
 
     /// Does any leaf ask about the environment (color scheme, contrast,
-    /// motion, pointer, mode, material)?
+    /// motion, pointer, mode, material, resolution)?
     pub fn reads_env(&self) -> bool {
         self.leaves().iter().any(|q| q.viewport_part() != **q)
+    }
+
+    /// Does any leaf ask about the resolution (the window's scale)?
+    pub fn reads_resolution(&self) -> bool {
+        self.leaves().iter().any(|q| q.min_resolution.is_some() || q.max_resolution.is_some())
     }
 
     /// Both conditions (`@media` inside `@media`).
@@ -188,11 +229,14 @@ impl fmt::Display for Media {
                     let text = q.to_string();
                     if text.contains(" and ") { write!(f, "({text})") } else { f.write_str(&text) }
                 }
+                Media::Style(..) => write!(f, "{m}"),
                 _ => write!(f, "({m})"),
             }
         }
         match self {
             Media::Query(q) => write!(f, "{q}"),
+            Media::Style(name, Some(value)) => write!(f, "style({name}: {value})"),
+            Media::Style(name, None) => write!(f, "style({name})"),
             Media::Not(m) => {
                 f.write_str("not ")?;
                 inner(m, f)
@@ -243,7 +287,11 @@ pub(crate) fn parse_media_list(src: &str, base: Pos) -> Result<Media, Diagnostic
             Some(ch) => return Err(diag(c.pos(), format!("unexpected '{ch}' in @media; {SUPPORTED}"))),
         }
     }
-    Ok(if list.len() == 1 { list.pop().unwrap_or(Media::ALWAYS) } else { Media::Or(list) })
+    let m = if list.len() == 1 { list.pop().unwrap_or(Media::ALWAYS) } else { Media::Or(list) };
+    if m.reads_style() {
+        return Err(diag(base, "style() goes in @container, not in @media"));
+    }
+    Ok(m)
 }
 
 /// Parse a condition without media types or commas (`@container`).
@@ -361,21 +409,26 @@ fn condition_without_or(c: &mut Cursor) -> Result<Media, Diagnostic> {
     Ok(m)
 }
 
-/// `( condition )` or `( feature )`.
+/// `( condition )`, `( feature )` or `style( query )`.
 fn in_parens(c: &mut Cursor) -> Result<Media, Diagnostic> {
     c.skip_ws();
     let pos = c.pos();
+    if peek_word(c) == "style" && c.rest()[5..].starts_with('(') {
+        return style_query(c);
+    }
     if c.peek() != Some('(') {
         let found = c.peek().map_or("the end".to_string(), |ch| format!("'{ch}'"));
         return Err(diag(pos, format!("expected '(' in @media, found {found}; {SUPPORTED}")));
     }
     c.bump();
     c.skip_ws();
-    let inner = c.peek() == Some('(') || peek_word(c) == "not" && {
+    // (a condition inside: `((a) and (b))`, `(not (a))`, `(style(--x))`)
+    let is_style = |c: &Cursor| peek_word(c) == "style" && c.rest()[5..].starts_with('(');
+    let inner = c.peek() == Some('(') || is_style(c) || peek_word(c) == "not" && {
         let mut t = c.clone();
         take_word(&mut t);
         t.skip_ws();
-        t.peek() == Some('(')
+        t.peek() == Some('(') || is_style(&t)
     };
     let m = if inner {
         condition(c)?
@@ -403,6 +456,40 @@ fn in_parens(c: &mut Cursor) -> Result<Media, Diagnostic> {
     Ok(m)
 }
 
+/// `style(--name: value)` or `style(--name)`, at `style`.
+fn style_query(c: &mut Cursor) -> Result<Media, Diagnostic> {
+    let pos = c.pos();
+    take_word(c);
+    c.bump(); // (
+    let start = c.i;
+    let mut depth = 0;
+    while let Some(ch) = c.peek() {
+        match ch {
+            '(' => depth += 1,
+            ')' if depth == 0 => break,
+            ')' => depth -= 1,
+            _ => {}
+        }
+        c.bump();
+    }
+    if c.peek() != Some(')') {
+        return Err(diag(pos, "unclosed 'style(' in @container; add ')'"));
+    }
+    let text = c.src[start..c.i].trim().to_string();
+    c.bump();
+    let (name, value) = match text.split_once(':') {
+        Some((n, v)) => (n.trim(), Some(v.trim())),
+        None => (text.as_str(), None),
+    };
+    if !name.starts_with("--") || name.len() < 3 || name.contains(|ch: char| ch.is_whitespace() || ch == '(') {
+        return Err(diag(pos, format!("'style({text})' is not a style query; write style(--name: value) or style(--name) (only custom properties)")));
+    }
+    if value == Some("") {
+        return Err(diag(pos, format!("'style({text})' has no value; write style({name}: value) or style({name})")));
+    }
+    Ok(Media::Style(name.to_string(), value.map(str::to_string)))
+}
+
 fn px(v: &str) -> Option<f32> {
     let v = v.trim();
     let (num, scale) = if let Some(n) = v.strip_suffix("px").or_else(|| v.strip_suffix("PX")) {
@@ -416,6 +503,13 @@ fn px(v: &str) -> Option<f32> {
         return None;
     };
     num.trim().parse::<f32>().ok().filter(|n| n.is_finite()).map(|n| n * scale)
+}
+
+/// A resolution in dppx: `2dppx`, `2x`, `192dpi`, `75.6dpcm`.
+fn dppx(v: &str) -> Option<f32> {
+    let v = v.trim().to_ascii_lowercase();
+    let (num, per) = [("dppx", 1.0), ("dpcm", 2.54 / 96.0), ("dpi", 1.0 / 96.0), ("x", 1.0)].iter().find_map(|(unit, k)| v.strip_suffix(unit).map(|n| (n, *k)))?;
+    num.trim().parse::<f32>().ok().filter(|n| n.is_finite() && *n >= 0.0).map(|n| n * per)
 }
 
 fn ratio(v: &str) -> Option<f32> {
@@ -442,7 +536,7 @@ fn feature(text: &str, pos: Pos) -> Result<Media, Diagnostic> {
     let Some(v) = value.clone() else {
         // the boolean form: the feature is not none / not 0
         return match name.as_str() {
-            "width" | "height" | "color" | "orientation" | "aspect-ratio" | "update" | "grid" => match name.as_str() {
+            "width" | "height" | "color" | "orientation" | "aspect-ratio" | "update" | "grid" | "resolution" => match name.as_str() {
                 "grid" => never(),
                 _ => Ok(Media::ALWAYS),
             },
@@ -556,7 +650,16 @@ fn feature(text: &str, pos: Pos) -> Result<Media, Diagnostic> {
             leaf(MediaQuery { material: Some(material), ..q })
         }
         "resolution" | "min-resolution" | "max-resolution" | "-webkit-device-pixel-ratio" | "-webkit-min-device-pixel-ratio" | "-webkit-max-device-pixel-ratio" => {
-            Err(diag(pos, format!("unsupported media feature '({name})': pictures follow the scale by themselves (image-set and svg); {SUPPORTED}")))
+            // (the -webkit- forms take a plain number: device pixels per CSS pixel)
+            let r = if name.starts_with("-webkit-") { v.parse::<f32>().ok().filter(|r| r.is_finite() && *r >= 0.0) } else { dppx(&v) };
+            let r = r.ok_or_else(|| diag(pos, format!("'{v}' is not a resolution for '{name}'; write 2dppx, 2x, 192dpi or 75.6dpcm")))?;
+            if !name.contains("max-") {
+                q.min_resolution = Some(r);
+            }
+            if !name.contains("min-") {
+                q.max_resolution = Some(r);
+            }
+            leaf(q)
         }
         _ => Err(diag(pos, format!("unsupported media feature '({name})'; {SUPPORTED}"))),
     }
@@ -586,7 +689,7 @@ fn range(text: &str, pos: Pos) -> Result<MediaQuery, Diagnostic> {
     let bad = || diag(pos, format!("'({text})' is not a range; write (width >= 600px) or (400px <= width < 800px)"));
     let mut q = MediaQuery::default();
     // each comparison: a value against the name
-    let name_at = parts.iter().position(|p| matches!(p.as_str(), "width" | "height" | "inline-size" | "block-size" | "aspect-ratio")).ok_or_else(bad)?;
+    let name_at = parts.iter().position(|p| matches!(p.as_str(), "width" | "height" | "inline-size" | "block-size" | "aspect-ratio" | "resolution")).ok_or_else(bad)?;
     let name = parts[name_at].clone();
     if parts.len() > 3 || ops.is_empty() || (parts.len() == 3 && name_at != 1) {
         return Err(bad());
@@ -597,6 +700,11 @@ fn range(text: &str, pos: Pos) -> Result<MediaQuery, Diagnostic> {
         if name == "aspect-ratio" {
             let r = ratio(value).ok_or_else(bad)?;
             apply(&mut q.min_aspect, &mut q.max_aspect, &op, r).ok_or_else(bad)?;
+            continue;
+        }
+        if name == "resolution" {
+            let r = dppx(value).ok_or_else(bad)?;
+            apply(&mut q.min_resolution, &mut q.max_resolution, &op, r).ok_or_else(bad)?;
             continue;
         }
         let n = px(value).ok_or_else(|| diag(pos, format!("'{value}' is not a valid length for '{name}'; write a number with 'px' (e.g. 600px)")))?;

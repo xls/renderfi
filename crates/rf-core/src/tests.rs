@@ -750,3 +750,39 @@ fn transforms_blend_a_matching_start_and_the_rest_as_matrices() {
     assert_eq!(flat.mix(&to, 0.25).unwrap().0[..2], [TransformFn::Translate { x: 10.0, y: 0.0, x_percent: 0.0, y_percent: 0.0 }, flat.0[1]]);
     assert_eq!(flat.mix(&to, 0.75).unwrap().0[1], to.0[1]);
 }
+
+#[test]
+fn math_functions_work_where_numbers_and_angles_go() {
+    use style::{Single, TransformFn as F, TransformList};
+    let close = |a: f32, b: f32| (a - b).abs() < 1e-3;
+    let list = TransformList::parse("rotate(calc(45deg * 2)) scale(calc(1 / 2), pow(2, 1)) translate(round(10.4px, 1px), calc(50% - 1px))").unwrap();
+    assert_eq!(list.0[0], F::Rotate(90.0));
+    assert_eq!(list.0[1], F::Scale(0.5, 2.0));
+    assert_eq!(list.0[2], F::Translate { x: 10.0, y: -1.0, x_percent: 0.0, y_percent: 50.0 });
+    // commas inside a function do not split the arguments
+    let F::Rotate(a) = TransformList::parse("rotate(atan2(1, 1))").unwrap().0[0] else { panic!("not a rotation") };
+    assert!(close(a, 45.0));
+    let F::Rotate(a) = Single::Rotate.parse("asin(1)").unwrap() else { panic!("not a rotation") };
+    assert!(close(a, 90.0));
+    assert_eq!(Single::Rotate.parse("z calc(0.25turn)").unwrap(), F::Rotate(90.0));
+    assert_eq!(Single::Scale.parse("calc(3 / 2) sqrt(4)").unwrap(), F::Scale(1.5, 2.0));
+    assert!(TransformList::parse("rotate(calc(10px))").is_err());
+    // a number property: opacity
+    let mut ctx = Context::new();
+    let a = ctx.create("box").unwrap();
+    ctx.set(a, "opacity", "calc(sin(30deg))").unwrap();
+    assert!(close(style::compute(&ctx, a, &style::TextStyle::ROOT).paint.opacity, 0.5));
+    // `lh`: the node's line height, after its own font size and line height
+    ctx.set(a, "font-size", "20px").unwrap();
+    ctx.set(a, "line-height", "1.5").unwrap();
+    ctx.set(a, "width", "2lh").unwrap();
+    ctx.set(a, "height", "2cap").unwrap();
+    let cs = style::compute(&ctx, a, &style::TextStyle::ROOT);
+    assert_eq!(cs.layout.size.width, rf_layout::Dimension::Px(60.0));
+    assert_eq!(cs.layout.size.height, rf_layout::Dimension::Px(28.0));
+    // `line-height: 2lh` is twice the parent's line height
+    ctx.set(a, "line-height", "2lh").unwrap();
+    let cs = style::compute(&ctx, a, &style::TextStyle::ROOT);
+    let parent = style::TextStyle::ROOT.font_size * style::TextStyle::ROOT.line_height;
+    assert!(close(cs.text.line_height * cs.text.font_size, 2.0 * parent));
+}

@@ -112,7 +112,7 @@ impl Ui {
         {
             let tables = self.frame.names(&self.ctx);
         let (types, names) = (&tables.types, &tables.atoms);
-            let env = ElEnv { type_names: types, atom_names: names, states: &self.input.states, containers: &self.frame.containers, generated: base, starting: rf_core::NodeId::NULL };
+            let env = ElEnv { type_names: types, atom_names: names, states: &self.input.states, containers: &self.frame.containers, vars: &self.frame.vars, generated: base, starting: rf_core::NodeId::NULL };
             let registry = self.ctx.registry();
             let is = |ty: TypeId, base: Atom| registry.find(base).is_some_and(|b| registry.is_a(ty, b));
             let no_vars = rf_markup::Vars::new();

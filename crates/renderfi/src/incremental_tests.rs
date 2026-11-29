@@ -117,8 +117,8 @@ const PROPS: &[(&str, &[&str])] = &[
     ("container-type", &["normal", "inline-size", "size"]),
     ("contain", &["none", "size", "inline-size", "layout", "paint", "strict", "content", "layout paint"]),
     ("pointer-events", &["auto", "none"]),
-    ("width", &["auto", "30", "120", "50%", "8em", "20vw", "min(50%, 12em)", "min-content", "max-content", "fit-content"]),
-    ("height", &["auto", "20", "75", "3rem", "clamp(20px, 10vh, 5em)", "max-content"]),
+    ("width", &["auto", "30", "120", "50%", "8em", "20vw", "min(50%, 12em)", "min-content", "max-content", "fit-content", "round(40%, 9px)", "10dvw", "calc(sin(30deg) * 80px)", "3lh"]),
+    ("height", &["auto", "20", "75", "3rem", "clamp(20px, 10vh, 5em)", "max-content", "mod(77px, 25px)", "2rlh", "calc(env(safe-area-inset-top) + 9px)"]),
     ("align-items", &["stretch", "baseline", "center", "flex-start"]),
     ("align-self", &["auto", "baseline", "flex-end"]),
     ("flex-wrap", &["nowrap", "wrap", "wrap-reverse"]),
@@ -282,6 +282,9 @@ pub(crate) enum Op {
     Size(f32, f32),
     Pointer(f32, f32),
     Leave,
+    /// New `env()` values: every safe area inset, and the title bar area
+    /// (`Some`: its height).
+    Env(f32, Option<f32>),
 }
 
 /// A random change for the tree of `ui`. [`apply`] gives the id of a new
@@ -384,6 +387,7 @@ pub(crate) fn apply(op: &Op, ui: &mut Ui, size: &mut (f32, f32), mut ids: Option
         Op::Size(w, h) => *size = (*w, *h),
         Op::Pointer(x, y) => drop(ui.input(Input::PointerMove { x: *x, y: *y })),
         Op::Leave => drop(ui.input(Input::PointerLeave)),
+        Op::Env(inset, bar) => ui.set_css_env(CssEnv { safe_area: [*inset; 4], titlebar_area: bar.map(|h| [10.0, 0.0, 200.0, h]) }),
     }
     None
 }

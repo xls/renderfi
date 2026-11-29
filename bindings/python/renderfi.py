@@ -116,6 +116,7 @@ RF_STRUCTURE_TYPE_UNDO_STATE = 38
 RF_STRUCTURE_TYPE_GRID_EVENT = 39
 RF_STRUCTURE_TYPE_GRID_COLUMN = 40
 RF_STRUCTURE_TYPE_PROPERTY_VALUE = 41
+RF_STRUCTURE_TYPE_CSS_ENV_INFO = 42
 RF_STRUCTURE_TYPE_NODE_CREATE_INFO = 42
 RF_STRUCTURE_TYPE_TOOLS_INFO = 43
 RF_STRUCTURE_TYPE_FETCH_INFO = 44
@@ -307,6 +308,16 @@ RF_LENGTH_UNIT_EXPR = 12
 RF_LENGTH_UNIT_MIN_CONTENT = 13
 RF_LENGTH_UNIT_MAX_CONTENT = 14
 RF_LENGTH_UNIT_FIT_CONTENT = 15
+RF_LENGTH_UNIT_CQW = 16
+RF_LENGTH_UNIT_CQH = 17
+RF_LENGTH_UNIT_CQI = 18
+RF_LENGTH_UNIT_CQB = 19
+RF_LENGTH_UNIT_CQMIN = 20
+RF_LENGTH_UNIT_CQMAX = 21
+RF_LENGTH_UNIT_LH = 22
+RF_LENGTH_UNIT_RLH = 23
+RF_LENGTH_UNIT_CAP = 24
+RF_LENGTH_UNIT_IC = 25
 
 RfSubpixelOrder = ctypes.c_int32
 RF_SUBPIXEL_ORDER_UNKNOWN = 0
@@ -463,6 +474,21 @@ class RfScrollToInfo(_Struct):
         ("behavior", RfScrollBehavior),
     ]
     _stype_ = RF_STRUCTURE_TYPE_SCROLL_TO_INFO
+
+
+class RfCssEnvInfo(_Struct):
+    """What CSS env() reads (rfSetCssEnv): the safe area of a screen with a notch or round corners, and the title bar area of a window whose content goes under the title bar. Zero it, set sType, then what the platform reports."""
+    _fields_ = [
+        ("sType", RfStructureType),
+        ("pNext", ctypes.c_void_p),
+        ("safeAreaInsetTop", ctypes.c_float),
+        ("safeAreaInsetRight", ctypes.c_float),
+        ("safeAreaInsetBottom", ctypes.c_float),
+        ("safeAreaInsetLeft", ctypes.c_float),
+        ("hasTitlebarArea", RfBool32),
+        ("titlebarArea", RfRect),
+    ]
+    _stype_ = RF_STRUCTURE_TYPE_CSS_ENV_INFO
 
 
 class RfAction(_Struct):
@@ -3043,6 +3069,7 @@ _SIGNATURES = {
     "rfGetMode": (RfResult, [RfContext, ctypes.POINTER(RfMode)]),
     "rfSetMode": (RfResult, [RfContext, RfMode]),
     "rfSetPreferredColorScheme": (RfResult, [RfContext, RfPreferredColorScheme]),
+    "rfSetCssEnv": (RfResult, [RfContext, ctypes.POINTER(RfCssEnvInfo)]),
     "rfSetSubpixelOrder": (RfResult, [RfContext, RfSubpixelOrder]),
     "rfSetTextContrast": (RfResult, [RfContext, ctypes.c_float]),
     "rfSetClipboardKeys": (RfResult, [RfContext, RfBool32]),

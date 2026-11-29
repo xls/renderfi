@@ -116,7 +116,7 @@ pub use gesture::{Axis, Pan, PanStep, PinchPhase};
 pub use motion::{MotionChannel, MotionInfo, MotionKind};
 pub use scroll::{ScrollAlign, ScrollBehavior, ScrollConfig, ScrollIntoView, ScrollOptions, ScrollPhase, ScrollSource};
 pub use rf_core::{
-    Atom, Color, Context, Error, EventDesc, EventInfo, IntoAtom, Kind, Length, LengthUnit, Node, NodeId, Op, OpError, PropDesc, PropertyInfo, Registry, Remote,
+    Atom, Color, Context, CssEnv, Error, EventDesc, EventInfo, IntoAtom, Kind, Length, LengthUnit, Node, NodeId, Op, OpError, PropDesc, PropertyInfo, Registry, Remote,
     Transaction, TypeDesc, TypeId, TypeInfo, Value, atoms, flags, style,
 };
 pub use rf_markup::Diagnostic;
@@ -828,6 +828,8 @@ impl Ui {
             contrast: self.look.contrast,
             hover: self.look.hover,
             pointer: self.look.pointer,
+            // (1 until a renderer or the window sets the scale)
+            resolution: if self.frame.pixel_scale > 0.0 { self.frame.pixel_scale } else { 1.0 },
         }
     }
 
@@ -1485,7 +1487,23 @@ impl Ui {
         if scale > 0.0 && scale != self.frame.pixel_scale {
             self.frame.pixel_scale = scale;
             self.frame.invalidate_paint();
+            // `@media (min-resolution: 2dppx)`: decided when the index is
+            // made, so a new index (only when a sheet asks)
+            if self.sheets.iter().any(|(_, s)| s.rules.iter().any(|r| r.media.as_ref().is_some_and(rf_markup::Media::reads_resolution))) {
+                self.rebuild_style_index();
+            }
         }
+    }
+
+    /// Set what CSS `env()` reads: the safe area insets of a screen with a
+    /// notch or round corners (`env(safe-area-inset-top)` ...) and the
+    /// title bar area of a window whose content goes under the title bar
+    /// (`env(titlebar-area-x)` ...). All 0 and no title bar area by
+    /// default (a desktop window). rf-app sets it from the platform. Only
+    /// the nodes whose styles read `env()` are styled again. (The C API
+    /// calls it `rfSetCssEnv`.)
+    pub fn set_css_env(&mut self, env: CssEnv) {
+        self.frame.set_css_env(env);
     }
 
     /// How the color stripes of the screen's pixels are laid out; `None`
@@ -1643,6 +1661,8 @@ mod space3d_tests;
 mod single_transform_tests;
 #[cfg(test)]
 mod object_fit_tests;
+#[cfg(test)]
+mod values_tests;
 #[cfg(test)]
 mod kept_tests;
 mod exit;

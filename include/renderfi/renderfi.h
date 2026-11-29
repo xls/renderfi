@@ -144,6 +144,7 @@ typedef enum RfStructureType {
     RF_STRUCTURE_TYPE_GRID_EVENT = 39,
     RF_STRUCTURE_TYPE_GRID_COLUMN = 40,
     RF_STRUCTURE_TYPE_PROPERTY_VALUE = 41,
+    RF_STRUCTURE_TYPE_CSS_ENV_INFO = 42,
     RF_STRUCTURE_TYPE_NODE_CREATE_INFO = 42,
     RF_STRUCTURE_TYPE_TOOLS_INFO = 43,
     RF_STRUCTURE_TYPE_FETCH_INFO = 44,
@@ -366,6 +367,16 @@ typedef enum RfLengthUnit {
     RF_LENGTH_UNIT_MIN_CONTENT = 13, /* min-content: the smallest size the content can take (number ignored). */
     RF_LENGTH_UNIT_MAX_CONTENT = 14, /* max-content: the size of the content without wrapping (number ignored). */
     RF_LENGTH_UNIT_FIT_CONTENT = 15, /* fit-content: the content's size, within the space offered (number ignored). */
+    RF_LENGTH_UNIT_CQW = 16, /* Percent of the nearest container's width. */
+    RF_LENGTH_UNIT_CQH = 17, /* Percent of the nearest container's height. */
+    RF_LENGTH_UNIT_CQI = 18, /* Percent of the nearest container's inline size (its width). */
+    RF_LENGTH_UNIT_CQB = 19, /* Percent of the nearest container's block size (its height). */
+    RF_LENGTH_UNIT_CQMIN = 20, /* Percent of the smaller side of the nearest container. */
+    RF_LENGTH_UNIT_CQMAX = 21, /* Percent of the larger side of the nearest container. */
+    RF_LENGTH_UNIT_LH = 22, /* Times the node's line height. */
+    RF_LENGTH_UNIT_RLH = 23, /* Times the root node's line height. */
+    RF_LENGTH_UNIT_CAP = 24, /* The height of a capital letter (taken as 0.7 em). */
+    RF_LENGTH_UNIT_IC = 25, /* The width of a CJK ideograph (taken as one em). */
     RF_LENGTH_UNIT_MAX_ENUM = 0x7FFFFFFF
 } RfLengthUnit;
 
@@ -528,6 +539,18 @@ typedef struct RfScrollToInfo {
     RfBool32 setY;
     RfScrollBehavior behavior;
 } RfScrollToInfo;
+
+/* What CSS env() reads (rfSetCssEnv): the safe area of a screen with a notch or round corners, and the title bar area of a window whose content goes under the title bar. Zero it, set sType, then what the platform reports. */
+typedef struct RfCssEnvInfo {
+    RfStructureType sType;
+    const void* pNext;
+    float safeAreaInsetTop; /* env(safe-area-inset-top) in logical pixels. */
+    float safeAreaInsetRight;
+    float safeAreaInsetBottom;
+    float safeAreaInsetLeft;
+    RfBool32 hasTitlebarArea; /* True when the window shows a title bar over its content: then titlebarArea is env(titlebar-area-x, -y, -width, -height). Else env() gives its fallback. */
+    RfRect titlebarArea;
+} RfCssEnvInfo;
 
 /* Something the user did that the app may act on (see the on-* properties). */
 typedef struct RfAction {
@@ -2987,6 +3010,7 @@ typedef RfResult (RF_CALL *PFN_rfSetDebugOverlay)(RfContext context, RfBool32 en
 typedef RfResult (RF_CALL *PFN_rfGetMode)(RfContext context, RfMode* pMode);
 typedef RfResult (RF_CALL *PFN_rfSetMode)(RfContext context, RfMode mode);
 typedef RfResult (RF_CALL *PFN_rfSetPreferredColorScheme)(RfContext context, RfPreferredColorScheme scheme);
+typedef RfResult (RF_CALL *PFN_rfSetCssEnv)(RfContext context, const RfCssEnvInfo* pInfo);
 typedef RfResult (RF_CALL *PFN_rfSetSubpixelOrder)(RfContext context, RfSubpixelOrder order);
 typedef RfResult (RF_CALL *PFN_rfSetTextContrast)(RfContext context, float contrast);
 typedef RfResult (RF_CALL *PFN_rfSetClipboardKeys)(RfContext context, RfBool32 enabled);
@@ -3854,6 +3878,9 @@ RF_API RfResult RF_CALL rfSetMode(RfContext context, RfMode mode);
 
 /* Choose the color scheme of '@media (prefers-color-scheme: ...)' rules: light or dark whatever the system says, or the system's again. The rules follow at once. (rfSetSkinScheme picks the side of a widget skin.) [thread: owner] */
 RF_API RfResult RF_CALL rfSetPreferredColorScheme(RfContext context, RfPreferredColorScheme scheme);
+
+/* Set what CSS env() reads: the safe area insets and the title bar area. Only the nodes whose styles use env() are styled again. The window layer of the host calls it when the platform reports a change; it is all 0 on a desktop window. [thread: owner] */
+RF_API RfResult RF_CALL rfSetCssEnv(RfContext context, const RfCssEnvInfo* pInfo);
 
 /* Tell the UI how the screen's color stripes are laid out. With a known order, font-smooth: auto draws LCD (subpixel) text. The window layer of the host knows it (Wayland wl_output.subpixel, X11 Xft.rgba). [thread: owner] */
 RF_API RfResult RF_CALL rfSetSubpixelOrder(RfContext context, RfSubpixelOrder order);

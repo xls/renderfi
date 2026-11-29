@@ -487,7 +487,7 @@ unsafe fn str_arg<'a>(p: *const c_char, len: usize) -> Option<&'a str> {
 }
 
 /// The length units after `calc`, with their C values (in the order of the C enum).
-const RELATIVE_UNITS: [(LengthUnit, RfLengthUnit); 12] = [
+const RELATIVE_UNITS: [(LengthUnit, RfLengthUnit); 22] = [
     (LengthUnit::Em, RF_LENGTH_UNIT_EM),
     (LengthUnit::Rem, RF_LENGTH_UNIT_REM),
     (LengthUnit::Vw, RF_LENGTH_UNIT_VW),
@@ -500,6 +500,16 @@ const RELATIVE_UNITS: [(LengthUnit, RfLengthUnit); 12] = [
     (LengthUnit::MinContent, RF_LENGTH_UNIT_MIN_CONTENT),
     (LengthUnit::MaxContent, RF_LENGTH_UNIT_MAX_CONTENT),
     (LengthUnit::FitContent, RF_LENGTH_UNIT_FIT_CONTENT),
+    (LengthUnit::Cqw, RF_LENGTH_UNIT_CQW),
+    (LengthUnit::Cqh, RF_LENGTH_UNIT_CQH),
+    (LengthUnit::Cqi, RF_LENGTH_UNIT_CQI),
+    (LengthUnit::Cqb, RF_LENGTH_UNIT_CQB),
+    (LengthUnit::Cqmin, RF_LENGTH_UNIT_CQMIN),
+    (LengthUnit::Cqmax, RF_LENGTH_UNIT_CQMAX),
+    (LengthUnit::Lh, RF_LENGTH_UNIT_LH),
+    (LengthUnit::Rlh, RF_LENGTH_UNIT_RLH),
+    (LengthUnit::Cap, RF_LENGTH_UNIT_CAP),
+    (LengthUnit::Ic, RF_LENGTH_UNIT_IC),
 ];
 
 fn value_from_c(v: &RfValue) -> Option<Value> {
@@ -515,7 +525,7 @@ fn value_from_c(v: &RfValue) -> Option<Value> {
             RF_LENGTH_UNIT_PERCENT => Length::percent(v.number[0] as f32),
             RF_LENGTH_UNIT_AUTO => Length::AUTO,
             RF_LENGTH_UNIT_CALC => Length::calc(v.number[0] as f32, v.number[1] as f32),
-            unit @ RF_LENGTH_UNIT_EM..=RF_LENGTH_UNIT_FIT_CONTENT => Length { value: v.number[0] as f32, unit: RELATIVE_UNITS[(unit - RF_LENGTH_UNIT_EM) as usize].0, offset: 0.0 },
+            unit @ RF_LENGTH_UNIT_EM..=RF_LENGTH_UNIT_IC => Length { value: v.number[0] as f32, unit: RELATIVE_UNITS[(unit - RF_LENGTH_UNIT_EM) as usize].0, offset: 0.0 },
             _ => return None,
         }),
         RF_VALUE_TYPE_EDGES => Value::Edges([v.number[0] as f32, v.number[1] as f32, v.number[2] as f32, v.number[3] as f32]),
@@ -2358,6 +2368,28 @@ pub unsafe extern "C" fn rfSetPreferredColorScheme(context: RfContext, scheme: R
 /// The mode of an `RfMode` value. `None`: not one of the three.
 fn mode_from_c(mode: RfMode) -> Option<renderfi::Mode> {
     [renderfi::Mode::Release, renderfi::Mode::Debug, renderfi::Mode::Editor].into_iter().find(|m| *m as RfMode == mode)
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfSetCssEnv(context: RfContext, pInfo: *const RfCssEnvInfo) -> RfResult {
+    guard(|| {
+        let (_, ui) = match unsafe { owner_ui(context) } {
+            Ok(v) => v,
+            Err(r) => return r,
+        };
+        let Some(info) = (unsafe { pInfo.as_ref() }) else { return crate::null_arg("pInfo") };
+        if info.sType != RF_STRUCTURE_TYPE_CSS_ENV_INFO {
+            return fail(RF_ERROR_INVALID_ARGUMENT, "rfSetCssEnv: RfCssEnvInfo.sType must be RF_STRUCTURE_TYPE_CSS_ENV_INFO");
+        }
+        let safe_area = [info.safeAreaInsetTop, info.safeAreaInsetRight, info.safeAreaInsetBottom, info.safeAreaInsetLeft];
+        let r = &info.titlebarArea;
+        let titlebar = [r.x, r.y, r.width, r.height];
+        if !safe_area.iter().chain(&titlebar).all(|v| v.is_finite()) {
+            return fail(RF_ERROR_INVALID_ARGUMENT, "rfSetCssEnv: the insets and the title bar area must be finite numbers");
+        }
+        ui.set_css_env(renderfi::CssEnv { safe_area, titlebar_area: (info.hasTitlebarArea != 0).then_some(titlebar) });
+        RF_SUCCESS
+    })
 }
 
 #[unsafe(no_mangle)]
