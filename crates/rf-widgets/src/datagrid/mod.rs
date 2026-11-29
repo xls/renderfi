@@ -122,7 +122,7 @@ pub(crate) fn register(ui: &mut Ui) -> Result<TypeId, Error> {
         s("on-toggle"),
     ];
     // the grid places its children (template cells, the editor) and cuts them at its edges
-    let defaults = [("focusable", Value::Bool(true)), ("role", Value::from("group")), ("label", Value::from("Data grid")), ("overflow", Value::from("hidden"))];
+    let defaults = [("focusable", Value::Bool(true)), ("role", Value::from("group")), ("label", Value::from("Data grid")), ("label-key", Value::from("rf.data-grid")), ("overflow", Value::from("hidden"))];
     let ty = ui.register_native("data-grid", "box", props, &defaults, |cx| Box::new(DataGrid::new(cx)))?;
     let p = |name: &str, kind: Kind, default: Value, doc: &str| crate::tree::prop(name, kind, default, doc);
     let template = crate::tree::add_type(

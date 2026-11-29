@@ -51,11 +51,12 @@
 //! the whole target.
 
 use super::boxes::{BOX_SIDE_COLORS, KIND_BOX, KIND_BOX_SHADOW};
+use super::line::{KIND_LINE, line_margin};
 use super::target::KIND_TARGET;
 use super::atlas::Pool;
 use super::{Batch, Builder, Clip, Effect, Instance, KIND_BLUR, KIND_COLOR, KIND_LAYER, KIND_LCD, KIND_LOCAL, KIND_MASK, NO_PAGE, NOTHING, PageRef, PipelineKind, Space, as_bytes, device_box, grown};
 use crate::DisplayList;
-use crate::damage::{PixelRect, add_rect, separate};
+use crate::damage::{PixelRect, add_rect, add_rects, separate};
 use rf_text::FontCollection;
 use rf_util::FastMap;
 use std::sync::Arc;
@@ -371,6 +372,8 @@ fn same_instance(a: &Instance, a_clips: &[Clip], b: &Instance, b_clips: &[Clip])
 fn touched(i: &Instance, clips: &[Clip]) -> PixelRect {
     let Some(clip) = clips.get(i.clip as usize) else { return PixelRect::EMPTY };
     let (r, m) = if i.kind & KIND_LOCAL == 0 && clip.transformed == 0.0 { (i.rect, MARGIN) } else { (device_box(&i.rect, clip), LOCAL_MARGIN) };
+    // a line piece draws around the box of its center line
+    let m = if i.kind == KIND_LINE { m + line_margin(i) } else { m };
     let b = clip.bounds;
     let (x0, y0, x1, y1) = ((r[0] - m).max(b[0] - MARGIN), (r[1] - m).max(b[1] - MARGIN), (r[2] + m).min(b[2] + MARGIN), (r[3] + m).min(b[3] + MARGIN));
     if !(x0 < x1 && y0 < y1) {
@@ -756,7 +759,7 @@ impl Builder {
                 while x < y && misses < NEAR {
                     match (a..b.min(a + NEAR)).find(|&o| same(o, x)) {
                         Some(o) => {
-                            old[a..o].iter().for_each(|i| add_rect(rects, touched(i, old_clips)));
+                            add_rects(rects, old[a..o].iter().map(|i| touched(i, old_clips)));
                             (a, misses) = (o + 1, 0);
                         }
                         None => {
@@ -766,8 +769,8 @@ impl Builder {
                     }
                     x += 1;
                 }
-                old[a..b].iter().for_each(|i| add_rect(rects, touched(i, old_clips)));
-                new[x..y].iter().for_each(|i| add_rect(rects, touched(i, new_clips)));
+                add_rects(rects, old[a..b].iter().map(|i| touched(i, old_clips)));
+                add_rects(rects, new[x..y].iter().map(|i| touched(i, new_clips)));
             };
             let (mut a, mut x) = (0, 0);
             for piece in &keep.copied {

@@ -12,6 +12,8 @@
 //   GLSL (ui.vert)          HLSL (this file)
 //   premultiply             premultiply
 //   perspective_corner      perspective_corner
+//   line_offset             line_offset
+//   line_reach              line_reach
 //   main                    main
 //
 // The lines inside `#ifdef VULKAN_CHECK` are for
@@ -79,6 +81,7 @@ struct VsOut {
 
 static const uint KIND_RECT = 0u;
 static const uint KIND_LAYER = 6u; // an effect instance (and KIND_BLUR = 7): see ui.frag
+static const uint KIND_LINE = 10u; // a piece of a stroke: see rf-render/src/lines.rs
 static const uint KIND_LOCAL = 0x100u; // the instance is in local pixels
 static const uint KIND_TRANSFORMED = 0x200u; // the group has a transform (set here for the fragment shader)
 static const uint CLIP_SHIFT = 16u; // with a transform, the clip index sits above the kind
@@ -108,6 +111,23 @@ float4 perspective_corner(float2 local, float2 out_dir, Clip clip) {
     return float4(h / viewport * 2.0 - w, 0.0, w);
 }
 
+// An offset to a neighbor of a line piece, sent as a color (see
+// rf-render/src/lines.rs, `encode_offset`): x in G and B, y in A and R, in
+// 1/32 pixel, two's complement.
+float2 line_offset(float4 c) {
+    float4 b = floor(c * 255.0 + 0.5);
+    float x = b.g * 256.0 + b.b;
+    float y = b.a * 256.0 + b.r;
+    x = x >= 32768.0 ? x - 65536.0 : x;
+    y = y >= 32768.0 ? y - 65536.0 : y;
+    return float2(x, y) / 32.0;
+}
+
+// How far a line piece can draw from its center line (lines.rs, `reach`).
+float line_reach(float half_width, float limit, uint flags) {
+    return ((flags >> 4u) & 3u) == 1u ? half_width * max(limit, 1.0) : half_width;
+}
+
 VsOut main(VsIn input) {
     VsOut output;
     Clip clip = clips[input.in_clip_kind.x];
@@ -127,6 +147,30 @@ VsOut main(VsIn input) {
     output.v_texel = (kind & 0xFFu) >= KIND_LAYER ? int2(input.in_uv) : int2(input.in_uv) - int2(input.in_rect.xy);
 
     float2 corner = float2(int(input.vertex_index) & 1, int(input.vertex_index) >> 1);
+    if (kind == KIND_LINE) {
+        // A piece of a line: `in_rect` is the box of its center line, and
+        // flags 1 and 2 say which corners are its ends. The quad lies along
+        // the piece, as far out as it can draw, plus two pixels (the soft edge,
+        // and the corners of a bevel or miter seen from outside).
+        uint flags = input.in_uv.y;
+        bool ax = (flags & 1u) != 0u;
+        bool ay = (flags & 2u) != 0u;
+        float2 a = float2(ax ? input.in_rect.z : input.in_rect.x, ay ? input.in_rect.w : input.in_rect.y);
+        float2 b = float2(ax ? input.in_rect.x : input.in_rect.z, ay ? input.in_rect.y : input.in_rect.w);
+        // the neighbors: the point before `a` and the point after `b`
+        output.v_color1 = float4(a + line_offset(input.in_color1), b + line_offset(input.in_border));
+        float e = line_reach(input.in_shape.x, input.in_shape.y, flags) + 2.0;
+        float2 ab = b - a;
+        float len = length(ab);
+        float2 d = len > 0.0 ? ab / len : float2(1.0, 0.0);
+        float2 n = float2(-d.y, d.x);
+        float2 at = a + d * lerp(-e, len + e, corner.x) + n * lerp(-e, e, corner.y);
+        output.position = float4(at / viewport * 2.0 - 1.0, 0.0, 1.0);
+#ifndef VULKAN_CHECK
+        output.position.y = -output.position.y; // Direct3D's y points up
+#endif
+        return output;
+    }
     float2 pos;
     if ((kind & KIND_LOCAL) == 0u) {
         // A rectangle can cover part of a pixel whose center is outside it, so

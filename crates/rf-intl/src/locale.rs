@@ -210,6 +210,14 @@ impl Locale {
         TABLES[self.chain[0] as usize].tag
     }
 
+    /// The tags of the tables the locale reads, the most specific first;
+    /// `en` is the last (`de-AT`, `de`, `en`; `zh-TW`: `zh-Hant`, `en`).
+    /// Other data of the locale, like the words of a widget library, can
+    /// fall back the same way.
+    pub fn fallback_tags(&self) -> impl Iterator<Item = &'static str> + '_ {
+        self.chain.iter().map(|&t| TABLES[t as usize].tag)
+    }
+
     /// True for the languages written from right to left (Arabic, Hebrew, Persian, Urdu...).
     pub fn is_rtl(&self) -> bool {
         matches!(self.language.as_str(), "ar" | "he" | "fa" | "ur" | "ps" | "sd" | "ug" | "yi" | "dv" | "ckb")
@@ -313,5 +321,23 @@ mod tests {
         assert_eq!(Locale::new("ar-EG-u-nu-arab").numbering(), Some("arab"));
         assert_eq!(Locale::new("en-u-hc-h23").hour_cycle(), Some(HourCycle::H23));
         assert!(Locale::new("he").is_rtl());
+    }
+
+    #[test]
+    fn names_and_fallback_tags() {
+        use crate::Width;
+        let en = Locale::new("en");
+        assert_eq!((en.month_name(1, Width::Long, false), en.month_name(12, Width::Short, true)), ("January", "Dec"));
+        assert_eq!((en.day_name(1, Width::Long, false), en.day_name(7, Width::Short, false)), ("Monday", "Sun"));
+        assert_eq!((en.day_period(false, Width::Short), en.day_period(true, Width::Short)), ("AM", "PM"));
+        assert_eq!(Locale::new("xx").fallback_tags().collect::<Vec<_>>(), ["en"]);
+        #[cfg(feature = "locales")]
+        {
+            let ru = Locale::new("ru");
+            assert_eq!((ru.month_name(11, Width::Long, false), ru.month_name(11, Width::Long, true)), ("ноября", "ноябрь"));
+            assert_eq!(Locale::new("de").day_name(7, Width::Short, false), "So.");
+            assert_eq!(Locale::new("de-AT").fallback_tags().collect::<Vec<_>>(), ["de-AT", "de", "en"]);
+            assert_eq!(Locale::new("zh-TW").fallback_tags().collect::<Vec<_>>(), ["zh-Hant", "en"]);
+        }
     }
 }
