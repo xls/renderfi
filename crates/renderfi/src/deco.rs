@@ -370,13 +370,19 @@ pub(crate) fn paint(dl: &mut DisplayList, ps: &PaintStyle, d: &BoxDeco, args: &B
         // one command for fill and border
         dl.styled_box(StyledBox { rect: r, radii, fill: base, border });
     } else {
-        let color_box = bg_box(ps, args, d.color_clip);
-        let color_radii = inner_radii(&radii, &r, &color_box);
+        // the box the background is cut to: see `under_border`
+        let under = under_border(ps, &r, op);
+        let cut = |clip: BgBox| {
+            let area = bg_box(ps, args, clip);
+            let cut = under.filter(|_| clip != BgBox::Text && (area == r || area == padding_box(ps, &r))).unwrap_or(area);
+            (area, cut, inner_radii(&radii, &r, &cut))
+        };
+        let (_, color_box, color_radii) = cut(d.color_clip);
         clipped_to(dl, d.color_clip, args, |dl| dl.styled_box(StyledBox { rect: color_box, radii: color_radii, fill: base, border: [BorderSide::NONE; 4] }));
         for layer in d.layers.iter().rev() {
-            let (clip, origin) = (bg_box(ps, args, layer.clip), bg_box(ps, args, layer.origin));
-            let clip_radii = inner_radii(&radii, &r, &clip);
-            clipped_to(dl, layer.clip, args, |dl| paint_layer(dl, layer, &clip, &origin, &clip_radii, args));
+            let (area, clip, clip_radii) = cut(layer.clip);
+            let origin = bg_box(ps, args, layer.origin);
+            clipped_to(dl, layer.clip, args, |dl| paint_layer(dl, layer, &area, (&clip, &clip_radii), &origin, args));
         }
         inset_shadows(dl, ps, d, args);
         paint_border(dl, ps, r, radii, op);
@@ -394,6 +400,28 @@ pub(crate) fn gradient_ends(ps: &PaintStyle) -> Option<(u32, u32)> {
     }
     let clear = |c: u32, other: u32| if c >> 24 == 0 { other & 0x00FF_FFFF } else { c };
     Some((clear(ps.background, ps.gradient_to), clear(ps.gradient_to, ps.background)))
+}
+
+/// Where the background of the border box `r` is cut when the border hides
+/// what is under it (every side that shows is opaque and has no gaps): in
+/// the middle of the border. The background is drawn before the border, and
+/// on the pixels of the outer edge each covers only a part: the background
+/// would show through the border's soft edge as a fringe. A background cut
+/// at the inner edge (`background-clip: padding-box`) reaches the middle of
+/// the border too, so no gap shows between it and the border. Inside the
+/// inner edge nothing changes. (A box drawn with one command gets the same
+/// from the renderer: `border_over_fill` in `ui.frag`, `under_border` in
+/// rf-render's fatmap.rs.)
+fn under_border(ps: &PaintStyle, r: &Rect, op: f32) -> Option<Rect> {
+    let sides = ps.border_sides();
+    let hides = |&(w, color, line): &(f32, u32, Line)| {
+        w <= 0.0 || (with_opacity(color, op) >> 24 == 0xFF && matches!(line, Line::Solid | Line::Groove | Line::Ridge | Line::Inset | Line::Outset))
+    };
+    if sides.iter().all(|s| s.0 <= 0.0) || !sides.iter().all(hides) {
+        return None;
+    }
+    let h = sides.map(|s| s.0.max(0.0) * 0.5);
+    Some(Rect::new(r.x + h[3], r.y + h[0], (r.width - h[1] - h[3]).max(0.0), (r.height - h[0] - h[2]).max(0.0)))
 }
 
 /// The padding box of the border box `r`: inside the border.
@@ -441,18 +469,21 @@ pub(crate) fn paint_outline(dl: &mut DisplayList, ps: &PaintStyle, d: &BoxDeco, 
     dl.styled_box(StyledBox::outline(r, radii(ps, &r).clamped(r.width, r.height), o.width, o.offset, border_style(o.line), with_opacity(color, args.opacity)));
 }
 
-/// One background layer over the border box `r`; `inner` is the padding box.
-fn paint_layer(dl: &mut DisplayList, layer: &BgLayer, r: &Rect, inner: &Rect, radii: &Radii, args: &BoxArgs) {
+/// One background layer in its clip box `area` (a gradient that fills the
+/// box is laid out on it), cut to `cut` (a box and its corners); `inner` is
+/// the box `background-origin` names.
+fn paint_layer(dl: &mut DisplayList, layer: &BgLayer, area: &Rect, cut: (&Rect, &Radii), inner: &Rect, args: &BoxArgs) {
+    let (r, radii) = cut;
     let opacity = args.opacity * layer.opacity;
     if opacity <= 0.0 {
         return;
     }
     if layer.fills_box() {
-        if let Some(fill) = gradient_fill(&layer.image, r, opacity) {
+        if let Some(fill) = gradient_fill(&layer.image, area, opacity) {
             dl.styled_box(StyledBox { rect: *r, radii: *radii, fill, border: [BorderSide::NONE; 4] });
-        } else if let Some(picture) = conic_picture(&layer.image, r.width, r.height) {
+        } else if let Some(picture) = conic_picture(&layer.image, area.width, area.height) {
             let layered = dl.push_clip_radii(*r, radii);
-            dl.image_with_opacity(*r, picture, opacity);
+            dl.image_with_opacity(*area, picture, opacity);
             dl.pop_clip_radii(layered);
         }
         return;

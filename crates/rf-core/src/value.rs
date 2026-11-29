@@ -365,6 +365,15 @@ mod tests {
         assert_eq!(Length::parse("calc(10px * 10px)"), None, "px * px is not a length");
         assert_eq!(Length::parse("calc(10px / 0)"), None);
         assert_eq!(Length::parse("calc(50% - 4px").map(|l| l.unit), None);
+        // outside a function a value is one term: a slash separates values
+        // (`border-radius: 30 / 12`), it never divides
+        assert_eq!(Length::parse("30 / 12"), None);
+        assert_eq!(Length::parse("30px / 12px"), None);
+        assert_eq!(Length::parse("10px + 2px"), None);
+        assert_eq!(Length::parse("2 * 1em"), None);
+        assert_eq!(Length::parse("(10px)"), None);
+        assert_eq!(Length::parse("calc(30px / 12)"), Some(Length::px(2.5)));
+        assert_eq!(Length::parse("-2em"), Some(Length { value: -2.0, unit: LengthUnit::Em, offset: 0.0 }));
         assert_eq!(Length::calc(100.0, -24.0).to_string(), "calc(100% - 24px)");
         assert_eq!(Length::parse(&Length::calc(50.0, 3.0).to_string()), Some(Length::calc(50.0, 3.0)));
         assert_eq!(parse_edges("4 8"), Some([4.0, 8.0, 4.0, 8.0]));
