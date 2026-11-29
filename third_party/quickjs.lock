@@ -1,0 +1,13 @@
+# The QuickJS version the example script host for JavaScript and TypeScript
+# (examples/quickjs) builds with. Nothing in renderfi itself uses it.
+# scripts/bootstrap_quickjs.sh downloads the amalgamated sources of the
+# quickjs-ng release (one C file and two headers), checks the SHA-256 and
+# unpacks them into third_party/quickjs (git-ignored). To update, change the
+# three lines and run the script again.
+# License: MIT (QuickJS, Copyright (c) 2017-2024 Fabrice Bellard and Charlie
+# Gordon; quickjs-ng, Copyright (c) 2023-2026 Ben Noordhuis, Saúl Ibarra
+# Corretgé and others); the text is at the top of each part of
+# quickjs-amalgam.c.
+url = https://github.com/quickjs-ng/quickjs/releases/download/v0.18.0/quickjs-amalgam.zip
+version = 0.18.0
+sha256 = 6c05066a6b62b483e2ba0f83d7a16688c6958182b214bfd693529434cef84a9e

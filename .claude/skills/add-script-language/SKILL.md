@@ -10,7 +10,7 @@ renderfi has no script language inside. A language is added from outside, in two
 1. **A binding emitter** in `crates/rf-gen`. It reads the spec and writes the glue for the language. Nothing is written per function. This part is the skill `add-language-binding`.
 2. **A host.** A program or a library that embeds the language, compiles the generated glue and loads scripts. No core crate depends on it.
 
-The model is AngelScript: the emitter `crates/rf-gen/src/emit_angelscript.rs`, the glue in `bindings/angelscript`, the host `examples/angelscript/host.cpp` and the scripts in `examples/angelscript/scripts`. Read [scripting.md](../../../docs/guide/scripting.md) and the plan `docs/scripting.md` first.
+There are two hosts made this way. AngelScript (a static language): the emitter `crates/rf-gen/src/emit_angelscript.rs`, the glue in `bindings/angelscript`, the host `examples/angelscript/host.cpp` and the scripts in `examples/angelscript/scripts`. JavaScript and TypeScript on QuickJS (a dynamic language): the emitter `crates/rf-gen/src/emit_quickjs.rs`, the glue and `renderfi.d.ts` in `bindings/quickjs`, the host `examples/quickjs/host.cpp` with its type stripper `tsparse.cpp` and its completion `completion.cpp`. Read [scripting.md](../../../docs/guide/scripting.md), [typescript.md](../../../docs/guide/typescript.md) and the plan `docs/scripting.md` first.
 
 ## What is on master, and what is coming
 
@@ -25,7 +25,8 @@ The model is AngelScript: the emitter `crates/rf-gen/src/emit_angelscript.rs`, t
 | native plugins in the host (`rf_as_host --plugins DIR`): their functions bound from the registry (`rfEnumerateFunctions`) with one generic trampoline, kept over a hot reload of the plugin (the skill `write-a-plugin`) | on master |
 | editor help from the host: completion, hover and signature help in the code editor (`rfCodeEditorAttachScript`) and in VS Code (`rfRunLanguageServer`); help to write native widgets; the checklist of native widgets on script widgets (`rfCheckNativeWidgets`) | on master |
 | compile stages: `compile` apart from `load`, a cache of artifacts (memory, a folder, the assets), builds ahead of time (`rfCompileScripts`, `rf-bundle pack --compile-scripts`), `<script defer>` and `<script async>` | on master |
-| a Lua host, then QuickJS: to show that scripting does not depend on one language | planned (`docs/ROADMAP.md`, part 5) |
+| QuickJS: JavaScript and TypeScript, with declarations for editors, type stripping, ES modules, Promises and fetch | on master (`examples/quickjs`) |
+| a second small language | planned (`docs/ROADMAP.md`, part 5) |
 
 A new host registers for its MIME type and gets the sections of that type; see [scripting.md](../../../docs/guide/scripting.md) for the host interface and the section rules. Sandboxed documents run no script unless their policy lists the type.
 
@@ -112,6 +113,39 @@ sections of an asset folder for `rf-bundle pack --compile-scripts`.
 - [ ] If the language compiles (C# to IL, TypeScript to JavaScript, Lua to bytecode): `compile`, `free`, `version`, and bytes that `RF_SCRIPT_COMPILE_CACHED` loads again. A build must not run script code.
 - [ ] `--language-server` (`rfRunLanguageServer`) and `--compile-scripts` (`rfCompileScripts`) in the host program.
 - [ ] A headless test like `rf_as_host --test`, run from a Rust test.
+- [ ] For a dynamic language: declarations of the API for editors (like `renderfi.d.ts`), checked by the language's own checker.
+- [ ] A benchmark next to `rf_qjs_host --bench`, `rf_as_host --bench` and `cargo run --release -p renderfi --example script_cost`.
+
+## Lessons of the QuickJS host
+
+What a second, dynamic language taught, for the next host:
+
+- **Share the rules, not the code per function.** The QuickJS emitter
+  takes `SKIP` and `ruled_out` from the AngelScript emitter, so both
+  bindings leave out the same functions for the same reasons.
+- **A dynamic language needs declarations for its editor.** QuickJS keeps no
+  types, so the emitter also writes a declaration file (`renderfi.d.ts`)
+  with the docs of the spec. The host's completion reads it with the same
+  parser that strips the types, and it type-checks with `tsc` (try it when
+  you change the emitter).
+- **Plain values beat wrapper types.** Enums as strings (`"harbor"`), structs
+  as plain objects, `RfValue` as a plain value, several outs as an object:
+  a script reads like web code, and the glue checks every value.
+- **Keep lines, and you need no source map.** A transform that writes
+  spaces where it erases keeps every line and column. Refuse what needs
+  code of its own, with its line, instead of writing that code.
+- **Build in a runtime of its own.** A compile on a worker thread must not
+  touch the runtime that runs scripts: a QuickJS build makes a runtime for
+  itself, and gives empty modules for the imports (it loads them while it
+  compiles). Bytecode moves between runtimes.
+- **Run jobs only where the host is in charge.** Promise reactions must not
+  run inside a callback of the library (rfUpdate, painting): the host runs
+  them after its own calls into script and once per frame.
+- **State over a reload needs names.** A module hides its variables, so the
+  host appends two functions that read and write the top-level names; the
+  stripper's parse gives the names.
+- **Web APIs on the bindings.** `fetch` and `AbortController` are a page of
+  JavaScript on `ui.net.fetch` and the cancel groups, not C code.
 
 ## Hot reload
 
@@ -128,6 +162,13 @@ So `load()` must find its nodes first (`getNodeById`) and make them only when th
 scripts/build_angelscript_example.sh             # the C library, AngelScript, the host, then the headless test
 scripts/build_angelscript_example.sh --no-test   # only build out/angelscript/rf_as_host
 out/angelscript/rf_as_host --language-server     # completion for an editor, on stdin and stdout
+```
+
+The QuickJS host is built and tested the same way:
+
+```sh
+scripts/build_quickjs_example.sh                 # the C library, QuickJS, the host; then the headless test
+scripts/build_quickjs_example.sh --bench         # what a handler and a loop of JavaScript cost
 ```
 
 The script gets AngelScript with `scripts/bootstrap_angelscript.sh` (pinned in `third_party/angelscript.lock`, never in git). The test opens no window. Do not run the host with `--window` as an agent.

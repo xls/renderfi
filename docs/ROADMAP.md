@@ -138,7 +138,8 @@ a host outside the core.
 | Compile stages of script hosts: `compile` (any thread) apart from `load`, a cache of artifacts (memory, a folder, the assets), builds ahead of time (`rfCompileScripts`, `rf-bundle pack --compile-scripts`), `<script defer>` and `<script async>` with actions that wait; AngelScript bytecode as the artifact | done (Linux) |
 | AngelScript example host (`examples/angelscript`): plugins with owners, hot reload that keeps globals and widget state, script errors and build errors as diagnostics, a line-callback time limit; AngelScript fetched and pinned by `scripts/bootstrap_angelscript.sh` | done (Linux; macOS and Windows steps written, not tried) |
 | Example scripts: hello, a native widget class, an editor plugin, the start of a modeler (dock, outliner, 3D viewport, properties); a headless test | done |
-| A second small language, then QuickJS (JavaScript, TypeScript) as more emitters | planned |
+| QuickJS (JavaScript, TypeScript) as an emitter (`emit_quickjs.rs`: C++ glue and `renderfi.d.ts`) and an example host (`examples/quickjs`): sections and files as ES modules, type stripping that keeps the lines, the compile stage with bytecode in the cache, Promises once per frame, fetch with AbortController on cancel groups, completion from the declarations, a headless test and a benchmark | done (Linux; Windows script written, not tried) |
+| A second small language as one more emitter | planned |
 | Capability tags in the spec, checked by generated hosts; undo steps per owner | planned |
 
 | C API item for bindings and script hosts | Status |

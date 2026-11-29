@@ -319,13 +319,14 @@ fn app_ui() -> Ui {
     rf_math::register(&mut ui).unwrap();
     rf_nodegraph::install(&mut ui).unwrap();
     guide_native::register(&mut ui);
-    ui.register_script_host(&["text/angelscript"], std::sync::Arc::new(QuietScripts)).unwrap();
+    ui.register_script_host(&["text/angelscript", "text/typescript"], std::sync::Arc::new(QuietScripts)).unwrap();
     ui
 }
 
 /// A script host that takes every text and has no functions. The guide's
-/// markup with `<script type="text/angelscript">` loads with it; the code
-/// itself is run by the AngelScript example host (examples/angelscript).
+/// markup with `<script type="text/angelscript">` (or `text/typescript`)
+/// loads with it; the code itself is run by the example hosts
+/// (examples/angelscript, examples/quickjs).
 struct QuietScripts;
 
 impl renderfi::ScriptHost for QuietScripts {
@@ -597,7 +598,7 @@ fn code_in_the_guide_comes_from_the_examples() {
     for (file, text) in guide_files() {
         let mut fixes = Vec::new();
         for b in blocks(&text) {
-            if !matches!(b.lang.as_str(), "rust" | "c" | "cpp" | "python") {
+            if !matches!(b.lang.as_str(), "rust" | "c" | "cpp" | "python" | "typescript") {
                 continue;
             }
             count += 1;
@@ -830,7 +831,7 @@ fn the_skills_follow_the_rules_of_the_guide() {
             let at = format!("{file}:{}", b.open + 1);
             match b.lang.as_str() {
                 "html" | "css" => check_block(file, b, bs.get(i + 1), &mut vars, &mut fixes),
-                "rust" | "c" | "cpp" | "python" | "swift" | "jsx" | "angelscript" => {
+                "rust" | "c" | "cpp" | "python" | "swift" | "jsx" | "angelscript" | "typescript" => {
                     from_blocks += 1;
                     fixes.extend(from_fix(&at, b));
                 }

@@ -19,3 +19,7 @@ examples/swift/.build/
 # repository. Everything else in .claude is local (worktrees, settings, locks).
 /.claude/*
 !/.claude/skills/
+
+# QuickJS for examples/quickjs, from scripts/bootstrap_quickjs.sh
+# (pinned in third_party/quickjs.lock)
+/third_party/quickjs/
