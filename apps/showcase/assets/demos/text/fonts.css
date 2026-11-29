@@ -1,0 +1,15 @@
+/* A font of the app's assets. While it loads, text uses the next family
+   of the font-family list. TrueType, OpenType and WOFF files work. */
+@font-face { font-family: "Showcase Mono"; src: url(fonts/mono.ttf) format("truetype") }
+.t-fonts .cards { align-items: flex-start }
+.t-fonts .face { font-family: "Showcase Mono", sans-serif; font-size: 16 }
+.t-fonts .liga { font-size: 22 }
+.t-fonts .liga.off { font-variant-ligatures: none }
+.t-fonts .num { font-size: 18 }
+.t-fonts .tab .num { font-variant-numeric: tabular-nums; font-feature-settings: "tnum" }
+.t-fonts .vary { width: 280; font-size: 30; animation: t-fonts-vary 2.4s ease-in-out infinite alternate }
+@keyframes t-fonts-vary { from { font-weight: 100; font-variation-settings: "wght" 100 } to { font-weight: 900; font-variation-settings: "wght" 900 } }
+/* with reduced motion the weight stays */
+@media (prefers-reduced-motion: reduce) {
+  .t-fonts .vary { animation: none; font-weight: 700 }
+}

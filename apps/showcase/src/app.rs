@@ -123,6 +123,11 @@ impl rf_app::App for App {
                     let _ = rf_app::tools::with_profiler(ui, |p, ui| p.tool.toggle(ui));
                     win.force = true;
                 }
+                Effect::Inspector => {
+                    #[cfg(not(target_arch = "wasm32"))]
+                    let _ = rf_app::tools::with_inspector(ui, |i, ui| i.tool.tool.toggle(ui));
+                    win.force = true;
+                }
             }
         }
         if auto_close.is_some_and(|after| started.elapsed() >= after) {

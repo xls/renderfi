@@ -1,0 +1,17 @@
+<box class="demo a-access">
+  <text class="hint">A screen reader gets the accessibility tree: a role, a name, a value and a state for each part. renderfi makes it from the node types, the labels and the handlers. At the right is the tree of this form, as Ui::accessibility_tree gives it. Tab through the form: the tree follows the focus.</text>
+  <box class="row top">
+    <box class="a11y-form widget-card" role="group" label="Delivery">
+      <text class="label">Delivery</text>
+      <input class="try" label="Street" placeholder="Street"/>
+      <select label="Country" value="de">
+        <option value="de">Germany</option>
+        <option value="fr">France</option>
+      </select>
+      <checkbox checked>Leave it at the door</checkbox>
+      <slider label="Tip" value="10" max="20"/>
+      <button class="primary" on-click="a11y.read"><text>Read the tree again</text></button>
+    </box>
+    <text class="a11y-out"/>
+  </box>
+</box>

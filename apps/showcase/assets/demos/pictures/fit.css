@@ -1,0 +1,10 @@
+/* The picture is 160 x 100 pixels; the boxes change their size. */
+.p-fit .frame { flex-direction: column; gap: 6; width: 170; height: 130; padding: 6; border-radius: 8;
+                border-width: 1; border-color: var(--line); background-color: var(--panel);
+                animation: p-fit-size 3s ease-in-out infinite alternate }
+.p-fit image { flex-grow: 1; min-height: 0; border-radius: 4; background-color: var(--bg) }
+@keyframes p-fit-size { from { width: 120; height: 150 } to { width: 220; height: 100 } }
+/* with reduced motion the boxes keep one size */
+@media (prefers-reduced-motion: reduce) {
+  .p-fit .frame { animation: none }
+}

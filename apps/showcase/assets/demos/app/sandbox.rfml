@@ -1,0 +1,12 @@
+<box class="demo a-sandbox">
+  <text class="hint">Markup from a server, a user or a plugin is not trusted. The app loads it as a document into a box, with a policy. The document draws only inside the box, builds only built-in elements, reads no files of this computer, and only the actions that the policy lists reach the app. Change the page at the left and load it again.</text>
+  <box class="row top">
+    <box class="col">
+      <textarea class="sandbox-src"/>
+      <box class="row"><button class="try primary" on-click="sandbox.load"><text>Load it again</text></button></box>
+    </box>
+    <box class="sandbox"/>
+  </box>
+  <text class="said"/>
+  <text class="label">The policy: DocumentPolicy::untrusted().allow_action("page.hello", PayloadKind::None).badge("Not trusted")</text>
+</box>

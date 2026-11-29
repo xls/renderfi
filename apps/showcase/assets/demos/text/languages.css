@@ -1,0 +1,10 @@
+/* A translation has another length: the layout follows. Hebrew letters
+   come from the system's fonts (the bundled fonts have none). */
+.t-lang .top { align-items: flex-start }
+.t-lang .lang-card { width: 380 }
+.t-lang .rtl { width: 300 }
+.t-lang .title { font-size: 16; font-weight: bold }
+.t-lang .line { flex-direction: row; gap: 10; align-items: center }
+.t-lang .name { min-width: 80 }
+.t-lang .grow { flex-grow: 1 }
+.t-lang .muted { color: var(--muted) }

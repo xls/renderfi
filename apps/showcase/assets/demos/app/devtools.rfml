@@ -1,0 +1,14 @@
+<box class="demo a-tools">
+  <text class="hint">renderfi apps have developer tools, as a browser has. One line turns them on: rf_app::tools::install(ui). The showcase has them: open them with these keys, with the buttons here, or with the profiler button at the top.</text>
+  <box class="widget-card">
+    <box class="line"><text class="key">Ctrl+Shift+I</text><text>the inspector: the tree, the styles (change them live), and the Animations, Console and Lang tabs</text></box>
+    <box class="line"><text class="key">Ctrl+Shift+C</text><text>the inspector: pick an element with the mouse</text></box>
+    <box class="line"><text class="key">Ctrl+Shift+P</text><text>the profiler: frame times, zones and memory</text></box>
+    <box class="line"><text class="key">Ctrl+Shift+E</text><text>the layout editor: move and resize elements, and save the changes to the files</text></box>
+  </box>
+  <box class="row">
+    <button class="primary" on-click="app.inspector"><text>Show the inspector</text></button>
+    <button on-click="app.profiler"><text>Show the profiler</text></button>
+  </box>
+  <text class="hint">From a terminal, a script or an AI agent: rf-inspect talks to the running app over a local socket (rf-inspect list, then tree or styles). See docs/guide/inspecting.md. The web build has no developer tools.</text>
+</box>

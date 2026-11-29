@@ -1,0 +1,21 @@
+<box class="demo a-store">
+  <text class="hint">rf-store keeps records in a local database. Each list is a live query bound to a repeat: done = false at the left, done = true at the right. A write changes only the rows it touches: click a task and it moves to the other list.</text>
+  <box class="row">
+    <button class="try primary" on-click="store.add"><text>Add a task</text></button>
+    <button on-click="store.clear"><text>Delete the done tasks</text></button>
+  </box>
+  <box class="row top tasks">
+    <box class="list todo">
+      <text class="label">To do: done = false</text>
+      <repeat each={store_open} class="rows">
+        <box class="task" on-click={item.act}><box class="mark"/><text text={item.title}/></box>
+      </repeat>
+    </box>
+    <box class="list done">
+      <text class="label">Done: done = true</text>
+      <repeat each={store_done} class="rows">
+        <box class="task" on-click={item.act}><box class="mark"/><text text={item.title}/></box>
+      </repeat>
+    </box>
+  </box>
+</box>
