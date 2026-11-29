@@ -776,7 +776,8 @@ impl Showcase {
                 self.set_skin(ui, &name, scheme);
             }
             ("app.filter", "change") => {
-                self.filter = ui.get(a.node, "value").ok().and_then(|v| v.as_str().map(str::to_string)).unwrap_or_default();
+                // (a search-field keeps its typed text in `text`, like input)
+                self.filter = ui.get(a.node, "text").ok().and_then(|v| v.as_str().map(str::to_string)).unwrap_or_default();
                 self.show_list(ui);
                 // a shorter list starts at its top
                 if let Some(list) = ui.find("list") {

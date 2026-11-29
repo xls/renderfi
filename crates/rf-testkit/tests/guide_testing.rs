@@ -2,7 +2,7 @@
 //! (crates/renderfi/tests/guide.rs checks that they are the same).
 
 use renderfi::{Action, Ui};
-use rf_testkit::{Driver, Golden, TestApp, Tolerance, css, id, role, text};
+use rf_testkit::{Driver, Golden, TestApp, css, id, role, text};
 use std::path::PathBuf;
 
 // region: first
@@ -118,16 +118,13 @@ fn goldens() {
     let mut app = TestApp::markup(FORM, (400.0, 200.0));
     let (golden_dir, out_dir) = (out().join("golden"), out().join("out"));
     std::fs::create_dir_all(&golden_dir).unwrap();
-    app.screenshot().save(&golden_dir.join("form.png")).unwrap();
-    app.screenshot_of(&css("checkbox")).save(&golden_dir.join("agree.png")).unwrap();
-    app.screenshot().save(&golden_dir.join("form-exact.png")).unwrap();
+    std::fs::write(golden_dir.join("agree.hash"), format!("{:016x}\n", app.screenshot_of(&css("checkbox")).hash())).unwrap();
     std::fs::write(golden_dir.join("form-exact.txt"), app.ui.dump_tree()).unwrap();
     std::fs::write(golden_dir.join("form-exact.hash"), format!("{:016x}\n", app.screenshot().hash())).unwrap();
     // region: goldens
     let golden = Golden::new(golden_dir, out_dir); // stored files, and where failures go
-    app.expect_screenshot(&golden, "form", Tolerance::new(8, 20)); // form.png
-    app.expect_screenshot_of(&css("checkbox"), &golden, "agree", Tolerance::EXACT);
     app.expect_golden(&golden, "form-exact"); // form-exact.txt (the tree) and .hash (the pixels)
+    app.expect_golden_of(&css("checkbox"), &golden, "agree"); // agree.hash (the pixels of one element)
     // endregion
 }
 

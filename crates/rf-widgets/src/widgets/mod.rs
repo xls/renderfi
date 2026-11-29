@@ -62,6 +62,8 @@
 //! Every part also answers to `widget::part(name)`: `slider::part(thumb)`.
 //! A whole other look is a skin: see [`crate::skin`].
 
+#[cfg(feature = "code-editor")]
+mod code_find;
 #[cfg(feature = "pickers")]
 mod color_popup;
 mod composite;
@@ -69,6 +71,8 @@ mod edit_menu;
 mod field;
 mod lang;
 mod list;
+mod overlay;
+mod rich_doc;
 mod pack;
 mod parts;
 mod shared;
@@ -118,6 +122,8 @@ pub mod tree_view;
 #[path = "off/tree_view.rs"]
 mod tree_view;
 
+#[cfg(feature = "code-editor")]
+pub use code_find::{FindBarNodes, FindMode};
 pub use composite::{Composite, CompositeCx};
 pub use list::ListSpec;
 
@@ -509,6 +515,9 @@ pub(crate) fn register(ui: &mut Ui) -> Result<(), Error> {
     date_picker::register(ctx)?;
     time_picker::register(ctx)?;
     pack::register(ctx)?;
+    #[cfg(feature = "code-editor")]
+    code_find::register(ctx)?;
+    overlay::register(ctx)?;
     // markup keeps the children of a tree-template for the rows
     #[cfg(feature = "tree-view")]
     {
@@ -786,6 +795,11 @@ pub struct Widgets {
     pub(crate) pack: pack::State,
     /// The edit menu of text fields and code editors (edit_menu.rs).
     pub(crate) edit_menu: edit_menu::EditMenu,
+    /// The find bars of code editors (made at the first Ctrl+F).
+    #[cfg(feature = "code-editor")]
+    pub(crate) code_bars: Vec<code_find::FindBar>,
+    /// The popups of native widgets in the top layer (overlay.rs).
+    pub(crate) overlays: overlay::Overlays,
     /// The widgets in the tree, kept up to date from the changed nodes.
     known: Known,
     /// Who takes the tree's changes (`Context::take_changes`).
@@ -801,11 +815,13 @@ struct Known {
     widgets: Vec<(NodeId, WidgetKind)>,
     data_grids: Vec<NodeId>,
     carousels: Vec<NodeId>,
+    /// Native widgets with popups in the top layer (overlay.rs).
+    overlays: Vec<NodeId>,
 }
 
 impl Known {
     /// Note `id` (of type `ty`, widget `kind`) if it is one of them.
-    fn add(&mut self, id: NodeId, ty: TypeId, kind: Option<WidgetKind>, data_grid: Option<TypeId>, carousel: Option<TypeId>) {
+    fn add(&mut self, id: NodeId, ty: TypeId, kind: Option<WidgetKind>, data_grid: Option<TypeId>, carousel: Option<TypeId>, overlay: bool) {
         fn put<T>(list: &mut Vec<T>, id: NodeId, key: impl Fn(&T) -> NodeId, item: T) {
             // (by slot: a new node mostly goes at the end)
             match list.binary_search_by_key(&id.index(), |x| key(x).index()) {
@@ -822,12 +838,16 @@ impl Known {
         if Some(ty) == carousel {
             put(&mut self.carousels, id, |&n| n, id);
         }
+        if overlay {
+            put(&mut self.overlays, id, |&n| n, id);
+        }
     }
 
     fn retain(&mut self, alive: impl Fn(NodeId) -> bool) {
         self.widgets.retain(|w| alive(w.0));
         self.data_grids.retain(|&n| alive(n));
         self.carousels.retain(|&n| alive(n));
+        self.overlays.retain(|&n| alive(n));
     }
 }
 
@@ -890,11 +910,19 @@ impl Widgets {
             carousel_ty: crate::tree::type_id(ui, "carousel").ok(),
             pack: pack::State::default(),
             edit_menu: edit_menu::EditMenu::default(),
+            #[cfg(feature = "code-editor")]
+            code_bars: Vec::new(),
+            overlays: overlay::Overlays::default(),
             known: Known::default(),
             reader: next_reader(),
             seen_at: Vec::new(),
             round: 0,
         };
+        // the code editor's popups go into the top layer
+        #[cfg(feature = "code-editor")]
+        if let Ok(ty) = crate::tree::type_id(ui, "code-editor") {
+            w.overlays.sources.push((ty, crate::code::POPUPS));
+        }
         w.hook_parts(ui);
         w.sync_all(ui);
         Ok(w)
@@ -970,6 +998,16 @@ impl Widgets {
             return out;
         }
         match &event {
+            // the find bar of a code editor: Enter, Escape, F3, Alt+C...
+            #[cfg(feature = "code-editor")]
+            Input::Key { key, pressed: true, mods } if !self.code_bars.is_empty() && self.popup.is_none() && self.code_bar_key(ui, key, *mods) => {
+                return std::mem::take(&mut self.out);
+            }
+            // a press on a native widget's popup (a completion row): the
+            // widget keeps the focus
+            Input::PointerDown { x, y, button: renderfi::PointerButton::Primary, .. } if !self.overlays.shown.is_empty() && self.overlay_press(ui, *x, *y) => {
+                return std::mem::take(&mut self.out);
+            }
             // a press on the backdrop of a modal drawer closes it
             Input::PointerDown { x, y, .. } if self.drawer_backdrop_press(ui, *x, *y) => {
                 return std::mem::take(&mut self.out);
@@ -1036,6 +1074,11 @@ impl Widgets {
             _ => (false, None),
         };
         let actions = ui.input(event);
+        if let Some(owner) = self.overlays.refocus.take()
+            && ui.context().node(owner).is_some()
+        {
+            ui.focus(Some(owner));
+        }
         self.pack_seen(ui, &actions);
         let mut rest: Vec<Action> = actions.into_iter().filter(|a| !self.handle_inside(ui, a)).collect();
         if let Some(before) = tab_from {
@@ -1182,6 +1225,10 @@ impl Widgets {
             (action::COLOR, "click") => self.open_color(ui, a.node),
             #[cfg(all(feature = "code-editor", feature = "pickers"))]
             (crate::code::COLOR_ACTION, "emit") => self.open_code_color(ui, a.node),
+            #[cfg(feature = "code-editor")]
+            (crate::code::FIND_ACTION, "emit") => self.code_find_action(ui, a),
+            #[cfg(feature = "code-editor")]
+            (code_find::INPUT | code_find::GOTO | code_find::BUTTON, _) => self.code_find_input(ui, a),
             (action::CHECK, "click") => self.toggle_check(ui, a.node),
             (action::SLIDER, "press") if a.button == renderfi::PointerButton::Primary => self.slide(ui, a),
             (action::SLIDER, "drag-start" | "drag" | "drag-end") => self.slide(ui, a),
@@ -1402,7 +1449,12 @@ impl Widgets {
         // scrolled changed no property: `pack_frame` says it.)
         let v = ui.context().paint_version();
         let placed = self.pack_frame(ui);
-        let moved = placed || ui.context().paint_version() != v;
+        let mut moved = placed || ui.context().paint_version() != v;
+        if !self.overlays.sources.is_empty() {
+            let (c, m) = self.overlays_frame(ui);
+            changed |= c;
+            moved |= m;
+        }
         changed |= placed;
         changed |= self.edit_ended(ui);
         changed |= self.rename_ended(ui);
@@ -1410,6 +1462,10 @@ impl Widgets {
         changed |= self.dialogs_frame(ui);
         changed |= self.toasts_frame(ui);
         changed |= self.grid_frame(ui); // data-grid
+        #[cfg(feature = "code-editor")]
+        if !self.code_bars.is_empty() {
+            changed |= self.code_bars_frame(ui);
+        }
         if !self.data_grids.is_empty() {
             changed |= self.data_grids_sync(ui);
         }
@@ -1463,7 +1519,7 @@ impl Widgets {
         let (data_grid_ty, carousel_ty) = (self.data_grid_ty, self.carousel_ty);
         let mut known = Known::default();
         for n in ui.context().tree().iter() {
-            known.add(n.id, n.ty, self.kind(n.ty), data_grid_ty, carousel_ty);
+            known.add(n.id, n.ty, self.kind(n.ty), data_grid_ty, carousel_ty, self.overlays.source(n.ty).is_some());
         }
         self.known = known;
         let widgets = self.known.widgets.clone();
@@ -1513,7 +1569,8 @@ impl Widgets {
                 }
                 self.seen_at[i] = round;
                 let kind = self.kind(n.ty);
-                self.known.add(id, n.ty, kind, data_grid_ty, carousel_ty);
+                let overlay = self.overlays.source(n.ty).is_some();
+                self.known.add(id, n.ty, kind, data_grid_ty, carousel_ty, overlay);
                 if let Some(kind) = kind {
                     widgets.push((id, kind));
                 }
@@ -1638,7 +1695,8 @@ impl Widgets {
             let ctx = ui.context();
             let Some(x) = ctx.node(n) else { return false };
             let kind = self.kind(x.ty);
-            let holds_own = matches!(kind, Some(k) if !matches!(k, WidgetKind::Dialog | WidgetKind::Drawer)) || Some(x.ty) == self.data_grid_ty || Some(x.ty) == self.carousel_ty;
+            // (a native widget places its children itself: a code editor, a data grid)
+            let holds_own = matches!(kind, Some(k) if !matches!(k, WidgetKind::Dialog | WidgetKind::Drawer)) || Some(x.ty) == self.data_grid_ty || Some(x.ty) == self.carousel_ty || ui.is_native(n);
             let part = !x.host.is_null() && x.get_set(atoms::PART).is_some();
             let shown = ui.layout(n).is_some() && ui.get(n, atoms::DISPLAY) != Ok(Value::Atom(atoms::NONE));
             n == root || (shown && !holds_own && !part && crate::tree::is_a(ui, n, "box") && !crate::tree::is_a(ui, n, "repeat") && !crate::tree::is_a(ui, n, "include"))

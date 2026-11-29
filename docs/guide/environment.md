@@ -59,6 +59,7 @@ This page lists every variable. The list is made from one table in the code (`rf
 | Variable | Values | Default | API | What it does |
 |---|---|---|---|---|
 | `RF_AUDIO_LOG` | `1` or `0` | 0 | `rf_util::env::set` | rf-audio prints what its devices and streams do. |
+| `RF_GPU_RETAIN` | `1` or `0` | 1 | `rf_render::gpu::Builder::set_keep` | The GPU renderers keep the instances of the parts of a frame that did not change, and draw again only the pixels that changed. `0` builds and draws every frame in full: the picture is the same. |
 | `RF_INSPECT` | a list of `0`, `1`, `tcp`, `open`, `window`, `panel`, `no-panel` | on in debug and editor mode | `rf_app::tools::Tools`, `rf_inspector::Options` | The inspector and the inspection protocol. `0`: both off. `1`: both on, also in a release build that allows it. `tcp`: the protocol listens on TCP, not on a Unix socket. `open`: the panel is open at the start. `window` or `panel`: open, in its own window or in a panel of the app. `no-panel`: the protocol without the panel. |
 | `RF_INSPECT_DIR` | a path | `$XDG_RUNTIME_DIR/renderfi-inspect` | `rf_inspect::ServerOptions::dir` | The folder where apps that can be inspected write their endpoint files. |
 | `RF_MEMORY_LOG` | a number | off | `Ui::set_memory_log` | Print the memory use every so many seconds (`1` means every 5 seconds). |

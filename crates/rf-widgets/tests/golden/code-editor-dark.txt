@@ -1,3 +1,28 @@
 box [0 0 800x600] flex-direction=column height=600px width=800px
   code-editor #ed [0 0 560x330] font-size=13 height=330px language="rust" on-change="ed.change" on-clipboard="ed.clip" on-cursor="ed.cursor" on-find="ed.find" on-gutter="ed.gutter" on-request="ed.ask" on-save="ed.save" width=560px
   input #other [0 330 800x24] height=24px
+  native-popup .completion .code [71 272 220x86] left=71px part="popup completion code" role=listbox top=272px width=220px
+    native-popup-list [74 275 214x80] display=flex part="popup-list"
+      native-popup-row .selected [74 275 214x20] display=flex label="assert" part="popup-row selected" selected=true
+        native-popup-swatch [74 275 0x0] display=none part="popup-swatch"
+        native-popup-icon [78 276.5 14x17] color=#56b6c2ff display=flex part="popup-icon" text="m"
+        native-popup-label [98 276.5 184x17] part="popup-label" text="assert"
+        native-popup-detail [74 275 0x0] display=none part="popup-detail"
+      native-popup-row [74 295 214x20] display=flex label="as_ref" part="popup-row"
+        native-popup-swatch [74 295 0x0] display=none part="popup-swatch"
+        native-popup-icon [78 296.5 14x17] color=#61afefff display=flex part="popup-icon" text="f"
+        native-popup-label [98 296.5 184x17] part="popup-label" text="as_ref"
+        native-popup-detail [74 295 0x0] display=none part="popup-detail"
+      native-popup-row [74 315 214x20] display=flex label="assert_eq!" part="popup-row"
+        native-popup-swatch [74 315 0x0] display=none part="popup-swatch"
+        native-popup-icon [78 316.5 14x17] color=#61afefff display=flex part="popup-icon" text="f"
+        native-popup-label [98 316.5 139x17] part="popup-label" text="assert_eq!"
+        native-popup-detail [243 316.5 39x17] display=flex part="popup-detail" text="macro"
+      native-popup-row [74 335 214x20] display=flex label="assert_ne!" part="popup-row"
+        native-popup-swatch [74 335 0x0] display=none part="popup-swatch"
+        native-popup-icon [78 336.5 14x17] color=#61afefff display=flex part="popup-icon" text="f"
+        native-popup-label [98 336.5 139x17] part="popup-label" text="assert_ne!"
+        native-popup-detail [243 336.5 39x17] display=flex part="popup-detail" text="macro"
+    native-popup-line [71 272 0x0] display=none part="popup-line"
+    native-popup-picture [71 272 0x0] display=none part="popup-picture"
+    native-popup-doc [71 272 0x0] display=none part="popup-doc"

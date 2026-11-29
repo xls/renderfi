@@ -122,6 +122,7 @@ impl Builder {
     #[inline(never)]
     #[allow(clippy::too_many_arguments)]
     pub(super) fn open_3d(&mut self, matrix: &Matrix3d, flatten: bool, backface_hidden: bool, animating: bool, cut: Option<&Cut>, off: (f32, f32), scale: f32) {
+        self.keep.space();
         match effect::to_2d(matrix) {
             // a 2D matrix that no 3D parent can tilt: the 2D way
             Some(t) if cut.is_none() && !backface_hidden && (flatten || self.planes.is_empty()) => self.open_2d(&t, animating, off, scale),

@@ -158,6 +158,9 @@ pub struct Gpu {
     /// Swapchains can say how an image of another size than the window is
     /// shown (VK_EXT_swapchain_maintenance1): see `swapchain.rs`.
     pub present_scaling: bool,
+    /// A present can say which parts of the image changed
+    /// (VK_KHR_incremental_present).
+    pub incremental_present: bool,
     pub calibrated_fns: Option<CalibratedTimestampFunctions>,
     debug_fns: Option<DebugUtilsFunctions>,
     messenger: VkDebugUtilsMessengerEXT,
@@ -254,6 +257,7 @@ impl Gpu {
                 .then(|| SurfaceCapabilities2Functions::load(load_instance).ok())
                 .flatten(),
             present_scaling: false,
+            incremental_present: false,
             calibrated_fns: None,
             debug_fns: validation.then(|| DebugUtilsFunctions::load(load_instance).ok()).flatten(),
             messenger: VK_NULL_HANDLE,
@@ -321,7 +325,9 @@ impl Gpu {
             .find(|name| has(&device_extensions, name))
             .filter(|_| swapchain)
             .filter(|_| gpu.has_swapchain_maintenance(physical_device));
-        let mut wanted = vec![(swapchain, VK_KHR_SWAPCHAIN_EXTENSION_NAME), (calibrated, VK_EXT_CALIBRATED_TIMESTAMPS_EXTENSION_NAME)];
+        let incremental = swapchain && has(&device_extensions, VK_KHR_INCREMENTAL_PRESENT_EXTENSION_NAME);
+        let mut wanted =
+            vec![(swapchain, VK_KHR_SWAPCHAIN_EXTENSION_NAME), (calibrated, VK_EXT_CALIBRATED_TIMESTAMPS_EXTENSION_NAME), (incremental, VK_KHR_INCREMENTAL_PRESENT_EXTENSION_NAME)];
         if let Some(name) = swapchain_maintenance {
             wanted.push((true, name));
         }
@@ -354,6 +360,7 @@ impl Gpu {
         gpu.fns = DeviceFunctions::load(load_device).map_err(Error::MissingFunction)?;
         gpu.swapchain_fns = swapchain.then(|| SwapchainFunctions::load(load_device).ok()).flatten();
         gpu.present_scaling = swapchain_maintenance.is_some();
+        gpu.incremental_present = incremental;
         gpu.calibrated_fns = calibrated.then(|| CalibratedTimestampFunctions::load(load_instance).ok()).flatten();
         unsafe { (gpu.fns.vkGetDeviceQueue)(device, queue_family, 0, &mut gpu.queue) };
         Ok(gpu)

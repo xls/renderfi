@@ -195,6 +195,47 @@ pub(crate) fn check(ui: &mut Ui, what: &str) {
     // and the flat build left the frame's own list alone
     assert!(no_cache(ui.display_list().flatten()) == flat, "{what}: the list changed without a change");
     ink_check(ui, what);
+    gpu_check(ui, what);
+}
+
+thread_local! {
+    /// Two GPU builders that get every list of this thread's test: one
+    /// keeps the instances of the pieces it saw before, one keeps nothing.
+    static GPU: std::cell::RefCell<(rf_render::gpu::Builder, rf_render::gpu::Builder)> = {
+        let (mut kept, mut full) = (rf_render::gpu::Builder::new(Default::default()), rf_render::gpu::Builder::new(Default::default()));
+        kept.set_keep(true);
+        full.set_keep(false);
+        std::cell::RefCell::new((kept, full))
+    };
+}
+
+/// The GPU builder makes the same frame from the list of kept pieces with
+/// the instances it kept from the lists before as with a full walk
+/// (rf-render `gpu/keep.rs`): the same bytes for a backend.
+fn gpu_check(ui: &mut Ui, what: &str) {
+    let list = ui.display_list().clone();
+    GPU.with(|gpu| {
+        let (kept, full) = &mut *gpu.borrow_mut();
+        kept.build(&list, ui.fonts(), 480, 600, 1.0);
+        full.build(&list, ui.fonts(), 480, 600, 1.0);
+        let (a, b) = (kept.frame(), full.frame());
+        let bytes = rf_render::gpu::as_bytes::<rf_render::gpu::Instance>;
+        let clips = rf_render::gpu::as_bytes::<rf_render::gpu::Clip>;
+        let same = bytes(a.instances) == bytes(b.instances) && clips(a.clips) == clips(b.clips) && a.batches == b.batches && a.steps == b.steps && a.layers == b.layers;
+        assert!(
+            same,
+            "{what}: the GPU frame made with kept instances differs from a full build: {} and {} instances (the first that differs: {:?}), {} and {} clip entries, {} and {} batches",
+            a.instances.len(),
+            b.instances.len(),
+            a.instances.iter().zip(b.instances).position(|(x, y)| bytes(std::slice::from_ref(x)) != bytes(std::slice::from_ref(y))),
+            a.clips.len(),
+            b.clips.len(),
+            a.batches.len(),
+            b.batches.len()
+        );
+        kept.uploads_done();
+        full.uploads_done();
+    });
 }
 
 /// The ink bounds kept from update to update are the ones made from

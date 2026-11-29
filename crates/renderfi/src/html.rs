@@ -38,7 +38,7 @@ pub(crate) const SHEET: &str = "preset:html";
 /// app's size).
 const STYLES: &str = "
 @layer preset-html {
-  :root { font-size: 16px; color: black; background-color: white; user-select: text }
+  :root { font-size: 16px; color: black; user-select: text }
   head, title, meta { display: none }
   body { margin: 8px }
   p, ul, ol, dl, pre, figure, blockquote { margin: 1em 0 }
@@ -151,6 +151,8 @@ pub(crate) struct Html {
     /// The first value of each field of the preset's forms, for a reset:
     /// (field, (its property, the value)).
     pub(crate) first: Vec<(NodeId, (Atom, Value))>,
+    /// The root that was given a color scheme (`light_page`).
+    scheme_root: NodeId,
 }
 
 /// Indexes into `Html::table`.
@@ -263,11 +265,15 @@ impl Ui {
             meter_min: Vec::new(),
             autofocus: None,
             first: Vec::new(),
+            scheme_root: NodeId::NULL,
         }));
         let styles = if had_dialog { STYLES.to_string() } else { format!("{STYLES}{DIALOG_STYLES}") };
         let (sheet, _) = rf_markup::parse_stylesheet_partial(&styles);
         self.sheets.insert(0, (SHEET.to_string(), Arc::new(sheet)));
         self.rebuild_style_index();
+        // (the page is white, or the color of body: frame.rs, `Canvas`)
+        let body = self.type_of("body");
+        self.frame.set_canvas_body(body);
     }
 
     /// True when [`Ui::use_html_preset`] was called (or markup asked for it).
@@ -419,6 +425,7 @@ impl Ui {
             h.structure = version;
         }
         let mut changed = false;
+        changed |= self.light_page(&mut h);
         if scanned || stats.styled > 0 {
             for k in 0..h.items.len() {
                 let li = h.items[k];
@@ -442,6 +449,17 @@ impl Ui {
             self.focus(Some(f));
         }
         changed
+    }
+
+    /// A page of the preset is light, like a browser's page: its root gets
+    /// the class `light` (the widgets' light colors) unless the page chose
+    /// a side with the class `dark` or `light` (`skin::set_scheme` does).
+    /// Done once for each root.
+    fn light_page(&mut self, h: &mut Html) -> bool {
+        let Some(root) = self.ctx.root().filter(|&r| r != h.scheme_root) else { return false };
+        h.scheme_root = root;
+        let chosen = self.has_class(root, "dark") || self.has_class(root, "light");
+        !chosen && self.add_class(root, "light").is_ok()
     }
 
     /// Before an update: give the cells of the tables their places. All

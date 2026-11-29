@@ -53,6 +53,7 @@ impl Tasks {
                 .with("class", if t.done { "task done" } else { "task" })
                 .with("id", t.id.to_string())
                 .with("remove", format!("task.remove:{}", t.id))
+                .with("toggle", format!("task.toggle:{}", t.id))
         });
         ui.set_list("tasks", rows.collect());
         let done = self.tasks.iter().filter(|t| t.done).count();
@@ -63,10 +64,8 @@ impl Tasks {
     /// actions that `ui.input` returns. True: the state changed.
     pub fn action(&mut self, ui: &mut Ui, a: &Action) -> bool {
         let (name, id) = a.name.split_once(':').unwrap_or((&a.name, ""));
-        // a row's action has the id in its name; the checkbox is inside the
-        // component, so its task is the instance's `key`
-        let key = || ui.component_host(a.node).and_then(|host| ui.get(host, "key").ok()).and_then(|v| v.as_str().map(str::to_string));
-        let id: u32 = if id.is_empty() { key().unwrap_or_default().parse().unwrap_or(0) } else { id.parse().unwrap_or(0) };
+        // a row's action has the id in its name
+        let id: u32 = id.parse().unwrap_or(0);
         match name {
             "task.add" => {
                 let Some(draft) = ui.find("draft") else { return false };

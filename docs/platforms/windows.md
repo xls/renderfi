@@ -11,10 +11,10 @@ API as rf-vulkan and rf-metal (`rf_render::gpu::Renderer` and
 without changes. rf-app picks it on Windows: `rf_app::GpuRenderer` is
 `D3d12Renderer` there. `RF_RENDERER=cpu` forces the CPU renderer (fatmap).
 
-**State: written and type-checked on Linux, never run.** The code compiles
-for `x86_64-pc-windows-msvc` (with the tests, clippy clean). Nothing was
-linked or started: the checklist below is the first real test. Two things
-were tested on Linux:
+**State: written on Linux, run and tested on Windows by the user.** The code
+compiles for `x86_64-pc-windows-msvc` (with the tests, clippy clean) and runs
+on Windows. The checklist below is what to repeat on a new machine. Two
+things were also tested on Linux:
 
 - The HLSL shaders draw the right pictures. `scripts/check_hlsl_on_vulkan.sh
   --run` compiles them for Vulkan (glslang reads HLSL) and runs all
@@ -168,7 +168,7 @@ Start with the debug layer on: install the optional Windows feature
     --nocapture` and `--test views` print frame times. Compare with
     rf-vulkan on the same machine if it has Vulkan: the CPU side (build,
     record, submit) should be about the same.
-14. **Mipmaps of render targets** (never run on Direct3D). In step 3 look
+14. **Mipmaps of render targets**. In step 3 look
     at `a_target_shown_smaller_is_read_from_its_mipmaps` (test `targets`):
     `out\gpu\target-mipmaps-d3d12.png` must show three even gray squares,
     no stripes. This is the one part with code only Direct3D has
@@ -192,12 +192,12 @@ Win32 windows, input, input methods, the clipboard, drag and drop and the
 desktop settings. It uses no crates; the Win32 declarations are written by
 hand in `ffi.rs`.
 
-**State: written and type-checked on Linux, never run.** The code compiles
-for `x86_64-pc-windows-msvc` (check and clippy are clean). The parts
+**State: written on Linux, run and tested on Windows by the user.** The code
+compiles for `x86_64-pc-windows-msvc` (check and clippy are clean). The parts
 without Win32 calls (key tables, UTF-16, clipboard data layouts, frame
-pacing, popup placement) have unit tests that run on every OS. Everything
-that calls Windows was never executed: the checklist at the end of this
-page is the first real test.
+pacing, popup placement) have unit tests that run on every OS. The rest
+runs on Windows: the checklist at the end of this page is what to repeat on
+a new machine.
 
 Needs Windows 10 version 1703 or later (per-monitor DPI, version 2).
 
@@ -276,9 +276,9 @@ with the policy passed on the command line. That changes no setting:
 powershell -ExecutionPolicy Bypass -File scripts\build_c_example.ps1 window
 ```
 
-**State: written on Linux, never run** (there is no PowerShell there). A
+**State: written on Linux (there is no PowerShell there), run on Windows by the user.** A
 test (`cargo test -p rf-util --test script_twins`) checks only that the
-twins are there and name the same options. Run each one once on Windows.
+twins are there and name the same options. Run each one once on a new Windows machine.
 
 #### Checking Windows code on Linux or macOS
 
