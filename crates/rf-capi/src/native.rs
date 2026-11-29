@@ -343,6 +343,11 @@ impl NativeWidget for CWidget {
         self.table.get().0.layout.is_some()
     }
 
+    /// What the type said (`RfNativeWidgetInfo.takesText`).
+    fn takes_text(&self) -> bool {
+        self.table.get().0.takesText != 0
+    }
+
     fn layout(&mut self, cx: &mut WidgetCx, size: Size, children: &mut Children) {
         self.layout_children(cx, size, children);
     }

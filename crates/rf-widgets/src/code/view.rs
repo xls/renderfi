@@ -2122,6 +2122,11 @@ impl CodeEditor {
 }
 
 impl NativeWidget for CodeEditor {
+    /// Typed text goes into the code.
+    fn takes_text(&self) -> bool {
+        true
+    }
+
     /// The find bar (made by the widgets) is a child node: the editor puts
     /// it at the top right, over the text.
     fn places_children(&self) -> bool {

@@ -3699,6 +3699,10 @@ struct M_RfTextEditInfo {
 // The styles at the selection of editable content, for the state of a toolbar (is the selection bold?).
 struct M_RfTextFormat {
     RfTextMarkFlags marks{};
+    RfTextMarkFlags mixed{};
+    uint32_t color{};
+    uint32_t highlight{};
+    float fontSize{};
     RfTextBlockKind block{};
     uint32_t level{};
     uint32_t indent{};
@@ -3711,6 +3715,10 @@ struct M_RfTextFormat {
     c.sType = RF_STRUCTURE_TYPE_TEXT_FORMAT;
     c.pNext = nullptr;
     c.marks = m.marks;
+    c.mixed = m.mixed;
+    c.color = (uint32_t)(m.color);
+    c.highlight = (uint32_t)(m.highlight);
+    c.fontSize = (float)(m.fontSize);
     c.block = m.block;
     c.level = (uint32_t)(m.level);
     c.indent = (uint32_t)(m.indent);
@@ -3720,6 +3728,10 @@ struct M_RfTextFormat {
 }
 [[maybe_unused]] inline void fromC(const RfTextFormat& c, M_RfTextFormat& m) {
     m.marks = c.marks;
+    m.mixed = c.mixed;
+    m.color = (uint32_t)(c.color);
+    m.highlight = (uint32_t)(c.highlight);
+    m.fontSize = (float)(c.fontSize);
     m.block = c.block;
     m.level = (uint32_t)(c.level);
     m.indent = (uint32_t)(c.indent);
@@ -8775,6 +8787,10 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"TextCommand", "RF_TEXT_COMMAND_PASTE", 28},
         {"TextCommand", "RF_TEXT_COMMAND_PASTE_PLAIN", 29},
         {"TextCommand", "RF_TEXT_COMMAND_SET_MARKUP", 30},
+        {"TextCommand", "RF_TEXT_COMMAND_TEXT_COLOR", 31},
+        {"TextCommand", "RF_TEXT_COMMAND_HIGHLIGHT", 32},
+        {"TextCommand", "RF_TEXT_COMMAND_FONT_SIZE", 33},
+        {"TextCommand", "RF_TEXT_COMMAND_FONT_FAMILY", 34},
         {"TextBlockKind", "RF_TEXT_BLOCK_PARAGRAPH", 0},
         {"TextBlockKind", "RF_TEXT_BLOCK_HEADING", 1},
         {"TextBlockKind", "RF_TEXT_BLOCK_QUOTE", 2},
@@ -8815,6 +8831,10 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"EditInputType", "RF_EDIT_INPUT_FORMAT_JUSTIFY_CENTER", 28},
         {"EditInputType", "RF_EDIT_INPUT_FORMAT_JUSTIFY_RIGHT", 29},
         {"EditInputType", "RF_EDIT_INPUT_FORMAT_JUSTIFY_FULL", 30},
+        {"EditInputType", "RF_EDIT_INPUT_FORMAT_FONT_COLOR", 31},
+        {"EditInputType", "RF_EDIT_INPUT_FORMAT_BACK_COLOR", 32},
+        {"EditInputType", "RF_EDIT_INPUT_FORMAT_FONT_NAME", 33},
+        {"EditInputType", "RF_EDIT_INPUT_FORMAT_FONT_SIZE", 34},
     };
     for (const EnumValue& v : kEnumValues)
         if ((r = e->RegisterEnumValue(v.type, v.name, v.value)) < 0) return bad(r, v.name);
@@ -8839,7 +8859,7 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
     };
     for (const Pair& t : kTypedefs)
         if ((r = e->RegisterTypedef(t.a, t.b)) < 0) return bad(r, t.a);
-    static const asQWORD kConstValues[] = {1u, 2u, 4u, 8u, 1u, 2u, 4u, 8u, 16u, 1u, 2u, 4u, 8u, 1u, 2u, 4u, 8u, 1u, 2u, 4u, 8u, 16u, 1u, 2u, 4u, 8u, 16u, 32u, 1u, 2u, 4u, 8u, 16u, 32u, 64u, 128u, 256u, 512u, 1024u, 2048u, 4096u, 8192u, 16384u, 32768u, 65536u, 131072u, 262144u, 524288u, 1048576u, 2097152u, 4194304u, 8388608u, 16777216u, 134217728u, 33554432u, 67108864u, 268435456u, 536870912u, 1073741824u, 2147483648u, 4u, 1u, 2u, 4u, 1u, 2u, 4u, 1u, 1u, 1u, 2u, 4u, 8u, 1u, 2u, 4u, 8u, 16u, 32u, };
+    static const asQWORD kConstValues[] = {1u, 2u, 4u, 8u, 1u, 2u, 4u, 8u, 16u, 1u, 2u, 4u, 8u, 1u, 2u, 4u, 8u, 1u, 2u, 4u, 8u, 16u, 1u, 2u, 4u, 8u, 16u, 32u, 1u, 2u, 4u, 8u, 16u, 32u, 64u, 128u, 256u, 512u, 1024u, 2048u, 4096u, 8192u, 16384u, 32768u, 65536u, 131072u, 262144u, 524288u, 1048576u, 2097152u, 4194304u, 8388608u, 16777216u, 134217728u, 33554432u, 67108864u, 268435456u, 536870912u, 1073741824u, 2147483648u, 4u, 1u, 2u, 4u, 1u, 2u, 4u, 1u, 1u, 1u, 2u, 4u, 8u, 1u, 2u, 4u, 8u, 16u, 32u, 64u, 128u, 256u, 512u, };
     static const char* const kConsts[] = {
         "const ModifierFlags RF_MODIFIER_SHIFT_BIT",
         "const ModifierFlags RF_MODIFIER_CTRL_BIT",
@@ -8920,6 +8940,10 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         "const TextMarkFlags RF_TEXT_MARK_STRIKETHROUGH_BIT",
         "const TextMarkFlags RF_TEXT_MARK_CODE_BIT",
         "const TextMarkFlags RF_TEXT_MARK_LINK_BIT",
+        "const TextMarkFlags RF_TEXT_MARK_COLOR_BIT",
+        "const TextMarkFlags RF_TEXT_MARK_HIGHLIGHT_BIT",
+        "const TextMarkFlags RF_TEXT_MARK_FONT_SIZE_BIT",
+        "const TextMarkFlags RF_TEXT_MARK_FONT_FAMILY_BIT",
     };
     static asDWORD constStore[sizeof(kConsts) / sizeof(kConsts[0])];
     for (size_t i = 0; i < sizeof(kConsts) / sizeof(kConsts[0]); i++) {
@@ -10053,6 +10077,10 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"TextEditInfo", "string pText", asOFFSET(M_RfTextEditInfo, pText)},
         {"TextEditInfo", "uint level", asOFFSET(M_RfTextEditInfo, level)},
         {"TextFormat", "TextMarkFlags marks", asOFFSET(M_RfTextFormat, marks)},
+        {"TextFormat", "TextMarkFlags mixed", asOFFSET(M_RfTextFormat, mixed)},
+        {"TextFormat", "uint color", asOFFSET(M_RfTextFormat, color)},
+        {"TextFormat", "uint highlight", asOFFSET(M_RfTextFormat, highlight)},
+        {"TextFormat", "float fontSize", asOFFSET(M_RfTextFormat, fontSize)},
         {"TextFormat", "TextBlockKind block", asOFFSET(M_RfTextFormat, block)},
         {"TextFormat", "uint level", asOFFSET(M_RfTextFormat, level)},
         {"TextFormat", "uint indent", asOFFSET(M_RfTextFormat, indent)},
@@ -12082,9 +12110,13 @@ const DocEntry kDocs[] = {
     {"RF_EDIT_INPUT_DELETE_CONTENT_FORWARD", "deleteContentForward"},
     {"RF_EDIT_INPUT_DELETE_WORD_BACKWARD", "deleteWordBackward"},
     {"RF_EDIT_INPUT_DELETE_WORD_FORWARD", "deleteWordForward"},
+    {"RF_EDIT_INPUT_FORMAT_BACK_COLOR", "formatBackColor: a highlight"},
     {"RF_EDIT_INPUT_FORMAT_BLOCK", "formatBlock (not in the web's list; a heading, a quote or a paragraph)"},
     {"RF_EDIT_INPUT_FORMAT_BOLD", "formatBold"},
     {"RF_EDIT_INPUT_FORMAT_CODE", "formatCode (not in the web's list; editors use it for inline code)"},
+    {"RF_EDIT_INPUT_FORMAT_FONT_COLOR", "formatFontColor"},
+    {"RF_EDIT_INPUT_FORMAT_FONT_NAME", "formatFontName"},
+    {"RF_EDIT_INPUT_FORMAT_FONT_SIZE", "formatFontSize (not in the web's list)"},
     {"RF_EDIT_INPUT_FORMAT_INDENT", "formatIndent"},
     {"RF_EDIT_INPUT_FORMAT_ITALIC", "formatItalic"},
     {"RF_EDIT_INPUT_FORMAT_JUSTIFY_CENTER", "formatJustifyCenter"},
@@ -12431,7 +12463,10 @@ const DocEntry kDocs[] = {
     {"RF_TEXT_COMMAND_CUT", "Copy, then delete the selection."},
     {"RF_TEXT_COMMAND_DELETE_BACKWARD", "Backspace."},
     {"RF_TEXT_COMMAND_DELETE_FORWARD", "Delete."},
+    {"RF_TEXT_COMMAND_FONT_FAMILY", "The font of the selected text: pText is a CSS font-family list (Georgia, serif). An empty pText takes it away."},
+    {"RF_TEXT_COMMAND_FONT_SIZE", "The font size of the selected text: pText is a CSS size (18px, 12pt, 1.5rem, large). An empty pText takes it away."},
     {"RF_TEXT_COMMAND_HEADING", "Make the selected blocks headings of level (1 to 6)."},
+    {"RF_TEXT_COMMAND_HIGHLIGHT", "A highlight (background-color) on the selected text: pText is a CSS color. When all the selection has that highlight already, or pText is empty, the highlight goes."},
     {"RF_TEXT_COMMAND_INDENT", "One level in: a list item goes into a list inside the list, another block moves in by 40 px."},
     {"RF_TEXT_COMMAND_INSERT_LINE_BREAK", "A line break inside the block (Shift+Enter, a br)."},
     {"RF_TEXT_COMMAND_INSERT_PARAGRAPH", "Split the block at the caret (Enter)."},
@@ -12448,10 +12483,15 @@ const DocEntry kDocs[] = {
     {"RF_TEXT_COMMAND_SELECT_ALL", "Select all the content."},
     {"RF_TEXT_COMMAND_SET_MARKUP", "Replace all the content with the markup in pText, as one undo step."},
     {"RF_TEXT_COMMAND_STRIKETHROUGH", "A line through the text on or off."},
+    {"RF_TEXT_COMMAND_TEXT_COLOR", "The color of the selected text: pText is a CSS color (#e5534b, rgb(), a name). An empty pText takes the color away. With only a caret: for the next typed text."},
     {"RF_TEXT_COMMAND_UNDERLINE", "Underline on or off."},
     {"RF_TEXT_COMMAND_UNDO", "Take back the last edit."},
     {"RF_TEXT_MARK_BOLD_BIT", "strong (b without the HTML preset)."},
     {"RF_TEXT_MARK_CODE_BIT", "code."},
+    {"RF_TEXT_MARK_COLOR_BIT", "A text color (RfTextFormat.color)."},
+    {"RF_TEXT_MARK_FONT_FAMILY_BIT", "A font (font-family; read it from the markup)."},
+    {"RF_TEXT_MARK_FONT_SIZE_BIT", "A font size (RfTextFormat.fontSize)."},
+    {"RF_TEXT_MARK_HIGHLIGHT_BIT", "A highlight (RfTextFormat.highlight)."},
     {"RF_TEXT_MARK_ITALIC_BIT", "em (i)."},
     {"RF_TEXT_MARK_LINK_BIT", "a with href."},
     {"RF_TEXT_MARK_STRIKETHROUGH_BIT", "s."},
@@ -12724,12 +12764,16 @@ const DocEntry kDocs[] = {
     {"TextEditInfo", "What rfTextEdit does, and where."},
     {"TextEditInfo::level", "RF_TEXT_COMMAND_HEADING: 1 to 6. Else 0."},
     {"TextEditInfo::node", "The editable node (contenteditable), or a node inside it. 0: the editable node that has the focus."},
-    {"TextEditInfo::pText", "RF_TEXT_COMMAND_INSERT_TEXT: the text; RF_TEXT_COMMAND_LINK: the target; RF_TEXT_COMMAND_SET_MARKUP: the markup. Else NULL."},
+    {"TextEditInfo::pText", "RF_TEXT_COMMAND_INSERT_TEXT: the text; RF_TEXT_COMMAND_LINK: the target; RF_TEXT_COMMAND_SET_MARKUP: the markup; RF_TEXT_COMMAND_TEXT_COLOR and RF_TEXT_COMMAND_HIGHLIGHT: a CSS color; RF_TEXT_COMMAND_FONT_SIZE: a CSS size; RF_TEXT_COMMAND_FONT_FAMILY: a font-family list. Else NULL."},
     {"TextFormat", "The styles at the selection of editable content, for the state of a toolbar (is the selection bold?)."},
     {"TextFormat::block", "The kind of the block of the selection's focus."},
+    {"TextFormat::color", "The text color (0xAARRGGBB, straight alpha) when marks has RF_TEXT_MARK_COLOR_BIT, else 0."},
+    {"TextFormat::fontSize", "The font size in CSS pixels when marks has RF_TEXT_MARK_FONT_SIZE_BIT, else 0."},
+    {"TextFormat::highlight", "The highlight color (0xAARRGGBB) when marks has RF_TEXT_MARK_HIGHLIGHT_BIT, else 0."},
     {"TextFormat::indent", "Its indent: the depth of a list item (0 at the first level), else the steps of 40 px."},
     {"TextFormat::level", "Its heading level (1 to 6), else 0."},
-    {"TextFormat::marks", "The styles all of the selected text has; with only a caret, what typing there gives."},
+    {"TextFormat::marks", "The styles all of the selected text has; with only a caret, what typing there gives. RF_TEXT_MARK_COLOR_BIT and the other value bits: all of it has the same value."},
+    {"TextFormat::mixed", "The value styles (RF_TEXT_MARK_COLOR_BIT, RF_TEXT_MARK_HIGHLIGHT_BIT, RF_TEXT_MARK_FONT_SIZE_BIT, RF_TEXT_MARK_FONT_FAMILY_BIT) that differ over the selection: a toolbar shows them as mixed."},
     {"TextLayout", "Text shaped by rfWidgetLayoutText: measure it, find characters in it, paint it. It belongs to the RfWidget that made it: valid only until the callback returns (make it again in the next callback; the engine keeps shaped text, so that is cheap). [own: callback]"},
     {"TextLayout::getCaret", "Where a caret at a byte offset goes: x, the top of its line and the line height (width is 0). Offsets inside a character snap to its start."},
     {"TextLayout::getLine", "Line `index` (0..lineCount)."},

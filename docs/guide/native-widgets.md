@@ -293,6 +293,7 @@ Run it: `cargo run --release -p renderfi --example guide_native` (writes `out/gu
 | `set_region(cx, path, name, value) -> Result` | a tool changes a part's property | change the data as a user's edit does; `Err` says why not |
 | `places_children() -> bool` | once, when the instance is made | `true`: the widget places its child nodes in `layout` (see [Children](#children)) |
 | `layout(cx, size, children)` | the widget's layout is computed again | give each child a rectangle |
+| `takes_text() -> bool` | once, when the instance is made | `true`: the widget takes typed text (a code editor, a terminal). While it has the focus, `ui.takes_text()` is true: the app loop passes typed text to it, turns the input method on, and keys are not app shortcuts. Default `false`: a viewport, a graph or a chart, whose letter keys stay shortcuts |
 | `baseline() -> Option<f32>` | the widget is a box inside a `text`, after `measure` | how far below the top of the content box the text's baseline goes (a formula, a chip with a label). `None`: the bottom of the box sits on the baseline, or what `vertical-align` says |
 | `Drop` | the node was destroyed | |
 
@@ -360,7 +361,7 @@ Moving and scaling through the painter cost nothing extra: rectangles and text a
 
 A widget that takes no input (`disabled`, `inert`, outside an open modal) gets none of the pointer, wheel, key, text and drop events. A release (`PointerUp`), `PointerLeave` and `FocusOut` still come, so a drag that was running ends.
 
-Turn the input method on while a native widget has the focus: `window.set_ime_allowed(ui.editing().is_some() || ui.native_focused())`.
+Turn the input method on while the focus takes text: `window.set_ime_allowed(ui.takes_text())`. It is true for an edited text field, a focused `contenteditable` node and a focused native widget whose `takes_text()` is `true`. A widget that types text must say so, else the app loop drops the typed text.
 
 ### From the app
 
@@ -669,6 +670,11 @@ impl NameTag {
 }
 
 impl NativeWidget for NameTag {
+    // typed text comes here: the app loop passes it on, keys are not shortcuts
+    fn takes_text(&self) -> bool {
+        true
+    }
+
     fn paint(&mut self, cx: &mut WidgetCx, p: &mut Painter) {
         let text = self.shape(cx);
         let (a, z) = (self.anchor.min(self.caret), self.anchor.max(self.caret));
@@ -858,6 +864,7 @@ In C a native widget is a table of callbacks, `RfNativeWidgetInfo`, chained to `
 | `propsChanged(instance, widget, pChanged, changedCount)` | |
 | `access(instance, widget, builder)` | |
 | `layout(instance, widget, width, height, children)` | place the child nodes. Not NULL: the widget places its children itself. |
+| `takesText` (a field, not a callback) | 1: the widget takes typed text (a code editor, a terminal). While it has the focus, the app loop passes typed text to it and turns the input method on, and keys are not app shortcuts. 0: letters stay shortcuts (a viewport, a chart) |
 
 The callbacks for tools (the inspector, `rf-inspect`, tests) are in a second struct, `RfNativeWidgetInspectInfo`, chained to `RfNativeWidgetInfo.pNext` (since 0.2.10):
 

@@ -29,7 +29,7 @@ mod doc;
 mod keys;
 mod view;
 
-pub use doc::{Align, Block, BlockKind, Doc, Pos, Sel, from_markup, to_markup};
+pub use doc::{Align, Block, BlockKind, Doc, MixedStyles, Pos, Sel, from_markup, to_markup};
 
 use crate::{Action, NodeId, Ui, atoms};
 use rf_core::Value;
@@ -71,6 +71,19 @@ pub enum TextCommand {
     Paste,
     PastePlain,
     SetMarkup,
+    /// The color of the text: `text` is a CSS color (`#e5534b`,
+    /// `rgb(...)`, a name); empty takes it away.
+    TextColor,
+    /// A highlight: `text` is the CSS color behind the text. When all the
+    /// selection has that color already, or `text` is empty, the
+    /// highlight goes.
+    Highlight,
+    /// The font size: `text` is a CSS size (`18px`, `12pt`, `1.5rem`,
+    /// `large`); empty takes it away.
+    FontSize,
+    /// The font: `text` is a CSS font-family list (`Georgia, serif`);
+    /// empty takes it away.
+    FontFamily,
 }
 
 /// A command for [`Ui::text_edit`] and where it runs.
@@ -80,7 +93,8 @@ pub struct TextEditInfo<'a> {
     pub node: Option<NodeId>,
     pub command: TextCommand,
     /// InsertText: the text; Link: the target (empty: no link);
-    /// SetMarkup: the markup. Else empty.
+    /// SetMarkup: the markup; TextColor, Highlight: a CSS color;
+    /// FontSize: a CSS size; FontFamily: a font-family list. Else empty.
     pub text: &'a str,
     /// Heading: 1 to 6.
     pub level: u32,
@@ -97,8 +111,12 @@ impl TextEditInfo<'static> {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct TextFormat {
     /// The styles all the selected text has; with only a caret, what
-    /// typing there gives. `link` is the target when all of it links there.
+    /// typing there gives. `link` is the target when all of it links there;
+    /// `color`, `background`, `font_size` and `font_family` are the value
+    /// all of it has (None: none, or mixed: see `mixed`).
     pub marks: Attrs,
+    /// The value styles that differ over the selection.
+    pub mixed: MixedStyles,
     /// The block of the focus.
     pub block: BlockKind,
     pub indent: u8,
@@ -141,11 +159,15 @@ pub enum EditInputType {
     FormatJustifyCenter,
     FormatJustifyRight,
     FormatJustifyFull,
+    FormatFontColor,
+    FormatBackColor,
+    FormatFontName,
+    FormatFontSize,
 }
 
 impl EditInputType {
     /// All of them, in the order of `RfEditInputType`.
-    pub const ALL: [EditInputType; 31] = [
+    pub const ALL: [EditInputType; 35] = [
         EditInputType::InsertText,
         EditInputType::InsertReplacementText,
         EditInputType::InsertLineBreak,
@@ -177,6 +199,10 @@ impl EditInputType {
         EditInputType::FormatJustifyCenter,
         EditInputType::FormatJustifyRight,
         EditInputType::FormatJustifyFull,
+        EditInputType::FormatFontColor,
+        EditInputType::FormatBackColor,
+        EditInputType::FormatFontName,
+        EditInputType::FormatFontSize,
     ];
 
     /// The name of the web: insertText, formatBold ...
@@ -213,6 +239,10 @@ impl EditInputType {
             EditInputType::FormatJustifyCenter => "formatJustifyCenter",
             EditInputType::FormatJustifyRight => "formatJustifyRight",
             EditInputType::FormatJustifyFull => "formatJustifyFull",
+            EditInputType::FormatFontColor => "formatFontColor",
+            EditInputType::FormatBackColor => "formatBackColor",
+            EditInputType::FormatFontName => "formatFontName",
+            EditInputType::FormatFontSize => "formatFontSize",
         }
     }
 
@@ -263,11 +293,13 @@ pub struct BeforeInput<'a> {
 pub type BeforeInputFn = Box<dyn FnMut(&BeforeInput) -> bool + Send>;
 
 /// How an edit joins the undo history: runs of typing (or of deleting)
-/// in one block merge into one step.
+/// in one block merge into one step, and so do runs of one value style
+/// on the same selection (a color picker sends a color for each move).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum StepKind {
     Typing,
     Delete,
+    Style(EditInputType),
     Other,
 }
 
@@ -297,7 +329,13 @@ impl History {
         self.redo.clear();
         let merge = !self.sealed
             && step.kind != StepKind::Other
-            && self.undo.last().is_some_and(|l| l.kind == step.kind && l.at == step.at && l.after.len() == 1 && step.before.len() == 1 && step.after.len() == 1);
+            && self.undo.last().is_some_and(|l| {
+                let same = l.kind == step.kind && l.at == step.at;
+                match step.kind {
+                    StepKind::Style(_) => same && l.after.len() == step.before.len() && l.sel_after == step.sel_before,
+                    _ => same && l.after.len() == 1 && step.before.len() == 1 && step.after.len() == 1,
+                }
+            });
         if merge {
             let last = self.undo.last_mut().unwrap();
             last.after = step.after;
@@ -724,13 +762,13 @@ impl Ui {
         let host = self.rich_target_ref(node)?;
         let e = self.rich.hosts.get(&host)?;
         let (a, b) = e.sel.ordered();
-        let marks = match &e.typing {
-            Some((p, m)) if *p == e.sel.focus && e.sel.is_collapsed() => m.clone(),
-            _ if a == b => self.rich_typing_attrs(e, a),
-            _ => e.doc.marks(a, b),
+        let (marks, mixed) = match &e.typing {
+            Some((p, m)) if *p == e.sel.focus && e.sel.is_collapsed() => (m.clone(), MixedStyles::default()),
+            _ if a == b => (self.rich_typing_attrs(e, a), MixedStyles::default()),
+            _ => e.doc.marks_mixed(a, b),
         };
         let blk = &e.doc.blocks[e.sel.focus.block.min(e.doc.blocks.len() - 1)];
-        Some(TextFormat { marks, block: blk.kind, indent: blk.indent, align: blk.align, can_undo: !e.history.undo.is_empty(), can_redo: !e.history.redo.is_empty() })
+        Some(TextFormat { marks, mixed, block: blk.kind, indent: blk.indent, align: blk.align, can_undo: !e.history.undo.is_empty(), can_redo: !e.history.redo.is_empty() })
     }
 
     /// The selection of editable content (None: the focused one), as the

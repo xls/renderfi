@@ -91,6 +91,7 @@ unsafe fn register(ctx: RfContext, name: &str, counts: &mut Counts) -> RfTypeId 
         propsChanged: None,
         access: None,
         layout: None,
+        takesText: 0,
     };
     let mut info: RfTypeCreateInfo = unsafe { std::mem::zeroed() };
     info.sType = RF_STRUCTURE_TYPE_TYPE_CREATE_INFO;

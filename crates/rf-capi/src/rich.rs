@@ -9,8 +9,8 @@ use std::ffi::{c_char, c_void};
 
 fn command_from_c(c: RfTextCommand) -> Option<TextCommand> {
     use TextCommand::*;
-    const ALL: [TextCommand; 31] = [
-        InsertText, InsertParagraph, InsertLineBreak, DeleteBackward, DeleteForward, Bold, Italic, Underline, Strikethrough, Code, Link, RemoveFormat, Paragraph, Heading, Blockquote, BulletList, NumberedList, Indent, Outdent, AlignStart, AlignCenter, AlignEnd, AlignJustify, Undo, Redo, SelectAll, Copy, Cut, Paste, PastePlain, SetMarkup,
+    const ALL: [TextCommand; 35] = [
+        InsertText, InsertParagraph, InsertLineBreak, DeleteBackward, DeleteForward, Bold, Italic, Underline, Strikethrough, Code, Link, RemoveFormat, Paragraph, Heading, Blockquote, BulletList, NumberedList, Indent, Outdent, AlignStart, AlignCenter, AlignEnd, AlignJustify, Undo, Redo, SelectAll, Copy, Cut, Paste, PastePlain, SetMarkup, TextColor, Highlight, FontSize, FontFamily,
     ];
     usize::try_from(c).ok().and_then(|i| ALL.get(i).copied())
 }
@@ -48,7 +48,7 @@ pub unsafe extern "C" fn rfTextEdit(context: RfContext, pInfo: *const RfTextEdit
             return fail(RF_ERROR_INVALID_ARGUMENT, "rfTextEdit: sType is not RF_STRUCTURE_TYPE_TEXT_EDIT_INFO");
         }
         let Some(command) = command_from_c(info.command) else {
-            return fail(RF_ERROR_INVALID_ARGUMENT, format!("rfTextEdit: command {} is not an RfTextCommand (0 to 30)", info.command));
+            return fail(RF_ERROR_INVALID_ARGUMENT, format!("rfTextEdit: command {} is not an RfTextCommand (0 to 34)", info.command));
         };
         let text = if info.pText.is_null() {
             ""
@@ -83,9 +83,26 @@ pub unsafe extern "C" fn rfGetTextFormat(context: RfContext, node: RfNode, pForm
         let Some(f) = ui.text_format((node != 0).then_some(NodeId(node))) else { return not_editable("rfGetTextFormat", node) };
         let m = &f.marks;
         let mut marks = 0;
-        for (on, bit) in [(m.bold, RF_TEXT_MARK_BOLD_BIT), (m.italic, RF_TEXT_MARK_ITALIC_BIT), (m.underline, RF_TEXT_MARK_UNDERLINE_BIT), (m.strike, RF_TEXT_MARK_STRIKETHROUGH_BIT), (m.code, RF_TEXT_MARK_CODE_BIT), (m.link.is_some(), RF_TEXT_MARK_LINK_BIT)] {
+        for (on, bit) in [
+            (m.bold, RF_TEXT_MARK_BOLD_BIT),
+            (m.italic, RF_TEXT_MARK_ITALIC_BIT),
+            (m.underline, RF_TEXT_MARK_UNDERLINE_BIT),
+            (m.strike, RF_TEXT_MARK_STRIKETHROUGH_BIT),
+            (m.code, RF_TEXT_MARK_CODE_BIT),
+            (m.link.is_some(), RF_TEXT_MARK_LINK_BIT),
+            (m.color.is_some(), RF_TEXT_MARK_COLOR_BIT),
+            (m.background.is_some(), RF_TEXT_MARK_HIGHLIGHT_BIT),
+            (m.font_size.is_some(), RF_TEXT_MARK_FONT_SIZE_BIT),
+            (m.font_family.is_some(), RF_TEXT_MARK_FONT_FAMILY_BIT),
+        ] {
             if on {
                 marks |= bit;
+            }
+        }
+        let mut mixed = 0;
+        for (on, bit) in [(f.mixed.color, RF_TEXT_MARK_COLOR_BIT), (f.mixed.background, RF_TEXT_MARK_HIGHLIGHT_BIT), (f.mixed.font_size, RF_TEXT_MARK_FONT_SIZE_BIT), (f.mixed.font_family, RF_TEXT_MARK_FONT_FAMILY_BIT)] {
+            if on {
+                mixed |= bit;
             }
         }
         let (block, level) = match f.block {
@@ -105,6 +122,10 @@ pub unsafe extern "C" fn rfGetTextFormat(context: RfContext, node: RfNode, pForm
             sType: RF_STRUCTURE_TYPE_TEXT_FORMAT,
             pNext: std::ptr::null(),
             marks,
+            mixed,
+            color: m.color.unwrap_or(0),
+            highlight: m.background.unwrap_or(0),
+            fontSize: m.font_size.map_or(0.0, |s| s as f32 / 100.0),
             block,
             level,
             indent: f.indent as u32,

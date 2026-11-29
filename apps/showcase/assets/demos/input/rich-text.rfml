@@ -1,5 +1,5 @@
 <box class="demo i-rich">
-  <text class="hint">A rich text editor: a box with contenteditable, and a toolbar of normal buttons that run commands (Ui::text_edit) and show the styles at the selection (Ui::text_format). Try Ctrl+B, Ctrl+I, Ctrl+U, Ctrl+E (code), Tab and Shift+Tab in a list, Enter on an empty item, Ctrl+Z and Ctrl+Shift+V.</text>
+  <text class="hint">A rich text editor: a box with contenteditable, and a toolbar of normal buttons that run commands (Ui::text_edit) and show the styles at the selection (Ui::text_format). Pick a text color, a highlight or a size for the selected text; Clear takes all styles away. Try Ctrl+B, Ctrl+I, Ctrl+U, Ctrl+E (code), Tab and Shift+Tab in a list, Enter on an empty item, Ctrl+Z and Ctrl+Shift+V.</text>
   <box class="row toolbar">
     <button class="tb" id="rt-bold" on-click="rich.bold"><text class="b">B</text></button>
     <button class="tb" id="rt-italic" on-click="rich.italic"><text class="i">I</text></button>
@@ -7,6 +7,19 @@
     <button class="tb" id="rt-strike" on-click="rich.strike"><text class="s">S</text></button>
     <button class="tb" id="rt-code" on-click="rich.code"><text class="c">&lt;/&gt;</text></button>
     <button class="tb" id="rt-link" on-click="rich.link"><text>Link</text></button>
+    <box class="sep"/>
+    <box class="row pick"><text>Color</text><color-picker id="rt-color" value="#e5534b" on-change="rich.color"/></box>
+    <box class="row pick"><text>Highlight</text><color-picker id="rt-highlight" value="#f5d90a" on-change="rich.highlight"/></box>
+    <select id="rt-size" class="size" value="" on-change="rich.size">
+      <option value="">Size</option>
+      <option value="12px">12</option>
+      <option value="14px">14</option>
+      <option value="16px">16</option>
+      <option value="20px">20</option>
+      <option value="24px">24</option>
+      <option value="32px">32</option>
+    </select>
+    <button class="tb" id="rt-clear" on-click="rich.clear"><text>Clear</text></button>
     <box class="sep"/>
     <button class="tb" id="rt-p" on-click="rich.paragraph"><text>P</text></button>
     <button class="tb" id="rt-h1" on-click="rich.h1"><text>H1</text></button>

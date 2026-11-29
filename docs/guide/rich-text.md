@@ -2,7 +2,7 @@
 
 Give a node `contenteditable="true"` and the text inside it can be edited in place, as rich text: the caret, the selection with the mouse and the keys, typing, the input method, the formatting keys, lists, undo and the clipboard all work. This is the ground that the rich text editors of the web (Lexical, Slate, TipTap and ProseMirror) build on, so a port of such an editor maps onto it.
 
-renderfi keeps a **model** of the content: a list of blocks (paragraphs, headings h1 to h6, quotes, items of bullet and numbered lists), each with styled text (bold, italic, underline, strike, inline code, links). The **nodes** inside the editable node are made from the model: a `p` or `h2` per block, `ul` and `li` for lists, `strong`, `em`, `u`, `s`, `code` and `a` spans for styles. So CSS styles the content like any other markup. An edit changes only the nodes of the blocks it changed: typing lays out one paragraph again, also in a document of a thousand paragraphs.
+renderfi keeps a **model** of the content: a list of blocks (paragraphs, headings h1 to h6, quotes, items of bullet and numbered lists), each with styled text (bold, italic, underline, strike, inline code, links, and the value styles: text color, highlight, font size and font). The **nodes** inside the editable node are made from the model: a `p` or `h2` per block, `ul` and `li` for lists, `strong`, `em`, `u`, `s`, `code` and `a` spans for styles, and a `span` with a `style` for the value styles. So CSS styles the content like any other markup. An edit changes only the nodes of the blocks it changed: typing lays out one paragraph again, also in a document of a thousand paragraphs.
 
 ## The markup
 
@@ -99,7 +99,28 @@ pub fn sync_toolbar(ui: &mut Ui) {
 }
 ```
 
-The commands: insert text, a paragraph or a line break, delete back or forward, bold, italic, underline, strike, code, link (the target in `text`), remove the styles, paragraph, heading (`level` 1 to 6), quote, bullet list, numbered list, indent, outdent, the four alignments, undo, redo, select all, copy, cut, paste, paste as plain text, and set the markup. Each one is one undo step and sends `beforeinput` and `input` like an edit by the user. With only a caret, bold (and the other styles) is for the next typed text.
+The commands: insert text, a paragraph or a line break, delete back or forward, bold, italic, underline, strike, code, link (the target in `text`), text color, highlight, font size and font (the value in `text`), remove the styles, paragraph, heading (`level` 1 to 6), quote, bullet list, numbered list, indent, outdent, the four alignments, undo, redo, select all, copy, cut, paste, paste as plain text, and set the markup. Each one is one undo step and sends `beforeinput` and `input` like an edit by the user. With only a caret, bold (and the other styles) is for the next typed text.
+
+## Colors, sizes and fonts
+
+Four commands set a value on the selected text, like the Color, Highlight, FontSize and FontFamily extensions of TipTap. The value is CSS text in `TextEditInfo::text`:
+
+| command | `text` | markup |
+|---|---|---|
+| `TextColor` | a color: `#e5534b`, `rgb(...)`, a name | `<span style="color: #e5534b">` |
+| `Highlight` | a color | `<span style="background-color: #f5d90a">` |
+| `FontSize` | `18px`, `12pt`, `1.5rem`, `large` | `<span style="font-size: 18px">` |
+| `FontFamily` | a list: `Georgia, serif` | `<span style="font-family: Georgia, serif">` |
+
+- An empty `text` takes the style away. A value that does not parse changes nothing. A size relative to the parent (`em`, `%`) does not parse.
+- `Highlight` with the color that all of the selection has already takes the highlight away (a toggle).
+- With only a caret, the value is for the next typed text, as with bold.
+- Runs of the same command on the same selection are one undo step: a color picker sends a color for each move, and one Ctrl+Z takes all of them back.
+- `RemoveFormat` takes the value styles away too.
+- `Ui::text_format` gives the value all the selection has in `marks.color`, `marks.background`, `marks.font_size` (hundredths of a pixel: 1800 is 18px) and `marks.font_family`. When the selection holds more than one value, the value is None and `mixed` says so: show the control as mixed then (a `color-picker` has the class `mixed` for it).
+- A paste keeps the value styles from HTML: a `style` with `color`, `background-color` (or `background`), `font-size` and `font-family`, and `mark` and `font` elements. A plain paste does not.
+
+C: `RF_TEXT_COMMAND_TEXT_COLOR`, `RF_TEXT_COMMAND_HIGHLIGHT`, `RF_TEXT_COMMAND_FONT_SIZE` and `RF_TEXT_COMMAND_FONT_FAMILY` with the value in `pText`. `rfGetTextFormat` gives `color`, `highlight` and `fontSize`, with the bits `RF_TEXT_MARK_COLOR_BIT` (and the others) in `marks` when all the selection has the value and in `mixed` when it differs.
 
 ## The Selection API
 
@@ -164,6 +185,7 @@ An app with no editable node pays nothing per frame. An edit changes the nodes o
 | `<div contenteditable>` | `contenteditable="true"` on a box (with the HTML preset: on a `div`) |
 | `contenteditable="plaintext-only"` | the same |
 | `document.execCommand('bold')` | `ui.text_edit(&TextEditInfo { command: TextCommand::Bold, .. })` |
+| `execCommand('foreColor', false, c)`, `'hiliteColor'`, `'fontName'` | `TextCommand::TextColor`, `Highlight`, `FontFamily` with the value in `text` |
 | `document.queryCommandState('bold')` | `ui.text_format(None).marks.bold` |
 | `beforeinput` with `preventDefault()` | `ui.set_before_input(node, Some(callback))`, returning false |
 | `input` event | `on-input` (payload: the inputType) |
@@ -175,7 +197,7 @@ An app with no editable node pays nothing per frame. An edit changes the nodes o
 
 What ports directly and what needs adapting:
 
-- **TipTap and ProseMirror**: the schema of StarterKit (paragraph, heading, blockquote, bullet and ordered lists, bold, italic, strike, code, link) is the model of renderfi, and the keys are the same. A toolbar of `editor.chain().focus().toggleBold().run()` calls becomes `text_edit` calls followed by `ui.focus(...)`. `editor.getHTML()` is `editable_markup`, `setContent` the `markup` property or `TextCommand::SetMarkup`. Extensions with node views (images, mentions, tables) need adapting: the model holds no other nodes.
+- **TipTap and ProseMirror**: the schema of StarterKit (paragraph, heading, blockquote, bullet and ordered lists, bold, italic, strike, code, link) and the Color, Highlight, FontSize and FontFamily extensions are the model of renderfi, and the keys are the same. `setColor`, `toggleHighlight`, `setFontSize` and `setFontFamily` are the commands of the same names; their `unset` forms are the command with an empty `text`. A toolbar of `editor.chain().focus().toggleBold().run()` calls becomes `text_edit` calls followed by `ui.focus(...)`. `editor.getHTML()` is `editable_markup`, `setContent` the `markup` property or `TextCommand::SetMarkup`. Extensions with node views (images, mentions, tables) need adapting: the model holds no other nodes.
 - **Lexical**: the commands (`FORMAT_TEXT_COMMAND`, `INSERT_UNORDERED_LIST_COMMAND`, `UNDO_COMMAND`) map onto `TextCommand`; `$getSelection()` and `$isRangeSelection` onto `editable_selection`; update listeners onto `on-input`. Lexical's own node classes and decorators need adapting.
 - **Slate**: Slate handles `beforeinput` itself and keeps its own model. Port it in one of two ways: use renderfi's model and commands (most apps), or cancel every edit in the beforeinput callback, apply it to the Slate-like model of the app, and write the result back with `markup`. The second way keeps custom elements but loses the cost of only one paragraph per edit.
-- Read the editors' HTML output with `markup`: renderfi reads `p`, `h1` to `h6`, `blockquote`, `ul`, `ol`, `li`, `strong`/`b`, `em`/`i`, `u`, `s`/`del`, `code`, `a href`, `br` and the `text-align` and `font-weight` of a `style`.
+- Read the editors' HTML output with `markup`: renderfi reads `p`, `h1` to `h6`, `blockquote`, `ul`, `ol`, `li`, `strong`/`b`, `em`/`i`, `u`, `s`/`del`, `code`, `a href`, `mark`, `font`, `br`, and the `text-align`, `font-weight`, `color`, `background-color`, `font-size` and `font-family` of a `style`.

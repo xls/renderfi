@@ -874,3 +874,32 @@ fn random_writes_match_a_ui_built_from_nothing() {
         assert_eq!(ui.take_warnings(), Vec::<String>::new(), "seed {seed}");
     }
 }
+
+#[test]
+fn bools_and_null_in_text_attributes_style_and_classes() {
+    let mut ui = Ui::with_threads(1);
+    load(
+        &mut ui,
+        r#"<box width="400" style="flex-direction: column">
+          <text id="t">[{flag.visible}][{String(flag.visible)}][{n}][{ratio}]</text>
+          <text id="s" text={"on:" + flag.visible + ":" + gone}/>
+          <box id="b" class={["row", flag.visible, flag.hidden && "x", count]} style={flag.hidden && "height: 9"}/>
+          <box id="v" --w={flag.hidden}/>
+        </box>"#,
+    );
+    ui.set_data("flag.visible", true);
+    ui.set_data("flag.hidden", false);
+    ui.set_data("n", 0);
+    ui.set_data("ratio", 0.0000001);
+    ui.set_data("count", 2);
+    ui.update(400.0, 300.0);
+    // text content follows JSX: true, false and null are nothing
+    assert_eq!(text(&ui, "t"), "[][true][0][1e-7]");
+    // a joined text follows a template string: String(x)
+    assert_eq!(text(&ui, "s"), "on:true:null");
+    // a class list drops true, false, null and 0
+    assert_eq!(class(&ui, "b"), "row 2");
+    // a style that is false is no style, a custom property that is false is taken away
+    assert_eq!(ui.take_warnings(), Vec::<String>::new());
+    assert_eq!(ui.css_var(ui.find("v").unwrap(), "--w"), None);
+}

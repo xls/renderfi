@@ -298,6 +298,17 @@ pub trait NativeWidget: Any + Send {
         false
     }
 
+    /// True: the widget takes typed text, like a code editor, a terminal
+    /// or a grid that starts an edit when the user types. While it has the
+    /// focus, [`Ui::takes_text`](crate::Ui::takes_text) is true: app loops
+    /// pass typed text to it and turn the input method on, and its keys are
+    /// not shortcuts of the app. False (the default) for a viewport, a graph
+    /// or a chart: letters and digits stay shortcuts. Asked once, when the
+    /// instance is made.
+    fn takes_text(&self) -> bool {
+        false
+    }
+
     /// For a widget inside a `text`: how far below the top of its content
     /// box the baseline of the text goes (a formula, a chip with a label).
     /// Asked after `measure`. `None`: the bottom of the box sits on the
@@ -1673,6 +1684,8 @@ struct Slot {
     places: bool,
     /// `NativeWidget::sees_child_pointers`.
     child_pointers: bool,
+    /// `NativeWidget::takes_text`.
+    takes_text: bool,
     /// The layout pass (`LayoutHook::pass`) the results in `measured` are
     /// from. Used when the size depends on the children.
     measured_pass: u64,
@@ -2677,6 +2690,7 @@ impl Ui {
         let props = self.ctx.node(node).map(|n| n.props.clone()).unwrap_or_default();
         let places = widget.places_children();
         let child_pointers = widget.sees_child_pointers();
+        let takes_text = widget.takes_text();
         let slot = Box::new(Slot {
             id: node,
             widget,
@@ -2688,6 +2702,7 @@ impl Ui {
             measured_text: None,
             places,
             child_pointers,
+            takes_text,
             measured_pass: 0,
             ime: None,
             stats: NativeStats::default(),
@@ -3078,10 +3093,17 @@ impl Ui {
         self.native.borrow().buttons != 0
     }
 
-    /// Is the focus on a native widget? Apps turn the input method on then,
-    /// as they do while a text field is edited.
+    /// Is the focus on a native widget? Whether it takes typed text is
+    /// [`Ui::takes_text`](crate::Ui::takes_text): a viewport does not.
     pub fn native_focused(&self) -> bool {
         self.input.focused.is_some_and(|f| self.is_native(f))
+    }
+
+    /// Does the focused node hold a native widget that takes typed text
+    /// ([`NativeWidget::takes_text`])? Part of [`Ui::takes_text`].
+    pub(crate) fn native_takes_text(&self) -> bool {
+        let Some(node) = self.input.focused else { return false };
+        self.native.borrow().slot(node).is_some_and(|s| s.takes_text)
     }
 
     /// The caret area the focused native widget gave with
