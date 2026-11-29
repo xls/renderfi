@@ -1,0 +1,35 @@
+/* The math functions of CSS, style queries and env(). The panel's width
+   moves: the first bar follows it, the second one steps in 60px steps
+   (round), the third one is what is left over (mod). The dots sit on a
+   circle (sin and cos of an angle); the two cards take their colors
+   from a custom property of their parent (@container style()). */
+.m-values { flex-direction: column; gap: 14 }
+.m-values .panel { flex-direction: column; gap: 8; width: 300; padding: 10; border-radius: 8; background-color: var(--panel);
+                   animation: m-values-width 6s ease-in-out infinite alternate }
+.m-values .bar { height: 26; padding: 0 8; border-radius: 4; align-items: center; background-color: var(--accent) }
+.m-values .bar text { color: var(--accent-fg); font-size: 12; white-space: nowrap }
+.m-values .smooth { width: 50% }
+.m-values .steps { width: round(down, 50%, 60px) }
+.m-values .rest { width: mod(100%, 120px); min-width: 4px }
+@keyframes m-values-width { from { width: 300 } to { width: 700 } }
+
+.m-values .ring { position: relative; width: 120; height: 120; border-radius: calc(infinity * 1px); background-color: var(--panel) }
+.m-values .dot { position: absolute; width: 14; height: 14; border-radius: 50%; background-color: var(--accent);
+                 left: calc(53px + cos(var(--a)) * 45px); top: calc(53px + sin(var(--a)) * 45px) }
+.m-values .d1 { --a: 0turn }
+.m-values .d2 { --a: calc(1turn / 6) }
+.m-values .d3 { --a: calc(2turn / 6) }
+.m-values .d4 { --a: calc(3turn / 6) }
+.m-values .d5 { --a: calc(4turn / 6) }
+.m-values .d6 { --a: calc(5turn / 6) }
+
+.m-values .themes { flex-direction: row; gap: 10 }
+.m-values .warm { --tone: warm }
+.m-values .cool { --tone: cool }
+.m-values .card { padding: 10 14; border-radius: 8; background-color: var(--panel) }
+.m-values .card text { font-size: 12 }
+@container style(--tone: warm) { .m-values .card { background-color: #e8a06a } }
+@container style(--tone: cool) { .m-values .card { background-color: #6aa8e8 } }
+
+.m-values .safe { padding: max(env(safe-area-inset-top), 2lh) 12px; border-radius: 8; background-color: var(--panel) }
+.m-values .safe text { font-size: 12 }

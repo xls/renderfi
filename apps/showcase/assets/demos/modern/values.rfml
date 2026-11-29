@@ -1,0 +1,15 @@
+<box class="demo m-values">
+  <box class="panel">
+    <box class="bar smooth"><text>50%</text></box>
+    <box class="bar steps"><text>round(down, 50%, 60px)</text></box>
+    <box class="bar rest"><text>mod(100%, 120px)</text></box>
+  </box>
+  <box class="ring">
+    <box class="dot d1"/><box class="dot d2"/><box class="dot d3"/><box class="dot d4"/><box class="dot d5"/><box class="dot d6"/>
+  </box>
+  <box class="themes">
+    <box class="theme warm"><box class="card"><text>style(--tone: warm)</text></box></box>
+    <box class="theme cool"><box class="card"><text>style(--tone: cool)</text></box></box>
+  </box>
+  <box class="safe"><text>padding: max(env(safe-area-inset-top), 2lh)</text></box>
+</box>

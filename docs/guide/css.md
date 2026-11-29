@@ -180,6 +180,8 @@ What this means for big UIs (`cargo run --release -p renderfi --example selector
 |---|---|
 | `"text"`, `'text'` | the text; several strings and `attr()` in a row are joined; `\201C` is the character with that hex number |
 | `attr(name)` | the value of the node's property `name` (`attr(name, "fallback")` when it is not set) |
+| `counter(name)`, `counter(name, upper-roman)` | the value of a counter (see [counters](#counters)) |
+| `counters(name, ".")`, `counters(name, ".", lower-alpha)` | the values of the counter and the counters of that name around it, joined: `2.1.3` |
 | `""` | nothing, but the node is made: size it and give it a background for a drawn mark |
 | `none`, `normal`, no `content` | no node |
 
@@ -199,9 +201,36 @@ How it works, and what differs from the web:
 - In a **box** it is one more child: a flex item in a flex box (as on the web), a block of its own in a `display: block` box (on the web it would sit in the first line).
 - In a **text node** it is a box in the text: `::before` stands before the node's text, `::after` after it. It is one piece: it does not break across lines.
 - Spans (`span`, `b`, `i`, `code`) and text fields get none.
-- `content` reads strings and `attr()` only: `counter()`, `counters()`, `url()`, `open-quote` and images make no node.
+- `content` reads strings, `attr()`, `counter()` and `counters()`: `url()`, `open-quote` and images make no node.
 
 What it costs: nothing when no sheet has a `::before` or `::after` rule. With one, each update looks at the nodes it styled and asks the `::before` and `::after` rules what each should have. When a generated node is made, changed or removed, the update runs once more (at most four times in a row).
+
+### Counters
+
+CSS counters number things in the order of the tree, as on the web (CSS Lists 3). The properties are `counter-reset`, `counter-increment` and `counter-set`:
+
+| property | what it does |
+|---|---|
+| `counter-reset: item`, `counter-reset: item 5 note` | starts counters at the node (at 0, or at the number). `reversed(item)` counts down: it starts at the number of items |
+| `counter-increment: item`, `counter-increment: item 2` | adds to the counter (1, or the number). A counter that no node started is started here at 0 |
+| `counter-set: item 10` | gives the counter a value (after the reset and the increment of the node) |
+
+`counter(item)` and `counters(item, ".")` in the `content` of `::before` and `::after` show the values. A counter started at a node is seen by the node, its children, the nodes after it under the same parent and their children; a counter started inside another of the same name nests, and `counters()` shows all of them. The counter styles are `decimal` (the default), `decimal-leading-zero`, `lower-alpha` (`lower-latin`), `upper-alpha` (`upper-latin`), `lower-roman`, `upper-roman`, `lower-greek`, `disc`, `circle`, `square` and `none`.
+
+```css
+.toc { counter-reset: section }
+.toc .entry { counter-increment: section }
+.toc .entry::before { content: counter(section) ". " }
+.toc .sub { counter-reset: section }
+.toc .sub .entry::before { content: counters(section, ".") " " }
+h2::before { counter-increment: chapter; content: "Chapter " counter(chapter, upper-roman) ": " }
+```
+
+A node with `display: none` does nothing to counters. The `ol` and `ul` lists of the [HTML preset](porting-from-the-web.md) count their items with the `list-item` counter: `start`, `reversed` and the `value` of a `li` work as in HTML, the markers take `list-style-type` (`decimal`, `lower-roman`, `upper-alpha` and the others above, or a string), and `li::before { content: counter(list-item) }` reads the same number.
+
+What it costs: nothing without a sheet that names a counter and without the HTML preset. With them, the nodes that change counters or show them are kept in a list. After an update in which the tree changed or one of these nodes was styled, one walk goes over that list in tree order (its cost grows with the number of those nodes, not with the size of the tree) and the nodes whose numbers changed get their text again. No other node is styled again.
+
+Not supported: `@counter-style`, `symbols()`, `::marker { content: ... }` (the marker of a list item shows its `list-style-type`), and counters on the `::before` and `::after` of a text field or a span (they have none).
 
 ### More pseudo-elements and pseudo-classes
 
@@ -415,7 +444,7 @@ The handler properties (`on-click` ...) and the accessibility properties (`role`
 | form | where | examples |
 |---|---|---|
 | number | lengths, floats | `8`, `8px`, `0.5`, `1.5em`, `50%` (for `opacity`, `font-size`, `line-height`) |
-| length | sizes and insets | `auto`, `120`, `120px`, `50%`, `-4px`, `2em`, `1.5rem`, `10vw`, `calc(100% - 2rem)`, `min(100%, 40rem)`, `clamp(1rem, 2.5vw, 2rem)` |
+| length | sizes and insets | `auto`, `120`, `120px`, `50%`, `-4px`, `2em`, `1.5rem`, `10vw`, `100dvh`, `2lh`, `calc(100% - 2rem)`, `min(100%, 40rem)`, `clamp(1rem, 2.5vw, 2rem)`, `round(33%, 8px)`, `env(safe-area-inset-top)` |
 | edges | `margin`, `padding` | `8`, `4 8`, `4 8 2`, `4 8 2 1` |
 | color | colors | `#rgb`, `#rgba`, `#rrggbb`, `#rrggbbaa`, `rgb(255, 128, 0)`, `rgba(0, 0, 0, 0.4)`, `rgb(0 128 255 / 50%)`, `hsl(210 50% 40%)`, `hsla()`, `hwb(120 20% 40%)`, `lab(50 20 20)`, `lch(54 107 41)`, `oklch(0.63 0.26 29)`, `oklab(0.63 0.22 0.13)`, `color(display-p3 1 0.5 0)`, `color-mix(in oklab, red 30%, blue)`, `light-dark(black, white)`, `rgb(from red r g b / 50%)`, `transparent`, `currentColor`, and every CSS color name (`navy`, `rebeccapurple` ...) |
 | keyword | enums | `column`, `space-between` |
@@ -430,10 +459,29 @@ The other units are the web's:
 | `rem` | the root node's font size |
 | `vw`, `vh` | 1% of the window's width, height |
 | `vmin`, `vmax` | 1% of the window's smaller, larger side |
+| `svh`, `lvh`, `dvh`, `svw`, `lvw`, `dvw`, `svmin` ... `dvmax` | the same as `vh`, `vw`, `vmin` and `vmax`: a window has no browser bars that come and go, so the small, large and dynamic viewports are one |
+| `vi`, `vb` (and `svi` ... `dvb`) | the same as `vw` and `vh`: the inline axis is always horizontal |
 | `ch`, `ex` | half an em (the font is not measured for them) |
+| `cap` | 0.7 em; `ic`: one em |
+| `lh` | the node's line height (for `line-height` itself: the parent's) |
+| `rlh` | the root node's line height |
+| `cqw`, `cqh`, `cqi`, `cqb`, `cqmin`, `cqmax` | 1% of the nearest container (see [@container](#container)) |
 
 These units become pixels when the style is computed, so layout pays nothing for them.
-A stylesheet that uses `vw`, `vh`, `vmin` or `vmax` makes a window resize restyle every node (as a media query that changes does); without them a resize restyles only the root.
+A stylesheet that uses `vw`, `vh`, `vmin` or `vmax` (in any form) makes a window resize restyle every node (as a media query that changes does); without them a resize restyles only the root.
+On the web build the canvas has the size of the visible page, so the viewport units measure what a browser calls the dynamic viewport.
+
+`env(name)` and `env(name, fallback)` give a length that the platform reports. `safe-area-inset-top`, `-right`, `-bottom` and `-left` are the parts of the window that a notch, round corners or a home bar cover; they are 0 on a desktop window. `titlebar-area-x`, `-y`, `-width` and `-height` are the title bar area of a window whose content goes under its title bar; while there is none, `env()` gives the fallback (0 without one). A name that renderfi does not know gives the fallback; without a fallback the value is an error. `env()` goes in every length, also inside `calc()`, `min()`, `max()` and `clamp()`.
+The host sets the values with `ui.set_css_env(CssEnv { safe_area, titlebar_area })` (C: `rfSetCssEnv` with an `RfCssEnvInfo`). rf-app's window sets the safe area from the platform (`Window::safe_area`): the web build reads the browser's own `env(safe-area-inset-*)`, and a desktop window has none. A change styles again only the nodes whose styles read `env()`.
+
+```css
+.toolbar {
+  padding-top: env(safe-area-inset-top);
+  padding-left: max(env(safe-area-inset-left), 12px);
+  height: calc(44px + env(safe-area-inset-top));
+}
+.titlebar { height: env(titlebar-area-height, 32px) }
+```
 
 `currentColor` is the node's text color (for `color` itself: the parent's).
 
@@ -543,6 +591,25 @@ The result is kept as percent plus pixels, so it costs nothing extra in layout, 
 Without a percentage inside they are a plain number of pixels when the style is computed.
 With one (`min(100%, 600px)`) layout works the value out where it uses it; such a length does not animate smoothly (it jumps at the end).
 
+The other math functions of CSS work the same way, inside `calc()` and alone:
+
+| function | gives |
+|---|---|
+| `round(a, b)`, `round(up \| down \| to-zero \| nearest, a, b)` | `a` rounded to a multiple of `b` (a half goes up). For a plain number `b` can be left out (it is 1) |
+| `mod(a, b)`, `rem(a, b)` | the remainder of `a / b`: `mod` with the sign of `b`, `rem` with the sign of `a` |
+| `abs(a)`, `sign(a)` | the size of `a`; -1, 0 or 1 (a number) |
+| `sin()`, `cos()`, `tan()` | of an angle (`30deg`, `0.5turn`, `1rad`, `100grad`) or a number in radians; a number |
+| `asin()`, `acos()`, `atan()`, `atan2(y, x)` | an angle |
+| `pow(a, b)`, `sqrt(a)`, `exp(a)`, `log(a)`, `log(a, base)` | numbers |
+| `hypot(a, b, ...)` | the length of a vector: `hypot(3px, 4px)` is `5px` |
+
+The constants are `pi`, `e`, `infinity`, `-infinity` and `NaN`. Numbers may have an exponent (`1e3`).
+The types are checked as in CSS: a sum adds values of one type, a product has a plain number on one side, a length divided by a length is a number (`calc(100vw / 1px)`), and `sin()` takes an angle or a number.
+A value that is infinite becomes the largest length (`calc(infinity * 1px)`, a common way to write "fully round"), and `NaN` becomes 0.
+The math works wherever a length, a number or an angle goes: sizes, `opacity`, `line-height`, `transform` (`rotate(calc(1turn / 8))`), `rotate` and `scale`.
+A function with a percentage inside waits for layout, like `min()`: `round(33%, 8px)` rounds a third of the containing block.
+Color channels do not take math yet.
+
 ```css
 .calc {
   width: calc(100% - 24px);
@@ -552,6 +619,13 @@ With one (`min(100%, 600px)`) layout works the value out where it uses it; such 
   max-width: min(100%, 40rem);
   font-size: clamp(1rem, 2.5vw, 2rem);
   min-height: calc(100vh - 3em);
+}
+.more-math {
+  width: round(33%, 8px);
+  height: calc(sin(30deg) * 40px);
+  margin-left: mod(100px, 30px);
+  border-radius: calc(infinity * 1px);
+  transform: rotate(atan2(1, 2));
 }
 ```
 
@@ -694,34 +768,54 @@ Features about the user and the device are decided when the stylesheet is indexe
 
 `@media` can stand inside `@layer`, `@supports`, `@container` and `@media` blocks, and inside a rule (see [nesting](#nesting)).
 
-Not supported: `resolution` (pictures follow the scale by themselves) and the old `device-width` features: the block is skipped with a warning.
+`(min-resolution: 2dppx)`, `(max-resolution: ...)`, `(resolution: ...)` and the range form `(resolution >= 2x)` ask the window's scale: device pixels per CSS pixel, set with `ui.set_pixel_scale` (rf-app and the renderers set it). The units are `dppx`, `x`, `dpi` (96 per dppx) and `dpcm`. The old `(-webkit-min-device-pixel-ratio: 2)`, `-webkit-max-` and `(-webkit-device-pixel-ratio: 2)` take a plain number. Like the other device features they are decided when the stylesheet is indexed; a new scale makes a new index only when a sheet asks about the resolution. Pictures do not need it: SVG and `image-set()` follow the scale by themselves.
+
+```css
+.logo { background-image: url(logo.png) }
+@media (min-resolution: 2dppx) {
+  .hairline { border-width: 0.5px }
+}
+```
+
+Not supported: the old `device-width` features: the block is skipped with a warning.
 
 ### inherit, initial, unset, revert
 
-Every property takes the four keywords in a stylesheet rule.
+Every property takes these keywords, in any case, also in a `var()` fallback (`width: var(--w, inherit)`).
 
 | keyword | the value is |
 |---|---|
 | `inherit` | the parent's value |
 | `initial` | the default of the base type `node` (the property's initial value) |
 | `unset` | `inherit` for an inherited property, else `initial` |
-| `revert`, `revert-layer` | as if no rule had set it: the node type's own default, or what is inherited |
+| `revert` | as if no rule had set it: the node type's own default, or what is inherited |
+| `revert-layer` | the value of the [cascade layer](#layer) before the rule's layer; `revert` when there is none |
 
 For `color`, `font-size`, `font-weight`, `font-style`, `font-family`, `line-height`, `letter-spacing`, `text-align` and `visibility`, `inherit` copies the parent's computed value, also where the node's type has a default of its own (a link type with its own color).
-For every other property, `inherit` reads what the parent declares (set on it, from a rule, or its type's default) and applies that value at the node. A parent width of `50%` or `2em` is then worked out again at the child, where the web would copy the parent's result. The child is styled again whenever its parent is.
+For every other property, `inherit` reads what the parent declares (set on it, from a rule, or its type's default) and uses it at the node. A length in `em`, `ch` or `ex` is first made px with the parent's font size, so the child gets the parent's computed length, as on the web. A percentage stays a percentage, as in CSS (its computed value is the percentage): a parent `width: 50%` gives the child half of the parent's width. The child is styled again whenever its parent is. What is left: a length in container units (`cqw`) is measured at the child's container, and a value that the parent's own animation or transition moves is read without the motion.
 
-On a node (`set_style`, the `style` attribute), `initial`, `unset` and `revert` take the node's own value away; `inherit` there is an error: write it in a rule.
+A shorthand passes the keyword to each longhand (`margin: revert-layer`).
+
+On custom properties: `--x: initial` is the guaranteed-invalid value (`var(--x, fallback)` uses the fallback), or the `initial-value` of an `@property` rule; `--x: inherit` is the parent's value; `unset` and `revert` are the parent's value too (the initial value for an `@property` with `inherits: false`).
+
+On a node (`set_style`, the `style` attribute), `initial`, `unset` and `revert` take the node's own value away; `inherit` and `revert-layer` go through the cascade like a rule.
+
+`all: initial | inherit | unset | revert | revert-layer` sets every CSS property of the base `node` type but `direction`, `unicode-bidi` and the custom properties. The declarations after it in the cascade win over it.
 
 ```css
 .field { font: inherit; color: inherit }
 .plain { margin: revert; width: initial }
+.fresh { all: unset; display: flex }
 ```
+
+`!important` follows CSS Cascade 5: normal rules < the `style` attribute < `!important` rules < `!important` in the `style` attribute. An `!important` rule wins over a value set from code (`ui.set`, `set_style`) too. `!important` in a `@keyframes` block is not allowed: that declaration is dropped. Running transitions win over keyframe animations, as on the web (see [transitions](#transitions)).
 
 ### @layer
 
 `@layer reset, base, theme;` names cascade layers in their order; `@layer base { ... }` puts rules in one. A later layer wins over an earlier one, whatever the specificity. Rules in no layer win over every layer. With `!important` the order is the other way round, as in CSS.
 `@layer a { @layer b { ... } }` and `@layer a.b { ... }` are the layer `b` inside `a`: it comes before `a`'s own rules. `@layer { ... }` without a name is a layer of its own.
 Layers are the same across all stylesheets of the UI. They cost nothing when rules are matched: the layer is part of the number rules are sorted by.
+`revert-layer` takes the value the property has in the layers before the rule's layer (rules in no layer go back to the last layer; the `style` attribute goes back to the rules). For `!important` rules "before" is in their own order: from `a` to `b` for `@layer a, b`.
 
 ```css
 @layer reset, theme;
@@ -744,7 +838,7 @@ The answer is found once, when the sheets are indexed. Rules that fail are dropp
 ### @container
 
 `container-type: inline-size` (or `size`) makes a node a container. `@container (min-width: 400px) { ... }` rules then hold for the nodes inside it while its content box fits; `@container card (...)` asks the nearest container named `card` (`container-name: card`, or the shorthand `container: card / inline-size`).
-The conditions are those of `@media` for the size: `min-width`, `max-width`, `min-height`, `max-height`, the range form, `inline-size` and `block-size`, joined with `and`. An `inline-size` container answers only for its width.
+The conditions are those of `@media` for the size: `min-width`, `max-width`, `min-height`, `max-height`, the range form, `inline-size`, `block-size`, `orientation` and `aspect-ratio`, joined with `and`, `or` and `not`. An `inline-size` container answers only for its width.
 
 A container's asked sizes never come from its content: where the content would give the width (the height too for `size`), the box is sized as if it were empty. Give a container a width, or let its parent stretch it. This is what makes the queries safe: the size of a container does not depend on the styles inside it.
 
@@ -753,8 +847,6 @@ How it works, and what it costs:
 - A size change that crosses no threshold costs one comparison per container. A sheet without `@container` rules pays nothing, and neither does a UI without containers.
 - A new container knows its size only after its first layout, so the first `update` of a UI with containers lays out twice.
 
-Not supported: `@container` inside `@container`, `not`, `or`, style queries, and the units `cqw`, `cqh`.
-
 ```css
 .card { container: card / inline-size }
 .card .body { flex-direction: column }
@@ -762,6 +854,21 @@ Not supported: `@container` inside `@container`, `not`, `or`, style queries, and
   .card .body { flex-direction: row }
 }
 ```
+
+Style queries ask about a custom property of the container: `@container style(--theme: dark) { ... }` holds when the property has that value, and `style(--theme)` when it has any value. Any node is a style container, as in CSS: without a name the query reads the parent, with a name (`@container card style(--x: 1)`) the nearest container of that name (it needs a `container-type`). Values are compared as written, without the spaces around them. Style queries join with size queries and with each other by `and`, `or` and `not`. Only custom properties can be asked (`style(color: red)` is an error, as in the browsers).
+A `@container` block inside another one holds when both hold, each for its own container.
+
+```css
+.panel { --tone: warm }
+@container style(--tone: warm) {
+  .title { color: #b4502a }
+}
+@container card (min-width: 400px) {
+  @container style(--wide) { .body { gap: 24px } }
+}
+```
+
+The units `cqw`, `cqh`, `cqi`, `cqb`, `cqmin` and `cqmax` are 1% of the nearest container's content box (of the window when there is none).
 
 ### Containment
 
@@ -1723,6 +1830,7 @@ Only animatable properties change. The core runs the animation. No script runs p
 
 The shorthand is split into `animation-name`, `animation-duration`, `animation-timing-function`, `animation-delay`, `animation-iteration-count`, `animation-direction` (`normal`, `reverse`, `alternate`, `alternate-reverse`), `animation-fill-mode` (`none`, `forwards`, `backwards`, `both`) and `animation-play-state` (`running`, `paused`). They are comma lists like the transition longhands: `animation-name` says how many animations there are.
 A paused animation keeps its place and goes on from there when it runs again. Any other change of the animations starts them again from the beginning (CSS keeps the ones whose name stays).
+When a transition and a keyframe animation move the same property, the running transition wins, as in the CSS cascade (transitions come last). A transition starts from the values of the rules, not from the animated ones: the frames of an animation start no transition.
 `em` and `rem` in keyframes are measured with the node's font size and the root's (for `font-size` itself: the parent's), as the node has them without the keyframes.
 `var()` in a keyframe reads the node's custom properties, as on the web: `@keyframes in { from { margin-left: var(--from, 0) } }`. A value that names a missing variable without a fallback is left out of that keyframe.
 
@@ -1888,7 +1996,8 @@ Each row says what you write, what happens, and what to use.
 |---|---|---|
 | `::first-line`, `::first-letter` and other pseudo-elements | the rule is skipped with an error | `::before`, `::after`, `::marker`, `::placeholder`, `::selection`, `::backdrop`, `::part(name)` or a real child |
 | `:visited` | never matches | a class |
-| `content: counter(n)`, `counters()`, `url()`, `open-quote` | no generated node | `attr()` and strings or `ol` markers of the HTML preset |
+| `content: url()`, `open-quote`, `close-quote` | no generated node | strings (`"\201C"`), `attr()`, `counter()` |
+| `@counter-style`, `symbols()` | the rule is skipped with an error / decimal | the [counter styles](#counters) renderfi has, or strings |
 | `@namespace`, `@page`, `@charset` | the rule is skipped with an error | leave them out |
 | `@scope (a) to (b)` | the lower limit is left out, with an error | `@scope (a)` alone, or nesting |
 | `@font-face` with WOFF2 | a warning or the next `src` is tried | a `.ttf`, `.otf` or `.woff` file |
@@ -1927,11 +2036,11 @@ Selectors and at-rules that are not supported are errors when the sheet is parse
 ```css bad
 .card::first-letter { color: red }
 @namespace svg url(http://www.w3.org/2000/svg);
-@media (min-resolution: 2dppx) { .card { color: white } }
+@media (dynamic-range: high) { .card { color: white } }
 ```
 
 ```text
 1:6: the pseudo-element '::first-letter' is not supported; supported: ::before, ::after, ::marker, ::placeholder, ::selection, ::backdrop, ::part(name), ::view-transition-old(name) and the other view transition parts; the rule was skipped
 2:1: unsupported at-rule '@namespace' was skipped; supported: @media, @keyframes, @import, @layer, @supports, @container, @property, @font-face, @scope, @starting-style; renderfi has no XML namespaces: leave it out
-3:8: unsupported media feature '(min-resolution)': pictures follow the scale by themselves (image-set and svg); supported: width, height (min-/max- and the range form like (width >= 600px)), aspect-ratio, orientation, prefers-color-scheme, prefers-contrast, prefers-reduced-motion, prefers-reduced-transparency, forced-colors, hover, any-hover, pointer, any-pointer, color, scripting, update, renderfi-mode, window-material; joined with and, or, not and commas; the @media block was skipped
+3:8: unsupported media feature '(dynamic-range)'; supported: width, height (min-/max- and the range form like (width >= 600px)), aspect-ratio, orientation, resolution (min-/max-, -webkit-device-pixel-ratio), prefers-color-scheme, prefers-contrast, prefers-reduced-motion, prefers-reduced-transparency, forced-colors, hover, any-hover, pointer, any-pointer, color, scripting, update, renderfi-mode, window-material; joined with and, or, not and commas; the @media block was skipped
 ```

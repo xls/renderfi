@@ -24,6 +24,7 @@
 //! |---|---|
 //! | the window | the canvas the loader was given; one window per page |
 //! | size and scale | a `ResizeObserver` on the canvas and `devicePixelRatio` |
+//! | safe area | the page's `env(safe-area-inset-*)`, read from a hidden element |
 //! | pointer | pointer events with capture, `contextmenu` turned off |
 //! | wheel | `wheel` with `deltaMode` (lines and pages become pixels) |
 //! | keys | `keydown`/`keyup` (`key` and `code`, see `keycode::web_key`) |
@@ -115,6 +116,8 @@ struct State {
     width: u32,
     height: u32,
     scale: f32,
+    /// The page's `env(safe-area-inset-top, -right, -bottom, -left)`.
+    safe_area: [f32; 4],
     appearance: Appearance,
     clock: DisplayClock,
     /// The page was asked for an animation frame.
@@ -142,6 +145,7 @@ thread_local! {
         width: 300,
         height: 150,
         scale: 1.0,
+        safe_area: [0.0; 4],
         appearance: Appearance::default(),
         clock: DisplayClock::new(DEFAULT_FRAME_INTERVAL, FrameSource::Display),
         frame_asked: false,
@@ -310,6 +314,27 @@ pub mod exports {
             s.clock.reset();
             if let Some(window) = s.window {
                 s.events.push_back(Event::Resized { window, width, height, scale });
+            }
+            s.window.is_some()
+        });
+        if changed {
+            drive();
+        }
+    }
+
+    /// The page's safe area insets in CSS pixels (its own
+    /// `env(safe-area-inset-*)`). The page calls it before `main` and when
+    /// they change.
+    #[unsafe(no_mangle)]
+    pub extern "C" fn rf_web_safe_area(top: f32, right: f32, bottom: f32, left: f32) {
+        let area = [top, right, bottom, left].map(|v| if v.is_finite() { v.max(0.0) } else { 0.0 });
+        let changed = with(|s| {
+            if s.safe_area == area {
+                return false;
+            }
+            s.safe_area = area;
+            if let Some(window) = s.window {
+                s.events.push_back(Event::Resized { window, width: s.width, height: s.height, scale: s.scale });
             }
             s.window.is_some()
         });
@@ -614,6 +639,9 @@ impl WindowImpl for WebWindow {
     }
     fn size(&self) -> (u32, u32, f32) {
         with(|s| (s.width, s.height, s.scale))
+    }
+    fn safe_area(&self) -> [f32; 4] {
+        with(|s| s.safe_area)
     }
     fn set_title(&mut self, title: &str) {
         js_str(js::rf_web_set_title, title);

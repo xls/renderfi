@@ -46,6 +46,14 @@ pub enum LengthUnit {
     MaxContent,
     /// `fit-content`: the content's size, within the space offered.
     FitContent,
+    /// The node's line height (its parent's for `line-height`).
+    Lh,
+    /// The root node's line height.
+    Rlh,
+    /// The height of a capital letter: taken as 0.7 em.
+    Cap,
+    /// The width of a CJK ideograph: taken as one em.
+    Ic,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -124,6 +132,10 @@ impl fmt::Display for Length {
             LengthUnit::MinContent => write!(f, "min-content"),
             LengthUnit::MaxContent => write!(f, "max-content"),
             LengthUnit::FitContent => write!(f, "fit-content"),
+            LengthUnit::Lh => write!(f, "{}lh", self.value),
+            LengthUnit::Rlh => write!(f, "{}rlh", self.value),
+            LengthUnit::Cap => write!(f, "{}cap", self.value),
+            LengthUnit::Ic => write!(f, "{}ic", self.value),
             LengthUnit::Expr => match crate::math::expr(self.value as u32) {
                 Some(e) => f.write_str(&e.text),
                 None => write!(f, "auto"),
@@ -366,7 +378,8 @@ mod tests {
         assert_eq!(Length::parse("calc((50% + 10px) * 2 - 4px)"), Some(Length::calc(100.0, 16.0)));
         assert_eq!(Length::parse("calc(2 * 8px)"), Some(Length::px(16.0)));
         assert_eq!(Length::parse("calc(10px * 10px)"), None, "px * px is not a length");
-        assert_eq!(Length::parse("calc(10px / 0)"), None);
+        // (CSS Values 4: infinite, clamped to the largest length)
+        assert_eq!(Length::parse("calc(10px / 0)"), Some(Length::px(rf_layout::MATH_MAX)));
         assert_eq!(Length::parse("calc(50% - 4px").map(|l| l.unit), None);
         // outside a function a value is one term: a slash separates values
         // (`border-radius: 30 / 12`), it never divides

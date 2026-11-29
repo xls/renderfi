@@ -1,0 +1,21 @@
+<box class="demo m-counters">
+  <box class="toc">
+    <text class="entry">Getting started</text>
+    <text class="entry">Markup</text>
+    <box class="sub">
+      <text class="entry">Elements</text>
+      <text class="entry">Attributes</text>
+    </box>
+    <text class="entry">CSS</text>
+    <box class="sub">
+      <text class="entry">Selectors</text>
+      <text class="entry hidden">Hidden: not counted</text>
+      <text class="entry">The cascade</text>
+    </box>
+  </box>
+  <box class="steps">
+    <text class="step">Plan</text>
+    <text class="step">Build</text>
+    <text class="step">Ship</text>
+  </box>
+</box>

@@ -303,8 +303,16 @@ fn weight(v: &str) -> Option<String> {
 /// math function or a size keyword.
 fn font_size_like(t: &str) -> bool {
     t.starts_with(|c: char| c.is_ascii_digit() || c == '.')
-        || ["calc(", "min(", "max(", "clamp(", "var("].iter().any(|f| t.starts_with(f))
+        || is_math(t)
+        || t.starts_with("var(")
         || matches!(t, "xx-small" | "x-small" | "small" | "medium" | "large" | "x-large" | "xx-large" | "xxx-large" | "smaller" | "larger")
+}
+
+/// Is `t` a math function of CSS (`calc()`, `round()`, `sin()` ...) or
+/// `env()`: a value that can be a length or a number.
+fn is_math(t: &str) -> bool {
+    const NAMES: [&str; 23] = ["calc", "min", "max", "clamp", "round", "mod", "rem", "abs", "sign", "sin", "cos", "tan", "asin", "acos", "atan", "atan2", "pow", "sqrt", "hypot", "log", "exp", "env", "-webkit-calc"];
+    t.split_once('(').is_some_and(|(name, _)| NAMES.iter().any(|n| n.eq_ignore_ascii_case(name)))
 }
 
 fn is_length(t: &str) -> bool {
@@ -587,7 +595,7 @@ pub fn expand(name: &str, value: &str, out: &mut dyn FnMut(&str, String)) -> Exp
     let Some(names) = longhands(name) else { return Expanded::No };
     // the keywords every property takes go to every longhand, and so
     // does a value that still waits for the shorthand above this one
-    if matches!(value, "inherit" | "initial" | "unset" | "revert") || value.starts_with(PENDING) {
+    if crate::css_wide(value).is_some() || value.starts_with(PENDING) {
         for n in &names {
             out(n, value.to_string());
         }
@@ -866,7 +874,7 @@ fn split(name: &str, value: &str, names: &[String], out: &mut dyn FnMut(&str, St
                     "none" | "hidden" | "solid" | "dashed" | "dotted" | "double" | "groove" | "ridge" | "inset" | "outset" if style.is_none() => style = Some(*tok),
                     "thin" | "medium" | "thick" if width.is_none() => width = Some(*tok),
                     w if width.is_none() && w.starts_with(|c: char| c.is_ascii_digit() || c == '.') => width = Some(w),
-                    w if width.is_none() && (w.starts_with("calc(") || w.starts_with("min(") || w.starts_with("max(") || w.starts_with("clamp(")) => width = Some(w),
+                    w if width.is_none() && is_math(w) => width = Some(w),
                     c if color.is_none() => color = Some(c),
                     _ => return None,
                 }
@@ -884,7 +892,7 @@ fn split(name: &str, value: &str, names: &[String], out: &mut dyn FnMut(&str, St
                     "blink" => {}
                     "solid" | "double" | "dotted" | "dashed" | "wavy" if style.is_none() => style = Some(*tok),
                     "auto" | "from-font" if thick.is_none() => thick = Some("auto"),
-                    w if thick.is_none() && (w.starts_with(|c: char| c.is_ascii_digit() || c == '.') || w.starts_with("calc(") || w.starts_with("min(") || w.starts_with("max(") || w.starts_with("clamp(")) => thick = Some(w),
+                    w if thick.is_none() && (w.starts_with(|c: char| c.is_ascii_digit() || c == '.') || is_math(w)) => thick = Some(w),
                     c if color.is_none() => color = Some(c),
                     _ => return None,
                 }

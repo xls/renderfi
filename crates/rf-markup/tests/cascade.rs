@@ -460,3 +460,102 @@ fn bench_cascade_500_rules() {
         sample.declarations.len()
     );
 }
+
+// ---- CSS-wide keywords, revert-layer, all, !important --------------------------------------
+
+#[test]
+fn revert_layer_goes_back_one_layer() {
+    let one = |css: &str, inline: &str| {
+        let f = fixture();
+        let c = cascade(&index(&[css]), &f.t, f.main, inline, &Vars::new());
+        get(&c, "color").map(str::to_string)
+    };
+    // the layer before
+    assert_eq!(one("@layer a, b; @layer a { .panel { color: red } } @layer b { .panel { color: revert-layer } }", "").as_deref(), Some("red"));
+    // from no layer to the last layer
+    assert_eq!(one("@layer a { .panel { color: red } } #main { color: revert-layer }", "").as_deref(), Some("red"));
+    // in the same layer a rule before does not count
+    assert_eq!(one("@layer a { .panel { color: red } #main { color: revert-layer } }", "").as_deref(), Some("revert"));
+    // no layer left: revert
+    assert_eq!(one("#main { color: revert-layer }", "").as_deref(), Some("revert"));
+    // twice: back two layers
+    assert_eq!(one("@layer a, b, c; @layer a { .panel { color: red } } @layer b { .panel { color: revert-layer } } @layer c { #main { color: revert-layer } }", "").as_deref(), Some("red"));
+    // !important layers count the other way round: a wins, and its revert-layer goes back to b
+    assert_eq!(one("@layer a, b; @layer a { .panel { color: red !important } } @layer b { .panel { color: blue !important } }", "").as_deref(), Some("red"));
+    assert_eq!(one("@layer a, b; @layer a { .panel { color: revert-layer !important } } @layer b { .panel { color: blue !important } }", "").as_deref(), Some("blue"));
+    // the style attribute is a step of its own above the rules
+    assert_eq!(one("@layer a { .panel { color: red } } #main { color: green }", "color: revert-layer").as_deref(), Some("green"));
+}
+
+#[test]
+fn shorthands_pass_revert_layer_to_their_longhands() {
+    let f = fixture();
+    let ix = index(&["@layer a { .panel { flex: 2 } } .panel { flex: revert-layer }"]);
+    let c = cascade(&ix, &f.t, f.main, "", &Vars::new());
+    assert_eq!(get(&c, "flex-grow"), Some("2"));
+    let ix = index(&[".panel { flex: REVERT }"]);
+    let c = cascade(&ix, &f.t, f.main, "", &Vars::new());
+    assert_eq!(get(&c, "flex-grow"), Some("REVERT"), "keywords in any case");
+}
+
+#[test]
+fn important_in_keyframes_is_dropped() {
+    let sheet = parse_stylesheet("@keyframes k { from { width: 1px !important; height: 2px } to { width: 3px } }").unwrap();
+    let frames = &sheet.keyframes[0].frames;
+    assert_eq!(frames[0].1.iter().map(|d| d.name.as_str()).collect::<Vec<_>>(), ["height"]);
+    assert_eq!(frames[1].1.iter().map(|d| d.name.as_str()).collect::<Vec<_>>(), ["width"]);
+}
+
+#[test]
+fn all_sets_every_property_before_it() {
+    let f = fixture();
+    let ix = index(&[".panel { color: red; gap: 2px; direction: rtl; --x: 1 } #main { all: unset; padding: 3px }"]);
+    let c = cascade(&ix, &f.t, f.main, "", &Vars::new());
+    // `all` comes first: the declarations after it win over it
+    assert_eq!(c.declarations.first().map(|(n, v)| (n.as_str(), v.as_str())), Some(("all", "unset")));
+    assert_eq!(get(&c, "color"), None);
+    assert_eq!(get(&c, "gap"), None);
+    assert_eq!(get(&c, "padding"), Some("3px"));
+    // direction and the custom properties stay
+    assert_eq!(get(&c, "direction"), Some("rtl"));
+    assert_eq!(c.vars.get("--x").map(String::as_str), Some("1"));
+    // an !important declaration wins over a normal all
+    let ix = index(&[".panel { color: red !important } #main { all: initial }"]);
+    let c = cascade(&ix, &f.t, f.main, "", &Vars::new());
+    assert_eq!(get(&c, "color"), Some("red"));
+    assert_eq!(c.important, ["color"]);
+    // all: revert-layer goes back to the layer before
+    let ix = index(&["@layer a { .panel { all: initial } } #main { all: revert-layer }"]);
+    let c = cascade(&ix, &f.t, f.main, "", &Vars::new());
+    assert_eq!(get(&c, "all"), Some("initial"));
+}
+
+#[test]
+fn important_winners_come_last_and_are_named() {
+    let f = fixture();
+    let ix = index(&[".panel { width: 70px !important; color: red } #main { width: 5px; gap: 1px }"]);
+    let c = cascade(&ix, &f.t, f.main, "width: 10px", &Vars::new());
+    assert_eq!(c.declarations.last().map(|(n, v)| (n.as_str(), v.as_str())), Some(("width", "70px")));
+    assert_eq!(c.important, ["width"]);
+}
+
+#[test]
+fn css_wide_keywords_on_custom_properties() {
+    let f = fixture();
+    let css = "@property --len { syntax: '<length>'; inherits: false; initial-value: 3px }
+        :root { --a: 1px; --b: 2px; --len: 9px }
+        #main { --a: initial; --b: inherit; --c: unset; --len: initial; width: var(--a, 7px); height: var(--nope, inherit) }";
+    let ix = index(&[css]);
+    let root = cascade(&ix, &f.t, f.root, "", &Vars::new());
+    let mut parent = root.vars.clone();
+    parent.insert("--c".into(), "4px".into());
+    let c = cascade(&ix, &f.t, f.main, "", &parent);
+    // initial: the guaranteed-invalid value, so the fallback is used
+    assert_eq!(c.vars.get("--a"), None);
+    assert_eq!(get(&c, "width"), Some("7px"));
+    assert_eq!(c.vars.get("--b").map(String::as_str), Some("2px"));
+    assert_eq!(c.vars.get("--c").map(String::as_str), Some("4px"), "unset inherits");
+    assert_eq!(c.vars.get("--len").map(String::as_str), Some("3px"), "a registered property: its initial value");
+    // a keyword from a var() fallback is the keyword
+    assert_eq!(get(&c, "height"), Some("inherit"));
+}

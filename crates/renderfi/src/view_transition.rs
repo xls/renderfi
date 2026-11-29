@@ -155,6 +155,9 @@ impl Ui {
     /// the next update.
     pub fn capture_view_transition(&mut self) {
         self.skip_view_transition();
+        if !cfg!(feature = "animations") {
+            return; // (without animations the change shows at once)
+        }
         let Some(root) = self.ctx.root() else { return };
         let Some(window) = self.frame.layout(root).map(|l| l.rect) else { return };
         if self.reduced_motion() {
@@ -272,7 +275,7 @@ impl Ui {
     /// gets its parts. True when it did (the caller styles them in one
     /// more pass).
     pub(crate) fn view_transition_begin(&mut self) -> bool {
-        if !matches!(self.vt.state, Some(State::Captured { .. })) {
+        if !cfg!(feature = "animations") || !matches!(self.vt.state, Some(State::Captured { .. })) {
             return false;
         }
         let Some(State::Captured { old, root: root_old }) = self.vt.state.take() else { return false };

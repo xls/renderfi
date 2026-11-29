@@ -172,12 +172,12 @@ fn imports_are_recorded_in_order() {
 #[test]
 fn bad_media_queries_skip_the_block() {
     let (s, e) = partial(
-        "@media (min-resolution: 2dppx) { .a {} }\n@media (min-width: 50vw) { .b {} }\n@media paper { .c {} } .d {}",
+        "@media (dynamic-range: high) { .a {} }\n@media (min-width: 50vw) { .b {} }\n@media paper { .c {} } .d {}",
     );
     assert_eq!(s.rules.len(), 1);
     assert_eq!(e.len(), 3);
     assert_eq!(e[0].pos, pos(1, 8));
-    assert!(e[0].message.starts_with("unsupported media feature '(min-resolution)'"), "{}", e[0].message);
+    assert!(e[0].message.starts_with("unsupported media feature '(dynamic-range)'"), "{}", e[0].message);
     assert!(e[0].message.ends_with("; the @media block was skipped"));
     assert_eq!(e[1].pos, pos(2, 8));
     assert!(e[1].message.starts_with("'50vw' is not a valid length for 'min-width'"), "{}", e[1].message);

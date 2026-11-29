@@ -83,9 +83,15 @@ pub(crate) struct Index {
     generated: [Vec<u32>; 2],
     /// The custom properties `@property` gives a syntax other than `*`.
     typed: FxMap<String, crate::Syntax>,
+    /// Every custom property an `@property` registers: (it inherits, its
+    /// initial value). For `initial`, `unset` and `revert` on it.
+    registered: FxMap<String, (bool, Option<String>)>,
     /// Some declaration uses a container unit (`cqw`, ...): a container's
     /// size counts, not only what its queries say.
     pub(crate) cq_units: bool,
+    /// Some declaration is a `counter-*` property, or a `content` with
+    /// `counter()` or `counters()`.
+    pub(crate) counters: bool,
     /// The engine's check of their values (see `StyleIndex::check_values`).
     /// None: values are not checked.
     pub(crate) values: Option<crate::ValueCheck>,
@@ -311,6 +317,7 @@ impl Index {
         let mut ix = Index::default();
         // (a later rule for the same name wins)
         for rule in sheets.iter().flat_map(|s| &s.properties) {
+            ix.registered.insert(rule.name.clone(), (rule.inherits, rule.initial.clone()));
             match rule.types.is_universal() {
                 true => ix.typed.remove(&rule.name),
                 false => ix.typed.insert(rule.name.clone(), rule.types.clone()),
@@ -348,6 +355,7 @@ impl Index {
             let r = ix.rules.len() as u32;
             let declarations = crate::shorthand::expand_families(&rule.declarations, split);
             ix.cq_units |= declarations.iter().any(|d| has_cq_unit(&d.value));
+            ix.counters |= declarations.iter().any(|d| d.name.starts_with("counter-") || (d.name == "content" && crate::content_uses_counters(&d.value)));
             ix.rules.push(IndexedRule {
                 declarations,
                 media,
@@ -392,17 +400,28 @@ impl Index {
 
     /// Does the nearest container of `el` fit query number `c`?
     fn container_fits<E: Element>(&self, c: u32, el: E) -> bool {
-        let q = &self.containers[c as usize];
-        el.container_size(q.name.as_deref()).is_some_and(|size| q.matches(size))
+        self.containers[c as usize].parts().all(|q| {
+            let name = q.name.as_deref();
+            let size = match q.size.reads_size() {
+                true => match el.container_size(name) {
+                    Some(size) => Some(size),
+                    None => return false,
+                },
+                false => None,
+            };
+            q.size.matches_container(size, &|var, value| el.container_style(name, var, value))
+        })
     }
 
     /// Which container queries a container with `names` and `size` fits.
     pub(crate) fn container_state(&self, names: &str, size: (f32, f32)) -> u64 {
         use std::hash::Hasher;
         let mut h = rf_util::FastHasher::default();
-        for q in &self.containers {
+        for q in self.containers.iter().flat_map(crate::ContainerQuery::parts) {
             let named = q.name.as_deref().is_none_or(|n| names.split_ascii_whitespace().any(|x| x == n));
-            h.write_u8((named && q.matches(size)) as u8);
+            for leaf in q.size.leaves() {
+                h.write_u8((named && leaf.matches(size)) as u8);
+            }
         }
         // container units: every size is a state of its own
         if self.cq_units {
@@ -453,73 +472,125 @@ impl Index {
         let mut out = Vec::new();
         let vars = self.cascade_into(el, viewport, inline, parent_vars, &mut out);
         Cascaded {
-            declarations: out.into_iter().map(|(n, v)| (n.to_string(), v.into_owned())).collect(),
+            important: out.iter().filter(|d| d.2).map(|d| d.0.to_string()).collect(),
+            declarations: out.into_iter().map(|(n, v, _)| (n.to_string(), v.into_owned())).collect(),
             vars: vars.unwrap_or_else(|| parent_vars.clone()),
         }
     }
 
     /// The cascade without copying: winning declarations are pushed to `out`
-    /// (cleared first) as borrowed names and values; only `var()`
-    /// substitution allocates. Returns the element's variables only when it
-    /// defines its own; `None` means "the same as `parent_vars`".
+    /// (cleared first) as borrowed names and values, with whether they are
+    /// `!important`; only `var()` substitution allocates. Returns the
+    /// element's variables only when it defines its own; `None` means "the
+    /// same as `parent_vars`".
     pub(crate) fn cascade_into<'a, E: Element>(
         &'a self,
         el: E,
         viewport: (f32, f32),
         inline: &'a [Declaration],
         parent_vars: &Vars,
-        out: &mut Vec<(&'a str, std::borrow::Cow<'a, str>)>,
+        out: &mut Vec<Won<'a>>,
     ) -> Option<Vars> {
         let mut matched = Vec::with_capacity(16);
         self.matching_into(el, viewport, None, &mut matched);
         self.cascade_matched(&matched, inline, parent_vars, out)
     }
 
+    /// Every declaration of `matched` and `inline` in the order of the
+    /// cascade (later ones win), with its step: the origin and layer it is
+    /// in (see `step`).
+    fn each_declaration<'a>(&'a self, matched: &[(u64, u32)], inline: &'a [Declaration], f: &mut dyn FnMut(&'a Declaration, u16)) {
+        let layer = |k: u64| (k >> LAYER_SHIFT) as u16;
+        for &(k, r) in matched {
+            self.rules[r as usize].declarations.iter().filter(|d| !d.important).for_each(|d| f(d, layer(k)));
+        }
+        inline.iter().filter(|d| !d.important).for_each(|d| f(d, step::INLINE));
+        let important = |k: u64| step::INLINE + 1 + (layer(k) ^ NO_LAYER as u16);
+        if self.has_layers && matched.iter().any(|&(_, r)| self.rules[r as usize].has_important) {
+            // for `!important` the layers count the other way round: the
+            // first layer wins, and rules in no layer lose to all of them
+            let mut list: Vec<(u64, u32, u64)> = matched.iter().map(|&(k, r)| (k ^ (NO_LAYER << LAYER_SHIFT), r, k)).collect();
+            list.sort_unstable();
+            for &(_, r, k) in &list {
+                self.rules[r as usize].declarations.iter().filter(|d| d.important).for_each(|d| f(d, important(k)));
+            }
+        } else {
+            for &(k, r) in matched {
+                let rule = &self.rules[r as usize];
+                if rule.has_important {
+                    rule.declarations.iter().filter(|d| d.important).for_each(|d| f(d, important(k)));
+                }
+            }
+        }
+        inline.iter().filter(|d| d.important).for_each(|d| f(d, step::INLINE_IMPORTANT));
+    }
+
+    /// The value `name` has when the declarations of step `below` and
+    /// later ones are left out (`revert-layer`): the winner of the steps
+    /// before. A `revert-layer` there goes back again. `revert` when no
+    /// step is left.
+    fn roll_back<'a>(&'a self, matched: &[(u64, u32)], inline: &'a [Declaration], name: &str, mut below: u16) -> (&'a str, bool) {
+        loop {
+            let mut found: Option<(&'a Declaration, u16)> = None;
+            self.each_declaration(matched, inline, &mut |d, step| {
+                if step < below && (d.name == name || (d.name == "all" && covered_by_all(name))) {
+                    found = Some((d, step));
+                }
+            });
+            match found {
+                Some((d, step)) if is_revert_layer(&d.value) => below = step,
+                Some((d, _)) => return (&d.value, d.important),
+                None => return ("revert", false),
+            }
+        }
+    }
+
     /// Steps 2 and 3 of the cascade for the rules `matched` (from
     /// [`Index::matching_into`]): see [`Index::cascade_into`]. Two elements
     /// with the same matched rules, inline declarations and parent
     /// variables get the same result.
-    pub(crate) fn cascade_matched<'a>(&'a self, matched: &[(u64, u32)], inline: &'a [Declaration], parent_vars: &Vars, out: &mut Vec<(&'a str, std::borrow::Cow<'a, str>)>) -> Option<Vars> {
+    ///
+    /// The winners go to `out` in this order: an `all` (its value is for
+    /// every property not named after it), the normal declarations by
+    /// name, then the `!important` ones by name.
+    pub(crate) fn cascade_matched<'a>(&'a self, matched: &[(u64, u32)], inline: &'a [Declaration], parent_vars: &Vars, out: &mut Vec<Won<'a>>) -> Option<Vars> {
         out.clear();
 
         // 2. Apply in increasing priority; later writes win.
         let mut props = PropMap::default();
-        for &(_, r) in matched {
-            props.apply(&self.rules[r as usize].declarations, false);
-        }
-        props.apply(inline, false);
-        if self.has_layers && matched.iter().any(|&(_, r)| self.rules[r as usize].has_important) {
-            // for `!important` the layers count the other way round: the
-            // first layer wins, and rules in no layer lose to all of them
-            let mut important: Vec<(u64, u32)> = matched.iter().map(|&(k, r)| (k ^ (NO_LAYER << LAYER_SHIFT), r)).collect();
-            important.sort_unstable();
-            for &(_, r) in &important {
-                props.apply(&self.rules[r as usize].declarations, true);
-            }
-        } else {
-            for &(_, r) in matched {
-                let rule = &self.rules[r as usize];
-                if rule.has_important {
-                    props.apply(&rule.declarations, true);
+        self.each_declaration(matched, inline, &mut |d, step| props.apply(d, step));
+        // `revert-layer`: the value of the layer before (rare)
+        if props.reverts {
+            for list in [&mut props.normal, &mut props.custom] {
+                for p in list.iter_mut().filter(|p| is_revert_layer(p.value)) {
+                    (p.value, p.important) = self.roll_back(matched, inline, p.name, p.step);
                 }
             }
+            if let Some(all) = props.all.as_mut().filter(|a| is_revert_layer(a.value)) {
+                (all.value, all.important) = self.roll_back(matched, inline, "all", all.step);
+            }
         }
-        props.apply(inline, true);
 
         // 3. Custom properties, then var() in everything else.
-        let own_vars = (!props.custom.is_empty()).then(|| resolve_vars(&props.custom, parent_vars, self.typed()));
+        let own_vars = (!props.custom.is_empty()).then(|| resolve_vars(&props.custom, parent_vars, self.typed(), &self.registered));
         let vars = own_vars.as_ref().unwrap_or(parent_vars);
-        for &(name, value) in &props.normal {
-            if !has_var(value) {
-                out.push((name, std::borrow::Cow::Borrowed(value)));
-            } else if let Some(v) = substitute(value, &mut |n| vars.get(n).cloned(), 0) {
-                // a longhand of a shorthand that waited for its variables
-                let v = if v.starts_with(crate::shorthand::PENDING) { crate::shorthand::resolve_pending(name, &v) } else { Some(v) };
-                if let Some(v) = v {
-                    out.push((name, std::borrow::Cow::Owned(v)));
+        if let Some(all) = &props.all {
+            out.push(("all", std::borrow::Cow::Borrowed(all.value), all.important));
+        }
+        for important in [false, true] {
+            for p in props.normal.iter().filter(|p| p.important == important) {
+                let (name, value) = (p.name, p.value);
+                if !has_var(value) {
+                    out.push((name, std::borrow::Cow::Borrowed(value), important));
+                } else if let Some(v) = substitute(value, &mut |n| vars.get(n).cloned(), 0) {
+                    // a longhand of a shorthand that waited for its variables
+                    let v = if v.starts_with(crate::shorthand::PENDING) { crate::shorthand::resolve_pending(name, &v) } else { Some(v) };
+                    if let Some(v) = v {
+                        out.push((name, std::borrow::Cow::Owned(v), important));
+                    }
                 }
+                // else: invalid at computed-value time; the property is dropped.
             }
-            // else: invalid at computed-value time; the property is dropped.
         }
         own_vars
     }
@@ -629,21 +700,63 @@ fn volatile(sel: &Selector) -> bool {
         })
 }
 
+/// A winning declaration of the cascade: (name, value, `!important`).
+pub type Won<'a> = (&'a str, std::borrow::Cow<'a, str>, bool);
+
+/// The steps of the cascade, weakest first: the cascade layers of the
+/// normal rules (0 to `NO_LAYER`, rules in no layer last), the `style`
+/// attribute, the layers of the `!important` rules (the other way round),
+/// then the `!important` declarations of the `style` attribute. (CSS
+/// Cascade 5: animations and transitions come after; renderfi applies
+/// them to the computed style.)
+mod step {
+    pub(super) const INLINE: u16 = super::NO_LAYER as u16 + 1;
+    pub(super) const INLINE_IMPORTANT: u16 = INLINE + super::NO_LAYER as u16 + 2;
+}
+
+fn is_revert_layer(v: &str) -> bool {
+    v.len() == 12 && v.eq_ignore_ascii_case("revert-layer")
+}
+
+/// The properties `all` sets: all but `direction`, `unicode-bidi` and the
+/// custom properties.
+fn covered_by_all(name: &str) -> bool {
+    !matches!(name, "direction" | "unicode-bidi") && !name.starts_with("--")
+}
+
+/// One winning declaration so far.
+struct Winner<'a> {
+    name: &'a str,
+    value: &'a str,
+    step: u16,
+    important: bool,
+}
+
 /// Winning values so far, each list kept sorted by name.
 #[derive(Default)]
 struct PropMap<'a> {
-    normal: Vec<(&'a str, &'a str)>,
-    custom: Vec<(&'a str, &'a str)>,
+    normal: Vec<Winner<'a>>,
+    custom: Vec<Winner<'a>>,
+    /// The last `all`: the properties not in `normal` take its value.
+    all: Option<Winner<'a>>,
+    /// Some value is `revert-layer`.
+    reverts: bool,
 }
 
 impl<'a> PropMap<'a> {
-    fn apply(&mut self, decls: &'a [Declaration], important: bool) {
-        for d in decls.iter().filter(|d| d.important == important) {
-            let list = if d.name.starts_with("--") { &mut self.custom } else { &mut self.normal };
-            match list.binary_search_by(|(n, _)| (*n).cmp(d.name.as_str())) {
-                Ok(i) => list[i].1 = &d.value,
-                Err(i) => list.insert(i, (&d.name, &d.value)),
-            }
+    fn apply(&mut self, d: &'a Declaration, step: u16) {
+        let w = Winner { name: &d.name, value: &d.value, step, important: d.important };
+        self.reverts |= is_revert_layer(&d.value);
+        if d.name == "all" {
+            // (one value for every property: what was declared before is gone)
+            self.normal.retain(|p| !covered_by_all(p.name));
+            self.all = Some(w);
+            return;
+        }
+        let list = if d.name.starts_with("--") { &mut self.custom } else { &mut self.normal };
+        match list.binary_search_by(|p| p.name.cmp(d.name.as_str())) {
+            Ok(i) => list[i] = w,
+            Err(i) => list.insert(i, w),
         }
     }
 }
@@ -794,16 +907,17 @@ enum VarState {
 /// parent's, which is its initial value when it does not inherit (CSS:
 /// invalid at computed-value time, `unset`).
 struct VarResolver<'a, 'b> {
-    own: &'b [(&'a str, &'a str)],
+    own: &'b [Winner<'a>],
     parent: &'b Vars,
     typed: Typed<'b>,
+    registered: &'b FxMap<String, (bool, Option<String>)>,
     state: Vec<VarState>,
     stack: Vec<usize>,
 }
 
 impl VarResolver<'_, '_> {
     fn lookup(&mut self, name: &str) -> Option<String> {
-        match self.own.binary_search_by(|(n, _)| (*n).cmp(name)) {
+        match self.own.binary_search_by(|p| p.name.cmp(name)) {
             Ok(i) => self.resolve(i),
             Err(_) => self.parent.get(name).cloned(),
         }
@@ -828,28 +942,42 @@ impl VarResolver<'_, '_> {
         }
         self.state[i] = VarState::Busy { cycle: false };
         self.stack.push(i);
-        let raw = self.own[i].1;
+        let (name, raw) = (self.own[i].name, self.own[i].value);
+        // inherit, initial, unset, revert (revert-layer was rolled back):
+        // the parent's value, or the initial one (none for a property
+        // that is not registered: the guaranteed-invalid value)
+        if let Some(keyword) = crate::css_wide(raw) {
+            let reg = self.registered.get(name);
+            let inherits = reg.is_none_or(|r| r.0);
+            let value = match keyword {
+                crate::CssWide::Inherit => self.parent.get(name).cloned(),
+                crate::CssWide::Unset | crate::CssWide::Revert | crate::CssWide::RevertLayer if inherits => self.parent.get(name).cloned(),
+                _ => reg.and_then(|r| r.1.clone()),
+            };
+            self.state[i] = VarState::Done(value.clone());
+            return value;
+        }
         let value = if has_var(raw) { substitute(raw, &mut |n| self.lookup(n), 0) } else { Some(raw.to_string()) };
         self.stack.pop();
         let mut value = if matches!(self.state[i], VarState::Busy { cycle: true }) { None } else { value };
         if let Some((typed, fits)) = self.typed
-            && let Some(syntax) = typed.get(self.own[i].0)
+            && let Some(syntax) = typed.get(name)
             && value.as_deref().is_none_or(|v| !fits(syntax, v.trim()))
         {
-            value = self.parent.get(self.own[i].0).cloned();
+            value = self.parent.get(name).cloned();
         }
         self.state[i] = VarState::Done(value.clone());
         value
     }
 }
 
-fn resolve_vars(own: &[(&str, &str)], parent: &Vars, typed: Typed) -> Vars {
+fn resolve_vars(own: &[Winner], parent: &Vars, typed: Typed, registered: &FxMap<String, (bool, Option<String>)>) -> Vars {
     let mut vars = parent.clone();
     if own.is_empty() {
         return vars;
     }
-    let mut r = VarResolver { own, parent, typed, state: own.iter().map(|_| VarState::Todo).collect(), stack: Vec::new() };
-    for (i, &(name, _)) in own.iter().enumerate() {
+    let mut r = VarResolver { own, parent, typed, registered, state: own.iter().map(|_| VarState::Todo).collect(), stack: Vec::new() };
+    for (i, name) in own.iter().map(|p| p.name).enumerate() {
         match r.resolve(i) {
             Some(v) => {
                 vars.insert(name.to_string(), v);

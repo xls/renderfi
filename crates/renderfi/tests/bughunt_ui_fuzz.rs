@@ -37,7 +37,9 @@ fn env_number(name: &str, default: u64) -> u64 {
 const HARD: &[&str] = &[
     "0", "-0", "1", "-1", "0.0001", "-0.0001", "1e-30", "1e30", "-1e30", "3.4e38", "1e39", "99999999", "-99999999", "16777216", "NaN", "inf", "-inf", "infinity", "50%", "-50%", "1000000%", "0%", "auto", "none", "normal", "inherit", "initial", "unset", "0px",
     "1px", "-1px", "0.5px", "1e30px", "1e-30px", "100vw", "100vh", "-100vw", "1e9em", "0em", "1rem", "calc(100% - 1e30px)", "calc(1px / 0)", "calc(0 / 0)", "calc(1e30px * 1e30)", "calc(100% + 100%)", "min(1px, 100%)", "max(-1e30px, 100%)",
-    "clamp(100px, 50%, 1px)", "clamp(1px, 1e30px, 2px)", "NaN%", "inf%", "-inf%", "1e39%", "NaNem", "infvw", "calc(NaN% + 1px)", "calc(inf * 1px)", "min-content", "max-content", "fit-content", "var(--v)", "var(--w, 5px)", "", " ",
+    "clamp(100px, 50%, 1px)", "clamp(1px, 1e30px, 2px)", "NaN%", "inf%", "-inf%", "1e39%", "NaNem", "infvw", "calc(NaN% + 1px)", "calc(inf * 1px)", "calc(infinity * 1px)", "round(50%, 7px)", "round(1px, 0px)", "mod(100%, 0px)",
+    "calc(sin(1e30deg) * 1px)", "hypot(1e30px, 1e30px)", "calc(1px / 0px * 1px)", "calc(pow(10, 40) * 1px)", "calc(exp(1000) * 1px)", "calc(log(0) * 1px)", "calc(sign(50% - 1px) * 1e30px)",
+    "env(safe-area-inset-top)", "env(nope, 3px)", "env(titlebar-area-width, 100%)", "10dvh", "-5svw", "2lh", "1e9rlh", "3cap", "min-content", "max-content", "fit-content", "var(--v)", "var(--w, 5px)", "", " ",
 ];
 
 /// Values per property that the property can read, with hard numbers inside.
@@ -299,8 +301,13 @@ const PROPS: &[(&str, &[&str])] = &[
     ("on-drag", &["d"]),
     ("on-drop", &["p"]),
     ("drop-accept", &["text/plain", "*/*", "", "image/*, text/uri-list"]),
-    ("class", &["a", "b", "a b", "c", "g", ""]),
+    ("class", &["a", "b", "a b", "c", "g", "k", "a k", ""]),
     ("id", &["x", "y", ""]),
+    ("all", &["unset", "initial", "inherit", "revert", "revert-layer"]),
+    ("color", &["inherit", "red !important", "revert-layer"]),
+    ("counter-reset", &["none", "n", "n 1e30", "n 99999999999999999999", "reversed(n)", "n -9223372036854775808"]),
+    ("counter-increment", &["none", "n", "n 9223372036854775807", "n -1"]),
+    ("counter-set", &["none", "n 2147483647"]),
 ];
 
 const CSS: &str = "
@@ -324,6 +331,8 @@ const CSS: &str = "
     @container (max-width: 1e30px) { box { margin: -1e30px } }
     @media (min-width: 100px) { .a { height: 1e30px } }
     box:hover > text { font-size: 0 } :focus { outline: 1e30px solid red } :active { transform: scale(1e30) }
+    @layer l1 { .k { width: 1e30px; all: initial } } .k { width: revert-layer; padding: 1e30px !important }
+    .k::before { counter-increment: n 9223372036854775807; content: counters(n, '.', upper-roman) counter(n, lower-greek) }
 ";
 
 const KINDS: &[&str] = &["box", "box", "box", "text", "text", "span", "b", "i", "code", "input", "textarea", "image", "svg", "canvas", "splitter"];

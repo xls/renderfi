@@ -197,6 +197,7 @@ enum RfStructureType int32_t "Identifies extensible structs (sType)."
   RF_STRUCTURE_TYPE_WATCH_INFO 78 ""
   RF_STRUCTURE_TYPE_SIGNAL_CHANGE 79 ""
   RF_STRUCTURE_TYPE_CANCEL_GROUP_INFO 80 ""
+  RF_STRUCTURE_TYPE_CSS_ENV_INFO 81 ""
   RF_STRUCTURE_TYPE_NAVIGATE_INFO 81 ""
   RF_STRUCTURE_TYPE_ROUTE_INFO 82 ""
   RF_STRUCTURE_TYPE_OBSERVER_INFO 83 ""
@@ -371,6 +372,16 @@ enum RfLengthUnit int32_t "Unit of a RF_VALUE_TYPE_LENGTH value."
   RF_LENGTH_UNIT_MIN_CONTENT 13 "min-content: the smallest size the content can take (number ignored)."
   RF_LENGTH_UNIT_MAX_CONTENT 14 "max-content: the size of the content without wrapping (number ignored)."
   RF_LENGTH_UNIT_FIT_CONTENT 15 "fit-content: the content's size, within the space offered (number ignored)."
+  RF_LENGTH_UNIT_CQW 16 "Percent of the nearest container's width."
+  RF_LENGTH_UNIT_CQH 17 "Percent of the nearest container's height."
+  RF_LENGTH_UNIT_CQI 18 "Percent of the nearest container's inline size (its width)."
+  RF_LENGTH_UNIT_CQB 19 "Percent of the nearest container's block size (its height)."
+  RF_LENGTH_UNIT_CQMIN 20 "Percent of the smaller side of the nearest container."
+  RF_LENGTH_UNIT_CQMAX 21 "Percent of the larger side of the nearest container."
+  RF_LENGTH_UNIT_LH 22 "Times the node's line height."
+  RF_LENGTH_UNIT_RLH 23 "Times the root node's line height."
+  RF_LENGTH_UNIT_CAP 24 "The height of a capital letter (taken as 0.7 em)."
+  RF_LENGTH_UNIT_IC 25 "The width of a CJK ideograph (taken as one em)."
 end
 
 enum RfSubpixelOrder int32_t "How the color stripes of the screen's pixels are laid out (for LCD text)."
@@ -505,6 +516,17 @@ struct RfScrollToInfo stype=RF_STRUCTURE_TYPE_SCROLL_TO_INFO "Where rfScrollTo s
   RfBool32 setX ""
   RfBool32 setY ""
   RfScrollBehavior behavior ""
+end
+
+struct RfCssEnvInfo stype=RF_STRUCTURE_TYPE_CSS_ENV_INFO "What CSS env() reads (rfSetCssEnv): the safe area of a screen with a notch or round corners, and the title bar area of a window whose content goes under the title bar. Zero it, set sType, then what the platform reports."
+  RfStructureType sType ""
+  const void* pNext ""
+  float safeAreaInsetTop "env(safe-area-inset-top) in logical pixels."
+  float safeAreaInsetRight ""
+  float safeAreaInsetBottom ""
+  float safeAreaInsetLeft ""
+  RfBool32 hasTitlebarArea "True when the window shows a title bar over its content: then titlebarArea is env(titlebar-area-x, -y, -width, -height). Else env() gives its fallback."
+  RfRect titlebarArea ""
 end
 
 struct RfScrollToIndexInfo stype=RF_STRUCTURE_TYPE_SCROLL_TO_INDEX_INFO "How rfScrollToIndex shows a row of a virtual repeat."
@@ -2001,9 +2023,14 @@ fn rfSetMode -> RfResult thread=owner "Set the mode. Call it before loading mark
   in RfMode mode ""
 end
 
-fn rfSetPreferredColorScheme -> RfResult thread=owner "Choose the color scheme of '@media (prefers-color-scheme: ...)' rules: light or dark whatever the system says, or the system's again. The rules follow at once. (rfSetSkinScheme picks the side of a widget skin.)"
+fn rfSetPreferredColorScheme -> RfResult thread=owner "Choose the color scheme of '@media (prefers-color-scheme: ...)' rules: light or dark whatever the system says, or the system's again. The rules follow at once. In a window of rf-app, the system's dialogs and menus follow it too (Windows). (rfSetSkinScheme picks the side of a widget skin.)"
   in RfContext context ""
   in RfPreferredColorScheme scheme ""
+end
+
+fn rfSetCssEnv -> RfResult thread=owner "Set what CSS env() reads: the safe area insets and the title bar area. Only the nodes whose styles use env() are styled again. The window layer of the host calls it when the platform reports a change; it is all 0 on a desktop window."
+  in RfContext context ""
+  in const RfCssEnvInfo* pInfo ""
 end
 
 fn rfSetSubpixelOrder -> RfResult thread=owner "Tell the UI how the screen's color stripes are laid out. With a known order, font-smooth: auto draws LCD (subpixel) text. The window layer of the host knows it (Wayland wl_output.subpixel, X11 Xft.rgba)."
@@ -5378,6 +5405,9 @@ type node "Base of every UI node: CSS box model + flexbox."
   prop color-scheme string "normal" flags=paint,inherited "The color schemes the node is made for: normal, light, dark, light dark, only light, only dark. It picks the side of light-dark(): light or dark alone is that side; light dark and normal follow the app's color scheme (Ui::preferred_color_scheme, the one @media (prefers-color-scheme) sees)."
   prop accent-color string "auto" flags=paint,inherited "The color of the filled parts of the built-in checkbox, toggle, radio, slider and progress (the skin's accent): a color, or auto (the skin's own accent). Skins read it with -rf-accent(<color>)."
   prop appearance enum(auto|none|base|menulist-button|textfield) auto flags=layout "none: a checkbox, toggle, radio, slider or progress shows none of its built-in parts but its label, so the node's own CSS (background, border, :checked rules) draws it. auto and the other values: the built-in look. -webkit-appearance is the same."
+  prop counter-reset string "" flags=paint "CSS counters: names of counters this node starts, each with an optional number (default 0): 'item', 'chapter 1 note'. reversed(name) counts down from the number of items. The counter is seen by the node, the nodes after it under the same parent and all their children. none: no counter. counter() and counters() in the content of ::before and ::after show the values."
+  prop counter-increment string "" flags=paint "CSS counters: names of counters to add to at this node, each with an optional number (default 1): 'item', 'item 2'. A counter that no node above or before started is started here at 0. none: no counter."
+  prop counter-set string "" flags=paint "CSS counters: names of counters to give a value at this node (after counter-reset and counter-increment), each with an optional number (default 0): 'item 5'. none: no counter."
   category Identity
   prop id string "" flags= "Name used by markup, scripts and tests to find the node."
   prop dir enum(auto|ltr|rtl) auto flags=layout "Like the HTML attribute: dir=rtl is direction: rtl for the node and all below it (dir=ltr the same for ltr). On the root it mirrors the whole UI. auto: no effect."
