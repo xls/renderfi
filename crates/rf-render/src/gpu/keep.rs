@@ -183,6 +183,8 @@ struct Mark {
     open: Batch,
     passing: (u32, u32),
     stack: (usize, usize, u32),
+    /// How many times the top-level pass was cut before the piece.
+    cuts: usize,
 }
 
 /// What a frame was built for: another view damages everything.
@@ -512,6 +514,7 @@ impl Builder {
             open,
             passing: (self.keep.passing, self.sprites.passing()),
             stack: (self.clip_stack.len(), self.open_transforms.len(), self.transform_depth),
+            cuts: self.fx.top_cuts.len(),
         })
     }
 
@@ -587,26 +590,40 @@ impl Builder {
         true
     }
 
+    /// The batch that was at index `i` of the top-level list when a piece
+    /// began: still in the list, or in the closed passes after the cut at
+    /// `cut` (an index in `fx.done`).
+    fn batch_before(&mut self, cut: Option<u32>, i: usize) -> Option<&mut Batch> {
+        match cut {
+            Some(first) => self.fx.done.get_mut(first as usize + i),
+            None => self.batches.get_mut(i),
+        }
+    }
+
     /// After the walk of a piece: keep what it made, if that depends only
     /// on the key.
     fn keep_store(&mut self, list: &Arc<DisplayList>, mark: Mark) {
         let n = mark.batches;
         let place = mark.place;
+        // A backdrop or a blend mode in the piece cuts the top-level pass:
+        // the batches from before the piece then went to the closed passes,
+        // in the order of the list, from where the first such cut put them.
+        let cut = self.fx.top_cuts.get(mark.cuts).copied();
         // the two batches from before get all of their bounds again
-        let boxes_part = mark.boxes.map(|was| {
-            let b = &mut self.batches[n - 2];
-            let part = (b.count - was.count, b.bounds, b.transformed);
+        let boxes_part = mark.boxes.and_then(|was| {
+            let b = self.batch_before(cut, n - 2)?;
+            let part = (b.count.wrapping_sub(was.count), b.bounds, b.transformed);
             b.bounds = grown(&was.bounds, &part.1);
-            part
+            Some(part)
         });
         // (the open batch is still at its place when it was not empty: only an empty one is taken away)
-        let open_part = (mark.open.count > 0).then(|| {
-            let b = &mut self.batches[n - 1];
-            let part = Batch { count: b.count - mark.open.count, ..*b };
+        let open_part = self.batch_before(cut, n - 1).and_then(|b| {
+            let part = Batch { count: b.count.wrapping_sub(mark.open.count), ..*b };
             b.bounds = grown(&mark.open.bounds, &part.bounds);
-            part
+            (mark.open.count > 0).then_some(part)
         });
-        let same_state = (self.keep.passing, self.sprites.passing()) == mark.passing
+        let same_state = cut.is_none()
+            && (self.keep.passing, self.sprites.passing()) == mark.passing
             && self.sprites.generation() == mark.key.generation
             && (self.clip_stack.len(), self.open_transforms.len(), self.transform_depth) == mark.stack
             && self.top().0 as u32 == place.group

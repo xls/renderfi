@@ -220,8 +220,9 @@ pub struct ViewInfo {
 }
 
 /// Change the view of the `node-graph` node `graph`: set it, or fit it to
-/// the graph. False: not a node graph. Call it after an `update` (the
-/// graph must know its size to fit).
+/// the graph. False: not a node graph. A fit or a center before the
+/// graph's first layout waits for it (it needs the size and the nodes'
+/// boxes) and happens at the next `update`.
 pub fn set_view(ui: &mut Ui, graph: NodeId, info: &ViewInfo) -> bool {
     ui.with_native::<NodeGraph, _>(graph, |g, cx| g.set_view_info(cx, info)).is_some()
 }

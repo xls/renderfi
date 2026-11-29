@@ -4278,7 +4278,7 @@ public:
     RfPropertyInfo getPropertyInfo(RfTypeId type, uint32_t index) const { RfPropertyInfo pInfo{}; pInfo.sType = RF_STRUCTURE_TYPE_PROPERTY_INFO; check(ctx_, rfGetPropertyInfo(ctx_, type, index, &pInfo), "rfGetPropertyInfo"); return pInfo; }
     /// Event `index` (0..eventCount of RfTypeInfo) of a type, base type events first. [The result is valid as long as the context.]
     RfEventInfo getEventInfo(RfTypeId type, uint32_t index) const { RfEventInfo pInfo{}; pInfo.sType = RF_STRUCTURE_TYPE_EVENT_INFO; check(ctx_, rfGetEventInfo(ctx_, type, index, &pInfo), "rfGetEventInfo"); return pInfo; }
-    /// Register the code-editor node type (syntax colors, many carets, folding, find, a minimap). Its properties: text, language, line-numbers, minimap, read-only, tab-size, use-tabs, multi-cursor-modifier, completion-triggers and the actions on-change, on-cursor, on-save, on-clipboard, on-find, on-request, on-gutter. The same as rf_widgets::code::register in Rust.
+    /// Register the code-editor node type (syntax colors, many carets, folding, find, a minimap). Its properties: text, language, line-numbers, minimap, read-only, tab-size, use-tabs, multi-cursor-modifier, completion-triggers and the actions on-change, on-cursor, on-save, on-clipboard, on-find, on-request, on-gutter. The same as rf_widgets::code::register in Rust. The popups (the completion list, signature help, hover) and the find bar need the widgets too: call rfEnableWidgets.
     RfResult registerCodeEditor() const { return check(ctx_, rfCodeEditorRegister(ctx_), "rfCodeEditorRegister"); }
 };
 

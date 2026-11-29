@@ -286,6 +286,8 @@ A swatch. A click opens a popup with a saturation/value square, a hue strip and 
 <color-picker id="base-color" value="#b87333" on-change="material.color" style="width: 60"/>
 ```
 
+With no width, the picker is as wide as its swatch: `color-swatch` has `min-width: 24`, so the picker does not shrink to a thin line in a row or a toolbar. A `width` makes it wider.
+
 Colors are `0xAARRGGBB` with straight alpha. Helpers: `color::value(ui, node) -> u32`, `color::set_value(ui, node, argb)`, `color::to_hex`, `color::parse_hex`, `color::hsv_to_argb`, `color::argb_to_hsv`, `color::hsv_to_rgb`, `color::rgb_to_hsv`.
 
 ## dialog

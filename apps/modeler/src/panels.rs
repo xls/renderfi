@@ -15,7 +15,7 @@ use crate::doc::{Doc, Flag, Mode, Orientation, Pivot, SnapTo, Tool};
 use crate::nav::NavPreset;
 use mesh::{MapSlot, ObjectId, SelectMode};
 use renderfi::schema::PropValue;
-use renderfi::{Action, NodeId, Ui, atoms};
+use renderfi::{Action, NodeId, Ui, Value, atoms};
 use rf_widgets::property_grid::{Category, Field, PropertyChange, PropertySchema};
 use rf_widgets::tree_view::{DropPosition, ItemId, Toggle, TreeEvent, TreeModel};
 use rf_widgets::{Widgets, check, select, toolbar};
@@ -179,7 +179,13 @@ impl Panels {
 
     fn sync_properties(&mut self, ui: &mut Ui, widgets: &mut Widgets, doc: &Doc) {
         let scene = doc.scene();
-        let Some((id, object)) = scene.active().and_then(|id| Some((id, scene.get(id)?))) else { return };
+        let active = scene.active().and_then(|id| Some((id, scene.get(id)?)));
+        // no active object: the panel shows nothing (as in Blender), not
+        // the numbers of the object that was active before
+        if let Some(grid) = ui.find("props") {
+            let _ = ui.set_class(grid, "nothing", active.is_none());
+        }
+        let Some((id, object)) = active else { return };
         self.sync_material_section(ui, doc);
         let Some(grid) = ui.find("props").and_then(|g| widgets.property_grid_mut(g)) else { return };
         if let Some([location, rotation, scale]) = doc.transform_fields(id) {
@@ -278,10 +284,21 @@ impl Panels {
             SelectMode::Edge => "elem.edge",
             SelectMode::Face => "elem.face",
         };
+        // the element buttons count only in Edit Mode: in Object Mode they
+        // are off and none is lit
+        let edit = doc.state.mode == Mode::Edit;
         for class in ["tool", "button"] {
             for n in ui.find_by_class(class) {
                 let action = on_click(ui, n);
-                if action.as_deref() == Some(tool) || action.as_deref() == Some(elem) {
+                if action.as_deref().is_some_and(|a| a.starts_with("elem.")) {
+                    let on = edit && action.as_deref() == Some(elem);
+                    if ui.get(n, atoms::CHECKED) != Ok(Value::Bool(on)) {
+                        let _ = ui.set(n, atoms::CHECKED, on);
+                    }
+                    if ui.get(n, atoms::DISABLED) != Ok(Value::Bool(!edit)) {
+                        let _ = ui.set(n, atoms::DISABLED, !edit);
+                    }
+                } else if action.as_deref() == Some(tool) {
                     let _ = toolbar::set_checked(ui, n);
                 }
             }

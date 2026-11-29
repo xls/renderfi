@@ -406,6 +406,9 @@ pub struct NodeGraph {
     stamp: VarsStamp,
     /// The view change that runs now.
     glide: Option<Glide>,
+    /// A fit or a center asked for before the first layout: it needs the
+    /// size and the nodes' boxes, so it waits for them (`settle`).
+    pending_view: Option<ViewInfo>,
     /// The wheel pans; Ctrl + wheel and a pinch zoom (React Flow's `panOnScroll`).
     pan_on_scroll: bool,
     zoom_on_double_click: bool,
@@ -462,6 +465,7 @@ impl NodeGraph {
             readonly: false,
             size: Size::default(),
             structure: u64::MAX,
+            pending_view: None,
             items: Vec::new(),
             index_of: HashMap::new(),
             nodes: Vec::new(),
@@ -546,8 +550,20 @@ impl NodeGraph {
 
     pub(crate) fn set_view_info(&mut self, cx: &mut WidgetCx, info: &ViewInfo) {
         self.glide = None;
+        // (a fit before the first layout once did nothing: no size, no boxes)
+        if info.mode != ViewMode::Set && !self.laid_out() {
+            self.pending_view = Some(*info);
+            cx.request_layout();
+            return;
+        }
+        self.pending_view = None;
         let view = self.view_for(cx, info);
         self.change_view(cx, view);
+    }
+
+    /// The graph has a size and has read its nodes' boxes.
+    fn laid_out(&self) -> bool {
+        self.structure != u64::MAX && self.size.width > 0.0 && self.size.height > 0.0
     }
 
     /// The view that `info` asks for.
@@ -950,6 +966,11 @@ impl NodeGraph {
     /// wires that changed and put the labels on them. Called by the hook
     /// right after `Ui::update`, when the boxes are final.
     pub(crate) fn settle(&mut self, cx: &mut WidgetCx) {
+        if self.pending_view.is_some() && self.laid_out() {
+            let info = self.pending_view.take().unwrap_or_default();
+            let view = self.view_for(cx, &info);
+            self.change_view(cx, view);
+        }
         if !self.needs_settle {
             return;
         }

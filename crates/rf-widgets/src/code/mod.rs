@@ -39,7 +39,11 @@
 //! - **Commands and keys** in one table ([`keys`]): the keys of the
 //!   platform (Ctrl, or Cmd on macOS), [`run`] and [`commands`].
 //! - **Popups** (completions, signature help, tooltips) are nodes in the
-//!   top layer (`crate::overlay`): no box cuts them.
+//!   top layer (`crate::overlay`): no box cuts them. A running
+//!   `Widgets` makes them (`Widgets::install` and `attach`), as it makes
+//!   the find bar. `rf_widgets::install` alone adds only the type: then
+//!   [`set_completions`], [`set_signature`] and [`set_hover`] put the
+//!   warning [`POPUPS_NEED_WIDGETS`] (`Ui::take_warnings`).
 //! - **Minimap** (`minimap` property or `--code-minimap: on` in CSS): one
 //!   low-resolution picture, changed only where lines change.
 //! - **Diagnostics** ([`set_diagnostics`]): squiggly lines and messages on
@@ -447,9 +451,29 @@ pub fn apply_edits(ui: &mut Ui, node: NodeId, edits: Vec<TextEdit>) -> bool {
     with_doc(ui, node, |d| d.apply(edits, None, EditKind::Other)).unwrap_or(false)
 }
 
+/// The warning when a popup should open in a UI without a running
+/// [`crate::Widgets`].
+pub const POPUPS_NEED_WIDGETS: &str = "code-editor: the completion list, signature help and hover are top-layer nodes that rf_widgets::Widgets makes. \
+This UI has no Widgets, so they do not show. Use Widgets::install(ui, &info) and then attach(ui) in place of rf_widgets::install.";
+
+/// The popups are nodes that a running `Widgets` makes from the editor's
+/// specs (see [`crate::overlay`]). Without one they never show: say so
+/// (`Ui::take_warnings`, once; rf-app prints it).
+fn check_popups(ui: &mut Ui) {
+    #[cfg(feature = "basic")]
+    if crate::Widgets::running(ui) {
+        return;
+    }
+    ui.warn(POPUPS_NEED_WIDGETS);
+}
+
 /// Show a completion list (None closes it). Typing goes on filtering it;
-/// Enter or Tab puts the chosen item in.
+/// Enter or Tab puts the chosen item in. The list needs a running
+/// [`crate::Widgets`] in the UI; without one, this puts a warning.
 pub fn set_completions(ui: &mut Ui, node: NodeId, list: Option<Completions>) {
+    if list.is_some() {
+        check_popups(ui);
+    }
     with(ui, node, |e, cx| e.set_completions(cx, list));
 }
 
@@ -485,6 +509,9 @@ pub fn popups(ui: &mut Ui, node: NodeId) -> Popups {
 /// What to show for the place the pointer rests on (the answer to
 /// [`CodeEvent::Hover`]): the byte range it is about and the text ("" for nothing).
 pub fn set_hover(ui: &mut Ui, node: NodeId, range: (usize, usize), text: &str) {
+    if !text.is_empty() {
+        check_popups(ui);
+    }
     with(ui, node, |e, cx| e.set_hover(cx, range, text.to_string(), None));
 }
 
@@ -492,6 +519,7 @@ pub fn set_hover(ui: &mut Ui, node: NodeId, range: (usize, usize), text: &str) {
 /// The picture is an image the UI has (`Ui::set_image`, a loaded image) or
 /// an SVG, drawn at the size given.
 pub fn set_hover_picture(ui: &mut Ui, node: NodeId, range: (usize, usize), text: &str, picture: HoverPicture) {
+    check_popups(ui);
     with(ui, node, |e, cx| e.set_hover(cx, range, text.to_string(), Some(picture)));
 }
 
@@ -550,6 +578,9 @@ pub fn recolor(ui: &mut Ui, node: NodeId, argb: u32) -> bool {
 
 /// Show signature help over the caret (None hides it).
 pub fn set_signature(ui: &mut Ui, node: NodeId, help: Option<SignatureHelp>) {
+    if help.is_some() {
+        check_popups(ui);
+    }
     with(ui, node, |e, cx| {
         e.signature = help;
         cx.request_repaint();

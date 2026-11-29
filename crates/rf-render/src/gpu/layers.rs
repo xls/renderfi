@@ -365,6 +365,9 @@ pub(super) struct Effects {
     keyed: bool,
     /// Layers of this frame that got no texture (see `Builder::layer`).
     pub(super) overflow: usize,
+    /// For each cut of the top-level pass in this frame: the index in
+    /// `done` where its batches went (see `Builder::keep_store`).
+    pub(super) top_cuts: Vec<u32>,
 }
 
 impl Effects {
@@ -413,6 +416,7 @@ impl Effects {
         self.clip = None;
         self.frame_size = [width, height];
         self.overflow = 0;
+        self.top_cuts.clear();
         let frame = self.pool.frame;
         let pool = &mut self.pool;
         self.cache.retain(|c| {
@@ -519,6 +523,9 @@ impl Builder {
     fn cut(&mut self) {
         let fx = &mut self.fx;
         let first = fx.done.len() as u32;
+        if fx.outer.is_empty() {
+            fx.top_cuts.push(first);
+        }
         fx.done.extend_from_slice(&self.batches);
         fx.steps.push(Step::Draw { target: fx.pass.target, first, count: self.batches.len() as u32, clear: fx.pass.clear, size: fx.pass.size });
         fx.pass.clear = Clear::Load;

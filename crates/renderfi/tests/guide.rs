@@ -711,8 +711,8 @@ fn every_type_and_property_is_documented() {
 
 // ---- the skills and the parity matrix -------------------------------------------------
 //
-// `.claude/skills/**/*.md`, the root `CLAUDE.md` and `docs/parity.md` follow the
-// rules of the guide, so they cannot go stale:
+// `.claude/skills/**/*.md`, the root `CLAUDE.md` and `README.md`, and
+// `docs/parity.md` follow the rules of the guide, so they cannot go stale:
 //
 // - ```html and ```css blocks load without problems;
 // - ```rust, ```c, ```cpp, ```python, ```swift, ```jsx and ```angelscript blocks
@@ -739,7 +739,7 @@ fn agent_pages() -> Vec<(String, String)> {
         }
     }
     let root = repo();
-    let mut paths = vec![root.join("CLAUDE.md"), root.join("docs/parity.md")];
+    let mut paths = vec![root.join("CLAUDE.md"), root.join("README.md"), root.join("docs/parity.md")];
     walk(&root.join(".claude/skills"), &mut paths);
     paths
         .into_iter()
@@ -821,7 +821,7 @@ fn code_spans(line: &str) -> impl Iterator<Item = &str> {
 fn the_skills_follow_the_rules_of_the_guide() {
     let packages = packages();
     let pages = agent_pages();
-    assert!(pages.len() >= 11, "CLAUDE.md, docs/parity.md and nine skills: found {} pages", pages.len());
+    assert!(pages.len() >= 12, "CLAUDE.md, README.md, docs/parity.md and nine skills: found {} pages", pages.len());
     let mut from_blocks = 0;
     for (file, text) in &pages {
         let bs = blocks(text);

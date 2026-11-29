@@ -43,6 +43,7 @@ This page lists every variable. The list is made from one table in the code (`rf
 | `RF_CPU_CACHE_MB` | a number | 96 | `rf_util::env::set` | The most megabytes of clip masks that the CPU renderer keeps from one frame for the next. |
 | `RF_CPU_THREADS` | a number | one per CPU core | `Renderer::with_options` (`cpu_threads`) | The threads of the CPU renderer when the app asks for the default. `1` renders on the calling thread. |
 | `RF_FRAME_CLOCK` | `timer`, `early`, `off` | the display's frame events | `rf_util::env::set` | `timer`: a timer at the refresh rate in place of the display's events. `early`: frames start at the display's frame, never later. `off`: no pacing. |
+| `RF_GPU_LINES` | `1` or `0` | 1 | none | `0`: strokes of paths that change every frame go through the sprite atlas instead of GPU line pieces (to compare). |
 | `RF_LANG` | text | the system's | `Ui::set_locale` (`language`) | The languages of the UI as if the system had them, best liked first: `de-AT,en`. The UI shows the language table that matches best. |
 | `RF_LOCALE` | text | the system's regional format | `Ui::set_locale` (`format`) | The locale of numbers and dates as if it were the system's regional format: `de-AT`. |
 | `RF_MAX_FPS` | a number | the display's rate | `AppOptions::max_animation_fps` | The most frames per second for animations (1 to 1000). Input still gets every display frame. On macOS it also caps the display's frame events. |
@@ -61,15 +62,14 @@ This page lists every variable. The list is made from one table in the code (`rf
 | Variable | Values | Default | API | What it does |
 |---|---|---|---|---|
 | `RF_AUDIO_LOG` | `1` or `0` | 0 | `rf_util::env::set` | rf-audio prints what its devices and streams do. |
-| `RF_GPU_LINES` | `1` or `0` | 1 | `rf_util::env::set` | The GPU renderers draw straight lines of one pixel as lines. `0` draws them as thin boxes, to tell whether a wrong line comes from this path. |
 | `RF_GPU_RETAIN` | `1` or `0` | 1 | `rf_render::gpu::Builder::set_keep` | The GPU renderers keep the instances of the parts of a frame that did not change, and draw again only the pixels that changed. `0` builds and draws every frame in full: the picture is the same. |
 | `RF_INSPECT` | a list of `0`, `1`, `tcp`, `open`, `window`, `panel`, `no-panel` | on in debug and editor mode | `rf_app::tools::Tools`, `rf_inspector::Options` | The inspector and the inspection protocol. `0`: both off. `1`: both on, also in a release build that allows it. `tcp`: the protocol listens on TCP, not on a Unix socket. `open`: the panel is open at the start. `window` or `panel`: open, in its own window or in a panel of the app. `no-panel`: the protocol without the panel. |
 | `RF_INSPECT_DIR` | a path | `$XDG_RUNTIME_DIR/renderfi-inspect` | `rf_inspect::ServerOptions::dir` | The folder where apps that can be inspected write their endpoint files. |
 | `RF_LAYOUT_CHECKS` | `1` or `0` | 1 | `rf_util::env::set` | The layout ends a change at the first node that keeps its size. `0` lays out every node above a change up to a box of a fixed size: the layout is the same. |
 | `RF_MEMORY_LOG` | a number | off | `Ui::set_memory_log` | Print the memory use every so many seconds (`1` means every 5 seconds). |
 | `RF_PAINT_FLAT` | `1` or `0` | 0 | `rf_util::env::set` | Build every display list in one piece, with no kept pieces. It tells whether a wrong picture comes from a kept piece. |
-| `RF_PAINT_MOVES` | `1` or `0` | 0 | `rf_util::env::set` | A kept piece of a display list that only moved is moved, not recorded again. Off by default: the positions of its glyphs can differ in their last bits from a new recording. |
-| `RF_PAINT_RUNS` | `1` or `0` | 1 | `rf_util::env::set` | The display list keeps runs of pieces that did not change. `0` records every piece again: the picture is the same. |
+| `RF_PAINT_MOVES` | `1` or `0` | 0 | none | `1`: a kept run of children that only scrolled by whole pixels is used again with an offset. |
+| `RF_PAINT_RUNS` | `1` or `0` | 1 | none | `0`: long child lists are not kept in runs of children in the display list (to measure). |
 | `RF_PLATFORM_LOG` | `1` or `0` | 0 | `rf_util::env::set` | rf-platform prints what the window system says. |
 | `RF_PROFILE` | `0`, `1`, `open`, `window`, `panel` | 0 | `rf_profiler::Options::background` | The profiler records from the start. `open`, `window` and `panel` also show it. |
 | `RF_RENDER_LOG` | `1` or `0` | 0 | `rf_util::env::set` | The renderers print what they choose: the device, the swapchain, the present mode. |
@@ -113,7 +113,7 @@ This page lists every variable. The list is made from one table in the code (`rf
 | `RF_FUZZ_DUMP` | `1` or `0` | 0 | none | The document fuzz test of renderfi prints the document of each case. |
 | `RF_GPU_KEEP` | `1` or `0` | 0 | none | The GPU tests keep their pictures, also when they pass. |
 | `RF_GUIDE_SYNC` | `1` or `0` | 0 | none | The guide tests write the code blocks of the guide pages new from the examples (and this page's tables from the variable table). |
-| `RF_INSPECTOR_SHOTS` | a path | not set | none | The inspector's binding tests write PNG pictures of the panel and the app into this folder (they are not goldens). |
+| `RF_INSPECTOR_SHOTS` | a path | not set | none | The inspector binding tests write the panel and the app as PNG files into this folder. |
 | `RF_INTERACT_ALLOCS` | `1` or `0` | 0 | none | The interaction benchmark of renderfi prints the allocations per frame of each part of the frame. |
 | `RF_INTERACT_COUNT` | a number | 2000 | none | The interaction benchmark of renderfi: how many items its long list has. |
 | `RF_INTERACT_FRAMES` | a number | 120 | none | The interaction benchmark of renderfi: how many frames each case runs. |
@@ -134,7 +134,7 @@ This page lists every variable. The list is made from one table in the code (`rf
 | `RF_SEED` | a number | set by each test | none | The seed of the random tests. A failing test prints the seed to run again. |
 | `RF_SHOT_DIR` | a path | not set | none | The modeler's GPU picture tests write their GPU and CPU pictures into this folder. |
 | `RF_TREE_PNG` | `1` or `0` | 0 | none | The tree picture tests of rf-widgets write their pictures as PNG files. |
-| `RF_VT_FRAMES` | `1` or `0` | 0 | none | The view transition test of the showcase writes a picture of every frame into `out/view-transition`. |
+| `RF_VT_FRAMES` | `1` or `0` | 0 | none | The showcase view transition test writes its frames as PNG files to out/view-transition. |
 
 ### The build
 
