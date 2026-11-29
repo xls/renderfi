@@ -419,3 +419,15 @@ tree-guide { background-color: var(--tree-guide, #ffffff1c) }
 tree-match { color: var(--tree-match, var(--accent, #4a8cff)) }
 tree-row.selected tree-match, tree-row.active tree-match { color: inherit }
 tree-row.loading tree-label { color: var(--muted, #9aa0aa) }
+
+/* Keyboard focus: every control shows a ring when the keyboard moved the
+   focus there (:focus-visible), in every skin. A skin can set
+   --focus-ring, or restyle these rules (:where() keeps them weak). The ring
+   is on the part the user looks at: the box of a checkbox, the track of a
+   toggle, the circle of a radio, the thumb of a slider. */
+:where(button, select, combo-box, segment, tab, dialog-button, accordion-header, crumb, carousel-arrow):focus-visible,
+:where(checkbox:focus-visible) check-box,
+:where(toggle:focus-visible) toggle-track,
+:where(radio:focus-visible) radio-circle,
+:where(slider:focus-visible) slider-thumb {
+  box-shadow: 0 0 0 2px var(--focus-ring, var(--accent, #4a8cff)) }

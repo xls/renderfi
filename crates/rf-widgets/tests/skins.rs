@@ -691,3 +691,27 @@ fn a_required_widget_is_valid_as_soon_as_it_is_filled_in_every_skin() {
         assert_eq!(look(&ui, select), right, "{name}: a filled required select still looks wrong");
     }
 }
+
+/// Keyboard focus shows a ring on every control in every skin: on the box
+/// of a checkbox, the track of a toggle, the circle of a radio, a segment
+/// and a button (the user reported checkbox, radio, toggle and segment
+/// without one).
+#[test]
+fn keyboard_focus_shows_a_ring_in_every_skin() {
+    for skin in Skin::ALL {
+        for scheme in SCHEMES {
+            for (ty, part) in [("checkbox", Some("check-box")), ("toggle", Some("toggle-track")), ("radio", Some("radio-circle")), ("segment", None), ("button", None)] {
+                let what = format!("{} {}: a focused <{ty}>", skin.name(), scheme.class());
+                let (mut ui, mut g) = open(skin, scheme);
+                let root = ui.context().root().unwrap();
+                let Some(&widget) = all_of(&ui, root, ty).first() else { panic!("{what}: none in the gallery") };
+                let shown = part.map_or(widget, |p| descendant(&ui, widget, p));
+                let before = ui.computed(shown, "box-shadow");
+                ui.focus(Some(widget));
+                g.settle(&mut ui);
+                let after = ui.computed(shown, "box-shadow");
+                assert_ne!(after, before, "{what} shows no focus ring");
+            }
+        }
+    }
+}

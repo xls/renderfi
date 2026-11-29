@@ -389,7 +389,9 @@ pub(crate) fn register(ui: &mut Ui) -> Result<(), Error> {
     use crate::tree::{rules, validate_prop as validate};
 
     add_type(ctx, "button", "box", "A clickable box. Like box, plus a tooltip.",
-        &[("on-hover", action::TIP), ("role", "button"), ("cursor", "pointer"), row[0], row[1]],
+        // a button is a Tab stop like an HTML button, also without on-click
+        // (disabled ones are left out: they take no pointer and no focus)
+        &[("on-hover", action::TIP), ("role", "button"), ("cursor", "pointer"), ("focusable", "true"), row[0], row[1]],
         with(tip(), vec![s("group", "In a toolbar: buttons with the same group are exclusive, one of them is checked.")]))?;
 
     // select

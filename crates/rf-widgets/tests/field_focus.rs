@@ -404,3 +404,25 @@ fn tab_through_the_numbers_of_a_property_grid() {
     t.key(Key::Enter);
     assert_eq!(t.app.property_grid(grid).unwrap().value("spin").cloned(), Some(PropValue::Number(90.0)));
 }
+
+/// A button is a Tab stop like an HTML button, also when nothing handles
+/// its click (the Skinning demos have such buttons). A disabled one is not.
+#[test]
+fn buttons_are_tab_stops_without_on_click() {
+    let mut t = Test::open(
+        r#"
+<box style="flex-direction: row; padding: 10; gap: 8">
+  <button id="save"><text>Save</text></button>
+  <button id="off" disabled><text>Off</text></button>
+  <button id="cancel"><text>Cancel</text></button>
+</box>"#,
+    );
+    t.update();
+    let (save, cancel) = (t.by_id("save"), t.by_id("cancel"));
+    t.key(Key::Tab);
+    assert_eq!(t.ui.focused(), Some(save));
+    t.key(Key::Tab);
+    assert_eq!(t.ui.focused(), Some(cancel), "the disabled button is skipped");
+    t.key_with(Key::Tab, SHIFT);
+    assert_eq!(t.ui.focused(), Some(save));
+}
