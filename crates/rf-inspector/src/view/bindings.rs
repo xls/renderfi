@@ -330,7 +330,7 @@ impl View {
             b.node("box").key("name").class("ins-sig-name").id(&format!("ins-r{}", refs.len() - 1)).set("role", "treeitem").on_click("rf-inspector:do").children(|b| {
                 b.text(leaf).class("ins-sig-path");
             });
-            b.text(&format!("{count} signals")).key("count").class("ins-place");
+            b.text(&if count == 1 { "1 signal".to_string() } else { format!("{count} signals") }).key("count").class("ins-place");
         });
         if sel {
             // a record: all its values as one JSON object
