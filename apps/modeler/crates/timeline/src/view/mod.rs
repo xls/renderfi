@@ -491,10 +491,12 @@ impl TimelineView {
 
     // ---- time and pixels --------------------------------------------------
 
-    /// The axis of a model: its frames and a small margin, all in view.
+    /// The axis of a model: its frames, all in view, and a small margin
+    /// after the end. There is no margin before the start: the view never
+    /// shows time before it.
     fn axis_of(model: &Timeline) -> TimeAxis {
         let margin = model.duration() * 0.012;
-        TimeAxis::new(model.start - margin, model.end + margin, MIN_SPAN)
+        TimeAxis::new(model.start, model.end + margin, MIN_SPAN)
     }
 
     /// Where a frame is inside a `tl-scaled` box, in percent of its width.
