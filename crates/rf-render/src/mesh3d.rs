@@ -662,15 +662,42 @@ fn light_material(n: Vec3, base: Vec3, metallic: f32, roughness: f32, ambient: V
     })
 }
 
+/// The sRGB curves the pixel shader of a material uses: the exact ones
+/// ([`ExactCurves`]), or a faster way to get the same numbers (the CPU
+/// renderer uses tables).
+pub trait SrgbCurves {
+    /// sRGB 0..1 to linear light (`srgb_to_linear`).
+    fn decode(&self, c: f32) -> f32;
+    /// Linear light 0..1 to sRGB (`linear_to_srgb`).
+    fn encode(&self, c: f32) -> f32;
+}
+
+/// The exact sRGB curves, as the GPU shader computes them.
+pub struct ExactCurves;
+
+impl SrgbCurves for ExactCurves {
+    fn decode(&self, c: f32) -> f32 {
+        srgb_to_linear(c)
+    }
+    fn encode(&self, c: f32) -> f32 {
+        linear_to_srgb(c)
+    }
+}
+
 /// The pixel shader of a material: the color of one pixel (straight alpha
 /// r g b a, sRGB, 0..1), or None when the pixel is not drawn
 /// (`AlphaMode3d::Mask`).
 pub fn shade_material(lights: &MaterialLights, m: &MaterialUniforms, p: &MaterialPixel) -> Option<Vec4> {
+    shade_material_with(&ExactCurves, lights, m, p)
+}
+
+/// [`shade_material`] with other sRGB curves.
+pub fn shade_material_with(curves: &impl SrgbCurves, lights: &MaterialLights, m: &MaterialUniforms, p: &MaterialPixel) -> Option<Vec4> {
     let has = |bit: u32| m.flags & bit != 0;
     let mut base = m.base_color;
     if has(MAT_BASE_MAP) {
         let t = p.texels[0];
-        base = [base[0] * srgb_to_linear(t[0]), base[1] * srgb_to_linear(t[1]), base[2] * srgb_to_linear(t[2]), base[3] * t[3]];
+        base = [base[0] * curves.decode(t[0]), base[1] * curves.decode(t[1]), base[2] * curves.decode(t[2]), base[3] * t[3]];
     }
     let alpha = if has(MAT_ALPHA_MASK) {
         if base[3] < m.alpha_cutoff {
@@ -703,10 +730,10 @@ pub fn shade_material(lights: &MaterialLights, m: &MaterialUniforms, p: &Materia
     let mut emissive = m.emissive;
     if has(MAT_EMISSIVE_MAP) {
         let t = p.texels[4];
-        emissive = [emissive[0] * srgb_to_linear(t[0]), emissive[1] * srgb_to_linear(t[1]), emissive[2] * srgb_to_linear(t[2])];
+        emissive = [emissive[0] * curves.decode(t[0]), emissive[1] * curves.decode(t[1]), emissive[2] * curves.decode(t[2])];
     }
     for i in 0..3 {
-        rgb[i] = linear_to_srgb(clamp01(rgb[i] + emissive[i]));
+        rgb[i] = curves.encode(clamp01(rgb[i] + emissive[i]));
     }
     Some([rgb[0], rgb[1], rgb[2], alpha])
 }

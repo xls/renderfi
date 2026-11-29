@@ -15,9 +15,9 @@ use {
     crate::gpu::TextureCache,
     crate::mesh3d::{
         ClipVertex, MAT_ALPHA_MASK, MAT_BASE_MAP, MAT_EMISSIVE_MAP, MAT_MR_MAP, MAT_NORMAL_MAP, MAT_OCCLUSION_MAP, MaterialLights, MaterialPixel, MaterialUniforms, MeshPush, PrimitiveKind,
-        expand_indices, expand_vertices, shade_material, vertex_stage,
+        SrgbCurves, expand_indices, expand_vertices, shade_material_with, vertex_stage,
     },
-    crate::scene3d::{Cull, DrawStyle, MATERIAL_MAPS, Material3d, Primitive, Scene3d, Shade, Texture3d, Wrap},
+    crate::scene3d::{Cull, DrawStyle, MATERIAL_MAPS, Material3d, Primitive, Scene3d, Shade, Texture3d, Wrap, linear_to_srgb, srgb_to_linear},
     fatmap_sys as fm,
     std::sync::Arc,
 };
@@ -132,7 +132,8 @@ pub struct Mesh {
     pub positions: Vec<[f32; 3]>,
     /// One per vertex, for lighting. Empty for lines and points.
     pub normals: Vec<[f32; 3]>,
-    /// Texture coordinates per vertex, or empty (not used yet).
+    /// Texture coordinates per vertex, or empty. The base color texture
+    /// and the maps of a material read them.
     pub uvs: Vec<[f32; 2]>,
     /// A color per vertex (straight alpha 0xAARRGGBB), multiplied with the
     /// color of the draw. Empty: white.
@@ -367,6 +368,7 @@ unsafe extern "C" fn material_fragments(io: *const fm::fm3d_fs_io) {
         let ddx = |a: &[f32], i: usize| a[i | 1] - a[i & !1];
         let ddy = |a: &[f32], i: usize| a[(i & 31) + 32] - a[i & 31];
         let back_facing = io.back_facing != 0;
+        let curves = TableCurves::get();
         for row in 0..2 {
             for col in 0..cols {
                 let i = row * COLS + col;
@@ -382,12 +384,53 @@ unsafe extern "C" fn material_fragments(io: *const fm::fm3d_fs_io) {
                     back_facing,
                     texels: std::array::from_fn(|m| [texels[m][0][i], texels[m][1][i], texels[m][2][i], texels[m][3][i]]),
                 };
-                match shade_material(&draw.lights, &draw.material, &pixel) {
+                match shade_material_with(curves, &draw.lights, &draw.material, &pixel) {
                     Some(color) => (0..4).for_each(|c| out[c][i] = color[c]),
                     None => mask[i] = 0,
                 }
             }
         }
+    }
+}
+
+/// Points in the tables of [`TableCurves`], less one.
+#[cfg(all(feature = "cpu-renderer", not(target_arch = "wasm32")))]
+const CURVE_STEPS: usize = 4096;
+
+/// The sRGB curves from tables, with straight lines between their points.
+/// They are within 1/50 000 of the exact curves (far less than one step of
+/// an 8-bit channel) and many times faster than `powf`.
+#[cfg(all(feature = "cpu-renderer", not(target_arch = "wasm32")))]
+struct TableCurves {
+    decode: Box<[f32]>,
+    encode: Box<[f32]>,
+}
+
+#[cfg(all(feature = "cpu-renderer", not(target_arch = "wasm32")))]
+impl TableCurves {
+    /// The tables, made once.
+    fn get() -> &'static TableCurves {
+        static TABLES: std::sync::OnceLock<TableCurves> = std::sync::OnceLock::new();
+        TABLES.get_or_init(|| {
+            let table = |f: fn(f32) -> f32| (0..=CURVE_STEPS).map(|i| f(i as f32 / CURVE_STEPS as f32)).collect();
+            TableCurves { decode: table(srgb_to_linear), encode: table(linear_to_srgb) }
+        })
+    }
+
+    fn lookup(table: &[f32], c: f32) -> f32 {
+        let x = c.clamp(0.0, 1.0) * CURVE_STEPS as f32;
+        let i = (x as usize).min(CURVE_STEPS - 1);
+        table[i] + (table[i + 1] - table[i]) * (x - i as f32)
+    }
+}
+
+#[cfg(all(feature = "cpu-renderer", not(target_arch = "wasm32")))]
+impl SrgbCurves for TableCurves {
+    fn decode(&self, c: f32) -> f32 {
+        Self::lookup(&self.decode, c)
+    }
+    fn encode(&self, c: f32) -> f32 {
+        Self::lookup(&self.encode, c)
     }
 }
 
@@ -1104,6 +1147,13 @@ mod tests {
         for i in 0..=255 {
             let c = i as f32 / 255.0;
             assert!((crate::scene3d::linear_to_srgb(srgb_to_linear(c)) - c).abs() < 1e-5, "{i}");
+        }
+        // the tables of the CPU renderer are as good as exact
+        let tables = TableCurves::get();
+        for i in 0..=100_000 {
+            let c = i as f32 / 100_000.0;
+            assert!((tables.decode(c) - srgb_to_linear(c)).abs() < 2e-5, "decode {c}");
+            assert!((tables.encode(c) - crate::scene3d::linear_to_srgb(c)).abs() < 2e-5, "encode {c}");
         }
     }
 

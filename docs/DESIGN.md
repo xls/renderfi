@@ -2356,9 +2356,10 @@ so the UI does not care where the pixels come from.
   `Soft3d` and the same scene.
 - **Base color textures.** `Draw3d::texture` is an `Arc<Texture3d>`
   (straight 0xAARRGGBB texels). The pixel color is the shaded vertex color
-  times the texel. Texels are stored premultiplied, read with bilinear
-  smoothing and repeat outside 0..1; there are no mipmaps (the CPU and the
-  GPU would pick levels differently). Triangles only. A renderer uploads a
+  times the texel. Texels are stored premultiplied and read as the texture
+  says: `wrap` (repeat, clamp or mirror, for u and v) and `nearest` (no
+  smoothing) or bilinear. There are no mipmaps (the CPU and the GPU would
+  pick levels differently). Triangles only. A renderer uploads a
   texture once per `Arc` pointer and frees it some frames after the app
   dropped it (`ArcCache`, the same code as for meshes). The CPU uses an
   fm3d texture. Vulkan has a second fragment shader (`mesh3d.frag` with
@@ -2368,7 +2369,39 @@ so the UI does not care where the pixels come from.
   not draw textures yet**: they draw the mesh in its plain color. Their
   shaders have the textured variant (the HLSL one is tested through
   Vulkan), but the code that uploads and binds a texture is not written,
-  because nobody could run it.
+  because nobody could run it. Vulkan has one sampler for each way to
+  read a texture (18), made when first needed.
+- **Materials lit per pixel.** `Draw3d::material` is an `Arc<Material3d>`,
+  a glTF metallic-roughness material: factors, five maps (base color,
+  metallic-roughness, normal, occlusion, emissive) on the mesh's one set of
+  texture coordinates, an alpha mode and double sided faces. For triangles
+  that are not inflated it takes the place of the draw's color, texture
+  and shade. The lighting is the studio light (ambient, key, fill) in
+  linear light: a diffuse part, a Blinn-Phong highlight whose width
+  follows the roughness, the occlusion on the ambient part, then the
+  emissive light; the exact sRGB curves decode the color maps and encode
+  the result. The formula is in the doc of `Material3d`. It is a preview,
+  not a full physically based renderer: no environment light, no shadows.
+  The mesh has no tangents: the normal map uses a cotangent frame made
+  from the screen space changes of the position and the texture
+  coordinates. It is built in model space, from the mesh's position and
+  normal, and turned to view space with the normal matrix (a gradient
+  turns like a normal), so the vertex stage hands only the mesh's own
+  position and normal to the pixel stage and the 128 bytes of push
+  constants stay as they are. The CPU runs the pixel shader in Rust
+  (`mesh3d::shade_material`) as a fatmap fragment program on its batches
+  of 2 x 32 pixels: the maps are read for a whole batch with
+  `fm3d_sample`, and the changes between pixels come from the 2 x 2
+  quads like `dFdx` and `dFdy`. Vulkan has a third pipeline
+  (`mesh3d.vert` with `MATERIAL`, `mesh3d.material.frag`); set 0 holds a
+  small uniform buffer (`MaterialUniforms`, 64 bytes) and the five maps,
+  made once per material `Arc` (`MaterialCache`), with a white texel for a
+  map the material does not have. The maps are ordinary textures of the
+  texture cache, so a texture used as a base color texture and as a map
+  is uploaded once. The sync test checks that the GLSL and the Rust pixel
+  shader have the same functions and constants. **Direct3D 12 and Metal
+  do not draw materials yet**: they draw the mesh with `Shade::Studio` in
+  the base color factor (`Material3d::plain_color`).
 - **The end of a target.** `Ui::destroy_target` queues a job like a
   drawing does; `run_target_job` frees the backend's texture. The app
   calls nothing else.
