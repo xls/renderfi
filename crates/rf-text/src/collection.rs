@@ -111,6 +111,8 @@ struct Memo {
     partners: HashMap<u32, Option<(FontId, f32)>>,
     /// `char_of` so far: per face, the character of each glyph (0: none).
     chars: HashMap<u32, Arc<[u32]>>,
+    /// `stretched` so far: (font, width bits) -> face.
+    stretched: HashMap<(u32, u32), FontId>,
 }
 
 /// What `@font-face` says about a face ([`FontCollection::add_face`]).
@@ -125,11 +127,32 @@ pub struct FaceDesc {
     pub ranges: Vec<(u32, u32)>,
     /// `font-variation-settings` of the face: axis values always applied.
     pub settings: Vec<([u8; 4], f32)>,
+    /// `font-stretch` (or `font-width`): the widths the face is for, as
+    /// percentages (100 is normal). `None`: read from the font (its `wdth`
+    /// axis, else its width class).
+    pub stretch: Option<(f32, f32)>,
 }
 
 impl Default for FaceDesc {
     fn default() -> Self {
-        FaceDesc { weight: (400, 400), italic: false, ranges: Vec::new(), settings: Vec::new() }
+        FaceDesc { weight: (400, 400), italic: false, ranges: Vec::new(), settings: Vec::new(), stretch: None }
+    }
+}
+
+/// CSS font matching by width: how far a face for the widths `lo..=hi`
+/// (percentages) is from the width `want` (lower is better). For a width
+/// of 100 or less the narrower faces come first, nearest first, then the
+/// wider ones; for a wider width the other way round.
+pub fn width_distance(lo: f32, hi: f32, want: f32) -> u32 {
+    let d = |v: f32| (v * 10.0).round() as u32;
+    if (lo..=hi).contains(&want) {
+        0
+    } else if want <= 100.0 {
+        if hi < want { d(want - hi) } else { 100_000 + d(lo - want) }
+    } else if lo > want {
+        d(lo - want)
+    } else {
+        100_000 + d(want - hi)
     }
 }
 
@@ -756,6 +779,104 @@ impl FontCollection {
         }
     }
 
+    /// The widths an added font is for: (narrowest, widest), as `font-stretch`
+    /// percentages.
+    fn face_width(&self, i: usize) -> (f32, f32) {
+        if let Some(Some(range)) = self.faces[i].as_ref().map(|d| d.stretch) {
+            return range;
+        }
+        let font = &self.fonts[i];
+        match font.axes().iter().find(|a| &a.tag == b"wdth") {
+            Some(a) => (a.min, a.max.max(a.min)),
+            None => (font.width(), font.width()),
+        }
+    }
+
+    /// The face of `id`'s family for a CSS `font-stretch` (a percentage,
+    /// 100 is normal), with the weight and slant of `id`. A variable font
+    /// with a `wdth` axis takes the width on that axis. Else the face of
+    /// the family (an added font or an installed one) with the nearest
+    /// width by the CSS rule ([`width_distance`]), then the same slant,
+    /// then the nearest weight; a weight it lacks is made by drawing.
+    /// `id` itself when no face is nearer. Remembered, so cheap to call often.
+    pub fn stretched(&self, id: FontId, stretch: f32) -> FontId {
+        let Some(font) = self.get(id) else { return id };
+        if !stretch.is_finite() {
+            return id;
+        }
+        if font.has_axis(*b"wdth") {
+            return self.instance(id, &[(*b"wdth", stretch)]);
+        }
+        let key = (id.0, stretch.to_bits());
+        if let Some(found) = self.memo.read().ok().and_then(|m| m.stretched.get(&key).copied()) {
+            return found;
+        }
+        let found = self.find_stretched(id, stretch).unwrap_or(id);
+        if let Ok(mut m) = self.memo.write() {
+            m.stretched.insert(key, found);
+        }
+        found
+    }
+
+    fn find_stretched(&self, id: FontId, stretch: f32) -> Option<FontId> {
+        let want = self.traits(id);
+        let face = id.face();
+        let system = face.0 & FontId::SYSTEM != 0;
+        let index = self.system_index();
+        let (family, own) = if system {
+            let info = index?.faces().get((face.0 & !FontId::SYSTEM) as usize)?;
+            let w = crate::width_percent(info.width);
+            (info.family.to_lowercase(), (w, w))
+        } else if face.0 & FontId::INSTANCE == 0 {
+            (self.names.get(face.0 as usize).filter(|n| !n.is_empty())?.clone(), self.face_width(face.0 as usize))
+        } else {
+            return None;
+        };
+        let rank = |(lo, hi): (f32, f32), italic: bool, weight: (u16, u16)| {
+            let w = if (weight.0..=weight.1).contains(&want.weight) { 0 } else { weight_distance(if want.weight < weight.0 { weight.0 } else { weight.1 }, want.weight) };
+            (width_distance(lo, hi, stretch), italic != want.italic, w)
+        };
+        let mut best: Option<((u32, bool, u32), FontId)> = None;
+        let mut take = |r: (u32, bool, u32), k: FontId| {
+            if best.is_none_or(|(b, _)| r < b) {
+                best = Some((r, k));
+            }
+        };
+        for k in (0..self.fonts.len()).filter(|&k| self.names[k] == family) {
+            let (it, lo, hi) = self.face_style(k);
+            take(rank(self.face_width(k), it, (lo, hi)), FontId(k as u32));
+        }
+        if let Some(index) = index {
+            for &f in index.family_faces(&family) {
+                let info = &index.faces()[f as usize];
+                if !info.color {
+                    let w = crate::width_percent(info.width);
+                    take(rank((w, w), info.italic, (info.weight, info.weight)), FontId(FontId::SYSTEM | f));
+                }
+            }
+        }
+        let (r, k) = best?;
+        if r.0 >= width_distance(own.0, own.1, stretch) || k == face {
+            return None;
+        }
+        // the face at the weight and slant of `id`
+        let font = self.get(k)?;
+        let (it, lo, hi) = if system || k.0 & FontId::SYSTEM != 0 {
+            let info = index?.faces().get((k.0 & !FontId::SYSTEM) as usize)?;
+            (info.italic, info.weight, info.weight)
+        } else {
+            self.face_style(k.0 as usize)
+        };
+        let mut out = k;
+        if !font.has_axis(*b"wght") {
+            out = out.with_synth_weight(want.weight as i32 - want.weight.clamp(lo, hi.max(lo)) as i32);
+        }
+        if want.italic && !it && !font.has_axis(*b"ital") && !font.has_axis(*b"slnt") {
+            out.0 |= FontId::OBLIQUE;
+        }
+        Some(self.vary(out, want.weight, want.italic))
+    }
+
     /// `id` for a weight and slant, through the axes of a variable font:
     /// `wght` takes the weight (within what the face is for), `ital` or
     /// else `slnt` the slant; the axis values of `@font-face` come first.
@@ -798,7 +919,8 @@ impl FontCollection {
         // (a provider face wins over a font of the same style: it was added to replace it)
         let own = (0..self.fonts.len()).filter(|&i| self.names[i] == name).min_by_key(|&i| {
             let (it, lo, hi) = self.face_style(i);
-            (it != italic, if (lo..=hi).contains(&weight) { 0 } else { weight_distance(if weight < lo { lo } else { hi }, weight) }, self.fonts[i].provider().is_none())
+            let (wlo, whi) = self.face_width(i);
+            (width_distance(wlo, whi, 100.0), it != italic, if (lo..=hi).contains(&weight) { 0 } else { weight_distance(if weight < lo { lo } else { hi }, weight) }, self.fonts[i].provider().is_none())
         });
         let own = own.map(|i| {
             let (it, lo, hi) = self.face_style(i);

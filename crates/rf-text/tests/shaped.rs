@@ -5,7 +5,7 @@
 //! breaks), several spans, boxes in the text, every option.
 //! `RF_SEED` and `RF_CASES` run other cases.
 
-use rf_text::{Direction, Features, Font, FontCollection, InlineAlign, InlineBox, LayoutOptions, Span, TextAlign, TextStyle, WordBreak, layout_inline_features, shape};
+use rf_text::{Caps, Direction, Features, Font, FontCollection, InlineAlign, InlineBox, LayoutOptions, Span, TextAlign, TabSize, TextStyle, WordBreak, layout_inline_features, shape};
 use rf_util::Rng;
 
 fn font(path: &str) -> Font {
@@ -57,6 +57,8 @@ fn lines_of_shaped_text_are_the_lines_of_a_layout() {
                     rise: *r.pick(&[0.0, 0.0, 0.0, 4.0]),
                     tabular: r.one_in(5),
                     word_spacing: *r.pick(&[0.0, 0.0, 2.0]),
+                    caps: *r.pick(&[Caps::Normal, Caps::Normal, Caps::Normal, Caps::SmallCaps, Caps::AllSmallCaps, Caps::Unicase]),
+                    kerning: !r.one_in(4),
                     ..TextStyle::default()
                 },
             })
@@ -77,6 +79,7 @@ fn lines_of_shaped_text_are_the_lines_of_a_layout() {
             keep_words: r.one_in(5),
             break_spaces: r.one_in(8),
             no_hyphens: r.one_in(6),
+            tab_size: *r.pick(&[TabSize::Spaces(8.0), TabSize::Spaces(2.0), TabSize::Px(33.0), TabSize::Spaces(0.0)]),
             ..LayoutOptions::default()
         };
         let mut features = Features::default();

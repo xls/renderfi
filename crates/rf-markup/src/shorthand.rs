@@ -465,7 +465,8 @@ fn longhands(name: &str) -> Option<Vec<String>> {
         "border-top" | "border-right" | "border-bottom" | "border-left" => list(&["width", "style", "color"]).iter().map(|part| format!("{name}-{part}")).collect(),
         "outline" => list(&["outline-width", "outline-style", "outline-color"]),
         "background" => list(&["background-color", "background-image", "background-size", "background-position", "background-repeat", "background-gradient-to", "background-origin", "background-clip"]),
-        "font" => list(&["font-style", "font-weight", "font-size", "line-height", "font-family"]),
+        "font" => list(&["font-style", "font-weight", "font-size", "line-height", "font-family", "font-variant-caps", "font-stretch"]),
+        "font-variant" => list(&["font-variant-ligatures", "font-variant-caps", "font-variant-numeric"]),
         "list-style" => list(&["list-style-type"]),
         "mask" => list(&["mask-image", "mask-position", "mask-size", "mask-repeat"]),
         "columns" => list(&["column-width", "column-count"]),
@@ -494,6 +495,8 @@ fn alias(name: &str) -> Option<&'static str> {
         // (the old name)
         "word-wrap" => "overflow-wrap",
         "-webkit-line-clamp" => "line-clamp",
+        // (the new name of `font-stretch`)
+        "font-width" => "font-stretch",
         // (the `-webkit-` names that web CSS still writes for a standard property)
         "-webkit-background-clip" => "background-clip",
         "-webkit-backdrop-filter" => "backdrop-filter",
@@ -578,7 +581,7 @@ pub fn expand(name: &str, value: &str, out: &mut dyn FnMut(&str, String)) -> Exp
         return Expanded::Yes;
     }
     // (`from-font` is what `auto` does here)
-    if name == "text-decoration-thickness" && value == "from-font" {
+    if matches!(name, "text-decoration-thickness" | "text-underline-offset") && value.eq_ignore_ascii_case("from-font") {
         out(name, "auto".to_string());
         return Expanded::Yes;
     }
@@ -800,15 +803,37 @@ fn split(name: &str, value: &str, names: &[String], out: &mut dyn FnMut(&str, St
             set(2, "none");
         }
         // [style] [variant] [weight] [stretch] size[/line-height] family
+        // the parts of the longhands renderfi has; the other words
+        // (east asian forms, positions, alternates, emoji) are read and left out
+        "font-variant" => {
+            let (mut lig, mut caps, mut numeric) = (Vec::new(), "normal", Vec::new());
+            let one = t.len() == 1;
+            for w in &t {
+                match *w {
+                    "normal" => {}
+                    "none" if one => lig.push("none"),
+                    "common-ligatures" | "no-common-ligatures" | "discretionary-ligatures" | "no-discretionary-ligatures" | "historical-ligatures" | "no-historical-ligatures" | "contextual" | "no-contextual" => lig.push(w),
+                    "small-caps" | "all-small-caps" | "petite-caps" | "all-petite-caps" | "unicase" | "titling-caps" => caps = w,
+                    "lining-nums" | "oldstyle-nums" | "proportional-nums" | "tabular-nums" | "diagonal-fractions" | "stacked-fractions" | "ordinal" | "slashed-zero" => numeric.push(*w),
+                    "sub" | "super" | "full-width" | "proportional-width" | "ruby" | "jis78" | "jis83" | "jis90" | "jis04" | "simplified" | "traditional" | "historical-forms" | "text" | "emoji" | "unicode" => {}
+                    _ => return None,
+                }
+            }
+            let words = |v: &[&str]| if v.is_empty() { "normal".to_string() } else { v.join(" ") };
+            set(0, &words(&lig));
+            set(1, caps);
+            set(2, &words(&numeric));
+        }
         "font" => {
-            let (mut style, mut bold) = ("normal", "normal".to_string());
+            let (mut style, mut bold, mut caps, mut stretch) = ("normal", "normal".to_string(), "normal", "normal");
             let mut i = 0;
             // the words before the size, in any order
             while i < t.len() {
                 match t[i] {
-                    "normal" | "small-caps" => {}
+                    "normal" => {}
+                    "small-caps" => caps = t[i],
                     "italic" | "oblique" => style = t[i],
-                    "ultra-condensed" | "extra-condensed" | "condensed" | "semi-condensed" | "semi-expanded" | "expanded" | "extra-expanded" | "ultra-expanded" => {}
+                    "ultra-condensed" | "extra-condensed" | "condensed" | "semi-condensed" | "semi-expanded" | "expanded" | "extra-expanded" | "ultra-expanded" => stretch = t[i],
                     // a plain number is the weight only when a size follows:
                     // `font: 14 sans` and `font: 12/1.5 sans` start with the size
                     w if weight(w).is_some() && (w.parse::<f32>().is_err() || t.get(i + 1).is_some_and(|next| font_size_like(next))) => bold = weight(w)?,
@@ -833,6 +858,8 @@ fn split(name: &str, value: &str, names: &[String], out: &mut dyn FnMut(&str, St
             // (`normal` is the default of 1.25)
             set(3, if line == "normal" { "1.25" } else { line });
             set(4, &family);
+            set(5, caps);
+            set(6, stretch);
         }
         // name [/ type]
         "container" => {
@@ -1026,20 +1053,31 @@ mod tests {
 
     #[test]
     fn font_and_list() {
-        assert_eq!(ex("font", "12px Arial"), "font-style: normal; font-weight: normal; font-size: 12px; line-height: 1.25; font-family: Arial");
+        assert_eq!(ex("font", "12px Arial"), "font-style: normal; font-weight: normal; font-size: 12px; line-height: 1.25; font-family: Arial; font-variant-caps: normal; font-stretch: normal");
         assert_eq!(
             ex("font", "italic 600 1.2em/1.5 \"Helvetica Neue\", Arial, sans-serif"),
-            "font-style: italic; font-weight: 600; font-size: 1.2em; line-height: 1.5; font-family: \"Helvetica Neue\", Arial, sans-serif"
+            "font-style: italic; font-weight: 600; font-size: 1.2em; line-height: 1.5; font-family: \"Helvetica Neue\", Arial, sans-serif; font-variant-caps: normal; font-stretch: normal"
         );
-        assert_eq!(ex("font", "bold 14px / 20px mono"), "font-style: normal; font-weight: bold; font-size: 14px; line-height: 20px; font-family: mono");
+        assert_eq!(ex("font", "bold 14px / 20px mono"), "font-style: normal; font-weight: bold; font-size: 14px; line-height: 20px; font-family: mono; font-variant-caps: normal; font-stretch: normal");
         assert_eq!(ex("font", "12px"), "invalid");
         assert_eq!(ex("font", "caption"), "invalid");
         // a size without a unit (px): a number next to a slash, or before
         // the family, is the size, not the weight
-        assert_eq!(ex("font", "12/1.5 sans-serif"), "font-style: normal; font-weight: normal; font-size: 12; line-height: 1.5; font-family: sans-serif");
-        assert_eq!(ex("font", "12 / 30px sans-serif"), "font-style: normal; font-weight: normal; font-size: 12; line-height: 30px; font-family: sans-serif");
-        assert_eq!(ex("font", "14 mono"), "font-style: normal; font-weight: normal; font-size: 14; line-height: 1.25; font-family: mono");
-        assert_eq!(ex("font", "700 14/2 mono"), "font-style: normal; font-weight: 700; font-size: 14; line-height: 2; font-family: mono");
+        assert_eq!(ex("font", "12/1.5 sans-serif"), "font-style: normal; font-weight: normal; font-size: 12; line-height: 1.5; font-family: sans-serif; font-variant-caps: normal; font-stretch: normal");
+        assert_eq!(ex("font", "12 / 30px sans-serif"), "font-style: normal; font-weight: normal; font-size: 12; line-height: 30px; font-family: sans-serif; font-variant-caps: normal; font-stretch: normal");
+        assert_eq!(ex("font", "14 mono"), "font-style: normal; font-weight: normal; font-size: 14; line-height: 1.25; font-family: mono; font-variant-caps: normal; font-stretch: normal");
+        assert_eq!(ex("font", "700 14/2 mono"), "font-style: normal; font-weight: 700; font-size: 14; line-height: 2; font-family: mono; font-variant-caps: normal; font-stretch: normal");
+        assert_eq!(
+            ex("font", "small-caps condensed italic 16px sans"),
+            "font-style: italic; font-weight: normal; font-size: 16px; line-height: 1.25; font-family: sans; font-variant-caps: small-caps; font-stretch: condensed"
+        );
+        assert_eq!(ex("font-variant", "small-caps"), "font-variant-ligatures: normal; font-variant-caps: small-caps; font-variant-numeric: normal");
+        assert_eq!(ex("font-variant", "none"), "font-variant-ligatures: none; font-variant-caps: normal; font-variant-numeric: normal");
+        assert_eq!(ex("font-variant", "no-common-ligatures all-small-caps tabular-nums slashed-zero"), "font-variant-ligatures: no-common-ligatures; font-variant-caps: all-small-caps; font-variant-numeric: tabular-nums slashed-zero");
+        assert_eq!(ex("font-variant", "small-caps none"), "invalid");
+        assert_eq!(ex("font-variant", "wide"), "invalid");
+        assert_eq!(ex("font-width", "75%"), "font-stretch: 75%");
+        assert_eq!(ex("text-underline-offset", "from-font"), "text-underline-offset: auto");
         assert_eq!(ex("font-weight", "600"), "no");
         assert_eq!(ex("font-weight", "350"), "no");
         assert_eq!(ex("font-weight", "350.4"), "font-weight: 350");

@@ -1150,6 +1150,9 @@ pub struct FontFace {
     pub variation_settings: String,
     /// `font-feature-settings`, as written (empty: none).
     pub feature_settings: String,
+    /// `font-stretch` (or `font-width`): the widths it is for, as
+    /// percentages (`75% 125%` for a variable font). `None`: not given.
+    pub stretch: Option<(f32, f32)>,
     /// The file the rule is in, when known: relative urls are from there.
     pub base: Option<String>,
     pub pos: Pos,
