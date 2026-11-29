@@ -30,7 +30,7 @@ unsafe fn atom(ctx: RfContext, name: &str) -> RfAtom {
 }
 
 fn table(user: *mut c_void) -> RfNativeWidgetInfo {
-    RfNativeWidgetInfo { sType: RF_STRUCTURE_TYPE_NATIVE_WIDGET_INFO, pNext: std::ptr::null(), userData: user, create: None, destroy: None, measure: None, paint: None, event: None, cursor: None, propsChanged: None, access: None, layout: None }
+    RfNativeWidgetInfo { sType: RF_STRUCTURE_TYPE_NATIVE_WIDGET_INFO, pNext: std::ptr::null(), userData: user, create: None, destroy: None, measure: None, paint: None, event: None, cursor: None, propsChanged: None, access: None, layout: None, takesText: 0 }
 }
 
 unsafe fn register(ctx: RfContext, name: &str, info: Option<&RfNativeWidgetInfo>, focusable: bool) -> RfResult {

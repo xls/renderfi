@@ -244,6 +244,11 @@ impl NameTag {
 }
 
 impl NativeWidget for NameTag {
+    // typed text comes here: the app loop passes it on, keys are not shortcuts
+    fn takes_text(&self) -> bool {
+        true
+    }
+
     fn paint(&mut self, cx: &mut WidgetCx, p: &mut Painter) {
         let text = self.shape(cx);
         let (a, z) = (self.anchor.min(self.caret), self.anchor.max(self.caret));

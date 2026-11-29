@@ -493,13 +493,16 @@ impl Ui {
     }
 
     /// Does the focused node take typed text? True while a text field
-    /// (`input`, `textarea`) is edited, while a native widget has the focus
-    /// (a code editor), and while a `contenteditable` node has the focus.
+    /// (`input`, `textarea`) is edited, while a `contenteditable` node has
+    /// the focus, and while a native widget that says it takes text has the
+    /// focus ([`NativeWidget::takes_text`](crate::NativeWidget::takes_text):
+    /// a code editor, not a 3D viewport or a chart).
     /// An app loop turns the input method on then
     /// (`Window::set_ime_allowed`), places its window at [`Ui::ime_area`]
-    /// and passes the typed text on; else it may drop the text.
+    /// and passes the typed text on; else it drops the text, and letter
+    /// keys may be shortcuts of the app.
     pub fn takes_text(&self) -> bool {
-        self.input.edit.is_some() || self.native_focused() || self.input.focused.is_some_and(|f| self.is_contenteditable(f))
+        self.input.edit.is_some() || self.native_takes_text() || self.input.focused.is_some_and(|f| self.is_contenteditable(f))
     }
 
     /// Selected byte range of the edited field (empty range = just a caret).

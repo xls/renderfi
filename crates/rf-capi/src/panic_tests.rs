@@ -102,6 +102,7 @@ fn a_panic_in_a_call_from_a_widget_callback_is_an_error_code() {
         propsChanged: None,
         access: None,
         layout: None,
+        takesText: 0,
     };
     let (name, base) = ("panic-meter", "box");
     let tci = RfTypeCreateInfo {

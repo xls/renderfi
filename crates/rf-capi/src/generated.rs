@@ -2075,7 +2075,7 @@ const _: () = {
     assert!(offset_of!(RfTextLine, height) == 36);
     assert!(offset_of!(RfTextLine, baseline) == 40);
     assert!(offset_of!(RfTextLine, width) == 44);
-    assert!(size_of::<RfNativeWidgetInfo>() == 96 && align_of::<RfNativeWidgetInfo>() == 8);
+    assert!(size_of::<RfNativeWidgetInfo>() == 104 && align_of::<RfNativeWidgetInfo>() == 8);
     assert!(offset_of!(RfNativeWidgetInfo, sType) == 0);
     assert!(offset_of!(RfNativeWidgetInfo, pNext) == 8);
     assert!(offset_of!(RfNativeWidgetInfo, userData) == 16);
@@ -2088,6 +2088,7 @@ const _: () = {
     assert!(offset_of!(RfNativeWidgetInfo, propsChanged) == 72);
     assert!(offset_of!(RfNativeWidgetInfo, access) == 80);
     assert!(offset_of!(RfNativeWidgetInfo, layout) == 88);
+    assert!(offset_of!(RfNativeWidgetInfo, takesText) == 96);
     assert!(size_of::<RfNativeWidgetInspectInfo>() == 32 && align_of::<RfNativeWidgetInspectInfo>() == 8);
     assert!(offset_of!(RfNativeWidgetInspectInfo, sType) == 0);
     assert!(offset_of!(RfNativeWidgetInspectInfo, pNext) == 8);

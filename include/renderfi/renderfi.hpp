@@ -736,6 +736,8 @@ struct NativeWidgetInfo {
     RfWidgetAccessFn access{};
     /// NULL: child nodes are laid out by the node's display (flex, grid, block).
     RfWidgetLayoutFn layout{};
+    /// 1: the widget takes typed text (a code editor, a terminal). While it has the focus, the app loop passes typed text to it and turns the input method on, and keys are not app shortcuts. 0: letters stay shortcuts (a viewport, a chart).
+    RfBool32 takesText{};
     /// The C struct (the strings are not copied: keep them alive while it is used).
     RfNativeWidgetInfo c() const {
         RfNativeWidgetInfo v{};
@@ -751,6 +753,7 @@ struct NativeWidgetInfo {
         v.propsChanged = propsChanged;
         v.access = access;
         v.layout = layout;
+        v.takesText = takesText;
         return v;
     }
     operator RfNativeWidgetInfo() const { return c(); }
@@ -4792,6 +4795,11 @@ public:
     /// The engine does the rest: `user-select`, the press, the highlight,
     /// Ctrl+C, the edit menu.
     static constexpr RfWidgetSelectKind select = RF_WIDGET_SELECT_NONE;
+    /// True for a widget that takes typed text (a code editor, a terminal):
+    /// the app loop passes typed text to it while it has the focus, and keys
+    /// are not app shortcuts. A class declares its own
+    /// `static constexpr bool takesText = true;`.
+    static constexpr bool takesText = false;
     /// The content for the clipboard (`html` may stay empty): the whole
     /// widget for RF_WIDGET_SELECT_WHOLE, the selected part for
     /// RF_WIDGET_SELECT_OWN. Return false for nothing to copy.
@@ -4820,6 +4828,7 @@ RfTypeId registerNativeWidget(Context& ctx, std::string_view name, std::string_v
         try { static_cast<NativeWidget*>(p)->propsChanged(Widget(h), changed, count); } catch (...) {}
     };
     w.access = [](void* p, RfWidget h, RfAccessBuilder b) { try { static_cast<NativeWidget*>(p)->access(Widget(h), AccessBuilder(b)); } catch (...) {} };
+    w.takesText = T::takesText ? 1 : 0;
     // only a class with its own layout() places its children
     if (!std::is_same<decltype(&T::layout), decltype(&NativeWidget::layout)>::value) {
         w.layout = [](void* p, RfWidget h, float width, float height, RfChildren c) {

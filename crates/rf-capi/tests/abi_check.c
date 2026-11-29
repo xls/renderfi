@@ -239,7 +239,7 @@ _Static_assert(offsetof(RfTextLine, top) == 32, "offset of RfTextLine.top");
 _Static_assert(offsetof(RfTextLine, height) == 36, "offset of RfTextLine.height");
 _Static_assert(offsetof(RfTextLine, baseline) == 40, "offset of RfTextLine.baseline");
 _Static_assert(offsetof(RfTextLine, width) == 44, "offset of RfTextLine.width");
-_Static_assert(sizeof(RfNativeWidgetInfo) == 96, "size of RfNativeWidgetInfo");
+_Static_assert(sizeof(RfNativeWidgetInfo) == 104, "size of RfNativeWidgetInfo");
 _Static_assert(_Alignof(RfNativeWidgetInfo) == 8, "alignment of RfNativeWidgetInfo");
 _Static_assert(offsetof(RfNativeWidgetInfo, sType) == 0, "offset of RfNativeWidgetInfo.sType");
 _Static_assert(offsetof(RfNativeWidgetInfo, pNext) == 8, "offset of RfNativeWidgetInfo.pNext");
@@ -253,6 +253,7 @@ _Static_assert(offsetof(RfNativeWidgetInfo, cursor) == 64, "offset of RfNativeWi
 _Static_assert(offsetof(RfNativeWidgetInfo, propsChanged) == 72, "offset of RfNativeWidgetInfo.propsChanged");
 _Static_assert(offsetof(RfNativeWidgetInfo, access) == 80, "offset of RfNativeWidgetInfo.access");
 _Static_assert(offsetof(RfNativeWidgetInfo, layout) == 88, "offset of RfNativeWidgetInfo.layout");
+_Static_assert(offsetof(RfNativeWidgetInfo, takesText) == 96, "offset of RfNativeWidgetInfo.takesText");
 _Static_assert(sizeof(RfNativeWidgetInspectInfo) == 32, "size of RfNativeWidgetInspectInfo");
 _Static_assert(_Alignof(RfNativeWidgetInspectInfo) == 8, "alignment of RfNativeWidgetInspectInfo");
 _Static_assert(offsetof(RfNativeWidgetInspectInfo, sType) == 0, "offset of RfNativeWidgetInspectInfo.sType");

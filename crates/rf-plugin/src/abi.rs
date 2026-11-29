@@ -1092,6 +1092,8 @@ pub struct RfNativeWidgetInfo {
     pub access: RfWidgetAccessFn,
     /// NULL: child nodes are laid out by the node's display (flex, grid, block).
     pub layout: RfWidgetLayoutFn,
+    /// 1: the widget takes typed text (a code editor, a terminal). While it has the focus, the app loop passes typed text to it and turns the input method on, and keys are not app shortcuts. 0: letters stay shortcuts (a viewport, a chart).
+    pub takesText: RfBool32,
 }
 
 /// Describe the parts inside the widget for tools (rows, cells, keys, ports) with the rfInspect functions. Called only when a tool asks, never in a frame. Rectangles are local, as for painting. Describe only what is in view. The widget may only read here. [thread: owner, reenter: limited]

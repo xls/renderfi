@@ -775,6 +775,7 @@ class RfNativeWidgetInfo(_Struct):
         ("propsChanged", RfWidgetPropsChangedFn),
         ("access", RfWidgetAccessFn),
         ("layout", RfWidgetLayoutFn),
+        ("takesText", RfBool32),
     ]
     _stype_ = RF_STRUCTURE_TYPE_NATIVE_WIDGET_INFO
 
@@ -4285,6 +4286,11 @@ class NativeWidget:
         Return None when done, or a text that says why it cannot be done."""
         return "the widget does not change parts"
 
+    takes_text = False
+    """True for a widget that takes typed text (a code editor, a terminal):
+    the app loop passes typed text to it while it has the focus, and keys
+    are not app shortcuts."""
+
     select = RF_WIDGET_SELECT_NONE
     """What the widget offers the user to select and copy: a class sets
     RF_WIDGET_SELECT_WHOLE (selected as a whole, by user-select) or
@@ -4438,6 +4444,7 @@ def register_native_widget(lib, ctx, name, cls, base="box", properties=None, def
         info.access = RfWidgetAccessFn(access)
     if overrides("layout"):
         info.layout = RfWidgetLayoutFn(layout)
+    info.takesText = 1 if cls.takes_text else 0
     # the callbacks for tools, chained to the table
     tools = RfNativeWidgetInspectInfo()
     tools.sType = RF_STRUCTURE_TYPE_NATIVE_WIDGET_INSPECT_INFO
