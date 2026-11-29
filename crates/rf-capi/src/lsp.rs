@@ -68,10 +68,10 @@ unsafe impl Sync for Wake {}
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfLanguageServerConfigure(context: RfContext, configPath: *const c_char, configPathLength: usize, workspace: *const c_char, workspaceLength: usize) -> RfResult {
-    let (Some(config_path), Some(ws)) = (unsafe { str_arg(configPath, configPathLength) }, unsafe { str_arg(workspace, workspaceLength) }) else {
-        return RF_ERROR_INVALID_ARGUMENT;
-    };
     guard(|| {
+        let (Some(config_path), Some(ws)) = (unsafe { str_arg(configPath, configPathLength) }, unsafe { str_arg(workspace, workspaceLength) }) else {
+            return RF_ERROR_INVALID_ARGUMENT;
+        };
         if let Err(r) = unsafe { owner_ui(context) } {
             return r;
         }

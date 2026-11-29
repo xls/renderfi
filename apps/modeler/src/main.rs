@@ -68,7 +68,6 @@
 //! This file is the app's loop. renderfi itself has no OS code: the app
 //! maps rf-platform events to renderfi input and hands frames to a renderer.
 
-#[path = "../../../crates/renderfi/tests/common/modeler.rs"]
 mod modeler;
 mod history;
 #[cfg(test)]
@@ -93,7 +92,7 @@ use renderfi::{Action, Input, NodeId, Ui, atoms};
 use rf_platform as pf;
 use rf_app::{Renderer, cursor_icon, map_button, map_key, map_mods};
 use rf_widgets::dock::Dock;
-use rf_timeline::{Timeline, TimelineView};
+use timeline::{Timeline, TimelineView};
 use rf_widgets::property_grid::PropertyEvent;
 use rf_widgets::{Widgets, check, number, select};
 use viewport::Viewport;
@@ -128,7 +127,7 @@ fn main() {
     rf_app::use_assets(&mut ui, &platform, renderfi::BundleAssets::new(ASSETS));
     // endregion
     // the widgets (menus, fields, popups, tooltips), and the timeline
-    // panel (rf-timeline) with the animation it shows
+    // panel (crates/timeline) with the animation it shows
     // region: register-viewport
     // the document, and the app's own widget type that shows it: registered
     // before the markup that uses it (`<viewport-3d>`) is loaded
@@ -631,14 +630,14 @@ impl App {
     }
 
     /// The user did something in the timeline (it changed `scene` itself).
-    fn timeline_event(&mut self, ui: &mut Ui, scene: &Timeline, e: rf_timeline::Event) {
+    fn timeline_event(&mut self, ui: &mut Ui, scene: &Timeline, e: timeline::Event) {
         // every timeline edit is undoable
         self.history.timeline_event(&e);
         match e {
-            rf_timeline::Event::Playhead(frame) => self.frame_changed(ui, scene, frame),
-            rf_timeline::Event::ViewChanged | rf_timeline::Event::SelectionChanged => {}
+            timeline::Event::Playhead(frame) => self.frame_changed(ui, scene, frame),
+            timeline::Event::ViewChanged | timeline::Event::SelectionChanged => {}
             // keys changed: the objects follow at once
-            rf_timeline::Event::Edit(edit) => {
+            timeline::Event::Edit(edit) => {
                 println!("timeline: {}", edit.label());
                 self.frame_changed(ui, scene, scene.playhead);
             }
@@ -779,7 +778,7 @@ impl App {
             d.touch();
         } else if name == "anim.key" {
             if let Some(edit) = self.anim.insert_keys(ui, widgets, timeline, scene, &lock(&self.doc)) {
-                self.history.timeline_event(&rf_timeline::Event::Edit(edit));
+                self.history.timeline_event(&timeline::Event::Edit(edit));
             }
         } else if name == "anim.start" {
             self.show_frame(ui, widgets, timeline, scene, scene.work_area.0);

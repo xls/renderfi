@@ -199,7 +199,7 @@ impl Editor {
 - `SetValue::property(ui, node, prop, value, label)` and `SetValue::data(ui, path, value, label)` are commands you can push yourself. They work with any context whose `Of<'a>` implements `HasUi` (`Owned<Ui>`, or your parts struct that holds the `Ui`).
 - After undo, read values again from the UI or the data store: the commands change only those.
 
-The modeler (`apps/modeler`) uses one stack for property edits (each commit of the Properties panel's property grid, and the toolbar's widgets through the tracker), timeline key edits (snapshots of the keys, taken when rf-timeline reports `KeysChanged` or `ValueChanged`; a key drag merges into one step) and outliner moves (`TreeModel::position` before, `restore_positions` to undo). Its labels are language keys, so Edit > Undo reads "Rückgängig: Camera verschieben" after switching to German. Its tests (`apps/modeler/src/tests.rs`) drive all three with real input, headless.
+The modeler (`apps/modeler`) uses one stack for property edits (each commit of the Properties panel's property grid, and the toolbar's widgets through the tracker), timeline key edits (snapshots of the keys, taken when the timeline reports `KeysChanged` or `ValueChanged`; a key drag merges into one step) and outliner moves (`TreeModel::position` before, `restore_positions` to undo). Its labels are language keys, so Edit > Undo reads "Rückgängig: Camera verschieben" after switching to German. Its tests (`apps/modeler/src/tests.rs`) drive all three with real input, headless.
 
 ## Form validation
 

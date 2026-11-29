@@ -9,6 +9,7 @@ pub mod context;
 pub mod deco;
 pub mod effects;
 pub mod error;
+pub mod intern;
 pub mod math;
 pub mod style;
 pub mod transform3d;

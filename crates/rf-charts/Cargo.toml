@@ -7,7 +7,6 @@ description = "Charts for renderfi: line, area, bar, scatter, pie and sparkline 
 
 [dependencies]
 renderfi = { path = "../renderfi" }
-rf-timeline = { path = "../rf-timeline" }
 
 [dev-dependencies]
 # Random Unicode text for the fuzz tests.

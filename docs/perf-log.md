@@ -13,8 +13,8 @@ twice.
   rounds each, and the **median** of each number is taken.
 - The programs are in the repository: the vterm `bench`
   (`apps/vterm/examples/bench.rs`), `style_bench` and `notes`
-  (`crates/renderfi/examples`), the rf-timeline `timeline` example,
-  `tree_bench` (`crates/rf-widgets/examples`) and the suite in `bench/`.
+  (`crates/renderfi/examples`), the `timeline` example of the modeler's
+  timeline (`apps/modeler/crates/timeline`), `tree_bench` (`crates/rf-widgets/examples`) and the suite in `bench/`.
 - When a change can be turned off at run time, the same program is run
   with it off and on. That is the fairest comparison: one binary, one
   layout of the code in memory.

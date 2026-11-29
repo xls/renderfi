@@ -32,7 +32,7 @@ pub struct Shadow {
 
 /// The lengths (px) and the color of a shadow value, and whether `inset`
 /// is in it: `x y [blur [spread]] [color]`, the color and `inset` at any place.
-fn shadow_parts(s: &str) -> Option<(Vec<f32>, Option<u32>, bool)> {
+fn shadow_parts(s: &str, env: &crate::LenEnv) -> Option<(Vec<f32>, Option<u32>, bool)> {
     let (mut nums, mut color, mut inset) = (Vec::new(), None, false);
     // rgba(0, 0, 0, 0.4) stays whole
     for t in split_spaces(s) {
@@ -42,10 +42,29 @@ fn shadow_parts(s: &str) -> Option<(Vec<f32>, Option<u32>, bool)> {
         }
         match t.strip_suffix("px").unwrap_or(t).parse::<f32>() {
             Ok(v) if v.is_finite() => nums.push(v),
-            _ => color = Some(parse_color(t)?),
+            _ => match shadow_length(t, env) {
+                // a length with another unit: `0.5rem`, `1em`, `calc(...)`
+                Some(v) => nums.push(v),
+                None => color = Some(parse_color(t)?),
+            },
         }
     }
     Some((nums, color, inset))
+}
+
+/// A shadow length that is not a plain number: px from `rem`, `em`, the
+/// window units and math. (A percentage is no shadow length.)
+fn shadow_length(t: &str, env: &crate::LenEnv) -> Option<f32> {
+    // (a color is no length: only try what starts like a number or math)
+    let first = t.chars().next()?;
+    if !(first.is_ascii_digit() || matches!(first, '-' | '+' | '.') || t.contains('(') && !t.contains(',')) {
+        return None;
+    }
+    let l = crate::value::Length::parse(t)?;
+    if !l.is_number() || matches!(l.unit, crate::value::LengthUnit::Percent | crate::value::LengthUnit::Calc) {
+        return None;
+    }
+    l.resolve_px(env).filter(|v| v.is_finite())
 }
 
 impl Shadow {
@@ -57,7 +76,12 @@ impl Shadow {
     /// One shadow: `[inset] x y [blur [spread]] [color]`. Default color:
     /// black with 30% alpha.
     pub fn parse(s: &str) -> Option<Shadow> {
-        let (nums, color, inset) = shadow_parts(s)?;
+        Shadow::parse_env(s, &crate::LenEnv::default())
+    }
+
+    /// [`Shadow::parse`] with `em`, `rem` and the window units of `env`.
+    pub fn parse_env(s: &str, env: &crate::LenEnv) -> Option<Shadow> {
+        let (nums, color, inset) = shadow_parts(s, env)?;
         if !(2..=4).contains(&nums.len()) {
             return None;
         }
@@ -67,11 +91,16 @@ impl Shadow {
     /// CSS `box-shadow`: `none` or shadows separated by commas. The first
     /// one is drawn on top.
     pub fn parse_list(s: &str) -> Result<Vec<Shadow>, String> {
+        Shadow::parse_list_env(s, &crate::LenEnv::default())
+    }
+
+    /// [`Shadow::parse_list`] with `em`, `rem` and the window units of `env`.
+    pub fn parse_list_env(s: &str, env: &crate::LenEnv) -> Result<Vec<Shadow>, String> {
         let s = s.trim();
         if s.is_empty() || s.eq_ignore_ascii_case("none") {
             return Ok(Vec::new());
         }
-        split_top(s, ',').into_iter().map(|one| Shadow::parse(one).ok_or_else(|| format!("box-shadow: '{one}' is not [inset] x y [blur [spread]] [color]"))).collect()
+        split_top(s, ',').into_iter().map(|one| Shadow::parse_env(one, env).ok_or_else(|| format!("box-shadow: '{one}' is not [inset] x y [blur [spread]] [color]"))).collect()
     }
 
     fn mix(&self, to: &Shadow, t: f32) -> Shadow {
@@ -121,8 +150,35 @@ pub struct TextShadows {
     more: u32,
 }
 
-/// Every list of shadows past the second in use (a handful per app).
-static MORE_SHADOWS: std::sync::RwLock<Vec<Vec<TextShadow>>> = std::sync::RwLock::new(Vec::new());
+/// Every list of shadows past the second in use (a handful per app; see
+/// `crate::intern`). The frame pins the ones its styles hold.
+static MORE_SHADOWS: std::sync::LazyLock<crate::intern::Table<Vec<TextShadow>>> = std::sync::LazyLock::new(|| crate::intern::Table::new("text shadows", &SHADOW_BYTES, None));
+static SHADOW_BYTES: rf_util::mem::Counter = rf_util::mem::Counter::new("styles/text shadows");
+
+impl crate::intern::Interned for Vec<TextShadow> {
+    fn hash_key(&self) -> u64 {
+        crate::intern::hash_bytes(self.iter().flat_map(|s| [s.dx.to_bits() as u64 | (s.dy.to_bits() as u64) << 32, s.blur.to_bits() as u64 | (s.color as u64) << 32]))
+    }
+    fn heap_bytes(&self) -> usize {
+        self.capacity() * size_of::<TextShadow>()
+    }
+}
+
+pub(crate) fn pin_shadows(handle: u32) {
+    MORE_SHADOWS.pin(handle);
+}
+
+pub(crate) fn unpin_shadows(handle: u32) {
+    MORE_SHADOWS.unpin(handle);
+}
+
+pub(crate) fn more_shadows_len() -> usize {
+    MORE_SHADOWS.len()
+}
+
+pub(crate) fn advance_shadows_clock(seconds: f64) {
+    MORE_SHADOWS.advance_clock(seconds);
+}
 
 impl TextShadows {
     pub const NONE: TextShadows = TextShadows { first: [TextShadow { dx: 0.0, dy: 0.0, blur: 0.0, color: 0 }; 2], more: 0 };
@@ -138,26 +194,21 @@ impl TextShadows {
             *slot = *s;
         }
         if list.len() > 2 {
-            let rest = list[2..].to_vec();
-            let mut table = MORE_SHADOWS.write().unwrap_or_else(|p| p.into_inner());
-            let at = match table.iter().position(|x| *x == rest) {
-                Some(i) => i,
-                None => {
-                    table.push(rest);
-                    table.len() - 1
-                }
-            };
-            out.more = at as u32 + 1;
+            out.more = MORE_SHADOWS.intern(list[2..].to_vec());
         }
         out
+    }
+
+    /// The handle of the shadows past the second (see `crate::intern`); 0: none.
+    pub fn more_handle(&self) -> u32 {
+        self.more
     }
 
     /// Every shadow, the first (top) one first; the ones that show have a color.
     pub fn list(&self) -> Vec<TextShadow> {
         let mut out = self.first.to_vec();
         if self.more != 0 {
-            let table = MORE_SHADOWS.read().unwrap_or_else(|p| p.into_inner());
-            out.extend(table.get(self.more as usize - 1).into_iter().flatten().copied());
+            MORE_SHADOWS.with(self.more, |more| out.extend_from_slice(more));
         }
         out
     }
@@ -173,13 +224,18 @@ impl TextShadows {
     /// commas, as many as wanted. `default_color` is the color of a shadow
     /// without one (the text color).
     pub fn parse(s: &str, default_color: u32) -> Result<TextShadows, String> {
+        TextShadows::parse_env(s, default_color, &crate::LenEnv::default())
+    }
+
+    /// [`TextShadows::parse`] with `em`, `rem` and the window units of `env`.
+    pub fn parse_env(s: &str, default_color: u32, env: &crate::LenEnv) -> Result<TextShadows, String> {
         let s = s.trim();
         if s.is_empty() || s.eq_ignore_ascii_case("none") {
             return Ok(TextShadows::NONE);
         }
         let mut list = Vec::new();
         for one in split_top(s, ',') {
-            let parts = shadow_parts(one).filter(|(nums, _, inset)| !inset && (2..=3).contains(&nums.len()));
+            let parts = shadow_parts(one, env).filter(|(nums, _, inset)| !inset && (2..=3).contains(&nums.len()));
             let (nums, color, _) = parts.ok_or_else(|| format!("text-shadow: '{one}' is not x y [blur] [color]"))?;
             list.push(TextShadow { dx: nums[0], dy: nums[1], blur: nums.get(2).copied().unwrap_or(0.0).clamp(0.0, crate::effects::MAX_BLUR), color: color.unwrap_or(default_color) });
         }
@@ -189,9 +245,14 @@ impl TextShadows {
     /// Between `self` (t = 0) and `to` (t = 1): shadow by shadow. A shadow
     /// that only one side has fades in or out where it is.
     pub fn mix(&self, to: &TextShadows, t: f32) -> TextShadows {
-        let (from, to) = (self.list(), to.list());
+        TextShadows::from_list(&TextShadows::mix_lists(&self.list(), &to.list(), t))
+    }
+
+    /// [`TextShadows::mix`] of two lists (an animation keeps lists, not
+    /// handles, so its values cannot go while it runs).
+    pub fn mix_lists(from: &[TextShadow], to: &[TextShadow], t: f32) -> Vec<TextShadow> {
         let none = TextShadow::default();
-        let out: Vec<TextShadow> = (0..from.len().max(to.len()))
+        (0..from.len().max(to.len()))
             .map(|i| {
                 let (a, b) = (from.get(i).copied().unwrap_or(none), to.get(i).copied().unwrap_or(none));
                 let (a, b) = match (a.color >> 24, b.color >> 24) {
@@ -202,8 +263,7 @@ impl TextShadows {
                 };
                 TextShadow { dx: lerp(a.dx, b.dx, t), dy: lerp(a.dy, b.dy, t), blur: lerp(a.blur, b.blur, t).max(0.0), color: mix_color(a.color, b.color, t) }
             })
-            .collect();
-        TextShadows::from_list(&out)
+            .collect()
     }
 }
 
@@ -579,6 +639,18 @@ impl BoxDeco {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn shadow_lengths_with_units() {
+        let env = crate::LenEnv::new(10.0, 16.0, (800.0, 600.0));
+        let l = Shadow::parse_list_env("0 0.5rem 1em -0.25rem rgba(0, 0, 0, 0.5), 1vw 2px", &env).unwrap();
+        assert_eq!((l[0].dx, l[0].dy, l[0].blur, l[0].spread), (0.0, 8.0, 10.0, -4.0));
+        assert_eq!((l[1].dx, l[1].dy), (8.0, 2.0));
+        let t = TextShadows::parse_env("1rem 0.5em 2px #f00", 0, &env).unwrap();
+        assert_eq!(t.list()[0], TextShadow { dx: 16.0, dy: 5.0, blur: 2.0, color: 0xFFFF_0000 });
+        // a percentage is no shadow length
+        assert!(Shadow::parse_list_env("10% 2px", &env).is_err());
+    }
 
     #[test]
     fn shadow_lists() {

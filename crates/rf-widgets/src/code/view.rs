@@ -7,8 +7,9 @@
 //! glyph run per color. Rows are a fixed height, so the row at a height is
 //! a division and scrolling costs the rows in view.
 
+use super::inline::{self, Decos, colors as color_inlines};
 use super::model::{Doc, EditKind, Metrics, Pos, Sel, Severity, TextEdit};
-use super::services::{CompletionPopup, Completions, SignatureHelp};
+use super::services::{CompletionPopup, Completions, HoverPicture, Inline, InlineKind, SignatureHelp};
 use super::{CodeEvent, MarkerKind};
 use renderfi::native::{AccessBuilder, Event, Handled, NativeWidget, Painter, Rect, Size, TextLayout, WidgetCx};
 use renderfi::style::TextStyle;
@@ -80,6 +81,56 @@ enum Drag {
     /// A scroll bar holds the pointer (0 vertical, 1 horizontal).
     Bar(usize),
     Minimap,
+    /// A press on a number: a sideways drag changes it. The line, the
+    /// number's columns, where the press was and the number then.
+    Scrub { line: usize, start: usize, len: usize, x0: f32, value: f64, decimals: usize, moved: bool },
+}
+
+/// What the pointer is over in the text (for the cursor).
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Over {
+    Text,
+    /// A color square: a click opens the picker.
+    Swatch,
+    /// A number that a drag changes.
+    Number,
+}
+
+/// The color value the color picker edits.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ColorEdit {
+    pub(crate) line: usize,
+    pub(crate) start: usize,
+    pub(crate) len: usize,
+    /// The color now (0xAARRGGBB).
+    pub color: u32,
+    /// Where its square is, in the editor.
+    pub rect: Rect,
+}
+
+/// Light and dark squares, behind a color or a picture that lets them
+/// show through.
+fn checker(p: &mut Painter, r: Rect, cell: f32) {
+    p.rect(r, 0xFFFF_FFFF);
+    p.push_clip(r, 0.0);
+    let (nx, ny) = ((r.width / cell).ceil() as usize, (r.height / cell).ceil() as usize);
+    for j in 0..ny {
+        for i in (j % 2..nx).step_by(2) {
+            p.rect(Rect::new(r.x + i as f32 * cell, r.y + j as f32 * cell, cell, cell), 0xFFC4_C4C4);
+        }
+    }
+    p.pop_clip();
+}
+
+/// The square of a color value, in the room `slot` before the value.
+fn swatch(p: &mut Painter, slot: Rect, color: u32, line: u32) {
+    let s = (slot.height - 6.0).min(slot.width - 3.0).max(4.0).floor();
+    let r = Rect::new((slot.x + (slot.width - s) / 2.0 - 1.0).round(), (slot.y + (slot.height - s) / 2.0).round(), s, s);
+    if color >> 24 != 0xFF {
+        checker(p, r, s / 2.0);
+    }
+    p.rect(r, color);
+    p.border(r, 0.0, 1.0, (line & 0x00FF_FFFF) | 0xB000_0000);
 }
 
 /// The colors and sizes of the skin, from the CSS variables at the
@@ -195,16 +246,43 @@ fn cut(text: &str) -> &str {
 struct Measure<'a> {
     lay: &'a dyn Fn(&str) -> TextLayout,
     cw: f32,
+    /// The color squares take room in their lines.
+    deco: &'a Decos,
 }
 
 impl Metrics for Measure<'_> {
-    fn x(&mut self, _line: usize, text: &str, col: usize) -> f32 {
+    fn x(&mut self, line: usize, text: &str, col: usize) -> f32 {
+        self.raw_x(text, col) + self.deco.shift(line, text, col)
+    }
+
+    fn col(&mut self, line: usize, text: &str, x: f32) -> usize {
+        let Some(ins) = self.deco.of(line, text) else { return self.raw_col(text, x) };
+        let sw = self.deco.sw;
+        let mut shift = 0.0;
+        for i in color_inlines(&ins) {
+            let xs = self.raw_x(text, i.start) + shift;
+            if x < xs {
+                break;
+            }
+            // on the square: the column of the value
+            if x < xs + sw {
+                return i.start;
+            }
+            shift += sw;
+        }
+        self.raw_col(text, x - shift)
+    }
+}
+
+impl Measure<'_> {
+    /// The x of a column in the laid-out text (no color squares).
+    fn raw_x(&self, text: &str, col: usize) -> f32 {
         let c = cut(text);
         let l = (self.lay)(c);
         if col <= c.len() { l.caret(col).0 } else { l.width() + text[c.len()..text.floor_char_boundary(col).max(c.len())].chars().count() as f32 * self.cw }
     }
 
-    fn col(&mut self, _line: usize, text: &str, x: f32) -> usize {
+    fn raw_col(&self, text: &str, x: f32) -> usize {
         let c = cut(text);
         let l = (self.lay)(c);
         if x > l.width() && c.len() < text.len() {
@@ -271,10 +349,19 @@ pub struct CodeEditor {
     /// The pointer (local) and since when it rests there.
     pointer: Option<(f32, f32)>,
     rest_since: f64,
-    /// A tooltip: where (local) and its text.
-    tooltip: Option<(f32, f32, String)>,
+    /// A tooltip: where (local), its text and its picture.
+    tooltip: Option<(f32, f32, String, Option<HoverPicture>)>,
     /// What the app said about the place under the pointer.
-    hover_text: Option<(usize, usize, String)>,
+    hover_text: Option<(usize, usize, String, Option<HoverPicture>)>,
+    /// Color squares and numbers that a drag changes.
+    pub(crate) deco: Decos,
+    /// The color value the color picker edits.
+    pub(crate) color_edit: Option<ColorEdit>,
+    /// The picker's own edit runs (it does not end the picking).
+    recoloring: bool,
+    over: Over,
+    /// Characters that are part of a word for the completion list.
+    word_chars: String,
     hover_asked: Option<usize>,
     pub(crate) completion: Option<CompletionPopup>,
     pub(crate) signature: Option<SignatureHelp>,
@@ -319,6 +406,11 @@ impl CodeEditor {
             rest_since: 0.0,
             tooltip: None,
             hover_text: None,
+            deco: Decos::default(),
+            color_edit: None,
+            recoloring: false,
+            over: Over::Text,
+            word_chars: String::new(),
             hover_asked: None,
             completion: None,
             signature: None,
@@ -359,6 +451,7 @@ impl CodeEditor {
         self.doc.use_tabs = cx.prop_bool("use-tabs");
         self.alt_carets = &*cx.prop_string("multi-cursor-modifier") == "alt";
         self.triggers = cx.prop_string("completion-triggers").to_string();
+        self.word_chars = cx.prop_string("completion-word-chars").to_string();
         self.minimap_on = cx.prop_bool("minimap") || matches!(cx.var("--code-minimap").map(str::trim), Some("on" | "1" | "true"));
     }
 
@@ -422,8 +515,8 @@ impl CodeEditor {
         (row as f64 * self.lh as f64 - self.scroll_y) as f32
     }
 
-    fn meas<'a>(&self, lay: &'a dyn Fn(&str) -> TextLayout) -> Measure<'a> {
-        Measure { lay, cw: self.cw }
+    fn meas<'a>(&'a self, lay: &'a dyn Fn(&str) -> TextLayout) -> Measure<'a> {
+        Measure { lay, cw: self.cw, deco: &self.deco }
     }
 
     /// The text place at a local point (row clamped to the text).
@@ -566,6 +659,9 @@ impl CodeEditor {
         self.doc.find_refresh();
         self.hover_text = None;
         self.tooltip = None;
+        if !self.recoloring {
+            self.color_edit = None;
+        }
         if !self.doc.hl.as_ref().is_none_or(|h| h.is_done()) && !self.working {
             self.working = true;
             cx.request_frame();
@@ -581,7 +677,7 @@ impl CodeEditor {
                 self.completion = None;
             } else {
                 let typed = self.doc.slice(start, s.head);
-                if typed.chars().any(|ch| !(ch.is_alphanumeric() || ch == '_')) && !typed.is_empty() {
+                if typed.chars().any(|ch| !(ch.is_alphanumeric() || ch == '_' || self.word_chars.contains(ch))) && !typed.is_empty() {
                     self.completion = None;
                 } else {
                     c.filter(&typed);
@@ -640,7 +736,8 @@ impl CodeEditor {
         let end = c.list.end.unwrap_or(s.head).max((s.head + item.replace_after).min(line_end));
         let text = item.insert.clone().unwrap_or_else(|| item.label.clone());
         let start = self.doc.fit(item.replace_start.unwrap_or(c.list.start).min(s.head));
-        self.doc.apply(vec![TextEdit::new(start, end, text.clone())], Some(vec![Sel::caret(start + text.len())]), EditKind::Other);
+        let back = if text.is_char_boundary(text.len().saturating_sub(item.caret_back)) { item.caret_back.min(text.len()) } else { 0 };
+        self.doc.apply(vec![TextEdit::new(start, end, text.clone())], Some(vec![Sel::caret(start + text.len() - back)]), EditKind::Other);
         self.reveal = true;
         self.flush(cx);
         self.notify(cx, CodeEvent::CompletionAccepted { index });
@@ -686,7 +783,7 @@ impl CodeEditor {
             }
         }
         let lay = |t: &str| cx.text_layout(t, &style, None);
-        let mut meas = Measure { lay: &lay, cw };
+        let mut meas = Measure { lay: &lay, cw, deco: &self.deco };
         let page = self.page_rows();
         let d = &mut self.doc;
         let mut reveal = true;
@@ -875,6 +972,14 @@ impl CodeEditor {
         if button != PointerButton::Primary {
             return Handled::No;
         }
+        // a color square opens the picker; a number can be dragged
+        let deco = if x >= gw && !m.shift && !m.alt && !is_cmd(&m) && !self.doc.read_only { self.inline_at(cx, x, y) } else { None };
+        if let Some((line, i, rect)) = deco
+            && let InlineKind::Color(color) = i.kind
+        {
+            self.pick_color(cx, ColorEdit { line, start: i.start, len: i.end - i.start, color, rect });
+            return Handled::Yes;
+        }
         let (offset, pos) = self.hit(cx, x.max(self.text_x()), y.min(h));
         if x < gw {
             let row = ((y as f64 + self.scroll_y) / self.lh as f64).floor().max(0.0) as usize;
@@ -929,13 +1034,126 @@ impl CodeEditor {
             self.doc.select(range.0, range.1);
         }
         self.drag = Drag::Text { unit: count, origin: range };
+        if count == 1
+            && let Some((line, i, _)) = deco
+            && i.kind == InlineKind::Number
+            && let Some((value, decimals)) = self.doc.line(line).get(i.start..i.end).and_then(inline::parse_number)
+        {
+            self.drag = Drag::Scrub { line, start: i.start, len: i.end - i.start, x0: x, value, decimals, moved: false };
+        }
         self.completion = None;
         self.flush(cx);
         Handled::Yes
     }
 
-    fn pointer_move(&mut self, cx: &mut WidgetCx, x: f32, y: f32) {
+    /// The decoration under a local point: a color square or a number,
+    /// its line and where it is (local).
+    fn inline_at(&self, cx: &WidgetCx, x: f32, y: f32) -> Option<(usize, Inline, Rect)> {
+        if self.deco.decorator.is_none() || x < self.text_x() || x > self.size.width - self.right_w() || y < 0.0 || y > self.size.height {
+            return None;
+        }
+        let row = ((y as f64 + self.scroll_y) / self.lh as f64).floor().max(0.0) as usize;
+        if row >= self.rows() {
+            return None;
+        }
+        let line = self.doc.folds.line_of(row);
+        let text = self.doc.line(line);
+        let ins = self.deco.of(line, text)?;
+        let lay = cx.text_layout(cut(text), &self.style, None);
+        let raw = |c: usize| if c <= lay.text_len() { lay.caret(c).0 } else { lay.width() };
+        let (ox, top, sw) = (self.text_x() - self.scroll_x, self.row_y(row), self.deco.sw);
+        let mut shift = 0.0;
+        for i in ins.iter() {
+            let xs = ox + raw(i.start) + shift;
+            if matches!(i.kind, InlineKind::Color(_)) {
+                if x >= xs && x < xs + sw {
+                    return Some((line, *i, Rect::new(xs, top, sw, self.lh)));
+                }
+                shift += sw;
+            } else {
+                let xe = ox + raw(i.end) + shift;
+                if x >= xs && x <= xe {
+                    return Some((line, *i, Rect::new(xs, top, xe - xs, self.lh)));
+                }
+            }
+        }
+        None
+    }
+
+    /// The color value at `offset` and where its square is (local).
+    pub(crate) fn color_value_at(&self, cx: &WidgetCx, offset: usize) -> Option<ColorEdit> {
+        let p = self.doc.pos(offset);
+        let text = self.doc.line(p.line);
+        let ins = self.deco.of(p.line, text)?;
+        let (k, i, color) = color_inlines(&ins).enumerate().find_map(|(k, i)| match i.kind {
+            InlineKind::Color(c) if i.start <= p.col && p.col <= i.end => Some((k, *i, c)),
+            _ => None,
+        })?;
+        let lay = cx.text_layout(cut(text), &self.style, None);
+        let x = self.text_x() - self.scroll_x + if i.start <= lay.text_len() { lay.caret(i.start).0 } else { lay.width() } + k as f32 * self.deco.sw;
+        let rect = Rect::new(x, self.row_y(self.doc.folds.row_of(p.line)), self.deco.sw, self.lh);
+        Some(ColorEdit { line: p.line, start: i.start, len: i.end - i.start, color, rect })
+    }
+
+    /// Start to edit a color value with the color picker: the widgets
+    /// open their picker at its square.
+    pub(crate) fn pick_color(&mut self, cx: &mut WidgetCx, edit: ColorEdit) {
+        self.color_edit = Some(edit);
+        self.doc.seal();
+        self.completion = None;
+        self.tooltip = None;
+        cx.emit(super::COLOR_ACTION, "color");
+        cx.request_repaint();
+    }
+
+    /// The color picker picked `argb`: write it over the color value, in
+    /// the value's notation. All picks of one picker are one undo step.
+    /// False: no color value is being edited (any more).
+    pub(crate) fn recolor(&mut self, cx: &mut WidgetCx, argb: u32) -> bool {
+        let Some(e) = self.color_edit else { return false };
+        let old = if self.doc.read_only || e.line >= self.doc.line_count() { None } else { self.doc.line(e.line).get(e.start..e.start + e.len) };
+        let Some(old) = old else {
+            self.color_edit = None;
+            return false;
+        };
+        // the picker has no alpha: the value keeps its own
+        let alpha = if e.color >> 24 == 0 { 0xFF00_0000 } else { e.color & 0xFF00_0000 };
+        let argb = (argb & 0x00FF_FFFF) | alpha;
+        let new = match &self.deco.decorator {
+            Some(d) => d.recolor(old, argb),
+            None => format!("#{:06x}", argb & 0x00FF_FFFF),
+        };
+        if new != old {
+            let a = self.doc.line_start(e.line) + e.start;
+            self.recoloring = true;
+            self.doc.apply(vec![TextEdit::new(a, a + e.len, new.clone())], Some(vec![Sel::caret(a + new.len())]), EditKind::Live);
+            self.color_edit = Some(ColorEdit { len: new.len(), color: argb, ..e });
+            self.flush(cx);
+            self.recoloring = false;
+        }
+        true
+    }
+
+    fn pointer_move(&mut self, cx: &mut WidgetCx, x: f32, y: f32, mods: Modifiers) {
         match self.drag {
+            Drag::Scrub { line, start, len, x0, value, decimals, moved } => {
+                if !moved && (x - x0).abs() < 3.0 {
+                    return;
+                }
+                if !moved {
+                    self.doc.seal();
+                }
+                // four pixels per step; Shift: ten steps
+                let step = 10f64.powi(-(decimals as i32)) * if mods.shift { 10.0 } else { 1.0 };
+                let text = inline::format_number(value + ((x - x0) / 4.0).round() as f64 * step, decimals);
+                let a = self.doc.line_start(line) + start;
+                let new_len = text.len();
+                if self.doc.slice(a, a + len) != text {
+                    self.doc.apply(vec![TextEdit::new(a, a + len, text)], Some(vec![Sel::new(a, a + new_len)]), EditKind::Live);
+                }
+                self.drag = Drag::Scrub { line, start, len: new_len, x0, value, decimals, moved: true };
+                self.flush(cx);
+            }
             Drag::Text { unit, origin } => {
                 let (offset, _) = self.hit(cx, x, y);
                 let (a, b) = match unit {
@@ -964,7 +1182,7 @@ impl CodeEditor {
                 self.drag = Drag::Column { line, x: x0, moved: true };
                 let style = self.style;
                 let lay = |t: &str| cx.text_layout(t, &style, None);
-                let mut m = Measure { lay: &lay, cw: self.cw };
+                let mut m = Measure { lay: &lay, cw: self.cw, deco: &self.deco };
                 self.doc.column_select((line, x0), (pos.line, tx), &mut m);
                 self.autoscroll(cx, y);
                 self.flush(cx);
@@ -981,6 +1199,11 @@ impl CodeEditor {
                 cx.request_repaint();
             }
             Drag::None => {
+                self.over = match self.inline_at(cx, x, y).map(|d| d.1.kind) {
+                    Some(InlineKind::Color(_)) if !self.doc.read_only => Over::Swatch,
+                    Some(InlineKind::Number) if !self.doc.read_only => Over::Number,
+                    _ => Over::Text,
+                };
                 self.hover_bars(cx, Some((x, y)));
                 self.pointer = Some((x, y));
                 self.rest_since = self.now;
@@ -1009,6 +1232,10 @@ impl CodeEditor {
         if let Drag::Bar(i) = self.drag {
             self.bars[i].release();
             cx.request_repaint();
+        }
+        if let Drag::Scrub { moved: true, .. } = self.drag {
+            // the next drag is an undo step of its own
+            self.doc.seal();
         }
         self.drag = Drag::None;
     }
@@ -1115,7 +1342,7 @@ impl CodeEditor {
             let d = if y < 0.0 { y } else { y - self.size.height };
             self.scroll_y += d as f64 * 0.3;
             self.clamp_scroll();
-            self.pointer_move(cx, x, y);
+            self.pointer_move(cx, x, y, Modifiers::default());
             again = true;
         }
         // hover: after a rest, a tooltip and a request to the app
@@ -1155,30 +1382,39 @@ impl CodeEditor {
             .filter(|d| d.start <= pos && (pos < d.end || (d.start == d.end && pos == d.start)))
             .map(|d| if d.source.is_empty() { d.message.clone() } else { format!("{}: {}", d.source, d.message) })
             .collect();
-        if let Some((a, b, t)) = &self.hover_text
+        let mut picture = None;
+        if let Some((a, b, t, pic)) = &self.hover_text
             && *a <= offset
             && offset <= *b
         {
-            lines.push(t.clone());
+            if !t.is_empty() {
+                lines.push(t.clone());
+            }
+            picture = pic.clone();
         }
         if self.hover_asked != Some(offset) {
             self.hover_asked = Some(offset);
             self.notify(cx, CodeEvent::Hover { offset });
         }
-        if !lines.is_empty() {
-            self.tooltip = Some((x, y, lines.join("\n")));
+        if !lines.is_empty() || picture.is_some() {
+            self.tooltip = Some((x, y, lines.join("\n"), picture));
             cx.request_repaint();
         }
     }
 
     /// The text the app gave for the place under the pointer.
     pub(crate) fn hover_text(&self) -> Option<&str> {
-        self.hover_text.as_ref().map(|h| h.2.as_str())
+        self.hover_text.as_ref().map(|h| h.2.as_str()).filter(|t| !t.is_empty())
+    }
+
+    /// The picture the app gave for the place under the pointer.
+    pub(crate) fn hover_picture(&self) -> Option<&HoverPicture> {
+        self.hover_text.as_ref().and_then(|h| h.3.as_ref())
     }
 
     /// The app answered a hover request.
-    pub(crate) fn set_hover(&mut self, cx: &mut WidgetCx, range: (usize, usize), text: String) {
-        self.hover_text = (!text.is_empty()).then_some((range.0, range.1, text));
+    pub(crate) fn set_hover(&mut self, cx: &mut WidgetCx, range: (usize, usize), text: String, picture: Option<HoverPicture>) {
+        self.hover_text = (!text.is_empty() || picture.is_some()).then_some((range.0, range.1, text, picture));
         self.tooltip = None;
         if let Some((x, y)) = self.pointer {
             self.hover(cx, x, y);
@@ -1243,6 +1479,7 @@ impl CodeEditor {
         let m = p.text_layout("M", &style, None);
         self.lh = m.height().ceil().max(4.0);
         self.cw = m.width().max(1.0);
+        self.deco.sw = (self.lh - 2.0).max(8.0);
         self.size = cx.size();
         self.now = cx.time();
         self.skin.refresh(cx, colors);
@@ -1344,9 +1581,14 @@ impl CodeEditor {
             line_toks.push(toks.clone());
             let text = self.doc.line(line);
             let lay = lay_line(p, text);
-            self.max_w = self.max_w.max(lay.width());
+            // the color squares of the line take room before their values
+            let ins = self.deco.of(line, text);
+            let sw = self.deco.sw;
+            let squares = ins.as_ref().map_or(0, |v| color_inlines(v).count()) as f32 * sw;
+            self.max_w = self.max_w.max(lay.width() + squares);
             let start = self.doc.line_start(line);
-            let x_of = |c: usize| if c <= lay.text_len() { lay.caret(c).0 } else { lay.width() };
+            let raw_x = |c: usize| if c <= lay.text_len() { lay.caret(c).0 } else { lay.width() };
+            let x_of = |c: usize| raw_x(c) + ins.as_ref().map_or(0.0, |v| sw * color_inlines(v).take_while(|i| i.start <= c).count() as f32);
             let selected_here = self.doc.sels.iter().any(|s| !s.is_empty() && s.start() <= start + text.len() && s.end() >= start);
             if line == prim_line && !selected_here && focused {
                 p.rect(Rect::new(gw, y, text_right - gw, self.lh), col.current);
@@ -1430,10 +1672,35 @@ impl CodeEditor {
             if runs.is_empty() {
                 runs.push((text.len(), col.fg));
             }
-            p.draw_text_runs(&lay, ox, y, &runs);
+            match &ins {
+                Some(v) if squares > 0.0 => {
+                    // the text in pieces, each moved right by the squares
+                    // before it (a piece is laid out on its own and kept
+                    // in the text cache, like a line)
+                    let shown = cut(text);
+                    let (mut from, mut k) = (0usize, 0.0f32);
+                    let mut piece_runs: Vec<(usize, u32)> = Vec::new();
+                    for next in color_inlines(v).map(|i| Some(i.start.min(shown.len()))).chain(std::iter::once(None)) {
+                        let to = next.unwrap_or(shown.len());
+                        if to > from {
+                            piece_runs.clear();
+                            piece_runs.extend(runs.iter().filter(|r| r.0 > from).map(|r| (r.0.min(to) - from, r.1)));
+                            piece_runs.dedup_by_key(|r| r.0);
+                            let piece = p.text_layout(&shown[from..to], &style, None);
+                            p.draw_text_runs(&piece, ox + raw_x(from) + k * sw, y, &piece_runs);
+                        }
+                        let Some(next) = next else { break };
+                        if let Some(InlineKind::Color(c)) = color_inlines(v).nth(k as usize).map(|i| i.kind) {
+                            swatch(p, Rect::new(ox + raw_x(next) + k * sw, y, sw, self.lh), c, col.fg);
+                        }
+                        (from, k) = (next, k + 1.0);
+                    }
+                }
+                _ => p.draw_text_runs(&lay, ox, y, &runs),
+            }
             // a folded line shows a box after its text
             if self.doc.folds.folded_end(line).is_some() {
-                let fx = ox + lay.width() + self.cw;
+                let fx = ox + lay.width() + squares + self.cw;
                 p.rounded_rect(Rect::new(fx, y + 2.0, self.cw * 3.0, self.lh - 4.0), 3.0, col.folded);
                 let dots = p.text_layout("...", &style, None);
                 p.draw_text(&dots, fx + (self.cw * 3.0 - dots.width()) / 2.0, y - 1.0, col.fold);
@@ -1540,6 +1807,8 @@ impl CodeEditor {
 
         // ---- popups: signature help, completions, the tooltip
         let prim_row = self.doc.folds.row_of(prim_line);
+        // (the text of the popups wraps; the lines of the editor do not)
+        let wrapped = TextStyle { nowrap: false, ..style };
         if let Some(sig) = &self.signature {
             let lay = p.text_layout(&sig.label, &style, None);
             let pw = (lay.width() + 16.0).min(w - 8.0);
@@ -1573,9 +1842,14 @@ impl CodeEditor {
                 let (letter, var) = item.kind.icon();
                 // the kind's color is the color of a token
                 let ic = Kind::ALL.iter().find(|k| k.css_var() == var).map_or(col.fg, |k| col.tokens[*k as usize]);
-                p.rounded_rect(Rect::new(r.x + 6.0, y + 3.0, self.lh - 6.0, self.lh - 6.0), 2.0, (ic & 0x00FF_FFFF) | 0x3300_0000);
-                let il = p.text_layout(&letter.to_string(), &style, None);
-                p.draw_text(&il, r.x + 6.0 + (self.lh - 6.0 - il.width()) / 2.0, y, ic);
+                if let Some(color) = item.color {
+                    // a color item: the color itself
+                    swatch(p, Rect::new(r.x + 5.0, y, self.lh, self.lh), color, col.popup_fg);
+                } else {
+                    p.rounded_rect(Rect::new(r.x + 6.0, y + 3.0, self.lh - 6.0, self.lh - 6.0), 2.0, (ic & 0x00FF_FFFF) | 0x3300_0000);
+                    let il = p.text_layout(&letter.to_string(), &style, None);
+                    p.draw_text(&il, r.x + 6.0 + (self.lh - 6.0 - il.width()) / 2.0, y, ic);
+                }
                 let lay = p.text_layout(&item.label, &style, None);
                 p.draw_text(&lay, r.x + self.lh + 4.0, y, col.popup_fg);
                 if !item.detail.is_empty() {
@@ -1585,24 +1859,55 @@ impl CodeEditor {
                 }
             }
             p.pop_clip();
+            // what the selected item is, beside the list (under it when there is no room)
+            if let Some(item) = c.current().filter(|i| !i.doc.is_empty()) {
+                let dw = 300.0f32.min(w - 8.0);
+                let dl = p.text_layout(&item.doc, &wrapped, Some(dw - 16.0));
+                let dh = dl.height() + 10.0;
+                let (dx, dy) = if r.x + r.width + 2.0 + dw <= w {
+                    (r.x + r.width + 2.0, r.y)
+                } else if r.x - dw - 2.0 >= 0.0 {
+                    (r.x - dw - 2.0, r.y)
+                } else {
+                    (r.x, r.y + r.height + 2.0)
+                };
+                let dr = Rect::new(dx, dy, dw, dh);
+                p.shadow(dr, 4.0, 10.0, 0x7000_0000);
+                p.rounded_rect(dr, col.popup_radius, col.popup);
+                p.border(dr, col.popup_radius, 1.0, col.popup_border);
+                p.draw_text(&dl, dx + 8.0, dy + 5.0, col.popup_fg);
+            }
         }
-        if let Some((x, y, text)) = &self.tooltip {
-            let lay = p.text_layout(text, &style, Some(420.0));
-            let (tw, th) = (lay.width() + 16.0, lay.height() + 10.0);
+        if let Some((x, y, text, picture)) = &self.tooltip {
+            let lay = p.text_layout(text, &wrapped, Some(420.0));
+            let (pw, ph) = picture.as_ref().map_or((0.0, 0.0), |q| (q.width, q.height + 6.0));
+            let (tw, th) = (lay.width().max(pw) + 16.0, if text.is_empty() { ph + 4.0 } else { lay.height() + ph + 10.0 });
             let tx0 = x.min(w - tw - 4.0).max(0.0);
             let row_top = self.row_y(((*y as f64 + self.scroll_y) / self.lh as f64) as usize);
             let ty = if row_top - th - 2.0 > 0.0 { row_top - th - 2.0 } else { row_top + self.lh + 2.0 };
             p.shadow(Rect::new(tx0, ty, tw, th), 4.0, 8.0, 0x6000_0000);
             p.rounded_rect(Rect::new(tx0, ty, tw, th), 4.0, col.popup);
             p.border(Rect::new(tx0, ty, tw, th), 4.0, 1.0, col.popup_border);
-            p.draw_text(&lay, tx0 + 8.0, ty + 5.0, col.popup_fg);
+            if let Some(q) = picture {
+                // (squares behind it: a picture with clear parts shows what is clear)
+                let r = Rect::new(tx0 + 8.0, ty + 5.0, q.width, q.height);
+                checker(p, r, 8.0);
+                if q.vector {
+                    p.svg(&q.src, r, 0xFF20_2020);
+                } else {
+                    p.image(&q.src, r);
+                }
+            }
+            if !text.is_empty() {
+                p.draw_text(&lay, tx0 + 8.0, ty + 5.0 + ph, col.popup_fg);
+            }
         }
 
         // the input method's box follows the primary caret
         if focused {
             let pl = self.doc.pos(prim.head);
             let lay = p.text_layout(cut(self.doc.line(pl.line)), &style, None);
-            let x = ox + if pl.col <= lay.text_len() { lay.caret(pl.col).0 } else { lay.width() };
+            let x = ox + if pl.col <= lay.text_len() { lay.caret(pl.col).0 } else { lay.width() } + self.deco.shift(pl.line, self.doc.line(pl.line), pl.col);
             cx.set_ime_area(Rect::new(x, self.row_y(prim_row), 2.0, self.lh));
         }
         let _ = n;
@@ -1726,8 +2031,8 @@ impl NativeWidget for CodeEditor {
         }
         match event {
             Event::PointerDown { x, y, button, mods } => self.pointer_down(cx, *x, *y, *button, *mods),
-            Event::PointerMove { x, y, .. } => {
-                self.pointer_move(cx, *x, *y);
+            Event::PointerMove { x, y, mods, .. } => {
+                self.pointer_move(cx, *x, *y, *mods);
                 if self.drag != Drag::None { Handled::Yes } else { Handled::No }
             }
             Event::PointerUp { x, y, .. } => {
@@ -1737,6 +2042,7 @@ impl NativeWidget for CodeEditor {
             Event::PointerLeave => {
                 self.hover_bars(cx, None);
                 self.pointer = None;
+                self.over = Over::Text;
                 if self.tooltip.take().is_some() {
                     cx.request_repaint();
                 }
@@ -1808,7 +2114,17 @@ impl NativeWidget for CodeEditor {
 
     fn cursor(&self, x: f32, y: f32) -> Option<&str> {
         let on_bar = matches!(self.drag, Drag::Bar(_)) || self.bar_geom(1).is_some_and(|g| g.contains(x, y));
-        if !on_bar && x >= self.text_x() && x < self.size.width - self.right_w() { Some("text") } else { Some("default") }
+        if matches!(self.drag, Drag::Scrub { moved: true, .. }) {
+            return Some("ew-resize");
+        }
+        if on_bar || x < self.text_x() || x >= self.size.width - self.right_w() {
+            return Some("default");
+        }
+        Some(match self.over {
+            Over::Swatch if self.drag == Drag::None => "pointer",
+            Over::Number if self.drag == Drag::None => "ew-resize",
+            _ => "text",
+        })
     }
 
     fn props_changed(&mut self, cx: &mut WidgetCx, changed: &[Atom]) {

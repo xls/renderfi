@@ -5,7 +5,7 @@
 //!   names in the outliner, values of the Properties panel. Each is a
 //!   `DocStep` that holds the document's state before and after;
 //! - every edit in the timeline (keys, handles, interpolation, values,
-//!   clips, the work area, markers, switches, parents): rf-timeline sends
+//!   clips, the work area, markers, switches, parents): the timeline sends
 //!   each as an `Event::Edit` that can revert and apply itself, one per
 //!   drag.
 //!
@@ -18,7 +18,7 @@ use crate::doc::{Shared, Step};
 use renderfi::{Action, Ui};
 use rf_app_kit::history::{self, HasUi, UndoMenu, ValueTracker};
 use rf_app_kit::{Command, Context, UndoStack};
-use rf_timeline::{Edit, Part, Timeline, TimelineView};
+use timeline::{Edit, Part, Timeline, TimelineView};
 use rf_widgets::Widgets;
 use std::any::Any;
 
@@ -44,7 +44,7 @@ impl Context for Modeler {
     type Of<'a> = Parts<'a>;
 }
 
-/// An edit made in the timeline, as rf-timeline sent it. Its label is a
+/// An edit made in the timeline, as the timeline sent it. Its label is a
 /// language key (`timeline.undo.move-keyframes`). A value field that is
 /// dragged sends many edits of one kind: they merge into one step.
 pub struct TimelineEdit(Edit);
@@ -78,7 +78,7 @@ impl Command<Modeler> for TimelineEdit {
         self.0.is_noop()
     }
     fn size(&self) -> usize {
-        let keys = |s: &rf_timeline::edit::PropertyState| s.keys.len() * std::mem::size_of::<rf_timeline::Keyframe>();
+        let keys = |s: &timeline::edit::PropertyState| s.keys.len() * std::mem::size_of::<timeline::Keyframe>();
         let part = |p: &Part| match p {
             Part::Property { before, after, .. } => keys(before) + keys(after),
             _ => 256,
@@ -166,8 +166,8 @@ impl History {
     // endregion
 
     /// The timeline changed the scene itself and sent the change for undo.
-    pub fn timeline_event(&mut self, e: &rf_timeline::Event) {
-        if let rf_timeline::Event::Edit(edit) = e {
+    pub fn timeline_event(&mut self, e: &timeline::Event) {
+        if let timeline::Event::Edit(edit) = e {
             self.stack.record(TimelineEdit(edit.clone()));
         }
     }

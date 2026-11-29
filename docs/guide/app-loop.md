@@ -6,7 +6,7 @@ renderfi has no event loop of its own and no OS code in its core crates. An app 
 2. turn them into `Input` and call `ui.input(...)` (or `widgets.input(...)`),
 3. handle the **actions** that come back,
 4. `ui.needs_render(w, h)`: update the tree, and ask whether the picture changed,
-5. if it did, draw it with a renderer (Vulkan or CPU) and present it.
+5. if it did, draw it with a renderer (the GPU renderer of the system, or the CPU one) and present it.
 
 When nothing changes, step 5 is skipped and the loop sleeps. An idle app uses no CPU.
 
@@ -271,7 +271,7 @@ Widgets and other code around the UI go into a `WindowUi` (see `apps/skins` and 
 
 | item | what it does |
 |---|---|
-| `Platform::new()` | connect to the best backend: on Linux Wayland, else X11; on Windows Win32. `RF_PLATFORM=wayland`, `x11`, `windows` or `headless` forces one |
+| `Platform::new()` | connect to the backend of the system: on Linux Wayland, else X11; on Windows Win32; on macOS AppKit; in a browser the page's canvas. `RF_PLATFORM=wayland`, `x11`, `windows`, `macos`, `web` or `headless` forces one |
 | `Platform::headless()` | a backend with invisible windows and only injected events (tests): `platform.inject(event)` |
 | `platform.create_window(&WindowDesc { title, width, height, resizable, app_id })` | width and height are logical pixels |
 | `platform.wait_events(timeout) -> Vec<Event>` | wait for events. `None`: until one comes. `Some(d)`: at most `d` |
@@ -287,7 +287,7 @@ Widgets and other code around the UI go into a `WindowUi` (see `apps/skins` and 
 | `window.set_clipboard_data`, `request_clipboard_data`, `accept_drop`, `start_drag` | other clipboard formats, the primary selection, and drag and drop: see [Clipboard](#clipboard) and [Drag and drop](#drag-and-drop) |
 
 Environment variables: `RF_PLATFORM` (backend), `RF_SCALE` (scale for X11, overrides `Xft.dpi`), `RF_PLATFORM_LOG=1` (log backend activity).
-Windows is written but not yet tested on a real machine (see `docs/platforms/windows.md`). macOS, iOS and Android come later behind the same API. On a platform you embed in, skip `rf-platform`: give the core input events, and take pixels or a display list out.
+The backends are Wayland and X11 (Linux), Win32 (Windows), AppKit (macOS) and the web (a canvas, WebAssembly). Each system has a page in `docs/platforms` (`linux.md`, `windows.md`, `macos.md`, `web.md`) with how to build, what works and the checks to do by hand. iOS and Android have no backend yet. On a platform you embed in, skip `rf-platform`: give the core input events, and take pixels or a display list out.
 
 **Sizes.** Everything in the UI is in *logical pixels*. A window of `1600 x 1000` logical pixels at scale 2.0 has `3200 x 2000` device pixels. Layout uses the logical size: `needs_render(pw as f32 / scale, ph as f32 / scale)`.
 
@@ -451,9 +451,9 @@ The crate `rf-app` is the glue every window app needs, so apps do not copy it. T
 
 | `rf_app` item | what it does |
 |---|---|
-| `Renderer::new(&window)` | the GPU renderer of the system on the window's surface (Vulkan on Linux; on Windows D3D12 when it exists, else Vulkan; Metal on macOS), else the CPU renderer. `RF_RENDERER=cpu` forces the CPU one; `vulkan`, `d3d12` or `metal` asks for one GPU renderer. `RendererKind::order` is the rule |
+| `Renderer::new(&window)` | the GPU renderer of the system on the window's surface (Vulkan on Linux, Direct3D 12 on Windows, Metal on macOS, WebGPU on the web), else the CPU renderer. `RF_RENDERER=cpu` forces the CPU one; `vulkan`, `d3d12`, `metal` or `webgpu` asks for one GPU renderer (a kind that the build does not have is skipped). `RendererKind::order` is the rule |
 | `renderer.draw(&mut ui, &mut window, pw, ph, scale)` | draw one frame with whichever renderer runs |
-| `renderer.name()`, `renderer.gpu()` | a name for logs, and the GPU renderer (for [render targets](drawing.md#render-targets)) when Vulkan runs |
+| `renderer.name()`, `renderer.gpu()` | a name for logs, and the GPU renderer (for [render targets](drawing.md#render-targets)) when one runs |
 | `map_mods(pf::Modifiers)`, `map_button(pf::MouseButton)`, `map_key(&pf::Key)` | window input to UI input. `map_key` gives `None` for keys the UI does not know. A digit or the decimal key of the number pad is `pf::Key::Numpad(c)` (NumLock on); `map_key` makes it `Key::Char(c)`, so an app that wants the number pad for its own shortcuts looks at the window event first |
 | `cursor_icon(&Ui) -> pf::CursorIcon` | the `cursor` of the hovered node as a window cursor |
 | `auto_close()` | `RF_AUTOCLOSE_MS`: close the app after that long, to check a window without a person |
@@ -583,12 +583,15 @@ pub fn frames_and_layout() {
 
 | renderer | use | how |
 |---|---|---|
-| Vulkan | windows on Linux (and Android later) | `rf_vulkan::VulkanRenderer`. Needs a Vulkan 1.3 driver. The library is loaded at run time |
+| Vulkan | windows on Linux | `rf_vulkan::VulkanRenderer`. Needs a Vulkan 1.3 driver. The library is loaded at run time |
+| Direct3D 12 | windows on Windows | `rf_d3d12::D3d12Renderer`. The system libraries are loaded at run time. Without a GPU it uses the software adapter (WARP) |
+| Metal | windows on macOS | `rf_metal::MetalRenderer` |
+| WebGPU | the canvas of a web page | `rf_webgpu::WebGpuRenderer` |
 | CPU (fatmap) | headless PNGs, tests, golden images, machines without a GPU, and the fallback | `ui.render_into` / `ui.render_to_image`. Deterministic on every machine and thread count |
 
-D3D12 (Windows) and Metal (macOS, iOS) will plug into the same shared GPU code. Both renderers consume the same display list and blend in sRGB, so screenshots match.
+The four GPU renderers share one frame code (`rf_render::gpu`) and have the same methods. A build has one of them: `rf_app::GpuRenderer` is the one of the system. All renderers consume the same display list and blend in sRGB, so screenshots match.
 
-The app picks one when it starts: try Vulkan, and use the CPU renderer if there is none. `RF_RENDERER=cpu` forces the CPU renderer.
+The app picks one when it starts: try the GPU renderer of the system, and use the CPU renderer if it does not start. `RF_RENDERER=cpu` forces the CPU renderer.
 
 ```text
 use rf_app::Renderer;

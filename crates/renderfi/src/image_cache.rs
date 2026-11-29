@@ -165,6 +165,8 @@ pub(crate) struct Cache {
     loading: HashMap<NodeId, String>,
     /// The pictures on screen or near it in the last pass.
     near: std::collections::HashSet<String>,
+    /// The image nodes of the frame (`FrameState::image_nodes`), sorted.
+    nodes: Vec<NodeId>,
     pub(crate) stats: ImageStats,
     /// Time per update for decodes on the UI thread when there are no
     /// worker threads (the web).
@@ -183,6 +185,7 @@ impl Default for Cache {
             dirty: false,
             loading: HashMap::new(),
             near: Default::default(),
+            nodes: Vec::new(),
             stats: ImageStats::default(),
             slice: std::time::Duration::from_millis(6),
         }
@@ -319,12 +322,14 @@ impl Ui {
     /// do they need, which decodes go first, what can be dropped. Costs
     /// nothing when no picture is managed or nothing moved.
     pub(crate) fn image_cache_pass(&mut self, stats: &FrameStats) {
+        // (a style change moves no box on screen, unless it is a transform)
+        let moved = std::mem::take(&mut self.frame.style_moved);
         if self.loader.cache.entries.is_empty() {
             self.frame.image_touched.clear();
             return;
         }
         let view = self.view_key();
-        let changed = stats.relayout || stats.styled > 0;
+        let changed = stats.relayout || (stats.styled > 0 && moved);
         let c = &mut self.loader.cache;
         if !changed && !c.dirty && view == c.view {
             return;
@@ -341,8 +346,14 @@ impl Ui {
         // nodes laid out since the last pass may show another picture:
         // those are looked at even when they are far from the screen
         let fresh: std::collections::HashSet<NodeId> = std::mem::take(&mut self.frame.image_touched).into_iter().collect();
-        let mut nodes: Vec<NodeId> = self.frame.image_nodes.iter().copied().collect();
-        nodes.sort_unstable(); // (tree order is close to the order of creation)
+        // (sorted again only when the set changed; tree order is close to
+        // the order of creation)
+        let mut nodes = std::mem::take(&mut self.loader.cache.nodes);
+        if std::mem::take(&mut self.frame.image_nodes_changed) {
+            nodes.clear();
+            nodes.extend(self.frame.image_nodes.iter().copied());
+            nodes.sort_unstable();
+        }
         let mut dead = Vec::new();
         let mut asks: Vec<(NodeId, bool)> = Vec::new();
         let mut touched: Vec<String> = Vec::new();
@@ -400,9 +411,14 @@ impl Ui {
                 touched.push(src.to_string());
             }
         }
-        for n in dead {
-            self.frame.image_nodes.remove(&n);
+        if !dead.is_empty() {
+            for n in &dead {
+                self.frame.image_nodes.remove(n);
+            }
+            // (both lists are sorted)
+            nodes.retain(|n| dead.binary_search(n).is_err());
         }
+        self.loader.cache.nodes = nodes;
         // decodes: start, move or cancel. Only the pictures the pass saw,
         // and those that were near before, are looked at.
         let was_near = std::mem::take(&mut self.loader.cache.near);
@@ -452,7 +468,7 @@ impl Ui {
 
     /// A number that changes when the window, the pixel scale or a scroll
     /// offset changes.
-    fn view_key(&self) -> u64 {
+    pub(crate) fn view_key(&self) -> u64 {
         let mut k = (self.viewport.0.to_bits() as u64) << 32 | self.viewport.1.to_bits() as u64;
         k ^= (self.frame.pixel_scale.to_bits() as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15);
         for (id, (x, y)) in &self.input.scroll {

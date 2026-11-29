@@ -611,6 +611,10 @@ pub(crate) struct FrameState {
     /// Per stacking context: its lifted nodes, in paint order (by z-index,
     /// then tree order). Made in `update` when `lifted` is not empty.
     layers: FastMap<NodeId, Vec<Lifted>>,
+    /// The lifted nodes and every node above them. The display list does
+    /// not cull these: a lifted node is drawn from its stacking context,
+    /// which is above it, and not always inside the clip around it.
+    lift_path: FastSet<NodeId>,
     /// Caches for layouts on the side (see `Adapter::side`), emptied in
     /// every update but kept for their memory.
     scratch: RefCell<Vec<L::LayoutCache<NodeId>>>,
@@ -704,7 +708,34 @@ pub(crate) struct FrameState {
     /// Image nodes laid out since the image cache last looked: their `src`
     /// may be new.
     pub(crate) image_touched: Vec<NodeId>,
+    /// The set `image_nodes` changed since the image cache last looked.
+    pub(crate) image_nodes_changed: bool,
+    /// A node got another transform since the image cache last looked:
+    /// boxes moved on screen without a new layout.
+    pub(crate) style_moved: bool,
     pub(crate) animator: Animator,
+    /// Moving nodes of which nothing can be seen (see `sleep_pass`): the
+    /// style pass leaves them alone until they can be seen again. Their
+    /// clocks run on: awake, they have the values of that time.
+    asleep: FastSet<NodeId>,
+    /// The moving nodes that are awake, while some sleep: the list the
+    /// style pass takes, made again when `awake_key` is another
+    /// (`Animator::signature` and the changes of `asleep`).
+    awake: Vec<NodeId>,
+    awake_key: ((u64, usize), u64),
+    asleep_changes: u64,
+    /// The nodes asleep and every node above them.
+    asleep_above: FastSet<NodeId>,
+    /// The nodes the last style pass found moving (they made `animating` true).
+    ran: Vec<NodeId>,
+    /// A node of `asleep_above` got another transform, clip or
+    /// `visibility`: nodes asleep may show now (`sleep_pass` looks).
+    pub(crate) sleep_moved: bool,
+    /// `Animator::started` when `sleep_pass` last looked.
+    sleep_seen: u64,
+    /// Nodes whose custom properties move (`move_vars`): what those change
+    /// below the node is not known, so such a node does not sleep.
+    var_movers: FastSet<NodeId>,
     /// Transforms the app changes from code in frame after frame.
     code_moves: crate::animate::CodeMoves,
     /// Nodes that glide to a new place (`transition: layout ...`).
@@ -1001,7 +1032,11 @@ struct Computed {
 }
 
 impl ComputeCache {
+    /// (the cache holds the shared values of its styles, see `rf_core::intern`)
     fn clear(&mut self) {
+        for c in self.styles.values() {
+            TextStyle::unpin(c.style.text.handles());
+        }
         self.styles.clear();
     }
 
@@ -1033,10 +1068,13 @@ impl ComputeCache {
 
     fn put(&mut self, ty: TypeId, sheet: Option<&Arc<Sheet>>, parent_text: &TextStyle, env: &rf_core::LenEnv, style: &Arc<ComputedStyle>) {
         if self.styles.len() >= SHEET_CACHE_MAX {
-            self.styles.clear();
+            self.clear();
         }
         let c = Computed { _sheet: sheet.cloned(), parent_text: *parent_text, units: Self::units(env), used: env.used.get(), style: style.clone() };
-        self.styles.insert(Self::key(ty, sheet), c);
+        TextStyle::pin(style.text.handles());
+        if let Some(old) = self.styles.insert(Self::key(ty, sheet), c) {
+            TextStyle::unpin(old.style.text.handles());
+        }
     }
 }
 
@@ -1110,6 +1148,8 @@ struct StylePass<'a, 'i> {
     /// before still holds (`same_layout`; None: a new node).
     restyled: Vec<(NodeId, Option<bool>)>,
     any_running: bool,
+    /// The nodes that made `any_running` true.
+    running: Vec<NodeId>,
     /// How many nodes had their selectors matched.
     matched: usize,
     /// Of those, how many took their stable rules from the memo.
@@ -1275,6 +1315,14 @@ fn ring(outer: Rect, inner: Rect) -> [Rect; 4] {
         Rect::new(outer.x, inner.y, (inner.x - outer.x).max(0.0), inner.height),
         Rect::new(ix1, inner.y, (ox1 - ix1).max(0.0), inner.height),
     ]
+}
+
+impl Drop for FrameState {
+    fn drop(&mut self) {
+        self.unpin_all();
+        self.computed.clear();
+        clear_style_cache(&mut self.style_cache);
+    }
 }
 
 impl FrameState {
@@ -1630,14 +1678,63 @@ fn text_direction(para: &TextStyle) -> (rf_text::Direction, bool) {
 /// boxes in the text, the alignment and the wrap width. Text that did not
 /// change is never laid out again, and nothing needs invalidating (a change
 /// makes a different key).
-#[derive(Default)]
+///
+/// The cache has a byte budget and two generations. New entries and the
+/// entries that are used go into the young one. When the young one is
+/// full, the old one is dropped and the young one becomes the old one. So
+/// the text that shows stays, and text that was not used for a while goes.
 pub(crate) struct TextCache {
+    young: TextGen,
+    old: TextGen,
+    /// The bytes one generation may hold.
+    budget: usize,
+    /// Entries dropped so far.
+    evicted: u64,
+    /// The key being built (kept to reuse its allocation).
+    key: Vec<u8>,
+}
+
+/// One generation of the text cache.
+#[derive(Default)]
+struct TextGen {
     map: FastMap<u64, Vec<CachedText>>,
     /// The widest word of a text (`widest_word`), by key.
     words: FastMap<u64, Vec<WordWidth>>,
+    /// The bytes of the entries (keys and layouts).
+    bytes: usize,
     entries: usize,
-    /// The key being built (kept to reuse its allocation).
-    key: Vec<u8>,
+}
+
+/// The bytes one generation of the text cache may hold.
+const TEXT_CACHE_BUDGET: usize = 8 << 20;
+
+impl Default for TextCache {
+    fn default() -> TextCache {
+        TextCache { young: TextGen::default(), old: TextGen::default(), budget: TEXT_CACHE_BUDGET, evicted: 0, key: Vec::new() }
+    }
+}
+
+/// The bytes a text cache entry holds: its key and its layout.
+fn text_bytes(key: &[u8], layout: &TextLayout) -> usize {
+    key.len() + size_of::<CachedText>() + size_of::<TextLayout>() + layout.heap_bytes()
+}
+
+/// Cache entries by the hash of their key: the keys with that hash and their values.
+type Buckets<V> = FastMap<u64, Vec<(Box<[u8]>, V)>>;
+
+/// The entry of `sig` in a bucket list, if it is there.
+fn find_in<V>(map: &Buckets<V>, hash: u64, sig: &[u8]) -> Option<usize> {
+    map.get(&hash)?.iter().position(|(k, _)| **k == *sig)
+}
+
+/// Take the entry `i` of bucket `hash` out of `map`.
+fn take_from<V>(map: &mut Buckets<V>, hash: u64, i: usize) -> (Box<[u8]>, V) {
+    let bucket = map.get_mut(&hash).expect("found before");
+    let e = bucket.swap_remove(i);
+    if bucket.is_empty() {
+        map.remove(&hash);
+    }
+    e
 }
 
 /// A text cache entry: its full key and the layout.
@@ -1651,17 +1748,65 @@ impl TextCache {
     /// For memory reports: the bytes of the entries (keys and layouts),
     /// and how many there are. The layouts' addresses go into `seen`.
     fn memory(&self, seen: &mut FastSet<usize>) -> (usize, usize) {
-        let mut bytes = rf_util::mem::map_bytes(&self.map) + rf_util::mem::map_bytes(&self.words) + self.key.capacity();
-        for (key, _) in self.words.values().flatten() {
-            bytes += key.len() + size_of::<WordWidth>();
-        }
-        for (key, layout) in self.map.values().flatten() {
-            bytes += key.len() + size_of::<CachedText>();
-            if seen.insert(Arc::as_ptr(layout) as usize) {
-                bytes += size_of::<TextLayout>() + layout.heap_bytes();
+        let mut bytes = self.key.capacity();
+        for g in [&self.young, &self.old] {
+            bytes += rf_util::mem::map_bytes(&g.map) + rf_util::mem::map_bytes(&g.words);
+            for (key, _) in g.words.values().flatten() {
+                bytes += key.len() + size_of::<WordWidth>();
+            }
+            for (key, layout) in g.map.values().flatten() {
+                bytes += key.len() + size_of::<CachedText>();
+                if seen.insert(Arc::as_ptr(layout) as usize) {
+                    bytes += size_of::<TextLayout>() + layout.heap_bytes();
+                }
             }
         }
-        (bytes, self.entries)
+        (bytes, self.young.entries + self.old.entries)
+    }
+
+    /// (entries, bytes of the entries, entries dropped so far): for tests.
+    #[cfg(test)]
+    pub(crate) fn counts(&self) -> (usize, usize, u64) {
+        (self.young.entries + self.old.entries, self.young.bytes + self.old.bytes, self.evicted)
+    }
+
+    /// Set the bytes one generation may hold (for tests).
+    #[cfg(test)]
+    pub(crate) fn set_budget(&mut self, bytes: usize) {
+        self.budget = bytes;
+    }
+
+    /// The layout of `sig`: from the young generation, or from the old
+    /// one (it moves to the young one: it is used).
+    fn find(&mut self, hash: u64, sig: &[u8]) -> Option<Arc<TextLayout>> {
+        if let Some(i) = find_in(&self.young.map, hash, sig) {
+            return Some(self.young.map[&hash][i].1.clone());
+        }
+        let i = find_in(&self.old.map, hash, sig)?;
+        let e = take_from(&mut self.old.map, hash, i);
+        let bytes = text_bytes(&e.0, &e.1);
+        self.old.bytes -= bytes;
+        self.old.entries -= 1;
+        let tl = e.1.clone();
+        self.young.map.entry(hash).or_default().push(e);
+        self.added(bytes);
+        Some(tl)
+    }
+
+    /// The widest word of `sig` (see `find`).
+    fn find_word(&mut self, hash: u64, sig: &[u8]) -> Option<f32> {
+        if let Some(i) = find_in(&self.young.words, hash, sig) {
+            return Some(self.young.words[&hash][i].1);
+        }
+        let i = find_in(&self.old.words, hash, sig)?;
+        let e = take_from(&mut self.old.words, hash, i);
+        let bytes = e.0.len() + size_of::<WordWidth>();
+        self.old.bytes -= bytes;
+        self.old.entries -= 1;
+        let w = e.1;
+        self.young.words.entry(hash).or_default().push(e);
+        self.added(bytes);
+        Some(w)
     }
 
     /// The full key of a layout as bytes (numbers as raw bytes: no
@@ -1732,25 +1877,25 @@ impl TextCache {
         let mut h = rf_util::FastHasher::default();
         h.write(&sig);
         let hash = h.finish();
-        if let Some(&(_, w)) = self.words.get(&hash).and_then(|b| b.iter().find(|(k, _)| **k == *sig)) {
+        if let Some(w) = self.find_word(hash, &sig) {
             self.key = sig;
             return w;
         }
         let w = words_together(fonts, set, pieces, para).unwrap_or_else(|| words_alone(fonts, set, pieces, para));
-        self.words.entry(hash).or_default().push((sig.as_slice().into(), w));
+        self.young.words.entry(hash).or_default().push((sig.as_slice().into(), w));
+        self.added(sig.len() + size_of::<WordWidth>());
         self.key = sig;
-        self.added();
         w
     }
 
-    /// An entry was added: keep the cache bounded.
-    fn added(&mut self) {
-        self.entries += 1;
-        if self.entries > 8192 {
-            // simple bound: start over (the visible text is laid out again once)
-            self.map.clear();
-            self.words.clear();
-            self.entries = 0;
+    /// An entry of `bytes` went into the young generation: when it is
+    /// full, the old generation goes and the young one becomes the old one.
+    fn added(&mut self, bytes: usize) {
+        self.young.bytes += bytes;
+        self.young.entries += 1;
+        if self.young.bytes > self.budget {
+            let old = std::mem::replace(&mut self.old, std::mem::take(&mut self.young));
+            self.evicted += old.entries as u64;
         }
     }
 
@@ -1767,8 +1912,7 @@ impl TextCache {
         let mut h = rf_util::FastHasher::default();
         h.write(&sig);
         let hash = h.finish();
-        if let Some((_, tl)) = self.map.get(&hash).and_then(|b| b.iter().find(|(k, _)| **k == *sig)) {
-            let tl = tl.clone();
+        if let Some(tl) = self.find(hash, &sig) {
             self.key = sig;
             return tl;
         }
@@ -1781,18 +1925,18 @@ impl TextCache {
             sig[at..at + 4].copy_from_slice(&u32::MAX.to_le_bytes());
             let mut h = rf_util::FastHasher::default();
             h.write(&sig);
-            let free = self.map.get(&h.finish()).and_then(|b| b.iter().find(|(k, _)| **k == *sig)).map(|e| e.1.clone());
+            let free = self.find(h.finish(), &sig);
             sig[at..at + 4].copy_from_slice(&wrap.to_bits().to_le_bytes());
             if let Some(tl) = free.filter(|tl| tl.width <= wrap) {
                 self.key = sig;
                 return tl;
             }
         }
-        let bucket = self.map.entry(hash).or_default();
         let tl = Arc::new(text_layout(fonts, set, pieces, boxes, para, w));
-        bucket.push((sig.as_slice().into(), tl.clone()));
+        let bytes = text_bytes(&sig, &tl);
+        self.young.map.entry(hash).or_default().push((sig.as_slice().into(), tl.clone()));
+        self.added(bytes);
         self.key = sig;
-        self.added();
         tl
     }
 }
@@ -2069,10 +2213,32 @@ fn share_style(cache: &mut FastMap<(TypeId, usize), Arc<ComputedStyle>>, key: (T
         return c.clone();
     }
     if cache.len() >= SHEET_CACHE_MAX {
-        cache.clear();
+        clear_style_cache(cache);
     }
-    cache.insert(key, cs.clone());
+    // (the cache holds the shared values of its styles too)
+    TextStyle::pin(cs.text.handles());
+    if let Some(old) = cache.insert(key, cs.clone()) {
+        TextStyle::unpin(old.text.handles());
+    }
     cs
+}
+
+/// Empty the style cache (and let go of the shared values it held).
+fn clear_style_cache(cache: &mut FastMap<(TypeId, usize), Arc<ComputedStyle>>) {
+    for c in cache.values() {
+        TextStyle::unpin(c.text.handles());
+    }
+    cache.clear();
+}
+
+/// A box's style changed: it holds the shared values of the new style,
+/// not those of the old one (see `rf_core::intern`).
+#[inline]
+fn repin(old: (u32, u32), new: (u32, u32)) {
+    if old != new {
+        TextStyle::pin(new);
+        TextStyle::unpin(old);
+    }
 }
 
 /// Being the first child (1) and the last (2), as bits.
@@ -3014,7 +3180,9 @@ impl FrameState {
     /// one piece, with nothing kept from the frame before: for measuring,
     /// and for telling whether a wrong picture comes from a kept piece.
     pub(crate) fn new() -> FrameState {
-        let mut frame = FrameState { flat: rf_util::env::on("RF_PAINT_FLAT"), ..Default::default() };
+        // (FrameState has a Drop: no struct update syntax)
+        let mut frame = FrameState::default();
+        frame.flat = rf_util::env::on("RF_PAINT_FLAT");
         if frame.flat {
             // nothing is kept: no need to note what changed
             frame.kept.drop_all();
@@ -3234,8 +3402,17 @@ impl FrameState {
         sheet.values.iter().find(|(a, _)| *a == prop).map(|(_, v)| v)
     }
 
+    /// Let go of the shared values the styles of the boxes hold (see
+    /// `rf_core::intern`).
+    fn unpin_all(&mut self) {
+        for l in self.layouts.iter().flatten() {
+            TextStyle::unpin(l.style.text.handles());
+        }
+    }
+
     /// Drop everything kept from earlier updates: the next one starts over.
     fn forget(&mut self) {
+        self.unpin_all();
         self.layouts.clear();
         *self.local.get_mut() = Local::default();
         self.cache.clear();
@@ -3258,7 +3435,7 @@ impl FrameState {
         self.sheet_cache_len = 0;
         self.memo.clear();
         self.computed.clear();
-        self.style_cache.clear();
+        clear_style_cache(&mut self.style_cache);
         self.vars.clear();
         self.styled_at.clear();
         self.chunks.clear();
@@ -3305,7 +3482,9 @@ impl FrameState {
         while let Some(n) = stack.pop() {
             let Some(i) = n.index() else { continue };
             if self.layouts.get(i).is_some_and(|l| l.as_ref().is_some_and(|l| l.id == n)) {
-                self.layouts[i] = None;
+                if let Some(old) = self.layouts[i].take() {
+                    TextStyle::unpin(old.style.text.handles());
+                }
                 self.kept.forget(n);
                 self.glides.forget(n);
                 self.count -= 1;
@@ -3536,7 +3715,11 @@ impl FrameState {
         if !same_size {
             pass.todo.push(root);
         }
-        pass.todo.extend(self.animator.active());
+        // (not the moving nodes that cannot be seen: see `sleep_pass`)
+        match self.asleep.is_empty() {
+            true => pass.todo.extend(self.animator.active()),
+            false => pass.todo.extend(&self.awake), // (`list_awake`)
+        }
     }
 
     /// The first and the last child of `parent` as selectors count them
@@ -3932,6 +4115,14 @@ impl FrameState {
         };
         let (moving, running) = self.animator.move_vars(id, &inputs, &mut pass.warnings);
         pass.any_running |= running;
+        if running {
+            pass.running.push(id);
+        }
+        if running || !moving.is_empty() {
+            self.var_movers.insert(id);
+        } else if !self.var_movers.is_empty() {
+            self.var_movers.remove(&id);
+        }
         if moving.is_empty() {
             return None;
         }
@@ -4237,6 +4428,9 @@ impl FrameState {
                 let last = self.layout(id).or_else(|| self.before.get(i)?.as_ref().filter(|l| l.id == id && l.placed)).map(|l| (l.rect.width, l.rect.height));
                 let r = self.animator.apply(id, Arc::make_mut(&mut cs), &specs, now, last);
                 pass.any_running |= r.any;
+                if r.any {
+                    pass.running.push(id);
+                }
                 transform_animating |= r.transform;
                 layout_animating |= r.layout;
                 let glide = crate::animate::layout_glide(&specs);
@@ -4269,6 +4463,9 @@ impl FrameState {
                 let r = self.animator.animate(id, Arc::make_mut(&mut cs), a, pass.inputs.keyframes, now, env, &mut pass.warnings);
                 self.units_used |= node_env.used.get() | font_env.used.get();
                 pass.any_running |= r.any;
+                if r.any {
+                    pass.running.push(id);
+                }
                 transform_animating |= r.transform;
                 layout_animating |= r.layout;
                 origin_animated = r.origin;
@@ -4465,8 +4662,16 @@ impl FrameState {
                 (l.inert, l.modal) = (inert, modal);
                 l.transform_animating = transform_animating;
                 l.layout_animating = layout_animating;
+                // (what can be seen where: a transform, a clip, `visibility`, the paint order)
+                if !equal && (l.style.paint.transform != cs.paint.transform || l.style.paint.clip != cs.paint.clip || l.style.text.hidden != cs.text.hidden || (l.style.z_index, l.style.sticky) != (cs.z_index, cs.sticky)) {
+                    self.style_moved = true;
+                    if !self.asleep_above.is_empty() && self.asleep_above.contains(&id) {
+                        self.sleep_moved = true;
+                    }
+                }
                 let same = equal || same_layout(&l.style, &cs, whole_text);
                 if !equal {
+                    repin(l.style.text.handles(), cs.text.handles());
                     match self.style_cache.get(&key).filter(|c| Arc::ptr_eq(c, &cs) || ***c == *cs) {
                         // the style of the last node like it
                         Some(c) => l.style = c.clone(),
@@ -4478,6 +4683,7 @@ impl FrameState {
             slot => {
                 self.kept.touch(id);
                 self.count += slot.is_none() as usize;
+                repin(slot.as_ref().map_or((0, 0), |old| old.style.text.handles()), cs.text.handles());
                 let zero = Rect::new(0.0, 0.0, 0.0, 0.0);
                 let mut l = NodeLayout {
                     id,
@@ -4738,6 +4944,11 @@ impl FrameState {
             warnings: Vec::new(),
             restyled: Vec::new(),
             any_running: false,
+            running: {
+                let mut r = std::mem::take(&mut self.ran);
+                r.clear();
+                r
+            },
             matched: 0,
             memo_hits: 0,
         };
@@ -4749,6 +4960,7 @@ impl FrameState {
             pass.marks.insert(root, MATCH_ALL);
             self.style_walk(ctx, &mut pass, root, top);
         } else {
+            self.list_awake();
             self.mark_changes(ctx, &mut pass, root, same_size, &dirty, &states, &press);
             // parents first, siblings next to each other (their walks share
             // the ancestors in the filter)
@@ -4773,7 +4985,8 @@ impl FrameState {
         pass.filter.clear();
         self.filter = std::mem::take(&mut pass.filter);
         self.memo = std::mem::take(&mut pass.memo);
-        let StylePass { warnings, restyled, any_running, types, matched, memo_hits, .. } = pass;
+        let StylePass { warnings, restyled, any_running, types, matched, memo_hits, running, .. } = pass;
+        self.ran = running;
         for w in warnings {
             self.warn(w);
         }
@@ -5067,6 +5280,19 @@ impl FrameState {
     fn build_layers(&mut self, ctx: &Context, root: NodeId) {
         let mut layers = std::mem::take(&mut self.layers);
         layers.clear();
+        // the nodes that culling must not skip (see `lift_path`)
+        let mut path = std::mem::take(&mut self.lift_path);
+        path.clear();
+        for &n in &self.lifted {
+            let mut cur = Some(n);
+            while let Some(p) = cur {
+                if !path.insert(p) {
+                    break;
+                }
+                cur = ctx.node(p).and_then(|x| x.parent);
+            }
+        }
+        self.lift_path = path;
         // (tree order, so that equal z-indexes keep it)
         for n in tree_order(ctx, self.lifted.iter().copied()) {
             let Some(l) = self.layout(n) else { continue };
@@ -5331,10 +5557,10 @@ impl FrameState {
                 None => None,
             };
             if pixels {
-                self.image_nodes.insert(id);
+                self.image_nodes_changed |= self.image_nodes.insert(id);
                 self.image_touched.push(id);
             } else if !self.image_nodes.is_empty() {
-                self.image_nodes.remove(&id);
+                self.image_nodes_changed |= self.image_nodes.remove(&id);
             }
             if let (Some(Graphic::Vector(v)), Some(set)) = (&image, &font_set) {
                 v.prepare_text(fonts, set);
@@ -5709,6 +5935,198 @@ impl FrameState {
         self.kept.len()
     }
 
+    /// True when nothing of the subtree of `id` can be seen in the window
+    /// (for a pass that works per frame: it can leave the subtree alone).
+    /// That is: a node at or above `id` is `display: none`, or `id` is
+    /// `visibility: hidden` and has no children (a child can be `visible`),
+    /// or all the subtree draws is outside the window or outside a box
+    /// above it that clips (a scroll container). The last test is the one
+    /// the display list culls with (`ink_of`, `outside`). Where the
+    /// display list does not cull, the answer is false: at and below a
+    /// transform, a layer (group opacity, an effect), a node drawn out of
+    /// tree order (`z-index`, fixed, sticky) or placed by a widget, and
+    /// everywhere when a 3D space is in the tree.
+    pub(crate) fn unseen(&mut self, ctx: &Context, scroll: &HashMap<NodeId, (f32, f32)>, id: NodeId) -> bool {
+        // (the tree changed since the last update: not known)
+        if !self.tree_fresh(ctx) {
+            return false;
+        }
+        self.ink_sync(ctx);
+        let mut ink = std::mem::take(&mut self.ink.get_mut().at);
+        let unseen = self.unseen_with(ctx, scroll, &mut ink, id);
+        self.ink.get_mut().at = ink;
+        unseen
+    }
+
+    fn unseen_with(&self, ctx: &Context, scroll: &HashMap<NodeId, (f32, f32)>, ink: &mut Vec<(u32, Bounds)>, id: NodeId) -> bool {
+        // the nodes above, from `id` up
+        let mut path: Vec<NodeId> = Vec::new();
+        let mut cur = ctx.node(id).and_then(|n| n.parent);
+        while let Some(p) = cur {
+            path.push(p);
+            cur = ctx.node(p).and_then(|n| n.parent);
+        }
+        if self.root.is_none() || path.last().copied().unwrap_or(id) != self.root.unwrap_or(NodeId::NULL) {
+            return true; // not in the tree that shows
+        }
+        let none = |n: NodeId| self.layout(n).is_some_and(|l| l.style.layout.display == L::Display::None);
+        if none(id) || path.iter().any(|&p| none(p)) {
+            return true;
+        }
+        // (a node that has no box yet, and is not below `display: none`: not known)
+        let Some(l) = self.layout(id) else { return false };
+        if path.iter().any(|&p| self.layout(p).is_none()) {
+            return false;
+        }
+        if l.style.text.hidden && ctx.node(id).is_none_or(|n| n.children.is_empty()) {
+            return true;
+        }
+        // where the display list does not cull (see `display_list`)
+        let moves = |n: NodeId, l: &NodeLayout| {
+            let ps = &l.style.paint;
+            ps.transform.is_some() || l.transform_animating || l.layout_animating || ps.opacity < 1.0 || ps.effects.is_some() || l.placing().is_some() || l.child_space().is_some() || self.lifted.contains(&n) || self.glides.offset(n).is_some()
+        };
+        // (the node itself is culled by its ink, which is `ALL` when it is drawn
+        // somewhere else than its box: `own_ink`)
+        if self.spaces || self.lift_path.contains(&id) {
+            return false;
+        }
+        let mut clip: Bounds = [0.0, 0.0, f32::from_bits(self.layout_key.1), f32::from_bits(self.layout_key.2)];
+        let mut off = (0.0f32, 0.0f32);
+        for &p in path.iter().rev() {
+            let Some(pl) = self.layout(p) else { return false };
+            if moves(p, pl) {
+                return false;
+            }
+            if pl.style.paint.clip {
+                let r = pl.rect;
+                clip = intersection(clip, [r.x - off.0, r.y - off.1, r.x + r.width - off.0, r.y + r.height - off.1]);
+                if let Some(s) = scroll.get(&p) {
+                    off = (off.0 + s.0, off.1 + s.1);
+                }
+            }
+        }
+        outside(self.ink_of(ctx, ink, id), off, clip)
+    }
+
+    /// Put the moving nodes to sleep that cannot be seen, and wake those
+    /// that can be seen again. A node asleep is not styled in every frame
+    /// (`mark_changes`), and it does not keep `is_animating` true. Its
+    /// clock runs on: the values come from the time alone, so the first
+    /// frame after it woke has the values of that time.
+    ///
+    /// A node sleeps only when its motion cannot bring it into view: no
+    /// transform, no layout property and no custom property moves (they
+    /// change where things are), or a node above it is `display: none`.
+    ///
+    /// `view_changed`: something moved on screen since the last call (a
+    /// layout, a scroll offset, the window size; a transform, a clip or a
+    /// `visibility` at or above a node asleep: `sleep_moved`). Without it, and without a node that began to move,
+    /// the call costs nothing. True: a node woke, update again now.
+    pub(crate) fn sleep_pass(&mut self, ctx: &Context, scroll: &HashMap<NodeId, (f32, f32)>, view_changed: bool) -> bool {
+        let started = self.animator.started();
+        if !view_changed && started == self.sleep_seen {
+            return false;
+        }
+        self.sleep_seen = started;
+        if self.asleep.is_empty() && self.animator.is_idle() {
+            return false;
+        }
+        self.ink_sync(ctx);
+        let mut ink = std::mem::take(&mut self.ink.get_mut().at);
+        let mut woke = false;
+        let mut asleep = std::mem::take(&mut self.asleep);
+        asleep.retain(|&id| {
+            if !self.animator.is_active(id) {
+                return false; // (it ended some other way, or the node is gone)
+            }
+            let sleeps = self.may_sleep(ctx, scroll, &mut ink, id);
+            woke |= !sleeps;
+            sleeps
+        });
+        let awake: Vec<NodeId> = self.animator.active().filter(|n| !asleep.contains(n)).collect();
+        for id in awake {
+            if self.may_sleep(ctx, scroll, &mut ink, id) {
+                asleep.insert(id);
+            }
+        }
+        self.asleep_above.clear();
+        for &id in &asleep {
+            let mut cur = Some(id);
+            while let Some(n) = cur {
+                if !self.asleep_above.insert(n) {
+                    break; // (the nodes above it are in the set)
+                }
+                cur = ctx.node(n).and_then(|x| x.parent);
+            }
+        }
+        self.asleep = asleep;
+        self.asleep_changes += 1;
+        self.ink.get_mut().at = ink;
+        if woke {
+            // (the next update styles the nodes that woke)
+            self.animating = true;
+        } else if self.animating && !self.asleep.is_empty() {
+            // a node that went to sleep does not keep the UI animating
+            self.animating = self.ran.iter().any(|n| !self.asleep.contains(n)) || self.code_moves.any_moving();
+        }
+        woke
+    }
+
+    /// See `sleep_pass`.
+    fn may_sleep(&self, ctx: &Context, scroll: &HashMap<NodeId, (f32, f32)>, ink: &mut Vec<(u32, Bounds)>, id: NodeId) -> bool {
+        if ctx.node(id).is_none() {
+            return false;
+        }
+        if let Some(l) = self.layout(id) {
+            let above_none = || {
+                let mut cur = ctx.node(id).and_then(|n| n.parent);
+                while let Some(p) = cur {
+                    if self.layout(p).is_none_or(|l| l.style.layout.display == L::Display::None) {
+                        return true;
+                    }
+                    cur = ctx.node(p).and_then(|n| n.parent);
+                }
+                false
+            };
+            if (l.transform_animating || l.layout_animating || self.var_movers.contains(&id)) && !above_none() {
+                return false;
+            }
+        }
+        self.unseen_with(ctx, scroll, ink, id)
+    }
+
+    /// Bring `awake` up to date (for `mark_changes`).
+    fn list_awake(&mut self) {
+        if self.asleep.is_empty() {
+            return;
+        }
+        let key = (self.animator.signature(), self.asleep_changes);
+        if key != self.awake_key {
+            self.awake_key = key;
+            self.awake.clear();
+            self.awake.extend(self.animator.active().filter(|n| !self.asleep.contains(n)));
+        }
+    }
+
+    /// (tests) `node` moves and sleeps: its style is the one of the last
+    /// time it was styled, not the one of now.
+    #[cfg(test)]
+    pub(crate) fn is_asleep(&self, node: NodeId) -> bool {
+        self.asleep.contains(&node)
+    }
+
+    /// A call of `sleep_pass` may have work without a change on screen:
+    /// a node began to move.
+    pub(crate) fn sleep_wanted(&self) -> bool {
+        self.animator.started() != self.sleep_seen
+    }
+
+    /// `sleep_pass` has nodes to look at when the view changes.
+    pub(crate) fn sleep_used(&self) -> bool {
+        !self.asleep.is_empty() || !self.animator.is_idle()
+    }
+
     /// What the subtree of `id` can draw, in layout coordinates
     /// (scrolling not applied): its boxes and its text. `ALL` when that is
     /// not known (a transform, a shadow, an effect inside). Kept in `ink`
@@ -5932,9 +6350,11 @@ impl FrameState {
             // The last field, `clip`: the clip around the node, in the
             // list's coordinates. A node whose subtree draws only outside
             // it is not visited (a long list in a scroll container costs
-            // what shows). Not with nodes drawn out of tree order, 3D,
-            // native widgets, or for a subtree's list.
-            let cull = self.paint_root.is_none() && !layered && !self.spaces && native.is_none();
+            // what shows). Not for a subtree's list. Nodes drawn out of
+            // tree order and the nodes above them are always visited
+            // (`lift_path`); inside a transform, a layer or a lifted node
+            // nothing is culled (the clip there is `ALL`).
+            let cull = self.paint_root.is_none();
             let view = if cull { [0.0, 0.0, f32::from_bits(self.layout_key.1), f32::from_bits(self.layout_key.2)] } else { ALL };
             let mut stack = vec![(root, 1.0f32, origin, first, true, NodeId::NULL, !keep, view)];
             while let Some((id, parent_opacity, mut off, leave, mut snapping, target, mut quiet, clip)) = stack.pop() {
@@ -5949,7 +6369,7 @@ impl FrameState {
                         p.starts.push(dl.cmds.len());
                     }
                 }
-                if leave == 0 && clip != ALL && outside(self.ink_of(ctx, &mut ink, id), off, clip) {
+                if leave == 0 && clip != ALL && !(layered && self.lift_path.contains(&id)) && outside(self.ink_of(ctx, &mut ink, id), off, clip) {
                     continue;
                 }
                 // A node entered in tree order: its kept piece, if it holds.

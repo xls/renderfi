@@ -48,6 +48,8 @@ mod script;
 #[cfg(feature = "store")]
 mod store;
 mod undo;
+#[cfg(test)]
+mod panic_tests;
 
 use generated::*;
 use renderfi::{Action, Atom, Row, Error, Input, Key, Kind, Length, Modifiers, NodeId, Op, PointerButton, Remote, TypeId, Ui, Value};
@@ -387,24 +389,40 @@ unsafe fn owner_ui<'a>(context: RfContext) -> Result<(&'a CContext, &'a mut Ui),
 /// A panic in the body is caught: the call returns RF_ERROR_INTERNAL and
 /// the text has the panic's message.
 ///
+/// Every exported function starts with `guard` or [`guard_or`], so that
+/// no panic crosses the C boundary (that ends the process). rf-gen checks
+/// it.
+///
 /// When the call returns, the objects whose destroy call had to wait for
 /// it are destroyed (defer.rs).
 fn guard(f: impl FnOnce() -> RfResult) -> RfResult {
     let _call = defer::Call::enter();
     let outer = ERROR_SET.with(|s| s.replace(false));
-    let result = match catch_unwind(AssertUnwindSafe(f)) {
-        Ok(r) => r,
-        Err(panic) => {
-            let why = panic.downcast_ref::<&str>().map(|s| s.to_string()).or_else(|| panic.downcast_ref::<String>().cloned()).unwrap_or_default();
-            fail(RF_ERROR_INTERNAL, format!("{}: {why}", describe(RF_ERROR_INTERNAL)))
-        }
-    };
+    let result = guard_or(RF_ERROR_INTERNAL, f);
     if result < 0 && !ERROR_SET.with(Cell::get) {
         fail(result, describe(result));
     }
     // (an outer call that failed before this one keeps its mark)
     ERROR_SET.with(|s| s.set(outer || result < 0));
     result
+}
+
+/// [`guard`] for a function that returns no result code: it gives
+/// `fallback` when the body panics, and the text has the panic's message.
+/// It keeps no rule of the error text besides that.
+fn guard_or<T>(fallback: T, f: impl FnOnce() -> T) -> T {
+    match catch_unwind(AssertUnwindSafe(|| {
+        #[cfg(test)]
+        panic_tests::maybe_panic();
+        f()
+    })) {
+        Ok(v) => v,
+        Err(panic) => {
+            let why = panic.downcast_ref::<&str>().copied().or_else(|| panic.downcast_ref::<String>().map(String::as_str)).unwrap_or("unknown panic");
+            fail(RF_ERROR_INTERNAL, format!("{}: {why}", describe(RF_ERROR_INTERNAL)));
+            fallback
+        }
+    }
 }
 
 unsafe fn ctx_ref<'a>(c: RfContext) -> Option<&'a CContext> {
@@ -649,7 +667,9 @@ fn after_update(c: &CContext, ui: &mut Ui) -> bool {
 
 #[unsafe(no_mangle)]
 pub extern "C" fn rfGetApiVersion() -> u32 {
-    RF_HEADER_VERSION
+    guard_or(0, || {
+        RF_HEADER_VERSION
+    })
 }
 
 /// Can a caller written for `version` use this library? The same major
@@ -782,12 +802,11 @@ pub unsafe extern "C" fn rfGetSchemaJson(_context: RfContext, pJson: *mut *const
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfIntern(context: RfContext, name: *const c_char, nameLength: usize) -> RfAtom {
-    let r = catch_unwind(AssertUnwindSafe(|| {
-        let c = unsafe { ctx_ref(context) }?;
-        let s = unsafe { str_arg(name, nameLength) }?;
-        Some(c.remote.intern(s).0)
-    }));
-    r.ok().flatten().unwrap_or(0)
+    guard_or(0, || {
+        let Some(c) = (unsafe { ctx_ref(context) }) else { return 0 };
+        let Some(s) = (unsafe { str_arg(name, nameLength) }) else { return 0 };
+        c.remote.intern(s).0
+    })
 }
 
 #[unsafe(no_mangle)]
@@ -820,8 +839,8 @@ pub unsafe extern "C" fn rfEnumerateTypes(context: RfContext, pCount: *mut u32, 
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfRegisterType(context: RfContext, pCreateInfo: *const RfTypeCreateInfo, pType: *mut RfTypeId) -> RfResult {
-    use renderfi::{Kind, PropDesc};
     guard(|| {
+        use renderfi::{Kind, PropDesc};
         let (c, ui) = match unsafe { owner_ui(context) } {
             Ok(v) => v,
             Err(r) => return r,
@@ -1257,17 +1276,19 @@ pub unsafe extern "C" fn rfRenderToImage(context: RfContext, pInfo: *const RfRen
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfGetLastError(_context: RfContext, pMessage: *mut *const c_char, pLength: *mut usize) -> RfResult {
-    if pMessage.is_null() || pLength.is_null() {
-        return crate::null_arg("pMessage or pLength");
-    }
-    LAST_ERROR.with(|e| {
-        let e = e.borrow();
-        unsafe {
-            *pMessage = e.as_ptr() as *const c_char;
-            *pLength = e.len();
+    guard_or(RF_ERROR_INTERNAL, || {
+        if pMessage.is_null() || pLength.is_null() {
+            return crate::null_arg("pMessage or pLength");
         }
-    });
-    RF_SUCCESS
+        LAST_ERROR.with(|e| {
+            let e = e.borrow();
+            unsafe {
+                *pMessage = e.as_ptr() as *const c_char;
+                *pLength = e.len();
+            }
+        });
+        RF_SUCCESS
+    })
 }
 
 #[unsafe(no_mangle)]
@@ -1488,15 +1509,17 @@ pub unsafe extern "C" fn rfGetDocument(context: RfContext, node: RfNode, pContai
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfSetAssetDirectory(context: RfContext, path: *const c_char, pathLength: usize) -> RfResult {
-    unsafe {
-        two_strings(context, (path, pathLength), (path, pathLength), |ui, p, _| {
-            if !std::path::Path::new(p).is_dir() {
-                return fail(RF_ERROR_IO, format!("rfSetAssetDirectory: '{p}' is not a folder"));
-            }
-            ui.set_assets_or_env(renderfi::DirAssets::new(p));
-            RF_SUCCESS
-        })
-    }
+    guard(|| {
+        unsafe {
+            two_strings(context, (path, pathLength), (path, pathLength), |ui, p, _| {
+                if !std::path::Path::new(p).is_dir() {
+                    return fail(RF_ERROR_IO, format!("rfSetAssetDirectory: '{p}' is not a folder"));
+                }
+                ui.set_assets_or_env(renderfi::DirAssets::new(p));
+                RF_SUCCESS
+            })
+        }
+    })
 }
 
 #[unsafe(no_mangle)]
@@ -1524,30 +1547,34 @@ pub unsafe extern "C" fn rfLoadMarkupFile(context: RfContext, path: *const c_cha
 #[cfg(feature = "components")]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfLoadComponents(context: RfContext, source: *const c_char, sourceLength: usize) -> RfResult {
-    unsafe {
-        two_strings(context, (source, sourceLength), (source, sourceLength), |ui, src, _| match ui.load_components(src) {
-            Ok(types) => {
-                types.into_iter().for_each(|t| owner::track_in(context, || owner::Reg::Type(t)));
-                RF_SUCCESS
-            }
-            Err(d) => fail_diags(&d),
-        })
-    }
+    guard(|| {
+        unsafe {
+            two_strings(context, (source, sourceLength), (source, sourceLength), |ui, src, _| match ui.load_components(src) {
+                Ok(types) => {
+                    types.into_iter().for_each(|t| owner::track_in(context, || owner::Reg::Type(t)));
+                    RF_SUCCESS
+                }
+                Err(d) => fail_diags(&d),
+            })
+        }
+    })
 }
 
 #[cfg(feature = "components")]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfLoadComponentsFile(context: RfContext, path: *const c_char, pathLength: usize) -> RfResult {
-    unsafe {
-        two_strings(context, (path, pathLength), (path, pathLength), |ui, p, _| match ui.load_components_file(p) {
-            Ok(types) => {
-                types.into_iter().for_each(|t| owner::track_in(context, || owner::Reg::Type(t)));
-                RF_SUCCESS
-            }
-            Err(d) if d.len() == 1 && d[0].message.ends_with("not found in the assets") => fail(RF_ERROR_IO, d[0].message.clone()),
-            Err(d) => fail_diags(&d),
-        })
-    }
+    guard(|| {
+        unsafe {
+            two_strings(context, (path, pathLength), (path, pathLength), |ui, p, _| match ui.load_components_file(p) {
+                Ok(types) => {
+                    types.into_iter().for_each(|t| owner::track_in(context, || owner::Reg::Type(t)));
+                    RF_SUCCESS
+                }
+                Err(d) if d.len() == 1 && d[0].message.ends_with("not found in the assets") => fail(RF_ERROR_IO, d[0].message.clone()),
+                Err(d) => fail_diags(&d),
+            })
+        }
+    })
 }
 
 #[cfg(feature = "components")]
@@ -1566,25 +1593,29 @@ pub unsafe extern "C" fn rfEnumerateComponents(context: RfContext, pCount: *mut 
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfSetStylesheetFile(context: RfContext, name: *const c_char, nameLength: usize, path: *const c_char, pathLength: usize) -> RfResult {
-    unsafe {
-        two_strings(context, (name, nameLength), (path, pathLength), |ui, n, p| match ui.set_stylesheet_file(n, p) {
-            Ok(()) => {
-                owner::track_in(context, || owner::Reg::Sheet(n.to_string()));
-                RF_SUCCESS
-            }
-            Err(e) => fail(RF_ERROR_IO, e),
-        })
-    }
+    guard(|| {
+        unsafe {
+            two_strings(context, (name, nameLength), (path, pathLength), |ui, n, p| match ui.set_stylesheet_file(n, p) {
+                Ok(()) => {
+                    owner::track_in(context, || owner::Reg::Sheet(n.to_string()));
+                    RF_SUCCESS
+                }
+                Err(e) => fail(RF_ERROR_IO, e),
+            })
+        }
+    })
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfLoadLanguageFile(context: RfContext, code: *const c_char, codeLength: usize, path: *const c_char, pathLength: usize) -> RfResult {
-    unsafe {
-        two_strings(context, (code, codeLength), (path, pathLength), |ui, c, p| match ui.load_language_file(c, p) {
-            Ok(()) => RF_SUCCESS,
-            Err(e) => fail(RF_ERROR_IO, e),
-        })
-    }
+    guard(|| {
+        unsafe {
+            two_strings(context, (code, codeLength), (path, pathLength), |ui, c, p| match ui.load_language_file(c, p) {
+                Ok(()) => RF_SUCCESS,
+                Err(e) => fail(RF_ERROR_IO, e),
+            })
+        }
+    })
 }
 
 #[unsafe(no_mangle)]
@@ -1647,45 +1678,53 @@ unsafe fn two_strings(context: RfContext, a: (*const c_char, usize), b: (*const 
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfSetStylesheet(context: RfContext, name: *const c_char, nameLength: usize, css: *const c_char, cssLength: usize) -> RfResult {
-    unsafe {
-        two_strings(context, (name, nameLength), (css, cssLength), |ui, n, c| match ui.set_stylesheet(n, c) {
-            Ok(()) => {
-                owner::track_in(context, || owner::Reg::Sheet(n.to_string()));
-                RF_SUCCESS
-            }
-            Err(d) => fail_diags(&d),
-        })
-    }
+    guard(|| {
+        unsafe {
+            two_strings(context, (name, nameLength), (css, cssLength), |ui, n, c| match ui.set_stylesheet(n, c) {
+                Ok(()) => {
+                    owner::track_in(context, || owner::Reg::Sheet(n.to_string()));
+                    RF_SUCCESS
+                }
+                Err(d) => fail_diags(&d),
+            })
+        }
+    })
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfSetLanguageText(context: RfContext, code: *const c_char, codeLength: usize, table: *const c_char, tableLength: usize) -> RfResult {
-    unsafe {
-        two_strings(context, (code, codeLength), (table, tableLength), |ui, c, t| {
-            ui.set_language_text(c, t);
-            RF_SUCCESS
-        })
-    }
+    guard(|| {
+        unsafe {
+            two_strings(context, (code, codeLength), (table, tableLength), |ui, c, t| {
+                ui.set_language_text(c, t);
+                RF_SUCCESS
+            })
+        }
+    })
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfUseLanguage(context: RfContext, code: *const c_char, codeLength: usize) -> RfResult {
-    unsafe {
-        two_strings(context, (code, codeLength), (code, codeLength), |ui, code, _| match ui.use_language(code) {
-            Ok(()) => RF_SUCCESS,
-            Err(why) => fail(RF_ERROR_INVALID_ARGUMENT, format!("rfUseLanguage: {why}")),
-        })
-    }
+    guard(|| {
+        unsafe {
+            two_strings(context, (code, codeLength), (code, codeLength), |ui, code, _| match ui.use_language(code) {
+                Ok(()) => RF_SUCCESS,
+                Err(why) => fail(RF_ERROR_INVALID_ARGUMENT, format!("rfUseLanguage: {why}")),
+            })
+        }
+    })
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfAddSvg(context: RfContext, name: *const c_char, nameLength: usize, source: *const c_char, sourceLength: usize) -> RfResult {
-    unsafe {
-        two_strings(context, (name, nameLength), (source, sourceLength), |ui, n, src| match ui.add_svg(n, src) {
-            Ok(()) => RF_SUCCESS,
-            Err(e) => fail(RF_ERROR_PARSE, format!("{}:{}: {}", e.line, e.col, e.message)),
-        })
-    }
+    guard(|| {
+        unsafe {
+            two_strings(context, (name, nameLength), (source, sourceLength), |ui, n, src| match ui.add_svg(n, src) {
+                Ok(()) => RF_SUCCESS,
+                Err(e) => fail(RF_ERROR_PARSE, format!("{}:{}: {}", e.line, e.col, e.message)),
+            })
+        }
+    })
 }
 
 #[unsafe(no_mangle)]
@@ -1742,12 +1781,16 @@ unsafe fn size_target(context: RfContext, name: *const c_char, name_length: usiz
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfCreateTarget(context: RfContext, name: *const c_char, nameLength: usize, width: u32, height: u32) -> RfResult {
-    unsafe { size_target(context, name, nameLength, width, height, false) }
+    guard(|| {
+        unsafe { size_target(context, name, nameLength, width, height, false) }
+    })
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfResizeTarget(context: RfContext, name: *const c_char, nameLength: usize, width: u32, height: u32) -> RfResult {
-    unsafe { size_target(context, name, nameLength, width, height, true) }
+    guard(|| {
+        unsafe { size_target(context, name, nameLength, width, height, true) }
+    })
 }
 
 #[unsafe(no_mangle)]
@@ -2070,28 +2113,34 @@ unsafe fn dump(context: RfContext, pText: *mut *const c_char, pLength: *mut usiz
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfDumpTree(context: RfContext, pText: *mut *const c_char, pLength: *mut usize) -> RfResult {
-    unsafe { dump(context, pText, pLength, Ui::dump_tree) }
+    guard(|| {
+        unsafe { dump(context, pText, pLength, Ui::dump_tree) }
+    })
 }
 
 #[cfg(feature = "accessibility")]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfDumpAccessibility(context: RfContext, pText: *mut *const c_char, pLength: *mut usize) -> RfResult {
-    unsafe { dump(context, pText, pLength, Ui::dump_accessibility) }
+    guard(|| {
+        unsafe { dump(context, pText, pLength, Ui::dump_accessibility) }
+    })
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfDumpRegions(context: RfContext, node: RfNode, pText: *mut *const c_char, pLength: *mut usize) -> RfResult {
-    let mut found = false;
-    let r = unsafe {
-        dump(context, pText, pLength, |ui| match ui.regions(NodeId(node)) {
-            Some(parts) => {
-                found = true;
-                renderfi::regions::regions_text(&parts)
-            }
-            None => String::new(),
-        })
-    };
-    if r == RF_SUCCESS && !found { RF_EMPTY } else { r }
+    guard(|| {
+        let mut found = false;
+        let r = unsafe {
+            dump(context, pText, pLength, |ui| match ui.regions(NodeId(node)) {
+                Some(parts) => {
+                    found = true;
+                    renderfi::regions::regions_text(&parts)
+                }
+                None => String::new(),
+            })
+        };
+        if r == RF_SUCCESS && !found { RF_EMPTY } else { r }
+    })
 }
 
 #[unsafe(no_mangle)]
@@ -2172,21 +2221,23 @@ fn mode_from_c(mode: RfMode) -> Option<renderfi::Mode> {
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfSetSubpixelOrder(context: RfContext, order: RfSubpixelOrder) -> RfResult {
-    use renderfi::SubpixelOrder;
-    let order = match order {
-        RF_SUBPIXEL_ORDER_UNKNOWN | RF_SUBPIXEL_ORDER_NONE => None,
-        RF_SUBPIXEL_ORDER_RGB => Some(SubpixelOrder::Rgb),
-        RF_SUBPIXEL_ORDER_BGR => Some(SubpixelOrder::Bgr),
-        RF_SUBPIXEL_ORDER_VERTICAL_RGB => Some(SubpixelOrder::VRgb),
-        RF_SUBPIXEL_ORDER_VERTICAL_BGR => Some(SubpixelOrder::VBgr),
-        _ => return RF_ERROR_INVALID_ARGUMENT,
-    };
-    guard(|| match unsafe { owner_ui(context) } {
-        Ok((_, ui)) => {
-            ui.set_subpixel_order(order);
-            RF_SUCCESS
-        }
-        Err(r) => r,
+    guard(|| {
+        use renderfi::SubpixelOrder;
+        let order = match order {
+            RF_SUBPIXEL_ORDER_UNKNOWN | RF_SUBPIXEL_ORDER_NONE => None,
+            RF_SUBPIXEL_ORDER_RGB => Some(SubpixelOrder::Rgb),
+            RF_SUBPIXEL_ORDER_BGR => Some(SubpixelOrder::Bgr),
+            RF_SUBPIXEL_ORDER_VERTICAL_RGB => Some(SubpixelOrder::VRgb),
+            RF_SUBPIXEL_ORDER_VERTICAL_BGR => Some(SubpixelOrder::VBgr),
+            _ => return RF_ERROR_INVALID_ARGUMENT,
+        };
+        guard(|| match unsafe { owner_ui(context) } {
+            Ok((_, ui)) => {
+                ui.set_subpixel_order(order);
+                RF_SUCCESS
+            }
+            Err(r) => r,
+        })
     })
 }
 
@@ -2380,40 +2431,46 @@ fn with_trace<R>(f: impl FnOnce(&mut rf_trace::Collector) -> R) -> Option<R> {
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfTraceSetEnabled(enabled: u32) {
-    let _ = catch_unwind(|| {
+    guard_or((), || {
         rf_trace::set_enabled(enabled != 0);
         if enabled != 0 {
             TRACE.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(|| rf_trace::Collector::new(TRACE_SECONDS));
         }
-    });
+    })
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfTraceName(name: *const c_char, nameLength: usize) -> u32 {
-    catch_unwind(AssertUnwindSafe(|| unsafe { str_arg(name, nameLength) }.map_or(0, rf_trace::intern))).unwrap_or(0)
+    guard_or(0, || unsafe { str_arg(name, nameLength) }.map_or(0, rf_trace::intern))
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfTraceBegin(name: u32) {
-    rf_trace::begin(name);
+    guard_or((), || {
+        rf_trace::begin(name);
+    })
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfTraceEnd() {
-    rf_trace::end();
+    guard_or((), || {
+        rf_trace::end();
+    })
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfTraceCounter(name: u32, value: f64) {
-    rf_trace::counter_id(name, value);
+    guard_or((), || {
+        rf_trace::counter_id(name, value);
+    })
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfTraceFrameMark() {
-    let _ = catch_unwind(|| {
+    guard_or((), || {
         rf_trace::frame_mark();
         with_trace(|c| c.collect());
-    });
+    })
 }
 
 #[unsafe(no_mangle)]
@@ -2436,8 +2493,10 @@ pub unsafe extern "C" fn rfTraceSave(path: *const c_char, pathLength: usize) -> 
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfGetProcAddress(name: *const c_char, nameLength: usize) -> RfVoidFunction {
-    let name = unsafe { str_arg(name, nameLength) }?;
-    PROC_TABLE.binary_search_by_key(&name, |(n, _)| n).ok().and_then(|i| PROC_TABLE[i].1)
+    guard_or(None, || {
+        let name = unsafe { str_arg(name, nameLength) }?;
+        PROC_TABLE.binary_search_by_key(&name, |(n, _)| n).ok().and_then(|i| PROC_TABLE[i].1)
+    })
 }
 
 /// The parts of this build (see RfFeatureFlags): the library's own

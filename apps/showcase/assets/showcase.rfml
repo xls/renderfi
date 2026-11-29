@@ -124,10 +124,10 @@
       <box id="code">
         <tabs id="code-tabs" active="0">
           <tab title="CSS">
-            <code-editor id="css-editor" language="css" on-change="edit.css"/>
+            <code-editor id="css-editor" language="css" on-change="edit.css" on-request="edit.css"/>
           </tab>
           <tab title="Markup">
-            <code-editor id="markup-editor" language="rfml" on-change="edit.markup"/>
+            <code-editor id="markup-editor" language="rfml" on-change="edit.markup" on-request="edit.markup"/>
           </tab>
         </tabs>
         <box id="status" role="status">

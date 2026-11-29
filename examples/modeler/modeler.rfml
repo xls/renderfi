@@ -229,7 +229,7 @@
             <text class="frame-total" text-key="anim.frame.total" text-args="total=250">/ 250</text>
             <box class="spacer"/>
           </box>
-          <!-- The timeline (rf-timeline): the app fills it with TimelineView::new. -->
+          <!-- The timeline (apps/modeler/crates/timeline): the app fills it with TimelineView::new. -->
           <timeline id="timeline"/>
         </dock-panel>
       </dock-area>

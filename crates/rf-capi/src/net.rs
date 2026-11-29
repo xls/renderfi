@@ -582,29 +582,33 @@ fn on_fetch(context: RfContext, fetch: RfFetch, f: impl FnOnce(&mut CFetch) -> R
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfFetchGetState(context: RfContext, fetch: RfFetch, pState: *mut RfFetchEvent) -> RfResult {
-    on_fetch(context, fetch, |f| match unsafe { pState.as_mut() } {
-        Some(out) => {
-            *out = fetch_event(&f.state);
-            RF_SUCCESS
-        }
-        None => RF_ERROR_INVALID_ARGUMENT,
+    guard(|| {
+        on_fetch(context, fetch, |f| match unsafe { pState.as_mut() } {
+            Some(out) => {
+                *out = fetch_event(&f.state);
+                RF_SUCCESS
+            }
+            None => RF_ERROR_INVALID_ARGUMENT,
+        })
     })
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfFetchGetHeader(context: RfContext, fetch: RfFetch, name: *const c_char, nameLength: usize, pValue: *mut *const c_char, pValueLength: *mut usize) -> RfResult {
-    let Some(name) = (unsafe { str_arg(name, nameLength) }) else { return RF_ERROR_INVALID_ARGUMENT };
-    on_fetch(context, fetch, |f| {
-        if pValue.is_null() || pValueLength.is_null() {
-            return RF_ERROR_INVALID_ARGUMENT;
-        }
-        let Some(v) = f.response.as_ref().and_then(|r| r.header(name)) else { return RF_EMPTY };
-        f.header = v.to_string();
-        unsafe {
-            *pValue = f.header.as_ptr() as *const c_char;
-            *pValueLength = f.header.len();
-        }
-        RF_SUCCESS
+    guard(|| {
+        let Some(name) = (unsafe { str_arg(name, nameLength) }) else { return RF_ERROR_INVALID_ARGUMENT };
+        on_fetch(context, fetch, |f| {
+            if pValue.is_null() || pValueLength.is_null() {
+                return RF_ERROR_INVALID_ARGUMENT;
+            }
+            let Some(v) = f.response.as_ref().and_then(|r| r.header(name)) else { return RF_EMPTY };
+            f.header = v.to_string();
+            unsafe {
+                *pValue = f.header.as_ptr() as *const c_char;
+                *pValueLength = f.header.len();
+            }
+            RF_SUCCESS
+        })
     })
 }
 
@@ -621,31 +625,37 @@ fn give_bytes(bytes: &[u8], pp: *mut *const u8, n: *mut usize) -> RfResult {
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfFetchGetBody(context: RfContext, fetch: RfFetch, ppData: *mut *const u8, pSize: *mut usize) -> RfResult {
-    on_fetch(context, fetch, |f| {
-        let body: &[u8] = match &f.response {
-            Some(r) if f.done && !f.streaming => &r.body,
-            _ => &[],
-        };
-        give_bytes(body, ppData, pSize)
+    guard(|| {
+        on_fetch(context, fetch, |f| {
+            let body: &[u8] = match &f.response {
+                Some(r) if f.done && !f.streaming => &r.body,
+                _ => &[],
+            };
+            give_bytes(body, ppData, pSize)
+        })
     })
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfFetchGetData(context: RfContext, fetch: RfFetch, ppData: *mut *const u8, pSize: *mut usize) -> RfResult {
-    on_fetch(context, fetch, |f| {
-        if f.callback.is_some() {
-            return give_bytes(&f.data, ppData, pSize);
-        }
-        f.data_out = std::mem::take(&mut f.data);
-        give_bytes(&f.data_out, ppData, pSize)
+    guard(|| {
+        on_fetch(context, fetch, |f| {
+            if f.callback.is_some() {
+                return give_bytes(&f.data, ppData, pSize);
+            }
+            f.data_out = std::mem::take(&mut f.data);
+            give_bytes(&f.data_out, ppData, pSize)
+        })
     })
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfFetchCancel(context: RfContext, fetch: RfFetch) -> RfResult {
-    on_fetch(context, fetch, |f| {
-        f.fetch.abort();
-        RF_SUCCESS
+    guard(|| {
+        on_fetch(context, fetch, |f| {
+            f.fetch.abort();
+            RF_SUCCESS
+        })
     })
 }
 
@@ -760,36 +770,42 @@ fn on_socket(context: RfContext, socket: RfSocket, f: impl FnOnce(&mut CSocket) 
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfSocketNextEvent(context: RfContext, socket: RfSocket, pEvent: *mut RfSocketEvent) -> RfResult {
-    on_socket(context, socket, |s| {
-        let Some(out) = (unsafe { pEvent.as_mut() }) else { return RF_ERROR_INVALID_ARGUMENT };
-        let Some(e) = s.queue.pop_front() else { return RF_EMPTY };
-        s.current = e;
-        *out = socket_event(&s.current);
-        RF_SUCCESS
+    guard(|| {
+        on_socket(context, socket, |s| {
+            let Some(out) = (unsafe { pEvent.as_mut() }) else { return RF_ERROR_INVALID_ARGUMENT };
+            let Some(e) = s.queue.pop_front() else { return RF_EMPTY };
+            s.current = e;
+            *out = socket_event(&s.current);
+            RF_SUCCESS
+        })
     })
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfSocketGetData(context: RfContext, socket: RfSocket, ppData: *mut *const u8, pSize: *mut usize) -> RfResult {
-    on_socket(context, socket, |s| give_bytes(&s.current.data, ppData, pSize))
+    guard(|| {
+        on_socket(context, socket, |s| give_bytes(&s.current.data, ppData, pSize))
+    })
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfSocketGetState(context: RfContext, socket: RfSocket, pState: *mut RfSocketState) -> RfResult {
-    on_socket(context, socket, |s| {
-        let Some(out) = (unsafe { pState.as_mut() }) else { return RF_ERROR_INVALID_ARGUMENT };
-        *out = match &s.sock {
-            Sock::Ws(ws) => match ws.state() {
-                WsState::Connecting => RF_SOCKET_CONNECTING,
-                WsState::Open => RF_SOCKET_OPEN,
-                WsState::Closing => RF_SOCKET_CLOSING,
-                WsState::Closed => RF_SOCKET_CLOSED,
-            },
-            Sock::Sse(es) if es.is_closed() => RF_SOCKET_CLOSED,
-            Sock::Sse(es) if es.is_open() => RF_SOCKET_OPEN,
-            Sock::Sse(_) => RF_SOCKET_CONNECTING,
-        };
-        RF_SUCCESS
+    guard(|| {
+        on_socket(context, socket, |s| {
+            let Some(out) = (unsafe { pState.as_mut() }) else { return RF_ERROR_INVALID_ARGUMENT };
+            *out = match &s.sock {
+                Sock::Ws(ws) => match ws.state() {
+                    WsState::Connecting => RF_SOCKET_CONNECTING,
+                    WsState::Open => RF_SOCKET_OPEN,
+                    WsState::Closing => RF_SOCKET_CLOSING,
+                    WsState::Closed => RF_SOCKET_CLOSED,
+                },
+                Sock::Sse(es) if es.is_closed() => RF_SOCKET_CLOSED,
+                Sock::Sse(es) if es.is_open() => RF_SOCKET_OPEN,
+                Sock::Sse(_) => RF_SOCKET_CONNECTING,
+            };
+            RF_SUCCESS
+        })
     })
 }
 
@@ -804,38 +820,44 @@ fn sent(r: Result<(), Error>) -> RfResult {
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfSocketSend(context: RfContext, socket: RfSocket, pData: *const u8, dataLength: usize, binary: RfBool32) -> RfResult {
-    let data = unsafe { slice(pData, dataLength) };
-    on_socket(context, socket, |s| match &s.sock {
-        Sock::Ws(ws) if binary != 0 => sent(ws.send_binary(data)),
-        Sock::Ws(ws) => match std::str::from_utf8(data) {
-            Ok(t) => sent(ws.send_text(t)),
-            Err(_) => fail(RF_ERROR_INVALID_ARGUMENT, "rfSocketSend: the text is not UTF-8"),
-        },
-        Sock::Sse(_) => fail(RF_ERROR_INVALID_ARGUMENT, "rfSocketSend: an event source cannot send"),
+    guard(|| {
+        let data = unsafe { slice(pData, dataLength) };
+        on_socket(context, socket, |s| match &s.sock {
+            Sock::Ws(ws) if binary != 0 => sent(ws.send_binary(data)),
+            Sock::Ws(ws) => match std::str::from_utf8(data) {
+                Ok(t) => sent(ws.send_text(t)),
+                Err(_) => fail(RF_ERROR_INVALID_ARGUMENT, "rfSocketSend: the text is not UTF-8"),
+            },
+            Sock::Sse(_) => fail(RF_ERROR_INVALID_ARGUMENT, "rfSocketSend: an event source cannot send"),
+        })
     })
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfSocketPing(context: RfContext, socket: RfSocket, pData: *const u8, dataLength: usize) -> RfResult {
-    let data = unsafe { slice(pData, dataLength) };
-    on_socket(context, socket, |s| match &s.sock {
-        Sock::Ws(ws) => sent(ws.ping(data)),
-        Sock::Sse(_) => fail(RF_ERROR_INVALID_ARGUMENT, "rfSocketPing: an event source has no pings"),
+    guard(|| {
+        let data = unsafe { slice(pData, dataLength) };
+        on_socket(context, socket, |s| match &s.sock {
+            Sock::Ws(ws) => sent(ws.ping(data)),
+            Sock::Sse(_) => fail(RF_ERROR_INVALID_ARGUMENT, "rfSocketPing: an event source has no pings"),
+        })
     })
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfSocketClose(context: RfContext, socket: RfSocket, code: u32, reason: *const c_char, reasonLength: usize) -> RfResult {
-    let Some(reason) = (unsafe { str_arg(reason, reasonLength) }) else { return RF_ERROR_INVALID_ARGUMENT };
-    on_socket(context, socket, |s| match &s.sock {
-        Sock::Ws(ws) => match u16::try_from(code).map_err(|_| Error::InvalidRequest(format!("close code {code}"))).and_then(|c| ws.close(c, reason)) {
-            Ok(()) => RF_SUCCESS,
-            Err(e) => fail(RF_ERROR_INVALID_ARGUMENT, e.to_string()),
-        },
-        Sock::Sse(es) => {
-            es.close();
-            RF_SUCCESS
-        }
+    guard(|| {
+        let Some(reason) = (unsafe { str_arg(reason, reasonLength) }) else { return RF_ERROR_INVALID_ARGUMENT };
+        on_socket(context, socket, |s| match &s.sock {
+            Sock::Ws(ws) => match u16::try_from(code).map_err(|_| Error::InvalidRequest(format!("close code {code}"))).and_then(|c| ws.close(c, reason)) {
+                Ok(()) => RF_SUCCESS,
+                Err(e) => fail(RF_ERROR_INVALID_ARGUMENT, e.to_string()),
+            },
+            Sock::Sse(es) => {
+                es.close();
+                RF_SUCCESS
+            }
+        })
     })
 }
 
@@ -879,8 +901,8 @@ fn storage_result(r: Result<(), Error>) -> RfResult {
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfStorageOpen(context: RfContext, appName: *const c_char, appNameLength: usize) -> RfResult {
-    let Some(app) = (unsafe { str_arg(appName, appNameLength) }) else { return RF_ERROR_INVALID_ARGUMENT };
     guard(|| {
+        let Some(app) = (unsafe { str_arg(appName, appNameLength) }) else { return RF_ERROR_INVALID_ARGUMENT };
         if let Err(r) = unsafe { owner_ui(context) } {
             return r;
         }
@@ -910,50 +932,62 @@ fn give_text(keep: &mut String, t: String, p: *mut *const c_char, n: *mut usize)
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfStorageGetItem(context: RfContext, key: *const c_char, keyLength: usize, pValue: *mut *const c_char, pValueLength: *mut usize) -> RfResult {
-    let Some(key) = (unsafe { str_arg(key, keyLength) }) else { return RF_ERROR_INVALID_ARGUMENT };
-    on_storage(context, |s, keep, _| match s.get_item(key) {
-        Some(v) => give_text(keep, v, pValue, pValueLength),
-        None => RF_EMPTY,
+    guard(|| {
+        let Some(key) = (unsafe { str_arg(key, keyLength) }) else { return RF_ERROR_INVALID_ARGUMENT };
+        on_storage(context, |s, keep, _| match s.get_item(key) {
+            Some(v) => give_text(keep, v, pValue, pValueLength),
+            None => RF_EMPTY,
+        })
     })
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfStorageSetItem(context: RfContext, key: *const c_char, keyLength: usize, value: *const c_char, valueLength: usize) -> RfResult {
-    let (Some(key), Some(value)) = (unsafe { str_arg(key, keyLength) }, unsafe { str_arg(value, valueLength) }) else { return RF_ERROR_INVALID_ARGUMENT };
-    on_storage(context, |s, _, _| storage_result(s.set_item(key, value)))
+    guard(|| {
+        let (Some(key), Some(value)) = (unsafe { str_arg(key, keyLength) }, unsafe { str_arg(value, valueLength) }) else { return RF_ERROR_INVALID_ARGUMENT };
+        on_storage(context, |s, _, _| storage_result(s.set_item(key, value)))
+    })
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfStorageRemoveItem(context: RfContext, key: *const c_char, keyLength: usize) -> RfResult {
-    let Some(key) = (unsafe { str_arg(key, keyLength) }) else { return RF_ERROR_INVALID_ARGUMENT };
-    on_storage(context, |s, _, _| {
-        if s.get_item(key).is_none() {
-            return RF_EMPTY;
-        }
-        storage_result(s.remove_item(key))
+    guard(|| {
+        let Some(key) = (unsafe { str_arg(key, keyLength) }) else { return RF_ERROR_INVALID_ARGUMENT };
+        on_storage(context, |s, _, _| {
+            if s.get_item(key).is_none() {
+                return RF_EMPTY;
+            }
+            storage_result(s.remove_item(key))
+        })
     })
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfStorageClear(context: RfContext) -> RfResult {
-    on_storage(context, |s, _, _| storage_result(s.clear()))
+    guard(|| {
+        on_storage(context, |s, _, _| storage_result(s.clear()))
+    })
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfStorageGetKey(context: RfContext, index: u32, pKey: *mut *const c_char, pKeyLength: *mut usize) -> RfResult {
-    on_storage(context, |s, _, keep| match s.key(index as usize) {
-        Some(k) => give_text(keep, k, pKey, pKeyLength),
-        None => RF_EMPTY,
+    guard(|| {
+        on_storage(context, |s, _, keep| match s.key(index as usize) {
+            Some(k) => give_text(keep, k, pKey, pKeyLength),
+            None => RF_EMPTY,
+        })
     })
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfStorageGetCount(context: RfContext, pCount: *mut u32) -> RfResult {
-    on_storage(context, |s, _, _| match unsafe { pCount.as_mut() } {
-        Some(n) => {
-            *n = s.len() as u32;
-            RF_SUCCESS
-        }
-        None => RF_ERROR_INVALID_ARGUMENT,
+    guard(|| {
+        on_storage(context, |s, _, _| match unsafe { pCount.as_mut() } {
+            Some(n) => {
+                *n = s.len() as u32;
+                RF_SUCCESS
+            }
+            None => RF_ERROR_INVALID_ARGUMENT,
+        })
     })
 }

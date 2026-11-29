@@ -83,8 +83,6 @@ rf-http = { path = "../rf-http" }
 [dev-dependencies]
 # The modeler (tests, examples) uses the dock widget.
 rf-widgets = { path = "../rf-widgets" }
-# The modeler's timeline panel.
-rf-timeline = { path = "../rf-timeline" }
 # The guide checks the chart and markdown snippets.
 rf-charts = { path = "../rf-charts" }
 rf-markdown = { path = "../rf-markdown" }
@@ -96,6 +94,8 @@ rf-math = { path = "../rf-math" }
 rf-syntax = { path = "../rf-syntax" }
 # ... and its language server section uses rf-lsp.
 rf-lsp = { path = "../rf-lsp" }
+# ... and its completion section uses rf-complete.
+rf-complete = { path = "../rf-complete", features = ["editor"] }
 # The guide examples: a window (guide_hello, guide_app).
 rf-platform = { path = "../rf-platform" }
 rf-app = { path = "../rf-app" }

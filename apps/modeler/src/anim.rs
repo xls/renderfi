@@ -1,4 +1,4 @@
-//! Object transforms in the timeline (rf-timeline): keyframes and playback.
+//! Object transforms in the timeline (crates/timeline): keyframes and playback.
 //!
 //! Every object of the scene has a layer in the timeline with three
 //! properties: Location, Rotation (degrees, x y z) and Scale. K in a 3D
@@ -13,8 +13,8 @@
 use crate::doc::Doc;
 use mesh::{ObjectId, Quat, Vec3};
 use renderfi::Ui;
-use rf_timeline::edit::Target;
-use rf_timeline::{Edit, LayerKind, Property, Timeline, TimelineView, Track};
+use timeline::edit::Target;
+use timeline::{Edit, LayerKind, Property, Timeline, TimelineView, Track};
 use rf_widgets::Widgets;
 
 /// The properties of an object's layer, in this order.

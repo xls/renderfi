@@ -1,0 +1,21 @@
+[package]
+name = "rf-complete"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Code completion, hover text, color values and image previews for RFML markup and CSS, read from the live type registry of a renderfi UI. For the code editor widget and for language servers."
+
+[features]
+# The glue for the `code-editor` widget of rf-widgets (`Assist`). Without
+# it the crate is the provider only: text in, lists out.
+editor = ["dep:rf-widgets"]
+
+[dependencies]
+renderfi = { path = "../renderfi", default-features = false }
+rf-markup = { path = "../rf-markup" }
+rf-widgets = { path = "../rf-widgets", default-features = false, features = ["code-editor", "pickers"], optional = true }
+
+[dev-dependencies]
+renderfi = { path = "../renderfi" }
+rf-widgets = { path = "../rf-widgets" }
+rf-testkit = { path = "../rf-testkit" }

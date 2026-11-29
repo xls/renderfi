@@ -1,7 +1,7 @@
 //! Small helpers shared by all widgets: walking the tree, registering
 //! types, adding parts, copying text properties and reading screen
 //! positions. They use only the public renderfi API, so widget crates
-//! outside this one (like rf-timeline) use them too.
+//! outside this one (like the modeler app's timeline) use them too.
 
 use renderfi::{Atom, Context, Error, Kind, NodeId, PropDesc, Rect, TypeId, Ui, Value, atoms};
 

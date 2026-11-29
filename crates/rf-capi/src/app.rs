@@ -461,8 +461,8 @@ pub unsafe extern "C" fn rfEnableWidgets(context: RfContext) -> RfResult {
 #[cfg(feature = "tools")]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfInstallTools(context: RfContext, pInfo: *const RfToolsInfo) -> RfResult {
-    use rf_app::tools::{Protocol, Tools};
     guard(|| {
+        use rf_app::tools::{Protocol, Tools};
         let (_, ui) = match unsafe { crate::owner_ui(context) } {
             Ok(v) => v,
             Err(r) => return r,
@@ -517,8 +517,8 @@ fn skin_result(what: &str, r: Result<(), Vec<renderfi::Diagnostic>>) -> RfResult
 #[cfg(feature = "widgets")]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfSetSkin(context: RfContext, skin: RfSkin) -> RfResult {
-    use rf_widgets::skin::Skin;
     guard(|| {
+        use rf_widgets::skin::Skin;
         let ui = match unsafe { widgets_ui(context, "rfSetSkin") } {
             Ok(v) => v,
             Err(r) => return r,
@@ -551,8 +551,8 @@ pub unsafe extern "C" fn rfSetSkinCss(context: RfContext, css: *const c_char, cs
 #[cfg(feature = "widgets")]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfSetSkinScheme(context: RfContext, scheme: RfSkinScheme) -> RfResult {
-    use rf_widgets::skin::Scheme;
     guard(|| {
+        use rf_widgets::skin::Scheme;
         let ui = match unsafe { widgets_ui(context, "rfSetSkinScheme") } {
             Ok(v) => v,
             Err(r) => return r,
@@ -724,94 +724,112 @@ pub unsafe extern "C" fn rfDestroyWindow(window: RfWindow) {
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfGetWindowState(window: RfWindow, pState: *mut RfWindowState) -> RfResult {
-    let Some(out) = (unsafe { pState.as_mut() }) else { return crate::null_arg("pState") };
-    with_window(window, |aw, _| {
-        let (width, height, scale) = aw.window.size();
-        let pos = aw.window.position();
-        *out = RfWindowState {
-            sType: RF_STRUCTURE_TYPE_WINDOW_STATE,
-            pNext: std::ptr::null(),
-            width,
-            height,
-            scale,
-            x: pos.map_or(0, |p| p.0),
-            y: pos.map_or(0, |p| p.1),
-            hasPosition: pos.is_some() as RfBool32,
-            visible: aw.window.is_visible() as RfBool32,
-            focused: aw.focused as RfBool32,
-            fullscreen: aw.window.is_fullscreen() as RfBool32,
-            gpu: aw.renderer.is_gpu() as RfBool32,
-            transparent: aw.window.is_transparent() as RfBool32,
-            material: aw.window.material() as RfWindowMaterial,
-        };
-        RF_SUCCESS
+    guard(|| {
+        let Some(out) = (unsafe { pState.as_mut() }) else { return crate::null_arg("pState") };
+        with_window(window, |aw, _| {
+            let (width, height, scale) = aw.window.size();
+            let pos = aw.window.position();
+            *out = RfWindowState {
+                sType: RF_STRUCTURE_TYPE_WINDOW_STATE,
+                pNext: std::ptr::null(),
+                width,
+                height,
+                scale,
+                x: pos.map_or(0, |p| p.0),
+                y: pos.map_or(0, |p| p.1),
+                hasPosition: pos.is_some() as RfBool32,
+                visible: aw.window.is_visible() as RfBool32,
+                focused: aw.focused as RfBool32,
+                fullscreen: aw.window.is_fullscreen() as RfBool32,
+                gpu: aw.renderer.is_gpu() as RfBool32,
+                transparent: aw.window.is_transparent() as RfBool32,
+                material: aw.window.material() as RfWindowMaterial,
+            };
+            RF_SUCCESS
+        })
     })
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfSetWindowTitle(window: RfWindow, title: *const c_char, titleLength: usize) -> RfResult {
-    let Some(title) = text_of(title, titleLength) else { return crate::bad_text("title") };
-    with_window(window, |aw, _| {
-        aw.window.set_title(&title);
-        aw.title = title; // what screen readers say
-        RF_SUCCESS
+    guard(|| {
+        let Some(title) = text_of(title, titleLength) else { return crate::bad_text("title") };
+        with_window(window, |aw, _| {
+            aw.window.set_title(&title);
+            aw.title = title; // what screen readers say
+            RF_SUCCESS
+        })
     })
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfSetWindowSize(window: RfWindow, width: u32, height: u32) -> RfResult {
-    with_window(window, |aw, _| {
-        aw.window.set_size(width, height);
-        RF_SUCCESS
+    guard(|| {
+        with_window(window, |aw, _| {
+            aw.window.set_size(width, height);
+            RF_SUCCESS
+        })
     })
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfSetWindowMinSize(window: RfWindow, width: u32, height: u32) -> RfResult {
-    with_window(window, |aw, _| {
-        aw.window.set_min_size((width > 0 || height > 0).then_some((width, height)));
-        RF_SUCCESS
+    guard(|| {
+        with_window(window, |aw, _| {
+            aw.window.set_min_size((width > 0 || height > 0).then_some((width, height)));
+            RF_SUCCESS
+        })
     })
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfSetWindowPosition(window: RfWindow, x: i32, y: i32) -> RfResult {
-    with_window(window, |aw, _| {
-        aw.window.set_position(x, y);
-        RF_SUCCESS
+    guard(|| {
+        with_window(window, |aw, _| {
+            aw.window.set_position(x, y);
+            RF_SUCCESS
+        })
     })
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfSetWindowVisible(window: RfWindow, visible: RfBool32) -> RfResult {
-    with_window(window, |aw, _| {
-        aw.window.set_visible(visible != 0);
-        RF_SUCCESS
+    guard(|| {
+        with_window(window, |aw, _| {
+            aw.window.set_visible(visible != 0);
+            RF_SUCCESS
+        })
     })
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfFocusWindow(window: RfWindow) -> RfResult {
-    with_window(window, |aw, _| {
-        aw.window.focus();
-        RF_SUCCESS
+    guard(|| {
+        with_window(window, |aw, _| {
+            aw.window.focus();
+            RF_SUCCESS
+        })
     })
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfSetWindowFullscreen(window: RfWindow, fullscreen: RfBool32) -> RfResult {
-    with_window(window, |aw, _| {
-        aw.window.set_fullscreen(fullscreen != 0);
-        RF_SUCCESS
+    guard(|| {
+        with_window(window, |aw, _| {
+            aw.window.set_fullscreen(fullscreen != 0);
+            RF_SUCCESS
+        })
     })
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfSetWindowMaterial(window: RfWindow, material: RfWindowMaterial) -> RfResult {
-    let Some(material) = material_of(material) else { return RF_ERROR_INVALID_ARGUMENT };
-    with_window(window, |aw, _| {
-        aw.window.set_material(material);
-        RF_SUCCESS
+    guard(|| {
+        let Some(material) = material_of(material) else { return RF_ERROR_INVALID_ARGUMENT };
+        with_window(window, |aw, _| {
+            aw.window.set_material(material);
+            RF_SUCCESS
+        })
     })
 }
 
@@ -819,19 +837,23 @@ pub unsafe extern "C" fn rfSetWindowMaterial(window: RfWindow, material: RfWindo
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfSetClipboardText(window: RfWindow, text: *const c_char, textLength: usize) -> RfResult {
-    let Some(text) = text_of(text, textLength) else { return crate::bad_text("text") };
-    with_window(window, |aw, _| {
-        aw.window.set_clipboard(&text);
-        RF_SUCCESS
+    guard(|| {
+        let Some(text) = text_of(text, textLength) else { return crate::bad_text("text") };
+        with_window(window, |aw, _| {
+            aw.window.set_clipboard(&text);
+            RF_SUCCESS
+        })
     })
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfRequestClipboardText(window: RfWindow) -> RfResult {
-    with_window(window, |aw, w| {
-        w.pastes += 1; // the answer is the app's, not a text field's
-        aw.window.request_clipboard();
-        RF_SUCCESS
+    guard(|| {
+        with_window(window, |aw, w| {
+            w.pastes += 1; // the answer is the app's, not a text field's
+            aw.window.request_clipboard();
+            RF_SUCCESS
+        })
     })
 }
 

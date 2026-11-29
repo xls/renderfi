@@ -70,8 +70,24 @@ pub enum Easing {
     Points(u32),
 }
 
-/// Every `linear()` point list in use.
-static POINT_LISTS: std::sync::RwLock<Vec<Vec<(f32, f32)>>> = std::sync::RwLock::new(Vec::new());
+/// Every `linear()` point list in use (see `rf_core::intern`). The lists
+/// come from style sheets, so the table keeps them all: copies of an
+/// easing live in places no pin reaches.
+static POINT_LISTS: std::sync::LazyLock<rf_core::intern::Table<Points>> = std::sync::LazyLock::new(|| rf_core::intern::Table::keeping("linear() easings", &POINT_BYTES));
+static POINT_BYTES: rf_util::mem::Counter = rf_util::mem::Counter::new("styles/linear() easings");
+
+/// The points of a `linear()` easing, for the table.
+#[derive(Clone, PartialEq)]
+struct Points(Vec<(f32, f32)>);
+
+impl rf_core::intern::Interned for Points {
+    fn hash_key(&self) -> u64 {
+        rf_core::intern::hash_bytes(self.0.iter().map(|(a, b)| a.to_bits() as u64 | (b.to_bits() as u64) << 32))
+    }
+    fn heap_bytes(&self) -> usize {
+        self.0.capacity() * size_of::<(f32, f32)>()
+    }
+}
 
 /// `linear(...)` without its name: the points, with the inputs that are
 /// left out spread evenly between the ones around them (CSS Easing 2).
@@ -154,15 +170,9 @@ impl Easing {
                 }
                 if let Some(inner) = s.strip_prefix("linear(").and_then(|r| r.strip_suffix(')')) {
                     let points = linear_points(inner)?;
-                    let mut table = POINT_LISTS.write().unwrap_or_else(|p| p.into_inner());
-                    let at = match table.iter().position(|l| *l == points) {
-                        Some(i) => i,
-                        None => {
-                            table.push(points);
-                            table.len() - 1
-                        }
-                    };
-                    return Some(Easing::Points(at as u32));
+                    // (0: the table is full; the easing is not taken, with a warning)
+                    let at = POINT_LISTS.intern(Points(points));
+                    return (at != 0).then_some(Easing::Points(at));
                 }
                 let inner = s.strip_prefix("steps(")?.strip_suffix(')')?;
                 let (n, at) = inner.split_once(',').map_or((inner, "end"), |(n, at)| (n, at.trim()));
@@ -180,7 +190,7 @@ impl Easing {
     /// empty for the other kinds.
     pub fn points(self) -> Vec<(f32, f32)> {
         match self {
-            Easing::Points(id) => POINT_LISTS.read().unwrap_or_else(|p| p.into_inner()).get(id as usize).cloned().unwrap_or_default(),
+            Easing::Points(id) => POINT_LISTS.get(id).map(|p| p.0).unwrap_or_default(),
             _ => Vec::new(),
         }
     }
@@ -209,14 +219,17 @@ impl Easing {
             Easing::Linear => t,
             Easing::Steps(n) => (t * n as f32).floor() / n as f32,
             Easing::StepsStart(n) => (t * n as f32).ceil() / n as f32,
-            Easing::Points(id) => {
-                let table = POINT_LISTS.read().unwrap_or_else(|p| p.into_inner());
-                let Some(p) = table.get(id as usize).filter(|p| p.len() >= 2) else { return t };
-                // the segment t is in; before the first or after the last, the end segment goes on
-                let i = p.partition_point(|q| q.0 <= t).clamp(1, p.len() - 1);
-                let (a, b) = (p[i - 1], p[i]);
-                if b.0 > a.0 { a.1 + (b.1 - a.1) * (t - a.0) / (b.0 - a.0) } else { b.1 }
-            }
+            Easing::Points(id) => POINT_LISTS
+                .with(id, |Points(p)| {
+                    if p.len() < 2 {
+                        return t;
+                    }
+                    // the segment t is in; before the first or after the last, the end segment goes on
+                    let i = p.partition_point(|q| q.0 <= t).clamp(1, p.len() - 1);
+                    let (a, b) = (p[i - 1], p[i]);
+                    if b.0 > a.0 { a.1 + (b.1 - a.1) * (t - a.0) / (b.0 - a.0) } else { b.1 }
+                })
+                .unwrap_or(t),
             Easing::CubicBezier(x1, y1, x2, y2) => {
                 // solve x(u) = t for u (Newton, then bisection), return y(u)
                 let bez = |a: f32, b: f32, u: f32| 3.0 * a * u * (1.0 - u) * (1.0 - u) + 3.0 * b * u * u * (1.0 - u) + u * u * u;
@@ -374,7 +387,7 @@ enum Val {
     Corner([f32; 2]),
     /// A `font-weight`, 1 to 1000.
     Weight(f32),
-    TextShadows(TextShadows),
+    TextShadows(Vec<rf_core::deco::TextShadow>),
     /// A `mask-image` (`None`: no mask).
     Mask(Option<MaskImage>),
     /// `font-variation-settings`: axis values.
@@ -454,7 +467,7 @@ fn lerp(a: &Val, b: &Val, t: f32) -> Val {
         (Val::Layers(x), Val::Layers(y)) => Val::Layers(rf_core::deco::mix_layers(x, y, t)),
         (Val::Corner(x), Val::Corner(y)) => Val::Corner([l(x[0], y[0]), l(x[1], y[1])]),
         (Val::Weight(x), Val::Weight(y)) => Val::Weight(l(*x, *y)),
-        (Val::TextShadows(x), Val::TextShadows(y)) => Val::TextShadows(x.mix(y, t)),
+        (Val::TextShadows(x), Val::TextShadows(y)) => Val::TextShadows(TextShadows::mix_lists(x, y, t)),
         (Val::Mask(Some(x)), Val::Mask(Some(y))) => rf_core::deco::mix_image(x, y, t).map_or_else(|| flip(a, b, t), |m| Val::Mask(Some(m))),
         (Val::Mask(_), Val::Mask(_)) | (Val::Blend(_), Val::Blend(_)) => flip(a, b, t),
         // axis by axis; an axis only one side has goes from or to its default (left out)
@@ -776,7 +789,7 @@ static FIELDS: &[Field] = &[
             }
         },
     },
-    Field { name: "text-shadow", get: |s| Val::TextShadows(s.text.shadows), set: |s, v| if let Val::TextShadows(x) = v { s.text.shadows = x } },
+    Field { name: "text-shadow", get: |s| Val::TextShadows(s.text.shadows.list()), set: |s, v| if let Val::TextShadows(x) = v { s.text.shadows = TextShadows::from_list(&x) } },
     Field { name: "font-variation-settings", get: |s| Val::Tags(s.text.variations()), set: |s, v| if let Val::Tags(x) = v { s.text.set_variations(x) } },
     Field { name: "font-weight", get: |s| Val::Weight(s.text.weight as f32), set: |s, v| if let Val::Weight(x) = v { s.text.weight = x.round().clamp(1.0, 1000.0) as u16 } },
     field!("font-size", F, text.font_size),
@@ -1081,7 +1094,7 @@ fn parse_val(like: &Val, text: &str, env: &rf_core::LenEnv) -> Option<Val> {
         Val::O(_) => origin_val(&TransformOrigin::parse(t).ok()?),
         Val::Filter(_) => Val::Filter(FilterList::parse(t).ok()?),
         Val::Clip(_) => Val::Clip(ClipPath::parse(t).ok()?),
-        Val::Shadows(_) => Val::Shadows(Shadow::parse_list(t).ok()?),
+        Val::Shadows(_) => Val::Shadows(Shadow::parse_list_env(t, env).ok()?),
         Val::Layers(_) => Val::Layers(rf_core::deco::parse_layers(t, "", "", "").ok()?),
         // (px, or one or two lengths in other units: `gap: 1em`)
         Val::Corner(_) => Val::Corner(match rf_core::deco::parse_corner(t) {
@@ -1098,7 +1111,7 @@ fn parse_val(like: &Val, text: &str, env: &rf_core::LenEnv) -> Option<Val> {
             _ => t.parse().ok().filter(|w| (1.0..=1000.0).contains(w))?,
         }),
         // (a shadow without a color: black, the text color is not known here)
-        Val::TextShadows(_) => Val::TextShadows(TextShadows::parse(t, 0xFF00_0000).ok()?),
+        Val::TextShadows(_) => Val::TextShadows(TextShadows::parse_env(t, 0xFF00_0000, env).ok()?.list()),
         Val::Mask(_) => Val::Mask(MaskImage::parse(t).ok()?),
         Val::Tags(_) => Val::Tags(rf_core::style::parse_tag_settings(t)?),
         Val::MaskPos(_) => {
@@ -1108,6 +1121,14 @@ fn parse_val(like: &Val, text: &str, env: &rf_core::LenEnv) -> Option<Val> {
         Val::MaskSize(_) => Val::MaskSize(rf_core::deco::parse_size(&t.to_ascii_lowercase())?),
         Val::Blend(_) => Val::Blend(Blend::parse(t)?),
     })
+}
+
+impl Drop for Animator {
+    fn drop(&mut self) {
+        for cs in self.targets.values() {
+            rf_core::style::TextStyle::unpin(cs.text.handles());
+        }
+    }
 }
 
 #[derive(Default)]
@@ -1125,6 +1146,8 @@ pub(crate) struct Animator {
     /// target value of each, per node.
     var_targets: HashMap<NodeId, VarTargets>,
     var_tracks: HashMap<NodeId, Vec<VarTrack>>,
+    /// Counts the nodes that began to move (see [`Animator::started`]).
+    started: u64,
 }
 
 /// Typed custom properties and the target value of each (None: not set).
@@ -1224,6 +1247,7 @@ impl Animator {
                 if spec.target == Target::All && !blends(&old, &new) {
                     continue;
                 }
+                self.started += 1;
                 let tracks = self.tracks.entry(node).or_default();
                 // start from what is on screen now (mid-transition reversal)
                 let mut from = match tracks.iter().position(|t| t.field == f) {
@@ -1243,7 +1267,11 @@ impl Animator {
                 tracks.push(Track { field: f, from, to: new.clone(), end: new, pending, start: now, delay: spec.delay, duration: spec.duration, easing: spec.easing });
             }
         }
-        self.targets.insert(node, cs.clone());
+        // (a target style is read when a transition starts: it holds its shared values)
+        rf_core::style::TextStyle::pin(cs.text.handles());
+        if let Some(old) = self.targets.insert(node, cs.clone()) {
+            rf_core::style::TextStyle::unpin(old.text.handles());
+        }
 
         let mut running = Running::default();
         if let Some(tracks) = self.tracks.get_mut(&node) {
@@ -1346,6 +1374,9 @@ impl Animator {
             }
         };
         let fresh = || Playing { value: value.clone(), list: list.clone(), clocks: vec![Clock { start: now, paused: None }; list.len()] };
+        if !self.playing.contains_key(&node) {
+            self.started += 1;
+        }
         let p = self.playing.entry(node).or_insert_with(fresh);
         if p.value != *value {
             let same = p.list.len() == list.len() && p.list.iter().zip(list.iter()).all(|(a, b)| a.same_but_state(b));
@@ -1353,6 +1384,7 @@ impl Animator {
                 (p.value, p.list) = (value.clone(), list.clone());
             } else {
                 *p = fresh();
+                self.started += 1;
             }
         }
         let played = list
@@ -1400,6 +1432,7 @@ impl Animator {
                 let read = |v: Option<&String>| v.and_then(|v| Typed::parse(syntax, v, input.env));
                 // (a value that cannot be read jumps)
                 if let (Some(from), Some(to)) = (read(shown.as_ref().or(old.as_ref())), read(new.as_ref())) {
+                    self.started += 1;
                     tracks.push(VarTrack { name: name.clone(), from, to, start: now, delay: spec.delay, duration: spec.duration, easing: spec.easing });
                 }
             }
@@ -1460,6 +1493,28 @@ impl Animator {
         self.tracks.keys().chain(self.playing.keys()).chain(self.var_tracks.keys()).copied()
     }
 
+    /// `node` is one of [`Animator::active`].
+    pub fn is_active(&self, node: NodeId) -> bool {
+        self.tracks.contains_key(&node) || self.playing.contains_key(&node) || self.var_tracks.contains_key(&node)
+    }
+
+    /// No node moves.
+    pub fn is_idle(&self) -> bool {
+        self.tracks.is_empty() && self.playing.is_empty() && self.var_tracks.is_empty()
+    }
+
+    /// A number that changes when a node that did not move begins to (a
+    /// transition or keyframes; `FrameState::sleep_pass` looks at the
+    /// moving nodes again then).
+    pub fn started(&self) -> u64 {
+        self.started
+    }
+
+    /// Changes when the set of [`Animator::active`] changes.
+    pub fn signature(&self) -> (u64, usize) {
+        (self.started, self.tracks.len() + (self.playing.len() << 20) + (self.var_tracks.len() << 40))
+    }
+
     pub fn stop_animations(&mut self, node: NodeId) {
         // (most nodes never had one: no hashing then)
         if !self.playing.is_empty() {
@@ -1469,8 +1524,10 @@ impl Animator {
 
     /// Forget a node with no transitions any more.
     pub fn clear(&mut self, node: NodeId) {
-        if !self.targets.is_empty() {
-            self.targets.remove(&node);
+        if !self.targets.is_empty()
+            && let Some(old) = self.targets.remove(&node)
+        {
+            rf_core::style::TextStyle::unpin(old.text.handles());
         }
         if !self.tracks.is_empty() {
             self.tracks.remove(&node);
@@ -1497,7 +1554,13 @@ impl Animator {
 
     /// Drop state of nodes that no longer exist.
     pub fn prune(&mut self, alive: impl Fn(NodeId) -> bool) {
-        self.targets.retain(|n, _| alive(*n));
+        self.targets.retain(|n, cs| {
+            let keep = alive(*n);
+            if !keep {
+                rf_core::style::TextStyle::unpin(cs.text.handles());
+            }
+            keep
+        });
         self.tracks.retain(|n, _| alive(*n));
         self.playing.retain(|n, _| alive(*n));
         self.var_targets.retain(|n, _| alive(*n));

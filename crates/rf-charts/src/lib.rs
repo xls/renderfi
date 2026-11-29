@@ -7,7 +7,7 @@
 //! - Hovering shows a tooltip with the nearest point (line and area: all
 //!   series at that x, with a crosshair).
 //! - Line and area charts zoom with the wheel and pan with a drag or
-//!   Shift+wheel (the x axis is an `rf_timeline::TimeAxis`). Keys when
+//!   Shift+wheel (the x axis is a [`TimeAxis`]). Keys when
 //!   focused: Left/Right pan, +/- zoom, Home shows all.
 //! - A million points per series stay fast: each pixel column draws only
 //!   the first, smallest, largest and last point of its range, found with
@@ -35,10 +35,12 @@
 //! rf_charts::append(&mut ui, cpu, 0, &[(3.0, 0.7)]); // live data: a repaint only
 //! ```
 
+pub mod axis;
 pub mod data;
 pub mod ticks;
 mod widget;
 
+pub use axis::{TimeAxis, nice_step};
 pub use data::{ChartData, Series, downsample};
 pub use widget::{Chart, ChartKind, Hit, PALETTE};
 

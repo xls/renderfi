@@ -756,6 +756,8 @@ pub struct Widgets {
     lang: Option<String>,
     /// The time rulers (their ticks follow their width).
     pub(crate) rulers: Vec<NodeId>,
+    /// What each ruler's parts were made for last (`rulers_frame`).
+    pub(crate) rulers_seen: Vec<(NodeId, ruler::RulerKey)>,
     /// The tree-views: their models and pooled rows.
     pub(crate) trees: Vec<tree_view::TreeView>,
     /// The tree-view whose row is being renamed.
@@ -872,6 +874,7 @@ impl Widgets {
             seen: u64::MAX,
             lang: ui.language().map(str::to_string),
             rulers: Vec::new(),
+            rulers_seen: Vec::new(),
             trees: Vec::new(),
             rename: None,
             custom: composite::Registry::default(),
@@ -1177,6 +1180,8 @@ impl Widgets {
             (action::MENU, "click") => self.open_menu(ui, a.node),
             (action::MENU, "enter") => self.menu_hover(ui, a.node),
             (action::COLOR, "click") => self.open_color(ui, a.node),
+            #[cfg(all(feature = "code-editor", feature = "pickers"))]
+            (crate::code::COLOR_ACTION, "emit") => self.open_code_color(ui, a.node),
             (action::CHECK, "click") => self.toggle_check(ui, a.node),
             (action::SLIDER, "press") if a.button == renderfi::PointerButton::Primary => self.slide(ui, a),
             (action::SLIDER, "drag-start" | "drag" | "drag-end") => self.slide(ui, a),

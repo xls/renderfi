@@ -98,10 +98,12 @@ pub use rf_core::{
     Transaction, TypeDesc, TypeId, TypeInfo, Value, atoms, flags, style,
 };
 pub use rf_markup::Diagnostic;
+/// What [`Ui::paint_state`] gives: equal values, the same picture.
+pub type PaintState = (u64, u64, u64, u32, u32);
 /// What changed in a node (`Context::take_changes`).
 pub use rf_core::tree::dirty;
 /// A CSS color (`#rgb`, `#rrggbbaa`, `rgb()`, `rgba()`, a name) as straight alpha 0xAARRGGBB.
-pub use rf_core::value::parse_color;
+pub use rf_core::value::{named_colors, parse_color};
 pub use native::{NativeWidget, VarsStamp, WidgetCx};
 pub use material::Material;
 pub use regions::{InspectBuilder, Region, RegionEdit, RegionPath, RegionProp, RegionSelector, RegionSet, RegionState, Picked};
@@ -258,6 +260,8 @@ pub struct Ui {
     /// The animation clock once a tool slowed it down, paused or moved it
     /// (animate.rs); `None`: animations run on the UI clock.
     anim_clock: Option<animate::TimeScale>,
+    /// `view_key` when `view_changed` last looked.
+    seen_view: u64,
     /// `paint_state` of the last rendered frame.
     rendered: Option<(u64, u64, u64, u32, u32)>,
     /// What the UI was right after the update of `needs_render`: while it
@@ -336,6 +340,7 @@ impl Ui {
             started: rf_util::time::Instant::now(),
             present_time: 0.0,
             anim_clock: None,
+            seen_view: 0,
             rendered: None,
             updated: None,
             native: Default::default(),
@@ -546,8 +551,14 @@ impl Ui {
 
     pub fn destroy(&mut self, node: NodeId) -> Result<(), Error> {
         rf_trace::zone!("ui.destroy");
+        let from = self.ctx.tree().detached().len();
         self.ctx.destroy(node)?;
-        self.native_drop_dead(); // native widgets (native.rs) go with their nodes
+        if self.native.get_mut().active() {
+            // native widgets (native.rs) go with their nodes: the ones this
+            // destroy removed are at the end of the detached list
+            let gone = self.ctx.tree().detached()[from..].to_vec();
+            self.native_drop(&gone);
+        }
         Ok(())
     }
 
@@ -654,6 +665,20 @@ impl Ui {
 
     pub fn stylesheet_names(&self) -> impl Iterator<Item = &str> {
         self.sheets.iter().map(|(n, _)| n.as_str())
+    }
+
+    /// The stylesheets in cascade order: the name and the parsed sheet.
+    /// For tools: code completion reads the custom properties, classes
+    /// and parts they name. A sheet that is replaced is another `Arc`.
+    pub fn stylesheets(&self) -> impl Iterator<Item = (&str, &Arc<rf_markup::Stylesheet>)> {
+        self.sheets.iter().map(|(n, s)| (n.as_str(), s))
+    }
+
+    /// The natural size of the SVG `src`: a name registered with
+    /// [`Ui::add_svg`], or inline source (`<svg ...>`). The error says
+    /// what is wrong (no such image, broken source).
+    pub fn svg_size(&self, src: &str) -> Result<(f32, f32), String> {
+        self.vectors.get(src).map(|v| (v.width, v.height))
     }
 
     fn put_stylesheet(&mut self, name: &str, sheet: Arc<rf_markup::Stylesheet>) {
@@ -1026,6 +1051,7 @@ impl Ui {
             self.sync_pointer_states(); // :hover and :active of nodes that left (input.rs)
         }
         self.place_generated(); // ::before first, ::after last, also around new children (generated.rs)
+        self.native_adopt(); // native widgets of nodes the hooks above made
         drop(apply);
         self.scroll_tick(); // glides, flings, bounces and snaps (scroll.rs): offsets only
         self.viewport = (width, height);
@@ -1055,8 +1081,19 @@ impl Ui {
         if !self.frame.missing.is_empty() && self.assets_after_update() {
             return self.update(width, height);
         }
+        // what moved on screen: for the passes that follow what can be seen
+        let (view_changed, native_view_changed) = self.view_changed(&stats);
         // pictures from asset files: sizes, decode order, memory (image_cache.rs)
         self.image_cache_pass(&stats);
+        // native widgets that wait for a frame and can be seen again (native.rs)
+        if native_view_changed {
+            self.native_wake();
+        }
+        // moving nodes that cannot be seen sleep; those that came into view
+        // get the values of now in this update
+        if (view_changed || self.frame.sleep_wanted()) && self.frame.sleep_pass(&self.ctx, &self.input.scroll, view_changed) {
+            return self.update(width, height);
+        }
         // virtual lists follow the scroll position: build what came into view
         if self.sync_virtual() {
             return self.update(width, height);
@@ -1080,6 +1117,35 @@ impl Ui {
         stats
     }
 
+
+    /// True when something moved on screen in this update, so that what
+    /// could not be seen may show now: a layout, a scroll offset, the
+    /// window size, and a transform, a clip or a `visibility`. The first
+    /// answer is for the moving nodes that sleep (`FrameState::sleep_pass`:
+    /// only a change at or above one of them counts), the second for the
+    /// native widgets that wait for a frame. Both are false, at no cost,
+    /// when nothing sleeps and nothing moves.
+    fn view_changed(&mut self, stats: &FrameStats) -> (bool, bool) {
+        let natives = !self.native.get_mut().frames_asleep.is_empty();
+        if !self.frame.sleep_used() && !natives {
+            return (false, false);
+        }
+        let key = self.view_key();
+        let changed = stats.relayout || key != self.seen_view;
+        self.seen_view = key;
+        (changed || std::mem::take(&mut self.frame.sleep_moved), natives && (changed || self.frame.style_moved))
+    }
+
+    /// True when something of the subtree of `node` can be seen in the
+    /// window after the last update. False: a node at or above it is
+    /// `display: none`, the node is `visibility: hidden` and has no
+    /// children, or all it draws is outside the window or outside a box
+    /// above it that clips (a scroll container). A pass that works per
+    /// frame can leave such a subtree alone. When that is not known
+    /// (below a transform, a `z-index`, in 3D) the answer is true.
+    pub fn can_be_seen(&mut self, node: NodeId) -> bool {
+        !self.frame.unseen(&self.ctx, &self.input.scroll, node)
+    }
 
     /// The UI clock in seconds: the time given to `set_time`, else the
     /// seconds since the UI was created, or the time of the frame being
@@ -1399,6 +1465,8 @@ mod incremental_tests;
 // bug hunt 2026-11-28: more random differential tests (tests only)
 #[cfg(test)]
 mod bughunt_tests;
+#[cfg(test)]
+mod cache_tests;
 #[cfg(test)]
 mod columns_tests;
 #[cfg(test)]

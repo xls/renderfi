@@ -62,7 +62,7 @@ The C API is the same engine through a generic interface. It is for apps in othe
 
 What it does **not** have yet (docs/reviews/2026-11-28-c-api-audit.md has the full list):
 
-- The timeline (rf-timeline) has no C functions yet. The node graph ([node-graph.md](node-graph.md)) is nodes and properties, which the general functions reach; `rfNodeGraphSetView`, `rfNodeGraphGetView` and `rfNodeGraphConvertPoint` reach its view (the feature `node-graph`; `rfEnableWidgets` installs its types).
+- The node graph ([node-graph.md](node-graph.md)) is nodes and properties, which the general functions reach; `rfNodeGraphSetView`, `rfNodeGraphGetView` and `rfNodeGraphConvertPoint` reach its view (the feature `node-graph`; `rfEnableWidgets` installs its types).
 - Reading render target pixels back (GPU picking), textures in 3D scenes, dragging out to other apps, and the inspector switch for C apps.
 - Classes have no function of their own: `rfSetProperty(ctx, node, atom("class"), "a b")`.
 

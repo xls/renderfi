@@ -88,7 +88,7 @@ anim.end = Jump to End
 dock.maximize = Maximize
 tip.scrub = Drag to scrub through the animation
 
-# the timeline panel (rf-timeline)
+# the timeline panel (apps/modeler/crates/timeline)
 timeline.search = Search
 timeline.layers = Layers
 timeline.graph = Graph Editor
@@ -115,7 +115,7 @@ timeline.tip.toggle = Show or hide the Mode and Track Matte columns
 timeline.tip.fit = Fit all curves to the view
 timeline.tip.zoom = Zoom
 timeline.tip.speed = Speed graph (off: value graph)
-# undo steps of the timeline (rf_timeline::edit::LABELS)
+# undo steps of the timeline (timeline::edit::LABELS)
 timeline.undo.move-keyframes = Move Keyframes
 timeline.undo.change-handle = Change Handle
 timeline.undo.linear = Linear

@@ -9,6 +9,7 @@
 //! numbered as the document keeps them (in text order).
 
 use super::super::model::{EditKind, Metrics, Sel, TextEdit};
+use super::super::services::InlineKind;
 use super::{CodeEditor, MINIMAP_W, POPUP_ROWS};
 use renderfi::native::{Rect, WidgetCx};
 use renderfi::{InspectBuilder, RegionPath, Value};
@@ -154,6 +155,35 @@ impl CodeEditor {
             b.prop("column", d.start.col as i64);
             b.var(d.severity.css_var());
             b.end();
+        }
+
+        // ---- the color squares and the numbers a drag changes
+        for (i, &line) in lines.iter().enumerate() {
+            let text = self.doc.line(line);
+            let Some(ins) = self.deco.of(line, text) else { continue };
+            let (mut squares, sw) = (0.0, self.deco.sw);
+            for (k, d) in ins.iter().enumerate() {
+                let x = ox + m.raw_x(text, d.start) + squares;
+                let (kind, rect) = match d.kind {
+                    InlineKind::Color(_) => {
+                        squares += sw;
+                        ("swatch", Rect::new(x, self.row_y(r0 + i), sw, self.lh))
+                    }
+                    InlineKind::Number => ("number", Rect::new(x, self.row_y(r0 + i), m.raw_x(text, d.end) + squares - (x - ox), self.lh)),
+                };
+                let rect = rect.intersect(&text_area);
+                if rect.is_empty() {
+                    continue;
+                }
+                b.begin(kind, format!("{line}.{k}"), rect);
+                b.label(&text[d.start..d.end]);
+                b.prop("line", line as i64);
+                b.prop("column", d.start as i64);
+                if let InlineKind::Color(c) = d.kind {
+                    b.prop("color", Value::Color(c));
+                }
+                b.end();
+            }
         }
 
         // ---- the minimap

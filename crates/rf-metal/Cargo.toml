@@ -16,7 +16,6 @@ rf-objc = { path = "../rf-objc" }
 [target.'cfg(target_vendor = "apple")'.dev-dependencies]
 rf-widgets = { path = "../rf-widgets" }
 rf-nodegraph = { path = "../rf-nodegraph" }
-rf-timeline = { path = "../rf-timeline" }
 renderfi = { path = "../renderfi" }
 
 [lints.rust]
