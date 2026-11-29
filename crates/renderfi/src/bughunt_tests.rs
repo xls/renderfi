@@ -1099,3 +1099,21 @@ fn a_sticky_node_in_a_layer_follows_a_move() {
         Step::Update,
     ]);
 }
+
+/// A padding that moves in a hidden span moves the text: the span does
+/// not sleep, also after its text was placed again (a placed text set
+/// `layout_animating` of its spans to false in a full update, not in an
+/// incremental one). (Random test with `RF_CASES=3000`, case 1036.)
+#[test]
+fn a_moving_padding_in_a_hidden_span_does_not_sleep() {
+    same_after(&[
+        Step::Op(Op::Add { parent: n(1), at: 3, kind: "text", class: "ghost", word: "a paragraph of many short words that goes on and on, long enough to fill a few columns of a box with columns", made: n(2) }),
+        Step::Op(Op::Add { parent: n(2), at: 6, kind: "span", class: "gen", word: "e\u{301}te\u{301} cafe\u{301}", made: n(3) }),
+        Step::Op(Op::Toggle(n(3), "envp")),
+        Step::Op(Op::Toggle(n(3), "t-layout")),
+        Step::Op(Op::Toggle(n(3), "sq")),
+        Step::Update,
+        Step::Op(Op::Style(n(1), "--k: 1".into())),
+        Step::Update,
+    ]);
+}

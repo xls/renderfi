@@ -6752,8 +6752,12 @@ impl FrameState {
                 if let Some(s) = self.layouts.get_mut(sp.index().unwrap()).and_then(|s| s.as_mut()).filter(|s| s.id == sp) {
                     self.kept.touch(sp);
                     (s.rect, s.content, s.placed, s.is_span) = (rect, content, true, true);
-                    // nothing of a box (it may have been one, elsewhere)
-                    (s.content_size, s.text, s.placeholder, s.field, s.transform_animating, s.layout_animating) = ((0.0, 0.0), None, false, None, false, false);
+                    // nothing of a box (it may have been one, elsewhere).
+                    // (`transform_animating` and `layout_animating` stay:
+                    // they come from the style, which a placed text does not
+                    // make again. A padding that moves in a span moves the
+                    // text: the span does not sleep, also when it is hidden.)
+                    (s.content_size, s.text, s.placeholder, s.field) = ((0.0, 0.0), None, false, None);
                     s.edit_rare(true, |r| {
                         r.image = None;
                         r.spans.clear();
