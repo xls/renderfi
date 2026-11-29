@@ -785,8 +785,12 @@ impl Ui {
                     let Some(at) = self.scripts.index(id) else { continue };
                     let e = &mut self.scripts.entries[at];
                     e.section = section;
-                    let running = e.running;
-                    if (!running && !e.waiting()) || (running && o.source != e.section.source) {
+                    let (running, waiting) = (e.running, e.waiting());
+                    if waiting && o.source != e.section.source {
+                        // a background build of the old text: build the new one
+                        (e.building, e.built) = (0, None);
+                        self.build_in_background(id);
+                    } else if (!running && !waiting) || (running && o.source != e.section.source) {
                         self.load_script(id, running.then(|| o.source.clone()));
                     }
                 }
