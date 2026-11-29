@@ -410,6 +410,63 @@ fn the_accordion_opens_without_overshoot() {
     assert!(heights.iter().all(|&h| h <= rest + 0.01), "the body opens past its height {rest}: {heights:?}");
 }
 
+/// Quick clicks on an accordion header while its body slides, in both
+/// accordion demos: each slide starts where the last one is, goes one way
+/// with no jump, turns back in the part of the time it had gone (as in
+/// CSS), and the headers below follow the body in every frame.
+#[test]
+fn quick_clicks_on_an_accordion_stay_smooth() {
+    let demos = [
+        ("transitions/accordion", ".copy .body", ".copy .head", ".copy .head.try", 0.32),
+        ("widgets/accordion", ".copy accordion-body", ".copy accordion-header", ".copy accordion-section.try accordion-header", 0.22),
+    ];
+    for (demo, bodies, heads, head, duration) in demos {
+        let mut t = open_app();
+        open_demo(&mut t, demo);
+        t.settle();
+        let body = t.ui.select(bodies).unwrap()[0];
+        let next = t.ui.select(heads).unwrap()[1];
+        let h = |t: &TestApp<App>| t.ui.layout(body).unwrap().rect.height;
+        // the space from the body's bottom to the next header stays
+        let gap = |t: &TestApp<App>| {
+            let (b, n) = (t.ui.layout(body).unwrap().rect, t.ui.layout(next).unwrap().rect);
+            n.y - (b.y + b.height)
+        };
+        let space = gap(&t);
+        // the full height: the open body at rest
+        let was_open = h(&t) > 0.0;
+        if !was_open {
+            t.mouse_down(css(head));
+            t.mouse_up(css(head));
+            t.settle();
+        }
+        let full = h(&t);
+        assert!(full > 20.0, "{demo}: {full}");
+        // the steepest step of the curve at 60 frames a second (about twice a line's)
+        let most = 2.2 * full / (duration as f32 * 60.0) + 0.5;
+        let mut last = h(&t);
+        for (k, frames) in [6, 3, 2, 4, 1, 5, 3, 8, 2, 30].into_iter().enumerate() {
+            t.mouse_down(css(head));
+            t.mouse_up(css(head));
+            let mut slide = vec![last];
+            for _ in 0..frames {
+                t.advance(1.0 / 60.0);
+                slide.push(h(&t));
+                assert!((gap(&t) - space).abs() < 0.01, "{demo}: the next header follows the body");
+            }
+            let dir = (slide[slide.len() - 1] - slide[0]).signum();
+            for w in slide.windows(2) {
+                let d = (w[1] - w[0]) * dir;
+                assert!(d > -0.01 && d <= most, "{demo}, slide {k}: a jump or a turn: {slide:?}");
+            }
+            last = slide[slide.len() - 1];
+        }
+        t.settle();
+        let rest = h(&t);
+        assert!(rest == 0.0 || rest == full, "{demo}: rests open or shut: {rest}");
+    }
+}
+
 /// The middle points of the boxes drawn with this background color (the
 /// middle does not move when a card shrinks around it).
 fn drawn_middles(t: &mut TestApp<App>, color: u32) -> Vec<(f32, f32)> {

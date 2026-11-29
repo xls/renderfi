@@ -1,6 +1,7 @@
-/* Height to and from `auto`: the body is measured once, when the slide
-   starts, with the end values of every transition that runs then (the
-   padding grows at the same time, and the slide still ends right). */
+/* Height to and from `auto`: the body is measured when the slide starts,
+   with its own end values (the padding grows at the same time, and the
+   slide still ends right). A click in the slide turns it back from where
+   it is, in the part of the time it had gone, as in CSS. */
 .t-accordion .sections {
   flex-direction: column; width: 440; border-radius: 8; overflow: hidden;
   border-width: 1; border-color: var(--line);
