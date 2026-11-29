@@ -1,6 +1,7 @@
 #!/bin/sh
-# Build and run the C, C++ and Python code of docs/guide/c-and-bindings.md
-# and the Python native widget of docs/guide/native-widgets.md.
+# Build and run the C, C++ and Python code of docs/guide/c-and-bindings.md,
+# the Python native widget of docs/guide/native-widgets.md and the
+# Python code of README.md.
 # (The Rust code is run by `cargo test -p renderfi --test guide`.)
 set -eu
 cd "$(dirname "$0")/.."
@@ -17,3 +18,4 @@ python3 examples/python/widget.py
 python3 examples/python/window.py --test
 python3 examples/python/async_fetch.py
 python3 examples/python/intl.py
+python3 examples/python/hello.py

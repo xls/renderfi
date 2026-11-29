@@ -166,3 +166,9 @@ tree-row { border-radius: 3 }
 .prop-map-name { font-size: 11 }
 .prop-map-file { color: var(--muted); font-size: 10; overflow: hidden; white-space: nowrap; text-overflow: ellipsis }
 .prop-mat > .button { align-self: flex-start; padding: 2 8 }
+
+/* the element buttons (Vertex, Edge, Face) are off in Object Mode */
+.button:disabled { opacity: 0.45; cursor: default }
+.button:disabled:hover { background-color: var(--button) }
+/* no active object: the panel shows nothing */
+.properties property-grid.nothing { display: none }

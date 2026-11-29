@@ -36,6 +36,8 @@ struct Scene {
     font: rf_text::FontId,
     fonts: FontCollection,
     paths: Vec<Arc<Path>>,
+    /// Pieces may hold effects: a faded group, a backdrop, a blend mode.
+    effects: bool,
 }
 
 impl Scene {
@@ -51,7 +53,7 @@ impl Scene {
     fn commands(&self, r: &mut Rng, into: &mut Vec<Item>) {
         let rect = Self::place(r);
         let mut dl = DisplayList::new();
-        match r.below(13) {
+        match r.below(if self.effects { 16 } else { 13 }) {
             0 | 1 => dl.rect(rect, r.below(8) as f32, Fill::Solid(Self::color(r))),
             2 => {
                 // a fill and its border: one instance
@@ -90,6 +92,25 @@ impl Scene {
                 dl.cmds.push(Cmd::Glyphs { color: Self::color(r), origin: (0.0, 0.0), glyphs: text(&self.fonts, self.font, "turn", 2.0, 14.0, 12.0), render: Default::default() });
                 dl.cmds.push(Cmd::PopTransform);
             }
+            13..=15 => {
+                // an effect: a faded group, a backdrop, a blend mode (the
+                // last two cut the top-level pass)
+                let pick = r.below(3);
+                if pick == 1 {
+                    let filter = crate::effect::filter([crate::effect::FilterOp::Blur(1.0 + r.below(4) as f32)]);
+                    dl.backdrop(rect, Radii::uniform(4.0), filter, None);
+                } else {
+                    let mut layer = crate::effect::Layer::new(rect);
+                    if pick == 0 {
+                        layer.opacity = 0.5;
+                    } else {
+                        layer.blend = crate::effect::BlendMode::Multiply;
+                    }
+                    dl.push_layer(layer);
+                    dl.rect(rect, 2.0, Fill::Solid(Self::color(r)));
+                    dl.pop_layer();
+                }
+            }
             _ => {
                 let mut b = crate::styled::StyledBox::new(rect);
                 b.radii = Radii::uniform(4.0);
@@ -108,10 +129,10 @@ impl Scene {
         Arc::new(p)
     }
 
-    fn new(r: &mut Rng) -> Scene {
+    fn new(r: &mut Rng, effects: bool) -> Scene {
         let (fonts, font) = fonts();
         let paths = (0..3).map(|k| Arc::new(Path::new(vec![PathVerb::MoveTo(0.0, 0.0), PathVerb::LineTo(14.0 + k as f32 * 4.0, 0.0), PathVerb::LineTo(7.0, 12.0), PathVerb::Close]))).collect();
-        let mut scene = Scene { pieces: Vec::new(), font, fonts, paths };
+        let mut scene = Scene { pieces: Vec::new(), font, fonts, paths, effects };
         // piece 0 is the frame's list; every other piece is inside one before it
         scene.pieces.push(Piece { items: Vec::new(), list: None, children: Vec::new() });
         for i in 1..14 {
@@ -219,7 +240,8 @@ fn kept_instances_make_the_same_frames() {
     let mut r = Rng::new(seed);
     let mut kept_total = 0;
     for case in 0..env_number("RF_CASES", 40) {
-        let mut scene = Scene::new(&mut r);
+        // (every third case with effects in the pieces)
+        let mut scene = Scene::new(&mut r, case % 3 == 2);
         let options = BuilderOptions { page_size: 256, ..Default::default() };
         let (mut kept, mut full) = (Builder::new(options), Builder::new(options));
         kept.set_keep(true);
@@ -325,7 +347,7 @@ fn check_damage(name: &str, old: &[(Vec<u8>, PixelRect)], new: &[(Vec<u8>, Pixel
 #[test]
 fn a_frame_that_did_not_change_has_no_damage_and_no_changed_bytes() {
     let mut r = Rng::new(7);
-    let mut scene = Scene::new(&mut r);
+    let mut scene = Scene::new(&mut r, false);
     // (a path made for one frame counts as changed in every frame: none here)
     for p in &mut scene.pieces {
         p.items.retain(|i| !matches!(i, Item::Cmd(Cmd::Path { path, .. }) if path.is_volatile()));
@@ -385,5 +407,70 @@ fn a_path_made_for_each_frame_damages_its_old_and_new_box() {
         assert!(inside(101, 100) && inside(end as i32 - 1, 200), "step {step}: {damage:?}");
         assert!(!inside(610, 430), "step {step}: the shapes far away keep their pixels: {damage:?}");
         b.uploads_done();
+    }
+}
+
+/// A kept piece with a backdrop or a layer with a blend mode: both cut the
+/// top-level pass in the middle of the piece, so the batches from before
+/// the piece move to the closed passes. The piece is not kept, the batches
+/// keep their full bounds, and the frames are the frames of a full build,
+/// also when something before the piece changes.
+#[test]
+fn a_piece_that_cuts_the_pass_makes_the_same_frames() {
+    use crate::effect::{BlendMode, FilterOp, Layer, filter};
+    let (fonts, font) = fonts();
+    for cut in ["backdrop", "blend", "both"] {
+        let piece = {
+            let mut dl = DisplayList::new();
+            dl.rect(Rect::new(20.0, 20.0, 200.0, 120.0), 6.0, Fill::Solid(0xFF20_4060));
+            dl.cmds.push(Cmd::Glyphs { color: 0xFFFF_FFFF, glyphs: text(&fonts, font, "under the glass", 30.0, 50.0, 12.0), render: Default::default() });
+            if cut != "blend" {
+                dl.backdrop(Rect::new(40.0, 30.0, 120.0, 60.0), Radii::uniform(8.0), filter([FilterOp::Blur(4.0)]), None);
+            }
+            if cut != "backdrop" {
+                let mut layer = Layer::new(Rect::new(60.0, 60.0, 100.0, 60.0));
+                layer.blend = BlendMode::Multiply;
+                dl.push_layer(layer);
+                dl.rect(Rect::new(60.0, 60.0, 100.0, 60.0), 0.0, Fill::Solid(0xFFE0_A030));
+                dl.pop_layer();
+            }
+            dl.rect(Rect::new(80.0, 100.0, 40.0, 20.0), 3.0, Fill::Solid(0x8030_90F0));
+            dl.cmds.push(Cmd::Glyphs { color: 0xFF10_1010, glyphs: text(&fonts, font, "on top", 84.0, 114.0, 11.0), render: Default::default() });
+            Arc::new(dl)
+        };
+        // many batches before the piece: text and shapes in turns
+        let frame = |color: u32| {
+            let mut dl = DisplayList::new();
+            for i in 0..6 {
+                let y = 160.0 + i as f32 * 30.0;
+                dl.rect(Rect::new(10.0, y, 120.0, 24.0), 2.0, Fill::Solid(if i == 2 { color } else { 0xFF30_3030 }));
+                // (a faded group is a batch of its own)
+                let mut faded = Layer::new(Rect::new(170.0, y, 30.0, 24.0));
+                faded.opacity = 0.5;
+                dl.push_layer(faded);
+                dl.rect(Rect::new(170.0, y, 30.0, 24.0), 0.0, Fill::Solid(0xFF40_90E0));
+                dl.pop_layer();
+                dl.cmds.push(Cmd::Glyphs { color: 0xFFFF_FFFF, glyphs: text(&fonts, font, "row", 14.0, y + 16.0, 12.0), render: Default::default() });
+                let shape = Path::new(vec![PathVerb::MoveTo(140.0, y), PathVerb::LineTo(160.0, y), PathVerb::LineTo(150.0, y + 14.0), PathVerb::Close]);
+                dl.path(Arc::new(shape), [1.0, 0.0, 0.0, 1.0, 0.0, 0.0], Some((Paint::Solid(0xFF80_C040), FillRule::NonZero)), None);
+            }
+            dl.cmds.push(Cmd::List { list: piece.clone(), offset: (0.0, 0.0) });
+            dl.cmds.push(Cmd::List { list: piece.clone(), offset: (250.0, 0.0) });
+            dl.rect(Rect::new(400.0, 300.0, 30.0, 30.0), 0.0, Fill::Solid(0xFFFF_FFFF));
+            Arc::new(dl)
+        };
+        let options = BuilderOptions { page_size: 256, ..Default::default() };
+        let (mut kept, mut full) = (Builder::new(options), Builder::new(options));
+        kept.set_keep(true);
+        full.set_keep(false);
+        for (step, color) in [0xFF40_4040, 0xFF40_4040, 0xFFC0_2020, 0xFFC0_2020].into_iter().enumerate() {
+            let list = frame(color);
+            kept.build(&list, &fonts, 640, 480, 1.0);
+            full.build(&list, &fonts, 640, 480, 1.0);
+            compare(&format!("{cut}, step {step}"), &kept, &full);
+            assert_eq!(kept.damage(), None, "{cut}, step {step}: a frame with passes is damaged in full");
+            kept.uploads_done();
+            full.uploads_done();
+        }
     }
 }

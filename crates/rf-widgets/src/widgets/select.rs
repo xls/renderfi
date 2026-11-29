@@ -46,10 +46,15 @@ pub fn set_value(ui: &mut Ui, select: NodeId, value: &str) -> Result<(), Error> 
     sync(ui, &n, select)
 }
 
-/// The value of an option: its `value`, else its text.
+/// The value of an option: its `value`, else its text. A `value` that is
+/// set and empty is the value "" (as in HTML: `<option value="">Size</option>`
+/// is the choice of a select whose value is "").
 pub(crate) fn option_value(ui: &Ui, option: NodeId) -> String {
-    let v = string(ui, option, ui.context().intern("value"));
-    if v.is_empty() { string(ui, option, atoms::TEXT) } else { v }
+    let ctx = ui.context();
+    match ctx.get_set(option, ctx.intern("value")) {
+        Some(renderfi::Value::String(v)) => v.to_string(),
+        _ => string(ui, option, atoms::TEXT),
+    }
 }
 
 pub(crate) fn options_of(ui: &Ui, select: NodeId, option: TypeId) -> Vec<NodeId> {

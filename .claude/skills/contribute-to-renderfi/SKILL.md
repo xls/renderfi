@@ -20,8 +20,8 @@ The purpose of renderfi: AI agents port HTML/CSS (React) web apps to native apps
 9. **No duplicate code.** Look for the helper before you write one. Share code between the GPU backends in `rf-render`.
 10. **Every applicable script has twins.** A script in `scripts` that a Windows user needs has a `.ps1` and a `.cmd` twin that do the same (`scripts/bootstrap.sh`, `scripts/bootstrap.ps1`, `scripts/bootstrap.cmd`). When you add or change such a script, add or change the twins.
 11. **Nothing is released yet.** APIs change freely: no version bumps, no ABI notes, no compatibility shims before 1.0.
-12. **The guide is tested.** Every code block in `docs/guide`, in the skills and in `docs/parity.md` comes from a real file or is loaded by a test. When you add a type or a property, the guide test fails until it is documented.
-13. **Goldens are text and a hash.** Never commit a PNG or other big data. Never write goldens new without a review (the skill `test-and-debug`).
+12. **The guide is tested.** Every code block in `docs/guide`, in the skills, in `README.md` and in `docs/parity.md` comes from a real file or is loaded by a test. When you add a type or a property, the guide test fails until it is documented.
+13. **Goldens are text and a hash.** Never commit a PNG or other big data. Never write goldens new without a review (the skill `test-and-debug`). The one kind of picture that is allowed in git is a picture of `README.md` in `docs/images/`: WebP, below about 250 KB each and about 1.2 MB for all of them. Render it on the GPU, headless, from a real app.
 14. **Commits**: one per milestone, a message that says what changed and why, no co-author lines and no tool attribution.
 15. **Agents do not touch the desktop**: no windows, no window control, no synthetic input, no real clipboard. Kill only processes you started, by id.
 
@@ -76,7 +76,7 @@ Then read the difference of the pages before you commit.
 ## Before you say that work is done
 
 - The merge target is merged into your branch, and the checks ran after that merge.
-- No PNG and no big file is in the commit.
+- No PNG and no big file is in the commit (only the README pictures in `docs/images/`, see rule 13).
 - New behavior has a test. A fixed bug has a test that failed before the fix.
 - A change to a hot path has numbers from a bench, before and after.
 - The docs say what the code does now. Search the guide for the old behavior.

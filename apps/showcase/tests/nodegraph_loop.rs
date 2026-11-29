@@ -112,3 +112,60 @@ fn a_dragged_node_and_its_wire_are_drawn_where_the_node_is() {
     let ui = &app.window().ui.ui;
     assert_eq!(ui.get(noise, "x").unwrap(), renderfi::Value::Float(120.0));
 }
+
+/// The view of the graph: pan x, pan y, zoom.
+fn view(ui: &renderfi::Ui, graph: renderfi::NodeId) -> [f64; 3] {
+    ["pan-x", "pan-y", "zoom"].map(|p| match ui.get(graph, p).unwrap() {
+        renderfi::Value::Float(f) => f,
+        renderfi::Value::Int(i) => i as f64,
+        v => panic!("{p}: {v:?}"),
+    })
+}
+
+/// The Show all button (`do="fit"`) glides the view so that all nodes are
+/// in it, frame by frame on the loop's clock.
+#[test]
+fn show_all_fits_the_nodes_into_the_view() {
+    let mut platform = pf::Platform::headless();
+    platform.set_virtual_clock(DISPLAY);
+    let mut app = showcase::app::App::new();
+    app.init(&mut platform).expect("a headless window");
+    for _ in 0..30 {
+        turn(&mut app, &mut platform);
+    }
+    let demo = showcase::demos::find("widgets/node-graph").unwrap();
+    let stage = &mut app.window().ui;
+    stage.show.open(&mut stage.ui, demo);
+    for _ in 0..30 {
+        turn(&mut app, &mut platform);
+    }
+    let window = app.window().id();
+    let graph = app.window().ui.ui.select("node-graph").unwrap()[0];
+    let mut last = view(&app.window().ui.ui, graph);
+    // a zoom in first, so that some nodes are out of view
+    for what in ["zoom-in", "zoom-in", "fit"] {
+        let ui = &app.window().ui.ui;
+        let button = ui.select(&format!("graph-button[do={what}]")).unwrap()[0];
+        let r = ui.screen_rect(button).unwrap();
+        let (x, y) = (r.x + r.width / 2.0, r.y + r.height / 2.0);
+        let press = |pressed| pf::Event::PointerButton { window, x, y, button: pf::MouseButton::Left, pressed, mods: pf::Modifiers::default() };
+        for e in [pf::Event::PointerMoved { window, x, y }, press(true), press(false)] {
+            platform.inject(e);
+        }
+        for _ in 0..40 {
+            turn(&mut app, &mut platform);
+        }
+        let now = view(&app.window().ui.ui, graph);
+        assert_ne!(now, last, "{what} changed the view");
+        last = now;
+    }
+    // all nodes are inside the graph's box
+    let ui = &mut app.window().ui.ui;
+    let g = ui.screen_rect(graph).unwrap();
+    for id in ["noise", "ramp", "image", "mix"] {
+        let r = ui.screen_rect(ui.find(id).unwrap()).unwrap();
+        assert!(r.x >= g.x && r.y >= g.y && r.x + r.width <= g.x + g.width && r.y + r.height <= g.y + g.height, "{id} {r:?} is not inside {g:?}");
+    }
+    std::fs::create_dir_all("../../out").ok();
+    let _ = ui.render(1280, 820, 1.0).save(std::path::Path::new("../../out/node-graph-fit.png"));
+}
