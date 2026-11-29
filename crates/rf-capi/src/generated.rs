@@ -450,6 +450,20 @@ pub unsafe extern "C" fn rfDataGridPaste(_: RfContext, _: RfNode, _: *const c_ch
     RF_ERROR_FEATURE_NOT_PRESENT
 }
 
+/// Without the `code-editor` feature: returns RF_ERROR_FEATURE_NOT_PRESENT.
+#[cfg(not(feature = "code-editor"))]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfCodeEditorAttachScript(_: RfContext, _: RfNode, _: *const RfCodeEditorScriptInfo) -> RfResult {
+    RF_ERROR_FEATURE_NOT_PRESENT
+}
+
+/// Without the `lsp` feature: returns RF_ERROR_FEATURE_NOT_PRESENT.
+#[cfg(not(feature = "lsp"))]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfRunLanguageServer(_: RfContext) -> RfResult {
+    RF_ERROR_FEATURE_NOT_PRESENT
+}
+
 /// Without the `net` feature: returns RF_ERROR_FEATURE_NOT_PRESENT.
 #[cfg(not(feature = "net"))]
 #[unsafe(no_mangle)]
@@ -957,6 +971,7 @@ macro_rules! rf_check_signatures {
         const _: $crate::generated::PFN_rfSetOwnerBudget = rfSetOwnerBudget;
         const _: $crate::generated::PFN_rfReportDiagnostic = rfReportDiagnostic;
         const _: $crate::generated::PFN_rfNextDiagnostic = rfNextDiagnostic;
+        const _: $crate::generated::PFN_rfAnswerScriptQuery = rfAnswerScriptQuery;
         const _: $crate::generated::PFN_rfRegisterScriptHost = rfRegisterScriptHost;
         const _: $crate::generated::PFN_rfUnregisterScriptHost = rfUnregisterScriptHost;
         const _: $crate::generated::PFN_rfEnumerateScripts = rfEnumerateScripts;
@@ -964,6 +979,10 @@ macro_rules! rf_check_signatures {
         const _: $crate::generated::PFN_rfReloadScript = rfReloadScript;
         const _: $crate::generated::PFN_rfReportScriptDiagnostic = rfReportScriptDiagnostic;
         const _: $crate::generated::PFN_rfGetScriptDiagnostics = rfGetScriptDiagnostics;
+        const _: $crate::generated::PFN_rfSetScriptCacheDirectory = rfSetScriptCacheDirectory;
+        const _: $crate::generated::PFN_rfCompileScripts = rfCompileScripts;
+        const _: $crate::generated::PFN_rfCodeEditorAttachScript = rfCodeEditorAttachScript;
+        const _: $crate::generated::PFN_rfRunLanguageServer = rfRunLanguageServer;
         const _: $crate::generated::PFN_rfWidgetFail = rfWidgetFail;
         const _: $crate::generated::PFN_rfSetTimer = rfSetTimer;
         const _: $crate::generated::PFN_rfCancelTimer = rfCancelTimer;
@@ -1034,6 +1053,7 @@ macro_rules! rf_proc_table {
             ("rfAddImageProvider", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfAddImageProvider, unsafe extern "C" fn()>(rfAddImageProvider) })),
             ("rfAddSvg", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfAddSvg, unsafe extern "C" fn()>(rfAddSvg) })),
             ("rfAddTextProvider", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfAddTextProvider, unsafe extern "C" fn()>(rfAddTextProvider) })),
+            ("rfAnswerScriptQuery", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfAnswerScriptQuery, unsafe extern "C" fn()>(rfAnswerScriptQuery) })),
             ("rfAppendChild", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfAppendChild, unsafe extern "C" fn()>(rfAppendChild) })),
             ("rfApplyCommands", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfApplyCommands, unsafe extern "C" fn()>(rfApplyCommands) })),
             ("rfApplyStore", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfApplyStore, unsafe extern "C" fn()>(rfApplyStore) })),
@@ -1050,6 +1070,7 @@ macro_rules! rf_proc_table {
             ("rfChildrenPlaceWith", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfChildrenPlaceWith, unsafe extern "C" fn()>(rfChildrenPlaceWith) })),
             ("rfChildrenSetSpace", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfChildrenSetSpace, unsafe extern "C" fn()>(rfChildrenSetSpace) })),
             ("rfCodeEditorApplyEdits", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfCodeEditorApplyEdits, unsafe extern "C" fn()>(rfCodeEditorApplyEdits) })),
+            ("rfCodeEditorAttachScript", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfCodeEditorAttachScript, unsafe extern "C" fn()>(rfCodeEditorAttachScript) })),
             ("rfCodeEditorFold", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfCodeEditorFold, unsafe extern "C" fn()>(rfCodeEditorFold) })),
             ("rfCodeEditorGetLanguageServerStatus", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfCodeEditorGetLanguageServerStatus, unsafe extern "C" fn()>(rfCodeEditorGetLanguageServerStatus) })),
             ("rfCodeEditorGetText", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfCodeEditorGetText, unsafe extern "C" fn()>(rfCodeEditorGetText) })),
@@ -1064,6 +1085,7 @@ macro_rules! rf_proc_table {
             ("rfCodeEditorStartLanguageServer", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfCodeEditorStartLanguageServer, unsafe extern "C" fn()>(rfCodeEditorStartLanguageServer) })),
             ("rfCodeEditorStopLanguageServer", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfCodeEditorStopLanguageServer, unsafe extern "C" fn()>(rfCodeEditorStopLanguageServer) })),
             ("rfCommitTransaction", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfCommitTransaction, unsafe extern "C" fn()>(rfCommitTransaction) })),
+            ("rfCompileScripts", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfCompileScripts, unsafe extern "C" fn()>(rfCompileScripts) })),
             ("rfCreateApp", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfCreateApp, unsafe extern "C" fn()>(rfCreateApp) })),
             ("rfCreateContext", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfCreateContext, unsafe extern "C" fn()>(rfCreateContext) })),
             ("rfCreateMesh", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfCreateMesh, unsafe extern "C" fn()>(rfCreateMesh) })),
@@ -1226,6 +1248,7 @@ macro_rules! rf_proc_table {
             ("rfRequestClipboardText", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfRequestClipboardText, unsafe extern "C" fn()>(rfRequestClipboardText) })),
             ("rfResizeTarget", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfResizeTarget, unsafe extern "C" fn()>(rfResizeTarget) })),
             ("rfRun", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfRun, unsafe extern "C" fn()>(rfRun) })),
+            ("rfRunLanguageServer", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfRunLanguageServer, unsafe extern "C" fn()>(rfRunLanguageServer) })),
             ("rfScrollIntoView", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfScrollIntoView, unsafe extern "C" fn()>(rfScrollIntoView) })),
             ("rfScrollTo", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfScrollTo, unsafe extern "C" fn()>(rfScrollTo) })),
             ("rfSetAssetBundle", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetAssetBundle, unsafe extern "C" fn()>(rfSetAssetBundle) })),
@@ -1254,6 +1277,7 @@ macro_rules! rf_proc_table {
             ("rfSetPropertySchema", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetPropertySchema, unsafe extern "C" fn()>(rfSetPropertySchema) })),
             ("rfSetRegionProperty", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetRegionProperty, unsafe extern "C" fn()>(rfSetRegionProperty) })),
             ("rfSetRoot", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetRoot, unsafe extern "C" fn()>(rfSetRoot) })),
+            ("rfSetScriptCacheDirectory", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetScriptCacheDirectory, unsafe extern "C" fn()>(rfSetScriptCacheDirectory) })),
             ("rfSetSkin", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetSkin, unsafe extern "C" fn()>(rfSetSkin) })),
             ("rfSetSkinCss", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetSkinCss, unsafe extern "C" fn()>(rfSetSkinCss) })),
             ("rfSetSkinScheme", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetSkinScheme, unsafe extern "C" fn()>(rfSetSkinScheme) })),
@@ -1619,6 +1643,7 @@ pub const FUNCTIONS: &[(&str, &str)] = &[
     ("rfSetOwnerBudget", "owner"),
     ("rfReportDiagnostic", "owner"),
     ("rfNextDiagnostic", "owner"),
+    ("rfAnswerScriptQuery", "owner"),
     ("rfRegisterScriptHost", "owner"),
     ("rfUnregisterScriptHost", "owner"),
     ("rfEnumerateScripts", "owner"),
@@ -1626,6 +1651,10 @@ pub const FUNCTIONS: &[(&str, &str)] = &[
     ("rfReloadScript", "owner"),
     ("rfReportScriptDiagnostic", "owner"),
     ("rfGetScriptDiagnostics", "owner"),
+    ("rfSetScriptCacheDirectory", "owner"),
+    ("rfCompileScripts", "owner"),
+    ("rfCodeEditorAttachScript", "owner"),
+    ("rfRunLanguageServer", "owner"),
     ("rfWidgetFail", "owner"),
     ("rfSetTimer", "owner"),
     ("rfCancelTimer", "owner"),
@@ -2307,7 +2336,7 @@ const _: () = {
     assert!(offset_of!(RfDiagnostic, r#type) == 40);
     assert!(offset_of!(RfDiagnostic, message) == 48);
     assert!(offset_of!(RfDiagnostic, messageLength) == 56);
-    assert!(size_of::<RfScriptInfo>() == 120 && align_of::<RfScriptInfo>() == 8);
+    assert!(size_of::<RfScriptInfo>() == 136 && align_of::<RfScriptInfo>() == 8);
     assert!(offset_of!(RfScriptInfo, sType) == 0);
     assert!(offset_of!(RfScriptInfo, pNext) == 8);
     assert!(offset_of!(RfScriptInfo, script) == 16);
@@ -2325,16 +2354,8 @@ const _: () = {
     assert!(offset_of!(RfScriptInfo, owner) == 104);
     assert!(offset_of!(RfScriptInfo, external) == 112);
     assert!(offset_of!(RfScriptInfo, running) == 116);
-    assert!(size_of::<RfScriptHostInfo>() == 72 && align_of::<RfScriptHostInfo>() == 8);
-    assert!(offset_of!(RfScriptHostInfo, sType) == 0);
-    assert!(offset_of!(RfScriptHostInfo, pNext) == 8);
-    assert!(offset_of!(RfScriptHostInfo, types) == 16);
-    assert!(offset_of!(RfScriptHostInfo, typesLength) == 24);
-    assert!(offset_of!(RfScriptHostInfo, userData) == 32);
-    assert!(offset_of!(RfScriptHostInfo, load) == 40);
-    assert!(offset_of!(RfScriptHostInfo, unload) == 48);
-    assert!(offset_of!(RfScriptHostInfo, reload) == 56);
-    assert!(offset_of!(RfScriptHostInfo, call) == 64);
+    assert!(offset_of!(RfScriptInfo, timing) == 120);
+    assert!(offset_of!(RfScriptInfo, artifact) == 128);
     assert!(size_of::<RfScriptDiagnostic>() == 56 && align_of::<RfScriptDiagnostic>() == 8);
     assert!(offset_of!(RfScriptDiagnostic, sType) == 0);
     assert!(offset_of!(RfScriptDiagnostic, pNext) == 8);
@@ -2344,6 +2365,90 @@ const _: () = {
     assert!(offset_of!(RfScriptDiagnostic, node) == 32);
     assert!(offset_of!(RfScriptDiagnostic, message) == 40);
     assert!(offset_of!(RfScriptDiagnostic, messageLength) == 48);
+    assert!(size_of::<RfScriptQuery>() == 88 && align_of::<RfScriptQuery>() == 8);
+    assert!(offset_of!(RfScriptQuery, sType) == 0);
+    assert!(offset_of!(RfScriptQuery, pNext) == 8);
+    assert!(offset_of!(RfScriptQuery, script) == 16);
+    assert!(offset_of!(RfScriptQuery, r#type) == 24);
+    assert!(offset_of!(RfScriptQuery, typeLength) == 32);
+    assert!(offset_of!(RfScriptQuery, file) == 40);
+    assert!(offset_of!(RfScriptQuery, fileLength) == 48);
+    assert!(offset_of!(RfScriptQuery, text) == 56);
+    assert!(offset_of!(RfScriptQuery, textLength) == 64);
+    assert!(offset_of!(RfScriptQuery, offset) == 72);
+    assert!(offset_of!(RfScriptQuery, trigger) == 80);
+    assert!(size_of::<RfScriptAnswer>() == 128 && align_of::<RfScriptAnswer>() == 8);
+    assert!(offset_of!(RfScriptAnswer, sType) == 0);
+    assert!(offset_of!(RfScriptAnswer, pNext) == 8);
+    assert!(offset_of!(RfScriptAnswer, kind) == 16);
+    assert!(offset_of!(RfScriptAnswer, itemKind) == 20);
+    assert!(offset_of!(RfScriptAnswer, label) == 24);
+    assert!(offset_of!(RfScriptAnswer, labelLength) == 32);
+    assert!(offset_of!(RfScriptAnswer, detail) == 40);
+    assert!(offset_of!(RfScriptAnswer, detailLength) == 48);
+    assert!(offset_of!(RfScriptAnswer, insert) == 56);
+    assert!(offset_of!(RfScriptAnswer, insertLength) == 64);
+    assert!(offset_of!(RfScriptAnswer, doc) == 72);
+    assert!(offset_of!(RfScriptAnswer, docLength) == 80);
+    assert!(offset_of!(RfScriptAnswer, start) == 88);
+    assert!(offset_of!(RfScriptAnswer, end) == 96);
+    assert!(offset_of!(RfScriptAnswer, caretBack) == 104);
+    assert!(offset_of!(RfScriptAnswer, pParamRanges) == 112);
+    assert!(offset_of!(RfScriptAnswer, paramRangeCount) == 120);
+    assert!(offset_of!(RfScriptAnswer, activeParam) == 124);
+    assert!(size_of::<RfScriptCompileInfo>() == 104 && align_of::<RfScriptCompileInfo>() == 8);
+    assert!(offset_of!(RfScriptCompileInfo, sType) == 0);
+    assert!(offset_of!(RfScriptCompileInfo, pNext) == 8);
+    assert!(offset_of!(RfScriptCompileInfo, mode) == 16);
+    assert!(offset_of!(RfScriptCompileInfo, script) == 24);
+    assert!(offset_of!(RfScriptCompileInfo, r#type) == 32);
+    assert!(offset_of!(RfScriptCompileInfo, typeLength) == 40);
+    assert!(offset_of!(RfScriptCompileInfo, source) == 48);
+    assert!(offset_of!(RfScriptCompileInfo, sourceLength) == 56);
+    assert!(offset_of!(RfScriptCompileInfo, file) == 64);
+    assert!(offset_of!(RfScriptCompileInfo, fileLength) == 72);
+    assert!(offset_of!(RfScriptCompileInfo, line) == 80);
+    assert!(offset_of!(RfScriptCompileInfo, column) == 84);
+    assert!(offset_of!(RfScriptCompileInfo, pCached) == 88);
+    assert!(offset_of!(RfScriptCompileInfo, cachedSize) == 96);
+    assert!(size_of::<RfScriptArtifact>() == 56 && align_of::<RfScriptArtifact>() == 8);
+    assert!(offset_of!(RfScriptArtifact, sType) == 0);
+    assert!(offset_of!(RfScriptArtifact, pNext) == 8);
+    assert!(offset_of!(RfScriptArtifact, artifact) == 16);
+    assert!(offset_of!(RfScriptArtifact, pData) == 24);
+    assert!(offset_of!(RfScriptArtifact, dataSize) == 32);
+    assert!(offset_of!(RfScriptArtifact, pDiagnostics) == 40);
+    assert!(offset_of!(RfScriptArtifact, diagnosticCount) == 48);
+    assert!(size_of::<RfScriptHostInfo>() == 144 && align_of::<RfScriptHostInfo>() == 8);
+    assert!(offset_of!(RfScriptHostInfo, sType) == 0);
+    assert!(offset_of!(RfScriptHostInfo, pNext) == 8);
+    assert!(offset_of!(RfScriptHostInfo, types) == 16);
+    assert!(offset_of!(RfScriptHostInfo, typesLength) == 24);
+    assert!(offset_of!(RfScriptHostInfo, userData) == 32);
+    assert!(offset_of!(RfScriptHostInfo, load) == 40);
+    assert!(offset_of!(RfScriptHostInfo, unload) == 48);
+    assert!(offset_of!(RfScriptHostInfo, reload) == 56);
+    assert!(offset_of!(RfScriptHostInfo, call) == 64);
+    assert!(offset_of!(RfScriptHostInfo, extensions) == 72);
+    assert!(offset_of!(RfScriptHostInfo, extensionsLength) == 80);
+    assert!(offset_of!(RfScriptHostInfo, complete) == 88);
+    assert!(offset_of!(RfScriptHostInfo, hover) == 96);
+    assert!(offset_of!(RfScriptHostInfo, signature) == 104);
+    assert!(offset_of!(RfScriptHostInfo, version) == 112);
+    assert!(offset_of!(RfScriptHostInfo, versionLength) == 120);
+    assert!(offset_of!(RfScriptHostInfo, compile) == 128);
+    assert!(offset_of!(RfScriptHostInfo, free) == 136);
+    assert!(size_of::<RfCompileScriptsInfo>() == 32 && align_of::<RfCompileScriptsInfo>() == 8);
+    assert!(offset_of!(RfCompileScriptsInfo, sType) == 0);
+    assert!(offset_of!(RfCompileScriptsInfo, pNext) == 8);
+    assert!(offset_of!(RfCompileScriptsInfo, outputDirectory) == 16);
+    assert!(offset_of!(RfCompileScriptsInfo, outputDirectoryLength) == 24);
+    assert!(size_of::<RfCodeEditorScriptInfo>() == 40 && align_of::<RfCodeEditorScriptInfo>() == 8);
+    assert!(offset_of!(RfCodeEditorScriptInfo, sType) == 0);
+    assert!(offset_of!(RfCodeEditorScriptInfo, pNext) == 8);
+    assert!(offset_of!(RfCodeEditorScriptInfo, script) == 16);
+    assert!(offset_of!(RfCodeEditorScriptInfo, file) == 24);
+    assert!(offset_of!(RfCodeEditorScriptInfo, fileLength) == 32);
     assert!(size_of::<RfPluginContext>() == 80 && align_of::<RfPluginContext>() == 8);
     assert!(offset_of!(RfPluginContext, sType) == 0);
     assert!(offset_of!(RfPluginContext, pNext) == 8);

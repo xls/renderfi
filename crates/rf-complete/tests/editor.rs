@@ -461,3 +461,60 @@ fn the_doc_window_beside_the_list() {
     let blocks = blocks_of(&t.ui, pops[1]);
     assert!(blocks[0].starts_with("<toast>") && blocks.len() >= 2, "the head and the doc as paragraphs: {blocks:?}");
 }
+
+/// A script host with editor help: members after `ui.`, the doc of a
+/// name, signature help in a call.
+struct Members;
+
+impl renderfi::ScriptHost for Members {
+    fn load(&self, _: &mut Ui, _: &std::sync::Arc<renderfi::ScriptSection>) -> Result<(), Vec<renderfi::ScriptDiagnostic>> {
+        Ok(())
+    }
+    fn unload(&self, _: &mut Ui, _: &std::sync::Arc<renderfi::ScriptSection>) {}
+    fn reload(&self, _: &mut Ui, _: &std::sync::Arc<renderfi::ScriptSection>, _: &str) -> Result<(), Vec<renderfi::ScriptDiagnostic>> {
+        Ok(())
+    }
+    fn call(&self, _: &mut Ui, _: &std::sync::Arc<renderfi::ScriptSection>, _: &renderfi::ScriptCall) -> bool {
+        false
+    }
+    fn complete(&self, _: &mut Ui, q: &renderfi::ScriptQuery) -> Option<renderfi::ScriptCompletions> {
+        use renderfi::{ScriptItem, ScriptItemKind};
+        let before = &q.text[..q.offset];
+        let dot = before.rfind('.')?;
+        let items = ["setProperty", "getProperty"].map(|m| ScriptItem { detail: "Context".into(), doc: format!("**{m}** of the context"), ..ScriptItem::new(m, ScriptItemKind::Method) });
+        Some(renderfi::ScriptCompletions { start: dot + 1, items: items.into_iter().filter(|i| i.label.starts_with(&before[dot + 1..])).collect() })
+    }
+    fn hover(&self, _: &mut Ui, q: &renderfi::ScriptQuery) -> Option<renderfi::ScriptHover> {
+        Some(renderfi::ScriptHover { start: q.offset.saturating_sub(1), end: q.offset + 1, text: "the **context**".into() })
+    }
+    fn signature(&self, _: &mut Ui, q: &renderfi::ScriptQuery) -> Option<renderfi::ScriptSignature> {
+        Some(renderfi::ScriptSignature { label: "setProperty(Node n, string name)".into(), params: vec![(12, 18), (20, 31)], active: q.text[..q.offset].matches(',').count(), doc: String::new() })
+    }
+}
+
+#[test]
+fn an_editor_with_script_code_asks_the_script_host() {
+    let (mut t, css, _) = open();
+    t.ui.register_script_host(&["text/x-members"], std::sync::Arc::new(Members)).unwrap();
+    // a section to show: its host answers for the editor
+    t.ui.load_markup(r#"<box><script type="text/x-members">ui.get</script></box>"#).unwrap();
+    let id = t.ui.scripts()[0].id;
+    t.app.assist.attach_script(&mut t.ui, css, renderfi::ScriptTarget::Section(id));
+    assert_eq!(t.ui.get(css, "completion-triggers").ok().as_ref().and_then(renderfi::Value::as_str), Some(".:"));
+    start(&mut t, css, "void f() { ui");
+    t.type_text(".");
+    assert_eq!(shown(&mut t, css), ["setProperty", "getProperty"], "`.` asks the host");
+    t.type_text("s");
+    assert_eq!(shown(&mut t, css), ["setProperty"], "typing filters the host's list");
+    assert!(code::popups(&mut t.ui, css).completion_doc.contains("**setProperty**"), "the doc window shows the host's doc");
+    t.key(Key::Enter);
+    assert_eq!(text(&mut t, css), "void f() { ui.setProperty");
+    t.type_text("(a, ");
+    let sig = code::popups(&mut t.ui, css).signature.expect("signature help from the host");
+    assert_eq!((sig.active, sig.params.len()), (1, 2));
+    rest_on(&mut t, css, 12);
+    assert_eq!(code::popups(&mut t.ui, css).hover.as_deref(), Some("the **context**"));
+    // detach: the editor's own requests are no longer answered
+    t.app.assist.detach(&mut t.ui, css);
+    assert!(t.app.assist.script_of(css).is_none());
+}

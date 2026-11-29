@@ -38,6 +38,7 @@ mod textfield;
 mod richtext;
 mod sandbox;
 pub mod script;
+mod script_build;
 mod select;
 mod sheet_cache;
 mod frame;
@@ -85,7 +86,11 @@ pub use targets::MAX_TARGET_SIDE;
 pub use sandbox::{ActionRule, BlockedAction, DocumentLimits, DocumentPolicy, DocumentSource, OriginPolicy, PayloadKind};
 pub use builder::{Builder, NodeRef};
 pub use hook::UiHook;
-pub use script::{ScriptCall, ScriptDiagnostic, ScriptHost, ScriptId, ScriptSection, ScriptSeverity};
+pub use script::{
+    ScriptArtifact, ScriptCall, ScriptCompiler, ScriptCompletions, ScriptDiagnostic, ScriptHost, ScriptHover, ScriptId, ScriptItem, ScriptItemKind, ScriptJob, ScriptQuery, ScriptSection, ScriptSeverity, ScriptSignature, ScriptTarget,
+    ScriptTiming,
+};
+pub use script_build::{SCRIPT_CACHE_FOLDER, ScriptCacheStats};
 pub use data::{DataSender, Row};
 pub use declarations::{DeclError, DeclTarget, plan_declaration, plan_style};
 pub use lang::{LanguageInfo, parse_language, placeholders};

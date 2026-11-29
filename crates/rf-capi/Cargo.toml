@@ -26,7 +26,8 @@ cpu-renderer = ["rf-app/cpu-renderer"]
 widgets = ["dep:rf-widgets", "rf-store?/widgets"]
 # The local database (rf-store): rfCreateStore and the other store functions.
 store = ["dep:rf-store"]
-code-editor = ["widgets", "rf-widgets/code-editor"]
+# (rf-complete: the glue between the editor and the script hosts' editor help)
+code-editor = ["widgets", "rf-widgets/code-editor", "dep:rf-complete"]
 # The node graph (rf-nodegraph): its node types and rfNodeGraphSetView, rfNodeGraphGetView, rfNodeGraphConvertPoint.
 node-graph = ["widgets", "dep:rf-nodegraph"]
 # Language servers for the code editor (rf-lsp).
@@ -73,6 +74,7 @@ rf-syslib = { path = "../rf-syslib" }
 # the types of the C ABI (generated; shared with plugins written in Rust)
 rf-plugin = { path = "../rf-plugin" }
 rf-lsp = { path = "../rf-lsp", optional = true }
+rf-complete = { path = "../rf-complete", optional = true, features = ["editor"] }
 rf-net = { path = "../rf-net", optional = true }
 rf-app = { path = "../rf-app", default-features = false }
 rf-platform = { path = "../rf-platform" }
@@ -91,3 +93,5 @@ rf-net = { path = "../rf-net" }
 rf-image = { path = "../rf-image", default-features = false }
 # The plugin test asks the completion of a context that loaded a plugin.
 rf-complete = { path = "../rf-complete" }
+# The script test reads the popups of a code editor.
+rf-widgets = { path = "../rf-widgets" }

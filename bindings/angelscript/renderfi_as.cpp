@@ -2200,6 +2200,8 @@ struct M_RfScriptInfo {
     RfOwner owner{};
     bool external{};
     bool running{};
+    RfScriptTiming timing{};
+    // artifact: not in scripts (a void pointer is for native code)
 };
 [[maybe_unused]] inline void toC(const M_RfScriptInfo& m, RfScriptInfo& c, Scratch& s) {
     (void)s;
@@ -2220,6 +2222,7 @@ struct M_RfScriptInfo {
     c.owner = m.owner;
     c.external = (RfBool32)((m.external) ? 1 : 0);
     c.running = (RfBool32)((m.running) ? 1 : 0);
+    c.timing = m.timing;
 }
 [[maybe_unused]] inline void fromC(const RfScriptInfo& c, M_RfScriptInfo& m) {
     m.script = c.script;
@@ -2234,6 +2237,7 @@ struct M_RfScriptInfo {
     m.owner = c.owner;
     m.external = (c.external) != 0;
     m.running = (c.running) != 0;
+    m.timing = c.timing;
 }
 
 // A problem in a script section, with its place in the section's text.
@@ -2261,6 +2265,194 @@ struct M_RfScriptDiagnostic {
     m.column = (uint32_t)(c.column);
     m.node = c.node;
     m.message.assign(c.message ? c.message : "", c.message ? c.messageLength : 0);
+}
+
+// A question of a code editor or a language server about a place in script code. Valid during the callback.
+struct M_RfScriptQuery {
+    RfScript script{};
+    std::string type;
+    std::string file;
+    std::string text;
+    uint64_t offset{};
+    uint32_t trigger{};
+};
+[[maybe_unused]] inline void toC(const M_RfScriptQuery& m, RfScriptQuery& c, Scratch& s) {
+    (void)s;
+    c.sType = RF_STRUCTURE_TYPE_SCRIPT_QUERY;
+    c.pNext = nullptr;
+    c.script = m.script;
+    c.type = m.type.data();
+    c.typeLength = m.type.size();
+    c.file = m.file.data();
+    c.fileLength = m.file.size();
+    c.text = m.text.data();
+    c.textLength = m.text.size();
+    c.offset = (size_t)(m.offset);
+    c.trigger = (uint32_t)(m.trigger);
+}
+[[maybe_unused]] inline void fromC(const RfScriptQuery& c, M_RfScriptQuery& m) {
+    m.script = c.script;
+    m.type.assign(c.type ? c.type : "", c.type ? c.typeLength : 0);
+    m.file.assign(c.file ? c.file : "", c.file ? c.fileLength : 0);
+    m.text.assign(c.text ? c.text : "", c.text ? c.textLength : 0);
+    m.offset = (uint64_t)(c.offset);
+    m.trigger = (uint32_t)(c.trigger);
+}
+
+// An answer to an RfScriptQuery, for rfAnswerScriptQuery. The library copies the strings.
+struct M_RfScriptAnswer {
+    RfScriptAnswerKind kind{};
+    RfScriptItemKind itemKind{};
+    std::string label;
+    std::string detail;
+    std::string insert;
+    std::string doc;
+    uint64_t start{};
+    uint64_t end{};
+    uint32_t caretBack{};
+    ArrRef pParamRanges;
+    uint32_t activeParam{};
+};
+[[maybe_unused]] inline void toC(const M_RfScriptAnswer& m, RfScriptAnswer& c, Scratch& s) {
+    c.sType = RF_STRUCTURE_TYPE_SCRIPT_ANSWER;
+    c.pNext = nullptr;
+    c.kind = m.kind;
+    c.itemKind = m.itemKind;
+    c.label = m.label.data();
+    c.labelLength = m.label.size();
+    c.detail = m.detail.data();
+    c.detailLength = m.detail.size();
+    c.insert = m.insert.data();
+    c.insertLength = m.insert.size();
+    c.doc = m.doc.data();
+    c.docLength = m.doc.size();
+    c.start = (size_t)(m.start);
+    c.end = (size_t)(m.end);
+    c.caretBack = (uint32_t)(m.caretBack);
+    if (m.pParamRanges.p && m.pParamRanges.p->GetSize()) {
+        asUINT n = m.pParamRanges.p->GetSize();
+        uint32_t* p = s.alloc<uint32_t>(n);
+        for (asUINT i = 0; i < n; i++) p[i] = (uint32_t)(*static_cast<const uint32_t*>(m.pParamRanges.p->At(i)));
+        c.pParamRanges = p;
+        c.paramRangeCount = (uint32_t)n;
+    }
+    c.activeParam = (uint32_t)(m.activeParam);
+}
+[[maybe_unused]] inline void fromC(const RfScriptAnswer& c, M_RfScriptAnswer& m) {
+    m.kind = c.kind;
+    m.itemKind = c.itemKind;
+    m.label.assign(c.label ? c.label : "", c.label ? c.labelLength : 0);
+    m.detail.assign(c.detail ? c.detail : "", c.detail ? c.detailLength : 0);
+    m.insert.assign(c.insert ? c.insert : "", c.insert ? c.insertLength : 0);
+    m.doc.assign(c.doc ? c.doc : "", c.doc ? c.docLength : 0);
+    m.start = (uint64_t)(c.start);
+    m.end = (uint64_t)(c.end);
+    m.caretBack = (uint32_t)(c.caretBack);
+    m.activeParam = (uint32_t)(c.activeParam);
+}
+
+// What a compile callback builds. Valid during the callback.
+struct M_RfScriptCompileInfo {
+    RfScriptCompileMode mode{};
+    RfScript script{};
+    std::string type;
+    std::string source;
+    std::string file;
+    uint32_t line{};
+    uint32_t column{};
+    ArrRef pCached;
+};
+[[maybe_unused]] inline void toC(const M_RfScriptCompileInfo& m, RfScriptCompileInfo& c, Scratch& s) {
+    c.sType = RF_STRUCTURE_TYPE_SCRIPT_COMPILE_INFO;
+    c.pNext = nullptr;
+    c.mode = m.mode;
+    c.script = m.script;
+    c.type = m.type.data();
+    c.typeLength = m.type.size();
+    c.source = m.source.data();
+    c.sourceLength = m.source.size();
+    c.file = m.file.data();
+    c.fileLength = m.file.size();
+    c.line = (uint32_t)(m.line);
+    c.column = (uint32_t)(m.column);
+    if (m.pCached.p && m.pCached.p->GetSize()) {
+        asUINT n = m.pCached.p->GetSize();
+        uint8_t* p = s.alloc<uint8_t>(n);
+        for (asUINT i = 0; i < n; i++) p[i] = (uint8_t)(*static_cast<const uint8_t*>(m.pCached.p->At(i)));
+        c.pCached = p;
+        c.cachedSize = (size_t)n;
+    }
+}
+[[maybe_unused]] inline void fromC(const RfScriptCompileInfo& c, M_RfScriptCompileInfo& m) {
+    m.mode = c.mode;
+    m.script = c.script;
+    m.type.assign(c.type ? c.type : "", c.type ? c.typeLength : 0);
+    m.source.assign(c.source ? c.source : "", c.source ? c.sourceLength : 0);
+    m.file.assign(c.file ? c.file : "", c.file ? c.fileLength : 0);
+    m.line = (uint32_t)(c.line);
+    m.column = (uint32_t)(c.column);
+}
+
+// What a compile callback made. The library reads it when the callback returns and copies the bytes and the problems at once: keep them valid until then (a buffer of the thread works).
+struct M_RfScriptArtifact {
+    // artifact: not in scripts (a void pointer is for native code)
+    ArrRef pData;
+    ArrRef pDiagnostics;
+};
+[[maybe_unused]] inline void toC(const M_RfScriptArtifact& m, RfScriptArtifact& c, Scratch& s) {
+    c.sType = RF_STRUCTURE_TYPE_SCRIPT_ARTIFACT;
+    c.pNext = nullptr;
+    if (m.pData.p && m.pData.p->GetSize()) {
+        asUINT n = m.pData.p->GetSize();
+        uint8_t* p = s.alloc<uint8_t>(n);
+        for (asUINT i = 0; i < n; i++) p[i] = (uint8_t)(*static_cast<const uint8_t*>(m.pData.p->At(i)));
+        c.pData = p;
+        c.dataSize = (size_t)n;
+    }
+    if (m.pDiagnostics.p && m.pDiagnostics.p->GetSize()) {
+        asUINT n = m.pDiagnostics.p->GetSize();
+        RfScriptDiagnostic* p = s.alloc<RfScriptDiagnostic>(n);
+        for (asUINT i = 0; i < n; i++) toC(*static_cast<const M_RfScriptDiagnostic*>(m.pDiagnostics.p->At(i)), p[i], s);
+        c.pDiagnostics = p;
+        c.diagnosticCount = (uint32_t)n;
+    }
+}
+[[maybe_unused]] inline void fromC(const RfScriptArtifact& c, M_RfScriptArtifact& m) {
+    (void)c;
+    (void)m;
+}
+
+// What rfCompileScripts builds ahead of time.
+struct M_RfCompileScriptsInfo {
+    std::string outputDirectory;
+};
+[[maybe_unused]] inline void toC(const M_RfCompileScriptsInfo& m, RfCompileScriptsInfo& c, Scratch& s) {
+    (void)s;
+    c.sType = RF_STRUCTURE_TYPE_COMPILE_SCRIPTS_INFO;
+    c.pNext = nullptr;
+    c.outputDirectory = m.outputDirectory.data();
+    c.outputDirectoryLength = m.outputDirectory.size();
+}
+[[maybe_unused]] inline void fromC(const RfCompileScriptsInfo& c, M_RfCompileScriptsInfo& m) {
+    m.outputDirectory.assign(c.outputDirectory ? c.outputDirectory : "", c.outputDirectory ? c.outputDirectoryLength : 0);
+}
+
+// The script code a code editor shows, for rfCodeEditorAttachScript.
+struct M_RfCodeEditorScriptInfo {
+    RfScript script{};
+    std::string file;
+};
+[[maybe_unused]] inline void toC(const M_RfCodeEditorScriptInfo& m, RfCodeEditorScriptInfo& c, Scratch& s) {
+    (void)s;
+    c.sType = RF_STRUCTURE_TYPE_CODE_EDITOR_SCRIPT_INFO;
+    c.pNext = nullptr;
+    c.script = m.script;
+    c.file = m.file.data();
+    c.fileLength = m.file.size();
+}
+[[maybe_unused]] inline void fromC(const RfCodeEditorScriptInfo& c, M_RfCodeEditorScriptInfo& m) {
+    m.script = c.script;
+    m.file.assign(c.file ? c.file : "", c.file ? c.fileLength : 0);
 }
 
 // Where rfLoadPlugins finds plugins.
@@ -3145,6 +3337,22 @@ void ctor_RfGridRange_fields(asIScriptGeneric* gen) {
     m->row1 = (uint32_t)((uint32_t)gen->GetArgDWord(1));
     m->column0 = (uint32_t)((uint32_t)gen->GetArgDWord(2));
     m->column1 = (uint32_t)((uint32_t)gen->GetArgDWord(3));
+}
+
+void ctor_RfScriptAnswer(asIScriptGeneric* gen) {
+    M_RfScriptAnswer* m = new (gen->GetObject()) M_RfScriptAnswer();
+    m->pParamRanges.p = CScriptArray::Create(arrayType(gen->GetEngine(), "array<uint>"));
+}
+
+void ctor_RfScriptCompileInfo(asIScriptGeneric* gen) {
+    M_RfScriptCompileInfo* m = new (gen->GetObject()) M_RfScriptCompileInfo();
+    m->pCached.p = CScriptArray::Create(arrayType(gen->GetEngine(), "array<uint8>"));
+}
+
+void ctor_RfScriptArtifact(asIScriptGeneric* gen) {
+    M_RfScriptArtifact* m = new (gen->GetObject()) M_RfScriptArtifact();
+    m->pData.p = CScriptArray::Create(arrayType(gen->GetEngine(), "array<uint8>"));
+    m->pDiagnostics.p = CScriptArray::Create(arrayType(gen->GetEngine(), "array<ScriptDiagnostic>"));
 }
 
 void ctor_RfShapedGlyph_fields(asIScriptGeneric* gen) {
@@ -5970,6 +6178,35 @@ void g_rfGetScriptDiagnostics(asIScriptGeneric* gen) {
     ao3->Release();
 }
 
+void g_rfSetScriptCacheDirectory(asIScriptGeneric* gen) {
+    RfContext self = static_cast<RfContext>(gen->GetObject());
+    const std::string& a0 = *static_cast<const std::string*>(gen->GetArgAddress(0));
+    RfResult r = rfSetScriptCacheDirectory(self, a0.empty() ? nullptr : a0.data(), a0.size());
+    if (r < 0) { fail("rfSetScriptCacheDirectory", r); return; }
+}
+
+void g_rfCompileScripts(asIScriptGeneric* gen) {
+    RfContext self = static_cast<RfContext>(gen->GetObject());
+    Scratch s;
+    RfCompileScriptsInfo c0{};
+    toC(*static_cast<const M_RfCompileScriptsInfo*>(gen->GetArgAddress(0)), c0, s);
+    uint32_t o2{};
+    RfResult r = rfCompileScripts(self, &c0, &o2);
+    if (r < 0) { fail("rfCompileScripts", r); return; }
+    gen->SetReturnDWord((asDWORD)(o2));
+}
+
+void g_rfCodeEditorAttachScript(asIScriptGeneric* gen) {
+    RfContext self = static_cast<RfContext>(gen->GetObject());
+    Scratch s;
+    RfNode v0 = *static_cast<RfNode*>(gen->GetArgObject(0));
+    RfCodeEditorScriptInfo c1{};
+    toC(*static_cast<const M_RfCodeEditorScriptInfo*>(gen->GetArgAddress(1)), c1, s);
+    RfResult r = rfCodeEditorAttachScript(self, v0, &c1);
+    if (r < 0) { fail("rfCodeEditorAttachScript", r); return; }
+    gen->SetReturnByte(r == RF_SUCCESS ? 1 : 0);
+}
+
 void g_rfWidgetFail(asIScriptGeneric* gen) {
     RfWidget self = static_cast<RfWidget>(gen->GetObject());
     if (!checkLive(self, "Widget")) return;
@@ -6653,6 +6890,10 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         "GridEventType",
         "GridSortOrder",
         "Severity",
+        "ScriptTiming",
+        "ScriptItemKind",
+        "ScriptAnswerKind",
+        "ScriptCompileMode",
         "Shade",
         "Primitive",
         "Cull",
@@ -6761,6 +7002,14 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"StructureType", "RF_STRUCTURE_TYPE_FUNCTION_INFO", 66},
         {"StructureType", "RF_STRUCTURE_TYPE_TEXT_PROVIDER_INFO", 67},
         {"StructureType", "RF_STRUCTURE_TYPE_IMAGE_PROVIDER_INFO", 68},
+        {"StructureType", "RF_STRUCTURE_TYPE_SCRIPT_QUERY", 69},
+        {"StructureType", "RF_STRUCTURE_TYPE_SCRIPT_ANSWER", 70},
+        {"StructureType", "RF_STRUCTURE_TYPE_SCRIPT_COMPILE_INFO", 71},
+        {"StructureType", "RF_STRUCTURE_TYPE_SCRIPT_ARTIFACT", 72},
+        {"StructureType", "RF_STRUCTURE_TYPE_CODE_EDITOR_SCRIPT_INFO", 73},
+        {"StructureType", "RF_STRUCTURE_TYPE_COMPILE_SCRIPTS_INFO", 74},
+        {"StructureType", "RF_STRUCTURE_TYPE_WIDGET_CHECK_INFO", 75},
+        {"StructureType", "RF_STRUCTURE_TYPE_WIDGET_PROBLEM", 76},
         {"InputType", "RF_INPUT_POINTER_MOVE", 0},
         {"InputType", "RF_INPUT_POINTER_DOWN", 1},
         {"InputType", "RF_INPUT_POINTER_UP", 2},
@@ -7078,6 +7327,28 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"Severity", "RF_SEVERITY_INFO", 0},
         {"Severity", "RF_SEVERITY_WARNING", 1},
         {"Severity", "RF_SEVERITY_ERROR", 2},
+        {"ScriptTiming", "RF_SCRIPT_TIMING_NOW", 0},
+        {"ScriptTiming", "RF_SCRIPT_TIMING_DEFER", 1},
+        {"ScriptTiming", "RF_SCRIPT_TIMING_ASYNC", 2},
+        {"ScriptItemKind", "RF_SCRIPT_ITEM_TEXT", 0},
+        {"ScriptItemKind", "RF_SCRIPT_ITEM_KEYWORD", 1},
+        {"ScriptItemKind", "RF_SCRIPT_ITEM_FUNCTION", 2},
+        {"ScriptItemKind", "RF_SCRIPT_ITEM_METHOD", 3},
+        {"ScriptItemKind", "RF_SCRIPT_ITEM_FIELD", 4},
+        {"ScriptItemKind", "RF_SCRIPT_ITEM_PROPERTY", 5},
+        {"ScriptItemKind", "RF_SCRIPT_ITEM_VARIABLE", 6},
+        {"ScriptItemKind", "RF_SCRIPT_ITEM_TYPE", 7},
+        {"ScriptItemKind", "RF_SCRIPT_ITEM_INTERFACE", 8},
+        {"ScriptItemKind", "RF_SCRIPT_ITEM_ENUM", 9},
+        {"ScriptItemKind", "RF_SCRIPT_ITEM_ENUM_MEMBER", 10},
+        {"ScriptItemKind", "RF_SCRIPT_ITEM_CONSTANT", 11},
+        {"ScriptItemKind", "RF_SCRIPT_ITEM_NAMESPACE", 12},
+        {"ScriptItemKind", "RF_SCRIPT_ITEM_SNIPPET", 13},
+        {"ScriptAnswerKind", "RF_SCRIPT_ANSWER_ITEM", 0},
+        {"ScriptAnswerKind", "RF_SCRIPT_ANSWER_HOVER", 1},
+        {"ScriptAnswerKind", "RF_SCRIPT_ANSWER_SIGNATURE", 2},
+        {"ScriptCompileMode", "RF_SCRIPT_COMPILE_SOURCE", 0},
+        {"ScriptCompileMode", "RF_SCRIPT_COMPILE_CACHED", 1},
         {"Shade", "RF_SHADE_FLAT", 0},
         {"Shade", "RF_SHADE_LIT", 1},
         {"Shade", "RF_SHADE_STUDIO", 2},
@@ -7346,6 +7617,12 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"Diagnostic", (int)sizeof(M_RfDiagnostic), asOBJ_VALUE | asGetTypeTraits<M_RfDiagnostic>()},
         {"ScriptInfo", (int)sizeof(M_RfScriptInfo), asOBJ_VALUE | asGetTypeTraits<M_RfScriptInfo>()},
         {"ScriptDiagnostic", (int)sizeof(M_RfScriptDiagnostic), asOBJ_VALUE | asGetTypeTraits<M_RfScriptDiagnostic>()},
+        {"ScriptQuery", (int)sizeof(M_RfScriptQuery), asOBJ_VALUE | asGetTypeTraits<M_RfScriptQuery>()},
+        {"ScriptAnswer", (int)sizeof(M_RfScriptAnswer), asOBJ_VALUE | asGetTypeTraits<M_RfScriptAnswer>()},
+        {"ScriptCompileInfo", (int)sizeof(M_RfScriptCompileInfo), asOBJ_VALUE | asGetTypeTraits<M_RfScriptCompileInfo>()},
+        {"ScriptArtifact", (int)sizeof(M_RfScriptArtifact), asOBJ_VALUE | asGetTypeTraits<M_RfScriptArtifact>()},
+        {"CompileScriptsInfo", (int)sizeof(M_RfCompileScriptsInfo), asOBJ_VALUE | asGetTypeTraits<M_RfCompileScriptsInfo>()},
+        {"CodeEditorScriptInfo", (int)sizeof(M_RfCodeEditorScriptInfo), asOBJ_VALUE | asGetTypeTraits<M_RfCodeEditorScriptInfo>()},
         {"PluginLoadInfo", (int)sizeof(M_RfPluginLoadInfo), asOBJ_VALUE | asGetTypeTraits<M_RfPluginLoadInfo>()},
         {"PluginState", (int)sizeof(M_RfPluginState), asOBJ_VALUE | asGetTypeTraits<M_RfPluginState>()},
         {"ShapedGlyph", (int)sizeof(M_RfShapedGlyph), asOBJ_VALUE | asOBJ_POD | asGetTypeTraits<M_RfShapedGlyph>()},
@@ -7535,6 +7812,24 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"ScriptDiagnostic", asBEHAVE_CONSTRUCT, "void f()", valueCtor<M_RfScriptDiagnostic>},
         {"ScriptDiagnostic", asBEHAVE_CONSTRUCT, "void f(const ScriptDiagnostic &in other)", valueCopy<M_RfScriptDiagnostic>},
         {"ScriptDiagnostic", asBEHAVE_DESTRUCT, "void f()", valueDtor<M_RfScriptDiagnostic>},
+        {"ScriptQuery", asBEHAVE_CONSTRUCT, "void f()", valueCtor<M_RfScriptQuery>},
+        {"ScriptQuery", asBEHAVE_CONSTRUCT, "void f(const ScriptQuery &in other)", valueCopy<M_RfScriptQuery>},
+        {"ScriptQuery", asBEHAVE_DESTRUCT, "void f()", valueDtor<M_RfScriptQuery>},
+        {"ScriptAnswer", asBEHAVE_CONSTRUCT, "void f()", ctor_RfScriptAnswer},
+        {"ScriptAnswer", asBEHAVE_CONSTRUCT, "void f(const ScriptAnswer &in other)", valueCopy<M_RfScriptAnswer>},
+        {"ScriptAnswer", asBEHAVE_DESTRUCT, "void f()", valueDtor<M_RfScriptAnswer>},
+        {"ScriptCompileInfo", asBEHAVE_CONSTRUCT, "void f()", ctor_RfScriptCompileInfo},
+        {"ScriptCompileInfo", asBEHAVE_CONSTRUCT, "void f(const ScriptCompileInfo &in other)", valueCopy<M_RfScriptCompileInfo>},
+        {"ScriptCompileInfo", asBEHAVE_DESTRUCT, "void f()", valueDtor<M_RfScriptCompileInfo>},
+        {"ScriptArtifact", asBEHAVE_CONSTRUCT, "void f()", ctor_RfScriptArtifact},
+        {"ScriptArtifact", asBEHAVE_CONSTRUCT, "void f(const ScriptArtifact &in other)", valueCopy<M_RfScriptArtifact>},
+        {"ScriptArtifact", asBEHAVE_DESTRUCT, "void f()", valueDtor<M_RfScriptArtifact>},
+        {"CompileScriptsInfo", asBEHAVE_CONSTRUCT, "void f()", valueCtor<M_RfCompileScriptsInfo>},
+        {"CompileScriptsInfo", asBEHAVE_CONSTRUCT, "void f(const CompileScriptsInfo &in other)", valueCopy<M_RfCompileScriptsInfo>},
+        {"CompileScriptsInfo", asBEHAVE_DESTRUCT, "void f()", valueDtor<M_RfCompileScriptsInfo>},
+        {"CodeEditorScriptInfo", asBEHAVE_CONSTRUCT, "void f()", valueCtor<M_RfCodeEditorScriptInfo>},
+        {"CodeEditorScriptInfo", asBEHAVE_CONSTRUCT, "void f(const CodeEditorScriptInfo &in other)", valueCopy<M_RfCodeEditorScriptInfo>},
+        {"CodeEditorScriptInfo", asBEHAVE_DESTRUCT, "void f()", valueDtor<M_RfCodeEditorScriptInfo>},
         {"PluginLoadInfo", asBEHAVE_CONSTRUCT, "void f()", valueCtor<M_RfPluginLoadInfo>},
         {"PluginLoadInfo", asBEHAVE_CONSTRUCT, "void f(const PluginLoadInfo &in other)", valueCopy<M_RfPluginLoadInfo>},
         {"PluginLoadInfo", asBEHAVE_DESTRUCT, "void f()", valueDtor<M_RfPluginLoadInfo>},
@@ -7995,11 +8290,42 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"ScriptInfo", "Owner owner", asOFFSET(M_RfScriptInfo, owner)},
         {"ScriptInfo", "bool external_", asOFFSET(M_RfScriptInfo, external)},
         {"ScriptInfo", "bool running", asOFFSET(M_RfScriptInfo, running)},
+        {"ScriptInfo", "ScriptTiming timing", asOFFSET(M_RfScriptInfo, timing)},
         {"ScriptDiagnostic", "Severity severity", asOFFSET(M_RfScriptDiagnostic, severity)},
         {"ScriptDiagnostic", "uint line", asOFFSET(M_RfScriptDiagnostic, line)},
         {"ScriptDiagnostic", "uint column", asOFFSET(M_RfScriptDiagnostic, column)},
         {"ScriptDiagnostic", "Node node", asOFFSET(M_RfScriptDiagnostic, node)},
         {"ScriptDiagnostic", "string message", asOFFSET(M_RfScriptDiagnostic, message)},
+        {"ScriptQuery", "Script script", asOFFSET(M_RfScriptQuery, script)},
+        {"ScriptQuery", "string type", asOFFSET(M_RfScriptQuery, type)},
+        {"ScriptQuery", "string file", asOFFSET(M_RfScriptQuery, file)},
+        {"ScriptQuery", "string text", asOFFSET(M_RfScriptQuery, text)},
+        {"ScriptQuery", "uint64 offset", asOFFSET(M_RfScriptQuery, offset)},
+        {"ScriptQuery", "uint trigger", asOFFSET(M_RfScriptQuery, trigger)},
+        {"ScriptAnswer", "ScriptAnswerKind kind", asOFFSET(M_RfScriptAnswer, kind)},
+        {"ScriptAnswer", "ScriptItemKind itemKind", asOFFSET(M_RfScriptAnswer, itemKind)},
+        {"ScriptAnswer", "string label", asOFFSET(M_RfScriptAnswer, label)},
+        {"ScriptAnswer", "string detail", asOFFSET(M_RfScriptAnswer, detail)},
+        {"ScriptAnswer", "string insert", asOFFSET(M_RfScriptAnswer, insert)},
+        {"ScriptAnswer", "string doc", asOFFSET(M_RfScriptAnswer, doc)},
+        {"ScriptAnswer", "uint64 start", asOFFSET(M_RfScriptAnswer, start)},
+        {"ScriptAnswer", "uint64 end", asOFFSET(M_RfScriptAnswer, end)},
+        {"ScriptAnswer", "uint caretBack", asOFFSET(M_RfScriptAnswer, caretBack)},
+        {"ScriptAnswer", "array<uint>@ paramRanges", asOFFSET(M_RfScriptAnswer, pParamRanges)},
+        {"ScriptAnswer", "uint activeParam", asOFFSET(M_RfScriptAnswer, activeParam)},
+        {"ScriptCompileInfo", "ScriptCompileMode mode", asOFFSET(M_RfScriptCompileInfo, mode)},
+        {"ScriptCompileInfo", "Script script", asOFFSET(M_RfScriptCompileInfo, script)},
+        {"ScriptCompileInfo", "string type", asOFFSET(M_RfScriptCompileInfo, type)},
+        {"ScriptCompileInfo", "string source", asOFFSET(M_RfScriptCompileInfo, source)},
+        {"ScriptCompileInfo", "string file", asOFFSET(M_RfScriptCompileInfo, file)},
+        {"ScriptCompileInfo", "uint line", asOFFSET(M_RfScriptCompileInfo, line)},
+        {"ScriptCompileInfo", "uint column", asOFFSET(M_RfScriptCompileInfo, column)},
+        {"ScriptCompileInfo", "array<uint8>@ cached", asOFFSET(M_RfScriptCompileInfo, pCached)},
+        {"ScriptArtifact", "array<uint8>@ data", asOFFSET(M_RfScriptArtifact, pData)},
+        {"ScriptArtifact", "array<ScriptDiagnostic>@ diagnostics", asOFFSET(M_RfScriptArtifact, pDiagnostics)},
+        {"CompileScriptsInfo", "string outputDirectory", asOFFSET(M_RfCompileScriptsInfo, outputDirectory)},
+        {"CodeEditorScriptInfo", "Script script", asOFFSET(M_RfCodeEditorScriptInfo, script)},
+        {"CodeEditorScriptInfo", "string file", asOFFSET(M_RfCodeEditorScriptInfo, file)},
         {"PluginLoadInfo", "string path", asOFFSET(M_RfPluginLoadInfo, path)},
         {"PluginLoadInfo", "PluginLoadFlags flags", asOFFSET(M_RfPluginLoadInfo, flags)},
         {"PluginState", "string name", asOFFSET(M_RfPluginState, name)},
@@ -8188,6 +8514,12 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"Diagnostic", "Diagnostic &opAssign(const Diagnostic &in other)", valueAssign<M_RfDiagnostic>, 0},
         {"ScriptInfo", "ScriptInfo &opAssign(const ScriptInfo &in other)", valueAssign<M_RfScriptInfo>, 0},
         {"ScriptDiagnostic", "ScriptDiagnostic &opAssign(const ScriptDiagnostic &in other)", valueAssign<M_RfScriptDiagnostic>, 0},
+        {"ScriptQuery", "ScriptQuery &opAssign(const ScriptQuery &in other)", valueAssign<M_RfScriptQuery>, 0},
+        {"ScriptAnswer", "ScriptAnswer &opAssign(const ScriptAnswer &in other)", valueAssign<M_RfScriptAnswer>, 0},
+        {"ScriptCompileInfo", "ScriptCompileInfo &opAssign(const ScriptCompileInfo &in other)", valueAssign<M_RfScriptCompileInfo>, 0},
+        {"ScriptArtifact", "ScriptArtifact &opAssign(const ScriptArtifact &in other)", valueAssign<M_RfScriptArtifact>, 0},
+        {"CompileScriptsInfo", "CompileScriptsInfo &opAssign(const CompileScriptsInfo &in other)", valueAssign<M_RfCompileScriptsInfo>, 0},
+        {"CodeEditorScriptInfo", "CodeEditorScriptInfo &opAssign(const CodeEditorScriptInfo &in other)", valueAssign<M_RfCodeEditorScriptInfo>, 0},
         {"PluginLoadInfo", "PluginLoadInfo &opAssign(const PluginLoadInfo &in other)", valueAssign<M_RfPluginLoadInfo>, 0},
         {"PluginState", "PluginState &opAssign(const PluginState &in other)", valueAssign<M_RfPluginState>, 0},
         {"ImageData", "ImageData &opAssign(const ImageData &in other)", valueAssign<M_RfImageData>, 0},
@@ -8491,6 +8823,9 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"Context", "void reloadScript(Script script, const string &in source)", g_rfReloadScript, 0},
         {"Context", "void reportScriptDiagnostic(Script script, const ScriptDiagnostic &in diagnostic)", g_rfReportScriptDiagnostic, 0},
         {"Context", "array<ScriptDiagnostic>@ getScriptDiagnostics(Script script)", g_rfGetScriptDiagnostics, 0},
+        {"Context", "void setScriptCacheDirectory(const string &in path)", g_rfSetScriptCacheDirectory, 0},
+        {"Context", "uint compileScripts(const CompileScriptsInfo &in info)", g_rfCompileScripts, 0},
+        {"Context", "bool codeEditorAttachScript(Node node, const CodeEditorScriptInfo &in info)", g_rfCodeEditorAttachScript, RF_FEATURE_CODE_EDITOR_BIT},
         {"Widget", "void fail(const string &in message)", g_rfWidgetFail, 0},
         {"Context", "void setTimer(const string &in name, uint intervalMs, bool repeat)", g_rfSetTimer, 0},
         {"Context", "bool cancelTimer(const string &in name)", g_rfCancelTimer, 0},
@@ -8958,6 +9293,48 @@ int setArg(asIScriptContext* context, asUINT arg, const RfScriptDiagnostic & val
     M_RfScriptDiagnostic* m = new M_RfScriptDiagnostic();
     fromC(value, *m);
     holder.keep(m, [](void* p) { delete static_cast<M_RfScriptDiagnostic*>(p); });
+    return context->SetArgAddress(arg, m);
+}
+
+int setArg(asIScriptContext* context, asUINT arg, const RfScriptQuery & value, Holder& holder) {
+    M_RfScriptQuery* m = new M_RfScriptQuery();
+    fromC(value, *m);
+    holder.keep(m, [](void* p) { delete static_cast<M_RfScriptQuery*>(p); });
+    return context->SetArgAddress(arg, m);
+}
+
+int setArg(asIScriptContext* context, asUINT arg, const RfScriptAnswer & value, Holder& holder) {
+    M_RfScriptAnswer* m = new M_RfScriptAnswer();
+    fromC(value, *m);
+    holder.keep(m, [](void* p) { delete static_cast<M_RfScriptAnswer*>(p); });
+    return context->SetArgAddress(arg, m);
+}
+
+int setArg(asIScriptContext* context, asUINT arg, const RfScriptCompileInfo & value, Holder& holder) {
+    M_RfScriptCompileInfo* m = new M_RfScriptCompileInfo();
+    fromC(value, *m);
+    holder.keep(m, [](void* p) { delete static_cast<M_RfScriptCompileInfo*>(p); });
+    return context->SetArgAddress(arg, m);
+}
+
+int setArg(asIScriptContext* context, asUINT arg, const RfScriptArtifact & value, Holder& holder) {
+    M_RfScriptArtifact* m = new M_RfScriptArtifact();
+    fromC(value, *m);
+    holder.keep(m, [](void* p) { delete static_cast<M_RfScriptArtifact*>(p); });
+    return context->SetArgAddress(arg, m);
+}
+
+int setArg(asIScriptContext* context, asUINT arg, const RfCompileScriptsInfo & value, Holder& holder) {
+    M_RfCompileScriptsInfo* m = new M_RfCompileScriptsInfo();
+    fromC(value, *m);
+    holder.keep(m, [](void* p) { delete static_cast<M_RfCompileScriptsInfo*>(p); });
+    return context->SetArgAddress(arg, m);
+}
+
+int setArg(asIScriptContext* context, asUINT arg, const RfCodeEditorScriptInfo & value, Holder& holder) {
+    M_RfCodeEditorScriptInfo* m = new M_RfCodeEditorScriptInfo();
+    fromC(value, *m);
+    holder.keep(m, [](void* p) { delete static_cast<M_RfCodeEditorScriptInfo*>(p); });
     return context->SetArgAddress(arg, m);
 }
 

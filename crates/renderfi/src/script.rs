@@ -39,14 +39,27 @@
 //! - **Not trusted.** A sandboxed document (`load_document`) loads no
 //!   script unless its policy lists the type (`DocumentPolicy::scripts`).
 //!
+//! - **Compile stages.** A host with a [`ScriptCompiler`] builds a text
+//!   into an artifact (maybe on a worker thread) apart from starting it.
+//!   Artifacts are kept in a cache by MIME type, compiler version and
+//!   text, in memory, in a folder ([`Ui::set_script_cache_dir`]) and in
+//!   the assets (made ahead of time: [`Ui::compile_scripts_ahead`]).
+//!   `<script defer>` and `<script async>` build in the background.
+//! - **Editor help.** A host can answer completion, hover and signature
+//!   requests for its code ([`ScriptHost::complete`]); the code editor and
+//!   the language server ask it through [`Ui::script_complete`].
+//!
 //! Without script sections all of this costs nothing: every hook starts
 //! with a check of an empty list.
 
 use crate::input::Action;
 use crate::{Diagnostic, NodeId, Ui};
 use rf_core::TypeId;
+pub use rf_markup::ScriptTiming;
 use rf_markup::{Pos, ScriptBlock};
 use std::sync::Arc;
+
+pub use crate::script_build::{ScriptArtifact, ScriptCompiler, ScriptJob};
 
 /// The name of the call a document's scripts get when its tree is built.
 pub const READY: &str = "ready";
@@ -82,6 +95,8 @@ pub struct ScriptSection {
     pub document: Option<NodeId>,
     /// Its number among the scripts of its document or component, from 0.
     pub index: u32,
+    /// When it runs: now, `defer` or `async`.
+    pub timing: ScriptTiming,
 }
 
 impl ScriptSection {
@@ -141,6 +156,108 @@ pub struct ScriptCall<'a> {
     pub action: &'a Action,
 }
 
+/// The code an editor shows: a script section, or a script file of a host
+/// (a file whose extension a host registered, [`ScriptHost::extensions`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ScriptTarget {
+    Section(ScriptId),
+    /// A path, as the host knows its files (an asset path or a path on disk).
+    File(String),
+}
+
+/// A question of an editor about a place in script code.
+#[derive(Clone, Copy, Debug)]
+pub struct ScriptQuery<'a> {
+    /// The MIME type of the code.
+    pub mime: &'a str,
+    /// The section the code is, or None for a file.
+    pub section: Option<&'a ScriptSection>,
+    /// The file the code is in (for a section: its markup file or `src`
+    /// file), if known.
+    pub file: Option<&'a str>,
+    /// The whole text as the editor has it now (it may differ from what
+    /// runs).
+    pub text: &'a str,
+    /// The place: a byte offset into `text`.
+    pub offset: usize,
+    /// The character that asked (`.`, `(`), or None (Ctrl+Space, a word
+    /// that started).
+    pub trigger: Option<char>,
+}
+
+/// What a completion item is: the icon of the list.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum ScriptItemKind {
+    #[default]
+    Text,
+    Keyword,
+    Function,
+    Method,
+    Field,
+    Property,
+    Variable,
+    Type,
+    Interface,
+    Enum,
+    EnumMember,
+    Constant,
+    Namespace,
+    /// A piece of code to put in: a method skeleton, a template.
+    Snippet,
+}
+
+/// One item of a completion list.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ScriptItem {
+    pub label: String,
+    pub kind: ScriptItemKind,
+    /// A short text at the right: a type, a declaration.
+    pub detail: String,
+    /// What goes in; empty: the label.
+    pub insert: String,
+    /// Shown beside the list while the item is selected (Markdown-like
+    /// rich text: a line is a paragraph, `#` a heading, ``` a code block).
+    pub doc: String,
+    /// The caret goes this many bytes before the end of the inserted text
+    /// (into the body of a method skeleton).
+    pub caret_back: usize,
+}
+
+impl ScriptItem {
+    pub fn new(label: impl Into<String>, kind: ScriptItemKind) -> ScriptItem {
+        ScriptItem { label: label.into(), kind, ..Default::default() }
+    }
+}
+
+/// A completion list: the items replace the text from `start` to the place
+/// of the query.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ScriptCompletions {
+    pub start: usize,
+    pub items: Vec<ScriptItem>,
+}
+
+/// The doc of the thing at a place: the bytes `start..end` of the text.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ScriptHover {
+    pub start: usize,
+    pub end: usize,
+    /// Markdown-like rich text.
+    pub text: String,
+}
+
+/// Signature help inside the parentheses of a call.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ScriptSignature {
+    /// The declaration: `void setProperty(Node node, const string &in name, const Value &in value)`.
+    pub label: String,
+    /// Where each parameter is in `label` (bytes).
+    pub params: Vec<(usize, usize)>,
+    /// The parameter the caret is in.
+    pub active: usize,
+    pub doc: String,
+}
+
 /// The code that runs the scripts of one language. The app registers it
 /// for the MIME types it takes ([`Ui::register_script_host`]).
 ///
@@ -169,15 +286,89 @@ pub trait ScriptHost: Send + Sync {
     /// script has no such function (the action then goes on to the next
     /// script, and at last to the app).
     fn call(&self, ui: &mut Ui, section: &Arc<ScriptSection>, call: &ScriptCall) -> bool;
+
+    // ---- compile stages (optional) ----
+
+    /// The compile stage of this host, if its language compiles. The
+    /// engine then builds a text with it (from the cache when it can, on a
+    /// worker thread for `defer` and `async`) and gives the artifact to
+    /// [`ScriptHost::start`]. None (the default): `load` and `reload`
+    /// build and start in one step.
+    fn compiler(&self) -> Option<Arc<dyn ScriptCompiler>> {
+        None
+    }
+
+    /// Start a section from what its [`ScriptCompiler`] made, on the owner
+    /// thread. `old_source` is Some for a reload: the section runs
+    /// already; keep its state. Called only for a host with a compiler.
+    fn start(&self, ui: &mut Ui, section: &Arc<ScriptSection>, artifact: ScriptArtifact, old_source: Option<&str>) -> Result<(), Vec<ScriptDiagnostic>> {
+        let _ = artifact;
+        match old_source {
+            Some(old) => self.reload(ui, section, old),
+            None => self.load(ui, section),
+        }
+    }
+
+    /// A text of a section did not compile: the problems that the engine
+    /// keeps as the section's diagnostics. For a host that keeps its own
+    /// list of problems too (the C API does). The default does nothing.
+    fn compile_failed(&self, ui: &mut Ui, section: &Arc<ScriptSection>, problems: &[ScriptDiagnostic]) {
+        let _ = (ui, section, problems);
+    }
+
+    // ---- editor help (optional) ----
+
+    /// The file extensions of the host's script files (`as` for
+    /// `plugin.as`). An editor or a language server that shows such a
+    /// file asks this host. Read once, when the host is registered.
+    fn extensions(&self) -> Vec<String> {
+        Vec::new()
+    }
+
+    /// What can be typed at the place of the query. None: nothing.
+    fn complete(&self, ui: &mut Ui, query: &ScriptQuery) -> Option<ScriptCompletions> {
+        let _ = (ui, query);
+        None
+    }
+
+    /// The doc of the thing at the place of the query.
+    fn hover(&self, ui: &mut Ui, query: &ScriptQuery) -> Option<ScriptHover> {
+        let _ = (ui, query);
+        None
+    }
+
+    /// The signature of the call that the place of the query is in.
+    fn signature(&self, ui: &mut Ui, query: &ScriptQuery) -> Option<ScriptSignature> {
+        let _ = (ui, query);
+        None
+    }
 }
 
-struct Entry {
-    section: Arc<ScriptSection>,
+pub(crate) struct Entry {
+    pub(crate) section: Arc<ScriptSection>,
     /// The host has it loaded.
-    running: bool,
+    pub(crate) running: bool,
     /// The problems of the last load or reload, and what the host
     /// reported since.
-    diags: Vec<ScriptDiagnostic>,
+    pub(crate) diags: Vec<ScriptDiagnostic>,
+    /// The number of the background build that runs for it (`defer`,
+    /// `async`), 0 when none runs.
+    pub(crate) building: u64,
+    /// A background build is done and waits for its turn to start.
+    pub(crate) built: Option<crate::script_build::Built>,
+    /// The markup around it is built (a deferred section starts after it).
+    pub(crate) placed: bool,
+}
+
+impl Entry {
+    fn new(section: Arc<ScriptSection>) -> Entry {
+        Entry { section, running: false, diags: Vec::new(), building: 0, built: None, placed: false }
+    }
+
+    /// Built in the background and not started yet: actions for it wait.
+    pub(crate) fn waiting(&self) -> bool {
+        self.building != 0 || self.built.is_some()
+    }
 }
 
 /// The most diagnostics kept per section.
@@ -187,8 +378,15 @@ const MAX_DIAGNOSTICS: usize = 64;
 pub(crate) struct Scripts {
     /// One entry per MIME type.
     hosts: Vec<(String, Arc<dyn ScriptHost>)>,
-    entries: Vec<Entry>,
+    /// File extensions of hosts (lower case, no dot) and their MIME type.
+    extensions: Vec<(String, String)>,
+    pub(crate) entries: Vec<Entry>,
     next: u64,
+    /// Compiled artifacts, and the background builds (script_build.rs).
+    pub(crate) build: crate::script_build::Builds,
+    /// Actions for sections that are built in the background: they wait
+    /// until the section runs, in order.
+    pub(crate) waiting: Vec<Action>,
     /// Markup is built again in place of this root (hot reload): its
     /// sections go on in the new tree.
     pub(crate) replacing: Option<NodeId>,
@@ -205,11 +403,11 @@ impl Scripts {
         self.entries.is_empty()
     }
 
-    fn index(&self, id: ScriptId) -> Option<usize> {
+    pub(crate) fn index(&self, id: ScriptId) -> Option<usize> {
         self.entries.iter().position(|e| e.section.id == id)
     }
 
-    fn host(&self, mime: &str) -> Option<Arc<dyn ScriptHost>> {
+    pub(crate) fn host(&self, mime: &str) -> Option<Arc<dyn ScriptHost>> {
         self.hosts.iter().find(|(m, _)| m == mime).map(|(_, h)| h.clone())
     }
 
@@ -230,6 +428,7 @@ pub(crate) struct Pending {
     file: Option<String>,
     pos: Pos,
     external: bool,
+    timing: ScriptTiming,
 }
 
 /// What `start_scripts` did, to finish or to take back.
@@ -264,6 +463,12 @@ impl Ui {
         if let Some(t) = types.iter().find(|t| self.scripts.host(t).is_some()) {
             return Err(format!("register_script_host: '{t}' has a script host already"));
         }
+        for ext in host.extensions() {
+            let ext = ext.trim().trim_start_matches('.').to_ascii_lowercase();
+            if !ext.is_empty() && !self.scripts.extensions.iter().any(|(e, _)| *e == ext) {
+                self.scripts.extensions.push((ext, types[0].clone()));
+            }
+        }
         self.scripts.hosts.extend(types.into_iter().map(|t| (t, host.clone())));
         Ok(())
     }
@@ -280,6 +485,8 @@ impl Ui {
             self.unload_script(id);
         }
         self.scripts.hosts.retain(|(m, _)| *m != mime);
+        let hosts = &self.scripts.hosts;
+        self.scripts.extensions.retain(|(_, m)| hosts.iter().any(|(h, _)| h == m));
         true
     }
 
@@ -375,6 +582,17 @@ impl Ui {
         if self.scripts.is_empty() {
             return;
         }
+        // actions that waited for a section built in the background come
+        // first; one whose section still builds waits on
+        if !self.scripts.waiting.is_empty() && self.scripts.entries.iter().any(|e| !e.waiting()) {
+            let mut back = Vec::new();
+            for a in std::mem::take(&mut self.scripts.waiting) {
+                if !self.script_action(&a) {
+                    back.push(a);
+                }
+            }
+            actions.splice(0..0, back);
+        }
         let mut i = 0;
         while i < actions.len() {
             if self.script_action(&actions[i]) {
@@ -415,7 +633,7 @@ impl Ui {
         for _ in 0..64 {
             let Some(host) = self.ctx.node(n).map(|x| x.host).filter(|h| !h.is_null()) else { break };
             if let Some(ty) = self.ctx.node(host).map(|x| x.ty) {
-                out.extend(entries.iter().filter(|e| e.running && e.section.component == Some(ty)).map(|e| (e.section.id, host)));
+                out.extend(entries.iter().filter(|e| (e.running || e.waiting()) && e.section.component == Some(ty)).map(|e| (e.section.id, host)));
             }
             n = host;
         }
@@ -423,7 +641,7 @@ impl Ui {
         if entries.iter().any(|e| e.section.component.is_none()) {
             let mut cur = Some(node);
             while let Some(c) = cur {
-                out.extend(entries.iter().filter(|e| e.running && e.section.component.is_none() && e.section.root == c).map(|e| (e.section.id, NodeId::default())));
+                out.extend(entries.iter().filter(|e| (e.running || e.waiting()) && e.section.component.is_none() && e.section.root == c).map(|e| (e.section.id, NodeId::default())));
                 cur = self.ctx.node(c).and_then(|x| x.parent);
             }
         }
@@ -436,6 +654,14 @@ impl Ui {
             return false;
         }
         for (id, instance) in self.script_targets(a.node) {
+            if self.scripts.index(id).is_some_and(|i| self.scripts.entries[i].waiting()) {
+                // its script is built in the background: the action waits
+                // until it runs (run_script_actions offers it again)
+                if self.scripts.waiting.len() < 1024 {
+                    self.scripts.waiting.push(a.clone());
+                }
+                return true;
+            }
             if self.call_script(id, &ScriptCall { name: &a.name, instance, action: a }) {
                 return true;
             }
@@ -443,7 +669,7 @@ impl Ui {
         false
     }
 
-    fn call_script(&mut self, id: ScriptId, call: &ScriptCall) -> bool {
+    pub(crate) fn call_script(&mut self, id: ScriptId, call: &ScriptCall) -> bool {
         let Some(i) = self.scripts.index(id) else { return false };
         let e = &self.scripts.entries[i];
         if !e.running {
@@ -488,7 +714,7 @@ impl Ui {
                 continue;
             }
             let Some(src) = &b.src else {
-                out.push(Pending { mime, source: b.text, file: file.map(str::to_string), pos: b.pos, external: false });
+                out.push(Pending { mime, source: b.text, file: file.map(str::to_string), pos: b.pos, external: false, timing: b.timing });
                 continue;
             };
             if document.is_some() {
@@ -507,7 +733,7 @@ impl Ui {
                 }
             };
             match self.read_asset(&path) {
-                Some(bytes) => out.push(Pending { mime, source: String::from_utf8_lossy(&bytes).into_owned(), file: Some(path), pos: Pos { line: 1, col: 1 }, external: true }),
+                Some(bytes) => out.push(Pending { mime, source: String::from_utf8_lossy(&bytes).into_owned(), file: Some(path), pos: Pos { line: 1, col: 1 }, external: true, timing: b.timing }),
                 None => fail(format!("<script src>: {path}: not found in the assets")),
             }
         }
@@ -534,7 +760,19 @@ impl Ui {
                 ScriptId(self.scripts.next)
             });
             // (a document's root is set when its tree is built)
-            let section = Arc::new(ScriptSection { id, mime: p.mime, source: p.source, file: p.file, pos: p.pos, external: p.external, component, root: before.map_or(document.unwrap_or_default(), |o| o.root), document, index: i as u32 });
+            let section = Arc::new(ScriptSection {
+                id,
+                mime: p.mime,
+                source: p.source,
+                file: p.file,
+                pos: p.pos,
+                external: p.external,
+                component,
+                root: before.map_or(document.unwrap_or_default(), |o| o.root),
+                document,
+                index: i as u32,
+                timing: p.timing,
+            });
             st.ids.push(id);
             if section.external
                 && let Some(f) = section.file.clone()
@@ -548,14 +786,22 @@ impl Ui {
                     let e = &mut self.scripts.entries[at];
                     e.section = section;
                     let running = e.running;
-                    if !running || o.source != e.section.source {
+                    if (!running && !e.waiting()) || (running && o.source != e.section.source) {
                         self.load_script(id, running.then(|| o.source.clone()));
                     }
                 }
                 None => {
                     st.fresh.push(id);
-                    self.scripts.entries.push(Entry { section, running: false, diags: Vec::new() });
-                    self.load_script(id, None);
+                    let timing = section.timing;
+                    self.scripts.entries.push(Entry::new(section));
+                    // defer and async: built in the background when the
+                    // host compiles, else started when the markup is built
+                    // (scripts_built)
+                    if timing == ScriptTiming::Now {
+                        self.load_script(id, None);
+                    } else {
+                        self.build_in_background(id);
+                    }
                 }
             }
         }
@@ -569,15 +815,25 @@ impl Ui {
         for id in st.gone {
             self.unload_script(id);
         }
-        if root.is_null() {
-            return;
-        }
-        for id in st.ids {
-            if let Some(i) = self.scripts.index(id) {
-                Arc::make_mut(&mut self.scripts.entries[i].section).root = root;
-                self.scripts.ready.push(id);
+        for &id in &st.ids {
+            let Some(i) = self.scripts.index(id) else { continue };
+            let e = &mut self.scripts.entries[i];
+            e.placed = true;
+            if !root.is_null() {
+                Arc::make_mut(&mut e.section).root = root;
+            }
+            // defer and async of a host that does not compile: started
+            // now, after the markup is built
+            let late = e.section.timing != ScriptTiming::Now && !e.running && !e.waiting();
+            if late && st.fresh.contains(&id) {
+                self.load_script(id, None);
             }
         }
+        if !root.is_null() {
+            let known: Vec<ScriptId> = st.ids.iter().copied().filter(|&id| self.scripts.index(id).is_some()).collect();
+            self.scripts.ready.extend(known);
+        }
+        self.start_built(); // deferred sections whose build is done
     }
 
     /// The markup of `st` did not build: the sections that were loaded for
@@ -608,14 +864,27 @@ impl Ui {
 
     /// Load (or, with the text before, reload) a section in its host.
     /// True: it runs the new text.
-    fn load_script(&mut self, id: ScriptId, old_source: Option<String>) -> bool {
+    pub(crate) fn load_script(&mut self, id: ScriptId, old_source: Option<String>) -> bool {
         let Some(i) = self.scripts.index(id) else { return false };
         let section = self.scripts.entries[i].section.clone();
         let Some(host) = self.scripts.host(&section.mime) else { return false };
-        self.scripts.entries[i].diags.clear();
-        let result = match &old_source {
-            Some(old) => host.reload(self, &section, old),
-            None => host.load(self, &section),
+        let e = &mut self.scripts.entries[i];
+        e.diags.clear();
+        // a background build of an older text is not wanted any more
+        (e.building, e.built) = (0, None);
+        let result = match host.compiler() {
+            // build (or take from the cache), then start
+            Some(compiler) => match self.build_now(&compiler, &section) {
+                Ok(artifact) => host.start(self, &section, artifact, old_source.as_deref()),
+                Err(problems) => {
+                    host.compile_failed(self, &section, &problems);
+                    Err(problems)
+                }
+            },
+            None => match &old_source {
+                Some(old) => host.reload(self, &section, old),
+                None => host.load(self, &section),
+            },
         };
         match result {
             Ok(()) => {
@@ -659,6 +928,9 @@ impl Ui {
     /// At the start of `update`, when there are sections: the ones of
     /// documents whose root was destroyed are unloaded.
     pub(crate) fn scripts_before_update(&mut self) {
+        if self.scripts.build.running() {
+            self.poll_builds(); // defer and async sections built in the background
+        }
         let gone: Vec<ScriptId> = self.scripts.entries.iter().filter(|e| !e.section.root.is_null() && self.ctx.node(e.section.root).is_none()).map(|e| e.section.id).collect();
         for id in gone {
             self.unload_script(id);
@@ -674,4 +946,71 @@ impl Ui {
             let _ = self.reload_script(id, &String::from_utf8_lossy(&bytes));
         }
     }
+}
+
+// ---- editor help ----------------------------------------------------------
+
+/// What a query of an editor goes to: the host, the MIME type, the section
+/// (or none for a file) and the file.
+type QueryParts = (Arc<dyn ScriptHost>, String, Option<Arc<ScriptSection>>, Option<String>);
+
+impl Ui {
+    /// The MIME type of the host that registered the extension of `path`
+    /// (`plugin.as` -> `text/angelscript`), if one did.
+    pub fn script_type_of_file(&self, path: &str) -> Option<&str> {
+        let name = path.rsplit(['/', '\\']).next().unwrap_or(path);
+        let (_, ext) = name.rsplit_once('.')?;
+        let ext = ext.to_ascii_lowercase();
+        self.scripts.extensions.iter().find(|(e, _)| *e == ext).map(|(_, m)| m.as_str())
+    }
+
+    fn query_parts(&self, target: &ScriptTarget) -> Option<QueryParts> {
+        match target {
+            ScriptTarget::Section(id) => {
+                let section = self.script(*id)?.clone();
+                let host = self.scripts.host(&section.mime)?;
+                Some((host, section.mime.clone(), Some(section.clone()), section.file.clone()))
+            }
+            ScriptTarget::File(path) => {
+                let mime = self.script_type_of_file(path)?.to_string();
+                Some((self.scripts.host(&mime)?, mime, None, Some(path.clone())))
+            }
+        }
+    }
+
+    /// Ask the host of the code what can be typed at `offset` of `text`
+    /// (the editor's whole text). None: the target has no host, or the
+    /// host has nothing.
+    pub fn script_complete(&mut self, target: &ScriptTarget, text: &str, offset: usize, trigger: Option<char>) -> Option<ScriptCompletions> {
+        let (host, mime, section, file) = self.query_parts(target)?;
+        let q = ScriptQuery { mime: &mime, section: section.as_deref(), file: file.as_deref(), text, offset: floor_char(text, offset), trigger };
+        let mut list = host.complete(self, &q)?;
+        list.start = floor_char(text, list.start.min(q.offset));
+        Some(list)
+    }
+
+    /// Ask the host of the code for the doc of the thing at `offset`.
+    pub fn script_hover(&mut self, target: &ScriptTarget, text: &str, offset: usize) -> Option<ScriptHover> {
+        let (host, mime, section, file) = self.query_parts(target)?;
+        let q = ScriptQuery { mime: &mime, section: section.as_deref(), file: file.as_deref(), text, offset: floor_char(text, offset), trigger: None };
+        let mut h = host.hover(self, &q)?;
+        (h.start, h.end) = (floor_char(text, h.start), floor_char(text, h.end.max(h.start)));
+        Some(h)
+    }
+
+    /// Ask the host of the code for the signature of the call at `offset`.
+    pub fn script_signature(&mut self, target: &ScriptTarget, text: &str, offset: usize, trigger: Option<char>) -> Option<ScriptSignature> {
+        let (host, mime, section, file) = self.query_parts(target)?;
+        let q = ScriptQuery { mime: &mime, section: section.as_deref(), file: file.as_deref(), text, offset: floor_char(text, offset), trigger };
+        host.signature(self, &q)
+    }
+}
+
+/// `at`, moved back to the start of its character (and into the text).
+fn floor_char(text: &str, at: usize) -> usize {
+    let mut at = at.min(text.len());
+    while !text.is_char_boundary(at) {
+        at -= 1;
+    }
+    at
 }

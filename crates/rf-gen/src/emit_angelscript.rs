@@ -84,6 +84,8 @@ pub const SKIP: &[(&str, &str)] = &[
     ("rfGetNodeUserData", "a void* is for native hosts"),
     ("rfRegisterScriptHost", "host-owned: the host is the script host; its callbacks are C functions of the host"),
     ("rfUnregisterScriptHost", "host-owned: a script that took the host out would unload itself while it runs"),
+    ("rfAnswerScriptQuery", "host-owned: it answers the host's own editor callbacks, which are C functions of the host"),
+    ("rfRunLanguageServer", "host-owned: it reads stdin until the editor ends the session; the host runs it in place of its loop"),
     ("rfInstallPlugin", "the entry of a plugin that is linked into the app is a C function of the host"),
     ("rfRegisterFunction", "a function needs a C entry; the host binds the functions of plugins for scripts"),
     ("rfEnumerateFunctions", "the host binds the functions of plugins as script functions; a script cannot call their C entries"),

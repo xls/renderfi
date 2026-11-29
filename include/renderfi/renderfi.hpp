@@ -78,8 +78,14 @@ template <> inline RfGridEvent init<RfGridEvent>() { RfGridEvent v{}; v.sType = 
 template <> inline RfUndoState init<RfUndoState>() { RfUndoState v{}; v.sType = RF_STRUCTURE_TYPE_UNDO_STATE; return v; }
 template <> inline RfDiagnostic init<RfDiagnostic>() { RfDiagnostic v{}; v.sType = RF_STRUCTURE_TYPE_DIAGNOSTIC; return v; }
 template <> inline RfScriptInfo init<RfScriptInfo>() { RfScriptInfo v{}; v.sType = RF_STRUCTURE_TYPE_SCRIPT_INFO; return v; }
-template <> inline RfScriptHostInfo init<RfScriptHostInfo>() { RfScriptHostInfo v{}; v.sType = RF_STRUCTURE_TYPE_SCRIPT_HOST_INFO; return v; }
 template <> inline RfScriptDiagnostic init<RfScriptDiagnostic>() { RfScriptDiagnostic v{}; v.sType = RF_STRUCTURE_TYPE_SCRIPT_DIAGNOSTIC; return v; }
+template <> inline RfScriptQuery init<RfScriptQuery>() { RfScriptQuery v{}; v.sType = RF_STRUCTURE_TYPE_SCRIPT_QUERY; return v; }
+template <> inline RfScriptAnswer init<RfScriptAnswer>() { RfScriptAnswer v{}; v.sType = RF_STRUCTURE_TYPE_SCRIPT_ANSWER; return v; }
+template <> inline RfScriptCompileInfo init<RfScriptCompileInfo>() { RfScriptCompileInfo v{}; v.sType = RF_STRUCTURE_TYPE_SCRIPT_COMPILE_INFO; return v; }
+template <> inline RfScriptArtifact init<RfScriptArtifact>() { RfScriptArtifact v{}; v.sType = RF_STRUCTURE_TYPE_SCRIPT_ARTIFACT; return v; }
+template <> inline RfScriptHostInfo init<RfScriptHostInfo>() { RfScriptHostInfo v{}; v.sType = RF_STRUCTURE_TYPE_SCRIPT_HOST_INFO; return v; }
+template <> inline RfCompileScriptsInfo init<RfCompileScriptsInfo>() { RfCompileScriptsInfo v{}; v.sType = RF_STRUCTURE_TYPE_COMPILE_SCRIPTS_INFO; return v; }
+template <> inline RfCodeEditorScriptInfo init<RfCodeEditorScriptInfo>() { RfCodeEditorScriptInfo v{}; v.sType = RF_STRUCTURE_TYPE_CODE_EDITOR_SCRIPT_INFO; return v; }
 template <> inline RfPluginContext init<RfPluginContext>() { RfPluginContext v{}; v.sType = RF_STRUCTURE_TYPE_PLUGIN_CONTEXT; return v; }
 template <> inline RfPluginInfo init<RfPluginInfo>() { RfPluginInfo v{}; v.sType = RF_STRUCTURE_TYPE_PLUGIN_INFO; return v; }
 template <> inline RfPluginLoadInfo init<RfPluginLoadInfo>() { RfPluginLoadInfo v{}; v.sType = RF_STRUCTURE_TYPE_PLUGIN_LOAD_INFO; return v; }
@@ -1864,6 +1870,10 @@ struct ScriptInfo {
     RfBool32 external{};
     /// The host has it loaded. 0 after a load that failed, until a reload builds.
     RfBool32 running{};
+    /// When it runs: <script>, <script defer> or <script async>.
+    RfScriptTiming timing{};
+    /// In load and reload of a host with a compile stage: what compile made of this text (RfScriptArtifact.artifact). The host owns it from the call on. NULL for a host without compile, and outside load and reload.
+    void* artifact = nullptr;
     /// The C struct (the strings are not copied: keep them alive while it is used).
     RfScriptInfo c() const {
         RfScriptInfo v{};
@@ -1881,39 +1891,11 @@ struct ScriptInfo {
         v.owner = owner;
         v.external = external;
         v.running = running;
+        v.timing = timing;
+        v.artifact = artifact;
         return v;
     }
     operator RfScriptInfo() const { return c(); }
-};
-
-/// A script host: the app code that runs the script sections of some MIME types. All callbacks run on the owner thread.
-/// The C++ form of RfScriptHostInfo: `c()` gives the C struct.
-struct ScriptHostInfo {
-    RfStructureType sType = RF_STRUCTURE_TYPE_SCRIPT_HOST_INFO;
-    const void* pNext = nullptr;
-    /// The MIME types it takes, separated by spaces: 'text/angelscript'.
-    std::string_view types{};
-    /// Passed to the callbacks.
-    void* userData = nullptr;
-    RfScriptLoadFn load{};
-    RfScriptUnloadFn unload{};
-    RfScriptReloadFn reload{};
-    /// NULL: no action goes to the scripts.
-    RfScriptCallFn call{};
-    /// The C struct (the strings are not copied: keep them alive while it is used).
-    RfScriptHostInfo c() const {
-        RfScriptHostInfo v{};
-        v.sType = sType;
-        v.pNext = pNext;
-        v.types = types.data(); v.typesLength = types.size();
-        v.userData = userData;
-        v.load = load;
-        v.unload = unload;
-        v.reload = reload;
-        v.call = call;
-        return v;
-    }
-    operator RfScriptHostInfo() const { return c(); }
 };
 
 /// A problem in a script section, with its place in the section's text.
@@ -1943,6 +1925,246 @@ struct ScriptDiagnostic {
         return v;
     }
     operator RfScriptDiagnostic() const { return c(); }
+};
+
+/// A question of a code editor or a language server about a place in script code. Valid during the callback.
+/// The C++ form of RfScriptQuery: `c()` gives the C struct.
+struct ScriptQuery {
+    RfStructureType sType = RF_STRUCTURE_TYPE_SCRIPT_QUERY;
+    const void* pNext = nullptr;
+    /// The section the code is, or 0 for a script file.
+    RfScript script{};
+    /// The MIME type of the code.
+    std::string_view type{};
+    /// The file the code is in: the markup file or src file of a section, the path of a script file. Empty when it is not known.
+    std::string_view file{};
+    /// The whole text as the editor has it now. It may differ from the code that runs.
+    std::string_view text{};
+    /// The place: a byte offset into text.
+    size_t offset{};
+    /// The character that asked ('.', '(', ','), or 0.
+    uint32_t trigger{};
+    /// The C struct (the strings are not copied: keep them alive while it is used).
+    RfScriptQuery c() const {
+        RfScriptQuery v{};
+        v.sType = sType;
+        v.pNext = pNext;
+        v.script = script;
+        v.type = type.data(); v.typeLength = type.size();
+        v.file = file.data(); v.fileLength = file.size();
+        v.text = text.data(); v.textLength = text.size();
+        v.offset = offset;
+        v.trigger = trigger;
+        return v;
+    }
+    operator RfScriptQuery() const { return c(); }
+};
+
+/// An answer to an RfScriptQuery, for rfAnswerScriptQuery. The library copies the strings.
+/// The C++ form of RfScriptAnswer: `c()` gives the C struct.
+struct ScriptAnswer {
+    RfStructureType sType = RF_STRUCTURE_TYPE_SCRIPT_ANSWER;
+    const void* pNext = nullptr;
+    RfScriptAnswerKind kind{};
+    /// ITEM: the icon.
+    RfScriptItemKind itemKind{};
+    /// ITEM: the text in the list. SIGNATURE: the declaration.
+    std::string_view label{};
+    /// ITEM: a short text at the right of the item (a type, a declaration).
+    std::string_view detail{};
+    /// ITEM: what goes in; empty: the label.
+    std::string_view insert{};
+    /// The doc, as Markdown-like rich text: a line is a paragraph, a line that starts with # is a heading, - a list item, three backticks start and end a code block; in a line `code`, **bold** and *italic*.
+    std::string_view doc{};
+    /// ITEM: where the text that the item replaces starts, in bytes of the query's text (it ends at the query's offset; the items of one list share it). HOVER: where the thing starts.
+    size_t start{};
+    /// HOVER: where the thing ends.
+    size_t end{};
+    /// ITEM: the caret goes this many bytes before the end of the inserted text (into the body of a method).
+    uint32_t caretBack{};
+    /// SIGNATURE: where each parameter is in label, in bytes: its start and its end, two numbers per parameter.
+    const uint32_t* pParamRanges = nullptr;
+    uint32_t paramRangeCount{};
+    /// SIGNATURE: the parameter the place is in, from 0.
+    uint32_t activeParam{};
+    /// The C struct (the strings are not copied: keep them alive while it is used).
+    RfScriptAnswer c() const {
+        RfScriptAnswer v{};
+        v.sType = sType;
+        v.pNext = pNext;
+        v.kind = kind;
+        v.itemKind = itemKind;
+        v.label = label.data(); v.labelLength = label.size();
+        v.detail = detail.data(); v.detailLength = detail.size();
+        v.insert = insert.data(); v.insertLength = insert.size();
+        v.doc = doc.data(); v.docLength = doc.size();
+        v.start = start;
+        v.end = end;
+        v.caretBack = caretBack;
+        v.pParamRanges = pParamRanges;
+        v.paramRangeCount = paramRangeCount;
+        v.activeParam = activeParam;
+        return v;
+    }
+    operator RfScriptAnswer() const { return c(); }
+};
+
+/// What a compile callback builds. Valid during the callback.
+/// The C++ form of RfScriptCompileInfo: `c()` gives the C struct.
+struct ScriptCompileInfo {
+    RfStructureType sType = RF_STRUCTURE_TYPE_SCRIPT_COMPILE_INFO;
+    const void* pNext = nullptr;
+    RfScriptCompileMode mode{};
+    /// The section, or 0 for a build ahead of time (rfCompileScripts).
+    RfScript script{};
+    /// The MIME type.
+    std::string_view type{};
+    /// The text.
+    std::string_view source{};
+    /// The markup file or the src file the text is in. Empty: markup given in code.
+    std::string_view file{};
+    /// The line of file where the text starts, from 1. Give it to the compiler, so that the lines of what it makes are lines of the file.
+    uint32_t line{};
+    /// The column where the text starts, from 1.
+    uint32_t column{};
+    /// CACHED: the bytes an earlier build gave; else NULL.
+    const uint8_t* pCached = nullptr;
+    size_t cachedSize{};
+    /// The C struct (the strings are not copied: keep them alive while it is used).
+    RfScriptCompileInfo c() const {
+        RfScriptCompileInfo v{};
+        v.sType = sType;
+        v.pNext = pNext;
+        v.mode = mode;
+        v.script = script;
+        v.type = type.data(); v.typeLength = type.size();
+        v.source = source.data(); v.sourceLength = source.size();
+        v.file = file.data(); v.fileLength = file.size();
+        v.line = line;
+        v.column = column;
+        v.pCached = pCached;
+        v.cachedSize = cachedSize;
+        return v;
+    }
+    operator RfScriptCompileInfo() const { return c(); }
+};
+
+/// What a compile callback made. The library reads it when the callback returns and copies the bytes and the problems at once: keep them valid until then (a buffer of the thread works).
+/// The C++ form of RfScriptArtifact: `c()` gives the C struct.
+struct ScriptArtifact {
+    RfStructureType sType = RF_STRUCTURE_TYPE_SCRIPT_ARTIFACT;
+    const void* pNext = nullptr;
+    /// The host's own value (a module, bytecode). It comes back in RfScriptInfo.artifact of load or reload, or to the free callback when it is not started. NULL when the text does not build.
+    void* artifact = nullptr;
+    /// SOURCE: the artifact as bytes for the cache, or NULL when it cannot be kept.
+    const uint8_t* pData = nullptr;
+    size_t dataSize{};
+    /// The problems of a text that does not build, with places in the text (line and column from 1). They become diagnostics of the section, as from load. NULL when there are none.
+    const RfScriptDiagnostic* pDiagnostics = nullptr;
+    uint32_t diagnosticCount{};
+    /// The C struct (the strings are not copied: keep them alive while it is used).
+    RfScriptArtifact c() const {
+        RfScriptArtifact v{};
+        v.sType = sType;
+        v.pNext = pNext;
+        v.artifact = artifact;
+        v.pData = pData;
+        v.dataSize = dataSize;
+        v.pDiagnostics = pDiagnostics;
+        v.diagnosticCount = diagnosticCount;
+        return v;
+    }
+    operator RfScriptArtifact() const { return c(); }
+};
+
+/// A script host: the app code that runs the script sections of some MIME types. All callbacks run on the owner thread.
+/// The C++ form of RfScriptHostInfo: `c()` gives the C struct.
+struct ScriptHostInfo {
+    RfStructureType sType = RF_STRUCTURE_TYPE_SCRIPT_HOST_INFO;
+    const void* pNext = nullptr;
+    /// The MIME types it takes, separated by spaces: 'text/angelscript'.
+    std::string_view types{};
+    /// Passed to the callbacks.
+    void* userData = nullptr;
+    RfScriptLoadFn load{};
+    RfScriptUnloadFn unload{};
+    RfScriptReloadFn reload{};
+    /// NULL: no action goes to the scripts.
+    RfScriptCallFn call{};
+    /// The file extensions of the host's script files, separated by spaces ('as'): code editors and the language server ask this host about such files. NULL: none.
+    std::string_view extensions{};
+    /// What can be typed at a place of the code (a completion list). NULL: no completion.
+    RfScriptAssistFn complete{};
+    /// The doc of the thing at a place. NULL: none.
+    RfScriptAssistFn hover{};
+    /// The signature of the call around a place. NULL: none.
+    RfScriptAssistFn signature{};
+    /// With compile: the version of the compiler and of the API it compiles against, a part of the cache key. Change it when old artifacts do not fit any more.
+    std::string_view version{};
+    /// The compile stage: build a text into an artifact apart from starting it (any thread). load and reload then get the artifact in RfScriptInfo.artifact. NULL: load and reload build and start in one step (no cache, defer and async start after the markup is built).
+    RfScriptCompileFn compile{};
+    /// Free an artifact that is not started. NULL: artifacts need no freeing.
+    RfScriptFreeFn free{};
+    /// The C struct (the strings are not copied: keep them alive while it is used).
+    RfScriptHostInfo c() const {
+        RfScriptHostInfo v{};
+        v.sType = sType;
+        v.pNext = pNext;
+        v.types = types.data(); v.typesLength = types.size();
+        v.userData = userData;
+        v.load = load;
+        v.unload = unload;
+        v.reload = reload;
+        v.call = call;
+        v.extensions = extensions.data(); v.extensionsLength = extensions.size();
+        v.complete = complete;
+        v.hover = hover;
+        v.signature = signature;
+        v.version = version.data(); v.versionLength = version.size();
+        v.compile = compile;
+        v.free = free;
+        return v;
+    }
+    operator RfScriptHostInfo() const { return c(); }
+};
+
+/// What rfCompileScripts builds ahead of time.
+/// The C++ form of RfCompileScriptsInfo: `c()` gives the C struct.
+struct CompileScriptsInfo {
+    RfStructureType sType = RF_STRUCTURE_TYPE_COMPILE_SCRIPTS_INFO;
+    const void* pNext = nullptr;
+    /// The folder the artifacts are written to, as KEY.rfsc files. The bundle tool packs them under rf-script-cache/ (SCRIPT_CACHE_FOLDER).
+    std::string_view outputDirectory{};
+    /// The C struct (the strings are not copied: keep them alive while it is used).
+    RfCompileScriptsInfo c() const {
+        RfCompileScriptsInfo v{};
+        v.sType = sType;
+        v.pNext = pNext;
+        v.outputDirectory = outputDirectory.data(); v.outputDirectoryLength = outputDirectory.size();
+        return v;
+    }
+    operator RfCompileScriptsInfo() const { return c(); }
+};
+
+/// The script code a code editor shows, for rfCodeEditorAttachScript.
+/// The C++ form of RfCodeEditorScriptInfo: `c()` gives the C struct.
+struct CodeEditorScriptInfo {
+    RfStructureType sType = RF_STRUCTURE_TYPE_CODE_EDITOR_SCRIPT_INFO;
+    const void* pNext = nullptr;
+    /// A script section, or 0.
+    RfScript script{};
+    /// Or a script file of a host: its extension picks the host (RfScriptHostInfo.extensions). The host gets the path as it is.
+    std::string_view file{};
+    /// The C struct (the strings are not copied: keep them alive while it is used).
+    RfCodeEditorScriptInfo c() const {
+        RfCodeEditorScriptInfo v{};
+        v.sType = sType;
+        v.pNext = pNext;
+        v.script = script;
+        v.file = file.data(); v.fileLength = file.size();
+        return v;
+    }
+    operator RfCodeEditorScriptInfo() const { return c(); }
 };
 
 /// What the entry of a plugin gets. Valid until the entry returns.
@@ -3199,6 +3421,9 @@ public:
     RfResult reportDiagnostic(const rf::Diagnostic& pDiagnostic) { RfDiagnostic pDiagnostic_ = pDiagnostic.c(); return reportDiagnostic(&pDiagnostic_); }
     /// Take the oldest diagnostic, or RF_EMPTY when there is none. [The result is valid until the next call of this function.]
     std::optional<RfDiagnostic> nextDiagnostic() { RfDiagnostic pDiagnostic{}; pDiagnostic.sType = RF_STRUCTURE_TYPE_DIAGNOSTIC; if (check(ctx_, rfNextDiagnostic(ctx_, &pDiagnostic), "rfNextDiagnostic") == RF_EMPTY) return std::nullopt; return pDiagnostic; }
+    /// Inside a complete, hover or signature callback of a script host: give an answer to its question. RF_ERROR_INVALID_ARGUMENT outside such a callback, or when the kind of the answer is not the kind of the question.
+    RfResult answerScriptQuery(const RfScriptAnswer* pAnswer) { return check(ctx_, rfAnswerScriptQuery(ctx_, pAnswer), "rfAnswerScriptQuery"); }
+    RfResult answerScriptQuery(const rf::ScriptAnswer& pAnswer) { RfScriptAnswer pAnswer_ = pAnswer.c(); return answerScriptQuery(&pAnswer_); }
     /// Register the host of the script sections of some MIME types. Do it before markup with such sections is loaded: a <script> whose type has no host is a load error that names the type. Each section gets an owner of its own (RfScriptInfo.owner), current during the host's callbacks, so unloading a document or a component removes what its script registered. RF_ERROR_INVALID_ARGUMENT when a type has a host already or load, unload or reload is NULL.
     RfResult registerScriptHost(const RfScriptHostInfo* pInfo) { return check(ctx_, rfRegisterScriptHost(ctx_, pInfo), "rfRegisterScriptHost"); }
     RfResult registerScriptHost(const rf::ScriptHostInfo& pInfo) { RfScriptHostInfo pInfo_ = pInfo.c(); return registerScriptHost(&pInfo_); }
@@ -3215,6 +3440,16 @@ public:
     RfResult reportScriptDiagnostic(RfScript script, const rf::ScriptDiagnostic& pDiagnostic) { RfScriptDiagnostic pDiagnostic_ = pDiagnostic.c(); return reportScriptDiagnostic(script, &pDiagnostic_); }
     /// The problems of a section since its last load or reload, with places in the section's text (what an editor that shows the text marks in its gutter). Two-call idiom: pass NULL to get the count, then an array. [The result is valid until the next call of this function.]
     std::vector<RfScriptDiagnostic> getScriptDiagnostics(RfScript script) { uint32_t pCount = 0; check(ctx_, rfGetScriptDiagnostics(ctx_, script, &pCount, nullptr), "rfGetScriptDiagnostics"); std::vector<RfScriptDiagnostic> out(pCount); check(ctx_, rfGetScriptDiagnostics(ctx_, script, &pCount, out.data()), "rfGetScriptDiagnostics"); out.resize(pCount); return out; }
+    /// Keep the artifacts of script hosts with a compile stage in this folder too (made when the first one is written), so that the next start of the app takes them from there and compiles nothing. Empty: in memory only.
+    RfResult setScriptCacheDirectory(std::string_view path) { return check(ctx_, rfSetScriptCacheDirectory(ctx_, path.data(), path.size()), "rfSetScriptCacheDirectory"); }
+    /// Build the script sections of every markup file of the assets (rfSetAssetDirectory) ahead of time, with the registered hosts whose compile stage gives bytes, and write the artifacts to a folder: what `rf-bundle pack --compile-scripts` runs for a release build. An app that loads the bundle starts them from there and compiles nothing. pCount gets the number of files written. RF_ERROR_PARSE when a section does not build (rfNextDiagnostic says where); the others are written.
+    RfResult compileScripts(const RfCompileScriptsInfo* pInfo, uint32_t* pCount = nullptr) { return check(ctx_, rfCompileScripts(ctx_, pInfo, pCount), "rfCompileScripts"); }
+    RfResult compileScripts(const rf::CompileScriptsInfo& pInfo, uint32_t* pCount = nullptr) { RfCompileScriptsInfo pInfo_ = pInfo.c(); return compileScripts(&pInfo_, pCount); }
+    /// Let the script host of the code a code editor shows answer the editor's requests: the completion list, the doc beside it and on hover, and signature help come from its complete, hover and signature callbacks. rfCodeEditorNextEvent answers the requests before it gives the events to the app. A script of 0 and an empty file detach the editor. RF_EMPTY when no host takes the code.
+    RfResult codeEditorAttachScript(RfNode node, const RfCodeEditorScriptInfo* pInfo) { return check(ctx_, rfCodeEditorAttachScript(ctx_, node, pInfo), "rfCodeEditorAttachScript"); }
+    RfResult codeEditorAttachScript(RfNode node, const rf::CodeEditorScriptInfo& pInfo) { RfCodeEditorScriptInfo pInfo_ = pInfo.c(); return codeEditorAttachScript(node, &pInfo_); }
+    /// Serve the context as a language server on stdin and stdout until the client sends exit: completion, hover docs and colors for RFML markup and CSS from the context's registry, stylesheets and assets, and for the script files of the hosts' extensions the answers of the script hosts. What an app runs when an editor starts it with --language-server, so the editor completes against the running app. RF_SUCCESS when the client sent shutdown before exit, RF_ERROR_IO when the stream broke or ended.
+    RfResult runLanguageServer() { return check(ctx_, rfRunLanguageServer(ctx_), "rfRunLanguageServer"); }
     /// Start a timer: after intervalMs an RF_ACTION_TIMER action with this name comes from rfNextAction (rfUpdate queues it; rfRun wakes up for it). repeat: again every intervalMs until rfCancelTimer. A timer with the same name is replaced.
     RfResult setTimer(std::string_view name, uint32_t intervalMs, RfBool32 repeat) { return check(ctx_, rfSetTimer(ctx_, name.data(), name.size(), intervalMs, repeat), "rfSetTimer"); }
     /// Stop the timer with this name. RF_EMPTY when there is none.
