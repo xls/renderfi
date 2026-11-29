@@ -1585,6 +1585,9 @@ pub fn use_assets(ui: &mut Ui, platform: &pf::Platform, shipped: impl renderfi::
 pub fn wake_on_assets(ui: &mut Ui, platform: &pf::Platform) {
     let waker = platform.waker();
     ui.set_wake_callback(move || waker.wake());
+    // a signal written from another thread (SignalSender) wakes the loop too
+    let waker = platform.waker();
+    ui.set_signal_waker(move || waker.wake());
 }
 
 /// `RF_AUTOCLOSE_MS`: close the app after this long (for checking a

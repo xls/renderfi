@@ -225,6 +225,10 @@ void releaseCallback(Callback* c) {
 
 void RF_CALL freeCallback(void* p) { releaseCallback(static_cast<Callback*>(p)); }
 
+// The slot key of a thing that a function made for a handle (a watch of a
+// context): the handle's address moved by the thing's id.
+const void* slotKey(const void* self, uint64_t id) { return static_cast<const char*>(self) + id; }
+
 // The callback a function keeps (per function and handle) until it is set again.
 void setSlot(asIScriptEngine* e, const char* fn, const void* key, Callback* cb) {
     Callback*& slot = runtime(e)->slots[{fn, key}];
@@ -1211,6 +1215,7 @@ struct M_RfDocumentPolicy {
     std::string elements;
     std::string actions;
     std::string dataPaths;
+    std::string writePaths;
     std::string origins;
     std::string schemes;
     std::string badge;
@@ -1239,6 +1244,8 @@ inline void toC(const M_RfDocumentPolicy& m, RfDocumentPolicy& c, Scratch& s) {
     c.actionsLength = m.actions.size();
     c.dataPaths = m.dataPaths.data();
     c.dataPathsLength = m.dataPaths.size();
+    c.writePaths = m.writePaths.data();
+    c.writePathsLength = m.writePaths.size();
     c.origins = m.origins.data();
     c.originsLength = m.origins.size();
     c.schemes = m.schemes.data();
@@ -1265,6 +1272,7 @@ inline void fromC(const RfDocumentPolicy& c, M_RfDocumentPolicy& m) {
     m.elements.assign(c.elements ? c.elements : "", c.elements ? c.elementsLength : 0);
     m.actions.assign(c.actions ? c.actions : "", c.actions ? c.actionsLength : 0);
     m.dataPaths.assign(c.dataPaths ? c.dataPaths : "", c.dataPaths ? c.dataPathsLength : 0);
+    m.writePaths.assign(c.writePaths ? c.writePaths : "", c.writePaths ? c.writePathsLength : 0);
     m.origins.assign(c.origins ? c.origins : "", c.origins ? c.originsLength : 0);
     m.schemes.assign(c.schemes ? c.schemes : "", c.schemes ? c.schemesLength : 0);
     m.badge.assign(c.badge ? c.badge : "", c.badge ? c.badgeLength : 0);
@@ -1306,6 +1314,92 @@ inline void toC(const M_RfDocumentInfo& m, RfDocumentInfo& c, Scratch& s) {
 inline void fromC(const RfDocumentInfo& c, M_RfDocumentInfo& m) {
     m.sourceType = c.sourceType;
     m.base.assign(c.base ? c.base : "", c.base ? c.baseLength : 0);
+}
+
+// One write of rfWriteSignals. Zero it, set sType, op and path, then what the op needs.
+struct M_RfSignalWrite {
+    RfSignalOp op{};
+    std::string path;
+    M_RfValue value;
+    ArrRef pFields;
+    ArrRef pRows;
+    uint32_t index{};
+    uint32_t removeCount{};
+    uint32_t toIndex{};
+};
+inline void toC(const M_RfSignalWrite& m, RfSignalWrite& c, Scratch& s) {
+    c.sType = RF_STRUCTURE_TYPE_SIGNAL_WRITE;
+    c.pNext = nullptr;
+    c.op = m.op;
+    c.path = m.path.data();
+    c.pathLength = m.path.size();
+    toC(m.value, c.value, s);
+    if (m.pFields.p && m.pFields.p->GetSize()) {
+        asUINT n = m.pFields.p->GetSize();
+        RfField* p = s.alloc<RfField>(n);
+        for (asUINT i = 0; i < n; i++) toC(*static_cast<const M_RfField*>(m.pFields.p->At(i)), p[i], s);
+        c.pFields = p;
+        c.fieldCount = (uint32_t)n;
+    }
+    if (m.pRows.p && m.pRows.p->GetSize()) {
+        asUINT n = m.pRows.p->GetSize();
+        RfRow* p = s.alloc<RfRow>(n);
+        for (asUINT i = 0; i < n; i++) toC(*static_cast<const M_RfRow*>(m.pRows.p->At(i)), p[i], s);
+        c.pRows = p;
+        c.rowCount = (uint32_t)n;
+    }
+    c.index = (uint32_t)(m.index);
+    c.removeCount = (uint32_t)(m.removeCount);
+    c.toIndex = (uint32_t)(m.toIndex);
+}
+inline void fromC(const RfSignalWrite& c, M_RfSignalWrite& m) {
+    m.op = c.op;
+    m.path.assign(c.path ? c.path : "", c.path ? c.pathLength : 0);
+    fromC(c.value, m.value);
+    m.index = (uint32_t)(c.index);
+    m.removeCount = (uint32_t)(c.removeCount);
+    m.toIndex = (uint32_t)(c.toIndex);
+}
+
+// What rfCreateWatch watches.
+struct M_RfWatchInfo {
+    RfWatchKind kind{};
+    std::string text;
+};
+inline void toC(const M_RfWatchInfo& m, RfWatchInfo& c, Scratch& s) {
+    (void)s;
+    c.sType = RF_STRUCTURE_TYPE_WATCH_INFO;
+    c.pNext = nullptr;
+    c.kind = m.kind;
+    c.text = m.text.data();
+    c.textLength = m.text.size();
+}
+inline void fromC(const RfWatchInfo& c, M_RfWatchInfo& m) {
+    m.kind = c.kind;
+    m.text.assign(c.text ? c.text : "", c.text ? c.textLength : 0);
+}
+
+// A change that a watch heard: the signal and its value now.
+struct M_RfSignalChange {
+    RfWatch watch{};
+    std::string path;
+    M_RfValue value;
+    bool list{};
+};
+inline void toC(const M_RfSignalChange& m, RfSignalChange& c, Scratch& s) {
+    c.sType = RF_STRUCTURE_TYPE_SIGNAL_CHANGE;
+    c.pNext = nullptr;
+    c.watch = m.watch;
+    c.path = m.path.data();
+    c.pathLength = m.path.size();
+    toC(m.value, c.value, s);
+    c.list = (RfBool32)((m.list) ? 1 : 0);
+}
+inline void fromC(const RfSignalChange& c, M_RfSignalChange& m) {
+    m.watch = c.watch;
+    m.path.assign(c.path ? c.path : "", c.path ? c.pathLength : 0);
+    fromC(c.value, m.value);
+    m.list = (c.list) != 0;
 }
 
 // Where a node is after the last rfUpdate, in logical pixels. The boxes are in layout coordinates (scrolling and transforms not applied) except screenBox.
@@ -2921,6 +3015,12 @@ void ctor_RfDocumentInfo(asIScriptGeneric* gen) {
     m->pData.p = CScriptArray::Create(arrayType(gen->GetEngine(), "array<uint8>"));
 }
 
+void ctor_RfSignalWrite(asIScriptGeneric* gen) {
+    M_RfSignalWrite* m = new (gen->GetObject()) M_RfSignalWrite();
+    m->pFields.p = CScriptArray::Create(arrayType(gen->GetEngine(), "array<Field>"));
+    m->pRows.p = CScriptArray::Create(arrayType(gen->GetEngine(), "array<Row>"));
+}
+
 void fa_RfNodeBox_toScreen_get(asIScriptGeneric* gen) {
     M_RfNodeBox* m = static_cast<M_RfNodeBox*>(gen->GetObject());
     asUINT i = gen->GetArgDWord(0);
@@ -3135,6 +3235,18 @@ int registerValueExtras(asIScriptEngine* e) {
 }
 
 // ---- callback trampolines ----
+
+// called on thread=owner, may call the library: limited
+void RF_CALL t_RfWatchFn(void* userData, const RfSignalChange* pChange) {
+    Callback* cb = static_cast<Callback*>(userData);
+    if (!cb) return;
+    ScriptCall call(cb->fn);
+    if (!call.ctx) return;
+    M_RfSignalChange m_pChange;
+    if (pChange) fromC(*pChange, m_pChange);
+    call.ctx->SetArgAddress(0, &m_pChange);
+    if (!call.run()) { callbackError(cb, call.ctx, "WatchFn"); return; }
+}
 
 // called on thread=owner, may call the library: limited
 void RF_CALL t_RfNodesDestroyedFn(void* userData, const RfDestroyedNode* pNodes, uint32_t nodeCount) {
@@ -4326,26 +4438,86 @@ void g_rfSetDrawing(asIScriptGeneric* gen) {
     if (r < 0) { fail("rfSetDrawing", r); return; }
 }
 
-void g_rfSetData(asIScriptGeneric* gen) {
+void g_rfWriteSignals(asIScriptGeneric* gen) {
     RfContext self = static_cast<RfContext>(gen->GetObject());
     Scratch s;
-    const std::string& a0 = *static_cast<const std::string*>(gen->GetArgAddress(0));
-    RfValue c1{};
-    toC(*static_cast<const M_RfValue*>(gen->GetArgAddress(1)), c1, s);
-    RfResult r = rfSetData(self, a0.data(), a0.size(), &c1);
-    if (r < 0) { fail("rfSetData", r); return; }
+    CScriptArray* a0 = static_cast<CScriptArray*>(gen->GetArgObject(0));
+    asUINT na0 = a0 ? a0->GetSize() : 0;
+    RfSignalWrite* ca0 = s.alloc<RfSignalWrite>(na0);
+    for (asUINT i = 0; i < na0; i++) toC(*static_cast<const M_RfSignalWrite*>(a0->At(i)), ca0[i], s);
+    RfResult r = rfWriteSignals(self, ca0, (uint32_t)na0);
+    if (r < 0) { fail("rfWriteSignals", r); return; }
 }
 
-void g_rfSetList(asIScriptGeneric* gen) {
+void g_rfGetSignal(asIScriptGeneric* gen) {
+    RfContext self = static_cast<RfContext>(gen->GetObject());
+    const std::string& a0 = *static_cast<const std::string*>(gen->GetArgAddress(0));
+    RfValue o3{};
+    RfResult r = rfGetSignal(self, a0.data(), a0.size(), &o3);
+    if (r < 0) { fail("rfGetSignal", r); return; }
+    fromC(o3, *static_cast<M_RfValue*>(gen->GetArgAddress(1)));
+    gen->SetReturnByte(r == RF_SUCCESS ? 1 : 0);
+}
+
+void g_rfBindProperty(asIScriptGeneric* gen) {
+    RfContext self = static_cast<RfContext>(gen->GetObject());
+    RfNode v0 = *static_cast<RfNode*>(gen->GetArgObject(0));
+    RfAtom v1 = (RfAtom)gen->GetArgDWord(1);
+    const std::string& a2 = *static_cast<const std::string*>(gen->GetArgAddress(2));
+    RfResult r = rfBindProperty(self, v0, v1, a2.data(), a2.size());
+    if (r < 0) { fail("rfBindProperty", r); return; }
+}
+
+void g_rfBindProperty_1(asIScriptGeneric* gen) {
+    RfContext self = static_cast<RfContext>(gen->GetObject());
+    RfNode v0 = *static_cast<RfNode*>(gen->GetArgObject(0));
+    const std::string& s1 = *static_cast<const std::string*>(gen->GetArgAddress(1));
+    RfAtom v1 = rfIntern(self, s1.data(), s1.size());
+    const std::string& a2 = *static_cast<const std::string*>(gen->GetArgAddress(2));
+    RfResult r = rfBindProperty(self, v0, v1, a2.data(), a2.size());
+    if (r < 0) { fail("rfBindProperty", r); return; }
+}
+
+void g_rfCreateWatch(asIScriptGeneric* gen) {
     RfContext self = static_cast<RfContext>(gen->GetObject());
     Scratch s;
-    const std::string& a0 = *static_cast<const std::string*>(gen->GetArgAddress(0));
-    CScriptArray* a1 = static_cast<CScriptArray*>(gen->GetArgObject(1));
-    asUINT na1 = a1 ? a1->GetSize() : 0;
-    RfRow* ca1 = s.alloc<RfRow>(na1);
-    for (asUINT i = 0; i < na1; i++) toC(*static_cast<const M_RfRow*>(a1->At(i)), ca1[i], s);
-    RfResult r = rfSetList(self, a0.data(), a0.size(), ca1, (uint32_t)na1);
-    if (r < 0) { fail("rfSetList", r); return; }
+    RfWatchInfo c0{};
+    toC(*static_cast<const M_RfWatchInfo*>(gen->GetArgAddress(0)), c0, s);
+    asIScriptFunction* f1 = static_cast<asIScriptFunction*>(gen->GetArgObject(1));
+    Callback* cb1 = f1 ? newCallback(f1, self) : nullptr;
+    RfWatch o4{};
+    RfResult r = rfCreateWatch(self, &c0, cb1 ? &t_RfWatchFn : nullptr, static_cast<void*>(cb1), &o4);
+    if (r < 0) { releaseCallback(cb1); fail("rfCreateWatch", r); return; }
+    setSlot(gen->GetEngine(), "rfCreateWatch", slotKey(self, o4), cb1);
+    gen->SetReturnObject((void*)&(o4));
+}
+
+void g_rfDestroyWatch(asIScriptGeneric* gen) {
+    RfContext self = static_cast<RfContext>(gen->GetObject());
+    RfWatch v0 = *static_cast<RfWatch*>(gen->GetArgObject(0));
+    RfResult r = rfDestroyWatch(self, v0);
+    if (r < 0) { fail("rfDestroyWatch", r); return; }
+    setSlot(gen->GetEngine(), "rfCreateWatch", slotKey(self, v0), nullptr);
+}
+
+void g_rfNextSignalChange(asIScriptGeneric* gen) {
+    RfContext self = static_cast<RfContext>(gen->GetObject());
+    RfSignalChange o1{};
+    o1.sType = RF_STRUCTURE_TYPE_SIGNAL_CHANGE;
+    RfResult r = rfNextSignalChange(self, &o1);
+    if (r < 0) { fail("rfNextSignalChange", r); return; }
+    fromC(o1, *static_cast<M_RfSignalChange*>(gen->GetArgAddress(0)));
+    gen->SetReturnByte(r == RF_SUCCESS ? 1 : 0);
+}
+
+void g_rfDumpSignals(asIScriptGeneric* gen) {
+    RfContext self = static_cast<RfContext>(gen->GetObject());
+    const char* o1 = nullptr;
+    size_t o1n = 0;
+    RfResult r = rfDumpSignals(self, &o1, &o1n);
+    if (r < 0) { fail("rfDumpSignals", r); return; }
+    std::string rv = std::string(o1 ? o1 : "", o1 ? o1n : 0);
+    gen->SetReturnObject(&rv);
 }
 
 void g_rfSetPropertySchema(asIScriptGeneric* gen) {
@@ -4358,25 +4530,6 @@ void g_rfSetPropertySchema(asIScriptGeneric* gen) {
     for (asUINT i = 0; i < na1; i++) toC(*static_cast<const M_RfPropertyField*>(a1->At(i)), ca1[i], s);
     RfResult r = rfSetPropertySchema(self, a0.data(), a0.size(), ca1, (uint32_t)na1);
     if (r < 0) { fail("rfSetPropertySchema", r); return; }
-}
-
-void g_rfBind(asIScriptGeneric* gen) {
-    RfContext self = static_cast<RfContext>(gen->GetObject());
-    RfNode v0 = *static_cast<RfNode*>(gen->GetArgObject(0));
-    RfAtom v1 = (RfAtom)gen->GetArgDWord(1);
-    const std::string& a2 = *static_cast<const std::string*>(gen->GetArgAddress(2));
-    RfResult r = rfBind(self, v0, v1, a2.data(), a2.size());
-    if (r < 0) { fail("rfBind", r); return; }
-}
-
-void g_rfBind_1(asIScriptGeneric* gen) {
-    RfContext self = static_cast<RfContext>(gen->GetObject());
-    RfNode v0 = *static_cast<RfNode*>(gen->GetArgObject(0));
-    const std::string& s1 = *static_cast<const std::string*>(gen->GetArgAddress(1));
-    RfAtom v1 = rfIntern(self, s1.data(), s1.size());
-    const std::string& a2 = *static_cast<const std::string*>(gen->GetArgAddress(2));
-    RfResult r = rfBind(self, v0, v1, a2.data(), a2.size());
-    if (r < 0) { fail("rfBind", r); return; }
 }
 
 void g_rfInput(asIScriptGeneric* gen) {
@@ -5850,6 +6003,7 @@ void g_rfFetchRelease(asIScriptGeneric* gen) {
     RfFetch v0 = *static_cast<RfFetch*>(gen->GetArgObject(0));
     RfResult r = rfFetchRelease(self, v0);
     if (r < 0) { fail("rfFetchRelease", r); return; }
+    setSlot(gen->GetEngine(), "rfFetch", slotKey(self, v0), nullptr);
 }
 
 void g_rfSocketOpen(asIScriptGeneric* gen) {
@@ -5938,6 +6092,7 @@ void g_rfSocketRelease(asIScriptGeneric* gen) {
     RfSocket v0 = *static_cast<RfSocket*>(gen->GetArgObject(0));
     RfResult r = rfSocketRelease(self, v0);
     if (r < 0) { fail("rfSocketRelease", r); return; }
+    setSlot(gen->GetEngine(), "rfSocketOpen", slotKey(self, v0), nullptr);
 }
 
 void g_rfStorageOpen(asIScriptGeneric* gen) {
@@ -6298,6 +6453,98 @@ void g_registerWidget(asIScriptGeneric* gen) {
     gen->SetReturnDWord(id);
 }
 
+// ---- signals: typed handles and short forms for scripts ----
+
+// What a typed signal class of scripts holds: the context and the path.
+struct ScriptSignal {
+    RfContext ctx = nullptr;
+    std::string path;
+};
+
+// The value of a signal; type RF_VALUE_TYPE_NULL when it has none.
+RfValue signalRead(RfContext ctx, const std::string& path) {
+    RfValue v{};
+    RfResult r = rfGetSignal(ctx, path.data(), path.size(), &v);
+    if (r < 0) fail("rfGetSignal", r);
+    if (r != RF_SUCCESS) v = RfValue{};
+    return v;
+}
+
+void signalWrite(RfContext ctx, const std::string& path, RfSignalOp op, const RfValue& v) {
+    RfSignalWrite w{};
+    w.sType = RF_STRUCTURE_TYPE_SIGNAL_WRITE;
+    w.op = op;
+    w.path = path.data();
+    w.pathLength = path.size();
+    w.value = v;
+    RfResult r = rfWriteSignals(ctx, &w, 1);
+    if (r < 0) fail("rfWriteSignals", r);
+}
+
+RfValue signalValue(int64_t v) { RfValue o{}; o.type = RF_VALUE_TYPE_INT; o.integer = v; return o; }
+RfValue signalValue(double v) { RfValue o{}; o.type = RF_VALUE_TYPE_FLOAT; o.number[0] = v; return o; }
+RfValue signalValue(bool v) { RfValue o{}; o.type = RF_VALUE_TYPE_BOOL; o.integer = v ? 1 : 0; return o; }
+RfValue signalValue(const std::string& v) { RfValue o{}; o.type = RF_VALUE_TYPE_STRING; o.string = v.data(); o.stringLength = v.size(); return o; }
+
+double signalNumber(const RfValue& v) { return v.type == RF_VALUE_TYPE_FLOAT ? v.number[0] : (double)v.integer; }
+
+// T(Context@ ui, const string &in path, initial): a signal with no value gets `initial`.
+void signalNew(asIScriptGeneric* g, const RfValue& initial) {
+    ScriptSignal* s = new (g->GetObject()) ScriptSignal();
+    s->ctx = static_cast<RfContext>(g->GetArgObject(0));
+    s->path = *static_cast<const std::string*>(g->GetArgAddress(1));
+    if (!s->ctx) { setException("a signal needs a context: IntSignal(ui, 'count')"); return; }
+    if (signalRead(s->ctx, s->path).type == RF_VALUE_TYPE_NULL) signalWrite(s->ctx, s->path, RF_SIGNAL_OP_SET, initial);
+}
+ScriptSignal& signalSelf(asIScriptGeneric* g) { return *static_cast<ScriptSignal*>(g->GetObject()); }
+
+void signalNewInt(asIScriptGeneric* g) { signalNew(g, signalValue((int64_t)g->GetArgQWord(2))); }
+void signalNewFloat(asIScriptGeneric* g) { signalNew(g, signalValue(g->GetArgDouble(2))); }
+void signalNewBool(asIScriptGeneric* g) { signalNew(g, signalValue(g->GetArgByte(2) != 0)); }
+void signalNewString(asIScriptGeneric* g) { signalNew(g, signalValue(*static_cast<const std::string*>(g->GetArgAddress(2)))); }
+
+void signalGetInt(asIScriptGeneric* g) { ScriptSignal& s = signalSelf(g); g->SetReturnQWord((asQWORD)(int64_t)signalNumber(signalRead(s.ctx, s.path))); }
+void signalGetFloat(asIScriptGeneric* g) { ScriptSignal& s = signalSelf(g); g->SetReturnDouble(signalNumber(signalRead(s.ctx, s.path))); }
+void signalGetBool(asIScriptGeneric* g) { ScriptSignal& s = signalSelf(g); g->SetReturnByte(signalNumber(signalRead(s.ctx, s.path)) != 0 ? 1 : 0); }
+void signalGetString(asIScriptGeneric* g) {
+    ScriptSignal& s = signalSelf(g);
+    RfValue v = signalRead(s.ctx, s.path);
+    std::string text = v.type == RF_VALUE_TYPE_STRING ? std::string(v.string, v.stringLength) : std::string();
+    g->SetReturnObject(&text);
+}
+
+void signalSetInt(asIScriptGeneric* g) { ScriptSignal& s = signalSelf(g); signalWrite(s.ctx, s.path, RF_SIGNAL_OP_SET, signalValue((int64_t)g->GetArgQWord(0))); }
+void signalSetFloat(asIScriptGeneric* g) { ScriptSignal& s = signalSelf(g); signalWrite(s.ctx, s.path, RF_SIGNAL_OP_SET, signalValue(g->GetArgDouble(0))); }
+void signalSetBool(asIScriptGeneric* g) { ScriptSignal& s = signalSelf(g); signalWrite(s.ctx, s.path, RF_SIGNAL_OP_SET, signalValue(g->GetArgByte(0) != 0)); }
+void signalSetString(asIScriptGeneric* g) { ScriptSignal& s = signalSelf(g); signalWrite(s.ctx, s.path, RF_SIGNAL_OP_SET, signalValue(*static_cast<const std::string*>(g->GetArgAddress(0)))); }
+
+void signalAssignInt(asIScriptGeneric* g) { signalSetInt(g); g->SetReturnAddress(g->GetObject()); }
+void signalAssignFloat(asIScriptGeneric* g) { signalSetFloat(g); g->SetReturnAddress(g->GetObject()); }
+void signalAssignBool(asIScriptGeneric* g) { signalSetBool(g); g->SetReturnAddress(g->GetObject()); }
+void signalAssignString(asIScriptGeneric* g) { signalSetString(g); g->SetReturnAddress(g->GetObject()); }
+
+void signalPath(asIScriptGeneric* g) { g->SetReturnObject(&signalSelf(g).path); }
+
+// Context.setSignal(path, value), Context.signal(path), Context.setComputed(path, expression)
+void g_setSignal(asIScriptGeneric* gen) {
+    RfContext self = static_cast<RfContext>(gen->GetObject());
+    Scratch s;
+    RfValue v{};
+    toC(*static_cast<const M_RfValue*>(gen->GetArgAddress(1)), v, s);
+    signalWrite(self, *static_cast<const std::string*>(gen->GetArgAddress(0)), RF_SIGNAL_OP_SET, v);
+}
+void g_signal(asIScriptGeneric* gen) {
+    RfContext self = static_cast<RfContext>(gen->GetObject());
+    RfValue v = signalRead(self, *static_cast<const std::string*>(gen->GetArgAddress(0)));
+    M_RfValue m;
+    fromC(v, m);
+    gen->SetReturnObject(&m);
+}
+void g_setComputed(asIScriptGeneric* gen) {
+    RfContext self = static_cast<RfContext>(gen->GetObject());
+    signalWrite(self, *static_cast<const std::string*>(gen->GetArgAddress(0)), RF_SIGNAL_OP_DEFINE_COMPUTED, signalValue(*static_cast<const std::string*>(gen->GetArgAddress(1))));
+}
+
 // ---- registration ----
 
 int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
@@ -6322,6 +6569,8 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         "PropertyFieldKind",
         "ImageFormat",
         "DocumentSourceType",
+        "SignalOp",
+        "WatchKind",
         "CommandType",
         "RendererPreference",
         "WindowMaterial",
@@ -6442,6 +6691,9 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"StructureType", "RF_STRUCTURE_TYPE_NODE_GRAPH_VIEW_INFO", 56},
         {"StructureType", "RF_STRUCTURE_TYPE_NODE_GRAPH_VIEW", 57},
         {"StructureType", "RF_STRUCTURE_TYPE_NODE_GRAPH_POINT_INFO", 58},
+        {"StructureType", "RF_STRUCTURE_TYPE_SIGNAL_WRITE", 59},
+        {"StructureType", "RF_STRUCTURE_TYPE_WATCH_INFO", 60},
+        {"StructureType", "RF_STRUCTURE_TYPE_SIGNAL_CHANGE", 61},
         {"InputType", "RF_INPUT_POINTER_MOVE", 0},
         {"InputType", "RF_INPUT_POINTER_DOWN", 1},
         {"InputType", "RF_INPUT_POINTER_UP", 2},
@@ -6596,6 +6848,16 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"DocumentSourceType", "RF_DOCUMENT_SOURCE_MARKUP", 0},
         {"DocumentSourceType", "RF_DOCUMENT_SOURCE_FILE", 1},
         {"DocumentSourceType", "RF_DOCUMENT_SOURCE_BUNDLE", 2},
+        {"SignalOp", "RF_SIGNAL_OP_SET", 0},
+        {"SignalOp", "RF_SIGNAL_OP_SET_RECORD", 1},
+        {"SignalOp", "RF_SIGNAL_OP_SET_LIST", 2},
+        {"SignalOp", "RF_SIGNAL_OP_SPLICE_LIST", 3},
+        {"SignalOp", "RF_SIGNAL_OP_MOVE_ROW", 4},
+        {"SignalOp", "RF_SIGNAL_OP_PATCH_ROW", 5},
+        {"SignalOp", "RF_SIGNAL_OP_DEFINE_COMPUTED", 6},
+        {"WatchKind", "RF_WATCH_KIND_PATH", 0},
+        {"WatchKind", "RF_WATCH_KIND_PREFIX", 1},
+        {"WatchKind", "RF_WATCH_KIND_EXPRESSION", 2},
         {"CommandType", "RF_COMMAND_CREATE_NODE", 0},
         {"CommandType", "RF_COMMAND_DESTROY_NODE", 1},
         {"CommandType", "RF_COMMAND_APPEND_CHILD", 2},
@@ -6920,6 +7182,7 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
     struct ValueType { const char* name; int size; asQWORD flags; };
     static const ValueType kValueTypes[] = {
         {"Node", (int)sizeof(RfNode), asOBJ_VALUE | asOBJ_POD | asOBJ_APP_PRIMITIVE},
+        {"Watch", (int)sizeof(RfWatch), asOBJ_VALUE | asOBJ_POD | asOBJ_APP_PRIMITIVE},
         {"Owner", (int)sizeof(RfOwner), asOBJ_VALUE | asOBJ_POD | asOBJ_APP_PRIMITIVE},
         {"Script", (int)sizeof(RfScript), asOBJ_VALUE | asOBJ_POD | asOBJ_APP_PRIMITIVE},
         {"Fetch", (int)sizeof(RfFetch), asOBJ_VALUE | asOBJ_POD | asOBJ_APP_PRIMITIVE},
@@ -6952,6 +7215,9 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"NodeCreateInfo", (int)sizeof(M_RfNodeCreateInfo), asOBJ_VALUE | asGetTypeTraits<M_RfNodeCreateInfo>()},
         {"DocumentPolicy", (int)sizeof(M_RfDocumentPolicy), asOBJ_VALUE | asGetTypeTraits<M_RfDocumentPolicy>()},
         {"DocumentInfo", (int)sizeof(M_RfDocumentInfo), asOBJ_VALUE | asGetTypeTraits<M_RfDocumentInfo>()},
+        {"SignalWrite", (int)sizeof(M_RfSignalWrite), asOBJ_VALUE | asGetTypeTraits<M_RfSignalWrite>()},
+        {"WatchInfo", (int)sizeof(M_RfWatchInfo), asOBJ_VALUE | asGetTypeTraits<M_RfWatchInfo>()},
+        {"SignalChange", (int)sizeof(M_RfSignalChange), asOBJ_VALUE | asGetTypeTraits<M_RfSignalChange>()},
         {"NodeBox", (int)sizeof(M_RfNodeBox), asOBJ_VALUE | asOBJ_POD | asGetTypeTraits<M_RfNodeBox>()},
         {"EventInfo", (int)sizeof(M_RfEventInfo), asOBJ_VALUE | asGetTypeTraits<M_RfEventInfo>()},
         {"DestroyedNode", (int)sizeof(M_RfDestroyedNode), asOBJ_VALUE | asOBJ_POD | asGetTypeTraits<M_RfDestroyedNode>()},
@@ -7004,11 +7270,16 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"StoreQueryState", (int)sizeof(M_RfStoreQueryState), asOBJ_VALUE | asOBJ_POD | asGetTypeTraits<M_RfStoreQueryState>()},
         {"StoreChange", (int)sizeof(M_RfStoreChange), asOBJ_VALUE | asGetTypeTraits<M_RfStoreChange>()},
         {"StoreViewInfo", (int)sizeof(M_RfStoreViewInfo), asOBJ_VALUE | asGetTypeTraits<M_RfStoreViewInfo>()},
+        {"IntSignal", (int)sizeof(ScriptSignal), asOBJ_VALUE | asGetTypeTraits<ScriptSignal>()},
+        {"FloatSignal", (int)sizeof(ScriptSignal), asOBJ_VALUE | asGetTypeTraits<ScriptSignal>()},
+        {"BoolSignal", (int)sizeof(ScriptSignal), asOBJ_VALUE | asGetTypeTraits<ScriptSignal>()},
+        {"StringSignal", (int)sizeof(ScriptSignal), asOBJ_VALUE | asGetTypeTraits<ScriptSignal>()},
     };
     for (const ValueType& t : kValueTypes)
         if ((r = e->RegisterObjectType(t.name, t.size, t.flags)) < 0) return bad(r, t.name);
     if ((r = e->RegisterInterface("NativeWidget")) < 0) return bad(r, "NativeWidget");
     static const char* const kFuncdefs[] = {
+        "void WatchFn(const SignalChange &in change)",
         "void NodesDestroyedFn(const array<DestroyedNode>@ nodes)",
         "Result UndoFn(bool redo)",
         "void FetchFn(Fetch fetch, const FetchEvent &in event)",
@@ -7020,6 +7291,8 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
     static const Behaviour kBehaviours[] = {
         {"Node", asBEHAVE_CONSTRUCT, "void f()", u64Ctor<RfNode>},
         {"Node", asBEHAVE_CONSTRUCT, "void f(uint64 id) explicit", u64CtorValue<RfNode>},
+        {"Watch", asBEHAVE_CONSTRUCT, "void f()", u64Ctor<RfWatch>},
+        {"Watch", asBEHAVE_CONSTRUCT, "void f(uint64 id) explicit", u64CtorValue<RfWatch>},
         {"Owner", asBEHAVE_CONSTRUCT, "void f()", u64Ctor<RfOwner>},
         {"Owner", asBEHAVE_CONSTRUCT, "void f(uint64 id) explicit", u64CtorValue<RfOwner>},
         {"Script", asBEHAVE_CONSTRUCT, "void f()", u64Ctor<RfScript>},
@@ -7092,6 +7365,15 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"DocumentInfo", asBEHAVE_CONSTRUCT, "void f()", ctor_RfDocumentInfo},
         {"DocumentInfo", asBEHAVE_CONSTRUCT, "void f(const DocumentInfo &in other)", valueCopy<M_RfDocumentInfo>},
         {"DocumentInfo", asBEHAVE_DESTRUCT, "void f()", valueDtor<M_RfDocumentInfo>},
+        {"SignalWrite", asBEHAVE_CONSTRUCT, "void f()", ctor_RfSignalWrite},
+        {"SignalWrite", asBEHAVE_CONSTRUCT, "void f(const SignalWrite &in other)", valueCopy<M_RfSignalWrite>},
+        {"SignalWrite", asBEHAVE_DESTRUCT, "void f()", valueDtor<M_RfSignalWrite>},
+        {"WatchInfo", asBEHAVE_CONSTRUCT, "void f()", valueCtor<M_RfWatchInfo>},
+        {"WatchInfo", asBEHAVE_CONSTRUCT, "void f(const WatchInfo &in other)", valueCopy<M_RfWatchInfo>},
+        {"WatchInfo", asBEHAVE_DESTRUCT, "void f()", valueDtor<M_RfWatchInfo>},
+        {"SignalChange", asBEHAVE_CONSTRUCT, "void f()", valueCtor<M_RfSignalChange>},
+        {"SignalChange", asBEHAVE_CONSTRUCT, "void f(const SignalChange &in other)", valueCopy<M_RfSignalChange>},
+        {"SignalChange", asBEHAVE_DESTRUCT, "void f()", valueDtor<M_RfSignalChange>},
         {"NodeBox", asBEHAVE_CONSTRUCT, "void f()", valueCtor<M_RfNodeBox>},
         {"EventInfo", asBEHAVE_CONSTRUCT, "void f()", valueCtor<M_RfEventInfo>},
         {"EventInfo", asBEHAVE_CONSTRUCT, "void f(const EventInfo &in other)", valueCopy<M_RfEventInfo>},
@@ -7221,12 +7503,29 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"StoreViewInfo", asBEHAVE_CONSTRUCT, "void f()", valueCtor<M_RfStoreViewInfo>},
         {"StoreViewInfo", asBEHAVE_CONSTRUCT, "void f(const StoreViewInfo &in other)", valueCopy<M_RfStoreViewInfo>},
         {"StoreViewInfo", asBEHAVE_DESTRUCT, "void f()", valueDtor<M_RfStoreViewInfo>},
+        {"IntSignal", asBEHAVE_CONSTRUCT, "void f()", valueCtor<ScriptSignal>},
+        {"IntSignal", asBEHAVE_CONSTRUCT, "void f(Context@ ui, const string &in path, int64 initial = 0)", signalNewInt},
+        {"IntSignal", asBEHAVE_CONSTRUCT, "void f(const IntSignal &in other)", valueCopy<ScriptSignal>},
+        {"IntSignal", asBEHAVE_DESTRUCT, "void f()", valueDtor<ScriptSignal>},
+        {"FloatSignal", asBEHAVE_CONSTRUCT, "void f()", valueCtor<ScriptSignal>},
+        {"FloatSignal", asBEHAVE_CONSTRUCT, "void f(Context@ ui, const string &in path, double initial = 0)", signalNewFloat},
+        {"FloatSignal", asBEHAVE_CONSTRUCT, "void f(const FloatSignal &in other)", valueCopy<ScriptSignal>},
+        {"FloatSignal", asBEHAVE_DESTRUCT, "void f()", valueDtor<ScriptSignal>},
+        {"BoolSignal", asBEHAVE_CONSTRUCT, "void f()", valueCtor<ScriptSignal>},
+        {"BoolSignal", asBEHAVE_CONSTRUCT, "void f(Context@ ui, const string &in path, bool initial = false)", signalNewBool},
+        {"BoolSignal", asBEHAVE_CONSTRUCT, "void f(const BoolSignal &in other)", valueCopy<ScriptSignal>},
+        {"BoolSignal", asBEHAVE_DESTRUCT, "void f()", valueDtor<ScriptSignal>},
+        {"StringSignal", asBEHAVE_CONSTRUCT, "void f()", valueCtor<ScriptSignal>},
+        {"StringSignal", asBEHAVE_CONSTRUCT, "void f(Context@ ui, const string &in path, const string &in initial = \"\")", signalNewString},
+        {"StringSignal", asBEHAVE_CONSTRUCT, "void f(const StringSignal &in other)", valueCopy<ScriptSignal>},
+        {"StringSignal", asBEHAVE_DESTRUCT, "void f()", valueDtor<ScriptSignal>},
     };
     for (const Behaviour& b : kBehaviours)
         if ((r = e->RegisterObjectBehaviour(b.type, b.beh, b.decl, asFUNCTION(b.fn), asCALL_GENERIC)) < 0) return bad(r, b.decl);
     struct Property { const char* type; const char* decl; int offset; };
     static const Property kProperties[] = {
         {"Node", "uint64 id", 0},
+        {"Watch", "uint64 id", 0},
         {"Owner", "uint64 id", 0},
         {"Script", "uint64 id", 0},
         {"Fetch", "uint64 id", 0},
@@ -7400,6 +7699,7 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"DocumentPolicy", "string elements", asOFFSET(M_RfDocumentPolicy, elements)},
         {"DocumentPolicy", "string actions", asOFFSET(M_RfDocumentPolicy, actions)},
         {"DocumentPolicy", "string dataPaths", asOFFSET(M_RfDocumentPolicy, dataPaths)},
+        {"DocumentPolicy", "string writePaths", asOFFSET(M_RfDocumentPolicy, writePaths)},
         {"DocumentPolicy", "string origins", asOFFSET(M_RfDocumentPolicy, origins)},
         {"DocumentPolicy", "string schemes", asOFFSET(M_RfDocumentPolicy, schemes)},
         {"DocumentPolicy", "string badge", asOFFSET(M_RfDocumentPolicy, badge)},
@@ -7418,6 +7718,20 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"DocumentInfo", "DocumentSourceType sourceType", asOFFSET(M_RfDocumentInfo, sourceType)},
         {"DocumentInfo", "array<uint8>@ data", asOFFSET(M_RfDocumentInfo, pData)},
         {"DocumentInfo", "string base", asOFFSET(M_RfDocumentInfo, base)},
+        {"SignalWrite", "SignalOp op", asOFFSET(M_RfSignalWrite, op)},
+        {"SignalWrite", "string path", asOFFSET(M_RfSignalWrite, path)},
+        {"SignalWrite", "Value value", asOFFSET(M_RfSignalWrite, value)},
+        {"SignalWrite", "array<Field>@ fields", asOFFSET(M_RfSignalWrite, pFields)},
+        {"SignalWrite", "array<Row>@ rows", asOFFSET(M_RfSignalWrite, pRows)},
+        {"SignalWrite", "uint index", asOFFSET(M_RfSignalWrite, index)},
+        {"SignalWrite", "uint removeCount", asOFFSET(M_RfSignalWrite, removeCount)},
+        {"SignalWrite", "uint toIndex", asOFFSET(M_RfSignalWrite, toIndex)},
+        {"WatchInfo", "WatchKind kind", asOFFSET(M_RfWatchInfo, kind)},
+        {"WatchInfo", "string text", asOFFSET(M_RfWatchInfo, text)},
+        {"SignalChange", "Watch watch", asOFFSET(M_RfSignalChange, watch)},
+        {"SignalChange", "string path", asOFFSET(M_RfSignalChange, path)},
+        {"SignalChange", "Value value", asOFFSET(M_RfSignalChange, value)},
+        {"SignalChange", "bool list", asOFFSET(M_RfSignalChange, list)},
         {"NodeBox", "Rect borderBox", asOFFSET(M_RfNodeBox, borderBox)},
         {"NodeBox", "Rect contentBox", asOFFSET(M_RfNodeBox, contentBox)},
         {"NodeBox", "Size scrollSize", asOFFSET(M_RfNodeBox, scrollSize)},
@@ -7716,6 +8030,8 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
     static const Method kMethods[] = {
         {"Node", "bool opEquals(const Node &in other) const", u64Equals<RfNode>, 0},
         {"Node", "bool isNull() const", u64IsNull<RfNode>, 0},
+        {"Watch", "bool opEquals(const Watch &in other) const", u64Equals<RfWatch>, 0},
+        {"Watch", "bool isNull() const", u64IsNull<RfWatch>, 0},
         {"Owner", "bool opEquals(const Owner &in other) const", u64Equals<RfOwner>, 0},
         {"Owner", "bool isNull() const", u64IsNull<RfOwner>, 0},
         {"Script", "bool opEquals(const Script &in other) const", u64Equals<RfScript>, 0},
@@ -7747,6 +8063,9 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"NodeCreateInfo", "NodeCreateInfo &opAssign(const NodeCreateInfo &in other)", valueAssign<M_RfNodeCreateInfo>, 0},
         {"DocumentPolicy", "DocumentPolicy &opAssign(const DocumentPolicy &in other)", valueAssign<M_RfDocumentPolicy>, 0},
         {"DocumentInfo", "DocumentInfo &opAssign(const DocumentInfo &in other)", valueAssign<M_RfDocumentInfo>, 0},
+        {"SignalWrite", "SignalWrite &opAssign(const SignalWrite &in other)", valueAssign<M_RfSignalWrite>, 0},
+        {"WatchInfo", "WatchInfo &opAssign(const WatchInfo &in other)", valueAssign<M_RfWatchInfo>, 0},
+        {"SignalChange", "SignalChange &opAssign(const SignalChange &in other)", valueAssign<M_RfSignalChange>, 0},
         {"NodeBox", "float get_toScreen(uint index) const property", fa_RfNodeBox_toScreen_get, 0},
         {"NodeBox", "void set_toScreen(uint index, float value) property", fa_RfNodeBox_toScreen_set, 0},
         {"EventInfo", "EventInfo &opAssign(const EventInfo &in other)", valueAssign<M_RfEventInfo>, 0},
@@ -7913,11 +8232,15 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"Context", "void renderNodeToTarget(const string &in name, Node node, float scale, uint clearColor)", g_rfRenderNodeToTarget, 0},
         {"Context", "void loadImage(const string &in name, const array<uint8>@+ bytes)", g_rfLoadImage, 0},
         {"Context", "void setDrawing(const string &in name, const array<DrawCommand>@+ commands)", g_rfSetDrawing, 0},
-        {"Context", "void setData(const string &in path, const Value &in value)", g_rfSetData, 0},
-        {"Context", "void setList(const string &in path, const array<Row>@+ rows)", g_rfSetList, 0},
+        {"Context", "void writeSignals(const array<SignalWrite>@+ writes)", g_rfWriteSignals, 0},
+        {"Context", "bool getSignal(const string &in path, Value &out value)", g_rfGetSignal, 0},
+        {"Context", "void bindProperty(Node node, Atom property_, const string &in binding)", g_rfBindProperty, 0},
+        {"Context", "void bindProperty(Node node, const string &in property_, const string &in binding)", g_rfBindProperty_1, 0},
+        {"Context", "Watch createWatch(const WatchInfo &in info, WatchFn@+ callback)", g_rfCreateWatch, 0},
+        {"Context", "void destroyWatch(Watch watch)", g_rfDestroyWatch, 0},
+        {"Context", "bool nextSignalChange(SignalChange &out change)", g_rfNextSignalChange, 0},
+        {"Context", "string dumpSignals()", g_rfDumpSignals, 0},
         {"Context", "void setPropertySchema(const string &in name, const array<PropertyField>@+ fields)", g_rfSetPropertySchema, 0},
-        {"Context", "void bind(Node node, Atom property_, const string &in path)", g_rfBind, 0},
-        {"Context", "void bind(Node node, const string &in property_, const string &in path)", g_rfBind_1, 0},
         {"Context", "void input(const InputEvent &in event)", g_rfInput, 0},
         {"Context", "void scrollTo(Node node, const ScrollToInfo &in info)", g_rfScrollTo, 0},
         {"Context", "void scrollIntoView(Node node, ScrollAlign block, ScrollAlign inlineAlign, ScrollBehavior behavior)", g_rfScrollIntoView, 0},
@@ -8099,6 +8422,29 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"StoreQuery", "array<StoreChange>@ enumerateStoreChanges()", g_rfEnumerateStoreChanges, RF_FEATURE_STORE_BIT},
         {"Context", "void bindStoreQuery(StoreQuery@ query, const StoreViewInfo &in info)", g_rfBindStoreQuery, RF_FEATURE_STORE_BIT},
         {"Context", "TypeId registerWidget(const TypeCreateInfo &in info, const string &in className)", g_registerWidget, 0},
+        {"Context", "void setSignal(const string &in path, const Value &in value)", g_setSignal, 0},
+        {"Context", "Value signal(const string &in path)", g_signal, 0},
+        {"Context", "void setComputed(const string &in path, const string &in expression)", g_setComputed, 0},
+        {"IntSignal", "IntSignal &opAssign(const IntSignal &in other)", valueAssign<ScriptSignal>, 0},
+        {"IntSignal", "int64 get() const", signalGetInt, 0},
+        {"IntSignal", "void set(int64 value)", signalSetInt, 0},
+        {"IntSignal", "IntSignal &opAssign(int64 value)", signalAssignInt, 0},
+        {"IntSignal", "string path() const", signalPath, 0},
+        {"FloatSignal", "FloatSignal &opAssign(const FloatSignal &in other)", valueAssign<ScriptSignal>, 0},
+        {"FloatSignal", "double get() const", signalGetFloat, 0},
+        {"FloatSignal", "void set(double value)", signalSetFloat, 0},
+        {"FloatSignal", "FloatSignal &opAssign(double value)", signalAssignFloat, 0},
+        {"FloatSignal", "string path() const", signalPath, 0},
+        {"BoolSignal", "BoolSignal &opAssign(const BoolSignal &in other)", valueAssign<ScriptSignal>, 0},
+        {"BoolSignal", "bool get() const", signalGetBool, 0},
+        {"BoolSignal", "void set(bool value)", signalSetBool, 0},
+        {"BoolSignal", "BoolSignal &opAssign(bool value)", signalAssignBool, 0},
+        {"BoolSignal", "string path() const", signalPath, 0},
+        {"StringSignal", "StringSignal &opAssign(const StringSignal &in other)", valueAssign<ScriptSignal>, 0},
+        {"StringSignal", "string get() const", signalGetString, 0},
+        {"StringSignal", "void set(const string &in value)", signalSetString, 0},
+        {"StringSignal", "StringSignal &opAssign(const string &in value)", signalAssignString, 0},
+        {"StringSignal", "string path() const", signalPath, 0},
     };
     for (const Method& m : kMethods) {
         // a function of a part the library leaves out (RF_ERROR_FEATURE_NOT_PRESENT) is not registered
@@ -8307,6 +8653,27 @@ int setArg(asIScriptContext* context, asUINT arg, const RfDocumentInfo & value, 
     M_RfDocumentInfo* m = new M_RfDocumentInfo();
     fromC(value, *m);
     holder.keep(m, [](void* p) { delete static_cast<M_RfDocumentInfo*>(p); });
+    return context->SetArgAddress(arg, m);
+}
+
+int setArg(asIScriptContext* context, asUINT arg, const RfSignalWrite & value, Holder& holder) {
+    M_RfSignalWrite* m = new M_RfSignalWrite();
+    fromC(value, *m);
+    holder.keep(m, [](void* p) { delete static_cast<M_RfSignalWrite*>(p); });
+    return context->SetArgAddress(arg, m);
+}
+
+int setArg(asIScriptContext* context, asUINT arg, const RfWatchInfo & value, Holder& holder) {
+    M_RfWatchInfo* m = new M_RfWatchInfo();
+    fromC(value, *m);
+    holder.keep(m, [](void* p) { delete static_cast<M_RfWatchInfo*>(p); });
+    return context->SetArgAddress(arg, m);
+}
+
+int setArg(asIScriptContext* context, asUINT arg, const RfSignalChange & value, Holder& holder) {
+    M_RfSignalChange* m = new M_RfSignalChange();
+    fromC(value, *m);
+    holder.keep(m, [](void* p) { delete static_cast<M_RfSignalChange*>(p); });
     return context->SetArgAddress(arg, m);
 }
 

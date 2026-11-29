@@ -436,7 +436,12 @@ fn wrap(m: &Model, f: &Func, skip_first: bool) -> Option<Vec<Arg>> {
                 names.join(", ")
             ));
             a.pass = vec![format!("{local}box == nil ? nil : {local}c"), format!("{local}box.map {{ Unmanaged.passUnretained($0).toOpaque() }}")];
-            a.post.push(format!("callbacks[\"{}\"] = {local}box", f.name));
+            // a function that makes a thing (an out handle with destroy=)
+            // keeps one closure per thing; any other keeps one
+            match f.params.iter().find(|p| p.dir == Dir::Out && p.destroy.is_some() && m.receiver(f).is_some()) {
+                Some(made) => a.post.push(format!("callbacks[\"{}#\\({}_)\"] = {local}box", f.name, made.name)),
+                None => a.post.push(format!("callbacks[\"{}\"] = {local}box", f.name)),
+            }
             args.push(a);
             i += 2;
             continue;
@@ -771,6 +776,10 @@ pub fn binding(spec: &Spec) -> String {
         o.push_str("}\n\n");
     }
 
+    // a property wrapper and a model class for signals (plain Swift, kept in its own file)
+    if spec.funcs().any(|f| f.name == "rfWriteSignals") && spec.funcs().any(|f| f.name == "rfCreateWatch") {
+        o.push_str(include_str!("signals.swift"));
+    }
     o.push_str("/// The functions that take no handle.\nextension RenderFi {\n");
     for f in spec.funcs() {
         if m.receiver(f).is_none() && f.name != "rfCreateContext" {

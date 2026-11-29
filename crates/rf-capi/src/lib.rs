@@ -44,6 +44,7 @@ mod owner;
 mod reads;
 mod scene;
 mod schema;
+mod signals;
 mod script;
 #[cfg(feature = "store")]
 mod store;
@@ -52,7 +53,7 @@ mod undo;
 mod panic_tests;
 
 use generated::*;
-use renderfi::{Action, Atom, Row, Error, Input, Key, Kind, Length, Modifiers, NodeId, Op, PointerButton, Remote, TypeId, Ui, Value};
+use renderfi::{Action, Atom, Error, Input, Key, Kind, Length, Modifiers, NodeId, Op, PointerButton, Remote, TypeId, Ui, Value};
 use renderfi::{ScrollAlign, ScrollBehavior, ScrollIntoView, ScrollOptions, ScrollPhase, ScrollSource};
 use std::collections::VecDeque;
 use renderfi::LengthUnit;
@@ -139,6 +140,11 @@ struct CContext {
     actions: UnsafeCell<(VecDeque<Action>, Vec<Action>)>,
     /// Owner thread only: the text returned by the last dump call.
     dump: UnsafeCell<String>,
+    /// Writes of signals from other threads (signals.rs).
+    signal_sender: renderfi::SignalSender,
+    /// Owner thread only: the change returned by the last rfNextSignalChange
+    /// (it keeps the strings alive).
+    signal_change: UnsafeCell<Option<renderfi::SignalChange>>,
     /// Owner thread only: the MIME type returned by the last rfAcceptDrop.
     drop_accept: UnsafeCell<String>,
     /// Owner thread only: the text returned by the last rfGetText or rfGetTextContent.
@@ -704,6 +710,7 @@ pub unsafe extern "C" fn rfCreateContext(pCreateInfo: *const RfContextCreateInfo
         }
         ui.context_mut().track_destroyed(true); // for the destroy callback (lifecycle.rs)
         let remote = ui.remote();
+        let signal_sender = ui.signal_sender();
         let c = Box::new(CContext {
             magic: MAGIC,
             owner: std::thread::current().id(),
@@ -712,6 +719,8 @@ pub unsafe extern "C" fn rfCreateContext(pCreateInfo: *const RfContextCreateInfo
             types: Default::default(),
             actions: UnsafeCell::new((VecDeque::new(), Vec::new())),
             dump: UnsafeCell::new(String::new()),
+            signal_sender,
+            signal_change: UnsafeCell::new(None),
             drop_accept: UnsafeCell::new(String::new()),
             text: UnsafeCell::new(String::new()),
             image: UnsafeCell::new(Vec::new()),
@@ -1173,6 +1182,9 @@ pub unsafe extern "C" fn rfUpdate(context: RfContext, width: f32, height: f32) -
         if !(width.is_finite() && height.is_finite() && width >= 0.0 && height >= 0.0) {
             return RF_ERROR_INVALID_ARGUMENT;
         }
+        if !c.ui_now.get().is_null() {
+            return fail(RF_ERROR_BUSY, "rfUpdate was called from inside a callback of the update (a watch, a script host): the update that runs applies the changes");
+        }
         let ui = unsafe { c.ui() };
         before_update(c, ui);
         ui.update(width, height);
@@ -1372,6 +1384,7 @@ unsafe fn document_policy(p: *const RfDocumentPolicy) -> Result<renderfi::Docume
     let list = |p: *const c_char, n: usize| unsafe { str_arg(p, n) }.map(|s| s.split_whitespace().map(str::to_string).collect::<Vec<_>>()).ok_or("rfLoadDocument: a list of RfDocumentPolicy is not UTF-8");
     policy.elements = list(c.elements, c.elementsLength)?;
     policy.data = list(c.dataPaths, c.dataPathsLength)?;
+    policy.write = list(c.writePaths, c.writePathsLength)?;
     policy.capabilities = list(c.capabilities, c.capabilitiesLength)?;
     policy.scripts = list(c.scripts, c.scriptsLength)?.iter().map(|s| s.to_ascii_lowercase()).collect();
     for item in list(c.actions, c.actionsLength)? {
@@ -1902,67 +1915,6 @@ unsafe fn drawing_from_c(pCommands: *const RfDrawCommand, commandCount: usize) -
     Some(Drawing::from_commands(out))
 }
 
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn rfSetData(context: RfContext, path: *const c_char, pathLength: usize, pValue: *const RfValue) -> RfResult {
-    guard(|| {
-        let (_, ui) = match unsafe { owner_ui(context) } {
-            Ok(v) => v,
-            Err(r) => return r,
-        };
-        let (Some(p), false) = (unsafe { str_arg(path, pathLength) }, pValue.is_null()) else { return RF_ERROR_INVALID_ARGUMENT };
-        let Some(v) = value_from_c(unsafe { &*pValue }) else { return crate::bad_value("pValue") };
-        ui.set_data(p, v);
-        RF_SUCCESS
-    })
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn rfSetList(context: RfContext, path: *const c_char, pathLength: usize, pRows: *const RfRow, rowCount: u32) -> RfResult {
-    guard(|| {
-        let (_, ui) = match unsafe { owner_ui(context) } {
-            Ok(v) => v,
-            Err(r) => return r,
-        };
-        let Some(p) = (unsafe { str_arg(path, pathLength) }) else { return crate::bad_text("path") };
-        if pRows.is_null() && rowCount > 0 {
-            return RF_ERROR_INVALID_ARGUMENT;
-        }
-        let rows_c = if rowCount == 0 { &[][..] } else { unsafe { std::slice::from_raw_parts(pRows, rowCount as usize) } };
-        let mut rows = Vec::with_capacity(rows_c.len());
-        for r in rows_c {
-            let Some(key) = (unsafe { str_arg(r.key, r.keyLength) }) else { return RF_ERROR_INVALID_ARGUMENT };
-            if r.pFields.is_null() && r.fieldCount > 0 {
-                return RF_ERROR_INVALID_ARGUMENT;
-            }
-            let fields = if r.fieldCount == 0 { &[][..] } else { unsafe { std::slice::from_raw_parts(r.pFields, r.fieldCount as usize) } };
-            let mut row = Row::new(key);
-            for f in fields {
-                let (Some(name), Some(v)) = (unsafe { str_arg(f.name, f.nameLength) }, value_from_c(&f.value)) else { return RF_ERROR_INVALID_ARGUMENT };
-                row = row.with(name, v);
-            }
-            rows.push(row);
-        }
-        ui.set_list(p, rows);
-        RF_SUCCESS
-    })
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn rfBind(context: RfContext, node: RfNode, property: RfAtom, path: *const c_char, pathLength: usize) -> RfResult {
-    guard(|| {
-        let (c, ui) = match unsafe { owner_ui(context) } {
-            Ok(v) => v,
-            Err(r) => return r,
-        };
-        let Some(p) = (unsafe { str_arg(path, pathLength) }) else { return crate::bad_text("path") };
-        let Some(prop) = c.remote.atom_name(Atom(property)) else { return RF_ERROR_UNKNOWN_PROPERTY };
-        match ui.bind(NodeId(node), &prop, p) {
-            Ok(()) => RF_SUCCESS,
-            Err(e) => fail(err(&e), e.to_string()),
-        }
-    })
-}
-
 fn input_from_c(e: &RfInputEvent) -> Option<Input> {
     let mods = Modifiers {
         shift: e.modifiers & RF_MODIFIER_SHIFT_BIT != 0,
@@ -2104,6 +2056,13 @@ unsafe fn dump(context: RfContext, pText: *mut *const c_char, pLength: *mut usiz
             *pLength = text.len();
         }
         RF_SUCCESS
+    })
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfDumpSignals(context: RfContext, pText: *mut *const c_char, pLength: *mut usize) -> RfResult {
+    guard(|| {
+        unsafe { dump(context, pText, pLength, Ui::dump_signals) }
     })
 }
 
@@ -2591,6 +2550,7 @@ pub use native::*;
 pub use reads::*;
 pub use app::*;
 pub use schema::*;
+pub use signals::*;
 #[cfg(feature = "widgets")]
 pub use dock::*;
 #[cfg(feature = "widgets")]

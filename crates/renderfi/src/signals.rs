@@ -83,6 +83,8 @@ pub(crate) struct Sig {
     dirty: bool,
     /// The plain property readers have the value already (`Ui::set_data_now`).
     applied: bool,
+    /// A computed signal reads this one.
+    feeds: bool,
     /// The flush round that put it on the work list, and the one that
     /// told its readers (`Signals::epoch`).
     mark: u32,
@@ -282,6 +284,8 @@ pub(crate) struct Signals {
     warnings: RefCell<Vec<String>>,
     /// The owner that new watches get (`Ui::set_watch_owner`).
     owner: u64,
+    /// Why the last `Ui::bind` with an expression failed.
+    binding_error: Option<String>,
 }
 
 /// The built-in signals that the core writes.
@@ -310,7 +314,7 @@ impl Signals {
         if let Some(&s) = self.ids.get(path) {
             return s;
         }
-        let sig = Sig { path: path.into(), value: Value::Null, deps: Vec::new(), dead: 0, generation: 0, dirty: false, applied: false, mark: 0, done: 0, owner: NO_SIG, computed: None, list: None };
+        let sig = Sig { path: path.into(), value: Value::Null, deps: Vec::new(), dead: 0, generation: 0, dirty: false, applied: false, feeds: false, mark: 0, done: 0, owner: NO_SIG, computed: None, list: None };
         let s = match self.free.pop() {
             Some(s) => {
                 let generation = self.sigs[s as usize].generation;
@@ -390,12 +394,40 @@ impl Signals {
         true
     }
 
-    /// Put a signal on the dirty list (once).
+    /// Put a signal on the dirty list (once). The computed signals that
+    /// read it become stale now, so a read before the flush is true.
     pub(crate) fn touch(&mut self, s: Sid) {
         let sig = &mut self.sigs[s as usize];
         if !sig.dirty {
             sig.dirty = true;
             self.dirty.push(s);
+        }
+        let (feeds, owner) = (sig.feeds, sig.owner);
+        // (a field of a row: what reads the rows of its list is stale too)
+        let owner_feeds = owner != NO_SIG && self.sigs.get(owner as usize).is_some_and(|o| o.feeds);
+        if feeds || owner_feeds {
+            self.make_stale(s, owner_feeds.then_some(owner));
+        }
+    }
+
+    /// Empty the caches of the computed signals that read `s` (and
+    /// `also`), and of those that read them. Each goes onto the dirty
+    /// list, so its readers follow at the flush. One whose cache is
+    /// empty already told its readers: the walk stops there.
+    fn make_stale(&mut self, s: Sid, also: Option<Sid>) {
+        let mut stack: Vec<Sid> = std::iter::once(s).chain(also).collect();
+        while let Some(x) = stack.pop() {
+            for k in 0..self.sigs[x as usize].deps.len() {
+                let Dep::Computed(c) = self.sigs[x as usize].deps[k] else { continue };
+                let cs = &mut self.sigs[c as usize];
+                if cs.computed.as_mut().is_some_and(|x| x.cache.take().is_some()) {
+                    if !cs.dirty {
+                        cs.dirty = true;
+                        self.dirty.push(c);
+                    }
+                    stack.push(c);
+                }
+            }
         }
     }
 
@@ -409,7 +441,9 @@ impl Signals {
     }
 
     fn add_dep(&mut self, s: Sid, dep: Dep) {
-        self.sigs[s as usize].deps.push(dep);
+        let sig = &mut self.sigs[s as usize];
+        sig.feeds |= matches!(dep, Dep::Computed(_));
+        sig.deps.push(dep);
     }
 
     fn remove_dep(&mut self, s: Sid, dep: Dep) {
@@ -805,8 +839,8 @@ impl Ui {
             let expr = match self.signals.exprs.get(text, Form::Value) {
                 Ok(e) => e,
                 Err(e) => {
-                    self.signals.warnings.borrow_mut().push(format!("{prop}={{{text}}}: {e}"));
-                    return Err(Error::InvalidArgument("the binding is not an expression (see the warning for the place)"));
+                    self.signals.binding_error = Some(format!("{prop}={{{text}}}: {e}"));
+                    return Err(Error::InvalidArgument("the binding is not an expression (Ui::take_binding_error says where it goes wrong)"));
                 }
             };
             let target = if prop == "style" { Target::Style(node) } else { Target::Var(node, atom) };
@@ -825,11 +859,22 @@ impl Ui {
         let expr = match self.signals.exprs.get(text, Form::Value) {
             Ok(e) => e,
             Err(e) => {
-                self.signals.warnings.borrow_mut().push(format!("{prop}={{{text}}}: {e}"));
-                return Err(Error::InvalidArgument("the binding is not an expression (see the warning for the place)"));
+                self.signals.binding_error = Some(format!("{prop}={{{text}}}: {e}"));
+                return Err(Error::InvalidArgument("the binding is not an expression (Ui::take_binding_error says where it goes wrong)"));
             }
         };
         self.bind_expr(node, atom, expr, host).map_err(|_| Error::InvalidArgument("item.* only works inside <repeat>"))
+    }
+
+    /// Why the last [`Ui::bind`] failed, when its text was an expression
+    /// that does not parse: the text, the reason and the place.
+    pub fn take_binding_error(&mut self) -> Option<String> {
+        self.signals.binding_error.take()
+    }
+
+    /// Is `path` a list signal (`Ui::set_list`)?
+    pub fn is_list(&self, path: &str) -> bool {
+        self.signals.list(path).is_some()
     }
 
     /// The signal a name of markup stands for: `item.x` is the row being
@@ -1128,14 +1173,8 @@ impl Ui {
                             binds.push(b);
                         }
                     }
-                    Dep::Computed(c) => {
-                        let cs = &mut self.signals.sigs[c as usize];
-                        // (a stale one told its readers when it became stale)
-                        if cs.mark != epoch && cs.done != epoch && cs.computed.as_mut().is_some_and(|x| x.cache.take().is_some()) {
-                            cs.mark = epoch;
-                            work.push(c);
-                        }
-                    }
+                    // (it became stale at the write, and is on the list itself)
+                    Dep::Computed(_) => {}
                     Dep::Watch(w) => watches.push((w, s)),
                 }
             }
@@ -1426,6 +1465,34 @@ impl Ui {
         }
     }
 
+    /// Apply writes as one step: every write is checked first (the path
+    /// is a signal path and can be written, an expression parses), and
+    /// only then are they applied, in order. Err: the first problem, and
+    /// nothing was written.
+    pub fn write_signals(&mut self, ops: Vec<SignalOp>) -> Result<(), String> {
+        for op in &ops {
+            let path = match op {
+                SignalOp::Set(p, _) | SignalOp::SetList(p, _) | SignalOp::Computed(p, _) => p,
+                SignalOp::SpliceList { path, .. } | SignalOp::MoveRow { path, .. } | SignalOp::PatchRow { path, .. } => path,
+            };
+            match op {
+                SignalOp::Computed(_, e) => {
+                    if !valid_path(path) || path.starts_with("env.") {
+                        return Err(format!("'{path}' cannot be a computed signal: use dotted names like cart.total"));
+                    }
+                    self.signals.exprs.get(e, Form::Value).map_err(|err| format!("computed signal '{path}': {{{e}}}: {err}"))?;
+                }
+                _ => {
+                    self.writable(path)?;
+                }
+            }
+        }
+        for op in ops {
+            self.apply_signal_op(op);
+        }
+        Ok(())
+    }
+
     /// Apply one write.
     pub fn apply_signal_op(&mut self, op: SignalOp) {
         match op {
@@ -1518,16 +1585,17 @@ impl Ui {
         Ok(WatchId(id as u64))
     }
 
-    /// End a watch.
-    pub fn unwatch(&mut self, watch: WatchId) {
-        let Some(slot) = self.signals.watches.iter().position(|w| w.as_ref().is_some_and(|w| w.id as u64 == watch.0)) else { return };
-        let Some(w) = self.signals.watches[slot].take() else { return };
+    /// End a watch. False: there is no such watch.
+    pub fn unwatch(&mut self, watch: WatchId) -> bool {
+        let Some(slot) = self.signals.watches.iter().position(|w| w.as_ref().is_some_and(|w| w.id as u64 == watch.0)) else { return false };
+        let Some(w) = self.signals.watches[slot].take() else { return false };
         match w.what {
             Watch::Path(_) => self.signals.remove_dep(w.sig, Dep::Watch(w.id)),
             Watch::Prefix(_) => self.signals.prefix_watches -= 1,
             Watch::Expr(_) => self.signals.drop_binding(w.binding),
         }
         self.signals.changes.retain(|c| c.watch != watch);
+        true
     }
 
     /// New watches belong to `owner` from now on (0: to nobody). A host

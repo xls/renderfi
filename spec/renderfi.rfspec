@@ -175,6 +175,9 @@ enum RfStructureType int32_t "Identifies extensible structs (sType)."
   RF_STRUCTURE_TYPE_NODE_GRAPH_VIEW_INFO 56 ""
   RF_STRUCTURE_TYPE_NODE_GRAPH_VIEW 57 ""
   RF_STRUCTURE_TYPE_NODE_GRAPH_POINT_INFO 58 ""
+  RF_STRUCTURE_TYPE_SIGNAL_WRITE 59 ""
+  RF_STRUCTURE_TYPE_WATCH_INFO 60 ""
+  RF_STRUCTURE_TYPE_SIGNAL_CHANGE 61 ""
 end
 
 enum RfInputType int32_t "Kind of an RfInputEvent."
@@ -1393,8 +1396,10 @@ struct RfDocumentPolicy stype=RF_STRUCTURE_TYPE_DOCUMENT_POLICY "What a document
   size_t elementsLength ""
   const char* actions "Action names that reach the app: 'name' (no payload), 'name:text' (text of at most 4096 bytes), 'name:number', 'name:any'. A name may end in * (every name with that start). All other actions are dropped and reported as warnings."
   size_t actionsLength ""
-  const char* dataPaths "Data paths the document may bind to (a path or a prefix up to a dot)."
+  const char* dataPaths "Signal paths the document may read in bindings (a path or a prefix up to a dot)."
   size_t dataPathsLength ""
+  const char* writePaths "Signal paths the document may write, with {bind path} and with handlers like on-click={open = !open} (a path or a prefix up to a dot). Empty: it writes nothing."
+  size_t writePathsLength ""
   const char* origins "Origin policy: other origins that may be loaded from, like 'https://cdn.example.com'."
   size_t originsLength ""
   const char* schemes "Origin policy: URL schemes that load (empty: https)."
@@ -1578,19 +1583,116 @@ fn rfSetDrawing -> RfResult thread=owner "Set or replace the drawing shown by <c
   in size_t commandCount ""
 end
 
-fn rfSetData -> RfResult thread=owner "Set a data value; every property bound to the path ({path} in markup) updates."
-  in RfContext context ""
-  in const char* path len=pathLength ""
-  in size_t pathLength ""
-  in const RfValue* pValue ""
+# ---- signals: the state of the UI by name -----------------------------------
+#
+# A signal is a named value in the context: 'count', 'user.name', 'todos'.
+# Markup reads signals in braces ({user.name}, {count * 2}); code writes them
+# with rfWriteSignals. A write goes to the readers of the signal at the next
+# rfUpdate and to nothing else. A value that follows from other values is a
+# computed signal (RF_SIGNAL_OP_DEFINE_COMPUTED) or an expression in markup:
+# it finds what it reads by itself. A watch runs code when a signal changed,
+# for work outside the UI (save a file, send a request).
+
+enum RfSignalOp int32_t "What one RfSignalWrite does."
+  RF_SIGNAL_OP_SET 0 "Set the signal at path to value. A value of RF_VALUE_TYPE_NULL takes the value away."
+  RF_SIGNAL_OP_SET_RECORD 1 "Set the fields pFields below path ('user' and the field 'name' is 'user.name'). Other fields stay."
+  RF_SIGNAL_OP_SET_LIST 2 "Replace the list at path with pRows, matched by key: a row that stays keeps its nodes. The fields of a row are the signals '<path>.<key>.<field>'."
+  RF_SIGNAL_OP_SPLICE_LIST 3 "In the list at path, at index: take out removeCount rows and put in pRows."
+  RF_SIGNAL_OP_MOVE_ROW 4 "Move the row at index of the list at path to toIndex (counted after the row was taken out)."
+  RF_SIGNAL_OP_PATCH_ROW 5 "Set the fields pFields of the row of the list at path whose key is value (a string). Other fields and rows stay."
+  RF_SIGNAL_OP_DEFINE_COMPUTED 6 "Make path a computed signal: value is its expression as text ('cart.price * cart.qty'). It is computed when it is read and stale, never else."
 end
 
-fn rfSetList -> RfResult thread=owner "Replace a data list; every <repeat each={path}> updates by key (kept rows keep their nodes)."
+struct RfSignalWrite stype=RF_STRUCTURE_TYPE_SIGNAL_WRITE "One write of rfWriteSignals. Zero it, set sType, op and path, then what the op needs."
+  RfStructureType sType ""
+  const void* pNext ""
+  RfSignalOp op ""
+  const char* path "The path of the signal: dotted names. The state of a component instance is '#<node id in hex>.<name>'."
+  size_t pathLength ""
+  RfValue value "SET: the value. PATCH_ROW: the key of the row. DEFINE_COMPUTED: the expression."
+  const RfField* pFields len=fieldCount nullable "SET_RECORD, PATCH_ROW: the fields."
+  uint32_t fieldCount ""
+  const RfRow* pRows len=rowCount nullable "SET_LIST, SPLICE_LIST: the rows."
+  uint32_t rowCount ""
+  uint32_t index "SPLICE_LIST, MOVE_ROW: the place in the list."
+  uint32_t removeCount "SPLICE_LIST: rows to take out."
+  uint32_t toIndex "MOVE_ROW: the new place."
+end
+
+fn rfWriteSignals -> RfResult thread=any "Apply writes of signals as one step, in order. The readers of the signals (bound properties, expressions, repeats, watches) follow at the next rfUpdate; a value that a bound property cannot take is a warning there. On the owner thread the values are stored at once. From another thread the writes are queued (RF_QUEUED) and applied together at the next rfUpdate, so a frame never shows half of them; the app's loop is woken. RF_ERROR_INVALID_ARGUMENT for a path that is no signal path, a write to an env.* signal or to a computed signal, an expression that does not parse; rfGetLastError says which."
+  in RfContext context ""
+  in const RfSignalWrite* pWrites len=writeCount ""
+  in uint32_t writeCount ""
+end
+
+fn rfGetSignal -> RfResult thread=owner read empty "Read a signal by its path, also a computed one (it is computed now when it is stale). '<list>.length' is the number of rows of a list. RF_EMPTY: the signal has no value. A string is valid until the signal changes."
   in RfContext context ""
   in const char* path len=pathLength ""
   in size_t pathLength ""
-  in const RfRow* pRows len=rowCount optional ""
-  in uint32_t rowCount ""
+  out RfValue* pValue life=change ""
+end
+
+fn rfBindProperty -> RfResult thread=owner "Bind a property of a node to signals. binding is what markup writes between the braces of attr={...}: a path ('user.name'), an expression ('count * 2'), or 'bind path' for a two-way binding (a change of the property by the user writes the signal). The value of now is set at once. A property named '--name' is a CSS custom property of the node; 'style' takes CSS declarations."
+  in RfContext context ""
+  in RfNode node ""
+  in RfAtom property ""
+  in const char* binding len=bindingLength ""
+  in size_t bindingLength ""
+end
+
+enum RfWatchKind int32_t "What a watch looks at."
+  RF_WATCH_KIND_PATH 0 "One signal: 'cart.count'."
+  RF_WATCH_KIND_PREFIX 1 "Every signal below a path: 'form' hears 'form.name' and 'form.agree'."
+  RF_WATCH_KIND_EXPRESSION 2 "The value of an expression: 'cart.total > 100'. It is told when the value is another one."
+end
+
+struct RfWatchInfo stype=RF_STRUCTURE_TYPE_WATCH_INFO "What rfCreateWatch watches."
+  RfStructureType sType ""
+  const void* pNext ""
+  RfWatchKind kind ""
+  const char* text "The path, the prefix or the expression."
+  size_t textLength ""
+end
+
+handle RfWatch u64 own=caller destroy=rfDestroyWatch "A watch on signals (rfCreateWatch). It belongs to the owner that was current when it was made: rfDestroyOwner ends it too. 0 is no watch."
+
+struct RfSignalChange stype=RF_STRUCTURE_TYPE_SIGNAL_CHANGE "A change that a watch heard: the signal and its value now."
+  RfStructureType sType ""
+  const void* pNext ""
+  RfWatch watch "The watch that heard it."
+  const char* path "The path of the signal; for an expression watch, the expression."
+  size_t pathLength ""
+  RfValue value "The value now. RF_VALUE_TYPE_NULL for a list and for a signal with no value."
+  RfBool32 list "1: the signal is a list, and its rows changed."
+end
+
+callback RfWatchFn -> void thread=owner reenter=limited "A signal that a watch looks at changed. Called inside rfUpdate, once per frame at most for one signal, after the UI has followed the change. Owner functions work during the call, but not rfUpdate (RF_ERROR_BUSY). A write of a signal in the call shows in the same frame. Use a watch for work outside the UI; state that follows from other state is a computed signal, not a watch that copies values."
+  in void* userData "The userData given to rfCreateWatch."
+  in const RfSignalChange* pChange "Valid during the call."
+end
+
+fn rfCreateWatch -> RfResult thread=owner "Watch a signal, the signals below a prefix, or the value of an expression. With a callback, the callback is called in rfUpdate. Without one (NULL), the changes wait for rfNextSignalChange: for hosts that poll. RF_ERROR_INVALID_ARGUMENT for a text that is no path or an expression that does not parse."
+  in RfContext context ""
+  in const RfWatchInfo* pInfo ""
+  in RfWatchFn callback optional "NULL: the changes queue for rfNextSignalChange."
+  in void* userData optional "Given back to the callback."
+  out RfWatch* pWatch destroy=rfDestroyWatch ""
+end
+
+fn rfDestroyWatch -> RfResult thread=owner "End a watch. Its callback is not called again, and its queued changes are dropped. RF_ERROR_INVALID_HANDLE for a watch that is not there."
+  in RfContext context ""
+  in RfWatch watch ""
+end
+
+fn rfNextSignalChange -> RfResult thread=owner empty "Take the oldest change of the watches that have no callback, or RF_EMPTY. Its strings are valid until the next rfNextSignalChange."
+  in RfContext context ""
+  out RfSignalChange* pChange life=next ""
+end
+
+fn rfDumpSignals -> RfResult thread=owner read "The signals as text: one line per signal with its value, and under it who reads it (a property of a node, an expression, a computed signal, a watch). It shows why something did or did not update. Valid until the next dump call."
+  in RfContext context ""
+  out const char** pText len=pLength life=next ""
+  out size_t* pLength ""
 end
 
 fn rfSetPropertySchema -> RfResult thread=owner "Keep a property schema under a name: what an app object's properties are (categories with typed fields). A property grid widget shows it (<property-grid schema='name'/>) and follows when the name gets another schema. The same as Ui::set_schema in Rust."
@@ -1599,14 +1701,6 @@ fn rfSetPropertySchema -> RfResult thread=owner "Keep a property schema under a 
   in size_t nameLength ""
   in const RfPropertyField* pFields len=fieldCount optional "The fields in row order. A field with a parent comes after it."
   in uint32_t fieldCount ""
-end
-
-fn rfBind -> RfResult thread=owner "Bind a node property to a data path."
-  in RfContext context ""
-  in RfNode node ""
-  in RfAtom property ""
-  in const char* path len=pathLength ""
-  in size_t pathLength ""
 end
 
 fn rfInput -> RfResult thread=owner "Feed an input event. Actions it triggers are read with rfNextAction."
@@ -3795,7 +3889,7 @@ enum RfStoreChangeKind int32_t "One change of a live query's rows. Apply them in
 end
 
 enum RfStoreViewKind int32_t "What rfBindStoreQuery shows a query in."
-  RF_STORE_VIEW_LIST 0 "The data list path, for <repeat each={path}>: a row per record, keyed by the record key, a field per record field."
+  RF_STORE_VIEW_LIST 0 "The list signal path, for <repeat each={path}>: a row per record, keyed by the record key, a field per record field. An insert is a splice of one row, an update writes the fields that changed."
   RF_STORE_VIEW_DATA_GRID 1 "A data-grid node: a column per field of fields (needs rfEnableWidgets). An edit in a cell patches the record; a header click sorts the query."
   RF_STORE_VIEW_TREE_VIEW 2 "A tree-view node: fields is 'label' or 'label,parent' (the field with the parent's key). Needs rfEnableWidgets."
 end

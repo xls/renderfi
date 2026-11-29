@@ -106,6 +106,9 @@ int setArg(asIScriptContext* context, asUINT arg, const RfPropertyValue& value, 
 int setArg(asIScriptContext* context, asUINT arg, const RfNodeCreateInfo& value, Holder& holder);
 int setArg(asIScriptContext* context, asUINT arg, const RfDocumentPolicy& value, Holder& holder);
 int setArg(asIScriptContext* context, asUINT arg, const RfDocumentInfo& value, Holder& holder);
+int setArg(asIScriptContext* context, asUINT arg, const RfSignalWrite& value, Holder& holder);
+int setArg(asIScriptContext* context, asUINT arg, const RfWatchInfo& value, Holder& holder);
+int setArg(asIScriptContext* context, asUINT arg, const RfSignalChange& value, Holder& holder);
 int setArg(asIScriptContext* context, asUINT arg, const RfNodeBox& value, Holder& holder);
 int setArg(asIScriptContext* context, asUINT arg, const RfEventInfo& value, Holder& holder);
 int setArg(asIScriptContext* context, asUINT arg, const RfDestroyedNode& value, Holder& holder);

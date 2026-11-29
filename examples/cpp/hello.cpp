@@ -13,8 +13,7 @@ int main() {
           <input placeholder="type here" style="width: 240; height: 24; padding: 0 6; background-color: #111317"/>
         </box>)");
     ui.setRoot(root);
-    RfValue v = rf::value(std::string_view("Methods, string_view and exceptions come from the spec."));
-    ui.setData("greeting", &v);
+    rf::setSignal(ui, "greeting", "Methods, string_view and exceptions come from the spec.");
 
     for (RfTypeId t : ui.enumerateTypes()) {  // the two-call idiom became a std::vector
         std::string_view name = ui.getAtomName(ui.getTypeInfo(t).name);  // the out parameter became the return value

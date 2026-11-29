@@ -35,6 +35,8 @@ pub(crate) enum Reg {
     Target(String),
     Mesh(String),
     Timer(String),
+    /// A watch on signals (signals.rs).
+    Watch(u64),
 }
 
 struct OwnerData {
@@ -219,6 +221,9 @@ fn remove(c: &CContext, ui: &mut Ui, regs: Vec<Reg>) {
             }
             Reg::Mesh(name) => crate::scene::remove_mesh(c, &name),
             Reg::Timer(name) => p.timers.retain(|t| *t.name != *name),
+            Reg::Watch(id) => {
+                ui.unwatch(renderfi::WatchId(id));
+            }
         }
     }
     if !types.is_empty() {

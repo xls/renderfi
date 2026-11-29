@@ -149,8 +149,15 @@ fn a_computed_signal_runs_only_when_it_is_read_and_stale() {
     assert_eq!(ui.signal_stats().evaluations - before.evaluations, 1);
     // a read between a write and the flush is true
     ui.set_data("price", 10);
-    ui.flush_signals();
-    assert_eq!(ui.data("total"), Some(&Value::Int(40)));
+    assert_eq!(ui.data("total"), Some(&Value::Int(40)), "no flush is needed for a true read");
+    // also through a second computed signal, and through the rows of a list
+    ui.set_computed("double", "total * 2").unwrap();
+    ui.set_computed("open", "len(todos) - count(todos, \"done\")").unwrap();
+    ui.set_list("todos", vec![Row::new("a").with("done", false), Row::new("b").with("done", false)]);
+    assert_eq!((ui.data("double"), ui.data("open")), (Some(&Value::Int(80)), Some(&Value::Int(2))));
+    ui.set_data("qty", 1);
+    ui.set_data("todos.a.done", true);
+    assert_eq!((ui.data("double"), ui.data("open")), (Some(&Value::Int(20)), Some(&Value::Int(1))));
 }
 
 #[test]
