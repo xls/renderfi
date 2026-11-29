@@ -14,7 +14,8 @@ So the mechanism is not the language. It is a **runtime** that stores values, kn
 
 - **Signals live in the core.** Every language uses the same signals through the C API: Rust, C, C++, Python, Swift, AngelScript, and later Lua and JavaScript hosts.
 - **Markup reads them** with small, pure expressions that the core evaluates. No script runs.
-- **Code reacts to them** with watches, called once per frame after the changes.
+- **Derived values are expressions.** A value that follows from other values is written as an expression or a computed signal. The core finds what it reads, caches it, and computes it again only when it is read and stale. There are no dependency lists and nothing to wrap by hand.
+- **Code does outside work in watches**: a watch runs code when a signal changed, for work outside the UI (save a file, send a request). It is rare.
 - **Each language gets sugar** (a typed handle, a property wrapper, a descriptor), all on the same few C functions.
 
 What stays as it is: **actions**. Input goes in, named actions come out, the app decides. Signals are state; actions are events.
@@ -214,9 +215,18 @@ New: **one assignment** as a handler: `on-click={open = !open}`. It is the same 
 
 Code reaches an instance's state with `ui.state(instance, "open")` and `ui.set_state(...)` (C: the path `#<node>.open`, see part 4).
 
-## 3. Effects and subscriptions
+## 3. Watches: work outside the UI
 
-A **watch** tells code that a signal (or a prefix, or an expression) changed. It is React's `useEffect` and SwiftUI's `onChange`, for any language.
+A **watch** tells code that a signal (or a prefix, or an expression) changed, so the code can do work **outside** the UI: save a file, send a request, call a native API. Watches are rare. Most apps need a few; many need none.
+
+A watch is **not** the way to keep state in step with other state. State that follows from other state is a derived value: an expression in markup or a computed signal.
+
+```text
+wrong:  watch "cart.items"  ->  code writes "cart.total"      (a copy that can be stale, one frame late, and can loop)
+right:  computed "cart.total" = sum(cart.items, "price")      (always true, computed only when read and stale)
+```
+
+A watch never has a dependency list. A path watch names one signal; an expression watch tracks what the expression reads by itself.
 
 - A watch is called **once per frame** at most, in the flush, after all dependents are up to date and before styles and layout. It gets the path, the new value and the kind of change (set, row inserted, removed, moved, patched).
 - Inside the call, all owner-thread functions work, `rfUpdate` excepted. A write inside the call is applied in the next round of the same flush, so it shows in the same frame.
@@ -235,7 +245,8 @@ Kinds of watch:
 
 - Something happened (a click, a submit, a key, a drag): an **action**.
 - Something *is* (a text, a flag, a list, a selection): a **signal**.
-- Code that must run when state changes (save a draft, fetch on a new filter): a **watch**.
+- A value that follows from other values (a total, a label, "is the form valid"): a **derived value** (an expression or a computed), never a watch.
+- Work outside the UI that must run when state changes (save a draft, fetch on a new filter): a **watch**.
 
 ## 4. The APIs
 
@@ -412,8 +423,10 @@ For the `port-web-app` skill:
 | `useState` in one component | `state=` of a component, written by `{x = ...}` or `bind` |
 | `useState` shared by many components | a signal path (`cart.items`) |
 | `useReducer` | actions to app code, which writes signals (the reducer is code) |
-| `useMemo` | an expression in markup, or `ui.computed` |
-| `useEffect` on values | a watch |
+| `useMemo`, `useCallback` | delete it. Write the expression in markup, or a computed signal. It is cached and tracked by the core |
+| `useEffect` that sets state from other state | delete it. Make that state a derived value (an expression or a computed) |
+| `useEffect` that does I/O (fetch, save, a timer, a native API) | a watch on the signal, or the action that caused the change |
+| a dependency array (`[a, b]`) | nothing. Expressions and computeds track what they read |
 | `useEffect` on mount and unmount | `ready` of a script section, or the destroy callback |
 | `useContext` | a shared path, or a prop of kind `bind`; themes are CSS variables |
 | props | component props (signals) |
@@ -429,7 +442,7 @@ For the `port-web-app` skill:
 | `@Binding` | prop kind `bind`, `{bind path}` |
 | `@Observable` class, `@Bindable` | a `SignalModel` with `@Signal` properties |
 | `@Environment` | a shared path (for example `env.locale`), or CSS variables |
-| `.onChange(of:)` | a watch |
+| `.onChange(of:)` | a derived value when it only sets state; a watch when it does outside work |
 | `if` and `ForEach` in `body` | `<show>` and `<repeat>` |
 
 ## 8. Alternatives considered
@@ -460,6 +473,9 @@ The open questions of the first draft are decided (2026-11-29). The text above i
 
 More rules, from the same review:
 
+- **No dependency lists, anywhere.** Every derived value tracks what it reads by itself (as Solid, Svelte 5 runes and Vue computeds do). No API takes a list of dependencies.
+- **No memo concept.** A derived value is an expression or a computed signal. It is cached, and computed again only when it is read and stale. There is nothing to wrap by hand.
+- **No watch to sync state.** State that depends on other state is a derived value, never a watch that copies values. Watches are only for work outside the UI (I/O, the network, a file, a native API). The docs call them rare, and show the wrong pattern and the right one.
 - **The expression language is a strict subset of JavaScript.** Every expression that is valid here means the same in JavaScript (with the built-ins as functions). So the calls `len`, `count` and the others are functions, and there is no `bind` or other new operator inside an expression (`{bind path}` is a form of the attribute, not an expression).
 - **Tools show signals.** The tree text dump, the inspector and rf-inspect list the signals, their values and their readers (who depends on what), so a person or an agent can see why something did or did not update.
 - **One concept per need.** There is no second way to do the same thing, unless it is the web's way.
