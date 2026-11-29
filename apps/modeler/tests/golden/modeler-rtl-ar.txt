@@ -57,6 +57,7 @@ box #root [0 0 1600x1000] dir=rtl
       menu-item [1165 2 0x0] on-click="view.right" shortcut="Alt+3" text="Right" text-key="view.right" shown="يمين"
       menu-item [1165 2 0x0] on-click="view.top" shortcut="Alt+7" text="Top" text-key="view.top" shown="أعلى"
       menu-item [1165 2 0x0] on-click="view.ortho" shortcut="Alt+5" text="Perspective or Orthographic" text-key="view.ortho" shown="منظوري أو متعامد"
+      menu-item [1165 2 0x0] on-click="view.frame-all" shortcut="Home" text="Frame All" text-key="view.frame-all" shown="إظهار الكل"
       menu-item [1165 2 0x0] on-click="view.focus-selection" shortcut="F" text="Focus on the Selection" text-key="view.focus-selection" shown="إظهار التحديد"
       menu-item [1165 2 0x0] on-click="view.fly" shortcut="Shift+F" text="Fly (W A S D, Esc ends)" text-key="view.fly" shown="طيران (W A S D، Esc للإنهاء)"
       menu-separator [1165 2 0x0]
@@ -280,7 +281,7 @@ box #root [0 0 1600x1000] dir=rtl
               box [10 278 236x22] flex-grow=1
               dock-max [0 284 10x10] part="max"
             dock-panel #properties .properties [0 300 320x302] title="Properties" title-key="panel.properties"
-              property-grid #props [0 300 320x302] label-key="panel.properties" on-change="props" schema=""
+              property-grid #props [0 300 320x324] label-key="panel.properties" on-change="props" schema=""
                 prop-search [0 300 0x0] display=none part="search" placeholder="Search…" placeholder-key="property.search"
                 prop-category [6 306 308x24]
                   svg .prop-twirl [298 312 12x12] part="twirl" src="rf-down"
@@ -408,6 +409,40 @@ box #root [0 0 1600x1000] dir=rtl
                         check-box [292 596 14x14] part="box"
                           svg .check-mark [293 597 12x12] part="mark" src="rf-check"
                         check-label [255 595.5 31x15] part="label" text="Subdivision" text-key="mod.subdivision" shown="تقسيم"
+              box .prop-mat [0 624 320x177]
+                box .prop-mat-title [285 631 27x164]
+                  text [285 631 27x164] text="Material" text-key="panel.material" shown="المادة"
+                select #prop-material .prop-material [249 631 30x22] on-change="props.material" tooltip="The material of the active object" tooltip-key="tip.prop-material"
+                  select-text [270 634.5 0x15] part="text" text=""
+                  svg .select-arrow [254 636 12x12] part="arrow" src="rf-down"
+                box .prop-maps [60 631 183x164]
+                  box .prop-map [113 631 130x28]
+                    image #prop-thumb-base .prop-thumb [215 631 28x28]
+                    box .prop-map-side [113 638 98x14]
+                      text .prop-map-name [148 638 63x14] text="Base Color" text-key="map.base" shown="اللون الأساسي"
+                      text #prop-file-base .prop-map-file [138 638 10x14] text="—"
+                  box .prop-map [113 665 130x28]
+                    image #prop-thumb-metal-rough .prop-thumb [215 665 28x28]
+                    box .prop-map-side [113 672 98x14]
+                      text .prop-map-name [132 672 79x14] text="Metallic-Roughness" text-key="map.metal-rough" shown="المعدنية والخشونة"
+                      text #prop-file-metal-rough .prop-map-file [122 672 10x14] text="—"
+                  box .prop-map [113 699 130x28]
+                    image #prop-thumb-normal .prop-thumb [215 699 28x28]
+                    box .prop-map-side [113 706 98x14]
+                      text .prop-map-name [184 706 27x14] text="Normal" text-key="map.normal" shown="الاتجاه"
+                      text #prop-file-normal .prop-map-file [174 706 10x14] text="—"
+                  box .prop-map [113 733 130x28]
+                    image #prop-thumb-occlusion .prop-thumb [215 733 28x28]
+                    box .prop-map-side [113 740 98x14]
+                      text .prop-map-name [179 740 32x14] text="Occlusion" text-key="map.occlusion" shown="الإطباق"
+                      text #prop-file-occlusion .prop-map-file [169 740 10x14] text="—"
+                  box .prop-map [113 767 130x28]
+                    image #prop-thumb-emissive .prop-thumb [215 767 28x28]
+                    box .prop-map-side [113 774 98x14]
+                      text .prop-map-name [175 774 36x14] text="Emissive" text-key="map.emissive" shown="الانبعاث"
+                      text #prop-file-emissive .prop-map-file [165 774 10x14] text="—"
+                button .button [8 631 46x51] on-click="props.edit-material" tooltip="Show this material in the Materials tab" tooltip-key="tip.prop-edit-material"
+                  text [17 634 28x45] text="Edit in Materials" text-key="props.edit-material" shown="تحرير في المواد"
       dock-handle [0 602 1600x4] cursor=ns-resize
       dock-area [0 606 1600x372] active=0 flex-basis=372px flex-grow=0
         dock-tabs [0 606 1600x22] part="tabs"
@@ -449,33 +484,54 @@ box #root [0 0 1600x1000] dir=rtl
               option [787 632 0x0] text="0.5×" value="0.5"
               option [787 632 0x0] text="1×" value="1"
               option [787 632 0x0] text="2×" value="2"
-            text .frame-label [762 635.5 19x15] text="Frame" text-key="anim.frame.label" shown="إطار"
-            number-field #frame .frame [680 633 64x20] max=250 min=0 on-change="anim.frame" precision=0 speed=0.25 step=1 tooltip="Current frame" tooltip-key="tip.frame" value=0 value-text="0"
-              number-arrow .dec [729 634 14x18] part="arrow dec"
-                svg [730.5 637.5 11x11] part="icon" src="rf-left"
-              number-label [680 633 0x0] display=none part="label"
-              number-value [695 636 34x14] part="value" text="0"
-              number-arrow .inc [681 634 14x18] part="arrow inc"
-                svg [682.5 637.5 11x11] part="icon" src="rf-right"
-              number-editor [680 633 0x0] part="editor"
-            text .frame-label [642 635.5 32x15] text="Range" text-key="anim.range.label" shown="النطاق"
-            number-field #anim-from .frame [560 633 64x20] max=100000 min=0 on-change="anim.range" precision=0 speed=0.25 step=1 tooltip="First frame that plays" tooltip-key="tip.anim-from" value=0 value-text="0"
-              number-arrow .dec [609 634 14x18] part="arrow dec"
-                svg [610.5 637.5 11x11] part="icon" src="rf-left"
-              number-label [560 633 0x0] display=none part="label"
-              number-value [575 636 34x14] part="value" text="0"
-              number-arrow .inc [561 634 14x18] part="arrow inc"
-                svg [562.5 637.5 11x11] part="icon" src="rf-right"
-              number-editor [560 633 0x0] part="editor"
-            number-field #anim-to .frame [490 633 64x20] max=100000 min=0 on-change="anim.range" precision=0 speed=0.25 step=1 tooltip="Last frame that plays" tooltip-key="tip.anim-to" value=240 value-text="240"
-              number-arrow .dec [539 634 14x18] part="arrow dec"
-                svg [540.5 637.5 11x11] part="icon" src="rf-left"
-              number-label [490 633 0x0] display=none part="label"
-              number-value [505 636 34x14] part="value" text="240"
-              number-arrow .inc [491 634 14x18] part="arrow inc"
-                svg [492.5 637.5 11x11] part="icon" src="rf-right"
-              number-editor [490 633 0x0] part="editor"
-            box .spacer [194 643 290x0]
+            text .frame-label [747 635.5 34x15] text="Rate" text-key="anim.fps.label" shown="المعدل"
+            select #anim-fps .anim-fps [645 632 84x22] on-change="anim.fps" tooltip="Frames per second" tooltip-key="tip.anim-fps" value="24"
+              select-text [666 635.5 54x15] part="text" text="24"
+              svg .select-arrow [650 637 12x12] part="arrow" src="rf-down"
+              option [645 632 0x0] text="23.976" value="23.976"
+              option [645 632 0x0] text="24" value="24"
+              option [645 632 0x0] text="25" value="25"
+              option [645 632 0x0] text="29.97" value="29.97"
+              option [645 632 0x0] text="30" value="30"
+              option [645 632 0x0] text="48" value="48"
+              option [645 632 0x0] text="50" value="50"
+              option [645 632 0x0] text="60" value="60"
+              option [645 632 0x0] text="Custom" text-key="anim.fps.custom" value="custom" shown="مخصص"
+            number-field #anim-fps-value .frame [575 633 64x20] max=240 min=1 on-change="anim.fps-value" precision=3 speed=0.05 step=1 tooltip="Any frame rate (key times stay in seconds)" tooltip-key="tip.anim-fps-value" value=24 value-text="24.000"
+              number-arrow .dec [624 634 14x18] part="arrow dec"
+                svg [625.5 637.5 11x11] part="icon" src="rf-left"
+              number-label [575 633 0x0] display=none part="label"
+              number-value [590 636 34x14] part="value" text="24.000"
+              number-arrow .inc [576 634 14x18] part="arrow inc"
+                svg [577.5 637.5 11x11] part="icon" src="rf-right"
+              number-editor [575 633 0x0] part="editor"
+            text .frame-label [550 635.5 19x15] text="Frame" text-key="anim.frame.label" shown="إطار"
+            number-field #frame .frame [468 633 64x20] max=250 min=0 on-change="anim.frame" precision=0 speed=0.25 step=1 tooltip="Current frame" tooltip-key="tip.frame" value=0 value-text="0"
+              number-arrow .dec [517 634 14x18] part="arrow dec"
+                svg [518.5 637.5 11x11] part="icon" src="rf-left"
+              number-label [468 633 0x0] display=none part="label"
+              number-value [483 636 34x14] part="value" text="0"
+              number-arrow .inc [469 634 14x18] part="arrow inc"
+                svg [470.5 637.5 11x11] part="icon" src="rf-right"
+              number-editor [468 633 0x0] part="editor"
+            text .frame-label [430 635.5 32x15] text="Range" text-key="anim.range.label" shown="النطاق"
+            number-field #anim-from .frame [348 633 64x20] max=100000 min=0 on-change="anim.range" precision=0 speed=0.25 step=1 tooltip="First frame that plays" tooltip-key="tip.anim-from" value=0 value-text="0"
+              number-arrow .dec [397 634 14x18] part="arrow dec"
+                svg [398.5 637.5 11x11] part="icon" src="rf-left"
+              number-label [348 633 0x0] display=none part="label"
+              number-value [363 636 34x14] part="value" text="0"
+              number-arrow .inc [349 634 14x18] part="arrow inc"
+                svg [350.5 637.5 11x11] part="icon" src="rf-right"
+              number-editor [348 633 0x0] part="editor"
+            number-field #anim-to .frame [278 633 64x20] max=100000 min=0 on-change="anim.range" precision=0 speed=0.25 step=1 tooltip="Last frame that plays" tooltip-key="tip.anim-to" value=240 value-text="240"
+              number-arrow .dec [327 634 14x18] part="arrow dec"
+                svg [328.5 637.5 11x11] part="icon" src="rf-left"
+              number-label [278 633 0x0] display=none part="label"
+              number-value [293 636 34x14] part="value" text="240"
+              number-arrow .inc [279 634 14x18] part="arrow inc"
+                svg [280.5 637.5 11x11] part="icon" src="rf-right"
+              number-editor [278 633 0x0] part="editor"
+            box .spacer [194 643 78x0]
             button .button [107 630.5 81x25] on-click="anim.key" tooltip="Insert keys on the selected objects (I)" tooltip-key="tip.anim-key"
               text [118 635.5 59x15] text="Insert Keys" text-key="anim.key" shown="إدراج مفاتيح"
             toggle #anim-autokey [8 633 93x20] on-change="anim.autokey" text="Auto Key" text-key="anim.autokey" tooltip="Moving, turning or scaling an object puts keys at the current frame" tooltip-key="tip.anim-autokey" shown="مفتاح تلقائي"
@@ -483,7 +539,7 @@ box #root [0 0 1600x1000] dir=rtl
                 toggle-knob [88 637 12x12] part="knob"
               check-label [8 635.5 61x15] part="label" text="Auto Key" text-key="anim.autokey" shown="مفتاح تلقائي"
           timeline #timeline .tl-plain .tl [0 658 1600x320]
-            box #tl-left-203 .tl-left [1180 658 420x320]
+            box #tl-left-248 .tl-left [1180 658 420x320]
               box .tl-info [1180 658 420x30]
                 box .tl-clock [1488 659.5 104x27]
                   text .tl-timecode [1496 659.5 96x17] text="0:00:00:00"
@@ -531,7 +587,7 @@ box #root [0 0 1600x1000] dir=rtl
                 box .tl-grow [1188 967 378x0]
                 button .tl-text-button [1180 956 0x0] on-click="timeline:toggle-modes" tooltip="Show or hide the Mode and Track Matte columns" tooltip-key="timeline.tip.toggle"
                   text [1180 956 0x0] text="Toggle Switches / Modes" text-key="timeline.toggle" shown="تبديل المفاتيح / الأنماط"
-            splitter .tl-split [1177 658 3x320] resizes="tl-left-203"
+            splitter .tl-split [1177 658 3x320] resizes="tl-left-248"
             box .tl-right [0 658 1177x320]
               box .tl-nav [0 658 1177x14] on-press="timeline:nav-jump"
                 box .tl-nav-thumb [0 661 1177x8] left=0% on-drag="timeline:nav" width=100%
@@ -606,7 +662,7 @@ box #root [0 0 1600x1000] dir=rtl
                     box .tl-shade .tl-shade-before [0 706 13.792969x250] width=1.171875%
                     box .tl-shade .tl-shade-after [1163.207 706 13.792969x250] left=98.828125%
                 box .tl-graph [0 706 0x0] on-click="timeline:graph" on-drag="timeline:graph"
-                  canvas .tl-graph-canvas [0 706 0x0] src="tl203-graph"
+                  canvas .tl-graph-canvas [0 706 0x0] src="tl248-graph"
                   box .tl-graph-labels [0 706 0x0]
                   box .tl-scaled .tl-graph-world [0 706 0x0] left=-0% width=100%
                   box .tl-graph-tools [0 706 0x0]

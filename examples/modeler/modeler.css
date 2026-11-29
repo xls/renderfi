@@ -72,9 +72,9 @@ dock-handle:hover, dock-handle:active { background-color: var(--accent) }
 .outliner-tree tree-row.open tree-twirl {
   icon: '<svg viewBox="0 0 16 16"><path d="M4 6 L8 10 L12 6" fill="none" stroke="currentColor" stroke-width="1.7"/></svg>' }
 .outliner-tree tree-match { color: var(--accent) }
-/* the Properties panel is a property-grid (rf-widgets): it scrolls itself */
-.properties { overflow: hidden }
-#props { flex-grow: 1; min-height: 0 }
+/* the Properties panel is a property-grid (rf-widgets) and the material section: the panel scrolls */
+.properties { overflow-y: auto; overflow-x: hidden }
+#props { flex-shrink: 0 }
 prop-category { padding: 0 8 0 6; gap: 4 }
 /* sections slide open and shut: height animates to and from auto */
 prop-body { padding: 6 8; transition: height 220ms ease-in-out, padding 220ms ease-in-out, opacity 180ms ease-out }
@@ -95,6 +95,7 @@ tree-row { border-radius: 3 }
 .anim-select { width: 140; height: 22 }
 .anim-name { width: 110; height: 22; padding: 0 6; border-radius: 3; background-color: var(--field); border-width: 1; border-color: var(--line); justify-content: center }
 .anim-speed { width: 70; height: 22 }
+.anim-fps { width: 84; height: 22 }
 .anim-bar > .button { flex-shrink: 0 }
 #anim-play.active { background-color: var(--accent); color: var(--accent-fg) }
 .frame-total { font-family: mono; color: var(--muted) }
@@ -133,3 +134,15 @@ tree-row { border-radius: 3 }
 @media (max-width: 900px) {
   #side { max-width: 240 }
 }
+
+/* the material section of the Properties panel */
+.prop-mat { flex-shrink: 0; padding: 6 8; gap: 6; border-width: 1 0 0 0; border-color: var(--line) }
+.prop-mat-title { font-weight: bold }
+.prop-material { height: 22 }
+.prop-maps { flex-direction: row; flex-wrap: wrap; gap: 6 }
+.prop-map { width: 130; flex-direction: row; align-items: center; gap: 4 }
+.prop-thumb { width: 28; height: 28; flex-shrink: 0; border-radius: 2; background-color: var(--field) }
+.prop-map-side { flex-grow: 1; min-width: 0 }
+.prop-map-name { font-size: 11 }
+.prop-map-file { color: var(--muted); font-size: 10; overflow: hidden; white-space: nowrap; text-overflow: ellipsis }
+.prop-mat > .button { align-self: flex-start; padding: 2 8 }
