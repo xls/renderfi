@@ -1511,8 +1511,9 @@ impl Animator {
     }
 
     /// Changes when the set of [`Animator::active`] changes.
-    pub fn signature(&self) -> (u64, usize) {
-        (self.started, self.tracks.len() + (self.playing.len() << 20) + (self.var_tracks.len() << 40))
+    pub fn signature(&self) -> (u64, u64) {
+        // (u64: usize has 32 bits on wasm32)
+        (self.started, self.tracks.len() as u64 + ((self.playing.len() as u64) << 20) + ((self.var_tracks.len() as u64) << 40))
     }
 
     pub fn stop_animations(&mut self, node: NodeId) {

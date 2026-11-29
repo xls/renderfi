@@ -766,7 +766,7 @@ pub(crate) struct FrameState {
     /// style pass takes, made again when `awake_key` is another
     /// (`Animator::signature` and the changes of `asleep`).
     awake: Vec<NodeId>,
-    awake_key: ((u64, usize), u64),
+    awake_key: ((u64, u64), u64),
     asleep_changes: u64,
     /// The nodes asleep and every node above them.
     asleep_above: FastSet<NodeId>,
