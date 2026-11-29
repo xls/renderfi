@@ -51,6 +51,8 @@ const EXTRA_CSS: &str = "
     .rtl { direction: rtl }
     .snap { overflow: scroll; scroll-snap-type: y mandatory; max-height: 70px }
     .snap > * { scroll-snap-align: start }
+    .snap:modal, .snap:popover-open { scrollbar-color: #ff0000 #0000ff; scrollbar-width: thin }
+    :indeterminate, :read-write { outline: 1px solid #00ff00 }
     .smooth { overflow: auto; scroll-behavior: smooth; max-height: 50px; max-width: 120px }
     .g2 { display: grid; grid-template-columns: repeat(auto-fill, minmax(40px, 1fr)); grid-auto-rows: 20px; gap: 2px }
     .g3 { display: grid; grid-template-areas: 'a a b' 'c d b'; grid-template-rows: auto 1fr }
@@ -64,20 +66,41 @@ const EXTRA_CSS: &str = "
     .t-all:hover::before { margin-left: 10px; color: #ff0000 }
     @container (min-width: 100px) { .t-layout { padding: 8px } .a-grow { animation-duration: 0.2s } }
     @media (min-width: 500px) { .t-size { width: 55px } .tf { transform: none } }
+    @layer base { .lb { width: 40px; color: #00ff00 } .lr { padding: 7px } }
+    .lr { width: revert-layer; padding: revert-layer }
+    .imp { width: 66px !important; opacity: 0.7 !important }
+    .all-u { all: unset; display: flex }
+    .inh { padding: inherit; width: inherit; color: inherit }
+    .cnt { counter-reset: n } .cnt > * { counter-increment: n } .cnt > *::before { content: counter(n) '.' counters(n, '-', lower-roman) }
+    .a-grow.t-size, .a-pad.t-layout { transition: width 0.3s, padding 0.2s }
+    .sqv { --k: 1 }
+    @container style(--k: 1) { .sq { padding-left: 6px; color: #aa0000 } }
+    @container style(--k) and (not style(--k: 2)) { .sq { height: 21px } }
+    .envp { padding-top: env(safe-area-inset-top); margin-left: max(env(safe-area-inset-left), 2px); height: env(titlebar-area-height, 14px) }
+    .lhs { line-height: 2lh; width: calc(3lh + 1rlh) }
 ";
 
 const EXTRA_CLASSES: &[&str] = &[
     "t-all", "t-size", "t-paint", "t-layout", "a-spin", "a-grow", "a-tint", "a-pad", "a-paused", "tf", "tf2", "op", "blur", "sh", "grad", "clipc", "clipi", "mask", "blend", "back", "p3d", "r3d", "will", "out", "tsh", "clamp", "rtl", "snap", "smooth", "g2", "g3", "ga",
-    "gb", "gs", "jc", "bd",
+    "gb", "gs", "jc", "bd", "lb", "lr", "imp", "all-u", "inh", "cnt", "sqv", "sq", "envp", "lhs",
 ];
 
 const EXTRA_PROPS: &[(&str, &[&str])] = &[
     ("transform", &["none", "translate(5px, 9px)", "rotate(15deg)", "scale(1.3)", "scale(0)", "translate(50%, 0) rotate(3deg)", "matrix(1, 0.2, 0, 1, 4, 0)", "rotateX(40deg)", "perspective(200px) rotateY(20deg)"]),
     ("transform-origin", &["center", "0 0", "100% 50%", "10px 20px"]),
-    ("opacity", &["1", "0.5", "0", "0.99"]),
+    ("translate", &["none", "5px", "10px 20%", "1px 2px 30px"]),
+    ("rotate", &["none", "15deg", "x 40deg", "1 1 0 60deg", "calc(asin(1) / 3)"]),
+    ("scale", &["none", "1.3", "1 2", "50%", "0"]),
+    ("isolation", &["auto", "isolate"]),
+    ("object-fit", &["fill", "contain", "cover", "none", "scale-down"]),
+    ("object-position", &["center", "left top", "20% 10px"]),
+    ("image-rendering", &["auto", "pixelated"]),
+    ("opacity", &["1", "0.5", "0", "0.99", "calc(cos(60deg))"]),
     ("filter", &["none", "blur(1px)", "brightness(1.2)", "drop-shadow(1px 1px 2px #000000)", "grayscale(1) blur(2px)"]),
     ("backdrop-filter", &["none", "blur(2px)"]),
-    ("box-shadow", &["none", "0 1px 3px #000000", "inset 0 0 4px #ff0000", "2px 2px 0 1px #00ff00, 0 0 9px #0000ff"]),
+    ("box-shadow", &["none", "0 1px 3px #000000", "inset 0 0 4px #ff0000", "2px 2px 0 1px #00ff00, 0 0 9px #0000ff", "0 0 4px light-dark(#ff0000, #0000ff)"]),
+    ("background-color", &["transparent", "light-dark(#ffffff, #000000)", "rgb(from currentcolor r g b / 25%)", "color(display-p3 1 0 0)"]),
+    ("color-scheme", &["normal", "light", "dark", "light dark"]),
     ("border-radius", &["0", "4", "50%", "2px 8px"]),
     ("background-image", &["none", "linear-gradient(#ff0000, #00ff00)", "radial-gradient(circle, #ffffff, #000000)", "conic-gradient(#ff0000, #0000ff)", "repeating-linear-gradient(45deg, #000000 0, #ffffff 6px)"]),
     ("background-size", &["auto", "cover", "10px 10px", "50%"]),
@@ -112,15 +135,28 @@ const EXTRA_PROPS: &[(&str, &[&str])] = &[
     ("scroll-snap-align", &["none", "start", "center"]),
     ("scroll-behavior", &["auto", "smooth"]),
     ("overscroll-behavior", &["auto", "contain"]),
+    ("overscroll-behavior-y", &["auto", "none"]),
+    ("scroll-snap-stop", &["normal", "always"]),
+    ("scroll-margin", &["0", "10px", "4px 8px"]),
+    ("scroll-padding-top", &["0", "12px"]),
+    ("scroll-padding-inline", &["0", "6px 2px"]),
+    ("scrollbar-width", &["auto", "thin", "none"]),
+    ("scrollbar-color", &["auto", "#ff0000 #00ff00", "currentcolor transparent"]),
     ("user-select", &["auto", "none", "text"]),
     ("text-wrap", &["wrap", "balance", "nowrap"]),
     ("hyphens", &["manual", "auto"]),
     ("word-spacing", &["0", "3px"]),
     ("background-color", &["#00000000", "#336699", "#ff000080"]),
-    ("width", &["auto", "44", "130"]),
-    ("height", &["auto", "25", "80"]),
+    ("width", &["auto", "44", "130", "round(30%, 7px)", "hypot(30px, 40px)", "10dvw"]),
+    ("height", &["auto", "25", "80", "mod(77px, 25px)", "env(safe-area-inset-bottom, 9px)", "2lh"]),
+    ("--k", &["1", "2", "0"]),
     ("padding", &["0", "6"]),
     ("left", &["auto", "15"]),
+    ("all", &["unset", "initial", "revert"]),
+    ("width", &["inherit", "50px !important", "revert-layer"]),
+    ("counter-reset", &["none", "n", "n 3", "reversed(n)"]),
+    ("counter-increment", &["none", "n", "n 2"]),
+    ("counter-set", &["none", "n 7"]),
 ];
 
 /// A step of a run.
@@ -302,6 +338,8 @@ fn random_step(r: &mut Rng, ui: &Ui, size: (f32, f32), now: f64, mix: Mix) -> Op
                 _ => Input::Key { key: r.pick(&[Key::Tab, Key::Backspace, Key::Left, Key::Right, Key::Home, Key::End, Key::Enter, Key::Down, Key::PageDown, Key::Char('a'), Key::Char(' '), Key::Delete, Key::Escape]).clone(), pressed: true, mods },
             })
         }
+        // new env() values
+        29 => Step::Op(Op::Env(*r.pick(&[0.0, 10.0, 33.5]), *r.pick(&[None, Some(20.0)]))),
         _ => return None,
     })
 }

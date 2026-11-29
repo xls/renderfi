@@ -55,6 +55,7 @@ mod frame;
 mod kept;
 mod match_memo;
 mod generated;
+mod counters;
 mod html;
 mod hook;
 mod html_elements;
@@ -126,7 +127,7 @@ pub use gesture::{Axis, Pan, PanStep, PinchPhase};
 pub use motion::{MotionChannel, MotionInfo, MotionKind};
 pub use scroll::{ScrollAlign, ScrollBehavior, ScrollConfig, ScrollIntoView, ScrollOptions, ScrollPhase, ScrollSource};
 pub use rf_core::{
-    Atom, Color, Context, Error, EventDesc, EventInfo, IntoAtom, Kind, Length, LengthUnit, Node, NodeId, Op, OpError, PropDesc, PropertyInfo, Registry, Remote,
+    Atom, Color, Context, CssEnv, Error, EventDesc, EventInfo, IntoAtom, Kind, Length, LengthUnit, Node, NodeId, Op, OpError, PropDesc, PropertyInfo, Registry, Remote,
     Transaction, TypeDesc, TypeId, TypeInfo, Value, atoms, flags, style,
 };
 pub use rf_markup::Diagnostic;
@@ -335,6 +336,8 @@ pub struct Ui {
     rich: rich::RichStore,
     /// The nodes `::before` and `::after` rules made (generated.rs).
     generated: generated::GeneratedNodes,
+    /// CSS counters (counters.rs).
+    counters: counters::Counters,
     /// Why some element types are not there, by tag (markup.rs).
     missing_elements: HashMap<Box<str>, Box<str>>,
     /// Code that runs for new nodes of some types (`set_type_hook`).
@@ -415,6 +418,7 @@ impl Ui {
             html: None,
             rich: Default::default(),
             generated: Default::default(),
+            counters: Default::default(),
             missing_elements: HashMap::new(),
             type_hooks: HashMap::new(),
             memory_log: memory::MemoryLog::from_env(),
@@ -593,25 +597,74 @@ impl Ui {
     /// (like an inline `style` attribute).
     /// A custom property (`--gap: 8px`) is the node's own too: its subtree
     /// inherits it and `var()` reads it ([`Ui::set_css_var`]).
+    ///
+    /// Like the web's `style` attribute, a declaration with `!important`
+    /// wins over `!important` rules, and `inherit` and `revert-layer`
+    /// work. Those go through the cascade with the custom properties.
     pub fn set_style(&mut self, node: NodeId, decls: &str) -> Result<(), Error> {
-        if !decls.contains("--") {
+        // (the common case: plain values, set on the node)
+        if !decls.contains("--") && !decls.contains('!') && !has_cascade_keyword(decls) {
             let plan = plan_style(&NodeDecls { ctx: &self.ctx, node }, decls).map_err(|e| e.error)?;
-            return self.apply_plan(node, plan);
+            return self.drop_own_decls(node, plan);
         }
-        // custom properties go to the cascade; the others are properties
-        let (mut vars, mut rest) = (Vec::new(), String::new());
+        // custom properties, `!important` and the keywords that need the
+        // cascade go to it; the others are properties
+        let (mut own, mut rest) = (Vec::new(), String::new());
         for decl in decls.split(';') {
-            match decl.split_once(':') {
-                Some((k, v)) if k.trim().starts_with("--") => vars.push((k.trim(), v.trim())),
-                _ => {
-                    rest.push_str(decl);
-                    rest.push(';');
-                }
+            let Some((k, v)) = decl.split_once(':') else {
+                rest.push_str(decl);
+                rest.push(';');
+                continue;
+            };
+            let (k, v) = (k.trim(), v.trim());
+            let (v, important) = match v.rsplit_once('!') {
+                Some((v, imp)) if imp.trim().eq_ignore_ascii_case("important") => (v.trim(), true),
+                _ => (v, false),
+            };
+            let keyword = matches!(rf_markup::css_wide(v), Some(rf_markup::CssWide::Inherit | rf_markup::CssWide::RevertLayer)) && frame::is_css_property(&self.ctx, k);
+            if k.starts_with("--") || important || keyword {
+                own.push((k.to_ascii_lowercase(), v.to_string(), important));
+            } else {
+                rest.push_str(decl);
+                rest.push(';');
             }
         }
         let plan = plan_style(&NodeDecls { ctx: &self.ctx, node }, &rest).map_err(|e| e.error)?;
-        for (k, v) in vars {
-            self.set_css_var(node, k, Some(v))?;
+        if self.ctx.node(node).is_none() {
+            return Err(Error::InvalidHandle { node });
+        }
+        for (k, v, important) in own {
+            if k.starts_with("--") {
+                self.set_css_var(node, &k, Some(&v))?;
+                continue;
+            }
+            // the longhands of a shorthand, each its own declaration
+            let mut parts = Vec::new();
+            if rf_markup::expand_shorthand(&k, &v, &mut |name, value| parts.push((name.to_string(), value))) != rf_markup::Expanded::Yes {
+                parts = vec![(k, v)];
+            }
+            for (name, value) in parts {
+                // (the node's own value would win over the cascade's)
+                if let Some(a) = self.ctx.lookup_atom(&name)
+                    && self.ctx.get_set(node, a).is_some()
+                {
+                    self.ctx.set(node, a, Value::Null)?;
+                }
+                self.frame.set_own_decl(node, &name, Some(&value), important);
+            }
+        }
+        self.drop_own_decls(node, plan)
+    }
+
+    /// Apply `plan` (values set on the node); a declaration of the node's
+    /// own style for the same property (`!important`, `inherit`) goes.
+    fn drop_own_decls(&mut self, node: NodeId, plan: Vec<(Atom, Value)>) -> Result<(), Error> {
+        if self.frame.has_own_decls(node) {
+            for (a, _) in &plan {
+                if let Some(name) = self.ctx.atom_name(*a) {
+                    self.frame.set_own_decl(node, &name, None, false);
+                }
+            }
         }
         self.apply_plan(node, plan)
     }
@@ -855,14 +908,20 @@ impl Ui {
             contrast: self.look.contrast,
             hover: self.look.hover,
             pointer: self.look.pointer,
+            // (1 until a renderer or the window sets the scale)
+            resolution: if self.frame.pixel_scale > 0.0 { self.frame.pixel_scale } else { 1.0 },
         }
     }
 
     /// Change the look and make a new index when a sheet asks about it.
     fn set_look(&mut self, look: Look) {
         if look != self.look {
+            let scheme = self.preferred_color_scheme();
             self.look = look;
             self.reduced_motion_changed();
+            if scheme != self.preferred_color_scheme() {
+                self.frame.scheme_changed();
+            }
         }
     }
 
@@ -1005,6 +1064,30 @@ impl Ui {
         // :placeholder-shown reads the text of a field
         if self.style_index.as_ref().is_some_and(|i| i.reach().placeholder) {
             props.push(atoms::TEXT);
+        }
+        // the properties the state pseudo-classes read (`:read-only`,
+        // `:required`, `:in-range`, `:modal`, ...)
+        let bits = self.style_index.as_ref().map_or(0, |i| i.state_bits());
+        {
+            use rf_markup::state as st;
+            if bits & st::READ_WRITE != 0 {
+                props.extend([atoms::READONLY, atoms::CONTENTEDITABLE]);
+            }
+            if bits & (st::REQUIRED | st::OPTIONAL) != 0 {
+                props.push(atoms::REQUIRED);
+            }
+            if bits & st::INDETERMINATE != 0 {
+                props.push(atoms::INDETERMINATE);
+            }
+            if bits & st::DEFAULT != 0 {
+                props.push(atoms::DEFAULT);
+            }
+            if bits & (st::MODAL | st::POPOVER_OPEN) != 0 {
+                props.extend([atoms::MODAL, atoms::TOP_LAYER]);
+            }
+            if bits & (st::IN_RANGE | st::OUT_OF_RANGE) != 0 {
+                props.extend([atoms::MIN, atoms::MAX, atoms::TEXT, self.ctx.intern("value")]);
+            }
         }
         // ::before and ::after: the attributes their content reads (generated.rs)
         self.generated_setup(&mut props);
@@ -1248,6 +1331,7 @@ impl Ui {
             focused: self.input.focused,
             reduced_motion: self.reduced_motion(),
             exiting: self.exits_pending(),
+            dark: self.preferred_color_scheme() == ColorScheme::Dark,
         };
         let stats = self.frame.update(&mut self.ctx, &self.fonts, self.font_set, &inputs, width, height);
         if self.exits_pending() {
@@ -1305,6 +1389,8 @@ impl Ui {
         }
         self.signal_reruns = 0;
         self.observers_frame_done(); // the loop rule starts again next frame
+        // CSS counters follow the tree (counters.rs)
+        self.counters_pass();
         // the HTML preset: list items have their markers (html.rs)
         if self.html_preset() && self.html_sync(&stats) {
             return self.update(width, height);
@@ -1547,7 +1633,28 @@ impl Ui {
         if scale > 0.0 && scale != self.frame.pixel_scale {
             self.frame.pixel_scale = scale;
             self.frame.invalidate_paint();
+            // `@media (min-resolution: 2dppx)`: decided when the index is
+            // made, so a new index (only when a sheet asks)
+            if self.sheets.iter().any(|(_, s)| s.rules.iter().any(|r| r.media.as_ref().is_some_and(rf_markup::Media::reads_resolution))) {
+                self.rebuild_style_index();
+            }
         }
+    }
+
+    /// Set what CSS `env()` reads: the safe area insets of a screen with a
+    /// notch or round corners (`env(safe-area-inset-top)` ...) and the
+    /// title bar area of a window whose content goes under the title bar
+    /// (`env(titlebar-area-x)` ...). All 0 and no title bar area by
+    /// default (a desktop window). rf-app sets it from the platform. Only
+    /// the nodes whose styles read `env()` are styled again. (The C API
+    /// calls it `rfSetCssEnv`.)
+    pub fn set_css_env(&mut self, env: CssEnv) {
+        self.frame.set_css_env(env);
+    }
+
+    /// What CSS `env()` reads now (see [`Ui::set_css_env`]).
+    pub fn css_env(&self) -> CssEnv {
+        self.frame.css_env()
     }
 
     /// How the color stripes of the screen's pixels are laid out; `None`
@@ -1702,6 +1809,12 @@ mod placing_tests;
 #[cfg(test)]
 mod space3d_tests;
 #[cfg(test)]
+mod single_transform_tests;
+#[cfg(test)]
+mod object_fit_tests;
+#[cfg(test)]
+mod values_tests;
+#[cfg(test)]
 mod kept_tests;
 mod exit;
 mod view_transition;
@@ -1717,6 +1830,10 @@ mod html_tests;
 mod html_elements_tests;
 #[cfg(test)]
 mod web_tests;
+#[cfg(test)]
+mod cascade_tests;
+#[cfg(test)]
+mod counters_tests;
 #[cfg(test)]
 mod inspect_tests;
 #[cfg(test)]
@@ -1755,6 +1872,13 @@ impl DeclTarget for NodeDecls<'_> {
     fn takes(&self, prop: Atom, value: &Value) -> Result<(), Error> {
         self.ctx.convert(self.node, prop, value).map(drop)
     }
+}
+
+/// `decls` may have a value that only the cascade can work out (`inherit`,
+/// `revert-layer`), in any case. (A quick look: a false yes costs a little.)
+fn has_cascade_keyword(decls: &str) -> bool {
+    let b = decls.as_bytes();
+    b.windows(7).any(|w| w.eq_ignore_ascii_case(b"inherit")) || b.windows(12).any(|w| w.eq_ignore_ascii_case(b"revert-layer"))
 }
 
 /// A box whose size does not depend on what it shows (the natural size of

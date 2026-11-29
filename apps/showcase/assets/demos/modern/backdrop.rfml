@@ -1,0 +1,13 @@
+<box class="demo m-back">
+  <text class="hint">A modal dialog lies in a backdrop node, and dialog::backdrop styles it: a color, a blur and a fade in with @starting-style. Here the backdrop stays inside the stage (top-layer: false); in an app it covers the window.</text>
+  <box class="stage">
+    <text class="behind">The page behind the dialog</text>
+    <box class="pill"><text>Under the backdrop</text></box>
+    <backdrop class="back">
+      <box class="dlg try">
+        <text class="dlg-title">Delete the file?</text>
+        <text>It cannot be brought back.</text>
+      </box>
+    </backdrop>
+  </box>
+</box>

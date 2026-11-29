@@ -29,7 +29,7 @@ pub(crate) enum Place {
 }
 
 /// The pseudo-classes the engine matches, with what they mean.
-const PSEUDO_CLASSES: [(&str, &str); 38] = [
+const PSEUDO_CLASSES: [(&str, &str); 48] = [
     ("hover", "The pointer is over the element."),
     ("active", "The element is being pressed."),
     ("focus", "The element has the keyboard focus."),
@@ -61,6 +61,16 @@ const PSEUDO_CLASSES: [(&str, &str); 38] = [
     ("valid", "A form field whose value is valid."),
     ("invalid", "A form field whose value is not valid."),
     ("user-invalid", "A field the user changed to a value that is not valid."),
+    ("user-valid", "A field the user changed to a value that is valid."),
+    ("required", "A form control that must be filled."),
+    ("optional", "A form control that need not be filled."),
+    ("indeterminate", "A checkbox in the mixed state, a progress with no value."),
+    ("in-range", "A control whose value is between its min and max."),
+    ("out-of-range", "A control whose value is below its min or above its max."),
+    ("default", "The default button of a dialog, a box checked at first."),
+    ("modal", "A modal dialog."),
+    ("popover-open", "A popup, menu or tooltip that shows in the top layer."),
+    ("fullscreen", "The element shown fullscreen (never yet)."),
     ("drop-target", "The element a drag is over that accepts the drop."),
     ("dragging", "The element that is being dragged."),
     ("loading", "An image that is still loading."),
@@ -70,13 +80,14 @@ const PSEUDO_CLASSES: [(&str, &str); 38] = [
     ("target", "The element the current link points at."),
 ];
 
-const PSEUDO_ELEMENTS: [(&str, &str); 8] = [
+const PSEUDO_ELEMENTS: [(&str, &str); 9] = [
     ("part()", "A named part of a widget or component: slider::part(thumb)."),
     ("before", "A generated node before the content of the element."),
     ("after", "A generated node after the content of the element."),
     ("placeholder", "The placeholder text of an input."),
     ("selection", "The selected text."),
     ("marker", "The marker of a list item."),
+    ("backdrop", "The backdrop under a modal dialog."),
     ("first-line", "The first line of the text."),
     ("first-letter", "The first letter of the text."),
 ];

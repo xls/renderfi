@@ -297,6 +297,8 @@ pub struct Invalidation {
     /// Restyle the element and its whole subtree (what is not followed
     /// more closely).
     pub subtree: bool,
+    /// The parent of the element (`::backdrop`: the backdrop around it).
+    pub parent: bool,
 }
 
 /// One argument of a `:has()` in the rules: which elements it is on (the
@@ -420,6 +422,7 @@ impl Invalidation {
         };
         self.own |= o.own;
         self.subtree |= o.subtree;
+        self.parent |= o.parent;
         self.first_child = either(self.first_child, o.first_child);
         self.last_child = either(self.last_child, o.last_child);
         self.all_children = either(self.all_children, o.all_children);
@@ -463,6 +466,11 @@ pub enum Change<'a> {
 fn position(sel: &Selector, k: usize) -> Invalidation {
     let last = sel.parts.len() - 1;
     let subject = &sel.parts[last];
+    // `::backdrop`: the rule styles the backdrop around the element the
+    // last compound matches
+    if subject.generated == Some(crate::Generated::Backdrop) {
+        return if k == last { Invalidation { parent: true, ..Invalidation::default() } } else { Invalidation { parent: true, ..Invalidation::unknown() } };
+    }
     // `::part()`, `::before`, `::after`: the rule styles a node inside or
     // under the element the last compound matches
     if subject.part.is_some() || subject.generated.is_some() {
@@ -657,6 +665,7 @@ impl Sets {
                     | PseudoClass::Broken
                     | PseudoClass::Exiting
                     | PseudoClass::Starting
+                    | PseudoClass::Form(_)
                     | PseudoClass::PlaceholderShown => {}
                 }
             }

@@ -53,6 +53,7 @@ The built-in types:
 | `canvas` | A drawing the app makes in code. | `src` |
 | `splitter` | A bar you drag to resize another node. | `resizes`, `axis`, `invert` |
 | `repeat` | Builds its children once per row of a data list; a virtual list builds only the rows in view. | `each`, `item-size`, `virtual`, `estimate-size` |
+| `backdrop` | A box in the top layer that covers the window under the node inside it (a modal dialog) and centers it. CSS styles it as `x::backdrop`. It is transparent until a rule gives it a look. | none |
 
 Every node also has `slot` and `part`, for [components](components.md): `slot` names the slot of a component a child goes in, `part` marks a node inside a component's template that outside CSS can style with `card::part(name)`.
 

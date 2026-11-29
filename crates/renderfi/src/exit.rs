@@ -67,7 +67,7 @@ impl Ui {
         }
         let el_matches = {
             let names = self.frame.names(&self.ctx);
-            let env = crate::frame::ElEnv { type_names: &names.types, atom_names: &names.atoms, states: &self.input.states, containers: &self.frame.containers, generated: self.frame.generated, starting: NodeId::NULL };
+            let env = crate::frame::ElEnv { type_names: &names.types, atom_names: &names.atoms, states: &self.input.states, containers: &self.frame.containers, vars: &self.frame.vars, generated: self.frame.generated, starting: NodeId::NULL };
             let el = crate::frame::El { ctx: &self.ctx, id: node, env: &env };
             self.style_index.as_ref().is_some_and(|i| i.reacts_to_state(el, EXITING))
         };

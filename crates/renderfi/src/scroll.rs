@@ -384,8 +384,8 @@ struct Motion {
     snap_at: f64,
     /// Where the gesture or burst started: snapping goes on in its direction.
     origin: [f32; 2],
-    /// A fling that hits an edge bounces (else it stops there).
-    bounce: bool,
+    /// A fling that hits an edge bounces (else it stops there), per axis.
+    bounce: [bool; 2],
 }
 
 impl Motion {
@@ -571,8 +571,10 @@ impl Ui {
     /// free. Needs a layout (call it after an update).
     pub fn scroll_into_view(&mut self, node: NodeId, options: ScrollIntoView) {
         let Some(l) = self.frame.layout(node) else { return };
-        // the node's box, moved by the scrolling of the containers inside the current one
-        let (mut x, mut y, w, h) = (l.rect.x, l.rect.y, l.rect.width, l.rect.height);
+        // the node's box grown by its `scroll-margin` ([top, right, bottom,
+        // left]), moved by the scrolling of the containers inside the current one
+        let m = l.style.scroll.margin();
+        let (mut x, mut y, w, h) = (l.rect.x - m[3], l.rect.y - m[0], (l.rect.width + m[1] + m[3]).max(0.0), (l.rect.height + m[0] + m[2]).max(0.0));
         // a sticky node (or one inside it) is where it sticks now
         let (sx, sy) = self.frame.sticky_shift(&self.ctx, &self.input.scroll, node);
         (x, y) = (x + sx, y + sy);
@@ -669,7 +671,7 @@ impl Ui {
             self.input.physics.latched = Some(n);
         }
         let style = self.scroller(n).unwrap().style.scroll;
-        let rubber = gesture && rubber_on && style.overscroll != Overscroll::None;
+        let rubber = style.overscroll.map(|o| gesture && rubber_on && o != Overscroll::None);
         let (mx, my) = self.frame.max_scroll(n);
         let (px, py) = self.scroll_offset(n);
         let origin = self.input.physics.motions.iter().find(|m| m.node == n).map_or([px, py], |m| m.origin);
@@ -682,7 +684,7 @@ impl Ui {
             // the system's momentum went past the edge: bounce back from here
             let speed = |d: f32| d / (1.0 / 60.0);
             let out = |v: f32, m: f32| v < 0.0 || v > m;
-            if rubber && (out(nx, mx) || out(ny, my)) {
+            if (rubber[0] && out(nx, mx)) || (rubber[1] && out(ny, my)) {
                 p.bounced = true;
                 self.release(n, (speed(dx), speed(dy)), false);
             } else if out(nx, mx) || out(ny, my) {
@@ -692,7 +694,7 @@ impl Ui {
             // no phases (a precise wheel, Windows, X11): snap after the burst
             self.rehover();
             if style.snap_x || style.snap_y {
-                self.input.physics.motions.push(Motion { node: n, axes: [Curve::Still; 2], snap: true, snap_at: now + BURST_GAP, origin, bounce: false });
+                self.input.physics.motions.push(Motion { node: n, axes: [Curve::Still; 2], snap: true, snap_at: now + BURST_GAP, origin, bounce: [false; 2] });
             }
         }
     }
@@ -866,7 +868,7 @@ impl Ui {
             return false;
         };
         let config = self.input.physics.config;
-        let rubber = config.rubber_band && !config.reduced_motion && style.overscroll != Overscroll::None;
+        let rubber = style.overscroll.map(|o| config.rubber_band && !config.reduced_motion && o != Overscroll::None);
         // the content moves with the pointer: the view moves the other way
         let (dx, dy) = (d.last.0 - x, d.last.1 - y);
         self.follow(n, dx, dy, rubber);
@@ -993,7 +995,7 @@ impl Ui {
             if matches!(m.axes[i], Curve::Fling { .. }) && !(0.0..=max[i]).contains(&p) {
                 // a fling left the content: bounce, or stop at the edge
                 let edge = p.clamp(0.0, max[i]);
-                if m.bounce {
+                if m.bounce[i] {
                     // the band stretches no further than it would by hand
                     let limit = view[i] * RUBBER_LIMIT;
                     p = p.clamp(-limit, max[i] + limit);
@@ -1063,11 +1065,11 @@ impl Ui {
     /// A direct move (touchpad, touch, mouse drag) of `node` by (dx, dy):
     /// clamped to the content, or with `rubber` pulled past the edge.
     /// Returns the new offset.
-    fn follow(&mut self, node: NodeId, dx: f32, dy: f32, rubber: bool) -> (f32, f32) {
+    fn follow(&mut self, node: NodeId, dx: f32, dy: f32, rubber: [bool; 2]) -> (f32, f32) {
         let view = self.scroller(node).map_or((0.0, 0.0), |l| (l.rect.width, l.rect.height));
         let (mx, my) = self.frame.max_scroll(node);
         let (px, py) = self.scroll_offset(node);
-        let to = (pull(px, dx, mx, (rubber && mx > 0.0).then_some(view.0)), pull(py, dy, my, (rubber && my > 0.0).then_some(view.1)));
+        let to = (pull(px, dx, mx, (rubber[0] && mx > 0.0).then_some(view.0)), pull(py, dy, my, (rubber[1] && my > 0.0).then_some(view.1)));
         self.place(node, to);
         to
     }
@@ -1145,7 +1147,7 @@ impl Ui {
         p.motions.retain(|m| m.node != node);
         let curve = |from: f32, to: f32, speed: f32| if time > 0.0 && (to - from).abs() >= SETTLED { Curve::glide_on(from, to, speed, now, time) } else { Curve::Still };
         let axes = [curve(cur.0, to.0, speed[0]), curve(cur.1, to.1, speed[1])];
-        let m = Motion { node, axes, snap: snaps && snap_at.is_some(), snap_at: snap_at.unwrap_or(now), origin, bounce: false };
+        let m = Motion { node, axes, snap: snaps && snap_at.is_some(), snap_at: snap_at.unwrap_or(now), origin, bounce: [false; 2] };
         if !m.curves_run() {
             self.place(node, to);
             self.rehover();
@@ -1189,7 +1191,7 @@ impl Ui {
                 }
             }
         }
-        let bounce = config.rubber_band && style.overscroll != Overscroll::None;
+        let bounce = style.overscroll.map(|o| config.rubber_band && o != Overscroll::None);
         let mut m = Motion { node, axes, snap: style.snap_x || style.snap_y, snap_at: now, origin: pos, bounce };
         if config.reduced_motion {
             // jump to where it would rest
@@ -1224,7 +1226,9 @@ impl Ui {
             if ranged && edge.is_none() {
                 edge = Some(n);
             }
-            if l.style.scroll.overscroll != Overscroll::Auto {
+            // (each axis of the move asks the behavior of its own axis)
+            let o = l.style.scroll.overscroll;
+            if (dx != 0.0 && o[0] != Overscroll::Auto) || (dy != 0.0 && o[1] != Overscroll::Auto) {
                 break; // no chaining past this container
             }
         }
@@ -1250,17 +1254,21 @@ impl Ui {
         let pad_start = [s.padding[3], s.padding[0]];
         let pad_end = [s.padding[1], s.padding[2]];
         let mut best: [Option<f32>; 2] = [None, None];
+        // the nearest `scroll-snap-stop: always` place passed on the way
+        let mut stop: [Option<f32>; 2] = [None, None];
         let mut stack: Vec<NodeId> = self.ctx.node(node)?.children.iter().rev().copied().collect();
         while let Some(c) = stack.pop() {
             let Some(cl) = self.frame.layout(c) else { continue };
             let align = cl.style.scroll.snap_align;
+            // the snap area: the box grown by `scroll-margin` [top, right, bottom, left]
+            let m = if align == (SnapAlign::None, SnapAlign::None) { [0.0; 4] } else { cl.style.scroll.margin() };
             for i in 0..2 {
                 // block is vertical (y), inline horizontal (x)
                 let a = if i == 1 { align.0 } else { align.1 };
                 if !snaps[i] || a == SnapAlign::None {
                     continue;
                 }
-                let (start, len) = if i == 1 { (cl.rect.y - r.y, cl.rect.height) } else { (cl.rect.x - r.x, cl.rect.width) };
+                let (start, len) = if i == 1 { (cl.rect.y - r.y - m[0], cl.rect.height + m[0] + m[2]) } else { (cl.rect.x - r.x - m[3], cl.rect.width + m[1] + m[3]) };
                 let port = (view[i] - pad_start[i] - pad_end[i]).max(0.0);
                 let place = match a {
                     SnapAlign::Start => start - pad_start[i],
@@ -1271,9 +1279,15 @@ impl Ui {
                 .clamp(0.0, max[i]);
                 if let Some(f) = from
                     && (aim[i] - f[i]).abs() >= SETTLED
-                    && (place - f[i]) * (aim[i] - f[i]).signum() < SETTLED
                 {
-                    continue; // behind the direction of the move
+                    let dir = (aim[i] - f[i]).signum();
+                    if (place - f[i]) * dir < SETTLED {
+                        continue; // behind the direction of the move
+                    }
+                    // `scroll-snap-stop: always`: a move does not pass it
+                    if cl.style.scroll.snap_stop && (aim[i] - place) * dir > SETTLED && stop[i].is_none_or(|s| (place - s) * dir < 0.0) {
+                        stop[i] = Some(place);
+                    }
                 }
                 if best[i].is_none_or(|b| (place - aim[i]).abs() < (b - aim[i]).abs()) {
                     best[i] = Some(place);
@@ -1286,11 +1300,16 @@ impl Ui {
                 stack.extend(n.children.iter().rev().copied());
             }
         }
+        for i in 0..2 {
+            if stop[i].is_some() {
+                best[i] = stop[i];
+            }
+        }
         let mut out = aim;
         let mut any = false;
         for i in 0..2 {
             if let Some(b) = best[i]
-                && (s.snap_mandatory || (b - aim[i]).abs() <= view[i] * PROXIMITY)
+                && (s.snap_mandatory || stop[i].is_some() || (b - aim[i]).abs() <= view[i] * PROXIMITY)
             {
                 out[i] = b;
                 any = true;

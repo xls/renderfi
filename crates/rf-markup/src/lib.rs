@@ -21,6 +21,7 @@ use std::fmt;
 
 mod atrule;
 mod cascade;
+mod counters;
 mod css;
 mod cursor;
 mod invalidation;
@@ -30,6 +31,8 @@ mod selector;
 mod shorthand;
 
 pub use shorthand::{ANIMATION_LONGHANDS, Expanded, TRANSITION_LONGHANDS, expand as expand_shorthand, family_longhands, join_lists};
+pub use cascade::Won;
+pub use counters::{CounterOp, counter_text, marker_text, parse_counter_ops};
 
 pub use media::{ColorScheme, Contrast, Media, Pointer};
 
@@ -548,7 +551,25 @@ pub enum PseudoClass {
     /// makes the starting style of a node that appears. It has no name in
     /// CSS.
     Starting,
+    /// The pseudo-classes of form controls and of the top layer
+    /// (`:required`, `:modal`, ...): one of the bits of [`state::FORM`],
+    /// read with [`Element::form_state`]. [`FORM_PSEUDO`] has their names.
+    Form(u32),
 }
+
+/// The names of the [`PseudoClass::Form`] pseudo-classes and their bits.
+pub const FORM_PSEUDO: [(&str, u32); 10] = [
+    ("required", state::REQUIRED),
+    ("optional", state::OPTIONAL),
+    ("indeterminate", state::INDETERMINATE),
+    ("in-range", state::IN_RANGE),
+    ("out-of-range", state::OUT_OF_RANGE),
+    ("default", state::DEFAULT),
+    ("user-valid", state::USER_VALID),
+    ("popover-open", state::POPOVER_OPEN),
+    ("modal", state::MODAL),
+    ("fullscreen", state::FULLSCREEN),
+];
 
 /// The argument of `:nth-child(2n+1 of .x)` and its relatives: the
 /// element is number `a*n + b` (n = 0, 1, ...) counting from 1.
@@ -639,7 +660,10 @@ pub struct Compound {
 /// list item (`li-marker`, which the HTML preset makes). `::placeholder`
 /// and `::selection` never reach the index: the sheet's rules for them
 /// become rules for the element itself, with `placeholder-color`,
-/// `selection-color` and `selection-background-color`.
+/// `selection-color` and `selection-background-color`. `::backdrop` is
+/// the `backdrop` node around an element in the top layer (a modal
+/// dialog): it matches that node when the rest of the selector matches its
+/// first child.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Generated {
     Before,
@@ -647,6 +671,7 @@ pub enum Generated {
     Marker,
     Placeholder,
     Selection,
+    Backdrop,
 }
 
 impl Generated {
@@ -656,6 +681,7 @@ impl Generated {
             Generated::Before => "pseudo-before",
             Generated::After => "pseudo-after",
             Generated::Marker => "li-marker",
+            Generated::Backdrop => "backdrop",
             Generated::Placeholder | Generated::Selection => "",
         }
     }
@@ -669,8 +695,29 @@ impl Generated {
 /// The text a `content` value shows: strings (with `\201C` style escapes)
 /// and `attr(name)` joined together. `attr` gives the value of an
 /// attribute of the element. `None` for `none`, `normal` and anything
-/// else (`counter()`, `url()`): no generated node.
+/// else (`counter()`, `url()`): no generated node. See
+/// [`content_text_with`] for counters.
 pub fn content_text(value: &str, attr: &dyn Fn(&str) -> Option<String>) -> Option<String> {
+    content_text_with(value, attr, None)
+}
+
+/// What `counter()` and `counters()` in a `content` value read: the
+/// values of the counter `name` in scope, the outer one first (empty when
+/// none is).
+pub type CounterValues<'a> = &'a dyn Fn(&str) -> Vec<i64>;
+
+/// True when a `content` value uses `counter()` or `counters()`.
+pub fn content_uses_counters(value: &str) -> bool {
+    value.as_bytes().windows(8).any(|w| w.eq_ignore_ascii_case(b"counter("))
+        || value.as_bytes().windows(9).any(|w| w.eq_ignore_ascii_case(b"counters("))
+}
+
+/// [`content_text`] with counters: `counter(name[, style])` writes the
+/// innermost value of the counter in a counter style (see
+/// [`counter_text`]; no counter in scope is 0), and `counters(name,
+/// "separator"[, style])` all values, outer first, joined by the
+/// separator. Without `counters` a value with them shows nothing (None).
+pub fn content_text_with(value: &str, attr: &dyn Fn(&str) -> Option<String>, counters: Option<CounterValues>) -> Option<String> {
     let v = value.trim();
     if v.is_empty() || v.eq_ignore_ascii_case("none") || v.eq_ignore_ascii_case("normal") {
         return None;
@@ -715,11 +762,67 @@ pub fn content_text(value: &str, attr: &dyn Fn(&str) -> Option<String>) -> Optio
             };
             out.push_str(&attr(name).or_else(|| fallback.map(str::to_string)).unwrap_or_default());
             rest = rest[close + 1..].trim_start();
+        } else if let Some((all, open)) = [(false, 8), (true, 9)].into_iter().find(|&(all, n)| rest.as_bytes().get(..n).is_some_and(|b| b.eq_ignore_ascii_case(if all { b"counters(" } else { b"counter(" })))
+            && let Some(counters) = counters
+        {
+            let (args, close) = split_args(&rest[open..])?;
+            let name = args.first()?.trim();
+            let (separator, style) = match all {
+                true => (Some(unquote(args.get(1)?.trim())?), args.get(2)),
+                false => (None, args.get(1)),
+            };
+            if name.is_empty() || args.len() > if all { 3 } else { 2 } {
+                return None;
+            }
+            let style = style.map_or("decimal", |s| s.trim());
+            let values = counters(name);
+            match separator {
+                Some(sep) => {
+                    let list: Vec<String> = if values.is_empty() { vec![counter_text(0, style)] } else { values.iter().map(|&n| counter_text(n, style)).collect() };
+                    out.push_str(&list.join(&sep));
+                }
+                None => out.push_str(&counter_text(values.last().copied().unwrap_or(0), style)),
+            }
+            rest = rest[open + close + 1..].trim_start();
         } else {
             return None;
         }
     }
     Some(out)
+}
+
+/// The arguments of a function from just after its `(`: split at the
+/// commas outside quotes and brackets, and the place of the `)`.
+fn split_args(s: &str) -> Option<(Vec<&str>, usize)> {
+    let (mut args, mut start, mut depth, mut quote) = (Vec::new(), 0, 0u32, None);
+    let mut chars = s.char_indices();
+    while let Some((i, c)) = chars.next() {
+        match (quote, c) {
+            (Some(_), '\\') => {
+                chars.next();
+            }
+            (Some(q), c) if c == q => quote = None,
+            (Some(_), _) => {}
+            (None, '"' | '\'') => quote = Some(c),
+            (None, '(') => depth += 1,
+            (None, ')') if depth == 0 => {
+                args.push(&s[start..i]);
+                return Some((args, i));
+            }
+            (None, ')') => depth -= 1,
+            (None, ',') if depth == 0 => {
+                args.push(&s[start..i]);
+                start = i + 1;
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+/// The text of a quoted string (escapes as in [`content_text`]).
+fn unquote(s: &str) -> Option<String> {
+    s.starts_with(['"', '\'']).then(|| content_text(s, &|_| None)).flatten()
 }
 
 impl Compound {
@@ -792,13 +895,18 @@ pub struct MediaQuery {
     pub hover: Option<bool>,
     /// `(pointer: ...)` ([`MediaEnv::pointer`]; `any-pointer` is the same).
     pub pointer: Option<Pointer>,
+    /// `(min-resolution: 2dppx)`, `(max-resolution)`, `(resolution)` and
+    /// `(-webkit-device-pixel-ratio)` bounds, in dppx (device pixels per
+    /// CSS pixel: [`MediaEnv::resolution`]).
+    pub min_resolution: Option<f32>,
+    pub max_resolution: Option<f32>,
 }
 
 /// What the `@media` features that do not depend on the viewport ask:
 /// how the app runs, what the user asked for and what the window shows.
 /// [`StyleIndex::with_supports`] leaves out the rules whose query does not
 /// fit, so a change of one of these needs a new index.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct MediaEnv {
     pub mode: Mode,
     /// The user asked for less motion: `(prefers-reduced-motion: reduce)`.
@@ -814,11 +922,14 @@ pub struct MediaEnv {
     pub hover: bool,
     /// How exact the pointer is: `(pointer: fine)`.
     pub pointer: Pointer,
+    /// Device pixels per CSS pixel, the window's scale (2 on most HiDPI
+    /// screens): `(min-resolution: 2dppx)`.
+    pub resolution: f32,
 }
 
 impl Default for MediaEnv {
     fn default() -> Self {
-        MediaEnv { mode: Mode::default(), reduced_motion: false, material: Material::default(), color_scheme: ColorScheme::Light, contrast: Contrast::NoPreference, hover: true, pointer: Pointer::Fine }
+        MediaEnv { mode: Mode::default(), reduced_motion: false, material: Material::default(), color_scheme: ColorScheme::Light, contrast: Contrast::NoPreference, hover: true, pointer: Pointer::Fine, resolution: 1.0 }
     }
 }
 
@@ -832,6 +943,8 @@ impl MediaEnv {
             && mq.contrast.is_none_or(|wanted| wanted == self.contrast)
             && mq.hover.is_none_or(|wanted| wanted == self.hover)
             && mq.pointer.is_none_or(|wanted| wanted == self.pointer)
+            && mq.min_resolution.is_none_or(|m| self.resolution >= m)
+            && mq.max_resolution.is_none_or(|m| self.resolution <= m)
     }
 }
 
@@ -882,8 +995,12 @@ pub enum Supports {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ContainerQuery {
     pub name: Option<String>,
-    /// The bounds, for the container's content box (`mode` is not used).
+    /// The condition: bounds for the container's content box (`mode` is
+    /// not used) and `style()` queries ([`Media::Style`]).
     pub size: Media,
+    /// The query of the `@container` block around this one: both must
+    /// hold, each for its own container.
+    pub outer: Option<Box<ContainerQuery>>,
 }
 
 /// `@property --name { syntax: "<length>"; inherits: false; initial-value: 0px }`
@@ -1130,6 +1247,8 @@ impl fmt::Display for MediaQuery {
                 };
                 format!("(pointer: {v})")
             }),
+            self.min_resolution.map(|r| format!("(min-resolution: {r}dppx)")),
+            self.max_resolution.map(|r| format!("(max-resolution: {r}dppx)")),
         ];
         let parts: Vec<String> = parts.into_iter().flatten().collect();
         if parts.is_empty() {
@@ -1179,6 +1298,32 @@ pub mod state {
     pub const EXITING: u32 = 1 << 17;
     /// Only while the starting style of a node is made (`@starting-style`).
     pub const STARTING: u32 = 1 << 18;
+    /// `:required`: a form control with `required`.
+    pub const REQUIRED: u32 = 1 << 19;
+    /// `:optional`: a form control that can be required and is not.
+    pub const OPTIONAL: u32 = 1 << 20;
+    /// `:indeterminate`: `indeterminate` is set (a checkbox in the mixed
+    /// state, a progress bar with no value, a radio of a group with no
+    /// choice).
+    pub const INDETERMINATE: u32 = 1 << 21;
+    /// `:in-range`: a control with a `min` or `max` whose value is inside.
+    pub const IN_RANGE: u32 = 1 << 22;
+    /// `:out-of-range`: the same with a value outside.
+    pub const OUT_OF_RANGE: u32 = 1 << 23;
+    /// `:default`: `default` is set (the default button of a dialog, a box
+    /// that was checked at first).
+    pub const DEFAULT: u32 = 1 << 24;
+    /// `:user-valid`: valid after the user changed it, or after a submit.
+    pub const USER_VALID: u32 = 1 << 25;
+    /// `:popover-open`: a popup in the top layer that is not modal.
+    pub const POPOVER_OPEN: u32 = 1 << 26;
+    /// `:modal`: a node with `modal` (a modal dialog).
+    pub const MODAL: u32 = 1 << 27;
+    /// `:fullscreen`: the root while the window is fullscreen.
+    pub const FULLSCREEN: u32 = 1 << 28;
+    /// The bits of [`crate::PseudoClass::Form`], which
+    /// [`crate::Element::form_state`] gives.
+    pub const FORM: u32 = REQUIRED | OPTIONAL | INDETERMINATE | IN_RANGE | OUT_OF_RANGE | DEFAULT | USER_VALID | POPOVER_OPEN | MODAL | FULLSCREEN;
 }
 
 /// The caller's element tree (renderfi's nodes). Cheap to copy (a handle).
@@ -1220,6 +1365,11 @@ pub trait Element: Copy {
     fn placeholder_shown(&self) -> bool {
         self.state() & state::PLACEHOLDER_SHOWN != 0
     }
+    /// The [`state::FORM`] bits (`:required`, `:in-range`, `:modal`, ...).
+    /// Asked only for those pseudo-classes. Default: the same bits of `state`.
+    fn form_state(&self) -> u32 {
+        self.state() & state::FORM
+    }
     /// The component node whose inside (its template) this element belongs
     /// to; None for the elements of a document (also for the children a
     /// document puts in a component's slots). Default: None.
@@ -1258,6 +1408,13 @@ pub trait Element: Copy {
     fn container_size(&self, _name: Option<&str>) -> Option<(f32, f32)> {
         None
     }
+    /// For `@container style(--name: value)`: does the custom property
+    /// `var` of the style container have `value` (`None`: any value)? The
+    /// style container is the parent, or the nearest container above with
+    /// `name` when one is given. Default: false.
+    fn container_style(&self, _name: Option<&str>, _var: &str, _value: Option<&str>) -> bool {
+        false
+    }
 }
 
 /// Match right to left; descendant combinators try every ancestor. This
@@ -1290,11 +1447,37 @@ pub fn substitute_vars<'a>(value: &'a str, vars: &Vars) -> Option<std::borrow::C
     cascade::substitute_with(value, vars).map(std::borrow::Cow::Owned)
 }
 
+/// A keyword every property takes (CSS Cascade 5).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CssWide {
+    Inherit,
+    Initial,
+    Unset,
+    Revert,
+    RevertLayer,
+}
+
+/// The CSS-wide keyword `value` is, in any case: `inherit`, `initial`,
+/// `unset`, `revert` or `revert-layer`.
+#[inline]
+pub fn css_wide(value: &str) -> Option<CssWide> {
+    let b = value.as_bytes();
+    if !(5..=12).contains(&b.len()) || !matches!(b[0] | 0x20, b'i' | b'u' | b'r') {
+        return None;
+    }
+    const ALL: [(&str, CssWide); 5] = [("inherit", CssWide::Inherit), ("initial", CssWide::Initial), ("unset", CssWide::Unset), ("revert", CssWide::Revert), ("revert-layer", CssWide::RevertLayer)];
+    ALL.iter().find(|(k, _)| value.eq_ignore_ascii_case(k)).map(|(_, w)| *w)
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Cascaded {
     /// Winning declarations (name -> value, `var()` substituted), excluding
-    /// custom properties, in a deterministic order (sorted by name).
+    /// custom properties: an `all` first (its value is for every property
+    /// not named after it), then the others by name, the normal ones
+    /// before the `!important` ones.
     pub declarations: Vec<(String, String)>,
+    /// The names of the declarations that won as `!important`.
+    pub important: Vec<String>,
     /// Custom properties for this element: the parent's, overridden by its own.
     pub vars: Vars,
 }
@@ -1482,6 +1665,12 @@ impl StyleIndex {
         self.inner.has_generated()
     }
 
+    /// True if some rule sets a `counter-*` property or shows a counter
+    /// in its `content`.
+    pub fn uses_counters(&self) -> bool {
+        self.inner.counters
+    }
+
     /// The `content` value the `::before` or `::after` rules give the
     /// generated node of `host` (`var()` replaced with `vars`, the
     /// variables of `host`). `None`: no such rule matches, or none sets
@@ -1542,16 +1731,17 @@ impl StyleIndex {
 
     /// The same cascade without copying (for engines styling many nodes per
     /// frame): winning declarations go to `out` (cleared first) as borrowed
-    /// names and values; only `var()` substitution allocates. Returns the
-    /// element's variables only when it defines its own; `None` means "the
-    /// same as `parent_vars`", so callers can share the parent's map.
+    /// names and values, with whether they won as `!important`; only
+    /// `var()` substitution allocates. Returns the element's variables only
+    /// when it defines its own; `None` means "the same as `parent_vars`",
+    /// so callers can share the parent's map.
     pub fn cascade_into<'a, E: Element>(
         &'a self,
         element: E,
         viewport: (f32, f32),
         inline: &'a [Declaration],
         parent_vars: &Vars,
-        out: &mut Vec<(&'a str, std::borrow::Cow<'a, str>)>,
+        out: &mut Vec<Won<'a>>,
     ) -> Option<Vars> {
         self.inner.cascade_into(element, viewport, inline, parent_vars, out)
     }
@@ -1590,7 +1780,7 @@ impl StyleIndex {
     /// [`StyleIndex::matching_into`]. Elements with the same matched
     /// rules, inline declarations and parent variables get the same
     /// result, so an engine can keep it and skip this step for them.
-    pub fn cascade_matched<'a>(&'a self, matched: &[(u64, u32)], inline: &'a [Declaration], parent_vars: &Vars, out: &mut Vec<(&'a str, std::borrow::Cow<'a, str>)>) -> Option<Vars> {
+    pub fn cascade_matched<'a>(&'a self, matched: &[(u64, u32)], inline: &'a [Declaration], parent_vars: &Vars, out: &mut Vec<Won<'a>>) -> Option<Vars> {
         self.inner.cascade_matched(matched, inline, parent_vars, out)
     }
 }

@@ -10,7 +10,7 @@
 use rf_core::NodeId;
 use rf_core::deco::{BgLayer, Shadow, TextShadows};
 use rf_core::effects::{Blend, ClipPath, FilterList, MaskImage};
-use rf_core::style::{ComputedStyle, TransformList, TransformOrigin};
+use rf_core::style::{ComputedStyle, ObjectPlace, Single, TransformFn, TransformList, TransformOrigin};
 use rf_layout::{Dimension, Edges};
 use crate::custom::Typed;
 use rf_util::FastMap;
@@ -401,6 +401,9 @@ enum Val {
     E([f32; 4]),
     /// (in a box: a list is far larger than the other values)
     T(Box<TransformList>),
+    /// `translate`, `rotate` or `scale`: one function (`TransformFn::None`
+    /// for `none`).
+    S(Single, Box<TransformFn>),
     /// A `transform-origin` or `perspective-origin`: x and y in px, x and y
     /// in percent, then z in px. `None` for a node without a transform: its
     /// origin is not known (the computed style keeps an origin only next
@@ -532,6 +535,12 @@ fn lerp(a: &Val, b: &Val, t: f32) -> Val {
         (Val::O(Some(x)), Val::O(Some(y))) => Val::O(Some([0, 1, 2, 3, 4].map(|i| l(x[i], y[i])))),
         // lists with different functions switch at the end too
         (Val::T(x), Val::T(y)) => x.mix(y, t).map_or_else(|| if t < 1.0 { a.clone() } else { b.clone() }, |l| Val::T(Box::new(l))),
+        // each by itself, as a list of one function (turns around two
+        // axes blend through their matrices)
+        (Val::S(k, x), Val::S(_, y)) => {
+            let one = |f: &TransformFn| TransformList([*f, TransformFn::None, TransformFn::None, TransformFn::None, TransformFn::None, TransformFn::None]);
+            one(x).mix(&one(y), t).map_or_else(|| if t < 1.0 { a.clone() } else { b.clone() }, |l| Val::S(*k, Box::new(l.0[0])))
+        }
         // filter lists blend function by function; lists that do not match switch
         (Val::Filter(x), Val::Filter(y)) => x.mix(y, t).map_or_else(|| if t < 1.0 { a.clone() } else { b.clone() }, Val::Filter),
         // shapes of the same kind blend; others switch
@@ -652,6 +661,26 @@ macro_rules! side_width {
     };
 }
 
+/// The field of `translate`, `rotate` or `scale`.
+const fn single(which: Single) -> Field {
+    let get: fn(&ComputedStyle) -> Val = match which {
+        Single::Translate => |s| Val::S(Single::Translate, Box::new(s.paint.single_transform(Single::Translate))),
+        Single::Rotate => |s| Val::S(Single::Rotate, Box::new(s.paint.single_transform(Single::Rotate))),
+        Single::Scale => |s| Val::S(Single::Scale, Box::new(s.paint.single_transform(Single::Scale))),
+    };
+    let set: fn(&mut ComputedStyle, Val) = |s, v| {
+        if let Val::S(k, f) = v {
+            s.paint.set_single_transform(k, *f)
+        }
+    };
+    let name = match which {
+        Single::Translate => "translate",
+        Single::Rotate => "rotate",
+        Single::Scale => "scale",
+    };
+    Field { name, get, set }
+}
+
 /// Every animatable property and where it lives in the computed style.
 static FIELDS: &[Field] = &[
     field!("background-color", C, paint.background),
@@ -661,7 +690,10 @@ static FIELDS: &[Field] = &[
     field!("opacity", F, paint.opacity),
     field!("border-radius", F, paint.border_radius),
     Field { name: "transform", get: |s| Val::T(Box::new(s.paint.transform_list())), set: |s, v| if let Val::T(x) = v { s.paint.set_transform_list(*x) } },
-    // after `transform`: an origin is kept only next to a transform
+    single(Single::Translate),
+    single(Single::Rotate),
+    single(Single::Scale),
+    // after the transforms: an origin is kept only next to a transform
     Field {
         name: "transform-origin",
         get: |s| s.paint.transform.as_ref().map_or(Val::O(None), |t| origin_val(&t.origin)),
@@ -739,6 +771,19 @@ static FIELDS: &[Field] = &[
             {
                 let e = s.paint.effects_mut();
                 (e.mask_place.x, e.mask_place.y) = (x, y);
+            }
+        },
+    },
+    Field {
+        name: "object-position",
+        get: |s| Val::MaskPos(s.paint.object.as_ref().map_or(ObjectPlace::DEFAULT.position, |o| o.position)),
+        set: |s, v| {
+            if let Val::MaskPos(position) = v {
+                let o = s.paint.object.get_or_insert_with(|| Box::new(ObjectPlace::DEFAULT));
+                o.position = position;
+                if **o == ObjectPlace::DEFAULT {
+                    s.paint.object = None;
+                }
             }
         },
     },
@@ -887,6 +932,9 @@ fn is_layout(field: usize) -> bool {
             | "opacity"
             | "border-radius"
             | "transform"
+            | "translate"
+            | "rotate"
+            | "scale"
             | "transform-origin"
             | "perspective"
             | "perspective-origin"
@@ -895,6 +943,7 @@ fn is_layout(field: usize) -> bool {
             | "clip-path"
             | "mask-image"
             | "mask-position"
+            | "object-position"
             | "mask-size"
             | "mix-blend-mode"
             | "box-shadow"
@@ -916,7 +965,7 @@ fn is_layout(field: usize) -> bool {
 
 /// The field moves the node's transform: its functions or its origin.
 fn is_transform(field: usize) -> bool {
-    matches!(FIELDS[field].name, "transform" | "transform-origin")
+    matches!(FIELDS[field].name, "transform" | "translate" | "rotate" | "scale" | "transform-origin")
 }
 
 fn is_origin(field: usize) -> bool {
@@ -1145,7 +1194,8 @@ fn parse_val(like: &Val, text: &str, env: &rf_core::LenEnv) -> Option<Val> {
             Some(p) => Val::F(p.trim().parse::<f32>().ok()? / 100.0),
             None => Val::F(px(t)?),
         },
-        Val::C(_) => Val::C(rf_core::value::parse_color(t)?),
+        // (`light-dark()` in a keyframe: the node's side, `env.dark`)
+        Val::C(_) => Val::C(rf_core::color::with_context(rf_core::color::ColorContext { dark: env.dark, ..Default::default() }, || rf_core::value::parse_color(t)).0?),
         Val::D(_) => Val::D(rf_core::Length::parse(t)?.resolve(env)),
         Val::E(_) => Val::E(match rf_core::value::parse_edges(t) {
             Some(e) => e,
@@ -1161,6 +1211,7 @@ fn parse_val(like: &Val, text: &str, env: &rf_core::LenEnv) -> Option<Val> {
             }
         }),
         Val::T(_) => Val::T(Box::new(TransformList::parse(t).ok()?)),
+        Val::S(k, _) => Val::S(*k, Box::new(k.parse(t).ok()?)),
         Val::O(_) => origin_val(&TransformOrigin::parse(t).ok()?),
         Val::Filter(_) => Val::Filter(FilterList::parse(t).ok()?),
         Val::Clip(_) => Val::Clip(ClipPath::parse(t).ok()?),
@@ -1335,8 +1386,11 @@ impl Animator {
         p
     }
 
-    /// `cs` is the new target style. Start tracks for changed fields, then
-    /// write the current animated values into `cs`.
+    /// `cs` is the new target style: the cascade's, without the values of
+    /// keyframe animations (browsers do not start a transition for them).
+    /// Start tracks for changed fields. Then call [`Animator::play`] to
+    /// write the values the transitions have now into `cs`: after the
+    /// keyframe animations, as transitions come last in the CSS cascade.
     ///
     /// `width`/`height` animate to and from `auto` (like CSS
     /// `interpolate-size: allow-keywords`): `auto` at the start is the size
@@ -1347,7 +1401,7 @@ impl Animator {
     /// starts from its starting style; a running transition of it is
     /// dropped (it was hidden).
     #[allow(clippy::too_many_arguments)]
-    pub fn apply(&mut self, node: NodeId, cs: &mut ComputedStyle, specs: &[Transition], now: f64, last_size: Option<(f32, f32)>, before: Before) -> Running {
+    pub fn apply(&mut self, node: NodeId, cs: &ComputedStyle, specs: &[Transition], now: f64, last_size: Option<(f32, f32)>, before: Before) {
         let spec_for = |f: usize| specs.iter().rev().find(|s| s.target.covers_field(f));
         let prev = match before {
             Before::Last => self.targets.get(&node),
@@ -1418,7 +1472,11 @@ impl Animator {
         if let Some(old) = self.targets.insert(node, cs.clone()) {
             rf_core::style::TextStyle::unpin(old.text.handles());
         }
+    }
 
+    /// Write the values the transitions of `node` have at `now` into `cs`
+    /// (see [`Animator::apply`]), and forget the ones that are over.
+    pub fn play(&mut self, node: NodeId, cs: &mut ComputedStyle, now: f64) -> Running {
         let mut running = Running::default();
         if !self.holds.is_empty()
             && let Some((shown, until)) = self.holds.get(&node).and_then(|h| h.display)

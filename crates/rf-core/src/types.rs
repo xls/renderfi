@@ -352,6 +352,12 @@ impl Registry {
         }
     }
 
+    /// Some type has the property `prop`. (A name can be an atom for other
+    /// reasons: an event, a keyword.)
+    pub fn is_property_of_some_type(&self, prop: Atom) -> bool {
+        self.types.iter().any(|t| t.property(prop).is_some())
+    }
+
     pub fn get(&self, id: TypeId) -> Option<&Arc<TypeInfo>> {
         if id.0 == 0 {
             return None;
@@ -429,7 +435,7 @@ pub fn coerce_prop(name: Atom, v: &Value, kind: &Kind, interner: &mut Interner) 
             Ok(Value::Length(l))
         }
         // `vertical-align: 4px` or `20%` raises by that much; else a keyword
-        (crate::builtin::atoms::VERTICAL_ALIGN, Value::String(s)) if s.trim_start().starts_with(|c: char| c.is_ascii_digit() || matches!(c, '-' | '+' | '.')) || s.trim_start().starts_with("calc(") => {
+        (crate::builtin::atoms::VERTICAL_ALIGN, Value::String(s)) if s.trim_start().starts_with(|c: char| c.is_ascii_digit() || matches!(c, '-' | '+' | '.')) || s.contains('(') => {
             let l = Length::parse(s).filter(|l| l.unit != crate::value::LengthUnit::Auto).ok_or_else(|| Error::mismatch(kind.name(), v.kind_name()))?;
             Ok(Value::Length(l))
         }
@@ -512,7 +518,13 @@ pub fn coerce(v: &Value, kind: &Kind, interner: &mut Interner) -> Result<Value, 
         // (`auto` is the same: `caret-color: auto` is the text color)
         (Kind::Color, Value::String(s)) if s.trim().eq_ignore_ascii_case("currentcolor") || s.trim().eq_ignore_ascii_case("auto") => Value::Atom(crate::builtin::atoms::CURRENTCOLOR),
         (Kind::Color, Value::Atom(a)) if *a == crate::builtin::atoms::CURRENTCOLOR => Value::Atom(*a),
-        (Kind::Color, Value::String(s)) => Value::Color(parse_color(s).ok_or_else(mismatch)?),
+        // a color that reads the node (`light-dark()`, `rgb(from currentColor ...)`)
+        // stays text: it is read again when the style is computed
+        (Kind::Color, Value::String(s)) => match crate::color::with_context(crate::color::ColorContext::default(), || parse_color(s)) {
+            (Some(_), read) if read != 0 => Value::String(s.clone()),
+            (Some(c), _) => Value::Color(c),
+            (None, _) => return Err(mismatch()),
+        },
         (Kind::Length, Value::Length(l)) if l.value.is_finite() => Value::Length(*l),
         (Kind::Length, Value::Float(f)) if f.is_finite() => Value::Length(Length::px(*f as f32)),
         (Kind::Length, Value::Int(i)) => Value::Length(Length::px(*i as f32)),

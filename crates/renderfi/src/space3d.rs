@@ -128,7 +128,7 @@ impl FrameState {
         }
         let t = l.style.paint.transform.as_deref()?;
         // (`spaces`: some node is `preserve-3d`, so a parent may be)
-        if t.preserve_3d || t.backface_hidden || self.spaces || t.list.is_3d() {
+        if t.preserve_3d || t.backface_hidden || self.spaces || t.is_3d() {
             return self.placement_3d(ctx, scroll, id, l, off);
         }
         Some(placement_2d(l, off))
@@ -149,8 +149,8 @@ impl FrameState {
             let s = if pl.style.paint.clip { scroll.get(&p).copied().unwrap_or((0.0, 0.0)) } else { (0.0, 0.0) };
             perspective = pt.perspective_matrix([pl.rect.x - off.0 + s.0, pl.rect.y - off.1 + s.1, pl.rect.width, pl.rect.height]);
         }
-        let moved = !t.list.is_none();
-        if !(t.list.is_3d() || t.preserve_3d || ((shared || t.backface_hidden) && moved) || (shared && t.backface_hidden)) {
+        let moved = t.moves();
+        if !(t.is_3d() || t.preserve_3d || ((shared || t.backface_hidden) && moved) || (shared && t.backface_hidden)) {
             return Some(placement_2d(l, off));
         }
         let own = t.matrix3d([l.rect.x - off.0, l.rect.y - off.1, l.rect.width, l.rect.height]);

@@ -534,7 +534,8 @@ impl Forms {
         let Some(n) = &self.n else { return };
         let x = &self.forms[f].fields[i];
         let validity = match (&x.error, x.touched) {
-            (None, _) => atoms::VALID,
+            (None, false) => atoms::VALID,
+            (None, true) => atoms::USER_VALID,
             (Some(_), false) => atoms::INVALID,
             (Some(_), true) => atoms::USER_INVALID,
         };

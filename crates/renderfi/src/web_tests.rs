@@ -2001,3 +2001,135 @@ fn standard_forms_of_renderfi_properties() {
     assert_eq!(rare.selection_color, 0xFFFF_0000);
     assert_eq!(rare.selection_background, 0xFF00_00FF);
 }
+
+/// A name that the engine knows for another reason (an event like
+/// `pinch`, a keyword like `fill`) is still an unknown property:
+/// it gives a warning, not silence.
+#[test]
+fn a_name_that_is_no_property_warns() {
+    let (mut ui, _, _) = page(".a { pinch: 10deg; fill: red; width: 4px }", "", &[("box", "class: a")]);
+    ui.update(100.0, 100.0);
+    let w = ui.take_warnings();
+    for name in ["pinch", "fill"] {
+        assert!(w.iter().any(|x| x.contains(&format!("unknown property '{name}'"))), "{name}: {w:?}");
+    }
+    assert_eq!(w.len(), 2, "{w:?}");
+}
+
+/// The `-webkit-` names that web CSS still writes give the same style as
+/// the standard properties.
+#[test]
+fn webkit_names_are_read_as_the_standard_properties() {
+    let text = "one two three four five six seven eight nine ten eleven twelve thirteen";
+    let style_of = |css: &str| {
+        let (mut ui, _, k) = page(css, "width: 60px", &[("text", "class: a")]);
+        ui.set(k[0], "text", text).unwrap();
+        ui.update(200.0, 200.0);
+        assert!(ui.take_warnings().is_empty(), "{css}");
+        let l = ui.layout(k[0]).unwrap();
+        (l.style.clone(), l.text.as_ref().map_or(0, |t| t.lines.len()))
+    };
+    let webkit = style_of(
+        ".a { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; \
+         background-image: linear-gradient(red, blue); -webkit-background-clip: text; -webkit-text-fill-color: transparent; \
+         -webkit-backdrop-filter: blur(4px); -webkit-mask: linear-gradient(black, transparent); -webkit-user-select: none }",
+    );
+    let standard = style_of(
+        ".a { display: block; line-clamp: 2; overflow: hidden; \
+         background-image: linear-gradient(red, blue); background-clip: text; color: transparent; \
+         backdrop-filter: blur(4px); mask-image: linear-gradient(black, transparent); user-select: none }",
+    );
+    assert_eq!(webkit.1, 2, "two lines");
+    assert_eq!(webkit, standard);
+}
+
+/// `:required`, `:optional`, `:in-range`, `:out-of-range`,
+/// `:indeterminate`, `:user-valid`, `:modal`, `:popover-open` and
+/// `:read-write` follow the properties, also when they change after the
+/// first frame (only the changed node is restyled).
+#[test]
+fn form_and_top_layer_pseudo_classes_follow_the_properties() {
+    let (mut ui, _, k) = page(
+        "input, box { width: 10px; height: 10px } \
+         :required { width: 21px } :optional { width: 22px } :user-valid { width: 51px } \
+         :in-range { opacity: 0.25 } :out-of-range { opacity: 0.5 } \
+         :indeterminate { width: 41px } :modal { width: 61px } :popover-open { width: 62px } \
+         :read-write { color: #00ff00 } :read-only { color: #ff0000 }",
+        "flex-direction: column; align-items: flex-start",
+        &[("input", ""), ("input", ""), ("input", ""), ("input", ""), ("box", ""), ("box", ""), ("box", ""), ("box", "")],
+    );
+    ui.set(k[0], "required", true).unwrap();
+    for (n, text) in [(k[2], "5"), (k[3], "50")] {
+        ui.set(n, "min", "1").unwrap();
+        ui.set(n, "max", "10").unwrap();
+        ui.set(n, "text", text).unwrap();
+    }
+    ui.set(k[4], "indeterminate", true).unwrap();
+    ui.set(k[5], "modal", true).unwrap();
+    ui.set(k[6], "top-layer", true).unwrap();
+    ui.set(k[7], "contenteditable", "true").unwrap();
+    ui.update(400.0, 400.0);
+    // the width, and the opacity that says in range (0.25) or out (0.5)
+    let size = |ui: &Ui, n: NodeId| {
+        let l = ui.layout(n).unwrap();
+        (l.rect.width, l.style.paint.opacity)
+    };
+    let color = |ui: &Ui, n: NodeId| ui.layout(n).unwrap().style.text.color;
+    assert_eq!(size(&ui, k[0]), (21.0, 1.0), ":required");
+    assert_eq!(size(&ui, k[1]), (22.0, 1.0), ":optional; no min or max: no range");
+    assert_eq!(size(&ui, k[2]), (22.0, 0.25), ":in-range");
+    assert_eq!(size(&ui, k[3]), (22.0, 0.5), ":out-of-range");
+    assert_eq!(size(&ui, k[4]), (41.0, 1.0), ":indeterminate; a box is not a control");
+    assert_eq!(size(&ui, k[5]), (61.0, 1.0), ":modal");
+    assert_eq!(size(&ui, k[6]), (62.0, 1.0), ":popover-open");
+    assert_eq!((color(&ui, k[1]), color(&ui, k[4]), color(&ui, k[7])), (0xFF00_FF00, 0xFFFF_0000, 0xFF00_FF00), ":read-write: a field, editable content");
+    // changes after the first frame
+    ui.set(k[0], "required", false).unwrap();
+    ui.set(k[1], "readonly", true).unwrap();
+    ui.set(k[2], "validity", Value::Atom(atoms::USER_VALID)).unwrap();
+    ui.set(k[3], "text", "").unwrap();
+    ui.set(k[4], "indeterminate", false).unwrap();
+    ui.set(k[5], "modal", false).unwrap();
+    ui.set(k[6], "top-layer", false).unwrap();
+    ui.set(k[7], "contenteditable", "false").unwrap();
+    ui.update(400.0, 400.0);
+    assert_eq!(size(&ui, k[0]), (22.0, 1.0), "not required any more");
+    assert_eq!(color(&ui, k[1]), 0xFFFF_0000, "readonly now: :read-only");
+    assert_eq!(size(&ui, k[2]), (51.0, 0.25), ":user-valid");
+    assert_eq!(size(&ui, k[3]), (22.0, 0.25), "an empty value is in range");
+    assert_eq!((size(&ui, k[4]), size(&ui, k[5]), size(&ui, k[6])), ((10.0, 1.0), (10.0, 1.0), (10.0, 1.0)));
+    assert_eq!(color(&ui, k[7]), 0xFFFF_0000, "not editable any more");
+    // a value out of range again
+    ui.set(k[3], "text", "0.5").unwrap();
+    ui.update(400.0, 400.0);
+    assert_eq!(size(&ui, k[3]).1, 0.5);
+    // :fullscreen never matches yet
+    let (mut ui, root, _) = page(":fullscreen { width: 5px }", "width: 50px", &[]);
+    ui.update(100.0, 100.0);
+    assert_eq!(width(&ui, root), 50.0);
+}
+
+/// `x::backdrop` styles the `backdrop` node whose first child matches
+/// `x`, and a change of that child restyles the backdrop.
+#[test]
+fn backdrop_is_styled_from_the_node_inside() {
+    let (mut ui, root, _) = page(
+        ".dlg::backdrop { background-color: #0000ff } .dlg.closing::backdrop { background-color: #ff0000 }",
+        "width: 200px; height: 200px",
+        &[],
+    );
+    let back = ui.add(Some(root), "backdrop", "").unwrap();
+    let dlg = ui.add(Some(back), "box", "width: 50px; height: 40px").unwrap();
+    ui.set(dlg, atoms::CLASS, "dlg").unwrap();
+    ui.update(400.0, 300.0);
+    let l = ui.layout(back).unwrap();
+    assert_eq!(l.style.paint.background, 0xFF00_00FF);
+    // it covers the window and centers the node, in the top layer
+    assert_eq!((l.rect.width, l.rect.height), (400.0, 300.0));
+    assert!(ui.in_top_layer(back));
+    let d = ui.layout(dlg).unwrap().rect;
+    assert_eq!((d.x, d.y), (175.0, 130.0));
+    ui.add_class(dlg, "closing").unwrap();
+    ui.update(400.0, 300.0);
+    assert_eq!(ui.layout(back).unwrap().style.paint.background, 0xFFFF_0000, "the class of the node inside restyles the backdrop");
+}
