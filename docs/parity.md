@@ -18,9 +18,9 @@ Each row has five cells: the web feature, the renderfi equivalent with a link to
 The page is checked by the test `the_parity_matrix_is_true` in `crates/renderfi/tests/guide.rs`, so it cannot go stale:
 
 - A `done` or `partial` row links to the guide and names a file that exists.
-- In part 1 the CSS in the first cell is tried. A code span with `{` is loaded as a stylesheet, and one with a colon and a space is set as a declaration. In a `done` row it must load with no problem. In a `missing` or `not planned: legacy` row it must give a problem. So a property that starts to work fails the test until its row says so.
+- In part 1 and part 4 the CSS in the first cell is tried. A code span with `{` is loaded as a stylesheet, and one with a colon and a space is set as a declaration. In a `done` row it must load with no problem. In a `missing` or `not planned: legacy` row it must give a problem. So a property that starts to work fails the test until its row says so.
 - Every demo in the demo cell is in the list of the showcase (`apps/showcase/src/demos.rs`), and its two files exist.
-- Every CSS property of `spec/renderfi.rfspec` is named in part 1.
+- Every CSS property of `type node` in `spec/renderfi.rfspec` is named in part 1 (a web property) or in part 4 (a property that only renderfi has), or it is a markup attribute (a list in the test).
 - The summary below is made from the tables.
 
 The files in the proof cell are tests that use the feature. A longhand property may be tested there through its shorthand (`border-right-width` through `border`), and a few longhands are named by no test: for those the proof is the check above.
@@ -33,9 +33,10 @@ The check proves that the engine takes a feature. It does not prove that every c
 
 | part | done | partial | missing | not planned: legacy |
 |---|---|---|---|---|
-| 1. CSS | 52 | 16 | 30 | 3 |
+| 1. CSS | 51 | 16 | 29 | 3 |
 | 2. DOM and platform APIs | 19 | 18 | 6 | 1 |
 | 3. Library patterns | 15 | 5 | 4 | 0 |
+| 4. Renderfi-only features | 14 | 0 | 0 | 0 |
 
 <!-- end of the summary -->
 
@@ -65,8 +66,7 @@ The largest missing parts for a port of a React app:
 | `margin`, `margin-top`, `margin-right`, `margin-bottom`, `margin-left`, `padding`, `padding-top`, `padding-right`, `padding-bottom`, `padding-left`, `margin: 0 auto` | the same: [Layout](guide/css.md#layout) | done | `crates/rf-layout/src/tests/block.rs`, `crates/renderfi/src/incremental_tests.rs`, `crates/rf-layout/src/tests.rs` | |
 | `margin-inline-start`, `margin-inline-end`, `padding-inline-start`, `padding-inline-end`, `margin-inline: auto`, `padding-block: 4px`, `inset-inline: 0` | the logical properties follow `direction`: [Right to left](guide/css.md#right-to-left) | done | `crates/rf-layout/src/tests/rtl.rs`, `crates/renderfi/tests/css_parity.rs`, `crates/renderfi/src/rtl_tests.rs`, `crates/renderfi/src/web_tests.rs` | |
 | `flex-direction`, `flex-wrap`, `justify-content`, `align-items`, `align-self`, `align-content`, `flex-grow`, `flex-shrink`, `flex-basis`, `flex: 1`, `flex-flow: row wrap`, `order`, `gap`, `row-gap`, `column-gap`, `place-items: center`, `place-content: center`, `place-self: center` | Flexbox: [Flex extras](guide/css.md#flex-extras) | done | `crates/rf-layout/src/tests/web.rs`, `crates/renderfi/tests/css_parity.rs`, `crates/renderfi/src/incremental_tests.rs`, `crates/renderfi/src/web_tests.rs` | `transitions/flex`, `layout/order` |
-| `grid-template-columns: repeat(auto-fill, minmax(120px, 1fr))`, `grid-template-rows`, `grid-template-areas`, `grid-auto-columns`, `grid-auto-rows`, `grid-auto-flow: row-dense`, `grid-column: 1 / span 2`, `grid-row`, `grid-row-start`, `grid-row-end`, `grid-column-start`, `grid-column-end`, `grid-area: 1 / 1 / 2 / 3`, `justify-items`, `justify-self` | CSS Grid. The dense flow is written `row-dense` or `column-dense`: [Grid](guide/css.md#grid) | done | `crates/rf-layout/src/tests/grid.rs`, `crates/renderfi/tests/css_parity.rs`, `crates/renderfi/src/web_tests.rs` | |
-| `grid-auto-flow: dense`, `grid-auto-flow: row dense` | the web's spelling of the dense flow is not read: write `row-dense` or `column-dense` | missing | | |
+| `grid-template-columns: repeat(auto-fill, minmax(120px, 1fr))`, `grid-template-rows`, `grid-template-areas`, `grid-auto-columns`, `grid-auto-rows`, `grid-auto-flow: row dense`, `grid-column: 1 / span 2`, `grid-row`, `grid-row-start`, `grid-row-end`, `grid-column-start`, `grid-column-end`, `grid-area: 1 / 1 / 2 / 3`, `justify-items`, `justify-self` | CSS Grid. `grid-auto-flow` also reads `dense`, `column dense` and renderfi's `row-dense`, `column-dense`: [Grid](guide/css.md#grid) | done | `crates/rf-layout/src/tests/grid.rs`, `crates/renderfi/tests/css_parity.rs`, `crates/renderfi/src/web_tests.rs` | |
 | `grid-template-columns: subgrid`, `grid-template-rows: masonry` | give the tracks again | missing | | |
 | `column-count`, `column-width`, `columns: 2`, `column-fill`, `column-span`, `column-rule-width`, `column-rule-style`, `column-rule-color`, `break-inside: avoid` | multi-column. It breaks between children and between the lines of a text node; a box with children stays whole: [Columns](guide/css.md#columns) | partial | `crates/rf-layout/src/tests/multicol.rs`, `crates/renderfi/src/columns_tests.rs` | `text/columns` |
 | `break-before: column`, `break-after: column` | one node per paragraph | missing | | |
@@ -103,7 +103,6 @@ The largest missing parts for a port of a React app:
 | `resize: both`, `appearance: none`, `accent-color: red`, `color-scheme: dark` | a `splitter` resizes; widgets are styled by their parts ([skinning](guide/skinning.md)) | missing | | |
 | `object-fit: cover`, `object-position: center`, `image-rendering: pixelated` | the `fit` attribute of `image` ([drawing](guide/drawing.md#image)) | missing | | `pictures/fit` |
 | `isolation: isolate` | `z-index: 0` | missing | | |
-| `background-gradient-to`, `window-material`, `placeholder-color`, `selection-color`, `selection-background-color`, `font-smooth`, `scroll-drag` | properties that only renderfi has. On the web: a gradient, `::placeholder`, `::selection`, `-webkit-font-smoothing`. `window-material` is the blur behind a window: [Properties](guide/css.md#properties) | done | `crates/renderfi/src/tests.rs`, `crates/renderfi/src/scroll_tests.rs`, `crates/rf-markup/tests/selectors.rs`, `crates/rf-markup/tests/css.rs` | `input/selection` |
 
 ### Text and fonts
 
@@ -264,3 +263,26 @@ The largest missing parts for a port of a React app:
 | command palettes (cmdk) | none. The building blocks are the combo-box and the search-field | missing | | |
 | Markdown, syntax colors, math (react-markdown, KaTeX) | rf-markdown, rf-syntax, rf-math: [markdown](guide/charts-and-markdown.md#markdown), [Math](guide/math.md) | done | `crates/rf-markdown/tests/render.rs`, `crates/rf-math/tests/tex.rs` | `widgets/markdown`, `widgets/code-editor`, `text/math` |
 | undo and redo libraries | rf-app-kit: commands and a stack, undo for a UI: [Undo and redo](guide/app-kit.md#undo-and-redo) | done | `crates/renderfi/examples/guide_appkit.rs` | `widgets/text-fields` |
+
+## 4. Renderfi-only features
+
+These features have no form on the web, or they have a standard form that renderfi reads as well. A port can ignore them: write the standard form. Use them only when the web cannot do the job. The status of every row is `done`. The column "renderfi" says what to write, and the first cell says what the web has instead.
+
+The test checks that every CSS property of `type node` in `spec/renderfi.rfspec` is a web property (part 1), a markup attribute or named here. A new property that only renderfi has fails the test until it has a row here. The CSS in a row must load without a problem.
+
+| renderfi-only | renderfi, and the standard form | status | proof | demo |
+|---|---|---|---|---|
+| `background-gradient-to: #8a5cff` | a vertical gradient from `background-color`. Write `background-image: linear-gradient(...)` instead: [Paint](guide/css.md#paint) | done | `crates/rf-markup/tests/cascade.rs` | |
+| `window-material: blur` | the blur behind a transparent window. The web has `backdrop-filter` only inside a page: [@media](guide/css.md#media) | done | `crates/renderfi/src/material.rs` | |
+| `scroll-drag: mouse` | a mouse drag scrolls the container and flings on. The web does this with script: [Scrolling](guide/scrolling.md) | done | `crates/renderfi/src/scroll_tests.rs` | |
+| `caret-offset` (an attribute) | the cursor of a node that shows text but is not a field, such as a terminal: [Accessibility attributes](guide/markup.md#accessibility-attributes) | done | `crates/rf-access/tests/features.rs` | |
+| `debug-only` (an attribute) | the element is made only in debug and editor mode: [Modes](guide/markup.md#modes-debug-only-and-editor-only) | done | `crates/renderfi/src/inspect_tests.rs` | |
+| `editor-only` (an attribute) | the element is made only in editor mode: [Modes](guide/markup.md#modes-debug-only-and-editor-only) | done | `crates/renderfi/src/inspect_tests.rs` | |
+| `.zone:drop-target { color: red }` | a node that takes a drag from outside matches while the drag is over it. The web has no such class; it uses `dragenter` and `dragleave`: [app loop](guide/app-loop.md) | done | `crates/renderfi/src/tests.rs` | |
+| `.card:dragging { opacity: 0.5 }` | a node matches while it is dragged: a pan, an `on-drag` drag, a drag of a `draggable` node, an item a sortable lifted. The web has no such class; it sets a class in `dragstart` and `dragend`: [Selectors](guide/css.md#selectors) | done | `crates/renderfi/src/dnd_tests.rs` | `widgets/kanban` |
+| `width: 120` | a number without a unit is pixels. The web needs `px` (except for `0`): [Value forms](guide/css.md#value-forms) | done | `crates/renderfi/src/web_tests.rs` | |
+| `font-family: mono` | the words `sans` and `mono` name the built-in fonts. The web writes `sans-serif` and `monospace`, which work too: [Fonts](guide/css.md#fonts-emoji-and-other-scripts) | done | `crates/renderfi/src/web_tests.rs` | |
+| `placeholder-color: #888` | the same as `::placeholder { color: #888 }`: [Pseudo-elements](guide/css.md#more-pseudo-elements-and-pseudo-classes) | done | `crates/renderfi/src/web_tests.rs` | `input/selection` |
+| `selection-color: red`, `selection-background-color: blue` | the same as `::selection { color: red; background-color: blue }`: [Pseudo-elements](guide/css.md#more-pseudo-elements-and-pseudo-classes) | done | `crates/renderfi/src/web_tests.rs` | `input/selection` |
+| `font-smooth: grayscale` | the same as `-webkit-font-smoothing: antialiased` (`subpixel` is `subpixel-antialiased`): [Crisp text](guide/css.md#crisp-text) | done | `crates/renderfi/src/web_tests.rs` | |
+| `grid-auto-flow: row-dense`, `grid-auto-flow: column-dense` | the same as `grid-auto-flow: row dense` and `column dense`: [Grid](guide/css.md#grid) | done | `crates/renderfi/src/web_tests.rs` | |

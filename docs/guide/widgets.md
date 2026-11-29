@@ -1432,7 +1432,9 @@ Cells can be widgets and components: a `grid-template` child (or `Column::templa
 
 ## code-editor
 
-A code editor for IDEs and shader editors: syntax colors, folding, many carets, find and replace with regexes, a minimap, diagnostics, and editor services for language servers. A million lines stay fast. It has its own page: [code-editor.md](code-editor.md).
+A code editor for IDEs and shader editors: syntax colors, folding, many carets, a find and replace bar with regexes, go to line, word wrap, a minimap, diagnostics, and editor services for language servers. A million lines stay fast. It has its own page: [code-editor.md](code-editor.md).
+
+The widgets make two kinds of nodes for it. The find bar (Ctrl+F) is a child of the editor: `code-find-bar` with the rows `code-find-row`, `code-replace-row` and `code-goto-row`, the fields `code-find-input`, `code-replace-input` and `code-goto-input`, the buttons `code-find-button`, `code-find-toggle` and `code-find-expand`, and the count `code-find-count` ([Find and replace](code-editor.md#find-and-replace)). The popups are in the top layer: `native-popup` with `native-popup-body`, `native-popup-row`, `native-popup-icon`, `native-popup-swatch`, `native-popup-label`, `native-popup-detail`, `native-popup-line`, `native-popup-text`, `native-popup-doc` and `native-popup-picture` ([Popups](code-editor.md#popups)). Any native widget can have such popups (`rf_widgets::overlay`).
 
 ```html
 <box style="flex-direction: column; height: 200">

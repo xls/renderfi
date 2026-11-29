@@ -32,8 +32,14 @@
 //!   bracket, Ctrl+/ (comments), Tab and Shift+Tab, Alt+Up/Down (move
 //!   lines), Shift+Alt+Down (duplicate), Ctrl+Shift+K (delete lines).
 //! - **Find and replace** with regexes (`rf_syntax::regex`, no
-//!   backtracking): [`find`], [`find_next`], [`replace_next`],
-//!   [`replace_all`]. Matches show in the text and on the scroll bar.
+//!   backtracking): a built-in find bar (Ctrl+F, Ctrl+H, Ctrl+G for a
+//!   line; the widgets make it, `find-bar="none"` turns it off) and
+//!   [`find`], [`find_next`], [`replace_next`], [`replace_all`] from code.
+//!   Matches show in the text and on the scroll bar.
+//! - **Commands and keys** in one table ([`keys`]): the keys of the
+//!   platform (Ctrl, or Cmd on macOS), [`run`] and [`commands`].
+//! - **Popups** (completions, signature help, tooltips) are nodes in the
+//!   top layer (`crate::overlay`): no box cuts them.
 //! - **Minimap** (`minimap` property or `--code-minimap: on` in CSS): one
 //!   low-resolution picture, changed only where lines change.
 //! - **Diagnostics** ([`set_diagnostics`]): squiggly lines and messages on
@@ -65,11 +71,14 @@ mod aids;
 mod find;
 mod fold;
 mod inline;
+pub mod keys;
 mod model;
 mod services;
 mod view;
+mod wrap;
 
 pub use find::FindOptions;
+pub use keys::CodeCommand;
 pub use fold::Folds;
 pub use model::{ChangeEvent, Diagnostic, Doc, EditKind, InlayHint, Marker, MarkerKind, Metrics, Mono, Pos, Sel, SemanticToken, Severity, TextEdit, col_from_utf16, utf16_col};
 pub use services::{CompletionItem, CompletionKind, Completions, HoverPicture, Inline, InlineKind, LineDecorator, SignatureHelp};
@@ -80,6 +89,13 @@ pub use view::{CodeEditor, ColorEdit};
 ///
 /// [`Widgets::open_code_color`]: crate::Widgets
 pub(crate) const COLOR_ACTION: &str = "widget:code-color";
+
+/// The action the editor sends for its find bar (payload "find",
+/// "replace", "goto" or "close"): the widgets open or close the bar.
+pub(crate) const FIND_ACTION: &str = "widget:code-find";
+
+/// The editor's popups as nodes in the top layer (see `crate::overlay`).
+pub const POPUPS: crate::overlay::OverlaySource = view::popups::SOURCE;
 
 use renderfi::native::prop;
 use renderfi::{Error, Kind, NodeId, TypeId, Ui, Value, WidgetCx};
@@ -106,9 +122,14 @@ pub enum CodeEvent {
     /// text comes in by itself. (With `Ui::set_clipboard_keys(false)` the
     /// app reads it and calls [`paste`].) Payload "paste".
     Paste,
-    /// Ctrl+F (or Ctrl+H with `replace`): show a find bar. Action:
+    /// Ctrl+F (or Ctrl+H with `replace`). With `find-bar="none"` the app
+    /// shows its own find bar; else the built-in one opens. Action:
     /// `on-find`, payload "find" or "replace".
     Find { replace: bool },
+    /// Ctrl+G: go to a line. Like [`CodeEvent::Find`]: the built-in bar
+    /// asks for the line, unless `find-bar="none"`. Action: `on-find`,
+    /// payload "goto".
+    GoToLine,
     /// A completion list is wanted at `offset` (a word started, a trigger
     /// character such as `.` was typed, or Ctrl+Space). Answer with
     /// [`set_completions`]. Action: `on-request`, payload "completion".
@@ -142,6 +163,7 @@ impl CodeEvent {
             CodeEvent::Cut(_) => ("on-clipboard", "cut"),
             CodeEvent::Paste => ("on-clipboard", "paste"),
             CodeEvent::Find { replace } => ("on-find", if *replace { "replace" } else { "find" }),
+            CodeEvent::GoToLine => ("on-find", "goto"),
             CodeEvent::Completion { .. } => ("on-request", "completion"),
             CodeEvent::Hover { .. } => ("on-request", "hover"),
             CodeEvent::Signature { .. } => ("on-request", "signature"),
@@ -164,9 +186,11 @@ pub(crate) fn register(ui: &mut Ui) -> Result<TypeId, Error> {
         b("read-only", false),
         prop("tab-size", Kind::Int, 4),
         b("use-tabs", false),
+        b("word-wrap", false),
         s("multi-cursor-modifier", "ctrl"),
         s("completion-triggers", "."),
         s("completion-word-chars", ""),
+        s("find-bar", "auto"),
         s("on-change", ""),
         s("on-cursor", ""),
         s("on-save", ""),
@@ -190,6 +214,7 @@ pub(crate) fn register(ui: &mut Ui) -> Result<TypeId, Error> {
 /// caret moves) as events. None: not a code editor.
 pub fn with<R>(ui: &mut Ui, node: NodeId, f: impl FnOnce(&mut CodeEditor, &mut WidgetCx) -> R) -> Option<R> {
     ui.with_native::<CodeEditor, _>(node, |e, cx| {
+        e.sync_rows();
         let r = f(e, cx);
         e.flush(cx);
         r
@@ -353,6 +378,48 @@ pub fn replace_next(ui: &mut Ui, node: NodeId, with_text: &str) -> bool {
 /// Replace every match as one undo step; returns how many.
 pub fn replace_all(ui: &mut Ui, node: NodeId, with_text: &str) -> usize {
     with_doc(ui, node, |d| d.replace_all(with_text)).unwrap_or(0)
+}
+
+/// Run a command, as its key does ([`keys::shortcut`] names the key).
+/// Find, Replace and Go to Line open the built-in find bar (the widgets
+/// must live in the UI: `Widgets::attach`). False: not a code editor.
+pub fn run(ui: &mut Ui, node: NodeId, command: CodeCommand) -> bool {
+    #[cfg(feature = "basic")]
+    {
+        use crate::widgets::FindMode;
+        let mode = match command {
+            CodeCommand::Find => Some((FindMode::Find, CodeEvent::Find { replace: false })),
+            CodeCommand::Replace => Some((FindMode::Replace, CodeEvent::Find { replace: true })),
+            CodeCommand::GoToLine => Some((FindMode::GoToLine, CodeEvent::GoToLine)),
+            _ => None,
+        };
+        if let Some((mode, event)) = mode {
+            // (the widgets open the bar now; a key sends them an action)
+            let Some(bar) = with(ui, node, |e, cx| {
+                e.notify(cx, event);
+                e.find_bar
+            }) else {
+                return false;
+            };
+            if bar {
+                crate::Widgets::with(ui, |w, ui| w.open_find_bar(ui, node, mode));
+            }
+            return true;
+        }
+    }
+    with(ui, node, |e, cx| e.run(cx, command)).is_some()
+}
+
+/// The command list: every command with its name and its key in the
+/// UI's key set (`Ui::edit_keys`: Ctrl on Windows and Linux, Cmd on macOS).
+pub fn commands(ui: &Ui) -> Vec<(CodeCommand, &'static str, &'static str)> {
+    let keys = ui.edit_keys();
+    CodeCommand::ALL.iter().map(|&c| (c, c.name(), keys::shortcut(keys, c))).collect()
+}
+
+/// True while the built-in find bar of the editor shows.
+pub fn find_bar_open(ui: &mut Ui, node: NodeId) -> bool {
+    ui.with_native::<CodeEditor, _>(node, |e, _| e.find_bar_open()).unwrap_or(false)
 }
 
 /// Paste text at every caret (one line per caret when the counts match).
@@ -525,4 +592,16 @@ impl CodeEditor {
         self.reveal_next();
         cx.request_repaint();
     }
+}
+
+/// Turn word wrap on or off (the `word-wrap` property; Alt+Z does it too).
+/// With wrap on, long lines break into rows at the width of the text and
+/// nothing scrolls sideways. False: not a code editor.
+pub fn set_word_wrap(ui: &mut Ui, node: NodeId, on: bool) -> bool {
+    with(ui, node, |e, cx| e.set_wrap(cx, on)).is_some()
+}
+
+/// True when word wrap is on.
+pub fn word_wrap(ui: &mut Ui, node: NodeId) -> bool {
+    ui.with_native::<CodeEditor, _>(node, |e, _| e.wrap_on()).unwrap_or(false)
 }

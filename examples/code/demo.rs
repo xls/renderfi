@@ -369,7 +369,8 @@ impl Demo {
         ui.set(x, "text", "x").unwrap();
         let editor = ui.add(Some(editors), "code-editor", "").unwrap();
         let ext = name.rsplit_once('.').map_or("", |(_, e)| e);
-        for (prop, v) in [("on-change", "ed.change"), ("on-cursor", "ed.cursor"), ("on-save", "ed.save"), ("on-clipboard", "ed.clip"), ("on-find", "ed.find"), ("on-request", "ed.ask"), ("on-gutter", "ed.gutter")] {
+        // (this app has its own find bar and no `Widgets`: the built-in bar is off)
+        for (prop, v) in [("on-change", "ed.change"), ("on-cursor", "ed.cursor"), ("on-save", "ed.save"), ("on-clipboard", "ed.clip"), ("on-find", "ed.find"), ("on-request", "ed.ask"), ("on-gutter", "ed.gutter"), ("find-bar", "none")] {
             ui.set(editor, prop, v).unwrap();
         }
         ui.set(editor, "language", ext).unwrap();

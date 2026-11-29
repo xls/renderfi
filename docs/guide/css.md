@@ -257,7 +257,7 @@ Values that are not valid for the property are a warning: `CSS: width: 2em: expe
 | `grid-template-columns`, `grid-template-rows` | track list text | none |
 | `grid-template-areas` | quoted rows of area names (see [Grid](#grid)) | none |
 | `grid-auto-columns`, `grid-auto-rows` | one track | `auto` |
-| `grid-auto-flow` | `row`, `column`, `row-dense`, `column-dense` | `row` |
+| `grid-auto-flow` | `row`, `column`, `row dense`, `column dense`, `dense` (renderfi also reads `row-dense` and `column-dense`) | `row` |
 | `grid-column`, `grid-row` | placement text | `auto` |
 | `grid-row-start`, `grid-row-end`, `grid-column-start`, `grid-column-end` | one line: `2`, `-1`, `span 2`, `auto` | not set |
 | `justify-items` | `stretch`, `flex-start`, `flex-end`, `center` | `stretch` |
@@ -270,7 +270,7 @@ Values that are not valid for the property are a warning: `CSS: width: 2em: expe
 | property | values | default |
 |---|---|---|
 | `background-color` | color | transparent |
-| `background-gradient-to` | color, or `none`. With a color, the background is a vertical gradient from `background-color` (top) to this color (bottom). `transparent` (or any color with no alpha) fades the top color out. `none` turns the gradient off | none |
+| `background-gradient-to` | renderfi's short form of a vertical gradient; write `background-image: linear-gradient(top, bottom)` instead. With a color, the background is a vertical gradient from `background-color` (top) to this color (bottom). `transparent` (or any color with no alpha) fades the top color out. `none` turns the gradient off | none |
 | `background-image` | layers separated by commas: `linear-gradient(...)`, `radial-gradient(...)`, their `repeating-` forms, `url(name)`, or `none` (see [Backgrounds](#backgrounds)) | none |
 | `background-size` | per layer: `auto`, `cover`, `contain`, or a width and a height | `auto` |
 | `background-position` | per layer: one or two of `left`, `center`, `right`, `top`, `bottom`, a length or a percentage | the top left corner |
@@ -341,11 +341,12 @@ Values that are not valid for the property are a warning: `CSS: width: 2em: expe
 | `line-clamp` (also `-webkit-line-clamp`) | `none`, or a whole number of lines | `none` | no |
 | `hyphens` | `manual`, `none`, `auto` | `manual` | yes |
 | `text-wrap` | `wrap`, `nowrap`, `balance`, `pretty`, `stable` | `wrap` | yes |
-| `placeholder-color` | color (CSS writes `::placeholder { color }`) | transparent: the text color, faded | yes |
-| `selection-color`, `selection-background-color` | color (CSS writes `::selection`) | transparent | yes |
+| `placeholder-color` | color (the same as `::placeholder { color }`, which is the form to write) | transparent: the text color, faded | yes |
+| `selection-color`, `selection-background-color` | color (the same as `::selection { color; background-color }`, which is the form to write) | transparent | yes |
 | `caret-color` | `auto`, a color, `transparent` (hides the caret): the caret of a text field and of the code editor | `auto`: the text color | yes |
 | `lang` | a language code, like `en` or `fr-CA` (for `:lang()`) | empty | the attribute is read from above |
-| `font-smooth` | `auto`, `subpixel`, `grayscale`, `none` (see [Crisp text](#crisp-text)) | `auto` | yes |
+| `font-smoothing`, `-webkit-font-smoothing` | `auto`, `antialiased`, `subpixel-antialiased`, `none` (the web's names for `font-smooth`, see [Crisp text](#crisp-text)) | `auto` | yes |
+| `font-smooth` | `auto`, `subpixel`, `grayscale`, `none` (renderfi's own names for the same) | `auto` | yes |
 | `text-rendering` | `auto`, `optimizeLegibility`, `geometricPrecision`, `optimizeSpeed` (spelled exactly like this) | `auto` | yes |
 
 ### Identity, input and motion
@@ -901,7 +902,7 @@ The `background` shorthand sets all of them and the color. Each layer has an ima
 
 The background follows the corners of the box. Things to know:
 
-- `background-gradient-to` still works. It is the same as a `linear-gradient` from `background-color` to that color.
+- `background-gradient-to` still works, but the standard form is better. It is the same as a `linear-gradient` from `background-color` to that color.
 - A gradient with a `background-size` is drawn as tiles. More than 1024 tiles in one box are not drawn: make the tiles larger, or use a repeating gradient.
 - A background changes in a transition or in keyframes. Two gradients of the same kind with the same number of stops blend stop by stop. All other backgrounds cross-fade.
 - A gradient that fills the box fills the clip box (CSS sizes it to the origin box).
@@ -1064,6 +1065,8 @@ LCD smoothing uses the red, green and blue stripes of the screen's pixels as ext
 .anim { text-rendering: geometricPrecision }
 .pixel-font { font-smooth: none }
 ```
+
+The web writes `font-smooth` as `-webkit-font-smoothing` (or `font-smoothing`): `antialiased` is `grayscale`, `subpixel-antialiased` is `subpixel`, and `auto` and `none` are the same. Both spellings work.
 
 Set them on `:root` for the whole app. A theme can override them like any other rule.
 
