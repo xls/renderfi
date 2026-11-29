@@ -2014,6 +2014,18 @@ impl Animator {
         }
     }
 
+    /// Forget all of a node that left the tree: its transitions, keyframe
+    /// animations and sizes still to be measured. (Its slot may hold
+    /// another node soon: nothing of it may reach that one.)
+    pub fn forget(&mut self, node: NodeId) {
+        self.clear(node);
+        self.clear_vars(node);
+        self.stop_animations(node);
+        if !self.pending.is_empty() {
+            self.pending.retain(|&n| n != node);
+        }
+    }
+
     /// Drop state of nodes that no longer exist.
     pub fn prune(&mut self, alive: impl Fn(NodeId) -> bool) {
         self.targets.retain(|n, cs| {
@@ -2643,6 +2655,12 @@ impl Glides {
         let nodes = &self.nodes;
         self.runs.retain(|n, _| nodes.contains_key(n));
         self.pins.retain(|n, _| nodes.contains_key(n));
+    }
+
+    /// The nodes drawn away from their place now: those that glide and
+    /// those pinned where they were.
+    pub fn away(&self) -> impl Iterator<Item = NodeId> + '_ {
+        self.runs.keys().chain(self.pins.keys()).copied()
     }
 
     /// Forget `node` (it left the tree).

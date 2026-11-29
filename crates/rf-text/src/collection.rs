@@ -165,6 +165,27 @@ impl FaceDesc {
 /// Most variable font instances one collection keeps.
 const MAX_INSTANCES: usize = 4096;
 
+/// How many steps an axis of a variable font has, from its smallest to
+/// its largest value (see [`snap_axis`]).
+const AXIS_STEPS: f32 = 160.0;
+
+/// `value` of the axis `tag` of `font`, rounded to one of [`AXIS_STEPS`]
+/// steps of the axis (`wght` 100 to 900: steps of 5). An animated axis
+/// (`font-variation-settings` in a transition) takes a new value in every
+/// frame: without the steps each frame made a new instance, shaped and
+/// drew its glyphs again, and after [`MAX_INSTANCES`] the font showed no
+/// axis values at all. A step is far below a pixel.
+fn snap_axis(font: &Font, tag: [u8; 4], value: f32) -> f32 {
+    let Some(a) = font.axes().iter().find(|a| a.tag == tag) else { return value };
+    let step = (a.max - a.min) / AXIS_STEPS;
+    if step.is_nan() || step <= 0.0 {
+        return value;
+    }
+    let v = value.clamp(a.min, a.max);
+    // (the default stays exact: the font's own outlines)
+    if v == a.default { v } else { a.min + ((v - a.min) / step).round() * step }
+}
+
 /// Where an instance came from: the font and its axis settings.
 type Origin = (FontId, Vec<([u8; 4], f32)>);
 
@@ -268,7 +289,7 @@ impl FontCollection {
         };
         for s in settings {
             all.retain(|o: &([u8; 4], f32)| o.0 != s.0);
-            all.push(*s);
+            all.push((s.0, snap_axis(font, s.0, s.1)));
         }
         all.sort_by_key(|s| s.0);
         let flags = base.0 & FontId::STYLE;
