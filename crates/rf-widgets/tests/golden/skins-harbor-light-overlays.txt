@@ -32,17 +32,19 @@ box #root .light [0 0 1360x860]
           popup-text .popup-shortcut [151 90.5 37x17] part="text shortcut" text="Ctrl+S"
         popup-item [60 110 138x22] disabled=true part="item" role=menuitem
           popup-text [68 112.5 41x17] part="text" text="Export"
-    box .grow [193 17 830x0]
-    segmented #skin [1033 6 245x22] on-change="gallery.skin" value="harbor"
-      segmented-thumb [1101 7 66x20] left=68px part="thumb" width=66px
-      segment [1034 7 67x20] checked=false focusable=false value="default"
-        text [1045 8.5 45x17] text="Default"
-      segment [1101 7 66x20] checked=true focusable=true value="harbor"
-        text [1112 8.5 44x17] text="Harbor"
-      segment [1167 7 58x20] focusable=false value="mono"
-        text [1178 8.5 36x17] text="Mono"
-      segment [1225 7 52x20] focusable=false value="slate"
-        text [1236 8.5 30x17] text="Slate"
+    box .grow [193 17 772x0]
+    segmented #skin [975 6 303x22] on-change="gallery.skin" value="harbor"
+      segmented-thumb [1043 7 66x20] left=68px part="thumb" width=66px
+      segment [976 7 67x20] checked=false focusable=false value="default"
+        text [987 8.5 45x17] text="Default"
+      segment [1043 7 66x20] checked=true focusable=true value="harbor"
+        text [1054 8.5 44x17] text="Harbor"
+      segment [1109 7 58x20] focusable=false value="mono"
+        text [1120 8.5 36x17] text="Mono"
+      segment [1167 7 52x20] focusable=false value="slate"
+        text [1178 8.5 30x17] text="Slate"
+      segment [1219 7 58x20] focusable=false value="tokyo"
+        text [1230 8.5 36x17] text="Tokyo"
     toggle #dark [1288 8 62x18] checked=false on-change="gallery.scheme" text="Dark"
       toggle-track [1288 9.5 26x15] part="track"
         toggle-knob [1289 10.5 13x13] part="knob"
@@ -429,30 +431,30 @@ box #root .light [0 0 1360x860]
                     dock-max [1333 564 10x10] part="max"
                   dock-panel #log-panel [1239 581 110x268] title="Log"
                     text [1239 581 110x33] padding=8 8 8 8 text="Build finished."
-  dialog #dialog .open [680 287 301x159] display=flex label="Save changes?" left=680px on-close="gallery.closed" open=true title="Save changes?" top=287px top-layer=true
-    dialog-header [693 288 275x36] part="header"
-      dialog-title [713 297.5 255x17] part="title" text="Save changes?"
-      dialog-close [693 300 12x12] part="close" src="rf-close"
-    dialog-message [701 336 259x19] text="The scene has changes that are not saved."
-    input #dialog-name .dialog-input [701 367 259x22] text="scene.blend"
-    dialog-buttons [701 407 259x20]
-      dialog-button [736 407 68x20] cancel=true text="Cancel" value="cancel"
-      dialog-button [814 407 68x20] text="Discard" value="discard"
-      dialog-button [892 407 68x20] default=true text="Save" value="save"
+  dialog #dialog .open [680 287 299x157] display=flex label="Save changes?" left=680px on-close="gallery.closed" open=true title="Save changes?" top=287px top-layer=true
+    dialog-header [692 287 275x36] part="header"
+      dialog-title [712 296.5 255x17] part="title" text="Save changes?"
+      dialog-close [692 299 12x12] part="close" src="rf-close"
+    dialog-message [700 335 259x19] text="The scene has changes that are not saved."
+    input #dialog-name .dialog-input [700 366 259x22] text="scene.blend"
+    dialog-buttons [700 406 259x20]
+      dialog-button [735 406 68x20] cancel=true text="Cancel" value="cancel"
+      dialog-button [813 406 68x20] text="Discard" value="discard"
+      dialog-button [891 406 68x20] default=true text="Save" value="save"
   context-menu #context [0 0 0x0]
     menu-item [0 0 0x0] on-click="edit.copy" shortcut="Ctrl+C" text="Copy"
     menu-item [0 0 0x0] on-click="edit.paste" shortcut="Ctrl+V" text="Paste"
-  toast-stack [1012 687 348x173]
-    toast .success [1026 701 320x42]
-      svg .toast-icon [1041 713 18x18] part="icon" src="rf-ok"
-      toast-text [1069 713.5 236x17] part="text" text="Saved scene.blend"
-      toast-close [1315 712 20x20] part="close" src="rf-close"
-    toast .info [1026 751 320x45]
-      svg .toast-icon [1041 764.5 18x18] part="icon" src="rf-info"
-      toast-text [1069 765 176x17] part="text" text="12 objects deleted"
-      toast-action [1255 762 50x23] part="action" text="Undo"
-      toast-close [1315 763.5 20x20] part="close" src="rf-close"
-    toast .error [1026 804 320x42] role=alert
-      svg .toast-icon [1041 816 18x18] part="icon" src="rf-error"
-      toast-text [1069 816.5 236x17] part="text" text="Render failed: no camera"
-      toast-close [1315 815 20x20] part="close" src="rf-close"
+  toast-stack [1012 693 348x167]
+    toast .success [1026 707 320x40]
+      svg .toast-icon [1040 718 18x18] part="icon" src="rf-ok"
+      toast-text [1068 718.5 238x17] part="text" text="Saved scene.blend"
+      toast-close [1316 717 20x20] part="close" src="rf-close"
+    toast .info [1026 755 320x43]
+      svg .toast-icon [1040 767.5 18x18] part="icon" src="rf-info"
+      toast-text [1068 768 178x17] part="text" text="12 objects deleted"
+      toast-action [1256 765 50x23] part="action" text="Undo"
+      toast-close [1316 766.5 20x20] part="close" src="rf-close"
+    toast .error [1026 806 320x40] role=alert
+      svg .toast-icon [1040 817 18x18] part="icon" src="rf-error"
+      toast-text [1068 817.5 238x17] part="text" text="Render failed: no camera"
+      toast-close [1316 816 20x20] part="close" src="rf-close"

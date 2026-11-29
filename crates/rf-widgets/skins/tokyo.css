@@ -23,7 +23,7 @@
   --popup: #1f2335; --popup-line: #3b4261;
   --menu: #1f2335d9; --menu-filter: blur(24px) saturate(1.6);
   --tooltip: #24283b; --tooltip-fg: #c0caf5;
-  --hover: #7aa2f714; --pressed: #7aa2f71f; --chosen: #283457;
+  --hover: #7aa2f714; --pressed: #7aa2f71f; --chosen: #283457; --chosen-fg: #7aa2f7;
   --selection: #283457; --selection-fg: #c0caf5;
   --tree-active: #283457; --tree-odd: transparent; --tree-hover: #ffffff08;
   --ok: #9ece6a; --warn: #e0af68; --danger: #f7768e;
@@ -82,7 +82,7 @@
   --popup: #f2f2f5; --popup-line: #c4c8da;
   --menu: #eeeff3e0;
   --tooltip: #343b58; --tooltip-fg: #eef0f6;
-  --hover: #2e6be014; --pressed: #2e6be01f; --chosen: #b7c1e3;
+  --hover: #2e6be014; --pressed: #2e6be01f; --chosen: #b7c1e3; --chosen-fg: #2148a8;
   --selection: #b7c1e3; --selection-fg: #343b58;
   --tree-active: #b7c1e3; --tree-hover: #0000000a;
   --ok: #587539; --warn: #8c6c3e; --danger: #d01f55;
@@ -146,7 +146,7 @@ search-field:disabled, password-field:disabled, textarea:disabled { opacity: 0.4
 toolbar { gap: 2; padding: 3 }
 toolbar > button { height: 28; min-width: 28; padding: 0 9; border-color: transparent; background-color: transparent; background-image: none; box-shadow: none }
 toolbar > button:hover { background-color: var(--hover); border-color: transparent }
-toolbar > button:checked { background-color: var(--chosen); color: var(--accent) }
+toolbar > button:checked { background-color: var(--chosen); color: var(--chosen-fg) }
 toolbar > button:focus { border-color: transparent }
 toolbar-separator { background-color: var(--line) }
 toolbar-overflow { border-radius: 7 }
