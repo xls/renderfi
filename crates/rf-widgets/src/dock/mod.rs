@@ -25,6 +25,13 @@
 //! - `dock-panel`: the app's content, with a `title` (and `title-key` for
 //!   translation). The node is moved when the user drags its tab; it is never
 //!   rebuilt, so everything inside keeps its state.
+//! - `dock-float`: a floating group over the dock, at its own place and
+//!   size (`left`, `top`, `width`, `height` in pixels). It holds one
+//!   `dock-area` or `dock-split`, like the dock itself. A tab dropped with
+//!   Shift held floats its panel there; [`Dock::float_panel`] does it from
+//!   code. Drag the empty part of a floating tab strip to move the group.
+//!   Tabs of a floating group dock again like any other tab. A floating
+//!   group whose last panel leaves goes away.
 //!
 //! [`Dock::attach`] adds the parts the user sees: a `dock-tabs` strip with
 //! one `dock-tab` per panel in every area, and a `dock-handle` between the
@@ -76,6 +83,7 @@
 
 mod drag;
 mod edit;
+mod float;
 mod layout;
 
 pub use edit::Zone;
@@ -92,6 +100,8 @@ pub mod action {
     pub const RESIZE: &str = "dock:resize";
     /// Click the maximize button of an area.
     pub const MAXIMIZE: &str = "dock:max";
+    /// Drag the empty part of a floating tab strip to move the group.
+    pub const FLOAT: &str = "dock:float";
 }
 
 /// Apps can route every action with this prefix to [`Dock::handle`].
@@ -126,6 +136,8 @@ pub(crate) fn register(ui: &mut Ui) -> Result<(), Error> {
         prop("hide-tab", Kind::Bool, false, "Hide the tab strip while this panel is alone in its area."),
         prop("header-slot", Kind::String, "", "The id of a node inside this panel to show in the tab strip, at the right, before the maximize button, while the panel is the active one."),
     ])?;
+    add_type(ctx, "dock-float", "box", "A floating group over the dock at its own place and size (left, top, width, height). Holds one dock-area or dock-split.",
+        &[("position", "absolute"), ("flex-direction", "column"), ("min-width", "0"), ("min-height", "0")], vec![])?;
     add_type(ctx, "dock-tabs", "box", "The tab strip of a dock-area. Made by the dock.", &[("flex-shrink", "0"), ("role", "tablist")], vec![])?;
     add_type(ctx, "dock-tab", "box", "One tab. Made by the dock.", &[("on-click", action::TAB), ("on-drag", action::TAB), ("cursor", "pointer"), ("role", "tab")], vec![])?;
     add_type(ctx, "dock-max", "box", "The maximize button of a dock-area. Made by the dock.",
@@ -140,6 +152,7 @@ pub(crate) fn register(ui: &mut Ui) -> Result<(), Error> {
 #[derive(Clone, Copy)]
 struct Names {
     dock: TypeId,
+    float: TypeId,
     split: TypeId,
     area: TypeId,
     panel: TypeId,
@@ -160,6 +173,7 @@ impl Names {
         let ty = |name| type_id(ui, name);
         Ok(Names {
             dock: ty("dock")?,
+            float: ty("dock-float")?,
             split: ty("dock-split")?,
             area: ty("dock-area")?,
             panel: ty("dock-panel")?,
@@ -186,6 +200,8 @@ pub struct Dock {
     /// Sizes to set in the next [`Dock::frame`] (the `dock-animate` class).
     entering: Vec<(NodeId, Flex)>,
     maximized: Option<edit::Maximized>,
+    /// A floating group being moved: the group and its place at the start.
+    moving: Option<(NodeId, (f32, f32))>,
     /// The smallest size in pixels that dragging a handle leaves to a neighbour.
     pub min_size: f32,
 }
@@ -202,16 +218,24 @@ impl Dock {
         if !is(ui, root, n.dock) {
             return Err(Error::InvalidArgument("Dock::attach needs a <dock> node"));
         }
-        let mut dock = Dock { root, n, drag: None, resize: None, entering: Vec::new(), maximized: None, min_size: 40.0 };
-        let kids = children(ui, root).to_vec();
+        let mut dock = Dock { root, n, drag: None, resize: None, entering: Vec::new(), maximized: None, moving: None, min_size: 40.0 };
+        let (floats, kids): (Vec<NodeId>, Vec<NodeId>) = children(ui, root).iter().partition(|&&k| is(ui, k, n.float));
         if !kids.is_empty() && kids.iter().all(|&k| is(ui, k, n.panel)) {
-            let area = ui.add(Some(root), "dock-area", "")?;
+            let area = ui.add(None, "dock-area", "")?;
+            ui.insert_child(root, 0, area)?;
             kids.iter().try_for_each(|&k| ui.append_child(area, k))?;
         }
-        let &[item] = children(ui, root) else {
-            return Err(Error::InvalidArgument("a <dock> holds one dock-split or dock-area, or only dock-panels"));
+        let main: Vec<NodeId> = children(ui, root).iter().copied().filter(|&k| !is(ui, k, n.float)).collect();
+        let &[item] = &main[..] else {
+            return Err(Error::InvalidArgument("a <dock> holds one dock-split or dock-area, or only dock-panels (and dock-floats)"));
         };
         dock.adopt(ui, item)?;
+        for float in floats {
+            let &[inner] = children(ui, float) else {
+                return Err(Error::InvalidArgument("a dock-float holds one dock-split or dock-area"));
+            };
+            dock.adopt(ui, inner)?;
+        }
         Ok(dock)
     }
 
@@ -256,18 +280,27 @@ impl Dock {
         self.root
     }
 
-    /// Every area, in tree order.
+    /// Every area, in tree order: the docked ones, then the floating ones.
     pub fn areas(&self, ui: &Ui) -> Vec<NodeId> {
         let mut out = Vec::new();
-        let mut stack: Vec<NodeId> = children(ui, self.root).first().copied().into_iter().collect();
-        while let Some(n) = stack.pop() {
-            if is(ui, n, self.n.area) {
-                out.push(n);
-            } else {
-                stack.extend(self.items(ui, n).rev());
+        let tops = std::iter::once(self.main_item(ui)).chain(self.floats(ui).into_iter().map(|f| children(ui, f).first().copied()));
+        for top in tops.flatten() {
+            let mut stack = vec![top];
+            while let Some(n) = stack.pop() {
+                if is(ui, n, self.n.area) {
+                    out.push(n);
+                } else if is(ui, n, self.n.split) {
+                    stack.extend(self.items(ui, n).rev());
+                }
             }
         }
         out
+    }
+
+    /// The docked split or area: the first child of the dock that is not
+    /// a floating group (nor the ghost of a drag).
+    fn main_item(&self, ui: &Ui) -> Option<NodeId> {
+        children(ui, self.root).iter().copied().find(|&k| is(ui, k, self.n.split) || is(ui, k, self.n.area))
     }
 
     /// The panels of `area`, in tab order.
@@ -354,6 +387,9 @@ impl Dock {
             (action::RESIZE, "drag") => self.resize_move(ui, a),
             (action::RESIZE, "drag-end") => self.resize_move(ui, a).inspect(|_| self.resize = None),
             (action::MAXIMIZE, "click") => self.area_of(ui, a.node).map_or(Ok(()), |area| self.toggle_maximize(ui, area)),
+            (action::FLOAT, "drag-start") => self.float_drag_start(ui, a),
+            (action::FLOAT, "drag") => self.float_drag_move(ui, a),
+            (action::FLOAT, "drag-end") => self.float_drag_move(ui, a).inspect(|_| self.moving = None),
             _ => return false,
         };
         debug_assert!(result.is_ok(), "dock action {}/{}: {result:?}", a.name, a.event);
@@ -413,7 +449,12 @@ impl Dock {
             let tab = ui.add(Some(strip), "dock-tab", "")?;
             self.title_text(ui, tab, panel)?;
         }
-        ui.add(Some(strip), "box", "flex-grow: 1")?;
+        let spacer = ui.add(Some(strip), "box", "flex-grow: 1")?;
+        if self.float_of(ui, area).is_some() {
+            // the empty part of a floating strip moves the group
+            ui.set(spacer, atoms::ON_DRAG, action::FLOAT)?;
+            ui.set(spacer, atoms::CURSOR, atoms::MOVE)?;
+        }
         // the header slots of the panels, then the maximize button
         for &panel in panels {
             if let Some(node) = self.header_slot(ui, panel) {

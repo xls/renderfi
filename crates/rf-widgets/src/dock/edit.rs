@@ -94,13 +94,13 @@ impl Dock {
     }
 
     /// The area of `panel` and its tab index, if it is in this dock.
-    fn place(&self, ui: &Ui, panel: NodeId) -> Option<(NodeId, usize)> {
+    pub(super) fn place(&self, ui: &Ui, panel: NodeId) -> Option<(NodeId, usize)> {
         let area = parent(ui, panel).filter(|&a| is(ui, a, self.n.area) && self.owns(ui, a))?;
         Some((area, self.panels(ui, area).iter().position(|&p| p == panel)?))
     }
 
     /// A panel left the area and tab index `from`: fix the tabs, or remove the area if it is empty.
-    fn panel_left(&mut self, ui: &mut Ui, from: Option<(NodeId, usize)>) -> Result<(), Error> {
+    pub(super) fn panel_left(&mut self, ui: &mut Ui, from: Option<(NodeId, usize)>) -> Result<(), Error> {
         let Some((area, index)) = from else { return Ok(()) };
         if self.panels(ui, area).is_empty() {
             return self.remove_item(ui, area);
@@ -170,6 +170,11 @@ impl Dock {
 
     /// Remove an empty area. A split left with one child is replaced by that child.
     fn remove_item(&mut self, ui: &mut Ui, item: NodeId) -> Result<(), Error> {
+        if let Some(float) = parent(ui, item).filter(|&p| is(ui, p, self.n.float)) {
+            // a floating group with nothing left goes away
+            self.entering.retain(|(n, _)| *n != item);
+            return ui.destroy(float);
+        }
         let Some(split) = parent(ui, item).filter(|&p| is(ui, p, self.n.split)) else {
             // the last area of the dock stays, empty
             return self.sync_tabs(ui, item);
@@ -249,12 +254,15 @@ impl Dock {
         if !is(ui, area, self.n.area) || !self.owns(ui, area) {
             return Err(Error::InvalidArgument("toggle_maximize takes a dock-area of this dock"));
         }
+        if self.float_of(ui, area).is_some() {
+            return Ok(()); // a floating group has its own size
+        }
         // hide the siblings of the area and of every split above it,
         // and let what is left fill its parent
         let mut max = Maximized { area, hidden: Vec::new(), sizes: Vec::new() };
         let mut node = area;
         while let Some(split) = parent(ui, node).filter(|&p| p != self.root) {
-            max.hidden.extend(children(ui, split).iter().copied().filter(|&k| k != node));
+            max.hidden.extend(children(ui, split).iter().copied().filter(|&k| k != node && !is(ui, k, self.n.float)));
             max.sizes.push((node, self.final_flex(ui, node)));
             node = split;
         }
