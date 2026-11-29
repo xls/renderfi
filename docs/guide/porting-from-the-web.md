@@ -299,16 +299,16 @@ With the HTML preset, a `<script>` without a `type` is JavaScript, as on the web
 ```
 
 ```text
-3:3: <script> holds JavaScript ('text/javascript') and no script host is registered for it; renderfi runs no JavaScript itself. To port a web page: move the logic to app code and send it actions with on-* attributes, or write it for a script host that is registered (<script type="text/angelscript">), or register a JavaScript host for 'text/javascript' (Ui::register_script_host, rfRegisterScriptHost in C). Now hosts are registered for: text/angelscript
+3:3: <script> holds JavaScript ('text/javascript') and no script host is registered for it; renderfi runs no JavaScript itself. To port a web page: move the logic to app code and send it actions with on-* attributes, or write it for a script host that is registered (<script type="text/angelscript">), or register a JavaScript host for 'text/javascript' (Ui::register_script_host, rfRegisterScriptHost in C). Now hosts are registered for: text/angelscript, text/typescript
 ```
 
-(The last sentence lists the hosts of the app that loaded the page. This guide is checked with a host for `text/angelscript`.)
+(The last sentence lists the hosts of the app that loaded the page. This guide is checked with hosts for `text/angelscript` and `text/typescript`.)
 
 What to do with the script of a web page, in this order:
 
 1. **Move the logic to the app.** Most page scripts react to events and change the page. In renderfi an element sends an action (`on-click="add-task"`), and the app changes the tree or its data. Delete the `<script>`.
 2. **Port it to a script host the app has.** Write the functions in that host's language, in a section with its type: `<script type="text/angelscript">`. An action calls the function of its name. The script uses the renderfi API (`ui.setProperty`, `ui.querySelector`), not `document` or `window`.
-3. **Register a JavaScript host.** An app can embed a JavaScript engine and register it for `text/javascript` (`rfRegisterScriptHost`). The same page then loads and the host gets the text. The host decides which API the script sees. Web APIs (`document`, `fetch`, timers) exist only if the host makes them.
+3. **Register a JavaScript host.** An app can embed a JavaScript engine and register it for `text/javascript` (`rfRegisterScriptHost`). The same page then loads and the host gets the text. The host decides which API the script sees. Web APIs (`document`, `fetch`, timers) exist only if the host makes them. The QuickJS example host does this for JavaScript and TypeScript, with `fetch`, `AbortController`, timers and typed declarations of the API: see [typescript.md](typescript.md). The logic keeps its TypeScript; it calls the renderfi API (`ui.getNodeById`, `ui.data.signal`), not `document`.
 
 | on the web | in renderfi |
 |---|---|

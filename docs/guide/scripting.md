@@ -15,8 +15,11 @@ budgets. A script language is added from outside, in two parts:
    ([the script host registry](#the-script-host-registry)). The example
    host is in `examples/angelscript`. No core crate depends on it.
 
-AngelScript is the first language done this way. The plan for the others
-(a second small language, then QuickJS for JavaScript and TypeScript) is in
+AngelScript is the first language done this way. JavaScript and
+TypeScript on QuickJS are the second: the example host in `examples/quickjs`,
+with the binding `bindings/quickjs` and a TypeScript declaration file of the
+API. See [the QuickJS host](#the-quickjs-host-javascript-and-typescript)
+below and [typescript.md](typescript.md). The plan is in
 [../scripting.md](../scripting.md).
 
 ## How the bindings are generated
@@ -1207,6 +1210,101 @@ nothing that runs. A thread of renderfi that only compiled calls
 
 `rf_as_host --compile-scripts ASSETS OUT` builds the sections of an asset
 folder ahead of time, for `rf-bundle pack --compile-scripts`.
+
+## The QuickJS host: JavaScript and TypeScript
+
+`examples/quickjs` is the second host made this way, on QuickJS
+(quickjs-ng). [typescript.md](typescript.md) has all of it; in short:
+
+- rf-gen writes `bindings/quickjs/renderfi_qjs.cpp` (the glue: the groups
+  are objects, `ui.styles.set(...)`, `node.set("text", "Hi")`) and
+  `bindings/quickjs/renderfi.d.ts` (the API as TypeScript declarations with
+  the docs of the spec, for VS Code and for the host's completion). Enums
+  are strings, structs plain objects, `async=` functions also give Promises.
+- The host takes `text/typescript` and `text/javascript` sections. Each is
+  an ES module; modules import each other by path. An action calls the
+  top-level function of its name with the instance and the action.
+- TypeScript is stripped, not compiled: types become spaces, so the lines
+  of the JavaScript are the lines of the file. What needs code of its own
+  (parameter properties, namespaces with values, decorators) is refused
+  with its line.
+- The compile stage strips and compiles a section to bytecode on any
+  thread; the cache keeps it; `--compile-scripts` builds ahead of time.
+- A hot reload keeps the top-level `let` and `var` of a module.
+- Promise jobs run after each call into script and once per frame, never
+  inside the library. `fetch`, `AbortController` (a cancel group),
+  `setTimeout` and `console` are there.
+- Completion, hover and signature help come from `renderfi.d.ts`, the
+  host's `host.d.ts` and the file's own declarations (QuickJS keeps no
+  types).
+
+The registration, like the AngelScript host's:
+
+```cpp
+// from: examples/quickjs/host.cpp#register-script-host
+    // the script host of markup: <script type="text/typescript"> and JavaScript sections
+    RfScriptHostInfo hi{};
+    hi.sType = RF_STRUCTURE_TYPE_SCRIPT_HOST_INFO;
+    hi.types = kScriptTypes; // "text/typescript ... text/javascript ... module"
+    hi.typesLength = std::strlen(kScriptTypes);
+    hi.userData = this;
+    hi.load = sectionLoad;     // start a built module (or build it now)
+    hi.unload = sectionUnload; // unload(), then drop the module
+    hi.reload = sectionReload; // a new text: the new module gets the old `let`s
+    hi.call = sectionCall;     // an action: the top-level function of its name
+    hi.extensions = "ts js mts mjs"; // editors and the language server ask this host
+    hi.extensionsLength = std::strlen(hi.extensions);
+    hi.complete = assistComplete;   // completion from renderfi.d.ts and the file's own declarations
+    hi.hover = assistHover;
+    hi.signature = assistSignature;
+    hi.compile = sectionCompile; // strip the types and compile to bytecode, on any thread
+    hi.free = artifactFree;
+    hi.version = version_.data();
+    hi.versionLength = version_.size();
+    if (rfRegisterScriptHost(ui, &hi) < 0) return false;
+```
+
+The compile stage:
+
+```cpp
+// from: examples/quickjs/host.cpp#compile-stage
+// The compile stage: strip the types, compile the module to bytecode in a
+// runtime of its own (any thread), and give the bytes to the cache. A
+// build runs no script code, so a worker thread touches nothing that runs.
+RfResult RF_CALL Host::sectionCompile(void* user, const RfScriptCompileInfo* info, RfScriptArtifact* out) {
+    Host* h = static_cast<Host*>(user);
+    static thread_local std::vector<uint8_t> bytes;
+    std::lock_guard<std::mutex> lock(h->compileLock);
+    auto b = std::make_unique<Built>();
+    if (info->mode == RF_SCRIPT_COMPILE_CACHED) {
+        h->cachedBuilds++;
+        if (!Built::restore(info->pCached, info->cachedSize, *b)) return RF_ERROR_PARSE;
+        out->artifact = b.release();
+        return RF_SUCCESS;
+    }
+    h->sourceBuilds++;
+    RfScriptInfo fake{};
+    fake.script = info->script;
+    fake.file = info->file;
+    fake.fileLength = info->fileLength;
+    std::vector<BuildProblem> problems;
+    std::string type(info->type, info->typeLength);
+    if (!build(std::string(info->source, info->sourceLength), isTypeScript(type), sectionName(fake, ++h->moduleCount_), (int)info->line, *b, problems)) {
+        diagsOf(problems);
+        out->pDiagnostics = t_diags.data();
+        out->diagnosticCount = (uint32_t)t_diags.size();
+        return RF_ERROR_PARSE;
+    }
+    bytes = b->save();
+    out->pData = bytes.data();
+    out->dataSize = bytes.size();
+    out->artifact = b.release();
+    return RF_SUCCESS;
+}
+
+// An artifact that was never started (any thread): only memory.
+void RF_CALL Host::artifactFree(void*, void* artifact) { delete static_cast<Built*>(artifact); }
+```
 
 ## Plugins and hot reload
 

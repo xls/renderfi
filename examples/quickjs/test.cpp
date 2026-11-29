@@ -1002,6 +1002,9 @@ export function compute() {
     return s;
 }
 export function emptyCall() {}
+export function writeChanged(base) {
+    for (let i = 0; i < 1000; i++) ui.data.set("bench.v" + i, i + base * 1000);
+}
 )JS", "bench.js");
     if (!JS_IsObject(ns)) return 1;
     auto timeCall = [&](const char* name, int runs) {
@@ -1042,22 +1045,34 @@ export function emptyCall() {}
     double js2 = timeCall("writeHandles", 50);
     double c = native();
     double compute = timeCall("compute", 5);
-    // an update after the writes: the native part of the frame
-    std::vector<double> upd;
+    // the native part: 1 000 texts read the signals; a handler changes all
+    // of them, then the update restyles and lays out what changed
+    std::string markup = "<box style=\"flex-direction: column\">";
+    for (int i = 0; i < 1000; i++) markup += "<text>{bench.v" + std::to_string(i) + "}</text>";
+    markup += "</box>";
+    RfNode list = 0;
+    rfLoadMarkup(h.ui, markup.data(), markup.size(), &list);
+    rfAppendChild(h.ui, node(h, "host-main"), list);
+    rfUpdate(h.ui, h.width, h.height);
+    std::vector<double> upd, handler;
+    JSValue f = JS_GetPropertyStr(h.js, ns, "writeChanged");
     for (int i = 0; i < 20; i++) {
-        JSValue f = JS_GetPropertyStr(h.js, ns, "writeSignals");
-        JS_FreeValue(h.js, JS_Call(h.js, f, JS_UNDEFINED, 0, nullptr));
-        JS_FreeValue(h.js, f);
+        JSValue arg = JS_NewInt32(h.js, i + 1);
         auto t0 = Clock::now();
+        JS_FreeValue(h.js, JS_Call(h.js, f, JS_UNDEFINED, 1, &arg));
+        auto t1 = Clock::now();
         rfUpdate(h.ui, h.width, h.height);
-        upd.push_back(std::chrono::duration<double, std::milli>(Clock::now() - t0).count());
+        auto t2 = Clock::now();
+        handler.push_back(std::chrono::duration<double, std::milli>(t1 - t0).count());
+        upd.push_back(std::chrono::duration<double, std::milli>(t2 - t1).count());
     }
+    JS_FreeValue(h.js, f);
     std::printf("quickjs %s\n", JS_GetVersion());
     std::printf("call of an empty JS function from C:            %8.3f us\n", empty);
     std::printf("handler: 1000 x ui.data.set(path, i)  (JS):     %8.3f ms\n", js1);
     std::printf("handler: 1000 x signal.value = i      (JS):     %8.3f ms\n", js2);
     std::printf("the same 1000 writes from C (rfWriteSignals):   %8.3f ms\n", c);
-    std::printf("rfUpdate after 1000 writes (no readers):        %8.3f ms\n", medianMs(upd));
+    std::printf("1000 texts read them: the handler, then rfUpdate: %6.3f ms + %.3f ms\n", medianMs(handler), medianMs(upd));
     std::printf("pure JS loop, 10 000 000 steps:                 %8.1f ms\n", compute);
     JS_FreeValue(h.js, ns);
     return 0;

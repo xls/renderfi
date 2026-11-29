@@ -5,7 +5,7 @@ description: The procedure to port an HTML/CSS or React web app to a native rend
 
 # Port a web app to renderfi
 
-renderfi follows modern HTML and CSS. A port keeps the markup structure and most of the CSS. The state moves into signals that the markup reads and writes, and what is left of the JavaScript becomes actions and code in Rust (or C, C++, Python, Swift). Legacy web features (tables layout, floats, quirks) are not there on purpose.
+renderfi follows modern HTML and CSS. A port keeps the markup structure and most of the CSS. The state moves into signals that the markup reads and writes, and what is left of the JavaScript becomes actions and code in Rust (or C, C++, Python, Swift), or stays TypeScript in the QuickJS host (see "Keep the logic in TypeScript, or port it to Rust"). Legacy web features (tables layout, floats, quirks) are not there on purpose.
 
 Read first: [porting-from-the-web.md](../../../docs/guide/porting-from-the-web.md), [state.md](../../../docs/guide/state.md) and the parity matrix [docs/parity.md](../../../docs/parity.md). The matrix is checked by a test, so its statuses are true for the code you have.
 
@@ -18,8 +18,18 @@ Read first: [porting-from-the-web.md](../../../docs/guide/porting-from-the-web.m
 5. **Port the markup, one screen at a time.** Start with the HTML preset: `<link rel="preset" href="html">` as the first line. Keep the web's CSS file as it is and load it. Remove scripts. JSX expressions stay expressions: `{a ? b : c}`, `{list.length}`, `className={...}`.
 6. **Port the components.** A React component is a markup `<component>`. Its props are props, its callbacks are actions, its children are slots, its `useState` is `state=`.
 7. **Port the state** with [react-state.md](react-state.md): every hook and what it becomes. State is in signals; derived values are expressions; only what happens to the state on an event is code (one `match` over the actions).
-8. **Port the platform calls** with [mapping.md](mapping.md): `fetch` and axios to rf-net, `localStorage` to rf-net's `Storage`, WebSocket and EventSource to rf-net.
+8. **Port the platform calls** with [mapping.md](mapping.md): `fetch` and axios to rf-net, `localStorage` to rf-net's `Storage`, WebSocket and EventSource to rf-net. Logic that stays TypeScript keeps `fetch` and `AbortController` (see below).
 9. **Compare each screen with the browser** at the same size, fix the differences, and record every gap in `PORTING_GAPS.md` with the template [PORTING_GAPS.template.md](PORTING_GAPS.template.md).
+
+## Keep the logic in TypeScript, or port it to Rust
+
+A React app's logic can stay TypeScript in the QuickJS host
+([typescript.md](../../../docs/guide/typescript.md)): handlers, reducers,
+form logic and fetch calls run there once per event, and cost a fraction of
+a millisecond. Per frame work (layout, drawing, animation) and derived
+values stay native; heavy computation (big parses, sorts of 100 000 rows)
+goes to Rust, because QuickJS is an interpreter. The table and the steps
+are in [typescript-logic.md](typescript-logic.md).
 
 ## A port, side by side
 

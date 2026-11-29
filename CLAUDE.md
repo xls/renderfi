@@ -1,6 +1,6 @@
 # renderfi
 
-renderfi is a GPU UI library in Rust. You write the UI as markup (RFML, like HTML) and CSS. The app logic stays in your own language: input goes in, named actions come out. It has a C API that is generated from one spec, with bindings for C, C++, Python, Swift and AngelScript. It draws with Vulkan, Direct3D 12, Metal, WebGPU or on the CPU, on Linux, Windows, macOS and the web.
+renderfi is a GPU UI library in Rust. You write the UI as markup (RFML, like HTML) and CSS. The app logic stays in your own language: input goes in, named actions come out. It has a C API that is generated from one spec, with bindings for C, C++, Python, Swift, AngelScript and JavaScript/TypeScript (QuickJS). It draws with Vulkan, Direct3D 12, Metal, WebGPU or on the CPU, on Linux, Windows, macOS and the web.
 
 Its main purpose: AI agents port HTML/CSS (React) web apps to native renderfi apps. So parity with modern CSS, and docs that are true, come first.
 
@@ -15,6 +15,7 @@ Its main purpose: AI agents port HTML/CSS (React) web apps to native renderfi ap
 | each platform | `docs/platforms/linux.md`, `docs/platforms/windows.md`, `docs/platforms/macos.md`, `docs/platforms/web.md` |
 | the crates | `crates/renderfi` (the core API), `crates/rf-widgets`, `crates/rf-app`, `crates/rf-platform`, `crates/rf-capi`, `crates/rf-gen` |
 | apps and examples | `apps/showcase`, `apps/modeler`, `examples/port`, `examples/net_demo` |
+| script hosts | `examples/angelscript`, `examples/quickjs` (JavaScript and TypeScript, [docs/guide/typescript.md](docs/guide/typescript.md)) |
 | plugins | `crates/rf-plugin` (plugins in Rust), `include/renderfi/renderfi_plugin.h` (plugins in C), `examples/plugins`, [docs/guide/plugins.md](docs/guide/plugins.md) |
 
 ## Skills
@@ -26,7 +27,7 @@ The skills are in `.claude/skills`. Load the one that fits the task.
 | `build-renderfi-app` | start an app in Rust or through a binding: the loop, markup, CSS, components, state and actions, assets, the inspector, the profiler |
 | `port-web-app` | port a web or React app: inventory, the HTML preset, components, state, network and storage, compare with the browser, record gaps in `PORTING_GAPS.md` |
 | `add-custom-widget` | choose and write a markup component, a node type, a composite widget, a native widget or an add-in |
-| `add-script-language` | add a script language with a host outside the core, on the model of the AngelScript host |
+| `add-script-language` | add a script language with a host outside the core, on the model of the AngelScript and QuickJS hosts |
 | `write-a-plugin` | write a plugin (widget types, text and image providers, functions for bindings and scripts) in C or Rust, linked in or loaded from a folder with hot reload |
 | `add-language-binding` | add a binding as an rf-gen emitter from the shared spec model, with its coverage checks |
 | `skin-a-ui` | theme variables, widget parts, dark and light, platform skins |

@@ -137,7 +137,7 @@ In C the same comes through `RfNativeWidgetSelectInfo` (chained to `RfNativeWidg
 | inspector regions | `inspect` names the parts inside a native widget, `set_region` lets a tool change one | [inspecting.md](../../../docs/guide/inspecting.md#parts-of-native-widgets) | the region `parts` of `crates/renderfi/examples/guide_native.rs` |
 | skin hooks | parts are nodes with a type name or a `part` name, so `widget::part(name)` styles them; a native widget reads CSS variables | [skinning.md](../../../docs/guide/skinning.md#a-native-widget-of-your-own) | the region `native-skin` of `crates/renderfi/examples/guide_skins.rs` |
 | C, C++, Python | `rfRegisterType` with the callback table | [native-widgets.md](../../../docs/guide/native-widgets.md#c-and-c) | `examples/cpp/scope.cpp`, `examples/python/widget.py` |
-| script | a class with `measure`, `paint`, `event` | [scripting.md](../../../docs/guide/scripting.md#native-widgets-in-script) | `examples/angelscript/scripts/widget.as` |
+| script | a class with `measure`, `paint`, `event` | [scripting.md](../../../docs/guide/scripting.md#native-widgets-in-script), [typescript.md](../../../docs/guide/typescript.md#native-widgets-in-typescript) | `examples/angelscript/scripts/widget.as`, `examples/quickjs/scripts/widget.ts` |
 | an add-in | hooks for events, frames, an overlay and windows of its own | [inspecting.md](../../../docs/guide/inspecting.md#add-ins-of-your-own) | `crates/rf-app/src/add_in.rs` |
 
 ## Rules for a native widget

@@ -216,6 +216,7 @@ Run it: `cargo run --release -p renderfi --example guide_hello -- window`. Click
 | [assets.md](assets.md) | files: one binary with its markup, CSS, languages and images inside, `<link>`, `<include>`, `@import`, the network, loading remote UI safely (documents with a policy), hot reload |
 | [c-and-bindings.md](c-and-bindings.md) | C, C++ and Python, and the rules every binding follows |
 | [scripting.md](scripting.md) | script sections in markup (`<script type="...">`), the script host registry, how to write a host for a language, generated script bindings, the AngelScript host, plugins and hot reload |
+| [typescript.md](typescript.md) | JavaScript and TypeScript on QuickJS: the binding and `renderfi.d.ts`, sections and files as ES modules, type stripping, hot reload, Promises, fetch and AbortController, editor help; logic in TypeScript, frames native, and what it costs |
 | [plugins.md](plugins.md) | plugins: widget types, text and image providers and functions in code of your own, linked in (static) or loaded from a folder (dynamic), hot reload, the function registry, plugins in the language server |
 | [rich-text.md](rich-text.md) | `contenteditable`: rich text editing in place, with commands, beforeinput and input, the Selection API, undo, the clipboard and the input method; porting Lexical, Slate and TipTap |
 | [code-editor.md](code-editor.md) | `code-editor`: a code editor with syntax colors, folding, many carets, find, a minimap and editor services for language servers |
@@ -277,5 +278,5 @@ These are **not** in this guide because they do not exist yet (`docs/ROADMAP.md`
 - Video playback and PDF viewing.
 - A rich text editor (styled spans, lists, links).
 - Tray icons, printing, spell checking.
-- More script languages (the first one, AngelScript, is in [scripting.md](scripting.md)).
+- More script languages (AngelScript is in [scripting.md](scripting.md), JavaScript and TypeScript in [typescript.md](typescript.md)).
 - Animation control from code and events when an animation ends.
