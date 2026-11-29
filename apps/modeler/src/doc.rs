@@ -22,7 +22,7 @@ use crate::shading::{self, EditParts, Parts};
 use rf_render::scene3d::{AlphaMode3d, Material3d, Scene3d, Texture3d};
 use mesh::pick::{self, PickTarget, View};
 use mesh::tools::{self, MergeAt};
-use mesh::{Aabb, AlphaMode, Bvh, Mat4, Material, Object, ObjectId, PolyMesh, Quat, Sampler, Scene, SelectMode, Selection, UvTransform, Vec3};
+use mesh::{Aabb, AlphaMode, Bvh, Mat4, Material, Normals, Object, ObjectId, PolyMesh, Quat, Sampler, Scene, SelectMode, Selection, UvTransform, Vec3};
 use rf_render::soft3d::Mesh as DrawMesh;
 use std::collections::{BTreeSet, HashMap};
 use std::sync::{Arc, Mutex};
@@ -635,12 +635,14 @@ impl Doc {
         let Some(mesh) = self.state.scene.get(id).and_then(|o| o.mesh.as_deref()) else { return false };
         let uvs = |t: &mesh::TriBuffers| if key.uv.is_identity() { t.uvs.clone() } else { t.uvs.iter().map(|&uv| key.uv.apply(uv)).collect() };
         let to_draw = |t: &mesh::TriBuffers| Arc::new(DrawMesh { positions: t.positions.clone(), normals: t.normals.clone(), uvs: uvs(t), colors: Vec::new(), indices: t.indices.clone() });
-        let tris = mesh.triangulate(key.smooth);
+        // smooth: the mesh's own normals (an imported file's) when it has them
+        let tris = mesh.triangulate(if key.smooth { Normals::Own } else { Normals::Flat });
         let solid = to_draw(&tris);
-        let (outline, outline_vert) = if key.smooth {
+        // the outline is pushed out along smooth normals of shared vertices
+        let (outline, outline_vert) = if key.smooth && !mesh.has_normals() {
             (solid.clone(), tris.corner_vert.clone())
         } else {
-            let smooth = mesh.triangulate(true);
+            let smooth = mesh.triangulate(Normals::Smooth);
             (to_draw(&smooth), smooth.corner_vert)
         };
         let wire = Arc::new(DrawMesh { positions: mesh.positions().iter().map(|p| p.to_array()).collect(), indices: mesh.edges().iter().flatten().copied().collect(), ..DrawMesh::default() });
@@ -864,7 +866,7 @@ impl Doc {
             let mesh = cache.face_ids.get_or_insert_with(|| {
                 // flat triangles, also for a smooth object: every vertex
                 // belongs to one face, so a face is one flat color
-                let tris = source.triangulate(false);
+                let tris = source.triangulate(Normals::Flat);
                 let mut colors = vec![0; tris.positions.len()];
                 for (t, face) in tris.tri_face.iter().enumerate() {
                     for &v in &tris.indices[t * 3..t * 3 + 3] {

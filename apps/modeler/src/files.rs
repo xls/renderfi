@@ -141,6 +141,15 @@ impl Loader {
                             d.state.scene = scene;
                             d.state.smooth.clear();
                         }
+                        // objects whose file has normals are drawn smooth, with them
+                        // (the merged objects are the selected ones)
+                        let scene = &d.state.scene;
+                        let new: Vec<mesh::ObjectId> = if add { scene.selected().to_vec() } else { scene.iter().map(|(id, _)| id).collect() };
+                        for id in new {
+                            if scene.get(id).and_then(|o| o.mesh.as_deref()).is_some_and(|m| m.has_normals()) {
+                                d.state.smooth.insert(id.0);
+                            }
+                        }
                     });
                     doc.trim_caches();
                     done.push(Loaded::Opened { path: load.path, textured });

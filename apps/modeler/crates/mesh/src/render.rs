@@ -95,19 +95,36 @@ pub fn triangulate_polygon(points: &[Vec3], tris: &mut Vec<[u32; 3]>) {
     tris.push([left[0], left[1], left[2]]);
 }
 
+/// Which normals [`PolyMesh::triangulate`] gives the vertices.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Normals {
+    /// Every face gets its own vertices with the face normal (flat
+    /// shading).
+    Flat,
+    /// Faces share vertices and use the smooth vertex normals made from
+    /// the faces (the mesh's own normals are not used).
+    Smooth,
+    /// The mesh's own normals (an imported file's); [`Normals::Smooth`]
+    /// when it has none.
+    Own,
+}
+
 impl PolyMesh {
-    /// Makes triangles for drawing.
+    /// Makes triangles for drawing, with the normals `normals` says.
     ///
-    /// - `smooth == false`: every face gets its own vertices with the face
-    ///   normal (flat shading).
-    /// - `smooth == true`: faces share vertices and use the smooth vertex
-    ///   normals. A vertex is split only where its UVs differ between
-    ///   faces. Without UVs, output vertex `i` is mesh vertex `i`.
-    pub fn triangulate(&self, smooth: bool) -> TriBuffers {
+    /// With smooth or own normals faces share vertices. A vertex is split
+    /// only where its UVs (or its own normals) differ between faces.
+    /// Smooth, without UVs: output vertex `i` is mesh vertex `i`.
+    pub fn triangulate(&self, normals: Normals) -> TriBuffers {
         let mut out = TriBuffers::default();
         out.indices
             .reserve(self.corner_count().saturating_sub(2 * self.face_count()) * 3);
-        let vertex_normals = if smooth {
+        let own = match normals {
+            Normals::Own => self.normals(),
+            _ => None,
+        };
+        let smooth = normals != Normals::Flat;
+        let vertex_normals = if smooth && own.is_none() {
             self.vertex_normals()
         } else {
             Vec::new()
@@ -119,11 +136,17 @@ impl PolyMesh {
             out.corner_vert.push(v);
             (out.positions.len() - 1) as u32
         };
+        // The normal of a corner (by index in the corner array).
+        let corner_normal = |corner: usize, v: u32| match own {
+            Some(n) => n[corner],
+            None => vertex_normals[v as usize],
+        };
         // Smooth mode: the output vertices of each mesh vertex as a linked
         // list (`first` per mesh vertex, `next` per output vertex).
         let mut first = vec![u32::MAX; if smooth { self.vertex_count() } else { 0 }];
         let mut next: Vec<u32> = Vec::new();
-        if smooth && !self.has_uvs() {
+        let shared = smooth && own.is_none() && !self.has_uvs();
+        if shared {
             for v in 0..self.vertex_count() as u32 {
                 emit(&mut out, v, vertex_normals[v as usize], [0.0; 2]);
             }
@@ -140,17 +163,18 @@ impl PolyMesh {
                 for (i, &v) in face.iter().enumerate() {
                     face_out.push(emit(&mut out, v, normal, self.corner_uv(c0 + i)));
                 }
-            } else if !self.has_uvs() {
+            } else if shared {
                 face_out.extend_from_slice(face);
             } else {
                 for (i, &v) in face.iter().enumerate() {
                     let uv = self.corner_uv(c0 + i);
+                    let normal = corner_normal(c0 + i, v);
                     let mut at = first[v as usize];
-                    while at != u32::MAX && out.uvs[at as usize] != uv {
+                    while at != u32::MAX && (out.uvs[at as usize] != uv || out.normals[at as usize] != normal.to_array()) {
                         at = next[at as usize];
                     }
                     if at == u32::MAX {
-                        at = emit(&mut out, v, vertex_normals[v as usize], uv);
+                        at = emit(&mut out, v, normal, uv);
                         next.push(first[v as usize]);
                         first[v as usize] = at;
                     }
@@ -200,7 +224,7 @@ mod tests {
     #[test]
     fn flat_cube() {
         let cube = primitives::cube(2.0);
-        let b = cube.triangulate(false);
+        let b = cube.triangulate(Normals::Flat);
         assert_eq!((b.positions.len(), b.tri_count()), (24, 12));
         assert_eq!(b.normals.len(), 24);
         assert_eq!(b.uvs.len(), 24);
@@ -216,7 +240,7 @@ mod tests {
         // Without UVs the output vertices are the mesh vertices.
         let mut cube = primitives::cube(2.0);
         cube.set_uvs(None);
-        let b = cube.triangulate(true);
+        let b = cube.triangulate(Normals::Smooth);
         assert_eq!(b.positions.len(), 8);
         assert_eq!(b.corner_vert, (0..8).collect::<Vec<u32>>());
         assert_eq!(b.uvs, vec![[0.0; 2]; 8]);
@@ -226,13 +250,13 @@ mod tests {
 
         // With UVs a vertex is split only at a seam.
         let sphere = primitives::uv_sphere(1.0, 8, 4);
-        let b = sphere.triangulate(true);
+        let b = sphere.triangulate(Normals::Smooth);
         // 3 inner rings of 8 + 1 seam copy each, and 8 copies per pole.
         assert_eq!(b.positions.len(), 3 * 9 + 2 * 8);
         assert_eq!(b.tri_count(), 8 * 2 + 8 * 2 * 2);
         assert_no_flips(&sphere, &b);
         let grid = primitives::grid(1.0, 1.0, 3, 3);
-        assert_eq!(grid.triangulate(true).positions.len(), 16);
+        assert_eq!(grid.triangulate(Normals::Smooth).positions.len(), 16);
     }
 
     #[test]
@@ -247,8 +271,8 @@ mod tests {
                 .collect();
             let face: Vec<u32> = (0..shape.len() as u32).collect();
             let mesh = PolyMesh::from_faces(positions, &[&face]);
-            for smooth in [false, true] {
-                let b = mesh.triangulate(smooth);
+            for normals in [Normals::Flat, Normals::Smooth] {
+                let b = mesh.triangulate(normals);
                 assert_eq!(b.tri_count(), shape.len() - 2);
                 assert_no_flips(&mesh, &b);
                 // The triangles cover the polygon exactly.
@@ -271,11 +295,11 @@ mod tests {
         let lines = edge_lines(&cube);
         assert_eq!(lines.len(), 12);
         assert_eq!(lines[3], cube.edge(3));
-        let mut b = cube.triangulate(false);
+        let mut b = cube.triangulate(Normals::Flat);
         cube.positions_mut()[0] = Vec3::splat(-5.0);
         b.update_positions(&cube);
         let moved = b.corner_vert.iter().position(|&v| v == 0).unwrap();
         assert_eq!(b.positions[moved], [-5.0; 3]);
-        assert_eq!(PolyMesh::new().triangulate(true), TriBuffers::default());
+        assert_eq!(PolyMesh::new().triangulate(Normals::Smooth), TriBuffers::default());
     }
 }

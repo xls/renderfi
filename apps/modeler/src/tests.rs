@@ -1877,6 +1877,18 @@ impl GpuShot {
         Some(GpuShot { gpu: pixels, cpu: soft.pixels(), width, camera: cam.camera(width as f32, height as f32) })
     }
 
+    /// Write both pictures as `<name>-gpu.ppm` and `<name>-cpu.ppm` into the
+    /// folder `RF_SHOT_DIR`, when it is set (to look at them).
+    fn save(&self, name: &str) {
+        let Some(dir) = std::env::var_os("RF_SHOT_DIR") else { return };
+        let height = self.gpu.len() as u32 / self.width;
+        for (which, pixels) in [("gpu", &self.gpu), ("cpu", &self.cpu)] {
+            let mut out = format!("P6 {} {height} 255\n", self.width).into_bytes();
+            out.extend(pixels.iter().flat_map(|p| [(p >> 16) as u8, (p >> 8) as u8, *p as u8]));
+            std::fs::write(std::path::Path::new(&dir).join(format!("{name}-{which}.ppm")), out).unwrap();
+        }
+    }
+
     /// The red, green and blue the GPU drew where world point `p` is.
     fn rgb(&self, p: Vec3) -> [u32; 3] {
         let s = self.camera.project(p.to_array()).unwrap();
@@ -1888,6 +1900,13 @@ impl GpuShot {
     fn differ(&self, by: i32) -> usize {
         let channel = |p: u32, s: u32| ((p >> s) & 0xFF) as i32;
         self.gpu.iter().zip(&self.cpu).filter(|(a, b)| [0, 8, 16].iter().any(|&s| (channel(**a, s) - channel(**b, s)).abs() > by)).count()
+    }
+
+    /// How many pixels are pure white (every channel 250 or more) in the
+    /// GPU's and in the CPU's picture.
+    fn white(&self) -> (usize, usize) {
+        let count = |pixels: &[u32]| pixels.iter().filter(|&&p| [16, 8, 0].iter().all(|&s| (p >> s) & 0xFF >= 250)).count();
+        (count(&self.gpu), count(&self.cpu))
     }
 
     /// How many pixels the GPU drew in a clear color (not gray): the
@@ -1986,6 +2005,7 @@ fn the_damaged_helmet_shows_its_textures_on_the_gpu() {
         eprintln!("SKIPPED: this GPU backend cannot read pixels back");
         return;
     };
+    shot.save("helmet");
     let (colored, far) = (shot.colored(), shot.differ(24));
     eprintln!("helmet on the GPU: {colored} colored pixels, {far} of {} differ from the CPU's", shot.gpu.len());
     // without its textures the helmet is gray (its base color factor is
@@ -1994,4 +2014,19 @@ fn the_damaged_helmet_shows_its_textures_on_the_gpu() {
     eprintln!("helmet on the GPU: {colors} colors");
     assert!(colored > 2000 && colors > 300, "the textures show: {colored} colored pixels, {colors} colors");
     assert!(far * 100 < shot.gpu.len(), "{far} of {} pixels differ from the CPU's", shot.gpu.len());
+    // The visor from the front, near: it is drawn with the file's smooth
+    // normals, and its highlight rolls off. With flat normals each
+    // triangle was a flat mirror, and whole triangles turned pure white
+    // (about 500 pixels here).
+    t.ui.with_native::<Viewport, _>(node, |v, cx| {
+        v.focus_selection(cx);
+        (v.cam.yaw, v.cam.pitch) = (0.35, 0.25);
+        v.cam.distance *= 0.4;
+    });
+    let shot = GpuShot::take(&mut t, &mut gpu, "view-persp").unwrap();
+    shot.save("helmet-visor");
+    let (far, white) = (shot.differ(24), shot.white());
+    eprintln!("visor: {far} of {} pixels differ from the CPU's; white pixels (GPU, CPU): {white:?}", shot.gpu.len());
+    assert!(far * 100 < shot.gpu.len(), "{far} of {} pixels differ from the CPU's", shot.gpu.len());
+    assert!(white.0 < 150 && white.1 < 150, "no large white areas on the visor: {white:?} white pixels");
 }

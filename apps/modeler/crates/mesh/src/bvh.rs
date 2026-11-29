@@ -74,7 +74,7 @@ fn half_area(b: &Aabb) -> f32 {
 impl Bvh {
     /// Builds the tree for the triangles of a mesh.
     pub fn from_mesh(mesh: &PolyMesh) -> Bvh {
-        Bvh::from_tris(&mesh.triangulate(true))
+        Bvh::from_tris(&mesh.triangulate(crate::render::Normals::Smooth))
     }
 
     /// Builds the tree for a triangle list. `Hit::tri` is an index into
@@ -443,7 +443,7 @@ mod tests {
     #[test]
     fn matches_brute_force() {
         let mesh = primitives::torus(2.0, 0.7, 40, 20);
-        let buffers = mesh.triangulate(false);
+        let buffers = mesh.triangulate(crate::render::Normals::Flat);
         let bvh = Bvh::from_tris(&buffers);
         let tri = |t: usize| {
             [0, 1, 2].map(|k| Vec3::from(buffers.positions[buffers.indices[t * 3 + k] as usize]))
@@ -482,7 +482,7 @@ mod tests {
     #[test]
     fn build_and_cast_100k_triangles_fast() {
         let mesh = primitives::uv_sphere(1.0, 320, 160);
-        let buffers = mesh.triangulate(true);
+        let buffers = mesh.triangulate(crate::render::Normals::Smooth);
         assert!(buffers.tri_count() >= 100_000);
         let start = Instant::now();
         let bvh = Bvh::from_tris(&buffers);
