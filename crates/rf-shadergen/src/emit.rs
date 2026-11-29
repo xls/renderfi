@@ -42,6 +42,13 @@ pub struct Config {
     /// WGSL: the defines rf-webgpu cuts variants for. Parts for other
     /// defines are left out.
     pub wgsl_variants: &'static [&'static str],
+    /// HLSL: the register number of a texture, buffer or uniform block by
+    /// name. A name that is not here gets the number of its set. A texture
+    /// read with `texture()` has a sampler with the same number.
+    pub hlsl_registers: &'static [(&'static str, u32)],
+    /// WGSL: the binding of the sampler of a texture read with `texture()`
+    /// is the texture's binding plus this.
+    pub wgsl_sampler_shift: u32,
 }
 
 /// Marks text that `items` keeps although it has no code (removed at the end).
@@ -49,6 +56,13 @@ pub const KEEP: &str = "\u{1}KEEP\n";
 
 /// The name of the linear sampler for `textureLod` and `textureGrad`.
 pub const SAMPLER: &str = "u_linear";
+
+/// The sampler of a texture that is read with `texture()`: it reads the
+/// texture as the app set it up (wrap, filter), as the combined image
+/// sampler does in Vulkan.
+pub fn sampler_of(texture: &str) -> String {
+    format!("{texture}_sampler")
+}
 
 type R<T> = Result<T, String>;
 
@@ -71,6 +85,28 @@ pub struct Emitter<'a> {
     in_cut: bool,
     inputs_done: bool,
     outputs_done: bool,
+    /// The textures read with `texture()`: each has a sampler of its own.
+    own_samplers: BTreeSet<String>,
+}
+
+/// The textures `texture(t, uv)` reads in a module.
+fn own_samplers(m: &Module) -> BTreeSet<String> {
+    let mut found = BTreeSet::new();
+    for (_, _, _, body) in m.functions() {
+        walk_stmts(&body.stmts, &mut |s| {
+            for e in stmt_exprs(s) {
+                e.walk(&mut |x| {
+                    if let ExprKind::Call(n, args) = &x.kind
+                        && n == "texture"
+                        && let Some(ExprKind::Var(v)) = args.first().map(|a| &a.kind)
+                    {
+                        found.insert(v.clone());
+                    }
+                });
+            }
+        });
+    }
+    found
 }
 
 fn is_logical(op: &str) -> bool {
@@ -144,7 +180,7 @@ pub fn interface(module: &Module, outputs: bool) -> Vec<Var<'_>> {
 
 impl<'a> Emitter<'a> {
     pub fn new(t: Target, c: &'a Checked, cfg: &'a Config, stem: &str) -> Emitter<'a> {
-        let mut e = Emitter { t, c, cfg, out: Out::default(), stem: stem.to_string(), extra: HashMap::new(), seen: HashMap::new(), in_main: false, assigned: BTreeSet::new(), in_cut: false, inputs_done: false, outputs_done: false };
+        let mut e = Emitter { t, c, cfg, out: Out::default(), stem: stem.to_string(), extra: HashMap::new(), seen: HashMap::new(), in_main: false, assigned: BTreeSet::new(), in_cut: false, inputs_done: false, outputs_done: false, own_samplers: own_samplers(&c.module) };
         e.extra = e.msl_extra();
         e
     }
@@ -153,6 +189,7 @@ impl<'a> Emitter<'a> {
     /// the vertex stage).
     pub fn next(&mut self, c: &'a Checked) {
         self.c = c;
+        self.own_samplers = own_samplers(&c.module);
         self.extra = self.msl_extra();
         self.inputs_done = false;
         self.outputs_done = false;
@@ -168,7 +205,7 @@ impl<'a> Emitter<'a> {
         let mut order = vec!["in".to_string()];
         for (item, _) in self.c.module.flat_items() {
             match &item.kind {
-                ItemKind::Texture { name, .. } | ItemKind::Storage { name, .. } | ItemKind::Push { name, .. } | ItemKind::Private { name, .. } => order.push(name.clone()),
+                ItemKind::Texture { name, .. } | ItemKind::Storage { name, .. } | ItemKind::Push { name, .. } | ItemKind::Uniform { name, .. } | ItemKind::Private { name, .. } => order.push(name.clone()),
                 _ => {}
             }
         }
@@ -181,7 +218,7 @@ impl<'a> Emitter<'a> {
                     GlobalKind::Input if self.fragment() => {
                         need.insert("in".to_string());
                     }
-                    GlobalKind::Texture | GlobalKind::Storage | GlobalKind::Push | GlobalKind::Private => {
+                    GlobalKind::Texture | GlobalKind::Storage | GlobalKind::Push | GlobalKind::Uniform | GlobalKind::Private => {
                         need.insert(g.clone());
                     }
                     _ => {}
@@ -315,7 +352,12 @@ impl<'a> Emitter<'a> {
                 } else if self.c.fns.contains_key(name) {
                     let mut list = Vec::new();
                     if self.t == Target::Msl {
-                        list.extend(self.extra[name].iter().cloned());
+                        for g in &self.extra[name] {
+                            list.push(g.clone());
+                            if self.own_samplers.contains(g) {
+                                list.push(sampler_of(g));
+                            }
+                        }
                     }
                     for a in args {
                         list.push(self.expr(a)?);
@@ -360,6 +402,9 @@ impl<'a> Emitter<'a> {
             GlobalKind::Builtin => match (name, t) {
                 ("gl_FragCoord", Target::Hlsl) => "input.position".into(),
                 ("gl_FragCoord", _) => "in.position".into(),
+                ("gl_FrontFacing", Target::Hlsl) => "input.front_facing".into(),
+                ("gl_FrontFacing", Target::Msl) => "front_facing".into(),
+                ("gl_FrontFacing", Target::Wgsl) => "in.front_facing".into(),
                 ("gl_Position", Target::Hlsl) => "output.position".into(),
                 ("gl_Position", _) => "out.position".into(),
                 ("gl_VertexIndex", Target::Hlsl) => "int(input.vertex_index)".into(),
@@ -451,6 +496,19 @@ impl<'a> Emitter<'a> {
                     Target::Wgsl => format!("textureLoad({tex}, {at}, {lod})"),
                 });
             }
+            "texture" => {
+                let ok = matches!(&args[0].kind, ExprKind::Var(v) if self.c.global(v).is_some_and(|g| g.kind == GlobalKind::Texture));
+                if !ok {
+                    return Err("texture: only a texture declared at the top can be sampled".into());
+                }
+                let (tex, uv) = (texture()?, arg(1)?);
+                let sampler = sampler_of(&tex);
+                return Ok(match t {
+                    Target::Hlsl => format!("{tex}.Sample({sampler}, {uv})"),
+                    Target::Msl => format!("{tex}.sample({sampler}, {uv})"),
+                    Target::Wgsl => format!("textureSample({tex}, {sampler}, {uv})"),
+                });
+            }
             "textureLod" | "textureGrad" => {
                 let ok = matches!(&args[0].kind, ExprKind::Var(v) if self.c.global(v).is_some_and(|g| g.kind == GlobalKind::Texture));
                 if !ok {
@@ -471,6 +529,12 @@ impl<'a> Emitter<'a> {
         let spelled = match (name, t) {
             ("mix", Target::Hlsl) => "lerp",
             ("fract", Target::Hlsl) => "frac",
+            ("dFdx", Target::Hlsl) => "ddx",
+            ("dFdy", Target::Hlsl) => "ddy",
+            ("dFdx", Target::Msl) => "dfdx",
+            ("dFdy", Target::Msl) => "dfdy",
+            ("dFdx", Target::Wgsl) => "dpdx",
+            ("dFdy", Target::Wgsl) => "dpdy",
             _ => name,
         };
         // A number where the function wants a vector like its result:
@@ -723,23 +787,29 @@ impl<'a> Emitter<'a> {
         }
     }
 
-    fn fields(&mut self, fields: &[Field]) {
+    /// `packed`: MSL writes a vec3 as `packed_float3` (12 bytes, as in
+    /// GLSL's std140 and std430, not 16).
+    fn fields(&mut self, fields: &[Field], packed: bool) {
         self.out.indent += 1;
         for f in fields {
-            let line = if self.t == Target::Wgsl { format!("{}: {},", f.name, self.ty(&f.ty)) } else { format!("{} {};", self.ty(&f.ty), f.name) };
+            let ty = match &f.ty {
+                Type::Vec(Scalar::Float, 3) if packed && self.t == Target::Msl => "packed_float3".to_string(),
+                t => self.ty(t),
+            };
+            let line = if self.t == Target::Wgsl { format!("{}: {ty},", f.name) } else { format!("{ty} {};", f.name) };
             self.out.line(&line);
             self.out.trail(&f.trail);
         }
         self.out.indent -= 1;
     }
 
-    fn struct_decl(&mut self, name: &str, fields: &[Field]) -> R<()> {
+    fn struct_decl(&mut self, name: &str, fields: &[Field], packed: bool) -> R<()> {
         let text: Vec<String> = fields.iter().map(|f| format!("{:?} {}", f.ty, f.name)).collect();
         if !self.first_time(name, text.join(";"))? {
             return Ok(());
         }
         self.out.line(&format!("struct {name} {{"));
-        self.fields(fields);
+        self.fields(fields, packed);
         self.out.line(if self.t == Target::Wgsl { "}" } else { "};" });
         Ok(())
     }
@@ -770,6 +840,11 @@ impl<'a> Emitter<'a> {
         found
     }
 
+    /// HLSL: the register number of a texture, buffer or uniform block.
+    fn register(&self, name: &str, set: u32) -> u32 {
+        self.cfg.hlsl_registers.iter().find(|(n, _)| *n == name).map_or(set, |(_, r)| *r)
+    }
+
     fn uses_builtin(&self, name: &str) -> bool {
         self.c.fns.get("main").is_some_and(|f| f.uses.contains(name))
     }
@@ -795,7 +870,7 @@ impl<'a> Emitter<'a> {
                     Target::Wgsl => format!("const {name}: {ty} = {v};"),
                 });
             }
-            ItemKind::Struct { name, fields } => self.struct_decl(name, fields)?,
+            ItemKind::Struct { name, fields } => self.struct_decl(name, fields, false)?,
             ItemKind::Private { ty, name } => match t {
                 Target::Hlsl => self.out.line(&format!("static {} {name};", self.ty(ty))),
                 Target::Wgsl => self.out.line(&format!("var<private> {name}: {};", self.ty(ty))),
@@ -814,20 +889,37 @@ impl<'a> Emitter<'a> {
                     self.out.raw("#else");
                     self.out.raw(&format!("cbuffer {block} : register(b0) {{"));
                     self.out.raw("#endif");
-                    self.fields(fields);
+                    self.fields(fields, false);
                     self.out.line("};");
                 }
-                Target::Msl => self.struct_decl(block, fields)?,
+                Target::Msl => self.struct_decl(block, fields, false)?,
                 Target::Wgsl => {
-                    self.struct_decl(block, fields)?;
+                    self.struct_decl(block, fields, false)?;
                     let (g, b) = self.cfg.wgsl_push;
                     self.out.line(&format!("@group({g}) @binding({b}) var<uniform> {name}: {block};"));
                 }
             },
+            ItemKind::Uniform { set, binding, block, name, fields } => {
+                self.struct_decl(block, fields, true)?;
+                match t {
+                    Target::Hlsl => {
+                        // a struct in a constant buffer: read as `name.field`, as in GLSL
+                        self.vulkan_binding(*set, *binding);
+                        self.out.line(&format!("cbuffer {block}Buffer : register(b{}) {{", self.register(name, *set)));
+                        self.out.indent += 1;
+                        self.out.line(&format!("{block} {name};"));
+                        self.out.indent -= 1;
+                        self.out.line("};");
+                    }
+                    // a parameter of the entry point
+                    Target::Msl => {}
+                    Target::Wgsl => self.out.line(&format!("@group({set}) @binding({binding}) var<uniform> {name}: {block};")),
+                }
+            }
             ItemKind::Storage { set, binding, elem, name, .. } => match t {
                 Target::Hlsl => {
                     self.vulkan_binding(*set, *binding);
-                    self.out.line(&format!("StructuredBuffer<{elem}> {name} : register(t{set});"));
+                    self.out.line(&format!("StructuredBuffer<{elem}> {name} : register(t{});", self.register(name, *set)));
                 }
                 Target::Msl => {}
                 Target::Wgsl => self.out.line(&format!("@group({set}) @binding({binding}) var<storage, read> {name}: array<{elem}>;")),
@@ -837,7 +929,7 @@ impl<'a> Emitter<'a> {
                 match t {
                     Target::Hlsl => {
                         self.vulkan_binding(*set, *binding);
-                        self.out.line(&format!("Texture2D {name} : register(t{set});"));
+                        self.out.line(&format!("Texture2D {name} : register(t{});", self.register(name, *set)));
                     }
                     // a parameter of the entry point
                     Target::Msl => {}
@@ -845,6 +937,17 @@ impl<'a> Emitter<'a> {
                 }
                 if t != Target::Msl {
                     self.out.trail(&item.notes.trail);
+                }
+                if self.own_samplers.contains(name) {
+                    let sampler = sampler_of(name);
+                    match t {
+                        Target::Hlsl => {
+                            self.vulkan_binding(*set, *binding);
+                            self.out.line(&format!("SamplerState {sampler} : register(s{});", self.register(name, *set)));
+                        }
+                        Target::Msl => {}
+                        Target::Wgsl => self.out.line(&format!("@group({set}) @binding({}) var {sampler}: sampler;", binding + self.cfg.wgsl_sampler_shift)),
+                    }
                 }
                 if sampled {
                     self.out.line(&format!("// The linear sampler of {name} (textureLod, textureGrad). In Vulkan it comes with the texture."));
@@ -919,6 +1022,9 @@ impl<'a> Emitter<'a> {
                 }
                 if fragment {
                     self.out.line("float4 position : SV_Position;");
+                    if self.uses_builtin("gl_FrontFacing") {
+                        self.out.line("bool front_facing : SV_IsFrontFace;");
+                    }
                 } else if self.uses_builtin("gl_VertexIndex") {
                     self.out.line("uint vertex_index : SV_VertexID;");
                 }
@@ -981,6 +1087,9 @@ impl<'a> Emitter<'a> {
         self.out.indent += 1;
         if self.t == Target::Wgsl {
             self.out.line("@builtin(position) position: vec4f,");
+            if self.fragment() && self.uses_builtin("gl_FrontFacing") {
+                self.out.line("@builtin(front_facing) front_facing: bool,");
+            }
         } else {
             self.out.line("float4 position [[position]];");
         }
@@ -1062,13 +1171,14 @@ impl<'a> Emitter<'a> {
         }
         let global = self.c.global(g).ok_or(format!("unknown global {g}"))?;
         Ok(match global.kind {
+            GlobalKind::Texture if self.own_samplers.contains(g) => format!("texture2d<float> {g}, sampler {}", sampler_of(g)),
             GlobalKind::Texture => format!("texture2d<float> {g}"),
             GlobalKind::Storage => match &global.ty {
                 Type::Array(e) => format!("const device {}* {g}", self.ty(e)),
                 _ => return Err("a buffer that is not an array".into()),
             },
             // as the entry point has it: a reference to constant memory
-            GlobalKind::Push => format!("constant {}& {g}", self.ty(&global.ty)),
+            GlobalKind::Push | GlobalKind::Uniform => format!("constant {}& {g}", self.ty(&global.ty)),
             GlobalKind::Private => format!("thread {}& {g}", self.ty(&global.ty)),
             _ => return Err(format!("{g} cannot be a parameter")),
         })
@@ -1169,6 +1279,9 @@ impl<'a> Emitter<'a> {
         let buffer = |g: &str| self.cfg.msl_buffers.iter().find(|(n, _)| *n == g).map(|(_, i)| *i).ok_or(format!("MSL: no buffer index for {g} (see Config::msl_buffers)"));
         if fragment {
             params.push(("Varyings in [[stage_in]]".into(), Vec::new()));
+            if self.uses_builtin("gl_FrontFacing") {
+                params.push(("bool front_facing [[front_facing]]".into(), Vec::new()));
+            }
         } else {
             if self.uses_builtin("gl_VertexIndex") {
                 params.push(("uint vertex_id [[vertex_id]]".into(), Vec::new()));
@@ -1183,9 +1296,13 @@ impl<'a> Emitter<'a> {
         for (item, conds) in self.c.module.flat_items() {
             match &item.kind {
                 ItemKind::Texture { name, .. } => {
-                    params.push((format!("texture2d<float> {name} [[texture({textures})]]"), conds));
+                    params.push((format!("texture2d<float> {name} [[texture({textures})]]"), conds.clone()));
+                    if self.own_samplers.contains(name) {
+                        params.push((format!("sampler {} [[sampler({textures})]]", sampler_of(name)), conds));
+                    }
                     textures += 1;
                 }
+                ItemKind::Uniform { name, block, .. } => params.push((format!("constant {block}& {name} [[buffer({})]]", buffer(name)?), conds)),
                 ItemKind::Storage { name, elem, .. } => params.push((format!("const device {elem}* {name} [[buffer({})]]", buffer(name)?), conds)),
                 ItemKind::Push { name, block, .. } => params.push((format!("constant {block}& {name} [[buffer({})]]", buffer(name)?), conds)),
                 ItemKind::Private { name, ty } if self.extra["main"].contains(name) => locals.push((format!("{} {name};", self.ty(ty)), conds)),

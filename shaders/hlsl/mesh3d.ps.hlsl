@@ -29,8 +29,8 @@ SamplerState base_sampler : register(s0);
 
 // The output of mesh3d.vs.hlsl: the same list in the same order.
 struct PsIn {
-    float4 v_color : COLOR0; // straight alpha
-    float2 v_uv : TEXCOORD0;
+    float4 v_color : COLOR; // straight alpha
+    float2 v_uv : UV;
     float4 position : SV_Position;
 };
 

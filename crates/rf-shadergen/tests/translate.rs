@@ -77,3 +77,51 @@ fn the_subset_says_what_it_does_not_know() {
     let source = "#version 450\nlayout(location = 0) out vec4 o;\nfloat n(float x) {\n    return x;\n}\nfloat m(float x) {\n    return x > 0.0 ? n(x) : x;\n}\nvoid main() {\n    o = vec4(m(1.0));\n}\n";
     assert!(emit(source, Target::Wgsl).unwrap_err().contains("if and else"));
 }
+
+/// A uniform block, textures read with `texture()` (each with a sampler of
+/// its own), derivatives and gl_FrontFacing, as the 3D material shader uses
+/// them.
+const MATERIAL_LIKE: &str = "#version 450
+layout(location = 0) in vec2 v_uv;
+layout(location = 0) out vec4 o;
+layout(set = 0, binding = 0) uniform Mat {
+    vec4 tint;
+    vec3 glow;
+    float cut;
+} material;
+layout(set = 0, binding = 1) uniform sampler2D map;
+
+void main() {
+    vec4 t = texture(map, v_uv) * material.tint;
+    vec2 d = dFdx(v_uv);
+    if (!gl_FrontFacing) {
+        t.x = d.x;
+    }
+    o = vec4(t.rgb + material.glow, material.cut);
+}
+";
+
+fn emit_material(t: Target) -> String {
+    let c = check(parse(MATERIAL_LIKE, "test.frag", Stage::Fragment).unwrap()).unwrap();
+    let cfg = rf_shadergen::material_config();
+    let mut e = Emitter::new(t, &c, &cfg, "test");
+    e.module().unwrap();
+    e.out.text
+}
+
+#[test]
+fn uniform_blocks_samplers_and_derivatives_in_every_language() {
+    let hlsl = emit_material(Target::Hlsl);
+    assert!(hlsl.contains("cbuffer MatBuffer : register(b1) {\n    Mat material;\n};"), "{hlsl}");
+    assert!(hlsl.contains("SamplerState map_sampler : register(s0);"), "{hlsl}");
+    assert!(hlsl.contains("map.Sample(map_sampler, v_uv) * material.tint"), "{hlsl}");
+    assert!(hlsl.contains("ddx(v_uv)") && hlsl.contains("bool front_facing : SV_IsFrontFace;") && hlsl.contains("!input.front_facing"), "{hlsl}");
+    let msl = emit_material(Target::Msl);
+    assert!(msl.contains("packed_float3 glow;"), "{msl}");
+    assert!(msl.contains(", bool front_facing [[front_facing]]") && msl.contains(", sampler map_sampler [[sampler(0)]]"), "{msl}");
+    assert!(msl.contains("map.sample(map_sampler, in.v_uv)") && msl.contains("dfdx(in.v_uv)"), "{msl}");
+    let wgsl = emit_material(Target::Wgsl);
+    assert!(wgsl.contains("@group(0) @binding(0) var<uniform> material: Mat;"), "{wgsl}");
+    assert!(wgsl.contains("@group(0) @binding(6) var map_sampler: sampler;"), "{wgsl}");
+    assert!(wgsl.contains("textureSample(map, map_sampler, v_uv)") && wgsl.contains("dpdx(v_uv)") && wgsl.contains("@builtin(front_facing) front_facing: bool,"), "{wgsl}");
+}

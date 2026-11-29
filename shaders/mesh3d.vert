@@ -36,8 +36,8 @@ layout(location = 1) out vec2 v_uv;    // for the base color texture (triangles)
 #ifdef MATERIAL
 // Compiled with MATERIAL for draws with a material (mesh3d.material.frag):
 // the mesh's position and normal, as they are, for the pixel shader.
-layout(location = 2) out vec3 v_position;
-layout(location = 3) out vec3 v_normal;
+layout(location = 2) out vec3 v_mesh_position;
+layout(location = 3) out vec3 v_mesh_normal;
 #endif
 
 // The bits of `mode` (rf_render::mesh3d).
@@ -190,8 +190,8 @@ void main() {
     v_color = vec4(rgb, base.a);
     v_uv = in_uv;
 #ifdef MATERIAL
-    v_position = in_position;
-    v_normal = in_normal;
+    v_mesh_position = in_position;
+    v_mesh_normal = in_normal;
 #endif
     gl_Position = position;
     gl_Position.y = -gl_Position.y; // Vulkan's y points down

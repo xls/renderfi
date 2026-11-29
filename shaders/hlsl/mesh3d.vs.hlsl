@@ -55,9 +55,17 @@ struct VsIn {
     float4 in_color : COLOR0;    // straight alpha
 };
 
+// The semantics are the ones rf-shadergen gives the inputs of the material
+// pixel shader (mesh3d.material.ps.hlsl): the name without `v_`, in capitals.
 struct VsOut {
-    float4 v_color : COLOR0; // straight alpha
-    float2 v_uv : TEXCOORD0; // for the base color texture (triangles)
+    float4 v_color : COLOR; // straight alpha
+    float2 v_uv : UV;       // for the base color texture (triangles)
+#ifdef MATERIAL
+    // Compiled with MATERIAL for draws with a material: the mesh's position
+    // and normal, as they are, for the pixel shader.
+    float3 v_mesh_position : MESHPOSITION;
+    float3 v_mesh_normal : MESHNORMAL;
+#endif
     float4 position : SV_Position;
 };
 
@@ -211,6 +219,10 @@ VsOut main(VsIn input) {
     position.z -= depth_bias * position.w;
     output.v_color = float4(rgb, base.a);
     output.v_uv = input.in_uv;
+#ifdef MATERIAL
+    output.v_mesh_position = input.in_position;
+    output.v_mesh_normal = input.in_normal;
+#endif
     output.position = position;
 #ifdef VULKAN_CHECK
     output.position.y = -output.position.y; // Vulkan's y points down
