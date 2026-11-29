@@ -62,6 +62,8 @@
 //! Every part also answers to `widget::part(name)`: `slider::part(thumb)`.
 //! A whole other look is a skin: see [`crate::skin`].
 
+#[cfg(feature = "code-editor")]
+mod code_find;
 #[cfg(feature = "pickers")]
 mod color_popup;
 mod composite;
@@ -118,6 +120,8 @@ pub mod tree_view;
 #[path = "off/tree_view.rs"]
 mod tree_view;
 
+#[cfg(feature = "code-editor")]
+pub use code_find::{FindBarNodes, FindMode};
 pub use composite::{Composite, CompositeCx};
 pub use list::ListSpec;
 
@@ -509,6 +513,8 @@ pub(crate) fn register(ui: &mut Ui) -> Result<(), Error> {
     date_picker::register(ctx)?;
     time_picker::register(ctx)?;
     pack::register(ctx)?;
+    #[cfg(feature = "code-editor")]
+    code_find::register(ctx)?;
     // markup keeps the children of a tree-template for the rows
     #[cfg(feature = "tree-view")]
     {
@@ -786,6 +792,9 @@ pub struct Widgets {
     pub(crate) pack: pack::State,
     /// The edit menu of text fields and code editors (edit_menu.rs).
     pub(crate) edit_menu: edit_menu::EditMenu,
+    /// The find bars of code editors (made at the first Ctrl+F).
+    #[cfg(feature = "code-editor")]
+    pub(crate) code_bars: Vec<code_find::FindBar>,
     /// The widgets in the tree, kept up to date from the changed nodes.
     known: Known,
     /// Who takes the tree's changes (`Context::take_changes`).
@@ -890,6 +899,8 @@ impl Widgets {
             carousel_ty: crate::tree::type_id(ui, "carousel").ok(),
             pack: pack::State::default(),
             edit_menu: edit_menu::EditMenu::default(),
+            #[cfg(feature = "code-editor")]
+            code_bars: Vec::new(),
             known: Known::default(),
             reader: next_reader(),
             seen_at: Vec::new(),
@@ -970,6 +981,11 @@ impl Widgets {
             return out;
         }
         match &event {
+            // the find bar of a code editor: Enter, Escape, F3, Alt+C...
+            #[cfg(feature = "code-editor")]
+            Input::Key { key, pressed: true, mods } if !self.code_bars.is_empty() && self.popup.is_none() && self.code_bar_key(ui, key, *mods) => {
+                return std::mem::take(&mut self.out);
+            }
             // a press on the backdrop of a modal drawer closes it
             Input::PointerDown { x, y, .. } if self.drawer_backdrop_press(ui, *x, *y) => {
                 return std::mem::take(&mut self.out);
@@ -1182,6 +1198,10 @@ impl Widgets {
             (action::COLOR, "click") => self.open_color(ui, a.node),
             #[cfg(all(feature = "code-editor", feature = "pickers"))]
             (crate::code::COLOR_ACTION, "emit") => self.open_code_color(ui, a.node),
+            #[cfg(feature = "code-editor")]
+            (crate::code::FIND_ACTION, "emit") => self.code_find_action(ui, a),
+            #[cfg(feature = "code-editor")]
+            (code_find::INPUT | code_find::GOTO | code_find::BUTTON, _) => self.code_find_input(ui, a),
             (action::CHECK, "click") => self.toggle_check(ui, a.node),
             (action::SLIDER, "press") if a.button == renderfi::PointerButton::Primary => self.slide(ui, a),
             (action::SLIDER, "drag-start" | "drag" | "drag-end") => self.slide(ui, a),
@@ -1410,6 +1430,10 @@ impl Widgets {
         changed |= self.dialogs_frame(ui);
         changed |= self.toasts_frame(ui);
         changed |= self.grid_frame(ui); // data-grid
+        #[cfg(feature = "code-editor")]
+        if !self.code_bars.is_empty() {
+            changed |= self.code_bars_frame(ui);
+        }
         if !self.data_grids.is_empty() {
             changed |= self.data_grids_sync(ui);
         }

@@ -10,11 +10,12 @@
 use super::inline::{self, Decos, colors as color_inlines};
 use super::model::{Doc, EditKind, Metrics, Pos, Sel, Severity, TextEdit};
 use super::services::{CompletionPopup, Completions, HoverPicture, Inline, InlineKind, SignatureHelp};
+use super::keys::CodeCommand;
 use super::{CodeEvent, MarkerKind};
-use renderfi::native::{AccessBuilder, Event, Handled, NativeWidget, Painter, Rect, Size, TextLayout, WidgetCx};
+use renderfi::native::{AccessBuilder, Children, Event, Handled, NativeWidget, Painter, Rect, Size, TextLayout, WidgetCx};
 use renderfi::style::TextStyle;
 use renderfi::scrollbar::{Axis, BarGeom, Scrollbar, ScrollbarStyle};
-use renderfi::{Atom, EditCommand, Image, Key, Modifiers, PathVerb, PointerButton};
+use renderfi::{Atom, EditCommand, EditKeys, Image, Key, Modifiers, PathVerb, PointerButton};
 use rf_syntax::{Kind, Token};
 use std::sync::Arc;
 
@@ -378,6 +379,13 @@ pub struct CodeEditor {
     /// Idle tokenizing is running.
     working: bool,
     now: f64,
+    /// Ctrl+F opens the built-in find bar (`find-bar` is not "none").
+    pub(crate) find_bar: bool,
+    /// The height of the find bar while it shows (a child node placed at
+    /// the top right), else 0. The caret's line stays below it.
+    bar_h: f32,
+    /// Word wrap is on (`word-wrap`).
+    pub(crate) wrap: bool,
 }
 
 fn is_cmd(m: &Modifiers) -> bool {
@@ -423,6 +431,9 @@ impl CodeEditor {
             triggers: ".".into(),
             working: false,
             now: 0.0,
+            find_bar: true,
+            bar_h: 0.0,
+            wrap: false,
         };
         let text = cx.prop_string("text");
         if !text.is_empty() {
@@ -452,6 +463,8 @@ impl CodeEditor {
         self.alt_carets = &*cx.prop_string("multi-cursor-modifier") == "alt";
         self.triggers = cx.prop_string("completion-triggers").to_string();
         self.word_chars = cx.prop_string("completion-word-chars").to_string();
+        self.find_bar = &*cx.prop_string("find-bar") != "none";
+        self.wrap = cx.prop_bool("word-wrap");
         self.minimap_on = cx.prop_bool("minimap") || matches!(cx.var("--code-minimap").map(str::trim), Some("on" | "1" | "true"));
     }
 
@@ -463,6 +476,20 @@ impl CodeEditor {
         self.completion = None;
         self.signature = None;
         self.minimap.clear();
+    }
+
+    /// Turn word wrap on or off (Alt+Z, the `word-wrap` property).
+    pub(crate) fn set_wrap(&mut self, cx: &mut WidgetCx, on: bool) {
+        if self.wrap != on {
+            self.wrap = on;
+            cx.set("word-wrap", on);
+            cx.request_repaint();
+        }
+    }
+
+    /// The find bar shows (it is a child node at the top right).
+    pub(crate) fn find_bar_open(&self) -> bool {
+        self.bar_h > 0.0
     }
 
     // ---- geometry ----------------------------------------------------------
@@ -538,8 +565,10 @@ impl CodeEditor {
         let row = self.doc.folds.row_of(p.line);
         let (top, h) = (row as f64 * self.lh as f64, self.size.height as f64);
         let margin = self.lh as f64 * 2.0;
-        if top < self.scroll_y + margin.min(h / 3.0) {
-            self.scroll_y = (top - margin.min(h / 3.0)).max(0.0);
+        // the line stays out from under the find bar
+        let room = if self.bar_h > 0.0 && (self.bar_h as f64) < h / 2.0 { self.bar_h as f64 + self.lh as f64 * 0.5 } else { margin.min(h / 3.0) };
+        if top < self.scroll_y + room {
+            self.scroll_y = (top - room).max(0.0);
         } else if top + self.lh as f64 > self.scroll_y + h - margin.min(h / 3.0) - if self.max_w > self.text_w() { self.m.bar as f64 } else { 0.0 } {
             self.scroll_y = top + self.lh as f64 - h + margin.min(h / 3.0) + if self.max_w > self.text_w() { self.m.bar as f64 } else { 0.0 };
         }
@@ -753,7 +782,12 @@ impl CodeEditor {
         if let Some(command) = cx.edit_command(key, m) {
             return self.edit_command(cx, command);
         }
-        let cmd = is_cmd(&m);
+        // the key set of the platform: Cmd on a Mac, Ctrl on a PC
+        let keys = cx.edit_keys();
+        let mac = keys == EditKeys::Mac;
+        let cmd = if mac { m.logo } else { is_cmd(&m) };
+        // the key that moves and deletes by words: Alt on a Mac
+        let word = if mac { m.alt && !m.logo } else { cmd };
         let style = self.style;
         let cw = self.cw;
         // the completion list takes the keys that move in it
@@ -782,67 +816,23 @@ impl CodeEditor {
                 _ => {}
             }
         }
+        // Ctrl+F, Ctrl+D, Alt+Up...: the commands (keys.rs)
+        if let Some(command) = super::keys::command_of(keys, key, m) {
+            return self.run(cx, command);
+        }
         let lay = |t: &str| cx.text_layout(t, &style, None);
         let mut meas = Measure { lay: &lay, cw, deco: &self.deco };
         let page = self.page_rows();
+        let bar_open = self.find_bar_open();
         let d = &mut self.doc;
         let mut reveal = true;
         match key {
-            Key::Char(ch) if cmd => match ch.to_ascii_lowercase() {
-                's' => {
-                    self.notify(cx, CodeEvent::Save);
-                    reveal = false;
-                }
-                'f' => {
-                    self.notify(cx, CodeEvent::Find { replace: false });
-                    reveal = false;
-                }
-                'h' => {
-                    self.notify(cx, CodeEvent::Find { replace: true });
-                    reveal = false;
-                }
-                'd' => {
-                    d.select_next_match();
-                }
-                'l' if m.shift => {
-                    d.select_all_matches();
-                }
-                'k' if m.shift => d.delete_lines(),
-                '/' => d.toggle_comment(),
-                ']' if m.shift => {
-                    let l = d.pos(d.primary_sel().head).line;
-                    d.folds.unfold(l);
-                }
-                '[' if m.shift => {
-                    let l = d.pos(d.primary_sel().head).line;
-                    if d.folds.folded_end(l).is_none() {
-                        d.toggle_fold(l);
-                    }
-                }
-                ']' => d.indent_lines(false),
-                '[' => d.indent_lines(true),
-                '\\' if m.shift => {
-                    let h = d.primary_sel().head;
-                    if let Some((_, other)) = d.matching_bracket(h) {
-                        d.select(other, other);
-                    }
-                }
-                ' ' => {
-                    let h = d.primary_sel().head;
-                    self.notify(cx, CodeEvent::Completion { offset: h, trigger: None });
-                }
-                _ => return Handled::No,
-            },
-            Key::F(12) => {
-                let h = d.primary_sel().head;
-                self.notify(cx, CodeEvent::Definition { offset: h });
-                reveal = false;
-            }
-            Key::F(3) => {
-                d.find_next(m.shift);
-            }
             Key::Escape => {
                 if self.signature.take().is_some() || self.tooltip.take().is_some() {
+                } else if bar_open {
+                    // the find bar closes (the widgets do it)
+                    cx.emit(super::FIND_ACTION, "close");
+                    reveal = false;
                 } else if d.sels.len() > 1 {
                     let p = d.primary_sel();
                     d.select(p.anchor, p.head);
@@ -853,9 +843,11 @@ impl CodeEditor {
                     return Handled::No;
                 }
             }
-            Key::Up | Key::Down if m.alt && m.shift => d.duplicate_lines(),
-            Key::Up | Key::Down if m.alt && !cmd => d.move_lines(*key == Key::Up),
-            Key::Up | Key::Down if cmd && m.alt => d.add_caret_vertical(if *key == Key::Up { -1 } else { 1 }, &mut meas),
+            // a Mac: Cmd+Up and Cmd+Down go to the start and the end
+            Key::Up | Key::Down if cmd && mac => {
+                let up = *key == Key::Up;
+                d.move_carets(m.shift, |d, _| (if up { 0 } else { d.len() }, None));
+            }
             Key::Up | Key::Down if cmd => {
                 // scroll by a line without moving the caret
                 self.scroll_y += if *key == Key::Up { -(self.lh as f64) } else { self.lh as f64 };
@@ -863,7 +855,7 @@ impl CodeEditor {
                 cx.request_repaint();
                 return Handled::Yes;
             }
-            Key::Up | Key::Down | Key::PageUp | Key::PageDown => {
+            Key::Up | Key::Down | Key::PageUp | Key::PageDown if !m.alt => {
                 let rows = match key {
                     Key::Up => -1,
                     Key::Down => 1,
@@ -875,12 +867,17 @@ impl CodeEditor {
                 }
                 d.move_carets(m.shift, |d, s| d.vertical(s, rows, &mut meas));
             }
+            // a Mac: Cmd+Left and Cmd+Right go to the start and the end of the line
+            Key::Left | Key::Right if cmd && mac => {
+                let left = *key == Key::Left;
+                d.move_carets(m.shift, |d, s| (if left { d.home_of(s.head) } else { d.line_end(d.pos(s.head).line) }, None));
+            }
             Key::Left | Key::Right => {
                 let left = *key == Key::Left;
                 d.move_carets(m.shift, |d, s| {
-                    let to = if !m.shift && !s.is_empty() && !cmd {
+                    let to = if !m.shift && !s.is_empty() && !word {
                         if left { s.start() } else { s.end() }
-                    } else if cmd {
+                    } else if word {
                         if left { d.word_left(s.head) } else { d.word_right(s.head) }
                     } else if left {
                         d.left_of(s.head)
@@ -895,22 +892,108 @@ impl CodeEditor {
             Key::End if cmd => d.move_carets(m.shift, |d, _| (d.len(), None)),
             Key::Home => d.move_carets(m.shift, |d, s| (d.home_of(s.head), None)),
             Key::End => d.move_carets(m.shift, |d, s| (d.line_end(d.pos(s.head).line), None)),
-            Key::Enter if cmd => {
-                // a new line below, whatever the caret's place
-                let ends: Vec<Sel> = d.sels.iter().map(|s| Sel::caret(d.line_end(d.pos(s.head).line))).collect();
-                let p = d.primary;
-                d.set_sels(ends, p);
-                d.type_text("\n");
-            }
-            Key::Enter => d.type_text("\n"),
+            Key::Enter if !cmd => d.type_text("\n"),
             Key::Tab if m.shift => d.indent_lines(true),
             Key::Tab if !cmd => d.tab(),
-            Key::Backspace => d.backspace(cmd),
-            Key::Delete => d.delete_forward(cmd),
+            Key::Backspace => d.backspace(word),
+            Key::Delete => d.delete_forward(word),
             _ => return Handled::No,
         }
         if matches!(key, Key::Left | Key::Right | Key::Home | Key::End | Key::Escape) || matches!(key, Key::Up | Key::Down if !m.alt) {
-            self.completion = self.completion.take().filter(|_| matches!(key, Key::Left | Key::Right) && !cmd);
+            self.completion = self.completion.take().filter(|_| matches!(key, Key::Left | Key::Right) && !cmd && !word);
+        }
+        self.reveal |= reveal;
+        self.flush(cx);
+        Handled::Yes
+    }
+
+    /// Run a command of the editor (a key, the edit menu, [`super::run`]).
+    pub(crate) fn run(&mut self, cx: &mut WidgetCx, command: CodeCommand) -> Handled {
+        use CodeCommand as C;
+        let style = self.style;
+        let lay = |t: &str| cx.text_layout(t, &style, None);
+        let mut meas = Measure { lay: &lay, cw: self.cw, deco: &self.deco };
+        let d = &mut self.doc;
+        let mut reveal = true;
+        match command {
+            C::Find | C::Replace | C::GoToLine => {
+                let (event, payload) = match command {
+                    C::Find => (CodeEvent::Find { replace: false }, "find"),
+                    C::Replace => (CodeEvent::Find { replace: true }, "replace"),
+                    _ => (CodeEvent::GoToLine, "goto"),
+                };
+                // the built-in find bar (the widgets make it), unless the app has its own
+                if self.find_bar {
+                    cx.emit(super::FIND_ACTION, payload);
+                }
+                self.notify(cx, event);
+                reveal = false;
+            }
+            C::FindNext => {
+                d.find_next(false);
+            }
+            C::FindPrevious => {
+                d.find_next(true);
+            }
+            C::AddNextMatch => {
+                d.select_next_match();
+            }
+            C::SelectAllMatches => {
+                d.select_all_matches();
+            }
+            C::ToggleComment => d.toggle_comment(),
+            C::Indent => d.indent_lines(false),
+            C::Outdent => d.indent_lines(true),
+            C::MoveLinesUp => d.move_lines(true),
+            C::MoveLinesDown => d.move_lines(false),
+            C::CopyLinesUp => d.duplicate_lines_up(),
+            C::CopyLinesDown => d.duplicate_lines(),
+            C::DeleteLines => d.delete_lines(),
+            C::InsertLineBelow => {
+                if !d.read_only {
+                    // a new line below, whatever the caret's place
+                    let ends: Vec<Sel> = d.sels.iter().map(|s| Sel::caret(d.line_end(d.pos(s.head).line))).collect();
+                    let p = d.primary;
+                    d.set_sels(ends, p);
+                    d.type_text("\n");
+                }
+            }
+            C::AddCaretAbove => d.add_caret_vertical(-1, &mut meas),
+            C::AddCaretBelow => d.add_caret_vertical(1, &mut meas),
+            C::Fold => {
+                let l = d.pos(d.primary_sel().head).line;
+                if d.folds.folded_end(l).is_none() {
+                    d.toggle_fold(l);
+                }
+            }
+            C::Unfold => {
+                let l = d.pos(d.primary_sel().head).line;
+                d.folds.unfold(l);
+            }
+            C::JumpToBracket => {
+                let h = d.primary_sel().head;
+                if let Some((_, other)) = d.matching_bracket(h) {
+                    d.select(other, other);
+                }
+            }
+            C::WordWrap => {
+                self.set_wrap(cx, !self.wrap);
+                reveal = false;
+            }
+            C::Complete => {
+                let h = d.primary_sel().head;
+                self.notify(cx, CodeEvent::Completion { offset: h, trigger: None });
+                reveal = false;
+            }
+            C::GoToDefinition => {
+                let h = d.primary_sel().head;
+                self.notify(cx, CodeEvent::Definition { offset: h });
+                reveal = false;
+            }
+            C::Save => {
+                self.notify(cx, CodeEvent::Save);
+                reveal = false;
+            }
         }
         self.reveal |= reveal;
         self.flush(cx);
@@ -2015,6 +2098,28 @@ impl CodeEditor {
 }
 
 impl NativeWidget for CodeEditor {
+    /// The find bar (made by the widgets) is a child node: the editor puts
+    /// it at the top right, over the text.
+    fn places_children(&self) -> bool {
+        true
+    }
+
+    fn layout(&mut self, _cx: &mut WidgetCx, size: Size, children: &mut Children) {
+        // (the column of the scroll bar and the minimap stays free)
+        let right = self.m.bar + if self.minimap_on { MINIMAP_W } else { 0.0 } + 4.0;
+        let room = (size.width - right - 8.0).max(0.0);
+        self.bar_h = 0.0;
+        for i in 0..children.len() {
+            let want = children.measure(i, Size::new(room, f32::INFINITY));
+            if want.height <= 0.0 {
+                continue;
+            }
+            let w = want.width.min(room);
+            children.place(i, Rect::new((size.width - right - w).max(0.0), 0.0, w, want.height));
+            self.bar_h = self.bar_h.max(want.height);
+        }
+    }
+
     fn heap_bytes(&self) -> usize {
         self.doc.heap_bytes() + renderfi::mem::vec_bytes(&self.events)
     }

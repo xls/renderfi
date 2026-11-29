@@ -72,6 +72,8 @@ pub use widgets::{
 };
 #[cfg(feature = "pickers")]
 pub use widgets::{color, date, date_picker, time_picker};
+#[cfg(all(feature = "basic", feature = "code-editor"))]
+pub use widgets::{FindBarNodes, FindMode};
 #[cfg(feature = "property-grid")]
 pub use widgets::property_grid;
 #[cfg(feature = "tree-view")]

@@ -264,6 +264,7 @@ pub unsafe extern "C" fn rfCodeEditorNextEvent(context: RfContext, node: RfNode,
                     }
                     CodeEvent::Paste => out.r#type = RF_CODE_EVENT_PASTE,
                     CodeEvent::Find { replace } => out.r#type = if *replace { RF_CODE_EVENT_REPLACE } else { RF_CODE_EVENT_FIND },
+                    CodeEvent::GoToLine => out.r#type = RF_CODE_EVENT_GO_TO_LINE,
                     CodeEvent::Completion { offset, trigger } => {
                         out.r#type = RF_CODE_EVENT_COMPLETION;
                         (out.offset, out.trigger) = (*offset as u64, trigger.map_or(0, |c| c as u32));

@@ -10,7 +10,7 @@ use renderfi::{Action, Input, Key, Modifiers, NodeId, Ui};
 use rf_complete::{Assist, Language, Provider};
 use rf_lsp::{Config, Lsp, LspEvent};
 use std::path::Path;
-use rf_widgets::code::{self, CodeEvent, CompletionItem, CompletionKind, Completions, Diagnostic, FindOptions, Marker, MarkerKind, Pos, SemanticToken, Severity, SignatureHelp, TextEdit};
+use rf_widgets::code::{self, CodeCommand, CodeEvent, CompletionItem, CompletionKind, Completions, Diagnostic, FindOptions, Marker, MarkerKind, Pos, SemanticToken, Severity, SignatureHelp, TextEdit};
 
 pub fn main() {
     editor();
@@ -126,6 +126,19 @@ pub fn rename_parameter(ui: &mut Ui, src: NodeId) -> usize {
     let found = code::find(ui, src, r"w|width", options).expect("a valid regex");
     assert_eq!(found, 2);
     code::replace_all(ui, src, "width")
+}
+// endregion
+
+// region: code-commands
+/// A menu of your own: every command of the editor with its key in the
+/// UI's key table (Ctrl+F, or Cmd+F on macOS).
+pub fn command_menu(ui: &Ui) -> Vec<String> {
+    code::commands(ui).into_iter().map(|(_, name, key)| format!("{name}  {key}")).collect()
+}
+
+/// A choice of the menu runs the command, as its key does.
+pub fn comment_lines(ui: &mut Ui, src: NodeId) {
+    code::run(ui, src, CodeCommand::ToggleComment);
 }
 // endregion
 
@@ -245,6 +258,12 @@ fn editor() {
     format_document(&mut h.ui, src);
     assert!(code::text(&mut h.ui, src).unwrap().contains("    (w * h)"));
     assert_eq!(rename_parameter(&mut h.ui, src), 2);
+    // the command list, and a command from it (one undo step)
+    assert!(command_menu(&h.ui).iter().any(|m| m.starts_with("Toggle Line Comment")));
+    code::set_selections(&mut h.ui, src, &[(0, 0)]);
+    comment_lines(&mut h.ui, src);
+    assert!(code::text(&mut h.ui, src).unwrap().starts_with("// fn area"));
+    code::undo(&mut h.ui, src);
     // Ctrl+Space after `ar` asks for completions; the "server" answers
     let at = code::with_doc(&mut h.ui, src, |d| d.search_text("area(3", 0)).unwrap().unwrap() + 2;
     code::set_selections(&mut h.ui, src, &[(at, at)]);

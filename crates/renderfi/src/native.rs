@@ -815,6 +815,12 @@ impl WidgetCx<'_> {
         self.edit.keys.command(key, mods)
     }
 
+    /// The UI's key table (`Ui::set_edit_keys`): `Mac` (Cmd) or `Pc`
+    /// (Ctrl). A widget with shortcuts of its own follows it.
+    pub fn edit_keys(&self) -> crate::EditKeys {
+        self.edit.keys
+    }
+
     /// True when the UI serves copy, cut and paste (`Ui::set_clipboard_keys`).
     /// When false, the app does: send your copy and paste events only.
     pub fn clipboard_keys(&self) -> bool {
