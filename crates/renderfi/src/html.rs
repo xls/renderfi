@@ -90,7 +90,9 @@ const STYLES: &str = "
   summary { cursor: pointer }
   summary::before { content: '\\25B8  ' }
   details[open] > summary::before { content: '\\25BE  ' }
-  video { width: 300px; height: 150px; background-color: black }
+  video { background-color: black }
+  video:not([width-hint]) { width: 300px }
+  video:not([height-hint]) { height: 150px }
   audio { width: 300px; height: 54px; background-color: #f1f3f4 }
   file-input { padding: 1px 6px; border-width: 1px; border-color: #767676; border-radius: 3px; background-color: #efefef; color: black; white-space: nowrap }
   progress, meter { width: 10em; height: 1em }

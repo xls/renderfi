@@ -533,18 +533,28 @@ impl Ui {
     /// with no specificity, reads it:
     /// `:where([width-hint]) { width: attr(width-hint type(<length-percentage>)) }`.
     /// With one side only, the other is `auto`: the picture keeps its aspect.
+    /// With both as numbers, they are also its aspect ratio (HTML maps them
+    /// to `aspect-ratio: auto w / h`): a picture that is not loaded yet
+    /// (or never) has that ratio (see `FrameState::measure`; once it loads,
+    /// its own ratio wins), and a video or a canvas has it as `aspect-ratio`.
     pub(crate) fn size_hint(&mut self, node: NodeId, name: &str, value: &str) {
         const SHEET: &str = "size-hints";
         if !self.sheets.iter().any(|(n, _)| n == SHEET) {
             self.ctx.allow_free_attribute("width-hint");
             self.ctx.allow_free_attribute("height-hint");
-            let css = ":where([width-hint]) { width: attr(width-hint type(<length-percentage>)) } :where([height-hint]) { height: attr(height-hint type(<length-percentage>)) }";
+            self.ctx.allow_free_attribute("ratio-hint");
+            let css = ":where([width-hint]) { width: attr(width-hint type(<length-percentage>)) } :where([height-hint]) { height: attr(height-hint type(<length-percentage>)) } :where([ratio-hint]) { aspect-ratio: attr(ratio-hint type(<number>)) }";
             if let Ok(sheet) = rf_markup::parse_stylesheet(css) {
                 self.put_first_stylesheet(SHEET, std::sync::Arc::new(sheet));
             }
         }
         // (a number is px; `100%` and the units go as they are)
         let _ = self.ctx.set(node, if name == "width" { "width-hint" } else { "height-hint" }, value.trim());
+        // (a video or a canvas has no picture of its own: its ratio is a CSS one)
+        let boxed = ["video", "canvas"].iter().any(|t| self.ctx.lookup_atom(t).is_some_and(|v| self.is_type(node, v)));
+        if boxed && let Some((w, h)) = crate::frame::ratio_hints(&self.ctx, node) {
+            let _ = self.ctx.set(node, "ratio-hint", (w / h).to_string());
+        }
     }
 
     /// A presentation attribute of an `<svg>` with `var()` (`color="rgb(var(--ink))"`,

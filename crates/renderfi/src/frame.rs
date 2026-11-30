@@ -4825,6 +4825,15 @@ pub(crate) enum NoImage {
     Missing { src: String, svg: bool, placeholder: Option<Graphic> },
 }
 
+/// The `width` and `height` attributes of an HTML img, video or canvas
+/// (`width-hint`, `height-hint`: see `Ui::size_hint`) when both are
+/// numbers above 0: its aspect ratio before (or without) a picture.
+pub(crate) fn ratio_hints(ctx: &Context, node: NodeId) -> Option<(f32, f32)> {
+    let n = ctx.node(node)?;
+    let num = |name: &str| n.get_set(ctx.lookup_atom(name)?)?.as_str()?.trim().parse::<f32>().ok().filter(|v| v.is_finite() && *v > 0.0);
+    Some((num("width-hint")?, num("height-hint")?))
+}
+
 /// The graphic of an `svg` or `image` node (None for other nodes; Err for a bad `src`).
 /// The graphic a CSS `icon` value names: `none` and "" are no icon,
 /// `url(a.svg)` is the file `a.svg`, anything else (a registered name or
@@ -5065,6 +5074,18 @@ impl L::LayoutTree for &Adapter<'_> {
         if let Some(Ok(img) | Err(NoImage::Missing { placeholder: Some(img), .. })) = image_of(self.ctx, node, self.computed_icon(node), self.svg_type, self.vectors, self.images) {
             let (w, h) = img.size_for(known.width, known.height);
             return Some(L::Size { width: w, height: h });
+        }
+        // a picture that is not there (yet), or a canvas: the ratio of its
+        // `width` and `height` attributes (HTML preset), as the web has it
+        if self.is_replaced(node)
+            && let Some((w, h)) = ratio_hints(self.ctx, node)
+        {
+            let size = match (known.width, known.height) {
+                (Some(kw), None) => (kw, kw * h / w),
+                (None, Some(kh)) => (kh * w / h, kh),
+                (kw, kh) => (kw.unwrap_or(w), kh.unwrap_or(h)),
+            };
+            return Some(L::Size { width: size.0, height: size.1 });
         }
         // native widgets (native.rs) measure themselves; results are cached
         if let Some(n) = &self.native
