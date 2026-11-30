@@ -12,7 +12,9 @@
 //!   `a` and `label` are text nodes with `display: inline`: inside text
 //!   they flow in it like a span (a link breaks across lines and stays one
 //!   link); alone, or with another `display`, they are boxes.
-//! - A `button` is a box (a flex row that centers its content), so it can
+//! - A `button` is a box (a flex row that centers its content while its
+//!   display is its own, as in browsers: `display: flex` or `grid` from
+//!   the app makes it a plain container), so it can
 //!   hold an icon and text like on the web; its content is built like a
 //!   block's. With rf-widgets it is the `button` widget, built the same way.
 //! - Tables are grids: a `table` is one grid; its row groups and rows
@@ -72,7 +74,7 @@ const STYLES: &str = "
   sub { font-size: 0.83em; vertical-align: sub }
   sup { font-size: 0.83em; vertical-align: super }
   mark { color: black; background-color: yellow }
-  button { display: inline-flex; align-items: center; justify-content: center; padding: 1px 6px; border-width: 1px; border-color: #767676; border-radius: 3px; background-color: #efefef; color: black; text-align: center; cursor: default; user-select: none }
+  button { display: inline-block; padding: 1px 6px; border-width: 1px; border-color: #767676; border-radius: 3px; background-color: #efefef; color: black; text-align: center; cursor: default; user-select: none }
   input, textarea, select { text-align: start }
   table { display: grid; grid-auto-columns: minmax(0, 1fr) }
   thead, tbody, tfoot, tr { display: contents-box }

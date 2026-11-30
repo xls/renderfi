@@ -344,3 +344,29 @@ fn fields_start_their_text_in_a_centered_column() {
     assert_eq!(align("c"), rf_core::style::TextAlign::Center, "the app's CSS wins");
     assert_eq!(align("p"), rf_core::style::TextAlign::Center, "other text still inherits");
 }
+
+/// As in browsers: a button centers its content only while its display is
+/// its own. `display: flex` from the app makes it a plain flex container
+/// (justify-content: normal), so a switch's knob sits at the start.
+#[test]
+fn a_flex_button_does_not_center_its_content() {
+    let (ui, _) = load(r#"<link rel="preset" href="html">
+<body>
+  <button id="switch" style="display:flex; align-items:center; width:44px; height:26px; padding:2px; border:1.5px solid"><span id="knob" style="width:19px;height:19px"></span></button>
+  <button id="plain" style="width:44px; height:26px; padding:2px; border:1.5px solid"><div id="dot" style="width:19px;height:19px"></div></button>
+  <button id="grid" style="display:grid; width:44px; height:26px; padding:2px; border:1.5px solid"><span id="cell" style="width:19px;height:19px"></span></button>
+</body>"#);
+    let rel = |outer: &str, inner: &str| {
+        let (o, i) = (rect(&ui, outer), rect(&ui, inner));
+        (i.0 - o.0, i.1 - o.1)
+    };
+    // Chromium: the knob at x = 3.5 (border 1.5 + padding 2), centered in height
+    // (the height is snapped to whole pixels)
+    assert_eq!(rel("switch", "knob").0, 3.5);
+    assert!((rel("switch", "knob").1 - 3.5).abs() <= 0.5);
+    // the button's own display: the content in the middle
+    assert_eq!(rel("plain", "dot").0, 12.5);
+    assert!((rel("plain", "dot").1 - 3.5).abs() <= 0.5);
+    // a grid: at the start
+    assert_eq!(rel("grid", "cell").0, 3.5);
+}
