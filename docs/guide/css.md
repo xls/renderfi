@@ -2388,6 +2388,10 @@ The shorthand is split into `transition-property`, `transition-duration`, `trans
 
 Animatable properties: `background-color`, `background-gradient-to`, `border-color`, `border-width`, `border-radius`, `color`, `opacity`, `font-size`, `flex-grow`, `flex-shrink`, `width`, `height`, `min-width`, `min-height`, `max-width`, `max-height`, `flex-basis`, `left`, `top`, `right`, `bottom`, `gap`, `padding`, `margin`, `transform`, `translate`, `rotate`, `scale`, `offset-path`, `offset-distance`, `offset-rotate`, `offset-anchor`, `offset-position`, `transform-origin`, `perspective`, `perspective-origin`, `filter`, `backdrop-filter`, `clip-path`, `mask-image`, `mask-position`, `mask-size`, `mix-blend-mode`, `object-position`, `background-image`, `box-shadow`, `text-shadow`, `font-weight`, `font-variation-settings` (axis by axis, when both sides name the same axes), the four corner radii (`border-top-left-radius` and so on), the width and the color of each border side (`border-top-width`, `border-top-color` and so on), `outline-width`, `outline-color` and `outline-offset`.
 
+A shorthand moves the longhands of it that move: `transition: background 120ms` moves `background-color` and the background layers, and `border`, `padding`, `margin`, `inset`, `outline` and `font` work the same way.
+
+`visibility` switches as in CSS, with no `allow-discrete`: while one end is `visible` the node is visible. So `transition: opacity 200ms, visibility 200ms` with `visibility: hidden` fades the node out and hides it at the end, and a node that turns visible shows at once.
+
 How the new values blend:
 
 - **Shadows** (`box-shadow`, `text-shadow`) blend shadow by shadow. A list that is shorter counts as filled up with shadows that show nothing, so `none` grows into a shadow.

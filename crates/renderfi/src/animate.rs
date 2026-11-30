@@ -53,6 +53,8 @@ enum Target {
 pub(crate) enum Discrete {
     Display,
     Overlay,
+    /// `visibility`: hidden only at the end (it needs no `allow-discrete`).
+    Visibility,
 }
 
 impl Target {
@@ -79,8 +81,36 @@ impl Transition {
             Target::Discrete(d) => d == what,
             _ => false,
         };
-        (named && self.discrete).then_some(self.delay + self.duration)
+        (named && (self.discrete || what == Discrete::Visibility)).then_some(self.delay + self.duration)
     }
+}
+
+/// What `transition` moves for the property `name`: its field, or the
+/// fields of the longhands of a shorthand (`background`, `border`,
+/// `padding`, `inset`, `font` ...). None: nothing of it moves.
+fn targets_of(name: &str) -> Option<Vec<Target>> {
+    let one = |name: &str| -> Option<Target> {
+        Some(match name {
+            "display" => Target::Discrete(Discrete::Display),
+            "overlay" => Target::Discrete(Discrete::Overlay),
+            "visibility" => Target::Discrete(Discrete::Visibility),
+            // (the size and place of a background are in its layers)
+            "background-position" | "background-position-x" | "background-position-y" | "background-size" => Target::Field(FIELDS.iter().position(|f| f.name == "background-image")?),
+            name => Target::Field(FIELDS.iter().position(|f| f.name == name)?),
+        })
+    };
+    if let Some(t) = one(name) {
+        return Some(vec![t]);
+    }
+    let mut out: Vec<Target> = Vec::new();
+    for long in rf_markup::all_longhands(name) {
+        if let Some(t) = one(&long)
+            && !out.contains(&t)
+        {
+            out.push(t);
+        }
+    }
+    (!out.is_empty()).then_some(out)
 }
 
 /// A CSS timing function: how a transition's progress (0 to 1) maps to
@@ -345,21 +375,14 @@ pub fn parse(value: &str, errors: &mut Vec<String>) -> Vec<Transition> {
     // (as many as there are properties; a shorter list repeats)
     for i in 0..l[0].len() {
         let at = |k: usize| l[k][i % l[k].len()].as_str();
-        let target = match at(0) {
+        let targets = match at(0) {
             // `none`: no transitions (a rule that turns off the ones of another)
             "none" => continue,
-            "all" => Target::All,
-            "layout" => Target::Layout,
-            "display" => Target::Discrete(Discrete::Display),
-            "overlay" => Target::Discrete(Discrete::Overlay),
-            name if name.len() > 2 && name.starts_with("--") => Target::Var(Arc::from(name)),
-            // (the size and place of a background are in its layers)
-            "background-position" | "background-position-x" | "background-position-y" | "background-size" => match FIELDS.iter().position(|f| f.name == "background-image") {
-                Some(f) => Target::Field(f),
-                None => continue,
-            },
-            name => match FIELDS.iter().position(|f| f.name == name) {
-                Some(f) => Target::Field(f),
+            "all" => vec![Target::All],
+            "layout" => vec![Target::Layout],
+            name if name.len() > 2 && name.starts_with("--") => vec![Target::Var(Arc::from(name))],
+            name => match targets_of(name) {
+                Some(t) => t,
                 None => {
                     errors.push(format!("transition: '{name}' is not an animatable property or a time/easing"));
                     continue;
@@ -371,7 +394,7 @@ pub fn parse(value: &str, errors: &mut Vec<String>) -> Vec<Transition> {
             continue;
         };
         let discrete = l.get(4).is_some_and(|b| b[i % b.len()] == "allow-discrete");
-        if duration > 0.0 {
+        for target in targets.into_iter().filter(|_| duration > 0.0) {
             // a shorthand moves its longhands too, as in CSS: `border-radius`
             // moves each corner, also one with a radius of its own or a
             // percentage (the field of the shorthand holds one px value)
@@ -1744,13 +1767,15 @@ pub(crate) struct Animator {
 struct Holds {
     display: Option<(rf_layout::Display, f64)>,
     overlay: Option<f64>,
+    /// `visibility: hidden` with a transition of it: visible until then.
+    visible: Option<f64>,
 }
 
 /// Change the holds of `node` with `f`; forget them when none is left.
 fn drop_hold(holds: &mut HashMap<NodeId, Holds>, node: NodeId, f: impl FnOnce(&mut Holds)) {
     if let Some(h) = holds.get_mut(&node) {
         f(h);
-        if h.display.is_none() && h.overlay.is_none() {
+        if h.display.is_none() && h.overlay.is_none() && h.visible.is_none() {
             holds.remove(&node);
         }
     }
@@ -1914,6 +1939,17 @@ impl Animator {
         } else if new_target.layout.display != rf_layout::Display::None && !self.holds.is_empty() {
             drop_hold(&mut self.holds, node, |h| h.display = None);
         }
+        // `visibility: hidden` with a transition of `visibility`: as in CSS,
+        // the value is `visible` while one end is visible, so the node is
+        // seen until the transition ends (and at once when it turns visible)
+        if prev.is_some_and(|p| !p.text.hidden) && new_target.text.hidden && !hidden_above {
+            if let Some(time) = specs.iter().rev().find_map(|s| s.holds(Discrete::Visibility)) {
+                self.holds.entry(node).or_default().visible = Some(now + time);
+                self.started += 1;
+            }
+        } else if !new_target.text.hidden && !self.holds.is_empty() {
+            drop_hold(&mut self.holds, node, |h| h.visible = None);
+        }
         let held = || self.holds.get(&node).and_then(|h| h.display).is_some_and(|(_, until)| now < until);
         let hidden = hidden_above || (new_target.layout.display == rf_layout::Display::None && !held());
         if hidden && !self.tracks.is_empty() {
@@ -1991,6 +2027,16 @@ impl Animator {
                 running.any = true;
             } else {
                 self.drop_hold(node, |h| h.display = None);
+            }
+        }
+        if !self.holds.is_empty()
+            && let Some(until) = self.holds.get(&node).and_then(|h| h.visible)
+        {
+            if now < until {
+                cs.text.hidden = false;
+                running.any = true;
+            } else {
+                self.drop_hold(node, |h| h.visible = None);
             }
         }
         if let Some(tracks) = self.tracks.get_mut(&node) {
