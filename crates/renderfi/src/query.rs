@@ -107,7 +107,9 @@ impl Ui {
         let (types, names) = (&tables.types, &tables.atoms);
         let el = El { ctx: &self.ctx, id: node, env: &ElEnv { type_names: types, atom_names: names, states: &self.input.states, containers: &self.frame.containers, vars: &self.frame.vars, generated: self.frame.generated, starting: rf_core::NodeId::NULL } };
         let parent = self.ctx.node(node)?.parent;
-        let parent_vars = parent.and_then(|p| self.frame.vars_of(p)).map(|v| (**v).clone()).unwrap_or_default();
+        // (the node's own variables count too: one set in its `style` is not
+        // in the sheets, and a value of the sheets may read it)
+        let parent_vars = self.frame.vars_of(node).or_else(|| parent.and_then(|p| self.frame.vars_of(p))).map(|v| (**v).clone()).unwrap_or_default();
         let mut decls = Vec::new();
         index.cascade_into(el, self.viewport, &[], &parent_vars, &mut decls);
         let (_, v, _) = decls.into_iter().rev().find(|(n, _, _)| *n == prop)?;
