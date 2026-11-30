@@ -935,5 +935,5 @@ fn a_bound_style_replaces_the_one_before() {
     ui.set_data("off", true);
     ui.update(400.0, 300.0);
     assert_eq!(l(&ui, "a").style.layout.display, rf_layout::Display::None);
-    assert_eq!((l(&ui, "b").style.layout.display, ui.css_var(ui.find("b").unwrap(), "--w").as_deref()), (rf_layout::Display::None, Some("5px")));
+    assert_eq!((l(&ui, "b").style.layout.display, ui.css_var(ui.find("b").unwrap(), "--w")), (rf_layout::Display::None, Some("5px")));
 }
