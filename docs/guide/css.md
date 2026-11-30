@@ -2320,7 +2320,7 @@ The filtered picture is kept. It is made again only when the filter, the node's 
 
 - `mask-composite` says how a layer is put together with the layers below it: `add` (the default: over them), `subtract` (the layer where the ones below are not), `intersect` (only where both are) and `exclude` (where one of the two is, but not both). The bottom layer has nothing below it.
 - `mask-mode: luminance` takes the brightness of the colours, times their alpha: white shows the node, black hides it. `alpha` and `match-source` (the default) take the alpha.
-- `mask-origin` is the box `mask-position` and `mask-size` measure from, and `mask-clip` the box the layer is cut to. Both are the border box by default. Outside the clip box the layer hides the node. `mask-clip: no-clip` does not cut the layer: it also masks what the node draws outside its border box.
+- `mask-origin` is the box `mask-position` and `mask-size` measure from, and `mask-clip` the box the layer is cut to. Both are the border box by default. The clip box has the curves of `border-radius`, made smaller by the borders and the padding, as for `background-clip`: with `border-radius: 18px` and `padding: 4px`, the content box has corners of 14px. Outside the clip box the layer hides the node. `mask-clip: no-clip` does not cut the layer: it also masks what the node draws outside its border box.
 
 The `mask` shorthand sets all of them for each layer: an image, a place, `/` a size, a repeat, one or two boxes (origin, then clip; `no-clip` is a clip), a composite word and a mode word, in any order.
 

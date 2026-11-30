@@ -333,7 +333,7 @@ fn bg_box(ps: &PaintStyle, args: &BoxArgs, b: BgBox) -> Rect {
 
 /// The corners of the box `inner` inside the border box `r` with
 /// corners `radii`.
-fn inner_radii(radii: &Radii, r: &Rect, inner: &Rect) -> Radii {
+pub(crate) fn inner_radii(radii: &Radii, r: &Rect, inner: &Rect) -> Radii {
     if inner == r {
         return *radii;
     }
