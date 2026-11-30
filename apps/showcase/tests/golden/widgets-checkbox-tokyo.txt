@@ -43,23 +43,23 @@ box.copies 220 83 1060x432 o1.00
               text.label 251 273 130x14 o1.00
               toggle. 251 295 130x24 o1.00
                 toggle-track. 251 297 36x20 o1.00
-                  toggle-knob. 272 302 11x11 o1.00
+                  toggle-knob. 271 301 11x11 o1.00
                 check-label. 295 298 30x17 o1.00
             box.widget-state 399 273 130x46 o1.00
               text.label 399 273 130x14 o1.00
               toggle. 399 295 130x24 o1.00
                 toggle-track. 399 297 36x20 o1.00
-                  toggle-knob. 404 302 11x11 o1.00
+                  toggle-knob. 403 301 11x11 o1.00
                 check-label. 443 298 60x17 o1.00
             box.widget-state 547 273 134x46 o1.00
               text.label 547 273 134x14 o1.00
               toggle. 547 295 134x24 o0.45
                 toggle-track. 547 297 36x20 o1.00
-                  toggle-knob. 552 302 11x11 o1.00
+                  toggle-knob. 551 301 11x11 o1.00
                 check-label. 591 298 90x17 o1.00
             box.widget-state 699 273 130x46 o1.00
               text.label 699 273 130x14 o1.00
               toggle. 699 295 130x24 o1.00
                 toggle-track. 699 297 36x20 o1.00
-                  toggle-knob. 719 302 11x11 o1.00
+                  toggle-knob. 719 301 11x11 o1.00
                 check-label. 699 295 0x0 o1.00

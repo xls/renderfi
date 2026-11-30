@@ -10,15 +10,15 @@ box.copies 220 77 1060x485 o1.00
               text. 262 160 48x17 o1.00
             button. 333 159 86x20 o1.00
               text. 344 160 64x17 o1.00
-            button.outline 431 159 70x20 o1.00
+            button.outline 431 159 69x20 o1.00
               text. 443 160 45x17 o1.00
-            button.ghost 513 159 58x20 o1.00
-              text. 524 160 36x17 o1.00
-            button.danger 583 159 82x20 o1.00
-              svg. 594 162 15x15 o1.00
-              text. 614 160 40x17 o1.00
-            button. 677 159 75x20 o0.45
-              text. 688 160 53x17 o1.00
+            button.ghost 512 159 58x20 o1.00
+              text. 523 160 36x17 o1.00
+            button.danger 582 159 82x20 o1.00
+              svg. 593 162 15x15 o1.00
+              text. 613 160 40x17 o1.00
+            button. 676 159 75x20 o0.45
+              text. 687 160 53x17 o1.00
           box.art 251 187 998x78 o1.00
             box.blob b1 501 167 90x90 o1.00
             box.blob b2 456 221 64x64 o1.00
