@@ -4243,6 +4243,20 @@ impl Adapter<'_> {
     /// `measure` for a text node.
     fn measure_text(&self, node: NodeId, known: L::Size<Option<f32>>, available: L::Size<L::AvailableSpace>, set: FontSet, ts: &TextStyle) -> Option<L::Size<f32>> {
         let p = self.pieces(node);
+        // an empty span makes no line (CSS: a line with nothing in it and
+        // no inline box with padding, a border or a margin is not made):
+        // it has no height. (An inline one with room at its sides has one.)
+        if is_kind(self.ctx, node, self.types.span)
+            && self.ctx.node(node).is_some_and(|n| n.children.is_empty())
+            && p.inlines.is_empty()
+            && p.list.iter().all(|p| p.text.is_empty())
+            && self.computed(node).is_some_and(|cs| {
+                let l = &cs.layout;
+                atomic(cs) || px(l.margin.left) + px(l.margin.right) + px(l.padding.left) + px(l.padding.right) + l.border.left + l.border.right == 0.0
+            })
+        {
+            return Some(L::Size { width: known.width.unwrap_or(0.0), height: known.height.unwrap_or(0.0) });
+        }
         // `field-sizing: content`: the field is as large as its text (or its
         // placeholder), with room for the caret; an input keeps one line
         if ts.bits & TextStyle::FIELD_CONTENT != 0 && is_kind(self.ctx, node, self.types.input) {

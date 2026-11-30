@@ -225,3 +225,26 @@ fn random_atomic_inline_changes_equal_full_builds() {
         }
     }
 }
+
+/// An empty span alone in a block makes no line: the block is 0 high, as
+/// in Chromium. A span with room at its sides (padding) makes one, and so
+/// does a span with a word; an empty span with a height has it.
+#[test]
+fn an_empty_span_makes_no_line() {
+    let ui = load(
+        r#"<link rel="preset" href="html"><body style="margin: 0; font: 14px sans-serif">
+          <div id="empty"><span id="e"></span></div>
+          <div id="padded"><span style="padding: 0 5px"></span></div>
+          <div id="word"><span>x</span></div>
+          <div id="sized"><span style="display: block; height: 8px"></span></div>
+        </body>"#,
+        300.0,
+        300.0,
+    );
+    assert_eq!(rect(&ui, "empty").3, 0.0);
+    assert_eq!(rect(&ui, "e").3, 0.0);
+    let line = rect(&ui, "word").3;
+    assert!(line > 10.0, "{line}");
+    assert_eq!(rect(&ui, "padded").3, line);
+    assert_eq!(rect(&ui, "sized").3, 8.0);
+}
