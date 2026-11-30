@@ -14,7 +14,9 @@ Deno's WebGPU (the wgpu library on Vulkan) in tests. The hello app's
 pictures are the same as rf-vulkan's, pixel for pixel. Chrome, Firefox and
 Safari have not shown a page yet: the DOM part of the loader (events, the
 text field, the clipboard, drops, the file picker and downloads) is written from the specifications and
-is the first thing to try. See "First run in a browser" at the end.
+is the first thing to try. See "First run in a browser" at the end. The
+file picker, drops of files and downloads are tested in a headless
+Chromium with the modeler (`scripts/test_web_browser.sh`).
 
 ## Build and run
 
@@ -427,12 +429,15 @@ host of the test in the place of the page:
   (the two masks and the carousel's arrows: there less than 1% of the
   pixels may differ). Blur, backdrop, blend modes, masks, opacity, 3D and
   styled boxes come out byte for byte the same (`web/tests/effects.mjs`).
-- the 3D views (`examples/web_3d`: six scenes of the built-in 3D pipeline
-  with every draw style, textures with each wrap and filter, materials
-  with all five maps, alpha mask and blend, double sided faces, an
-  orthographic camera, 4x MSAA and one sample) are drawn by Deno's
-  WebGPU. The picture must have the same bytes as rf-vulkan's
+- the 3D test views (`web-3d-views`, the second program of
+  `examples/web_3d`: six scenes of the built-in 3D pipeline with every
+  draw style, textures with each wrap and filter, materials with all five
+  maps, alpha mask and blend, double sided faces, an orthographic camera,
+  4x MSAA and one sample) are drawn by Deno's WebGPU. The picture must
+  have the same bytes as rf-vulkan's
   (`examples/web_3d/examples/reference.rs`, `web/tests/scene3d.mjs`).
+- the 3D demo of the site (`web-3d`, a product viewer) runs the smoke
+  test; its first picture must show the shape (at least 8000 colors).
 
 - screen reader support: the showcase, built with rf-app's
   `accessibility` feature (`showcase-access`), runs with the loader's own
@@ -449,10 +454,26 @@ host of the test in the place of the page:
   reaches the field (`web/tests/touch.mjs`). `web/tests/events.mjs`
   checks that touch and pen events become `Event::Pointer` with their id.
 
+- files: the modeler runs with the loader's own file picker on a small
+  fake DOM. File > Open (with the mouse) and Ctrl+O must open the picker
+  while the page's input event runs: a browser shows a picker only then
+  ("user activation"), not from a later frame or a timer. The picker's
+  `change` event with a GLB must load the model and draw a new frame with
+  no more input; a GLB dropped onto the outliner loads too; File > Save
+  gives a download with the scene (`web/tests/files.mjs`).
+
+`scripts/test_web_browser.sh` (`.ps1`, `.cmd`) does the same in a real
+browser: headless Chromium (no window), driven through the DevTools
+protocol by Deno (`web/tests/browser.mjs`). It clicks File > Open, answers
+the browser's own file picker with a GLB, drops a GLB onto the outliner,
+saves (a real download), presses Ctrl+O, and fails on an error in the
+console. Pictures of each step are in `out/web/test/browser/`. Without
+Deno or Chromium it is skipped.
+
 What no test covers: the rest of the DOM side of `renderfi.js` in a real
-browser (the browser's own events, `navigator.clipboard`, the canvas's
-WebGPU context), a real phone's keyboard, and a real screen reader on
-the copy. It needs a browser.
+browser (the browser's own pointer and key events beyond the clicks
+above, `navigator.clipboard`), a real phone's keyboard, and a real screen reader on
+the copy.
 
 The WGSL shaders are made from the GLSL ones by rf-shadergen
 (`cargo run -p rf-shadergen`; `cargo test -p rf-shadergen` fails when they
@@ -478,10 +499,13 @@ in this order and note what fails:
    R, Escape, Tab), the pointer in the menus.
 5. Firefox and Safari; a phone (touch, the on-screen keyboard).
 6. A browser without WebGPU: the message shows.
-7. The 3D views: `scripts/build_web.sh web-3d`, serve, open: six views
-   show (styles with lines, points and an outline; textures; materials;
-   an orthographic view; the same with one sample; flat ids). They must
-   look like `cargo run --release -p web-3d` in a native window.
+7. The 3D demo: `scripts/build_web.sh web-3d`, serve, open. A gold knot
+   turns slowly. Drag (mouse and finger) turns the camera, the wheel and
+   a pinch zoom, the glass panel picks the material, the roughness, the
+   shape and the environment. The picture is sharp at 100, 125, 150 and
+   200 % page zoom. With Auto-rotate off and no input the readout says
+   "idle" and no frames are drawn. It must look like
+   `cargo run --release -p web-3d` in a native window.
 8. The modeler: `scripts/build_web.sh modeler`, serve, open. Orbit the
    views, select and move the cube with the gizmo, File > Open a `.glb`
    (and a `.gltf` with its `.bin`), drop a file on the outliner, Save

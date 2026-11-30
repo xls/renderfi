@@ -1,7 +1,7 @@
 #!/bin/sh
 # Test the web build without a browser.
 #
-#   scripts/test_web.sh           # build and test hello, the effects gallery, the 3D views, the showcase,
+#   scripts/test_web.sh           # build and test hello, the effects gallery, the 3D demo and the 3D views, the showcase,
 #                                 # the game HUD, the modeler and the showcase's screen reader copy (showcase-access)
 #   scripts/test_web.sh web-hello # one app
 #
@@ -23,11 +23,16 @@
 #    are compared with rf-vulkan's picture of the same frames (Linux).
 #    So are the effects gallery's (web-effects): blur, backdrop-filter,
 #    blend modes, masks, group opacity, 3D (web/tests/effects.mjs).
-#    And the 3D views of examples/web_3d (web-3d): the built-in 3D
-#    pipeline with every draw style, textures and materials, with 4x MSAA
-#    and with one sample (web/tests/scene3d.mjs). The modeler
+#    And the 3D test views of examples/web_3d (web-3d-views): the built-in
+#    3D pipeline with every draw style, textures and materials, with 4x
+#    MSAA and with one sample (web/tests/scene3d.mjs). The 3D demo of the
+#    site (web-3d, a product viewer) runs the smoke test; its first picture
+#    must show the 3D shape (its colors). The modeler
 #    (apps/modeler) runs the smoke test; its first picture must show the
-#    default scene in its four 3D views.
+#    default scene in its four 3D views. Then File > Open, Ctrl+O, a drop
+#    of a file and File > Save run on a fake DOM: the file picker opens
+#    inside the input event, and the picked GLB loads (web/tests/files.mjs).
+#    scripts/test_web_browser.sh does the same in a real Chromium.
 #    Pictures to look at are in out/web/test/.
 # 4. Screen reader support (showcase-access: the showcase with rf-app's
 #    `accessibility` feature): the loader's own DOM host runs on a small
@@ -63,7 +68,7 @@ run() {
     fi
 }
 
-apps=${*:-web-events web-hello web-hello-slim web-effects web-3d showcase showcase-access game-hud modeler}
+apps=${*:-web-events web-hello web-hello-slim web-effects web-3d web-3d-views showcase showcase-access game-hud modeler}
 shots=out/web/test
 mkdir -p "$shots"
 # The native reference needs a native build; the system's cargo does it.
@@ -91,6 +96,9 @@ for app in $apps; do
     web-events)
         package=web-hello
         ;;
+    web-3d-views)
+        package=web-3d
+        ;;
     showcase-access)
         slim="--features rf-app/accessibility"
         package=showcase
@@ -115,10 +123,14 @@ for app in $apps; do
         env -u RUSTC PATH="$(echo "$PATH" | cut -d: -f2-)" "$native_cargo" run --release -q -p web-effects --example reference -- --pixels "$shots/$app" > "$shots/$app/reference.txt"
         run web/tests/effects.mjs "$wasm" "$shots/$app" || status=1
         ;;
-    web-3d)
+    web-3d-views)
         mkdir -p "$shots/$app"
         env -u RUSTC PATH="$(echo "$PATH" | cut -d: -f2-)" "$native_cargo" run --release -q -p web-3d --example reference -- --pixels "$shots/$app" > "$shots/$app/reference.txt"
         run web/tests/scene3d.mjs "$wasm" "$shots/$app" || status=1
+        ;;
+    web-3d)
+        # the product viewer: the first picture shows the shape (its shades)
+        run web/tests/smoke.mjs "$wasm" 1280 800 --pixels "$shots" --colors 8000 || status=1
         ;;
     showcase)
         run web/tests/smoke.mjs "$wasm" 1280 820 --pixels "$shots" || status=1
@@ -127,6 +139,8 @@ for app in $apps; do
         # the default scene in four 3D views (render targets, GPU picking):
         # the first picture shows them (their colors)
         run web/tests/smoke.mjs "$wasm" 1600 1000 --pixels "$shots" --colors 2700 || status=1
+        # the file picker, drops of files and downloads
+        run web/tests/files.mjs "$wasm" || status=1
         ;;
     showcase-access)
         run web/tests/access.mjs "$wasm" || status=1

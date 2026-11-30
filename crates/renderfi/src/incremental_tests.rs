@@ -48,6 +48,8 @@ pub(crate) const CSS: &str = "
     .row + .col { border-width: 3 }
     .grow ~ box { min-height: 7px }
     .row:hover + box { background-color: #503030 }
+    .block::first-line { color: #ffaa00; font-size: 16px; letter-spacing: 1px }
+    .col:hover > text::first-letter { font-size: 21px; background-color: #204060 }
     box:nth-child(3n+1) > text { color: #a0ffa0 }
     .col > :nth-last-child(2) { min-width: 21px }
     box:nth-child(2 of .row) { border-radius: 3 }
@@ -542,6 +544,7 @@ pub(crate) fn assert_same_with(a: &mut Ui, b: &mut Ui, what: &str, sleepy: bool)
         assert_eq!(la.content_size, lb.content_size, "{name}: content size");
         assert_eq!(la.spans(), lb.spans(), "{name}: spans");
         assert_eq!(la.decorations, lb.decorations, "{name}: text decorations");
+        assert_eq!(la.first(), lb.first(), "{name}: first line and letter");
         assert_eq!(la.text.as_deref().map(text_shape), lb.text.as_deref().map(text_shape), "{name}: text");
         assert_eq!(la.field.as_ref().map(|f| (f.width, f.height)), lb.field.as_ref().map(|f| (f.width, f.height)), "{name}: field");
     }

@@ -159,10 +159,10 @@ pub use backend::{
 pub use boxes::{BOX_BORDER, BOX_FILL_MASK, BOX_PATTERN, BOX_REPEAT, BOX_SIDE_COLORS, KIND_BOX, KIND_BOX_SHADOW, SHADOW_INSIDE, SHADOW_OUTSIDE};
 pub use crate::mesh3d::{MESH_VERTEX_SIZE, MaterialUniforms, MeshPush, MeshState};
 pub use layers::{
-    Clear, FLAG_BACKDROP, FLAG_BLEND_MASK, FLAG_CLAMP, FLAG_DEVICE, FLAG_DOWN, FLAG_MASK, FLAG_MATRIX, FLAG_RADII, FLAG_REPLACE, KEEP_FRAMES, LAYER_PAGE, LayerTexture,
+    Clear, FLAG_BACKDROP, FLAG_BLEND_MASK, FLAG_OPERATOR, blend_flags, FLAG_CLAMP, FLAG_DEVICE, FLAG_DOWN, FLAG_MASK, FLAG_MATRIX, FLAG_RADII, FLAG_REPLACE, KEEP_FRAMES, LAYER_PAGE, LayerTexture,
     MAX_LAYER_TEXTURES, Step,
 };
-pub use target::{KIND_TARGET, RenderTargets, TARGET_PAGE, TargetJob, TargetPixels, TargetRenderer};
+pub use target::{KIND_TARGET, RenderTargets, TARGET_PAGE, TargetJob, TargetPixels, TargetRenderer, shown_size};
 pub use device::{CopySource, Device, PassTarget, PresentHook};
 pub use keep::Changed;
 pub use line::KIND_LINE;

@@ -393,6 +393,7 @@ const FLAG_REPLACE: u32 = 0x80u; // u_mask is a copy of what is below: replace i
 const FLAG_CLAMP: u32 = 0x100u; // outside the texels that count: the nearest one (else transparent)
 const FLAG_DEVICE: u32 = 0x200u; // read u_color by device pixel, also inside a transform
 const FLAG_RADII: u32 = 0x400u; // the shape has a radius per corner: across in rest, down in round_space
+const FLAG_OPERATOR: u32 = 0x800u; // with FLAG_BACKDROP: the low four bits are a Porter-Duff operator
 const FLAG_DOWN: u32 = 1u; // KIND_BLUR: down (else across)
 
 // The texel `t` of a pool texture. `texels` (x0 y0 x1 y1) are the ones that count.
@@ -447,6 +448,37 @@ fn hard_light(cb: vec3f, cs: vec3f) -> vec3f {
     let screen: vec3f = cb + (2.0 * cs - 1.0) - cb * (2.0 * cs - 1.0);
     return mix(screen, cb * 2.0 * cs, step(cs, vec3f(0.5)));
 }
+// The non-separable modes (hue, saturation, color, luminosity) work on
+// the luminosity and the saturation of whole colors.
+fn color_lum(c: vec3f) -> f32 {
+    return 0.3 * c.x + 0.59 * c.y + 0.11 * c.z;
+}
+fn color_sat(c: vec3f) -> f32 {
+    return max(c.x, max(c.y, c.z)) - min(c.x, min(c.y, c.z));
+}
+// `c` moved to the luminosity `l`, cut back into 0..1 along the line to its gray.
+fn set_lum(c: vec3f, l: f32) -> vec3f {
+    var o: vec3f = c + (l - color_lum(c));
+    let m: f32 = color_lum(o);
+    let n: f32 = min(o.x, min(o.y, o.z));
+    let x: f32 = max(o.x, max(o.y, o.z));
+    if (n < 0.0 && m - n > 1e-6) {
+        o = m + (o - m) * m / (m - n);
+    }
+    if (x > 1.0 && x - m > 1e-6) {
+        o = m + (o - m) * (1.0 - m) / (x - m);
+    }
+    return o;
+}
+// `c` with the saturation `s`: its largest channel becomes `s`, its smallest 0.
+fn set_sat(c: vec3f, s: f32) -> vec3f {
+    let n: f32 = min(c.x, min(c.y, c.z));
+    let x: f32 = max(c.x, max(c.y, c.z));
+    if (x <= n) {
+        return vec3f(0.0);
+    }
+    return (c - n) * s / (x - n);
+}
 fn blend_function(mode: u32, cb: vec3f, cs: vec3f) -> vec3f {
     if (mode == 1u) { // multiply
         return cb * cs;
@@ -473,8 +505,29 @@ fn blend_function(mode: u32, cb: vec3f, cs: vec3f) -> vec3f {
         return abs(cb - cs);
     } else if (mode == 11u) { // exclusion
         return cb + cs - 2.0 * cb * cs;
+    } else if (mode == 12u) { // hue
+        return set_lum(set_sat(cs, color_sat(cb)), color_lum(cb));
+    } else if (mode == 13u) { // saturation
+        return set_lum(set_sat(cb, color_sat(cs)), color_lum(cb));
+    } else if (mode == 14u) { // color
+        return set_lum(cs, color_lum(cb));
+    } else if (mode == 15u) { // luminosity
+        return set_lum(cb, color_lum(cs));
     }
     return cs;
+}
+
+// A Porter-Duff operator on premultiplied colors: 0 plus-lighter,
+// 1 source-in, 2 source-out, 3 xor.
+fn operate(op: u32, src: vec4f, dst: vec4f) -> vec4f {
+    if (op == 0u) {
+        return min(src + dst, vec4f(1.0));
+    } else if (op == 1u) {
+        return src * dst.a;
+    } else if (op == 2u) {
+        return src * (1.0 - dst.a);
+    }
+    return src * (1.0 - dst.a) + dst * (1.0 - src.a);
 }
 
 // Premultiplied `src` blended onto premultiplied `dst`:
@@ -1026,6 +1079,9 @@ fn effect(p: vec2f) -> vec4f {
     let below: vec4f = pool_color(u_mask, p * e.local.xy + e.local.zw, e.transform, true);
     if ((flags & FLAG_REPLACE) != 0u) {
         return mix(below, color, cover);
+    }
+    if ((flags & FLAG_OPERATOR) != 0u) {
+        return mix(below, operate(flags & FLAG_BLEND_MASK, color, below), cover);
     }
     return blend_onto(flags & FLAG_BLEND_MASK, color * cover, below);
 }

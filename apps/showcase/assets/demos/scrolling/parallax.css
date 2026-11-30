@@ -1,54 +1,169 @@
-/* Parallax: layers that move at different speeds, the far ones slow.
-   Each layer is two copies of the same tile and moves by one tile, so
-   the loop has no seam. Only transform and opacity change, so the
-   pictures of the layers (the mountains are clip-path shapes, the fog is
-   blurred) are made once and moved; what the view clips is not drawn. */
-.s-parallax .view { width: 900; height: 300; overflow: hidden; border-radius: 16;
-  background-image: linear-gradient(#070b1f, #1e1b4b 45%, #5b2a6e 78%, #c2577a);
-  box-shadow: 0 20px 50px #00000060 }
-.s-parallax .layer { position: absolute; left: 0; bottom: 0; width: 1800; flex-direction: row }
-.s-parallax .layer > box { width: 900; height: 100%; flex-shrink: 0 }
+/* A night lake in real depth.
+   .view has a perspective. .world keeps its children in 3D
+   (preserve-3d). Each .plane sits at its own distance: --z moves it
+   away, and --s makes it larger again by the same amount, so at rest it
+   fills the view. When the camera moves, near planes move more than far
+   ones: the parallax comes from the perspective, not from speeds. */
+.s-parallax .view { width: 960; height: 400; overflow: hidden; border-radius: 18; background-color: #02040c;
+  perspective: 1000px; display: grid; grid-template-columns: repeat(5, 1fr); grid-template-rows: repeat(3, 1fr);
+  box-shadow: 0 30px 80px #000000a0, 0 0 0 1px #ffffff14 }
+.s-parallax .world { position: absolute; left: 0; top: 0; width: 100%; height: 100%; pointer-events: none;
+  transform-style: preserve-3d; transform-origin: 50% 50% -500px;
+  transform: rotateX(calc(var(--ty, 0) * 1deg)) rotateY(calc(var(--tx, 0) * 1deg));
+  transition: transform 1.8s cubic-bezier(0.2, 0.7, 0.2, 1);
+  animation: s-parallax-drift 22s ease-in-out infinite alternate }
+.s-parallax .plane { position: absolute; left: 0; top: 0; width: 100%; height: 100%;
+  translate: 0 0 var(--z, 0px); scale: var(--s, 1) }
 
-.s-parallax .stars { top: 0; animation: s-parallax-slide 160s linear infinite, s-parallax-twinkle 3s ease-in-out infinite alternate }
-.s-parallax .stars > box {
-  background-image: radial-gradient(circle, #ffffff 1.2px, #ffffff00 2.2px), radial-gradient(circle, #c7d2fe 0.8px, #c7d2fe00 1.6px),
-    radial-gradient(circle, #fde68aa0 0.8px, #fde68a00 1.5px);
-  background-size: 173px 131px, 89px 67px, 61px 47px; background-position: 40px 12px, 7px 31px, 23px 4px;
-  transform: rotate(-17deg) scale(1.3); /* (turned, so the dots do not line up) */
-  mask-image: linear-gradient(#000000, #000000 45%, #00000000 80%) }
-.s-parallax .comet { position: absolute; left: 80; top: 30; width: 140; height: 2; border-radius: 1; opacity: 0;
-  background-image: linear-gradient(90deg, #ffffff00, #ffffff); transform: rotate(18deg);
-  animation: s-parallax-comet 7s ease-in 2s infinite }
-.s-parallax .moon { position: absolute; left: 640; top: 46; width: 64; height: 64; border-radius: 32;
-  background-image: radial-gradient(circle at 40% 35%, #fffdf2, #fde68a 60%, #f5c86a);
-  box-shadow: 0 0 30px 8px #fde68a70, 0 0 110px 40px #c084fc40; animation: s-parallax-float 8s ease-in-out infinite alternate }
+/* The camera: the zone under the pointer turns it (columns left and
+   right, rows up and down); the transition makes it glide. */
+.s-parallax .z { z-index: 2 }
+.s-parallax .z:nth-child(5n+1):hover ~ .world { --tx: -4 }
+.s-parallax .z:nth-child(5n+2):hover ~ .world { --tx: -2 }
+.s-parallax .z:nth-child(5n+4):hover ~ .world { --tx: 2 }
+.s-parallax .z:nth-child(5n+5):hover ~ .world { --tx: 4 }
+.s-parallax .z:nth-child(-n+5):hover ~ .world { --ty: 2 }
+.s-parallax .z:nth-child(n+11):hover ~ .world { --ty: -2 }
 
-.s-parallax .far { height: 190; filter: drop-shadow(0 -1px 6px #c084fc70); animation: s-parallax-slide 70s linear infinite }
-.s-parallax .far > box { background-image: linear-gradient(#5b4a9e, #2e2563);
-  clip-path: polygon(0 62%, 7% 38%, 14% 52%, 22% 22%, 31% 46%, 40% 30%, 50% 56%, 58% 26%, 67% 48%, 76% 16%, 85% 44%, 93% 32%, 100% 62%, 100% 100%, 0 100%) }
-.s-parallax .mid { height: 150; animation: s-parallax-slide 36s linear infinite }
-.s-parallax .mid > box { background-image: linear-gradient(#3b2a72, #1a1340);
-  clip-path: polygon(0 55%, 9% 30%, 17% 48%, 28% 18%, 38% 50%, 47% 36%, 56% 60%, 66% 28%, 78% 52%, 88% 24%, 100% 55%, 100% 100%, 0 100%) }
-.s-parallax .fog { height: 140; opacity: 0.7; filter: blur(12px);
-  animation: s-parallax-slide 28s linear infinite, s-parallax-breathe 6s ease-in-out infinite alternate }
-.s-parallax .fog > box { background-image: radial-gradient(ellipse at 25% 70%, #f9a8d470, #f9a8d400 60%), radial-gradient(ellipse at 75% 60%, #c4b5fd70, #c4b5fd00 55%) }
-.s-parallax .near { height: 90; animation: s-parallax-slide 14s linear infinite }
-.s-parallax .near > box { background-color: #0a0718;
-  clip-path: polygon(0 60%, 6% 58%, 8% 10%, 10% 58%, 18% 52%, 21% 0%, 24% 52%, 33% 60%, 45% 48%, 48% 14%, 51% 48%, 62% 58%, 72% 50%, 75% 4%, 78% 50%, 88% 62%, 94% 44%, 96% 20%, 98% 44%, 100% 60%, 100% 100%, 0 100%) }
+/* far away: the sky, the stars, the aurora, the moon and its rays */
+.s-parallax .sky { --z: -2000px; --s: 3; left: -25%; top: -15%; width: 150%; height: 130%; /* (larger: the edges never show) */
+  background-image: radial-gradient(ellipse 40% 12% at 50% 57%, #f472b660, #f472b600),
+    linear-gradient(#010309 12%, #04102b 33%, #0b2350 47%, #1d3a72 54%, #4c3f8c 58%, #1a1a46 65%) }
+.s-parallax .stars { --z: -1900px; --s: 2.9;
+  background-image: radial-gradient(circle, #ffffff 1.1px, #ffffff00 2px), radial-gradient(circle, #c7d2fe 0.8px, #c7d2fe00 1.6px);
+  background-size: 157px 113px, 71px 59px; background-position: 30px 10px, 11px 27px;
+  mask-image: linear-gradient(#000000, #000000 35%, #00000000 58%);
+  animation: s-parallax-twinkle 3.4s ease-in-out infinite alternate }
+.s-parallax .stars.b { background-size: 211px 97px, 113px 83px; background-position: 90px 40px, 50px 5px;
+  animation-duration: 2.3s; animation-delay: -1.1s }
+.s-parallax .comet { --z: -1700px; --s: 2.7 }
+.s-parallax .comet > box { position: absolute; left: 140; top: 30; width: 160; height: 2; border-radius: 1; opacity: 0;
+  background-image: linear-gradient(90deg, #ffffff00, #e0f2fe); box-shadow: 0 0 8px #bae6fd;
+  animation: s-parallax-comet 9s ease-in 3s infinite }
 
-.s-parallax .flies > box { position: absolute; width: 4; height: 4; border-radius: 2; background-color: #fef08a;
-  box-shadow: 0 0 6px 2px #facc15b0; animation: s-parallax-fly 4s ease-in-out infinite alternate }
-.s-parallax .glow { position: absolute; left: 0; right: 0; bottom: 0; height: 140; pointer-events: none;
-  background-image: radial-gradient(ellipse at 50% 100%, #f472b630, #f472b600 70%) }
+.s-parallax .aurora { --z: -1300px; --s: 2.3 }
+.s-parallax .ribbon { position: absolute; width: 640; height: 190; filter: blur(6px);
+  background-image: repeating-linear-gradient(90deg, #ffffff00 0px, #d1fae550 5px, #ffffff00 9px, #ffffff00 17px, #a7f3d030 21px, #ffffff00 26px),
+    linear-gradient(#f0abfc00, #c084fc50 18%, #22d3ee70 45%, #4ade80f0 78%, #bbf7d0 84%, #34d39900);
+  mask-image: radial-gradient(ellipse at 50% 60%, #000000 25%, #00000000 70%) }
+.s-parallax .r1 { left: 40; top: 10; transform: rotate(-9deg) skewX(-25deg);
+  animation: s-parallax-sway1 13s ease-in-out infinite alternate }
+.s-parallax .r2 { left: 330; top: -10; width: 560; opacity: 0.8;
+  background-image: repeating-linear-gradient(90deg, #ffffff00 0px, #ffffff30 5px, #ffffff00 11px, #ffffff00 19px),
+    linear-gradient(#f472b600, #a78bfa70 35%, #22d3ee90 75%, #22d3ee00);
+  transform: rotate(7deg) skewX(20deg); animation: s-parallax-sway2 17s ease-in-out infinite alternate }
+.s-parallax .r3 { left: 180; top: 50; width: 420; height: 120; opacity: 0.6;
+  transform: rotate(-3deg); animation: s-parallax-sway3 11s ease-in-out -4s infinite alternate }
 
+.s-parallax .moon { --z: -1500px; --s: 2.5 }
+.s-parallax .halo { position: absolute; left: 482; top: -97; width: 360; height: 360;
+  background-image: radial-gradient(circle, #e0e7ff50, #a5b4fc20 30%, #a5b4fc00 70%) }
+.s-parallax .disc { position: absolute; left: 640; top: 61; width: 44; height: 44; border-radius: 22;
+  background-image: radial-gradient(circle 7px at 60% 62%, #c7d2fe90, #c7d2fe00), radial-gradient(circle 5px at 34% 40%, #c7d2fe80, #c7d2fe00),
+    radial-gradient(circle at 38% 35%, #ffffff, #f1f5ff 45%, #c7d2fe);
+  box-shadow: 0 0 24px 6px #e0e7ffa0, 0 0 70px 20px #a5b4fc50 }
+.s-parallax .rays { --z: -1480px; --s: 2.48; transform-origin: 69% 21%; opacity: 0.8;
+  background-image: repeating-conic-gradient(from 0deg at 69% 21%, #e0e7ff00 0deg, #e0e7ff22 3deg, #e0e7ff00 6deg, #e0e7ff00 11deg, #e0e7ff14 13deg, #e0e7ff00 15deg, #e0e7ff00 23deg); filter: blur(2px);
+  mask-image: radial-gradient(circle at 69% 21%, #000000 0%, #00000090 18%, #00000000 55%);
+  animation: s-parallax-rays 24s ease-in-out infinite alternate }
+
+/* the mountains: the far range is soft (depth of field) and lit at the rim */
+.s-parallax .far { --z: -800px; --s: 1.8; filter: blur(1.4px) drop-shadow(0 -1px 6px #7dd3fc50) }
+.s-parallax .range { position: absolute; left: -20%; right: -20% } /* (wider than the view: the ends never show) */
+.s-parallax .far .range { top: 128; height: 140; background-image: linear-gradient(#34477f, #19214c 70%);
+  clip-path: polygon(0 55%, 6% 40%, 12% 48%, 19% 18%, 26% 40%, 33% 30%, 41% 52%, 49% 22%, 55% 34%, 62% 8%, 70% 38%, 78% 28%, 86% 46%, 93% 24%, 100% 42%, 100% 100%, 0 100%) }
+
+/* the lake: the near range, its mirror image, the moon's path and ripples */
+.s-parallax .mid { --z: -400px; --s: 1.4 }
+.s-parallax .mid .range { top: 168; height: 74; background-image: linear-gradient(#111a3e, #060a1c);
+  clip-path: polygon(0 40%, 5% 30%, 11% 52%, 17% 20%, 24% 46%, 30% 36%, 38% 62%, 46% 42%, 53% 58%, 60% 30%, 66% 50%, 74% 14%, 81% 44%, 88% 34%, 95% 56%, 100% 40%, 100% 100%, 0 100%) }
+.s-parallax .water { position: absolute; left: -200; right: -200; top: 240; height: 260;
+  background-image: linear-gradient(#0d1a3d, #050a1c 50%, #010207) }
+.s-parallax .mirror { position: absolute; left: 0; right: 0; top: 240; height: 74; opacity: 0.7; transform: scaleY(-1);
+  filter: blur(1.5px); mask-image: linear-gradient(#00000000, #000000) }
+.s-parallax .mirror .range { top: 0; background-image: linear-gradient(#26366e, #0d1536) }
+.s-parallax .sky-glow { position: absolute; left: 0; right: 0; top: 240; height: 160; filter: blur(6px);
+  background-image: radial-gradient(ellipse 45% 60% at 36% 0%, #4ade8060, #22d3ee20 45%, #22d3ee00 80%),
+    radial-gradient(ellipse 30% 40% at 72% 0%, #c084fc40, #c084fc00);
+  animation: s-parallax-breathe 7s ease-in-out infinite alternate }
+.s-parallax .path { position: absolute; left: 622; top: 243; width: 80; height: 150;
+  background-image: repeating-linear-gradient(#fff7e600 0px, #fff7e600 4px, #eef2ffc0 5px, #fff7e600 7px);
+  mask-image: radial-gradient(ellipse at 50% 0%, #000000 10%, #00000070 35%, #00000000 70%);
+  animation: s-parallax-shimmer 2.6s ease-in-out infinite alternate }
+.s-parallax .ripples { position: absolute; left: -200; right: -200; top: 244; height: 200; opacity: 0.5;
+  background-image: repeating-linear-gradient(#ffffff00 0px, #ffffff00 7px, #c7d2fe12 8px, #ffffff00 9px);
+  mask-image: linear-gradient(#000000, #00000000);
+  animation: s-parallax-ripple 4s linear infinite }
+
+/* a cabin on the far shore, its window lit, the light on the water */
+.s-parallax .cabin { position: absolute; left: 276; top: 226; width: 26; height: 15; background-color: #03050e }
+.s-parallax .roof { position: absolute; left: -4; top: -11; width: 34; height: 12; background-color: #03050e;
+  clip-path: polygon(50% 0, 100% 100%, 0 100%) }
+.s-parallax .window { position: absolute; left: 15; top: 5; width: 5; height: 5; background-color: #fde68a;
+  box-shadow: 0 0 6px 2px #f59e0bc0, 0 0 26px 10px #f59e0b40; animation: s-parallax-flicker 3s ease-in-out infinite alternate }
+.s-parallax .warm { position: absolute; left: 281; top: 243; width: 26; height: 46; filter: blur(1px);
+  background-image: repeating-linear-gradient(#fbbf2400 0px, #fbbf2400 3px, #fbbf24a0 4px, #fbbf2400 6px);
+  mask-image: radial-gradient(ellipse at 50% 0%, #000000 10%, #00000000 70%);
+  animation: s-parallax-shimmer 1.9s ease-in-out infinite alternate }
+
+/* near: fog, fireflies, dark pines in front (soft: out of focus) and bokeh */
+.s-parallax .mist { --z: -260px; --s: 1.26; width: 200%; flex-direction: row; filter: blur(16px);
+  animation: s-parallax-slide 70s linear infinite }
+.s-parallax .mist > box { width: 50%; height: 100%;
+  background-image: radial-gradient(ellipse 30% 9% at 30% 60%, #c4b5fd70, #c4b5fd00), radial-gradient(ellipse 35% 7% at 78% 59%, #a5f3fc60, #a5f3fc00) }
+.s-parallax .flies { --z: -300px; --s: 1.3 }
+.s-parallax .flies > box { position: absolute; width: 4; height: 4; border-radius: 2; background-color: #fef9c3;
+  box-shadow: 0 0 6px 2px #facc15c0, 0 0 18px 6px #facc1540; animation: s-parallax-fly 5s ease-in-out infinite alternate }
+.s-parallax .flies > box:nth-child(3n+2) { animation-duration: 6.5s; animation-delay: -2s }
+.s-parallax .flies > box:nth-child(3n) { animation-duration: 4.2s; animation-delay: -3.3s; animation-direction: alternate-reverse }
+.s-parallax .near { --z: 150px; --s: 0.85; filter: blur(2px) }
+.s-parallax .trees { position: absolute; bottom: -20; width: 300; height: 340; background-color: #010208 }
+.s-parallax .trees.left { left: -60;
+  clip-path: polygon(0 100%, 0 20%, 8% 30%, 6% 30%, 14% 0%, 22% 30%, 19% 30%, 27% 48%, 23% 48%, 33% 72%, 38% 40%, 35% 40%, 42% 22%, 49% 40%, 46% 40%, 53% 58%, 50% 58%, 58% 78%, 66% 84%, 74% 100%) }
+.s-parallax .trees.right { right: -80; width: 260;
+  clip-path: polygon(100% 100%, 100% 10%, 92% 24%, 95% 24%, 85% 46%, 89% 46%, 76% 70%, 70% 50%, 73% 50%, 64% 32%, 55% 52%, 59% 52%, 48% 76%, 36% 92%, 20% 100%) }
+.s-parallax .shore { position: absolute; left: -60; right: -60; bottom: -30; height: 70; background-color: #010208;
+  clip-path: polygon(0 40%, 12% 30%, 25% 52%, 40% 60%, 58% 56%, 72% 44%, 86% 50%, 100% 30%, 100% 100%, 0 100%) }
+.s-parallax .bokeh { --z: 300px; --s: 0.7; filter: blur(5px) }
+.s-parallax .bokeh > box { position: absolute; width: 40; height: 40; border-radius: 20;
+  background-image: radial-gradient(circle, #fde68a60, #fde68a20 60%, #fde68a00 70%);
+  animation: s-parallax-float 9s ease-in-out infinite alternate }
+.s-parallax .bokeh > box:nth-child(1) { left: 90; top: 250 }
+.s-parallax .bokeh > box:nth-child(2) { left: 820; top: 200; width: 60; height: 60; border-radius: 30; animation-delay: -3s }
+.s-parallax .bokeh > box:nth-child(3) { left: 700; top: 320; width: 26; height: 26; border-radius: 13; animation-delay: -6s }
+.s-parallax .bokeh > box:nth-child(4) { left: 260; top: 330; animation-duration: 12s }
+.s-parallax .bokeh > box:nth-child(5) { left: 520; top: 110; width: 24; height: 24; border-radius: 12; opacity: 0.6 }
+
+/* the grade: a colour wash that slowly turns from cold to warm, and a vignette */
+.s-parallax .grade { position: absolute; left: 0; top: 0; width: 100%; height: 100%; pointer-events: none;
+  background-image: linear-gradient(120deg, #0ea5e9, #8b5cf6 50%, #ec4899); mix-blend-mode: soft-light; opacity: 0.25;
+  animation: s-parallax-grade 30s ease-in-out infinite alternate }
+.s-parallax .vignette { position: absolute; left: 0; top: 0; width: 100%; height: 100%; pointer-events: none;
+  background-image: radial-gradient(ellipse at 50% 45%, #00000000 55%, #000000a8) }
+.s-parallax .title { position: absolute; left: 28; bottom: 22; pointer-events: none; color: #e0e7ffb0; font-size: 12;
+  letter-spacing: 0.4em; text-shadow: 0 0 12px #a5b4fc }
+
+@keyframes s-parallax-drift { from { translate: -30px 6px } to { translate: 30px -6px } }
+@keyframes s-parallax-twinkle { from { opacity: 1 } to { opacity: 0.45 } }
+@keyframes s-parallax-comet { from { transform: translate(0px, 0px) rotate(16deg); opacity: 0 } 2% { opacity: 1 }
+  9% { transform: translate(460px, 132px) rotate(16deg); opacity: 0 } to { opacity: 0 } }
+@keyframes s-parallax-sway1 { from { transform: rotate(-9deg) skewX(-25deg) translateX(-20px) scaleY(0.9); opacity: 0.7 }
+  to { transform: rotate(-5deg) skewX(-10deg) translateX(30px) scaleY(1.15); opacity: 1 } }
+@keyframes s-parallax-sway2 { from { transform: rotate(7deg) skewX(20deg) translateX(20px); opacity: 0.5 }
+  to { transform: rotate(3deg) skewX(5deg) translateX(-30px) scaleY(1.2); opacity: 0.9 } }
+@keyframes s-parallax-sway3 { from { transform: rotate(-3deg) scaleX(0.9); opacity: 0.3 } to { transform: rotate(2deg) scaleX(1.1); opacity: 0.7 } }
+@keyframes s-parallax-rays { from { transform: rotate(-5deg); opacity: 0.5 } to { transform: rotate(6deg); opacity: 0.95 } }
+@keyframes s-parallax-flicker { from { opacity: 1 } 40% { opacity: 0.8 } 55% { opacity: 1 } to { opacity: 0.9 } }
+@keyframes s-parallax-breathe { from { opacity: 0.5 } to { opacity: 1 } }
+@keyframes s-parallax-shimmer { from { transform: scaleX(0.75); opacity: 0.6 } to { transform: scaleX(1.15); opacity: 1 } }
+@keyframes s-parallax-ripple { from { transform: translateY(0px) } to { transform: translateY(9px) } }
 @keyframes s-parallax-slide { from { transform: translateX(0%) } to { transform: translateX(-50%) } }
-@keyframes s-parallax-comet { from { transform: translate(0px, 0px) rotate(18deg); opacity: 0 } 3% { opacity: 1 }
-  12% { transform: translate(420px, 136px) rotate(18deg); opacity: 0 } to { opacity: 0 } }
-@keyframes s-parallax-twinkle { from { opacity: 1 } to { opacity: 0.55 } }
-@keyframes s-parallax-float { from { transform: translateY(0px) } to { transform: translateY(8px) } }
-@keyframes s-parallax-breathe { from { opacity: 0.45 } to { opacity: 0.85 } }
-@keyframes s-parallax-fly { from { transform: translate(0px, 0px); opacity: 0.2 } 50% { opacity: 1 } to { transform: translate(18px, -14px); opacity: 0.3 } }
-/* with reduced motion the scene stands still */
+@keyframes s-parallax-fly { from { transform: translate(0px, 0px); opacity: 0.15 } 50% { opacity: 1 } to { transform: translate(22px, -18px); opacity: 0.25 } }
+@keyframes s-parallax-float { from { transform: translate(0px, 0px) } to { transform: translate(-30px, -20px) } }
+@keyframes s-parallax-grade { from { opacity: 0.15; filter: hue-rotate(0deg) } to { opacity: 0.35; filter: hue-rotate(-50deg) } }
+
+/* with reduced motion the scene stands still: no drift, no glide
+   (!important: some rules above are more specific) */
 @media (prefers-reduced-motion: reduce) {
-  .s-parallax .view *, .s-parallax .flies > box { animation: none }
+  .s-parallax .view * { animation: none !important; transition: none !important }
 }

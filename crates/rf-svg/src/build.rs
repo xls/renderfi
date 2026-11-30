@@ -214,6 +214,54 @@ fn build_nested(root: &Element, src: &str, image_nesting: usize, nested_bytes: &
     Ok(Svg { width: width as f32, height: height as f32, nodes })
 }
 
+/// See `crate::clip_path`.
+pub(crate) fn clip_shapes(root: &Element, id: &str, bbox: [f64; 4]) -> Option<Vec<(Vec<PathCmd>, bool)>> {
+    let mut ids = HashMap::new();
+    collect_ids(root, &mut ids);
+    let mut b = Builder { ids, vw: bbox[2].max(1.0), vh: bbox[3].max(1.0), nodes: 0, items: 0, commands: 0, active: Vec::new(), image_nesting: 0, nested_bytes: MAX_NESTED_BYTES, image_files: HashMap::new() };
+    let mask = b.clip(id, IDENTITY, Some(bbox), 0)?;
+    fn walk(nodes: &[Node], out: &mut Vec<(Vec<PathCmd>, bool)>) {
+        for n in nodes {
+            match n {
+                Node::Shape(it) => {
+                    let [a, b, c, d, e, f] = it.transform;
+                    let m = |x: f32, y: f32| (a * x + c * y + e, b * x + d * y + f);
+                    let path = it
+                        .path
+                        .iter()
+                        .map(|p| match *p {
+                            PathCmd::MoveTo(x, y) => {
+                                let (x, y) = m(x, y);
+                                PathCmd::MoveTo(x, y)
+                            }
+                            PathCmd::LineTo(x, y) => {
+                                let (x, y) = m(x, y);
+                                PathCmd::LineTo(x, y)
+                            }
+                            PathCmd::QuadTo(x1, y1, x, y) => {
+                                let ((x1, y1), (x, y)) = (m(x1, y1), m(x, y));
+                                PathCmd::QuadTo(x1, y1, x, y)
+                            }
+                            PathCmd::CubicTo(x1, y1, x2, y2, x, y) => {
+                                let ((x1, y1), (x2, y2), (x, y)) = (m(x1, y1), m(x2, y2), m(x, y));
+                                PathCmd::CubicTo(x1, y1, x2, y2, x, y)
+                            }
+                            PathCmd::Close => PathCmd::Close,
+                        })
+                        .collect();
+                    out.push((path, it.fill_rule == FillRule::EvenOdd));
+                }
+                // (a clip path on a part of the clip path is left out: its parts count whole)
+                Node::Group(g) => walk(&g.children, out),
+                Node::Image(_) | Node::Text(_) => {}
+            }
+        }
+    }
+    let mut out = Vec::new();
+    walk(&mask.nodes, &mut out);
+    Some(out)
+}
+
 fn overflow_visible(p: &[(String, String)]) -> bool {
     matches!(get(p, "overflow").map(str::trim), Some("visible" | "auto"))
 }

@@ -772,6 +772,20 @@ impl WidgetCx<'_> {
         self.scale
     }
 
+    /// The size in device pixels at which a frame at `scale` (device
+    /// pixels per logical pixel, the window's) shows the content box: the
+    /// distance between its edges rounded to whole pixels, as the GPU draws
+    /// it ([`rf_render::gpu::shown_size`]). A render target of this size,
+    /// painted over the content box, is shown 1:1: sharp at every display
+    /// scale. Scroll offsets and transforms above the node are not
+    /// counted. Before the first layout: the size times the scale.
+    pub fn pixel_size(&self, scale: f32) -> (u32, u32) {
+        match self.frame.and_then(|f| f.layout(self.node)) {
+            Some(l) => rf_render::gpu::shown_size(l.content.x, l.content.y, l.content.width, l.content.height, scale),
+            None => (((self.size.width * scale).round() as u32).max(1), ((self.size.height * scale).round() as u32).max(1)),
+        }
+    }
+
     /// The UI clock in seconds (`Ui::now`).
     pub fn time(&self) -> f64 {
         self.now

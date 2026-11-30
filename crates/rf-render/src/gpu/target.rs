@@ -77,6 +77,23 @@ impl Builder {
     }
 }
 
+/// The size in device pixels at which a frame shows an image whose box is
+/// `width x height` at `x, y` (logical pixels, in the window), at `scale`
+/// device pixels per logical pixel. The GPU rounds the box's edges to
+/// whole pixels, so this is the distance between the rounded edges.
+///
+/// A render target of this size is shown 1:1, one texel per pixel: sharp.
+/// Make the target of a 3D view this size, from the box of its node
+/// (`Ui::layout(node).content`) and the window's scale, and make it again
+/// when either changes. A target of `width x height` would be stretched
+/// to `scale` times its size (blurred on a display at 125, 150 or 200 %),
+/// and `(width * scale).round()` is one pixel off at some places, which
+/// stretches the whole picture by one pixel.
+pub fn shown_size(x: f32, y: f32, width: f32, height: f32, scale: f32) -> (u32, u32) {
+    let r = super::device_rect(&crate::Rect::new(x, y, width, height), (0.0, 0.0), scale).map(f32::round);
+    ((r[2] - r[0]).max(1.0) as u32, (r[3] - r[1]).max(1.0) as u32)
+}
+
 /// App code that fills a render target. `P` is the backend's pass type: its
 /// native handles (see [`RenderTargets::Pass`]).
 pub type TargetRenderer<P> = Box<dyn FnMut(&P) + Send>;

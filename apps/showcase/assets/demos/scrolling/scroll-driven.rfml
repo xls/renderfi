@@ -1,0 +1,16 @@
+<box class="demo s-driven">
+  <text class="hint">Scroll the list. The bar on top follows the scroll position; each card fades and rises as it comes in.</text>
+  <box class="progress"/>
+  <box class="list">
+    <box class="card"><text>Inbox</text></box>
+    <box class="card"><text>Starred</text></box>
+    <box class="card"><text>Sent</text></box>
+    <box class="card"><text>Drafts</text></box>
+    <box class="card"><text>Archive</text></box>
+    <box class="card"><text>Spam</text></box>
+    <box class="card"><text>Trash</text></box>
+    <box class="card"><text>Notes</text></box>
+    <box class="card"><text>Tasks</text></box>
+    <box class="card"><text>Later</text></box>
+  </box>
+</box>

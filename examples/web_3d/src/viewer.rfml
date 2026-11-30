@@ -1,0 +1,118 @@
+<!-- The product viewer of www.renderfi.com/demos/web-3d/. The canvas is a
+     <stage-3d> (src/stage.rs) over the whole page; the environment is the
+     page's gradient behind it. Everything else is this markup and CSS: the
+     glass panel blurs the 3D picture behind it. src/lib.rs fills in the
+     lists ({chips}, {shapes}, {envs}) and switches the classes. -->
+<box id="root">
+  <style>
+    box { flex-direction: column }
+    #root { width: 100%; height: 100%; position: relative; color: #eef1f6; font-size: 13; overflow: hidden }
+
+    /* the environments: the light around the shape is in src/lib.rs */
+    .env-studio { background: radial-gradient(ellipse at 40% 45%, #4a505e 0%, #23262e 45%, #0e0f13 100%) }
+    .env-sunset { background: linear-gradient(180deg, #1d1433 0%, #5a2d5e 40%, #c8566a 72%, #f5a25d 100%) }
+    .env-night { background: radial-gradient(ellipse at 40% 30%, #1a2b55 0%, #0a1128 50%, #03050c 100%) }
+    .env-day { background: linear-gradient(180deg, #f4f7fb 0%, #dbe4ef 55%, #a9bacd 100%) }
+
+    #stage { position: absolute; left: 0; top: 0; width: 100%; height: 100%; cursor: grab }
+    #stage:dragging { cursor: grabbing }
+
+    .brand { position: absolute; left: 28; top: 24; gap: 4 }
+    .logo { font-size: 12; font-weight: 700; letter-spacing: 3; color: #ffffff99 }
+    .headline { font-size: 30; font-weight: 700; text-shadow: 0 2px 12px #00000066 }
+    .sub { font-size: 14; color: #ffffffb0; max-width: 420 }
+    #root.env-day .brand { color: #1b2230 }
+    #root.env-day .logo { color: #1b223099 }
+    #root.env-day .sub { color: #1b2230b0 }
+    #root.env-day .headline { text-shadow: none }
+
+    /* the glass panel */
+    .panel { position: absolute; right: 24; top: 24; width: 300; padding: 20; gap: 10; border-radius: 22;
+             background-color: #14161c66; border: 1px solid #ffffff26;
+             backdrop-filter: blur(22px) saturate(1.5);
+             box-shadow: 0 24px 60px #00000059, inset 0 1px 0 #ffffff33; overflow: hidden }
+    .label { font-size: 11; font-weight: 700; letter-spacing: 1.5; color: #ffffffa6; margin: 6 0 0 0 }
+    .row { flex-direction: row; justify-content: space-between; align-items: flex-end }
+    .value { font-size: 12; color: #ffffffd9 }
+
+    .chips { flex-direction: row; flex-wrap: wrap; gap: 6 }
+    .chip { flex-direction: row; align-items: center; gap: 7; padding: 6 10 6 7; border-radius: 999;
+            background-color: #ffffff12; border: 1px solid #ffffff1a; transition: background-color 150ms, border-color 150ms }
+    .chip:hover { background-color: #ffffff24 }
+    .chip.on { background-color: #ffffff38; border-color: #ffffffa0 }
+    .dot { width: 16; height: 16; border-radius: 8; border: 1px solid #ffffff40 }
+    .dot.metal { box-shadow: inset -3px -3px 5px #00000070, inset 2px 2px 4px #ffffffa0 }
+    .dot.plain { box-shadow: inset -3px -3px 5px #00000050 }
+
+    .track { height: 22; justify-content: center; position: relative }
+    .track::before { content: ""; position: absolute; left: 0; right: 0; top: 9; height: 4; border-radius: 2; background-color: #ffffff26 }
+    .fill { position: absolute; left: 0; top: 9; height: 4; border-radius: 2; background: linear-gradient(90deg, #7aa7ff, #c9a7ff) }
+    .knob { position: absolute; top: 3; width: 16; height: 16; margin: 0 0 0 -8; border-radius: 8; background-color: #ffffff;
+            box-shadow: 0 2px 6px #00000066 }
+
+    .segments { flex-direction: row; padding: 3; gap: 3; border-radius: 10; background-color: #00000030 }
+    .segment { flex-grow: 1; flex-basis: 0; align-items: center; padding: 6 0; border-radius: 8; color: #ffffffb0;
+               transition: background-color 150ms, color 150ms }
+    .segment:hover { color: #ffffff }
+    .segment.on { background-color: #ffffff2e; color: #ffffff; box-shadow: 0 1px 3px #00000040 }
+
+    .envs { flex-direction: row; gap: 6 }
+    .env { flex-grow: 1; flex-basis: 0; height: 52; border-radius: 10; justify-content: flex-end; padding: 6 8;
+           border: 2px solid #ffffff1f; font-size: 11; font-weight: 600; color: #ffffff; text-shadow: 0 1px 3px #00000099;
+           transition: border-color 150ms }
+    .env:hover { border-color: #ffffff60 }
+    .env.on { border-color: #ffffffe0 }
+
+    .toggle { flex-direction: row; justify-content: space-between; align-items: center; margin: 8 0 0 0; padding: 10 0 0 0;
+              border-top: 1px solid #ffffff1a }
+    .switch { width: 40; height: 24; border-radius: 12; padding: 3; background-color: #ffffff2e; transition: background-color 200ms }
+    .switch.on { background-color: #6f8dff }
+    .switch .knob { position: relative; top: 0; margin: 0; transition: transform 200ms ease-out }
+    .switch.on .knob { transform: translateX(16px) }
+
+    .stats { position: absolute; left: 24; bottom: 24; padding: 8 14; gap: 2; border-radius: 12;
+             background-color: #0a0b0f80; border: 1px solid #ffffff1f; backdrop-filter: blur(12px) }
+    .fps { font-size: 13; font-weight: 700; color: #ffffff }
+    .info { font-size: 11; color: #ffffffa6 }
+    .hint { position: absolute; left: 0; right: 348; bottom: 32; text-align: center; font-size: 12; color: #ffffff80 }
+    #root.env-day .hint { color: #1b223080 }
+
+    /* a narrow screen (a phone): the panel goes to the bottom */
+    @media (max-width: 720px) {
+      .brand { left: 16; top: 14 }
+      .headline { font-size: 22 }
+      .sub { display: none }
+      .panel { left: 10; right: 10; top: auto; bottom: 10; width: auto; padding: 10 12; gap: 5; border-radius: 18; font-size: 12 }
+      .label { margin: 2 0 0 0; font-size: 10 }
+      .chips { gap: 4 }
+      .chip { padding: 3 8 3 4; gap: 5 }
+      .dot { width: 12; height: 12; border-radius: 6 }
+      .track { height: 18 }
+      .segment { padding: 4 0 }
+      .envs .env { height: 30; padding: 4 6 }
+      .toggle { margin: 2 0 0 0; padding: 6 0 0 0 }
+      .stats { left: 16; top: 64; bottom: auto; padding: 5 10 }
+      .info { display: none }
+      .hint { display: none }
+    }
+  </style>
+  <stage-3d id="stage" on-pan="stage.pan" on-pinch="stage.pinch"/>
+  <box class="brand">
+    <text class="logo">RENDERFI</text>
+    <text class="headline">Product viewer</text>
+    <text class="sub">One PBR scene and a glass UI, drawn by renderfi on the GPU: WebGPU here, Vulkan, Metal or Direct3D 12 natively.</text>
+  </box>
+  <box id="panel" class="panel">
+    <text class="label">MATERIAL</text>
+    <box class="chips">{chips}</box>
+    <box class="row"><text class="label">ROUGHNESS</text><text id="rough-value" class="value">0.20</text></box>
+    <box id="rough" class="track" on-press="rough" on-drag="rough"><box id="rough-fill" class="fill"/><box id="rough-knob" class="knob"/></box>
+    <text class="label">SHAPE</text>
+    <box class="segments">{shapes}</box>
+    <text class="label">ENVIRONMENT</text>
+    <box class="envs">{envs}</box>
+    <box id="spin-row" class="toggle" on-click="spin"><text>Auto-rotate</text><box id="spin" class="switch on"><box class="knob"/></box></box>
+  </box>
+  <box class="stats"><text id="fps" class="fps">…</text><text id="info" class="info"></text></box>
+  <text class="hint">Drag to turn · Scroll or pinch to zoom</text>
+</box>

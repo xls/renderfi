@@ -153,11 +153,11 @@ pub fn braces_in_text_are_bindings() {
 A bad value is skipped and reported once. The rest of the rule still works.
 
 ```css bad
-.card { border-image: none; width: wide; gap: 4 8 }
+.card { shape-outside: circle(50%); width: wide; gap: 4 8 }
 ```
 
 ```text
-CSS: unknown property 'border-image'
+CSS: unknown property 'shape-outside'
 CSS: width: wide: expected a length value, got string
 ```
 
@@ -243,8 +243,8 @@ Row keys become parts of data paths, so they must be letters, digits, `_` and `-
 pub fn stylesheet_errors_change_nothing() {
     let mut ui = Ui::new();
     ui.set_stylesheet("theme", ".a { color: #ff0000 }").unwrap();
-    let problems = ui.set_stylesheet("theme", ".a::first-line { color: blue }").unwrap_err();
-    assert_eq!(problems[0].to_string(), "1:3: the pseudo-element '::first-line' is not supported; supported: ::before, ::after, ::marker, ::placeholder, ::selection, ::backdrop, ::part(name), ::view-transition-old(name) and the other view transition parts; the rule was skipped");
+    let problems = ui.set_stylesheet("theme", ".a::spelling-error { color: blue }").unwrap_err();
+    assert_eq!(problems[0].to_string(), "1:3: the pseudo-element '::spelling-error' is not supported; supported: ::before, ::after, ::first-line, ::first-letter, ::marker, ::placeholder, ::selection, ::backdrop, ::part(name), ::view-transition-old(name) and the other view transition parts; the rule was skipped");
     assert_eq!(ui.stylesheet_names().collect::<Vec<_>>(), ["theme"]); // the old sheet is still in place
 }
 ```
@@ -265,7 +265,7 @@ pub fn stylesheet_errors_change_nothing() {
 | a hidden panel still takes space | use `display: none`, not `opacity: 0` or `height: 0` |
 | a transition does not play | it starts at the first `update` that sees the change, and plays only if time moves. With a fixed clock (`set_time`) advance it. In an app, keep drawing while `ui.is_animating()` |
 | the UI does not update after a thread sent data | the loop is asleep. Call `platform.waker().wake()` after sending |
-| a blurry picture on a HiDPI screen | draw at the physical size: `ui.render_into(&mut surface, scale)` with `surface` of `ceil(logical * scale)` pixels, and `set_pixel_scale` for the GPU path. For an `image`, make pixels at the physical size too |
+| a blurry picture on a HiDPI screen | draw at the physical size: `ui.render_into(&mut surface, scale)` with `surface` of `ceil(logical * scale)` pixels, and `set_pixel_scale` for the GPU path. For an `image`, make pixels at the physical size too. A render target (a 3D view) is made at the size it is shown at: `WidgetCx::pixel_size(scale)` in a native widget, else `rf_render::gpu::shown_size` of the box; a target of the logical size is stretched |
 | an image looks wrong or empty | pixels are premultiplied `0xAARRGGBB` with `width * height` values, rows from the top |
 | a `canvas` is empty | it has no size of its own: give it a `width` and `height`. Coordinates start at the top left of its content box |
 

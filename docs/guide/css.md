@@ -205,6 +205,35 @@ How it works, and what differs from the web:
 
 What it costs: nothing when no sheet has a `::before` or `::after` rule. With one, each update looks at the nodes it styled and asks the `::before` and `::after` rules what each should have. When a generated node is made, changed or removed, the update runs once more (at most four times in a row).
 
+### ::first-line and ::first-letter
+
+`x::first-line` styles the first line of the text of `x`, as it is broken for the width of the box. `x::first-letter` styles its first letter. The old form with one colon (`:first-line`) works too.
+
+```css
+.article p::first-line { font-variant-caps: small-caps; letter-spacing: 0.05em }
+.intro::first-line { color: #ffffff; font-size: 18px; background-color: #303a50 }
+.story::first-letter { font-size: 2.5em; color: #e5484d; font-weight: bold }
+.card:hover .title::first-line { text-decoration: underline }
+```
+
+What they style:
+
+- In a **text node**, its own first line. In a box with `display: block`, the first line of the first text in its flow: through the blocks inside it (an empty block is passed over), as on the web. A flex box or a grid has no first line, as on the web. A text field has none.
+- The **first letter** is the first letter, digit or mark after the spaces at the start, with the punctuation before it and right after it: in `“Hello,”` it is `“H`. It is in the first line, so the `::first-line` rule styles it too, and its own rule wins. A box in the text before it (a picture, a `::before` node) means there is no first letter.
+- The properties are the ones the web allows: the font (`font-size`, `font-weight`, `font-family`, `font-variant-*` and the others), `color`, `background-color`, `text-decoration`, `text-shadow`, `text-transform`, `letter-spacing`, `word-spacing`, `line-height`, `vertical-align` and custom properties. Other properties are left out with a warning. Of `background` only the color is drawn.
+- `em`, `inherit` and `var()` read the node the rule fits. The first letter's style is made in the first line's style.
+- **Spans** keep what they set themselves: a span with its own `color` keeps it on the first line, a span that takes its color from the text takes the color of the first line.
+
+The first line breaks where its own style puts the break: a bigger font on the first line makes it hold fewer words. A new text, a new width or another rule (a class, `:hover` on the node or above it) lays the text out again with the right first line.
+
+Where this differs from the web:
+
+- Transitions and animations do not run on them: a new value shows at once.
+- The `margin`, `padding` and `border` of `::first-letter` are not drawn (as for a span). `float` and `initial-letter` (drop caps) are missing: use a box for a drop cap.
+- `::first-letter` does not reach into `::before` text, and a `text-transform` of the first line is used only where it keeps the length of the text (most Latin text).
+
+What it costs: nothing when no sheet has such a rule. With one, each update asks the rules of the nodes it styled, and a text with a first line is laid out twice: once to find where the first line ends in its style, once with that line. Both layouts are kept in the text cache.
+
 ### Counters
 
 CSS counters number things in the order of the tree, as on the web (CSS Lists 3). The properties are `counter-reset`, `counter-increment` and `counter-set`:
@@ -249,16 +278,16 @@ Not supported: `@counter-style`, `symbols()`, `::marker { content: ... }` (the m
 
 `::placeholder` and `::selection` rules become rules for the node itself, so they cost what a plain rule costs. A rule that mixes them with other selectors in one list is an error.
 
-**Not supported** (the rule is skipped and reported): `::first-line`, `::first-letter` and other pseudo-elements, `@scope` without a selector.
+**Not supported** (the rule is skipped and reported): `::spelling-error`, `::grammar-error`, `::highlight()` and other pseudo-elements, `@scope` without a selector.
 
 ```css bad
-.a::first-line { color: #ff0000 }
+.a::grammar-error { color: #ff0000 }
 @import url(theme.css);
 @page { margin: 1cm }
 ```
 
 ```text
-1:3: the pseudo-element '::first-line' is not supported; supported: ::before, ::after, ::marker, ::placeholder, ::selection, ::backdrop, ::part(name), ::view-transition-old(name) and the other view transition parts; the rule was skipped
+1:3: the pseudo-element '::grammar-error' is not supported; supported: ::before, ::after, ::first-line, ::first-letter, ::marker, ::placeholder, ::selection, ::backdrop, ::part(name), ::view-transition-old(name) and the other view transition parts; the rule was skipped
 3:1: unsupported at-rule '@page' was skipped; supported: @media, @keyframes, @import, @layer, @supports, @container, @property, @font-face, @scope, @starting-style; there is no printing: leave it out
 ```
 
@@ -337,14 +366,20 @@ Values that are not valid for the property are a warning: `CSS: width: 2em: expe
 | `z-index` | a whole number, or `auto` (see [Position and stacking](#position-and-stacking)) | `auto` |
 | `filter` | functions such as `blur(4px)`, `saturate(1.8)`, `drop-shadow(...)`, or `none` (see [Effects](#effects)) | none |
 | `backdrop-filter` | the same functions, for what is behind the node | none |
-| `mix-blend-mode` | `normal`, `multiply`, `screen`, `overlay`, `darken`, `lighten`, `color-dodge`, `color-burn`, `hard-light`, `soft-light`, `difference`, `exclusion` | `normal` |
+| `mix-blend-mode` | `normal`, `multiply`, `screen`, `overlay`, `darken`, `lighten`, `color-dodge`, `color-burn`, `hard-light`, `soft-light`, `difference`, `exclusion`, `hue`, `saturation`, `color`, `luminosity`, `plus-lighter` | `normal` |
+| `background-attachment` | `scroll`, `fixed`, `local`, one per layer (see [Backgrounds](#backgrounds)) | `scroll` |
+| `background-blend-mode` | a blend mode per layer | `normal` |
 | `isolation` | `auto`, `isolate`: a stacking context and a group for the blend modes inside (see [Effects](#effects)) | `auto` |
 | `object-fit` | `fill`, `contain`, `cover`, `none`, `scale-down`: how an image's picture fills its box. Not set: the `fit` attribute (see [drawing](drawing.md#image)) | `fill` |
 | `object-position` | like `background-position`: where the picture sits in the box | the center |
 | `image-rendering` | `auto`, `smooth`, `high-quality`, `crisp-edges`, `pixelated` (inherited). The last two take the nearest pixel | `auto` |
-| `mask-image` | `linear-gradient(...)`, `radial-gradient(...)`, `conic-gradient(...)`, `url(name)`, or `none` | none |
-| `mask-size`, `mask-position`, `mask-repeat` | like `background-size`, `background-position`, `background-repeat` (`repeat`, `no-repeat`, `repeat-x`, `repeat-y`, `space`, `round`) | `auto`, top left, `repeat` |
-| `clip-path` | `inset(...)`, `circle(...)`, `ellipse(...)`, `polygon(...)`, or `none` | none |
+| `mask-image` | mask layers separated by commas: `linear-gradient(...)`, `radial-gradient(...)`, `conic-gradient(...)`, `url(name)`, or `none` | none |
+| `mask-size`, `mask-position`, `mask-repeat` | like `background-size`, `background-position`, `background-repeat` (`repeat`, `no-repeat`, `repeat-x`, `repeat-y`, `space`, `round`), one per layer | `auto`, top left, `repeat` |
+| `mask-clip`, `mask-origin` | `border-box`, `padding-box`, `content-box` (`fill-box` is the content box, `stroke-box` and `view-box` the border box); `mask-clip` also takes `no-clip`. One per layer | `border-box` |
+| `mask-composite` | `add`, `subtract`, `intersect`, `exclude`, one per layer (see [Effects](#effects)) | `add` |
+| `mask-mode` | `match-source`, `alpha`, `luminance`, one per layer | `match-source` |
+| `mask-border-source`, `mask-border-slice`, `mask-border-width`, `mask-border-outset`, `mask-border-repeat`, `mask-border-mode` | like the `border-image-` properties (see [Effects](#effects)) | `none` |
+| `clip-path` | `inset(...)`, `rect(...)`, `xywh(...)`, `circle(...)`, `ellipse(...)`, `polygon(...)`, `path(...)`, `shape(...)`, each with an optional box; a box alone; `url(#id)`; or `none` (see [Effects](#effects)) | none |
 | `will-change` | `transform`, `opacity`, `filter` (a comma list), or `auto` | `auto` |
 | `transform` | up to six functions such as `translate`, `rotate`, `scale`, `skew`, `matrix`, `rotateY`, `translateZ`, `perspective`, or `none` (see [Transform](#transform) and [3D transforms](#3d-transforms)) | none |
 | `translate`, `rotate`, `scale` | one transform each: `10px 20%`, `45deg` or `y 30deg`, `1.2` or `1 2`, or `none`. Applied before `transform` (see [Transform](#transform)) | none |
@@ -375,6 +410,7 @@ Values that are not valid for the property are a warning: `CSS: width: 2em: expe
 | `text-decoration-thickness` | `auto`, `from-font`, a length, a percentage of the font size | `auto` | yes |
 | `text-underline-offset` | `auto`, `from-font`, a length, a percentage of the font size | `auto` | yes |
 | `text-underline-position` | `auto`, `from-font`, `under` (`left` and `right` are read as `auto`) | `auto` | yes |
+| `text-decoration-skip-ink` | `auto`, `none`, `all`: gaps in an underline or overline where letters cross it (see [Text extras](#text-extras)) | `auto` | yes |
 | `text-overflow` | `clip`, `ellipsis` | `clip` | no |
 | `text-transform` | `none`, `uppercase`, `lowercase`, `capitalize` | `none` | yes |
 | `word-break` | `normal`, `break-all`, `keep-all`, `break-word` | `normal` | yes |
@@ -1111,10 +1147,14 @@ Shadows animate: shadow by shadow, and a list that is shorter counts as filled u
 `background-image` puts one or more pictures over `background-color`. Layers are separated by commas. The first layer is on top.
 
 - `linear-gradient([angle | to side,] color [place], color [place], ...)`. The angle is in `deg`, `turn` or `rad`: `0deg` points up, `90deg` to the right. `to right`, `to bottom left` and so on also work. Without a direction the gradient runs from top to bottom.
-- `radial-gradient([circle | ellipse] [at x y,] color [place], ...)`. It runs from the center to the farthest corner.
+- `radial-gradient([circle | ellipse] [size] [at x y,] color [place], ...)`. It runs from the center to the edge that the size names. The size is `farthest-corner` (the default), `closest-side`, `farthest-side`, `closest-corner`, one length for a circle (`600px circle`, `circle 40px`), or two lengths or percentages for an ellipse (`ellipse 30% 10%`: the percentages are of the width and of the height). The shape and the size come in any order. The place after `at` is one or two words, as in `background-position`: `at top`, `at 30% 70%`, `at right bottom`.
 - `repeating-linear-gradient(...)` and `repeating-radial-gradient(...)`. The stops start again after the last one. Use it for stripes and rings.
 - `conic-gradient([from angle] [at x y,] color [place], ...)`: round the centre, clockwise from the top (or from `from`). Places are angles (`90deg`) or percentages of the turn. `repeating-conic-gradient(...)` starts the stops again. It is drawn as a picture (at twice the box's size, at most 1024 pixels a side), made once while the box keeps its size.
 - `url(name)`. The same names as the `src` of an `image`: a name the app registered, or an asset file.
+- `image-set(url(a.png) 1x, url(a@2x.png) 2x)` (also `-webkit-image-set`, and a name in quotes for `url()`): the picture for the screen's scale. The one with the smallest resolution that is at least the scale is taken, else the largest. A resolution is `2x`, `2dppx` or `192dpi`; `type()` is read and left out. A `2x` picture is drawn at half its pixel size.
+- `cross-fade(url(a.png) 30%, url(b.png))`: the pictures (or gradients) mixed, each by its part. A part without a percentage gets what is left of 100%. The old form `-webkit-cross-fade(a, b, 0.3)` is `b` at 30%.
+
+A gradient mixes its colors in sRGB. Write `in` and a color space after the direction to mix them there, as `color-mix()` does: `linear-gradient(to right in oklch, red, blue)`, `radial-gradient(circle in oklab, ...)`, `conic-gradient(from 0deg in hsl longer hue, ...)`. The spaces are those of `color-mix()`; a space with a hue (`hsl`, `hwb`, `lch`, `oklch`) also takes `shorter`, `longer`, `increasing` or `decreasing hue`. The renderers mix in sRGB, so the gradient gets more stops in between (20 at most).
 
 A place is `px` or `%` of the gradient line. Stops without a place are spread evenly. A gradient can have up to 20 stops.
 
@@ -1125,6 +1165,9 @@ A place is `px` or `%` of the gradient line. Stops without a place are spread ev
 .wheel { background-image: conic-gradient(red, yellow, lime, aqua, blue, magenta, red); border-radius: 50% }
 .pie { background-image: conic-gradient(#4a8cff 0 40%, #3fb950 0 75%, #e5534b 0) }
 .hero { background-image: linear-gradient(#00000000, #000000c0), url(hero.png); background-size: auto, cover; background-position: center }
+.logo { background: image-set(url(logo.png) 1x, url(logo@2x.png) 2x) center / contain no-repeat }
+.vivid { background-image: linear-gradient(90deg in oklch, #ff0066, #0066ff) }
+.blend { background-image: cross-fade(url(day.png) 70%, url(night.png)) }
 ```
 
 A gradient without a `background-size` fills the border box. A picture has its own size and starts at the top left corner of the padding box. Change that with these properties. Each is a comma list with one value per layer. A list that is shorter than the list of images starts again from its first value.
@@ -1151,7 +1194,23 @@ The background follows the corners of the box. Things to know:
 - A gradient with a `background-size` is drawn as tiles. More than 1024 tiles in one box are not drawn: make the tiles larger, or use a repeating gradient.
 - A background changes in a transition or in keyframes. Two gradients of the same kind with the same number of stops blend stop by stop. All other backgrounds cross-fade.
 - A gradient that fills the box fills the clip box (CSS sizes it to the origin box).
-- Not supported: `background-attachment` and the sizes `closest-side` and `farthest-side` of a radial gradient.
+- Not supported: the sizes `closest-side` and `farthest-side` of a radial gradient.
+
+`background-attachment` says how a layer moves, one value per layer:
+
+- `scroll` (the default): with the box.
+- `fixed`: the layer stays still in the window while the page scrolls. Its place and its size measure from the window; it shows only inside the box.
+- `local`: in a scroll container, the layer scrolls with the content. Its place and its size measure from the scrolled content, so it can be as tall as the content.
+
+`background-blend-mode` mixes each layer with the layers below it and with `background-color`, with the modes of `mix-blend-mode`, one value per layer. Only the box's own background takes part, not what is behind the box.
+
+```css
+.hero { background: url(sky.png) center / cover fixed }
+.chat { overflow: auto; background: linear-gradient(#fff, #eef) local }
+.duotone { background-image: url(photo.png), linear-gradient(#f06, #08f); background-blend-mode: luminosity, normal }
+```
+
+A box with a `fixed` or `local` layer is drawn again in each frame in which something scrolls; other boxes are not.
 
 ### Borders and outlines
 
@@ -1197,7 +1256,25 @@ Things to know:
 - When each corner of a box with `overflow: hidden` has a different radius, its children are drawn into a picture of their own (a layer), and text in it is gray. One radius for all corners has no such cost.
 - `backdrop-filter` follows the corners too, each with its own radius.
 - `outline-style` takes the same styles; `double`, `groove`, `ridge`, `inset`, `outset` and `auto` draw it solid.
-- Not supported: `border-image`, and `outline` with a different width per side.
+- Not supported: `outline` with a different width per side.
+
+**`border-image`** draws a picture over the border area instead of the border. The picture is cut into nine parts: four corners, four edges and the middle. The corners are drawn in the corners of the border, the edges along its sides.
+
+- `border-image-source`: `url(name)` or a gradient (it is as large as the border area). While a picture is not loaded, the border is drawn as usual.
+- `border-image-slice`: where the picture is cut, from each edge: one to four numbers (pixels of the picture) or percentages of its size, like `margin`. `fill` draws the middle part too, over the background. Default: `100%`.
+- `border-image-width`: how wide each edge part is: numbers (times the border width, the default `1`), lengths, percentages of the area, or `auto` (the size of the cut). Parts that do not fit are made smaller together.
+- `border-image-outset`: how far the drawing reaches out of the border box: numbers (times the border width) or lengths.
+- `border-image-repeat`: how the edges and the middle fill their part: `stretch` (the default), `repeat` (pieces of their own size from the middle out), `round` (whole pieces, made longer or shorter) or `space` (whole pieces with the room shared between them). One word, or across then down.
+
+The `border-image` shorthand (also `-webkit-border-image`) takes the source, the slice, `/` the width, `/` the outset and the repeat. The border keeps its width in the layout: give the node a `border` with a style other than `none`, else its width is 0 and nothing shows.
+
+```css
+.frame { border: 12px solid transparent; border-image: url(frame.png) 30 round }
+.fancy { border: 8px solid; border-image: linear-gradient(45deg, #ff6a00, #ee0979) 1 }
+.stamp { border: 10px solid; border-image: url(stamp.png) 33% fill / 10px / 4px space }
+```
+
+`border-image-slice`, `-width` and `-outset` animate side by side while both values have the same kinds (numbers with numbers, lengths with lengths). The border image does not follow `border-radius`, as in CSS.
 
 ### Text extras
 
@@ -1220,6 +1297,7 @@ h1 { text-wrap: balance }
 .figures { font-feature-settings: "tnum", "liga" 0 }
 .link { text-underline-offset: 3px; text-decoration-thickness: 8% }
 .formula { text-decoration: underline; text-underline-position: under }
+.strike-through-ink { text-decoration: underline; text-decoration-skip-ink: none }
 pre { tab-size: 4 }
 .caps { font-variant-caps: small-caps }
 .tight { font-kerning: none }
@@ -1245,6 +1323,8 @@ pre { tab-size: 4 }
 **`tab-size`** sets how far apart the tab stops are: a number of spaces (the width of the space, with `letter-spacing` and `word-spacing`) or a length. The default is 8, as on the web. A tab character goes on to the next stop, counted from the start of its line (a stop nearer than half a space is passed); `0` makes tabs take no room. In a line with right-to-left parts a tab is one tab size wide. Text nodes keep their tabs with every `white-space` value (see below).
 
 **`text-underline-offset`** moves the underline: a length or a percentage of the font size below the baseline (negative values move it up). **`text-underline-position: under`** puts it below the descenders, where it does not cross letters like g and p; an offset then counts from there. `auto` and `from-font` are where the font puts the line. A percentage of **`text-decoration-thickness`** or **`text-underline-offset`** is of the font size of each piece of text, so a child with another font size gets its own. Both can be animated and transitioned (in px; `auto` moves like 0). The lines are rectangles in the display list, so every renderer draws them the same.
+
+**`text-decoration-skip-ink`**: with `auto` (the default, as on the web) and `all`, an underline or an overline leaves a gap where a letter crosses it (the descenders of g, j, p, q and y, an accent above a capital), with room of one line thickness on each side of the ink. `none` draws the line through the letters. A `line-through` and a `wavy` line never have gaps (a wave is as high as three lines: cut at every letter it would be bits). The gaps come from the outlines of the glyphs: when the text is laid out, the line is cut into pieces, and each piece is a rectangle (or a piece of the wave) in the display list, so every renderer draws the same. What a glyph covers at the height of a line is kept, so a new layout of the same text reads no outline again. `auto` makes gaps at every glyph, like `all`. Emoji and other picture glyphs make no gaps. With `text-underline-position: under` the line is below the descenders and has no gaps.
 
 **`text-decoration`** is the shorthand of the four `text-decoration-*` properties (lines, style, color, thickness, in any order).
 The lines are drawn per text line, at the place and with the thickness the font asks for (else a tenth and a fifteenth of the font size).
@@ -1643,6 +1723,35 @@ Limits:
 - A node placed by a native widget (`place_clipped`) is flat.
 - `perspective` and `transform-style` do not work as the default of a custom node type. Set them in CSS or on the node.
 
+### Motion path
+
+A node can move along a path (CSS Motion Path). The path is in the box of the node's parent. The node keeps its layout box: like a transform, the path changes painting and hit testing only.
+
+- `offset-path` is the path. It is one of these, with an optional box of the parent (`border-box`, the default, `padding-box` or `content-box`):
+  - `path("M 20 100 C 60 20, 140 20, 180 100")`: SVG path data in px, from the top left corner of the box.
+  - `circle()`, `ellipse()`, `inset()`, `polygon()`, `rect()` and `xywh()`: the outline of the shape. A circle or an ellipse starts at its right and goes clockwise. A box starts at the left end of its top edge and goes clockwise.
+  - `ray(angle [size] [contain] [at position])`: a straight line. `0deg` points up, `90deg` to the right. The size is `closest-side` (the default), `closest-corner`, `farthest-side`, `farthest-corner` or `sides`, measured from the start. `contain` keeps the node on the ray.
+  - A box alone (`offset-path: content-box`): the edge of that box, with the parent's `border-radius`.
+  - `none` (the default): no path.
+- `offset-distance` is how far along the path the node is: a length, or a percentage of the length of the path. A closed path (a shape, a path that ends with `Z`) goes around. An open path stops at its ends. A ray goes on.
+- `offset-rotate` turns the node: `auto` (the default) along the path, `reverse` against it, an angle, or `auto` or `reverse` with an angle that is added (`auto 90deg`).
+- `offset-anchor` is the point of the node that goes on the path: `auto` (the default) is the `transform-origin`, or a position (`left top`, `20% 50%`).
+- `offset-position` is where `ray()` starts, and the center of `circle()` and `ellipse()` without `at`. `normal` (the default) is the middle of the box, `auto` the node's own top left corner, or a position in the box.
+- The shorthand `offset` is `[position] [path [distance] [rotate]] [/ anchor]`: `offset: path("M 0 0 L 100 0") 50% auto / center`.
+
+The path comes after `translate`, `rotate` and `scale` and before `transform`, as in CSS Transforms 2. So `transform: translateX(10px)` moves the node along the turned path.
+
+```css
+@keyframes along { from { offset-distance: 0% } to { offset-distance: 100% } }
+.plane { offset-path: path("M 20 100 C 60 20, 140 20, 180 100"); animation: along 3s ease-in-out infinite alternate }
+.moon { offset-path: circle(80px at 50% 50%); offset-rotate: 0deg; animation: along 8s linear infinite }
+.hand { offset-path: ray(0deg closest-side); offset-anchor: 50% 100%; offset-distance: 0%; transition: offset-path 300ms }
+```
+
+All of them animate. `offset-distance` blends as a length. `offset-rotate` blends its angle if both sides have the same `auto` or `reverse`. `offset-anchor` and `offset-position` blend as positions. If both paths are of one kind, `offset-path` blends: two `path()` values with the same commands go point by point, two circles blend their radius and center. Other pairs switch half way.
+
+The engine works out the matrix of the path after each layout, from the sizes of the node and of its parent box. A parent that grows moves the node on its new path in the same update. A node without `offset-path` costs nothing, and a slim build leaves motion paths out with the Cargo feature `motion-path` (on by default). The other `offset-*` values are kept only next to an `offset-path`: keyframes that bring a path to a node without one start from their first values.
+
 ### Effects
 
 These properties change how the finished picture of a node is shown. They never change the layout.
@@ -1681,7 +1790,7 @@ The filtered picture is kept. It is made again only when the filter, the node's 
 .dim-behind { backdrop-filter: brightness(0.6) }
 ```
 
-**`mix-blend-mode`** mixes the node's picture with what is behind it. The values are `normal`, `multiply`, `screen`, `overlay`, `darken`, `lighten`, `color-dodge`, `color-burn`, `hard-light`, `soft-light`, `difference` and `exclusion`.
+**`mix-blend-mode`** mixes the node's picture with what is behind it. The values are `normal`, `multiply`, `screen`, `overlay`, `darken`, `lighten`, `color-dodge`, `color-burn`, `hard-light`, `soft-light`, `difference` and `exclusion`, which mix each color channel; `hue`, `saturation`, `color` and `luminosity`, which take that part of the node's color and the rest of the color behind it; and `plus-lighter`, which adds the two pictures (a cross-fade without a dark middle).
 
 ```css
 .tint { mix-blend-mode: multiply; background-color: #ffcc00 }
@@ -1698,7 +1807,7 @@ The filtered picture is kept. It is made again only when the filter, the node's 
 **`mask-image`** hides parts of a node. By default a gradient fills the node's border box and a picture has its own size, repeated. Where the picture is transparent the node is hidden, where it is opaque the node shows. Only the alpha of the colours counts. `mask-size`, `mask-position` and `mask-repeat` place it like the `background-` properties do; `mask-size` and `mask-position` animate.
 
 - `linear-gradient([angle | to side,] color [place], color [place], ...)`. Without a direction the line runs from top to bottom. `to right`, `to bottom left` and angles such as `45deg` work as in CSS.
-- `radial-gradient([circle | ellipse] [at x y,] color [place], ...)`. The gradient runs from the centre to the farthest corner.
+- `radial-gradient([circle | ellipse] [size] [at x y,] color [place], ...)`. The gradient runs from the centre to the edge that the size names (default: the farthest corner), as for [backgrounds](#backgrounds).
 - `conic-gradient(...)`, and the `repeating-` forms of all three.
 - `url(name)`. An image of the app, by the name an `image` node uses as `src`.
 
@@ -1710,12 +1819,39 @@ The filtered picture is kept. It is made again only when the filter, the node's 
 .spot { mask-image: radial-gradient(circle at 50% 50%, #000000 40%, transparent 70%) }
 ```
 
-**`clip-path`** cuts a node to a shape. Nothing outside the shape is drawn, and the pointer does not hit the node there. Lengths are `px` or `%` of the border box.
+**Mask layers.** `mask-image` takes several images separated by commas, as `background-image` does. The first one is on top. Each other `mask-` property is a comma list with one value per layer; a shorter list starts again from its first value.
 
-- `inset(top right bottom left round radius)`. One to four lengths, like `margin`. `round` is optional.
-- `circle(radius at x y)`. Without a radius the circle touches the nearest side. Without a place it is in the middle.
-- `ellipse(rx ry at x y)`.
-- `polygon(x y, x y, ...)`. Three points or more.
+- `mask-composite` says how a layer is put together with the layers below it: `add` (the default: over them), `subtract` (the layer where the ones below are not), `intersect` (only where both are) and `exclude` (where one of the two is, but not both). The bottom layer has nothing below it.
+- `mask-mode: luminance` takes the brightness of the colours, times their alpha: white shows the node, black hides it. `alpha` and `match-source` (the default) take the alpha.
+- `mask-origin` is the box `mask-position` and `mask-size` measure from, and `mask-clip` the box the layer is cut to. Both are the border box by default. Outside the clip box the layer hides the node. `mask-clip: no-clip` does not cut the layer: it also masks what the node draws outside its border box.
+
+The `mask` shorthand sets all of them for each layer: an image, a place, `/` a size, a repeat, one or two boxes (origin, then clip; `no-clip` is a clip), a composite word and a mode word, in any order.
+
+```css
+.ring { mask: radial-gradient(circle, #000 0 40%, transparent 41%) subtract, linear-gradient(#000, #000) }
+.corners { mask: linear-gradient(#000, #000) left / 50% 100% no-repeat intersect, linear-gradient(#000, #000) top / 100% 50% no-repeat }
+.photo-fade { mask: linear-gradient(to right, black, white) luminance content-box }
+```
+
+**`mask-border`** masks the node with a border image: the same nine parts as `border-image`, from `mask-border-source`, `-slice` (default `0`), `-width` (default `auto`), `-outset` and `-repeat`, and `mask-border-mode` (`alpha`, the default, or `luminance`). Outside the parts the node is hidden. With mask layers, the node shows only where both let it. The `mask-border` shorthand takes the parts like `border-image`, and the mode word.
+
+```css
+.ticket { mask-border: url(ticket-edge.png) 20 fill / 20px round }
+```
+
+A mask is drawn once while the node keeps its size and its mask properties: a node that only moves or fades uses the same mask again.
+
+**`clip-path`** cuts a node to a shape. Nothing outside the shape is drawn, and the pointer does not hit the node there. Lengths are `px` or `%` of the reference box, the border box by default.
+
+- `inset(top right bottom left round radii)`. One to four lengths, like `margin`. `round` is optional and takes what `border-radius` takes: `round 8px`, `round 10px 0`, `round 50% / 20%`.
+- `rect(top right bottom left)`: the edges, measured from the top and the left (`auto` is the edge of the box). `xywh(x y width height)`. Both take `round` too, and both are an `inset()`.
+- `circle(radius at x y)`. The radius is a length, `closest-side` (the default) or `farthest-side`. Without a place it is in the middle.
+- `ellipse(rx ry at x y)`, with the same radii.
+- `polygon(x y, x y, ...)`. Three points or more. `polygon(evenodd, ...)` uses the even-odd rule.
+- `path('M 0 0 L 100 0 ...')`: SVG path data in `px` of the box. `path(evenodd, '...')` uses the even-odd rule.
+- `shape(from x y, command, ...)`: a path with lengths and percentages. The commands are `move`, `line`, `hline`, `vline`, `curve` (`with` one or two control points), `smooth` (`with` one or none), `arc` (`of` one or two radii, then `cw` or `ccw`, `large` or `small`, `rotate` and an angle) and `close`. Each but `close` is followed by `to` and a point in the box, or `by` and a distance from where the path is.
+- A box after the shape: the box its lengths are measured in: `border-box`, `padding-box`, `content-box` or `margin-box` (`fill-box` is the content box, `stroke-box` and `view-box` the border box). A box alone cuts the node to that box with its rounded corners.
+- `url(#id)`: the `clipPath` with that id in an SVG of the app: an inline `<svg>` or one added with `ui.add_svg`. `url(name#id)` names the SVG. Its user space is the border box; `clipPathUnits="objectBoundingBox"` measures in parts of it. A `url()` that names no `clipPath` cuts nothing, as in CSS.
 
 ```css
 .avatar { clip-path: circle(50%) }
@@ -1723,9 +1859,14 @@ The filtered picture is kept. It is made again only when the filter, the node's 
 .reveal.open { clip-path: inset(0 0 0 0) }
 .egg { clip-path: ellipse(50% 40% at 50% 50%) }
 .arrow-right { clip-path: polygon(0 0, 100% 50%, 0 100%) }
+.ticket { clip-path: path(evenodd, 'M 0 0 H 200 V 80 H 0 Z M 90 30 H 110 V 50 H 90 Z') }
+.tab { clip-path: shape(from 0 100%, line to 10% 0, hline to 90%, line to 100% 100%, close) }
+.inner { clip-path: padding-box }
+.badge { clip-path: circle(farthest-side at 0 0) content-box }
+.svg-cut { clip-path: url(#wave) }
 ```
 
-`inset()` and `circle()` cost nothing extra. An ellipse, a polygon, a mask, a filter and a blend mode draw the node into a picture of its own first (a layer).
+`inset()` with one round radius, `circle()` and a box with the same radius at every corner cost nothing extra. Other corners, an ellipse, a polygon, a path, a mask, a filter and a blend mode draw the node into a picture of its own first (a layer).
 
 **`will-change`** keeps a node's picture as a layer without an effect. Write `will-change: transform`, `opacity` or `filter`. While nothing inside the node changes, a fade or a move of the node does not draw its content again. Use it for a large panel that slides or fades. Do not put it on everything: each layer uses a texture.
 
@@ -1739,9 +1880,8 @@ A node with an effect or a group opacity keeps its picture in the same way. An a
 Things to know:
 
 - Text inside a layer is drawn gray, not with LCD smoothing.
-- `filter`, `backdrop-filter` and `clip-path` animate. Filter lists blend function by function. A function that is missing in one list counts as one that changes nothing, so `filter: none` blends to `blur(8px)`. Lists with different functions at the same place switch at the end. Shapes of the same kind blend, polygons need the same number of points.
+- `filter`, `backdrop-filter` and `clip-path` animate. Filter lists blend function by function. A function that is missing in one list counts as one that changes nothing, so `filter: none` blends to `blur(8px)`. Lists with different functions at the same place switch at the end. Shapes of the same kind in the same box blend: polygons need the same number of points, `path()` and `shape()` the same commands. `rect()`, `xywh()` and `inset()` blend with each other.
 - A node type with a property of its own that is called `filter` (the search text of `tree-view`, `property-grid` and `combo-box`) keeps that meaning. Put the CSS filter on a `box` around it.
-- Not supported: several masks, `clip-path: path()` and `url()`, the blend modes `hue`, `saturation`, `color` and `luminosity`.
 
 ### Transitions
 
@@ -1749,13 +1889,13 @@ Things to know:
 
 The shorthand is split into `transition-property`, `transition-duration`, `transition-timing-function`, `transition-delay` and `transition-behavior`, so a rule can change one of them (`.slow { transition-duration: 1s }`) and the stronger rule wins per longhand. Each longhand is a comma list. There are as many transitions as `transition-property` has items; a shorter list repeats from its start (CSS does the same). `transition-behavior: allow-discrete` lets `display` and `overlay` take part (see [Exit with allow-discrete](#exit-with-allow-discrete)); other values that cannot move switch at the end anyway.
 
-Animatable properties: `background-color`, `background-gradient-to`, `border-color`, `border-width`, `border-radius`, `color`, `opacity`, `font-size`, `flex-grow`, `flex-shrink`, `width`, `height`, `min-width`, `min-height`, `max-width`, `max-height`, `flex-basis`, `left`, `top`, `right`, `bottom`, `gap`, `padding`, `margin`, `transform`, `translate`, `rotate`, `scale`, `transform-origin`, `perspective`, `perspective-origin`, `filter`, `backdrop-filter`, `clip-path`, `mask-image`, `mask-position`, `mask-size`, `mix-blend-mode`, `object-position`, `background-image`, `box-shadow`, `text-shadow`, `font-weight`, `font-variation-settings` (axis by axis, when both sides name the same axes), the four corner radii (`border-top-left-radius` and so on), the width and the color of each border side (`border-top-width`, `border-top-color` and so on), `outline-width`, `outline-color` and `outline-offset`.
+Animatable properties: `background-color`, `background-gradient-to`, `border-color`, `border-width`, `border-radius`, `color`, `opacity`, `font-size`, `flex-grow`, `flex-shrink`, `width`, `height`, `min-width`, `min-height`, `max-width`, `max-height`, `flex-basis`, `left`, `top`, `right`, `bottom`, `gap`, `padding`, `margin`, `transform`, `translate`, `rotate`, `scale`, `offset-path`, `offset-distance`, `offset-rotate`, `offset-anchor`, `offset-position`, `transform-origin`, `perspective`, `perspective-origin`, `filter`, `backdrop-filter`, `clip-path`, `mask-image`, `mask-position`, `mask-size`, `mix-blend-mode`, `object-position`, `background-image`, `box-shadow`, `text-shadow`, `font-weight`, `font-variation-settings` (axis by axis, when both sides name the same axes), the four corner radii (`border-top-left-radius` and so on), the width and the color of each border side (`border-top-width`, `border-top-color` and so on), `outline-width`, `outline-color` and `outline-offset`.
 
 How the new values blend:
 
 - **Shadows** (`box-shadow`, `text-shadow`) blend shadow by shadow. A list that is shorter counts as filled up with shadows that show nothing, so `none` grows into a shadow.
 - **Backgrounds** (`background-image`): two gradients of the same kind with the same number of stops blend stop by stop, with the angle and the center. All other pairs cross-fade.
-- **`mask-image`** blends like a background when both are gradients with the same stops.
+- **`mask-image`** blends like a background when both are gradients with the same stops, layer by layer while both lists have the same number of layers. `mask-position` and `mask-size` blend layer by layer.
 - **`font-weight`** goes through the numbers between. The text follows smoothly: a variable font moves along its `wght` axis, and other fonts blend their faces or are drawn heavier or lighter, in steps of 25 (see [how weights are drawn](#how-weights-are-drawn)).
 - **`transform`** blends function by function as long as both lists have the same kind of function at the same place. From the first pair that differs, the rest of both lists is blended as one matrix. So `translate(10px) rotate(20deg)` to `translate(50px) scale(2)` moves in a straight line.
 - Some pairs have nothing in between: two blend modes, a picture and a gradient, an outer shadow and an `inset` one. A transition of `all` switches them at once. A transition that names the property, and keyframes, switch them half way.
@@ -1881,6 +2021,51 @@ A transition that runs is shown over an animation of the same property (the CSS 
 .pulse.stopped { animation-play-state: paused }
 ```
 
+#### Scroll-driven animations
+
+`animation-timeline` lets the scroll position drive an animation instead of the clock (CSS Scroll-driven Animations). The keyframes are the same. No code runs per frame.
+
+- `scroll()` follows the scroll position of a scroll container: `scroll(nearest)` (the default) is the nearest one above the node, `scroll(root)` the root node, `scroll(self)` the node itself. The axis is `block` (the default, down), `inline` (across), `x` or `y`: `scroll(root x)`. 0% is the top, 100% is the end of the scroll range.
+- `view()` follows where the node is in the scroll port of the nearest scroll container above it. At 0% its start edge comes in at the end of the port. At 100% its end edge goes out at the start. This is the range `cover`. `view(x)` takes the other axis. `view(20px 10%)` makes the port smaller at its start and its end. The default inset is `auto`: the `scroll-padding`.
+- A name (`--list`) uses a timeline that a node declares. `scroll-timeline: --list [axis]` follows the node's own scroll position. `view-timeline: --card [axis] [inset]` follows where the node is in its scroll container. The longhands are `scroll-timeline-name`, `scroll-timeline-axis`, `view-timeline-name`, `view-timeline-axis` and `view-timeline-inset`. The node itself and the nodes inside it see the name. `timeline-scope` on a node above (`timeline-scope: --card`, or `all`) shows a name to its whole subtree, so a sibling can use it.
+- `animation-range: start [end]` picks the part of the timeline the animation runs in. An edge is one of these:
+  - `normal`: the start or the end of the whole timeline.
+  - A length or a percentage of the whole timeline.
+  - A part of a view timeline, with an optional length or percentage: `cover`, `contain`, `entry`, `exit`, `entry-crossing` or `exit-crossing`.
+
+  In `contain` the node is all in the port, or fills it. In `entry` it comes in, in `exit` it goes out. In `entry-crossing` and `exit-crossing` its start edge or its end edge crosses the port. `animation-range: entry` is `entry 0%` to `entry 100%`. `animation-range: entry 20% exit 80%` starts in one part and ends in another. The longhands are `animation-range-start` and `animation-range-end`.
+
+The animation has no duration of its own. The range is its length, and the iterations share it. `animation-delay` does not count. Before and after the range the animation has no effect. `animation-fill-mode` can keep the first or the last keyframe there. The end of the range still shows the last keyframe. A timeline can be not active: no scroll container, nothing to scroll on that axis, an unknown name, or `none`. Then the animation has no effect.
+
+`animation-timeline`, `animation-range` and `animation-composition` are not part of the `animation` shorthand, as on the web. `animation` sets them back to their first values (`auto`, `normal`, `replace`). So write them after the shorthand:
+
+```css
+@keyframes grow { from { transform: scaleX(0) } to { transform: scaleX(1) } }
+@keyframes appear { from { opacity: 0; translate: 0 40px } to { opacity: 1; translate: 0 0 } }
+.progress { transform-origin: left; animation: grow linear; animation-timeline: scroll(root) }
+.card { animation: appear ease-out both; animation-timeline: view(); animation-range: entry 0% entry 100% }
+.gallery { overflow: auto; scroll-timeline: --gallery x }
+.gallery-dots { animation: grow linear; animation-timeline: --gallery }
+```
+
+The progress is worked out after each update in which a scroll position moved or something was laid out. Only a node whose progress changed is styled again. While nothing scrolls, nothing is done. A node before or after its range keeps one value. So a card far out of view costs nothing while the list scrolls. `ui.is_animating()` stays false for such an animation: it needs no frames of its own. The timelines use the places of the layout boxes. A `transform` on the subject or above it does not move its view timeline, as on the web. The tools' list of animations (`ui.animations()`) leaves scroll-driven animations out.
+
+#### Composition
+
+`animation-composition: replace | add | accumulate` has one value per animation. It says how the keyframes join the value under the animation. That value is the node's own value, or what the animations before this one in the list made of it.
+
+- `replace` (the default): the keyframes' value.
+- `add`: the two together. Numbers, lengths and colors are summed. A `transform` list is the list under it, then the keyframes' list. So `translateX(10px)` under `rotate(45deg)` gives `translateX(10px) rotate(45deg)`. `scale` multiplies. A `filter` list and the shadows are joined the same way.
+- `accumulate`: if both lists have the same functions, function by function. Moves and turns are summed, scales from 1: `scale(1.5)` with `scale(2)` gives `scale(2.5)`, where `add` gives `scale(3)`. Lists with other functions are added.
+
+A keyframe that is left out (no `from`, say) is the value under the animation. Values that cannot be summed (a shape, a picture, a keyword) are replaced. A transform list holds six functions: a sum with more is replaced.
+
+```css
+@keyframes nudge { from, to { transform: translateX(8px) } }
+@keyframes spin { to { rotate: 360deg } }
+.icon { transform: scale(1.2); animation: nudge 300ms, spin 2s linear infinite; animation-composition: add }
+```
+
 ### View transitions
 
 A view transition morphs the whole window from one state to the next, like `document.startViewTransition()` of the web. The app makes its change inside `ui.start_view_transition` (C: `rfStartViewTransition`, then the change):
@@ -1967,7 +2152,7 @@ A shorthand is split into its longhands when the sheet is parsed, as on the web,
 | `border-radius` (1 to 4 values, `a / b`) | `border-top-left-radius`, `border-top-right-radius`, `border-bottom-right-radius`, `border-bottom-left-radius` |
 | `outline` | `outline-width`, `outline-style`, `outline-color` |
 | `background` | `background-color`, `background-image`, `background-size`, `background-position`, `background-repeat` |
-| `mask` (one layer: a picture, a place, `/` a size, a repeat) | `mask-image`, `mask-position`, `mask-size`, `mask-repeat`. The words of `mask-mode` and `mask-composite` are read and left out |
+| `mask` (layers separated by commas: a picture, a place, `/` a size, a repeat, one or two boxes, a composite and a mode word) | `mask-image`, `mask-position`, `mask-size`, `mask-repeat`, `mask-origin`, `mask-clip`, `mask-composite`, `mask-mode` |
 | `transition` | `transition-property`, `transition-duration`, `transition-timing-function`, `transition-delay`, `transition-behavior` |
 | `animation` | `animation-name`, `animation-duration`, `animation-timing-function`, `animation-delay`, `animation-iteration-count`, `animation-direction`, `animation-fill-mode`, `animation-play-state` |
 
@@ -1986,7 +2171,7 @@ Web CSS still writes some properties with the `-webkit-` prefix. renderfi reads 
 | `-webkit-background-clip` | `background-clip` (`text` too) |
 | `-webkit-text-fill-color` | `color`. On the web it fills only the glyphs; here it also changes `currentColor`. Write it after `color` |
 | `-webkit-backdrop-filter` | `backdrop-filter` |
-| `-webkit-mask`, `-webkit-mask-image`, `-webkit-mask-size`, `-webkit-mask-position`, `-webkit-mask-repeat` | `mask` and its longhands |
+| `-webkit-mask`, `-webkit-mask-image`, `-webkit-mask-size`, `-webkit-mask-position`, `-webkit-mask-repeat`, `-webkit-mask-clip`, `-webkit-mask-origin`, `-webkit-mask-composite` | `mask` and its longhands. `-webkit-mask-composite` also takes the old words `source-over`, `source-out`, `source-in` and `xor` |
 | `-webkit-user-select` | `user-select` |
 | `-webkit-appearance` | `appearance` |
 | `-webkit-font-smoothing`, `-moz-osx-font-smoothing` | `font-smooth` (`antialiased` is `grayscale`) |
@@ -2031,7 +2216,7 @@ Each row says what you write, what happens, and what to use.
 
 | you write | what happens | use instead |
 |---|---|---|
-| `::first-line`, `::first-letter` and other pseudo-elements | the rule is skipped with an error | `::before`, `::after`, `::marker`, `::placeholder`, `::selection`, `::backdrop`, `::part(name)` or a real child |
+| `::spelling-error`, `::highlight()` and other pseudo-elements | the rule is skipped with an error | `::before`, `::after`, `::first-line`, `::first-letter`, `::marker`, `::placeholder`, `::selection`, `::backdrop`, `::part(name)` or a real child |
 | `:visited` | never matches | a class |
 | `content: url()`, `open-quote`, `close-quote` | no generated node | strings (`"\201C"`), `attr()`, `counter()` |
 | `@counter-style`, `symbols()` | the rule is skipped with an error / decimal | the [counter styles](#counters) renderfi has, or strings |
@@ -2045,10 +2230,7 @@ Each row says what you write, what happens, and what to use.
 
 | you write | what happens | use instead |
 |---|---|---|
-| `border-image` | unknown property | `border-style`, a background picture |
-| `mask` (the shorthand), `mask-mode`, `mask-composite`, several mask layers | unknown property / error | `mask-image`, `mask-size`, `mask-position`, `mask-repeat` |
-| `background-attachment` | unknown property | not supported |
-| `clip-path: path()` | error | `polygon()`, `circle()`, `ellipse()`, `inset()` |
+| `shape-outside` | unknown property | it shapes the text around a float: renderfi has no floats |
 | `font-family: Arial` | **silently** the built-in `sans` unless system fonts are on and Arial is installed, or an `@font-face` names it | `ui.enable_system_fonts()` or `@font-face`, and end the list with `sans` or `mono` |
 | `font-feature-settings` other than `liga`, `clig`, `rlig`, `tnum`, `kern`, `smcp`, `c2sc`, `pcap`, `c2pc`, `unic`, `titl` | read, no effect | not supported |
 | `hyphens: auto` | works like `manual` (soft hyphens only) | put `&shy;` in long words |
@@ -2058,11 +2240,11 @@ Each row says what you write, what happens, and what to use.
 Properties and values that are not supported give warnings:
 
 ```css bad
-.card { border-image: none; float: left; display: table; grid-template-columns: subgrid }
+.card { shape-outside: circle(50%); float: left; display: table; grid-template-columns: subgrid }
 ```
 
 ```text
-CSS: unknown property 'border-image'
+CSS: unknown property 'shape-outside'
 CSS: unknown property 'float'
 CSS: display: table: expected a enum value, got string
 grid-template-columns: subgrid is not supported; give the tracks again (the same sizes as the parent's)
@@ -2071,13 +2253,13 @@ grid-template-columns: subgrid is not supported; give the tracks again (the same
 Selectors and at-rules that are not supported are errors when the sheet is parsed:
 
 ```css bad
-.card::first-letter { color: red }
+.card::spelling-error { color: red }
 @namespace svg url(http://www.w3.org/2000/svg);
 @media (dynamic-range: high) { .card { color: white } }
 ```
 
 ```text
-1:6: the pseudo-element '::first-letter' is not supported; supported: ::before, ::after, ::marker, ::placeholder, ::selection, ::backdrop, ::part(name), ::view-transition-old(name) and the other view transition parts; the rule was skipped
+1:6: the pseudo-element '::spelling-error' is not supported; supported: ::before, ::after, ::first-line, ::first-letter, ::marker, ::placeholder, ::selection, ::backdrop, ::part(name), ::view-transition-old(name) and the other view transition parts; the rule was skipped
 2:1: unsupported at-rule '@namespace' was skipped; supported: @media, @keyframes, @import, @layer, @supports, @container, @property, @font-face, @scope, @starting-style; renderfi has no XML namespaces: leave it out
 3:8: unsupported media feature '(dynamic-range)'; supported: width, height (min-/max- and the range form like (width >= 600px)), aspect-ratio, orientation, resolution (min-/max-, -webkit-device-pixel-ratio), prefers-color-scheme, prefers-contrast, prefers-reduced-motion, prefers-reduced-transparency, forced-colors, hover, any-hover, pointer, any-pointer, color, scripting, update, renderfi-mode, window-material; joined with and, or, not and commas; the @media block was skipped
 ```
