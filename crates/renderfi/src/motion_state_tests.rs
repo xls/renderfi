@@ -438,3 +438,74 @@ fn rows_of_a_list_leave_with_their_exit_motion() {
     at(&mut ui, 1.2);
     assert_eq!(ui.context().node(list).unwrap().children, vec![kids[2], kids[0]]);
 }
+
+/// A step of a hand-written run with motion: a change, a new time, or an
+/// update of both UIs and the check that they agree.
+enum MotionStep {
+    Op(crate::incremental_tests::Op),
+    Time(f64),
+    Update,
+}
+
+/// Make `steps` in two UIs with [`RANDOM_MOTION`], one updated as it
+/// changes, one fully at each update; they must agree after each update.
+#[track_caller]
+fn same_as_full_with_motion(steps: &[MotionStep]) {
+    use crate::incremental_tests::{apply, assert_same_with, new_ui};
+    let mk = || {
+        let mut ui = new_ui();
+        ui.set_stylesheet("motion", RANDOM_MOTION).unwrap();
+        ui
+    };
+    let (mut inc, mut full) = (mk(), mk());
+    let root = inc.context().root().unwrap();
+    let (mut a, mut b) = (std::collections::HashMap::from([(root, root)]), std::collections::HashMap::from([(root, root)]));
+    let mut size = (480.0, 600.0);
+    for (i, s) in steps.iter().enumerate() {
+        match s {
+            MotionStep::Op(op) => {
+                let start = size;
+                apply(op, &mut inc, &mut size, Some(&mut a));
+                size = start;
+                apply(op, &mut full, &mut size, Some(&mut b));
+            }
+            MotionStep::Time(t) => {
+                inc.set_time(*t);
+                full.set_time(*t);
+            }
+            MotionStep::Update => {
+                inc.update(size.0, size.1);
+                full.frame.invalidate();
+                full.update(size.0, size.1);
+                assert_same_with(&mut inc, &mut full, &format!("step {i}"), true);
+            }
+        }
+    }
+}
+
+/// A node that fades in (a starting style) out of its parent's clip
+/// sleeps with its old opacity. When the parent becomes a layer (it gets
+/// `opacity: 0.8` on focus), the layer recorded its whole subtree, so the
+/// sleeping node was drawn with the old opacity, where a full update draws
+/// it with the new one. Out of the clip it was never seen: a layer now
+/// leaves out what is outside its own clip, as the list does without a
+/// layer. (Random test `random_motion_matches_a_full_update`, seed 9.)
+#[test]
+fn a_new_layer_leaves_out_what_its_clip_hides() {
+    use crate::incremental_tests::Op;
+    let node = |i: u32| NodeId::new(i - 1, 1);
+    let add = |parent: u32, kind: &'static str, class: &'static str, word: &'static str, made: u32| MotionStep::Op(Op::Add { parent: node(parent), at: 7, kind, class, word, made: node(made) });
+    same_as_full_with_motion(&[
+        add(1, "tagged", "subr", "render", 2),
+        MotionStep::Op(Op::Toggle(node(1), "cqs")),
+        add(2, "box", "cqs", "render", 3),
+        add(3, "input", "reg", "fi ffl 0123", 4),
+        add(3, "box", "grow", "ok 😀 done", 5),
+        MotionStep::Op(Op::Style(node(3), "overflow-x: hidden".into())),
+        add(5, "text", "wide", "fi ffl 0123", 6),
+        MotionStep::Update,
+        MotionStep::Time(0.934),
+        MotionStep::Op(Op::Focus(Some(node(3)))),
+        MotionStep::Update,
+    ]);
+}

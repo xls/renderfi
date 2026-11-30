@@ -33,6 +33,54 @@ fn env_number(name: &str, default: u64) -> u64 {
     std::env::var(name).ok().and_then(|v| v.parse().ok()).unwrap_or(default)
 }
 
+/// The CPU time this thread has used, in seconds: the work of a case (it
+/// runs on one thread, `Ui::with_threads(1)`), not the time it waited for
+/// a CPU while the machine runs other tests. `None` where it is not known.
+fn thread_seconds() -> Option<f64> {
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    {
+        #[repr(C)]
+        struct Timespec {
+            sec: i64,
+            nsec: i64,
+        }
+        unsafe extern "C" {
+            fn clock_gettime(clock: i32, time: *mut Timespec) -> i32;
+        }
+        // CLOCK_THREAD_CPUTIME_ID
+        let clock = if cfg!(target_os = "linux") { 3 } else { 16 };
+        let mut t = Timespec { sec: 0, nsec: 0 };
+        // SAFETY: `t` is a valid timespec the call writes.
+        if unsafe { clock_gettime(clock, &mut t) } == 0 {
+            return Some(t.sec as f64 + t.nsec as f64 * 1e-9);
+        }
+    }
+    None
+}
+
+/// The seconds a case may work. A case that takes longer has a value that
+/// makes work without end (a blur of 1e30 px). It is CPU time where the
+/// system tells it (`thread_seconds`), so a loaded machine does not make
+/// a case fail; wall time elsewhere.
+const CASE_SECONDS: f64 = 20.0;
+
+/// The limit of a case counts work: time spent waiting (here asleep, on
+/// a busy machine waiting for a CPU) does not count.
+#[test]
+fn the_time_limit_of_a_case_counts_work_not_waiting() {
+    let Some(a) = thread_seconds() else { return };
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    let b = thread_seconds().unwrap();
+    assert!(b - a < 0.1, "asleep: {} s of CPU time", b - a);
+    // work counts (the wall time is only a way out, however busy the machine)
+    let spin = rf_util::time::Instant::now();
+    while thread_seconds().unwrap() - b < 0.1 && spin.elapsed().as_secs_f64() < 30.0 {
+        std::hint::black_box(0u64);
+    }
+    let c = thread_seconds().unwrap();
+    assert!(c - b >= 0.1, "working: {} s of CPU time", c - b);
+}
+
 /// Values that fit no property in particular: every property gets them.
 const HARD: &[&str] = &[
     "0", "-0", "1", "-1", "0.0001", "-0.0001", "1e-30", "1e30", "-1e30", "3.4e38", "1e39", "99999999", "-99999999", "16777216", "NaN", "inf", "-inf", "infinity", "50%", "-50%", "1000000%", "0%", "auto", "none", "normal", "inherit", "initial", "unset", "0px",
@@ -545,7 +593,7 @@ fn a_random_ui_with_hard_values_never_panics() {
     let mut places = std::collections::BTreeMap::<String, (u64, usize)>::new();
     let start = rf_util::time::Instant::now();
     for case in 0..cases {
-        let t = rf_util::time::Instant::now();
+        let (t, cpu) = (rf_util::time::Instant::now(), thread_seconds());
         let failed = std::panic::catch_unwind(|| run_case(seed, case)).is_err();
         if failed {
             let msg = messages.lock().unwrap().drain(..).next().unwrap_or_default();
@@ -555,9 +603,12 @@ fn a_random_ui_with_hard_values_never_panics() {
                 failures.push(format!("case {case}: {msg}"));
             }
         }
-        let secs = t.elapsed().as_secs_f64();
-        if secs > 20.0 {
-            failures.push(format!("case {case}: took {secs:.1} s"));
+        let (secs, what) = match (cpu, thread_seconds()) {
+            (Some(a), Some(b)) => (b - a, " of CPU time"),
+            _ => (t.elapsed().as_secs_f64(), ""),
+        };
+        if secs > CASE_SECONDS {
+            failures.push(format!("case {case}: took {secs:.1} s{what}"));
         }
         // (a time limit for the whole run, so that a default run ends)
         if start.elapsed().as_secs() > env_number("RF_SECONDS", 900) {

@@ -9172,10 +9172,18 @@ impl FrameState {
                 if leave & (POPS | CLOSE_KEPT) != 0 {
                     stack.push((id, op, off, leave, snapping, NodeId::NULL, quiet, ALL));
                 }
-                // the clip of the children: in a transform or a layer the
-                // coordinates are others (nothing is culled there)
-                let clip = if leave & (POP_TRANSFORM | POP_LAYER) != 0 {
+                // the clip of the children: in a transform the coordinates
+                // are others (nothing is culled there). A layer's picture is
+                // kept while the clips above it move, so it holds all of its
+                // subtree, but the layer node's own clip moves with it (`r`
+                // is at its corner now): what is outside that box is never
+                // seen, and is not recorded (as without the layer: a node
+                // asleep out there must not be drawn with old values when
+                // its parent becomes a layer).
+                let clip = if leave & POP_TRANSFORM != 0 {
                     ALL
+                } else if leave & POP_LAYER != 0 {
+                    if ps.clip { bounds_of(r) } else { ALL }
                 } else if ps.clip {
                     intersection(clip, bounds_of(r))
                 } else {
