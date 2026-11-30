@@ -1211,7 +1211,12 @@ impl Ui {
             Target::Style(node) => {
                 self.signals.stats.property_sets += 1;
                 // (as in React: no value or a bool is no style; a text is CSS)
-                let css = if matches!(v, Value::Null | Value::Bool(_)) { String::new() } else { expr::text(&v) };
+                let mut css = if matches!(v, Value::Null | Value::Bool(_)) { String::new() } else { expr::text(&v) };
+                // (`"mask: " + sign` before `sign` has a value: as in React,
+                // where it is `mask: undefined`, the declaration is left out)
+                if css.contains("null") {
+                    css = rf_core::effects::split_top(&css, ';').into_iter().filter(|d| d.split_once(':').is_none_or(|(_, v)| v.trim() != "null")).collect::<Vec<_>>().join(";");
+                }
                 if let Err(e) = self.set_style(node, &css) {
                     let src = self.signals.bindings[i as usize].as_ref().map(|b| b.expr.source.to_string()).unwrap_or_default();
                     error = Some(e.to_string().into());

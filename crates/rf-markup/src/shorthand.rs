@@ -666,6 +666,20 @@ fn longhands(name: &str) -> Option<Vec<String>> {
     })
 }
 
+/// The longhands of shorthand `name`, a shorthand among them taken apart
+/// too (`border`: the widths, styles and colors of the four sides). Empty
+/// for a name that is no shorthand. (For `transition: background 1s`.)
+pub fn all_longhands(name: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    for n in longhands(name).unwrap_or_default() {
+        match longhands(&n) {
+            Some(_) if n != name => out.extend(all_longhands(&n)),
+            _ => out.push(n),
+        }
+    }
+    out
+}
+
 /// One name for another (the logical names of one side).
 fn alias(name: &str) -> Option<&'static str> {
     Some(match name {
@@ -777,6 +791,16 @@ pub fn expand(name: &str, value: &str, out: &mut dyn FnMut(&str, String)) -> Exp
             return Expanded::No;
         }
         out(name, mapped.to_string());
+        return Expanded::Yes;
+    }
+    // (no limit: renderfi's `auto`)
+    if matches!(name, "max-width" | "max-height" | "max-inline-size" | "max-block-size") && value.eq_ignore_ascii_case("none") {
+        out(name, "auto".to_string());
+        return Expanded::Yes;
+    }
+    // (no space added)
+    if matches!(name, "letter-spacing" | "word-spacing") && value.eq_ignore_ascii_case("normal") {
+        out(name, "0".to_string());
         return Expanded::Yes;
     }
     // (`from-font` is what `auto` does here)
