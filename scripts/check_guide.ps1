@@ -21,7 +21,7 @@ try {
         Write-Err "check_guide: Python 3 is not installed (python, python3 or py)"
         exit 1
     }
-    Invoke-Tool cargo @("build", "-q", "--release", "--features", "rf-capi/cpu-renderer", "-p", "rf-capi")
+    Invoke-Tool cargo @("build", "-q", "--release", "-p", "rf-capi", "--features", "cpu-renderer")
     $lib = Get-CLibrary $root
     $native = @(Get-NativeLibs $lib)
     New-Item -ItemType Directory -Force -Path "out" | Out-Null

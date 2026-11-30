@@ -3,7 +3,8 @@
 # one binary that needs no files next to it.
 set -eu
 cd "$(dirname "$0")/.."
-cargo build -q --release --features rf-capi/cpu-renderer -p rf-capi -p rf-bundle
+cargo build -q --release -p rf-capi --features cpu-renderer
+cargo build -q --release -p rf-bundle
 mkdir -p out
 target/release/rf-bundle pack examples/c/assets -o out/assets.c
 cc -std=c11 -Wall -Wextra -pedantic -O2 -Iinclude examples/c/assets.c out/assets.c \

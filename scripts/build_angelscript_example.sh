@@ -48,7 +48,7 @@ fi
 
 target=${CARGO_TARGET_DIR:-$root/target}
 if [ $cargo = 1 ]; then
-    cargo build -q --release --features rf-capi/cpu-renderer -p rf-capi
+    cargo build -q --release -p rf-capi --features cpu-renderer
 fi
 lib="$target/release/librenderfi_c.a"
 if [ ! -f "$lib" ]; then

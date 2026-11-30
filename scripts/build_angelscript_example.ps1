@@ -74,7 +74,7 @@ try {
     }
 
     if ($cargo) {
-        Invoke-Tool cargo @("build", "-q", "--release", "--features", "rf-capi/cpu-renderer", "-p", "rf-capi")
+        Invoke-Tool cargo @("build", "-q", "--release", "-p", "rf-capi", "--features", "cpu-renderer")
     }
     $lib = Get-CLibrary $root
     if (-not (Test-Path $lib)) {

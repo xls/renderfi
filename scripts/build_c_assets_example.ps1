@@ -14,7 +14,8 @@ $root = Split-Path -Parent $PSScriptRoot
 Push-Location $root
 try {
     $cc = Get-CompilerOrStop $env:CC
-    Invoke-Tool cargo @("build", "-q", "--release", "--features", "rf-capi/cpu-renderer", "-p", "rf-capi", "-p", "rf-bundle")
+    Invoke-Tool cargo @("build", "-q", "--release", "-p", "rf-capi", "--features", "cpu-renderer")
+    Invoke-Tool cargo @("build", "-q", "--release", "-p", "rf-bundle")
     $lib = Get-CLibrary $root
     $native = @(Get-NativeLibs $lib)
     New-Item -ItemType Directory -Force -Path "out" | Out-Null
