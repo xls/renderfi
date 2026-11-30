@@ -5,7 +5,8 @@ use renderfi::Ui;
 use rf_profiler::{Options, Profiler};
 use std::collections::HashMap;
 use std::sync::Mutex;
-use std::time::{Duration, Instant};
+use renderfi::time::Instant;
+use std::time::Duration;
 
 const H: f32 = 800.0;
 

@@ -17,7 +17,8 @@ use renderfi::{Input, Ui};
 use rf_profiler::{Options, Profiler};
 use rf_trace::zone;
 use rf_vulkan::{VulkanOptions, VulkanRenderer};
-use std::time::{Duration, Instant};
+use renderfi::time::Instant;
+use std::time::Duration;
 
 const W: f32 = 1280.0;
 const H: f32 = 800.0;
