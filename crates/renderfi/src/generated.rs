@@ -13,12 +13,19 @@
 //! one was made, changed or removed, the update runs again. Without a
 //! `::before` or `::after` rule in the sheets none of this runs.
 //!
+//! A `content` with a picture (`url()`, a gradient) makes the generated
+//! node a text with pieces: a `span` per run of text and an `image` (or,
+//! for a gradient, a `box` with that background) per picture, in order.
+//! The quote keywords take their depth from the counter walk
+//! (counters.rs). The text after a `/` is what screen readers say in
+//! place of the content (access.rs).
+//!
 //! Generated nodes belong to the engine: the app should not move, change
 //! or destroy them.
 
 use crate::frame::{El, ElEnv};
 use crate::*;
-use rf_markup::Generated;
+use rf_markup::{ContentItem, Generated};
 
 /// The generated nodes of one `Ui`.
 #[derive(Default)]
@@ -29,7 +36,23 @@ pub(crate) struct GeneratedNodes {
     structure: u64,
     /// How many updates in a row ran again for generated nodes.
     pub depth: u8,
+    /// The generated nodes with an alternative text (`content: ... / "alt"`).
+    pub alt: rf_util::FastMap<NodeId, String>,
 }
+
+/// What one generated node of a host should be: (host, 0 before or 1
+/// after, what it shows, it shows counters or quotes, its quote steps).
+type Wanted = (NodeId, usize, Option<Shown>, bool, Vec<i8>);
+
+/// What a generated node shows: its pieces and its alternative text.
+pub(crate) struct Shown {
+    items: Vec<ContentItem>,
+    alt: Option<String>,
+}
+
+/// The size of a picture without a size of its own (a gradient), as on
+/// the web (the default object size).
+const DEFAULT_OBJECT: (f32, f32) = (300.0, 150.0);
 
 /// How often one update may run again because generated nodes changed
 /// (a rule whose match depends on its own generated node would go on).
@@ -50,7 +73,7 @@ impl Ui {
         props.extend(index.generated_attrs().iter().filter_map(|name| self.ctx.lookup_atom(name)));
         self.frame.keep_styled = true;
         if self.frame.generated == 0 {
-            let content = || vec![PropDesc::new("content", Kind::String, "").with_doc("What the generated node shows: strings, attr(name), counter(name) and counters(name, sep), or none.")];
+            let content = || vec![content_prop()];
             let before = self.ctx.add_type(Generated::Before.tag(), "text", "The node a ::before rule makes: the first child of the node the rule fits.", &[], content());
             let after = self.ctx.add_type(Generated::After.tag(), "text", "The node an ::after rule makes: the last child of the node the rule fits.", &[], content());
             // (the two types are known by one number: they must follow each other)
@@ -116,9 +139,10 @@ impl Ui {
             self.generated.structure = version;
             let ctx = &self.ctx;
             self.generated.of.retain(|host, _| ctx.node(*host).is_some());
+            self.generated.alt.retain(|g, _| ctx.node(*g).is_some());
         }
         // 1. what each styled node should have
-        let mut wanted: Vec<(NodeId, usize, Option<String>, bool)> = Vec::new();
+        let mut wanted: Vec<Wanted> = Vec::new();
         // (the nodes that show counters, and the ones that stopped)
         let mut users: Vec<(NodeId, bool)> = Vec::new();
         {
@@ -128,6 +152,7 @@ impl Ui {
             let registry = self.ctx.registry();
             let is = |ty: TypeId, base: Atom| registry.find(base).is_some_and(|b| registry.is_a(ty, b));
             let no_vars = rf_markup::Vars::new();
+            let styles = self.style_index.as_ref().map(|i| i.counter_styles()).filter(|s| !s.is_empty());
             for &host in &styled {
                 let Some(node) = self.ctx.node(host) else { continue };
                 // a generated node has none itself; a span and a text field cannot hold one
@@ -140,29 +165,38 @@ impl Ui {
                 let have = self.generated.of.get(&host).copied().unwrap_or_default();
                 for (k, which) in [Generated::Before, Generated::After].into_iter().enumerate() {
                     let value = index.and_then(|i| i.generated_content(el, which, self.viewport, vars));
-                    let counting = value.as_deref().is_some_and(rf_markup::content_uses_counters);
+                    let parsed = value.as_deref().and_then(rf_markup::parse_content);
+                    let steps: Vec<i8> = parsed.as_ref().map(|c| c.quote_steps().collect()).unwrap_or_default();
+                    let counting = parsed.as_ref().is_some_and(|c| c.uses_counters()) || !steps.is_empty();
                     let g = have[k].filter(|&g| self.ctx.node(g).is_some_and(|n| n.parent == Some(host)));
                     // (the counters at the generated node; before it is made, at the host)
                     let at = g.and_then(|g| self.counters.at(g)).or_else(|| self.counters.at(host));
                     let values = |name: &str| at.and_then(|s| s.iter().find(|(n, _)| &**n == name)).map(|(_, v)| v.clone()).unwrap_or_default();
-                    let text = value.and_then(|value| rf_markup::content_text_with(&value, &|name| rf_markup::Element::attr(&el, name).map(str::to_string), Some(&values)));
+                    let quotes = if steps.is_empty() { Vec::new() } else { self.quote_pairs(g.unwrap_or(host)) };
+                    let attr = |name: &str| rf_markup::Element::attr(&el, name).map(str::to_string);
+                    let env = rf_markup::ContentEnv { attr: &attr, counters: Some(&values), styles, quotes: Some(&quotes), depth: g.map_or(0, |g| self.counters.quote_depth(g)) };
+                    let shown = parsed.and_then(|c| c.eval(&env)).map(|(items, alt)| Shown { items, alt });
                     let content = crate::counters::user::CONTENT;
                     if counting || self.counters.is_user(host, content) || g.is_some_and(|g| self.counters.is_user(g, content)) {
                         users.push((host, counting));
                         users.extend(g.map(|g| (g, counting)));
                     }
-                    wanted.push((host, k, text, counting));
+                    wanted.push((host, k, shown, counting, steps));
                 }
             }
         }
         // 2. make it so
         let mut changed = false;
-        for (host, k, text, counting) in wanted {
+        for (host, k, shown, counting, steps) in wanted {
             let have = self.generated.of.get(&host).and_then(|g| g[k]).filter(|&g| self.ctx.node(g).is_some_and(|n| n.parent == Some(host)));
-            changed |= matches!(self.set_generated(host, k, have, text), Ok(true));
+            changed |= matches!(self.set_generated(host, k, have, shown), Ok(true));
+            let now = self.generated.of.get(&host).and_then(|g| g[k]);
             // (a generated node made just now)
-            if counting && let Some(g) = self.generated.of.get(&host).and_then(|g| g[k]) {
+            if counting && let Some(g) = now {
                 users.push((g, true));
+            }
+            if let Some(g) = now.or(have) {
+                self.counters.set_quotes(g, if now.is_some() { steps } else { Vec::new() });
             }
         }
         // a node that shows counters: it and its generated nodes take part
@@ -180,7 +214,7 @@ impl Ui {
 
     /// Make, change, move or remove generated node number `k` (0 before,
     /// 1 after) of `host`. True when something changed.
-    fn set_generated(&mut self, host: NodeId, k: usize, have: Option<NodeId>, text: Option<String>) -> Result<bool, Error> {
+    fn set_generated(&mut self, host: NodeId, k: usize, have: Option<NodeId>, shown: Option<Shown>) -> Result<bool, Error> {
         let slot = |ui: &mut Ui, value: Option<NodeId>| {
             let entry = ui.generated.of.entry(host).or_default();
             entry[k] = value;
@@ -188,13 +222,14 @@ impl Ui {
                 ui.generated.of.remove(&host);
             }
         };
-        match (have, text) {
+        match (have, shown) {
             (None, None) => Ok(false),
             (Some(g), None) => {
                 slot(self, None);
+                self.generated.alt.remove(&g);
                 self.ctx.destroy(g).map(|_| true)
             }
-            (have, Some(text)) => {
+            (have, Some(shown)) => {
                 let mut changed = false;
                 let g = match have {
                     Some(g) => g,
@@ -205,10 +240,18 @@ impl Ui {
                         g
                     }
                 };
+                // one text: the node's own text; else pieces
+                let one = matches!(shown.items.as_slice(), [ContentItem::Text(_)]);
+                let text = match shown.items.as_slice() {
+                    [ContentItem::Text(t)] => t.as_str(),
+                    _ => "",
+                };
                 if self.ctx.get_set(g, atoms::TEXT).and_then(Value::as_str).unwrap_or("") != text {
                     self.ctx.set(g, atoms::TEXT, text)?;
                     changed = true;
                 }
+                changed |= self.set_content_pieces(g, if one { &[] } else { &shown.items })?;
+                changed |= self.set_alt(g, shown.alt)?;
                 // first or last, also after the app put children around it
                 let children = self.ctx.node(host).map_or(&[][..], |n| &n.children);
                 let in_place = if k == 0 { children.first() == Some(&g) } else { children.last() == Some(&g) };
@@ -221,9 +264,98 @@ impl Ui {
         }
     }
 
+    /// The children of generated node `g` show `pieces`: a span per text,
+    /// an image per `url()`, a box with the gradient per gradient. They
+    /// are made again only when they differ. True when they changed.
+    pub(crate) fn set_content_pieces(&mut self, g: NodeId, pieces: &[ContentItem]) -> Result<bool, Error> {
+        let kids: Vec<NodeId> = self.ctx.node(g).map(|n| n.children.clone()).unwrap_or_default();
+        if kids.is_empty() && pieces.is_empty() {
+            return Ok(false);
+        }
+        let image_atom = self.ctx.intern("image");
+        let registry = self.ctx.registry();
+        let (span, image, boxed) = (registry.find(atoms::SPAN), registry.find(image_atom), registry.find(atoms::BOX));
+        let string = |n: NodeId, p: Atom| self.ctx.get_set(n, p).and_then(Value::as_str).unwrap_or("").to_string();
+        let same = kids.len() == pieces.len()
+            && kids.iter().zip(pieces).all(|(&c, p)| {
+                let t = self.ctx.node(c).map(|n| n.ty);
+                match p {
+                    ContentItem::Text(s) => t == span && string(c, atoms::TEXT) == *s,
+                    ContentItem::Url(u) => t == image && string(c, atoms::SRC) == *u,
+                    ContentItem::Gradient(x) => t == boxed && string(c, atoms::BACKGROUND_IMAGE) == *x,
+                }
+            });
+        if same {
+            return Ok(false);
+        }
+        for c in kids {
+            self.ctx.destroy(c)?;
+        }
+        for p in pieces {
+            let c = match p {
+                ContentItem::Text(s) => {
+                    let c = self.ctx.create("span")?;
+                    self.ctx.set(c, atoms::TEXT, s.as_str())?;
+                    c
+                }
+                ContentItem::Url(u) => {
+                    let c = self.ctx.create("image")?;
+                    self.ctx.set(c, atoms::SRC, u.as_str())?;
+                    c
+                }
+                ContentItem::Gradient(x) => {
+                    let c = self.ctx.create("box")?;
+                    self.ctx.set(c, atoms::BACKGROUND_IMAGE, x.as_str())?;
+                    self.ctx.set(c, atoms::WIDTH, format!("{}px", DEFAULT_OBJECT.0))?;
+                    self.ctx.set(c, atoms::HEIGHT, format!("{}px", DEFAULT_OBJECT.1))?;
+                    c
+                }
+            };
+            self.ctx.insert_child(g, usize::MAX, c)?;
+        }
+        Ok(true)
+    }
+
+    /// The alternative text of generated node `g`: its accessible name;
+    /// empty: screen readers leave the node out. True when it changed.
+    fn set_alt(&mut self, g: NodeId, alt: Option<String>) -> Result<bool, Error> {
+        if self.generated.alt.get(&g) == alt.as_ref() {
+            return Ok(false);
+        }
+        let (label, role) = match &alt {
+            Some(a) if a.is_empty() => (Value::Null, Value::from("none")),
+            Some(a) => (Value::from(a.as_str()), Value::Null),
+            None => (Value::Null, Value::Null),
+        };
+        self.ctx.set(g, atoms::LABEL, label)?;
+        self.ctx.set(g, atoms::ROLE, role)?;
+        match alt {
+            Some(a) => self.generated.alt.insert(g, a),
+            None => self.generated.alt.remove(&g),
+        };
+        Ok(true)
+    }
+
+    /// The quotation marks at `node`: its `quotes` (inherited), with the
+    /// marks of its language (`lang`) for `auto`.
+    pub(crate) fn quote_pairs(&self, node: NodeId) -> Vec<(String, String)> {
+        let value = self.inherited_value(node, atoms::QUOTES).and_then(|v| self.word(&v)).unwrap_or_default();
+        let lang_atom = self.ctx.lookup_atom("lang");
+        let lang = std::iter::successors(Some(node), |&n| self.ctx.node(n).and_then(|x| x.parent))
+            .find_map(|n| lang_atom.and_then(|a| self.ctx.get_set(n, a)).and_then(Value::as_str).filter(|l| !l.is_empty()).map(str::to_string))
+            .unwrap_or_default();
+        rf_markup::parse_quotes(&value, &lang).unwrap_or_else(|| rf_markup::parse_quotes("auto", &lang).unwrap_or_default())
+    }
+
     /// True for a node made by a `::before` or `::after` rule.
     pub fn is_generated(&self, node: NodeId) -> bool {
         let base = self.frame.generated;
         base != 0 && self.ctx.node(node).is_some_and(|n| n.ty.0.wrapping_sub(base) < 2)
     }
+}
+
+/// The `content` property of the nodes `::before`, `::after` and
+/// `::marker` make.
+pub(crate) fn content_prop() -> PropDesc {
+    PropDesc::new("content", Kind::String, "").with_doc("What the generated node shows: strings, attr(name), counter(name), counters(name, sep), open-quote and close-quote, url() and gradients, then / and the alternative text; normal or none.")
 }

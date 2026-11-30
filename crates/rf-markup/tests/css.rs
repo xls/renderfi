@@ -153,7 +153,7 @@ fn unknown_at_rules_are_skipped() {
     assert_eq!(s.rules.len(), 1);
     assert_eq!(e.len(), 2);
     assert_eq!(e[0].pos, pos(1, 1));
-    assert_eq!(e[0].message, "unsupported at-rule '@charset' was skipped; supported: @media, @keyframes, @import, @layer, @supports, @container, @property, @font-face, @scope, @starting-style, @position-try");
+    assert_eq!(e[0].message, "unsupported at-rule '@charset' was skipped; supported: @media, @keyframes, @import, @layer, @supports, @container, @property, @font-face, @scope, @starting-style, @position-try, @counter-style");
     assert_eq!(e[1].pos, pos(2, 1));
     assert!(e[1].message.ends_with("there is no printing: leave it out"), "{}", e[1].message);
 }

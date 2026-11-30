@@ -17,7 +17,7 @@ pub(crate) fn parse_stylesheet_at(src: &str, base: Pos, spans: Option<u32>, valu
     p.offset = spans.unwrap_or(0) as usize;
     let mut rules = Vec::new();
     p.parse_rules(&Scope::default(), None, &mut rules);
-    (Stylesheet { rules, keyframes: p.keyframes, imports: p.imports, scope: 0, spans: p.spans.map(Box::new), layers: p.layers, properties: p.properties, font_faces: p.font_faces, position_tries: p.position_tries }, p.diags)
+    (Stylesheet { rules, keyframes: p.keyframes, imports: p.imports, scope: 0, spans: p.spans.map(Box::new), layers: p.layers, properties: p.properties, font_faces: p.font_faces, position_tries: p.position_tries, counter_styles: p.counter_styles }, p.diags)
 }
 
 /// Parse a declaration list (the `style` attribute).
@@ -49,6 +49,7 @@ struct CssParser<'a> {
     properties: Vec<crate::PropertyRule>,
     font_faces: Vec<crate::FontFace>,
     position_tries: Vec<crate::PositionTry>,
+    counter_styles: Vec<crate::CounterStyle>,
     c: Cursor<'a>,
     diags: Vec<Diagnostic>,
     keyframes: Vec<crate::Keyframes>,
@@ -86,7 +87,7 @@ enum Stop {
 
 impl<'a> CssParser<'a> {
     fn new(src: &'a str, base: Pos) -> CssParser<'a> {
-        CssParser { layers: Vec::new(), properties: Vec::new(), font_faces: Vec::new(), position_tries: Vec::new(), c: Cursor::new(src, base), diags: Vec::new(), keyframes: Vec::new(), imports: Vec::new(), spans: None, offset: 0, record: false, values: None, depth: 0, scan_depth: 0 }
+        CssParser { layers: Vec::new(), properties: Vec::new(), font_faces: Vec::new(), position_tries: Vec::new(), counter_styles: Vec::new(), c: Cursor::new(src, base), diags: Vec::new(), keyframes: Vec::new(), imports: Vec::new(), spans: None, offset: 0, record: false, values: None, depth: 0, scan_depth: 0 }
     }
 
     /// A span of the file from two byte offsets of the source text.
@@ -554,7 +555,22 @@ impl<'a> CssParser<'a> {
                     }
                 }
             }
-            ("supports" | "container" | "property" | "scope" | "starting-style" | "position-try", None) => self.error(pos, format!("@{name} needs a '{{ ... }}' block")),
+            ("counter-style", Some(open)) => {
+                let decls = self.parse_decl_list(Some(open));
+                if nested {
+                    self.error(pos, "@counter-style must be at the top level of the sheet");
+                } else {
+                    let mut warnings = Vec::new();
+                    match crate::counter_style::counter_style_rule(prelude, &decls, pos, &mut |p, m| warnings.push((p, m))) {
+                        Ok(c) => self.counter_styles.push(c),
+                        Err(m) => self.error(pos, m),
+                    }
+                    for (p, m) in warnings {
+                        self.error(p, m);
+                    }
+                }
+            }
+            ("supports" | "container" | "property" | "scope" | "starting-style" | "position-try" | "counter-style", None) => self.error(pos, format!("@{name} needs a '{{ ... }}' block")),
             _ => return false,
         }
         true
@@ -619,7 +635,7 @@ impl<'a> CssParser<'a> {
                 "page" => "; there is no printing: leave it out",
                 _ => "",
             };
-            self.error(pos, format!("unsupported at-rule '@{name}' was skipped; supported: @media, @keyframes, @import, @layer, @supports, @container, @property, @font-face, @scope, @starting-style, @position-try{hint}"));
+            self.error(pos, format!("unsupported at-rule '@{name}' was skipped; supported: @media, @keyframes, @import, @layer, @supports, @container, @property, @font-face, @scope, @starting-style, @position-try, @counter-style{hint}"));
             if has_block {
                 self.skip_block(open);
             }

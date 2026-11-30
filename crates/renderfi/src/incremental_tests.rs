@@ -112,6 +112,11 @@ pub(crate) const CSS: &str = "
     .gen:empty::before { content: 'e' }
     .big > .gen::after { content: none }
     .gen + .gen::before { content: '+' }
+    @counter-style tick { system: cyclic; symbols: '*' '+'; suffix: '' }
+    .theme { quotes: '<' '>' '(' ')' }
+    .col { counter-reset: item }
+    .over::before { content: open-quote counter(item, tick) }
+    .ghost::after { content: close-quote }
     .anc { anchor-name: --a }
     .anc2 { anchor-name: --b, --c; anchor-scope: --c }
     .tip { position: absolute; position-anchor: --a; top: anchor(bottom); left: anchor(center, 4px); width: 30px; height: 12px; position-try-fallbacks: flip-block, --side }

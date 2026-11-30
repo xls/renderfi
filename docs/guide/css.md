@@ -182,6 +182,11 @@ What this means for big UIs (`cargo run --release -p renderfi --example selector
 | `attr(name)` | the value of the node's property `name` (`attr(name, "fallback")` when it is not set) |
 | `counter(name)`, `counter(name, upper-roman)` | the value of a counter (see [counters](#counters)) |
 | `counters(name, ".")`, `counters(name, ".", lower-alpha)` | the values of the counter and the counters of that name around it, joined: `2.1.3` |
+| `open-quote`, `close-quote` | a quotation mark of `quotes` (see below) |
+| `no-open-quote`, `no-close-quote` | no mark, but the depth of the quotes goes up or down |
+| `url(icon.png)` | the picture at its own size, as an image in the text (see [assets](assets.md)) |
+| `linear-gradient(...)` and the other gradients | a gradient of 300 x 150 px (the default size of a picture without one, as on the web) |
+| `... / "text"` | after a `/`: what screen readers say in place of the content. `/ ""`: they say nothing (a drawn mark) |
 | `""` | nothing, but the node is made: size it and give it a background for a drawn mark |
 | `none`, `normal`, no `content` | no node |
 
@@ -192,6 +197,17 @@ What this means for big UIs (`cargo run --release -p renderfi --example selector
 .badge::after { content: attr(label) }
 .item::before { content: ""; width: 6px; height: 6px; border-radius: 3px; background-color: #4a8cff }
 .row:hover::after { content: "open" }
+.new::after { content: url(icons/star.svg) / "New" }
+.fav::before { content: "\2605" / "Favorite" }
+```
+
+`open-quote` and `close-quote` show the marks of the `quotes` property (inherited): pairs of strings, the outer pair first. Each `open-quote` (and `no-open-quote`) goes one level deeper, each `close-quote` (and `no-close-quote`) one level back, in the order of the tree, as on the web: a quote inside a quote takes the second pair, deeper ones the last pair. `quotes: auto` (the default) takes the marks of the language (`lang` on the node or above it: `de` gives „ “, `fr` « », `ja` 「 」), English “ ” and ‘ ’ without one. `quotes: none` shows no marks.
+
+```css
+.quote::before { content: open-quote }
+.quote::after { content: close-quote }
+.article { quotes: "\201C" "\201D" "\2018" "\2019" }
+.plain { quotes: none }
 ```
 
 How it works, and what differs from the web:
@@ -201,7 +217,7 @@ How it works, and what differs from the web:
 - In a **box** it is one more child: a flex item in a flex box (as on the web), a block of its own in a `display: block` box (on the web it would sit in the first line).
 - In a **text node** it is a box in the text: `::before` stands before the node's text, `::after` after it. It is one piece: it does not break across lines.
 - Spans (`span`, `b`, `i`, `code`) and text fields get none.
-- `content` reads strings, `attr()`, `counter()` and `counters()`: `url()`, `open-quote` and images make no node.
+- With a picture in `content`, the generated node holds pieces: a `span` per run of text and an `image` per `url()` (a `box` with the gradient as its background per gradient), in order. A rule for `span` or `image` reaches them; on the web nothing does. `image-set()` and `element()` in `content` make no node.
 
 What it costs: nothing when no sheet has a `::before` or `::after` rule. With one, each update looks at the nodes it styled and asks the `::before` and `::after` rules what each should have. When a generated node is made, changed or removed, the update runs once more (at most four times in a row).
 
@@ -244,7 +260,7 @@ CSS counters number things in the order of the tree, as on the web (CSS Lists 3)
 | `counter-increment: item`, `counter-increment: item 2` | adds to the counter (1, or the number). A counter that no node started is started here at 0 |
 | `counter-set: item 10` | gives the counter a value (after the reset and the increment of the node) |
 
-`counter(item)` and `counters(item, ".")` in the `content` of `::before` and `::after` show the values. A counter started at a node is seen by the node, its children, the nodes after it under the same parent and their children; a counter started inside another of the same name nests, and `counters()` shows all of them. The counter styles are `decimal` (the default), `decimal-leading-zero`, `lower-alpha` (`lower-latin`), `upper-alpha` (`upper-latin`), `lower-roman`, `upper-roman`, `lower-greek`, `disc`, `circle`, `square` and `none`.
+`counter(item)` and `counters(item, ".")` in the `content` of `::before` and `::after` show the values. A counter started at a node is seen by the node, its children, the nodes after it under the same parent and their children; a counter started inside another of the same name nests, and `counters()` shows all of them. The built-in counter styles are `decimal` (the default), `decimal-leading-zero`, `lower-alpha` (`lower-latin`), `upper-alpha` (`upper-latin`), `lower-roman`, `upper-roman`, `lower-greek`, `disc`, `circle`, `square`, `disclosure-open`, `disclosure-closed` and `none`; an `@counter-style` rule or `symbols()` makes more (see below).
 
 ```css
 .toc { counter-reset: section }
@@ -259,7 +275,41 @@ A node with `display: none` does nothing to counters. The `ol` and `ul` lists of
 
 What it costs: nothing without a sheet that names a counter and without the HTML preset. With them, the nodes that change counters or show them are kept in a list. After an update in which the tree changed or one of these nodes was styled, one walk goes over that list in tree order (its cost grows with the number of those nodes, not with the size of the tree) and the nodes whose numbers changed get their text again. No other node is styled again.
 
-Not supported: `@counter-style`, `symbols()`, `::marker { content: ... }` (the marker of a list item shows its `list-style-type`), and counters on the `::before` and `::after` of a text field or a span (they have none).
+#### @counter-style
+
+`@counter-style name { ... }` makes a counter style of your own, for `list-style-type`, `counter()` and `counters()`. The descriptors are those of CSS Counter Styles 3:
+
+| descriptor | what it does |
+|---|---|
+| `system` | how the number is written: `cyclic` (the symbols one after the other, again and again), `numeric` (digits: the symbols are 0, 1, 2 ...), `alphabetic` (a, b, ..., z, aa, ab), `symbolic` (`*`, `**`, `***`), `additive` (roman numbers: the weights of `additive-symbols`), `fixed` (`fixed 3`: the symbols for 3, 4, 5 ..., then the fallback), `extends name` (the system and symbols of another style, other descriptors of its own) |
+| `symbols` | the symbols: strings or names |
+| `additive-symbols` | for `additive`: weights and symbols, the biggest weight first: `1000 M, 900 CM, 500 D` |
+| `negative` | the text before (and after) a negative number; `-` when not set |
+| `prefix`, `suffix` | the text before and after a marker (not in `counter()`); the suffix is `. ` when not set |
+| `range` | the numbers the style is for: `1 10, 20 infinite`, or `auto`. Others use the fallback |
+| `pad` | the least number of symbols, and the symbol that fills: `3 "0"` writes `007` |
+| `fallback` | the style for the numbers this one cannot write; `decimal` when not set |
+| `speak-as` | read and not used: screen readers get the text |
+
+```css
+@counter-style thumbs { system: cyclic; symbols: "\1F44D"; suffix: " " }
+@counter-style paren { system: extends decimal; prefix: "("; suffix: ") " }
+@counter-style dots { system: fixed; symbols: "\2680" "\2681" "\2682" "\2683" "\2684" "\2685"; suffix: " " }
+.steps { list-style-type: paren }
+.likes li::before { content: counter(list-item, thumbs) }
+.tags { list-style-type: symbols(cyclic "*" "+") }
+```
+
+`symbols(cyclic "*" "+")` is a style without a name (its system is `cyclic`, `numeric`, `alphabetic`, `symbolic` (the default) or `fixed`; its suffix is a space). A rule for a name that is there already takes its place, also a built-in name (not `decimal`, `disc`, `square`, `circle` and the `disclosure-` ones, as on the web). A number that needs more than 64 symbols (`symbolic` and `additive` repeat them) uses the fallback. `@counter-style` must be at the top level of the sheet.
+
+`::marker { content: ... }` takes the place of the marker of a list item: strings, `attr()` of the item, `counter()` and `counters()` (a picture alone is the marker's picture). `content: none` hides the marker; `normal` shows `list-style-type`.
+
+```css
+.faq li::marker { content: "Q" counter(list-item) ": " }
+.plain li::marker { content: none }
+```
+
+Not supported: counters on the `::before` and `::after` of a text field or a span (they have none).
 
 ### More pseudo-elements and pseudo-classes
 
@@ -288,7 +338,7 @@ Not supported: `@counter-style`, `symbols()`, `::marker { content: ... }` (the m
 
 ```text
 1:3: the pseudo-element '::grammar-error' is not supported; supported: ::before, ::after, ::first-line, ::first-letter, ::marker, ::placeholder, ::selection, ::backdrop, ::part(name), ::view-transition-old(name) and the other view transition parts; the rule was skipped
-3:1: unsupported at-rule '@page' was skipped; supported: @media, @keyframes, @import, @layer, @supports, @container, @property, @font-face, @scope, @starting-style, @position-try; there is no printing: leave it out
+3:1: unsupported at-rule '@page' was skipped; supported: @media, @keyframes, @import, @layer, @supports, @container, @property, @font-face, @scope, @starting-style, @position-try, @counter-style; there is no printing: leave it out
 ```
 
 ## Properties
@@ -2426,8 +2476,7 @@ Each row says what you write, what happens, and what to use.
 |---|---|---|
 | `::spelling-error`, `::highlight()` and other pseudo-elements | the rule is skipped with an error | `::before`, `::after`, `::first-line`, `::first-letter`, `::marker`, `::placeholder`, `::selection`, `::backdrop`, `::part(name)` or a real child |
 | `:visited` | never matches | a class |
-| `content: url()`, `open-quote`, `close-quote` | no generated node | strings (`"\201C"`), `attr()`, `counter()` |
-| `@counter-style`, `symbols()` | the rule is skipped with an error / decimal | the [counter styles](#counters) renderfi has, or strings |
+| `content: image-set()`, `content: element()` | no generated node | `url()` or a gradient |
 | `@namespace`, `@page`, `@charset` | the rule is skipped with an error | leave them out |
 | `@scope (a) to (b)` | the lower limit is left out, with an error | `@scope (a)` alone, or nesting |
 | `@font-face` with WOFF2 | a warning or the next `src` is tried | a `.ttf`, `.otf` or `.woff` file |
@@ -2468,6 +2517,6 @@ Selectors and at-rules that are not supported are errors when the sheet is parse
 
 ```text
 1:6: the pseudo-element '::spelling-error' is not supported; supported: ::before, ::after, ::first-line, ::first-letter, ::marker, ::placeholder, ::selection, ::backdrop, ::part(name), ::view-transition-old(name) and the other view transition parts; the rule was skipped
-2:1: unsupported at-rule '@namespace' was skipped; supported: @media, @keyframes, @import, @layer, @supports, @container, @property, @font-face, @scope, @starting-style, @position-try; renderfi has no XML namespaces: leave it out
+2:1: unsupported at-rule '@namespace' was skipped; supported: @media, @keyframes, @import, @layer, @supports, @container, @property, @font-face, @scope, @starting-style, @position-try, @counter-style; renderfi has no XML namespaces: leave it out
 3:8: unsupported media feature '(dynamic-range)'; supported: width, height (min-/max- and the range form like (width >= 600px)), aspect-ratio, orientation, resolution (min-/max-, -webkit-device-pixel-ratio), prefers-color-scheme, prefers-contrast, prefers-reduced-motion, prefers-reduced-transparency, forced-colors, hover, any-hover, pointer, any-pointer, color, scripting, update, renderfi-mode, window-material; joined with and, or, not and commas; the @media block was skipped
 ```

@@ -212,3 +212,174 @@ fn a_list_that_shows_again_counts_its_items() {
     assert_eq!(run(true), "1");
     assert_eq!(run(false), "1");
 }
+
+/// The pieces of the `::before` node of `n`: (type, text or src).
+fn before_pieces(ui: &Ui, n: NodeId) -> Vec<(String, String)> {
+    let ctx = ui.context();
+    let Some(g) = ctx.node(n).unwrap().children.iter().copied().find(|&c| ui.is_generated(c)) else { return Vec::new() };
+    let ty = |c: NodeId| ctx.registry().get(ctx.node(c).unwrap().ty).and_then(|t| ctx.atom_name(t.name)).map(|s| s.to_string()).unwrap_or_default();
+    let get = |c: NodeId, p: &str| ui.get(c, p).ok().and_then(|v| v.as_str().map(str::to_string)).unwrap_or_default();
+    let what = |c: NodeId| match ty(c).as_str() {
+        "image" => get(c, "src"),
+        "box" => get(c, "background-image"),
+        _ => get(c, "text"),
+    };
+    ctx.node(g).unwrap().children.iter().map(|&c| (ty(c), what(c))).collect()
+}
+
+/// The text of the `::after` node of `n`.
+fn after(ui: &Ui, n: NodeId) -> String {
+    let ctx = ui.context();
+    let last = ctx.node(n).unwrap().children.iter().rev().copied().find(|&c| ui.is_generated(c));
+    last.map(|c| ui.get(c, "text").unwrap().as_str().unwrap_or("").to_string()).unwrap_or_default()
+}
+
+/// `open-quote` and `close-quote` nest by their order in the tree, with
+/// the pairs of `quotes`; `auto` takes the marks of the language.
+#[test]
+fn quotes_nest_in_tree_order() {
+    let (mut ui, root) = page(
+        ".q::before { content: open-quote } .q::after { content: close-quote }
+         .plain { quotes: '<' '>' '(' ')' }
+         .none { quotes: none }
+         .skip::before { content: no-open-quote }",
+    );
+    let outer = ui.add(Some(root), "box", "class: q plain").unwrap();
+    let inner = ui.add(Some(outer), "box", "class: q").unwrap();
+    let deeper = ui.add(Some(inner), "box", "class: q").unwrap();
+    let next = ui.add(Some(root), "box", "class: q plain").unwrap();
+    ui.update(400.0, 300.0);
+    assert_eq!(befores(&ui, &[outer, inner, deeper, next]), ["<", "(", "(", "<"], "deeper than the pairs: the last pair");
+    assert_eq!([after(&ui, deeper), after(&ui, inner), after(&ui, outer)], [")", ")", ">"]);
+    // a node that stops quoting: the depths after it follow
+    ui.set(outer, "class", "plain").unwrap();
+    ui.update(400.0, 300.0);
+    assert_eq!(befores(&ui, &[inner, deeper, next]), ["<", "(", "<"]);
+    // `no-open-quote` counts without a mark; `quotes: none` shows none
+    ui.set(outer, "class", "skip plain").unwrap();
+    ui.set(next, "class", "q none").unwrap();
+    ui.update(400.0, 300.0);
+    assert_eq!(befores(&ui, &[outer, inner, deeper, next]), ["", "(", "(", ""]);
+    // `auto`: the marks of `lang`
+    let (mut ui, root) = page(".q::before { content: open-quote } .q::after { content: close-quote }");
+    let de = ui.add(Some(root), "box", "class: q").unwrap();
+    ui.set(de, "lang", "de").unwrap();
+    let en = ui.add(Some(root), "box", "class: q").unwrap();
+    ui.update(400.0, 300.0);
+    assert_eq!(befores(&ui, &[de, en]), ["\u{201E}", "\u{201C}"]);
+    assert_eq!(after(&ui, de), "\u{201C}");
+    assert!(ui.take_warnings().is_empty());
+}
+
+/// `url()` and gradients in `content` make pieces: a span per text, an
+/// image per picture, a box with the gradient (300 x 150) per gradient.
+#[test]
+fn pictures_in_content() {
+    let (mut ui, root) = page(".icon::before { content: url(dot) } .mix::before { content: 'a' url(dot) 'b' } .grad::before { content: linear-gradient(red, blue) } .text::before { content: 'x' }");
+    ui.set_image("dot", 8, 6, vec![0xFF00_FF00; 48]);
+    let icon = ui.add(Some(root), "box", "class: icon").unwrap();
+    let mix = ui.add(Some(root), "text", "class: mix").unwrap();
+    let grad = ui.add(Some(root), "box", "class: grad").unwrap();
+    ui.update(400.0, 600.0);
+    let s = |a: &str, b: &str| (a.to_string(), b.to_string());
+    assert_eq!(before_pieces(&ui, icon), [s("image", "dot")]);
+    assert_eq!(before_pieces(&ui, mix), [s("span", "a"), s("image", "dot"), s("span", "b")]);
+    assert_eq!(before_pieces(&ui, grad), [s("box", "linear-gradient(red, blue)")]);
+    let first_child = |ui: &Ui, n: NodeId| ui.context().node(n).unwrap().children[0];
+    let picture = first_child(&ui, first_child(&ui, grad));
+    let r = ui.layout(picture).unwrap().rect;
+    assert_eq!((r.width, r.height), (300.0, 150.0));
+    let img = first_child(&ui, first_child(&ui, icon));
+    let r = ui.layout(img).unwrap().rect;
+    assert_eq!((r.width, r.height), (8.0, 6.0));
+    // back to text: the pieces go
+    ui.set(mix, "class", "text").unwrap();
+    ui.update(400.0, 600.0);
+    assert_eq!(before_pieces(&ui, mix), []);
+    assert_eq!(before(&ui, mix), "x");
+    assert!(ui.take_warnings().is_empty(), "{:?}", ui.take_warnings());
+}
+
+/// The text after `/` is what screen readers say; an empty one hides the
+/// generated node from them.
+#[test]
+fn the_alternative_text_of_content() {
+    let (mut ui, root) = page(".star::before { content: '\\2605' / 'Favorite' } .deco::before { content: '\\2022' / '' } .plain::before { content: '>' }");
+    let star = ui.add(Some(root), "box", "class: star").unwrap();
+    let deco = ui.add(Some(root), "box", "class: deco").unwrap();
+    let plain = ui.add(Some(root), "box", "class: plain").unwrap();
+    for n in [star, deco, plain] {
+        let t = ui.add(Some(n), "text", "").unwrap();
+        ui.set(t, "text", "item").unwrap();
+    }
+    ui.update(400.0, 300.0);
+    assert_eq!(before(&ui, star), "\u{2605}", "the content shows");
+    assert_eq!(ui.text_content(star), "Favorite item");
+    assert_eq!(ui.text_content(deco), "item");
+    assert_eq!(ui.text_content(plain), "> item");
+    let dump = ui.dump_accessibility();
+    assert!(dump.contains("\"Favorite\""), "{dump}");
+    assert!(!dump.contains('\u{2022}'), "{dump}");
+}
+
+/// `@counter-style` rules and `symbols()` in `list-style-type`,
+/// `counter()` and `counters()`; `::marker { content }` takes the place of
+/// the marker.
+#[test]
+fn counter_styles_in_markers_and_content() {
+    let (mut ui, root) = page(
+        "@counter-style stars { system: symbolic; symbols: '*'; suffix: ' ' }
+         @counter-style paren { system: extends decimal; prefix: '('; suffix: ') ' }
+         .list { display: block; padding-left: 40px; list-style-type: paren; counter-reset: list-item }
+         .item { display: list-item }
+         .s { list-style-type: stars }
+         .sym { list-style-type: symbols(cyclic 'x' 'y') }
+         .own::marker { content: counter(list-item, upper-roman) ' - ' }
+         .gone::marker { content: none }
+         .item::after { content: counter(list-item, stars) }",
+    );
+    let list = ui.add(Some(root), "box", "class: list").unwrap();
+    let items: Vec<NodeId> = ["item", "item s", "item s", "item sym", "item own", "item gone"].iter().map(|c| ui.add(Some(list), "text", &format!("class: {c}")).unwrap()).collect();
+    ui.update(400.0, 300.0);
+    let marker = |ui: &Ui, li: NodeId| ui.find_marker(li).map(|m| ui.get(m, "text").unwrap().as_str().unwrap_or("").to_string());
+    let markers: Vec<Option<String>> = items.iter().map(|&n| marker(&ui, n)).collect();
+    let want = [Some("(1) "), Some("** "), Some("*** "), Some("y "), Some("V - "), Some("")];
+    assert_eq!(markers, want.map(|w| w.map(str::to_string)));
+    let gone = ui.find_marker(items[5]).unwrap();
+    assert_eq!(ui.layout(gone).unwrap().style.layout.display, rf_layout::Display::None, "content: none hides the marker");
+    assert_eq!(after(&ui, items[2]), "***");
+    // a new rule for the name: the markers follow
+    ui.set_stylesheet("more", "@counter-style stars { system: cyclic; symbols: '+' }").unwrap();
+    ui.update(400.0, 300.0);
+    assert_eq!(marker(&ui, items[1]).as_deref(), Some("+. "));
+    assert!(ui.take_warnings().is_empty(), "{:?}", ui.take_warnings());
+}
+
+/// Quotes, pictures and counter styles in an incremental update give what
+/// a full update gives.
+#[test]
+fn generated_content_is_the_same_as_after_a_full_update() {
+    let css = "@counter-style tick { system: cyclic; symbols: '*' '+'; suffix: '' }
+               .l { counter-reset: n; quotes: '<' '>' '(' ')' } .i { counter-increment: n }
+               .i::before { content: open-quote counter(n, tick) } .i::after { content: close-quote }
+               .p::before { content: 'a' linear-gradient(red, blue) / 'pic' }";
+    let run = |full: bool| {
+        let (mut ui, root) = page(css);
+        let l = ui.add(Some(root), "box", "class: l").unwrap();
+        let a = ui.add(Some(l), "box", "class: i").unwrap();
+        let b = ui.add(Some(a), "box", "class: i").unwrap();
+        let c = ui.add(Some(l), "box", "class: i p").unwrap();
+        ui.update(400.0, 600.0);
+        ui.set(a, "class", "p").unwrap();
+        let d = ui.add(None, "box", "class: i").unwrap();
+        ui.insert_child(l, 0, d).unwrap();
+        if full {
+            ui.frame.invalidate();
+        }
+        ui.update(400.0, 600.0);
+        [d, a, b, c].map(|n| (before(&ui, n), after(&ui, n), before_pieces(&ui, n)))
+    };
+    let (inc, full) = (run(false), run(true));
+    assert_eq!(inc, full);
+    assert_eq!([inc[0].0.as_str(), inc[2].0.as_str()], ["<*", "<+"]);
+}

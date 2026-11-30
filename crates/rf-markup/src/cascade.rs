@@ -93,8 +93,10 @@ pub(crate) struct Index {
     /// size counts, not only what its queries say.
     pub(crate) cq_units: bool,
     /// Some declaration is a `counter-*` property, or a `content` with
-    /// `counter()` or `counters()`.
+    /// `counter()`, `counters()` or a quote keyword.
     pub(crate) counters: bool,
+    /// The `@counter-style` rules of the sheets.
+    pub(crate) counter_styles: crate::CounterStyles,
     /// The engine's check of their values (see `StyleIndex::check_values`).
     /// None: values are not checked.
     pub(crate) values: Option<crate::ValueCheck>,
@@ -347,6 +349,9 @@ impl Index {
                 false => ix.typed.insert(rule.name.clone(), rule.types.clone()),
             };
         }
+        if sheets.iter().any(|s| !s.counter_styles.is_empty()) {
+            ix.counter_styles = crate::CounterStyles::new(sheets.iter().flat_map(|s| &s.counter_styles));
+        }
         let reads_selector = |text: &str| crate::selector::parse_selector_list(text, crate::Pos::default()).is_ok();
         // (most sheets have no layers: nothing is worked out then)
         let ranks = if sheets.iter().any(|s| !s.layers.is_empty() || s.rules.iter().any(|r| r.at.as_ref().is_some_and(|a| a.layer.is_some()))) { layer_ranks(sheets) } else { FxMap::default() };
@@ -379,7 +384,7 @@ impl Index {
             let r = ix.rules.len() as u32;
             let declarations = crate::shorthand::expand_families(&rule.declarations, split);
             ix.cq_units |= declarations.iter().any(|d| has_cq_unit(&d.value));
-            ix.counters |= declarations.iter().any(|d| d.name.starts_with("counter-") || (d.name == "content" && crate::content_uses_counters(&d.value)));
+            ix.counters |= declarations.iter().any(|d| d.name.starts_with("counter-") || (d.name == "content" && (crate::content_uses_counters(&d.value) || crate::content_uses_quotes(&d.value))));
             ix.rules.push(IndexedRule {
                 declarations,
                 media,
