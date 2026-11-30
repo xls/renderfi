@@ -72,9 +72,10 @@
             </div>
             <div class="box">
               <h3>Your web skills carry over</h3>
-              <p>Markup like HTML, real CSS (Flexbox, Grid, <code>:has()</code>,
-                <code>@container</code>, <code>@layer</code>, transitions), components with props and
-                slots, and reactive state in signals.</p>
+              <p>Markup like HTML, real CSS (Flexbox, Grid with subgrid, <code>:has()</code>,
+                <code>@container</code>, <code>@layer</code>, anchor positioning, transitions and
+                scroll-driven animations), components with props and slots, and reactive state in
+                signals.</p>
             </div>
             <div class="box">
               <h3>Made for AI agents that port web apps</h3>
@@ -91,7 +92,8 @@
             <div class="box">
               <h3>The GPU everywhere</h3>
               <p>Vulkan on Linux, Direct3D 12 on Windows, Metal on macOS, WebGPU in the browser. A
-                CPU renderer is there as a fallback. Nothing comes from crates.io.</p>
+                CPU renderer is an opt-in feature, for tests and machines without a GPU. Nothing comes
+                from crates.io.</p>
             </div>
           </div>
         </div>
@@ -106,8 +108,9 @@
               <h3>Layout and CSS</h3>
               <ul>
                 <li>The cascade with <code>@layer</code>, <code>@container</code>, <code>@media</code>, nesting, <code>:has()</code></li>
-                <li>Flexbox, Grid, <code>position: sticky</code>, columns</li>
-                <li>Gradients, shadows, filters, <code>backdrop-filter</code>, masks, 3D transforms</li>
+                <li>Flexbox, Grid with subgrid, columns, anchor positioning, writing modes</li>
+                <li>Gradients, shadows, filters, <code>backdrop-filter</code>, <code>clip-path</code>, masks, blend modes, <code>border-image</code>, 3D transforms</li>
+                <li><code>@counter-style</code>, <code>color-mix()</code>, <code>light-dark()</code>, <code>if()</code>, <code>attr()</code> with types</li>
               </ul>
             </div>
             <div class="box">
@@ -115,22 +118,25 @@
               <ul>
                 <li>Forms, menus, dialogs, tabs, docking panels</li>
                 <li>A data grid for a million rows, charts, Markdown, math</li>
-                <li>A code editor, rich text, a node graph</li>
+                <li>A code editor, rich text, a node graph, a terminal</li>
+                <li>Skins: Harbor, Slate, Tokyo and Mono, dark and light</li>
               </ul>
             </div>
             <div class="box">
               <h3>State and data</h3>
               <ul>
                 <li>Reactive signals, two-way <code>bind</code>, lists</li>
+                <li><code>matchMedia</code> and media signals</li>
                 <li>Routes, async work with cancel tokens</li>
                 <li>Fetch, WebSockets, <code>localStorage</code>, a local database</li>
               </ul>
             </div>
             <div class="box">
-              <h3>Motion</h3>
+              <h3>Motion and input</h3>
               <ul>
                 <li>Transitions, keyframes, <code>@starting-style</code>, view transitions</li>
-                <li>Gestures, drag and drop, layout glides</li>
+                <li>Scroll-driven animations and motion paths</li>
+                <li>Gestures, touch and pens, pinch, drag and drop, layout glides</li>
                 <li>Smooth scrolling and virtual lists of any length</li>
               </ul>
             </div>
@@ -138,6 +144,7 @@
               <h3>Text and languages</h3>
               <ul>
                 <li>Shaping, right-to-left text, color emoji, variable fonts</li>
+                <li>On the web the browser draws the emoji and scripts the app's fonts lack</li>
                 <li>Input methods for Chinese, Japanese, Korean</li>
                 <li>Screen readers on every platform</li>
               </ul>
@@ -257,7 +264,7 @@
                   </tbody>
                 </table>
               </div>
-              <p class="note-small">A CPU renderer is the fallback, and draws tests without a GPU.</p>
+              <p class="note-small">A CPU renderer is an opt-in feature: it draws tests and runs on machines without a GPU.</p>
             </div>
             <div class="box">
               <h3>Your language</h3>
@@ -268,7 +275,8 @@
                 <span class="chip">Python</span><span class="chip">Swift</span>
                 <span class="chip">AngelScript</span><span class="chip">TypeScript</span>
               </div>
-              <p class="note-small">Plugins in C, C++ or Rust, linked in or loaded from a folder with hot reload.</p>
+              <p class="note-small">TypeScript as Node and Deno run it, with live editing as you type.
+                Plugins in C, C++ or Rust, linked in or loaded from a folder with hot reload.</p>
             </div>
           </div>
         </div>
