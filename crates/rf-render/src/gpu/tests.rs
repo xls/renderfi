@@ -437,24 +437,33 @@ fn a_transform_that_only_moves_is_an_offset_and_keeps_lcd_text() {
 #[test]
 fn a_rounded_clip_stays_in_the_pixels_it_was_pushed_in() {
     let turn = [0.0, 1.0, -1.0, 0.0, 100.0, 0.0]; // 90 degrees, then 100 to the right
-    let mut dl = DisplayList::new();
-    dl.push_clip(Rect::new(10.0, 10.0, 60.0, 40.0), 8.0); // clip 1: in device pixels
-    dl.push_transform(turn, false); // clip 2
-    dl.rect(Rect::new(0.0, 0.0, 100.0, 100.0), 0.0, Fill::Solid(0xFF00_0001));
-    dl.push_clip(Rect::new(20.0, 20.0, 30.0, 30.0), 5.0); // clip 3: in the turned pixels
-    dl.push_transform([2.0, 0.0, 0.0, 2.0, 0.0, 0.0], false); // clip 4
-    dl.rect(Rect::new(0.0, 0.0, 100.0, 100.0), 0.0, Fill::Solid(0xFF00_0002));
-    dl.pop_transform();
-    dl.pop_clip();
-    dl.pop_transform();
-    dl.pop_clip();
+    let list = |outer_radius: f32| {
+        let mut dl = DisplayList::new();
+        dl.push_clip(Rect::new(10.0, 10.0, 60.0, 40.0), outer_radius); // clip 1: in device pixels
+        dl.push_transform(turn, false); // clip 2
+        dl.rect(Rect::new(0.0, 0.0, 100.0, 100.0), 0.0, Fill::Solid(0xFF00_0001));
+        dl.push_clip(Rect::new(20.0, 20.0, 30.0, 30.0), 5.0); // clip 3: in the turned pixels
+        dl.push_transform([2.0, 0.0, 0.0, 2.0, 0.0, 0.0], false); // clip 4
+        dl.rect(Rect::new(0.0, 0.0, 100.0, 100.0), 0.0, Fill::Solid(0xFF00_0002));
+        dl.pop_transform();
+        dl.pop_clip();
+        dl.pop_transform();
+        dl.pop_clip();
+        dl
+    };
     let mut b = Builder::new(BuilderOptions::default());
-    let f = b.build(&dl, &FontCollection::new(), 200, 200, 2.0);
-    assert_eq!(f.instances.iter().map(|i| i.clip).collect::<Vec<_>>(), [2, 4]);
     // through the turn the outer clip is what it was: a rounded rectangle in device pixels
+    let f = b.build(&list(8.0), &FontCollection::new(), 200, 200, 2.0);
     let c = f.clips[2];
     assert_eq!((c.round, c.radius, c.round_space, c.round_offset), ([20.0, 20.0, 140.0, 100.0], 16.0, [1.0, 0.0, 0.0, 1.0], [0.0, 0.0]));
     assert_eq!(c.transformed, 1.0);
+    // a clip has one rounded box: the inner rounded clip is a layer with its
+    // shape as the mask, and the layer's picture is cut by the outer clip
+    assert!(f.instances.iter().any(|i| i.kind & 0xFF == KIND_LAYER && i.clip == 2), "{:?}", f.instances.iter().map(|i| (i.kind, i.clip)).collect::<Vec<_>>());
+
+    // with a square outer clip the inner one is a clip of its own
+    let f = b.build(&list(0.0), &FontCollection::new(), 200, 200, 2.0);
+    assert_eq!(f.instances.iter().map(|i| i.clip).collect::<Vec<_>>(), [2, 4]);
     // the inner clip is in the turned pixels, also seen through the scale after it
     for c in [f.clips[3], f.clips[4]] {
         assert_eq!((c.round, c.radius), ([40.0, 40.0, 100.0, 100.0], 10.0));
@@ -463,6 +472,30 @@ fn a_rounded_clip_stays_in_the_pixels_it_was_pushed_in() {
         let (x, y) = map_point(&back, 150.0, 40.0);
         assert!((x - 40.0).abs() < 1e-4 && (y - 50.0).abs() < 1e-4, "{x} {y}");
     }
+}
+
+/// A rounded clip inside a rounded clip that it fits in, or under no
+/// rounded clip, is a clip; one that reaches past the outer corners is a
+/// layer (see `round_inside`).
+#[test]
+fn a_rounded_clip_in_a_rounded_clip_keeps_both_corners() {
+    assert!(round_inside(&[10.0, 10.0, 50.0, 30.0], 4.0, &[0.0, 0.0, 60.0, 40.0], 10.0));
+    assert!(round_inside(&[0.0, 0.0, 60.0, 40.0], 10.0, &[0.0, 0.0, 60.0, 40.0], 10.0));
+    assert!(!round_inside(&[0.0, 0.0, 60.0, 40.0], 4.0, &[0.0, 0.0, 60.0, 40.0], 10.0));
+    assert!(!round_inside(&[-5.0, 0.0, 60.0, 40.0], 20.0, &[0.0, 0.0, 60.0, 40.0], 10.0));
+    let mut b = Builder::new(BuilderOptions::default());
+    let layers = |b: &mut Builder, outer: f32, inner: f32| {
+        let mut dl = DisplayList::new();
+        dl.push_clip(Rect::new(10.0, 10.0, 60.0, 40.0), outer);
+        dl.push_clip(Rect::new(0.0, 0.0, 80.0, 60.0), inner);
+        dl.rect(Rect::new(0.0, 0.0, 100.0, 100.0), 0.0, Fill::Solid(0xFF00_0001));
+        dl.pop_clip();
+        dl.pop_clip();
+        b.build(&dl, &FontCollection::new(), 100, 100, 1.0).instances.iter().filter(|i| i.kind & 0xFF == KIND_LAYER).count()
+    };
+    assert_eq!(layers(&mut b, 12.0, 4.0), 1);
+    assert_eq!(layers(&mut b, 0.0, 4.0), 0);
+    assert_eq!(layers(&mut b, 12.0, 0.0), 0);
 }
 
 #[test]

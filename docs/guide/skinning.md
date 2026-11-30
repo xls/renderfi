@@ -355,7 +355,7 @@ A complete skin has these sections, in this order (see `skins/harbor.css`):
 
 Things to know:
 
-- A lone `input` puts its text at the top of its box. Set a `padding` that puts it in the middle (`height: 28; padding: 5 10`).
+- An `input` puts its line in the middle of its content box, as browsers do. A box lower than the line cuts it at the top and the bottom alike (at the padding box). Give it a `height` and a `padding` that leave room for the line (`height: 28; padding: 5 10`).
 - A property set as an attribute or from code wins over every stylesheet. Do not give a widget sizes in its markup when a skin is to set them.
 - Check a skin with the gallery: `RF_SKIN_FILE=mine.css RF_ASSETS_DIR=folder cargo run --release -p skins`. The window follows the file while you edit it, and prints every warning.
 - `crates/rf-widgets/tests/skins.rs` opens every widget and popup in every built-in skin and fails on a warning. Add your skin to such a test.

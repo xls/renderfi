@@ -22,9 +22,14 @@ fn golden() -> Golden {
 #[test]
 fn theme_swap_at_runtime_matches_fresh_load() {
     let mut a = Ui::with_threads(1);
+    a.set_time(0.0);
     modeler::load(&mut a, "dark", "en");
     a.render(800, 600, 1.0);
     modeler::set_theme(&mut a, "light");
+    // a new theme starts the transitions of the rules that change (as in a
+    // browser, for example the fade of the menu bar): compare after them
+    a.render(800, 600, 1.0);
+    a.set_time(10.0);
     let swapped = a.render(800, 600, 1.0).hash();
     let mut b = Ui::with_threads(1);
     modeler::load(&mut b, "light", "en");
