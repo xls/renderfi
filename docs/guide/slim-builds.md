@@ -59,9 +59,9 @@ when hello, slim or the game HUD grows over its limit.
 
 | build | what is in | binary | resident |
 |---|---|---|---|
-| hello | core only: `font-sans`, PNG and JPEG (it shares its package with slim); rf-app without tools, GPU renderer only | 4.66 MB | 7 MB |
-| game HUD | core only: `font-sans`, `animations`, PNG; rf-app without tools, GPU renderer only; its own native widget | 4.69 MB | 8 MB |
-| slim | core with `font-sans`, PNG and JPEG; rf-widgets `basic`; rf-app without tools, GPU renderer only | 5.07 MB | 12 MB |
+| hello | core only: `font-sans`, PNG and JPEG (it shares its package with slim); rf-app without tools, GPU renderer only | 4.86 MB | 7 MB |
+| game HUD | core only: `font-sans`, `animations`, PNG; rf-app without tools, GPU renderer only; its own native widget | 4.89 MB | 8 MB |
+| slim | core with `font-sans`, PNG and JPEG; rf-widgets `basic`; rf-app without tools, GPU renderer only | 5.27 MB | 12 MB |
 | full | the modeler: every default feature (no CPU renderer), every widget, the tools (`dist`) | 15.55 MB | 26 MB |
 
 The C library: `librenderfi_c.so` is 20.2 MB with the default features
@@ -75,7 +75,7 @@ On 2026-11-30 the standard CSS of painting (several mask layers,
 `image-set()`, `cross-fade()` and gradient color spaces), `::first-line`,
 `::first-letter`, `text-decoration-skip-ink`, scroll-driven animations and
 `animation-composition` made the small builds about 0.15 MB larger
-(hello 5.10 MB). They are part of CSS, so they stay in the core; a page
+(hello 4.86 MB, after the CPU renderer became opt-in). They are part of CSS, so they stay in the core; a page
 that does not use them pays no time for them. Motion paths are the Cargo
 feature `motion-path`.
 
