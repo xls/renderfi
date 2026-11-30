@@ -134,7 +134,28 @@ enum Item {
     Rect(Rect, f32, u32),
 }
 
+impl Item {
+    /// The same shape drawn the same way: the very same path (as
+    /// [`Prepared::replacing`] gives for equal points), or a box with the
+    /// same numbers (by their bits).
+    fn same(&self, o: &Item) -> bool {
+        let stroke = |s: &Option<(u32, f32)>| s.map(|(c, w)| (c, w.to_bits()));
+        match (self, o) {
+            (Item::Path(a, af, a_stroke), Item::Path(b, bf, b_stroke)) => Arc::ptr_eq(a, b) && af == bf && stroke(a_stroke) == stroke(b_stroke),
+            (Item::Rect(a, ar, ac), Item::Rect(b, br, bc)) => [a.x, a.y, a.width, a.height, *ar].map(f32::to_bits) == [b.x, b.y, b.width, b.height, *br].map(f32::to_bits) && ac == bc,
+            _ => false,
+        }
+    }
+}
+
 impl Prepared {
+    /// True when `self`, made by [`Prepared::replacing`] with `old` as the
+    /// drawing before, draws what `old` draws: the same items in the same
+    /// order. Then `old` can stay, and nothing is painted again.
+    pub(crate) fn same_as(&self, old: &Prepared) -> bool {
+        self.items.len() == old.items.len() && self.items.iter().zip(&old.items).all(|(a, b)| a.same(b))
+    }
+
     /// `volatile`: the app updates this drawing often, so backends should
     /// not keep its shapes (see `Path::set_volatile`).
     pub(crate) fn new(d: &Drawing, volatile: bool) -> Prepared {

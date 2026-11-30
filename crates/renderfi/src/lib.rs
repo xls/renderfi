@@ -1400,6 +1400,12 @@ impl Ui {
     pub fn set_drawing(&mut self, name: &str, drawing: &canvas::Drawing) {
         let volatile = self.drawings.contains_key(name);
         let prepared = canvas::Prepared::replacing(drawing, volatile, self.drawings.get(name));
+        // The drawing that is there already (an app that sets its chart in
+        // every frame, also when no value changed): the picture is the
+        // same, so nothing is painted again and no frame is asked for.
+        if self.drawings.get(name).is_some_and(|old| prepared.same_as(old)) {
+            return;
+        }
         self.drawings.insert(name.to_string(), prepared);
         if volatile {
             // the canvases that show it are known

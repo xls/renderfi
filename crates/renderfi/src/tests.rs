@@ -2124,6 +2124,63 @@ fn canvas_draws_the_apps_drawing_clipped_without_relayout() {
     assert_eq!(s.pixel(15, 15), 0xFF00_0000, "the old drawing is gone");
 }
 
+/// An app that sets its chart in every frame, also when no value changed:
+/// the same drawing set again asks for no frame (so no display list and no
+/// GPU frame is made) and keeps its paths. A drawing with one other
+/// number is painted again.
+#[test]
+fn the_same_drawing_set_again_paints_nothing() {
+    use crate::canvas::Drawing;
+    let mut ui = Ui::with_threads(1);
+    ui.set_time(0.0);
+    let root = ui.load_markup(r#"<box style="padding: 10; background-color: #000000"><canvas src="graph" style="width: 100; height: 50"/><canvas src="other" style="width: 100; height: 50"/></box>"#).unwrap();
+    ui.set_root(root).unwrap();
+    let chart = |y: f32, width: f32| {
+        let mut d = Drawing::new();
+        d.rect(0.0, 0.0, 40.0, 20.0).fill(0xFFFF_0000);
+        d.fill_rect(50.0, 30.0, 8.0, 8.0, 0xFF12_3456);
+        d.move_to(0.0, y).line_to(50.0, 10.0).line_to(100.0, 25.0).stroke(0xFF00_00FF, width);
+        d.move_to(0.0, 5.0).line_to(100.0, 5.0).stroke(0xFF88_8888, 1.0);
+        d
+    };
+    ui.set_drawing("other", &chart(1.0, 1.0));
+    for _ in 0..3 {
+        ui.set_drawing("graph", &chart(25.0, 2.0));
+        ui.prepare_frame(200.0, 200.0);
+    }
+    assert!(!ui.needs_render(200.0, 200.0), "at rest");
+    let paths = |ui: &mut Ui| {
+        let mut ids = Vec::new();
+        fn walk(cmds: &[rf_render::Cmd], ids: &mut Vec<u64>) {
+            for c in cmds {
+                match c {
+                    rf_render::Cmd::Path { path, .. } => ids.push(path.id()),
+                    rf_render::Cmd::List { list, .. } => walk(&list.cmds, ids),
+                    _ => {}
+                }
+            }
+        }
+        walk(&ui.prepare_frame(200.0, 200.0).0.cmds, &mut ids);
+        ids
+    };
+    let before = paths(&mut ui);
+    assert_eq!(before.len(), 6, "three paths in each of the two drawings");
+    for _ in 0..5 {
+        ui.set_drawing("graph", &chart(25.0, 2.0));
+        assert!(!ui.needs_render(200.0, 200.0), "the same drawing: no frame");
+    }
+    assert_eq!(paths(&mut ui), before, "the paths stay");
+    // another point, another width: each is a new picture
+    for other in [chart(26.0, 2.0), chart(26.0, 3.0)] {
+        ui.set_drawing("graph", &other);
+        assert!(ui.needs_render(200.0, 200.0), "a changed drawing is painted");
+        ui.prepare_frame(200.0, 200.0);
+    }
+    let after = paths(&mut ui);
+    assert_eq!(after.len(), 6);
+    assert_eq!(after.iter().filter(|id| before.contains(id)).count(), 5, "only the path with the new point is new");
+}
+
 // ---- transform ---------------------------------------------------------------
 
 /// The `PushTransform` commands of the display list: (matrix, animating).
