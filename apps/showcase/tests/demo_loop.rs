@@ -259,3 +259,59 @@ fn the_container_splitter_follows_the_pointer_at_once() {
     assert!(t.ui().screen_rect(text).unwrap().y > t.ui().screen_rect(art).unwrap().y, "below 300 pixels the card is a column");
     eprintln!("container drag: slowest turn {:.2} ms", slowest.as_secs_f64() * 1e3);
 }
+
+/// Enter and exit: the popup opens under its button and never covers it,
+/// at several window sizes and scales, scrolled or not, in every skin.
+/// The button stays the node under the pointer, and a second click on it
+/// closes the popup. Pictures: out/demo-loop-popup-*.png.
+#[test]
+fn the_popup_opens_under_its_button_and_the_button_closes_it() {
+    let mut t = T::open("transitions/enter-exit");
+    let window = t.window();
+    for (skin, scheme) in [("default", Scheme::Dark), ("default", Scheme::Light), ("harbor", Scheme::Dark), ("mono", Scheme::Light), ("slate", Scheme::Dark), ("tokyo", Scheme::Dark), ("platform", Scheme::Light)] {
+        t.skin(skin, scheme);
+        for (w, h, scale) in [(1280.0, 820.0, 1.0), (900.0, 560.0, 1.25), (1600.0, 1000.0, 2.0), (640.0, 420.0, 1.5), (1000.0, 300.0, 1.0)] {
+            t.send([pf::Event::Resized { window, width: w as u32, height: h as u32, scale }]);
+            t.turns(5);
+            for scrolled in [false, true] {
+                let what = format!("{skin} {} {w}x{h} at {scale}{}", scheme.class(), if scrolled { ", scrolled" } else { "" });
+                let (button, popup) = (t.node(".pop-switch"), t.node(".popup"));
+                if scrolled {
+                    // every scroll container above the button scrolls a little
+                    // (as far as it can)
+                    let mut at = t.ui().context().node(button).unwrap().parent;
+                    while let Some(n) = at.filter(|n| !n.is_null()) {
+                        t.ui().set_scroll_offset(n, 0.0, 30.0);
+                        at = t.ui().context().node(n).unwrap().parent;
+                    }
+                    t.turns(3);
+                }
+                let b = t.ui().screen_rect(button).unwrap();
+                t.click(button);
+                t.turns(30);
+                let p = t.ui().screen_rect(popup).unwrap();
+                assert!(p.height > 20.0, "{what}: the popup shows: {p:?}");
+                let overlap = p.x < b.x + b.width && b.x < p.x + p.width && p.y < b.y + b.height && b.y < p.y + p.height;
+                assert!(!overlap, "{what}: the popup {p:?} covers its button {b:?}");
+                let (cx, cy) = (b.x + b.width / 2.0, b.y + b.height / 2.0);
+                let hit = t.ui().hit_test(cx, cy);
+                assert!(hit.is_some_and(|h| t.ui().context().tree().is_ancestor(button, h)), "{what}: the pointer on the button finds {hit:?}, not the button");
+                if scale == 1.0 && !scrolled {
+                    t.save(&format!("popup-{skin}-{}", scheme.class()));
+                }
+                t.click(button);
+                t.turns(30);
+                assert_eq!(t.ui().screen_rect(popup).map(|r| r.height).unwrap_or(0.0), 0.0, "{what}: the second click closes the popup");
+                if scrolled {
+                    let mut at = t.ui().context().node(button).unwrap().parent;
+                    while let Some(n) = at.filter(|n| !n.is_null()) {
+                        t.ui().set_scroll_offset(n, 0.0, 0.0);
+                        at = t.ui().context().node(n).unwrap().parent;
+                    }
+                    t.turns(3);
+                }
+            }
+        }
+    }
+}
+
