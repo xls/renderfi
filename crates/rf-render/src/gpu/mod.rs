@@ -162,7 +162,7 @@ pub use layers::{
     Clear, FLAG_BACKDROP, FLAG_BLEND_MASK, FLAG_CLAMP, FLAG_DEVICE, FLAG_DOWN, FLAG_MASK, FLAG_MATRIX, FLAG_RADII, FLAG_REPLACE, KEEP_FRAMES, LAYER_PAGE, LayerTexture,
     MAX_LAYER_TEXTURES, Step,
 };
-pub use target::{KIND_TARGET, RenderTargets, TARGET_PAGE, TargetJob, TargetPixels, TargetRenderer};
+pub use target::{KIND_TARGET, RenderTargets, TARGET_PAGE, TargetJob, TargetPixels, TargetRenderer, shown_size};
 pub use device::{CopySource, Device, PassTarget, PresentHook};
 pub use keep::Changed;
 pub use line::KIND_LINE;

@@ -265,7 +265,7 @@ pub fn stylesheet_errors_change_nothing() {
 | a hidden panel still takes space | use `display: none`, not `opacity: 0` or `height: 0` |
 | a transition does not play | it starts at the first `update` that sees the change, and plays only if time moves. With a fixed clock (`set_time`) advance it. In an app, keep drawing while `ui.is_animating()` |
 | the UI does not update after a thread sent data | the loop is asleep. Call `platform.waker().wake()` after sending |
-| a blurry picture on a HiDPI screen | draw at the physical size: `ui.render_into(&mut surface, scale)` with `surface` of `ceil(logical * scale)` pixels, and `set_pixel_scale` for the GPU path. For an `image`, make pixels at the physical size too |
+| a blurry picture on a HiDPI screen | draw at the physical size: `ui.render_into(&mut surface, scale)` with `surface` of `ceil(logical * scale)` pixels, and `set_pixel_scale` for the GPU path. For an `image`, make pixels at the physical size too. A render target (a 3D view) is made at the size it is shown at: `WidgetCx::pixel_size(scale)` in a native widget, else `rf_render::gpu::shown_size` of the box; a target of the logical size is stretched |
 | an image looks wrong or empty | pixels are premultiplied `0xAARRGGBB` with `width * height` values, rows from the top |
 | a `canvas` is empty | it has no size of its own: give it a `width` and `height`. Coordinates start at the top left of its content box |
 
