@@ -37,6 +37,7 @@ mod pacer;
 mod pointer_lock;
 mod popup;
 mod touch;
+mod win_pointer;
 mod win_formats;
 pub mod headless;
 

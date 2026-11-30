@@ -53,9 +53,9 @@
 //!   current input methods (Windows maps TSF ones to it), but only TSF
 //!   gives the text around the caret to the input method (reconversion,
 //!   better predictions) and the touch keyboard its hints.
-//! - Pen and touch input with `WM_POINTER` (more fingers, pressure). Now
-//!   touch and pen come as the mouse messages Windows makes of them
-//!   (`Event::Pointer`, one finger).
+//! - Pen pressure and tilt (`GetPointerPenInfo`). Fingers and pens come
+//!   from `WM_POINTER` messages with their ids (see `input.rs`), but
+//!   `Event::Pointer` has no pressure yet.
 
 mod clipboard;
 mod com;
@@ -164,6 +164,11 @@ struct Shared {
 impl Shared {
     fn push(&self, event: Event) {
         super::push_event(&mut self.events.borrow_mut(), event);
+    }
+
+    /// A finger's or a pen's event: its moves merge like the mouse's.
+    fn push_pointer(&self, event: Event) {
+        super::touch::push_move(&mut self.events.borrow_mut(), event);
     }
 
     /// The system goes to sleep or woke up: tell the app once, not once
