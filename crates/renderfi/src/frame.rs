@@ -780,10 +780,29 @@ pub(crate) struct Canvas {
     own: bool,
     /// The background that `body` gave to the root.
     from_body: Option<u32>,
+    /// The root element's `overflow` is `visible`: the one of `body` goes
+    /// to the viewport (CSS Overflow: the root, then body, sets it).
+    root_visible: bool,
+    /// The `overflow` that `body` gave to the viewport (the root).
+    overflow_from_body: Option<(L::Overflow, u8)>,
 }
 
 /// The color of a page whose root and body have no background.
 const CANVAS_DEFAULT: u32 = 0xFFFF_FFFF;
+
+/// Is the root with the style `cs` the viewport, in a window of the size
+/// `window`? It is when it fills the window (a size of `auto`, `100%` or
+/// the window's own) and its `overflow` is `visible`: then it scrolls what
+/// does not fit, like a page in a browser ([`ComputedStyle::viewport_overflow`]).
+fn is_viewport(cs: &ComputedStyle, window: (f32, f32)) -> bool {
+    let fills = |d: L::Dimension, w: f32| match d {
+        L::Dimension::Auto => true,
+        L::Dimension::Percent(p) => p == 100.0,
+        L::Dimension::Px(px) => (px - w).abs() < 0.5,
+        _ => false,
+    };
+    cs.own_overflow().is_none() && fills(cs.layout.size.width, window.0) && fills(cs.layout.size.height, window.1)
+}
 
 /// The shapes of `clip-path: url()`: (url, box size in bits) to the shape.
 type ClipUrls = FastMap<(String, [u32; 2]), Option<rf_core::effects::ClipShape>>;
@@ -946,6 +965,10 @@ pub(crate) struct FrameState {
     spare_glyphs: RefCell<Vec<Vec<rf_render::GlyphInstance>>>,
     /// Paint this node's subtree instead of the root's (see `subtree_list`).
     paint_root: Option<NodeId>,
+    /// The root when it is the viewport (see [`is_viewport`]): it scrolls
+    /// like a scroll container, but the window is its clip, so it draws
+    /// no clip of its own and takes the pointer outside its box too.
+    viewport: Option<NodeId>,
     /// Build the list in one piece, with nothing kept (see `flat_list`).
     flat: bool,
     pub(crate) stats: FrameStats,
@@ -6125,13 +6148,38 @@ impl FrameState {
     /// takes the background of `body` (or white) when it has none, and
     /// `body` then has none. When the background of `body` changes, the
     /// root is styled again.
-    fn canvas_style(&mut self, ctx: &Context, root: NodeId, id: NodeId, cs: &mut Arc<ComputedStyle>) {
+    fn canvas_style(&mut self, ctx: &Context, root: NodeId, id: NodeId, cs: &mut Arc<ComputedStyle>, window: (f32, f32)) {
         if id == root {
             self.canvas.own = cs.paint.background >> 24 != 0 || cs.paint.gradient_to != 0;
             if !self.canvas.own {
                 Arc::make_mut(cs).paint.background = self.canvas.from_body.unwrap_or(CANVAS_DEFAULT);
             }
-        } else if !self.canvas.own && is_kind(ctx, id, self.canvas.body) && ctx.node(id).is_some_and(|n| n.parent == Some(root)) {
+            let visible = is_viewport(cs, window);
+            if visible != self.canvas.root_visible {
+                // (body keeps its own overflow again, or gives it away)
+                self.canvas.root_visible = visible;
+                let body = self.canvas.body;
+                for &c in ctx.node(root).map_or(&[][..], |n| &n.children[..]) {
+                    if is_kind(ctx, c, body) {
+                        self.style_dirty.insert(c);
+                    }
+                }
+            }
+            return;
+        }
+        if !is_kind(ctx, id, self.canvas.body) || ctx.node(id).is_none_or(|n| n.parent != Some(root)) {
+            return;
+        }
+        // the overflow of body goes to the viewport when the root has none
+        let overflow = if self.canvas.root_visible { cs.own_overflow() } else { None };
+        if overflow.is_some() {
+            Arc::make_mut(cs).drop_overflow();
+        }
+        if overflow != self.canvas.overflow_from_body {
+            self.canvas.overflow_from_body = overflow;
+            self.style_dirty.insert(root);
+        }
+        if !self.canvas.own {
             // (a gradient or an image stays on the body)
             let bg = (cs.paint.background >> 24 != 0 && cs.paint.gradient_to == 0).then_some(cs.paint.background);
             if bg.is_some() {
@@ -6316,23 +6364,38 @@ impl FrameState {
         }
         if !self.contained.is_empty() && self.contained.contains_key(&id) {
             // the container of a sandboxed document: nothing of it is
-            // drawn or hit outside this box, whatever the styles say
-            Arc::make_mut(&mut cs).paint.clip = true;
+            // drawn or hit outside this box, whatever the styles say, and
+            // what sticks out of it is nothing a scroll container (the
+            // viewport) around it can scroll to
+            // (as `overflow: clip`)
+            let cs = Arc::make_mut(&mut cs);
+            cs.paint.clip = true;
+            if cs.layout.overflow == L::Overflow::Visible {
+                cs.layout.overflow = L::Overflow::Hidden;
+                cs.scroll.axes = style::ScrollStyle::CLIPPED;
+            }
         }
         if let Some(set) = &pass.font_set {
             remember_family(ctx, pass.fonts, set, &cs.text);
         }
         if self.canvas.body.is_some() {
-            self.canvas_style(ctx, pass.root, id, &mut cs);
+            self.canvas_style(ctx, pass.root, id, &mut cs, pass.viewport);
         }
         if id == pass.root {
             // the root fills the viewport unless sized explicitly (like html, body { height: 100% })
+            let viewport = is_viewport(&cs, pass.viewport);
             let cs = Arc::make_mut(&mut cs);
             if cs.layout.size.width == L::Dimension::Auto {
                 cs.layout.size.width = L::Dimension::Px(pass.viewport.0);
             }
             if cs.layout.size.height == L::Dimension::Auto {
                 cs.layout.size.height = L::Dimension::Px(pass.viewport.1);
+            }
+            // the root is the viewport: it scrolls what does not fit, unless
+            // the `overflow` of `body` is hidden or clip
+            self.viewport = viewport.then_some(id);
+            if viewport {
+                cs.viewport_overflow(self.canvas.overflow_from_body.filter(|_| self.canvas.body.is_some()));
             }
             cs.layout.reorient();
         }
@@ -7822,6 +7885,12 @@ impl FrameState {
             list.sort_by_key(|e| (e.top, e.z));
         }
         self.layers = layers;
+    }
+
+    /// Is `node` the root as the viewport ([`is_viewport`])? It scrolls,
+    /// but the window is its clip: it cuts nothing of what it holds.
+    pub(crate) fn is_viewport(&self, node: NodeId) -> bool {
+        self.viewport == Some(node)
     }
 
     /// Is `node` placed against the window (`position: fixed`, not under a transform)?
@@ -9618,10 +9687,14 @@ impl FrameState {
                     leave |= POP_CLIP;
                 }
                 if ps.clip {
-                    // (corners that differ: a layer with the shape as its mask)
-                    let (clip, radii) = crate::deco::child_clip(ps, &r);
-                    let _layered = dl.push_clip_radii(clip, &radii);
-                    leave |= POP_CLIP;
+                    // (the viewport's clip is the window: it clips, and
+                    // draws its scroll bar, only when it can scroll)
+                    if self.viewport != Some(id) || l.content_size.0 > l.rect.width || l.content_size.1 > l.rect.height {
+                        // (corners that differ: a layer with the shape as its mask)
+                        let (clip, radii) = crate::deco::child_clip(ps, &r);
+                        let _layered = dl.push_clip_radii(clip, &radii);
+                        leave |= POP_CLIP;
+                    }
                     if let Some(s) = scroll.get(&id) {
                         child_off = (off.0 + s.0, off.1 + s.1);
                     }
@@ -10075,7 +10148,7 @@ impl FrameState {
                     let mut clip = ALL;
                     let mut cur = Some(p);
                     while let Some(c) = cur {
-                        if let Some(cl) = self.layout(c).filter(|cl| cl.style.paint.clip) {
+                        if let Some(cl) = self.layout(c).filter(|cl| cl.style.paint.clip && self.viewport != Some(c)) {
                             clip = clip.intersect(&self.rect_to_screen(ctx, scroll, c, cl.rect));
                         }
                         cur = ctx.node(c).and_then(|n| n.parent);
@@ -10188,7 +10261,7 @@ impl FrameState {
                 x >= x0 && x < x0 + r.width && y >= y0 && y < y1
             });
         }
-        if l.style.paint.clip && !inside {
+        if l.style.paint.clip && !inside && self.viewport != Some(id) {
             return None;
         }
         if let Some(c) = axis_clip(l, &r)

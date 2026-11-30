@@ -1304,6 +1304,51 @@ impl ComputedStyle {
         self.layout.border = L::Edges { top: w[0], right: w[1], bottom: w[2], left: w[3] };
         self.layout.reorient();
     }
+
+    /// The `overflow` of this box when it is not `visible` on both axes:
+    /// the one mode of the layout and the bits of the axes
+    /// ([`ScrollStyle::axes`]).
+    pub fn own_overflow(&self) -> Option<(L::Overflow, u8)> {
+        let axes = self.scroll.axes;
+        (self.layout.overflow != L::Overflow::Visible || axes & (ScrollStyle::CLIP_X | ScrollStyle::CLIP_Y) != 0).then_some((self.layout.overflow, axes))
+    }
+
+    /// Make the overflow of this box `visible`: it went to the viewport
+    /// (the `overflow` of `body` in a page, see [`ComputedStyle::viewport_overflow`]).
+    pub fn drop_overflow(&mut self) {
+        self.layout.overflow = L::Overflow::Visible;
+        self.scroll.axes = 0;
+        self.scroll.clip_margin = 0.0;
+        self.paint.clip = self.layout.contain & CONTAIN_PAINT != 0 || self.content_visibility != ContentVisibility::Visible;
+    }
+
+    /// This box is the viewport (the root): CSS gives the viewport's
+    /// `visible` as `auto` and its `clip` as `hidden`, so the root scrolls
+    /// what does not fit in it, unless `overflow` says `hidden` or `clip`.
+    /// `with`: the overflow of `body` ([`ComputedStyle::own_overflow`]),
+    /// which is used when this box has none of its own.
+    pub fn viewport_overflow(&mut self, with: Option<(L::Overflow, u8)>) {
+        let (mode, axes) = self.own_overflow().or(with).unwrap_or((L::Overflow::Visible, 0));
+        let hidden_x = match mode {
+            L::Overflow::Visible => axes & ScrollStyle::CLIP_X != 0,
+            L::Overflow::Hidden => true,
+            L::Overflow::Scroll => axes & ScrollStyle::FIXED_X != 0,
+        };
+        let hidden_y = match mode {
+            L::Overflow::Visible => axes & ScrollStyle::CLIP_Y != 0,
+            L::Overflow::Hidden => true,
+            L::Overflow::Scroll => axes & ScrollStyle::FIXED_Y != 0,
+        };
+        if hidden_x && hidden_y {
+            self.layout.overflow = L::Overflow::Hidden;
+            self.scroll.axes = axes & ScrollStyle::CLIPPED;
+        } else {
+            self.layout.overflow = L::Overflow::Scroll;
+            self.scroll.axes = if hidden_x { ScrollStyle::FIXED_X } else { 0 } | if hidden_y { ScrollStyle::FIXED_Y } else { 0 };
+        }
+        self.scroll.clip_margin = 0.0;
+        self.paint.clip = true;
+    }
 }
 
 /// The scrolling properties of a node: scroll snapping, `overscroll-behavior`,
@@ -4167,6 +4212,8 @@ fn finish(cs: &mut ComputedStyle, mut late: Late, env: &LenEnv, parent: L::Writi
         // (all at their defaults: the same as none, so styles compare equal)
         s.grid = None;
     }
+    // (the mode before one axis of its own: what the other axis has)
+    let both = s.overflow;
     // one mode for the box: the stronger of the two directions
     if let (x, y) = late.overflow
         && (x.is_some() || y.is_some())
@@ -4186,7 +4233,7 @@ fn finish(cs: &mut ComputedStyle, mut late: Late, env: &LenEnv, parent: L::Writi
     if let (whole, kx, ky) = late.overflow_kinds
         && (whole.is_some() || kx.is_some() || ky.is_some())
     {
-        let base = whole.unwrap_or(match s.overflow {
+        let base = whole.unwrap_or(match both {
             L::Overflow::Visible => 0,
             L::Overflow::Hidden => 2,
             L::Overflow::Scroll => 3,
