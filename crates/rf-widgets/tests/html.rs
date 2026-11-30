@@ -181,3 +181,31 @@ fn a_flex_button_does_not_center_its_content() {
         assert_eq!(x(&t, "plain", "dot"), 12.5, "{s:?}");
     }
 }
+
+/// As on the web: a select with no `selected` option chooses its first
+/// option that is not disabled, shows it, and its value reads it. A
+/// disabled option that is `selected` still shows, as a prompt.
+#[test]
+fn a_select_chooses_its_first_option() {
+    let t = Test::open(
+        r#"<link rel="preset" href="html">
+<div>
+  <select id="month"><option>March</option><option>April</option></select>
+  <select id="skip"><option disabled>Pick</option><option value="b">B</option></select>
+  <select id="prompt"><option value="" disabled selected>Day</option><option>1</option></select>
+  <select id="later"><option value="a">A</option><option value="b" selected>B</option></select>
+</div>"#,
+    );
+    let shown = |id: &str| {
+        let text = t.ui.context().node(t.by_id(id)).unwrap().children[0];
+        t.ui.shown_text(text)
+    };
+    assert_eq!(select::value(&t.ui, t.by_id("month")), "March");
+    assert_eq!(select::index(&t.ui, t.by_id("month")), Some(0));
+    assert_eq!(shown("month"), "March");
+    assert_eq!(select::value(&t.ui, t.by_id("skip")), "b");
+    assert_eq!(shown("skip"), "B");
+    assert_eq!(select::value(&t.ui, t.by_id("prompt")), "");
+    assert_eq!(shown("prompt"), "Day");
+    assert_eq!(select::value(&t.ui, t.by_id("later")), "b");
+}

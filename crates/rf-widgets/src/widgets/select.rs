@@ -16,11 +16,14 @@
 //! Enter, Escape. A change sends the select's `on-change` action; read it
 //! with [`value`] and [`index`].
 //!
+//! As on the web, a select whose `value` is not set and that has no
+//! `placeholder` chooses its first option that is not disabled.
+//!
 //! Parts: `select-text` (the chosen option's text) and an `svg.select-arrow`.
 
 use super::list::ListSpec;
 use super::{Anchor, Names, Widgets, parts};
-use crate::tree::{children, copy_props, is, screen_rect, string, type_id};
+use crate::tree::{children, copy_props, flag, is, screen_rect, string, type_id};
 use renderfi::{Error, Key, NodeId, TypeId, Ui, atoms};
 
 /// The value of the chosen option ("" when none).
@@ -76,8 +79,18 @@ pub(crate) fn sync(ui: &mut Ui, n: &Names, select: NodeId) -> Result<(), Error> 
         parts::icon(ui, select, 1, "rf-down", "select-arrow")?;
     }
     let text = parts::part(ui, select, 0)?;
+    let options = options_of(ui, select, n.option);
+    // As on the web: a select whose value was never set (and that has no
+    // placeholder to show) chooses its first option that is not disabled.
+    if ui.context().get_set(select, n.value).is_none()
+        && string(ui, select, n.placeholder).is_empty()
+        && let Some(first) = options.iter().copied().find(|&o| !flag(ui, o, atoms::DISABLED))
+    {
+        let v = option_value(ui, first);
+        ui.set(select, n.value, v)?;
+    }
     let value = string(ui, select, n.value);
-    let chosen = options_of(ui, select, n.option).into_iter().find(|&o| option_value(ui, o) == value);
+    let chosen = options.into_iter().find(|&o| option_value(ui, o) == value);
     match chosen {
         Some(o) => copy_props(ui, o, text, &[(atoms::TEXT, atoms::TEXT), (atoms::TEXT_KEY, atoms::TEXT_KEY)]),
         None => {
