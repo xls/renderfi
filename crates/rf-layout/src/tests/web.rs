@@ -174,3 +174,36 @@ fn aspect_ratio_in_block_and_grid() {
     assert_rect(&t, a, 0.0, 0.0, 100.0, 50.0);
     assert_rect(&t, b, 0.0, 50.0, 200.0, 50.0);
 }
+
+/// `<header style="display: flex; justify-content: space-between; width:
+/// 380px"><a style="display: block; flex: 0 1 40%"><svg style="width:
+/// 100%"/></a><p>text</p></header>`, the svg 319 x 52 by nature (from a
+/// ported web app). Chromium: the link is 152 px (40 %), the svg 152 x 24.77.
+fn header_with_picture(picture: Style) -> (Tree, usize, usize, usize) {
+    let mut t = Tree::default();
+    let svg = t.image(picture, 319.0, 52.0);
+    let a = t.node(Style { display: Display::Block, flex_grow: 0.0, flex_shrink: 1.0, flex_basis: Percent(40.0), ..s() }, &[svg]);
+    let p = t.text(s(), 20, 5);
+    let header = t.node(Style { justify_content: JustifyContent::SpaceBetween, ..width(380.0) }, &[a, p]);
+    t.run(header, W, W);
+    (t, svg, a, p)
+}
+
+#[test]
+fn a_picture_with_a_percent_width_adds_nothing_to_the_min_content() {
+    // the link's automatic minimum is its min-content width: the svg adds 0
+    let (t, svg, a, p) = header_with_picture(Style { size: Size { width: Percent(100.0), height: Auto }, ..s() });
+    assert_rect(&t, a, 0.0, 0.0, 152.0, 24.777);
+    assert_rect(&t, svg, 0.0, 0.0, 152.0, 152.0 * 52.0 / 319.0);
+    assert_eq!((t.layout(p).rect.x, t.layout(p).rect.width), (220.0, 160.0));
+    // `max-width: 100%` is a percentage too (the usual `img { max-width: 100% }`)
+    let (t, svg, a, _) = header_with_picture(Style { max_size: Size { width: Percent(100.0), height: Auto }, ..s() });
+    assert_eq!(t.layout(a).rect.width, 152.0);
+    assert_rect(&t, svg, 0.0, 0.0, 152.0, 152.0 * 52.0 / 319.0);
+    // a picture of a fixed width keeps its min-content width: 200 > 152
+    let (t, svg, a, _) = header_with_picture(width(200.0));
+    assert_eq!((t.layout(a).rect.width, t.layout(svg).rect.width), (200.0, 200.0));
+    // and so does one without a width: its natural 319
+    let (t, _, a, _) = header_with_picture(s());
+    assert_eq!(t.layout(a).rect.width, 319.0);
+}

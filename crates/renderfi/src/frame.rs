@@ -3721,6 +3721,26 @@ impl<'a> Adapter<'a> {
         c
     }
 
+    /// What a box in the text adds to the min-content width of its text:
+    /// its width, but for a picture with a percentage width or max-width
+    /// only its margins, border and padding (CSS Sizing 3, compressible
+    /// replaced elements: the percentage is of 0).
+    fn inline_min(&self, child: NodeId, em: f32) -> f32 {
+        let c = self.inline_child(child, None, em);
+        let pct = |d: L::Dimension| matches!(d, L::Dimension::Percent(_) | L::Dimension::Calc(..));
+        match self.computed(child) {
+            Some(cs) if (pct(cs.layout.size.width) || pct(cs.layout.max_size.width)) && L::LayoutTree::is_replaced(&self, child) => {
+                let l = &cs.layout;
+                let min = match l.min_size.width {
+                    L::Dimension::Px(v) => v,
+                    _ => 0.0,
+                };
+                c.across + (px(l.padding.left) + px(l.padding.right) + l.border.left + l.border.right).max(min)
+            }
+            _ => c.bx.width,
+        }
+    }
+
     /// Baseline of the first text line inside a laid-out node, measured
     /// from the top of its border box.
     fn first_baseline(&self, node: NodeId) -> Option<f32> {
@@ -4004,7 +4024,7 @@ impl Adapter<'_> {
                     let all = crate::first_line::all_styled(&p.list, parts);
                     words = words.max(self.text_cache.borrow_mut().widest_word(self.fonts, &set, &all, ts));
                 }
-                let w = p.inlines.iter().filter(|&&(_, c)| c != NodeId::NULL).map(|&(_, c)| self.inline_child(c, None, ts.font_size).bx.width).fold(words, f32::max);
+                let w = p.inlines.iter().filter(|&&(_, c)| c != NodeId::NULL).map(|&(_, c)| self.inline_min(c, ts.font_size)).fold(words, f32::max);
                 let h = self.paragraph(node, &set, &p, ts, Widths::wrap(Some(w.max(1.0)))).height;
                 return Some(L::Size { width: known.width.unwrap_or(w.ceil()), height: known.height.unwrap_or(h.ceil()) });
             }
@@ -4057,6 +4077,11 @@ impl L::LayoutTree for &Adapter<'_> {
 
     fn left_out(&self, node: NodeId) -> bool {
         self.skips.skipped(node)
+    }
+
+    /// Images, svg pictures and canvases (CSS replaced elements).
+    fn is_replaced(&self, node: NodeId) -> bool {
+        is_kind(self.ctx, node, self.svg_type) || is_kind(self.ctx, node, self.image_type) || is_kind(self.ctx, node, self.ctx.registry().find(atoms::CANVAS))
     }
 
     /// Start-aligned plain text with nothing rare in it: wrapped at the

@@ -325,6 +325,22 @@ fn details_content_open_and_the_file_button() {
     assert!(ui.take_warnings().is_empty(), "{:?}", ui.take_warnings());
 }
 
+/// Found by a port of a web app: a logo with `width: 100%` in a link with
+/// `flex: 0 1 40%`. The svg adds nothing to the link's min-content width
+/// (CSS Sizing 3, compressible replaced elements), so the link keeps its 40 %.
+#[test]
+fn a_percent_wide_svg_does_not_widen_its_flex_item() {
+    let (ui, _) = load(r#"<link rel="preset" href="html">
+<header id="h" style="display: flex; justify-content: space-between; width: 380px">
+  <a id="a" style="display: block; flex: 0 1 40%"><svg id="logo" viewBox="0 0 319 52" style="width: 100%"><rect width="319" height="52"/></svg></a>
+  <p id="p" style="margin: 0">text</p>
+</header>"#);
+    let (_, _, aw, _) = rect(&ui, "a");
+    let (_, _, w, h) = rect(&ui, "logo");
+    assert_eq!(aw, 152.0);
+    assert!((w - 152.0).abs() < 0.01 && (h - 24.777).abs() < 0.01, "{w} x {h}");
+}
+
 /// `line-height: normal` (the preset's, as in browsers): the font's ascent,
 /// descent and line gap, each rounded to whole pixels. The built-in sans
 /// font (Noto Sans) has 1.069 and 0.293 em and no gap: at 16 px 17.1 + 4.69

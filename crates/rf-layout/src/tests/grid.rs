@@ -810,3 +810,27 @@ fn subgrid_through_display_contents() {
     t.run(root, MaxContent, MaxContent);
     assert_rect(&t, c, 80.0, 0.0, 20.0, 10.0);
 }
+
+#[test]
+fn a_picture_with_a_percent_width_adds_nothing_to_a_min_content_track() {
+    // columns `min-content max-content 1fr`; a picture of 120 x 60 with
+    // `width: 100%` in each of the first two, a text in the third
+    let mut t = Tree::default();
+    let pct = || Style { size: Size { width: Percent(100.0), height: Auto }, ..s() };
+    let a = t.image(pct(), 120.0, 60.0);
+    let b = t.image(pct(), 120.0, 60.0);
+    let c = t.text(s(), 4, 4);
+    let root = t.node(Style { size: Size { width: Px(400.0), height: Auto }, ..grid(vec![MinC, MaxC, Fr(1.0)], vec![]) }, &[a, b, c]);
+    t.run(root, MaxContent, MaxContent);
+    // min-content: the percentage is of 0 (CSS Sizing 3, compressible);
+    // max-content: the natural width
+    assert_eq!(t.layout(a).rect.width, 0.0);
+    assert_rect(&t, b, 0.0, 0.0, 120.0, 60.0);
+    assert_eq!(t.layout(c).rect.x, 120.0);
+    // a picture of a fixed width keeps its width in a min-content track
+    let mut t = Tree::default();
+    let a = t.image(Style { size: Size { width: Px(90.0), height: Auto }, ..s() }, 120.0, 60.0);
+    let root = t.node(Style { size: Size { width: Px(400.0), height: Auto }, ..grid(vec![MinC, Fr(1.0)], vec![]) }, &[a]);
+    t.run(root, MaxContent, MaxContent);
+    assert_rect(&t, a, 0.0, 0.0, 90.0, 45.0);
+}
