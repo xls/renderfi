@@ -2356,3 +2356,168 @@ fn the_views_wait_for_a_frame_until_each_has_a_picture() {
     t.app.views.scenes.clear();
     assert!(t.app.views.waiting(&mut t.ui));
 }
+
+// ---- the graph editor with many curves ----------------------------------------------
+
+/// One turn of main()'s loop with a GPU renderer, drawing only when
+/// something changed. Returns whether it drew, and microseconds of the
+/// CPU: [the turn, the app and the views, the update, the timeline's
+/// frame, the frame's display list, the GPU renderer without its wait].
+fn gpu_turn(t: &mut T, gpu: &mut rf_app::GpuRenderer) -> (bool, [f64; 6]) {
+    turn(t, Some(gpu))
+}
+
+/// [`gpu_turn`], or without a GPU only up to the display list.
+fn turn(t: &mut T, mut gpu: Option<&mut rf_app::GpuRenderer>) -> (bool, [f64; 6]) {
+    let t0 = std::time::Instant::now();
+    let us = |t: std::time::Instant| t.elapsed().as_secs_f64() * 1e6;
+    t.app.frame(&mut t.ui, &mut t.widgets, &mut t.timeline, &mut t.scene);
+    let views = t.app.views.update(&mut t.ui, 1.0, gpu.as_deref_mut());
+    let app = us(t0);
+    let t1 = std::time::Instant::now();
+    let changed = t.ui.needs_render(W, H);
+    let update = us(t1);
+    let widgets = t.widgets.frame(&mut t.ui);
+    t.app.history.frame(&mut t.ui);
+    let t2 = std::time::Instant::now();
+    let timeline = t.timeline.frame(&mut t.ui, &t.widgets, &mut t.scene);
+    for e in t.timeline.take_events() {
+        t.app.timeline_event(&mut t.ui, &t.scene, e);
+    }
+    let timeline_us = us(t2);
+    let dirty = changed || widgets || timeline || views;
+    let (mut prepare, mut draw, mut wait) = (0.0, 0.0, 0.0);
+    if dirty {
+        let t3 = std::time::Instant::now();
+        let (list, fonts) = t.ui.prepare_frame(W, H);
+        prepare = us(t3);
+        if let Some(gpu) = gpu {
+            let t4 = std::time::Instant::now();
+            gpu.draw_offscreen(list, fonts, W as u32, H as u32, 1.0, 0xFF00_0000, false).unwrap();
+            let s = gpu.stats();
+            // the wait for the GPU is not CPU work of the frame
+            wait = s.gpu_micros as f64 - s.submit_micros as f64;
+            draw = (us(t4) - wait).max(0.0);
+        }
+    }
+    (dirty, [us(t0) - wait, app, update, timeline_us, prepare, draw])
+}
+
+/// A graph editor that shows curves and is not touched draws no frames,
+/// and neither does a pointer that moves over the graph away from keys.
+#[test]
+fn an_idle_graph_editor_draws_no_frames() {
+    let mut t = rigged();
+    t.timeline.set_mode(&mut t.ui, &t.scene, timeline::Mode::Graph).unwrap();
+    for _ in 0..4 {
+        turn(&mut t, None);
+    }
+    for i in 0..30 {
+        assert!(!turn(&mut t, None).0, "turn {i} drew a frame");
+    }
+    // the pointer over the graph, far from every key (the top left corner)
+    let canvas = t.ui.find_by_class("tl-graph-canvas")[0];
+    let r = rf_widgets::tree::screen_rect(&t.ui, canvas).unwrap();
+    assert!(r.width > 100.0 && r.height > 50.0, "the graph shows: {r:?}");
+    for i in 0..10 {
+        let p = (r.x + 20.0 + i as f32, r.y + 3.0);
+        t.app.pointer = p;
+        let a = t.timeline.input(&mut t.ui, &mut t.widgets, &mut t.scene, Input::PointerMove { x: p.0, y: p.1 });
+        assert!(a.is_empty());
+        // (the first move may show a tooltip or a hover elsewhere)
+        let drew = turn(&mut t, None).0;
+        assert!(!drew || i == 0, "move {i} drew a frame");
+    }
+}
+
+/// The graph editor with the curves of a walking man (CesiumMan from the
+/// glTF samples, in fatmap's test data): frames at rest, while the
+/// values pan and zoom, while time pans and zooms, while the playhead
+/// moves and while the pointer moves. Skipped when the file or a GPU is
+/// missing.
+/// `cargo test --release -p modeler graph_editor_costs -- --ignored --nocapture`
+#[test]
+#[ignore]
+fn graph_editor_costs() {
+    let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../third_party/fatmap/data/CesiumMan.glb");
+    if !path.exists() {
+        eprintln!("SKIPPED: {} is missing", path.display());
+        return;
+    }
+    let Ok(mut gpu) = rf_app::GpuRenderer::new(&rf_app::GpuOptions::default()) else {
+        eprintln!("SKIPPED: no GPU");
+        return;
+    };
+    let mut t = gpu_open(&mut gpu, &path);
+    t.timeline.set_mode(&mut t.ui, &t.scene, timeline::Mode::Graph).unwrap();
+    for _ in 0..5 {
+        gpu_turn(&mut t, &mut gpu);
+    }
+    let canvas = t.ui.find_by_class("tl-graph-canvas")[0];
+    let r = rf_widgets::tree::screen_rect(&t.ui, canvas).unwrap();
+    let animated = || t.scene.tracks.iter().flat_map(|tr| &tr.properties).filter(|p| p.animated());
+    let curves: usize = animated().map(|p| p.dims).sum();
+    let keys: usize = animated().map(|p| p.dims * p.keys().len()).sum();
+    eprintln!("graph {}x{}: {curves} curves, {keys} keys, {} nodes", r.width, r.height, t.ui.stats().nodes);
+    let median = |mut v: Vec<f64>| {
+        v.sort_by(f64::total_cmp);
+        v[v.len() / 2]
+    };
+    let report = |t: &mut T, gpu: &mut rf_app::GpuRenderer, name: &str, step: &mut dyn FnMut(&mut T, usize)| {
+        let mut parts: [Vec<f64>; 7] = Default::default();
+        let mut drawn = 0;
+        for i in 0..40 {
+            let t0 = std::time::Instant::now();
+            step(t, i);
+            let input = t0.elapsed().as_secs_f64() * 1e6;
+            let (drew, us) = gpu_turn(t, gpu);
+            drawn += usize::from(drew);
+            parts[0].push(input + us[0]);
+            parts[1].push(input);
+            for k in 1..6 {
+                parts[k + 1].push(us[k]);
+            }
+        }
+        let [cpu, input, app, update, timeline, prepare, draw] = parts.map(median);
+        let s = t.ui.stats();
+        let g = gpu.stats();
+        eprintln!(
+            "{name:>10}: {drawn}/40 drawn, CPU {cpu:.0} us a step (input {input:.0}, app {app:.0}, update {update:.0}, timeline {timeline:.0}, display list {prepare:.0}, renderer {draw:.0}); last frame: laid out {}, painted {}, gpu build {} us, {} instances ({} kept), {} batches, {} draws, {} sprites drawn, atlas {} B",
+            s.laid_out,
+            s.painted,
+            g.build.micros,
+            g.build.instances,
+            g.build.kept_instances,
+            g.build.batches,
+            g.draws_recorded,
+            g.build.sprites_drawn,
+            g.atlas_bytes
+        );
+    };
+    t.move_to((r.x + r.width * 0.5, r.y + r.height * 0.5));
+    report(&mut t, &mut gpu, "rest", &mut |_, _| {});
+    let wheel = |t: &mut T, mods: Modifiers, dy: f32| {
+        t.ui.set_modifiers(mods);
+        let a = t.timeline.input(&mut t.ui, &mut t.widgets, &mut t.scene, Input::Wheel { dx: 0.0, dy });
+        for a in a {
+            t.app.handle(&mut t.ui, &mut t.widgets, &mut t.timeline, &mut t.scene, &a);
+        }
+    };
+    let back = |i: usize, by: f32| if i.is_multiple_of(2) { by } else { -by };
+    report(&mut t, &mut gpu, "value pan", &mut |t, i| wheel(t, SHIFT, back(i, 20.0)));
+    report(&mut t, &mut gpu, "value zoom", &mut |t, i| wheel(t, ALT, back(i, 30.0)));
+    // (all frames are in view at first: zoom in to pan)
+    t.timeline.set_view_range(&mut t.ui, &t.widgets, 10.0, 40.0).unwrap();
+    report(&mut t, &mut gpu, "time pan", &mut |t, i| wheel(t, NONE, back(i, 30.0)));
+    report(&mut t, &mut gpu, "time zoom", &mut |t, i| wheel(t, CTRL, back(i, 10.0)));
+    t.ui.set_modifiers(NONE);
+    report(&mut t, &mut gpu, "scrub", &mut |t, i| t.app.show_frame(&mut t.ui, &t.widgets, &mut t.timeline, &mut t.scene, i as f64));
+    report(&mut t, &mut gpu, "hover", &mut |t, i| {
+        let p = (r.x + 10.0 + i as f32 * 13.0, r.y + r.height * 0.4);
+        t.app.pointer = p;
+        let a = t.timeline.input(&mut t.ui, &mut t.widgets, &mut t.scene, Input::PointerMove { x: p.0, y: p.1 });
+        for a in a {
+            t.app.handle(&mut t.ui, &mut t.widgets, &mut t.timeline, &mut t.scene, &a);
+        }
+    });
+}

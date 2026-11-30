@@ -187,6 +187,23 @@ impl Harness {
         out
     }
 
+    /// The centers of the keys the graph editor draws, curve by curve,
+    /// each curve's keys in time order. Read from the parts the timeline
+    /// gives tools (the keys are drawn, not nodes).
+    pub fn graph_keys(&mut self) -> Vec<(f32, f32)> {
+        let root = self.view.node();
+        let _ = self.ui.regions(root);
+        self.frame();
+        let parts = self.ui.cached_regions(root).expect("the timeline gave its parts");
+        let mut keys = Vec::new();
+        renderfi::Region::walk(&parts, "", &mut |path, p| {
+            if p.kind == "key" && path.starts_with("graph") {
+                keys.push((p.rect.x + p.rect.width / 2.0, p.rect.y + p.rect.height / 2.0));
+            }
+        });
+        keys
+    }
+
     /// Where a node is on screen.
     pub fn rect(&self, node: NodeId) -> Rect {
         screen_rect(&self.ui, node).unwrap()

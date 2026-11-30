@@ -98,8 +98,6 @@ pub(crate) mod action {
     pub const KEYBOARD: &str = "timeline:keyboard";
     /// A keyframe in a lane.
     pub const KEY: &str = "timeline:key";
-    /// A keyframe in the graph editor.
-    pub const GRAPH_KEY: &str = "timeline:graph-key";
     /// A bezier handle in the graph editor.
     pub const GRAPH_HANDLE: &str = "timeline:graph-handle";
 }
@@ -114,7 +112,6 @@ pub fn register(ui: &mut Ui) -> Result<(), Error> {
     // many key nodes carry only their place, icon and state
     let part = |name: &'static str| [("position", "absolute"), ("on-press", name), ("on-click", name), ("on-drag", name), ("focusable", "false"), ("cursor", "pointer")];
     add_type(ctx, "tl-key", "svg", "A keyframe in a lane; `checked` when selected. Made by the timeline.", &part(action::KEY), vec![])?;
-    add_type(ctx, "tl-graph-key", "box", "A keyframe on a curve of the graph editor; `checked` when selected. Made by the timeline.", &part(action::GRAPH_KEY), vec![])?;
     add_type(ctx, "tl-graph-handle", "box", "The end of a bezier handle in the graph editor. Made by the timeline.", &part(action::GRAPH_HANDLE), vec![])?;
     Ok(())
 }

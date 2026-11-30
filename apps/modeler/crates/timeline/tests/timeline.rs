@@ -403,23 +403,23 @@ fn the_graph_editor_shows_curves_and_edits_keys_and_handles() {
     assert_eq!(h.view.mode(), Mode::Graph);
     assert!(h.events.contains(&Event::ModeChanged(Mode::Graph)));
     // the selected layer's animated properties: Position x and y, Opacity
-    assert_eq!(h.nodes_of_type("tl-graph-key").len(), 5 + 5 + 4);
+    assert_eq!(h.graph_keys().len(), 5 + 5 + 4);
     assert_eq!(h.rect(h.node("tl-lanes")).width, 0.0, "the lanes are hidden");
     // only Rotation: click its row
     h.click(h.center(text_node(&h, "Rotation")));
-    let keys = h.nodes_of_type("tl-graph-key");
+    let keys = h.graph_keys();
     assert_eq!(keys.len(), 4);
     // the keys are at their time; higher values are higher up
-    assert!((h.center(keys[1]).0 - h.x_of(70.0)).abs() < 1.0);
-    assert!(h.center(keys[3]).1 < h.center(keys[1]).1 && h.center(keys[1]).1 < h.center(keys[0]).1);
+    assert!((keys[1].0 - h.x_of(70.0)).abs() < 1.0);
+    assert!(keys[3].1 < keys[1].1 && keys[1].1 < keys[0].1);
     // fitted: all keys inside the view
     let view = h.rect(h.node("tl-view"));
     for &k in &keys {
-        let y = h.center(k).1;
+        let y = k.1;
         assert!(y > view.y && y < view.y + view.height);
     }
     // drag a key up and to the right: time and value change
-    let from = h.center(keys[1]);
+    let from = keys[1];
     h.drag(from, (h.x_of(80.0), from.1 - 40.0));
     let key = h.model.tracks[1].properties[0].keys()[1].clone();
     assert_eq!(key.time, 80.0);
@@ -442,7 +442,7 @@ fn the_graph_editor_shows_curves_and_edits_keys_and_handles() {
     // back to the layers
     h.click(h.center(h.node("tl-mode-layers")));
     assert_eq!(h.view.mode(), Mode::Layers);
-    assert!(h.nodes_of_type("tl-graph-key").iter().all(|&k| h.ui.layout(k).is_none_or(|l| l.rect.width == 0.0)));
+    assert!(h.graph_keys().is_empty());
 }
 
 #[test]
@@ -488,7 +488,7 @@ fn the_app_can_change_the_model_and_sync() {
 fn rotation_graph(h: &mut Harness) {
     h.click(h.center(h.node("tl-mode-graph")));
     h.click(h.center(text_node(h, "Rotation")));
-    assert_eq!(h.nodes_of_type("tl-graph-key").len(), 4);
+    assert_eq!(h.graph_keys().len(), 4);
 }
 
 #[test]
@@ -501,14 +501,14 @@ fn the_speed_graph_shows_and_edits_speed_and_influence() {
     assert_eq!(h.ui.get(h.node("tl-graph-kind"), "checked"), Ok(Value::Bool(true)));
     // one curve: the keys sit at their speed. The first key leaves at 1.5
     // degrees per frame, the last (easy ease) arrives at 0
-    let keys = h.nodes_of_type("tl-graph-key");
+    let keys = h.graph_keys();
     assert_eq!(keys.len(), 4);
     let prop = |h: &Harness| h.model.tracks[1].properties[0].clone();
     assert!((prop(&h).ease(0, true).unwrap().speed - 1.5).abs() < 1e-9);
-    assert!(h.center(keys[3]).1 > h.center(keys[0]).1, "zero speed is lower than 1.5");
-    assert!((h.center(keys[1]).0 - h.x_of(70.0)).abs() < 1.0, "keys stay at their time");
+    assert!(keys[3].1 > keys[0].1, "zero speed is lower than 1.5");
+    assert!((keys[1].0 - h.x_of(70.0)).abs() < 1.0, "keys stay at their time");
     // the selected auto bezier key shows the influence of both sides
-    h.click(h.center(keys[1]));
+    h.click(keys[1]);
     let handles = h.nodes_of_type("tl-graph-handle");
     assert_eq!(handles.len(), 2);
     let before = prop(&h).ease(1, true).unwrap();
@@ -547,8 +547,8 @@ fn the_speed_graph_shows_and_edits_speed_and_influence() {
 fn alt_breaks_a_linked_tangent_in_the_value_graph() {
     let mut h = demo_view();
     rotation_graph(&mut h);
-    let keys = h.nodes_of_type("tl-graph-key");
-    h.click(h.center(keys[1]));
+    let keys = h.graph_keys();
+    h.click(keys[1]);
     // with Alt only the out handle moves; the in side stays auto bezier
     let from = h.center(h.nodes_of_type("tl-graph-handle")[1]);
     h.drag_with(from, (from.0 + 20.0, from.1 - 40.0), ALT);
@@ -729,7 +729,8 @@ fn a_handle_drag_is_one_edit_and_escape_sends_none() {
     let mut h = demo_view();
     rotation_graph(&mut h);
     let before = h.model.tracks[1].properties[0].clone();
-    h.click(h.center(h.nodes_of_type("tl-graph-key")[1]));
+    let key = h.graph_keys()[1];
+    h.click(key);
     h.events.clear();
     let from = h.center(h.nodes_of_type("tl-graph-handle")[1]);
     h.drag(from, (from.0 + 30.0, from.1 - 50.0));
