@@ -1348,6 +1348,15 @@ pub(crate) struct Sheet {
     parent_vars: Arc<Vars>,
     /// The node's own variables.
     vars: Arc<Vars>,
+    /// The declarations of the node's own style the values were made with
+    /// (`FrameState::press`); None for most nodes.
+    own: Option<Arc<[Declaration]>>,
+}
+
+/// Two lists of own declarations say the same (where they are in the
+/// source does not count).
+fn same_decls(a: &[Declaration], b: &[Declaration]) -> bool {
+    a.len() == b.len() && a.iter().zip(b).all(|(a, b)| a.important == b.important && a.name == b.name && a.value == b.value)
 }
 
 impl Sheet {
@@ -5503,21 +5512,34 @@ impl FrameState {
         if el.is_anonymous(node) {
             matched.clear();
         }
+        // (the declarations of the node's own style are part of the key:
+        // the cards of a list that set the same `--accent` share one sheet,
+        // and so their subtrees share theirs)
+        let press = match self.press.is_empty() {
+            true => None,
+            false => self.press.get(&node).cloned(),
+        };
         let key = {
             use std::hash::Hasher;
             let mut h = rf_util::FastHasher::default();
             h.write_u32(ty.0);
             h.write_usize(Arc::as_ptr(parent_vars) as usize);
             matched.iter().for_each(|m| h.write_u32(m.1));
+            for d in press.iter().flat_map(|p| p.iter()) {
+                h.write(d.name.as_bytes());
+                h.write_u8(0xFF);
+                h.write(d.value.as_bytes());
+                h.write_u8(0xFE | d.important as u8);
+            }
             h.finish()
         };
-        // (a node with a press point has its own declarations: its sheet is not shared)
-        let press = match self.press.is_empty() {
-            true => None,
-            false => self.press.get(&node).cloned(),
+        let same_own = |s: &Sheet| match (&s.own, &press) {
+            (None, None) => true,
+            (Some(a), Some(b)) => Arc::ptr_eq(a, b) || same_decls(a, b),
+            _ => false,
         };
-        let same = |s: &&Arc<Sheet>| s.ty == ty && Arc::ptr_eq(&s.parent_vars, parent_vars) && s.rules.len() == matched.len() && s.rules.iter().zip(&matched).all(|(a, b)| *a == b.1);
-        if let Some(sheet) = self.sheet_cache.get(&key).filter(|_| press.is_none()).and_then(|list| list.iter().find(same)) {
+        let same = |s: &&Arc<Sheet>| s.ty == ty && Arc::ptr_eq(&s.parent_vars, parent_vars) && s.rules.len() == matched.len() && s.rules.iter().zip(&matched).all(|(a, b)| *a == b.1) && same_own(s);
+        if let Some(sheet) = self.sheet_cache.get(&key).and_then(|list| list.iter().find(same)) {
             let sheet = sheet.clone();
             pass.rules = matched;
             if !self.inheriting.is_empty() {
@@ -5541,10 +5563,10 @@ impl FrameState {
         }
         // a node without its own variables shares its parent's map
         let vars = own_vars.map_or_else(|| parent_vars.clone(), Arc::new);
-        let sheet = Arc::new(Sheet { rules: matched.iter().map(|m| m.1).collect(), ty, values: vals.into(), important, parent_vars: parent_vars.clone(), vars });
+        let sheet = Arc::new(Sheet { rules: matched.iter().map(|m| m.1).collect(), ty, values: vals.into(), important, parent_vars: parent_vars.clone(), vars, own: press });
         pass.rules = matched;
         // (a value read from a node above is this node's alone)
-        if !inherits && press.is_none() {
+        if !inherits {
             if self.sheet_cache_len >= SHEET_CACHE_MAX {
                 self.sheet_cache.clear();
                 self.sheet_cache_len = 0;
