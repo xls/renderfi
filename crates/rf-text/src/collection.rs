@@ -186,6 +186,9 @@ fn snap_axis(font: &Font, tag: [u8; 4], value: f32) -> f32 {
     if v == a.default { v } else { a.min + ((v - a.min) / step).round() * step }
 }
 
+/// A real face of a family and the weights it is for (lowest, highest).
+type WeightFace = (FontId, i32, i32);
+
 /// Where an instance came from: the font and its axis settings.
 type Origin = (FontId, Vec<([u8; 4], f32)>);
 
@@ -626,7 +629,7 @@ impl FontCollection {
     /// installed faces (no colour ones), each with the weights it is for
     /// (lowest, highest). Also the weights of `face` itself. `None`: the
     /// face has no family.
-    fn weight_faces(&self, face: FontId) -> Option<(Vec<(FontId, i32, i32)>, (i32, i32))> {
+    fn weight_faces(&self, face: FontId) -> Option<(Vec<WeightFace>, (i32, i32))> {
         let system = face.0 & FontId::SYSTEM != 0;
         let (family, italic, width, own) = if system {
             let info = self.system_index()?.faces().get((face.0 & !FontId::SYSTEM) as usize)?;
