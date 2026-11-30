@@ -1238,7 +1238,21 @@ impl View {
             && let Some(k) = self.refs.iter().position(|r| Some(r) == selected.map(Ref::Select).as_ref())
             && let Some(row) = ui.find(&format!("ins-r{k}"))
         {
-            ui.scroll_into_view(row, Default::default());
+            // the tree was opened down to the node just now: its row is
+            // new or moved, so lay it out first (only on a new selection)
+            let (w, h) = ui.viewport();
+            if w > 0.0 && h > 0.0 {
+                ui.update(w, h);
+            }
+            // a row that shows already stays where it is; another one
+            // comes to the middle (not to the edge, under a scroll bar)
+            let shows = match (ui.screen_rect(row), ui.screen_rect(n.tree)) {
+                (Some(r), Some(t)) => r.y >= t.y && r.y + r.height <= t.y + t.height - 12.0,
+                _ => false,
+            };
+            if !shows {
+                ui.scroll_into_view(row, renderfi::ScrollIntoView { block: renderfi::ScrollAlign::Center, ..Default::default() });
+            }
         }
         true
     }
@@ -1437,6 +1451,9 @@ impl View {
         let place = |r: &Json| match (r.get("sourceURL").as_str(), r.get("line").as_u64(), r.get("styleSheetId").as_str()) {
             (Some(f), Some(l), _) => format!("{f}:{l}"),
             (None, _, Some(renderfi::TOOL_SHEET)) => "added here".to_string(),
+            // a `<style>` of markup loaded without a file: its sheet's
+            // name holds an internal node id, which tells a person nothing
+            (None, Some(l), Some(s)) if s.starts_with("markup:") => format!("markup:{l}"),
             (None, Some(l), Some(s)) => format!("{s}:{l}"),
             (_, _, s) => s.unwrap_or("").to_string(),
         };
