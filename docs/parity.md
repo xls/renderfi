@@ -143,7 +143,7 @@ The largest missing parts for a port of a React app:
 | `white-space-collapse: preserve`, `text-wrap-mode: nowrap` | the shorthands `white-space` and `text-wrap` | missing | | |
 | `text-align-last: center`, `text-box: trim-both cap alphabetic`, `line-break: strict`, `hanging-punctuation: first`, `hyphenate-character: '-'`, `initial-letter: 2`, `quotes: none` | none | missing | | |
 | inline elements with a border, padding or margin | the color, font, decoration and background of an inline element are drawn; its border, padding and margin are not. Use `display: inline-block`: [porting](guide/porting-from-the-web.md#what-is-different-from-a-browser) | partial | `crates/renderfi/src/html_tests.rs` | |
-| complex scripts | Latin, Greek, Cyrillic, Arabic and Hebrew with bidi, emoji. Indic shaping is not done: [Fonts, emoji and other scripts](guide/css.md#fonts-emoji-and-other-scripts); a text provider of a plugin can shape a family its own way: [Text: shaping and glyph outlines](guide/plugins.md#text-shaping-and-glyph-outlines) | partial | `crates/rf-text/tests/rtl.rs`, `crates/rf-text/tests/emoji.rs` | `text/scripts` |
+| complex scripts | Latin, Greek, Cyrillic, Arabic and Hebrew with bidi, emoji. Indic shaping is not done: [Fonts, emoji and other scripts](guide/css.md#fonts-emoji-and-other-scripts); a text provider of a plugin can shape a family its own way: [Text: shaping and glyph outlines](guide/plugins.md#text-shaping-and-glyph-outlines). In a browser the browser draws the emoji and scripts the app's fonts lack: [the web](platforms/web.md#fonts-emoji-and-other-scripts) | partial | `crates/rf-text/tests/rtl.rs`, `crates/rf-text/tests/emoji.rs`, `crates/rf-text/tests/cluster_fallback.rs` | `text/scripts` |
 
 ### Selectors
 

@@ -112,10 +112,11 @@ pub use locale::{SystemLocales, from_posix_env, locales_serial, posix_to_bcp47, 
 pub use data::{DataItem, DragAction, DragIcon, MimeData, Selection, mime, same_mime};
 
 /// The web backend's own calls: the driver of an app's loop (a browser
-/// never lets a program wait, see `backend/web/mod.rs`) and the console.
+/// never lets a program wait, see `backend/web/mod.rs`), the console, and
+/// text that the browser draws with its own fonts.
 #[cfg(target_arch = "wasm32")]
 pub mod web {
-    pub use crate::backend::web::{log, set_driver, set_timeout, storage_get, storage_set};
+    pub use crate::backend::web::{TextFlags, TextPixels, can_draw_text, draw_text, log, measure_text, set_driver, set_timeout, storage_get, storage_set};
 }
 
 use backend::clipboard::Want;

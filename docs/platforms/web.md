@@ -141,6 +141,7 @@ Three more things differ from native code:
 | Wheel | pixels, lines and pages (`deltaMode`) |
 | Keyboard | `key` and `code` to `rf_platform::Key` (`keycode::web_key`); on a Mac, Command is reported as Ctrl so shortcuts are the same everywhere |
 | Text and IME | a hidden `<textarea>` has the focus: `input` and composition events |
+| Emoji and other scripts | what the app's fonts lack, the browser draws with its own fonts (see "Fonts, emoji and other scripts" below) |
 | Cursor | the CSS `cursor` of the canvas |
 | Clipboard | text: `navigator.clipboard`; Ctrl+V uses the `paste` event (no permission question) |
 | Drops | text, and files as `blob:` URLs in a `text/uri-list` (the name after `#`); a `drop-accept="files"` target gets these URLs as its paths |
@@ -163,6 +164,43 @@ The page tells the app about its life (`rf_platform::Lifecycle`, see [the guide]
 | `Online`, `Offline` | `online` and `offline`; `Platform::online` reads `navigator.onLine` |
 
 The app's turn runs inside the page's event, so a save on `QuitRequested` (to `localStorage`) is done before the page goes. `rf_app::SavedState` keeps its values in `localStorage` under `renderfi.saved-state.<app>`.
+
+### Fonts, emoji and other scripts
+
+A page cannot read the fonts of the machine, so the program has only the
+fonts it brings (the bundled Noto Sans covers Latin, Greek and Cyrillic).
+The rest the browser draws:
+
+- Layout finds each grapheme cluster that no font of the app has, and
+  each emoji that no colour font has. A cluster stays one unit: an emoji
+  sequence with joiners (👩‍💻), a flag (🇳🇴), a skin tone (👋🏽), a keycap
+  (1️⃣). It becomes one glyph of the *cluster fallback*
+  (`FontCollection::set_cluster_fallback`, `crates/rf-app/src/web_text.rs`).
+  Letters of one word with no break between them (an Arabic or Hebrew
+  word) become one glyph, so the browser joins them; the caret still stops
+  between the letters, and lines break only where the text can break.
+- The browser measures the glyph once (`measureText` on an
+  `OffscreenCanvas`, at 100 px) for its advance, and draws it when the
+  renderer needs it, at the size in device pixels (whole pixels up to 48,
+  then steps of 4). The pixels go into the colour glyph atlas, as an
+  emoji picture of a font does. An idle page calls nothing.
+- The fonts: for emoji `"Apple Color Emoji", "Segoe UI Emoji", "Noto
+  Color Emoji"`, then `system-ui, sans-serif`; for other text the other
+  way round (`ui-monospace, monospace` for mono text), with the weight and
+  slant of the text. The text's own `font-family` is not passed on: the
+  page has the app's fonts only inside the program.
+- Emoji keep their own colours and follow `opacity`. Other text is drawn
+  in the text colour.
+- A browser without `OffscreenCanvas` keeps the boxes of missing glyphs.
+- Typed text, the IME and paste pass emoji whole: the text goes to the
+  program as UTF-8, and a half of a character (a high surrogate at the
+  end of an `input` event) waits for its other half.
+
+What it costs: a new glyph is one `measureText` when it is laid out and
+one draw (`fillText` and `getImageData`) per size and colour. In headless
+Chromium on Linux an emoji took about 0.5 ms to measure and 0.2 ms to draw
+at 34 px, and its pixels take about 8 KB of the colour atlas. Text
+that the app's fonts have costs nothing more.
 
 ## Limits
 
@@ -191,6 +229,9 @@ The app's turn runs inside the page's event, so a save on `QuitRequested` (to `l
   of 1 or 2 in a few pixels. The GPU part of effects is the same.
 - **No system fonts.** A page cannot read the fonts of the machine. Ship
   the fonts (the bundled Noto Sans with `default-fonts`, or `add_font_file`).
+  What they lack the browser draws (see "Fonts, emoji and other scripts"):
+  such glyphs are pictures from the browser's fonts, so
+  `font-variation-settings` and `font-feature-settings` do not reach them.
 - **Threads**: none. Large images decode on the page's thread.
 - **One window**: popups (`WindowDesc::popup`) and second windows fail to
   open; menus and tooltips that use in-window layers work.

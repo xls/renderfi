@@ -1,5 +1,6 @@
 <box class="demo x-scripts">
   <text class="emoji">🎉 🚀 👩‍💻 🇯🇵 👍🏽</text>
+  <text class="more">Emoji 👋🏽 🇳🇴 👩‍💻 1️⃣ and 漢字 עברית العربية</text>
   <text class="mixed">English with עברית inside, and the number 2024 in it.</text>
   <box class="rtl-card">
     <text>טקסט בעברית עם English בפנים.</text>

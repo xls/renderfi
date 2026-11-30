@@ -183,6 +183,29 @@ document.body.appendChild(canvas);
 // ---- the app with the loader's host; time and tasks from the test's host ----
 
 const host = domHost(canvas, mockGpu(), { accessibility: "auto" });
+// text the app's fonts lack: a fake canvas that keeps the calls (the
+// browser's measureText and fillText) and gives opaque white pixels
+const canvasCalls = { measured: [], filled: [] };
+host.textCanvas = (width, height) => {
+  const c = { width, height };
+  const ctx = {
+    font: "",
+    fillStyle: "#000000",
+    textBaseline: "alphabetic",
+    textAlign: "left",
+    measureText(s) {
+      canvasCalls.measured.push([s, ctx.font]);
+      return { width: 120, actualBoundingBoxLeft: 0, actualBoundingBoxRight: 20, actualBoundingBoxAscent: 18, actualBoundingBoxDescent: 4 };
+    },
+    clearRect() {},
+    fillText(s) {
+      canvasCalls.filled.push([s, ctx.font, ctx.fillStyle]);
+    },
+    getImageData: (_x, _y, w, h) => ({ data: new Uint8ClampedArray(w * h * 4).fill(255) }),
+  };
+  c.getContext = () => ctx;
+  return c;
+};
 const clock = testHost(host.gpu);
 for (const name of ["now", "log", "logs", "requestFrame", "wake", "setTimer", "clipboardWrite", "clipboardRead", "fetch", "settle", "advance"]) host[name] = clock[name];
 const timers = [];
@@ -276,6 +299,59 @@ slider.value = "1.5";
 slider.dispatchEvent(event("input"));
 await host.settle();
 check(slider.value === "1.5" && shown().some((el) => el.textContent === "1.5x"), `the slider takes 1.5 and the app shows "${shown().find((el) => /^\d\.\dx$/.test(el.textContent))?.textContent}"`);
+
+// 7. emoji: typed in two halves (surrogates), they reach the app whole;
+// what the app's fonts lack, the browser draws (here a fake canvas)
+const clear = async () => {
+  for (let i = 0; i < 8; i++) keys(search, "Backspace");
+  await host.settle();
+};
+const type = async (s) => {
+  for (const data of s) {
+    search.value += data;
+    search.dispatchEvent(event("input", { inputType: "insertText", data }));
+  }
+  await host.settle();
+};
+/** The text the app has in the field (from its next snapshot). */
+const appText = async () => {
+  await host.advance(500);
+  timers.at(-1)[1]();
+  await host.settle();
+  return search.rfValue;
+};
+await clear();
+search.dispatchEvent(event("input", { inputType: "insertText", data: "\uD83D" }));
+search.dispatchEvent(event("input", { inputType: "insertText", data: "\uDC4B" }));
+await host.settle();
+const got = await appText();
+check(got === "\u{1F44B}", `an emoji typed in two halves is one character for the app (${JSON.stringify(got)})`);
+await clear();
+await type("Emoji");
+await host.advance(500);
+timers.at(-1)[1]();
+await host.settle();
+const demo = find((el) => role(el) === "listitem" && /Emoji and right to left/.test(nameOf(el)));
+check(!!demo, "the filter finds the demo of emoji and other scripts");
+const before7 = { ...canvasCalls, measured: canvasCalls.measured.length };
+demo?.dispatchEvent(event("click"));
+await host.settle(16);
+const measured = canvasCalls.measured.filter(([, font]) => font.includes(" 100px ")).map(([s]) => s);
+const filled = canvasCalls.filled;
+const emojiFirst = (font) => font.includes('px "Apple Color Emoji"');
+for (const cluster of ["\u{1F469}‍\u{1F4BB}", "\u{1F1F3}\u{1F1F4}", "\u{1F44B}\u{1F3FD}", "1️⃣", "漢", "العربية"]) {
+  const n = measured.filter((s) => s === cluster).length;
+  check(n === 1, `the browser measures ${JSON.stringify(cluster)} once (${n})`);
+}
+const emojiDraw = filled.find(([s]) => s === "\u{1F469}‍\u{1F4BB}");
+check(!!emojiDraw && emojiFirst(emojiDraw[1]), `the browser draws the emoji sequence as one, emoji fonts first (${emojiDraw?.[1]})`);
+const hanDraw = filled.find(([s]) => s === "漢");
+check(!!hanDraw && !emojiFirst(hanDraw[1]) && hanDraw[2] !== "#000000", `other text is drawn with the text fonts in the text colour (${hanDraw?.[1]}, ${hanDraw?.[2]})`);
+// an idle app asks the page for nothing more
+const [m, f] = [canvasCalls.measured.length, canvasCalls.filled.length];
+await host.advance(1000);
+await host.settle();
+check(canvasCalls.measured.length === m && canvasCalls.filled.length === f && m > before7.measured, `no more calls when nothing changes (${m} measures, ${f} draws in all)`);
 
 const notes = host.logs.filter(([level]) => level >= 1).map(([, text]) => text);
 check(notes.length === 0, notes.length ? `the console has ${notes.length} warning(s) or error(s):\n     ${notes.slice(0, 8).join("\n     ")}` : "no warnings and no errors in the console");

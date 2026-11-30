@@ -38,6 +38,7 @@
 //! | lifecycle | `visibilitychange` (shown, hidden), `freeze`, `resume`, `pageshow` from the back-forward cache (resume), `beforeunload` and `pagehide` (quit requested), `online`, `offline` |
 //! | prevent quit | `beforeunload` calls `preventDefault`: the browser asks the user |
 //! | saved state | `localStorage` ([`storage_get`], [`storage_set`]) |
+//! | text no font of the app has | an `OffscreenCanvas` measures and draws it with the browser's fonts ([`measure_text`], [`draw_text`]) |
 //!
 //! Popups and more windows are not supported: `create_window` fails for them.
 
@@ -93,7 +94,76 @@ mod js {
         pub fn rf_web_storage_get(key: *const u8, key_len: usize, out: *mut u32) -> u32;
         /// `localStorage.setItem`: 0 when the storage is full or missing.
         pub fn rf_web_storage_set(key: *const u8, key_len: usize, value: *const u8, value_len: usize) -> u32;
+        /// 1 when the page can draw text for the program (it has an
+        /// `OffscreenCanvas` with a 2D context), else 0.
+        pub fn rf_web_text_ok() -> u32;
+        /// The advance of `text` at 100 px in the browser's fonts, in
+        /// `out`. `flags`: see [`super::TextFlags`]. 0: not measured.
+        pub fn rf_web_text_measure(text: *const u8, len: usize, flags: u32, out: *mut f32) -> u32;
+        /// Draw `text` at `size` px in `color` (0xRRGGBB). `out`: the
+        /// pixels (straight RGBA, from `rf_web_alloc`), their width and
+        /// height, and the x and y of the top-left pixel from the pen
+        /// position on the baseline. 0: nothing drawn.
+        pub fn rf_web_text_draw(text: *const u8, len: usize, flags: u32, size: f32, color: u32, out: *mut i32) -> u32;
     }
+}
+
+/// How the page draws a text of [`measure_text`] and [`draw_text`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct TextFlags {
+    /// The CSS `font-weight`.
+    pub weight: u16,
+    pub italic: bool,
+    pub monospace: bool,
+    /// Colour emoji: the emoji fonts come first.
+    pub emoji: bool,
+}
+
+impl TextFlags {
+    fn bits(self) -> u32 {
+        self.weight.min(1000) as u32 | (self.italic as u32) << 10 | (self.monospace as u32) << 11 | (self.emoji as u32) << 12
+    }
+}
+
+/// True when the page can measure and draw text ([`measure_text`],
+/// [`draw_text`]): browsers with `OffscreenCanvas`. Asked once.
+pub fn can_draw_text() -> bool {
+    static OK: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *OK.get_or_init(|| unsafe { js::rf_web_text_ok() } != 0)
+}
+
+/// The advance of `text` at 100 px in the browser's own fonts.
+pub fn measure_text(text: &str, flags: TextFlags) -> Option<f32> {
+    let mut out = 0f32;
+    let ok = unsafe { js::rf_web_text_measure(text.as_ptr(), text.len(), flags.bits(), &mut out) } != 0;
+    (ok && out.is_finite() && out > 0.0).then_some(out)
+}
+
+/// Pixels of a text the browser drew: straight RGBA bytes, `width` by
+/// `height`, the top-left pixel at `offset` from the pen position on the
+/// baseline (y down).
+pub struct TextPixels {
+    pub width: u32,
+    pub height: u32,
+    pub offset: [i32; 2],
+    pub rgba: Vec<u8>,
+}
+
+/// Draw `text` at `size` pixels in `color` (0xRRGGBB) with the browser's
+/// own fonts.
+pub fn draw_text(text: &str, flags: TextFlags, size: f32, color: u32) -> Option<TextPixels> {
+    let mut out = [0i32; 5];
+    if unsafe { js::rf_web_text_draw(text.as_ptr(), text.len(), flags.bits(), size, color & 0xFF_FFFF, out.as_mut_ptr()) } == 0 {
+        return None;
+    }
+    let [ptr, width, height, x, y] = out;
+    let len = width.max(0) as usize * height.max(0) as usize * 4;
+    if ptr == 0 || len == 0 {
+        return None;
+    }
+    // SAFETY: the page put the pixels in memory of `rf_web_alloc(len)`.
+    let rgba = unsafe { Vec::from_raw_parts(ptr as usize as *mut u8, len, len) };
+    Some(TextPixels { width: width as u32, height: height as u32, offset: [x, y], rgba })
 }
 
 /// The value of `key` in the page's `localStorage`.
