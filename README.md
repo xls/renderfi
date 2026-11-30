@@ -1,7 +1,7 @@
 <h1 align="center">renderfi</h1>
 
 <p align="center">
-  <b>Write your UI in HTML and CSS. Ship it as a native app that starts fast, uses little memory and draws on the GPU.</b>
+  <b>Write your own markup, or plain HTML. Build the UI with CSS. Ship it as a native app that starts fast, uses little memory and draws on the GPU.</b>
 </p>
 
 <p align="center">
