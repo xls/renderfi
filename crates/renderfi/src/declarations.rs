@@ -34,6 +34,11 @@ pub fn plan_style(target: &impl DeclTarget, decls: &str) -> Result<Vec<(Atom, Va
         }
         let bad = |error| DeclError { declaration: decl.to_string(), error };
         let (k, v) = decl.split_once(':').ok_or_else(|| bad(Error::InvalidArgument("expected `name: value`")))?;
+        // (no value, as `"mask: " + sign` makes before `sign` has one: left
+        // out, as a browser leaves out a declaration it cannot read)
+        if v.trim().is_empty() {
+            continue;
+        }
         plan_declaration(target, k.trim(), v.trim(), &mut out).map_err(bad)?;
     }
     Ok(out)

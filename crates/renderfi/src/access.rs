@@ -482,6 +482,17 @@ impl Ui {
     /// order, translated, joined by spaces. Hidden (`display: none`) parts
     /// are left out. Tests and screen readers read text with this.
     pub fn text_content(&self, node: NodeId) -> String {
+        self.text_content_with(node, false)
+    }
+
+    /// [`Ui::text_content`] as it is written, before `text-transform`
+    /// (`Sign up` where `text-transform: uppercase` shows `SIGN UP`): what
+    /// the DOM text of a web page is.
+    pub fn written_text_content(&self, node: NodeId) -> String {
+        self.text_content_with(node, true)
+    }
+
+    fn text_content_with(&self, node: NodeId, written: bool) -> String {
         let mut parts: Vec<String> = Vec::new();
         let mut stack = vec![node];
         while let Some(n) = stack.pop() {
@@ -499,7 +510,11 @@ impl Ui {
             }
             if self.is_type(n, atoms::TEXT) && !self.is_type(n, atoms::INPUT) {
                 // (its pieces too, also the ones inside pieces)
-                let t = self.frame.laid_text(&self.ctx, n, self.languages.active_table());
+                let t = if written {
+                    self.frame.written_text(&self.ctx, n, self.languages.active_table())
+                } else {
+                    self.frame.laid_text(&self.ctx, n, self.languages.active_table())
+                };
                 if !t.trim().is_empty() {
                     parts.push(t.trim().to_string());
                 }

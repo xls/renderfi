@@ -226,6 +226,11 @@ pub fn with_current<R>(current: u32, f: impl FnOnce() -> R) -> R {
     with_context(ColorContext { current, ..CONTEXT.get().0 }, f).0
 }
 
+/// `currentColor`: the text color of the context (see [`with_context`]).
+pub fn current() -> u32 {
+    context(READ_CURRENT).current
+}
+
 fn context(bit: u8) -> ColorContext {
     let (cx, read) = CONTEXT.get();
     CONTEXT.set((cx, read | bit));

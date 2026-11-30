@@ -64,7 +64,7 @@ A **locator** says how to find elements. It is only a description: it finds its 
 |---|---|
 | `css(".row > text")` | nodes that match a selector list (the same matching as stylesheets, `:hover` and `:checked` included) |
 | `role("button").name("Save")` | nodes by accessibility role and name, as `Ui::dump_accessibility` shows them; `name_contains` for a part |
-| `text("Save")`, `text_contains("Sav")` | text nodes (and widget labels) by their shown, translated text |
+| `text("Save")`, `text_contains("Sav")` | text nodes (and widget labels) by their translated text: as shown, or as written before `text-transform` (like Playwright's `getByText`) |
 | `id("save")` | nodes by `id` |
 | `node(n)` | one node you already have |
 
@@ -135,7 +135,7 @@ The clock only moves when the test moves it. `advance(seconds)` and `tick()` (on
 
 | check | passes when |
 |---|---|
-| `text(s)`, `text_contains(s)` | the shown text (trimmed) is or contains `s` |
+| `text(s)`, `text_contains(s)` | the text (trimmed) is or contains `s`: as shown, or as written before `text-transform` |
 | `visible()`, `hidden()` | a user can see it (shown, size not 0, not clipped or scrolled away); `hidden` also passes when nothing is found. Like in browser tools, `opacity: 0` still counts as visible |
 | `enabled()`, `disabled()` | not disabled itself or by a parent |
 | `checked()`, `unchecked()` | checkboxes, toggles, checkable menu items |

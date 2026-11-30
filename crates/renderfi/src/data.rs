@@ -449,7 +449,22 @@ impl Ui {
         let previous = std::mem::replace(&mut self.data.scope, scope);
         let outer = self.sandbox.enter_rows(template.sandbox);
         let mut created = Vec::new();
-        let roots: Vec<NodeId> = template.children.iter().filter_map(|&c| self.build_element(&doc, c, errors, &mut created)).collect();
+        // A `<show>` and a `<repeat>` have no box: their content is built
+        // as the content of a box is (loose text becomes text nodes; with
+        // the HTML preset text and inline elements flow in lines)
+        let roots: Vec<NodeId> = if self.html_preset() {
+            self.html_nodes(&doc, &template.children, false, errors, &mut created)
+        } else {
+            let mut roots = Vec::new();
+            for &c in &template.children {
+                roots.extend(match &doc.nodes[c].kind {
+                    rf_markup::NodeKind::Text(t) if t.trim().is_empty() => None,
+                    rf_markup::NodeKind::Text(t) => self.text_child(atoms::TEXT, t, &doc, c, errors, &mut created),
+                    rf_markup::NodeKind::Element { .. } => self.build_element(&doc, c, errors, &mut created),
+                });
+            }
+            roots
+        };
         self.sandbox.building = outer;
         self.data.scope = previous;
         roots

@@ -23,7 +23,7 @@ The differences from the web that matter most:
 | inherited value | `color`, `font-*`, `line-height`, `text-align`, `direction`, `white-space`, `text-rendering`, `cursor` come from the parent | |
 | `<style>` in markup | rules for the whole UI. The sheet belongs to the root it was loaded with | |
 | `<link rel="stylesheet" href="app.css"/>` in markup | a file from the [assets](assets.md), in order with the `<style>` blocks | |
-| `ui.set_stylesheet(name, css)`, `ui.set_stylesheet_file(name, path)` | a named sheet. Sheets apply in the order they were first added. Setting a name again replaces the sheet and keeps its place | |
+| `ui.set_stylesheet(name, css)`, `ui.set_stylesheet_file(name, path)` | a named sheet. Sheets apply in the order they were first added. Setting a name again replaces the sheet and keeps its place. A sheet with a parse error changes nothing; `ui.set_stylesheet_with(&StylesheetInfo { name, css, errors: SheetErrors::KeepGoodRules, .. })` keeps the good rules instead, as a browser does, and gives the errors | |
 | `style="..."`, attributes, `ui.set(...)`, `ui.set_style(...)` | set on the node itself, like an inline style | strongest |
 
 Inside the sheets, the normal cascade applies: `!important`, then the [`@layer`](#layer), then specificity (ids, then classes/attributes/states, then types), then source order.
@@ -408,11 +408,11 @@ Values that are not valid for the property are a warning: `CSS: width: 2em: expe
 | `background-clip`, `background-origin` | per layer: `border-box`, `padding-box`, `content-box` (and `text` for the clip) | `border-box`, `padding-box` |
 | `background` | shorthand: a color, or layers with an image, a place `/` a size and a repeat | |
 | `border-width` | number (all four sides). In a stylesheet, two to four numbers set the sides | `0` |
-| `border-color` | color. In a stylesheet, two to four colors set the sides | transparent |
+| `border-color` | color. In a stylesheet, two to four colors set the sides | `currentColor`: the text color. `border: 2px solid` without a color sets it too |
 | `border-style` | `solid`, `dashed`, `dotted`, `double`, `groove`, `ridge`, `inset`, `outset`, `none`, `hidden`. In a stylesheet, two to four values set the sides | `solid` |
 | `border-top-width`, `border-right-width`, `border-bottom-width`, `border-left-width` | a length in px, or `auto` (the value of `border-width`) | `auto` |
 | `border-top-style`, `border-right-style`, `border-bottom-style`, `border-left-style` | `solid`, `dashed`, `dotted`, `none`, or `auto` (the value of `border-style`) | `auto` |
-| `border-top-color`, `border-right-color`, `border-bottom-color`, `border-left-color` | color, or empty (the value of `border-color`) | empty |
+| `border-top-color`, `border-right-color`, `border-bottom-color`, `border-left-color` | color (`currentColor` too), or empty (the value of `border-color`) | empty |
 | `border`, `border-top`, `border-right`, `border-bottom`, `border-left` | shorthand: a width, a style and a color in any order (see [Borders and outlines](#borders-and-outlines)) | |
 | `border-radius` | one number. In a stylesheet also two to four numbers, and `a / b` for corners that are part of an ellipse | `0` |
 | `border-top-left-radius`, `border-top-right-radius`, `border-bottom-right-radius`, `border-bottom-left-radius` | one length (a circle) or two (across, down), or empty (the value of `border-radius`) | empty |
@@ -1491,7 +1491,7 @@ What is not as on the web:
 
 ### Box shadow
 
-A shadow is `x y [blur [spread]] [color]`. The default color is black with 30% alpha. Write several shadows with commas between them: the first one is on top. `none` removes all of them.
+A shadow is `x y [blur [spread]] [color]`. The default color is `currentColor`, the text color, as in CSS. Write several shadows with commas between them: the first one is on top. `none` removes all of them.
 
 `inset` puts a shadow inside the box. It is drawn over the background and under the border. Use it for a pressed button or a light line at the top edge.
 
@@ -1584,7 +1584,7 @@ A box with a `fixed` or `local` layer is drawn again in each frame in which some
 
 `border-style` is `solid` (the default), `dashed`, `dotted`, `double` (two lines, a third of the width each), `groove`, `ridge`, `inset`, `outset` (shaded with a darker form of the color), `none` or `hidden`. A side with `none` or `hidden` is not drawn and takes no room.
 
-The shorthands take a width, a style and a color in any order: `border` for all sides, and `border-top`, `border-right`, `border-bottom` and `border-left` for one side. As in CSS, a part that is left out gets its start value: the width 3 and the style `none`. So write the style. Without a color, `border-color` stays as it is.
+The shorthands take a width, a style and a color in any order: `border` for all sides, and `border-top`, `border-right`, `border-bottom` and `border-left` for one side. As in CSS, a part that is left out gets its start value: the width 3 and the style `none`. So write the style. Without a color, the color is `currentColor`, the text color. A border with no `border-color` at all has the text color too (the CSS start value), so `border: 2px solid; border-top-color: transparent` is a spinner in the text color.
 
 ```css
 .field { border: 1px solid #3a3d44 }
@@ -2383,6 +2383,10 @@ Things to know:
 The shorthand is split into `transition-property`, `transition-duration`, `transition-timing-function`, `transition-delay` and `transition-behavior`, so a rule can change one of them (`.slow { transition-duration: 1s }`) and the stronger rule wins per longhand. Each longhand is a comma list. There are as many transitions as `transition-property` has items; a shorter list repeats from its start (CSS does the same). `transition-behavior: allow-discrete` lets `display` and `overlay` take part (see [Exit with allow-discrete](#exit-with-allow-discrete)); other values that cannot move switch at the end anyway.
 
 Animatable properties: `background-color`, `background-gradient-to`, `border-color`, `border-width`, `border-radius`, `color`, `opacity`, `font-size`, `flex-grow`, `flex-shrink`, `width`, `height`, `min-width`, `min-height`, `max-width`, `max-height`, `flex-basis`, `left`, `top`, `right`, `bottom`, `gap`, `padding`, `margin`, `transform`, `translate`, `rotate`, `scale`, `offset-path`, `offset-distance`, `offset-rotate`, `offset-anchor`, `offset-position`, `transform-origin`, `perspective`, `perspective-origin`, `filter`, `backdrop-filter`, `clip-path`, `mask-image`, `mask-position`, `mask-size`, `mix-blend-mode`, `object-position`, `background-image`, `box-shadow`, `text-shadow`, `font-weight`, `font-variation-settings` (axis by axis, when both sides name the same axes), the four corner radii (`border-top-left-radius` and so on), the width and the color of each border side (`border-top-width`, `border-top-color` and so on), `outline-width`, `outline-color` and `outline-offset`.
+
+A shorthand moves the longhands of it that move: `transition: background 120ms` moves `background-color` and the background layers, and `border`, `padding`, `margin`, `inset`, `outline` and `font` work the same way.
+
+`visibility` switches as in CSS, with no `allow-discrete`: while one end is `visible` the node is visible. So `transition: opacity 200ms, visibility 200ms` with `visibility: hidden` fades the node out and hides it at the end, and a node that turns visible shows at once.
 
 How the new values blend:
 

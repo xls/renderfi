@@ -297,6 +297,9 @@ impl Ui {
         let has_elements = mnode.children.iter().any(|&c| matches!(doc.nodes[c].kind, NodeKind::Element { .. }));
         // an svg with SVG markup inside: the markup is its picture (html_elements.rs)
         let inline_svg = has_elements && self.is_type(node, atoms::SVG);
+        // `width` and `height` of an svg (inline or with `src`) and of an
+        // HTML `<img>` are hints that CSS wins over (html_elements.rs)
+        let size_hints = self.is_type(node, atoms::SVG) || (tag == "img" && self.html_preset());
 
         let html = self.html_preset();
         let is_svg = html && self.is_type(node, atoms::SVG);
@@ -342,12 +345,11 @@ impl Ui {
             if inline_svg && self.is_svg_own_attr(node, a) {
                 continue;
             }
-            // (`width` and `height` of an inline svg are hints that CSS wins over)
-            if inline_svg
+            if size_hints
                 && (a.name == "width" || a.name == "height")
                 && let AttrValue::String(v) = &a.value
             {
-                self.inline_svg_size(node, &a.name, v);
+                self.size_hint(node, &a.name, v);
                 continue;
             }
             // (`color="rgb(var(--ink))"` of an svg: a presentation hint with var())

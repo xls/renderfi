@@ -61,6 +61,20 @@ fn scratch(name: &str) -> PathBuf {
 
 // ---- locators ----------------------------------------------------------------------
 
+/// `text()` matches the text as written too, like Playwright's `getByText`
+/// (the DOM text): a button with `text-transform: uppercase` is found by
+/// what the markup says and by what the screen shows.
+#[test]
+fn text_finds_the_written_and_the_shown_text() {
+    let app = TestApp::markup(r#"<box><box id="b" style="text-transform: uppercase" on-click="go">Sign up free</box></box>"#, (300.0, 100.0));
+    let want = app.node(&css("#b > text"));
+    assert_eq!(app.node(&text("Sign up free")), want);
+    assert_eq!(app.node(&text("SIGN UP FREE")), want);
+    assert_eq!(app.node(&text_contains("Sign up")), want);
+    assert_eq!(app.text(&id("b")), "SIGN UP FREE", "the text of an element is what it shows");
+    assert_eq!(app.count(&text("sign up free")), 0);
+}
+
 #[test]
 fn locators_find_by_css_role_text_and_id() {
     let app = app();
