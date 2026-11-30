@@ -2691,7 +2691,18 @@ impl TextCache {
         // width, then laid out in its box) instead of keeping a copy.
         if let Some(wrap) = w.wrap.filter(|_| !extra && !needs_width(para) && boxes.is_empty()) {
             sig[WRAP].copy_from_slice(&NO_WIDTH);
-            let free = self.find::<Arc<TextLayout>>(key_hash(&sig), &sig);
+            let free_hash = key_hash(&sig);
+            let mut free = self.find::<Arc<TextLayout>>(free_hash, &sig);
+            // A short text that is asked for with a width first (a label
+            // in a column): it is laid out without one now. Most often it
+            // fits, and then nothing more is kept of it: no shaped form
+            // and no second layout.
+            if free.is_none() && pieces.iter().map(|p| p.text.len()).sum::<usize>() < KEEP_SHAPED_FROM {
+                self.stats.shaped += 1;
+                let tl = Arc::new(text_layout(fonts, set, pieces, boxes, para, Widths::default()));
+                self.keep(free_hash, &sig, tl.clone());
+                free = Some(tl);
+            }
             sig[WRAP].copy_from_slice(&wrap.to_bits().to_le_bytes());
             if let Some(tl) = free.filter(|tl| tl.width <= wrap) {
                 self.stats.hits += 1;
