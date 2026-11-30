@@ -54,6 +54,7 @@ scripts/check_web.sh clippy -- -D warnings                    # the web build, t
 scripts/check_guide.sh                                        # the C, C++ and Python code of the guide
 scripts/build_angelscript_example.sh                          # the script host and its headless test
 scripts/build_plugin_example.sh                               # the example plugins static and dynamic, and their app
+scripts/check_templates.sh                                    # templates/app and templates/plugin, outside the workspace
 scripts/check_features.sh size                                # feature combinations, and the size limits
 ```
 
@@ -62,6 +63,7 @@ scripts/check_features.sh size                                # feature combinat
 | `rf-gen -- --check` | a spec change without new outputs, or an output edited by hand |
 | `rf-shadergen -- --check` | a change of the GLSL UI shaders without the generated HLSL, MSL and WGSL |
 | the workspace tests | they include the guide test (`cargo test --release -p renderfi --test guide`): the guide, the skills and the parity matrix |
+| `scripts/check_templates.sh` | the templates (own `Cargo.lock`, not in the workspace) no longer build or pass their tests after an API change. They are the start of users' own repositories: keep them working |
 | clippy with `-D warnings` | on Linux, and through the three check scripts for macOS, Windows and the web. The scripts need the Rust targets; `scripts/check_web.sh` skips with success when the target is not there |
 | `scripts/check_features.sh size` | a `cfg(feature)` that does not build alone, and a slim build over its size limit ([slim-builds.md](../../../docs/guide/slim-builds.md)) |
 

@@ -4916,6 +4916,8 @@ public:
 /// The document (like `document`): build and find nodes, run frames, input and actions, timers. `Context` in the bindings; the other context groups are its parts.
 class Context {
     RfContext ctx_ = nullptr;
+    bool owned_ = true;
+    Context(RfContext context, bool owned) : ctx_(context), owned_(owned) { bind_(); }
 
 public:
     explicit Context(uint32_t workerThreads = 0, bool defaultFonts = true) {
@@ -4928,11 +4930,14 @@ public:
         if (r < 0) throw Error(r, "rfCreateContext failed");
         bind_();
     }
-    ~Context() { if (ctx_) rfDestroyContext(ctx_); }
+    /// A context made elsewhere (the setup of rfCheckNativeWidgets, a plugin's entry, a host), with the
+    /// same methods. It is not destroyed with the object: `rf::Context ui = rf::Context::borrow(context);`
+    static Context borrow(RfContext context) { return Context(context, false); }
+    ~Context() { if (ctx_ && owned_) rfDestroyContext(ctx_); }
     Context(const Context&) = delete;
     Context& operator=(const Context&) = delete;
-    Context(Context&& o) noexcept : ctx_(std::exchange(o.ctx_, nullptr)) { bind_(); o.bind_(); }
-    Context& operator=(Context&& o) noexcept { std::swap(ctx_, o.ctx_); bind_(); o.bind_(); return *this; }
+    Context(Context&& o) noexcept : ctx_(std::exchange(o.ctx_, nullptr)), owned_(o.owned_) { bind_(); o.bind_(); }
+    Context& operator=(Context&& o) noexcept { std::swap(ctx_, o.ctx_); std::swap(owned_, o.owned_); bind_(); o.bind_(); return *this; }
     RfContext handle() const { return ctx_; }
     operator RfContext() const { return ctx_; }
     /// Intern a name (atoms identify types and properties).

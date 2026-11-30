@@ -35,12 +35,13 @@ use std::sync::Arc;
 pub(crate) const SHEET: &str = "preset:html";
 
 /// What browsers have built in, as far as it matters here: black text on
-/// white at 16 px, blue links. In a layer, so any rule of the app wins,
+/// white at 16 px, `line-height: normal` (the height from the font), blue
+/// links. In a layer, so any rule of the app wins,
 /// whatever its selector (`:root { font-size: 13px }` brings back the
 /// app's size).
 const STYLES: &str = "
 @layer preset-html {
-  :root { font-size: 16px; color: black; user-select: text }
+  :root { font-size: 16px; line-height: normal; color: black; user-select: text }
   head, title, meta { display: none }
   body { margin: 8px }
   p, ul, ol, dl, pre, figure, blockquote { margin: 1em 0 }
@@ -336,7 +337,8 @@ impl Ui {
     /// nodes of their own. A run of text and inline elements with text in
     /// it becomes one anonymous text node, so it flows in lines. In a run
     /// without text every element is a node of its own (a flex or grid
-    /// item, or a block), a span in an anonymous text of its own. In a
+    /// item, or a block), a span with words in an anonymous text of its
+    /// own (a span with only boxes in it is a node of its own). In a
     /// flex or grid container the anonymous text has no box: its pieces
     /// are items (frame.rs, CSS blockification). `flex`: the inline boxes
     /// (links, images, fields) are items of their own too (a button).
@@ -370,7 +372,10 @@ impl Ui {
             } else {
                 for &c in run.iter().filter(|&&c| !blank(c)) {
                     let NodeKind::Element { tag, .. } = &doc.nodes[c].kind else { continue };
-                    if self.type_of(tag).is_some_and(|t| self.is_span_type(t)) {
+                    // (a span with no text in it, only boxes, is a box: a
+                    // `position: absolute` one then places against its
+                    // parent, as on the web, and adds nothing to a line)
+                    if self.type_of(tag).is_some_and(|t| self.is_span_type(t)) && has_words(doc, c) {
                         out.extend(self.html_line(doc, &[c], errors, created));
                     } else {
                         out.extend(self.build_element(doc, c, errors, created));
@@ -574,4 +579,12 @@ impl Ui {
         }
     }
 
+}
+
+/// Is there text that shows (not only spaces) in markup node `i`?
+fn has_words(doc: &Document, i: usize) -> bool {
+    match &doc.nodes[i].kind {
+        NodeKind::Text(t) => !t.trim().is_empty(),
+        NodeKind::Element { .. } => doc.nodes[i].children.iter().any(|&c| has_words(doc, c)),
+    }
 }

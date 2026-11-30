@@ -1,0 +1,19 @@
+<!-- The page. The types it uses: setting-card (components.rfml), dial
+     (src/dial.rs) and the widgets of rf-widgets (button). -->
+<!-- region: page -->
+<box id="app" class="app">
+  <text class="heading">Sound</text>
+  <box class="cards">
+    <setting-card id="volume-card" title="Volume" hint="Arrows, wheel or drag" on-reset="volume.reset">
+      <dial id="volume" value="0.6" label="Volume" on-change="volume.change"/>
+    </setting-card>
+    <setting-card id="bass-card" title="Bass" hint="Over 80% is loud" on-reset="bass.reset">
+      <dial id="bass" class="big" value="0.3" label="Bass" on-change="bass.change"/>
+    </setting-card>
+    <setting-card title="Treble" hint="Not in this model">
+      <dial id="treble" value="0.5" label="Treble" disabled/>
+    </setting-card>
+  </box>
+  <button id="theme" class="theme" on-click="theme.toggle"><text>Light or dark</text></button>
+</box>
+<!-- endregion -->

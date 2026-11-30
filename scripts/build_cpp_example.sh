@@ -17,6 +17,14 @@ c++ -std=c++17 -Wall -Wextra -pedantic -O2 -Iinclude examples/cpp/scope.cpp \
 c++ -std=c++20 -Wall -Wextra -pedantic -O2 -Iinclude examples/cpp/board.cpp \
    target/release/librenderfi_c.a -lpthread -ldl -lm -o out/board_cpp
 ./out/board_cpp
+# a UI made in code, with no markup
+c++ -std=c++20 -Wall -Wextra -pedantic -O2 -Iinclude examples/cpp/code_only.cpp \
+   target/release/librenderfi_c.a -lpthread -ldl -lm -o out/code_only_cpp
+./out/code_only_cpp
+# a native widget that follows CSS, with the checklist of native widgets
+c++ -std=c++20 -Wall -Wextra -pedantic -O2 -Iinclude examples/cpp/dial.cpp \
+   target/release/librenderfi_c.a -lpthread -ldl -lm -o out/dial_cpp
+./out/dial_cpp
 # a window with widgets and the run loop (here headless and short; run
 # ./out/window_cpp to see the window)
 c++ -std=c++17 -Wall -Wextra -pedantic -O2 -Iinclude examples/cpp/window.cpp \

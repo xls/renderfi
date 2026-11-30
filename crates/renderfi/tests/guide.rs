@@ -7,6 +7,9 @@
 //! - every ```rust, ```c, ```cpp and ```python block starts with
 //!   `// from: path#name` (`# from:` in Python) and must equal that region of
 //!   the file (the lines between `region: name` and `endregion`);
+//! - an ```html block that starts with `<!-- from: path#name -->` and a ```css
+//!   block that starts with `/* from: path#name */` quote a markup or CSS file
+//!   the same way, and are checked by that file's own tests;
 //! - the examples behind those blocks run here (they render PNGs to out/guide);
 //!   the code of testing.md runs in rf-testkit's tests (tests/guide_testing.rs);
 //! - relative links in the guide point to files that exist.
@@ -120,12 +123,19 @@ mod guide_widgets;
 #[allow(dead_code, unused)]
 #[path = "../examples/guide_view3d.rs"]
 mod guide_view3d;
+#[allow(dead_code, unused)]
+#[path = "../examples/guide_code_only.rs"]
+mod guide_code_only;
 
 // ---- the examples run ----------------------------------------------------------
 
 #[test]
 fn example_hello() {
     guide_hello::main();
+}
+#[test]
+fn example_code_only() {
+    guide_code_only::main();
 }
 #[test]
 fn example_api() {
@@ -508,6 +518,12 @@ fn css_problems(css: &str, known: &mut HashMap<String, String>) -> Vec<String> {
 }
 
 fn check_block(file: &str, b: &Block, next_text: Option<&Block>, vars: &mut HashMap<String, String>, fixes: &mut Vec<(usize, usize, String)>) {
+    // a block that quotes a file (`<!-- from: path#name -->`, `/* from: path#name */`)
+    // must equal it; the file is checked where it is used (its own tests)
+    if from_spec(b.body.lines().next().unwrap_or("")).is_some() {
+        fixes.extend(from_fix(&format!("{file}:{}", b.open + 1), b));
+        return;
+    }
     let bad = b.flag == "bad";
     let problems = match b.lang.as_str() {
         "html" => markup_problems(&b.body, !bad),
@@ -558,7 +574,7 @@ fn region(path: &str, name: &str) -> String {
     let text = std::fs::read_to_string(repo().join(path)).unwrap_or_else(|e| panic!("{path}: {e}"));
     let marker = format!("region: {name}");
     let mut lines = text.lines();
-    lines.find(|l| l.trim_start().starts_with(['/', '#']) && l.trim_end().trim_end_matches("*/").trim_end().ends_with(&marker)).unwrap_or_else(|| panic!("{path} has no `{marker}`"));
+    lines.find(|l| l.trim_start().starts_with(['/', '#', '<']) && l.trim_end().trim_end_matches("*/").trim_end_matches("-->").trim_end().ends_with(&marker)).unwrap_or_else(|| panic!("{path} has no `{marker}`"));
     let body: Vec<&str> = lines.take_while(|l| !l.contains("endregion")).collect();
     body.join("\n").trim_end().to_string()
 }
@@ -578,11 +594,21 @@ fn apply_fixes(file: &Path, text: &str, mut fixes: Vec<(usize, usize, String)>) 
     std::fs::write(file, out).unwrap();
 }
 
+/// The `path#name` of a first line that quotes a file: `// from: `, `# from: `
+/// (Python), `<!-- from: ... -->` (markup) or `/* from: ... */` (CSS).
+fn from_spec(first: &str) -> Option<&str> {
+    first
+        .strip_prefix("// from: ")
+        .or_else(|| first.strip_prefix("# from: "))
+        .or_else(|| first.strip_prefix("<!-- from: ").map(|r| r.trim_end().trim_end_matches("-->")))
+        .or_else(|| first.strip_prefix("/* from: ").map(|r| r.trim_end().trim_end_matches("*/")))
+}
+
 /// A code block must equal the region its first line names (`// from: path#name`).
 /// In sync mode an old block gives the lines to write in its place.
 fn from_fix(at: &str, b: &Block) -> Option<(usize, usize, String)> {
     let first = b.body.lines().next().unwrap_or("");
-    let spec = first.strip_prefix("// from: ").or_else(|| first.strip_prefix("# from: ")).unwrap_or_else(|| panic!("{at}: a code block starts with `// from: path#name` (`# from:` in Python)"));
+    let spec = from_spec(first).unwrap_or_else(|| panic!("{at}: a code block starts with `// from: path#name` (`# from:` in Python)"));
     let (path, name) = spec.trim().split_once('#').unwrap_or_else(|| panic!("{at}: `from:` needs path#name"));
     let want = format!("{first}\n{}", region(path, name));
     if b.body == want {
@@ -753,7 +779,7 @@ fn agent_pages() -> Vec<(String, String)> {
 
 /// The folders whose paths the pages may name. A word that starts with one of
 /// them is a path of the repository and must exist.
-const ROOTS: [&str; 14] = ["scripts/", "examples/", "crates/", "apps/", "docs/", "spec/", "tools/", "bench/", "web/", "bindings/", "include/", "shaders/", "assets/", ".claude/"];
+const ROOTS: [&str; 15] = ["scripts/", "examples/", "crates/", "apps/", "docs/", "spec/", "tools/", "bench/", "web/", "bindings/", "include/", "shaders/", "assets/", ".claude/", "templates/"];
 
 /// The path of the repository that a word names, if it names one: without
 /// quotes and punctuation around it, without `#region` and `:line`, with `/`.

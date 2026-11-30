@@ -1,0 +1,14 @@
+# The functions of the tags plugin (src/lib.rs), in the syntax of
+# spec/renderfi.rfspec. rf-gen writes src/functions.rs (the calls with
+# values and the registration, for script hosts) and tags.h (for C and C++
+# apps) from it. In renderfi: `cargo run -p rf-gen`. In your own
+# repository: `cargo run -p rf-gen -- --plugin tags.rfspec --rust src/functions.rs`
+# from a clone of renderfi, with the paths of your files.
+
+api tags 0.1.0
+
+fn rfTagsSetCount -> RfResult thread=owner "Show a count on a tag-chip node: its text becomes the number."
+  in RfContext context ""
+  in RfNode node ""
+  in uint32_t count ""
+end

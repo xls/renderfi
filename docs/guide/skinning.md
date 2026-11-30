@@ -364,6 +364,8 @@ Things to know:
 
 ## A native widget of your own
 
+Step by step: [How to make a CSS-aware native widget](howto-css-aware-native-widget.md).
+
 A [native widget](native-widgets.md) follows the skin when it reads its look from CSS variables. `rf_widgets::skin::Kept` keeps the parsed values and reads them again only when the variables at the node changed (`WidgetCx::vars_changed`): a paint then costs no style lookups.
 
 ```rust

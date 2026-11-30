@@ -53,6 +53,29 @@ impl CssEnv {
     }
 }
 
+/// The sizes of the units that come from the font, in em: `ch` (the
+/// advance of "0"), `ex` (the x-height), `cap` (the height of the
+/// capitals) and `ic` (the advance of the ideograph "水").
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct FontUnits {
+    pub ch: f32,
+    pub ex: f32,
+    pub cap: f32,
+    pub ic: f32,
+}
+
+impl FontUnits {
+    /// What CSS says to use when the font does not say: `ch` and `ex` half
+    /// an em, `cap` 0.7 em, `ic` one em.
+    pub const GUESS: FontUnits = FontUnits { ch: 0.5, ex: 0.5, cap: 0.7, ic: 1.0 };
+}
+
+impl Default for FontUnits {
+    fn default() -> Self {
+        Self::GUESS
+    }
+}
+
 /// What relative units are measured against when a style is computed.
 #[derive(Clone, Debug)]
 pub struct LenEnv {
@@ -78,6 +101,9 @@ pub struct LenEnv {
     pub rlh: f32,
     /// What `env()` reads.
     pub css_env: CssEnv,
+    /// The sizes of `ch`, `ex`, `cap` and `ic` in the node's font
+    /// ([`FontUnits::GUESS`] until the caller measured the font).
+    pub font: FontUnits,
 }
 
 impl LenEnv {
@@ -85,6 +111,9 @@ impl LenEnv {
     pub const REM: u8 = 2;
     pub const CONTAINER: u8 = 4;
     pub const SCHEME: u8 = 8;
+    /// A unit of the font was used (`ch`, `ex`, `cap`, `ic`): the caller
+    /// measures the node's font and computes the style again with it.
+    pub const FONT: u8 = 0x10;
     /// `env()` was used.
     pub const ENV: u8 = 0x40;
     /// `rlh` was used.
@@ -95,23 +124,31 @@ impl LenEnv {
     const LINE: f32 = 1.25;
 
     pub fn new(em: f32, rem: f32, viewport: (f32, f32)) -> LenEnv {
-        LenEnv { em, rem, viewport, container: viewport, used: Cell::new(0), dark: false, lh: em * Self::LINE, rlh: rem * Self::LINE, css_env: CssEnv::default() }
+        LenEnv { em, rem, viewport, container: viewport, used: Cell::new(0), dark: false, lh: em * Self::LINE, rlh: rem * Self::LINE, css_env: CssEnv::default(), font: FontUnits::GUESS }
     }
 
     fn note(&self, bit: u8) {
         self.used.set(self.used.get() | bit);
     }
 
-    /// One `unit` in px. `ch` and `ex` are half an em, `cap` is 0.7 em and
-    /// `ic` one em (what CSS says to use when the font is not measured).
+    /// One `unit` in px. `ch`, `ex`, `cap` and `ic` come from
+    /// [`LenEnv::font`].
     /// Percent and auto have no px size.
     fn px_per(&self, unit: LengthUnit) -> f32 {
         let (w, h) = self.viewport;
         match unit {
             LengthUnit::Px => 1.0,
-            LengthUnit::Em | LengthUnit::Ic => self.em,
-            LengthUnit::Ch | LengthUnit::Ex => self.em * 0.5,
-            LengthUnit::Cap => self.em * 0.7,
+            LengthUnit::Em => self.em,
+            LengthUnit::Ch | LengthUnit::Ex | LengthUnit::Cap | LengthUnit::Ic => {
+                self.note(Self::FONT);
+                self.em
+                    * match unit {
+                        LengthUnit::Ch => self.font.ch,
+                        LengthUnit::Ex => self.font.ex,
+                        LengthUnit::Cap => self.font.cap,
+                        _ => self.font.ic,
+                    }
+            }
             LengthUnit::Lh => self.lh,
             LengthUnit::Rlh => {
                 self.note(Self::RLH);
