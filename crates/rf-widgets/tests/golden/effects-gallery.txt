@@ -29,47 +29,47 @@ box #root [0 0 1100x800]
           text [795.2 132.25 229.6x20] text="The text fades out too"
         box .spot [855 203.5 110x102.5]
   box .row [16 331 1068x266]
-    box .cell [16 331 307.0588x266]
-      text .name [29 344 281.0588x17] text="3D card flip (click)"
-      box .stage [29 369 281.0588x215]
-        box .scene [94.5294 421.5 150x110]
-          box #card .card [94.5294 421.5 150x110] on-click="flip"
-            box .face .front [94.5294 421.5 150x110]
-              text [148.04503 466.5 42.96875x20] text="Front"
-            box .face .back [94.5294 421.5 150x110]
-              text [150.32628 466.5 38.40625x20] text="Back"
-    box .cell [335.0588 331 429.88232x266] flex-grow=1.4
-      text .name [348.0588 344 403.88232x17] text="Coverflow carousel"
-      box .stage [348.0588 369 403.88232x215]
-        carousel #flow [348.05878 401.5 403.88235x150] index=2
-          box .slide [429.05878 401.5 242x150] background-color=#00000000 background-gradient-to=none background-image="linear-gradient(135deg, #c0392b, #e67e22)" background-position="0 0" background-repeat="repeat" background-size="auto" label="Slide 1 of 5" role=group
-            text [531.715 465 36.6875x23] text="One"
-          box .slide [429.05878 401.5 242x150] background-color=#00000000 background-gradient-to=none background-image="linear-gradient(135deg, #2980b9, #6dd5fa)" background-position="0 0" background-repeat="repeat" background-size="auto" label="Slide 2 of 5" role=group
-            text [531.715 465 36.6875x23] text="Two"
-          box .slide [429.05878 401.5 242x150] background-color=#00000000 background-gradient-to=none background-image="linear-gradient(135deg, #27ae60, #a8e063)" background-position="0 0" background-repeat="repeat" background-size="auto" label="Slide 3 of 5" role=group
-            text [524.42596 465 51.265625x23] text="Three"
-          box .slide [429.05878 401.5 242x150] background-color=#00000000 background-gradient-to=none background-image="linear-gradient(135deg, #8e44ad, #c471ed)" background-position="0 0" background-repeat="repeat" background-size="auto" label="Slide 4 of 5" role=group
-            text [529.61346 465 40.890625x23] text="Four"
-          box .slide [429.05878 401.5 242x150] background-color=#00000000 background-gradient-to=none background-image="linear-gradient(135deg, #d35400, #f6d365)" background-position="0 0" background-repeat="repeat" background-size="auto" label="Slide 5 of 5" role=group
-            text [531.91034 465 36.296875x23] text="Five"
-          carousel-arrow .prev [356.05878 468.5 16x16] part="arrow prev"
-            svg [356.05878 468.5 16x16] part="icon" src="rf-left"
-          carousel-arrow .next [727.94116 468.5 16x16] part="arrow next"
-            svg [727.94116 468.5 16x16] part="icon" src="rf-right"
-          carousel-dots [550.0588 543.5 0x0] part="dots"
-            carousel-dot [550.0588 543.5 0x0] part="dot"
-            carousel-dot [550.0588 543.5 0x0] part="dot"
-            carousel-dot .selected [550.0588 543.5 0x0] part="dot"
-            carousel-dot [550.0588 543.5 0x0] part="dot"
-            carousel-dot [550.0588 543.5 0x0] part="dot"
-          carousel-blob .tail [518.0588 539.5 8x8] part="blob tail"
-          carousel-blob .bridge [518.0588 539.5 8x8] part="blob bridge"
-          carousel-blob .head [518.0588 539.5 8x8] part="blob head"
-    box .cell [776.94116 331 307.0588x266]
-      text .name [789.94116 344 281.0588x17] text="Morphing (click)"
-      box .stage .stripes [789.94116 369 281.0588x215]
-        box #morph .morph [904.4706 450.5 52x52] on-click="morph"
-          text #morph-label [921.7987 468 17.34375x17] text="Go"
+    box .cell [16 331 310.11765x266]
+      text .name [29 344 284.11765x17] text="3D card flip (click)"
+      box .stage [29 369 284.11765x215]
+        box .scene [96.05882 421.5 150x110]
+          box #card .card [96.05882 421.5 150x110] on-click="flip"
+            box .face .front [96.05882 421.5 150x110]
+              text [149.57445 466.5 42.96875x20] text="Front"
+            box .face .back [96.05882 421.5 150x110]
+              text [151.8557 466.5 38.40625x20] text="Back"
+    box .cell [338.11765 331 423.7647x266] flex-grow=1.4
+      text .name [351.11765 344 397.7647x17] text="Coverflow carousel"
+      box .stage [351.11765 369 397.7647x215]
+        carousel #flow [351.1176 401.5 397.76474x150] index=2
+          box .slide [430.1176 401.5 239x150] background-color=#00000000 background-gradient-to=none background-image="linear-gradient(135deg, #c0392b, #e67e22)" background-position="0 0" background-repeat="repeat" background-size="auto" label="Slide 1 of 5" role=group
+            text [531.27386 465 36.6875x23] text="One"
+          box .slide [430.1176 401.5 239x150] background-color=#00000000 background-gradient-to=none background-image="linear-gradient(135deg, #2980b9, #6dd5fa)" background-position="0 0" background-repeat="repeat" background-size="auto" label="Slide 2 of 5" role=group
+            text [531.27386 465 36.6875x23] text="Two"
+          box .slide [430.1176 401.5 239x150] background-color=#00000000 background-gradient-to=none background-image="linear-gradient(135deg, #27ae60, #a8e063)" background-position="0 0" background-repeat="repeat" background-size="auto" label="Slide 3 of 5" role=group
+            text [523.9848 465 51.265625x23] text="Three"
+          box .slide [430.1176 401.5 239x150] background-color=#00000000 background-gradient-to=none background-image="linear-gradient(135deg, #8e44ad, #c471ed)" background-position="0 0" background-repeat="repeat" background-size="auto" label="Slide 4 of 5" role=group
+            text [529.1723 465 40.890625x23] text="Four"
+          box .slide [430.1176 401.5 239x150] background-color=#00000000 background-gradient-to=none background-image="linear-gradient(135deg, #d35400, #f6d365)" background-position="0 0" background-repeat="repeat" background-size="auto" label="Slide 5 of 5" role=group
+            text [531.4692 465 36.296875x23] text="Five"
+          carousel-arrow .prev [359.1176 468.5 16x16] part="arrow prev"
+            svg [359.1176 468.5 16x16] part="icon" src="rf-left"
+          carousel-arrow .next [724.8823 468.5 16x16] part="arrow next"
+            svg [724.8823 468.5 16x16] part="icon" src="rf-right"
+          carousel-dots [550.1176 543.5 0x0] part="dots"
+            carousel-dot [550.1176 543.5 0x0] part="dot"
+            carousel-dot [550.1176 543.5 0x0] part="dot"
+            carousel-dot .selected [550.1176 543.5 0x0] part="dot"
+            carousel-dot [550.1176 543.5 0x0] part="dot"
+            carousel-dot [550.1176 543.5 0x0] part="dot"
+          carousel-blob .tail [518.1176 539.5 8x8] part="blob tail"
+          carousel-blob .bridge [518.1176 539.5 8x8] part="blob bridge"
+          carousel-blob .head [518.1176 539.5 8x8] part="blob head"
+    box .cell [773.8823 331 310.11765x266]
+      text .name [786.8823 344 284.11765x17] text="Morphing (click)"
+      box .stage .stripes [786.8823 369 284.11765x215]
+        box #morph .morph [902.94116 450.5 52x52] on-click="morph"
+          text #morph-label [920.2693 468 17.34375x17] text="Go"
   box .cell [16 609 1068x175] flex-basis=auto flex-grow=0 flex-shrink=0
     text .name [29 622 1042x17] text="Styled boxes"
     box .boxes [29 647 1042x124]

@@ -156,18 +156,18 @@ box #root .dark [0 0 1360x860]
               segment [309.625 164 70.40625x20] focusable=false value="cols"
                 text [319.625 166.5 50.40625x15] text="Columns"
           box .row [211 193 354.66666x22]
-            select #select .fill [211 193 173.33333x22] value="solid"
-              select-text [220 196.5 145.33333x15] part="text" text="Solid"
-              svg .select-arrow [369.3333 199 10x10] part="arrow" src="rf-down"
+            select #select .fill [211 193 178.33333x22] value="solid"
+              select-text [220 196.5 150.33333x15] part="text" text="Solid"
+              svg .select-arrow [374.3333 199 10x10] part="arrow" src="rf-down"
               option [211 193 0x0] text="Wireframe" value="wire"
               option [211 193 0x0] text="Solid" value="solid"
               option [211 193 0x0] text="Rendered" value="rendered"
-            combo-box #combo .fill [392.3333 193 173.33333x22] value="Noto Sans"
-              combo-input [393.3333 196.5 151.33333x15] part="input" text="Noto Sans"
+            combo-box #combo .fill [397.3333 193 168.33333x22] value="Noto Sans"
+              combo-input [398.3333 196.5 146.33333x15] part="input" text="Noto Sans"
               combo-arrow [544.6666 195 18x18] part="arrow" src="rf-down"
-              option [392.3333 193 0x0] text="Noto Sans"
-              option [392.3333 193 0x0] text="Noto Serif"
-              option [392.3333 193 0x0] text="Fira Code"
+              option [397.3333 193 0x0] text="Noto Sans"
+              option [397.3333 193 0x0] text="Noto Serif"
+              option [397.3333 193 0x0] text="Fira Code"
         box .card [586.6666 44 376.66666x210]
           text .caption [597.6666 55 354.66666x14] text="Fields"
           box .form [597.6666 77 354.66666x152]
@@ -384,28 +384,28 @@ box #root .dark [0 0 1360x860]
               prop-title [236 553.5 43.203125x15] part="title" text="Render"
             prop-body .closed [217 577 216x0]
               prop-row [225 577 202x22]
-        box .card .flush [460 264 440x586]
-          text .caption [461 265 438x26] text="Data grid"
-          data-grid #grid .tall [461 291 438x558] footer=true frozen-columns=1
-        box .col [910 264 440x586] flex-basis=0px flex-grow=1 gap=10 min-width=0px
-          box .card .flush [910 264 440x278] flex-basis=150px
-            text .caption [911 265 438x26] text="Code editor"
-            code-editor #code .tall [911 291 438x250] language="rust"
-          box .card .flush [910 552 440x298] flex-basis=170px
-            dock #dock .tall [911 553 438x296]
-              dock-split [911 553 438x296] axis=row flex-direction=row
-                dock-area [911 553 324x296] active=0
-                  dock-tabs [911 553 324x22] part="tabs"
-                    dock-tab .active [912 554 56x20] part="tab"
-                      text [922 556.5 36x15] text="Scene"
-                    dock-tab [968 554 56x20] part="tab"
-                      text [978 556.5 36x15] text="Notes"
-                    box [1024 554 194x20] flex-grow=1
+        box .card .flush [460 264 441x586]
+          text .caption [461 265 439x26] text="Data grid"
+          data-grid #grid .tall [461 291 439x558] footer=true frozen-columns=1
+        box .col [911 264 439x586] flex-basis=0px flex-grow=1 gap=10 min-width=0px
+          box .card .flush [911 264 439x278] flex-basis=150px
+            text .caption [912 265 437x26] text="Code editor"
+            code-editor #code .tall [912 291 437x250] language="rust"
+          box .card .flush [911 552 439x298] flex-basis=170px
+            dock #dock .tall [912 553 437x296]
+              dock-split [912 553 437x296] axis=row flex-direction=row
+                dock-area [912 553 323x296] active=0
+                  dock-tabs [912 553 323x22] part="tabs"
+                    dock-tab .active [913 554 56x20] part="tab"
+                      text [923 556.5 36x15] text="Scene"
+                    dock-tab [969 554 56x20] part="tab"
+                      text [979 556.5 36x15] text="Notes"
+                    box [1025 554 193x20] flex-grow=1
                     dock-max [1218 559 10x10] part="max"
-                  dock-panel #scene-panel [911 575 324x274] title="Scene"
-                    text [911 575 324x31] padding=8 8 8 8 text="The first tab of a dock area."
-                  dock-panel #notes-panel [911 553 0x0] display=none title="Notes"
-                    text [911 553 0x0] padding=8 8 8 8 text="A second tab."
+                  dock-panel #scene-panel [912 575 323x274] title="Scene"
+                    text [912 575 323x31] padding=8 8 8 8 text="The first tab of a dock area."
+                  dock-panel #notes-panel [912 553 0x0] display=none title="Notes"
+                    text [912 553 0x0] padding=8 8 8 8 text="A second tab."
                 dock-handle [1235 553 4x296]
                 dock-area [1239 553 110x296] active=0 flex-basis=110px flex-grow=0
                   dock-tabs [1239 553 110x22] part="tabs"

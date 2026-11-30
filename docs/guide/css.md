@@ -1980,7 +1980,7 @@ The logical properties name a side by the text, not by the screen. Inline is the
 | `border-inline-start-width`, `border-inline-start-style`, `border-inline-start-color`, `border-inline-end-width`, `border-inline-end-style`, `border-inline-end-color`, `border-block-start-width`, `border-block-start-style`, `border-block-start-color`, `border-block-end-width`, `border-block-end-style`, `border-block-end-color` | `border-left-width` and the other longhands of one side |
 | `border-start-start-radius`, `border-start-end-radius`, `border-end-start-radius`, `border-end-end-radius` | `border-top-left-radius`, `border-top-right-radius`, `border-bottom-left-radius`, `border-bottom-right-radius` |
 
-A logical value wins over the physical value of its side, wherever the two are declared (CSS lets the later one win). `margin-inline: auto` centers a block.
+A logical value and the physical value of its side follow the cascade, as in CSS: the more specific one wins, and of two equal ones the later one (`.band { padding-block: 24px } .first { padding-top: 0 }` gives `.band.first` no top padding). Which side a logical value sets is known once `direction` and `writing-mode` are. Of the values set on a node from code (`Ui::set`), which have no order, the logical one wins. `margin-inline: auto` centers a block.
 
 ```css
 .row { flex-direction: row; gap: 8 }                  /* right to left under direction: rtl */

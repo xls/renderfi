@@ -1131,11 +1131,16 @@ impl<'t, T: LayoutTree> Ctx<'t, T> {
         hidden: Vec<T::NodeId>,
         size: Size<f32>,
         bx: &Bx,
-        flex: Option<&Style>,
+        parent: StaticIn<'_>,
     ) -> Size<f32> {
         for c in abs {
-            let align = flex.map_or((0.0, 0.0), |f| static_align(f, self.tree.st(c)));
-            self.absolute(c, size, bx, align, &mut ext);
+            let cs = self.tree.st(c);
+            let (align, area) = match parent {
+                StaticIn::Content => ((0.0, 0.0), StaticArea::Content),
+                StaticIn::Flex(f) => (static_align(f, cs), StaticArea::Content),
+                StaticIn::Grid(g) => (grid_static_align(g, cs), StaticArea::Padding),
+            };
+            self.absolute(c, size, bx, align, area, &mut ext);
         }
         let mut contents = Vec::new();
         for c in hidden {
@@ -1819,7 +1824,9 @@ impl<'t, T: LayoutTree> Ctx<'t, T> {
             }
             match resolve(it.flex_basis, main(row, pct)) {
                 Some(b) => {
-                    it.basis = (b + it.basis_add).max(0.0);
+                    // (a border-box size is never below the padding and
+                    // border: `flex: 1` grows from them, CSS box-sizing)
+                    it.basis = (b + it.basis_add).max(it.pb_m);
                     it.basis_explicit = true;
                 }
                 None => {
@@ -2109,14 +2116,15 @@ impl<'t, T: LayoutTree> Ctx<'t, T> {
             let margin_end = if row { (it.me, it.ce) } else { (it.ce, it.me) };
             self.place(it.node, x, y, out, margin_end, &mut ext);
         }
-        let content = self.finish(ext, abs, hidden, size, bx, Some(style));
+        let content = self.finish(ext, abs, hidden, size, bx, StaticIn::Flex(style));
         Output { size, content, baseline: if inp.baseline { baseline } else { 0.0 }, ..Output::ZERO }
     }
 
     /// Lay out an absolutely positioned child against the parent's padding box.
-    /// `align`: where the static position is in the content box on each
-    /// axis, 0 (start) to 1 (end) (see [`static_align`]).
-    fn absolute(&mut self, c: T::NodeId, psize: Size<f32>, pbx: &Bx, align: (f32, f32), ext: &mut Extent) {
+    /// `align`: where the static position is in `area` (the parent's
+    /// content box, or its padding box in a grid) on each axis, 0 (start)
+    /// to 1 (end) (see [`static_align`] and [`grid_static_align`]).
+    fn absolute(&mut self, c: T::NodeId, psize: Size<f32>, pbx: &Bx, align: (f32, f32), area: StaticArea, ext: &mut Extent) {
         let cs = self.tree.st(c);
         // a fixed child: against the root's space, as a box with no edges
         let fixed = cs.position == Position::Fixed;
@@ -2181,26 +2189,33 @@ impl<'t, T: LayoutTree> Ctx<'t, T> {
         let (w, h) = (w.unwrap_or(0.0), h.unwrap_or(0.0));
         // Unset insets on both sides: the static position, in the parent's
         // content box: its start, or where a flex parent would put the
-        // child as its only item (`align`).
+        // child as its only item (`align`); in a grid, where it would put
+        // it as the only item of an area that is its padding box.
         // (right to left: `right` wins over `left`, and the static
         // position is the right edge of the content box)
         // (a fixed node: that static position is in its parent's box, from
         // the parent's corner; the frame adds the parent's place on that axis)
         let rtl = cs.rtl;
         let free = |content: f32, outer: f32| content - outer;
-        let content_w = own_size.width - own_bx.pb.width;
-        let content_h = own_size.height - own_bx.pb.height;
+        // (the area's edges: start and end on each axis, from the parent's corner)
+        let ob = &own_bx.bor;
+        let (pad_l, pad_r, pad_t, pad_b) = match area {
+            StaticArea::Content => (own_bx.pad.left, own_bx.pad.right, own_bx.pad.top, own_bx.pad.bottom),
+            StaticArea::Padding => (0.0, 0.0, 0.0, 0.0),
+        };
+        let (area_l, area_r) = (ob.left + pad_l, own_size.width - ob.right - pad_r);
+        let (area_t, area_b) = (ob.top + pad_t, own_size.height - ob.bottom - pad_b);
         let x = match (l, r) {
             (Some(l), None) => pbor.left + l + ml,
             (Some(l), Some(_)) if !rtl => pbor.left + l + ml,
             (_, Some(r)) => psize.width - pbor.right - r - mr - w,
-            (None, None) if rtl => own_size.width - own_bx.bor.right - own_bx.pad.right - mr - w - align.0 * free(content_w, w + ml + mr),
-            (None, None) => own_bx.left() + ml + align.0 * free(content_w, w + ml + mr),
+            (None, None) if rtl => area_r - mr - w - align.0 * free(area_r - area_l, w + ml + mr),
+            (None, None) => area_l + ml + align.0 * free(area_r - area_l, w + ml + mr),
         };
         let y = match (t, b) {
             (Some(t), _) => pbor.top + t + mt,
             (None, Some(b)) => psize.height - pbor.bottom - b - mb - h,
-            (None, None) => own_bx.top() + mt + align.1 * free(content_h, h + mt + mb),
+            (None, None) => area_t + mt + align.1 * free(area_b - area_t, h + mt + mb),
         };
         let known = Size { width: Some(w), height: Some(h) };
         let avail = Size { width: Definite(w), height: Definite(h) };
@@ -2214,6 +2229,39 @@ impl<'t, T: LayoutTree> Ctx<'t, T> {
             self.place(c, x, y, out, (mr, mb), ext);
         }
     }
+}
+
+/// The parent of an absolutely positioned child, for its static position.
+#[derive(Clone, Copy)]
+enum StaticIn<'a> {
+    /// At the start of the content box (a block, a multi-column box).
+    Content,
+    /// A flex container (see [`static_align`]).
+    Flex(&'a Style),
+    /// A grid container (see [`grid_static_align`]).
+    Grid(&'a Style),
+}
+
+/// The box a static position is aligned in.
+#[derive(Clone, Copy)]
+enum StaticArea {
+    Content,
+    Padding,
+}
+
+/// Where a grid container puts an absolutely positioned child with no
+/// insets (its static position, CSS Grid 9.4): as if it were the only
+/// item of a grid area whose edges are the padding edges of the grid, by
+/// `justify-self` (or the grid's `justify-items`) and `align-self` (or
+/// `align-items`). `stretch` and `baseline` are the start. Values as in
+/// [`static_align`].
+fn grid_static_align(parent: &Style, child: &Style) -> (f32, f32) {
+    let f = |a: AlignItems| match a {
+        AlignItems::FlexEnd => 1.0,
+        AlignItems::Center => 0.5,
+        _ => 0.0,
+    };
+    (f(self_align(child.justify_self, parent.grid().justify_items)), f(self_align(child.align_self, parent.align_items)))
 }
 
 /// Where a flex container puts an absolutely positioned child with no

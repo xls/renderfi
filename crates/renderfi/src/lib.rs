@@ -667,7 +667,8 @@ impl Ui {
     pub(crate) fn apply_style(&mut self, node: NodeId, decls: &str, html_tag: Option<&str>) -> Result<(), Error> {
         // (the common case: plain values, set on the node)
         let wide = html_tag.is_some() && has_wide_keyword(decls);
-        if !decls.contains("--") && !decls.contains('!') && !has_cascade_keyword(decls) && !has_node_function(decls) && !wide {
+        let ordered = physical_after_logical(decls);
+        if !decls.contains("--") && !decls.contains('!') && !has_cascade_keyword(decls) && !has_node_function(decls) && !wide && !ordered {
             match plan_style(&NodeDecls { ctx: &self.ctx, node }, decls) {
                 Ok(plan) => return self.drop_own_decls(node, plan),
                 Err(e) if html_tag.is_none() => return Err(e.error),
@@ -701,7 +702,10 @@ impl Ui {
             // (attr(), sibling-index(), if() and var() are worked out for
             // the node when it is styled, as in a sheet)
             let later = (has_node_function(v) || rf_markup::has_var(v)) && (frame::is_css_property(&self.ctx, k) || is_shorthand(k, v));
-            if k.starts_with("--") || important || keyword || later {
+            // (a physical value after a logical one: the box's values keep
+            // their order in the cascade, see `physical_after_logical`)
+            let ordered = ordered && rf_markup::is_box(&k.to_ascii_lowercase());
+            if k.starts_with("--") || important || keyword || later || ordered {
                 // (the names of custom properties keep their case)
                 let k = if k.starts_with("--") { k.to_string() } else { k.to_ascii_lowercase() };
                 own.push((k, v.to_string(), important));
@@ -2262,6 +2266,29 @@ fn is_shorthand(k: &str, v: &str) -> bool {
 fn has_wide_keyword(decls: &str) -> bool {
     let b = decls.as_bytes();
     [&b"initial"[..], b"unset", b"revert"].iter().any(|k| b.windows(k.len()).any(|w| w.eq_ignore_ascii_case(k)))
+}
+
+/// `decls` sets a physical property of the box (`padding-top`, `width`)
+/// after a logical one (`padding-block`, `inline-size`). The two may set
+/// the same side, and then the later one wins (CSS Logical 1). Values set
+/// on the node have no order (of them, the logical one wins), so such a
+/// style puts the values of the box through the cascade, which keeps it.
+fn physical_after_logical(decls: &str) -> bool {
+    // (a quick look first: nearly no style has a logical property)
+    if !["-block", "-inline", "block-size", "inline-size", "border-start-", "border-end-"].iter().any(|n| decls.contains(n)) {
+        return false;
+    }
+    let mut logical = false;
+    for decl in rf_core::effects::split_top(decls, ';') {
+        let Some((k, _)) = decl.split_once(':') else { continue };
+        let k = k.trim().to_ascii_lowercase();
+        if rf_markup::is_logical_box(&k) {
+            logical = true;
+        } else if logical && rf_markup::is_box(&k) {
+            return true;
+        }
+    }
+    false
 }
 
 fn has_cascade_keyword(decls: &str) -> bool {

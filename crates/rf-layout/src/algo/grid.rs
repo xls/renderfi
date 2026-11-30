@@ -36,7 +36,8 @@
 //! - Item margins in percent resolve against the grid's content width (like
 //!   flex), not against the grid area.
 //! - An absolutely positioned child is placed against the grid's padding box,
-//!   ignoring its grid placement.
+//!   ignoring its grid placement. With no insets on an axis it sits where
+//!   `justify-self` / `align-self` put it in that padding box (CSS Grid 9.4).
 
 use super::*;
 use crate::{GridAutoFlow, GridLine, GridPlacement, TrackSize};
@@ -942,7 +943,7 @@ impl<'t, T: LayoutTree> Ctx<'t, T> {
         // The tracks themselves count as content too (for scrolling).
         let end = |tracks: &[Track]| tracks.last().map_or(0.0, |t| t.pos + t.base);
         ext.add(left, top, Size { width: end(&g.tracks[0]), height: end(&g.tracks[1]) }, 0.0, 0.0);
-        let content = self.finish(ext, abs, hidden, size, bx, None);
+        let content = self.finish(ext, abs, hidden, size, bx, StaticIn::Grid(style));
         Output { size, content, ..Output::ZERO }
     }
 

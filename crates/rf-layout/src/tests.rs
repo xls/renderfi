@@ -338,6 +338,72 @@ fn basis_zero_grow_respects_auto_min_content() {
     assert_rect(&t, b, 200.0, 0.0, 100.0, 32.0);
 }
 
+/// A flex item with left and right padding `p` and border `b`, `flex: 1 1 0`.
+fn padded(p: f32, b: f32) -> Style {
+    let (z, zp) = (Edges::all(0.0), Edges::all(Px(0.0)));
+    Style {
+        flex_grow: 1.0,
+        flex_basis: Px(0.0),
+        padding: Edges { left: Px(p), right: Px(p), ..zp },
+        border: Edges { left: b, right: b, ..z },
+        ..s()
+    }
+}
+
+#[test]
+fn basis_zero_never_goes_below_padding_and_border() {
+    // CSS (Flexbox 9.2 step 3 and box-sizing): a border-box size is never
+    // below the padding and border, so the flex base size of `flex: 1`
+    // is 40 and 46 and the free space 380 - 86 = 294 goes on top, 147
+    // each. Chromium: 187 and 193 (litty's probe flex1-padding-floor).
+    let mut t = Tree::default();
+    let a = t.leaf(padded(20.0, 0.0));
+    let b = t.leaf(padded(23.0, 0.0));
+    let root = t.node(sized(380.0, 20.0), &[a, b]);
+    t.run(root, W, W);
+    assert_rect(&t, a, 0.0, 0.0, 187.0, 20.0);
+    assert_rect(&t, b, 187.0, 0.0, 193.0, 20.0);
+
+    // with a border: 16 + 1 = 34 and 40 in 376 (litty /goodies
+    // .gb-window-foot). Chromium: 185 and 191.
+    let mut t = Tree::default();
+    let a = t.leaf(padded(16.0, 1.0));
+    let b = t.leaf(padded(20.0, 0.0));
+    let root = t.node(sized(376.0, 40.0), &[a, b]);
+    t.run(root, W, W);
+    assert_rect(&t, a, 0.0, 0.0, 185.0, 40.0);
+    assert_rect(&t, b, 185.0, 0.0, 191.0, 40.0);
+
+    // content-box: basis 0 is the content size, the padding comes on top:
+    // the same 187 and 193
+    let mut t = Tree::default();
+    let a = t.leaf(Style { content_box: true, ..padded(20.0, 0.0) });
+    let b = t.leaf(Style { content_box: true, ..padded(23.0, 0.0) });
+    let root = t.node(sized(380.0, 20.0), &[a, b]);
+    t.run(root, W, W);
+    assert_rect(&t, a, 0.0, 0.0, 187.0, 20.0);
+    assert_rect(&t, b, 187.0, 0.0, 193.0, 20.0);
+
+    // min-width: 0 and a text of min-content 200: the floor is the padding
+    // (40), not the text
+    let mut t = Tree::default();
+    let a = t.text(Style { min_size: Size { width: Px(0.0), height: Auto }, ..padded(20.0, 0.0) }, 30, 25);
+    let b = t.leaf(padded(23.0, 0.0));
+    let root = t.node(width(380.0), &[a, b]);
+    t.run(root, W, W);
+    assert_eq!((t.layout(a).rect.width, t.layout(b).rect.x, t.layout(b).rect.width), (187.0, 187.0, 193.0));
+
+    // a column: the same along y
+    let mut t = Tree::default();
+    let ver = |p: f32| Style { padding: Edges { top: Px(p), bottom: Px(p), ..Edges::all(Px(0.0)) }, ..padded(0.0, 0.0) };
+    let a = t.leaf(ver(20.0));
+    let b = t.leaf(ver(23.0));
+    let root = t.node(Style { size: Size { width: Px(100.0), height: Px(380.0) }, ..col() }, &[a, b]);
+    t.run(root, W, W);
+    assert_rect(&t, a, 0.0, 0.0, 100.0, 187.0);
+    assert_rect(&t, b, 0.0, 187.0, 100.0, 193.0);
+}
+
 #[test]
 fn flex_basis_percent() {
     // basis 25% of 400 = 100, grow 1 with B basis 100 grow 1: free 200 -> 200 each.

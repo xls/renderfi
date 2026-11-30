@@ -455,6 +455,68 @@ fn grid_scroll_content_size_absolute_and_hidden() {
 }
 
 #[test]
+fn grid_fr_tracks_do_not_floor_at_the_padding_as_a_flex_basis() {
+    // 1fr 1fr in 380: items with 20 and 23 px side padding are 190 each
+    // (the padding is below the track's share), as in Chromium
+    let mut t = Tree::default();
+    let a = t.leaf(Style { padding: Edges::all(Px(20.0)), ..s() });
+    let b = t.leaf(Style { padding: Edges::all(Px(23.0)), ..s() });
+    let root = t.node(Style { size: Size { width: Px(380.0), height: Px(50.0) }, ..grid(vec![Fr(1.0), Fr(1.0)], vec![]) }, &[a, b]);
+    t.run(root, MaxContent, MaxContent);
+    assert_eq!((t.layout(a).rect.width, t.layout(b).rect.x, t.layout(b).rect.width), (190.0, 190.0, 190.0));
+}
+
+#[test]
+fn grid_absolute_child_static_position_follows_self_alignment() {
+    // CSS Grid 9.4: an absolute child with auto insets sits as the only
+    // item of an area that is the grid's padding box, aligned by
+    // justify-self / align-self (here from place-items: center).
+    // Chromium (litty's probe abs-in-grid-center): a 1x1 child of a 44x44
+    // grid is at 21.5 21.5, the in-flow 22x22 icon at 11 11.
+    let mut t = Tree::default();
+    let icon = t.leaf(sized(22.0, 22.0));
+    let say = t.leaf(Style { position: Position::Absolute, ..sized(1.0, 1.0) });
+    let root = t.node(
+        with(Style { align_items: AlignItems::Center, size: Size { width: Px(44.0), height: Px(44.0) }, ..grid(vec![], vec![]) }, |g| {
+            g.justify_items = AlignItems::Center
+        }),
+        &[icon, say],
+    );
+    t.run(root, MaxContent, MaxContent);
+    assert_rect(&t, icon, 11.0, 11.0, 22.0, 22.0);
+    assert_rect(&t, say, 21.5, 21.5, 1.0, 1.0);
+
+    // the area is the padding box, not the content box: with padding
+    // 10 left and 4 top, a border of 2 and justify-self: end and
+    // align-self: center, a 10x10 child of a 100x60 grid is at
+    // 100 - 2 - 10 = 88 and 2 + (56 - 10) / 2 = 25; an inset wins on its axis
+    let mut t = Tree::default();
+    let end = t.leaf(Style { position: Position::Absolute, justify_self: AlignSelf::FlexEnd, align_self: AlignSelf::Center, ..sized(10.0, 10.0) });
+    let top = t.leaf(Style {
+        position: Position::Absolute,
+        justify_self: AlignSelf::Center,
+        align_self: AlignSelf::Center,
+        inset: Edges { top: Px(5.0), ..Edges::all(Auto) },
+        ..sized(10.0, 10.0)
+    });
+    let stretch = t.leaf(Style { position: Position::Absolute, ..sized(10.0, 10.0) });
+    let root = t.node(
+        Style {
+            size: Size { width: Px(100.0), height: Px(60.0) },
+            padding: Edges { left: Px(10.0), top: Px(4.0), ..Edges::all(Px(0.0)) },
+            border: Edges::all(2.0),
+            ..grid(vec![], vec![])
+        },
+        &[end, top, stretch],
+    );
+    t.run(root, MaxContent, MaxContent);
+    assert_rect(&t, end, 88.0, 25.0, 10.0, 10.0);
+    assert_rect(&t, top, 45.0, 7.0, 10.0, 10.0);
+    // (stretch, the default, is the start: the padding box's corner)
+    assert_rect(&t, stretch, 2.0, 2.0, 10.0, 10.0);
+}
+
+#[test]
 fn grid_degenerate_inputs_produce_no_nan() {
     let mut t = Tree::default();
     let a = t.leaf(at(GridPlacement::span(u32::MAX), GridPlacement::lines(i32::MIN, i32::MAX)));
