@@ -1227,6 +1227,38 @@ fn dismiss_popups_by_outside_press_and_escape() {
     assert_eq!(&*a[0].name, "close-tip");
 }
 
+/// A closed popup (`display: none` at it or above it) is not dismissed by
+/// a press outside, and it does not take Escape from the popup that shows.
+#[test]
+fn a_hidden_popup_is_not_dismissed() {
+    let mut ui = Ui::with_threads(1);
+    let root = ui
+        .load_markup(
+            r#"<box style="width: 300; height: 200">
+                 <box id="open" style="position: absolute; left: 10; top: 10; width: 100; height: 80" on-dismiss="close-open"/>
+                 <box id="closed" style="display: none; position: absolute; left: 150; top: 10; width: 60; height: 20" on-dismiss="close-closed"/>
+                 <box id="wrap" style="display: none"><box style="width: 20; height: 20" on-dismiss="close-inner"/></box>
+               </box>"#,
+        )
+        .unwrap();
+    ui.set_root(root).unwrap();
+    ui.update(300.0, 200.0);
+    let none = Modifiers::default();
+    let dismissed = |a: &[Action]| a.iter().filter(|x| x.event == "dismiss").map(|x| x.name.to_string()).collect::<Vec<_>>();
+    let a = ui.input(Input::PointerDown { x: 250.0, y: 150.0, button: PointerButton::Primary, mods: none });
+    assert_eq!(dismissed(&a), ["close-open"]);
+    ui.input(Input::PointerUp { x: 250.0, y: 150.0, button: PointerButton::Primary });
+    // Escape goes to the popup that shows, not to the later hidden ones
+    let a = ui.input(Input::Key { key: Key::Escape, pressed: true, mods: none });
+    assert_eq!(dismissed(&a), ["close-open"]);
+    // shown again, it is dismissed again
+    let closed = ui.find("closed").unwrap();
+    ui.set_style(closed, "display: flex").unwrap();
+    ui.update(300.0, 200.0);
+    let a = ui.input(Input::Key { key: Key::Escape, pressed: true, mods: none });
+    assert_eq!(dismissed(&a), ["close-closed"]);
+}
+
 #[test]
 fn accessibility_tree() {
     let mut ui = Ui::with_threads(1);
@@ -2095,6 +2127,7 @@ fn canvas_draws_the_apps_drawing_clipped_without_relayout() {
 // ---- transform ---------------------------------------------------------------
 
 /// The `PushTransform` commands of the display list: (matrix, animating).
+/// (A node that draws nothing has none: give the nodes a background.)
 fn transforms(ui: &mut Ui) -> Vec<(rf_render::Transform, bool)> {
     let cmds = &ui.display_list().cmds;
     cmds.iter().filter_map(|c| if let rf_render::Cmd::PushTransform { transform, animating } = c { Some((*transform, *animating)) } else { None }).collect()
@@ -2184,7 +2217,7 @@ fn transform_origin_animates() {
     .unwrap();
     let root = ui.add(None, "box", "flex-direction: column; align-items: flex-start").unwrap();
     let mut make = |class: &str| {
-        let n = ui.add(Some(root), "box", "").unwrap();
+        let n = ui.add(Some(root), "box", "background-color: #808080").unwrap();
         ui.set(n, "class", class).unwrap();
         n
     };
@@ -2407,7 +2440,7 @@ fn transform_transitions_and_keyframes() {
     .unwrap();
     let root = ui.add(None, "box", "flex-direction: column; align-items: flex-start").unwrap();
     let mut make = |class: &str| {
-        let n = ui.add(Some(root), "box", "").unwrap();
+        let n = ui.add(Some(root), "box", "background-color: #808080").unwrap();
         ui.set(n, "class", class).unwrap();
         n
     };
@@ -2476,7 +2509,7 @@ fn unsupported_transforms_warn() {
     ui.set_stylesheet("t", ".a { transform: turn(1) } .b { transform: rotateX(45deg, 2) } .c { transform-origin: 1px 2px 3%; transform: scale(2) }").unwrap();
     let root = ui.add(None, "box", "").unwrap();
     for class in ["a", "b", "c"] {
-        let n = ui.add(Some(root), "box", "width: 10; height: 10").unwrap();
+        let n = ui.add(Some(root), "box", "width: 10; height: 10; background-color: #808080").unwrap();
         ui.set(n, "class", class).unwrap();
     }
     let skew = ui.add(Some(root), "box", "transform: skew(10px)").unwrap();

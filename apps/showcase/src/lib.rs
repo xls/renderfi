@@ -12,6 +12,8 @@
 //! | `toggle` | toggles the class `on` on the node; the demo's CSS follows it (`.x.on`, `:has(.x.on)`, `.x.on + .y`) |
 //! | `pick` | the class `on` on the node and off on its siblings |
 //! | `scroll:SELECTOR` | glides the first node that matches in the same copy of the demo into view (`Ui::scroll_into_view`) |
+//! | `off:SELECTOR` | takes the class `on` off the first node that matches in the same copy (a close button, `on-dismiss` of a popup; a press on that node itself does not dismiss) |
+//! | `app.replay` | builds the demo again: one-shot animations run again (the Replay button, and the play buttons of such demos) |
 //! | `open:ID` | opens another demo (`open:layout/tree`) |
 //!
 //! The Widgets demos have a few more (toasts, dialogs, context menus), in
@@ -769,6 +771,17 @@ impl Showcase {
             self.scroll(ui, a.node, selector);
             return true;
         }
+        if let Some(selector) = name.strip_prefix("off:") {
+            if let Some(target) = in_copy(ui, a.node, selector) {
+                // a press on the switch itself does not dismiss: its own
+                // click toggles it (as a popover's button does on the web)
+                let on_switch = a.event == "dismiss" && (a.target == target || ancestors(ui, a.target).contains(&target));
+                if !on_switch {
+                    let _ = ui.set_class(target, "on", false);
+                }
+            }
+            return true;
+        }
         match (name, a.event) {
             ("toggle", "click") => {
                 let _ = ui.toggle_class(a.node, "on");
@@ -927,7 +940,7 @@ fn siblings(ui: &Ui, node: NodeId) -> Vec<NodeId> {
 }
 
 /// The node's parent, its parent, and so on up to the root.
-fn ancestors(ui: &Ui, node: NodeId) -> Vec<NodeId> {
+pub(crate) fn ancestors(ui: &Ui, node: NodeId) -> Vec<NodeId> {
     let mut out = Vec::new();
     let mut at = ui.context().node(node).and_then(|n| n.parent);
     while let Some(n) = at {

@@ -1,18 +1,66 @@
-/* Pulse: scale and opacity in one keyframes rule; a ring that grows and
-   fades behind a dot. */
-.k-pulse .cell { width: 160; height: 140; align-items: center; justify-content: center;
-                 border-radius: 8; background-color: var(--panel) }
-.k-pulse .ring { position: absolute; width: 40; height: 40; border-radius: 20; border-width: 3;
-                 border-color: var(--accent); animation: k-pulse-ring 1.6s ease-out infinite }
-.k-pulse .dot { width: 40; height: 40; border-radius: 20; background-color: var(--accent) }
-.k-pulse .heart { width: 60; height: 60; border-radius: 12; background-color: #e5534b;
-                  animation: k-pulse-beat 1s ease-in-out infinite }
-@keyframes k-pulse-ring { from { transform: scale(1); opacity: 1 } to { transform: scale(2.4); opacity: 0 } }
-@keyframes k-pulse-beat { from { transform: scale(1) } 15% { transform: scale(1.18) } 30% { transform: scale(1) }
-                          45% { transform: scale(1.12) } 60% { transform: scale(1) } to { transform: scale(1) } }
-@keyframes k-pulse-glow { from { opacity: 1 } 50% { opacity: 0.45 } to { opacity: 1 } }
-/* with reduced motion nothing grows: the ring is gone, the heart glows */
+/* Pulses: scale and opacity in keyframes, with delays so the rings take
+   turns; glows from box-shadow and from filter: drop-shadow(). */
+.k-pulse .row { gap: 14 }
+.k-pulse .cell { width: 180; height: 180; align-items: center; justify-content: center; gap: 18;
+                 flex-direction: column; padding: 0 0 22 0; border-radius: 14; background-color: var(--panel) }
+.k-pulse .cell > .label { position: absolute; bottom: 12 }
+
+/* radar: rings drawn by a gradient, a turning sweep, blips that ping */
+.k-pulse .radar { width: 110; height: 110; border-radius: 55; overflow: hidden; border-width: 1; border-color: #2dd4bf60;
+  background-image: repeating-radial-gradient(circle, #0b1f24 0px, #0b1f24 17px, #2dd4bf40 18px, #0b1f24 19px);
+  box-shadow: 0 0 24px #2dd4bf30 }
+.k-pulse .sweep { position: absolute; left: 0; top: 0; width: 110; height: 110;
+  background-image: conic-gradient(from 0deg, #2dd4bf00 0deg, #2dd4bf00 280deg, #2dd4bf90 360deg);
+  animation: k-pulse-turn 2.4s linear infinite }
+.k-pulse .blip { position: absolute; left: 70; top: 30; width: 8; height: 8; border-radius: 4; background-color: #5eead4;
+  box-shadow: 0 0 8px 2px #2dd4bf; animation: k-pulse-ping 2.4s ease-out 0.5s infinite }
+.k-pulse .blip.b { left: 28; top: 64; animation-delay: 1.5s }
+
+/* heart beat: two quick beats, then a rest; the glow grows with them */
+.k-pulse .heart { width: 64; height: 64; color: #f43f5e; filter: drop-shadow(0 0 4px #f43f5e80);
+  icon: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 21s-7.5-4.6-9.6-9.2C.9 8.4 3 4.5 6.7 4.5c2.1 0 3.6 1.1 5.3 3 1.7-1.9 3.2-3 5.3-3 3.7 0 5.8 3.9 4.3 7.3C19.5 16.4 12 21 12 21z"/></svg>';
+  animation: k-pulse-beat 1.2s ease-in-out infinite }
+
+/* a badge with a ring of box-shadow that grows and fades */
+.k-pulse .bell svg { width: 44; height: 44; color: var(--fg) }
+.k-pulse .badge { position: absolute; right: -8; top: -6; min-width: 20; height: 20; border-radius: 10; padding: 0 6;
+  align-items: center; justify-content: center; background-color: #ef4444; animation: k-pulse-badge 1.6s ease-out infinite }
+.k-pulse .badge text { color: #ffffff; font-size: 11; font-weight: bold }
+
+/* an orb that breathes: it grows, glows and turns its colours slowly */
+.k-pulse .orb { width: 70; height: 70; border-radius: 35;
+  background-image: radial-gradient(circle at 35% 30%, #ffffff, #c4b5fd 18%, #8b5cf6 50%, #4c1d95);
+  animation: k-pulse-breathe 4s ease-in-out infinite }
+
+/* ripples: three rings from one dot, a third of the time apart */
+.k-pulse .pond { width: 120; height: 120; align-items: center; justify-content: center }
+.k-pulse .wave { position: absolute; width: 120; height: 120; border-radius: 60; border-width: 2; border-color: #38bdf8;
+  opacity: 0; animation: k-pulse-ripple 2.4s ease-out infinite }
+.k-pulse .wave.b { animation-delay: 0.8s }
+.k-pulse .wave.c { animation-delay: 1.6s }
+.k-pulse .drop { width: 14; height: 14; border-radius: 7; background-color: #38bdf8; box-shadow: 0 0 12px 2px #38bdf880 }
+
+@keyframes k-pulse-turn { to { transform: rotate(360deg) } }
+@keyframes k-pulse-ping { from { transform: scale(0.4); opacity: 1 } 70% { transform: scale(1.6); opacity: 0 } to { opacity: 0 } }
+@keyframes k-pulse-beat {
+  from { transform: scale(1); filter: drop-shadow(0 0 4px #f43f5e80) }
+  14% { transform: scale(1.22); filter: drop-shadow(0 0 16px #f43f5e) }
+  28% { transform: scale(1); filter: drop-shadow(0 0 6px #f43f5e80) }
+  42% { transform: scale(1.15); filter: drop-shadow(0 0 14px #f43f5e) }
+  70% { transform: scale(1); filter: drop-shadow(0 0 4px #f43f5e80) }
+}
+@keyframes k-pulse-badge { from { box-shadow: 0 0 0 0 #ef4444b0 } 80% { box-shadow: 0 0 0 12px #ef444400 } to { box-shadow: 0 0 0 0 #ef444400 } }
+@keyframes k-pulse-breathe {
+  from { transform: scale(0.88); box-shadow: 0 0 18px 2px #8b5cf660; filter: hue-rotate(0deg) }
+  50% { transform: scale(1.08); box-shadow: 0 0 48px 14px #8b5cf6a0; filter: hue-rotate(-40deg) }
+  to { transform: scale(0.88); box-shadow: 0 0 18px 2px #8b5cf660; filter: hue-rotate(0deg) }
+}
+@keyframes k-pulse-ripple { from { transform: scale(0.1); opacity: 0.9 } to { transform: scale(1); opacity: 0 } }
+@keyframes k-pulse-glow { from { opacity: 1 } 50% { opacity: 0.55 } to { opacity: 1 } }
+
+/* with reduced motion nothing grows or turns: the marks glow in place */
 @media (prefers-reduced-motion: reduce) {
-  .k-pulse .ring { animation: none; opacity: 0 }
-  .k-pulse .heart { animation: k-pulse-glow 2s ease-in-out infinite }
+  .k-pulse .cell * { animation: none }
+  .k-pulse .wave { opacity: 0.3 }
+  .k-pulse .heart, .k-pulse .badge, .k-pulse .orb, .k-pulse .blip { animation: k-pulse-glow 2s ease-in-out infinite }
 }

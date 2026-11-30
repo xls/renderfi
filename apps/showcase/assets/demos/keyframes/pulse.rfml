@@ -1,7 +1,25 @@
 <box class="demo k-pulse">
-  <text class="hint">A ring that grows and fades, and a beat with several keyframes.</text>
+  <text class="hint">Five pulses, each a keyframes rule or two: scale, opacity, box-shadow, filter and a turning gradient.</text>
   <box class="row">
-    <box class="cell"><box class="ring"/><box class="dot"/></box>
-    <box class="cell"><box class="heart"/></box>
+    <box class="cell">
+      <box class="radar"><box class="sweep"/><box class="blip"/><box class="blip b"/></box>
+      <text class="label">radar ping</text>
+    </box>
+    <box class="cell">
+      <svg class="heart"/>
+      <text class="label">heart beat with a glow</text>
+    </box>
+    <box class="cell">
+      <box class="bell"><svg src="icons/bell.svg"/><box class="badge"><text>3</text></box></box>
+      <text class="label">notification badge</text>
+    </box>
+    <box class="cell">
+      <box class="orb"/>
+      <text class="label">breathing orb</text>
+    </box>
+    <box class="cell">
+      <box class="pond"><box class="wave"/><box class="wave b"/><box class="wave c"/><box class="drop"/></box>
+      <text class="label">ripple from a dot</text>
+    </box>
   </box>
 </box>

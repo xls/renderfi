@@ -1,14 +1,15 @@
 /* Height to and from `auto`: the body is measured when the slide starts,
    with its own end values (the padding grows at the same time, and the
    slide still ends right). A click in the slide turns it back from where
-   it is, in the part of the time it had gone, as in CSS. */
+   it is, in the part of the time it had gone, as in CSS. What is inside
+   does not matter: widgets, a chart, a form. */
 .t-accordion .sections {
-  flex-direction: column; width: 440; border-radius: 8; overflow: hidden;
-  border-width: 1; border-color: var(--line);
+  flex-direction: column; width: 480; border-radius: 10; overflow: hidden;
+  border-width: 1; border-color: var(--line); box-shadow: 0 6px 20px #00000030;
 }
 .t-accordion .head {
-  height: 38; justify-content: flex-start; gap: 10; padding: 0 14;
-  border-radius: 0; border-width: 0; background-color: var(--panel);
+  height: 40; justify-content: flex-start; gap: 10; padding: 0 14;
+  border-radius: 0; border-width: 0; background-color: var(--panel); font-weight: 600;
 }
 /* The arrow is an svg node: the CSS property `icon` gives its picture,
    so a skin or an app can draw another one (see the skinning guide). */
@@ -17,14 +18,36 @@
   icon: '<svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 2.5 L8 6 L4.5 9.5"/></svg>';
   transition: transform 250ms ease
 }
-.t-accordion .head.on .arrow { transform: rotate(90deg) }
+.t-accordion .head.on .arrow { transform: rotate(90deg); color: var(--accent) }
 .t-accordion .body {
   height: 0; overflow: hidden; padding: 0 16; background-color: var(--bg);
   transition: height 320ms ease-in-out, padding 320ms ease-in-out;
 }
-.t-accordion .head.on + .body { height: auto; padding: 12 16 }
+.t-accordion .head.on + .body { height: auto; padding: 14 16 }
+
+/* a profile card */
+.t-accordion .profile { flex-direction: row; align-items: center; gap: 12 }
+.t-accordion .avatar { width: 44; height: 44; border-radius: 22; align-items: center; justify-content: center;
+  background-image: linear-gradient(135deg, #f472b6, #8b5cf6); box-shadow: 0 0 0 3px #8b5cf640 }
+.t-accordion .avatar text { color: #ffffff; font-weight: bold }
+.t-accordion .who { flex-direction: column; flex-grow: 1 }
+.t-accordion .name { font-weight: 600 }
+.t-accordion .role, .t-accordion .day text { color: var(--muted); font-size: 12 }
+
+/* a bar chart: the bars grow from the floor, one after the other */
+.t-accordion .chart { flex-direction: row; align-items: flex-end; gap: 14; width: 100%; height: 80 }
+.t-accordion .day { flex-direction: column; align-items: center; gap: 6; flex-grow: 1 }
+.t-accordion .bar { width: 28; border-radius: 5 5 2 2; background-image: linear-gradient(#38bdf8, #6366f1);
+  transform-origin: bottom; transform: scaleY(0.05); transition: transform 500ms cubic-bezier(0.34, 1.4, 0.64, 1) }
+.t-accordion .head.on + .body .bar { transform: scaleY(1) }
+
+/* a small form */
+.t-accordion .form { flex-direction: column; gap: 10; align-items: flex-start }
+.t-accordion .form input { width: 320 }
+
 /* with reduced motion the body opens at once and fades in: no slide */
 @media (prefers-reduced-motion: reduce) {
   .t-accordion .body { opacity: 0; transition: opacity 200ms linear }
   .t-accordion .head.on + .body { opacity: 1 }
+  .t-accordion .bar { transform: none; transition: none }
 }

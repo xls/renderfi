@@ -1,17 +1,45 @@
-/* A staggered entrance: every row has the same animation with a longer
-   delay. The rows start hidden; `forwards` keeps the end state. */
-.k-stagger .list { flex-direction: column; gap: 6; width: 360 }
-.k-stagger .item { height: 34; padding: 0 12; align-items: center; border-radius: 6;
-                   background-color: var(--panel); opacity: 0; transform: translateX(-40px);
-                   animation: k-stagger-in 450ms ease-out forwards }
-.k-stagger .item:nth-child(2) { animation: k-stagger-in 450ms ease-out 80ms forwards }
-.k-stagger .item:nth-child(3) { animation: k-stagger-in 450ms ease-out 160ms forwards }
-.k-stagger .item:nth-child(4) { animation: k-stagger-in 450ms ease-out 240ms forwards }
-.k-stagger .item:nth-child(5) { animation: k-stagger-in 450ms ease-out 320ms forwards }
-.k-stagger .item:nth-child(6) { animation: k-stagger-in 450ms ease-out 400ms forwards }
-@keyframes k-stagger-in { to { opacity: 1; transform: translateX(0px) } }
-@keyframes k-stagger-fade { to { opacity: 1 } }
-/* with reduced motion the rows fade in where they are: no slide */
+/* A staggered entrance: every item has the same animation, and its own
+   delay (here in its style attribute). The items start hidden;
+   `backwards` holds the first frame during the delay. */
+.k-stagger .row { align-items: flex-start; gap: 24 }
+.k-stagger .photos { flex-direction: row; flex-wrap: wrap; gap: 10; width: 530 }
+.k-stagger .photo { width: 125; height: 88; border-radius: 10; box-shadow: 0 6px 16px #00000040;
+  animation: k-stagger-rise 600ms cubic-bezier(0.34, 1.4, 0.64, 1) backwards }
+.k-stagger .dusk { background-image: linear-gradient(160deg, #f97316, #db2777 60%, #581c87) }
+.k-stagger .sea { background-image: linear-gradient(160deg, #22d3ee, #2563eb 70%) }
+.k-stagger .leaf { background-image: linear-gradient(160deg, #a3e635, #15803d 70%) }
+.k-stagger .sand { background-image: linear-gradient(160deg, #fde68a, #d97706 75%) }
+.k-stagger .berry { background-image: linear-gradient(160deg, #f0abfc, #9333ea 70%) }
+.k-stagger .ice { background-image: linear-gradient(160deg, #e0f2fe, #7dd3fc 50%, #0284c7) }
+.k-stagger .fire { background-image: radial-gradient(circle at 50% 90%, #fde047, #f97316 40%, #7f1d1d) }
+.k-stagger .night { background-image: radial-gradient(circle at 70% 25%, #fef9c3 4%, #312e81 9%, #0f172a) }
+
+.k-stagger .side { flex-direction: column; gap: 10; width: 300 }
+.k-stagger .faces { flex-direction: row; padding: 0 0 4 10 }
+.k-stagger .face { width: 40; height: 40; margin: 0 0 0 -10; border-radius: 20; border-width: 3; border-color: var(--bg);
+  align-items: center; justify-content: center; animation: k-stagger-pop 450ms cubic-bezier(0.34, 1.7, 0.64, 1) backwards }
+.k-stagger .face text { color: #ffffff; font-size: 12; font-weight: bold }
+.k-stagger .face.a { background-image: linear-gradient(135deg, #f472b6, #8b5cf6) }
+.k-stagger .face.b { background-image: linear-gradient(135deg, #38bdf8, #6366f1) }
+.k-stagger .face.c { background-image: linear-gradient(135deg, #34d399, #0d9488) }
+.k-stagger .face.d { background-image: linear-gradient(135deg, #fbbf24, #ea580c) }
+.k-stagger .face.e { background-color: var(--panel) }
+.k-stagger .face.e text { color: var(--fg) }
+
+.k-stagger .card { flex-direction: row; align-items: center; gap: 10; padding: 10 12; border-radius: 10;
+  background-color: var(--panel); animation: k-stagger-slide 500ms ease-out backwards }
+.k-stagger .dot { width: 10; height: 10; border-radius: 5; background-color: #22c55e; box-shadow: 0 0 8px #22c55e }
+.k-stagger .dot.b { background-color: #38bdf8; box-shadow: 0 0 8px #38bdf8 }
+.k-stagger .dot.c { background-color: #f59e0b; box-shadow: 0 0 8px #f59e0b }
+.k-stagger .lines { flex-direction: column }
+.k-stagger .t { font-weight: 600 }
+.k-stagger .s { color: var(--muted); font-size: 12 }
+
+@keyframes k-stagger-rise { from { opacity: 0; transform: translateY(24px) scale(0.9) } }
+@keyframes k-stagger-pop { from { opacity: 0; transform: scale(0.2) } }
+@keyframes k-stagger-slide { from { opacity: 0; transform: translateX(32px) } }
+@keyframes k-stagger-fade { from { opacity: 0 } }
+/* with reduced motion the items fade in where they are: no move */
 @media (prefers-reduced-motion: reduce) {
-  .k-stagger .list .item { transform: none; animation-name: k-stagger-fade }
+  .k-stagger .photo, .k-stagger .face, .k-stagger .card { animation-name: k-stagger-fade }
 }

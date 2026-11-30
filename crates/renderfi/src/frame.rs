@@ -4247,6 +4247,7 @@ impl FrameState {
                 }
                 self.kept.forget(n);
                 self.glides.forget(n);
+                self.animator.forget(n);
                 if !self.poses.is_empty() {
                     self.poses.remove(&n);
                 }
@@ -5682,8 +5683,10 @@ impl FrameState {
                     let same_look = l.icon() == icon.as_ref() && l.bar() == bar;
                     let (old, shown) = (&l.style, l.transform_animating == transform_animating && l.layout_animating == layout_animating && same_look);
                     let content = old.paint.same_content(&cs.paint) && old.layout == cs.layout && old.text == cs.text && old.vertical_align == cs.vertical_align && (old.z_index, old.sticky, &old.column_rule) == (cs.z_index, cs.sticky, &cs.column_rule);
-                    // (a native widget draws itself off or on)
-                    let own = dirty & !rf_core::tree::dirty::COMPOSITE != 0 || !content || !same_look || l.is_off() != (pointer & POINTER_OFF != 0);
+                    // (a native widget draws itself off or on, and reads
+                    // the variables: `PaintKey`)
+                    let new_vars = whole_text && !self.vars[i].as_ref().is_some_and(|v| Arc::ptr_eq(v, &vars) || **v == *vars);
+                    let own = dirty & !rf_core::tree::dirty::COMPOSITE != 0 || !content || !same_look || l.is_off() != (pointer & POINTER_OFF != 0) || new_vars;
                     (own || dirty != 0 || !shown || **old != *cs).then_some(own)
                 }
             };
@@ -5701,9 +5704,10 @@ impl FrameState {
                 if !(same_vars && equal && same_off && l.bar() == bar && l.icon() == icon.as_ref() && l.transform_animating == transform_animating && l.layout_animating == layout_animating) {
                     self.kept.touch(id);
                 }
-                // the children stay in the node's 3D space or are flattened:
-                // their pieces hold that (`PushTransform3d::flatten`)
-                if !equal && crate::space3d::shares_style(&l.style.paint) != crate::space3d::shares_style(&cs.paint) {
+                // the children stay in the node's 3D space or are flattened,
+                // and the node's `perspective` is in their matrices: their
+                // pieces hold that (`PushTransform3d`)
+                if !equal && (crate::space3d::shares_style(&l.style.paint) != crate::space3d::shares_style(&cs.paint) || crate::space3d::eye(&l.style.paint) != crate::space3d::eye(&cs.paint)) {
                     for &c in ctx.node(id).map_or(&[][..], |n| &n.children) {
                         self.kept.touch(c);
                     }
@@ -6157,6 +6161,7 @@ impl FrameState {
                 if let Some(i) = id.index()
                     && let Some(end) = self.animator.end_style(id)
                     && let Some(Some(nl)) = self.layouts.get_mut(i)
+                    && nl.id == id
                 {
                     now_styles.push((i, std::mem::replace(&mut nl.style, Arc::new(end.clone()))));
                 }
@@ -6178,9 +6183,18 @@ impl FrameState {
             self.scratch.get_mut().iter_mut().for_each(|c| c.clear());
             for id in pass {
                 let i = id.index().unwrap();
-                if let (Some(Some(l)), Some(Some(nl))) = (side.rects.get(i), self.layouts.get_mut(i)) {
+                if let (Some(Some(l)), Some(Some(nl))) = (side.rects.get(i), self.layouts.get_mut(i))
+                    && nl.id == id
+                {
                     self.kept.touch(id);
+                    let size = nl.style.layout.size;
                     self.animator.resolve(id, (l.rect.width, l.rect.height), Arc::make_mut(&mut nl.style), inputs.now);
+                    // the size the slide has now is a new layout style: also
+                    // for a node that was not styled again in this update
+                    if nl.style.layout.size != size {
+                        relaid.push(id);
+                        new_style.push(true);
+                    }
                 }
             }
         }
@@ -6364,8 +6378,10 @@ impl FrameState {
                 // a text node places what is inside it
                 Some(p) if is_text(p) => None,
                 // a fixed node: its box is measured from the window's corner
-                // (when its parent has a place: else it has none either)
-                Some(p) if !self.fixed.is_empty() && self.fixed.contains(&id) => self.layout(p).filter(|l| !l.is_span).map(|_| (0.0, 0.0)),
+                // (when its parent has a place: else it has none either), on
+                // an axis without insets from the parent's (its static
+                // position, rf_layout::Style::fixed_static)
+                Some(p) if !self.fixed.is_empty() && self.fixed.contains(&id) => self.layout(p).filter(|l| !l.is_span).map(|l| self.fixed_origin(id, (l.rect.x, l.rect.y))),
                 // what is inside a node whose content is skipped has no place
                 Some(p) if self.skips.skipped(p) => {
                     self.unplace(ctx, id);
@@ -6429,6 +6445,13 @@ impl FrameState {
 
     /// Move the layout glides on to `now` (paint only: nothing is laid out).
     fn step_glides(&mut self, now: f64) {
+        // A node with no place now does not glide. (`unplace` ends its
+        // glide; after `invalidate` a node that got no place is not
+        // unplaced: it has no layout from before.)
+        let gone: Vec<NodeId> = self.glides.away().filter(|&n| self.layout(n).is_none()).collect();
+        for n in gone {
+            self.glides.unplaced(n);
+        }
         let (kept, mut moved) = (&mut self.kept, false);
         self.animating |= self.glides.step(now, |n| {
             kept.touch(n);
@@ -6617,8 +6640,7 @@ impl FrameState {
         let Some(slot) = self.layouts.get_mut(i) else { return };
         // taken out while it is built: the text of a node reads the styles of others
         let Some(mut nl) = slot.take_if(|n| n.id == id) else { return };
-        let rect = Rect::new(px + l.rect.x, py + l.rect.y, l.rect.width, l.rect.height);
-        // (a node that was a span in a text has nothing of a box yet)
+        let rect = Rect::new(px + l.rect.x, py + l.rect.y, l.rect.width, l.rect.height);        // (a node that was a span in a text has nothing of a box yet)
         let full = rebuild.remove(&id) || !nl.placed || nl.is_span;
         let moved = !nl.placed || (rect.x, rect.y) != (nl.rect.x, nl.rect.y);
         // the clip a widget gave the node goes when the node has left that
@@ -6640,6 +6662,13 @@ impl FrameState {
             return;
         }
         self.kept.touch(id);
+        // the node's `perspective` is in the matrices of its children, from
+        // its box: their pieces hold the old box
+        if crate::space3d::eye(&nl.style.paint).is_some() && (rect.width, rect.height) != (nl.rect.width, nl.rect.height) {
+            for &c in ctx.node(id).map_or(&[][..], |n| &n.children) {
+                self.kept.touch(c);
+            }
+        }
         let content = content_box(rect, &nl.style.layout);
         (nl.rect, nl.content, nl.placed, nl.is_span) = (rect, content, true, false);
         let is_text = is_kind(ctx, id, types.text);
@@ -6752,8 +6781,12 @@ impl FrameState {
                 if let Some(s) = self.layouts.get_mut(sp.index().unwrap()).and_then(|s| s.as_mut()).filter(|s| s.id == sp) {
                     self.kept.touch(sp);
                     (s.rect, s.content, s.placed, s.is_span) = (rect, content, true, true);
-                    // nothing of a box (it may have been one, elsewhere)
-                    (s.content_size, s.text, s.placeholder, s.field, s.transform_animating, s.layout_animating) = ((0.0, 0.0), None, false, None, false, false);
+                    // nothing of a box (it may have been one, elsewhere).
+                    // (`transform_animating` and `layout_animating` stay:
+                    // they come from the style, which a placed text does not
+                    // make again. A padding that moves in a span moves the
+                    // text: the span does not sleep, also when it is hidden.)
+                    (s.content_size, s.text, s.placeholder, s.field) = ((0.0, 0.0), None, false, None);
                     s.edit_rare(true, |r| {
                         r.image = None;
                         r.spans.clear();
@@ -6800,7 +6833,8 @@ impl FrameState {
             // too: one may be new here with the box it had elsewhere.
             for &c in n.children.iter().rev() {
                 if !self.fixed.is_empty() && self.fixed.contains(&c) {
-                    stack.push((c, 0.0, 0.0));
+                    let (x, y) = self.fixed_origin(c, (rect.x, rect.y));
+                    stack.push((c, x, y));
                 } else {
                     stack.push((c, rect.x, rect.y));
                 }
@@ -6825,6 +6859,14 @@ impl FrameState {
             return None;
         }
         Some(frags.iter().map(|f| rf_text::TextPiece { line: f.line as usize, dx: f.dx, dy: f.dy }).collect())
+    }
+
+    /// The point a fixed node's box is measured from: the window's corner,
+    /// or on an axis without insets its parent's corner (`parent`: the
+    /// parent's place), where its static position is.
+    fn fixed_origin(&self, node: NodeId, parent: (f32, f32)) -> (f32, f32) {
+        let (sx, sy) = self.layout_style(node).map_or((false, false), |s| s.layout.fixed_static());
+        (if sx { parent.0 } else { 0.0 }, if sy { parent.1 } else { 0.0 })
     }
 
     /// `node` and its subtree have no place in the layout any more.

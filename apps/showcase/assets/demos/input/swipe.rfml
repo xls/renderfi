@@ -1,5 +1,5 @@
 <box class="demo i-swipe">
-  <text class="hint">Throw a card to the left or the right: it follows the pointer (on-pan with gesture-axis="x") and flies away when it is let go fast or far (a snap motion value). Pull a row of the list to the left to show its buttons; the list still scrolls up and down. Nothing here lays out while it moves: the motion values move the pictures.</text>
+  <text class="hint">Throw a card to the left or the right: it follows the pointer (on-pan with gesture-axis="x"), fades with the distance and flies away when it is let go fast or far (a spring to the place a fling would reach). The next card moves up. Pull a row of the list to the left to show its buttons, or pull it far to delete it; the list still scrolls up and down. Nothing here lays out while it moves: the motion values move the pictures.</text>
   <box class="row">
     <box class="deck">
       <box class="card" on-pan="card" gesture-axis="x"><text class="big">Third card</text><text class="label">Throw it away</text></box>

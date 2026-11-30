@@ -1,4 +1,23 @@
 <box class="demo k-chain">
-  <text class="hint">Right, then down, then a turn: three animations in a row. Press Replay to run them again.</text>
-  <box class="stage"><box class="box"/><box class="box box2"/></box>
+  <text class="hint">Each node lists its animations in one `animation` value; each starts when the one before ends (its delay is the sum of the times before).</text>
+  <button class="play try" on-click="app.replay"><svg/><text>Play again</text></button>
+  <box class="row">
+    <box class="stage">
+      <box class="send">
+        <text class="word">Send</text>
+        <box class="ring"/>
+        <svg class="check"/>
+        <box class="note"><text class="t">Message sent</text><text class="s">to 3 people, just now</text></box>
+      </box>
+      <text class="label">a button, a loader, a check, a card</text>
+    </box>
+    <box class="stage">
+      <box class="logo">
+        <box class="mark"><box class="inner"/></box>
+        <box class="name"><text>renderfi</text><box class="shine"/></box>
+      </box>
+      <text class="tagline">UI on the GPU, from markup and CSS</text>
+      <text class="label">a logo reveal</text>
+    </box>
+  </box>
 </box>

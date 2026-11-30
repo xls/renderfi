@@ -1,18 +1,27 @@
-/* Bounce: up with ease-out, down with ease-in, done with `alternate`. A
-   shadow below shrinks as the ball rises. */
-.k-bounce .floor { width: 420; height: 220; flex-direction: row; gap: 50; align-items: flex-end;
-                   justify-content: center; padding: 0 0 20 0; border-radius: 8; background-color: var(--panel) }
-.k-bounce .slot { flex-direction: column; align-items: center; gap: 4 }
-.k-bounce .ball { width: 40; height: 40; border-radius: 20; background-color: var(--accent);
-                  animation: k-bounce-up 0.6s cubic-bezier(0.2, 0.6, 0.35, 1) infinite alternate }
-.k-bounce .ball.late { animation: k-bounce-up 0.6s cubic-bezier(0.2, 0.6, 0.35, 1) 0.3s infinite alternate }
-.k-bounce .shadow { width: 40; height: 8; border-radius: 4; background-color: #00000060;
-                    animation: k-bounce-shadow 0.6s cubic-bezier(0.2, 0.6, 0.35, 1) infinite alternate }
-.k-bounce .shadow.late { animation: k-bounce-shadow 0.6s cubic-bezier(0.2, 0.6, 0.35, 1) 0.3s infinite alternate }
-@keyframes k-bounce-up { from { transform: translateY(0) } to { transform: translateY(-130px) } }
-@keyframes k-bounce-shadow { from { transform: scale(1); opacity: 1 } to { transform: scale(0.4); opacity: 0.3 } }
-@keyframes k-bounce-fade { from { opacity: 1 } to { opacity: 0.35 } }
+/* Bounce: up with ease-out, down with ease-in, done with `alternate`.
+   A negative delay starts a ball part way through its run.
+   Two animations on one ball: `translate` for the height and `scale` for
+   the squash, which only happens near the floor. The shadow is a soft
+   radial gradient: small and faint when the ball is high. */
+.k-bounce .floor { width: 520; height: 250; flex-direction: row; gap: 80; align-items: flex-end; justify-content: center;
+  padding: 0 0 34 0; border-radius: 14; overflow: hidden;
+  background-image: linear-gradient(#1e1b4b, #3b3591 76%, #5b5bd6 76%, #312e81) }
+.k-bounce .slot { flex-direction: column; align-items: center }
+.k-bounce .ball { width: 44; height: 44; border-radius: 22; transform-origin: bottom;
+  background-image: radial-gradient(circle at 35% 30%, #ffe4e6, #fb7185 40%, #be123c);
+  animation: k-bounce-up 0.7s cubic-bezier(0.2, 0.6, 0.35, 1) infinite alternate, k-bounce-squash 0.7s linear infinite alternate }
+.k-bounce .b .ball { background-image: radial-gradient(circle at 35% 30%, #fef9c3, #fbbf24 40%, #b45309) }
+.k-bounce .c .ball { background-image: radial-gradient(circle at 35% 30%, #e0f2fe, #38bdf8 40%, #0369a1) }
+.k-bounce .shadow { position: absolute; bottom: -9; width: 76; height: 18;
+  background-image: radial-gradient(ellipse, #0b0a2ef0, #0b0a2e00 70%);
+  animation: k-bounce-shadow 0.7s cubic-bezier(0.2, 0.6, 0.35, 1) infinite alternate }
+.k-bounce .b > * { animation-delay: -0.23s }
+.k-bounce .c > * { animation-delay: -0.46s }
+@keyframes k-bounce-up { from { translate: 0 0 } to { translate: 0 -150px } }
+@keyframes k-bounce-squash { from { scale: 1.3 0.72 } 8% { scale: 0.9 1.12 } 30% { scale: 1 1 } to { scale: 1 1 } }
+@keyframes k-bounce-shadow { from { scale: 1; opacity: 1 } to { scale: 0.45; opacity: 0.35 } }
+@keyframes k-bounce-fade { from { opacity: 1 } to { opacity: 0.4 } }
 /* with reduced motion the balls stay on the floor and fade */
 @media (prefers-reduced-motion: reduce) {
-  .k-bounce .slot .ball, .k-bounce .slot .shadow { animation-name: k-bounce-fade }
+  .k-bounce .slot .ball, .k-bounce .slot .shadow { animation: k-bounce-fade 1.4s ease-in-out infinite alternate }
 }
