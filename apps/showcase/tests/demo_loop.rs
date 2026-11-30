@@ -315,3 +315,124 @@ fn the_popup_opens_under_its_button_and_the_button_closes_it() {
     }
 }
 
+/// The glyphs of a display list (nested lists too) on the line `y0..y1`:
+/// (font id, glyph id, x, size).
+fn glyphs_in(list: &renderfi::DisplayList, offset: (f32, f32), y0: f32, y1: f32, out: &mut Vec<(u32, u16, f32, f32)>) {
+    for c in &list.cmds {
+        match c {
+            renderfi::Cmd::Glyphs { origin, glyphs, .. } => {
+                for g in glyphs {
+                    let (x, y) = (offset.0 + origin.0 + g.x, offset.1 + origin.1 + g.y);
+                    if (y0..y1).contains(&y) {
+                        out.push((g.font.0, g.glyph.0, x, g.size));
+                    }
+                }
+            }
+            renderfi::Cmd::List { list, offset: o } => glyphs_in(list, (offset.0 + o.0, offset.1 + o.1), y0, y1, out),
+            _ => {}
+        }
+    }
+}
+
+/// The fonts demo in a window with a scale (1, 1.25 and 2), with the
+/// fonts of the system, drawn on Vulkan. In every frame of a pass from
+/// 100 to 900 the text has the same glyphs at the same size, each glyph is
+/// right of where it was or stays (the advances only grow), the ink grows
+/// steadily, and a weight between two faces blends from one of them
+/// towards the other without passing it. With Noto Sans installed (Thin,
+/// Light, Medium, Black) next to the bundled regular and bold faces, a
+/// weight such as 250 was the regular face drawn 150 lighter: its blend
+/// stopped at Light, so the text jumped to Light and back. A strip of
+/// frames goes to out/demo-loop-weight-strip-*.png.
+#[test]
+fn the_font_weight_grows_steadily_at_every_scale_on_vulkan() {
+    for scale in [1.0f32, 1.25, 2.0] {
+        // (a renderer for each window: its glyphs are those of one font collection)
+        let Ok(mut gpu) = rf_vulkan::VulkanRenderer::new(&rf_vulkan::VulkanOptions::default()) else {
+            eprintln!("SKIPPED: no Vulkan device");
+            return;
+        };
+        let mut t = T::open("text/fonts");
+        let window = t.window();
+        let (w, h) = (1280.0f32, 720.0f32);
+        let (pw, ph) = ((w * scale) as u32, (h * scale) as u32);
+        t.send([pf::Event::Resized { window, width: w as u32, height: h as u32, scale }]);
+        t.turns(5);
+        let vary = t.node(".vary");
+        t.ui().replay_animations(Some(vary));
+        let mut inks = Vec::new();
+        let mut runs = Vec::new();
+        let mut strip = renderfi::Surface::new(1, 1);
+        let mut first_rect = None;
+        for frame in 0..140 {
+            t.turns(1);
+            let r = t.ui().screen_rect(vary).unwrap();
+            let fr = *first_rect.get_or_insert(r);
+            assert!((r.height - fr.height).abs() < 0.5 && (r.y - fr.y).abs() < 0.5, "scale {scale}, frame {frame}: the text box moves: {r:?}, first {fr:?}");
+            let (list, fonts) = t.ui().prepare_frame(w, h);
+            let mut gl = Vec::new();
+            glyphs_in(list, (0.0, 0.0), r.y, r.y + r.height, &mut gl);
+            // (the glyphs of the text itself, not of a label next to it)
+            let big = gl.iter().map(|g| g.3).fold(0.0, f32::max);
+            assert!(big > 0.0, "scale {scale}, frame {frame}: no glyphs on the line of the text {r:?}");
+            gl.retain(|g| g.3 == big);
+            // each face drawn at another weight blends towards the next
+            // face and does not pass it (it starts from one of the two
+            // faces around the weight)
+            for g in &gl {
+                let id = renderfi::FontId(g.0);
+                if let Some((partner, _)) = fonts.weight_partner(id) {
+                    let (own, other) = (fonts.traits(renderfi::FontId(id.face().0)).weight as i32, fonts.traits(partner).weight as i32);
+                    assert!(id.synth_weight().abs() <= (other - own).abs(), "scale {scale}, frame {frame}: the face of {own} drawn {} heavier blends past the face of {other}", id.synth_weight());
+                }
+            }
+            let v = gpu.render_to_surface(list, fonts, pw, ph, scale, 0xFF00_0000).expect("Vulkan renders");
+            let dev = renderfi::Rect::new(r.x * scale, r.y * scale, r.width * scale, r.height * scale);
+            inks.push(ink(&v, dev));
+            runs.push(gl);
+            if frame % 10 == 0 {
+                // (every tenth frame, one under the other)
+                let (sw, sh) = (dev.width as u32, dev.height as u32 + 2);
+                let mut next = renderfi::Surface::new(sw, sh * (frame / 10 + 1));
+                let (old, ow) = strip.pixels();
+                let old: Vec<u32> = old.to_vec();
+                let oh = if ow > 1 { old.len() as u32 / ow } else { 0 };
+                let (px, nw) = next.pixels_mut();
+                for y in 0..oh.min(sh * (frame / 10)) {
+                    for x in 0..ow.min(nw) {
+                        px[(y * nw + x) as usize] = old[(y * ow + x) as usize];
+                    }
+                }
+                for y in 0..sh - 2 {
+                    for x in 0..sw {
+                        px[((sh * (frame / 10) + y) * nw + x) as usize] = v.pixel((dev.x as u32 + x).min(pw - 1), (dev.y as u32 + y).min(ph - 1));
+                    }
+                }
+                strip = next;
+            }
+        }
+        std::fs::create_dir_all("../../out").ok();
+        let _ = strip.save(std::path::Path::new(&format!("../../out/demo-loop-weight-strip-{scale}.png")));
+        // the same glyphs in every frame, in the same fonts or in fonts
+        // that only grow in weight
+        let ids = |g: &Vec<(u32, u16, f32, f32)>| g.iter().map(|x| x.1).collect::<Vec<_>>();
+        for (i, g) in runs.iter().enumerate() {
+            assert_eq!(ids(g), ids(&runs[0]), "scale {scale}, frame {i}: other glyphs");
+            assert!(g.iter().all(|x| x.3 == runs[0][0].3), "scale {scale}, frame {i}: another size: {g:?}");
+        }
+        let fonts: Vec<Vec<u32>> = runs.iter().map(|g| g.iter().map(|x| x.0).collect()).collect();
+        let xs: Vec<f32> = runs.iter().map(|g| g.last().map_or(0.0, |x| x.2)).collect();
+        eprintln!("scale {scale}: last glyph x {xs:?}\nfonts {:?}\ninks {inks:?}", fonts.iter().map(|f| format!("{:x}", f[0])).collect::<Vec<_>>());
+        let top = inks.iter().copied().fold(0.0, f64::max);
+        let rise: Vec<f64> = inks.windows(2).map(|w| w[1] - w[0]).collect();
+        let biggest = rise.iter().copied().fold(0.0, f64::max);
+        assert!(top > inks[0] * 1.5, "scale {scale}: the text gets much heavier: {inks:?}");
+        assert!(rise.iter().all(|d| *d >= -0.01 * top), "scale {scale}: the ink only grows in the first pass: {inks:?}");
+        assert!(biggest < (top - inks[0]) / 10.0, "scale {scale}: a jump of {biggest}: {inks:?}");
+        let moves: Vec<f32> = xs.windows(2).map(|w| w[1] - w[0]).collect();
+        assert!(moves.iter().all(|d| *d >= -0.01), "scale {scale}: the last glyph moves back: {xs:?}");
+        let span = xs[xs.len() - 1] - xs[0];
+        assert!(moves.iter().all(|d| *d <= span.abs() / 10.0 + 0.5), "scale {scale}: the last glyph jumps: {xs:?}");
+    }
+}
+
