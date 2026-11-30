@@ -77,15 +77,26 @@ impl VectorImage {
     /// dump of the tree: (number in [`VectorImage::shapes`], `[x, y, w,
     /// h]`) in the coordinates of `rect`, the box the picture is drawn in
     /// (fitted and centered, as `Picture::place` does), with the CSS paint
-    /// values of handle `svg`. It builds the picture again: only for tools.
-    pub(crate) fn element_boxes(&self, rect: Rect, svg: u32) -> Vec<(usize, [f32; 4])> {
-        let Ok((pic, boxes)) = rf_svg::element_boxes(&self.source, &host_of(svg)) else { return Vec::new() };
+    /// values of handle `svg`. An element that `display: none` hides (on
+    /// it or around it) has `None`. It builds the picture again: only for
+    /// tools.
+    pub(crate) fn element_boxes(&self, rect: Rect, svg: u32) -> Vec<(usize, Option<[f32; 4]>)> {
+        let Ok((pic, boxes, hidden)) = rf_svg::element_boxes(&self.source, &host_of(svg)) else { return Vec::new() };
         if pic.width <= 0.0 || pic.height <= 0.0 {
             return Vec::new();
         }
         let s = (rect.width / pic.width).min(rect.height / pic.height);
         let (x, y) = (rect.x + (rect.width - pic.width * s) / 2.0, rect.y + (rect.height - pic.height * s) / 2.0);
-        boxes.into_iter().enumerate().filter_map(|(i, b)| b.map(|b| (i, [x + b[0] * s, y + b[1] * s, b[2] * s, b[3] * s]))).collect()
+        boxes
+            .into_iter()
+            .zip(hidden)
+            .enumerate()
+            .filter_map(|(i, (b, gone))| match (b, gone) {
+                (_, true) => Some((i, None)),
+                (Some(b), false) => Some((i, Some([x + b[0] * s, y + b[1] * s, b[2] * s, b[3] * s]))),
+                (None, false) => None,
+            })
+            .collect()
     }
 
     /// The elements of the SVG in document order (svg_shapes.rs).

@@ -361,7 +361,9 @@ pub struct Host {
     /// { fill: red }`): (the element's number in [`shapes`], its
     /// declarations in cascade order). They win over the presentation
     /// attributes and the `<style>` rules of the picture and lose to its
-    /// `style` attributes, as on the web.
+    /// `style` attributes, as on the web. A name with a `!` in front
+    /// (`!opacity`: an `!important` rule, a value that moves) wins over
+    /// the `style` attribute too.
     pub shapes: Vec<(u32, Vec<(String, String)>)>,
 }
 
@@ -418,18 +420,22 @@ pub type ElementBoxes = Vec<Option<[f32; 4]>>;
 /// picture ([`Svg::width`] x [`Svg::height`], with the viewBox and the
 /// transforms worked out). `None`: the element is not drawn (the root, an
 /// element in `defs`, `display: none`, an element that is not a shape).
-/// The box of a `text` is a rough guess (the font size high, 0.6 of it
-/// wide per letter). It builds the picture again: do not call it per frame.
-pub fn element_boxes(src: &str, host: &Host) -> Result<(Svg, ElementBoxes), Error> {
-    fn walk(el: &xml::Element, boxes: &build::Boxes, out: &mut Vec<Option<[f32; 4]>>) {
+/// The third list says which elements `display: none` hides (on them or
+/// on an element around them). The box of a `text` is a rough guess (the
+/// font size high, 0.6 of it wide per letter). It builds the picture
+/// again: do not call it per frame.
+pub fn element_boxes(src: &str, host: &Host) -> Result<(Svg, ElementBoxes, Vec<bool>), Error> {
+    fn walk(el: &xml::Element, boxes: &build::Boxes, hidden: bool, out: &mut Vec<Option<[f32; 4]>>, gone: &mut Vec<bool>) {
         if el.name == "#text" {
             return;
         }
         // (the root is the picture itself)
         let b = if out.is_empty() { None } else { boxes.get(&(el as *const xml::Element)) };
-        out.push(b.map(|b| b.map(|v| v as f32)));
+        let hidden = hidden || b.is_some_and(|b| b[0].is_nan());
+        out.push(b.filter(|b| !b[0].is_nan()).map(|b| b.map(|v| v as f32)));
+        gone.push(hidden);
         for c in &el.children {
-            walk(c, boxes, out);
+            walk(c, boxes, hidden, out, gone);
         }
     }
     let mut root = xml::parse(src)?;
@@ -438,9 +444,9 @@ pub fn element_boxes(src: &str, host: &Host) -> Result<(Svg, ElementBoxes), Erro
         css::apply_host_shapes(&mut root, &host.shapes);
     }
     let (svg, boxes) = build::build_boxes(&root, src, host)?;
-    let mut out = Vec::new();
-    walk(&root, &boxes, &mut out);
-    Ok((svg, out))
+    let (mut out, mut gone) = (Vec::new(), Vec::new());
+    walk(&root, &boxes, false, &mut out, &mut gone);
+    Ok((svg, out, gone))
 }
 
 /// [`parse`] with the CSS of the page that shows the picture.

@@ -313,14 +313,21 @@ pub(crate) fn apply_style_sheets(root: &mut Element) {
 
 /// Add the declarations the page's CSS gives the elements (by their
 /// number in document order, see `crate::shapes`) after the picture's own
-/// `<style>` rules.
+/// `<style>` rules. A name that starts with `!` (an `!important` rule of
+/// the page, a value that moves) wins over the element's `style`
+/// attribute too.
 pub(crate) fn apply_host_shapes(root: &mut Element, shapes: &[(u32, Vec<(String, String)>)]) {
     fn walk(el: &mut Element, n: &mut u32, shapes: &[(u32, Vec<(String, String)>)]) {
         if el.name == "#text" {
             return;
         }
         if let Ok(i) = shapes.binary_search_by_key(n, |s| s.0) {
-            el.css.extend(shapes[i].1.iter().cloned());
+            for (k, v) in &shapes[i].1 {
+                match k.strip_prefix('!') {
+                    Some(k) => el.css_important.push((k.to_string(), v.clone())),
+                    None => el.css.push((k.clone(), v.clone())),
+                }
+            }
         }
         *n += 1;
         for c in &mut el.children {
