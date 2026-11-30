@@ -11514,7 +11514,7 @@ impl FrameState {
 
     /// The tree dump of [`crate::Ui::dump_tree`]. `web`: a page of the
     /// HTML preset.
-    pub fn dump(&self, ctx: &Context, language: Option<crate::lang::ActiveLang<'_>>, web: bool) -> String {
+    pub fn dump(&self, ctx: &Context, scroll: &HashMap<NodeId, (f32, f32)>, language: Option<crate::lang::ActiveLang<'_>>, web: bool) -> String {
         let mut out = String::new();
         let Some(root) = ctx.root() else { return "(no root)\n".into() };
         // (on a web page a node with `display: none`, and every node
@@ -11524,10 +11524,12 @@ impl FrameState {
         // around its border box as drawn, without the scroll offsets, as the
         // dump has them; the corners of a box partly behind the eye go
         // through the nearest 2D transform, and a box with a hidden back
-        // keeps its box, as in a browser)
+        // keeps its box, as in a browser. A sticky node, and what is in it,
+        // is where it sticks at the scroll offsets of now, with the offsets
+        // themselves left out)
         let still = HashMap::new();
-        let mut stack = vec![(root, 0usize, false, false)];
-        while let Some((id, depth, hidden, mut moved)) = stack.pop() {
+        let mut stack = vec![(root, 0usize, false, false, (0.0f32, 0.0f32))];
+        while let Some((id, depth, hidden, mut moved, mut stuck)) = stack.pop() {
             let Some(n) = ctx.node(id) else { continue };
             let hidden = web && (hidden || self.layout_style(id).is_some_and(|s| s.layout.display == L::Display::None));
             let ty = ctx.registry().get(n.ty).and_then(|t| ctx.atom_name(t.name)).unwrap_or_default();
@@ -11547,7 +11549,15 @@ impl FrameState {
                 out.push_str(" [0 0 0x0]");
             } else if let Some(l) = self.layout(id) {
                 moved = web && (moved || self.placement(ctx, &still, id, l, (0.0, 0.0)).is_some());
-                let r = if moved { self.rect_to_screen(ctx, &still, id, l.rect) } else { l.rect };
+                if web && l.style.sticky && self.sticky.contains(&id) && !self.anchors.contains_key(&id) {
+                    let off = self.sticky_off(ctx, scroll, id, l, (0.0, 0.0));
+                    stuck = (stuck.0 - off.0, stuck.1 - off.1);
+                }
+                let r = if moved {
+                    self.rect_to_screen(ctx, &still, id, l.rect)
+                } else {
+                    Rect::new(l.rect.x + stuck.0, l.rect.y + stuck.1, l.rect.width, l.rect.height)
+                };
                 let _ = write!(out, " [{} {} {}x{}]", r.x, r.y, r.width, r.height);
             }
             // sorted by name, so the dump does not change when atom ids do
@@ -11572,7 +11582,7 @@ impl FrameState {
             out.push('\n');
             self.dump_svg_elements(&mut out, ctx, id, depth + 1);
             for &c in n.children.iter().rev() {
-                stack.push((c, depth + 1, hidden, moved));
+                stack.push((c, depth + 1, hidden, moved, stuck));
             }
         }
         out
