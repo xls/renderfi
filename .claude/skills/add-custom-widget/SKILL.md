@@ -5,19 +5,21 @@ description: Add a widget of your own to a renderfi app or to renderfi itself. U
 
 # Add a custom widget
 
-## Choose the kind
+## Start with the how-tos
 
-Start at the top. Go down only when the row above cannot do it.
+Each is short, step by step, with one tested example. Follow the one that fits, then come back here for the details.
 
-| kind | use it when | how | cost |
-|---|---|---|---|
-| markup component | the look is boxes and text, and the app does the logic | `<component name=".." props=".." actions="..">` | nothing extra |
-| node type with defaults | you want a new name with properties, a default look and a default handler | `ctx.add_type(name, base, doc, defaults, props)` (C: `rfRegisterType`) | nothing extra |
-| composite widget | a control made of a few styled parts with its own keys, drags or popup | `impl rf_widgets::Composite`, `widgets.attach_composite` | a few nodes; code runs on input |
-| native widget | the content is too much or too free for nodes: thousands of items, curves, a plot | `ui.register_native(name, base, props, defaults, factory)` (C: `rfRegisterType` with `RfNativeWidgetInfo`) | one node; you measure, paint, hit test and describe it yourself. The engine still does the rules of nodes for it (see below) |
-| add-in | it is a tool around the app, not a control in it (an overlay, a panel, its own window) | `impl rf_app::AddIn`, `rf_app::add_in(&mut ui, tool)` | one branch per event and frame |
+| task | how-to |
+|---|---|
+| choose the kind of widget (the decision table: markup, component, node type, composite, native, add-in) | [Choose: component, composite or native widget](../../../docs/guide/howto-choose-widget-kind.md) |
+| a component in markup: props, slots, scoped style, parts, states, actions | [Make a reusable component in markup](../../../docs/guide/howto-markup-component.md) |
+| a native widget that follows every CSS feature: computed color and font, skin variables, states, motion, right to left, screen readers, measure (Rust and C++) | [Make a CSS-aware native widget](../../../docs/guide/howto-css-aware-native-widget.md) |
+| restyle or skin a built-in widget | [Style a built-in widget or skin it](../../../docs/guide/howto-style-a-widget.md) |
+| a widget in its own repository, for apps in any language | [Ship a widget as a plugin](../../../docs/guide/howto-plugin-repository.md) |
 
-The same table with more words: [widgets.md](../../../docs/guide/widgets.md#markup-composite-or-native).
+The decision table lives only in the first how-to; this skill and [widgets.md](../../../docs/guide/widgets.md#markup-composite-or-native) link it. Start at the top of it and go down only when the row above cannot do it.
+
+**Every new native widget type gets the checklist test** (`rf_testkit::check_native_widgets` in Rust, `rfCheckNativeWidgets` in C and C++): see [Tests and goldens](#tests-and-goldens). The widget of the how-to and its test are `templates/app/src/dial.rs` and `templates/app/tests/app.rs`.
 
 ## A node type
 
@@ -152,6 +154,7 @@ In C the same comes through `RfNativeWidgetSelectInfo` (chained to `RfNativeWidg
 6. Read the look from CSS variables with a fallback, so skins and themes work (the skill `skin-a-ui`).
 7. Describe what is inside for screen readers (`access`). A widget that draws text nobody can read is not done.
 8. Do not write a rule of the engine again: no focus call on a press, no table of edit keys, no selection highlight, no test for `disabled`. Say what the widget offers and let the engine do it.
+9. Draw only the content. The engine draws the box (`padding`, `background-color`, `border-*`, `border-radius`, `box-shadow`, `outline`). Take the text color and font from `cx.text_style()`, measure from `font-size`, read `direction` from `cx.style()`, and check `cx.reduced_motion()` before you animate. Then `:hover`, transitions, themes and right to left reach the widget with no code ([the how-to](../../../docs/guide/howto-css-aware-native-widget.md)).
 
 ## Tests and goldens
 

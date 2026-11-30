@@ -17,6 +17,10 @@ renderfi shows a tree of nodes that you write as markup (RFML) and CSS. The UI h
 6. **Look at it with the tools.** `RF_TOOLS=1` adds the inspector and the profiler with no code.
 7. **Test it headless** with `rf-testkit`: see the skill `test-and-debug`.
 
+## Start from the template
+
+A new app in its own repository starts from `templates/app`: a window, markup and CSS files, a component, a native widget that follows CSS, actions and headless tests. Follow [Start your own app in its own repository](../../../docs/guide/howto-own-app-repository.md). To build the UI in code with no markup (Rust, C++, Python), follow [Build a UI in code, without markup](../../../docs/guide/howto-ui-without-markup.md). The other how-tos are listed in [the guide](../../../docs/guide/README.md#how-to-guides).
+
 ## A first program
 
 It loads markup, lays it out and writes a picture. No window, no GPU.

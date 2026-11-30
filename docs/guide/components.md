@@ -24,6 +24,8 @@ It is the markup way to make a widget. It is like an HTML custom element with a 
 - The children written inside `<card>...</card>` go where `<slot/>` is.
 - `<style scoped>` styles the inside of the component only.
 
+Step by step, with states, parts and actions: [How to make a reusable component in markup](howto-markup-component.md).
+
 ## Defining a component
 
 | attribute of `<component>` | meaning |

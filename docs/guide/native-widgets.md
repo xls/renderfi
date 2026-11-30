@@ -4,6 +4,8 @@ Most widgets are boxes and CSS (see [widgets.md](widgets.md) and "A custom widge
 
 For a control made of a few styled parts (a stepper, a rating), write a composite widget instead: see "Markup, composite or native?" in [widgets.md](widgets.md).
 
+Step by step, with a widget that follows every CSS feature (Rust and C++): [How to make a CSS-aware native widget](howto-css-aware-native-widget.md).
+
 For a large native widget in a real app (a 3D view with a gizmo, picking and undo), see [Building custom widgets: the modeler as an example](custom-widgets-modeler.md).
 
 A native widget is still a normal node:

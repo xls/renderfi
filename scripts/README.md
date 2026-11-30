@@ -51,6 +51,7 @@ That changes no setting. The scripts need no administrator rights.
 | `test_web_browser.sh` | `test_web_browser.ps1` | `test_web_browser.cmd` | Builds the modeler for the web and tests File > Open, drops and Save in a headless Chromium (Deno drives it). Skipped without Deno or Chromium. |
 | `check_features.sh` | `check_features.ps1` | `check_features.cmd` | Checks the combinations of Cargo features; `size` and `size-only` make the size table. |
 | `check_guide.sh` | `check_guide.ps1` | `check_guide.cmd` | Builds and runs the C, C++ and Python code of the guide. |
+| `check_templates.sh` | `check_templates.ps1` | `check_templates.cmd` | Builds and tests `templates/app` and `templates/plugin`, which are outside the workspace. `clippy` also runs clippy on them. |
 | `compile_shaders.sh` | `compile_shaders.ps1` | `compile_shaders.cmd` | Compiles the GLSL shaders to SPIR-V (needs `glslc`). |
 | `fetch_unicode_tests.sh` | `fetch_unicode_tests.ps1` | `fetch_unicode_tests.cmd` | Fetches the Unicode bidi test files. |
 

@@ -191,6 +191,20 @@ pub fn run_window() -> Result<(), pf::Error> {
 
 Run it: `cargo run --release -p renderfi --example guide_hello -- window`. Click the button: the app gets the action `hello` and changes the bound text `msg`.
 
+## How-to guides
+
+Short pages for one task each, step by step, with one tested example. Each has "Goal", "Steps", "Check it works" and "Common mistakes". The reference pages below have the full tables.
+
+| how-to | example |
+|---|---|
+| [Start your own app in its own repository](howto-own-app-repository.md) | `templates/app` |
+| [Choose: component, composite or native widget](howto-choose-widget-kind.md) | the decision table |
+| [Make a reusable component in markup](howto-markup-component.md) | `templates/app/assets/components.rfml` |
+| [Make a CSS-aware native widget](howto-css-aware-native-widget.md) (Rust, C++) | `templates/app/src/dial.rs`, `examples/cpp/dial.cpp` |
+| [Style a built-in widget or skin it](howto-style-a-widget.md) | `crates/rf-widgets/skins` |
+| [Build a UI in code, without markup](howto-ui-without-markup.md) (Rust, C++, Python) | `crates/renderfi/examples/guide_code_only.rs`, `examples/cpp/code_only.cpp` |
+| [Ship a widget as a plugin from its own repository](howto-plugin-repository.md) | `templates/plugin` |
+
 ## The guide
 
 | page | read it when you need |
@@ -257,7 +271,7 @@ More in the repository: `docs/DESIGN.md` (decisions), `spec/renderfi.rfspec` and
 ## The examples are the tests
 
 Every code block in this guide starts with `// from: path#name` (`# from:` in Python). It is copied from that region of a real file, and `crates/renderfi/tests/guide.rs` checks that the two are equal.
-The same test loads every `html` block as markup and every `css` block as CSS, and fails on any warning. Blocks marked `bad` must fail, and the `text` block after them holds the exact message.
+The same test loads every `html` block as markup and every `css` block as CSS, and fails on any warning. Blocks marked `bad` must fail, and the `text` block after them holds the exact message. An `html` block that starts with `<!-- from: path#name -->` and a `css` block that starts with `/* from: path#name */` quote a file of the templates the same way; the template's own tests check that file (`scripts/check_templates.sh`).
 
 ```sh
 cargo test --release -p renderfi --test guide       # check the guide
