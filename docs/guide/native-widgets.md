@@ -305,6 +305,7 @@ Run it: `cargo run --release -p renderfi --example guide_native` (writes `out/gu
 |---|---|
 | `prop(name)`, `prop_f32`, `prop_bool`, `prop_string`, `prop_color`, `prop_atom(atom)` | the node's properties (what was set, else the type's default) |
 | `size()`, `pixel_scale()`, `time()`, `is_focused()` | content box size, device pixels per pixel, the UI clock, focus |
+| `pixel_size(scale)` | the size in device pixels at which a frame shows the content box (its edges rounded as the GPU rounds them). Make a render target that the widget paints over its box this size: it shows 1:1, sharp at 125, 150 and 200 % |
 | `focus_visible()`, `is_disabled()` | the focus shows (it came from the keyboard: CSS `:focus-visible`); the node is `disabled` or `inert` or below such a node |
 | `focus_ring(painter, rect, radius) -> bool` | in `paint`: the skin's focus ring around a part, drawn only while the focus shows |
 | `style()`, `text_style()` | the computed style: CSS `color`, `font-size`, `font-weight`, `font-family` |

@@ -48,6 +48,7 @@ That changes no setting. The scripts need no administrator rights.
 | `web_env.sh` | `web_env.ps1` | `web_env.cmd` | Finds the Rust toolchain for the web and sets `PATH`, `RUSTC` and `WEB_TARGET` in the session that runs it. The other web scripts use it. |
 | `check_web.sh` | `check_web.ps1` | `check_web.cmd` | `cargo check` (or `clippy`) of the web build. |
 | `test_web.sh` | `test_web.ps1` | `test_web.cmd` | Builds the web apps and tests them with Node or Deno, without a browser. |
+| `test_web_browser.sh` | `test_web_browser.ps1` | `test_web_browser.cmd` | Builds the modeler for the web and tests File > Open, drops and Save in a headless Chromium (Deno drives it). Skipped without Deno or Chromium. |
 | `check_features.sh` | `check_features.ps1` | `check_features.cmd` | Checks the combinations of Cargo features; `size` and `size-only` make the size table. |
 | `check_guide.sh` | `check_guide.ps1` | `check_guide.cmd` | Builds and runs the C, C++ and Python code of the guide. |
 | `compile_shaders.sh` | `compile_shaders.ps1` | `compile_shaders.cmd` | Compiles the GLSL shaders to SPIR-V (needs `glslc`). |

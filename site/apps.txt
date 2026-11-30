@@ -15,7 +15,7 @@
 # To add an app: one line here. The order here is the order on the page.
 showcase | showcase | required | showcase.webp | The showcase | Every demo of renderfi: CSS animations, transitions, effects and widgets, each with its CSS in a live editor.
 web-effects | web-effects | required | - | Effects | Glass that blurs what is behind it, group opacity, blend modes, masks, a card that flips in 3D and a coverflow carousel.
-web-3d | web-3d | required | - | 3D views | Six scenes of the built-in 3D pipeline, drawn by WebGPU into render targets that the UI shows as images.
+web-3d | web-3d | required | - | Product viewer | A PBR scene drawn by WebGPU at the screen's full resolution: drag or touch to turn it, scroll or pinch to zoom, and pick the material, the shape and the light on a glass panel.
 game-hud | game-hud | required | - | Game HUD | A small arena shooter on core renderfi: the HUD is markup and CSS. WASD moves, the mouse aims and fires.
 web-hello | web-hello | required | - | Hello | The smallest renderfi app for the web: markup, CSS and a click.
 modeler | modeler | required | modeler.webp | 3D modeler | A 3D modeler with docking panels, glTF models, materials and four views. Open and drop glTF files; Save downloads the scene.

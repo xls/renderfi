@@ -377,8 +377,13 @@ pub fn normalize_path(path: &str) -> Option<String> {
     (!parts.is_empty()).then(|| parts.join("/"))
 }
 
-/// `scheme://...` (http, https, or an app's own scheme).
+/// `scheme://...` (http, https, or an app's own scheme), or a `blob:` URL
+/// of the web (`blob:https://host/id`, `blob:null/id` in a page without
+/// an origin: a file the user picked or dropped on the page).
 pub fn is_url(path: &str) -> bool {
+    if let Some(rest) = path.strip_prefix("blob:") {
+        return !rest.is_empty();
+    }
     match path.find("://") {
         Some(i) if i > 0 => {
             let scheme = &path[..i];

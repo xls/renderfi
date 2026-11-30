@@ -170,7 +170,8 @@ fn html_lists_count_with_list_item() {
     let marker = |ui: &Ui, id: &str| {
         let li = ui.find(id).unwrap();
         let m = ui.context().node(li).unwrap().children[0];
-        ui.get(m, "text").unwrap().as_str().unwrap_or("").to_string()
+        // (a marker ends with a space, as in browsers)
+        ui.get(m, "text").unwrap().as_str().unwrap_or("").trim_end().to_string()
     };
     let all = |ui: &Ui, ids: &[&str]| ids.iter().map(|i| marker(ui, i)).collect::<Vec<_>>();
     assert_eq!(all(&ui, &["a1", "a2"]), ["3.", "4."]);
@@ -189,7 +190,7 @@ fn html_lists_count_with_list_item() {
     ui.update(600.0, 800.0);
     assert_eq!(all(&ui, &["b1", "b2", "b3"]), ["3.", "2.", "1."]);
     let first = ui.context().node(li).unwrap().children[0];
-    assert_eq!(ui.get(first, "text").unwrap(), Value::from("4."));
+    assert_eq!(ui.get(first, "text").unwrap(), Value::from("4. "));
 }
 
 #[test]

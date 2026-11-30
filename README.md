@@ -288,7 +288,7 @@ may need WebGPU turned on in `chrome://flags`.
 |---|---|
 | [The showcase](https://www.renderfi.com/demos/showcase/) | every demo, with its CSS in a live editor |
 | [Effects](https://www.renderfi.com/demos/web-effects/) | glass with `backdrop-filter`, blend modes, masks, a 3D card flip |
-| [3D views](https://www.renderfi.com/demos/web-3d/) | the built-in 3D pipeline, drawn into render targets |
+| [Product viewer](https://www.renderfi.com/demos/web-3d/) | a PBR scene you turn and zoom (mouse or touch), with a glass panel over it |
 | [Game HUD](https://www.renderfi.com/demos/game-hud/) | a small game whose HUD is markup and CSS |
 | [Hello](https://www.renderfi.com/demos/web-hello/) | the smallest renderfi app for the web |
 
@@ -492,13 +492,11 @@ The skills in [.claude/skills](.claude/skills) give the procedures:
 
   | part | done | partial | missing |
   |---|---|---|---|
-  | CSS | 81 | 21 | 30 |
-  | DOM and platform APIs | 33 | 21 | 5 |
+  | CSS | 101 | 19 | 17 |
+  | DOM and platform APIs | 34 | 22 | 4 |
   | library patterns (React and the like) | 25 | 7 | 1 |
-
-  Missing are, for example: anchor positioning, `writing-mode`,
-  `border-image`, `@counter-style`, scroll-driven
-  animations, touch events with many fingers, and video.
+  Missing are, for example: `@counter-style`, touch events with many
+  fingers, and video.
 
 The full list is in [ROADMAP.md](docs/ROADMAP.md).
 

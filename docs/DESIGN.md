@@ -1048,8 +1048,8 @@ change, made the form be scanned again).
 - `display: block` is HTML normal flow for block boxes: they stack, fill
   the width, and their margins collapse. `display: grid` is CSS Grid: track
   sizing with `fr`, `minmax`, `repeat` and `auto`, line and span placement,
-  and auto-placement (dense too). Not yet: named lines and areas,
-  `auto-fill`/`auto-fit`, subgrid.
+  and auto-placement (dense too), named lines and areas,
+  `auto-fill`/`auto-fit` and subgrids (Grid Level 2). Not yet: masonry.
 - **Boxes in text** (HTML `inline-block`). Inline flow exists inside `text`
   nodes only. `span`, `b` and `code` children are rich text. Every other
   child (a box, an `svg`, an `image`, a widget) flows in the text like a
@@ -1082,11 +1082,38 @@ change, made the form be scanned again).
   axis of a column and the columns of a grid start at the right, a block
   that does not fill its parent sits at the right, and an absolute box
   without `left` and `right` starts at the right edge. `left`, `right` and
-  the four numbers of `margin` and `padding` stay physical;
-  `margin-inline-start`, `margin-inline-end`, `padding-inline-start` and
-  `padding-inline-end` are put on the right side when the style is
-  computed, so the layout engine knows no logical sides. Content that
-  overflows still scrolls from the left.
+  the four numbers of `margin` and `padding` stay physical. Every logical
+  property (`margin-inline-start`, `padding-block-end`, `inset-block`,
+  `inline-size`, `border-inline-start`, `border-start-end-radius`, ...)
+  is kept aside while the style is computed (`Late::logical`) and put on
+  its physical side in `finish`, when `direction` and `writing-mode` are
+  known. It wins over the physical value of that side: the values reach
+  the style by name, not in the order of the declarations. The layout engine knows no logical sides.
+  Content that overflows still scrolls from the left.
+- **Writing modes** (`writing-mode: vertical-rl`, ...). The style keeps
+  physical values. `Style::orient` (called at the end of `finish`, and
+  again after an animation changes the layout style) makes, for a box
+  that is vertical or has a vertical parent, a copy turned into the
+  frame the layout works in: x runs along the lines, y across them, so
+  width and height, the margins, paddings, borders and insets trade
+  places, and flex rows, grid columns and `rtl` follow the text. A box
+  whose axes are turned against its parent's (an orthogonal flow) gets
+  two copies: the parent's frame sizes and places it, its own frame lays
+  out its children; its inputs and its result are turned between them,
+  and its lines wrap at the height of its containing block or the window
+  (CSS Writing Modes 3, 7.3). `vertical-rl` puts its children at the
+  other end of the frame's y axis when they are laid out (`Ctx::mirror`).
+  The rects are turned back to the screen when the layout writes them, so
+  painting, hit tests and the rest of renderfi see physical rects. Text
+  in a vertical box is laid out as horizontal lines as long as the box is
+  high, and drawn through a turn of 90 degrees (a transform in the
+  display list); hit tests and selection turn the point back. Cost: a
+  horizontal box in a horizontal parent has no copy (`oriented` is
+  `None`), so the layout reads one more pointer per style and nothing
+  else; a vertical box costs a turned copy of its style and the turns of
+  its inputs and rects. Not done: upright CJK glyphs, a vertical caret
+  in text fields, scrolling past the left edge of a `vertical-rl` scroll
+  container, and `position: fixed` inside a vertical box.
 - Not supported yet: `wrap-reverse`, baseline alignment, `order`, grid.
   `crates/rf-layout/src/lib.rs` (`compute_layout`) lists every deviation.
 
@@ -1671,12 +1698,15 @@ renderfi.
 - **Stacking.** `z-index` makes layers inside a stacking context:
   negatives, then tree order, then 0 and sticky, then positives. Hit tests
   walk the same order backwards. With no z-index, fixed or sticky node the
-  paint and hit walks are the plain tree walk they were. Differences from
-  CSS: `z-index` works on every node, and a positioned node without one
-  stays in tree order. (Tried and left: lifting absolute nodes with
-  `z-index: auto` as CSS does. The widgets build their parts from
-  absolute nodes in tree order: a segmented control's thumb then covered
-  its labels, and every virtual row of a tree view became a lifted node.)
+  paint and hit walks are the plain tree walk they were. A positioned
+  node without a `z-index` (absolute, or a declared `relative`) is drawn
+  with the z 0 nodes, as CSS says, but without a stacking context of its
+  own; it is lifted only when an in-flow sibling follows it
+  (`lift_positioned`, worked out again when the tree's structure or the
+  set of positioned nodes changes), so the absolute rows of a virtual list
+  stay a plain tree walk. Differences from CSS: `z-index` works on every
+  node, and later in-flow nodes further up the tree (not siblings) still
+  draw over such a node.
 - **`position: fixed`** is placed against the window's space and drawn
   from the window's corner, outside its ancestors' clips and scroll
   offsets; inside a widget that places its children too (rf-layout's
@@ -1688,6 +1718,30 @@ renderfi.
   nothing above a fixed node.
   **`position: sticky`** stays in the flow and is shifted only when drawn,
   so scrolling lays out nothing.
+- **Anchor positioning** (`renderfi/src/anchor_pos.rs`, 2026-11-30). The
+  values (`anchor()`, `anchor-size()`, `position-area`, fallbacks) are
+  kept beside the style (`rf_core::anchoring::AnchorStyle`); the layout
+  style has `auto` there, so rf-layout knows nothing of anchors. After the
+  layout and the places of all other boxes, one pass places the anchored
+  nodes in tree order: it finds each anchor (the last acceptable node of
+  the name), works out the containing block, the insets and the size of
+  each place it can try, takes the first that fits, lays out the subtree
+  at that size with the kept cache (nothing happens when the size is the
+  same) and places it. Cost: nothing without anchored nodes (one test of
+  an empty map); with them, the pass runs only in updates that lay
+  something out, and costs a few tree walks per anchored node. Scrolling
+  is like `sticky`: an anchored node is in the sticky set and is drawn
+  moved by as much as the scroll offsets moved its default anchor since
+  it was placed, with no layout. A node with fallbacks or `no-overflow`
+  is placed with the scroll offsets of now, and is placed again in the
+  next update when a scroll offset moves its anchors; the other nodes are
+  placed as if nothing were scrolled, so their places do not depend on
+  the scroll offsets (an incremental update gives a full one's boxes).
+  Anchored nodes are lifted (drawn from their stacking context), so
+  culling never skips one that a scroll moved into view.
+  An anchored node adds nothing to its parent's content size
+  (`rf_layout::Style::placed_later`, like a fixed node), so that size
+  does not depend on where the pass puts it.
 - **`visibility`**, `overflow: auto` (the same as `scroll`: bars show only
   when needed) and `clip` (the same as `hidden`). A box has one overflow
   mode: the stronger of `overflow-x` and `overflow-y`.
@@ -1771,16 +1825,22 @@ renderfi.
     elements written straight in a block become one `text` node; a block
     between them splits it. Nested spans are made flat.
   - `table` elements are on Grid: the table is one grid, row groups and
-    rows are `display: contents`, and before each update the preset gives
+    rows are `display: contents-box`, and before each update the preset gives
     every cell its `grid-row` and `grid-column` by HTML's slot rules
     (`colspan`, `rowspan`). It looks at all tables only when the tree's
     structure changed, else at the tables of changed cells.
   - `display: contents` is rf-layout's: its children are visited in its
-    place, and it gets the box around them (not CSS, which gives none) so
-    a row's background and hover work.
+    place, and it gets the box around them. The style pass takes its own
+    box away (no padding, border, margin, size, background, opacity,
+    transform or effects; `style.rs` `no_box`) and hit tests pass through
+    it, as CSS says. `contents-box` keeps the drawing of the box around
+    the children, so a row's background and hover work.
   - With rf-widgets, `input` of type checkbox, radio and range and
     `select` are made as the widgets; without, they are errors.
-  - List markers are real children (`li-marker`).
+  - List markers are real children (`li-marker`), made for any node with
+    `display: list-item` (markers.rs): the styling pass lists the styled
+    list items, and the markers are synced after the counters, for the
+    list items only.
   - The sheet sets a browser's look (16 px, black on white); the app's
     rules win over it.
 
@@ -2580,7 +2640,8 @@ A plugin adds widget types, providers and functions (guide:
   filled for all draws of a frame before the frame); and all textures of
   a pass have one size, so the multisampled and depth textures are made
   per view size and freed when no frame used them for three frames.
-  Deno's WebGPU draws `examples/web_3d` with the same bytes as rf-vulkan.
+  Deno's WebGPU draws the test views of `examples/web_3d` (`web-3d-views`)
+  with the same bytes as rf-vulkan.
 
   The frame code is shared too: `rf_render::gpu::GpuRenderer<D>` over a
   small `Device` trait. `GpuRenderer` holds the builder, the frame slots,

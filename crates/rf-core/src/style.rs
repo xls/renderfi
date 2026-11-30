@@ -7,13 +7,14 @@ use crate::builtin::atoms as a;
 use crate::context::Context;
 use crate::tree::NodeId;
 use crate::types::TypeInfo;
+use crate::anchoring::{self, AnchorExpr, AnchorStyle, PositionAnchor, PositionArea, TryOption, TryOrder};
 use crate::math::LenEnv;
 use crate::value::{Length, LengthUnit, Value};
 use crate::deco::{BoxDeco, Line, Side, TextShadows};
 use crate::effects::{Blend, ClipPath, FilterList, NodeEffects};
 use crate::intern::{Interned, Table};
 use rf_util::mem::Counter;
-use std::sync::LazyLock;
+use std::sync::{Arc, LazyLock};
 
 use rf_layout as L;
 
@@ -1183,10 +1184,24 @@ pub struct ComputedStyle {
     /// `display: inline` (in `layout` it is a block). A text node inside
     /// a text node with it flows in that text like a span.
     pub inline: bool,
+    /// `display: list-item` (in `layout` it is a block): the node shows a
+    /// marker and counts in the `list-item` counter.
+    pub list_item: bool,
+    /// `display: contents-box` (in `layout` it is `Contents`): the node
+    /// keeps the box around its children, with its background and hover.
+    /// Plain `contents` has no box at all.
+    pub contents_box: bool,
+    /// `position` is set to `relative`, `absolute`, `fixed` or `sticky` by
+    /// a sheet or the node (a type's default does not count): a positioned
+    /// box, drawn after the in-flow boxes of its stacking context.
+    pub positioned: bool,
     /// The line between the columns of a box with columns (`column-rule`).
     pub column_rule: Option<Box<ColumnRule>>,
     /// `content-visibility`.
     pub content_visibility: ContentVisibility,
+    /// The anchor positioning values (`anchor-name`, `position-anchor`,
+    /// `anchor()` in an inset ...): `None` for nearly every node.
+    pub anchor: Option<Arc<AnchorStyle>>,
 }
 
 /// `content-visibility`: whether what is inside the node is laid out and
@@ -1255,6 +1270,9 @@ pub struct ColumnRule {
     pub width: f32,
     /// Straight alpha 0xAARRGGBB.
     pub color: u32,
+    /// `column-rule-style`: solid, dashed, dotted and double are drawn as
+    /// such; groove, ridge, inset and outset as solid lines.
+    pub line: Line,
 }
 
 impl ComputedStyle {
@@ -1266,6 +1284,7 @@ impl ComputedStyle {
             Some(_) => self.paint.border_sides().map(|s| s.0),
         };
         self.layout.border = L::Edges { top: w[0], right: w[1], bottom: w[2], left: w[3] };
+        self.layout.reorient();
     }
 }
 
@@ -1302,6 +1321,27 @@ pub struct ScrollStyle {
     pub touch: TouchAction,
     /// `scrollbar-gutter`: room kept for the scroll bar.
     pub gutter: Gutter,
+    /// The overflow of each axis, as bits ([`ScrollStyle::CLIP_X`] ...):
+    /// what the one mode of the layout does not say.
+    pub axes: u8,
+    /// `overflow-clip-margin` in px, from the padding box.
+    pub clip_margin: f32,
+}
+
+impl ScrollStyle {
+    /// The paint clips the x axis only, the node's own clip (`clip`) is
+    /// off: `overflow-x: clip` with `overflow-y: visible`, or a clip with
+    /// a margin.
+    pub const CLIP_X: u8 = 1;
+    /// The same for the y axis.
+    pub const CLIP_Y: u8 = 2;
+    /// `overflow-x: hidden` (or clip) in a box that scrolls: the user does
+    /// not scroll along x.
+    pub const FIXED_X: u8 = 4;
+    /// The same for the y axis.
+    pub const FIXED_Y: u8 = 8;
+    /// Both axes are `clip`: the box clips, but scrolls never (no gutter).
+    pub const CLIPPED: u8 = 16;
 }
 
 /// `scrollbar-width`: the thickness of the built-in scroll bars.
@@ -1565,6 +1605,36 @@ fn parsed<T: Default>(value: Option<Value>, parse: fn(&str) -> Result<T, String>
 /// transform later (an animation) reads it with this.
 pub fn transform_origin(value: Option<Value>, warnings: &mut Vec<String>) -> TransformOrigin {
     parsed(value, TransformOrigin::parse, warnings)
+}
+
+/// The kind of an `overflow` value: 0 visible, 1 clip, 2 hidden, 3 scroll or auto.
+fn overflow_kind(x: Atom) -> u8 {
+    match x {
+        a::CLIP => 1,
+        a::HIDDEN => 2,
+        a::SCROLL | a::AUTO => 3,
+        _ => 0,
+    }
+}
+
+/// `overflow-clip-margin`: px, after an optional box keyword, measured
+/// from the padding box (`border-box` adds the border, `content-box`
+/// takes the padding off).
+fn clip_margin(value: &str, s: &L::Style, env: &LenEnv) -> f32 {
+    let mut px = 0.0;
+    let mut from = 0.0;
+    for word in value.split_ascii_whitespace() {
+        match word {
+            "padding-box" => {}
+            "border-box" => from = s.border.top.max(0.0),
+            "content-box" => from = -match s.padding.top {
+                L::Dimension::Px(p) => p,
+                _ => 0.0,
+            },
+            w => px = Length::parse(w).and_then(|l| l.resolve_px(env)).unwrap_or(0.0).max(0.0),
+        }
+    }
+    px + from
 }
 
 fn overflow(x: Atom) -> L::Overflow {
@@ -1895,13 +1965,62 @@ impl TextStyle {
     pub const NO_KERNING: u32 = 1 << 20;
     /// text-underline-position: under.
     pub const UNDERLINE_UNDER: u32 = 1 << 21;
+    /// writing-mode, in the three bits from [`TextStyle::WRITING_SHIFT`]:
+    /// 0 horizontal-tb, 1 vertical-rl, 2 vertical-lr, 3 sideways-rl,
+    /// 4 sideways-lr.
+    pub const WRITING_SHIFT: u32 = 22;
+    pub const WRITING: u32 = 7 << 22;
+    /// text-orientation, in the two bits from [`TextStyle::ORIENTATION_SHIFT`]:
+    /// 0 mixed, 1 upright, 2 sideways.
+    pub const ORIENTATION_SHIFT: u32 = 25;
+    pub const ORIENTATION: u32 = 3 << 25;
+    /// `field-sizing: content`: an input or textarea is as large as its
+    /// text. Not inherited.
+    pub const FIELD_CONTENT: u32 = 1 << 27;
+    /// `box-decoration-break: clone`: every piece of a span broken across
+    /// lines has its border and padding on both ends. Not inherited.
+    pub const DECORATION_CLONE: u32 = 1 << 28;
     /// `text-decoration-skip-ink`: 0 auto, 1 none, 2 all.
-    pub const SKIP_INK_SHIFT: u32 = 22;
-    pub const SKIP_INK: u32 = 3 << 22;
+    pub const SKIP_INK_SHIFT: u32 = 29;
+    pub const SKIP_INK: u32 = 3 << 29;
     /// The bits that change how text is laid out (the others only how it is drawn).
-    pub const LAYOUT_BITS: u32 = Self::TRANSFORM | Self::BREAK_ALL | Self::KEEP_ALL | Self::KEEP_WORDS | Self::BREAK_SPACES | Self::TABULAR | Self::ELLIPSIS | Self::INDENT_PERCENT | Self::CAPS | Self::NO_KERNING;
+    pub const LAYOUT_BITS: u32 = Self::TRANSFORM | Self::BREAK_ALL | Self::KEEP_ALL | Self::KEEP_WORDS | Self::BREAK_SPACES | Self::TABULAR | Self::ELLIPSIS | Self::INDENT_PERCENT | Self::CAPS | Self::NO_KERNING | Self::FIELD_CONTENT;
 
     /// font-variant-caps as its number (see [`TextStyle::CAPS_SHIFT`]).
+    /// writing-mode as its number (see [`TextStyle::WRITING_SHIFT`]).
+    pub fn writing_mode(&self) -> u8 {
+        ((self.bits & Self::WRITING) >> Self::WRITING_SHIFT) as u8
+    }
+
+    /// The lines of text run from top to bottom (or, with `sideways-lr`,
+    /// from bottom to top): the text is drawn turned by 90 degrees.
+    pub fn vertical(&self) -> bool {
+        self.bits & Self::WRITING != 0
+    }
+
+    /// writing-mode as the layout sees it.
+    pub fn writing(&self) -> L::Writing {
+        match self.writing_mode() {
+            0 => L::Writing::HorizontalTb,
+            1 | 3 => L::Writing::VerticalRl,
+            _ => L::Writing::VerticalLr,
+        }
+    }
+
+    /// The physical sides (0 top, 1 right, 2 bottom, 3 left) of the
+    /// logical ones: inline start, inline end, block start, block end,
+    /// as `writing-mode` and `direction` put them.
+    pub fn logical_sides(&self) -> [usize; 4] {
+        let [is, ie, bs, be] = match self.writing_mode() {
+            0 => [3, 1, 0, 2],
+            1 | 3 => [0, 2, 1, 3],
+            2 => [0, 2, 3, 1],
+            // sideways-lr: the text runs from the bottom up
+            _ => [2, 0, 3, 1],
+        };
+        if self.rtl { [ie, is, bs, be] } else { [is, ie, bs, be] }
+    }
+
     pub fn caps(&self) -> u8 {
         ((self.bits & Self::CAPS) >> Self::CAPS_SHIFT) as u8
     }
@@ -2057,7 +2176,7 @@ pub fn compute_layered_split(ctx: &Context, node: NodeId, parent_text: &TextStyl
         None => blank(*parent_text),
     };
     cs.text.bidi = UnicodeBidi::Normal;
-    cs.text.bits &= !(TextStyle::ELLIPSIS | TextStyle::BARE);
+    cs.text.bits &= !(TextStyle::ELLIPSIS | TextStyle::BARE | TextStyle::FIELD_CONTENT | TextStyle::DECORATION_CLONE);
     cs.text.rise = 0.0;
     // (line-clamp is not inherited)
     if cs.text.rare != 0 && cs.text.rare().line_clamp != 0 {
@@ -2147,7 +2266,7 @@ pub fn compute_layered_split(ctx: &Context, node: NodeId, parent_text: &TextStyl
         if parent_text.bits & TextStyle::BARE != 0 && is_look_part(ctx, node) {
             cs.layout.display = L::Display::None;
         }
-        finish(&mut cs, late, &local, warnings);
+        finish(&mut cs, late, &local, parent_text.writing(), warnings);
     })
     .1;
     if read & crate::color::READ_SCHEME != 0 {
@@ -2187,6 +2306,9 @@ fn inherit_text(t: &mut TextStyle, parent: &TextStyle, name: Atom) {
         a::LETTER_SPACING => t.letter_spacing = parent.letter_spacing,
         a::TEXT_ALIGN => t.align = parent.align,
         a::VISIBILITY => t.hidden = parent.hidden,
+        a::DIRECTION => t.rtl = parent.rtl,
+        a::WRITING_MODE => t.bits = t.bits & !TextStyle::WRITING | parent.bits & TextStyle::WRITING,
+        a::TEXT_ORIENTATION => t.bits = t.bits & !TextStyle::ORIENTATION | parent.bits & TextStyle::ORIENTATION,
         _ => {}
     }
 }
@@ -2245,7 +2367,58 @@ fn is_deco(name: Atom) -> bool {
             | a::BORDER_IMAGE_WIDTH
             | a::BORDER_IMAGE_OUTSET
             | a::BORDER_IMAGE_REPEAT
-    )
+    ) || is_logical_border(name)
+}
+
+/// The border properties that name a side by the text (`border-block-start-width`, ...).
+fn is_logical_border(name: Atom) -> bool {
+    LOGICAL_BORDERS.iter().any(|l| l.contains(&name))
+}
+
+/// The logical border longhands, each in the order inline start, inline
+/// end, block start, block end; the corners start-start, start-end,
+/// end-start, end-end (block side first).
+const LOGICAL_BORDERS: [[Atom; 4]; 4] = [
+    [a::BORDER_INLINE_START_WIDTH, a::BORDER_INLINE_END_WIDTH, a::BORDER_BLOCK_START_WIDTH, a::BORDER_BLOCK_END_WIDTH],
+    [a::BORDER_INLINE_START_STYLE, a::BORDER_INLINE_END_STYLE, a::BORDER_BLOCK_START_STYLE, a::BORDER_BLOCK_END_STYLE],
+    [a::BORDER_INLINE_START_COLOR, a::BORDER_INLINE_END_COLOR, a::BORDER_BLOCK_START_COLOR, a::BORDER_BLOCK_END_COLOR],
+    [a::BORDER_START_START_RADIUS, a::BORDER_START_END_RADIUS, a::BORDER_END_START_RADIUS, a::BORDER_END_END_RADIUS],
+];
+
+/// The physical border properties, by side (top, right, bottom, left)
+/// and by corner (top left, clockwise).
+const PHYSICAL_BORDERS: [[Atom; 4]; 4] = [
+    [a::BORDER_TOP_WIDTH, a::BORDER_RIGHT_WIDTH, a::BORDER_BOTTOM_WIDTH, a::BORDER_LEFT_WIDTH],
+    [a::BORDER_TOP_STYLE, a::BORDER_RIGHT_STYLE, a::BORDER_BOTTOM_STYLE, a::BORDER_LEFT_STYLE],
+    [a::BORDER_TOP_COLOR, a::BORDER_RIGHT_COLOR, a::BORDER_BOTTOM_COLOR, a::BORDER_LEFT_COLOR],
+    [a::BORDER_TOP_LEFT_RADIUS, a::BORDER_TOP_RIGHT_RADIUS, a::BORDER_BOTTOM_RIGHT_RADIUS, a::BORDER_BOTTOM_LEFT_RADIUS],
+];
+
+/// The decoration values with the logical border properties put on the
+/// physical sides `sides` names (see [`TextStyle::logical_sides`]). Of two
+/// values for one side, the later one wins, as in the list.
+#[cold]
+fn physical_borders(set: Vec<(Atom, &Value)>, sides: [usize; 4]) -> Vec<(Atom, &Value)> {
+    // the corner of a block side and an inline side
+    let corner = |b: usize, i: usize| match (b.min(i), b.max(i)) {
+        (0, 3) => 0,
+        (0, 1) => 1,
+        (1, 2) => 2,
+        _ => 3,
+    };
+    let [is, ie, bs, be] = sides;
+    let corners = [corner(bs, is), corner(bs, ie), corner(be, is), corner(be, ie)];
+    let mut out: Vec<(Atom, &Value)> = Vec::with_capacity(set.len());
+    for (name, value) in set {
+        let name = LOGICAL_BORDERS
+            .iter()
+            .enumerate()
+            .find_map(|(k, l)| l.iter().position(|n| *n == name).map(|j| PHYSICAL_BORDERS[k][if k == 3 { corners[j] } else { sides[j] }]))
+            .unwrap_or(name);
+        out.retain(|e| e.0 != name);
+        out.push((name, value));
+    }
+    out
 }
 
 /// The effect properties (see `effects.rs`).
@@ -2267,7 +2440,8 @@ impl StyleBase {
                 a::COLOR | a::FONT_SIZE | a::FONT_WEIGHT | a::FONT_STYLE | a::FONT_FAMILY | a::LINE_HEIGHT | a::LETTER_SPACING | a::TEXT_ALIGN | a::DIRECTION | a::WHITE_SPACE | a::FONT_SMOOTH | a::TEXT_RENDERING | a::VISIBILITY
                 | a::TEXT_DECORATION_LINE | a::TEXT_DECORATION_STYLE | a::TEXT_DECORATION_COLOR | a::TEXT_DECORATION_THICKNESS | a::TEXT_TRANSFORM | a::WORD_BREAK | a::OVERFLOW_WRAP | a::TEXT_INDENT | a::FONT_VARIANT_NUMERIC | a::FONT_VARIATION_SETTINGS | a::FONT_FEATURE_SETTINGS
                 | a::WORD_SPACING | a::LINE_CLAMP | a::HYPHENS | a::TEXT_WRAP | a::FONT_VARIANT_LIGATURES
-                | a::PLACEHOLDER_COLOR | a::SELECTION_COLOR | a::SELECTION_BACKGROUND_COLOR | a::CARET_COLOR | a::IMAGE_RENDERING | a::SCROLLBAR_COLOR => {
+                | a::PLACEHOLDER_COLOR | a::SELECTION_COLOR | a::SELECTION_BACKGROUND_COLOR | a::CARET_COLOR | a::IMAGE_RENDERING | a::SCROLLBAR_COLOR
+                | a::WRITING_MODE | a::TEXT_ORIENTATION => {
                     if declared {
                         text.push((p.name, p.default.clone()));
                     }
@@ -2291,6 +2465,8 @@ impl StyleBase {
                 }
             }
         }
+        // (every node is `relative` by default: only a declared value positions it)
+        style.positioned = false;
         StyleBase { style, text, transform: late.transform.cloned(), origin: late.origin.cloned(), own }
     }
 }
@@ -2301,8 +2477,9 @@ struct Late<'v> {
     transform: Option<&'v Value>,
     /// Only matters with a transform.
     origin: Option<&'v Value>,
-    /// The logical margins and paddings that are set (nearly no node has
-    /// one). Which side they are is known when the direction is.
+    /// The logical margins, paddings, insets and sizes that are set
+    /// (nearly no node has one). Which side they are is known when the
+    /// direction and the writing mode are.
     logical: Option<Box<Logical>>,
     /// The 3D properties that are set (`perspective`, `transform-style`,
     /// ...): nearly no node has one. The list and the origin are read at
@@ -2325,45 +2502,137 @@ struct Late<'v> {
     scroll_logical: Option<Box<[Option<f32>; 4]>>,
     /// `overflow-x` and `overflow-y`, where set after `overflow`.
     overflow: (Option<L::Overflow>, Option<L::Overflow>),
+    /// The overflow kinds of `overflow`, `overflow-x` and `overflow-y` (see `overflow_kind`).
+    overflow_kinds: (Option<u8>, Option<u8>, Option<u8>),
+    clip_margin: Option<&'v Value>,
     /// A column gap was declared (else it is 1em between columns).
     gap_set: bool,
+    /// A row gap was declared (else a subgrid uses its parent's).
+    row_gap_set: bool,
     /// `column-rule-width` (default 3), `-style` is a line, `-color`
     /// (default: the text color).
-    rule: (Option<f32>, bool, Option<u32>),
+    rule: (Option<f32>, Line, Option<u32>),
     /// `grid-row-start`, `grid-row-end`, `grid-column-start` and
     /// `grid-column-end`, where set: they win over `grid-row` and
     /// `grid-column`.
     lines: [Option<L::GridLine>; 4],
+    /// The anchor positioning values, where one is set (nearly never).
+    anchor: Option<Box<AnchorLate<'v>>>,
 }
 
-/// `margin-inline-start`, `margin-inline-end`, `padding-inline-start` and
-/// `padding-inline-end`, where set.
+/// The anchor positioning values of a style while it is made. Some of
+/// them depend on the direction, which is known at the end.
+#[derive(Default)]
+struct AnchorLate<'v> {
+    style: AnchorStyle,
+    /// `inset-inline-start` and `-end` with anchor functions.
+    inset_inline: [Option<Arc<AnchorExpr>>; 2],
+    /// `margin-inline-start` and `-end` with `anchor-size()`.
+    margin_inline: [Option<Arc<AnchorExpr>>; 2],
+    /// `position-area` and `position-try-fallbacks`, as written.
+    area: Option<&'v str>,
+    tries: Option<&'v str>,
+}
+
+/// Note a length that may hold anchor functions, for the slot `slot` of
+/// the anchor values (a later value without them clears the slot).
+fn anchored<'v>(late: &mut Late<'v>, value: &Value, env: &LenEnv, slot: for<'a> fn(&'a mut AnchorLate<'v>) -> &'a mut Option<Arc<AnchorExpr>>) {
+    let e = match value {
+        Value::Length(l) => crate::math::anchor_expr(l, env),
+        _ => None,
+    };
+    if e.is_some() || late.anchor.is_some() {
+        *slot(late.anchor.get_or_insert_default()) = e.map(Arc::new);
+    }
+}
+
+/// The logical properties of the box, where set. A logical value wins
+/// over the physical value of its side: the values come to `apply` by
+/// name, not in the order they were declared in, so that order is not
+/// known here.
 #[derive(Default)]
 struct Logical {
-    margin: (Option<L::Dimension>, Option<L::Dimension>),
-    padding: (Option<L::Dimension>, Option<L::Dimension>),
-    inset: (Option<L::Dimension>, Option<L::Dimension>),
+    /// margin, padding, inset: inline start, inline end, block start, block end.
+    sides: [[Option<L::Dimension>; 4]; 3],
+    /// inline-size, block-size, min-inline-size, min-block-size,
+    /// max-inline-size, max-block-size.
+    sizes: [Option<L::Dimension>; 6],
 }
 
 impl Logical {
-    /// Put the values on the sides they mean in a style with direction `rtl`.
-    fn apply(&self, s: &mut L::Style) {
-        for (edges, (start, end)) in [(&mut s.margin, self.margin), (&mut s.padding, self.padding), (&mut s.inset, self.inset)] {
-            let (left, right) = if s.rtl { (end, start) } else { (start, end) };
-            if let Some(d) = left {
-                edges.left = d;
-            }
-            if let Some(d) = right {
-                edges.right = d;
+    /// Note a logical value.
+    fn set(&mut self, name: Atom, d: L::Dimension) {
+        let v = Some(d);
+        match name {
+            a::MARGIN_INLINE_START => self.sides[0][0] = v,
+            a::MARGIN_INLINE_END => self.sides[0][1] = v,
+            a::MARGIN_BLOCK_START => self.sides[0][2] = v,
+            a::MARGIN_BLOCK_END => self.sides[0][3] = v,
+            a::PADDING_INLINE_START => self.sides[1][0] = v,
+            a::PADDING_INLINE_END => self.sides[1][1] = v,
+            a::PADDING_BLOCK_START => self.sides[1][2] = v,
+            a::PADDING_BLOCK_END => self.sides[1][3] = v,
+            a::INSET_INLINE_START => self.sides[2][0] = v,
+            a::INSET_INLINE_END => self.sides[2][1] = v,
+            a::INSET_BLOCK_START => self.sides[2][2] = v,
+            a::INSET_BLOCK_END => self.sides[2][3] = v,
+            a::INLINE_SIZE => self.sizes[0] = v,
+            a::BLOCK_SIZE => self.sizes[1] = v,
+            a::MIN_INLINE_SIZE => self.sizes[2] = v,
+            a::MIN_BLOCK_SIZE => self.sizes[3] = v,
+            a::MAX_INLINE_SIZE => self.sizes[4] = v,
+            _ => self.sizes[5] = v,
+        }
+    }
+
+    /// Put the values on the physical sides `sides` names (see
+    /// [`TextStyle::logical_sides`]); `vertical`: the inline size is the
+    /// height.
+    fn apply(&self, s: &mut L::Style, sides: [usize; 4], vertical: bool) {
+        for (k, edges) in [&mut s.margin, &mut s.padding, &mut s.inset].into_iter().enumerate() {
+            for (j, v) in self.sides[k].iter().enumerate() {
+                let Some(d) = *v else { continue };
+                let side = sides[j];
+                // (padding has no auto)
+                let d = if k == 1 { no_auto(d) } else { d };
+                match side {
+                    0 => edges.top = d,
+                    1 => edges.right = d,
+                    2 => edges.bottom = d,
+                    _ => edges.left = d,
+                }
             }
         }
+        for (j, v) in self.sizes.iter().enumerate() {
+            let Some(d) = *v else { continue };
+            // (even: an inline size, which is the width in horizontal-tb)
+            let width = (j % 2 == 0) != vertical;
+            let size = match j / 2 {
+                0 => &mut s.size,
+                1 => &mut s.min_size,
+                _ => &mut s.max_size,
+            };
+            if width {
+                size.width = d;
+            } else {
+                size.height = d;
+            }
+        }
+    }
+}
+
+/// `anchor-center` in `justify-self` (bit 1) or `align-self` (bit 2).
+fn anchor_center(late: &mut Late, bit: u8, on: bool) {
+    if on || late.anchor.is_some() {
+        let a = &mut late.anchor.get_or_insert_default().style;
+        a.center = if on { a.center | bit } else { a.center & !bit };
     }
 }
 
 /// A style with nothing declared.
 fn blank(text: TextStyle) -> ComputedStyle {
     let paint = PaintStyle { background: 0, gradient_to: 0, border_width: 0.0, border_color: 0, border_radius: 0.0, opacity: 1.0, clip: false, window_material: rf_util::Material::None, deco: None, transform: None, effects: None, object: None };
-    ComputedStyle { layout: L::Style::default(), paint, text, vertical_align: VerticalAlign::Baseline, scroll: ScrollStyle::default(), z_index: None, sticky: false, inline: false, column_rule: None, content_visibility: ContentVisibility::Visible }
+    ComputedStyle { layout: L::Style::default(), paint, text, vertical_align: VerticalAlign::Baseline, scroll: ScrollStyle::default(), z_index: None, sticky: false, inline: false, list_item: false, contents_box: false, positioned: false, column_rule: None, content_visibility: ContentVisibility::Visible, anchor: None }
 }
 
 /// Apply one declared value (already of the property's kind) to a style.
@@ -2394,13 +2663,16 @@ fn apply<'v>(ctx: &Context, cs: &mut ComputedStyle, late: &mut Late<'v>, env: &L
         a::DISPLAY => {
             let x = atom(v());
             cs.inline = x == a::INLINE;
+            cs.list_item = x == a::LIST_ITEM;
+            cs.contents_box = x == a::CONTENTS_BOX;
             let s = &mut cs.layout;
+            s.flow_root = x == a::FLOW_ROOT;
             s.display = match x {
                 x if x == a::NONE => L::Display::None,
                 // inline flow is the text node's job; inside, these are blocks
-                x if x == a::BLOCK || x == a::INLINE || x == a::INLINE_BLOCK => L::Display::Block,
+                x if x == a::BLOCK || x == a::INLINE || x == a::INLINE_BLOCK || x == a::FLOW_ROOT || x == a::LIST_ITEM => L::Display::Block,
                 x if x == a::GRID || x == a::INLINE_GRID => L::Display::Grid,
-                x if x == a::CONTENTS => L::Display::Contents,
+                x if x == a::CONTENTS || x == a::CONTENTS_BOX => L::Display::Contents,
                 _ => L::Display::Flex,
             }
         }
@@ -2413,34 +2685,126 @@ fn apply<'v>(ctx: &Context, cs: &mut ComputedStyle, late: &mut Late<'v>, env: &L
             };
             // (a sticky node is in the flow; it is moved when it is drawn)
             cs.sticky = x == a::STICKY;
+            cs.positioned = x != a::STATIC;
         }
         a::Z_INDEX => cs.z_index = text().trim().parse().ok(),
         a::VISIBILITY => cs.text.hidden = atom(v()) != a::VISIBLE,
-        a::TOP => s.inset.top = len(value, env),
-        a::RIGHT => s.inset.right = len(value, env),
-        a::BOTTOM => s.inset.bottom = len(value, env),
-        a::LEFT => s.inset.left = len(value, env),
-        a::WIDTH => s.size.width = len(value, env),
-        a::HEIGHT => s.size.height = len(value, env),
-        a::MIN_WIDTH => s.min_size.width = len(value, env),
-        a::MIN_HEIGHT => s.min_size.height = len(value, env),
-        a::MAX_WIDTH => s.max_size.width = len(value, env),
-        a::MAX_HEIGHT => s.max_size.height = len(value, env),
+        a::TOP => {
+            s.inset.top = len(value, env);
+            anchored(late, value, env, |a| &mut a.style.inset[0]);
+        }
+        a::RIGHT => {
+            s.inset.right = len(value, env);
+            anchored(late, value, env, |a| &mut a.style.inset[1]);
+        }
+        a::BOTTOM => {
+            s.inset.bottom = len(value, env);
+            anchored(late, value, env, |a| &mut a.style.inset[2]);
+        }
+        a::LEFT => {
+            s.inset.left = len(value, env);
+            anchored(late, value, env, |a| &mut a.style.inset[3]);
+        }
+        a::WIDTH => {
+            s.size.width = len(value, env);
+            anchored(late, value, env, |a| &mut a.style.size[0]);
+        }
+        a::HEIGHT => {
+            s.size.height = len(value, env);
+            anchored(late, value, env, |a| &mut a.style.size[1]);
+        }
+        a::MIN_WIDTH => {
+            s.min_size.width = len(value, env);
+            anchored(late, value, env, |a| &mut a.style.size[2]);
+        }
+        a::MIN_HEIGHT => {
+            s.min_size.height = len(value, env);
+            anchored(late, value, env, |a| &mut a.style.size[3]);
+        }
+        a::MAX_WIDTH => {
+            s.max_size.width = len(value, env);
+            anchored(late, value, env, |a| &mut a.style.size[4]);
+        }
+        a::MAX_HEIGHT => {
+            s.max_size.height = len(value, env);
+            anchored(late, value, env, |a| &mut a.style.size[5]);
+        }
+        a::ANCHOR_NAME | a::ANCHOR_SCOPE => {
+            let names = anchoring::parse_names(text(), name == a::ANCHOR_SCOPE).unwrap_or_default();
+            if !names.is_empty() || late.anchor.is_some() {
+                let a = &mut late.anchor.get_or_insert_default().style;
+                if name == a::ANCHOR_NAME {
+                    a.names = names;
+                } else {
+                    a.scope = names;
+                }
+            }
+        }
+        a::POSITION_ANCHOR => {
+            let p = PositionAnchor::parse(text()).unwrap_or_default();
+            if p != PositionAnchor::Auto || late.anchor.is_some() {
+                late.anchor.get_or_insert_default().style.default = p;
+            }
+        }
+        a::POSITION_AREA | a::POSITION_TRY_FALLBACKS => {
+            let t = value.as_str().filter(|t| !t.trim().eq_ignore_ascii_case("none"));
+            if t.is_some() || late.anchor.is_some() {
+                let a = late.anchor.get_or_insert_default();
+                if name == a::POSITION_AREA {
+                    a.area = t;
+                } else {
+                    a.tries = t;
+                }
+            }
+        }
+        a::POSITION_TRY_ORDER => {
+            let order = match atom(v()) {
+                a::MOST_WIDTH | a::MOST_INLINE_SIZE => TryOrder::MostWidth,
+                a::MOST_HEIGHT | a::MOST_BLOCK_SIZE => TryOrder::MostHeight,
+                _ => TryOrder::Normal,
+            };
+            if order != TryOrder::Normal || late.anchor.is_some() {
+                late.anchor.get_or_insert_default().style.order = order;
+            }
+        }
+        a::POSITION_VISIBILITY => {
+            let bits = anchoring::parse_visibility(text()).unwrap_or(0);
+            if bits != 0 || late.anchor.is_some() {
+                late.anchor.get_or_insert_default().style.visibility = bits;
+            }
+        }
         a::FLEX_GROW => s.flex_grow = f(v(), 0.0),
         a::FLEX_SHRINK => s.flex_shrink = f(v(), 1.0),
         a::FLEX_BASIS => s.flex_basis = len(value, env),
         a::MARGIN => s.margin = px(edges(v())),
         a::PADDING => s.padding = px(edges(v())),
-        a::MARGIN_TOP => s.margin.top = len(value, env),
-        a::MARGIN_RIGHT => s.margin.right = len(value, env),
-        a::MARGIN_BOTTOM => s.margin.bottom = len(value, env),
-        a::MARGIN_LEFT => s.margin.left = len(value, env),
+        a::MARGIN_TOP => {
+            s.margin.top = len(value, env);
+            anchored(late, value, env, |a| &mut a.style.margin[0]);
+        }
+        a::MARGIN_RIGHT => {
+            s.margin.right = len(value, env);
+            anchored(late, value, env, |a| &mut a.style.margin[1]);
+        }
+        a::MARGIN_BOTTOM => {
+            s.margin.bottom = len(value, env);
+            anchored(late, value, env, |a| &mut a.style.margin[2]);
+        }
+        a::MARGIN_LEFT => {
+            s.margin.left = len(value, env);
+            anchored(late, value, env, |a| &mut a.style.margin[3]);
+        }
         // (padding has no auto)
         a::PADDING_TOP => s.padding.top = no_auto(len(value, env)),
         a::PADDING_RIGHT => s.padding.right = no_auto(len(value, env)),
         a::PADDING_BOTTOM => s.padding.bottom = no_auto(len(value, env)),
         a::PADDING_LEFT => s.padding.left = no_auto(len(value, env)),
-        a::ROW_GAP => s.gap.height = num(value, env).unwrap_or(0.0).max(0.0),
+        a::ROW_GAP => {
+            let gap = num(value, env).unwrap_or(0.0);
+            // (negative: `normal`)
+            late.row_gap_set = gap >= 0.0;
+            s.gap.height = gap.max(0.0);
+        }
         a::COLUMN_GAP => {
             let gap = num(value, env).unwrap_or(0.0);
             // (negative: `normal`)
@@ -2452,6 +2816,18 @@ fn apply<'v>(ctx: &Context, cs: &mut ComputedStyle, late: &mut Late<'v>, env: &L
         a::COLUMN_FILL => s.columns.fill_auto = atom(v()) == a::AUTO,
         a::COLUMN_SPAN => s.column_span = atom(v()) == a::ALL,
         a::BREAK_INSIDE => s.break_avoid = atom(v()) != a::AUTO,
+        a::BREAK_BEFORE | a::BREAK_AFTER => {
+            let b = match atom(v()) {
+                a::COLUMN | a::ALWAYS | a::ALL => L::Break::Column,
+                a::AVOID | a::AVOID_COLUMN | a::AVOID_PAGE => L::Break::Avoid,
+                _ => L::Break::Auto,
+            };
+            if name == a::BREAK_BEFORE {
+                s.break_before = b;
+            } else {
+                s.break_after = b;
+            }
+        }
         // (`container-type` and `contain` each have their own bits of
         // `contain`, so one does not undo the other)
         a::CONTAINER_TYPE => {
@@ -2476,22 +2852,43 @@ fn apply<'v>(ctx: &Context, cs: &mut ComputedStyle, late: &mut Late<'v>, env: &L
             }
         }
         a::COLUMN_RULE_WIDTH => late.rule.0 = num(value, env),
-        a::COLUMN_RULE_STYLE => late.rule.1 = !matches!(atom(v()), a::NONE | a::HIDDEN),
+        a::COLUMN_RULE_STYLE => late.rule.1 = ctx.atom_name(atom(v())).and_then(|n| Line::parse(&n)).unwrap_or(Line::None),
         a::COLUMN_RULE_COLOR => late.rule.2 = Some(color(value, current)),
-        a::MARGIN_INLINE_START | a::MARGIN_INLINE_END | a::PADDING_INLINE_START | a::PADDING_INLINE_END | a::INSET_INLINE_START | a::INSET_INLINE_END => {
-            // (auto: not set; a later value that is auto takes an earlier one back)
-            let d = Some(len(value, env)).filter(|d| *d != L::Dimension::Auto);
-            if d.is_some() || late.logical.is_some() {
-                let l = late.logical.get_or_insert_default();
-                match name {
-                    a::MARGIN_INLINE_START => l.margin.0 = d,
-                    a::MARGIN_INLINE_END => l.margin.1 = d,
-                    a::PADDING_INLINE_START => l.padding.0 = d,
-                    a::PADDING_INLINE_END => l.padding.1 = d,
-                    a::INSET_INLINE_START => l.inset.0 = d,
-                    _ => l.inset.1 = d,
-                }
-            }
+        a::MARGIN_INLINE_START
+        | a::MARGIN_INLINE_END
+        | a::MARGIN_BLOCK_START
+        | a::MARGIN_BLOCK_END
+        | a::PADDING_INLINE_START
+        | a::PADDING_INLINE_END
+        | a::PADDING_BLOCK_START
+        | a::PADDING_BLOCK_END
+        | a::INSET_INLINE_START
+        | a::INSET_INLINE_END
+        | a::INSET_BLOCK_START
+        | a::INSET_BLOCK_END
+        | a::INLINE_SIZE
+        | a::BLOCK_SIZE
+        | a::MIN_INLINE_SIZE
+        | a::MIN_BLOCK_SIZE
+        | a::MAX_INLINE_SIZE
+        | a::MAX_BLOCK_SIZE => late.logical.get_or_insert_default().set(name, len(value, env)),
+        a::WRITING_MODE => {
+            let m = match atom(v()) {
+                a::VERTICAL_RL => 1,
+                a::VERTICAL_LR => 2,
+                a::SIDEWAYS_RL => 3,
+                a::SIDEWAYS_LR => 4,
+                _ => 0,
+            };
+            cs.text.bits = cs.text.bits & !TextStyle::WRITING | m << TextStyle::WRITING_SHIFT;
+        }
+        a::TEXT_ORIENTATION => {
+            let o = match atom(v()) {
+                a::UPRIGHT => 1,
+                a::SIDEWAYS => 2,
+                _ => 0,
+            };
+            cs.text.bits = cs.text.bits & !TextStyle::ORIENTATION | o << TextStyle::ORIENTATION_SHIFT;
         }
         a::BORDER_WIDTH => {
             let bw = num(value, env).unwrap_or(0.0).max(0.0);
@@ -2501,6 +2898,7 @@ fn apply<'v>(ctx: &Context, cs: &mut ComputedStyle, late: &mut Late<'v>, env: &L
         a::GAP => {
             let gap = num(value, env).unwrap_or(0.0);
             late.gap_set = gap >= 0.0;
+            late.row_gap_set = gap >= 0.0;
             let gap = gap.max(0.0);
             s.gap = L::Size { width: gap, height: gap };
         }
@@ -2533,7 +2931,11 @@ fn apply<'v>(ctx: &Context, cs: &mut ComputedStyle, late: &mut Late<'v>, env: &L
             }
         }
         a::ALIGN_ITEMS => s.align_items = items(atom(v())),
-        a::ALIGN_SELF => s.align_self = own(atom(v())),
+        a::ALIGN_SELF => {
+            let x = atom(v());
+            s.align_self = own(x);
+            anchor_center(late, 2, x == a::ANCHOR_CENTER);
+        }
         a::ALIGN_CONTENT => {
             s.align_content = match atom(v()) {
                 x if x == a::FLEX_START => L::AlignContent::FlexStart,
@@ -2555,10 +2957,12 @@ fn apply<'v>(ctx: &Context, cs: &mut ComputedStyle, late: &mut Late<'v>, env: &L
             });
             let g = s.grid_mut();
             if k == 0 { g.columns = list.tracks } else { g.rows = list.tracks }
-            if !list.names.is_empty() || list.auto.is_some() || g.extra.is_some() {
+            if !list.names.is_empty() || list.auto.is_some() || list.subgrid || g.extra.is_some() {
                 let e = g.extra_mut();
                 e.names[k] = list.names;
                 e.auto[k] = list.auto;
+                let bit = 1 << k;
+                e.subgrid = e.subgrid & !bit | if list.subgrid { bit } else { 0 };
             }
         }
         a::GRID_TEMPLATE_AREAS => match L::parse_areas(text()) {
@@ -2595,13 +2999,28 @@ fn apply<'v>(ctx: &Context, cs: &mut ComputedStyle, late: &mut Late<'v>, env: &L
             let line = L::parse_placement(text()).ok().filter(|_| !text().contains('/')).map(|p| p.start);
             late.lines[k] = Some(line.unwrap_or(L::GridLine::Auto));
         }
-        a::JUSTIFY_SELF => s.justify_self = own(atom(v())),
+        a::JUSTIFY_SELF => {
+            let x = atom(v());
+            s.justify_self = own(x);
+            anchor_center(late, 1, x == a::ANCHOR_CENTER);
+        }
         a::OVERFLOW => {
             s.overflow = overflow(atom(v()));
             late.overflow = (None, None);
+            late.overflow_kinds = (Some(overflow_kind(atom(v()))), None, None);
         }
-        a::OVERFLOW_X => late.overflow.0 = Some(overflow(atom(v()))),
-        a::OVERFLOW_Y => late.overflow.1 = Some(overflow(atom(v()))),
+        a::OVERFLOW_X => {
+            late.overflow.0 = Some(overflow(atom(v())));
+            late.overflow_kinds.1 = Some(overflow_kind(atom(v())));
+        }
+        a::OVERFLOW_Y => {
+            late.overflow.1 = Some(overflow(atom(v())));
+            late.overflow_kinds.2 = Some(overflow_kind(atom(v())));
+        }
+        a::OVERFLOW_CLIP_MARGIN => late.clip_margin = Some(value),
+        a::FIELD_SIZING => cs.text.set_bits(TextStyle::FIELD_CONTENT, if atom(v()) == a::CONTENT { TextStyle::FIELD_CONTENT } else { 0 }),
+        a::INTERPOLATE_SIZE => {}
+        a::BOX_DECORATION_BREAK => cs.text.set_bits(TextStyle::DECORATION_CLONE, if atom(v()) == a::CLONE { TextStyle::DECORATION_CLONE } else { 0 }),
         a::TRANSFORM => late.transform = Some(value),
         a::OBJECT_FIT | a::OBJECT_POSITION => object_property(cs, late, name, value),
         a::IMAGE_RENDERING => {
@@ -3117,22 +3536,51 @@ fn apply<'v>(ctx: &Context, cs: &mut ComputedStyle, late: &mut Late<'v>, env: &L
     true
 }
 
+/// The anchor values of a style, with the logical sides made physical.
+fn finish_anchor(late: AnchorLate, rtl: bool) -> Option<Arc<AnchorStyle>> {
+    let mut a = late.style;
+    let (start, end) = if rtl { (1, 3) } else { (3, 1) };
+    for (side, e) in [(start, &late.inset_inline[0]), (end, &late.inset_inline[1])] {
+        if e.is_some() {
+            a.inset[side] = e.clone();
+        }
+    }
+    for (side, e) in [(start, &late.margin_inline[0]), (end, &late.margin_inline[1])] {
+        if e.is_some() {
+            a.margin[side] = e.clone();
+        }
+    }
+    a.area = late.area.and_then(|t| PositionArea::parse(t, rtl)).flatten();
+    a.tries = late.tries.and_then(|t| TryOption::parse_list(t, rtl)).unwrap_or_default();
+    (!a.is_default()).then(|| Arc::new(a))
+}
+
 /// What depends on several values: grid properties count on a grid only,
 /// the box clips when it does not show its overflow, and the transform.
-fn finish(cs: &mut ComputedStyle, mut late: Late, env: &LenEnv, warnings: &mut Vec<String>) {
+fn finish(cs: &mut ComputedStyle, mut late: Late, env: &LenEnv, parent: L::Writing, warnings: &mut Vec<String>) {
     warnings.append(&mut late.space_warnings);
     // how far a span with this style is raised on its line
     cs.text.rise = cs.vertical_align.raise(cs.text.font_size, cs.text.line_height);
     let s = &mut cs.layout;
     // the layout mirrors with the text direction, and the logical sides
     // become real ones
-    s.rtl = cs.text.rtl;
+    // (sideways-lr: the text runs from the bottom up, so the turned
+    // frame's inline axis runs backwards)
+    s.rtl = cs.text.rtl != (cs.text.writing_mode() == 4);
+    s.writing = cs.text.writing();
+    let sides = cs.text.logical_sides();
     if let Some(logical) = &late.logical {
-        logical.apply(s);
+        logical.apply(s, sides, cs.text.vertical());
     }
+    if let Some(a) = late.anchor.take() {
+        cs.anchor = finish_anchor(*a, s.rtl);
+        // (placed after the layout: see `rf_layout::Style::placed_later`)
+        cs.layout.placed_later = cs.anchor.as_ref().is_some_and(|a| a.places());
+    }
+    let s = &mut cs.layout;
     if let Some(l) = &late.scroll_logical {
-        // [start, end] become [left, right], or [right, left] in rtl
-        let sides = if s.rtl { [1, 3] } else { [3, 1] };
+        // [start, end] become the physical sides
+        let sides = [sides[0], sides[1]];
         for (i, side) in sides.into_iter().enumerate() {
             if let Some(px) = l[i] {
                 cs.scroll.padding[side] = px.max(0.0);
@@ -3154,6 +3602,11 @@ fn finish(cs: &mut ComputedStyle, mut late: Late, env: &LenEnv, warnings: &mut V
     }
     if s.display != L::Display::Grid {
         s.grid = None;
+    } else if let Some(e) = s.grid.as_deref_mut().and_then(|g| g.extra.as_deref_mut())
+        && e.subgrid != 0
+    {
+        // a subgrid uses its parent's gaps, unless it has its own
+        e.own_gap = late.gap_set as u8 | (late.row_gap_set as u8) << 1;
     } else if s.grid.as_deref() == Some(&L::GridTemplate::DEFAULT) {
         // (all at their defaults: the same as none, so styles compare equal)
         s.grid = None;
@@ -3170,12 +3623,53 @@ fn finish(cs: &mut ComputedStyle, mut late: Late, env: &LenEnv, warnings: &mut V
         let (x, y) = (x.unwrap_or(s.overflow), y.unwrap_or(s.overflow));
         s.overflow = if rank(x) >= rank(y) { x } else { y };
     }
+    // what each axis does (CSS: visible or clip next to a scrolling axis
+    // is auto or hidden)
+    cs.scroll.axes = 0;
+    cs.scroll.clip_margin = 0.0;
+    if let (whole, kx, ky) = late.overflow_kinds
+        && (whole.is_some() || kx.is_some() || ky.is_some())
+    {
+        let base = whole.unwrap_or(match s.overflow {
+            L::Overflow::Visible => 0,
+            L::Overflow::Hidden => 2,
+            L::Overflow::Scroll => 3,
+        });
+        let (mut x, mut y) = (kx.unwrap_or(base), ky.unwrap_or(base));
+        if (x <= 1) != (y <= 1) {
+            let fix = |k: u8| match k {
+                0 => 3,
+                1 => 2,
+                k => k,
+            };
+            (x, y) = (fix(x), fix(y));
+        }
+        s.overflow = match x.max(y) {
+            0 => L::Overflow::Visible,
+            3 => L::Overflow::Scroll,
+            _ => L::Overflow::Hidden,
+        };
+        let sc = &mut cs.scroll;
+        if s.overflow == L::Overflow::Scroll {
+            sc.axes |= if x == 2 { ScrollStyle::FIXED_X } else { 0 } | if y == 2 { ScrollStyle::FIXED_Y } else { 0 };
+        }
+        if x == 1 && y == 1 {
+            sc.axes |= ScrollStyle::CLIPPED;
+        }
+        let margin = late.clip_margin.and_then(Value::as_str).map_or(0.0, |v| clip_margin(v, s, env));
+        // one axis clips, or a clip reaches out: the paint clips by itself
+        if (x == 1 && y == 0) || (x == 0 && y == 1) || (x == 1 && y == 1 && margin > 0.0) {
+            sc.axes |= if x == 1 { ScrollStyle::CLIP_X } else { 0 } | if y == 1 { ScrollStyle::CLIP_Y } else { 0 };
+            sc.clip_margin = margin;
+            s.overflow = if x == 1 && y == 1 { L::Overflow::Hidden } else { L::Overflow::Visible };
+        }
+    }
     // `content-visibility: auto` and `hidden` contain the layout and the paint
     let skips = cs.content_visibility != ContentVisibility::Visible;
     if skips {
         s.contain |= L::Style::CONTAIN_LAYOUT;
     }
-    cs.paint.clip = s.overflow != L::Overflow::Visible || s.contain & CONTAIN_PAINT != 0 || skips;
+    cs.paint.clip = (s.overflow != L::Overflow::Visible && cs.scroll.axes & (ScrollStyle::CLIP_X | ScrollStyle::CLIP_Y) == 0) || s.contain & CONTAIN_PAINT != 0 || skips;
     // columns are for block boxes
     if s.display != L::Display::Block {
         s.columns = L::Columns::default();
@@ -3187,8 +3681,8 @@ fn finish(cs: &mut ComputedStyle, mut late: Late, env: &LenEnv, warnings: &mut V
             s.gap.width = cs.text.font_size;
         }
         let width = late.rule.0.unwrap_or(3.0);
-        if late.rule.1 && width > 0.0 {
-            cs.column_rule = Some(Box::new(ColumnRule { width, color: late.rule.2.unwrap_or(cs.text.color) }));
+        if late.rule.1 != Line::None && width > 0.0 {
+            cs.column_rule = Some(Box::new(ColumnRule { width, color: late.rule.2.unwrap_or(cs.text.color), line: late.rule.1 }));
         }
     }
     // nearly no node has a transform; the origin only matters with one
@@ -3201,6 +3695,7 @@ fn finish(cs: &mut ComputedStyle, mut late: Late, env: &LenEnv, warnings: &mut V
     }
     cs.paint.effects = late.effects.and_then(|set| effects(&set, warnings));
     if let Some(set) = late.deco {
+        let set = if set.iter().any(|(n, _)| is_logical_border(*n)) { physical_borders(set, sides) } else { set };
         cs.paint.deco = deco(&set, env, warnings);
         fold_sides(&mut cs.paint);
         cs.sync_border();
@@ -3218,6 +3713,41 @@ fn finish(cs: &mut ComputedStyle, mut late: Late, env: &LenEnv, warnings: &mut V
             Err(w) => warnings.push(w),
         }
     }
+    // `display: contents`: the node has no box (`contents-box` keeps the
+    // one around its children)
+    if cs.layout.display == L::Display::Contents {
+        no_box(cs);
+    }
+    // the styles the layout reads in a vertical writing mode
+    cs.layout.orient(parent);
+}
+
+/// What `display: contents` leaves of a style: no padding, border,
+/// margin, size, position or overflow (the layout gives the node the box
+/// around its children), and, unless it is `contents-box`, nothing of a
+/// box is drawn: no background, border, shadow, outline, opacity,
+/// transform, effects or stacking.
+#[cold]
+fn no_box(cs: &mut ComputedStyle) {
+    let s = &mut cs.layout;
+    let zero = L::Edges::all(L::Dimension::Px(0.0));
+    (s.margin, s.padding, s.border) = (zero, zero, L::Edges::all(0.0));
+    s.size = L::Size { width: L::Dimension::Auto, height: L::Dimension::Auto };
+    (s.min_size, s.max_size) = (s.size, s.size);
+    (s.position, s.inset) = (L::Position::Relative, L::Edges::all(L::Dimension::Auto));
+    (s.aspect_ratio, s.content_box, s.flow_root) = (None, false, false);
+    s.overflow = L::Overflow::Visible;
+    s.contain &= !L::Style::CONTAIN_LAYOUT;
+    s.contain &= !(L::Style::CONTAIN_WIDTH | L::Style::CONTAIN_HEIGHT | CONTAIN_PAINT);
+    cs.content_visibility = ContentVisibility::Visible;
+    (cs.sticky, cs.paint.clip) = (false, false);
+    if cs.contents_box {
+        return;
+    }
+    let p = &mut cs.paint;
+    (p.background, p.gradient_to, p.border_width, p.border_color, p.border_radius) = (0, 0, 0.0, 0, 0.0);
+    (p.opacity, p.deco, p.transform, p.effects) = (1.0, None, None, None);
+    cs.z_index = None;
 }
 
 /// CSS `font-weight` from its enum value: `normal`, `bold` or 100 to 900.

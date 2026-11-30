@@ -21,6 +21,7 @@
 //! A whole value that is infinite is clamped ([`rf_layout::MATH_MAX`]),
 //! and NaN is 0.
 
+use crate::anchoring::{AnchorExpr, AnchorFn, AnchorSize, AnchorWhat};
 use crate::value::{Length, LengthUnit};
 use rf_layout::{DimExpr, Dimension, MathFn, RoundMode};
 use std::cell::Cell;
@@ -175,6 +176,8 @@ impl Length {
             LengthUnit::MaxContent => Dimension::MaxContent,
             LengthUnit::FitContent => Dimension::FitContent,
             LengthUnit::Expr => match expr(self.value as u32) {
+                // (placed after the layout: see `crate::anchoring`)
+                Some(e) if e.anchors => Dimension::Auto,
                 Some(e) => e.math.lower(env).dimension(),
                 None => Dimension::Auto,
             },
@@ -207,6 +210,17 @@ pub(crate) enum Math {
     Fn(MathFn, Vec<Math>),
     /// `env(name, fallback)`: the name's number in [`ENV_NAMES`].
     Env(u8, Option<Box<Math>>),
+    /// `anchor()` or `anchor-size()`: known only when the node is placed
+    /// (see `crate::anchoring`).
+    Anchor(Box<MathAnchor>),
+}
+
+/// One `anchor()` or `anchor-size()` in math.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct MathAnchor {
+    name: u32,
+    what: AnchorWhat,
+    fallback: Option<Math>,
 }
 
 /// The units a sum can hold, in the order of [`Math::coeffs`].
@@ -253,7 +267,7 @@ impl Math {
             Math::Max(l) => pick(l, f32::max)?,
             Math::Clamp(c) => c[1].eval(len)?.min(c[2].eval(len)?).max(c[0].eval(len)?),
             Math::Fn(f, args) => f.apply(&all(args)?),
-            Math::Env(..) => return None,
+            Math::Env(..) | Math::Anchor(..) => return None,
         })
     }
 
@@ -290,6 +304,46 @@ impl Math {
         })
     }
 
+    /// Does it hold `anchor()` or `anchor-size()`?
+    fn has_anchor(&self) -> bool {
+        match self {
+            Math::Anchor(_) => true,
+            Math::Num(_) | Math::Len(..) | Math::Env(..) => false,
+            Math::Add(a, b) | Math::Sub(a, b) | Math::Mul(a, b) | Math::Div(a, b) => a.has_anchor() || b.has_anchor(),
+            Math::Min(l) | Math::Max(l) | Math::Fn(_, l) => l.iter().any(Math::has_anchor),
+            Math::Clamp(c) => c.iter().any(Math::has_anchor),
+        }
+    }
+
+    /// The expression with its anchor functions, for the placing of an
+    /// anchored node (the parts without them as in [`Math::lower`]).
+    fn lower_anchor(&self, env: &LenEnv) -> AnchorExpr {
+        if !self.has_anchor() {
+            return AnchorExpr::Dim(self.lower(env));
+        }
+        let list = |l: &[Math]| l.iter().map(|m| m.lower_anchor(env)).collect();
+        match self {
+            Math::Anchor(a) => AnchorExpr::Anchor(Box::new(AnchorFn { name: a.name, what: a.what, fallback: a.fallback.as_ref().map(|f| f.lower_anchor(env)) })),
+            Math::Add(a, b) => AnchorExpr::Sum(vec![a.lower_anchor(env), b.lower_anchor(env)]),
+            Math::Sub(a, b) => AnchorExpr::Sum(vec![a.lower_anchor(env), AnchorExpr::Scale(-1.0, Box::new(b.lower_anchor(env)))]),
+            Math::Mul(a, b) => match (a.number(), b.number()) {
+                (Some(k), _) => AnchorExpr::Scale(k, Box::new(b.lower_anchor(env))),
+                (None, Some(k)) => AnchorExpr::Scale(k, Box::new(a.lower_anchor(env))),
+                (None, None) => AnchorExpr::Fn(MathFn::Mul, vec![a.lower_anchor(env), b.lower_anchor(env)]),
+            },
+            Math::Div(a, b) => match b.number() {
+                Some(k) if k != 0.0 => AnchorExpr::Scale(1.0 / k, Box::new(a.lower_anchor(env))),
+                _ => AnchorExpr::Fn(MathFn::Div, vec![a.lower_anchor(env), b.lower_anchor(env)]),
+            },
+            Math::Min(l) => AnchorExpr::Min(list(l)),
+            Math::Max(l) => AnchorExpr::Max(list(l)),
+            Math::Clamp(c) => AnchorExpr::Clamp(Box::new([c[0].lower_anchor(env), c[1].lower_anchor(env), c[2].lower_anchor(env)])),
+            Math::Fn(f, l) => AnchorExpr::Fn(*f, list(l)),
+            // (no anchor function in these: see the test above)
+            Math::Num(_) | Math::Len(..) | Math::Env(..) => AnchorExpr::Dim(self.lower(env)),
+        }
+    }
+
     /// The expression over percent and px, for layout.
     fn lower(&self, env: &LenEnv) -> DimExpr {
         let list = |l: &[Math]| l.iter().map(|m| m.lower(env)).collect();
@@ -320,6 +374,9 @@ impl Math {
                     (None, None) => DimExpr::Linear(0.0, 0.0),
                 }
             }
+            // (a length with an anchor function is `auto` for the layout:
+            // `Length::resolve` does not come here)
+            Math::Anchor(_) => DimExpr::Linear(0.0, 0.0),
         }
     }
 }
@@ -329,6 +386,8 @@ pub(crate) struct Expr {
     /// The CSS text it was parsed from.
     pub text: Arc<str>,
     math: Math,
+    /// It holds `anchor()` or `anchor-size()`.
+    anchors: bool,
 }
 
 #[derive(Default)]
@@ -352,9 +411,20 @@ fn intern(text: &str, math: Math) -> u32 {
     }
     let id = table.list.len() as u32;
     let text: Arc<str> = Arc::from(text);
-    table.list.push(Arc::new(Expr { text: text.clone(), math }));
+    let anchors = math.has_anchor();
+    table.list.push(Arc::new(Expr { text: text.clone(), math, anchors }));
     table.by_text.insert(text, id);
     id
+}
+
+/// The anchor functions of a length (`anchor()`, `anchor-size()`), when
+/// it has any: then [`Length::resolve`] gives `auto`.
+pub fn anchor_expr(l: &Length, env: &LenEnv) -> Option<AnchorExpr> {
+    if l.unit != LengthUnit::Expr {
+        return None;
+    }
+    let e = expr(l.value as u32)?;
+    e.anchors.then(|| e.math.lower_anchor(env))
 }
 
 /// The type of a value in math (CSS Values 4). A percentage is a length.
@@ -623,6 +693,9 @@ impl Parser<'_> {
         if word == b"env" {
             return self.env();
         }
+        if word == b"anchor" || word == b"anchor-size" {
+            return self.anchor(word == b"anchor-size");
+        }
         // `round(up, ...)`: the rounding mode first
         let mut mode = RoundMode::Nearest;
         if word == b"round" {
@@ -716,6 +789,53 @@ impl Parser<'_> {
             Some(i) => Some((Math::Env(i, fallback.map(Box::new)), Ty::Len)),
             None => Some((fallback?, Ty::Len)),
         }
+    }
+}
+
+impl Parser<'_> {
+    /// `anchor([name] side [, fallback])` or `anchor-size([name] [size]
+    /// [, fallback])`, after the `(`. The name and the side come in any order.
+    fn anchor(&mut self, size: bool) -> Option<Part> {
+        let (mut name, mut what) = (None, None);
+        loop {
+            self.ws();
+            let start = self.i;
+            while self.s.get(self.i).is_some_and(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_' | b'%' | b'.')) {
+                self.i += 1;
+            }
+            if self.i == start {
+                break;
+            }
+            let word = std::str::from_utf8(&self.s[start..self.i]).ok()?.to_ascii_lowercase();
+            if word.starts_with("--") {
+                if name.is_some() {
+                    return None;
+                }
+                name = Some(crate::anchoring::name_of(&word)?);
+                continue;
+            }
+            if what.is_some() {
+                return None;
+            }
+            what = Some(if size { AnchorWhat::Size(crate::anchoring::size_word(&word)?) } else { AnchorWhat::Side(crate::anchoring::side_word(&word)?) });
+        }
+        // (anchor() needs a side; anchor-size() without one is the property's axis)
+        let what = match what {
+            Some(w) => w,
+            None if size => AnchorWhat::Size(AnchorSize::Auto),
+            None => return None,
+        };
+        let fallback = match self.eat(b',') {
+            Some(()) => Some(match self.sum()? {
+                (m, Ty::Len) => m,
+                // a plain number is px
+                (m, Ty::Num) => Math::Len(m.number()?, LengthUnit::Px),
+                _ => return None,
+            }),
+            None => None,
+        };
+        self.eat(b')')?;
+        Some((Math::Anchor(Box::new(MathAnchor { name: name.unwrap_or(0), what, fallback })), Ty::Len))
     }
 }
 
@@ -940,5 +1060,33 @@ mod tests {
         assert_eq!(Length::parse("env(keyboard-inset-top)"), None);
         assert_eq!(Length::parse("env(safe-area-inset-top, red)"), None);
         assert_eq!(Length::parse("env(safe-area-inset-top)").unwrap().to_string(), "env(safe-area-inset-top)");
+    }
+
+    #[test]
+    fn anchor_functions_are_auto_for_the_layout_and_kept_for_placing() {
+        let e = env();
+        for s in ["anchor(top)", "anchor(--a bottom)", "anchor(right --a, 4px)", "anchor(50%)", "calc(anchor(bottom) + 4px)", "anchor-size()", "anchor-size(--a width)", "min(anchor-size(height), 300px)", "anchor(--tip center, 1em)"] {
+            let l = Length::parse(s).unwrap_or_else(|| panic!("{s}"));
+            assert_eq!(l.resolve(&e), Dimension::Auto, "{s}");
+            assert!(anchor_expr(&l, &e).is_some(), "{s}");
+            assert_eq!(l.to_string(), s);
+        }
+        // a side is needed, and one name and one side at most
+        for s in ["anchor()", "anchor(--a)", "anchor(top bottom)", "anchor(--a --b top)", "anchor(middle)", "anchor-size(depth)", "anchor(top, red)"] {
+            assert_eq!(Length::parse(s), None, "{s}");
+        }
+        // the fallback and the px parts are measured now; the anchor later
+        let x = anchor_expr(&Length::parse("calc(anchor(--a bottom) + 1em)").unwrap(), &e).unwrap();
+        let name = crate::anchoring::name_of("--a").unwrap();
+        let v = x.eval(100.0, &mut |f| {
+            assert_eq!((f.name, f.what), (name, AnchorWhat::Side(crate::anchoring::AnchorSide::Bottom)));
+            Some(50.0)
+        });
+        assert_eq!(v, Some(70.0));
+        let fb = anchor_expr(&Length::parse("anchor(top, 10%)").unwrap(), &e).unwrap();
+        assert_eq!(fb.eval(200.0, &mut |_| None), Some(20.0), "the fallback, with its percentage");
+        let none = anchor_expr(&Length::parse("anchor(top)").unwrap(), &e).unwrap();
+        assert_eq!(none.eval(200.0, &mut |_| None), None, "no anchor and no fallback: auto");
+        assert!(anchor_expr(&Length::parse("calc(1em + 2px)").unwrap(), &e).is_none());
     }
 }

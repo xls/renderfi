@@ -108,8 +108,8 @@ The widget does not draw the 3D scene. It only says **what** to draw. `take_scen
     /// its size in device pixels, and the scene. `None`: nothing changed.
     /// Also asks for a repaint of the overlays when the document changed.
     pub fn take_scene(&mut self, cx: &mut WidgetCx, scale: f32) -> Option<(String, u32, u32, Scene3d)> {
-        let s = cx.size();
-        let size = (((s.width * scale).round() as u32).max(1), ((s.height * scale).round() as u32).max(1));
+        // the size the frame shows the view at: the target is drawn 1:1
+        let size = cx.pixel_size(scale);
         let doc = self.doc.clone();
         let mut doc = doc.lock().unwrap_or_else(|e| e.into_inner());
         if doc.revision != self.painted {
@@ -1044,7 +1044,9 @@ scripts/build_web.sh modeler                 # Windows: scripts\build_web.cmd mo
 python3 scripts/serve_web.py out/web/modeler # then open http://localhost:8000/
 ```
 
-`scripts/test_web.sh modeler` builds it and runs it with no browser (Deno): the app starts, draws the default scene in its four views, takes pointer, wheel and key input, and writes no error to the console; with Deno's WebGPU the frames are drawn with no validation error.
+`scripts/test_web.sh modeler` builds it and runs it with no browser (Deno): the app starts, draws the default scene in its four views, takes pointer, wheel and key input, and writes no error to the console; with Deno's WebGPU the frames are drawn with no validation error. Then File > Open, Ctrl+O, a dropped file and File > Save run on a small fake DOM (`web/tests/files.mjs`). `scripts/test_web_browser.sh` does the same in a headless Chromium, with the browser's own file picker and downloads.
+
+The picker opens only while the page's pointer or key event runs (a browser asks for "user activation"). That works because the web loop handles an input event at once: the menu's action, and with it `Services::open_files`, runs inside the page's handler of the pointer or key event. An app that opens a dialog later (from a timer, or after a `fetch`) gets no picker in a browser.
 
 What is the same: the four 3D views (render targets of the built-in 3D pipeline, 4x MSAA), every shading mode, the gizmo and the edit tools, GPU picking for the hover (WebGPU reads targets back, one frame late), the dock and its layouts, the timeline and playback, undo, themes and languages.
 

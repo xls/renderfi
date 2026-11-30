@@ -546,6 +546,28 @@ fn a_target_shown_smaller_asks_for_its_mipmaps() {
     assert_eq!(b.targets_minified(), [false, false]);
 }
 
+#[test]
+fn a_target_of_its_shown_size_is_drawn_one_to_one_at_every_scale() {
+    // a 3D view at a place that is not a whole number of device pixels
+    for scale in [1.0, 1.25, 1.5, 1.75, 2.0, 3.0] {
+        for (x, y, w, h) in [(0.0, 0.0, 640.0, 400.0), (13.3, 7.5, 201.0, 99.9), (250.6, 33.1, 333.3, 187.4)] {
+            let (tw, th) = shown_size(x, y, w, h, scale);
+            let target = Arc::new(crate::Image::target("view", tw, th));
+            let mut dl = DisplayList::new();
+            dl.image(Rect::new(x, y, w, h), target);
+            let mut b = Builder::new(BuilderOptions::default());
+            let f = b.build(&dl, &FontCollection::new(), 2000, 2000, scale);
+            let r = f.instances[0].rect;
+            assert_eq!(((r[2] - r[0]) as u32, (r[3] - r[1]) as u32), (tw, th), "at {scale}: the box {x},{y} {w}x{h}");
+            assert!(r.iter().all(|v| v.fract() == 0.0), "on whole pixels: {r:?}");
+            assert_eq!(b.targets_minified(), [false]);
+        }
+    }
+    // the box times the scale, rounded, is not always the size shown:
+    // at x = 0.6 and 125 % a box 10 wide covers 12 device pixels, not 13
+    assert_eq!(shown_size(0.6, 0.0, 10.0, 10.0, 1.25), (12, 13));
+}
+
 /// A list with every kind of command, and a frame that shows it nested:
 /// at an offset, under a clip, twice in a list that is nested itself, and
 /// inside transforms.
