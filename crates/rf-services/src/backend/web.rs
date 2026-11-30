@@ -7,7 +7,11 @@
 //!   The chosen files come as `blob:` URLs with the file's name after the
 //!   `#` (as files dropped on the page do): `blob:https://host/id#scene.glb`.
 //!   The app loads them with `fetch` (`HttpAssets` as the UI's URL source).
-//!   A cancelled picker gives no paths.
+//!   A cancelled picker gives no paths. A browser shows the picker only
+//!   while a user's input event runs ("user activation"): call
+//!   [`crate::Services::open_files`] from the handling of a click or a
+//!   key (the web loop handles each page event at once), not from a timer
+//!   or after a `fetch`.
 //! - **Save**: there is no save dialog. The answer comes at once, with the
 //!   suggested name as the path; [`crate::write_file`] then gives the bytes
 //!   to the browser as a download with that name.

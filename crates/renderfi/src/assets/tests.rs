@@ -55,6 +55,8 @@ fn paths_are_normalized_and_stay_inside() {
     assert_eq!(normalize_path("C:/x"), None);
     assert_eq!(normalize_path(""), None);
     assert!(is_url("https://x.org/a.png") && is_url("app+v1://x") && !is_url("icons/a.svg") && !is_url("://x"));
+    // the web: a file the user picked or dropped, with its name after the `#`
+    assert!(is_url("blob:http://localhost:8000/1f2e-9a#scene.glb") && is_url("blob:null/1f2e-9a") && !is_url("blob:"));
 }
 
 #[test]
