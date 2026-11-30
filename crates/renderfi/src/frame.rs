@@ -1052,6 +1052,12 @@ pub(crate) struct FrameState {
     restyle: bool,
     /// `Context::paint_version` when styles were last computed.
     styled_paint: u64,
+    /// Nodes whose style is computed again from the rules they matched
+    /// before: what they measure against changed (the window's size for
+    /// `vh`, the background of `body` for the root of an HTML page), not
+    /// what matches them. The nodes below follow only when what they
+    /// inherit is new.
+    own_dirty: Vec<NodeId>,
     /// Nodes to restyle with their subtrees, matching every selector again
     /// (a rule a tool edited matches them).
     style_dirty: FastSet<NodeId>,
@@ -4695,7 +4701,7 @@ impl FrameState {
     /// True when no change waits for the next update: only the tree, the
     /// window size and the clock can give it work (`update_once`).
     pub(crate) fn settled(&self) -> bool {
-        !self.force && !self.restyle && self.style_dirty.is_empty() && self.state_changes.is_empty() && self.press_dirty.is_empty() && self.layout_dirty.is_empty()
+        !self.force && !self.restyle && self.style_dirty.is_empty() && self.own_dirty.is_empty() && self.state_changes.is_empty() && self.press_dirty.is_empty() && self.layout_dirty.is_empty()
     }
 
     /// Recompute the styles of these nodes and their subtrees only.
@@ -6253,7 +6259,9 @@ impl FrameState {
             }
             if bg != self.canvas.from_body {
                 self.canvas.from_body = bg;
-                self.style_dirty.insert(root);
+                // (the root takes it: its own style again, in one more
+                // round; no rule matches another node for it)
+                self.own_dirty.push(root);
             }
         }
     }
@@ -7110,11 +7118,11 @@ impl FrameState {
         // new size changes what a rule says, style and lay out again
         // (and a node styled once more: a fixed node whose containing block changed)
         let queries = inputs.index.filter(|i| i.has_container_queries());
-        if queries.is_some() || !self.style_dirty.is_empty() {
+        if queries.is_some() || !self.style_dirty.is_empty() || !self.own_dirty.is_empty() {
             for _ in 0..CONTAINER_PASSES {
                 let changed = queries.is_some_and(|index| !self.containers.is_empty() && self.settle_containers(index));
                 // (a node that stopped being a container also asks for it)
-                if !changed && self.style_dirty.is_empty() {
+                if !changed && self.style_dirty.is_empty() && self.own_dirty.is_empty() {
                     break;
                 }
                 let more = self.update_once(ctx, fonts, font_set, inputs, width, height);
@@ -7142,7 +7150,7 @@ impl FrameState {
         let key = (ctx.layout_version(), width.to_bits(), height.to_bits());
         let same_tree = key == self.layout_key && !self.force;
         let paint_same = ctx.paint_version() == self.styled_paint;
-        if same_tree && paint_same && !self.restyle && !self.animating && self.style_dirty.is_empty() && self.state_changes.is_empty() && self.press_dirty.is_empty() && self.layout_dirty.is_empty() && !self.anchor_again {
+        if same_tree && paint_same && !self.restyle && !self.animating && self.style_dirty.is_empty() && self.own_dirty.is_empty() && self.state_changes.is_empty() && self.press_dirty.is_empty() && self.layout_dirty.is_empty() && !self.anchor_again {
             // nothing to do: no node is styled, nothing is laid out
             self.stats.relayout = false;
             (self.stats.styled, self.stats.matched, self.stats.laid_out, self.stats.shaped, self.stats.measured) = (0, 0, 0, 0, 0);
@@ -7211,6 +7219,7 @@ impl FrameState {
         }
         self.media = media;
         let dirty = std::mem::take(&mut self.style_dirty);
+        let own_dirty = std::mem::take(&mut self.own_dirty);
         let states = std::mem::take(&mut self.state_changes);
         let press = std::mem::take(&mut self.press_dirty);
         self.force = false;
@@ -7300,6 +7309,7 @@ impl FrameState {
         } else {
             self.list_awake();
             self.mark_changes(ctx, &mut pass, root, same_size, &dirty, &states, &press);
+            pass.todo.extend(own_dirty.iter().copied().filter(|n| ctx.node(*n).is_some()));
             // parents first, siblings next to each other (their walks share
             // the ancestors in the filter)
             let parent = |id: NodeId| ctx.node(id).and_then(|n| n.parent).unwrap_or(NodeId::NULL);
