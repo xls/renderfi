@@ -577,3 +577,50 @@ fn an_absolute_picture_fills_its_card() {
     let white = (130..152).flat_map(|y| (10..130).map(move |x| (x, y))).filter(|&(x, y)| s.pixel(x, y) == 0xffff_ffff).count();
     assert!(white > 10, "the words show over the picture");
 }
+
+/// A child with `height: 100%` in a box whose height comes from
+/// `aspect-ratio`: the height is definite (CSS Sizing 4: a size worked
+/// out from a definite size through the aspect ratio is definite), also
+/// for a button (a flex row that centers its content) and for a flex
+/// item in a column whose height is not definite. Chromium: every
+/// `.fill` is 160 x 90.
+#[test]
+fn a_height_from_aspect_ratio_is_a_base_for_percentages() {
+    const PAGE: &str = r#"<!DOCTYPE html>
+<link rel="preset" href="html">
+<html><head><style>
+body { margin: 20px }
+.box { display: block; width: 160px; aspect-ratio: 16 / 9; padding: 0; border: 0; margin: 0 0 10px }
+.fill { width: 100%; height: 100% }
+</style></head>
+<body>
+  <div class="box" id="a"><div class="fill" id="fa"></div></div>
+  <button class="box" id="b"><div class="fill" id="fb"></div></button>
+  <button class="box" id="c" style="aspect-ratio: auto; height: 90px"><div class="fill" id="fc"></div></button>
+  <div class="box" id="d"><div style="display: contents"><div class="fill" id="fd"></div></div></div>
+  <button class="box" id="e"><div style="display: contents"><div class="fill" id="fe"></div></div></button>
+  <button class="box" id="f"><div class="fill" id="ff" style="display: flex"></div></button>
+  <div style="display: flex; flex-direction: column; width: 160px"><button class="box" id="g" style="width: 100%"><div class="fill" id="fg"></div></button></div>
+  <div style="display: flex; flex-direction: column; width: 160px"><div class="box" id="h" style="width: 100%"><div class="fill" id="fh"></div></div></div>
+  <div style="display: flex; width: 160px; align-items: flex-start"><button class="box" id="i"><div class="fill" id="fi"></div></button></div>
+</body></html>"#;
+    let (mut ui, _) = load(PAGE);
+    let cases = ["a", "b", "c", "d", "e", "f", "g", "h", "i"];
+    let sizes = |ui: &Ui| -> Vec<(f32, f32, f32, f32)> { cases.iter().map(|c| rect(ui, &format!("f{c}"))).collect() };
+    for c in cases {
+        let (bx, by, bw, bh) = rect(&ui, c);
+        let (x, y, w, h) = rect(&ui, &format!("f{c}"));
+        assert_eq!((bw, bh), (160.0, 90.0), "#{c}");
+        assert_eq!((x, y, w, h), (bx, by, 160.0, 90.0), "#{c}: the fill covers its box");
+    }
+    // a new width: the incremental update gives what a full one gives
+    let g = ui.find("g").unwrap();
+    ui.set_style(g, "width: 50%").unwrap();
+    ui.update(600.0, 900.0);
+    assert_eq!(rect(&ui, "fg").2, 80.0);
+    assert_eq!(rect(&ui, "fg").3, 45.0);
+    let inc = sizes(&ui);
+    ui.frame.invalidate();
+    ui.update(600.0, 900.0);
+    assert_eq!(inc, sizes(&ui));
+}
