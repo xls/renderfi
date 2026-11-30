@@ -413,3 +413,34 @@ fn a_flex_span_in_a_button_lays_out_its_items() {
     assert!((note.0 + note.2 - 207.0).abs() < 0.01, "at the right end: {note:?}");
     assert!(note.2 > 30.0 && note.2 < 80.0, "as wide as its words: {note:?}");
 }
+
+/// A span in a text has the box of its own letters (getBoundingClientRect),
+/// not the text's: the count in the label of a flex button (litty's "All
+/// 4" filter). Chromium: the label 36.5 wide, the count 7.1 wide at 29.5
+/// in it (after "All" and its 8 px margin). The same box for a piece on two
+/// lines: from the first line's top to the last line's bottom.
+#[test]
+fn a_piece_has_the_box_of_its_letters() {
+    let ui = load(
+        r#"<link rel="preset" href="html"><body style="margin: 16px; font: 700 13px sans-serif">
+          <style>
+            button { display: inline-flex; align-items: center; gap: 4px; padding: 0; border: 0; background: none }
+            .label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+            .n { margin-left: 8px; font-weight: 300 }
+          </style>
+          <button><span class="label" id="label">All<span class="n" id="n">4</span></span><span>v</span></button>
+          <p id="p" style="width: 60px">one <b id="b">two three four</b> five</p>
+        </body>"#,
+        300.0,
+        300.0,
+    );
+    let (label, n) = (rect(&ui, "label"), rect(&ui, "n"));
+    assert!(n.2 > 4.0 && n.2 < 12.0, "as wide as its digit: {n:?}");
+    assert!((n.0 + n.2 - (label.0 + label.2)).abs() < 0.01, "at the end of the label: {label:?} {n:?}");
+    assert!(n.0 - label.0 > 8.0 + 15.0, "after the word and the margin: {label:?} {n:?}");
+    assert_eq!((n.1, n.3), (label.1, label.3), "on the label's line");
+    // a piece on more lines: from its first letter's line to its last
+    let (p, b) = (rect(&ui, "p"), rect(&ui, "b"));
+    assert!(b.3 > p.3 / 2.0 && b.1 >= p.1 && b.2 <= p.2 + 0.01, "{p:?} {b:?}");
+    assert_eq!(b.1, p.1, "from the first line: {p:?} {b:?}");
+}

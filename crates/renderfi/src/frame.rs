@@ -420,6 +420,39 @@ fn span_boxes(fonts: &FontCollection, set: &FontSet, tl: &TextLayout, node: Node
     }
 }
 
+/// The box of each piece of a text (`spans`: the end byte and the node of
+/// each piece, in order) in the window: around its run of letters and the
+/// runs of the pieces inside it, on all its lines, from the top to the
+/// bottom of each line. `None` where it is not known (vertical text, no
+/// lines): the piece then has the text's box.
+fn piece_boxes(ctx: &Context, spans: &[(usize, NodeId)], tl: Option<&TextLayout>, ts: &TextStyle, content: Rect) -> Vec<Option<Rect>> {
+    let Some(tl) = tl.filter(|_| !ts.vertical() && ts.writing_mode() == 0) else { return vec![None; spans.len()] };
+    let mut out = Vec::with_capacity(spans.len());
+    for (k, &(end, node)) in spans.iter().enumerate() {
+        let start = if k == 0 { 0 } else { spans[k - 1].0 };
+        // (the pieces inside it come right after it)
+        let last = spans[k + 1..].iter().take_while(|&&(_, n)| ctx.tree().is_ancestor(node, n)).last().map_or(end, |e| e.0);
+        let (mut x0, mut y0, mut x1, mut y1) = (f32::INFINITY, f32::INFINITY, f32::NEG_INFINITY, f32::NEG_INFINITY);
+        for (li, line) in tl.lines.iter().enumerate() {
+            let (from, to) = (start.max(line.start), last.min(line.end));
+            if from >= to {
+                continue;
+            }
+            tl.line_range(li, from, to, &mut |l, r| {
+                (x0, x1) = (x0.min(l), x1.max(r));
+                (y0, y1) = (y0.min(line.top), y1.max(line.top + line.height));
+            });
+        }
+        if x0 > x1 {
+            // (no letters: where it stands, no wide)
+            let (x, top, h) = tl.caret(start);
+            (x0, x1, y0, y1) = (x, x, top, top + h);
+        }
+        out.push(Some(Rect::new(content.x + x0, content.y + y0, x1 - x0, y1 - y0)));
+    }
+    out
+}
+
 /// The letters `text-transform` shows for `text` (`how`: the transform
 /// bits of a text style, not 0).
 pub(crate) fn transform_text(text: Cow<'_, str>, how: u32) -> Cow<'_, str> {
@@ -8940,10 +8973,15 @@ impl FrameState {
                     self.unplace(ctx, nl.spans()[k].1);
                 }
             }
-            for &(_, sp) in nl.spans().iter().filter(|_| nl.style.layout.display != L::Display::None) {
+            // (each piece's box: the box around its run of letters and
+            // those of the pieces inside it, on all its lines, as
+            // getBoundingClientRect gives)
+            let runs = if nl.style.layout.display == L::Display::None { Vec::new() } else { piece_boxes(ctx, nl.spans(), nl.text.as_deref(), &nl.style.text, content) };
+            for (k, &(_, sp)) in nl.spans().iter().enumerate().filter(|_| nl.style.layout.display != L::Display::None) {
                 if let Some(s) = self.layouts.get_mut(sp.index().unwrap()).and_then(|s| s.as_mut()).filter(|s| s.id == sp) {
                     self.kept.touch(sp);
-                    (s.rect, s.content, s.placed, s.is_span) = (rect, content, true, true);
+                    let run = runs.get(k).copied().flatten().unwrap_or(rect);
+                    (s.rect, s.content, s.placed, s.is_span) = (run, run, true, true);
                     // nothing of a box (it may have been one, elsewhere).
                     // (`transform_animating` and `layout_animating` stay:
                     // they come from the style, which a placed text does not
