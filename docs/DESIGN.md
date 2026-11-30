@@ -1339,6 +1339,18 @@ measured sizes during one update.
        at the new place (`kept::Whole`).
      `kept_tests::runs_moved_by_an_offset_are_exact` compares the list and
      the pixels with a new recording at scales 1 and 2.
+     The run need not be of the children of the scroll container
+     (2026-12-01). In a web page the rows are deeper: page, content,
+     table, rows. Below a container that scrolled, no kept piece of a node
+     holds, but the runs are still looked up, at any depth
+     (`QUIET_SCROLL` in frame.rs).
+   - **What is left out of a list** (2026-12-01). A node whose ink is
+     outside the clip is not visited (`FrameState::ink_of`). A box with
+     decorations has ink bounds too: its border box, made larger by its
+     outer shadows and its outline (`frame::deco_reach`). Before, such a
+     box had none, so a table whose rows have a border on one side
+     recorded every row. Nodes with a transform, an effect or a border
+     image still have no bounds.
    - What else a list costs is kept small: the walk's stack and the glyph
      lists of the last list are used again (a list that records the same
      text again allocates nothing), and the ink bounds note each child's
