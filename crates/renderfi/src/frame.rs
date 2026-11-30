@@ -1768,6 +1768,27 @@ pub(crate) fn font_for(fonts: &FontCollection, set: &FontSet, t: &TextStyle) -> 
     }
 }
 
+/// The sizes of `ch`, `ex`, `cap` and `ic` in the font of `t`, in em (CSS
+/// Values 4): the advance of "0", the x-height, the height of the
+/// capitals, the advance of "水". What the font lacks is the CSS guess.
+pub(crate) fn font_units(fonts: &FontCollection, set: &FontSet, t: &TextStyle) -> rf_core::FontUnits {
+    let guess = rf_core::FontUnits::GUESS;
+    let Some(font) = fonts.get(font_for(fonts, set, t)) else { return guess };
+    let m = font.metrics();
+    if m.units_per_em == 0 {
+        return guess;
+    }
+    let em = m.units_per_em as f32;
+    let advance = |c: char| font.glyph_id(c).map(|g| font.advance(g) / em).filter(|a| *a > 0.0);
+    let height = |h: f32| (h > 0.0).then_some(h / em);
+    rf_core::FontUnits {
+        ch: advance('0').unwrap_or(guess.ch),
+        ex: height(m.x_height).unwrap_or(guess.ex),
+        cap: height(m.cap_height).unwrap_or(guess.cap),
+        ic: advance('\u{6C34}').unwrap_or(guess.ic),
+    }
+}
+
 /// `id` without the bold or the slant drawn for a face the family lacks
 /// when `font-synthesis` says not to make them.
 fn made_up(id: FontId, t: &TextStyle) -> FontId {
@@ -5995,6 +6016,18 @@ impl FrameState {
                 let warned = pass.warnings.len();
                 let computed = &mut self.computed;
                 let mut cs = Arc::new(style::compute_layered_split(ctx, id, &parent.text, values, important, &env, &mut pass.warnings, &mut |a, used| computed.learn(a, used)));
+                // `ch`, `ex`, `cap` or `ic`: measured in the node's font, then
+                // the style again with them (rare)
+                if env.used.get() & rf_core::LenEnv::FONT != 0
+                    && let Some(set) = &pass.font_set
+                {
+                    let units = font_units(pass.fonts, set, &cs.text);
+                    if units != env.font {
+                        env.font = units;
+                        let mut again = Vec::new();
+                        cs = Arc::new(style::compute_layered_split(ctx, id, &parent.text, values, important, &env, &mut again, &mut |_, _| {}));
+                    }
+                }
                 // (the first node of a kind teaches which of its values are style properties)
                 if alike && pass.warnings.len() == warned && self.computed.plain(node_props) {
                     // (one copy: the style the last node of this kind got, when it is the same)
@@ -6081,6 +6114,7 @@ impl FrameState {
                 // (`em` in keyframes: the node's font size; for `font-size`, the parent's)
                 let mut node_env = self.len_env(cs.text.font_size, self.root_font, pass.viewport);
                 node_env.lh = cs.text.line_px();
+                node_env.font = env.font;
                 node_env.dark = if cs.text.rare != 0 { cs.text.rare().dark(pass.inputs.dark) } else { pass.inputs.dark };
                 let mut font_env = self.len_env(parent.text.font_size, self.root_font, pass.viewport);
                 font_env.lh = parent.text.line_px();

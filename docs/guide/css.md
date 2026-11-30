@@ -586,8 +586,8 @@ The other units are the web's:
 | `vmin`, `vmax` | 1% of the window's smaller, larger side |
 | `svh`, `lvh`, `dvh`, `svw`, `lvw`, `dvw`, `svmin` ... `dvmax` | the same as `vh`, `vw`, `vmin` and `vmax`: a window has no browser bars that come and go, so the small, large and dynamic viewports are one |
 | `vi`, `vb` (and `svi` ... `dvb`) | the same as `vw` and `vh`: the inline axis is always horizontal |
-| `ch`, `ex` | half an em (the font is not measured for them) |
-| `cap` | 0.7 em; `ic`: one em |
+| `ch`, `ex` | the advance of "0" and the x-height of the node's font (half an em when the font has none) |
+| `cap` | the height of the capitals (0.7 em when the font does not say); `ic`: the advance of "水" (one em when the font has none) |
 | `lh` | the node's line height (for `line-height` itself: the parent's) |
 | `rlh` | the root node's line height |
 | `cqw`, `cqh`, `cqi`, `cqb`, `cqmin`, `cqmax` | 1% of the nearest container (see [@container](#container)) |

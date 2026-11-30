@@ -32,13 +32,42 @@ fn font_relative_units() {
     assert_eq!(ui.layout(k[2]).unwrap().style.text.font_size, 30.0, "an em font size is of the parent's");
     assert_eq!(width(&ui, k[2]), 30.0);
     assert_eq!(ui.layout(k[3]).unwrap().style.text.font_size, 24.0);
-    assert_eq!((width(&ui, k[4]), ui.layout(k[4]).unwrap().rect.height), (40.0, 20.0), "ch and ex are half an em");
+    // ch: the advance of "0" in the font (Noto Sans: 0.572 em); ex: its
+    // x-height (0.536 em)
+    let (w, h) = (width(&ui, k[4]), ui.layout(k[4]).unwrap().rect.height);
+    assert!((w - 4.0 * 0.572 * 20.0).abs() < 0.01 && (h - 2.0 * 0.536 * 20.0).abs() < 0.01, "{w} x {h}");
     // a new root font size reaches every rem
     let root = ui.context().root().unwrap();
     ui.set(root, "font-size", 30).unwrap();
     ui.update(800.0, 600.0);
     assert_eq!(width(&ui, k[1]), 60.0);
     assert!(ui.take_warnings().is_empty());
+}
+
+/// `ch` follows the node's font: a new font family measures it again, and
+/// the incremental update gives what a full one gives.
+#[test]
+fn ch_follows_the_font() {
+    let (mut ui, _, k) = page(".w { width: 11ch; height: 1ex }", "font-size: 36px; flex-direction: column; align-items: flex-start", &[("box", "class: w"), ("box", "class: w; font-family: mono")]);
+    ui.update(800.0, 600.0);
+    let sans = width(&ui, k[0]);
+    let mono = width(&ui, k[1]);
+    assert!((sans - 11.0 * 0.572 * 36.0).abs() < 0.01, "{sans}");
+    assert!(mono != sans && mono > 11.0 * 0.5 * 36.0, "{mono}");
+    // the font changes: ch is measured again
+    ui.set_style(k[0], "class: w; font-family: mono").unwrap();
+    ui.update(800.0, 600.0);
+    assert_eq!(width(&ui, k[0]), mono);
+    let root = ui.context().root().unwrap();
+    ui.set_style(root, "font-size: 36px; flex-direction: column; align-items: flex-start; font-family: mono").unwrap();
+    ui.set_style(k[1], "class: w").unwrap();
+    ui.update(800.0, 600.0);
+    let inc: Vec<_> = k.iter().map(|&n| ui.layout(n).unwrap().rect).collect();
+    ui.frame.invalidate();
+    ui.update(800.0, 600.0);
+    let full: Vec<_> = k.iter().map(|&n| ui.layout(n).unwrap().rect).collect();
+    assert_eq!(inc, full);
+    assert_eq!(inc[1].width, mono, "an inherited font measures ch too");
 }
 
 #[test]

@@ -2520,6 +2520,7 @@ pub fn compute_layered_split(ctx: &Context, node: NodeId, parent_text: &TextStyl
     local.container = env.container;
     local.css_env = env.css_env;
     local.rlh = env.rlh;
+    local.font = env.font;
     // (`lh` in `line-height` is the parent's line height)
     local.lh = parent_text.line_px();
     let (mut color, mut accent, mut line_height) = (None, None, None);
