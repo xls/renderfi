@@ -242,6 +242,7 @@ dependencies = [
  "rf-router",
  "rf-store",
  "rf-syslib",
+ "rf-terminal",
  "rf-testkit",
  "rf-trace",
  "rf-util",
@@ -591,6 +592,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "rf-terminal"
+version = "0.1.0"
+dependencies = [
+ "renderfi",
+ "rf-term",
+ "rf-testkit",
+ "rf-trace",
+]
+
+[[package]]
 name = "rf-testkit"
 version = "0.1.0"
 dependencies = [
@@ -738,6 +749,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "terminal-demo"
+version = "0.1.0"
+dependencies = [
+ "renderfi",
+ "rf-app",
+ "rf-platform",
+ "rf-terminal",
+]
+
+[[package]]
 name = "thumbnails"
 version = "0.1.0"
 dependencies = [
@@ -753,11 +774,11 @@ name = "vterm"
 version = "0.1.0"
 dependencies = [
  "renderfi",
+ "rf-access",
  "rf-app",
  "rf-platform",
- "rf-profiler",
  "rf-term",
- "rf-trace",
+ "rf-terminal",
  "rf-util",
 ]
 

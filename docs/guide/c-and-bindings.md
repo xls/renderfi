@@ -90,7 +90,7 @@ The mark `group=<path>` in the spec gives the object of each function. rf-gen ch
 | `ui` | `Context` (C++, Swift, Python), `Context@` (AngelScript) | the document (like `document`): load markup, the root, make and find nodes, frames, input, actions, timers, transactions, pictures | `loadMarkup`, `setRoot`, `createNode`, `getNodeById`, `querySelector`, `querySelectorAll`, `hitTest`, `update`, `input`, `nextAction`, `setTimer`, `renderToImage`, `enableWidgets` |
 | `ui.data` | `ui.data` | signals (the data the markup shows), watches, live store queries | `write`, `get`, `createWatch`, `nextChange`, `dump`, `bindStoreQuery` |
 | `ui.undo` | `ui.undo` | the undo stack | `push`, `undo`, `redo`, `beginGroup`, `endGroup`, `getState` |
-| `ui.styles` | `ui.styles` | stylesheets, skins, the color scheme, the look of text (like `document.styleSheets`) | `set`, `setFile`, `setSkin`, `setSkinCss`, `setSkinScheme`, `setPreferredColorScheme` |
+| `ui.styles` | `ui.styles` | stylesheets, skins, the color scheme, media queries, the look of text (like `document.styleSheets` and `matchMedia`) | `set`, `setFile`, `setSkin`, `setSkinCss`, `setSkinScheme`, `setPreferredColorScheme`, `matchMedia`, `setMediaSignal` |
 | `ui.assets` | `ui.assets` | files, images, SVGs, drawings, markup components, the image cache | `setBundle`, `setDirectory`, `pending`, `setImage`, `loadImage`, `addSvg`, `setDrawing`, `loadComponents` |
 | `ui.targets` | `ui.targets` | render targets: images the app or a 3D scene draws into (like a canvas) | `create`, `resize`, `renderNode`, `createMesh`, `setScene`, `markDirty` |
 | `ui.locale` | `ui.locale` | languages, the locale, formatting (like `Intl`) | `setLanguageText`, `useLanguage`, `set`, `format` |
@@ -116,6 +116,7 @@ The mark `group=<path>` in the spec gives the object of each function. rf-gen ch
 | `node.math` | `node.math` | an editable formula (math with `editable`): commands and the toolbar state | `edit`, `getEditState` |
 | `node.propertyGrid` | `node.propertyGrid` | the values of a property-grid | `setValues`, `nextEvent`, `paste` |
 | `node.nodeGraph` | `node.nodeGraph` | the view of a node-graph | `setView`, `getView`, `convertPoint` |
+| `node.terminal` | `node.terminal` | a terminal: the bytes of the app's transport, its size, its screen ([terminal.md](terminal.md)) | `write`, `sendInput`, `answerClipboard`, `getInfo`, `getText`, `find` |
 | `node.controls` | `node.controls` | context menus, toasts, drawers | `openContextMenu`, `dismissToast`, `setDrawerOpen` |
 | `app` | `App` | the running app: the loop, windows, file dialogs, URLs, quitting, the saved state | `createWindow`, `run`, `pollEvents`, `nextEvent`, `quit`, `setPreventQuit`, `openSavedState`, `getSavedValue`, `setSavedValue`, `saveState` |
 | `window` | `Window` | a native window: size, place, title, the clipboard | `getState`, `setTitle`, `setSize`, `setMaximized`, `setFullscreen`, `setClipboardText` |

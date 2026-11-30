@@ -48,7 +48,7 @@ use crate::backend::pointer_lock::{MOUSE_VIRTUAL_DESKTOP, RawMouse};
 use crate::keysym::is_text;
 use crate::utf16::Utf16Decoder;
 use crate::vkey::{VK_CONTROL, VK_LWIN, VK_MENU, VK_PACKET, VK_PROCESSKEY, VK_RCONTROL, VK_RMENU, VK_RWIN, VK_SHIFT, key_from_vk};
-use crate::{Event, Key, Modifiers, MouseButton, WheelSource};
+use crate::{Event, Key, Modifiers, MouseButton, PointerKind, PointerPhase, WheelSource};
 
 /// `VK_LMENU`: the left Alt key.
 const VK_LMENU: u32 = 0xA4;
@@ -319,6 +319,8 @@ impl WindowState {
         }
     }
 
+    /// Mouse messages. Windows makes them from a finger and a pen too
+    /// (one finger: the first one): those become [`Event::Pointer`].
     pub(super) fn on_mouse(&self, msg: u32, wparam: WPARAM, lparam: LPARAM) -> Option<LRESULT> {
         let id = self.id();
         let input = &self.input;
@@ -338,7 +340,10 @@ impl WindowState {
                 input.hovered.set(true);
                 // A locked pointer has no position (its moves come as
                 // `WM_INPUT`).
-                if !self.pointer_locked() {
+                if let Some(kind) = touch_or_pen() {
+                    let mods = self.modifiers();
+                    self.push(Event::Pointer { window: id, x, y, phase: PointerPhase::Moved, kind, id: 1, button: MouseButton::Left, mods });
+                } else if !self.pointer_locked() {
                     self.push(Event::PointerMoved { window: id, x, y });
                 }
             }
@@ -400,7 +405,16 @@ impl WindowState {
                     self.shared.close_popups(Some(id));
                 }
                 input.hovered.set(true);
-                self.push(Event::PointerButton { window: id, x, y, button, pressed, mods: self.modifiers() });
+                match touch_or_pen() {
+                    // the right click Windows makes of a finger held still:
+                    // the engine makes its own (a long press)
+                    Some(PointerKind::Touch) if button == MouseButton::Right => {}
+                    Some(kind) => {
+                        let phase = if pressed { PointerPhase::Down } else { PointerPhase::Up };
+                        self.push(Event::Pointer { window: id, x, y, phase, kind, id: 1, button, mods: self.modifiers() });
+                    }
+                    None => self.push(Event::PointerButton { window: id, x, y, button, pressed, mods: self.modifiers() }),
+                }
                 // The end of a drag that went outside the window.
                 if after == 0 && !self.in_client(px, py) && input.hovered.replace(false) {
                     self.push(Event::PointerLeft { window: id });
@@ -411,4 +425,14 @@ impl WindowState {
         }
         Some(0)
     }
+}
+
+/// The device of the mouse message being handled. Windows marks the mouse
+/// messages it makes from a touch or a pen with a signature in the
+/// message's extra info (`MI_WP_SIGNATURE`: 0xFF515700 in the high 24
+/// bits), with bit 0x80 for a touch. `None`: a real mouse.
+fn touch_or_pen() -> Option<PointerKind> {
+    // SAFETY: no arguments; it reads the extra info of this thread's last message.
+    let extra = unsafe { GetMessageExtraInfo() } as u32;
+    (extra & 0xFFFF_FF00 == 0xFF51_5700).then_some(if extra & 0x80 != 0 { PointerKind::Touch } else { PointerKind::Pen })
 }

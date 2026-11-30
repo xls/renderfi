@@ -1119,3 +1119,34 @@ fn the_level_meter_keeps_the_rules_of_native_widgets() {
     assert!(problems.is_empty(), "{}", problems.join("\n"));
 }
 // endregion
+
+/// No text file of the repository holds a conflict marker of git (a merge
+/// that was committed half done).
+#[test]
+fn no_file_has_a_merge_conflict_marker() {
+    const DIRS: [&str; 11] = ["docs", "crates", "apps", "examples", "scripts", "web", "site", "spec", "bindings", "include", ".claude/skills"];
+    const KINDS: [&str; 16] = ["md", "rs", "css", "rfml", "toml", "js", "mjs", "ts", "html", "sh", "ps1", "cmd", "c", "h", "cpp", "rfspec"];
+    let mut bad = Vec::new();
+    let mut stack: Vec<PathBuf> = DIRS.iter().map(|d| repo().join(d)).collect();
+    stack.push(repo().join("README.md"));
+    while let Some(p) = stack.pop() {
+        if p.is_dir() {
+            let name = p.file_name().and_then(|n| n.to_str()).unwrap_or("");
+            if matches!(name, "target" | "out" | "node_modules" | "worktrees") {
+                continue;
+            }
+            if let Ok(entries) = std::fs::read_dir(&p) {
+                stack.extend(entries.flatten().map(|e| e.path()));
+            }
+        } else if p.extension().and_then(|e| e.to_str()).is_some_and(|e| KINDS.contains(&e))
+            && let Ok(text) = std::fs::read_to_string(&p)
+        {
+            for (i, line) in text.lines().enumerate() {
+                if line.starts_with("<<<<<<< ") || line.starts_with(">>>>>>> ") {
+                    bad.push(format!("{}:{}", p.strip_prefix(repo()).unwrap_or(&p).display(), i + 1));
+                }
+            }
+        }
+    }
+    assert!(bad.is_empty(), "conflict markers: {}", bad.join(", "));
+}

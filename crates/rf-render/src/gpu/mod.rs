@@ -746,6 +746,22 @@ impl Builder {
                 Cmd::PushClip { rect, radius } => {
                     let parent = self.clips[group];
                     let r = device_rect(rect, off, scale);
+                    // A clip has one rounded box. A rounded clip inside another
+                    // one (a child with a round clip-path in a parent with
+                    // round corners and overflow: hidden) would lose the
+                    // parent's corners: unless it is inside them, it is a
+                    // layer with its shape as the mask, cut by the parent's clip.
+                    if *radius > 0.0 && parent.radius != 0.0 && !in_round(&parent, space, &r, clamp_radius(rect, *radius) * scale) {
+                        let inside = rest.as_slice();
+                        let end = clip_end(inside);
+                        let mut mask = DisplayList::new();
+                        mask.rect(*rect, *radius, Fill::Solid(0xFFFF_FFFF));
+                        let mut layer = crate::effect::Layer::new(*rect);
+                        layer.mask = Some(std::sync::Arc::new(mask));
+                        self.layer(&layer, &inside[..end], off, fonts, scale);
+                        rest = inside[(end + 1).min(inside.len())..].iter();
+                        continue;
+                    }
                     let mut clip = Clip { bounds: intersect(&parent.bounds, &device_box(&r, &parent)), ..parent };
                     let mut space = space;
                     if space != Space::Device {
@@ -1302,3 +1318,61 @@ mod renderer_tests;
 mod space3d_tests;
 #[cfg(test)]
 pub(crate) mod tests;
+
+/// The place of the `Cmd::PopClip` that closes the clip pushed right
+/// before `cmds` (`cmds.len()` when there is none).
+fn clip_end(cmds: &[Cmd]) -> usize {
+    let mut depth = 1usize;
+    for (i, c) in cmds.iter().enumerate() {
+        match c {
+            Cmd::PushClip { .. } => depth += 1,
+            Cmd::PopClip => {
+                depth -= 1;
+                if depth == 0 {
+                    return i;
+                }
+            }
+            _ => {}
+        }
+    }
+    cmds.len()
+}
+
+/// The rounded clip box `r` with corners `radius` (in the pixels of a
+/// group in `space` whose clip is `parent`) is inside the rounded box of
+/// `parent`: then that one cuts nothing of it. Under a 2D transform its
+/// corners are taken to the pixels of the parent's rounded box (sharp
+/// when the transform turns or skews). False under a perspective.
+fn in_round(parent: &Clip, space: Space, r: &[f32; 4], radius: f32) -> bool {
+    if parent.radius < 0.0 || parent.perspective != [0.0, 0.0] || space == Space::Projective {
+        return false;
+    }
+    let local_to_device = if space == Space::Device { IDENTITY } else { parent.matrix() };
+    let (s, o) = (parent.round_space, parent.round_offset);
+    let to_round = mul(&[s[0], s[1], s[2], s[3], o[0], o[1]], &local_to_device);
+    let corners = [(r[0], r[1]), (r[2], r[1]), (r[2], r[3]), (r[0], r[3])].map(|(x, y)| map_point(&to_round, x, y));
+    let (x0, x1) = corners.iter().fold((f32::MAX, f32::MIN), |(a, b), p| (a.min(p.0), b.max(p.0)));
+    let (y0, y1) = corners.iter().fold((f32::MAX, f32::MIN), |(a, b), p| (a.min(p.1), b.max(p.1)));
+    // (an upright transform keeps the corners round, scaled; others: sharp)
+    let upright = to_round[1].abs() < 1e-6 && to_round[2].abs() < 1e-6;
+    let radius = if upright { radius * to_round[0].abs().min(to_round[3].abs()) } else { 0.0 };
+    round_inside(&[x0, y0, x1, y1], radius, &parent.round, parent.radius)
+}
+
+/// The rounded box `r` with corners `radius` is inside the rounded box
+/// `outer` with corners `outer_radius` (device pixels, x0 y0 x1 y1): then
+/// the outer one cuts nothing of it.
+fn round_inside(r: &[f32; 4], radius: f32, outer: &[f32; 4], outer_radius: f32) -> bool {
+    if r[0] < outer[0] || r[1] < outer[1] || r[2] > outer[2] || r[3] > outer[3] {
+        return false;
+    }
+    let corners = [(r[0], r[1], 1.0f32, 1.0f32), (r[2], r[1], -1.0, 1.0), (r[2], r[3], -1.0, -1.0), (r[0], r[3], 1.0, -1.0)];
+    let outer_centers = [(outer[0] + outer_radius, outer[1] + outer_radius), (outer[2] - outer_radius, outer[1] + outer_radius), (outer[2] - outer_radius, outer[3] - outer_radius), (outer[0] + outer_radius, outer[3] - outer_radius)];
+    corners.iter().zip(outer_centers).all(|(&(x, y, sx, sy), (ox, oy))| {
+        // the center of this corner's arc, and how far it is past the
+        // outer arc's center towards the corner
+        let (cx, cy) = (x + sx * radius, y + sy * radius);
+        let (dx, dy) = (((ox - cx) * sx).max(0.0), ((oy - cy) * sy).max(0.0));
+        (dx * dx + dy * dy).sqrt() + radius <= outer_radius + 0.01
+    })
+}

@@ -1517,6 +1517,10 @@ To write a carousel of your own, see [Children with a transform](native-widgets.
 
 A node editor: nodes that hold any markup, ports, wires, pan and zoom. It is not in rf-widgets: it has its own optional crate, `rf-nodegraph`, with its own page: [node-graph.md](node-graph.md). Call `rf_nodegraph::install(&mut ui)` next to the widgets.
 
+## terminal
+
+A terminal: `<terminal command="bash"/>` runs a program on a pseudo terminal, and `<terminal/>` without a command shows the bytes of a transport the app owns (SSH, a serial port, a container), with the user's keys coming out as `term.input` actions. It is not in rf-widgets: it has its own optional crate, `rf-terminal`, with its own page: [terminal.md](terminal.md). Call `rf_terminal::install(&mut ui)` before the markup (from C: `rfEnableTerminal`).
+
 ## chart and markdown
 
 Two content widgets live in their own crates, with their own page: [charts and Markdown](charts-and-markdown.md).
@@ -1849,6 +1853,7 @@ Scroll bars of every scroll container (`tree-view`, `property-grid`, popups): th
 | widget | CSS on the node | variables (see [Skinning widgets](skinning.md#native-widgets)) | icons | fixed in code |
 |---|---|---|---|---|
 | `data-grid` | the font, `color`, the box. The cell editor is a node: `.grid-editor` | colors of cells, header, lines, stripes, selection (`--grid-*`). `--grid-row-height`, `--grid-header-height`, `--grid-cell-padding`, `--grid-check-size`, `--grid-check-radius`, `--grid-header-font-weight`. scroll bars `--grid-scrollbar-*` | `--grid-icon-check`, `--grid-icon-sort-asc`, `--grid-icon-sort-desc`, `--grid-icon-group-open`, `--grid-icon-group-closed` | cell lines are 1 px. the active cell's outline is 2 px. the smaller font of row numbers is 1 px less |
+| `terminal` | the font (`font-family`, `font-size`), `padding`, the box. Its cells are nodes inside it: `.term-grid`, `.term-row`, `.term-cursor`, `.term-scrollbar`, `.term-thumb` | `--term-bg`, `--term-fg`, `--term-cursor`, `--term-cursor-text`, `--term-selection-bg`, `--term-selection-fg`, `--term-ansi-0` .. `--term-ansi-15`, `--term-font-family`, `--term-font-size` (points), `--term-cursor-style`, `--term-scrollbar`, `--term-scrollbar-width` | none | 256-color and truecolor values. box drawing and underline shapes. the cell size from the font ([terminal.md](terminal.md#css)) |
 | `code-editor` | the font (`font-family`, `font-size`), the box | every color is a `--code-*` variable. columns `--code-marker-width`, `--code-fold-width`, `--code-change-width`. `--code-scrollbar-size`, `--code-scrollbar-radius`, `--code-popup-radius` | `--code-icon-fold-open`, `--code-icon-fold-closed` | marker shapes (breakpoints, bookmarks). the minimap's width. squiggles |
 
 Theme variables the default look reads (all have fallbacks): `--accent`, `--accent-fg`, `--field`, `--line`, `--fg`, `--muted`, `--button`, `--button-hover`, `--header`, `--panel`, `--popup`, `--tooltip`, `--tooltip-fg`, `--slider-track`, `--slider-thumb`, `--backdrop` (behind modal dialogs), `--ok`, `--warn`, `--danger` (toasts), `--tab-hover`, `--tab-indicator`, `--progress-track`, `--selection`, `--selection-fg`, `--tree-odd`, `--tree-hover`, `--tree-active`, `--tree-icon`, `--tree-guide`, `--tree-match`.

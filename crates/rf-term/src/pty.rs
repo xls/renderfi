@@ -17,6 +17,9 @@ pub struct Pty {
     /// The program's input. On Unix the same pty as `output`.
     input: File,
     child: sys::Child,
+    /// [`Pty::try_wait`] saw the exit: the process is gone (its id may be
+    /// used again), so no signal goes to it any more.
+    reaped: std::sync::atomic::AtomicBool,
 }
 
 /// What to run.
@@ -88,7 +91,7 @@ impl Pty {
     /// Start `cmd` on a new pty of `size`.
     pub fn spawn(cmd: &Command, size: Size) -> io::Result<Pty> {
         let (output, input, child) = sys::spawn(cmd, size)?;
-        Ok(Pty { output, input, child })
+        Ok(Pty { output, input, child, reaped: std::sync::atomic::AtomicBool::new(false) })
     }
 
     /// A second handle to read the program's output from (blocking reads;
@@ -132,15 +135,48 @@ impl Pty {
         self.child.pid()
     }
 
-    /// The exit status if the program has ended (does not block).
+    /// The exit status if the program has ended (does not block). Once it
+    /// gave the status, the process is gone: later calls give `None`.
     pub fn try_wait(&self) -> Option<i32> {
-        sys::try_wait(&self.child)
+        use std::sync::atomic::Ordering;
+        if self.reaped.load(Ordering::Acquire) {
+            return None;
+        }
+        let status = sys::try_wait(&self.child);
+        if status.is_some() {
+            self.reaped.store(true, Ordering::Release);
+        }
+        status
+    }
+
+    /// Hang up the terminal: the program gets SIGHUP (on Windows the
+    /// console closes). Nothing when it has ended already.
+    pub fn hang_up(&self) {
+        if !self.reaped.load(std::sync::atomic::Ordering::Acquire) {
+            sys::hang_up(&self.child);
+        }
+    }
+
+    /// Hang up and wait on a thread of its own until the program has
+    /// ended (at most `limit`), so it does not stay behind as a zombie.
+    /// For a terminal that goes away while its program still runs.
+    pub fn close(self, limit: std::time::Duration) {
+        let run = move || {
+            self.hang_up();
+            let start = std::time::Instant::now();
+            while self.try_wait().is_none() && !self.reaped.load(std::sync::atomic::Ordering::Acquire) && start.elapsed() < limit {
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+        };
+        if std::thread::Builder::new().name("pty close".into()).spawn(run).is_err() {
+            // no threads (the web has no pty anyway): the drop hangs up
+        }
     }
 }
 
 impl Drop for Pty {
     fn drop(&mut self) {
-        sys::hang_up(&self.child);
+        self.hang_up();
     }
 }
 

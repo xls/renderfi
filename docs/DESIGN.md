@@ -499,6 +499,20 @@ crate (the core does not know it).
     the band stretches no further than by hand). The offset itself is past
     the edge meanwhile (`Ui::scroll_offset` can be below 0); virtual lists
     and the scroll bar clamp it.
+  - Fingers and pens (`Input::Pointer` with a kind and an id, touch.rs)
+    are turned into the plain press, moves and release of one pointer
+    before anything else sees them, with the device kept for the press
+    (`press_kind`). So gestures, hooks, native widgets and rf-widgets keep
+    one pointer model, and touch costs nothing per frame. The press then
+    differs only where a phone's browser differs: every scroll container
+    takes the drag (as `scroll-drag: mouse` does for the mouse) after a
+    10 px slop, the focus moves on the tap, a long press is a right click,
+    the hover ends with the lift, and two fingers either pinch a node that
+    has `on-pinch` (the press is cancelled) or move the press by their
+    middle. Rejected: a second input path for touch (it would double the
+    press, drag and gesture code), and the browser's own touch scrolling
+    on the web (the canvas is one element: the page cannot know what is a
+    list).
   - Chaining: a container that cannot move further hands the scroll to
     the one around it, unless its `overscroll-behavior` is `contain` or
     `none` (`none` also has no rubber band). Notches chain by where running
@@ -2620,7 +2634,9 @@ A plugin adds widget types, providers and functions (guide:
   covers each pixel from its distance to the stroke, with the joins and
   caps (`rf-render/src/lines.rs`, which is also the CPU reference of that
   math). A line that changes in every frame then costs its instances, no
-  sprite and no atlas upload. UI shaders
+  sprite and no atlas upload. A volatile path that is not drawn as pieces
+  (a fill, a dash) and comes again the same in the next frame is kept
+  in the atlas like any other path. UI shaders
   are written once in GLSL, compiled to SPIR-V offline (`.spv` files are
   checked in), and translated to HLSL for D3D12 (`shaders/hlsl/`), MSL for
   Metal (`shaders/msl/`) and WGSL for WebGPU (`shaders/wgsl/`) by our own

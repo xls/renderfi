@@ -43,7 +43,8 @@ pub fn use_family(ui: &mut Ui, family: &str) -> bool {
     true
 }
 
-fn is_generic(family: &str) -> bool {
+/// True for the generic names of a monospace font: `monospace`, `mono`, `ui-monospace`.
+pub fn is_generic(family: &str) -> bool {
     matches!(family.to_ascii_lowercase().as_str(), "monospace" | "mono" | "ui-monospace")
 }
 

@@ -3,6 +3,7 @@
 
 #include "renderfi_qjs.h"
 #include "tsparse.h"
+#include "../scripting/live_editor.h"
 
 #include <atomic>
 #include <chrono>
@@ -105,6 +106,10 @@ public:
     bool quit = false;
     // The last lines print() and console.log() gave (the test reads them).
     std::vector<std::string> printed;
+    // The live-script demo (--live FILE.rfml): a component's script section
+    // in a code editor next to the running component, applied as you type
+    // (examples/scripting/live_editor.h, shared with the AngelScript host).
+    rflive::LiveEditor live;
 
     bool init();
     ~Host();
@@ -114,6 +119,9 @@ public:
     bool reload(Plugin& p);
     void unload(Plugin& p);
     void watch();
+    // Load a components file and show its component next to its script in
+    // the editor (--live).
+    bool openLive(const std::string& path);
 
     // A frame without a window: timers, layout, paint into a render
     // target (so script widgets paint), then the actions go to the scripts.

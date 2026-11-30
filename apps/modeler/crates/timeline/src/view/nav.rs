@@ -294,7 +294,7 @@ impl TimelineView {
     /// A drag in time: keys, a handle, a clip, the work area or a marker.
     pub(super) fn time_drag(&mut self, ui: &mut Ui, widgets: &Widgets, model: &mut Timeline, name: &str, a: &Action) -> Result<(), Error> {
         match name {
-            "key" | "graph-key" => self.key_drag(ui, widgets, model, a),
+            "key" | "graph" => self.key_drag(ui, widgets, model, a),
             "graph-handle" => self.handle_drag(ui, widgets, model, a),
             "bar" => self.bar_drag(ui, widgets, model, a),
             "work" | "work-start" | "work-end" => self.work_drag(ui, model, name, a),

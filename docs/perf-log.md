@@ -775,6 +775,78 @@ version: the run at each edge that is only partly in view is recorded
 again (34 nodes, not 26). An origin per glyph run costs nothing that
 the benches can see.
 
+### 9. The graph editor with 190 curves (2026-11-30)
+
+The modeler's graph editor was slow with CesiumMan open, on WebGPU and
+on Vulkan. CesiumMan is the glTF sample of a walking man: 19 joints, 190
+curves, 9120 keys. The bench is `graph_editor_costs` in
+`apps/modeler/src/tests.rs`:
+`cargo test --release -p modeler graph_editor_costs -- --ignored --nocapture`.
+It runs the loop of main() on Vulkan without a window. The window is
+1600x1000 and the graph is 1177x250 pixels. Each kind of step runs 40
+times. The number is the median CPU time of a step: the input, the app,
+the update, the timeline, the display list and the GPU renderer. The
+wait for the GPU is not in it.
+
+| Step (ms, median) | Before | After |
+|---|---|---|
+| at rest | no frame | no frame |
+| pan the values (Shift+wheel) | 5.73 | 1.97 |
+| zoom the values (Alt+wheel) | 5.70 | 1.77 |
+| pan time (wheel, zoomed in) | 8.45 | 1.16 |
+| zoom time (Ctrl+wheel) | 8.41 | 1.13 |
+| move the playhead (the man moves too) | 7.36 | 1.56 |
+| the pointer over the graph | 2.75 (24 of 40 drew) | 0.15 (16 of 40 drew) |
+| the first frame of the graph: GPU build | 5.6 | 0.9 |
+| atlas bytes uploaded per frame while panning time | 4,034,984 | 0 |
+| sprites drawn by fatmap per frame while panning time | 222 | 0 |
+| nodes in the UI | 16,631 | 7,511 |
+| draw calls | 47 to 50 | 29 to 31 |
+
+The causes and the changes:
+
+1. **A node for each key.** The graph made a node for each of the 9120
+   keys. A pan moved the box of these nodes. So each pan laid out and
+   painted 9220 nodes: 1.2 ms of update and 1.5 ms of display list. Now
+   the keys in view are boxes of the canvas drawing. A press on the
+   graph finds the key under the pointer, with a binary search in time on
+   each curve. The handles of the selected keys stay nodes.
+2. **Curves that fell back to the atlas.** A curve began with a line of
+   one point when the first key was out of view. The line pieces cannot
+   draw such a line: with round caps it is a dot. Each segment out of
+   view also started a new line. So, zoomed in, fatmap drew each curve
+   into sprites in every frame: 4 MB of atlas a frame. Now a curve is one
+   line without the segments out of view, and linear segments are lines,
+   not curves.
+3. **Translucent strokes** (rf-render). Before, a translucent stroke was
+   drawn as pieces only when it was one line that runs one way. Now it
+   can have many such lines when their boxes do not overlap
+   (`Polylines::cannot_overlap`). The rows of a grid are such lines, and
+   so are its columns. The graph draws the rows and the columns as two
+   strokes.
+4. **A volatile path that did not change** (rf-render). A path of a
+   drawing that was set again is volatile. Fatmap drew such a path into
+   the pages of one frame in every frame when it was not drawn as pieces
+   (a fill, a dash, a translucent grid that crosses). That was so also
+   when the path did not change. Now a volatile path that comes again the
+   same in the next frame is kept like any other path (`Sprites::path`).
+   The grid of a live chart needs this when the grid is translucent (see
+   "the grid stays" above).
+5. The graph sets an empty drawing when it is made. So its first real
+   drawing is a replaced drawing too, and the curves are pieces from the
+   first frame. Before, the frame that opened the graph drew 200 sprites
+   and uploaded 5 MB of atlas.
+
+Not done, and why:
+
+- Pan and zoom as a transform of a kept drawing. Then the curves are not
+  cut again. But a zoom scales in one direction only, and the line pieces
+  cannot take that (the width would scale too). The part of the timeline
+  in a pan step is now 0.3 to 0.7 ms.
+- Only the curves of the selected joints by default, as in Blender. The
+  speed is good with all curves. A click on a property or a layer already
+  shows only its curves.
+
 ## Tried, and what came of it
 
 | What | Result |

@@ -723,7 +723,7 @@ box #root [0 0 1600x1000]
                     box .tl-lane-col [423 706 1177x0]
                     box .tl-shade .tl-shade-before [423 706 0x250] width=0%
                     box .tl-shade .tl-shade-after [1586.0435 706 13.956543x250] left=98.81423%
-                box .tl-graph [423 706 0x0] on-click="timeline:graph" on-drag="timeline:graph"
+                box .tl-graph [423 706 0x0] on-click="timeline:graph" on-drag="timeline:graph" on-press="timeline:graph"
                   canvas .tl-graph-canvas [423 706 0x0] src="tl300-graph"
                   box .tl-graph-labels [423 706 0x0]
                   box .tl-scaled .tl-graph-world [423 706 0x0] left=-0% width=100%

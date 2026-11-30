@@ -8,10 +8,13 @@
 // <script type="text/javascript"> (also "module" and "application/javascript"):
 // each section is an ES module of its own, actions call its top-level
 // functions by name, and a new text keeps the module's `let` and `var`.
+// The text can be changed while it runs (--live shows it in a code editor).
 //
 //   scripts/build_quickjs_example.sh                 build it and run the test
 //   out/quickjs/rf_qjs_host --window a.ts b.js       a window; edit a script while it runs
 //   out/quickjs/rf_qjs_host a.ts                     headless: run, print the tree, exit
+//   out/quickjs/rf_qjs_host --window --live examples/quickjs/live/counter.rfml
+//                                                    a component's script in an editor, applied as you type
 //   out/quickjs/rf_qjs_host --test DIR               the headless test of the scripts in DIR
 //   out/quickjs/rf_qjs_host --bench                  the cost of a handler and of pure JavaScript
 //   out/quickjs/rf_qjs_host --language-server [a.ts ...]
@@ -33,7 +36,8 @@
 //   ready(root, action)             a section of a document: its tree is built
 // What the host gives scripts: `ui` and `rf` (the bindings), console, print,
 // setTimeout, setInterval, queueMicrotask, fetch, AbortController,
-// AbortSignal, TextEncoder, TextDecoder, and a box with id "host-main".
+// AbortSignal, TextEncoder, TextDecoder, matchMedia (also as
+// window.matchMedia), and a box with id "host-main".
 
 #include "host.h"
 #include "completion.h"
@@ -390,8 +394,9 @@ static JSValue jsUtf8Encode(JSContext* js, JSValueConst, int, JSValueConst* argv
     return b;
 }
 
-// console, TextEncoder and TextDecoder, AbortController, AbortSignal and fetch,
-// written in JavaScript on the bindings (ui.net.fetch and the cancel groups).
+// console, TextEncoder and TextDecoder, AbortController, AbortSignal, fetch and
+// matchMedia, written in JavaScript on the bindings (ui.net.fetch and the cancel
+// groups; ui.styles.setMediaSignal and a watch).
 static const char* kPrelude = R"JS(
 (function () {
     const g = globalThis;
@@ -507,6 +512,54 @@ static const char* kPrelude = R"JS(
             try { handle = net.fetch(info, done); } catch (e) { reject(e); }
         });
     };
+    // matchMedia: a MediaQueryList on a media signal of renderfi
+    // (ui.styles.setMediaSignal). One signal per query text; the change
+    // event is a watch on it, so nothing runs while nothing changes.
+    const mediaName = (q) => {
+        let h = 2166136261;
+        for (let i = 0; i < q.length; i++) h = Math.imul(h ^ q.charCodeAt(i), 16777619) >>> 0;
+        return "q" + h.toString(16);
+    };
+    class MediaQueryList {
+        constructor(query) {
+            this.media = query.trim() === "" ? "all" : query;
+            this._path = "media." + mediaName(this.media);
+            this._listeners = [];
+            this._onchange = null;
+            this._watch = 0;
+            this._last = false;
+            try { ui.styles.setMediaSignal({ name: this._path.slice(6), query: this.media }); }
+            catch (e) { throw new SyntaxError(String(e && e.message ? e.message : e)); }
+        }
+        get matches() { return ui.data.get(this._path) === true; }
+        get onchange() { return this._onchange; }
+        set onchange(fn) { this._onchange = typeof fn === "function" ? fn : null; if (this._onchange) this._listen(); }
+        addEventListener(type, fn) {
+            if (type !== "change" || typeof fn !== "function" || this._listeners.includes(fn)) return;
+            this._listeners.push(fn);
+            this._listen();
+        }
+        removeEventListener(type, fn) { if (type === "change") this._listeners = this._listeners.filter((f) => f !== fn); }
+        addListener(fn) { this.addEventListener("change", fn); }
+        removeListener(fn) { this.removeEventListener("change", fn); }
+        // the watch, made with the first listener (it belongs to the script's
+        // owner); it tells only a value that is not the one before
+        _listen() {
+            if (this._watch) return;
+            this._last = this.matches;
+            this._watch = ui.data.createWatch({ kind: "path", text: this._path }, (c) => {
+                const matches = c.value === true;
+                if (matches === this._last) return;
+                this._last = matches;
+                const ev = { type: "change", matches, media: this.media, target: this };
+                if (this._onchange) this._onchange(ev);
+                for (const f of this._listeners.slice()) f(ev);
+            });
+        }
+    }
+    g.MediaQueryList = MediaQueryList;
+    g.matchMedia = function matchMedia(query) { return new MediaQueryList(String(query)); };
+    if (g.window === undefined) g.window = g;
 })();
 )JS";
 
@@ -1190,6 +1243,7 @@ void Host::dispatch() {
     a.sType = RF_STRUCTURE_TYPE_ACTION;
     while (rfNextAction(ui, &a) == RF_SUCCESS) {
         std::string name(a.name ? a.name : "", a.nameLength);
+        if (live.handle(name)) continue;
         rfqjs::onAction(js, a);
         if (name == "host.watch") {
             watch();
@@ -1203,6 +1257,17 @@ void Host::dispatch() {
         }
     }
     runJobs();
+    live.sync();
+}
+
+// The live-script demo: the editor and the preview are the shared ones
+// (examples/scripting/live_editor.h); the build, the run and the answers
+// of the editor are this host's (its script host callbacks).
+bool Host::openLive(const std::string& path) {
+    fs::path file(path);
+    baseDir = file.parent_path().empty() ? "." : file.parent_path().string();
+    live.log = [this](const std::string& line) { log(line); };
+    return live.open(ui, path, "typescript");
 }
 
 void Host::frame() {
@@ -1383,9 +1448,14 @@ int compileScripts(const std::string& assets, const std::string& out) {
 
 int main(int argc, char** argv) {
     std::vector<std::string> files;
+    std::string live;
     bool window = false, serve = false;
     for (int i = 1; i < argc; i++) {
         std::string a = argv[i];
+        if (a == "--live" && i + 1 < argc) {
+            live = argv[++i];
+            continue;
+        }
         if (a == "--test" && i + 1 < argc) {
             std::string work = std::getenv("RF_QJS_WORK") ? std::getenv("RF_QJS_WORK") : "out/quickjs/work";
             return runTest(argv[i + 1], work);
@@ -1404,9 +1474,10 @@ int main(int argc, char** argv) {
             files.push_back(a);
     }
     if (serve) return languageServer(files);
-    if (files.empty()) {
+    if (files.empty() && live.empty()) {
         std::fprintf(stderr,
-                     "usage: rf_qjs_host [--window] script.ts...  |  rf_qjs_host --test DIR  |  rf_qjs_host --bench\n"
+                     "usage: rf_qjs_host [--window] script.ts...  |  rf_qjs_host [--window] --live FILE.rfml\n"
+                     "       rf_qjs_host --test DIR  |  rf_qjs_host --bench\n"
                      "       rf_qjs_host --language-server [script.ts...]  |  rf_qjs_host --compile-scripts ASSETS OUT\n");
         return 2;
     }
@@ -1417,6 +1488,7 @@ int main(int argc, char** argv) {
     }
     for (const std::string& f : files)
         if (!h.load(f)) std::fprintf(stderr, "cannot load %s\n", f.c_str());
+    if (!live.empty() && !h.openLive(live)) std::fprintf(stderr, "cannot open the live demo with %s\n", live.c_str());
     if (window) return runWindow(h);
     for (int i = 0; i < 3; i++) h.frame();
     const char* p = nullptr;

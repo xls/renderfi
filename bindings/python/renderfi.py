@@ -171,6 +171,9 @@ RF_STRUCTURE_TYPE_BEFORE_INPUT = 92
 RF_STRUCTURE_TYPE_SAVED_STATE_INFO = 93
 RF_STRUCTURE_TYPE_MATH_EDIT_INFO = 94
 RF_STRUCTURE_TYPE_MATH_EDIT_STATE = 95
+RF_STRUCTURE_TYPE_MEDIA_SIGNAL_INFO = 96
+RF_STRUCTURE_TYPE_TERMINAL_INFO = 97
+RF_STRUCTURE_TYPE_TERMINAL_FIND_INFO = 98
 
 RfInputType = ctypes.c_int32
 RF_INPUT_POINTER_MOVE = 0
@@ -1184,6 +1187,21 @@ class RfSignalChange(_Struct):
 
 RfWatchFn = ctypes.CFUNCTYPE(None, ctypes.c_void_p, ctypes.POINTER(RfSignalChange))
 
+class RfMediaSignalInfo(_Struct):
+    """What rfSetMediaSignal keeps: a signal media.<name> that is true while a media query holds."""
+    _fields_ = [
+        ("sType", RfStructureType),
+        ("pNext", ctypes.c_void_p),
+        ("name", ctypes.POINTER(ctypes.c_char)),
+        ("nameLength", ctypes.c_size_t),
+        ("query", ctypes.POINTER(ctypes.c_char)),
+        ("queryLength", ctypes.c_size_t),
+    ]
+    _stype_ = RF_STRUCTURE_TYPE_MEDIA_SIGNAL_INFO
+    _strings_ = ("name", "query",)
+    __setattr__ = _Struct._set_field
+
+
 class RfNodeBox(_Struct):
     """Where a node is after the last rfUpdate, in logical pixels. The boxes are in layout coordinates (scrolling and transforms not applied) except screenBox."""
     _fields_ = [
@@ -1538,6 +1556,46 @@ class RfNodeGraphPointInfo(_Struct):
         ("y", ctypes.c_float),
     ]
     _stype_ = RF_STRUCTURE_TYPE_NODE_GRAPH_POINT_INFO
+
+RfTerminalMode = ctypes.c_int32
+RF_TERMINAL_MODE_APP = 0
+RF_TERMINAL_MODE_PROCESS = 1
+
+
+class RfTerminalInfo(_Struct):
+    """The state of a terminal node, from rfTerminalGetInfo."""
+    _fields_ = [
+        ("sType", RfStructureType),
+        ("pNext", ctypes.c_void_p),
+        ("mode", RfTerminalMode),
+        ("columns", ctypes.c_uint32),
+        ("rows", ctypes.c_uint32),
+        ("widthPx", ctypes.c_uint32),
+        ("heightPx", ctypes.c_uint32),
+        ("running", RfBool32),
+        ("exited", RfBool32),
+        ("exitCode", ctypes.c_int32),
+        ("processId", ctypes.c_int32),
+    ]
+    _stype_ = RF_STRUCTURE_TYPE_TERMINAL_INFO
+
+RfTerminalFindFlags = ctypes.c_uint32
+RF_TERMINAL_FIND_BACKWARD_BIT = 1
+RF_TERMINAL_FIND_CASE_SENSITIVE_BIT = 2
+
+
+class RfTerminalFindInfo(_Struct):
+    """What rfTerminalFind looks for."""
+    _fields_ = [
+        ("sType", RfStructureType),
+        ("pNext", ctypes.c_void_p),
+        ("pText", ctypes.POINTER(ctypes.c_char)),
+        ("pTextLength", ctypes.c_size_t),
+        ("flags", RfTerminalFindFlags),
+    ]
+    _stype_ = RF_STRUCTURE_TYPE_TERMINAL_FIND_INFO
+    _strings_ = ("pText",)
+    __setattr__ = _Struct._set_field
 
 RfTreeEventType = ctypes.c_int32
 RF_TREE_EVENT_NONE = 0
@@ -3385,6 +3443,8 @@ _SIGNATURES = {
     "rfGetMode": (RfResult, [RfContext, ctypes.POINTER(RfMode)]),
     "rfSetMode": (RfResult, [RfContext, RfMode]),
     "rfSetPreferredColorScheme": (RfResult, [RfContext, RfPreferredColorScheme]),
+    "rfMatchMedia": (RfResult, [RfContext, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t, ctypes.POINTER(RfBool32)]),
+    "rfSetMediaSignal": (RfResult, [RfContext, ctypes.POINTER(RfMediaSignalInfo)]),
     "rfSetCssEnv": (RfResult, [RfContext, ctypes.POINTER(RfCssEnvInfo)]),
     "rfSetSubpixelOrder": (RfResult, [RfContext, RfSubpixelOrder]),
     "rfSetTextContrast": (RfResult, [RfContext, ctypes.c_float]),
@@ -3432,6 +3492,13 @@ _SIGNATURES = {
     "rfNodeGraphSetView": (RfResult, [RfContext, RfNode, ctypes.POINTER(RfNodeGraphViewInfo)]),
     "rfNodeGraphGetView": (RfResult, [RfContext, RfNode, ctypes.POINTER(RfNodeGraphView)]),
     "rfNodeGraphConvertPoint": (RfResult, [RfContext, RfNode, ctypes.POINTER(RfNodeGraphPointInfo), ctypes.POINTER(ctypes.c_float), ctypes.POINTER(ctypes.c_float)]),
+    "rfEnableTerminal": (RfResult, [RfContext]),
+    "rfTerminalWrite": (RfResult, [RfContext, RfNode, ctypes.POINTER(ctypes.c_uint8), ctypes.c_size_t]),
+    "rfTerminalSendInput": (RfResult, [RfContext, RfNode, ctypes.POINTER(ctypes.c_uint8), ctypes.c_size_t]),
+    "rfTerminalAnswerClipboard": (RfResult, [RfContext, RfNode, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t, RfBool32]),
+    "rfTerminalGetInfo": (RfResult, [RfContext, RfNode, ctypes.POINTER(RfTerminalInfo)]),
+    "rfTerminalGetText": (RfResult, [RfContext, RfNode, ctypes.POINTER(ctypes.POINTER(ctypes.c_char)), ctypes.POINTER(ctypes.c_size_t)]),
+    "rfTerminalFind": (RfResult, [RfContext, RfNode, ctypes.POINTER(RfTerminalFindInfo)]),
     "rfSetSkinScheme": (RfResult, [RfContext, RfSkinScheme]),
     "rfDataGridSetColumnTemplate": (RfResult, [RfContext, RfNode, ctypes.c_uint32, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t]),
     "rfTreeClear": (RfResult, [RfContext, RfNode, ctypes.c_uint32]),
@@ -5045,7 +5112,7 @@ class UiUndo:
         return pState
 
 class UiStyles:
-    """Stylesheets, skins, the color scheme and the look of text (like `document.styleSheets`). (`ui.styles`)"""
+    """Stylesheets, skins, the color scheme, media queries and the look of text (like `document.styleSheets` and `matchMedia`). (`ui.styles`)"""
     __slots__ = ("_ui",)
 
     def __init__(self, ui):
@@ -5072,6 +5139,21 @@ class UiStyles:
         ui = self._ui
         lib = ui.lib
         return _ok(lib, ui.handle, lib.rfSetPreferredColorScheme(ui.handle, scheme), "rfSetPreferredColorScheme")
+
+    def match_media(self, query):
+        """Test a media query now, like window.matchMedia(query).matches on the web. The query is what follows @media: '(width < 600px) and (pointer: coarse)', with the features of @media. It is tested against the viewport of the last rfUpdate and the settings of now (the color scheme, the contrast, the pointer, the scale). To follow changes, use rfSetMediaSignal. RF_ERROR_PARSE for a query that does not parse; rfGetLastError says where and names the features there are. (rfMatchMedia)"""
+        ui = self._ui
+        lib = ui.lib
+        query_ = utf8(query)
+        pMatches = RfBool32()
+        _ok(lib, ui.handle, lib.rfMatchMedia(ui.handle, query_[0], query_[1], ctypes.byref(pMatches)), "rfMatchMedia")
+        return pMatches.value
+
+    def set_media_signal(self, pInfo):
+        """Keep the signal media.<name> true while a media query holds and false while it does not, like a MediaQueryList of the web. The value is set at once, and each rfUpdate tests the query again when the viewport size or a setting changed (no work otherwise). Markup reads it (<box show={media.phone}>), rfGetSignal reads it, and a watch on it (rfCreateWatch) is told once per change: the change event of the web. The signal is read-only for the app. A name that has a media signal gets the new query. RF_ERROR_INVALID_ARGUMENT for a name that is no signal path, RF_ERROR_PARSE for a query that does not parse; rfGetLastError says why. (rfSetMediaSignal)"""
+        ui = self._ui
+        lib = ui.lib
+        return _ok(lib, ui.handle, lib.rfSetMediaSignal(ui.handle, ctypes.byref(pInfo)), "rfSetMediaSignal")
 
     def set_css_env(self, pInfo):
         """Set what CSS env() reads: the safe area insets and the title bar area. Only the nodes whose styles use env() are styled again. The window layer of the host calls it when the platform reports a change; it is all 0 on a desktop window. (rfSetCssEnv)"""
@@ -5826,6 +5908,12 @@ class UiEngineTypes:
         _ok(lib, ui.handle, lib.rfGetEventInfo(ui.handle, type_, index, ctypes.byref(pInfo)), "rfGetEventInfo")
         return pInfo
 
+    def enable_terminal(self):
+        """Register the terminal node type of rf-terminal: <terminal command='bash' args='-l'/> runs a program on a pseudo terminal (Linux and macOS: a pty; Windows: ConPTY; the web has none: there it sends term.error), <terminal/> without command takes the bytes of the app's transport (rfTerminalWrite) and sends what the user types as term.input actions. Its look is CSS: font-family, font-size, padding and the --term-* colors. A second call does nothing. (rfEnableTerminal)"""
+        ui = self._ui
+        lib = ui.lib
+        return _ok(lib, ui.handle, lib.rfEnableTerminal(ui.handle), "rfEnableTerminal")
+
     def register_code_editor(self):
         """Register the code-editor node type (syntax colors, many carets, folding, find, a minimap). Its properties: text, language, line-numbers, minimap, read-only, tab-size, use-tabs, multi-cursor-modifier, completion-triggers and the actions on-change, on-cursor, on-save, on-clipboard, on-find, on-request, on-gutter. The same as rf_widgets::code::register in Rust. The popups (the completion list, signature help, hover) and the find bar need the widgets too: call rfEnableWidgets. (rfCodeEditorRegister)"""
         ui = self._ui
@@ -6211,6 +6299,11 @@ class Node:
     def node_graph(self):
         """The view of a node-graph node."""
         return NodeNodeGraph(self)
+
+    @property
+    def terminal(self):
+        """A terminal node: the bytes of the app's transport, its size, its screen."""
+        return NodeTerminal(self)
 
     @property
     def controls(self):
@@ -6859,6 +6952,60 @@ class NodeNodeGraph:
         pView = RfNodeGraphView()
         _ok(lib, ui.handle, lib.rfNodeGraphGetView(ui.handle, self.handle, ctypes.byref(pView)), "rfNodeGraphGetView")
         return pView
+
+class NodeTerminal:
+    """A terminal node: the bytes of the app's transport, its size, its screen. (`node.terminal`)"""
+    __slots__ = ("ui", "handle")
+
+    def __init__(self, node):
+        self.ui, self.handle = node.ui, node.handle
+
+    def write(self, pData):
+        """Give a terminal bytes its transport received: the output of the program on the other side. They are parsed at the next update, at most about 12 ms of them per frame, so a flood of output still shows frames. RF_ERROR_INVALID_HANDLE when the node is not a terminal. The same as rf_terminal::write in Rust. (rfTerminalWrite)"""
+        ui = self.ui
+        lib = ui.lib
+        pData_ = (ctypes.c_uint8 * len(pData))(*pData)
+        dataLength_n = len(pData)
+        return _ok(lib, ui.handle, lib.rfTerminalWrite(ui.handle, self.handle, pData_, dataLength_n), "rfTerminalWrite")
+
+    def send_input(self, pData):
+        """Send bytes to the program as if the user typed them: to the pty in process mode, as a term.input action in app mode (a Run button, a macro). RF_ERROR_INVALID_HANDLE when the node is not a terminal. (rfTerminalSendInput)"""
+        ui = self.ui
+        lib = ui.lib
+        pData_ = (ctypes.c_uint8 * len(pData))(*pData)
+        dataLength_n = len(pData)
+        return _ok(lib, ui.handle, lib.rfTerminalSendInput(ui.handle, self.handle, pData_, dataLength_n), "rfTerminalSendInput")
+
+    def answer_clipboard(self, pText, allow):
+        """Answer a term.clipboard-read action (a program asked for the clipboard with OSC 52; only with the property clipboard-read): allow 1 gives the program pText, allow 0 refuses (the program gets an empty answer). Until the answer the program waits. RF_ERROR_INVALID_HANDLE when the node is not a terminal. (rfTerminalAnswerClipboard)"""
+        ui = self.ui
+        lib = ui.lib
+        pText_ = utf8(pText)
+        return _ok(lib, ui.handle, lib.rfTerminalAnswerClipboard(ui.handle, self.handle, pText_[0], pText_[1], allow), "rfTerminalAnswerClipboard")
+
+    def get_info(self):
+        """The state of a terminal: its mode, its size in cells and pixels, its program. RF_ERROR_INVALID_HANDLE when the node is not a terminal. (rfTerminalGetInfo)"""
+        ui = self.ui
+        lib = ui.lib
+        pInfo = RfTerminalInfo()
+        _ok(lib, ui.handle, lib.rfTerminalGetInfo(ui.handle, self.handle, ctypes.byref(pInfo)), "rfTerminalGetInfo")
+        return pInfo
+
+    def get_text(self):
+        """The rows in view as text, one line per row, trailing spaces cut: what tests and screen readers read. Valid until the next call of this function. RF_EMPTY before the terminal's first update (it has no screen yet); RF_ERROR_INVALID_HANDLE when the node is not a terminal. (rfTerminalGetText)"""
+        ui = self.ui
+        lib = ui.lib
+        pText = ctypes.POINTER(ctypes.c_char)()
+        pLength = ctypes.c_size_t()
+        if _ok(lib, ui.handle, lib.rfTerminalGetText(ui.handle, self.handle, ctypes.byref(pText), ctypes.byref(pLength)), "rfTerminalGetText") == RF_EMPTY:
+            return None
+        return ctypes.string_at(pText, pLength.value).decode("utf-8") if pText else ""
+
+    def find(self, pInfo):
+        """Find text in the history and the screen, select it and scroll the view to it. The search starts after the selection (before it, backward), else at the bottom, and goes round once. RF_EMPTY when the text is not found or the terminal has no screen yet; RF_ERROR_INVALID_HANDLE when the node is not a terminal. (rfTerminalFind)"""
+        ui = self.ui
+        lib = ui.lib
+        return _ok(lib, ui.handle, lib.rfTerminalFind(ui.handle, self.handle, ctypes.byref(pInfo)), "rfTerminalFind")
 
 class NodeControls:
     """Context menus, toasts and drawers. (`node.controls`)"""

@@ -399,6 +399,10 @@ The core writes these signals. Use them in expressions; CSS media queries stay t
 </box>
 ```
 
+### Media signals
+
+A media signal is a signal the core keeps for a media query of the app's own: `ui.set_media_signal("phone", "(width < 600px)")` keeps `media.phone` true while the query holds. It is the web's `window.matchMedia` with its `change` event, and React's `useMediaQuery`: the markup reads `media.phone`, and a watch on it hears each change once. The query is tested only when the size or a setting changes. See [matchMedia and media signals](css.md#in-code-matchmedia-and-media-signals).
+
 ## Custom properties from signals
 
 A CSS custom property on a node's own style is inherited by its subtree and read by `var()`, as on the web. Bind it to a signal with `--name={expression}` or in `style={...}`. Only the node and what is below it are styled again.

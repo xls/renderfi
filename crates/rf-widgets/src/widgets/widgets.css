@@ -79,8 +79,8 @@ native-popup-picture { margin: 4 8 0 8; background-color: #ffffff }
 
 /* menus */
 menu-bar { gap: 2 }
-menu { height: 22; padding: 0 8; border-radius: 4 }
-menu:hover, menu.open { background-color: var(--button-hover, #454953) }
+menu { height: 22; padding: 0 8; border-radius: 4; transition: background-color 150ms ease-out, color 150ms ease-out }
+menu:hover, menu.open { background-color: var(--button-hover, #454953); transition-duration: 40ms }
 
 /* disabled widgets: each skin dims them; the pointer shows that they
    take no input (a disabled widget is never hovered or pressed) */
@@ -359,7 +359,7 @@ drawer[mode=push].closing.edge-bottom { animation: rf-drawer-push-bottom-out var
 @keyframes rf-drawer-push-bottom-out { from { margin-bottom: var(--drawer-push, 0) } }
 drawer-handle { width: 36; height: 4; margin: 0 0 4 0; border-radius: 2; background-color: var(--muted, #9aa0aa); opacity: 0.6 }
 @media (prefers-reduced-motion: reduce) {
-  drawer { --drawer-time: 0s; --drawer-close-time: 0 }
+  drawer { --drawer-time: 0s; --drawer-close-time: 0 } menu { transition: none }
 }
 
 /* toasts: they slide in from the right and out again */
@@ -451,7 +451,7 @@ prop-row.read-only > prop-cells { opacity: 0.55 }
 /* a value that differs between the objects */
 slider.mixed slider-fill, slider.mixed slider-thumb { opacity: 0.35 }
 color-picker.mixed color-swatch { opacity: 0.25 }
-checkbox.mixed check-box, checkbox:indeterminate check-box { background-color: var(--muted, #9aa0aa); border-color: var(--muted, #9aa0aa) }
+checkbox.mixed check-box, checkbox:indeterminate check-box { background-color: var(--muted, #9aa0aa); border-color: var(--muted, #9aa0aa) } /* with a dash, as browsers draw it: */ checkbox.mixed::part(mark), checkbox:indeterminate::part(mark) { opacity: 1; icon: '<svg viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M3.5 7 L10.5 7"/></svg>' }
 /* data-grid: the editor over the cell being edited */
 .grid-editor { border-radius: 0; border-width: 2; border-color: var(--accent, #4a8cff); background-color: var(--field, #1b1d21); color: var(--fg, #d8dbe0) }
 input.grid-editor { padding: 0 6; justify-content: center; overflow: hidden; cursor: text }

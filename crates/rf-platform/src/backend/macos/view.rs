@@ -28,7 +28,7 @@ use super::{WindowState, app, cg_image, pasteboard};
 use crate::keycode::{char_key, is_apple_function_char, mac_named_key, mac_numpad_key};
 use crate::backend::clipboard::Answer;
 use crate::backend::trace;
-use crate::{CursorIcon, DragAction, DragIcon, Event, GesturePhase, Key, MimeData, Modifiers, MouseButton, WheelSource};
+use crate::{CursorIcon, DragAction, DragIcon, Event, GesturePhase, Key, MimeData, Modifiers, MouseButton, PointerKind, PointerPhase, WheelSource};
 
 /// The ivar that holds the `Rc<WindowState>` pointer.
 const STATE: &CStr = c"rfState";
@@ -169,7 +169,12 @@ extern "C" fn mouse_button(this: Id, _cmd: Sel, event: Id) {
         }
         let (x, y) = event_point(&st, event);
         let mods = event_mods(&st, event);
-        st.shared.push(Event::PointerButton { window: st.id, x, y, button, pressed, mods });
+        if is_pen(event) {
+            let phase = if pressed { PointerPhase::Down } else { PointerPhase::Up };
+            st.shared.push(Event::Pointer { window: st.id, x, y, phase, kind: PointerKind::Pen, id: 1, button, mods });
+        } else {
+            st.shared.push(Event::PointerButton { window: st.id, x, y, button, pressed, mods });
+        }
         // A drag that ended outside the window: the pointer left earlier
         // (see `mouse_exited`), say so now.
         if !pressed && !st.pointer_inside.get() && msg![NSUInteger; class!("NSEvent"), "pressedMouseButtons"] == 0 {
@@ -196,8 +201,22 @@ extern "C" fn mouse_moved(this: Id, _cmd: Sel, event: Id) {
             return;
         }
         let (x, y) = event_point(&st, event);
-        st.shared.push(Event::PointerMoved { window: st.id, x, y });
+        if is_pen(event) {
+            let mods = event_mods(&st, event);
+            st.shared.push(Event::Pointer { window: st.id, x, y, phase: PointerPhase::Moved, kind: PointerKind::Pen, id: 1, button: MouseButton::Left, mods });
+        } else {
+            st.shared.push(Event::PointerMoved { window: st.id, x, y });
+        }
     }
+}
+
+/// A pen on a tablet: its mouse events have the subtype
+/// `NSEventSubtypeTabletPoint` (1).
+///
+/// # Safety
+/// `event` is a live NSEvent of a mouse type.
+unsafe fn is_pen(event: Id) -> bool {
+    unsafe { msg![i16; event, "subtype"] == 1 }
 }
 
 /// See `Window::set_pointer_lock`. The cursor is cut loose from the mouse

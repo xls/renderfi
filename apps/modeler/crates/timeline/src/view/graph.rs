@@ -15,17 +15,24 @@
 //! properties of the selected tracks; without those, every animated
 //! property in the list.
 //!
-//! The keys and handles sit in the "world" box, placed in percent: time
-//! like everywhere, value inside the range the world box stands for. Zoom
-//! and pan move and size only the world box. The curves are drawn again
-//! on the canvas, which is a repaint and no layout.
+//! The curves and their keys are drawn on the canvas: a walking man of a
+//! glTF file has some 200 curves with 50 keys each, and a node for each
+//! key would make every pan a layout of thousands of nodes. The keys in
+//! view are small boxes of the drawing; a press, a click or a drag on the
+//! graph finds the key under the pointer (`graph_key_at`). Zoom and pan
+//! draw again, which is a repaint and no layout.
+//!
+//! The handles of the selected keys are nodes (there are few) in the
+//! "world" box, placed in percent: time like everywhere, value inside the
+//! range the world box stands for. Zoom and pan move and size only the
+//! world box.
 
 use super::{Drag, Event, GraphKind, Mode, TimelineView};
 use rf_charts::nice_step;
 use crate::edit::Target;
 use crate::model::{Ease, Handle, Interp, Property, Timeline};
 use renderfi::canvas::Drawing;
-use renderfi::{Action, Color, Error, Length, NodeId, Ui, atoms};
+use renderfi::{Action, Error, Length, NodeId, Ui, atoms};
 use rf_widgets::Widgets;
 use rf_widgets::tree::{self, find_class};
 
@@ -33,6 +40,12 @@ use rf_widgets::tree::{self, find_class};
 const GRID_ROOM: f64 = 44.0;
 /// Pixels between two points of a speed curve.
 const SPEED_STEP: f32 = 3.0;
+/// The size of the box of a selected key or of the key under the
+/// pointer, and of the other keys (pixels).
+const KEY_SIZE: f32 = 7.0;
+const KEY_SMALL: f32 = 5.0;
+/// A press this far from a key (pixels, across and down) is on the key.
+const KEY_REACH: f32 = 5.0;
 
 /// One curve: a value of a property, or (speed graph) a whole property.
 pub(super) struct Curve {
@@ -42,13 +55,6 @@ pub(super) struct Curve {
     pub dim: usize,
     /// Index into the curve colors.
     color: usize,
-}
-
-/// The node of a key on a curve.
-pub(super) struct GraphKey {
-    pub node: NodeId,
-    pub curve: usize,
-    pub id: u32,
 }
 
 /// The node at the end of a handle.
@@ -81,12 +87,41 @@ pub(super) struct HandleDrag {
 struct Colors {
     grid: u32,
     axis: u32,
+    /// Handle lines and selected keys.
     handle: u32,
     curves: [u32; 6],
 }
 
+/// From frames and values to pixels of the canvas, and back.
+#[derive(Clone, Copy)]
+struct Mapping {
+    /// The frames at the left and right edge.
+    start: f64,
+    end: f64,
+    /// The values at the bottom and top edge.
+    low: f64,
+    high: f64,
+    /// The size of the canvas.
+    w: f32,
+    h: f32,
+}
+
+impl Mapping {
+    fn x(&self, frame: f64) -> f32 {
+        ((frame - self.start) / (self.end - self.start)) as f32 * self.w
+    }
+    fn y(&self, value: f64) -> f32 {
+        ((self.high - value) / (self.high - self.low)) as f32 * self.h
+    }
+    fn frame_at(&self, x: f32) -> f64 {
+        self.start + (self.end - self.start) * (x / self.w.max(1.0)) as f64
+    }
+}
+
 pub(super) struct Graph {
     pub kind: GraphKind,
+    /// The box that takes the pointer (`on-press`, `on-click`, `on-drag`).
+    pub area: NodeId,
     canvas: NodeId,
     world: NodeId,
     labels: NodeId,
@@ -99,7 +134,11 @@ pub(super) struct Graph {
     /// The values the bottom and top of the world box stand for.
     world_values: (f64, f64),
     pub curves: Vec<Curve>,
-    pub keys: Vec<GraphKey>,
+    /// The key under the pointer (curve, key id): drawn lighter.
+    hover: Option<(usize, u32)>,
+    /// The key the last press was on (curve, key id): a click or a drag
+    /// of the graph that follows is one of that key.
+    pub grab: Option<(usize, u32)>,
     handles: Vec<GraphHandle>,
     label_nodes: Vec<NodeId>,
     /// The canvas must be drawn again.
@@ -116,12 +155,17 @@ impl Graph {
         let canvas = find(ui, "tl-graph-canvas")?;
         let name = format!("tl{id}-graph");
         ui.set(canvas, atoms::SRC, name.as_str())?;
+        // the graph is drawn again on every change: an empty drawing now
+        // makes the first real one a replaced drawing too, whose curves
+        // the GPU draws as line pieces (not kept in the atlas)
+        ui.set_drawing(&name, &Drawing::new());
         let mut color_nodes = [canvas; 9];
         for (node, class) in color_nodes.iter_mut().zip(["tl-c-grid", "tl-c-axis", "tl-c-handle", "tl-c-curve-0", "tl-c-curve-1", "tl-c-curve-2", "tl-c-curve-3", "tl-c-curve-4", "tl-c-curve-5"]) {
             *node = find(ui, class)?;
         }
         Ok(Graph {
             kind: GraphKind::Value,
+            area: find(ui, "tl-graph")?,
             canvas,
             world: find(ui, "tl-graph-world")?,
             labels: find(ui, "tl-graph-labels")?,
@@ -130,7 +174,8 @@ impl Graph {
             values: (0.0, 100.0),
             world_values: (0.0, 100.0),
             curves: Vec::new(),
-            keys: Vec::new(),
+            hover: None,
+            grab: None,
             handles: Vec::new(),
             label_nodes: Vec::new(),
             dirty: true,
@@ -142,6 +187,18 @@ impl Graph {
     fn colors(&self, ui: &Ui) -> Colors {
         let c = |i: usize| ui.layout(self.color_nodes[i]).map_or(0xFF80_8080, |l| l.style.text.color);
         Colors { grid: c(0), axis: c(1), handle: c(2), curves: [c(3), c(4), c(5), c(6), c(7), c(8)] }
+    }
+
+    /// The canvas's place on screen and the mapping of the view to it.
+    fn mapping(&self, ui: &Ui, (start, end): (f64, f64)) -> Option<(renderfi::Rect, Mapping)> {
+        let r = tree::screen_rect(ui, self.canvas).filter(|r| r.width > 0.0 && r.height > 0.0)?;
+        Some((r, Mapping { start, end, low: self.values.0, high: self.values.1, w: r.width, h: r.height }))
+    }
+
+    /// The keys of `prop` in the frames `from..=to` (keys are in time order).
+    fn keys_between(prop: &Property, from: f64, to: f64) -> std::ops::Range<usize> {
+        let keys = prop.keys();
+        keys.partition_point(|k| k.time < from)..keys.partition_point(|k| k.time <= to)
     }
 
     /// Where a value is in the world box, in percent from its top.
@@ -207,13 +264,20 @@ impl TimelineView {
             b.prop("property", prop.name.as_str());
             b.prop("dim", curve.dim as i64);
             b.var(["--tl-curve-x", "--tl-curve-y", "--tl-curve-z", "--tl-curve-a", "--tl-curve-b", "--tl-curve-c"][curve.color % 6]);
-            for key in g.keys.iter().filter(|k| k.curve == c) {
-                let Some(k) = prop.key_by_id(key.id).map(|i| &prop.keys()[i]) else { continue };
-                b.begin("key", key.id, rect(key.node));
-                b.selected(k.selected);
-                b.prop("time", k.time);
-                b.prop("value", k.value[curve.dim]);
-                b.end();
+            if let Some((r, m)) = g.mapping(ui, self.axis.view()) {
+                for i in Graph::keys_between(prop, m.start, m.end) {
+                    let k = &prop.keys()[i];
+                    let (x, y) = (r.x + m.x(k.time), r.y + m.y(g.key_y(prop, i, curve.dim)));
+                    if y < r.y || y > r.y + r.height {
+                        continue;
+                    }
+                    let half = KEY_SIZE / 2.0;
+                    b.begin("key", k.id(), renderfi::Rect::new(x - half, y - half, KEY_SIZE, KEY_SIZE));
+                    b.selected(k.selected);
+                    b.prop("time", k.time);
+                    b.prop("value", k.value[curve.dim]);
+                    b.end();
+                }
             }
             for h in g.handles.iter().filter(|h| h.curve == c) {
                 b.begin("handle", format!("{}-{}", h.id, if h.out { "out" } else { "in" }), rect(h.node));
@@ -258,8 +322,9 @@ impl TimelineView {
         curves
     }
 
-    /// Make the graph match the model: the curves to show, their key and
-    /// handle nodes, and a new drawing. Does nothing while the layers show.
+    /// Make the graph match the model: the curves to show, the handle
+    /// nodes of the selected keys, and a new drawing. Does nothing while
+    /// the layers show.
     pub(super) fn graph_sync(&mut self, ui: &mut Ui, model: &Timeline) -> Result<(), Error> {
         if self.mode != Mode::Graph {
             return Ok(());
@@ -268,32 +333,24 @@ impl TimelineView {
         // other curves than before: fit them into the view
         let same = curves.len() == self.graph.curves.len() && curves.iter().zip(&self.graph.curves).all(|(a, b)| (a.track, a.prop, a.dim) == (b.track, b.prop, b.dim));
         self.graph.curves = curves;
+        if !same {
+            // (the curve numbers are of the curves before)
+            self.graph.hover = None;
+            self.graph.grab = None;
+        }
         if !same || self.graph.fit {
             self.graph_fit(model);
         }
         self.graph.fit = false;
         self.graph.dirty = true;
         self.place_world(ui)?;
-        // key nodes
-        let colors = self.graph.colors(ui);
+        // the handles of the selected keys
         let world = self.graph.world;
-        let mut keys = std::mem::take(&mut self.graph.keys);
         let mut handles = std::mem::take(&mut self.graph.handles);
-        let (mut k, mut h) = (0, 0);
+        let mut h = 0;
         for (ci, c) in self.graph.curves.iter().enumerate() {
             let prop = &model.tracks[c.track].properties[c.prop];
             for (i, key) in prop.keys().iter().enumerate() {
-                if k == keys.len() {
-                    keys.push(GraphKey { node: ui.add(Some(world), "tl-graph-key", "")?, curve: ci, id: key.id() });
-                }
-                let node = keys[k].node;
-                keys[k] = GraphKey { node, curve: ci, id: key.id() };
-                k += 1;
-                ui.set(node, atoms::LEFT, Length::percent(self.percent(key.time)))?;
-                ui.set(node, atoms::TOP, Length::percent(self.graph.percent(self.graph.key_y(prop, i, c.dim))))?;
-                ui.set(node, atoms::BORDER_COLOR, Color(colors.curves[c.color]))?;
-                ui.set(node, atoms::CHECKED, key.selected)?;
-                // a selected key shows its handles
                 for out in [false, true] {
                     let Some((time, y)) = self.graph.handle_point(prop, i, out, c.dim).filter(|_| key.selected) else { continue };
                     if h == handles.len() {
@@ -307,14 +364,59 @@ impl TimelineView {
                 }
             }
         }
-        for extra in keys.drain(k..) {
-            ui.destroy(extra.node)?;
-        }
         for extra in handles.drain(h..) {
             ui.destroy(extra.node)?;
         }
-        self.graph.keys = keys;
         self.graph.handles = handles;
+        Ok(())
+    }
+
+    /// The key under the window point `(x, y)`: (curve, key id). The
+    /// nearest one within [`KEY_REACH`]; of keys at the same place, the
+    /// one drawn last (on top).
+    pub(super) fn graph_key_at(&self, ui: &Ui, model: &Timeline, x: f32, y: f32) -> Option<(usize, u32)> {
+        let g = &self.graph;
+        let (r, m) = g.mapping(ui, self.axis.view())?;
+        let (x, y) = (x - r.x, y - r.y);
+        if x < -KEY_REACH || y < -KEY_REACH || x > r.width + KEY_REACH || y > r.height + KEY_REACH {
+            return None;
+        }
+        let (from, to) = (m.frame_at(x - KEY_REACH), m.frame_at(x + KEY_REACH));
+        let mut best: Option<(f32, usize, u32)> = None;
+        for (ci, c) in g.curves.iter().enumerate() {
+            let prop = &model.tracks[c.track].properties[c.prop];
+            for i in Graph::keys_between(prop, from, to) {
+                let (dx, dy) = (m.x(prop.keys()[i].time) - x, m.y(g.key_y(prop, i, c.dim)) - y);
+                let d = dx * dx + dy * dy;
+                if dx.abs() <= KEY_REACH && dy.abs() <= KEY_REACH && best.is_none_or(|b| d <= b.0) {
+                    best = Some((d, ci, prop.keys()[i].id()));
+                }
+            }
+        }
+        best.map(|(_, c, id)| (c, id))
+    }
+
+    /// A press on the graph: on a key it is a press of that key (the
+    /// click or drag that follows is one of the key too). Not on the
+    /// buttons over the graph.
+    pub(super) fn graph_press(&mut self, ui: &mut Ui, widgets: &mut Widgets, model: &mut Timeline, a: &Action) -> Result<(), Error> {
+        let on_graph = a.target == self.graph.area || a.target == self.graph.world;
+        self.graph.grab = if on_graph { self.graph_key_at(ui, model, a.x, a.y) } else { None };
+        if self.graph.grab.is_some() { self.key_press(ui, widgets, model, a) } else { Ok(()) }
+    }
+
+    /// The pointer moved: the key under it is drawn lighter, and the
+    /// pointer shows a hand over it.
+    pub(super) fn graph_hover(&mut self, ui: &mut Ui, model: &Timeline, x: f32, y: f32) -> Result<(), Error> {
+        if self.mode != Mode::Graph || self.drag.is_some() {
+            return Ok(());
+        }
+        let hover = self.graph_key_at(ui, model, x, y);
+        if hover != self.graph.hover {
+            self.graph.hover = hover;
+            self.graph.dirty = true;
+            ui.set_class(self.graph.area, "tl-over-key", hover.is_some())?;
+        }
         Ok(())
     }
 
@@ -425,8 +527,9 @@ impl TimelineView {
         self.graph.drawn = Some((w, h, colors));
         let (start, end) = self.axis.view();
         let (low, high) = self.graph.values;
-        let x = |frame: f64| ((frame - start) / (end - start)) as f32 * w;
-        let y = |value: f64| ((high - value) / (high - low)) as f32 * h;
+        let m = Mapping { start, end, low, high, w, h };
+        let x = |frame: f64| m.x(frame);
+        let y = |value: f64| m.y(value);
         let mut d = Drawing::new();
         // time lines where the ruler has its labels
         let (major, _) = rf_widgets::ruler::steps(ui, self.n.ruler).unwrap_or((10.0, 1));
@@ -435,6 +538,9 @@ impl TimelineView {
             d.move_to(x(frame).round() + 0.5, 0.0).line_to(x(frame).round() + 0.5, h);
             frame += major;
         }
+        // (the lines across are a stroke of their own: the lines of one
+        // stroke that cannot cross are drawn by the GPU without the atlas)
+        d.stroke(colors.grid, 1.0);
         // value lines at round numbers, and their labels
         let step = nice_step((high - low) * GRID_ROOM / h as f64);
         let mut lines = Vec::new();
@@ -472,6 +578,26 @@ impl TimelineView {
         if any {
             d.stroke(colors.handle, 1.0);
         }
+        // the keys in view, on top: one box each (a key under the pointer
+        // and a selected key are larger)
+        for (ci, c) in self.graph.curves.iter().enumerate() {
+            let prop = &model.tracks[c.track].properties[c.prop];
+            let keys = prop.keys();
+            for i in Graph::keys_between(prop, start, end) {
+                let (kx, ky) = (x(keys[i].time), y(self.graph.key_y(prop, i, c.dim)));
+                if !(-KEY_SIZE..=h + KEY_SIZE).contains(&ky) {
+                    continue;
+                }
+                let (size, color) = if self.graph.hover == Some((ci, keys[i].id())) {
+                    (KEY_SIZE, 0xFFFF_FFFF)
+                } else if keys[i].selected {
+                    (KEY_SIZE, colors.handle)
+                } else {
+                    (KEY_SMALL, colors.curves[c.color])
+                };
+                d.fill_rect(kx - size / 2.0, ky - size / 2.0, size, size, color);
+            }
+        }
         ui.set_drawing(&self.graph.name, &d);
         let r = self.value_labels(ui, &lines, step, &y);
         debug_assert!(r.is_ok(), "graph labels: {r:?}");
@@ -499,19 +625,33 @@ impl TimelineView {
     }
 }
 
+/// The segments of `prop` (segment `i` goes from key `i` to key `i + 1`)
+/// that reach into the frames `start..=end`.
+fn segments_in_view(prop: &Property, start: f64, end: f64) -> std::ops::Range<usize> {
+    let shown = Graph::keys_between(prop, start, end);
+    shown.start.saturating_sub(1)..shown.end.min(prop.keys().len().saturating_sub(1))
+}
+
 /// The value curve of value `dim`: flat before the first key and after the
-/// last one, the bezier segments between.
+/// last one, the bezier segments between. It is one line from the left
+/// edge to the right edge (so the GPU can draw it as one stroke): the
+/// segments out of view are left out, and the line goes straight past
+/// them, out of view too.
 fn value_path(d: &mut Drawing, prop: &Property, dim: usize, (start, end): (f64, f64), w: f32, x: &dyn Fn(f64) -> f32, y: &dyn Fn(f64) -> f32) {
     let keys = prop.keys();
     let (Some(first), Some(last)) = (keys.first(), keys.last()) else { return };
-    d.move_to(x(first.time).min(0.0), y(first.value[dim])).line_to(x(first.time), y(first.value[dim]));
-    for i in 0..keys.len() - 1 {
+    let shown = segments_in_view(prop, start, end);
+    let at = &keys[shown.start];
+    d.move_to(x(first.time).min(0.0), y(first.value[dim])).line_to(x(at.time), y(at.value[dim]));
+    for i in shown {
+        let (a, b) = (&keys[i], &keys[i + 1]);
+        if a.interp_out == Interp::Linear && b.interp_in == Interp::Linear {
+            d.line_to(x(b.time), y(b.value[dim]));
+            continue;
+        }
         let Some(s) = prop.segment(i) else { continue };
         let (t, v) = s.points(dim);
-        if s.t1 < start || s.t0 > end {
-            // out of view: only go to its end
-            d.move_to(x(t[3]), y(v[3]));
-        } else if s.hold {
+        if s.hold {
             d.line_to(x(t[3]), y(v[0])).line_to(x(t[3]), y(v[3]));
         } else {
             d.cubic_to(x(t[1]), y(v[1]), x(t[2]), y(v[2]), x(t[3]), y(v[3]));
@@ -527,14 +667,15 @@ fn speed_path(d: &mut Drawing, prop: &Property, (start, end): (f64, f64), w: f32
     let keys = prop.keys();
     let (Some(first), Some(last)) = (keys.first(), keys.last()) else { return };
     d.move_to(x(first.time).min(0.0), y(0.0)).line_to(x(first.time), y(0.0));
-    for i in 0..keys.len() - 1 {
-        let Some(s) = prop.segment(i).filter(|s| s.t1 >= start && s.t0 <= end) else { continue };
-        let (from, to) = (s.t0.max(start), s.t1.min(end));
+    // one line, as the value curve: it starts a step left of the view
+    let before = start - (end - start) * (SPEED_STEP / w.max(1.0)) as f64;
+    for i in segments_in_view(prop, start, end) {
+        let Some(s) = prop.segment(i) else { continue };
+        let (from, to) = (s.t0.max(before), s.t1.min(end));
         let steps = ((x(to) - x(from)) / SPEED_STEP).ceil().clamp(1.0, 2000.0) as usize;
         for k in 0..=steps {
             let t = from + (to - from) * k as f64 / steps as f64;
-            let p = (x(t), y(prop.speed_of(&s.velocity(t, prop.dims))));
-            if k == 0 && s.t0 < start { d.move_to(p.0, p.1) } else { d.line_to(p.0, p.1) };
+            d.line_to(x(t), y(prop.speed_of(&s.velocity(t, prop.dims))));
         }
     }
     d.line_to(x(last.time), y(0.0)).line_to(x(last.time).max(w), y(0.0));

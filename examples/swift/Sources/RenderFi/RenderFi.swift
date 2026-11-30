@@ -147,6 +147,9 @@ public enum StructureType: Int32 {
     case savedStateInfo = 93
     case mathEditInfo = 94
     case mathEditState = 95
+    case mediaSignalInfo = 96
+    case terminalInfo = 97
+    case terminalFindInfo = 98
     /// The C value, for the C functions.
     public var c: RfStructureType { RfStructureType(rawValue: .init(truncatingIfNeeded: rawValue)) }
     /// The Swift value of a C value; nil for a value this version does not know.
@@ -1051,6 +1054,26 @@ public enum NodeGraphPointSpace: Int32 {
     public var c: RfNodeGraphPointSpace { RfNodeGraphPointSpace(rawValue: .init(truncatingIfNeeded: rawValue)) }
     /// The Swift value of a C value; nil for a value this version does not know.
     public init?(_ c: RfNodeGraphPointSpace) { self.init(rawValue: Int32(truncatingIfNeeded: c.rawValue)) }
+}
+
+/// How a terminal gets its bytes (RfTerminalInfo.mode).
+public enum TerminalMode: Int32 {
+    /// No command: the app writes what its transport received with rfTerminalWrite, and sends the bytes of each term.input action.
+    case app = 0
+    /// The command runs on a pseudo terminal; the terminal carries its bytes itself.
+    case process = 1
+    /// The C value, for the C functions.
+    public var c: RfTerminalMode { RfTerminalMode(rawValue: .init(truncatingIfNeeded: rawValue)) }
+    /// The Swift value of a C value; nil for a value this version does not know.
+    public init?(_ c: RfTerminalMode) { self.init(rawValue: Int32(truncatingIfNeeded: c.rawValue)) }
+}
+
+/// How rfTerminalFind looks.
+public struct TerminalFindFlags: OptionSet {
+    public let rawValue: UInt32
+    public init(rawValue: UInt32) { self.rawValue = rawValue }
+    public static let backward = TerminalFindFlags(rawValue: 1)
+    public static let caseSensitive = TerminalFindFlags(rawValue: 2)
 }
 
 /// What happened in a tree-view, for the action it just sent (rfTreeGetEvent).
@@ -2269,9 +2292,9 @@ public struct InputEvent {
     public var character: UInt32
     /// Modifier keys held (any event type may set it).
     public var modifiers: ModifierFlags
-    /// Pointer events: mouse, pen or touch. Kept for touch and pen support: not used yet.
+    /// Pointer events (move, down, up, leave, cancel): mouse, pen or touch. Give every finger and pen event with its kind: a finger then works as in a phone's browser. A drag scrolls the scroll container under it (as touch-action allows) and flings on, a tap clicks and gives the focus, a long press is a right click (the context menu), :hover goes when the finger leaves, and two fingers pinch an on-pinch node or scroll together. A pen scrolls and taps like a finger and hovers like a mouse.
     public var pointerKind: PointerKind
-    /// Pointer events: tells pointers apart (the fingers of a multi-touch, a pen, the mouse). 0 for the mouse. Not used yet.
+    /// Pointer events of a pen or a finger: tells pointers apart (the fingers of a multi-touch). Each finger keeps its id from down to up (the web's PointerEvent.pointerId). 0 for the mouse.
     public var pointerId: UInt32
     /// Pen and touch: 0 to 1 (0.5 when the device cannot tell). Not used yet.
     public var pressure: Float
@@ -2450,6 +2473,21 @@ public struct WatchInfo {
     }
 }
 
+/// What rfSetMediaSignal keeps: a signal media.<name> that is true while a media query holds. (the Swift form of RfMediaSignalInfo: sType is set by the functions that take it)
+public struct MediaSignalInfo {
+    public var pNext: UnsafeRawPointer?
+    /// The name: the signal is 'media.<name>'. Dotted names like 'layout.narrow' work too.
+    public var name: String
+    /// The media query, as after @media: '(width < 600px)'. Empty: take the media signal away (the signal has no value after it).
+    public var query: String
+
+    public init(pNext: UnsafeRawPointer? = nil, name: String = "", query: String = "") {
+        self.pNext = pNext
+        self.name = name
+        self.query = query
+    }
+}
+
 /// Parameters for rfCreateApp. (the Swift form of RfAppCreateInfo: sType is set by the functions that take it)
 public struct AppCreateInfo {
     public var pNext: UnsafeRawPointer?
@@ -2556,6 +2594,20 @@ public struct NodeGraphPointInfo {
         self.space = space
         self.x = x
         self.y = y
+    }
+}
+
+/// What rfTerminalFind looks for. (the Swift form of RfTerminalFindInfo: sType is set by the functions that take it)
+public struct TerminalFindInfo {
+    public var pNext: UnsafeRawPointer?
+    /// The text to find (UTF-8). A match does not go across lines.
+    public var pText: String
+    public var flags: TerminalFindFlags
+
+    public init(pNext: UnsafeRawPointer? = nil, pText: String = "", flags: TerminalFindFlags = []) {
+        self.pNext = pNext
+        self.pText = pText
+        self.flags = flags
     }
 }
 
@@ -3118,7 +3170,7 @@ public final class Context {
     /// The undo stack of the context.
     public var undo: UiUndo { UiUndo(ui: self) }
 
-    /// Stylesheets, skins, the color scheme and the look of text (like `document.styleSheets`).
+    /// Stylesheets, skins, the color scheme, media queries and the look of text (like `document.styleSheets` and `matchMedia`).
     public var styles: UiStyles { UiStyles(ui: self) }
 
     /// Files, images, SVGs, drawings and markup components: where they come from and the image cache.
@@ -3308,7 +3360,7 @@ public struct UiUndo {
 
 }
 
-/// Stylesheets, skins, the color scheme and the look of text (like `document.styleSheets`). (`ui.styles`)
+/// Stylesheets, skins, the color scheme, media queries and the look of text (like `document.styleSheets` and `matchMedia`). (`ui.styles`)
 public struct UiStyles {
     let ui: Context
 
@@ -3331,6 +3383,32 @@ public struct UiStyles {
     /// Choose the color scheme of '@media (prefers-color-scheme: ...)' rules: light or dark whatever the system says, or the system's again. The rules follow at once. In a window of rf-app, the system's dialogs and menus follow it too (Windows). (rfSetSkinScheme picks the side of a widget skin.)
     @discardableResult public func setPreferredColorScheme(_ scheme: PreferredColorScheme) throws -> Int32 {
         let res__ = try ui.check(rfSetPreferredColorScheme(ui.handle, scheme.c), "rfSetPreferredColorScheme")
+        return res__
+    }
+
+    /// Test a media query now, like window.matchMedia(query).matches on the web. The query is what follows @media: '(width < 600px) and (pointer: coarse)', with the features of @media. It is tested against the viewport of the last rfUpdate and the settings of now (the color scheme, the contrast, the pointer, the scale). To follow changes, use rfSetMediaSignal. RF_ERROR_PARSE for a query that does not parse; rfGetLastError says where and names the features there are.
+    public func matchMedia(_ query: String) throws -> RfBool32 {
+        let query_ = Array(query.utf8CString)
+        var pMatches_ = RfBool32()
+        let res__ = try ui.check(rfMatchMedia(ui.handle, query_, query_.count - 1, &pMatches_), "rfMatchMedia")
+        _ = res__
+        return pMatches_
+    }
+
+    /// Keep the signal media.<name> true while a media query holds and false while it does not, like a MediaQueryList of the web. The value is set at once, and each rfUpdate tests the query again when the viewport size or a setting changed (no work otherwise). Markup reads it (<box show={media.phone}>), rfGetSignal reads it, and a watch on it (rfCreateWatch) is told once per change: the change event of the web. The signal is read-only for the app. A name that has a media signal gets the new query. RF_ERROR_INVALID_ARGUMENT for a name that is no signal path, RF_ERROR_PARSE for a query that does not parse; rfGetLastError says why.
+    @discardableResult public func setMediaSignal(_ pInfo: MediaSignalInfo) throws -> Int32 {
+        var pInfo_ = RfMediaSignalInfo()
+        pInfo_.pNext = pInfo.pNext
+        let pInfo_name_ = copyString(pInfo.name)
+        defer { pInfo_name_.0.deallocate() }
+        pInfo_.name = UnsafePointer(pInfo_name_.0)
+        pInfo_.nameLength = pInfo_name_.1
+        let pInfo_query_ = copyString(pInfo.query)
+        defer { pInfo_query_.0.deallocate() }
+        pInfo_.query = UnsafePointer(pInfo_query_.0)
+        pInfo_.queryLength = pInfo_query_.1
+        pInfo_.sType = RF_STRUCTURE_TYPE_MEDIA_SIGNAL_INFO
+        let res__ = try ui.check(rfSetMediaSignal(ui.handle, &pInfo_), "rfSetMediaSignal")
         return res__
     }
 
@@ -4081,6 +4159,12 @@ public struct UiEngineTypes {
         return pInfo_
     }
 
+    /// Register the terminal node type of rf-terminal: <terminal command="bash" args="-l"/> runs a program on a pseudo terminal (Linux and macOS: a pty; Windows: ConPTY; the web has none: there it sends term.error), <terminal/> without command takes the bytes of the app's transport (rfTerminalWrite) and sends what the user types as term.input actions. Its look is CSS: font-family, font-size, padding and the --term-* colors. A second call does nothing.
+    @discardableResult public func enableTerminal() throws -> Int32 {
+        let res__ = try ui.check(rfEnableTerminal(ui.handle), "rfEnableTerminal")
+        return res__
+    }
+
     /// Register the code-editor node type (syntax colors, many carets, folding, find, a minimap). Its properties: text, language, line-numbers, minimap, read-only, tab-size, use-tabs, multi-cursor-modifier, completion-triggers and the actions on-change, on-cursor, on-save, on-clipboard, on-find, on-request, on-gutter. The same as rf_widgets::code::register in Rust. The popups (the completion list, signature help, hover) and the find bar need the widgets too: call rfEnableWidgets.
     @discardableResult public func registerCodeEditor() throws -> Int32 {
         let res__ = try ui.check(rfCodeEditorRegister(ui.handle), "rfCodeEditorRegister")
@@ -4720,6 +4804,9 @@ extension Node {
     /// The view of a node-graph node.
     public var nodeGraph: NodeNodeGraph { NodeNodeGraph(node: self) }
 
+    /// A terminal node: the bytes of the app's transport, its size, its screen.
+    public var terminal: NodeTerminal { NodeTerminal(node: self) }
+
     /// Context menus, toasts and drawers.
     public var controls: NodeControls { NodeControls(node: self) }
 
@@ -5208,6 +5295,69 @@ public struct NodeNodeGraph {
     }
 
     // rfNodeGraphConvertPoint: not wrapped by the rules, call the C function.
+}
+
+/// A terminal node: the bytes of the app's transport, its size, its screen. (`node.terminal`)
+public struct NodeTerminal {
+    public let node: Node
+
+    /// Give a terminal bytes its transport received: the output of the program on the other side. They are parsed at the next update, at most about 12 ms of them per frame, so a flood of output still shows frames. RF_ERROR_INVALID_HANDLE when the node is not a terminal. The same as rf_terminal::write in Rust.
+    @discardableResult public func write(_ pData: [UInt8]) throws -> Int32 {
+        let ui = try node.owner()
+        let res__ = try ui.check(rfTerminalWrite(ui.handle, node.handle, pData, pData.count), "rfTerminalWrite")
+        return res__
+    }
+
+    /// Send bytes to the program as if the user typed them: to the pty in process mode, as a term.input action in app mode (a Run button, a macro). RF_ERROR_INVALID_HANDLE when the node is not a terminal.
+    @discardableResult public func sendInput(_ pData: [UInt8]) throws -> Int32 {
+        let ui = try node.owner()
+        let res__ = try ui.check(rfTerminalSendInput(ui.handle, node.handle, pData, pData.count), "rfTerminalSendInput")
+        return res__
+    }
+
+    /// Answer a term.clipboard-read action (a program asked for the clipboard with OSC 52; only with the property clipboard-read): allow 1 gives the program pText, allow 0 refuses (the program gets an empty answer). Until the answer the program waits. RF_ERROR_INVALID_HANDLE when the node is not a terminal.
+    @discardableResult public func answerClipboard(_ pText: String, _ allow: RfBool32) throws -> Int32 {
+        let ui = try node.owner()
+        let pText_ = Array(pText.utf8CString)
+        let res__ = try ui.check(rfTerminalAnswerClipboard(ui.handle, node.handle, pText_, pText_.count - 1, allow), "rfTerminalAnswerClipboard")
+        return res__
+    }
+
+    /// The state of a terminal: its mode, its size in cells and pixels, its program. RF_ERROR_INVALID_HANDLE when the node is not a terminal.
+    public func getInfo() throws -> RfTerminalInfo {
+        let ui = try node.owner()
+        var pInfo_ = RfTerminalInfo()
+        pInfo_.sType = RF_STRUCTURE_TYPE_TERMINAL_INFO
+        let res__ = try ui.check(rfTerminalGetInfo(ui.handle, node.handle, &pInfo_), "rfTerminalGetInfo")
+        _ = res__
+        return pInfo_
+    }
+
+    /// The rows in view as text, one line per row, trailing spaces cut: what tests and screen readers read. Valid until the next call of this function. RF_EMPTY before the terminal's first update (it has no screen yet); RF_ERROR_INVALID_HANDLE when the node is not a terminal.
+    public func getText() throws -> String {
+        let ui = try node.owner()
+        var pText_: UnsafePointer<CChar>? = nil
+        var pText_n = 0
+        let res__ = try ui.check(rfTerminalGetText(ui.handle, node.handle, &pText_, &pText_n), "rfTerminalGetText")
+        _ = res__
+        return String(decoding: UnsafeRawBufferPointer(start: pText_, count: pText_n), as: UTF8.self)
+    }
+
+    /// Find text in the history and the screen, select it and scroll the view to it. The search starts after the selection (before it, backward), else at the bottom, and goes round once. RF_EMPTY when the text is not found or the terminal has no screen yet; RF_ERROR_INVALID_HANDLE when the node is not a terminal.
+    @discardableResult public func find(_ pInfo: TerminalFindInfo) throws -> Int32 {
+        let ui = try node.owner()
+        var pInfo_ = RfTerminalFindInfo()
+        pInfo_.pNext = pInfo.pNext
+        let pInfo_pText_ = copyString(pInfo.pText)
+        defer { pInfo_pText_.0.deallocate() }
+        pInfo_.pText = UnsafePointer(pInfo_pText_.0)
+        pInfo_.pTextLength = pInfo_pText_.1
+        pInfo_.flags = pInfo.flags.rawValue
+        pInfo_.sType = RF_STRUCTURE_TYPE_TERMINAL_FIND_INFO
+        let res__ = try ui.check(rfTerminalFind(ui.handle, node.handle, &pInfo_), "rfTerminalFind")
+        return res__
+    }
+
 }
 
 /// Context menus, toasts and drawers. (`node.controls`)

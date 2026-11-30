@@ -221,8 +221,8 @@ impl Ui {
     pub(crate) fn text_select_down(&mut self, hit: Option<NodeId>, x: f32, y: f32, mods: Modifiers) {
         let old = self.input.text_sel.take();
         // a press that can start an `on-drag` drag or a drag scroll
-        // (`scroll-drag: mouse`) does not select
-        let start = hit.filter(|&n| self.unit_len(n).is_some() && !self.press_drags(n) && !self.drag_scroll_armed()).map(|n| (n, self.user_select_rule(n))).filter(|(_, r)| r.selectable());
+        // (`scroll-drag: mouse`) does not select, nor does a finger or a pen
+        let start = hit.filter(|&n| self.unit_len(n).is_some() && !self.press_drags(n) && !self.drag_scroll_armed() && self.input.press_kind == crate::PointerKind::Mouse).map(|n| (n, self.user_select_rule(n))).filter(|(_, r)| r.selectable());
         let Some((n, rule)) = start else {
             if old.is_some() {
                 self.apply_text_selection();

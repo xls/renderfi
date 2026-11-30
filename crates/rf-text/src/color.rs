@@ -11,7 +11,8 @@ pub enum GlyphKind {
     Outline,
     /// Colour layers and paints (`COLR`): [`Font::paint_color_glyph`].
     Layers,
-    /// A picture (`CBDT` or `sbix`): [`Font::bitmap_glyph`].
+    /// A picture (`CBDT` or `sbix`): [`Font::bitmap_glyph`]; for a
+    /// provider face [`crate::TextProvider::pixels`].
     Bitmap,
     /// An SVG document (`SVG ` table): [`Font::svg_glyph`].
     Svg,
@@ -154,6 +155,9 @@ impl Font {
     pub fn glyph_kind(&self, glyph: GlyphId) -> GlyphKind {
         if !self.info.has_color {
             return GlyphKind::Outline;
+        }
+        if let Some(p) = &self.provider {
+            return p.glyph_kind(glyph);
         }
         let c = &self.info.color;
         let d = &self.data[..];

@@ -7,7 +7,10 @@
         "allowImportingTsExtensions": true,
         "noEmit": true,
         "strict": true,
+        "erasableSyntaxOnly": true,
+        "verbatimModuleSyntax": true,
         "skipLibCheck": true
     },
-    "include": ["scripts/**/*.ts", "host.d.ts", "../../bindings/quickjs/renderfi.d.ts"]
+    "include": ["scripts/**/*.ts", "host.d.ts", "../../bindings/quickjs/renderfi.d.ts"],
+    "exclude": ["scripts/strip-corpus.ts", "scripts/strip-helper.ts"]
 }

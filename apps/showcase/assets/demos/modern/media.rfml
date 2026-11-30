@@ -1,0 +1,31 @@
+<box class="demo m-media">
+  <text class="hint">Make the window narrower than 900 pixels: the page below switches to its phone layout. The app keeps three media signals (ui.set_media_signal, the web's matchMedia); the markup reads them, and no code runs on a resize.</text>
+  <box class="facts">
+    <text class={["fact", media.compact && "on"]}>media.compact: (width &lt; 900px) is {media.compact ? "true" : "false"}</text>
+    <text class={["fact", media.portrait && "on"]}>media.portrait: (orientation: portrait) is {media.portrait ? "true" : "false"}</text>
+    <text class={["fact", media.touch && "on"]}>media.touch: (pointer: coarse) is {media.touch ? "true" : "false"}</text>
+  </box>
+  <box class={["page", media.compact ? "phone" : "desktop", media.touch && "touch"]}>
+    <show when={!media.compact}>
+      <box class="side">
+        <text class="h">Mail</text>
+        <text class="item on">Inbox</text>
+        <text class="item">Sent</text>
+        <text class="item">Drafts</text>
+      </box>
+    </show>
+    <box class="main">
+      <text class="h">{media.compact ? "Inbox (phone layout)" : "Inbox (desktop layout)"}</text>
+      <box class="mail"><text class="from">Ada</text><text class="subject">The plan for Monday</text></box>
+      <box class="mail"><text class="from">Lin</text><text class="subject">Pictures from the trip</text></box>
+      <box class="mail"><text class="from">Sam</text><text class="subject">Re: the new build</text></box>
+    </box>
+    <show when={media.compact}>
+      <box class="tabs">
+        <text class="tab on">Inbox</text>
+        <text class="tab">Sent</text>
+        <text class="tab">Drafts</text>
+      </box>
+    </show>
+  </box>
+</box>

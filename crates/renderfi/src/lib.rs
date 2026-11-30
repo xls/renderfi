@@ -68,6 +68,7 @@ mod html_forms;
 pub use html_forms::{RESET as FORM_RESET, SUBMIT as FORM_SUBMIT, encode_form_data};
 mod input;
 pub mod gesture;
+mod touch;
 mod dnd;
 pub use dnd::{AUTO_SCROLL_EDGE, AUTO_SCROLL_SPEED};
 pub mod motion;
@@ -84,6 +85,7 @@ pub mod locale;
 mod locales;
 pub use locales::{LocaleChoice, LocaleInfo, negotiate_language, plural_form};
 mod markup;
+mod media;
 mod material;
 pub mod links;
 pub mod native;
@@ -115,6 +117,7 @@ pub use script::{
 pub use script_build::{SCRIPT_CACHE_FOLDER, ScriptCacheStats};
 pub use data::Row;
 pub use page::PageState;
+pub use media::MediaQueryList;
 pub use virtual_list::{ScrollToIndex, VirtualRange, Virtualizer};
 pub use signals::{BindingInfo, BindingKind, ENV_SIGNALS, Signal, SignalChange, SignalInfo, SignalKind, SignalLogState, SignalOp, SignalReader, SignalSender, SignalStats, SignalValue, SignalWrite, Watch, WatchId, WriteSource};
 pub use declarations::{DeclError, DeclTarget, plan_declaration, plan_style};
@@ -124,10 +127,10 @@ pub use inspect::{STYLE_CATEGORIES, TOOL_SHEET, DeclState, EditChange, MatchedSt
 pub use rf_core::Mode;
 pub use rf_util::cancel::{CancelReason, CancelToken};
 pub use rf_util::promise::Promise;
-pub use rf_markup::{ColorScheme, Contrast, Pointer};
+pub use rf_markup::{ColorScheme, Contrast, Pointer, PointerDevices};
 pub use rf_markup::{AttrSpan, DeclSpan, NodeSpan, Pos, RuleSpan, Span};
 pub use clipboard::{ClipboardRequest, EditCommand, EditKeys};
-pub use input::{Action, Input, Key, Modifiers, PointerButton};
+pub use input::{Action, Input, Key, Modifiers, PointerButton, PointerEvent, PointerKind, PointerPhase, TOUCH_SLOP};
 pub use gesture::{Axis, Pan, PanStep, PinchPhase};
 pub use motion::{MotionChannel, MotionInfo, MotionKind};
 pub use scroll::{ScrollAlign, ScrollBehavior, ScrollConfig, ScrollIntoView, ScrollOptions, ScrollPhase, ScrollSource};
@@ -208,13 +211,12 @@ struct Look {
     system_scheme: ColorScheme,
     forced_scheme: Option<ColorScheme>,
     contrast: Contrast,
-    pointer: Pointer,
-    hover: bool,
+    pointer: PointerDevices,
 }
 
 impl Default for Look {
     fn default() -> Self {
-        Look { system_scheme: ColorScheme::Light, forced_scheme: None, contrast: Contrast::NoPreference, pointer: Pointer::Fine, hover: true }
+        Look { system_scheme: ColorScheme::Light, forced_scheme: None, contrast: Contrast::NoPreference, pointer: PointerDevices::MOUSE }
     }
 }
 
@@ -308,6 +310,8 @@ pub struct Ui {
     signal_reruns: u8,
     built: builder::Built,
     viewport: (f32, f32),
+    /// The media signals (`Ui::set_media_signal`, media.rs).
+    media: media::MediaSignals,
     /// The window's life as the env signals show it (`Ui::set_page_state`).
     page: page::PageState,
     /// Fixed time set by `set_time` (tests, recording); None = real time.
@@ -417,6 +421,7 @@ impl Ui {
             signal_reruns: 0,
             built: builder::Built::default(),
             viewport: (0.0, 0.0),
+            media: media::MediaSignals::default(),
             page: page::PageState::default(),
             fixed_time: None,
             started: rf_util::time::Instant::now(),
@@ -925,7 +930,6 @@ impl Ui {
             material: self.window_material,
             color_scheme: self.preferred_color_scheme(),
             contrast: self.look.contrast,
-            hover: self.look.hover,
             pointer: self.look.pointer,
             // (1 until a renderer or the window sets the scale)
             resolution: if self.frame.pixel_scale > 0.0 { self.frame.pixel_scale } else { 1.0 },
@@ -1005,11 +1009,18 @@ impl Ui {
         self.set_look(Look { contrast, ..self.look });
     }
 
-    /// The main pointing device, for `@media (pointer)` and `(hover)` (and
-    /// `any-pointer`, `any-hover`): a mouse is `Fine` and can hover (the
-    /// default); a touch screen is `Coarse` and cannot.
-    pub fn set_pointer(&mut self, pointer: Pointer, hover: bool) {
-        self.set_look(Look { pointer, hover, ..self.look });
+    /// The pointing devices, for `@media (pointer)`, `(hover)` (the main
+    /// one) and `(any-pointer)`, `(any-hover)` (all of them). The default
+    /// is a mouse ([`PointerDevices::MOUSE`]); a phone is
+    /// [`PointerDevices::TOUCH`]. rf-app sets what the platform says
+    /// (`rf_platform::Appearance::pointer`).
+    pub fn set_pointer_devices(&mut self, devices: PointerDevices) {
+        self.set_look(Look { pointer: devices, ..self.look });
+    }
+
+    /// The pointing devices `@media` sees ([`Ui::set_pointer_devices`]).
+    pub fn pointer_devices(&self) -> PointerDevices {
+        self.look.pointer
     }
 
     /// Make the style index from the sheets (with the live style edits of
@@ -1283,6 +1294,9 @@ impl Ui {
         if self.memory_log.is_some() {
             self.memory_log_tick();
         }
+        if self.has_hooks() {
+            self.hook_before_update(); // data that arrived since the last frame (a terminal's output)
+        }
         self.sync_styles(); // the style index, when a sheet changed
         rf_trace::zone!(apply = "ui.apply");
         {
@@ -1290,6 +1304,7 @@ impl Ui {
             self.ctx.apply_pending();
             self.apply_sent_signals();
             self.sync_env(width, height);
+            self.sync_media(width, height); // media signals, when the viewport or a setting changed (media.rs)
             // signals: the readers of what was written follow (signals.rs).
             // With nothing written this is one check.
             self.flush_signals();
@@ -1618,6 +1633,15 @@ impl Ui {
         self.frame.css_var(node, name)
     }
 
+    /// The font the engine draws the text of `node` with (its computed
+    /// `font-family`, weight and slant), after the last update. For code
+    /// that measures glyphs itself, like the cell size of a terminal.
+    /// `None` when the node is not laid out or the UI has no fonts.
+    pub fn text_font(&self, node: NodeId) -> Option<FontId> {
+        let style = &self.layout(node)?.style.text;
+        Some(frame::font_for(&self.fonts, &self.font_set?, style))
+    }
+
     /// A property of `node` after the cascade: the value set on the node
     /// (attribute, code), else the one the stylesheets give it (as of the
     /// last update), else the type's default. `Ui::get` does not see
@@ -1896,6 +1920,8 @@ mod first_line_tests;
 #[cfg(test)]
 mod skip_ink_tests;
 #[cfg(test)]
+mod textfield_tests;
+#[cfg(test)]
 mod cascade_tests;
 #[cfg(test)]
 mod counters_tests;
@@ -1913,6 +1939,8 @@ mod scrollbar_tests;
 mod tests;
 #[cfg(test)]
 mod gesture_tests;
+#[cfg(test)]
+mod touch_tests;
 #[cfg(test)]
 mod dnd_tests;
 #[cfg(test)]

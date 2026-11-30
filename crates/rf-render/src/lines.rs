@@ -33,9 +33,10 @@
 //! nearest (on a tie the later piece). So a translucent line is not
 //! darker where two pieces meet. Pieces that are not neighbors do not
 //! know of each other: where a line crosses itself, a translucent color
-//! is drawn twice there. The GPU builder takes only opaque colors, or a
-//! line that runs one way in x or in y (a chart), which cannot cross
-//! itself.
+//! is drawn twice there. The GPU builder takes only opaque colors, or
+//! lines that each run one way in x or in y (a chart) and whose boxes
+//! do not overlap (the lines of a grid that run the same way): those
+//! cannot cross ([`Polylines::cannot_overlap`]).
 //!
 //! The edge is smoothed over one pixel from the distance: coverage is
 //! `0.5 - distance`, kept to 0..1. Lines thinner than one pixel are drawn
@@ -253,19 +254,47 @@ impl Polylines {
         }
     }
 
-    /// True when every line runs one way in x, or one way in y, and is
-    /// open: it cannot cross itself. (Different lines may still overlap.)
-    pub fn monotone(&self) -> bool {
-        if self.lines.len() != 1 {
-            return false;
+    /// True when no pixel is drawn by two pieces that are not neighbors,
+    /// so a translucent stroke is not darker anywhere. That is so when
+    /// every line is open and runs one way in x, or one way in y (it
+    /// cannot cross itself), and the boxes of the lines, grown by `reach`
+    /// pixels, do not overlap (a chart line; the lines of a grid that
+    /// all run the same way). `reach`: how far a piece draws from its
+    /// center line.
+    pub fn cannot_overlap(&self, reach: f32) -> bool {
+        let mut boxes = Vec::with_capacity(self.lines.len());
+        for &(s, n, closed) in &self.lines {
+            if closed {
+                return false;
+            }
+            let pts = &self.points[s as usize..(s + n) as usize];
+            let one_way = |k: usize| pts.windows(2).all(|w| w[1][k] >= w[0][k]) || pts.windows(2).all(|w| w[1][k] <= w[0][k]);
+            if !(one_way(0) || one_way(1)) {
+                return false;
+            }
+            if self.lines.len() > 1 {
+                let b = pts.iter().fold([f32::MAX, f32::MAX, f32::MIN, f32::MIN], |b, p| [b[0].min(p[0]), b[1].min(p[1]), b[2].max(p[0]), b[3].max(p[1])]);
+                boxes.push([b[0] - reach, b[1] - reach, b[2] + reach, b[3] + reach]);
+            }
         }
-        let (s, n, closed) = self.lines[0];
-        if closed {
-            return false;
+        // sweep along x; give up (draw another way) after many comparisons
+        boxes.sort_by(|a, b| a[0].total_cmp(&b[0]));
+        let mut budget = 4096usize;
+        for (i, a) in boxes.iter().enumerate() {
+            for b in &boxes[i + 1..] {
+                if b[0] >= a[2] {
+                    break;
+                }
+                if b[1] < a[3] && a[1] < b[3] {
+                    return false;
+                }
+                budget -= 1;
+                if budget == 0 {
+                    return false;
+                }
+            }
         }
-        let pts = &self.points[s as usize..(s + n) as usize];
-        let one_way = |k: usize| pts.windows(2).all(|w| w[1][k] >= w[0][k]) || pts.windows(2).all(|w| w[1][k] <= w[0][k]);
-        one_way(0) || one_way(1)
+        true
     }
 
     /// Every piece of every line, in order, with its neighbors.

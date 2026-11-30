@@ -219,6 +219,9 @@ pub const RF_STRUCTURE_TYPE_BEFORE_INPUT: RfStructureType = 92;
 pub const RF_STRUCTURE_TYPE_SAVED_STATE_INFO: RfStructureType = 93;
 pub const RF_STRUCTURE_TYPE_MATH_EDIT_INFO: RfStructureType = 94;
 pub const RF_STRUCTURE_TYPE_MATH_EDIT_STATE: RfStructureType = 95;
+pub const RF_STRUCTURE_TYPE_MEDIA_SIGNAL_INFO: RfStructureType = 96;
+pub const RF_STRUCTURE_TYPE_TERMINAL_INFO: RfStructureType = 97;
+pub const RF_STRUCTURE_TYPE_TERMINAL_FIND_INFO: RfStructureType = 98;
 
 /// Kind of an RfInputEvent.
 pub type RfInputType = i32;
@@ -700,9 +703,9 @@ pub struct RfInputEvent {
     pub character: u32,
     /// Modifier keys held (any event type may set it).
     pub modifiers: RfModifierFlags,
-    /// Pointer events: mouse, pen or touch. Kept for touch and pen support: not used yet.
+    /// Pointer events (move, down, up, leave, cancel): mouse, pen or touch. Give every finger and pen event with its kind: a finger then works as in a phone's browser. A drag scrolls the scroll container under it (as touch-action allows) and flings on, a tap clicks and gives the focus, a long press is a right click (the context menu), :hover goes when the finger leaves, and two fingers pinch an on-pinch node or scroll together. A pen scrolls and taps like a finger and hovers like a mouse.
     pub pointerKind: RfPointerKind,
-    /// Pointer events: tells pointers apart (the fingers of a multi-touch, a pen, the mouse). 0 for the mouse. Not used yet.
+    /// Pointer events of a pen or a finger: tells pointers apart (the fingers of a multi-touch). Each finger keeps its id from down to up (the web's PointerEvent.pointerId). 0 for the mouse.
     pub pointerId: u32,
     /// Pen and touch: 0 to 1 (0.5 when the device cannot tell). Not used yet.
     pub pressure: f32,
@@ -1629,6 +1632,20 @@ pub struct RfSignalChange {
 /// A signal that a watch looks at changed. Called inside rfUpdate, once per frame at most for one signal, after the UI has followed the change. Owner functions work during the call, but not rfUpdate (RF_ERROR_BUSY). A write of a signal in the call shows in the same frame. Use a watch for work outside the UI; state that follows from other state is a computed signal, not a watch that copies values. [thread: owner, reenter: limited]
 pub type RfWatchFn = Option<unsafe extern "C" fn(*mut c_void, *const RfSignalChange)>;
 
+/// What rfSetMediaSignal keeps: a signal media.<name> that is true while a media query holds.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct RfMediaSignalInfo {
+    pub sType: RfStructureType,
+    pub pNext: *const c_void,
+    /// The name: the signal is 'media.<name>'. Dotted names like 'layout.narrow' work too.
+    pub name: *const c_char,
+    pub nameLength: usize,
+    /// The media query, as after @media: '(width < 600px)'. Empty: take the media signal away (the signal has no value after it).
+    pub query: *const c_char,
+    pub queryLength: usize,
+}
+
 /// Where a node is after the last rfUpdate, in logical pixels. The boxes are in layout coordinates (scrolling and transforms not applied) except screenBox.
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
@@ -1738,7 +1755,7 @@ pub struct RfExtensionProperties {
 
 /// The parts this build of the library has (its Cargo features, see docs/guide/slim-builds.md). A function of a part that is not in returns RF_ERROR_FEATURE_NOT_PRESENT.
 pub type RfFeatureFlags = u32;
-/// rf-widgets: rfEnableWidgets, the data grid, and math with rfEnableMath (feature widgets).
+/// rf-widgets: rfEnableWidgets, the data grid, math with rfEnableMath and the terminal with rfEnableTerminal (feature widgets).
 pub const RF_FEATURE_WIDGETS_BIT: RfFeatureFlags = 1;
 /// The code editor: the rfCodeEditor functions (feature code-editor).
 pub const RF_FEATURE_CODE_EDITOR_BIT: RfFeatureFlags = 2;
@@ -2126,6 +2143,55 @@ pub struct RfNodeGraphPointInfo {
     pub space: RfNodeGraphPointSpace,
     pub x: f32,
     pub y: f32,
+}
+
+/// How a terminal gets its bytes (RfTerminalInfo.mode).
+pub type RfTerminalMode = i32;
+/// No command: the app writes what its transport received with rfTerminalWrite, and sends the bytes of each term.input action.
+pub const RF_TERMINAL_MODE_APP: RfTerminalMode = 0;
+/// The command runs on a pseudo terminal; the terminal carries its bytes itself.
+pub const RF_TERMINAL_MODE_PROCESS: RfTerminalMode = 1;
+
+/// The state of a terminal node, from rfTerminalGetInfo.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct RfTerminalInfo {
+    pub sType: RfStructureType,
+    pub pNext: *const c_void,
+    pub mode: RfTerminalMode,
+    /// The size in cells: what the program is told (SSH: window-change).
+    pub columns: u32,
+    pub rows: u32,
+    /// The size of the cells in device pixels.
+    pub widthPx: u32,
+    pub heightPx: u32,
+    /// The program runs (process mode).
+    pub running: RfBool32,
+    /// The program ended; exitCode holds its status.
+    pub exited: RfBool32,
+    /// The exit status as the OS gives it (on Unix the wait status: the code is exitCode >> 8).
+    pub exitCode: i32,
+    /// The program's process id while it runs, else 0.
+    pub processId: i32,
+}
+
+/// How rfTerminalFind looks.
+pub type RfTerminalFindFlags = u32;
+/// Towards older lines (up). Without it: down.
+pub const RF_TERMINAL_FIND_BACKWARD_BIT: RfTerminalFindFlags = 1;
+/// Upper and lower case differ.
+pub const RF_TERMINAL_FIND_CASE_SENSITIVE_BIT: RfTerminalFindFlags = 2;
+
+/// What rfTerminalFind looks for.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct RfTerminalFindInfo {
+    pub sType: RfStructureType,
+    pub pNext: *const c_void,
+    /// The text to find (UTF-8). A match does not go across lines.
+    pub pText: *const c_char,
+    pub pTextLength: usize,
+    pub flags: RfTerminalFindFlags,
 }
 
 /// What happened in a tree-view, for the action it just sent (rfTreeGetEvent).
@@ -4538,6 +4604,8 @@ pub type PFN_rfSetDebugOverlay = unsafe extern "C" fn(RfContext, RfBool32) -> Rf
 pub type PFN_rfGetMode = unsafe extern "C" fn(RfContext, *mut RfMode) -> RfResult;
 pub type PFN_rfSetMode = unsafe extern "C" fn(RfContext, RfMode) -> RfResult;
 pub type PFN_rfSetPreferredColorScheme = unsafe extern "C" fn(RfContext, RfPreferredColorScheme) -> RfResult;
+pub type PFN_rfMatchMedia = unsafe extern "C" fn(RfContext, *const c_char, usize, *mut RfBool32) -> RfResult;
+pub type PFN_rfSetMediaSignal = unsafe extern "C" fn(RfContext, *const RfMediaSignalInfo) -> RfResult;
 pub type PFN_rfSetCssEnv = unsafe extern "C" fn(RfContext, *const RfCssEnvInfo) -> RfResult;
 pub type PFN_rfSetSubpixelOrder = unsafe extern "C" fn(RfContext, RfSubpixelOrder) -> RfResult;
 pub type PFN_rfSetTextContrast = unsafe extern "C" fn(RfContext, f32) -> RfResult;
@@ -4585,6 +4653,13 @@ pub type PFN_rfSetSkinCss = unsafe extern "C" fn(RfContext, *const c_char, usize
 pub type PFN_rfNodeGraphSetView = unsafe extern "C" fn(RfContext, RfNode, *const RfNodeGraphViewInfo) -> RfResult;
 pub type PFN_rfNodeGraphGetView = unsafe extern "C" fn(RfContext, RfNode, *mut RfNodeGraphView) -> RfResult;
 pub type PFN_rfNodeGraphConvertPoint = unsafe extern "C" fn(RfContext, RfNode, *const RfNodeGraphPointInfo, *mut f32, *mut f32) -> RfResult;
+pub type PFN_rfEnableTerminal = unsafe extern "C" fn(RfContext) -> RfResult;
+pub type PFN_rfTerminalWrite = unsafe extern "C" fn(RfContext, RfNode, *const u8, usize) -> RfResult;
+pub type PFN_rfTerminalSendInput = unsafe extern "C" fn(RfContext, RfNode, *const u8, usize) -> RfResult;
+pub type PFN_rfTerminalAnswerClipboard = unsafe extern "C" fn(RfContext, RfNode, *const c_char, usize, RfBool32) -> RfResult;
+pub type PFN_rfTerminalGetInfo = unsafe extern "C" fn(RfContext, RfNode, *mut RfTerminalInfo) -> RfResult;
+pub type PFN_rfTerminalGetText = unsafe extern "C" fn(RfContext, RfNode, *mut *const c_char, *mut usize) -> RfResult;
+pub type PFN_rfTerminalFind = unsafe extern "C" fn(RfContext, RfNode, *const RfTerminalFindInfo) -> RfResult;
 pub type PFN_rfSetSkinScheme = unsafe extern "C" fn(RfContext, RfSkinScheme) -> RfResult;
 pub type PFN_rfDataGridSetColumnTemplate = unsafe extern "C" fn(RfContext, RfNode, u32, *const c_char, usize, *const c_char, usize) -> RfResult;
 pub type PFN_rfTreeClear = unsafe extern "C" fn(RfContext, RfNode, u32) -> RfResult;
@@ -4909,6 +4984,8 @@ pub struct Api {
     pub rfGetMode: PFN_rfGetMode,
     pub rfSetMode: PFN_rfSetMode,
     pub rfSetPreferredColorScheme: PFN_rfSetPreferredColorScheme,
+    pub rfMatchMedia: PFN_rfMatchMedia,
+    pub rfSetMediaSignal: PFN_rfSetMediaSignal,
     pub rfSetCssEnv: PFN_rfSetCssEnv,
     pub rfSetSubpixelOrder: PFN_rfSetSubpixelOrder,
     pub rfSetTextContrast: PFN_rfSetTextContrast,
@@ -4956,6 +5033,13 @@ pub struct Api {
     pub rfNodeGraphSetView: PFN_rfNodeGraphSetView,
     pub rfNodeGraphGetView: PFN_rfNodeGraphGetView,
     pub rfNodeGraphConvertPoint: PFN_rfNodeGraphConvertPoint,
+    pub rfEnableTerminal: PFN_rfEnableTerminal,
+    pub rfTerminalWrite: PFN_rfTerminalWrite,
+    pub rfTerminalSendInput: PFN_rfTerminalSendInput,
+    pub rfTerminalAnswerClipboard: PFN_rfTerminalAnswerClipboard,
+    pub rfTerminalGetInfo: PFN_rfTerminalGetInfo,
+    pub rfTerminalGetText: PFN_rfTerminalGetText,
+    pub rfTerminalFind: PFN_rfTerminalFind,
     pub rfSetSkinScheme: PFN_rfSetSkinScheme,
     pub rfDataGridSetColumnTemplate: PFN_rfDataGridSetColumnTemplate,
     pub rfTreeClear: PFN_rfTreeClear,
@@ -5290,6 +5374,8 @@ impl Api {
             rfGetMode: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfGetMode>(f("rfGetMode")?) },
             rfSetMode: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfSetMode>(f("rfSetMode")?) },
             rfSetPreferredColorScheme: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfSetPreferredColorScheme>(f("rfSetPreferredColorScheme")?) },
+            rfMatchMedia: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfMatchMedia>(f("rfMatchMedia")?) },
+            rfSetMediaSignal: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfSetMediaSignal>(f("rfSetMediaSignal")?) },
             rfSetCssEnv: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfSetCssEnv>(f("rfSetCssEnv")?) },
             rfSetSubpixelOrder: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfSetSubpixelOrder>(f("rfSetSubpixelOrder")?) },
             rfSetTextContrast: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfSetTextContrast>(f("rfSetTextContrast")?) },
@@ -5337,6 +5423,13 @@ impl Api {
             rfNodeGraphSetView: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfNodeGraphSetView>(f("rfNodeGraphSetView")?) },
             rfNodeGraphGetView: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfNodeGraphGetView>(f("rfNodeGraphGetView")?) },
             rfNodeGraphConvertPoint: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfNodeGraphConvertPoint>(f("rfNodeGraphConvertPoint")?) },
+            rfEnableTerminal: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfEnableTerminal>(f("rfEnableTerminal")?) },
+            rfTerminalWrite: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfTerminalWrite>(f("rfTerminalWrite")?) },
+            rfTerminalSendInput: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfTerminalSendInput>(f("rfTerminalSendInput")?) },
+            rfTerminalAnswerClipboard: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfTerminalAnswerClipboard>(f("rfTerminalAnswerClipboard")?) },
+            rfTerminalGetInfo: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfTerminalGetInfo>(f("rfTerminalGetInfo")?) },
+            rfTerminalGetText: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfTerminalGetText>(f("rfTerminalGetText")?) },
+            rfTerminalFind: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfTerminalFind>(f("rfTerminalFind")?) },
             rfSetSkinScheme: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfSetSkinScheme>(f("rfSetSkinScheme")?) },
             rfDataGridSetColumnTemplate: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfDataGridSetColumnTemplate>(f("rfDataGridSetColumnTemplate")?) },
             rfTreeClear: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfTreeClear>(f("rfTreeClear")?) },

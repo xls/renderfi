@@ -199,6 +199,9 @@ typedef enum RfStructureType {
     RF_STRUCTURE_TYPE_SAVED_STATE_INFO = 93,
     RF_STRUCTURE_TYPE_MATH_EDIT_INFO = 94,
     RF_STRUCTURE_TYPE_MATH_EDIT_STATE = 95,
+    RF_STRUCTURE_TYPE_MEDIA_SIGNAL_INFO = 96,
+    RF_STRUCTURE_TYPE_TERMINAL_INFO = 97,
+    RF_STRUCTURE_TYPE_TERMINAL_FIND_INFO = 98,
     RF_STRUCTURE_TYPE_MAX_ENUM = 0x7FFFFFFF
 } RfStructureType;
 
@@ -532,8 +535,8 @@ typedef struct RfInputEvent {
     RfKey key;
     uint32_t character; /* Unicode code point for RF_KEY_CHARACTER. */
     RfModifierFlags modifiers; /* Modifier keys held (any event type may set it). */
-    RfPointerKind pointerKind; /* Pointer events: mouse, pen or touch. Kept for touch and pen support: not used yet. */
-    uint32_t pointerId; /* Pointer events: tells pointers apart (the fingers of a multi-touch, a pen, the mouse). 0 for the mouse. Not used yet. */
+    RfPointerKind pointerKind; /* Pointer events (move, down, up, leave, cancel): mouse, pen or touch. Give every finger and pen event with its kind: a finger then works as in a phone's browser. A drag scrolls the scroll container under it (as touch-action allows) and flings on, a tap clicks and gives the focus, a long press is a right click (the context menu), :hover goes when the finger leaves, and two fingers pinch an on-pinch node or scroll together. A pen scrolls and taps like a finger and hovers like a mouse. */
+    uint32_t pointerId; /* Pointer events of a pen or a finger: tells pointers apart (the fingers of a multi-touch). Each finger keeps its id from down to up (the web's PointerEvent.pointerId). 0 for the mouse. */
     float pressure; /* Pen and touch: 0 to 1 (0.5 when the device cannot tell). Not used yet. */
     float tiltX; /* Pen: the angle from upright towards +x, -90 to 90 degrees. Not used yet. */
     float tiltY; /* Pen: the same towards +y. Not used yet. */
@@ -1185,6 +1188,16 @@ typedef struct RfSignalChange {
 /* A signal that a watch looks at changed. Called inside rfUpdate, once per frame at most for one signal, after the UI has followed the change. Owner functions work during the call, but not rfUpdate (RF_ERROR_BUSY). A write of a signal in the call shows in the same frame. Use a watch for work outside the UI; state that follows from other state is a computed signal, not a watch that copies values. [thread: owner, reenter: limited] */
 typedef void (RF_CALL *RfWatchFn)(void* userData, const RfSignalChange* pChange);
 
+/* What rfSetMediaSignal keeps: a signal media.<name> that is true while a media query holds. */
+typedef struct RfMediaSignalInfo {
+    RfStructureType sType;
+    const void* pNext;
+    const char* name; /* The name: the signal is 'media.<name>'. Dotted names like 'layout.narrow' work too. */
+    size_t nameLength;
+    const char* query; /* The media query, as after @media: '(width < 600px)'. Empty: take the media signal away (the signal has no value after it). */
+    size_t queryLength;
+} RfMediaSignalInfo;
+
 /* Where a node is after the last rfUpdate, in logical pixels. The boxes are in layout coordinates (scrolling and transforms not applied) except screenBox. */
 typedef struct RfNodeBox {
     RfStructureType sType;
@@ -1257,7 +1270,7 @@ typedef struct RfExtensionProperties {
 
 /* The parts this build of the library has (its Cargo features, see docs/guide/slim-builds.md). A function of a part that is not in returns RF_ERROR_FEATURE_NOT_PRESENT. */
 typedef enum RfFeatureFlagBits {
-    RF_FEATURE_WIDGETS_BIT = 0x00000001, /* rf-widgets: rfEnableWidgets, the data grid, and math with rfEnableMath (feature widgets). */
+    RF_FEATURE_WIDGETS_BIT = 0x00000001, /* rf-widgets: rfEnableWidgets, the data grid, math with rfEnableMath and the terminal with rfEnableTerminal (feature widgets). */
     RF_FEATURE_CODE_EDITOR_BIT = 0x00000002, /* The code editor: the rfCodeEditor functions (feature code-editor). */
     RF_FEATURE_LANGUAGE_SERVER_BIT = 0x00000004, /* Language servers for the code editor (feature lsp). */
     RF_FEATURE_TOOLS_BIT = 0x00000008, /* The developer tools of rfInstallTools: the profiler, the inspector, the layout editor and the inspection protocol (feature tools). */
@@ -1531,6 +1544,45 @@ typedef struct RfNodeGraphPointInfo {
     float x;
     float y;
 } RfNodeGraphPointInfo;
+
+/* How a terminal gets its bytes (RfTerminalInfo.mode). */
+typedef enum RfTerminalMode {
+    RF_TERMINAL_MODE_APP = 0, /* No command: the app writes what its transport received with rfTerminalWrite, and sends the bytes of each term.input action. */
+    RF_TERMINAL_MODE_PROCESS = 1, /* The command runs on a pseudo terminal; the terminal carries its bytes itself. */
+    RF_TERMINAL_MODE_MAX_ENUM = 0x7FFFFFFF
+} RfTerminalMode;
+
+/* The state of a terminal node, from rfTerminalGetInfo. */
+typedef struct RfTerminalInfo {
+    RfStructureType sType;
+    const void* pNext;
+    RfTerminalMode mode;
+    uint32_t columns; /* The size in cells: what the program is told (SSH: window-change). */
+    uint32_t rows;
+    uint32_t widthPx; /* The size of the cells in device pixels. */
+    uint32_t heightPx;
+    RfBool32 running; /* The program runs (process mode). */
+    RfBool32 exited; /* The program ended; exitCode holds its status. */
+    int32_t exitCode; /* The exit status as the OS gives it (on Unix the wait status: the code is exitCode >> 8). */
+    int32_t processId; /* The program's process id while it runs, else 0. */
+} RfTerminalInfo;
+
+/* How rfTerminalFind looks. */
+typedef enum RfTerminalFindFlagBits {
+    RF_TERMINAL_FIND_BACKWARD_BIT = 0x00000001, /* Towards older lines (up). Without it: down. */
+    RF_TERMINAL_FIND_CASE_SENSITIVE_BIT = 0x00000002, /* Upper and lower case differ. */
+    RF_TERMINAL_FIND_FLAG_BITS_MAX_ENUM = 0x7FFFFFFF
+} RfTerminalFindFlagBits;
+typedef uint32_t RfTerminalFindFlags;
+
+/* What rfTerminalFind looks for. */
+typedef struct RfTerminalFindInfo {
+    RfStructureType sType;
+    const void* pNext;
+    const char* pText; /* The text to find (UTF-8). A match does not go across lines. */
+    size_t pTextLength;
+    RfTerminalFindFlags flags;
+} RfTerminalFindInfo;
 
 /* What happened in a tree-view, for the action it just sent (rfTreeGetEvent). */
 typedef enum RfTreeEventType {
@@ -3318,6 +3370,8 @@ typedef RfResult (RF_CALL *PFN_rfSetDebugOverlay)(RfContext context, RfBool32 en
 typedef RfResult (RF_CALL *PFN_rfGetMode)(RfContext context, RfMode* pMode);
 typedef RfResult (RF_CALL *PFN_rfSetMode)(RfContext context, RfMode mode);
 typedef RfResult (RF_CALL *PFN_rfSetPreferredColorScheme)(RfContext context, RfPreferredColorScheme scheme);
+typedef RfResult (RF_CALL *PFN_rfMatchMedia)(RfContext context, const char* query, size_t queryLength, RfBool32* pMatches);
+typedef RfResult (RF_CALL *PFN_rfSetMediaSignal)(RfContext context, const RfMediaSignalInfo* pInfo);
 typedef RfResult (RF_CALL *PFN_rfSetCssEnv)(RfContext context, const RfCssEnvInfo* pInfo);
 typedef RfResult (RF_CALL *PFN_rfSetSubpixelOrder)(RfContext context, RfSubpixelOrder order);
 typedef RfResult (RF_CALL *PFN_rfSetTextContrast)(RfContext context, float contrast);
@@ -3365,6 +3419,13 @@ typedef RfResult (RF_CALL *PFN_rfSetSkinCss)(RfContext context, const char* css,
 typedef RfResult (RF_CALL *PFN_rfNodeGraphSetView)(RfContext context, RfNode node, const RfNodeGraphViewInfo* pInfo);
 typedef RfResult (RF_CALL *PFN_rfNodeGraphGetView)(RfContext context, RfNode node, RfNodeGraphView* pView);
 typedef RfResult (RF_CALL *PFN_rfNodeGraphConvertPoint)(RfContext context, RfNode node, const RfNodeGraphPointInfo* pInfo, float* pX, float* pY);
+typedef RfResult (RF_CALL *PFN_rfEnableTerminal)(RfContext context);
+typedef RfResult (RF_CALL *PFN_rfTerminalWrite)(RfContext context, RfNode node, const uint8_t* pData, size_t dataLength);
+typedef RfResult (RF_CALL *PFN_rfTerminalSendInput)(RfContext context, RfNode node, const uint8_t* pData, size_t dataLength);
+typedef RfResult (RF_CALL *PFN_rfTerminalAnswerClipboard)(RfContext context, RfNode node, const char* pText, size_t textLength, RfBool32 allow);
+typedef RfResult (RF_CALL *PFN_rfTerminalGetInfo)(RfContext context, RfNode node, RfTerminalInfo* pInfo);
+typedef RfResult (RF_CALL *PFN_rfTerminalGetText)(RfContext context, RfNode node, const char** pText, size_t* pLength);
+typedef RfResult (RF_CALL *PFN_rfTerminalFind)(RfContext context, RfNode node, const RfTerminalFindInfo* pInfo);
 typedef RfResult (RF_CALL *PFN_rfSetSkinScheme)(RfContext context, RfSkinScheme scheme);
 typedef RfResult (RF_CALL *PFN_rfDataGridSetColumnTemplate)(RfContext context, RfNode grid, uint32_t column, const char* type, size_t typeLength, const char* props, size_t propsLength);
 typedef RfResult (RF_CALL *PFN_rfTreeClear)(RfContext context, RfNode tree, uint32_t toggleCount);
@@ -4212,6 +4273,15 @@ RF_API RfResult RF_CALL rfSetMode(RfContext context, RfMode mode);
 /* Choose the color scheme of '@media (prefers-color-scheme: ...)' rules: light or dark whatever the system says, or the system's again. The rules follow at once. In a window of rf-app, the system's dialogs and menus follow it too (Windows). (rfSetSkinScheme picks the side of a widget skin.) [thread: owner] */
 RF_API RfResult RF_CALL rfSetPreferredColorScheme(RfContext context, RfPreferredColorScheme scheme);
 
+/* Test a media query now, like window.matchMedia(query).matches on the web. The query is what follows @media: '(width < 600px) and (pointer: coarse)', with the features of @media. It is tested against the viewport of the last rfUpdate and the settings of now (the color scheme, the contrast, the pointer, the scale). To follow changes, use rfSetMediaSignal. RF_ERROR_PARSE for a query that does not parse; rfGetLastError says where and names the features there are. [thread: owner, read]
+ * query (in, len=queryLength)
+ * pMatches (out): 1: the query holds.
+ */
+RF_API RfResult RF_CALL rfMatchMedia(RfContext context, const char* query, size_t queryLength, RfBool32* pMatches);
+
+/* Keep the signal media.<name> true while a media query holds and false while it does not, like a MediaQueryList of the web. The value is set at once, and each rfUpdate tests the query again when the viewport size or a setting changed (no work otherwise). Markup reads it (<box show={media.phone}>), rfGetSignal reads it, and a watch on it (rfCreateWatch) is told once per change: the change event of the web. The signal is read-only for the app. A name that has a media signal gets the new query. RF_ERROR_INVALID_ARGUMENT for a name that is no signal path, RF_ERROR_PARSE for a query that does not parse; rfGetLastError says why. [thread: owner] */
+RF_API RfResult RF_CALL rfSetMediaSignal(RfContext context, const RfMediaSignalInfo* pInfo);
+
 /* Set what CSS env() reads: the safe area insets and the title bar area. Only the nodes whose styles use env() are styled again. The window layer of the host calls it when the platform reports a change; it is all 0 on a desktop window. [thread: owner] */
 RF_API RfResult RF_CALL rfSetCssEnv(RfContext context, const RfCssEnvInfo* pInfo);
 
@@ -4438,6 +4508,45 @@ RF_API RfResult RF_CALL rfNodeGraphGetView(RfContext context, RfNode node, RfNod
  * pY (out)
  */
 RF_API RfResult RF_CALL rfNodeGraphConvertPoint(RfContext context, RfNode node, const RfNodeGraphPointInfo* pInfo, float* pX, float* pY);
+
+/* Register the terminal node type of rf-terminal: <terminal command="bash" args="-l"/> runs a program on a pseudo terminal (Linux and macOS: a pty; Windows: ConPTY; the web has none: there it sends term.error), <terminal/> without command takes the bytes of the app's transport (rfTerminalWrite) and sends what the user types as term.input actions. Its look is CSS: font-family, font-size, padding and the --term-* colors. A second call does nothing. [thread: owner] [feature: widgets] */
+RF_API RfResult RF_CALL rfEnableTerminal(RfContext context);
+
+/* Give a terminal bytes its transport received: the output of the program on the other side. They are parsed at the next update, at most about 12 ms of them per frame, so a flood of output still shows frames. RF_ERROR_INVALID_HANDLE when the node is not a terminal. The same as rf_terminal::write in Rust. [thread: owner] [feature: widgets]
+ * node (in): A terminal.
+ * pData (in, len=dataLength)
+ */
+RF_API RfResult RF_CALL rfTerminalWrite(RfContext context, RfNode node, const uint8_t* pData, size_t dataLength);
+
+/* Send bytes to the program as if the user typed them: to the pty in process mode, as a term.input action in app mode (a Run button, a macro). RF_ERROR_INVALID_HANDLE when the node is not a terminal. [thread: owner] [feature: widgets]
+ * node (in): A terminal.
+ * pData (in, len=dataLength)
+ */
+RF_API RfResult RF_CALL rfTerminalSendInput(RfContext context, RfNode node, const uint8_t* pData, size_t dataLength);
+
+/* Answer a term.clipboard-read action (a program asked for the clipboard with OSC 52; only with the property clipboard-read): allow 1 gives the program pText, allow 0 refuses (the program gets an empty answer). Until the answer the program waits. RF_ERROR_INVALID_HANDLE when the node is not a terminal. [thread: owner] [feature: widgets]
+ * node (in): A terminal.
+ * pText (in, len=textLength, optional): The clipboard's text; NULL when refused.
+ */
+RF_API RfResult RF_CALL rfTerminalAnswerClipboard(RfContext context, RfNode node, const char* pText, size_t textLength, RfBool32 allow);
+
+/* The state of a terminal: its mode, its size in cells and pixels, its program. RF_ERROR_INVALID_HANDLE when the node is not a terminal. [thread: owner, read] [feature: widgets]
+ * node (in): A terminal.
+ * pInfo (out): Comes back with sType set and pNext NULL.
+ */
+RF_API RfResult RF_CALL rfTerminalGetInfo(RfContext context, RfNode node, RfTerminalInfo* pInfo);
+
+/* The rows in view as text, one line per row, trailing spaces cut: what tests and screen readers read. Valid until the next call of this function. RF_EMPTY before the terminal's first update (it has no screen yet); RF_ERROR_INVALID_HANDLE when the node is not a terminal. [thread: owner, read] [feature: widgets] [may return RF_EMPTY]
+ * node (in): A terminal.
+ * pText (out, len=pLength, life=next)
+ * pLength (out)
+ */
+RF_API RfResult RF_CALL rfTerminalGetText(RfContext context, RfNode node, const char** pText, size_t* pLength);
+
+/* Find text in the history and the screen, select it and scroll the view to it. The search starts after the selection (before it, backward), else at the bottom, and goes round once. RF_EMPTY when the text is not found or the terminal has no screen yet; RF_ERROR_INVALID_HANDLE when the node is not a terminal. [thread: owner] [feature: widgets] [may return RF_EMPTY]
+ * node (in): A terminal.
+ */
+RF_API RfResult RF_CALL rfTerminalFind(RfContext context, RfNode node, const RfTerminalFindInfo* pInfo);
 
 /* Show the dark or the light side of the skin: the class 'dark' or 'light' on the root node. Call it after rfSetRoot (and again after a new root). RF_EMPTY when there is no root yet. [thread: owner] [feature: widgets] [may return RF_EMPTY] */
 RF_API RfResult RF_CALL rfSetSkinScheme(RfContext context, RfSkinScheme scheme);

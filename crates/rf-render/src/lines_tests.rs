@@ -140,3 +140,25 @@ fn curves_and_corners_have_no_holes() {
     }
 }
 
+
+#[test]
+fn lines_that_cannot_overlap_are_told_apart_from_lines_that_can() {
+    use PathVerb::{LineTo, MoveTo};
+    let poly = |verbs: &[PathVerb]| {
+        let mut p = Polylines::default();
+        assert!(p.from_path(verbs, &crate::IDENTITY));
+        p
+    };
+    // a chart line, one way in x
+    assert!(poly(&[MoveTo(0.0, 5.0), LineTo(10.0, 0.0), LineTo(20.0, 8.0)]).cannot_overlap(1.5));
+    // a line that turns back in x and in y can cross itself
+    assert!(!poly(&[MoveTo(0.0, 0.0), LineTo(10.0, 10.0), LineTo(10.0, 0.0), LineTo(0.0, 10.0)]).cannot_overlap(1.5));
+    // the rows of a grid: lines far apart
+    let rows = [MoveTo(0.0, 10.0), LineTo(100.0, 10.0), MoveTo(0.0, 30.0), LineTo(100.0, 30.0), MoveTo(0.0, 50.0), LineTo(100.0, 50.0)];
+    assert!(poly(&rows).cannot_overlap(1.5));
+    // too close for the reach: their edges meet
+    assert!(!poly(&rows).cannot_overlap(11.0));
+    // rows and columns cross
+    let grid = [MoveTo(0.0, 10.0), LineTo(100.0, 10.0), MoveTo(50.0, 0.0), LineTo(50.0, 100.0)];
+    assert!(!poly(&grid).cannot_overlap(1.5));
+}

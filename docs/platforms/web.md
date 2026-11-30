@@ -139,15 +139,16 @@ Three more things differ from native code:
 | Renderer | WebGPU (`crates/rf-webgpu`) on the shared GPU builder: rectangles, borders, shadows, text, images, paths, clips, 2D and 3D transforms, styled boxes, render targets filled by a display list, and effect layers (filters with blur and colour matrices, blend modes, masks, group opacity, `backdrop-filter` with its cache), in the same render passes and copies as on Vulkan |
 | Window | the canvas; size from a `ResizeObserver`, scale from `devicePixelRatio` |
 | Safe area | the page's own `env(safe-area-inset-*)`, read from a hidden element; CSS `env()` in the UI gets these values |
-| Pointer | pointer events with capture (mouse, pen, one touch) |
+| Pointer | pointer events with capture. `pointerType` and `pointerId` go with each event: a finger and a pen go through renderfi's touch model (a drag scrolls and flings, a tap clicks at once, a long press is a right click, two fingers pinch or scroll, `:hover` does not stick: [Touch and pens](../guide/markup.md#touch-and-pens)). The canvas has `touch-action: none`, so the browser itself does not scroll, zoom or wait for a double tap |
 | Wheel | pixels, lines and pages (`deltaMode`) |
 | Keyboard | `key` and `code` to `rf_platform::Key` (`keycode::web_key`); on a Mac, Command is reported as Ctrl so shortcuts are the same everywhere |
-| Text and IME | a hidden `<textarea>` has the focus: `input` and composition events |
+| Text and IME | a hidden `<textarea>` has the focus: `input` and composition events. Its `inputmode` is `none` until the app edits text, so a phone shows no keyboard. A tap on a text field turns text input on while the page still handles the tap (rf-app does it at once), and the loader focuses the textarea again inside that `pointerup` (and `touchend` for iOS): browsers open the on-screen keyboard only for a focus inside a tap's own event |
+| Emoji and other scripts | what the app's fonts lack, the browser draws with its own fonts (see "Fonts, emoji and other scripts" below) |
 | Cursor | the CSS `cursor` of the canvas |
 | Clipboard | text: `navigator.clipboard`; Ctrl+V uses the `paste` event (no permission question) |
 | Drops | text, and files as `blob:` URLs in a `text/uri-list` (the name after `#`); a `drop-accept="files"` target gets these URLs as its paths |
 | File dialogs | rf-services: an open dialog is the page's file picker (`<input type="file">`), its files come as the same `blob:` URLs; a save dialog answers at once with the suggested name and `rf_services::write_file` downloads the bytes; no folders, no notifications |
-| Appearance | `prefers-color-scheme`, `prefers-reduced-motion`, `prefers-contrast` |
+| Appearance | `prefers-color-scheme`, `prefers-reduced-motion`, `prefers-contrast`, and the pointing devices: the page's own `(pointer)`, `(hover)`, `(any-pointer)` and `(any-hover)`, with change listeners, are what the UI's `@media` sees (a phone: `(pointer: coarse)` and `(hover: none)`) |
 | Frame clock | `requestAnimationFrame`; an idle page asks for no frames |
 | Assets | a bundle in the program (`rf_bundle`), or `fetch`: `ui.set_assets(HttpAssets::new())` loads paths relative to the page, `ui.set_url_source(HttpAssets::new())` loads URLs |
 | Pointer lock, full screen | the browser's (it only gives them after a click) |
@@ -165,6 +166,43 @@ The page tells the app about its life (`rf_platform::Lifecycle`, see [the guide]
 | `Online`, `Offline` | `online` and `offline`; `Platform::online` reads `navigator.onLine` |
 
 The app's turn runs inside the page's event, so a save on `QuitRequested` (to `localStorage`) is done before the page goes. `rf_app::SavedState` keeps its values in `localStorage` under `renderfi.saved-state.<app>`.
+
+### Fonts, emoji and other scripts
+
+A page cannot read the fonts of the machine, so the program has only the
+fonts it brings (the bundled Noto Sans covers Latin, Greek and Cyrillic).
+The rest the browser draws:
+
+- Layout finds each grapheme cluster that no font of the app has, and
+  each emoji that no colour font has. A cluster stays one unit: an emoji
+  sequence with joiners (👩‍💻), a flag (🇳🇴), a skin tone (👋🏽), a keycap
+  (1️⃣). It becomes one glyph of the *cluster fallback*
+  (`FontCollection::set_cluster_fallback`, `crates/rf-app/src/web_text.rs`).
+  Letters of one word with no break between them (an Arabic or Hebrew
+  word) become one glyph, so the browser joins them; the caret still stops
+  between the letters, and lines break only where the text can break.
+- The browser measures the glyph once (`measureText` on an
+  `OffscreenCanvas`, at 100 px) for its advance, and draws it when the
+  renderer needs it, at the size in device pixels (whole pixels up to 48,
+  then steps of 4). The pixels go into the colour glyph atlas, as an
+  emoji picture of a font does. An idle page calls nothing.
+- The fonts: for emoji `"Apple Color Emoji", "Segoe UI Emoji", "Noto
+  Color Emoji"`, then `system-ui, sans-serif`; for other text the other
+  way round (`ui-monospace, monospace` for mono text), with the weight and
+  slant of the text. The text's own `font-family` is not passed on: the
+  page has the app's fonts only inside the program.
+- Emoji keep their own colours and follow `opacity`. Other text is drawn
+  in the text colour.
+- A browser without `OffscreenCanvas` keeps the boxes of missing glyphs.
+- Typed text, the IME and paste pass emoji whole: the text goes to the
+  program as UTF-8, and a half of a character (a high surrogate at the
+  end of an `input` event) waits for its other half.
+
+What it costs: a new glyph is one `measureText` when it is laid out and
+one draw (`fillText` and `getImageData`) per size and colour. In headless
+Chromium on Linux an emoji took about 0.5 ms to measure and 0.2 ms to draw
+at 34 px, and its pixels take about 8 KB of the colour atlas. Text
+that the app's fonts have costs nothing more.
 
 ## Limits
 
@@ -193,6 +231,9 @@ The app's turn runs inside the page's event, so a save on `QuitRequested` (to `l
   of 1 or 2 in a few pixels. The GPU part of effects is the same.
 - **No system fonts.** A page cannot read the fonts of the machine. Ship
   the fonts (the bundled Noto Sans with `default-fonts`, or `add_font_file`).
+  What they lack the browser draws (see "Fonts, emoji and other scripts"):
+  such glyphs are pictures from the browser's fonts, so
+  `font-variation-settings` and `font-feature-settings` do not reach them.
 - **Threads**: none. Large images decode on the page's thread.
 - **One window**: popups (`WindowDesc::popup`) and second windows fail to
   open; menus and tooltips that use in-window layers work.
@@ -446,6 +487,13 @@ host of the test in the place of the page:
   reaches the app, that the focus follows the app and Tab works on the
   copy, typing in a text field of the copy, a new slider value, and that
   the status line is said in the polite live region (`web/tests/access.mjs`).
+- touch: the same build gets the DOM pointer events a phone sends
+  (`pointerType: "touch"`, a `pointerId`) on the canvas. A finger drag
+  scrolls the demo list (and flings on) without opening a demo, a tap
+  opens a demo, and a tap on the filter field turns `inputmode` to `text`
+  and focuses the hidden textarea again inside the tap, so typed text
+  reaches the field (`web/tests/touch.mjs`). `web/tests/events.mjs`
+  checks that touch and pen events become `Event::Pointer` with their id.
 
 - files: the modeler runs with the loader's own file picker on a small
   fake DOM. File > Open (with the mouse) and Ctrl+O must open the picker
@@ -465,7 +513,8 @@ Deno or Chromium it is skipped.
 
 What no test covers: the rest of the DOM side of `renderfi.js` in a real
 browser (the browser's own pointer and key events beyond the clicks
-above, `navigator.clipboard`), and a real screen reader on the copy.
+above, `navigator.clipboard`), a real phone's keyboard, and a real screen reader on
+the copy.
 
 The WGSL shaders are made from the GLSL ones by rf-shadergen
 (`cargo run -p rf-shadergen`; `cargo test -p rf-shadergen` fails when they

@@ -1,0 +1,74 @@
+<!-- A component with a script section, for the live-script demo:
+       out/quickjs/rf_qjs_host --window --live examples/quickjs/live/counter.rfml
+     The host shows the script in a code editor next to two counters: the first counts
+     by 1, the second starts at 5 and counts by 2 (its step prop). What
+     you type is applied when you stop typing. An error in the text shows
+     in the editor and the old code keeps running.
+     The TypeScript twin of examples/angelscript/live/counter.rfml. -->
+<component name="live-counter" props="count:int=0 step:int=1" style="flex-direction: column; gap: 8; padding: 12">
+  <script type="text/typescript">
+// The script of the live-counter component. There is one script for all
+// its instances. The state of one instance is in its props (count, step).
+
+let paints = 0;    // a top-level let or var is kept over a reload
+let lastValue = 0; // the value the gauge that painted last shows
+
+// A widget this script draws itself: ten cells, `value` of them lit.
+class Gauge implements rf.NativeWidget {
+    measure(w: rf.Widget, availableWidth: number, availableHeight: number) {
+        return { width: 200, height: 18 };
+    }
+
+    paint(w: rf.Widget, p: rf.Painter): void {
+        const s = w.getState();
+        const value = Number(w.getProperty("value"));
+        paints++;
+        lastValue = value;
+        p.rect({ x: 0, y: 0, width: s.width, height: s.height }, 4, 0xff1b1f24);
+        const cell = (s.width - 4) / 10;
+        for (let i = 0; i < 10; i++) {
+            p.rect({ x: 2 + i * cell, y: 2, width: cell - 2, height: s.height - 4 }, 2, i < value ? 0xff39c27a : 0xff2c333b);
+        }
+    }
+
+    // screen readers: the node is in the tree already; say what it shows
+    access(w: rf.Widget, b: rf.AccessBuilder): void {
+        const s = w.getState();
+        b.begin(1, "meter", "Count", { x: 0, y: 0, width: s.width, height: s.height });
+        b.setValue(String(w.getProperty("value")));
+        b.end();
+    }
+}
+
+// Runs when the script is loaded and after every reload, before the
+// template below is built: the template uses <live-gauge>.
+function load(): void {
+    ui.engine.types.registerWidget(
+        {
+            name: "live-gauge",
+            base: "box",
+            properties: [{ name: "value", valueType: "int", flags: ["paint"], defaultValue: 0 }],
+        },
+        Gauge,
+    );
+}
+
+// on-click="inc" in the template calls this. `self` is the instance.
+function inc(self: rf.Node, a: rf.Action): void {
+    const count = Number(self.get("count"));
+    const step = Number(self.get("step"));
+    self.set("count", count + step);
+}
+
+function reset(self: rf.Node): void {
+    self.set("count", 0);
+}
+  </script>
+  <box style="flex-direction: row; gap: 8; align-items: center">
+    <text class="count">{count}</text>
+    <button class="add" on-click="inc"><text>Add</text></button>
+    <button class="reset" on-click="reset"><text>Reset</text></button>
+    <text class="step" style="opacity: 0.6">step {step}</text>
+  </box>
+  <live-gauge value="{count}"/>
+</component>
