@@ -9613,7 +9613,7 @@ impl FrameState {
                         snapping = false;
                         // a `preserve-3d` node: its children are sorted by depth
                         if crate::space3d::shares(l) {
-                            let outer = spaces.last().filter(|(parent, _)| !flatten && ctx.node(id).and_then(|n| n.parent) == Some(*parent)).map(|(_, m)| crate::space3d::Space { matrix: *m, point: (0.0, 0.0) });
+                            let outer = spaces.last().filter(|(parent, _)| !flatten && self.box_parent(ctx, id) == Some(*parent)).map(|(_, m)| crate::space3d::Space { matrix: *m, point: (0.0, 0.0) });
                             spaces.push((id, crate::space3d::total(outer.as_ref(), &matrix, flatten)));
                         }
                     }
@@ -10328,8 +10328,9 @@ impl FrameState {
         // a transformed node is hit by the shape it is drawn with: look at
         // the point from inside the transform
         let (mut x, mut y, mut off) = (x, y, off);
-        // the 3D space this node gives its children
-        let mut inner = None;
+        // the 3D space this node gives its children (one without a box,
+        // `display: contents`, passes on the space it is in)
+        let mut inner = space.copied().filter(|_| l.style.layout.display == L::Display::Contents && !l.style.contents_box);
         if !self.sticky.is_empty() && self.sticky.contains(&id) {
             // (`position-visibility`: an anchored node that is hidden now)
             if !self.anchors.is_empty() && self.anchor_hidden(ctx, scroll, id) {

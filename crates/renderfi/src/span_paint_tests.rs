@@ -1,6 +1,6 @@
 //! Spans that are boxes (HTML preset: blockified, in a flex container or
 //! beside blocks) paint like the same elements written as `div`s: in the
-//! paint order of positioned boxes.
+//! 3D space of their parent, and in the paint order of positioned boxes.
 //! The anonymous text around such a span has no box: it is passed.
 
 use crate::*;
@@ -22,6 +22,44 @@ fn differ(a: &Surface, b: &Surface) -> usize {
         }
     }
     n
+}
+
+/// A book shelf of the web (litty's Play page): each book is a
+/// `preserve-3d` box turned in Y, with a face and two spines (absolute,
+/// `backface-visibility: hidden`) turned by 90 degrees. Chromium: five
+/// upright rectangles, the spines of the turned books (yellow, yellow,
+/// the middle face, blue, blue). The spines written as spans draw as the
+/// spines written as divs.
+const SHELF: &str = r#"<link rel="preset" href="html">
+<body style="background: #111; margin: 0; padding: 10px; font: 700 12px sans-serif">
+  <style>
+    .stage { position: relative; width: 392px; height: 240px; overflow: hidden; perspective: 1600px; perspective-origin: 50% 45%; background: #223 }
+    .book { position: absolute; top: 10px; left: 50%; width: 120px; height: 200px; margin-left: -60px; transform-style: preserve-3d;
+      transform: translateX(calc(120px * var(--cover) + 8px * var(--gaps) + 32px * var(--spines))) translateZ(calc(-60px * var(--back) - 6px * var(--depth))) rotateY(calc(90deg * var(--turn))) scale(var(--scale)) }
+    .face, .spine { position: absolute; top: 0; height: 100%; overflow: hidden; backface-visibility: hidden }
+    .face { left: 0; width: 100%; transform: translateZ(16px); background: #c33 }
+    .spine { left: calc(50% - 16px); width: 32px; background: #3a3 }
+    .spine--l { transform: rotateY(-90deg) translateZ(60px); background: #39c }
+    .spine--r { transform: rotateY(90deg) translateZ(60px); background: #cc3 }
+  </style>
+  <div class="stage">
+    <div class="book" style="--cover: -0.5; --gaps: -2; --spines: -1.45; --back: 1; --depth: 2; --turn: -1; --scale: 0.9; z-index: 3"><div class="face">A</div><TAG class="spine spine--l">l</TAG><TAG class="spine spine--r">r</TAG></div>
+    <div class="book" style="--cover: -0.5; --gaps: -1; --spines: -0.5; --back: 1; --depth: 1; --turn: -1; --scale: 1; z-index: 4"><div class="face">B</div><TAG class="spine spine--l">l</TAG><TAG class="spine spine--r">r</TAG></div>
+    <div class="book" style="--cover: 0; --gaps: 0; --spines: 0; --back: 0; --depth: 0; --turn: 0; --scale: 1; z-index: 5"><div class="face">C</div><TAG class="spine spine--l">l</TAG><TAG class="spine spine--r">r</TAG></div>
+    <div class="book" style="--cover: 0.5; --gaps: 1; --spines: 0.5; --back: 1; --depth: 1; --turn: 1; --scale: 1; z-index: 4"><div class="face">D</div><TAG class="spine spine--l">l</TAG><TAG class="spine spine--r">r</TAG></div>
+    <div class="book" style="--cover: 0.5; --gaps: 2; --spines: 1.45; --back: 1; --depth: 2; --turn: 1; --scale: 0.9; z-index: 3"><div class="face">E</div><TAG class="spine spine--l">l</TAG><TAG class="spine spine--r">r</TAG></div>
+  </div>
+</body>"#;
+
+#[test]
+fn spans_take_part_in_the_3d_space_of_their_parent() {
+    let spans = picture(&SHELF.replace("TAG", "span"), 412, 260);
+    let divs = picture(&SHELF.replace("TAG", "div"), 412, 260);
+    assert_eq!(differ(&spans, &divs), 0, "the spans draw as the divs");
+    // the spines that face out: yellow on the left, blue on the right
+    let count = |c: u32| (0..spans.height()).flat_map(|y| (0..spans.width()).map(move |x| (x, y))).filter(|&(x, y)| spans.pixel(x, y) == c).count();
+    assert!(count(0xFFCC_CC33) > 2000, "yellow spines: {}", count(0xFFCC_CC33));
+    assert!(count(0xFF33_99CC) > 2000, "blue spines: {}", count(0xFF33_99CC));
 }
 
 /// A card (litty's episode card): a picture that fills it (absolute,

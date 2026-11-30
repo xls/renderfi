@@ -149,7 +149,9 @@ impl FrameState {
     #[cold]
     fn placement_3d(&self, ctx: &Context, scroll: &HashMap<NodeId, (f32, f32)>, id: NodeId, l: &NodeLayout, off: (f32, f32)) -> Option<Placement> {
         let t = l.style.paint.transform.as_deref()?;
-        let parent = ctx.node(id).and_then(|n| n.parent).and_then(|p| self.layout(p).map(|pl| (p, pl)));
+        // (a parent without a box, `display: contents`, is passed: its
+        // children are in the space of the box around it)
+        let parent = self.box_parent(ctx, id).and_then(|p| self.layout(p).map(|pl| (p, pl)));
         let (mut perspective, mut shared) = (None, false);
         if let Some((p, pl)) = parent
             && let Some(pt) = pl.style.paint.transform.as_deref()
