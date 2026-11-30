@@ -87,8 +87,10 @@ fn edit_layout_selects_resizes_and_shows_the_changes() {
     let width = handles.get("handles").items().iter().find(|h| h.get("kind").as_str() == Some("width")).expect("the width handle").clone();
     let from = (width.get("x").as_f64().unwrap() as f32, width.get("y").as_f64().unwrap() as f32);
     drag(&mut app, from, (from.0 + 40.0, from.1));
-    assert_eq!(app.ui.box_model(button).unwrap().border.width, before.width + 40.0);
-    assert!(markup(&mut app, button).contains(&format!("flex-basis: {}", before.width + 40.0)), "{}", markup(&mut app, button));
+    // (the handle writes whole pixels; the text gives the button a fraction)
+    let to = (before.width + 40.0).round();
+    assert_eq!(app.ui.box_model(button).unwrap().border.width, to);
+    assert!(markup(&mut app, button).contains(&format!("flex-basis: {to}")), "{}", markup(&mut app, button));
     // Ctrl+Z in the app takes the whole drag back
     app.send(Input::Key { key: Key::Char('z'), pressed: true, mods: Modifiers { ctrl: true, ..Modifiers::default() } });
     assert_eq!(app.ui.box_model(button).unwrap().border.width, before.width);

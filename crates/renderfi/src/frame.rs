@@ -2026,7 +2026,10 @@ fn final_widths(ctx: &Context, node: NodeId, types: TextTypes, text: &TextStyle,
     } else if text.nowrap {
         Widths { wrap: None, align: Some(width) }
     } else {
-        Widths::wrap(Some(width + 0.5))
+        // (the exact width: text keeps its fractional widths, as in
+        // browsers, and the line breaker lets a line be a hair wider, so a
+        // text laid out again at its own measured width keeps its lines)
+        Widths::wrap(Some(width))
     }
 }
 
@@ -2088,8 +2091,8 @@ fn layout_options(para: &TextStyle, w: Widths) -> LayoutOptions {
     let mut options = LayoutOptions { max_width: w.wrap, align, align_width: w.align, direction, bidi_override, keep_words, ..LayoutOptions::default() };
     if para.bits != 0 || para.rare != 0 {
         let indent = para.rare().indent;
-        // (a percentage is of the width the text has; the wrap width has half a pixel of slack)
-        options.indent = if para.bits & TextStyle::INDENT_PERCENT != 0 { w.wrap.map(|w| (w - 0.5).max(0.0)).or(w.align).map_or(0.0, |w| w * indent / 100.0) } else { indent };
+        // (a percentage is of the width the text has)
+        options.indent = if para.bits & TextStyle::INDENT_PERCENT != 0 { w.wrap.or(w.align).map_or(0.0, |w| w * indent / 100.0) } else { indent };
         options.word_break = match para.bits & (TextStyle::BREAK_ALL | TextStyle::KEEP_ALL) {
             TextStyle::BREAK_ALL => rf_text::WordBreak::BreakAll,
             TextStyle::KEEP_ALL => rf_text::WordBreak::KeepAll,
@@ -3904,8 +3907,8 @@ impl<'a> Adapter<'a> {
         let cached = self.inline.borrow().get(&child).copied();
         let c = cached.unwrap_or_else(|| self.lay_inline(child, None, None, em));
         let margins = c.across;
-        // whole pixels (this also drops the half pixel of slack in the final wrap width)
-        let limit = room.map(|r| (r.floor() - margins).max(0.0)).filter(|&r| c.natural > r + 0.01);
+        // (fractions of a pixel count: a box as wide as the room fits)
+        let limit = room.map(|r| (r - margins).max(0.0)).filter(|&r| c.natural > r + 0.01);
         if c.limit == limit { c } else { self.lay_inline(child, limit, Some(c.natural), em) }
     }
 
@@ -4207,6 +4210,15 @@ fn image_of(ctx: &Context, node: NodeId, icon: Option<&str>, svg_type: Option<Ty
     Some(Err(NoImage::Missing { src: found.to_string(), svg, placeholder }))
 }
 
+/// A text width in the unit of browsers' layout, 1/64 px, rounded up
+/// (Chromium's `LayoutUnit::FromFloatCeil`): fractions stay, laid out
+/// again at this width the text keeps its lines, and sums of such widths
+/// are exact in `f32`, so a box placed after them does not move by a
+/// last bit when a text changes.
+fn layout_unit(w: f32) -> f32 {
+    (w * 64.0).ceil() / 64.0
+}
+
 impl Adapter<'_> {
     /// `measure` for a text node.
     fn measure_text(&self, node: NodeId, known: L::Size<Option<f32>>, available: L::Size<L::AvailableSpace>, set: FontSet, ts: &TextStyle) -> Option<L::Size<f32>> {
@@ -4235,7 +4247,7 @@ impl Adapter<'_> {
             _ if one_line => None,
             // (the wrap width of the drawn text, see `final_widths`: the box
             // gets the height of the lines it shows)
-            (Some(w), _) => Some(w + 0.5),
+            (Some(w), _) => Some(w),
             (None, L::AvailableSpace::Definite(w)) => Some(w),
             (None, L::AvailableSpace::MaxContent) => None,
             (None, L::AvailableSpace::MinContent) => {
@@ -4254,12 +4266,13 @@ impl Adapter<'_> {
                 }
                 let w = p.inlines.iter().filter(|&&(_, c)| c != NodeId::NULL).map(|&(_, c)| self.inline_min(c, ts.font_size)).fold(words, f32::max);
                 let h = self.paragraph(node, &set, &p, ts, Widths::wrap(Some(w.max(1.0)))).height;
-                return Some(L::Size { width: known.width.unwrap_or(w.ceil()), height: known.height.unwrap_or(h.ceil()) });
+                return Some(L::Size { width: known.width.unwrap_or(layout_unit(w)), height: known.height.unwrap_or(h.ceil()) });
             }
         };
         let tl = self.paragraph(node, &set, &p, ts, Widths::wrap(max_width));
-        // round up so rounding never forces an extra line break
-        let (w, h) = (tl.width.ceil(), tl.height.ceil());
+        // the width keeps its fractions, as in browsers (a tab of 59.47 px
+        // is not 60; see `layout_unit`)
+        let (w, h) = (layout_unit(tl.width), tl.height.ceil());
         Some(L::Size { width: known.width.unwrap_or(w), height: known.height.unwrap_or(h) })
     }
 }

@@ -35,7 +35,8 @@ fn a_span_with_padding_makes_room_and_draws_its_box() {
     let css = "text { font-size: 16; white-space: nowrap } .p { padding: 2px 8px; margin: 0 4px; background-color: #ff0000 }";
     let mut ui = page(css, r#"<box style="flex-direction: column; align-items: flex-start"><text id="a">x <span>word</span> y</text><text id="b">x <span class="p">word</span> y</text></box>"#, 400.0);
     let w = |ui: &Ui, id: &str| ui.layout(ui.find(id).unwrap()).unwrap().rect.width;
-    assert_eq!(w(&ui, "b") - w(&ui, "a"), 24.0, "8 + 8 of padding and 4 + 4 of margin");
+    // (widths keep their fractions: the difference is a hair off)
+    assert!((w(&ui, "b") - w(&ui, "a") - 24.0).abs() < 1e-3, "8 + 8 of padding and 4 + 4 of margin");
     let bg = rects_of(&mut ui, RED);
     assert_eq!(bg.len(), 1, "{bg:?}");
     let b = ui.layout(ui.find("b").unwrap()).unwrap().rect;
