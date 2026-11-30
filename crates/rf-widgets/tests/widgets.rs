@@ -166,6 +166,23 @@ fn select_shows_value_and_chooses_from_popup() {
 }
 
 #[test]
+fn the_pointer_moves_the_one_highlight_of_a_select_popup() {
+    // as in macOS, Windows and browsers: one row is lit; the chosen row
+    // keeps only its check mark when the pointer is on another row
+    let mut t = Test::open(FORM);
+    t.click(id("sel"));
+    let rows = t.rows();
+    assert!(t.ui.has_class(rows[1], "highlight"));
+    t.hover(role("option").name("Gamma"));
+    let lit: Vec<bool> = rows.iter().map(|&r| t.ui.has_class(r, "highlight")).collect();
+    assert_eq!(lit, [false, false, true]);
+    assert_eq!(t.ui.get(rows[1], "checked"), Ok(Value::Bool(true)));
+    // the arrow keys go on from the row under the pointer
+    t.key(Key::Up);
+    assert!(t.ui.has_class(rows[1], "highlight") && !t.ui.has_class(rows[2], "highlight"));
+}
+
+#[test]
 fn select_popup_closes_by_outside_press_escape_and_own_button() {
     let mut t = Test::open(FORM);
     let sel = t.by_id("sel");

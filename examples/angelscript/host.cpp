@@ -51,6 +51,7 @@
 
 #include <angelscript.h>
 #include "completion.h"
+#include "../scripting/live_editor.h"
 #include "renderfi_as.h"
 #include "scriptarray.h"
 #include "scripthelper.h"
@@ -1129,20 +1130,13 @@ public:
                 continue;
             }
             if (name == "host.quit") quit = true;
-            if (name == "live.edit") {
-                liveEdited();
-                continue;
-            }
-            if (name == "live.apply") {
-                liveApply();
-                continue;
-            }
+            if (live.handle(name)) continue;
             for (size_t i = 0; i < plugins.size(); i++) {
                 rfas::Holder holder;
                 call(*plugins[i], "void onAction(const Action &in)", [&](asIScriptContext* c) { rfas::setArg(c, 0, a, holder); });
             }
         }
-        liveSync();
+        live.sync();
     }
 
     // A frame without a window: layout, then paint into a render target, so
@@ -1172,205 +1166,20 @@ public:
     // ---- the live-script demo (--live FILE.rfml) ----
     //
     // A code editor shows the script section of a component next to
-    // instances of the component. A change is applied with rfReloadScript
-    // when the user stops typing for a moment. Problems of the script
-    // (compiler errors, errors while it runs) show in the editor.
+    // instances of the component (examples/scripting/live_editor.h, shared
+    // with the QuickJS host). The text is applied when the user stops
+    // typing; problems show in the editor. This host adds the checklist of
+    // native widgets: its warnings show at their lines too.
 
-    struct Problem {
-        int line = 0; // in the script text, from 1 (0: not known)
-        int column = 0;
-        RfSeverity severity = RF_SEVERITY_ERROR;
-        std::string message;
-    };
+    rflive::LiveEditor live;
 
-    RfScript liveScript = 0;
-    RfNode liveEditor = 0;
-    // How often a text of the editor was applied.
-    int liveApplied = 0;
-    // The problems the editor shows now.
-    std::vector<Problem> liveProblems;
-    // The pause after the last key before the text is applied.
-    static constexpr uint32_t kLiveDelayMs = 250;
-
-    // Load the components file, show its component twice, and put the
-    // script of the component into the editor.
     bool openLive(const std::string& path) {
-        fs::path file(path);
-        std::string dir = file.parent_path().empty() ? "." : file.parent_path().string();
-        std::string name = file.filename().string();
-        if (rfCodeEditorRegister(ui) < 0) return false;
-        // the file is an asset: renderfi watches it and loads it again when it changes
-        if (rfSetAssetDirectory(ui, dir.data(), dir.size()) < 0 || rfLoadComponentsFile(ui, name.data(), name.size()) < 0) {
-            const char* why = nullptr;
-            size_t n = 0;
-            rfGetLastError(ui, &why, &n);
-            std::fprintf(stderr, "cannot load %s: %.*s\n", path.c_str(), (int)n, why ? why : "");
-            return false;
-        }
-        static const char kLive[] = R"(
-<box id="live" style="flex-direction: row; flex-grow: 1; gap: 12; padding: 12">
-  <box id="live-preview" style="flex-direction: column; gap: 12; width: 300">
-    <text style="font-size: 16">Live script</text>
-    <text style="white-space: normal">Two instances of one component: the second starts at 5 and counts by 2. Its script is on the right: change it, and it is applied when you stop typing.</text>
-    <live-counter id="counter-a"/>
-    <live-counter id="counter-b" count="5" step="2"/>
-    <text id="live-status" style="white-space: normal"/>
-  </box>
-  <code-editor id="live-editor" language="cpp" on-change="live.edit" on-request="live.edit" style="flex-grow: 1"/>
-</box>)";
-        RfNode panel = 0;
-        if (rfLoadMarkup(ui, kLive, sizeof kLive - 1, &panel) < 0) return false;
-        RfNode main = 0;
-        rfGetNodeById(ui, "host-main", 9, &main);
-        rfAppendChild(ui, main, panel);
-        rfGetNodeById(ui, "live-editor", 11, &liveEditor);
-        // the script the editor shows: the first one that belongs to a component
-        uint32_t count = 0;
-        rfEnumerateScripts(ui, &count, nullptr);
-        std::vector<RfScript> ids(count);
-        rfEnumerateScripts(ui, &count, ids.data());
-        for (uint32_t i = 0; i < count && !liveScript; i++) {
-            RfScriptInfo info{};
-            if (rfGetScriptInfo(ui, ids[i], &info) == RF_SUCCESS && info.component) liveScript = ids[i];
-        }
-        liveSync();
-        // region: attach-editor
-        // the editor asks this host: completion, the doc beside the list and
-        // on hover, signature help (rfCodeEditorNextEvent answers them)
-        RfCodeEditorScriptInfo attach{};
-        attach.sType = RF_STRUCTURE_TYPE_CODE_EDITOR_SCRIPT_INFO;
-        attach.script = liveScript;
-        rfCodeEditorAttachScript(ui, liveEditor, &attach);
-        // endregion
-        // the checklist on the widget classes of the script: warnings at their lines
-        checkSection(liveScript);
-        liveShowProblems();
-        return liveScript != 0 && liveEditor != 0;
-    }
-
-    std::string liveText() {
-        const char* p = nullptr;
-        size_t n = 0;
-        if (rfCodeEditorGetText(ui, liveEditor, &p, &n) < 0 || !p) return "";
-        return std::string(p, n);
-    }
-
-    // The editor's text changed (its on-change action): start the pause
-    // again. A timer of the same name replaces the one that runs.
-    void liveEdited() {
-        RfCodeEvent e{};
-        e.sType = RF_STRUCTURE_TYPE_CODE_EVENT;
-        bool changed = false;
-        while (rfCodeEditorNextEvent(ui, liveEditor, &e) == RF_SUCCESS) changed = changed || e.type == RF_CODE_EVENT_CHANGE || e.type == RF_CODE_EVENT_RESYNC;
-        // (a text the host put there itself is not a change to apply)
-        if (changed && liveText() != liveSource_) livePause();
-    }
-
-    void livePause() {
-        static const char kApply[] = "live.apply";
-        rfSetTimer(ui, kApply, sizeof kApply - 1, kLiveDelayMs, 0);
-    }
-
-    // The pause is over: give the editor's text to the script section.
-    // When it does not build, renderfi keeps the old code running.
-    void liveApply() {
-        std::string code = liveText();
-        liveSource_ = code;
-        RfResult r = rfReloadScript(ui, liveScript, code.data(), code.size());
-        // the widget classes of a text that builds: the checklist, as warnings at their lines
-        if (r >= 0) checkSection(liveScript);
-        liveApplied++;
-        liveShowProblems();
-        if (r >= 0) log("applied the script");
-    }
-
-    // Every frame: the section's text changed without the editor (the
-    // .rfml file was saved by another program): show the new text. And
-    // show problems that came up while the script ran.
-    void liveSync() {
-        if (!liveScript) return;
-        RfScriptInfo info{};
-        if (rfGetScriptInfo(ui, liveScript, &info) != RF_SUCCESS) return;
-        if (liveSource_.size() != info.sourceLength || std::memcmp(liveSource_.data(), info.source, info.sourceLength) != 0) {
-            liveSource_.assign(info.source, info.sourceLength);
-            rfCodeEditorSetText(ui, liveEditor, liveSource_.data(), liveSource_.size());
-            liveShown_ = "?";
-        }
-        liveShowProblems();
-    }
-
-    // Put the section's diagnostics into the editor: a squiggle under the
-    // line (the message shows when the pointer rests on it) and a red dot
-    // in the gutter.
-    void liveShowProblems() {
-        uint32_t count = 0;
-        rfGetScriptDiagnostics(ui, liveScript, &count, nullptr);
-        std::vector<RfScriptDiagnostic> raw(count);
-        if (count) rfGetScriptDiagnostics(ui, liveScript, &count, raw.data());
-        std::vector<Problem> problems;
-        std::string signature;
-        for (uint32_t i = 0; i < count; i++) {
-            Problem p{(int)raw[i].line, (int)raw[i].column, raw[i].severity, std::string(raw[i].message, raw[i].messageLength)};
-            signature += std::to_string(p.line) + ":" + p.message + "\n";
-            problems.push_back(std::move(p));
-        }
-        if (signature == liveShown_) return;
-        liveShown_ = signature;
-        liveProblems = problems;
-        // the lines of the text, for the ends of the squiggles
-        std::string code = liveText();
-        std::vector<size_t> lengths;
-        for (size_t at = 0;;) {
-            size_t end = code.find('\n', at);
-            lengths.push_back((end == std::string::npos ? code.size() : end) - at);
-            if (end == std::string::npos) break;
-            at = end + 1;
-        }
-        std::vector<RfCodeDiagnostic> marks;
-        std::vector<RfCodeMarker> dots;
-        static const char kSource[] = "script";
-        for (const Problem& p : liveProblems) {
-            if (p.line < 1 || (size_t)p.line > lengths.size()) continue;
-            RfCodeDiagnostic d{};
-            d.sType = RF_STRUCTURE_TYPE_CODE_DIAGNOSTIC;
-            d.start.line = d.end.line = (uint32_t)p.line - 1;
-            d.start.column = 0;
-            d.end.column = (uint32_t)lengths[(size_t)p.line - 1];
-            d.severity = p.severity == RF_SEVERITY_ERROR ? RF_CODE_SEVERITY_ERROR : p.severity == RF_SEVERITY_WARNING ? RF_CODE_SEVERITY_WARNING : RF_CODE_SEVERITY_INFO;
-            d.message = p.message.data();
-            d.messageLength = p.message.size();
-            d.source = kSource;
-            d.sourceLength = sizeof kSource - 1;
-            marks.push_back(d);
-            if (p.severity == RF_SEVERITY_ERROR) {
-                RfCodeMarker m{};
-                m.sType = RF_STRUCTURE_TYPE_CODE_MARKER;
-                m.line = (uint32_t)p.line - 1;
-                m.kind = RF_CODE_MARKER_BREAKPOINT;
-                dots.push_back(m);
-            }
-        }
-        rfCodeEditorSetDiagnostics(ui, liveEditor, marks.data(), (uint32_t)marks.size());
-        rfCodeEditorSetMarkers(ui, liveEditor, dots.data(), (uint32_t)dots.size());
-        std::string status = "The script runs.";
-        if (!liveProblems.empty()) {
-            const Problem& first = liveProblems[0];
-            status = std::to_string(liveProblems.size()) + (liveProblems.size() == 1 ? " problem" : " problems") + ", line " + std::to_string(first.line) + ": " + first.message;
-        }
-        RfNode label = 0;
-        rfGetNodeById(ui, "live-status", 11, &label);
-        RfValue v{};
-        v.type = RF_VALUE_TYPE_STRING;
-        v.string = status.data();
-        v.stringLength = status.size();
-        rfSetProperty(ui, label, rfIntern(ui, "text", 4), &v);
+        live.built = [this](RfScript id) { checkSection(id); };
+        live.log = [this](const std::string& line) { log(line); };
+        return live.open(ui, path, "cpp");
     }
 
 private:
-    // The text the editor and the section agreed on last.
-    std::string liveSource_;
-    // What liveShowProblems showed last (to do nothing when nothing changed).
-    std::string liveShown_ = "?";
     Plugin* compiling_ = nullptr;
     Section* compilingSection_ = nullptr;
     std::atomic<unsigned> moduleCount_{0};
@@ -1824,8 +1633,8 @@ static bool waitFor(Host& h, const std::function<bool()>& done) {
 
 // What a user does in the live editor: a new text, then the pause.
 static void typeText(Host& h, const std::string& code) {
-    rfCodeEditorSetText(h.ui, h.liveEditor, code.data(), code.size());
-    h.livePause();
+    rfCodeEditorSetText(h.ui, h.live.editor, code.data(), code.size());
+    h.live.pause();
 }
 
 static void testDocumentScript(Test& t) {
@@ -1908,8 +1717,8 @@ static void testLive(Test& t, const std::string& dir, const std::string& work) {
     t.check(h.init(), "host starts");
     std::string path = copyScript(dir + "/../live", work + "/live", "counter.rfml");
     t.check(h.openLive(path), "the components file loads and its script runs");
-    if (!h.liveScript) return;
-    RfScript id = h.liveScript;
+    if (!h.live.script) return;
+    RfScript id = h.live.script;
     h.frame();
     h.frame();
     RfNode a = node(h, "counter-a"), b = node(h, "counter-b");
@@ -1936,21 +1745,21 @@ static void testLive(Test& t, const std::string& dir, const std::string& work) {
     // now the script in the file changes: that section is reloaded
     t.check(edit(path, "count + step)", "count + step + 100)"), "edit the script in the file");
     t.check(waitFor(h, [&] { return h.section(id) && h.section(id)->module != module; }), "the changed script section is reloaded");
-    t.check(h.liveText().find("count + step + 100") != std::string::npos, "the editor shows the new text");
+    t.check(h.live.text().find("count + step + 100") != std::string::npos, "the editor shows the new text");
     clickNode(h, inside(h, node(h, "counter-a"), ".add"));
     t.check(intProp(h, node(h, "counter-a"), "count") == 102, "the new code runs (1 + 1 + 100 = " + std::to_string(intProp(h, node(h, "counter-a"), "count")) + ")");
     a = node(h, "counter-a");
     b = node(h, "counter-b");
 
     // typing: the text is applied after a short pause
-    std::string code = h.liveText();
+    std::string code = h.live.text();
     t.check(replaceIn(code, "count + step + 100", "count + step * 10"), "change the text in the editor");
-    int applied = h.liveApplied;
+    int applied = h.live.applied;
     int paints = sectionInt(h, id, "paints");
     typeText(h, code);
-    t.check(h.liveApplied == applied, "nothing is applied at once: the pause runs first");
-    t.check(waitFor(h, [&] { return h.liveApplied == applied + 1; }), "the text is applied after the pause");
-    t.check(h.liveProblems.empty(), "no problems");
+    t.check(h.live.applied == applied, "nothing is applied at once: the pause runs first");
+    t.check(waitFor(h, [&] { return h.live.applied == applied + 1; }), "the text is applied after the pause");
+    t.check(h.live.problems.empty(), "no problems");
     clickNode(h, inside(h, a, ".add"));
     t.check(intProp(h, a, "count") == 112, "the new code runs (102 + 1 * 10 = " + std::to_string(intProp(h, a, "count")) + ")");
     t.check(sectionInt(h, id, "paints") >= paints, "the script's globals are kept over the reload");
@@ -1959,12 +1768,12 @@ static void testLive(Test& t, const std::string& dir, const std::string& work) {
     errors(h);
     std::string broken = code;
     replaceIn(broken, "void reset(Node self) {", "void reset(Node self) { this does not build");
-    applied = h.liveApplied;
+    applied = h.live.applied;
     typeText(h, broken);
-    t.check(waitFor(h, [&] { return h.liveApplied == applied + 1; }), "a broken text is tried after the pause");
+    t.check(waitFor(h, [&] { return h.live.applied == applied + 1; }), "a broken text is tried after the pause");
     int line = lineOf(broken, "this does not build");
-    t.check(!h.liveProblems.empty() && h.liveProblems[0].line == line,
-            "the compiler error is at its line in the editor (line " + std::to_string(line) + ", got " + std::to_string(h.liveProblems.empty() ? 0 : h.liveProblems[0].line) + ")");
+    t.check(!h.live.problems.empty() && h.live.problems[0].line == line,
+            "the compiler error is at its line in the editor (line " + std::to_string(line) + ", got " + std::to_string(h.live.problems.empty() ? 0 : h.live.problems[0].line) + ")");
     {
         RfScriptInfo info{};
         rfGetScriptInfo(h.ui, id, &info);
@@ -1978,10 +1787,10 @@ static void testLive(Test& t, const std::string& dir, const std::string& work) {
     // an error while the script's widget paints: only that widget stops
     std::string throwing = code;
     replaceIn(throwing, "lastValue = value;", "lastValue = value;\n        if (value > 200) throw(\"gauge overflow\");");
-    applied = h.liveApplied;
+    applied = h.live.applied;
     typeText(h, throwing);
-    t.check(waitFor(h, [&] { return h.liveApplied == applied + 1; }), "a text with a check is applied");
-    t.check(h.liveProblems.empty(), "a text that builds clears the problems");
+    t.check(waitFor(h, [&] { return h.live.applied == applied + 1; }), "a text with a check is applied");
+    t.check(h.live.problems.empty(), "a text that builds clears the problems");
     errors(h);
     clickNode(h, inside(h, b, ".reset"));
     for (int i = 0; i < 11; i++) clickNode(h, inside(h, b, ".add")); // 0 + 11 * 20 = 220
@@ -1989,7 +1798,7 @@ static void testLive(Test& t, const std::string& dir, const std::string& work) {
     t.check(intProp(h, b, "count") == 220, "counter-b counts to 220 (" + std::to_string(intProp(h, b, "count")) + ")");
     line = lineOf(throwing, "throw(\"gauge overflow\")");
     bool pointed = false;
-    for (const Host::Problem& p : h.liveProblems) pointed = pointed || (p.line == line && p.message.find("gauge overflow") != std::string::npos);
+    for (const rflive::Problem& p : h.live.problems) pointed = pointed || (p.line == line && p.message.find("gauge overflow") != std::string::npos);
     t.check(pointed, "the error while painting points at its line in the editor (line " + std::to_string(line) + ")");
     {
         std::string e = errors(h);
@@ -2004,12 +1813,12 @@ static void testLive(Test& t, const std::string& dir, const std::string& work) {
     t.check(sectionInt(h, id, "lastValue") == 132, "the failed widget gets no more callbacks");
 
     // the fixed text: the type is registered again and the widget comes back
-    applied = h.liveApplied;
+    applied = h.live.applied;
     typeText(h, code);
-    t.check(waitFor(h, [&] { return h.liveApplied == applied + 1; }), "the fixed text is applied");
+    t.check(waitFor(h, [&] { return h.live.applied == applied + 1; }), "the fixed text is applied");
     clickNode(h, inside(h, b, ".add"));
     h.frame();
-    t.check(sectionInt(h, id, "lastValue") == 20 && h.liveProblems.empty(), "the failed widget paints again (it shows " + std::to_string(sectionInt(h, id, "lastValue")) + ")");
+    t.check(sectionInt(h, id, "lastValue") == 20 && h.live.problems.empty(), "the failed widget paints again (it shows " + std::to_string(sectionInt(h, id, "lastValue")) + ")");
 }
 
 // Native plugins: the gauge plugin (C, examples/plugins/gauge) built as a
@@ -2458,8 +2267,8 @@ static void testEditorAsksTheHost(Test& t, const std::string& dir, const std::st
     t.check(h.openLive(path), "the live demo opens");
     h.frame();
     // the user clicks into the editor, goes to the end and types `ui.`
-    std::string code = h.liveText();
-    clickNode(h, h.liveEditor);
+    std::string code = h.live.text();
+    clickNode(h, h.live.editor);
     key(h, RF_KEY_END, RF_MODIFIER_CTRL_BIT);
     typeIn(h, "\nvoid typed() { ui");
     h.frame();

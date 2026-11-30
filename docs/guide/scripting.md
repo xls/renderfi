@@ -567,16 +567,17 @@ code that the editor shows:
 | answer the requests | `assist.handle(ui, editor, &event)` with each event | `rfCodeEditorNextEvent` answers them before the app gets them |
 | ask without an editor | `ui.script_complete`, `ui.script_hover`, `ui.script_signature` | |
 
-The live demo of the AngelScript host attaches its editor like this:
+The live demo of the script hosts (`examples/scripting/live_editor.h`, used
+by the AngelScript and the QuickJS host) attaches its editor like this:
 
 ```cpp
-// from: examples/angelscript/host.cpp#attach-editor
-        // the editor asks this host: completion, the doc beside the list and
+// from: examples/scripting/live_editor.h#attach-editor
+        // the editor asks the host: completion, the doc beside the list and
         // on hover, signature help (rfCodeEditorNextEvent answers them)
         RfCodeEditorScriptInfo attach{};
         attach.sType = RF_STRUCTURE_TYPE_CODE_EDITOR_SCRIPT_INFO;
-        attach.script = liveScript;
-        rfCodeEditorAttachScript(ui, liveEditor, &attach);
+        attach.script = script;
+        rfCodeEditorAttachScript(ui, editor, &attach);
 ```
 
 **In other editors.** The language server of `rf-lsp` is
@@ -931,6 +932,11 @@ instances next to a code editor with the script.
 - **The `.rfml` file can change too.** Save it from another editor: the
   template is built again. If the text of the script section changed, the
   section is reloaded and the code editor shows the new text.
+
+The QuickJS host has the same demo in TypeScript
+(`rf_qjs_host --window --live examples/quickjs/live/counter.rfml`, see
+[typescript.md](typescript.md#live-editing)). Both hosts share its code,
+`examples/scripting/live_editor.h`: it uses only the C API.
 
 ### Native widgets in script
 

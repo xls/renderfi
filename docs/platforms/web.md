@@ -142,12 +142,8 @@ Three more things differ from native code:
 | Pointer | pointer events with capture. `pointerType` and `pointerId` go with each event: a finger and a pen go through renderfi's touch model (a drag scrolls and flings, a tap clicks at once, a long press is a right click, two fingers pinch or scroll, `:hover` does not stick: [Touch and pens](../guide/markup.md#touch-and-pens)). The canvas has `touch-action: none`, so the browser itself does not scroll, zoom or wait for a double tap |
 | Wheel | pixels, lines and pages (`deltaMode`) |
 | Keyboard | `key` and `code` to `rf_platform::Key` (`keycode::web_key`); on a Mac, Command is reported as Ctrl so shortcuts are the same everywhere |
-<<<<<<< HEAD
-| Text and IME | a hidden `<textarea>` has the focus: `input` and composition events |
-| Emoji and other scripts | what the app's fonts lack, the browser draws with its own fonts (see "Fonts, emoji and other scripts" below) |
-=======
 | Text and IME | a hidden `<textarea>` has the focus: `input` and composition events. Its `inputmode` is `none` until the app edits text, so a phone shows no keyboard. A tap on a text field turns text input on while the page still handles the tap (rf-app does it at once), and the loader focuses the textarea again inside that `pointerup` (and `touchend` for iOS): browsers open the on-screen keyboard only for a focus inside a tap's own event |
->>>>>>> origin/master
+| Emoji and other scripts | what the app's fonts lack, the browser draws with its own fonts (see "Fonts, emoji and other scripts" below) |
 | Cursor | the CSS `cursor` of the canvas |
 | Clipboard | text: `navigator.clipboard`; Ctrl+V uses the `paste` event (no permission question) |
 | Drops | text, and files as `blob:` URLs in a `text/uri-list` (the name after `#`); a `drop-accept="files"` target gets these URLs as its paths |

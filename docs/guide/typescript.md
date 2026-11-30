@@ -75,6 +75,7 @@ The host is `out/quickjs/rf_qjs_host`:
 | command | what it does |
 |---|---|
 | `rf_qjs_host --window a.ts b.js` | a window; each file is a plugin; edit a file while it runs |
+| `rf_qjs_host --window --live examples/quickjs/live/counter.rfml` | a component's script in a code editor next to the running component, applied as you type ([Live editing](#live-editing)) |
 | `rf_qjs_host --test examples/quickjs/scripts` | the headless test |
 | `rf_qjs_host --bench` | the numbers above |
 | `rf_qjs_host --language-server [a.ts ...]` | completion, hover and signature help for VS Code and other editors |
@@ -157,9 +158,55 @@ starts again. Keep the state that must live over a reload in `let`s, or in
 signals (a signal handle keeps its value anyway). A changed imported file
 gets a new module at the next reload of what imports it.
 
+### Live editing
+
+```sh
+out/quickjs/rf_qjs_host --window --live examples/quickjs/live/counter.rfml
+```
+
+`examples/quickjs/live/counter.rfml` is a components file with one
+component, `live-counter`. Its `<script type="text/typescript">` section
+has the functions `inc` and `reset` for the buttons, and a widget class
+`Gauge` that the script draws itself (`<live-gauge>` in the template). The
+host shows two instances next to renderfi's code editor with the script.
+It is the TypeScript twin of the AngelScript demo
+(`rf_as_host --live examples/angelscript/live/counter.rfml`), and both hosts
+use the same code for it: `examples/scripting/live_editor.h`.
+
+- **Typing applies the text.** Each change of the editor starts a timer of
+  250 ms again. After the pause the host calls `rfReloadScript` with the
+  editor's text: the text is stripped, compiled and started like a hot
+  reload. The counters keep their counts (they are in the props of the
+  instances), and the top-level `let`s keep their values.
+- **A text that does not build** shows in the editor: a squiggle under the
+  line with the message of the stripper or of QuickJS, a red dot in the
+  gutter, and the first problem below the preview. The old code keeps
+  running.
+- **An error while the script runs** points at its line the same way. An
+  exception in `Gauge.paint` stops only that gauge: the other instance
+  paints on, and the buttons of both still work. The next text that builds
+  registers the type again and the gauge comes back.
+- **Editor help.** The editor asks the host (`rfCodeEditorAttachScript`):
+  completion after `.` and while you type, the doc beside the list and on
+  hover, and signature help. The answers are the ones of
+  [Editor help](#editor-help).
+- When another program saves the `.rfml` file, the editor shows the new
+  text. A change of the template alone does not reload the script.
+
 ## TypeScript by type stripping
 
-The host does not check types (the editor does). It strips them:
+The host runs TypeScript the way Node (22.6 and later), Deno, Bun and
+esbuild do: it erases the types and runs the JavaScript that is left. It
+does not check types (the editor and `tsc` do). The subset is the one of
+the TypeScript option `erasableSyntaxOnly` (TypeScript 5.8 and later), so
+`tsc --noEmit` with that option finds every construct the host refuses
+before the host sees the file; `examples/quickjs/tsconfig.json` turns it on.
+The one difference: the host also takes `enum`, which that option refuses.
+
+The host also runs plain `.js` files. To use `tsc`, esbuild or swc instead
+of the stripper, compile to JavaScript as a build step and load the output.
+
+The stripper:
 `examples/quickjs/tsparse.cpp` erases annotations, interfaces, type aliases,
 `declare`, generics, `as` and `satisfies`, `!`, optional marks, access
 modifiers, `implements`, overloads and imports of types. The erased text
@@ -279,7 +326,7 @@ export function load(): void {
     let panel = ui.getNodeById("cart");
     if (panel && built !== MARKUP) {
         panel.destroy();
-        panel = null;
+        panel = undefined;
     }
     if (!panel) {
         panel = ui.loadMarkup(MARKUP);
@@ -338,7 +385,7 @@ puts in a class that registers and paints.
 - Pure computation is slow in QuickJS (see the table): port hot loops to Rust.
 - No packages and no `node_modules`: imports are paths of script files.
 - No JSX in the stripper: write markup in `.rfml` files or strings.
-- No type checking in the host: run `tsc --noEmit` in the editor or in CI.
+- No type checking in the host: run `tsc --noEmit` (with `erasableSyntaxOnly`) in the editor or in CI.
 - The completion follows declared types; it does not infer the types of
   generics or of callbacks' parameters.
 - `fetch` reads the whole body (no streams); `Response.headers` has `get` and
