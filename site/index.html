@@ -179,7 +179,36 @@
         </div>
       </section>
 
-      <section id="code">
+      <section id="tools">
+        <div class="wrap">
+          <h2>Profiler and inspector</h2>
+          <p class="intro">Both tools run inside your app, like the developer tools of a browser.
+            One line puts them in, <code>rf_app::tools::install(&amp;mut ui);</code>, or start the
+            app with <code>RF_TOOLS=1</code>. Pictures of both are in the <a href="#gallery">gallery</a>.</p>
+          <div class="grid two">
+            <div class="box">
+              <h3>The profiler</h3>
+              <p>Ctrl+Shift+P, or <code>RF_PROFILE=open</code> to open it at the start. It shows where
+                the time of each frame goes: the time between frames in parts, CPU and GPU time per
+                frame against the 60 and 120 fps budgets, a flame chart per thread and for the GPU,
+                a table of the zones, and counters such as draw calls and glyphs.</p>
+              <p class="note-small"><a href="https://github.com/xls/renderfi/blob/master/docs/guide/troubleshooting.md#it-is-slow">It is slow</a>
+                and <a href="https://github.com/xls/renderfi/blob/master/docs/guide/memory.md">the memory view</a> in the guide</p>
+            </div>
+            <div class="box">
+              <h3>The inspector</h3>
+              <p>Ctrl+Shift+I; Ctrl+Shift+C picks an element with the mouse. It shows the element
+                tree and marks the selected element in the app. Its tabs show the CSS rules that
+                match, with their file and line, the computed values, the box model, the data
+                bindings and signals, the animations and a console. An AI agent reads and drives
+                the app the same way with <code>rf-inspect</code>.</p>
+              <p class="note-small"><a href="https://github.com/xls/renderfi/blob/master/docs/guide/inspecting.md">Inspecting a running app</a> in the guide</p>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section id="code" class="alt">
         <div class="wrap">
           <h2>What the code looks like</h2>
           <p class="intro">The UI is markup and CSS. Your code loads it, gives it data and gets named
@@ -209,7 +238,7 @@
         </div>
       </section>
 
-      <section id="platforms" class="alt">
+      <section id="platforms">
         <div class="wrap">
           <h2>Platforms and bindings</h2>
           <p class="intro">The same program runs in a native window and in the browser.</p>
