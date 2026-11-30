@@ -8884,12 +8884,21 @@ impl FrameState {
             parent = up;
         }
         let Some(pl) = self.layout(parent) else { return off };
-        // the nearest node above that clips: the scroll container
+        // the nearest scroll container above (`overflow` scroll, auto or
+        // hidden; the page). A box that only clips (`overflow: clip`,
+        // `contain: paint`) is none: CSS looks past it. (The container of a
+        // sandboxed document holds what is in it.)
+        let scrolls = |c: NodeId, cl: &NodeLayout| {
+            cl.style.paint.clip
+                && (cl.style.layout.overflow == L::Overflow::Scroll
+                    || (cl.style.layout.overflow == L::Overflow::Hidden && cl.style.scroll.axes & style::ScrollStyle::CLIPPED == 0)
+                    || (!self.contained.is_empty() && self.contained.contains_key(&c)))
+        };
         let mut cur = Some(parent);
         let (sc, sl) = loop {
             let Some(c) = cur else { return off };
             match self.layout(c) {
-                Some(cl) if cl.style.paint.clip => break (c, cl),
+                Some(cl) if scrolls(c, cl) => break (c, cl),
                 Some(_) => cur = ctx.node(c).and_then(|n| n.parent),
                 None => return off,
             }
