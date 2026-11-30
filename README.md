@@ -20,7 +20,7 @@
 </p>
 
 <p align="center">
-  <img src="docs/images/showcase.webp" alt="The showcase app: the state and signals demo, with its CSS in a live editor" width="100%">
+  <img src="docs/images/showcase.webp" alt="The showcase app in the Tokyo skin: the glass demo, a frosted panel over moving CSS art, with its CSS in a live editor" width="100%">
 </p>
 
 <p align="center">
@@ -295,12 +295,14 @@ headless on the GPU (Vulkan) at scale 2.
 
 | | |
 |---|---|
-| ![The modeler with the DamagedHelmet glTF sample in Material shading and the Materials tab](docs/images/modeler.webp) | ![The node graph app: nodes with sliders and a select inside, wires, a minimap](docs/images/nodegraph.webp) |
-| **A 3D modeler** (`apps/modeler`): the Khronos DamagedHelmet sample in four views with material shading, docking panels, and its texture maps. | **A node graph** (`apps/nodegraph`): the nodes are real UI with widgets inside; CSS styles the wires. |
-| ![A dashboard with four tiles, sparklines, a live line chart with a tooltip, an area, a donut and a bar chart](docs/images/dashboard.webp) | ![The CSS editor of the showcase with a completion list and the doc of the selected property](docs/images/code-completion.webp) |
-| **A live dashboard** with `rf-charts`: one new sample per frame (`crates/rf-charts/examples/dashboard.rs`). | **A code editor** with completion. The list and the docs come from the live type registry (`rf-complete`). |
-| ![The rich text editor demo: a toolbar and an editable document with a heading, a list and a quote](docs/images/rich-text.webp) | ![The showcase app: the state and signals demo, with its CSS in a live editor](docs/images/showcase.webp) |
-| **Rich text editing** (`contenteditable`) with a toolbar, in the platform skin, light side. | **The showcase** (`apps/showcase`): every demo with its CSS to edit live. [Run it in the browser](https://www.renderfi.com/demos/showcase/). |
+| ![The modeler with the DamagedHelmet glTF sample in one large perspective view with Material shading, the outliner, the properties and the timeline](docs/images/modeler.webp) | ![The node graph app: nodes with sliders and a select inside, wires, a minimap](docs/images/nodegraph.webp) |
+| **A 3D modeler** (`apps/modeler`): the Khronos DamagedHelmet sample with material shading, docking panels, an outliner, properties and a timeline. | **A node graph** (`apps/nodegraph`): the nodes are real UI with widgets inside; CSS styles the wires. |
+| ![The buttons demo in the Tokyo skin: variants, gradient and glass buttons, icons, sizes and a floating action button](docs/images/buttons.webp) | ![The parallax demo: a night scene in layers with stars, a shooting star, a moon, mountains and fireflies](docs/images/parallax.webp) |
+| **Buttons** in the Tokyo skin: variants, gradient and glass, icons, shapes and sizes. Each variant is a class and a few rules. | **Parallax**: a night scene in layers that move at different speeds. Only transforms and opacity change. |
+| ![The CSS editor of the showcase with a completion list and the doc of the selected property, over the colour palette demo](docs/images/code-completion.webp) | ![The rich text editor demo in the Tokyo skin: a toolbar and an editable document with a heading, a list and a quote](docs/images/rich-text.webp) |
+| **A code editor** with completion. The list and the docs come from the live type registry (`rf-complete`). Above it, theme palettes that move from one to the next. | **Rich text editing** (`contenteditable`) with a toolbar. |
+| ![A dashboard with four tiles, sparklines, a live line chart with a tooltip, an area, a donut and a bar chart](docs/images/dashboard.webp) | ![The dark and light demo: the same widgets on the dark and the light side of the Tokyo skin, side by side](docs/images/dark-and-light.webp) |
+| **A live dashboard** with `rf-charts`: one new sample per frame (`crates/rf-charts/examples/dashboard.rs`). | **Dark and light**: every skin has both sides; a class on a node picks the side for its subtree. |
 
 ## Quick start
 
