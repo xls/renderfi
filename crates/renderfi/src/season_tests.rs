@@ -411,3 +411,24 @@ fn block_spans_in_a_heading_update_like_a_full_build() {
     ];
     steps_like_full_builds(BLOCK_SPANS, 412.0, 900.0, &steps);
 }
+
+/// litty's layers on /season: a `display: contents` div that holds a
+/// fixed live region of 1 x 1 at -1, -1.
+const CONTENTS: &str = r#"<link rel="preset" href="html"><body style="margin: 0">
+  <div style="height: 52px"></div>
+  <div id="layers" style="display: contents"><div id="toast" style="position: fixed; left: -1px; top: -1px; width: 1px; height: 1px"></div><div id="note" style="height: 10px"></div></div>
+</body>"#;
+
+/// In the tree dump of a web page a node with `display: contents` has
+/// the box [0 0 0x0], as getBoundingClientRect gives, and its children
+/// keep their own boxes. Chromium: the layers [0 0 0x0], the live region
+/// [-1 -1 1x1], the note [0 52 412x10]. (The layers had a box, at 0, 52.)
+#[test]
+fn the_dump_gives_a_contents_node_an_empty_box() {
+    let ui = load(CONTENTS, 412.0, 900.0);
+    let dump = ui.dump_tree();
+    let line = |id: &str| dump.lines().find(|l| l.contains(&format!("#{id} "))).unwrap_or_else(|| panic!("no #{id} in {dump}")).to_string();
+    assert!(line("layers").contains("[0 0 0x0]"), "{}", line("layers"));
+    assert!(line("toast").contains("[-1 -1 1x1]"), "{}", line("toast"));
+    assert!(line("note").contains("[0 52 412x10]"), "{}", line("note"));
+}

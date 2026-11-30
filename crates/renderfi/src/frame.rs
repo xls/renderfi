@@ -11440,7 +11440,7 @@ impl FrameState {
         let Some(root) = ctx.root() else { return "(no root)\n".into() };
         // (on a web page a node with `display: none`, and every node
         // inside it, has the box [0 0 0x0], as getBoundingClientRect gives
-        // in a browser)
+        // in a browser; so has a node with `display: contents`)
         let mut stack = vec![(root, 0usize, false)];
         while let Some((id, depth, hidden)) = stack.pop() {
             let Some(n) = ctx.node(id) else { continue };
@@ -11455,7 +11455,10 @@ impl FrameState {
                     let _ = write!(out, " .{c}");
                 }
             }
-            if hidden {
+            // (and a node with `display: contents` has no box of its own:
+            // the boxes of its children are where they are)
+            let contents = web && self.layout_style(id).is_some_and(|s| s.layout.display == L::Display::Contents && !s.contents_box);
+            if hidden || contents {
                 out.push_str(" [0 0 0x0]");
             } else if let Some(l) = self.layout(id) {
                 let r = l.rect;
