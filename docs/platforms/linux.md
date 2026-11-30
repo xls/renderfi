@@ -104,6 +104,40 @@ With `RF_PLATFORM_LOG=1` the GPU renderer also prints how long its
 presents take (`[rf-app] window 1: 61 GPU presents/s, ...`). A present that
 waits blocks the loop, and no input is read meanwhile.
 
+## Touch screens
+
+Both backends send the fingers of a touch screen as
+`Event::Pointer` with `PointerKind::Touch`, each finger with its own id
+from down to up (see [Touch and pens](../guide/markup.md#touch-and-pens)).
+
+| | Wayland | X11 |
+|---|---|---|
+| source | `wl_touch` of the seat, when the seat has touch (capability 4) | XInput 2.2 touch events (`XI_TouchBegin`, `XI_TouchUpdate`, `XI_TouchEnd`), asked for on every window; libXi is loaded with the first window |
+| id | the protocol's id plus 1 (never 0, the mouse's id) | the touch id of the event |
+| position | surface coordinates: our logical pixels at any scale | window pixels divided by the scale |
+| up | has no position: the finger ends where it last moved | at its position |
+| cancel | `wl_touch.cancel` (the compositor took the touches for a gesture of its own) ends every finger with `PointerPhase::Cancelled` | there is none |
+| a touchpad | not a touch device: it stays the pointer | its touches (a dependent touch device) are left out; it moves the pointer as before |
+| without it | a seat without touch: nothing | a server or libXi without XInput 2.2: the server's pointer events of the first finger, a mouse |
+
+The moves of one finger merge while the app does not read them, as the
+mouse's do. A touch closes popups that do not hold it, as a click does.
+Pens are not there yet: on Wayland they come only through the tablet
+protocol (`zwp_tablet_v2`), which the backend does not speak; on X11 a
+pen is a mouse.
+
+The tests: `two_fingers_come_with_their_ids_and_positions` and
+`a_cancel_ends_every_finger` send `wl_touch` events through the fake
+compositor; `touch_events_become_fingers_with_their_ids` (X11) and the
+tests of `src/backend/touch.rs` check the translation. A real touch
+screen is still to be tried on both (see below).
+
+To try it on a touch screen: run the showcase, then drag a list with one
+finger (it scrolls and flings), tap a button (one click), hold a finger
+still (the context menu), drag a list with two fingers, swipe a card of
+`input/swipe` sideways, and swipe in from the screen edge during a drag (the compositor may take
+the touch: the press ends without a click).
+
 ## Key repeat
 
 The compositor tells the repeat rate and delay. The backend repeats a
