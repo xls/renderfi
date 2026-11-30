@@ -15,7 +15,9 @@ Its main purpose: AI agents port HTML/CSS (React) web apps to native renderfi ap
 | each platform | `docs/platforms/linux.md`, `docs/platforms/windows.md`, `docs/platforms/macos.md`, `docs/platforms/web.md` |
 | the crates | `crates/renderfi` (the core API), `crates/rf-widgets`, `crates/rf-app`, `crates/rf-platform`, `crates/rf-capi`, `crates/rf-gen` |
 | apps and examples | `apps/showcase`, `apps/modeler`, `examples/port`, `examples/net_demo` |
-| script hosts | `examples/angelscript`, `examples/quickjs` (JavaScript and TypeScript, [docs/guide/typescript.md](docs/guide/typescript.md)) |
+| the terminal widget | `crates/rf-terminal` (the `<terminal>` element), `examples/terminal`, `examples/ssh-client` (a Cargo project of its own, outside the workspace: the only sample with crates.io dependencies), [docs/guide/terminal.md](docs/guide/terminal.md) |
+| script hosts | `examples/angelscript`, `examples/quickjs` (JavaScript and TypeScript, [docs/guide/typescript.md](docs/guide/typescript.md)), `examples/scripting/live_editor.h` (the live editor that both hosts share, `--live`) |
+| the website (www.renderfi.com) | `site/` (the landing page and the demos page; `site/apps.txt` lists the demos), built by `scripts/build_pages.sh` |
 | plugins | `crates/rf-plugin` (plugins in Rust), `include/renderfi/renderfi_plugin.h` (plugins in C), `examples/plugins`, [docs/guide/plugins.md](docs/guide/plugins.md) |
 
 ## Skills
