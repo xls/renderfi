@@ -847,6 +847,78 @@ Not done, and why:
   speed is good with all curves. A click on a property or a layer already
   shows only its curves.
 
+### 10. Scrolling a 3D scene with blurred layers (2026-11-30)
+
+A user scrolled the showcase's Parallax demo in a window (Vulkan, 120
+Hz) and the frame rate fell from 120 to 20. The demo is a night lake in
+3D: 13 planes in a `preserve-3d` world with a perspective. Far planes
+are blurred, and so is an aurora. Rays are under a mask. A blend mode and
+a vignette cover the whole scene. At rest it animates and costs
+little. The bench is `parallax_scroll_costs` in
+`apps/showcase/tests/showcase.rs`:
+`cargo test --release -p showcase parallax_scroll_costs -- --ignored --nocapture`.
+It runs the showcase on Vulkan without a window, at 1280x800, scale 1,
+120 frames a second. "scroll" turns a mouse wheel over the stage: a notch
+each 4 frames, and the view glides, so the offsets have parts of a
+pixel. "hover" moves the pointer over the zones that turn the camera.
+The numbers are medians of 5 runs, old and new in turns, in µs per
+frame. GPU all is the build, the recording, the submit and the wait for
+the GPU.
+
+| Case | CPU update + display list | GPU build | GPU all | Layers drawn / kept and moved | Effect passes (Mtexels) | Atlas bytes a frame |
+|---|---|---|---|---|---|---|
+| rest, before | 403 + 212 | 27 | 1415 | 2.0 / 16.0 | 3.0 (0.39) | 0 |
+| rest, after | 556 + 293 | 37 | 1678 | 1.0 / 17.0 | 3.0 (0.39) | 0 |
+| scroll, before | 819 + 386 | 5094 | 9938 | 23.8 / 0 | 36.3 (7.72) | 1,093,440 |
+| scroll, after | 537 + 273 | 37 | 1661 | 2.8 / 16.0 | 5.3 (0.42) | 0 |
+| hover, before | 1003 + 251 | 34 | 1870 | 2.4 / 15.7 | 3.5 (0.51) | 0 |
+| hover, after | 1013 + 261 | 35 | 1907 | 1.0 / 17.0 | 3.0 (0.39) | 0 |
+| scroll and hover, before | 1202 + 353 | 482 | 7220 | 23.8 / 0 | 36.3 (7.72) | 1,088,000 |
+| scroll and hover, after | 1079 + 263 | 35 | 2259 | 2.8 / 16.0 | 5.3 (0.42) | 0 |
+
+(The rest rows differ by noise: other builds ran on the machine. The
+counts of layers and passes are exact.)
+
+The causes and the changes:
+
+1. **A scroll made every kept layer picture old** (renderfi). A scroll
+   offset was a change "that the kept pictures do not follow by node",
+   like a caret: every layer recorded its subtree again, with a new
+   version. So the GPU drew every layer and its blur again, in every
+   frame of a scroll. But a layer's picture holds its subtree from its
+   own corner, and the clips above it do not cut it. So a scroll changes
+   only the pictures of the layers at and above the scroll container
+   (`FrameState::scrolled`). A layer inside it only moves. One case still
+   makes all pictures old: a fixed or anchored node, which is placed
+   from outside the tree order and can be inside any layer.
+2. **A move by part of a pixel drew the layer again** (rf-render). The
+   GPU keeps a layer's picture while its size and its place inside the
+   first pixel stay the same. In a 3D scene the scroll moves the boxes
+   inside the transform, and a gliding scroll moves them by parts of a
+   pixel. Through a transform that animates or has a perspective, the
+   picture is read with filtering and lands on no pixel grid anyway. Its
+   grid now starts at the layer's corner, so any move keeps it. A layer
+   with no transform stays on the device's pixel grid: a move by whole
+   pixels keeps it, a move by a part of one draws it again (as before).
+3. The same change keeps a layer whose own animation only moves it (the
+   ripples of the lake): one layer less to draw in every frame at rest.
+
+Two layers are still drawn in a frame of the scroll. The first is the
+blurred bokeh plane. Its children float, so its content changes in every
+frame, also at rest. The second is the colour grade over the scene
+(`mix-blend-mode: soft-light`). It is on the pixel grid, so a glide that
+stops at part of a pixel draws it again.
+
+New counters for this (`BuildStats`, also in the profiler): `layers
+drawn`, `layers reused`, `effect passes` and the texels they wrote.
+
+Not done, and why:
+
+- Scroll offsets snapped to device pixels in the display list (browsers
+  do this). Then a glide also keeps a flat layer and its text. But every
+  box in a scroll then moves by up to half a pixel. The hit tests and
+  the tests see the old place. The 3D case did not need it.
+
 ## Tried, and what came of it
 
 | What | Result |

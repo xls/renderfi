@@ -857,7 +857,7 @@ impl Ui {
         let v = (x.clamp(0.0, mx), y.clamp(0.0, my));
         if self.input.scroll.insert(node, v) != Some(v) {
             // (virtual lists check their window after every update)
-            self.frame.repaint();
+            self.frame.scrolled(&self.ctx, node);
         }
     }
 

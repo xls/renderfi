@@ -480,6 +480,14 @@ pub struct BuildStats {
     /// ([`BuilderOptions::layer_budget`]), and how many layers keep one.
     pub layer_bytes: usize,
     pub layers_kept: usize,
+    /// Layers whose content was drawn into a picture in this frame, and
+    /// layers that used a kept picture (moved or with a changed filter).
+    pub layers_drawn: usize,
+    pub layers_reused: usize,
+    /// Effect passes (halve, blur, colour matrix, shadow) of this frame,
+    /// and the texels they wrote.
+    pub effect_passes: usize,
+    pub effect_texels: u64,
     /// Instances that were not made again: they came from parts of the
     /// display list that the frame before had too (see `keep.rs`).
     pub kept_instances: usize,
@@ -718,10 +726,16 @@ impl Builder {
             images_waiting: self.sprites.take_waiting(),
             layer_bytes: self.fx.kept_bytes(),
             layers_kept: self.fx.kept_layers(),
+            layers_drawn: self.fx.layers_drawn,
+            layers_reused: self.fx.layers_reused,
+            effect_passes: self.fx.effect_passes,
+            effect_texels: self.fx.effect_texels,
             kept_instances: self.keep.kept_instances(),
             micros: t0.elapsed().as_micros(),
         };
         rf_trace::counter!("sprites drawn", self.stats.sprites_drawn);
+        rf_trace::counter!("layers drawn", self.stats.layers_drawn);
+        rf_trace::counter!("effect passes", self.stats.effect_passes);
         self.frame()
     }
 

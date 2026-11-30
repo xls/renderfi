@@ -4488,6 +4488,21 @@ impl FrameState {
         self.layers_stale();
     }
 
+    /// The scroll offset of `node` changed: a new display list. A kept
+    /// layer picture (layers.rs) holds its subtree from its own corner, so
+    /// only the layers at and above `node` record theirs again; a layer
+    /// that `node` scrolls only moves. A fixed or anchored node is placed
+    /// from outside the tree order and may sit inside any layer: while
+    /// there is one, no layer picture holds.
+    pub(crate) fn scrolled(&mut self, ctx: &Context, node: NodeId) {
+        self.visual_version += 1;
+        if self.fixed.is_empty() && self.anchors.is_empty() {
+            self.touch(ctx, node, true);
+        } else {
+            self.layers_stale();
+        }
+    }
+
     /// A new display list is needed; only `node` shows something else.
     pub(crate) fn repaint_node(&mut self, node: NodeId) {
         self.visual_version += 1;
