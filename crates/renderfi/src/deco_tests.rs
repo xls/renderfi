@@ -87,8 +87,9 @@ fn layers_are_drawn_from_the_last_to_the_first_over_the_color() {
     let mut ui = boxed("background-color: #101010; background-image: linear-gradient(#ff000080, #ff000000), radial-gradient(#00ff00, #0000ff)");
     let list = ui.display_list().clone();
     let boxes = styled(&list);
-    // the color (a plain rect), the radial one, then the linear one on top
-    assert!(list.cmds.iter().any(|c| matches!(c, Cmd::Rect { fill: Fill::Solid(0xFF10_1010), .. })));
+    // the radial one, then the linear one on top (the color is under the
+    // opaque radial one: it is not drawn)
+    assert!(!list.cmds.iter().any(|c| matches!(c, Cmd::Rect { fill: Fill::Solid(0xFF10_1010), .. })));
     assert!(matches!(boxes[0].fill, BoxFill::Radial { .. }) && matches!(boxes[1].fill, BoxFill::Linear { .. }), "{boxes:?}");
     no_warnings(&mut ui);
 }
@@ -863,4 +864,43 @@ fn lengths_and_percentages_move_both_ways() {
     };
     let grad = "background-image: linear-gradient(#000000, #ffffff); background-repeat: no-repeat";
     moves_both_ways("background-position, background-size", &format!("{grad}; background-position: 0px 0px; background-size: 20px 20px"), "background-position: 50% 100%; background-size: 50% 100%", &layer);
+}
+
+/// A round button with a white background color under an opaque gradient
+/// (the play button of the showcase's glass demo): the color is hidden,
+/// so it is not drawn. Drawn, its soft edge showed through the soft edge
+/// of the gradient as a light, stepped fringe around the circle. A layer
+/// one can see through still has the color under it.
+#[test]
+fn an_opaque_gradient_hides_the_color_under_it() {
+    let css = ".b { width: 38; height: 38; border-radius: 19; background-color: #ffffff }
+               #g { background-image: linear-gradient(135deg, #3b82f6, #2563eb) }
+               #t { background-image: linear-gradient(135deg, #3b82f680, #2563eb) }
+               #r { background-image: linear-gradient(135deg, #3b82f6, #2563eb); background-size: 10px 10px }";
+    let mut ui = ui_with(css, r#"<box style="width: 400; height: 300; padding: 20; gap: 20; background-color: #402060"><box id="g" class="b"/><box id="t" class="b"/><box id="r" class="b"/></box>"#);
+    let list = ui.display_list().clone();
+    let whites = list.cmds.iter().filter(|c| matches!(c, Cmd::Rect { fill: Fill::Solid(0xFFFF_FFFF), .. })).count();
+    let gradients = styled(&list).iter().filter(|s| matches!(s.fill, BoxFill::Linear { .. })).count();
+    // the gradient alone; white and the gradient that shows it; white and the tiles
+    assert_eq!(whites, 2, "{:?}", list.cmds);
+    assert!(gradients >= 3, "{:?}", list.cmds);
+
+    // on the CPU, at three scales: no pixel of the rim is lighter than the
+    // gradient and the page around it, and the rim is soft
+    let g = ui.screen_rect(node(&ui, "g")).unwrap();
+    for scale in [1.0f32, 1.25, 2.0] {
+        let pic = ui.render((400.0 * scale) as u32, (300.0 * scale) as u32, scale);
+        let light = |p: u32| ((p >> 16) & 0xFF) + ((p >> 8) & 0xFF) + (p & 0xFF);
+        let most = light(0xFF3B_82F6).max(light(0xFF40_2060)) + 6;
+        let (x0, y0, x1, y1) = ((g.x * scale) as u32, (g.y * scale) as u32, ((g.x + g.width) * scale).ceil() as u32, ((g.y + g.height) * scale).ceil() as u32);
+        let mut soft = 0;
+        for y in y0..y1 {
+            for x in x0..x1 {
+                let p = pic.pixel(x, y);
+                assert!(light(p) <= most, "scale {scale}: a light pixel {p:08x} at {x},{y} on the rim");
+                soft += usize::from(light(p) < light(0xFF25_63EB) && light(p) > light(0xFF40_2060));
+            }
+        }
+        assert!(soft > 0, "scale {scale}: the rim is soft");
+    }
 }

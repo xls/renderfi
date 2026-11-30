@@ -459,6 +459,13 @@ impl BgLayer {
     pub fn fills_box(&self) -> bool {
         self.size == BgSize::Auto && !matches!(self.image, Image::Url(_))
     }
+
+    /// The layer fills its box with no gap and nothing shows through it:
+    /// a gradient with opaque stops only. What is under it in the same box
+    /// cannot be seen.
+    pub fn hides_below(&self) -> bool {
+        self.fills_box() && self.opacity >= 1.0 && see_through(&self.image) == 0.0
+    }
 }
 
 /// `background-size` or `mask-size` of one layer (lowercase).

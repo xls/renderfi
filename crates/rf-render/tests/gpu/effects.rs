@@ -662,3 +662,68 @@ fn many_frames_with_effects_reuse_the_pool() {
         }
     }
 }
+
+/// Round shapes in every kind of layer: a circle and a rounded box in a
+/// faded group, over a backdrop filter, in a layer with a blend mode and
+/// under a round clip, at 1, 1.25 and 2 pixels per point. They match
+/// fatmap's picture, and each circle has a soft rim: about one pixel of
+/// values between the circle and the page all around it, and no pixel
+/// lighter or darker than both (no fringe).
+#[test]
+fn round_shapes_in_layers_have_soft_edges() {
+    let Some(mut gpu) = renderer() else { return };
+    let (fonts, _) = fonts();
+    let page = 0xFF40_2060;
+    let shapes = |dl: &mut DisplayList, x: f32, y: f32| {
+        dl.rect(Rect::new(x, y, 38.0, 38.0), 19.0, Fill::Solid(0xFFFF_FFFF));
+        dl.rect(Rect::new(x + 46.0, y + 4.0, 60.0, 30.0), 9.0, Fill::Solid(0xFFF0_F0F0));
+    };
+    let mut dl = DisplayList::new();
+    dl.rect(Rect::new(0.0, 0.0, 480.0, 120.0), 0.0, Fill::Solid(page));
+    // (something for the backdrops to blur, away from the circles)
+    stripes(&mut dl, Rect::new(0.0, 50.0, 480.0, 10.0));
+    // in a faded group
+    layer(&mut dl, Rect::new(0.0, 0.0, 120.0, 50.0), |l| l.opacity = 0.8, |dl| shapes(dl, 6.0, 6.0));
+    // over a frosted backdrop
+    dl.backdrop(Rect::new(120.0, 0.0, 120.0, 60.0), Radii::uniform(14.0), filter([FilterOp::Blur(8.0)]), None);
+    shapes(&mut dl, 126.0, 6.0);
+    // in a layer with a blend mode
+    layer(&mut dl, Rect::new(240.0, 0.0, 120.0, 50.0), |l| l.blend = BlendMode::Screen, |dl| shapes(dl, 246.0, 6.0));
+    // under a round clip that cuts them
+    let clipped = dl.push_clip_radii(Rect::new(366.0, 10.0, 100.0, 30.0), &Radii::uniform(15.0));
+    shapes(&mut dl, 360.0, 6.0);
+    dl.pop_clip_radii(clipped);
+    // over a backdrop's glass, at a place off the pixel grid
+    dl.backdrop(Rect::new(10.3, 62.6, 200.0, 54.0), Radii::uniform(20.0), filter([FilterOp::Blur(20.0)]), None);
+    shapes(&mut dl, 20.3, 70.6);
+    for scale in [1.0f32, 1.25, 2.0] {
+        let (w, h) = ((480.0 * scale) as u32, (120.0 * scale) as u32);
+        let (_, got) = compare_on(&mut gpu, &format!("fx-round-in-layers-{scale}"), &dl, &fonts, w, h, scale, CLEAR, SHAPES);
+        for (x, y) in [(6.0f32, 6.0f32), (126.0, 6.0), (246.0, 6.0), (20.3, 70.6)] {
+            // how far a pixel is from the page (by its green, which the
+            // page and the circle have most apart)
+            let g = |p: u32| ((p >> 8) & 0xFF) as i32;
+            let (cx, cy, r) = ((x + 19.0) * scale, (y + 19.0) * scale, 19.0 * scale);
+            let (inside, outside) = (g(got.pixel(cx as u32, cy as u32)), g(got.pixel((cx - r - 3.0) as u32, cy as u32)));
+            let (lo, hi) = (inside.min(outside), inside.max(outside));
+            let (mut soft, mut fringe) = (0, Vec::new());
+            for py in (cy - r - 2.0) as u32..(cy + r + 2.0) as u32 {
+                for px in (cx - r - 2.0) as u32..(cx + r + 2.0) as u32 {
+                    let d = ((px as f32 + 0.5 - cx).powi(2) + (py as f32 + 0.5 - cy).powi(2)).sqrt();
+                    if (d - r).abs() > 1.5 {
+                        continue;
+                    }
+                    let v = g(got.pixel(px, py));
+                    soft += usize::from(v > lo + 8 && v < hi - 8);
+                    if v < lo - 8 || v > hi + 8 {
+                        fringe.push((px, py, v));
+                    }
+                }
+            }
+            // (a pixel wide ring has about as many pixels as the circle is long)
+            let around = std::f32::consts::TAU * r;
+            assert!(soft as f32 > around * 0.5, "scale {scale}: the circle at {x}, {y} has a hard rim: {soft} soft pixels of about {around}");
+            assert!(fringe.is_empty(), "scale {scale}: the circle at {x}, {y} has a fringe ({lo} to {hi}): {fringe:?}");
+        }
+    }
+}

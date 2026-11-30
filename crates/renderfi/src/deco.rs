@@ -377,9 +377,17 @@ pub(crate) fn paint(dl: &mut DisplayList, ps: &PaintStyle, d: &BoxDeco, args: &B
             let cut = under.filter(|_| clip != BgBox::Text && (area == r || area == padding_box(ps, &r))).unwrap_or(area);
             (area, cut, inner_radii(&radii, &r, &cut))
         };
-        let (_, color_box, color_radii) = cut(d.color_clip);
-        clipped_to(dl, d.color_clip, args, |dl| dl.styled_box(StyledBox { rect: color_box, radii: color_radii, fill: base, border: [BorderSide::NONE; 4] }));
-        for layer in d.layers.iter().rev() {
+        // An opaque layer that fills the box of the color hides the color
+        // and the layers under it: they are not drawn. Drawn, their soft
+        // edge showed around a round box as a light fringe (a white color
+        // under a gradient: each shape has its own coverage at the edge).
+        let hides = d.color_clip != BgBox::Text && op >= 1.0;
+        let top = d.layers.iter().position(|l| hides && l.clip == d.color_clip && l.hides_below());
+        if top.is_none() {
+            let (_, color_box, color_radii) = cut(d.color_clip);
+            clipped_to(dl, d.color_clip, args, |dl| dl.styled_box(StyledBox { rect: color_box, radii: color_radii, fill: base, border: [BorderSide::NONE; 4] }));
+        }
+        for layer in d.layers[..top.map_or(d.layers.len(), |i| i + 1)].iter().rev() {
             let (area, clip, clip_radii) = cut(layer.clip);
             let origin = bg_box(ps, args, layer.origin);
             clipped_to(dl, layer.clip, args, |dl| paint_layer(dl, layer, &area, (&clip, &clip_radii), &origin, args));

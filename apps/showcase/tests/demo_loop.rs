@@ -436,3 +436,77 @@ fn the_font_weight_grows_steadily_at_every_scale_on_vulkan() {
     }
 }
 
+/// Glass: the round play button in the frosted pane, drawn on Vulkan at
+/// several scales, also under the pointer. Its rim has no light fringe:
+/// along each ray from its middle, a pixel on the edge is not lighter
+/// than the button and the glass on both sides of it. (The white
+/// background color of the button showed through the soft edge of its
+/// gradient.) Vulkan and the CPU draw the same. Pictures, eight times
+/// larger: out/glass-play-*.png.
+#[test]
+fn the_glass_play_button_has_a_clean_round_edge() {
+    let Ok(mut gpu) = rf_vulkan::VulkanRenderer::new(&rf_vulkan::VulkanOptions::default()) else {
+        eprintln!("SKIPPED: no Vulkan device");
+        return;
+    };
+    let light = |p: u32| ((p >> 16) & 0xFF) + ((p >> 8) & 0xFF) + (p & 0xFF);
+    for scale in [1.0f32, 1.25, 1.5, 2.0] {
+        for hover in [false, true] {
+            let what = format!("scale {scale}{}", if hover { ", under the pointer" } else { "" });
+            let mut t = T::open("effects/glass");
+            let window = t.window();
+            let (w, h) = (1280.0f32, 720.0f32);
+            let (pw, ph) = ((w * scale) as u32, (h * scale) as u32);
+            t.send([pf::Event::Resized { window, width: w as u32, height: h as u32, scale }]);
+            t.turns(5);
+            let play = t.node(".play");
+            if hover {
+                let r = t.ui().screen_rect(play).unwrap();
+                t.send([pf::Event::PointerMoved { window, x: r.x + r.width / 2.0, y: r.y + r.height / 2.0 }]);
+                t.turns(20);
+            }
+            let r = t.ui().screen_rect(play).unwrap();
+            let (list, fonts) = t.ui().prepare_frame(w, h);
+            let v = gpu.render_to_surface(list, fonts, pw, ph, scale, 0xFF00_0000).expect("Vulkan renders");
+            let mut cpu = renderfi::Surface::new(pw, ph);
+            rf_render::FatmapRenderer::new(0).render(list, fonts, &mut cpu, scale, 0xFF00_0000);
+            let (cx, cy, radius) = ((r.x + r.width / 2.0) * scale, (r.y + r.height / 2.0) * scale, r.width / 2.0 * scale);
+            for (name, pic) in [("Vulkan", &v), ("CPU", &cpu)] {
+                for k in 0..72 {
+                    let a = k as f32 * std::f32::consts::TAU / 72.0;
+                    let at = |d: f32| pic.pixel((cx + a.cos() * d) as u32, (cy + a.sin() * d) as u32);
+                    let most = light(at(radius - 3.0)).max(light(at(radius + 3.0)));
+                    for d in [radius - 1.0, radius - 0.5, radius, radius + 0.5, radius + 1.0] {
+                        let p = at(d);
+                        assert!(light(p) <= most + 24, "{what}, {name}: a light pixel {p:08x} on the rim at {} degrees (around it {most})", k * 5);
+                    }
+                }
+            }
+            // the same edge on both
+            let (x0, y0, x1, y1) = ((cx - radius - 4.0) as u32, (cy - radius - 4.0) as u32, (cx + radius + 4.0) as u32, (cy + radius + 4.0) as u32);
+            let mut worst = 0;
+            for y in y0..y1 {
+                for x in x0..x1 {
+                    let (a, b) = (v.pixel(x, y), cpu.pixel(x, y));
+                    worst = worst.max((0..3).map(|k| ((a >> (k * 8)) & 0xFF).abs_diff((b >> (k * 8)) & 0xFF)).max().unwrap());
+                }
+            }
+            assert!(worst <= 40, "{what}: Vulkan and the CPU differ by {worst} at the button");
+            if !hover {
+                // 8 times larger, for the eye
+                let (cw, ch) = (x1 - x0, y1 - y0);
+                for (name, src) in [("vulkan", &v), ("cpu", &cpu)] {
+                    let mut big = renderfi::Surface::new(cw * 8, ch * 8);
+                    let (px, nw) = big.pixels_mut();
+                    for y in 0..ch * 8 {
+                        for x in 0..cw * 8 {
+                            px[(y * nw + x) as usize] = src.pixel(x0 + x / 8, y0 + y / 8);
+                        }
+                    }
+                    std::fs::create_dir_all("../../out").ok();
+                    let _ = big.save(std::path::Path::new(&format!("../../out/glass-play-{name}-{scale}.png")));
+                }
+            }
+        }
+    }
+}
