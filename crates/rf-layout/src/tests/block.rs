@@ -335,11 +335,12 @@ fn an_inline_level_box_in_a_block_is_fit_content() {
     let centered = t.leaf(Style { inline_level: true, margin: auto, ..sized(100.0, 5.0) });
     let root = t.node(blk(), &[a, b, pct, centered]);
     t.run(root, Definite(300.0), MaxContent);
+    // (side by side in lines: the 150 wide one does not fit after 160)
     assert_rect(&t, a, 0.0, 0.0, 80.0, 10.0);
     assert_rect(&t, w, 16.0, 0.0, 48.0, 10.0);
-    assert_rect(&t, b, 0.0, 10.0, 80.0, 10.0);
-    assert_rect(&t, pct, 0.0, 20.0, 150.0, 5.0);
-    assert_rect(&t, centered, 0.0, 25.0, 100.0, 5.0);
+    assert_rect(&t, b, 80.0, 0.0, 80.0, 10.0);
+    assert_rect(&t, pct, 0.0, 10.0, 150.0, 5.0);
+    assert_rect(&t, centered, 150.0, 10.0, 100.0, 5.0);
 
     // in a flex column it stretches as an item
     let mut t = Tree::default();
@@ -348,4 +349,44 @@ fn an_inline_level_box_in_a_block_is_fit_content() {
     let root = t.node(Style { size: Size { width: Px(300.0), height: Auto }, ..col() }, &[a]);
     t.run(root, MaxContent, MaxContent);
     assert_rect(&t, a, 0.0, 0.0, 300.0, 10.0);
+}
+
+#[test]
+fn inline_level_siblings_share_lines() {
+    // Three 50 x 50 inline boxes in a 120 wide block: two on the first
+    // line, the third on the next (CSS line boxes; WPT inline-flex.html).
+    // A block after them starts under the lines; the margins of the boxes
+    // do not collapse. With rtl the lines start at the right. A box of a
+    // different height sits on the same baseline (an empty box: its
+    // bottom edge).
+    let ib = |w: f32, h: f32| Style { inline_level: true, ..sized(w, h) };
+    let mut t = Tree::default();
+    let a = t.leaf(ib(50.0, 50.0));
+    let b = t.leaf(Style { margin: margin(5.0, 0.0, 5.0, 0.0), ..ib(50.0, 20.0) });
+    let c = t.leaf(ib(50.0, 50.0));
+    let after = t.leaf(height(10.0));
+    let root = t.node(blk(), &[a, b, c, after]);
+    t.run(root, Definite(120.0), MaxContent);
+    assert_rect(&t, a, 0.0, 0.0, 50.0, 50.0);
+    // (bottom margin edge on the baseline at 50)
+    assert_rect(&t, b, 50.0, 25.0, 50.0, 20.0);
+    assert_rect(&t, c, 0.0, 50.0, 50.0, 50.0);
+    assert_rect(&t, after, 0.0, 100.0, 120.0, 10.0);
+
+    let mut t = Tree::default();
+    let a = t.leaf(ib(50.0, 50.0));
+    let b = t.leaf(ib(50.0, 50.0));
+    let root = t.node(Style { rtl: true, ..blk() }, &[a, b]);
+    t.run(root, Definite(120.0), MaxContent);
+    assert_rect(&t, a, 70.0, 0.0, 50.0, 50.0);
+    assert_rect(&t, b, 20.0, 0.0, 50.0, 50.0);
+
+    // the max-content width of the block: side by side
+    let mut t = Tree::default();
+    let a = t.leaf(ib(50.0, 50.0));
+    let b = t.leaf(ib(30.0, 50.0));
+    let inner = t.node(blk(), &[a, b]);
+    let root = t.node(Style { align_items: AlignItems::FlexStart, ..s() }, &[inner]);
+    t.run(root, Definite(400.0), MaxContent);
+    assert_rect(&t, inner, 0.0, 0.0, 80.0, 50.0);
 }

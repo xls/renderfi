@@ -71,9 +71,30 @@ impl<'t, T: LayoutTree> Ctx<'t, T> {
         let mut ext = Extent::new(bx);
         // the baseline of the first child, when it is wanted
         let mut baseline = None;
-        for (i, &c) in kids.iter().enumerate() {
+        let mut i = 0;
+        while i < kids.len() {
+            let c = kids[i];
             let first = inp.baseline && i == 0;
             let cs = self.tree.st(c);
+            if cs.inline_level {
+                // a run of inline-level boxes: lines (CSS: they sit in line
+                // boxes, side by side); no margin collapses through them
+                let end = kids[i..].iter().position(|&k| !self.tree.st(k).inline_level).map_or(kids.len(), |e| i + e);
+                let cy = if open { y } else { y + pending.value() };
+                if open {
+                    escaped_top = pending;
+                    open = false;
+                }
+                let (h, b) = self.inline_run(&kids[i..end], cb, inner_w, bx.left(), cy, style.rtl, inp.mode, &mut ext);
+                if first {
+                    baseline = Some(cy + b);
+                }
+                y = cy + h;
+                pending = Collapse::ZERO;
+                i = end;
+                continue;
+            }
+            i += 1;
             let (m, w, extra_l, extra_r) = self.block_slot(c, cs, cb, style.rtl);
             let out = self.compute(
                 c,
@@ -170,14 +191,72 @@ impl<'t, T: LayoutTree> Ctx<'t, T> {
         (m, w, extra_l, extra_r)
     }
 
+    /// Lay out a run of inline-level children (`Style::inline_level`) in
+    /// lines `inner_w` wide from `y`: each as wide as its content, side by
+    /// side from the start (the right with `rtl`), a new line when the next
+    /// does not fit. In a line the boxes sit on one baseline (an empty box:
+    /// its bottom margin edge). Returns the height of the lines and the
+    /// first baseline from `y`.
+    #[allow(clippy::too_many_arguments)]
+    fn inline_run(&mut self, run: &[T::NodeId], cb: Size<Option<f32>>, inner_w: f32, left: f32, y: f32, rtl: bool, mode: Mode, ext: &mut Extent) -> (f32, f32) {
+        // (node, output, margins, x of the margin box, baseline from the margin box top)
+        let mut line: Vec<(T::NodeId, Output, Margins, f32, f32)> = Vec::with_capacity(run.len());
+        let (mut top, mut x, mut first) = (0.0f32, 0.0f32, None);
+        let mut flush = |ctx: &mut Self, line: &mut Vec<(T::NodeId, Output, Margins, f32, f32)>, top: &mut f32, first: &mut Option<f32>| {
+            let base = line.iter().map(|e| e.4).fold(0.0f32, f32::max);
+            let h = line.iter().map(|e| base - e.4 + e.1.size.height + e.2.v.top + e.2.v.bottom).fold(0.0f32, f32::max);
+            first.get_or_insert(*top + base);
+            if mode == Mode::Layout {
+                for &(c, out, ref m, lx, b) in line.iter() {
+                    let w = out.size.width + m.v.left + m.v.right;
+                    let cx = if rtl { left + inner_w - lx - w } else { left + lx };
+                    ctx.place(c, cx + m.v.left, y + *top + base - b + m.v.top, out, (m.v.right, m.v.bottom), ext);
+                }
+            }
+            line.clear();
+            *top += h;
+        };
+        for &c in run {
+            let cs = self.tree.st(c);
+            let (m, w, _, _) = self.block_slot(c, cs, cb, rtl);
+            let out = self.compute(
+                c,
+                Inputs { baseline: true, mode, ..Inputs::measure(Size { width: Some(w), height: None }, cb, Size { width: Definite(w), height: MaxContent }) },
+            );
+            let outer = w + m.v.left + m.v.right;
+            if x > 0.0 && x + outer > inner_w + EPS {
+                flush(self, &mut line, &mut top, &mut first);
+                x = 0.0;
+            }
+            // (no baseline inside, which the layout gives as the bottom of
+            // the box: the bottom margin edge)
+            let b = if out.baseline > 0.0 && out.baseline < out.size.height - EPS { m.v.top + out.baseline } else { m.v.top + out.size.height + m.v.bottom };
+            line.push((c, out, m, x, b));
+            x += outer;
+        }
+        if !line.is_empty() {
+            flush(self, &mut line, &mut top, &mut first);
+        }
+        (top, first.unwrap_or(0.0))
+    }
+
     /// Min- or max-content width of a block's content: the widest child
-    /// margin box.
+    /// margin box (a run of inline-level boxes: side by side for the
+    /// max-content width).
     pub(super) fn block_intrinsic(&mut self, kids: &[T::NodeId], mode: AvailableSpace) -> f32 {
-        let mut w: f32 = 0.0;
+        let (mut w, mut run): (f32, f32) = (0.0, 0.0);
         for &c in kids {
-            let m = margins(self.tree.st(c), None).v;
+            let cs = self.tree.st(c);
+            let m = margins(cs, None).v;
             let out = self.compute(c, Inputs::measure(NONE, NONE, Size { width: mode, height: MaxContent }));
-            w = w.max(out.size.width + m.left + m.right);
+            let outer = out.size.width + m.left + m.right;
+            if cs.inline_level && mode == MaxContent {
+                run += outer;
+                w = w.max(run);
+            } else {
+                run = 0.0;
+                w = w.max(outer);
+            }
         }
         w
     }

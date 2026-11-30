@@ -121,7 +121,6 @@ css-flexbox/align-items-baseline-vert-lr-column-horz-flexbox-item.html	1/2	basel
 css-flexbox/align-items-baseline-vert-lr-column-horz-grid-item.html	1/2	baseline alignment in flex (first/last baseline, vertical writing modes)	#2: div offset-y 11, expected 21
 css-flexbox/align-items-baseline-vert-rl-column-horz-flexbox-item.html	1/2	baseline alignment in flex (first/last baseline, vertical writing modes)	#2: div offset-y 11, expected 21
 css-flexbox/align-items-baseline-vert-rl-column-horz-grid-item.html	1/2	baseline alignment in flex (first/last baseline, vertical writing modes)	#2: div offset-y 11, expected 21
-css-flexbox/align-self-014.html	1/1	fit-content width of a centered flex item with inline-blocks inside	#1: div.content offset-x 200, expected 0
 css-flexbox/alignment/flex-align-baseline-001.html	5/6	baseline alignment in flex (first/last baseline, vertical writing modes)	#1: div offset-x 0, expected 120
 css-flexbox/alignment/flex-align-baseline-002.html	5/6	baseline alignment in flex (first/last baseline, vertical writing modes)	#1: div offset-x 0, expected 120
 css-flexbox/alignment/flex-align-baseline-003.html	5/6	baseline alignment in flex (first/last baseline, vertical writing modes)	#1: div offset-x 0, expected 120
@@ -147,7 +146,6 @@ css-flexbox/fieldset-as-container-justify-center.tentative.html	1/1	a fieldset a
 css-flexbox/flex-aspect-ratio-img-column-011.html	3/10	aspect-ratio and the size of a replaced element (img)	#1: img width 100, expected 5
 css-flexbox/flex-aspect-ratio-img-row-005.html	2/4	aspect-ratio and the size of a replaced element (img)	#3: img client-width 200, expected 100
 css-flexbox/flex-base-size-ignores-min-max-width-003.html	5/5	flex base size of an <input> item	#1: input width 76.14, expected 100
-css-flexbox/flex-basis-009.html	1/1	flex-basis with a vertical writing mode inside	#1: div height 195, expected 225
 css-flexbox/flex-basis-014.html	1/9	flex-basis of a flex item whose child has aspect-ratio and height: 100%	#3: div.item width 0, expected 100
 css-flexbox/flex-container-max-content-002.tentative.html	1/24	min-content and max-content of a flex box with min-width items	#23: div.flex.min height 80, expected 45
 css-flexbox/flex-container-min-content-002.tentative.html	1/24	min-content and max-content of a flex box with min-width items	#23: div.flex.min width 80, expected 45
@@ -156,7 +154,6 @@ css-flexbox/flex-minimum-size-single-axis-scroll-container.html	2/4	scroll conta
 css-flexbox/flex-one-sets-flex-basis-to-zero-px.html	10/18	flex: 1 (flex-basis 0px) in a column box without a height	#6: div.flex-half-one-zero-px height 7, expected 0
 css-flexbox/flexbox-justify-content-wmvert-002.html	2/4	justify-content in a vertical writing mode	#1: div.flexitem offset-x 50, expected 0
 css-flexbox/gap-018.html	1/1	a button with display: flex fills the width; a browser sizes it to fit	#1: button.button width 784, expected 100
-css-flexbox/inline-flex.html	1/1	inline-block and inline-flex boxes with no text between them are not on one line	#1: div offset-x 0, expected 50
 css-flexbox/intrinsic-size/col-wrap-baseline-001.html	3/4	baseline alignment in flex (first/last baseline, vertical writing modes)	#1: div.flex width 40, expected 60
 css-flexbox/justify-content-007.html	1/1	justify-content: center in a column box that wraps, with max-height	#1: div.flexitem offset-y 133.33, expected 50
 css-flexbox/percentage-heights-001.html	4/13	percentage heights and tops in flex items	#1: div height 50, expected 25

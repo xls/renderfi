@@ -936,3 +936,35 @@ fn the_dump_gives_an_svg_shape_its_fill_box_through_the_transforms() {
         assert!(dump.contains(line), "{line} in\n{dump}");
     }
 }
+
+/// inline-block and inline-flex divs with no text between them (WPT
+/// css-flexbox/inline-flex.html).
+const INLINE_RUN: &str = r#"<link rel="preset" href="html"><body style="margin: 0">
+  <style>#t > div { width: 50px; height: 50px }</style>
+  <div id="t" style="width: 120px"><div id="a" style="display: inline-block"></div><div id="b" style="display: inline-flex"><div style="flex: 1"></div></div><div id="c" style="display: inline-block"></div><div id="d"></div></div>
+</body>"#;
+
+/// They share lines, as in a browser: a and b side by side, c on the
+/// next line (120 px wide), the block d under the lines. Chromium (the
+/// WPT page, 800 px): 0, 50 and 100 on one line.
+#[test]
+fn inline_level_siblings_share_a_line() {
+    let ui = load(INLINE_RUN, 412.0, 900.0);
+    assert_eq!(rect(&ui, "a"), (0.0, 0.0, 50.0, 50.0));
+    assert_eq!(rect(&ui, "b"), (50.0, 0.0, 50.0, 50.0));
+    assert_eq!(rect(&ui, "c"), (0.0, 50.0, 50.0, 50.0));
+    assert_eq!(rect(&ui, "d").1, 100.0);
+}
+
+/// The displays and the width change: an update equals a full build.
+#[test]
+fn inline_level_siblings_update_like_a_full_build() {
+    let steps: Vec<Step> = vec![
+        Box::new(|ui| ui.set_style(ui.find("t").unwrap(), "width: 300px").unwrap()),
+        Box::new(|ui| ui.set_style(ui.find("b").unwrap(), "display: block").unwrap()),
+        Box::new(|ui| ui.set_style(ui.find("d").unwrap(), "display: inline-block").unwrap()),
+        Box::new(|ui| ui.set_style(ui.find("b").unwrap(), "display: inline-flex").unwrap()),
+        Box::new(|ui| ui.set_style(ui.find("t").unwrap(), "width: 60px").unwrap()),
+    ];
+    steps_like_full_builds(INLINE_RUN, 412.0, 900.0, &steps);
+}
