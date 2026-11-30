@@ -74,7 +74,7 @@ Values set on the node itself (inline style, attributes, code) beat all sheet ru
 | `:first-child`, `:last-child`, `:only-child` | `.row:last-child` | |
 | `:nth-child()`, `:nth-last-child()` | `.row:nth-child(odd)`, `:nth-child(3n+1)`, `:nth-child(-n+3)`, `:nth-child(2 of .on)` | a number, `odd`, `even` or `an+b`, counted from 1; `of S` counts only the siblings `S` matches |
 | `:first-of-type`, `:last-of-type`, `:only-of-type`, `:nth-of-type()`, `:nth-last-of-type()` | `text:first-of-type` | like the `child` forms, counting only siblings of the node's type |
-| `:empty` | `.list:empty` | no child nodes (text is a property of a node, so a `text` node is empty) |
+| `:empty` | `.list:empty` | no child nodes and no text of its own, as on the web: `<span>On now</span>` is not empty, `<span></span>` is. A text field is always empty (its text is its value) |
 | `:not()` | `.btn:not(.primary, :disabled)` | none of the selectors match |
 | `:is()`, `:where()` | `:is(.card, .panel) > text` | one of the selectors matches; `:where()` adds no specificity |
 | `:has()` | `.card:has(.error)`, `.row:has(> input:focus)`, `.title:has(+ .body)` | a node below matches (with `>`: a child; with `+` or `~`: a sibling after it). See [the cost of :has()](#what-selectors-cost) |
@@ -159,7 +159,7 @@ A new, moved or removed child restyles its own subtree and its parent. Rules tha
 
 - `:first-child`, `:last-child`: the children that became or stopped being first or last.
 - `:nth-child()` and the `-of-type` forms: all children.
-- `:empty`: the parent.
+- `:empty`: the parent, and a node whose own text came or went.
 - `:has()`: the nodes above.
 
 A node whose inherited values (`color`, `font-*`, variables) stay the same stops the restyle. Its children keep their styles.

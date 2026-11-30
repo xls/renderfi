@@ -1164,7 +1164,7 @@ fn compound_matches_in<E: Element>(c: &Compound, el: E, scope: Option<u32>) -> b
                 PseudoClass::FirstOfType => !has_type_sibling(el, true),
                 PseudoClass::LastOfType => !has_type_sibling(el, false),
                 PseudoClass::OnlyOfType => !has_type_sibling(el, true) && !has_type_sibling(el, false),
-                PseudoClass::Empty => el.first_child().is_none(),
+                PseudoClass::Empty => el.first_child().is_none() && !el.has_text(),
                 PseudoClass::Dir(rtl) => inherited_attr(el, "dir").is_some_and(|d| d.eq_ignore_ascii_case("rtl")) == *rtl,
                 PseudoClass::Lang(list) => inherited_attr(el, "lang").is_some_and(|l| list.iter().any(|w| l.as_bytes().get(..w.len()).is_some_and(|b| b.eq_ignore_ascii_case(w.as_bytes())) && (l.len() == w.len() || l.as_bytes()[w.len()] == b'-'))),
                 PseudoClass::AnyLink => el.attr("href").is_some_and(|h| !h.is_empty()),

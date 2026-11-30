@@ -3343,7 +3343,13 @@ fn selector_change(index: &StyleIndex, el: El, prop: Atom, old: &Value, now: Opt
             index.invalidation(el, Change::State(VALID | INVALID | USER_INVALID | USER_VALID), inv);
         }
         // :placeholder-shown reads the text of a field, :in-range its number
-        atoms::TEXT => index.invalidation(el, Change::State(rf_markup::state::PLACEHOLDER_SHOWN | rf_markup::state::IN_RANGE | rf_markup::state::OUT_OF_RANGE), inv),
+        atoms::TEXT | atoms::TEXT_KEY => {
+            index.invalidation(el, Change::State(rf_markup::state::PLACEHOLDER_SHOWN | rf_markup::state::IN_RANGE | rf_markup::state::OUT_OF_RANGE), inv);
+            // :empty: the text came or went
+            if index.reach().empty && text(Some(old)).is_empty() != text(now).is_empty() {
+                index.invalidation(el, Change::Text, inv);
+            }
+        }
         atoms::REQUIRED => index.invalidation(el, Change::State(rf_markup::state::REQUIRED | rf_markup::state::OPTIONAL), inv),
         atoms::INDETERMINATE => index.invalidation(el, Change::State(rf_markup::state::INDETERMINATE), inv),
         atoms::DEFAULT => index.invalidation(el, Change::State(rf_markup::state::DEFAULT), inv),
@@ -3661,6 +3667,14 @@ impl Element for El<'_> {
             return seen.first().map(|&c| El { id: c, ..*self });
         }
         self.node().children.iter().find(|&&c| !self.is_generated(c)).map(|&c| El { id: c, ..*self })
+    }
+    /// Text of its own (`<span>On now</span>` holds it in `text`) is
+    /// content: such an element is not `:empty`. A field's text is its
+    /// value, not content (an `<input>` is always empty).
+    fn has_text(&self) -> bool {
+        let n = self.node();
+        let own = n.get_set(atoms::TEXT).and_then(Value::as_str).is_some_and(|t| !t.is_empty()) || n.get_set(atoms::TEXT_KEY).and_then(Value::as_str).is_some_and(|t| !t.is_empty());
+        own && !self.ctx.registry().find(atoms::INPUT).is_some_and(|i| self.ctx.registry().is_a(n.ty, i))
     }
     fn host(&self) -> Option<Self> {
         let h = self.node().host;

@@ -1283,8 +1283,12 @@ impl Ui {
         // (a new sheet may be the first that uses :focus-within)
         self.sync_focus_within();
         // :placeholder-shown reads the text of a field
-        if self.style_index.as_ref().is_some_and(|i| i.reach().placeholder) {
+        // (and :empty: an element with text of its own is not empty)
+        if self.style_index.as_ref().is_some_and(|i| i.reach().placeholder || i.reach().empty) {
             props.push(atoms::TEXT);
+        }
+        if self.style_index.as_ref().is_some_and(|i| i.reach().empty) {
+            props.push(atoms::TEXT_KEY);
         }
         // the properties the state pseudo-classes read (`:read-only`,
         // `:required`, `:in-range`, `:modal`, ...)

@@ -575,3 +575,37 @@ fn a_span_gets_its_before_and_after_nodes() {
         assert_eq!(rect(&ui, "b").2, if on { b.2 } else { a.2 });
     }
 }
+
+const WHEN: &str = r#"<link rel="preset" href="html">
+<body style="margin: 0; padding: 10px; font: 700 12px sans-serif">
+  <style>
+    .when { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px; row-gap: 4px; width: 200px; white-space: nowrap }
+    .when > span:first-child { min-width: 0; white-space: normal }
+    .when > span:last-child { flex: none; margin-left: auto }
+    .when > span:empty { display: none }
+    .when > span:empty + span { margin-left: 0 }
+    .clock { display: inline-flex; align-items: center; gap: 4px }
+    .clock svg { width: 12px; height: 12px }
+  </style>
+  <span class="when"><span id="w1">On now</span><span id="w2"><span class="clock"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/></svg>2h 0m</span></span></span>
+</body>"#;
+
+/// A span with words of its own is not `:empty` (its text is a property,
+/// not a child node). Chromium: "On now" at the left (56.9 px), the clock
+/// at the right. When the text goes, the span is empty.
+#[test]
+fn a_span_with_words_is_not_empty() {
+    let mut ui = load(WHEN, 240.0, 100.0);
+    let (w1, w2) = (rect(&ui, "w1"), rect(&ui, "w2"));
+    assert!(w1.0 == 10.0 && w1.2 > 40.0 && w1.3 > 10.0, "{w1:?}");
+    assert_eq!(w2.0 + w2.2, 210.0, "{w2:?}");
+    let w1_node = ui.find("w1").unwrap();
+    for text in ["", "On now", ""] {
+        ui.set(w1_node, "text", text).unwrap();
+        ui.update(240.0, 100.0);
+        let full = full_of(WHEN, 240.0, 100.0, ">On now<", &format!(">{text}<"));
+        same_tree(&ui, &full, &format!("text = {text:?}"));
+        assert_eq!(rect(&ui, "w2").0, if text.is_empty() { 10.0 } else { w2.0 }, "{text:?} {}", ui.dump_tree());
+    }
+}
+
