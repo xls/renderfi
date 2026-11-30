@@ -95,11 +95,13 @@ relative colors, `color-mix()`), the math functions of CSS Values 4, the
 new units, the cascade keywords and counters. These are standard CSS that
 any page may use, so they stay in the core; the limits went up with them.
 
-About 0.04 MB more came on 2026-11-30 with the layout of the second CSS
-wave: `display: contents`, `flow-root` and `list-item` with markers,
-`subgrid`, column breaks, overflow per axis, `field-sizing`, inline boxes
-of spans, and anchor positioning. They are standard CSS too; the limits
-went up by 0.1 MB.
+About 0.15 MB more came on 2026-11-30 with the layout of the second CSS
+wave (hello from 5.10 MB to 5.25 MB as `size` measures it): `display:
+contents`, `flow-root` and `list-item` with markers, `subgrid`, column
+breaks, overflow per axis, `field-sizing`, inline boxes of spans, the
+paint order of positioned nodes, writing modes and the logical
+properties, and anchor positioning. They are standard CSS that any page
+may use, so they stay in the core; the limits went up with them.
 
 The headless platform has no GPU, so the builds without the CPU renderer
 draw no pixels there: their resident memory is without a frame buffer.

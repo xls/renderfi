@@ -491,8 +491,8 @@ The skills in [.claude/skills](.claude/skills) give the procedures:
 
   | part | done | partial | missing |
   |---|---|---|---|
-  | CSS | 80 | 22 | 29 |
-  | DOM and platform APIs | 33 | 21 | 5 |
+  | CSS | 101 | 19 | 17 |
+  | DOM and platform APIs | 34 | 22 | 4 |
   | library patterns (React and the like) | 25 | 7 | 1 |
   Missing are, for example: `@counter-style`, touch events with many
   fingers, and video.
