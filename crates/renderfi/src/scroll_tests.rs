@@ -1239,3 +1239,55 @@ fn sticky_bottom_and_right_stick_to_the_end_edge() {
         assert_eq!(ui.screen_rect(dock).unwrap().y, 690.0, "{clip}");
     }
 }
+
+/// With the HTML preset the tree dump prints a sticky node, and what is in
+/// it, where it sticks now, as getBoundingClientRect gives, with the scroll
+/// offsets left out as everywhere in the dump. Other nodes print as before;
+/// without the preset nothing changes.
+#[test]
+fn the_dump_of_a_page_has_sticky_nodes_where_they_stick() {
+    let page = r#"<html><body style="margin: 0">
+<div class="col" style="display: flex; flex-direction: column; min-height: 100%">
+  <div class="tall" style="height: 1000px"></div>
+  <div class="dock" style="position: sticky; bottom: 0; height: 62px; margin-top: auto; flex: none">buy</div>
+  <div class="list" style="height: 100px; overflow: auto">
+    <div class="head" style="position: sticky; top: 0; height: 20px"><span class="in">head</span></div>
+    <div class="rows" style="height: 500px"></div>
+  </div>
+</div>
+</body></html>"#;
+    let mut ui = Ui::with_threads(1);
+    ui.use_html_preset();
+    let root = ui.load_markup(page).unwrap_or_else(|e| panic!("{e:#?}"));
+    ui.set_root(root).unwrap();
+    ui.update(400.0, 752.0);
+    let line = |ui: &Ui, class: &str| ui.dump_tree().lines().find(|l| l.trim_start().starts_with(&format!("div .{class} "))).unwrap_or_else(|| panic!("no .{class}")).trim().to_string();
+    let rect = |line: &str| line[line.find('[').unwrap()..=line.find(']').unwrap()].to_string();
+    assert_eq!(rect(&line(&ui, "dock")), "[0 690 400x62]", "at the window's bottom edge, as in Chromium");
+    assert_eq!(rect(&line(&ui, "tall")), "[0 0 400x1000]", "the others as before");
+    let (head, rows) = (rect(&line(&ui, "head")), rect(&line(&ui, "rows")));
+    assert_eq!(head, "[0 1062 400x20]");
+    // the list scrolls 100: the head sticks at the top of its view
+    let list = ui.select(".list").unwrap()[0];
+    ui.set_scroll_offset(list, 0.0, 100.0);
+    ui.update(400.0, 752.0);
+    assert_eq!(rect(&line(&ui, "head")), "[0 1162 400x20]");
+    let inner = ui.dump_tree().lines().find(|l| l.contains("span .in")).unwrap().to_string();
+    assert!(inner.contains("[0 1162 "), "what is in it moves with it: {inner}");
+    assert_eq!(rect(&line(&ui, "rows")), rows, "the rows keep their place (no scroll offsets)");
+    // the page scrolls to its end: the dock is in its place in the flow
+    ui.set_scroll_offset(root, 0.0, 10_000.0);
+    ui.update(400.0, 752.0);
+    assert_eq!(rect(&line(&ui, "dock")), "[0 1000 400x62]");
+
+    // without the preset the dump keeps the place in the flow
+    let mut ui = Ui::with_threads(1);
+    let root = ui.add(None, "box", "flex-direction: column").unwrap();
+    ui.add(Some(root), "box", "height: 1000; flex-shrink: 0").unwrap();
+    let dock = ui.add(Some(root), "box", "position: sticky; bottom: 0; height: 62; flex-shrink: 0").unwrap();
+    ui.set(dock, "class", "dock").unwrap();
+    ui.set_root(root).unwrap();
+    ui.update(400.0, 752.0);
+    assert_eq!(ui.screen_rect(dock).unwrap().y, 690.0);
+    assert!(ui.dump_tree().contains("box .dock [0 1000 400x62]"));
+}
