@@ -1432,6 +1432,30 @@ impl<'t, T: LayoutTree> Ctx<'t, T> {
         self.tree.keeps_height_at_max_width(node).then_some(found)
     }
 
+    /// The fit-content (shrink-to-fit) width of `node`, a box with an auto
+    /// width that is not stretched (a flex item in a column that is not
+    /// stretched, a grid item that is not, a box with `position:
+    /// absolute`): min(max-content, max(min-content, room)), within its
+    /// min and max width. `measured` is its width measured in the `room`:
+    /// text that wraps there is only as wide as its longest line, but CSS
+    /// makes the box as wide as the room. `None`: `measured` is right (the
+    /// content fits in the room, or fills it).
+    fn fit_width(&mut self, node: T::NodeId, measured: f32, room: f32, height: Option<f32>, parent: Size<Option<f32>>, avail_h: AvailableSpace) -> Option<f32> {
+        const EPS: f32 = 0.01;
+        let style = self.tree.st(node);
+        if measured >= room - EPS || style.size.width != Dimension::Auto {
+            return None;
+        }
+        let inp = Inputs::measure(Size { width: None, height }, parent, Size { width: MaxContent, height: avail_h });
+        let max = self.compute(node, inp).size.width;
+        if max <= measured + EPS {
+            return None; // nothing wrapped
+        }
+        let s = self.frame(node, style, &Inputs { avail: Size { width: Definite(room), height: avail_h }, ..inp }).s;
+        let w = clamp(max.min(room), s.min.width, s.max.width);
+        (w > measured + EPS).then_some(w)
+    }
+
     /// The sizes of a node with `MinContent`, `MaxContent` or `FitContent`
     /// in its `size`, as known sizes of `inp`. Each is found by measuring
     /// the node as if that size were auto (the calls below come back here
@@ -1901,18 +1925,24 @@ impl<'t, T: LayoutTree> Ctx<'t, T> {
             it.hypo_c = match it.known_c {
                 Some(k) => k,
                 None => {
+                    let room = item_cross_avail(row, cross_avail, it.margin_c());
                     let out = self.compute(
                         it.node,
-                        Inputs {
-                            indefinite: main_indef,
-                            ..Inputs::measure(
-                                from_mc(row, Some(it.target), None),
-                                pct,
-                                from_mc(row, Definite(it.target), item_cross_avail(row, cross_avail, it.margin_c())),
-                            )
-                        },
+                        Inputs { indefinite: main_indef, ..Inputs::measure(from_mc(row, Some(it.target), None), pct, from_mc(row, Definite(it.target), room)) },
                     );
-                    clamp(cross(row, out.size), it.min_c, it.max_c).max(it.pb_c)
+                    let mut c = cross(row, out.size);
+                    // a column: the width of an item is fit-content (9.4), so
+                    // text that wraps makes it as wide as the room; a
+                    // stretched item only needs it for the width of the lines
+                    let stretched = it.align == AlignItems::Stretch && it.size_c.is_none() && !it.auto_cs && !it.auto_ce && inner_c_known.is_some() && !wrap;
+                    if !row
+                        && !stretched
+                        && let Definite(room) = room
+                        && let Some(w) = self.fit_width(it.node, c, room, Some(it.target), pct, Definite(it.target))
+                    {
+                        c = w;
+                    }
+                    clamp(c, it.min_c, it.max_c).max(it.pb_c)
                 }
             };
         }
@@ -2114,8 +2144,10 @@ impl<'t, T: LayoutTree> Ctx<'t, T> {
             // parent stays one word wide, as in CSS)
             if w.is_none() {
                 let min = self.compute(c, Inputs::measure(Size { width: None, height: h }, base, Size { width: MinContent, height: Definite(ah) })).size.width;
-                if min > out.size.width {
-                    out = self.compute(c, Inputs::measure(Size { width: Some(min), height: h }, base, Size { width: Definite(min), height: Definite(ah) }));
+                // (and as wide as the room when its text wraps there)
+                let fit = if min > out.size.width { Some(min) } else { self.fit_width(c, out.size.width, aw, h, base, Definite(ah)) };
+                if let Some(fit) = fit {
+                    out = self.compute(c, Inputs::measure(Size { width: Some(fit), height: h }, base, Size { width: Definite(fit), height: Definite(ah) }));
                 }
             }
             w = Some(w.unwrap_or(out.size.width));

@@ -2097,6 +2097,44 @@ fn standard_forms_of_renderfi_properties() {
     assert_eq!(rare.selection_background, 0xFF00_00FF);
 }
 
+/// Fit-content widths (CSS: min(max-content, max(min-content, room))):
+/// text that wraps makes its box as wide as the room, not as its longest
+/// line. The port's numbers (Chromium): the paragraph in a 340 px column
+/// with 20 px padding is 300 px; a title with `max-width: 272.84px` and
+/// `margin: 0 auto` is 272.84 px.
+#[test]
+fn wrapped_text_is_as_wide_as_the_room() {
+    let mut ui = Ui::with_threads(1);
+    let root = ui
+        .load_markup(
+            r##"<link rel="preset" href="html"><body style="margin: 0"><style>
+            .col { width: 340px; display: flex; flex-direction: column; align-items: center; padding: 0 20px; box-sizing: border-box }
+            .col p { margin: 0; font-size: 15px; line-height: 1.35; text-align: center }
+            .si-title { max-width: 272.84px; margin: 0 auto; font-size: 30px }
+            .abs { position: relative; width: 200px; height: 100px }
+            .abs p { position: absolute; left: 0; top: 0; margin: 0 }
+            </style>
+            <div class="col"><p id="p">Guess what's going to happen next on all your favourite shows.</p><p id="short">Short</p></div>
+            <div class="col"><div id="title" class="si-title">Pick your shows and play along</div></div>
+            <div class="abs"><p id="abs">Guess what's going to happen next on all your favourite shows.</p></div>
+            </body>"##,
+        )
+        .unwrap();
+    ui.set_root(root).unwrap();
+    ui.update(800.0, 600.0);
+    assert!(ui.take_warnings().is_empty());
+    let rect = |id: &str| ui.layout(ui.find(id).unwrap()).unwrap().rect;
+    let p = rect("p");
+    assert_eq!((p.x, p.width), (20.0, 300.0), "{p:?}");
+    assert!(p.height > 30.0, "it wraps: {p:?}");
+    let short = rect("short");
+    assert!(short.width < 100.0 && (short.x - (170.0 - short.width / 2.0)).abs() < 0.01, "{short:?}");
+    let title = rect("title");
+    assert!((title.width - 272.84).abs() < 0.01 && title.height > 40.0, "{title:?}");
+    let abs = rect("abs");
+    assert_eq!(abs.width, 200.0, "{abs:?}");
+}
+
 /// A name that the engine knows for another reason (an event like
 /// `pinch`, a keyword like `stretch`) is still an unknown property:
 /// it gives a warning, not silence.

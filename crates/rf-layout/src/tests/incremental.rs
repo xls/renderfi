@@ -69,7 +69,11 @@ impl LayoutTree for Tree {
         }
         // words of 3 characters, 7.3 px each (not whole numbers on purpose)
         let (maxc, minc) = (chars as f32 * 7.3, 3.0f32.min(chars as f32) * 7.3);
+        // (text that wraps is as wide as its longest line: whole words, so
+        // mostly a little narrower than the room)
+        let word = 3.0 * 7.3;
         let w = known.width.unwrap_or(match avail.width {
+            Definite(a) if a < maxc && chars.is_multiple_of(2) => ((a / word).floor() * word).clamp(minc, maxc),
             Definite(a) => a.clamp(minc, maxc),
             MinContent => minc,
             MaxContent => maxc,

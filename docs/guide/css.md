@@ -1273,6 +1273,7 @@ Cards whose title, text and buttons line up across a row, with subgrid rows:
 | `fit-content` | as wide as its content, but not wider than the room it has, and not narrower than `min-content` |
 
 For a `height` the three mean the same: the height of the content. A box with such a size is not stretched by `align-items: stretch` and does not fill a block parent.
+A box with an `auto` width that is not stretched gets the `fit-content` width too: a flex item in a column with `align-items: center` (or `flex-start`, `flex-end`, or `auto` side margins), a grid item with `justify-self` other than `stretch`, and a box with `position: absolute`. When its text wraps, the box is as wide as the room (within its `max-width`), not as its longest line, as in browsers.
 In `min-width` and `max-width` they bound the size the box gets otherwise: `max-width: min-content` keeps a wide box as narrow as its longest word, `min-width: max-content` keeps a narrow one on one line. The content is measured without the box's own `width`. The other bounds of the box still hold when it is measured.
 As a `flex-basis` they are the content size (`fit-content` counts as `max-content`).
 In `min-width`, `max-width`, `min-height` and `max-height` they are read but do nothing (they count as `auto`). `fit-content(length)` is not supported.
