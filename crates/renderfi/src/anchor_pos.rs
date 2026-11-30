@@ -469,8 +469,8 @@ impl FrameState {
 
     /// Is `node` inside a text node (a box in its lines)?
     fn in_text_node(&self, ctx: &Context, node: NodeId) -> bool {
-        let text = TextTypes::of(ctx, self.generated).text;
-        std::iter::successors(ctx.node(node).and_then(|n| n.parent), |&n| ctx.node(n).and_then(|n| n.parent)).any(|p| is_kind(ctx, p, text))
+        let types = TextTypes::of(ctx, self.generated);
+        std::iter::successors(ctx.node(node).and_then(|n| n.parent), |&n| ctx.node(n).and_then(|n| n.parent)).any(|p| text_leaf(ctx, p, types, &self.layouts))
     }
 
     /// Is `c` an anchor that `node` may use (CSS: an acceptable anchor
@@ -859,7 +859,7 @@ impl FrameState {
             todo.sort_unstable();
             todo.dedup();
             for k in 0..todo.len() {
-                if let Some(p) = ctx.node(todo[k]).and_then(|n| n.parent).filter(|&p| is_kind(ctx, p, types.text))
+                if let Some(p) = ctx.node(todo[k]).and_then(|n| n.parent).filter(|&p| text_leaf(ctx, p, types, &self.layouts))
                     && rebuild.insert(p)
                 {
                     todo.push(p);

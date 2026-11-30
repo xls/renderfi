@@ -106,6 +106,11 @@ pub struct Stroke {
     pub dash_offset: f32,
     /// stroke-opacity (separate from the paint alpha).
     pub opacity: f32,
+    /// `vector-effect: non-scaling-stroke`: `width`, `dash` and
+    /// `dash_offset` are in units of the SVG viewport, and the scale the
+    /// picture is drawn at does not change them either: the line has the
+    /// same width in px at any size.
+    pub non_scaling: bool,
 }
 
 /// One drawable shape. Draw `fill` first, then `stroke` (the other way

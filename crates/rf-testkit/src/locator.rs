@@ -23,12 +23,15 @@ pub fn role(role: &str) -> Locator {
     Locator::new(Query::Role(role.into()))
 }
 
-/// Text nodes whose shown text (translated, trimmed) is exactly `text`.
+/// Text nodes whose text (translated, trimmed) is exactly `text`: the text
+/// as it is shown, or as it is written before `text-transform` (like
+/// Playwright's `getByText`, which reads the DOM text). So `text("Sign up")`
+/// and `text("SIGN UP")` both find a node with `text-transform: uppercase`.
 pub fn text(text: &str) -> Locator {
     Locator::new(Query::Text(Match::Exact(text.into())))
 }
 
-/// Text nodes whose shown text contains `text`.
+/// Text nodes whose text contains `text`: as shown, or as written (see [`text`]).
 pub fn text_contains(text: &str) -> Locator {
     Locator::new(Query::Text(Match::Contains(text.into())))
 }
@@ -315,7 +318,7 @@ impl<'a> Scene<'a> {
                 tree_order(ui)
                     .into_iter()
                     .filter(|&n| is_text(n) && !ctx.node(n).and_then(|x| x.parent).is_some_and(is_text))
-                    .filter(|&n| m.test(&ui.text_content(n)))
+                    .filter(|&n| m.test(&ui.text_content(n)) || m.test(&ui.written_text_content(n)))
                     .map(|n| self.found(n))
                     .collect()
             }

@@ -127,6 +127,11 @@ const BLOCKS: &[&str] = &[
 const TEXTS: &[&str] = &["p", "h1", "h2", "h3", "h4", "h5", "h6", "pre", "caption", "figcaption", "title", "a", "label"];
 /// The nodes that sit in a line of text when they are inside text.
 const INLINE_TEXTS: &[&str] = &["a", "label", "button"];
+/// The type of the text node made for loose text and inline elements in
+/// a box (an anonymous box of CSS).
+pub(crate) const ANONYMOUS: &str = "anonymous-text";
+/// The type of a piece of loose text in an anonymous text.
+pub(crate) const ANONYMOUS_SPAN: &str = "anonymous-span";
 /// Rich text spans (`span`, `b`, `i` and `code` are built in).
 const SPANS: &[&str] = &["strong", "em", "u", "s", "small", "mark", "sub", "sup", "br", "abbr", "cite", "dfn", "var", "kbd", "samp", "del", "ins", "q", "time", "wbr"];
 
@@ -254,6 +259,8 @@ impl Ui {
         for &name in SPANS {
             add(self, name, "span", "HTML preset: rich text.", &[], Vec::new());
         }
+        add(self, ANONYMOUS_SPAN, "span", "HTML preset: a piece of loose text in an anonymous-text. Selectors do not match it.", &[], Vec::new());
+        add(self, ANONYMOUS, "text", "HTML preset: the text node made for loose text and inline elements in a box (an anonymous box of CSS). In a flex or grid container it has no box: its pieces are the items.", &[], Vec::new());
         // (as on the web: `object-fit: fill` is the initial value)
         add(self, "img", "image", "HTML preset: an image. Its picture fills the box (object-fit: fill), as on the web.", &[("fit", Value::from("fill"))], vec![text("alt").with_doc("Text for when the image cannot be seen.")]);
         // forms, media, details, dialog (html_elements.rs)
@@ -334,16 +341,29 @@ impl Ui {
     }
 
     /// Build the children of block container `i` (an HTML block) into
-    /// `node`. Blocks become children. A run of text and inline elements
-    /// with text in it becomes one text node, so it flows in lines. In a
-    /// run without text every element is a child of its own (a flex or
-    /// grid item, or a block), a span with words in a text node of its own
-    /// (a span with only boxes in it is a box).
+    /// `node` (see [`Ui::html_nodes`]).
     pub(crate) fn html_children(&mut self, doc: &Arc<Document>, i: usize, node: NodeId, errors: &mut Vec<Diagnostic>, created: &mut Vec<NodeId>) {
-        let kids = &doc.nodes[i].children;
         // a button is a flex row: each box in it (an icon, say) is an item
         // of its own, and only text and spans flow together
         let flex = self.html.as_ref().is_some_and(|h| h.button.is_some() && self.ctx.node(node).map(|n| n.ty) == h.button);
+        let kids = doc.nodes[i].children.clone();
+        for child in self.html_nodes(doc, &kids, flex, errors, created) {
+            let _ = self.ctx.append_child(node, child);
+        }
+    }
+
+    /// Build the markup nodes `kids` (the content of a block, or of a
+    /// `<show>` or a row of a `<repeat>`, which have no box). Blocks are
+    /// nodes of their own. A run of text and inline elements with text in
+    /// it becomes one anonymous text node, so it flows in lines. In a run
+    /// without text every element is a node of its own (a flex or grid
+    /// item, or a block), a span with words in an anonymous text of its
+    /// own (a span with only boxes in it is a node of its own). In a
+    /// flex or grid container the anonymous text has no box: its pieces
+    /// are items (frame.rs, CSS blockification). `flex`: the inline boxes
+    /// (links, images, fields) are items of their own too (a button).
+    pub(crate) fn html_nodes(&mut self, doc: &Arc<Document>, kids: &[usize], flex: bool, errors: &mut Vec<Diagnostic>, created: &mut Vec<NodeId>) -> Vec<NodeId> {
+        let mut out = Vec::new();
         let inline = |ui: &Ui, c: usize| match &doc.nodes[c].kind {
             NodeKind::Text(_) => true,
             NodeKind::Element { tag, .. } => ui.type_of(tag).is_some_and(|t| ui.is_span_type(t) || (!flex && ui.html.as_ref().is_some_and(|h| h.inline.contains(&t)))),
@@ -352,9 +372,7 @@ impl Ui {
         let mut k = 0;
         while k < kids.len() {
             if !inline(self, kids[k]) {
-                if let Some(child) = self.build_element(doc, kids[k], errors, created) {
-                    let _ = self.ctx.append_child(node, child);
-                }
+                out.extend(self.build_element(doc, kids[k], errors, created));
                 k += 1;
                 continue;
             }
@@ -370,7 +388,7 @@ impl Ui {
             }
             let has_text = run.iter().any(|&c| matches!(doc.nodes[c].kind, NodeKind::Text(_)) && !blank(c));
             if has_text {
-                self.html_line(doc, run, node, errors, created);
+                out.extend(self.html_line(doc, run, errors, created));
             } else {
                 for &c in run.iter().filter(|&&c| !blank(c)) {
                     let NodeKind::Element { tag, .. } = &doc.nodes[c].kind else { continue };
@@ -378,29 +396,28 @@ impl Ui {
                     // `position: absolute` one then places against its
                     // parent, as on the web, and adds nothing to a line)
                     if self.type_of(tag).is_some_and(|t| self.is_span_type(t)) && has_words(doc, c) {
-                        self.html_line(doc, &[c], node, errors, created);
-                    } else if let Some(child) = self.build_element(doc, c, errors, created) {
-                        let _ = self.ctx.append_child(node, child);
+                        out.extend(self.html_line(doc, &[c], errors, created));
+                    } else {
+                        out.extend(self.build_element(doc, c, errors, created));
                     }
                 }
             }
         }
+        out
     }
 
-    /// One text node under `node` for the markup nodes `run` (text and
-    /// inline elements).
-    fn html_line(&mut self, doc: &Arc<Document>, run: &[usize], node: NodeId, errors: &mut Vec<Diagnostic>, created: &mut Vec<NodeId>) {
+    /// One text node for the markup nodes `run` (text and inline
+    /// elements): a plain text node for text alone, else an anonymous
+    /// text with the run as its pieces.
+    fn html_line(&mut self, doc: &Arc<Document>, run: &[usize], errors: &mut Vec<Diagnostic>, created: &mut Vec<NodeId>) -> Option<NodeId> {
         // only text: a plain text node, as without the preset
         if let [c] = run
             && let NodeKind::Text(t) = &doc.nodes[*c].kind
         {
-            if let Some(child) = self.html_text(atoms::TEXT, t, doc, *c, errors, created) {
-                let _ = self.ctx.append_child(node, child);
-            }
-            return;
+            return self.html_text(atoms::TEXT, t, doc, *c, errors, created);
         }
-        let Some(line) = self.html_text(atoms::TEXT, "", doc, run[0], errors, created) else { return };
-        let _ = self.ctx.append_child(node, line);
+        let anonymous = self.ctx.intern(ANONYMOUS);
+        let line = self.html_text(anonymous, "", doc, run[0], errors, created)?;
         let last = run.len() - 1;
         for (n, &c) in run.iter().enumerate() {
             let mut pieces = Vec::new();
@@ -408,7 +425,8 @@ impl Ui {
                 NodeKind::Text(t) => {
                     let t = if n == 0 { t.trim_start() } else { t };
                     let t = if n == last { t.trim_end() } else { t };
-                    pieces.extend(self.html_text(atoms::SPAN, t, doc, c, errors, created));
+                    let piece = self.ctx.intern(ANONYMOUS_SPAN);
+                    pieces.extend(self.html_text(piece, t, doc, c, errors, created));
                 }
                 NodeKind::Element { .. } => pieces.extend(self.build_element(doc, c, errors, created)),
             }
@@ -416,6 +434,7 @@ impl Ui {
                 let _ = self.ctx.append_child(line, p);
             }
         }
+        Some(line)
     }
 
     fn html_text(&mut self, ty: Atom, text: &str, doc: &Arc<Document>, i: usize, errors: &mut Vec<Diagnostic>, created: &mut Vec<NodeId>) -> Option<NodeId> {

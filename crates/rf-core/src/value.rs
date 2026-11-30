@@ -278,6 +278,16 @@ pub use crate::color::named_colors;
 /// 0xAARRGGBB in sRGB. (`currentColor` is not a color by itself: see
 /// [`crate::types::coerce`]. Inside a function it and `light-dark()` read
 /// [`crate::color::with_context`].)
+/// [`parse_color`], and `currentColor` (any case): the text color of
+/// [`crate::color::with_context`]. For the color values that are text
+/// (a side of a border, a shadow), not a keyword of the property's kind.
+pub fn parse_color_or_current(s: &str) -> Option<u32> {
+    if s.trim().eq_ignore_ascii_case("currentcolor") {
+        return Some(crate::color::current());
+    }
+    parse_color(s)
+}
+
 pub fn parse_color(s: &str) -> Option<u32> {
     let s = s.trim();
     // (`color-mix()` holds colors: one call per level)

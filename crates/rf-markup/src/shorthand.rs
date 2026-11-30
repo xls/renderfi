@@ -419,13 +419,13 @@ fn line_style(t: &str) -> Option<&'static str> {
 
 /// `width style color` in any order, each at most once. What is left out
 /// has its CSS start value: a width of 3 (`medium`) and the style `none`.
-/// The color is `None` when left out.
-fn line<'a>(t: &[&'a str]) -> Option<(&'a str, &'static str, Option<&'a str>)> {
+/// The color is `None` when left out. `auto` is a style of an outline only.
+fn line<'a>(t: &[&'a str], outline: bool) -> Option<(&'a str, &'static str, Option<&'a str>)> {
     let (mut width, mut style, mut color) = (None, None, None);
     for tok in t {
         let slot_taken = if let Some(w) = line_width(tok) {
             width.replace(w).is_some()
-        } else if let Some(s) = line_style(tok) {
+        } else if let Some(s) = line_style(tok).or((outline && tok.eq_ignore_ascii_case("auto")).then_some("auto")) {
             style.replace(s).is_some()
         } else {
             color.replace(*tok).is_some()
@@ -666,6 +666,20 @@ fn longhands(name: &str) -> Option<Vec<String>> {
     })
 }
 
+/// The longhands of shorthand `name`, a shorthand among them taken apart
+/// too (`border`: the widths, styles and colors of the four sides). Empty
+/// for a name that is no shorthand. (For `transition: background 1s`.)
+pub fn all_longhands(name: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    for n in longhands(name).unwrap_or_default() {
+        match longhands(&n) {
+            Some(_) if n != name => out.extend(all_longhands(&n)),
+            _ => out.push(n),
+        }
+    }
+    out
+}
+
 /// One name for another (the logical names of one side).
 fn alias(name: &str) -> Option<&'static str> {
     Some(match name {
@@ -850,16 +864,16 @@ fn split(name: &str, value: &str, names: &[String], out: &mut dyn FnMut(&str, St
                 out(&names[i], if *a == d { a.to_string() } else { format!("{a} {d}") });
             }
         }
-        // a width, a style and a color; a border keeps its color when
-        // none is given, an outline then has the text color
+        // a width, a style and a color; a border without a color has
+        // the text color (`currentcolor`), an outline too (transparent)
         "border" | "border-top" | "border-right" | "border-bottom" | "border-left" | "border-block-start" | "border-block-end" | "border-inline-start" | "border-inline-end" | "outline" => {
-            let (width, style, color) = line(&t)?;
+            let (width, style, color) = line(&t, name == "outline")?;
             set(0, width);
             set(1, style);
             match color {
                 Some(c) => set(2, c),
                 None if name == "outline" => set(2, "transparent"),
-                None => {}
+                None => set(2, "currentcolor"),
             }
         }
         "border-image" | "mask-border" => {
@@ -881,13 +895,11 @@ fn split(name: &str, value: &str, names: &[String], out: &mut dyn FnMut(&str, St
         }
         // both sides of an axis: a width, a style and a color
         "border-block" | "border-inline" => {
-            let (width, style, color) = line(&t)?;
+            let (width, style, color) = line(&t, false)?;
             for at in [0, 3] {
                 set(at, width);
                 set(at + 1, style);
-                if let Some(c) = color {
-                    set(at + 2, c);
-                }
+                set(at + 2, color.unwrap_or("currentcolor"));
             }
         }
         // one or two values: start, end
@@ -1454,7 +1466,7 @@ mod tests {
     #[test]
     fn logical_borders() {
         assert_eq!(ex("border-block", "1px solid red"), "border-block-start-width: 1px; border-block-start-style: solid; border-block-start-color: red; border-block-end-width: 1px; border-block-end-style: solid; border-block-end-color: red");
-        assert_eq!(ex("border-inline-start", "2px dashed"), "border-inline-start-width: 2px; border-inline-start-style: dashed");
+        assert_eq!(ex("border-inline-start", "2px dashed"), "border-inline-start-width: 2px; border-inline-start-style: dashed; border-inline-start-color: currentcolor");
         assert_eq!(ex("border-inline-end", "thin solid #fff"), "border-inline-end-width: 1; border-inline-end-style: solid; border-inline-end-color: #fff");
         assert_eq!(ex("border-block-width", "1px 3px"), "border-block-start-width: 1px; border-block-end-width: 3px");
         assert_eq!(ex("border-inline-color", "red"), "border-inline-start-color: red; border-inline-end-color: red");
@@ -1724,13 +1736,20 @@ mod tests {
     #[test]
     fn border_and_outline() {
         assert_eq!(ex("border", "1px solid #ff0000"), "border-width: 1px; border-style: solid; border-color: #ff0000");
-        // any order; what is left out has the CSS start value, but the color stays
+        // any order; what is left out has the CSS start value (the color: currentcolor)
         assert_eq!(ex("border", "rgba(0, 0, 0, 0.5) dashed"), "border-width: 3; border-style: dashed; border-color: rgba(0, 0, 0, 0.5)");
-        assert_eq!(ex("border", "none"), "border-width: 3; border-style: none");
-        assert_eq!(ex("border", "thin dotted"), "border-width: 1; border-style: dotted");
+        assert_eq!(ex("border", "none"), "border-width: 3; border-style: none; border-color: currentcolor");
+        assert_eq!(ex("border", "thin dotted"), "border-width: 1; border-style: dotted; border-color: currentcolor");
         assert_eq!(ex("border", "1px 2px solid"), "invalid");
         assert_eq!(ex("border-bottom", "2px dotted blue"), "border-bottom-width: 2px; border-bottom-style: dotted; border-bottom-color: blue");
         assert_eq!(ex("outline", "2px solid"), "outline-width: 2px; outline-style: solid; outline-color: transparent");
+        // `none` is the style: no outline (the width is the start value)
+        assert_eq!(ex("outline", "none"), "outline-width: 3; outline-style: none; outline-color: transparent");
+        assert_eq!(ex("outline", "none 2px red"), "outline-width: 2px; outline-style: none; outline-color: red");
+        assert_eq!(ex("outline", "auto"), "outline-width: 3; outline-style: auto; outline-color: transparent");
+        assert_eq!(ex("outline", "0"), "outline-width: 0; outline-style: none; outline-color: transparent");
+        assert_eq!(ex("border-top", "none"), "border-top-width: 3; border-top-style: none; border-top-color: currentcolor");
+        assert_eq!(ex("column-rule", "none"), "column-rule-width: medium; column-rule-style: none; column-rule-color: currentcolor");
         assert_eq!(ex("border-top-width", "1px"), "no");
     }
 
@@ -1782,7 +1801,7 @@ mod tests {
         assert!(sides.iter().all(|d| d.value == first[0].value));
         assert_eq!(resolve_pending("border-left-width", "\u{1}border\u{1}2px solid red"), Some("2px".to_string()));
         assert_eq!(resolve_pending("border-color", "\u{1}border\u{1}2px solid red"), Some("red".to_string()));
-        assert_eq!(resolve_pending("border-color", "\u{1}border\u{1}2px solid"), None, "a border without a color sets none");
+        assert_eq!(resolve_pending("border-color", "\u{1}border\u{1}2px solid"), Some("currentcolor".to_string()), "a border without a color has the text color");
         assert_eq!(resolve_pending("border-top-right-radius", "\u{1}border-radius\u{1}4px 8px"), Some("8px".to_string()));
     }
 

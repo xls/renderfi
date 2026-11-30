@@ -2800,12 +2800,15 @@ struct TextTypes {
     svg: Option<TypeId>,
     /// `pseudo-before`, when a sheet has `::before` rules.
     before: Option<TypeId>,
+    /// `anonymous-text`: the text node the HTML preset makes for loose
+    /// text and inline elements in a box (html.rs).
+    anonymous: Option<TypeId>,
 }
 
 impl TextTypes {
     fn of(ctx: &Context, generated: u32) -> TextTypes {
         let r = ctx.registry();
-        TextTypes { text: r.find(atoms::TEXT), input: r.find(atoms::INPUT), textarea: r.find(atoms::TEXTAREA), span: r.find(atoms::SPAN), svg: r.find(atoms::SVG), before: (generated != 0).then_some(TypeId(generated)) }
+        TextTypes { text: r.find(atoms::TEXT), input: r.find(atoms::INPUT), textarea: r.find(atoms::TEXTAREA), span: r.find(atoms::SPAN), svg: r.find(atoms::SVG), before: (generated != 0).then_some(TypeId(generated)), anonymous: ctx.lookup_atom(crate::html::ANONYMOUS).and_then(|a| r.find(a)) }
     }
 
     /// A one-line text field (an `input` that is not a textarea).
@@ -2949,12 +2952,14 @@ fn flows(ctx: &Context, node: NodeId, types: TextTypes, inline: bool) -> bool {
 }
 
 /// Is `node` inside a text node: is its parent one, or a span inside one?
-/// (A span among boxes is a box itself.)
-fn in_text(ctx: &Context, node: NodeId, types: TextTypes) -> bool {
+/// A span among boxes is a text node of its own (see [`text_leaf`]); so
+/// is a span in a text node that lays its children out as boxes.
+/// `layouts` gives the styles.
+fn in_text(ctx: &Context, node: NodeId, types: TextTypes, layouts: &[Option<NodeLayout>]) -> bool {
     let mut at = node;
     while let Some(p) = ctx.node(at).and_then(|n| n.parent) {
         if is_kind(ctx, p, types.text) {
-            return true;
+            return !holds_boxes(style_in(layouts, p));
         }
         if !is_kind(ctx, p, types.span) {
             return false;
@@ -2962,6 +2967,40 @@ fn in_text(ctx: &Context, node: NodeId, types: TextTypes) -> bool {
         at = p;
     }
     false
+}
+
+/// The style of `node` in `layouts`.
+fn style_in(layouts: &[Option<NodeLayout>], node: NodeId) -> Option<&ComputedStyle> {
+    layouts.get(node.index()?)?.as_ref().filter(|l| l.id == node).map(|l| &*l.style)
+}
+
+/// Does a text node with style `cs` lay its children out as boxes, not
+/// as pieces of its text? With `display: flex` or `grid` set on it (CSS
+/// blockification), or `contents` (the anonymous text of the HTML preset
+/// in a flex or grid container has it: see `FrameState::style_node`).
+/// Only when it has children: else it shows its own text.
+fn holds_boxes(cs: Option<&ComputedStyle>) -> bool {
+    cs.is_some_and(|cs| (cs.items || cs.layout.display == L::Display::Contents) && !cs.contents_box && !cs.inline)
+}
+
+/// Is `node` a text node that lays out text: a text node (not one that
+/// holds boxes, see [`holds_boxes`]), or a span with words that is not
+/// in text (a span among boxes is an item of its own, with its text inside).
+fn text_leaf(ctx: &Context, node: NodeId, types: TextTypes, layouts: &[Option<NodeLayout>]) -> bool {
+    text_leaf_styled(ctx, node, types, layouts, style_in(layouts, node))
+}
+
+/// [`text_leaf`] with the node's own style `own` (taken out of `layouts`).
+fn text_leaf_styled(ctx: &Context, node: NodeId, types: TextTypes, layouts: &[Option<NodeLayout>], own: Option<&ComputedStyle>) -> bool {
+    let Some(n) = ctx.node(node) else { return false };
+    let is = |k: Option<TypeId>| k.is_some_and(|k| ctx.registry().is_a(n.ty, k));
+    if is(types.text) {
+        return n.children.is_empty() || is(types.input) || !holds_boxes(own);
+    }
+    // (a span with only boxes in it, no words, is a box: its boxes are its
+    // children, and a positioned one places against it)
+    let words = n.children.is_empty() || n.get_set(atoms::TEXT).and_then(Value::as_str).is_some_and(|t| !t.is_empty()) || n.children.iter().any(|&c| is_kind(ctx, c, types.span) || is_kind(ctx, c, types.text));
+    is(types.span) && words && !in_text(ctx, node, types, layouts)
 }
 
 /// A piece of text that takes the pointer: one with a handler of its own
@@ -3301,6 +3340,81 @@ impl<'a> El<'a> {
     pub(crate) fn is_generated(&self, id: NodeId) -> bool {
         self.env.generated != 0 && self.ctx.node(id).is_some_and(|n| n.ty.0.wrapping_sub(self.env.generated) < 2)
     }
+
+    /// `id` is a node of the markup's logic: a `<show>` or a `<repeat>`,
+    /// or the anonymous text of the HTML preset. Selectors do not see it,
+    /// as a condition or a list of React adds no element: its children
+    /// count as children of the node above it.
+    #[inline]
+    pub(crate) fn is_structural(&self, id: NodeId) -> bool {
+        self.ctx.node(id).is_some_and(|n| matches!(self.type_name(n.ty), "show" | "repeat" | crate::html::ANONYMOUS))
+    }
+
+    /// `id` is a node that selectors do not match: anonymous text of the
+    /// HTML preset (`anonymous-text` and its `anonymous-span` pieces), as
+    /// CSS selectors never match anonymous boxes and text.
+    #[inline]
+    pub(crate) fn is_anonymous(&self, id: NodeId) -> bool {
+        self.ctx.node(id).is_some_and(|n| matches!(self.type_name(n.ty), crate::html::ANONYMOUS | crate::html::ANONYMOUS_SPAN))
+    }
+
+    fn type_name(&self, ty: TypeId) -> &str {
+        self.env.type_names.get(ty.0 as usize).map_or("", |s| &**s)
+    }
+
+    /// The parent selectors see: through `<show>` and `<repeat>` nodes.
+    pub(crate) fn seen_parent(&self, id: NodeId) -> Option<NodeId> {
+        let mut p = self.ctx.node(id)?.parent?;
+        while self.is_structural(p) {
+            p = self.ctx.node(p)?.parent?;
+        }
+        Some(p)
+    }
+
+    /// Has `id` a `<show>` or a `<repeat>` among its children?
+    pub(crate) fn has_structural_child(&self, id: NodeId) -> bool {
+        self.ctx.node(id).is_some_and(|n| n.children.iter().any(|&c| self.is_structural(c)))
+    }
+
+    /// The children selectors see under `id`: the children of `<show>` and
+    /// `<repeat>` nodes in their place, without `::before` and `::after`.
+    /// None when it is the plain list of children (nearly always).
+    pub(crate) fn seen_children(&self, id: NodeId) -> Option<Vec<NodeId>> {
+        let kids = &self.ctx.node(id)?.children;
+        if !kids.iter().any(|&c| self.is_structural(c)) {
+            return None;
+        }
+        let mut out = Vec::with_capacity(kids.len());
+        let mut todo: Vec<NodeId> = kids.iter().rev().copied().collect();
+        while let Some(c) = todo.pop() {
+            if self.is_structural(c) {
+                todo.extend(self.ctx.node(c).map_or(&[][..], |n| &n.children).iter().rev());
+            } else if !self.is_generated(c) && !self.is_anonymous(c) {
+                out.push(c);
+            }
+        }
+        Some(out)
+    }
+
+    /// The node `step` places after (1) or before (-1) this one, among the
+    /// children selectors see (`seen_children`).
+    fn seen_sibling(&self, step: isize) -> Option<Self> {
+        let p = self.seen_parent(self.id)?;
+        let direct = self.node().parent == Some(p);
+        match self.seen_children(p) {
+            None if direct => {
+                let kids = &self.ctx.node(p)?.children;
+                let i = kids.iter().position(|&c| c == self.id)?;
+                let at = i.checked_add_signed(step)?;
+                Some(El { id: *kids.get(at)?, ..*self }).filter(|e| !self.is_generated(e.id))
+            }
+            None => None,
+            Some(seen) => {
+                let i = seen.iter().position(|&c| c == self.id)?;
+                Some(El { id: *seen.get(i.checked_add_signed(step)?)?, ..*self })
+            }
+        }
+    }
 }
 
 impl Element for El<'_> {
@@ -3332,9 +3446,21 @@ impl Element for El<'_> {
         }
     }
     fn parent(&self) -> Option<Self> {
-        self.node().parent.map(|p| El { id: p, ..*self })
+        self.seen_parent(self.id).map(|p| El { id: p, ..*self })
     }
     fn sibling_position(&self) -> (usize, usize) {
+        // (a `<show>` or a `<repeat>` itself is no child for selectors:
+        // not the first, not the last, no number)
+        if self.is_structural(self.id) {
+            return (1 << 30, 0);
+        }
+        // (under a `<show>` or with one among the siblings: the children selectors see)
+        if let Some(p) = self.seen_parent(self.id)
+            && let Some(seen) = self.seen_children(p).or_else(|| (self.node().parent != Some(p)).then(Vec::new))
+        {
+            let i = seen.iter().position(|&c| c == self.id).unwrap_or(if self.is_generated(self.id) { 1 << 30 } else { 0 });
+            return (i, seen.len().max(1));
+        }
         match self.node().parent.and_then(|p| self.ctx.node(p)) {
             Some(p) => {
                 let (mut i, mut n) = (p.children.iter().position(|&c| c == self.id).unwrap_or(0), p.children.len());
@@ -3354,16 +3480,15 @@ impl Element for El<'_> {
         }
     }
     fn prev_sibling(&self) -> Option<Self> {
-        let p = self.ctx.node(self.node().parent?)?;
-        let i = p.children.iter().position(|&c| c == self.id)?;
-        Some(El { id: *p.children.get(i.checked_sub(1)?)?, ..*self }).filter(|e| !self.is_generated(e.id))
+        self.seen_sibling(-1)
     }
     fn next_sibling(&self) -> Option<Self> {
-        let p = self.ctx.node(self.node().parent?)?;
-        let i = p.children.iter().position(|&c| c == self.id)?;
-        Some(El { id: *p.children.get(i + 1)?, ..*self }).filter(|e| !self.is_generated(e.id))
+        self.seen_sibling(1)
     }
     fn first_child(&self) -> Option<Self> {
+        if let Some(seen) = self.seen_children(self.id) {
+            return seen.first().map(|&c| El { id: c, ..*self });
+        }
         self.node().children.iter().find(|&&c| !self.is_generated(c)).map(|&c| El { id: c, ..*self })
     }
     fn host(&self) -> Option<Self> {
@@ -3777,7 +3902,7 @@ impl<'a> Adapter<'a> {
         if s.display == L::Display::None || s.position.out_of_flow() {
             return None;
         }
-        if is_kind(self.ctx, node, self.types.text) {
+        if text_leaf(self.ctx, node, self.types, self.styles) {
             let (top, text) = self.final_text(node)?;
             return Some(top + text.lines.first()?.baseline);
         }
@@ -4083,7 +4208,7 @@ impl L::LayoutTree for &Adapter<'_> {
     fn child_count(&self, node: NodeId) -> usize {
         // text nodes are leaves: their span children are part of the text
         // (and a node whose content is skipped has nothing inside)
-        if is_kind(self.ctx, node, self.types.text) || self.skips.skipped(node) {
+        if text_leaf(self.ctx, node, self.types, self.styles) || self.skips.skipped(node) {
             return 0;
         }
         // so is a native widget that places its children itself
@@ -4109,7 +4234,7 @@ impl L::LayoutTree for &Adapter<'_> {
     /// Text, an image or svg, or a native widget: `measure` can have
     /// something to say. A plain box never has.
     fn has_content(&self, node: NodeId) -> bool {
-        is_kind(self.ctx, node, self.types.text)
+        text_leaf(self.ctx, node, self.types, self.styles)
             || is_kind(self.ctx, node, self.svg_type)
             || self.native.as_ref().is_some_and(|n| n.store.borrow().has(node))
             || is_kind(self.ctx, node, self.image_type)
@@ -4129,7 +4254,7 @@ impl L::LayoutTree for &Adapter<'_> {
     /// width of its longest line it keeps its lines (the text cache even
     /// gives back the layout made without a wrap width).
     fn keeps_height_at_max_width(&self, node: NodeId) -> bool {
-        if !is_kind(self.ctx, node, self.types.text) || is_kind(self.ctx, node, self.types.textarea) || is_kind(self.ctx, node, self.types.input) {
+        if !text_leaf(self.ctx, node, self.types, self.styles) || is_kind(self.ctx, node, self.types.textarea) || is_kind(self.ctx, node, self.types.input) {
             return false;
         }
         let Some(cs) = self.computed(node) else { return false };
@@ -4153,7 +4278,7 @@ impl L::LayoutTree for &Adapter<'_> {
         {
             return Some(size);
         }
-        if !is_kind(self.ctx, node, self.types.text) {
+        if !text_leaf(self.ctx, node, self.types, self.styles) {
             return None;
         }
         let set = self.font_set?;
@@ -4191,7 +4316,7 @@ impl L::LayoutTree for &Adapter<'_> {
         {
             return Some(b);
         }
-        if !is_kind(self.ctx, node, self.types.text) || is_kind(self.ctx, node, self.types.textarea) {
+        if !text_leaf(self.ctx, node, self.types, self.styles) || is_kind(self.ctx, node, self.types.textarea) {
             return None;
         }
         let set = self.font_set?;
@@ -4204,7 +4329,7 @@ impl L::LayoutTree for &Adapter<'_> {
     /// The lines of a text node as it is drawn (`final_text`), so a box
     /// with columns can break it between two lines.
     fn line_bottoms(&self, node: NodeId, width: f32) -> Option<Vec<f32>> {
-        if !is_kind(self.ctx, node, self.types.text) || is_kind(self.ctx, node, self.types.textarea) {
+        if !text_leaf(self.ctx, node, self.types, self.styles) || is_kind(self.ctx, node, self.types.textarea) {
             return None;
         }
         let (set, ts) = (self.font_set?, &self.computed(node)?.text);
@@ -4617,6 +4742,17 @@ impl FrameState {
         pieces(ctx, node, None, language, TextTypes::of(ctx, self.generated), &styles).list.iter().map(|p| &*p.text).collect()
     }
 
+    /// [`Frame::laid_text`] as it is written: without `text-transform`.
+    pub(crate) fn written_text(&self, ctx: &Context, node: NodeId, language: Option<crate::lang::ActiveLang<'_>>) -> String {
+        let styles = |n: NodeId| {
+            self.layout_style(n).and_then(piece_style).map(|mut p| {
+                p.text.bits &= !TextStyle::TRANSFORM;
+                p
+            })
+        };
+        pieces(ctx, node, None, language, TextTypes::of(ctx, self.generated), &styles).list.iter().map(|p| &*p.text).collect()
+    }
+
     /// `node` is laid out, and neither it nor a node above it is
     /// `display: none`.
     pub fn is_displayed(&self, ctx: &Context, node: NodeId) -> bool {
@@ -4954,6 +5090,22 @@ impl FrameState {
                 && let Some(index) = index
             {
                 index.invalidation(el(id), Change::Children, invs.entry(id).or_default());
+                // the children of a `<show>` or a `<repeat>` are children of
+                // the node above it for selectors (`El::seen_parent`): those
+                // it sees are matched again (a show flips, rows come or go)
+                if el(id).is_structural(id)
+                    && let Some(p) = el(id).seen_parent(id)
+                {
+                    let mut inv = Invalidation::default();
+                    index.invalidation(el(p), Change::Children, &mut inv);
+                    // (only when a rule reads the children: nearly never)
+                    if inv != Invalidation::default() {
+                        for c in el(p).seen_children(p).unwrap_or_default() {
+                            *pass.marks.entry(c).or_insert(0) |= MATCH_ALL;
+                        }
+                        self.mark_invalidation(ctx, index, &env, &mut pass.marks, p, &inv);
+                    }
+                }
                 // `:has()`: the arguments a child that came or went can match.
                 // (A node that is restyled whole under a parent whose child
                 // list changed too: that parent looks at all the nodes
@@ -5271,6 +5423,10 @@ impl FrameState {
                 }
             }
             index.add_volatile(el, pass.viewport, filter, &mut matched);
+        }
+        // (selectors match no anonymous text)
+        if el.is_anonymous(node) {
+            matched.clear();
         }
         let key = {
             use std::hash::Hasher;
@@ -6206,6 +6362,14 @@ impl FrameState {
                 }
             }
         }
+        // CSS blockification: the anonymous text the HTML preset makes for
+        // loose text and inline elements has no box in a flex or grid
+        // container: its pieces are the container's items. A span among
+        // boxes that holds only white space is left out, as CSS leaves out
+        // white space between items.
+        if let Some(display) = self.blockified(ctx, pass.types, id, &cs) {
+            Arc::make_mut(&mut cs).layout.display = display;
+        }
         // (after the transitions: one with `allow-discrete` may keep the node shown)
         let hidden = parent.hidden || cs.layout.display == L::Display::None;
         if cs.paint.transform.as_ref().is_some_and(|t| t.preserve_3d) {
@@ -6230,7 +6394,7 @@ impl FrameState {
         // inside may be skipped. Text, pictures and native widgets have
         // nothing inside that the layout sees.
         if cs.content_visibility != style::ContentVisibility::Visible || !self.skips.is_empty() {
-            let leaf = is_kind(ctx, id, pass.types.text) || is_kind(ctx, id, pass.types.svg) || is_kind(ctx, id, ctx.registry().find(atoms::IMAGE)) || pass.inputs.native.is_some_and(|n| n.borrow().has(id));
+            let leaf = text_leaf(ctx, id, pass.types, &self.layouts) || is_kind(ctx, id, pass.types.svg) || is_kind(ctx, id, ctx.registry().find(atoms::IMAGE)) || pass.inputs.native.is_some_and(|n| n.borrow().has(id));
             let kind = if leaf { style::ContentVisibility::Visible } else { cs.content_visibility };
             if self.skips.set(ctx, id, kind) {
                 self.layout_dirty.push(id);
@@ -6299,7 +6463,7 @@ impl FrameState {
         // document cannot be in it either: it would leave the container)
         let mut top = id != pass.root
             && matches!(prop(OWN_TOP_LAYER), Some(Value::Bool(true)))
-            && !(flows(ctx, id, pass.types, cs.inline) && in_text(ctx, id, pass.types))
+            && !(flows(ctx, id, pass.types, cs.inline) && in_text(ctx, id, pass.types, &self.layouts))
             && !self.in_contained(ctx, id);
         // `transition: overlay ... allow-discrete`: a node that leaves the
         // top layer stays there until the transition ends
@@ -6372,7 +6536,7 @@ impl FrameState {
         }
         // a span in a text node (or a text node with `display: inline` in
         // one) has no box of its own: it is part of the text around it
-        let span = flows(ctx, id, pass.types, cs.inline) && in_text(ctx, id, pass.types);
+        let span = flows(ctx, id, pass.types, cs.inline) && in_text(ctx, id, pass.types, &self.layouts);
         // the pointer can point at a piece of text that does something
         // (a link): one with a handler of its own
         let ignores = ignores || (span && !takes_pointer(ctx, id));
@@ -6489,6 +6653,12 @@ impl FrameState {
             };
         }
         let had_transform = self.layouts[i].as_ref().filter(|l| l.id == id).map(|l| holds_fixed(&l.style));
+        // how the node lays out its children changed: those that are
+        // blockified, or pieces of its text, are styled again
+        let boxes_of = |s: &ComputedStyle| (s.layout.display, s.items);
+        if self.layouts[i].as_ref().filter(|l| l.id == id).is_some_and(|l| boxes_of(&l.style) != boxes_of(&cs)) {
+            self.restyle_children(ctx, pass.types, id);
+        }
         let old = match &mut self.layouts[i] {
             Some(l) if l.id == id => {
                 // The picture of the node changes only with what the display
@@ -6606,7 +6776,7 @@ impl FrameState {
         // a text node with boxes inside (most nodes: no children, or not text)
         let is = |ty, kind: Option<TypeId>| kind.is_some_and(|k| ctx.registry().is_a(ty, k));
         let types = pass.types;
-        let boxed = ctx.node(id).is_some_and(|n| !n.children.is_empty() && is(n.ty, types.text) && !is(n.ty, types.input) && n.children.iter().any(|&c| !is_kind(ctx, c, types.span) || ctx.node(c).is_some_and(|c| !c.children.is_empty())));
+        let boxed = ctx.node(id).is_some_and(|n| !n.children.is_empty() && text_leaf(ctx, id, types, &self.layouts) && !is(n.ty, types.input) && n.children.iter().any(|&c| !is_kind(ctx, c, types.span) || ctx.node(c).is_some_and(|c| !c.children.is_empty())));
         if boxed {
             self.boxed.insert(id);
         } else if !self.boxed.is_empty() {
@@ -6644,6 +6814,54 @@ impl FrameState {
         }
         let changed = kept.is_none_or(|v| !(Arc::ptr_eq(&v, &below) || *v == *below));
         (Inherited { text, vars: below, cursor, pointer, inert, hidden }, changed)
+    }
+
+    /// The display that CSS blockification gives `id` (see `style_node`),
+    /// if it is not the one of its style `cs`.
+    fn blockified(&self, ctx: &Context, types: TextTypes, id: NodeId, cs: &ComputedStyle) -> Option<L::Display> {
+        if cs.layout.display == L::Display::None || cs.layout.position.out_of_flow() {
+            return None;
+        }
+        let n = ctx.node(id)?;
+        let is = |k: Option<TypeId>| k.is_some_and(|k| ctx.registry().is_a(n.ty, k));
+        if types.anonymous.is_some() && is(types.anonymous) {
+            // the box around it, through nodes without a box (a `<show>`)
+            let mut at = n.parent?;
+            let mut s = self.layout_style(at)?;
+            for _ in 0..64 {
+                if s.layout.display != L::Display::Contents || s.contents_box {
+                    break;
+                }
+                at = ctx.node(at)?.parent?;
+                s = self.layout_style(at)?;
+            }
+            let items = matches!(s.layout.display, L::Display::Flex | L::Display::Grid) && !text_leaf(ctx, at, types, &self.layouts);
+            return items.then_some(L::Display::Contents);
+        }
+        if is(types.span) && n.children.is_empty() && !in_text(ctx, id, types, &self.layouts) && n.get_set(atoms::TEXT_KEY).is_none() {
+            let blank = n.get_set(atoms::TEXT).and_then(Value::as_str).is_some_and(|t| !t.is_empty() && t.trim().is_empty());
+            return blank.then_some(L::Display::None);
+        }
+        None
+    }
+
+    /// Style the children of `id` again, and the children of those without
+    /// a box (`display: contents`) or anonymous, in the next round of this
+    /// update.
+    fn restyle_children(&mut self, ctx: &Context, types: TextTypes, id: NodeId) {
+        let mut todo = vec![id];
+        while let Some(n) = todo.pop() {
+            for &c in ctx.node(n).map_or(&[][..], |n| &n.children) {
+                // (a node never styled, in a part that is not shown, is styled when it shows)
+                if self.layout_style(c).is_none() {
+                    continue;
+                }
+                self.style_dirty.insert(c);
+                if self.layout_style(c).is_some_and(|s| s.layout.display == L::Display::Contents) || is_kind(ctx, c, types.anonymous) {
+                    todo.push(c);
+                }
+            }
+        }
     }
 
     /// Frame boundary: bring styles, layout and text up to date with the
@@ -7045,7 +7263,7 @@ impl FrameState {
 
         // 2. flexbox, block and grid: only what changed (see rf-layout)
         rf_trace::zone!(_phase => "ui.layout");
-        let is_text = |id: NodeId| is_kind(ctx, id, types.text);
+        let is_text = |id: NodeId| text_leaf(ctx, id, types, &self.layouts);
         self.local.get_mut().changed.clear();
         self.local.get_mut().dirty.clear();
         self.local.get_mut().window_moved = !same_size && !self.fixed.is_empty();
@@ -7238,7 +7456,7 @@ impl FrameState {
                 None if id == root => Some((0.0, 0.0)),
                 None => None,
                 // a text node places what is inside it
-                Some(p) if is_kind(ctx, p, env.types.text) => None,
+                Some(p) if text_leaf(ctx, p, env.types, &self.layouts) => None,
                 // a fixed node: its box is measured from the window's corner
                 // (when its parent has a place: else it has none either), on
                 // an axis without insets from the parent's (its static
@@ -7633,7 +7851,7 @@ impl FrameState {
         }
         let content = content_box(rect, &nl.style.layout);
         (nl.rect, nl.content, nl.placed, nl.is_span) = (rect, content, true, false);
-        let is_text = is_kind(ctx, id, types.text);
+        let is_text = text_leaf_styled(ctx, id, types, &self.layouts, Some(&nl.style));
         if full {
             let mut placeholder = false;
             let mut spans = Vec::new();
@@ -7781,7 +7999,7 @@ impl FrameState {
                     // they come from the style, which a placed text does not
                     // make again. A padding that moves in a span moves the
                     // text: the span does not sleep, also when it is hidden.)
-                    (s.content_size, s.text, s.placeholder, s.field) = ((0.0, 0.0), None, false, None);
+                    (s.content_size, s.text, s.placeholder, s.field, s.decorations) = ((0.0, 0.0), None, false, None, None);
                     s.edit_rare(true, |r| {
                         r.image = None;
                         r.spans.clear();
@@ -7861,7 +8079,7 @@ impl FrameState {
         // themselves, columns or not)
         let parent = ctx.node(id)?.parent?;
         let ps = &self.layout_style(parent)?.layout;
-        if ps.display != L::Display::Block || !ps.columns.any() || in_text(ctx, id, *types) || self.placing.contains(&parent) {
+        if ps.display != L::Display::Block || !ps.columns.any() || in_text(ctx, id, *types, &self.layouts) || self.placing.contains(&parent) {
             return None;
         }
         Some(frags.iter().map(|f| rf_text::TextPiece { line: f.line as usize, dx: f.dx, dy: f.dy }).collect())

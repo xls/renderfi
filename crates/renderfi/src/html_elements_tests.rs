@@ -61,14 +61,14 @@ fn a_button_holds_elements() {
     let save = id(&ui, "save");
     assert_eq!(type_name(&ui, save), "button");
     // a box: the icon and the text are items of its row
-    assert_eq!(kids(&ui, save), ["img", "text"]);
+    assert_eq!(kids(&ui, save), ["img", "anonymous-text"]);
     let (icon, label, button) = (rect(&ui, "icon"), ui.layout(ui.context().node(save).unwrap().children[1]).unwrap().rect, rect(&ui, "save"));
     assert!(label.x >= icon.x + icon.width + 8.0 - 0.01, "the gap of the button's row: {icon:?} {label:?}");
     assert!((icon.y + icon.height / 2.0 - (button.y + button.height / 2.0)).abs() < 1.0, "the content is centered: {icon:?} in {button:?}");
     // text only: one text child
     assert_eq!(kids(&ui, id(&ui, "plain")), ["text"]);
     // spans in spans and text: one text child that holds them
-    assert_eq!(kids(&ui, id(&ui, "deep")), ["text"]);
+    assert_eq!(kids(&ui, id(&ui, "deep")), ["anonymous-text"]);
     // a click on the icon or on the text is a click on the button
     let a = click(&mut ui, "icon");
     assert!(a.iter().any(|a| &*a.name == "save" && a.node == save), "{a:?}");
@@ -444,4 +444,72 @@ fn aria_attributes_work_without_the_html_preset() {
     // the attribute is kept as written too, for `[aria-label]` rules
     assert_eq!(ui.get(save, "aria-label").unwrap(), Value::from("Save"));
     assert!(!ui.dump_accessibility().contains("Hidden words"));
+}
+
+/// `width` and `height` of an svg with `src` and of an `<img>` are hints,
+/// as on the web: a rule of the page wins over them (a React port drew
+/// 64 x 63.8 where Chromium drew the 40 x 40 of a `:focus-within` rule).
+/// With one side only, the picture keeps its aspect.
+#[test]
+fn size_attributes_of_pictures_are_hints() {
+    let mut ui = Ui::with_threads(1);
+    ui.add_svg("mood", r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 32"><rect width="64" height="32"/></svg>"#).unwrap();
+    ui.set_image("photo.png", 40, 20, vec![0xFFFF_0000; 800]);
+    let src = r#"<link rel="preset" href="html">
+<div style="display: flex; align-items: flex-start">
+  <style>
+    .small .mood { width: 40px; height: 40px; margin-bottom: 4px }
+    .small .photo { width: 10px; height: 10px }
+  </style>
+  <div id="wrap" style="display: flex; align-items: flex-start">
+    <svg id="mood" class="mood" src="mood" width="64" height="63.8"/>
+    <img id="photo" class="photo" src="photo.png" width="80" height="30"/>
+  </div>
+  <svg id="one" src="mood" width="32"/>
+  <img id="half" src="photo.png" height="10"/>
+</div>"#;
+    let root = ui.load_markup(src).unwrap_or_else(|e| panic!("{e:#?}"));
+    ui.set_root(root).unwrap();
+    ui.update(600.0, 900.0);
+    let size = |ui: &Ui, name: &str| {
+        let r = rect(ui, name);
+        (r.width, r.height)
+    };
+    // no rule: the attributes are the size
+    assert_eq!(size(&ui, "mood"), (64.0, 63.8));
+    assert_eq!(size(&ui, "photo"), (80.0, 30.0));
+    // one side: the aspect of the picture
+    assert_eq!(size(&ui, "one"), (32.0, 16.0));
+    assert_eq!(size(&ui, "half"), (20.0, 10.0));
+    // a rule of the page wins, all of it
+    ui.set(id(&ui, "wrap"), "class", "small").unwrap();
+    ui.update(600.0, 900.0);
+    assert_eq!(size(&ui, "mood"), (40.0, 40.0));
+    assert_eq!(rect(&ui, "photo").y, 0.0);
+    assert_eq!(size(&ui, "photo"), (10.0, 10.0));
+    let wrap = rect(&ui, "wrap");
+    assert_eq!(wrap.height, 44.0, "the margin of the rule applies too");
+}
+
+/// The size hints of an inline svg stay when a rule sets its flex
+/// properties: `flex: none` makes the basis `auto`, which is the width
+/// (here the hint), as in Chromium (26 x 26, not the default 16 x 16).
+#[test]
+fn size_hints_stay_under_flex_none() {
+    let (ui, _) = load(
+        r#"<link rel="preset" href="html">
+<div style="display: flex; flex-direction: column; align-items: flex-start">
+  <style>.qm-tile svg { flex: none }</style>
+  <div class="qm-tile" style="display: flex; flex-direction: column">
+    <svg id="icon" width="26" height="26" viewBox="0 -960 960 960" class="icon"><path d="M0 0H960V-960H0Z"/></svg>
+  </div>
+  <div class="qm-tile" style="display: flex">
+    <svg id="row" width="26" height="26" viewBox="0 -960 960 960"><path d="M0 0H960V-960H0Z"/></svg>
+  </div>
+</div>"#,
+    );
+    for name in ["icon", "row"] {
+        let r = rect(&ui, name);
+        assert_eq!((r.width, r.height), (26.0, 26.0), "{name}");
+    }
 }

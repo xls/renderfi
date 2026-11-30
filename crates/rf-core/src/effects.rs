@@ -200,13 +200,13 @@ impl FilterList {
                     for t in split_top(args, ' ').into_iter().filter(|t| !t.is_empty()) {
                         match px(t) {
                             Some(v) => nums.push(v),
-                            None => color = Some(parse_color(t).ok_or_else(bad)?),
+                            None => color = Some(crate::value::parse_color_or_current(t).ok_or_else(bad)?),
                         }
                     }
                     if !(2..=3).contains(&nums.len()) {
                         return Err(bad());
                     }
-                    FilterFn::DropShadow { dx: nums[0], dy: nums[1], blur: nums.get(2).copied().unwrap_or(0.0).clamp(0.0, MAX_BLUR), color: color.unwrap_or(0xFF00_0000) }
+                    FilterFn::DropShadow { dx: nums[0], dy: nums[1], blur: nums.get(2).copied().unwrap_or(0.0).clamp(0.0, MAX_BLUR), color: color.unwrap_or_else(crate::color::current) }
                 }
                 _ => return Err(format!("{property}: '{name}' is not one of blur, brightness, contrast, grayscale, sepia, saturate, hue-rotate, invert, opacity, drop-shadow")),
             });
@@ -415,11 +415,11 @@ fn parse_stops(args: &[&str]) -> Option<Vec<Stop>> {
     for a in args {
         let parts: Vec<&str> = split_top(a, ' ').into_iter().filter(|t| !t.is_empty()).collect();
         let stop = match parts[..] {
-            [color] => Stop { color: parse_color(color)?, at: None },
-            [color, at] => Stop { color: parse_color(color)?, at: Some(Len::parse(at)?) },
+            [color] => Stop { color: crate::value::parse_color_or_current(color)?, at: None },
+            [color, at] => Stop { color: crate::value::parse_color_or_current(color)?, at: Some(Len::parse(at)?) },
             // two places: the color from one to the other
             [color, from, to] => {
-                let color = parse_color(color)?;
+                let color = crate::value::parse_color_or_current(color)?;
                 stops.push(Stop { color, at: Some(Len::parse(from)?) });
                 Stop { color, at: Some(Len::parse(to)?) }
             }
@@ -450,6 +450,37 @@ impl MaskImage {
         let first_rest: String;
         let mut args = split_top(args, ',');
         let name = name.trim().to_ascii_lowercase();
+        // the old `-webkit-` gradients: the same, but a linear one names the
+        // side it starts from (`top` is `to bottom`), and its angles go the
+        // other way from the right (`0deg` is `to right`)
+        let webkit_first: String;
+        let name = match name.strip_prefix("-webkit-").filter(|n| n.ends_with("gradient")) {
+            Some(n) => {
+                if n.ends_with("linear-gradient")
+                    && let Some(first) = args.first()
+                {
+                    let f = first.trim().to_ascii_lowercase();
+                    let side = |w: &str| match w {
+                        "top" => Some("bottom"),
+                        "bottom" => Some("top"),
+                        "left" => Some("right"),
+                        "right" => Some("left"),
+                        _ => None,
+                    };
+                    let words: Vec<&str> = f.split_whitespace().collect();
+                    let sides: Option<Vec<&str>> = words.iter().map(|w| side(w)).collect();
+                    if let Some(sides) = sides.filter(|s| !s.is_empty()) {
+                        webkit_first = format!("to {}", sides.join(" "));
+                        args[0] = webkit_first.as_str();
+                    } else if let Some(a) = crate::style::parse_angle(&f) {
+                        webkit_first = format!("{}deg", 90.0 - a);
+                        args[0] = webkit_first.as_str();
+                    }
+                }
+                n.to_string()
+            }
+            None => name,
+        };
         // an image inside image-set() or cross-fade(): a string is a url
         let inner = |t: &str| -> Result<MaskImage, String> {
             let t = t.trim();

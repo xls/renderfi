@@ -260,7 +260,65 @@ fn outline_and_offset() {
     assert_eq!((ring.border[0].style, ring.border[0].color, ring.border[0].width), (BorderStyle::Dashed, 0xFFFF_0000, 1.0));
     // no style: no outline
     let mut ui = boxed("outline-width: 2; outline-color: #ff0000");
-    assert_eq!(ui.display_list().cmds.iter().filter(|c| matches!(c, Cmd::Border { .. } | Cmd::StyledBox(_))).count(), 1, "only the box's own border command");
+    assert_eq!(ui.display_list().cmds.iter().filter(|c| matches!(c, Cmd::Border { .. } | Cmd::StyledBox(_))).count(), 0, "no ring");
+}
+
+fn ring_count(ui: &mut Ui) -> usize {
+    ui.display_list().cmds.iter().filter(|c| matches!(c, Cmd::Border { .. } | Cmd::StyledBox(_))).count()
+}
+
+#[test]
+fn outline_none_draws_no_outline() {
+    // `outline: none` sets the style to none: the width it also sets
+    // (3, `medium`) draws nothing, as in browsers
+    let plain = ring_count(&mut boxed("color: #00ff00"));
+    for css in ["outline: none", "outline: none 2px red", "outline: 0", "outline-width: 4px"] {
+        let mut ui = boxed(&format!("color: #00ff00; {css}"));
+        assert_eq!(ring_count(&mut ui), plain, "{css}");
+        no_warnings(&mut ui);
+    }
+    let mut ui = boxed("outline: auto; color: #00ff00");
+    assert_eq!(ring_count(&mut ui), plain + 1, "auto draws a ring");
+    no_warnings(&mut ui);
+}
+
+/// A field of a web page: `input:focus { outline: none }` before the
+/// rules of the field. Focused, it has no ring, and the later rule with
+/// `:focus:not()` gives its border the text color.
+#[test]
+fn a_focused_field_with_outline_none_keeps_its_later_rules() {
+    let page = |first: &str| {
+        format!(
+            r#"<link rel="preset" href="html">
+<body>
+  <style>
+    :root {{ --surface: 26 26 26; --border: 64 64 64; --text: 255 255 255; }}
+    {first}
+    .text-input {{ width: 100%; background: rgb(var(--surface)); border: 0.5px solid rgb(var(--border)); border-radius: 2px; padding: 12px; color: rgb(var(--text)); }}
+    .si--form .si-input {{ height: 52px; border-radius: 2px; border: 1.5px solid rgb(var(--border)); background: rgb(var(--surface)); }}
+    .si--form .si-input:focus:not(.text-input--error) {{ border-color: rgb(var(--text)); }}
+  </style>
+  <div class="si--form" style="padding: 20px; background: black">
+    <input id="f" class="text-input si-input" type="email" placeholder="you@example.com">
+  </div>
+</body>"#
+        )
+    };
+    for first in ["input:focus { outline: none; }", ""] {
+        let mut ui = Ui::with_threads(1);
+        let root = ui.load_markup(&page(first)).unwrap();
+        ui.set_root(root).unwrap();
+        ui.update(130.0, 100.0);
+        let f = ui.find("f").unwrap();
+        ui.focus(Some(f));
+        ui.update(130.0, 100.0);
+        let ps = &ui.layout(f).unwrap().style.paint;
+        assert_eq!(ps.border_sides()[0].1, 0xFFFF_FFFF, "{first:?}: the border has the text color");
+        let outline = ps.deco.as_ref().map_or(rf_core::deco::Outline::NONE, |d| d.outline);
+        if !first.is_empty() {
+            assert!(outline.is_none(), "{outline:?}");
+        }
+    }
 }
 
 #[test]

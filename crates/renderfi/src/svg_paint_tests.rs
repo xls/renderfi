@@ -325,3 +325,18 @@ fn inline_svg_is_sized_by_css_over_its_attributes() {
     ui.update(400.0, 600.0);
     assert_eq!(size(&ui, "attrs"), (30.0, 20.0));
 }
+
+/// A shape rule with `var()` follows a change of the variable (a progress
+/// ring: `stroke-dashoffset: var(--p)`), set on the svg node or above it.
+#[test]
+fn shape_rules_follow_a_change_of_a_variable() {
+    let (mut ui, svg) = icon(".i .accent { stroke: var(--c, #00ff00) }", TWO_LINES);
+    assert_eq!(px(&mut ui, 12, 18), 0xff00_ff00);
+    let root = ui.context().node(svg).unwrap().parent.unwrap();
+    ui.set_css_var(root, "--c", Some("#0000ff")).unwrap();
+    assert_eq!(px(&mut ui, 12, 18), 0xff00_00ff, "a variable of a node above");
+    ui.set_css_var(svg, "--c", Some("#ffffff")).unwrap();
+    assert_eq!(px(&mut ui, 12, 18), 0xffff_ffff, "a variable of the svg node");
+    ui.set_style(svg, "--c: #000000").unwrap();
+    assert_eq!(px(&mut ui, 12, 18), 0xff00_0000, "set_style");
+}

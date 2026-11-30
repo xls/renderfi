@@ -914,7 +914,9 @@ impl<'a> Builder<'a> {
         (!path.is_empty()).then_some((path, true))
     }
 
-    fn stroke_of(&self, st: &Style, env: &Env, bb: Option<[f64; 4]>, width_scale: f64) -> Option<Stroke> {
+    fn stroke_of(&self, st: &Style, env: &Env, bb: Option<[f64; 4]>, width_scale: Option<f64>) -> Option<Stroke> {
+        let non_scaling = width_scale.is_some();
+        let width_scale = width_scale.unwrap_or(1.0);
         if st.stroke_width <= 0.0 {
             return None;
         }
@@ -927,6 +929,7 @@ impl<'a> Builder<'a> {
             dash: if width_scale == 1.0 { st.dash.clone() } else { st.dash.iter().map(|d| (*d as f64 * width_scale) as f32).collect() },
             dash_offset: (st.dash_offset * width_scale) as f32,
             opacity: st.stroke_opacity as f32,
+            non_scaling,
         })
     }
 
@@ -937,13 +940,12 @@ impl<'a> Builder<'a> {
         }
         let bb = bbox(&path);
         if st.visible {
-            // non-scaling-stroke: the width is in viewport units
-            let width_scale = if get(p, "vector-effect").map(str::trim) == Some("non-scaling-stroke") {
+            // non-scaling-stroke: the width is in viewport units (and the
+            // drawing takes out the scale of the picture: see `Stroke::non_scaling`)
+            let width_scale = (get(p, "vector-effect").map(str::trim) == Some("non-scaling-stroke")).then(|| {
                 let s = scale_of(&m);
                 if s > 1e-12 { 1.0 / s } else { 1.0 }
-            } else {
-                1.0
-            };
+            });
             let env = Env { ids: &self.ids, vw: self.vw, vh: self.vh };
             let fill_pattern = if fillable { pattern_of(&st.fill, &env) } else { None };
             let stroke_pattern = if st.stroke_width > 0.0 { pattern_of(&st.stroke, &env) } else { None };
@@ -1306,7 +1308,7 @@ impl<'a> Builder<'a> {
             italic: st.italic,
             fill: if visible { resolve(&st.fill, &env, bb) } else { None },
             fill_opacity: st.fill_opacity as f32,
-            stroke: if visible { self.stroke_of(st, &env, bb, 1.0) } else { None },
+            stroke: if visible { self.stroke_of(st, &env, bb, None) } else { None },
             text,
         }
     }

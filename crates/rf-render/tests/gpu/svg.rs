@@ -33,6 +33,56 @@ fn svg_suite_matches_fatmap() {
     }
 }
 
+/// `vector-effect: non-scaling-stroke` in a picture that is drawn smaller
+/// than its viewBox (640 units at 64 px, as in a React port): the stroke
+/// is 3 px wide on screen, as in Chromium, not 0.3 px. The GPU draws what
+/// fatmap draws.
+#[test]
+fn non_scaling_stroke_keeps_its_width_in_px() {
+    let src = r##"<svg viewBox="0 0 640 638" overflow="visible"><path d="M0 0H640V226L276 638V420H0Z" fill="#000" stroke="#fff" stroke-width="3" paint-order="stroke" vector-effect="non-scaling-stroke" stroke-linejoin="miter"/><path d="M100 100H200" stroke="#f00" stroke-width="3"/></svg>"##;
+    let picture = Picture::parse(src).unwrap();
+    let draw = |size: f32| {
+        let mut dl = DisplayList::new();
+        dl.rect(Rect::new(0.0, 0.0, 80.0, 80.0), 0.0, rf_render::Fill::Solid(0xff22_2222));
+        picture.draw(&mut dl, Rect::new(8.0, 8.0, size, size), &DrawEnv::plain(0xffff_ffff, 1.0));
+        dl
+    };
+    // the path is scaled by 0.1, so a stroke of 3 px is 30 units wide; the
+    // stroke without the vector effect scales: 3 units, 0.3 px
+    let outline = rf_render::svg::outline_of(&draw(64.0));
+    assert!(outline.contains("stroke #ffffffff 30"), "{outline}");
+    assert!(outline.contains("stroke #ffff0000 3"), "{outline}");
+    // at 32 px the line is still 3 px
+    assert!(rf_render::svg::outline_of(&draw(32.0)).contains("stroke #ffffffff 60"));
+    let Some(mut gpu) = renderer() else { return };
+    let fonts = FontCollection::new();
+    for scale in [1.0, 2.0] {
+        let size = (80.0 * scale) as u32;
+        let limits = Limits { exact: 4, edge_fraction: 0.06, worst: 96 };
+        compare(&mut gpu, &format!("svg-non-scaling-{scale}"), &draw(64.0), &fonts, size, size, scale, limits);
+/// Luminance masks whose picture has shapes over shapes (a black hole in
+/// a white rect), on groups with transforms and with a clip path: the
+/// mask's picture is drawn in a layer whose filter turns luminance into
+/// alpha, inside the mask of the group's layer.
+#[test]
+fn svg_masks_with_holes_match_fatmap() {
+    let Some(mut gpu) = renderer() else { return };
+    let fonts = FontCollection::new();
+    let ring = r##"<svg viewBox="0 0 100 100"><defs><mask id="m" maskUnits="userSpaceOnUse" x="-10" y="-10" width="120" height="120"><rect x="-10" y="-10" width="120" height="120" fill="#fff"/><circle cx="50" cy="50" r="20" fill="#000"/></mask></defs><rect width="100" height="100" fill="#c33"/><g mask="url(#m)"><circle cx="50" cy="50" r="40" fill="#fff"/></g></svg>"##;
+    let placed = r##"<svg viewBox="0 0 100 100"><defs><mask id="m" maskUnits="userSpaceOnUse" x="-10" y="-10" width="120" height="120"><rect x="-10" y="-10" width="120" height="120" fill="#fff"/><g fill="#000" transform="translate(50 50) rotate(30) scale(20)"><circle r="1" transform="translate(.3 0)"/></g></mask></defs><g mask="url(#m)"><circle r="1" fill="#36c" transform="translate(50 50) scale(40)"/></g></svg>"##;
+    let clipped = r##"<svg viewBox="0 0 100 100"><defs><clipPath id="a"><rect x="-0.5" y="-0.5" width="1" height="1" transform="translate(50 50) scale(70 90)"/></clipPath><mask id="m"><rect width="100" height="100" fill="#888"/><circle cx="50" cy="50" r="20" fill="#000"/></mask></defs><rect width="100" height="100" fill="red"/><g clip-path="url(#a)" mask="url(#m)"><circle cx="50" cy="50" r="40" fill="#fff"/></g></svg>"##;
+    let var = |_: &str| None;
+    for (name, src) in [("ring", ring), ("placed", placed), ("clipped", clipped)] {
+        let picture = Picture::parse(src).unwrap();
+        let env = DrawEnv { current_color: 0xff00_0000, opacity: 1.0, var: &var };
+        let mut dl = DisplayList::new();
+        dl.rect(Rect::new(0.0, 0.0, 96.0, 96.0), 0.0, rf_render::Fill::Solid(0xff44_4444));
+        picture.draw(&mut dl, Rect::new(0.0, 0.0, 96.0, 96.0), &env);
+        let limits = Limits { exact: 4, edge_fraction: 0.06, worst: 96 };
+        compare(&mut gpu, &format!("svg-mask-{name}"), &dl, &fonts, 96, 96, 1.0, limits);
+    }
+}
+
 /// The icons of the showcase's "Icons styled by CSS" (lucide-style:
 /// `stroke="currentColor"`, round caps and joins): `stroke-width`,
 /// `fill` and `stroke-dasharray` from CSS, a `stroke-width` transition
