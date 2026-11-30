@@ -33,29 +33,16 @@ css-align/abspos/stretch-intrinsic-size-vrl-vrl.html	4/12	an absolutely position
 css-align/baseline-rules/synthesized-baseline-flexbox-001.html	5/7	synthesized baseline of a box without text (border, padding, margin)	#1: div.border-padding-margin offset-y 125, expected 30
 css-align/baseline-rules/synthesized-baseline-grid-001.html	7/7	synthesized baseline of a box without text (border, padding, margin)	#1: div.border-padding-margin offset-y 125, expected 30
 css-align/baseline-rules/synthesized-baseline-inline-block-001.html	3/3	synthesized baseline of a box without text (border, padding, margin)	#1: div.border-padding-margin offset-y 125, expected 30
-css-align/blocks/justify-self-block-in-inline.html	2/2	justify-self does nothing on a block in block layout	#1: div.block-in-inline width 782, expected 200
-css-align/blocks/justify-self-htb-ltr-htb.html	14/16	justify-self does nothing on a block in block layout	#1: div.item width 40, expected 20
-css-align/blocks/justify-self-htb-ltr-vlr.html	14/16	justify-self does nothing on a block in block layout	#1: div.item width 40, expected 20
-css-align/blocks/justify-self-htb-ltr-vrl.html	14/16	justify-self does nothing on a block in block layout	#1: div.item width 40, expected 20
-css-align/blocks/justify-self-htb-rtl-htb.html	14/16	justify-self does nothing on a block in block layout	#1: div.item width 40, expected 20
-css-align/blocks/justify-self-htb-rtl-vlr.html	14/16	justify-self does nothing on a block in block layout	#1: div.item width 40, expected 20
-css-align/blocks/justify-self-htb-rtl-vrl.html	14/16	justify-self does nothing on a block in block layout	#1: div.item width 40, expected 20
-css-align/blocks/justify-self-text-align-2.html	2/3	justify-self does nothing on a block in block layout	#1: div.item offset-x 0, expected 100
-css-align/blocks/justify-self-vlr-ltr-htb.html	14/16	justify-self does nothing on a block in block layout	#1: div.item height 40, expected 20
-css-align/blocks/justify-self-vlr-ltr-vlr.html	14/16	justify-self does nothing on a block in block layout	#1: div.item height 40, expected 20
-css-align/blocks/justify-self-vlr-ltr-vrl.html	14/16	justify-self does nothing on a block in block layout	#1: div.item height 40, expected 20
-css-align/blocks/justify-self-vlr-rtl-htb.html	14/16	justify-self does nothing on a block in block layout	#1: div.item height 40, expected 20
-css-align/blocks/justify-self-vlr-rtl-vlr.html	14/16	justify-self does nothing on a block in block layout	#1: div.item height 40, expected 20
-css-align/blocks/justify-self-vlr-rtl-vrl.html	14/16	justify-self does nothing on a block in block layout	#1: div.item height 40, expected 20
-css-align/blocks/justify-self-vrl-ltr-htb.html	14/16	justify-self does nothing on a block in block layout	#1: div.item height 40, expected 20
-css-align/blocks/justify-self-vrl-ltr-vlr.html	14/16	justify-self does nothing on a block in block layout	#1: div.item height 40, expected 20
-css-align/blocks/justify-self-vrl-ltr-vrl.html	14/16	justify-self does nothing on a block in block layout	#1: div.item height 40, expected 20
-css-align/blocks/justify-self-vrl-rtl-htb.html	14/16	justify-self does nothing on a block in block layout	#1: div.item height 40, expected 20
-css-align/blocks/justify-self-vrl-rtl-vlr.html	14/16	justify-self does nothing on a block in block layout	#1: div.item height 40, expected 20
-css-align/blocks/justify-self-vrl-rtl-vrl.html	14/16	justify-self does nothing on a block in block layout	#1: div.item height 40, expected 20
-css-align/blocks/safe-justify-self-htb.html	12/24	justify-self does nothing on a block in block layout	#7: div.item.unsafe offset-x 0, expected -10
-css-align/blocks/safe-justify-self-vlr.html	12/24	justify-self does nothing on a block in block layout	#7: div.item.unsafe offset-y 0, expected -10
-css-align/blocks/safe-justify-self-vrl.html	12/24	justify-self does nothing on a block in block layout	#7: div.item.unsafe offset-y 0, expected -10
+css-align/blocks/justify-self-block-in-inline.html	1/2	a block inside an inline box with justify-self	#2: div.block-in-inline width 0, expected 100
+css-align/blocks/justify-self-htb-ltr-vlr.html	2/16	self-start and self-end of a block whose writing mode is not its parent's	#12: div.item.rtl offset-x 20, expected 0
+css-align/blocks/justify-self-htb-ltr-vrl.html	2/16	self-start and self-end of a block whose writing mode is not its parent's	#4: div.item offset-x 0, expected 20
+css-align/blocks/justify-self-htb-rtl-vlr.html	2/16	self-start and self-end of a block whose writing mode is not its parent's	#12: div.item.rtl offset-x 20, expected 0
+css-align/blocks/justify-self-htb-rtl-vrl.html	2/16	self-start and self-end of a block whose writing mode is not its parent's	#4: div.item offset-x 0, expected 20
+css-align/blocks/justify-self-text-align-2.html	2/3	justify-self against text-align of the parent	#1: div.item offset-x 0, expected 100
+css-align/blocks/justify-self-vlr-ltr-htb.html	2/16	self-start and self-end of a block whose writing mode is not its parent's	#12: div.item.rtl offset-y 20, expected 0
+css-align/blocks/justify-self-vlr-rtl-htb.html	2/16	self-start and self-end of a block whose writing mode is not its parent's	#12: div.item.rtl offset-y 20, expected 0
+css-align/blocks/justify-self-vrl-ltr-htb.html	2/16	self-start and self-end of a block whose writing mode is not its parent's	#12: div.item.rtl offset-y 20, expected 0
+css-align/blocks/justify-self-vrl-rtl-htb.html	2/16	self-start and self-end of a block whose writing mode is not its parent's	#12: div.item.rtl offset-y 20, expected 0
 css-box/margin-trim/block-container-block-end-last-child-with-border.html	1/2	margin-trim is not supported	#2: item.collapsed offset-y 79, expected 59
 css-box/margin-trim/block-container-block-end-nested-last-child-with-border.html	2/3	margin-trim is not supported	#2: item.collapsed offset-y 93, expected 68
 css-box/margin-trim/block-container-block-end-self-collapsing-children-nested-at-bottom.html	7/7	margin-trim is not supported	#1: item.collapsed offset-y 318, expected 58

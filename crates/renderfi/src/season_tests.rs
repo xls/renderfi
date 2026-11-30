@@ -1039,3 +1039,33 @@ fn an_absolute_box_aligned_between_its_insets_updates_like_a_full_build() {
     ];
     steps_like_full_builds(ABS_ALIGN, 412.0, 900.0, &steps);
 }
+
+/// A block with justify-self in a 100 px block (WPT css-align/blocks).
+const BLOCK_JUSTIFY: &str = r#"<link rel="preset" href="html"><body style="margin: 0">
+  <div id="p" style="width: 100px">
+    <div id="b" style="justify-self: center"><div style="width: 20px; height: 10px"></div></div>
+  </div>
+</body>"#;
+
+/// justify-self shrinks a block with an auto width to its content and
+/// places it across its parent, as in Chromium: center at 40, 20 wide (it
+/// was 100 wide at 0).
+#[test]
+fn justify_self_places_a_block_in_its_parent() {
+    let ui = load(BLOCK_JUSTIFY, 412.0, 900.0);
+    assert_eq!(rect(&ui, "b"), (40.0, 0.0, 20.0, 10.0));
+}
+
+/// The alignment, the direction and the width change: an update equals a
+/// full build.
+#[test]
+fn justify_self_on_a_block_updates_like_a_full_build() {
+    let steps: Vec<Step> = vec![
+        Box::new(|ui| ui.set_style(ui.find("b").unwrap(), "justify-self: end").unwrap()),
+        Box::new(|ui| ui.set_style(ui.find("p").unwrap(), "width: 200px; direction: rtl").unwrap()),
+        Box::new(|ui| ui.set_style(ui.find("b").unwrap(), "justify-self: stretch").unwrap()),
+        Box::new(|ui| ui.set_style(ui.find("b").unwrap(), "justify-self: left").unwrap()),
+        Box::new(|ui| ui.set_style(ui.find("p").unwrap(), "").unwrap()),
+    ];
+    steps_like_full_builds(BLOCK_JUSTIFY, 412.0, 900.0, &steps);
+}

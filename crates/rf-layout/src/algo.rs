@@ -2229,15 +2229,7 @@ impl<'t, T: LayoutTree> Ctx<'t, T> {
             }
             at
         };
-        let side = |a: AlignSelf, start_is_end: bool| match a {
-            AlignSelf::Center => 0.5,
-            AlignSelf::Left => 0.0,
-            AlignSelf::Right => 1.0,
-            AlignSelf::SelfStart => rtl as u8 as f32,
-            AlignSelf::SelfEnd => !rtl as u8 as f32,
-            AlignSelf::FlexEnd | AlignSelf::LastBaseline => !start_is_end as u8 as f32,
-            _ => start_is_end as u8 as f32,
-        };
+        let side = |a: AlignSelf, start_is_end: bool| inline_side(a, start_is_end, rtl);
         let x = match (l, r) {
             (Some(l), Some(r)) if aligned(cs.justify_self) => {
                 in_insets(side(cs.justify_self, prtl), cs.self_safety & 3, prtl, pbor.left + l, psize.width - pbor.right - r, (pbor.left, psize.width - pbor.right), w + ml + mr) + ml
@@ -2280,6 +2272,22 @@ impl<'t, T: LayoutTree> Ctx<'t, T> {
 /// and aligned between the insets (`normal` and `stretch` fill the room).
 fn aligned(a: AlignSelf) -> bool {
     !matches!(a, AlignSelf::Auto | AlignSelf::Stretch)
+}
+
+/// Where `justify-self` value `a` puts a box across the room on the
+/// inline axis: 0 the left, 1 the right, 0.5 the middle. `prtl`: the
+/// parent's direction (`start`, `end`), `rtl`: the box's own
+/// (`self-start`, `self-end`).
+fn inline_side(a: AlignSelf, prtl: bool, rtl: bool) -> f32 {
+    match a {
+        AlignSelf::Center => 0.5,
+        AlignSelf::Left => 0.0,
+        AlignSelf::Right => 1.0,
+        AlignSelf::SelfStart => rtl as u8 as f32,
+        AlignSelf::SelfEnd => !rtl as u8 as f32,
+        AlignSelf::FlexEnd | AlignSelf::LastBaseline => !prtl as u8 as f32,
+        _ => prtl as u8 as f32,
+    }
 }
 
 /// The parent of an absolutely positioned child, for its static position.

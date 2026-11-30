@@ -390,3 +390,30 @@ fn inline_level_siblings_share_lines() {
     t.run(root, Definite(400.0), MaxContent);
     assert_rect(&t, inner, 0.0, 0.0, 80.0, 50.0);
 }
+
+#[test]
+fn justify_self_aligns_a_block_in_a_block() {
+    // CSS Align 3 (WPT css-align/blocks): a block with an auto width and
+    // justify-self is as wide as its content (20) and placed across the
+    // 100 wide parent: center 40, end 80, in rtl start 80, left 0. Auto
+    // margins win over it. A box wider than the parent starts at the
+    // start; `unsafe` keeps it where it is aligned.
+    let x_w = |align: AlignSelf, rtl: bool, w: f32, safety: u8, auto: bool| {
+        let mut t = Tree::default();
+        let inner = t.leaf(sized(w, 10.0));
+        let margin = if auto { Edges { left: Auto, right: Px(0.0), top: Px(0.0), bottom: Px(0.0) } } else { Edges::all(Px(0.0)) };
+        let b = t.node(Style { display: Display::Block, justify_self: align, self_safety: safety, margin, ..s() }, &[inner]);
+        let root = t.node(Style { display: Display::Block, rtl, ..sized(100.0, 100.0) }, &[b]);
+        t.run(root, MaxContent, MaxContent);
+        let r = t.layout(b).rect;
+        (r.x, r.width)
+    };
+    assert_eq!(x_w(AlignSelf::Center, false, 20.0, 0, false), (40.0, 20.0));
+    assert_eq!(x_w(AlignSelf::FlexEnd, false, 20.0, 0, false), (80.0, 20.0));
+    assert_eq!(x_w(AlignSelf::FlexStart, true, 20.0, 0, false), (80.0, 20.0));
+    assert_eq!(x_w(AlignSelf::Left, true, 20.0, 0, false), (0.0, 20.0));
+    assert_eq!(x_w(AlignSelf::Stretch, false, 20.0, 0, false), (0.0, 100.0));
+    assert_eq!(x_w(AlignSelf::Center, false, 20.0, 0, true), (80.0, 20.0));
+    assert_eq!(x_w(AlignSelf::FlexEnd, false, 120.0, 0, false), (0.0, 120.0));
+    assert_eq!(x_w(AlignSelf::FlexEnd, false, 120.0, Style::UNSAFE, false), (-20.0, 120.0));
+}

@@ -177,14 +177,21 @@ impl<'t, T: LayoutTree> Ctx<'t, T> {
             Some(w) => w,
             // a width taken from the content (an inline-level box with
             // an auto width: fit-content)
-            None if cs.size.width.is_intrinsic() || cs.inline_level || cs.fit_in_block => {
+            None if cs.size.width.is_intrinsic() || cs.inline_level || cs.fit_in_block || aligned(cs.justify_self) => {
                 let avail = Size { width: Definite(room.max(0.0)), height: MaxContent };
                 self.compute(c, Inputs::measure(NONE, cb, avail)).size.width
             }
             None => clamp(room, s.min.width, s.max.width).max(pb.width),
         };
         let (_, mut extra_l, mut extra_r) = align_box(room - w, AlignItems::FlexStart, m.auto.left, m.auto.right);
-        if rtl && !m.auto.left && !m.auto.right {
+        if aligned(cs.justify_self) && !m.auto.left && !m.auto.right {
+            // justify-self (CSS Align 3, block containers): across the
+            // room; a box larger than it starts at the start, unless `unsafe`
+            let free = room - w;
+            let k = inline_side(cs.justify_self, rtl, cs.rtl);
+            let k = if free < 0.0 && cs.self_safety & 3 != Style::UNSAFE { rtl as u8 as f32 } else { k };
+            (extra_l, extra_r) = (k * free, (1.0 - k) * free);
+        } else if rtl && !m.auto.left && !m.auto.right {
             // right to left: a box that does not fill the width sits at the right
             (extra_l, extra_r) = (room - w, 0.0);
         }

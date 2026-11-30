@@ -387,7 +387,7 @@ Values that are not valid for the property are a warning: `CSS: width: 2em: expe
 | `grid-column`, `grid-row` | placement text | `auto` |
 | `grid-row-start`, `grid-row-end`, `grid-column-start`, `grid-column-end` | one line: `2`, `-1`, `span 2`, `auto` | not set |
 | `justify-items` | `stretch`, `flex-start`, `flex-end`, `center` | `stretch` |
-| `justify-self` | `auto`, `stretch`, `flex-start`, `flex-end`, `center`, `anchor-center`; the web's `start`, `end`, `self-start`, `self-end`, `left`, `right`, `baseline`, `last baseline`, `safe end`, `unsafe end` too. On an absolutely positioned box with `left` and `right`, as `align-self` with `top` and `bottom` | `auto` |
+| `justify-self` | `auto`, `stretch`, `flex-start`, `flex-end`, `center`, `anchor-center`; the web's `start`, `end`, `self-start`, `self-end`, `left`, `right`, `baseline`, `last baseline`, `safe end`, `unsafe end` too. On an absolutely positioned box with `left` and `right`, as `align-self` with `top` and `bottom`. On a block in a block with an `auto` width, the block is as wide as its content and placed across its parent (auto margins win; a block wider than its parent starts at the start unless `unsafe`) | `auto` |
 | `overflow`, `overflow-x`, `overflow-y` | `visible`, `hidden`, `scroll`, `auto`, `clip` | `visible` |
 | `overflow-clip-margin` | a length, after `padding-box`, `border-box` or `content-box`: how far `clip` still draws outside the box (see [Position and stacking](#position-and-stacking)) | `0px` |
 | `box-decoration-break` | `slice`, `clone`: the box of a span broken across lines (see [Inline boxes](#inline-boxes)) | `slice` |
