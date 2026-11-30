@@ -2668,6 +2668,7 @@ Web CSS still writes some properties with the `-webkit-` prefix. renderfi reads 
 | `-webkit-background-clip` | `background-clip` (`text` too) |
 | `-webkit-text-fill-color` | `color`. On the web it fills only the glyphs; here it also changes `currentColor`. Write it after `color` |
 | `-webkit-backdrop-filter` | `backdrop-filter` |
+| `-webkit-backface-visibility` | `backface-visibility` |
 | `-webkit-mask`, `-webkit-mask-image`, `-webkit-mask-size`, `-webkit-mask-position`, `-webkit-mask-repeat`, `-webkit-mask-clip`, `-webkit-mask-origin`, `-webkit-mask-composite` | `mask` and its longhands. `-webkit-mask-composite` also takes the old words `source-over`, `source-out`, `source-in` and `xor` |
 | `-webkit-user-select` | `user-select` |
 | `-webkit-appearance` | `appearance` |
