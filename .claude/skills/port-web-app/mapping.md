@@ -91,6 +91,7 @@ The parity matrix [docs/parity.md](../../../docs/parity.md) has the full lists w
 | `getBoundingClientRect` | `ui.layout(node)` | [scrolling.md](../../../docs/guide/scrolling.md#scrolling-from-code) |
 | `scrollIntoView`, `scrollTo` | `ui.scroll_into_view`, `ui.scroll_to` | [scrolling.md](../../../docs/guide/scrolling.md#scrolling-from-code) |
 | `matchMedia("(prefers-color-scheme: dark)")` | `@media` in CSS; `ui.set_preferred_color_scheme` to choose | [css.md](../../../docs/guide/css.md#media) |
+| `useMediaQuery("(max-width: 600px)")`, `window.matchMedia(q).matches` with a `change` listener, a `useIsMobile` hook | a media signal: `ui.set_media_signal("phone", "(width < 600px)")` once at the start, then `<show when={media.phone}>` or `class={media.phone ? "compact" : ""}` in the markup: no state and no listener in code. Code reads `ui.data("media.phone")`; a watch on `media.phone` is the `change` event. Layout that only changes styles stays `@media` in CSS. In the QuickJS host `window.matchMedia` works as it is | [css.md](../../../docs/guide/css.md#in-code-matchmedia-and-media-signals) |
 | `Intl.NumberFormat`, `toLocaleString()`, `toFixed` for money | `formatNumber(x, {style: "currency", currency: "EUR"})` in the markup, with the same options | [locale-formatting.md](../../../docs/guide/locale-formatting.md#in-markup) |
 | `Intl.DateTimeFormat`, `toLocaleDateString()`, `formatRange` | `formatDate(d, {dateStyle: "medium", timeZone: "..."})`, `formatDateRange(a, b, {...})`; `d` is ms since 1970 or ISO text | [locale-formatting.md](../../../docs/guide/locale-formatting.md#in-markup) |
 | `Intl.RelativeTimeFormat`, `Intl.PluralRules`, `Intl.ListFormat` | `relativeTime(-3, "day", {numeric: "auto"})`, `plural(n, {one: "# item", other: "# items"})`, `formatList(list, "field")` | [locale-formatting.md](../../../docs/guide/locale-formatting.md) |
@@ -108,7 +109,7 @@ A port in C++, Python, Swift or AngelScript finds the API in objects like the br
 | `document.querySelector`, `getElementById`, `createElement` | `ui.querySelector(sel)`, `ui.getNodeById(id)`, `ui.createNode(info)` |
 | an `Element`: `setAttribute`, `style`, `getBoundingClientRect`, `appendChild`, `textContent`, `focus` | a `Node`: `node.set(name, value)`, `node.setStyle(css)`, `node.layout()`, `node.appendChild(child)`, `node.textContent()`, `node.focus()` |
 | `element.scrollTo`, `scrollIntoView` | `node.scroll.to(...)`, `node.scroll.intoView(...)` |
-| `document.styleSheets`, `matchMedia` | `ui.styles` |
+| `document.styleSheets`, `matchMedia` | `ui.styles` (`ui.styles.matchMedia(q)`, `ui.styles.setMediaSignal({name, query})`) |
 | `fetch`, `WebSocket`, `AbortController` | `ui.net` |
 | `localStorage` | `ui.storage` |
 | `location`, `history` | `ui.router` |

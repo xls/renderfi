@@ -353,6 +353,11 @@ pub fn parse(value: &str, errors: &mut Vec<String>) -> Vec<Transition> {
             "display" => Target::Discrete(Discrete::Display),
             "overlay" => Target::Discrete(Discrete::Overlay),
             name if name.len() > 2 && name.starts_with("--") => Target::Var(Arc::from(name)),
+            // (the size and place of a background are in its layers)
+            "background-position" | "background-position-x" | "background-position-y" | "background-size" => match FIELDS.iter().position(|f| f.name == "background-image") {
+                Some(f) => Target::Field(f),
+                None => continue,
+            },
             name => match FIELDS.iter().position(|f| f.name == name) {
                 Some(f) => Target::Field(f),
                 None => {
@@ -367,6 +372,16 @@ pub fn parse(value: &str, errors: &mut Vec<String>) -> Vec<Transition> {
         };
         let discrete = l.get(4).is_some_and(|b| b[i % b.len()] == "allow-discrete");
         if duration > 0.0 {
+            // a shorthand moves its longhands too, as in CSS: `border-radius`
+            // moves each corner, also one with a radius of its own or a
+            // percentage (the field of the shorthand holds one px value)
+            if let Target::Field(f) = target {
+                for long in rf_markup::family_longhands(FIELDS[f].name) {
+                    if let Some(g) = FIELDS.iter().position(|x| x.name == *long) {
+                        out.push(Transition { target: Target::Field(g), duration, delay, easing, discrete });
+                    }
+                }
+            }
             out.push(Transition { target, duration, delay, easing, discrete });
         }
     }
@@ -452,8 +467,13 @@ enum Val {
     Shadows(Vec<Shadow>),
     /// The `background-image` layers with their sizes, places and repeats.
     Layers(Vec<BgLayer>),
-    /// The radius of one corner: across, down.
-    Corner([f32; 2]),
+    /// Two numbers that move each on their own (the gaps: rows, columns).
+    Pair([f32; 2]),
+    /// The radius of one corner, across and down: each a length with a
+    /// percentage (of the width across, of the height down). Px and
+    /// percent blend each on their own, as calc() does in CSS, so 0 to
+    /// 50% moves in both directions.
+    Radius([rf_core::effects::Len; 2]),
     /// A `font-weight`, 1 to 1000.
     Weight(f32),
     /// A `font-stretch` as a percentage (100 is normal).
@@ -510,7 +530,15 @@ impl Val {
             Val::C(c) => format!("#{:06x}{}", c & 0xFF_FFFF, if c >> 24 == 0xFF { String::new() } else { format!("{:02x}", c >> 24) }),
             Val::D(v) => d(v),
             Val::E(e) => e.iter().map(|v| format!("{}px", n(*v))).collect::<Vec<_>>().join(" "),
-            Val::Corner([a, b]) => format!("{}px {}px", n(*a), n(*b)),
+            Val::Pair([a, b]) => format!("{}px {}px", n(*a), n(*b)),
+            Val::Radius(r) => {
+                let len = |l: &rf_core::effects::Len| match (l.px, l.percent) {
+                    (px, 0.0) => format!("{}px", n(px)),
+                    (0.0, p) => format!("{}%", n(p)),
+                    (px, p) => format!("calc({}% + {}px)", n(p), n(px)),
+                };
+                format!("{} {}", len(&r[0]), len(&r[1]))
+            }
             Val::O(Some([x, y, ..])) => format!("{}px {}px", n(*x), n(*y)),
             Val::O(None) => "none".into(),
             other => {
@@ -593,7 +621,8 @@ fn lerp(a: &Val, b: &Val, t: f32) -> Val {
         (Val::Shadows(x), Val::Shadows(y)) => rf_core::deco::mix_shadows(x, y, t).map_or_else(|| flip(a, b, t), Val::Shadows),
         // gradients with the same stops blend; other backgrounds cross-fade
         (Val::Layers(x), Val::Layers(y)) => Val::Layers(rf_core::deco::mix_layers(x, y, t)),
-        (Val::Corner(x), Val::Corner(y)) => Val::Corner([l(x[0], y[0]), l(x[1], y[1])]),
+        (Val::Pair(x), Val::Pair(y)) => Val::Pair([l(x[0], y[0]), l(x[1], y[1])]),
+        (Val::Radius(x), Val::Radius(y)) => Val::Radius([x[0].mix(y[0], t), x[1].mix(y[1], t)]),
         (Val::Weight(x), Val::Weight(y)) => Val::Weight(l(*x, *y)),
         (Val::Stretch(x), Val::Stretch(y)) => Val::Stretch(l(*x, *y)),
         (Val::TextShadows(x), Val::TextShadows(y)) => Val::TextShadows(TextShadows::mix_lists(x, y, t)),
@@ -685,7 +714,11 @@ fn composite(under: &Val, v: Val, how: Composition) -> Val {
             Val::D(Dimension::from_linear(p0 + p1, v0 + v1))
         }
         (Val::E(x), Val::E(y)) => Val::E([x[0] + y[0], x[1] + y[1], x[2] + y[2], x[3] + y[3]]),
-        (Val::Corner(x), Val::Corner(y)) => Val::Corner([x[0] + y[0], x[1] + y[1]]),
+        (Val::Pair(x), Val::Pair(y)) => Val::Pair([x[0] + y[0], x[1] + y[1]]),
+        (Val::Radius(x), Val::Radius(y)) => {
+            let add = |a: rf_core::effects::Len, b: rf_core::effects::Len| rf_core::effects::Len { px: a.px + b.px, percent: a.percent + b.percent };
+            Val::Radius([add(x[0], y[0]), add(x[1], y[1])])
+        }
         (Val::O(Some(x)), Val::O(Some(y))) => Val::O(Some([0, 1, 2, 3, 4].map(|i| x[i] + y[i]))),
         (Val::T(x), Val::T(y)) => {
             let n = |l: &TransformList| l.0.iter().take_while(|f| **f != TransformFn::None).count();
@@ -829,11 +862,12 @@ macro_rules! corner {
     ($name:literal, $i:literal) => {
         Field {
             name: $name,
-            get: |s| Val::Corner(s.paint.radii()[$i]),
+            get: |s| Val::Radius(s.paint.corner($i)),
             set: |s, v| {
-                if let Val::Corner(x) = v {
+                if let Val::Radius(x) = v {
                     // (the same as `border-radius`: no radius of its own)
-                    let own = (x != [s.paint.border_radius; 2]).then_some(x.map(rf_core::effects::Len::px));
+                    let all = rf_core::effects::Len::px(s.paint.border_radius);
+                    let own = (x != [all; 2]).then_some(x);
                     if own.is_some() || s.paint.deco.is_some() {
                         s.paint.deco_mut().corners[$i] = own;
                         s.paint.trim_deco();
@@ -1218,9 +1252,9 @@ static FIELDS: &[Field] = &[
     Field {
         name: "gap",
         // (two numbers, as in CSS: the gap between rows, then between columns)
-        get: |s| Val::Corner([s.layout.gap.height, s.layout.gap.width]),
+        get: |s| Val::Pair([s.layout.gap.height, s.layout.gap.width]),
         set: |s, v| {
-            if let Val::Corner([row, column]) = v {
+            if let Val::Pair([row, column]) = v {
                 s.layout.gap = rf_layout::Size { width: column, height: row };
             }
         },
@@ -1625,7 +1659,16 @@ fn parse_val(like: &Val, text: &str, env: &rf_core::LenEnv) -> Option<Val> {
         Val::Shadows(_) => Val::Shadows(Shadow::parse_list_env(t, env).ok()?),
         Val::Layers(_) => Val::Layers(rf_core::deco::parse_layers(t, "", "", "").ok()?),
         // (px, or one or two lengths in other units: `gap: 1em`)
-        Val::Corner(_) => Val::Corner(match rf_core::deco::parse_corner(t) {
+        // (px and %, or one or two lengths in other units: `2em`)
+        Val::Radius(_) => Val::Radius(match rf_core::deco::parse_corner_len(t) {
+            Some(c) => c,
+            None => match t.split_whitespace().map(px).collect::<Option<Vec<f32>>>()?[..] {
+                [a] if a >= 0.0 => [rf_core::effects::Len::px(a); 2],
+                [a, b] if a >= 0.0 && b >= 0.0 => [rf_core::effects::Len::px(a), rf_core::effects::Len::px(b)],
+                _ => return None,
+            },
+        }),
+        Val::Pair(_) => Val::Pair(match rf_core::deco::parse_corner(t) {
             Some(c) => c,
             None => match t.split_whitespace().map(px).collect::<Option<Vec<f32>>>()?[..] {
                 [a] if a >= 0.0 => [a, a],

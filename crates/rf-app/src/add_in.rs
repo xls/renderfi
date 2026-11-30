@@ -390,6 +390,9 @@ impl UiHook for Bound {
 /// (`RF_TOOLS`). Returns when the add-ins want the next turn; asks the UI
 /// for a new picture when they want one.
 pub(crate) fn frame(ui: &mut Ui, window: &mut pf::Window, renderer: &Renderer) -> Option<Instant> {
+    // the browser draws what the app's fonts lack (emoji, other scripts)
+    #[cfg(target_arch = "wasm32")]
+    crate::web_text::install(ui);
     crate::tools::auto_install(ui);
     let mut hook = ui.take_hook::<Bound>()?;
     let wake = match Host::of(&mut hook) {

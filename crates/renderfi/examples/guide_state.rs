@@ -13,6 +13,7 @@ pub fn main() {
     write_and_read();
     derived_values();
     watch_for_outside_work();
+    media_signals();
     typed_handles();
     component_state();
     from_another_thread();
@@ -115,6 +116,46 @@ pub fn watch_for_outside_work() {
     // That value follows from the text, so it is an expression:
     ui.set_computed("draft.empty", "len(trim(draft.text)) == 0").unwrap();
     assert_eq!(ui.data("draft.empty"), Some(&Value::Bool(false)));
+}
+// endregion
+
+// region: state-media
+/// A phone layout and a desktop layout from one markup, like
+/// `window.matchMedia` and React's `useMediaQuery`. A media signal is
+/// true while its query holds; the markup reads it, and a watch on it
+/// hears each change. Nothing is tested while the size and the settings
+/// stay the same.
+pub fn media_signals() {
+    let mut ui = Ui::new();
+    ui.set_media_signal("phone", "(width < 600px)").unwrap();
+    ui.set_media_signal("touch", "(pointer: coarse)").unwrap();
+    let root = ui
+        .load_markup(
+            r#"<box class="app">
+              <show when={media.phone}><box id="tabs" class="bottom-tabs"/></show>
+              <show when={!media.phone}><box id="side" class="side-bar"/></show>
+              <box class={media.touch ? "toolbar big" : "toolbar"}/>
+            </box>"#,
+        )
+        .unwrap();
+    ui.set_root(root).unwrap();
+    ui.update(1200.0, 800.0);
+    assert!(ui.find("side").is_some() && ui.find("tabs").is_none());
+
+    // the change event: a watch on the signal, told once per change
+    let watch = ui.watch_queued(Watch::path("media.phone")).unwrap();
+    ui.update(400.0, 800.0); // the window gets narrow
+    assert!(ui.find("tabs").is_some());
+    assert_eq!(ui.data("media.phone"), Some(&Value::Bool(true)));
+    assert!(ui.next_signal_change().is_some_and(|c| c.value == Value::Bool(true)));
+
+    // a query tested once, in code: the web's matchMedia(q).matches
+    let wide = ui.match_media("(min-width: 1000px) and (hover: hover)").unwrap();
+    assert!(!wide.matches(&ui));
+    // a query that does not parse says where and what there is
+    let error = ui.match_media("(widht < 600px)").unwrap_err();
+    assert!(error.message.contains("widht"));
+    ui.unwatch(watch);
 }
 // endregion
 

@@ -2634,7 +2634,9 @@ A plugin adds widget types, providers and functions (guide:
   covers each pixel from its distance to the stroke, with the joins and
   caps (`rf-render/src/lines.rs`, which is also the CPU reference of that
   math). A line that changes in every frame then costs its instances, no
-  sprite and no atlas upload. UI shaders
+  sprite and no atlas upload. A volatile path that is not drawn as pieces
+  (a fill, a dash) and comes again the same in the next frame is kept
+  in the atlas like any other path. UI shaders
   are written once in GLSL, compiled to SPIR-V offline (`.spv` files are
   checked in), and translated to HLSL for D3D12 (`shaders/hlsl/`), MSL for
   Metal (`shaders/msl/`) and WGSL for WebGPU (`shaders/wgsl/`) by our own

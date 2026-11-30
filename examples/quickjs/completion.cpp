@@ -104,6 +104,29 @@ declare class TextDecoder {
 declare class DOMException extends Error {
     constructor(message?: string, name?: string);
 }
+
+/** What a MediaQueryList tells its listeners. */
+interface MediaQueryListEvent {
+    readonly type: "change";
+    readonly matches: boolean;
+    readonly media: string;
+}
+/** A media query and whether it holds now, from matchMedia. It is a media signal of renderfi (ui.styles.setMediaSignal): the listeners are told once per change, after a resize or a new setting. */
+interface MediaQueryList {
+    readonly media: string;
+    readonly matches: boolean;
+    onchange: ((event: MediaQueryListEvent) => void) | null;
+    addEventListener(type: "change", listener: (event: MediaQueryListEvent) => void): void;
+    removeEventListener(type: "change", listener: (event: MediaQueryListEvent) => void): void;
+    /** The old name of addEventListener("change", ...). */
+    addListener(listener: (event: MediaQueryListEvent) => void): void;
+    /** The old name of removeEventListener("change", ...). */
+    removeListener(listener: (event: MediaQueryListEvent) => void): void;
+}
+/** Test a media query, as after @media: "(width < 600px)". A query that does not parse throws a SyntaxError that says where. */
+declare function matchMedia(query: string): MediaQueryList;
+/** The global object, as in a browser: window.matchMedia. */
+declare const window: { matchMedia(query: string): MediaQueryList };
 )TS";
 
 const char* const kKeywords[] = {"const", "let", "function", "class", "if", "else", "for", "while", "return", "import", "export", "async", "await", "new", "typeof",

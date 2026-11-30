@@ -4,24 +4,34 @@
 // (the top-level `let`s and `var`s are carried over).
 
 let count = 0;
+// the markup the panel was made from (carried over a reload, like count)
+let built = "";
+
+const MARKUP = `
+    <box id="hello" style="flex-direction: column; gap: 12; padding: 24; align-items: flex-start">
+      <text style="font-size: 20">Hello from TypeScript</text>
+      <box style="flex-direction: row; gap: 8; align-items: center">
+        <button id="count-button" on-click="hello.count"><text>Count</text></button>
+        <button id="reset-button" on-click="hello.reset"><text>Reset</text></button>
+        <button id="crash-button" on-click="hello.crash"><text>Crash</text></button>
+      </box>
+      <text id="count-label"/>
+    </box>`;
 
 // The host calls load() after every (re)load, with this plugin's owner
-// current: what it makes belongs to the plugin. So load() finds its nodes
-// again first and makes them only when they are not there.
+// current: what it makes belongs to the plugin. load() keeps the panel of
+// the last load (with its focus) while the markup is the same, and builds it
+// again when the markup changed, so an edit of the markup shows at once.
 export function load(): void {
     let panel = ui.getNodeById("hello");
+    if (panel && built !== MARKUP) {
+        panel.destroy();
+        panel = undefined;
+    }
     if (!panel) {
-        panel = ui.loadMarkup(`
-            <box id="hello" style="flex-direction: column; gap: 12; padding: 24; align-items: flex-start">
-              <text style="font-size: 20">Hello from TypeScript</text>
-              <box style="flex-direction: row; gap: 8; align-items: center">
-                <button id="count-button" on-click="hello.count"><text>Count</text></button>
-                <button id="reset-button" on-click="hello.reset"><text>Reset</text></button>
-                <button id="crash-button" on-click="hello.crash"><text>Crash</text></button>
-              </box>
-              <text id="count-label"/>
-            </box>`);
+        panel = ui.loadMarkup(MARKUP);
         ui.getNodeById("host-main")!.appendChild(panel);
+        built = MARKUP;
     }
     show();
 }

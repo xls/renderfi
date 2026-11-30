@@ -375,6 +375,10 @@ impl TimelineView {
     /// everything else goes to `Widgets::input`, and the timeline's
     /// actions are handled. Returns the actions for the app.
     pub fn input(&mut self, ui: &mut Ui, widgets: &mut Widgets, model: &mut Timeline, event: Input) -> Vec<Action> {
+        if let Input::PointerMove { x, y } = event {
+            let r = self.graph_hover(ui, model, x, y);
+            debug_assert!(r.is_ok(), "graph hover: {r:?}");
+        }
         if let Input::Wheel { dx, dy } | Input::Scroll { dx, dy, .. } = event
             && !widgets.popup_open()
             && self.wheel(ui, widgets, model, dx, dy)
@@ -400,7 +404,9 @@ impl TimelineView {
     fn dispatch(&mut self, ui: &mut Ui, widgets: &mut Widgets, model: &mut Timeline, name: &str, a: &Action) -> Result<(), Error> {
         let drag = matches!(a.event, "drag-start" | "drag" | "drag-end" | "drag-cancel");
         // drags in time follow the pointer's frame, so the view may scroll under them
-        let in_time = drag && matches!(name, "key" | "graph-key" | "graph-handle" | "bar" | "work" | "work-start" | "work-end" | "marker");
+        // (in the graph: a drag of the key the press was on)
+        let graph_key = name == "graph" && self.graph.grab.is_some();
+        let in_time = drag && (graph_key || matches!(name, "key" | "graph-handle" | "bar" | "work" | "work-start" | "work-end" | "marker"));
         if in_time && a.event == "drag-start" {
             self.drag_origin = self.frame_at(ui, a.x - a.dx);
         }
@@ -459,9 +465,13 @@ impl TimelineView {
             ("stopwatch" | "add-key" | "prev-key" | "next-key" | "graph-prop", "click") => self.prop_button(ui, widgets, model, name, a),
             ("bar", _) if drag => self.bar_drag(ui, widgets, model, a),
             // keys
-            ("key" | "graph-key", "press") => self.key_press(ui, widgets, model, a),
-            ("key" | "graph-key", "click") => self.key_click(ui, model, a),
-            ("key" | "graph-key", _) if drag => self.key_drag(ui, widgets, model, a),
+            ("key", "press") => self.key_press(ui, widgets, model, a),
+            ("key", "click") => self.key_click(ui, model, a),
+            ("key", _) if drag => self.key_drag(ui, widgets, model, a),
+            // the keys of the graph are drawn: the press finds the one under the pointer
+            ("graph", "press") => self.graph_press(ui, widgets, model, a),
+            ("graph", "click") if self.graph.grab.is_some() => self.key_click(ui, model, a),
+            ("graph", _) if drag && self.graph.grab.is_some() => self.key_drag(ui, widgets, model, a),
             ("graph-handle", _) if drag => self.handle_drag(ui, widgets, model, a),
             ("lanes" | "graph", "click") => self.background_click(ui, model, a),
             ("lanes" | "graph", _) if drag => self.marquee_drag(ui, model, a),

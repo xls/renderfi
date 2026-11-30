@@ -109,6 +109,7 @@ await expect("an arrow, F5 and the number pad", () => {
 check(handled === 0, "F5 stays the browser's (reload)");
 
 await expect("typed text", () => x.rf_web_text(...text("é")), [`Text { ${W}, text: "é" }`]);
+await expect("typed emoji stay whole (UTF-8, no halves)", () => x.rf_web_text(...text("\u{1F44B}\u{1F3FD}\u{1F1F3}\u{1F1F4}")), [`Text { ${W}, text: "\u{1F44B}\u{1F3FD}\u{1F1F3}\u{1F1F4}" }`]);
 await expect("IME: text while it is composed", () => x.rf_web_composition(0, ...text("ni")), [`ImePreedit { ${W}, text: "ni", cursor: Some((2, 2)) }`]);
 await expect("IME: the composed text", () => x.rf_web_composition(1, ...text("你")), [`ImePreedit { ${W}, text: "", cursor: None }`, `Text { ${W}, text: "你" }`]);
 

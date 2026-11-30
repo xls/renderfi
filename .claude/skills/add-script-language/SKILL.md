@@ -21,7 +21,7 @@ There are two hosts made this way. AngelScript (a static language): the emitter 
 | owners, reload and diagnostics in the C API (`rfCreateOwner`, `rfBeginOwnerReload`, `rfReportDiagnostic`, `rfWidgetFail`, `rfSetOwnerBudget`) | on master |
 | native widgets written in script | on master |
 | a script host registry in the library: a host registers itself for MIME types (`rfRegisterScriptHost` with load, unload, reload and call; `Ui::register_script_host` in Rust) | on master |
-| script sections in markup (`<script type="text/angelscript">`, inline or `src=`), each under its own owner, reload from text or file, diagnostics mapped to `.rfml` lines; the live demo `examples/angelscript/live/counter.rfml` | on master |
+| script sections in markup (`<script type="text/angelscript">`, inline or `src=`), each under its own owner, reload from text or file, diagnostics mapped to `.rfml` lines; the live demo (`--live`, `examples/angelscript/live/counter.rfml` and its TypeScript twin `examples/quickjs/live/counter.rfml`; both hosts share `examples/scripting/live_editor.h`) | on master |
 | native plugins in the host (`rf_as_host --plugins DIR`): their functions bound from the registry (`rfEnumerateFunctions`) with one generic trampoline, kept over a hot reload of the plugin (the skill `write-a-plugin`) | on master |
 | editor help from the host: completion, hover and signature help in the code editor (`rfCodeEditorAttachScript`) and in VS Code (`rfRunLanguageServer`); help to write native widgets; the checklist of native widgets on script widgets (`rfCheckNativeWidgets`) | on master |
 | compile stages: `compile` apart from `load`, a cache of artifacts (memory, a folder, the assets), builds ahead of time (`rfCompileScripts`, `rf-bundle pack --compile-scripts`), `<script defer>` and `<script async>` | on master |
@@ -112,6 +112,7 @@ sections of an asset folder for `rf-bundle pack --compile-scripts`.
 - [ ] The checklist on script widgets (`rfCheckNativeWidgets`): its setup runs the registration again in the new context. Warnings at the lines.
 - [ ] If the language compiles (C# to IL, TypeScript to JavaScript, Lua to bytecode): `compile`, `free`, `version`, and bytes that `RF_SCRIPT_COMPILE_CACHED` loads again. A build must not run script code.
 - [ ] `--language-server` (`rfRunLanguageServer`) and `--compile-scripts` (`rfCompileScripts`) in the host program.
+- [ ] `--live FILE.rfml`: include `examples/scripting/live_editor.h` (C API only), give it the actions `live.edit` and `live.apply` (`live.handle(name)`), call `live.sync()` once per frame, and open it with the editor syntax of the language. A live counter twin in `live/counter.rfml`.
 - [ ] A headless test like `rf_as_host --test`, run from a Rust test.
 - [ ] For a dynamic language: declarations of the API for editors (like `renderfi.d.ts`), checked by the language's own checker.
 - [ ] A benchmark next to `rf_qjs_host --bench`, `rf_as_host --bench` and `cargo run --release -p renderfi --example script_cost`.

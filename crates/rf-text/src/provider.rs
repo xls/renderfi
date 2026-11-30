@@ -15,9 +15,43 @@
 //! A collection without providers runs no code of this module: a provider
 //! face is a [`Font`] without a `cmap` and without metrics of its own, and
 //! the font code only looks for a provider on those paths.
+//!
+//! # The cluster fallback
+//!
+//! One provider can be the last fallback of a collection
+//! ([`FontCollection::set_cluster_fallback`]). Layout gives it each
+//! grapheme cluster that no face of the collection can draw (and each
+//! emoji that no colour face has) as text: [`TextProvider::cluster`]
+//! gives one glyph for the whole cluster, and the renderers ask for its
+//! pixels with [`TextProvider::pixels`]. The web build uses it to let the
+//! browser draw emoji and scripts that the app's fonts do not have.
 
-use crate::{Font, FontCollection, FaceDesc, FontId, FontMetrics, GlyphId, OutlineSink};
+use crate::{Font, FontCollection, FaceDesc, FontId, FontMetrics, GlyphId, GlyphKind, OutlineSink};
 use std::sync::Arc;
+
+/// What text a cluster of [`TextProvider::cluster`] is in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
+pub struct ClusterStyle {
+    /// The CSS `font-weight` (1 to 1000).
+    pub weight: u16,
+    pub italic: bool,
+    /// The text is monospace.
+    pub monospace: bool,
+    /// The cluster shows as colour emoji ([`crate::grapheme::is_emoji_cluster`]).
+    pub emoji: bool,
+}
+
+/// The pixels of a glyph from [`TextProvider::pixels`].
+#[derive(Clone, Debug, PartialEq, Default)]
+pub struct GlyphPixels {
+    pub width: u32,
+    pub height: u32,
+    /// Where the top-left pixel is, in device pixels from the pen position
+    /// on the baseline (y down: a glyph above the baseline has a negative y).
+    pub offset: [i32; 2],
+    /// Premultiplied 0xAARRGGBB, row by row.
+    pub pixels: Vec<u32>,
+}
 
 /// Shapes text and gives glyph outlines in place of a font file. All
 /// values are in font units (`metrics().units_per_em` per em), y up.
@@ -65,6 +99,40 @@ pub trait TextProvider: Send + Sync {
     /// Send the outline of `glyph` to `sink`. False for a glyph with no
     /// outline (a space).
     fn outline(&self, glyph: GlyphId, sink: &mut dyn OutlineSink) -> bool;
+
+    /// The glyph for a whole grapheme cluster (or a word of clusters that
+    /// join, such as an Arabic word) that no face of the collection has.
+    /// Only the cluster fallback of a collection is asked (see the module
+    /// docs). `None`: the provider has none either (the text shows the
+    /// missing glyph box).
+    fn cluster(&self, _text: &str, _style: &ClusterStyle) -> Option<GlyphId> {
+        None
+    }
+
+    /// True when some glyphs are not outlines ([`TextProvider::glyph_kind`]).
+    fn has_color(&self) -> bool {
+        false
+    }
+
+    /// How `glyph` is drawn. [`GlyphKind::Bitmap`]: from
+    /// [`TextProvider::pixels`], not from an outline.
+    fn glyph_kind(&self, _glyph: GlyphId) -> GlyphKind {
+        GlyphKind::Outline
+    }
+
+    /// True when the pixels of `glyph` take the text colour (a script
+    /// drawn as a picture), false when they keep their own (emoji).
+    fn uses_foreground(&self, _glyph: GlyphId) -> bool {
+        false
+    }
+
+    /// The pixels of a [`GlyphKind::Bitmap`] glyph at `ppem` device pixels
+    /// per em, drawn in `foreground` (opaque 0xFFRRGGBB) when
+    /// [`TextProvider::uses_foreground`] says so. Renderers keep them in
+    /// their glyph atlas, so this is called once per glyph, size and colour.
+    fn pixels(&self, _glyph: GlyphId, _ppem: f32, _foreground: u32) -> Option<GlyphPixels> {
+        None
+    }
 }
 
 /// rf-text is the default provider: a font file read by this crate.
@@ -102,13 +170,23 @@ impl Font {
     /// A face whose glyphs, advances, shaping and outlines come from a
     /// provider (see [`FontCollection::add_provider`]).
     pub fn from_provider(provider: Arc<dyn TextProvider>) -> Font {
-        let info = crate::font::FontInfo { metrics: provider.metrics(), num_glyphs: provider.glyph_count(), ..Default::default() };
+        let info = crate::font::FontInfo { metrics: provider.metrics(), num_glyphs: provider.glyph_count(), has_color: provider.has_color(), ..Default::default() };
         Font::with_provider(info, provider)
     }
 
     /// The provider of a face made with [`Font::from_provider`].
     pub fn provider(&self) -> Option<&Arc<dyn TextProvider>> {
         self.provider.as_ref()
+    }
+
+    /// True when the colour glyph `glyph` takes the text colour: for a
+    /// font file [`Font::color_uses_foreground`], for a provider its
+    /// [`TextProvider::uses_foreground`].
+    pub fn glyph_uses_foreground(&self, glyph: GlyphId) -> bool {
+        match &self.provider {
+            Some(p) => p.uses_foreground(glyph),
+            None => self.color_uses_foreground(),
+        }
     }
 }
 
@@ -141,6 +219,39 @@ impl FontCollection {
     /// weight and slant. Returns the id of the new face.
     pub fn add_provider(&mut self, provider: Arc<dyn TextProvider>, family: &str, desc: FaceDesc) -> FontId {
         self.add_face(Font::from_provider(provider), family, desc)
+    }
+
+    /// Make `provider` the last fallback: layout gives it the grapheme
+    /// clusters that no face of the collection has, and the emoji that no
+    /// colour face has (see the module docs of `provider`). It becomes a
+    /// face with no family name; its id comes back. `None` turns the
+    /// fallback off again.
+    pub fn set_cluster_fallback(&mut self, provider: Option<Arc<dyn TextProvider>>) -> Option<FontId> {
+        if let Some(old) = self.cluster_fallback.take() {
+            self.remove_provider(old);
+        }
+        let id = provider.map(|p| self.add(Font::from_provider(p)));
+        self.cluster_fallback = id;
+        id
+    }
+
+    /// The face of [`FontCollection::set_cluster_fallback`].
+    #[inline]
+    pub fn cluster_fallback(&self) -> Option<FontId> {
+        self.cluster_fallback
+    }
+
+    /// The cluster fallback's glyph for `text` in text of font `preferred`
+    /// (its weight and slant). `emoji`: the text shows as colour emoji. The
+    /// id says how to draw it ([`FontId::COLOR`] for pixels).
+    pub fn cluster_glyph(&self, text: &str, preferred: FontId, emoji: bool) -> Option<(FontId, GlyphId)> {
+        let id = self.cluster_fallback?;
+        let p = self.get(id)?.provider()?;
+        let want = self.traits(preferred);
+        let style = ClusterStyle { weight: want.weight, italic: want.italic, monospace: want.monospace, emoji };
+        let g = p.cluster(text, &style)?;
+        let id = if p.glyph_kind(g) != GlyphKind::Outline { FontId(id.0 | FontId::COLOR) } else { id };
+        Some((id, g))
     }
 
     /// Take a provider face out: it gets no family name and no glyphs, so

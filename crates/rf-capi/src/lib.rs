@@ -2392,6 +2392,58 @@ pub unsafe extern "C" fn rfSetPreferredColorScheme(context: RfContext, scheme: R
     })
 }
 
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfMatchMedia(context: RfContext, query: *const c_char, queryLength: usize, pMatches: *mut RfBool32) -> RfResult {
+    guard(|| {
+        let (_, ui) = match unsafe { owner_ui(context) } {
+            Ok(v) => v,
+            Err(r) => return r,
+        };
+        let Some(q) = (unsafe { str_arg(query, queryLength) }) else { return bad_text("query") };
+        if pMatches.is_null() {
+            return null_arg("pMatches");
+        }
+        match ui.match_media(q) {
+            Ok(list) => {
+                unsafe { *pMatches = list.matches(ui) as RfBool32 };
+                RF_SUCCESS
+            }
+            Err(d) => fail(RF_ERROR_PARSE, format!("rfMatchMedia: {d}")),
+        }
+    })
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfSetMediaSignal(context: RfContext, pInfo: *const RfMediaSignalInfo) -> RfResult {
+    guard(|| {
+        let (_, ui) = match unsafe { owner_ui(context) } {
+            Ok(v) => v,
+            Err(r) => return r,
+        };
+        if pInfo.is_null() {
+            return null_arg("pInfo");
+        }
+        let info = unsafe { &*pInfo };
+        if info.sType != RF_STRUCTURE_TYPE_MEDIA_SIGNAL_INFO {
+            return fail(RF_ERROR_INVALID_ARGUMENT, "rfSetMediaSignal: RfMediaSignalInfo.sType must be RF_STRUCTURE_TYPE_MEDIA_SIGNAL_INFO");
+        }
+        let Some(name) = (unsafe { str_arg(info.name, info.nameLength) }) else { return bad_text("RfMediaSignalInfo.name") };
+        let Some(query) = (unsafe { str_arg(info.query, info.queryLength) }) else { return bad_text("RfMediaSignalInfo.query") };
+        if query.trim().is_empty() {
+            ui.remove_media_signal(name);
+            return RF_SUCCESS;
+        }
+        // (the query first: one that does not parse is RF_ERROR_PARSE)
+        if let Err(why) = ui.match_media(query) {
+            return fail(RF_ERROR_PARSE, format!("rfSetMediaSignal: media signal '{name}': {why}"));
+        }
+        match ui.set_media_signal(name, query) {
+            Ok(_) => RF_SUCCESS,
+            Err(why) => fail(RF_ERROR_INVALID_ARGUMENT, format!("rfSetMediaSignal: {why}")),
+        }
+    })
+}
+
 /// The mode of an `RfMode` value. `None`: not one of the three.
 fn mode_from_c(mode: RfMode) -> Option<renderfi::Mode> {
     [renderfi::Mode::Release, renderfi::Mode::Debug, renderfi::Mode::Editor].into_iter().find(|m| *m as RfMode == mode)

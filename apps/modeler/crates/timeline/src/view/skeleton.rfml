@@ -75,7 +75,7 @@
           <box class="tl-shade tl-shade-after"/>
         </box>
       </box>
-      <box class="tl-graph" on-click="timeline:graph" on-drag="timeline:graph">
+      <box class="tl-graph" on-press="timeline:graph" on-click="timeline:graph" on-drag="timeline:graph">
         <canvas class="tl-graph-canvas"/>
         <box class="tl-graph-labels"/>
         <box class="tl-scaled tl-graph-world"/>

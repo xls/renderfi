@@ -136,7 +136,7 @@ toolbar-overflow:hover, toolbar-overflow.open, toolbar-overflow:focus { backgrou
 input, textarea, combo-box, date-picker, time-picker, number-field, search-field, password-field, color-hex, prop-search, tree-rename,
 .dialog-input, .prop-input { border-radius: 4; border-width: 1; border-color: var(--button-line); background-color: var(--field);
                              box-shadow: 0 1px 0 0 var(--field-edge) }
-/* (the text of a lone input starts at the top of its box: the padding puts it in the middle) */
+/* (the line of an input sits in the middle of its box, as in browsers) */
 input { height: 32; padding: 6 11; cursor: text; overflow: hidden }
 .dialog-input { padding: 5 10 }
 .prop-input { padding: 3 6 }

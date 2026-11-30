@@ -25,10 +25,14 @@ The steps for TypeScript logic:
    actions in `onAction` of a script file.
 3. Keep imports between your own files as relative paths with `.ts`
    (packages from npm do not load: port what you need, or do it in Rust).
-4. Things the stripper refuses (parameter properties, namespaces with
-   values, decorators, `<T>x` casts) are rewritten by hand; the error
-   names the line.
-5. Type-check with `tsc --noEmit` and the tsconfig of `examples/quickjs`.
+4. The host runs the TypeScript subset of Node, Deno and Bun (types are
+   erased, not compiled). Things outside it (parameter properties,
+   namespaces with values, decorators, `import =`, `export =`, `<T>x`
+   casts) are rewritten by hand.
+5. Type-check with `tsc --noEmit` and the tsconfig of `examples/quickjs`:
+   it sets `erasableSyntaxOnly`, so `tsc` reports the constructs of step 4
+   with their lines before the host loads the file. A project that already
+   builds with `tsc` or esbuild can load the `.js` output instead.
 
 Measure when in doubt: `scripts/build_quickjs_example.sh --bench` prints
 what a handler and a loop cost; compare with
