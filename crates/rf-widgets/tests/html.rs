@@ -29,7 +29,7 @@ fn a_button_with_an_icon_and_text() {
 </div>"#,
     );
     assert_eq!(ty(&t, "save"), "button");
-    assert_eq!(kids(&t, "save"), ["svg", "text"]);
+    assert_eq!(kids(&t, "save"), ["svg", "anonymous-text"]);
     let (icon, label) = (t.rect_of(t.by_id("icon")), t.rect_of(t.ui.context().node(t.by_id("save")).unwrap().children[1]));
     assert!(label.x >= icon.x + icon.width - 0.01, "side by side: {icon:?} {label:?}");
     t.click(id("icon")).expect("save");

@@ -189,6 +189,9 @@ fn strip_ids(dump: &str) -> String {
     dump.lines().map(|l| l.split_whitespace().filter(|w| !w.starts_with("src=\"inline-svg:")).collect::<Vec<_>>().join(" ")).collect::<Vec<_>>().join("\n")
 }
 
+/// A change made to both UIs.
+type Step = Box<dyn Fn(&mut Ui)>;
+
 #[test]
 fn incremental_changes_equal_a_full_build() {
     const PAGE: &str = r#"<link rel="preset" href="html"><body style="margin: 0">
@@ -197,7 +200,7 @@ fn incremental_changes_equal_a_full_build() {
       <div id="b"><span id="s2" class="wide">alone</span><span id="s3">two</span></div>
       <label id="l"><span>x</span><span>y</span></label>
     </body>"#;
-    let steps: Vec<Box<dyn Fn(&mut Ui)>> = vec![
+    let steps: Vec<Step> = vec![
         Box::new(|ui| drop(ui.toggle_class(ui.find("a").unwrap(), "flex"))),
         Box::new(|ui| drop(ui.toggle_class(ui.find("b").unwrap(), "grid"))),
         Box::new(|ui| drop(ui.toggle_class(ui.find("l").unwrap(), "flex"))),
