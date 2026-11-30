@@ -206,3 +206,122 @@ fn transform_box_content_box_moves_the_origin() {
     assert_ne!(draw("content-box"), 0xffff_0000);
     assert_ne!(draw("fill-box"), 0xffff_0000);
 }
+
+/// Two lines, 4 units thick: one at y 6 with a stroke attribute of its
+/// own (green), one at y 18 with class `accent` and no stroke of its own
+/// (the root's currentColor), and a third at y 12 with a `style`
+/// attribute (yellow).
+const TWO_LINES: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="4"><g><path id="top" d="M0 6 L24 6" stroke="#00ff00"/><path d="M0 12 L24 12" style="stroke: #ffff00"/></g><path class="accent" d="M0 18 L24 18"/></svg>"##;
+
+#[test]
+fn page_rules_reach_the_shapes_inside() {
+    // the page's rule wins over the presentation attribute and loses to
+    // the style attribute, as on the web
+    let (mut ui, _) = icon(".i path { stroke: #0000ff }", TWO_LINES);
+    assert_eq!((px(&mut ui, 12, 6), px(&mut ui, 12, 12), px(&mut ui, 12, 18)), (0xff00_00ff, 0xffff_ff00, 0xff00_00ff));
+    assert!(ui.take_warnings().is_empty());
+    // a class, an id, an attribute, a child combinator, and `svg` before it
+    let (mut ui, _) = icon("svg .accent { stroke: #0000ff } #top { stroke: #ffffff }", TWO_LINES);
+    assert_eq!((px(&mut ui, 12, 6), px(&mut ui, 12, 18)), (0xffff_ffff, 0xff00_00ff));
+    let (mut ui, _) = icon(".p .i > g > path[stroke] { stroke: #0000ff }", TWO_LINES);
+    assert_eq!((px(&mut ui, 12, 6), px(&mut ui, 12, 18)), (0xff00_00ff, 0xffff_0000));
+    // a rule that does not match: the picture as it is
+    let (mut ui, _) = icon(".nope path { stroke: #0000ff }", TWO_LINES);
+    assert_eq!((px(&mut ui, 12, 6), px(&mut ui, 12, 18)), (0xff00_ff00, 0xffff_0000));
+    // currentColor is the node's color, var() the node's variables
+    let (mut ui, _) = icon(".p { --c: #0000ff } .i .accent { stroke: var(--c) } .i #top { stroke: currentColor; stroke-width: 8 }", TWO_LINES);
+    assert_eq!((px(&mut ui, 12, 3), px(&mut ui, 12, 18)), (0xffff_0000, 0xff00_00ff));
+}
+
+#[test]
+fn hover_on_the_svg_node_restyles_its_shapes() {
+    let (mut ui, svg) = icon(".i:hover .accent { stroke: #ffffff } .i path:hover { stroke: #0000ff }", TWO_LINES);
+    assert_eq!(px(&mut ui, 12, 18), 0xffff_0000);
+    ui.input(crate::Input::PointerMove { x: 12.0, y: 18.0 });
+    assert_eq!(px(&mut ui, 12, 18), 0xffff_ffff, "svg:hover reaches the shape");
+    assert_eq!(px(&mut ui, 12, 6), 0xff00_ff00, ":hover on one shape does not match (no shape has states)");
+    ui.input(crate::Input::PointerMove { x: 40.0, y: 40.0 });
+    assert_eq!(px(&mut ui, 12, 18), 0xffff_0000);
+    // back and forth: the pictures of both states are kept
+    for _ in 0..3 {
+        ui.input(crate::Input::PointerMove { x: 12.0, y: 18.0 });
+        ui.render(48, 48, 1.0);
+        ui.input(crate::Input::PointerMove { x: 40.0, y: 40.0 });
+        ui.render(48, 48, 1.0);
+    }
+    let Some(crate::vectors::Graphic::Vector(v)) = ui.layout(svg).unwrap().image() else { panic!("no picture") };
+    assert!(v.styled_count() <= 2, "{}", v.styled_count());
+}
+
+#[test]
+fn a_class_for_the_shapes_draws_like_a_fresh_ui() {
+    let css = ".on .accent { stroke: #0000ff; stroke-width: 8 } .on g path { stroke: #ffffff }";
+    let (mut a, svg) = icon(css, TWO_LINES);
+    a.render(48, 48, 1.0);
+    a.set(svg, "class", "i on").unwrap();
+    let late = a.render(48, 48, 1.0);
+    let (mut b, s) = icon(css, TWO_LINES);
+    b.set(s, "class", "i on").unwrap();
+    let fresh = b.render(48, 48, 1.0);
+    for y in 0..48 {
+        for x in 0..48 {
+            assert_eq!(late.pixel(x, y), fresh.pixel(x, y), "{x},{y}");
+        }
+    }
+    assert_eq!((late.pixel(12, 16), late.pixel(12, 6), late.pixel(12, 12)), (0xff00_00ff, 0xffff_ffff, 0xffff_ff00));
+    // and back
+    a.set(svg, "class", "i").unwrap();
+    assert_eq!(a.render(48, 48, 1.0).pixel(12, 18), 0xffff_0000);
+}
+
+#[test]
+fn inline_svg_markup_shapes_take_the_page_css() {
+    let mut ui = Ui::with_threads(1);
+    ui.set_stylesheet("t", ".icon circle { fill: currentColor } .icon .bar { stroke: #0000ff }").unwrap();
+    let root = ui
+        .load_markup(r##"<box style="align-items: flex-start; color: #ff0000"><svg class="icon" style="width: 24; height: 24" viewBox="0 0 24 24"><circle cx="6" cy="6" r="4" fill="#00ff00"/><path class="bar" d="M0 18 L24 18" stroke="#00ff00" stroke-width="4"/></svg></box>"##)
+        .unwrap();
+    ui.set_root(root).unwrap();
+    let s = ui.render(48, 48, 1.0);
+    assert_eq!((s.pixel(6, 6), s.pixel(12, 18)), (0xffff_0000, 0xff00_00ff));
+}
+
+
+/// An inline `<svg>` takes its size from the page's CSS over its `width`
+/// and `height` attributes (they are hints, as on the web); one side and
+/// the viewBox keep the aspect; without any size it is 300 x 150.
+#[test]
+fn inline_svg_is_sized_by_css_over_its_attributes() {
+    let mut ui = Ui::with_threads(1);
+    ui.set_stylesheet("t", ".icon { width: 30px; height: 20px } .wide { width: 48px }").unwrap();
+    let root = ui
+        .load_markup(
+            r#"<box style="align-items: flex-start; flex-direction: column">
+              <svg id="css" class="icon" viewBox="0 0 24 24" width="24" height="24"><path d="M0 12 L24 12" stroke="red"/></svg>
+              <svg id="attrs" viewBox="0 0 24 24" width="24" height="24"><path d="M0 12 L24 12" stroke="red"/></svg>
+              <svg id="aspect" class="wide" viewBox="0 0 24 12"><path d="M0 6 L24 6" stroke="red"/></svg>
+              <svg id="one" width="40" viewBox="0 0 20 10"><path d="M0 5 L20 5" stroke="red"/></svg>
+              <svg id="none"><path d="M0 5 L20 5" stroke="red"/></svg>
+              <svg id="inline" class="icon" width="24" height="24" style="width: 10px; height: 10px"><path d="M0 5 L20 5" stroke="red"/></svg>
+            </box>"#,
+        )
+        .unwrap();
+    ui.set_root(root).unwrap();
+    ui.update(400.0, 600.0);
+    assert!(ui.take_warnings().is_empty(), "{:?}", ui.take_warnings());
+    let size = |ui: &Ui, id: &str| {
+        let r = ui.layout(ui.find(id).unwrap()).unwrap().rect;
+        (r.width, r.height)
+    };
+    assert_eq!(size(&ui, "css"), (30.0, 20.0), "CSS wins over the attributes");
+    assert_eq!(size(&ui, "attrs"), (24.0, 24.0), "the attributes without CSS");
+    assert_eq!(size(&ui, "aspect"), (48.0, 24.0), "one side and the viewBox");
+    assert_eq!(size(&ui, "one"), (40.0, 20.0), "one attribute and the viewBox");
+    assert_eq!(size(&ui, "none"), (300.0, 150.0), "no size at all");
+    assert_eq!(size(&ui, "inline"), (10.0, 10.0), "the style attribute wins over the sheet");
+    // a new class later: the same as from the start
+    let attrs = ui.find("attrs").unwrap();
+    ui.set(attrs, "class", "icon").unwrap();
+    ui.update(400.0, 600.0);
+    assert_eq!(size(&ui, "attrs"), (30.0, 20.0));
+}

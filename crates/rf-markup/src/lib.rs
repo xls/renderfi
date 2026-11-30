@@ -32,8 +32,8 @@ mod media;
 mod selector;
 mod shorthand;
 
-pub use shorthand::{ANIMATION_ALL, ANIMATION_EXTRAS, ANIMATION_LONGHANDS, ANIMATION_RESET_DEFAULTS, ANIMATION_RESET_LONGHANDS, Expanded, TRANSITION_LONGHANDS, expand as expand_shorthand, family_longhands, is_range_name, join_lists};
-pub use cascade::Won;
+pub use shorthand::{ANIMATION_ALL, ANIMATION_EXTRAS, ANIMATION_LONGHANDS, ANIMATION_RESET_DEFAULTS, ANIMATION_RESET_LONGHANDS, Expanded, TRANSITION_LONGHANDS, expand as expand_shorthand, family_longhands, is_range_name, join_lists, reads_node, resolve_pending};
+pub use cascade::{SHAPE_PROPERTIES, Won};
 pub use content::{Content, ContentEnv, ContentItem, ContentPart, CounterValues, content_text, content_text_with, content_uses_counters, content_uses_quotes, language_quotes, parse_content, parse_quotes, quote_step};
 pub use counter_style::{CounterStyle, CounterStyles, CounterSystem};
 pub use counters::{CounterOp, counter_text, marker_text, parse_counter_ops};
@@ -950,6 +950,8 @@ pub struct PropertyRule {
     pub inherits: bool,
     pub initial: Option<String>,
     pub pos: Pos,
+    /// The conditions of the `@import` that brought the rule ([`Gate`]).
+    pub when: Option<std::sync::Arc<Gate>>,
 }
 
 /// The `syntax` of an `@property` rule: one or more types joined with
@@ -1025,7 +1027,7 @@ pub struct Stylesheet {
     pub counter_styles: Vec<CounterStyle>,
     /// The `@custom-media --name (query);` rules, in order (a later one of
     /// a name wins). `@media (--name)` asks them, in every sheet.
-    pub custom_media: Vec<(String, Media)>,
+    pub custom_media: Vec<CustomMedia>,
 }
 
 /// `@position-try --name { top: anchor(bottom); ... }`: a place that an
@@ -1039,6 +1041,80 @@ pub struct PositionTry {
     /// `position-anchor` and `position-area`.
     pub declarations: Vec<Declaration>,
     pub pos: Pos,
+    /// The conditions of the `@import` that brought the rule ([`Gate`]).
+    pub when: Option<std::sync::Arc<Gate>>,
+}
+
+/// `@custom-media --name (query);`
+#[derive(Clone, Debug, PartialEq)]
+pub struct CustomMedia {
+    /// With its `--`.
+    pub name: String,
+    pub media: Media,
+    /// The conditions of the `@import` that brought the rule ([`Gate`]).
+    pub when: Option<std::sync::Arc<Gate>>,
+}
+
+/// The conditions of an `@import` (`supports(...)` and the media list)
+/// for the at-rules of the file that are not style rules: `@keyframes`,
+/// `@font-face`, `@property`, `@position-try`, `@counter-style` and
+/// `@custom-media`. Such a rule holds only while its gate holds. (The
+/// style rules of the file carry the conditions in their own
+/// [`Rule::media`] and [`AtRules::supports`].)
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Gate {
+    pub supports: Option<Supports>,
+    pub media: Option<Media>,
+}
+
+impl Gate {
+    /// Does the gate hold for these settings and this viewport?
+    /// `supports` answers `(property: value)` as for `@supports`.
+    pub fn holds(&self, env: &MediaEnv, viewport: (f32, f32), supports: &dyn Fn(&str, &str) -> bool) -> bool {
+        let reads_selector = |text: &str| crate::selector::parse_selector_list(text, Pos::default()).is_ok();
+        self.supports.as_ref().is_none_or(|s| s.eval(supports, &reads_selector)) && self.media.as_ref().is_none_or(|m| m.matches_env(env, viewport))
+    }
+
+    /// Does the answer change with the viewport or the settings?
+    pub fn reads_media(&self) -> bool {
+        self.media.is_some()
+    }
+
+    /// The gate of a rule inside a file imported with `imp`: both hold.
+    fn inside(imp: &Import, inner: Option<&std::sync::Arc<Gate>>) -> Option<std::sync::Arc<Gate>> {
+        if imp.supports.is_none() && imp.media.is_none() {
+            return inner.cloned();
+        }
+        let inner = inner.map(|g| (**g).clone()).unwrap_or_default();
+        let supports = match (imp.supports.clone(), inner.supports) {
+            (Some(a), Some(b)) => Some(Supports::And(vec![a, b])),
+            (a, b) => a.or(b),
+        };
+        let media = match (imp.media.clone(), inner.media) {
+            (Some(a), Some(b)) => Some(a.and(b)),
+            (a, b) => a.or(b),
+        };
+        Some(std::sync::Arc::new(Gate { supports, media }))
+    }
+}
+
+/// Does the optional gate of a rule hold ([`Gate::holds`])? No gate: yes.
+pub fn gate_holds(when: Option<&std::sync::Arc<Gate>>, env: &MediaEnv, viewport: (f32, f32), supports: &dyn Fn(&str, &str) -> bool) -> bool {
+    when.is_none_or(|g| g.holds(env, viewport, supports))
+}
+
+impl Stylesheet {
+    /// The gates of the sheet's at-rules that read the viewport or the
+    /// settings (one entry per rule, the same gate may repeat).
+    pub fn media_gates(&self) -> impl Iterator<Item = &std::sync::Arc<Gate>> {
+        let k = self.keyframes.iter().filter_map(|r| r.when.as_ref());
+        let f = self.font_faces.iter().filter_map(|r| r.when.as_ref());
+        let p = self.properties.iter().filter_map(|r| r.when.as_ref());
+        let t = self.position_tries.iter().filter_map(|r| r.when.as_ref());
+        let c = self.counter_styles.iter().filter_map(|r| r.when.as_ref());
+        let m = self.custom_media.iter().filter_map(|r| r.when.as_ref());
+        k.chain(f).chain(p).chain(t).chain(c).chain(m).filter(|g| g.reads_media())
+    }
 }
 
 impl Stylesheet {
@@ -1131,6 +1207,32 @@ impl Stylesheet {
         if let Some(l) = &imp.layer {
             self.layers = std::iter::once(l.clone()).chain(self.layers.iter().map(|x| format!("{l}.{x}"))).collect();
         }
+        // the other at-rules of the file hold under the same conditions
+        if imp.supports.is_some() || imp.media.is_some() {
+            type When = Option<std::sync::Arc<Gate>>;
+            let mut shared: Vec<(When, When)> = Vec::new();
+            let mut gate = |when: &mut When| {
+                let same = |a: &When, b: &When| match (a, b) {
+                    (Some(a), Some(b)) => std::sync::Arc::ptr_eq(a, b),
+                    (None, None) => true,
+                    _ => false,
+                };
+                *when = match shared.iter().find(|(old, _)| same(old, when)) {
+                    Some((_, new)) => new.clone(),
+                    None => {
+                        let new = Gate::inside(imp, when.as_ref());
+                        shared.push((when.clone(), new.clone()));
+                        new
+                    }
+                };
+            };
+            self.keyframes.iter_mut().for_each(|r| gate(&mut r.when));
+            self.font_faces.iter_mut().for_each(|r| gate(&mut r.when));
+            self.properties.iter_mut().for_each(|r| gate(&mut r.when));
+            self.position_tries.iter_mut().for_each(|r| gate(&mut r.when));
+            self.counter_styles.iter_mut().for_each(|r| gate(&mut r.when));
+            self.custom_media.iter_mut().for_each(|r| gate(&mut r.when));
+        }
     }
 }
 
@@ -1160,6 +1262,8 @@ pub struct FontFace {
     pub stretch: Option<(f32, f32)>,
     /// The file the rule is in, when known: relative urls are from there.
     pub base: Option<String>,
+    /// The conditions of the `@import` that brought the rule ([`Gate`]).
+    pub when: Option<std::sync::Arc<Gate>>,
     pub pos: Pos,
 }
 
@@ -1196,6 +1300,8 @@ pub struct Keyframes {
     /// (offset 0..1, declarations), sorted by offset.
     pub frames: Vec<(f32, Vec<Declaration>)>,
     pub pos: Pos,
+    /// The conditions of the `@import` that brought the rule ([`Gate`]).
+    pub when: Option<std::sync::Arc<Gate>>,
 }
 
 /// Parse a stylesheet. Recovers per rule (bad rules are skipped and reported).
@@ -1612,13 +1718,16 @@ impl StyleIndex {
     /// declaration. Rules in `@supports` blocks whose condition fails are
     /// left out here. (`selector(...)` is answered by this crate's parser.)
     pub fn with_supports(sheets: &[Stylesheet], env: MediaEnv, supports: &dyn Fn(&str, &str) -> bool) -> StyleIndex {
-        StyleIndex::with_supports_of(&sheets.iter().collect::<Vec<_>>(), env, supports)
+        StyleIndex::with_supports_of(&sheets.iter().collect::<Vec<_>>(), env, (0.0, 0.0), supports)
     }
 
     /// [`StyleIndex::with_supports`] for sheets that are kept somewhere
-    /// else (shared behind an `Arc`, say): no sheet is copied.
-    pub fn with_supports_of(sheets: &[&Stylesheet], env: MediaEnv, supports: &dyn Fn(&str, &str) -> bool) -> StyleIndex {
-        StyleIndex { inner: cascade::Index::new(sheets, env, supports) }
+    /// else (shared behind an `Arc`, say): no sheet is copied. `viewport`
+    /// is for the media lists of `@import`s that gate `@property`,
+    /// `@counter-style` and `@custom-media` rules ([`Gate`]); the caller
+    /// makes a new index when such an answer changes.
+    pub fn with_supports_of(sheets: &[&Stylesheet], env: MediaEnv, viewport: (f32, f32), supports: &dyn Fn(&str, &str) -> bool) -> StyleIndex {
+        StyleIndex { inner: cascade::Index::new(sheets, env, viewport, supports) }
     }
 
     /// Check the values of the custom properties that `@property` gives a
@@ -1817,6 +1926,25 @@ impl StyleIndex {
     /// [`StyleIndex::matching_into`]. Elements with the same matched
     /// rules, inline declarations and parent variables get the same
     /// result, so an engine can keep it and skip this step for them.
+    /// Are there rules for the elements inside SVG pictures (`.icon
+    /// circle { fill: red }`, `svg .accent { stroke-width: 3 }`)? A rule
+    /// reaches into a picture when its last compound names an SVG element
+    /// (`path`, `circle`, `rect`, `g` ...; not `text` or `image`, which
+    /// are node types), or a compound before it names `svg`, or its last
+    /// compound has no type and it sets a property only SVG has (`fill`,
+    /// `stroke`, `stroke-width` ...).
+    pub fn has_shape_rules(&self) -> bool {
+        self.inner.has_shape_rules()
+    }
+
+    /// The declarations those rules give `element`, an element of a
+    /// picture whose parents lead to the svg node and on up the tree: the
+    /// normal ones in cascade order, then the `!important` ones. Only the
+    /// SVG properties ([`SHAPE_PROPERTIES`]).
+    pub fn shape_declarations<E: Element>(&self, element: E, viewport: (f32, f32)) -> Vec<&Declaration> {
+        self.inner.shape_declarations(element, viewport)
+    }
+
     pub fn cascade_matched<'a>(&'a self, matched: &[(u64, u32)], inline: &'a [Declaration], parent_vars: &Vars, out: &mut Vec<Won<'a>>) -> Option<Vars> {
         self.inner.cascade_matched(matched, inline, parent_vars, out)
     }
