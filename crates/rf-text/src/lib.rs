@@ -706,8 +706,7 @@ pub struct TextStyle {
     pub rise: f32,
     /// Digits of one width, so numbers line up in columns (CSS
     /// `font-variant-numeric: tabular-nums`): the font's tabular digits
-    /// (`tnum`) when it has them, else the digits 0 to 9 all take the width
-    /// of the widest one.
+    /// (`tnum`). A font without them keeps its digits, as in browsers.
     pub tabular: bool,
     /// Extra pixels after every space (CSS `word-spacing`).
     pub word_spacing: f32,

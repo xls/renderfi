@@ -107,16 +107,14 @@ fn a_raised_span_and_tabular_digits() {
     let down = TextStyle { rise: -4.0, ..style() };
     let l = layout(&fc, &[Span { text: "x", style: style() }, Span { text: "2", style: down }], &LayoutOptions::default());
     assert_eq!(l.glyphs[1].y - l.glyphs[0].y, 4.0);
-    // tabular: every digit as wide as the widest
+    // tabular: Noto Sans has `tnum`, but only for its other digit forms:
+    // its plain digits stay (they are tabular already)
     let tab = TextStyle { tabular: true, ..style() };
     let w = |text: &str, st: TextStyle| layout(&fc, &[Span { text, style: st }], &LayoutOptions::default()).width;
-    let widest = ('0'..='9').map(|d| w(&d.to_string(), style())).fold(0.0, f32::max);
     for d in '0'..='9' {
-        assert!((w(&d.to_string(), tab) - widest).abs() < 1e-3, "{d}");
+        assert_eq!(w(&d.to_string(), tab), w(&d.to_string(), style()), "{d}");
     }
     assert_eq!(w("abc", tab), w("abc", style()), "letters are as they were");
-    // Noto Sans has `tnum`, but only for its other digit forms: its plain
-    // digits stay (they are tabular already) and the widening is used.
     let g = |st: TextStyle| layout(&fc, &[Span { text: "1", style: st }], &LayoutOptions::default()).glyphs[0].glyph;
     assert_eq!(g(tab), g(style()));
 }

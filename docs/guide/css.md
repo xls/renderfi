@@ -1775,7 +1775,7 @@ How renderfi selects text, and where it differs from browsers:
 - `caret-color` colors the caret of a text field and of the code editor; `auto` (the default) is the text color, and `transparent` hides the caret.
 - `contenteditable` is not supported: markup with it gets a warning. Use an `input`, a `textarea` (with `rich` for styled text) or the code editor.
 
-**`font-variant-numeric: tabular-nums`** gives the digits 0 to 9 one width, so numbers line up in columns. When the font has tabular digits (the OpenType feature `tnum`), its own digit shapes are used. When it has none, each digit gets the width of the widest digit and keeps its shape. This works with every font. The built-in fonts already have digits of one width.
+**`font-variant-numeric: tabular-nums`** gives the digits 0 to 9 one width, so numbers line up in columns. When the font has tabular digits (the OpenType feature `tnum`), its own digit shapes are used. When it has none, nothing changes, as in browsers: the digits keep their own widths. The built-in fonts already have digits of one width.
 
 ### Crisp text
 

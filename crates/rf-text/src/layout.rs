@@ -509,8 +509,6 @@ fn shape(ctx: &Ctx, options: &LayoutOptions) -> Parts {
     // Without the `bidi` feature all text is laid out left to right, and
     // Arabic letters keep their isolated forms (the tables are left out).
     let bidi_on = cfg!(feature = "bidi") && (options.direction == Direction::Rtl || spans.iter().any(|s| bidi::has_rtl(s.text)));
-    // The width of the widest digit, for tabular numbers: (font, size bits, width).
-    let mut tabular = (u32::MAX, 0u32, 0.0f32);
     // Some item is a combining mark (see `clusters` for the other marks).
     let mut marks = false;
     // a soft hyphen is in the text
@@ -665,8 +663,11 @@ fn shape(ctx: &Ctx, options: &LayoutOptions) -> Parts {
                     font = f;
                     glyph = g;
                     advance = units * st.size;
-                    if st.tabular && ch.is_ascii_digit() {
-                        (glyph, advance) = tabular_digit(ctx, &st, font, glyph, &mut tabular);
+                    if st.tabular
+                        && ch.is_ascii_digit()
+                        && let Some(g) = tabular_digit(ctx, font, glyph)
+                    {
+                        (glyph, advance) = (g, ctx.advance_px(font, g, st.size));
                     }
                 } else {
                     // from U+231A on a character can show as emoji by default
@@ -1051,20 +1052,13 @@ fn justify(glyphs: &mut [PositionedGlyph], spaces: &[usize], end: f32, free: f32
     }
 }
 
-/// The glyph and advance of a digit with tabular numbers: the font's
-/// `tnum` form when it has one, else the digit widened to the widest digit.
-/// `cache`: (font, size bits, width) of the style asked for last.
+/// The glyph of a digit with tabular numbers: the font's `tnum` form.
+/// `None`: the font has none, and the digit stays as it is (browsers do
+/// not make tabular digits a font lacks).
 #[cold]
 #[inline(never)]
-fn tabular_digit(ctx: &Ctx, st: &TextStyle, font: u32, glyph: u16, cache: &mut (u32, u32, f32)) -> (u16, f32) {
-    if let Some(g) = ctx.fd(font).font.and_then(|f| f.gsub_single(gsub::TNUM, glyph)) {
-        return (g, ctx.advance_px(font, g, st.size));
-    }
-    if (cache.0, cache.1) != (st.font.0, st.size.to_bits()) {
-        let widest = ('0'..='9').map(|d| ctx.fonts.glyph_for(d, st.font)).map(|(f, g)| ctx.advance_px(f.0, g.0, st.size)).fold(0.0, f32::max);
-        *cache = (st.font.0, st.size.to_bits(), widest);
-    }
-    (glyph, cache.2)
+fn tabular_digit(ctx: &Ctx, font: u32, glyph: u16) -> Option<u16> {
+    ctx.fd(font).font.and_then(|f| f.gsub_single(gsub::TNUM, glyph))
 }
 
 /// The glyph of letter `ch` in the capital forms of `st.caps`: (font,
