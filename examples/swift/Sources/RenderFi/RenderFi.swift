@@ -1006,6 +1006,8 @@ public enum Skin: Int32 {
     case slate = 3
     /// The skin made for the running system: Harbor on macOS and iOS, Slate on Windows, else the default.
     case platform = 4
+    /// The colors of the Tokyo Night theme: deep navy with soft blue, purple and cyan.
+    case tokyo = 5
     /// The C value, for the C functions.
     public var c: RfSkin { RfSkin(rawValue: .init(truncatingIfNeeded: rawValue)) }
     /// The Swift value of a C value; nil for a value this version does not know.

@@ -32,17 +32,19 @@ box #root .light [0 0 1360x860]
           popup-text .popup-shortcut [158 121 39x18] part="text shortcut" text="Ctrl+S"
         popup-item [62 146 147x32] disabled=true part="item" role=menuitem
           popup-text [70 153 44x18] part="text" text="Export"
-    box .grow [211 22 769x0]
-    segmented #skin [990 6 270x32] on-change="gallery.skin" value="slate"
-      segmented-thumb [1200 9 57x26] left=209px part="thumb" width=57px
-      segment [993 9 73x26] checked=false focusable=false value="default"
-        text [1005 13 49x18] text="Default"
-      segment [1066 9 71x26] focusable=false value="harbor"
-        text [1078 13 47x18] text="Harbor"
-      segment [1137 9 63x26] focusable=false value="mono"
-        text [1149 13 39x18] text="Mono"
-      segment [1200 9 57x26] checked=true focusable=true value="slate"
-        text [1212 13 33x18] text="Slate"
+    box .grow [211 22 706x0]
+    segmented #skin [927 6 333x32] on-change="gallery.skin" value="slate"
+      segmented-thumb [1137 9 57x26] left=209px part="thumb" width=57px
+      segment [930 9 73x26] checked=false focusable=false value="default"
+        text [942 13 49x18] text="Default"
+      segment [1003 9 71x26] focusable=false value="harbor"
+        text [1015 13 47x18] text="Harbor"
+      segment [1074 9 63x26] focusable=false value="mono"
+        text [1086 13 39x18] text="Mono"
+      segment [1137 9 57x26] checked=true focusable=true value="slate"
+        text [1149 13 33x18] text="Slate"
+      segment [1194 9 63x26] focusable=false value="tokyo"
+        text [1206 13 39x18] text="Tokyo"
     toggle #dark [1270 6 80x32] checked=false on-change="gallery.scheme" text="Dark"
       toggle-track [1270 12 40x20] part="track"
         toggle-knob [1274 16 12x12] part="knob"

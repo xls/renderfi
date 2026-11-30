@@ -1106,6 +1106,7 @@ A change in one child balances the columns of the whole box again; the cost is a
 `relative` and `static` are the same here: the node is in the flow, and the four distances do nothing.
 
 `position: fixed` places the node against the window: it does not scroll, and no node above it clips it. This holds inside a widget that places its children too.
+On an axis where it has no distance (`left` and `right`, or `top` and `bottom`, are both `auto`), it sits at its static position, as in CSS: where its parent would put it as an absolute node with no distances. So a popup in the top layer with no `left` and `top` opens where its place in the tree is, for example under its button with a `margin-top`.
 It still fades with the opacity of the nodes above it and goes away with their `display: none`. It is drawn above the page (in the root's stacking context).
 As in CSS, a `transform` above a fixed node is its containing block: the node is then placed like an absolute node against its parent's padding box, and moves, scrolls and is clipped with what is around it. When the transform comes or goes, the node changes in the same update.
 With a fixed node in the tree, a new window size lays out the whole tree again.

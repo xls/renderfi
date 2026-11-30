@@ -161,7 +161,7 @@ renderer (fatmap), the developer tools or the screen reader bridge.
 | `dock` | docking: splits, tab groups, panels |
 | `pickers` | the date, time and colour pickers (needs `basic`) |
 | `code-editor` | the `code-editor` (pulls in rf-syntax) |
-| `skins` | the built-in skins (harbor, mono, slate) and skin switching (needs `basic`) |
+| `skins` | the built-in skins (harbor, mono, slate, tokyo) and skin switching (needs `basic`) |
 
 The shared pieces (the CSS-variable helpers of `skin`, the row pooling of
 `reuse.rs`, the tree helpers) are built when a group needs them. Scroll bars

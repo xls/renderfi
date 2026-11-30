@@ -5,20 +5,32 @@
      display: none stays shown until its transition ends.
    - overlay with allow-discrete: a popup that leaves the top layer stays
      above everything while it fades. */
-.t-enter .buttons { flex-direction: row; gap: 8 }
+.t-enter .buttons { flex-direction: row; gap: 10; align-items: flex-start }
 .t-enter .panel {
-  display: none; width: 320; padding: 16; border-radius: 8; background-color: var(--accent);
-  opacity: 0; transform: translateY(-12px);
+  display: none; width: 320; padding: 16; border-radius: 10; background-image: linear-gradient(135deg, #6366f1, #a855f7);
+  box-shadow: 0 10px 30px #6366f150; opacity: 0; transform: translateY(-12px);
   transition: opacity 250ms ease-out, transform 250ms ease-out, display 250ms allow-discrete;
 }
-.t-enter .panel text { color: var(--accent-fg) }
+.t-enter .panel text { color: #ffffff }
 .t-enter:has(.switch.on) .panel { display: flex; opacity: 1; transform: translateY(0px) }
 @starting-style { .t-enter:has(.switch.on) .panel { opacity: 0; transform: translateY(-12px) } }
+
+/* The popup has no left or top: it sits where its place in the anchor
+   is, under the button (margin-top), so the button stays free. */
 .t-enter .popup {
-  display: none; left: 240; top: 160; width: 220; padding: 12; border-radius: 8; background-color: var(--panel);
-  border-width: 1; border-color: var(--accent); opacity: 0; transform: scale(0.9);
+  display: none; position: absolute; margin: 44 0 0 0; width: 260; padding: 12 12 14 14; gap: 6;
+  flex-direction: column; border-radius: 10; background-color: var(--panel);
+  border-width: 1; border-color: var(--line); box-shadow: 0 12px 32px #00000050;
+  opacity: 0; transform: translateY(-6px) scale(0.96); transform-origin: top left;
   transition: opacity 200ms ease, transform 200ms ease, display 200ms allow-discrete, overlay 200ms allow-discrete;
 }
-.t-enter:has(.pop-switch.on) .popup { display: flex; top-layer: true; opacity: 1; transform: scale(1) }
-@starting-style { .t-enter:has(.pop-switch.on) .popup { opacity: 0; transform: scale(0.9) } }
-.t-enter .pop-switch.on { background-color: var(--accent) }
+.t-enter:has(.pop-switch.on) .popup { display: flex; top-layer: true; opacity: 1; transform: translateY(0px) scale(1) }
+@starting-style { .t-enter:has(.pop-switch.on) .popup { opacity: 0; transform: translateY(-6px) scale(0.96) } }
+.t-enter .popup .top { flex-direction: row; align-items: center; justify-content: space-between }
+.t-enter .popup .title { font-weight: 600 }
+.t-enter .popup .small { color: var(--muted); font-size: 12 }
+.t-enter .close { width: 24; height: 24; padding: 0; border-radius: 12; border-width: 0; justify-content: center;
+  background-color: transparent; color: var(--muted) }
+.t-enter .close:hover { background-color: var(--line); color: var(--fg) }
+.t-enter .close svg { width: 10; height: 10;
+  icon: '<svg viewBox="0 0 10 10" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M2 2 L8 8 M8 2 L2 8"/></svg>' }

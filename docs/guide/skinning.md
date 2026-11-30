@@ -2,7 +2,7 @@
 
 A skin is a stylesheet that gives every widget a whole look. The widgets are made of parts with fixed names, and everything about the look is CSS: colors, borders, fonts, sizes, icons and timings. So a skin is a plain `.css` file, and an app can switch skins while it runs.
 
-Three skins are built in, next to the default look. All have a dark and a light side.
+Four skins are built in, next to the default look. All have a dark and a light side.
 
 | skin | what it looks like |
 |---|---|
@@ -10,14 +10,24 @@ Three skins are built in, next to the default look. All have a dark and a light 
 | `Skin::Harbor` | made to look like macOS (Sonoma, Sequoia) with the metrics of AppKit's regular controls: push buttons 20 points high with a radius of 5, a default button in the accent color, check boxes and radio buttons of 14 points, a small switch of 26 x 15 points, segmented controls with a raised selected segment, popup buttons with an accent cap and an up-down chevron, a focus ring of 3 points in the accent color at half alpha, glass menus. The platform skin on macOS |
 | `Skin::Mono` | flat: square corners, outlines only, one text color, monospace. Chosen things are shown inverted |
 | `Skin::Slate` | made to look like Windows 11 (the Fluent controls of WinUI): boxes of 32 pixels with a radius of 4, text of 14 pixels, an accent line under the field that has the focus, soft fills for chosen rows, acrylic menus. The platform skin on Windows |
+| `Skin::Tokyo` | the colors of the Tokyo Night theme: a deep navy with soft blue, purple and cyan, controls of 28 pixels with a radius of 7, a default button that is a gradient from blue to purple, a focus ring with a soft glow, navy glass menus and the syntax colors of Tokyo Night in the code editor. The light side is Tokyo Night Day |
 
 The skins are drawn with CSS and their own SVG icons. They use no images or other assets of an operating system. They name the system's fonts, which apply when the app turns system fonts on (see **Fonts** below).
 
-**Glass menus.** In `Harbor` and `Slate` the lists that pop up (menus, context menus, the list of a select, the calendar and color popups) are glass: `backdrop-filter` blurs what the app drew behind them, and a tint lies over that (macOS: the menu material; Windows: acrylic). It works with every renderer, also in an opaque window. A skin sets the look with `--menu` (the tint), `--menu-filter` (the filter) and the `popup` rule.
+**Glass.** In every skin but `Mono` the lists that pop up (menus, menus of a menu bar, context menus, the list of a select or combo box, the calendar and color popups, the code editor's lists) and toasts are glass: `backdrop-filter` blurs what the app drew behind them, and a tint lies over that. It works with every renderer, also in an opaque window. Over a plain background a blur shows nothing, so the tints are half see-through and have a light line at the top edge.
+
+| skin | what is glass |
+|---|---|
+| `Default` | lists that pop up and toasts: a light glass (`--glass`, `--glass-filter`) |
+| `Harbor` | like macOS: menus and lists (`--menu`, `--menu-filter`, `--menu-sheen`), dialogs, sheets, drawers, toasts and floating dock panels (`--sheet`, `--sheet-filter`, `--toast-glass`), and the classes `sidebar`, `titlebar`, `popover` and `command-palette`. In a window with a material of the system (`window-material`), the sidebar lets more of it through |
+| `Slate` | acrylic like Windows 11: lists that pop up, toasts, drawers and the classes `popover` and `command-palette` (`--menu`, `--menu-filter`) |
+| `Tokyo` | navy glass: lists that pop up, toasts and the classes `popover` and `command-palette` |
+
+Tooltips stay solid in every skin. With `@media (prefers-contrast: more)` (or `prefers-reduced-transparency: reduce`) the glass parts of the built-in skins are opaque. renderfi answers `prefers-reduced-transparency` with `no-preference` for now: no system setting reaches it yet.
 
 **The system's accent color.** `ui.set_system_accent(Some(0xFFFF2D55))` sets three variables on the root (a stylesheet called `system-accent`): `--system-accent`, `--system-accent-on-dark` (a lighter shade for dark backgrounds) and `--system-accent-on-light` (a darker shade). rf-app's `AppWindow` does it with the accent of `Platform::appearance` when the window opens. `Harbor` takes its `--accent` from `--system-accent`; `Slate` takes the two shades, as Windows shows its accent. Without them both use the blue of their system. The other skins keep their own accent.
 
-**Less motion.** The knob of the switch slides in every skin; in `Harbor` and `Slate` the track fades to the accent too. With `ui.set_reduced_motion(true)` (rf-app sets it from the system) it flips at once: the default look has a `@media (prefers-reduced-motion: reduce)` rule for the knob and the track that wins over the skins' rules.
+**Less motion.** The knob of the switch slides in every skin; in `Harbor`, `Slate` and `Tokyo` the track fades to the accent too. With `ui.set_reduced_motion(true)` (rf-app sets it from the system) it flips at once: the default look has a `@media (prefers-reduced-motion: reduce)` rule for the knob and the track that wins over the skins' rules.
 
 The gallery shows every widget in every skin: `cargo run --release -p skins` (a window), or `cargo run --release -p rf-widgets --example skins` (PNGs in `out/`).
 
@@ -457,8 +467,7 @@ When a look needs another structure of the whole widget, write the widget as a [
 
 ## Limits
 
-- The built-in skins use a small paint model: one border for all sides, one radius, a vertical two-color gradient (`background-gradient-to`; your own CSS writes `linear-gradient`), one shadow, `font-weight` normal or bold. [CSS](css.md#properties) has more (a border per side, a radius per corner, gradients, several shadows), and your skin can use it. A focus ring is a shadow with spread and no blur (`box-shadow: 0 0 0 3px color`). A control has one shadow, so it shows no drop shadow while it has the ring. In a skin of your own, use `outline` and `outline-offset` for the ring, or two shadows separated by a comma: then the drop shadow stays. `backdrop-filter` gives a real glass panel in place of a half-transparent color.
-- Harbor's `.sidebar` class is a half-transparent color, not glass. A skin of your own can use `backdrop-filter: blur(...)` there.
+- Most built-in skins use a small paint model: one border for all sides, one radius, a vertical two-color gradient (`background-gradient-to`; your own CSS writes `linear-gradient`), few shadows, `font-weight` normal or bold. `Tokyo` also uses `linear-gradient` for its default button, slider and tab line. [CSS](css.md#properties) has more (a border per side, a radius per corner, gradients, several shadows), and your skin can use it. A focus ring is a shadow with spread and no blur (`box-shadow: 0 0 0 3px color`). A control has one shadow, so it shows no drop shadow while it has the ring. In a skin of your own, use `outline` and `outline-offset` for the ring, or two shadows separated by a comma: then the drop shadow stays. `backdrop-filter` gives a real glass panel in place of a half-transparent color.
 - The "open" state is the class `.open`, not a pseudo-class.
 - A part template is made when the part is made. Parts that exist do not get a template that is defined later.
 - A few parts that the widgets make without the shared helpers have no `::part()` name yet (rows of the property grid made for groups). The backdrop of a modal dialog is styled with `dialog::backdrop`. Their type names and classes work.

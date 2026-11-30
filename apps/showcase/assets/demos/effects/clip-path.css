@@ -1,8 +1,13 @@
 /* clip-path: a circle that opens to reveal a picture, and shapes made
-   with polygon(). */
-.e-clip .row { gap: 20 }
-.e-clip .pic { width: 160; height: 120; border-radius: 8; background-image: linear-gradient(#4a8cff, #e5534b) }
-.e-clip .reveal { clip-path: circle(10% at 50% 50%); animation: e-clip-open 2.5s ease-in-out infinite alternate }
-.e-clip .star { clip-path: polygon(50% 0%, 61% 35%, 98% 35%, 68% 57%, 79% 91%, 50% 70%, 21% 91%, 32% 57%, 2% 35%, 39% 35%) }
-.e-clip .arrow { clip-path: polygon(0% 30%, 60% 30%, 60% 0%, 100% 50%, 60% 100%, 60% 70%, 0% 70%) }
+   with polygon(). The pictures are gradients. */
+.e-clip .row { gap: 24 }
+.e-clip .pic { width: 170; height: 130; border-radius: 10 }
+/* a sunset: a sun over a sky from gold to violet */
+.e-clip .reveal { clip-path: circle(10% at 50% 50%); animation: e-clip-open 2.5s ease-in-out infinite alternate;
+  background-image: radial-gradient(circle at 68% 38%, #fff7d6, #fff7d600 22%),
+                    linear-gradient(170deg, #ffd89b, #ff8a65 45%, #c0508f 75%, #5b3a9b) }
+.e-clip .star { background-image: linear-gradient(150deg, #fff3b0, #fbbf24 45%, #f97316);
+  clip-path: polygon(50% 0%, 61% 35%, 98% 35%, 68% 57%, 79% 91%, 50% 70%, 21% 91%, 32% 57%, 2% 35%, 39% 35%) }
+.e-clip .arrow { background-image: linear-gradient(90deg, #22d3ee, #6366f1 55%, #c084fc);
+  clip-path: polygon(0% 30%, 60% 30%, 60% 0%, 100% 50%, 60% 100%, 60% 70%, 0% 70%) }
 @keyframes e-clip-open { from { clip-path: circle(10% at 50% 50%) } to { clip-path: circle(75% at 50% 50%) } }

@@ -353,6 +353,29 @@ loader has no code per pipeline or layout and rf-webgpu has none per
 kind of object. The loader takes the GPU device before the program
 starts, because that needs a promise.
 
+## The demo site
+
+The web apps are on the website: <https://www.renderfi.com/demos/>. The
+workflow `.github/workflows/web-demos.yml` builds the site on each push to
+`master` and puts it on GitHub Pages. It runs the same script as a local
+build:
+
+```sh
+scripts/build_pages.sh                    # Windows: scripts\build_pages.cmd
+python3 scripts/serve_web.py out/pages    # then open http://localhost:8000/
+```
+
+`scripts/build_pages.sh [folder ...]` (or `--site-only`, for the pages alone) builds the apps of `site/apps.txt`
+with `scripts/build_web.sh` and writes `out/pages/`: the landing page
+(`site/index.html` and `site/style.css`), the pictures of `docs/images`,
+the `CNAME` file of the domain, and `demos/` with a page of cards and one
+folder per app. `site/build.py` makes the pages: it fills in the code
+samples from the real files and the benchmark table and the gallery from the README.
+Each line of `site/apps.txt` is one app: its folder, its package, whether it must
+build (`required`) or is left out when it does not (`optional`), a picture
+of `docs/images`, a title and a short text. To add an app to the site, add
+one line. The site needs neither fatmap nor Deno.
+
 ## Tests
 
 ```sh

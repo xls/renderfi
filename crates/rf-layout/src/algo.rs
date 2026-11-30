@@ -2052,6 +2052,9 @@ impl<'t, T: LayoutTree> Ctx<'t, T> {
         // a fixed child: against the root's space, as a box with no edges
         let fixed = cs.position == Position::Fixed;
         let no_edges = Bx { pad: Edges::all(0.0), bor: Edges::all(0.0), pb: Size { width: 0.0, height: 0.0 } };
+        // (the parent's box: a fixed child with no insets on an axis sits at
+        // its static position in it, as in CSS; see `Style::fixed_static`)
+        let (own_size, own_bx) = (psize, pbx);
         let (psize, pbx) = if fixed { (self.cache.fixed_viewport(), &no_edges) } else { (psize, pbx) };
         let pbor = &pbx.bor;
         let cb = Size { width: (psize.width - hsum(pbor)).max(0.0), height: (psize.height - vsum(pbor)).max(0.0) };
@@ -2101,21 +2104,23 @@ impl<'t, T: LayoutTree> Ctx<'t, T> {
         // child as its only item (`align`).
         // (right to left: `right` wins over `left`, and the static
         // position is the right edge of the content box)
+        // (a fixed node: that static position is in its parent's box, from
+        // the parent's corner; the frame adds the parent's place on that axis)
         let rtl = cs.rtl;
         let free = |content: f32, outer: f32| content - outer;
-        let content_w = psize.width - pbx.pb.width;
-        let content_h = psize.height - pbx.pb.height;
+        let content_w = own_size.width - own_bx.pb.width;
+        let content_h = own_size.height - own_bx.pb.height;
         let x = match (l, r) {
             (Some(l), None) => pbor.left + l + ml,
             (Some(l), Some(_)) if !rtl => pbor.left + l + ml,
             (_, Some(r)) => psize.width - pbor.right - r - mr - w,
-            (None, None) if rtl => psize.width - pbor.right - pbx.pad.right - mr - w - align.0 * free(content_w, w + ml + mr),
-            (None, None) => pbx.left() + ml + align.0 * free(content_w, w + ml + mr),
+            (None, None) if rtl => own_size.width - own_bx.bor.right - own_bx.pad.right - mr - w - align.0 * free(content_w, w + ml + mr),
+            (None, None) => own_bx.left() + ml + align.0 * free(content_w, w + ml + mr),
         };
         let y = match (t, b) {
             (Some(t), _) => pbor.top + t + mt,
             (None, Some(b)) => psize.height - pbor.bottom - b - mb - h,
-            (None, None) => pbx.top() + mt + align.1 * free(content_h, h + mt + mb),
+            (None, None) => own_bx.top() + mt + align.1 * free(content_h, h + mt + mb),
         };
         let known = Size { width: Some(w), height: Some(h) };
         let avail = Size { width: Definite(w), height: Definite(h) };

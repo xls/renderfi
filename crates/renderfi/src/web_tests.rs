@@ -513,6 +513,29 @@ fn fixed_stays_in_the_window() {
     assert_eq!(ui.hit_test(150.0, 95.0), ui.context().root());
 }
 
+/// A fixed node (and a node in the top layer) with no insets on an axis
+/// sits at its static position on that axis, as in CSS: where its parent
+/// would put it. With an inset the axis counts from the window.
+#[test]
+fn fixed_without_insets_sits_at_its_static_position() {
+    let (mut ui, _, k) = page(
+        ".anchor { margin: 40px 0 0 60px; padding: 5px; width: 100px; height: 30px }
+         .pop { position: fixed; margin-top: 30px; width: 50px; height: 20px }
+         .left { position: fixed; left: 7px; width: 10px; height: 10px }
+         .top { top-layer: true; position: absolute; width: 20px; height: 20px }",
+        "display: flex; flex-direction: column",
+        &[("box", "class: anchor")],
+    );
+    let pop = ui.add(Some(k[0]), "box", "class: pop").unwrap();
+    let left = ui.add(Some(k[0]), "box", "class: left").unwrap();
+    let top = ui.add(Some(k[0]), "box", "class: top").unwrap();
+    ui.update(400.0, 300.0);
+    assert_eq!(rect(&ui, pop), (65.0, 75.0, 50.0, 20.0), "the parent's content start, then its margin");
+    assert_eq!(rect(&ui, left), (7.0, 45.0, 10.0, 10.0), "x from the window, y at its static place");
+    assert_eq!(rect(&ui, top), (65.0, 45.0, 20.0, 20.0), "the top layer too");
+    assert_eq!(ui.hit_test(70.0, 80.0), Some(pop));
+}
+
 #[test]
 fn sticky_stays_in_view() {
     let (mut ui, _, k) = page(

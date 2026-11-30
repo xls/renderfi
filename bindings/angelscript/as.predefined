@@ -510,6 +510,7 @@ enum Skin {
     RF_SKIN_MONO = 2,
     RF_SKIN_SLATE = 3,
     RF_SKIN_PLATFORM = 4,
+    RF_SKIN_TOKYO = 5,
 }
 
 // The dark or the light side of a skin. (Not the color scheme of '@media (prefers-color-scheme)': that is RfPreferredColorScheme.)

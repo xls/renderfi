@@ -1,0 +1,67 @@
+group [0 0 640x240]
+  text "Row 0" [8 -112 140x22]
+  text "Row 1" [8 -90 140x22]
+  text "Row 2" [8 -68 140x22]
+  text "Row 3" [8 -46 140x22]
+  text "Row 4" [8 -24 140x22]
+  text "Row 5" [8 -2 140x22]
+  text "Row 6" [8 20 140x22]
+  text "Row 7" [8 42 140x22]
+  text "Row 8" [8 64 140x22]
+  text "Row 9" [8 86 140x22]
+  text "Row 10" [8 108 140x22]
+  text "Row 11" [8 130 140x22]
+  text "Row 12" [8 152 140x22]
+  text "Row 13" [8 174 140x22]
+  text "Row 14" [8 196 140x22]
+  text "Row 15" [8 218 140x22]
+  text "Row 16" [8 240 140x22]
+  text "Row 17" [8 262 140x22]
+  text "Row 18" [8 284 140x22]
+  text "Row 19" [8 306 140x22]
+  text "Row 20" [8 328 140x22]
+  text "Row 21" [8 350 140x22]
+  text "Row 22" [8 372 140x22]
+  text "Row 23" [8 394 140x22]
+  text "Row 24" [8 416 140x22]
+  text "Row 25" [8 438 140x22]
+  text "Row 26" [8 460 140x22]
+  text "Row 27" [8 482 140x22]
+  text "Row 28" [8 504 140x22]
+  text "Row 29" [8 526 140x22]
+  scrollbar range=0..436 at 120 vertical [133 8 15x224]
+  group "Data grid" [156 8 220x224]
+    grid "Data grid" [156 8 220x224]
+      row [156 8 220x28]
+        columnheader "Name" [192 8 160x28]
+        columnheader "Qty" [352 8 120x28]
+      row "1" [156 36 220x26]
+        gridcell "Name" value="item 0" [192 36 160x26] selected (select, edit)
+        gridcell "Qty" value="0" [352 36 120x26] (select, edit)
+      row "2" [156 62 220x26]
+        gridcell "Name" value="item 1" [192 62 160x26] (select, edit)
+        gridcell "Qty" value="1" [352 62 120x26] (select, edit)
+      row "3" [156 88 220x26]
+        gridcell "Name" value="item 2" [192 88 160x26] (select, edit)
+        gridcell "Qty" value="2" [352 88 120x26] (select, edit)
+      row "4" [156 114 220x26]
+        gridcell "Name" value="item 3" [192 114 160x26] (select, edit)
+        gridcell "Qty" value="3" [352 114 120x26] (select, edit)
+      row "5" [156 140 220x26]
+        gridcell "Name" value="item 4" [192 140 160x26] (select, edit)
+        gridcell "Qty" value="4" [352 140 120x26] (select, edit)
+      row "6" [156 166 220x26]
+        gridcell "Name" value="item 5" [192 166 160x26] (select, edit)
+        gridcell "Qty" value="5" [352 166 120x26] (select, edit)
+      row "7" [156 192 220x26]
+        gridcell "Name" value="item 6" [192 192 160x26] (select, edit)
+        gridcell "Qty" value="6" [352 192 120x26] (select, edit)
+      row "8" [156 218 220x26]
+        gridcell "Name" value="item 7" [192 218 160x26] (select, edit)
+        gridcell "Qty" value="7" [352 218 120x26] (select, edit)
+      scrollbar range=0..1104 at 0 vertical [365 36 11x185]
+      scrollbar range=0..96 at 0 [192 221 173x11]
+  textbox "Code editor" [384 8 248x224]
+    textbox "Code editor" value="let value_0 = 0 * 2; // a long line that goes on and on" [384 8 248x224]
+    scrollbar range=0..751 at 0 vertical [620 8 12x224]
+    scrollbar range=0..265.60015869140625 at 0 [446.4 220 173.6x12]
