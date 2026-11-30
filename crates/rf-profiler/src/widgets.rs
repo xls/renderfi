@@ -332,6 +332,26 @@ impl NativeWidget for Slowest {
 const BUDGET_120: f64 = 1e9 / 120.0;
 const BUDGET_60: f64 = 1e9 / 60.0;
 
+/// The height of a budget line's label above its line.
+const BUDGET_LABEL: f32 = 14.0;
+
+/// The budget lines of the frame bars under a scale of `top` ns:
+/// (budget, name, y, show the label). A slow frame makes the scale tall
+/// and puts the two lines close together; then the 120 fps label is left
+/// out, so the labels never overlap. Its line stays.
+fn budget_lines(top: f64, y_of: impl Fn(f64) -> f32) -> Vec<(f64, &'static str, f32, bool)> {
+    let y60 = (BUDGET_60 < top).then(|| y_of(BUDGET_60).round());
+    let mut out = Vec::new();
+    if BUDGET_120 < top {
+        let y = y_of(BUDGET_120).round();
+        out.push((BUDGET_120, "120 fps", y, y60.is_none_or(|a| y - a >= BUDGET_LABEL)));
+    }
+    if let Some(y) = y60 {
+        out.push((BUDGET_60, "60 fps", y, true));
+    }
+    out
+}
+
 /// The last frames as bars of CPU and GPU time. A click selects a frame, a
 /// drag a range; a click on the only selected frame follows the newest again.
 pub struct Bars {
@@ -376,10 +396,9 @@ impl NativeWidget for Bars {
         let top = (peak * 1.2).max(BUDGET_120 * 1.25);
         let (chart_top, chart_bottom) = (18.0, size.height - 2.0);
         let y_of = |ns: f64| chart_bottom - (ns / top) as f32 * (chart_bottom - chart_top);
-        for (budget, name) in [(BUDGET_120, "120 fps"), (BUDGET_60, "60 fps")] {
-            if budget < top {
-                let y = y_of(budget).round();
-                p.rect(Rect::new(0.0, y, size.width, 1.0), alpha(c.muted, 0x60));
+        for (budget, name, y, label) in budget_lines(top, y_of) {
+            p.rect(Rect::new(0.0, y, size.width, 1.0), alpha(c.muted, 0x60));
+            if label {
                 text_right(p, &format!("{name}  {}", duration_text(budget as u64)), &muted, size.width - 6.0, y - 14.0);
             }
         }
@@ -1214,4 +1233,39 @@ impl NativeWidget for Memory {
 /// Seconds with one decimal.
 fn fmt_secs(s: f64) -> String {
     format!("{:.1}", s.max(0.0))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The frame bars' scale as `Bars::paint` makes it: `top` ns over a
+    /// chart from y 18 to y 158.
+    fn lines(top: f64) -> Vec<(f64, &'static str, f32, bool)> {
+        let (chart_top, chart_bottom) = (18.0, 158.0);
+        budget_lines(top, |ns| chart_bottom - (ns / top) as f32 * (chart_bottom - chart_top))
+    }
+
+    fn labels(top: f64) -> Vec<(&'static str, bool)> {
+        lines(top).iter().map(|l| (l.1, l.3)).collect()
+    }
+
+    #[test]
+    fn the_budget_labels_never_overlap() {
+        // a short scale: the lines are far apart, both have a label
+        assert_eq!(labels(BUDGET_60 * 1.5), [("120 fps", true), ("60 fps", true)]);
+        // only the 120 fps line is under the scale
+        assert_eq!(labels(BUDGET_120 * 1.25), [("120 fps", true)]);
+        // a 500 ms frame: the lines are close; only the 60 fps label shows
+        assert_eq!(labels(500e6), [("120 fps", false), ("60 fps", true)]);
+        let tall = lines(500e6);
+        assert!(tall[0].2 - tall[1].2 < BUDGET_LABEL, "the lines are closer than a label: {tall:?}");
+        // when both labels show, they are a label's height apart
+        for ms in [10.0, 20.0, 40.0, 80.0, 160.0, 320.0, 1000.0] {
+            let l = lines(ms * 1e6);
+            if l.len() == 2 && l[0].3 && l[1].3 {
+                assert!(l[0].2 - l[1].2 >= BUDGET_LABEL, "{ms} ms: {l:?}");
+            }
+        }
+    }
 }
