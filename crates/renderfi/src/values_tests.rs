@@ -49,7 +49,10 @@ fn viewport_and_line_height_units() {
     // `rlh`: the root's line height (13px * 1.25)
     let root = ui.layout(ui.context().root().unwrap()).unwrap().style.text;
     assert_eq!(size(&ui, "d"), (60.0, root.font_size * root.line_height));
-    assert_eq!(size(&ui, "e"), (14.0, 30.0));
+    // `cap`: the capital height of the font (Noto Sans: 0.714 em); `ic`:
+    // one em, as the font has no "水"
+    let (w, h) = size(&ui, "e");
+    assert!((w - 14.28).abs() < 0.01 && h == 30.0, "{w} x {h}");
 }
 
 #[test]

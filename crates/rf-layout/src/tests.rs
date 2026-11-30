@@ -26,6 +26,9 @@ enum Measure {
         chars: usize,
         word: usize,
     },
+    /// A picture (a replaced element) of this natural size: a known width
+    /// or height gives the other one by its ratio.
+    Image(f32, f32),
 }
 
 struct Node {
@@ -56,6 +59,9 @@ impl Tree {
     }
     fn fixed(&mut self, style: Style, w: f32, h: f32) -> usize {
         self.add(style, &[], Measure::Fixed(w, h))
+    }
+    fn image(&mut self, style: Style, w: f32, h: f32) -> usize {
+        self.add(style, &[], Measure::Image(w, h))
     }
     fn text(&mut self, style: Style, chars: usize, word: usize) -> usize {
         self.add(style, &[], Measure::Text { chars, word })
@@ -101,6 +107,11 @@ impl LayoutTree for Tree {
         match self.nodes[node].measure {
             Measure::None => None,
             Measure::Fixed(w, h) => Some(Size { width: known.width.unwrap_or(w), height: known.height.unwrap_or(h) }),
+            Measure::Image(w, h) => Some(match (known.width, known.height) {
+                (Some(kw), None) => Size { width: kw, height: kw * h / w },
+                (None, Some(kh)) => Size { width: kh * w / h, height: kh },
+                (kw, kh) => Size { width: kw.unwrap_or(w), height: kh.unwrap_or(h) },
+            }),
             Measure::Text { chars, word } => {
                 let maxc = chars as f32 * 8.0;
                 let minc = word as f32 * 8.0;
@@ -113,6 +124,9 @@ impl LayoutTree for Tree {
                 Some(Size { width: w, height: known.height.unwrap_or(lines * 16.0) })
             }
         }
+    }
+    fn is_replaced(&self, node: usize) -> bool {
+        matches!(self.nodes[node].measure, Measure::Image(..))
     }
     /// Text has its baseline 12 below the top of its first line.
     fn baseline(&self, node: usize, _size: Size<f32>) -> Option<f32> {
