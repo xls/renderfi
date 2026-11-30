@@ -1739,6 +1739,9 @@ renderfi.
   the scroll offsets (an incremental update gives a full one's boxes).
   Anchored nodes are lifted (drawn from their stacking context), so
   culling never skips one that a scroll moved into view.
+  An anchored node adds nothing to its parent's content size
+  (`rf_layout::Style::placed_later`, like a fixed node), so that size
+  does not depend on where the pass puts it.
 - **`visibility`**, `overflow: auto` (the same as `scroll`: bars show only
   when needed) and `clip` (the same as `hidden`). A box has one overflow
   mode: the stronger of `overflow-x` and `overflow-y`.

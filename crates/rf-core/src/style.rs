@@ -3535,6 +3535,8 @@ fn finish(cs: &mut ComputedStyle, mut late: Late, env: &LenEnv, parent: L::Writi
     }
     if let Some(a) = late.anchor.take() {
         cs.anchor = finish_anchor(*a, s.rtl);
+        // (placed after the layout: see `rf_layout::Style::placed_later`)
+        cs.layout.placed_later = cs.anchor.as_ref().is_some_and(|a| a.places());
     }
     let s = &mut cs.layout;
     if let Some(l) = &late.scroll_logical {

@@ -1371,3 +1371,19 @@ fn an_anchored_box_inside_a_text_is_left_to_the_text() {
         Step::Update,
     ]);
 }
+
+#[test]
+fn an_anchored_node_adds_nothing_to_the_content_size_of_its_parent() {
+    same_as_full(&[
+        Step::Op(Op::Add { parent: node(1), at: 5, kind: "box", class: "anc2", word: "", made: node(2) }),
+        Step::Op(Op::Add { parent: node(1), at: 4, kind: "pile", class: "revwrap", word: "x y z", made: node(3) }),
+        Step::Op(Op::Add { parent: node(2), at: 2, kind: "meter", class: "row", word: "render", made: node(4) }),
+        Step::Op(Op::Toggle(node(2), "sz")),
+        Step::Op(Op::Toggle(node(2), "cq")),
+        Step::Op(Op::Toggle(node(2), "pin")),
+        Step::Op(Op::Move { n: node(3), to: node(4), at: 2 }),
+        Step::Update,
+        Step::Op(Op::Toggle(node(3), "sz")),
+        Step::Update,
+    ]);
+}

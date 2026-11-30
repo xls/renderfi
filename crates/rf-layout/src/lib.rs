@@ -424,6 +424,11 @@ pub struct Style {
     /// `contain-intrinsic-size`), for the axes that are contained. Default: 0, 0
     /// (the box is sized as if it were empty).
     pub contain_size: Size<f32>,
+    /// The caller places this absolutely positioned node after the layout
+    /// (CSS anchor positioning): like a fixed node, it adds nothing to its
+    /// parent's content size, so that size does not depend on where the
+    /// caller puts it.
+    pub placed_later: bool,
 
     // --- Grid ----------------------------------------------------------------
     /// The grid container's properties (used when `display` is `Grid`).
@@ -648,6 +653,7 @@ impl Default for Style {
             break_after: Break::Auto,
             contain: 0,
             contain_size: Size { width: 0.0, height: 0.0 },
+            placed_later: false,
             grid: None,
             grid_column: GridPlacement::AUTO,
             grid_row: GridPlacement::AUTO,

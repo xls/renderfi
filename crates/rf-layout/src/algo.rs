@@ -1155,7 +1155,7 @@ impl<'t, T: LayoutTree> Ctx<'t, T> {
             // it; a fixed one counts from the window's corner)
             let kids: Vec<(usize, bool)> = (0..self.tree.child_count(c))
                 .map(|i| self.tree.child(c, i))
-                .filter(|&k| self.tree.st(k).display != Display::None && self.tree.st(k).position != Position::Fixed)
+                .filter(|&k| self.tree.st(k).display != Display::None && self.tree.st(k).position != Position::Fixed && !self.tree.st(k).placed_later)
                 .filter_map(|k| Some((*at.get(&k)?, self.tree.st(k).position.out_of_flow())))
                 .collect();
             let mut r = None::<Rect>;
@@ -2121,8 +2121,9 @@ impl<'t, T: LayoutTree> Ctx<'t, T> {
         let avail = Size { width: Definite(w), height: Definite(h) };
         let out = self.compute(c, Inputs { mode: Mode::Layout, ..Inputs::measure(known, base, avail) });
         self.cache.set_absolute(self.tree.index(c));
-        if fixed {
-            // (not part of the parent's content: it does not scroll with it)
+        if fixed || cs.placed_later {
+            // (not part of the parent's content: it does not scroll with it,
+            // or the caller places it)
             self.set(c, x, y, out.size, out.content);
         } else {
             self.place(c, x, y, out, (mr, mb), ext);

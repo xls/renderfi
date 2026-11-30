@@ -1230,7 +1230,7 @@ A node in the top layer (`top-layer: true`, like the popups of rf-widgets) is pl
 What is not as on the web:
 
 - An `@position-try` rule does not read `var()`.
-- For the scroll size of its containing block, an anchored node counts at the place the layout gives it without its anchor.
+- An anchored node does not count for the scroll size of its containing block, as a fixed node does not.
 - A span or a box inside a text node cannot be an anchor. The text node itself can.
 - A box inside a text node, or a child of a native widget that places its children, is not placed by an anchor. The text or the widget places it.
 - The widgets of rf-widgets place their popups in code (see [Widgets](widgets.md)).
