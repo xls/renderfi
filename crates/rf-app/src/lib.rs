@@ -94,7 +94,7 @@ pub mod tools;
 use tools::fps;
 pub use add_in::{AddIn, Claims, FrameContext, add_in, add_in_names, claim_add_in_event, remove_add_in, with_add_in};
 pub use clipboard::{ClipboardHost, clipboard_actions};
-pub use frame_clock::{FrameClock, FrameStats};
+pub use frame_clock::{FrameClock, FrameStats, RATE_SPAN, frame_rate};
 pub use lifecycle::LifeStats;
 pub use saved::{SavedState, WindowPlacement};
 pub use html_files::{FILE_ACTION, HtmlFiles, accept_patterns, dialog_for};
@@ -301,6 +301,9 @@ pub struct AppWindow<U: WindowUi = Ui> {
     /// The UI's own color scheme as last given to the platform
     /// (`Ui::chosen_color_scheme`, `Platform::set_preferred_dark`).
     scheme_given: Option<renderfi::ColorScheme>,
+    /// The last [`AppWindow::draw`] that drew gave the display a frame
+    /// (the GPU did not leave it out).
+    presented: bool,
 }
 
 /// How a window draws. [`AppOptions::from_env`] reads the environment, so
@@ -313,7 +316,7 @@ pub struct AppOptions {
     /// rules. Off by default. [`AppOptions::from_env`] takes it from
     /// `RF_RENDER_THREAD`.
     pub render_thread: bool,
-    /// How frames go to the display. `None`: low latency.
+    /// How frames go to the display. `None`: vsync.
     /// [`AppOptions::from_env`] takes it from `RF_PRESENT_MODE`
     /// (`low-latency`, `vsync` or `immediate`).
     pub present_mode: Option<PresentMode>,
@@ -341,11 +344,12 @@ impl AppOptions {
         AppOptions { render_thread: rf_util::env::on("RF_RENDER_THREAD"), present_mode: rf_util::env::parsed("RF_PRESENT_MODE", PresentMode::parse), max_animation_fps: None }
     }
 
-    /// The present mode to use: the one set, else low latency (the frame
-    /// clock paces the frames, so the newest frame can always go out at
-    /// once).
+    /// The present mode to use: the one set, else vsync. The frame clock
+    /// paces the frames; vsync also holds the rate at the display's when
+    /// the clock cannot (a window system that does not report its
+    /// frames), so a window never draws more frames than the display shows.
     pub fn present_mode(&self) -> PresentMode {
-        self.present_mode.unwrap_or(PresentMode::LowLatency)
+        self.present_mode.unwrap_or(PresentMode::Vsync)
     }
 }
 
@@ -386,7 +390,7 @@ impl<U: WindowUi> AppWindow<U> {
         ui.ui_mut().set_primary_selection(has_primary_selection(platform));
         let life = lifecycle::Life::new(platform.online());
         ui.ui_mut().set_page_state(life.page());
-        AppWindow { renderer, window, ui, force: true, title: desc.title.clone(), focused: false, clock: FrameClock::new(), clipboard: ClipboardHost::new(), last_cursor: pf::CursorIcon::Default, locales_serial, life, scheme_given: None }
+        AppWindow { renderer, window, ui, force: true, title: desc.title.clone(), focused: false, clock: FrameClock::new(), clipboard: ClipboardHost::new(), last_cursor: pf::CursorIcon::Default, locales_serial, life, scheme_given: None, presented: false }
     }
 
     pub fn id(&self) -> pf::WindowId {
@@ -529,8 +533,17 @@ impl<U: WindowUi> AppWindow<U> {
         self.clock.end(&mut self.window, &mut self.renderer, self.ui.ui(), drew);
         // a frame that the GPU could not show is drawn again, and so is
         // one that left new pictures for later (its upload budget)
-        self.force |= self.renderer.take_skipped() || self.renderer.images_waiting();
+        let skipped = self.renderer.take_skipped();
+        self.presented = drew && !skipped;
+        self.force |= skipped || self.renderer.images_waiting();
         drew
+    }
+
+    /// True when the last [`AppWindow::draw`] that returned true gave the
+    /// display a frame: false when the GPU had no image in time and left
+    /// the frame out (it is drawn again). A frame rate counts these frames.
+    pub fn presented(&self) -> bool {
+        self.presented
     }
 
     /// At most `fps` frames per second while only an animation asks for

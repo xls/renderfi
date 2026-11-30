@@ -128,6 +128,21 @@ struct Drawn {
     follows: bool,
 }
 
+/// A rate needs frames over at least this long: two frames that come
+/// close together (a click after a pause) say nothing about the rate.
+pub const RATE_SPAN: Duration = Duration::from_millis(250);
+
+/// The frame rate of the frames drawn at these times (oldest first, the
+/// last second at most), in frames per second: the frames between the
+/// first and the last, over that time. `None` while they span less than
+/// [`RATE_SPAN`]. The `RF_SHOW_FPS` overlay and
+/// the showcase's line use it.
+pub fn frame_rate(frames: &VecDeque<Instant>) -> Option<f64> {
+    let (first, last) = (*frames.front()?, *frames.back()?);
+    let span = last.saturating_duration_since(first);
+    (span >= RATE_SPAN).then(|| (frames.len() - 1) as f64 / span.as_secs_f64())
+}
+
 /// The frame clock of one window. See the module text.
 #[derive(Default)]
 pub struct FrameClock {
