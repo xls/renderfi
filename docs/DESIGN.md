@@ -1116,8 +1116,17 @@ change, made the form be scanned again).
   `inline-size`, `border-inline-start`, `border-start-end-radius`, ...)
   is kept aside while the style is computed (`Late::logical`) and put on
   its physical side in `finish`, when `direction` and `writing-mode` are
-  known. It wins over the physical value of that side: the values reach
-  the style by name, not in the order of the declarations. The layout engine knows no logical sides.
+  known. A logical value and the physical value of its side are one
+  group (CSS Logical 1, section 4): the later one in the cascade wins.
+  The cascade gives the values by name; when a rule with a logical
+  property matched, it puts the values of the box (margins, paddings,
+  insets, borders, sizes) in the order of the cascade among themselves
+  (`box_order` in rf-markup). `compute_layered` notes the place of each
+  value (`Late::seq`): a physical value placed after a logical one keeps
+  its side. The values set on the node have no order, so of them the
+  logical one wins; a style attribute with a physical value after a
+  logical one sends the values of the box through the cascade
+  (`physical_after_logical`). The layout engine knows no logical sides.
   Content that overflows still scrolls from the left.
 - **Writing modes** (`writing-mode: vertical-rl`, ...). The style keeps
   physical values. `Style::orient` (called at the end of `finish`, and
