@@ -719,6 +719,7 @@ pub const ATOMS: &[&str] = &[
     "backdrop",
     "text-key",
     "text-args",
+    "size-text",
     "svg",
     "src",
     "placeholder",
@@ -1497,67 +1498,68 @@ pub mod atoms {
     pub const BACKDROP: Atom = Atom(710);
     pub const TEXT_KEY: Atom = Atom(711);
     pub const TEXT_ARGS: Atom = Atom(712);
-    pub const SVG: Atom = Atom(713);
-    pub const SRC: Atom = Atom(714);
-    pub const PLACEHOLDER: Atom = Atom(715);
-    pub const ICON: Atom = Atom(716);
-    pub const ON_LOAD: Atom = Atom(717);
-    pub const ON_ERROR: Atom = Atom(718);
-    pub const LOAD: Atom = Atom(719);
-    pub const ERROR: Atom = Atom(720);
-    pub const PLACEHOLDER_KEY: Atom = Atom(721);
-    pub const ON_CHANGE: Atom = Atom(722);
-    pub const ON_SUBMIT: Atom = Atom(723);
-    pub const PASSWORD: Atom = Atom(724);
-    pub const REQUIRED: Atom = Atom(725);
-    pub const MIN_LENGTH: Atom = Atom(726);
-    pub const MAX_LENGTH: Atom = Atom(727);
-    pub const PATTERN: Atom = Atom(728);
-    pub const MIN: Atom = Atom(729);
-    pub const MAX: Atom = Atom(730);
-    pub const VALIDATE: Atom = Atom(731);
-    pub const READONLY: Atom = Atom(732);
-    pub const STEP: Atom = Atom(733);
-    pub const CHANGE: Atom = Atom(734);
-    pub const SUBMIT: Atom = Atom(735);
-    pub const TEXTAREA: Atom = Atom(736);
-    pub const TAB_INSERTS: Atom = Atom(737);
-    pub const RESIZES: Atom = Atom(738);
-    pub const AXIS: Atom = Atom(739);
-    pub const HORIZONTAL: Atom = Atom(740);
-    pub const VERTICAL: Atom = Atom(741);
-    pub const INVERT: Atom = Atom(742);
-    pub const SPAN: Atom = Atom(743);
-    pub const B: Atom = Atom(744);
-    pub const CODE: Atom = Atom(745);
-    pub const I: Atom = Atom(746);
-    pub const REPEAT: Atom = Atom(747);
-    pub const ITEM_SIZE: Atom = Atom(748);
-    pub const VIRTUAL: Atom = Atom(749);
-    pub const ESTIMATE_SIZE: Atom = Atom(750);
-    pub const LANES: Atom = Atom(751);
-    pub const LANE_SIZE: Atom = Atom(752);
-    pub const OVERSCAN: Atom = Atom(753);
-    pub const KEEP_ROWS: Atom = Atom(754);
-    pub const STICKY_FIELD: Atom = Atom(755);
-    pub const STICK_TO_END: Atom = Atom(756);
-    pub const THRESHOLD: Atom = Atom(757);
-    pub const ON_END_REACHED: Atom = Atom(758);
-    pub const ON_START_REACHED: Atom = Atom(759);
-    pub const ON_RANGE: Atom = Atom(760);
-    pub const END_REACHED: Atom = Atom(761);
-    pub const START_REACHED: Atom = Atom(762);
-    pub const RANGE: Atom = Atom(763);
-    pub const SHOW: Atom = Atom(764);
-    pub const WHEN: Atom = Atom(765);
-    pub const FIT: Atom = Atom(766);
-    pub const PLAYING: Atom = Atom(767);
-    pub const LOADING: Atom = Atom(768);
-    pub const EAGER: Atom = Atom(769);
-    pub const LAZY: Atom = Atom(770);
-    pub const INCLUDE: Atom = Atom(771);
-    pub const CANVAS: Atom = Atom(772);
-    pub const CURRENTCOLOR: Atom = Atom(773);
+    pub const SIZE_TEXT: Atom = Atom(713);
+    pub const SVG: Atom = Atom(714);
+    pub const SRC: Atom = Atom(715);
+    pub const PLACEHOLDER: Atom = Atom(716);
+    pub const ICON: Atom = Atom(717);
+    pub const ON_LOAD: Atom = Atom(718);
+    pub const ON_ERROR: Atom = Atom(719);
+    pub const LOAD: Atom = Atom(720);
+    pub const ERROR: Atom = Atom(721);
+    pub const PLACEHOLDER_KEY: Atom = Atom(722);
+    pub const ON_CHANGE: Atom = Atom(723);
+    pub const ON_SUBMIT: Atom = Atom(724);
+    pub const PASSWORD: Atom = Atom(725);
+    pub const REQUIRED: Atom = Atom(726);
+    pub const MIN_LENGTH: Atom = Atom(727);
+    pub const MAX_LENGTH: Atom = Atom(728);
+    pub const PATTERN: Atom = Atom(729);
+    pub const MIN: Atom = Atom(730);
+    pub const MAX: Atom = Atom(731);
+    pub const VALIDATE: Atom = Atom(732);
+    pub const READONLY: Atom = Atom(733);
+    pub const STEP: Atom = Atom(734);
+    pub const CHANGE: Atom = Atom(735);
+    pub const SUBMIT: Atom = Atom(736);
+    pub const TEXTAREA: Atom = Atom(737);
+    pub const TAB_INSERTS: Atom = Atom(738);
+    pub const RESIZES: Atom = Atom(739);
+    pub const AXIS: Atom = Atom(740);
+    pub const HORIZONTAL: Atom = Atom(741);
+    pub const VERTICAL: Atom = Atom(742);
+    pub const INVERT: Atom = Atom(743);
+    pub const SPAN: Atom = Atom(744);
+    pub const B: Atom = Atom(745);
+    pub const CODE: Atom = Atom(746);
+    pub const I: Atom = Atom(747);
+    pub const REPEAT: Atom = Atom(748);
+    pub const ITEM_SIZE: Atom = Atom(749);
+    pub const VIRTUAL: Atom = Atom(750);
+    pub const ESTIMATE_SIZE: Atom = Atom(751);
+    pub const LANES: Atom = Atom(752);
+    pub const LANE_SIZE: Atom = Atom(753);
+    pub const OVERSCAN: Atom = Atom(754);
+    pub const KEEP_ROWS: Atom = Atom(755);
+    pub const STICKY_FIELD: Atom = Atom(756);
+    pub const STICK_TO_END: Atom = Atom(757);
+    pub const THRESHOLD: Atom = Atom(758);
+    pub const ON_END_REACHED: Atom = Atom(759);
+    pub const ON_START_REACHED: Atom = Atom(760);
+    pub const ON_RANGE: Atom = Atom(761);
+    pub const END_REACHED: Atom = Atom(762);
+    pub const START_REACHED: Atom = Atom(763);
+    pub const RANGE: Atom = Atom(764);
+    pub const SHOW: Atom = Atom(765);
+    pub const WHEN: Atom = Atom(766);
+    pub const FIT: Atom = Atom(767);
+    pub const PLAYING: Atom = Atom(768);
+    pub const LOADING: Atom = Atom(769);
+    pub const EAGER: Atom = Atom(770);
+    pub const LAZY: Atom = Atom(771);
+    pub const INCLUDE: Atom = Atom(772);
+    pub const CANVAS: Atom = Atom(773);
+    pub const CURRENTCOLOR: Atom = Atom(774);
 }
 
 pub static TYPES: &[BuiltinType] = &[
@@ -2044,6 +2046,7 @@ pub static TYPES: &[BuiltinType] = &[
             BuiltinProp { name: "text", kind: PropKind::String, default: "", flags: flags::LAYOUT, category: "", doc: "UTF-8 content. Shown when text-key is empty or has no translation." },
             BuiltinProp { name: "text-key", kind: PropKind::String, default: "", flags: flags::LAYOUT, category: "", doc: "Key in the active language table (for example 'menu.file'). {name} placeholders are filled from text-args." },
             BuiltinProp { name: "text-args", kind: PropKind::String, default: "", flags: flags::LAYOUT, category: "", doc: "Placeholder values for text-key, as 'name=value; other=value'." },
+            BuiltinProp { name: "size-text", kind: PropKind::String, default: "", flags: flags::LAYOUT, category: "", doc: "Lines of text, not shown, that the node is at least as wide as (its min-content and max-content width): a select's text is as wide as its widest option, as in browsers. Empty: its own text only." },
         ],
         events: &[
         ],

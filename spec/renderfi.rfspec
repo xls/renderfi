@@ -6033,6 +6033,7 @@ type text : node "A run of text (wraps to its width). Children: span, b and code
   prop text string "" flags=layout "UTF-8 content. Shown when text-key is empty or has no translation."
   prop text-key string "" flags=layout "Key in the active language table (for example 'menu.file'). {name} placeholders are filled from text-args."
   prop text-args string "" flags=layout "Placeholder values for text-key, as 'name=value; other=value'."
+  prop size-text string "" flags=layout "Lines of text, not shown, that the node is at least as wide as (its min-content and max-content width): a select's text is as wide as its widest option, as in browsers. Empty: its own text only."
 end
 
 type svg : node "A vector image (SVG subset). It takes the image's size unless width or height is set; the image keeps its aspect ratio and is centered."
