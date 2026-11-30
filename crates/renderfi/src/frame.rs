@@ -6648,16 +6648,30 @@ impl FrameState {
             _ => None,
         };
         // the page's rules for the elements inside the picture of an svg node (svg_shapes.rs)
-        if let Some(index) = pass.inputs.index.filter(|i| i.has_shape_rules())
-            && is_kind(ctx, id, pass.types.svg)
-        {
-            let shapes = match image_of(ctx, id, icon.as_deref(), pass.types.svg, pass.inputs.vectors, pass.inputs.images) {
-                Some(Ok(Graphic::Vector(v))) => {
+        // and the values of its shapes that change: bound attributes and
+        // `var()` in their style (html_elements.rs, `live_shape_values`)
+        let live = if is_kind(ctx, id, pass.types.svg) { ctx.get_set(id, ctx.intern("svg-shape-css")).and_then(Value::as_str) } else { None };
+        let rules = pass.inputs.index.filter(|i| i.has_shape_rules());
+        if (rules.is_some() || live.is_some()) && is_kind(ctx, id, pass.types.svg) {
+            let mut shapes = match (rules, image_of(ctx, id, icon.as_deref(), pass.types.svg, pass.inputs.vectors, pass.inputs.images)) {
+                (Some(index), Some(Ok(Graphic::Vector(v)))) => {
                     let env = ElEnv { type_names: &pass.names.types, atom_names: &pass.names.atoms, states: pass.inputs.states, containers: &self.containers, vars: &self.vars, generated: self.generated, starting: rf_core::NodeId::NULL };
                     crate::svg_shapes::shape_declarations(index, El { ctx, id, env: &env }, v.shapes(), &vars, pass.viewport)
                 }
                 _ => Vec::new(),
             };
+            // (a bound attribute is a presentation attribute: the page's
+            // rules win over it; a declaration of the style attribute wins
+            // over them)
+            for line in live.unwrap_or("").lines() {
+                let mut f = line.splitn(3, '\t');
+                let (Some(Ok(el)), Some(name), Some(value)) = (f.next().map(str::parse::<u32>), f.next(), f.next()) else { continue };
+                let Some(v) = rf_markup::substitute_vars(value, &vars) else { continue };
+                let at = if value.starts_with("var(--rf-shape-") { 0 } else { shapes.len() };
+                shapes.insert(at, (el, name.to_string(), v.into_owned()));
+            }
+            // (the declarations of one element together, in cascade order)
+            shapes.sort_by_key(|d| d.0);
             let decls: Vec<(u32, &str, &str)> = shapes.iter().map(|(i, n, v)| (*i, n.as_str(), v.as_str())).collect();
             if !decls.is_empty() || cs.text.svg_paint() != 0 {
                 Arc::make_mut(&mut cs).text.set_svg_paint(|p| p.set_shapes(&decls));

@@ -421,7 +421,10 @@ impl Ui {
     /// is its picture, registered as a vector image. The children are not
     /// made as nodes.
     pub(crate) fn inline_svg(&mut self, doc: &Arc<Document>, i: usize, node: NodeId, errors: &mut Vec<Diagnostic>) {
-        let source = svg_source(doc, i);
+        let (source, live) = svg_source(doc, i);
+        if !live.is_empty() {
+            self.live_shape_values(node, live, errors);
+        }
         if self.document_being_built().is_some() {
             // a sandboxed document: the picture counts for its limits
             match self.document_svg(&source) {
@@ -439,6 +442,39 @@ impl Ui {
             }
             Err(e) => errors.push(Diagnostic { pos: doc.nodes[i].pos, message: format!("<svg>: the SVG inside does not parse: {e:?}") }),
         }
+    }
+
+    /// The values of the shapes of an inline svg that change: a bound
+    /// attribute (`stroke-dashoffset={ring.off}`) and a declaration with
+    /// `var()` in a `style` attribute (`style="stroke-dasharray:
+    /// var(--dash)"`). They are not in the picture's source: the node
+    /// keeps them in its free attribute `svg-shape-css` (one line each:
+    /// element number, property, value), and styling puts them in the
+    /// node's SVG paint values with the node's variables filled in
+    /// (frame.rs), as the page's shape rules are (svg_shapes.rs). So a
+    /// new value of the data or of a variable makes the picture again. A
+    /// bound attribute goes through a custom property of the node,
+    /// `--rf-shape-<element>-<property>`, bound like any other.
+    fn live_shape_values(&mut self, node: NodeId, live: Vec<LiveValue>, errors: &mut Vec<Diagnostic>) {
+        const ATTR: &str = "svg-shape-css";
+        self.ctx.allow_free_attribute(ATTR);
+        let mut lines = String::new();
+        for v in live {
+            let value = match v.value {
+                Live::Css(css) => css,
+                Live::Bound(expr, pos) => {
+                    let var = format!("--rf-shape-{}-{}", v.element, v.name);
+                    let a = Attr { name: var.clone(), value: AttrValue::Binding(expr), pos };
+                    if let Err(e) = self.apply_attr(node, &a) {
+                        errors.push(Diagnostic { pos, message: format!("<svg>: {}={{..}}: {e}", v.name) });
+                        continue;
+                    }
+                    format!("var({var})")
+                }
+            };
+            lines.push_str(&format!("{}\t{}\t{}\n", v.element, v.name, value));
+        }
+        let _ = self.ctx.set(node, ATTR, lines.as_str());
     }
 
     /// The `width` or `height` attribute of an `<svg>` (inline or with
@@ -493,8 +529,9 @@ impl Ui {
         if rf_core::svg_paint::SvgPaint::bit(&a.name) != 0 {
             return true;
         }
-        // (the `style` attribute is the node's own CSS)
-        if a.name == "style" {
+        // (the `style` attribute is the node's own CSS, and custom
+        // properties are the node's: the shapes read them with var())
+        if a.name == "style" || a.name.starts_with("--") {
             return false;
         }
         let name = self.ctx.intern(&a.name);
@@ -592,7 +629,26 @@ fn svg_case<'a>(name: &'a str, list: &'static [&'static str]) -> &'a str {
     list.iter().find(|n| n.eq_ignore_ascii_case(name)).copied().unwrap_or(name)
 }
 
-fn svg_source(doc: &Document, i: usize) -> String {
+/// A value of a shape of an inline svg that changes (see `live_shape_values`).
+pub(crate) struct LiveValue {
+    /// The element's number in the picture (`rf_svg::shapes`).
+    element: u32,
+    /// The SVG property (`stroke-dashoffset`).
+    name: String,
+    value: Live,
+}
+
+enum Live {
+    /// A bound attribute: the expression between the braces.
+    Bound(String, rf_markup::Pos),
+    /// A declaration with `var()`.
+    Css(String),
+}
+
+/// The SVG text of the inline svg element `i`, and the values of its
+/// shapes that change (bound attributes, `var()` in `style`): those are
+/// left out of the text.
+fn svg_source(doc: &Document, i: usize) -> (String, Vec<LiveValue>) {
     fn esc(s: &str, out: &mut String) {
         for c in s.chars() {
             match c {
@@ -603,10 +659,13 @@ fn svg_source(doc: &Document, i: usize) -> String {
             }
         }
     }
-    fn write(doc: &Document, i: usize, top: bool, out: &mut String) {
+    fn write(doc: &Document, i: usize, top: bool, out: &mut String, live: &mut Vec<LiveValue>, count: &mut u32) {
         match &doc.nodes[i].kind {
             NodeKind::Text(t) => esc(t, out),
             NodeKind::Element { tag, attrs } => {
+                // (the number of the element, as `rf_svg::shapes` counts)
+                let element = *count;
+                *count += 1;
                 out.push('<');
                 out.push_str(svg_case(tag, SVG_TAGS));
                 if top && !attrs.iter().any(|a| a.name == "xmlns") {
@@ -620,7 +679,29 @@ fn svg_source(doc: &Document, i: usize) -> String {
                     let v = match &a.value {
                         AttrValue::String(s) => s.as_str(),
                         AttrValue::Flag => "",
-                        AttrValue::Binding(_) => continue,
+                        AttrValue::Binding(expr) => {
+                            if !top {
+                                live.push(LiveValue { element, name: a.name.clone(), value: Live::Bound(expr.clone(), a.pos) });
+                            }
+                            continue;
+                        }
+                    };
+                    // (a declaration with var() in a shape's style: a value that changes)
+                    let kept;
+                    let v = if !top && a.name == "style" && rf_markup::has_var(v) {
+                        let mut rest = Vec::new();
+                        for d in v.split(';') {
+                            match d.split_once(':') {
+                                Some((name, value)) if rf_markup::has_var(value) => {
+                                    live.push(LiveValue { element, name: name.trim().to_ascii_lowercase(), value: Live::Css(value.trim().to_string()) });
+                                }
+                                _ => rest.push(d),
+                            }
+                        }
+                        kept = rest.join(";");
+                        kept.as_str()
+                    } else {
+                        v
                     };
                     out.push(' ');
                     out.push_str(svg_case(&a.name, SVG_ATTRS));
@@ -630,7 +711,7 @@ fn svg_source(doc: &Document, i: usize) -> String {
                 }
                 out.push('>');
                 for &c in &doc.nodes[i].children {
-                    write(doc, c, false, out);
+                    write(doc, c, false, out, live, count);
                 }
                 out.push_str("</");
                 out.push_str(svg_case(tag, SVG_TAGS));
@@ -638,7 +719,7 @@ fn svg_source(doc: &Document, i: usize) -> String {
             }
         }
     }
-    let mut out = String::new();
-    write(doc, i, true, &mut out);
-    out
+    let (mut out, mut live, mut count) = (String::new(), Vec::new(), 0);
+    write(doc, i, true, &mut out, &mut live, &mut count);
+    (out, live)
 }

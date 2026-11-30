@@ -2244,6 +2244,7 @@ svg path[data-off] { opacity: 0.3 }
 - The order is the one of the web: the shape's attributes (`fill="red"`), then the `<style>` rules of the picture, then the page's rules, then the shape's `style` attribute.
 - States: `:hover` and the other states work on the svg node and the nodes above it (`.icon:hover path`). A shape has no states of its own: `.icon path:hover` never matches (the one limit of these rules). Put the hover on the svg node, or make the shape a node of its own (an svg node per part, placed with CSS).
 - The rules are matched when the svg node is styled (a new class, a hover, a new sheet), not in each frame, and each result is a picture that is kept, as above. A UI without such rules pays nothing.
+- The shapes of an inline `<svg>` can take values that change, as in React: a bound attribute (`<circle stroke-dashoffset={ring.off}/>`) and `var()` in a shape's `style` attribute (`style="stroke-dasharray: var(--dash)"`), which reads the custom properties of the svg node and the nodes above it (`<svg --dash={ring.len}>`). A new value of the data or of a variable makes the picture again. A bound attribute counts as an attribute of the shape: the page's rules win over it.
 
 A `<style>` element inside the SVG and the `transform-origin` and `transform-box` of its shapes work; they do not animate. The values of the page's rules for shapes do not animate either.
 

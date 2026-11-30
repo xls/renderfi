@@ -373,3 +373,56 @@ fn dump_tree_shows_the_elements_of_an_inline_svg() {
     let at = dump.lines().position(|l| l.trim_start().starts_with("svg #m")).unwrap();
     assert_eq!(dump.lines().nth(at + 1), Some(lines[0]));
 }
+
+/// A progress ring: `stroke-dasharray` and `stroke-dashoffset` on a
+/// circle of an inline svg, written (1), bound to data (2), or through
+/// custom properties of the svg node read with var() in the circle's
+/// style (3). All three draw 30% of the ring, as in Chromium, and follow
+/// a new value of the data.
+#[test]
+fn bound_and_var_values_of_shapes_draw_and_follow_the_data() {
+    let mut ui = Ui::with_threads(1);
+    ui.set_data("pw", "289.03");
+    ui.set_data("kind", "202.32");
+    let root = ui
+        .load_markup(
+            r#"<!DOCTYPE html>
+<link rel="preset" href="html">
+<html><head><style>
+body { margin: 20px; background: #fff; display: flex; gap: 20px; width: 420px; }
+svg { width: 120px; height: 120px; transform: rotate(-90deg); }
+circle { fill: none; stroke-width: 5; }
+.track { stroke: rgb(0 0 0 / .2); }
+.fill { stroke: #000; stroke-linecap: round; }
+</style></head>
+<body>
+  <svg id="a" viewBox="0 0 100 100"><circle cx="50" cy="50" r="46" class="track"/><circle cx="50" cy="50" r="46" class="fill" stroke-dasharray="289.03" stroke-dashoffset="202.32"/></svg>
+  <svg id="b" viewBox="0 0 100 100"><circle cx="50" cy="50" r="46" class="track"/><circle cx="50" cy="50" r="46" class="fill" stroke-dasharray={pw} stroke-dashoffset={kind}/></svg>
+  <svg id="c" viewBox="0 0 100 100" --dash={pw} --off={kind}><circle cx="50" cy="50" r="46" class="track"/><circle cx="50" cy="50" r="46" class="fill" style="stroke-dasharray: var(--dash); stroke-dashoffset: var(--off)"/></svg>
+</body></html>"#,
+        )
+        .unwrap();
+    ui.set_root(root).unwrap();
+    // darkness on the ring of svg `id`, `deg` degrees clockwise from the top
+    let dark = |ui: &mut Ui, id: &str, deg: f32| {
+        ui.update(460.0, 160.0);
+        let r = ui.layout(ui.find(id).unwrap()).unwrap().rect;
+        let (cx, cy, rad) = (r.x + r.width / 2.0, r.y + r.height / 2.0, 46.0 * 1.2);
+        let a = deg.to_radians();
+        let s = ui.render(460, 160, 1.0);
+        let p = s.pixel((cx + rad * a.sin()) as u32, (cy - rad * a.cos()) as u32);
+        (p & 0xff) < 100
+    };
+    for id in ["a", "b", "c"] {
+        assert!(dark(&mut ui, id, 54.0), "#{id}: the 30% from the top is drawn");
+        assert!(!dark(&mut ui, id, 200.0), "#{id}: the rest is the track");
+        assert!(!dark(&mut ui, id, 300.0), "#{id}: the rest is the track");
+    }
+    assert!(ui.take_warnings().is_empty(), "{:?}", ui.take_warnings());
+    // the whole ring: the bound and var() rings follow the data
+    ui.set_data("kind", "0");
+    for id in ["b", "c"] {
+        assert!(dark(&mut ui, id, 200.0) && dark(&mut ui, id, 300.0), "#{id} follows the data");
+    }
+    assert!(!dark(&mut ui, "a", 200.0));
+}
