@@ -99,6 +99,23 @@ fn keys_text_and_the_kitty_protocol_come_out_as_input() {
 }
 
 #[test]
+fn tab_is_the_programs_and_ctrl_tab_leaves() {
+    let mut ui = Ui::with_threads(1);
+    rf_terminal::install(&mut ui).unwrap();
+    let root = ui.load_markup(r#"<box><box id="b" focusable="true" style="width: 40px; height: 20px"/><terminal id="t" style="width: 300px; height: 160px"/></box>"#).unwrap();
+    ui.set_root(root).unwrap();
+    ui.update(W, H);
+    let t = ui.find("t").unwrap();
+    frame(&mut ui);
+    ui.focus(Some(t));
+    let a = key(&mut ui, Key::Tab, NONE);
+    assert_eq!(input(&a), "\t");
+    assert_eq!(ui.focused(), Some(t));
+    key(&mut ui, Key::Tab, CTRL);
+    assert_ne!(ui.focused(), Some(t), "Ctrl+Tab moves the focus on");
+}
+
+#[test]
 fn a_paste_is_bracketed_when_the_program_asks() {
     let (mut ui, t) = setup("");
     frame(&mut ui);
