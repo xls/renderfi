@@ -594,6 +594,39 @@ void testSignalsFile(Test& t, const std::string& dir, const std::string& work) {
     t.check(std::atoi(valueOf(h, p->module, "saves").c_str()) >= 1, "the watch callback ran (" + valueOf(h, p->module, "saves") + ")");
 }
 
+void testMediaFile(Test& t, const std::string& dir, const std::string& work) {
+    std::printf("-- media.ts: window.matchMedia, its change event, a media signal in markup\n");
+    Host h;
+    h.quiet = true;
+    t.check(h.init(), "host starts");
+    // (the window has its size before the script runs: queries see it)
+    h.width = 1024;
+    h.frame();
+    Plugin* p = h.load(copyScript(dir, work, "media.ts"));
+    t.check(p != nullptr, "media.ts loads");
+    if (!p) return;
+    JSValue ns = JS_DupValue(h.js, p->module.ns);
+    h.width = 1024;
+    h.frame();
+    h.frame();
+    t.check(callExport(h, ns, "layoutNow") == "desktop 0 false" && text(h, "media-layout") == "A side bar",
+            "wide: desktop (" + callExport(h, ns, "layoutNow") + ", '" + text(h, "media-layout") + "')");
+    h.width = 500;
+    h.frame();
+    h.frame();
+    t.check(callExport(h, ns, "layoutNow") == "phone 1 true" && text(h, "media-layout") == "Tabs at the bottom",
+            "narrow: one change event, the markup follows (" + callExport(h, ns, "layoutNow") + ", '" + text(h, "media-layout") + "')");
+    h.width = 400;
+    h.frame();
+    t.check(callExport(h, ns, "layoutNow") == "phone 1 true", "a resize that changes nothing tells nothing (" + callExport(h, ns, "layoutNow") + ")");
+    h.width = 900;
+    h.frame();
+    t.check(callExport(h, ns, "layoutNow") == "desktop 2 false", "wide again: the second change (" + callExport(h, ns, "layoutNow") + ")");
+    std::string bad = callExport(h, ns, "badQuery");
+    t.check(bad.find("SyntaxError: ") == 0 && bad.find("widht") != std::string::npos, "a query that does not parse throws a SyntaxError: " + bad.substr(0, 120));
+    JS_FreeValue(h.js, ns);
+}
+
 // ---- async: timers, jobs, Promise forms, fetch with cancel ----
 
 #ifdef RFQJS_TEST_SERVER
@@ -1144,6 +1177,7 @@ int runTest(const std::string& dir, const std::string& work) {
     testStrip(t, dir, work);
     testSignals(t);
     testSignalsFile(t, dir, work);
+    testMediaFile(t, dir, work);
     testAsync(t);
     testCompileStage(t, work);
     testLive(t, dir, work);

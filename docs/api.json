@@ -5,7 +5,7 @@
     {"kind": "group", "path": "ui", "handle": "RfContext", "doc": "The document (like `document`): build and find nodes, run frames, input and actions, timers. `Context` in the bindings; the other context groups are its parts."},
     {"kind": "group", "path": "ui.data", "handle": null, "doc": "Data the markup shows (signals), watches and live store queries."},
     {"kind": "group", "path": "ui.undo", "handle": null, "doc": "The undo stack of the context."},
-    {"kind": "group", "path": "ui.styles", "handle": null, "doc": "Stylesheets, skins, the color scheme and the look of text (like `document.styleSheets`)."},
+    {"kind": "group", "path": "ui.styles", "handle": null, "doc": "Stylesheets, skins, the color scheme, media queries and the look of text (like `document.styleSheets` and `matchMedia`)."},
     {"kind": "group", "path": "ui.assets", "handle": null, "doc": "Files, images, SVGs, drawings and markup components: where they come from and the image cache."},
     {"kind": "group", "path": "ui.targets", "handle": null, "doc": "Render targets: images the app or a 3D scene draws into (like a canvas)."},
     {"kind": "group", "path": "ui.locale", "handle": null, "doc": "Languages, the locale and formatting of numbers and times (like `Intl`)."},
@@ -173,7 +173,8 @@
       {"name": "RF_STRUCTURE_TYPE_BEFORE_INPUT", "value": 92, "doc": ""},
       {"name": "RF_STRUCTURE_TYPE_SAVED_STATE_INFO", "value": 93, "doc": ""},
       {"name": "RF_STRUCTURE_TYPE_MATH_EDIT_INFO", "value": 94, "doc": ""},
-      {"name": "RF_STRUCTURE_TYPE_MATH_EDIT_STATE", "value": 95, "doc": ""}
+      {"name": "RF_STRUCTURE_TYPE_MATH_EDIT_STATE", "value": 95, "doc": ""},
+      {"name": "RF_STRUCTURE_TYPE_MEDIA_SIGNAL_INFO", "value": 96, "doc": ""}
     ]},
     {"kind": "enum", "name": "RfInputType", "type": "int32_t", "doc": "Kind of an RfInputEvent.", "values": [
       {"name": "RF_INPUT_POINTER_MOVE", "value": 0, "doc": "x, y"},
@@ -1750,6 +1751,24 @@
     {"kind": "function", "name": "rfSetPreferredColorScheme", "group": "ui.styles", "method": "setPreferredColorScheme", "also": null, "returns": "RfResult", "returnsNullable": false, "thread": "owner", "read": false, "empty": false, "async": null, "feature": null, "doc": "Choose the color scheme of '@media (prefers-color-scheme: ...)' rules: light or dark whatever the system says, or the system's again. The rules follow at once. In a window of rf-app, the system's dialogs and menus follow it too (Windows). (rfSetSkinScheme picks the side of a widget skin.)", "params": [
       {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
       {"name": "scheme", "type": "RfPreferredColorScheme", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfMatchMedia", "group": "ui.styles", "method": "matchMedia", "also": null, "returns": "RfResult", "returnsNullable": false, "thread": "owner", "read": true, "empty": false, "async": null, "feature": null, "doc": "Test a media query now, like window.matchMedia(query).matches on the web. The query is what follows @media: '(width < 600px) and (pointer: coarse)', with the features of @media. It is tested against the viewport of the last rfUpdate and the settings of now (the color scheme, the contrast, the pointer, the scale). To follow changes, use rfSetMediaSignal. RF_ERROR_PARSE for a query that does not parse; rfGetLastError says where and names the features there are.", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "query", "type": "const char*", "dir": "in", "len": "queryLength", "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "queryLength", "type": "size_t", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "pMatches", "type": "RfBool32*", "dir": "out", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": "1: the query holds."}
+    ]},
+    {"kind": "struct", "name": "RfMediaSignalInfo", "sType": "RF_STRUCTURE_TYPE_MEDIA_SIGNAL_INFO", "doc": "What rfSetMediaSignal keeps: a signal media.<name> that is true while a media query holds.", "fields": [
+      {"name": "sType", "type": "RfStructureType", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "pNext", "type": "const void*", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "name", "type": "const char*", "array": null, "len": null, "nullable": false, "doc": "The name: the signal is 'media.<name>'. Dotted names like 'layout.narrow' work too."},
+      {"name": "nameLength", "type": "size_t", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "query", "type": "const char*", "array": null, "len": null, "nullable": false, "doc": "The media query, as after @media: '(width < 600px)'. Empty: take the media signal away (the signal has no value after it)."},
+      {"name": "queryLength", "type": "size_t", "array": null, "len": null, "nullable": false, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfSetMediaSignal", "group": "ui.styles", "method": "setMediaSignal", "also": null, "returns": "RfResult", "returnsNullable": false, "thread": "owner", "read": false, "empty": false, "async": null, "feature": null, "doc": "Keep the signal media.<name> true while a media query holds and false while it does not, like a MediaQueryList of the web. The value is set at once, and each rfUpdate tests the query again when the viewport size or a setting changed (no work otherwise). Markup reads it (<box show={media.phone}>), rfGetSignal reads it, and a watch on it (rfCreateWatch) is told once per change: the change event of the web. The signal is read-only for the app. A name that has a media signal gets the new query. RF_ERROR_INVALID_ARGUMENT for a name that is no signal path, RF_ERROR_PARSE for a query that does not parse; rfGetLastError says why.", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "pInfo", "type": "const RfMediaSignalInfo*", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""}
     ]},
     {"kind": "function", "name": "rfSetCssEnv", "group": "ui.styles", "method": "setCssEnv", "also": null, "returns": "RfResult", "returnsNullable": false, "thread": "owner", "read": false, "empty": false, "async": null, "feature": null, "doc": "Set what CSS env() reads: the safe area insets and the title bar area. Only the nodes whose styles use env() are styled again. The window layer of the host calls it when the platform reports a change; it is all 0 on a desktop window.", "params": [
       {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},

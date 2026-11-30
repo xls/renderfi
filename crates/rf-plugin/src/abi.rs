@@ -219,6 +219,7 @@ pub const RF_STRUCTURE_TYPE_BEFORE_INPUT: RfStructureType = 92;
 pub const RF_STRUCTURE_TYPE_SAVED_STATE_INFO: RfStructureType = 93;
 pub const RF_STRUCTURE_TYPE_MATH_EDIT_INFO: RfStructureType = 94;
 pub const RF_STRUCTURE_TYPE_MATH_EDIT_STATE: RfStructureType = 95;
+pub const RF_STRUCTURE_TYPE_MEDIA_SIGNAL_INFO: RfStructureType = 96;
 
 /// Kind of an RfInputEvent.
 pub type RfInputType = i32;
@@ -1628,6 +1629,20 @@ pub struct RfSignalChange {
 
 /// A signal that a watch looks at changed. Called inside rfUpdate, once per frame at most for one signal, after the UI has followed the change. Owner functions work during the call, but not rfUpdate (RF_ERROR_BUSY). A write of a signal in the call shows in the same frame. Use a watch for work outside the UI; state that follows from other state is a computed signal, not a watch that copies values. [thread: owner, reenter: limited]
 pub type RfWatchFn = Option<unsafe extern "C" fn(*mut c_void, *const RfSignalChange)>;
+
+/// What rfSetMediaSignal keeps: a signal media.<name> that is true while a media query holds.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct RfMediaSignalInfo {
+    pub sType: RfStructureType,
+    pub pNext: *const c_void,
+    /// The name: the signal is 'media.<name>'. Dotted names like 'layout.narrow' work too.
+    pub name: *const c_char,
+    pub nameLength: usize,
+    /// The media query, as after @media: '(width < 600px)'. Empty: take the media signal away (the signal has no value after it).
+    pub query: *const c_char,
+    pub queryLength: usize,
+}
 
 /// Where a node is after the last rfUpdate, in logical pixels. The boxes are in layout coordinates (scrolling and transforms not applied) except screenBox.
 #[repr(C)]
@@ -4538,6 +4553,8 @@ pub type PFN_rfSetDebugOverlay = unsafe extern "C" fn(RfContext, RfBool32) -> Rf
 pub type PFN_rfGetMode = unsafe extern "C" fn(RfContext, *mut RfMode) -> RfResult;
 pub type PFN_rfSetMode = unsafe extern "C" fn(RfContext, RfMode) -> RfResult;
 pub type PFN_rfSetPreferredColorScheme = unsafe extern "C" fn(RfContext, RfPreferredColorScheme) -> RfResult;
+pub type PFN_rfMatchMedia = unsafe extern "C" fn(RfContext, *const c_char, usize, *mut RfBool32) -> RfResult;
+pub type PFN_rfSetMediaSignal = unsafe extern "C" fn(RfContext, *const RfMediaSignalInfo) -> RfResult;
 pub type PFN_rfSetCssEnv = unsafe extern "C" fn(RfContext, *const RfCssEnvInfo) -> RfResult;
 pub type PFN_rfSetSubpixelOrder = unsafe extern "C" fn(RfContext, RfSubpixelOrder) -> RfResult;
 pub type PFN_rfSetTextContrast = unsafe extern "C" fn(RfContext, f32) -> RfResult;
@@ -4909,6 +4926,8 @@ pub struct Api {
     pub rfGetMode: PFN_rfGetMode,
     pub rfSetMode: PFN_rfSetMode,
     pub rfSetPreferredColorScheme: PFN_rfSetPreferredColorScheme,
+    pub rfMatchMedia: PFN_rfMatchMedia,
+    pub rfSetMediaSignal: PFN_rfSetMediaSignal,
     pub rfSetCssEnv: PFN_rfSetCssEnv,
     pub rfSetSubpixelOrder: PFN_rfSetSubpixelOrder,
     pub rfSetTextContrast: PFN_rfSetTextContrast,
@@ -5290,6 +5309,8 @@ impl Api {
             rfGetMode: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfGetMode>(f("rfGetMode")?) },
             rfSetMode: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfSetMode>(f("rfSetMode")?) },
             rfSetPreferredColorScheme: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfSetPreferredColorScheme>(f("rfSetPreferredColorScheme")?) },
+            rfMatchMedia: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfMatchMedia>(f("rfMatchMedia")?) },
+            rfSetMediaSignal: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfSetMediaSignal>(f("rfSetMediaSignal")?) },
             rfSetCssEnv: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfSetCssEnv>(f("rfSetCssEnv")?) },
             rfSetSubpixelOrder: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfSetSubpixelOrder>(f("rfSetSubpixelOrder")?) },
             rfSetTextContrast: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfSetTextContrast>(f("rfSetTextContrast")?) },

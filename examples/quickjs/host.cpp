@@ -36,7 +36,8 @@
 //   ready(root, action)             a section of a document: its tree is built
 // What the host gives scripts: `ui` and `rf` (the bindings), console, print,
 // setTimeout, setInterval, queueMicrotask, fetch, AbortController,
-// AbortSignal, TextEncoder, TextDecoder, and a box with id "host-main".
+// AbortSignal, TextEncoder, TextDecoder, matchMedia (also as
+// window.matchMedia), and a box with id "host-main".
 
 #include "host.h"
 #include "completion.h"
@@ -393,8 +394,9 @@ static JSValue jsUtf8Encode(JSContext* js, JSValueConst, int, JSValueConst* argv
     return b;
 }
 
-// console, TextEncoder and TextDecoder, AbortController, AbortSignal and fetch,
-// written in JavaScript on the bindings (ui.net.fetch and the cancel groups).
+// console, TextEncoder and TextDecoder, AbortController, AbortSignal, fetch and
+// matchMedia, written in JavaScript on the bindings (ui.net.fetch and the cancel
+// groups; ui.styles.setMediaSignal and a watch).
 static const char* kPrelude = R"JS(
 (function () {
     const g = globalThis;
@@ -510,6 +512,54 @@ static const char* kPrelude = R"JS(
             try { handle = net.fetch(info, done); } catch (e) { reject(e); }
         });
     };
+    // matchMedia: a MediaQueryList on a media signal of renderfi
+    // (ui.styles.setMediaSignal). One signal per query text; the change
+    // event is a watch on it, so nothing runs while nothing changes.
+    const mediaName = (q) => {
+        let h = 2166136261;
+        for (let i = 0; i < q.length; i++) h = Math.imul(h ^ q.charCodeAt(i), 16777619) >>> 0;
+        return "q" + h.toString(16);
+    };
+    class MediaQueryList {
+        constructor(query) {
+            this.media = query.trim() === "" ? "all" : query;
+            this._path = "media." + mediaName(this.media);
+            this._listeners = [];
+            this._onchange = null;
+            this._watch = 0;
+            this._last = false;
+            try { ui.styles.setMediaSignal({ name: this._path.slice(6), query: this.media }); }
+            catch (e) { throw new SyntaxError(String(e && e.message ? e.message : e)); }
+        }
+        get matches() { return ui.data.get(this._path) === true; }
+        get onchange() { return this._onchange; }
+        set onchange(fn) { this._onchange = typeof fn === "function" ? fn : null; if (this._onchange) this._listen(); }
+        addEventListener(type, fn) {
+            if (type !== "change" || typeof fn !== "function" || this._listeners.includes(fn)) return;
+            this._listeners.push(fn);
+            this._listen();
+        }
+        removeEventListener(type, fn) { if (type === "change") this._listeners = this._listeners.filter((f) => f !== fn); }
+        addListener(fn) { this.addEventListener("change", fn); }
+        removeListener(fn) { this.removeEventListener("change", fn); }
+        // the watch, made with the first listener (it belongs to the script's
+        // owner); it tells only a value that is not the one before
+        _listen() {
+            if (this._watch) return;
+            this._last = this.matches;
+            this._watch = ui.data.createWatch({ kind: "path", text: this._path }, (c) => {
+                const matches = c.value === true;
+                if (matches === this._last) return;
+                this._last = matches;
+                const ev = { type: "change", matches, media: this.media, target: this };
+                if (this._onchange) this._onchange(ev);
+                for (const f of this._listeners.slice()) f(ev);
+            });
+        }
+    }
+    g.MediaQueryList = MediaQueryList;
+    g.matchMedia = function matchMedia(query) { return new MediaQueryList(String(query)); };
+    if (g.window === undefined) g.window = g;
 })();
 )JS";
 

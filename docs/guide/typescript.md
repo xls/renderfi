@@ -349,6 +349,13 @@ export function onAction(a: rf.Action): void {
 - `AbortController` and `AbortSignal` are cancel groups of renderfi:
   `controller.abort()` is `ui.net.cancel(group)`, and the request ends with
   an `AbortError`. `AbortSignal.timeout(ms)` is a group with a time limit.
+- `matchMedia(query)` and `window.matchMedia(query)` give a
+  `MediaQueryList` (`matches`, `media`, `onchange`,
+  `addEventListener("change", ...)`) on a media signal of renderfi
+  (`ui.styles.setMediaSignal`): a listener runs once per change, and nothing
+  runs while the size and the settings stay the same. A query that does not
+  parse throws a `SyntaxError`. See
+  [matchMedia and media signals](css.md#in-code-matchmedia-and-media-signals).
 
 ## Editor help
 

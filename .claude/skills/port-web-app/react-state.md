@@ -15,6 +15,7 @@ The model is in [state.md](../../../docs/guide/state.md). This page maps React t
 | `useEffect` on mount | code after the markup is loaded | |
 | `useReducer` | the app's code for an action, which writes signals | |
 | `useContext` | a shared signal path, or a prop of kind `bind`; the theme is CSS variables; the system is `env.dark`, `env.width`, `env.locale` | |
+| `useMediaQuery(q)`, `useIsMobile()`, `window.matchMedia(q)` with a `change` listener | a media signal: `ui.set_media_signal("phone", "(width < 600px)")` once at the start; markup reads `media.phone` | no state and no listener in code: renderfi tests the query only when the size or a setting changes. A watch on `media.phone` is the `change` event. A query that only changes styles stays `@media` in CSS |
 | props | props | `props="title count:int=0"` |
 | a prop with its setter (`value` and `onChange`) | a prop of kind `bind`: `props="value:bind"`, given with `value={bind path}` | |
 | `useRef` to a DOM node | `ui.find(id)` | |

@@ -111,6 +111,32 @@ static int signals(RfContext ctx) {
 }
 /* endregion */
 
+/* region: c-media */
+/* A media signal: media.phone is true while the window is narrow (the web's
+   window.matchMedia). The markup reads it; a watch with no callback queues
+   one change per change, for rfNextSignalChange. */
+static int media(RfContext ctx) {
+    RfMediaSignalInfo info = { .sType = RF_STRUCTURE_TYPE_MEDIA_SIGNAL_INFO, .name = "phone", .nameLength = 5, .query = "(width < 600px)", .queryLength = 15 };
+    CHECK(rfSetMediaSignal(ctx, &info));
+    CHECK(rfUpdate(ctx, 1000.0f, 600.0f));
+    RfWatchInfo w = { .sType = RF_STRUCTURE_TYPE_WATCH_INFO, .kind = RF_WATCH_KIND_PATH, .text = "media.phone", .textLength = 11 };
+    RfWatch watch;
+    CHECK(rfCreateWatch(ctx, &w, NULL, NULL, &watch));
+    CHECK(rfUpdate(ctx, 400.0f, 600.0f)); /* narrow: one change */
+    CHECK(rfUpdate(ctx, 380.0f, 600.0f)); /* still narrow: none */
+    RfSignalChange change;
+    int changes = 0;
+    while (rfNextSignalChange(ctx, &change) == RF_SUCCESS) changes++;
+    if (changes != 1 || change.value.integer != 1) { fprintf(stderr, "media.phone changed %d times\n", changes); return 1; }
+    RfBool32 wide = 1;
+    CHECK(rfMatchMedia(ctx, "(min-width: 900px)", 18, &wide)); /* a query tested once, now */
+    if (wide) { fprintf(stderr, "(min-width: 900px) holds at 380 pixels\n"); return 1; }
+    if (rfMatchMedia(ctx, "(widht < 600px)", 15, &wide) != RF_ERROR_PARSE) return 1; /* rfGetLastError says where */
+    CHECK(rfDestroyWatch(ctx, watch));
+    return 0;
+}
+/* endregion */
+
 /* region: c-input */
 /* Click a node like a user, then read the actions it caused. Returns how many were named `expect`. */
 static int click(RfContext ctx, RfNode node, const char* expect, int* found) {
@@ -406,6 +432,8 @@ int main(void) {
     if (setup(ctx, &root, &button)) return 1;
     if (draw(ctx)) return 1;
     if (signals(ctx)) return 1;
+    if (media(ctx)) return 1;
+    CHECK(rfUpdate(ctx, 480.0f, 300.0f));
     int found = 0;
     if (click(ctx, button, "go", &found)) return 1;
     if (found != 1) { fprintf(stderr, "the click made no action\n"); return 1; }

@@ -53,24 +53,24 @@ fn shots(theme: &str, css: &str) {
     let mut h = Harness::new(demo::timeline(), css, W, H);
     h.view.set_mode(&mut h.ui, &h.model, Mode::Graph).unwrap();
     h.settle();
-    let keys = h.nodes_of_type("tl-graph-key");
-    h.click(h.center(keys[1]));
-    h.click_with(h.center(keys[2]), shift);
+    let keys = h.graph_keys();
+    h.click(keys[1]);
+    h.click_with(keys[2], shift);
     h.png(&format!("out/timeline-graph-{theme}.png"));
 
     // only the Rotation of the second layer: its bezier key
     let rotation = h.nodes_of_type("text").into_iter().find(|&n| h.ui.get(n, "text").unwrap().as_str() == Some("Rotation")).unwrap();
     h.click(h.center(rotation));
-    let keys = h.nodes_of_type("tl-graph-key");
-    h.click(h.center(keys[2]));
-    h.click_with(h.center(keys[1]), shift);
-    h.move_to(h.center(keys[3]));
+    let keys = h.graph_keys();
+    h.click(keys[2]);
+    h.click_with(keys[1], shift);
+    h.move_to(keys[3]);
     h.png(&format!("out/timeline-curve-{theme}.png"));
 
     // the same as a speed graph, with the influence handles of a key
     h.view.set_graph_kind(&mut h.ui, &h.model, GraphKind::Speed).unwrap();
-    let keys = h.nodes_of_type("tl-graph-key");
-    h.click(h.center(keys[1]));
+    let keys = h.graph_keys();
+    h.click(keys[1]);
     h.png(&format!("out/timeline-speed-{theme}.png"));
 }
 

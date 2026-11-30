@@ -1584,6 +1584,25 @@ struct M_RfSignalChange {
     m.list = (c.list) != 0;
 }
 
+// What rfSetMediaSignal keeps: a signal media.<name> that is true while a media query holds.
+struct M_RfMediaSignalInfo {
+    std::string name;
+    std::string query;
+};
+[[maybe_unused]] inline void toC(const M_RfMediaSignalInfo& m, RfMediaSignalInfo& c, Scratch& s) {
+    (void)s;
+    c.sType = RF_STRUCTURE_TYPE_MEDIA_SIGNAL_INFO;
+    c.pNext = nullptr;
+    c.name = m.name.data();
+    c.nameLength = m.name.size();
+    c.query = m.query.data();
+    c.queryLength = m.query.size();
+}
+[[maybe_unused]] inline void fromC(const RfMediaSignalInfo& c, M_RfMediaSignalInfo& m) {
+    m.name.assign(c.name ? c.name : "", c.name ? c.nameLength : 0);
+    m.query.assign(c.query ? c.query : "", c.query ? c.queryLength : 0);
+}
+
 // Where a node is after the last rfUpdate, in logical pixels. The boxes are in layout coordinates (scrolling and transforms not applied) except screenBox.
 struct M_RfNodeBox {
     M_RfRect borderBox;
@@ -5903,6 +5922,24 @@ void g_rfSetPreferredColorScheme(asIScriptGeneric* gen) {
     if (r < 0) { fail("rfSetPreferredColorScheme", r); return; }
 }
 
+void g_rfMatchMedia(asIScriptGeneric* gen) {
+    RfContext self = static_cast<RfContext>(gen->GetObject());
+    const std::string& a0 = *static_cast<const std::string*>(gen->GetArgAddress(0));
+    RfBool32 o3{};
+    RfResult r = rfMatchMedia(self, a0.data(), a0.size(), &o3);
+    if (r < 0) { fail("rfMatchMedia", r); return; }
+    gen->SetReturnByte((o3) ? 1 : 0);
+}
+
+void g_rfSetMediaSignal(asIScriptGeneric* gen) {
+    RfContext self = static_cast<RfContext>(gen->GetObject());
+    Scratch s;
+    RfMediaSignalInfo c0{};
+    toC(*static_cast<const M_RfMediaSignalInfo*>(gen->GetArgAddress(0)), c0, s);
+    RfResult r = rfSetMediaSignal(self, &c0);
+    if (r < 0) { fail("rfSetMediaSignal", r); return; }
+}
+
 void g_rfSetCssEnv(asIScriptGeneric* gen) {
     RfContext self = static_cast<RfContext>(gen->GetObject());
     Scratch s;
@@ -8237,6 +8274,44 @@ void g_setComputed(asIScriptGeneric* gen) {
     signalWrite(self, *static_cast<const std::string*>(gen->GetArgAddress(0)), RF_SIGNAL_OP_DEFINE_COMPUTED, signalValue(*static_cast<const std::string*>(gen->GetArgAddress(1))));
 }
 
+// ---- media queries: MediaQueryList(ui, "(width < 600px)") ----
+
+// One media signal per query text: media.q<hash of the text>.
+struct ScriptMediaQuery {
+    RfContext ctx = nullptr;
+    std::string media;
+    std::string path;
+};
+
+void mediaNew(asIScriptGeneric* g) {
+    ScriptMediaQuery* m = new (g->GetObject()) ScriptMediaQuery();
+    m->ctx = static_cast<RfContext>(g->GetArgObject(0));
+    m->media = *static_cast<const std::string*>(g->GetArgAddress(1));
+    if (!m->ctx) { setException("a MediaQueryList needs a context: MediaQueryList(ui, '(width < 600px)')"); return; }
+    if (m->media.find_first_not_of(" \t\r\n") == std::string::npos) m->media = "all";
+    uint32_t h = 2166136261u;
+    for (unsigned char c : m->media) h = (h ^ c) * 16777619u;
+    char name[16];
+    std::snprintf(name, sizeof name, "q%x", (unsigned)h);
+    m->path = std::string("media.") + name;
+    RfMediaSignalInfo info{};
+    info.sType = RF_STRUCTURE_TYPE_MEDIA_SIGNAL_INFO;
+    info.name = name;
+    info.nameLength = std::strlen(name);
+    info.query = m->media.data();
+    info.queryLength = m->media.size();
+    RfResult r = rfSetMediaSignal(m->ctx, &info);
+    if (r < 0) fail("rfSetMediaSignal", r);
+}
+ScriptMediaQuery& mediaSelf(asIScriptGeneric* g) { return *static_cast<ScriptMediaQuery*>(g->GetObject()); }
+void mediaMatches(asIScriptGeneric* g) {
+    ScriptMediaQuery& m = mediaSelf(g);
+    RfValue v = m.ctx ? signalRead(m.ctx, m.path) : RfValue{};
+    g->SetReturnByte(v.type == RF_VALUE_TYPE_BOOL && v.integer != 0 ? 1 : 0);
+}
+void mediaMedia(asIScriptGeneric* g) { g->SetReturnObject(&mediaSelf(g).media); }
+void mediaPath(asIScriptGeneric* g) { g->SetReturnObject(&mediaSelf(g).path); }
+
 // ---- registration ----
 
 int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
@@ -8442,6 +8517,7 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"StructureType", "RF_STRUCTURE_TYPE_SAVED_STATE_INFO", 93},
         {"StructureType", "RF_STRUCTURE_TYPE_MATH_EDIT_INFO", 94},
         {"StructureType", "RF_STRUCTURE_TYPE_MATH_EDIT_STATE", 95},
+        {"StructureType", "RF_STRUCTURE_TYPE_MEDIA_SIGNAL_INFO", 96},
         {"InputType", "RF_INPUT_POINTER_MOVE", 0},
         {"InputType", "RF_INPUT_POINTER_DOWN", 1},
         {"InputType", "RF_INPUT_POINTER_UP", 2},
@@ -9240,6 +9316,7 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"SignalWrite", (int)sizeof(M_RfSignalWrite), asOBJ_VALUE | asGetTypeTraits<M_RfSignalWrite>()},
         {"WatchInfo", (int)sizeof(M_RfWatchInfo), asOBJ_VALUE | asGetTypeTraits<M_RfWatchInfo>()},
         {"SignalChange", (int)sizeof(M_RfSignalChange), asOBJ_VALUE | asGetTypeTraits<M_RfSignalChange>()},
+        {"MediaSignalInfo", (int)sizeof(M_RfMediaSignalInfo), asOBJ_VALUE | asGetTypeTraits<M_RfMediaSignalInfo>()},
         {"NodeBox", (int)sizeof(M_RfNodeBox), asOBJ_VALUE | asOBJ_POD | asGetTypeTraits<M_RfNodeBox>()},
         {"EventInfo", (int)sizeof(M_RfEventInfo), asOBJ_VALUE | asGetTypeTraits<M_RfEventInfo>()},
         {"DestroyedNode", (int)sizeof(M_RfDestroyedNode), asOBJ_VALUE | asOBJ_POD | asGetTypeTraits<M_RfDestroyedNode>()},
@@ -9331,6 +9408,7 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"FloatSignal", (int)sizeof(ScriptSignal), asOBJ_VALUE | asGetTypeTraits<ScriptSignal>()},
         {"BoolSignal", (int)sizeof(ScriptSignal), asOBJ_VALUE | asGetTypeTraits<ScriptSignal>()},
         {"StringSignal", (int)sizeof(ScriptSignal), asOBJ_VALUE | asGetTypeTraits<ScriptSignal>()},
+        {"MediaQueryList", (int)sizeof(ScriptMediaQuery), asOBJ_VALUE | asGetTypeTraits<ScriptMediaQuery>()},
     };
     for (const ValueType& t : kValueTypes)
         if ((r = e->RegisterObjectType(t.name, t.size, t.flags)) < 0) return bad(r, t.name);
@@ -9445,6 +9523,9 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"SignalChange", asBEHAVE_CONSTRUCT, "void f()", valueCtor<M_RfSignalChange>},
         {"SignalChange", asBEHAVE_CONSTRUCT, "void f(const SignalChange &in other)", valueCopy<M_RfSignalChange>},
         {"SignalChange", asBEHAVE_DESTRUCT, "void f()", valueDtor<M_RfSignalChange>},
+        {"MediaSignalInfo", asBEHAVE_CONSTRUCT, "void f()", valueCtor<M_RfMediaSignalInfo>},
+        {"MediaSignalInfo", asBEHAVE_CONSTRUCT, "void f(const MediaSignalInfo &in other)", valueCopy<M_RfMediaSignalInfo>},
+        {"MediaSignalInfo", asBEHAVE_DESTRUCT, "void f()", valueDtor<M_RfMediaSignalInfo>},
         {"NodeBox", asBEHAVE_CONSTRUCT, "void f()", valueCtor<M_RfNodeBox>},
         {"EventInfo", asBEHAVE_CONSTRUCT, "void f()", valueCtor<M_RfEventInfo>},
         {"EventInfo", asBEHAVE_CONSTRUCT, "void f(const EventInfo &in other)", valueCopy<M_RfEventInfo>},
@@ -9657,6 +9738,10 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"StringSignal", asBEHAVE_CONSTRUCT, "void f(Context@ ui, const string &in path, const string &in initial = \"\")", signalNewString},
         {"StringSignal", asBEHAVE_CONSTRUCT, "void f(const StringSignal &in other)", valueCopy<ScriptSignal>},
         {"StringSignal", asBEHAVE_DESTRUCT, "void f()", valueDtor<ScriptSignal>},
+        {"MediaQueryList", asBEHAVE_CONSTRUCT, "void f()", valueCtor<ScriptMediaQuery>},
+        {"MediaQueryList", asBEHAVE_CONSTRUCT, "void f(Context@ ui, const string &in query)", mediaNew},
+        {"MediaQueryList", asBEHAVE_CONSTRUCT, "void f(const MediaQueryList &in other)", valueCopy<ScriptMediaQuery>},
+        {"MediaQueryList", asBEHAVE_DESTRUCT, "void f()", valueDtor<ScriptMediaQuery>},
     };
     for (const Behaviour& b : kBehaviours)
         if ((r = e->RegisterObjectBehaviour(b.type, b.beh, b.decl, asFUNCTION(b.fn), asCALL_GENERIC)) < 0) return bad(r, b.decl);
@@ -9907,6 +9992,8 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"SignalChange", "string path", asOFFSET(M_RfSignalChange, path)},
         {"SignalChange", "Value value", asOFFSET(M_RfSignalChange, value)},
         {"SignalChange", "bool list", asOFFSET(M_RfSignalChange, list)},
+        {"MediaSignalInfo", "string name", asOFFSET(M_RfMediaSignalInfo, name)},
+        {"MediaSignalInfo", "string query", asOFFSET(M_RfMediaSignalInfo, query)},
         {"NodeBox", "Rect borderBox", asOFFSET(M_RfNodeBox, borderBox)},
         {"NodeBox", "Rect contentBox", asOFFSET(M_RfNodeBox, contentBox)},
         {"NodeBox", "Size scrollSize", asOFFSET(M_RfNodeBox, scrollSize)},
@@ -10384,6 +10471,7 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"SignalWrite", nullptr, "SignalWrite &opAssign(const SignalWrite &in other)", valueAssign<M_RfSignalWrite>, 0},
         {"WatchInfo", nullptr, "WatchInfo &opAssign(const WatchInfo &in other)", valueAssign<M_RfWatchInfo>, 0},
         {"SignalChange", nullptr, "SignalChange &opAssign(const SignalChange &in other)", valueAssign<M_RfSignalChange>, 0},
+        {"MediaSignalInfo", nullptr, "MediaSignalInfo &opAssign(const MediaSignalInfo &in other)", valueAssign<M_RfMediaSignalInfo>, 0},
         {"NodeBox", nullptr, "float get_toScreen(uint index) const property", fa_RfNodeBox_toScreen_get, 0},
         {"NodeBox", nullptr, "void set_toScreen(uint index, float value) property", fa_RfNodeBox_toScreen_set, 0},
         {"EventInfo", nullptr, "EventInfo &opAssign(const EventInfo &in other)", valueAssign<M_RfEventInfo>, 0},
@@ -10632,6 +10720,8 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"UiTools", nullptr, "Mode getMode()", g_rfGetMode, 0},
         {"UiTools", nullptr, "void setMode(Mode mode)", g_rfSetMode, 0},
         {"UiStyles", nullptr, "void setPreferredColorScheme(PreferredColorScheme scheme)", g_rfSetPreferredColorScheme, 0},
+        {"UiStyles", nullptr, "bool matchMedia(const string &in query)", g_rfMatchMedia, 0},
+        {"UiStyles", nullptr, "void setMediaSignal(const MediaSignalInfo &in info)", g_rfSetMediaSignal, 0},
         {"UiStyles", nullptr, "void setCssEnv(const CssEnvInfo &in info)", g_rfSetCssEnv, 0},
         {"UiStyles", nullptr, "void setSubpixelOrder(SubpixelOrder order)", g_rfSetSubpixelOrder, 0},
         {"UiStyles", nullptr, "void setTextContrast(float contrast)", g_rfSetTextContrast, 0},
@@ -10860,6 +10950,10 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"StringSignal", nullptr, "void set(const string &in value)", signalSetString, 0},
         {"StringSignal", nullptr, "StringSignal &opAssign(const string &in value)", signalAssignString, 0},
         {"StringSignal", nullptr, "string path() const", signalPath, 0},
+        {"MediaQueryList", nullptr, "MediaQueryList &opAssign(const MediaQueryList &in other)", valueAssign<ScriptMediaQuery>, 0},
+        {"MediaQueryList", nullptr, "bool matches() const", mediaMatches, 0},
+        {"MediaQueryList", nullptr, "string media() const", mediaMedia, 0},
+        {"MediaQueryList", nullptr, "string path() const", mediaPath, 0},
     };
     for (const Method& m : kMethods) {
         // a function of a part the library leaves out (RF_ERROR_FEATURE_NOT_PRESENT) is not registered
@@ -11126,6 +11220,13 @@ int setArg(asIScriptContext* context, asUINT arg, const RfSignalChange & value, 
     M_RfSignalChange* m = new M_RfSignalChange();
     fromC(value, *m);
     holder.keep(m, [](void* p) { delete static_cast<M_RfSignalChange*>(p); });
+    return context->SetArgAddress(arg, m);
+}
+
+int setArg(asIScriptContext* context, asUINT arg, const RfMediaSignalInfo & value, Holder& holder) {
+    M_RfMediaSignalInfo* m = new M_RfMediaSignalInfo();
+    fromC(value, *m);
+    holder.keep(m, [](void* p) { delete static_cast<M_RfMediaSignalInfo*>(p); });
     return context->SetArgAddress(arg, m);
 }
 
@@ -11811,7 +11912,7 @@ const DocEntry kDocs[] = {
     {"Context::get_observers", "Resize, intersection and mutation observers."},
     {"Context::get_router", "The router: the URL and the route of the app (like `location` and `history`)."},
     {"Context::get_storage", "The key/value store of the app (like `localStorage`)."},
-    {"Context::get_styles", "Stylesheets, skins, the color scheme and the look of text (like `document.styleSheets`)."},
+    {"Context::get_styles", "Stylesheets, skins, the color scheme, media queries and the look of text (like `document.styleSheets` and `matchMedia`)."},
     {"Context::get_targets", "Render targets: images the app or a 3D scene draws into (like a canvas)."},
     {"Context::get_tools", "Developer tools: the inspector, checks, dumps, the debug overlay, the mode, diagnostics, the language server."},
     {"Context::get_undo", "The undo stack of the context."},
@@ -12022,6 +12123,13 @@ const DocEntry kDocs[] = {
     {"MathEditState::rows", "In a matrix (the nearest one around the caret): its rows. Else 0."},
     {"MathEditState::structure", "The part the caret is in."},
     {"MathStructure", "The part of a formula the caret is in (the nearest one)."},
+    {"MediaQueryList", "A media query that follows the viewport and the settings, like the web's MediaQueryList: `MediaQueryList phone(ui, \"(width < 600px)\"); if (phone.matches()) ...`. It is a media signal (rfSetMediaSignal): a watch on path() is told once per change. A query that does not parse is a script exception."},
+    {"MediaQueryList::matches", "Does the query hold now (for the viewport of the last update)?"},
+    {"MediaQueryList::media", "The query as it was given."},
+    {"MediaQueryList::path", "The path of its media signal ('media.q...'): watch it to hear the changes."},
+    {"MediaSignalInfo", "What rfSetMediaSignal keeps: a signal media.<name> that is true while a media query holds."},
+    {"MediaSignalInfo::name", "The name: the signal is 'media.<name>'. Dotted names like 'layout.narrow' work too."},
+    {"MediaSignalInfo::query", "The media query, as after @media: '(width < 600px)'. Empty: take the media signal away (the signal has no value after it)."},
     {"MeshVertex", "One vertex of a mesh (rfCreateMesh)."},
     {"MeshVertex::color", "Straight alpha 0xAARRGGBB, multiplied with the color of the draw. When every vertex has 0 the mesh has no colors of its own (white)."},
     {"MeshVertex::get_normal", "For lighting. Not used by lines and points. (3 values)"},
@@ -13270,10 +13378,12 @@ const DocEntry kDocs[] = {
     {"UiStorage::open", "Open the key/value store of the app (like localStorage): a file in the app's settings folder, or the page's localStorage on the web. Other rfStorage calls of the context use it. RF_ERROR_IO when the file cannot be read."},
     {"UiStorage::removeItem", "Remove a key. RF_EMPTY when it was not there."},
     {"UiStorage::setItem", "Store a value (the file is written at once). RF_ERROR_IO when it cannot be written or the store would hold more than 5 MiB."},
-    {"UiStyles", "Stylesheets, skins, the color scheme and the look of text (like `document.styleSheets`)."},
+    {"UiStyles", "Stylesheets, skins, the color scheme, media queries and the look of text (like `document.styleSheets` and `matchMedia`)."},
+    {"UiStyles::matchMedia", "Test a media query now, like window.matchMedia(query).matches on the web. The query is what follows @media: '(width < 600px) and (pointer: coarse)', with the features of @media. It is tested against the viewport of the last rfUpdate and the settings of now (the color scheme, the contrast, the pointer, the scale). To follow changes, use rfSetMediaSignal. RF_ERROR_PARSE for a query that does not parse; rfGetLastError says where and names the features there are."},
     {"UiStyles::set", "Add or replace a named stylesheet (replacing keeps its cascade position: themes)."},
     {"UiStyles::setCssEnv", "Set what CSS env() reads: the safe area insets and the title bar area. Only the nodes whose styles use env() are styled again. The window layer of the host calls it when the platform reports a change; it is all 0 on a desktop window."},
     {"UiStyles::setFile", "Like rfSetStylesheet, from an asset file (with its @import files). RF_ERROR_IO when the file is missing; CSS errors become warnings."},
+    {"UiStyles::setMediaSignal", "Keep the signal media.<name> true while a media query holds and false while it does not, like a MediaQueryList of the web. The value is set at once, and each rfUpdate tests the query again when the viewport size or a setting changed (no work otherwise). Markup reads it (<box show={media.phone}>), rfGetSignal reads it, and a watch on it (rfCreateWatch) is told once per change: the change event of the web. The signal is read-only for the app. A name that has a media signal gets the new query. RF_ERROR_INVALID_ARGUMENT for a name that is no signal path, RF_ERROR_PARSE for a query that does not parse; rfGetLastError says why."},
     {"UiStyles::setPreferredColorScheme", "Choose the color scheme of '@media (prefers-color-scheme: ...)' rules: light or dark whatever the system says, or the system's again. The rules follow at once. In a window of rf-app, the system's dialogs and menus follow it too (Windows). (rfSetSkinScheme picks the side of a widget skin.)"},
     {"UiStyles::setSkin", "Use a built-in skin. Only the stylesheet 'widgets-skin' changes (in place, so the app's later stylesheets still win); the nodes stay. Needs rfEnableWidgets."},
     {"UiStyles::setSkinCss", "Use a skin given as CSS text (the stylesheet 'widgets-skin'). A sheet that does not parse changes nothing: RF_ERROR_PARSE, and rfGetLastError has the problems. Needs rfEnableWidgets."},

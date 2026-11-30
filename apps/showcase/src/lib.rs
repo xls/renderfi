@@ -65,6 +65,8 @@ pub const DEBOUNCE: f64 = 0.3;
 pub const SIZE: (f32, f32) = (1280.0, 820.0);
 /// The size a demo is checked at, in its own UI (see [`check_demo`]).
 const CHECK_SIZE: (f32, f32) = (900.0, 500.0);
+/// The media signals the app keeps (the modern/media demo reads them).
+pub const MEDIA_SIGNALS: [(&str, &str); 3] = [("compact", "(width < 900px)"), ("portrait", "(orientation: portrait)"), ("touch", "(pointer: coarse)")];
 
 /// Something only the window can do. (Copy and paste in the editors need
 /// nothing here: the window's `AppWindow` serves the clipboard.)
@@ -300,6 +302,10 @@ pub fn load_named(ui: &mut Ui, skin_name: &str, scheme: Scheme) -> Showcase {
         }
     }
     ui.set_data("speed.text", "1.0x");
+    // the media signals of the modern/media demo: the web's matchMedia
+    for (name, query) in MEDIA_SIGNALS {
+        ui.set_media_signal(name, query).expect("a media signal");
+    }
     math_demo::init(ui);
     show.open(ui, 0);
     show
