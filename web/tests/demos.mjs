@@ -8,6 +8,9 @@
 //   node web/tests/demos.mjs out/web/showcase/app.wasm text/math widgets/charts
 //   deno run -A web/tests/demos.mjs out/web/showcase/app.wasm --pixels DIR text/math
 //
+// `id@x,y` also clicks at x, y (in a 1280 x 820 window) after the start,
+// for a button of the demo: the picture must change.
+//
 // scripts/test_web.sh runs it for the demos that need crates the web build
 // once left out (math, charts, Markdown, forms, the store, requests, image
 // files and fonts).
@@ -23,7 +26,10 @@ if (args[0] === "--pixels") {
   args.shift();
   pixelDir = args.shift();
 }
-const demos = args;
+const demos = args.map((arg) => {
+  const [id, at] = arg.split("@");
+  return { id, at: at?.split(",").map(Number) };
+});
 if (!wasmPath || demos.length === 0) {
   console.error("usage: demos.mjs <app.wasm> [--pixels DIR] <demo id>...");
   process.exit(2);
@@ -40,7 +46,7 @@ const check = (ok, text) => {
 /** Start the app at `?demo=<id>` (no id: the first demo), let it run a
  * second with two clicks on the stage, and give the host. `after(label)`
  * runs once the start has settled and at the end. */
-async function open(gpu, id, after) {
+async function open(gpu, { id, at } = {}, after) {
   const host = testHost(gpu);
   host.location = { pathname: "/", search: id ? `?demo=${encodeURIComponent(id)}` : "", hash: "" };
   const runtime = await instantiate(wasm, host);
@@ -57,27 +63,40 @@ async function open(gpu, id, after) {
     await host.settle(4);
   }
   for (let i = 0; i < 60; i++) await host.advance(1000 / 60);
+  if (at) {
+    await after?.("before", host);
+    x.rf_web_pointer(0, at[0], at[1], 0, 0);
+    x.rf_web_pointer(1, at[0], at[1], 0, 0);
+    x.rf_web_pointer(2, at[0], at[1], 0, 0);
+    await host.settle(4);
+    for (let i = 0; i < 60; i++) await host.advance(1000 / 60);
+  }
   await after?.("end", host);
   return host;
 }
 
 /** The hash of the first frame drawn on the canvas. */
-async function firstPicture(id) {
+async function firstPicture(demo) {
   const gpu = mockGpu();
   let first = null;
-  const host = await open(gpu, id, () => {
-    first ??= gpu.frames.find((f) => f.target === "canvas");
+  const last = {};
+  const host = await open(gpu, demo, (label) => {
+    const canvas = gpu.frames.filter((f) => f.target === "canvas");
+    first ??= canvas[0];
+    last[label] = canvas.at(-1) && fnv(canvas.at(-1).instances);
   });
-  return { host, gpu, first: first ? fnv(first.instances) : null };
+  return { host, gpu, last, first: first ? fnv(first.instances) : null };
 }
 
-const home = await firstPicture(null);
+const home = await firstPicture();
 check(home.first !== null, "the first demo draws");
 
-for (const id of demos) {
-  const { host, gpu, first } = await firstPicture(id);
+for (const demo of demos) {
+  const id = demo.id;
+  const { host, gpu, first, last } = await firstPicture(demo);
   const frames = gpu.frames.filter((f) => f.target === "canvas").length;
   check(frames >= 2 && first !== home.first, `${id}: ${frames} frames, and the first is not the first demo's`);
+  if (demo.at) check(last.before !== last.end, `${id}: a click at ${demo.at} changes the picture`);
   const notes = host.logs.filter(([level]) => level >= 1).map(([, text]) => text);
   check(notes.length === 0, notes.length ? `${id}: the console has ${notes.length} warning(s) or error(s):\n     ${notes.slice(0, 8).join("\n     ")}` : `${id}: no warnings and no errors in the console`);
 }
@@ -88,12 +107,13 @@ if (pixelDir) {
   if (!device) {
     console.log("SKIPPED the pixels: this runtime has no WebGPU (Deno has one)");
   } else {
-    for (const id of demos) {
+    for (const demo of demos) {
+      const id = demo.id;
       const errors = [];
       const listen = (e) => errors.push(e.error.message);
       device.addEventListener("uncapturederror", listen);
       const gpu = offscreenGpu(device);
-      await open(gpu, id, async (label) => {
+      await open(gpu, demo, async (label) => {
         if (label !== "end") return;
         const bgra = await gpu.read();
         const rgb = new Uint8Array(gpu.width * gpu.height * 3);

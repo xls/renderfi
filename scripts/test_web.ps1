@@ -179,7 +179,7 @@ try {
                 # the demos of crates the web build once left out, opened by the
                 # page's address (?demo=...)
                 Invoke-Js @("web/tests/demos.mjs", $wasm, "--pixels", $shots, "text/math", "input/math-editor", "input/forms", "widgets/charts",
-                    "widgets/markdown", "app/store", "app/net", "pictures/formats", "text/fonts")
+                    "widgets/markdown", "app/store@282,155", "app/net@298,187", "pictures/formats", "text/fonts")
             }
             "showcase-access" {
                 Invoke-Js @("web/tests/access.mjs", $wasm)

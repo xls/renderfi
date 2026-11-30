@@ -465,7 +465,8 @@ host of the test in the place of the page:
   `out/web/test/` to look at;
 - the showcase's demos of math, charts, Markdown, forms, the store,
   requests, image files and fonts are opened one by one by the page's
-  address (`web/tests/demos.mjs`): each draws, with no warning in the
+  address (`web/tests/demos.mjs`; the store and the requests demo also
+  get a click on their first button): each draws, with no warning in the
   console and no WebGPU validation error;
 - the effects gallery (`examples/web_effects`, the page of
   `examples/effects`) is drawn by Deno's WebGPU at rest, after the control

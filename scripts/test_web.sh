@@ -141,7 +141,7 @@ for app in $apps; do
         # the demos of crates the web build once left out, opened by the
         # page's address (?demo=...)
         run web/tests/demos.mjs "$wasm" --pixels "$shots" text/math input/math-editor input/forms widgets/charts widgets/markdown \
-            app/store app/net pictures/formats text/fonts || status=1
+            app/store@282,155 app/net@298,187 pictures/formats text/fonts || status=1
         ;;
     modeler)
         # the default scene in four 3D views (render targets, GPU picking):
