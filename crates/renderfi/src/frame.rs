@@ -6440,6 +6440,7 @@ impl FrameState {
             false => None,
         };
         let hit = found.is_some();
+        let from_cache = found.as_ref().map_or(std::ptr::null(), |f| Arc::as_ptr(&f.0));
         let mut cs = match found {
             Some((style, used)) => {
                 env.used.set(used);
@@ -6985,12 +6986,17 @@ impl FrameState {
                 self.count += slot.is_none() as usize;
                 repin(slot.as_ref().map_or((0, 0), |old| old.style.text.handles()), cs.text.handles());
                 let zero = Rect::new(0.0, 0.0, 0.0, 0.0);
+                // (a shared style that was changed for this node since
+                // (blockification, a scroll bar's gutter) is a copy: it is
+                // compared with the style of the last node of the kind,
+                // so that such nodes share one copy too)
+                let shared = hit && std::ptr::eq(Arc::as_ptr(&cs), from_cache);
                 let mut l = NodeLayout {
                     id,
                     rect: zero,
                     content: zero,
                     content_size: (0.0, 0.0),
-                    style: share_style(&mut self.style_cache, key, cs, hit),
+                    style: share_style(&mut self.style_cache, key, cs, shared),
                     text: None,
                     cursor,
                     ignores_pointer: ignores,
