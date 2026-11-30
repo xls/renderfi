@@ -3,8 +3,8 @@
 //! libwayland-client and libxkbcommon (the tests do nothing without them).
 //!
 //! The compositor speaks just enough of the protocol for one window: the
-//! registry with four globals, `sync`, a seat with a pointer and a
-//! keyboard, and the configure of a toplevel. A test then tells it what to
+//! registry with four globals, `sync`, a seat with a pointer, a keyboard
+//! and a touch screen, and the configure of a toplevel. A test then tells it what to
 //! send (input, pings) and when to stop reading the client's requests.
 //! It writes with blocking calls: when the client does not read, the
 //! compositor waits, as a real one whose queue to the client is full.
@@ -79,6 +79,18 @@ pub enum Command {
     /// `xdg_toplevel.state`: 1 maximized, 2 fullscreen, 4 activated, 9
     /// suspended).
     Configure(Vec<u32>),
+    /// These `wl_touch` events on the window, in one write.
+    Touch(Vec<TouchStep>),
+}
+
+/// One `wl_touch` event of [`Command::Touch`]. Positions are surface
+/// coordinates.
+pub enum TouchStep {
+    Down { id: i32, x: f64, y: f64 },
+    Motion { id: i32, x: f64, y: f64 },
+    Up { id: i32 },
+    Frame,
+    Cancel,
 }
 
 /// A request the compositor got: its interface, opcode, and its first
@@ -176,6 +188,7 @@ struct Server {
     surface: u32,
     pointer: u32,
     keyboard: u32,
+    touch: u32,
     wm_base: u32,
     focused: bool,
     /// The first configure was sent.
@@ -210,6 +223,7 @@ impl Server {
             surface: 0,
             pointer: 0,
             keyboard: 0,
+            touch: 0,
             wm_base: 0,
             focused: false,
             configured: false,
@@ -253,6 +267,25 @@ impl Server {
             Command::Configure(states) => {
                 let bytes: Vec<u8> = states.iter().flat_map(|s| s.to_ne_bytes()).collect();
                 self.configure(&bytes)?;
+            }
+            Command::Touch(steps) => {
+                let mut out = Vec::new();
+                for step in steps {
+                    match step {
+                        TouchStep::Down { id, x, y } => {
+                            let s = self.next_serial();
+                            encode(&mut out, self.touch, p::wl_touch::EV_DOWN, &[A::U(s), A::U(0), A::U(self.surface), A::I(id), A::F(x), A::F(y)]);
+                        }
+                        TouchStep::Motion { id, x, y } => encode(&mut out, self.touch, p::wl_touch::EV_MOTION, &[A::U(0), A::I(id), A::F(x), A::F(y)]),
+                        TouchStep::Up { id } => {
+                            let s = self.next_serial();
+                            encode(&mut out, self.touch, p::wl_touch::EV_UP, &[A::U(s), A::U(0), A::I(id)]);
+                        }
+                        TouchStep::Frame => encode(&mut out, self.touch, p::wl_touch::EV_FRAME, &[]),
+                        TouchStep::Cancel => encode(&mut out, self.touch, p::wl_touch::EV_CANCEL, &[]),
+                    }
+                }
+                self.sock.write_all(&out)?;
             }
             Command::Input { moves, key, ping } => {
                 // all events in one buffer, written with one blocking call
@@ -324,7 +357,8 @@ impl Server {
                 let Some((iface, _)) = GLOBALS.get(name.wrapping_sub(1)) else { return Ok(()) };
                 self.objects.insert(id, iface);
                 match *iface {
-                    "wl_seat" => self.event(id, p::wl_seat::EV_CAPABILITIES, &[A::U(3)])?,
+                    // pointer, keyboard and touch
+                    "wl_seat" => self.event(id, p::wl_seat::EV_CAPABILITIES, &[A::U(7)])?,
                     "xdg_wm_base" => self.wm_base = id,
                     _ => {}
                 }
@@ -342,6 +376,10 @@ impl Server {
             ("wl_seat", p::wl_seat::REQ_GET_POINTER) => {
                 self.pointer = word(0);
                 self.objects.insert(word(0), "wl_pointer");
+            }
+            ("wl_seat", p::wl_seat::REQ_GET_TOUCH) => {
+                self.touch = word(0);
+                self.objects.insert(word(0), "wl_touch");
             }
             ("wl_seat", p::wl_seat::REQ_GET_KEYBOARD) => {
                 self.keyboard = word(0);
@@ -526,6 +564,77 @@ mod tests {
         let (events, _) = wait_until(&mut backend, Duration::from_secs(5), |e| !lifecycle(e).is_empty());
         assert_eq!(lifecycle(&events), [(WindowId(1), Lifecycle::Shown)]);
         assert!(window.is_maximized());
+    }
+
+    /// The fingers of `events`: (phase, id, x, y).
+    fn fingers(events: &[Event]) -> Vec<(crate::PointerPhase, u32, f32, f32)> {
+        events
+            .iter()
+            .filter_map(|e| match e {
+                Event::Pointer { window, x, y, phase, kind: crate::PointerKind::Touch, id, button: crate::MouseButton::Left, .. } => {
+                    assert_eq!(*window, WindowId(1));
+                    Some((*phase, *id, *x, *y))
+                }
+                Event::Pointer { .. } => panic!("not a finger: {e:?}"),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// Two fingers on a touch screen: each with its own id (the
+    /// protocol's id plus 1), in surface coordinates; an up without a
+    /// position ends where the finger last was; the moves of a finger
+    /// that the app did not read yet merge.
+    #[test]
+    fn two_fingers_come_with_their_ids_and_positions() {
+        use crate::PointerPhase as P;
+        use TouchStep::*;
+        let Some((fake, mut backend)) = FakeCompositor::start(false) else { return };
+        let _window = open_window(&mut backend);
+        wait_until(&mut backend, Duration::from_secs(5), |_| fake.count("wl_seat", p::wl_seat::REQ_GET_TOUCH) == 1);
+        assert_eq!(fake.count("wl_seat", p::wl_seat::REQ_GET_TOUCH), 1, "no wl_touch asked for");
+        let mut steps = vec![Down { id: 0, x: 10.5, y: 20.25 }, Frame, Down { id: 3, x: 100.0, y: 50.0 }, Frame];
+        for i in 1..=50 {
+            steps.extend([Motion { id: 0, x: 10.5 + i as f64, y: 20.25 }, Motion { id: 3, x: 100.0, y: 50.0 + i as f64 }, Frame]);
+        }
+        steps.extend([Up { id: 3 }, Frame, Up { id: 0 }, Frame]);
+        fake.send(Command::Touch(steps));
+        let (events, _) = wait_until(&mut backend, Duration::from_secs(5), |e| fingers(e).iter().filter(|f| f.0 == P::Up).count() == 2);
+        let got = fingers(&events);
+        assert_eq!(got.first(), Some(&(P::Down, 1, 10.5, 20.25)));
+        assert_eq!(got.get(1), Some(&(P::Down, 4, 100.0, 50.0)));
+        assert_eq!(&got[got.len() - 2..], [(P::Up, 4, 100.0, 100.0), (P::Up, 1, 60.5, 20.25)]);
+        // the last move of each finger is the last one sent, and moves merged
+        let last_move = |id| got.iter().rev().find(|f| f.0 == P::Moved && f.1 == id).copied();
+        assert_eq!(last_move(1), Some((P::Moved, 1, 60.5, 20.25)));
+        assert_eq!(last_move(4), Some((P::Moved, 4, 100.0, 100.0)));
+        assert!(got.len() < 2 + 100 + 2, "{} finger events for 100 moves: not merged", got.len());
+    }
+
+    /// `cancel`: the compositor took the touches, every finger ends.
+    #[test]
+    fn a_cancel_ends_every_finger() {
+        use crate::PointerPhase as P;
+        use TouchStep::*;
+        let Some((fake, mut backend)) = FakeCompositor::start(false) else { return };
+        let _window = open_window(&mut backend);
+        wait_until(&mut backend, Duration::from_secs(5), |_| fake.count("wl_seat", p::wl_seat::REQ_GET_TOUCH) == 1);
+        fake.send(Command::Touch(vec![
+            Down { id: 1, x: 1.0, y: 2.0 },
+            Down { id: 2, x: 3.0, y: 4.0 },
+            Frame,
+            Motion { id: 2, x: 5.0, y: 6.0 },
+            Frame,
+            Cancel,
+            // an up after the cancel says nothing
+            Up { id: 1 },
+            Frame,
+        ]));
+        let (events, _) = wait_until(&mut backend, Duration::from_secs(5), |e| fingers(e).iter().filter(|f| f.0 == P::Cancelled).count() == 2);
+        let (more, _) = wait_until(&mut backend, Duration::from_millis(100), |_| false);
+        let mut got = fingers(&events);
+        got.extend(fingers(&more));
+        assert_eq!(got, [(P::Down, 2, 1.0, 2.0), (P::Down, 3, 3.0, 4.0), (P::Moved, 3, 5.0, 6.0), (P::Cancelled, 2, 1.0, 2.0), (P::Cancelled, 3, 5.0, 6.0)]);
     }
 
     #[test]

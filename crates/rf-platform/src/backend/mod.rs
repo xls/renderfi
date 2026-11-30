@@ -36,6 +36,7 @@ pub(crate) mod loop_log;
 mod pacer;
 mod pointer_lock;
 mod popup;
+mod touch;
 mod win_formats;
 pub mod headless;
 
