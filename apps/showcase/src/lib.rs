@@ -13,6 +13,7 @@
 //! | `pick` | the class `on` on the node and off on its siblings |
 //! | `scroll:SELECTOR` | glides the first node that matches in the same copy of the demo into view (`Ui::scroll_into_view`) |
 //! | `off:SELECTOR` | takes the class `on` off the first node that matches in the same copy (a close button, `on-dismiss` of a popup; a press on that node itself does not dismiss) |
+//! | `replay` | starts the animations of the node's copy of the demo again, from their beginning; the classes that `pick` and `toggle` set stay (a tab keeps its choice) |
 //! | `app.replay` | builds the demo again: one-shot animations run again (the Replay button, and the play buttons of such demos) |
 //! | `open:ID` | opens another demo (`open:layout/tree`) |
 //!
@@ -785,6 +786,15 @@ impl Showcase {
         match (name, a.event) {
             ("toggle", "click") => {
                 let _ = ui.toggle_class(a.node, "on");
+            }
+            ("replay", "click") => {
+                if let Some(copy) = ancestors(ui, a.node).into_iter().find(|&n| ui.has_class(n, "copy")) {
+                    let mut stack = vec![copy];
+                    while let Some(n) = stack.pop() {
+                        ui.replay_animations(Some(n));
+                        stack.extend(ui.context().node(n).map(|n| n.children.clone()).unwrap_or_default());
+                    }
+                }
             }
             ("pick", "click") => {
                 for n in siblings(ui, a.node) {
