@@ -784,18 +784,14 @@ pub fn expand(name: &str, value: &str, out: &mut dyn FnMut(&str, String)) -> Exp
         out(name, "auto".to_string());
         return Expanded::Yes;
     }
-    // (`max-width: none`, `letter-spacing: normal`, `line-height: normal`:
-    // the first value, which the engine writes another way)
+    // (`max-width: none`, `letter-spacing: normal`: the first value, which
+    // the engine writes another way)
     if matches!(name, "max-width" | "max-height" | "max-inline-size" | "max-block-size") && value.eq_ignore_ascii_case("none") {
         out(name, "auto".to_string());
         return Expanded::Yes;
     }
     if matches!(name, "letter-spacing" | "word-spacing") && value.eq_ignore_ascii_case("normal") {
         out(name, "0".to_string());
-        return Expanded::Yes;
-    }
-    if name == "line-height" && value.eq_ignore_ascii_case("normal") {
-        out(name, "initial".to_string());
         return Expanded::Yes;
     }
     if name == "font-weight" {

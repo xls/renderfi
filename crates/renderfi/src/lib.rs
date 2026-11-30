@@ -687,9 +687,8 @@ impl Ui {
                 _ => (v, false),
             };
             let keyword = matches!(rf_markup::css_wide(v), Some(rf_markup::CssWide::Inherit | rf_markup::CssWide::RevertLayer)) && frame::is_css_property(&self.ctx, k);
-            // (in an HTML page `initial` beats the sheets, as on the web:
-            // `line-height: normal` is `initial` too)
-            let keyword = keyword || (wide && frame::is_css_property(&self.ctx, k) && (rf_markup::css_wide(v).is_some() || expands_to_keyword(k, v)));
+            // (in an HTML page `initial` beats the sheets, as on the web)
+            let keyword = keyword || (wide && frame::is_css_property(&self.ctx, k) && rf_markup::css_wide(v).is_some());
             // (attr(), sibling-index(), if() and var() are worked out for
             // the node when it is styled, as in a sheet)
             let later = (has_node_function(v) || rf_markup::has_var(v)) && (frame::is_css_property(&self.ctx, k) || is_shorthand(k, v));
@@ -2168,19 +2167,11 @@ fn is_shorthand(k: &str, v: &str) -> bool {
     rf_markup::expand_shorthand(&k.to_ascii_lowercase(), v, &mut |_, _| ()) == rf_markup::Expanded::Yes
 }
 
-/// Is `k: v` one the engine writes as a CSS-wide keyword
-/// (`line-height: normal` is `initial`)?
-fn expands_to_keyword(k: &str, v: &str) -> bool {
-    let mut wide = false;
-    rf_markup::expand_shorthand(&k.to_ascii_lowercase(), v, &mut |_, v| wide |= rf_markup::css_wide(&v).is_some());
-    wide
-}
-
-/// `decls` may have `initial`, `unset`, `revert` or `normal` (a quick
-/// look: a false yes costs a little).
+/// `decls` may have `initial`, `unset` or `revert` (a quick look: a false
+/// yes costs a little).
 fn has_wide_keyword(decls: &str) -> bool {
     let b = decls.as_bytes();
-    [&b"initial"[..], b"unset", b"revert", b"normal"].iter().any(|k| b.windows(k.len()).any(|w| w.eq_ignore_ascii_case(k)))
+    [&b"initial"[..], b"unset", b"revert"].iter().any(|k| b.windows(k.len()).any(|w| w.eq_ignore_ascii_case(k)))
 }
 
 fn has_cascade_keyword(decls: &str) -> bool {
