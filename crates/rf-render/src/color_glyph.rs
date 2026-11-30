@@ -6,8 +6,11 @@
 //! them in the colour atlas, the CPU backend blends them itself.
 //!
 //! Three kinds (see `rf_text::GlyphKind`):
-//! - layers (`COLR` version 0 and 1): fatmap fills the layer outlines with
-//!   solid colours and gradients, with clips, transforms and blend modes;
+//! - layers (`COLR` version 0 and 1): the layer outlines are filled with
+//!   solid colours and gradients, with clips, transforms and blend modes.
+//!   fatmap draws them when the build has it; else the painter in Rust
+//!   (`color_glyph_paint.rs`) does, so a GPU-only build draws them too
+//!   (Segoe UI Emoji, the emoji font of Windows, is such a font);
 //! - pictures (`CBDT`, `sbix`): the PNG of the nearest strike is decoded
 //!   and scaled to the size (the mean of the area when made smaller);
 //! - SVG documents: drawn with `rf_svg` and fatmap. A document that holds
@@ -18,13 +21,16 @@
 //! The text colour only matters for layers that ask for it and for
 //! `currentColor` in SVG glyphs: it is part of the key just for such fonts.
 
-use crate::GlyphInstance;
-use crate::glyph::{GlyphMask, round_i32};
-use rf_text::{Font, FontCollection, FontId, GlyphId, GlyphKind};
+use crate::glyph::{GlyphMask, NO_BOUNDS, grow, round_i32};
+use crate::{GlyphInstance, IDENTITY, Transform, map_point, mul};
+use rf_text::{Brush, ColorPainter, CompositeMode, Font, FontCollection, FontId, GlyphId, GlyphKind, OutlineSink};
 
 #[cfg(all(feature = "cpu-renderer", not(target_arch = "wasm32")))]
 #[path = "color_glyph_vector.rs"]
 mod vector;
+#[cfg(any(not(all(feature = "cpu-renderer", not(target_arch = "wasm32"))), test))]
+#[path = "color_glyph_paint.rs"]
+mod paint;
 
 /// Names the pixels of one colour glyph.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -65,13 +71,15 @@ pub fn rasterize(fonts: &FontCollection, key: &ColorGlyphKey, max_size: u32) -> 
         GlyphKind::Bitmap if font.provider().is_some() => provided(font, key.glyph, ppem, foreground, max_size),
         #[cfg(all(feature = "cpu-renderer", not(target_arch = "wasm32")))]
         GlyphKind::Layers => vector::layers(font, key.glyph, ppem, foreground, max_size),
+        #[cfg(not(all(feature = "cpu-renderer", not(target_arch = "wasm32"))))]
+        GlyphKind::Layers => paint::layers(font, key.glyph, ppem, foreground, max_size),
         GlyphKind::Bitmap => picture(font, key.glyph, ppem, max_size),
         #[cfg(all(feature = "cpu-renderer", not(target_arch = "wasm32")))]
         GlyphKind::Svg => vector::svg_glyph(font, key.glyph, ppem, foreground, max_size),
-        // vector colour glyphs need fatmap, which the web build and builds
-        // without the feature `cpu-renderer` do not have
+        // SVG glyphs need fatmap, which the web build and builds without
+        // the feature `cpu-renderer` do not have
         #[cfg(not(all(feature = "cpu-renderer", not(target_arch = "wasm32"))))]
-        GlyphKind::Layers | GlyphKind::Svg => {
+        GlyphKind::Svg => {
             let _ = foreground;
             None
         }
@@ -94,6 +102,82 @@ fn pixel_bounds(b: [f32; 4], max_size: u32) -> Option<[i32; 4]> {
     }
     let b = [b[0].floor() as i32, b[1].floor() as i32, b[2].ceil() as i32, b[3].ceil() as i32];
     ((b[2] - b[0]) as u32 <= max_size && (b[3] - b[1]) as u32 <= max_size).then_some(b)
+}
+
+// ---------------------------------------------------------------------------
+// layers (COLR)
+
+/// Tracks the bounds of an outline (control points included).
+struct BoundsSink<'a> {
+    bounds: &'a mut [f32; 4],
+    t: Transform,
+}
+
+impl BoundsSink<'_> {
+    fn add(&mut self, x: f32, y: f32) {
+        let (x, y) = map_point(&self.t, x, y);
+        grow(self.bounds, x, y);
+    }
+}
+
+impl OutlineSink for BoundsSink<'_> {
+    fn move_to(&mut self, x: f32, y: f32) {
+        self.add(x, y)
+    }
+    fn line_to(&mut self, x: f32, y: f32) {
+        self.add(x, y)
+    }
+    fn quad_to(&mut self, cx: f32, cy: f32, x: f32, y: f32) {
+        self.add(cx, cy);
+        self.add(x, y)
+    }
+    fn cubic_to(&mut self, c1x: f32, c1y: f32, c2x: f32, c2y: f32, x: f32, y: f32) {
+        self.add(c1x, c1y);
+        self.add(c2x, c2y);
+        self.add(x, y)
+    }
+    fn close(&mut self) {}
+}
+
+/// Finds the bounds of a layered glyph: every outline it clips to.
+struct BoundsPainter<'a> {
+    font: &'a Font,
+    transforms: Vec<Transform>,
+    bounds: [f32; 4],
+}
+
+impl ColorPainter for BoundsPainter<'_> {
+    fn push_transform(&mut self, t: [f32; 6]) {
+        let top = *self.transforms.last().unwrap_or(&IDENTITY);
+        self.transforms.push(mul(&top, &t));
+    }
+    fn pop_transform(&mut self) {
+        self.transforms.pop();
+    }
+    fn push_clip_glyph(&mut self, glyph: GlyphId) {
+        let t = *self.transforms.last().unwrap_or(&IDENTITY);
+        self.font.outline(glyph, &mut BoundsSink { bounds: &mut self.bounds, t });
+    }
+    fn push_clip_box(&mut self, _: [f32; 4]) {}
+    fn pop_clip(&mut self) {}
+    fn fill(&mut self, _: &Brush) {}
+    fn push_layer(&mut self, _: CompositeMode) {}
+    fn pop_layer(&mut self) {}
+}
+
+/// Where the picture of a layered glyph goes: the transform from font units
+/// to its pixels, and its whole-pixel box (from the pen position, y down).
+/// The box is the font's clip box, else the box of every outline.
+fn layer_box(font: &Font, glyph: GlyphId, ppem: f32, color: u32, max_size: u32) -> Option<(Transform, [i32; 4])> {
+    let k = ppem / font.metrics().units_per_em.max(1) as f32;
+    // bounds in font units (y up)
+    let bounds = font.color_clip_box(glyph).or_else(|| {
+        let mut p = BoundsPainter { font, transforms: Vec::new(), bounds: NO_BOUNDS };
+        font.paint_color_glyph(glyph, color, &mut p);
+        Some(p.bounds)
+    })?;
+    let b = pixel_bounds([bounds[0] * k, -bounds[3] * k, bounds[2] * k, -bounds[1] * k], max_size)?;
+    Some(([k, 0.0, 0.0, -k, -b[0] as f32, -b[1] as f32], b))
 }
 
 // ---------------------------------------------------------------------------
