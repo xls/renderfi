@@ -55,6 +55,16 @@ public:
         std::filesystem::path file(path);
         std::string dir = file.parent_path().empty() ? "." : file.parent_path().string();
         std::string name = file.filename().string();
+        // --live shows the <script> section of components; a script file is
+        // run with --window and hot reloads when it is saved
+        if (file.extension() != ".rfml") {
+            std::fprintf(stderr,
+                         "--live takes a .rfml file of components with a <script> section, not %s\n"
+                         "  for example: --window --live examples/%s/live/counter.rfml\n"
+                         "  a script file runs with --window %s (it reloads when you save it)\n",
+                         path.c_str(), language == "typescript" ? "quickjs" : "angelscript", path.c_str());
+            return false;
+        }
         if (rfCodeEditorRegister(ui) < 0) return false;
         // the file is an asset: renderfi watches it and loads it again when it changes
         if (rfSetAssetDirectory(ui, dir.data(), dir.size()) < 0 || rfLoadComponentsFile(ui, name.data(), name.size()) < 0) {

@@ -24,7 +24,7 @@ export function load(): void {
     let panel = ui.getNodeById("cart");
     if (panel && built !== MARKUP) {
         panel.destroy();
-        panel = null;
+        panel = undefined;
     }
     if (!panel) {
         panel = ui.loadMarkup(MARKUP);

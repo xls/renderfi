@@ -195,7 +195,18 @@ use the same code for it: `examples/scripting/live_editor.h`.
 
 ## TypeScript by type stripping
 
-The host does not check types (the editor does). It strips them:
+The host runs TypeScript the way Node (22.6 and later), Deno, Bun and
+esbuild do: it erases the types and runs the JavaScript that is left. It
+does not check types (the editor and `tsc` do). The subset is the one of
+the TypeScript option `erasableSyntaxOnly` (TypeScript 5.8 and later), so
+`tsc --noEmit` with that option finds every construct the host refuses
+before the host sees the file; `examples/quickjs/tsconfig.json` turns it on.
+The one difference: the host also takes `enum`, which that option refuses.
+
+The host also runs plain `.js` files. To use `tsc`, esbuild or swc instead
+of the stripper, compile to JavaScript as a build step and load the output.
+
+The stripper:
 `examples/quickjs/tsparse.cpp` erases annotations, interfaces, type aliases,
 `declare`, generics, `as` and `satisfies`, `!`, optional marks, access
 modifiers, `implements`, overloads and imports of types. The erased text
@@ -315,7 +326,7 @@ export function load(): void {
     let panel = ui.getNodeById("cart");
     if (panel && built !== MARKUP) {
         panel.destroy();
-        panel = null;
+        panel = undefined;
     }
     if (!panel) {
         panel = ui.loadMarkup(MARKUP);
@@ -374,7 +385,7 @@ puts in a class that registers and paints.
 - Pure computation is slow in QuickJS (see the table): port hot loops to Rust.
 - No packages and no `node_modules`: imports are paths of script files.
 - No JSX in the stripper: write markup in `.rfml` files or strings.
-- No type checking in the host: run `tsc --noEmit` in the editor or in CI.
+- No type checking in the host: run `tsc --noEmit` (with `erasableSyntaxOnly`) in the editor or in CI.
 - The completion follows declared types; it does not infer the types of
   generics or of callbacks' parameters.
 - `fetch` reads the whole body (no streams); `Response.headers` has `get` and
