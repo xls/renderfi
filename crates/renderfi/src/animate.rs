@@ -1852,6 +1852,7 @@ impl Animator {
         {
             if now < until {
                 cs.layout.display = shown;
+                cs.layout.reorient();
                 running.any = true;
             } else {
                 self.drop_hold(node, |h| h.display = None);
@@ -1868,6 +1869,7 @@ impl Animator {
                     return false;
                 }
                 (FIELDS[t.field].set)(cs, v);
+                cs.layout.reorient();
                 if !done {
                     running.any = true;
                     running.layout |= is_layout(t.field);
@@ -1962,6 +1964,7 @@ impl Animator {
             t.pending = false;
             t.to = Val::D(Dimension::Px(if FIELDS[t.field].name == "width" { size.0 } else { size.1 }));
             (FIELDS[t.field].set)(cs, t.value(now).0);
+            cs.layout.reorient();
         }
     }
 
@@ -2676,6 +2679,7 @@ fn apply_keyframes(cs: &mut ComputedStyle, kf: &rf_markup::Keyframes, p: f32, ea
         let value = lerp(&points[i - 1].1, &points[i].1, easing.apply(t));
         let unknown = value.is_unknown();
         (FIELDS[f].set)(cs, value);
+        cs.layout.reorient();
         running.fields |= 1 << f;
         running.layout |= is_layout(f);
         running.transform |= is_transform(f);

@@ -628,6 +628,14 @@ fn warn(text: &str) {
     eprintln!("{text}");
 }
 
+/// A note for the user's log: stdout, or the browser's console.
+fn note(text: &str) {
+    #[cfg(target_arch = "wasm32")]
+    rf_platform::web::log(0, text);
+    #[cfg(not(target_arch = "wasm32"))]
+    println!("{text}");
+}
+
 /// Lock the document. A panic in another holder does not take it down.
 fn lock(doc: &doc::Shared) -> std::sync::MutexGuard<'_, doc::Doc> {
     doc.lock().unwrap_or_else(|e| e.into_inner())
@@ -767,7 +775,7 @@ impl App {
         for loaded in done {
             match loaded {
                 files::Loaded::Opened { path, textured } => {
-                    println!("opened {}", path.display());
+                    note(&format!("opened {}", path.display()));
                     // pictures show in the Material mode: views in Solid switch to it
                     if textured {
                         for view in views::Views::nodes(ui) {
@@ -792,7 +800,7 @@ impl App {
                     self.anim.sync(ui, widgets, timeline, scene, &lock(&self.doc));
                     self.show_frame(ui, widgets, timeline, scene, scene.work_area.0);
                 }
-                files::Loaded::Image(path) => println!("image {}", path.display()),
+                files::Loaded::Image(path) => note(&format!("image {}", path.display())),
                 files::Loaded::Failed(why) => warn(&format!("cannot open {why}")),
             }
         }

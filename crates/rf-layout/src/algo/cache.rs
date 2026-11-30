@@ -26,11 +26,14 @@
 //!   what is inside it ([`LayoutCache::mark_content`]) is checked itself.
 //! - The layout then skips every node that kept its result and gets the
 //!   same constraints again: its whole subtree keeps its layout.
+//! - A subgrid keeps no results: it is laid out with the tracks of its
+//!   parent, which are no part of its constraints. A change below it goes
+//!   on to the parent grid, as through a box with `display: contents`.
 
 use std::collections::HashMap;
 use std::hash::{BuildHasherDefault, Hasher};
 
-use super::{AvailableSpace, Display, Inputs, LayoutTree, Mode, Output, Size};
+use super::{AvailableSpace, Display, Framed, Inputs, LayoutTree, Mode, Output, Size};
 use AvailableSpace::{Definite, MaxContent, MinContent};
 
 // ---------------------------------------------------------------------------
@@ -324,6 +327,15 @@ impl<N: Copy> LayoutCache<N> {
         self.viewport = viewport;
     }
 
+    /// The size of the window, for layouts that do not start at the root
+    /// ([`crate::measure_node`]): boxes whose writing mode turns the axes
+    /// wrap their lines at its height when nothing else gives the room.
+    /// [`crate::compute_layout_cached`] and [`crate::compute_layout_sized`]
+    /// set it themselves.
+    pub fn set_window(&mut self, window: Size<f32>) {
+        self.set_viewport(window);
+    }
+
     /// The space a fixed node is placed against; notes that there is one.
     pub(super) fn fixed_viewport(&mut self) -> Size<f32> {
         self.has_fixed = true;
@@ -422,20 +434,27 @@ impl<N: Copy> LayoutCache<N> {
             }
             // a box with `display: contents` keeps no results (its parent
             // lays out its children), but may be hidden with its subtree
-            if tree.style(parent).display == Display::Contents && tree.child_count(parent) > 0 {
+            if crate::algo::lends(tree, parent) {
                 self.show(tree.index(parent));
                 self.empty(tree.index(parent));
                 child = parent;
                 continue;
             }
-            let cs = tree.style(child);
+            // nor does a subgrid: its items size its parent's tracks, and
+            // its parent lays it out
+            if super::grid::is_subgrid(tree, parent) {
+                self.empty(tree.index(parent));
+                child = parent;
+                continue;
+            }
+            let cs = tree.st(child);
             // An absolute child was and is out of the flow: it never sizes its
             // parent. (A parent that is a leaf for layout measures its
             // children itself, as content: then the flag is from another time.)
             let out_of_flow = self.slot(tree.index(child)).flags & ABS != 0
                 && cs.position.out_of_flow()
                 && cs.display != Display::None
-                && !(cs.display == Display::Contents && tree.child_count(child) > 0)
+                && !crate::algo::lends(tree, child)
                 && tree.child_count(parent) > 0;
             let pi = tree.index(parent);
             let p = self.slot(pi);

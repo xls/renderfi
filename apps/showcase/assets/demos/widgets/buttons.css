@@ -21,6 +21,8 @@
 .w-buttons .art { flex-direction: row; gap: 12; align-items: center; padding: 22 18; border-radius: 12; overflow: hidden;
   background-image: linear-gradient(120deg, #1e1b4b, #312e81 50%, #0f766e) }
 .w-buttons .blob { position: absolute; border-radius: 50% }
+/* (positioned, so they are drawn above the absolute shapes, as on the web) */
+.w-buttons .art > button { position: relative }
 .w-buttons .b1 { left: 250; top: -20; width: 90; height: 90; background-image: radial-gradient(#f472b6, #f472b600 70%) }
 .w-buttons .b2 { left: 205; top: 34; width: 64; height: 64; background-color: #fbbf24 }
 .w-buttons .b3 { left: 150; top: -28; width: 56; height: 56; background-color: #22d3ee }

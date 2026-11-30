@@ -292,3 +292,27 @@ fn bench_block_10k_nodes() {
     }
     println!("10,101-node block document: best {best:.3} ms, mean {:.3} ms", total / iters as f64);
 }
+
+#[test]
+fn a_flow_root_holds_the_margins_of_its_children() {
+    // A block P lets the margins of its first and last child through: P
+    // sits at 20 and is 30 tall. A flow root F (same content) keeps them:
+    // it is 20 + 30 + 20 = 70 tall. An empty flow root keeps its own
+    // margins apart (they do not collapse through it).
+    let mut t = Tree::default();
+    let child = |t: &mut Tree| t.leaf(Style { margin: margin(20.0, 0.0, 20.0, 0.0), ..height(30.0) });
+    let (c1, c2) = (child(&mut t), child(&mut t));
+    let p = t.node(blk(), &[c1]);
+    let f = t.node(Style { flow_root: true, ..blk() }, &[c2]);
+    let empty = t.leaf(Style { flow_root: true, margin: margin(10.0, 0.0, 10.0, 0.0), ..blk() });
+    let last = t.leaf(height(5.0));
+    let root = t.node(blk(), &[p, f, empty, last]);
+    t.run(root, Definite(100.0), MaxContent);
+    assert_rect(&t, p, 0.0, 20.0, 100.0, 30.0);
+    assert_rect(&t, c2, 0.0, 20.0, 100.0, 30.0);
+    // (P's bottom margin 20 and F's top margin 0 collapse to 20)
+    assert_rect(&t, f, 0.0, 70.0, 100.0, 70.0);
+    // the empty flow root: 10 above it, 10 below it
+    assert_rect(&t, empty, 0.0, 150.0, 100.0, 0.0);
+    assert_rect(&t, last, 0.0, 160.0, 100.0, 5.0);
+}

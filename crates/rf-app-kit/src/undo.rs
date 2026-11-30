@@ -24,7 +24,9 @@
 
 use std::any::Any;
 use std::marker::PhantomData;
-use std::time::{Duration, Instant};
+// (renderfi's clock: `std::time::Instant::now()` panics in a browser)
+use renderfi::time::Instant;
+use std::time::Duration;
 
 /// Names the type that commands change, given to them for each call as
 /// `&mut C::Of<'_>`. It may borrow:

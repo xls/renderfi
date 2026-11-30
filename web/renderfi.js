@@ -682,7 +682,9 @@ export function domHost(canvas, gpu, options = {}) {
   // The keyboard focus is on a hidden text field: only a text field gets
   // `input` and composition events (typed text, IME, phone keyboards).
   const field = document.createElement("textarea");
-  field.setAttribute("aria-hidden", "true");
+  // (not aria-hidden: the field takes the focus, and a hidden element must
+  // not hold it; screen readers get the tree from `screenReader` below)
+  field.setAttribute("aria-label", "Keyboard input");
   field.autocapitalize = "off";
   field.autocomplete = "off";
   field.spellcheck = false;

@@ -29,7 +29,10 @@
 #    site (web-3d, a product viewer) runs the smoke test; its first picture
 #    must show the 3D shape (its colors). The modeler
 #    (apps/modeler) runs the smoke test; its first picture must show the
-#    default scene in its four 3D views.
+#    default scene in its four 3D views. Then File > Open, Ctrl+O, a drop
+#    of a file and File > Save run on a fake DOM: the file picker opens
+#    inside the input event, and the picked GLB loads (web/tests/files.mjs).
+#    scripts/test_web_browser.sh does the same in a real Chromium.
 #    Pictures to look at are in out/web/test/.
 # 4. Screen reader support (showcase-access: the showcase with rf-app's
 #    `accessibility` feature): the loader's own DOM host runs on a small
@@ -132,6 +135,8 @@ for app in $apps; do
         # the default scene in four 3D views (render targets, GPU picking):
         # the first picture shows them (their colors)
         run web/tests/smoke.mjs "$wasm" 1600 1000 --pixels "$shots" --colors 2700 || status=1
+        # the file picker, drops of files and downloads
+        run web/tests/files.mjs "$wasm" || status=1
         ;;
     showcase-access)
         run web/tests/access.mjs "$wasm" || status=1

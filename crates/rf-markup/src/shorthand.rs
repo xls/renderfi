@@ -609,10 +609,18 @@ fn longhands(name: &str) -> Option<Vec<String>> {
         "overscroll-behavior" => list(&["overscroll-behavior-x", "overscroll-behavior-y"]),
         "margin-inline" => list(&["margin-inline-start", "margin-inline-end"]),
         "padding-inline" => list(&["padding-inline-start", "padding-inline-end"]),
-        "margin-block" => list(&["margin-top", "margin-bottom"]),
-        "padding-block" => list(&["padding-top", "padding-bottom"]),
-        "inset-block" => list(&["top", "bottom"]),
+        "margin-block" => list(&["margin-block-start", "margin-block-end"]),
+        "padding-block" => list(&["padding-block-start", "padding-block-end"]),
+        "inset-block" => list(&["inset-block-start", "inset-block-end"]),
         "inset-inline" => list(&["inset-inline-start", "inset-inline-end"]),
+        // (the logical sides of the border: they follow direction and writing-mode)
+        "border-block" => list(&["border-block-start-width", "border-block-start-style", "border-block-start-color", "border-block-end-width", "border-block-end-style", "border-block-end-color"]),
+        "border-inline" => list(&["border-inline-start-width", "border-inline-start-style", "border-inline-start-color", "border-inline-end-width", "border-inline-end-style", "border-inline-end-color"]),
+        "border-block-start" | "border-block-end" | "border-inline-start" | "border-inline-end" => list(&["width", "style", "color"]).iter().map(|part| format!("{name}-{part}")).collect(),
+        "border-block-width" | "border-block-style" | "border-block-color" | "border-inline-width" | "border-inline-style" | "border-inline-color" => {
+            let (axis, part) = name.rsplit_once('-')?;
+            vec![format!("{axis}-start-{part}"), format!("{axis}-end-{part}")]
+        }
         "flex" => list(&["flex-grow", "flex-shrink", "flex-basis"]),
         "flex-flow" => list(&["flex-direction", "flex-wrap"]),
         "gap" => list(&["row-gap", "column-gap"]),
@@ -637,7 +645,7 @@ fn longhands(name: &str) -> Option<Vec<String>> {
         "background" => list(&["background-color", "background-image", "background-size", "background-position", "background-repeat", "background-gradient-to", "background-origin", "background-clip", "background-attachment"]),
         "font" => list(&["font-style", "font-weight", "font-size", "line-height", "font-family", "font-variant-caps", "font-stretch"]),
         "font-variant" => list(&["font-variant-ligatures", "font-variant-caps", "font-variant-numeric"]),
-        "list-style" => list(&["list-style-type"]),
+        "list-style" => list(&["list-style-type", "list-style-position", "list-style-image"]),
         "border-image" => list(&["border-image-source", "border-image-slice", "border-image-width", "border-image-outset", "border-image-repeat"]),
         "mask-border" => list(&["mask-border-source", "mask-border-slice", "mask-border-width", "mask-border-outset", "mask-border-repeat", "mask-border-mode"]),
         "mask" => list(&["mask-image", "mask-position", "mask-size", "mask-repeat", "mask-origin", "mask-clip", "mask-composite", "mask-mode"]),
@@ -645,6 +653,7 @@ fn longhands(name: &str) -> Option<Vec<String>> {
         "container" => list(&["container-name", "container-type"]),
         "column-rule" => list(&["column-rule-width", "column-rule-style", "column-rule-color"]),
         "text-decoration" => list(&["text-decoration-line", "text-decoration-style", "text-decoration-color", "text-decoration-thickness"]),
+        "position-try" => list(&["position-try-order", "position-try-fallbacks"]),
         _ => return None,
     })
 }
@@ -652,12 +661,6 @@ fn longhands(name: &str) -> Option<Vec<String>> {
 /// One name for another (the logical names of one side).
 fn alias(name: &str) -> Option<&'static str> {
     Some(match name {
-        "margin-block-start" => "margin-top",
-        "margin-block-end" => "margin-bottom",
-        "padding-block-start" => "padding-top",
-        "padding-block-end" => "padding-bottom",
-        "inset-block-start" => "top",
-        "inset-block-end" => "bottom",
         "scroll-padding-block-start" => "scroll-padding-top",
         "scroll-padding-block-end" => "scroll-padding-bottom",
         "scroll-margin-block-start" => "scroll-margin-top",
@@ -718,8 +721,9 @@ fn auto_flow_value(value: &str) -> Option<String> {
 /// renderfi form where the web has other names (`font-weight: 600`,
 /// `align-items: start`): then `out` gets the same name with the new value.
 ///
-/// The inline directions follow left-to-right text for `inset-inline`;
-/// the block directions are top and bottom.
+/// The logical sides (`margin-block`, `border-inline-start`, ...) become
+/// logical longhands: the engine puts them on the physical sides when it
+/// knows `direction` and `writing-mode`.
 pub fn expand(name: &str, value: &str, out: &mut dyn FnMut(&str, String)) -> Expanded {
     let value = value.trim();
     if name == "-webkit-mask" {
@@ -732,6 +736,15 @@ pub fn expand(name: &str, value: &str, out: &mut dyn FnMut(&str, String)) -> Exp
     // `-webkit-box-orient: vertical` is a block that `line-clamp` cuts
     if name == "-webkit-box-orient" {
         return Expanded::Yes;
+    }
+    if name == "display" && value.contains(char::is_whitespace) {
+        return match display_pair(value) {
+            Some(v) => {
+                out(name, v.to_string());
+                Expanded::Yes
+            }
+            None => Expanded::No,
+        };
     }
     if name == "display" && (value.eq_ignore_ascii_case("-webkit-box") || value.eq_ignore_ascii_case("-webkit-inline-box")) {
         out(name, if value.eq_ignore_ascii_case("-webkit-box") { "block" } else { "inline-block" }.to_string());
@@ -821,7 +834,7 @@ fn split(name: &str, value: &str, names: &[String], out: &mut dyn FnMut(&str, St
         }
         // a width, a style and a color; a border keeps its color when
         // none is given, an outline then has the text color
-        "border" | "border-top" | "border-right" | "border-bottom" | "border-left" | "outline" => {
+        "border" | "border-top" | "border-right" | "border-bottom" | "border-left" | "border-block-start" | "border-block-end" | "border-inline-start" | "border-inline-end" | "outline" => {
             let (width, style, color) = line(&t)?;
             set(0, width);
             set(1, style);
@@ -848,8 +861,19 @@ fn split(name: &str, value: &str, names: &[String], out: &mut dyn FnMut(&str, St
                 }
             }
         }
+        // both sides of an axis: a width, a style and a color
+        "border-block" | "border-inline" => {
+            let (width, style, color) = line(&t)?;
+            for at in [0, 3] {
+                set(at, width);
+                set(at + 1, style);
+                if let Some(c) = color {
+                    set(at + 2, c);
+                }
+            }
+        }
         // one or two values: start, end
-        "margin-inline" | "padding-inline" | "margin-block" | "padding-block" | "inset-block" | "inset-inline" | "overflow" | "scroll-padding-inline" | "scroll-margin-inline" | "scroll-padding-block" | "scroll-margin-block" | "overscroll-behavior" => {
+        "margin-inline" | "padding-inline" | "margin-block" | "padding-block" | "inset-block" | "inset-inline" | "overflow" | "scroll-padding-inline" | "scroll-margin-inline" | "scroll-padding-block" | "scroll-margin-block" | "overscroll-behavior" | "border-block-width" | "border-block-style" | "border-block-color" | "border-inline-width" | "border-inline-style" | "border-inline-color" => {
             if t.len() > 2 {
                 return None;
             }
@@ -863,6 +887,24 @@ fn split(name: &str, value: &str, names: &[String], out: &mut dyn FnMut(&str, St
             }
             set(0, t[0]);
             set(1, t.get(1).unwrap_or(&t[0]));
+        }
+        // an order (optional), then the list of fallbacks
+        "position-try" => {
+            let order = ["normal", "most-width", "most-height", "most-block-size", "most-inline-size"];
+            let rest = match order.iter().find(|o| t[0].eq_ignore_ascii_case(o)) {
+                Some(o) => {
+                    set(0, o);
+                    value.trim_start()[o.len()..].trim()
+                }
+                None => {
+                    set(0, "normal");
+                    value
+                }
+            };
+            if rest.is_empty() {
+                return None;
+            }
+            set(1, rest);
         }
         "place-items" | "place-content" | "place-self" => {
             if t.len() > 2 {
@@ -1176,14 +1218,71 @@ fn split(name: &str, value: &str, names: &[String], out: &mut dyn FnMut(&str, St
             set(2, color.unwrap_or("currentcolor"));
             set(3, thick.unwrap_or("auto"));
         }
-        // the marker type; the position and an image are not supported
+        // the marker type, its position and its picture, in any order
         "list-style" => {
-            let kind = t.iter().find(|x| !matches!(**x, "inside" | "outside") && !x.starts_with("url("));
-            set(0, kind.copied().unwrap_or("disc"));
+            let (mut kind, mut position, mut image) = (None, None, None);
+            let mut nones = 0;
+            for tok in &t {
+                match *tok {
+                    "inside" | "outside" if position.is_none() => position = Some(*tok),
+                    u if u.starts_with("url(") && image.is_none() => image = Some(*tok),
+                    "none" => nones += 1,
+                    k if kind.is_none() => kind = Some(k),
+                    _ => return None,
+                }
+            }
+            // (`none` is the type, the picture or both: whichever is not given)
+            match nones {
+                0 => {}
+                1 if kind.is_none() => kind = Some("none"),
+                1 if image.is_none() => image = Some("none"),
+                2 if kind.is_none() && image.is_none() => (kind, image) = (Some("none"), Some("none")),
+                _ => return None,
+            }
+            set(0, kind.unwrap_or("disc"));
+            set(1, position.unwrap_or("outside"));
+            set(2, image.unwrap_or("none"));
         }
         _ => return None,
     }
     Some(())
+}
+
+/// The one-word form of a two-word (or three-word) `display` value:
+/// `block flow` is `block`, `inline flex` is `inline-flex`, `block
+/// flow-root` is `flow-root`, `block list-item` is `list-item`.
+fn display_pair(value: &str) -> Option<&'static str> {
+    let (mut outer, mut inner, mut item) = (None, None, false);
+    for w in value.split_ascii_whitespace() {
+        match w.to_ascii_lowercase().as_str() {
+            "block" if outer.is_none() => outer = Some(false),
+            "inline" if outer.is_none() => outer = Some(true),
+            "list-item" if !item => item = true,
+            i @ ("flow" | "flow-root" | "flex" | "grid") if inner.is_none() => {
+                inner = Some(match i {
+                    "flow" => 0,
+                    "flow-root" => 1,
+                    "flex" => 2,
+                    _ => 3,
+                })
+            }
+            _ => return None,
+        }
+    }
+    let inline = outer.unwrap_or(false);
+    Some(match (inline, inner.unwrap_or(0), item) {
+        // (a list item is a block box here; `inline list-item` too)
+        (_, 0 | 1, true) => "list-item",
+        (_, _, true) => return None,
+        (false, 0, _) => "block",
+        (true, 0, _) => "inline",
+        (false, 1, _) => "flow-root",
+        (true, 1, _) => "inline-block",
+        (false, 2, _) => "flex",
+        (true, 2, _) => "inline-flex",
+        (false, _, _) => "grid",
+        (true, _, _) => "inline-grid",
+    })
 }
 
 /// Like [`expand`] for a parsed declaration: the longhands (with the
@@ -1238,6 +1337,20 @@ mod tests {
     }
 
     #[test]
+    fn logical_borders() {
+        assert_eq!(ex("border-block", "1px solid red"), "border-block-start-width: 1px; border-block-start-style: solid; border-block-start-color: red; border-block-end-width: 1px; border-block-end-style: solid; border-block-end-color: red");
+        assert_eq!(ex("border-inline-start", "2px dashed"), "border-inline-start-width: 2px; border-inline-start-style: dashed");
+        assert_eq!(ex("border-inline-end", "thin solid #fff"), "border-inline-end-width: 1; border-inline-end-style: solid; border-inline-end-color: #fff");
+        assert_eq!(ex("border-block-width", "1px 3px"), "border-block-start-width: 1px; border-block-end-width: 3px");
+        assert_eq!(ex("border-inline-color", "red"), "border-inline-start-color: red; border-inline-end-color: red");
+        assert_eq!(ex("border-inline-style", "solid dotted"), "border-inline-start-style: solid; border-inline-end-style: dotted");
+        assert_eq!(ex("border-block-width", "1px 2px 3px"), "invalid");
+        assert_eq!(ex("border-block", "1px solid red blue"), "invalid");
+        assert_eq!(ex("border-start-start-radius", "4px"), "no");
+        assert_eq!(ex("border-block", "var(--b)"), "border-block-start-width: \u{1}border-block\u{1}var(--b); border-block-start-style: \u{1}border-block\u{1}var(--b); border-block-start-color: \u{1}border-block\u{1}var(--b); border-block-end-width: \u{1}border-block\u{1}var(--b); border-block-end-style: \u{1}border-block\u{1}var(--b); border-block-end-color: \u{1}border-block\u{1}var(--b)");
+    }
+
+    #[test]
     fn boxes() {
         assert_eq!(ex("margin", "0 auto"), "margin-top: 0; margin-right: auto; margin-bottom: 0; margin-left: auto");
         assert_eq!(ex("padding", "1em"), "padding-top: 1em; padding-right: 1em; padding-bottom: 1em; padding-left: 1em");
@@ -1245,10 +1358,13 @@ mod tests {
         assert_eq!(ex("inset", "0 calc(1px + 2%) 3px 4px"), "top: 0; right: calc(1px + 2%); bottom: 3px; left: 4px");
         assert_eq!(ex("margin", "1 2 3 4 5"), "invalid");
         assert_eq!(ex("margin-inline", "1px 2px"), "margin-inline-start: 1px; margin-inline-end: 2px");
-        assert_eq!(ex("padding-block", "3px"), "padding-top: 3px; padding-bottom: 3px");
-        assert_eq!(ex("margin-block-start", "3px"), "margin-top: 3px");
+        assert_eq!(ex("padding-block", "3px"), "padding-block-start: 3px; padding-block-end: 3px");
+        assert_eq!(ex("margin-block", "auto 1px"), "margin-block-start: auto; margin-block-end: 1px");
+        assert_eq!(ex("margin-block-start", "3px"), "no");
         assert_eq!(ex("inset-inline", "1px 2px"), "inset-inline-start: 1px; inset-inline-end: 2px");
-        assert_eq!(ex("inset-block-end", "0"), "bottom: 0");
+        assert_eq!(ex("inset-block", "0"), "inset-block-start: 0; inset-block-end: 0");
+        assert_eq!(ex("inset-block-end", "0"), "no");
+        assert_eq!(ex("inline-size", "10px"), "no");
         assert_eq!(ex("margin-top", "3px"), "no");
         assert_eq!(ex("overflow", "hidden scroll"), "overflow-x: hidden; overflow-y: scroll");
         assert_eq!(ex("gap", "4px 1em"), "row-gap: 4px; column-gap: 1em");
@@ -1327,8 +1443,9 @@ mod tests {
         assert_eq!(ex("font-weight", "350.4"), "font-weight: 350");
         assert_eq!(ex("font-weight", "bolder"), "font-weight: bold");
         assert_eq!(ex("font-weight", "bold"), "no");
-        assert_eq!(ex("list-style", "square inside"), "list-style-type: square");
-        assert_eq!(ex("list-style", "none"), "list-style-type: none");
+        assert_eq!(ex("list-style", "square inside"), "list-style-type: square; list-style-position: inside; list-style-image: none");
+        assert_eq!(ex("list-style", "none"), "list-style-type: none; list-style-position: outside; list-style-image: none");
+        assert_eq!(ex("list-style", "url(dot.png) none"), "list-style-type: none; list-style-position: outside; list-style-image: url(dot.png)");
         assert_eq!(
             ex("text-decoration", "underline"),
             "text-decoration-line: underline; text-decoration-style: solid; text-decoration-color: currentcolor; text-decoration-thickness: auto"
@@ -1427,6 +1544,12 @@ mod tests {
         assert_eq!(ex("-webkit-background-clip", "text"), "background-clip: text");
         assert_eq!(ex("-webkit-user-select", "none"), "user-select: none");
         assert_eq!(ex("display", "-webkit-box"), "display: block");
+        assert_eq!(ex("display", "block flow-root"), "display: flow-root");
+        assert_eq!(ex("display", "inline flex"), "display: inline-flex");
+        assert_eq!(ex("display", "block  grid"), "display: grid");
+        assert_eq!(ex("display", "inline flow"), "display: inline");
+        assert_eq!(ex("display", "list-item block"), "display: list-item");
+        assert_eq!(ex("display", "inline flow-root"), "display: inline-block");
         assert_eq!(ex("-webkit-box-orient", "vertical"), "");
         assert_eq!(ex("margin", "inherit"), "margin-top: inherit; margin-right: inherit; margin-bottom: inherit; margin-left: inherit");
     }
