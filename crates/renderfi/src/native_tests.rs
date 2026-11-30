@@ -1017,3 +1017,19 @@ fn only_a_native_widget_that_says_so_takes_text() {
     s.ui.focus(None);
     assert!(!s.ui.takes_text());
 }
+
+#[test]
+fn pixel_size_is_the_size_the_frame_shows_the_widget_at() {
+    // a box at x = 0.6: at 125 % its edges round to 1 and 13, so it covers
+    // 12 device pixels across, not the 13 of 10 * 1.25
+    let mut s = Setup::new(false);
+    s.load(r#"<box style="flex-direction: column; align-items: flex-start; padding: 0 0 0 0.6"><probe id="p" style="width: 10; height: 10"/></box>"#);
+    let p = s.ui.find("p").unwrap();
+    let at = |s: &mut Setup, scale: f32| s.ui.with_native::<Probe, _>(p, |_, cx| cx.pixel_size(scale)).unwrap();
+    assert_eq!(at(&mut s, 1.25), (12, 13));
+    for scale in [1.0, 1.5, 2.0] {
+        let c = s.ui.layout(p).unwrap().content;
+        assert_eq!(at(&mut s, scale), rf_render::gpu::shown_size(c.x, c.y, c.width, c.height, scale));
+    }
+    assert_eq!(at(&mut s, 2.0), (20, 20));
+}

@@ -26,10 +26,16 @@
 #    are compared with the native picture of the same frames, and so are
 #    the effects gallery's (web-effects): blur, backdrop-filter, blend
 #    modes, masks, group opacity, 3D (web\tests\effects.mjs). And the 3D
-#    views of examples\web_3d (web-3d): the built-in 3D pipeline with
-#    every draw style, textures and materials (web\tests\scene3d.mjs).
+#    test views of examples\web_3d (web-3d-views): the built-in 3D
+#    pipeline with every draw style, textures and materials
+#    (web\tests\scene3d.mjs). The 3D demo of the site (web-3d, a product
+#    viewer) runs the smoke test; its first picture must show the shape.
 #    The modeler (apps\modeler) runs the smoke test; its first picture
-#    must show the default scene in its four 3D views.
+#    must show the default scene in its four 3D views. Then File > Open,
+#    Ctrl+O, a drop of a file and File > Save run on a fake DOM: the file
+#    picker opens inside the input event, and the picked GLB loads
+#    (web\tests\files.mjs). scripts\test_web_browser.ps1 does the same in a
+#    real Chromium.
 #    Pictures to look at are in out\web\test\.
 # 4. Screen reader support (showcase-access: the showcase with rf-app's
 #    `accessibility` feature): the loader's own DOM host runs on a small
@@ -49,7 +55,7 @@ $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent $PSScriptRoot
 $apps = @(Get-ArgList $args)
 if ($apps.Count -eq 0) {
-    $apps = @("web-events", "web-hello", "web-hello-slim", "web-effects", "web-3d", "showcase", "showcase-access", "game-hud", "modeler")
+    $apps = @("web-events", "web-hello", "web-hello-slim", "web-effects", "web-3d", "web-3d-views", "showcase", "showcase-access", "game-hud", "modeler")
 }
 
 # (the native build must not see the web toolchain's RUSTC and PATH)
@@ -115,6 +121,9 @@ try {
             "web-events" {
                 $package = "web-hello"
             }
+            "web-3d-views" {
+                $package = "web-3d"
+            }
             "showcase-access" {
                 $slim = @("--features", "rf-app/accessibility")
                 $package = "showcase"
@@ -147,10 +156,14 @@ try {
                 Write-Reference "web-effects" @() "$shots\$app"
                 Invoke-Js @("web/tests/effects.mjs", $wasm, "$shots\$app")
             }
-            "web-3d" {
+            "web-3d-views" {
                 New-Item -ItemType Directory -Force -Path "$shots\$app" | Out-Null
                 Write-Reference "web-3d" @() "$shots\$app"
                 Invoke-Js @("web/tests/scene3d.mjs", $wasm, "$shots\$app")
+            }
+            "web-3d" {
+                # the product viewer: the first picture shows the shape (its shades)
+                Invoke-Js @("web/tests/smoke.mjs", $wasm, "1280", "800", "--pixels", $shots, "--colors", "8000")
             }
             "showcase" {
                 Invoke-Js @("web/tests/smoke.mjs", $wasm, "1280", "820", "--pixels", $shots)
@@ -162,6 +175,9 @@ try {
                 # the default scene in four 3D views (render targets, GPU picking):
                 # the first picture shows them (their colors)
                 Invoke-Js @("web/tests/smoke.mjs", $wasm, "1600", "1000", "--pixels", $shots, "--colors", "2700")
+                if ($LASTEXITCODE -ne 0) { $status = 1 }
+                # the file picker, drops of files and downloads
+                Invoke-Js @("web/tests/files.mjs", $wasm)
             }
             default {
                 Invoke-Js @("web/tests/smoke.mjs", $wasm, "1280", "720", "--pixels", $shots)

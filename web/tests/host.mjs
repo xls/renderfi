@@ -157,6 +157,38 @@ export function mockGpu() {
   return gpu;
 }
 
+/** A small GLB file: one triangle, in a node and a mesh named `name`. */
+export function triangleGlb(name) {
+  const bin = new Uint8Array(new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]).buffer);
+  const json = {
+    asset: { version: "2.0" },
+    scene: 0,
+    scenes: [{ nodes: [0] }],
+    nodes: [{ name, mesh: 0 }],
+    meshes: [{ name, primitives: [{ attributes: { POSITION: 0 } }] }],
+    accessors: [{ bufferView: 0, componentType: 5126, count: 3, type: "VEC3", min: [0, 0, 0], max: [1, 1, 0] }],
+    bufferViews: [{ buffer: 0, byteOffset: 0, byteLength: bin.length }],
+    buffers: [{ byteLength: bin.length }],
+  };
+  const text = new TextEncoder().encode(JSON.stringify(json));
+  // (chunks are 4-byte aligned; the JSON is padded with spaces)
+  const jsonChunk = new Uint8Array(Math.ceil(text.length / 4) * 4).fill(0x20);
+  jsonChunk.set(text);
+  const out = new Uint8Array(12 + 8 + jsonChunk.length + 8 + bin.length);
+  const v = new DataView(out.buffer);
+  v.setUint32(0, 0x46546c67, true); // "glTF"
+  v.setUint32(4, 2, true);
+  v.setUint32(8, out.length, true);
+  v.setUint32(12, jsonChunk.length, true);
+  v.setUint32(16, 0x4e4f534a, true); // "JSON"
+  out.set(jsonChunk, 20);
+  const b = 20 + jsonChunk.length;
+  v.setUint32(b, bin.length, true);
+  v.setUint32(b + 4, 0x004e4942, true); // "BIN"
+  out.set(bin, b + 8);
+  return out;
+}
+
 /** The line of the native reference for a frame of `mockGpu`. */
 export function frameLine(name, frame) {
   const draws = frame.draws.map((d) => `${d.firstInstance}:${d.instances}`).join(",");
