@@ -110,8 +110,8 @@ box #root [0 0 1600x1000]
       text [275.60938 37.5 51.59375x15] text="Scale" text-key="tool.scale" shown="Skalieren"
     toolbar-separator .separator [350.20313 34 1x22]
     select #mode .mode [363.20313 34 120x22] focusable=false on-change="mode" tooltip="Object mode or edit mode (Tab)" tooltip-key="tip.mode" value="object"
-      select-text [372.20313 37.5 90x15] part="text" text="Object Mode" text-key="mode.object" shown="Objektmodus"
-      svg .select-arrow [466.20313 39 12x12] part="arrow" src="rf-down"
+      select-text [372.20313 37.5 114.828125x15] part="text" text="Object Mode" text-key="mode.object" shown="Objektmodus"
+      svg .select-arrow [491.03125 39 12x12] part="arrow" src="rf-down"
       option [363.20313 34 0x0] text="Object Mode" text-key="mode.object" value="object" shown="Objektmodus"
       option [363.20313 34 0x0] text="Edit Mode" text-key="mode.edit" value="edit" shown="Bearbeitungsmodus"
     button .button [489.20313 32.5 54.84375x25] disabled=true focusable=false group="elem" on-click="elem.vert" tooltip="Select vertices (1)" tooltip-key="tip.vert"

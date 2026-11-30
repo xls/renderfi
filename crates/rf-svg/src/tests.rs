@@ -1045,5 +1045,35 @@ fn transform_origin_and_transform_box() {
     assert!(near(x, 10.0) && near(y, 10.0), "{x} {y}");
 }
 
+#[test]
+fn element_boxes_are_in_picture_coordinates() {
+    // the viewBox maps 0..50 to 0..100: everything doubles
+    let src = r#"<svg width="100" height="100" viewBox="0 0 50 50">
+        <defs><circle id="d" r="3"/></defs>
+        <g class="body" transform="translate(10 5)">
+            <circle class="pupil" cx="5" cy="5" r="2"/>
+            <rect x="0" y="0" width="4" height="4" stroke="black" stroke-width="2"/>
+            <path d="M0 0" fill="none"/>
+        </g>
+        <circle cx="40" cy="40" r="5" fill="none" style="display: none"/>
+    </svg>"#;
+    let names: Vec<String> = shapes(src).unwrap().into_iter().map(|s| s.name).collect();
+    assert_eq!(names, ["svg", "defs", "circle", "g", "circle", "rect", "path", "circle"]);
+    let (svg, boxes) = element_boxes(src, &Host::default()).unwrap();
+    assert_eq!((svg.width, svg.height), (100.0, 100.0));
+    let b = |i: usize| boxes[i].map(|b| b.map(|v| (v * 1000.0).round() / 1000.0));
+    // the root, the defs and what is inside them, display: none
+    assert_eq!((b(0), b(1), b(2), b(7)), (None, None, None, None));
+    // the pupil: center 15,10 radius 2 in user space, times 2
+    assert_eq!(b(4), Some([26.0, 16.0, 8.0, 8.0]));
+    // the rect with its stroke: 9..15 x 4..10, times 2
+    assert_eq!(b(5), Some([18.0, 8.0, 12.0, 12.0]));
+    // a path with one point: an empty box at the point
+    assert_eq!(b(6), Some([20.0, 10.0, 0.0, 0.0]));
+    // the group: around its children
+    assert_eq!(b(3), Some([18.0, 8.0, 16.0, 16.0]));
+    assert_eq!(boxes.len(), 8);
+}
+
 // The features after the first subset: tests/features.rs.
 mod features;

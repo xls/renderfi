@@ -101,7 +101,9 @@ fn labels_work_their_widgets() {
     let r = t.rect_of(text);
     t.click((r.x + r.width - 4.0, r.y + r.height / 2.0));
     t.expect(id("cb")).checked();
-    t.click(id("l-r2"));
+    // (the label is a piece of the line with the radios: a point on its letters)
+    let r1 = t.rect_of(t.by_id("r1"));
+    t.click((r1.x + r1.width + 6.0, r1.y + r1.height / 2.0));
     t.expect(id("r2")).checked();
     t.expect(id("r1")).unchecked();
     assert_eq!(t.ui.accessible_name(t.by_id("cb")), "Send me news");
@@ -241,4 +243,120 @@ fn a_select_chooses_its_first_option() {
     assert_eq!(select::value(&t.ui, t.by_id("prompt")), "");
     assert_eq!(shown("prompt"), "Day");
     assert_eq!(select::value(&t.ui, t.by_id("later")), "b");
+}
+
+/// As in browsers, a select is as wide as its widest option, whichever
+/// option is chosen (Chromium sizes a menu list by its widest option
+/// label, plus its padding and border). In a grid with `fr` columns the
+/// select's min-content is the column's automatic minimum: the birthday
+/// row of a sign-up page (day, month, year in `1fr 1.5fr 1.2fr`) gives
+/// the month column the width of "September", and the other two share
+/// what is left by their `fr`.
+#[test]
+fn a_select_is_as_wide_as_its_widest_option() {
+    let days: String = (1..=31).map(|d| format!("<option>{d}</option>")).collect();
+    let years: String = (1925..=2010).rev().map(|y| format!("<option>{y}</option>")).collect();
+    let months: String = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"].iter().map(|m| format!("<option>{m}</option>")).collect();
+    let page = format!(
+        r#"<link rel="preset" href="html">
+<style>
+  .dmy {{ width: 320px; display: grid; grid-template-columns: 1fr 1.5fr 1.2fr; gap: 6px }}
+  .f {{ display: flex; align-items: center; height: 48px; padding: 0; border: 1.5px solid #888888 }}
+  .f select {{ flex: 1; min-width: 0; height: 100%; padding: 0 32px 0 12px; border: none; font-size: 17px; appearance: none }}
+  .row {{ display: flex; align-items: flex-start; gap: 4px }}
+</style>
+<div>
+  <div class="dmy">
+    <div class="f" id="fd"><select placeholder="Day">{days}</select></div>
+    <div class="f" id="fm"><select placeholder="Month">{months}</select></div>
+    <div class="f" id="fy"><select placeholder="Year">{years}</select></div>
+  </div>
+  <div style="display: flex"><span id="sept" style="font-size: 17px">September</span></div>
+  <div class="row">
+    <select id="short"><option>A</option><option>A much longer option</option></select>
+    <select id="long"><option>A much longer option</option><option>A</option></select>
+  </div>
+</div>"#
+    );
+    let t = Test::open(&page);
+    let w = |id: &str| t.rect_of(t.by_id(id)).width;
+    // the chosen option does not change the width
+    assert_eq!(w("short"), w("long"));
+    // the month: "September" with the select's padding (12 + 32) and the
+    // field's border (2 x 1.5), wider than its share of 1.5fr
+    let month = w("sept") + 44.0 + 3.0;
+    let share = (320.0 - 12.0) / 3.7 * 1.5;
+    assert!(month > share, "{month} {share}");
+    assert!((w("fm") - month).abs() < 0.02, "{} {month}", w("fm"));
+    let fr = (320.0 - 12.0 - month) / 2.2;
+    assert!((w("fd") - fr).abs() < 0.02 && (w("fy") - 1.2 * fr).abs() < 0.02, "{} {} {fr}", w("fd"), w("fy"));
+}
+
+/// A button with `display: contents` (the button widget) has no box of its
+/// own: its children are laid out as children of the box around it, and a
+/// click on them still clicks the button. Chromium: in a grid of two
+/// columns (300 px) the picture is the first item at 10, 10 (40 x 40), the
+/// next div the second item at 160; a rule's size and padding on the
+/// button do nothing. In a block the picture is in a line at the start.
+#[test]
+fn a_button_with_display_contents_has_no_box() {
+    let mut t = Test::open(
+        r#"<link rel="preset" href="html">
+<body style="margin: 0; padding: 10px">
+  <style>
+    button { width: 171px; height: 171px; padding: 10px }
+    .face { display: contents }
+    .grid { display: grid; grid-template-columns: 1fr 1fr; width: 300px }
+  </style>
+  <div class="grid">
+    <button id="b1" class="face" on-click="face"><svg id="av" viewBox="0 0 4 4" width="40" height="40"><rect width="4" height="4"/></svg></button>
+    <div id="after" style="height: 30px">x</div>
+  </div>
+  <div id="blk"><button id="b2" class="face"><svg id="av2" viewBox="0 0 4 4" width="40" height="40"><rect width="4" height="4"/></svg></button></div>
+</body>"#,
+    );
+    let r = |t: &Test, id: &str| {
+        let r = t.rect_of(t.by_id(id));
+        (r.x, r.y, r.width, r.height)
+    };
+    assert_eq!(r(&t, "av"), (10.0, 10.0, 40.0, 40.0));
+    assert_eq!(r(&t, "after").0, 160.0);
+    let (x, y, w, _) = r(&t, "av2");
+    assert_eq!((x, w), (10.0, 40.0));
+    assert!(y >= 50.0, "{y}");
+    // (the button is not 171 x 171: it has no box)
+    assert!(r(&t, "b1").2 < 171.0);
+    t.click(id("av")).expect("face");
+}
+
+/// A button with `display: contents` around a face (litty's profile):
+/// it draws nothing of its own (no skin, no box), its children are laid out
+/// in the flex row around it as on the web, and a click on the face clicks
+/// it. Chromium: the face (171 x 171) centered in the 380 px row; the
+/// button has no box. The page is drawn as the same page with a `div`
+/// with `display: contents` in its place.
+#[test]
+fn a_contents_button_draws_nothing_of_its_own() {
+    const PAGE: &str = r#"<link rel="preset" href="html">
+<body style="margin: 0; padding: 10px">
+  <style>
+    .row { display: flex; justify-content: center; width: 380px }
+    .face-btn { display: contents; cursor: pointer }
+    .face { position: relative; display: grid; place-items: center; border-radius: 999px; background: #444 }
+  </style>
+  <div class="row"><TAG id="b" class="face-btn" on-click="face"><span id="f" class="face" style="width: 171px; height: 171px"><div style="width: 84px; height: 84px; background: #c33"></div></span></TAG></div>
+</body>"#;
+    let mut t = Test::open(&PAGE.replace("TAG", "button"));
+    let mut d = Test::open(&PAGE.replace("TAG", "div"));
+    let f = t.rect_of(t.by_id("f"));
+    assert_eq!((f.x, f.y, f.width, f.height), (114.5, 10.0, 171.0, 171.0));
+    let (a, b) = (t.ui.render(420, 200, 1.0), d.ui.render(420, 200, 1.0));
+    let mut differ = 0;
+    for y in 0..a.height() {
+        for x in 0..a.width() {
+            differ += (a.pixel(x, y) != b.pixel(x, y)) as usize;
+        }
+    }
+    assert_eq!(differ, 0, "the button draws nothing of its own");
+    t.click(id("f")).expect("face");
 }
