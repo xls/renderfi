@@ -1,0 +1,13 @@
+<!DOCTYPE html>
+<link rel="preset" href="html">
+<!-- An img with width="240" height="240" whose CSS width is 40% and height
+     auto, before its picture loads. CSS maps the attributes to
+     aspect-ratio: auto 240 / 240, so the box is square at once. Chromium:
+     .a (no src) and .b (a src that does not load) are 145.6 x 145.6 in a
+     364 px box. -->
+<html><body style="margin: 0">
+<div style="width: 364px">
+<img id="a" alt="" width="240" height="240" loading="lazy" style="display: block; width: 40%; height: auto">
+<img id="b" alt="" width="240" height="240" src="nothing-here.webp" style="display: block; width: 40%; height: auto">
+</div>
+</body></html>

@@ -1,0 +1,11 @@
+<!DOCTYPE html>
+<link rel="preset" href="html">
+<!-- Spans inside a display: contents box inside a paragraph. The contents
+     box has no box of its own, so its spans are in the paragraph's line of
+     text: they flow on one line and break inside their words, as the spans
+     of .p1 do. Chromium: the spans of .p2 are placed as those of .p1 (two
+     lines in a 300 px paragraph). -->
+<html><body style="margin: 0; font: 16px sans-serif; width: 300px">
+<p id="p1"><span id="a1">Jack ended things. If you missed it, </span><span id="b1">we covered the plan for Jack</span><span id="c1"> after episode 15.</span></p>
+<p id="p2"><span style="display: contents"><span id="a2">Jack ended things. If you missed it, </span><span id="b2">we covered the plan for Jack</span><span id="c2"> after episode 15.</span></span></p>
+</body></html>

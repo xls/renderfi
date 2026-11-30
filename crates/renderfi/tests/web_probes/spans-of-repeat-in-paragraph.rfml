@@ -1,0 +1,11 @@
+<!DOCTYPE html>
+<link rel="preset" href="html">
+<!-- Spans made by a <repeat> inside a paragraph (the list `runs` has the
+     three texts of .p1). A bare <repeat> has no box, like display:
+     contents, so its spans flow in the paragraph's lines. Chromium (the
+     same spans written out): the spans of .p2 are placed as those of .p1,
+     two lines in a 300 px paragraph. -->
+<html><body style="margin: 0; font: 16px sans-serif; width: 300px">
+<p id="p1"><span id="a1">Jack ended things. If you missed it, </span><span id="b1">we covered the plan for Jack</span><span id="c1"> after episode 15.</span></p>
+<p id="p2"><repeat each={runs}><span class="r">{item.text}</span></repeat></p>
+</body></html>

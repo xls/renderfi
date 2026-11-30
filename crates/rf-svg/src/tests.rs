@@ -1066,12 +1066,12 @@ fn element_boxes_are_in_picture_coordinates() {
     assert_eq!((b(0), b(1), b(2), b(7)), (None, None, None, None));
     // the pupil: center 15,10 radius 2 in user space, times 2
     assert_eq!(b(4), Some([26.0, 16.0, 8.0, 8.0]));
-    // the rect with its stroke: 9..15 x 4..10, times 2
-    assert_eq!(b(5), Some([18.0, 8.0, 12.0, 12.0]));
+    // the rect without its stroke: 10..14 x 5..9, times 2
+    assert_eq!(b(5), Some([20.0, 10.0, 8.0, 8.0]));
     // a path with one point: an empty box at the point
     assert_eq!(b(6), Some([20.0, 10.0, 0.0, 0.0]));
     // the group: around its children
-    assert_eq!(b(3), Some([18.0, 8.0, 16.0, 16.0]));
+    assert_eq!(b(3), Some([20.0, 10.0, 14.0, 14.0]));
     assert_eq!(boxes.len(), 8);
 }
 

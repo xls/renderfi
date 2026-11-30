@@ -1,0 +1,278 @@
+//! Web probes: small pages that ports of web apps found to differ from
+//! Chromium, kept as a regression suite. Each probe is a file in
+//! `tests/web_probes/` (HTML preset) and one entry in `PROBES`: the window
+//! size and the boxes Chromium gives. A number from Chromium is used when
+//! it does not depend on the font; otherwise a check says the relation
+//! Chromium shows ("as wide as the other span", "the same x").
+//!
+//! A check is one line of text:
+//!
+//! - `#a w = 187`: a value of the node the selector finds (exactly one
+//!   node) is a number, within 0.05 px.
+//! - `#a x = #b right`, `#a w = #b w + 10`: the left side is one value,
+//!   the right side a number, or a value of a node with `+`, `-` or `*`
+//!   and a number.
+//! - `<`, `>` in place of `=`: smaller or larger.
+//! - `#a rect = 0 0 187 20`: the layout box (x y w h).
+//! - `#a screen = 8 8 184 184`: the box of the tree dump, where it is on
+//!   screen (scrolled, transformed, stuck).
+//! - `top 20 30 = #pic`: the topmost node at that point of the window is
+//!   the node or a node inside it (the paint order).
+//!
+//! Values: `x y w h right bottom mid` (the layout box; `mid` is the
+//! middle in x), `sx sy sw sh` (the box of the dump), `lines` (lines of
+//! text), `twide` (the width of its widest line), `color` (the text color, 0xRRGGBB).
+//!
+//! A probe whose gap is still open in renderfi is marked `.open("...")`:
+//! its failures are printed, not fatal. When it passes, the test says so:
+//! remove the mark then. `RF_PROBE=<file>` runs one probe and prints its
+//! tree dump.
+
+use renderfi::{NodeId, Row, Ui};
+
+/// One probe: a file of `tests/web_probes`, the window and the checks.
+struct Probe {
+    file: &'static str,
+    size: (f32, f32),
+    checks: &'static [&'static str],
+    setup: Option<fn(&mut Ui)>,
+    open: Option<&'static str>,
+}
+
+const fn probe(file: &'static str, w: f32, h: f32, checks: &'static [&'static str]) -> Probe {
+    Probe { file, size: (w, h), checks, setup: None, open: None }
+}
+
+impl Probe {
+    /// Data the page needs, set before the first update.
+    const fn with(mut self, setup: fn(&mut Ui)) -> Self {
+        self.setup = Some(setup);
+        self
+    }
+
+    /// The gap is still open in renderfi: the failures are not fatal.
+    const fn open(mut self, why: &'static str) -> Self {
+        self.open = Some(why);
+        self
+    }
+}
+
+/// The three runs of text of the paragraph probes, as a list.
+fn runs(ui: &mut Ui) {
+    let texts = ["Jack ended things. If you missed it, ", "we covered the plan for Jack", " after episode 15."];
+    ui.set_list("runs", texts.iter().enumerate().map(|(i, t)| Row::new(i.to_string()).with("text", *t)).collect());
+}
+
+const PROBES: &[Probe] = &[
+    // a flex: 1 item keeps its min-content width (Chromium 186, 190 + 190)
+    probe("flex1-min-content-floor.rfml", 412.0, 300.0, &["#a x = 0", "#a w = 186", "#b x = 190", "#b w = 190"]),
+    // a leading space of a text that is its own flex item collapses
+    probe("flex-text-item-leading-space.rfml", 412.0, 300.0, &["#a w = #b w"]).open("gap 77"),
+    // width and height attributes give an img its ratio before it loads
+    probe("img-size-attributes-ratio.rfml", 412.0, 400.0, &["#a rect = 0 0 145.6 145.6", "#b rect = 0 145.6 145.6 145.6"]),
+    // a z-index: -1 child of an isolated box paints over its background, also in a button
+    probe("negative-z-in-button.rfml", 300.0, 300.0, &["top 80 60 = #pic1", "top 80 160 = #pic2"]),
+    // pre-line text sized to fit is as wide as its widest line
+    probe("pre-line-fit-content.rfml", 412.0, 300.0, &["#h w = #h twide", "#h w < 390", "#h lines = 2", "#h mid = 206"]).open("gap 74"),
+    // spans in a display: contents box flow in the paragraph's lines
+    probe("spans-in-contents-box-flow.rfml", 300.0, 400.0, &["#p2 h = #p1 h", "#a2 x = #a1 x", "#b2 x = #b1 x", "#b2 w = #b1 w", "#c2 x = #c1 x", "#c2 w = #c1 w", "#p2 lines = #p1 lines"]),
+    // spans of a bare <repeat> flow in the paragraph's lines
+    probe("spans-of-repeat-in-paragraph.rfml", 300.0, 400.0, &["#p2 h = #p1 h", "#p2>.r:nth-child(1) x = #a1 x", "#p2>.r:nth-child(2) x = #b1 x", "#p2>.r:nth-child(2) w = #b1 w", "#p2>.r:nth-child(3) x = #c1 x"])
+        .with(runs)
+        .open("gap 78"),
+    // the box of an svg shape is its fill geometry (Chromium [8 8 184x184], [8 208 184x184])
+    probe("svg-shape-box.rfml", 412.0, 500.0, &[".c1 screen = 8 8 184 184", ".c2 screen = 8 208 184 184"]),
+    // transforms with calc() and var() move each box 100 px
+    probe("transform-calc-var.rfml", 412.0, 500.0, &["#a sx = 110", "#b sx = 110", "#c sx = 110", "#d sx = 110", "#e sx = 110", "#f sx = 110", "#g sx = 110", "#h sx = 110", "#i sx = 110", "#j sx = 110"]),
+    // words in a flex box that is a span lay out (gap 55)
+    probe(
+        "words-in-flex-span.rfml",
+        412.0,
+        700.0,
+        &[
+            "#a w = #a0 w + 36",
+            "#c x = 16",
+            "#c w = 280",
+            "#c1 x = 16",
+            "#c1 w > 40",
+            "#c2 right = 296",
+            "#c2 w > 80",
+            "#d1 h > 10",
+            "#d2 y = #d1 bottom",
+            "#d2 w > 60",
+            "#bs-name w = #bd-name w",
+            "#bs-name h = #bd-name h",
+            "#bs-name h > 100",
+            "#bs-tag w = #bd-tag w",
+            "#bs-tag h = #bd-tag h",
+            "#bs-tag h > 40",
+        ],
+    ),
+    // custom properties and colors from :where() rules
+    probe("custom-property-in-where.rfml", 412.0, 200.0, &["#a color = #white color", "#b color = #white color", "#c color = #white color", "#d color = #white color", "#e color = #white color", "#red color < #white color"]),
+];
+
+/// The page of a probe, laid out, its pictures loaded.
+fn load(p: &Probe) -> Ui {
+    let path = format!("{}/tests/web_probes/{}", env!("CARGO_MANIFEST_DIR"), p.file);
+    let src = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{path}: {e}"));
+    let mut ui = Ui::with_threads(1);
+    // the form controls of HTML are widgets, as in an app
+    rf_widgets::install(&mut ui, &rf_widgets::WidgetsInfo::default()).unwrap();
+    if let Some(setup) = p.setup {
+        setup(&mut ui);
+    }
+    let root = ui.load_markup(&src).unwrap_or_else(|e| panic!("{}: {e:?}", p.file));
+    ui.set_root(root).unwrap();
+    let (w, h) = p.size;
+    ui.set_time(0.0);
+    ui.update(w, h);
+    // pictures decode on worker threads: frames until all are in (5 s at most)
+    for _ in 0..5000 {
+        if ui.assets_pending() == 0 {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(1));
+        ui.update(w, h);
+    }
+    ui.update(w, h);
+    ui
+}
+
+fn node(ui: &Ui, sel: &str) -> Result<NodeId, String> {
+    let found = ui.select(sel).map_err(|e| format!("{sel}: {e:?}"))?;
+    match found[..] {
+        [n] => Ok(n),
+        _ => Err(format!("{sel} finds {} nodes, not one", found.len())),
+    }
+}
+
+/// The box `dump_tree` gives the node of `sel`: found by its id. A shape
+/// inside an inline svg is no node: it is found in the dump by `sel`
+/// itself (its class, `.ring`).
+fn dumped(ui: &Ui, sel: &str) -> Result<[f32; 4], String> {
+    let id = node(ui, sel).ok().and_then(|n| ui.get(n, "id").ok()).and_then(|v| v.as_str().map(str::to_string)).filter(|s| !s.is_empty());
+    let key = id.map_or(sel.to_string(), |id| format!("#{id}"));
+    let dump = ui.dump_tree();
+    let line = dump.lines().find(|l| l.split_whitespace().any(|w| w == key)).ok_or_else(|| format!("{sel}: no line with {key} in the dump"))?;
+    let inner = &line[line.find('[').ok_or("no box")? + 1..line.find(']').ok_or("no box")?];
+    let v: Vec<f32> = inner.split([' ', 'x']).filter_map(|v| v.parse().ok()).collect();
+    match v[..] {
+        [x, y, w, h] => Ok([x, y, w, h]),
+        _ => Err(format!("{sel}: no box in {line:?}")),
+    }
+}
+
+fn value(ui: &Ui, sel: &str, prop: &str) -> Result<f32, String> {
+    if let Some(i) = ["sx", "sy", "sw", "sh"].iter().position(|p| *p == prop) {
+        return Ok(dumped(ui, sel)?[i]);
+    }
+    let n = node(ui, sel)?;
+    let l = ui.layout(n).ok_or_else(|| format!("{sel} has no layout"))?;
+    let r = l.rect;
+    let lines = l.text.as_ref().map(|t| &t.lines);
+    Ok(match prop {
+        "x" => r.x,
+        "y" => r.y,
+        "w" => r.width,
+        "h" => r.height,
+        "right" => r.x + r.width,
+        "bottom" => r.y + r.height,
+        "mid" => r.x + r.width / 2.0,
+        "lines" => lines.map_or(0, |l| l.len()) as f32,
+        "twide" => lines.ok_or_else(|| format!("{sel} has no text"))?.iter().map(|l| l.width).fold(0.0, f32::max),
+        // 0xRRGGBB, exact in an f32 (the alpha is left out)
+        "color" => (l.style.text.color & 0xff_ffff) as f32,
+        _ => return Err(format!("unknown value {prop:?}")),
+    })
+}
+
+/// The right side: a number, or `<sel> <prop> [+|-|* <number>]`.
+fn rhs(ui: &Ui, words: &[&str]) -> Result<f32, String> {
+    match words {
+        [n] => n.parse().map_err(|_| format!("not a number: {n}")),
+        [sel, prop] => value(ui, sel, prop),
+        [sel, prop, op, n] => {
+            let (v, n) = (value(ui, sel, prop)?, n.parse::<f32>().map_err(|_| format!("not a number: {n}"))?);
+            match *op {
+                "+" => Ok(v + n),
+                "-" => Ok(v - n),
+                "*" => Ok(v * n),
+                _ => Err(format!("unknown operator {op}")),
+            }
+        }
+        _ => Err("cannot read the right side".into()),
+    }
+}
+
+const TOLERANCE: f32 = 0.05;
+
+/// Runs one check: `Err` says what Chromium gives and what renderfi gives.
+fn check(ui: &Ui, line: &str) -> Result<(), String> {
+    let words: Vec<&str> = line.split_whitespace().collect();
+    let near = |a: f32, b: f32| (a - b).abs() <= TOLERANCE;
+    match words[..] {
+        ["top", x, y, "=", sel] => {
+            let (x, y) = (x.parse::<f32>().unwrap(), y.parse::<f32>().unwrap());
+            let want = node(ui, sel)?;
+            let mut at = ui.node_at(x, y);
+            let got = at;
+            while let Some(n) = at {
+                if n == want {
+                    return Ok(());
+                }
+                at = ui.context().node(n).and_then(|n| n.parent);
+            }
+            let got = got.map_or("nothing".to_string(), |n| format!("{n:?} ({:?})", ui.get(n, "class").ok()));
+            Err(format!("the topmost node at {x}, {y} is {got}"))
+        }
+        [sel, kind @ ("rect" | "screen"), "=", ..] => {
+            let want: Vec<f32> = words[3..].iter().map(|v| v.parse().unwrap()).collect();
+            let got = if kind == "rect" {
+                let r = ui.layout(node(ui, sel)?).ok_or("no layout")?.rect;
+                [r.x, r.y, r.width, r.height]
+            } else {
+                dumped(ui, sel)?
+            };
+            if want.len() == 4 && got.iter().zip(&want).all(|(a, b)| near(*a, *b)) {
+                Ok(())
+            } else {
+                Err(format!("got {got:?}"))
+            }
+        }
+        [sel, prop, op @ ("=" | "<" | ">"), ..] => {
+            let (a, b) = (value(ui, sel, prop)?, rhs(ui, &words[3..])?);
+            let ok = match op {
+                "=" => near(a, b),
+                "<" => a < b,
+                _ => a > b,
+            };
+            match (ok, prop) {
+                (true, _) => Ok(()),
+                (false, "color") => Err(format!("got #{:06x}, want #{:06x}", a as u32, b as u32)),
+                (false, _) => Err(format!("got {a}, want {op} {b}")),
+            }
+        }
+        _ => Err("cannot read the check".into()),
+    }
+}
+
+#[test]
+fn web_probes_match_chromium() {
+    let only = std::env::var("RF_PROBE").ok();
+    let mut failed = Vec::new();
+    for p in PROBES.iter().filter(|p| only.as_deref().is_none_or(|o| p.file.contains(o))) {
+        let ui = load(p);
+        if only.is_some() {
+            println!("{}:\n{}", p.file, ui.dump_tree());
+        }
+        let errors: Vec<String> = p.checks.iter().filter_map(|c| check(&ui, c).err().map(|e| format!("  {c}: {e}"))).collect();
+        match (p.open, errors.is_empty()) {
+            (None, false) => failed.push(format!("{}:\n{}", p.file, errors.join("\n"))),
+            (Some(gap), false) => println!("open ({gap}): {}:\n{}", p.file, errors.join("\n")),
+            (Some(gap), true) => println!("{} passes now: remove its open mark ({gap})", p.file),
+            (None, true) => {}
+        }
+    }
+    assert!(failed.is_empty(), "web probes that differ from Chromium:\n{}", failed.join("\n"));
+}
