@@ -191,3 +191,21 @@ fn changes_of_lists_equal_a_new_build() {
         assert_eq!(ui.dump_tree(), fresh.dump_tree(), "on = {on}, {n} rows");
     }
 }
+
+/// The rows of a long repeat ask for their place among the children that
+/// selectors see. The list of those children is made once per parent, not
+/// once per row: the work to style n rows grows with n, not with n * n.
+#[test]
+fn a_long_repeat_is_walked_once() {
+    let walked = |n: usize| {
+        let before = crate::frame::seen_walked();
+        let mut ui = build(true, n);
+        // a restyle of every node, as a theme switch makes it
+        ui.frame.invalidate_style();
+        ui.update(400.0, 300.0);
+        crate::frame::seen_walked() - before
+    };
+    let (small, large) = (walked(100), walked(800));
+    assert!(large < small * 12, "8 times the rows walk about 8 times the children: {small} for 100 rows, {large} for 800");
+    assert!(large < 800 * 40, "a few walks per row at most: {large} children walked for 800 rows");
+}

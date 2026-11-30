@@ -3442,7 +3442,8 @@ impl<'a> El<'a> {
 
     /// Has `id` a `<show>` or a `<repeat>` among its children?
     pub(crate) fn has_structural_child(&self, id: NodeId) -> bool {
-        self.ctx.node(id).is_some_and(|n| n.children.iter().any(|&c| self.is_structural(c)))
+        // (the kept list of `with_seen` is one only when there is such a child)
+        self.with_seen(id, |seen, _| seen.is_some())
     }
 
     /// The children selectors see under `id`: the children of `<show>` and
@@ -3465,25 +3466,129 @@ impl<'a> El<'a> {
         Some(out)
     }
 
+    /// The place of this node among the children of `p`, its parent, and
+    /// their number, when selectors see the plain list of children:
+    /// without `::before` and `::after` nodes. `at`: see `place_in`.
+    fn plain_position(&self, p: &rf_core::Node, at: &mut usize) -> (usize, usize) {
+        let (mut i, mut n) = (place_in(&p.children, self.id, at).unwrap_or(0), p.children.len());
+        if self.env.generated != 0 {
+            // (a ::before node is the first child, an ::after node the last)
+            let before = p.children.first().is_some_and(|&c| self.is_generated(c)) as usize;
+            let after = (n > before && p.children.last().is_some_and(|&c| self.is_generated(c))) as usize;
+            (i, n) = (i.saturating_sub(before), n - before - after);
+            // (a generated node itself is nobody's first or last child)
+            if self.is_generated(self.id) {
+                i = 1 << 30;
+            }
+        }
+        (i, n)
+    }
+
+    /// Run `f` with the children selectors see under `p` (`seen_children`;
+    /// None: the plain list of children) and the place the last search
+    /// found. The lists of the last few parents are kept from call to
+    /// call: the children of a parent are styled one after the other,
+    /// with their subtrees between, and each asks for its place among
+    /// them. Without this a list of n rows walks its n rows once per row.
+    fn with_seen<R>(&self, p: NodeId, f: impl FnOnce(Option<&[NodeId]>, &mut usize) -> R) -> R {
+        // (a property of a `<show>` can change what selectors see: every
+        // version of the tree is in the key)
+        let tree = (self.ctx.uid(), self.ctx.structure_version(), self.ctx.layout_version(), self.ctx.paint_version(), self.env.generated);
+        SEEN_KIDS.with_borrow_mut(|kept| {
+            if kept.tree != Some(tree) {
+                kept.parents.clear();
+                kept.tree = Some(tree);
+            }
+            kept.clock += 1;
+            let i = match kept.parents.iter().position(|e| e.parent == p) {
+                Some(i) => i,
+                None => {
+                    SEEN_WALKED.set(SEEN_WALKED.get() + self.ctx.node(p).map_or(0, |n| n.children.len() as u64));
+                    let entry = SeenParent { parent: p, seen: self.seen_children(p), at: 0, used: 0 };
+                    if kept.parents.len() < SEEN_PARENTS {
+                        kept.parents.push(entry);
+                        kept.parents.len() - 1
+                    } else {
+                        // in place of the one not asked for the longest
+                        let i = (0..SEEN_PARENTS).min_by_key(|&i| kept.parents[i].used).unwrap_or(0);
+                        kept.parents[i] = entry;
+                        i
+                    }
+                }
+            };
+            let e = &mut kept.parents[i];
+            e.used = kept.clock;
+            f(e.seen.as_deref(), &mut e.at)
+        })
+    }
+
     /// The node `step` places after (1) or before (-1) this one, among the
     /// children selectors see (`seen_children`).
     fn seen_sibling(&self, step: isize) -> Option<Self> {
         let p = self.seen_parent(self.id)?;
         let direct = self.node().parent == Some(p);
-        match self.seen_children(p) {
+        self.with_seen(p, |seen, at| match seen {
             None if direct => {
                 let kids = &self.ctx.node(p)?.children;
-                let i = kids.iter().position(|&c| c == self.id)?;
-                let at = i.checked_add_signed(step)?;
-                Some(El { id: *kids.get(at)?, ..*self }).filter(|e| !self.is_generated(e.id))
+                let i = place_in(kids, self.id, at)?;
+                let next = i.checked_add_signed(step)?;
+                Some(El { id: *kids.get(next)?, ..*self }).filter(|e| !self.is_generated(e.id))
             }
             None => None,
             Some(seen) => {
-                let i = seen.iter().position(|&c| c == self.id)?;
+                let i = place_in(seen, self.id, at)?;
                 Some(El { id: *seen.get(i.checked_add_signed(step)?)?, ..*self })
             }
-        }
+        })
     }
+}
+
+/// The children selectors see under one parent (`El::with_seen`).
+struct SeenParent {
+    parent: NodeId,
+    /// `El::seen_children` of the parent.
+    seen: Option<Vec<NodeId>>,
+    /// Where the last search found a child.
+    at: usize,
+    /// When it was last asked for (`SeenKids::clock`).
+    used: u64,
+}
+
+/// The parents `El::with_seen` keeps: as many as a walk down a deep tree
+/// has open at a time.
+const SEEN_PARENTS: usize = 32;
+
+/// What `El::with_seen` keeps.
+#[derive(Default)]
+struct SeenKids {
+    /// The context, its versions and the type number of `::before`: the
+    /// lists hold for these.
+    tree: Option<(u64, u64, u64, u64, u32)>,
+    parents: Vec<SeenParent>,
+    clock: u64,
+}
+
+thread_local! {
+    static SEEN_KIDS: RefCell<SeenKids> = RefCell::new(SeenKids::default());
+    /// The children `El::with_seen` walked to make its lists (for tests).
+    static SEEN_WALKED: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+/// The children `El::with_seen` walked on this thread to make its lists:
+/// the children of a parent once while they are styled in a row, not once
+/// per child.
+#[cfg(test)]
+pub(crate) fn seen_walked() -> u64 {
+    SEEN_WALKED.get()
+}
+
+/// The place of `id` in `list`. It is looked for next to `at` first, the
+/// place of the last search: siblings ask one after the other.
+fn place_in(list: &[NodeId], id: NodeId, at: &mut usize) -> Option<usize> {
+    let near = [*at + 1, *at, at.wrapping_sub(1)];
+    let i = near.into_iter().find(|&i| list.get(i) == Some(&id)).or_else(|| list.iter().position(|&c| c == id))?;
+    *at = i;
+    Some(i)
 }
 
 impl Element for El<'_> {
@@ -3524,29 +3629,14 @@ impl Element for El<'_> {
             return (1 << 30, 0);
         }
         // (under a `<show>` or with one among the siblings: the children selectors see)
-        if let Some(p) = self.seen_parent(self.id)
-            && let Some(seen) = self.seen_children(p).or_else(|| (self.node().parent != Some(p)).then(Vec::new))
-        {
-            let i = seen.iter().position(|&c| c == self.id).unwrap_or(if self.is_generated(self.id) { 1 << 30 } else { 0 });
-            return (i, seen.len().max(1));
-        }
-        match self.node().parent.and_then(|p| self.ctx.node(p)) {
-            Some(p) => {
-                let (mut i, mut n) = (p.children.iter().position(|&c| c == self.id).unwrap_or(0), p.children.len());
-                if self.env.generated != 0 {
-                    // (a ::before node is the first child, an ::after node the last)
-                    let before = p.children.first().is_some_and(|&c| self.is_generated(c)) as usize;
-                    let after = (n > before && p.children.last().is_some_and(|&c| self.is_generated(c))) as usize;
-                    (i, n) = (i.saturating_sub(before), n - before - after);
-                    // (a generated node itself is nobody's first or last child)
-                    if self.is_generated(self.id) {
-                        i = 1 << 30;
-                    }
-                }
-                (i, n)
-            }
-            None => (0, 1),
-        }
+        let Some(parent) = self.node().parent.and_then(|p| self.ctx.node(p)) else { return (0, 1) };
+        // (a child of a `<repeat>` that is the root: it counts among the repeat's children)
+        let Some(p) = self.seen_parent(self.id) else { return self.plain_position(parent, &mut 0) };
+        self.with_seen(p, |seen, at| match seen {
+            Some(seen) => (place_in(seen, self.id, at).unwrap_or(if self.is_generated(self.id) { 1 << 30 } else { 0 }), seen.len().max(1)),
+            None if parent.id != p => (if self.is_generated(self.id) { 1 << 30 } else { 0 }, 1),
+            None => self.plain_position(parent, at),
+        })
     }
     fn prev_sibling(&self) -> Option<Self> {
         self.seen_sibling(-1)
