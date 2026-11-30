@@ -483,8 +483,8 @@ impl Val {
             Val::Pair([a, b]) => format!("{}px {}px", n(*a), n(*b)),
             Val::Radius(r) => {
                 let len = |l: &rf_core::effects::Len| match (l.px, l.percent) {
-                    (px, p) if p == 0.0 => format!("{}px", n(px)),
-                    (px, p) if px == 0.0 => format!("{}%", n(p)),
+                    (px, 0.0) => format!("{}px", n(px)),
+                    (0.0, p) => format!("{}%", n(p)),
                     (px, p) => format!("calc({}% + {}px)", n(p), n(px)),
                 };
                 format!("{} {}", len(&r[0]), len(&r[1]))

@@ -728,6 +728,9 @@ fn round_shapes_in_layers_have_soft_edges() {
     }
 }
 
+/// A kind of layer: its name and how it is set.
+type Kind = (&'static str, fn(&mut Layer));
+
 /// A rounded clip (a parent with `border-radius` and `overflow: hidden`)
 /// cuts what a layer inside it draws, as it cuts other shapes: a faded
 /// group, a filter, a blend mode, a mask (`clip-path`), a kept layer, a
@@ -739,7 +742,7 @@ fn a_rounded_clip_cuts_the_layers_inside_it() {
     let Some(mut gpu) = renderer() else { return };
     let (fonts, _) = fonts();
     let page = 0xFF20_2428;
-    let kinds: [(&str, fn(&mut Layer)); 8] = [
+    let kinds: [Kind; 8] = [
         ("opacity", |l| l.opacity = 0.7),
         ("filter", |l| l.filter = Some(filter([FilterOp::Color(ColorMatrix::invert(1.0))]))),
         ("blur", |l| l.filter = Some(filter([FilterOp::Blur(2.0)]))),
