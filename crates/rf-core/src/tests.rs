@@ -632,6 +632,35 @@ fn filter_lists_parse_and_blend() {
 }
 
 #[test]
+fn radial_gradients_take_a_size_and_a_place() {
+    use crate::effects::{Len, MaskImage, RadialSize};
+    let pct = |p: f32| Len { px: 0.0, percent: p };
+    let radial = |css: &str| match MaskImage::parse(css).unwrap() {
+        Some(MaskImage::Radial { circle, size, x, y, .. }) => (circle, size, x, y),
+        other => panic!("{css}: {other:?}"),
+    };
+    // a length is a circle, two are an ellipse; the size and the shape come in any order
+    assert_eq!(radial("radial-gradient(600px circle at 50% 0%, red, blue)"), (true, RadialSize::Length(Len::px(600.0), Len::px(600.0)), pct(50.0), pct(0.0)));
+    assert_eq!(radial("radial-gradient(circle 7px at 60% 62%, red, blue)").1, RadialSize::Length(Len::px(7.0), Len::px(7.0)));
+    assert_eq!(radial("radial-gradient(ellipse 30% 9% at 30% 60%, red, blue)"), (false, RadialSize::Length(pct(30.0), pct(9.0)), pct(30.0), pct(60.0)));
+    assert_eq!(radial("radial-gradient(40px 20px, red, blue)"), (false, RadialSize::Length(Len::px(40.0), Len::px(20.0)), Len::HALF, Len::HALF));
+    assert_eq!(radial("radial-gradient(closest-side, red, blue)").1, RadialSize::ClosestSide);
+    assert_eq!(radial("radial-gradient(circle farthest-side at left, red, blue)"), (true, RadialSize::FarthestSide, pct(0.0), Len::HALF));
+    // one word for the place, and keywords in either order
+    assert_eq!(radial("radial-gradient(ellipse at top, red, blue)"), (false, RadialSize::FarthestCorner, Len::HALF, pct(0.0)));
+    assert_eq!(radial("radial-gradient(at bottom right, red, blue)").2, pct(100.0));
+    // the radii of each size, for a centre at (20, 10) in a box of 100 x 50
+    let radii = |size: RadialSize, circle: bool| size.radii(circle, 20.0, 10.0, 100.0, 50.0);
+    assert_eq!(radii(RadialSize::ClosestSide, false), (20.0, 10.0));
+    assert_eq!(radii(RadialSize::ClosestSide, true), (10.0, 10.0));
+    assert_eq!(radii(RadialSize::FarthestSide, false), (80.0, 40.0));
+    assert_eq!(radii(RadialSize::FarthestSide, true), (80.0, 80.0));
+    assert_eq!(radii(RadialSize::ClosestCorner, true).0, 20.0f32.hypot(10.0));
+    assert_eq!(radii(RadialSize::FarthestCorner, true).0, 80.0f32.hypot(40.0));
+    assert_eq!(radii(RadialSize::Length(pct(10.0), pct(10.0)), false), (10.0, 5.0));
+}
+
+#[test]
 fn masks_and_clip_paths_parse() {
     use crate::effects::{ClipPath, ClipShape, Len, MaskImage, Stop};
     let pct = |p: f32| Len { px: 0.0, percent: p };
@@ -644,12 +673,12 @@ fn masks_and_clip_paths_parse() {
     assert!(matches!(MaskImage::parse("linear-gradient(rgba(0, 0, 0, 1), rgba(0,0,0,0))").unwrap(), Some(MaskImage::Linear { angle, .. }) if angle == 180.0));
     assert_eq!(
         MaskImage::parse("radial-gradient(circle at 25% 10px, black, transparent)").unwrap(),
-        Some(MaskImage::Radial { circle: true, x: pct(25.0), y: Len::px(10.0), stops: vec![Stop { color: 0xFF00_0000, at: None }, Stop { color: 0, at: None }], repeating: false, space: Default::default() })
+        Some(MaskImage::Radial { circle: true, size: crate::effects::RadialSize::FarthestCorner, x: pct(25.0), y: Len::px(10.0), stops: vec![Stop { color: 0xFF00_0000, at: None }, Stop { color: 0, at: None }], repeating: false, space: Default::default() })
     );
     assert!(matches!(MaskImage::parse("radial-gradient(black, transparent)").unwrap(), Some(MaskImage::Radial { circle: false, .. })));
     assert_eq!(MaskImage::parse("url(\"fade.png\")").unwrap(), Some(MaskImage::Url("fade.png".into())));
     assert!(matches!(MaskImage::parse("conic-gradient(from 90deg at 10% 20%, red 0 25%, blue 90deg)").unwrap(), Some(MaskImage::Conic { from, .. }) if from == 90.0));
-    for bad in ["linear-gradient(red)", "linear-gradient(to nowhere, red, blue)", "conic-gradient(red)", "url()", "radial-gradient(circle at 1px, red, blue)"] {
+    for bad in ["linear-gradient(red)", "linear-gradient(to nowhere, red, blue)", "conic-gradient(red)", "url()", "radial-gradient(circle 10% at 0 0, red, blue)", "radial-gradient(circle 1px 2px, red, blue)", "radial-gradient(at 1px 2px 3px, red, blue)"] {
         assert!(MaskImage::parse(bad).is_err(), "{bad}");
     }
     // stops without a place are spread evenly; a place never goes back

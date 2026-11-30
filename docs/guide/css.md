@@ -1296,7 +1296,7 @@ Shadows animate: shadow by shadow, and a list that is shorter counts as filled u
 `background-image` puts one or more pictures over `background-color`. Layers are separated by commas. The first layer is on top.
 
 - `linear-gradient([angle | to side,] color [place], color [place], ...)`. The angle is in `deg`, `turn` or `rad`: `0deg` points up, `90deg` to the right. `to right`, `to bottom left` and so on also work. Without a direction the gradient runs from top to bottom.
-- `radial-gradient([circle | ellipse] [at x y,] color [place], ...)`. It runs from the center to the farthest corner.
+- `radial-gradient([circle | ellipse] [size] [at x y,] color [place], ...)`. It runs from the center to the edge that the size names. The size is `farthest-corner` (the default), `closest-side`, `farthest-side`, `closest-corner`, one length for a circle (`600px circle`, `circle 40px`), or two lengths or percentages for an ellipse (`ellipse 30% 10%`: the percentages are of the width and of the height). The shape and the size come in any order. The place after `at` is one or two words, as in `background-position`: `at top`, `at 30% 70%`, `at right bottom`.
 - `repeating-linear-gradient(...)` and `repeating-radial-gradient(...)`. The stops start again after the last one. Use it for stripes and rings.
 - `conic-gradient([from angle] [at x y,] color [place], ...)`: round the centre, clockwise from the top (or from `from`). Places are angles (`90deg`) or percentages of the turn. `repeating-conic-gradient(...)` starts the stops again. It is drawn as a picture (at twice the box's size, at most 1024 pixels a side), made once while the box keeps its size.
 - `url(name)`. The same names as the `src` of an `image`: a name the app registered, or an asset file.
@@ -2014,7 +2014,7 @@ The filtered picture is kept. It is made again only when the filter, the node's 
 **`mask-image`** hides parts of a node. By default a gradient fills the node's border box and a picture has its own size, repeated. Where the picture is transparent the node is hidden, where it is opaque the node shows. Only the alpha of the colours counts. `mask-size`, `mask-position` and `mask-repeat` place it like the `background-` properties do; `mask-size` and `mask-position` animate.
 
 - `linear-gradient([angle | to side,] color [place], color [place], ...)`. Without a direction the line runs from top to bottom. `to right`, `to bottom left` and angles such as `45deg` work as in CSS.
-- `radial-gradient([circle | ellipse] [at x y,] color [place], ...)`. The gradient runs from the centre to the farthest corner.
+- `radial-gradient([circle | ellipse] [size] [at x y,] color [place], ...)`. The gradient runs from the centre to the edge that the size names (default: the farthest corner), as for [backgrounds](#backgrounds).
 - `conic-gradient(...)`, and the `repeating-` forms of all three.
 - `url(name)`. An image of the app, by the name an `image` node uses as `src`.
 
