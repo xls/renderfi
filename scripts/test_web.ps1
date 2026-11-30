@@ -26,8 +26,10 @@
 #    are compared with the native picture of the same frames, and so are
 #    the effects gallery's (web-effects): blur, backdrop-filter, blend
 #    modes, masks, group opacity, 3D (web\tests\effects.mjs). And the 3D
-#    views of examples\web_3d (web-3d): the built-in 3D pipeline with
-#    every draw style, textures and materials (web\tests\scene3d.mjs).
+#    test views of examples\web_3d (web-3d-views): the built-in 3D
+#    pipeline with every draw style, textures and materials
+#    (web\tests\scene3d.mjs). The 3D demo of the site (web-3d, a product
+#    viewer) runs the smoke test; its first picture must show the shape.
 #    The modeler (apps\modeler) runs the smoke test; its first picture
 #    must show the default scene in its four 3D views.
 #    Pictures to look at are in out\web\test\.
@@ -49,7 +51,7 @@ $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent $PSScriptRoot
 $apps = @(Get-ArgList $args)
 if ($apps.Count -eq 0) {
-    $apps = @("web-events", "web-hello", "web-hello-slim", "web-effects", "web-3d", "showcase", "showcase-access", "game-hud", "modeler")
+    $apps = @("web-events", "web-hello", "web-hello-slim", "web-effects", "web-3d", "web-3d-views", "showcase", "showcase-access", "game-hud", "modeler")
 }
 
 # (the native build must not see the web toolchain's RUSTC and PATH)
@@ -115,6 +117,9 @@ try {
             "web-events" {
                 $package = "web-hello"
             }
+            "web-3d-views" {
+                $package = "web-3d"
+            }
             "showcase-access" {
                 $slim = @("--features", "rf-app/accessibility")
                 $package = "showcase"
@@ -147,10 +152,14 @@ try {
                 Write-Reference "web-effects" @() "$shots\$app"
                 Invoke-Js @("web/tests/effects.mjs", $wasm, "$shots\$app")
             }
-            "web-3d" {
+            "web-3d-views" {
                 New-Item -ItemType Directory -Force -Path "$shots\$app" | Out-Null
                 Write-Reference "web-3d" @() "$shots\$app"
                 Invoke-Js @("web/tests/scene3d.mjs", $wasm, "$shots\$app")
+            }
+            "web-3d" {
+                # the product viewer: the first picture shows the shape (its shades)
+                Invoke-Js @("web/tests/smoke.mjs", $wasm, "1280", "800", "--pixels", $shots, "--colors", "8000")
             }
             "showcase" {
                 Invoke-Js @("web/tests/smoke.mjs", $wasm, "1280", "820", "--pixels", $shots)

@@ -198,8 +198,8 @@ impl Viewport {
     /// its size in device pixels, and the scene. `None`: nothing changed.
     /// Also asks for a repaint of the overlays when the document changed.
     pub fn take_scene(&mut self, cx: &mut WidgetCx, scale: f32) -> Option<(String, u32, u32, Scene3d)> {
-        let s = cx.size();
-        let size = (((s.width * scale).round() as u32).max(1), ((s.height * scale).round() as u32).max(1));
+        // the size the frame shows the view at: the target is drawn 1:1
+        let size = cx.pixel_size(scale);
         let doc = self.doc.clone();
         let mut doc = doc.lock().unwrap_or_else(|e| e.into_inner());
         if doc.revision != self.painted {

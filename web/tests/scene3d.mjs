@@ -1,9 +1,9 @@
 // The WebGPU test of the built-in 3D pipeline: the 3D views of
-// examples/web_3d run as WebAssembly with no browser and draw with a real
+// examples/web_3d (the program web-3d-views) run as WebAssembly with no browser and draw with a real
 // WebGPU into a texture. Their pixels are compared with the picture
 // rf-vulkan made of the same views (examples/web_3d/examples/reference.rs).
 //
-//   deno run -A web/tests/scene3d.mjs out/web/web-3d/app.wasm DIR
+//   deno run -A web/tests/scene3d.mjs out/web/web-3d-views/app.wasm DIR
 //
 // DIR has the reference's picture (views.bgra) and its output
 // (reference.txt: the box of each view).
@@ -21,7 +21,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { instantiate } from "../renderfi.js";
 import { offscreenGpu, testHost } from "./host.mjs";
 
-// examples/web_3d/src/lib.rs: SIZE
+// examples/web_3d/src/pipeline.rs: SIZE
 const [WIDTH, HEIGHT] = [960, 480];
 // The id view has four ids and the black around them; the others have many colors.
 const fewest = (name) => (name === "ids" ? 5 : 9);

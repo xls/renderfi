@@ -2640,7 +2640,8 @@ A plugin adds widget types, providers and functions (guide:
   filled for all draws of a frame before the frame); and all textures of
   a pass have one size, so the multisampled and depth textures are made
   per view size and freed when no frame used them for three frames.
-  Deno's WebGPU draws `examples/web_3d` with the same bytes as rf-vulkan.
+  Deno's WebGPU draws the test views of `examples/web_3d` (`web-3d-views`)
+  with the same bytes as rf-vulkan.
 
   The frame code is shared too: `rf_render::gpu::GpuRenderer<D>` over a
   small `Device` trait. `GpuRenderer` holds the builder, the frame slots,
