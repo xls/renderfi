@@ -2294,7 +2294,7 @@ const PHYSICAL_BORDERS: [[Atom; 4]; 4] = [
 /// physical sides `sides` names (see [`TextStyle::logical_sides`]). Of two
 /// values for one side, the later one wins, as in the list.
 #[cold]
-fn physical_borders<'v>(set: Vec<(Atom, &'v Value)>, sides: [usize; 4]) -> Vec<(Atom, &'v Value)> {
+fn physical_borders(set: Vec<(Atom, &Value)>, sides: [usize; 4]) -> Vec<(Atom, &Value)> {
     // the corner of a block side and an inline side
     let corner = |b: usize, i: usize| match (b.min(i), b.max(i)) {
         (0, 3) => 0,

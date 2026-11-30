@@ -2940,6 +2940,9 @@ fn outside_all(name: &str) -> bool {
             | "described-by"
             | "scroll-drag"
     ) || name.starts_with("on-")
+        // (the logical sides and sizes: `all` resets the physical ones they
+        // would replace, and a reset logical value must not win over them)
+        || name.contains("inline-") || name.contains("block-") || name.starts_with("border-start-") || name.starts_with("border-end-")
         || name.starts_with("drag-")
         || name.starts_with("gesture-")
         || name.starts_with("intersect-")
