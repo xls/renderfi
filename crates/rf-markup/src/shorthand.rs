@@ -653,6 +653,9 @@ fn longhands(name: &str) -> Option<Vec<String>> {
         "container" => list(&["container-name", "container-type"]),
         "column-rule" => list(&["column-rule-width", "column-rule-style", "column-rule-color"]),
         "text-decoration" => list(&["text-decoration-line", "text-decoration-style", "text-decoration-color", "text-decoration-thickness"]),
+        "white-space" => list(&["white-space-collapse", "text-wrap-mode"]),
+        "text-wrap" => list(&["text-wrap-mode", "text-wrap-style"]),
+        "text-box" => list(&["text-box-trim", "text-box-edge"]),
         "position-try" => list(&["position-try-order", "position-try-fallbacks"]),
         _ => return None,
     })
@@ -1218,6 +1221,62 @@ fn split(name: &str, value: &str, names: &[String], out: &mut dyn FnMut(&str, St
             set(2, color.unwrap_or("currentcolor"));
             set(3, thick.unwrap_or("auto"));
         }
+        // the old keywords, or a way to collapse and a wrap mode in any order
+        "white-space" => {
+            let (collapse, mode) = match t.as_slice() {
+                ["normal"] => ("collapse", "wrap"),
+                ["nowrap"] => ("collapse", "nowrap"),
+                ["pre"] => ("preserve", "nowrap"),
+                ["pre-wrap"] => ("preserve", "wrap"),
+                ["pre-line"] => ("preserve-breaks", "wrap"),
+                ["break-spaces"] => ("break-spaces", "wrap"),
+                _ => {
+                    let (mut collapse, mut mode) = (None, None);
+                    for tok in &t {
+                        match *tok {
+                            "collapse" | "preserve" | "preserve-breaks" | "preserve-spaces" | "break-spaces" if collapse.is_none() => collapse = Some(*tok),
+                            "wrap" | "nowrap" if mode.is_none() => mode = Some(*tok),
+                            _ => return None,
+                        }
+                    }
+                    (collapse.unwrap_or("collapse"), mode.unwrap_or("wrap"))
+                }
+            };
+            set(0, collapse);
+            set(1, mode);
+        }
+        // a wrap mode and a wrap style, in any order
+        "text-wrap" => {
+            let (mut mode, mut style) = (None, None);
+            for tok in &t {
+                match *tok {
+                    "wrap" | "nowrap" if mode.is_none() => mode = Some(*tok),
+                    "auto" | "balance" | "pretty" | "stable" if style.is_none() => style = Some(*tok),
+                    _ => return None,
+                }
+            }
+            set(0, mode.unwrap_or("wrap"));
+            set(1, style.unwrap_or("auto"));
+        }
+        // `normal`, or what to trim and the edges, in any order (only the
+        // edges: both sides are trimmed)
+        "text-box" => {
+            if t.as_slice() == ["normal"] {
+                set(0, "none");
+                set(1, "auto");
+                return Some(());
+            }
+            let (mut trim, mut edge) = (None, Vec::new());
+            for tok in &t {
+                match *tok {
+                    "none" | "trim-start" | "trim-end" | "trim-both" if trim.is_none() && edge.is_empty() => trim = Some(*tok),
+                    "auto" | "text" | "cap" | "ex" | "ideographic" | "ideographic-ink" | "alphabetic" if edge.len() < 2 => edge.push(*tok),
+                    _ => return None,
+                }
+            }
+            set(0, trim.unwrap_or("trim-both"));
+            set(1, &if edge.is_empty() { "auto".to_string() } else { edge.join(" ") });
+        }
         // the marker type, its position and its picture, in any order
         "list-style" => {
             let (mut kind, mut position, mut image) = (None, None, None);
@@ -1454,6 +1513,20 @@ mod tests {
             ex("text-decoration", "red wavy underline line-through 2px"),
             "text-decoration-line: underline line-through; text-decoration-style: wavy; text-decoration-color: red; text-decoration-thickness: 2px"
         );
+        assert_eq!(ex("white-space", "pre"), "white-space-collapse: preserve; text-wrap-mode: nowrap");
+        assert_eq!(ex("white-space", "pre-line"), "white-space-collapse: preserve-breaks; text-wrap-mode: wrap");
+        assert_eq!(ex("white-space", "nowrap"), "white-space-collapse: collapse; text-wrap-mode: nowrap");
+        assert_eq!(ex("white-space", "preserve nowrap"), "white-space-collapse: preserve; text-wrap-mode: nowrap");
+        assert_eq!(ex("white-space", "wrap wrap"), "invalid");
+        assert_eq!(ex("text-wrap", "balance"), "text-wrap-mode: wrap; text-wrap-style: balance");
+        assert_eq!(ex("text-wrap", "nowrap"), "text-wrap-mode: nowrap; text-wrap-style: auto");
+        assert_eq!(ex("text-wrap", "pretty nowrap"), "text-wrap-mode: nowrap; text-wrap-style: pretty");
+        assert_eq!(ex("text-wrap", "tight"), "invalid");
+        assert_eq!(ex("text-box", "trim-both cap alphabetic"), "text-box-trim: trim-both; text-box-edge: cap alphabetic");
+        assert_eq!(ex("text-box", "normal"), "text-box-trim: none; text-box-edge: auto");
+        assert_eq!(ex("text-box", "ex"), "text-box-trim: trim-both; text-box-edge: ex");
+        assert_eq!(ex("text-box", "trim-start"), "text-box-trim: trim-start; text-box-edge: auto");
+        assert_eq!(ex("text-box", "cap trim-end"), "invalid");
         assert_eq!(ex("text-decoration", "none"), "text-decoration-line: none; text-decoration-style: solid; text-decoration-color: currentcolor; text-decoration-thickness: auto");
         assert_eq!(ex("text-decoration", "none underline"), "invalid");
         assert_eq!(ex("text-decoration-thickness", "from-font"), "text-decoration-thickness: auto");

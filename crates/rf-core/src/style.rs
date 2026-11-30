@@ -1644,6 +1644,99 @@ fn no_auto(d: L::Dimension) -> L::Dimension {
     if d == L::Dimension::Auto { L::Dimension::Px(0.0) } else { d }
 }
 
+/// Set the `text4` bits `mask` of the style's rare text values to `bits`
+/// (no rare values are made for zeros).
+fn set_text4(cs: &mut ComputedStyle, mask: u32, bits: u32) {
+    if bits != 0 || (cs.text.rare != 0 && cs.text.rare().text4 & mask != 0) {
+        cs.text.set_rare(|r| r.text4 = (r.text4 & !mask) | (bits & mask));
+    }
+}
+
+/// `text-wrap-style`: balance, pretty, or neither (auto, stable).
+fn set_wrap_style(cs: &mut ComputedStyle, balance: bool, pretty: bool) {
+    set_text4(cs, TextRare::PRETTY, if pretty { TextRare::PRETTY } else { 0 });
+    if balance || (cs.text.rare != 0 && cs.text.rare().flags & TextRare::BALANCE != 0) {
+        cs.text.set_rare(|r| r.flags = if balance { r.flags | TextRare::BALANCE } else { r.flags & !TextRare::BALANCE });
+    }
+}
+
+/// Read CSS `text-box-edge` as `TextRare::EDGE_*` bits: `auto`, or one
+/// or two of `text`, `cap`, `ex`, `ideographic`, `ideographic-ink` (above)
+/// and `text`, `alphabetic`, `ideographic`, `ideographic-ink` (below).
+/// One value is for both sides; `cap` and `ex` are alphabetic below.
+/// The ideographic edges are taken as `text`. `None`: not valid.
+pub fn text_box_edge(s: &str) -> Option<u32> {
+    let words: Vec<String> = s.split_ascii_whitespace().map(str::to_ascii_lowercase).collect();
+    let over = |w: &str| match w {
+        "text" | "ideographic" | "ideographic-ink" => Some(0),
+        "cap" => Some(1),
+        "ex" => Some(2),
+        _ => None,
+    };
+    let under = |w: &str| match w {
+        "text" | "ideographic" | "ideographic-ink" => Some(0),
+        "alphabetic" => Some(TextRare::EDGE_ALPHABETIC),
+        _ => None,
+    };
+    let (o, u) = match words.as_slice() {
+        [] => (0, 0),
+        [w] if w == "auto" => (0, 0),
+        [w] => {
+            let o = over(w)?;
+            (o, if o == 0 { 0 } else { TextRare::EDGE_ALPHABETIC })
+        }
+        [a, b] => (over(a)?, under(b)?),
+        _ => return None,
+    };
+    Some(o << TextRare::EDGE_OVER_SHIFT | u)
+}
+
+/// Read CSS `hyphenate-character`: `auto` (all `'\0'`) or a quoted text
+/// of one to four characters (`\2010` and the other CSS escapes work).
+/// `None`: not valid.
+pub fn hyphenate_character(s: &str) -> Option<[char; 4]> {
+    let s = s.trim();
+    let mut out = ['\0'; 4];
+    if s.is_empty() || s.eq_ignore_ascii_case("auto") {
+        return Some(out);
+    }
+    let q = s.chars().next().filter(|c| *c == '"' || *c == '\'')?;
+    let inner = s.strip_prefix(q)?.strip_suffix(q)?;
+    let chars: Vec<char> = css_unescape(inner).chars().collect();
+    if chars.is_empty() || chars.len() > 4 || chars.contains(&'\0') {
+        return None;
+    }
+    out[..chars.len()].copy_from_slice(&chars);
+    Some(out)
+}
+
+/// The text of a CSS string without its escapes: `\2010 ` is U+2010, `\"`
+/// is `"`.
+fn css_unescape(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut it = s.chars().peekable();
+    while let Some(c) = it.next() {
+        if c != '\\' {
+            out.push(c);
+            continue;
+        }
+        let mut hex = String::new();
+        while hex.len() < 6 && it.peek().is_some_and(char::is_ascii_hexdigit) {
+            hex.push(it.next().unwrap_or('0'));
+        }
+        if hex.is_empty() {
+            out.extend(it.next());
+            continue;
+        }
+        // (one white space after the digits belongs to the escape)
+        if it.peek().is_some_and(|c| c.is_ascii_whitespace()) {
+            it.next();
+        }
+        out.push(u32::from_str_radix(&hex, 16).ok().and_then(char::from_u32).unwrap_or('\u{FFFD}'));
+    }
+    out
+}
+
 fn atom(v: Value) -> crate::atom::Atom {
     match v {
         Value::Atom(x) => x,
@@ -1698,6 +1791,12 @@ pub struct TextRare {
     /// The `TextRare::OFFSET`, `OFFSET_PERCENT`, `THICKNESS_PERCENT`,
     /// `TAB` and `TAB_PX` bits.
     pub more: u8,
+    /// The values of CSS Text 4 and Fonts 4 few nodes set, packed: see
+    /// [`TextRare::PRETTY`] and the constants after it.
+    pub text4: u32,
+    /// `hyphenate-character`: the characters shown at the end of a line
+    /// that breaks inside a word; `'\0'` ends the text. All `'\0'`: `auto`.
+    pub hyphen: [char; 4],
 }
 
 impl TextRare {
@@ -1729,6 +1828,50 @@ impl TextRare {
     pub const TAB: u8 = 8;
     /// `tab_size` is px, not a number of spaces.
     pub const TAB_PX: u8 = 16;
+
+    // `text4`:
+    /// `text-wrap-style: pretty`.
+    pub const PRETTY: u32 = 1;
+    /// `text-align-last`, in the three bits from [`TextRare::ALIGN_LAST_SHIFT`]:
+    /// 0 auto, 1 start, 2 end, 3 left, 4 right, 5 center, 6 justify.
+    pub const ALIGN_LAST_SHIFT: u32 = 1;
+    pub const ALIGN_LAST: u32 = 7 << 1;
+    /// `hyphens: auto`.
+    pub const HYPHENS_AUTO: u32 = 1 << 4;
+    /// `line-break`, in the two bits from [`TextRare::LINE_BREAK_SHIFT`]:
+    /// 0 auto and normal, 1 loose, 2 strict, 3 anywhere.
+    pub const LINE_BREAK_SHIFT: u32 = 5;
+    pub const LINE_BREAK: u32 = 3 << 5;
+    /// `text-box-trim`: the space above the first line, below the last
+    /// line. Not inherited.
+    pub const TRIM_START: u32 = 1 << 7;
+    pub const TRIM_END: u32 = 1 << 8;
+    /// `text-box-edge` above, in the two bits from [`TextRare::EDGE_OVER_SHIFT`]:
+    /// 0 text, 1 cap, 2 ex. Not inherited.
+    pub const EDGE_OVER_SHIFT: u32 = 9;
+    pub const EDGE_OVER: u32 = 3 << 9;
+    /// `text-box-edge` below: alphabetic (else text). Not inherited.
+    pub const EDGE_ALPHABETIC: u32 = 1 << 11;
+    /// The `text4` bits that are not inherited.
+    pub const TEXT4_OWN: u32 = Self::TRIM_START | Self::TRIM_END | Self::EDGE_OVER | Self::EDGE_ALPHABETIC;
+    /// The node's language (`lang`) is not English: `hyphens: auto` does
+    /// not hyphenate (there are only English patterns).
+    pub const LANG_OTHER: u32 = 1 << 12;
+
+    /// `text-align-last` by its number (see [`TextRare::ALIGN_LAST_SHIFT`]).
+    pub fn align_last(&self) -> u8 {
+        ((self.text4 & Self::ALIGN_LAST) >> Self::ALIGN_LAST_SHIFT) as u8
+    }
+
+    /// `line-break` by its number (see [`TextRare::LINE_BREAK_SHIFT`]).
+    pub fn line_break(&self) -> u8 {
+        ((self.text4 & Self::LINE_BREAK) >> Self::LINE_BREAK_SHIFT) as u8
+    }
+
+    /// `hyphenate-character` as text; `None`: `auto`.
+    pub fn hyphen_text(&self) -> Option<String> {
+        (self.hyphen[0] != '\0').then(|| self.hyphen.iter().take_while(|c| **c != '\0').collect())
+    }
 
     /// `text-decoration-thickness` in px for text of `font_size`; `None`:
     /// `auto` (what the font says).
@@ -1856,6 +1999,8 @@ impl Interned for TextRare {
             r.scrollbar_thumb as u64 | (r.scrollbar_track as u64) << 32,
             r.underline_offset.to_bits() as u64 | (r.tab_size.to_bits() as u64) << 32,
             r.stretch.to_bits() as u64 | (r.caret_color as u64) << 32,
+            r.text4 as u64 | (r.hyphen[0] as u64) << 32,
+            r.hyphen[1] as u64 | (r.hyphen[2] as u64) << 21 | (r.hyphen[3] as u64) << 42,
         ])
     }
 }
@@ -2170,9 +2315,15 @@ pub fn compute_layered_split(ctx: &Context, node: NodeId, parent_text: &TextStyl
     cs.text.bidi = UnicodeBidi::Normal;
     cs.text.bits &= !(TextStyle::ELLIPSIS | TextStyle::BARE | TextStyle::FIELD_CONTENT | TextStyle::DECORATION_CLONE);
     cs.text.rise = 0.0;
-    // (line-clamp is not inherited)
-    if cs.text.rare != 0 && cs.text.rare().line_clamp != 0 {
-        cs.text.set_rare(|r| r.line_clamp = 0);
+    // (line-clamp and text-box are not inherited)
+    if cs.text.rare != 0 {
+        let r = cs.text.rare();
+        if r.line_clamp != 0 || r.text4 & TextRare::TEXT4_OWN != 0 {
+            cs.text.set_rare(|r| {
+                r.line_clamp = 0;
+                r.text4 &= !TextRare::TEXT4_OWN;
+            });
+        }
     }
     // A type that overrides an inherited property's default (like `b` for
     // font-weight) uses that default instead of the parent's value, the way a
@@ -2432,6 +2583,7 @@ impl StyleBase {
                 a::COLOR | a::FONT_SIZE | a::FONT_WEIGHT | a::FONT_STYLE | a::FONT_FAMILY | a::LINE_HEIGHT | a::LETTER_SPACING | a::TEXT_ALIGN | a::DIRECTION | a::WHITE_SPACE | a::FONT_SMOOTH | a::TEXT_RENDERING | a::VISIBILITY
                 | a::TEXT_DECORATION_LINE | a::TEXT_DECORATION_STYLE | a::TEXT_DECORATION_COLOR | a::TEXT_DECORATION_THICKNESS | a::TEXT_TRANSFORM | a::WORD_BREAK | a::OVERFLOW_WRAP | a::TEXT_INDENT | a::FONT_VARIANT_NUMERIC | a::FONT_VARIATION_SETTINGS | a::FONT_FEATURE_SETTINGS
                 | a::WORD_SPACING | a::LINE_CLAMP | a::HYPHENS | a::TEXT_WRAP | a::FONT_VARIANT_LIGATURES
+                | a::WHITE_SPACE_COLLAPSE | a::TEXT_WRAP_MODE | a::TEXT_WRAP_STYLE | a::TEXT_ALIGN_LAST | a::HYPHENATE_CHARACTER | a::LINE_BREAK | a::TEXT_BOX_TRIM | a::TEXT_BOX_EDGE
                 | a::PLACEHOLDER_COLOR | a::SELECTION_COLOR | a::SELECTION_BACKGROUND_COLOR | a::CARET_COLOR | a::IMAGE_RENDERING | a::SCROLLBAR_COLOR
                 | a::WRITING_MODE | a::TEXT_ORIENTATION => {
                     if declared {
@@ -3148,10 +3300,71 @@ fn apply<'v>(ctx: &Context, cs: &mut ComputedStyle, late: &mut Late<'v>, env: &L
                 _ => UnicodeBidi::Normal,
             }
         }
+        // (the shorthand of white-space-collapse and text-wrap-mode, set
+        // as a property of its own)
         a::WHITE_SPACE => {
             let x = atom(v());
             cs.text.nowrap = matches!(x, a::NOWRAP | a::PRE);
             cs.text.set_bits(TextStyle::BREAK_SPACES, if x == a::BREAK_SPACES { TextStyle::BREAK_SPACES } else { 0 });
+        }
+        a::WHITE_SPACE_COLLAPSE => cs.text.set_bits(TextStyle::BREAK_SPACES, if atom(v()) == a::BREAK_SPACES { TextStyle::BREAK_SPACES } else { 0 }),
+        a::TEXT_WRAP_MODE => cs.text.nowrap = atom(v()) == a::NOWRAP,
+        a::TEXT_WRAP_STYLE => {
+            let x = atom(v());
+            set_wrap_style(cs, x == a::BALANCE, x == a::PRETTY);
+        }
+        a::TEXT_ALIGN_LAST => {
+            let n = match atom(v()) {
+                a::START => 1,
+                a::END => 2,
+                a::LEFT => 3,
+                a::RIGHT => 4,
+                a::CENTER => 5,
+                a::JUSTIFY => 6,
+                // (the value of the parent: what the text has now)
+                a::MATCH_PARENT => return true,
+                _ => 0,
+            };
+            set_text4(cs, TextRare::ALIGN_LAST, n << TextRare::ALIGN_LAST_SHIFT);
+        }
+        a::LINE_BREAK => {
+            let n = match atom(v()) {
+                a::LOOSE => 1,
+                a::STRICT => 2,
+                a::ANYWHERE => 3,
+                _ => 0,
+            };
+            set_text4(cs, TextRare::LINE_BREAK, n << TextRare::LINE_BREAK_SHIFT);
+        }
+        a::TEXT_BOX_TRIM => {
+            let n = match atom(v()) {
+                a::TRIM_START => TextRare::TRIM_START,
+                a::TRIM_END => TextRare::TRIM_END,
+                a::TRIM_BOTH => TextRare::TRIM_START | TextRare::TRIM_END,
+                _ => 0,
+            };
+            set_text4(cs, TextRare::TRIM_START | TextRare::TRIM_END, n);
+        }
+        a::TEXT_BOX_EDGE => match text_box_edge(text()) {
+            Some(bits) => set_text4(cs, TextRare::EDGE_OVER | TextRare::EDGE_ALPHABETIC, bits),
+            None => late.space_warnings.push(format!("text-box-edge: '{}' is not auto or one or two of text, cap, ex, alphabetic", text())),
+        },
+        a::HYPHENATE_CHARACTER => match hyphenate_character(text()) {
+            Some(chars) => {
+                if chars[0] != '\0' || cs.text.rare != 0 {
+                    cs.text.set_rare(|r| r.hyphen = chars);
+                }
+            }
+            None => late.space_warnings.push(format!("hyphenate-character: '{}' is not auto or a quoted text of one to four characters", text())),
+        },
+        // (inherited like a text property; empty: the language above)
+        a::LANG => {
+            let lang = text().trim();
+            if !lang.is_empty() {
+                let english = lang.get(..2).is_some_and(|p| p.eq_ignore_ascii_case("en")) && lang.as_bytes().get(2).is_none_or(|b| *b == b'-');
+                set_text4(cs, TextRare::LANG_OTHER, if english { 0 } else { TextRare::LANG_OTHER });
+            }
+            return !lang.is_empty();
         }
         a::TEXT_DECORATION_LINE => {
             let mut lines = 0;
@@ -3381,16 +3594,19 @@ fn apply<'v>(ctx: &Context, cs: &mut ComputedStyle, late: &mut Late<'v>, env: &L
                 None => late.space_warnings.push(format!("line-clamp: '{t}' is not none or a whole number above 0")),
             }
         }
-        a::HYPHENS | a::TEXT_WRAP | a::FONT_VARIANT_LIGATURES => {
+        // (text-wrap: the shorthand of text-wrap-mode and text-wrap-style,
+        // set as a property of its own)
+        a::TEXT_WRAP => {
+            let x = atom(v());
+            cs.text.nowrap = x == a::NOWRAP;
+            set_wrap_style(cs, x == a::BALANCE, x == a::PRETTY);
+        }
+        a::HYPHENS | a::FONT_VARIANT_LIGATURES => {
+            if name == a::HYPHENS {
+                set_text4(cs, TextRare::HYPHENS_AUTO, if atom(v()) == a::AUTO { TextRare::HYPHENS_AUTO } else { 0 });
+            }
             let (bit, on) = match name {
                 a::HYPHENS => (TextRare::NO_HYPHENS, atom(v()) == a::NONE),
-                a::TEXT_WRAP => {
-                    let x = atom(v());
-                    if x == a::NOWRAP {
-                        cs.text.nowrap = true;
-                    }
-                    (TextRare::BALANCE, x == a::BALANCE)
-                }
                 _ => (TextRare::NO_LIGATURES, text().split_whitespace().any(|w| w == "none" || w == "no-common-ligatures")),
             };
             if on || (cs.text.rare != 0 && cs.text.rare().flags & bit != 0) {

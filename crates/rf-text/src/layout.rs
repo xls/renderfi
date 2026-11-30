@@ -66,13 +66,18 @@ const F_IGNORABLE: u16 = 2048;
 /// non-joiner, which is there to stop that).
 const F_SKIP: u16 = 4096;
 /// Items that can not start a line or a caret unit.
-const INNER_MASK: u16 = F_MARK | F_LIG | F_CONT;
+const INNER_MASK: u16 = F_MARK | F_LIG | F_CONT | F_HYPH;
 /// A tab: its advance is the distance of the tab stops, and where it ends
 /// is found when its line is placed (`tab_to_stop`).
 const F_TAB: u16 = 8192;
 /// A capital letter drawn at [`SMALL_CAPS_SCALE`] of the size: a small
 /// capital made for a font that has none (`caps_glyph`).
 const F_SMALL: u16 = 16384;
+/// A place to break inside a word that `hyphens: auto` found: an item
+/// with no width and no text of its own after a letter (it has the
+/// letter's cluster). A line that breaks after it shows a hyphen, as at a
+/// soft hyphen (`hyphenate`).
+const F_HYPH: u16 = 32768;
 
 #[derive(Clone, Copy)]
 struct Item {
@@ -146,6 +151,9 @@ fn classify(c: char) -> u16 {
         ',' | '.' | ')' | ']' | '}' | '!' | '?' | ':' | ';' | '%' | '\u{2019}' | '\u{201D}' | '\u{3001}'
         | '\u{3002}' | '\u{3009}' | '\u{300B}' | '\u{300D}' | '\u{300F}' | '\u{3011}' | '\u{FF01}' | '\u{FF09}'
         | '\u{FF0C}' | '\u{FF0E}' | '\u{FF1A}' | '\u{FF1B}' | '\u{FF1F}' => F_NO_BREAK_BEFORE,
+        // the iteration marks and the wave dash and double hyphen (UAX #14
+        // class NS: no break before them, but with `line-break: loose`)
+        '\u{3005}' | '\u{303B}' | '\u{309D}' | '\u{309E}' | '\u{30FD}' | '\u{30FE}' | '\u{301C}' | '\u{30A0}' => F_NO_BREAK_BEFORE | F_CJK,
         _ if is_cjk(c) => F_CJK,
         _ => 0,
     }
@@ -155,6 +163,31 @@ fn classify(c: char) -> u16 {
 #[inline]
 fn is_invisible(c: char) -> bool {
     matches!(c, '\u{0}'..='\u{8}' | '\u{B}'..='\u{C}' | '\u{E}'..='\u{1F}' | '\u{7F}'..='\u{9F}' | '\u{AD}' | '\u{200B}'..='\u{200F}' | '\u{2060}' | '\u{FEFF}')
+}
+
+/// Small kana and the prolonged sound mark (UAX #14 class CJ): with
+/// `line-break: strict` no line starts with them.
+#[inline]
+fn is_small_kana(c: char) -> bool {
+    matches!(
+        c,
+        'ぁ' | 'ぃ' | 'ぅ' | 'ぇ' | 'ぉ' | 'っ' | 'ゃ' | 'ゅ' | 'ょ' | 'ゎ' | 'ゕ' | 'ゖ' | 'ァ' | 'ィ' | 'ゥ' | 'ェ' | 'ォ' | 'ッ' | 'ャ' | 'ュ' | 'ョ' | 'ヮ' | 'ヵ' | 'ヶ' | 'ー' | '\u{31F0}'..='\u{31FF}' | '\u{FF67}'..='\u{FF70}'
+    )
+}
+
+/// The flags of character `ch` (`flags` from [`classify`]) with the rules
+/// of `line-break` other than normal. Text with the normal rules never
+/// gets here.
+#[cold]
+#[inline(never)]
+fn line_break_flags(ch: char, flags: u16, mode: LineBreak) -> u16 {
+    match mode {
+        // (break-all does the rest: `Rules::all`)
+        LineBreak::Anywhere => flags & !F_NO_BREAK_BEFORE,
+        LineBreak::Strict if is_small_kana(ch) => flags | F_NO_BREAK_BEFORE,
+        LineBreak::Loose if matches!(ch, '\u{3005}' | '\u{303B}' | '\u{309D}' | '\u{309E}' | '\u{30FD}' | '\u{30FE}' | '\u{301C}' | '\u{30A0}') => flags & !F_NO_BREAK_BEFORE,
+        _ => flags,
+    }
 }
 
 /// The breaking rules of a layout, in the form the line breaker reads.
@@ -176,6 +209,7 @@ impl Rules {
             WordBreak::BreakAll => (0, true),
             WordBreak::KeepAll => (0, false),
         };
+        let all = all || options.line_break == LineBreak::Anywhere;
         Rules { between, all, keep_words: options.keep_words, break_spaces: options.break_spaces }
     }
 }
@@ -208,6 +242,8 @@ struct Ctx<'a> {
     default_style: TextStyle,
     /// `LayoutOptions`: the first line's indent and the breaking rules.
     indent: f32,
+    /// `LayoutOptions::hyphen`: what a line that breaks inside a word ends with.
+    hyphen: [char; 4],
     rules: Rules,
 }
 
@@ -363,12 +399,14 @@ impl<'a> Ctx<'a> {
             missing: FontData::new(None, 0),
             default_style: TextStyle::default(),
             indent: 0.0,
+            hyphen: ['\0'; 4],
             rules,
         }
     }
 
     /// The indent of the first line (text with right-to-left parts has none).
     fn set_indent(&mut self, options: &LayoutOptions, bidi_on: bool) {
+        self.hyphen = options.hyphen;
         self.indent = if options.indent != 0.0 && !bidi_on && options.indent.is_finite() { options.indent } else { 0.0 };
     }
 }
@@ -619,6 +657,9 @@ fn shape(ctx: &Ctx, options: &LayoutOptions) -> Parts {
                 }
                 advance += st.letter_spacing;
                 flags = classify(ch) | small;
+                if options.line_break != LineBreak::Normal {
+                    flags = line_break_flags(ch, flags, options.line_break);
+                }
                 if st.word_spacing != 0.0 && flags & F_SPACE != 0 {
                     advance += st.word_spacing;
                 }
@@ -637,6 +678,11 @@ fn shape(ctx: &Ctx, options: &LayoutOptions) -> Parts {
     push_inlines(&mut items, usize::MAX, end_style);
     push_term(&mut items, text_len, end_style, ctx);
     para_ends.push(items.len());
+    // `hyphens: auto`: the places to break inside words (text with
+    // right-to-left parts is not hyphenated)
+    if options.hyphenate && !bidi_on && hyphenate(ctx, spans, &mut items, &mut para_ends) {
+        shy = true;
+    }
 
     let bidi_text = if bidi_on { Some(bidi_prepare(ctx, &mut items, &para_ends, options)) } else { None };
     let forms = bidi_text.as_ref().map_or(&[][..], |b| &b.forms[..]);
@@ -673,45 +719,101 @@ fn lines(ctx: &Ctx, parts: &Parts, options: &LayoutOptions) -> TextLayout {
         if let Some(v) = &mut visual {
             v.para = bidi_text.as_ref().map_or(0, |b| b.para[pi]);
         }
-        break_paragraph(ctx, items, ps, pe, max_w, &mut out, &mut visual);
+        break_paragraph(ctx, items, ps, pe, max_w, options.pretty, &mut out, &mut visual);
         ps = pe;
     }
 
     // A line that breaks at a soft hyphen shows a hyphen.
     if shy && max_w.is_some() {
-        show_hyphens(ctx, items, &mut out);
+        show_hyphens(ctx, items, &mut out, &options.hyphen);
     }
     // Alignment.
     let width = out.lines.iter().fold(0.0f32, |w, l| w.max(l.width));
     out.width = width;
+    let last = options.last_align();
     // (a right-to-left paragraph starts at the right)
-    if options.align != TextAlign::Start || bidi_on {
+    if options.align != TextAlign::Start || last != TextAlign::Start || bidi_on {
         let avail = max_w.or(options.align_width).unwrap_or(width);
-        // justify: the spaces of the text, and the ends of its paragraphs
-        // (their last lines are not stretched)
-        let (spaces, ends): (Vec<usize>, Vec<usize>) = if options.align == TextAlign::Justify {
-            (items.iter().filter(|it| it.flags & (F_SPACE | F_TERM) == F_SPACE).map(|it| it.cluster).collect(), items.iter().filter(|it| it.flags & F_TERM != 0).map(|it| it.cluster).collect())
-        } else {
-            (Vec::new(), Vec::new())
-        };
-        align_lines(&mut out, options.align, avail, max_w.is_some(), &spaces, &ends);
+        // justify: the spaces of the text; the ends of its paragraphs,
+        // for their last lines
+        let justify = options.align == TextAlign::Justify || last == TextAlign::Justify;
+        let spaces: Vec<usize> = if justify { items.iter().filter(|it| it.flags & (F_SPACE | F_TERM) == F_SPACE).map(|it| it.cluster).collect() } else { Vec::new() };
+        let ends: Vec<usize> = if justify || last != options.align { items.iter().filter(|it| it.flags & F_TERM != 0).map(|it| it.cluster).collect() } else { Vec::new() };
+        align_lines(&mut out, options.align, last, avail, max_w.is_some(), &spaces, &ends);
+    }
+    if options.trim.start || options.trim.end {
+        trim_box(ctx, items, &mut out, &options.trim);
     }
     out
 }
 
+/// Cut the space above the first line and below the last line down to
+/// the edges `trim` names (CSS `text-box`), measured with the font of the
+/// first and of the last item of those lines. Everything moves up by
+/// what is cut above. A cut can be negative (an edge outside its line):
+/// then room is added.
+#[cold]
+fn trim_box(ctx: &Ctx, items: &[Item], out: &mut TextLayout, trim: &TextBoxTrim) {
+    let (Some(first), Some(last)) = (out.lines.first().copied(), out.lines.last().copied()) else { return };
+    // the font and size of the text at a byte offset
+    let metrics = |cluster: usize| {
+        let it = items.iter().find(|it| it.cluster >= cluster && it.flags & F_INLINE == 0).or(items.last())?;
+        let st = ctx.style(it.style);
+        let fd = ctx.fd(st.font.0);
+        let m = fd.font?.metrics();
+        let em = st.size * fd.inv_upem;
+        Some((fd.asc * st.size, fd.desc * st.size, m.cap_height * em, m.x_height * em, st.size))
+    };
+    let mut top = 0.0;
+    if trim.start
+        && let Some((asc, _, cap, ex, size)) = metrics(first.start)
+    {
+        let edge = match trim.over {
+            TrimOver::Text => asc,
+            // (a font that does not say: 0.7 and 0.5 of the size)
+            TrimOver::Cap => if cap > 0.0 { cap } else { size * 0.7 },
+            TrimOver::Ex => if ex > 0.0 { ex } else { size * 0.5 },
+        };
+        top = first.baseline - first.top - edge;
+    }
+    let mut bottom = 0.0;
+    if trim.end
+        && let Some((_, desc, ..)) = metrics(last.start)
+    {
+        let edge = if trim.alphabetic { 0.0 } else { desc };
+        bottom = last.top + last.height - last.baseline - edge;
+    }
+    if !(top.is_finite() && bottom.is_finite()) {
+        return;
+    }
+    if top != 0.0 {
+        for g in &mut out.glyphs {
+            g.y -= top;
+        }
+        for l in &mut out.lines {
+            l.top -= top;
+            l.baseline -= top;
+        }
+        for b in &mut out.inlines {
+            b.y -= top;
+        }
+    }
+    out.height = (out.height - top - bottom).max(0.0);
+}
+
 /// Move every line of `out` to its place in `avail` pixels for `align`
-/// (the lines start at x 0, or at the indent). `wrapped`: the text has a
-/// wrap width, so `Justify` stretches the lines; `spaces` and `ends` are
-/// the clusters of the spaces and of the paragraph ends, for that.
-fn align_lines(out: &mut TextLayout, align: TextAlign, avail: f32, wrapped: bool, spaces: &[usize], ends: &[usize]) {
+/// (the lines start at x 0, or at the indent), and the last line of each
+/// paragraph for `last`. `wrapped`: the text has a wrap width, so
+/// `Justify` stretches the lines; `spaces` and `ends` are the clusters of
+/// the spaces and of the paragraph ends, for that (`ends` is needed when
+/// `last` is not `align`).
+fn align_lines(out: &mut TextLayout, align: TextAlign, last: TextAlign, avail: f32, wrapped: bool, spaces: &[usize], ends: &[usize]) {
     let mut next_box = 0;
     let mut next_run = 0;
     for (li, line) in out.lines.iter_mut().enumerate() {
-        let mut free = avail - line.width;
-        // the last line of a paragraph is not justified
-        if align == TextAlign::Justify && out.glyphs.get(line.glyph_end.saturating_sub(1)).is_some_and(|g| ends.binary_search(&g.cluster).is_ok()) {
-            free = 0.0;
-        }
+        let free = avail - line.width;
+        let is_last = !ends.is_empty() && out.glyphs.get(line.glyph_end.saturating_sub(1)).is_some_and(|g| ends.binary_search(&g.cluster).is_ok());
+        let align = if is_last { last } else { align };
         let off = match (align, line.rtl) {
             (TextAlign::Justify, _) => {
                 if !line.rtl && free > 0.0 && wrapped {
@@ -758,30 +860,150 @@ pub(crate) fn aligned(l: &TextLayout, align: TextAlign, width: f32) -> Option<Te
     // One line that is not wrapped: `Justify` stretches nothing, so the
     // spaces are not asked for. The text is one paragraph, and it ends
     // where the text ends.
-    align_lines(&mut out, align, width, false, &[], &[l.text_len]);
+    align_lines(&mut out, align, align, width, false, &[], &[l.text_len]);
     Some(out)
 }
 
 /// The lines that end at a soft hyphen (an item that may break after it
-/// and has no width) get a hyphen there, in the font of the text.
+/// and has no width) or at a place `hyphens: auto` found get `hyphen`
+/// there (CSS `hyphenate-character`; all `'\0'`: a hyphen), in the font
+/// of the text. A hyphen of more than one character gets a glyph for
+/// each, in lines without right-to-left parts.
 #[cold]
-fn show_hyphens(ctx: &Ctx, items: &[Item], out: &mut TextLayout) {
+fn show_hyphens(ctx: &Ctx, items: &[Item], out: &mut TextLayout, hyphen: &[char; 4]) {
     let soft: Vec<usize> = items.iter().filter(|it| it.flags & F_BREAK_AFTER != 0 && it.advance == 0.0 && it.flags & F_NOSUB != 0).map(|it| it.cluster).collect();
+    let chars: &[char] = if hyphen[0] == '\0' { &['-'] } else { &hyphen[..hyphen.iter().position(|c| *c == '\0').unwrap_or(4)] };
     let last = out.lines.len().saturating_sub(1);
-    for (i, line) in out.lines.iter_mut().enumerate() {
+    // glyphs put in for the later characters, before line `i`
+    let mut added = 0;
+    for i in 0..out.lines.len() {
+        let line = &mut out.lines[i];
+        line.glyph_start += added;
+        line.glyph_end += added;
         if i == last || line.glyph_end == line.glyph_start || line.rtl {
             continue;
         }
-        let g = &mut out.glyphs[line.glyph_end - 1];
-        if soft.binary_search(&g.cluster).is_err() {
+        let end = line.glyph_end - 1;
+        if soft.binary_search(&out.glyphs[end].cluster).is_err() {
             continue;
         }
-        let (f, h) = ctx.fonts.glyph_for('-', g.font.face());
-        let w = ctx.advance_px(f.0, h.0, g.size);
-        g.font = f;
-        g.glyph = h;
-        g.x = line.x + line.width;
-        line.width += w;
+        let g = out.glyphs[end];
+        let mut x = line.x + line.width;
+        for (k, &c) in chars.iter().enumerate() {
+            if k > 0 && !out.runs.is_empty() {
+                break;
+            }
+            let (f, h) = ctx.fonts.glyph_for(c, g.font.face());
+            let w = ctx.advance_px(f.0, h.0, g.size);
+            let hg = PositionedGlyph { font: f, glyph: h, x, ..g };
+            if k == 0 {
+                out.glyphs[end] = hg;
+            } else {
+                out.glyphs.insert(end + k, hg);
+                line.glyph_end += 1;
+                added += 1;
+            }
+            x += w;
+            line.width += w;
+        }
+    }
+}
+
+/// `hyphens: auto`: put an item with [`F_HYPH`] after every letter where
+/// the hyphenation patterns allow a break, and move the paragraph ends
+/// (see `hyphen::breaks` for the words). False when no word has such a
+/// place.
+#[cold]
+#[inline(never)]
+fn hyphenate(ctx: &Ctx, spans: &[Span], items: &mut Vec<Item>, para_ends: &mut [usize]) -> bool {
+    let text: String = spans.iter().map(|s| s.text).collect();
+    // the byte offsets in the text that a break may go before
+    let breaks = crate::hyphen::breaks(&text);
+    if breaks.is_empty() {
+        return false;
+    }
+    let mut out: Vec<Item> = Vec::with_capacity(items.len() + breaks.len());
+    let mut next = 0;
+    let mut pe = 0;
+    for (k, it) in items.iter().enumerate() {
+        while pe < para_ends.len() && para_ends[pe] == k {
+            para_ends[pe] = out.len();
+            pe += 1;
+        }
+        // (an item before a break: the letter whose next item starts there)
+        while next < breaks.len() && breaks[next] < it.cluster {
+            next += 1;
+        }
+        out.push(*it);
+        let starts_break = items.get(k + 1).is_some_and(|n| next < breaks.len() && n.cluster == breaks[next] && n.flags & INNER_MASK == 0);
+        if starts_break && it.flags & (F_SPACE | F_TERM | F_INLINE | F_NOSUB) == 0 {
+            // (the space glyph: it draws nothing)
+            let (f, g) = ctx.space_glyph(ctx.style(it.style).font);
+            out.push(Item { advance: 0.0, kern: 0.0, font: f.0, glyph: g.0, flags: F_HYPH | F_BREAK_AFTER | F_NOSUB, ..*it });
+        }
+    }
+    while pe < para_ends.len() {
+        para_ends[pe] = out.len();
+        pe += 1;
+    }
+    *items = out;
+    true
+}
+
+/// A place to break inside a word: a soft hyphen or a place `hyphens:
+/// auto` found. A line that breaks there shows a hyphen.
+#[inline(always)]
+fn is_hyphen_point(it: &Item) -> bool {
+    it.flags & (F_BREAK_AFTER | F_NOSUB) == F_BREAK_AFTER | F_NOSUB && it.advance == 0.0
+}
+
+/// The width of the hyphen a line that breaks after `it` shows (see
+/// `show_hyphens`): a line breaks there only when it fits with it.
+#[cold]
+#[inline(never)]
+fn hyphen_width(ctx: &Ctx, it: &Item) -> f32 {
+    let st = ctx.style(it.style);
+    let chars: &[char] = if ctx.hyphen[0] == '\0' { &['-'] } else { &ctx.hyphen[..ctx.hyphen.iter().position(|c| *c == '\0').unwrap_or(4)] };
+    chars.iter().map(|&c| {
+        let (f, g) = ctx.fonts.glyph_for(c, FontId(it.font).face());
+        ctx.advance_px(f.0, g.0, st.size)
+    }).sum()
+}
+
+/// The width of items `s..e` on a line that starts with item `s` at x 0,
+/// without the spaces at its end.
+fn line_width(ctx: &Ctx, items: &[Item], s: usize, e: usize) -> f32 {
+    let (mut x, mut width) = (0.0, 0.0);
+    for j in s..e {
+        if j > s {
+            x += items[j - 1].kern;
+        }
+        x += advance_at(ctx, &items[j], x);
+        if items[j].flags & F_SPACE == 0 {
+            width = x;
+        }
+    }
+    width
+}
+
+/// `text-wrap-style: pretty`: when the last line of a paragraph (the
+/// items from `breaks`' last entry to `pe`) is one word, the line before
+/// gives it its last word, if that still fits.
+#[cold]
+fn pretty_breaks(ctx: &Ctx, items: &[Item], ps: usize, pe: usize, max_w: f32, breaks: &mut [usize]) {
+    let rules = ctx.rules;
+    let Some(&last) = breaks.last() else { return };
+    let prev = if breaks.len() > 1 { breaks[breaks.len() - 2] } else { ps };
+    // a break after a space starts a word
+    let word = |i: usize| items[i - 1].flags & F_SPACE != 0 && can_break_before(rules, &items[i - 1], &items[i]);
+    // more than one word on the last line: nothing to do
+    if (last + 1..pe).any(word) {
+        return;
+    }
+    // the start of the last word of the line before (not its first item)
+    let Some(brk) = (prev + 1..last).rev().find(|&i| word(i)) else { return };
+    if line_width(ctx, items, brk, pe) <= max_w + 1e-3 {
+        *breaks.last_mut().unwrap_or(&mut 0) = brk;
     }
 }
 
@@ -1093,7 +1315,7 @@ fn kern_items(ctx: &Ctx, items: &mut [Item], cache: &mut KernCache) {
     let mut known = (u32::MAX, 0u32);
     for i in 0..items.len() {
         let cur = items[i];
-        if cur.flags & F_LIG != 0 {
+        if cur.flags & (F_LIG | F_HYPH) != 0 {
             continue;
         }
         if cur.flags & F_MARK == 0
@@ -1125,16 +1347,53 @@ fn kern_items(ctx: &Ctx, items: &mut [Item], cache: &mut KernCache) {
     }
 }
 
-fn break_paragraph(ctx: &Ctx, items: &[Item], ps: usize, pe: usize, max_w: Option<f32>, out: &mut TextLayout, visual: &mut Option<Visual>) {
+#[allow(clippy::too_many_arguments)]
+fn break_paragraph(ctx: &Ctx, items: &[Item], ps: usize, pe: usize, max_w: Option<f32>, pretty: bool, out: &mut TextLayout, visual: &mut Option<Visual>) {
+    if let (true, Some(mw)) = (pretty, max_w) {
+        // the breaks first, then the lines
+        let mut breaks = Vec::new();
+        find_breaks(ctx, items, ps, pe, max_w, ctx_indent(ctx, out), |_, brk| breaks.push(brk));
+        if !breaks.is_empty() {
+            pretty_breaks(ctx, items, ps, pe, mw, &mut breaks);
+        }
+        let mut ls = ps;
+        for brk in breaks {
+            emit_line(ctx, items, ls, brk, pe, out, visual);
+            ls = brk;
+        }
+        emit_line(ctx, items, ls, pe, pe, out, visual);
+        return;
+    }
+    let mut ls = ps;
+    find_breaks(ctx, items, ps, pe, max_w, ctx_indent(ctx, out), |from, brk| {
+        emit_line(ctx, items, from, brk, pe, out, visual);
+        ls = brk;
+    });
+    emit_line(ctx, items, ls, pe, pe, out, visual);
+}
+
+/// The x the first line of a paragraph starts at: the indent for the
+/// first line of the text.
+#[inline]
+fn ctx_indent(ctx: &Ctx, out: &TextLayout) -> f32 {
+    if out.lines.is_empty() { ctx.indent } else { 0.0 }
+}
+
+/// Find where the lines of the paragraph `ps..pe` break for the width
+/// `max_w`: `line(start, end)` is called for every line but the last one
+/// (that one runs from the end of the one before to `pe`). The first line
+/// starts at `first_x`.
+#[inline(always)]
+fn find_breaks(ctx: &Ctx, items: &[Item], ps: usize, pe: usize, max_w: Option<f32>, first_x: f32, mut line: impl FnMut(usize, usize)) {
     let rules = ctx.rules;
     let mut ls = ps;
     let mut last_brk = 0usize;
     // (the first line of the text starts further in)
-    let mut x = if out.lines.is_empty() { ctx.indent } else { 0.0 };
+    let mut x = first_x;
     let mut i = ps;
     while i < pe {
         let it = &items[i];
-        if i > ls && can_break_before(rules, &items[i - 1], it) {
+        if i > ls && can_break_before(rules, &items[i - 1], it) && !(is_hyphen_point(&items[i - 1]) && max_w.is_some_and(|mw| x + hyphen_width(ctx, &items[i - 1]) > mw + 1e-3)) {
             last_brk = i;
         }
         let kern = if i > ls { items[i - 1].kern } else { 0.0 };
@@ -1154,7 +1413,7 @@ fn break_paragraph(ctx: &Ctx, items: &[Item], ps: usize, pe: usize, max_w: Optio
                     b
                 };
                 if brk > ls {
-                    emit_line(ctx, items, ls, brk, pe, out, visual);
+                    line(ls, brk);
                     ls = brk;
                     last_brk = 0;
                     x = 0.0;
@@ -1170,7 +1429,6 @@ fn break_paragraph(ctx: &Ctx, items: &[Item], ps: usize, pe: usize, max_w: Optio
         x = nx;
         i += 1;
     }
-    emit_line(ctx, items, ls, pe, pe, out, visual);
 }
 
 /// The height of a line while its items are placed: how far it reaches

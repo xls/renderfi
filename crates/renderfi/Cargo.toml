@@ -10,7 +10,7 @@ description = "renderfi: GPU-first retained UI engine (milestone 1: CPU backend 
 # the defaults off and lists what it uses (see docs/guide/slim-builds.md). Each feature costs
 # nothing when it is off: the code it gates is not in the program.
 default = [
-    "default-fonts", "bidi", "color-emoji", "system-fonts", "components", "sandbox", "html-preset", "inspect",
+    "default-fonts", "bidi", "color-emoji", "system-fonts", "hyphenation", "components", "sandbox", "html-preset", "inspect",
     "accessibility", "animations", "motion-path", "images", "intl-locales", "contenteditable", "observers", "virtual-lists",
 ]
 # The CPU renderer (fatmap): `Ui::render`, `render_to_png`, `render_into`,
@@ -36,6 +36,9 @@ color-emoji = ["rf-text/color-emoji"]
 # Fonts installed on the system, for fallback and `font-family` names.
 # Without it `enable_system_fonts` does nothing.
 system-fonts = ["rf-text/system-fonts"]
+# The English hyphenation patterns (about 32 KB) for CSS `hyphens: auto`.
+# Without it `hyphens: auto` breaks words only at soft hyphens.
+hyphenation = ["rf-text/hyphenation"]
 # Markup components (`<component>`, `<link rel="component">`).
 components = []
 # Documents that are not trusted (`load_document` and its policies).

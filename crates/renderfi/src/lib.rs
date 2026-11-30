@@ -1902,6 +1902,8 @@ mod first_line_tests;
 #[cfg(test)]
 mod skip_ink_tests;
 #[cfg(test)]
+mod text4_tests;
+#[cfg(test)]
 mod cascade_tests;
 #[cfg(test)]
 mod counters_tests;

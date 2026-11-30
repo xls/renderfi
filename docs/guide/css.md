@@ -408,7 +408,16 @@ Values that are not valid for the property are a warning: `CSS: width: 2em: expe
 | `text-align` | `start`, `center`, `end`, `left`, `right`, `justify`. `start` is left, or right for right-to-left text | `start` | yes |
 | `direction` | `ltr`, `rtl` (see [Right to left](#right-to-left)) | `ltr` | yes |
 | `unicode-bidi` | `normal`, `embed`, `isolate`, `bidi-override`, `plaintext` (for the text of a text node) | `normal` | no |
-| `white-space` | `normal` (wrap to the width), `nowrap` (one line), `pre` (break only at line breaks in the text; in a `textarea` it also keeps each line on one line), `pre-wrap`, `pre-line`, `break-spaces` (see [Text extras](#text-extras)) | `normal` | yes |
+| `white-space` | `normal` (wrap to the width), `nowrap` (one line), `pre` (break only at line breaks in the text; in a `textarea` it also keeps each line on one line), `pre-wrap`, `pre-line`, `break-spaces`, or the two longhands' words (`preserve nowrap`). The shorthand of `white-space-collapse` and `text-wrap-mode` (see [Text extras](#text-extras)) | `normal` | yes |
+| `white-space-collapse` | `collapse`, `preserve`, `preserve-breaks`, `preserve-spaces`, `break-spaces` (text nodes keep their spaces and line breaks with every value; `break-spaces` makes spaces at the end of a line wrap) | `collapse` | yes |
+| `text-wrap-mode` | `wrap`, `nowrap` | `wrap` | yes |
+| `text-wrap-style` | `auto`, `balance`, `pretty`, `stable` | `auto` | yes |
+| `text-align-last` | `auto`, `start`, `end`, `left`, `right`, `center`, `justify`, `match-parent`: the last line of a paragraph | `auto` | yes |
+| `line-break` | `auto`, `loose`, `normal`, `strict`, `anywhere` | `auto` | yes |
+| `hyphenate-character` | `auto` (a hyphen), or a quoted text of one to four characters, like `"="` or `"\2010"` | `auto` | yes |
+| `text-box-trim` | `none`, `trim-start`, `trim-end`, `trim-both` (on a text node) | `none` | no |
+| `text-box-edge` | `auto`, or one or two of `text`, `cap`, `ex` (above) and `text`, `alphabetic` (below) | `auto` | no |
+| `text-box` | the shorthand of `text-box-trim` and `text-box-edge`: `normal`, `trim-both cap alphabetic` | `normal` | no |
 | `text-decoration-line` | `none`, or one or more of `underline`, `overline`, `line-through` | `none` | yes |
 | `text-decoration-style` | `solid`, `double`, `dotted`, `dashed`, `wavy` | `solid` | yes |
 | `text-decoration-color` | color | `currentcolor` | yes |
@@ -432,8 +441,8 @@ Values that are not valid for the property are a warning: `CSS: width: 2em: expe
 | `font-feature-settings` | `normal`, or features: `"liga" 0, "tnum"` | `normal` | yes |
 | `word-spacing` | a length | `0` | yes |
 | `line-clamp` (also `-webkit-line-clamp`) | `none`, or a whole number of lines | `none` | no |
-| `hyphens` | `manual`, `none`, `auto` | `manual` | yes |
-| `text-wrap` | `wrap`, `nowrap`, `balance`, `pretty`, `stable` | `wrap` | yes |
+| `hyphens` | `manual`, `none`, `auto` (English words, with the Cargo feature `hyphenation`) | `manual` | yes |
+| `text-wrap` | `wrap`, `nowrap`, `balance`, `pretty`, `stable`, or a mode and a style (`nowrap balance`): the shorthand of `text-wrap-mode` and `text-wrap-style` | `wrap` | yes |
 | `placeholder-color` | color (the same as `::placeholder { color }`, which is the form to write) | transparent: the text color, faded | yes |
 | `selection-color`, `selection-background-color` | color (the same as `::selection { color; background-color }`, which is the form to write) | transparent | yes |
 | `caret-color` | `auto`, a color, `transparent` (hides the caret): the caret of a text field and of the code editor | `auto`: the text color | yes |
@@ -1455,6 +1464,10 @@ sup, .sup { vertical-align: super; font-size: 0.75em }
 .article p { text-align: justify; hyphens: manual }
 .teaser { line-clamp: 3 }
 h1 { text-wrap: balance }
+p { text-wrap: pretty; hyphens: auto; hyphenate-character: "\2010" }
+.quote { text-align: justify; text-align-last: center }
+.ja { line-break: strict }
+button { text-box: trim-both cap alphabetic }
 .spaced { word-spacing: 4px }
 .plain { font-variant-ligatures: none }
 .figures { font-feature-settings: "tnum", "liga" 0 }
@@ -1471,9 +1484,17 @@ pre { tab-size: 4 }
 
 **`line-clamp: 3`** (also written `-webkit-line-clamp`) shows three lines at most; the last one ends with "…", and the box is as high as the lines it shows. It works for text without right-to-left parts and boxes inside. `display: -webkit-box` and `-webkit-box-orient` are not needed (and `display: -webkit-box` is an error: leave it out).
 
-**`hyphens`**: a soft hyphen in the text (U+00AD, `&shy;`) is a place to break a word; a line that breaks there shows a hyphen. `hyphens: none` does not break there. `auto` works like `manual`: words are not looked up in a dictionary.
+**`hyphens`**: a soft hyphen in the text (U+00AD, `&shy;`) is a place to break a word; a line that breaks there shows a hyphen. `hyphens: none` does not break there. `auto` also breaks English words where the hyphenation patterns of TeX (hyph-en-us, the Cargo feature `hyphenation`, on by default; about 32 KB) allow it, leaving two letters before the break and three after it. A word is a run of ASCII letters of five or more; words in capitals, words with digits or other letters (`café`) and text with right-to-left parts are not hyphenated. A browser hyphenates only text whose language it knows; here text with a `lang` that is not English is not hyphenated, and text without a `lang` is taken as English. Without the feature `auto` works like `manual`. The min-content width counts the parts of a word, each with its hyphen, as browsers do.
 
-**`text-wrap: balance`** gives the lines of a short text (2 to 10 lines) about the same length: the text takes the narrowest width that needs no more lines. For headings. `pretty` and `stable` wrap as usual; `nowrap` is one line.
+**`hyphenate-character`** is what such a line ends with: `auto` is a hyphen, or a quoted text of one to four characters (`"="`, `"\2010"`).
+
+**`text-wrap`** is the shorthand of **`text-wrap-mode`** (`wrap`, `nowrap`) and **`text-wrap-style`**. `balance` gives the lines of a short text (2 to 10 lines) about the same length: the text takes the narrowest width that needs no more lines. For headings. `pretty`: when the last line of a paragraph is one word alone, the line before gives it its last word, if both still fit (browsers look at more lines; the result is the same for the usual case). `auto` and `stable` wrap as usual; `nowrap` is one line. **`white-space`** is the shorthand of **`white-space-collapse`** and `text-wrap-mode`: a later longhand changes one part of an earlier shorthand, and a later shorthand sets both longhands, as on the web.
+
+**`text-align-last`** aligns the last line of each paragraph (and a line before a line break): `start`, `end`, `left`, `right`, `center` or `justify` (the last line fills the width too). `auto` is `text-align`, but `start` for `justify`. One line of text is a last line.
+
+**`line-break`** sets the rules for line breaks in Chinese and Japanese text. `strict`: no line starts with a small kana (ぁ, っ, ャ ...), the prolonged sound mark ー or an iteration mark. `auto` and `normal` let a line start with a small kana, not with an iteration mark (々, ゝ, ヽ, 〻) or 〜. `loose` lets it start with those too. `anywhere`: a line may break between any two characters, also inside a word and before punctuation (unlike `word-break: break-all`).
+
+**`text-box`** (`text-box-trim` and `text-box-edge`) cuts the space above the first line and below the last line of a text node, so the letters sit tight in the box: `trim-both cap alphabetic` makes the box as high as a capital letter (`cap`: the font's capital height, `ex`: its x-height, `text`: its ascent; below: `alphabetic` is the baseline, `text` the descent). The lines keep their distance. It is not inherited: set it on the text node (on a box it does nothing; on the web it trims the first and last line inside the box).
 
 **`word-spacing`** adds pixels after every space.
 
@@ -1502,7 +1523,7 @@ It works for left-to-right text without boxes inside; other text is clipped. For
 **`text-transform`** changes the letters shown; the `text` property keeps what was written. `capitalize` makes the first letter of every word upper case. Text fields show what was typed.
 
 **`white-space`**: text nodes always keep the spaces and line breaks of their `text` (markup collapses white space when it reads loose text, as HTML does; a `text="..."` attribute is kept as written).
-So `pre-wrap` and `pre-line` wrap like `normal`, and `pre` is one line per line break like `nowrap`. With `break-spaces`, spaces at the end of a line take room and wrap instead of hanging out of the line.
+So `pre-wrap` and `pre-line` wrap like `normal`, and `pre` is one line per line break like `nowrap`. With `break-spaces`, spaces at the end of a line take room and wrap instead of hanging out of the line. The same holds for the values of `white-space-collapse`: `collapse`, `preserve-breaks` and `preserve-spaces` change nothing in a text node.
 
 **`overflow-wrap`** says what happens to a word wider than the line. The default here is `break-word`: the word is cut at the end of the line (this was always so in renderfi; the web's default is `normal`).
 `normal` keeps the word whole: it sticks out of the box. **`word-break: break-all`** lets a line break between any two characters; `keep-all` stops breaks between Chinese, Japanese and Korean characters.
@@ -2441,7 +2462,9 @@ Each row says what you write, what happens, and what to use.
 | `shape-outside` | unknown property | it shapes the text around a float: renderfi has no floats |
 | `font-family: Arial` | **silently** the built-in `sans` unless system fonts are on and Arial is installed, or an `@font-face` names it | `ui.enable_system_fonts()` or `@font-face`, and end the list with `sans` or `mono` |
 | `font-feature-settings` other than `liga`, `clig`, `rlig`, `tnum`, `kern`, `smcp`, `c2sc`, `pcap`, `c2pc`, `unic`, `titl` | read, no effect | not supported |
-| `hyphens: auto` | works like `manual` (soft hyphens only) | put `&shy;` in long words |
+| `hyphens: auto` on text that is not English | not hyphenated (only English patterns); text without `lang` is taken as English | put `&shy;` in long words |
+| `white-space-collapse: collapse` on text set from code or a `text` attribute | spaces and line breaks are kept | collapse them in the text you set |
+| `text-box` on a box | does nothing | set it on the text node |
 | variable CFF fonts (CFF2) | their default instance is drawn | TrueType variable fonts |
 | `em` in a keyframe of a node whose `font-size` the keyframes change | measured with the font size without the keyframes | px, or move the font size on a parent |
 

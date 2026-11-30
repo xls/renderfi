@@ -184,6 +184,13 @@ pub(crate) fn parse(data: &[u8], index: u32) -> Result<FontInfo, FontError> {
     {
         (metrics.strikeout_position, metrics.strikeout_thickness) = (pos as f32, size as f32);
     }
+    // the heights of the small and the capital letters (OS/2 version 2 on)
+    if let Some(os2) = find(b"OS/2").map(|t| t.get(data))
+        && u16_at(os2, 0).is_some_and(|v| v >= 2)
+        && let (Some(x), Some(cap)) = (i16_at(os2, 86), i16_at(os2, 88))
+    {
+        (metrics.x_height, metrics.cap_height) = (x.max(0) as f32, cap.max(0) as f32);
+    }
     if let Some(os2) = find(b"OS/2").map(|t| t.get(data))
         && let (Some(sel), Some(a), Some(d), Some(g)) =
             (u16_at(os2, 62), i16_at(os2, 68), i16_at(os2, 70), i16_at(os2, 72))
