@@ -42,7 +42,7 @@ unsafe impl GlobalAlloc for Counting {
 static ALLOC: Counting = Counting;
 
 /// Bytes per node of the page, with its text layouts.
-const BUDGET: f64 = 2400.0;
+const BUDGET: f64 = 2300.0;
 
 const W: f32 = 1280.0;
 const H: f32 = 800.0;
@@ -128,4 +128,23 @@ fn a_page_shares_its_styles_and_does_not_grow() {
     println!("1,000 frames: the heap grew {grew} bytes, the layout cache {cache_grew}");
     assert!(cache_grew < 256 * 1024, "the layout cache grew {cache_grew} bytes in 1,000 frames");
     assert!(grew < 1024 * 1024, "the heap grew {grew} bytes in 1,000 frames");
+    drop(ui);
+
+    // ---- rows with an inline svg icon: one picture, however many rows come and go ----
+    let mut ui = Ui::with_threads(1);
+    ui.set_time(0.0);
+    let root = ui
+        .load_markup(
+            r##"<link rel="preset" href="html"><ul><repeat each={rows}><li>
+            <svg viewBox="0 0 24 24" width="16" height="16"><path d="M2 2h20v20H2z"/></svg><span text={item.name}></span></li></repeat></ul>"##,
+        )
+        .unwrap_or_else(|e| panic!("{e:#?}"));
+    ui.set_root(root).unwrap();
+    for i in 0..200 {
+        ui.set_list("rows", web_page::rows(20, i));
+        frame(&mut ui);
+    }
+    let (bytes, pictures) = usage(&ui, "images/vectors");
+    println!("200 times 20 new rows with an svg icon: {pictures} pictures, {bytes} bytes");
+    assert!(pictures <= 2, "{pictures} vector pictures are kept for the icon of 20 rows");
 }

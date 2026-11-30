@@ -432,8 +432,15 @@ impl Ui {
             }
             return;
         }
-        let name = format!("inline-svg:{:x}", node.0);
-        match self.add_svg(&name, &source) {
+        // The name is made from the source: the same icon in every row of
+        // a list is one picture, parsed once. And the pictures do not pile
+        // up when rows are made and destroyed: there is one per source.
+        let name = format!("inline-svg:{:x}", source_key(&source));
+        let added = match self.vectors.named(&name) {
+            Some(_) => Ok(()),
+            None => self.add_svg(&name, &source),
+        };
+        match added {
             Ok(()) => {
                 let _ = self.ctx.set(node, atoms::SRC, name.as_str());
             }
@@ -590,6 +597,17 @@ const SVG_ATTRS: &[&str] = &[
 /// `name` with the capitals SVG gives it (`viewbox` is `viewBox`).
 fn svg_case<'a>(name: &'a str, list: &'static [&'static str]) -> &'a str {
     list.iter().find(|n| n.eq_ignore_ascii_case(name)).copied().unwrap_or(name)
+}
+
+/// A number for the source of an inline SVG (FNV-1a, 128 bits: two
+/// sources with one number do not happen).
+fn source_key(source: &str) -> u128 {
+    let mut h: u128 = 0x6c62_272e_07bb_0142_62b8_2175_6295_c58d;
+    for &b in source.as_bytes() {
+        h ^= b as u128;
+        h = h.wrapping_mul(0x0000_0000_0100_0000_0000_0000_0000_013b);
+    }
+    h
 }
 
 fn svg_source(doc: &Document, i: usize) -> String {
