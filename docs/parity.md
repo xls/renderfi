@@ -42,7 +42,7 @@ The check proves that the engine takes a feature. It does not prove that every c
 
 The largest missing parts for a port of a React app:
 
-- **No events from layout and scrolling**: no ResizeObserver, IntersectionObserver or scroll event. The app reads `ui.layout(node)` and `ui.scroll_offset(node)` after an update.
+- **No scroll event**: the app reads `ui.scroll_offset(node)` after an update. ResizeObserver and IntersectionObserver are there ([Observers](guide/observers.md)).
 - **No animation events and no animation handles**: no `animationend` or `transitionend`, no `element.animate()`.
 - **No touch events of your own**: fingers and pens come with their kind and id (`Input::Pointer`: the web's `pointerType` and `pointerId`), and the engine scrolls, taps, long-presses and pinches with them as a phone's browser does. The app gets actions (`on-click`, `on-pan`, `on-pinch` ...), not lists of fingers; pressure and tilt are not passed on. Gestures, `touch-action`, pointer capture and drag and drop inside the app are there.
 - **No query cache:** rf-store keeps local data with live queries, but there is no fetch cache like React Query.
