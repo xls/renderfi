@@ -2135,6 +2135,88 @@ fn wrapped_text_is_as_wide_as_the_room() {
     assert_eq!(abs.width, 200.0, "{abs:?}");
 }
 
+/// Fit-content with forced breaks: a heading with a block child in a
+/// centered flex column is as wide as its widest line, not as the room
+/// (Chromium: the probe's h1 is 352.5 px of 380 px, at x 13.75 + 10).
+#[test]
+fn a_forced_break_keeps_the_box_as_wide_as_its_widest_line() {
+    let mut ui = Ui::with_threads(1);
+    let root = ui
+        .load_markup(
+            r##"<link rel="preset" href="html"><body style="margin: 0; font: 14px sans-serif"><style>
+            .hero { display: flex; flex-direction: column; align-items: center; width: 380px }
+            .hero h1 { margin: 0; font: 900 28px/.95 sans-serif; text-transform: uppercase }
+            .hero em { display: block; font-style: normal }
+            </style>
+            <div class="hero"><h1 id="h">Call tonight's drama. <em>Who knew?</em></h1></div>
+            <div class="hero"><h1 id="one">Call tonight's drama.</h1></div>
+            <div class="hero"><h1 id="br">Call tonight's drama.<br>Who knew?</h1></div>
+            <div class="hero"><h1 id="mid">Who <em>Call tonight's drama.</em> knew?</h1></div>
+            <div class="hero"><h1 id="wrap">Who knew? <em>Call tonight's drama, all of it, again</em></h1></div>
+            </body>"##,
+        )
+        .unwrap();
+    ui.set_root(root).unwrap();
+    ui.update(400.0, 420.0);
+    assert!(ui.take_warnings().is_empty());
+    let rect = |id: &str| ui.layout(ui.find(id).unwrap()).unwrap().rect;
+    // the widest line is the first: the h1 is as wide as that line alone
+    let (h, one) = (rect("h"), rect("one"));
+    assert!(one.width < 380.0 && one.height < 30.0, "{one:?}");
+    assert_eq!(h.width, one.width, "{h:?}");
+    assert!((h.height - 2.0 * 28.0 * 0.95).abs() < 1.0, "two lines: {h:?}");
+    assert!((h.x - (380.0 - h.width) / 2.0).abs() < 0.01, "centered: {h:?}");
+    // a <br> is a forced break too
+    assert_eq!((rect("br").width, rect("br").height), (one.width, h.height));
+    // a block in the middle has a line of its own: three lines
+    let mid = rect("mid");
+    assert!(mid.width == one.width && (mid.height - 3.0 * 28.0 * 0.95).abs() < 1.0, "{mid:?}");
+    // a block whose text wraps makes the box as wide as the room
+    let wrap = rect("wrap");
+    assert_eq!(wrap.width, 380.0, "{wrap:?}");
+    assert!(wrap.height > 3.0 * 28.0 * 0.95 - 1.0, "three lines or more: {wrap:?}");
+}
+
+/// Spans in a text that become blocks and inlines again, gain and lose
+/// text, in a centered column: an update after each equals a full one.
+#[test]
+fn random_block_spans_in_text_equal_full_layouts() {
+    const PAGE: &str = r#"<link rel="preset" href="html"><body style="margin: 0">
+      <div style="display: flex; flex-direction: column; align-items: center; width: 200px">
+        <p id="t">One two <em id="s0">three</em> four <span id="s1">five six</span><b id="s2"></b> seven</p>
+      </div></body>"#;
+    let load = || {
+        let mut ui = Ui::with_threads(1);
+        let root = ui.load_markup(PAGE).unwrap();
+        ui.set_root(root).unwrap();
+        ui.update(300.0, 300.0);
+        ui
+    };
+    let displays = ["block", "inline", "flow-root", "list-item", "inline-block", "none"];
+    let texts = ["", " ", "x", "a few more words here", "a\nb"];
+    for seed in [1u64, 2, 3] {
+        let mut rng = rf_util::Rng::new(seed);
+        let (mut inc, mut full) = (load(), load());
+        for k in 0..40 {
+            let id = format!("s{}", rng.below(3));
+            let (d, t, op) = (displays[rng.below(displays.len())], texts[rng.below(texts.len())], rng.below(3));
+            for ui in [&mut inc, &mut full] {
+                let node = ui.find(&id).unwrap();
+                match op {
+                    0 => ui.set_style(node, &format!("display: {d}")).unwrap(),
+                    1 => ui.set(node, "text", t).unwrap(),
+                    // (a width, or auto: fit-content in the column)
+                    _ => ui.set_style(ui.find("t").unwrap(), &if k % 2 == 0 { "width: auto".into() } else { format!("width: {}px", 40 + k * 4) }).unwrap(),
+                }
+            }
+            inc.update(300.0, 300.0);
+            full.frame.invalidate();
+            full.update(300.0, 300.0);
+            crate::incremental_tests::assert_same(&mut inc, &mut full, &format!("seed {seed} step {k}"));
+        }
+    }
+}
+
 /// A name that the engine knows for another reason (an event like
 /// `pinch`, a keyword like `stretch`) is still an unknown property:
 /// it gives a warning, not silence.
