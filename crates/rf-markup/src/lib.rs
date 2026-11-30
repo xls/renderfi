@@ -1209,9 +1209,10 @@ impl Stylesheet {
         }
         // the other at-rules of the file hold under the same conditions
         if imp.supports.is_some() || imp.media.is_some() {
-            let mut shared: Vec<(Option<std::sync::Arc<Gate>>, Option<std::sync::Arc<Gate>>)> = Vec::new();
-            let mut gate = |when: &mut Option<std::sync::Arc<Gate>>| {
-                let same = |a: &Option<std::sync::Arc<Gate>>, b: &Option<std::sync::Arc<Gate>>| match (a, b) {
+            type When = Option<std::sync::Arc<Gate>>;
+            let mut shared: Vec<(When, When)> = Vec::new();
+            let mut gate = |when: &mut When| {
+                let same = |a: &When, b: &When| match (a, b) {
                     (Some(a), Some(b)) => std::sync::Arc::ptr_eq(a, b),
                     (None, None) => true,
                     _ => false,
