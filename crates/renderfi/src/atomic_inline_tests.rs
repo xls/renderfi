@@ -171,6 +171,8 @@ fn random_atomic_inline_changes_equal_full_builds() {
         "position: absolute; bottom: 0; left: 10%",
         "position: fixed; bottom: 3px; left: 3px",
         "display: none",
+        "display: block; width: 50px",
+        "position: relative; display: block",
     ];
     for seed in [1u64, 2, 3] {
         let mut rng = rf_util::Rng::new(seed);
@@ -247,4 +249,50 @@ fn an_empty_span_makes_no_line() {
     assert!(line > 10.0, "{line}");
     assert_eq!(rect(&ui, "padded").3, line);
     assert_eq!(rect(&ui, "sized").3, 8.0);
+}
+
+const PIC: &str = r#"<link rel="preset" href="html"><body style="margin: 0; padding: 10px; font: 14px sans-serif">
+  <style>
+    .pic { position: relative; display: block; width: 120px; aspect-ratio: 1; margin-bottom: 8px }
+    .time { position: absolute; top: 0; left: 0; padding: 4px 8px }
+  </style>
+  <span id="pic" class="pic"><span id="time" class="time">9:30pm</span></span>
+  <div id="after">after</div>
+</body>"#;
+
+/// A span with `display: block` set is a block container, whatever its
+/// tag: an absolute span in it is placed against it, as wide as its words.
+/// Chromium: the picture 120 x 120 at 10, 10; the tag at 10, 10, 62.7 x 24
+/// (its font: 16 px lines); the block after it at 138.
+#[test]
+fn a_span_made_a_block_holds_its_absolute_span() {
+    let ui = load(PIC, 400.0, 420.0);
+    assert_eq!(rect(&ui, "pic"), (10.0, 10.0, 120.0, 120.0));
+    let (x, y, w, h) = rect(&ui, "time");
+    assert_eq!((x, y), (10.0, 10.0));
+    assert!(w > 50.0 && w < 80.0, "as wide as its words and padding: {w}");
+    assert_eq!(h, rect(&ui, "after").3 + 8.0, "one line and the padding");
+    assert_eq!(rect(&ui, "after").1, 138.0);
+}
+
+/// The span changes its display and its size: an update equals a full build.
+#[test]
+fn a_span_made_a_block_updates_like_a_full_build() {
+    let steps: Vec<Step> = vec![
+        Box::new(|ui| ui.set_style(ui.find("pic").unwrap(), "display: inline").unwrap()),
+        Box::new(|ui| ui.set_style(ui.find("pic").unwrap(), "display: block; width: 60px").unwrap()),
+        Box::new(|ui| ui.set_style(ui.find("time").unwrap(), "left: auto; right: 0").unwrap()),
+        Box::new(|ui| ui.set_style(ui.find("pic").unwrap(), "").unwrap()),
+        Box::new(|ui| ui.set_style(ui.find("time").unwrap(), "position: static").unwrap()),
+    ];
+    let mut inc = load(PIC, 400.0, 420.0);
+    let mut full = load(PIC, 400.0, 420.0);
+    for (k, step) in steps.iter().enumerate() {
+        step(&mut inc);
+        step(&mut full);
+        inc.update(400.0, 420.0);
+        full.frame.invalidate();
+        full.update(400.0, 420.0);
+        same(&mut inc, &mut full, &format!("step {k}"));
+    }
 }

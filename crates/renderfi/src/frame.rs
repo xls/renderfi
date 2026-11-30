@@ -3072,10 +3072,15 @@ fn holds_boxes(cs: Option<&ComputedStyle>) -> bool {
 }
 
 /// Is a piece of a text with style `cs` a box that CSS takes out of the
-/// line (blockifies): one with `position: absolute` or `fixed`, or with
-/// `display: flex` or `grid` (not `inline-flex` or `inline-grid`).
+/// line (blockifies) when no words are around it: one with `position:
+/// absolute` or `fixed`, or with `display: flex` or `grid` (not
+/// `inline-flex` or `inline-grid`), or with `display: block` (or
+/// `flow-root`, `list-item`) set: whatever its tag, it is a block
+/// container then. (A span's own display is not `block`: only a rule or
+/// the node sets it.)
 fn blockified_box(cs: &ComputedStyle) -> bool {
-    cs.layout.display != L::Display::None && (cs.layout.position.out_of_flow() || (cs.items && !cs.inline_box))
+    let block = cs.layout.display == L::Display::Block && !cs.inline && !cs.inline_box;
+    cs.layout.display != L::Display::None && (cs.layout.position.out_of_flow() || (cs.items && !cs.inline_box) || block)
 }
 
 /// Is `node` a text node that lays out text: a text node (not one that
