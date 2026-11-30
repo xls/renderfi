@@ -759,3 +759,50 @@ fn an_inline_flex_span_with_a_block_updates_like_a_full_build() {
     ];
     steps_like_full_builds(BTN_GAP, 412.0, 900.0, &steps);
 }
+
+/// A button and a span with `display: inline-flex; width: 100%` in a
+/// 386 px block with 16 px side padding (litty's sheet footer, "Got
+/// it"); a span of 50% after a word.
+const PCT_INLINE: &str = r#"<link rel="preset" href="html"><body style="margin: 0">
+  <div id="f" style="width: 386px; padding: 12px 16px; box-sizing: border-box">
+    <button id="b" type="button" style="display: inline-flex; align-items: center; justify-content: center; gap: 6px; width: 100%; height: 54px; padding: 0 20px; border: none">Got it</button>
+  </div>
+  <div id="g" style="width: 386px; padding: 12px 16px; box-sizing: border-box">
+    <span id="s" style="display: inline-flex; width: 100%; height: 54px">Got it</span>
+  </div>
+  <div id="h" style="width: 300px">a <span id="half" style="display: inline-flex; width: 50%; height: 5px"></span></div>
+  <div id="i" style="width: 50%"><span id="w" style="display: inline-block; width: calc(100% - 10px); height: 5px">x</span></div>
+</body>"#;
+
+/// An inline-level box with a width in percent takes it of the block it
+/// is in, as a block does. Chromium: the button and the span 354 wide
+/// at x 16 (they were 81.17 and 41.17, their content); the 50% span 150
+/// after the word (it was 0); calc(100% - 10px) in a 206 px div 196.
+#[test]
+fn an_inline_flex_box_with_a_width_in_percent_takes_it_of_its_block() {
+    let ui = load(PCT_INLINE, 412.0, 900.0);
+    let (b, s) = (rect(&ui, "b"), rect(&ui, "s"));
+    assert_eq!((b.0, b.2, b.3), (16.0, 354.0, 54.0));
+    assert_eq!((s.0, s.2, s.3), (16.0, 354.0, 54.0));
+    assert_eq!(rect(&ui, "half").2, 150.0);
+    assert_eq!(rect(&ui, "w").2, 196.0);
+}
+
+/// The window and the blocks change size, the width changes: an update
+/// equals a full build (the percentages follow).
+#[test]
+fn an_inline_flex_box_with_a_width_in_percent_updates_like_a_full_build() {
+    let mut ui = load(PCT_INLINE, 412.0, 900.0);
+    ui.update(600.0, 900.0);
+    assert_eq!(rect(&ui, "w").2, 290.0);
+    ui.update(412.0, 900.0);
+    assert_eq!(rect(&ui, "w").2, 196.0);
+    let steps: Vec<Step> = vec![
+        Box::new(|ui| ui.set_style(ui.find("f").unwrap(), "width: 300px; padding: 0 10px").unwrap()),
+        Box::new(|ui| ui.set_style(ui.find("s").unwrap(), "display: inline-flex; width: 25%; height: 54px").unwrap()),
+        Box::new(|ui| ui.set_style(ui.find("h").unwrap(), "width: 200px").unwrap()),
+        Box::new(|ui| ui.set_style(ui.find("s").unwrap(), "display: inline-flex; height: 54px").unwrap()),
+        Box::new(|ui| ui.set_style(ui.find("f").unwrap(), "").unwrap()),
+    ];
+    steps_like_full_builds(PCT_INLINE, 412.0, 900.0, &steps);
+}

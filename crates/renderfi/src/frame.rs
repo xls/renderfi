@@ -4475,7 +4475,19 @@ impl<'a> Adapter<'a> {
         {
             return c;
         }
-        let fill = self.fill_of(child);
+        let mut fill = self.fill_of(child);
+        // a box with a width in percent (or a calc with one): of the room
+        // of the line, the width of the block it is in (CSS: its
+        // containing block), not of nothing
+        if fill.0.is_none()
+            && let Some(r) = room
+            && self.computed(child).is_some_and(|cs| !cs.layout.position.out_of_flow() && matches!(cs.layout.size.width, L::Dimension::Percent(_) | L::Dimension::Calc(..)))
+        {
+            let tree = self;
+            let known = L::Size { width: None, height: None };
+            let avail = L::Size { width: L::AvailableSpace::Definite(r), height: L::AvailableSpace::MaxContent };
+            fill.0 = Some(self.side(|cache| L::measure_node_known(&tree, child, known, L::Size { width: Some(r), height: None }, avail, cache)).width);
+        }
         let c = cached.filter(|c| c.fill == fill).unwrap_or_else(|| self.lay_inline(child, None, None, em, fill));
         let margins = c.across;
         // (an absolute box takes no room in the line: it is as wide as it wants)
@@ -4500,9 +4512,11 @@ impl<'a> Adapter<'a> {
         let width = limit.map_or(L::AvailableSpace::MaxContent, L::AvailableSpace::Definite);
         let mut tree = self;
         if fill.0.is_some() || fill.1.is_some() {
-            // an absolute box stretched by its insets: that size, the other
-            // from its content
-            let parent = self.holder_of(child).map_or(L::Size { width: None, height: None }, |(w, h)| L::Size { width: Some(w), height: Some(h) });
+            // an absolute box stretched by its insets, or a box with a
+            // width in percent: that size, the other from its content
+            // (an absolute box's percentages are of what it is placed against)
+            let out = self.computed(child).is_some_and(|cs| cs.layout.position.out_of_flow());
+            let parent = self.holder_of(child).filter(|_| out).map_or(L::Size { width: None, height: None }, |(w, h)| L::Size { width: Some(w), height: Some(h) });
             let room = L::Size { width, height: L::AvailableSpace::MaxContent };
             let w = fill.0.unwrap_or_else(|| self.side(|cache| L::measure_node_known(&tree, child, L::Size { width: None, height: fill.1 }, parent, room, cache)).width);
             let h = fill.1.unwrap_or_else(|| self.side(|cache| L::measure_node_known(&tree, child, L::Size { width: Some(w), height: None }, parent, room, cache)).height);
