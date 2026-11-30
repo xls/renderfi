@@ -17,6 +17,10 @@ A plugin is one piece of code that adds widget types, providers and functions. T
 | a file format | an image provider in a plugin |
 | functions that scripts and bindings call | a plugin spec (`<name>.rfspec`) |
 
+## Start from the template
+
+A plugin in its own repository starts from `templates/plugin`: a crate on `rf-plugin` built as `rlib`, `cdylib` and `staticlib`, a widget type, a spec with a function, a manifest, and a host test that links it in, loads it from a folder, hot reloads and unloads it. Follow [Ship a widget as a plugin from its own repository](../../../docs/guide/howto-plugin-repository.md). `scripts/check_templates.sh` builds and tests it.
+
 ## Steps
 
 1. **The manifest** `<name>.rfplugin` next to the library: `name` (a C identifier), `version`, `library`, `widgets`, `providers`, `spec`, `uninstall yes` when there is an exit. See `examples/plugins/gauge/gauge.rfplugin`.

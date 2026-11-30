@@ -1,0 +1,8 @@
+# The manifest of the plugin. rfLoadPlugins reads it in a plugin folder,
+# rf-gen --static-plugins reads it for C apps, the language server reads
+# it for completion. The library is the crate's cdylib next to this file.
+name tags
+version 0.1.0
+library rf_plugin_tags
+widgets tag-chip
+spec tags.rfspec

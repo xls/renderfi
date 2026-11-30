@@ -1,0 +1,34 @@
+# A widget as a renderfi plugin, in a repository of its own: start a new
+# plugin from this folder (see README.md). It is NOT part of the renderfi
+# workspace: it has its own [workspace] table and its own Cargo.lock.
+#
+#   cargo build --release    the library three ways (see [lib])
+#   cargo test --release     a host loads it linked in and from a folder
+
+[package]
+name = "rf-plugin-tags"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[workspace]
+
+# region: lib
+[lib]
+# rlib: a dependency of a Rust app, linked in (static).
+# cdylib: librf_plugin_tags.so (.dll, .dylib) next to tags.rfplugin in a
+#   plugin folder, loaded at run time with rfLoadPlugins (dynamic, hot reload).
+# staticlib: librf_plugin_tags.a for a C or C++ app that links it in.
+crate-type = ["rlib", "cdylib", "staticlib"]
+
+[dependencies]
+# The C ABI types and the table of functions: no renderfi code is linked
+# into the plugin. In your own repository:
+# rf-plugin = { git = "https://github.com/xls/renderfi" }
+rf-plugin = { path = "../../crates/rf-plugin" }
+
+[dev-dependencies]
+# The host of the tests: the C library, as an app uses it.
+rf-capi = { path = "../../crates/rf-capi" }
+# endregion

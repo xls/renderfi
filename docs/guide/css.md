@@ -1471,6 +1471,8 @@ The implicit anchor is the node whose `id` the `anchor` attribute gives, as the 
 - A `position-area` value tries that cell.
 - The first place where the box fits wins. When no place fits, the first place is used.
 - `position-try-order: most-width` (and the other values) tries the place with the most room first.
+- The node keeps the last place that fit, as on the web (the "last successful position option"). On the next layout it tries that place first and stays there while it fits. Only when it stops fitting are the places tried again in order. When no place fits, it stays at the last place that fit. So a node whose anchor moves (in a transition, say) does not jump back to an earlier place on the way.
+- The node forgets that place when it is not laid out (`display: none`, a closed popover, out of the tree), and when its `position-try-fallbacks`, `position-try-order`, `position-area`, `position-anchor` or an `@position-try` rule it names changes. To search from the first place again, hide the node and show it.
 
 `@position-try --name { ... }` holds the values of one place. It takes the insets, the margins, the sizes, `align-self`, `justify-self`, `position-anchor` and `position-area`. Other properties are an error, and so is `!important`.
 
@@ -1480,7 +1482,7 @@ A node in the top layer (`top-layer: true`, like the popups of rf-widgets) is pl
 
 - When the anchor moves in a layout, the node gets its new place in the same update.
 - When a scroll container scrolls the anchor, the node is drawn moved as far. Nothing is laid out, as a browser does.
-- When a scroll offset moves the anchor of a node with fallbacks or `no-overflow`, the node is placed again. So it can flip.
+- When a scroll offset moves the anchor of a node with fallbacks or `no-overflow`, the node is placed again. So it can flip when its place stops fitting.
 
 What is not as on the web:
 
@@ -2317,7 +2319,7 @@ The filtered picture is kept. It is made again only when the filter, the node's 
 
 - `mask-composite` says how a layer is put together with the layers below it: `add` (the default: over them), `subtract` (the layer where the ones below are not), `intersect` (only where both are) and `exclude` (where one of the two is, but not both). The bottom layer has nothing below it.
 - `mask-mode: luminance` takes the brightness of the colours, times their alpha: white shows the node, black hides it. `alpha` and `match-source` (the default) take the alpha.
-- `mask-origin` is the box `mask-position` and `mask-size` measure from, and `mask-clip` the box the layer is cut to. Both are the border box by default. Outside the clip box the layer hides the node. `mask-clip: no-clip` does not cut the layer: it also masks what the node draws outside its border box.
+- `mask-origin` is the box `mask-position` and `mask-size` measure from, and `mask-clip` the box the layer is cut to. Both are the border box by default. The clip box has the curves of `border-radius`, made smaller by the borders and the padding, as for `background-clip`: with `border-radius: 18px` and `padding: 4px`, the content box has corners of 14px. Outside the clip box the layer hides the node. `mask-clip: no-clip` does not cut the layer: it also masks what the node draws outside its border box.
 
 The `mask` shorthand sets all of them for each layer: an image, a place, `/` a size, a repeat, one or two boxes (origin, then clip; `no-clip` is a clip), a composite word and a mode word, in any order.
 

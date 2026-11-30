@@ -15,6 +15,17 @@
 //!   option (its own values, then each entry of `position-try-fallbacks`),
 //!   takes the first whose box fits, lays out its subtree at that size (the
 //!   layout cache does nothing when the size is the same) and places it.
+//! - A node with fallbacks keeps the last option that fit (CSS: the last
+//!   successful position option, `LastTry`). On the next placing it tries
+//!   that one first and keeps it while it fits; only when it stops fitting
+//!   are the options tried again in order. When none fits, it stays at the
+//!   last one that fit. So a node whose anchor moves does not jump back to
+//!   an earlier option at each step. The option is forgotten when the node
+//!   is not laid out (`display: none`, a closed popover, out of the tree),
+//!   or when `position-try-fallbacks`, `position-try-order`,
+//!   `position-area`, `position-anchor` or a `@position-try` rule it names
+//!   changes. `invalidate` keeps it, so a full update places the node as
+//!   the incremental one does.
 //! - The anchors' boxes are taken as they are drawn: with the scroll offsets
 //!   of now. When a scroll offset changes later, the node is drawn moved by
 //!   as much as its default anchor moved (`anchor_off`, through the sticky
@@ -56,6 +67,23 @@ pub(crate) struct Anchored {
     /// it (its static place, for an axis without insets).
     placed: Option<L::Rect>,
     static_at: (f32, f32),
+}
+
+/// The last option of an anchored node with fallbacks that fit, with the
+/// values that make it forgotten when they change.
+#[derive(Clone, Debug)]
+pub(crate) struct LastTry {
+    option: u32,
+    style: Arc<rf_core::anchoring::AnchorStyle>,
+    rules: Vec<Option<TryPlace>>,
+}
+
+impl LastTry {
+    /// Is it still the option to keep for a node with these values?
+    fn holds(&self, ast: &Arc<rf_core::anchoring::AnchorStyle>, rules: &[Option<TryPlace>]) -> bool {
+        let (a, b) = (&*self.style, &**ast);
+        (Arc::ptr_eq(&self.style, ast) || (a.tries == b.tries && a.order == b.order && a.area == b.area && a.default == b.default)) && self.rules == rules
+    }
 }
 
 /// A box in the coordinates of the positioned node's local box (from its
@@ -314,6 +342,12 @@ impl FrameState {
         self.anchors.get(&node)
     }
 
+    /// The option the anchored node `node` keeps (see the top of this file).
+    #[cfg(test)]
+    pub(crate) fn anchor_last(&self, node: NodeId) -> Option<u32> {
+        self.anchor_last.get(&node).map(|l| l.option)
+    }
+
     /// Keep the anchor lists up to date for `id`, just styled. `anchored`:
     /// an anchor places it.
     pub(super) fn note_anchor(&mut self, id: NodeId, cs: &ComputedStyle, anchored: bool) {
@@ -326,6 +360,7 @@ impl FrameState {
             self.anchors.entry(id).or_default();
         } else if !self.anchors.is_empty() {
             self.anchors.remove(&id);
+            self.anchor_last.remove(&id);
         }
     }
 
@@ -651,7 +686,9 @@ impl FrameState {
         let i = node.index().unwrap();
         let none = Anchored::default();
         let Some(nl) = self.layout(node).filter(|l| !l.hidden && !l.is_span && l.style.layout.display != L::Display::None) else {
+            // (not laid out: the option it kept is forgotten)
             self.anchors.insert(node, none);
+            self.anchor_last.remove(&node);
             return;
         };
         let cs = nl.style.clone();
@@ -663,6 +700,7 @@ impl FrameState {
         let by_widget = parent.is_some_and(|p| self.placing.contains(&p)) || self.in_text_node(ctx, node);
         let Some(pl) = parent.and_then(|p| self.layout(p)).filter(|l| !l.is_span && !by_widget) else {
             self.anchors.insert(node, none);
+            self.anchor_last.remove(&node);
             return;
         };
         let Some(local) = self.local.borrow().rects.get(i).copied().flatten() else { return };
@@ -745,21 +783,50 @@ impl FrameState {
             TryOrder::MostWidth => tried.sort_by(|a, b| (b.3[0].imcb.1 - b.3[0].imcb.0).total_cmp(&(a.3[0].imcb.1 - a.3[0].imcb.0))),
             TryOrder::MostHeight => tried.sort_by(|a, b| (b.3[1].imcb.1 - b.3[1].imcb.0).total_cmp(&(a.3[1].imcb.1 - a.3[1].imcb.0))),
         }
-        // the first place where the box fits, else the first one
-        let parent_size = L::Size { width: Some((cb.x1 - cb.x0).max(0.0)), height: Some((cb.y1 - cb.y0).max(0.0)) };
-        let mut chosen = None;
-        for (k, anchor, _, axes) in &tried {
-            let (bw, bh) = self.box_size(ctx, inputs, fonts, font_set, types, node, axes, parent_size);
-            let (x, y) = (axes[0].start(bw, was.static_at.0), axes[1].start(bh, was.static_at.1));
-            let fits = axes[0].fits(x, bw) && axes[1].fits(y, bh);
-            if chosen.is_none() || fits {
-                chosen = Some((*k, *anchor, L::Rect { x, y, width: bw, height: bh }, fits));
+        // the option kept from before (when its values did not change)
+        let last = match self.anchor_last.get(&node) {
+            Some(l) if !ast.tries.is_empty() && l.holds(&ast, &rules) => Some(l.option),
+            Some(_) => {
+                self.anchor_last.remove(&node);
+                None
             }
-            if fits || tried.len() == 1 {
-                break;
+            None => None,
+        };
+        // the kept option while it fits; else the first place where the box
+        // fits; else the kept option, or the first one
+        let parent_size = L::Size { width: Some((cb.x1 - cb.x0).max(0.0)), height: Some((cb.y1 - cb.y0).max(0.0)) };
+        let try_one = |t: &Tried| {
+            let (bw, bh) = self.box_size(ctx, inputs, fonts, font_set, types, node, &t.3, parent_size);
+            let (x, y) = (t.3[0].start(bw, was.static_at.0), t.3[1].start(bh, was.static_at.1));
+            let fits = t.3[0].fits(x, bw) && t.3[1].fits(y, bh);
+            (t.0, t.1, L::Rect { x, y, width: bw, height: bh }, fits)
+        };
+        let kept = last.and_then(|o| tried.iter().position(|t| t.0 == o));
+        let mut chosen = kept.map(|i| try_one(&tried[i])).filter(|c| c.3);
+        if chosen.is_none() {
+            let mut first = None;
+            for (i, t) in tried.iter().enumerate() {
+                if Some(i) == kept {
+                    continue;
+                }
+                let c = try_one(t);
+                if c.3 || tried.len() == 1 {
+                    chosen = Some(c);
+                    break;
+                }
+                first.get_or_insert(c);
+            }
+            if chosen.is_none() {
+                chosen = match kept {
+                    Some(i) => Some(try_one(&tried[i])),
+                    None => first,
+                };
             }
         }
         let Some((option, anchor, rect, fits)) = chosen else { return };
+        if fits && !ast.tries.is_empty() && last != Some(option) {
+            self.anchor_last.insert(node, LastTry { option, style: ast.clone(), rules });
+        }
         // lay out what is inside at that size (the cache does nothing when
         // the size and the room are the ones of before)
         let mut redo = Vec::new();

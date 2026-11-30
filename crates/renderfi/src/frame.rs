@@ -844,6 +844,9 @@ pub(crate) struct FrameState {
     /// their last placing found (anchor_pos.rs). They are in `lifted` and
     /// `sticky` too. Empty in most apps.
     anchors: FastMap<NodeId, anchor_pos::Anchored>,
+    /// The last place that fit, for anchored nodes with fallbacks
+    /// (anchor_pos.rs). Kept by `invalidate`, like the transitions.
+    anchor_last: FastMap<NodeId, anchor_pos::LastTry>,
     /// The nodes with an `anchor-name`.
     anchor_named: FastSet<NodeId>,
     /// A scroll offset moved the anchor of a node that tries other places
@@ -4639,6 +4642,7 @@ impl FrameState {
         self.declared_fixed.clear();
         self.sticky.clear();
         self.anchors.clear();
+        self.anchor_last.clear();
         self.anchor_named.clear();
         self.attached.clear();
         self.layers.clear();
@@ -4766,6 +4770,7 @@ impl FrameState {
                 }
                 if !self.anchors.is_empty() || !self.anchor_named.is_empty() {
                     self.anchors.remove(&n);
+                    self.anchor_last.remove(&n);
                     self.anchor_named.remove(&n);
                 }
             }
@@ -6679,10 +6684,15 @@ impl FrameState {
             // where it is. So keep what the transitions, the layout glides,
             // the `@container` rules and the top layer (the order its nodes
             // joined it) know from the last frame.
-            let again = (root.is_some() && self.root == root).then(|| (std::mem::take(&mut self.layouts), std::mem::take(&mut self.local.get_mut().rects), std::mem::take(&mut self.containers), std::mem::take(&mut self.glides), std::mem::take(&mut self.top)));
+            let again = (root.is_some() && self.root == root).then(|| (std::mem::take(&mut self.layouts), std::mem::take(&mut self.local.get_mut().rects), std::mem::take(&mut self.containers), std::mem::take(&mut self.glides), std::mem::take(&mut self.top), std::mem::take(&mut self.anchor_last)));
             self.forget();
-            if let Some((before, rects, containers, glides, mut top)) = again {
+            if let Some((before, rects, containers, glides, mut top, mut last)) = again {
                 (self.before, self.before_rects, self.containers, self.glides) = (before, rects, containers, glides);
+                // (the place an anchored node keeps: as the incremental update keeps it)
+                if !last.is_empty() {
+                    last.retain(|&n, _| ctx.node(n).is_some());
+                    self.anchor_last = last;
+                }
                 if !top.is_empty() {
                     top.retain(|&n, _| ctx.node(n).is_some());
                     self.top = top;

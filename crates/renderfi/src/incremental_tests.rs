@@ -2,6 +2,12 @@
 //! changes. One updates the normal way (only what changed); the other
 //! starts over before every update. Their styles, boxes, text and display
 //! lists must be the same.
+//!
+//! "Starts over" is `invalidate`, which keeps what the last frame knows
+//! about motion: the transitions, the glides, and the place each anchored
+//! node with fallbacks keeps (its last successful position option,
+//! anchor_pos.rs). Both UIs keep that place from their own last update, so
+//! the same changes give the same place in both.
 
 use crate::native::{Children, Event, Handled, NativeWidget, Painter, Size, WidgetCx};
 use crate::*;

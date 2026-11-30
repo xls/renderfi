@@ -1769,13 +1769,7 @@ A UI with no composite widget pays one test per frame for all this. With them, `
 
 ### Markup, composite or native?
 
-| use | when | cost |
-|---|---|---|
-| plain markup and CSS, maybe a node type with defaults (`add_type`) | the look is boxes and text and the app (or CSS `:hover`, `:checked`, transitions) does the rest: cards, toolbars, a knob the app turns | nothing extra |
-| a composite widget (`Composite`) | a reusable control made of a few styled parts with its own keys, drags, popups and `on-change`: a stepper, a rating, a tag field, a date picker. Its parts are nodes, so CSS themes them and screen readers see them | a few nodes per widget; code runs on input and on change |
-| a native widget ([native-widgets.md](native-widgets.md)) | the content is too much or too free for nodes: thousands of items, curves, a text engine, a graph, a plot. It measures, paints and handles input itself | one node; you paint, hit test and describe accessibility yourself |
-
-Start at the top and go down only when the row above cannot do it. A composite widget may contain native widgets and the other way round.
+Plain markup and CSS, a node type, a markup component, a composite widget, a native widget or an add-in: the table that decides, with the cost of each, is [How to choose: component, composite or native widget](howto-choose-widget-kind.md). Start at the top and go down only when the row above cannot do it.
 
 ## Styling each widget
 

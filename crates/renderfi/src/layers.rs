@@ -29,7 +29,7 @@ use rf_core::deco::BgBox;
 use rf_core::effects::{Blend, ClipShape, Composite, FilterFn, FilterList, MaskImage, MaskLayer, MaskMode, NodeEffects};
 use rf_core::style::PaintStyle;
 use rf_core::NodeId;
-use rf_render::{BlendMode, Cmd, ColorMatrix, DisplayList, FillRule, Filter, FilterOp, Image, Layer, Paint, Path, PathVerb, Rect, Spread};
+use rf_render::{BlendMode, Cmd, ColorMatrix, DisplayList, FillRule, Filter, FilterOp, Image, Layer, Paint, Path, PathVerb, Radii, Rect, Spread};
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -67,6 +67,9 @@ pub(crate) struct MaskKey {
     shape: Option<ClipShape>,
     /// The border box (at 0,0), the padding box and the content box.
     boxes: [Rect; 3],
+    /// The corners of the border box: a layer is cut to its `mask-clip`
+    /// box with the curves of that box, as a background is.
+    radii: Radii,
     /// Where a layer with `mask-clip: no-clip` is painted: the border box
     /// and what the node draws outside it.
     area: Rect,
@@ -132,18 +135,19 @@ fn rect_path(width: f32, height: f32) -> Arc<Path> {
 
 /// The boxes a mask layer can be cut to or measured from, with the
 /// border box `rect` at 0,0: the border box, the padding box and the
-/// content box (`content` is where the layout put it).
-pub(crate) fn mask_boxes(ps: &PaintStyle, rect: &Rect, content: &Rect) -> [Rect; 3] {
+/// content box (`content` is where the layout put it), and the corners
+/// of the border box.
+pub(crate) fn mask_boxes(ps: &PaintStyle, rect: &Rect, content: &Rect) -> ([Rect; 3], Radii) {
     let w = ps.border_sides().map(|s| s.0);
     let border = Rect::new(0.0, 0.0, rect.width, rect.height);
     let padding = Rect::new(w[3], w[0], (rect.width - w[1] - w[3]).max(0.0), (rect.height - w[0] - w[2]).max(0.0));
-    [border, padding, Rect::new(content.x - rect.x, content.y - rect.y, content.width, content.height)]
+    ([border, padding, Rect::new(content.x - rect.x, content.y - rect.y, content.width, content.height)], crate::deco::radii(ps, rect))
 }
 
 /// The key of the mask of a node, or `None` without one. `boxes`: see
 /// [`mask_boxes`]; `bounds`: a box around what the node draws, with its
 /// corner at 0,0 (x0 y0 x1 y1).
-pub(crate) fn mask_key(e: &NodeEffects, shape: Option<ClipShape>, boxes: [Rect; 3], bounds: [f32; 4], images: &HashMap<String, Arc<Image>>, scale: f32) -> Option<MaskKey> {
+pub(crate) fn mask_key(e: &NodeEffects, shape: Option<ClipShape>, (boxes, radii): ([Rect; 3], Radii), bounds: [f32; 4], images: &HashMap<String, Arc<Image>>, scale: f32) -> Option<MaskKey> {
     let shape = shape.filter(|s| !matches!(s, ClipShape::Round { .. }));
     if e.masks.is_empty() && e.mask_border.is_none() && shape.is_none() {
         return None;
@@ -170,7 +174,7 @@ pub(crate) fn mask_key(e: &NodeEffects, shape: Option<ClipShape>, boxes: [Rect; 
     // (the border widths: a mask border measures with them)
     let p = boxes[1];
     let border = [p.y, boxes[0].width - p.x - p.width, boxes[0].height - p.y - p.height, p.x];
-    Some(MaskKey { masks: e.masks.clone(), border: e.mask_border.clone().map(|b| (b, border)), shape, boxes, area, pixels, scale })
+    Some(MaskKey { masks: e.masks.clone(), border: e.mask_border.clone().map(|b| (b, border)), shape, boxes, radii, area, pixels, scale })
 }
 
 /// `mask-mode: luminance`: the alpha becomes the luminance of the straight
@@ -339,17 +343,18 @@ fn mask_layer(dl: &mut DisplayList, m: &MaskLayer, key: &MaskKey, images: &HashM
     // a tile that reaches past the clip box is cut
     let (first, end) = (tiles.at(x0, y0), tiles.at(x1 - 1, y1 - 1));
     let past = first.x < clip.x || first.y < clip.y || end.x + end.width > clip.x + clip.width || end.y + end.height > clip.y + clip.height;
-    let cut = past && !m.no_clip;
-    if cut {
-        dl.push_clip(clip, 0.0);
-    }
+    // (and the box has the curves of the border box, made smaller by the
+    // borders and the padding: CSS cuts a mask layer as a background)
+    let radii = if m.no_clip { Radii::default() } else { crate::deco::inner_radii(&key.radii, &key.boxes[0], &clip) };
+    let cut = (past || !radii.is_zero()) && !m.no_clip;
+    let layered = cut && dl.push_clip_radii(clip, &radii);
     for ty in y0..y1 {
         for tx in x0..x1 {
             mask_tile(dl, image, tiles.at(tx, ty), images, key.scale);
         }
     }
     if cut {
-        dl.pop_clip();
+        dl.pop_clip_radii(layered);
     }
 }
 

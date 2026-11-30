@@ -1,0 +1,34 @@
+# A renderfi app in a repository of its own: start a new app from this
+# folder (see README.md). It is NOT part of the renderfi workspace: it has
+# its own [workspace] table and its own Cargo.lock, as your repository will.
+#
+#   cargo run --release      the app in a window
+#   cargo test --release     the tests, headless
+
+[package]
+name = "my-app"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[workspace]
+
+# region: dependencies
+[dependencies]
+# In this repository the crates come by path. In your own repository use
+# the git lines instead (one repository, so one `git` for each crate):
+# renderfi = { git = "https://github.com/xls/renderfi" }
+# rf-app = { git = "https://github.com/xls/renderfi" }
+# rf-platform = { git = "https://github.com/xls/renderfi" }
+# rf-widgets = { git = "https://github.com/xls/renderfi" }
+renderfi = { path = "../../crates/renderfi" }
+rf-app = { path = "../../crates/rf-app" }
+rf-platform = { path = "../../crates/rf-platform" }
+rf-widgets = { path = "../../crates/rf-widgets" }
+
+[dev-dependencies]
+# Headless tests: input, pictures (the CPU renderer) and the checklist of
+# native widgets. Run `sh scripts/bootstrap.sh` in renderfi once for it.
+rf-testkit = { path = "../../crates/rf-testkit" }
+# endregion

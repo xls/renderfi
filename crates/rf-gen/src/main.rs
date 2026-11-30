@@ -14,7 +14,8 @@
 //!   rf-gen --static-plugins a.rfplugin b.rfplugin ... --out FILE.c
 //!       the table that installs the plugins linked into an app
 //!
-//! The example plugins of this repository (examples/plugins/*/*.rfspec) are
+//! The example plugins of this repository (examples/plugins/*/*.rfspec and
+//! the plugin template, templates/plugin) are
 //! outputs of the plain run, so `--check` covers them.
 //!
 //! No dependencies outside the workspace. The spec syntax is documented at the top of the spec file.
@@ -165,13 +166,17 @@ fn load_plugin(core: &spec::Spec, path: &Path) -> Result<plugin::PluginSpec, Str
     plugin::load(core, &text).map_err(|e| format!("{}:{e}", path.display()))
 }
 
-/// The example plugins of this repository: each `examples/plugins/*/*.rfspec`
-/// gets its C header next to it, and a plugin crate (a Cargo.toml in the
-/// folder) gets `src/functions.rs`.
+/// The example plugins of this repository and the plugin template: each
+/// `examples/plugins/*/*.rfspec` and `templates/*/*.rfspec` gets its C
+/// header next to it, and a plugin crate (a Cargo.toml in the folder) gets
+/// `src/functions.rs`.
 fn plugin_outputs(root: &Path, spec: &spec::Spec) -> Result<Vec<(PathBuf, String)>, String> {
     let mut out = Vec::new();
-    let Ok(dirs) = std::fs::read_dir(root.join("examples/plugins")) else { return Ok(out) };
-    let mut specs: Vec<PathBuf> = dirs.flatten().filter_map(|d| std::fs::read_dir(d.path()).ok()).flatten().flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|e| e == "rfspec")).collect();
+    let mut specs = Vec::new();
+    for top in ["examples/plugins", "templates"] {
+        let Ok(dirs) = std::fs::read_dir(root.join(top)) else { continue };
+        specs.extend(dirs.flatten().filter_map(|d| std::fs::read_dir(d.path()).ok()).flatten().flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|e| e == "rfspec")));
+    }
     specs.sort();
     for path in specs {
         let p = load_plugin(spec, &path)?;
