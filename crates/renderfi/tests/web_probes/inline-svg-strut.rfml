@@ -1,0 +1,11 @@
+<!DOCTYPE html>
+<link rel="preset" href="html">
+<!-- A span whose only content is an inline svg still has its line's strut: the line box is as high as
+     the span's line-height (font-size 48px x line-height 1 = 48), and the svg (40 high) sits on the baseline.
+     Chromium (measured): .e 40x48 (a grid item), .f 1280x48 (a block). renderfi: .e 40x40, .f 300x40 (the svg alone).
+     litty: the product page's empty picture, `.dhero-emoji` (templates.css) with the Gift icon, 48 in
+     Chromium, 40 in renderfi. -->
+<html><body style="margin: 0">
+<div style="display: grid; place-items: center; width: 200px; height: 100px"><span class="e" style="font-size: 48px; line-height: 1"><svg viewBox="0 0 10 10" width="40" height="40"><rect width="10" height="10" fill="red"/></svg></span></div>
+<div><span class="f" style="display: block; font-size: 48px; line-height: 1"><svg viewBox="0 0 10 10" width="40" height="40"><rect width="10" height="10" fill="red"/></svg></span></div>
+</body></html>

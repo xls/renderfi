@@ -70,6 +70,8 @@ const PROBES: &[Probe] = &[
     probe("flex1-min-content-floor.rfml", 412.0, 300.0, &["#a x = 0", "#a w = 186", "#b x = 190", "#b w = 190"]),
     // a leading space of a text that is its own flex item collapses
     probe("flex-text-item-leading-space.rfml", 412.0, 300.0, &["#a w = #b w"]),
+    // a span that holds only an inline svg keeps its line's strut (Chromium .e 40x48, .f 48 high)
+    probe("inline-svg-strut.rfml", 1280.0, 400.0, &[".e w = 40", ".e h = 48", ".f h = 48"]),
     // width and height attributes give an img its ratio before it loads
     probe("img-size-attributes-ratio.rfml", 412.0, 400.0, &["#a rect = 0 0 145.6 145.6", "#b rect = 0 145.6 145.6 145.6"]),
     // a z-index: -1 child of an isolated box paints over its background, also in a button

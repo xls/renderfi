@@ -173,3 +173,38 @@ fn the_rows_of_a_repeat_in_a_paragraph_update_like_a_full_build() {
     ];
     steps_like_full_builds(RUNS, 300.0, 400.0, &steps);
 }
+
+/// A span that holds only an inline svg, a picture or an inline-block,
+/// in a grid and as a block; the same box with display: block.
+const STRUT: &str = r#"<link rel="preset" href="html"><body style="margin: 0">
+  <div style="display: grid; place-items: center; width: 200px; height: 100px"><span id="e" style="font-size: 48px; line-height: 1"><svg viewBox="0 0 10 10" width="40" height="40"><rect width="10" height="10"/></svg></span></div>
+  <div><span id="f" style="display: block; font-size: 48px; line-height: 1"><svg viewBox="0 0 10 10" width="40" height="40"><rect width="10" height="10"/></svg></span></div>
+  <div><span id="g" style="display: block; font-size: 48px; line-height: 1"><span style="display: inline-block; width: 40px; height: 40px"></span></span></div>
+  <div><span id="h" style="display: block; font-size: 48px; line-height: 1"><svg style="display: block" viewBox="0 0 10 10" width="40" height="40"><rect width="10" height="10"/></svg></span></div>
+</body>"#;
+
+/// A span with only an inline box in it is a line: the strut of its font
+/// takes part, the box sits on the baseline. Chromium: 40 x 48 in the
+/// grid, 48 high as a block (renderfi had the svg alone, 40); a block svg
+/// is out of the line: 40.
+#[test]
+fn a_span_with_only_an_inline_box_keeps_its_strut() {
+    let ui = load(STRUT, 412.0, 900.0);
+    assert_eq!((rect(&ui, "e").2, rect(&ui, "e").3), (40.0, 48.0), "{:?}", rect(&ui, "e"));
+    assert_eq!(rect(&ui, "f").3, 48.0, "{:?}", rect(&ui, "f"));
+    assert_eq!(rect(&ui, "g").3, 48.0, "{:?}", rect(&ui, "g"));
+    assert_eq!(rect(&ui, "h").3, 40.0, "{:?}", rect(&ui, "h"));
+}
+
+/// The svg goes block and back, the font size changes: an update equals a
+/// full build.
+#[test]
+fn a_span_with_only_an_inline_box_updates_like_a_full_build() {
+    let steps: Vec<Step> = vec![
+        Box::new(|ui| ui.set_style(ui.find("e").unwrap(), "font-size: 20px").unwrap()),
+        Box::new(|ui| ui.set_style(ui.find("h").unwrap(), "display: inline").unwrap()),
+        Box::new(|ui| ui.set_style(ui.find("e").unwrap(), "").unwrap()),
+        Box::new(|ui| ui.set_style(ui.find("h").unwrap(), "").unwrap()),
+    ];
+    steps_like_full_builds(STRUT, 412.0, 900.0, &steps);
+}
