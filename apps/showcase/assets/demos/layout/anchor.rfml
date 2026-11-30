@@ -1,0 +1,33 @@
+<box class="demo l-anchor">
+  <text class="hint">Anchor positioning ties a box to another box. Point at the tool buttons: each tooltip sits above its button (position-area: top). The menu is as wide as its button (anchor-size). In the frame, the four buttons have the same popover rule; position-try-fallbacks flips it when it does not fit, so the popovers at the edges turn inward.</text>
+  <box class="row">
+    <box class="side">
+      <box class="toolbar">
+        <button class="tool tip-btn t1" label="Bold"><svg src="icons/bold.svg"/></button>
+        <text class="tip p1">Bold</text>
+        <button class="tool t2" label="Italic"><svg src="icons/italic.svg"/></button>
+        <text class="tip p2">Italic</text>
+        <button class="tool t3" label="Link"><svg src="icons/share.svg"/></button>
+        <text class="tip p3">Add a link</text>
+      </box>
+      <box class="sort">
+        <button class="sort-btn" on-click="toggle"><text>Sort by: newest first</text><svg src="icons/chevron-down.svg"/></button>
+        <box class="menu">
+          <text class="opt on">Newest first</text>
+          <text class="opt">Oldest first</text>
+          <text class="opt">Name</text>
+        </box>
+      </box>
+    </box>
+    <box class="frame">
+      <button class="pin a1"><text>Top left</text></button>
+      <button class="pin a2"><text>Top right</text></button>
+      <button class="pin a3"><text>Bottom left</text></button>
+      <button class="pin a4 edge-btn try" on-click="toggle"><text>Bottom right</text></button>
+      <box class="pop b1"><text class="t">Below, to the right</text><text class="s">the first place fits</text></box>
+      <box class="pop b2"><text class="t">Flipped inline</text><text class="s">no room at the right</text></box>
+      <box class="pop b3"><text class="t">Flipped block</text><text class="s">no room below</text></box>
+      <box class="pop b4"><text class="t">Flipped both ways</text><text class="s">click its button: it moves</text></box>
+    </box>
+  </box>
+</box>

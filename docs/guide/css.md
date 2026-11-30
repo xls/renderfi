@@ -1741,7 +1741,7 @@ It works for left-to-right text without boxes inside; other text is clipped. For
 **`text-transform`** changes the letters shown; the `text` property keeps what was written. `capitalize` makes the first letter of every word upper case. Text fields show what was typed.
 
 **`white-space`**: text nodes always keep the spaces and line breaks of their `text` (markup collapses white space when it reads loose text, as HTML does; a `text="..."` attribute is kept as written).
-So `pre-wrap` and `pre-line` wrap like `normal`, and `pre` is one line per line break like `nowrap`. With `break-spaces`, spaces at the end of a line take room and wrap instead of hanging out of the line. The same holds for the values of `white-space-collapse`: `collapse`, `preserve-breaks` and `preserve-spaces` change nothing in a text node.
+So `pre-wrap` and `pre-line` wrap like `normal`, and `pre` is one line per line break like `nowrap`. With `break-spaces`, spaces at the end of a line take room and wrap instead of hanging out of the line. With `pre` (and `white-space-collapse: preserve` or `preserve-spaces` with `nowrap`), they take room and do not wrap, as on the web: a list marker `1. ` keeps the room of its space. Of the values of `white-space-collapse`, `collapse` and `preserve-breaks` change nothing in a text node.
 
 **`overflow-wrap`** says what happens to a word wider than the line. The default here is `break-word`: the word is cut at the end of the line (this was always so in renderfi; the web's default is `normal`).
 `normal` keeps the word whole: it sticks out of the box. **`word-break: break-all`** lets a line break between any two characters; `keep-all` stops breaks between Chinese, Japanese and Korean characters.

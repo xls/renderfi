@@ -122,3 +122,29 @@ fn nodes_with_attr_do_not_share_a_style() {
         assert_eq!(ui.layout(*r).unwrap().rect.width, (i * 3) as f32);
     }
 }
+
+/// attr(), sibling-index() and if() in a `style` attribute and in
+/// `set_style`, as in a sheet (they were refused there: the value was read
+/// at once, before the node's attributes and place were known).
+#[test]
+fn the_value_functions_work_in_a_style_attribute_and_set_style() {
+    // (no stylesheet: the declarations make the cascade run by themselves)
+    let mut ui = Ui::with_threads(1);
+    let markup = r##"<box style="flex-direction: column; align-items: flex-start">
+        <box id="a" data-w="30" style="width: attr(data-w px, 5px); height: 2"/>
+        <box id="b" style="width: calc(sibling-index() * 10px); height: 2; --size: big; padding-top: if(style(--size: big): 6px; else: 1px)"/>
+        <box id="c" data-c="#00ff00" style="height: 2"/>
+      </box>"##;
+    let root = ui.load_markup(markup).unwrap();
+    ui.set_root(root).unwrap();
+    let c = ui.find("c").unwrap();
+    ui.set_style(c, "width: calc(sibling-index() * 7px); background-color: attr(data-c type(<color>), red)").unwrap();
+    ui.update(400.0, 300.0);
+    let l = |id: &str| ui.layout(ui.find(id).unwrap()).unwrap().clone();
+    assert_eq!(l("a").rect.width, 30.0);
+    // (border-box: the 6px of padding of the if() make the box 6 high, the else branch 2)
+    assert_eq!((l("b").rect.width, l("b").rect.height), (20.0, 6.0));
+    assert_eq!(l("c").rect.width, 21.0);
+    assert_eq!(l("c").style.paint.background, 0xff00_ff00);
+    assert!(ui.take_warnings().is_empty(), "{:?}", ui.take_warnings());
+}

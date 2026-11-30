@@ -883,9 +883,10 @@ fn column_rules_are_drawn_between_columns_with_content() {
     const RED: u32 = 0xFFFF_0000;
     let (mut ui, _, k) = page(
         ".cols { display: block; columns: 3; column-gap: 20px; column-rule: 2px solid red; width: 340px } .cols box { height: 10px } .span { column-span: all }
-         .plain { display: block; columns: 2; column-rule: 4px none red } .plain box { height: 10px }",
+         .plain { display: block; columns: 2; column-rule: 4px none red } .plain box { height: 10px }
+         .bare { display: block; column-width: 50px }",
         "display: block",
-        &[("box", "class: cols"), ("box", "class: plain")],
+        &[("box", "class: cols"), ("box", "class: plain"), ("box", "class: bare")],
     );
     let cells: Vec<NodeId> = (0..4).map(|_| ui.add(Some(k[0]), "box", "").unwrap()).collect();
     ui.add(Some(k[1]), "box", "").unwrap();
@@ -912,6 +913,7 @@ fn column_rules_are_drawn_between_columns_with_content() {
     let rule = ui.layout(k[0]).unwrap().style.column_rule.as_deref().copied();
     assert_eq!(rule, Some(rf_core::style::ColumnRule { width: 2.0, color: RED, line: rf_core::deco::Line::Solid }));
     assert_eq!(ui.layout(k[1]).unwrap().style.column_rule, None, "style none: no line");
+    assert_eq!(ui.layout(k[2]).unwrap().style.column_rule, None, "no column-rule-style: no line (the default is none)");
 }
 
 // ---- text ------------------------------------------------------------------------

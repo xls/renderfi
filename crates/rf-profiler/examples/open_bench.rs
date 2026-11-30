@@ -3,9 +3,9 @@
 //!
 //!   cargo run --release -p rf-profiler --example open_bench
 //!
-//! A small app with `RF_ZONES` zones of its own per frame (default 300)
-//! and a wait of `RF_WAIT_MS` per frame (default 3: about 240 frames a
-//! second) runs for `RF_SECONDS` seconds (default 10) with the profiler recording in the background
+//! A small app with `RF_BENCH_ZONES` zones of its own per frame (default 300)
+//! and a wait of `RF_BENCH_WAIT_MS` per frame (default 3: about 240 frames a
+//! second) runs for `RF_BENCH_SECONDS` seconds (default 10) with the profiler recording in the background
 //! (`Options::background`), the viewer closed. Then the viewer opens, and
 //! the bench prints the time of the turn of the loop that opens it and of
 //! the next turns, in steps: `frame` (`Profiler::frame`: gather, refresh,
@@ -29,14 +29,14 @@ const APP: &str = r##"
   <box id="grid" style="flex-direction: row; flex-wrap: wrap; gap: 6"/>
 </box>"##;
 
-/// `RF_ZONES`: the app's own zones per frame (default 300).
+/// `RF_BENCH_ZONES`: the app's own zones per frame (default 300).
 fn zones_per_frame() -> u32 {
-    std::env::var("RF_ZONES").ok().and_then(|s| s.parse().ok()).unwrap_or(300)
+    rf_util::env::number("RF_BENCH_ZONES").unwrap_or(300)
 }
 
-/// `RF_WAIT_MS`: the wait of a frame (default 3: about 240 frames a second).
+/// `RF_BENCH_WAIT_MS`: the wait of a frame (default 3: about 240 frames a second).
 fn wait_ms() -> u64 {
-    std::env::var("RF_WAIT_MS").ok().and_then(|s| s.parse().ok()).unwrap_or(3)
+    rf_util::env::number("RF_BENCH_WAIT_MS").unwrap_or(3)
 }
 
 fn ms(d: Duration) -> f64 {
@@ -92,7 +92,7 @@ fn turn(ui: &mut Ui, profiler: &mut Profiler, gpu: &mut Option<VulkanRenderer>, 
 }
 
 fn main() {
-    let seconds: f64 = std::env::var("RF_SECONDS").ok().and_then(|s| s.parse().ok()).unwrap_or(10.0);
+    let seconds: f64 = rf_util::env::number("RF_BENCH_SECONDS").unwrap_or(10.0);
     let mut ui = Ui::new();
     let root = ui.load_markup(APP).unwrap();
     ui.set_root(root).unwrap();

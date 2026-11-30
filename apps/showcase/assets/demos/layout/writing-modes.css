@@ -1,0 +1,44 @@
+/* writing-mode: in vertical-rl the lines run down and stack from the
+   right; the height of the box is its inline size. */
+.l-modes .row { align-items: stretch; gap: 28px }
+
+.l-modes .poster {
+  writing-mode: vertical-rl; height: 300px; flex-direction: column; align-items: flex-start; gap: 14px; padding: 20px 18px;
+  border-radius: 14px; color: #f4ecdf;
+  background-image: radial-gradient(circle at 16% 88%, #ffe9a8 0 4%, #ffe9a800 5%),
+    radial-gradient(ellipse at 50% 120%, #2c4a8a, #2c4a8a00 60%), linear-gradient(#0d1530, #1b1f4a);
+  box-shadow: 0 16px 40px #00000060;
+}
+.l-modes .kicker { padding: 8px 3px; letter-spacing: 0.1em; border-radius: 4px; background-color: #e5484d; color: #ffffff; font-size: 12px; font-weight: bold }
+.l-modes .title { font-size: 38px; font-weight: bold; letter-spacing: 0.08em; line-height: 1.1 }
+.l-modes .body { inline-size: 250px; font-size: 13px; line-height: 1.6; color: #d7d0e8 }
+.l-modes .latin { font-size: 11px; letter-spacing: 0.3em; text-transform: uppercase; color: #9aa3c7; margin-block-start: auto }
+
+/* sideways-lr: the label reads from the bottom up, beside the plot */
+.l-modes .chart { gap: 8px; padding: 16px; border-radius: 14px; background-color: var(--panel); border: 1px solid var(--line) }
+.l-modes .axis { writing-mode: sideways-lr; text-align: center; color: var(--muted); font-size: 12px; letter-spacing: 0.06em }
+.l-modes .plot { flex-direction: column; gap: 6px; width: 220px }
+.l-modes .bars { height: 220px; align-items: flex-end; gap: 8px; border-bottom: 1px solid var(--line);
+  background-image: repeating-linear-gradient(to top, var(--line) 0 1px, transparent 1px 25%) }
+.l-modes .bar { flex-grow: 1; border-radius: 5px 5px 0 0; background-image: linear-gradient(#7aa2f7, #bb9af7) }
+.l-modes .bar:nth-child(1) { height: 35% }
+.l-modes .bar:nth-child(2) { height: 55% }
+.l-modes .bar:nth-child(3) { height: 48% }
+.l-modes .bar:nth-child(4) { height: 70% }
+.l-modes .bar:nth-child(5) { height: 92% }
+.l-modes .bar:nth-child(6) { height: 64% }
+.l-modes .bar:nth-child(7) { height: 40% }
+.l-modes .days { justify-content: space-around; color: var(--muted); font-size: 11px }
+
+/* logical properties: start and end are left and right, or right and
+   left in right-to-left text */
+.l-modes .cards { flex-direction: column; gap: 14px; width: 300px; justify-content: center }
+.l-modes .card {
+  align-items: center; gap: 12px; padding-block: 12px; padding-inline: 14px 12px; border-radius: 10px;
+  background-color: var(--panel);
+  border-inline-start: 5px solid #f7768e;
+}
+.l-modes .txt { flex-direction: column; gap: 3px; flex-shrink: 1 }
+.l-modes .name { font-weight: bold }
+.l-modes .line { color: var(--muted); font-size: 12px }
+.l-modes .card > svg { width: 20px; height: 20px; flex-shrink: 0; color: #e0af68; margin-inline-start: auto }

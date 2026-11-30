@@ -1,0 +1,23 @@
+/* One rule for every quote: the marks come from quotes, which is auto
+   (the marks of the lang) unless a node sets it. */
+.x-quotes .q::before { content: open-quote }
+.x-quotes .q::after { content: close-quote }
+
+.x-quotes .row { gap: 14px; align-items: stretch }
+.x-quotes .card { flex-direction: column; justify-content: space-between; gap: 12px; width: 200px; padding: 16px;
+  border-radius: 12px; background-color: var(--panel); border: 1px solid var(--line) }
+.x-quotes .card .q { font-size: 17px; line-height: 1.4 }
+.x-quotes .card .q::before, .x-quotes .card .q::after { color: var(--accent); font-weight: bold }
+.x-quotes .who { color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: 0.1em }
+
+/* a pull quote: its own pair of marks, and a big mark of the first pair
+   drawn by the box; the quote inside takes the second pair */
+.x-quotes .pull { flex-direction: column; gap: 8px; max-width: 640px; padding: 22px 26px 22px 70px; border-radius: 14px;
+  quotes: "\201C" "\201D" "\2018" "\2019";
+  background-image: linear-gradient(120deg, color-mix(in oklab, var(--panel), #bb9af7 12%), var(--panel)) }
+.x-quotes .pull::before { content: open-quote; position: absolute; left: 18px; top: 4px;
+  font-size: 72px; font-weight: bold; color: #bb9af7 }
+.x-quotes .said { flex-wrap: wrap; font-size: 20px; line-height: 1.4 }
+.x-quotes .said .inner { color: #bb9af7 }
+.x-quotes .said::after { content: close-quote; font-size: 20px; color: #bb9af7 }
+.x-quotes .by { color: var(--muted); font-size: 12px }

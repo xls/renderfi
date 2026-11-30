@@ -107,6 +107,9 @@ This page lists every variable. The list is made from one table in the code (`rf
 |---|---|---|---|---|
 | `RF_AUTOCLOSE_MS` | a number | not set | `rf_app::auto_close` | Close the app after this many milliseconds. For checking a window with no person there. `rf_app::run` and `rfRun` read it. |
 | `RF_BENCH_FULL` | `1` or `0` | 0 | none | The CPU benchmark runs every scene at every size. |
+| `RF_BENCH_SECONDS` | a number | 10 | none | The profiler's open_bench example records this many seconds in the background before it opens the viewer. |
+| `RF_BENCH_WAIT_MS` | a number | 3 | none | The wait of one frame in the profiler's open_bench example, in milliseconds. |
+| `RF_BENCH_ZONES` | a number | 300 | none | The zones per frame of the app in the profiler's open_bench example. |
 | `RF_BLESS` | `1` or `0` | 0 | none | Tests write their golden files new and do not compare. Look at the difference before you commit. |
 | `RF_CASES` | a number | set by each test | none | How many random cases the random tests run. |
 | `RF_DUMP` | `1` or `0` | 0 | none | The modeler example of renderfi prints its node tree. |

@@ -1,0 +1,15 @@
+<box class="demo l-masonry">
+  <text class="hint">A pin board from multi-column layout: the cards flow down the first column and on into the next, and the columns get the same height. break-inside: avoid keeps each card whole. Turn it off: a card may then break between its picture and its text, across two columns.</text>
+  <button class="play switch try" on-click="toggle"><svg/><text>break-inside: auto</text></button>
+  <box class="board">
+    <box class="card"><box class="pic p1"/><text class="t">Lake at dawn</text><text class="s">Mist over still water, before the wind.</text></box>
+    <box class="card"><box class="pic p2"/><text class="t">Dune</text><text class="s">Sand in long waves.</text></box>
+    <box class="card"><box class="pic p3"/><text class="t">Northern lights</text><text class="s">Green curtains over a frozen fjord, seen from a cabin at two in the morning.</text></box>
+    <box class="card"><box class="pic p4"/><text class="t">Coral</text><text class="s">Warm water, bright colours.</text></box>
+    <box class="card"><box class="pic p5"/><text class="t">City at night</text><text class="s">Neon in the rain.</text></box>
+    <box class="card"><box class="pic p6"/><text class="t">Forest</text><text class="s">Moss, ferns and old pines.</text></box>
+    <box class="card"><box class="pic p7"/><text class="t">Lavender</text><text class="s">Rows of purple to the horizon.</text></box>
+    <box class="card"><box class="pic p8"/><text class="t">Glacier</text><text class="s">Blue ice that is older than the town below it.</text></box>
+    <box class="card"><box class="pic p9"/><text class="t">Desert road</text><text class="s">One line to the mountains.</text></box>
+  </box>
+</box>

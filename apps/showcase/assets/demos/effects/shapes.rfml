@@ -1,0 +1,9 @@
+<box class="demo e-shapes">
+  <text class="hint">clip-path cuts a box to a shape. path() takes SVG path data in pixels; shape() takes commands with percentages, so it fits any size. Point at a shape: it morphs, because both shapes have the same commands, point by point.</text>
+  <box class="row">
+    <box class="cell"><box class="shape blob try"/><text class="label">shape() with curves</text></box>
+    <box class="cell"><box class="shape play"/><text class="label">path(): play to pause</text></box>
+    <box class="cell"><box class="shape bubble"><text class="say">Hello!</text></box><text class="label">shape(): the tail moves</text></box>
+    <box class="cell"><box class="shape star"/><text class="label">polygon(): a star opens</text></box>
+  </box>
+</box>

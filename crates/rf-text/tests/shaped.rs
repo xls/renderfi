@@ -78,6 +78,7 @@ fn lines_of_shaped_text_are_the_lines_of_a_layout() {
             word_break: *r.pick(&[WordBreak::Normal, WordBreak::Normal, WordBreak::BreakAll, WordBreak::KeepAll]),
             keep_words: r.one_in(5),
             break_spaces: r.one_in(8),
+            keep_end_spaces: r.one_in(8),
             no_hyphens: r.one_in(6),
             tab_size: *r.pick(&[TabSize::Spaces(8.0), TabSize::Spaces(2.0), TabSize::Px(33.0), TabSize::Spaces(0.0)]),
             ..LayoutOptions::default()

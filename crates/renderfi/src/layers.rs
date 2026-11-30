@@ -364,8 +364,10 @@ fn mask_tile(dl: &mut DisplayList, image: &MaskImage, r: Rect, images: &HashMap<
             let (sin, cos) = angle.to_radians().sin_cos();
             let length = (w * sin).abs() + (h * cos).abs();
             let (cx, cy, dx, dy) = (r.x + w / 2.0, r.y + h / 2.0, sin * length / 2.0, -cos * length / 2.0);
-            let stops: Arc<[(f32, u32)]> = MaskImage::stops_in(stops, length, *space).into();
-            let paint = Paint::Linear { x1: cx - dx, y1: cy - dy, x2: cx + dx, y2: cy + dy, stops, spread: spread(*repeating), transform: rf_render::IDENTITY };
+            let (from, to, stops) = repeat_span(MaskImage::stops_in(stops, length, *space), *repeating, false);
+            let (x1, y1) = (cx - dx + 2.0 * dx * from, cy - dy + 2.0 * dy * from);
+            let (x2, y2) = (cx - dx + 2.0 * dx * to, cy - dy + 2.0 * dy * to);
+            let paint = Paint::Linear { x1, y1, x2, y2, stops: stops.into(), spread: spread(*repeating), transform: rf_render::IDENTITY };
             dl.path(rect(w, h), rf_render::IDENTITY, Some((paint, FillRule::NonZero)), None);
         }
         MaskImage::Radial { circle, size, x, y, stops, repeating, space } => {
@@ -375,8 +377,10 @@ fn mask_tile(dl: &mut DisplayList, image: &MaskImage, r: Rect, images: &HashMap<
                 // an ellipse is a circle drawn through a transform that
                 // scales the y axis: path and gradient are given before it
                 let k = ry / rx;
-                let stops: Arc<[(f32, u32)]> = MaskImage::stops_in(stops, rx, *space).into();
-                let paint = Paint::Radial { cx: r.x + cx, cy: (r.y + cy) / k, r: rx, fx: r.x + cx, fy: (r.y + cy) / k, stops, spread: spread(*repeating), transform: rf_render::IDENTITY };
+                // (a repeating radial gradient repeats from the centre to its
+                // last stop: the radius is cut there)
+                let (_, to, stops) = repeat_span(MaskImage::stops_in(stops, rx, *space), *repeating, true);
+                let paint = Paint::Radial { cx: r.x + cx, cy: (r.y + cy) / k, r: rx * to, fx: r.x + cx, fy: (r.y + cy) / k, stops: stops.into(), spread: spread(*repeating), transform: rf_render::IDENTITY };
                 let path = Arc::new(Path::new(vec![PathVerb::MoveTo(r.x, r.y / k), PathVerb::LineTo(r.x + w, r.y / k), PathVerb::LineTo(r.x + w, (r.y + h) / k), PathVerb::LineTo(r.x, (r.y + h) / k), PathVerb::Close]));
                 dl.path(path, [1.0, 0.0, 0.0, k, 0.0, 0.0], Some((paint, FillRule::NonZero)), None);
             }
@@ -394,6 +398,21 @@ fn mask_tile(dl: &mut DisplayList, image: &MaskImage, r: Rect, images: &HashMap<
         // (cross-fade() and image-set() draw as on a background)
         MaskImage::Set(_) | MaskImage::CrossFade(_) => crate::deco::draw_image(dl, image, r, 1.0, images, scale),
     }
+}
+
+/// The part of the gradient line that a repeating gradient repeats: from
+/// its first stop to its last (as parts of the line), with the stops made
+/// parts of that span. The renderer's `Spread::Repeat` repeats the whole
+/// line, so the line is cut to the span. `from_zero`: the span starts at 0
+/// (a radial gradient, whose start is its centre). Not repeating: the
+/// whole line.
+fn repeat_span(stops: Vec<(f32, u32)>, repeating: bool, from_zero: bool) -> (f32, f32, Vec<(f32, u32)>) {
+    let (first, last) = match (stops.first(), stops.last()) {
+        (Some(a), Some(b)) if repeating && b.0 > a.0 && b.0 > 0.0 => (if from_zero { 0.0 } else { a.0 }, b.0),
+        _ => return (0.0, 1.0, stops),
+    };
+    let span = last - first;
+    (first, last, stops.into_iter().map(|(t, c)| ((t - first) / span, c)).collect())
 }
 
 /// How a gradient goes on past its last stop.

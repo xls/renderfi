@@ -792,6 +792,10 @@ pub struct LayoutOptions {
     /// Spaces at the end of a line take room and go to the next line
     /// instead of hanging out (CSS `white-space: break-spaces`).
     pub break_spaces: bool,
+    /// Spaces at the end of a line take room instead of hanging out of it
+    /// (CSS `white-space: pre`: the marker `1. ` of a list item keeps the
+    /// room of its space).
+    pub keep_end_spaces: bool,
     /// A soft hyphen (U+00AD) is no place to break (CSS `hyphens: none`).
     /// By default a line may break there, and then shows a hyphen.
     pub no_hyphens: bool,

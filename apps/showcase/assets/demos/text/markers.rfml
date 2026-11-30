@@ -1,0 +1,54 @@
+<box class="demo x-markers">
+  <text class="hint">@counter-style makes list markers of your own: fixed symbols, a cycle, a prefix and a suffix on the numbers of another style. ::marker styles the marker like any text, and its content can be a string with counter(list-item). Each list is boxes with display: list-item.</text>
+  <box class="row">
+    <box class="card">
+      <text class="title">Steps</text>
+      <box class="list steps">
+        <box class="li"><text>Choose a plan</text></box>
+        <box class="li"><text>Invite your team</text></box>
+        <box class="li"><text>Import your files</text></box>
+        <box class="li"><text>Ship it</text></box>
+      </box>
+    </box>
+    <box class="card">
+      <text class="title">Done today</text>
+      <box class="list done">
+        <box class="li"><text>Write the tests</text></box>
+        <box class="li"><text>Fix the menu</text></box>
+        <box class="li"><text>Answer the mail</text></box>
+      </box>
+    </box>
+    <box class="card">
+      <text class="title">The moon</text>
+      <box class="list moon">
+        <box class="li"><text>New moon</text></box>
+        <box class="li"><text>Waxing crescent</text></box>
+        <box class="li"><text>First quarter</text></box>
+        <box class="li"><text>Waxing gibbous</text></box>
+        <box class="li"><text>Full moon</text></box>
+      </box>
+    </box>
+    <box class="card">
+      <text class="title">House rules</text>
+      <box class="list rules">
+        <box class="li"><text>Be kind.</text></box>
+        <box class="li">
+          <text>Keep it clean:</text>
+          <box class="list sub">
+            <box class="li"><text>the kitchen</text></box>
+            <box class="li"><text>the stairs</text></box>
+          </box>
+        </box>
+        <box class="li"><text>Lock the door.</text></box>
+      </box>
+    </box>
+    <box class="card">
+      <text class="title">Questions</text>
+      <box class="list faq">
+        <box class="li"><text>Can I change my plan later?</text></box>
+        <box class="li"><text>Is there a free trial?</text></box>
+        <box class="li"><text>Where are my files kept?</text></box>
+      </box>
+    </box>
+  </box>
+</box>

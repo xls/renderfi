@@ -1,0 +1,70 @@
+<box class="demo s-wk">
+  <text class="hint">The ::-webkit-scrollbar rules of Chrome and Safari style the bars: the width of the bar, the colour and the radius of the thumb, a colour under the pointer and while held, the track. Point at a list to see its track; the last list hides its bar with display: none and still scrolls.</text>
+  <box class="row">
+    <box class="col"><text class="title">Slim pill</text><box class="box pill try">
+        <box class="line"><text class="n">01</text><text class="name">Night Drive</text><text class="time">3:00</text></box>
+        <box class="line"><text class="n">02</text><text class="name">Blue Hour</text><text class="time">4:17</text></box>
+        <box class="line"><text class="n">03</text><text class="name">Paper Moon</text><text class="time">5:34</text></box>
+        <box class="line"><text class="n">04</text><text class="name">Glass Rain</text><text class="time">3:51</text></box>
+        <box class="line"><text class="n">05</text><text class="name">Low Tide</text><text class="time">4:08</text></box>
+        <box class="line"><text class="n">06</text><text class="name">Static</text><text class="time">5:25</text></box>
+        <box class="line"><text class="n">07</text><text class="name">Northbound</text><text class="time">3:42</text></box>
+        <box class="line"><text class="n">08</text><text class="name">Afterglow</text><text class="time">4:59</text></box>
+        <box class="line"><text class="n">09</text><text class="name">Slow Fade</text><text class="time">5:16</text></box>
+        <box class="line"><text class="n">10</text><text class="name">City Lights</text><text class="time">3:33</text></box>
+        <box class="line"><text class="n">11</text><text class="name">Undertow</text><text class="time">4:50</text></box>
+        <box class="line"><text class="n">12</text><text class="name">Polaris</text><text class="time">5:07</text></box>
+        <box class="line"><text class="n">13</text><text class="name">Wildflower</text><text class="time">3:24</text></box>
+        <box class="line"><text class="n">14</text><text class="name">Echoes</text><text class="time">4:41</text></box>
+      </box></box>
+    <box class="col"><text class="title">Wide, with a track</text><box class="box wide">
+        <box class="line"><box class="dot c0"/><text class="name">index.html</text></box>
+        <box class="line"><box class="dot c1"/><text class="name">app.css</text></box>
+        <box class="line"><box class="dot c2"/><text class="name">main.rs</text></box>
+        <box class="line"><box class="dot c3"/><text class="name">README.md</text></box>
+        <box class="line"><box class="dot c0"/><text class="name">logo.svg</text></box>
+        <box class="line"><box class="dot c1"/><text class="name">notes.txt</text></box>
+        <box class="line"><box class="dot c2"/><text class="name">data.json</text></box>
+        <box class="line"><box class="dot c3"/><text class="name">build.sh</text></box>
+        <box class="line"><box class="dot c0"/><text class="name">icon.png</text></box>
+        <box class="line"><box class="dot c1"/><text class="name">test.rs</text></box>
+        <box class="line"><box class="dot c2"/><text class="name">lib.rs</text></box>
+        <box class="line"><box class="dot c3"/><text class="name">Cargo.toml</text></box>
+        <box class="line"><box class="dot c0"/><text class="name">LICENSE</text></box>
+        <box class="line"><box class="dot c1"/><text class="name">todo.md</text></box>
+      </box></box>
+    <box class="col"><text class="title">Square, like an editor</text><box class="box square">
+        <box class="line"><text class="n">1</text><text class="code">fn main() &#123;</text></box>
+        <box class="line"><text class="n">2</text><text class="code">    let ui = Ui::new();</text></box>
+        <box class="line"><text class="n">3</text><text class="code">    let root = ui.load(MARKUP);</text></box>
+        <box class="line"><text class="n">4</text><text class="code">    ui.set_root(root);</text></box>
+        <box class="line"><text class="n">5</text><text class="code">    loop &#123;</text></box>
+        <box class="line"><text class="n">6</text><text class="code">        ui.update(w, h);</text></box>
+        <box class="line"><text class="n">7</text><text class="code">        draw(&amp;ui);</text></box>
+        <box class="line"><text class="n">8</text><text class="code">    }</text></box>
+        <box class="line"><text class="n">9</text><text class="code">}</text></box>
+        <box class="line"><text class="n">10</text><text class="code"> </text></box>
+        <box class="line"><text class="n">11</text><text class="code">fn draw(ui: &amp;Ui) &#123;</text></box>
+        <box class="line"><text class="n">12</text><text class="code">    // the frame</text></box>
+        <box class="line"><text class="n">13</text><text class="code">    let list = ui.frame();</text></box>
+        <box class="line"><text class="n">14</text><text class="code">    gpu.render(list);</text></box>
+        <box class="line"><text class="n">15</text><text class="code">}</text></box>
+      </box></box>
+    <box class="col"><text class="title">display: none</text><box class="box none">
+        <box class="msg"><text>Are you coming tonight?</text></box>
+        <box class="msg me"><text>Yes, at eight</text></box>
+        <box class="msg"><text>Bring the map</text></box>
+        <box class="msg me"><text>Which one?</text></box>
+        <box class="msg"><text>The old one, with the lake</text></box>
+        <box class="msg me"><text>OK</text></box>
+        <box class="msg"><text>See you there</text></box>
+        <box class="msg me"><text>It is snowing here</text></box>
+        <box class="msg"><text>Same here</text></box>
+        <box class="msg me"><text>Take the bus then</text></box>
+        <box class="msg"><text>Good idea</text></box>
+        <box class="msg me"><text>Leaving now</text></box>
+        <box class="msg"><text>I am at the stop</text></box>
+        <box class="msg me"><text>Almost there</text></box>
+      </box></box>
+  </box>
+</box>

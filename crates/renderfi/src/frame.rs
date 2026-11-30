@@ -2065,6 +2065,8 @@ fn layout_options(para: &TextStyle, w: Widths) -> LayoutOptions {
         };
         options.keep_words = para.bits & TextStyle::KEEP_WORDS != 0;
         options.break_spaces = para.bits & TextStyle::BREAK_SPACES != 0;
+        // (`pre`: the spaces at the end of a line that does not wrap take room)
+        options.keep_end_spaces = para.nowrap && para.bits & TextStyle::PRE_SPACES != 0;
     }
     if para.rare != 0 {
         use rf_core::style::TextRare;
@@ -5669,6 +5671,11 @@ impl FrameState {
     pub(crate) fn declared(&self, ctx: &Context, node: NodeId, prop: Atom) -> Option<Value> {
         let sheet = self.sheets.get(node.index()?).and_then(Option::as_ref).filter(|_| self.layout(node).is_some());
         sheet.and_then(|s| s.important_value(prop)).or_else(|| ctx.get_set(node, prop)).or_else(|| sheet.and_then(|s| s.value(prop))).cloned()
+    }
+
+    /// Some node has declarations of its own that go through the cascade.
+    pub(crate) fn any_own_decls(&self) -> bool {
+        !self.press.is_empty()
     }
 
     /// The node has declarations of its own that go through the cascade.

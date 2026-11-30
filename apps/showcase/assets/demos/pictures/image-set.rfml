@@ -1,0 +1,16 @@
+<box class="demo p-sets">
+  <text class="hint">image-set() gives a picture for each screen scale, and the screen takes the one that fits: 1x here, 2x on a screen with twice the pixels. Both are drawn at the same size; the 2x picture has twice the pixels. cross-fade() mixes two pictures by parts: from the day to the night, and in the large box an @property percentage moves the mix.</text>
+  <box class="row">
+    <box class="cell"><box class="badge pick"/><text class="label">image-set(1x, 2x): the pick</text></box>
+    <box class="cell"><box class="badge one"/><text class="label">the 1x picture</text></box>
+    <box class="cell"><box class="badge two"/><text class="label">the 2x picture</text></box>
+  </box>
+  <box class="row">
+    <box class="cell"><box class="photo f0"/><text class="label">day</text></box>
+    <box class="cell"><box class="photo f25"/><text class="label">25% night</text></box>
+    <box class="cell"><box class="photo f50"/><text class="label">50%</text></box>
+    <box class="cell"><box class="photo f75"/><text class="label">75%</text></box>
+    <box class="cell"><box class="photo f100"/><text class="label">night</text></box>
+    <box class="cell"><box class="photo big cycle"/><text class="label">cross-fade(night var(--night), day)</text></box>
+  </box>
+</box>

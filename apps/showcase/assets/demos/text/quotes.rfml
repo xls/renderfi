@@ -1,0 +1,17 @@
+<box class="demo x-quotes">
+  <text class="hint">content: open-quote and close-quote show the marks of the quotes property. With quotes: auto (the default) the marks come from the lang of the node: English, German, French and Japanese below, with one rule for all four. A quote inside a quote takes the second pair.</text>
+  <box class="row">
+    <box class="card" lang="en"><text class="q">The best way out is always through.</text><text class="who">English</text></box>
+    <box class="card" lang="de"><text class="q">Aller Anfang ist schwer.</text><text class="who">German</text></box>
+    <box class="card" lang="fr"><text class="q">Petit à petit, l'oiseau fait son nid.</text><text class="who">French</text></box>
+    <box class="card" lang="ja"><text class="q">継続は力なり。</text><text class="who">Japanese</text></box>
+  </box>
+  <box class="pull">
+    <box class="said">
+      <text>She looked at the map and said: </text>
+      <text class="q inner">the lake is closer than it looks</text>
+      <text>, and she was right.</text>
+    </box>
+    <text class="by">from “The night the lake froze”</text>
+  </box>
+</box>

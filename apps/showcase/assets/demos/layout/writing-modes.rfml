@@ -1,0 +1,30 @@
+<box class="demo l-modes">
+  <text class="hint">writing-mode turns the lines. Left: a poster set from top to bottom, with its lines stacked from the right (vertical-rl), as in Japanese. Middle: a chart whose axis label reads from the bottom up (sideways-lr). Right: one card, left to right and right to left. Its logical properties (border-inline-start, padding-inline, margin-inline-start) follow the direction of the text.</text>
+  <box class="row">
+    <box class="poster">
+      <text class="kicker">No. 07</text>
+      <text class="title">Summer night</text>
+      <text class="body">The stars come out one by one. The wind comes in from the sea and moves the lights of the town.</text>
+      <text class="latin">Words and photos: the night club</text>
+    </box>
+    <box class="chart">
+      <text class="axis">Visitors per day</text>
+      <box class="plot">
+        <box class="bars">
+          <box class="bar"/><box class="bar"/><box class="bar"/><box class="bar"/><box class="bar"/><box class="bar"/><box class="bar"/>
+        </box>
+        <box class="days"><text>M</text><text>T</text><text>W</text><text>T</text><text>F</text><text>S</text><text>S</text></box>
+      </box>
+    </box>
+    <box class="cards">
+      <box class="card">
+        <box class="txt"><text class="name">Left to right</text><text class="line">The bar is at the start of the line, the star at its end.</text></box>
+        <svg src="icons/star.svg"/>
+      </box>
+      <box class="card" dir="rtl">
+        <box class="txt"><text class="name">מימין לשמאל</text><text class="line">הפס בתחילת השורה, הכוכב בסופה.</text></box>
+        <svg src="icons/star.svg"/>
+      </box>
+    </box>
+  </box>
+</box>

@@ -78,6 +78,23 @@ fn break_spaces_wraps_spaces() {
     assert_eq!(wrap.lines.last().unwrap().end, text.len());
 }
 
+/// `white-space: pre`: the spaces at the end of a line take room (the
+/// marker `1. ` of a list item); else they hang out of it. In a
+/// right-to-left line they are at the left, inside the line.
+#[test]
+fn pre_keeps_the_room_of_spaces_at_the_end() {
+    let fc = coll();
+    let hang = lay(&fc, "1.  ", LayoutOptions::default());
+    let kept = lay(&fc, "1.  ", LayoutOptions { keep_end_spaces: true, ..Default::default() });
+    let bare = lay(&fc, "1.", LayoutOptions::default());
+    assert_eq!(hang.width, bare.width, "the spaces hang");
+    let space = lay(&fc, "1. .", LayoutOptions::default()).width - lay(&fc, "1..", LayoutOptions::default()).width;
+    assert!(space > 1.0 && (kept.width - bare.width - 2.0 * space).abs() < 0.01, "two spaces of {space}: {} and {}", kept.width, bare.width);
+    let rtl = lay(&fc, "\u{5d0}  ", LayoutOptions { keep_end_spaces: true, direction: rf_text::Direction::Rtl, ..Default::default() });
+    assert!(rtl.glyphs.iter().all(|g| g.x >= -1e-3), "nothing hangs to the left of the line");
+    assert!(rtl.width > lay(&fc, "\u{5d0}", LayoutOptions { direction: rf_text::Direction::Rtl, ..Default::default() }).width + space);
+}
+
 #[test]
 fn a_raised_span_and_tabular_digits() {
     let fc = coll();

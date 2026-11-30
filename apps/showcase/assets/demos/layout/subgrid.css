@@ -1,0 +1,23 @@
+/* subgrid: the outer grid has three rows (head, list, foot). Each card
+   spans them and takes them as its own rows, so the parts of all cards
+   share one size per row: the tallest head sets the row of every head. */
+.l-sub .cards { display: grid; grid-template-columns: repeat(3, minmax(0, 220px)); column-gap: 16px; align-items: start }
+.l-sub .card {
+  display: grid; grid-row: span 3; grid-template-rows: subgrid; row-gap: 14px;
+  padding: 18px; border-radius: 14px; border: 1px solid var(--line);
+  background-image: linear-gradient(160deg, color-mix(in oklab, var(--panel), var(--accent) 6%), var(--panel));
+}
+.l-sub .card.best { border-color: var(--accent);
+  box-shadow: 0 10px 30px color-mix(in oklab, var(--accent) 25%, transparent) }
+.l-sub .head { flex-direction: column; gap: 4px }
+.l-sub .name { font-size: 18px; font-weight: bold }
+.l-sub .tag { color: var(--muted); font-size: 12px }
+.l-sub .list { flex-direction: column; gap: 6px }
+.l-sub .item::before { content: "\2713"; margin-right: 8px; color: var(--accent); font-weight: bold }
+.l-sub .foot { flex-direction: row; align-items: center; justify-content: space-between; gap: 8px;
+  padding-top: 12px; border-top: 1px solid var(--line) }
+.l-sub .price { font-size: 22px; font-weight: bold; font-variant-numeric: tabular-nums }
+
+/* off: each card is a column of its own, so its parts sit where its own
+   content puts them */
+.l-sub:has(.switch.on) .card { display: flex; flex-direction: column; grid-template-rows: none }

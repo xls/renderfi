@@ -1,0 +1,9 @@
+<box class="demo e-bimg">
+  <text class="hint">border-image draws a picture in the border instead of the border. It cuts the picture in nine parts: the corners go in the corners, the edges along the sides. The source can be a gradient or an image. The last card turns its gradient with an @property angle.</text>
+  <box class="row">
+    <box class="card gradient"><text class="t">A gradient</text><text class="s">border-image: linear-gradient(...) 1</text></box>
+    <box class="card framed"><text class="t">An image, cut in nine</text><text class="s">url(frame) 16 round: the corners stay, the edges repeat</text></box>
+    <box class="card tape"><text class="t">Stripes</text><text class="s">a repeating gradient, slice 12</text></box>
+    <box class="card turning"><text class="t">A turning light</text><text class="s">conic-gradient(from var(--angle))</text></box>
+  </box>
+</box>

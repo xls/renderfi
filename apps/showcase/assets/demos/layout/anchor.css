@@ -1,0 +1,69 @@
+/* Anchor positioning: anchor-name names a box, position-anchor ties an
+   absolute box to it, and position-area or anchor() places it there. */
+.l-anchor .row { align-items: flex-start; gap: 40px }
+.l-anchor .side { flex-direction: column; align-items: flex-start; gap: 56px; padding-top: 44px }
+
+/* tooltips: above their button, centered on it */
+.l-anchor .toolbar { gap: 4px; padding: 4px; border-radius: 10px; background-color: var(--panel); border: 1px solid var(--line) }
+.l-anchor .tool { width: 34px; height: 34px; padding: 0; justify-content: center; align-items: center }
+.l-anchor .tool > svg { width: 18px; height: 18px }
+.l-anchor .t1 { anchor-name: --bold }
+.l-anchor .t2 { anchor-name: --italic }
+.l-anchor .t3 { anchor-name: --link }
+.l-anchor .p1 { position-anchor: --bold }
+.l-anchor .p2 { position-anchor: --italic }
+.l-anchor .p3 { position-anchor: --link }
+.l-anchor .tip {
+  position: absolute; position-area: top; margin-bottom: 8px;
+  padding: 4px 9px; border-radius: 6px; font-size: 12px; white-space: nowrap;
+  background-color: var(--tooltip); color: var(--tooltip-fg); box-shadow: 0 4px 14px #00000050;
+  opacity: 0; translate: 0 4px; pointer-events: none;
+  transition: opacity 150ms ease-out, translate 150ms ease-out;
+}
+.l-anchor .tool:hover + .tip { opacity: 1; translate: 0 0 }
+
+/* a menu under its button, at least as wide as the button */
+.l-anchor .sort-btn { anchor-name: --sort; gap: 8px; align-items: center }
+.l-anchor .sort-btn > svg { width: 14px; height: 14px; transition: rotate 200ms ease }
+.l-anchor .sort-btn.on > svg { rotate: 180deg }
+.l-anchor .menu {
+  position: absolute; position-anchor: --sort;
+  top: anchor(bottom); left: anchor(left); min-width: anchor-size(width); margin-top: 6px;
+  flex-direction: column; padding: 4px; border-radius: 8px;
+  background-color: var(--popup); border: 1px solid var(--line); box-shadow: 0 10px 30px #00000060;
+  display: none; opacity: 0; translate: 0 -6px;
+  transition: opacity 160ms ease-out, translate 160ms ease-out, display 160ms allow-discrete;
+}
+.l-anchor .sort-btn.on + .menu { display: flex; opacity: 1; translate: 0 0 }
+@starting-style { .l-anchor .sort-btn.on + .menu { opacity: 0; translate: 0 -6px } }
+.l-anchor .opt { padding: 6px 10px; border-radius: 5px }
+.l-anchor .opt:hover { background-color: var(--tree-hover) }
+.l-anchor .opt.on { color: var(--accent) }
+
+/* one popover rule for four buttons: below and to the right first, then
+   flipped when that place does not fit in the frame */
+.l-anchor .frame { width: 420px; height: 340px; border-radius: 14px; border: 2px dashed var(--line);
+  background-image: radial-gradient(circle at 50% 50%, color-mix(in oklab, var(--accent) 10%, transparent), transparent 70%) }
+.l-anchor .pin { position: absolute; transition: right 450ms ease-in-out, bottom 450ms ease-in-out }
+.l-anchor .a1 { left: 12px; top: 12px; anchor-name: --a1 }
+.l-anchor .a2 { right: 12px; top: 12px; anchor-name: --a2 }
+.l-anchor .a3 { left: 12px; bottom: 12px; anchor-name: --a3 }
+.l-anchor .a4 { right: 12px; bottom: 12px; anchor-name: --a4 }
+.l-anchor .a4.on { right: 230px; bottom: 175px }
+.l-anchor .b1 { position-anchor: --a1 }
+.l-anchor .b2 { position-anchor: --a2 }
+.l-anchor .b3 { position-anchor: --a3 }
+.l-anchor .b4 { position-anchor: --a4 }
+.l-anchor .pop {
+  position: absolute; position-area: bottom span-right; margin: 8px 0 0 0; width: 170px;
+  position-try-fallbacks: flip-block, flip-inline, flip-block flip-inline;
+  flex-direction: column; gap: 2px; padding: 10px 12px; border-radius: 10px;
+  background-color: var(--popup); border: 1px solid color-mix(in oklab, var(--accent) 45%, var(--line));
+  box-shadow: 0 8px 24px #00000050;
+}
+.l-anchor .pop .t { font-weight: bold }
+.l-anchor .pop .s { color: var(--muted); font-size: 12px }
+
+@media (prefers-reduced-motion: reduce) {
+  .l-anchor .pin, .l-anchor .tip, .l-anchor .menu { transition: none }
+}

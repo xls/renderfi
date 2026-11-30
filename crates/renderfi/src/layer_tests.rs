@@ -542,3 +542,24 @@ fn the_positions_and_sizes_of_mask_layers_animate_layer_by_layer() {
     let e = ui.layout(ui.find("m").unwrap()).unwrap().style.paint.effects.clone().unwrap();
     assert_eq!([e.masks[0].layer.x, e.masks[1].layer.y], [px(50.0), px(50.0)]);
 }
+
+/// A repeating gradient in a mask repeats from its first stop to its last
+/// (it was drawn once, then its last color to the end of the box), also with
+/// mask-mode: luminance and for a radial gradient.
+#[test]
+fn repeating_mask_gradients_repeat_their_stops() {
+    let markup = r#"<box style="width: 400; height: 300; background-color: #ffffff"><box id="m"/></box>"#;
+    let red = |s: &rf_render::Surface, x: u32, y: u32| s.pixel(x, y) == 0xFFFF_0000;
+    for mask in ["repeating-linear-gradient(90deg, #000 0 20px, transparent 20px 40px)", "repeating-linear-gradient(90deg, white 0 20px, black 20px 40px) luminance"] {
+        let mut ui = ui_with(&format!("#m {{ width: 200; height: 100; background-color: #ff0000; mask: {mask} }}"), markup);
+        let s = ui.render(400, 300, 1.0);
+        let shown: Vec<bool> = [10, 30, 50, 70, 130, 150, 170, 190].iter().map(|&x| red(&s, x, 50)).collect();
+        assert_eq!(shown, [true, false, true, false, true, false, true, false], "{mask}");
+    }
+    // rings 10 px wide from the centre (100, 50) of the box
+    let mut ui = ui_with("#m { width: 200; height: 100; background-color: #ff0000; mask-image: repeating-radial-gradient(circle, #000 0 10px, transparent 10px 20px) }", markup);
+    let s = ui.render(400, 300, 1.0);
+    let shown: Vec<bool> = [105, 115, 125, 135, 145].iter().map(|&x| red(&s, x, 50)).collect();
+    assert_eq!(shown, [true, false, true, false, true]);
+    assert!(ui.take_warnings().is_empty());
+}

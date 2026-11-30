@@ -82,36 +82,126 @@ pub struct FeatureDemo {
 }
 
 /// The pictures the demos name (set before the first update, so no image
-/// node waits for one): a small landscape for the fit demo and an empty
-/// picture for the drop zone.
+/// node waits for one): a small landscape by day and by night (the fit,
+/// blend and cross-fade demos), a frame for border-image, the two
+/// pictures of image-set() and an empty picture for the drop zone.
 pub fn add_images(ui: &mut Ui) {
     let (w, h) = (160u32, 100u32);
-    let mut pixels = Vec::with_capacity((w * h) as usize);
-    for y in 0..h {
-        for x in 0..w {
-            let (fx, fy) = (x as f32 / w as f32, y as f32 / h as f32);
-            // a sky that gets lighter, a sun, and two hills
-            let sun = ((fx - 0.72).powi(2) * 2.6 + (fy - 0.3).powi(2)).sqrt() < 0.12;
-            let hill1 = fy > 0.62 + 0.12 * (fx * 5.0).sin();
-            let hill2 = fy > 0.75 + 0.08 * (fx * 3.0 + 1.0).cos();
-            let (r, g, b) = if hill2 {
-                (40, 120 - (fy * 30.0) as u32, 60)
-            } else if hill1 {
-                (70, 160 - (fy * 40.0) as u32, 80)
-            } else if sun {
-                (255, 214, 90)
-            } else {
-                (70 + (fy * 120.0) as u32, 130 + (fy * 90.0) as u32, 230)
-            };
-            pixels.push(0xFF00_0000 | (r << 16) | (g << 8) | b);
-        }
-    }
-    ui.set_image("showcase-photo", w, h, pixels);
+    ui.set_image("showcase-photo", w, h, landscape(w, h, false));
+    ui.set_image("showcase-night", w, h, landscape(w, h, true));
+    ui.set_image("showcase-frame", 48, 48, frame());
+    ui.set_image("showcase-1x", 160, 100, scale_badge(1));
+    ui.set_image("showcase-2x", 320, 200, scale_badge(2));
     // an 8 x 8 face for image-rendering: pixelated
     const FACE: [&str; 8] = ["..####..", ".######.", "##.##.##", "########", "########", "#.####.#", "##....##", ".######."];
     let face: Vec<u32> = FACE.iter().flat_map(|row| row.bytes().map(|c| if c == b'#' { 0xFFF0_C030 } else { 0 })).collect();
     ui.set_image("showcase-pixels", 8, 8, face);
     ui.set_image("drop-empty", 1, 1, vec![0]);
+}
+
+/// A sky, a sun and two hills, `w` x `h`; at night a dark sky with stars
+/// and a moon.
+fn landscape(w: u32, h: u32, night: bool) -> Vec<u32> {
+    let mut pixels = Vec::with_capacity((w * h) as usize);
+    for y in 0..h {
+        for x in 0..w {
+            let (fx, fy) = (x as f32 / w as f32, y as f32 / h as f32);
+            let sun = ((fx - 0.72).powi(2) * 2.6 + (fy - 0.3).powi(2)).sqrt() < 0.12;
+            let hill1 = fy > 0.62 + 0.12 * (fx * 5.0).sin();
+            let hill2 = fy > 0.75 + 0.08 * (fx * 3.0 + 1.0).cos();
+            // a few stars: a hash of the place
+            let star = (x.wrapping_mul(7919) ^ y.wrapping_mul(104_729)) % 97 == 0;
+            let (r, g, b) = match (night, hill2, hill1) {
+                (false, true, _) => (40, 120 - (fy * 30.0) as u32, 60),
+                (false, false, true) => (70, 160 - (fy * 40.0) as u32, 80),
+                (false, false, false) if sun => (255, 214, 90),
+                (false, false, false) => (70 + (fy * 120.0) as u32, 130 + (fy * 90.0) as u32, 230),
+                (true, true, _) => (14, 30, 34),
+                (true, false, true) => (22, 44, 52),
+                (true, false, false) if sun => (236, 236, 214),
+                (true, false, false) if star => (230, 230, 255),
+                (true, false, false) => (12 + (fy * 30.0) as u32, 16 + (fy * 30.0) as u32, 48 + (fy * 60.0) as u32),
+            };
+            pixels.push(0xFF00_0000 | (r << 16) | (g << 8) | b);
+        }
+    }
+    pixels
+}
+
+/// A 48 x 48 frame for border-image: a gold line along each edge with a
+/// thin line inside it, a jewel in a gold ring in each corner and a small
+/// diamond in the middle of each edge part (`border-image-slice: 16` cuts
+/// it in nine parts of 16).
+fn frame() -> Vec<u32> {
+    const GOLD: u32 = 0xFFE0_AF68;
+    const DIM: u32 = 0xFF9A_7040;
+    const JEWEL: u32 = 0xFFF7_768E;
+    let mut out = vec![0u32; 48 * 48];
+    for y in 0..48i32 {
+        for x in 0..48i32 {
+            // the distance to the nearest outer edge, and the place along it
+            let edge = x.min(y).min(47 - x).min(47 - y);
+            let along = if x.min(47 - x) < y.min(47 - y) { y } else { x };
+            let corner = |c: i32| if c < 16 { c } else if c >= 32 { 47 - c } else { -1 };
+            let (cx, cy) = (corner(x), corner(y));
+            // the lines, mitred at the corners
+            let mut px = match edge {
+                5 | 6 => GOLD,
+                10 => DIM,
+                _ => 0,
+            };
+            if cx >= 0 && cy >= 0 {
+                let d = (((cx - 7) * (cx - 7) + (cy - 7) * (cy - 7)) as f32).sqrt();
+                if d < 3.0 {
+                    px = JEWEL;
+                } else if d < 5.5 {
+                    px = GOLD;
+                }
+            } else if (along - 24).abs() + (edge - 6).abs() <= 3 {
+                px = JEWEL;
+            }
+            out[(y * 48 + x) as usize] = px;
+        }
+    }
+    out
+}
+
+/// The pictures of the image-set() demo: "1x" or "2x" in large digits on a
+/// gradient, with a fine grid of lines one picture pixel wide, so a sharp
+/// picture shows on a screen of that scale. The 2x picture has twice the
+/// pixels and is drawn at half its size.
+fn scale_badge(scale: u32) -> Vec<u32> {
+    // 5 x 7 digits: 1, 2 and x
+    const GLYPHS: [[&str; 7]; 3] = [
+        ["..#..", ".##..", "..#..", "..#..", "..#..", "..#..", ".###."],
+        [".###.", "#...#", "....#", "...#.", "..#..", ".#...", "#####"],
+        [".....", ".....", "#...#", ".#.#.", "..#..", ".#.#.", "#...#"],
+    ];
+    let (w, h) = (160 * scale, 100 * scale);
+    let cell = 5 * scale; // the size of a dot of a digit
+    let text = [if scale == 1 { 0 } else { 1 }, 2];
+    let (tx, ty) = ((w - 11 * cell) / 2, (h - 7 * cell) / 2);
+    let mut out = Vec::with_capacity((w * h) as usize);
+    for y in 0..h {
+        for x in 0..w {
+            let (fx, fy) = (x as f32 / w as f32, y as f32 / h as f32);
+            let mut r = (122.0 + 125.0 * fx) as u32;
+            let mut g = (162.0 - 60.0 * fy) as u32;
+            let mut b = (247.0 - 40.0 * fx) as u32;
+            // the grid: a line of one pixel every 4 pixels
+            if x % 4 == 0 || y % 4 == 0 {
+                (r, g, b) = (r * 3 / 4, g * 3 / 4, b * 3 / 4);
+            }
+            let ink = x >= tx && y >= ty && {
+                let (dx, dy) = ((x - tx) / cell, (y - ty) / cell);
+                let (glyph, col) = ((dx / 6) as usize, dx % 6);
+                glyph < 2 && col < 5 && dy < 7 && GLYPHS[text[glyph]][dy as usize].as_bytes()[col as usize] == b'#'
+            };
+            let c = if ink { 0xFFFF_FFFF } else { 0xFF00_0000 | (r << 16) | (g << 8) | b };
+            out.push(c);
+        }
+    }
+    out
 }
 
 /// The nodes at `root` and below it that have the class `class`, in tree order.
