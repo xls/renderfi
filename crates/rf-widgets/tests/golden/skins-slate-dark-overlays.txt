@@ -2,7 +2,7 @@ box #root .dark [0 0 1360x860]
   box .bar [0 0 1360x44]
     text .title [10 13 37x18] text="Skins"
     menu-bar #menus [57 6 144x32]
-      menu #menu-file .open [57 6 43x32] title="File"
+      menu #menu-file .open [57 6 43x32] expanded=true title="File"
         menu-title [67 13 23x18] part="title" text="File"
         menu-item [57 6 0x0] on-click="file.new" shortcut="Ctrl+N" text="New"
         menu-item [57 6 0x0] on-click="file.open" shortcut="Ctrl+O" text="Open..."

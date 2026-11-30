@@ -269,6 +269,36 @@ fn combo_filters_as_you_type() {
     assert_eq!(t.row_texts(), ["beta", "Bravo"]);
 }
 
+/// `:open` matches a combo box while its list shows (no class needed).
+#[test]
+fn open_matches_a_combo_box_and_a_date_picker_while_the_popup_shows() {
+    let opacity = |t: &Test, n| t.ui.layout(n).unwrap().style.paint.opacity;
+    let mut t = Test::open(COMBO);
+    t.ui.set_stylesheet("page", "combo-box:open { opacity: 0.5 }").unwrap();
+    t.update();
+    let font = t.by_id("font");
+    assert_eq!(opacity(&t, font), 1.0);
+    type_in(&mut t, "font", "noto");
+    t.update();
+    assert!(t.popup().is_some());
+    assert_eq!(opacity(&t, font), 0.5, "the list shows");
+    t.key(Key::Escape);
+    t.update();
+    assert!(t.popup().is_none());
+    assert_eq!(opacity(&t, font), 1.0, "the list is gone");
+
+    let mut t = Test::open(DATES);
+    t.ui.set_stylesheet("page", "date-picker:open { opacity: 0.5 }").unwrap();
+    t.update();
+    let due = t.by_id("due");
+    open_calendar(&mut t, "due");
+    t.update();
+    assert_eq!(opacity(&t, due), 0.5, "the calendar shows");
+    t.key(Key::Escape);
+    t.update();
+    assert_eq!(opacity(&t, due), 1.0);
+}
+
 #[test]
 fn combo_keys_choose_complete_and_cancel() {
     let mut t = Test::open(COMBO);

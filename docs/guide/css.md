@@ -31,7 +31,7 @@ Values set on the node itself (inline style, attributes, code) beat all sheet ru
 
 `ui.set_stylesheet` returns `Err(Vec<Diagnostic>)` for a bad sheet and changes nothing. `ui.remove_stylesheet(name)` removes one.
 
-`@import "theme.css";` (or `@import url(theme.css);`) at the top of a sheet loads that [asset file](assets.md) first: its rules come before the sheet's own, so the importing sheet wins. After the file, `layer(name)` puts its rules in that [cascade layer](#layer) (`layer` alone: a layer of their own), `supports(display: grid)` keeps them only when the condition holds (as in [@supports](#supports)), and a media list keeps them only while it holds (as in [@media](#media)): `@import url(print.css) layer(base) supports(display: grid) (min-width: 600px);`. The `@keyframes`, `@font-face` and `@property` rules of such a file are used whatever the conditions say. Files that import each other are reported once and skipped. In files, problems are warnings with the file and line, and the rules that parse are used.
+`@import "theme.css";` (or `@import url(theme.css);`) at the top of a sheet loads that [asset file](assets.md) first: its rules come before the sheet's own, so the importing sheet wins. After the file, `layer(name)` puts its rules in that [cascade layer](#layer) (`layer` alone: a layer of their own), `supports(display: grid)` keeps them only when the condition holds (as in [@supports](#supports)), and a media list keeps them only while it holds (as in [@media](#media)): `@import url(print.css) layer(base) supports(display: grid) (min-width: 600px);`. The conditions hold for everything in the file, as in browsers: also its `@keyframes`, `@font-face`, `@property`, `@position-try`, `@counter-style` and `@custom-media` rules, and the files it imports. The media list is asked again when the window or a setting changes. A font that `@font-face` loaded stays when the conditions stop to hold (as when its sheet goes). Files that import each other are reported once and skipped. In files, problems are warnings with the file and line, and the rules that parse are used.
 
 ## Selectors
 
@@ -68,7 +68,7 @@ Values set on the node itself (inline style, attributes, code) beat all sheet ru
 | `:default` | `dialog-button:default` | `default` is set: the button of a dialog that Enter picks, a `checkbox` or `toggle` the markup marks as checked at first (`checked default`) |
 | `:modal` | `dialog:modal` | `modal` is set (an open modal dialog or drawer) |
 | `:popover-open` | `.menu:popover-open` | a node in the top layer that is not modal: the popups, menus and tooltips of the widgets, a dialog that is not modal. A `backdrop` is not |
-| `:open` | `details:open > summary` | a node that opens and is open: `open` is set (a `details` or `dialog` of the HTML preset, a drawer, dialog or accordion section of rf-widgets), or `expanded` is true (a tree item, a combo box). The `select` of rf-widgets marks its open popup with the class `.open` instead |
+| `:open` | `details:open > summary` | a node that opens and is open: `open` is set (a `details` or `dialog` of the HTML preset, a drawer, dialog or accordion section of rf-widgets), or `expanded` is true (a tree item). A widget of rf-widgets with a popup (a `select`, `combo-box`, `date-picker`, `color-picker`, `menu`, the more button of a toolbar) is `:open` while its popup shows, as a `<select>` in a browser; it also has the class `.open` and `expanded` |
 | `:state(name)` | `my-toggle:state(on)` | a custom state of the node: a word of its `states` attribute. Set it from code with `ui.set_custom_state(node, "on", true)` (on the web: `ElementInternals.states`), or in markup: `<box states="on busy">`. A change restyles like an attribute |
 | `:fullscreen` | `:fullscreen .bar` | never yet: the window's fullscreen state does not reach the styles |
 | `:first-child`, `:last-child`, `:only-child` | `.row:last-child` | |
@@ -765,7 +765,7 @@ These functions read the node or its variables, so a value with one of them is w
 | `attr(name type, fallback)` | the node's attribute `name` (`data-w`, a property set on the node) with a type: a unit (`px`, `%`, `em`, `deg`, `s` ...) makes a number of that unit, `number` a number, `type(<length>)` and the other `type()` forms the text as it is (the property checks it), `raw-string` or no type a CSS string. A missing attribute, or a value that does not fit the type, gives the fallback; without one the declaration is dropped |
 | `sibling-index()` | the place of the node among its parent's children, from 1 (`::before` and `::after` do not count) |
 | `sibling-count()` | the number of children of the node's parent |
-| `if(cond: value; cond: value; else: value)` | the value of the first branch whose condition holds. A condition is `style(--name: value)` (the variable has that value), `style(--name)` (it has a value), `else`, or `not`, `and` and `or` of them. `media()` and `supports()` conditions never hold yet. When no branch holds, the declaration is dropped |
+| `if(cond: value; cond: value; else: value)` | the value of the first branch whose condition holds. A condition is `style(--name: value)` (the variable has that value), `style(--name)` (it has a value), `media(width > 600px)` (a media query, as after `@media`), `supports(display: grid)` (as in `@supports`), `else`, or `not`, `and` and `or` of them. When no branch holds, the declaration is dropped |
 | `contrast-color(color)` | white or black, the one with more contrast to the color (white when they are even) |
 
 ```css
@@ -777,7 +777,7 @@ These functions read the node or its variables, so a value with one of them is w
 .fill { --n: 4; opacity: progress(var(--n), 0, 10) }
 ```
 
-`attr()`, `sibling-index()` and `sibling-count()` work in properties that are not shorthands (`animation-delay`, not `animation`; `padding-top`, not `padding`), in sheets and in `style` attributes. A node whose values use them has a style of its own (alike nodes do not share it), and it is styled again when one of its attributes or its parent's children change. `attr()` in `content` works as before (see [::before and ::after](#before-and-after)).
+These functions work in every property, shorthands too (`border: attr(data-w px) solid red`, `margin: if(media(width < 600px): 4px; else: 12px) 0`), in sheets and in `style` attributes. A shorthand with one of them waits, as with `var()`: it is split into its longhands when the value is known. The `media()` conditions of a sheet are asked again when the window size changes, like `@media`; a `media()` that only a `style` attribute has is asked when the node is styled, and a `supports()` there does not hold. A node whose values use them has a style of its own (alike nodes do not share it), and it is styled again when one of its attributes or its parent's children change. `attr()` in `content` works as before (see [::before and ::after](#before-and-after)).
 
 ### Custom properties and var()
 
@@ -2226,9 +2226,26 @@ The SVG paint properties style the picture of an `svg` node from the page, as CS
 - `fill`, `stroke`, `stroke-width`, `stroke-opacity`, `fill-opacity` and `stroke-dashoffset` animate in `transition` and `@keyframes`. A color animates as a color; `none` and `url()` move as transparent.
 - `:hover`, `:active` and the other states work on the `svg` node and its parents.
 - The attributes `fill`, `stroke` and the others on an inline `<svg>` in markup are the picture's, not CSS of the node.
+- The `width` and `height` attributes of an inline `<svg>` are hints, as on the web: `width` and `height` from CSS (a rule or the `style` attribute) win over them. With one side the other comes from the `viewBox`; with no size and no `viewBox` the picture is 300 x 150. The SVG names with capitals (`viewBox`, `preserveAspectRatio`, `linearGradient` ...) keep them, although markup reads names in lowercase.
 - The picture is made again for each set of values and kept (a few per picture), so a hover costs nothing after the first time. An animation of a value makes the picture again in each frame. For a picture of a few paths (an icon) that is a few microseconds.
 
-What is not supported: CSS rules for the shapes inside the picture (`.icon path { stroke: red }`, `circle:hover`). Write the values on the svg node, or in a `<style>` element inside the SVG. A `<style>` element inside the SVG and the `transform-origin` and `transform-box` of its shapes work; they do not animate.
+The page's rules reach the shapes inside the picture too, as for an inline `<svg>` on the web:
+
+```css
+.icon circle { fill: currentColor }
+.icon .accent { stroke: var(--accent); stroke-width: 3 }
+svg path[data-off] { opacity: 0.3 }
+.card:hover .icon .ring { stroke: #4f8cff }
+```
+
+- A rule is for the shapes when its last compound names an SVG element (`path`, `circle`, `ellipse`, `line`, `polyline`, `polygon`, `rect`, `g`, `use`, `tspan`, `stop` ...), or a compound before it names `svg`, or it has no type and sets a property only SVG has (`fill`, `stroke`, `stroke-*`, `fill-*`, `paint-order`, `stop-color`). `text` and `image` are node types of their own: write `svg text` for the text of a picture.
+- The selectors see the elements of the picture with their type, `id`, `class` and attributes, and above them the svg node (the root `<svg>` element is the node) and the nodes above it: combinators, `:nth-child()`, `:not()` and `:is()` work.
+- The properties: the SVG paint properties above, `opacity`, `color`, `visibility`, `display`, `stop-color` and `stop-opacity`. `var()` takes the svg node's variables, `currentColor` its color.
+- The order is the one of the web: the shape's attributes (`fill="red"`), then the `<style>` rules of the picture, then the page's rules, then the shape's `style` attribute.
+- States: `:hover` and the other states work on the svg node and the nodes above it (`.icon:hover path`). A shape has no states of its own: `.icon path:hover` never matches (the one limit of these rules). Put the hover on the svg node, or make the shape a node of its own (an svg node per part, placed with CSS).
+- The rules are matched when the svg node is styled (a new class, a hover, a new sheet), not in each frame, and each result is a picture that is kept, as above. A UI without such rules pays nothing.
+
+A `<style>` element inside the SVG and the `transform-origin` and `transform-box` of its shapes work; they do not animate. The values of the page's rules for shapes do not animate either.
 
 ### Effects
 

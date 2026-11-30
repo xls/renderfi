@@ -668,3 +668,31 @@ fn imports_with_a_layer_supports_and_media() {
     ui.update(100.0, 200.0);
     assert_eq!(bg(&ui, "d"), 0, "the media list does not hold in a narrow window");
 }
+
+/// The `supports()` and media list of an `@import` gate also the
+/// `@keyframes` and `@property` rules of the file, and the media list is
+/// asked again when the window changes.
+#[test]
+fn import_conditions_gate_keyframes_and_properties() {
+    let mut ui = ui_with(&[
+        ("wide.css", b"@keyframes grow { from { width: 30px } to { width: 30px } } @property --w { syntax: \"<length>\"; inherits: false; initial-value: 40px; }"),
+        ("never.css", b"@keyframes shrink { from { width: 5px } to { width: 5px } } @property --h { syntax: \"<length>\"; inherits: false; initial-value: 40px; }"),
+        ("app.css", b"@import 'wide.css' (min-width: 150px);\n@import 'never.css' supports(float: left);\n#a { width: 10px; height: 10px; animation: grow 1s paused } #b { width: 10px; height: 10px; animation: shrink 1s paused } #c { width: var(--w, 10px); height: var(--h, 10px) }"),
+    ]);
+    ui.set_stylesheet_file("main", "app.css").unwrap();
+    let root = ui.load_markup(r#"<box style="align-items: start"><box id="a"/><box id="b"/><box id="c"/></box>"#).unwrap();
+    ui.set_root(root).unwrap();
+    ui.update(200.0, 200.0);
+    assert_eq!(ui.take_warnings(), ["animation: no @keyframes named 'shrink'"], "the gated keyframes do not count");
+    assert_eq!(size(&ui, "a").0, 30.0, "the keyframes of a file whose media list holds");
+    assert_eq!(size(&ui, "b").0, 10.0, "no keyframes from a file whose supports() fails");
+    assert_eq!(size(&ui, "c"), (40.0, 10.0), "@property of the file that holds only");
+    ui.update(100.0, 200.0);
+    ui.update(100.0, 200.0);
+    assert_eq!(size(&ui, "a").0, 10.0, "a narrow window: the keyframes are gone");
+    assert_eq!(size(&ui, "c"), (10.0, 10.0), "and so is the @property rule");
+    ui.update(200.0, 200.0);
+    ui.update(200.0, 200.0);
+    assert_eq!(size(&ui, "a").0, 30.0, "wide again");
+    assert_eq!(size(&ui, "c").0, 40.0);
+}

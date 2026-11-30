@@ -41,6 +41,8 @@ pub struct CounterStyle {
     pub pad: Option<(usize, String)>,
     pub fallback: Option<String>,
     pub pos: crate::Pos,
+    /// The conditions of the `@import` that brought the rule ([`crate::Gate`]).
+    pub when: Option<std::sync::Arc<crate::Gate>>,
 }
 
 /// A style with every descriptor known (an `extends` followed).
@@ -387,7 +389,7 @@ pub(crate) fn counter_style_rule(prelude: &str, decls: &[crate::Declaration], po
     if RESERVED.iter().any(|r| name.eq_ignore_ascii_case(r)) {
         return Err(format!("@counter-style cannot be named '{name}': the name is a keyword or a style that cannot be changed; the rule was skipped"));
     }
-    let mut style = CounterStyle { name: name.to_string(), system: CounterSystem::Symbolic, symbols: Vec::new(), additive: Vec::new(), negative: None, prefix: None, suffix: None, range: None, pad: None, fallback: None, pos };
+    let mut style = CounterStyle { name: name.to_string(), system: CounterSystem::Symbolic, symbols: Vec::new(), additive: Vec::new(), negative: None, prefix: None, suffix: None, range: None, pad: None, fallback: None, pos, when: None };
     for d in decls {
         let v = d.value.trim();
         let bad = || format!("'{v}' is not a value of the @counter-style descriptor '{}'; the rule was skipped", d.name);

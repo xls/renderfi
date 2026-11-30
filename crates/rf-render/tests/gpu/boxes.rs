@@ -972,6 +972,42 @@ fn svg_css_paint_on_the_cpu_and_the_gpu() {
     }
 }
 
+/// Page rules for the shapes inside a picture (`.i circle`, `svg .bar`):
+/// the CPU draws the colors the rules give, the GPU draws what the CPU
+/// draws.
+#[test]
+fn svg_shape_rules_on_the_cpu_and_the_gpu() {
+    let mut gpu = renderer();
+    let icon = r##"<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path class="bar" d="M2 12 L22 12"/><circle cx="12" cy="12" r="8"/></svg>"##;
+    let markup = format!(
+        r##"<box style="width: 120; height: 60; background-color: #000000; align-items: flex-start; gap: 8; padding: 6; color: #ff0000">
+      <svg id="a" class="i" style="width: 48; height: 48" src='{icon}'/>
+      <svg id="b" style="width: 48; height: 48" src='{icon}'/>
+    </box>"##
+    );
+    let mut ui = renderfi::Ui::with_threads(1);
+    ui.set_stylesheet("t", ".i circle { stroke: #0000ff; stroke-width: 3 } svg .bar { stroke: #00ff00; stroke-width: 4 }").unwrap();
+    let root = ui.load_markup(&markup).unwrap();
+    ui.set_root(root).unwrap();
+    ui.update(120.0, 60.0);
+    assert!(ui.take_warnings().is_empty());
+    let a = ui.layout(ui.find("a").unwrap()).unwrap().rect;
+    let b = ui.layout(ui.find("b").unwrap()).unwrap().rect;
+    let (dl, fonts) = ui.prepare_frame(120.0, 60.0);
+    for scale in [1.0, 1.5] {
+        let (w, h) = ((120.0 * scale) as u32, (60.0 * scale) as u32);
+        let mut cpu = Surface::new(w, h);
+        rf_render::FatmapRenderer::new(0).render(dl, fonts, &mut cpu, scale, 0xFF00_0000);
+        let at = |r: &rf_render::Rect, x: f32, y: f32| cpu.pixel(((r.x + x * r.width / 24.0) * scale) as u32, ((r.y + y * r.height / 24.0) * scale) as u32);
+        // the bar of both icons is green; the ring is blue only on the first
+        assert_eq!((at(&a, 12.0, 12.0), at(&b, 12.0, 12.0)), (0xff00_ff00, 0xff00_ff00), "scale {scale}");
+        assert_eq!((at(&a, 12.0, 4.0), at(&b, 12.0, 4.0)), (0xff00_00ff, 0xffff_0000), "scale {scale}");
+        if let Some(gpu) = gpu.as_mut() {
+            compare(gpu, &format!("svg-shapes-{scale}"), dl, fonts, w, h, scale, TURNED);
+        }
+    }
+}
+
 /// `hyphens: auto` and `text-box: trim-both cap alphabetic`: on the CPU
 /// the hyphen at the end of the first line is drawn (white pixels right
 /// of the last letter, at the middle of the small letters), and the

@@ -352,18 +352,65 @@ pub struct Host {
     /// What the page's CSS sets on the root element itself: these win
     /// over its presentation attributes (CSS beats them, as on the web).
     pub own: Vec<(String, String)>,
+    /// What the page's CSS rules give the elements inside (`.icon circle
+    /// { fill: red }`): (the element's number in [`shapes`], its
+    /// declarations in cascade order). They win over the presentation
+    /// attributes and the `<style>` rules of the picture and lose to its
+    /// `style` attributes, as on the web.
+    pub shapes: Vec<(u32, Vec<(String, String)>)>,
 }
 
 impl Host {
     pub fn is_empty(&self) -> bool {
-        self.inherited.is_empty() && self.own.is_empty()
+        self.inherited.is_empty() && self.own.is_empty() && self.shapes.is_empty()
     }
+}
+
+/// One element of an SVG document, for the selectors of the page that
+/// shows it (see [`shapes`]).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Shape {
+    /// The local name: `path`, `circle`, `g` ...
+    pub name: String,
+    pub attrs: Vec<(String, String)>,
+    /// The number of the parent element; `None` for the root.
+    pub parent: Option<u32>,
+}
+
+impl Shape {
+    /// The value of attribute `name`.
+    pub fn attr(&self, name: &str) -> Option<&str> {
+        self.attrs.iter().rev().find(|(k, _)| k == name).map(|(_, v)| v.as_str())
+    }
+}
+
+/// The elements of the SVG document `src` in document order (the root
+/// first; text is left out). [`Host::shapes`] names them by their number
+/// in this list.
+pub fn shapes(src: &str) -> Result<Vec<Shape>, Error> {
+    fn walk(el: &xml::Element, parent: Option<u32>, out: &mut Vec<Shape>) {
+        if el.name == "#text" {
+            return;
+        }
+        let me = out.len() as u32;
+        out.push(Shape { name: el.name.clone(), attrs: el.attrs.clone(), parent });
+        for c in &el.children {
+            walk(c, Some(me), out);
+        }
+    }
+    let root = xml::parse(src)?;
+    let mut out = Vec::new();
+    walk(&root, None, &mut out);
+    Ok(out)
 }
 
 /// [`parse`] with the CSS of the page that shows the picture.
 pub fn parse_hosted(src: &str, host: &Host) -> Result<Svg, Error> {
     let mut root = xml::parse(src)?;
     css::apply_style_sheets(&mut root);
+    if !host.shapes.is_empty() {
+        css::apply_host_shapes(&mut root, &host.shapes);
+    }
     build::build(&root, src, host)
 }
 

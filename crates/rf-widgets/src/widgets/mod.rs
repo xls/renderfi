@@ -1703,7 +1703,10 @@ impl Widgets {
             Anchor::Point(x, y) => (x, y),
         };
         crate::tree::place_at(ui, node, x, y)?;
+        // `.open` and `expanded` (`:open` in CSS, and what a screen reader
+        // hears), as for a `<select>` with its list open in a browser
         ui.add_class(owner, "open")?;
+        ui.set(owner, atoms::EXPANDED, "true")?;
         self.tip.hide(ui);
         Ok(node)
     }
@@ -1793,6 +1796,7 @@ impl Widgets {
             }
             let _ = ui.destroy(p.node);
             let _ = ui.remove_class(p.owner, "open");
+            let _ = ui.set(p.owner, atoms::EXPANDED, "false");
         }
     }
 

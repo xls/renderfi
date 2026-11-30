@@ -62,6 +62,12 @@ pub struct SvgPaint {
     /// `stroke-dasharray` in user units (a number) or percentages (text
     /// with `%`), as SVG reads it; "none" for none.
     pub dash: Arc<str>,
+    /// What the page's rules give the elements inside the picture (`.icon
+    /// circle { fill: red }`), packed: for each declaration the number of
+    /// the element (`rf_svg::shapes`), the name and the value, separated
+    /// by U+1F, each one ended by U+1E. Empty for nearly every node (see
+    /// [`SvgPaint::set_shapes`]).
+    pub shapes: Arc<str>,
 }
 
 impl SvgPaint {
@@ -77,6 +83,8 @@ impl SvgPaint {
     pub const FILL_OPACITY: u16 = 512;
     pub const FILL_RULE: u16 = 1024;
     pub const PAINT_ORDER: u16 = 2048;
+    /// [`SvgPaint::shapes`] is not empty.
+    pub const SHAPES: u16 = 4096;
 
     pub const WIDTH_PERCENT: u8 = 1;
     pub const OFFSET_PERCENT: u8 = 2;
@@ -210,6 +218,41 @@ impl SvgPaint {
             self.own |= bit;
         }
         ok
+    }
+
+    /// Set the declarations of the elements inside the picture: (the
+    /// element's number, name, value), in cascade order per element and
+    /// the elements in order.
+    pub fn set_shapes(&mut self, decls: &[(u32, &str, &str)]) {
+        let mut packed = String::new();
+        for (i, name, value) in decls {
+            packed.push_str(&format!("{i}\u{1f}{name}\u{1f}{value}\u{1e}"));
+        }
+        if packed.is_empty() {
+            self.set &= !Self::SHAPES;
+            self.own &= !Self::SHAPES;
+        } else {
+            self.set |= Self::SHAPES;
+            self.own |= Self::SHAPES;
+        }
+        if *self.shapes != *packed {
+            self.shapes = packed.into();
+        }
+    }
+
+    /// [`SvgPaint::shapes`] unpacked: (element number, its declarations),
+    /// in element order.
+    pub fn shape_declarations(&self) -> Vec<(u32, Vec<(String, String)>)> {
+        let mut out: Vec<(u32, Vec<(String, String)>)> = Vec::new();
+        for rec in self.shapes.split('\u{1e}').filter(|r| !r.is_empty()) {
+            let mut parts = rec.splitn(3, '\u{1f}');
+            let (Some(Ok(i)), Some(name), Some(value)) = (parts.next().map(str::parse::<u32>), parts.next(), parts.next()) else { continue };
+            match out.last_mut() {
+                Some(last) if last.0 == i => last.1.push((name.to_string(), value.to_string())),
+                _ => out.push((i, vec![(name.to_string(), value.to_string())])),
+            }
+        }
+        out
     }
 
     /// The values as SVG presentation properties: (name, value) text,
@@ -358,12 +401,13 @@ impl Interned for SvgPaint {
             self.stroke_width.to_bits() as u64 | (self.dash_offset.to_bits() as u64) << 32,
             self.fill_opacity.to_bits() as u64 | (self.stroke_opacity.to_bits() as u64) << 32,
             self.miter.to_bits() as u64 | (self.dash.len() as u64) << 32,
+            self.shapes.bytes().fold(self.shapes.len() as u64, |h, b| h.wrapping_mul(31).wrapping_add(b as u64)),
         ])
     }
 
     fn heap_bytes(&self) -> usize {
         let url = |c: &SvgColor| if let SvgColor::Url(u) = c { u.len() } else { 0 };
-        self.dash.len() + url(&self.fill) + url(&self.stroke)
+        self.dash.len() + self.shapes.len() + url(&self.fill) + url(&self.stroke)
     }
 }
 

@@ -59,9 +59,9 @@ when hello, slim or the game HUD grows over its limit.
 
 | build | what is in | binary (MiB) | resident (MiB) |
 |---|---|---|---|
-| hello | core only: `font-sans`, PNG and JPEG (it shares its package with slim); rf-app without tools, GPU renderer only | 5.18 | 8 |
-| game HUD | core only: `font-sans`, `animations`, PNG; rf-app without tools, GPU renderer only; its own native widget | 5.21 | 8 |
-| slim | core with `font-sans`, PNG and JPEG; rf-widgets `basic`; rf-app without tools, GPU renderer only | 5.59 | 14 |
+| hello | core only: `font-sans`, PNG and JPEG (it shares its package with slim); rf-app without tools, GPU renderer only | 5.23 | 8 |
+| game HUD | core only: `font-sans`, `animations`, PNG; rf-app without tools, GPU renderer only; its own native widget | 5.26 | 8 |
+| slim | core with `font-sans`, PNG and JPEG; rf-widgets `basic`; rf-app without tools, GPU renderer only | 5.64 | 14 |
 | full | the modeler: every default feature (no CPU renderer), every widget, the tools (`dist`) | 16.52 | 28 |
 
 The C library: `librenderfi_c.so` is 22.8 MB with the default features
@@ -121,6 +121,15 @@ cards that break across columns. They are standard CSS that any page may
 use, so they stay in the core; the limits of hello and slim went up with
 them. The English hyphenation patterns of `hyphens: auto` (32 KB) are the
 Cargo feature `hyphenation` (on by default; the small builds leave it out).
+
+About 20 KB more (hello 5,481,200 bytes, slim 5,912,080, the game HUD
+5,513,696) came on 2026-11-30 with the fifth CSS wave: page rules for the
+shapes inside SVG pictures, `attr()` and `sibling-index()` inside
+shorthands, the `media()` and `supports()` conditions of `if()`, the
+conditions of `@import` on every at-rule of the file, and the sizes of
+inline `<svg>` from CSS. They are standard CSS, so they stay in the core;
+the limits went up with them (hello 5,500,000, slim 5,930,000, the game
+HUD 5,535,000 bytes).
 
 The headless platform has no GPU, so the builds without the CPU renderer
 draw no pixels there: their resident memory is without a frame buffer.

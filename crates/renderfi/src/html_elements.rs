@@ -403,6 +403,25 @@ impl Ui {
         }
     }
 
+    /// The `width` or `height` attribute of an inline `<svg>`: a size
+    /// that the page's CSS wins over, as on the web (a presentation hint).
+    /// It is kept as `svg-width` or `svg-height`, and a sheet of the
+    /// engine, first in the cascade and with no specificity, reads it:
+    /// `:where(svg[svg-width]) { width: attr(svg-width type(<length-percentage>)) }`.
+    pub(crate) fn inline_svg_size(&mut self, node: NodeId, name: &str, value: &str) {
+        const SHEET: &str = "inline-svg-size";
+        if !self.sheets.iter().any(|(n, _)| n == SHEET) {
+            self.ctx.allow_free_attribute("svg-width");
+            self.ctx.allow_free_attribute("svg-height");
+            let css = ":where(svg[svg-width]) { width: attr(svg-width type(<length-percentage>)) } :where(svg[svg-height]) { height: attr(svg-height type(<length-percentage>)) }";
+            if let Ok(sheet) = rf_markup::parse_stylesheet(css) {
+                self.put_first_stylesheet(SHEET, std::sync::Arc::new(sheet));
+            }
+        }
+        // (a number is px; `100%` and the units go as they are)
+        let _ = self.ctx.set(node, if name == "width" { "svg-width" } else { "svg-height" }, value.trim());
+    }
+
     /// An attribute of an inline `<svg>` that the node does not take
     /// (`viewBox`, `fill`, `xmlns` ...): it is part of the picture.
     pub(crate) fn is_svg_own_attr(&self, node: NodeId, a: &Attr) -> bool {
@@ -410,6 +429,10 @@ impl Ui {
         // picture's: as properties of the node they would be CSS that wins)
         if rf_core::svg_paint::SvgPaint::bit(&a.name) != 0 {
             return true;
+        }
+        // (the `style` attribute is the node's own CSS)
+        if a.name == "style" {
+            return false;
         }
         let name = self.ctx.intern(&a.name);
         self.ctx.type_info(node).is_some_and(|t| t.property(name).is_none()) && !self.ctx.is_free_attribute(name)
@@ -485,6 +508,20 @@ impl Ui {
 
 /// The SVG text of the inline `<svg>` element `i`, written back from the
 /// markup (with the SVG namespace when it has none).
+/// The SVG names with capitals (the markup reads names in lowercase):
+/// the lists of the HTML parser ("adjust SVG attributes" and the tag names).
+const SVG_TAGS: &[&str] = &[
+    "altGlyph", "altGlyphDef", "altGlyphItem", "animateColor", "animateMotion", "animateTransform", "clipPath", "feBlend", "feColorMatrix", "feComponentTransfer", "feComposite", "feConvolveMatrix", "feDiffuseLighting", "feDisplacementMap", "feDistantLight", "feDropShadow", "feFlood", "feFuncA", "feFuncB", "feFuncG", "feFuncR", "feGaussianBlur", "feImage", "feMerge", "feMergeNode", "feMorphology", "feOffset", "fePointLight", "feSpecularLighting", "feSpotLight", "feTile", "feTurbulence", "foreignObject", "glyphRef", "linearGradient", "radialGradient", "textPath",
+];
+const SVG_ATTRS: &[&str] = &[
+    "attributeName", "attributeType", "baseFrequency", "baseProfile", "calcMode", "clipPathUnits", "diffuseConstant", "edgeMode", "filterUnits", "glyphRef", "gradientTransform", "gradientUnits", "kernelMatrix", "kernelUnitLength", "keyPoints", "keySplines", "keyTimes", "lengthAdjust", "limitingConeAngle", "markerHeight", "markerUnits", "markerWidth", "maskContentUnits", "maskUnits", "numOctaves", "pathLength", "patternContentUnits", "patternTransform", "patternUnits", "pointsAtX", "pointsAtY", "pointsAtZ", "preserveAlpha", "preserveAspectRatio", "primitiveUnits", "refX", "refY", "repeatCount", "repeatDur", "requiredExtensions", "requiredFeatures", "specularConstant", "specularExponent", "spreadMethod", "startOffset", "stdDeviation", "stitchTiles", "surfaceScale", "systemLanguage", "tableValues", "targetX", "targetY", "textLength", "viewBox", "viewTarget", "xChannelSelector", "yChannelSelector", "zoomAndPan",
+];
+
+/// `name` with the capitals SVG gives it (`viewbox` is `viewBox`).
+fn svg_case<'a>(name: &'a str, list: &'static [&'static str]) -> &'a str {
+    list.iter().find(|n| n.eq_ignore_ascii_case(name)).copied().unwrap_or(name)
+}
+
 fn svg_source(doc: &Document, i: usize) -> String {
     fn esc(s: &str, out: &mut String) {
         for c in s.chars() {
@@ -501,7 +538,7 @@ fn svg_source(doc: &Document, i: usize) -> String {
             NodeKind::Text(t) => esc(t, out),
             NodeKind::Element { tag, attrs } => {
                 out.push('<');
-                out.push_str(tag);
+                out.push_str(svg_case(tag, SVG_TAGS));
                 if top && !attrs.iter().any(|a| a.name == "xmlns") {
                     out.push_str(" xmlns=\"http://www.w3.org/2000/svg\"");
                 }
@@ -516,7 +553,7 @@ fn svg_source(doc: &Document, i: usize) -> String {
                         AttrValue::Binding(_) => continue,
                     };
                     out.push(' ');
-                    out.push_str(&a.name);
+                    out.push_str(svg_case(&a.name, SVG_ATTRS));
                     out.push_str("=\"");
                     esc(v, out);
                     out.push('"');
@@ -526,7 +563,7 @@ fn svg_source(doc: &Document, i: usize) -> String {
                     write(doc, c, false, out);
                 }
                 out.push_str("</");
-                out.push_str(tag);
+                out.push_str(svg_case(tag, SVG_TAGS));
                 out.push('>');
             }
         }

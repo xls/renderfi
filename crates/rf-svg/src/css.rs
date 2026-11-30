@@ -311,6 +311,25 @@ pub(crate) fn apply_style_sheets(root: &mut Element) {
     assign(root, &mut matched.into_iter());
 }
 
+/// Add the declarations the page's CSS gives the elements (by their
+/// number in document order, see `crate::shapes`) after the picture's own
+/// `<style>` rules.
+pub(crate) fn apply_host_shapes(root: &mut Element, shapes: &[(u32, Vec<(String, String)>)]) {
+    fn walk(el: &mut Element, n: &mut u32, shapes: &[(u32, Vec<(String, String)>)]) {
+        if el.name == "#text" {
+            return;
+        }
+        if let Ok(i) = shapes.binary_search_by_key(n, |s| s.0) {
+            el.css.extend(shapes[i].1.iter().cloned());
+        }
+        *n += 1;
+        for c in &mut el.children {
+            walk(c, n, shapes);
+        }
+    }
+    walk(root, &mut 0, shapes);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
