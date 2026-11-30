@@ -44,12 +44,17 @@
    flipped when that place does not fit in the frame */
 .l-anchor .frame { width: 420px; height: 340px; border-radius: 14px; border: 2px dashed var(--line);
   background-image: radial-gradient(circle at 50% 50%, color-mix(in oklab, var(--accent) 10%, transparent), transparent 70%) }
-.l-anchor .pin { position: absolute; transition: right 450ms ease-in-out, bottom 450ms ease-in-out }
+/* the three fixed places are plain labels; only the accent button moves */
+.l-anchor .pin { position: absolute; padding: 5px 10px; border-radius: 6px; font-size: 12px;
+  color: var(--muted); border: 1px dashed var(--line) }
+.l-anchor .mover { font-size: inherit; gap: 6px; align-items: center; cursor: pointer;
+  color: var(--accent-fg); border: 1px solid var(--accent); transition: right 450ms ease-in-out, bottom 450ms ease-in-out }
+.l-anchor .mover > svg { width: 14px; height: 14px }
 .l-anchor .a1 { left: 12px; top: 12px; anchor-name: --a1 }
 .l-anchor .a2 { right: 12px; top: 12px; anchor-name: --a2 }
 .l-anchor .a3 { left: 12px; bottom: 12px; anchor-name: --a3 }
 .l-anchor .a4 { right: 12px; bottom: 12px; anchor-name: --a4 }
-.l-anchor .a4.on { right: 230px; bottom: 175px }
+.l-anchor .a4.on { right: 150px; bottom: 120px }
 .l-anchor .b1 { position-anchor: --a1 }
 .l-anchor .b2 { position-anchor: --a2 }
 .l-anchor .b3 { position-anchor: --a3 }
@@ -65,5 +70,5 @@
 .l-anchor .pop .s { color: var(--muted); font-size: 12px }
 
 @media (prefers-reduced-motion: reduce) {
-  .l-anchor .pin, .l-anchor .tip, .l-anchor .menu { transition: none }
+  .l-anchor .mover, .l-anchor .tip, .l-anchor .menu { transition: none }
 }

@@ -1471,6 +1471,8 @@ The implicit anchor is the node whose `id` the `anchor` attribute gives, as the 
 - A `position-area` value tries that cell.
 - The first place where the box fits wins. When no place fits, the first place is used.
 - `position-try-order: most-width` (and the other values) tries the place with the most room first.
+- The node keeps the last place that fit, as on the web (the "last successful position option"). On the next layout it tries that place first and stays there while it fits. Only when it stops fitting are the places tried again in order. When no place fits, it stays at the last place that fit. So a node whose anchor moves (in a transition, say) does not jump back to an earlier place on the way.
+- The node forgets that place when it is not laid out (`display: none`, a closed popover, out of the tree), and when its `position-try-fallbacks`, `position-try-order`, `position-area`, `position-anchor` or an `@position-try` rule it names changes. To search from the first place again, hide the node and show it.
 
 `@position-try --name { ... }` holds the values of one place. It takes the insets, the margins, the sizes, `align-self`, `justify-self`, `position-anchor` and `position-area`. Other properties are an error, and so is `!important`.
 
@@ -1480,7 +1482,7 @@ A node in the top layer (`top-layer: true`, like the popups of rf-widgets) is pl
 
 - When the anchor moves in a layout, the node gets its new place in the same update.
 - When a scroll container scrolls the anchor, the node is drawn moved as far. Nothing is laid out, as a browser does.
-- When a scroll offset moves the anchor of a node with fallbacks or `no-overflow`, the node is placed again. So it can flip.
+- When a scroll offset moves the anchor of a node with fallbacks or `no-overflow`, the node is placed again. So it can flip when its place stops fitting.
 
 What is not as on the web:
 

@@ -18,7 +18,7 @@ const NONE: pf::Modifiers = pf::Modifiers { shift: false, ctrl: false, alt: fals
 /// (one more picture at that moment).
 const CASES: &[(&str, &[&str])] = &[
     ("layout/subgrid", &["shot:on", "click:.try", "wait:10"]),
-    ("layout/anchor", &["hover:.tip-btn", "wait:20", "shot:hover", "click:.sort-btn", "wait:20", "shot:menu", "click:.edge-btn.try", "wait:40"]),
+    ("layout/anchor", &["hover:.tip-btn", "wait:20", "shot:hover", "click:.sort-btn", "wait:20", "shot:menu", "click:.mover", "wait:6", "shot:move1", "wait:8", "shot:move2", "wait:30", "shot:moved", "click:.mover", "wait:8", "shot:back1", "wait:40"]),
     ("layout/writing-modes", &[]),
     ("layout/contents", &["hover:.pair input", "wait:10", "shot:on", "click:.try", "wait:30"]),
     ("layout/masonry", &["shot:avoid", "click:.try", "wait:10"]),
