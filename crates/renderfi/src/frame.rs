@@ -9706,6 +9706,15 @@ impl FrameState {
                     if let Some(img) = l.image() {
                         let c = l.content;
                         let content = Rect::new(c.x - off.0, c.y - off.1, c.width, c.height);
+                        // `border-radius` rounds the picture too, with no overflow: the
+                        // curves of the content box (the corners less border and padding)
+                        let corners = crate::deco::radii(ps, &r).clamped(r.width, r.height);
+                        let round = corners.0.iter().any(|c| c[0] > 0.0 && c[1] > 0.0);
+                        let layered = round && {
+                            let lr = l.rect;
+                            let edges = [c.y - lr.y, lr.x + lr.width - c.x - c.width, lr.y + lr.height - c.y - c.height, c.x - lr.x];
+                            dl.push_clip_radii(content, &corners.inset(edges.map(|e| e.max(0.0))))
+                        };
                         match img {
                             Graphic::Vector(v) => {
                                 // `var()` in the SVG reads the node's custom properties
@@ -9748,6 +9757,9 @@ impl FrameState {
                                     dl.pop_clip();
                                 }
                             }
+                        }
+                        if round {
+                            dl.pop_clip_radii(layered);
                         }
                     }
                 }

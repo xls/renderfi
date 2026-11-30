@@ -414,7 +414,7 @@ Values that are not valid for the property are a warning: `CSS: width: 2em: expe
 | `border-top-style`, `border-right-style`, `border-bottom-style`, `border-left-style` | `solid`, `dashed`, `dotted`, `none`, or `auto` (the value of `border-style`) | `auto` |
 | `border-top-color`, `border-right-color`, `border-bottom-color`, `border-left-color` | color (`currentColor` too), or empty (the value of `border-color`) | empty |
 | `border`, `border-top`, `border-right`, `border-bottom`, `border-left` | shorthand: a width, a style and a color in any order (see [Borders and outlines](#borders-and-outlines)) | |
-| `border-radius` | one number. In a stylesheet also two to four numbers, and `a / b` for corners that are part of an ellipse | `0` |
+| `border-radius` | one number. In a stylesheet also two to four numbers, and `a / b` for corners that are part of an ellipse. It rounds the picture of an `image` too, with no `overflow` (an avatar: `border-radius: 50%`), by the curves of its content box | `0` |
 | `border-top-left-radius`, `border-top-right-radius`, `border-bottom-right-radius`, `border-bottom-left-radius` | one length (a circle) or two (across, down), or empty (the value of `border-radius`) | empty |
 | `outline-width` | number | `0` |
 | `outline-style` | `none`, `solid`, `dashed`, `dotted` | `none` |
