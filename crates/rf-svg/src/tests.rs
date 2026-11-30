@@ -968,11 +968,65 @@ fn use_cannot_multiply_a_long_path_without_end() {
     let d: String = (0..20_000).map(|i| format!("L{} {} ", i % 50, i % 37)).collect();
     let tens = |id: &str, of: &str| format!(r##"<g id="{id}">{}</g>"##, format!(r##"<use href="#{of}"/>"##).repeat(10));
     let src = format!(r##"<svg width="50" height="50"><defs><path id="p" d="M0 0 {d}" stroke="red"/>{}{}{}</defs>{}</svg>"##, tens("a", "p"), tens("b", "a"), tens("c", "b"), tens("e", "c"));
-    let started = std::time::Instant::now();
+    let started = rf_util::time::Instant::now();
     let svg = crate::parse(&src).unwrap();
     let commands: usize = svg.flat_items().iter().map(|i| i.path.len()).sum();
     assert!(commands <= 2_100_000, "{commands} path commands");
     assert!(started.elapsed().as_secs() < 5, "{:?}", started.elapsed());
+}
+
+// ---- CSS of the page that shows the picture ----
+
+fn host(inherited: &[(&str, &str)], own: &[(&str, &str)]) -> Host {
+    let v = |l: &[(&str, &str)]| l.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
+    Host { inherited: v(inherited), own: v(own) }
+}
+
+#[test]
+fn host_css_own_values_win_over_root_attributes() {
+    let src = r#"<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M0 0 L9 9"/><path d="M0 0 L9 9" stroke-width="5"/></svg>"#;
+    let s = parse_hosted(src, &host(&[], &[("stroke", "#ff0000"), ("stroke-width", "3")])).unwrap();
+    let items = s.flat_items();
+    assert_eq!(items[0].stroke.as_ref().unwrap().paint, Paint::Color(0xffff_0000));
+    assert!(near(items[0].stroke.as_ref().unwrap().width, 3.0));
+    // a shape with a value of its own keeps it
+    assert!(near(items[1].stroke.as_ref().unwrap().width, 5.0));
+    assert!(items[0].fill.is_none());
+}
+
+#[test]
+fn host_css_inherited_values_lose_to_root_attributes() {
+    let src = r#"<svg viewBox="0 0 24 24" stroke="currentColor"><path d="M0 0 L9 9"/></svg>"#;
+    let s = parse_hosted(src, &host(&[("stroke", "#ff0000"), ("fill", "#00ff00"), ("stroke-linecap", "round")], &[])).unwrap();
+    let it = &s.flat_items()[0];
+    assert_eq!(it.stroke.as_ref().unwrap().paint, Paint::CurrentColor);
+    assert_eq!(it.stroke.as_ref().unwrap().cap, LineCap::Round);
+    assert_eq!(it.fill, Some(Paint::Color(0xff00_ff00)));
+    // no host: the plain picture
+    assert_eq!(parse_hosted(src, &Host::default()).unwrap(), parse(src).unwrap());
+}
+
+#[test]
+fn transform_origin_and_transform_box() {
+    // a 10 x 10 square at 10,10 turned by 90 degrees: where its corner
+    // 10,10 lands
+    let corner = |extra: &str| {
+        let src = format!(r#"<svg viewBox="0 0 100 100"><rect x="10" y="10" width="10" height="10" transform="rotate(90)" {extra}/></svg>"#);
+        let t = one(&src).transform;
+        (t[0] * 10.0 + t[2] * 10.0 + t[4], t[1] * 10.0 + t[3] * 10.0 + t[5])
+    };
+    // around 0,0 (the default)
+    let (x, y) = corner("");
+    assert!(near(x, -10.0) && near(y, 10.0), "{x} {y}");
+    // around the middle of its own box (15, 15)
+    let (x, y) = corner(r#"style="transform-origin: center; transform-box: fill-box""#);
+    assert!(near(x, 20.0) && near(y, 10.0), "{x} {y}");
+    // around the middle of the view box (50, 50)
+    let (x, y) = corner(r#"transform-origin="50% 50%""#);
+    assert!(near(x, 90.0) && near(y, 10.0), "{x} {y}");
+    // a length
+    let (x, y) = corner(r#"transform-origin="10 10""#);
+    assert!(near(x, 10.0) && near(y, 10.0), "{x} {y}");
 }
 
 // The features after the first subset: tests/features.rs.

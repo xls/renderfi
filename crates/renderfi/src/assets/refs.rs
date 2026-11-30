@@ -567,7 +567,16 @@ impl Ui {
                     }
                     self.link_done(src, imp, &path, None);
                     stack.push(path.clone());
-                    self.add_sheet(slot, src, &part, Some(&path), stack, out, files);
+                    if imp.layer.is_none() && imp.supports.is_none() && imp.media.is_none() {
+                        self.add_sheet(slot, src, &part, Some(&path), stack, out, files);
+                    } else {
+                        // `@import url(x.css) layer(base) supports(...) (min-width: 600px)`:
+                        // the file and what it imports, in that layer and under those conditions
+                        let mut wrapped = Stylesheet { scope: out.scope, ..Default::default() };
+                        self.add_sheet(slot, src, &part, Some(&path), stack, &mut wrapped, files);
+                        wrapped.wrap_import(imp);
+                        out.append(&wrapped, Some(&path));
+                    }
                     stack.pop();
                 }
                 Err(e) => {

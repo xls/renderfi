@@ -14,7 +14,7 @@
 use renderfi::Ui;
 use renderfi::mem::{Counter, Gauge, Usage, watched};
 use std::hint::black_box;
-use std::time::Instant;
+use rf_util::time::Instant;
 
 /// The best of a few runs of `n` calls, in ns per call.
 fn per_call(n: u64, mut f: impl FnMut(u64)) -> f64 {

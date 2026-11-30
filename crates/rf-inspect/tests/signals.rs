@@ -6,7 +6,8 @@
 use renderfi::{Mode, Value};
 use rf_inspect::{Agent, Client, Endpoint, Json, METHODS, Server, ServerOptions};
 use rf_testkit::TestApp;
-use std::time::{Duration, Instant};
+use std::time::Duration;
+use renderfi::time::Instant;
 
 const MARKUP: &str = r##"<box id="root" style="flex-direction: column; gap: 6; padding: 10">
   <text id="total" class={["sum", big && "big"]}>Total: {cart.total}</text>

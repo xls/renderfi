@@ -16,3 +16,4 @@ rf-inspector = { path = "../../crates/rf-inspector" }
 # a window and a renderer; not the developer tools (the tool is not inspected itself)
 rf-app = { path = "../../crates/rf-app", default-features = false }
 rf-platform = { path = "../../crates/rf-platform" }
+rf-util = { path = "../../crates/rf-util" }

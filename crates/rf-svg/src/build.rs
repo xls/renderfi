@@ -165,14 +165,14 @@ pub(crate) struct Builder<'a> {
     image_files: HashMap<*const Element, std::sync::Arc<[u8]>>,
 }
 
-pub(crate) fn build(root: &Element, src: &str) -> Result<Svg, Error> {
+pub(crate) fn build(root: &Element, src: &str, host: &crate::Host) -> Result<Svg, Error> {
     let mut nested_bytes = MAX_NESTED_BYTES;
-    build_nested(root, src, 0, &mut nested_bytes)
+    build_nested(root, src, 0, &mut nested_bytes, host)
 }
 
 /// `nested_bytes`: what is left of `MAX_NESTED_BYTES` for the whole
 /// picture; the pictures inside take from the same count.
-fn build_nested(root: &Element, src: &str, image_nesting: usize, nested_bytes: &mut usize) -> Result<Svg, Error> {
+fn build_nested(root: &Element, src: &str, image_nesting: usize, nested_bytes: &mut usize, host: &crate::Host) -> Result<Svg, Error> {
     if root.name != "svg" {
         return Err(crate::error_at(src, root.pos, format!("root element is <{}>, expected <svg>", root.name)));
     }
@@ -195,11 +195,15 @@ fn build_nested(root: &Element, src: &str, image_nesting: usize, nested_bytes: &
         Some(v) => viewbox_matrix(v, root.attr("preserveAspectRatio"), width, height),
         None => IDENTITY,
     };
-    let p = props(root);
+    let mut p = props(root);
     if let Some(Ok(t)) = get(&p, "transform").map(tf::parse) {
         ctm = mul(ctm, t);
     }
+    // CSS from the page: the inherited values are where the root starts
+    // from; the values set on the root win over its attributes
     let mut st = Style::initial();
+    st.apply_all(&host.inherited, b.diag());
+    p.extend(host.own.iter().cloned());
     st.apply_all(&p, b.diag());
     let mut nodes = Vec::new();
     if get(&p, "display").map(str::trim) != Some("none") {
@@ -617,7 +621,8 @@ impl<'a> Builder<'a> {
         let mut st = parent.clone();
         st.apply_all(&p, self.diag());
         let mut m = ctm;
-        if let Some(Ok(t)) = get(&p, "transform").map(tf::parse) {
+        let own = get(&p, "transform").map(tf::parse).and_then(Result::ok);
+        if let Some(t) = own {
             m = mul(m, t);
         }
         let mut inner = Vec::new();
@@ -634,7 +639,33 @@ impl<'a> Builder<'a> {
             "image" => self.image(el, &p, &st, m, &mut inner),
             _ => self.shape(el, &p, &st, m, depth, &mut inner),
         }
+        if let Some(t) = own
+            && let Some(origin) = get(&p, "transform-origin")
+        {
+            m = self.around_origin(&p, origin, ctm, t, m, &mut inner);
+        }
         self.effects(&p, m, inner, out, depth);
+    }
+
+    /// `transform-origin` with `transform-box`: the element's transform
+    /// `t` turns around that point. The nodes were made with `t` around
+    /// 0,0 (`m` is `ctm * t`; a fill box needs the nodes): they are moved.
+    /// The matrix of the element after the move.
+    fn around_origin(&self, p: &[(String, String)], origin: &str, ctm: M, t: M, m: M, nodes: &mut [Node]) -> M {
+        let Some(inv) = tf::invert(m) else { return m };
+        // (an element of SVG has no CSS box: content-box is the fill box,
+        // and border-box the stroke box, as on the web)
+        let reference = match get(p, "transform-box").map(str::trim) {
+            Some("fill-box" | "stroke-box" | "content-box" | "border-box") => nodes_bbox(nodes, &inv),
+            _ => Some([0.0, 0.0, self.vw, self.vh]),
+        };
+        let Some((ox, oy)) = reference.and_then(|r| origin_point(origin, r)) else { return m };
+        if (ox, oy) == (0.0, 0.0) {
+            return m;
+        }
+        let turned = mul(ctm, mul(tf::translate(ox, oy), mul(t, tf::translate(-ox, -oy))));
+        transform_nodes(nodes, &mul(turned, inv));
+        turned
     }
 
     /// Wrap the nodes of an element in its effects and add them to `out`.
@@ -1307,7 +1338,7 @@ impl<'a> Builder<'a> {
             let Ok(text) = String::from_utf8(data) else { return };
             let Ok(mut root) = crate::xml::parse(&text) else { return };
             crate::css::apply_style_sheets(&mut root);
-            let Ok(svg) = build_nested(&root, &text, self.image_nesting + 1, &mut self.nested_bytes) else { return };
+            let Ok(svg) = build_nested(&root, &text, self.image_nesting + 1, &mut self.nested_bytes, &crate::Host::default()) else { return };
             let (iw, ih) = (svg.width as f64, svg.height as f64);
             let (w, h) = (w.unwrap_or(iw), h.unwrap_or(ih));
             let vb = ViewBox { x: 0.0, y: 0.0, w: iw, h: ih };
@@ -1465,4 +1496,39 @@ fn ellipse_path(cx: f64, cy: f64, rx: f64, ry: f64) -> Vec<PathCmd> {
         PathCmd::CubicTo(p(cx + kx), p(cy - ry), p(cx + rx), p(cy - ky), p(cx + rx), p(cy)),
         PathCmd::Close,
     ]
+}
+
+/// The point of a `transform-origin` value (`center`, `left top`, `50% 50%`,
+/// `12px 4`) in the box `r` (x, y, width, height). A third value (z) is
+/// left out. `None` when the value is not valid.
+fn origin_point(v: &str, r: [f64; 4]) -> Option<(f64, f64)> {
+    let [x, y, w, h] = r;
+    // (a keyword names its axis; the other values are x, then y)
+    let (mut ax, mut ay) = (None, None);
+    let mut free: Vec<(f64, bool)> = Vec::new();
+    for t in v.split_ascii_whitespace().take(2) {
+        match t.to_ascii_lowercase().as_str() {
+            "left" => ax = Some(0.0),
+            "right" => ax = Some(1.0),
+            "top" => ay = Some(0.0),
+            "bottom" => ay = Some(1.0),
+            "center" => free.push((0.5, true)),
+            t => match t.strip_suffix('%') {
+                Some(p) => free.push((crate::num::parse_number(p)? / 100.0, true)),
+                None => free.push((crate::num::parse_number(t.strip_suffix("px").unwrap_or(t))?, false)),
+            },
+        }
+    }
+    let mut free = free.into_iter();
+    let mut place = |slot: Option<f64>, start: f64, size: f64| match slot {
+        Some(f) => start + f * size,
+        None => match free.next() {
+            Some((f, true)) => start + f * size,
+            Some((px, false)) => start + px,
+            None => start + 0.5 * size,
+        },
+    };
+    let ox = place(ax, x, w);
+    let oy = place(ay, y, h);
+    Some((ox, oy))
 }

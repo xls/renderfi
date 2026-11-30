@@ -6,7 +6,8 @@
 use net_demo::{App, server::Server};
 use renderfi::Action;
 use rf_platform as pf;
-use std::time::{Duration, Instant};
+use std::time::Duration;
+use renderfi::time::Instant;
 
 /// Runs the loop until `done` holds (or fails after 10 s).
 fn pump(p: &mut pf::Platform, app: &mut App, what: &str, done: impl Fn(&App) -> bool) {

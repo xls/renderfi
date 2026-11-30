@@ -7,7 +7,8 @@ mod server;
 use rf_net::{Client, Error, Json, Multipart, Request, SseEvent, WsEvent, WsRequest, block_on};
 use server::Server;
 use std::sync::{Arc, Mutex, OnceLock};
-use std::time::{Duration, Instant};
+use std::time::Duration;
+use rf_util::time::Instant;
 
 /// The server and a client on the system stack, or None (skip).
 fn setup() -> Option<(&'static Server, Client)> {

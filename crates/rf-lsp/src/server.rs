@@ -9,7 +9,8 @@ use renderfi::NodeId;
 use rf_util::{FastMap, Json};
 use std::collections::VecDeque;
 use std::path::PathBuf;
-use std::time::{Duration, Instant};
+use std::time::Duration;
+use renderfi::time::Instant;
 
 /// Where a server is in its life.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

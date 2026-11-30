@@ -3,7 +3,7 @@
 //! size, `--all` for 10,000, 100,000 and 1,000,000 lines):
 //!   cargo run --release -p renderfi --example notes [-- out.png] [--all]
 use renderfi::{Input, Key, Modifiers, PointerButton, Ui};
-use std::time::Instant;
+use rf_util::time::Instant;
 
 const TEXT: &str = "Shopping\n\
 - oat milk, coffee beans and bread\n\

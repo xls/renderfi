@@ -7,7 +7,8 @@ use std::net::{TcpListener, TcpStream};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::{Arc, Mutex};
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::Duration;
+use rf_util::time::Instant;
 
 /// A server that answers request `/N` with the bytes of script N, then closes.
 struct Server {

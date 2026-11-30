@@ -150,10 +150,14 @@ A scriptable editor is one use case, not the product. The core supports it with:
 - **Isolation.** Script errors become reported errors, never crashes. A watchdog
   catches runaway scripts. Hot reload keeps state. Optional capabilities limit
   what a plugin can access.
-- **A script host interface.** Any runtime plugs into it. The scripting
-  language is undecided (not Lua). WebAssembly is the strongest candidate for
-  plugins: it is sandboxed, any language can target it, and WAMR's interpreter
-  and ahead-of-time compiler work on iOS.
+- **A script host interface.** Any runtime plugs into it, outside the
+  core. The hosts are AngelScript (`examples/angelscript`) and QuickJS for
+  JavaScript and TypeScript (`examples/quickjs`); each binding is an rf-gen
+  emitter. TypeScript is run as Node and Deno run it: the types are erased
+  (the subset of `tsc` with `erasableSyntaxOnly`), not checked. Both hosts
+  share one live editor (`examples/scripting/live_editor.h`, `--live`): a
+  component's script in a code editor beside it, applied as you type, with
+  the errors at their lines. More hosts (Lua, Python, C#) are on hold.
 
 ### 2.4.1 Reactive state: signals (2026-11-29)
 
@@ -236,6 +240,17 @@ page is [guide/state.md](guide/state.md). In short:
   sugar per binding (typed handles, descriptors, property wrappers).
 - Tools show every signal with its value and its readers
   (`Ui::dump_signals`, the inspector, `Renderfi.getSignals`).
+
+### 2.4.1.0.1 Media queries in code (2026-11-30)
+
+`ui.match_media(q)` parses a query with the parser of `@media` and tests it
+now (the web's `MediaQueryList.matches`). `ui.set_media_signal(name, q)`
+keeps the signal `media.<name>` true while the query holds: markup reads it
+like any signal, and a watch on it is the `change` event. The queries are
+tested only when the viewport size or a setting (color scheme, contrast,
+pointer, scale, mode) changed, so an idle app pays nothing. The C API has
+`rfMatchMedia` and `rfSetMediaSignal`; the QuickJS host builds
+`window.matchMedia` on them, AngelScript a `MediaQueryList` class.
 
 ### 2.4.1.0 Reacting to layout: observers (`renderfi/src/observe.rs`, 2026-11-29)
 
@@ -2401,6 +2416,33 @@ Not done yet:
 - pull diagnostics (`textDocument/diagnostic`);
 - edits to files that are not open.
 
+### 2.12 The terminal widget (`rf-terminal`, 2026-11-30)
+
+The emulation is `rf-term` (no UI). `rf-terminal` is the view (rows of
+nodes, box drawing, images, links, selection, the mouse) and the session
+that joins the two, as the `<terminal>` element. It was the view of
+`apps/vterm`; vterm is now a thin app around one `<terminal>`.
+
+- **Two modes.** With `command` the terminal runs the program on a pty
+  (ConPTY on Windows). Without it the app carries the bytes: it writes
+  what its transport read with `rf_terminal::write`, and keys, pastes and
+  the terminal's answers come out as `term.input` actions. This is the
+  mode for SSH, serial ports and remote shells, and the only one on the
+  web (it has no pty; a `command` there sends `term.error`).
+- **Everything else is an action**: `term.resize`, `term.title`,
+  `term.bell`, `term.link`, OSC 52 clipboard requests, `term.exit`. No
+  callbacks, as everywhere.
+- **Cost follows the output.** A hook (`UiHook::before_update`) parses the
+  output before each update, at most about 12 ms per frame, so one layout
+  shows it; only rows that changed are built again.
+- **CSS styles it**: the colors are `--term-*` variables, the font is
+  `font-family` and `font-size`.
+- **Every binding** has it: `rfEnableTerminal` and the `rfTerminal`
+  functions (group `node.terminal`) in the C library's `widgets` feature.
+- `examples/ssh-client` is a sample SSH client on the app mode. It is a
+  Cargo project of its own, outside the workspace, because it uses crates
+  from crates.io (russh, tokio); the library itself still has none.
+
 ## 3. The C ABI and the spec
 
 `spec/renderfi.rfspec` is the single source of truth. `cargo run -p rf-gen`
@@ -3887,11 +3929,23 @@ native builds are not changed by it.
   the parts of one turn (`rf_app::App`), and `rf_app::run` is the loop
   natively and the page's callback on the web. The frame clock is
   `requestAnimationFrame`; an idle page asks for no frames.
-- **The clock**: `rf_util::time::Instant` everywhere (the standard type
-  natively, `performance.now()` on the web), because `std::time::Instant`
-  panics in WebAssembly.
+- **The clock**: `rf_util::time::Instant` everywhere (one type on all
+  targets: the standard clock natively, `performance.now()` on the web),
+  because `std::time::Instant` panics in WebAssembly. The workspace
+  `clippy.toml` forbids `std::time::Instant::now` and
+  `std::time::SystemTime::now`; only `rf_util::time` and native-only code
+  (with an `allow` and a comment) call them.
 - **No threads** for now: worker pools run their jobs on the calling
   thread, and network loads go through `fetch` (`rf_http::web`).
+- **Text the app's fonts lack** (emoji, scripts with no bundled font): the
+  web build has no system fonts, so rf-app sets a cluster fallback in
+  rf-text, and the page measures and draws those clusters on an
+  OffscreenCanvas (one call per new cluster, one per size and color).
+  Native builds keep their own fallback (§5.3).
+- **The website** (`site/`, www.renderfi.com) is built from the same web
+  builds by `scripts/build_pages.sh` in a workflow on each push. Its code
+  samples, benchmark table and pictures are read from the repository and
+  the README (`site/build.py`), so the two cannot drift apart.
 - **Tests without a browser**: the program runs in Node or Deno with a
   host of the test in the place of the page. Deno has a real WebGPU, so
   the shaders are compiled and frames are drawn and compared with
@@ -4778,11 +4832,22 @@ Flutter was not installed):
      per language (§2.4.5)
    - C, Rust, Python and C++ bindings generated from the spec
 
-**Next:**
+4. **Since then** (to 2026-11-30): D3D12, Metal and WebGPU on the shared
+   GPU code; the web as a platform and the website with live demos
+   (§6.1.2); the UIA and NSAccessibility bridges; signals, observers and
+   the local data store; the AngelScript and QuickJS script hosts with a
+   shared live editor (§2.4); plugins (§3.1); the developer tools with
+   animation, data binding and console panels (§8.2); touch and pens
+   (§2.4.2); `matchMedia` (§2.4.1.0.1); the terminal widget (§2.12); the
+   CSS waves A to D (anchor positioning, subgrid, writing modes,
+   scroll-driven animations, masks, `border-image` and more; the counts
+   are in docs/parity.md); the CPU renderer as an opt-in feature (§10).
 
-4. **3D**: render targets, the built-in 3D pipeline and custom renderers
-   are done on Vulkan (§4.0), with fatmap's fm3d as the CPU path. Open:
-   the native callback in the C API, and D3D12 and Metal.
+**Next:** iOS and Android are on hold. Video, printing and the hard, rare
+CSS (masonry, Indic shaping, upright CJK in vertical text) are open; the
+list is in ROADMAP.md. The items below are the older plan, kept for its
+reasons; most of it is done.
+
 5. **Data-heavy widgets**: the reflection-generated inspector, timeline
    and curve editor. The virtualized tree (`tree-view`, the modeler's
    outliner) is done.

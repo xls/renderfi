@@ -11,7 +11,7 @@ fn main() {
     std::fs::create_dir_all("out").ok();
     for (theme, lang) in [("dark", "en"), ("light", "de")] {
         let mut ui = Ui::new();
-        let t = std::time::Instant::now();
+        let t = rf_util::time::Instant::now();
         // with the first frames, so parts made for the size are there
         // (the parts of the widgets that depend on sizes)
         modeler::load_sized(&mut ui, theme, lang, 1600.0, 1000.0);
@@ -23,13 +23,13 @@ fn main() {
             s.nodes, s.layout_micros, s.style_micros, s.flex_micros, s.text_micros, s.render_micros
         );
         // a forced full relayout, measured many times
-        let t = std::time::Instant::now();
+        let t = rf_util::time::Instant::now();
         for i in 0..100 {
             ui.update(1600.0 + (i % 2) as f32, 1000.0);
         }
         println!("  full relayout: {:.1} us average", t.elapsed().as_micros() as f64 / 100.0);
         // hover across the toolbar: styles change, layout should be kept
-        let t = std::time::Instant::now();
+        let t = rf_util::time::Instant::now();
         let mut relayouts = 0;
         for i in 0..200 {
             ui.input(Input::PointerMove { x: 20.0 + (i % 40) as f32 * 8.0, y: 45.0 });
@@ -80,7 +80,7 @@ fn fling() {
         while ui.is_animating() {
             i += 1;
             ui.set_time(t0 + 0.07 + i as f64 / 60.0);
-            let t = std::time::Instant::now();
+            let t = rf_util::time::Instant::now();
             m.frame(&mut ui, 1600.0, 1000.0);
             relayouts += ui.stats().relayout as usize;
             ui.display_list();

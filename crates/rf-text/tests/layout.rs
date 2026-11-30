@@ -590,7 +590,7 @@ fn perf_layout_10k_chars() {
     let opts = LayoutOptions { max_width: Some(400.0), align: TextAlign::Start, align_width: None, ..Default::default() };
     let l = layout(&fc, &spans, &opts);
     let iters = 300;
-    let t = std::time::Instant::now();
+    let t = rf_util::time::Instant::now();
     let mut lines = 0;
     for _ in 0..iters {
         lines += layout(&fc, &spans, &opts).lines.len();
@@ -607,7 +607,7 @@ fn perf_layout_10k_chars() {
     }
     lig_text.truncate(10_000);
     let spans = [Span { text: &lig_text, style: style(16.0) }];
-    let t = std::time::Instant::now();
+    let t = rf_util::time::Instant::now();
     for _ in 0..iters {
         std::hint::black_box(layout(&fc, &spans, &opts));
     }
@@ -616,7 +616,7 @@ fn perf_layout_10k_chars() {
     // Many short layouts (a text field lays out one paragraph per call).
     let short = "- oat milk, coffee beans and bread for the weekend";
     let spans = [Span { text: short, style: style(14.0) }];
-    let t = std::time::Instant::now();
+    let t = rf_util::time::Instant::now();
     let calls = 100_000;
     for _ in 0..calls {
         std::hint::black_box(layout(&fc, std::hint::black_box(&spans), &opts));
@@ -625,13 +625,13 @@ fn perf_layout_10k_chars() {
 
     let f = regular();
     let (a, v) = (f.glyph_id('A').unwrap(), f.glyph_id('V').unwrap());
-    let t = std::time::Instant::now();
+    let t = rf_util::time::Instant::now();
     let mut s = 0.0;
     for _ in 0..100_000 {
         s += f.kerning(std::hint::black_box(a), std::hint::black_box(v));
     }
     println!("kerning lookup: {:?}", t.elapsed() / 100_000);
-    let t = std::time::Instant::now();
+    let t = rf_util::time::Instant::now();
     for c in (0..100_000u32).map(|i| char::from_u32(0x20 + i % 0x2000).unwrap_or('a')) {
         s += f.glyph_id(std::hint::black_box(c)).map_or(0.0, |g| g.0 as f32);
     }

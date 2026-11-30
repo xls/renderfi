@@ -9,7 +9,7 @@ mod common;
 use common::{DARK, Harness, LIGHT};
 use renderfi::{Input, Modifiers, PointerButton};
 use timeline::{GraphKind, Mode, demo};
-use std::time::Instant;
+use renderfi::time::Instant;
 
 const W: f32 = 1600.0;
 const H: f32 = 560.0;

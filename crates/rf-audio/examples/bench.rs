@@ -15,7 +15,7 @@
 use rf_audio::dsp::simd::{self, Level};
 use rf_audio::*;
 use std::sync::Arc;
-use std::time::Instant;
+use rf_util::time::Instant;
 
 const RATE: u32 = 48_000;
 const FRAMES: usize = 128;

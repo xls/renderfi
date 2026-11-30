@@ -22,7 +22,8 @@
 use renderfi::Ui;
 use rf_app::AppWindow;
 use rf_platform as pf;
-use std::time::{Duration, Instant};
+use std::time::Duration;
+use renderfi::time::Instant;
 
 const CSS: &str = r#"
 box { flex-direction: column }

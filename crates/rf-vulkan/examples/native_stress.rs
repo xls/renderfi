@@ -13,7 +13,7 @@ use renderfi::native::{Event, Handled, NativeWidget, Painter, Rect, Size, Widget
 use renderfi::{Input, Ui};
 use rf_vulkan::{VulkanOptions, VulkanRenderer};
 use rf_nodegraph::{NodeGraph, ViewInfo, ViewMode};
-use std::time::Instant;
+use renderfi::time::Instant;
 
 const W: u32 = 1600;
 const H: u32 = 1000;

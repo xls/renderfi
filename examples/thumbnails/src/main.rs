@@ -33,7 +33,8 @@ mod photos;
 
 use photos::Photos;
 use renderfi::{NodeId, Surface, Ui};
-use std::time::{Duration, Instant};
+use std::time::Duration;
+use renderfi::time::Instant;
 
 const W: f32 = 1280.0;
 const H: f32 = 800.0;

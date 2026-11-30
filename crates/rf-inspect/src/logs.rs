@@ -13,7 +13,7 @@ use rf_util::log::Level;
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, Once};
-use std::time::Instant;
+use renderfi::time::Instant;
 
 /// The most lines kept: older ones go.
 pub const MAX_ENTRIES: usize = 2000;

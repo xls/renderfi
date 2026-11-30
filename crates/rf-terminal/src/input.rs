@@ -12,7 +12,8 @@ use crate::links::{self, Hover};
 use crate::{Request, Session};
 use rf_term::keys::{self, Key, Mods, MouseButton, MouseEvent};
 use rf_term::selection::{Mode, Point, Selection};
-use std::time::{Duration, Instant};
+use std::time::Duration;
+use renderfi::time::Instant;
 
 /// Clicks closer than this in time make double and triple clicks.
 const MULTI_CLICK: Duration = Duration::from_millis(400);

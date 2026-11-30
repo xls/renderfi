@@ -14,7 +14,8 @@ use renderfi::{
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::time::Duration;
+use rf_util::time::Instant;
 
 #[derive(Clone, Debug, PartialEq)]
 struct Step {

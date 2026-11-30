@@ -19,7 +19,8 @@
 use super::*;
 use std::sync::atomic::AtomicBool;
 use std::thread::JoinHandle;
-use std::time::{Duration, Instant};
+use std::time::Duration;
+use rf_util::time::Instant;
 
 /// The id of the test-clock devices.
 pub const CLOCK: &str = "null:clock";

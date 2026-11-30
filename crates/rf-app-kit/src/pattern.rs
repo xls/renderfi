@@ -510,7 +510,7 @@ mod tests {
         // the classic catastrophic pattern: linear here
         let p = Pattern::new("(a+)+$").unwrap();
         let text = "a".repeat(10_000) + "b";
-        let t = std::time::Instant::now();
+        let t = renderfi::time::Instant::now();
         assert!(!p.matches(&text));
         assert!(t.elapsed().as_millis() < 500);
         let p = Pattern::new("(a|a)*(a|a)*(a|a)*c").unwrap();

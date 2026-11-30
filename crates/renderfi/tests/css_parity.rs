@@ -164,3 +164,33 @@ fn logical_and_container_units() {
         },
     );
 }
+
+/// Generated content: quotes nest, `url()` makes a picture, `@counter-style`
+/// writes the markers. Checked by hand (no golden).
+#[test]
+fn generated_content_quotes_pictures_and_counter_styles() {
+    let mut ui = Ui::with_threads(1);
+    ui.set_image("dot", 4, 4, vec![0xFF00_00FF; 16]);
+    let css = "@counter-style paren { system: extends decimal; prefix: '('; suffix: ') ' }
+         .q { quotes: '<' '>' '[' ']' } .q::before { content: open-quote } .q::after { content: close-quote }
+         .list { display: block; list-style-type: paren } .li { display: list-item }
+         .icon::before { content: url(dot) / 'Dot' }";
+    ui.set_stylesheet("case", css).unwrap();
+    let markup = r#"<box style="flex-direction: column"><text id="a" class="q">x</text><box class="q"><text id="b" class="q">y</text></box><box class="list"><text id="m" class="li">one</text><text class="li">two</text></box><box id="i" class="icon"/></box>"#;
+    let root = ui.load_markup(markup).unwrap();
+    ui.set_root(root).unwrap();
+    ui.update(400.0, 300.0);
+    assert!(ui.take_warnings().is_empty());
+    let text = |ui: &Ui, n: NodeId| ui.get(n, "text").ok().and_then(|v| v.as_str().map(str::to_string)).unwrap_or_default();
+    let kids = |ui: &Ui, n: NodeId| ui.context().node(n).unwrap().children.clone();
+    let a = ui.find("a").unwrap();
+    assert_eq!([text(&ui, kids(&ui, a)[0]), text(&ui, *kids(&ui, a).last().unwrap())], ["<", ">"]);
+    let b = ui.find("b").unwrap();
+    assert_eq!(text(&ui, kids(&ui, b)[0]), "[", "a quote in a quote takes the second pair");
+    let m = ui.find("m").unwrap();
+    assert_eq!(text(&ui, kids(&ui, m)[0]), "(1) ");
+    let i = ui.find("i").unwrap();
+    let picture = kids(&ui, kids(&ui, i)[0])[0];
+    assert_eq!(ui.layout(picture).unwrap().rect.width, 4.0);
+    assert!(ui.dump_accessibility().contains("\"Dot\""));
+}

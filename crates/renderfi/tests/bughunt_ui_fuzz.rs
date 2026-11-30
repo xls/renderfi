@@ -215,6 +215,10 @@ const PROPS: &[(&str, &[&str])] = &[
     ("text-underline-offset", &["auto", "from-font", "0", "1e30px", "-1e30px", "NaN", "1e-30px", "-50%", "1000000%"]),
     ("text-underline-position", &["auto", "under", "left", "under right", "from-font"]),
     ("text-decoration-skip-ink", &["auto", "none", "all", "bad"]),
+    ("stroke", &["red", "none", "currentColor", "bad", ""]),
+    ("stroke-width", &["0", "3", "-1", "bad"]),
+    ("fill-opacity", &["0", "50%", "2", "bad"]),
+    ("transform-box", &["content-box", "border-box", "bad"]),
     ("tab-size", &["8", "0", "1e30", "-1", "NaN", "1e30px", "1e-30px", "3em", "x"]),
     ("font-variant-caps", &["normal", "small-caps", "all-small-caps", "petite-caps", "all-petite-caps", "unicase", "titling-caps"]),
     ("font-kerning", &["auto", "normal", "none"]),
@@ -539,9 +543,9 @@ fn a_random_ui_with_hard_values_never_panics() {
     }));
     let mut failures: Vec<String> = Vec::new();
     let mut places = std::collections::BTreeMap::<String, (u64, usize)>::new();
-    let start = std::time::Instant::now();
+    let start = rf_util::time::Instant::now();
     for case in 0..cases {
-        let t = std::time::Instant::now();
+        let t = rf_util::time::Instant::now();
         let failed = std::panic::catch_unwind(|| run_case(seed, case)).is_err();
         if failed {
             let msg = messages.lock().unwrap().drain(..).next().unwrap_or_default();

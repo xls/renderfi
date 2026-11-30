@@ -12,7 +12,8 @@
 
 use super::*;
 use std::sync::OnceLock;
-use std::time::{Duration, Instant};
+use std::time::Duration;
+use rf_util::time::Instant;
 
 /// True when `RF_AUDIO_LOG` is on (`1`). Read once.
 pub fn enabled() -> bool {

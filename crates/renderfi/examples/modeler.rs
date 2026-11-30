@@ -6,7 +6,7 @@
 //! with live 3D views, docking, the outliner, inspector and the animator.
 
 use renderfi::{NodeId, Ui};
-use std::time::Instant;
+use rf_util::time::Instant;
 
 const BG: &str = "#1d1f23";
 const PANEL: &str = "#26282d";

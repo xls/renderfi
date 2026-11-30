@@ -5,6 +5,9 @@
 //! later launch finds the mutex already there, writes its launch into the
 //! pipe and exits. The pipe refuses remote clients, and its default
 //! security lets only the same user (and administrators) write to it.
+//!
+//! This code is native only (Windows), so it may use the standard clock.
+#![allow(clippy::disallowed_methods)]
 
 use super::ffi::*;
 use crate::instance::{self, Launch, Listener, TIMEOUT};

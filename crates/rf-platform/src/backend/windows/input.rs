@@ -28,6 +28,22 @@
 //! The window captures the mouse while a button is down, so a drag keeps
 //! getting moves (and the button release) outside the window.
 //!
+//! # Touch and pens
+//!
+//! Fingers and pens come as pointer messages (`WM_POINTERDOWN`,
+//! `WM_POINTERUPDATE`, `WM_POINTERUP`, `WM_POINTERLEAVE`,
+//! `WM_POINTERCAPTURECHANGED`; Windows 8 and later), each pointer with its
+//! own id: every finger of a multi-touch, a pen's hover and its barrel
+//! button. `GetPointerType` tells the device. The mouse and a touchpad do
+//! not use them (we do not call `EnableMouseInPointer`): their pointer
+//! messages, if any come, go to `DefWindowProc`, which makes the mouse
+//! messages. `win_pointer.rs` turns the messages into events (with tests).
+//!
+//! A handled pointer message makes no mouse message. Windows marks the
+//! mouse messages it makes of a touch or a pen (`MI_WP_SIGNATURE` in
+//! `GetMessageExtraInfo`); any such message that still comes is dropped,
+//! so a finger never also clicks as the mouse.
+//!
 //! ## Pointer lock
 //!
 //! `Window::set_pointer_lock` holds the cursor on one pixel (`ClipCursor`
@@ -39,16 +55,18 @@
 //! move, so it is set again after a move or a resize. `WM_KILLFOCUS`
 //! ends the lock. At unlock the cursor goes back where it was.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 
 use super::ffi::*;
 use super::window::WindowState;
 use crate::backend::WHEEL_NOTCH_PX;
 use crate::backend::pointer_lock::{MOUSE_VIRTUAL_DESKTOP, RawMouse};
+use crate::backend::touch::Touches;
+use crate::backend::win_pointer::{self, WM_POINTERCAPTURECHANGED, WM_POINTERDOWN, pointer_id, pointer_kind};
 use crate::keysym::is_text;
 use crate::utf16::Utf16Decoder;
 use crate::vkey::{VK_CONTROL, VK_LWIN, VK_MENU, VK_PACKET, VK_PROCESSKEY, VK_RCONTROL, VK_RMENU, VK_RWIN, VK_SHIFT, key_from_vk};
-use crate::{Event, Key, Modifiers, MouseButton, PointerKind, PointerPhase, WheelSource};
+use crate::{Event, Key, Modifiers, MouseButton, WheelSource};
 
 /// `VK_LMENU`: the left Alt key.
 const VK_LMENU: u32 = 0xA4;
@@ -81,6 +99,8 @@ pub struct InputState {
     lock: Cell<Option<POINT>>,
     /// Turns the raw mouse packets of a lock into moves.
     raw_mouse: Cell<RawMouse>,
+    /// The fingers and pens that are down (pointer messages).
+    touches: RefCell<Touches>,
 }
 
 /// What `RegisterRawInputDevices` takes for the mouse: start sending
@@ -319,9 +339,18 @@ impl WindowState {
         }
     }
 
-    /// Mouse messages. Windows makes them from a finger and a pen too
-    /// (one finger: the first one): those become [`Event::Pointer`].
+    /// Mouse messages. Windows also makes them of a finger and a pen
+    /// when a pointer message is not handled: those are dropped (the
+    /// pointer messages bring the fingers and pens, see `on_pointer`).
     pub(super) fn on_mouse(&self, msg: u32, wparam: WPARAM, lparam: LPARAM) -> Option<LRESULT> {
+        let made_up = matches!(
+            msg,
+            WM_MOUSEMOVE | WM_LBUTTONDOWN | WM_LBUTTONUP | WM_RBUTTONDOWN | WM_RBUTTONUP | WM_MBUTTONDOWN | WM_MBUTTONUP | WM_XBUTTONDOWN | WM_XBUTTONUP
+        );
+        if made_up && touch_or_pen() {
+            // The X button messages want TRUE, the others 0.
+            return Some(matches!(msg, WM_XBUTTONDOWN | WM_XBUTTONUP) as LRESULT);
+        }
         let id = self.id();
         let input = &self.input;
         // Client coordinates in device pixels (not for the wheel messages).
@@ -340,10 +369,7 @@ impl WindowState {
                 input.hovered.set(true);
                 // A locked pointer has no position (its moves come as
                 // `WM_INPUT`).
-                if let Some(kind) = touch_or_pen() {
-                    let mods = self.modifiers();
-                    self.push(Event::Pointer { window: id, x, y, phase: PointerPhase::Moved, kind, id: 1, button: MouseButton::Left, mods });
-                } else if !self.pointer_locked() {
+                if !self.pointer_locked() {
                     self.push(Event::PointerMoved { window: id, x, y });
                 }
             }
@@ -405,16 +431,7 @@ impl WindowState {
                     self.shared.close_popups(Some(id));
                 }
                 input.hovered.set(true);
-                match touch_or_pen() {
-                    // the right click Windows makes of a finger held still:
-                    // the engine makes its own (a long press)
-                    Some(PointerKind::Touch) if button == MouseButton::Right => {}
-                    Some(kind) => {
-                        let phase = if pressed { PointerPhase::Down } else { PointerPhase::Up };
-                        self.push(Event::Pointer { window: id, x, y, phase, kind, id: 1, button, mods: self.modifiers() });
-                    }
-                    None => self.push(Event::PointerButton { window: id, x, y, button, pressed, mods: self.modifiers() }),
-                }
+                self.push(Event::PointerButton { window: id, x, y, button, pressed, mods: self.modifiers() });
                 // The end of a drag that went outside the window.
                 if after == 0 && !self.in_client(px, py) && input.hovered.replace(false) {
                     self.push(Event::PointerLeft { window: id });
@@ -427,12 +444,55 @@ impl WindowState {
     }
 }
 
-/// The device of the mouse message being handled. Windows marks the mouse
-/// messages it makes from a touch or a pen with a signature in the
-/// message's extra info (`MI_WP_SIGNATURE`: 0xFF515700 in the high 24
-/// bits), with bit 0x80 for a touch. `None`: a real mouse.
-fn touch_or_pen() -> Option<PointerKind> {
+impl WindowState {
+    /// Pointer messages of a finger or a pen: [`Event::Pointer`] with the
+    /// pointer's own id (see `win_pointer.rs`). `None` for the mouse and
+    /// a touchpad: `DefWindowProc` makes mouse messages of them.
+    pub(super) fn on_pointer(&self, msg: u32, wparam: WPARAM, lparam: LPARAM) -> Option<LRESULT> {
+        let pointer = pointer_id(wparam);
+        let mut touches = self.input.touches.borrow_mut();
+        let down_kind = touches.kind(pointer);
+        if msg == WM_POINTERCAPTURECHANGED {
+            // Another window took the pointer. Its lParam is no position,
+            // and the pointer may be gone already: one that is down here
+            // ends where it was.
+            let event = touches.up(pointer, None, true, self.modifiers());
+            drop(touches);
+            if let Some(event) = event {
+                self.push_pointer(event);
+            }
+            return down_kind.map(|_| 0);
+        }
+        let mut pointer_type = 0u32;
+        // SAFETY: a valid out pointer. It fails for a pointer that ended.
+        let kind = if unsafe { GetPointerType(pointer, &mut pointer_type) } != 0 { pointer_kind(pointer_type) } else { down_kind };
+        let kind = kind?;
+        // The position is in screen pixels (device pixels: the process is
+        // DPI aware).
+        let mut p = POINT { x: x_lparam(lparam), y: y_lparam(lparam) };
+        // SAFETY: our window, a valid point.
+        unsafe { ScreenToClient(self.hwnd(), &mut p) };
+        let (x, y) = self.to_logical(p.x, p.y);
+        let event = win_pointer::translate(&mut touches, self.id(), msg, wparam, Some(kind), x, y, self.modifiers());
+        drop(touches);
+        if msg == WM_POINTERDOWN {
+            // Menus close on a press outside of them. The press itself
+            // still goes to the window under the finger.
+            self.shared.close_popups(Some(self.id()));
+        }
+        if let Some(event) = event {
+            self.push_pointer(event);
+        }
+        // handled: Windows makes no mouse message of it
+        Some(0)
+    }
+}
+
+/// True when the mouse message being handled was made by Windows of a
+/// touch or a pen: it marks those with a signature in the message's
+/// extra info (`MI_WP_SIGNATURE`: 0xFF515700 in the high 24 bits).
+fn touch_or_pen() -> bool {
     // SAFETY: no arguments; it reads the extra info of this thread's last message.
     let extra = unsafe { GetMessageExtraInfo() } as u32;
-    (extra & 0xFFFF_FF00 == 0xFF51_5700).then_some(if extra & 0x80 != 0 { PointerKind::Touch } else { PointerKind::Pen })
+    extra & 0xFFFF_FF00 == 0xFF51_5700
 }

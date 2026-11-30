@@ -14,7 +14,7 @@
 //! the part of the GPU renderers that is the same for every GPU API.
 
 use renderfi::{Input, Ui};
-use std::time::Instant;
+use rf_util::time::Instant;
 
 const W: f32 = 1280.0;
 const H: f32 = 800.0;

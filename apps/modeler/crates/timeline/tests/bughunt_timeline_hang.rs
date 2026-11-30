@@ -9,7 +9,8 @@ use renderfi::Modifiers;
 use timeline::{Mode, demo};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::{Duration, Instant};
+use std::time::Duration;
+use renderfi::time::Instant;
 
 const ALT: Modifiers = Modifiers { shift: false, ctrl: false, alt: true, logo: false };
 

@@ -5,7 +5,7 @@
 
 use renderfi::{Input, Ui};
 use rf_markdown::Markdown;
-use std::time::Instant;
+use renderfi::time::Instant;
 
 const DARK: &str = r#"
 :root { --bg: #1d1f23; --panel: #26282d; --header: #2f3238; --line: #3a3d44; --fg: #d8dbe0; --muted: #9aa0aa;

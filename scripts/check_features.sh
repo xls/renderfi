@@ -21,8 +21,8 @@ cd "$(dirname "$0")/.."
 # docs/guide/slim-builds.md. A change that makes a small build bigger
 # fails here: make it smaller, or put the feature behind a Cargo feature,
 # or (when the growth is worth it) raise the limit and update the table.
-HELLO_LIMIT=5400000
-SLIM_LIMIT=5830000
+HELLO_LIMIT=5460000
+SLIM_LIMIT=5890000
 GAME_HUD_LIMIT=5500000
 
 failed=0
@@ -48,9 +48,9 @@ check_crate() {
 
 if [ "${1:-}" != size-only ]; then
 check_crate rf-image jpeg webp gif tiff bmp ico tga qoi psd hdr dds
-check_crate rf-text bidi color-emoji system-fonts
+check_crate rf-text bidi color-emoji system-fonts hyphenation
 check_crate rf-render cpu-renderer
-check_crate renderfi cpu-renderer default-fonts font-sans font-sans-bold font-mono bidi color-emoji system-fonts components sandbox html-preset contenteditable observers virtual-lists inspect accessibility animations motion-path images jpeg intl intl-locales
+check_crate renderfi cpu-renderer default-fonts font-sans font-sans-bold font-mono bidi color-emoji system-fonts hyphenation components sandbox html-preset contenteditable observers virtual-lists inspect accessibility animations motion-path images jpeg intl intl-locales
 check_crate rf-intl locales
 check_crate rf-widgets basic tree-view data-grid property-grid dock pickers code-editor skins
 check_crate rf-access bridge

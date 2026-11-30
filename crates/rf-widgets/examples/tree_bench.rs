@@ -11,7 +11,7 @@
 use renderfi::{Input, Key, Modifiers, PointerButton, ScrollPhase, ScrollSource, Ui};
 use rf_widgets::Widgets;
 use rf_widgets::tree_view::{ItemId, Toggle, TreeModel};
-use std::time::Instant;
+use renderfi::time::Instant;
 
 const W: f32 = 400.0;
 const H: f32 = 800.0;

@@ -132,7 +132,7 @@ fn every_kind_with_every_data_set() {
             if matches!(kind.name(), "pie" | "donut") && data.series.iter().any(|s| s.len() > 1000) && name != "many, a NaN y" {
                 continue;
             }
-            let start = std::time::Instant::now();
+            let start = renderfi::time::Instant::now();
             let r = caught(move || {
                 let (mut ui, c) = ui_with(kind.name());
                 rf_charts::set_data(&mut ui, c, data);

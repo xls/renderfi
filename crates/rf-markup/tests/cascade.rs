@@ -416,7 +416,7 @@ fn toolbar_example() {
 #[ignore]
 fn bench_cascade_500_rules() {
     use std::fmt::Write;
-    use std::time::Instant;
+    use rf_util::time::Instant;
 
     let tags = ["box", "text", "button", "list", "item", "row", "icon", "panel"];
     let mut css = String::from(":root { --accent: #4a8cff; --pad: 4px }\n");

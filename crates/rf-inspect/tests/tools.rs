@@ -6,7 +6,8 @@ use renderfi::Mode;
 use rf_inspect::{Agent, Client, Endpoint, FrameBuffer, Json, Server, ServerOptions};
 use rf_testkit::TestApp;
 use std::path::PathBuf;
-use std::time::{Duration, Instant};
+use std::time::Duration;
+use renderfi::time::Instant;
 
 const MARKUP: &str = r##"<box id="root" style="flex-direction: column; gap: 6; padding: 10; background-color: #202020">
   <style>

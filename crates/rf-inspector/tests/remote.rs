@@ -8,7 +8,8 @@ use rf_inspector::RemoteInspector;
 use rf_testkit::TestApp;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::time::Duration;
+use renderfi::time::Instant;
 
 const MARKUP: &str = r##"<box id="root" style="flex-direction: column; gap: 8; padding: 12; width: 100%; height: 100%; background-color: #202428">
   <style>

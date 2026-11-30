@@ -6,7 +6,8 @@ use crate::guide::{BASE_CSS, THEME_DARK, THEME_LIGHT};
 use renderfi::Ui;
 use rf_widgets::Widgets;
 use rf_widgets::property_grid::{Category, Field, PropValue, PropertyObject, PropertySchema};
-use std::time::{Duration, Instant};
+use std::time::Duration;
+use renderfi::time::Instant;
 
 const W: f32 = 760.0;
 const H: f32 = 600.0;

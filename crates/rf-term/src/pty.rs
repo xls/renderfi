@@ -163,7 +163,7 @@ impl Pty {
     pub fn close(self, limit: std::time::Duration) {
         let run = move || {
             self.hang_up();
-            let start = std::time::Instant::now();
+            let start = rf_util::time::Instant::now();
             while self.try_wait().is_none() && !self.reaped.load(std::sync::atomic::Ordering::Acquire) && start.elapsed() < limit {
                 std::thread::sleep(std::time::Duration::from_millis(5));
             }
@@ -444,7 +444,7 @@ mod tests {
         let cmd = Command { program: "sh".into(), args: vec!["-c".into(), "sleep 1; head -c 4000000 >/dev/null; echo done".into()], ..Default::default() };
         let pty = Pty::spawn(&cmd, Size { cols: 80, rows: 24, ..Default::default() }).expect("spawn sh");
         let w = pty.writer().unwrap();
-        let t = std::time::Instant::now();
+        let t = rf_util::time::Instant::now();
         // raw mode is not set: lines must be short for the tty's line buffer
         let line = [b"x".repeat(99), b"\n".to_vec()].concat();
         for _ in 0..40_000 {

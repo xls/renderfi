@@ -291,7 +291,7 @@ fn hostile_references_end() {
         <marker id="k"><path d="M0 0L1 1" stroke="red" marker-start="url(#k)" mask="url(#m)"/></marker>
         <filter id="f" href="#f"><feGaussianBlur stdDeviation="1"/></filter>
         </defs><path d="M0 0 L5 5 L9 0" stroke="red" mask="url(#m)" clip-path="url(#c)" fill="url(#p)" marker-mid="url(#k)" filter="url(#f)"/></svg>"##;
-    let started = std::time::Instant::now();
+    let started = rf_util::time::Instant::now();
     let _ = parse(src).unwrap();
     assert!(started.elapsed().as_secs() < 2);
 }
@@ -303,7 +303,7 @@ fn hostile_style_sheets_end() {
     let open = "<g>".repeat(200);
     let close = "</g>".repeat(200);
     let src = format!("<svg><style>{sel}rect {{ fill: red }} {}</style>{open}<rect width='1' height='1'/>{close}</svg>", ".a{fill:blue}".repeat(5000));
-    let started = std::time::Instant::now();
+    let started = rf_util::time::Instant::now();
     let _ = parse(&src).unwrap();
     assert!(started.elapsed().as_secs() < 5, "{:?}", started.elapsed());
 }

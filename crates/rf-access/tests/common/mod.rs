@@ -7,7 +7,8 @@
 use rf_access::{Bridge, Options};
 use rf_dbus::{Call, Connection, Fault, Interface, Kind, Message, Method, Object, PrivateBus, Property, Value, dispatch};
 use std::sync::{Arc, Mutex, mpsc};
-use std::time::{Duration, Instant};
+use std::time::Duration;
+use renderfi::time::Instant;
 
 pub const T: Duration = Duration::from_secs(5);
 pub const ATSPI: &str = "org.a11y.atspi.";

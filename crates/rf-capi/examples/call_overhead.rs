@@ -8,7 +8,7 @@
 use renderfi_c::generated::*;
 use renderfi_c::{rfCreateContext, rfDestroyContext, rfGetProcAddress, rfIntern, rfLoadMarkup, rfSetRoot, rfUpdate};
 use std::ffi::c_char;
-use std::time::Instant;
+use renderfi::time::Instant;
 
 const N: usize = 20_000;
 const ROUNDS: usize = 5;

@@ -416,7 +416,7 @@ fn a_lazy_image_loads_when_it_comes_near_the_view() {
     ui.set_root(root).unwrap();
     let loaded = |ui: &mut Ui| -> Vec<String> {
         let mut names = Vec::new();
-        let t = std::time::Instant::now();
+        let t = rf_util::time::Instant::now();
         while t.elapsed().as_secs_f32() < 0.5 {
             ui.update(W, H);
             names.extend(ui.take_actions().into_iter().filter(|a| a.event == "load").map(|a| a.payload.as_str().unwrap_or("").to_string()));

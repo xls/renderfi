@@ -3,7 +3,7 @@
 
 use rf_image::{DecodeOptions, Error, Registry, Source};
 use std::path::PathBuf;
-use std::time::Instant;
+use rf_util::time::Instant;
 
 fn limited() -> DecodeOptions {
     let mut o = DecodeOptions::default();

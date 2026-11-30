@@ -35,7 +35,8 @@ use std::mem::{MaybeUninit, size_of};
 use std::ptr;
 use std::slice;
 use std::sync::Weak;
-use std::time::{Duration, Instant};
+use std::time::Duration;
+use rf_util::time::Instant;
 
 const GLOBAL: u32 = kAudioObjectPropertyScopeGlobal;
 

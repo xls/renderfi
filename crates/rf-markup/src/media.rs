@@ -26,6 +26,9 @@ pub enum Media {
     /// `style(--name: value)` of `@container` (`None`: `style(--name)`,
     /// the property has a value). Never holds in `@media`.
     Style(String, Option<String>),
+    /// `(--name)`: an `@custom-media` query, looked up when the sheets
+    /// are indexed ([`Media::resolve_custom`]). Never holds before.
+    Custom(String),
 }
 
 /// `prefers-color-scheme`.
@@ -107,7 +110,7 @@ impl Default for PointerDevices {
     }
 }
 
-const SUPPORTED: &str = "supported: width, height (min-/max- and the range form like (width >= 600px)), aspect-ratio, orientation, resolution (min-/max-, -webkit-device-pixel-ratio), prefers-color-scheme, prefers-contrast, prefers-reduced-motion, prefers-reduced-transparency, forced-colors, hover, any-hover, pointer, any-pointer, color, scripting, update, renderfi-mode, window-material; joined with and, or, not and commas";
+const SUPPORTED: &str = "supported: width, height (min-/max- and the range form like (width >= 600px)), aspect-ratio, orientation, resolution (min-/max-, -webkit-device-pixel-ratio), prefers-color-scheme, prefers-contrast, prefers-reduced-motion, prefers-reduced-transparency, forced-colors, hover, any-hover, pointer, any-pointer, color, scripting, update, dynamic-range, video-dynamic-range, renderfi-mode, window-material, (--name) of @custom-media; joined with and, or, not and commas";
 
 impl Default for Media {
     fn default() -> Self {
@@ -126,7 +129,7 @@ impl Media {
             Media::Not(m) => !m.matches_env(env, viewport),
             Media::And(list) => list.iter().all(|m| m.matches_env(env, viewport)),
             Media::Or(list) => list.iter().any(|m| m.matches_env(env, viewport)),
-            Media::Style(..) => false,
+            Media::Style(..) | Media::Custom(_) => false,
         }
     }
 
@@ -138,7 +141,7 @@ impl Media {
             Media::Not(m) => !m.matches(viewport),
             Media::And(list) => list.iter().all(|m| m.matches(viewport)),
             Media::Or(list) => list.iter().any(|m| m.matches(viewport)),
-            Media::Style(..) => false,
+            Media::Style(..) | Media::Custom(_) => false,
         }
     }
 
@@ -153,6 +156,7 @@ impl Media {
             Media::And(list) => list.iter().all(|m| m.matches_container(size, style)),
             Media::Or(list) => list.iter().any(|m| m.matches_container(size, style)),
             Media::Style(name, value) => style(name, value.as_deref()),
+            Media::Custom(_) => false,
         }
     }
 
@@ -165,7 +169,7 @@ impl Media {
     pub fn reads_style(&self) -> bool {
         match self {
             Media::Style(..) => true,
-            Media::Query(_) => false,
+            Media::Query(_) | Media::Custom(_) => false,
             Media::Not(m) => m.reads_style(),
             Media::And(l) | Media::Or(l) => l.iter().any(Media::reads_style),
         }
@@ -210,6 +214,34 @@ impl Media {
                 if out.len() <= 1 { out.pop().ok_or(false) } else { Ok(Media::Or(out)) }
             }
             Media::Style(..) => Ok(self.clone()),
+            // (a name no `@custom-media` gives)
+            Media::Custom(_) => Err(false),
+        }
+    }
+
+    /// Has the condition a `(--name)` of `@custom-media`?
+    pub fn has_custom(&self) -> bool {
+        match self {
+            Media::Custom(_) => true,
+            Media::Not(m) => m.has_custom(),
+            Media::And(l) | Media::Or(l) => l.iter().any(Media::has_custom),
+            Media::Query(_) | Media::Style(..) => false,
+        }
+    }
+
+    /// The condition with each `(--name)` replaced by its `@custom-media`
+    /// query from `custom` (one that names others too; 8 levels at most).
+    /// A name that is not there never holds.
+    pub fn resolve_custom<S: std::hash::BuildHasher>(&self, custom: &std::collections::HashMap<String, Media, S>, depth: u32) -> Media {
+        match self {
+            Media::Custom(name) => match custom.get(name) {
+                Some(m) if depth < 8 => m.resolve_custom(custom, depth + 1),
+                _ => Media::Or(Vec::new()),
+            },
+            Media::Not(m) => Media::Not(Box::new(m.resolve_custom(custom, depth))),
+            Media::And(l) => Media::And(l.iter().map(|m| m.resolve_custom(custom, depth)).collect()),
+            Media::Or(l) => Media::Or(l.iter().map(|m| m.resolve_custom(custom, depth)).collect()),
+            Media::Query(_) | Media::Style(..) => self.clone(),
         }
     }
 
@@ -221,7 +253,7 @@ impl Media {
                 Media::Query(q) => out.push(q),
                 Media::Not(m) => walk(m, out),
                 Media::And(l) | Media::Or(l) => l.iter().for_each(|m| walk(m, out)),
-                Media::Style(..) => {}
+                Media::Style(..) | Media::Custom(_) => {}
             }
         }
         walk(self, &mut out);
@@ -231,7 +263,8 @@ impl Media {
     /// Does any leaf ask about the environment (color scheme, contrast,
     /// motion, pointer, mode, material, resolution)?
     pub fn reads_env(&self) -> bool {
-        self.leaves().iter().any(|q| q.viewport_part() != **q)
+        // (a `(--name)` can stand for any query)
+        self.has_custom() || self.leaves().iter().any(|q| q.viewport_part() != **q)
     }
 
     /// Does any leaf ask about the resolution (the window's scale)?
@@ -279,7 +312,7 @@ impl fmt::Display for Media {
                     let text = q.to_string();
                     if text.contains(" and ") { write!(f, "({text})") } else { f.write_str(&text) }
                 }
-                Media::Style(..) => write!(f, "{m}"),
+                Media::Style(..) | Media::Custom(_) => write!(f, "{m}"),
                 _ => write!(f, "({m})"),
             }
         }
@@ -287,6 +320,7 @@ impl fmt::Display for Media {
             Media::Query(q) => write!(f, "{q}"),
             Media::Style(name, Some(value)) => write!(f, "style({name}: {value})"),
             Media::Style(name, None) => write!(f, "style({name})"),
+            Media::Custom(name) => write!(f, "({name})"),
             Media::Not(m) => {
                 f.write_str("not ")?;
                 inner(m, f)
@@ -597,7 +631,8 @@ fn feature(text: &str, pos: Pos) -> Result<Media, Diagnostic> {
             "prefers-reduced-motion" => leaf(MediaQuery { reduced_motion: Some(true), ..q }),
             "prefers-contrast" => Ok(Media::Not(Box::new(Media::Query(MediaQuery { contrast: Some(Contrast::NoPreference), ..q })))),
             "monochrome" | "inverted-colors" | "forced-colors" | "prefers-reduced-transparency" | "prefers-reduced-data" | "scripting" => never(),
-            "prefers-color-scheme" => Ok(Media::ALWAYS),
+            "prefers-color-scheme" | "dynamic-range" | "video-dynamic-range" => Ok(Media::ALWAYS),
+            n if n.len() > 2 && n.starts_with("--") => Ok(Media::Custom(text.trim().to_string())),
             _ => Err(diag(pos, format!("unsupported media feature '({name})'; {SUPPORTED}"))),
         };
     };
@@ -688,6 +723,12 @@ fn feature(text: &str, pos: Pos) -> Result<Media, Diagnostic> {
             "fast" => Ok(Media::ALWAYS),
             "slow" | "none" => never(),
             _ => bad("fast, slow or none"),
+        },
+        // every screen shows the standard range; a high one when the platform says so
+        "dynamic-range" | "video-dynamic-range" => match v.as_str() {
+            "standard" => Ok(Media::ALWAYS),
+            "high" => leaf(MediaQuery { high_range: Some(true), ..q }),
+            _ => bad("standard or high"),
         },
         "color-gamut" => match v.as_str() {
             "srgb" => Ok(Media::ALWAYS),

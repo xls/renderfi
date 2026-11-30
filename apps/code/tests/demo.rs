@@ -86,9 +86,9 @@ fn open_files_type_find_and_complete() {
 
 /// Frames in real time (threads read files, servers answer) until `cond`.
 fn wait_real(t: &mut TestApp<App>, what: &str, mut cond: impl FnMut(&mut TestApp<App>) -> bool) {
-    let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    let until = renderfi::time::Instant::now() + std::time::Duration::from_secs(10);
     while !cond(t) {
-        assert!(std::time::Instant::now() < until, "timed out waiting for {what}");
+        assert!(renderfi::time::Instant::now() < until, "timed out waiting for {what}");
         t.frame();
         std::thread::sleep(std::time::Duration::from_millis(1));
     }

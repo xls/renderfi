@@ -45,7 +45,7 @@ use renderfi::{Input, Modifiers, NodeId, PointerButton, Ui};
 use rf_widgets::Widgets;
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
-use std::time::Instant;
+use rf_util::time::Instant;
 
 struct Counting;
 static ALLOCS: AtomicU64 = AtomicU64::new(0);

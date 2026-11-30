@@ -338,9 +338,33 @@ pub(crate) fn error_at(src: &str, pos: usize, msg: impl Into<String>) -> Error {
 
 /// Parse an SVG document.
 pub fn parse(src: &str) -> Result<Svg, Error> {
+    parse_hosted(src, &Host::default())
+}
+
+/// CSS of the page that shows an SVG, as for an inline `<svg>`: values
+/// of the properties `fill`, `stroke`, `stroke-width` and the other
+/// presentation properties, as (name, value) text.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Host {
+    /// What the root element inherits from the page: its presentation
+    /// attributes win over these.
+    pub inherited: Vec<(String, String)>,
+    /// What the page's CSS sets on the root element itself: these win
+    /// over its presentation attributes (CSS beats them, as on the web).
+    pub own: Vec<(String, String)>,
+}
+
+impl Host {
+    pub fn is_empty(&self) -> bool {
+        self.inherited.is_empty() && self.own.is_empty()
+    }
+}
+
+/// [`parse`] with the CSS of the page that shows the picture.
+pub fn parse_hosted(src: &str, host: &Host) -> Result<Svg, Error> {
     let mut root = xml::parse(src)?;
     css::apply_style_sheets(&mut root);
-    build::build(&root, src)
+    build::build(&root, src, host)
 }
 
 /// The shapes of the `clipPath` with the id `id` in the SVG document

@@ -67,6 +67,7 @@ scripts/check_guide.sh             # builds and runs the C, C++ and Python guide
 | coverage | `every_function_is_bound_or_skipped` (AngelScript), `every_function_of_an_object_is_a_method_or_raw` (Python) | a new function that a binding silently does not have |
 | the groups | `crates/rf-gen/src/marks.rs` (`check_groups`, `require_groups`), the test `every_function_has_a_group_and_the_guide_lists_them` | a function without a group, a group that is too large, two methods of one name, a group that the guide does not list |
 | the ABI | `spec/renderfi.abi`, `crates/rf-capi/tests/abi_check.c` | a layout that differs between C and Rust |
+| MSVC enums | `generated_cpp_casts_wide_constants` in `crates/rf-gen/src/msvc.rs` | generated C++ that uses an enum constant over `INT32_MAX` without a cast. MSVC and clang-cl make it a negative `int`, and a brace list does not compile. Cast it: `RfFeatureFlags(RF_FEATURE_CONTENTEDITABLE_BIT)` |
 
 Nothing is released yet. The API and the ABI change freely: no version bumps, no ABI notes and no compatibility shims before 1.0.
 

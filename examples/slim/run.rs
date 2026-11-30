@@ -4,7 +4,7 @@
 
 use renderfi::{Action, Input, Ui};
 use rf_platform as pf;
-use std::time::Instant;
+use renderfi::time::Instant;
 
 /// Run `ui` in a window. `input` gives one event to the UI (or to widgets
 /// around it) and returns the app's actions; `after` runs after each

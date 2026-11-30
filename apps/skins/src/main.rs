@@ -23,7 +23,8 @@ use renderfi::{Action, Input, Key, Ui};
 use rf_app::{AppWindow, WindowUi};
 use rf_platform as pf;
 use rf_widgets::skin::{self, Scheme, Skin};
-use std::time::{Duration, Instant};
+use std::time::Duration;
+use renderfi::time::Instant;
 
 /// What the window shows: the UI with the gallery's widgets around it.
 struct Stage {

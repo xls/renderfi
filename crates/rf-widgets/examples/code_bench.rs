@@ -7,7 +7,7 @@
 
 use renderfi::{Input, Key, Modifiers, Ui};
 use rf_widgets::code::{self, FindOptions};
-use std::time::Instant;
+use renderfi::time::Instant;
 
 const BLOCK: &str = r#"/// Item {i}: a struct with a few fields.
 #[derive(Clone, Debug)]

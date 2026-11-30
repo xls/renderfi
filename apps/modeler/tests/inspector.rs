@@ -149,7 +149,7 @@ fn in_release_mode_the_inspector_costs_a_branch() {
     let mut inspector = Inspector::with_options(rf_app::rf_inspector::Options { enabled: false, ..rf_app::rf_inspector::Options::for_ui(&ui) });
     assert!(!inspector.is_enabled());
     let turns = 1_000_000u32;
-    let t = std::time::Instant::now();
+    let t = renderfi::time::Instant::now();
     let mut used = 0;
     for i in 0..turns {
         used += inspector.event(&mut ui, &Input::PointerMove { x: (i % 500) as f32, y: 40.0 }) as u32;
@@ -176,13 +176,13 @@ fn an_open_inspector_refreshes_in_well_under_a_frame() {
     app.turn();
     let nodes = app.ui.context().tree().len();
     // the whole tree through the protocol
-    let t = std::time::Instant::now();
+    let t = renderfi::time::Instant::now();
     let doc = app.inspector.agent.call(&mut app.ui, "DOM.getDocument", &rf_app::rf_inspect::Json::obj([("depth", (-1i64).into())])).unwrap();
     let whole_tree = t.elapsed();
     assert!(doc.to_string().len() > 10_000);
     // a refresh of the panel after the app changed (tree rows and the Styles tab)
     let rounds = 50;
-    let t = std::time::Instant::now();
+    let t = renderfi::time::Instant::now();
     for i in 0..rounds {
         app.ui.set(button, "label", format!("Select {i}")).unwrap();
         app.ui.set_time(app.ui.now() + 0.2);
@@ -190,7 +190,7 @@ fn an_open_inspector_refreshes_in_well_under_a_frame() {
     }
     let refresh = t.elapsed() / rounds;
     // a turn with nothing new
-    let t = std::time::Instant::now();
+    let t = renderfi::time::Instant::now();
     for _ in 0..10_000 {
         app.inspector.frame(&mut app.ui);
     }

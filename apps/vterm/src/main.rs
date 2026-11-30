@@ -37,7 +37,8 @@ use rf_app::{AppWindow, Flow};
 use rf_platform as pf;
 use rf_term::keys::{Key, KeyAction, Mods};
 use rf_terminal::actions;
-use std::time::{Duration, Instant};
+use std::time::Duration;
+use renderfi::time::Instant;
 
 struct App {
     win: Option<AppWindow<Ui>>,

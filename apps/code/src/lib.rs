@@ -12,7 +12,8 @@ use renderfi::{Action, Ui};
 use rf_app::{AppWindow, Flow};
 use rf_platform as pf;
 use std::path::PathBuf;
-use std::time::{Duration, Instant};
+use std::time::Duration;
+use renderfi::time::Instant;
 
 /// The parts of the running app, made in `init`.
 struct Running {

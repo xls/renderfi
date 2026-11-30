@@ -15,7 +15,8 @@ use rf_util::{FastMap, Json};
 use rf_widgets::code::{self, ChangeEvent, CodeEvent, Completions, Doc};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::time::Duration;
+use renderfi::time::Instant;
 
 /// How bad a server's message is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

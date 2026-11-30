@@ -578,7 +578,7 @@ mod tests {
         rig.game.view = (1920.0, 1080.0);
         let mut times = Vec::new();
         for frame in 0..60 * 40 {
-            let begin = std::time::Instant::now();
+            let begin = renderfi::time::Instant::now();
             rig.game.autopilot();
             rig.frames(1);
             let list = scene::scene(&rig.game);

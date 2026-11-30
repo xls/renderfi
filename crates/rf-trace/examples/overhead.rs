@@ -8,7 +8,7 @@
 //! allocation.
 
 use std::hint::black_box;
-use std::time::Instant;
+use rf_util::time::Instant;
 
 #[inline(never)]
 fn plain(i: u64) -> u64 {

@@ -10,7 +10,8 @@
 //! checks); then it also moves some data by itself at the start.
 
 use rf_platform as pf;
-use std::time::{Duration, Instant};
+use std::time::Duration;
+use renderfi::time::Instant;
 
 fn main() {
     let mut platform = match pf::Platform::new() {

@@ -31,7 +31,7 @@ Values set on the node itself (inline style, attributes, code) beat all sheet ru
 
 `ui.set_stylesheet` returns `Err(Vec<Diagnostic>)` for a bad sheet and changes nothing. `ui.remove_stylesheet(name)` removes one.
 
-`@import "theme.css";` (or `@import url(theme.css);`) at the top of a sheet loads that [asset file](assets.md) first: its rules come before the sheet's own, so the importing sheet wins. Files that import each other are reported once and skipped. In files, problems are warnings with the file and line, and the rules that parse are used.
+`@import "theme.css";` (or `@import url(theme.css);`) at the top of a sheet loads that [asset file](assets.md) first: its rules come before the sheet's own, so the importing sheet wins. After the file, `layer(name)` puts its rules in that [cascade layer](#layer) (`layer` alone: a layer of their own), `supports(display: grid)` keeps them only when the condition holds (as in [@supports](#supports)), and a media list keeps them only while it holds (as in [@media](#media)): `@import url(print.css) layer(base) supports(display: grid) (min-width: 600px);`. The `@keyframes`, `@font-face` and `@property` rules of such a file are used whatever the conditions say. Files that import each other are reported once and skipped. In files, problems are warnings with the file and line, and the rules that parse are used.
 
 ## Selectors
 
@@ -68,6 +68,8 @@ Values set on the node itself (inline style, attributes, code) beat all sheet ru
 | `:default` | `dialog-button:default` | `default` is set: the button of a dialog that Enter picks, a `checkbox` or `toggle` the markup marks as checked at first (`checked default`) |
 | `:modal` | `dialog:modal` | `modal` is set (an open modal dialog or drawer) |
 | `:popover-open` | `.menu:popover-open` | a node in the top layer that is not modal: the popups, menus and tooltips of the widgets, a dialog that is not modal. A `backdrop` is not |
+| `:open` | `details:open > summary` | a node that opens and is open: `open` is set (a `details` or `dialog` of the HTML preset, a drawer, dialog or accordion section of rf-widgets), or `expanded` is true (a tree item, a combo box). The `select` of rf-widgets marks its open popup with the class `.open` instead |
+| `:state(name)` | `my-toggle:state(on)` | a custom state of the node: a word of its `states` attribute. Set it from code with `ui.set_custom_state(node, "on", true)` (on the web: `ElementInternals.states`), or in markup: `<box states="on busy">`. A change restyles like an attribute |
 | `:fullscreen` | `:fullscreen .bar` | never yet: the window's fullscreen state does not reach the styles |
 | `:first-child`, `:last-child`, `:only-child` | `.row:last-child` | |
 | `:nth-child()`, `:nth-last-child()` | `.row:nth-child(odd)`, `:nth-child(3n+1)`, `:nth-child(-n+3)`, `:nth-child(2 of .on)` | a number, `odd`, `even` or `an+b`, counted from 1; `of S` counts only the siblings `S` matches |
@@ -182,6 +184,11 @@ What this means for big UIs (`cargo run --release -p renderfi --example selector
 | `attr(name)` | the value of the node's property `name` (`attr(name, "fallback")` when it is not set) |
 | `counter(name)`, `counter(name, upper-roman)` | the value of a counter (see [counters](#counters)) |
 | `counters(name, ".")`, `counters(name, ".", lower-alpha)` | the values of the counter and the counters of that name around it, joined: `2.1.3` |
+| `open-quote`, `close-quote` | a quotation mark of `quotes` (see below) |
+| `no-open-quote`, `no-close-quote` | no mark, but the depth of the quotes goes up or down |
+| `url(icon.png)` | the picture at its own size, as an image in the text (see [assets](assets.md)) |
+| `linear-gradient(...)` and the other gradients | a gradient of 300 x 150 px (the default size of a picture without one, as on the web) |
+| `... / "text"` | after a `/`: what screen readers say in place of the content. `/ ""`: they say nothing (a drawn mark) |
 | `""` | nothing, but the node is made: size it and give it a background for a drawn mark |
 | `none`, `normal`, no `content` | no node |
 
@@ -192,6 +199,17 @@ What this means for big UIs (`cargo run --release -p renderfi --example selector
 .badge::after { content: attr(label) }
 .item::before { content: ""; width: 6px; height: 6px; border-radius: 3px; background-color: #4a8cff }
 .row:hover::after { content: "open" }
+.new::after { content: url(icons/star.svg) / "New" }
+.fav::before { content: "\2605" / "Favorite" }
+```
+
+`open-quote` and `close-quote` show the marks of the `quotes` property (inherited): pairs of strings, the outer pair first. Each `open-quote` (and `no-open-quote`) goes one level deeper, each `close-quote` (and `no-close-quote`) one level back, in the order of the tree, as on the web: a quote inside a quote takes the second pair, deeper ones the last pair. `quotes: auto` (the default) takes the marks of the language (`lang` on the node or above it: `de` gives „ “, `fr` « », `ja` 「 」), English “ ” and ‘ ’ without one. `quotes: none` shows no marks.
+
+```css
+.quote::before { content: open-quote }
+.quote::after { content: close-quote }
+.article { quotes: "\201C" "\201D" "\2018" "\2019" }
+.plain { quotes: none }
 ```
 
 How it works, and what differs from the web:
@@ -201,7 +219,7 @@ How it works, and what differs from the web:
 - In a **box** it is one more child: a flex item in a flex box (as on the web), a block of its own in a `display: block` box (on the web it would sit in the first line).
 - In a **text node** it is a box in the text: `::before` stands before the node's text, `::after` after it. It is one piece: it does not break across lines.
 - Spans (`span`, `b`, `i`, `code`) and text fields get none.
-- `content` reads strings, `attr()`, `counter()` and `counters()`: `url()`, `open-quote` and images make no node.
+- With a picture in `content`, the generated node holds pieces: a `span` per run of text and an `image` per `url()` (a `box` with the gradient as its background per gradient), in order. A rule for `span` or `image` reaches them; on the web nothing does. `image-set()` and `element()` in `content` make no node.
 
 What it costs: nothing when no sheet has a `::before` or `::after` rule. With one, each update looks at the nodes it styled and asks the `::before` and `::after` rules what each should have. When a generated node is made, changed or removed, the update runs once more (at most four times in a row).
 
@@ -244,7 +262,7 @@ CSS counters number things in the order of the tree, as on the web (CSS Lists 3)
 | `counter-increment: item`, `counter-increment: item 2` | adds to the counter (1, or the number). A counter that no node started is started here at 0 |
 | `counter-set: item 10` | gives the counter a value (after the reset and the increment of the node) |
 
-`counter(item)` and `counters(item, ".")` in the `content` of `::before` and `::after` show the values. A counter started at a node is seen by the node, its children, the nodes after it under the same parent and their children; a counter started inside another of the same name nests, and `counters()` shows all of them. The counter styles are `decimal` (the default), `decimal-leading-zero`, `lower-alpha` (`lower-latin`), `upper-alpha` (`upper-latin`), `lower-roman`, `upper-roman`, `lower-greek`, `disc`, `circle`, `square` and `none`.
+`counter(item)` and `counters(item, ".")` in the `content` of `::before` and `::after` show the values. A counter started at a node is seen by the node, its children, the nodes after it under the same parent and their children; a counter started inside another of the same name nests, and `counters()` shows all of them. The built-in counter styles are `decimal` (the default), `decimal-leading-zero`, `lower-alpha` (`lower-latin`), `upper-alpha` (`upper-latin`), `lower-roman`, `upper-roman`, `lower-greek`, `disc`, `circle`, `square`, `disclosure-open`, `disclosure-closed` and `none`; an `@counter-style` rule or `symbols()` makes more (see below).
 
 ```css
 .toc { counter-reset: section }
@@ -259,7 +277,41 @@ A node with `display: none` does nothing to counters. The `ol` and `ul` lists of
 
 What it costs: nothing without a sheet that names a counter and without the HTML preset. With them, the nodes that change counters or show them are kept in a list. After an update in which the tree changed or one of these nodes was styled, one walk goes over that list in tree order (its cost grows with the number of those nodes, not with the size of the tree) and the nodes whose numbers changed get their text again. No other node is styled again.
 
-Not supported: `@counter-style`, `symbols()`, `::marker { content: ... }` (the marker of a list item shows its `list-style-type`), and counters on the `::before` and `::after` of a text field or a span (they have none).
+#### @counter-style
+
+`@counter-style name { ... }` makes a counter style of your own, for `list-style-type`, `counter()` and `counters()`. The descriptors are those of CSS Counter Styles 3:
+
+| descriptor | what it does |
+|---|---|
+| `system` | how the number is written: `cyclic` (the symbols one after the other, again and again), `numeric` (digits: the symbols are 0, 1, 2 ...), `alphabetic` (a, b, ..., z, aa, ab), `symbolic` (`*`, `**`, `***`), `additive` (roman numbers: the weights of `additive-symbols`), `fixed` (`fixed 3`: the symbols for 3, 4, 5 ..., then the fallback), `extends name` (the system and symbols of another style, other descriptors of its own) |
+| `symbols` | the symbols: strings or names |
+| `additive-symbols` | for `additive`: weights and symbols, the biggest weight first: `1000 M, 900 CM, 500 D` |
+| `negative` | the text before (and after) a negative number; `-` when not set |
+| `prefix`, `suffix` | the text before and after a marker (not in `counter()`); the suffix is `. ` when not set |
+| `range` | the numbers the style is for: `1 10, 20 infinite`, or `auto`. Others use the fallback |
+| `pad` | the least number of symbols, and the symbol that fills: `3 "0"` writes `007` |
+| `fallback` | the style for the numbers this one cannot write; `decimal` when not set |
+| `speak-as` | read and not used: screen readers get the text |
+
+```css
+@counter-style thumbs { system: cyclic; symbols: "\1F44D"; suffix: " " }
+@counter-style paren { system: extends decimal; prefix: "("; suffix: ") " }
+@counter-style dots { system: fixed; symbols: "\2680" "\2681" "\2682" "\2683" "\2684" "\2685"; suffix: " " }
+.steps { list-style-type: paren }
+.likes li::before { content: counter(list-item, thumbs) }
+.tags { list-style-type: symbols(cyclic "*" "+") }
+```
+
+`symbols(cyclic "*" "+")` is a style without a name (its system is `cyclic`, `numeric`, `alphabetic`, `symbolic` (the default) or `fixed`; its suffix is a space). A rule for a name that is there already takes its place, also a built-in name (not `decimal`, `disc`, `square`, `circle` and the `disclosure-` ones, as on the web). A number that needs more than 64 symbols (`symbolic` and `additive` repeat them) uses the fallback. `@counter-style` must be at the top level of the sheet.
+
+`::marker { content: ... }` takes the place of the marker of a list item: strings, `attr()` of the item, `counter()` and `counters()` (a picture alone is the marker's picture). `content: none` hides the marker; `normal` shows `list-style-type`.
+
+```css
+.faq li::marker { content: "Q" counter(list-item) ": " }
+.plain li::marker { content: none }
+```
+
+Not supported: counters on the `::before` and `::after` of a text field or a span (they have none).
 
 ### More pseudo-elements and pseudo-classes
 
@@ -267,6 +319,8 @@ Not supported: `@counter-style`, `symbols()`, `::marker { content: ... }` (the m
 |---|---|
 | `li::marker` | the marker of a list item: the `li-marker` child the [HTML preset](porting-from-the-web.md) gives each `li`. Any property works |
 | `input::placeholder` | the placeholder text of a field. `color` is its color (property `placeholder-color`); other properties are left out with a warning |
+| `details::details-content` | the content of a `details` of the [HTML preset](porting-from-the-web.md): its children but the first `summary`. There is no box around them: each child gets the rule, so a background or a padding is per child, not around all of them |
+| `input::file-selector-button` | the button of a file input of the HTML preset: the `file-input` node itself (it is a button) |
 | `::selection` | selected text: `color` (property `selection-color`) draws it in that color, `background-color` (property `selection-background-color`) is drawn behind it; both inherited |
 | `:dir(rtl)`, `:dir(ltr)` | the `dir` attribute of the node or the nearest node above it with one (ltr without one). `direction` set in CSS does not count, as on the web |
 | `:lang(en, fr-CA)` | the `lang` attribute of the node or the nearest node above it is one of these, or starts with one and `-` |
@@ -280,6 +334,8 @@ Not supported: `@counter-style`, `symbols()`, `::marker { content: ... }` (the m
 
 **Not supported** (the rule is skipped and reported): `::spelling-error`, `::grammar-error`, `::highlight()` and other pseudo-elements, `@scope` without a selector.
 
+`:open`, `:state()`, `::details-content` and `::file-selector-button` are in the [selectors](#selectors) table and the table above.
+
 ```css bad
 .a::grammar-error { color: #ff0000 }
 @import url(theme.css);
@@ -287,8 +343,8 @@ Not supported: `@counter-style`, `symbols()`, `::marker { content: ... }` (the m
 ```
 
 ```text
-1:3: the pseudo-element '::grammar-error' is not supported; supported: ::before, ::after, ::first-line, ::first-letter, ::marker, ::placeholder, ::selection, ::backdrop, ::part(name), ::view-transition-old(name) and the other view transition parts; the rule was skipped
-3:1: unsupported at-rule '@page' was skipped; supported: @media, @keyframes, @import, @layer, @supports, @container, @property, @font-face, @scope, @starting-style, @position-try; there is no printing: leave it out
+1:3: the pseudo-element '::grammar-error' is not supported; supported: ::before, ::after, ::first-line, ::first-letter, ::marker, ::placeholder, ::selection, ::backdrop, ::details-content, ::file-selector-button, ::part(name), ::-webkit-scrollbar and its parts, ::view-transition-old(name) and the other view transition parts; the rule was skipped
+3:1: unsupported at-rule '@page' was skipped; supported: @media, @keyframes, @import, @layer, @supports, @container, @property, @font-face, @scope, @starting-style, @position-try, @counter-style, @custom-media; there is no printing: leave it out
 ```
 
 ## Properties
@@ -389,6 +445,13 @@ Values that are not valid for the property are a warning: `CSS: width: 2em: expe
 | `transform` | up to six functions such as `translate`, `rotate`, `scale`, `skew`, `matrix`, `rotateY`, `translateZ`, `perspective`, or `none` (see [Transform](#transform) and [3D transforms](#3d-transforms)) | none |
 | `translate`, `rotate`, `scale` | one transform each: `10px 20%`, `45deg` or `y 30deg`, `1.2` or `1 2`, or `none`. Applied before `transform` (see [Transform](#transform)) | none |
 | `transform-origin` | one or two of `left`, `center`, `right`, `top`, `bottom`, a length or a percentage, then an optional z length | the center |
+| `transform-box` | `view-box`, `border-box`, `stroke-box` (the border box), `content-box`, `fill-box` (the content box): the box of `transform-origin` and of the percentages of `transform` (see [Transform](#transform)) | `view-box` |
+| `fill`, `stroke` | `none`, a color, `currentColor`, `url(#id)` of a gradient or pattern of the picture with an optional fallback color; inherited (see [SVG paint](#svg-paint)) | the picture's own |
+| `stroke-width`, `stroke-dashoffset` | a length in the picture's units (px or a number), or a percentage; inherited | the picture's own |
+| `stroke-linecap`, `stroke-linejoin`, `stroke-miterlimit` | `butt`, `round`, `square`; `miter`, `round`, `bevel`; a number of 1 or more; inherited | the picture's own |
+| `stroke-dasharray` | `none`, or lengths separated by spaces or commas; inherited | the picture's own |
+| `stroke-opacity`, `fill-opacity` | 0 to 1 or a percentage; inherited | the picture's own |
+| `fill-rule`, `paint-order` | `nonzero`, `evenodd`; `normal` or `stroke` first; inherited | the picture's own |
 | `perspective` | a length, or `none` (see [3D transforms](#3d-transforms)) | none |
 | `perspective-origin` | one or two of `left`, `center`, `right`, `top`, `bottom`, a length or a percentage | the center |
 | `transform-style` | `flat`, `preserve-3d` | `flat` |
@@ -408,7 +471,16 @@ Values that are not valid for the property are a warning: `CSS: width: 2em: expe
 | `text-align` | `start`, `center`, `end`, `left`, `right`, `justify`. `start` is left, or right for right-to-left text | `start` | yes |
 | `direction` | `ltr`, `rtl` (see [Right to left](#right-to-left)) | `ltr` | yes |
 | `unicode-bidi` | `normal`, `embed`, `isolate`, `bidi-override`, `plaintext` (for the text of a text node) | `normal` | no |
-| `white-space` | `normal` (wrap to the width), `nowrap` (one line), `pre` (break only at line breaks in the text; in a `textarea` it also keeps each line on one line), `pre-wrap`, `pre-line`, `break-spaces` (see [Text extras](#text-extras)) | `normal` | yes |
+| `white-space` | `normal` (wrap to the width), `nowrap` (one line), `pre` (break only at line breaks in the text; in a `textarea` it also keeps each line on one line), `pre-wrap`, `pre-line`, `break-spaces`, or the two longhands' words (`preserve nowrap`). The shorthand of `white-space-collapse` and `text-wrap-mode` (see [Text extras](#text-extras)) | `normal` | yes |
+| `white-space-collapse` | `collapse`, `preserve`, `preserve-breaks`, `preserve-spaces`, `break-spaces` (text nodes keep their spaces and line breaks with every value; `break-spaces` makes spaces at the end of a line wrap) | `collapse` | yes |
+| `text-wrap-mode` | `wrap`, `nowrap` | `wrap` | yes |
+| `text-wrap-style` | `auto`, `balance`, `pretty`, `stable` | `auto` | yes |
+| `text-align-last` | `auto`, `start`, `end`, `left`, `right`, `center`, `justify`, `match-parent`: the last line of a paragraph | `auto` | yes |
+| `line-break` | `auto`, `loose`, `normal`, `strict`, `anywhere` | `auto` | yes |
+| `hyphenate-character` | `auto` (a hyphen), or a quoted text of one to four characters, like `"="` or `"\2010"` | `auto` | yes |
+| `text-box-trim` | `none`, `trim-start`, `trim-end`, `trim-both` (on a text node) | `none` | no |
+| `text-box-edge` | `auto`, or one or two of `text`, `cap`, `ex` (above) and `text`, `alphabetic` (below) | `auto` | no |
+| `text-box` | the shorthand of `text-box-trim` and `text-box-edge`: `normal`, `trim-both cap alphabetic` | `normal` | no |
 | `text-decoration-line` | `none`, or one or more of `underline`, `overline`, `line-through` | `none` | yes |
 | `text-decoration-style` | `solid`, `double`, `dotted`, `dashed`, `wavy` | `solid` | yes |
 | `text-decoration-color` | color | `currentcolor` | yes |
@@ -421,19 +493,24 @@ Values that are not valid for the property are a warning: `CSS: width: 2em: expe
 | `word-break` | `normal`, `break-all`, `keep-all`, `break-word` | `normal` | yes |
 | `overflow-wrap` (old name: `word-wrap`) | `normal`, `break-word`, `anywhere` | `break-word` | yes |
 | `text-indent` | a length, or a percentage of the text's width | `0` | yes |
-| `font-variant-numeric` | `normal`, `tabular-nums` | `normal` | yes |
+| `font-variant-numeric` | `normal`, or words: `lining-nums`, `oldstyle-nums`, `proportional-nums`, `tabular-nums`, `diagonal-fractions`, `stacked-fractions`, `ordinal`, `slashed-zero` | `normal` | yes |
+| `font-variant-east-asian` | `normal`, or words: `jis78`, `jis83`, `jis90`, `jis04`, `simplified`, `traditional`, `full-width`, `proportional-width`, `ruby` | `normal` | yes |
+| `font-variant-alternates` | `normal`, `historical-forms` | `normal` | yes |
+| `font-variant-position` | `normal`, `sub`, `super` | `normal` | yes |
+| `font-synthesis` | `none`, or the kinds that may be made: `weight`, `style`, `small-caps` (`position` is read). The shorthand of `font-synthesis-weight`, `font-synthesis-style` and `font-synthesis-small-caps` (each `auto` or `none`) | `weight style small-caps` | yes |
+| `font-optical-sizing` | `auto`, `none` | `auto` | yes |
 | `font-variant-caps` | `normal`, `small-caps`, `all-small-caps`, `petite-caps`, `all-petite-caps`, `unicase`, `titling-caps` | `normal` | yes |
-| `font-variant` | the shorthand of `font-variant-ligatures`, `font-variant-caps` and `font-variant-numeric` | `normal` | yes |
+| `font-variant` | the shorthand of the six `font-variant-*` properties | `normal` | yes |
 | `font-kerning` | `auto`, `normal`, `none` | `auto` | yes |
 | `font-stretch` (also `font-width`) | `normal`, a keyword from `ultra-condensed` to `ultra-expanded`, a percentage | `normal` | yes |
 | `tab-size` | a number of spaces, or a length | `8` | yes |
-| `font-variant-ligatures` | `normal`, `none`, `no-common-ligatures` | `normal` | yes |
+| `font-variant-ligatures` | `normal`, `none`, or words: `common-ligatures`, `discretionary-ligatures`, `historical-ligatures`, `contextual` and their `no-` forms | `normal` | yes |
 | `font-variation-settings` | `normal`, or axes: `"wght" 650, "wdth" 80` | `normal` | yes |
-| `font-feature-settings` | `normal`, or features: `"liga" 0, "tnum"` | `normal` | yes |
+| `font-feature-settings` | `normal`, or features: `"liga" 0, "tnum", "salt" 2` | `normal` | yes |
 | `word-spacing` | a length | `0` | yes |
 | `line-clamp` (also `-webkit-line-clamp`) | `none`, or a whole number of lines | `none` | no |
-| `hyphens` | `manual`, `none`, `auto` | `manual` | yes |
-| `text-wrap` | `wrap`, `nowrap`, `balance`, `pretty`, `stable` | `wrap` | yes |
+| `hyphens` | `manual`, `none`, `auto` (English words, with the Cargo feature `hyphenation`) | `manual` | yes |
+| `text-wrap` | `wrap`, `nowrap`, `balance`, `pretty`, `stable`, or a mode and a style (`nowrap balance`): the shorthand of `text-wrap-mode` and `text-wrap-style` | `wrap` | yes |
 | `placeholder-color` | color (the same as `::placeholder { color }`, which is the form to write) | transparent: the text color, faded | yes |
 | `selection-color`, `selection-background-color` | color (the same as `::selection { color; background-color }`, which is the form to write) | transparent | yes |
 | `caret-color` | `auto`, a color, `transparent` (hides the caret): the caret of a text field and of the code editor | `auto`: the text color | yes |
@@ -677,6 +754,31 @@ Color channels take the same functions on numbers (`rgb(round(up, 254.2) 0 0)`, 
 }
 ```
 
+`progress(value, start, end)` is where `value` is on the way from `start` to `end`: a number from 0 to 1 (clamped). The three are of one type: `progress(50px, 0px, 200px)` is `0.25`.
+
+### attr(), sibling-index() and if()
+
+These functions read the node or its variables, so a value with one of them is worked out for each node.
+
+| function | gives |
+|---|---|
+| `attr(name type, fallback)` | the node's attribute `name` (`data-w`, a property set on the node) with a type: a unit (`px`, `%`, `em`, `deg`, `s` ...) makes a number of that unit, `number` a number, `type(<length>)` and the other `type()` forms the text as it is (the property checks it), `raw-string` or no type a CSS string. A missing attribute, or a value that does not fit the type, gives the fallback; without one the declaration is dropped |
+| `sibling-index()` | the place of the node among its parent's children, from 1 (`::before` and `::after` do not count) |
+| `sibling-count()` | the number of children of the node's parent |
+| `if(cond: value; cond: value; else: value)` | the value of the first branch whose condition holds. A condition is `style(--name: value)` (the variable has that value), `style(--name)` (it has a value), `else`, or `not`, `and` and `or` of them. `media()` and `supports()` conditions never hold yet. When no branch holds, the declaration is dropped |
+| `contrast-color(color)` | white or black, the one with more contrast to the color (white when they are even) |
+
+```css
+.bar { width: attr(data-value %, 0%); background-color: attr(data-color type(<color>), gray) }
+.stagger > .item { animation-delay: calc(sibling-index() * 50ms) }
+.ring > .dot { rotate: calc(sibling-index() / sibling-count() * 1turn) }
+.btn { --size: big; padding-top: if(style(--size: big): 12px; else: 4px) }
+.tag { --c: #2d6cdf; background-color: var(--c); color: contrast-color(var(--c)) }
+.fill { --n: 4; opacity: progress(var(--n), 0, 10) }
+```
+
+`attr()`, `sibling-index()` and `sibling-count()` work in properties that are not shorthands (`animation-delay`, not `animation`; `padding-top`, not `padding`), in sheets and in `style` attributes. A node whose values use them has a style of its own (alike nodes do not share it), and it is styled again when one of its attributes or its parent's children change. `attr()` in `content` works as before (see [::before and ::after](#before-and-after)).
+
 ### Custom properties and var()
 
 `--name: value` defines a variable. It is inherited by the node's descendants. Define theme variables on `:root`.
@@ -801,6 +903,7 @@ The other features:
 | `orientation` | `portrait`, `landscape` | the window: landscape when it is wider than high |
 | `aspect-ratio` (and `min-`, `max-`, the range form) | `16/9`, `1.5` | the window |
 | `forced-colors`, `inverted-colors`, `prefers-reduced-transparency`, `prefers-reduced-data`, `scripting`, `update`, `color-gamut`, `display-mode` | as in CSS | fixed answers of a native app: `none`, `no-preference`, `none` (no scripts), `fast`, `srgb`, `standalone` |
+| `dynamic-range`, `video-dynamic-range` | `standard`, `high` | `standard` always holds. `high` holds only after `ui.set_high_dynamic_range(true)`: the renderers draw in sRGB, and no platform layer sets it yet |
 
 ```css
 :root { --bg: white; --fg: #222 }
@@ -825,6 +928,15 @@ Features about the user and the device are decided when the stylesheet is indexe
 @media (min-resolution: 2dppx) {
   .hairline { border-width: 0.5px }
 }
+```
+
+`@custom-media --narrow (max-width: 30em);` names a media query; `@media (--narrow)` uses it, also in other sheets and before the rule that names it, and with `not`, `and` and `or` around it. The value can be a media list, `true` or `false`. A name that no sheet defines never holds. The names are looked up when the sheets are indexed, so they cost nothing afterwards.
+
+```css
+@custom-media --narrow (max-width: 600px);
+@custom-media --dark-wide (prefers-color-scheme: dark) and (min-width: 900px);
+@media (--narrow) { .side { display: none } }
+@media (--dark-wide) { .card { border-width: 1px } }
 ```
 
 Not supported: the old `device-width` features: the block is skipped with a warning.
@@ -969,6 +1081,17 @@ The answer is found once, when the sheets are indexed. Rules that fail are dropp
   .gallery { display: grid; grid-template-columns: repeat(3, 1fr) }
 }
 ```
+
+### @scope
+
+`@scope (.card) { ... }` keeps its rules inside the subtree of each `.card`, as if they were nested in `.card`; `:scope` is the `.card` itself. `@scope (.card) to (.content) { ... }` stops at a lower limit: a node that `.content` matches inside the card, and what is below it, is out of the scope. A node is in the scope when, going up from it, a root comes before a limit, so a card inside the content of a card has a scope of its own.
+
+```css
+@scope (.card) { :scope { padding: 12px } .title { font-weight: bold } }
+@scope (.card) to (.content) { a { color: #4a8cff } }
+```
+
+The limit is checked from the node up to the root: its cost is a walk up the tree for the nodes the rule could style. A change that makes a node a root or a limit restyles what is below it.
 
 ### @container
 
@@ -1209,7 +1332,15 @@ A child with `column-span: all` takes the whole width; the columns end above it 
 
 **Text flows from column to column.** A column break comes between two children of the box, or between two lines of a `text` node that is a child of the box: one long paragraph fills the first column and goes on at the top of the next. A break keeps at least two lines on each side (the web's default `orphans: 2` and `widows: 2`), so a paragraph of three lines stays whole; a paragraph at the top of a column that is still too tall breaks anyway.
 `break-inside: avoid` on a child keeps it whole: it moves to the next column when it does not fit.
-Other boxes (a `box` with children, an image, a widget) always stay whole: only `text` nodes break. A text node with a set `height` stays whole too.
+
+**Boxes flow too.** A child that is a block box with children (a card: `display: block`, no set height, `overflow: visible`) breaks between its own children: the children that do not fit go on at the top of the next column. One level breaks: the children of the card stay whole (a paragraph inside a card does not break between its lines). The card's box is its first piece, so its background and border are drawn around the first piece only (on the web each piece gets them). Give the cards `break-inside: avoid` to keep each one whole in one column, the common way to show cards in columns:
+
+```css
+.cards { display: block; columns: 3; column-gap: 16px }
+.cards > .card { display: block; break-inside: avoid; margin: 0 0 16px }
+```
+
+Other boxes (a flex or grid box, an image, a widget, a box with a set height) always stay whole. A text node with a set `height` stays whole too.
 
 A broken text node has one box, its first piece: `ui.layout(node).rect` is the part in the first column. Its other pieces are in its text layout (`text.pieces`: the lines from that line on, moved to their column). Painting, hit tests, carets, selection and text decorations follow the pieces. Its background and border are drawn around the first piece only; a piece after the first has no top padding, the last one keeps the bottom padding.
 
@@ -1540,9 +1671,18 @@ sup, .sup { vertical-align: super; font-size: 0.75em }
 .article p { text-align: justify; hyphens: manual }
 .teaser { line-clamp: 3 }
 h1 { text-wrap: balance }
+p { text-wrap: pretty; hyphens: auto; hyphenate-character: "\2010" }
+.quote { text-align: justify; text-align-last: center }
+.ja { line-break: strict }
+button { text-box: trim-both cap alphabetic }
 .spaced { word-spacing: 4px }
 .plain { font-variant-ligatures: none }
 .figures { font-feature-settings: "tnum", "liga" 0 }
+.old { font-variant-numeric: oldstyle-nums slashed-zero }
+.fraction { font-variant-numeric: diagonal-fractions }
+.ordinal-sup { font-variant-position: super }
+.fancy { font-feature-settings: "ss03", "salt" 2 }
+.strict-faces { font-synthesis: none }
 .link { text-underline-offset: 3px; text-decoration-thickness: 8% }
 .formula { text-decoration: underline; text-underline-position: under }
 .strike-through-ink { text-decoration: underline; text-decoration-skip-ink: none }
@@ -1556,15 +1696,29 @@ pre { tab-size: 4 }
 
 **`line-clamp: 3`** (also written `-webkit-line-clamp`) shows three lines at most; the last one ends with "…", and the box is as high as the lines it shows. It works for text without right-to-left parts and boxes inside. `display: -webkit-box` and `-webkit-box-orient` are not needed (and `display: -webkit-box` is an error: leave it out).
 
-**`hyphens`**: a soft hyphen in the text (U+00AD, `&shy;`) is a place to break a word; a line that breaks there shows a hyphen. `hyphens: none` does not break there. `auto` works like `manual`: words are not looked up in a dictionary.
+**`hyphens`**: a soft hyphen in the text (U+00AD, `&shy;`) is a place to break a word; a line that breaks there shows a hyphen. `hyphens: none` does not break there. `auto` also breaks English words where the hyphenation patterns of TeX (hyph-en-us, the Cargo feature `hyphenation`, on by default; about 32 KB) allow it, leaving two letters before the break and three after it. A word is a run of ASCII letters of five or more; words in capitals, words with digits or other letters (`café`) and text with right-to-left parts are not hyphenated. A browser hyphenates only text whose language it knows; here text with a `lang` that is not English is not hyphenated, and text without a `lang` is taken as English. Without the feature `auto` works like `manual`. The min-content width counts the parts of a word, each with its hyphen, as browsers do.
 
-**`text-wrap: balance`** gives the lines of a short text (2 to 10 lines) about the same length: the text takes the narrowest width that needs no more lines. For headings. `pretty` and `stable` wrap as usual; `nowrap` is one line.
+**`hyphenate-character`** is what such a line ends with: `auto` is a hyphen, or a quoted text of one to four characters (`"="`, `"\2010"`).
+
+**`text-wrap`** is the shorthand of **`text-wrap-mode`** (`wrap`, `nowrap`) and **`text-wrap-style`**. `balance` gives the lines of a short text (2 to 10 lines) about the same length: the text takes the narrowest width that needs no more lines. For headings. `pretty`: when the last line of a paragraph is one word alone, the line before gives it its last word, if both still fit (browsers look at more lines; the result is the same for the usual case). `auto` and `stable` wrap as usual; `nowrap` is one line. **`white-space`** is the shorthand of **`white-space-collapse`** and `text-wrap-mode`: a later longhand changes one part of an earlier shorthand, and a later shorthand sets both longhands, as on the web.
+
+**`text-align-last`** aligns the last line of each paragraph (and a line before a line break): `start`, `end`, `left`, `right`, `center` or `justify` (the last line fills the width too). `auto` is `text-align`, but `start` for `justify`. One line of text is a last line.
+
+**`line-break`** sets the rules for line breaks in Chinese and Japanese text. `strict`: no line starts with a small kana (ぁ, っ, ャ ...), the prolonged sound mark ー or an iteration mark. `auto` and `normal` let a line start with a small kana, not with an iteration mark (々, ゝ, ヽ, 〻) or 〜. `loose` lets it start with those too. `anywhere`: a line may break between any two characters, also inside a word and before punctuation (unlike `word-break: break-all`).
+
+**`text-box`** (`text-box-trim` and `text-box-edge`) cuts the space above the first line and below the last line of a text node, so the letters sit tight in the box: `trim-both cap alphabetic` makes the box as high as a capital letter (`cap`: the font's capital height, `ex`: its x-height, `text`: its ascent; below: `alphabetic` is the baseline, `text` the descent). The lines keep their distance. It is not inherited: set it on the text node (on a box it does nothing; on the web it trims the first and last line inside the box).
 
 **`word-spacing`** adds pixels after every space.
 
-**`font-feature-settings`** turns OpenType features on or off: `liga`, `clig`, `rlig` (ligatures), `tnum` (tabular digits), `kern` (kerning) and the capital forms `smcp`, `c2sc`, `pcap`, `c2pc`, `unic`, `titl` do something (a capital form here works like the `font-variant-caps` value it stands for, so a font without it gets small capitals made); other features are read and change nothing. They are read from the text node and apply to all its text. **`font-variant-ligatures: none`** turns the ligatures off.
+**`font-feature-settings`** turns OpenType features on or off: a tag alone or `on` is on, `0` or `off` is off, a higher number picks an alternate (`"salt" 2`, `"aalt" 3`). Every substitution feature of the font's GSUB works: `onum`, `lnum`, `frac`, `ordn`, `zero`, `sups`, `subs`, `ss01` to `ss20`, `swsh`, `salt`, `dlig`, `calt`, the Japanese forms and the others, with single, alternate, ligature, contextual and chained contextual lookups (a lookup that makes one character into several glyphs, and reverse chaining lookups, are not applied). `tnum`, `kern` and the capital forms (`smcp`, `c2sc`, `pcap`, `c2pc`, `unic`, `titl`) work like the `font-variant-*` values they stand for (so a font without small capitals gets them made). Of the positioning features (GPOS) only `kern` and the mark placement are read: `cpsp`, `palt` and the other GPOS features change nothing. Contextual alternates (`calt`) are used only when asked for, not by default as in browsers. The features are read from the text node and apply to all its text, and a run of text is shaped up to a space: a contextual lookup does not see the word before or after.
 
-**`font-variant-caps`** shows the letters in capital forms. The font's own OpenType forms are used when it has them: `small-caps` (`smcp`), `all-small-caps` (`c2sc` and `smcp`), `petite-caps` (`pcap`), `all-petite-caps` (`c2pc` and `pcap`), `unicase` (`unic`), `titling-caps` (`titl`). The built-in `sans` and `mono` have small capitals. When a font lacks them, small capitals are made as browsers make them: the capital letter at 0.7 of the font size. Petite capitals fall back to small capitals, `unicase` makes the capital letters small, and `titling-caps` shows the usual capitals. Digits and other characters do not change. **`font-variant`** is the shorthand: it sets `font-variant-ligatures`, `font-variant-caps` and `font-variant-numeric` from its words (`font-variant: small-caps tabular-nums`); the words of other `font-variant-*` properties are read and change nothing. `font: small-caps condensed 16px sans` sets `font-variant-caps` and `font-stretch` too.
+The **`font-variant-*`** properties name the common features: `font-variant-ligatures` (`none` and `no-common-ligatures` turn `liga` and `clig` off; `discretionary-ligatures` is `dlig`, `historical-ligatures` `hlig`, `contextual` `calt`), `font-variant-numeric` (`lining-nums` `lnum`, `oldstyle-nums` `onum`, `proportional-nums` `pnum`, `tabular-nums` `tnum`, `diagonal-fractions` `frac`, `stacked-fractions` `afrc`, `ordinal` `ordn`, `slashed-zero` `zero`), `font-variant-east-asian` (`jis78` to `jis04` are `jp78` to `jp04`, `simplified` `smpl`, `traditional` `trad`, `full-width` `fwid`, `proportional-width` `pwid`, `ruby`), `font-variant-alternates: historical-forms` (`hist`; the forms that need `@font-feature-values` are not read: write `font-feature-settings`) and `font-variant-position` (`sub` `subs`, `super` `sups`; a font without them shows the usual glyphs, as in Chrome). `font-feature-settings` comes after them, so it can turn one of their features off again.
+
+**`font-synthesis`** says which faces may be made when the family lacks them: `weight` (a bold drawn heavier), `style` (an italic slanted), `small-caps` (small capitals from the capitals). `none` makes none: a missing bold or italic shows the nearest real face, and missing small capitals the letters as they are. The longhands are `font-synthesis-weight`, `font-synthesis-style` and `font-synthesis-small-caps` (`auto` or `none`).
+
+**`font-optical-sizing`**: `auto` gives a variable font with an optical size axis (`opsz`) the font size as its optical size, in whole pixels; `none` leaves the axis at its default (`font-variation-settings` can still set it).
+
+**`font-variant-caps`** shows the letters in capital forms. The font's own OpenType forms are used when it has them: `small-caps` (`smcp`), `all-small-caps` (`c2sc` and `smcp`), `petite-caps` (`pcap`), `all-petite-caps` (`c2pc` and `pcap`), `unicase` (`unic`), `titling-caps` (`titl`). The built-in `sans` and `mono` have small capitals. When a font lacks them, small capitals are made as browsers make them: the capital letter at 0.7 of the font size. Petite capitals fall back to small capitals, `unicase` makes the capital letters small, and `titling-caps` shows the usual capitals. Digits and other characters do not change. **`font-variant`** is the shorthand: it sets the six `font-variant-*` properties from its words (`font-variant: small-caps tabular-nums super`); `font-variant-emoji` words are read and change nothing. `font: small-caps condensed 16px sans` sets `font-variant-caps` and `font-stretch` too.
 
 **`font-kerning: none`** turns pair kerning off (the font's GPOS `kern` feature or its `kern` table); `auto` and `normal` keep it on.
 
@@ -1587,7 +1741,7 @@ It works for left-to-right text without boxes inside; other text is clipped. For
 **`text-transform`** changes the letters shown; the `text` property keeps what was written. `capitalize` makes the first letter of every word upper case. Text fields show what was typed.
 
 **`white-space`**: text nodes always keep the spaces and line breaks of their `text` (markup collapses white space when it reads loose text, as HTML does; a `text="..."` attribute is kept as written).
-So `pre-wrap` and `pre-line` wrap like `normal`, and `pre` is one line per line break like `nowrap`. With `break-spaces`, spaces at the end of a line take room and wrap instead of hanging out of the line.
+So `pre-wrap` and `pre-line` wrap like `normal`, and `pre` is one line per line break like `nowrap`. With `break-spaces`, spaces at the end of a line take room and wrap instead of hanging out of the line. The same holds for the values of `white-space-collapse`: `collapse`, `preserve-breaks` and `preserve-spaces` change nothing in a text node.
 
 **`overflow-wrap`** says what happens to a word wider than the line. The default here is `break-word`: the word is cut at the end of the line (this was always so in renderfi; the web's default is `normal`).
 `normal` keeps the word whole: it sticks out of the box. **`word-break: break-all`** lets a line break between any two characters; `keep-all` stops breaks between Chinese, Japanese and Korean characters.
@@ -1713,7 +1867,7 @@ A variable font (one file with axes, like `Inter[wght].ttf`) is one face for eve
 
 - `font-weight` takes any number from 1 to 1000 (`font-weight: 450`) and sets the `wght` axis.
 - `font-style: italic` sets the `ital` axis, else `slnt` (to -14 degrees).
-- The font size sets the `opsz` axis (as `font-optical-sizing: auto` does), in whole pixels.
+- The font size sets the `opsz` axis, in whole pixels (`font-optical-sizing: auto`, the default; `none` leaves the axis at its default).
 - `font-variation-settings: "wght" 650, "wdth" 80, "GRAD" 50` sets any axis; it comes after the three above. Axes the font lacks are left out; values are clamped to each axis.
 
 TrueType outlines (`glyf`) vary, with the advances (`HVAR`, or the phantom points of `gvar`). Variable CFF fonts (CFF2) draw their default instance. Kerning and line heights stay those of the default instance.
@@ -1899,6 +2053,7 @@ A vertical box in a horizontal parent (or a horizontal one in a vertical parent)
 - The 3D functions are in [3D transforms](#3d-transforms).
 - A list has up to six functions and reads as in CSS: `translate(10px, 0) rotate(45deg)` turns the node, then moves it.
 - `transform-origin` is the point the node turns and scales around. Default: its center.
+- `transform-box` says which box `transform-origin` and the percentages are of. `content-box` and `fill-box` are the content box (inside the padding); `border-box`, `stroke-box` and `view-box` (the default) are the border box, as on the web for an element with a CSS box.
 
 A function that does not exist gives a warning that lists the ones that do, and the node has no transform.
 
@@ -2047,6 +2202,33 @@ The path comes after `translate`, `rotate` and `scale` and before `transform`, a
 All of them animate. `offset-distance` blends as a length. `offset-rotate` blends its angle if both sides have the same `auto` or `reverse`. `offset-anchor` and `offset-position` blend as positions. If both paths are of one kind, `offset-path` blends: two `path()` values with the same commands go point by point, two circles blend their radius and center. Other pairs switch half way.
 
 The engine works out the matrix of the path after each layout, from the sizes of the node and of its parent box. A parent that grows moves the node on its new path in the same update. A node without `offset-path` costs nothing, and a slim build leaves motion paths out with the Cargo feature `motion-path` (on by default). The other `offset-*` values are kept only next to an `offset-path`: keyframes that bring a path to a node without one start from their first values.
+
+### SVG paint
+
+The SVG paint properties style the picture of an `svg` node from the page, as CSS styles an inline `<svg>` on the web: `fill`, `stroke`, `stroke-width`, `stroke-linecap`, `stroke-linejoin`, `stroke-miterlimit`, `stroke-dasharray`, `stroke-dashoffset`, `stroke-opacity`, `fill-opacity`, `fill-rule` and `paint-order`. Icon sets like lucide, heroicons and feather draw with `stroke="currentColor"` and are styled this way.
+
+```css
+.icon { width: 24; height: 24; stroke: currentColor; stroke-width: 1.5; transition: stroke 150ms }
+.icon:hover { stroke: #4f8cff }
+.btn { color: #e0e0e0; fill: none }
+.btn.danger { color: #ff5050 }
+.check { stroke-dasharray: 30; stroke-dashoffset: 30; animation: draw 400ms ease-out forwards }
+@keyframes draw { to { stroke-dashoffset: 0 } }
+.spinner { transform-origin: center; animation: turn 1s linear infinite }
+@keyframes turn { to { rotate: 1turn } }
+```
+
+- The values are inherited, as on the web. Set on a parent (a button), they reach every `svg` node inside it.
+- On the `svg` node itself they win over the attributes of the picture's root element (`<svg stroke="currentColor" stroke-width="2">`): CSS wins over presentation attributes.
+- Inherited from a parent, they lose to the attributes of the root element: they are where the root starts from.
+- A shape inside the picture with a value of its own (`<path fill="red">`) keeps it.
+- `currentColor` is the `color` of the svg node, so `color` on a button colors the icons inside it.
+- `fill`, `stroke`, `stroke-width`, `stroke-opacity`, `fill-opacity` and `stroke-dashoffset` animate in `transition` and `@keyframes`. A color animates as a color; `none` and `url()` move as transparent.
+- `:hover`, `:active` and the other states work on the `svg` node and its parents.
+- The attributes `fill`, `stroke` and the others on an inline `<svg>` in markup are the picture's, not CSS of the node.
+- The picture is made again for each set of values and kept (a few per picture), so a hover costs nothing after the first time. An animation of a value makes the picture again in each frame. For a picture of a few paths (an icon) that is a few microseconds.
+
+What is not supported: CSS rules for the shapes inside the picture (`.icon path { stroke: red }`, `circle:hover`). Write the values on the svg node, or in a `<style>` element inside the SVG. A `<style>` element inside the SVG and the `transform-origin` and `transform-box` of its shapes work; they do not animate.
 
 ### Effects
 
@@ -2495,6 +2677,19 @@ A stylesheet that uses none of their longhands pays nothing for the split.
 renderfi follows modern CSS. Legacy layout (tables, floats) is left out on purpose: Grid and Flex do that work.
 Each row says what you write, what happens, and what to use.
 
+**Left out on purpose for now.** These are rare in web apps and hard to do well. They are not planned for now; each has a way around it:
+
+| feature | what happens | use instead |
+|---|---|---|
+| `grid-template-rows: masonry` | a warning; the track list is not used | flex columns, `columns` with `break-inside: avoid` on the cards |
+| Indic shaping (Devanagari, Bengali, Tamil ...) | the letters are drawn one after the other, without reordering or conjuncts | a text provider of a plugin that shapes the family ([plugins](plugins.md#text-shaping-and-glyph-outlines)) |
+| upright Chinese, Japanese and Korean in vertical text; a vertical caret in text fields | the glyphs turn with the line; fields edit horizontally | horizontal text for input |
+| `filter: url(#f)` (an SVG filter on a node) | not drawn | the filter functions: `blur()`, `drop-shadow()`, `saturate()` ... |
+| `text-emphasis` | unknown property | `text-decoration`, or a `::before` mark |
+| `initial-letter` | unknown property | `::first-letter` with a larger `font-size` and `line-height` |
+| `hanging-punctuation` | unknown property | a negative `text-indent` |
+| a positioned node above later content further up the tree | later in-flow nodes outside its parent draw over it | `z-index` on the node or an ancestor, or the top layer |
+
 **Layout**
 
 | you write | what happens | use instead |
@@ -2502,7 +2697,7 @@ Each row says what you write, what happens, and what to use.
 | `float`, `clear` | unknown property | flex or grid or an inline box in a `text` node for a picture in text |
 | `display: table`, `table-row`, `table-cell`, `border-collapse`, `border-spacing` | error / unknown property | `display: grid` or the [HTML preset](porting-from-the-web.md) puts `<table>` on a grid or the data-grid widget for big tables |
 | `span name`, `grid-template-rows: masonry` | `span 1` / warning (the track list is not used) | `span` with a number, or flex columns |
-| a box with children that flows across columns | only `text` nodes break across columns; the box stays whole | one node per paragraph (see [columns](#columns)) |
+| a box with children that flows across columns | it breaks between its children, one level deep; its background and border are drawn around its first piece only | `break-inside: avoid` on the box (see [columns](#columns)) |
 | `text-orientation: upright`, `mixed` with Chinese, Japanese or Korean | the glyphs are turned with the line, not upright | not supported (see [writing modes](#writing-modes)) |
 | a scroll container in `writing-mode: vertical-rl` | scrolls toward the right only | `vertical-lr`, or a horizontal scroll container around the vertical box |
 | `position: fixed` under a `filter` | placed against the window (a `transform`, `contain: layout` and `contain: paint` do hold it) | see [position and stacking](#position-and-stacking) |
@@ -2513,10 +2708,8 @@ Each row says what you write, what happens, and what to use.
 |---|---|---|
 | `::spelling-error`, `::highlight()` and other pseudo-elements | the rule is skipped with an error | `::before`, `::after`, `::first-line`, `::first-letter`, `::marker`, `::placeholder`, `::selection`, `::backdrop`, `::part(name)` or a real child |
 | `:visited` | never matches | a class |
-| `content: url()`, `open-quote`, `close-quote` | no generated node | strings (`"\201C"`), `attr()`, `counter()` |
-| `@counter-style`, `symbols()` | the rule is skipped with an error / decimal | the [counter styles](#counters) renderfi has, or strings |
+| `content: image-set()`, `content: element()` | no generated node | `url()` or a gradient |
 | `@namespace`, `@page`, `@charset` | the rule is skipped with an error | leave them out |
-| `@scope (a) to (b)` | the lower limit is left out, with an error | `@scope (a)` alone, or nesting |
 | `@font-face` with WOFF2 | a warning or the next `src` is tried | a `.ttf`, `.otf` or `.woff` file |
 | `@media (resolution)`, `device-width` | the block is skipped with an error | size queries or pictures follow the scale by themselves |
 | `@container` style queries, `@container` inside `@container` | the block is skipped with an error | size queries on one container |
@@ -2527,8 +2720,12 @@ Each row says what you write, what happens, and what to use.
 |---|---|---|
 | `shape-outside` | unknown property | it shapes the text around a float: renderfi has no floats |
 | `font-family: Arial` | **silently** the built-in `sans` unless system fonts are on and Arial is installed, or an `@font-face` names it | `ui.enable_system_fonts()` or `@font-face`, and end the list with `sans` or `mono` |
-| `font-feature-settings` other than `liga`, `clig`, `rlig`, `tnum`, `kern`, `smcp`, `c2sc`, `pcap`, `c2pc`, `unic`, `titl` | read, no effect | not supported |
-| `hyphens: auto` | works like `manual` (soft hyphens only) | put `&shy;` in long words |
+| `font-feature-settings` of GPOS features other than `kern` (`cpsp`, `palt`, `halt`) | read, no effect | not supported |
+| `font-variant-alternates: swash(name)`, `@font-feature-values` | `swash()` and the other forms are read, no effect; the at-rule is skipped | `font-feature-settings: "swsh" 2` |
+| `font-palette`, `@font-palette-values` | unknown property; the at-rule is skipped | the font's first palette is used |
+| `hyphens: auto` on text that is not English | not hyphenated (only English patterns); text without `lang` is taken as English | put `&shy;` in long words |
+| `white-space-collapse: collapse` on text set from code or a `text` attribute | spaces and line breaks are kept | collapse them in the text you set |
+| `text-box` on a box | does nothing | set it on the text node |
 | variable CFF fonts (CFF2) | their default instance is drawn | TrueType variable fonts |
 | `em` in a keyframe of a node whose `font-size` the keyframes change | measured with the font size without the keyframes | px, or move the font size on a parent |
 
@@ -2550,11 +2747,11 @@ Selectors and at-rules that are not supported are errors when the sheet is parse
 ```css bad
 .card::spelling-error { color: red }
 @namespace svg url(http://www.w3.org/2000/svg);
-@media (dynamic-range: high) { .card { color: white } }
+@media (overflow-block: scroll) { .card { color: white } }
 ```
 
 ```text
-1:6: the pseudo-element '::spelling-error' is not supported; supported: ::before, ::after, ::first-line, ::first-letter, ::marker, ::placeholder, ::selection, ::backdrop, ::part(name), ::view-transition-old(name) and the other view transition parts; the rule was skipped
-2:1: unsupported at-rule '@namespace' was skipped; supported: @media, @keyframes, @import, @layer, @supports, @container, @property, @font-face, @scope, @starting-style, @position-try; renderfi has no XML namespaces: leave it out
-3:8: unsupported media feature '(dynamic-range)'; supported: width, height (min-/max- and the range form like (width >= 600px)), aspect-ratio, orientation, resolution (min-/max-, -webkit-device-pixel-ratio), prefers-color-scheme, prefers-contrast, prefers-reduced-motion, prefers-reduced-transparency, forced-colors, hover, any-hover, pointer, any-pointer, color, scripting, update, renderfi-mode, window-material; joined with and, or, not and commas; the @media block was skipped
+1:6: the pseudo-element '::spelling-error' is not supported; supported: ::before, ::after, ::first-line, ::first-letter, ::marker, ::placeholder, ::selection, ::backdrop, ::details-content, ::file-selector-button, ::part(name), ::-webkit-scrollbar and its parts, ::view-transition-old(name) and the other view transition parts; the rule was skipped
+2:1: unsupported at-rule '@namespace' was skipped; supported: @media, @keyframes, @import, @layer, @supports, @container, @property, @font-face, @scope, @starting-style, @position-try, @counter-style, @custom-media; renderfi has no XML namespaces: leave it out
+3:8: unsupported media feature '(overflow-block)'; supported: width, height (min-/max- and the range form like (width >= 600px)), aspect-ratio, orientation, resolution (min-/max-, -webkit-device-pixel-ratio), prefers-color-scheme, prefers-contrast, prefers-reduced-motion, prefers-reduced-transparency, forced-colors, hover, any-hover, pointer, any-pointer, color, scripting, update, dynamic-range, video-dynamic-range, renderfi-mode, window-material, (--name) of @custom-media; joined with and, or, not and commas; the @media block was skipped
 ```

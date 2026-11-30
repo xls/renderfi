@@ -12,7 +12,8 @@ mod modeler;
 
 use rf_platform::{Event, Platform, RawHandle, WindowDesc};
 use rf_vulkan::{VulkanOptions, VulkanRenderer};
-use std::time::{Duration, Instant};
+use std::time::Duration;
+use renderfi::time::Instant;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let max_frames: Option<u32> = std::env::args().nth(1).and_then(|a| a.parse().ok());

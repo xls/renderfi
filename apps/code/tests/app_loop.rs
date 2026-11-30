@@ -7,7 +7,8 @@
 use rf_app::{App as _, Flow};
 use rf_platform as pf;
 use rf_widgets::{Widgets, code as editor};
-use std::time::{Duration, Instant};
+use std::time::Duration;
+use renderfi::time::Instant;
 
 const DISPLAY: Duration = Duration::from_micros(16667);
 const NONE: pf::Modifiers = pf::Modifiers { shift: false, ctrl: false, alt: false, logo: false };

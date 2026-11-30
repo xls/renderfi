@@ -36,6 +36,7 @@ mod glyf;
 pub mod grapheme;
 mod gsub;
 mod hint;
+mod hyphen;
 mod kern;
 mod layout;
 mod mark;
@@ -205,6 +206,10 @@ pub struct FontMetrics {
     /// The same for a line through the text (the top of the line).
     pub strikeout_position: f32,
     pub strikeout_thickness: f32,
+    /// The height of the capital letters and of the small letters (font
+    /// units, from OS/2). 0: the font does not say.
+    pub cap_height: f32,
+    pub x_height: f32,
 }
 
 /// Receives glyph outlines in font units, y up. Contours are closed with `close`.
@@ -538,6 +543,18 @@ impl Font {
             }
         }
     }
+    /// Whether the font has GSUB lookups for one of the other features of
+    /// `extra` (see [`Features::extra`]).
+    pub(crate) fn gsub_has_extra(&self, extra: &[([u8; 4], u16)]) -> bool {
+        self.info.gsub.as_ref().is_some_and(|(_, g)| g.has_extra(extra))
+    }
+    /// [`Font::gsub_apply`] with the other features `extra` too.
+    pub(crate) fn gsub_apply_extra(&self, mask: u8, extra: &[([u8; 4], u16)], buf: &mut Vec<(u16, u16)>) {
+        match &self.info.gsub {
+            Some((tab, g)) => g.apply_extra(tab.get(&self.data), self.info.gdef.map_or(&[][..], |t| t.get(&self.data)), mask, extra, buf),
+            None => self.gsub_apply(mask, buf),
+        }
+    }
     /// The glyph of `glyph` in an Arabic joining form (`gsub::FEAT_ISOL`,
     /// `FEAT_INIT`, `FEAT_MEDI` or `FEAT_FINA`).
     pub(crate) fn gsub_form(&self, feature: u8, glyph: u16) -> u16 {
@@ -629,11 +646,14 @@ pub struct TextStyle {
     /// Pair kerning between the glyphs (CSS `font-kerning`; `none` is
     /// false). Default true.
     pub kerning: bool,
+    /// Small capitals the font lacks are not made from the capitals (CSS
+    /// `font-synthesis-small-caps: none`): the letters stay as they are.
+    pub no_caps_synthesis: bool,
 }
 
 impl Default for TextStyle {
     fn default() -> Self {
-        TextStyle { font: FontId(0), size: 14.0, line_height: 1.2, letter_spacing: 0.0, color: 0xFF00_0000, rise: 0.0, tabular: false, word_spacing: 0.0, caps: Caps::Normal, kerning: true }
+        TextStyle { font: FontId(0), size: 14.0, line_height: 1.2, letter_spacing: 0.0, color: 0xFF00_0000, rise: 0.0, tabular: false, word_spacing: 0.0, caps: Caps::Normal, kerning: true, no_caps_synthesis: false }
     }
 }
 
@@ -680,6 +700,48 @@ impl Default for TabSize {
     fn default() -> Self {
         TabSize::Spaces(8.0)
     }
+}
+
+/// CSS `line-break`: the rules for line breaks in Chinese and Japanese text.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum LineBreak {
+    /// The usual rules (`auto`, `normal`).
+    #[default]
+    Normal,
+    /// A line may also start with an iteration mark (々 ゝ ゞ ヽ ヾ 〻)
+    /// or a CJK hyphen (‐ – 〜 ゠).
+    Loose,
+    /// No line starts with a small kana (ぁ ァ っ ...), the prolonged
+    /// sound mark ー or an iteration mark.
+    Strict,
+    /// A line may break between any two characters, also before
+    /// punctuation (the space stays at the end of the line).
+    Anywhere,
+}
+
+/// CSS `text-box-trim` and `text-box-edge`: the space cut above the first
+/// line and below the last line.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub struct TextBoxTrim {
+    /// Cut above the first line, down to `over`.
+    pub start: bool,
+    /// Cut below the last line, up to the descent of the font, or to the
+    /// baseline with `alphabetic`.
+    pub end: bool,
+    pub over: TrimOver,
+    pub alphabetic: bool,
+}
+
+/// The edge above the first line that [`TextBoxTrim`] cuts to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum TrimOver {
+    /// The ascent of the font.
+    #[default]
+    Text,
+    /// The height of the capital letters.
+    Cap,
+    /// The height of the small letters (x-height).
+    Ex,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -733,10 +795,36 @@ pub struct LayoutOptions {
     /// A soft hyphen (U+00AD) is no place to break (CSS `hyphens: none`).
     /// By default a line may break there, and then shows a hyphen.
     pub no_hyphens: bool,
+    /// A line may also break inside a word where the English hyphenation
+    /// patterns allow it, and then shows a hyphen (CSS `hyphens: auto`).
+    /// Needs the Cargo feature `hyphenation`; text with right-to-left
+    /// parts is not hyphenated.
+    pub hyphenate: bool,
+    /// The characters a line that breaks inside a word ends with (CSS
+    /// `hyphenate-character`); `'\0'` ends the list. All `'\0'`: a hyphen.
+    pub hyphen: [char; 4],
+    /// The line breaking rules for Chinese and Japanese (CSS `line-break`).
+    pub line_break: LineBreak,
+    /// How the last line of a paragraph is aligned (CSS `text-align-last`).
+    /// `None`: like `align`, but `Start` for `Justify`.
+    pub align_last: Option<TextAlign>,
+    /// The last line of a paragraph is not one word alone when the line
+    /// before can give it a word (CSS `text-wrap-style: pretty`).
+    pub pretty: bool,
+    /// Space cut above the first and below the last line (CSS `text-box`).
+    pub trim: TextBoxTrim,
     /// How far apart the tab stops are (CSS `tab-size`). A tab goes on to
     /// the next stop, counted from the start of the line box. In lines
     /// with right-to-left parts a tab is one tab size wide.
     pub tab_size: TabSize,
+}
+
+impl LayoutOptions {
+    /// How the last line of a paragraph is aligned: `align_last`, else
+    /// `align` (`Start` for `Justify`).
+    pub fn last_align(&self) -> TextAlign {
+        self.align_last.unwrap_or(if self.align == TextAlign::Justify { TextAlign::Start } else { self.align })
+    }
 }
 
 /// CSS `word-break`.
@@ -763,13 +851,50 @@ pub struct Features {
     pub clig: bool,
     /// Required ligatures (`rlig`).
     pub rlig: bool,
+    /// Other OpenType features of the font's GSUB (`onum`, `frac`, `ss01`,
+    /// `swsh`, `dlig`, `calt`, ...) with their values: 0 off, 1 on, a
+    /// higher number picks an alternate.
+    pub extra: FeatureList,
+}
+
+/// OpenType features by tag, with a value each (see [`Features::extra`]).
+/// Holds up to [`FeatureList::MAX`]; more are left out.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub struct FeatureList {
+    list: [([u8; 4], u16); FeatureList::MAX],
+    len: u8,
+}
+
+impl FeatureList {
+    /// The most features a list holds.
+    pub const MAX: usize = 16;
+    pub const EMPTY: FeatureList = FeatureList { list: [([0; 4], 0); FeatureList::MAX], len: 0 };
+
+    /// Set feature `tag` to `value` (a later value for a tag wins).
+    pub fn set(&mut self, tag: [u8; 4], value: u16) {
+        if let Some(e) = self.list[..self.len as usize].iter_mut().find(|e| e.0 == tag) {
+            e.1 = value;
+        } else if (self.len as usize) < Self::MAX {
+            self.list[self.len as usize] = (tag, value);
+            self.len += 1;
+        }
+    }
+
+    /// The features, in the order they were set.
+    pub fn as_slice(&self) -> &[([u8; 4], u16)] {
+        &self.list[..self.len as usize]
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len == 0
+    }
 }
 
 impl Features {
     /// Every feature on (the default).
-    pub const ALL: Features = Features { liga: true, clig: true, rlig: true };
+    pub const ALL: Features = Features { liga: true, clig: true, rlig: true, extra: FeatureList::EMPTY };
     /// Every feature off: one glyph per character.
-    pub const NONE: Features = Features { liga: false, clig: false, rlig: false };
+    pub const NONE: Features = Features { liga: false, clig: false, rlig: false, extra: FeatureList::EMPTY };
 
     pub(crate) fn gsub_mask(&self) -> u8 {
         (if self.liga { gsub::FEAT_LIGA } else { 0 })
@@ -1155,6 +1280,16 @@ pub fn shape(fonts: &FontCollection, spans: &[Span], inlines: &[InlineBox], opti
 }
 
 pub use layout::ShapedText;
+
+/// The places inside the words of `text` where the English hyphenation
+/// patterns allow a line break (CSS `hyphens: auto`), as byte offsets in
+/// order (a break goes before that byte). A word is a run of ASCII
+/// letters; words glued to other characters, shorter than five letters or
+/// all capitals are not hyphenated. Empty without the Cargo feature
+/// `hyphenation`.
+pub fn hyphenation_breaks(text: &str) -> Vec<usize> {
+    hyphen::breaks(text)
+}
 
 /// Like [`layout`], with a choice of OpenType features.
 ///

@@ -5,7 +5,7 @@
 
 use renderfi::{Input, Ui};
 use rf_charts::{ChartData, Series};
-use std::time::Instant;
+use renderfi::time::Instant;
 
 const DARK: &str = r#"
 :root { --bg: #1d1f23; --panel: #26282d; --line: #3a3d44; --fg: #d8dbe0; --muted: #9aa0aa; --accent: #4a8cff }

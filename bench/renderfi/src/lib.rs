@@ -16,7 +16,8 @@ use rf_app::Renderer;
 use rf_platform as pf;
 use rf_widgets::Widgets;
 use std::io::Write;
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
+use renderfi::time::Instant;
 
 /// The window size of every scenario, in logical pixels.
 pub const W: f32 = 1280.0;
@@ -106,7 +107,7 @@ pub fn report(line: &str) {
 }
 
 fn epoch_ms() -> f64 {
-    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0.0, |d| d.as_secs_f64() * 1000.0)
+    renderfi::time::unix_time().as_secs_f64() * 1000.0
 }
 
 fn report_list(name: &str, values: &[f64]) {

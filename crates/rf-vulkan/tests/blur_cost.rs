@@ -68,7 +68,7 @@ fn blur_cost() {
     let mut heavy = DisplayList::new();
     content(&mut heavy);
     heavy.backdrop(AREA, Radii::uniform(0.0), filter([FilterOp::Blur(4.0)]), None);
-    let start = std::time::Instant::now();
+    let start = renderfi::time::Instant::now();
     while start.elapsed().as_secs_f64() < 2.0 {
         gpu_time(&mut gpu, &heavy);
     }

@@ -11,7 +11,7 @@
 use renderfi::mem::Usage;
 use renderfi::{Cmd, NodeId, Ui};
 use std::collections::BTreeSet;
-use std::time::Instant;
+use rf_util::time::Instant;
 
 const CSS: &str = "
     .vary { font-size: 30; animation: vary 2s linear infinite alternate }

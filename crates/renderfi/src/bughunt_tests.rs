@@ -150,6 +150,10 @@ const EXTRA_PROPS: &[(&str, &[&str])] = &[
     ("text-underline-offset", &["auto", "4px", "-30%"]),
     ("text-underline-position", &["auto", "under"]),
     ("text-decoration-skip-ink", &["auto", "none", "all"]),
+    ("fill", &["red", "none", "currentColor", "url(#g) blue", ""]),
+    ("stroke-width", &["0", "2px", "50%", "1em"]),
+    ("stroke-dasharray", &["none", "4 2", "1,2,3"]),
+    ("transform-box", &["content-box", "fill-box", "view-box"]),
     ("tab-size", &["8", "2", "30px"]),
     ("font-variant-caps", &["normal", "small-caps", "all-small-caps", "unicase"]),
     ("font-kerning", &["auto", "none"]),
@@ -214,19 +218,25 @@ fn nearly(a: &str, b: &str) -> bool {
     }
 }
 
-/// The printed form of a command without the ids of its paths.
+/// The printed form of a command without the ids of its paths and
+/// images (the program counts them: tests that run at the same time take
+/// numbers in between).
 fn without_path_ids(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    let mut rest = text;
-    while let Some(at) = rest.find("Path { id: ") {
-        let after = &rest[at + 11..];
-        let digits = after.bytes().take_while(u8::is_ascii_digit).count();
-        out.push_str(&rest[..at + 11]);
-        out.push('_');
-        rest = &after[digits..];
+    let mut text = text.to_string();
+    for mark in ["Path { id: ", "Image { id: "] {
+        let mut out = String::with_capacity(text.len());
+        let mut rest = text.as_str();
+        while let Some(at) = rest.find(mark) {
+            let after = &rest[at + mark.len()..];
+            let digits = after.bytes().take_while(u8::is_ascii_digit).count();
+            out.push_str(&rest[..at + mark.len()]);
+            out.push('_');
+            rest = &after[digits..];
+        }
+        out.push_str(rest);
+        text = out;
     }
-    out.push_str(rest);
-    out
+    text
 }
 
 fn picture(ui: &mut Ui) -> rf_render::DisplayList {

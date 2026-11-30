@@ -12,6 +12,17 @@
 //! kept apart ([`Gsub::single`]): only characters styled with tabular
 //! numbers or `font-variant-caps` use them.
 //!
+//! Every other feature of those language systems (`onum`, `frac`, `ss01`,
+//! `swsh`, `calt`, ...) is kept by its tag ([`Gsub::apply_extra`]): it runs
+//! when the style asks for it (`font-feature-settings`, `font-variant-*`),
+//! with the lookups of the ligature features, in lookup-list order. Its
+//! lookups may also be alternate substitutions (type 3: the feature's
+//! value picks the alternate), contextual and chained contextual
+//! substitutions (types 5 and 6, all three formats), whose nested lookups
+//! are applied at their places. A multiple substitution that gives more
+//! than one glyph and reverse chaining substitutions (type 8) are not
+//! applied.
+//!
 //! Lookup flags: IgnoreBaseGlyphs, IgnoreLigatures and IgnoreMarks use the
 //! GDEF glyph classes. An ignored glyph is never substituted, and a ligature
 //! never forms across an ignored glyph (it is not skipped over). Mark
@@ -49,10 +60,17 @@ const MAX_COMPONENTS: usize = 32;
 const KIND_SINGLE: u8 = 1;
 /// A multiple substitution: used like a single one when it gives one glyph.
 const KIND_MULTIPLE: u8 = 2;
+const KIND_ALTERNATE: u8 = 3;
 const KIND_LIGATURE: u8 = 4;
+const KIND_CONTEXT: u8 = 5;
+const KIND_CHAIN: u8 = 6;
+/// How deep contextual lookups may nest.
+const MAX_NESTING: u32 = 4;
 
 #[derive(Debug)]
 struct Lookup {
+    /// Its index in the lookup list.
+    index: u16,
     /// Which features (FEAT_*) use this lookup.
     mask: u8,
     flag: u16,
@@ -76,6 +94,11 @@ pub(crate) struct Gsub {
     /// (tabular digits, capital forms), one list per feature, in order:
     /// (kind, subtable offset relative to GSUB).
     singles: [Vec<(u8, u32)>; SINGLE_FEATURES.len()],
+    /// The other features of the language systems: (tag, lookup indexes).
+    others: Vec<([u8; 4], Vec<u16>)>,
+    /// Where the lookup list is, and how many lookups it has.
+    lookup_list: usize,
+    lookup_count: usize,
 }
 
 /// The features whose single substitutions are applied one glyph at a
@@ -130,6 +153,8 @@ pub(crate) fn parse(g: &[u8], gdef: &[u8], num_glyphs: u16) -> Option<Gsub> {
     let mut features: Vec<usize> = Vec::new();
     // and the lookups of the features kept apart
     let mut singles: [Vec<u16>; SINGLE_FEATURES.len()] = Default::default();
+    // and the other features, by number
+    let mut others: Vec<usize> = Vec::new();
     let mut found_script = false;
     let script_count = u16_at(g, script_list).unwrap_or(0) as usize;
     for i in 0..script_count {
@@ -159,6 +184,8 @@ pub(crate) fn parse(g: &[u8], gdef: &[u8], num_glyphs: u16) -> Option<Gsub> {
                 features.push(fi as usize);
             } else if let Some(k) = single_of(fi as usize) {
                 singles[k].extend(feature_lookups(fi as usize));
+            } else {
+                others.push(fi as usize);
             }
         }
     }
@@ -167,6 +194,8 @@ pub(crate) fn parse(g: &[u8], gdef: &[u8], num_glyphs: u16) -> Option<Gsub> {
         for fi in 0..feature_count {
             if let Some(k) = single_of(fi) {
                 singles[k].extend(feature_lookups(fi));
+            } else if feat_mask(fi) == 0 {
+                others.push(fi);
             }
         }
     }
@@ -189,25 +218,39 @@ pub(crate) fn parse(g: &[u8], gdef: &[u8], num_glyphs: u16) -> Option<Gsub> {
     merged.truncate(MAX_LOOKUPS);
 
     let lookup_count = u16_at(g, lookup_list)? as usize;
-    let mut out = Gsub::default();
+    let mut out = Gsub { lookup_list, lookup_count, ..Gsub::default() };
     for (li, mask) in merged {
-        if let Some((flag, subs)) = subtables(g, lookup_list, lookup_count, li as usize) {
+        if let Some((flag, subs)) = subtables(g, lookup_list, lookup_count, li as usize, false) {
             out.all_mask |= mask;
-            out.lookups.push(Lookup { mask, flag, subs });
+            out.lookups.push(Lookup { index: li, mask, flag, subs });
         }
     }
+    // the other features by tag (a tag of several features gets all their lookups)
+    for fi in others {
+        let Some(tag) = tag_at(g, feature_list + 2 + 6 * fi) else { continue };
+        let lookups: Vec<u16> = feature_lookups(fi).filter(|&li| (li as usize) < lookup_count).collect();
+        match out.others.iter_mut().find(|o| o.0 == tag) {
+            Some(o) => o.1.extend(lookups),
+            None => out.others.push((tag, lookups)),
+        }
+    }
+    for o in &mut out.others {
+        o.1.sort_unstable();
+        o.1.dedup();
+    }
+    out.others.retain(|o| !o.1.is_empty());
     // The lookups of the features kept apart, in lookup-list order: single
     // substitutions only.
     for (list, out) in singles.iter_mut().zip(out.singles.iter_mut()) {
         list.sort_unstable();
         list.dedup();
         for &li in list.iter() {
-            if let Some((_, subs)) = subtables(g, lookup_list, lookup_count, li as usize) {
+            if let Some((_, subs)) = subtables(g, lookup_list, lookup_count, li as usize, false) {
                 out.extend(subs.into_iter().filter(|&(kind, _)| kind != KIND_LIGATURE));
             }
         }
     }
-    if out.lookups.is_empty() && out.singles.iter().all(Vec::is_empty) {
+    if out.lookups.is_empty() && out.singles.iter().all(Vec::is_empty) && out.others.is_empty() {
         return None;
     }
     out.cover = cover_bits(g, &out.lookups, num_glyphs, !FEAT_CCMP);
@@ -218,7 +261,8 @@ pub(crate) fn parse(g: &[u8], gdef: &[u8], num_glyphs: u16) -> Option<Gsub> {
 
 /// The flag and the subtables we can apply of lookup `li`: (kind,
 /// subtable offset relative to GSUB). `None` when there are none.
-fn subtables(g: &[u8], lookup_list: usize, lookup_count: usize, li: usize) -> Option<(u16, Vec<(u8, u32)>)> {
+/// `all`: also alternate and contextual substitutions.
+fn subtables(g: &[u8], lookup_list: usize, lookup_count: usize, li: usize, all: bool) -> Option<(u16, Vec<(u8, u32)>)> {
     if li >= lookup_count {
         return None;
     }
@@ -243,6 +287,8 @@ fn subtables(g: &[u8], lookup_list: usize, lookup_count: usize, li: usize) -> Op
         let ok = match t {
             1 => matches!(fmt, Some(1) | Some(2)),
             2 | 4 => fmt == Some(1),
+            3 => all && fmt == Some(1),
+            5 | 6 => all && matches!(fmt, Some(1..=3)),
             _ => false,
         };
         if ok && let Ok(v) = u32::try_from(st) {
@@ -395,6 +441,92 @@ impl Gsub {
         glyph
     }
 
+    /// Whether the font has lookups for one of the other features of
+    /// `tags` (see [`Gsub::apply_extra`]).
+    pub(crate) fn has_extra(&self, tags: &[([u8; 4], u16)]) -> bool {
+        tags.iter().any(|(t, v)| *v != 0 && self.others.iter().any(|o| o.0 == *t))
+    }
+
+    /// [`Gsub::apply`] with the other features `extra` too: (tag, value),
+    /// a value of 0 is off, a higher value picks an alternate. All the
+    /// lookups run in lookup-list order.
+    pub(crate) fn apply_extra(&self, g: &[u8], gdef: &[u8], mask: u8, extra: &[([u8; 4], u16)], buf: &mut Vec<(u16, u16)>) {
+        let skip = mask & FEAT_CCMP != 0;
+        // (lookup index, value)
+        let mut picked: Vec<(u16, u16)> = self.lookups.iter().filter(|lk| lk.mask & mask != 0).map(|lk| (lk.index, 1)).collect();
+        for &(tag, v) in extra.iter().filter(|e| e.1 != 0) {
+            if let Some(o) = self.others.iter().find(|o| o.0 == tag) {
+                picked.extend(o.1.iter().map(|&li| (li, v)));
+            }
+        }
+        picked.sort_by_key(|p| p.0);
+        picked.dedup_by_key(|p| p.0);
+        for (li, value) in picked {
+            let (flag, subs) = match self.lookups.iter().find(|lk| lk.index == li) {
+                Some(lk) => (lk.flag, std::borrow::Cow::Borrowed(&lk.subs[..])),
+                None => match subtables(g, self.lookup_list, self.lookup_count, li as usize, true) {
+                    Some((flag, subs)) => (flag, std::borrow::Cow::Owned(subs)),
+                    None => continue,
+                },
+            };
+            let mut i = 0;
+            while i < buf.len() {
+                i += self.apply_at(g, gdef, flag, &subs, value, buf, i, skip, 0).max(1);
+            }
+        }
+    }
+
+    /// Apply the first subtable of a lookup (`flag`, `subs`) that matches
+    /// at `buf[i]`. Gives how many entries to go on by (0: none matched).
+    #[allow(clippy::too_many_arguments)]
+    fn apply_at(&self, g: &[u8], gdef: &[u8], flag: u16, subs: &[(u8, u32)], value: u16, buf: &mut Vec<(u16, u16)>, i: usize, skip: bool, depth: u32) -> usize {
+        let Some(&(gl, _)) = buf.get(i) else { return 0 };
+        if self.ignored(gdef, flag, gl) {
+            return 0;
+        }
+        for &(kind, st) in subs {
+            let st = st as usize;
+            match kind {
+                KIND_SINGLE | KIND_MULTIPLE => {
+                    if let Some(ng) = one(g, kind, st, gl) {
+                        buf[i].0 = ng;
+                        return 1;
+                    }
+                }
+                KIND_ALTERNATE => {
+                    if let Some(ng) = alternate(g, st, gl, value) {
+                        buf[i].0 = ng;
+                        return 1;
+                    }
+                }
+                KIND_LIGATURE => {
+                    if let Some((lig, n)) = self.ligature(g, gdef, flag, st, buf, i, skip) {
+                        let count = buf[i..i + n].iter().fold(0u16, |s, e| s.saturating_add(e.1 & !IGNORABLE));
+                        buf[i] = (lig, count.min(IGNORABLE - 1));
+                        buf.drain(i + 1..i + n);
+                        return 1;
+                    }
+                }
+                KIND_CONTEXT | KIND_CHAIN => {
+                    let glyphs: Vec<u16> = buf.iter().map(|e| e.0).collect();
+                    let found = if kind == KIND_CONTEXT { context(g, st, &glyphs, i) } else { chain(g, st, &glyphs, i) };
+                    let Some((len, records, n)) = found else { continue };
+                    if depth < MAX_NESTING {
+                        for r in 0..n {
+                            let (Some(at), Some(li)) = (u16_at(g, records + 4 * r), u16_at(g, records + 4 * r + 2)) else { break };
+                            if let Some((f, s)) = subtables(g, self.lookup_list, self.lookup_count, li as usize, true) {
+                                self.apply_at(g, gdef, f, &s, 1, buf, i + at as usize, skip, depth + 1);
+                            }
+                        }
+                    }
+                    return len.max(1);
+                }
+                _ => {}
+            }
+        }
+        0
+    }
+
     /// Whether the font has single substitutions of feature `k` (an index
     /// into [`SINGLE_FEATURES`]).
     pub(crate) fn has_single(&self, k: usize) -> bool {
@@ -459,6 +591,153 @@ impl Gsub {
             return Some((glyph, j - i));
         }
         None
+    }
+}
+
+/// Alternate `value` (1 is the first) of `glyph` in an alternate
+/// substitution subtable; `None` when it has no such alternate.
+fn alternate(g: &[u8], st: usize, glyph: u16, value: u16) -> Option<u16> {
+    let ci = coverage(g, st + u16_at(g, st + 2)? as usize, glyph)?;
+    if ci >= u16_at(g, st + 4)? as usize || value == 0 {
+        return None;
+    }
+    let set = st + u16_at(g, st + 6 + 2 * ci)? as usize;
+    if value > u16_at(g, set)? {
+        return None;
+    }
+    u16_at(g, set + 2 + 2 * (value as usize - 1))
+}
+
+/// The class of `glyph` in the class definition at `cd` (0 when it has none).
+fn class_of(g: &[u8], cd: usize, glyph: u16) -> u16 {
+    class_opt(g, cd, glyph).unwrap_or(0)
+}
+
+/// A contextual substitution (type 5) that matches at `glyphs[i]`: (the
+/// length of its input, where its lookup records are, how many).
+fn context(g: &[u8], st: usize, glyphs: &[u16], i: usize) -> Option<(usize, usize, usize)> {
+    let first = *glyphs.get(i)?;
+    match u16_at(g, st)? {
+        // rules of glyphs, or of classes, by the first glyph
+        f @ (1 | 2) => {
+            let ci = coverage(g, st + u16_at(g, st + 2)? as usize, first)?;
+            let (cd, sets) = if f == 1 { (0, st + 4) } else { (st + u16_at(g, st + 4)? as usize, st + 6) };
+            let set_index = if f == 1 { ci } else { class_of(g, cd, first) as usize };
+            if set_index >= u16_at(g, sets)? as usize {
+                return None;
+            }
+            let so = u16_at(g, sets + 2 + 2 * set_index)? as usize;
+            if so == 0 {
+                return None;
+            }
+            let set = st + so;
+            for r in 0..u16_at(g, set)? as usize {
+                let rule = set + u16_at(g, set + 2 + 2 * r)? as usize;
+                let (count, n) = (u16_at(g, rule)? as usize, u16_at(g, rule + 2)? as usize);
+                if count == 0 || i + count > glyphs.len() {
+                    continue;
+                }
+                let ok = (1..count).all(|k| {
+                    let want = u16_at(g, rule + 4 + 2 * (k - 1));
+                    want == Some(if f == 1 { glyphs[i + k] } else { class_of(g, cd, glyphs[i + k]) })
+                });
+                if ok {
+                    return Some((count, rule + 4 + 2 * (count - 1), n));
+                }
+            }
+            None
+        }
+        // one coverage per glyph of the input
+        3 => {
+            let (count, n) = (u16_at(g, st + 2)? as usize, u16_at(g, st + 4)? as usize);
+            if count == 0 || i + count > glyphs.len() {
+                return None;
+            }
+            let ok = (0..count).all(|k| u16_at(g, st + 6 + 2 * k).is_some_and(|c| coverage(g, st + c as usize, glyphs[i + k]).is_some()));
+            ok.then_some((count, st + 6 + 2 * count, n))
+        }
+        _ => None,
+    }
+}
+
+/// A chained contextual substitution (type 6) that matches at
+/// `glyphs[i]`, with the glyphs before (backtrack, read backwards) and
+/// after (lookahead) its input: as [`context`].
+fn chain(g: &[u8], st: usize, glyphs: &[u16], i: usize) -> Option<(usize, usize, usize)> {
+    let first = *glyphs.get(i)?;
+    // the glyph at the k-th place of part `part` (0 backtrack, 1 input, 2 lookahead)
+    let at = |part: u8, k: usize, input: usize| -> Option<u16> {
+        match part {
+            0 => i.checked_sub(k + 1).map(|p| glyphs[p]),
+            1 => glyphs.get(i + k).copied(),
+            _ => glyphs.get(i + input + k).copied(),
+        }
+    };
+    match u16_at(g, st)? {
+        f @ (1 | 2) => {
+            let ci = coverage(g, st + u16_at(g, st + 2)? as usize, first)?;
+            let cds = if f == 2 { [st + u16_at(g, st + 4)? as usize, st + u16_at(g, st + 6)? as usize, st + u16_at(g, st + 8)? as usize] } else { [0; 3] };
+            let sets = if f == 1 { st + 4 } else { st + 10 };
+            let set_index = if f == 1 { ci } else { class_of(g, cds[1], first) as usize };
+            if set_index >= u16_at(g, sets)? as usize {
+                return None;
+            }
+            let so = u16_at(g, sets + 2 + 2 * set_index)? as usize;
+            if so == 0 {
+                return None;
+            }
+            let set = st + so;
+            let value = |part: usize, glyph: u16| if f == 1 { glyph } else { class_of(g, cds[part], glyph) };
+            'rule: for r in 0..u16_at(g, set)? as usize {
+                let mut p = set + u16_at(g, set + 2 + 2 * r)? as usize;
+                let back = u16_at(g, p)? as usize;
+                for k in 0..back {
+                    if at(0, k, 0).map(|gl| value(0, gl)) != u16_at(g, p + 2 + 2 * k) {
+                        continue 'rule;
+                    }
+                }
+                p += 2 + 2 * back;
+                let input = u16_at(g, p)? as usize;
+                if input == 0 {
+                    continue;
+                }
+                for k in 1..input {
+                    if at(1, k, 0).map(|gl| value(1, gl)) != u16_at(g, p + 2 + 2 * (k - 1)) {
+                        continue 'rule;
+                    }
+                }
+                p += 2 + 2 * (input - 1);
+                let ahead = u16_at(g, p)? as usize;
+                for k in 0..ahead {
+                    if at(2, k, input).map(|gl| value(2, gl)) != u16_at(g, p + 2 + 2 * k) {
+                        continue 'rule;
+                    }
+                }
+                p += 2 + 2 * ahead;
+                return Some((input, p + 2, u16_at(g, p)? as usize));
+            }
+            None
+        }
+        3 => {
+            let mut p = st + 2;
+            let mut input = 0;
+            for part in 0..3u8 {
+                let n = u16_at(g, p)? as usize;
+                if part == 1 {
+                    if n == 0 {
+                        return None;
+                    }
+                    input = n;
+                }
+                for k in 0..n {
+                    let c = st + u16_at(g, p + 2 + 2 * k)? as usize;
+                    coverage(g, c, at(part, k, input)?)?;
+                }
+                p += 2 + 2 * n;
+            }
+            Some((input, p + 2, u16_at(g, p)? as usize))
+        }
+        _ => None,
     }
 }
 

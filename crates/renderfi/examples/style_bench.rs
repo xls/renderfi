@@ -22,7 +22,7 @@ fn main() {
     ];
     for (name, step) in steps {
         let (mut style, mut flex, mut text) = (0, 0, 0);
-        let t = std::time::Instant::now();
+        let t = rf_util::time::Instant::now();
         for i in 0..n {
             let (w, h) = step(&mut ui, i);
             let s = ui.update(w, h);
@@ -34,7 +34,7 @@ fn main() {
         println!("{} nodes, {name}: {:.1} us (cascade+style {}, flex {}, text {})", ui.stats().nodes, t.elapsed().as_micros() as f64 / n as f64, style / n128, flex / n128, text / n128);
     }
     ui.update(1600.0, 1000.0);
-    let t = std::time::Instant::now();
+    let t = rf_util::time::Instant::now();
     for i in 0..n {
         ui.input(Input::PointerMove { x: 20.0 + (i % 40) as f32 * 8.0, y: 45.0 });
         ui.update(1600.0, 1000.0);
@@ -42,7 +42,7 @@ fn main() {
     }
     println!("hover move: {:.1} us", t.elapsed().as_micros() as f64 / n as f64);
     // press and release on toolbar buttons: two inputs, two frames
-    let t = std::time::Instant::now();
+    let t = rf_util::time::Instant::now();
     for i in 0..n {
         let (x, y) = (20.0 + (i % 40) as f32 * 8.0, 45.0);
         for down in [true, false] {

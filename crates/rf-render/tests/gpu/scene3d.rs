@@ -24,7 +24,7 @@ use rf_render::soft3d::{IDENTITY4, Mat4, Mesh, Soft3d, look_at, mat_mul, orthogr
 use rf_render::{DisplayList, Fill, Image, Rect, Surface};
 use rf_text::FontCollection;
 use std::sync::Arc;
-use std::time::Instant;
+use rf_util::time::Instant;
 
 const WIDTH: u32 = 320;
 const HEIGHT: u32 = 240;

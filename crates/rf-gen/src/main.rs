@@ -30,6 +30,8 @@ mod emit_rust;
 mod emit_swift;
 mod marks;
 mod model;
+#[cfg(test)]
+mod msvc;
 mod plugin;
 #[cfg(test)]
 mod snapshots;

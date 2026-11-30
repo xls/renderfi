@@ -16,7 +16,8 @@ use std::path::Path;
 use std::process::{Child, Command, Stdio};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::time::Duration;
+use renderfi::time::Instant;
 
 /// The callback that wakes the app's event loop.
 pub(crate) type Wake = Arc<Mutex<Option<Arc<dyn Fn() + Send + Sync>>>>;

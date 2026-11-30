@@ -10,7 +10,7 @@ mod modeler;
 
 use renderfi::{Input, Modifiers, PointerButton, Ui};
 use rf_widgets::dock::Dock;
-use std::time::Instant;
+use renderfi::time::Instant;
 
 const W: f32 = 1600.0;
 const H: f32 = 1000.0;

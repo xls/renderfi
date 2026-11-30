@@ -309,7 +309,7 @@ fn hover_docs_and_image_previews() {
 
 #[test]
 fn numbers() {
-    use std::time::Instant;
+    use renderfi::time::Instant;
     let (mut t, css, rfml) = open();
     // the catalog of the registry: once
     let begin = Instant::now();

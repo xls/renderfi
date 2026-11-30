@@ -8,7 +8,7 @@
 //! of the user is removed and written again.
 
 use rf_text::system::{FontIndex, Want, cache_path, font_dirs};
-use std::time::Instant;
+use rf_util::time::Instant;
 
 fn main() {
     let real = std::env::args().any(|a| a == "--real");

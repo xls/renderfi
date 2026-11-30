@@ -1975,13 +1975,13 @@ mod tests {
         }
         let file = flac_cli_file(&s, 2, 16, &["-8"]).unwrap();
         let rounds = 20;
-        let start = std::time::Instant::now();
+        let start = rf_util::time::Instant::now();
         for _ in 0..rounds {
             let d = decode(&file).unwrap();
             assert_eq!(d.samples.len(), s.len());
         }
         let secs = start.elapsed().as_secs_f64() / rounds as f64;
-        let start = std::time::Instant::now();
+        let start = rf_util::time::Instant::now();
         let mut buf = Vec::new();
         let mut n = 0;
         for _ in 0..rounds {

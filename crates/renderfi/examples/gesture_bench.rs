@@ -21,7 +21,7 @@
 //! Nothing is shown: there is no window.
 
 use renderfi::{Input, Modifiers, MotionChannel, MotionInfo, MotionKind, PointerButton, Ui};
-use std::time::Instant;
+use rf_util::time::Instant;
 
 const FRAMES: usize = 200;
 

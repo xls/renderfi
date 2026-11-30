@@ -337,3 +337,56 @@ fn not_is_where_and_attribute_operators() {
     work(&mut ui);
     assert_eq!(padding(&ui, rows[2]), rf_layout::Dimension::Px(5.0));
 }
+
+/// `:state(name)` is a word of the `states` attribute: a change restyles
+/// what a rule with it reaches, like an attribute.
+#[test]
+fn a_custom_state_restyles_like_an_attribute() {
+    let (mut ui, list, rows) = ui(".row:state(on) .label { color: #ff0000 } .label { color: #00ff00 }");
+    ui.set_custom_state(rows[0], "on", true).unwrap();
+    assert!(ui.custom_state(rows[0], "on"));
+    // the row (its own style) and its label
+    assert_eq!(work(&mut ui).0, 2);
+    let label = ui.context().node(rows[0]).unwrap().children[1];
+    assert_eq!(ui.layout(label).unwrap().style.text.color, 0xFFFF_0000);
+    ui.set_custom_state(rows[0], "on", false).unwrap();
+    work(&mut ui);
+    assert_eq!(ui.layout(label).unwrap().style.text.color, 0xFF00_FF00);
+    // another node: like an attribute, the change reaches the node and the
+    // 3 labels below it, not the rows and the cells
+    ui.set_custom_state(list, "other", true).unwrap();
+    assert_eq!(work(&mut ui).0, 4);
+    assert!(ui.take_warnings().is_empty());
+}
+
+/// `:open` follows `open` and `expanded`.
+#[test]
+fn open_follows_the_open_and_expanded_properties() {
+    let (mut ui, _, rows) = ui(".row:open > .cell { width: 9 } .row:not(:open) > .cell { width: 3 }");
+    let cell = ui.context().node(rows[0]).unwrap().children[0];
+    assert_eq!(ui.layout(cell).unwrap().rect.width, 3.0);
+    ui.set(rows[0], "expanded", "true").unwrap();
+    work(&mut ui);
+    assert_eq!(ui.layout(cell).unwrap().rect.width, 9.0);
+    ui.set(rows[0], "expanded", "false").unwrap();
+    work(&mut ui);
+    assert_eq!(ui.layout(cell).unwrap().rect.width, 3.0);
+}
+
+/// `@scope (.list) to (.badge)`: a class that makes a node a limit
+/// restyles what is below it.
+#[test]
+fn a_scope_limit_that_comes_and_goes() {
+    let (mut ui, _, rows) = ui("@scope (.list) to (.stop) { text { color: #ff0000 } }");
+    let badge = ui.context().node(rows[1]).unwrap().children[2];
+    let inner = ui.context().node(badge).unwrap().children[0];
+    let label = ui.context().node(rows[1]).unwrap().children[1];
+    assert_eq!(ui.layout(inner).unwrap().style.text.color, 0xFFFF_0000);
+    ui.add_class(badge, "stop").unwrap();
+    work(&mut ui);
+    assert_ne!(ui.layout(inner).unwrap().style.text.color, 0xFFFF_0000, "below the limit");
+    assert_eq!(ui.layout(label).unwrap().style.text.color, 0xFFFF_0000, "beside it");
+    ui.remove_class(badge, "stop").unwrap();
+    work(&mut ui);
+    assert_eq!(ui.layout(inner).unwrap().style.text.color, 0xFFFF_0000);
+}

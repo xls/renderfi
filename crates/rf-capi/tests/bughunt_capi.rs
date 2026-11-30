@@ -1415,7 +1415,7 @@ fn native_widget_callbacks_with_bad_arguments() {
             </box>"#,
         );
         let ids = [by_id(ctx, "a"), by_id(ctx, "b"), by_id(ctx, "c")];
-        let start = std::time::Instant::now();
+        let start = renderfi::time::Instant::now();
         let mut frames = 0;
         let most: u32 = std::env::var("BH_NATIVE_FRAMES").ok().and_then(|s| s.parse().ok()).unwrap_or(3000);
         if let Some(v) = std::env::var("BH_FUZZ_SEED").ok().and_then(|s| u64::from_str_radix(s.trim_start_matches("0x"), 16).ok()) {
@@ -2389,7 +2389,7 @@ fn fuzz_run(seed_value: u64, iterations: u64, seconds: u64) -> BTreeMap<String, 
         let (a, b) = (fuzz_context(), fuzz_context());
         let (types, nodes) = (type_names(a), [live_nodes(a), live_nodes(b)].concat());
         with_fuzz(|f| (f.ctxs, f.types, f.nodes) = (vec![a, b], types, nodes));
-        let start = std::time::Instant::now();
+        let start = renderfi::time::Instant::now();
         let mut counts: BTreeMap<&'static str, [u64; 2]> = BTreeMap::new();
         for i in 0..iterations {
             if start.elapsed().as_secs() >= seconds {
@@ -2458,7 +2458,7 @@ fn watchdog(seconds: u64) -> std::sync::Arc<std::sync::atomic::AtomicBool> {
     let done = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     let flag = done.clone();
     std::thread::spawn(move || {
-        let start = std::time::Instant::now();
+        let start = renderfi::time::Instant::now();
         while start.elapsed().as_secs() < seconds {
             std::thread::sleep(std::time::Duration::from_millis(200));
             if flag.load(std::sync::atomic::Ordering::Relaxed) {

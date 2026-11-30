@@ -7,7 +7,7 @@
 use renderfi::{Clip, Font, Ui};
 use rf_math::edit::{Command, Structure};
 use rf_math::{Item, Metrics};
-use std::time::Instant;
+use renderfi::time::Instant;
 
 // region: register
 /// A UI that can show formulas. `register` adds the `math` type and the

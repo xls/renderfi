@@ -1,0 +1,4 @@
+disallowed-methods = [
+    { path = "std::time::Instant::now", reason = "it panics in a browser (wasm32): use rf_util::time::Instant or renderfi::time::Instant" },
+    { path = "std::time::SystemTime::now", reason = "it panics in a browser (wasm32): use rf_util::time::unix_time or renderfi::time::unix_time" },
+]

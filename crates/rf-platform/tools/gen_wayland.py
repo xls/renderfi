@@ -12,7 +12,7 @@ WP = "/usr/share/wayland-protocols/"
 # (file, interfaces we use). Core interfaces come from libwayland-client's own
 # exported tables (dlsym), so only opcodes are emitted for them.
 CORE = (WL, ["wl_display", "wl_registry", "wl_callback", "wl_compositor", "wl_shm_pool", "wl_shm",
-             "wl_buffer", "wl_surface", "wl_seat", "wl_pointer", "wl_keyboard", "wl_output",
+             "wl_buffer", "wl_surface", "wl_seat", "wl_pointer", "wl_keyboard", "wl_touch", "wl_output",
              "wl_data_offer", "wl_data_source", "wl_data_device", "wl_data_device_manager"])
 EXT = [
     (WP + "stable/xdg-shell/xdg-shell.xml", ["xdg_wm_base", "xdg_positioner", "xdg_surface", "xdg_toplevel",

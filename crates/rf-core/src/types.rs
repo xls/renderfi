@@ -455,8 +455,37 @@ pub fn coerce_prop(name: Atom, v: &Value, kind: &Kind, interner: &mut Interner) 
         // `background-gradient-to: none` turns the gradient off
         // (`transparent` is a gradient to transparent)
         (crate::builtin::atoms::BACKGROUND_GRADIENT_TO, Value::String(s)) if s.trim().eq_ignore_ascii_case("none") => Ok(Value::Atom(crate::builtin::atoms::NONE)),
+        // `quotes`: auto, none, match-parent or pairs of strings
+        (crate::builtin::atoms::QUOTES, Value::String(s)) if !quotes_value(s) => Err(Error::mismatch("auto, none or pairs of strings", "string")),
         _ => coerce(v, kind, interner),
     }
+}
+
+/// A value of `quotes`: `auto`, `none`, `match-parent`, or an even number
+/// of quoted strings.
+fn quotes_value(s: &str) -> bool {
+    let s = s.trim();
+    if ["auto", "none", "match-parent", "inherit", "initial", "unset", "revert", "revert-layer"].iter().any(|k| s.eq_ignore_ascii_case(k)) || s.contains("var(") {
+        return true;
+    }
+    let (mut count, mut rest) = (0usize, s);
+    while let Some(q) = rest.chars().next().filter(|c| *c == '"' || *c == '\'') {
+        // the end of this string (a backslash escapes the next char)
+        let mut end = None;
+        let mut chars = rest[1..].char_indices();
+        while let Some((i, c)) = chars.next() {
+            if c == '\\' {
+                chars.next();
+            } else if c == q {
+                end = Some(1 + i + 1);
+                break;
+            }
+        }
+        let Some(end) = end else { return false };
+        count += 1;
+        rest = rest[end..].trim_start();
+    }
+    rest.is_empty() && count > 0 && count % 2 == 0
 }
 
 /// `auto`, `1.5`, `16 / 9` or `auto 16 / 9` as width / height; 0 for `auto`.

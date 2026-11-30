@@ -9,7 +9,7 @@
 //! and a large window. Nothing is shown.
 
 use rf_widgets::skin::Scheme;
-use std::time::Instant;
+use renderfi::time::Instant;
 
 fn median(v: &mut [f64]) -> f64 {
     v.sort_by(f64::total_cmp);

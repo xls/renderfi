@@ -12,7 +12,8 @@ use renderfi_c::generated::*;
 use renderfi_c::*;
 use std::ffi::{c_char, c_void};
 use std::sync::Mutex;
-use std::time::{Duration, Instant};
+use std::time::Duration;
+use renderfi::time::Instant;
 
 fn context() -> RfContext {
     let ci = RfContextCreateInfo { sType: RF_STRUCTURE_TYPE_CONTEXT_CREATE_INFO, pNext: std::ptr::null(), apiVersion: RF_HEADER_VERSION, workerThreads: 1, loadDefaultFonts: 1 };

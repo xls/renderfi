@@ -86,7 +86,7 @@ pub fn report(ui: &mut Ui) -> Vec<String> {
 
 /// Update until the page and its files are there (at most 10 seconds).
 pub fn settle(ui: &mut Ui, size: (f32, f32)) {
-    let started = std::time::Instant::now();
+    let started = renderfi::time::Instant::now();
     loop {
         ui.update(size.0, size.1);
         if ui.assets_pending() == 0 || started.elapsed().as_secs() >= 10 {

@@ -272,7 +272,7 @@ fn an_animation_that_comes_into_view_shows_the_value_of_now() {
 #[test]
 #[ignore]
 fn frame_costs() {
-    use std::time::Instant;
+    use rf_util::time::Instant;
     let median = |mut v: Vec<f64>| {
         v.sort_by(f64::total_cmp);
         v[v.len() / 2]

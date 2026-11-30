@@ -9,7 +9,7 @@ use rf_markup::{Combinator, MAX_DEPTH, ParseLimits, ParseOptions, Selector, pars
 fn parse_document_with(src: &str, limits: &ParseLimits) -> Result<rf_markup::Document, Vec<rf_markup::Diagnostic>> {
     rf_markup::parse_document_limited(src, ParseOptions::default(), limits)
 }
-use std::time::Instant;
+use rf_util::time::Instant;
 
 fn nested(n: usize) -> String {
     format!("{}{}", "<box>".repeat(n), "</box>".repeat(n))

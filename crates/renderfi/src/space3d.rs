@@ -164,7 +164,7 @@ impl FrameState {
         if !(t.is_3d() || t.preserve_3d || ((shared || t.backface_hidden) && moved) || (shared && t.backface_hidden)) {
             return Some(placement_2d(l, off));
         }
-        let own = t.matrix3d([l.rect.x - off.0, l.rect.y - off.1, l.rect.width, l.rect.height]);
+        let own = t.matrix3d(transform_box(l, t, off));
         let matrix = perspective.map_or(own, |p| m3::mul(&p, &own));
         Some(Placement::Space { matrix, flatten: !shared, backface_hidden: t.backface_hidden })
     }
@@ -317,10 +317,18 @@ fn posed(p: &crate::motion::Pose, l: &NodeLayout, off: (f32, f32), base: Option<
     }
 }
 
+/// The box the transform of a node is around (`transform-box`): its
+/// border box, or its content box, moved by `off`.
+#[inline]
+pub(crate) fn transform_box(l: &NodeLayout, t: &rf_core::style::NodeTransform, off: (f32, f32)) -> [f32; 4] {
+    let r = if t.content_box { l.content } else { l.rect };
+    [r.x - off.0, r.y - off.1, r.width, r.height]
+}
+
 /// The 2D placement of a node with a transform.
 #[inline]
 fn placement_2d(l: &NodeLayout, off: (f32, f32)) -> Placement {
     let t = l.style.paint.transform.as_deref().expect("the caller saw a transform");
-    let m = t.matrix([l.rect.x - off.0, l.rect.y - off.1, l.rect.width, l.rect.height]);
+    let m = t.matrix(transform_box(l, t, off));
     if m[..4] == [1.0, 0.0, 0.0, 1.0] { Placement::Offset((off.0 - m[4], off.1 - m[5])) } else { Placement::Matrix(m) }
 }

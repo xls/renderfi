@@ -588,7 +588,7 @@ fn oversized_headers_are_refused_before_allocating() {
     let mut j = data("g444.jpg");
     let sof = j.windows(2).position(|w| w == [0xFF, 0xC0]).unwrap();
     j[sof + 5..sof + 9].copy_from_slice(&[0xFF, 0xFF, 0xFF, 0xFF]);
-    let t = std::time::Instant::now();
+    let t = rf_util::time::Instant::now();
     let _ = rf_image::decode(&j);
     assert!(t.elapsed().as_secs() < 5);
 }
