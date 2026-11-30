@@ -3,12 +3,12 @@
 //! without fatmap (the web) do not have this file: there such glyphs are
 //! not drawn, and only picture glyphs (`CBDT`, `sbix`) show in colour.
 
-use super::pixel_bounds;
+use super::{layer_box, pixel_bounds};
 use crate::fatmap::{KeptPaints, Path2D, PathSink, Surface, build_path, draw_path};
 use crate::glyph::{GlyphMask, NO_BOUNDS, grow};
 use crate::{FillRule, IDENTITY, Paint, Transform, invert, map_point, mul, svg};
 use fatmap_sys as fm;
-use rf_text::{Brush, ColorPainter, ColorStop, CompositeMode, Extend, Font, GlyphId, OutlineSink};
+use rf_text::{Brush, ColorPainter, ColorStop, CompositeMode, Extend, Font, GlyphId};
 
 /// The pixels of a surface as a mask whose top left pixel is at `origin`.
 fn mask_of(surface: &Surface, origin: [i32; 2]) -> GlyphMask {
@@ -20,64 +20,6 @@ fn mask_of(surface: &Surface, origin: [i32; 2]) -> GlyphMask {
 
 // ---------------------------------------------------------------------------
 // layers (COLR)
-
-/// Tracks the bounds of an outline (control points included).
-struct BoundsSink<'a> {
-    bounds: &'a mut [f32; 4],
-    t: Transform,
-}
-
-impl BoundsSink<'_> {
-    fn add(&mut self, x: f32, y: f32) {
-        let (x, y) = map_point(&self.t, x, y);
-        grow(self.bounds, x, y);
-    }
-}
-
-impl OutlineSink for BoundsSink<'_> {
-    fn move_to(&mut self, x: f32, y: f32) {
-        self.add(x, y)
-    }
-    fn line_to(&mut self, x: f32, y: f32) {
-        self.add(x, y)
-    }
-    fn quad_to(&mut self, cx: f32, cy: f32, x: f32, y: f32) {
-        self.add(cx, cy);
-        self.add(x, y)
-    }
-    fn cubic_to(&mut self, c1x: f32, c1y: f32, c2x: f32, c2y: f32, x: f32, y: f32) {
-        self.add(c1x, c1y);
-        self.add(c2x, c2y);
-        self.add(x, y)
-    }
-    fn close(&mut self) {}
-}
-
-/// Finds the bounds of a layered glyph: every outline it clips to.
-struct BoundsPainter<'a> {
-    font: &'a Font,
-    transforms: Vec<Transform>,
-    bounds: [f32; 4],
-}
-
-impl ColorPainter for BoundsPainter<'_> {
-    fn push_transform(&mut self, t: [f32; 6]) {
-        let top = *self.transforms.last().unwrap_or(&IDENTITY);
-        self.transforms.push(mul(&top, &t));
-    }
-    fn pop_transform(&mut self) {
-        self.transforms.pop();
-    }
-    fn push_clip_glyph(&mut self, glyph: GlyphId) {
-        let t = *self.transforms.last().unwrap_or(&IDENTITY);
-        self.font.outline(glyph, &mut BoundsSink { bounds: &mut self.bounds, t });
-    }
-    fn push_clip_box(&mut self, _: [f32; 4]) {}
-    fn pop_clip(&mut self) {}
-    fn fill(&mut self, _: &Brush) {}
-    fn push_layer(&mut self, _: CompositeMode) {}
-    fn pop_layer(&mut self) {}
-}
 
 enum Clip {
     Glyph(Path2D),
@@ -323,20 +265,13 @@ impl ColorPainter for LayerPainter<'_> {
 }
 
 pub(super) fn layers(font: &Font, glyph: GlyphId, ppem: f32, color: u32, max_size: u32) -> Option<GlyphMask> {
-    let k = ppem / font.metrics().units_per_em.max(1) as f32;
-    // bounds in font units (y up): the font's clip box, else the outlines
-    let bounds = font.color_clip_box(glyph).or_else(|| {
-        let mut p = BoundsPainter { font, transforms: Vec::new(), bounds: NO_BOUNDS };
-        font.paint_color_glyph(glyph, color, &mut p);
-        Some(p.bounds)
-    })?;
-    let b = pixel_bounds([bounds[0] * k, -bounds[3] * k, bounds[2] * k, -bounds[1] * k], max_size)?;
+    let (place, b) = layer_box(font, glyph, ppem, color, max_size)?;
     let size = ((b[2] - b[0]) as u32, (b[3] - b[1]) as u32);
     let mut painter = LayerPainter {
         font,
         size,
         layers: Vec::new(),
-        transforms: vec![[k, 0.0, 0.0, -k, -b[0] as f32, -b[1] as f32]],
+        transforms: vec![place],
         clips: Vec::new(),
         paints: KeptPaints::new(),
         done: Vec::new(),
