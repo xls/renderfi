@@ -11,7 +11,7 @@
     {"kind": "group", "path": "ui.locale", "handle": null, "doc": "Languages, the locale and formatting of numbers and times (like `Intl`)."},
     {"kind": "group", "path": "ui.editing", "handle": null, "doc": "Editable content: commands, the selection and beforeinput (like `execCommand` and `Selection`)."},
     {"kind": "group", "path": "ui.motion", "handle": null, "doc": "Motion values, transitions and view transitions (like the Web Animations API)."},
-    {"kind": "group", "path": "ui.observers", "handle": null, "doc": "Resize, intersection and mutation observers."},
+    {"kind": "group", "path": "ui.observers", "handle": null, "doc": "Resize and intersection observers."},
     {"kind": "group", "path": "ui.router", "handle": null, "doc": "The router: the URL and the route of the app (like `location` and `history`)."},
     {"kind": "group", "path": "ui.net", "handle": null, "doc": "Requests, sockets and cancel groups (like `fetch`, `WebSocket` and `AbortController`)."},
     {"kind": "group", "path": "ui.storage", "handle": null, "doc": "The key/value store of the app (like `localStorage`)."},
@@ -177,7 +177,8 @@
       {"name": "RF_STRUCTURE_TYPE_MATH_EDIT_STATE", "value": 95, "doc": ""},
       {"name": "RF_STRUCTURE_TYPE_MEDIA_SIGNAL_INFO", "value": 96, "doc": ""},
       {"name": "RF_STRUCTURE_TYPE_TERMINAL_INFO", "value": 97, "doc": ""},
-      {"name": "RF_STRUCTURE_TYPE_TERMINAL_FIND_INFO", "value": 98, "doc": ""}
+      {"name": "RF_STRUCTURE_TYPE_TERMINAL_FIND_INFO", "value": 98, "doc": ""},
+      {"name": "RF_STRUCTURE_TYPE_MEASURE_TEXT_INFO", "value": 99, "doc": ""}
     ]},
     {"kind": "enum", "name": "RfInputType", "type": "int32_t", "doc": "Kind of an RfInputEvent.", "values": [
       {"name": "RF_INPUT_POINTER_MOVE", "value": 0, "doc": "x, y"},
@@ -653,7 +654,8 @@
       {"name": "width", "type": "float", "array": null, "len": null, "nullable": false, "doc": "Width of the widest line."},
       {"name": "height", "type": "float", "array": null, "len": null, "nullable": false, "doc": "Sum of the line heights."},
       {"name": "lineCount", "type": "uint32_t", "array": null, "len": null, "nullable": false, "doc": ""},
-      {"name": "textLength", "type": "size_t", "array": null, "len": null, "nullable": false, "doc": "Byte length of the text."}
+      {"name": "textLength", "type": "size_t", "array": null, "len": null, "nullable": false, "doc": "Byte length of the text."},
+      {"name": "baseline", "type": "float", "array": null, "len": null, "nullable": false, "doc": "The baseline of the first line, from the top of the text."}
     ]},
     {"kind": "struct", "name": "RfTextLine", "sType": "RF_STRUCTURE_TYPE_TEXT_LINE", "doc": "One line of a text layout. Positions are relative to the top left of the text.", "fields": [
       {"name": "sType", "type": "RfStructureType", "array": null, "len": null, "nullable": false, "doc": ""},
@@ -1754,6 +1756,31 @@
     {"kind": "function", "name": "rfSetPreferredColorScheme", "group": "ui.styles", "method": "setPreferredColorScheme", "also": null, "returns": "RfResult", "returnsNullable": false, "thread": "owner", "read": false, "empty": false, "async": null, "feature": null, "doc": "Choose the color scheme of '@media (prefers-color-scheme: ...)' rules: light or dark whatever the system says, or the system's again. The rules follow at once. In a window of rf-app, the system's dialogs and menus follow it too (Windows). (rfSetSkinScheme picks the side of a widget skin.)", "params": [
       {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
       {"name": "scheme", "type": "RfPreferredColorScheme", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""}
+    ]},
+    {"kind": "enum", "name": "RfWhiteSpace", "type": "int32_t", "doc": "The white-space of a text that rfMeasureText measures.", "values": [
+      {"name": "RF_WHITE_SPACE_INHERIT", "value": 0, "doc": "What the style says, else what the text inherits (normal)."},
+      {"name": "RF_WHITE_SPACE_NORMAL", "value": 1, "doc": "Lines wrap at the width."},
+      {"name": "RF_WHITE_SPACE_NOWRAP", "value": 2, "doc": "One line, whatever the width."},
+      {"name": "RF_WHITE_SPACE_PRE", "value": 3, "doc": "Lines break only at line breaks in the text."},
+      {"name": "RF_WHITE_SPACE_PRE_WRAP", "value": 4, "doc": ""},
+      {"name": "RF_WHITE_SPACE_PRE_LINE", "value": 5, "doc": ""},
+      {"name": "RF_WHITE_SPACE_BREAK_SPACES", "value": 6, "doc": "Like NORMAL, and spaces at the end of a line take room."}
+    ]},
+    {"kind": "struct", "name": "RfMeasureTextInfo", "sType": "RF_STRUCTURE_TYPE_MEASURE_TEXT_INFO", "doc": "What rfMeasureText measures.", "fields": [
+      {"name": "sType", "type": "RfStructureType", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "pNext", "type": "const void*", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "pText", "type": "const char*", "array": null, "len": "pTextLength", "nullable": false, "doc": "The text (UTF-8), as it is: spaces are not collapsed."},
+      {"name": "pTextLength", "type": "size_t", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "pStyle", "type": "const char*", "array": null, "len": "pStyleLength", "nullable": true, "doc": "A CSS font shorthand ('bold 16px Inter, sans-serif') or CSS declarations ('font-size: 20px; letter-spacing: 1px; text-transform: uppercase'). NULL or empty: the style the text inherits. var() is not read here."},
+      {"name": "pStyleLength", "type": "size_t", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "maxWidth", "type": "float", "array": null, "len": null, "nullable": false, "doc": "Wrap the lines at this width. 0: one line per line break in the text."},
+      {"name": "whiteSpace", "type": "RfWhiteSpace", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "parent", "type": "RfNode", "array": null, "len": null, "nullable": false, "doc": "The node the text inherits its font, size and line height from. 0: the root."}
+    ]},
+    {"kind": "function", "name": "rfMeasureText", "group": "ui.styles", "method": "measureText", "also": null, "returns": "RfResult", "returnsNullable": false, "thread": "owner", "read": true, "empty": false, "async": null, "feature": null, "doc": "Measure a text without a layout pass, like measureText of a canvas or a hidden span on the web (fitted titles, labels drawn on a canvas). The numbers are the size a span with pInfo->pStyle gets alone in a box below pInfo->parent: the same fonts, fallbacks, family lists, letter-spacing, wrapping and rounding as layout (widths in 1/64 px; heights in 1/64 px on a page of the HTML preset, else whole pixels). The same style and text again cost a lookup. The same as Ui::measure_text in Rust. Before the first rfUpdate the text inherits the defaults. RF_ERROR_UNKNOWN_PROPERTY for an unknown property and RF_ERROR_TYPE_MISMATCH for a value that cannot be read (rfGetLastError says which), RF_ERROR_INVALID_HANDLE for a parent that is not a node.", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "pInfo", "type": "const RfMeasureTextInfo*", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "pMetrics", "type": "RfTextMetrics*", "dir": "out", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": "width: the widest line; height: all lines; lineCount; textLength: the byte length of the text; baseline: of the first line."}
     ]},
     {"kind": "function", "name": "rfMatchMedia", "group": "ui.styles", "method": "matchMedia", "also": null, "returns": "RfResult", "returnsNullable": false, "thread": "owner", "read": true, "empty": false, "async": null, "feature": null, "doc": "Test a media query now, like window.matchMedia(query).matches on the web. The query is what follows @media: '(width < 600px) and (pointer: coarse)', with the features of @media. It is tested against the viewport of the last rfUpdate and the settings of now (the color scheme, the contrast, the pointer, the scale). To follow changes, use rfSetMediaSignal. RF_ERROR_PARSE for a query that does not parse; rfGetLastError says where and names the features there are.", "params": [
       {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},

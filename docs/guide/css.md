@@ -1959,6 +1959,37 @@ pub fn fonts_and_emoji() {
 
 Not supported yet: right-to-left layout and Arabic joining (the letters show, unjoined, left to right), the positioning of marks that a font does with `GPOS` (a decomposed "e" + accent can sit beside its letter). On Windows and macOS only the font folders are scanned.
 
+#### Measuring text in code
+
+A web app measures text with `canvas.measureText` or a hidden span: a title that fits its box, a label drawn on a canvas, a column as wide as its longest cell. In renderfi `ui.measure_text` does it without a layout pass. It takes a `MeasureTextInfo`:
+
+- `text`: the text, as it is (spaces are not collapsed).
+- `style`: a CSS `font` shorthand (`"600 32px sans-serif"`) or declarations (`"font-size: 20px; letter-spacing: 1px; text-transform: uppercase"`). `var()` is not read here.
+- `max_width`: wrap the lines at this width (`None`: one line per line break).
+- `white_space`: `WhiteSpace::Nowrap` and the others; `Inherit` takes what the style says.
+- `parent`: the node the text inherits its font, size and line height from (`None`: the root).
+
+It gives a `TextMeasure`: `width` (the widest line), `height` (all lines), `line_count` and `baseline` (of the first line, from the top). The numbers are the size a span with that style gets alone in a box below `parent`: the same fonts, fallbacks, family lists, `letter-spacing` and wrapping as layout, and the same units (widths in 1/64 px, as browsers do; heights in 1/64 px on a page of the HTML preset, else whole pixels). The style of one style text is kept, and the layout comes from the text cache that layout uses, so the same text again costs a lookup.
+
+```rust
+// from: crates/renderfi/examples/guide_port.rs#measure-text
+/// A title that fits its box, as a React app does with a hidden span or
+/// `canvas.measureText`: measure the text at one size, then pick the size
+/// that fits. No layout pass runs; the numbers are the ones layout gives a
+/// span with that style, and the same text again costs a lookup.
+pub fn fitted_title(ui: &Ui, title: &str, room: f32) -> f32 {
+    let at_32 = ui.measure_text(&MeasureTextInfo { text: title, style: "600 32px sans-serif", ..Default::default() }).unwrap();
+    let size = (32.0 * room / at_32.width).clamp(12.0, 32.0).floor();
+    // the size chosen fits: one line, no wider than the room
+    let style = format!("font: 600 {size}px sans-serif");
+    let m = ui.measure_text(&MeasureTextInfo { text: title, style: &style, max_width: Some(room), white_space: WhiteSpace::Nowrap, ..Default::default() }).unwrap();
+    assert!(m.width <= room && m.line_count == 1);
+    size
+}
+```
+
+In C it is `rfMeasureText(ctx, &info, &metrics)` with an `RfMeasureTextInfo` and an `RfTextMetrics`; the bindings have `ui.styles.measureText(...)` (Python: `ui.styles.measure_text(...)`).
+
 ### Right to left
 
 Arabic and Hebrew are written from right to left. Text with such letters is put in the right order by itself (the Unicode bidirectional algorithm, UAX #9): an Arabic word inside an English sentence, or a number inside Hebrew, needs no CSS. Arabic letters join, and marks sit on their letters. Text without such letters is not touched and costs nothing.

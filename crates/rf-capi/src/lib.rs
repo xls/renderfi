@@ -2397,6 +2397,49 @@ pub unsafe extern "C" fn rfSetPreferredColorScheme(context: RfContext, scheme: R
 }
 
 #[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfMeasureText(context: RfContext, pInfo: *const RfMeasureTextInfo, pMetrics: *mut RfTextMetrics) -> RfResult {
+    guard(|| {
+        let (_, ui) = match unsafe { owner_ui(context) } {
+            Ok(v) => v,
+            Err(r) => return r,
+        };
+        let Some(info) = (unsafe { pInfo.as_ref() }) else { return null_arg("pInfo") };
+        if info.sType != RF_STRUCTURE_TYPE_MEASURE_TEXT_INFO {
+            return fail(RF_ERROR_INVALID_ARGUMENT, "rfMeasureText: RfMeasureTextInfo.sType must be RF_STRUCTURE_TYPE_MEASURE_TEXT_INFO");
+        }
+        if pMetrics.is_null() {
+            return null_arg("pMetrics");
+        }
+        let Some(text) = (unsafe { str_arg(info.pText, info.pTextLength) }) else { return bad_text("RfMeasureTextInfo.pText") };
+        let style = match info.pStyle.is_null() {
+            true => "",
+            false => match unsafe { str_arg(info.pStyle, info.pStyleLength) } {
+                Some(s) => s,
+                None => return bad_text("RfMeasureTextInfo.pStyle"),
+            },
+        };
+        let white_space = match info.whiteSpace {
+            RF_WHITE_SPACE_INHERIT => renderfi::WhiteSpace::Inherit,
+            RF_WHITE_SPACE_NORMAL => renderfi::WhiteSpace::Normal,
+            RF_WHITE_SPACE_NOWRAP => renderfi::WhiteSpace::Nowrap,
+            RF_WHITE_SPACE_PRE => renderfi::WhiteSpace::Pre,
+            RF_WHITE_SPACE_PRE_WRAP => renderfi::WhiteSpace::PreWrap,
+            RF_WHITE_SPACE_PRE_LINE => renderfi::WhiteSpace::PreLine,
+            RF_WHITE_SPACE_BREAK_SPACES => renderfi::WhiteSpace::BreakSpaces,
+            other => return fail(RF_ERROR_INVALID_ARGUMENT, format!("rfMeasureText: whiteSpace {other} is not an RfWhiteSpace (0 to 6)")),
+        };
+        let measure = renderfi::MeasureTextInfo { text, style, max_width: (info.maxWidth > 0.0).then_some(info.maxWidth), white_space, parent: (info.parent != 0).then_some(NodeId(info.parent)) };
+        match ui.measure_text(&measure) {
+            Ok(m) => {
+                unsafe { *pMetrics = RfTextMetrics { sType: RF_STRUCTURE_TYPE_TEXT_METRICS, pNext: std::ptr::null(), width: m.width, height: m.height, lineCount: m.line_count, textLength: text.len(), baseline: m.baseline } };
+                RF_SUCCESS
+            }
+            Err(e) => fail(error_code(&e), format!("rfMeasureText: {e}")),
+        }
+    })
+}
+
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfMatchMedia(context: RfContext, query: *const c_char, queryLength: usize, pMatches: *mut RfBool32) -> RfResult {
     guard(|| {
         let (_, ui) = match unsafe { owner_ui(context) } {

@@ -632,3 +632,81 @@ fn a_password_shows_in_no_tool() {
     let log: Vec<String> = ui.signal_log(0).map(|w| format!("{:?} {:?}", w.old, w.new)).collect();
     assert!(!log.is_empty() && !log.iter().any(|l| secret(l)), "{log:?}");
 }
+
+/// A boolean on an attribute is what React renders: on `aria-*` and
+/// `data-*` the text "true" or "false" (`aria-selected={true}` gives
+/// `aria-selected="true"`), so `[aria-selected="true"]` matches; HTML's
+/// boolean attributes are there when true and gone when false
+/// (`[disabled]` matches only a disabled button). Written and bound values
+/// match alike, and a bound value that changes styles the node again.
+#[test]
+fn a_bound_boolean_matches_attribute_selectors_as_on_the_web() {
+    let mut ui = Ui::with_threads(1);
+    ui.set_data("on", true);
+    let root = ui
+        .load_markup(
+            r#"<link rel="preset" href="html">
+<style>
+  .t { display: block; width: 10px; height: 10px }
+  .t[aria-selected="true"] { width: 21px }
+  .t[aria-selected="false"] { width: 22px }
+  .t[data-active="true"] { width: 31px }
+  .t[data-active="false"] { width: 32px }
+  .t[data-open=""] { width: 41px }
+  .t[disabled] { width: 51px }
+  .t[open] { width: 71px }
+  .t[required] { width: 81px }
+  .t[readonly] { width: 91px }
+  .t[hidden] { display: block; width: 111px }
+</style>
+<body>
+  <div id="as" class="t" aria-selected="true"></div>
+  <div id="asf" class="t" aria-selected="false"></div>
+  <div id="ab" class="t" aria-selected={on}></div>
+  <div id="ds" class="t" data-active="true"></div>
+  <div id="db" class="t" data-active={on}></div>
+  <div id="flag" class="t" data-open></div>
+  <button id="bs" class="t" disabled>b</button>
+  <button id="bb" class="t" disabled={on}>b</button>
+  <details id="os" class="t" open><summary>s</summary>x</details>
+  <details id="ob" class="t" open={on}><summary>s</summary>x</details>
+  <input id="rs" class="t" required>
+  <input id="rb" class="t" required={on}>
+  <input id="ros" class="t" readonly>
+  <input id="rob" class="t" readonly={on}>
+  <button id="bn" class="t">b</button>
+  <details id="on" class="t"><summary>s</summary>x</details>
+  <input id="rn" class="t">
+  <div id="hs" class="t" hidden></div>
+  <div id="hb" class="t" hidden={on}></div>
+</body>"#,
+        )
+        .unwrap_or_else(|e| panic!("{e:#?}"));
+    ui.set_root(root).unwrap();
+    ui.update(600.0, 900.0);
+    let w = |ui: &Ui, name: &str| ui.layout(id(ui, name)).unwrap().rect.width;
+    let on = [("as", 21.0), ("asf", 22.0), ("ab", 21.0), ("ds", 31.0), ("db", 31.0), ("flag", 41.0), ("bs", 51.0), ("bb", 51.0), ("os", 71.0), ("ob", 71.0), ("rs", 81.0), ("rb", 81.0), ("ros", 91.0), ("rob", 91.0), ("hs", 111.0), ("hb", 111.0)];
+    for (name, want) in on {
+        assert_eq!(w(&ui, name), want, "#{name} when true");
+    }
+    assert_eq!(ui.context().get_set(id(&ui, "ab"), ui.context().lookup_atom("aria-selected").unwrap()), Some(&Value::from("true")));
+    // false: "false" on aria-* and data-*, gone on the boolean attributes
+    ui.set_data("on", false);
+    ui.update(600.0, 900.0);
+    for (name, want) in [("ab", 22.0), ("db", 32.0)] {
+        assert_eq!(w(&ui, name), want, "#{name} when false");
+    }
+    // (as wide as the element with nothing written: a button and a field
+    // have padding and a border on top of the 10 px)
+    for (name, like) in [("bb", "bn"), ("ob", "on"), ("rb", "rn"), ("rob", "rn")] {
+        assert_eq!(w(&ui, name), w(&ui, like), "#{name} when false");
+    }
+    assert!(ui.layout(id(&ui, "hb")).is_none_or(|l| l.rect.width != 111.0), "#hb when false");
+    assert_eq!(ui.context().get_set(id(&ui, "db"), ui.context().lookup_atom("data-active").unwrap()), Some(&Value::from("false")));
+    // and back
+    ui.set_data("on", true);
+    ui.update(600.0, 900.0);
+    for (name, want) in [("ab", 21.0), ("db", 31.0), ("bb", 51.0), ("ob", 71.0), ("rb", 81.0), ("rob", 91.0), ("hb", 111.0)] {
+        assert_eq!(w(&ui, name), want, "#{name} when true again");
+    }
+}

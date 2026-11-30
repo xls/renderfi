@@ -433,3 +433,40 @@ fn finish_transitions_shows_a_new_value_at_once() {
         rfDestroyContext(ctx);
     }
 }
+
+// ---- rfMeasureText: a text measured without a layout pass --------------------
+
+/// rfMeasureText gives the size a span with the style gets, from a font
+/// shorthand or declarations, and the error of a bad style.
+#[test]
+fn measure_text_gives_the_size_of_a_span_with_the_style() {
+    unsafe {
+        let ctx = context();
+        load(ctx, r#"<box style="font-size: 18px; flex-direction: column; align-items: flex-start"><span id="t" style="font: bold 22px/1.5 sans; letter-spacing: 1px">Fitted title</span></box>"#);
+        let (id, idn) = s("t");
+        let mut t: RfNode = 0;
+        assert_eq!(rfGetNodeById(ctx, id, idn, &mut t), RF_SUCCESS);
+        let (_, _, w, h) = layout_of(ctx, t);
+        let measure = |style: &str, white_space: RfWhiteSpace, max_width: f32| {
+            let (text, tn) = s("Fitted title");
+            let (style, sn) = s(style);
+            let info = RfMeasureTextInfo { sType: RF_STRUCTURE_TYPE_MEASURE_TEXT_INFO, pNext: std::ptr::null(), pText: text, pTextLength: tn, pStyle: style, pStyleLength: sn, maxWidth: max_width, whiteSpace: white_space, parent: 0 };
+            let mut m: RfTextMetrics = std::mem::zeroed();
+            (rfMeasureText(ctx, &info, &mut m), m)
+        };
+        let (r, m) = measure("font: bold 22px/1.5 sans; letter-spacing: 1px", RF_WHITE_SPACE_INHERIT, 0.0);
+        assert_eq!(r, RF_SUCCESS);
+        assert_eq!((m.sType, m.width, m.height, m.lineCount, m.textLength), (RF_STRUCTURE_TYPE_TEXT_METRICS, w, h, 1, 12));
+        assert!(m.baseline > 0.0 && m.baseline < m.height);
+        assert_eq!(measure("bold 22px/1.5 sans", RF_WHITE_SPACE_INHERIT, 0.0).1.height, h, "a font shorthand alone");
+        // wrapped at a width, and kept on one line by white-space
+        let (_, narrow) = measure("font: bold 22px/1.5 sans", RF_WHITE_SPACE_INHERIT, 80.0);
+        assert_eq!((narrow.lineCount, narrow.height), (2, 66.0));
+        let (_, one) = measure("font: bold 22px/1.5 sans", RF_WHITE_SPACE_NOWRAP, 80.0);
+        assert_eq!(one.lineCount, 1);
+        assert_eq!(measure("font-sise: 2px", RF_WHITE_SPACE_INHERIT, 0.0).0, RF_ERROR_UNKNOWN_PROPERTY);
+        assert_eq!(measure("bold 22px sans; color: red", RF_WHITE_SPACE_INHERIT, 0.0).0, RF_ERROR_INVALID_ARGUMENT, "no name: value");
+        assert_eq!(measure("", 42, 0.0).0, RF_ERROR_INVALID_ARGUMENT);
+        rfDestroyContext(ctx);
+    }
+}
