@@ -2039,6 +2039,9 @@ struct Pieces<'a> {
     /// A line break is due before the next text or box: a span with
     /// `display: block` ended (its text style and node, for the break).
     brk: Option<(TextStyle, NodeId)>,
+    /// The text is a flex row whose runs of words are items (`items_gap`):
+    /// each run is a line of its own, so a space at its start collapses.
+    items: bool,
 }
 
 /// What [`pieces`] reads of the style of a node in a text.
@@ -3098,7 +3101,8 @@ fn pieces<'a>(
     let flowing = |c: NodeId| flows(ctx, c, types, styles(c).map_or((false, false), |s| (s.inline, s.atomic)));
     let rich = children.iter().any(|&c| flowing(c));
     let boxes = !children.is_empty() && !is_kind(ctx, node, types.input);
-    let mut out = Pieces { list: Vec::new(), placeholder: false, inlines: Vec::new(), gaps: Vec::new(), boxed: Vec::new(), brk: None };
+    let items = styles(node).is_some_and(|s| s.items_gap.is_some());
+    let mut out = Pieces { list: Vec::new(), placeholder: false, inlines: Vec::new(), gaps: Vec::new(), boxed: Vec::new(), brk: None, items };
     if !rich {
         let own = styles(node).map_or(TextStyle::ROOT, |s| s.text);
         let (mut text, mut placeholder) = shown_text(ctx, node, language, types.input);
@@ -3118,6 +3122,19 @@ fn pieces<'a>(
             placeholder = false;
         }
         out.placeholder = placeholder;
+        // on a web page a text that is its own paragraph (a flex item of
+        // words, say) starts a line: a collapsible space at its start goes
+        if types.anonymous.is_some()
+            && !placeholder
+            && text.starts_with(' ')
+            && own.bits & (TextStyle::PRE_SPACES | TextStyle::BREAK_SPACES) == 0
+            && !is_kind(ctx, node, types.input)
+        {
+            text = match text {
+                Cow::Borrowed(t) => Cow::Borrowed(t.trim_start_matches(' ')),
+                Cow::Owned(t) => Cow::Owned(t.trim_start_matches(' ').to_string()),
+            };
+        }
         // (text fields show what was typed)
         if own.bits & TextStyle::TRANSFORM != 0 && !is_kind(ctx, node, types.input) {
             text = transform_text(text, own.bits & TextStyle::TRANSFORM);
@@ -3185,12 +3202,16 @@ fn add_pieces<'a>(
         // on a web page a space at the start of a piece collapses into the
         // space the text before ends with (CSS, white-space: normal): the
         // values of `<text>` and of spans change while the page runs
+        // (in a flex row each run of words between its boxes is an item
+        // of its own, a line: a space at its start goes)
+        let boxed_before = out.inlines.iter().any(|&(o, b)| o == *at && b != NodeId::NULL);
+        let before = out.list.iter().rev().find(|p| !p.text.is_empty());
         if types.anonymous.is_some()
             && text.starts_with(' ')
             && style.bits & (TextStyle::PRE_SPACES | TextStyle::BREAK_SPACES) == 0
-            && out.list.iter().rev().find(|p| !p.text.is_empty()).is_some_and(|p| p.text.ends_with(' ') && p.style.bits & (TextStyle::PRE_SPACES | TextStyle::BREAK_SPACES) == 0)
-            // (a box between them keeps both)
-            && !out.inlines.iter().any(|&(o, b)| o == *at && b != NodeId::NULL)
+            && ((out.items && (boxed_before || before.is_none()))
+                // (a box between them keeps both)
+                || (!boxed_before && before.is_some_and(|p| p.text.ends_with(' ') && p.style.bits & (TextStyle::PRE_SPACES | TextStyle::BREAK_SPACES) == 0)))
         {
             text = match text {
                 Cow::Borrowed(t) => Cow::Borrowed(&t[1..]),
