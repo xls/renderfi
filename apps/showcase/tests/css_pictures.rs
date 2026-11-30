@@ -3,8 +3,8 @@
 //! at: out/css-demos/<skin>-<demo>.png. Never compared, never committed.
 //! Run it by hand:
 //! `cargo test --release -p showcase --test css_pictures -- --ignored`.
-//! `RF_DEMOS=layout/subgrid,text/drop-cap` picks demos, `RF_SKINS=tokyo-dark`
-//! the skins (a skin's name, `-dark` or `-light`).
+//! Add `-- --ignored pictures_of_the_newer_css_demos layout/subgrid` to
+//! draw only the demos whose id holds that text.
 use rf_app::{App as _, Flow};
 use rf_platform as pf;
 use rf_widgets::skin::Scheme;
@@ -116,8 +116,9 @@ fn pictures_of_the_newer_css_demos() {
     };
     let out = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../out/css-demos");
     std::fs::create_dir_all(&out).unwrap();
-    let only: Vec<String> = std::env::var("RF_DEMOS").map(|v| v.split(',').map(str::to_string).collect()).unwrap_or_default();
-    let skins = std::env::var("RF_SKINS").unwrap_or_else(|_| "tokyo-dark".into());
+    // (the words after the test's name pick demos)
+    let only: Vec<String> = std::env::args().skip(1).filter(|a| a.contains('/')).collect();
+    let skins = "tokyo-dark,default-light";
     for skin in skins.split(',') {
         let (name, side) = skin.rsplit_once('-').unwrap_or((skin, "dark"));
         let scheme = if side == "light" { Scheme::Light } else { Scheme::Dark };
@@ -130,7 +131,7 @@ fn pictures_of_the_newer_css_demos() {
         let code = t.ui().find("code").unwrap();
         t.ui().set(code, "height", 80.0).unwrap();
         for &(id, steps) in CASES {
-            if !only.is_empty() && !only.iter().any(|o| o == id) {
+            if !only.is_empty() && !only.iter().any(|o| id.contains(o.as_str())) {
                 continue;
             }
             let Some(i) = showcase::demos::find(id) else {
@@ -147,8 +148,7 @@ fn pictures_of_the_newer_css_demos() {
             if !problems.is_empty() || !warnings.is_empty() {
                 eprintln!("{id}: {problems:?} {warnings:?}");
             }
-            let cpu = if std::env::var("RF_CPU").is_ok() { "-cpu" } else { "" };
-            let base = format!("{skin}{cpu}-{}", id.replace('/', "-"));
+            let base = format!("{skin}-{}", id.replace('/', "-"));
             for step in steps.iter() {
                 if let Some(name) = step.strip_prefix("shot:") {
                     save(&mut t, &mut gpu, &out.join(format!("{base}-{name}.png")));
@@ -169,14 +169,7 @@ fn save(t: &mut T, gpu: &mut rf_vulkan::VulkanRenderer, path: &std::path::Path) 
     let (w, h) = showcase::SIZE;
     let bg = 0xFF00_0000;
     let (list, fonts) = t.ui().prepare_frame(w, h);
-    // RF_CPU=1: the CPU renderer, to compare
-    let s = if std::env::var("RF_CPU").is_ok() {
-        let mut s = renderfi::Surface::new(w as u32, h as u32);
-        rf_render::FatmapRenderer::new(0).render(list, fonts, &mut s, 1.0, bg);
-        s
-    } else {
-        gpu.render_to_surface(list, fonts, w as u32, h as u32, 1.0, bg).expect("Vulkan renders")
-    };
+    let s = gpu.render_to_surface(list, fonts, w as u32, h as u32, 1.0, bg).expect("Vulkan renders");
     s.save(path).expect("save the picture");
     println!("{}", path.display());
 }
