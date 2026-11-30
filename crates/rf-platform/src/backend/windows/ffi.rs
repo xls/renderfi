@@ -662,6 +662,9 @@ unsafe extern "system" {
     /// Windows made from a touch or a pen (`MI_WP_SIGNATURE`).
     pub fn GetMessageExtraInfo() -> LPARAM;
     pub fn TrackMouseEvent(event: *mut TRACKMOUSEEVENT) -> BOOL;
+    /// The device of a pointer message's pointer (`PT_TOUCH`, `PT_PEN`, ...).
+    /// Windows 8 and later.
+    pub fn GetPointerType(pointer_id: u32, pointer_type: *mut u32) -> BOOL;
     pub fn GetKeyState(vk: i32) -> i16;
     pub fn GetFocus() -> HWND;
     pub fn GetCursorPos(point: *mut POINT) -> BOOL;

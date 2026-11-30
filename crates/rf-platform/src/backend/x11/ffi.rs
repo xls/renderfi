@@ -107,6 +107,14 @@ pub const XI_RAW_MOTION: c_int = 17;
 /// XInput2: every master pointer and keyboard (what the user sees as
 /// "the" pointer), each move once.
 pub const XI_ALL_MASTER_DEVICES: c_int = 1;
+/// XInput 2.2: the events of a finger on a touch screen.
+pub const XI_TOUCH_BEGIN: c_int = 18;
+pub const XI_TOUCH_UPDATE: c_int = 19;
+pub const XI_TOUCH_END: c_int = 20;
+/// `XITouchClass`: a device that has touches, and its `XIDirectTouch`
+/// mode (a touch screen; a touchpad is `XIDependentTouch`).
+pub const XI_TOUCH_CLASS: c_int = 8;
+pub const XI_DIRECT_TOUCH: c_int = 1;
 /// SHAPE extension: the input shape (where the window takes the pointer).
 pub const SHAPE_INPUT: c_int = 2;
 pub const SHAPE_SET: c_int = 0;
@@ -301,6 +309,84 @@ pub struct XIValuatorState {
     pub mask_len: c_int,
     pub mask: *mut c_uchar,
     pub values: *mut f64,
+}
+
+/// `XIButtonState`: the buttons that are down, one bit each.
+#[repr(C)]
+pub struct XIButtonState {
+    pub mask_len: c_int,
+    pub mask: *mut c_uchar,
+}
+
+/// `XIModifierState` (and `XIGroupState`, which has the same fields).
+#[repr(C)]
+pub struct XIModifierState {
+    pub base: c_int,
+    pub latched: c_int,
+    pub locked: c_int,
+    /// The modifiers in effect: the `state` bits of core events.
+    pub effective: c_int,
+}
+
+/// `XIDeviceEvent`: the data of the touch events (and of XInput2 key,
+/// button and motion events, which we do not select).
+#[repr(C)]
+pub struct XIDeviceEvent {
+    pub type_: c_int,
+    pub serial: c_ulong,
+    pub send_event: c_int,
+    pub display: *mut Display,
+    pub extension: c_int,
+    pub evtype: c_int,
+    pub time: c_ulong,
+    pub deviceid: c_int,
+    /// The physical device (the touch screen).
+    pub sourceid: c_int,
+    /// For touch events: the touch id.
+    pub detail: c_int,
+    pub root: XID,
+    /// The window the event is for (ours).
+    pub event: XID,
+    pub child: XID,
+    pub root_x: f64,
+    pub root_y: f64,
+    /// The position in the window, device pixels.
+    pub event_x: f64,
+    pub event_y: f64,
+    pub flags: c_int,
+    pub buttons: XIButtonState,
+    pub valuators: XIValuatorState,
+    pub mods: XIModifierState,
+    pub group: XIModifierState,
+}
+
+/// `XIAnyClassInfo`: the head of every class of a device.
+#[repr(C)]
+pub struct XIAnyClassInfo {
+    pub type_: c_int,
+    pub sourceid: c_int,
+}
+
+/// `XITouchClassInfo`: the class of a device with touches.
+#[repr(C)]
+pub struct XITouchClassInfo {
+    pub type_: c_int,
+    pub sourceid: c_int,
+    /// `XI_DIRECT_TOUCH` or `XIDependentTouch`.
+    pub mode: c_int,
+    pub num_touches: c_int,
+}
+
+/// `XIDeviceInfo`: one device of `XIQueryDevice`.
+#[repr(C)]
+pub struct XIDeviceInfo {
+    pub deviceid: c_int,
+    pub name: *mut c_char,
+    pub use_: c_int,
+    pub attachment: c_int,
+    pub enabled: c_int,
+    pub num_classes: c_int,
+    pub classes: *mut *mut XIAnyClassInfo,
 }
 
 /// `XIRawEvent`: the data of `XI_RAW_MOTION`.
@@ -539,10 +625,13 @@ dylib! {
 }
 
 dylib! {
-    /// libXi: XInput2, for raw pointer motion while the pointer is locked.
+    /// libXi: XInput2, for raw pointer motion while the pointer is locked
+    /// and for touch screens.
     pub struct Xi {
         fn XIQueryVersion(*mut Display, *mut c_int, *mut c_int) -> c_int;
         fn XISelectEvents(*mut Display, XID, *mut XIEventMask, c_int) -> c_int;
+        fn XIQueryDevice(*mut Display, c_int, *mut c_int) -> *mut XIDeviceInfo;
+        fn XIFreeDeviceInfo(*mut XIDeviceInfo);
     }
 }
 

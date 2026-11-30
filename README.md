@@ -9,7 +9,7 @@
   <img src="https://img.shields.io/badge/Rust-1.90%2B-b7410e?logo=rust&logoColor=white" alt="Rust 1.90 or newer">
   <img src="https://img.shields.io/badge/license-MIT-blue" alt="License: MIT">
   <img src="https://img.shields.io/badge/crates.io%20dependencies-0-success" alt="No dependencies from crates.io">
-  <img src="https://img.shields.io/badge/hello%20binary-4.5%20MB-success" alt="A hello app is a 4.5 MB binary">
+  <img src="https://img.shields.io/badge/hello%20binary-5.2%20MB-success" alt="A hello app is a 5.2 MB binary">
   <img src="https://img.shields.io/badge/docs-tested-success" alt="The docs are tested">
   <a href="https://www.renderfi.com/demos/"><img src="https://img.shields.io/badge/live%20demos-in%20the%20browser-7aa7ff" alt="Live demos in the browser (WebGPU)"></a>
   <br>
@@ -91,10 +91,22 @@ and the GPU backends are written in this repository.
 - The cascade with `@layer`, `@container`, `@supports`, `@media`,
   `@property`, nesting, `:has()`, `:is()`, `:where()` and custom
   properties ([css.md](docs/guide/css.md)).
-- Flexbox, Grid, `position: sticky`, columns, `contain` and
+- Flexbox, Grid with `subgrid`, `position: sticky`, columns, `contain` and
   `content-visibility` ([css.md](docs/guide/css.md#grid)).
-- Paint: gradients, shadows, filters, `backdrop-filter`, masks,
-  `mix-blend-mode`, 2D and 3D transforms ([css.md](docs/guide/css.md#effects)).
+- Anchor positioning: `anchor()`, `position-area`, `@position-try`
+  ([css.md](docs/guide/css.md#anchor-positioning)).
+- Writing modes and the logical properties
+  ([css.md](docs/guide/css.md#writing-modes)).
+- Paint: gradients, shadows, filters, `backdrop-filter`, 2D and 3D
+  transforms ([css.md](docs/guide/css.md#effects)); `clip-path` shapes
+  (`path()`, `shape()`, `polygon()`), masks, blend modes;
+  `border-image` ([css.md](docs/guide/css.md#borders-and-outlines)); SVG
+  painted by CSS ([css.md](docs/guide/css.md#svg-paint)).
+- Generated content: counters, `@counter-style`, `::marker`
+  ([css.md](docs/guide/css.md#counter-style)).
+- Newer value functions: `color-mix()`, relative colors, `light-dark()`,
+  `attr()` with types, `if()`, `sibling-index()`, `progress()`,
+  `contrast-color()` ([css.md](docs/guide/css.md#attr-sibling-index-and-if)).
 - An HTML preset: `div`, `p`, `h1`, `a`, `ul` and the other common
   elements, with the browser's defaults. Tables map to Grid. Floats and
   quirks mode are left out on purpose
@@ -118,14 +130,19 @@ and the GPU backends are written in this repository.
   minimap ([code-editor.md](docs/guide/code-editor.md)), rich text with
   `contenteditable` ([rich-text.md](docs/guide/rich-text.md)), a node graph
   whose nodes are real UI ([node-graph.md](docs/guide/node-graph.md)).
+- A terminal: `<terminal command="bash">` runs a program on a pseudo
+  terminal; without `command` it shows the bytes of your own transport
+  (SSH, a serial port) and sends the keys out as actions
+  ([terminal.md](docs/guide/terminal.md)). The examples `examples/terminal`
+  and `examples/ssh-client` show the second mode.
 - Your own widgets: markup components, composite widgets, or native
   widgets that measure and paint in your code
   ([native-widgets.md](docs/guide/native-widgets.md)).
 
 </details>
 
-- Skins: Harbor (like macOS), Slate (like Windows 11) and Mono, each with
-  a dark and a light side, and a platform skin that picks the skin of the
+- Skins: Harbor (like macOS), Slate (like Windows 11), Tokyo (the colors
+  of Tokyo Night) and Mono, each with a dark and a light side, and a platform skin that picks the skin of the
   running system ([skinning.md](docs/guide/skinning.md)).
 - Components with props, slots, scoped style and hot reload
   ([components.md](docs/guide/components.md)).
@@ -135,6 +152,9 @@ and the GPU backends are written in this repository.
 - Reactive state in signals: expressions in the markup, computed
   signals, two-way `bind`, lists. A write changes only the readers of that
   signal ([state.md](docs/guide/state.md)).
+- `matchMedia` in code, and media signals: `media.phone` stays true while
+  a query holds, and markup reads it
+  ([css.md](docs/guide/css.md#in-code-matchmedia-and-media-signals)).
 - Routes and history with `rf-router`
   ([navigation.md](docs/guide/navigation.md)).
 - Async work with cancel tokens and promises, like `AbortController`
@@ -145,13 +165,21 @@ and the GPU backends are written in this repository.
   ([data-store.md](docs/guide/data-store.md)).
 - Undo and redo, form validation ([app-kit.md](docs/guide/app-kit.md)).
 
-### Motion
+### Motion and input
 
 - Transitions, keyframes, `@starting-style`, exit motion of removed nodes
   and layout glides ([css.md](docs/guide/css.md#transitions)).
+- Scroll-driven animations (`scroll()`, `view()`, `animation-range`) and
+  motion paths (`offset-path`)
+  ([css.md](docs/guide/css.md#scroll-driven-animations),
+  [css.md](docs/guide/css.md#motion-path)).
 - View transitions ([css.md](docs/guide/css.md#view-transitions)).
 - Gestures, motion values, and drag and drop inside the app
   ([markup.md](docs/guide/markup.md#gestures)).
+- Touch and pens: a finger scrolls and flings, a tap clicks, a long press
+  opens the context menu, two fingers pinch. `touch-action` and the media
+  features `pointer`, `hover`, `any-pointer` and `any-hover` work as on the
+  web ([markup.md](docs/guide/markup.md#touch-and-pens)).
 - Scrolling with gliding wheels, touchpad flings, a rubber band and
   snapping ([scrolling.md](docs/guide/scrolling.md)).
 - Virtual lists of any length, with rows of any height
@@ -161,7 +189,8 @@ and the GPU backends are written in this repository.
 
 - Text shaping, right-to-left text, color emoji, font fallback, variable
   fonts, hinted and LCD text
-  ([css.md](docs/guide/css.md#fonts-emoji-and-other-scripts)).
+  ([css.md](docs/guide/css.md#fonts-emoji-and-other-scripts)). On the web
+  the browser draws the emoji and the scripts that the app's fonts lack.
 - Themes and languages that switch at run time
   ([themes-and-languages.md](docs/guide/themes-and-languages.md)).
 - Numbers, money, dates, relative time and plurals as JavaScript's `Intl`
@@ -205,6 +234,13 @@ and the GPU backends are written in this repository.
   ([scripting.md](docs/guide/scripting.md)) and JavaScript/TypeScript on
   QuickJS ([typescript.md](docs/guide/typescript.md)). A TypeScript
   handler that writes 1,000 signals takes 0.2 ms.
+- TypeScript as Node and Deno run it: the types are erased, not checked.
+  The subset is the one of `tsc` with `erasableSyntaxOnly`, so `tsc
+  --noEmit` finds what the host refuses
+  ([typescript.md](docs/guide/typescript.md#typescript-by-type-stripping)).
+- Live editing: `--live` shows a component beside its script in a code
+  editor, and each change applies as you type
+  ([typescript.md](docs/guide/typescript.md#live-editing)).
 - Plugins in C, C++ or Rust, linked in or loaded from a folder with hot
   reload ([plugins.md](docs/guide/plugins.md)).
 
@@ -218,7 +254,7 @@ and the GPU backends are written in this repository.
 | Web | a canvas in the page | WebGPU | hello world: 1.9 MB of wasm (0.7 MB gzipped); [web.md](docs/platforms/web.md) |
 
 Small builds: pick the parts of the engine with Cargo features. A hello
-app is a 4.5 MB binary that needs 7 MB of memory
+app is a 5.2 MB binary that needs 8 MB of memory
 ([slim-builds.md](docs/guide/slim-builds.md)).
 
 ## Performance
@@ -291,6 +327,7 @@ may need WebGPU turned on in `chrome://flags`.
 | [Product viewer](https://www.renderfi.com/demos/web-3d/) | a PBR scene you turn and zoom (mouse or touch), with a glass panel over it |
 | [Game HUD](https://www.renderfi.com/demos/game-hud/) | a small game whose HUD is markup and CSS |
 | [Hello](https://www.renderfi.com/demos/web-hello/) | the smallest renderfi app for the web |
+| [3D modeler](https://www.renderfi.com/demos/modeler/) | docking panels, glTF models and four views; open or drop glTF files, and Save downloads the scene |
 
 ## Gallery
 
@@ -463,7 +500,7 @@ RFML + CSS ──► renderfi Ui (signals, events) ──► named actions ─�
 | `rf-core`, `rf-markup`, `rf-layout`, `rf-text` | the node tree and style resolution, the RFML and CSS parser, CSS layout (flex, grid, block), fonts and text shaping |
 | `rf-render` and the GPU crates | the display list, the CPU renderer, and the backends `rf-vulkan`, `rf-d3d12`, `rf-metal`, `rf-webgpu` |
 | `rf-platform`, `rf-app` | native windows and input; the loop that joins a window, a renderer and a `Ui` |
-| `rf-widgets` and the optional crates | widgets, `rf-charts`, `rf-markdown`, `rf-math`, `rf-nodegraph`, `rf-net`, `rf-store`, `rf-router`, `rf-intl`, `rf-audio` |
+| `rf-widgets` and the optional crates | widgets, `rf-charts`, `rf-markdown`, `rf-math`, `rf-nodegraph`, `rf-terminal`, `rf-net`, `rf-store`, `rf-router`, `rf-intl`, `rf-audio` |
 | `rf-capi`, `rf-gen` | the C library, and the generator that makes the C header and every binding from `spec/renderfi.rfspec` |
 
 The core stays lean: new features go into optional crates and Cargo
@@ -487,6 +524,7 @@ The skills in [.claude/skills](.claude/skills) give the procedures:
 ## What is missing
 
 - iOS and Android: not started.
+- Video: no playback yet.
 - CSS and the web platform: the parity matrix counts what is done
   ([parity.md](docs/parity.md)):
 
@@ -495,8 +533,11 @@ The skills in [.claude/skills](.claude/skills) give the procedures:
   | CSS | 117 | 23 | 16 |
   | DOM and platform APIs | 35 | 21 | 4 |
   | library patterns (React and the like) | 25 | 7 | 1 |
-  Missing are, for example: `::highlight()`, touch events with many
-  fingers, and video.
+
+  Most of what is missing is hard and rare: masonry layout, Indic shaping,
+  upright Chinese, Japanese and Korean in vertical text, SVG filters on
+  nodes (`filter: url()`), `::highlight()`, animation end events and
+  `element.animate()`. Each row says what to use instead.
 
 The full list is in [ROADMAP.md](docs/ROADMAP.md).
 

@@ -50,6 +50,7 @@ use crate::backend::clipboard::Want;
 use crate::backend::frame_clock::DisplayClock;
 use crate::backend::pacer::{FramePacer, Pace};
 use crate::backend::popup::place_popup;
+use crate::backend::win_pointer::{WM_POINTERCAPTURECHANGED, WM_POINTERDOWN, WM_POINTERLEAVE, WM_POINTERUP, WM_POINTERUPDATE};
 use crate::backend::{WindowImpl, trace};
 use crate::utf16::to_wide;
 use crate::{CursorIcon, DamageRect, DragAction, DragIcon, Error, Event, FrameSource, FrameTime, MimeData, Popup, RawHandle, Selection, Subpixel, WindowDesc, WindowId, logical_size, physical_size};
@@ -130,6 +131,11 @@ impl WindowState {
 
     pub(super) fn push(&self, event: Event) {
         self.shared.push(event);
+    }
+
+    /// See `Shared::push_pointer`.
+    pub(super) fn push_pointer(&self, event: Event) {
+        self.shared.push_pointer(event);
     }
 
     /// Changes the redraw state (a `Copy` value in a `Cell`).
@@ -478,6 +484,7 @@ impl WindowState {
             WM_LBUTTONDOWN | WM_LBUTTONUP | WM_RBUTTONDOWN | WM_RBUTTONUP | WM_MBUTTONDOWN | WM_MBUTTONUP | WM_XBUTTONDOWN | WM_XBUTTONUP => {
                 self.on_mouse(msg, wparam, lparam)
             }
+            WM_POINTERDOWN | WM_POINTERUPDATE | WM_POINTERUP | WM_POINTERLEAVE | WM_POINTERCAPTURECHANGED => self.on_pointer(msg, wparam, lparam),
             WM_KEYDOWN | WM_KEYUP | WM_SYSKEYDOWN | WM_SYSKEYUP => self.on_key(msg, wparam, lparam),
             WM_CHAR | WM_SYSCHAR | WM_UNICHAR => self.on_char(msg, wparam),
             WM_IME_SETCONTEXT | WM_IME_STARTCOMPOSITION | WM_IME_COMPOSITION | WM_IME_ENDCOMPOSITION => self.on_ime(msg, wparam, lparam),

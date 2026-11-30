@@ -195,9 +195,9 @@ Run it: `cargo run --release -p renderfi --example guide_hello -- window`. Click
 
 | page | read it when you need |
 |---|---|
-| [markup.md](markup.md) | every node type and attribute, data binding, `repeat`, events and the actions model |
+| [markup.md](markup.md) | every node type and attribute, data binding, `repeat`, events and the actions model, gestures, touch and pens |
 | [showcase.md](showcase.md) | the showcase app: every CSS animation, transition and effect, live, with its CSS to edit; how to add a demo |
-| [css.md](css.md) | every selector, property and value form, `calc`, `var`, `@media`, transitions, keyframes, and what is not supported |
+| [css.md](css.md) | every selector, property and value form, `calc`, `var`, `@media` and `matchMedia`, Grid and subgrid, anchor positioning, writing modes, transitions, keyframes, scroll-driven animations, and what is not supported |
 | [porting-from-the-web.md](porting-from-the-web.md) | the HTML preset (`div`, `p`, `h1`, `a`, `ul`, `table` as elements), a web page and its renderfi version side by side, what differs from a browser |
 | [state.md](state.md) | state with signals: expressions in markup, computed signals, two-way `bind`, `<show>`, lists and list functions, state of components, handlers that write, watches for work outside the UI, threads, and how to see who reads what |
 | [components.md](components.md) | reusable markup components: `<component>`, props, `{prop}` bindings, slots, scoped style, `::part`, actions, files and hot reload |
@@ -211,7 +211,7 @@ Run it: `cargo run --release -p renderfi --example guide_hello -- window`. Click
 | [app-lifecycle.md](app-lifecycle.md) | hidden, frozen and closing apps (the web's Page Visibility and Page Lifecycle): lifecycle events, `env.visible`, `env.focused`, `env.online`, hidden windows that draw nothing, saving before a quit, window places and dock layouts that come back on the next start |
 | [themes-and-languages.md](themes-and-languages.md) | switching themes and languages at run time |
 | [locale-formatting.md](locale-formatting.md) | numbers, money, units, dates and times with time zones, relative time, plural forms and lists as JavaScript's `Intl` writes them, in 34 locales; the system's language and regional format; porting date-fns, dayjs and moment |
-| [skinning.md](skinning.md) | skins: a whole look for every widget as one CSS file (macOS-inspired, Windows-11-inspired, flat), parts, icons, metrics, how to write a skin |
+| [skinning.md](skinning.md) | skins: a whole look for every widget as one CSS file (macOS-inspired, Windows-11-inspired, Tokyo Night colors, flat), parts, icons, metrics, how to write a skin |
 | [app-kit.md](app-kit.md) | `rf-app-kit`: undo and redo, form validation; numbers and dates in the user's language |
 | [drawing.md](drawing.md) | `svg`, `image`, `canvas` and CPU 3D views |
 | [navigation.md](navigation.md) | `rf-router`: routes in markup (nested, index, redirects, not found, lazy pages), params and the query as data paths, links, back and forward, scroll and focus per entry, deep links, the browser's History API; porting React Router |
@@ -239,7 +239,7 @@ Run it: `cargo run --release -p renderfi --example guide_hello -- window`. Click
 | [environment.md](environment.md) | every `RF_*` environment variable: its values, its default and the API it mirrors |
 | [troubleshooting.md](troubleshooting.md) | warnings and errors, and what causes them |
 
-More in the repository: `docs/DESIGN.md` (decisions), `spec/renderfi.rfspec` and `docs/api.json` (the API as data), `examples/modeler` and `apps/modeler` (a real app: markup, CSS, themes, languages, a full loop), `apps/vterm` and `crates/rf-term` (a terminal emulator).
+More in the repository: `docs/DESIGN.md` (decisions), `spec/renderfi.rfspec` and `docs/api.json` (the API as data), `examples/modeler` and `apps/modeler` (a real app: markup, CSS, themes, languages, a full loop), `apps/vterm`, `crates/rf-term` and `crates/rf-terminal` (a terminal emulator; the widget is in [terminal.md](terminal.md)), `site/` (the website, www.renderfi.com).
 
 ## Rules that save time
 
@@ -281,7 +281,8 @@ These are **not** in this guide because they do not exist yet (`docs/ROADMAP.md`
 
 - iOS and Android platform layers.
 - Video playback and PDF viewing.
-- A rich text editor (styled spans, lists, links).
+- Images and other nodes inside rich text (embeds); the editing itself is in [rich-text.md](rich-text.md).
 - Tray icons, printing, spell checking.
 - More script languages (AngelScript is in [scripting.md](scripting.md), JavaScript and TypeScript in [typescript.md](typescript.md)).
 - Animation control from code and events when an animation ends.
+- The hard, rare CSS: masonry, Indic shaping, upright Chinese, Japanese and Korean in vertical text, SVG filters on nodes ([what is not supported](css.md#what-is-not-supported)).
