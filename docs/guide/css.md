@@ -74,7 +74,7 @@ Values set on the node itself (inline style, attributes, code) beat all sheet ru
 | `:first-child`, `:last-child`, `:only-child` | `.row:last-child` | |
 | `:nth-child()`, `:nth-last-child()` | `.row:nth-child(odd)`, `:nth-child(3n+1)`, `:nth-child(-n+3)`, `:nth-child(2 of .on)` | a number, `odd`, `even` or `an+b`, counted from 1; `of S` counts only the siblings `S` matches |
 | `:first-of-type`, `:last-of-type`, `:only-of-type`, `:nth-of-type()`, `:nth-last-of-type()` | `text:first-of-type` | like the `child` forms, counting only siblings of the node's type |
-| `:empty` | `.list:empty` | no child nodes (text is a property of a node, so a `text` node is empty) |
+| `:empty` | `.list:empty` | no child nodes and no text of its own, as on the web: `<span>On now</span>` is not empty, `<span></span>` is. A text field is always empty (its text is its value) |
 | `:not()` | `.btn:not(.primary, :disabled)` | none of the selectors match |
 | `:is()`, `:where()` | `:is(.card, .panel) > text` | one of the selectors matches; `:where()` adds no specificity |
 | `:has()` | `.card:has(.error)`, `.row:has(> input:focus)`, `.title:has(+ .body)` | a node below matches (with `>`: a child; with `+` or `~`: a sibling after it). See [the cost of :has()](#what-selectors-cost) |
@@ -159,7 +159,7 @@ A new, moved or removed child restyles its own subtree and its parent. Rules tha
 
 - `:first-child`, `:last-child`: the children that became or stopped being first or last.
 - `:nth-child()` and the `-of-type` forms: all children.
-- `:empty`: the parent.
+- `:empty`: the parent, and a node whose own text came or went.
 - `:has()`: the nodes above.
 
 A node whose inherited values (`color`, `font-*`, variables) stay the same stops the restyle. Its children keep their styles.
@@ -218,7 +218,7 @@ How it works, and what differs from the web:
 - **Selectors do not count it**: `:empty`, `:first-child`, `:last-child`, `:nth-child()`, `+` and `~` see only the other children. A rule for the type name (`pseudo-before { ... }`) matches it, as any type selector does.
 - In a **box** it is one more child: a flex item in a flex box (as on the web), a block of its own in a `display: block` box (on the web it would sit in the first line).
 - In a **text node** it is a box in the text: `::before` stands before the node's text, `::after` after it. It is one piece: it does not break across lines.
-- Spans (`span`, `b`, `i`, `code`) and text fields get none.
+- Text fields get none. A span (`span`, `b`, `i`, `code`) gets one too: its node is a box in the span's text, before or after its words. In a span with `display: flex` or `inline-flex` the node and the words are items: `gap` goes between them and `align-items` places the node in the line (a dot before a label: `.live::before { content: ""; width: 6px; height: 6px }`).
 - With a picture in `content`, the generated node holds pieces: a `span` per run of text and an `image` per `url()` (a `box` with the gradient as its background per gradient), in order. A rule for `span` or `image` reaches them; on the web nothing does. `image-set()` and `element()` in `content` make no node.
 
 What it costs: nothing when no sheet has a `::before` or `::after` rule. With one, each update looks at the nodes it styled and asks the `::before` and `::after` rules what each should have. When a generated node is made, changed or removed, the update runs once more (at most four times in a row).
@@ -414,7 +414,7 @@ Values that are not valid for the property are a warning: `CSS: width: 2em: expe
 | `border-top-style`, `border-right-style`, `border-bottom-style`, `border-left-style` | `solid`, `dashed`, `dotted`, `none`, or `auto` (the value of `border-style`) | `auto` |
 | `border-top-color`, `border-right-color`, `border-bottom-color`, `border-left-color` | color (`currentColor` too), or empty (the value of `border-color`) | empty |
 | `border`, `border-top`, `border-right`, `border-bottom`, `border-left` | shorthand: a width, a style and a color in any order (see [Borders and outlines](#borders-and-outlines)) | |
-| `border-radius` | one number. In a stylesheet also two to four numbers, and `a / b` for corners that are part of an ellipse | `0` |
+| `border-radius` | one number. In a stylesheet also two to four numbers, and `a / b` for corners that are part of an ellipse. It rounds the picture of an `image` too, with no `overflow` (an avatar: `border-radius: 50%`), by the curves of its content box | `0` |
 | `border-top-left-radius`, `border-top-right-radius`, `border-bottom-right-radius`, `border-bottom-left-radius` | one length (a circle) or two (across, down), or empty (the value of `border-radius`) | empty |
 | `outline-width` | number | `0` |
 | `outline-style` | `none`, `solid`, `dashed`, `dotted` | `none` |
@@ -1180,7 +1180,7 @@ A property with a type moves in a transition (`transition: --angle 1s`, or `all`
 
 ### Display and lists
 
-`display` takes the web's values. `inline`, `inline-block`, `inline-flex` and `inline-grid` lay out like `block`, `flex` and `grid`: inline flow exists inside a `text` node only (see [Text extras](#text-extras)). The two-word forms are read too: `block flow` is `block`, `inline flex` is `inline-flex`, `block flow-root` is `flow-root`, `list-item block` is `list-item`.
+`display` takes the web's values. `inline`, `inline-block`, `inline-flex` and `inline-grid` lay out like `block`, `flex` and `grid`: inline flow exists inside a `text` node only (see [Text extras](#text-extras)). In a text, a span with `inline-block`, `inline-flex` or `inline-grid` is one box in the line (laid out on its own), and a span with `position: absolute` or `fixed` takes no room in the line and is placed against the text's box (the block's, for the loose text of the HTML preset). The two-word forms are read too: `block flow` is `block`, `inline flex` is `inline-flex`, `block flow-root` is `flow-root`, `list-item block` is `list-item`.
 
 **`display: contents`** gives the node no box, as on the web. Its children are laid out as children of its parent (flex items, grid items, blocks), and the node draws nothing of its own: no background, border, shadow, outline, and its `opacity`, `transform`, filters and `overflow` do nothing. Its padding, border, margin and size do nothing either. The node is never hit itself: the pointer hits its children, and their events go up through it, so an `on-click` on it works for clicks on its children. It is `:hover` while a child is. Inherited properties (the color, the font) reach the children through it. A node with `display: contents` and nothing in it takes no space; a `text` with it still shows its text. `ui.layout(node)` gives the box around its children (the web gives no box).
 
@@ -2140,7 +2140,7 @@ A smaller distance is a stronger perspective. `transform-origin` can have a thir
 - `flat` (default): the children are drawn into the node's plane. A child that is turned in 3D looks turned, but it is a picture on the parent's plane.
 - `preserve-3d`: the children stay in the node's 3D space. A face moved by `translateZ(50px)` inside a cube that turns is in front of the cube's plane and turns with it. The children are painted from back to front. Two children that go through each other are each in front where they are nearer to the eye, as in a browser: they are drawn in parts, cut along the line where they meet.
 
-These make a `preserve-3d` node flat, as in a browser: `overflow` other than `visible`, `opacity` below 1, `filter`, `mix-blend-mode`, `mask-image`, `clip-path` and `will-change`.
+These make a `preserve-3d` node flat, as in a browser: `overflow` other than `visible`, `opacity` below 1, `filter`, `mix-blend-mode`, `mask-image` and `clip-path`. `will-change` does not: it is a hint and changes nothing that is drawn.
 
 ```css
 .scene { perspective: 600px }
@@ -2244,6 +2244,7 @@ svg path[data-off] { opacity: 0.3 }
 - The order is the one of the web: the shape's attributes (`fill="red"`), then the `<style>` rules of the picture, then the page's rules, then the shape's `style` attribute.
 - States: `:hover` and the other states work on the svg node and the nodes above it (`.icon:hover path`). A shape has no states of its own: `.icon path:hover` never matches (the one limit of these rules). Put the hover on the svg node, or make the shape a node of its own (an svg node per part, placed with CSS).
 - The rules are matched when the svg node is styled (a new class, a hover, a new sheet), not in each frame, and each result is a picture that is kept, as above. A UI without such rules pays nothing.
+- The shapes of an inline `<svg>` can take values that change, as in React: a bound attribute (`<circle stroke-dashoffset={ring.off}/>`) and `var()` in a shape's `style` attribute (`style="stroke-dasharray: var(--dash)"`), which reads the custom properties of the svg node and the nodes above it (`<svg --dash={ring.len}>`). A new value of the data or of a variable makes the picture again. A bound attribute counts as an attribute of the shape: the page's rules win over it.
 
 A `<style>` element inside the SVG and the `transform-origin` and `transform-box` of its shapes work; they do not animate. The values of the page's rules for shapes do not animate either.
 
@@ -2363,7 +2364,7 @@ A mask is drawn once while the node keeps its size and its mask properties: a no
 
 `inset()` with one round radius, `circle()` and a box with the same radius at every corner cost nothing extra. Other corners, an ellipse, a polygon, a path, a mask, a filter and a blend mode draw the node into a picture of its own first (a layer).
 
-**`will-change`** keeps a node's picture as a layer without an effect. Write `will-change: transform`, `opacity` or `filter`. While nothing inside the node changes, a fade or a move of the node does not draw its content again. Use it for a large panel that slides or fades. Do not put it on everything: each layer uses a texture.
+**`will-change`** keeps a node's picture as a layer without an effect. Write `will-change: transform`, `opacity` or `filter`. While nothing inside the node changes, a fade or a move of the node does not draw its content again. Use it for a large panel that slides or fades. It is a hint: what is drawn is the same with it and without it (in a page with a 3D space it makes no layer, since a layer would flatten the space). Do not put it on everything: each layer uses a texture.
 
 ```css
 .drawer { will-change: transform; transition: transform 250ms ease-out }
@@ -2670,6 +2671,7 @@ Web CSS still writes some properties with the `-webkit-` prefix. renderfi reads 
 | `-webkit-background-clip` | `background-clip` (`text` too) |
 | `-webkit-text-fill-color` | `color`. On the web it fills only the glyphs; here it also changes `currentColor`. Write it after `color` |
 | `-webkit-backdrop-filter` | `backdrop-filter` |
+| `-webkit-backface-visibility` | `backface-visibility` |
 | `-webkit-mask`, `-webkit-mask-image`, `-webkit-mask-size`, `-webkit-mask-position`, `-webkit-mask-repeat`, `-webkit-mask-clip`, `-webkit-mask-origin`, `-webkit-mask-composite` | `mask` and its longhands. `-webkit-mask-composite` also takes the old words `source-over`, `source-out`, `source-in` and `xor` |
 | `-webkit-user-select` | `user-select` |
 | `-webkit-appearance` | `appearance` |

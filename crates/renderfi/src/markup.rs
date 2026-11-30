@@ -533,6 +533,15 @@ impl Ui {
     /// Set one attribute of markup on `node`: `style` is CSS declarations,
     /// a flag is `true`, `{path}` is a data binding (`item.*` resolved).
     pub(crate) fn apply_attr(&mut self, node: NodeId, a: &Attr) -> Result<(), Error> {
+        let r = self.apply_attr_value(node, a);
+        // (a text bound before `password`: its signals are secret now)
+        if a.name == "password" {
+            self.secret_text(node);
+        }
+        r
+    }
+
+    fn apply_attr_value(&mut self, node: NodeId, a: &Attr) -> Result<(), Error> {
         match &a.value {
             AttrValue::String(v) if a.name == "style" => self.set_style(node, v),
             // `--gap="8px"`: a custom property of the node's own style

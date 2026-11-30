@@ -33,7 +33,9 @@ pub fn describe(ui: &Ui, node: NodeId) -> String {
         }
         None => out.push_str(" (not laid out)"),
     }
-    let text = n.get_set(atoms::TEXT).and_then(Value::as_str).unwrap_or("");
+    // (a password field's text: dots)
+    let text = n.get_set(atoms::TEXT).map(|v| ui.shown_value(node, atoms::TEXT, v));
+    let text = text.as_deref().and_then(Value::as_str).unwrap_or("");
     if !text.is_empty() {
         let short: String = text.chars().take(40).collect();
         let _ = write!(out, " {short:?}{}", if short.len() < text.len() { "..." } else { "" });

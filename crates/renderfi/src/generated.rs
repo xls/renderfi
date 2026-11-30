@@ -155,11 +155,13 @@ impl Ui {
             let styles = self.style_index.as_ref().map(|i| i.counter_styles()).filter(|s| !s.is_empty());
             for &host in &styled {
                 let Some(node) = self.ctx.node(host) else { continue };
-                // a generated node has none itself; a span and a text field cannot hold one
+                // a generated node has none itself; a text field cannot hold one
+                // (a span can: its node is a box in its text, or an item of an
+                // inline-flex span)
                 if node.ty.0.wrapping_sub(base) < 2 {
                     continue;
                 }
-                let index = self.style_index.as_ref().filter(|_| !is(node.ty, atoms::SPAN) && !is(node.ty, atoms::INPUT));
+                let index = self.style_index.as_ref().filter(|_| !is(node.ty, atoms::INPUT));
                 let el = El { ctx: &self.ctx, id: host, env: &env };
                 let vars = self.frame.vars_of(host).map_or(&no_vars, |v| &**v);
                 let have = self.generated.of.get(&host).copied().unwrap_or_default();
