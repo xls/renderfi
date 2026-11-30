@@ -968,6 +968,9 @@ fn svg_css_paint_on_the_cpu_and_the_gpu() {
         assert_eq!(mid, 0xff00_ff00, "scale {scale}");
         if let Some(gpu) = gpu.as_mut() {
             compare(gpu, &format!("svg-css-{scale}"), dl, fonts, w, h, scale, TURNED);
+        }
+    }
+}
 
 /// `hyphens: auto` and `text-box: trim-both cap alphabetic`: on the CPU
 /// the hyphen at the end of the first line is drawn (white pixels right
