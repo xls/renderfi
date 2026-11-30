@@ -408,11 +408,11 @@ Values that are not valid for the property are a warning: `CSS: width: 2em: expe
 | `background-clip`, `background-origin` | per layer: `border-box`, `padding-box`, `content-box` (and `text` for the clip) | `border-box`, `padding-box` |
 | `background` | shorthand: a color, or layers with an image, a place `/` a size and a repeat | |
 | `border-width` | number (all four sides). In a stylesheet, two to four numbers set the sides | `0` |
-| `border-color` | color. In a stylesheet, two to four colors set the sides | transparent |
+| `border-color` | color. In a stylesheet, two to four colors set the sides | `currentColor`: the text color. `border: 2px solid` without a color sets it too |
 | `border-style` | `solid`, `dashed`, `dotted`, `double`, `groove`, `ridge`, `inset`, `outset`, `none`, `hidden`. In a stylesheet, two to four values set the sides | `solid` |
 | `border-top-width`, `border-right-width`, `border-bottom-width`, `border-left-width` | a length in px, or `auto` (the value of `border-width`) | `auto` |
 | `border-top-style`, `border-right-style`, `border-bottom-style`, `border-left-style` | `solid`, `dashed`, `dotted`, `none`, or `auto` (the value of `border-style`) | `auto` |
-| `border-top-color`, `border-right-color`, `border-bottom-color`, `border-left-color` | color, or empty (the value of `border-color`) | empty |
+| `border-top-color`, `border-right-color`, `border-bottom-color`, `border-left-color` | color (`currentColor` too), or empty (the value of `border-color`) | empty |
 | `border`, `border-top`, `border-right`, `border-bottom`, `border-left` | shorthand: a width, a style and a color in any order (see [Borders and outlines](#borders-and-outlines)) | |
 | `border-radius` | one number. In a stylesheet also two to four numbers, and `a / b` for corners that are part of an ellipse | `0` |
 | `border-top-left-radius`, `border-top-right-radius`, `border-bottom-right-radius`, `border-bottom-left-radius` | one length (a circle) or two (across, down), or empty (the value of `border-radius`) | empty |
@@ -1494,7 +1494,7 @@ What is not as on the web:
 
 ### Box shadow
 
-A shadow is `x y [blur [spread]] [color]`. The default color is black with 30% alpha. Write several shadows with commas between them: the first one is on top. `none` removes all of them.
+A shadow is `x y [blur [spread]] [color]`. The default color is `currentColor`, the text color, as in CSS. Write several shadows with commas between them: the first one is on top. `none` removes all of them.
 
 `inset` puts a shadow inside the box. It is drawn over the background and under the border. Use it for a pressed button or a light line at the top edge.
 
@@ -1587,7 +1587,7 @@ A box with a `fixed` or `local` layer is drawn again in each frame in which some
 
 `border-style` is `solid` (the default), `dashed`, `dotted`, `double` (two lines, a third of the width each), `groove`, `ridge`, `inset`, `outset` (shaded with a darker form of the color), `none` or `hidden`. A side with `none` or `hidden` is not drawn and takes no room.
 
-The shorthands take a width, a style and a color in any order: `border` for all sides, and `border-top`, `border-right`, `border-bottom` and `border-left` for one side. As in CSS, a part that is left out gets its start value: the width 3 and the style `none`. So write the style. Without a color, `border-color` stays as it is.
+The shorthands take a width, a style and a color in any order: `border` for all sides, and `border-top`, `border-right`, `border-bottom` and `border-left` for one side. As in CSS, a part that is left out gets its start value: the width 3 and the style `none`. So write the style. Without a color, the color is `currentColor`, the text color. A border with no `border-color` at all has the text color too (the CSS start value), so `border: 2px solid; border-top-color: transparent` is a spinner in the text color.
 
 ```css
 .field { border: 1px solid #3a3d44 }

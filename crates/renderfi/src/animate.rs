@@ -2012,6 +2012,7 @@ impl Animator {
                 }
                 !done
             });
+            follow_current(cs, tracks.iter().map(|t| t.field));
             if tracks.is_empty() {
                 self.tracks.remove(&node);
             }
@@ -2139,6 +2140,9 @@ impl Animator {
             running.transform |= fields.transform && !finished;
             running.origin |= fields.origin;
             running.fields |= fields.fields;
+        }
+        if running.fields != 0 {
+            follow_current(cs, (0..FIELDS.len()).filter(|f| running.fields & (1 << f) != 0));
         }
         running
     }
@@ -2819,6 +2823,16 @@ fn apply_keyframes(cs: &mut ComputedStyle, kf: &rf_markup::Keyframes, p: f32, ea
         running.layout |= is_layout(f);
         running.transform |= is_transform(f);
         running.origin |= is_origin(f) && !unknown;
+    }
+}
+
+/// A border color that is `currentColor` by default (see
+/// `PaintStyle::border_current`) has the text color as it is now, also
+/// while the text color moves. Not while the border color moves itself
+/// (`moving`: the fields that move).
+fn follow_current(cs: &mut ComputedStyle, mut moving: impl Iterator<Item = usize>) {
+    if cs.paint.border_current && !moving.any(|f| FIELDS[f].name == "border-color") {
+        cs.paint.border_color = cs.text.color;
     }
 }
 

@@ -10,7 +10,6 @@
 
 use crate::effects::{Len, MaskImage, RadialSize, Stop, lerp, mix_color, split_top};
 use crate::style::split_spaces;
-use crate::value::parse_color;
 
 /// A CSS `<image>`: a gradient or a picture (the same values as `mask-image`).
 pub type Image = MaskImage;
@@ -45,7 +44,7 @@ fn shadow_parts(s: &str, env: &crate::LenEnv) -> Option<(Vec<f32>, Option<u32>, 
             _ => match shadow_length(t, env) {
                 // a length with another unit: `0.5rem`, `1em`, `calc(...)`
                 Some(v) => nums.push(v),
-                None => color = Some(parse_color(t)?),
+                None => color = Some(crate::value::parse_color_or_current(t)?),
             },
         }
     }
@@ -74,7 +73,7 @@ impl Shadow {
     }
 
     /// One shadow: `[inset] x y [blur [spread]] [color]`. Default color:
-    /// black with 30% alpha.
+    /// `currentColor`, the text color of [`crate::color::with_context`].
     pub fn parse(s: &str) -> Option<Shadow> {
         Shadow::parse_env(s, &crate::LenEnv::default())
     }
@@ -85,7 +84,7 @@ impl Shadow {
         if !(2..=4).contains(&nums.len()) {
             return None;
         }
-        Some(Shadow { dx: nums[0], dy: nums[1], blur: nums.get(2).copied().unwrap_or(0.0).clamp(0.0, crate::effects::MAX_BLUR), spread: nums.get(3).copied().unwrap_or(0.0), color: color.unwrap_or(0x4D00_0000), inset })
+        Some(Shadow { dx: nums[0], dy: nums[1], blur: nums.get(2).copied().unwrap_or(0.0).clamp(0.0, crate::effects::MAX_BLUR), spread: nums.get(3).copied().unwrap_or(0.0), color: color.unwrap_or_else(crate::color::current), inset })
     }
 
     /// CSS `box-shadow`: `none` or shadows separated by commas. The first
@@ -720,7 +719,10 @@ mod tests {
         let l = Shadow::parse_list("0 4px 12px rgba(0, 0, 0, 0.5), inset 0 1px 0 2px #fff, 1 2").unwrap();
         assert_eq!(l[0], Shadow { dx: 0.0, dy: 4.0, blur: 12.0, spread: 0.0, color: 0x8000_0000, inset: false });
         assert_eq!(l[1], Shadow { dx: 0.0, dy: 1.0, blur: 0.0, spread: 2.0, color: 0xFFFF_FFFF, inset: true });
-        assert_eq!(l[2].color, 0x4D00_0000);
+        // no color: currentColor (black outside of a style)
+        assert_eq!(l[2].color, 0xFF00_0000);
+        let red = crate::color::ColorContext { current: 0xFFFF_0000, ..Default::default() };
+        assert_eq!(crate::color::with_context(red, || Shadow::parse_list("1 2, 1 2 currentColor").unwrap()).0.iter().map(|s| s.color).collect::<Vec<_>>(), [0xFFFF_0000; 2]);
         assert!(Shadow::parse_list("#000 2px 2px inset").unwrap()[0].inset);
         assert!(Shadow::parse_list("1px").is_err());
         assert!(Shadow::parse_list("1px 2px, banana").is_err());

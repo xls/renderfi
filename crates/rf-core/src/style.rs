@@ -859,6 +859,10 @@ pub struct PaintStyle {
     pub gradient_to: u32,
     pub border_width: f32,
     pub border_color: u32,
+    /// `border_color` is the text color because no rule set one (the CSS
+    /// start value `currentColor`): it follows the text color when that
+    /// moves in a transition or an animation.
+    pub border_current: bool,
     pub border_radius: f32,
     pub opacity: f32,
     pub clip: bool,
@@ -2452,7 +2456,7 @@ pub fn compute_layered_split(ctx: &Context, node: NodeId, parent_text: &TextStyl
     let mut late = Late::default();
     let mut cs = match base {
         Some(base) => {
-            late = Late { transform: base.transform.as_ref(), origin: base.origin.as_ref(), own: &base.own, ..Late::default() };
+            late = Late { transform: base.transform.as_ref(), origin: base.origin.as_ref(), own: &base.own, border_current: base.border_current, ..Late::default() };
             ComputedStyle { text: *parent_text, ..base.style.clone() }
         }
         None => blank(*parent_text),
@@ -2625,6 +2629,9 @@ pub struct StyleBase {
     /// Effect property names (`filter`, ...) that this type declares for a
     /// use of its own (the `filter` text of a tree view): no effect then.
     own: Vec<Atom>,
+    /// The type's `border-color` is `currentColor` (the CSS default): the
+    /// node's own text color, known only when its style is computed.
+    border_current: bool,
 }
 
 /// The decoration properties (see `deco.rs`).
@@ -2732,6 +2739,7 @@ impl StyleBase {
         let mut late = Late::default();
         let mut text = Vec::new();
         let mut own = Vec::new();
+        let mut border_current = false;
         for p in &ty.props {
             let declared = Some(p.declared_by) != node_type;
             match p.name {
@@ -2761,6 +2769,7 @@ impl StyleBase {
                 // no gradient (the blank style has none): the default color,
                 // transparent, would be a gradient to transparent
                 a::BACKGROUND_GRADIENT_TO if !declared => {}
+                a::BORDER_COLOR if p.default == Value::Atom(a::CURRENTCOLOR) => border_current = true,
                 _ => {
                     apply(ctx, &mut style, &mut late, &LenEnv::default(), p.name, &p.default);
                 }
@@ -2768,13 +2777,16 @@ impl StyleBase {
         }
         // (every node is `relative` by default: only a declared value positions it)
         style.positioned = false;
-        StyleBase { style, text, transform: late.transform.cloned(), origin: late.origin.cloned(), own }
+        StyleBase { style, text, transform: late.transform.cloned(), origin: late.origin.cloned(), own, border_current }
     }
 }
 
 /// Values that are read at the end, when the others are known.
 #[derive(Default)]
 struct Late<'v> {
+    /// `border-color` is still the type's `currentColor`: no value of the
+    /// sheet or the node set it.
+    border_current: bool,
     transform: Option<&'v Value>,
     /// Only matters with a transform.
     origin: Option<&'v Value>,
@@ -2932,7 +2944,7 @@ fn anchor_center(late: &mut Late, bit: u8, on: bool) {
 
 /// A style with nothing declared.
 fn blank(text: TextStyle) -> ComputedStyle {
-    let paint = PaintStyle { background: 0, gradient_to: 0, border_width: 0.0, border_color: 0, border_radius: 0.0, opacity: 1.0, clip: false, window_material: rf_util::Material::None, deco: None, transform: None, effects: None, object: None };
+    let paint = PaintStyle { background: 0, gradient_to: 0, border_width: 0.0, border_color: 0, border_current: false, border_radius: 0.0, opacity: 1.0, clip: false, window_material: rf_util::Material::None, deco: None, transform: None, effects: None, object: None };
     ComputedStyle { layout: L::Style::default(), paint, text, vertical_align: VerticalAlign::Baseline, scroll: ScrollStyle::default(), z_index: None, sticky: false, inline: false, list_item: false, contents_box: false, positioned: false, column_rule: None, content_visibility: ContentVisibility::Visible, anchor: None }
 }
 
@@ -3382,7 +3394,10 @@ fn apply<'v>(ctx: &Context, cs: &mut ComputedStyle, late: &mut Late<'v>, env: &L
                 c => c,
             }
         }
-        a::BORDER_COLOR => cs.paint.border_color = color(value, current),
+        a::BORDER_COLOR => {
+            cs.paint.border_color = color(value, current);
+            late.border_current = false;
+        }
         a::BORDER_RADIUS => match value {
             // a percentage of the box: a radius per corner, worked out when the size is known
             Value::Length(l) if matches!(l.unit, LengthUnit::Percent | LengthUnit::Calc) => {
@@ -4007,6 +4022,11 @@ fn finish_anchor(late: AnchorLate, rtl: bool) -> Option<Arc<AnchorStyle>> {
 /// the box clips when it does not show its overflow, and the transform.
 fn finish(cs: &mut ComputedStyle, mut late: Late, env: &LenEnv, parent: L::Writing, warnings: &mut Vec<String>) {
     warnings.append(&mut late.space_warnings);
+    // (CSS: the border color is `currentColor` until a rule sets one)
+    if late.border_current {
+        cs.paint.border_color = cs.text.color;
+    }
+    cs.paint.border_current = late.border_current;
     // how far a span with this style is raised on its line
     cs.text.rise = cs.vertical_align.raise(cs.text.font_size, cs.text.line_height);
     let s = &mut cs.layout;
@@ -4195,7 +4215,7 @@ fn no_box(cs: &mut ComputedStyle) {
         return;
     }
     let p = &mut cs.paint;
-    (p.background, p.gradient_to, p.border_width, p.border_color, p.border_radius) = (0, 0, 0.0, 0, 0.0);
+    (p.background, p.gradient_to, p.border_width, p.border_color, p.border_current, p.border_radius) = (0, 0, 0.0, 0, false, 0.0);
     (p.opacity, p.deco, p.transform, p.effects) = (1.0, None, None, None);
     cs.z_index = None;
 }
@@ -4220,6 +4240,7 @@ fn fold_sides(ps: &mut PaintStyle) {
     let same = |v: [Option<u32>; 4]| v[0].filter(|_| v.iter().all(|x| *x == v[0]));
     if let Some(c) = same(d.sides.map(|s| s.color)) {
         ps.border_color = c;
+        ps.border_current = false;
         d.sides.iter_mut().for_each(|s| s.color = None);
     }
     if let Some(w) = same(d.sides.map(|s| s.width.map(f32::to_bits))) {
@@ -4331,7 +4352,7 @@ fn deco(set: &[(Atom, &Value)], env: &LenEnv, warnings: &mut Vec<String>) -> Opt
             }
             (_, Value::String(_)) => {
                 if let Some(i) = place([a::BORDER_TOP_COLOR, a::BORDER_RIGHT_COLOR, a::BORDER_BOTTOM_COLOR, a::BORDER_LEFT_COLOR]) {
-                    match crate::value::parse_color(string) {
+                    match crate::value::parse_color_or_current(string) {
                         Some(c) => d.sides[i].color = Some(c),
                         None => warnings.push(format!("'{string}' is not a color")),
                     }
