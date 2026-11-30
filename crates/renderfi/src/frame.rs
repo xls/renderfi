@@ -1888,6 +1888,9 @@ struct Pieces<'a> {
     /// The spans that draw a box (a background or a border): (node, first
     /// byte, end byte of their text and the text of what is inside them).
     boxed: Vec<(NodeId, usize, usize)>,
+    /// A line break is due before the next text or box: a span with
+    /// `display: block` ended (its text style and node, for the break).
+    brk: Option<(TextStyle, NodeId)>,
 }
 
 /// What [`pieces`] reads of the style of a node in a text.
@@ -1896,6 +1899,9 @@ struct PieceStyle {
     text: TextStyle,
     /// `display: inline`.
     inline: bool,
+    /// `display: block` (or `flow-root`, `list-item`): a span with it in
+    /// a text starts and ends a line, as a block in an inline does in CSS.
+    block: bool,
     /// The room at the start and at the end of the span: margin, border
     /// and padding (left and right, swapped for right to left).
     edges: [f32; 2],
@@ -2841,7 +2847,7 @@ fn pieces<'a>(
     let flowing = |c: NodeId| flows(ctx, c, types, styles(c).is_some_and(|s| s.inline));
     let rich = children.iter().any(|&c| flowing(c));
     let boxes = !children.is_empty() && !is_kind(ctx, node, types.input);
-    let mut out = Pieces { list: Vec::new(), placeholder: false, inlines: Vec::new(), gaps: Vec::new(), boxed: Vec::new() };
+    let mut out = Pieces { list: Vec::new(), placeholder: false, inlines: Vec::new(), gaps: Vec::new(), boxed: Vec::new(), brk: None };
     if !rich {
         let own = styles(node).map_or(TextStyle::ROOT, |s| s.text);
         let (mut text, mut placeholder) = shown_text(ctx, node, language, types.input);
@@ -2897,11 +2903,14 @@ fn add_pieces<'a>(
             if boxes {
                 // (a ::before node stands before the text of the node it is in)
                 let first = types.before.is_some() && ctx.node(c).map(|n| n.ty) == types.before;
+                if !first && style.is_some() {
+                    line_break(out, at);
+                }
                 out.inlines.push((if first { start } else { *at }, c));
             }
             continue;
         }
-        let Some(PieceStyle { text: style, edges, boxed, .. }) = style else { continue };
+        let Some(PieceStyle { text: style, edges, boxed, block, .. }) = style else { continue };
         let kids = ctx.node(c).map_or(&[][..], |n| n.children.as_slice());
         // a text node with pieces inside shows them, not its own text (as a
         // text node at the top does); a span shows its text, then its pieces
@@ -2909,6 +2918,16 @@ fn add_pieces<'a>(
         let mut text = if own { resolve_text(ctx, c, language) } else { Cow::Borrowed("") };
         if style.bits & TextStyle::TRANSFORM != 0 {
             text = transform_text(text, style.bits & TextStyle::TRANSFORM);
+        }
+        // a block starts a line (unless the text starts there), and ends
+        // one when more follows; a break is not text that wraps, so the
+        // max-content width is the widest of these lines
+        if block {
+            let (last, node) = out.list.last().map_or((style, c), |p| (p.style, p.node));
+            out.brk.get_or_insert((last, node));
+            line_break(out, at);
+        } else if !text.trim().is_empty() || edges[0] > 0.0 {
+            line_break(out, at);
         }
         let begin = *at;
         // the room at the start of a span with a margin, a border or padding
@@ -2928,7 +2947,23 @@ fn add_pieces<'a>(
         if boxed {
             out.boxed.push((c, begin, *at));
         }
+        if block {
+            out.brk = Some((style, c));
+        }
     }
+}
+
+/// The line break that is due ([`Pieces::brk`]), as a new line in the
+/// text. None when the line is empty: at the start of the text, or after
+/// a new line with no box after it.
+fn line_break(out: &mut Pieces, at: &mut usize) {
+    let Some((style, node)) = out.brk.take() else { return };
+    let new_line = out.list.iter().rev().find(|p| !p.text.is_empty()).is_none_or(|p| p.text.ends_with('\n'));
+    if new_line && !out.inlines.iter().any(|&(b, c)| b == *at && c != NodeId::NULL) {
+        return;
+    }
+    *at += 1;
+    out.list.push(Piece { text: Cow::Borrowed("\n"), style: TextStyle { rise: 0.0, ..style }, node });
 }
 
 /// What [`pieces`] reads of a node's style: its text style and whether it
@@ -2942,7 +2977,8 @@ fn piece_style(c: &ComputedStyle) -> Option<PieceStyle> {
     let (l, r) = (px(s.margin.left) + s.border.left + px(s.padding.left), px(s.margin.right) + s.border.right + px(s.padding.right));
     let edges = if c.text.rtl { [r, l] } else { [l, r] };
     let boxed = c.paint.background >> 24 != 0 || s.border.top + s.border.right + s.border.bottom + s.border.left > 0.0;
-    Some(PieceStyle { text: c.text, inline: c.inline, edges: edges.map(|e| e.max(0.0)), boxed })
+    let block = s.display == L::Display::Block && !c.inline && !c.inline_box && !s.position.out_of_flow();
+    Some(PieceStyle { text: c.text, inline: c.inline, block, edges: edges.map(|e| e.max(0.0)), boxed })
 }
 
 /// Does `node` flow in a text node it is in (as a piece of its text): a
@@ -7932,7 +7968,7 @@ impl FrameState {
             let text = match font_set {
                 Some(set) if is_text => {
                     let own = nl.style.text;
-                    let style_of = |n: NodeId| if n == id { Some(PieceStyle { text: own, inline: false, edges: [0.0; 2], boxed: false }) } else { self.layout_style(n).and_then(piece_style) };
+                    let style_of = |n: NodeId| if n == id { Some(PieceStyle { text: own, inline: false, block: false, edges: [0.0; 2], boxed: false }) } else { self.layout_style(n).and_then(piece_style) };
                     let p = pieces(ctx, id, inputs.ime, inputs.language, types, &style_of);
                     placeholder = p.placeholder;
                     let mut end = 0;
