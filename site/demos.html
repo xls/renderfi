@@ -1,0 +1,58 @@
+<!doctype html>
+<!-- The demos page of www.renderfi.com (/demos/). site/build.py puts a card
+     for each app of site/apps.txt that was built in the place of the
+     "cards" comment. -->
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>renderfi live demos</title>
+    <meta name="description" content="renderfi apps in the browser: the same programs that run in a native window, built for WebAssembly and drawn with WebGPU." />
+    <link rel="canonical" href="https://www.renderfi.com/demos/" />
+    <link rel="stylesheet" href="../style.css" />
+  </head>
+  <body>
+    <a class="skip" href="#main">Skip to the content</a>
+    <header class="top">
+      <div class="wrap">
+        <a class="brand" href="../">render<span>fi</span></a>
+        <nav aria-label="Main">
+          <a href="./">Demos</a>
+          <a href="https://github.com/xls/renderfi/tree/master/docs/guide">Docs</a>
+          <a href="https://github.com/xls/renderfi">GitHub</a>
+        </nav>
+      </div>
+    </header>
+    <main id="main">
+      <section>
+        <div class="wrap">
+          <h1 style="margin: 0 0 8px; font-size: clamp(30px, 4.4vw, 44px); letter-spacing: -0.02em">Live demos</h1>
+          <p class="intro">These apps are the same programs that run in a native window, built for
+            WebAssembly and drawn with WebGPU. A click opens one; it fills the page.</p>
+          <p class="notice" id="gpu"><b>WebGPU is required.</b> Use a current Chrome, Edge, Safari
+            or Firefox. On Linux, Chrome may need WebGPU turned on in chrome://flags.</p>
+          <div class="grid">
+<!-- cards -->
+          </div>
+        </div>
+      </section>
+    </main>
+    <footer>
+      <div class="wrap">
+        <div><!-- built --></div>
+        <nav aria-label="Footer">
+          <a href="../">renderfi</a>
+          <a href="https://github.com/xls/renderfi/tree/master/docs/guide">Docs</a>
+          <a href="https://github.com/xls/renderfi">GitHub</a>
+        </nav>
+      </div>
+    </footer>
+    <script>
+      if (!navigator.gpu) {
+        const note = document.getElementById("gpu");
+        note.classList.add("warn");
+        note.innerHTML = "<b>This browser has no WebGPU.</b> The demos will not start here. Use a current Chrome, Edge, Safari or Firefox. On Linux, Chrome may need WebGPU turned on in chrome://flags.";
+      }
+    </script>
+  </body>
+</html>

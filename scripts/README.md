@@ -44,6 +44,7 @@ That changes no setting. The scripts need no administrator rights.
 | `build_c_assets_example.sh` | `build_c_assets_example.ps1` | `build_c_assets_example.cmd` | Packs assets into a C array and builds the example that uses it. |
 | `build_cpp_example.sh` | `build_cpp_example.ps1` | `build_cpp_example.cmd` | Builds and runs the C++ examples. |
 | `build_web.sh` | `build_web.ps1` | `build_web.cmd` | Builds an app for the web into `out/web/<package>`. |
+| `build_pages.sh` | `build_pages.ps1` | `build_pages.cmd` | Builds the website into `out/pages`: the landing page of `site/` and the web apps of `site/apps.txt` under `demos/`. GitHub Pages gets the same site. |
 | `web_env.sh` | `web_env.ps1` | `web_env.cmd` | Finds the Rust toolchain for the web and sets `PATH`, `RUSTC` and `WEB_TARGET` in the session that runs it. The other web scripts use it. |
 | `check_web.sh` | `check_web.ps1` | `check_web.cmd` | `cargo check` (or `clippy`) of the web build. |
 | `test_web.sh` | `test_web.ps1` | `test_web.cmd` | Builds the web apps and tests them with Node or Deno, without a browser. |

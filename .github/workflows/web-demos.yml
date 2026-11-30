@@ -1,0 +1,84 @@
+# The website: on each push to master, build www.renderfi.com with
+# scripts/build_pages.sh (the landing page of site/, and the web apps of
+# site/apps.txt under /demos/) and put it on GitHub Pages. The site has a
+# CNAME file (site/CNAME), so each deployment keeps the custom domain.
+#
+# The site is the same as a local `scripts/build_pages.sh` (out/pages).
+# Not needed here: fatmap (the CPU renderer; the web build has none) and
+# Deno (the web tests run elsewhere). No crate comes from crates.io and
+# Cargo.lock has no other source, so cargo runs offline.
+#
+# No cache of `target`: every crate is in this repository, and cargo decides
+# by the times of the files that a crate must be built again. A fresh
+# checkout gives every file a new time, so a cached `target` saves nothing.
+# Only the toolchain and binaryen are cached.
+name: Website
+
+on:
+  push:
+    branches: [master]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# one deployment at a time; a newer push waits, it does not stop a running one
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+env:
+  RUST_VERSION: "1.98.0"
+  BINARYEN_VERSION: "130"
+  CARGO_TERM_COLOR: always
+  CARGO_NET_OFFLINE: "true"
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Cache the toolchain and binaryen
+        id: tools
+        uses: actions/cache@v5
+        with:
+          path: |
+            ~/.rustup/toolchains/${{ env.RUST_VERSION }}-x86_64-unknown-linux-gnu
+            ~/binaryen-version_${{ env.BINARYEN_VERSION }}
+          key: web-tools-rust-${{ env.RUST_VERSION }}-binaryen-${{ env.BINARYEN_VERSION }}
+
+      - name: Install Rust with the wasm32 target, and binaryen (wasm-opt)
+        if: steps.tools.outputs.cache-hit != 'true'
+        run: |
+          rustup toolchain install "$RUST_VERSION" --profile minimal --target wasm32-unknown-unknown
+          curl -fsSL "https://github.com/WebAssembly/binaryen/releases/download/version_$BINARYEN_VERSION/binaryen-version_$BINARYEN_VERSION-x86_64-linux.tar.gz" | tar -xz -C "$HOME"
+
+      - name: Use them
+        run: |
+          echo "RF_TOOLCHAIN_BIN=$HOME/.rustup/toolchains/$RUST_VERSION-x86_64-unknown-linux-gnu/bin" >> "$GITHUB_ENV"
+          echo "$HOME/binaryen-version_$BINARYEN_VERSION/bin" >> "$GITHUB_PATH"
+
+      - name: Build the site
+        run: |
+          wasm-opt --version
+          scripts/build_pages.sh
+          du -sh out/pages out/pages/*
+
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: out/pages
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v5
