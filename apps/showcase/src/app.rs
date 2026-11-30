@@ -88,7 +88,7 @@ impl rf_app::App for App {
         let mut desc = pf::WindowDesc { title: "renderfi Showcase".into(), width: 1280, height: 820, app_id: "renderfi.showcase".into(), ..Default::default() };
         let placement = saved.restore_window("main", &mut desc, &platform.monitors());
         show.remember(saved);
-        if let Some(i) = showcase::demos::find(&std::env::var("SHOWCASE_DEMO").unwrap_or_default()) {
+        if let Some(i) = showcase::demos::find(&start_demo()) {
             show.open(&mut ui, i);
         }
         // the developer tools: the profiler (Ctrl+Shift+P), the inspector and the editor
@@ -164,5 +164,19 @@ impl rf_app::App for App {
         let Running { win, auto_close, .. } = self.0.as_ref()?;
         let save = win.ui.show.saved_timeout();
         [win.timeout(), auto_close.map(|_| Duration::from_millis(50)), save].into_iter().flatten().min()
+    }
+}
+
+/// The demo to open at the start: `SHOWCASE_DEMO` natively, the query
+/// `?demo=` of the page's address in a browser (`?demo=text/math`).
+/// Empty: the first demo.
+fn start_demo() -> String {
+    #[cfg(target_arch = "wasm32")]
+    {
+        rf_router::Location::parse(&rf_router::web::location().1).query_value("demo").unwrap_or_default()
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        std::env::var("SHOWCASE_DEMO").unwrap_or_default()
     }
 }

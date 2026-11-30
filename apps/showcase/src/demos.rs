@@ -34,11 +34,6 @@ const fn still(id: &'static str, title: &'static str, about: &'static str) -> De
     Demo { id, title, about, needs: None, still: true }
 }
 
-/// A demo of widgets at rest that needs a crate the web build leaves out.
-const fn still_waits(id: &'static str, title: &'static str, about: &'static str, needs: &'static str) -> Demo {
-    Demo { id, title, about, needs: Some(needs), still: true }
-}
-
 const EFFECTS: &str = "the effects work";
 
 /// The groups, in the order of the list: the folder name and its title.
@@ -58,9 +53,6 @@ pub const GROUPS: &[(&str, &str)] = &[
     ("skinning", "Skinning"),
     ("app", "App parts"),
 ];
-
-/// What the Images and Fonts demos wait for in the web build.
-const FILES: &str = "the image decoders and the files of the repository (the web build leaves them out)";
 
 /// Every demo, by group (the list shows them in this order).
 pub const DEMOS: &[Demo] = &[
@@ -110,8 +102,8 @@ pub const DEMOS: &[Demo] = &[
     live("text/columns", "Columns", "multi-column flow with a rule"),
     live("text/color-cycle", "Colour cycling", "text and gradient colours through the hues"),
     live("text/scripts", "Emoji and right to left", "colour emoji, Hebrew and Arabic"),
-    still_waits("text/math", "Math", "math: TeX and MathML, as a block and in a line", "rf-math (the web build leaves it out)"),
-    waits("text/fonts", "Fonts", "@font-face, OpenType features (liga, tnum) and a variable axis", FILES),
+    still("text/math", "Math", "math: TeX and MathML, as a block and in a line"),
+    live("text/fonts", "Fonts", "@font-face, OpenType features (liga, tnum) and a variable axis"),
     still("text/languages", "Languages", "text-key translations that switch while the app runs, and right to left"),
     live("modern/has", "The :has() selector", "parents that follow their children"),
     live("modern/pseudo", "::before and ::after", "text and marks from CSS"),
@@ -138,7 +130,7 @@ pub const DEMOS: &[Demo] = &[
     waits("effects/text-shadow", "Text shadow", "soft, neon, hard", EFFECTS),
     waits("effects/weights", "Font weights", "100 to 900 and a variable axis", EFFECTS),
     live("effects/single-transforms", "translate, rotate, scale", "the single transform properties, each animated by itself"),
-    waits("pictures/formats", "Image files", "PNG, JPEG, and animated GIF, APNG and WebP", FILES),
+    live("pictures/formats", "Image files", "PNG, JPEG, and animated GIF, APNG and WebP"),
     live("pictures/fit", "Image fit", "object-fit, object-position and image-rendering: pixelated"),
     live("pictures/render-target", "Render target", "a live panel drawn into a texture, shown by an image"),
     live("pictures/svg", "SVG", "inline SVG, currentColor and var(), moved by CSS"),
@@ -148,8 +140,8 @@ pub const DEMOS: &[Demo] = &[
 
     still("input/selection", "Selecting text", "user-select: text, Ctrl+C and the edit menu"),
     still("input/rich-text", "Rich text editor", "contenteditable with a toolbar: commands, undo, lists, and the styles at the selection"),
-    still_waits("input/math-editor", "Equation editor", "math with editable: a caret through fractions, scripts and matrices, templates by typing, a toolbar", "rf-math (the web build leaves it out)"),
-    still_waits("input/forms", "Forms", "required, pattern, min and max; :user-invalid and field-error (rf-app-kit)", "rf-app-kit (the web build leaves it out)"),
+    still("input/math-editor", "Equation editor", "math with editable: a caret through fractions, scripts and matrices, templates by typing, a toolbar"),
+    still("input/forms", "Forms", "required, pattern, min and max; :user-invalid and field-error (rf-app-kit)"),
     still("input/keyboard", "Keyboard", "the focus order, :focus-visible, shortcuts and menus by keys"),
     still("widgets/buttons", "Buttons", "variants, icons, shapes and sizes, groups, toggles, a loading state and a floating button"),
     still("widgets/checkbox", "Checkbox and toggle", "checkbox and toggle: on, off, mixed, disabled, invalid"),
@@ -180,8 +172,8 @@ pub const DEMOS: &[Demo] = &[
     still("widgets/time-ruler", "Time ruler", "time-ruler: the header of a timeline, to scrub"),
     live("widgets/carousel", "Carousel", "carousel: slides with swipe, keys, arrows, dots and autoplay; the glide comes from CSS"),
     still("widgets/splitter", "Splitter and scroll area", "splitter and overflow: auto, with the scroll bar variables"),
-    still_waits("widgets/charts", "Charts", "chart: line, area, bar, pie, donut and sparkline", "rf-charts (the web build leaves it out)"),
-    still_waits("widgets/markdown", "Markdown", "markdown: a document as nodes", "rf-markdown (the web build leaves it out)"),
+    still("widgets/charts", "Charts", "chart: line, area, bar, pie, donut and sparkline"),
+    still("widgets/markdown", "Markdown", "markdown: a document as nodes"),
     still("skinning/variables", "Theme variables", "edit --accent and the other variables: the whole app follows"),
     still("skinning/custom", "A skin from scratch", "a retro look for every widget, in plain CSS"),
     still("skinning/parts", "Styling parts", "widget::part(name): the thumb, the box, the arrow"),

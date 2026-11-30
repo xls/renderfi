@@ -56,8 +56,7 @@ const UNTRUSTED: &str = r##"<box class="page">
 /// The state of the demos on the stage that need code.
 #[derive(Default)]
 pub struct FeatureDemo {
-    /// Form validation (the web build has no rf-app-kit).
-    #[cfg(not(target_arch = "wasm32"))]
+    /// Form validation.
     forms: rf_app_kit::Forms,
     /// The UI time of the last frame.
     now: f64,
@@ -76,9 +75,7 @@ pub struct FeatureDemo {
     a11y_focus: Option<NodeId>,
     /// The containers of the sandbox demo.
     sandboxes: Vec<NodeId>,
-    #[cfg(not(target_arch = "wasm32"))]
     store: Option<store::StoreDemo>,
-    #[cfg(not(target_arch = "wasm32"))]
     net: Option<net::NetDemo>,
     /// The router demo (`app/router`).
     router: Option<rf_router::Router>,
@@ -190,11 +187,8 @@ impl FeatureDemo {
             }
             ui.patch_row("demo.todos", "t1", vec![("done".into(), true.into())]);
         }
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            self.store = (!with_class(ui, root, "tasks").is_empty()).then(|| store::StoreDemo::new(ui));
-            self.net = (!with_class(ui, root, "net-demo").is_empty()).then(net::NetDemo::new);
-        }
+        self.store = (!with_class(ui, root, "tasks").is_empty()).then(|| store::StoreDemo::new(ui));
+        self.net = (!with_class(ui, root, "net-demo").is_empty()).then(net::NetDemo::new);
     }
 
     /// The stage is about to be built again: the language of the markup
@@ -210,16 +204,12 @@ impl FeatureDemo {
         self.router = None;
         self.a11y_forms.clear();
         self.sandboxes.clear();
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            self.store = None;
-            self.net = None;
-        }
+        self.store = None;
+        self.net = None;
     }
 
     /// When the loop must run without input: an answer of the server.
     pub fn wake_at(&self) -> Option<f64> {
-        #[cfg(not(target_arch = "wasm32"))]
         if self.net.as_ref().is_some_and(|n| n.waiting()) {
             return Some(self.now + 0.05);
         }
@@ -257,24 +247,20 @@ impl FeatureDemo {
             }
             return true;
         }
-        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(store) = &mut self.store
+            && store.handle(ui, a)
         {
-            if let Some(store) = &mut self.store
-                && store.handle(ui, a)
-            {
-                return true;
+            return true;
+        }
+        if let Some(path) = name.strip_prefix("net.get:") {
+            if let Some(net) = &mut self.net {
+                net.get(ui, a.node, path);
             }
-            if let Some(path) = name.strip_prefix("net.get:") {
-                if let Some(net) = &mut self.net {
-                    net.get(ui, a.node, path);
-                }
-                return true;
-            }
+            return true;
         }
         match name {
             "drop.show" => self.dropped(ui, a),
             "a11y.read" => self.a11y_due = true,
-            #[cfg(not(target_arch = "wasm32"))]
             rf_app_kit::form::SUBMIT => {
                 for out in self.forms.filter(ui, vec![a.clone()]) {
                     self.handle(ui, widgets, &out);
@@ -309,10 +295,7 @@ impl FeatureDemo {
     pub fn frame(&mut self, ui: &mut Ui) -> bool {
         self.now = ui.now();
         let mut changed = false;
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            changed |= self.forms.frame(ui);
-        }
+        changed |= self.forms.frame(ui);
         if let Some(src) = self.mirror
             && (ui.is_animating() || self.mirror_frames > 0)
         {
@@ -344,14 +327,11 @@ impl FeatureDemo {
                 changed = true;
             }
         }
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            if let Some(store) = &mut self.store {
-                changed |= store.frame(ui);
-            }
-            if let Some(net) = &mut self.net {
-                changed |= net.frame(ui);
-            }
+        if let Some(store) = &mut self.store {
+            changed |= store.frame(ui);
+        }
+        if let Some(net) = &mut self.net {
+            changed |= net.frame(ui);
         }
         changed
     }
@@ -461,7 +441,6 @@ fn access_lines(n: &AccessNode, depth: usize, out: &mut String) {
 
 /// The rf-store demo: a list of tasks in a store, shown by two live
 /// queries (open and done). A write changes only the rows it touches.
-#[cfg(not(target_arch = "wasm32"))]
 mod store {
     use renderfi::{Action, Ui};
     use rf_store::view::ListView;
@@ -546,7 +525,6 @@ mod store {
 /// The rf-net demo: requests to a server in this program
 /// (`MockTransport`), so no network is used. A real app makes the same
 /// `Client` with `Client::new()`.
-#[cfg(not(target_arch = "wasm32"))]
 mod net {
     use super::say;
     use renderfi::{NodeId, Row, Ui};
@@ -561,10 +539,14 @@ mod net {
 
     impl NetDemo {
         pub fn new() -> NetDemo {
+            // The answer comes after a short wait, as from a real server.
+            // A browser cannot wait inside the program (the mock answers
+            // there at once, in the same frame), so the web build has none.
+            let wait = Duration::from_millis(if cfg!(target_arch = "wasm32") { 0 } else { 300 });
             let server = MockTransport::new();
-            server.on("GET", "/api/planets", |_| {
+            server.on("GET", "/api/planets", move |_| {
                 let planet = |name: &str, moons: i64| Json::obj([("name", Json::from(name)), ("moons", Json::from(moons))]);
-                MockResponse::json(&Json::arr([planet("Mercury", 0), planet("Venus", 0), planet("Earth", 1), planet("Mars", 2), planet("Jupiter", 95)])).pause(Duration::from_millis(300))
+                MockResponse::json(&Json::arr([planet("Mercury", 0), planet("Venus", 0), planet("Earth", 1), planet("Mars", 2), planet("Jupiter", 95)])).pause(wait)
             });
             NetDemo { client: Client::with_transport(server).base_url("http://api.test/"), pending: None }
         }
