@@ -3954,9 +3954,14 @@ fn image_of(ctx: &Context, node: NodeId, icon: Option<&str>, svg_type: Option<Ty
         }
     } else if is_kind(ctx, node, ctx.registry().find(atoms::IMAGE)) {
         let src = get(atoms::SRC)?;
+        // an SVG file shows as a picture too (`<img src="logo.svg">`), drawn
+        // as vectors: crisp at every scale
         match images.get(src) {
             Some(p) => return Some(Ok(Graphic::Pixels(p.clone()))),
-            None => src,
+            None => match vectors.named(src) {
+                Some(v) => return Some(Ok(Graphic::Vector(v))),
+                None => src,
+            },
         }
     } else {
         return None;
@@ -3965,6 +3970,7 @@ fn image_of(ctx: &Context, node: NodeId, icon: Option<&str>, svg_type: Option<Ty
         true => vectors.get(name).ok().map(Graphic::Vector),
         false => images.get(name).cloned().map(Graphic::Pixels),
     });
+    let svg = svg || crate::assets::is_svg_src(found);
     Some(Err(NoImage::Missing { src: found.to_string(), svg, placeholder }))
 }
 

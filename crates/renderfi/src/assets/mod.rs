@@ -423,6 +423,97 @@ pub(crate) fn at(file: Option<&str>, pos: rf_markup::Pos, msg: impl std::fmt::Di
     }
 }
 
+/// True for a `data:` URL: the file is in the URL itself.
+pub(crate) fn is_data_url(src: &str) -> bool {
+    src.trim_start().get(..5).is_some_and(|s| s.eq_ignore_ascii_case("data:"))
+}
+
+/// True when `src` names an SVG file: by its extension, or a `data:` URL of
+/// type `image/svg+xml`. (A file of another name is known by its content
+/// when it arrives, see [`looks_like_svg`].)
+pub(crate) fn is_svg_src(src: &str) -> bool {
+    let s = src.trim();
+    if is_data_url(s) {
+        return s[5..].trim_start().get(..13).is_some_and(|t| t.eq_ignore_ascii_case("image/svg+xml"));
+    }
+    let path = s.split(['?', '#']).next().unwrap_or(s);
+    path.len() > 4 && path[path.len() - 4..].eq_ignore_ascii_case(".svg")
+}
+
+/// True when the bytes of a file are SVG text: `<svg` or `<?xml` at the
+/// start (after a byte order mark and white space).
+pub(crate) fn looks_like_svg(bytes: &[u8]) -> bool {
+    let b = bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(bytes);
+    let start = b.iter().position(|c| !c.is_ascii_whitespace()).unwrap_or(b.len());
+    let b = &b[start..];
+    b.starts_with(b"<svg") || b.starts_with(b"<?xml") || b.starts_with(b"<!DOCTYPE svg")
+}
+
+/// True when the name of a file ends with the extension of a picture
+/// format that is not SVG (its content is then not looked at for SVG).
+fn has_raster_extension(path: &str) -> bool {
+    const EXT: &[&str] = &["png", "jpg", "jpeg", "gif", "webp", "bmp", "qoi", "ico", "tga", "tif", "tiff", "avif", "hdr", "exr", "pnm", "ppm", "pgm", "dds", "ktx2", "jxl", "heic"];
+    let name = path.rsplit('/').next().unwrap_or(path);
+    name.rsplit_once('.').is_some_and(|(_, e)| EXT.iter().any(|x| x.eq_ignore_ascii_case(e)))
+}
+
+/// The media type and the bytes of a `data:` URL: base64 (`;base64,`) or
+/// percent-encoded text.
+pub(crate) fn decode_data_url(src: &str) -> Result<(String, Vec<u8>), String> {
+    let body = src.trim()[5..].trim_start();
+    let comma = body.find(',').ok_or("a data: URL needs a comma before its data")?;
+    let (head, data) = (&body[..comma], &body[comma + 1..]);
+    let mut parts = head.split(';').map(str::trim);
+    let media = parts.next().unwrap_or("").to_ascii_lowercase();
+    let base64 = parts.any(|p| p.eq_ignore_ascii_case("base64"));
+    let bytes = if base64 { decode_base64(&percent_decode(data))? } else { percent_decode(data) };
+    Ok((if media.is_empty() { "text/plain".into() } else { media }, bytes))
+}
+
+fn percent_decode(s: &str) -> Vec<u8> {
+    let b = s.as_bytes();
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        let hex = |c: u8| (c as char).to_digit(16);
+        if b[i] == b'%'
+            && i + 2 < b.len()
+            && let (Some(h), Some(l)) = (hex(b[i + 1]), hex(b[i + 2]))
+        {
+            out.push((h * 16 + l) as u8);
+            i += 3;
+        } else {
+            out.push(b[i]);
+            i += 1;
+        }
+    }
+    out
+}
+
+fn decode_base64(s: &[u8]) -> Result<Vec<u8>, String> {
+    let mut out = Vec::with_capacity(s.len() / 4 * 3);
+    let (mut acc, mut bits) = (0u32, 0);
+    for &c in s {
+        let v = match c {
+            b'A'..=b'Z' => c - b'A',
+            b'a'..=b'z' => c - b'a' + 26,
+            b'0'..=b'9' => c - b'0' + 52,
+            b'+' | b'-' => 62,
+            b'/' | b'_' => 63,
+            b'=' => break,
+            c if c.is_ascii_whitespace() => continue,
+            _ => return Err(format!("a data: URL has '{}' in its base64", c as char)),
+        };
+        acc = (acc << 6) | v as u32;
+        bits += 6;
+        if bits >= 8 {
+            bits -= 8;
+            out.push((acc >> bits) as u8);
+        }
+    }
+    Ok(out)
+}
+
 // ---- events ----------------------------------------------------------------------
 
 /// What happened to an asset file (see `Ui::asset_events`).
@@ -1039,6 +1130,9 @@ impl Ui {
         if src.is_empty() {
             return false; // (a reference that was refused)
         }
+        if is_data_url(src) {
+            return self.load_data_url(node, src, svg);
+        }
         // a node of a sandboxed document: its policy decides; a node of a
         // remote file: redirects stay on that file's origin
         let doc = self.document_for(node);
@@ -1076,6 +1170,12 @@ impl Ui {
                 return false;
             }
         };
+        // a local file with no picture's extension may be SVG text
+        let svg = svg
+            || (doc.is_none()
+                && self.assets.is_sync(&path)
+                && !has_raster_extension(&path)
+                && self.assets.local.as_ref().and_then(|l| l.read(&path)).is_some_and(|b| looks_like_svg(&b)));
         let (check, max_pixels) = match doc {
             Some(d) => match self.document_image_limit(d) {
                 Ok(max) => (self.document_fetch_check(d, crate::sandbox::RefKind::Image), Some(max)),
@@ -1120,9 +1220,36 @@ impl Ui {
         }
     }
 
+    /// A `data:` URL: the picture is in it, so it loads at once. Its media
+    /// type (or its content) picks SVG or the image decoders.
+    fn load_data_url(&mut self, node: NodeId, src: &str, svg: bool) -> bool {
+        let what = if svg { "svg" } else { "image" };
+        let short: String = src.chars().take(40).collect();
+        if self.assets.has_failed(None, src) {
+            return false;
+        }
+        let r = decode_data_url(src).and_then(|(media, bytes)| {
+            if media == "image/svg+xml" || looks_like_svg(&bytes) {
+                self.put_svg(src, &bytes)
+            } else {
+                self.load_image(src, &bytes).map_err(|e| e.to_string())
+            }
+        });
+        match &r {
+            Ok(()) => self.send_load_action(node, src, None),
+            Err(e) => {
+                self.frame.warn(format!("{what} '{short}...': {e}"));
+                self.assets.note_failed(None, src);
+                self.set_broken(node, !svg);
+                self.send_load_action(node, src, Some(e));
+            }
+        }
+        r.is_ok()
+    }
+
     /// Parse the SVG file of a load and keep it under `name`. The load of
     /// a sandboxed document has a pixel limit for the pictures inside.
-    fn put_svg(&mut self, name: &str, bytes: &[u8]) -> Result<(), String> {
+    pub(crate) fn put_svg(&mut self, name: &str, bytes: &[u8]) -> Result<(), String> {
         let text = std::str::from_utf8(bytes).map_err(|_| "not UTF-8 text".to_string())?;
         let limit = self.assets.images.get(name).and_then(|l| l.max_pixels);
         let parsed = match limit {
@@ -1147,7 +1274,7 @@ impl Ui {
 
     /// The load of `src` ended: clear `:loading`, send `on-load` /
     /// `on-error`. Returns true when it worked.
-    fn image_load_done(&mut self, src: &str, r: Result<(), String>, warn: bool) -> bool {
+    pub(crate) fn image_load_done(&mut self, src: &str, r: Result<(), String>, warn: bool) -> bool {
         let Some(l) = self.assets.images.remove(src) else { return false };
         let (mut nodes, svg, path) = (l.nodes, l.svg, l.path);
         if let Err(e) = &r {
