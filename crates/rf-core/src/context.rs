@@ -664,7 +664,7 @@ impl Context {
         // (these change how the node's picture is shown, not the picture)
         // (a type's own property of such a name, like the `filter` text
         // of a tree view, is content)
-        let composite = matches!(prop, atoms::OPACITY | atoms::TRANSFORM | atoms::TRANSLATE | atoms::ROTATE | atoms::SCALE | atoms::TRANSFORM_ORIGIN | atoms::FILTER | atoms::BACKDROP_FILTER | atoms::MIX_BLEND_MODE) && Some(declared_by) == self.registry.node_type();
+        let composite = matches!(prop, atoms::OPACITY | atoms::TRANSFORM | atoms::TRANSLATE | atoms::ROTATE | atoms::SCALE | atoms::OFFSET_PATH | atoms::OFFSET_DISTANCE | atoms::OFFSET_ROTATE | atoms::OFFSET_ANCHOR | atoms::OFFSET_POSITION | atoms::TRANSFORM_ORIGIN | atoms::FILTER | atoms::BACKDROP_FILTER | atoms::MIX_BLEND_MODE) && Some(declared_by) == self.registry.node_type();
         let n = self.tree.get_mut(node).unwrap();
         let old = if selectors { n.get_set(prop).cloned().unwrap_or(Value::Null) } else { Value::Null };
         if n.store(prop, v) {

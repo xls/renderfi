@@ -1,7 +1,31 @@
 <box class="demo k-shake">
-  <text class="hint">The wrong password shakes. Press Replay to run it from the start.</text>
-  <box class="col">
-    <box class="field"><text>hunter2</text></box>
-    <text class="error">That is not the password.</text>
+  <text class="hint">Many keyframes close together, then a rest. Each effect takes its turn. The last one is only hover: try to catch the button.</text>
+  <box class="grid">
+    <box class="cell">
+      <box class="field"><text>hunter2</text></box>
+      <text class="error">That is not the password.</text>
+      <text class="label">error shake</text>
+    </box>
+    <box class="cell">
+      <box class="tower"><box class="floor3"/><box class="floor2"/><box class="floor1"/></box>
+      <text class="label">earthquake: turn and move</text>
+    </box>
+    <box class="cell">
+      <box class="pill wobble"><text>New</text></box>
+      <text class="label">wobble</text>
+    </box>
+    <box class="cell">
+      <box class="pill band"><text>Like</text></box>
+      <text class="label">rubber band</text>
+    </box>
+    <box class="cell">
+      <svg class="star" src="icons/star.svg"/>
+      <text class="label">tada</text>
+    </box>
+    <box class="cell dodge">
+      <box class="runner"><text>Catch me</text></box>
+      <box class="zone z1"/><box class="zone z2"/><box class="zone z3"/><box class="zone z4"/>
+      <text class="label">catch me if you can (hover)</text>
+    </box>
   </box>
 </box>

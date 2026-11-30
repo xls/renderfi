@@ -57,9 +57,12 @@ and 10.3 MB with `--no-default-features --features font-sans,animations`
 On 2026-11-30 the standard CSS of painting (several mask layers,
 `clip-path` with `path()`, `shape()` and boxes, `border-image`,
 `mask-border`, `background-attachment`, `background-blend-mode`,
-`image-set()`, `cross-fade()` and gradient color spaces) made the small
-builds about 30 KB larger (hello 4.99 MB). It is part of CSS, so it stays
-in the core; a page that does not use it pays no time for it.
+`image-set()`, `cross-fade()` and gradient color spaces), `::first-line`,
+`::first-letter`, `text-decoration-skip-ink`, scroll-driven animations and
+`animation-composition` made the small builds about 0.15 MB larger
+(hello 5.10 MB). They are part of CSS, so they stay in the core; a page
+that does not use them pays no time for them. Motion paths are the Cargo
+feature `motion-path`.
 
 The small builds grew by about 0.4 MB on 2026-11-29 (hello from 4.09 MB).
 Most of it is signals (about 0.18 MB: the state by name and expressions in
@@ -144,6 +147,7 @@ renderer (fatmap), the developer tools or the screen reader bridge.
 | `inspect` | source positions of nodes and rules for the inspector and the layout editor |
 | `accessibility` | the accessibility tree for screen readers (`accessibility_tree`) |
 | `animations` | CSS `transition` and `animation`, and view transitions; without them style changes jump, and `start_view_transition` makes its change with no motion |
+| `motion-path` | CSS motion paths: `offset-path`, `offset-distance`, `offset-rotate`, `offset-anchor` and `offset-position` ([Motion path](css.md#motion-path)); without it they give a warning and nothing moves along a path. The C library always has it |
 | `images` | all image decoders below |
 | `intl` | locale formatting like JavaScript's `Intl` (rf-intl): `formatNumber`, `formatDate`, `relativeTime`, `plural`, `formatList` in expressions and the plural rules of language tables, in English. Without it the functions write plain numbers and dates ([locale-formatting.md](locale-formatting.md)) |
 | `intl-locales` | `intl` with the tables of 34 locales (about 360 KB of text) |
@@ -162,7 +166,7 @@ renderer (fatmap), the developer tools or the screen reader bridge.
 | `dock` | docking: splits, tab groups, panels |
 | `pickers` | the date, time and colour pickers (needs `basic`) |
 | `code-editor` | the `code-editor` (pulls in rf-syntax) |
-| `skins` | the built-in skins (harbor, mono, slate) and skin switching (needs `basic`) |
+| `skins` | the built-in skins (harbor, mono, slate, tokyo) and skin switching (needs `basic`) |
 
 The shared pieces (the CSS-variable helpers of `skin`, the row pooling of
 `reuse.rs`, the tree helpers) are built when a group needs them. Scroll bars

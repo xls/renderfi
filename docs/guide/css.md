@@ -1082,6 +1082,7 @@ A change in one child balances the columns of the whole box again; the cost is a
 `relative` and `static` are the same here: the node is in the flow, and the four distances do nothing.
 
 `position: fixed` places the node against the window: it does not scroll, and no node above it clips it. This holds inside a widget that places its children too.
+On an axis where it has no distance (`left` and `right`, or `top` and `bottom`, are both `auto`), it sits at its static position, as in CSS: where its parent would put it as an absolute node with no distances. So a popup in the top layer with no `left` and `top` opens where its place in the tree is, for example under its button with a `margin-top`.
 It still fades with the opacity of the nodes above it and goes away with their `display: none`. It is drawn above the page (in the root's stacking context).
 As in CSS, a `transform` above a fixed node is its containing block: the node is then placed like an absolute node against its parent's padding box, and moves, scrolls and is clipped with what is around it. When the transform comes or goes, the node changes in the same update.
 With a fixed node in the tree, a new window size lays out the whole tree again.
@@ -1720,6 +1721,35 @@ Limits:
 - A node placed by a native widget (`place_clipped`) is flat.
 - `perspective` and `transform-style` do not work as the default of a custom node type. Set them in CSS or on the node.
 
+### Motion path
+
+A node can move along a path (CSS Motion Path). The path is in the box of the node's parent. The node keeps its layout box: like a transform, the path changes painting and hit testing only.
+
+- `offset-path` is the path. It is one of these, with an optional box of the parent (`border-box`, the default, `padding-box` or `content-box`):
+  - `path("M 20 100 C 60 20, 140 20, 180 100")`: SVG path data in px, from the top left corner of the box.
+  - `circle()`, `ellipse()`, `inset()`, `polygon()`, `rect()` and `xywh()`: the outline of the shape. A circle or an ellipse starts at its right and goes clockwise. A box starts at the left end of its top edge and goes clockwise.
+  - `ray(angle [size] [contain] [at position])`: a straight line. `0deg` points up, `90deg` to the right. The size is `closest-side` (the default), `closest-corner`, `farthest-side`, `farthest-corner` or `sides`, measured from the start. `contain` keeps the node on the ray.
+  - A box alone (`offset-path: content-box`): the edge of that box, with the parent's `border-radius`.
+  - `none` (the default): no path.
+- `offset-distance` is how far along the path the node is: a length, or a percentage of the length of the path. A closed path (a shape, a path that ends with `Z`) goes around. An open path stops at its ends. A ray goes on.
+- `offset-rotate` turns the node: `auto` (the default) along the path, `reverse` against it, an angle, or `auto` or `reverse` with an angle that is added (`auto 90deg`).
+- `offset-anchor` is the point of the node that goes on the path: `auto` (the default) is the `transform-origin`, or a position (`left top`, `20% 50%`).
+- `offset-position` is where `ray()` starts, and the center of `circle()` and `ellipse()` without `at`. `normal` (the default) is the middle of the box, `auto` the node's own top left corner, or a position in the box.
+- The shorthand `offset` is `[position] [path [distance] [rotate]] [/ anchor]`: `offset: path("M 0 0 L 100 0") 50% auto / center`.
+
+The path comes after `translate`, `rotate` and `scale` and before `transform`, as in CSS Transforms 2. So `transform: translateX(10px)` moves the node along the turned path.
+
+```css
+@keyframes along { from { offset-distance: 0% } to { offset-distance: 100% } }
+.plane { offset-path: path("M 20 100 C 60 20, 140 20, 180 100"); animation: along 3s ease-in-out infinite alternate }
+.moon { offset-path: circle(80px at 50% 50%); offset-rotate: 0deg; animation: along 8s linear infinite }
+.hand { offset-path: ray(0deg closest-side); offset-anchor: 50% 100%; offset-distance: 0%; transition: offset-path 300ms }
+```
+
+All of them animate. `offset-distance` blends as a length. `offset-rotate` blends its angle if both sides have the same `auto` or `reverse`. `offset-anchor` and `offset-position` blend as positions. If both paths are of one kind, `offset-path` blends: two `path()` values with the same commands go point by point, two circles blend their radius and center. Other pairs switch half way.
+
+The engine works out the matrix of the path after each layout, from the sizes of the node and of its parent box. A parent that grows moves the node on its new path in the same update. A node without `offset-path` costs nothing, and a slim build leaves motion paths out with the Cargo feature `motion-path` (on by default). The other `offset-*` values are kept only next to an `offset-path`: keyframes that bring a path to a node without one start from their first values.
+
 ### Effects
 
 These properties change how the finished picture of a node is shown. They never change the layout.
@@ -1857,7 +1887,7 @@ Things to know:
 
 The shorthand is split into `transition-property`, `transition-duration`, `transition-timing-function`, `transition-delay` and `transition-behavior`, so a rule can change one of them (`.slow { transition-duration: 1s }`) and the stronger rule wins per longhand. Each longhand is a comma list. There are as many transitions as `transition-property` has items; a shorter list repeats from its start (CSS does the same). `transition-behavior: allow-discrete` lets `display` and `overlay` take part (see [Exit with allow-discrete](#exit-with-allow-discrete)); other values that cannot move switch at the end anyway.
 
-Animatable properties: `background-color`, `background-gradient-to`, `border-color`, `border-width`, `border-radius`, `color`, `opacity`, `font-size`, `flex-grow`, `flex-shrink`, `width`, `height`, `min-width`, `min-height`, `max-width`, `max-height`, `flex-basis`, `left`, `top`, `right`, `bottom`, `gap`, `padding`, `margin`, `transform`, `translate`, `rotate`, `scale`, `transform-origin`, `perspective`, `perspective-origin`, `filter`, `backdrop-filter`, `clip-path`, `mask-image`, `mask-position`, `mask-size`, `mix-blend-mode`, `object-position`, `background-image`, `box-shadow`, `text-shadow`, `font-weight`, `font-variation-settings` (axis by axis, when both sides name the same axes), the four corner radii (`border-top-left-radius` and so on), the width and the color of each border side (`border-top-width`, `border-top-color` and so on), `outline-width`, `outline-color` and `outline-offset`.
+Animatable properties: `background-color`, `background-gradient-to`, `border-color`, `border-width`, `border-radius`, `color`, `opacity`, `font-size`, `flex-grow`, `flex-shrink`, `width`, `height`, `min-width`, `min-height`, `max-width`, `max-height`, `flex-basis`, `left`, `top`, `right`, `bottom`, `gap`, `padding`, `margin`, `transform`, `translate`, `rotate`, `scale`, `offset-path`, `offset-distance`, `offset-rotate`, `offset-anchor`, `offset-position`, `transform-origin`, `perspective`, `perspective-origin`, `filter`, `backdrop-filter`, `clip-path`, `mask-image`, `mask-position`, `mask-size`, `mix-blend-mode`, `object-position`, `background-image`, `box-shadow`, `text-shadow`, `font-weight`, `font-variation-settings` (axis by axis, when both sides name the same axes), the four corner radii (`border-top-left-radius` and so on), the width and the color of each border side (`border-top-width`, `border-top-color` and so on), `outline-width`, `outline-color` and `outline-offset`.
 
 How the new values blend:
 
@@ -1987,6 +2017,51 @@ A transition that runs is shown over an animation of the same property (the CSS 
 .once { animation: pulse 300ms 2 forwards }
 .later { animation: slide 1s ease-out 500ms both; animation-direction: reverse }
 .pulse.stopped { animation-play-state: paused }
+```
+
+#### Scroll-driven animations
+
+`animation-timeline` lets the scroll position drive an animation instead of the clock (CSS Scroll-driven Animations). The keyframes are the same. No code runs per frame.
+
+- `scroll()` follows the scroll position of a scroll container: `scroll(nearest)` (the default) is the nearest one above the node, `scroll(root)` the root node, `scroll(self)` the node itself. The axis is `block` (the default, down), `inline` (across), `x` or `y`: `scroll(root x)`. 0% is the top, 100% is the end of the scroll range.
+- `view()` follows where the node is in the scroll port of the nearest scroll container above it. At 0% its start edge comes in at the end of the port. At 100% its end edge goes out at the start. This is the range `cover`. `view(x)` takes the other axis. `view(20px 10%)` makes the port smaller at its start and its end. The default inset is `auto`: the `scroll-padding`.
+- A name (`--list`) uses a timeline that a node declares. `scroll-timeline: --list [axis]` follows the node's own scroll position. `view-timeline: --card [axis] [inset]` follows where the node is in its scroll container. The longhands are `scroll-timeline-name`, `scroll-timeline-axis`, `view-timeline-name`, `view-timeline-axis` and `view-timeline-inset`. The node itself and the nodes inside it see the name. `timeline-scope` on a node above (`timeline-scope: --card`, or `all`) shows a name to its whole subtree, so a sibling can use it.
+- `animation-range: start [end]` picks the part of the timeline the animation runs in. An edge is one of these:
+  - `normal`: the start or the end of the whole timeline.
+  - A length or a percentage of the whole timeline.
+  - A part of a view timeline, with an optional length or percentage: `cover`, `contain`, `entry`, `exit`, `entry-crossing` or `exit-crossing`.
+
+  In `contain` the node is all in the port, or fills it. In `entry` it comes in, in `exit` it goes out. In `entry-crossing` and `exit-crossing` its start edge or its end edge crosses the port. `animation-range: entry` is `entry 0%` to `entry 100%`. `animation-range: entry 20% exit 80%` starts in one part and ends in another. The longhands are `animation-range-start` and `animation-range-end`.
+
+The animation has no duration of its own. The range is its length, and the iterations share it. `animation-delay` does not count. Before and after the range the animation has no effect. `animation-fill-mode` can keep the first or the last keyframe there. The end of the range still shows the last keyframe. A timeline can be not active: no scroll container, nothing to scroll on that axis, an unknown name, or `none`. Then the animation has no effect.
+
+`animation-timeline`, `animation-range` and `animation-composition` are not part of the `animation` shorthand, as on the web. `animation` sets them back to their first values (`auto`, `normal`, `replace`). So write them after the shorthand:
+
+```css
+@keyframes grow { from { transform: scaleX(0) } to { transform: scaleX(1) } }
+@keyframes appear { from { opacity: 0; translate: 0 40px } to { opacity: 1; translate: 0 0 } }
+.progress { transform-origin: left; animation: grow linear; animation-timeline: scroll(root) }
+.card { animation: appear ease-out both; animation-timeline: view(); animation-range: entry 0% entry 100% }
+.gallery { overflow: auto; scroll-timeline: --gallery x }
+.gallery-dots { animation: grow linear; animation-timeline: --gallery }
+```
+
+The progress is worked out after each update in which a scroll position moved or something was laid out. Only a node whose progress changed is styled again. While nothing scrolls, nothing is done. A node before or after its range keeps one value. So a card far out of view costs nothing while the list scrolls. `ui.is_animating()` stays false for such an animation: it needs no frames of its own. The timelines use the places of the layout boxes. A `transform` on the subject or above it does not move its view timeline, as on the web. The tools' list of animations (`ui.animations()`) leaves scroll-driven animations out.
+
+#### Composition
+
+`animation-composition: replace | add | accumulate` has one value per animation. It says how the keyframes join the value under the animation. That value is the node's own value, or what the animations before this one in the list made of it.
+
+- `replace` (the default): the keyframes' value.
+- `add`: the two together. Numbers, lengths and colors are summed. A `transform` list is the list under it, then the keyframes' list. So `translateX(10px)` under `rotate(45deg)` gives `translateX(10px) rotate(45deg)`. `scale` multiplies. A `filter` list and the shadows are joined the same way.
+- `accumulate`: if both lists have the same functions, function by function. Moves and turns are summed, scales from 1: `scale(1.5)` with `scale(2)` gives `scale(2.5)`, where `add` gives `scale(3)`. Lists with other functions are added.
+
+A keyframe that is left out (no `from`, say) is the value under the animation. Values that cannot be summed (a shape, a picture, a keyword) are replaced. A transform list holds six functions: a sum with more is replaced.
+
+```css
+@keyframes nudge { from, to { transform: translateX(8px) } }
+@keyframes spin { to { rotate: 360deg } }
+.icon { transform: scale(1.2); animation: nudge 300ms, spin 2s linear infinite; animation-composition: add }
 ```
 
 ### View transitions

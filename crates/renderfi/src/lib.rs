@@ -19,6 +19,7 @@ mod access;
 mod assets;
 mod pool;
 mod scope;
+mod timeline;
 pub mod canvas;
 mod anchor;
 mod animate;
@@ -190,6 +191,7 @@ pub const FEATURES: &[(&str, bool)] = &[
     ("inspect", cfg!(feature = "inspect")),
     ("accessibility", cfg!(feature = "accessibility")),
     ("animations", cfg!(feature = "animations")),
+    ("motion-path", cfg!(feature = "motion-path")),
     ("intl", cfg!(feature = "intl")),
     ("intl-locales", cfg!(feature = "intl-locales")),
 ];
@@ -315,6 +317,11 @@ pub struct Ui {
     anim_clock: Option<animate::TimeScale>,
     /// `view_key` when `view_changed` last looked.
     seen_view: u64,
+    /// What the scroll-driven animations last saw: the view key and the
+    /// version of the timelines (see timeline.rs).
+    timeline_key: (u64, u64),
+    /// Updates in a row that the timelines asked for (a loop guard).
+    timeline_reruns: u8,
     /// `paint_state` of the last rendered frame.
     rendered: Option<(u64, u64, u64, u32, u32)>,
     /// What the UI was right after the update of `needs_render`: while it
@@ -410,6 +417,8 @@ impl Ui {
             present_time: 0.0,
             anim_clock: None,
             seen_view: 0,
+            timeline_key: (0, 0),
+            timeline_reruns: 0,
             rendered: None,
             updated: None,
             native: Default::default(),
@@ -1351,6 +1360,14 @@ impl Ui {
         if self.view_transition_begin() {
             return self.update(width, height);
         }
+        // scroll-driven animations follow the scroll positions and the new
+        // layout: the nodes whose progress changed are styled once more
+        // (timeline.rs). Nothing is done without such animations.
+        if self.timelines_pass(stats.relayout) && self.timeline_reruns < 4 {
+            self.timeline_reruns += 1;
+            return self.update(width, height);
+        }
+        self.timeline_reruns = 0;
         rf_trace::counter!("nodes", stats.nodes);
         rf_trace::counter!("restyled nodes", if stats.relayout || stats.styled > 0 { stats.styled } else { 0 });
         rf_trace::counter!("relayout", stats.relayout as u8);
@@ -1822,6 +1839,10 @@ mod placing_tests;
 mod space3d_tests;
 #[cfg(test)]
 mod single_transform_tests;
+#[cfg(test)]
+mod scroll_timeline_tests;
+#[cfg(all(test, feature = "motion-path"))]
+mod motion_path_tests;
 #[cfg(test)]
 mod object_fit_tests;
 #[cfg(test)]

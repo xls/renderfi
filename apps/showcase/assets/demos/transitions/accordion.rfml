@@ -1,11 +1,35 @@
 <box class="demo t-accordion">
-  <text class="hint">Open and close the sections: height goes from 0 to auto and back.</text>
+  <text class="hint">Open and close the sections: height goes from 0 to auto and back, whatever is inside: a card, a chart, a form.</text>
   <box class="sections">
-    <button class="head try" on-click="toggle"><svg class="arrow"/><text>What is renderfi?</text></button>
-    <box class="body"><text>A UI library for Rust that draws with the GPU. You write markup and CSS; the core does layout, style, text and animation.</text></box>
-    <button class="head" on-click="toggle"><svg class="arrow"/><text>Do transitions cost code?</text></button>
-    <box class="body"><text>No. The core runs every transition and animation. No script runs per frame, and an idle UI does no work at all.</text></box>
-    <button class="head" on-click="toggle"><svg class="arrow"/><text>Why does the padding not jump?</text></button>
-    <box class="body"><text>The end height is measured with the end values of the body's own transitions, so the padding and the height arrive at the same time.</text></box>
+    <button class="head try" on-click="toggle"><svg class="arrow"/><text>Profile</text></button>
+    <box class="body">
+      <box class="profile">
+        <box class="avatar"><text>AL</text></box>
+        <box class="who"><text class="name">Ada Lovelace</text><text class="role">Engineer, London</text></box>
+        <button class="primary"><text>Follow</text></button>
+        <button><text>Message</text></button>
+      </box>
+    </box>
+    <button class="head" on-click="toggle"><svg class="arrow"/><text>Weekly activity</text></button>
+    <box class="body">
+      <box class="chart">
+        <box class="day"><box class="bar" style="height: 24"/><text>Mon</text></box>
+        <box class="day"><box class="bar" style="height: 40; transition-delay: 40ms"/><text>Tue</text></box>
+        <box class="day"><box class="bar" style="height: 32; transition-delay: 80ms"/><text>Wed</text></box>
+        <box class="day"><box class="bar" style="height: 56; transition-delay: 120ms"/><text>Thu</text></box>
+        <box class="day"><box class="bar" style="height: 45; transition-delay: 160ms"/><text>Fri</text></box>
+        <box class="day"><box class="bar" style="height: 17; transition-delay: 200ms"/><text>Sat</text></box>
+        <box class="day"><box class="bar" style="height: 11; transition-delay: 240ms"/><text>Sun</text></box>
+      </box>
+    </box>
+    <button class="head" on-click="toggle"><svg class="arrow"/><text>Notifications</text></button>
+    <box class="body">
+      <box class="form">
+        <input placeholder="you@example.com"/>
+        <toggle checked>A summary every week</toggle>
+        <toggle>Mentions and replies</toggle>
+        <button class="primary"><text>Save</text></button>
+      </box>
+    </box>
   </box>
 </box>

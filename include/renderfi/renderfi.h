@@ -1476,6 +1476,7 @@ typedef enum RfSkin {
     RF_SKIN_MONO = 2, /* Flat: square corners, outlines, monospace. */
     RF_SKIN_SLATE = 3, /* Inspired by Windows 11. */
     RF_SKIN_PLATFORM = 4, /* The skin made for the running system: Harbor on macOS and iOS, Slate on Windows, else the default. */
+    RF_SKIN_TOKYO = 5, /* The colors of the Tokyo Night theme: deep navy with soft blue, purple and cyan. */
     RF_SKIN_MAX_ENUM = 0x7FFFFFFF
 } RfSkin;
 

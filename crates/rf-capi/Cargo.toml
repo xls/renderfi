@@ -74,7 +74,7 @@ dds = ["renderfi/dds"]
 [dependencies]
 # Observers and virtual lists are in every build of the C library (it has
 # no feature bits for them).
-renderfi = { path = "../renderfi", default-features = false, features = ["observers", "virtual-lists"] }
+renderfi = { path = "../renderfi", default-features = false, features = ["observers", "virtual-lists", "motion-path"] }
 rf-math = { path = "../rf-math", optional = true }
 rf-widgets = { path = "../rf-widgets", default-features = false, features = ["basic", "tree-view", "data-grid", "property-grid", "dock", "pickers", "skins", "languages"], optional = true }
 rf-nodegraph = { path = "../rf-nodegraph", optional = true }

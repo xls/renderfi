@@ -30,7 +30,7 @@ mod media;
 mod selector;
 mod shorthand;
 
-pub use shorthand::{ANIMATION_LONGHANDS, Expanded, TRANSITION_LONGHANDS, expand as expand_shorthand, family_longhands, join_lists};
+pub use shorthand::{ANIMATION_ALL, ANIMATION_EXTRAS, ANIMATION_LONGHANDS, ANIMATION_RESET_DEFAULTS, ANIMATION_RESET_LONGHANDS, Expanded, TRANSITION_LONGHANDS, expand as expand_shorthand, family_longhands, is_range_name, join_lists};
 pub use cascade::Won;
 pub use counters::{CounterOp, counter_text, marker_text, parse_counter_ops};
 

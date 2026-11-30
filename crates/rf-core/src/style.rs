@@ -741,7 +741,7 @@ fn parse_angle_unit(s: &str) -> Option<f32> {
 
 /// Split the arguments of a function at the commas that are not inside
 /// brackets (`atan2(1, 2), 3` is two).
-fn split_commas(s: &str) -> Vec<&str> {
+pub(crate) fn split_commas(s: &str) -> Vec<&str> {
     let (mut depth, mut start) = (0, 0);
     let mut out = Vec::new();
     for (i, ch) in s.char_indices() {
@@ -970,11 +970,14 @@ pub struct NodeTransform {
     /// CSS `backface-visibility: hidden`: nothing is drawn while the node
     /// shows its back.
     pub backface_hidden: bool,
+    /// The motion path (`offset-path` and the other `offset-*`
+    /// properties): nearly no node has one.
+    pub offset: Option<Box<crate::offset::Offset>>,
 }
 
 impl Default for NodeTransform {
     fn default() -> Self {
-        NodeTransform { list: TransformList::default(), single: [TransformFn::None; 3], origin: TransformOrigin::CENTER, perspective: 0.0, perspective_origin: TransformOrigin::CENTER, preserve_3d: false, backface_hidden: false }
+        NodeTransform { list: TransformList::default(), single: [TransformFn::None; 3], origin: TransformOrigin::CENTER, perspective: 0.0, perspective_origin: TransformOrigin::CENTER, preserve_3d: false, backface_hidden: false, offset: None }
     }
 }
 
@@ -989,9 +992,15 @@ impl NodeTransform {
         !self.moves() && self.perspective <= 0.0 && !self.preserve_3d && !self.backface_hidden
     }
 
-    /// A function is set: `transform`, `translate`, `rotate` or `scale`.
+    /// A function is set: `transform`, `translate`, `rotate`, `scale`
+    /// or `offset-path`.
     pub fn moves(&self) -> bool {
-        !self.list.is_none() || self.single != [TransformFn::None; 3]
+        !self.list.is_none() || self.single != [TransformFn::None; 3] || self.offset.as_ref().is_some_and(|o| o.moves())
+    }
+
+    /// The motion path, when the node moves on one.
+    pub fn path(&self) -> Option<&crate::offset::Offset> {
+        self.offset.as_deref().filter(|o| o.moves())
     }
 
     /// True when a function can move things out of the plane: the node is
@@ -1001,9 +1010,11 @@ impl NodeTransform {
     }
 
     /// All functions in the order they apply: `translate`, `rotate`,
-    /// `scale`, then the `transform` list (the first is the outermost).
+    /// `scale`, the motion path (as the last layout placed the node), then
+    /// the `transform` list (the first is the outermost).
     pub fn functions(&self) -> impl Iterator<Item = &TransformFn> + Clone {
-        self.single.iter().filter(|f| **f != TransformFn::None).chain(self.list.used())
+        let path = self.path().map(|o| &o.resolved).filter(|f| **f != TransformFn::None);
+        self.single.iter().filter(|f| **f != TransformFn::None).chain(path).chain(self.list.used())
     }
 
     /// The matrix for a node with the border box `x, y, width, height` (see [`TransformList::matrix`]).
@@ -2261,6 +2272,7 @@ impl StyleBase {
                 a::MARGIN_TOP | a::MARGIN_RIGHT | a::MARGIN_BOTTOM | a::MARGIN_LEFT | a::PADDING_TOP | a::PADDING_RIGHT | a::PADDING_BOTTOM | a::PADDING_LEFT | a::ROW_GAP | a::COLUMN_GAP | a::OVERFLOW_X | a::OVERFLOW_Y => {}
                 a::SCROLL_PADDING_TOP | a::SCROLL_PADDING_RIGHT | a::SCROLL_PADDING_BOTTOM | a::SCROLL_PADDING_LEFT | a::SCROLL_MARGIN_TOP | a::SCROLL_MARGIN_RIGHT | a::SCROLL_MARGIN_BOTTOM | a::SCROLL_MARGIN_LEFT | a::OVERSCROLL_BEHAVIOR_X | a::OVERSCROLL_BEHAVIOR_Y => {}
                 a::TRANSFORM | a::TRANSFORM_ORIGIN | a::PERSPECTIVE | a::PERSPECTIVE_ORIGIN | a::TRANSFORM_STYLE | a::BACKFACE_VISIBILITY | a::TRANSLATE | a::ROTATE | a::SCALE if !declared => {}
+                a::OFFSET_PATH | a::OFFSET_DISTANCE | a::OFFSET_ROTATE | a::OFFSET_ANCHOR | a::OFFSET_POSITION if !declared => {}
                 // set only where declared: an image without them uses its `fit`
                 a::OBJECT_FIT | a::OBJECT_POSITION if !declared => {}
                 // no gradient (the blank style has none): the default color,
@@ -2590,6 +2602,7 @@ fn apply<'v>(ctx: &Context, cs: &mut ComputedStyle, late: &mut Late<'v>, env: &L
         }
         a::TRANSFORM_ORIGIN => late.origin = Some(value),
         a::PERSPECTIVE | a::PERSPECTIVE_ORIGIN | a::TRANSFORM_STYLE | a::BACKFACE_VISIBILITY | a::TRANSLATE | a::ROTATE | a::SCALE => space_property(late, name, value),
+        a::OFFSET_PATH | a::OFFSET_DISTANCE | a::OFFSET_ROTATE | a::OFFSET_ANCHOR | a::OFFSET_POSITION => space_property(late, name, value),
         // effects: text values, read in `finish` (nearly never set)
         name if is_effect(name) => {
             if late.own.contains(&name) {
@@ -3375,6 +3388,31 @@ fn space_property(late: &mut Late, name: Atom, value: &Value) {
             match which.parse(text) {
                 Ok(f) => space.single[which as usize] = f,
                 Err(e) => late.space_warnings.push(e),
+            }
+        }
+        #[cfg(not(feature = "motion-path"))]
+        a::OFFSET_PATH | a::OFFSET_DISTANCE | a::OFFSET_ROTATE | a::OFFSET_ANCHOR | a::OFFSET_POSITION => {
+            if !text.is_empty() {
+                late.space_warnings.push(format!("offset-path: '{text}': motion paths need the motion-path feature of renderfi"));
+            }
+        }
+        #[cfg(feature = "motion-path")]
+        a::OFFSET_PATH | a::OFFSET_DISTANCE | a::OFFSET_ROTATE | a::OFFSET_ANCHOR | a::OFFSET_POSITION => {
+            use crate::offset;
+            // (an empty value is the default)
+            if text.is_empty() {
+                return;
+            }
+            let o = space.offset.get_or_insert_default();
+            let r = match name {
+                a::OFFSET_PATH => offset::Path::parse(text).map(|p| (o.path, o.coord) = p.map_or((None, offset::CoordBox::Border), |(p, b)| (Some(p), b))),
+                a::OFFSET_DISTANCE => crate::effects::Len::parse(text).map(|d| o.distance = d).ok_or_else(|| format!("offset-distance: '{text}' is not a length or a percentage")),
+                a::OFFSET_ROTATE => offset::Rotate::parse(text).map(|r| o.rotate = r),
+                a::OFFSET_ANCHOR => offset::parse_anchor(text).map(|p| o.anchor = p),
+                _ => offset::Position::parse(text).map(|p| o.position = p),
+            };
+            if let Err(e) = r {
+                late.space_warnings.push(e);
             }
         }
         _ => {}

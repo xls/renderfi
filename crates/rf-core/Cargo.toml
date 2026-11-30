@@ -8,4 +8,11 @@ description = "renderfi core: node tree, runtime reflection, values, threading m
 [dependencies]
 rf-layout = { path = "../rf-layout" }
 rf-util = { path = "../rf-util" }
+# `clip-path: path()` and `offset-path: path()` read SVG path data; a
+# `clip-path: url()` reads an SVG clipPath.
 rf-svg = { path = "../rf-svg" }
+
+[features]
+# Motion paths: `offset-path` and the other `offset-*` properties. Without
+# it they give a warning and the node does not move.
+motion-path = []

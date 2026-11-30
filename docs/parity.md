@@ -33,7 +33,7 @@ The check proves that the engine takes a feature. It does not prove that every c
 
 | part | done | partial | missing | not planned: legacy |
 |---|---|---|---|---|
-| 1. CSS | 87 | 19 | 27 | 3 |
+| 1. CSS | 90 | 19 | 26 | 3 |
 | 2. DOM and platform APIs | 33 | 21 | 5 | 1 |
 | 3. Library patterns | 25 | 7 | 1 | 0 |
 | 4. Renderfi-only features | 14 | 0 | 0 | 0 |
@@ -43,7 +43,7 @@ The check proves that the engine takes a feature. It does not prove that every c
 The largest missing parts for a port of a React app:
 
 - **No events from layout and scrolling**: no ResizeObserver, IntersectionObserver or scroll event. The app reads `ui.layout(node)` and `ui.scroll_offset(node)` after an update.
-- **No animation events and no animation handles**: no `animationend` or `transitionend`, no `element.animate()`, no scroll-driven animations.
+- **No animation events and no animation handles**: no `animationend` or `transitionend`, no `element.animate()`.
 - **No touch events**: a touch screen comes in as one pointer and as finger scrolls, so there is no multi-touch of your own; pinches and turns come as one gesture event (from the platform on macOS only for now). Gestures, `touch-action`, pointer capture and drag and drop inside the app are there.
 - **No query cache:** rf-store keeps local data with live queries, but there is no fetch cache like React Query.
 - **No video.** Rich text editing (`contenteditable`) keeps a model of blocks with styled text: images, tables and other nodes inside editable content are not kept.
@@ -220,7 +220,9 @@ The largest missing parts for a port of a React app:
 | `@keyframes k { to { opacity: 0 } } .a { animation: k 1s infinite alternate }`, `animation-name`, `animation-duration`, `animation-timing-function`, `animation-delay`, `animation-iteration-count`, `animation-direction`, `animation-fill-mode`, `animation-play-state: paused` | the same: [Keyframes and animation](guide/css.md#keyframes-and-animation) | done | `crates/renderfi/src/tests.rs`, `apps/showcase/tests/showcase.rs`, `crates/renderfi/src/web_tests.rs` | `keyframes/iterations`, `keyframes/stagger` |
 | FLIP and layout animations | `transition: layout 200ms`: a node glides when the layout moves it (only renderfi has it). A keyed list glides on reorder, insert and remove with `@starting-style` and `:exiting`. The box moves; its size jumps (no scale like Framer's `layout`): [Layout glides](guide/css.md#layout-glides) | done | `crates/renderfi/src/glide_tests.rs`, `crates/renderfi/src/motion_state_tests.rs` | `layout/filter`, `layout/presence` |
 | `view-transition-name: card`, `::view-transition-group(card) { animation-duration: 1s }`, `::view-transition-old(*) { animation: none }`, `::view-transition-new(root) { opacity: 1 }`, `::view-transition-image-pair(card) { opacity: 1 }`, `document.startViewTransition()` | `ui.start_view_transition(change)` (C: `rfStartViewTransition`): pictures of the named nodes and of the window, then the parts in the top layer morph and fade; CSS styles the parts. `::view-transition-new(root)` draws nothing (the window is live under the old picture); no `@view-transition` for pages: [View transitions](guide/css.md#view-transitions) | partial | `crates/renderfi/src/view_transition_tests.rs`, `crates/rf-render/tests/gpu/view_transition.rs` | `transitions/view` |
-| `animation-timeline: scroll()`, `animation-composition: add`, `offset-path: circle(50%)` | scroll-driven animations and motion paths | missing | | |
+| `animation-timeline: scroll()`, `animation-timeline: view()`, `animation-timeline: scroll(root x)`, `animation-range: entry 10% exit 90%`, `animation-range-start`, `animation-range-end`, `scroll-timeline: --list`, `scroll-timeline-name`, `scroll-timeline-axis`, `view-timeline: --card block`, `view-timeline-name`, `view-timeline-axis`, `view-timeline-inset`, `timeline-scope: --card` | the same: the scroll position drives the keyframes, with no code per frame. Only a node whose progress changed is styled again; nothing is done while nothing scrolls. The tools' list of animations leaves them out: [Scroll-driven animations](guide/css.md#scroll-driven-animations) | done | `crates/renderfi/src/scroll_timeline_tests.rs`, `crates/renderfi/src/timeline.rs` | `scrolling/scroll-driven` |
+| `animation-composition: add`, `animation-composition: accumulate` | the same, also for several animations on one property; `add` joins transform and filter lists, `accumulate` sums them function by function: [Composition](guide/css.md#composition) | done | `crates/renderfi/src/scroll_timeline_tests.rs` | |
+| `offset-path: circle(50%)`, `offset-path: path('M 0 0 L 100 0')`, `offset-path: ray(45deg closest-side contain)`, `offset-path: inset(10px round 8px) padding-box`, `offset-distance: 50%`, `offset-rotate: auto 90deg`, `offset-anchor: left top`, `offset-position: auto`, `offset: path('M 0 0 L 100 0') 50% / center` | the same: the node moves along a path in the box of its parent, after `translate`, `rotate` and `scale` and before `transform`; hit testing follows, and all of them animate. The path is worked out after each layout. `url()` paths are missing: [Motion path](guide/css.md#motion-path) | done | `crates/renderfi/src/motion_path_tests.rs`, `crates/rf-core/src/offset.rs` | `modern/motion-path` |
 
 ## 2. DOM and platform APIs
 

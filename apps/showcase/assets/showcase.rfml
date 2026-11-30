@@ -61,6 +61,22 @@
     .demo .col { flex-direction: column; gap: 8 }
     .demo .label { color: var(--muted); font-size: 11 }
     .demo .hint { color: var(--muted); font-size: 12 }
+    /* the play button of a demo: a play mark and a word, as wide as its
+       text. Once on (class `on`), the mark points back: press again to
+       play the change back. */
+    .demo .play { flex-direction: row; align-self: flex-start; align-items: center; gap: 8; height: 34;
+                  padding: 0 16 0 12; border-radius: 17; border-width: 0; cursor: pointer;
+                  background-image: linear-gradient(135deg, var(--accent), color-mix(in oklab, var(--accent), #000000 22%));
+                  color: var(--accent-fg); font-weight: 600;
+                  box-shadow: 0 2px 6px #00000040, 0 0 0 0 color-mix(in oklab, var(--accent) 0%, transparent);
+                  transition: transform 150ms ease-out, box-shadow 200ms ease-out }
+    .demo .play:hover { transform: translateY(-1px);
+                        box-shadow: 0 4px 10px #00000040, 0 0 0 4px color-mix(in oklab, var(--accent) 30%, transparent) }
+    .demo .play:active { transform: scale(0.96) }
+    .demo .play > svg { width: 12; height: 12; flex-shrink: 0; color: var(--accent-fg); transition: transform 300ms ease;
+      icon: '<svg viewBox="0 0 12 12" fill="currentColor"><path d="M3 1.6 Q3 0.8 3.7 1.2 L10.4 5.3 Q11 5.7 10.4 6.1 L3.7 10.2 Q3 10.6 3 9.8 Z"/></svg>' }
+    .demo .play.on > svg { transform: rotate(180deg) }
+    .demo .play > text { color: var(--accent-fg) }
     /* the Widgets and Skinning demos: cards, and a row of states (normal, disabled, invalid ...) */
     .demo .widget-card { flex-direction: column; gap: 8; padding: 12; border-radius: 8; border-width: 1;
                          border-color: var(--line); background-color: var(--panel) }
@@ -78,6 +94,7 @@
       <segment value="harbor"><text>Harbor</text></segment>
       <segment value="mono"><text>Mono</text></segment>
       <segment value="slate"><text>Slate</text></segment>
+      <segment value="tokyo"><text>Tokyo</text></segment>
       <segment value="platform" tooltip="The skin made for this system: Harbor on macOS, Slate on Windows, else Default"><text>Platform</text></segment>
     </segmented>
     <toggle id="dark" checked on-change="app.scheme">Dark</toggle>

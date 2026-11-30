@@ -905,6 +905,14 @@ pub(crate) struct FrameState {
     /// boxes moved on screen without a new layout.
     pub(crate) style_moved: bool,
     pub(crate) animator: Animator,
+    /// The named timelines nodes declare (`scroll-timeline`,
+    /// `view-timeline`, `timeline-scope`): nearly no node has one.
+    pub(crate) timelines: FastMap<NodeId, crate::timeline::Declared>,
+    /// Counts the changes of `timelines`.
+    pub(crate) timelines_version: u64,
+    /// The nodes that move on a motion path (`offset-path`): their matrix
+    /// is worked out after each layout (`resolve_offsets`).
+    offsets: FastSet<NodeId>,
     /// The layouts on the side that measured sizes sliding to `auto` (for
     /// the tests: a slide is measured when it starts and when its content
     /// changes, not in every frame).
@@ -1024,7 +1032,7 @@ pub(crate) struct FrameState {
 }
 
 /// `node` is inside `ancestor` (and is not it).
-fn is_below(ctx: &Context, node: NodeId, ancestor: NodeId) -> bool {
+pub(crate) fn is_below(ctx: &Context, node: NodeId, ancestor: NodeId) -> bool {
     let mut up = ctx.node(node).and_then(|n| n.parent);
     while let Some(a) = up {
         if a == ancestor {
@@ -1113,7 +1121,7 @@ fn split_shorthand(ctx: &Context, node: NodeId, name: &str, value: &str) -> Opti
 /// The properties `style_node` reads for every node (see there). The
 /// longhands of `transition` and of `animation` share a place each: it
 /// says that one is set (their defaults are not read).
-const OWN_PROPS: [Atom; 10] = [atoms::TRANSITION, atoms::ANIMATION, atoms::CURSOR, atoms::INERT, atoms::POINTER_EVENTS, atoms::DISABLED, atoms::MODAL, atoms::TRANSITION_PROPERTY, atoms::ANIMATION_NAME, atoms::TOP_LAYER];
+const OWN_PROPS: [Atom; 11] = [atoms::TRANSITION, atoms::ANIMATION, atoms::CURSOR, atoms::INERT, atoms::POINTER_EVENTS, atoms::DISABLED, atoms::MODAL, atoms::TRANSITION_PROPERTY, atoms::ANIMATION_NAME, atoms::TOP_LAYER, atoms::SCROLL_TIMELINE_NAME];
 const OWN_TRANSITION: usize = 0;
 const OWN_ANIMATION: usize = 1;
 const OWN_CURSOR: usize = 2;
@@ -1124,11 +1132,14 @@ const OWN_MODAL: usize = 6;
 const OWN_TRANSITION_PARTS: usize = 7;
 const OWN_ANIMATION_PARTS: usize = 8;
 const OWN_TOP_LAYER: usize = 9;
+/// The properties of named timelines (`scroll-timeline-name`,
+/// `view-timeline-name`, `timeline-scope`, ...): nearly no node has one.
+const OWN_TIMELINES: usize = 10;
 
 /// The longhands of `transition`, in the order of `rf_markup::TRANSITION_LONGHANDS`.
 const TRANSITION_PARTS: [Atom; 5] = [atoms::TRANSITION_PROPERTY, atoms::TRANSITION_DURATION, atoms::TRANSITION_TIMING_FUNCTION, atoms::TRANSITION_DELAY, atoms::TRANSITION_BEHAVIOR];
-/// The longhands of `animation`, in the order of `rf_markup::ANIMATION_LONGHANDS`.
-const ANIMATION_PARTS: [Atom; 8] = [
+/// The longhands of `animation`, in the order of `rf_markup::ANIMATION_ALL`.
+const ANIMATION_PARTS: [Atom; 12] = [
     atoms::ANIMATION_DURATION,
     atoms::ANIMATION_TIMING_FUNCTION,
     atoms::ANIMATION_DELAY,
@@ -1137,6 +1148,10 @@ const ANIMATION_PARTS: [Atom; 8] = [
     atoms::ANIMATION_FILL_MODE,
     atoms::ANIMATION_PLAY_STATE,
     atoms::ANIMATION_NAME,
+    atoms::ANIMATION_COMPOSITION,
+    atoms::ANIMATION_TIMELINE,
+    atoms::ANIMATION_RANGE_START,
+    atoms::ANIMATION_RANGE_END,
 ];
 
 /// The node's `transition` (or `animation`) value: the property, put
@@ -1150,7 +1165,7 @@ fn motion(transition: bool, base: Option<&Value>, parts: bool, values: &[(Atom, 
     if !parts {
         return base.cloned();
     }
-    let (atoms, names): (&[Atom], &[&str]) = if transition { (&TRANSITION_PARTS, &rf_markup::TRANSITION_LONGHANDS) } else { (&ANIMATION_PARTS, &rf_markup::ANIMATION_LONGHANDS) };
+    let (atoms, names): (&[Atom], &[&str]) = if transition { (&TRANSITION_PARTS, &rf_markup::TRANSITION_LONGHANDS) } else { (&ANIMATION_PARTS, &rf_markup::ANIMATION_ALL) };
     let mut set: Vec<(&str, &str)> = Vec::new();
     for (a, v) in values.iter().chain(node_props) {
         if let (Some(i), Value::String(text)) = (atoms.iter().position(|x| x == a), v)
@@ -1209,7 +1224,12 @@ fn own_prop(a: Atom) -> Option<usize> {
         | atoms::ANIMATION_ITERATION_COUNT
         | atoms::ANIMATION_DIRECTION
         | atoms::ANIMATION_FILL_MODE
-        | atoms::ANIMATION_PLAY_STATE => OWN_ANIMATION_PARTS,
+        | atoms::ANIMATION_PLAY_STATE
+        | atoms::ANIMATION_COMPOSITION
+        | atoms::ANIMATION_TIMELINE
+        | atoms::ANIMATION_RANGE_START
+        | atoms::ANIMATION_RANGE_END => OWN_ANIMATION_PARTS,
+        atoms::SCROLL_TIMELINE_NAME | atoms::SCROLL_TIMELINE_AXIS | atoms::VIEW_TIMELINE_NAME | atoms::VIEW_TIMELINE_AXIS | atoms::VIEW_TIMELINE_INSET | atoms::TIMELINE_SCOPE => OWN_TIMELINES,
         _ => return None,
     })
 }
@@ -5636,6 +5656,23 @@ impl FrameState {
         // set on the node, else CSS, else the node type's own default
         let important_value = |a: Atom| values[important..].iter().rev().find(|(x, _)| *x == a).map(|(_, v)| v.clone());
         let explicit = |a: Atom| important_value(a).or_else(|| ctx.get_set(id, a).cloned()).or_else(|| lookup(a)).or_else(|| ctx.type_default(id, a));
+        // named timelines (nearly no node declares one)
+        if own[OWN_TIMELINES].is_some() || (!self.timelines.is_empty() && self.timelines.contains_key(&id)) {
+            let text = |a: Atom| match explicit(a) {
+                Some(Value::String(s)) if !s.trim().is_empty() => Some(s.to_string()),
+                _ => None,
+            };
+            let declared = crate::timeline::Declared::parse(text, &mut pass.warnings);
+            let old = self.timelines.get(&id);
+            if old != Some(&declared) && !(old.is_none() && declared.is_empty()) {
+                self.timelines_version += 1;
+                if declared.is_empty() {
+                    self.timelines.remove(&id);
+                } else {
+                    self.timelines.insert(id, declared);
+                }
+            }
+        }
         let now = pass.inputs.now;
         let (mut transform_animating, mut origin_animated, mut layout_animating) = (false, false, false);
         let no_transform = cs.paint.transform.is_none();
@@ -5922,6 +5959,19 @@ impl FrameState {
             },
             _ => None,
         };
+        // a motion path (nearly no node has one): the matrix of the last
+        // layout until `resolve_offsets` works out the new one
+        if cs.paint.transform.as_ref().is_some_and(|t| t.path().is_some()) {
+            let old = self.layouts[i].as_ref().filter(|l| l.id == id).and_then(|l| l.style.paint.transform.as_ref()?.path()).map(|o| o.resolved);
+            if let Some(old) = old
+                && let Some(o) = Arc::make_mut(&mut cs).paint.transform.as_mut().and_then(|t| t.offset.as_mut())
+            {
+                o.resolved = old;
+            }
+            self.offsets.insert(id);
+        } else if !self.offsets.is_empty() {
+            self.offsets.remove(&id);
+        }
         // for the kept layer pictures: did the node's picture change, and
         // was it more than how the finished picture is shown? (see `touch`)
         let mut touched = None;
@@ -6368,6 +6418,13 @@ impl FrameState {
         if self.animator.len() > 2 * nodes + 64 {
             self.animator.prune(|n| ctx.node(n).is_some());
         }
+        if !self.timelines.is_empty() {
+            let before = self.timelines.len();
+            self.timelines.retain(|n, _| ctx.node(*n).is_some());
+            if self.timelines.len() != before {
+                self.timelines_version += 1;
+            }
+        }
         let viewport = L::Size { width: L::AvailableSpace::Definite(width), height: L::AvailableSpace::Definite(height) };
         // Which nodes need a new layout: new ones, ones with a changed
         // layout property or content, ones whose style changed in a way
@@ -6464,6 +6521,7 @@ impl FrameState {
         let t_style = t0.elapsed().as_micros();
         if relaid.is_empty() && same_size {
             // only paint changed: every box stays where it is
+            self.resolve_offsets(ctx);
             if !self.lifted.is_empty() || !self.layers.is_empty() {
                 self.build_layers(ctx, root);
             }
@@ -6632,8 +6690,10 @@ impl FrameState {
                 // a text node places what is inside it
                 Some(p) if is_text(p) => None,
                 // a fixed node: its box is measured from the window's corner
-                // (when its parent has a place: else it has none either)
-                Some(p) if !self.fixed.is_empty() && self.fixed.contains(&id) => self.layout(p).filter(|l| !l.is_span).map(|_| (0.0, 0.0)),
+                // (when its parent has a place: else it has none either), on
+                // an axis without insets from the parent's (its static
+                // position, rf_layout::Style::fixed_static)
+                Some(p) if !self.fixed.is_empty() && self.fixed.contains(&id) => self.layout(p).filter(|l| !l.is_span).map(|l| self.fixed_origin(id, (l.rect.x, l.rect.y))),
                 // what is inside a node whose content is skipped has no place
                 Some(p) if self.skips.skipped(p) => {
                     self.unplace(ctx, id);
@@ -6678,6 +6738,7 @@ impl FrameState {
                 children.iter().for_each(|&c| self.unplace(ctx, c));
             }
         }
+        self.resolve_offsets(ctx);
         if !self.lifted.is_empty() || !self.layers.is_empty() {
             self.build_layers(ctx, root);
         }
@@ -6693,6 +6754,51 @@ impl FrameState {
         let shaped = (self.text_cache.borrow().stats.shaped - shaped_before) as usize;
         self.stats = FrameStats { nodes, layout_micros: total, style_micros: t_style, flex_micros: t_flex - t_style, text_micros: total - t_flex, relayout: true, styled, matched, memo_hits, laid_out, shaped, ..Default::default() };
         self.stats
+    }
+
+    /// Work out the matrix of each node on a motion path (`offset-path`)
+    /// from the layout: the node's box and the box of its parent. A node
+    /// whose matrix changed is drawn again. Nothing to do for apps
+    /// without motion paths.
+    fn resolve_offsets(&mut self, ctx: &Context) {
+        if self.offsets.is_empty() {
+            return;
+        }
+        let nodes: Vec<NodeId> = self.offsets.iter().copied().collect();
+        for id in nodes {
+            let Some(i) = id.index() else { continue };
+            let Some(parent) = ctx.node(id).and_then(|n| n.parent) else { continue };
+            let (Some(l), Some(p)) = (self.layouts.get(i).and_then(Option::as_ref).filter(|l| l.id == id), self.layout(parent)) else { continue };
+            let Some(t) = l.style.paint.transform.as_deref() else { continue };
+            let Some(o) = t.path() else { continue };
+            // the parent's box the path is in
+            let b = &p.style.layout.border;
+            let area = match o.coord {
+                rf_core::offset::CoordBox::Border => p.rect,
+                rf_core::offset::CoordBox::Padding => Rect::new(p.rect.x + b.left, p.rect.y + b.top, (p.rect.width - b.left - b.right).max(0.0), (p.rect.height - b.top - b.bottom).max(0.0)),
+                rf_core::offset::CoordBox::Content => p.content,
+            };
+            let (w, h) = (l.rect.width, l.rect.height);
+            let origin = [t.origin.x + t.origin.x_percent * w / 100.0, t.origin.y + t.origin.y_percent * h / 100.0];
+            let geo = rf_core::offset::Geometry { node: [l.rect.x - area.x, l.rect.y - area.y, w, h], area: [area.width, area.height], radius: p.style.paint.border_radius, origin };
+            let m = o.resolve(&geo);
+            if m == o.resolved {
+                continue;
+            }
+            if let Some(Some(l)) = self.layouts.get_mut(i)
+                && let Some(o) = Arc::make_mut(&mut l.style).paint.transform.as_mut().and_then(|t| t.offset.as_mut())
+            {
+                o.resolved = m;
+            }
+            // (a new place on the screen: as for a new transform)
+            self.kept.touch(id);
+            if !self.chunks.is_empty() {
+                self.touch(ctx, id, false);
+            }
+            self.visual_version += 1;
+            self.style_moved = true;
+            self.layers_stale();
+        }
     }
 
     /// Move the layout glides on to `now` (paint only: nothing is laid out).
@@ -6892,8 +6998,7 @@ impl FrameState {
         let Some(slot) = self.layouts.get_mut(i) else { return };
         // taken out while it is built: the text of a node reads the styles of others
         let Some(mut nl) = slot.take_if(|n| n.id == id) else { return };
-        let rect = Rect::new(px + l.rect.x, py + l.rect.y, l.rect.width, l.rect.height);
-        // (a node that was a span in a text has nothing of a box yet)
+        let rect = Rect::new(px + l.rect.x, py + l.rect.y, l.rect.width, l.rect.height);        // (a node that was a span in a text has nothing of a box yet)
         let full = rebuild.remove(&id) || !nl.placed || nl.is_span;
         let moved = !nl.placed || (rect.x, rect.y) != (nl.rect.x, nl.rect.y);
         // the clip a widget gave the node goes when the node has left that
@@ -7099,7 +7204,8 @@ impl FrameState {
             // too: one may be new here with the box it had elsewhere.
             for &c in n.children.iter().rev() {
                 if !self.fixed.is_empty() && self.fixed.contains(&c) {
-                    stack.push((c, 0.0, 0.0));
+                    let (x, y) = self.fixed_origin(c, (rect.x, rect.y));
+                    stack.push((c, x, y));
                 } else {
                     stack.push((c, rect.x, rect.y));
                 }
@@ -7124,6 +7230,14 @@ impl FrameState {
             return None;
         }
         Some(frags.iter().map(|f| rf_text::TextPiece { line: f.line as usize, dx: f.dx, dy: f.dy }).collect())
+    }
+
+    /// The point a fixed node's box is measured from: the window's corner,
+    /// or on an axis without insets its parent's corner (`parent`: the
+    /// parent's place), where its static position is.
+    fn fixed_origin(&self, node: NodeId, parent: (f32, f32)) -> (f32, f32) {
+        let (sx, sy) = self.layout_style(node).map_or((false, false), |s| s.layout.fixed_static());
+        (if sx { parent.0 } else { 0.0 }, if sy { parent.1 } else { 0.0 })
     }
 
     /// `node` and its subtree have no place in the layout any more.

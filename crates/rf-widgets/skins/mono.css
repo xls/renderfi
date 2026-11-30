@@ -13,7 +13,7 @@
   --fg: #e8e8e8; --muted: #a0a0a0; --dim: #e8e8e824;
   --accent: #e8e8e8; --accent-fg: #101010;
   --button: #101010; --button-hover: #e8e8e824; --field: #101010;
-  --popup: #101010; --tooltip: #e8e8e8; --tooltip-fg: #101010;
+  --popup: #101010; --tooltip: #1c1c1c; --tooltip-fg: #e8e8e8;
   --selection: #e8e8e8; --selection-fg: #101010; --tree-active: #e8e8e8; --tree-odd: transparent; --tree-hover: #e8e8e824;
   --ok: #e8e8e8; --warn: #e8e8e8; --danger: #e8e8e8;
   --slider-track: #e8e8e8; --slider-thumb: #101010; --slider-thumb-hover: #101010; --progress-track: #101010;
@@ -58,7 +58,7 @@
   --fg: #141414; --muted: #5c5c5c; --dim: #1414141c;
   --accent: #141414; --accent-fg: #ffffff;
   --button: #ffffff; --button-hover: #1414141c; --field: #ffffff;
-  --popup: #ffffff; --tooltip: #141414; --tooltip-fg: #ffffff;
+  --popup: #ffffff; --tooltip: #ffffff; --tooltip-fg: #141414;
   --selection: #141414; --selection-fg: #ffffff; --tree-active: #141414; --tree-hover: #1414141c;
   --ok: #141414; --warn: #141414; --danger: #141414;
   --slider-track: #141414; --slider-thumb: #ffffff; --slider-thumb-hover: #ffffff; --progress-track: #ffffff;
@@ -187,7 +187,7 @@ popup-separator { margin: 0; background-color: var(--fg) }
 menu { height: 22; padding: 0 10 }
 menu:hover { background-color: var(--dim) }
 menu.open { background-color: var(--fg); color: var(--bg) }
-tooltip { padding: 2 6; border-color: var(--tooltip); font-size: 11 }
+tooltip { padding: 3 7; border-color: var(--fg); font-size: 12 }
 
 /* ---- segmented, toolbar, tabs: what is chosen is inverted ------------ */
 

@@ -54,6 +54,32 @@ pub const ANIMATION_LONGHANDS: [&str; 8] = [
     "animation-play-state",
     "animation-name",
 ];
+/// The longhands that `animation` sets back to their first values but
+/// cannot set itself (CSS Animations 2): `animation: spin 1s` makes
+/// `animation-timeline` auto again.
+pub const ANIMATION_RESET_LONGHANDS: [&str; 4] = ["animation-composition", "animation-timeline", "animation-range-start", "animation-range-end"];
+/// The first values of [`ANIMATION_RESET_LONGHANDS`].
+pub const ANIMATION_RESET_DEFAULTS: [&str; 4] = ["replace", "auto", "normal", "normal"];
+/// Every longhand of `animation`: [`ANIMATION_LONGHANDS`], then
+/// [`ANIMATION_RESET_LONGHANDS`].
+pub const ANIMATION_ALL: [&str; 12] = [
+    "animation-duration",
+    "animation-timing-function",
+    "animation-delay",
+    "animation-iteration-count",
+    "animation-direction",
+    "animation-fill-mode",
+    "animation-play-state",
+    "animation-name",
+    "animation-composition",
+    "animation-timeline",
+    "animation-range-start",
+    "animation-range-end",
+];
+/// The mark between the list of `animation` items and the lists of
+/// [`ANIMATION_RESET_LONGHANDS`] in a value that [`join_lists`] made.
+/// No CSS value has it.
+pub const ANIMATION_EXTRAS: char = '\u{2}';
 
 /// The shorthands that are also properties of their own, with their longhands.
 const FAMILIES: [(&str, &[&str]); 15] = [
@@ -64,7 +90,7 @@ const FAMILIES: [(&str, &[&str]); 15] = [
     ("grid-row", &["grid-row-start", "grid-row-end"]),
     ("grid-column", &["grid-column-start", "grid-column-end"]),
     ("transition", &TRANSITION_LONGHANDS),
-    ("animation", &ANIMATION_LONGHANDS),
+    ("animation", &ANIMATION_ALL),
     ("border-width", &["border-top-width", "border-right-width", "border-bottom-width", "border-left-width"]),
     ("border-style", &["border-top-style", "border-right-style", "border-bottom-style", "border-left-style"]),
     ("border-color", &["border-top-color", "border-right-color", "border-bottom-color", "border-left-color"]),
@@ -255,7 +281,7 @@ fn motion_item(transition: bool, item: &str) -> Option<Vec<&str>> {
 pub fn join_lists(shorthand: &str, base: Option<&str>, parts: &[(&str, &str)]) -> Option<String> {
     let names: &[&str] = match shorthand {
         "transition" => &TRANSITION_LONGHANDS,
-        "animation" => &ANIMATION_LONGHANDS,
+        "animation" => &ANIMATION_ALL,
         _ => return None,
     };
     let mut lists: Vec<String> = Vec::with_capacity(names.len());
@@ -271,8 +297,61 @@ pub fn join_lists(shorthand: &str, base: Option<&str>, parts: &[(&str, &str)]) -
     let lists: Vec<Vec<&str>> = lists.iter().map(|l| commas(l)).collect();
     // (the list that says how many there are: the property or the name)
     let count = lists[if shorthand == "transition" { 0 } else { 7 }].len();
-    let items: Vec<String> = (0..count).map(|i| lists.iter().map(|l| l[i % l.len()]).collect::<Vec<_>>().join(" ")).collect();
-    Some(items.join(", "))
+    let own = if shorthand == "transition" { lists.len() } else { ANIMATION_LONGHANDS.len() };
+    let items: Vec<String> = (0..count).map(|i| lists[..own].iter().map(|l| l[i % l.len()]).collect::<Vec<_>>().join(" ")).collect();
+    let mut out = items.join(", ");
+    // The longhands the shorthand cannot hold (`animation-timeline`):
+    // after a mark, list by list, only when one is not at its first value.
+    let extras = &lists[own..];
+    if extras.iter().zip(ANIMATION_RESET_DEFAULTS).any(|(l, d)| l.iter().any(|v| *v != d)) {
+        for l in extras {
+            out.push(ANIMATION_EXTRAS);
+            out.push_str(&(0..count).map(|i| l[i % l.len()]).collect::<Vec<_>>().join(", "));
+        }
+    }
+    Some(out)
+}
+
+/// A name of a part of a view timeline (`animation-range: entry`).
+pub fn is_range_name(t: &str) -> bool {
+    matches!(t, "cover" | "contain" | "entry" | "exit" | "entry-crossing" | "exit-crossing")
+}
+
+/// One item of `animation-range`: the values of `animation-range-start`
+/// and `animation-range-end`. A name alone covers its whole part
+/// (`entry` is `entry 0%` to `entry 100%`); an end that is left out is
+/// `normal`, or the end of the start's part.
+fn range_item(item: &str) -> Option<(String, String)> {
+    let t = tokens(item, "");
+    // (one edge from `t[*i]` on: its text, and its part's name)
+    let edge = |i: &mut usize| -> Option<(String, Option<&str>)> {
+        let first = *t.get(*i)?;
+        *i += 1;
+        if !is_range_name(first) {
+            return Some((first.to_string(), None));
+        }
+        match t.get(*i).filter(|x| !is_range_name(x) && **x != "normal") {
+            Some(lp) => {
+                *i += 1;
+                Some((format!("{first} {lp}"), Some(first)))
+            }
+            None => Some((format!("{first} 0%"), Some(first))),
+        }
+    };
+    let mut i = 0;
+    let (start, name) = edge(&mut i)?;
+    let end = match t.get(i) {
+        Some(_) => {
+            let (end, end_name) = edge(&mut i)?;
+            // (a name alone at the end is its 100%)
+            match end_name {
+                Some(n) if end == format!("{n} 0%") && t.get(i - 1) == Some(&n) => format!("{n} 100%"),
+                _ => end,
+            }
+        }
+        None => name.map_or_else(|| "normal".to_string(), |n| format!("{n} 100%")),
+    };
+    (i == t.len()).then_some((start, end))
 }
 
 /// The web's other names for alignment values, in renderfi's.
@@ -541,7 +620,11 @@ fn longhands(name: &str) -> Option<Vec<String>> {
         "grid-row" => list(&["grid-row-start", "grid-row-end"]),
         "grid-column" => list(&["grid-column-start", "grid-column-end"]),
         "transition" => list(&TRANSITION_LONGHANDS),
-        "animation" => list(&ANIMATION_LONGHANDS),
+        "animation" => list(&ANIMATION_ALL),
+        "animation-range" => list(&["animation-range-start", "animation-range-end"]),
+        "offset" => list(&["offset-position", "offset-path", "offset-distance", "offset-rotate", "offset-anchor"]),
+        "scroll-timeline" => list(&["scroll-timeline-name", "scroll-timeline-axis"]),
+        "view-timeline" => list(&["view-timeline-name", "view-timeline-axis", "view-timeline-inset"]),
         "grid-template" => list(&["grid-template-rows", "grid-template-columns", "grid-template-areas"]),
         "place-items" => list(&["align-items", "justify-items"]),
         "place-content" => list(&["align-content", "justify-content"]),
@@ -829,7 +912,77 @@ fn split(name: &str, value: &str, names: &[String], out: &mut dyn FnMut(&str, St
             let transition = name == "transition";
             let items = commas(value).into_iter().map(|item| motion_item(transition, item)).collect::<Option<Vec<_>>>()?;
             for (i, n) in names.iter().enumerate() {
-                out(n, items.iter().map(|item| item[i]).collect::<Vec<_>>().join(", "));
+                // (a longhand `animation` only sets back: its first value)
+                out(n, items.iter().map(|item| item.get(i).copied().unwrap_or_else(|| ANIMATION_RESET_DEFAULTS[i - ANIMATION_LONGHANDS.len()])).collect::<Vec<_>>().join(", "));
+            }
+        }
+        // [position] [path [distance] [rotate]] [/ anchor]
+        "offset" => {
+            let all = tokens(value, "/");
+            let (left, anchor) = match all.iter().position(|t| *t == "/") {
+                Some(i) => (&all[..i], Some(all[i + 1..].join(" "))),
+                None => (&all[..], None),
+            };
+            if anchor.as_deref() == Some("") {
+                return None;
+            }
+            let is_box = |t: &str| matches!(t, "border-box" | "padding-box" | "content-box" | "margin-box" | "fill-box" | "stroke-box" | "view-box");
+            let is_path = |t: &str| t == "none" || is_box(t) || t.ends_with(')') && !t.starts_with("calc(") && !t.starts_with("var(");
+            // the position: the words before the path
+            let at = left.iter().position(|t| is_path(t)).unwrap_or(left.len());
+            let position = left[..at].join(" ");
+            let mut rest = &left[at..];
+            let mut path = Vec::new();
+            // the path: a shape and a box (either order), or `none`
+            while let Some(t) = rest.first().filter(|t| is_path(t) && path.len() < 2 && !(path.first() == Some(&"none"))) {
+                path.push(*t);
+                rest = &rest[1..];
+            }
+            let (mut distance, mut rotate) = (None, Vec::new());
+            for t in rest {
+                match *t {
+                    "auto" | "reverse" if rotate.is_empty() => rotate.push(*t),
+                    _ if t.ends_with("deg") || t.ends_with("rad") || t.ends_with("turn") || t.ends_with("grad") => rotate.push(*t),
+                    _ if distance.is_none() && !path.is_empty() => distance = Some(*t),
+                    _ => return None,
+                }
+            }
+            if position.is_empty() && path.is_empty() {
+                return None;
+            }
+            out(&names[0], if position.is_empty() { "normal".to_string() } else { position });
+            out(&names[1], if path.is_empty() { "none".to_string() } else { path.join(" ") });
+            out(&names[2], distance.unwrap_or("0").to_string());
+            out(&names[3], if rotate.is_empty() { "auto".to_string() } else { rotate.join(" ") });
+            out(&names[4], anchor.unwrap_or_else(|| "auto".to_string()));
+        }
+        // a list of items: start [end]
+        "animation-range" => {
+            let items = commas(value).into_iter().map(range_item).collect::<Option<Vec<_>>>()?;
+            out(&names[0], items.iter().map(|i| i.0.as_str()).collect::<Vec<_>>().join(", "));
+            out(&names[1], items.iter().map(|i| i.1.as_str()).collect::<Vec<_>>().join(", "));
+        }
+        // a list of items: name [axis] [inset]
+        "scroll-timeline" | "view-timeline" => {
+            let view = name == "view-timeline";
+            let mut parts: [Vec<String>; 3] = Default::default();
+            for item in commas(value) {
+                let t = tokens(item, "");
+                let (first, rest) = t.split_first()?;
+                let (mut axis, mut inset) = (None, Vec::new());
+                for tok in rest {
+                    match *tok {
+                        "block" | "inline" | "x" | "y" if axis.is_none() => axis = Some(*tok),
+                        _ if view && inset.len() < 2 => inset.push(*tok),
+                        _ => return None,
+                    }
+                }
+                parts[0].push(first.to_string());
+                parts[1].push(axis.unwrap_or("block").to_string());
+                parts[2].push(if inset.is_empty() { "auto".to_string() } else { inset.join(" ") });
+            }
+            for (i, n) in names.iter().enumerate() {
+                out(n, parts[i].join(", "));
             }
         }
         // row-start / column-start / row-end / column-end
@@ -1227,11 +1380,11 @@ mod tests {
         assert_eq!(ex("transition", "opacity width 1s"), "invalid");
         assert_eq!(
             ex("animation", "spin 1s linear infinite reverse both paused"),
-            "animation-duration: 1s; animation-timing-function: linear; animation-delay: 0s; animation-iteration-count: infinite; animation-direction: reverse; animation-fill-mode: both; animation-play-state: paused; animation-name: spin"
+            "animation-duration: 1s; animation-timing-function: linear; animation-delay: 0s; animation-iteration-count: infinite; animation-direction: reverse; animation-fill-mode: both; animation-play-state: paused; animation-name: spin; animation-composition: replace; animation-timeline: auto; animation-range-start: normal; animation-range-end: normal"
         );
         // a keyword is taken by its longhand first, then it is the name
-        assert!(ex("animation", "none none 1s").ends_with("animation-fill-mode: none; animation-play-state: running; animation-name: none"));
-        assert!(ex("animation", "forwards forwards 1s").ends_with("animation-name: forwards"));
+        assert!(ex("animation", "none none 1s").contains("animation-fill-mode: none; animation-play-state: running; animation-name: none;"));
+        assert!(ex("animation", "forwards forwards 1s").contains("animation-name: forwards;"));
         // the lists repeat to the length of the property list
         let parts = [("transition-duration", "1s, 2s"), ("transition-property", "opacity, width, height")];
         assert_eq!(join_lists("transition", None, &parts).as_deref(), Some("opacity 1s ease 0s normal, width 2s ease 0s normal, height 1s ease 0s normal"));

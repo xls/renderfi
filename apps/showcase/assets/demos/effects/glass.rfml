@@ -1,6 +1,19 @@
 <box class="demo e-glass">
   <box class="scene">
-    <box class="blob a"/><box class="blob b"/><box class="blob c"/>
-    <box class="pane"><text style="font-size: 18; font-weight: bold">Frosted glass</text><text>backdrop-filter: blur(18px) saturate(1.4)</text></box>
+    <box class="glow g1"/><box class="glow g2"/><box class="glow g3"/>
+    <box class="ring"/>
+    <box class="orb gold"/><box class="orb cyan"/><box class="orb pink"/>
+    <box class="bar"/>
+    <box class="dots"/>
+    <box class="pane">
+      <text class="title">Frosted glass</text>
+      <text class="code">backdrop-filter: blur(20px) saturate(1.6)</text>
+      <box class="player">
+        <box class="play"><svg src="icons/play.svg"/></box>
+        <box class="track"><box class="done"/></box>
+        <text class="time">2:47</text>
+      </box>
+    </box>
+    <box class="chip"><text>blur(4px)</text></box>
   </box>
 </box>
