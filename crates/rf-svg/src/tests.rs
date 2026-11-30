@@ -330,7 +330,7 @@ fn size_rules() {
     let s = parse(r#"<svg viewBox="0 0 24 12"/>"#).unwrap();
     assert_eq!((s.width, s.height), (24.0, 12.0));
     let s = parse(r#"<svg/>"#).unwrap();
-    assert_eq!((s.width, s.height), (100.0, 100.0));
+    assert_eq!((s.width, s.height), (300.0, 150.0), "as in browsers");
     let s = parse(r#"<svg width="48" viewBox="0 0 24 12"/>"#).unwrap();
     assert_eq!((s.width, s.height), (48.0, 24.0));
     let s = parse(r#"<svg width="1in" height="12pt"/>"#).unwrap();
