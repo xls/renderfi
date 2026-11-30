@@ -8300,7 +8300,14 @@ impl FrameState {
         {
             return self.anchor_off(ctx, scroll, id, a, off);
         }
-        let Some(parent) = ctx.node(id).and_then(|n| n.parent) else { return off };
+        let Some(mut parent) = ctx.node(id).and_then(|n| n.parent) else { return off };
+        // (a box with no box of its own, `display: contents` or a `<show>`,
+        // is no containing block: the one above it is)
+        while self.layout(parent).is_some_and(|pl| pl.style.layout.display == L::Display::Contents)
+            && let Some(up) = ctx.node(parent).and_then(|n| n.parent)
+        {
+            parent = up;
+        }
         let Some(pl) = self.layout(parent) else { return off };
         // the nearest node above that clips: the scroll container
         let mut cur = Some(parent);
