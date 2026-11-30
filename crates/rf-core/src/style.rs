@@ -2796,6 +2796,10 @@ pub struct StyleBase {
 /// `align-items` are not set. Any other display drops the type's own
 /// `align-items`.
 fn button_box<'a>(cs: &mut ComputedStyle, values: impl Iterator<Item = &'a (Atom, Value)>) {
+    // (whatever its display, a button with an auto width is as wide as
+    // its content in a block, as HTML says: `display: flex` or `block`
+    // makes it a block-level box, not one as wide as the block)
+    cs.layout.fit_in_block = true;
     let (mut display, mut justify, mut align) = (None, false, false);
     for (name, value) in values {
         match *name {

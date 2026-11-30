@@ -968,3 +968,38 @@ fn inline_level_siblings_update_like_a_full_build() {
     ];
     steps_like_full_builds(INLINE_RUN, 412.0, 900.0, &steps);
 }
+
+/// Buttons with `display: flex` and `display: block` in a div, and one in
+/// a flex column (WPT css-flexbox/gap-018.html).
+const BUTTON_FIT: &str = r#"<link rel="preset" href="html"><body style="margin: 0">
+  <div style="width: 400px">
+    <button id="f" style="display: flex; border: 0; padding: 0 0 0 100px; height: 100px"></button>
+    <button id="b" style="display: block; border: 0; padding: 0; width: auto">Go</button>
+  </div>
+  <div style="display: flex; flex-direction: column; width: 300px"><button id="s" style="border: 0; padding: 0">Go</button></div>
+</body>"#;
+
+/// A button with an auto width is as wide as its content in a block,
+/// whatever its display (HTML): the flex one 100 (its padding; Chromium
+/// 100, it was 784 on the WPT page), the block one as wide as its word
+/// and on a line of its own. In a flex column it stretches as any item.
+#[test]
+fn a_button_with_a_display_is_as_wide_as_its_content() {
+    let ui = load(BUTTON_FIT, 412.0, 900.0);
+    assert_eq!(rect(&ui, "f"), (0.0, 0.0, 100.0, 100.0));
+    let b = rect(&ui, "b");
+    assert!(b.0 == 0.0 && b.1 == 100.0 && b.2 > 10.0 && b.2 < 40.0, "{b:?}");
+    assert_eq!(rect(&ui, "s").2, 300.0);
+}
+
+/// The display and the padding change: an update equals a full build.
+#[test]
+fn a_button_with_a_display_updates_like_a_full_build() {
+    let steps: Vec<Step> = vec![
+        Box::new(|ui| ui.set_style(ui.find("f").unwrap(), "display: grid; padding: 0 0 0 50px").unwrap()),
+        Box::new(|ui| ui.set_style(ui.find("b").unwrap(), "display: inline-block").unwrap()),
+        Box::new(|ui| ui.set_style(ui.find("f").unwrap(), "display: flex; width: 50%").unwrap()),
+        Box::new(|ui| ui.set_style(ui.find("b").unwrap(), "").unwrap()),
+    ];
+    steps_like_full_builds(BUTTON_FIT, 412.0, 900.0, &steps);
+}

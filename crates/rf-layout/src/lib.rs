@@ -435,6 +435,10 @@ pub struct Style {
     /// the block, and auto margins are 0. A flex or grid parent makes it
     /// an item like any other (CSS blockification).
     pub inline_level: bool,
+    /// A block-level box whose `auto` width in a block is fit-content,
+    /// not the width of the block (an HTML button, whatever its display).
+    /// A flex or grid parent sizes it as any item.
+    pub fit_in_block: bool,
 
     // --- Grid ----------------------------------------------------------------
     /// The grid container's properties (used when `display` is `Grid`).
@@ -671,6 +675,7 @@ impl Default for Style {
             contain_size: Size { width: 0.0, height: 0.0 },
             placed_later: false,
             inline_level: false,
+            fit_in_block: false,
             grid: None,
             grid_column: GridPlacement::AUTO,
             grid_row: GridPlacement::AUTO,

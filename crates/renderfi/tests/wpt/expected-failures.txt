@@ -153,7 +153,6 @@ css-flexbox/flex-item-percentage-height-img-001.html	2/2	aspect-ratio and the si
 css-flexbox/flex-minimum-size-single-axis-scroll-container.html	2/4	scroll containers: min size and the room of the scroll bar (renderfi's bars float over the content)	#2: div.item.y-scroller width 0, expected 100
 css-flexbox/flex-one-sets-flex-basis-to-zero-px.html	10/18	flex: 1 (flex-basis 0px) in a column box without a height	#6: div.flex-half-one-zero-px height 7, expected 0
 css-flexbox/flexbox-justify-content-wmvert-002.html	2/4	justify-content in a vertical writing mode	#1: div.flexitem offset-x 50, expected 0
-css-flexbox/gap-018.html	1/1	a button with display: flex fills the width; a browser sizes it to fit	#1: button.button width 784, expected 100
 css-flexbox/intrinsic-size/col-wrap-baseline-001.html	3/4	baseline alignment in flex (first/last baseline, vertical writing modes)	#1: div.flex width 40, expected 60
 css-flexbox/justify-content-007.html	1/1	justify-content: center in a column box that wraps, with max-height	#1: div.flexitem offset-y 133.33, expected 50
 css-flexbox/percentage-heights-001.html	4/13	percentage heights and tops in flex items	#1: div height 50, expected 25

@@ -177,7 +177,7 @@ impl<'t, T: LayoutTree> Ctx<'t, T> {
             Some(w) => w,
             // a width taken from the content (an inline-level box with
             // an auto width: fit-content)
-            None if cs.size.width.is_intrinsic() || cs.inline_level => {
+            None if cs.size.width.is_intrinsic() || cs.inline_level || cs.fit_in_block => {
                 let avail = Size { width: Definite(room.max(0.0)), height: MaxContent };
                 self.compute(c, Inputs::measure(NONE, cb, avail)).size.width
             }
