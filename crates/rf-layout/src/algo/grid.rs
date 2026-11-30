@@ -769,7 +769,7 @@ impl<'t, T: LayoutTree> Ctx<'t, T> {
         });
         if ordered {
             let tree = self.tree;
-            items.sort_by_key(|it: &GridItem<T::NodeId>| tree.style(it.node).order); // (stable)
+            items.sort_by_key(|it: &GridItem<T::NodeId>| tree.st(it.node).order); // (stable)
         }
         // a subgrid makes no implicit tracks in its lent axes: the items
         // stay within its lines
@@ -1171,7 +1171,7 @@ impl<'t, T: LayoutTree> Ctx<'t, T> {
         }
         let outer = |v: f32| v.max(ax(it.pb, a)) + it.msum[a];
         let kind = if kind == Kind::Minimum {
-            let cs = self.tree.style(it.node);
+            let cs = self.tree.st(it.node);
             let (s, e) = it.span[a];
             let spanned = &tracks[s..e];
             if resolve(ax(cs.size, a), None).is_some() {
@@ -1209,7 +1209,7 @@ impl<'t, T: LayoutTree> Ctx<'t, T> {
         if it.sub & (1 << a) != 0 {
             return (it.area[a] - it.msum[a]).max(ax(it.pb, a));
         }
-        let cs = self.tree.style(it.node);
+        let cs = self.tree.st(it.node);
         let known = if a == 0 { NONE } else { Size { width: Some(it.size[0]), height: None } };
         let area = Size { width: Some(it.area[0]), height: (a == 1).then_some(it.area[1]) };
         let limits = self.content_limits(it.node, cs, known, area, Definite(it.area[0]), 0);

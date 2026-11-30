@@ -1641,7 +1641,22 @@ Arabic and Hebrew are written from right to left. Text with such letters is put 
 
 - **Text**: a paragraph starts at the right. `text-align: start` is the right side and `end` the left; `left` and `right` are always those sides. A bracket shows its mirror image, so `(` still opens.
 - **Layout**: a flex `row` runs from right to left (`row-reverse` from left to right), and so do grid columns. In a `column`, `align-items: flex-start` is the right edge. A `block` child that is narrower than its parent sits at the right. An `absolute` box without `left` and `right` starts at the right edge.
-- **Not mirrored**: `left` and `right`, the four numbers of `margin` and `padding`, and `transform`. Use `margin-inline-start`, `margin-inline-end`, `padding-inline-start` and `padding-inline-end` for a side that should follow the direction.
+- **Not mirrored**: `left` and `right`, the four numbers of `margin` and `padding`, the border sides and corners, and `transform`. Use the logical properties for a side that should follow the direction (see the table below).
+
+The logical properties name a side by the text, not by the screen. Inline is the direction of the text in a line; block is the direction in which lines stack. renderfi puts each value on its physical side when the node's `direction` and `writing-mode` are known, so they follow both:
+
+| logical | physical in `horizontal-tb` with `ltr` |
+|---|---|
+| `margin-inline-start`, `margin-inline-end`, `margin-inline` | `margin-left`, `margin-right` |
+| `margin-block-start`, `margin-block-end`, `margin-block` | `margin-top`, `margin-bottom` |
+| `padding-inline-start`, `padding-inline-end`, `padding-block-start`, `padding-block-end`, `padding-inline`, `padding-block` | the same sides of `padding` |
+| `inset-inline-start`, `inset-inline-end`, `inset-block-start`, `inset-block-end`, `inset-inline`, `inset-block` | `left`, `right`, `top`, `bottom` |
+| `inline-size`, `block-size`, `min-inline-size`, `min-block-size`, `max-inline-size`, `max-block-size` | `width`, `height` and their `min-` and `max-` forms |
+| `border-inline-start`, `border-inline-end`, `border-block-start`, `border-block-end`, `border-inline`, `border-block`, `border-inline-width`, `border-inline-style`, `border-inline-color`, `border-block-width`, `border-block-style`, `border-block-color` | the border of one side, or of two |
+| `border-inline-start-width`, `border-inline-start-style`, `border-inline-start-color`, `border-inline-end-width`, `border-inline-end-style`, `border-inline-end-color`, `border-block-start-width`, `border-block-start-style`, `border-block-start-color`, `border-block-end-width`, `border-block-end-style`, `border-block-end-color` | `border-left-width` and the other longhands of one side |
+| `border-start-start-radius`, `border-start-end-radius`, `border-end-start-radius`, `border-end-end-radius` | `border-top-left-radius`, `border-top-right-radius`, `border-bottom-left-radius`, `border-bottom-right-radius` |
+
+A logical value wins over the physical value of its side, wherever the two are declared (CSS lets the later one win). `margin-inline: auto` centers a block.
 
 ```css
 .row { flex-direction: row; gap: 8 }                  /* right to left under direction: rtl */
@@ -1669,6 +1684,37 @@ Arabic and Hebrew are written from right to left. Text with such letters is put 
 ```
 
 The built-in fonts have no Arabic or Hebrew letters: add a font or turn on system fonts ([Themes and languages](themes-and-languages.md#right-to-left-languages) shows how, with a whole mirrored form).
+
+### Writing modes
+
+`writing-mode` (inherited) turns the lines of text and the layout:
+
+| value | lines run | lines stack | text |
+|---|---|---|---|
+| `horizontal-tb` (the default) | left to right (`rtl`: right to left) | from the top | upright |
+| `vertical-rl` | top to bottom (`rtl`: bottom to top) | from the right | turned clockwise |
+| `vertical-lr` | top to bottom | from the left | turned clockwise |
+| `sideways-rl` | top to bottom | from the right | turned clockwise |
+| `sideways-lr` | bottom to top | from the left | turned counter-clockwise |
+
+In a vertical mode the whole box turns: the `width` is its block size and the `height` its inline size. A flex `row` and grid columns run down the box, blocks stack across it, and the logical properties above follow (`inline-size` is the height, `margin-block-start` is the right margin in `vertical-rl`). The physical properties stay on their sides.
+
+```css
+.side-title { writing-mode: vertical-rl; block-size: 2em; padding-block-start: 4px }
+.side-title .icon { margin-inline-end: 6px }          /* below the icon */
+.axis-label { writing-mode: sideways-lr; font-size: 12px }  /* reads from the bottom up */
+.tategaki { writing-mode: vertical-rl; inline-size: 20em; border-block-start: 2px solid #c03030 }
+```
+
+```html
+<box style="display: block; width: 300px">
+  <text style="display: block; writing-mode: vertical-rl; height: 120px">Lines run down and stack from the right.</text>
+</box>
+```
+
+A vertical box in a horizontal parent (or a horizontal one in a vertical parent) starts a layout of its own. Its lines wrap at the height of its parent when that height is known, else at the height of the window, as CSS says. Hit tests and text selection work on the turned text.
+
+`text-orientation` (`mixed`, `upright`, `sideways`) is read, but renderfi draws every glyph turned with its line: Chinese, Japanese and Korean letters are not set upright yet. A text field (`input`, `textarea`) in a vertical mode is drawn turned, but its caret and its editing are not; vertical text is not broken across columns; a box inside vertical text (an inline box) is placed at its turned spot but is not turned itself; a scroll container in `vertical-rl` scrolls toward the right only, so what goes past its left edge cannot be scrolled to; and a `position: fixed` box inside a vertical box is not placed right (give it a horizontal parent).
 
 ### Transform
 
@@ -2182,7 +2228,8 @@ Each row says what you write, what happens, and what to use.
 | `display: table`, `table-row`, `table-cell`, `border-collapse`, `border-spacing` | error / unknown property | `display: grid` or the [HTML preset](porting-from-the-web.md) puts `<table>` on a grid or the data-grid widget for big tables |
 | `span name`, `grid-template-rows: masonry` | `span 1` / warning (the track list is not used) | `span` with a number, or flex columns |
 | a box with children that flows across columns | only `text` nodes break across columns; the box stays whole | one node per paragraph (see [columns](#columns)) |
-| `writing-mode` | unknown property | `direction` or the logical properties (`margin-inline`, `padding-inline`, `inset-inline`) follow it |
+| `text-orientation: upright`, `mixed` with Chinese, Japanese or Korean | the glyphs are turned with the line, not upright | not supported (see [writing modes](#writing-modes)) |
+| a scroll container in `writing-mode: vertical-rl` | scrolls toward the right only | `vertical-lr`, or a horizontal scroll container around the vertical box |
 | `position: fixed` under a `filter` | placed against the window (a `transform`, `contain: layout` and `contain: paint` do hold it) | see [position and stacking](#position-and-stacking) |
 
 **Selectors and at-rules**

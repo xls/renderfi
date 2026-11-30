@@ -1886,6 +1886,8 @@ mod dnd_tests;
 #[cfg(test)]
 mod rtl_tests;
 #[cfg(test)]
+mod writing_tests;
+#[cfg(test)]
 mod component_tests;
 #[cfg(test)]
 mod clipboard_tests;

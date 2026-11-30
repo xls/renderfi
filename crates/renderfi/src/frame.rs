@@ -1831,6 +1831,42 @@ fn content_box(rect: Rect, s: &L::Style) -> Rect {
     )
 }
 
+/// The length of the lines of a text in content box `c`: its width, or
+/// its height in a vertical writing mode (the lines run down the box).
+fn line_room(c: Rect, t: &TextStyle) -> f32 {
+    if t.vertical() { c.height } else { c.width }
+}
+
+/// The transform that turns the text of a vertical text node from the
+/// horizontal lines it is laid out in to its content box `c` (on the
+/// screen): clockwise (the first line at the right), or counter-clockwise
+/// for `sideways-lr` (the text runs up, the first line at the left).
+pub(crate) fn text_turn(c: Rect, t: &TextStyle) -> rf_render::Transform {
+    if t.writing_mode() == 4 { [0.0, -1.0, 1.0, 0.0, c.x, c.y + c.height] } else { [0.0, 1.0, -1.0, 0.0, c.x + c.width, c.y] }
+}
+
+/// A point from the top left of the content box of a vertical text node
+/// (`c`, its size) to the horizontal lines its text is laid out in.
+pub(crate) fn text_point(c: (f32, f32), t: &TextStyle, x: f32, y: f32) -> (f32, f32) {
+    if !t.vertical() {
+        (x, y)
+    } else if t.writing_mode() == 4 {
+        (c.1 - y, x)
+    } else {
+        (y, c.0 - x)
+    }
+}
+
+/// The lines of `tl` in the other order inside a box `height` high (the
+/// lines of `vertical-lr` text, drawn turned clockwise, start at the left).
+fn lines_reversed(tl: &TextLayout, height: f32) -> TextLayout {
+    let pieces: Vec<rf_text::TextPiece> = tl.lines.iter().enumerate().map(|(line, ln)| rf_text::TextPiece { line, dx: 0.0, dy: height - 2.0 * ln.top - ln.height }).collect();
+    let mut out = tl.fragmented(&pieces);
+    // (not pieces of columns: hit tests and the ink read those)
+    out.pieces.clear();
+    out
+}
+
 /// The widths a paragraph is laid out for: `wrap` (None: one line) and
 /// `align`, the width one-line text is aligned in (None: its own width).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -3035,6 +3071,9 @@ fn outside_all(name: &str) -> bool {
             | "described-by"
             | "scroll-drag"
     ) || name.starts_with("on-")
+        // (the logical sides and sizes: `all` resets the physical ones they
+        // would replace, and a reset logical value must not win over them)
+        || name.contains("inline-") || name.contains("block-") || name.starts_with("border-start-") || name.starts_with("border-end-")
         || name.starts_with("drag-")
         || name.starts_with("gesture-")
         || name.starts_with("intersect-")
@@ -3401,6 +3440,8 @@ impl<'a> Adapter<'a> {
     fn side<R>(&self, f: impl FnOnce(&mut L::LayoutCache<NodeId>) -> R) -> R {
         // taken out while it is used: layouts on the side nest
         let mut cache = self.scratch.borrow_mut().pop().unwrap_or_default();
+        // (what a vertical box wraps at when nothing else says)
+        cache.set_window(self.window);
         self.nested.set(self.nested.get() + 1);
         let r = f(&mut cache);
         self.nested.set(self.nested.get() - 1);
@@ -3438,7 +3479,7 @@ impl<'a> Adapter<'a> {
     fn final_text(&self, node: NodeId) -> Option<(f32, Arc<TextLayout>)> {
         let (set, cs, r) = (self.font_set?, self.computed(node)?, self.rect(node)?);
         let content = content_box(Rect::new(r.x, r.y, r.width, r.height), &cs.layout);
-        let w = final_widths(self.ctx, node, self.types, &cs.text, content.width);
+        let w = final_widths(self.ctx, node, self.types, &cs.text, line_room(content, &cs.text));
         Some((content.y - r.y, self.paragraph(&set, &self.pieces(node), &cs.text, w)))
     }
 
@@ -3897,6 +3938,10 @@ impl L::LayoutTree for &Adapter<'_> {
             return None;
         }
         let (set, ts) = (self.font_set?, &self.computed(node)?.text);
+        // (vertical text is not broken across columns)
+        if ts.vertical() {
+            return None;
+        }
         let w = final_widths(self.ctx, node, self.types, ts, width);
         w.wrap?;
         let tl = self.paragraph(&set, &self.pieces(node), ts, w);
@@ -5538,6 +5583,7 @@ impl FrameState {
             if cs.layout.size.height == L::Dimension::Auto {
                 cs.layout.size.height = L::Dimension::Px(pass.viewport.1);
             }
+            cs.layout.reorient();
         }
         // set on the node, else CSS, else the node type's own default
         let important_value = |a: Atom| values[important..].iter().rev().find(|(x, _)| *x == a).map(|(_, v)| v.clone());
@@ -5727,7 +5773,9 @@ impl FrameState {
         }
         if top {
             if cs.layout.position != L::Position::Fixed {
-                Arc::make_mut(&mut cs).layout.position = L::Position::Fixed;
+                let cs = Arc::make_mut(&mut cs);
+                cs.layout.position = L::Position::Fixed;
+                cs.layout.reorient();
             }
             if !self.top.contains_key(&id) {
                 self.top_next += 1;
@@ -5745,7 +5793,9 @@ impl FrameState {
         // drawn from the window's corner, above the page and past every
         // clip, so it would leave the document's container.
         if declared_fixed && !top && (self.under_transform(ctx, id) || self.in_contained(ctx, id)) {
-            Arc::make_mut(&mut cs).layout.position = L::Position::Absolute;
+            let cs = Arc::make_mut(&mut cs);
+            cs.layout.position = L::Position::Absolute;
+            cs.layout.reorient();
         }
         let fixed = cs.layout.position == L::Position::Fixed && id != pass.root;
         let has_transform = holds_fixed(&cs);
@@ -6978,7 +7028,8 @@ impl FrameState {
                             decorated.push((end, p.node, p.style));
                         }
                     }
-                    let w = final_widths(ctx, id, types, &own, content.width);
+                    // (vertical text: horizontal lines along the height of the box, drawn turned)
+                    let w = final_widths(ctx, id, types, &own, line_room(content, &own));
                     if is_kind(ctx, id, types.textarea) {
                         let ime = inputs.ime.filter(|i| i.0 == id).map(|i| (i.1, i.2));
                         // drop the old block first: the field then changes it in place
@@ -6997,13 +7048,16 @@ impl FrameState {
                         } else {
                             // text-overflow: ellipsis, for one line that is cut at the box
                             if own.bits & TextStyle::ELLIPSIS != 0 && w.wrap.is_none() && nl.style.paint.clip
-                                && let Some(cut) = self.text_cache.borrow_mut().ellipsized(fonts, &set, &p.list, &boxes, &own, w, &tl, content.width)
+                                && let Some(cut) = self.text_cache.borrow_mut().ellipsized(fonts, &set, &p.list, &boxes, &own, w, &tl, line_room(content, &own))
                             {
                                 tl = cut;
                             }
                             // a text broken across columns: its later lines move
                             if let Some(pieces) = self.pieces_of(ctx, &types, id) {
                                 tl = Arc::new(tl.fragmented(&pieces));
+                            }
+                            if own.writing_mode() == 2 && tl.lines.len() > 1 {
+                                tl = Arc::new(lines_reversed(&tl, content.width));
                             }
                             if !decorated.is_empty() || !p.boxed.is_empty() {
                                 let mut all = self::decorations(fonts, &set, &tl, &decorated);
@@ -7085,9 +7139,19 @@ impl FrameState {
             // the boxes in the text go where the text layout put them
             // (on whole pixels, so text inside a box stays sharp)
             if let Some(tl) = &nl.text {
+                let turn = nl.style.text.vertical().then(|| text_turn(content, &nl.style.text));
                 for (&c, at) in nl.inlines().iter().zip(&tl.inlines).filter(|(c, _)| **c != NodeId::NULL) {
                     let m = self.inline.get(&c).map_or((0.0, 0.0), |b| b.margin);
-                    stack.push((c, content.x + (at.x + m.0).round(), content.y + (at.y + m.1).round()));
+                    let (x, y) = match turn {
+                        // (the box is not turned: its corner goes where the turned box's would)
+                        Some(t) => {
+                            let b = self.inline.get(&c).map_or(rf_render::Rect::new(0.0, 0.0, 0.0, 0.0), |b| rf_render::Rect::new(at.x, at.y, b.bx.width, b.bx.height));
+                            let r = rf_render::map_rect(&t, &b);
+                            (r.x - content.x + m.0, r.y - content.y + m.1)
+                        }
+                        None => (at.x + m.0, at.y + m.1),
+                    };
+                    stack.push((c, content.x + x.round(), content.y + y.round()));
                 }
             }
             if full && let Some(n) = ctx.node(id) {
@@ -8021,7 +8085,9 @@ impl FrameState {
             // and a glyph out of its line
             let c = l.content;
             let m = l.style.text.font_size * 0.5;
-            let (ex, ey) = ((t.width - c.width).max(0.0) + m, (t.height - c.height).max(0.0) + m);
+            // (vertical text: its lines run down the box)
+            let (tw, th) = if l.style.text.vertical() { (t.height, t.width) } else { (t.width, t.height) };
+            let (ex, ey) = ((tw - c.width).max(0.0) + m, (th - c.height).max(0.0) + m);
             b = union(b, [c.x - ex, c.y - ey, c.x + c.width + ex, c.y + c.height + ey]);
             // a text broken across columns: its other pieces are moved
             for p in &t.pieces {
@@ -8425,7 +8491,15 @@ impl FrameState {
                         self.column_rules(&mut dl, ctx, id, l, off, with_opacity(rule.color, op), rule.width, rule.line);
                     }
                     // text, and the selection, composition and caret of the edited field
-                    crate::textfield::paint_text(self, &mut dl, l, edit.filter(|e| e.node == id), scroll, crate::textfield::TextAt { at: (l.content.x, l.content.y), off }, op, !snapping);
+                    if l.text.is_some() && l.style.text.vertical() {
+                        // vertical text: its horizontal lines, turned into the box
+                        let c = l.content;
+                        dl.push_transform(text_turn(Rect::new(c.x - off.0, c.y - off.1, c.width, c.height), &l.style.text), false);
+                        crate::textfield::paint_text(self, &mut dl, l, None, scroll, crate::textfield::TextAt { at: (0.0, 0.0), off: (0.0, 0.0) }, op, true);
+                        dl.pop_transform();
+                    } else {
+                        crate::textfield::paint_text(self, &mut dl, l, edit.filter(|e| e.node == id), scroll, crate::textfield::TextAt { at: (l.content.x, l.content.y), off }, op, !snapping);
+                    }
                     // a canvas: the app's drawing, in its content box
                     if !drawings.is_empty()
                         && let Some(Value::String(name)) = ctx.get_set(id, atoms::SRC)
@@ -9192,6 +9266,7 @@ impl FrameState {
         }
         let t = l.text.as_ref()?;
         let (x, y) = (x - (l.content.x - l.rect.x), y - (l.content.y - l.rect.y));
+        let (x, y) = text_point((l.content.width, l.content.height), &l.style.text, x, y);
         let line = t.lines.iter().find(|ln| y >= ln.top && y < ln.top + ln.height)?;
         if x < line.x || x > line.x + line.width {
             return None;

@@ -435,13 +435,13 @@ The skills in [.claude/skills](.claude/skills) give the procedures:
 
   | part | done | partial | missing |
   |---|---|---|---|
-  | CSS | 79 | 20 | 32 |
+  | CSS | 80 | 22 | 29 |
   | DOM and platform APIs | 33 | 21 | 5 |
   | library patterns (React and the like) | 25 | 7 | 1 |
 
-  Missing are, for example: anchor positioning, `writing-mode`,
-  `border-image`, `::first-line`, `@counter-style`, scroll-driven
-  animations, touch events with many fingers, and video.
+  Missing are, for example: `border-image`, `::first-line`,
+  `@counter-style`, scroll-driven animations, touch events with many
+  fingers, and video.
 
 The full list is in [ROADMAP.md](docs/ROADMAP.md).
 

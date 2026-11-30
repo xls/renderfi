@@ -249,7 +249,7 @@ impl<'t, T: LayoutTree> Ctx<'t, T> {
         // --- Measure every child at the width of its place ----------------------
         let mut pieces: Vec<Piece<T::NodeId>> = Vec::with_capacity(kids.len());
         for (i, &c) in kids.iter().enumerate() {
-            let cs = self.tree.style(c);
+            let cs = self.tree.st(c);
             let span = cs.column_span;
             let cb = Size { width: Some(if span { inner_w } else { col_w }), height: f.pct.height };
             let (m, width, extra_l, extra_r) = self.block_slot(c, cs, cb, style.rtl);
@@ -363,7 +363,7 @@ impl<'t, T: LayoutTree> Ctx<'t, T> {
         }
         if mode == Mode::Layout {
             if let Some(h) = cut {
-                let top = san(self.tree.style(p.node).border.top).max(0.0);
+                let top = san(self.tree.st(p.node).border.top).max(0.0);
                 out.size.height = h;
                 out.content.height = (h - top).max(0.0);
             }

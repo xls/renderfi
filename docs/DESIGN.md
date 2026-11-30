@@ -1082,11 +1082,38 @@ change, made the form be scanned again).
   axis of a column and the columns of a grid start at the right, a block
   that does not fill its parent sits at the right, and an absolute box
   without `left` and `right` starts at the right edge. `left`, `right` and
-  the four numbers of `margin` and `padding` stay physical;
-  `margin-inline-start`, `margin-inline-end`, `padding-inline-start` and
-  `padding-inline-end` are put on the right side when the style is
-  computed, so the layout engine knows no logical sides. Content that
-  overflows still scrolls from the left.
+  the four numbers of `margin` and `padding` stay physical. Every logical
+  property (`margin-inline-start`, `padding-block-end`, `inset-block`,
+  `inline-size`, `border-inline-start`, `border-start-end-radius`, ...)
+  is kept aside while the style is computed (`Late::logical`) and put on
+  its physical side in `finish`, when `direction` and `writing-mode` are
+  known. It wins over the physical value of that side: the values reach
+  the style by name, not in the order of the declarations. The layout engine knows no logical sides.
+  Content that overflows still scrolls from the left.
+- **Writing modes** (`writing-mode: vertical-rl`, ...). The style keeps
+  physical values. `Style::orient` (called at the end of `finish`, and
+  again after an animation changes the layout style) makes, for a box
+  that is vertical or has a vertical parent, a copy turned into the
+  frame the layout works in: x runs along the lines, y across them, so
+  width and height, the margins, paddings, borders and insets trade
+  places, and flex rows, grid columns and `rtl` follow the text. A box
+  whose axes are turned against its parent's (an orthogonal flow) gets
+  two copies: the parent's frame sizes and places it, its own frame lays
+  out its children; its inputs and its result are turned between them,
+  and its lines wrap at the height of its containing block or the window
+  (CSS Writing Modes 3, 7.3). `vertical-rl` puts its children at the
+  other end of the frame's y axis when they are laid out (`Ctx::mirror`).
+  The rects are turned back to the screen when the layout writes them, so
+  painting, hit tests and the rest of renderfi see physical rects. Text
+  in a vertical box is laid out as horizontal lines as long as the box is
+  high, and drawn through a turn of 90 degrees (a transform in the
+  display list); hit tests and selection turn the point back. Cost: a
+  horizontal box in a horizontal parent has no copy (`oriented` is
+  `None`), so the layout reads one more pointer per style and nothing
+  else; a vertical box costs a turned copy of its style and the turns of
+  its inputs and rects. Not done: upright CJK glyphs, a vertical caret
+  in text fields, scrolling past the left edge of a `vertical-rl` scroll
+  container, and `position: fixed` inside a vertical box.
 - Not supported yet: `wrap-reverse`, baseline alignment, `order`, grid.
   `crates/rf-layout/src/lib.rs` (`compute_layout`) lists every deviation.
 
