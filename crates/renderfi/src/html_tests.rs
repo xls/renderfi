@@ -139,7 +139,8 @@ fn without_the_preset_nothing_changes() {
     // from code
     ui.use_html_preset();
     let root = ui.load_markup("<div><p>Hello</p><input></div>").unwrap();
-    assert_eq!(kids(&ui, root), ["p", "input"]);
+    // (the field sits in a line, as an inline box)
+    assert_eq!(kids(&ui, root), ["p", "anonymous-text"]);
 }
 
 #[test]

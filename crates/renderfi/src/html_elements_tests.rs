@@ -138,8 +138,10 @@ const LABELS: &str = r#"<link rel="preset" href="html">
 fn a_label_works_and_names_its_control() {
     let (mut ui, _) = load(LABELS);
     let (name, mail, go) = (id(&ui, "name"), id(&ui, "mail"), id(&ui, "go"));
-    // a click on the label focuses the field it is for
-    click(&mut ui, "l-name");
+    // a click on the label focuses the field it is for (the label is a
+    // piece of the line it shares with the field)
+    let p = piece_point(&ui, id(&ui, "l-name"), 1);
+    click_at(&mut ui, p.0, p.1);
     assert_eq!(ui.focused(), Some(name));
     // a label around a field: a click on its text focuses the field
     let text = ui.context().node(id(&ui, "l-mail")).unwrap().children[0];
@@ -147,7 +149,8 @@ fn a_label_works_and_names_its_control() {
     click_at(&mut ui, p.0, p.1);
     assert_eq!(ui.focused(), Some(mail));
     // a label for a button clicks it
-    let a = click(&mut ui, "l-go");
+    let p = piece_point(&ui, id(&ui, "l-go"), 1);
+    let a = click_at(&mut ui, p.0, p.1);
     assert!(a.iter().any(|a| &*a.name == "go" && a.node == go), "{a:?}");
     // a label for nothing does nothing
     let a = click(&mut ui, "l-none");

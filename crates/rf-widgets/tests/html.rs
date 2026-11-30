@@ -101,7 +101,9 @@ fn labels_work_their_widgets() {
     let r = t.rect_of(text);
     t.click((r.x + r.width - 4.0, r.y + r.height / 2.0));
     t.expect(id("cb")).checked();
-    t.click(id("l-r2"));
+    // (the label is a piece of the line with the radios: a point on its letters)
+    let r1 = t.rect_of(t.by_id("r1"));
+    t.click((r1.x + r1.width + 6.0, r1.y + r1.height / 2.0));
     t.expect(id("r2")).checked();
     t.expect(id("r1")).unchecked();
     assert_eq!(t.ui.accessible_name(t.by_id("cb")), "Send me news");

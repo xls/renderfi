@@ -2095,6 +2095,8 @@ mod html_tests;
 #[cfg(test)]
 mod blockify_tests;
 #[cfg(test)]
+mod atomic_inline_tests;
+#[cfg(test)]
 mod structural_tests;
 #[cfg(test)]
 mod html_elements_tests;
