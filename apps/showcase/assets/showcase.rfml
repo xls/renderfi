@@ -26,7 +26,7 @@
     #side { flex-direction: column; width: 220; flex-shrink: 0; padding: 8; gap: 6;
             border-width: 0; background-color: var(--panel) }
     #side search-field { flex-shrink: 0 }
-    #list { flex-direction: column; flex-grow: 1; min-height: 0; overflow: auto }
+    #list { flex-direction: column; flex-grow: 1; min-height: 0; overflow: auto; scrollbar-gutter: stable; padding-right: 4 }
     /* the hand also over the 1 pixel between two rows: the cursor does not flicker on the way down the list */
     #list > repeat { flex-direction: column; gap: 1; cursor: pointer }
 

@@ -524,6 +524,27 @@ fn painter_transforms_map_rects_and_use_list_transforms_when_turned() {
     assert_eq!(&dl.cmds[at + 8..at + 10], [Cmd::PopClip, Cmd::PopClip]);
 }
 
+/// Paints nothing (a terminal before its first output does that).
+struct Blank;
+
+impl NativeWidget for Blank {
+    fn paint(&mut self, _cx: &mut WidgetCx, _p: &mut Painter) {}
+}
+
+#[test]
+fn a_widget_that_paints_nothing_has_no_commands() {
+    let mut ui = Ui::with_threads(1);
+    ui.register_native("blank", "box", Vec::new(), &[], |_| Box::new(Blank)).unwrap();
+    let root = ui.load_markup(r#"<box><blank id="b" style="width: 40; height: 20"/></box>"#).unwrap();
+    ui.set_root(root).unwrap();
+    ui.update(100.0, 100.0);
+    let _ = ui.display_list(); // the paint runs here
+    // the empty clip is taken out of the list again: no count below zero
+    let b = ui.find("b").unwrap();
+    let stats = ui.native_stats(b).unwrap();
+    assert_eq!((stats.paints, stats.commands), (1, 0));
+}
+
 #[test]
 fn events_are_local_under_css_transforms() {
     let mut s = Setup::new(false);

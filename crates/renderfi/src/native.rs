@@ -2161,7 +2161,7 @@ impl<'a> PaintHook<'a> {
             }
             fragment.pop_clip();
             slot.stats.paints += 1;
-            slot.stats.commands = fragment.len() - 2;
+            slot.stats.commands = fragment.len().saturating_sub(2); // (an empty clip is taken out again)
             slot.painted = Some(key);
             slot.origin = origin;
             // a repaint asked for while painting would never end
