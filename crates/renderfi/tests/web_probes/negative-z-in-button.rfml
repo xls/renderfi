@@ -1,0 +1,15 @@
+<!DOCTYPE html>
+<link rel="preset" href="html">
+<!-- A child with z-index: -1 in a box with isolation: isolate. It paints
+     over the box's background, in a div and in a button. Chromium shows
+     the child in both. -->
+<html><head><style>
+body { margin: 20px; }
+.host { position: relative; isolation: isolate; width: 120px; height: 80px; background: #444; }
+.pic { position: absolute; inset: 0; z-index: -1; background: red; }
+button { display: block; padding: 0; border: 0; margin: 0 0 20px; background: none; width: 120px; }
+</style></head>
+<body>
+  <div style="margin-bottom: 20px"><div class="host"><div id="pic1" class="pic"></div></div></div>
+  <button><div class="host"><div id="pic2" class="pic"></div></div></button>
+</body></html>

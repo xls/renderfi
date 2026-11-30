@@ -1,0 +1,39 @@
+<link rel="preset" href="html">
+<!-- Transforms with calc() and var(). Chromium: each box moves 100 px to
+     the right (from x 10 to 110). h has the value of f over several lines
+     with a transition and will-change; i is h without the transition; j is
+     f with a transition. -->
+<body style="margin: 0; padding: 10px">
+  <style>
+    .row { --w: 100px; --scale: 1; --cover: calc(var(--w) * var(--scale)); --gap: 8px; position: relative; height: 34px; margin-bottom: 6px; }
+    .box { position: absolute; left: 0; top: 2px; width: 30px; height: 30px; }
+    .a { transform: translateX(100px); }
+    .b { transform: translateX(var(--w)); }
+    .c { transform: translateX(calc(var(--w) * var(--n))); }
+    .d { transform: translateX(var(--cover)); }
+    .e { transform: translateX(calc(var(--cover) * var(--n))); }
+    .f { transform: translateX(calc(var(--cover) * var(--n) + var(--gap) * var(--zero))) translateZ(calc(var(--cover) / -2 * var(--zero) - var(--gap) * var(--zero))) rotateY(calc(90deg * var(--zero))) scale(var(--n)); }
+    .g { transform: translateX(calc(calc(100px * 1) * 1)); }
+    .h { transform-style: preserve-3d; transition: transform 460ms cubic-bezier(.32, .72, 0, 1); will-change: transform;
+      transform:
+        translateX(calc(var(--cover) * var(--n) + var(--gap) * var(--zero)))
+        translateZ(calc(var(--cover) / -2 * var(--zero) - var(--gap) * var(--zero)))
+        rotateY(calc(90deg * var(--zero))) scale(var(--n)); }
+    .i { transform-style: preserve-3d;
+      transform:
+        translateX(calc(var(--cover) * var(--n) + var(--gap) * var(--zero)))
+        translateZ(calc(var(--cover) / -2 * var(--zero) - var(--gap) * var(--zero)))
+        rotateY(calc(90deg * var(--zero))) scale(var(--n)); }
+    .j { transition: transform 460ms; transform: translateX(calc(var(--cover) * var(--n))); }
+  </style>
+  <div class="row"><div id="a" class="box a"></div></div>
+  <div class="row"><div id="b" class="box b"></div></div>
+  <div class="row"><div id="c" class="box c" style="--n: 1"></div></div>
+  <div class="row"><div id="d" class="box d"></div></div>
+  <div class="row"><div id="e" class="box e" style="--n: 1"></div></div>
+  <div class="row"><div id="f" class="box f" style="--n: 1; --zero: 0"></div></div>
+  <div class="row"><div id="g" class="box g"></div></div>
+  <div class="row"><div id="h" class="box h" style="--n: 1; --zero: 0"></div></div>
+  <div class="row"><div id="i" class="box i" style="--n: 1; --zero: 0"></div></div>
+  <div class="row"><div id="j" class="box j" style="--n: 1"></div></div>
+</body>

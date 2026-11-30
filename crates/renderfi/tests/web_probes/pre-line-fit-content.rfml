@@ -1,0 +1,12 @@
+<!DOCTYPE html>
+<link rel="preset" href="html">
+<!-- An h1 with white-space: pre-line and a line break ("Season 7", new
+     line, "Episode 22") in a column flex box with align-items: center, and
+     max-width 11em (396 px). Chromium: its width is its widest line (190.08
+     in its font), not 396, and it is centered in the 412 px column. -->
+<html><body style="margin: 0">
+<div id="col" style="display: flex; flex-direction: column; align-items: center; width: 412px">
+<h1 id="h" style="margin: 0; max-width: 11em; white-space: pre-line; font: 900 36px sans-serif; text-align: center">Season 7
+Episode 22</h1>
+</div>
+</body></html>

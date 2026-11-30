@@ -19,6 +19,7 @@ Read [testing.md](../../../docs/guide/testing.md) and [troubleshooting.md](../..
 | does a native widget keep the rules of the engine (Tab, the focus ring, disabled, `user-select`, copy, the cursor)? | `rf_testkit::check_native_widgets`: the checklist for every native type of a `Ui` |
 | what was skipped? | `ui.take_warnings()` and `ui.take_errors()` |
 | does it still look the same? | a golden: a `.txt` file and a `.hash` file |
+| does a page still lay out as in Chromium where a port found a gap? | the web probes: `crates/renderfi/tests/web_probes.rs` |
 | does a change keep every incremental path right? | the random tests with `RF_SEED` and `RF_CASES` |
 | why is it slow, where does a frame go? | the profiler, the benches |
 | why does a rule not apply? | the inspector, `rf-inspect` |
@@ -62,6 +63,10 @@ A test of an app's own loop uses the headless platform (`Platform::headless()`, 
 - **Never bless without a review.** `RF_BLESS=1` writes the goldens new and compares nothing. Use it only after you looked at the difference and can say why each line changed. Say in the commit message why the goldens changed. A second reviewer looks at the pictures and the differences before a merge.
 - Do not change a golden to make a test pass when you did not mean to change the picture. That is a bug in your change.
 - The checks by hand in a golden are the protection: each case of `crates/renderfi/tests/css_parity.rs` also asserts a few values, so a golden cannot hold a wrong answer quietly.
+
+## Web probes
+
+When a port reports a gap, add its probe here: the page in `crates/renderfi/tests/web_probes/` and one line in `PROBES` of `crates/renderfi/tests/web_probes.rs`, with Chromium's numbers where they do not depend on the font and relations where they do. Mark it `.open("gap N")` until renderfi is fixed. See "Web probes" in [testing.md](../../../docs/guide/testing.md#web-probes-the-gaps-that-ports-found).
 
 ## Random incremental tests
 

@@ -1,0 +1,10 @@
+<!DOCTYPE html>
+<link rel="preset" href="html">
+<!-- An inline-flex span with gap 4: a span "250", then the text " earned".
+     The text is an anonymous flex item, a line of its own: a space at its
+     start collapses away (as one at its end does). Chromium: .a and .b
+     (no space) are the same width. -->
+<html><body style="margin: 0; font: 13px sans-serif">
+<span id="a" style="display: inline-flex; gap: 4px"><span>250</span> earned</span><br>
+<span id="b" style="display: inline-flex; gap: 4px"><span>250</span>earned</span>
+</body></html>
