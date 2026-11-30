@@ -3236,6 +3236,7 @@ fn apply<'v>(ctx: &Context, cs: &mut ComputedStyle, late: &mut Late<'v>, env: &L
             cs.block = x == a::BLOCK || x == a::FLOW_ROOT || x == a::LIST_ITEM;
             let s = &mut cs.layout;
             s.flow_root = x == a::FLOW_ROOT;
+            s.inline_level = cs.inline_box;
             s.display = match x {
                 x if x == a::NONE => L::Display::None,
                 // inline flow is the text node's job; inside, these are blocks

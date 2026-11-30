@@ -740,3 +740,122 @@ fn a_text_element_value_updates_like_a_full_build() {
     ];
     steps_like_full_builds(TEXT_ELEMENT, 412.0, 900.0, &steps);
 }
+
+/// Inline-flex buttons with `gap: 6px` (litty's .btn): one that holds a
+/// block, one that holds a text; with and without an absolute ::after
+/// (the 44 px hit area of .btn-slim).
+const BTN_GAP: &str = r#"<link rel="preset" href="html"><body style="margin: 0">
+  <style>
+    .btn { display: inline-flex; gap: 6px; padding: 0 16px; position: relative }
+    .w { display: block; width: 48px; height: 10px }
+    .a::after { content: ""; position: absolute; top: 0; left: 0; width: 44px; height: 44px }
+  </style>
+  <div><span id="a" class="btn a"><span class="w"></span></span></div>
+  <div><span id="b" class="btn b"><span class="w"></span></span></div>
+  <div><span id="c" class="btn a c">Open</span></div>
+  <div><span id="d" class="btn d">Open</span></div>
+</body>"#;
+
+/// An absolute ::after is no flex item: it takes no gap. Chromium: the
+/// button with the ::after is as wide as the one without (66.66 in its
+/// font, 16 + the word + 16; here the word is ours); litty's daily Open
+/// button 65.55 (it was 6 px wider).
+#[test]
+fn an_absolute_after_takes_no_gap_in_an_inline_flex_button() {
+    let ui = load(BTN_GAP, 412.0, 900.0);
+    let (c, d) = (rect(&ui, "c"), rect(&ui, "d"));
+    assert_eq!(c.2, d.2, "{c:?} {d:?}");
+    let word = d.2 - 32.0;
+    assert!(word > 30.0 && word < 45.0, "{word}");
+}
+
+/// The ::after comes and goes, the gap changes: an update equals a full
+/// build.
+#[test]
+fn an_inline_flex_button_updates_like_a_full_build() {
+    let steps: Vec<Step> = vec![
+        Box::new(|ui| ui.set_style(ui.find("c").unwrap(), "gap: 20px").unwrap()),
+        Box::new(|ui| ui.set(ui.find("c").unwrap(), "class", "btn c").unwrap()),
+        Box::new(|ui| ui.set(ui.find("d").unwrap(), "class", "btn a d").unwrap()),
+        Box::new(|ui| ui.set_style(ui.find("c").unwrap(), "").unwrap()),
+    ];
+    steps_like_full_builds(BTN_GAP, 412.0, 900.0, &steps);
+}
+
+/// An inline-flex, inline-block or inline-grid span that holds only a
+/// block, alone in a div, is as wide as its content (CSS: it sits in a
+/// line, shrink-to-fit), not as wide as the div. Chromium: .a and .b of
+/// the probe 80 wide (16 + 48 + 16); they were 412.
+#[test]
+fn an_inline_flex_span_with_a_block_is_as_wide_as_its_content() {
+    let ui = load(BTN_GAP, 412.0, 900.0);
+    assert_eq!(rect(&ui, "a"), (0.0, 0.0, 80.0, 10.0));
+    assert_eq!(rect(&ui, "b"), (0.0, 10.0, 80.0, 10.0));
+    let ui = load(r#"<link rel="preset" href="html"><body style="margin: 0">
+  <div><span id="ib" style="display: inline-block; padding: 0 16px"><span style="display: block; width: 48px; height: 10px"></span></span></div>
+  <div><span id="ig" style="display: inline-grid; padding: 0 16px"><span style="display: block; width: 48px; height: 10px"></span></span></div>
+</body>"#, 412.0, 900.0);
+    assert_eq!(rect(&ui, "ib").2, 80.0);
+    assert_eq!(rect(&ui, "ig").2, 80.0);
+}
+
+/// The display goes between inline-flex, flex and block, the block child
+/// gets wider: an update equals a full build.
+#[test]
+fn an_inline_flex_span_with_a_block_updates_like_a_full_build() {
+    let steps: Vec<Step> = vec![
+        Box::new(|ui| ui.set_style(ui.find("a").unwrap(), "display: flex").unwrap()),
+        Box::new(|ui| ui.set_style(ui.find("b").unwrap(), "display: inline-block").unwrap()),
+        Box::new(|ui| ui.set_style(ui.find("a").unwrap(), "").unwrap()),
+        Box::new(|ui| ui.set_style(ui.find("b").unwrap(), "padding: 0 30px").unwrap()),
+        Box::new(|ui| ui.set_style(ui.find("b").unwrap(), "").unwrap()),
+    ];
+    steps_like_full_builds(BTN_GAP, 412.0, 900.0, &steps);
+}
+
+/// A button and a span with `display: inline-flex; width: 100%` in a
+/// 386 px block with 16 px side padding (litty's sheet footer, "Got
+/// it"); a span of 50% after a word.
+const PCT_INLINE: &str = r#"<link rel="preset" href="html"><body style="margin: 0">
+  <div id="f" style="width: 386px; padding: 12px 16px; box-sizing: border-box">
+    <button id="b" type="button" style="display: inline-flex; align-items: center; justify-content: center; gap: 6px; width: 100%; height: 54px; padding: 0 20px; border: none">Got it</button>
+  </div>
+  <div id="g" style="width: 386px; padding: 12px 16px; box-sizing: border-box">
+    <span id="s" style="display: inline-flex; width: 100%; height: 54px">Got it</span>
+  </div>
+  <div id="h" style="width: 300px">a <span id="half" style="display: inline-flex; width: 50%; height: 5px"></span></div>
+  <div id="i" style="width: 50%"><span id="w" style="display: inline-block; width: calc(100% - 10px); height: 5px">x</span></div>
+</body>"#;
+
+/// An inline-level box with a width in percent takes it of the block it
+/// is in, as a block does. Chromium: the button and the span 354 wide
+/// at x 16 (they were 81.17 and 41.17, their content); the 50% span 150
+/// after the word (it was 0); calc(100% - 10px) in a 206 px div 196.
+#[test]
+fn an_inline_flex_box_with_a_width_in_percent_takes_it_of_its_block() {
+    let ui = load(PCT_INLINE, 412.0, 900.0);
+    let (b, s) = (rect(&ui, "b"), rect(&ui, "s"));
+    assert_eq!((b.0, b.2, b.3), (16.0, 354.0, 54.0));
+    assert_eq!((s.0, s.2, s.3), (16.0, 354.0, 54.0));
+    assert_eq!(rect(&ui, "half").2, 150.0);
+    assert_eq!(rect(&ui, "w").2, 196.0);
+}
+
+/// The window and the blocks change size, the width changes: an update
+/// equals a full build (the percentages follow).
+#[test]
+fn an_inline_flex_box_with_a_width_in_percent_updates_like_a_full_build() {
+    let mut ui = load(PCT_INLINE, 412.0, 900.0);
+    ui.update(600.0, 900.0);
+    assert_eq!(rect(&ui, "w").2, 290.0);
+    ui.update(412.0, 900.0);
+    assert_eq!(rect(&ui, "w").2, 196.0);
+    let steps: Vec<Step> = vec![
+        Box::new(|ui| ui.set_style(ui.find("f").unwrap(), "width: 300px; padding: 0 10px").unwrap()),
+        Box::new(|ui| ui.set_style(ui.find("s").unwrap(), "display: inline-flex; width: 25%; height: 54px").unwrap()),
+        Box::new(|ui| ui.set_style(ui.find("h").unwrap(), "width: 200px").unwrap()),
+        Box::new(|ui| ui.set_style(ui.find("s").unwrap(), "display: inline-flex; height: 54px").unwrap()),
+        Box::new(|ui| ui.set_style(ui.find("f").unwrap(), "").unwrap()),
+    ];
+    steps_like_full_builds(PCT_INLINE, 412.0, 900.0, &steps);
+}

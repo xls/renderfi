@@ -316,3 +316,36 @@ fn a_flow_root_holds_the_margins_of_its_children() {
     assert_rect(&t, empty, 0.0, 150.0, 100.0, 0.0);
     assert_rect(&t, last, 0.0, 160.0, 100.0, 5.0);
 }
+
+#[test]
+fn an_inline_level_box_in_a_block_is_fit_content() {
+    // An inline-flex (or inline-block, inline-grid) box with an auto width
+    // in a 300 wide block is as wide as its content: a 48 wide block and
+    // 16 padding on each side, 80 (Chromium). A set width wins (50% of
+    // 300), auto margins are 0, and in a flex row it is an item as any.
+    let pad = Edges { left: Px(16.0), right: Px(16.0), ..Edges::all(Px(0.0)) };
+    let inline = |s: Style| Style { inline_level: true, padding: pad, ..s };
+    let mut t = Tree::default();
+    let w = t.leaf(Style { display: Display::Block, ..sized(48.0, 10.0) });
+    let a = t.node(inline(s()), &[w]);
+    let w2 = t.leaf(Style { display: Display::Block, ..sized(48.0, 10.0) });
+    let b = t.node(inline(blk()), &[w2]);
+    let pct = t.leaf(Style { inline_level: true, size: Size { width: Percent(50.0), height: Px(5.0) }, ..s() });
+    let auto = Edges { top: Px(0.0), right: Auto, bottom: Px(0.0), left: Auto };
+    let centered = t.leaf(Style { inline_level: true, margin: auto, ..sized(100.0, 5.0) });
+    let root = t.node(blk(), &[a, b, pct, centered]);
+    t.run(root, Definite(300.0), MaxContent);
+    assert_rect(&t, a, 0.0, 0.0, 80.0, 10.0);
+    assert_rect(&t, w, 16.0, 0.0, 48.0, 10.0);
+    assert_rect(&t, b, 0.0, 10.0, 80.0, 10.0);
+    assert_rect(&t, pct, 0.0, 20.0, 150.0, 5.0);
+    assert_rect(&t, centered, 0.0, 25.0, 100.0, 5.0);
+
+    // in a flex column it stretches as an item
+    let mut t = Tree::default();
+    let w = t.leaf(sized(48.0, 10.0));
+    let a = t.node(inline(s()), &[w]);
+    let root = t.node(Style { size: Size { width: Px(300.0), height: Auto }, ..col() }, &[a]);
+    t.run(root, MaxContent, MaxContent);
+    assert_rect(&t, a, 0.0, 0.0, 300.0, 10.0);
+}

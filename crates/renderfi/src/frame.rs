@@ -2063,6 +2063,9 @@ struct PieceStyle {
     /// set by the page): its boxes and its runs of text are items, with
     /// this `column-gap` between them (see `item_gaps`).
     items_gap: Option<f32>,
+    /// `position: absolute` or `fixed`: a box out of the flow, not an
+    /// item of a flex row (no gap around it).
+    out_of_flow: bool,
 }
 
 /// A child of a text node, laid out as a box that flows in the text.
@@ -3126,7 +3129,7 @@ fn pieces<'a>(
         let mut at = out.list.first().map_or(0, |p| p.text.len());
         add_pieces(ctx, children, 0, language, types, styles, boxes, &mut at, &mut out);
         if let Some(gap) = styles(node).and_then(|s| s.items_gap) {
-            item_gaps(&mut out, gap);
+            item_gaps(&mut out, gap, |c| styles(c).is_some_and(|s| s.out_of_flow));
         }
     }
     out
@@ -3253,7 +3256,7 @@ fn piece_style(c: &ComputedStyle) -> Option<PieceStyle> {
     let edges = if c.text.rtl { [r, l] } else { [l, r] };
     let boxed = c.paint.background >> 24 != 0 || s.border.top + s.border.right + s.border.bottom + s.border.left > 0.0;
     let block = s.display == L::Display::Block && !c.inline && !c.inline_box && !s.position.out_of_flow();
-    Some(PieceStyle { text: c.text, inline: c.inline, atomic: atomic(c), block_box: block_box(c), block, edges: edges.map(|e| e.max(0.0)), boxed, items_gap: items_gap(c) })
+    Some(PieceStyle { text: c.text, inline: c.inline, atomic: atomic(c), block_box: block_box(c), block, edges: edges.map(|e| e.max(0.0)), boxed, items_gap: items_gap(c), out_of_flow: s.position.out_of_flow() })
 }
 
 /// The `column-gap` of a text node that is a flex row set by the page
@@ -3279,9 +3282,11 @@ fn item_align(parent: &ComputedStyle) -> Option<InlineAlign> {
 /// The text of a flex row is one anonymous item per run of words between
 /// its boxes, and each box is an item (CSS: the anonymous flex items):
 /// `gap` goes between two items, as a room with no height. A run of
-/// white space only is no item. The boxes come out in text order.
-fn item_gaps(out: &mut Pieces, gap: f32) {
-    if gap <= 0.0 || !out.inlines.iter().any(|&(_, c)| c != NodeId::NULL) {
+/// white space only is no item. The boxes come out in text order. A box
+/// out of the flow (`out_of_flow`) is no item: it takes no gap and does
+/// not split the text (CSS Flexbox 4.1).
+fn item_gaps(out: &mut Pieces, gap: f32, out_of_flow: impl Fn(NodeId) -> bool) {
+    if gap <= 0.0 || !out.inlines.iter().any(|&(_, c)| c != NodeId::NULL && !out_of_flow(c)) {
         return;
     }
     let text: String = out.list.iter().map(|p| &*p.text).collect();
@@ -3292,7 +3297,7 @@ fn item_gaps(out: &mut Pieces, gap: f32) {
     let mut with = Vec::with_capacity(all.len() * 2);
     let (mut cursor, mut item) = (0, false);
     for e in all {
-        if e.1 != NodeId::NULL {
+        if e.1 != NodeId::NULL && !out_of_flow(e.1) {
             if words(cursor, e.0) {
                 if item {
                     with.push((cursor, NodeId::NULL, gap));
@@ -4485,7 +4490,19 @@ impl<'a> Adapter<'a> {
         {
             return c;
         }
-        let fill = self.fill_of(child);
+        let mut fill = self.fill_of(child);
+        // a box with a width in percent (or a calc with one): of the room
+        // of the line, the width of the block it is in (CSS: its
+        // containing block), not of nothing
+        if fill.0.is_none()
+            && let Some(r) = room
+            && self.computed(child).is_some_and(|cs| !cs.layout.position.out_of_flow() && matches!(cs.layout.size.width, L::Dimension::Percent(_) | L::Dimension::Calc(..)))
+        {
+            let tree = self;
+            let known = L::Size { width: None, height: None };
+            let avail = L::Size { width: L::AvailableSpace::Definite(r), height: L::AvailableSpace::MaxContent };
+            fill.0 = Some(self.side(|cache| L::measure_node_known(&tree, child, known, L::Size { width: Some(r), height: None }, avail, cache)).width);
+        }
         let c = cached.filter(|c| c.fill == fill).unwrap_or_else(|| self.lay_inline(child, None, None, em, fill));
         let margins = c.across;
         // (an absolute box takes no room in the line: it is as wide as it wants)
@@ -4510,9 +4527,11 @@ impl<'a> Adapter<'a> {
         let width = limit.map_or(L::AvailableSpace::MaxContent, L::AvailableSpace::Definite);
         let mut tree = self;
         if fill.0.is_some() || fill.1.is_some() {
-            // an absolute box stretched by its insets: that size, the other
-            // from its content
-            let parent = self.holder_of(child).map_or(L::Size { width: None, height: None }, |(w, h)| L::Size { width: Some(w), height: Some(h) });
+            // an absolute box stretched by its insets, or a box with a
+            // width in percent: that size, the other from its content
+            // (an absolute box's percentages are of what it is placed against)
+            let out = self.computed(child).is_some_and(|cs| cs.layout.position.out_of_flow());
+            let parent = self.holder_of(child).filter(|_| out).map_or(L::Size { width: None, height: None }, |(w, h)| L::Size { width: Some(w), height: Some(h) });
             let room = L::Size { width, height: L::AvailableSpace::MaxContent };
             let w = fill.0.unwrap_or_else(|| self.side(|cache| L::measure_node_known(&tree, child, L::Size { width: None, height: fill.1 }, parent, room, cache)).width);
             let h = fill.1.unwrap_or_else(|| self.side(|cache| L::measure_node_known(&tree, child, L::Size { width: Some(w), height: None }, parent, room, cache)).height);
@@ -9009,7 +9028,7 @@ impl FrameState {
             let text = match font_set {
                 Some(set) if is_text => {
                     let own = nl.style.text;
-                    let style_of = |n: NodeId| if n == id { Some(PieceStyle { text: own, inline: false, atomic: false, block_box: false, block: false, edges: [0.0; 2], boxed: false, items_gap: items_gap(&nl.style) }) } else { self.layout_style(n).and_then(piece_style) };
+                    let style_of = |n: NodeId| if n == id { Some(PieceStyle { text: own, inline: false, atomic: false, block_box: false, block: false, edges: [0.0; 2], boxed: false, items_gap: items_gap(&nl.style), out_of_flow: false }) } else { self.layout_style(n).and_then(piece_style) };
                     let p = pieces(ctx, id, inputs.ime, inputs.language, types, &style_of);
                     placeholder = p.placeholder;
                     let mut end = 0;
@@ -11510,7 +11529,7 @@ impl FrameState {
 
     /// The tree dump of [`crate::Ui::dump_tree`]. `web`: a page of the
     /// HTML preset.
-    pub fn dump(&self, ctx: &Context, language: Option<crate::lang::ActiveLang<'_>>, web: bool) -> String {
+    pub fn dump(&self, ctx: &Context, scroll: &HashMap<NodeId, (f32, f32)>, language: Option<crate::lang::ActiveLang<'_>>, web: bool) -> String {
         let mut out = String::new();
         let Some(root) = ctx.root() else { return "(no root)\n".into() };
         // (on a web page a node with `display: none`, and every node
@@ -11520,10 +11539,12 @@ impl FrameState {
         // around its border box as drawn, without the scroll offsets, as the
         // dump has them; the corners of a box partly behind the eye go
         // through the nearest 2D transform, and a box with a hidden back
-        // keeps its box, as in a browser)
+        // keeps its box, as in a browser. A sticky node, and what is in it,
+        // is where it sticks at the scroll offsets of now, with the offsets
+        // themselves left out)
         let still = HashMap::new();
-        let mut stack = vec![(root, 0usize, false, false)];
-        while let Some((id, depth, hidden, mut moved)) = stack.pop() {
+        let mut stack = vec![(root, 0usize, false, false, (0.0f32, 0.0f32))];
+        while let Some((id, depth, hidden, mut moved, mut stuck)) = stack.pop() {
             let Some(n) = ctx.node(id) else { continue };
             let hidden = web && (hidden || self.layout_style(id).is_some_and(|s| s.layout.display == L::Display::None));
             let ty = ctx.registry().get(n.ty).and_then(|t| ctx.atom_name(t.name)).unwrap_or_default();
@@ -11543,7 +11564,15 @@ impl FrameState {
                 out.push_str(" [0 0 0x0]");
             } else if let Some(l) = self.layout(id) {
                 moved = web && (moved || self.placement(ctx, &still, id, l, (0.0, 0.0)).is_some());
-                let r = if moved { self.rect_to_screen(ctx, &still, id, l.rect) } else { l.rect };
+                if web && l.style.sticky && self.sticky.contains(&id) && !self.anchors.contains_key(&id) {
+                    let off = self.sticky_off(ctx, scroll, id, l, (0.0, 0.0));
+                    stuck = (stuck.0 - off.0, stuck.1 - off.1);
+                }
+                let r = if moved {
+                    self.rect_to_screen(ctx, &still, id, l.rect)
+                } else {
+                    Rect::new(l.rect.x + stuck.0, l.rect.y + stuck.1, l.rect.width, l.rect.height)
+                };
                 let _ = write!(out, " [{} {} {}x{}]", r.x, r.y, r.width, r.height);
             }
             // sorted by name, so the dump does not change when atom ids do
@@ -11568,7 +11597,7 @@ impl FrameState {
             out.push('\n');
             self.dump_svg_elements(&mut out, ctx, id, depth + 1);
             for &c in n.children.iter().rev() {
-                stack.push((c, depth + 1, hidden, moved));
+                stack.push((c, depth + 1, hidden, moved, stuck));
             }
         }
         out

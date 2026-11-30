@@ -429,6 +429,12 @@ pub struct Style {
     /// parent's content size, so that size does not depend on where the
     /// caller puts it.
     pub placed_later: bool,
+    /// An inline-level box (CSS `inline-block`, `inline-flex`,
+    /// `inline-grid`): in a block it sits in a line, so with an `auto`
+    /// width it is as wide as its content (fit-content), not as wide as
+    /// the block, and auto margins are 0. A flex or grid parent makes it
+    /// an item like any other (CSS blockification).
+    pub inline_level: bool,
 
     // --- Grid ----------------------------------------------------------------
     /// The grid container's properties (used when `display` is `Grid`).
@@ -664,6 +670,7 @@ impl Default for Style {
             contain: 0,
             contain_size: Size { width: 0.0, height: 0.0 },
             placed_later: false,
+            inline_level: false,
             grid: None,
             grid_column: GridPlacement::AUTO,
             grid_row: GridPlacement::AUTO,
