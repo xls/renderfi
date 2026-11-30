@@ -2984,8 +2984,8 @@ fn holds_boxes(cs: Option<&ComputedStyle>) -> bool {
 }
 
 /// Is `node` a text node that lays out text: a text node (not one that
-/// holds boxes, see [`holds_boxes`]), or a span that is not in text (a
-/// span among boxes is an item of its own, with its text inside).
+/// holds boxes, see [`holds_boxes`]), or a span with words that is not
+/// in text (a span among boxes is an item of its own, with its text inside).
 fn text_leaf(ctx: &Context, node: NodeId, types: TextTypes, layouts: &[Option<NodeLayout>]) -> bool {
     text_leaf_styled(ctx, node, types, layouts, style_in(layouts, node))
 }
@@ -2997,7 +2997,10 @@ fn text_leaf_styled(ctx: &Context, node: NodeId, types: TextTypes, layouts: &[Op
     if is(types.text) {
         return n.children.is_empty() || is(types.input) || !holds_boxes(own);
     }
-    is(types.span) && !in_text(ctx, node, types, layouts)
+    // (a span with only boxes in it, no words, is a box: its boxes are its
+    // children, and a positioned one places against it)
+    let words = n.children.is_empty() || n.get_set(atoms::TEXT).and_then(Value::as_str).is_some_and(|t| !t.is_empty()) || n.children.iter().any(|&c| is_kind(ctx, c, types.span) || is_kind(ctx, c, types.text));
+    is(types.span) && words && !in_text(ctx, node, types, layouts)
 }
 
 /// A piece of text that takes the pointer: one with a handler of its own
