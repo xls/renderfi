@@ -69,7 +69,7 @@ const PROBES: &[Probe] = &[
     // a leading space of a text that is its own flex item collapses
     probe("flex-text-item-leading-space.rfml", 412.0, 300.0, &["#a w = #b w"]).open("gap 77"),
     // width and height attributes give an img its ratio before it loads
-    probe("img-size-attributes-ratio.rfml", 412.0, 400.0, &["#a rect = 0 0 145.6 145.6", "#b rect = 0 145.6 145.6 145.6"]).open("gap 75"),
+    probe("img-size-attributes-ratio.rfml", 412.0, 400.0, &["#a rect = 0 0 145.6 145.6", "#b rect = 0 145.6 145.6 145.6"]),
     // a z-index: -1 child of an isolated box paints over its background, also in a button
     probe("negative-z-in-button.rfml", 300.0, 300.0, &["top 80 60 = #pic1", "top 80 160 = #pic2"]),
     // pre-line text sized to fit is as wide as its widest line
@@ -81,7 +81,7 @@ const PROBES: &[Probe] = &[
         .with(runs)
         .open("gap 78"),
     // the box of an svg shape is its fill geometry (Chromium [8 8 184x184], [8 208 184x184])
-    probe("svg-shape-box.rfml", 412.0, 500.0, &[".c1 screen = 8 8 184 184", ".c2 screen = 8 208 184 184"]).open("gap 76"),
+    probe("svg-shape-box.rfml", 412.0, 500.0, &[".c1 screen = 8 8 184 184", ".c2 screen = 8 208 184 184"]),
     // transforms with calc() and var() move each box 100 px
     probe("transform-calc-var.rfml", 412.0, 500.0, &["#a sx = 110", "#b sx = 110", "#c sx = 110", "#d sx = 110", "#e sx = 110", "#f sx = 110", "#g sx = 110", "#h sx = 110", "#i sx = 110", "#j sx = 110"]),
     // words in a flex box that is a span lay out (gap 55)
