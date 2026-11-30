@@ -64,6 +64,7 @@ template <> inline RfDocumentInfo init<RfDocumentInfo>() { RfDocumentInfo v{}; v
 template <> inline RfSignalWrite init<RfSignalWrite>() { RfSignalWrite v{}; v.sType = RF_STRUCTURE_TYPE_SIGNAL_WRITE; return v; }
 template <> inline RfWatchInfo init<RfWatchInfo>() { RfWatchInfo v{}; v.sType = RF_STRUCTURE_TYPE_WATCH_INFO; return v; }
 template <> inline RfSignalChange init<RfSignalChange>() { RfSignalChange v{}; v.sType = RF_STRUCTURE_TYPE_SIGNAL_CHANGE; return v; }
+template <> inline RfMediaSignalInfo init<RfMediaSignalInfo>() { RfMediaSignalInfo v{}; v.sType = RF_STRUCTURE_TYPE_MEDIA_SIGNAL_INFO; return v; }
 template <> inline RfNodeBox init<RfNodeBox>() { RfNodeBox v{}; v.sType = RF_STRUCTURE_TYPE_NODE_BOX; return v; }
 template <> inline RfEventInfo init<RfEventInfo>() { RfEventInfo v{}; v.sType = RF_STRUCTURE_TYPE_EVENT_INFO; return v; }
 template <> inline RfCommand init<RfCommand>() { RfCommand v{}; v.sType = RF_STRUCTURE_TYPE_COMMAND; return v; }
@@ -1334,6 +1335,27 @@ struct SignalChange {
         return v;
     }
     operator RfSignalChange() const { return c(); }
+};
+
+/// What rfSetMediaSignal keeps: a signal media.<name> that is true while a media query holds.
+/// The C++ form of RfMediaSignalInfo: `c()` gives the C struct.
+struct MediaSignalInfo {
+    RfStructureType sType = RF_STRUCTURE_TYPE_MEDIA_SIGNAL_INFO;
+    const void* pNext = nullptr;
+    /// The name: the signal is 'media.<name>'. Dotted names like 'layout.narrow' work too.
+    std::string_view name{};
+    /// The media query, as after @media: '(width < 600px)'. Empty: take the media signal away (the signal has no value after it).
+    std::string_view query{};
+    /// The C struct (the strings are not copied: keep them alive while it is used).
+    RfMediaSignalInfo c() const {
+        RfMediaSignalInfo v{};
+        v.sType = sType;
+        v.pNext = pNext;
+        v.name = name.data(); v.nameLength = name.size();
+        v.query = query.data(); v.queryLength = query.size();
+        return v;
+    }
+    operator RfMediaSignalInfo() const { return c(); }
 };
 
 /// Where a node is after the last rfUpdate, in logical pixels. The boxes are in layout coordinates (scrolling and transforms not applied) except screenBox.
@@ -4696,7 +4718,7 @@ public:
     RfResult setDrawing(std::string_view name, const RfDrawCommand* pCommands, size_t commandCount) const { return check(ctx_, rfSetDrawing(ctx_, name.data(), name.size(), pCommands, commandCount), "rfSetDrawing"); }
 };
 
-/// Stylesheets, skins, the color scheme and the look of text (like `document.styleSheets`).
+/// Stylesheets, skins, the color scheme, media queries and the look of text (like `document.styleSheets` and `matchMedia`).
 /// A view of the context (`ui.styles`): it holds only the context handle.
 class UiStyles {
 public:
@@ -4714,6 +4736,11 @@ public:
     RfResult setFile(std::string_view name, std::string_view path) const { return check(ctx_, rfSetStylesheetFile(ctx_, name.data(), name.size(), path.data(), path.size()), "rfSetStylesheetFile"); }
     /// Choose the color scheme of '@media (prefers-color-scheme: ...)' rules: light or dark whatever the system says, or the system's again. The rules follow at once. In a window of rf-app, the system's dialogs and menus follow it too (Windows). (rfSetSkinScheme picks the side of a widget skin.)
     RfResult setPreferredColorScheme(RfPreferredColorScheme scheme) const { return check(ctx_, rfSetPreferredColorScheme(ctx_, scheme), "rfSetPreferredColorScheme"); }
+    /// Test a media query now, like window.matchMedia(query).matches on the web. The query is what follows @media: '(width < 600px) and (pointer: coarse)', with the features of @media. It is tested against the viewport of the last rfUpdate and the settings of now (the color scheme, the contrast, the pointer, the scale). To follow changes, use rfSetMediaSignal. RF_ERROR_PARSE for a query that does not parse; rfGetLastError says where and names the features there are.
+    RfBool32 matchMedia(std::string_view query) const { RfBool32 pMatches{}; check(ctx_, rfMatchMedia(ctx_, query.data(), query.size(), &pMatches), "rfMatchMedia"); return pMatches; }
+    /// Keep the signal media.<name> true while a media query holds and false while it does not, like a MediaQueryList of the web. The value is set at once, and each rfUpdate tests the query again when the viewport size or a setting changed (no work otherwise). Markup reads it (<box show={media.phone}>), rfGetSignal reads it, and a watch on it (rfCreateWatch) is told once per change: the change event of the web. The signal is read-only for the app. A name that has a media signal gets the new query. RF_ERROR_INVALID_ARGUMENT for a name that is no signal path, RF_ERROR_PARSE for a query that does not parse; rfGetLastError says why.
+    RfResult setMediaSignal(const RfMediaSignalInfo* pInfo) const { return check(ctx_, rfSetMediaSignal(ctx_, pInfo), "rfSetMediaSignal"); }
+    RfResult setMediaSignal(const rf::MediaSignalInfo& pInfo) const { RfMediaSignalInfo pInfo_ = pInfo.c(); return setMediaSignal(&pInfo_); }
     /// Set what CSS env() reads: the safe area insets and the title bar area. Only the nodes whose styles use env() are styled again. The window layer of the host calls it when the platform reports a change; it is all 0 on a desktop window.
     RfResult setCssEnv(const RfCssEnvInfo* pInfo) const { return check(ctx_, rfSetCssEnv(ctx_, pInfo), "rfSetCssEnv"); }
     RfResult setCssEnv(const rf::CssEnvInfo& pInfo) const { RfCssEnvInfo pInfo_ = pInfo.c(); return setCssEnv(&pInfo_); }
@@ -4877,7 +4904,7 @@ public:
     UiData data;
     /// The undo stack of the context.
     UiUndo undo;
-    /// Stylesheets, skins, the color scheme and the look of text (like `document.styleSheets`).
+    /// Stylesheets, skins, the color scheme, media queries and the look of text (like `document.styleSheets` and `matchMedia`).
     UiStyles styles;
     /// Files, images, SVGs, drawings and markup components: where they come from and the image cache.
     UiAssets assets;

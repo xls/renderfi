@@ -822,6 +822,91 @@ Features about the user and the device are decided when the stylesheet is indexe
 
 Not supported: the old `device-width` features: the block is skipped with a warning.
 
+#### In code: matchMedia and media signals
+
+Code asks the same queries, with the same parser and the same features, like the web's `window.matchMedia`:
+
+- `ui.match_media(query)` parses a query once and gives a `MediaQueryList`. Its `matches(&ui)` tests it against the viewport of the last update and the settings of now. A query that does not parse is an error that says where, and names the features there are.
+- `ui.set_media_signal(name, query)` keeps the signal `media.<name>` true while the query holds. Markup reads it (`<show when={media.phone}>`, `class={media.phone ? "compact" : ""}`), code reads it (`ui.data("media.phone")`), and a watch on it (`ui.watch`, `ui.watch_queued`) is the `change` event: it is told once per change. The signal is read-only for the app; `ui.remove_media_signal(name)` takes it away.
+- The media signals are tested only when the viewport size or a setting (the color scheme, the contrast, the pointer, the scale, the mode) changed. An update where nothing changed costs one comparison, and a UI without media signals one check.
+- Before the first update the viewport is 0 by 0: give the window its size first.
+
+```rust
+// from: crates/renderfi/examples/guide_state.rs#state-media
+/// A phone layout and a desktop layout from one markup, like
+/// `window.matchMedia` and React's `useMediaQuery`. A media signal is
+/// true while its query holds; the markup reads it, and a watch on it
+/// hears each change. Nothing is tested while the size and the settings
+/// stay the same.
+pub fn media_signals() {
+    let mut ui = Ui::new();
+    ui.set_media_signal("phone", "(width < 600px)").unwrap();
+    ui.set_media_signal("touch", "(pointer: coarse)").unwrap();
+    let root = ui
+        .load_markup(
+            r#"<box class="app">
+              <show when={media.phone}><box id="tabs" class="bottom-tabs"/></show>
+              <show when={!media.phone}><box id="side" class="side-bar"/></show>
+              <box class={media.touch ? "toolbar big" : "toolbar"}/>
+            </box>"#,
+        )
+        .unwrap();
+    ui.set_root(root).unwrap();
+    ui.update(1200.0, 800.0);
+    assert!(ui.find("side").is_some() && ui.find("tabs").is_none());
+
+    // the change event: a watch on the signal, told once per change
+    let watch = ui.watch_queued(Watch::path("media.phone")).unwrap();
+    ui.update(400.0, 800.0); // the window gets narrow
+    assert!(ui.find("tabs").is_some());
+    assert_eq!(ui.data("media.phone"), Some(&Value::Bool(true)));
+    assert!(ui.next_signal_change().is_some_and(|c| c.value == Value::Bool(true)));
+
+    // a query tested once, in code: the web's matchMedia(q).matches
+    let wide = ui.match_media("(min-width: 1000px) and (hover: hover)").unwrap();
+    assert!(!wide.matches(&ui));
+    // a query that does not parse says where and what there is
+    let error = ui.match_media("(widht < 600px)").unwrap_err();
+    assert!(error.message.contains("widht"));
+    ui.unwatch(watch);
+}
+```
+
+A script of the QuickJS host has `window.matchMedia`, with `matches`, `media`, `onchange` and `addEventListener("change", ...)`, so code like React's `useMediaQuery` ports as it is. It is a media signal under it: a listener runs once per change. A query that does not parse throws a `SyntaxError`.
+
+```typescript
+// from: examples/quickjs/scripts/media.ts#ts-media
+// window.matchMedia works as in a browser: code like React's useMediaQuery
+// ports as it is. The listener runs once per change, after a resize.
+const phone = window.matchMedia("(width < 600px)");
+let layout = phone.matches ? "phone" : "desktop";
+let changes = 0;
+
+export function load(): void {
+    // a media signal: the markup reads media.narrow, no code runs on a resize
+    ui.styles.setMediaSignal({ name: "narrow", query: "(width < 600px)" });
+    if (!ui.getNodeById("media-panel")) {
+        const panel = ui.loadMarkup(`
+            <box id="media-panel" style="flex-direction: column; gap: 8; padding: 24">
+              <text id="media-layout">{media.narrow ? "Tabs at the bottom" : "A side bar"}</text>
+            </box>`);
+        ui.getNodeById("host-main")!.appendChild(panel);
+    }
+    phone.addEventListener("change", (e) => {
+        layout = e.matches ? "phone" : "desktop";
+        changes++;
+    });
+}
+```
+
+| | test once | keep a signal |
+|---|---|---|
+| Rust | `ui.match_media(q)?.matches(&ui)` | `ui.set_media_signal("phone", q)` |
+| C | `rfMatchMedia(ctx, q, n, &matches)` | `rfSetMediaSignal(ctx, &info)` (an empty query takes it away) |
+| C++, Swift, JavaScript | `ui.styles.matchMedia(q)` | `ui.styles.setMediaSignal({name, query})` |
+| Python | `ui.styles.match_media(q)` | `ui.styles.set_media_signal(...)` |
+| AngelScript | `MediaQueryList phone(ui, q); phone.matches()` | `ui.styles.setMediaSignal(info)`; a watch on `phone.path()` hears the changes |
+
 ### inherit, initial, unset, revert
 
 Every property takes these keywords, in any case, also in a `var()` fallback (`width: var(--w, inherit)`).

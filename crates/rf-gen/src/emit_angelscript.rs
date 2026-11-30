@@ -1497,8 +1497,64 @@ fn signal_glue(spec: &Spec, regs: &mut Regs) -> String {
         regs.methods.push(m(class, &format!("{class} &opAssign({arg} value)"), &format!("signalAssign{cpp}"), "The same as set."));
         regs.methods.push(m(class, "string path() const", "signalPath", "The path of the signal."));
     }
-    SIGNALS.to_string()
+    let mut glue = SIGNALS.to_string();
+    // MediaQueryList, the web's matchMedia: on rfSetMediaSignal
+    if spec.funcs().any(|f| f.name == "rfSetMediaSignal") {
+        let class = "MediaQueryList";
+        regs.value_types.push((class.into(), "ScriptMediaQuery".into(), "asOBJ_VALUE | asGetTypeTraits<ScriptMediaQuery>()".into(), "A media query that follows the viewport and the settings, like the web's MediaQueryList: `MediaQueryList phone(ui, \"(width < 600px)\"); if (phone.matches()) ...`. It is a media signal (rfSetMediaSignal): a watch on path() is told once per change. A query that does not parse is a script exception.".into()));
+        let b = |decl: &str, f: &str| (class.to_string(), "asBEHAVE_CONSTRUCT".to_string(), decl.to_string(), f.to_string());
+        regs.behaviours.push(b("void f()", "valueCtor<ScriptMediaQuery>"));
+        regs.behaviours.push(b("void f(Context@ ui, const string &in query)", "mediaNew"));
+        regs.behaviours.push(b(&format!("void f(const {class} &in other)"), "valueCopy<ScriptMediaQuery>"));
+        regs.behaviours.push((class.into(), "asBEHAVE_DESTRUCT".into(), "void f()".into(), "valueDtor<ScriptMediaQuery>".into()));
+        regs.methods.push(m(class, &format!("{class} &opAssign(const {class} &in other)"), "valueAssign<ScriptMediaQuery>", ""));
+        regs.methods.push(m(class, "bool matches() const", "mediaMatches", "Does the query hold now (for the viewport of the last update)?"));
+        regs.methods.push(m(class, "string media() const", "mediaMedia", "The query as it was given."));
+        regs.methods.push(m(class, "string path() const", "mediaPath", "The path of its media signal ('media.q...'): watch it to hear the changes."));
+        glue.push_str(MEDIA);
+    }
+    glue
 }
+
+const MEDIA: &str = r#"// ---- media queries: MediaQueryList(ui, "(width < 600px)") ----
+
+// One media signal per query text: media.q<hash of the text>.
+struct ScriptMediaQuery {
+    RfContext ctx = nullptr;
+    std::string media;
+    std::string path;
+};
+
+void mediaNew(asIScriptGeneric* g) {
+    ScriptMediaQuery* m = new (g->GetObject()) ScriptMediaQuery();
+    m->ctx = static_cast<RfContext>(g->GetArgObject(0));
+    m->media = *static_cast<const std::string*>(g->GetArgAddress(1));
+    if (!m->ctx) { setException("a MediaQueryList needs a context: MediaQueryList(ui, '(width < 600px)')"); return; }
+    if (m->media.find_first_not_of(" \t\r\n") == std::string::npos) m->media = "all";
+    uint32_t h = 2166136261u;
+    for (unsigned char c : m->media) h = (h ^ c) * 16777619u;
+    char name[16];
+    std::snprintf(name, sizeof name, "q%x", (unsigned)h);
+    m->path = std::string("media.") + name;
+    RfMediaSignalInfo info{};
+    info.sType = RF_STRUCTURE_TYPE_MEDIA_SIGNAL_INFO;
+    info.name = name;
+    info.nameLength = std::strlen(name);
+    info.query = m->media.data();
+    info.queryLength = m->media.size();
+    RfResult r = rfSetMediaSignal(m->ctx, &info);
+    if (r < 0) fail("rfSetMediaSignal", r);
+}
+ScriptMediaQuery& mediaSelf(asIScriptGeneric* g) { return *static_cast<ScriptMediaQuery*>(g->GetObject()); }
+void mediaMatches(asIScriptGeneric* g) {
+    ScriptMediaQuery& m = mediaSelf(g);
+    RfValue v = m.ctx ? signalRead(m.ctx, m.path) : RfValue{};
+    g->SetReturnByte(v.type == RF_VALUE_TYPE_BOOL && v.integer != 0 ? 1 : 0);
+}
+void mediaMedia(asIScriptGeneric* g) { g->SetReturnObject(&mediaSelf(g).media); }
+void mediaPath(asIScriptGeneric* g) { g->SetReturnObject(&mediaSelf(g).path); }
+
+"#;
 
 fn source(spec: &Spec, regs: &Regs, mirrors: &str, glue: &str, tramp: &str, funcs: &str, widgets: &str) -> String {
     let mut o = String::new();

@@ -171,6 +171,7 @@ RF_STRUCTURE_TYPE_BEFORE_INPUT = 92
 RF_STRUCTURE_TYPE_SAVED_STATE_INFO = 93
 RF_STRUCTURE_TYPE_MATH_EDIT_INFO = 94
 RF_STRUCTURE_TYPE_MATH_EDIT_STATE = 95
+RF_STRUCTURE_TYPE_MEDIA_SIGNAL_INFO = 96
 
 RfInputType = ctypes.c_int32
 RF_INPUT_POINTER_MOVE = 0
@@ -1183,6 +1184,21 @@ class RfSignalChange(_Struct):
     __setattr__ = _Struct._set_field
 
 RfWatchFn = ctypes.CFUNCTYPE(None, ctypes.c_void_p, ctypes.POINTER(RfSignalChange))
+
+class RfMediaSignalInfo(_Struct):
+    """What rfSetMediaSignal keeps: a signal media.<name> that is true while a media query holds."""
+    _fields_ = [
+        ("sType", RfStructureType),
+        ("pNext", ctypes.c_void_p),
+        ("name", ctypes.POINTER(ctypes.c_char)),
+        ("nameLength", ctypes.c_size_t),
+        ("query", ctypes.POINTER(ctypes.c_char)),
+        ("queryLength", ctypes.c_size_t),
+    ]
+    _stype_ = RF_STRUCTURE_TYPE_MEDIA_SIGNAL_INFO
+    _strings_ = ("name", "query",)
+    __setattr__ = _Struct._set_field
+
 
 class RfNodeBox(_Struct):
     """Where a node is after the last rfUpdate, in logical pixels. The boxes are in layout coordinates (scrolling and transforms not applied) except screenBox."""
@@ -3385,6 +3401,8 @@ _SIGNATURES = {
     "rfGetMode": (RfResult, [RfContext, ctypes.POINTER(RfMode)]),
     "rfSetMode": (RfResult, [RfContext, RfMode]),
     "rfSetPreferredColorScheme": (RfResult, [RfContext, RfPreferredColorScheme]),
+    "rfMatchMedia": (RfResult, [RfContext, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t, ctypes.POINTER(RfBool32)]),
+    "rfSetMediaSignal": (RfResult, [RfContext, ctypes.POINTER(RfMediaSignalInfo)]),
     "rfSetCssEnv": (RfResult, [RfContext, ctypes.POINTER(RfCssEnvInfo)]),
     "rfSetSubpixelOrder": (RfResult, [RfContext, RfSubpixelOrder]),
     "rfSetTextContrast": (RfResult, [RfContext, ctypes.c_float]),
@@ -5045,7 +5063,7 @@ class UiUndo:
         return pState
 
 class UiStyles:
-    """Stylesheets, skins, the color scheme and the look of text (like `document.styleSheets`). (`ui.styles`)"""
+    """Stylesheets, skins, the color scheme, media queries and the look of text (like `document.styleSheets` and `matchMedia`). (`ui.styles`)"""
     __slots__ = ("_ui",)
 
     def __init__(self, ui):
@@ -5072,6 +5090,21 @@ class UiStyles:
         ui = self._ui
         lib = ui.lib
         return _ok(lib, ui.handle, lib.rfSetPreferredColorScheme(ui.handle, scheme), "rfSetPreferredColorScheme")
+
+    def match_media(self, query):
+        """Test a media query now, like window.matchMedia(query).matches on the web. The query is what follows @media: '(width < 600px) and (pointer: coarse)', with the features of @media. It is tested against the viewport of the last rfUpdate and the settings of now (the color scheme, the contrast, the pointer, the scale). To follow changes, use rfSetMediaSignal. RF_ERROR_PARSE for a query that does not parse; rfGetLastError says where and names the features there are. (rfMatchMedia)"""
+        ui = self._ui
+        lib = ui.lib
+        query_ = utf8(query)
+        pMatches = RfBool32()
+        _ok(lib, ui.handle, lib.rfMatchMedia(ui.handle, query_[0], query_[1], ctypes.byref(pMatches)), "rfMatchMedia")
+        return pMatches.value
+
+    def set_media_signal(self, pInfo):
+        """Keep the signal media.<name> true while a media query holds and false while it does not, like a MediaQueryList of the web. The value is set at once, and each rfUpdate tests the query again when the viewport size or a setting changed (no work otherwise). Markup reads it (<box show={media.phone}>), rfGetSignal reads it, and a watch on it (rfCreateWatch) is told once per change: the change event of the web. The signal is read-only for the app. A name that has a media signal gets the new query. RF_ERROR_INVALID_ARGUMENT for a name that is no signal path, RF_ERROR_PARSE for a query that does not parse; rfGetLastError says why. (rfSetMediaSignal)"""
+        ui = self._ui
+        lib = ui.lib
+        return _ok(lib, ui.handle, lib.rfSetMediaSignal(ui.handle, ctypes.byref(pInfo)), "rfSetMediaSignal")
 
     def set_css_env(self, pInfo):
         """Set what CSS env() reads: the safe area insets and the title bar area. Only the nodes whose styles use env() are styled again. The window layer of the host calls it when the platform reports a change; it is all 0 on a desktop window. (rfSetCssEnv)"""

@@ -83,6 +83,7 @@ pub mod locale;
 mod locales;
 pub use locales::{LocaleChoice, LocaleInfo, negotiate_language, plural_form};
 mod markup;
+mod media;
 mod material;
 pub mod links;
 pub mod native;
@@ -114,6 +115,7 @@ pub use script::{
 pub use script_build::{SCRIPT_CACHE_FOLDER, ScriptCacheStats};
 pub use data::Row;
 pub use page::PageState;
+pub use media::MediaQueryList;
 pub use virtual_list::{ScrollToIndex, VirtualRange, Virtualizer};
 pub use signals::{BindingInfo, BindingKind, ENV_SIGNALS, Signal, SignalChange, SignalInfo, SignalKind, SignalLogState, SignalOp, SignalReader, SignalSender, SignalStats, SignalValue, SignalWrite, Watch, WatchId, WriteSource};
 pub use declarations::{DeclError, DeclTarget, plan_declaration, plan_style};
@@ -305,6 +307,8 @@ pub struct Ui {
     signal_reruns: u8,
     built: builder::Built,
     viewport: (f32, f32),
+    /// The media signals (`Ui::set_media_signal`, media.rs).
+    media: media::MediaSignals,
     /// The window's life as the env signals show it (`Ui::set_page_state`).
     page: page::PageState,
     /// Fixed time set by `set_time` (tests, recording); None = real time.
@@ -411,6 +415,7 @@ impl Ui {
             signal_reruns: 0,
             built: builder::Built::default(),
             viewport: (0.0, 0.0),
+            media: media::MediaSignals::default(),
             page: page::PageState::default(),
             fixed_time: None,
             started: rf_util::time::Instant::now(),
@@ -1282,6 +1287,7 @@ impl Ui {
             self.ctx.apply_pending();
             self.apply_sent_signals();
             self.sync_env(width, height);
+            self.sync_media(width, height); // media signals, when the viewport or a setting changed (media.rs)
             // signals: the readers of what was written follow (signals.rs).
             // With nothing written this is one check.
             self.flush_signals();

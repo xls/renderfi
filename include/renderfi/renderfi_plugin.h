@@ -180,6 +180,8 @@ typedef struct RfPluginApi {
     PFN_rfGetMode rfGetMode;
     PFN_rfSetMode rfSetMode;
     PFN_rfSetPreferredColorScheme rfSetPreferredColorScheme;
+    PFN_rfMatchMedia rfMatchMedia;
+    PFN_rfSetMediaSignal rfSetMediaSignal;
     PFN_rfSetCssEnv rfSetCssEnv;
     PFN_rfSetSubpixelOrder rfSetSubpixelOrder;
     PFN_rfSetTextContrast rfSetTextContrast;
@@ -559,6 +561,8 @@ static inline RfResult rf_plugin_load_api(const RfPluginContext* pContext) {
     rf_plugin_api.rfGetMode = (PFN_rfGetMode)pContext->getProcAddress("rfGetMode", 9);
     rf_plugin_api.rfSetMode = (PFN_rfSetMode)pContext->getProcAddress("rfSetMode", 9);
     rf_plugin_api.rfSetPreferredColorScheme = (PFN_rfSetPreferredColorScheme)pContext->getProcAddress("rfSetPreferredColorScheme", 25);
+    rf_plugin_api.rfMatchMedia = (PFN_rfMatchMedia)pContext->getProcAddress("rfMatchMedia", 12);
+    rf_plugin_api.rfSetMediaSignal = (PFN_rfSetMediaSignal)pContext->getProcAddress("rfSetMediaSignal", 16);
     rf_plugin_api.rfSetCssEnv = (PFN_rfSetCssEnv)pContext->getProcAddress("rfSetCssEnv", 11);
     rf_plugin_api.rfSetSubpixelOrder = (PFN_rfSetSubpixelOrder)pContext->getProcAddress("rfSetSubpixelOrder", 18);
     rf_plugin_api.rfSetTextContrast = (PFN_rfSetTextContrast)pContext->getProcAddress("rfSetTextContrast", 17);
@@ -930,6 +934,8 @@ static inline RfResult rf_plugin_load_api(const RfPluginContext* pContext) {
 #define rfGetMode rf_plugin_api.rfGetMode
 #define rfSetMode rf_plugin_api.rfSetMode
 #define rfSetPreferredColorScheme rf_plugin_api.rfSetPreferredColorScheme
+#define rfMatchMedia rf_plugin_api.rfMatchMedia
+#define rfSetMediaSignal rf_plugin_api.rfSetMediaSignal
 #define rfSetCssEnv rf_plugin_api.rfSetCssEnv
 #define rfSetSubpixelOrder rf_plugin_api.rfSetSubpixelOrder
 #define rfSetTextContrast rf_plugin_api.rfSetTextContrast

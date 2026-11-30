@@ -221,7 +221,29 @@ def observers():
             return entries
 # endregion
 
+# region: py-media
+def media(ui):
+    """A phone and a desktop layout: a media signal (window.matchMedia)."""
+    ui.update(1000.0, 600.0)
+    ui.styles.set_media_signal(rf.RfMediaSignalInfo(name="phone", query="(width < 600px)"))
+    ui.update(1000.0, 600.0)
+    changes = []
+    with ui.data.watch("media.phone", lambda change: changes.append(change.value)):
+        ui.update(400.0, 600.0)  # narrow: told once
+        ui.update(380.0, 600.0)  # still narrow: nothing
+        assert changes == [True], changes
+        assert rf.get_signal(ui.lib, ui.handle, "media.phone") is True
+    assert not ui.styles.match_media("(min-width: 900px)")  # tested once, now
+    try:
+        ui.styles.match_media("(widht < 600px)")
+        raise AssertionError("a query that does not parse is an error")
+    except rf.RenderFiError as e:
+        assert "widht" in str(e), e
+    ui.update(480.0, 300.0)
+# endregion
+
 ui = rf.Context(lib, worker_threads=1)
+media(ui)
 root, button = setup(ui)
 draw(ui)
 signals(ui)

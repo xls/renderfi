@@ -100,7 +100,7 @@ api renderfi 0.1.0
 group ui handle=RfContext "The document (like `document`): build and find nodes, run frames, input and actions, timers. `Context` in the bindings; the other context groups are its parts."
 group ui.data words=Signals,Signal "Data the markup shows (signals), watches and live store queries."
 group ui.undo words=Undo "The undo stack of the context."
-group ui.styles words=Stylesheet "Stylesheets, skins, the color scheme and the look of text (like `document.styleSheets`)."
+group ui.styles words=Stylesheet "Stylesheets, skins, the color scheme, media queries and the look of text (like `document.styleSheets` and `matchMedia`)."
 group ui.assets words=Assets,Asset "Files, images, SVGs, drawings and markup components: where they come from and the image cache."
 group ui.targets words=Target "Render targets: images the app or a 3D scene draws into (like a canvas)."
 group ui.locale words=Locale "Languages, the locale and formatting of numbers and times (like `Intl`)."
@@ -272,6 +272,7 @@ enum RfStructureType int32_t "Identifies extensible structs (sType)."
   RF_STRUCTURE_TYPE_SAVED_STATE_INFO 93 ""
   RF_STRUCTURE_TYPE_MATH_EDIT_INFO 94 ""
   RF_STRUCTURE_TYPE_MATH_EDIT_STATE 95 ""
+  RF_STRUCTURE_TYPE_MEDIA_SIGNAL_INFO 96 ""
 end
 
 enum RfInputType int32_t "Kind of an RfInputEvent."
@@ -2089,6 +2090,27 @@ end
 fn rfSetPreferredColorScheme -> RfResult thread=owner group=ui.styles "Choose the color scheme of '@media (prefers-color-scheme: ...)' rules: light or dark whatever the system says, or the system's again. The rules follow at once. In a window of rf-app, the system's dialogs and menus follow it too (Windows). (rfSetSkinScheme picks the side of a widget skin.)"
   in RfContext context ""
   in RfPreferredColorScheme scheme ""
+end
+
+fn rfMatchMedia -> RfResult thread=owner read group=ui.styles "Test a media query now, like window.matchMedia(query).matches on the web. The query is what follows @media: '(width < 600px) and (pointer: coarse)', with the features of @media. It is tested against the viewport of the last rfUpdate and the settings of now (the color scheme, the contrast, the pointer, the scale). To follow changes, use rfSetMediaSignal. RF_ERROR_PARSE for a query that does not parse; rfGetLastError says where and names the features there are."
+  in RfContext context ""
+  in const char* query len=queryLength ""
+  in size_t queryLength ""
+  out RfBool32* pMatches "1: the query holds."
+end
+
+struct RfMediaSignalInfo stype=RF_STRUCTURE_TYPE_MEDIA_SIGNAL_INFO "What rfSetMediaSignal keeps: a signal media.<name> that is true while a media query holds."
+  RfStructureType sType ""
+  const void* pNext ""
+  const char* name "The name: the signal is 'media.<name>'. Dotted names like 'layout.narrow' work too."
+  size_t nameLength ""
+  const char* query "The media query, as after @media: '(width < 600px)'. Empty: take the media signal away (the signal has no value after it)."
+  size_t queryLength ""
+end
+
+fn rfSetMediaSignal -> RfResult thread=owner group=ui.styles "Keep the signal media.<name> true while a media query holds and false while it does not, like a MediaQueryList of the web. The value is set at once, and each rfUpdate tests the query again when the viewport size or a setting changed (no work otherwise). Markup reads it (<box show={media.phone}>), rfGetSignal reads it, and a watch on it (rfCreateWatch) is told once per change: the change event of the web. The signal is read-only for the app. A name that has a media signal gets the new query. RF_ERROR_INVALID_ARGUMENT for a name that is no signal path, RF_ERROR_PARSE for a query that does not parse; rfGetLastError says why."
+  in RfContext context ""
+  in const RfMediaSignalInfo* pInfo ""
 end
 
 fn rfSetCssEnv -> RfResult thread=owner group=ui.styles "Set what CSS env() reads: the safe area insets and the title bar area. Only the nodes whose styles use env() are styled again. The window layer of the host calls it when the platform reports a change; it is all 0 on a desktop window."

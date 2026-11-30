@@ -34,7 +34,7 @@ The check proves that the engine takes a feature. It does not prove that every c
 | part | done | partial | missing | not planned: legacy |
 |---|---|---|---|---|
 | 1. CSS | 90 | 19 | 26 | 3 |
-| 2. DOM and platform APIs | 33 | 21 | 5 | 1 |
+| 2. DOM and platform APIs | 34 | 20 | 5 | 1 |
 | 3. Library patterns | 25 | 7 | 1 | 0 |
 | 4. Renderfi-only features | 14 | 0 | 0 | 0 |
 
@@ -242,7 +242,7 @@ The largest missing parts for a port of a React app:
 | MutationObserver | none: only the app changes the tree | missing | | |
 | `requestAnimationFrame` | the frame clock: `Event::Frame`, `window.request_frame`, `ui.is_animating()`; a native widget asks with `request_frame`: [The frame clock](guide/app-loop.md#the-frame-clock) | done | `crates/rf-app/tests/frame_clock.rs`, `crates/renderfi/src/native_tests.rs` | |
 | Web Animations (`element.animate()`), `animationend`, `transitionend` | CSS transitions and keyframes. No animation handle and no end events. Tools can seek and pause all animations: [Keyframes and animation](guide/css.md#keyframes-and-animation) | partial | `crates/renderfi/src/tests.rs` (`keyframe_animations`) | |
-| `matchMedia`, `prefers-color-scheme` | `@media` in CSS; `ui.set_preferred_color_scheme`, `platform.appearance()`. No call that tests a media query text: [@media](guide/css.md#media) | partial | `crates/rf-markup/tests/media.rs` | |
+| `matchMedia`, `prefers-color-scheme` | `@media` in CSS; in code `ui.match_media(q)` (a `MediaQueryList` with `matches`) and media signals: `ui.set_media_signal("phone", "(width < 600px)")` keeps `media.phone`, which markup reads and a watch hears once per change (the `change` event); tested only when the viewport or a setting changed. C `rfMatchMedia`, `rfSetMediaSignal`; the QuickJS host has `window.matchMedia` with `addEventListener("change")`. `ui.set_preferred_color_scheme`, `platform.appearance()`: [In code](guide/css.md#in-code-matchmedia-and-media-signals) | done | `crates/rf-markup/tests/media.rs`, `crates/renderfi/src/media_tests.rs`, `examples/quickjs/scripts/media.ts` | `modern/media` |
 | focus management (`focus()`, `blur()`, `activeElement`, `tabindex`, `autofocus`, `inert`, focus traps) | `ui.focus(Some(node))`, `ui.focused()`, `focusable`, `inert`, `modal` scopes, `:focus-visible`. A positive `tabindex` order is not supported: [Focus scopes and inert](guide/markup.md#focus-scopes-and-inert) | done | `crates/renderfi/src/tests.rs` (`a_modal_scope_traps_tab_and_gives_the_focus_back`) | `input/keyboard` |
 | `fetch`, axios, `AbortController` | rf-net: `Client`, `Request`, `abort_handle()`: [Porting fetch and axios](guide/networking.md#porting-fetch-and-axios) | done | `crates/rf-net/tests/mock.rs`, `examples/net_demo/tests/demo.rs` | `app/net` |
 | `AbortSignal`, `AbortSignal.timeout`, `AbortSignal.any`, abort at unmount | `CancelToken` with children and time limits, `Request::signal`, `UiExecutor::spawn_in`, `Ui::scope(node)`; C: `rfCreateCancelGroup`, `RfFetchInfo.cancelGroup`; awaitable `fetch_async` in Python, C++ and Swift: [Async work](guide/async.md) | done | `crates/rf-util/src/cancel.rs`, `crates/rf-net/tests/mock.rs` (`a_cancel_token_stops_a_group_of_requests`), `crates/rf-capi/tests/async_router.rs`, `examples/python/async_fetch.py` | |

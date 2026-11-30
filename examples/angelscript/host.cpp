@@ -1614,6 +1614,35 @@ static void testSignals(Test& t, const std::string& dir, const std::string& work
     t.check(e.empty(), "no errors" + (e.empty() ? std::string() : ": " + e));
 }
 
+static void testMedia(Test& t, const std::string& dir, const std::string& work) {
+    std::printf("-- media.as: MediaQueryList, a watch on it, a media signal in markup\n");
+    Host h;
+    h.quiet = true;
+    t.check(h.init(), "host starts");
+    // (the window has its size before the script runs: queries see it)
+    h.width = 1024;
+    h.frame();
+    Plugin* p = h.load(copyScript(dir, work, "media.as"));
+    t.check(p != nullptr, "media.as loads");
+    if (!p) return;
+    h.width = 1024;
+    h.frame();
+    h.frame();
+    t.check(text(h, "media-layout") == "A side bar" && globalInt(p, "changes") == 0, "wide: a side bar (got '" + text(h, "media-layout") + "', changes " + std::to_string(globalInt(p, "changes")) + ")");
+    h.width = 500;
+    h.frame();
+    h.frame();
+    t.check(text(h, "media-layout") == "Tabs at the bottom" && globalInt(p, "changes") == 1, "narrow: the markup follows, one change (got '" + text(h, "media-layout") + "', changes " + std::to_string(globalInt(p, "changes")) + ")");
+    h.width = 400;
+    h.frame();
+    t.check(globalInt(p, "changes") == 1, "a resize that changes nothing tells nothing");
+    h.width = 900;
+    h.frame();
+    t.check(globalInt(p, "changes") == 2, "wide again: the second change");
+    std::string e = errors(h);
+    t.check(e.empty(), "no errors" + (e.empty() ? std::string() : ": " + e));
+}
+
 static void testWidget(Test& t, const std::string& dir, const std::string& work) {
     std::printf("-- widget.as: a native widget class in script, a forced exception, reload\n");
     Host h;
@@ -2549,6 +2578,7 @@ static int runTest(const std::string& dir, const std::string& work) {
     testNativePlugins(t, work);
     testHello(t, dir, work);
     testSignals(t, dir, work);
+    testMedia(t, dir, work);
     testWidget(t, dir, work);
     testEditor(t, dir, work);
     testDocumentScript(t);

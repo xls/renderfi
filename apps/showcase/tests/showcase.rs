@@ -196,6 +196,23 @@ fn golden_cases(cases: &[(&str, &str, Option<&str>, &[f64])]) {
     }
 }
 
+/// The modern/media demo switches between its desktop and its phone
+/// layout when the window gets narrow and wide again: the media signals.
+#[test]
+fn the_media_demo_follows_the_window_width() {
+    let mut t = open_app();
+    open_demo(&mut t, "modern/media");
+    t.expect(css(".copy .m-media .side")).visible();
+    assert!(t.ui.select(".copy .m-media .tabs").unwrap().is_empty());
+    t.set_size(700.0, 820.0);
+    assert!(t.ui.select(".copy .m-media .side").unwrap().is_empty(), "narrow: no side bar");
+    assert_eq!(t.ui.select(".copy .m-media .tabs").unwrap().len(), 1, "narrow: the tabs at the bottom");
+    assert_eq!(t.ui.data("media.compact"), Some(&renderfi::Value::Bool(true)));
+    t.set_size(showcase::SIZE.0, showcase::SIZE.1);
+    t.expect(css(".copy .m-media .side")).visible();
+    assert!(t.ui.take_warnings().is_empty());
+}
+
 #[test]
 fn editing_the_css_applies_it() {
     let mut t = open_app();
