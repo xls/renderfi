@@ -1764,8 +1764,21 @@ pub(crate) fn font_for(fonts: &FontCollection, set: &FontSet, t: &TextStyle) -> 
         (FontFamily::SANS, 400, false, 0) => set.sans,
         (FontFamily::SANS, 700, false, 0) => set.sans_bold,
         (FontFamily::MONO, 400, false, 0) => set.mono,
-        _ => axes(fonts, stretched(fonts, styled_font(fonts, set, t), t), t),
+        _ => axes(fonts, stretched(fonts, made_up(styled_font(fonts, set, t), t), t), t),
     }
+}
+
+/// `id` without the bold or the slant drawn for a face the family lacks
+/// when `font-synthesis` says not to make them.
+fn made_up(id: FontId, t: &TextStyle) -> FontId {
+    use rf_core::style::TextRare;
+    if t.rare == 0 {
+        return id;
+    }
+    let v = t.rare().variants;
+    let weight = if v & TextRare::NO_SYNTH_WEIGHT != 0 { FontId::BOLD | FontId::WEIGHT } else { 0 };
+    let style = if v & TextRare::NO_SYNTH_STYLE != 0 { FontId::OBLIQUE } else { 0 };
+    FontId(id.0 & !(weight | style))
 }
 
 /// `id` at the width of `font-stretch`: another face of its family, or
@@ -1787,7 +1800,8 @@ fn axes(fonts: &FontCollection, id: FontId, t: &TextStyle) -> FontId {
         return id;
     }
     let mut settings = Vec::new();
-    if font.has_axis(*b"opsz") {
+    // (font-optical-sizing: none leaves the axis alone)
+    if font.has_axis(*b"opsz") && (t.rare == 0 || t.rare().variants & rf_core::style::TextRare::NO_OPTICAL_SIZE == 0) {
         // (whole pixels: one instance per size)
         settings.push((*b"opsz", t.font_size.round()));
     }
@@ -1990,20 +2004,24 @@ fn final_widths(ctx: &Context, node: NodeId, types: TextTypes, text: &TextStyle,
 fn spans_of<'a>(fonts: &FontCollection, set: &FontSet, pieces: &'a [Piece]) -> Vec<Span<'a>> {
     pieces
         .iter()
-        .map(|p| Span {
-            text: &p.text,
-            style: rf_text::TextStyle {
-                font: font_for(fonts, set, &p.style),
-                size: p.style.font_size,
-                line_height: p.style.line_height,
-                letter_spacing: p.style.letter_spacing,
-                color: p.style.color,
-                rise: p.style.rise,
-                tabular: p.style.bits & TextStyle::TABULAR != 0,
-                word_spacing: if p.style.rare != 0 { p.style.rare().word_spacing } else { 0.0 },
-                caps: caps_of(p.style.caps()),
-                kerning: p.style.bits & TextStyle::NO_KERNING == 0,
-            },
+        .map(|p| {
+            let rare = if p.style.rare != 0 { p.style.rare() } else { rf_core::style::TextRare::default() };
+            Span {
+                text: &p.text,
+                style: rf_text::TextStyle {
+                    font: font_for(fonts, set, &p.style),
+                    size: p.style.font_size,
+                    line_height: p.style.line_height,
+                    letter_spacing: p.style.letter_spacing,
+                    color: p.style.color,
+                    rise: p.style.rise,
+                    tabular: p.style.bits & TextStyle::TABULAR != 0,
+                    word_spacing: rare.word_spacing,
+                    caps: caps_of(p.style.caps()),
+                    kerning: p.style.bits & TextStyle::NO_KERNING == 0,
+                    no_caps_synthesis: rare.variants & rf_core::style::TextRare::NO_SYNTH_CAPS != 0,
+                },
+            }
         })
         .collect()
 }
@@ -2052,6 +2070,9 @@ fn layout_options(para: &TextStyle, w: Widths) -> LayoutOptions {
         use rf_core::style::TextRare;
         let rare = para.rare();
         options.no_hyphens = rare.flags & TextRare::NO_HYPHENS != 0;
+        if rare.text4 != 0 || rare.hyphen[0] != '\0' {
+            text4_options(&mut options, &rare);
+        }
         if rare.more & TextRare::TAB != 0 {
             options.tab_size = if rare.more & TextRare::TAB_PX != 0 { rf_text::TabSize::Px(rare.tab_size) } else { rf_text::TabSize::Spaces(rare.tab_size) };
         }
@@ -2059,9 +2080,47 @@ fn layout_options(para: &TextStyle, w: Widths) -> LayoutOptions {
     options
 }
 
+/// The layout options of the CSS Text 4 values of a paragraph
+/// (`hyphens: auto`, `hyphenate-character`, `line-break`,
+/// `text-align-last`, `text-wrap-style: pretty`, `text-box`).
+#[cold]
+fn text4_options(options: &mut LayoutOptions, rare: &rf_core::style::TextRare) {
+    use rf_core::style::TextRare;
+    let t = rare.text4;
+    options.hyphenate = t & TextRare::HYPHENS_AUTO != 0 && t & TextRare::LANG_OTHER == 0;
+    options.hyphen = rare.hyphen;
+    options.line_break = match rare.line_break() {
+        1 => rf_text::LineBreak::Loose,
+        2 => rf_text::LineBreak::Strict,
+        3 => rf_text::LineBreak::Anywhere,
+        _ => rf_text::LineBreak::Normal,
+    };
+    options.align_last = match rare.align_last() {
+        1 => Some(rf_text::TextAlign::Start),
+        2 => Some(rf_text::TextAlign::End),
+        3 => Some(rf_text::TextAlign::Left),
+        4 => Some(rf_text::TextAlign::Right),
+        5 => Some(rf_text::TextAlign::Center),
+        6 => Some(rf_text::TextAlign::Justify),
+        _ => None,
+    };
+    options.pretty = t & TextRare::PRETTY != 0;
+    options.trim = rf_text::TextBoxTrim {
+        start: t & TextRare::TRIM_START != 0,
+        end: t & TextRare::TRIM_END != 0,
+        over: match (t & TextRare::EDGE_OVER) >> TextRare::EDGE_OVER_SHIFT {
+            1 => rf_text::TrimOver::Cap,
+            2 => rf_text::TrimOver::Ex,
+            _ => rf_text::TrimOver::Text,
+        },
+        alphabetic: t & TextRare::EDGE_ALPHABETIC != 0,
+    };
+}
+
 /// The font features of a paragraph with rare text values
-/// (`font-feature-settings`, `font-variant-ligatures`); `tnum` is put on
-/// the spans.
+/// (`font-feature-settings`, the `font-variant-*` properties); `tnum`,
+/// `kern` and the capital forms are put on the spans, the others go to
+/// the shaper as they are (`Features::extra`).
 #[cold]
 fn rare_features(spans: &mut [Span], rare: &rf_core::style::TextRare) -> rf_text::Features {
     use rf_core::style::TextRare;
@@ -2069,8 +2128,10 @@ fn rare_features(spans: &mut [Span], rare: &rf_core::style::TextRare) -> rf_text
     if rare.flags & TextRare::NO_LIGATURES != 0 {
         (features.liga, features.clig) = (false, false);
     }
-    // the features the shaper has: ligatures, tabular digits, capital
-    // forms and kerning
+    // the font-variant-* properties first, font-feature-settings after them
+    for tag in rare.variant_features() {
+        features.extra.set(tag, 1);
+    }
     for (tag, v) in rf_core::style::tag_settings(rare.features) {
         let on = v != 0.0;
         let caps = |spans: &mut [Span], caps: rf_text::Caps| spans.iter_mut().for_each(|s| s.style.caps = if on { caps } else { rf_text::Caps::Normal });
@@ -2086,7 +2147,8 @@ fn rare_features(spans: &mut [Span], rare: &rf_core::style::TextRare) -> rf_text
             b"c2pc" => caps(spans, rf_text::Caps::AllPetiteCaps),
             b"unic" => caps(spans, rf_text::Caps::Unicase),
             b"titl" => caps(spans, rf_text::Caps::TitlingCaps),
-            _ => {}
+            // (a number picks an alternate)
+            _ => features.extra.set(tag, v.clamp(0.0, u16::MAX as f32) as u16),
         }
     }
     features
@@ -2159,14 +2221,32 @@ fn rare_lines(fonts: &FontCollection, run: &dyn Fn(&LayoutOptions) -> TextLayout
     tl
 }
 
-/// The width of the widest word of `pieces`: one layout per word.
+/// The width of the widest word of `pieces`: one layout per word. With
+/// `hyphens: auto` a word counts in its parts, each with the hyphen.
 pub(crate) fn words_alone(fonts: &FontCollection, set: &FontSet, pieces: &[Piece], para: &TextStyle) -> f32 {
+    let options = layout_options(para, Widths::default());
+    let hyphenate = options.hyphenate && !para.rtl;
     pieces
         .iter()
         .flat_map(|p| p.text.split_whitespace().map(move |word| (word, p)))
         .map(|(word, p)| {
-            let one = [Piece { text: Cow::Borrowed(word), style: p.style, node: p.node }];
-            text_layout(fonts, set, &one, &[], para, Widths::default()).width
+            let width = |text: Cow<str>| {
+                let one = [Piece { text, style: p.style, node: p.node }];
+                text_layout(fonts, set, &one, &[], para, Widths::default()).width
+            };
+            let breaks = if hyphenate { rf_text::hyphenation_breaks(word) } else { Vec::new() };
+            if breaks.is_empty() {
+                return width(Cow::Borrowed(word));
+            }
+            let hyphen: String = if options.hyphen[0] == '\0' { "-".to_string() } else { options.hyphen.iter().take_while(|c| **c != '\0').collect() };
+            let mut start = 0;
+            let mut widest = 0.0f32;
+            for at in breaks.into_iter().chain(std::iter::once(word.len())) {
+                let part = &word[start..at];
+                widest = widest.max(width(if at < word.len() { Cow::Owned(format!("{part}{hyphen}")) } else { Cow::Borrowed(part) }));
+                start = at;
+            }
+            widest
         })
         .fold(0.0f32, f32::max)
 }
@@ -2215,7 +2295,14 @@ pub(crate) fn words_together(fonts: &FontCollection, set: &FontSet, pieces: &[Pi
 /// Whether one-line text of this style depends on the width it is aligned
 /// in: not when it starts at the left.
 pub(crate) fn needs_width(para: &TextStyle) -> bool {
-    !matches!(para.align, TextAlign::Start | TextAlign::Left) || para.rtl || para.bidi == rf_core::style::UnicodeBidi::Plaintext
+    !matches!(para.align, TextAlign::Start | TextAlign::Left) || para.rtl || para.bidi == rf_core::style::UnicodeBidi::Plaintext || (para.rare != 0 && last_line_moves(para))
+}
+
+/// `text-align-last` moves or stretches the last line: it depends on the
+/// width the text is aligned in.
+#[cold]
+fn last_line_moves(para: &TextStyle) -> bool {
+    !matches!(para.rare().align_last(), 0 | 1 | 3)
 }
 
 /// The paragraph direction of a text node and whether it overrides the
@@ -2588,7 +2675,8 @@ impl TextCache {
                     }
                 };
                 sig[ALIGN].copy_from_slice(&width.to_bits().to_le_bytes());
-                match free.aligned(layout_options(para, w).align, width) {
+                // (one line: the last line of its paragraph)
+                match free.aligned(layout_options(para, w).last_align(), width) {
                     Some(tl) => {
                         self.stats.derived += 1;
                         tl

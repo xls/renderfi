@@ -1966,6 +1966,8 @@ mod tree_values_tests;
 #[cfg(test)]
 mod textfield_tests;
 #[cfg(test)]
+mod text4_tests;
+#[cfg(test)]
 mod cascade_tests;
 #[cfg(test)]
 mod counters_tests;

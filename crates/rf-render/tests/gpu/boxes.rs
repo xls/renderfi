@@ -968,6 +968,47 @@ fn svg_css_paint_on_the_cpu_and_the_gpu() {
         assert_eq!(mid, 0xff00_ff00, "scale {scale}");
         if let Some(gpu) = gpu.as_mut() {
             compare(gpu, &format!("svg-css-{scale}"), dl, fonts, w, h, scale, TURNED);
+
+/// `hyphens: auto` and `text-box: trim-both cap alphabetic`: on the CPU
+/// the hyphen at the end of the first line is drawn (white pixels right
+/// of the last letter, at the middle of the small letters), and the
+/// trimmed H fills its box from the top to the bottom; the GPU draws what
+/// the CPU draws.
+#[test]
+fn hyphens_and_text_box_on_the_cpu_and_the_gpu() {
+    let mut gpu = renderer();
+    let markup = r#"<box style="width: 300; height: 160; background-color: #000000; flex-direction: column; align-items: flex-start; padding: 6; gap: 10; font-size: 20; color: #ffffff">
+      <text id="h" style="width: 110px; overflow-wrap: normal; hyphens: auto">hyphenation typography</text>
+      <text id="t" style="text-box: trim-both cap alphabetic">Hx</text>
+    </box>"#;
+    let mut ui = renderfi::Ui::with_threads(1);
+    let root = ui.load_markup(markup).unwrap();
+    ui.set_root(root).unwrap();
+    ui.update(300.0, 160.0);
+    let h = ui.layout(ui.find("h").unwrap()).unwrap();
+    let tl = h.text.clone().unwrap();
+    let line = tl.lines[0];
+    assert!(line.end < 11, "the first word is broken: {:?}", tl.lines);
+    // (the middle of the hyphen: the last glyph of the line)
+    let hy = tl.glyphs[line.glyph_end - 1];
+    let (hx, hy_y) = (h.content.x + hy.x + 3.0, h.content.y + line.baseline - 6.0);
+    let t = ui.layout(ui.find("t").unwrap()).unwrap();
+    let (tx, ttop, tbottom) = (t.content.x + 3.0, t.content.y, t.content.y + t.content.height);
+    let (dl, fonts) = ui.prepare_frame(300.0, 160.0);
+    for scale in [1.0, 1.5] {
+        let (w, hgt) = ((300.0 * scale) as u32, (160.0 * scale) as u32);
+        let mut cpu = Surface::new(w, hgt);
+        rf_render::FatmapRenderer::new(0).render(dl, fonts, &mut cpu, scale, 0xFF00_0000);
+        let at = |x: f32, y: f32| cpu.pixel((x * scale) as u32, (y * scale) as u32) & 0xFF;
+        let near = |x: f32, y: f32| (-2..=2).any(|d| at(x, y + d as f32 * 0.5) > 128);
+        assert!(near(hx, hy_y), "scale {scale}: the hyphen");
+        // the stem of the H fills the trimmed box from top to bottom
+        let row = |y: f32| (0..12).any(|k| at(tx - 3.0 + k as f32 * 0.5, y) > 128);
+        assert!(row(ttop + 1.5) && row(tbottom - 1.5), "scale {scale}: the H in its box");
+        // and nothing of it above the box (the space above was cut, not the letter)
+        assert!(!row(ttop - 2.5), "scale {scale}: no ink above the box");
+        if let Some(gpu) = gpu.as_mut() {
+            compare(gpu, &format!("hyphens-{scale}"), dl, fonts, w, hgt, scale, SHAPES);
         }
     }
 }
