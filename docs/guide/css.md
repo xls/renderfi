@@ -389,6 +389,13 @@ Values that are not valid for the property are a warning: `CSS: width: 2em: expe
 | `transform` | up to six functions such as `translate`, `rotate`, `scale`, `skew`, `matrix`, `rotateY`, `translateZ`, `perspective`, or `none` (see [Transform](#transform) and [3D transforms](#3d-transforms)) | none |
 | `translate`, `rotate`, `scale` | one transform each: `10px 20%`, `45deg` or `y 30deg`, `1.2` or `1 2`, or `none`. Applied before `transform` (see [Transform](#transform)) | none |
 | `transform-origin` | one or two of `left`, `center`, `right`, `top`, `bottom`, a length or a percentage, then an optional z length | the center |
+| `transform-box` | `view-box`, `border-box`, `stroke-box` (the border box), `content-box`, `fill-box` (the content box): the box of `transform-origin` and of the percentages of `transform` (see [Transform](#transform)) | `view-box` |
+| `fill`, `stroke` | `none`, a color, `currentColor`, `url(#id)` of a gradient or pattern of the picture with an optional fallback color; inherited (see [SVG paint](#svg-paint)) | the picture's own |
+| `stroke-width`, `stroke-dashoffset` | a length in the picture's units (px or a number), or a percentage; inherited | the picture's own |
+| `stroke-linecap`, `stroke-linejoin`, `stroke-miterlimit` | `butt`, `round`, `square`; `miter`, `round`, `bevel`; a number of 1 or more; inherited | the picture's own |
+| `stroke-dasharray` | `none`, or lengths separated by spaces or commas; inherited | the picture's own |
+| `stroke-opacity`, `fill-opacity` | 0 to 1 or a percentage; inherited | the picture's own |
+| `fill-rule`, `paint-order` | `nonzero`, `evenodd`; `normal` or `stroke` first; inherited | the picture's own |
 | `perspective` | a length, or `none` (see [3D transforms](#3d-transforms)) | none |
 | `perspective-origin` | one or two of `left`, `center`, `right`, `top`, `bottom`, a length or a percentage | the center |
 | `transform-style` | `flat`, `preserve-3d` | `flat` |
@@ -1812,6 +1819,7 @@ A vertical box in a horizontal parent (or a horizontal one in a vertical parent)
 - The 3D functions are in [3D transforms](#3d-transforms).
 - A list has up to six functions and reads as in CSS: `translate(10px, 0) rotate(45deg)` turns the node, then moves it.
 - `transform-origin` is the point the node turns and scales around. Default: its center.
+- `transform-box` says which box `transform-origin` and the percentages are of. `content-box` and `fill-box` are the content box (inside the padding); `border-box`, `stroke-box` and `view-box` (the default) are the border box, as on the web for an element with a CSS box.
 
 A function that does not exist gives a warning that lists the ones that do, and the node has no transform.
 
@@ -1960,6 +1968,33 @@ The path comes after `translate`, `rotate` and `scale` and before `transform`, a
 All of them animate. `offset-distance` blends as a length. `offset-rotate` blends its angle if both sides have the same `auto` or `reverse`. `offset-anchor` and `offset-position` blend as positions. If both paths are of one kind, `offset-path` blends: two `path()` values with the same commands go point by point, two circles blend their radius and center. Other pairs switch half way.
 
 The engine works out the matrix of the path after each layout, from the sizes of the node and of its parent box. A parent that grows moves the node on its new path in the same update. A node without `offset-path` costs nothing, and a slim build leaves motion paths out with the Cargo feature `motion-path` (on by default). The other `offset-*` values are kept only next to an `offset-path`: keyframes that bring a path to a node without one start from their first values.
+
+### SVG paint
+
+The SVG paint properties style the picture of an `svg` node from the page, as CSS styles an inline `<svg>` on the web: `fill`, `stroke`, `stroke-width`, `stroke-linecap`, `stroke-linejoin`, `stroke-miterlimit`, `stroke-dasharray`, `stroke-dashoffset`, `stroke-opacity`, `fill-opacity`, `fill-rule` and `paint-order`. Icon sets like lucide, heroicons and feather draw with `stroke="currentColor"` and are styled this way.
+
+```css
+.icon { width: 24; height: 24; stroke: currentColor; stroke-width: 1.5; transition: stroke 150ms }
+.icon:hover { stroke: #4f8cff }
+.btn { color: #e0e0e0; fill: none }
+.btn.danger { color: #ff5050 }
+.check { stroke-dasharray: 30; stroke-dashoffset: 30; animation: draw 400ms ease-out forwards }
+@keyframes draw { to { stroke-dashoffset: 0 } }
+.spinner { transform-origin: center; animation: turn 1s linear infinite }
+@keyframes turn { to { rotate: 1turn } }
+```
+
+- The values are inherited, as on the web. Set on a parent (a button), they reach every `svg` node inside it.
+- On the `svg` node itself they win over the attributes of the picture's root element (`<svg stroke="currentColor" stroke-width="2">`): CSS wins over presentation attributes.
+- Inherited from a parent, they lose to the attributes of the root element: they are where the root starts from.
+- A shape inside the picture with a value of its own (`<path fill="red">`) keeps it.
+- `currentColor` is the `color` of the svg node, so `color` on a button colors the icons inside it.
+- `fill`, `stroke`, `stroke-width`, `stroke-opacity`, `fill-opacity` and `stroke-dashoffset` animate in `transition` and `@keyframes`. A color animates as a color; `none` and `url()` move as transparent.
+- `:hover`, `:active` and the other states work on the `svg` node and its parents.
+- The attributes `fill`, `stroke` and the others on an inline `<svg>` in markup are the picture's, not CSS of the node.
+- The picture is made again for each set of values and kept (a few per picture), so a hover costs nothing after the first time. An animation of a value makes the picture again in each frame. For a picture of a few paths (an icon) that is a few microseconds.
+
+What is not supported: CSS rules for the shapes inside the picture (`.icon path { stroke: red }`, `circle:hover`). Write the values on the svg node, or in a `<style>` element inside the SVG. A `<style>` element inside the SVG and the `transform-origin` and `transform-box` of its shapes work; they do not animate.
 
 ### Effects
 

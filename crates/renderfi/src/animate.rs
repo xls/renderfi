@@ -891,6 +891,53 @@ fn set_offset(s: &mut ComputedStyle, make: bool, f: impl FnOnce(&mut offset::Off
     }
 }
 
+/// `fill` or `stroke` (an SVG paint value): a color. `currentColor` moves
+/// as the node's color; none, `url()` and no value move as transparent.
+macro_rules! svg_color {
+    ($name:literal, $bit:expr) => {
+        Field {
+            name: $name,
+            get: |s| Val::C(rf_core::svg_paint::SvgPaint::of(s.text.svg_paint()).color_of($bit, s.text.color)),
+            set: |s, v| {
+                if let Val::C(c) = v {
+                    s.text.set_svg_paint(|p| {
+                        if $bit == rf_core::svg_paint::SvgPaint::FILL {
+                            p.fill = rf_core::svg_paint::SvgColor::Color(c);
+                        } else {
+                            p.stroke = rf_core::svg_paint::SvgColor::Color(c);
+                        }
+                        p.set |= $bit;
+                        p.own |= $bit;
+                    });
+                }
+            },
+        }
+    };
+}
+
+/// A number of the SVG paint values (`stroke-width` ...); `$none` when
+/// it is not set.
+macro_rules! svg_number {
+    ($name:literal, $bit:ident, $field:ident, $none:expr) => {
+        Field {
+            name: $name,
+            get: |s| {
+                let p = rf_core::svg_paint::SvgPaint::of(s.text.svg_paint());
+                Val::F(if p.set & rf_core::svg_paint::SvgPaint::$bit != 0 { p.$field } else { $none })
+            },
+            set: |s, v| {
+                if let Val::F(x) = v {
+                    s.text.set_svg_paint(|p| {
+                        p.$field = x;
+                        p.set |= rf_core::svg_paint::SvgPaint::$bit;
+                        p.own |= rf_core::svg_paint::SvgPaint::$bit;
+                    });
+                }
+            },
+        }
+    };
+}
+
 /// Every animatable property and where it lives in the computed style.
 static FIELDS: &[Field] = &[
     field!("background-color", C, paint.background),
@@ -1113,6 +1160,12 @@ static FIELDS: &[Field] = &[
             }
         },
     },
+    svg_color!("fill", rf_core::svg_paint::SvgPaint::FILL),
+    svg_color!("stroke", rf_core::svg_paint::SvgPaint::STROKE),
+    svg_number!("stroke-width", STROKE_WIDTH, stroke_width, 1.0),
+    svg_number!("stroke-opacity", STROKE_OPACITY, stroke_opacity, 1.0),
+    svg_number!("fill-opacity", FILL_OPACITY, fill_opacity, 1.0),
+    svg_number!("stroke-dashoffset", DASHOFFSET, dash_offset, 0.0),
     Field { name: "font-weight", get: |s| Val::Weight(s.text.weight as f32), set: |s, v| if let Val::Weight(x) = v { s.text.weight = x.round().clamp(1.0, 1000.0) as u16 } },
     field!("font-size", F, text.font_size),
     field!("flex-grow", F, layout.flex_grow),
@@ -1211,6 +1264,12 @@ fn is_layout(field: usize) -> bool {
             | "outline-width"
             | "outline-offset"
             | "text-shadow"
+            | "fill"
+            | "stroke"
+            | "stroke-width"
+            | "stroke-opacity"
+            | "fill-opacity"
+            | "stroke-dashoffset"
     )
 }
 

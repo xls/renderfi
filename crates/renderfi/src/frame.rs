@@ -7476,7 +7476,7 @@ impl FrameState {
                 self.image_nodes_changed |= self.image_nodes.remove(&id);
             }
             if let (Some(Graphic::Vector(v)), Some(set)) = (&image, &font_set) {
-                v.prepare_text(fonts, set);
+                v.prepare_text(fonts, set, nl.style.text.svg_paint());
             }
             // a field scrolls over its text (plus room for the caret)
             nl.content_size = match &field {
@@ -8965,7 +8965,7 @@ impl FrameState {
                                 let vars = self.vars_of(id);
                                 let var = |name: &str| vars.and_then(|v| v.get(name)).map(|s| s.to_string());
                                 let env = rf_render::svg::DrawEnv { current_color: l.style.text.color, opacity: op, var: &var };
-                                v.draw_env(&mut dl, content, &env);
+                                v.draw_styled(&mut dl, content, &env, l.style.text.svg_paint());
                             }
                             Graphic::Pixels(p) => {
                                 // the newest pixels (an image can change without a new layout)

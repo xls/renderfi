@@ -936,3 +936,38 @@ fn first_line_and_first_letter_on_the_cpu_and_the_gpu() {
         }
     }
 }
+
+/// SVG pictures styled by CSS (`fill`, `stroke`, `stroke-width`,
+/// `stroke-dasharray`, inherited and on the svg node) and a
+/// `transform-box: content-box`: on the CPU the strokes take the CSS
+/// colours; the GPU draws what the CPU draws.
+#[test]
+fn svg_css_paint_on_the_cpu_and_the_gpu() {
+    let mut gpu = renderer();
+    let icon = r##"<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M2 12 L22 12"/><circle cx="12" cy="12" r="8"/></svg>"##;
+    let markup = format!(
+        r##"<box style="width: 200; height: 60; background-color: #000000; align-items: flex-start; gap: 8; padding: 6; color: #ff0000; fill: #0000ff">
+      <svg id="own" style="width: 48; height: 48; stroke: #00ff00; stroke-width: 4" src='{icon}'/>
+      <svg id="dash" style="width: 48; height: 48; stroke-dasharray: 3 2; stroke-linecap: round" src='{icon}'/>
+      <svg id="fill" style="width: 48; height: 48; fill: #ffff00; padding: 2; transform: rotate(45deg); transform-box: content-box" src='{icon}'/>
+    </box>"##
+    );
+    let mut ui = renderfi::Ui::with_threads(1);
+    let root = ui.load_markup(&markup).unwrap();
+    ui.set_root(root).unwrap();
+    ui.update(200.0, 60.0);
+    assert!(ui.take_warnings().is_empty());
+    let own = ui.layout(ui.find("own").unwrap()).unwrap().rect;
+    let (dl, fonts) = ui.prepare_frame(200.0, 60.0);
+    for scale in [1.0, 1.5] {
+        let (w, h) = ((200.0 * scale) as u32, (60.0 * scale) as u32);
+        let mut cpu = Surface::new(w, h);
+        rf_render::FatmapRenderer::new(0).render(dl, fonts, &mut cpu, scale, 0xFF00_0000);
+        // the line across the middle of the first icon is green (CSS on the node)
+        let mid = cpu.pixel(((own.x + own.width / 2.0) * scale) as u32, ((own.y + own.height / 2.0) * scale) as u32);
+        assert_eq!(mid, 0xff00_ff00, "scale {scale}");
+        if let Some(gpu) = gpu.as_mut() {
+            compare(gpu, &format!("svg-css-{scale}"), dl, fonts, w, h, scale, TURNED);
+        }
+    }
+}

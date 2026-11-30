@@ -974,11 +974,14 @@ pub struct NodeTransform {
     /// The motion path (`offset-path` and the other `offset-*`
     /// properties): nearly no node has one.
     pub offset: Option<Box<crate::offset::Offset>>,
+    /// CSS `transform-box: content-box` or `fill-box`: the origin and the
+    /// percentages are of the content box, not the border box.
+    pub content_box: bool,
 }
 
 impl Default for NodeTransform {
     fn default() -> Self {
-        NodeTransform { list: TransformList::default(), single: [TransformFn::None; 3], origin: TransformOrigin::CENTER, perspective: 0.0, perspective_origin: TransformOrigin::CENTER, preserve_3d: false, backface_hidden: false, offset: None }
+        NodeTransform { list: TransformList::default(), single: [TransformFn::None; 3], origin: TransformOrigin::CENTER, perspective: 0.0, perspective_origin: TransformOrigin::CENTER, preserve_3d: false, backface_hidden: false, offset: None, content_box: false }
     }
 }
 
@@ -1698,6 +1701,9 @@ pub struct TextRare {
     /// The `TextRare::OFFSET`, `OFFSET_PERCENT`, `THICKNESS_PERCENT`,
     /// `TAB` and `TAB_PX` bits.
     pub more: u8,
+    /// The SVG paint values (`fill`, `stroke` ...): a handle of
+    /// [`crate::svg_paint::SvgPaint::of`]; 0: none is set.
+    pub svg: u32,
 }
 
 impl TextRare {
@@ -1856,6 +1862,7 @@ impl Interned for TextRare {
             r.scrollbar_thumb as u64 | (r.scrollbar_track as u64) << 32,
             r.underline_offset.to_bits() as u64 | (r.tab_size.to_bits() as u64) << 32,
             r.stretch.to_bits() as u64 | (r.caret_color as u64) << 32,
+            r.svg as u64,
         ])
     }
 }
@@ -1864,12 +1871,14 @@ impl Interned for TextRare {
 fn pin_rare_lists(r: &TextRare) {
     TAG_LISTS.pin(r.variations);
     TAG_LISTS.pin(r.features);
+    crate::svg_paint::pin(r.svg);
 }
 
 /// A [`TextRare`] that goes lets go of its lists.
 fn unpin_rare_lists(r: &TextRare) {
     TAG_LISTS.unpin(r.variations);
     TAG_LISTS.unpin(r.features);
+    crate::svg_paint::unpin(r.svg);
 }
 
 /// The number of values each shared style table holds now: font axes and
@@ -1885,6 +1894,7 @@ pub fn shared_table_sizes() -> [usize; 3] {
 pub fn advance_shared_tables_clock(seconds: f64) {
     TAG_LISTS.advance_clock(seconds);
     RARE.advance_clock(seconds);
+    crate::svg_paint::advance_clock(seconds);
     crate::deco::advance_shadows_clock(seconds);
 }
 
@@ -2113,6 +2123,22 @@ impl TextStyle {
 
     /// Change the rare values. (When the table is full of values in use,
     /// they are left out, with a warning.)
+    /// The handle of the SVG paint values (`fill`, `stroke` ...; see
+    /// [`crate::svg_paint`]); 0: none is set.
+    pub fn svg_paint(&self) -> u32 {
+        if self.rare == 0 { 0 } else { self.rare().svg }
+    }
+
+    /// Change the SVG paint values (an animation does).
+    pub fn set_svg_paint(&mut self, change: impl FnOnce(&mut crate::svg_paint::SvgPaint)) {
+        let mut p = crate::svg_paint::SvgPaint::of(self.svg_paint());
+        change(&mut p);
+        let h = p.handle();
+        if h != 0 || self.rare != 0 {
+            self.set_rare(|r| r.svg = h);
+        }
+    }
+
     fn set_rare(&mut self, change: impl FnOnce(&mut TextRare)) {
         let mut r = self.rare();
         change(&mut r);
@@ -2170,9 +2196,21 @@ pub fn compute_layered_split(ctx: &Context, node: NodeId, parent_text: &TextStyl
     cs.text.bidi = UnicodeBidi::Normal;
     cs.text.bits &= !(TextStyle::ELLIPSIS | TextStyle::BARE | TextStyle::FIELD_CONTENT | TextStyle::DECORATION_CLONE);
     cs.text.rise = 0.0;
-    // (line-clamp is not inherited)
-    if cs.text.rare != 0 && cs.text.rare().line_clamp != 0 {
-        cs.text.set_rare(|r| r.line_clamp = 0);
+    // (line-clamp is not inherited; the SVG paint values that the parent
+    // set itself are inherited ones here)
+    if cs.text.rare != 0 {
+        let r = cs.text.rare();
+        if r.line_clamp != 0 {
+            cs.text.set_rare(|r| r.line_clamp = 0);
+        }
+        if r.svg != 0 {
+            let mut p = crate::svg_paint::SvgPaint::of(r.svg);
+            if p.own != 0 {
+                p.own = 0;
+                let h = p.handle();
+                cs.text.set_rare(|r| r.svg = h);
+            }
+        }
     }
     // A type that overrides an inherited property's default (like `b` for
     // font-weight) uses that default instead of the parent's value, the way a
@@ -3020,7 +3058,7 @@ fn apply<'v>(ctx: &Context, cs: &mut ComputedStyle, late: &mut Late<'v>, env: &L
             cs.text.set_bits(TextStyle::PIXELATED, if near { TextStyle::PIXELATED } else { 0 });
         }
         a::TRANSFORM_ORIGIN => late.origin = Some(value),
-        a::PERSPECTIVE | a::PERSPECTIVE_ORIGIN | a::TRANSFORM_STYLE | a::BACKFACE_VISIBILITY | a::TRANSLATE | a::ROTATE | a::SCALE => space_property(late, name, value),
+        a::PERSPECTIVE | a::PERSPECTIVE_ORIGIN | a::TRANSFORM_STYLE | a::BACKFACE_VISIBILITY | a::TRANSLATE | a::ROTATE | a::SCALE | a::TRANSFORM_BOX => space_property(late, name, value),
         a::OFFSET_PATH | a::OFFSET_DISTANCE | a::OFFSET_ROTATE | a::OFFSET_ANCHOR | a::OFFSET_POSITION => space_property(late, name, value),
         // effects: text values, read in `finish` (nearly never set)
         name if is_effect(name) => {
@@ -3214,6 +3252,38 @@ fn apply<'v>(ctx: &Context, cs: &mut ComputedStyle, late: &mut Late<'v>, env: &L
                     };
                     r.more = (r.more & !(TextRare::OFFSET | TextRare::OFFSET_PERCENT)) | bits;
                 });
+            }
+        }
+        a::FILL
+        | a::STROKE
+        | a::STROKE_WIDTH
+        | a::STROKE_LINECAP
+        | a::STROKE_LINEJOIN
+        | a::STROKE_MITERLIMIT
+        | a::STROKE_DASHARRAY
+        | a::STROKE_DASHOFFSET
+        | a::STROKE_OPACITY
+        | a::FILL_OPACITY
+        | a::FILL_RULE
+        | a::PAINT_ORDER => {
+            let Some(prop) = ctx.atom_name(name) else { return false };
+            // (the text as written: a number, a keyword or a color may come typed)
+            let written = match value {
+                Value::String(s) => s.to_string(),
+                Value::Int(i) => i.to_string(),
+                Value::Float(f) => f.to_string(),
+                Value::Length(l) => l.to_string(),
+                Value::Color(c) => format!("#{:06x}{:02x}", c & 0xff_ffff, c >> 24),
+                Value::Atom(x) => ctx.atom_name(*x).map(|n| n.to_string()).unwrap_or_default(),
+                _ => String::new(),
+            };
+            let mut p = crate::svg_paint::SvgPaint::of(cs.text.svg_paint());
+            if !crate::color::with_current(current, || p.apply(&prop, &written, env)) {
+                return false;
+            }
+            let h = p.handle();
+            if h != 0 || cs.text.rare != 0 {
+                cs.text.set_rare(|r| r.svg = h);
             }
         }
         a::TEXT_DECORATION_SKIP_INK => {
@@ -3909,6 +3979,7 @@ fn space_property(late: &mut Late, name: Atom, value: &Value) {
         },
         a::TRANSFORM_STYLE => space.preserve_3d = matches!(value, Value::Atom(x) if *x == a::PRESERVE_3D),
         a::BACKFACE_VISIBILITY => space.backface_hidden = matches!(value, Value::Atom(x) if *x == a::HIDDEN),
+        a::TRANSFORM_BOX => space.content_box = matches!(value, Value::Atom(x) if *x == a::CONTENT_BOX || *x == a::FILL_BOX),
         a::TRANSLATE | a::ROTATE | a::SCALE => {
             let which = match name {
                 a::TRANSLATE => Single::Translate,
