@@ -79,8 +79,8 @@ native-popup-picture { margin: 4 8 0 8; background-color: #ffffff }
 
 /* menus */
 menu-bar { gap: 2 }
-menu { height: 22; padding: 0 8; border-radius: 4 }
-menu:hover, menu.open { background-color: var(--button-hover, #454953) }
+menu { height: 22; padding: 0 8; border-radius: 4; transition: background-color 150ms ease-out, color 150ms ease-out }
+menu:hover, menu.open { background-color: var(--button-hover, #454953); transition-duration: 40ms }
 
 /* disabled widgets: each skin dims them; the pointer shows that they
    take no input (a disabled widget is never hovered or pressed) */
@@ -359,7 +359,7 @@ drawer[mode=push].closing.edge-bottom { animation: rf-drawer-push-bottom-out var
 @keyframes rf-drawer-push-bottom-out { from { margin-bottom: var(--drawer-push, 0) } }
 drawer-handle { width: 36; height: 4; margin: 0 0 4 0; border-radius: 2; background-color: var(--muted, #9aa0aa); opacity: 0.6 }
 @media (prefers-reduced-motion: reduce) {
-  drawer { --drawer-time: 0s; --drawer-close-time: 0 }
+  drawer { --drawer-time: 0s; --drawer-close-time: 0 } menu { transition: none }
 }
 
 /* toasts: they slide in from the right and out again */

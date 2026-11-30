@@ -57,12 +57,12 @@ two seconds on the headless platform. `scripts/check_features.sh size`
 (Windows: `scripts\check_features.cmd size`) makes this table, and fails
 when hello, slim or the game HUD grows over its limit.
 
-| build | what is in | binary | resident |
+| build | what is in | binary (MiB) | resident (MiB) |
 |---|---|---|---|
-| hello | core only: `font-sans`, PNG and JPEG (it shares its package with slim); rf-app without tools, GPU renderer only | 5.00 MB | 7 MB |
-| game HUD | core only: `font-sans`, `animations`, PNG; rf-app without tools, GPU renderer only; its own native widget | 5.04 MB | 8 MB |
-| slim | core with `font-sans`, PNG and JPEG; rf-widgets `basic`; rf-app without tools, GPU renderer only | 5.41 MB | 12 MB |
-| full | the modeler: every default feature (no CPU renderer), every widget, the tools (`dist`) | 15.55 MB | 26 MB |
+| hello | core only: `font-sans`, PNG and JPEG (it shares its package with slim); rf-app without tools, GPU renderer only | 5.08 | 7 |
+| game HUD | core only: `font-sans`, `animations`, PNG; rf-app without tools, GPU renderer only; its own native widget | 5.18 | 8 |
+| slim | core with `font-sans`, PNG and JPEG; rf-widgets `basic`; rf-app without tools, GPU renderer only | 5.49 | 12 |
+| full | the modeler: every default feature (no CPU renderer), every widget, the tools (`dist`) | 15.55 | 26 |
 
 The C library: `librenderfi_c.so` is 20.2 MB with the default features
 (`dist`; every feature but the CPU renderer, which adds about 1 MB) and

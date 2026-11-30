@@ -56,7 +56,9 @@ const F_INLINE: u16 = 512;
 /// Items that end a substitution run.
 /// Most system fonts one layout call can use.
 const MAX_SYSTEM_FONTS: usize = 32;
-const NOSUB_MASK: u16 = F_SPACE | F_MARK | F_TERM | F_NOSUB | F_SMALL;
+/// (`F_LIG` is in it for the clusters of the cluster fallback, which are
+/// joined before the substitutions.)
+const NOSUB_MASK: u16 = F_SPACE | F_MARK | F_TERM | F_NOSUB | F_SMALL | F_LIG;
 /// A later character of a grapheme cluster that is not a combining mark
 /// (part of an emoji sequence, a Hangul jamo, a spacing mark).
 const F_CONT: u16 = 1024;
@@ -640,6 +642,10 @@ fn shape(ctx: &Ctx, options: &LayoutOptions) -> Parts {
 
     let bidi_text = if bidi_on { Some(bidi_prepare(ctx, &mut items, &para_ends, options)) } else { None };
     let forms = bidi_text.as_ref().map_or(&[][..], |b| &b.forms[..]);
+    // (only a collection with a cluster fallback, the web build's, gets here)
+    if fonts.cluster_fallback().is_some() && spans.iter().any(|s| !s.text.is_ascii()) {
+        fallback_clusters(ctx, &mut items);
+    }
     if clusters || ctx.fdata.iter().any(|fd| fd.gsub) || ctx.system[0].get().is_some() {
         substitute(ctx, &mut items, gsub_mask, forms);
     }
@@ -1077,6 +1083,89 @@ fn substitute_run(ctx: &Ctx, font: &Font, run: &mut [Item], mask: u8, clusters: 
             it.flags |= F_LIG;
         }
         p += count;
+    }
+}
+
+/// Give the clusters that no face draws to the collection's cluster
+/// fallback ([`FontCollection::set_cluster_fallback`]): a cluster with a
+/// character that no face has, or an emoji cluster that no colour face
+/// has, becomes one glyph of the fallback. Clusters of letters that sit
+/// next to each other with no break between them (an Arabic word) become
+/// one glyph, so the fallback can join them; carets still stop between
+/// them, as in a ligature. Emoji and text with letter spacing go one
+/// cluster at a time. Runs before the substitutions: the fallback face has
+/// none, and the later items of its glyphs are continuation items
+/// (`F_LIG`), which no substitution run takes.
+#[cold]
+#[inline(never)]
+fn fallback_clusters(ctx: &Ctx, items: &mut [Item]) {
+    let chars = item_chars(ctx, items);
+    let n = items.len();
+    // the end of the cluster that starts at `s`
+    let cluster_end = |items: &[Item], s: usize| {
+        let mut e = s + 1;
+        while e < n && items[e].cluster == items[s].cluster && items[e].flags & (F_TERM | F_INLINE) == 0 {
+            e += 1;
+        }
+        e
+    };
+    // Some(emoji): the cluster at s..e goes to the fallback
+    let wanted = |items: &[Item], s: usize, e: usize, text: &mut String| -> Option<bool> {
+        let base = &items[s];
+        if base.flags & (F_TERM | F_INLINE | F_SPACE | F_NOSUB | F_LIG) != 0 {
+            return None;
+        }
+        text.clear();
+        text.extend(&chars[s..e]);
+        let missing = items[s..e].iter().any(|it| it.glyph == 0 && it.flags & F_IGNORABLE == 0);
+        let emoji = grapheme::is_emoji_cluster(text);
+        let colored = || FontId(base.font).is_color() || ctx.fonts.get(FontId(base.font)).is_some_and(Font::has_color);
+        (missing || (emoji && !colored())).then_some(emoji)
+    };
+    let mut text = String::new();
+    let mut s = 0;
+    while s < n {
+        let mut e = cluster_end(items, s);
+        let Some(emoji) = wanted(items, s, e, &mut text) else {
+            s = e;
+            continue;
+        };
+        let st = *ctx.style(items[s].style);
+        // more clusters of the same word that no face has
+        if !emoji && st.letter_spacing == 0.0 {
+            let mut word = text.clone();
+            while e < n && items[e].style == items[s].style && !can_break_before(ctx.rules, &items[e - 1], &items[e]) {
+                let next = cluster_end(items, e);
+                if wanted(items, e, next, &mut text) != Some(false) {
+                    break;
+                }
+                word.push_str(&text);
+                e = next;
+            }
+            text = word;
+        }
+        let Some((font, glyph)) = ctx.fonts.cluster_glyph(&text, st.font, emoji) else {
+            s = e;
+            continue;
+        };
+        // one caret place per cluster, each with an even share of the advance
+        let places = 1 + items[s..e].windows(2).filter(|w| w[0].cluster != w[1].cluster).count();
+        let part = ctx.advance_px(font.0, glyph.0, st.size) / places as f32;
+        let (sf, sg) = ctx.space_glyph(st.font);
+        let base = &mut items[s];
+        base.font = font.0;
+        base.glyph = glyph.0;
+        base.advance = part + st.letter_spacing;
+        base.flags &= !(F_MARK | F_CONT | F_IGNORABLE | F_SKIP);
+        let mut cluster = base.cluster;
+        for it in &mut items[s + 1..e] {
+            it.font = sf.0;
+            it.glyph = sg.0;
+            it.advance = if it.cluster != cluster { part } else { 0.0 };
+            cluster = it.cluster;
+            it.flags = (it.flags & !(F_MARK | F_IGNORABLE | F_SKIP)) | F_LIG;
+        }
+        s = e;
     }
 }
 

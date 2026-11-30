@@ -11,7 +11,9 @@
 //! - pictures (`CBDT`, `sbix`): the PNG of the nearest strike is decoded
 //!   and scaled to the size (the mean of the area when made smaller);
 //! - SVG documents: drawn with `rf_svg` and fatmap. A document that holds
-//!   more than one glyph is drawn whole (a known gap).
+//!   more than one glyph is drawn whole (a known gap);
+//! - pixels of a text provider (`rf_text::TextProvider::pixels`): the
+//!   glyphs the browser draws on the web.
 //!
 //! The text colour only matters for layers that ask for it and for
 //! `currentColor` in SVG glyphs: it is part of the key just for such fonts.
@@ -41,7 +43,7 @@ pub struct ColorGlyphKey {
 /// The key of `g` drawn in text of `color`, and the whole device pixel its
 /// origin (the pen position on the baseline) is at.
 pub fn place(fonts: &FontCollection, g: &GlyphInstance, scale: f32, color: u32) -> (ColorGlyphKey, [i32; 2]) {
-    let uses_color = fonts.get(g.font).is_some_and(Font::color_uses_foreground);
+    let uses_color = fonts.get(g.font).is_some_and(|f| f.glyph_uses_foreground(g.glyph));
     let color = if uses_color { color } else { color & 0xFF00_0000 };
     let key = ColorGlyphKey { font: g.font.face(), glyph: g.glyph, size: (g.size * scale).to_bits(), color };
     (key, [round_i32(g.x * scale), round_i32(g.y * scale)])
@@ -59,6 +61,8 @@ pub fn rasterize(fonts: &FontCollection, key: &ColorGlyphKey, max_size: u32) -> 
     let foreground = key.color | 0xFF00_0000;
     let mut mask = match font.glyph_kind(key.glyph) {
         GlyphKind::Outline => None,
+        // the pixels of a provider (the browser's glyphs on the web)
+        GlyphKind::Bitmap if font.provider().is_some() => provided(font, key.glyph, ppem, foreground, max_size),
         #[cfg(all(feature = "cpu-renderer", not(target_arch = "wasm32")))]
         GlyphKind::Layers => vector::layers(font, key.glyph, ppem, foreground, max_size),
         GlyphKind::Bitmap => picture(font, key.glyph, ppem, max_size),
@@ -165,6 +169,12 @@ fn resample(src: &[u32], (sw, sh): (usize, usize), (w, h): (usize, usize), scale
         }
     }
     out
+}
+
+fn provided(font: &Font, glyph: GlyphId, ppem: f32, foreground: u32, max_size: u32) -> Option<GlyphMask> {
+    let p = font.provider()?.pixels(glyph, ppem, foreground)?;
+    let fits = p.width > 0 && p.height > 0 && p.width <= max_size && p.height <= max_size && p.pixels.len() == (p.width * p.height) as usize;
+    fits.then_some(GlyphMask { width: p.width, height: p.height, offset: p.offset, pixels: p.pixels })
 }
 
 fn picture(font: &Font, glyph: GlyphId, ppem: f32, max_size: u32) -> Option<GlyphMask> {
