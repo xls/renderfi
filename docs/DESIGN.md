@@ -1557,6 +1557,14 @@ Checked by tests:
 - `src/invalidation_tests.rs` and `rf-markup/tests/invalidation.rs`: each
   kind of change, and the filter against matching without it.
 - `tests/memory.rs`: the budgets.
+- `tests/memory_pages.rs`: a page as a web app renders it with the HTML
+  preset. Its bytes per node, how many styles, sheets and sets of
+  variables its cards share, no allocation in a frame at rest, and no
+  growth over 1,000 frames that replace rows. A node with declarations
+  of its own that go through the cascade (a custom property in its
+  `style` attribute) shares its sheet with the nodes that have the same
+  declarations: the declarations are part of the key of the sheet cache.
+  `docs/perf-log.md`, section 13, has the numbers.
 
 The other benches did not get slower. These are medians of three runs,
 the merged master without this work in brackets:

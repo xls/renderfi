@@ -15,6 +15,9 @@ twice.
   (`apps/vterm/examples/bench.rs`), `style_bench` and `notes`
   (`crates/renderfi/examples`), the `timeline` example of the modeler's
   timeline (`apps/modeler/crates/timeline`), `tree_bench` (`crates/rf-widgets/examples`) and the suite in `bench/`.
+- Memory is counted, not timed: `memory_pages` and `interact_bench --
+  memory` (`crates/renderfi/examples`) run with an allocator that counts
+  the live bytes and the allocations. Section 11 has the numbers.
 - When a change can be turned off at run time, the same program is run
   with it off and on. That is the fairest comparison: one binary, one
   layout of the code in memory.
@@ -1204,6 +1207,175 @@ a frame, with 2 or 3 allocations, for the run of the changed row.
   - `clip_shape` builds the shape of a `clip-path` in every list that
     reaches the node.
   - A node with `background-attachment` is recorded in every list.
+### 13. Memory review (2026-12-01)
+
+A review of what the engine holds in memory: per node, in its caches,
+and over many frames. An allocator in the bench counts the numbers (live
+bytes, allocations), so a busy machine does not change them. The
+resident numbers are `VmRSS` and `VmHWM` of the bench's process.
+
+The bench is `memory_pages` (`crates/renderfi/examples`). It makes a
+page as a web app renders it with the HTML preset:
+
+- a header and a side bar,
+- a grid of cards: divs and spans, flex and grid, `style` attributes
+  with `var()`, an inline svg icon in each card,
+- each card sets `--accent` to one of six colors,
+- a list made by `<repeat>`.
+
+The frames go through the GPU builder. There is no window. "Before" is
+master at 9750fc73. The baseline is 2ee168ae (2026-11-30, before the
+work on web parity). The baseline did not read `var()` in a `style`
+attribute, so its page has plain values there. It also made 6% more
+nodes from the same markup. "Now" is this work with master of
+2026-12-01 merged in. That master makes 5% more nodes from the markup
+than "before".
+
+| The page | Baseline | Before | Now |
+|---|---|---|---|
+| Small page: nodes | 3,004 | 2,824 | 2,966 |
+| live heap after the first frames | 19.1 MB | 20.3 MB | 15.9 MB |
+| resident | 24.4 MB | 26.8 MB | 22.5 MB |
+| styles (`ComputedStyle`) | 1,871 | 2,458 | 107 |
+| sheets (results of the cascade) | 1,581 | 1,864 | 102 |
+| Big page: nodes | 29,266 | 27,466 | 28,887 |
+| live heap after the first frames | 94.7 MB | 95.5 MB | 49.2 MB |
+| bytes per node (heap of the page / nodes) | 3,202 | 3,430 | 1,661 |
+| resident | 99.6 MB | 116.3 MB | 66.4 MB |
+| styles | 18,498 | 24,201 | 107 |
+| vector pictures (the icon) | 1,421 | 1,421 | 1 |
+| small page, 1,000 frames that replace the rows of the list: growth of the layout cache | 4.4 MB | 6.6 MB | 43 KB |
+| a frame at rest: allocations | 0 | 0 | 0 |
+| the pointer moves over the cards: allocations per frame | 245 | 278 | 11 |
+
+Where the bytes of the big page are now (`Ui::memory_usage`, bytes per
+node):
+
+| Part | Bytes per node |
+|---|---|
+| the layout cache | 432 |
+| text layouts | 420 |
+| the node tree | 192 |
+| the boxes | 156 |
+| the glyph atlas of the GPU builder (one page of 4 MB) | 145 |
+| styles, sheets and variables | 23 |
+| data bindings | 19 |
+| the display list | 12 |
+
+Bytes per node by kind (`interact_bench -- memory`, 2,000 of each, every
+text is new). These numbers are the same as at the baseline. The fixes
+below change only the form row. The other kinds shared their styles
+already.
+
+| Kind | Baseline | Now |
+|---|---|---|
+| box, no class | 657 | 657 |
+| box, one class | 689 | 689 |
+| text | 5,392 | 5,484 |
+| button (2 nodes) | 3,003 | 3,049 |
+| checkbox (4 nodes) | 2,023 | 2,064 |
+| input | 2,131 | 2,118 |
+| slider (5 nodes) | 968 | 973 |
+| select, 3 options (6 nodes) | 852 | 851 |
+| form row (3 nodes) | 1,819 | 1,526 |
+
+The sizes of the structs in bytes: `Node` 88, `NodeLayout` 112,
+`ComputedStyle` 616 (baseline 584), `rf_layout::Style` 392 (baseline
+376), `TextLayout` 136, a display list `Cmd` 200, a signal 104.
+
+**What was fixed** (one commit each, each with a test):
+
+1. **Nodes with the same own declarations share one sheet.** A custom
+   property or a `var()` in a `style` attribute goes through the cascade.
+   Such a node got a sheet and a set of variables of its own. The sheets
+   below it are kept by the address of the parent's variables. So
+   nothing below a card that sets `--accent` was shared. The own
+   declarations are now part of the key of the sheet cache. Small page:
+   1,864 sheets to 96, 144 sets of variables to 8, 2,458 styles to 826.
+   Big page: 95.5 to 70.8 MB.
+2. **A style changed after it was shared is shared again.** A span in a
+   flex row gets the display of a box (CSS blockification). The node
+   copied the shared style and kept the copy, 616 bytes. The copy is now
+   compared with the style of the last node like it. 826 styles to 101.
+3. **A repeat or show keeps only its own markup.** Its template held the
+   whole parsed document: 12 MB for the big page (971 KB of markup). It
+   now gets a small document with its own nodes (`Document::subtrees`).
+4. **One picture per inline SVG source.** Each inline `<svg>` was parsed
+   and kept under the name of its node, and never taken away. 20 new
+   rows with an icon, 200 times, left 4,001 pictures. Each new picture
+   also styled the whole tree again. The name now comes from the source.
+5. **The layout cache takes its dead entries out.** A node that is
+   measured in more than four ways keeps the other sizes in a map, by
+   the node's generation. The entries of old generations stayed until
+   the map held 65,536 of them (6.6 MB). Then all went, the live ones
+   too. Now the map is cleaned at twice its live entries, and only the
+   dead ones go.
+6. **A short text that fits its width is kept once.** Take a text under
+   64 bytes that is first asked for with a width (a label in a column).
+   It kept its shaped form and a layout for that width. It is now laid
+   out without a width first. If it fits, nothing more is kept. Form
+   row: 1,854 to 1,526 bytes per node. Big page: text layouts 13.4 to
+   11.7 MB.
+7. **The `showcase` gives the rows of its long lists back.** A demo that
+   is not shown has no rows now. The heap after a round through all
+   demos: 165 MB before, 121 MB now.
+
+The tests that keep it:
+
+- `tests/memory_pages.rs`: the page costs under 2,300 bytes per node
+  (1,962 now).
+  1,900 nodes have at most 160 styles, 160 sheets and 12 sets of
+  variables. A frame at rest allocates nothing. 1,000 frames that
+  replace rows do not grow the heap. Rows with an icon that come and go
+  leave one picture.
+- the layout cache: `dead_overflow_entries_do_not_pile_up`.
+- rf-markup: `subtrees_keep_the_nodes_their_order_and_their_files`.
+- the text cache: `a_short_text_that_fits_its_width_is_kept_once`.
+- `apps/showcase/tests/memory.rs`: four rounds through all demos in the
+  real loop.
+
+**The `showcase` and the modeler.** The `showcase` runs on the headless
+platform with the CPU renderer:
+
+| | Heap | Resident |
+|---|---|---|
+| the first demo (671 nodes) | 32 MB | 69 MB |
+| after every demo was opened once | 121 MB (peak 165 MB) | 219 MB |
+
+57 MB of the resident memory are font files mapped from disk. A turn of
+the loop at rest makes 5 small allocations: the headless platform's list
+of windows, the claims of the tool add-ins (3) and one in
+`Widgets::frame`.
+
+The modeler runs on Vulkan, off screen (`memory_with_gltf`):
+
+| Scene | Resident |
+|---|---|
+| empty | 92 MB |
+| Fox | 118 MB |
+| CesiumMan (7,506 nodes with the timeline) | 131 MB |
+| DamagedHelmet (3.8 MB on disk) | 336 MB |
+
+DamagedHelmet holds 151 MB of GPU images and 102 MB of GPU buffers. The
+atlas pages have a copy on the CPU: 42 MB in the modeler.
+
+**Found and not fixed** (the biggest first):
+
+| What | Numbers | A way to fix it |
+|---|---|---|
+| A data list makes a signal for every field of every row, shown or not | 309 bytes for each value. The list of 100,000 rows with 3 fields in the `showcase` holds 93 MB. After the list is emptied 55 MB stay. The table of signals has free slots, and it only gets shorter from its end | Keep the rows as rows. Make the signals of a row at the time a binding reads it. A virtual list then costs what its rows on screen cost |
+| The layout cache | 337 to 454 bytes per node. A slot has 80 bytes. A node has about three measured sizes of 72 bytes each. The vectors grow by doubling (9.4 MB for one of them on the big page) | Keep a measured size in 40 bytes (most parts of a key are "not set"). Let the big vectors grow by a quarter |
+| Text layouts | 442 to 1,070 bytes per node of the page. About 5 KB for a text node with a text of its own in an app with the widget sheet. A paragraph of 95 characters holds 11 KB: its shaped form and three layouts of 2.8 KB each (min-content, max-content, its box). A key of the cache has 216 bytes | Keep only the size for a layout that was made to measure. Keep a glyph in 24 bytes, not 32 (`cluster` as u32). Keep one key for a text and its layouts |
+| The types of the HTML preset | 2.9 MB for each `Ui` (1.1 MB for the built-in types). Each of about 130 types has its own copy of the table of all properties | A type keeps the properties it adds and shares the table of its base |
+| The glyph atlas of the GPU builder keeps a copy on the CPU | 4 MB a page: 4 MB for the HTML page, 42 MB in the modeler | For the renderer: drop the copy after the upload, or keep only the rows that change |
+| GPU buffers of the modeler with DamagedHelmet | 102 MB for a model of 3.8 MB | For the renderer |
+| Tables that only grow (found by reading the code, not measured). The tables of `calc()` texts in `rf_layout::expr` and `rf_core::math` keep one entry for each text for the life of the process. `Animator::parsed` keeps one for each `transition` or `animation` text. `InputState::scroll` and the frame's maps `offsets`, `var_movers` and `placer_sizes` keep destroyed nodes. `Ui::images` and the image cache keep one entry for each `src` ever shown | small per entry | Take the entries of destroyed nodes out in `drop_detached`, as for the other per-node tables. Give the text tables a limit, as `clip_urls` has |
+| The loop of an rf-app app at rest | 3 small allocations per turn (the claims of the tool add-ins) and 1 in `Widgets::frame` | Fill a list that the host keeps |
+
+`interact_bench -- memory` also prints the time of the first update per
+item. For 2,000 boxes in one parent it is 17.6 µs now. It was 1.3 µs at
+the baseline. A text: 5.8 µs now, 10.9 µs then. That is not a matter of
+memory. It is noted here for the work on layout speed.
 
 ## Tried, and what came of it
 
