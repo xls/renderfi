@@ -36,7 +36,7 @@ The check proves that the engine takes a feature. It does not prove that every c
 | 1. CSS | 89 | 18 | 26 | 3 |
 | 2. DOM and platform APIs | 34 | 22 | 4 | 1 |
 | 3. Library patterns | 25 | 7 | 1 | 0 |
-| 4. Renderfi-only features | 14 | 0 | 0 | 0 |
+| 4. Renderfi-only features | 15 | 0 | 0 | 0 |
 
 <!-- end of the summary -->
 
@@ -348,3 +348,4 @@ The test checks that every CSS property of `type node` in `spec/renderfi.rfspec`
 | `selection-color: red`, `selection-background-color: blue` | the same as `::selection { color: red; background-color: blue }`: [Pseudo-elements](guide/css.md#more-pseudo-elements-and-pseudo-classes) | done | `crates/renderfi/src/web_tests.rs` | `input/selection` |
 | `font-smooth: grayscale` | the same as `-webkit-font-smoothing: antialiased` (`subpixel` is `subpixel-antialiased`): [Crisp text](guide/css.md#crisp-text) | done | `crates/renderfi/src/web_tests.rs` | |
 | `grid-auto-flow: row-dense`, `grid-auto-flow: column-dense` | the same as `grid-auto-flow: row dense` and `column dense`: [Grid](guide/css.md#grid) | done | `crates/renderfi/src/web_tests.rs` | |
+| `display: contents` with a box: `display: contents-box` | like `contents`, but the box around the children keeps its background and takes hover (table rows of the HTML preset): [Display and lists](guide/css.md#display-and-lists) | done | `crates/renderfi/src/display_tests.rs` (`contents_box_keeps_the_box_around_the_children`) | |
