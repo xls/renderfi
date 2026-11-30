@@ -165,6 +165,30 @@ fn select_shows_value_and_chooses_from_popup() {
     assert!(t.ui.dump_tree().contains("text=\"Gamma\""));
 }
 
+/// `:open` matches a select, a menu and a color picker while their popup
+/// is open, as for `<select>` in a browser; the class `.open` is not
+/// needed. The owner also says `expanded` (what a screen reader hears).
+#[test]
+fn open_matches_a_widget_while_its_popup_is_open() {
+    let mut t = Test::open(FORM);
+    t.ui.set_stylesheet("page", "select:open, menu:open, color-picker:open { opacity: 0.5 }").unwrap();
+    t.frame();
+    let opacity = |t: &Test, n| t.ui.layout(n).unwrap().style.paint.opacity;
+    for name in ["sel", "file", "cp"] {
+        let n = t.by_id(name);
+        assert_eq!(opacity(&t, n), 1.0, "{name}: closed");
+        t.click(id(name));
+        assert!(t.popup().is_some(), "{name}: the popup is open");
+        assert_eq!(opacity(&t, n), 0.5, "{name}: :open");
+        assert_eq!(t.ui.get(n, "expanded"), Ok(Value::Atom(renderfi::atoms::TRUE)));
+        t.key(Key::Escape);
+        assert!(t.popup().is_none());
+        t.frame();
+        assert_eq!(opacity(&t, n), 1.0, "{name}: closed again");
+        assert_eq!(t.ui.get(n, "expanded"), Ok(Value::Atom(renderfi::atoms::FALSE)));
+    }
+}
+
 #[test]
 fn the_pointer_moves_the_one_highlight_of_a_select_popup() {
     // as in macOS, Windows and browsers: one row is lit; the chosen row

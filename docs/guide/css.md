@@ -68,7 +68,7 @@ Values set on the node itself (inline style, attributes, code) beat all sheet ru
 | `:default` | `dialog-button:default` | `default` is set: the button of a dialog that Enter picks, a `checkbox` or `toggle` the markup marks as checked at first (`checked default`) |
 | `:modal` | `dialog:modal` | `modal` is set (an open modal dialog or drawer) |
 | `:popover-open` | `.menu:popover-open` | a node in the top layer that is not modal: the popups, menus and tooltips of the widgets, a dialog that is not modal. A `backdrop` is not |
-| `:open` | `details:open > summary` | a node that opens and is open: `open` is set (a `details` or `dialog` of the HTML preset, a drawer, dialog or accordion section of rf-widgets), or `expanded` is true (a tree item, a combo box). The `select` of rf-widgets marks its open popup with the class `.open` instead |
+| `:open` | `details:open > summary` | a node that opens and is open: `open` is set (a `details` or `dialog` of the HTML preset, a drawer, dialog or accordion section of rf-widgets), or `expanded` is true (a tree item). A widget of rf-widgets with a popup (a `select`, `combo-box`, `date-picker`, `color-picker`, `menu`, the more button of a toolbar) is `:open` while its popup shows, as a `<select>` in a browser; it also has the class `.open` and `expanded` |
 | `:state(name)` | `my-toggle:state(on)` | a custom state of the node: a word of its `states` attribute. Set it from code with `ui.set_custom_state(node, "on", true)` (on the web: `ElementInternals.states`), or in markup: `<box states="on busy">`. A change restyles like an attribute |
 | `:fullscreen` | `:fullscreen .bar` | never yet: the window's fullscreen state does not reach the styles |
 | `:first-child`, `:last-child`, `:only-child` | `.row:last-child` | |

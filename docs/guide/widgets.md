@@ -1763,7 +1763,7 @@ The context `CompositeCx` has `ui`, `widgets` and `node()`, and:
 | `open_list(ListSpec { sources, class, role, item_role, current })` | a popup list with one row per source node (`option`, `menu-item`, `menu-separator`); the choice comes to `picked` |
 | `popup()`, `close_popup()` | the widget's open popup |
 
-A popup closes on a press outside or Escape and gives the focus back to the widget. `Widgets::open_popup` and `Widgets::open_list` do the same with an `Anchor` (`Below(rect)` or `Point(x, y)`).
+A popup closes on a press outside or Escape and gives the focus back to the widget. While it shows, the widget has the class `.open` and `expanded` is true, so CSS `:open` matches it (as a `<select>` with its list open in a browser). `Widgets::open_popup` and `Widgets::open_list` do the same with an `Anchor` (`Below(rect)` or `Point(x, y)`).
 
 A UI with no composite widget pays one test per frame for all this. With them, `sync` runs only after something changed, and `frame` once per type, not per node.
 
