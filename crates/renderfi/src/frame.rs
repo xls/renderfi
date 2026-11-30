@@ -2983,6 +2983,13 @@ fn holds_boxes(cs: Option<&ComputedStyle>) -> bool {
     cs.is_some_and(|cs| (cs.items || cs.layout.display == L::Display::Contents) && !cs.contents_box && !cs.inline)
 }
 
+/// Is a piece of a text with style `cs` a box that CSS takes out of the
+/// line (blockifies): one with `position: absolute` or `fixed`, or with
+/// `display: flex` or `grid` (not `inline-flex` or `inline-grid`).
+fn blockified_box(cs: &ComputedStyle) -> bool {
+    cs.layout.display != L::Display::None && (cs.layout.position.out_of_flow() || (cs.items && !cs.inline_box))
+}
+
 /// Is `node` a text node that lays out text: a text node (not one that
 /// holds boxes, see [`holds_boxes`]), or a span with words that is not
 /// in text (a span among boxes is an item of its own, with its text inside).
@@ -3000,7 +3007,10 @@ fn text_leaf_styled(ctx: &Context, node: NodeId, types: TextTypes, layouts: &[Op
     // (a span with only boxes in it, no words, is a box: its boxes are its
     // children, and a positioned one places against it)
     let words = n.children.is_empty() || n.get_set(atoms::TEXT).and_then(Value::as_str).is_some_and(|t| !t.is_empty()) || n.children.iter().any(|&c| is_kind(ctx, c, types.span) || is_kind(ctx, c, types.text));
-    is(types.span) && words && !in_text(ctx, node, types, layouts)
+    // (nor is a span among boxes with `display: flex` or `grid`: its
+    // children are its items, as for a text node)
+    let items = !n.children.is_empty() && own.is_some_and(|cs| cs.items) && n.get_set(atoms::TEXT).and_then(Value::as_str).is_none_or(str::is_empty);
+    is(types.span) && words && !items && !in_text(ctx, node, types, layouts)
 }
 
 /// A piece of text that takes the pointer: one with a handler of its own
@@ -6771,6 +6781,22 @@ impl FrameState {
         if let Some(own) = touched {
             self.touch(ctx, id, own);
         }
+        // a piece of an anonymous text that is a box now, or no longer:
+        // the text may have a box, or none (`anonymous_without_box`). It is
+        // styled before its pieces, so it is styled again in this update.
+        if pass.types.anonymous.is_some()
+            && let Some(p) = ctx.node(id).and_then(|n| n.parent)
+            && is_kind(ctx, p, pass.types.anonymous)
+            && let Some(ps) = self.layout_style(p)
+            && ps.layout.display != L::Display::None
+            && !ps.layout.position.out_of_flow()
+            // (only a box in a text with a box, or a piece that is no box
+            // in one without, can change it: nearly never)
+            && (ps.layout.display == L::Display::Contents) != self.layout_style(id).is_some_and(blockified_box)
+            && (ps.layout.display == L::Display::Contents) != self.anonymous_without_box(ctx, pass.types, p)
+        {
+            self.style_dirty.insert(p);
+        }
         // a transform came or went: the fixed nodes below have another
         // containing block (styled again in this update)
         if !self.declared_fixed.is_empty() && had_transform.is_some_and(|h| h != has_transform) {
@@ -6841,7 +6867,25 @@ impl FrameState {
         let n = ctx.node(id)?;
         let is = |k: Option<TypeId>| k.is_some_and(|k| ctx.registry().is_a(n.ty, k));
         if types.anonymous.is_some() && is(types.anonymous) {
-            // the box around it, through nodes without a box (a `<show>`)
+            return self.anonymous_without_box(ctx, types, id).then_some(L::Display::Contents);
+        }
+        if is(types.span) && n.children.is_empty() && !in_text(ctx, id, types, &self.layouts) && n.get_set(atoms::TEXT_KEY).is_none() {
+            let blank = n.get_set(atoms::TEXT).and_then(Value::as_str).is_some_and(|t| !t.is_empty() && t.trim().is_empty());
+            return blank.then_some(L::Display::None);
+        }
+        None
+    }
+
+    /// Has the anonymous text `id` (HTML preset) no box? In a flex or grid
+    /// container its pieces are items. In a block it has none when all its
+    /// pieces are boxes ([`blockified_box`]: a positioned span, a span with
+    /// `display: flex` or `grid`) or white space: they are boxes of the
+    /// block then, as CSS blockifies them. (Its pieces are styled after it:
+    /// `style_node` styles it again when a piece changes that.)
+    fn anonymous_without_box(&self, ctx: &Context, types: TextTypes, id: NodeId) -> bool {
+        let Some(n) = ctx.node(id) else { return false };
+        // the box around it, through nodes without a box (a `<show>`)
+        let items = || {
             let mut at = n.parent?;
             let mut s = self.layout_style(at)?;
             for _ in 0..64 {
@@ -6851,14 +6895,23 @@ impl FrameState {
                 at = ctx.node(at)?.parent?;
                 s = self.layout_style(at)?;
             }
-            let items = matches!(s.layout.display, L::Display::Flex | L::Display::Grid) && !text_leaf(ctx, at, types, &self.layouts);
-            return items.then_some(L::Display::Contents);
+            Some(matches!(s.layout.display, L::Display::Flex | L::Display::Grid) && !text_leaf(ctx, at, types, &self.layouts))
+        };
+        if items().unwrap_or(false) {
+            return true;
         }
-        if is(types.span) && n.children.is_empty() && !in_text(ctx, id, types, &self.layouts) && n.get_set(atoms::TEXT_KEY).is_none() {
-            let blank = n.get_set(atoms::TEXT).and_then(Value::as_str).is_some_and(|t| !t.is_empty() && t.trim().is_empty());
-            return blank.then_some(L::Display::None);
+        let mut boxes = false;
+        for &c in &n.children {
+            if self.layout_style(c).is_some_and(blockified_box) {
+                boxes = true;
+                continue;
+            }
+            let blank = ctx.node(c).is_some_and(|k| k.children.is_empty() && k.get_set(atoms::TEXT_KEY).is_none() && k.get_set(atoms::TEXT).and_then(Value::as_str).is_some_and(|t| !t.is_empty() && t.trim().is_empty()));
+            if !blank {
+                return false;
+            }
         }
-        None
+        boxes
     }
 
     /// Style the children of `id` again, and the children of those without

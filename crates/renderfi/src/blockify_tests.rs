@@ -180,6 +180,164 @@ fn show_and_repeat_are_transparent_for_blockification() {
     }
 }
 
+/// An empty span with a size in a flex row is an item of that size (the
+/// parts of a progress bar).
+#[test]
+fn an_empty_span_with_a_size_in_a_flex_row_is_an_item() {
+    let ui = load(
+        r#"<link rel="preset" href="html"><body style="margin: 0">
+          <style>.bar { display: flex; gap: 2px } .seg { width: 19px; height: 4px; background: red }</style>
+          <div class="bar" id="bar">
+            <span id="a" style="width: 19px; height: 4px"></span>
+            <span id="b" class="seg"></span>
+            <span id="c" class="seg"></span>
+          </div>
+        </body>"#,
+        300.0,
+        200.0,
+    );
+    assert_eq!(rect(&ui, "a"), (0.0, 0.0, 19.0, 4.0));
+    assert_eq!(rect(&ui, "b"), (21.0, 0.0, 19.0, 4.0));
+    assert_eq!(rect(&ui, "c"), (42.0, 0.0, 19.0, 4.0));
+    assert_eq!(rect(&ui, "bar").3, 4.0);
+}
+
+/// A span with `display: flex` lays its children out as items: the empty
+/// spans of a list in it are items of their size (a port's progress bar:
+/// `<span class="pbar-segs">` with a `<repeat>` of segments in a header row).
+#[test]
+fn empty_spans_of_a_list_in_a_flex_span_are_items() {
+    let mut ui = Ui::with_threads(1);
+    ui.set_list("rows", (0..3).map(|i| Row::new(i.to_string()).with("i", i.to_string())).collect());
+    let root = ui
+        .load_markup(
+            r#"<link rel="preset" href="html"><body style="margin: 0">
+          <style>.segs { display: flex; gap: 2px; width: 100%; flex: 1; min-width: 0 } .seg { flex: 1; min-width: 0; height: 4px; background: red } .fixed { flex: none; width: 19px }</style>
+          <div id="head" style="display: flex; width: 130px; align-items: center"><button style="width: 40px; height: 40px">x</button>
+            <span class="segs" id="segs"><repeat each={rows}><span class="seg"></span></repeat></span>
+            <span class="segs" id="segs2"><repeat each={rows} style="display: contents"><span class="seg fixed"></span></repeat></span>
+          </div>
+        </body>"#,
+        )
+        .unwrap_or_else(|e| panic!("{e:#?}"));
+    ui.set_root(root).unwrap();
+    ui.update(300.0, 200.0);
+    let segs: Vec<(f32, f32, f32, f32)> = ui.select(".seg").unwrap().iter().map(|&n| ui.layout(n).unwrap().rect).map(|r| (r.x, r.y, r.width, r.height)).collect();
+    assert_eq!(segs.len(), 6);
+    let (s1, s2) = (rect(&ui, "segs"), rect(&ui, "segs2"));
+    assert_eq!(s1.3, 4.0, "the first list is one line of segments: {s1:?}");
+    // three segments share the first list's width; 19 px each in the second
+    for (k, s) in segs.iter().enumerate() {
+        assert_eq!(s.3, 4.0, "segment {k}: {s:?}");
+        if k >= 3 {
+            assert_eq!(s.2, 19.0, "segment {k}: {s:?}");
+        }
+    }
+    assert!((segs[0].2 - (s1.2 - 4.0) / 3.0).abs() < 0.01, "{segs:?} in {s1:?}");
+    assert!((segs[1].0 - segs[0].0 - segs[0].2 - 2.0).abs() < 0.01 && segs[4].0 - segs[3].0 == 21.0, "{segs:?}");
+    assert_eq!(s2.3, 4.0, "{s2:?}");
+}
+
+/// The same spans as the browser wrote them (no repeat), in a flex span
+/// in a block and in a flex row: one line of items of their size. (A flex
+/// span in a line with words still flows in the line as text.)
+#[test]
+fn empty_spans_in_a_flex_span_in_a_block_are_items() {
+    let ui = load(
+        r#"<link rel="preset" href="html"><body style="margin: 0">
+          <style>.segs { display: flex; gap: 2px; width: 100% } .seg { width: 19px; height: 4px; background: red }</style>
+          <div id="block" style="width: 130px"><span class="segs" id="s1"><span class="seg" id="a1"></span><span class="seg" id="b1"></span></span></div>
+          <div id="row" style="display: flex; width: 130px"><span class="segs" id="s2"><span class="seg" id="a2"></span> <span class="seg" id="b2"></span></span></div>
+        </body>"#,
+        300.0,
+        200.0,
+    );
+    for k in ["1", "2"] {
+        let (s, a, b) = (rect(&ui, &format!("s{k}")), rect(&ui, &format!("a{k}")), rect(&ui, &format!("b{k}")));
+        assert_eq!((a.2, a.3, b.2, b.3), (19.0, 4.0, 19.0, 4.0), "{k}: {a:?} {b:?}");
+        assert_eq!((b.0 - a.0, b.1 - a.1), (21.0, 0.0), "{k}: one row, gap 2");
+        assert_eq!((s.2, s.3), (130.0, 4.0), "{k}: the flex span is a block of the row's height: {s:?}");
+    }
+}
+
+/// A positioned span in a block (not a flex or grid container) beside
+/// other blocks is out of flow: a box of its own text's size, placed
+/// against its containing block, as CSS blockifies it. Chromium: the
+/// corner label at 16, 12; the badge at the bottom right.
+#[test]
+fn a_positioned_span_in_a_block_is_a_box_out_of_flow() {
+    let ui = load(
+        r#"<link rel="preset" href="html"><body style="margin: 0; font-size: 12px">
+          <style>
+            .head { position: relative; width: 320px; height: 213px }
+            .corner { position: absolute; top: 12px; left: 16px }
+            .pic { position: absolute; inset: 0 }
+            .badge { position: absolute; right: 4px; bottom: 4px; width: 18px; height: 18px; background: red }
+          </style>
+          <div class="head" id="head"><span class="pic" id="pic"></span><span class="corner" id="corner">Season 7</span><span class="badge" id="badge"></span><div id="big" style="height: 40px">Big</div></div>
+        </body>"#,
+        400.0,
+        300.0,
+    );
+    let (x, y, w, h) = rect(&ui, "corner");
+    assert_eq!((x, y), (16.0, 12.0));
+    assert!(w > 20.0 && w < 80.0, "as wide as its text: {w}");
+    assert!(h > 10.0 && h < 20.0, "one line high: {h}");
+    assert_eq!(rect(&ui, "badge"), (298.0, 191.0, 18.0, 18.0));
+    assert_eq!(rect(&ui, "pic"), (0.0, 0.0, 320.0, 213.0), "inset: 0 fills the head");
+    // the blocks do not move for them
+    assert_eq!(rect(&ui, "big").1, 0.0);
+    assert_eq!(rect(&ui, "head").3, 213.0);
+}
+
+/// A span that becomes positioned and back, a positioned span that comes
+/// and goes: an update equals a full build.
+#[test]
+fn positioned_spans_in_a_block_update_like_a_full_build() {
+    const PAGE: &str = r#"<link rel="preset" href="html"><body style="margin: 0">
+      <style>.abs { position: absolute; top: 5px; left: 7px } .fix { position: fixed; right: 0; bottom: 0; width: 10px; height: 10px }</style>
+      <div id="a" style="width: 200px"><span id="s1">one</span><div>block</div><span id="s2" class="abs">two</span></div>
+      <div id="b">some words <span id="s3">and a span</span> in a line</div>
+    </body>"#;
+    let steps: Vec<Step> = vec![
+        Box::new(|ui| drop(ui.toggle_class(ui.find("s1").unwrap(), "abs"))),
+        Box::new(|ui| drop(ui.toggle_class(ui.find("s2").unwrap(), "abs"))),
+        Box::new(|ui| drop(ui.toggle_class(ui.find("s2").unwrap(), "fix"))),
+        Box::new(|ui| drop(ui.toggle_class(ui.find("s3").unwrap(), "abs"))),
+        Box::new(|ui| drop(ui.toggle_class(ui.find("s1").unwrap(), "abs"))),
+        Box::new(|ui| {
+            let s = ui.add(None, "span", "").unwrap();
+            ui.add_class(s, "abs").unwrap();
+            ui.set(s, "text", "new").unwrap();
+            let t = ui.context().node(ui.find("s1").unwrap()).unwrap().parent.unwrap();
+            ui.insert_child(t, 0, s).unwrap();
+        }),
+        Box::new(|ui| ui.destroy(ui.find("s1").unwrap()).unwrap()),
+        Box::new(|ui| drop(ui.toggle_class(ui.find("s3").unwrap(), "abs"))),
+        Box::new(|ui| drop(ui.toggle_class(ui.find("a").unwrap(), "abs"))),
+    ];
+    let mut inc = load(PAGE, 400.0, 300.0);
+    let mut full = load(PAGE, 400.0, 300.0);
+    for (k, step) in steps.iter().enumerate() {
+        step(&mut inc);
+        step(&mut full);
+        inc.update(400.0, 300.0);
+        full.frame.invalidate();
+        full.update(400.0, 300.0);
+        for n in inc.context().tree().iter().map(|n| n.id).collect::<Vec<_>>() {
+            let (a, b) = (inc.layout(n), full.layout(n));
+            assert_eq!(a.is_some(), b.is_some(), "step {k}: {n:?} has a layout");
+            if let (Some(a), Some(b)) = (a, b) {
+                assert_eq!(a.style, b.style, "step {k}: style of {n:?}");
+                assert_eq!(a.rect, b.rect, "step {k}: rect of {n:?} ({})", type_name(&inc, n));
+                assert_eq!(a.is_span, b.is_span, "step {k}: {n:?} is a span");
+            }
+        }
+        assert_eq!(inc.dump_tree(), full.dump_tree(), "step {k}: dump");
+        assert!(inc.display_list().flatten() == full.display_list().flatten(), "step {k}: display lists differ");
+    }
+}
+
 fn rows() -> Vec<Row> {
     vec![Row::new("0").with("name", "a"), Row::new("1").with("name", "b")]
 }
