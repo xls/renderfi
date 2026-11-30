@@ -324,3 +324,23 @@ fn details_content_open_and_the_file_button() {
     assert_ne!(color(&ui, "s"), 0xFF00_00FF);
     assert!(ui.take_warnings().is_empty(), "{:?}", ui.take_warnings());
 }
+
+/// As in browsers: a field does not take `text-align` from a centered
+/// column (the user-agent sheet gives input, textarea and select
+/// `text-align: start`), and the app's CSS can still set it.
+#[test]
+fn fields_start_their_text_in_a_centered_column() {
+    let (ui, _) = load(r#"<link rel="preset" href="html">
+<body style="text-align: center">
+  <style>.mid { text-align: center }</style>
+  <div style="display: flex"><input id="a" value="player_4821"></div>
+  <input id="b" placeholder="Code"><textarea id="t">x</textarea>
+  <input id="c" class="mid" value="x"><p id="p">text</p>
+</body>"#);
+    let align = |id: &str| ui.layout(ui.find(id).unwrap()).unwrap().style.text.align;
+    assert_eq!(align("a"), rf_core::style::TextAlign::Start);
+    assert_eq!(align("b"), rf_core::style::TextAlign::Start);
+    assert_eq!(align("t"), rf_core::style::TextAlign::Start);
+    assert_eq!(align("c"), rf_core::style::TextAlign::Center, "the app's CSS wins");
+    assert_eq!(align("p"), rf_core::style::TextAlign::Center, "other text still inherits");
+}

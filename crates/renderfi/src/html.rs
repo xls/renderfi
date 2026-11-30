@@ -73,6 +73,7 @@ const STYLES: &str = "
   sup { font-size: 0.83em; vertical-align: super }
   mark { color: black; background-color: yellow }
   button { display: inline-flex; align-items: center; justify-content: center; padding: 1px 6px; border-width: 1px; border-color: #767676; border-radius: 3px; background-color: #efefef; color: black; text-align: center; cursor: default; user-select: none }
+  input, textarea, select { text-align: start }
   table { display: grid; grid-auto-columns: minmax(0, 1fr) }
   thead, tbody, tfoot, tr { display: contents-box }
   td, th { padding: 1px }
