@@ -681,7 +681,11 @@ fn composite(under: &Val, v: Val, how: Composition) -> Val {
             Val::D(Dimension::from_linear(p0 + p1, v0 + v1))
         }
         (Val::E(x), Val::E(y)) => Val::E([x[0] + y[0], x[1] + y[1], x[2] + y[2], x[3] + y[3]]),
-        (Val::Corner(x), Val::Corner(y)) => Val::Corner([x[0] + y[0], x[1] + y[1]]),
+        (Val::Pair(x), Val::Pair(y)) => Val::Pair([x[0] + y[0], x[1] + y[1]]),
+        (Val::Radius(x), Val::Radius(y)) => {
+            let add = |a: rf_core::effects::Len, b: rf_core::effects::Len| rf_core::effects::Len { px: a.px + b.px, percent: a.percent + b.percent };
+            Val::Radius([add(x[0], y[0]), add(x[1], y[1])])
+        }
         (Val::O(Some(x)), Val::O(Some(y))) => Val::O(Some([0, 1, 2, 3, 4].map(|i| x[i] + y[i]))),
         (Val::T(x), Val::T(y)) => {
             let n = |l: &TransformList| l.0.iter().take_while(|f| **f != TransformFn::None).count();
