@@ -28,6 +28,17 @@ impl ColorMatrix {
         0.0, 0.0, 0.0, 1.0, 0.0,
     ]);
 
+    /// The alpha becomes the luminance of the straight colour; the colour
+    /// becomes black. For a luminance mask: draw the mask's picture in a
+    /// layer with this filter and the same picture as the layer's mask, so
+    /// the picture's own alpha multiplies the luminance.
+    pub const LUMINANCE_TO_ALPHA: ColorMatrix = ColorMatrix([
+        0.0, 0.0, 0.0, 0.0, 0.0, //
+        0.0, 0.0, 0.0, 0.0, 0.0, //
+        0.0, 0.0, 0.0, 0.0, 0.0, //
+        0.2126, 0.7152, 0.0722, 0.0, 0.0,
+    ]);
+
     /// The three colour rows from a 3 x 3 matrix. Alpha stays.
     fn rgb(m: [f32; 9]) -> ColorMatrix {
         let mut out = ColorMatrix::IDENTITY;

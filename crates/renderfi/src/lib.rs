@@ -2058,6 +2058,8 @@ mod first_line_tests;
 mod skip_ink_tests;
 #[cfg(test)]
 mod svg_paint_tests;
+#[cfg(test)]
+mod svg_mask_tests;
 mod svg_shapes;
 mod tree_values;
 #[cfg(test)]

@@ -177,14 +177,6 @@ pub(crate) fn mask_key(e: &NodeEffects, shape: Option<ClipShape>, (boxes, radii)
     Some(MaskKey { masks: e.masks.clone(), border: e.mask_border.clone().map(|b| (b, border)), shape, boxes, radii, area, pixels, scale })
 }
 
-/// `mask-mode: luminance`: the alpha becomes the luminance of the straight
-/// colour (the layer's own alpha multiplies it after, as a mask).
-fn luminance_to_alpha() -> ColorMatrix {
-    let mut m = ColorMatrix([0.0; 20]);
-    m.0[15..18].copy_from_slice(&[0.2126, 0.7152, 0.0722]);
-    m
-}
-
 /// The renderer's operator for a `mask-composite`.
 fn composite_mode(c: Composite) -> BlendMode {
     match c {
@@ -230,7 +222,7 @@ pub(crate) fn mask_list(key: &MaskKey, images: &HashMap<String, Arc<Image>>) -> 
         if m.mode == MaskMode::Luminance {
             // the luminance, times the layer's own alpha
             let one = Arc::new(one);
-            dl.push_layer(Layer { blend, filter: Some(rf_render::effect::filter([FilterOp::Color(luminance_to_alpha())])), mask: Some(one.clone()), ..Layer::new(key.area) });
+            dl.push_layer(Layer { blend, filter: Some(rf_render::effect::filter([FilterOp::Color(ColorMatrix::LUMINANCE_TO_ALPHA)])), mask: Some(one.clone()), ..Layer::new(key.area) });
             dl.list(one, (0.0, 0.0));
             dl.pop_layer();
         } else if blend != BlendMode::Normal {
@@ -250,7 +242,7 @@ pub(crate) fn mask_list(key: &MaskKey, images: &HashMap<String, Arc<Image>>) -> 
         let area = Rect::new(area[0].min(key.area.x), area[1].min(key.area.y), (area[2] - area[0]).max(key.area.width), (area[3] - area[1]).max(key.area.height));
         if bi.luminance {
             let one = Arc::new(one);
-            dl.push_layer(Layer { blend, filter: Some(rf_render::effect::filter([FilterOp::Color(luminance_to_alpha())])), mask: Some(one.clone()), ..Layer::new(area) });
+            dl.push_layer(Layer { blend, filter: Some(rf_render::effect::filter([FilterOp::Color(ColorMatrix::LUMINANCE_TO_ALPHA)])), mask: Some(one.clone()), ..Layer::new(area) });
             dl.list(one, (0.0, 0.0));
             dl.pop_layer();
         } else if blend != BlendMode::Normal {
