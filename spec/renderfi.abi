@@ -131,6 +131,8 @@ enum RfStructureType
   RF_STRUCTURE_TYPE_SAVED_STATE_INFO 93
   RF_STRUCTURE_TYPE_MATH_EDIT_INFO 94
   RF_STRUCTURE_TYPE_MATH_EDIT_STATE 95
+  RF_STRUCTURE_TYPE_TERMINAL_INFO 96
+  RF_STRUCTURE_TYPE_TERMINAL_FIND_INFO 97
 enum RfInputType
   RF_INPUT_POINTER_MOVE 0
   RF_INPUT_POINTER_DOWN 1
@@ -1283,6 +1285,37 @@ struct RfNodeGraphPointInfo size=32 align=8
 fn rfNodeGraphSetView(RfContext, RfNode, const RfNodeGraphViewInfo*) -> RfResult
 fn rfNodeGraphGetView(RfContext, RfNode, RfNodeGraphView*) -> RfResult
 fn rfNodeGraphConvertPoint(RfContext, RfNode, const RfNodeGraphPointInfo*, float*, float*) -> RfResult
+enum RfTerminalMode
+  RF_TERMINAL_MODE_APP 0
+  RF_TERMINAL_MODE_PROCESS 1
+struct RfTerminalInfo size=56 align=8
+  sType offset=0 size=4
+  pNext offset=8 size=8
+  mode offset=16 size=4
+  columns offset=20 size=4
+  rows offset=24 size=4
+  widthPx offset=28 size=4
+  heightPx offset=32 size=4
+  running offset=36 size=4
+  exited offset=40 size=4
+  exitCode offset=44 size=4
+  processId offset=48 size=4
+flags RfTerminalFindFlags
+  RF_TERMINAL_FIND_BACKWARD_BIT 1
+  RF_TERMINAL_FIND_CASE_SENSITIVE_BIT 2
+struct RfTerminalFindInfo size=40 align=8
+  sType offset=0 size=4
+  pNext offset=8 size=8
+  pText offset=16 size=8
+  pTextLength offset=24 size=8
+  flags offset=32 size=4
+fn rfEnableTerminal(RfContext) -> RfResult
+fn rfTerminalWrite(RfContext, RfNode, const uint8_t*, size_t) -> RfResult
+fn rfTerminalSendInput(RfContext, RfNode, const uint8_t*, size_t) -> RfResult
+fn rfTerminalAnswerClipboard(RfContext, RfNode, const char*, size_t, RfBool32) -> RfResult
+fn rfTerminalGetInfo(RfContext, RfNode, RfTerminalInfo*) -> RfResult
+fn rfTerminalGetText(RfContext, RfNode, const char**, size_t*) -> RfResult
+fn rfTerminalFind(RfContext, RfNode, const RfTerminalFindInfo*) -> RfResult
 fn rfSetSkinScheme(RfContext, RfSkinScheme) -> RfResult
 fn rfDataGridSetColumnTemplate(RfContext, RfNode, uint32_t, const char*, size_t, const char*, size_t) -> RfResult
 enum RfTreeEventType

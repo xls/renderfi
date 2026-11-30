@@ -77,6 +77,8 @@ template <> inline RfFileDialogInfo init<RfFileDialogInfo>() { RfFileDialogInfo 
 template <> inline RfNodeGraphViewInfo init<RfNodeGraphViewInfo>() { RfNodeGraphViewInfo v{}; v.sType = RF_STRUCTURE_TYPE_NODE_GRAPH_VIEW_INFO; return v; }
 template <> inline RfNodeGraphView init<RfNodeGraphView>() { RfNodeGraphView v{}; v.sType = RF_STRUCTURE_TYPE_NODE_GRAPH_VIEW; return v; }
 template <> inline RfNodeGraphPointInfo init<RfNodeGraphPointInfo>() { RfNodeGraphPointInfo v{}; v.sType = RF_STRUCTURE_TYPE_NODE_GRAPH_POINT_INFO; return v; }
+template <> inline RfTerminalInfo init<RfTerminalInfo>() { RfTerminalInfo v{}; v.sType = RF_STRUCTURE_TYPE_TERMINAL_INFO; return v; }
+template <> inline RfTerminalFindInfo init<RfTerminalFindInfo>() { RfTerminalFindInfo v{}; v.sType = RF_STRUCTURE_TYPE_TERMINAL_FIND_INFO; return v; }
 template <> inline RfPropertyEvent init<RfPropertyEvent>() { RfPropertyEvent v{}; v.sType = RF_STRUCTURE_TYPE_PROPERTY_EVENT; return v; }
 template <> inline RfToolsInfo init<RfToolsInfo>() { RfToolsInfo v{}; v.sType = RF_STRUCTURE_TYPE_TOOLS_INFO; return v; }
 template <> inline RfCodeDiagnostic init<RfCodeDiagnostic>() { RfCodeDiagnostic v{}; v.sType = RF_STRUCTURE_TYPE_CODE_DIAGNOSTIC; return v; }
@@ -1775,6 +1777,65 @@ struct NodeGraphPointInfo {
         return v;
     }
     operator RfNodeGraphPointInfo() const { return c(); }
+};
+
+/// The state of a terminal node, from rfTerminalGetInfo.
+/// The C++ form of RfTerminalInfo: `c()` gives the C struct.
+struct TerminalInfo {
+    RfStructureType sType = RF_STRUCTURE_TYPE_TERMINAL_INFO;
+    const void* pNext = nullptr;
+    RfTerminalMode mode{};
+    /// The size in cells: what the program is told (SSH: window-change).
+    uint32_t columns{};
+    uint32_t rows{};
+    /// The size of the cells in device pixels.
+    uint32_t widthPx{};
+    uint32_t heightPx{};
+    /// The program runs (process mode).
+    RfBool32 running{};
+    /// The program ended; exitCode holds its status.
+    RfBool32 exited{};
+    /// The exit status as the OS gives it (on Unix the wait status: the code is exitCode >> 8).
+    int32_t exitCode{};
+    /// The program's process id while it runs, else 0.
+    int32_t processId{};
+    /// The C struct (the strings are not copied: keep them alive while it is used).
+    RfTerminalInfo c() const {
+        RfTerminalInfo v{};
+        v.sType = sType;
+        v.pNext = pNext;
+        v.mode = mode;
+        v.columns = columns;
+        v.rows = rows;
+        v.widthPx = widthPx;
+        v.heightPx = heightPx;
+        v.running = running;
+        v.exited = exited;
+        v.exitCode = exitCode;
+        v.processId = processId;
+        return v;
+    }
+    operator RfTerminalInfo() const { return c(); }
+};
+
+/// What rfTerminalFind looks for.
+/// The C++ form of RfTerminalFindInfo: `c()` gives the C struct.
+struct TerminalFindInfo {
+    RfStructureType sType = RF_STRUCTURE_TYPE_TERMINAL_FIND_INFO;
+    const void* pNext = nullptr;
+    /// The text to find (UTF-8). A match does not go across lines.
+    std::string_view pText{};
+    RfTerminalFindFlags flags{};
+    /// The C struct (the strings are not copied: keep them alive while it is used).
+    RfTerminalFindInfo c() const {
+        RfTerminalFindInfo v{};
+        v.sType = sType;
+        v.pNext = pNext;
+        v.pText = pText.data(); v.pTextLength = pText.size();
+        v.flags = flags;
+        return v;
+    }
+    operator RfTerminalFindInfo() const { return c(); }
 };
 
 /// What a property-grid tells the app (rfPropertyGridNextEvent). The grid never changes app objects: the app applies a change and records its undo step. Strings are valid until the next rfPropertyGridNextEvent.
@@ -3848,6 +3909,7 @@ class NodeCodeEditor;
 class NodeMath;
 class NodePropertyGrid;
 class NodeNodeGraph;
+class NodeTerminal;
 class NodeControls;
 
 /// One node (like `Element`): its properties, style, layout, children and text. Comes from the context's reads (`ui.getNodeById`, `ui.querySelector`).
@@ -3943,6 +4005,8 @@ public:
     NodePropertyGrid propertyGrid() const;
     /// The view of a node-graph node.
     NodeNodeGraph nodeGraph() const;
+    /// A terminal node: the bytes of the app's transport, its size, its screen.
+    NodeTerminal terminal() const;
     /// Context menus, toasts and drawers.
     NodeControls controls() const;
 
@@ -4160,6 +4224,32 @@ private:
     RfNode h_ = 0;
 };
 
+/// A terminal node: the bytes of the app's transport, its size, its screen.
+/// A view of a node (`node.terminal`): it holds the context and the node handle.
+class NodeTerminal {
+public:
+    NodeTerminal(RfContext context, RfNode node) : ctx_(context), h_(node) {}
+    Node node() const { return Node(ctx_, h_); }
+
+    /// Give a terminal bytes its transport received: the output of the program on the other side. They are parsed at the next update, at most about 12 ms of them per frame, so a flood of output still shows frames. RF_ERROR_INVALID_HANDLE when the node is not a terminal. The same as rf_terminal::write in Rust.
+    RfResult write(const uint8_t* pData, size_t dataLength) const { return check(ctx_, rfTerminalWrite(ctx_, h_, pData, dataLength), "rfTerminalWrite"); }
+    /// Send bytes to the program as if the user typed them: to the pty in process mode, as a term.input action in app mode (a Run button, a macro). RF_ERROR_INVALID_HANDLE when the node is not a terminal.
+    RfResult sendInput(const uint8_t* pData, size_t dataLength) const { return check(ctx_, rfTerminalSendInput(ctx_, h_, pData, dataLength), "rfTerminalSendInput"); }
+    /// Answer a term.clipboard-read action (a program asked for the clipboard with OSC 52; only with the property clipboard-read): allow 1 gives the program pText, allow 0 refuses (the program gets an empty answer). Until the answer the program waits. RF_ERROR_INVALID_HANDLE when the node is not a terminal.
+    RfResult answerClipboard(std::string_view pText, RfBool32 allow) const { return check(ctx_, rfTerminalAnswerClipboard(ctx_, h_, pText.data(), pText.size(), allow), "rfTerminalAnswerClipboard"); }
+    /// The state of a terminal: its mode, its size in cells and pixels, its program. RF_ERROR_INVALID_HANDLE when the node is not a terminal.
+    RfTerminalInfo getInfo() const { RfTerminalInfo pInfo{}; pInfo.sType = RF_STRUCTURE_TYPE_TERMINAL_INFO; check(ctx_, rfTerminalGetInfo(ctx_, h_, &pInfo), "rfTerminalGetInfo"); return pInfo; }
+    /// The rows in view as text, one line per row, trailing spaces cut: what tests and screen readers read. Valid until the next call of this function. RF_EMPTY before the terminal's first update (it has no screen yet); RF_ERROR_INVALID_HANDLE when the node is not a terminal. [The result is valid until the next call of this function.]
+    std::string_view getText() const { const char* pText = nullptr; size_t pTextLength = 0; check(ctx_, rfTerminalGetText(ctx_, h_, &pText, &pTextLength), "rfTerminalGetText"); return std::string_view(pText, pTextLength); }
+    /// Find text in the history and the screen, select it and scroll the view to it. The search starts after the selection (before it, backward), else at the bottom, and goes round once. RF_EMPTY when the text is not found or the terminal has no screen yet; RF_ERROR_INVALID_HANDLE when the node is not a terminal.
+    RfResult find(const RfTerminalFindInfo* pInfo) const { return check(ctx_, rfTerminalFind(ctx_, h_, pInfo), "rfTerminalFind"); }
+    RfResult find(const rf::TerminalFindInfo& pInfo) const { RfTerminalFindInfo pInfo_ = pInfo.c(); return find(&pInfo_); }
+
+private:
+    RfContext ctx_ = nullptr;
+    RfNode h_ = 0;
+};
+
 /// Context menus, toasts and drawers.
 /// A view of a node (`node.controls`): it holds the context and the node handle.
 class NodeControls {
@@ -4187,6 +4277,7 @@ inline NodeCodeEditor Node::codeEditor() const { return NodeCodeEditor(ctx_, h_)
 inline NodeMath Node::math() const { return NodeMath(ctx_, h_); }
 inline NodePropertyGrid Node::propertyGrid() const { return NodePropertyGrid(ctx_, h_); }
 inline NodeNodeGraph Node::nodeGraph() const { return NodeNodeGraph(ctx_, h_); }
+inline NodeTerminal Node::terminal() const { return NodeTerminal(ctx_, h_); }
 inline NodeControls Node::controls() const { return NodeControls(ctx_, h_); }
 
 /// Developer tools: the inspector, checks, dumps, the debug overlay, the mode, diagnostics, the language server.
@@ -4370,6 +4461,8 @@ public:
     RfPropertyInfo getPropertyInfo(RfTypeId type, uint32_t index) const { RfPropertyInfo pInfo{}; pInfo.sType = RF_STRUCTURE_TYPE_PROPERTY_INFO; check(ctx_, rfGetPropertyInfo(ctx_, type, index, &pInfo), "rfGetPropertyInfo"); return pInfo; }
     /// Event `index` (0..eventCount of RfTypeInfo) of a type, base type events first. [The result is valid as long as the context.]
     RfEventInfo getEventInfo(RfTypeId type, uint32_t index) const { RfEventInfo pInfo{}; pInfo.sType = RF_STRUCTURE_TYPE_EVENT_INFO; check(ctx_, rfGetEventInfo(ctx_, type, index, &pInfo), "rfGetEventInfo"); return pInfo; }
+    /// Register the terminal node type of rf-terminal: <terminal command="bash" args="-l"/> runs a program on a pseudo terminal (Linux and macOS: a pty; Windows: ConPTY; the web has none: there it sends term.error), <terminal/> without command takes the bytes of the app's transport (rfTerminalWrite) and sends what the user types as term.input actions. Its look is CSS: font-family, font-size, padding and the --term-* colors. A second call does nothing.
+    RfResult enableTerminal() const { return check(ctx_, rfEnableTerminal(ctx_), "rfEnableTerminal"); }
     /// Register the code-editor node type (syntax colors, many carets, folding, find, a minimap). Its properties: text, language, line-numbers, minimap, read-only, tab-size, use-tabs, multi-cursor-modifier, completion-triggers and the actions on-change, on-cursor, on-save, on-clipboard, on-find, on-request, on-gutter. The same as rf_widgets::code::register in Rust. The popups (the completion list, signature help, hover) and the find bar need the widgets too: call rfEnableWidgets.
     RfResult registerCodeEditor() const { return check(ctx_, rfCodeEditorRegister(ctx_), "rfCodeEditorRegister"); }
     /// Register the math node type of rf-math with its bundled font (Latin Modern Math): <math tex="..."/>, or MathML as the content of the element. Set the bool property editable (<math editable="true">) and the formula is an equation editor: a caret that moves into numerators, scripts, roots, matrix cells and out, Shift+arrows that select whole parts, typing with templates, undo and the clipboard. Each edit writes the formula back to its text property as MathML (to tex when that is set), so a two-way binding {bind path} follows, and sends the actions of on-beforeinput, on-input and on-selectionchange. A second call does nothing.

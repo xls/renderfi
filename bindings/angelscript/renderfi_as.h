@@ -134,6 +134,8 @@ int setArg(asIScriptContext* context, asUINT arg, const RfFileDialogInfo& value,
 int setArg(asIScriptContext* context, asUINT arg, const RfNodeGraphViewInfo& value, Holder& holder);
 int setArg(asIScriptContext* context, asUINT arg, const RfNodeGraphView& value, Holder& holder);
 int setArg(asIScriptContext* context, asUINT arg, const RfNodeGraphPointInfo& value, Holder& holder);
+int setArg(asIScriptContext* context, asUINT arg, const RfTerminalInfo& value, Holder& holder);
+int setArg(asIScriptContext* context, asUINT arg, const RfTerminalFindInfo& value, Holder& holder);
 int setArg(asIScriptContext* context, asUINT arg, const RfTreeEvent& value, Holder& holder);
 int setArg(asIScriptContext* context, asUINT arg, const RfPropertyEvent& value, Holder& holder);
 int setArg(asIScriptContext* context, asUINT arg, const RfToolsInfo& value, Holder& holder);

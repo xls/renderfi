@@ -35,6 +35,7 @@ try {
     Invoke-Tool $python @("examples/python/async_fetch.py")
     Invoke-Tool $python @("examples/python/intl.py")
     Invoke-Tool $python @("examples/python/hello.py")
+    Invoke-Tool $python @("examples/python/terminal.py")
 } finally {
     Pop-Location
 }

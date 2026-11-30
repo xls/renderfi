@@ -37,6 +37,7 @@ members = [
     "crates/rf-d3d12",
     "crates/rf-webgpu",
     "crates/rf-term",
+    "crates/rf-terminal",
     "crates/rf-dbus",
     "crates/rf-access",
     "crates/rf-services",
@@ -73,13 +74,14 @@ members = [
     "examples/thumbnails",
     "examples/mixer",
     "examples/net_demo",
+    "examples/terminal",
     "examples/store_sync",
     "examples/plugins/meter",
     "bench/renderfi",
 ]
-# The competitor benchmarks are separate Cargo projects with crates.io
-# dependencies: never part of this workspace.
-exclude = ["bench/egui", "bench/slint"]
+# The competitor benchmarks and the SSH client sample are separate Cargo
+# projects with crates.io dependencies: never part of this workspace.
+exclude = ["bench/egui", "bench/slint", "examples/ssh-client"]
 
 [workspace.package]
 version = "0.1.0"

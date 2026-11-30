@@ -3,12 +3,17 @@
 //!   cargo run --release -p vterm
 //!   cargo run --release -p vterm -- --install-terminfo
 //!
+//! The window holds one `terminal` element of rf-terminal with
+//! `command="$SHELL"`: the widget runs the shell on a pty, draws it and
+//! takes the input. This file is the app around it: the window, the
+//! clipboard, the user's settings and what the terminal asks of the app
+//! (its title, links, the end of the shell).
+//!
 //! - Ctrl+Shift+C copies the selection, Ctrl+Shift+V pastes (on macOS
 //!   also Cmd+C and Cmd+V).
 //! - Ctrl+Shift+P shows and hides the profiler, over the terminal or in
-//!   its own window (its Detach and Attach buttons move it; `RF_PROFILE=1`
-//!   records from the start, `RF_PROFILE=window` opens it in its own
-//!   window).
+//!   its own window (`RF_PROFILE=1` records from the start,
+//!   `RF_PROFILE=window` opens it in its own window).
 //! - Drag with the left button to select; double click selects a word,
 //!   triple click a line, Alt+drag a rectangle, Shift+click extends. Hold
 //!   Shift when the program uses the mouse. The selection is also the
@@ -19,359 +24,217 @@
 //!   text to type it.
 //! - `--install-terminfo` installs the `rf-term` terminfo entry into
 //!   `~/.terminfo`; the shell then gets `TERM=rf-term`.
-//! - Settings: `VTERM_WORD_CHARS`, `VTERM_OPEN_LINKS=0`,
+//! - Settings: `VTERM_FONT` (a family; default: the desktop's monospace
+//!   font), `VTERM_FONT_SIZE` (points), `VTERM_TEXT_CONTRAST` (0..1),
+//!   `VTERM_THEME`, `VTERM_WORD_CHARS`, `VTERM_OPEN_LINKS=0`,
 //!   `VTERM_CLIPBOARD_READ=1` (programs may read the clipboard with OSC
 //!   52; off by default), `VTERM_CLIPBOARD_WRITE=0`.
 //! - `RF_RENDERER=cpu` uses the CPU renderer; `RF_AUTOCLOSE_MS=n` closes
-//!   the window after n ms; `RF_VERBOSE=1` prints frame times.
-//!
-//! The pty is read on one thread and written on another; output comes to
-//! this (the UI) thread through a channel, and the reader wakes the event
-//! loop with `rf_platform::Waker`. Writes never block the UI, so a big
-//! paste does not freeze the window while the program reads it.
+//!   the window after n ms.
 
-use renderfi::Ui;
-use rf_app::Renderer;
+use renderfi::{NodeId, Ui, Value};
+use rf_app::{AppWindow, Flow};
 use rf_platform as pf;
-use rf_term::keys::{Key, KeyAction, Mods, MouseButton};
-use rf_term::pty::{Command, Pty};
-use std::io::Read;
-use std::sync::mpsc;
+use rf_term::keys::{Key, KeyAction, Mods};
+use rf_terminal::actions;
 use std::time::{Duration, Instant};
-use vterm::{KeyResult, Request, Vterm};
 
-/// What the reader thread sends.
-enum Msg {
-    Output(Vec<u8>),
-    Exited,
+struct App {
+    win: Option<AppWindow<Ui>>,
+    term: NodeId,
+    access: Option<rf_access::Bridge>,
+    /// OSC 52 reads that wait for the clipboard.
+    osc52_waiting: u32,
+    auto_close: Option<Duration>,
+    started: Instant,
 }
 
-const BLINK: Duration = Duration::from_millis(530);
-/// Most time spent parsing output before a frame is shown: a flood of
-/// output (`cat bigfile`) still shows frames and takes input.
-const FEED_BUDGET: Duration = Duration::from_millis(12);
+/// The `terminal` node with the user's settings, as the UI's root.
+fn terminal(ui: &mut Ui) -> NodeId {
+    let s = vterm::settings_from_env();
+    let term = ui.add(None, rf_terminal::TYPE, "flex-grow: 1").expect("terminal");
+    let version = env!("CARGO_PKG_VERSION");
+    let set = |ui: &mut Ui, name: &str, v: Value| ui.set(term, name, v).expect(name);
+    set(ui, "command", "$SHELL".into());
+    set(ui, "env", format!("TERM_PROGRAM=vterm TERM_PROGRAM_VERSION={version}").into());
+    set(ui, "word-chars", s.word_chars.into());
+    set(ui, "open-links", s.open_links.into());
+    set(ui, "clipboard-read", s.clipboard.read.into());
+    set(ui, "clipboard-write", s.clipboard.write.into());
+    ui.set_root(term).expect("root");
+    ui.focus(Some(term));
+    term
+}
+
+/// The look: the user's font and size, and the colors of their own
+/// terminal (ghostty's config) when there are some.
+fn look(ui: &mut Ui) {
+    // the desktop's monospace font (fc-match), or VTERM_FONT, as the UI's mono fonts
+    let family = std::env::var("VTERM_FONT").ok().filter(|f| !f.trim().is_empty()).unwrap_or_else(|| "monospace".into());
+    rf_terminal::fonts::use_family(ui, &family);
+    // plain glyph coverage by default, as other terminals draw text
+    ui.set_text_contrast(rf_util::env::number::<f32>("VTERM_TEXT_CONTRAST").unwrap_or(0.0));
+    let mut css = String::new();
+    if let Some(pt) = rf_util::env::number::<f32>("VTERM_FONT_SIZE").filter(|p| *p > 0.0) {
+        css += &format!("terminal {{ --term-font-size: {pt}; }}\n");
+    } else {
+        css += "terminal { --term-font-size: 9; }\n";
+    }
+    if let Some(theme) = vterm::termtheme::import_css() {
+        css += &theme;
+    }
+    if ui.set_stylesheet("vterm-user", &css).is_err() {
+        eprintln!("vterm: the user's theme does not parse");
+    }
+}
+
+impl App {
+    /// What the terminal asks of the app.
+    fn actions(&mut self, actions: Vec<renderfi::Action>) -> Flow {
+        let Some(win) = &mut self.win else { return Flow::Exit };
+        for a in actions.iter().filter(|a| a.node == self.term && a.event == "emit") {
+            let text = a.payload.as_str().unwrap_or_default();
+            match &*a.name {
+                actions::TITLE => {
+                    let title = if text.is_empty() { "vterm" } else { text };
+                    win.window.set_title(title);
+                    win.title = title.to_string();
+                    if let Some(access) = &mut self.access {
+                        access.set_window(title, win.focused);
+                    }
+                }
+                actions::LINK => {
+                    if let Err(e) = rf_terminal::links::open(text) {
+                        eprintln!("cannot open {text}: {e}");
+                    }
+                }
+                actions::CLIPBOARD_WRITE => win.window.set_clipboard(text),
+                actions::PRIMARY_WRITE => win.window.set_clipboard_data(pf::Selection::Primary, pf::MimeData::from_text(text)),
+                actions::CLIPBOARD_READ => {
+                    // clipboard-read is on (VTERM_CLIPBOARD_READ=1): the user agreed
+                    self.osc52_waiting += 1;
+                    win.window.request_clipboard_data(pf::Selection::Clipboard, &[pf::mime::TEXT]);
+                }
+                actions::ERROR => {
+                    eprintln!("vterm: {text}");
+                    return Flow::Exit;
+                }
+                actions::EXIT => return Flow::Exit,
+                _ => {}
+            }
+        }
+        Flow::Continue
+    }
+}
+
+impl rf_app::App for App {
+    fn init(&mut self, platform: &mut pf::Platform) -> Result<(), pf::Error> {
+        let mut ui = Ui::new();
+        // the terminal's stylesheet is in the binary; RF_ASSETS_DIR=crates/rf-terminal/src edits it live
+        rf_app::use_assets(&mut ui, platform, renderfi::BundleAssets::new(rf_terminal::view::ASSETS));
+        // emoji in colour and other scripts come from the fonts of the system (read when first needed)
+        ui.enable_system_fonts();
+        rf_terminal::install(&mut ui).expect("the terminal type");
+        look(&mut ui);
+        self.term = terminal(&mut ui);
+        // the developer tools: Ctrl+Shift+P shows the profiler, Ctrl+Shift+I
+        // the inspector, and `rf-inspect` can look into the terminal (a
+        // release build only when started with --inspect)
+        let inspect = std::env::args().any(|a| a == "--inspect");
+        let protocol = if inspect { rf_app::tools::Protocol::LocalOnlyInRelease } else { rf_app::tools::Protocol::LocalOnly };
+        rf_app::tools::install_with(&mut ui, rf_app::tools::Tools { protocol, ..Default::default() });
+        rf_app::tools::set_app_name(&mut ui, "vterm");
+        let desc = pf::WindowDesc { title: "vterm".into(), width: 900, height: 560, app_id: "renderfi.vterm".into(), ..Default::default() };
+        let mut win = AppWindow::open(platform, &desc, ui, None)?;
+        // typed text goes to the shell, so input methods (CJK) are always on
+        win.window.set_ime_allowed(true);
+        println!("window system: {:?}, renderer: {}", platform.backend(), win.renderer.name());
+        // screen readers (Orca): off until one runs; they read the rows as text
+        self.access = Some(rf_app::accessibility(platform, &desc.title));
+        self.win = Some(win);
+        Ok(())
+    }
+
+    fn event(&mut self, _platform: &mut pf::Platform, event: pf::Event) -> Flow {
+        let Some(win) = &mut self.win else { return Flow::Exit };
+        match &event {
+            pf::Event::CloseRequested { .. } => return Flow::Exit,
+            // the window's focus is the terminal's: a hollow cursor, focus reports
+            pf::Event::Focused { focused, .. } => {
+                win.ui.focus(focused.then_some(self.term));
+                if let Some(access) = &mut self.access {
+                    access.set_window(&win.title, *focused);
+                }
+            }
+            // an OSC 52 read: the clipboard's answer goes to the program
+            pf::Event::ClipboardData { selection: pf::Selection::Clipboard, data, .. } if self.osc52_waiting > 0 => {
+                self.osc52_waiting -= 1;
+                let text = data.as_ref().and_then(|d| d.text());
+                rf_terminal::clipboard_reply(&mut win.ui, self.term, text.as_deref());
+                return Flow::Continue;
+            }
+            // keys with all the kitty protocol reports (modifier keys,
+            // repeats, releases) go to the terminal; Command (macOS) keys
+            // are the UI's edit keys (copy, paste)
+            pf::Event::Key { key, pressed, repeat, mods, .. } if !mods.logo && win.ui.focused() == Some(self.term) => {
+                if win.clock.event(win.id(), &event) {
+                    return Flow::Continue; // a key of the developer tools
+                }
+                if let Some(k) = map_key(key) {
+                    let action = match (pressed, repeat) {
+                        (false, _) => KeyAction::Release,
+                        (true, true) => KeyAction::Repeat,
+                        (true, false) => KeyAction::Press,
+                    };
+                    let m = Mods { shift: mods.shift, ctrl: mods.ctrl, alt: mods.alt, logo: mods.logo };
+                    rf_terminal::key(&mut win.ui, self.term, k, m, action);
+                    win.clipboard.serve(&mut win.window, &mut win.ui);
+                }
+                return Flow::Continue;
+            }
+            _ => {}
+        }
+        let actions = win.event(&event);
+        self.actions(actions)
+    }
+
+    fn frame(&mut self, _platform: &mut pf::Platform) -> Flow {
+        if self.auto_close.is_some_and(|d| self.started.elapsed() >= d) {
+            return Flow::Exit;
+        }
+        let Some(win) = &mut self.win else { return Flow::Exit };
+        let drew = win.draw();
+        // the screen as text for screen readers (nothing while none runs)
+        if let Some(access) = &mut self.access {
+            let on = access.is_active();
+            rf_terminal::update_access(&mut win.ui, self.term, on);
+            let asked = win.access_actions(access);
+            drop(asked); // the terminal has no actions of its own for screen readers
+            win.update_access(access, drew);
+        }
+        // what the terminal sent during the update (its title, the end of the shell)
+        let actions = win.ui.take_actions();
+        self.actions(actions)
+    }
+
+    fn timeout(&self) -> Option<Duration> {
+        let t = self.win.as_ref()?.timeout();
+        match self.auto_close {
+            Some(_) => Some(t.unwrap_or(Duration::from_millis(50)).min(Duration::from_millis(50))),
+            None => t,
+        }
+    }
+}
 
 fn main() {
     if std::env::args().any(|a| a == "--install-terminfo") {
         install_terminfo();
         return;
     }
-    let mut platform = match pf::Platform::new() {
-        Ok(p) => p,
-        Err(e) => {
-            eprintln!("cannot open a window: {e}");
-            std::process::exit(1);
-        }
-    };
-    let desc = pf::WindowDesc { title: "vterm".into(), width: 900, height: 560, app_id: "renderfi.vterm".into(), ..Default::default() };
-    let mut window = platform.create_window(&desc).expect("create window");
-    // declared after the window, so it is dropped (and its surface freed) first
-    let mut renderer = Renderer::new(&window);
-    // typed text goes to the shell, so input methods (CJK) are always on;
-    // the text being composed is shown at the cursor, commits come as Event::Text
-    window.set_ime_allowed(true);
-    let verbose = rf_util::env::on("RF_VERBOSE");
-    println!("window system: {:?}, renderer: {}", platform.backend(), renderer.name());
-    // screen readers (Orca): off until one runs; they read the rows as text
-    let mut access = rf_app::accessibility(&platform, &desc.title);
-    let mut title = desc.title.clone();
-    let mut window_focused = true;
-
-    let mut ui = Ui::new();
-    // theme.css is in the binary; RF_ASSETS_DIR=apps/vterm edits it live
-    rf_app::use_assets(&mut ui, &platform, renderfi::BundleAssets::new(vterm::view::ASSETS));
-    // emoji in colour and other scripts come from the fonts of the system
-    // (read when first needed)
-    ui.enable_system_fonts();
-    let (w, h, _) = window.size();
-    let mut vt = Vterm::new(&mut ui, w as f32, h as f32);
-    vt.set_settings(vterm::Settings::from_env());
-    // the user's own terminal colors (ghostty's config), so vterm matches it
-    if let Some(css) = vterm::termtheme::import_css() {
-        if ui.set_stylesheet("vterm-user-theme", &css).is_ok() {
-            vt.read_theme(&mut ui);
-        }
-        if verbose {
-            println!("terminal colors from the user's ghostty config");
-        }
-    }
-    vt.set_scale(&mut ui, window.scale());
-    let _ = vt.resize(&mut ui, w as f32, h as f32);
-    let (cols, rows) = vt.size();
-    let cmd = Command::shell("vterm", env!("CARGO_PKG_VERSION"));
-    let pty = match Pty::spawn(&cmd, vt.pty_size()) {
-        Ok(p) => p,
-        Err(e) => {
-            eprintln!("cannot start the shell: {e}");
-            std::process::exit(1);
-        }
-    };
-    if verbose {
-        println!("{cols}x{rows} cells, shell pid {}, TERM={}", pty.pid(), rf_term::terminfo::term());
-    }
-
-    // the reader thread
-    let (tx, rx) = mpsc::channel();
-    let waker = platform.waker();
-    // a decoded image wakes the loop, so it shows at once
-    let image_waker = platform.waker();
-    ui.set_image_loaded_callback(move || image_waker.wake());
-    let mut reader = pty.reader().expect("pty reader");
-    std::thread::spawn(move || {
-        let mut buf = vec![0u8; 64 * 1024];
-        loop {
-            match reader.read(&mut buf) {
-                Ok(n) if n > 0 => {
-                    if tx.send(Msg::Output(buf[..n].to_vec())).is_err() {
-                        return;
-                    }
-                }
-                _ => {
-                    let _ = tx.send(Msg::Exited);
-                    waker.wake();
-                    return;
-                }
-            }
-            waker.wake();
-        }
-    });
-    // input for the program goes through a writer thread, in order
-    let writer = pty.writer().expect("pty writer");
-    let send = |bytes: &[u8]| {
-        writer.send(bytes);
-    };
-    // the developer tools: Ctrl+Shift+P shows the profiler, Ctrl+Shift+I
-    // the inspector, and `rf-inspect` can look into the terminal (a
-    // release build only when started with --inspect)
-    let inspect = std::env::args().any(|a| a == "--inspect");
-    let protocol = if inspect { rf_app::tools::Protocol::LocalOnlyInRelease } else { rf_app::tools::Protocol::LocalOnly };
-    rf_app::tools::install_with(&mut ui, rf_app::tools::Tools { protocol, ..Default::default() });
-    rf_app::tools::set_app_name(&mut ui, "vterm");
-    let auto_close = rf_app::auto_close();
-    let started = Instant::now();
-    // the render thread and the present mode, as the environment asks
-    renderer = renderer.with_options(&platform, ui.render_threads(), &rf_app::AppOptions::from_env());
-    // frames follow the display; the program's output between two frames
-    // is fed at once and shown in one frame
-    let mut clock = rf_app::FrameClock::new();
-    let mut force = true;
-    let mut blink_at = Instant::now() + BLINK;
-    let mut blink_on = true;
-    let mut pointer = (0.0f32, 0.0f32);
-    let mut mods = Mods::default();
-    let mut cursor_icon = pf::CursorIcon::Text;
-    // output was left in the channel for the next round
-    let mut pending = false;
-
-    'run: loop {
-        let blinking = vt.term.screen.modes.cursor_blink;
-        let now = Instant::now();
-        let timeout = if pending {
-            Some(Duration::ZERO)
-        } else {
-            [clock.timeout(), blinking.then(|| blink_at.saturating_duration_since(now)), auto_close.map(|_| Duration::from_millis(50)), vt.wake_at().map(|t| t.saturating_duration_since(now))]
-                .into_iter()
-                .flatten()
-                .min()
-        };
-        for event in platform.wait_events(timeout) {
-            if clock.event(window.id(), &event) {
-                continue; // the display's frame events, and the tools' events
-            }
-            // any input shows the cursor again
-            let input = matches!(event, pf::Event::Key { pressed: true, .. } | pf::Event::Text { .. });
-            match event {
-                pf::Event::CloseRequested { .. } => break 'run,
-                pf::Event::Resized { .. } | pf::Event::RedrawRequested { .. } => force = true,
-                pf::Event::Focused { focused, .. } => {
-                    window_focused = focused;
-                    access.set_window(&title, focused);
-                    send(vt.set_focused(focused));
-                }
-                pf::Event::PointerMoved { x, y, .. } => {
-                    pointer = (x, y);
-                    send(&vt.pointer_move(&ui, x, y, mods));
-                }
-                pf::Event::PointerLeft { .. } => vt.pointer_left(),
-                pf::Event::PointerButton { x, y, button, pressed, mods: m, .. } => {
-                    mods = map_mods(m);
-                    let Some(b) = map_button(button) else { continue };
-                    if pressed && b == MouseButton::Middle && !vt.reporting(mods) {
-                        // middle click: paste the primary selection
-                        window.request_clipboard_data(pf::Selection::Primary, &[pf::mime::TEXT]);
-                        continue;
-                    }
-                    let bytes = if pressed { vt.pointer_down(&ui, b, x, y, mods) } else { vt.pointer_up(&ui, b, x, y, mods) };
-                    send(&bytes);
-                    if !pressed
-                        && b == MouseButton::Left
-                        && let Some(text) = vt.selected_text()
-                    {
-                        // a new selection is the primary selection
-                        window.set_clipboard_data(pf::Selection::Primary, pf::MimeData::from_text(&text));
-                    }
-                }
-                pf::Event::Wheel { dy, mods: m, .. } => send(&vt.wheel(&ui, dy, pointer.0, pointer.1, map_mods(m))),
-                pf::Event::Key { key, pressed, repeat, mods: m, .. } => {
-                    let new_mods = map_mods(m);
-                    if new_mods.ctrl != mods.ctrl {
-                        // URLs in the text are links while Ctrl is held
-                        vt.update_hover(&ui, new_mods);
-                    }
-                    mods = new_mods;
-                    // Command (macOS; Super elsewhere) is never for the
-                    // shell: Cmd+C and Cmd+V are copy and paste, and
-                    // Ctrl+C stays the interrupt key
-                    if m.logo {
-                        if !pressed {
-                            continue;
-                        }
-                        match key {
-                            pf::Key::Char('c') => {
-                                if let Some(text) = vt.selected_text() {
-                                    window.set_clipboard(&text);
-                                }
-                            }
-                            pf::Key::Char('v') => window.request_clipboard(),
-                            _ => {}
-                        }
-                        continue;
-                    }
-                    let Some(k) = map_key(&key) else { continue };
-                    let action = match (pressed, repeat) {
-                        (false, _) => KeyAction::Release,
-                        (true, true) => KeyAction::Repeat,
-                        (true, false) => KeyAction::Press,
-                    };
-                    match vt.key_event(k, mods, action) {
-                        KeyResult::Send(bytes) => send(&bytes),
-                        KeyResult::Copy(text) => window.set_clipboard(&text),
-                        KeyResult::Paste => window.request_clipboard(),
-                        KeyResult::Nothing => {}
-                    }
-                }
-                pf::Event::Text { text, .. } => send(&vt.text(&text)),
-                pf::Event::ImePreedit { text, .. } => vt.set_preedit(&text),
-                pf::Event::Clipboard { text, .. } => send(&vt.clipboard_text(text.as_deref())),
-                pf::Event::ClipboardData { data: Some(item), .. } => send(&vt.paste(&item.text().unwrap_or_default())),
-                e @ (pf::Event::DragEnter { .. } | pf::Event::DragMove { .. } | pf::Event::DragLeave { .. } | pf::Event::Drop { .. }) => {
-                    let actions = rf_app::map_event(&e).map(|i| ui.input(i)).unwrap_or_default();
-                    rf_app::answer_drag(&ui, &mut window, &e);
-                    for a in actions.iter().filter(|a| a.event == "drop") {
-                        let files = ui.drop_data().is_some_and(|(mime, _)| pf::same_mime(mime, pf::mime::URI_LIST));
-                        let text = vterm::dropped::dropped_text(a.payload.as_str().unwrap_or_default(), files);
-                        send(&vt.paste(&text));
-                    }
-                }
-                _ => {}
-            }
-            if input {
-                blink_on = true;
-                blink_at = Instant::now() + BLINK;
-            }
-        }
-        // the program's output, all of it, then one frame
-        let t_feed = Instant::now();
-        let mut fed = 0;
-        pending = false;
-        loop {
-            if t_feed.elapsed() >= FEED_BUDGET {
-                // more may be queued: show a frame first, then go on
-                pending = true;
-                break;
-            }
-            match rx.try_recv() {
-                Ok(Msg::Output(bytes)) => {
-                    fed += bytes.len();
-                    let answer = vt.feed(&bytes);
-                    send(&answer);
-                }
-                Ok(Msg::Exited) => break 'run,
-                Err(_) => break,
-            }
-        }
-        let feed_us = t_feed.elapsed().as_micros();
-        for r in vt.take_requests() {
-            match r {
-                Request::SetClipboard { text, primary: false } => window.set_clipboard(&text),
-                Request::SetClipboard { text, primary: true } => window.set_clipboard_data(pf::Selection::Primary, pf::MimeData::from_text(&text)),
-                Request::ReadClipboard => window.request_clipboard(),
-                Request::OpenUrl(url) => {
-                    if let Err(e) = vterm::links::open(&url) {
-                        eprintln!("cannot open {url}: {e}");
-                    }
-                }
-            }
-        }
-        if auto_close.is_some_and(|d| started.elapsed() >= d) {
-            break;
-        }
-        if let Some(t) = vt.term.screen.take_title() {
-            title = if t.is_empty() { "vterm".to_string() } else { t.to_string() };
-            window.set_title(&title);
-            access.set_window(&title, window_focused);
-        }
-        // the terminal has no actions; a focus request needs nothing more
-        access.actions(&mut ui);
-        let icon = if vt.hover().is_some() { pf::CursorIcon::Pointer } else { pf::CursorIcon::Text };
-        if icon != cursor_icon {
-            cursor_icon = icon;
-            window.set_cursor(icon);
-        }
-        if blinking && Instant::now() >= blink_at {
-            blink_on = !blink_on;
-            blink_at = Instant::now() + BLINK;
-        }
-        vt.view.set_blink(blink_on || !blinking);
-
-        // May the window draw now? While a frame is on its way to the
-        // screen, the output is only fed (above); the display's next frame
-        // event wakes the loop and one frame shows all of it.
-        if !clock.begin(&mut window, &mut renderer, &mut ui) {
-            continue;
-        }
-        let (pw, ph) = window.physical_size();
-        let scale = window.scale();
-        let (lw, lh) = (pw as f32 / scale, ph as f32 / scale);
-        let old_px = vt.pty_size();
-        vt.set_scale(&mut ui, scale);
-        if vt.resize(&mut ui, lw, lh).is_some() || vt.pty_size() != old_px {
-            let _ = pty.resize(vt.pty_size());
-        }
-        let t_sync = Instant::now();
-        let synced = vt.sync(&mut ui);
-        vt.update_access(&mut ui, access.is_active()); // the screen as text for screen readers (nothing while none runs)
-        let sync_us = t_sync.elapsed().as_micros();
-        let drew = ui.needs_render(lw, lh) || force;
-        rf_app::update_access(&mut access, &window, &ui, drew);
-        if !drew {
-            clock.end(&mut window, &mut renderer, &ui, false);
-            continue;
-        }
-        let layout = ui.stats();
-        force = false;
-        let t = Instant::now();
-        if let Err(e) = renderer.draw(&mut ui, &mut window, pw, ph, scale) {
-            eprintln!("render failed: {e}");
-        }
-        clock.end(&mut window, &mut renderer, &ui, true);
-        force |= renderer.take_skipped();
-        // the input method's candidate list goes next to the cursor
-        if let Some(r) = ui.ime_area() {
-            window.set_ime_cursor_area(r.x, r.y, r.width, r.height);
-        }
-        if verbose {
-            let st = ui.stats();
-            let st = renderfi::FrameStats { display_list_micros: st.display_list_micros, ..layout };
-            println!(
-                "frame {pw}x{ph}: fed {fed} B in {feed_us} us, sync {} rows in {sync_us} us, layout {} us (relayout {}), display list {} us, draw {} us",
-                synced.rows_changed,
-                st.layout_micros,
-                st.relayout,
-                st.display_list_micros,
-                t.elapsed().as_micros()
-            );
-        }
+    let app = App { win: None, term: NodeId(0), access: None, osc52_waiting: 0, auto_close: rf_app::auto_close(), started: Instant::now() };
+    if let Err(e) = rf_app::run(app) {
+        eprintln!("cannot open a window: {e}");
+        std::process::exit(1);
     }
 }
 
@@ -390,19 +253,8 @@ fn install_terminfo() {
     }
 }
 
-fn map_mods(m: pf::Modifiers) -> Mods {
-    Mods { shift: m.shift, ctrl: m.ctrl, alt: m.alt, logo: m.logo }
-}
-
-fn map_button(b: pf::MouseButton) -> Option<MouseButton> {
-    Some(match b {
-        pf::MouseButton::Left => MouseButton::Left,
-        pf::MouseButton::Middle => MouseButton::Middle,
-        pf::MouseButton::Right => MouseButton::Right,
-        pf::MouseButton::Other(_) => return None,
-    })
-}
-
+/// A key of the platform as an rf-term key, with the modifier keys (the
+/// kitty protocol reports them).
 fn map_key(k: &pf::Key) -> Option<Key> {
     Some(match k {
         pf::Key::Char(c) | pf::Key::Numpad(c) => Key::Char(*c),

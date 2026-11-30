@@ -3,21 +3,23 @@
 //! The tree:
 //!
 //! ```text
-//! box.term                      padding, background (theme.css)
-//!   box.grid                    the cells
-//!     box.images                absolute: images under the cell backgrounds
-//!     box.bgs                   absolute
-//!       box.bgrow  x rows       backgrounds of a row: one box per run of cells with a color
-//!     box.images                images between the backgrounds and the text
-//!     box.row  x rows           one per visible line, height = cell height
+//! terminal (or box.term)       padding, background (terminal.css)
+//!   box.term-grid               the cells
+//!     box.term-images           absolute: images under the cell backgrounds
+//!     box.term-bgs              absolute
+//!       box.term-bgrow  x rows  backgrounds of a row: one box per run of cells with a color
+//!     box.term-images           images between the backgrounds and the text
+//!     box.term-row  x rows      one per visible line, height = cell height
 //!       text                    the characters: one span per run of one color and style;
 //!                               a character the mono font lacks, a wide one or an
 //!                               icon goes in an inline box exactly 1 or 2 cells wide
-//!       canvas.layer            box drawing, blocks, Powerline, braille, and
+//!       canvas.term-layer       box drawing, blocks, Powerline, braille, and
 //!                               underlines (all styles) and strikethrough (crate::boxdraw)
-//!     box.images                images over the text
-//!     box.cursor                absolute; a block shows the character under it
-//!     box.preedit               absolute: the input method's text at the cursor
+//!     box.term-images           images over the text
+//!     box.term-cursor           absolute; a block shows the character under it
+//!     box.term-preedit          absolute: the input method's text at the cursor
+//!   box.term-scrollbar          absolute: the place of the view in the history
+//!     box.term-thumb
 //! ```
 //!
 //! [`TermView::sync`] compares each visible line (cells and selection) with
@@ -25,9 +27,10 @@
 //! cached by content in renderfi, so a line that only moved costs little,
 //! and a color change is paint only.
 //!
-//! Colors: the palette comes from CSS variables (`--term-fg`, `--ansi-0` ..
-//! `--ansi-15`, ...) read with `Ui::css_var`; 256-color and truecolor values
-//! are computed. Images are in [`crate::images`]. Bold and italic text use
+//! Colors: the palette comes from CSS variables (`--term-fg`, `--term-bg`,
+//! `--term-ansi-0` .. `--term-ansi-15`, ...) read with `Ui::css_var`, with
+//! the defaults of [`Palette::DEFAULT`]; 256-color and truecolor values are
+//! computed. Images are in [`crate::images`]. Bold and italic text use
 //! the font's bold and italic faces; faint mixes the color halfway to the
 //! background.
 //!
@@ -41,7 +44,7 @@
 use crate::boxdraw::{self, LineKind, LineRun};
 use crate::images::ImageView;
 use crate::links::Hover;
-use renderfi::{Length, NodeId, Ui, Value, atoms};
+use renderfi::{FontId, Length, NodeId, Ui, Value, atoms};
 use rf_term::selection::Selection;
 use rf_term::{Cell, Color, CursorShape, Row, Screen, UnderlineStyle, flags};
 use std::collections::HashMap;
@@ -57,12 +60,17 @@ pub struct Overlay<'a> {
     pub focused: bool,
 }
 
-/// The theme stylesheet.
-pub const THEME_CSS: &str = include_str!("../theme.css");
+/// The default look of a terminal: the stylesheet [`crate::STYLE_SHEET`].
+pub const THEME_CSS: &str = include_str!("rf-terminal.css");
 
-/// The app's asset files: only theme.css, in the binary (path, 0 = stored
-/// as is, size, bytes), for `renderfi::BundleAssets::new`.
-pub static ASSETS: &[(&str, u8, u32, &[u8])] = &[("theme.css", 0, THEME_CSS.len() as u32, THEME_CSS.as_bytes())];
+/// The name of the look as an asset file. An app that has a file of this
+/// name in its assets gets it in place of the bundled one, so the look can
+/// be edited live (`RF_ASSETS_DIR`).
+pub const THEME_ASSET: &str = "rf-terminal.css";
+
+/// The look as an asset file, in the binary (path, 0 = stored as is, size,
+/// bytes), for `renderfi::BundleAssets::new`.
+pub static ASSETS: &[(&str, u8, u32, &[u8])] = &[(THEME_ASSET, 0, THEME_CSS.len() as u32, THEME_CSS.as_bytes())];
 
 /// Colors of the terminal, straight 0xAARRGGBB.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -70,14 +78,32 @@ pub struct Palette {
     pub fg: u32,
     pub bg: u32,
     pub selection_bg: u32,
+    /// The text color of selected cells; `None`: the cell's own color.
     pub selection_fg: Option<u32>,
     pub cursor: u32,
     pub ansi: [u32; 16],
 }
 
 impl Palette {
-    /// Read the palette from the CSS variables at `node` (after an update).
+    /// The colors when no CSS variable is set (a dark theme).
+    pub const DEFAULT: Palette = Palette {
+        fg: 0xFFD4_D7DD,
+        bg: 0xFF16_181D,
+        selection_bg: 0xFF34_466E,
+        selection_fg: Some(0xFFFF_FFFF),
+        cursor: 0xFFE8_C26E,
+        ansi: [
+            0xFF1D_2026, 0xFFE0_6C75, 0xFF98_C379, 0xFFE5_C07B, 0xFF61_AFEF, 0xFFC6_78DD, 0xFF56_B6C2, 0xFFC8_CCD4, 0xFF5C_6370, 0xFFFF_7A85, 0xFFB5_E890, 0xFFFF_D68A, 0xFF7C_C4FF, 0xFFDF_99F0, 0xFF74_D6E2, 0xFFFF_FFFF,
+        ],
+    };
+
+    /// Read the palette from the CSS variables at `node` (after an update):
+    /// `--term-fg`, `--term-bg`, `--term-cursor`, `--term-selection-bg`,
+    /// `--term-selection-fg` (`none`: selected text keeps its color) and
+    /// `--term-ansi-0` .. `--term-ansi-15`. A variable that is not set
+    /// keeps the color of [`Palette::DEFAULT`].
     pub fn from_css(ui: &Ui, node: NodeId) -> Palette {
+        let d = Palette::DEFAULT;
         let color = |name: &str, fallback: u32| {
             ui.css_var(node, name)
                 .and_then(|v| ui.context().convert(node, atoms::COLOR, &Value::from(v)).ok())
@@ -86,11 +112,15 @@ impl Palette {
         };
         let mut ansi = [0; 16];
         for (i, c) in ansi.iter_mut().enumerate() {
-            *c = color(&format!("--ansi-{i}"), DEFAULT_ANSI[i]);
+            *c = color(&format!("--term-ansi-{i}"), d.ansi[i]);
         }
-        let selection_fg = ui.css_var(node, "--selection-fg").map(|_| color("--selection-fg", 0xFFFF_FFFF));
-        let fg = color("--term-fg", 0xFFD0_D0D0);
-        Palette { fg, bg: color("--term-bg", 0xFF00_0000), selection_bg: color("--selection-bg", 0xFF44_4444), selection_fg, cursor: color("--cursor", fg), ansi }
+        let selection_fg = match ui.css_var(node, "--term-selection-fg").map(str::trim) {
+            Some("none") => None,
+            Some(_) => Some(color("--term-selection-fg", 0xFFFF_FFFF)),
+            None => d.selection_fg,
+        };
+        let fg = color("--term-fg", d.fg);
+        Palette { fg, bg: color("--term-bg", d.bg), selection_bg: color("--term-selection-bg", d.selection_bg), selection_fg, cursor: color("--term-cursor", d.cursor), ansi }
     }
 
     pub fn color(&self, c: Color, default: u32) -> u32 {
@@ -123,10 +153,6 @@ impl Palette {
         (fg, bg)
     }
 }
-
-const DEFAULT_ANSI: [u32; 16] = [
-    0xFF00_0000, 0xFFCD_0000, 0xFF00_CD00, 0xFFCD_CD00, 0xFF00_00EE, 0xFFCD_00CD, 0xFF00_CDCD, 0xFFE5_E5E5, 0xFF7F_7F7F, 0xFFFF_0000, 0xFF00_FF00, 0xFFFF_FF00, 0xFF5C_5CFF, 0xFFFF_00FF, 0xFF00_FFFF, 0xFFFF_FFFF,
-];
 
 fn rgb(r: u8, g: u8, b: u8) -> u32 {
     0xFF00_0000 | (r as u32) << 16 | (g as u32) << 8 | b as u32
@@ -224,22 +250,35 @@ pub struct TermView {
     hover_shown: Option<Hover>,
     /// Holds the background rows.
     bgs: NodeId,
+    /// The place of the view in the history, and its thumb.
+    scrollbar: NodeId,
+    thumb: NodeId,
+    /// The thumb as shown: top and height as parts of the track (None: hidden).
+    thumb_shown: Option<Option<(f32, f32)>>,
     pub images: ImageView,
     rows: Vec<RowView>,
     palette: Option<Palette>,
     metrics: Option<Metrics>,
-    /// Whether the mono font has a glyph, for non-ASCII characters seen so far.
+    /// The font of the cells (the grid's `font-family`).
+    font: Option<FontId>,
+    /// Whether the font has a glyph, for non-ASCII characters seen so far.
     in_mono: HashMap<char, bool>,
     plan: RowPlan,
     /// The cursor as last shown (`Some(None)`: hidden; `None`: unknown).
     cursor_shown: Option<Option<CursorKey>>,
+    /// The cursor shape when the program has not set one (`--term-cursor-style`).
+    pub default_cursor: CursorShape,
     blink_on: bool,
-    /// The font family in use (loaded once).
+    /// The font family set on the grid (`--term-font-family`).
     family: Option<String>,
     /// A light box drawing line, device pixels.
     line_px: f32,
     /// The grid's shift to a whole device pixel.
     nudge: (f32, f32),
+    /// The top left corner of the content box of the root and of the
+    /// grid, in the layout's coordinates (from the last layout or sync).
+    root_at: (f32, f32),
+    grid_at: (f32, f32),
 }
 
 /// What the cursor shows: column, row, cells wide, shape, focused, character.
@@ -248,45 +287,69 @@ type CursorKey = (usize, usize, usize, CursorShape, bool, String);
 /// Index of the first row among the grid's children (after the layers under them).
 const ROWS_AT: usize = 3;
 
+/// Load the look (the stylesheet [`crate::STYLE_SHEET`]) and the decoder of
+/// the terminal's raw image data, once per UI.
+pub(crate) fn prepare(ui: &mut Ui) {
+    if ui.stylesheet_names().any(|n| n == crate::STYLE_SHEET) {
+        return;
+    }
+    // from the assets when the app has the file (RF_ASSETS_DIR edits it live)
+    if ui.read_asset(THEME_ASSET).is_some() {
+        ui.set_stylesheet_file(crate::STYLE_SHEET, THEME_ASSET).expect("rf-terminal.css");
+    } else {
+        ui.set_stylesheet(crate::STYLE_SHEET, THEME_CSS).expect("rf-terminal.css parses");
+    }
+    // decoders for the terminal's raw image data (kitty RGB, RGBA, zlib)
+    ui.image_codecs_mut().add_decoder_first(std::sync::Arc::new(rf_term::graphics::RawDecoder));
+}
+
 impl TermView {
-    /// Load the theme and make the nodes. The view becomes the root.
+    /// Load the look and make the nodes in a new root (`box.term`), for an
+    /// app that is only a terminal. The view becomes the UI's root and gets
+    /// the focus.
     pub fn new(ui: &mut Ui) -> TermView {
-        // from the assets when the app has them (RF_ASSETS_DIR=apps/vterm reloads it live)
-        if ui.read_asset("theme.css").is_some() {
-            ui.set_stylesheet_file("vterm-theme", "theme.css").expect("theme.css");
-        } else {
-            ui.set_stylesheet("vterm-theme", THEME_CSS).expect("theme.css parses");
-        }
-        let add = |ui: &mut Ui, parent: Option<NodeId>, ty: &str, class: &str| {
-            let n = ui.add(parent, ty, "").expect("node");
-            if !class.is_empty() {
-                ui.set(n, atoms::CLASS, class).expect("class");
-            }
-            n
-        };
-        let root = add(ui, None, "box", "term");
-        let grid = add(ui, Some(root), "box", "grid");
-        // first the layers under the rows (see ROWS_AT), then the rows go between
-        let under_bg = add(ui, Some(grid), "box", "images");
-        let bgs = add(ui, Some(grid), "box", "bgs");
-        let under_text = add(ui, Some(grid), "box", "images");
-        let over_text = add(ui, Some(grid), "box", "images");
-        let cursor = add(ui, Some(grid), "box", "cursor");
-        let cursor_text = add(ui, Some(cursor), "text", "");
-        let preedit = add(ui, Some(grid), "box", "preedit");
-        let preedit_text = add(ui, Some(preedit), "text", "");
-        let preedit_line = add(ui, Some(preedit), "box", "preedit-line");
-        ui.set(preedit, atoms::OPACITY, 0.0f32).expect("opacity");
-        ui.set(cursor, atoms::OPACITY, 0.0f32).expect("opacity");
+        prepare(ui);
+        let root = ui.add(None, "box", "").expect("node");
+        ui.set(root, atoms::CLASS, "term").expect("class");
         ui.set_root(root).expect("root");
-        // screen readers: a terminal whose text is the screen (see `Vterm::update_access`);
+        // screen readers: a terminal whose text is the screen (see `Session::update_access`);
         // it has the focus, as the keys go to it
         ui.set(root, atoms::ROLE, "terminal").expect("role");
         ui.set(root, atoms::LABEL, "Terminal").expect("label");
         ui.set(root, atoms::FOCUSABLE, true).expect("focusable");
         ui.focus(Some(root));
-        // decoders for the terminal's raw image data (kitty RGB, RGBA, zlib)
-        ui.image_codecs_mut().add_decoder_first(std::sync::Arc::new(rf_term::graphics::RawDecoder));
+        // plain glyph coverage, as other terminals draw text (the whole UI is the terminal)
+        ui.set_text_contrast(0.0);
+        TermView::new_in(ui, root)
+    }
+
+    /// Make the nodes inside `root` (a `terminal` node, or any box). The
+    /// root's own look (padding, background, font) comes from CSS.
+    pub fn new_in(ui: &mut Ui, root: NodeId) -> TermView {
+        prepare(ui);
+        let add = |ui: &mut Ui, parent: NodeId, ty: &str, class: &str| {
+            let n = ui.add(Some(parent), ty, "").expect("node");
+            if !class.is_empty() {
+                ui.set(n, atoms::CLASS, class).expect("class");
+            }
+            n
+        };
+        let grid = add(ui, root, "box", "term-grid");
+        // first the layers under the rows (see ROWS_AT), then the rows go between
+        let under_bg = add(ui, grid, "box", "term-images");
+        let bgs = add(ui, grid, "box", "term-bgs");
+        let under_text = add(ui, grid, "box", "term-images");
+        let over_text = add(ui, grid, "box", "term-images");
+        let cursor = add(ui, grid, "box", "term-cursor");
+        let cursor_text = add(ui, cursor, "text", "");
+        let preedit = add(ui, grid, "box", "term-preedit");
+        let preedit_text = add(ui, preedit, "text", "");
+        let preedit_line = add(ui, preedit, "box", "term-preedit-line");
+        let scrollbar = add(ui, root, "box", "term-scrollbar");
+        let thumb = add(ui, scrollbar, "box", "term-thumb");
+        ui.set(preedit, atoms::OPACITY, 0.0f32).expect("opacity");
+        ui.set(cursor, atoms::OPACITY, 0.0f32).expect("opacity");
+        ui.set(scrollbar, atoms::OPACITY, 0.0f32).expect("opacity");
         let images = ImageView::new([under_bg, under_text, over_text]);
         TermView {
             root,
@@ -299,42 +362,78 @@ impl TermView {
             preedit_shown: (String::new(), None),
             hover_shown: None,
             bgs,
+            scrollbar,
+            thumb,
+            thumb_shown: None,
             images,
             rows: Vec::new(),
             palette: None,
             metrics: None,
+            font: None,
             in_mono: HashMap::new(),
             plan: RowPlan::default(),
             cursor_shown: None,
+            default_cursor: CursorShape::Block,
             blink_on: true,
             family: None,
             line_px: 1.0,
             nudge: (0.0, 0.0),
+            root_at: (0.0, 0.0),
+            grid_at: (0.0, 0.0),
         }
     }
 
     /// Lay out for a window of `width x height` logical pixels and return
-    /// how many cells fit: (columns, rows).
+    /// how many cells fit: (columns, rows). For an app that is only a
+    /// terminal; a `terminal` node is laid out with the rest of its UI
+    /// ([`TermView::fit`]).
     pub fn layout(&mut self, ui: &mut Ui, width: f32, height: f32) -> (usize, usize) {
         ui.update(width, height);
         if self.metrics.is_none() {
             self.read_theme(ui);
             ui.update(width, height);
         }
-        let m = self.metrics.unwrap();
-        let mut content = ui.layout(self.grid).map(|l| l.content).unwrap_or(renderfi::Rect::new(0.0, 0.0, 0.0, 0.0));
+        if self.fit(ui).1 {
+            ui.update(width, height);
+        }
+        self.fit(ui).0
+    }
+
+    /// The cells that fit in the grid as it was laid out last: (columns,
+    /// rows). The second value is true when the grid had to be moved to a
+    /// whole device pixel: lay out again before you trust the size.
+    pub fn fit(&mut self, ui: &mut Ui) -> ((usize, usize), bool) {
+        let Some(m) = self.metrics else { return ((1, 1), false) };
+        let content = ui.layout(self.grid).map(|l| l.content).unwrap_or(renderfi::Rect::new(0.0, 0.0, 0.0, 0.0));
+        self.take_origins(ui);
         // move the grid so its corner is on a device pixel (the padding may
         // not be at a fractional scale): cells then fill whole device pixels
         let s = self.images.scale;
         let base = (content.x - self.nudge.0, content.y - self.nudge.1);
         let nudge = (((base.0 * s).round() / s - base.0), ((base.1 * s).round() / s - base.1));
-        if nudge != self.nudge {
+        let moved = nudge != self.nudge;
+        if moved {
             self.nudge = nudge;
             ui.set(self.grid, atoms::MARGIN, format!("{} 0 0 {}", nudge.1, nudge.0)).expect("margin");
-            ui.update(width, height);
-            content = ui.layout(self.grid).map(|l| l.content).unwrap_or(content);
         }
-        (((content.width / m.cell_w).floor() as usize).max(1), ((content.height / m.cell_h).floor() as usize).max(1))
+        ((((content.width / m.cell_w).floor() as usize).max(1), ((content.height / m.cell_h).floor() as usize).max(1)), moved)
+    }
+
+    /// Remember where the root and the grid are (for [`TermView::cell_at`]).
+    fn take_origins(&mut self, ui: &Ui) {
+        if let Some(l) = ui.layout(self.root) {
+            self.root_at = (l.content.x, l.content.y);
+        }
+        if let Some(l) = ui.layout(self.grid) {
+            self.grid_at = (l.content.x, l.content.y);
+        }
+    }
+
+    /// The top left corner of the root's content box in the layout's
+    /// coordinates: add it to a position local to the root (a native
+    /// widget's event) to get the positions [`TermView::cell_at`] takes.
+    pub fn root_origin(&self) -> (f32, f32) {
+        self.root_at
     }
 
     /// Device pixels per logical pixel: the cell size is recomputed in
@@ -348,22 +447,36 @@ impl TermView {
         }
     }
 
-    /// Read the palette, the font and the cell size again (after a theme change).
+    /// Read the palette, the font, the cell size and the cursor style again
+    /// (after an update; after a theme change).
+    ///
+    /// - the font: `--term-font-family` when it is set, else the root's
+    ///   `font-family`;
+    /// - the size: `--term-font-size` in points when it is set (px = pt *
+    ///   96 / 72, as in ghostty), else the root's `font-size`;
+    /// - `--term-cursor-style`: `block`, `bar` or `underline`, the shape
+    ///   until the program asks for one.
     pub fn read_theme(&mut self, ui: &mut Ui) {
         self.palette = Some(Palette::from_css(ui, self.root));
-        let var = |ui: &Ui, env: &str, name: &str| std::env::var(env).ok().filter(|v| !v.trim().is_empty()).or_else(|| ui.css_var(self.root, name).map(|v| v.trim().trim_matches('"').to_string()));
-        let family = var(ui, "VTERM_FONT", "--term-font-family").unwrap_or_else(|| "monospace".into());
-        if self.family.as_ref() != Some(&family) {
-            crate::fonts::use_family(ui, &family);
-            self.family = Some(family);
+        let var = |ui: &Ui, name: &str| ui.css_var(self.root, name).map(|v| v.trim().trim_matches('"').to_string()).filter(|v| !v.is_empty());
+        let family = var(ui, "--term-font-family");
+        if self.family != family {
+            // a generic name is the UI's mono fonts
+            let name = family.as_deref().map(|f| if crate::fonts::is_generic(f) { "mono" } else { f }).unwrap_or("mono");
+            ui.set(self.grid, atoms::FONT_FAMILY, name).expect("font-family");
+            self.family = family.clone();
         }
-        let points = var(ui, "VTERM_FONT_SIZE", "--term-font-size").and_then(|v| v.parse::<f32>().ok()).filter(|v| *v > 0.0).unwrap_or(9.0);
-        // plain glyph coverage by default, as other terminals draw text
-        let contrast = var(ui, "VTERM_TEXT_CONTRAST", "--term-text-contrast").and_then(|v| v.parse::<f32>().ok()).unwrap_or(0.0);
-        ui.set_text_contrast(contrast);
+        let named = family.as_deref().filter(|f| !crate::fonts::is_generic(f)).and_then(|f| ui.fonts().match_family(f, 400, false));
+        self.font = named.or_else(|| ui.text_font(self.root)).or_else(|| ui.font_set().map(|s| s.mono));
+        let css_px = ui.layout(self.root).map(|l| l.style.text.font_size).filter(|v| *v > 0.0).unwrap_or(12.0);
+        let points = var(ui, "--term-font-size").and_then(|v| v.parse::<f32>().ok()).filter(|v| *v > 0.0).unwrap_or(css_px * 72.0 / 96.0);
+        self.default_cursor = match var(ui, "--term-cursor-style").as_deref() {
+            Some("bar" | "beam") => CursorShape::Bar,
+            Some("underline") => CursorShape::Underline,
+            _ => CursorShape::Block,
+        };
         let scale = self.images.scale;
-        let mono = ui.font_set().map(|s| s.mono);
-        let cell = mono.and_then(|f| crate::fonts::cell_metrics(ui, f, points, scale));
+        let cell = self.font.and_then(|f| crate::fonts::cell_metrics(ui, f, points, scale));
         let font_px = crate::fonts::points_to_px(points);
         let (cell_w, cell_h, baseline, advance) = match cell {
             Some(c) => (c.width as f32 / scale, c.height as f32 / scale, c.baseline as f32 / scale, c.advance),
@@ -394,21 +507,30 @@ impl TermView {
         self.palette
     }
 
-    /// Where cell (`col`, `row`) is: x, y, width, height in logical pixels.
-    pub fn cell_rect(&self, ui: &Ui, col: usize, row: usize) -> Option<(f32, f32, f32, f32)> {
-        let (m, l) = (self.metrics?, ui.layout(self.grid)?);
-        Some((l.content.x + col as f32 * m.cell_w, l.content.y + row as f32 * m.cell_h, m.cell_w, m.cell_h))
+    /// Where cell (`col`, `row`) is: x, y, width, height in the layout's
+    /// logical pixels (as of the last layout or sync).
+    pub fn cell_rect(&self, col: usize, row: usize) -> Option<(f32, f32, f32, f32)> {
+        let m = self.metrics?;
+        Some((self.grid_at.0 + col as f32 * m.cell_w, self.grid_at.1 + row as f32 * m.cell_h, m.cell_w, m.cell_h))
     }
 
-    /// The cell under a point (logical pixels), clamped to the grid.
-    /// `round`: the nearest cell boundary instead (for selections).
-    pub fn cell_at(&self, ui: &Ui, x: f32, y: f32, cols: usize, rows: usize, round: bool) -> (usize, usize) {
-        let (Some(m), Some(l)) = (self.metrics, ui.layout(self.grid)) else { return (0, 0) };
-        let fx = (x - l.content.x) / m.cell_w;
-        let fy = (y - l.content.y) / m.cell_h;
+    /// The cell under a point (the layout's logical pixels), clamped to
+    /// the grid. `round`: the nearest cell boundary instead (for selections).
+    pub fn cell_at(&self, x: f32, y: f32, cols: usize, rows: usize, round: bool) -> (usize, usize) {
+        let Some(m) = self.metrics else { return (0, 0) };
+        let fx = (x - self.grid_at.0) / m.cell_w;
+        let fy = (y - self.grid_at.1) / m.cell_h;
         let cx = if round { fx.round() } else { fx.floor() };
         let max_x = if round { cols } else { cols.saturating_sub(1) };
         (cx.clamp(0.0, max_x as f32) as usize, (fy.floor().clamp(0.0, rows.saturating_sub(1) as f32)) as usize)
+    }
+
+    /// The scroll bar's track in the root's local coordinates: x, y,
+    /// width, height (as of the last sync). `None` while it is hidden.
+    pub fn scrollbar_rect(&self, ui: &Ui) -> Option<(f32, f32, f32, f32)> {
+        self.thumb_shown.flatten()?;
+        let l = ui.layout(self.scrollbar)?;
+        Some((l.rect.x - self.root_at.0, l.rect.y - self.root_at.1, l.rect.width, l.rect.height))
     }
 
     /// Show or hide the cursor for blinking (paint only).
@@ -429,8 +551,9 @@ impl TermView {
                 r.valid = false;
             }
         }
-        let mono = ui.font_set().map(|s| s.mono);
-        let origin = ui.layout(self.grid).map_or((0.0, 0.0), |l| (l.content.x, l.content.y));
+        let mono = self.font;
+        self.take_origins(ui);
+        let origin = self.grid_at;
         let mut stats = SyncStats::default();
         for y in 0..nrows {
             let line = screen.view_line(y);
@@ -474,7 +597,35 @@ impl TermView {
         self.sync_cursor(ui, screen, over.focused, m);
         self.sync_preedit(ui, screen, over.preedit, m);
         self.images.sync(ui, screen, m);
+        self.sync_scrollbar(ui, screen);
         stats
+    }
+
+    /// The scroll bar: shown while the view is scrolled into the history.
+    /// The thumb's top and height are parts of the track.
+    fn sync_scrollbar(&mut self, ui: &mut Ui, screen: &Screen) {
+        let history = if screen.is_alt_screen() { 0 } else { screen.scrollback_len() };
+        let offset = screen.view_offset();
+        let thumb = (history > 0 && offset > 0).then(|| {
+            let total = (history + screen.rows()) as f32;
+            let height = (screen.rows() as f32 / total).max(0.05);
+            let top = (history - offset.min(history)) as f32 / total;
+            (top.min(1.0 - height), height)
+        });
+        if self.thumb_shown == Some(thumb) {
+            return;
+        }
+        self.thumb_shown = Some(thumb);
+        match thumb {
+            Some((top, height)) => {
+                let _ = ui.set(self.thumb, atoms::TOP, Length::percent(top * 100.0));
+                let _ = ui.set(self.thumb, atoms::HEIGHT, Length::percent(height * 100.0));
+                let _ = ui.set(self.scrollbar, atoms::OPACITY, 1.0f32);
+            }
+            None => {
+                let _ = ui.set(self.scrollbar, atoms::OPACITY, 0.0f32);
+            }
+        }
     }
 
     /// The input method's text at the cursor: a box over the cells with
@@ -515,19 +666,19 @@ impl TermView {
         }
         while self.rows.len() < n {
             let row = ui.add(None, "box", "").expect("row");
-            let _ = ui.set(row, atoms::CLASS, "row");
+            let _ = ui.set(row, atoms::CLASS, "term-row");
             let _ = ui.set(row, atoms::HEIGHT, Length::px(m.cell_h));
             // rows go after the layers under them, before the images over them
             let _ = ui.insert_child(self.grid, ROWS_AT + self.rows.len(), row);
             // the row's backgrounds are in a layer of their own, under images with z < 0
             let bg_layer = ui.add(Some(self.bgs), "box", "").expect("bgrow");
-            let _ = ui.set(bg_layer, atoms::CLASS, "bgrow");
+            let _ = ui.set(bg_layer, atoms::CLASS, "term-bgrow");
             let _ = ui.set(bg_layer, atoms::TOP, Length::px(self.rows.len() as f32 * m.cell_h));
             let _ = ui.set(bg_layer, atoms::HEIGHT, Length::px(m.cell_h));
             let text = ui.add(Some(row), "text", "").expect("text");
             let canvas = ui.add(Some(row), "canvas", "").expect("canvas");
-            let _ = ui.set(canvas, atoms::CLASS, "layer");
-            let drawing = format!("vterm-row-{}", next_drawing());
+            let _ = ui.set(canvas, atoms::CLASS, "term-layer");
+            let drawing = format!("rf-terminal-row-{}", next_id());
             let _ = ui.set(canvas, atoms::SRC, drawing.as_str());
             self.rows.push(RowView { row, bg_layer, text, drawing, drawn: false, pieces: Vec::new(), bgs: Vec::new(), cells: Vec::new(), clusters: Vec::new(), sel: None, valid: false });
         }
@@ -565,7 +716,7 @@ impl TermView {
         let _ = ui.set(self.cursor, atoms::TOP, Length::px(ct));
         let _ = ui.set(self.cursor, atoms::WIDTH, Length::px(cw));
         let _ = ui.set(self.cursor, atoms::HEIGHT, Length::px(ch_h));
-        let _ = ui.set_class(self.cursor, "hollow", !focused);
+        let _ = ui.set_class(self.cursor, "term-hollow", !focused);
         // a focused block shows the character under it in the cursor's text color
         let text = if block && focused { text } else { String::new() };
         let _ = ui.set(self.cursor_text, atoms::TEXT, text);
@@ -573,8 +724,8 @@ impl TermView {
     }
 }
 
-/// A unique number for each row's drawing name.
-fn next_drawing() -> u64 {
+/// A unique number: names of drawings and images of a view.
+pub(crate) fn next_id() -> u64 {
     static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     N.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
 }

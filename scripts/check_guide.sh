@@ -19,3 +19,4 @@ python3 examples/python/window.py --test
 python3 examples/python/async_fetch.py
 python3 examples/python/intl.py
 python3 examples/python/hello.py
+python3 examples/python/terminal.py

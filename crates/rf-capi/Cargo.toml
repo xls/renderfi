@@ -24,8 +24,8 @@ default = [
 # CPU fallback of windows and the CPU path of rfSetTargetScene.
 cpu-renderer = ["rf-app/cpu-renderer", "rf-contract?/cpu-renderer"]
 # rf-widgets: rfEnableWidgets and every widget group but the code editor;
-# rf-math: rfEnableMath and the equation editor.
-widgets = ["dep:rf-widgets", "rf-store?/widgets", "dep:rf-math"]
+# rf-math: rfEnableMath and the equation editor; rf-terminal: rfEnableTerminal.
+widgets = ["dep:rf-widgets", "rf-store?/widgets", "dep:rf-math", "dep:rf-terminal"]
 # The local database (rf-store): rfCreateStore and the other store functions.
 store = ["dep:rf-store"]
 # (rf-complete: the glue between the editor and the script hosts' editor help)
@@ -77,6 +77,7 @@ dds = ["renderfi/dds"]
 # no feature bits for them).
 renderfi = { path = "../renderfi", default-features = false, features = ["observers", "virtual-lists", "motion-path"] }
 rf-math = { path = "../rf-math", optional = true }
+rf-terminal = { path = "../rf-terminal", optional = true }
 rf-widgets = { path = "../rf-widgets", default-features = false, features = ["basic", "tree-view", "data-grid", "property-grid", "dock", "pickers", "skins", "languages"], optional = true }
 rf-nodegraph = { path = "../rf-nodegraph", optional = true }
 rf-trace = { path = "../rf-trace" }

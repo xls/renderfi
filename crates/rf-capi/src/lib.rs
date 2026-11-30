@@ -28,6 +28,8 @@ mod dock;
 mod kit;
 #[cfg(feature = "widgets")]
 mod math;
+#[cfg(feature = "widgets")]
+mod terminal;
 pub mod generated;
 mod lifecycle;
 #[cfg(feature = "net")]
@@ -853,6 +855,8 @@ unsafe fn destroy_context(p: *mut CContext) {
     cancel::forget(p as RfContext);
     #[cfg(feature = "code-editor")]
     code::forget(p as RfContext);
+    #[cfg(feature = "widgets")]
+    terminal::forget(p as RfContext);
     // an open transaction of this thread dies with the context: a later
     // context at the same address must not get it
     let key = p as usize;
@@ -2890,6 +2894,8 @@ pub use dock::*;
 pub use kit::*;
 #[cfg(feature = "widgets")]
 pub use math::*;
+#[cfg(feature = "widgets")]
+pub use terminal::*;
 pub use owner::*;
 pub use plugin::*;
 pub use providers::*;

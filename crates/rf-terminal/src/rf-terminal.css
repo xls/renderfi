@@ -1,0 +1,164 @@
+/* rf-terminal: the default look of a terminal. Every color reads a
+   variable with a fallback, so a theme only sets variables:
+
+   --term-bg, --term-fg            the default background and text
+   --term-cursor, --term-cursor-text
+   --term-selection-bg, --term-selection-fg (none: keep the text color)
+   --term-ansi-0 .. --term-ansi-15  the 16 colors: black, red, green,
+                                   yellow, blue, magenta, cyan, white, then bright
+   --term-font-family              a family name, in place of font-family
+   --term-font-size                a size in points (px = pt * 96 / 72), in place of font-size
+   --term-cursor-style             block, bar or underline, until the program sets one
+   --term-scrollbar, --term-scrollbar-width
+
+   The code reads the palette and the font (crates/rf-terminal/src/view.rs);
+   the fallbacks here and there are the same. `terminal` is the element,
+   `.term` the root of an app that is only a terminal (TermView::new). */
+
+terminal, .term {
+  display: flex;
+  flex-direction: column;
+  position: relative;
+  overflow: hidden;
+  background-color: var(--term-bg, #16181d);
+  color: var(--term-fg, #d4d7dd);
+  font-family: mono;
+  font-size: 12px;
+  /* gray antialiasing like ghostty on Linux; "auto" or "subpixel-antialiased" for LCD text */
+  -webkit-font-smoothing: antialiased;
+  padding: 6 8;
+  cursor: text;
+  user-select: none;
+}
+
+terminal {
+  min-width: 0;
+  min-height: 0;
+}
+
+terminal:focus-visible {
+  outline: 2px solid var(--focus-ring, var(--accent, #4a8cff));
+  outline-offset: -2px;
+}
+
+/* the parts take no pointer: the terminal itself does selection, links and the mouse */
+.term-grid, .term-scrollbar {
+  pointer-events: none;
+}
+
+.term-grid {
+  flex-direction: column;
+  flex-grow: 1;
+  min-width: 0;
+  min-height: 0;
+  position: relative;
+}
+
+.term-row {
+  flex-shrink: 0;
+  position: relative;
+}
+
+.term-row text {
+  white-space: nowrap;
+}
+
+/* a row's lines over the text */
+.term-layer {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 100%;
+  height: 100%;
+}
+
+.term-layer box {
+  position: absolute;
+}
+
+/* backgrounds of the rows, and images (under or over the text) */
+.term-bgs, .term-images {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 100%;
+  height: 100%;
+}
+
+.term-images {
+  overflow: hidden;
+}
+
+.term-bgrow {
+  position: absolute;
+  left: 0;
+  width: 100%;
+}
+
+.term-bgrow box {
+  position: absolute;
+}
+
+/* one image placement: the box clips the image to its source rectangle */
+.term-imgclip {
+  position: absolute;
+  overflow: hidden;
+}
+
+.term-imgclip image {
+  position: absolute;
+}
+
+.term-cursor {
+  position: absolute;
+  overflow: hidden;
+  background-color: var(--term-cursor, #e8c26e);
+  color: var(--term-cursor-text, #16181d);
+}
+
+.term-cursor text {
+  white-space: nowrap;
+}
+
+/* the terminal does not have the focus */
+.term-cursor.term-hollow {
+  background-color: #00000000;
+  border-width: 1;
+  border-color: var(--term-cursor, #e8c26e);
+}
+
+/* the input method's text being composed, over the cells at the cursor */
+.term-preedit {
+  position: absolute;
+  overflow: hidden;
+  background-color: var(--term-bg, #16181d);
+  color: var(--term-fg, #d4d7dd);
+}
+
+.term-preedit text {
+  white-space: nowrap;
+}
+
+.term-preedit-line {
+  position: absolute;
+  left: 0;
+  width: 100%;
+  background-color: var(--term-fg, #d4d7dd);
+}
+
+/* where the view is in the history: shown while it is scrolled back */
+.term-scrollbar {
+  position: absolute;
+  right: 2;
+  top: 2;
+  bottom: 2;
+  width: var(--term-scrollbar-width, 6);
+}
+
+.term-thumb {
+  position: absolute;
+  left: 0;
+  width: 100%;
+  border-radius: 3;
+  background-color: var(--term-scrollbar, #ffffff40);
+}

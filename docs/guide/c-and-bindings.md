@@ -116,6 +116,7 @@ The mark `group=<path>` in the spec gives the object of each function. rf-gen ch
 | `node.math` | `node.math` | an editable formula (math with `editable`): commands and the toolbar state | `edit`, `getEditState` |
 | `node.propertyGrid` | `node.propertyGrid` | the values of a property-grid | `setValues`, `nextEvent`, `paste` |
 | `node.nodeGraph` | `node.nodeGraph` | the view of a node-graph | `setView`, `getView`, `convertPoint` |
+| `node.terminal` | `node.terminal` | a terminal: the bytes of the app's transport, its size, its screen ([terminal.md](terminal.md)) | `write`, `sendInput`, `answerClipboard`, `getInfo`, `getText`, `find` |
 | `node.controls` | `node.controls` | context menus, toasts, drawers | `openContextMenu`, `dismissToast`, `setDrawerOpen` |
 | `app` | `App` | the running app: the loop, windows, file dialogs, URLs, quitting, the saved state | `createWindow`, `run`, `pollEvents`, `nextEvent`, `quit`, `setPreventQuit`, `openSavedState`, `getSavedValue`, `setSavedValue`, `saveState` |
 | `window` | `Window` | a native window: size, place, title, the clipboard | `getState`, `setTitle`, `setSize`, `setMaximized`, `setFullscreen`, `setClipboardText` |

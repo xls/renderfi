@@ -31,53 +31,53 @@ const SHIFT: Mods = Mods { shift: true, ..NONE };
 const CTRL: Mods = Mods { ctrl: true, ..NONE };
 const ALT: Mods = Mods { alt: true, ..NONE };
 
-fn click(ui: &Ui, vt: &mut Vterm, col: f32, row: f32, mods: Mods) {
+fn click(vt: &mut Vterm, col: f32, row: f32, mods: Mods) {
     let (x, y) = at(vt, col, row);
-    vt.pointer_down(ui, MouseButton::Left, x, y, mods);
-    vt.pointer_up(ui, MouseButton::Left, x, y, mods);
+    vt.pointer_down(MouseButton::Left, x, y, mods);
+    vt.pointer_up(MouseButton::Left, x, y, mods);
 }
 
 #[test]
 fn double_and_triple_click_alt_drag_and_shift_click() {
-    let (ui, mut vt) = setup();
+    let (_ui, mut vt) = setup();
     vt.feed(b"open ~/src/main.rs:42 now\r\nsecond line here");
     // double click: a word with path characters
-    click(&ui, &mut vt, 8.0, 0.0, NONE);
-    click(&ui, &mut vt, 8.0, 0.0, NONE);
+    click(&mut vt, 8.0, 0.0, NONE);
+    click(&mut vt, 8.0, 0.0, NONE);
     assert_eq!(vt.selected_text().as_deref(), Some("~/src/main.rs:42"));
     // triple click: the line
-    click(&ui, &mut vt, 8.0, 0.0, NONE);
+    click(&mut vt, 8.0, 0.0, NONE);
     assert_eq!(vt.selected_text().as_deref(), Some("open ~/src/main.rs:42 now"));
     // Shift+click extends (by lines, the mode of the selection)
     std::thread::sleep(Duration::from_millis(450));
-    click(&ui, &mut vt, 2.0, 1.0, SHIFT);
+    click(&mut vt, 2.0, 1.0, SHIFT);
     assert_eq!(vt.selected_text().as_deref(), Some("open ~/src/main.rs:42 now\nsecond line here"));
     // Alt+drag: a rectangle
     std::thread::sleep(Duration::from_millis(450));
     let (x0, y0) = at(&vt, 1.0, 0.0);
     let (x1, y1) = at(&vt, 4.0, 1.0);
-    vt.pointer_down(&ui, MouseButton::Left, x0 - 2.0, y0, ALT);
-    vt.pointer_move(&ui, x1 - 2.0, y1, ALT);
-    vt.pointer_up(&ui, MouseButton::Left, x1 - 2.0, y1, ALT);
+    vt.pointer_down(MouseButton::Left, x0 - 2.0, y0, ALT);
+    vt.pointer_move(x1 - 2.0, y1, ALT);
+    vt.pointer_up(MouseButton::Left, x1 - 2.0, y1, ALT);
     assert_eq!(vt.selected_text().as_deref(), Some("pen\neco"));
     // a custom word character set: '/' ends words
     vt.set_settings(Settings { word_chars: "-_".into(), ..Settings::default() });
     std::thread::sleep(Duration::from_millis(450));
-    click(&ui, &mut vt, 12.0, 0.0, NONE);
-    click(&ui, &mut vt, 12.0, 0.0, NONE);
+    click(&mut vt, 12.0, 0.0, NONE);
+    click(&mut vt, 12.0, 0.0, NONE);
     assert_eq!(vt.selected_text().as_deref(), Some("main"));
 }
 
 #[test]
 fn shift_selects_while_the_program_has_the_mouse() {
-    let (ui, mut vt) = setup();
+    let (_ui, mut vt) = setup();
     vt.feed(b"hello world\x1b[?1000h\x1b[?1006h");
     let (x, y) = at(&vt, 1.0, 0.0);
-    assert!(!vt.pointer_down(&ui, MouseButton::Left, x, y, NONE).is_empty());
-    vt.pointer_up(&ui, MouseButton::Left, x, y, NONE);
+    assert!(!vt.pointer_down(MouseButton::Left, x, y, NONE).is_empty());
+    vt.pointer_up(MouseButton::Left, x, y, NONE);
     std::thread::sleep(Duration::from_millis(450));
-    assert!(vt.pointer_down(&ui, MouseButton::Left, x, y, SHIFT).is_empty());
-    assert!(vt.pointer_down(&ui, MouseButton::Left, x, y, SHIFT).is_empty());
+    assert!(vt.pointer_down(MouseButton::Left, x, y, SHIFT).is_empty());
+    assert!(vt.pointer_down(MouseButton::Left, x, y, SHIFT).is_empty());
     assert_eq!(vt.selected_text().as_deref(), Some("hello"));
 }
 
@@ -111,7 +111,7 @@ fn links_hover_and_ctrl_click() {
     let before = ui.render(W as u32, H as u32, 1.0);
     // hovering an OSC 8 link underlines it
     let (x, y) = at(&vt, 2.0, 0.0);
-    vt.pointer_move(&ui, x, y, NONE);
+    vt.pointer_move(x, y, NONE);
     assert_eq!(vt.hover().map(|h| h.url.as_str()), Some("https://example.com/"));
     vt.sync(&mut ui);
     let after = ui.render(W as u32, H as u32, 1.0);
@@ -119,18 +119,18 @@ fn links_hover_and_ctrl_click() {
     let changed = (8..(8.0 + 6.0 * m.cell_w) as u32).any(|x| (6..(6.0 + m.cell_h) as u32).any(|y| before.pixel(x, y) != after.pixel(x, y)));
     assert!(changed, "no underline drawn");
     // Ctrl+click asks the app to open it
-    vt.pointer_down(&ui, MouseButton::Left, x, y, CTRL);
+    vt.pointer_down(MouseButton::Left, x, y, CTRL);
     assert_eq!(vt.take_requests(), [Request::OpenUrl("https://example.com/".into())]);
     assert!(vt.selection.is_none());
     // a URL in the text is a link only with Ctrl; the final '.' is not part of it
     let (x, y) = at(&vt, 15.0, 0.0);
-    vt.pointer_move(&ui, x, y, NONE);
+    vt.pointer_move(x, y, NONE);
     assert!(vt.hover().is_none());
-    vt.update_hover(&ui, CTRL);
+    vt.update_hover(CTRL);
     assert_eq!(vt.hover().map(|h| h.url.as_str()), Some("http://plain.example/x"));
     // links can be turned off
     vt.set_settings(Settings { open_links: false, ..Settings::default() });
-    vt.pointer_down(&ui, MouseButton::Left, x, y, CTRL);
+    vt.pointer_down(MouseButton::Left, x, y, CTRL);
     assert!(vt.take_requests().is_empty());
 }
 
@@ -163,7 +163,7 @@ fn ime_preedit_at_the_cursor() {
     assert_eq!(vt.view.preedit_shown(), Some(("にほん", (2, 0))));
     // the candidate window goes to the cursor cell
     let r = ui.ime_area().expect("ime area");
-    let (cx, cy, cw, ch) = vt.view.cell_rect(&ui, 2, 0).unwrap();
+    let (cx, cy, cw, ch) = vt.view.cell_rect(2, 0).unwrap();
     assert_eq!((r.x, r.y, r.width, r.height), (cx, cy, cw, ch));
     // the box is drawn over the cells
     ui.update(W, H);

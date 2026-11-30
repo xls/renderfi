@@ -227,6 +227,13 @@ typedef struct RfPluginApi {
     PFN_rfNodeGraphSetView rfNodeGraphSetView;
     PFN_rfNodeGraphGetView rfNodeGraphGetView;
     PFN_rfNodeGraphConvertPoint rfNodeGraphConvertPoint;
+    PFN_rfEnableTerminal rfEnableTerminal;
+    PFN_rfTerminalWrite rfTerminalWrite;
+    PFN_rfTerminalSendInput rfTerminalSendInput;
+    PFN_rfTerminalAnswerClipboard rfTerminalAnswerClipboard;
+    PFN_rfTerminalGetInfo rfTerminalGetInfo;
+    PFN_rfTerminalGetText rfTerminalGetText;
+    PFN_rfTerminalFind rfTerminalFind;
     PFN_rfSetSkinScheme rfSetSkinScheme;
     PFN_rfDataGridSetColumnTemplate rfDataGridSetColumnTemplate;
     PFN_rfTreeClear rfTreeClear;
@@ -606,6 +613,13 @@ static inline RfResult rf_plugin_load_api(const RfPluginContext* pContext) {
     rf_plugin_api.rfNodeGraphSetView = (PFN_rfNodeGraphSetView)pContext->getProcAddress("rfNodeGraphSetView", 18);
     rf_plugin_api.rfNodeGraphGetView = (PFN_rfNodeGraphGetView)pContext->getProcAddress("rfNodeGraphGetView", 18);
     rf_plugin_api.rfNodeGraphConvertPoint = (PFN_rfNodeGraphConvertPoint)pContext->getProcAddress("rfNodeGraphConvertPoint", 23);
+    rf_plugin_api.rfEnableTerminal = (PFN_rfEnableTerminal)pContext->getProcAddress("rfEnableTerminal", 16);
+    rf_plugin_api.rfTerminalWrite = (PFN_rfTerminalWrite)pContext->getProcAddress("rfTerminalWrite", 15);
+    rf_plugin_api.rfTerminalSendInput = (PFN_rfTerminalSendInput)pContext->getProcAddress("rfTerminalSendInput", 19);
+    rf_plugin_api.rfTerminalAnswerClipboard = (PFN_rfTerminalAnswerClipboard)pContext->getProcAddress("rfTerminalAnswerClipboard", 25);
+    rf_plugin_api.rfTerminalGetInfo = (PFN_rfTerminalGetInfo)pContext->getProcAddress("rfTerminalGetInfo", 17);
+    rf_plugin_api.rfTerminalGetText = (PFN_rfTerminalGetText)pContext->getProcAddress("rfTerminalGetText", 17);
+    rf_plugin_api.rfTerminalFind = (PFN_rfTerminalFind)pContext->getProcAddress("rfTerminalFind", 14);
     rf_plugin_api.rfSetSkinScheme = (PFN_rfSetSkinScheme)pContext->getProcAddress("rfSetSkinScheme", 15);
     rf_plugin_api.rfDataGridSetColumnTemplate = (PFN_rfDataGridSetColumnTemplate)pContext->getProcAddress("rfDataGridSetColumnTemplate", 27);
     rf_plugin_api.rfTreeClear = (PFN_rfTreeClear)pContext->getProcAddress("rfTreeClear", 11);
@@ -977,6 +991,13 @@ static inline RfResult rf_plugin_load_api(const RfPluginContext* pContext) {
 #define rfNodeGraphSetView rf_plugin_api.rfNodeGraphSetView
 #define rfNodeGraphGetView rf_plugin_api.rfNodeGraphGetView
 #define rfNodeGraphConvertPoint rf_plugin_api.rfNodeGraphConvertPoint
+#define rfEnableTerminal rf_plugin_api.rfEnableTerminal
+#define rfTerminalWrite rf_plugin_api.rfTerminalWrite
+#define rfTerminalSendInput rf_plugin_api.rfTerminalSendInput
+#define rfTerminalAnswerClipboard rf_plugin_api.rfTerminalAnswerClipboard
+#define rfTerminalGetInfo rf_plugin_api.rfTerminalGetInfo
+#define rfTerminalGetText rf_plugin_api.rfTerminalGetText
+#define rfTerminalFind rf_plugin_api.rfTerminalFind
 #define rfSetSkinScheme rf_plugin_api.rfSetSkinScheme
 #define rfDataGridSetColumnTemplate rf_plugin_api.rfDataGridSetColumnTemplate
 #define rfTreeClear rf_plugin_api.rfTreeClear

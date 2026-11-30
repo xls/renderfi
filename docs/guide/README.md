@@ -228,6 +228,7 @@ Run it: `cargo run --release -p renderfi --example guide_hello -- window`. Click
 | [data-grid.md](data-grid.md) | `data-grid`: a table for a million rows with selection, editing, sorting, copy and paste |
 | [native-widgets.md](native-widgets.md) | a widget that measures, paints and handles input in your own code (Rust, C, C++): huge grids, scopes, editors |
 | [node-graph.md](node-graph.md) | `rf-nodegraph`: a node editor where the nodes are real UI (widgets inside), with ports, wires styled by CSS, pan and zoom, a minimap, undo; 5,000 nodes stay fast |
+| [terminal.md](terminal.md) | `rf-terminal`: a terminal element that runs a program on a pty, or shows the bytes of the app's own transport (SSH, a serial port) with keys out as actions; colors by CSS variables |
 | [custom-widgets-modeler.md](custom-widgets-modeler.md) | building a large widget of your own, shown on the modeler's 3D view: the picture, overlays, input, the gizmo, picking, undo by snapshot, a shared document, pointer lock, tests |
 | [cookbook.md](cookbook.md) | 34 complete recipes: forms, validation, undo, editors, lists, trees, dialogs, menus, drag, charts, images, 3D, custom widgets, threads, tests, a single binary |
 | [testing.md](testing.md) | `rf-testkit`: drive your app in tests like a user (locators, clicks, keys, waiting, checks, screenshots, goldens) |

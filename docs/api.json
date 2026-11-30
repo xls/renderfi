@@ -31,6 +31,7 @@
     {"kind": "group", "path": "node.math", "handle": null, "doc": "An editable formula (math with editable): its commands and the state for a toolbar."},
     {"kind": "group", "path": "node.propertyGrid", "handle": null, "doc": "The values of a property-grid node."},
     {"kind": "group", "path": "node.nodeGraph", "handle": null, "doc": "The view of a node-graph node."},
+    {"kind": "group", "path": "node.terminal", "handle": null, "doc": "A terminal node: the bytes of the app's transport, its size, its screen."},
     {"kind": "group", "path": "node.controls", "handle": null, "doc": "Context menus, toasts and drawers."},
     {"kind": "group", "path": "app", "handle": "RfApp", "doc": "The running app: the run loop, windows, file dialogs, URLs."},
     {"kind": "group", "path": "window", "handle": "RfWindow", "doc": "A native window: size, place, title, fullscreen, the clipboard."},
@@ -173,7 +174,9 @@
       {"name": "RF_STRUCTURE_TYPE_BEFORE_INPUT", "value": 92, "doc": ""},
       {"name": "RF_STRUCTURE_TYPE_SAVED_STATE_INFO", "value": 93, "doc": ""},
       {"name": "RF_STRUCTURE_TYPE_MATH_EDIT_INFO", "value": 94, "doc": ""},
-      {"name": "RF_STRUCTURE_TYPE_MATH_EDIT_STATE", "value": 95, "doc": ""}
+      {"name": "RF_STRUCTURE_TYPE_MATH_EDIT_STATE", "value": 95, "doc": ""},
+      {"name": "RF_STRUCTURE_TYPE_TERMINAL_INFO", "value": 96, "doc": ""},
+      {"name": "RF_STRUCTURE_TYPE_TERMINAL_FIND_INFO", "value": 97, "doc": ""}
     ]},
     {"kind": "enum", "name": "RfInputType", "type": "int32_t", "doc": "Kind of an RfInputEvent.", "values": [
       {"name": "RF_INPUT_POINTER_MOVE", "value": 0, "doc": "x, y"},
@@ -1985,7 +1988,7 @@
       {"name": "specVersion", "type": "uint32_t", "array": null, "len": null, "nullable": false, "doc": "The version of the extension."}
     ]},
     {"kind": "flags", "name": "RfFeatureFlags", "type": "uint32_t", "doc": "The parts this build of the library has (its Cargo features, see docs/guide/slim-builds.md). A function of a part that is not in returns RF_ERROR_FEATURE_NOT_PRESENT.", "values": [
-      {"name": "RF_FEATURE_WIDGETS_BIT", "value": 1, "doc": "rf-widgets: rfEnableWidgets, the data grid, and math with rfEnableMath (feature widgets)."},
+      {"name": "RF_FEATURE_WIDGETS_BIT", "value": 1, "doc": "rf-widgets: rfEnableWidgets, the data grid, math with rfEnableMath and the terminal with rfEnableTerminal (feature widgets)."},
       {"name": "RF_FEATURE_CODE_EDITOR_BIT", "value": 2, "doc": "The code editor: the rfCodeEditor functions (feature code-editor)."},
       {"name": "RF_FEATURE_LANGUAGE_SERVER_BIT", "value": 4, "doc": "Language servers for the code editor (feature lsp)."},
       {"name": "RF_FEATURE_TOOLS_BIT", "value": 8, "doc": "The developer tools of rfInstallTools: the profiler, the inspector, the layout editor and the inspection protocol (feature tools)."},
@@ -2251,6 +2254,72 @@
       {"name": "pInfo", "type": "const RfNodeGraphPointInfo*", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
       {"name": "pX", "type": "float*", "dir": "out", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
       {"name": "pY", "type": "float*", "dir": "out", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""}
+    ]},
+    {"kind": "enum", "name": "RfTerminalMode", "type": "int32_t", "doc": "How a terminal gets its bytes (RfTerminalInfo.mode).", "values": [
+      {"name": "RF_TERMINAL_MODE_APP", "value": 0, "doc": "No command: the app writes what its transport received with rfTerminalWrite, and sends the bytes of each term.input action."},
+      {"name": "RF_TERMINAL_MODE_PROCESS", "value": 1, "doc": "The command runs on a pseudo terminal; the terminal carries its bytes itself."}
+    ]},
+    {"kind": "struct", "name": "RfTerminalInfo", "sType": "RF_STRUCTURE_TYPE_TERMINAL_INFO", "doc": "The state of a terminal node, from rfTerminalGetInfo.", "fields": [
+      {"name": "sType", "type": "RfStructureType", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "pNext", "type": "const void*", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "mode", "type": "RfTerminalMode", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "columns", "type": "uint32_t", "array": null, "len": null, "nullable": false, "doc": "The size in cells: what the program is told (SSH: window-change)."},
+      {"name": "rows", "type": "uint32_t", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "widthPx", "type": "uint32_t", "array": null, "len": null, "nullable": false, "doc": "The size of the cells in device pixels."},
+      {"name": "heightPx", "type": "uint32_t", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "running", "type": "RfBool32", "array": null, "len": null, "nullable": false, "doc": "The program runs (process mode)."},
+      {"name": "exited", "type": "RfBool32", "array": null, "len": null, "nullable": false, "doc": "The program ended; exitCode holds its status."},
+      {"name": "exitCode", "type": "int32_t", "array": null, "len": null, "nullable": false, "doc": "The exit status as the OS gives it (on Unix the wait status: the code is exitCode >> 8)."},
+      {"name": "processId", "type": "int32_t", "array": null, "len": null, "nullable": false, "doc": "The program's process id while it runs, else 0."}
+    ]},
+    {"kind": "flags", "name": "RfTerminalFindFlags", "type": "uint32_t", "doc": "How rfTerminalFind looks.", "values": [
+      {"name": "RF_TERMINAL_FIND_BACKWARD_BIT", "value": 1, "doc": "Towards older lines (up). Without it: down."},
+      {"name": "RF_TERMINAL_FIND_CASE_SENSITIVE_BIT", "value": 2, "doc": "Upper and lower case differ."}
+    ]},
+    {"kind": "struct", "name": "RfTerminalFindInfo", "sType": "RF_STRUCTURE_TYPE_TERMINAL_FIND_INFO", "doc": "What rfTerminalFind looks for.", "fields": [
+      {"name": "sType", "type": "RfStructureType", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "pNext", "type": "const void*", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "pText", "type": "const char*", "array": null, "len": "pTextLength", "nullable": false, "doc": "The text to find (UTF-8). A match does not go across lines."},
+      {"name": "pTextLength", "type": "size_t", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "flags", "type": "RfTerminalFindFlags", "array": null, "len": null, "nullable": false, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfEnableTerminal", "group": "ui.engine.types", "method": "enableTerminal", "also": null, "returns": "RfResult", "returnsNullable": false, "thread": "owner", "read": false, "empty": false, "async": null, "feature": "widgets", "doc": "Register the terminal node type of rf-terminal: <terminal command=\"bash\" args=\"-l\"/> runs a program on a pseudo terminal (Linux and macOS: a pty; Windows: ConPTY; the web has none: there it sends term.error), <terminal/> without command takes the bytes of the app's transport (rfTerminalWrite) and sends what the user types as term.input actions. Its look is CSS: font-family, font-size, padding and the --term-* colors. A second call does nothing.", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfTerminalWrite", "group": "node.terminal", "method": "write", "also": null, "returns": "RfResult", "returnsNullable": false, "thread": "owner", "read": false, "empty": false, "async": null, "feature": "widgets", "doc": "Give a terminal bytes its transport received: the output of the program on the other side. They are parsed at the next update, at most about 12 ms of them per frame, so a flood of output still shows frames. RF_ERROR_INVALID_HANDLE when the node is not a terminal. The same as rf_terminal::write in Rust.", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "node", "type": "RfNode", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": "A terminal."},
+      {"name": "pData", "type": "const uint8_t*", "dir": "in", "len": "dataLength", "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "dataLength", "type": "size_t", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfTerminalSendInput", "group": "node.terminal", "method": "sendInput", "also": null, "returns": "RfResult", "returnsNullable": false, "thread": "owner", "read": false, "empty": false, "async": null, "feature": "widgets", "doc": "Send bytes to the program as if the user typed them: to the pty in process mode, as a term.input action in app mode (a Run button, a macro). RF_ERROR_INVALID_HANDLE when the node is not a terminal.", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "node", "type": "RfNode", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": "A terminal."},
+      {"name": "pData", "type": "const uint8_t*", "dir": "in", "len": "dataLength", "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "dataLength", "type": "size_t", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfTerminalAnswerClipboard", "group": "node.terminal", "method": "answerClipboard", "also": null, "returns": "RfResult", "returnsNullable": false, "thread": "owner", "read": false, "empty": false, "async": null, "feature": "widgets", "doc": "Answer a term.clipboard-read action (a program asked for the clipboard with OSC 52; only with the property clipboard-read): allow 1 gives the program pText, allow 0 refuses (the program gets an empty answer). Until the answer the program waits. RF_ERROR_INVALID_HANDLE when the node is not a terminal.", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "node", "type": "RfNode", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": "A terminal."},
+      {"name": "pText", "type": "const char*", "dir": "in", "len": "textLength", "optional": true, "nullable": false, "life": null, "destroy": null, "doc": "The clipboard's text; NULL when refused."},
+      {"name": "textLength", "type": "size_t", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "allow", "type": "RfBool32", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfTerminalGetInfo", "group": "node.terminal", "method": "getInfo", "also": null, "returns": "RfResult", "returnsNullable": false, "thread": "owner", "read": true, "empty": false, "async": null, "feature": "widgets", "doc": "The state of a terminal: its mode, its size in cells and pixels, its program. RF_ERROR_INVALID_HANDLE when the node is not a terminal.", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "node", "type": "RfNode", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": "A terminal."},
+      {"name": "pInfo", "type": "RfTerminalInfo*", "dir": "out", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": "Comes back with sType set and pNext NULL."}
+    ]},
+    {"kind": "function", "name": "rfTerminalGetText", "group": "node.terminal", "method": "getText", "also": null, "returns": "RfResult", "returnsNullable": false, "thread": "owner", "read": true, "empty": true, "async": null, "feature": "widgets", "doc": "The rows in view as text, one line per row, trailing spaces cut: what tests and screen readers read. Valid until the next call of this function. RF_EMPTY before the terminal's first update (it has no screen yet); RF_ERROR_INVALID_HANDLE when the node is not a terminal.", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "node", "type": "RfNode", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": "A terminal."},
+      {"name": "pText", "type": "const char**", "dir": "out", "len": "pLength", "optional": false, "nullable": false, "life": "next", "destroy": null, "doc": ""},
+      {"name": "pLength", "type": "size_t*", "dir": "out", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfTerminalFind", "group": "node.terminal", "method": "find", "also": null, "returns": "RfResult", "returnsNullable": false, "thread": "owner", "read": false, "empty": true, "async": null, "feature": "widgets", "doc": "Find text in the history and the screen, select it and scroll the view to it. The search starts after the selection (before it, backward), else at the bottom, and goes round once. RF_EMPTY when the text is not found or the terminal has no screen yet; RF_ERROR_INVALID_HANDLE when the node is not a terminal.", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "node", "type": "RfNode", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": "A terminal."},
+      {"name": "pInfo", "type": "const RfTerminalFindInfo*", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""}
     ]},
     {"kind": "function", "name": "rfSetSkinScheme", "group": "ui.styles", "method": "setSkinScheme", "also": null, "returns": "RfResult", "returnsNullable": false, "thread": "owner", "read": false, "empty": true, "async": null, "feature": "widgets", "doc": "Show the dark or the light side of the skin: the class 'dark' or 'light' on the root node. Call it after rfSetRoot (and again after a new root). RF_EMPTY when there is no root yet.", "params": [
       {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},

@@ -1,0 +1,17 @@
+[package]
+name = "terminal-demo"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "The terminal widget in an app: a local shell next to a terminal that a fake remote feeds (the pattern of an SSH client), with no network"
+publish = false
+
+[dependencies]
+renderfi = { path = "../../crates/renderfi" }
+rf-terminal = { path = "../../crates/rf-terminal" }
+rf-app = { path = "../../crates/rf-app" }
+rf-platform = { path = "../../crates/rf-platform" }
+
+[dev-dependencies]
+# The tests draw with the CPU renderer.
+renderfi = { path = "../../crates/renderfi", features = ["cpu-renderer"] }

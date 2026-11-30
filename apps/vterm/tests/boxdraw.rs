@@ -28,30 +28,30 @@ fn render(scale: f32) -> (renderfi::Surface, Vterm, Ui) {
 }
 
 /// Device pixel rectangle of cell (col, row).
-fn cell(vt: &Vterm, ui: &Ui, col: usize, row: usize, scale: f32) -> (u32, u32, u32, u32) {
-    let (x, y, w, h) = vt.view.cell_rect(ui, col, row).unwrap();
+fn cell(vt: &Vterm, col: usize, row: usize, scale: f32) -> (u32, u32, u32, u32) {
+    let (x, y, w, h) = vt.view.cell_rect(col, row).unwrap();
     let r = |v: f32| (v * scale).round() as u32;
     (r(x), r(y), r(x + w), r(y + h))
 }
 
 fn check(scale: f32) {
-    let (s, vt, ui) = render(scale);
+    let (s, vt, _ui) = render(scale);
     let blue = vt.view.palette().unwrap().ansi[4];
     // the vertical lines: every device row from the top of row 0 to the bottom of row 3 has red in column 0
-    let (x0, y0, x1, _) = cell(&vt, &ui, 0, 0, scale);
-    let (_, _, _, y1) = cell(&vt, &ui, 0, 3, scale);
+    let (x0, y0, x1, _) = cell(&vt, 0, 0, scale);
+    let (_, _, _, y1) = cell(&vt, 0, 3, scale);
     for y in y0..y1 {
         assert!((x0..x1).any(|x| s.pixel(x, y) == RED), "scale {scale}: gap at device row {y} of the vertical line");
     }
     // the horizontal line: every device column of 10 cells has red in row 4
-    let (x0, y0, _, y1) = cell(&vt, &ui, 0, 4, scale);
-    let (_, _, x1, _) = cell(&vt, &ui, 9, 4, scale);
+    let (x0, y0, _, y1) = cell(&vt, 0, 4, scale);
+    let (_, _, x1, _) = cell(&vt, 9, 4, scale);
     for x in x0..x1 {
         assert!((y0..y1).any(|y| s.pixel(x, y) == RED), "scale {scale}: gap at device column {x} of the horizontal line");
     }
     // full blocks: every pixel of the 3x3 cells is red
-    let (x0, y0, _, _) = cell(&vt, &ui, 0, 5, scale);
-    let (_, _, x1, y1) = cell(&vt, &ui, 2, 7, scale);
+    let (x0, y0, _, _) = cell(&vt, 0, 5, scale);
+    let (_, _, x1, y1) = cell(&vt, 2, 7, scale);
     for y in y0..y1 {
         for x in x0..x1 {
             assert_eq!(s.pixel(x, y), RED, "scale {scale}: block pixel {x},{y}");
@@ -59,7 +59,7 @@ fn check(scale: f32) {
     }
     // Powerline: the segment's background meets the arrow with no seam
     // (the triangle's tips at the top and bottom rows are antialiased)
-    let (ax, ay0, _, ay1) = cell(&vt, &ui, 6, 8, scale);
+    let (ax, ay0, _, ay1) = cell(&vt, 6, 8, scale);
     for y in ay0..ay1 {
         assert_eq!(s.pixel(ax - 1, y), blue, "scale {scale}: background before the arrow");
         if y >= ay0 + (ay1 - ay0) / 4 && y < ay1 - (ay1 - ay0) / 4 {
@@ -68,8 +68,8 @@ fn check(scale: f32) {
     }
     // the table border: one unbroken run of red along its middle rows
     // (from the middle of the first corner to the middle of the last one)
-    let (c0, y0, c1, y1) = cell(&vt, &ui, 0, 9, scale);
-    let (d0, _, d1, _) = cell(&vt, &ui, 10, 9, scale);
+    let (c0, y0, c1, y1) = cell(&vt, 0, 9, scale);
+    let (d0, _, d1, _) = cell(&vt, 10, 9, scale);
     for x in (c0 + c1) / 2 + 1..(d0 + d1) / 2 {
         assert!((y0..y1).any(|y| s.pixel(x, y) == RED), "scale {scale}: gap in the border at device column {x}");
     }
