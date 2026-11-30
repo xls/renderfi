@@ -182,6 +182,9 @@ pub const VARS: &[Var] = &[
     // ---- tests, benchmarks and examples
     var(Tests, "RF_AUTOCLOSE_MS", Number, "not set", "`rf_app::auto_close`", "Close the app after this many milliseconds. For checking a window with no person there. `rf_app::run` and `rfRun` read it."),
     var(Tests, "RF_BENCH_FULL", Flag, "0", "none", "The CPU benchmark runs every scene at every size."),
+    var(Tests, "RF_BENCH_SECONDS", Number, "10", "none", "The profiler's open_bench example records this many seconds in the background before it opens the viewer."),
+    var(Tests, "RF_BENCH_WAIT_MS", Number, "3", "none", "The wait of one frame in the profiler's open_bench example, in milliseconds."),
+    var(Tests, "RF_BENCH_ZONES", Number, "300", "none", "The zones per frame of the app in the profiler's open_bench example."),
     var(Tests, "RF_BLESS", Flag, "0", "none", "Tests write their golden files new and do not compare. Look at the difference before you commit."),
     var(Tests, "RF_CASES", Number, "set by each test", "none", "How many random cases the random tests run."),
     var(Tests, "RF_DUMP", Flag, "0", "none", "The modeler example of renderfi prints its node tree."),
