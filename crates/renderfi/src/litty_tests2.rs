@@ -120,3 +120,51 @@ fn kept_line_breaks_update_like_a_full_build() {
     ];
     steps_like_full_builds(BREAKS, 412.0, 900.0, &steps);
 }
+
+/// A story paragraph of litty: a `<repeat>` of runs in a 300 px `p`, the
+/// same runs written out, and in a `display: contents` span.
+const RUNS: &str = r#"<link rel="preset" href="html"><body style="margin: 0; font: 16px sans-serif; width: 300px">
+<p id="p1"><span id="w1">Jack ended things. If you missed it, </span><span id="w2">we covered the plan for Jack</span><span id="w3"> after episode 15.</span></p>
+<p id="p2"><repeat each={runs}><span class="r">{item.text}</span></repeat></p>
+<p id="p3"><span style="display: contents"><span id="c1">Jack ended things. If you missed it, </span><span>we covered the plan for Jack</span><span> after episode 15.</span></span></p>
+</body>"#;
+
+fn runs(texts: &[(&str, &str)]) -> Vec<Row> {
+    texts.iter().map(|(k, t)| Row::new(*k).with("text", *t)).collect()
+}
+
+const THREE: [(&str, &str); 3] = [("a", "Jack ended things. If you missed it, "), ("b", "we covered the plan for Jack"), ("c", " after episode 15.")];
+
+/// The spans a `<repeat>` makes in a paragraph are pieces of its text, as
+/// the same spans written out are: they share lines and break inside
+/// their words. Chromium: "…missed it, we covered" / "the plan for Jack
+/// after episode 15." (renderfi had a line for each span, each at x 0).
+#[test]
+fn the_rows_of_a_repeat_in_a_paragraph_flow_in_its_lines() {
+    let mut ui = load(RUNS, 300.0, 400.0);
+    ui.set_list("runs", runs(&THREE));
+    ui.update(300.0, 400.0);
+    let rows: Vec<NodeId> = ui.select(".r").unwrap();
+    assert_eq!(rows.len(), 3);
+    let (p1, p2) = (rect(&ui, "p1"), rect(&ui, "p2"));
+    assert_eq!(p2.3, p1.3, "as many lines: {p1:?} {p2:?}");
+    for (k, w) in ["w1", "w2", "w3"].iter().enumerate() {
+        let (a, b) = (rect(&ui, w), ui.layout(rows[k]).unwrap().rect);
+        assert_eq!((b.x, b.y - p2.1, b.width, b.height), (a.0, a.1 - p1.1, a.2, a.3), "row {k}");
+    }
+}
+
+/// The list changes: rows come, go, move and change their text; an
+/// update equals a full build.
+#[test]
+fn the_rows_of_a_repeat_in_a_paragraph_update_like_a_full_build() {
+    let steps: Vec<Step> = vec![
+        Box::new(|ui| ui.set_list("runs", runs(&THREE))),
+        Box::new(|ui| ui.set_list("runs", runs(&[THREE[2], THREE[0], THREE[1]]))),
+        Box::new(|ui| ui.set_list("runs", runs(&[THREE[0], THREE[1]]))),
+        Box::new(|ui| ui.set_list("runs", runs(&[THREE[0], ("d", " and more words "), THREE[1], THREE[2]]))),
+        Box::new(|ui| ui.set_list("runs", runs(&[("a", "Jack ended "), ("d", " things"), THREE[2]]))),
+        Box::new(|ui| ui.set_list("runs", Vec::new())),
+    ];
+    steps_like_full_builds(RUNS, 300.0, 400.0, &steps);
+}

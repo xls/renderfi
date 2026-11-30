@@ -2069,6 +2069,9 @@ struct PieceStyle {
     /// `position: absolute` or `fixed`: a box out of the flow, not an
     /// item of a flex row (no gap around it).
     out_of_flow: bool,
+    /// `display: contents` (not `contents-box`): no box of its own, its
+    /// children are pieces of the text it is in (a `<repeat>` in a `p`).
+    contents: bool,
 }
 
 /// A child of a text node, laid out as a box that flows in the text.
@@ -3098,7 +3101,7 @@ fn pieces<'a>(
     styles: &dyn Fn(NodeId) -> Option<PieceStyle>,
 ) -> Pieces<'a> {
     let children = ctx.node(node).map(|n| n.children.as_slice()).unwrap_or(&[]);
-    let flowing = |c: NodeId| flows(ctx, c, types, styles(c).map_or((false, false), |s| (s.inline, s.atomic)));
+    let flowing = |c: NodeId| flows(ctx, c, types, styles(c).map_or((false, false, false), |s| (s.inline, s.atomic, s.contents)));
     let rich = children.iter().any(|&c| flowing(c));
     let boxes = !children.is_empty() && !is_kind(ctx, node, types.input);
     let items = styles(node).is_some_and(|s| s.items_gap.is_some());
@@ -3184,7 +3187,7 @@ fn add_pieces<'a>(
 ) {
     for &c in children {
         let style = styles(c);
-        if !flows(ctx, c, types, style.map_or((false, false), |s| (s.inline, s.atomic))) {
+        if !flows(ctx, c, types, style.map_or((false, false, false), |s| (s.inline, s.atomic, s.contents))) {
             if boxes {
                 // (a ::before node stands before the text of the node it is in)
                 let first = types.before.is_some() && ctx.node(c).map(|n| n.ty) == types.before;
@@ -3208,7 +3211,7 @@ fn add_pieces<'a>(
         let kids = ctx.node(c).map_or(&[][..], |n| n.children.as_slice());
         // a text node with pieces inside shows them, not its own text (as a
         // text node at the top does); a span shows its text, then its pieces
-        let own = is_kind(ctx, c, types.span) || !kids.iter().any(|&k| flows(ctx, k, types, styles(k).map_or((false, false), |s| (s.inline, s.atomic))));
+        let own = is_kind(ctx, c, types.span) || !kids.iter().any(|&k| flows(ctx, k, types, styles(k).map_or((false, false, false), |s| (s.inline, s.atomic, s.contents))));
         let mut text = if own { shown_breaks(resolve_text(ctx, c, language), &style, types) } else { Cow::Borrowed("") };
         if style.bits & TextStyle::TRANSFORM != 0 {
             text = transform_text(text, style.bits & TextStyle::TRANSFORM);
@@ -3291,7 +3294,7 @@ fn piece_style(c: &ComputedStyle) -> Option<PieceStyle> {
     let edges = if c.text.rtl { [r, l] } else { [l, r] };
     let boxed = c.paint.background >> 24 != 0 || s.border.top + s.border.right + s.border.bottom + s.border.left > 0.0;
     let block = s.display == L::Display::Block && !c.inline && !c.inline_box && !s.position.out_of_flow();
-    Some(PieceStyle { text: c.text, inline: c.inline, atomic: atomic(c), block_box: block_box(c), block, edges: edges.map(|e| e.max(0.0)), boxed, items_gap: items_gap(c), out_of_flow: s.position.out_of_flow() })
+    Some(PieceStyle { text: c.text, inline: c.inline, atomic: atomic(c), block_box: block_box(c), block, edges: edges.map(|e| e.max(0.0)), boxed, items_gap: items_gap(c), out_of_flow: s.position.out_of_flow(), contents: s.display == L::Display::Contents && !c.contents_box })
 }
 
 /// The `column-gap` of a text node that is a flex row set by the page
@@ -3357,11 +3360,19 @@ fn item_gaps(out: &mut Pieces, gap: f32, out_of_flow: impl Fn(NodeId) -> bool) {
 }
 
 /// Does `node` flow in a text node it is in (as a piece of its text): a
-/// span, or a text node (not a field) with `display: inline`? `(inline,
-/// atomic)` are from its style: an atomic inline box ([`atomic`]) is a
-/// box in the line, not a piece.
-fn flows(ctx: &Context, node: NodeId, types: TextTypes, (inline, atomic): (bool, bool)) -> bool {
-    !atomic && (is_kind(ctx, node, types.span) || (inline && is_kind(ctx, node, types.text) && !is_kind(ctx, node, types.input)))
+/// span, a text node (not a field) with `display: inline`, or a node with
+/// no box on a web page (`display: contents`, a `<repeat>`: its children
+/// are pieces)?
+/// `(inline, atomic, contents)` are from its style: an atomic inline box
+/// ([`atomic`]) is a box in the line, not a piece.
+fn flows(ctx: &Context, node: NodeId, types: TextTypes, (inline, atomic, contents): (bool, bool, bool)) -> bool {
+    !atomic && (is_kind(ctx, node, types.span) || (contents && types.anonymous.is_some()) || (inline && is_kind(ctx, node, types.text) && !is_kind(ctx, node, types.input)))
+}
+
+/// Has a node with style `cs` no box (`display: contents`, not
+/// `contents-box`): in a text its children are pieces of the text.
+fn no_box(cs: &ComputedStyle) -> bool {
+    cs.layout.display == L::Display::Contents && !cs.contents_box
 }
 
 /// Is a node with style `cs` a box of its own when it is in a line, not a
@@ -3403,7 +3414,12 @@ fn in_text_above(ctx: &Context, node: NodeId, types: TextTypes, layouts: &[Optio
         if is_kind(ctx, p, types.text) {
             return !holds_boxes(style_in(layouts, p));
         }
+        // (a node without a box, a `<repeat>`, passes the text on)
         if !is_kind(ctx, p, types.span) {
+            if types.anonymous.is_some() && style_in(layouts, p).is_some_and(no_box) {
+                at = p;
+                continue;
+            }
             return false;
         }
         // (an atomic span with words is a text of its own; one with
@@ -7439,7 +7455,7 @@ impl FrameState {
         // document cannot be in it either: it would leave the container)
         let mut top = id != pass.root
             && matches!(prop(OWN_TOP_LAYER), Some(Value::Bool(true)))
-            && !(flows(ctx, id, pass.types, (cs.inline, atomic(&cs))) && in_text_above(ctx, id, pass.types, &self.layouts))
+            && !(flows(ctx, id, pass.types, (cs.inline, atomic(&cs), no_box(&cs))) && in_text_above(ctx, id, pass.types, &self.layouts))
             && !self.in_contained(ctx, id);
         // `transition: overlay ... allow-discrete`: a node that leaves the
         // top layer stays there until the transition ends
@@ -7512,7 +7528,7 @@ impl FrameState {
         }
         // a span in a text node (or a text node with `display: inline` in
         // one) has no box of its own: it is part of the text around it
-        let span = flows(ctx, id, pass.types, (cs.inline, atomic(&cs))) && in_text_above(ctx, id, pass.types, &self.layouts);
+        let span = flows(ctx, id, pass.types, (cs.inline, atomic(&cs), no_box(&cs))) && in_text_above(ctx, id, pass.types, &self.layouts);
         // the pointer can point at a piece of text that does something
         // (a link): one with a handler of its own
         let ignores = ignores || (span && !takes_pointer(ctx, id));
@@ -9063,7 +9079,7 @@ impl FrameState {
             let text = match font_set {
                 Some(set) if is_text => {
                     let own = nl.style.text;
-                    let style_of = |n: NodeId| if n == id { Some(PieceStyle { text: own, inline: false, atomic: false, block_box: false, block: false, edges: [0.0; 2], boxed: false, items_gap: items_gap(&nl.style), out_of_flow: false }) } else { self.layout_style(n).and_then(piece_style) };
+                    let style_of = |n: NodeId| if n == id { Some(PieceStyle { text: own, inline: false, atomic: false, block_box: false, block: false, edges: [0.0; 2], boxed: false, items_gap: items_gap(&nl.style), out_of_flow: false, contents: false }) } else { self.layout_style(n).and_then(piece_style) };
                     let p = pieces(ctx, id, inputs.ime, inputs.language, types, &style_of);
                     placeholder = p.placeholder;
                     let mut end = 0;

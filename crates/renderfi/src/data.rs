@@ -27,6 +27,10 @@ pub(crate) struct Template {
     /// The sandboxed document the template is part of (its container):
     /// rows built later belong to it too.
     pub sandbox: Option<NodeId>,
+    /// The tag of the element the `<repeat>` or `<show>` is in (through
+    /// other repeats and shows): with the HTML preset, rows built in a
+    /// text (a `p`, a `span`) are pieces of that text.
+    pub host: Option<String>,
 }
 
 /// A template keeps a small document of its own when that lets go of this
@@ -40,13 +44,24 @@ impl Template {
     /// (`Document::subtrees`). A document with source positions is kept
     /// whole: the tools show its nodes by their place in it.
     pub fn new(doc: &Arc<Document>, children: Vec<usize>, sandbox: Option<NodeId>) -> Template {
+        let host = children.first().and_then(|&c| {
+            let mut at = doc.nodes[c].parent?;
+            loop {
+                at = doc.nodes[at].parent?;
+                match &doc.nodes[at].kind {
+                    rf_markup::NodeKind::Element { tag, .. } if tag == "repeat" || tag == "show" => {}
+                    rf_markup::NodeKind::Element { tag, .. } => return Some(tag.clone()),
+                    rf_markup::NodeKind::Text(_) => return None,
+                }
+            }
+        });
         if doc.spans.is_none() && doc.nodes.len() >= TEMPLATE_SAVES {
             let (small, tops) = doc.subtrees(&children);
             if small.nodes.len() + TEMPLATE_SAVES <= doc.nodes.len() && small.nodes.len() * 2 <= doc.nodes.len() {
-                return Template { doc: Arc::new(small), children: tops, sandbox };
+                return Template { doc: Arc::new(small), children: tops, sandbox, host };
             }
         }
-        Template { doc: doc.clone(), children, sandbox }
+        Template { doc: doc.clone(), children, sandbox, host }
     }
 }
 
@@ -477,7 +492,11 @@ impl Ui {
         // A `<show>` and a `<repeat>` have no box: their content is built
         // as the content of a box is (loose text becomes text nodes; with
         // the HTML preset text and inline elements flow in lines)
-        let roots: Vec<NodeId> = if self.html_preset() {
+        let roots: Vec<NodeId> = if self.html_preset() && template.host.as_deref().is_some_and(|t| self.html_text_host(t)) {
+            // (rows in a text are pieces of it, as the text's own children
+            // are: spans, and loose text as anonymous pieces)
+            self.html_pieces(&doc, &template.children, errors, &mut created)
+        } else if self.html_preset() {
             self.html_nodes(&doc, &template.children, false, errors, &mut created)
         } else {
             let mut roots = Vec::new();
