@@ -7,9 +7,9 @@ description = "A game HUD on core renderfi: CSS and markup, one native widget of
 publish = false
 
 [features]
-# `--shots DIR`: pictures of scripted scenes, drawn by the CPU renderer.
-# The size table of docs/guide/slim-builds.md builds without it.
-default = ["shots"]
+# `--shots DIR`: pictures of scripted scenes, drawn by the CPU renderer
+# (`--features shots`). Off by default, like the CPU renderer.
+default = []
 shots = ["rf-app/cpu-renderer"]
 
 # The "game" preset of docs/guide/slim-builds.md: the core engine with the

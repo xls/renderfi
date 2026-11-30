@@ -1,7 +1,7 @@
 <h1 align="center">renderfi</h1>
 
 <p align="center">
-  <b>Write your UI in HTML and CSS. Ship it as a native app that starts fast, uses little memory and draws on the GPU.</b>
+  <b>Write your own markup, or plain HTML. Build the UI with CSS. Ship it as a native app that starts fast, uses little memory and draws on the GPU.</b>
 </p>
 
 <p align="center">
@@ -73,8 +73,9 @@ logic stays in your own language: input goes in, named actions come out.
 The UI never calls your code.
 
 **The GPU on every platform.** Vulkan on Linux, Direct3D 12 on Windows,
-Metal on macOS, WebGPU in the browser. A CPU renderer is there
-as a fallback and for tests without a GPU.
+Metal on macOS, WebGPU in the browser. A default build has only the GPU
+renderers. A CPU renderer is an opt-in feature (`cpu-renderer`), for tests
+and as a fallback on machines without a GPU.
 
 **Nothing from crates.io.** The `Cargo.lock` of the workspace lists no
 crate from crates.io. Text shaping, the image decoders, the window code
@@ -172,8 +173,9 @@ and the GPU backends are written in this repository.
 
 ### Rendering
 
-- GPU backends: Vulkan, Direct3D 12, Metal and WebGPU; a CPU renderer as a
-  fallback ([app-loop.md](docs/guide/app-loop.md#renderers)).
+- GPU backends: Vulkan, Direct3D 12, Metal and WebGPU; a CPU renderer as an
+  opt-in fallback, the feature `cpu-renderer`
+  ([app-loop.md](docs/guide/app-loop.md#renderers)).
 - A frame draws only what changed: kept pieces of the display list, kept
   GPU buffers, and on Vulkan only the damaged pixels.
 - SVG, images (PNG, JPEG, WebP, GIF, TIFF, BMP, ICO, TGA, QOI, PSD, HDR,
@@ -309,11 +311,13 @@ headless on the GPU (Vulkan) at scale 2.
 
 ## Quick start
 
-renderfi is not on crates.io. Clone the repository, then get the CPU
-renderer (fatmap) once:
+renderfi is not on crates.io. Clone the repository and run the apps; they
+draw with the GPU. The CPU renderer (fatmap) is the opt-in feature
+`cpu-renderer`: the tests use it, and so do pictures without a window.
+Get fatmap once before you run the tests or turn the feature on:
 
 ```sh
-sh scripts/bootstrap.sh                  # Windows: scripts\bootstrap.cmd
+sh scripts/bootstrap.sh                  # fatmap, for the tests and cpu-renderer. Windows: scripts\bootstrap.cmd
 cargo run --release -p showcase          # every demo, with its CSS to edit live
 cargo run --release -p modeler           # a 3D modeler with docking panels
 cargo run --release -p nodegraph         # the node graph
@@ -400,7 +404,7 @@ print("wrote", out)
 ```
 
 ```sh
-cargo build --release -p rf-capi && python3 examples/python/hello.py
+cargo build --release -p rf-capi --features cpu-renderer && python3 examples/python/hello.py
 ```
 
 The C, C++ and Swift versions are in

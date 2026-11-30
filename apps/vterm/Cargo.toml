@@ -14,3 +14,7 @@ rf-trace = { path = "../../crates/rf-trace" }
 rf-profiler = { path = "../../crates/rf-profiler" }
 rf-app = { path = "../../crates/rf-app" }
 rf-platform = { path = "../../crates/rf-platform" }
+
+[dev-dependencies]
+# The tests and the bench draw with the CPU renderer.
+renderfi = { path = "../../crates/renderfi", features = ["cpu-renderer"] }

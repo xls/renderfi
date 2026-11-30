@@ -76,12 +76,15 @@ try {
         Invoke-CheckCrate "rf-widgets" "basic tree-view data-grid property-grid dock pickers code-editor skins"
         Invoke-CheckCrate "rf-access" "bridge"
         Invoke-CheckCrate "rf-app" "cpu-renderer tools accessibility"
+        Invoke-CheckCrate "rf-testkit" "cpu-renderer"
+        Invoke-CheckCrate "rf-inspect" "agent cpu-renderer"
+        Invoke-CheckCrate "modeler" "cpu-renderer"
         Invoke-CheckCrate "rf-capi" "cpu-renderer widgets code-editor node-graph lsp tools accessibility images font-sans store net router intl"
 
         # the presets of the guide
         Invoke-Check @("-p", "slim-builds")                          # core + basic widgets, no tools, no CPU renderer, PNG and JPEG
         Invoke-Check @("-p", "game-hud", "--no-default-features")    # core only, no widgets, no tools, no CPU renderer
-        Invoke-Check @("-p", "game-hud")                             # ... with its screenshots (the CPU renderer)
+        Invoke-Check @("-p", "game-hud", "--features", "shots")      # ... with its screenshots (the CPU renderer)
         Invoke-Check @("-p", "rf-capi", "--no-default-features", "--features", "font-sans,animations")   # the slimmest C library
         Invoke-Check @("--workspace", "--all-targets")               # everything
 
@@ -104,7 +107,7 @@ try {
     $target = "target"
     if ($env:CARGO_TARGET_DIR) { $target = $env:CARGO_TARGET_DIR }
     Invoke-Tool cargo @("build", "-q", "--profile", "slim", "-p", "slim-builds")
-    Invoke-Tool cargo @("build", "-q", "--profile", "slim", "-p", "game-hud", "--no-default-features")
+    Invoke-Tool cargo @("build", "-q", "--profile", "slim", "-p", "game-hud")
     Invoke-Tool cargo @("build", "-q", "--profile", "dist", "-p", "modeler")
 
     function Write-Row([string]$Name, [string]$File) {

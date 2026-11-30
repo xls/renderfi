@@ -11,6 +11,9 @@ default = ["agent"]
 # and the socket server. Without it only the client is built, which needs
 # no UI code (the command-line tool).
 agent = ["dep:renderfi", "dep:rf-testkit", "dep:rf-markup", "dep:rf-editor"]
+# Pictures (`Page.screenshot`, `Page.captureFrame`) are drawn by the CPU
+# renderer. Without it they fail with an error that says so.
+cpu-renderer = ["agent", "renderfi?/cpu-renderer"]
 
 [dependencies]
 rf-util = { path = "../rf-util" }
@@ -19,7 +22,9 @@ rf-markup = { path = "../rf-markup", optional = true }
 # the layout editor's operations (the Editor.* methods)
 rf-editor = { path = "../rf-editor", optional = true }
 # locators and the rules of "a user could click this"
-rf-testkit = { path = "../rf-testkit", optional = true }
+rf-testkit = { path = "../rf-testkit", optional = true, default-features = false }
 
 [dev-dependencies]
+# The tests take screenshots (the CPU renderer).
+rf-inspect = { path = ".", features = ["cpu-renderer"] }
 rf-widgets = { path = "../rf-widgets" }

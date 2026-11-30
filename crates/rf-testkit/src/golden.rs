@@ -6,9 +6,8 @@
 //! goes to the out directory. With the environment variable `RF_BLESS`
 //! set, the new output is stored as the golden instead.
 
-use crate::app::TestApp;
-use crate::driver::Driver;
-use crate::locator::Locator;
+#[cfg(all(feature = "cpu-renderer", not(target_arch = "wasm32")))]
+use crate::{app::TestApp, driver::Driver, locator::Locator};
 use renderfi::{Rect, Surface};
 use std::path::{Path, PathBuf};
 
@@ -134,6 +133,8 @@ pub fn crop(src: &Surface, rect: Rect) -> Surface {
     out
 }
 
+// Pictures need the CPU renderer (the feature `cpu-renderer`).
+#[cfg(all(feature = "cpu-renderer", not(target_arch = "wasm32")))]
 impl<D: Driver> TestApp<D> {
     /// Render the whole window (CPU renderer, scale 1).
     pub fn screenshot(&mut self) -> Surface {

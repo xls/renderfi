@@ -6,17 +6,18 @@ license.workspace = true
 description = "renderfi: GPU-first retained UI engine (milestone 1: CPU backend via fatmap)"
 
 [features]
-# Everything. An app that wants a smaller engine turns the defaults off and
-# lists what it uses (see docs/guide/slim-builds.md). Each feature costs
+# Everything but the CPU renderer. An app that wants a smaller engine turns
+# the defaults off and lists what it uses (see docs/guide/slim-builds.md). Each feature costs
 # nothing when it is off: the code it gates is not in the program.
 default = [
-    "cpu-renderer", "default-fonts", "bidi", "color-emoji", "system-fonts", "components", "sandbox", "html-preset", "inspect",
+    "default-fonts", "bidi", "color-emoji", "system-fonts", "components", "sandbox", "html-preset", "inspect",
     "accessibility", "animations", "images", "intl-locales", "contenteditable", "observers", "virtual-lists",
 ]
 # The CPU renderer (fatmap): `Ui::render`, `render_to_png`, `render_into`,
 # `FatmapRenderer` and the CPU 3D renderer. Without it fatmap (C code) is
-# not built or linked, and a window draws only with the GPU. Never on the
-# web, which has no C code.
+# not built or linked, and a window draws only with the GPU. It is off by
+# default: tests, goldens and tools that need CPU pictures turn it on
+# (rf-testkit does). Never on the web, which has no C code.
 cpu-renderer = ["rf-render/cpu-renderer"]
 # The bundled fonts (Noto Sans, OFL), so text works with zero setup: all
 # three (about 1.8 MB), or one by one (about 0.6 MB each). Without

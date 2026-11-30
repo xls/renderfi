@@ -24,7 +24,7 @@ You need:
 - Rust 1.90 or later (`rustup`).
 
 ```sh
-sh scripts/bootstrap.sh              # fatmap, the CPU rasterizer (C)
+sh scripts/bootstrap.sh              # fatmap, the CPU renderer (C): for the tests and the feature cpu-renderer
 cargo build --release                # everything
 
 cargo run --release -p rf-platform --example window   # raw window, prints every event
@@ -52,9 +52,10 @@ and rf-http all use it; there is no second copy.
 
 #### The renderer
 
-`rf_app::Renderer` uses Metal on macOS (the next chapter). `RF_RENDERER=cpu`
-forces the CPU renderer (fatmap), which is also the fallback when Metal
-does not start.
+`rf_app::Renderer` uses Metal on macOS (the next chapter). In a build with
+the feature `cpu-renderer` (off by default), `RF_RENDERER=cpu` forces the
+CPU renderer (fatmap), which is also the fallback when Metal does not
+start. Without the feature, rf-app says that no GPU works.
 
 The window's view hosts one layer. For CPU frames it is a plain `CALayer`
 that shows a `CGImage` of each frame. The Metal renderer gets the view from
@@ -448,7 +449,8 @@ version and Mac model, and the `RF_PLATFORM_LOG=1` output around it.
 the same API as rf-vulkan (`rf_render::gpu::Renderer` and `RenderTargets`),
 so rf-app, the modeler, vterm and the profiler use it without changes.
 rf-app picks it on Apple systems: `rf_app::GpuRenderer` is `MetalRenderer`
-there. `RF_RENDERER=cpu` forces the CPU renderer (fatmap).
+there. `RF_RENDERER=cpu` forces the CPU renderer (fatmap; a build with
+`cpu-renderer`).
 
 **State: written on Linux, run and tested on a Mac by the user.** The code
 compiles for `aarch64-apple-darwin` and `x86_64-apple-darwin` (with the tests,
@@ -534,7 +536,8 @@ and there is no vsync switch. It is **not tested and not even type-checked**
 ### Test checklist (on a Mac)
 
 Needs: Rust, Xcode's command line tools (the C compiler for fatmap), and
-`sh scripts/bootstrap.sh` (once, to clone fatmap).
+`sh scripts/bootstrap.sh` (once, to clone fatmap; the tests use the CPU
+renderer).
 
 1. **It builds and links.**
    `cargo build --release -p rf-metal --all-targets`

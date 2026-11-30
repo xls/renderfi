@@ -33,7 +33,7 @@ The full table is in [c-and-bindings.md](../../../docs/guide/c-and-bindings.md#o
 
 ```sh
 sh scripts/bootstrap.sh
-cargo build --release -p rf-capi     # target/release/librenderfi_c.a and librenderfi_c.so
+cargo build --release -p rf-capi --features cpu-renderer     # target/release/librenderfi_c.a and librenderfi_c.so
 ```
 
 On Windows the files are `renderfi_c.lib` and `renderfi_c.dll`. A smaller library leaves parts out with Cargo features: see [slim-builds.md](../../../docs/guide/slim-builds.md).

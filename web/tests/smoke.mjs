@@ -9,7 +9,9 @@
 //   for no import the loader does not have, and writes no error.
 // - With `--pixels DIR` and a real WebGPU (Deno): every frame is drawn by
 //   the GPU with no validation error, the picture is not empty, and it is
-//   saved as DIR/<name>-<step>.ppm to look at.
+//   saved as DIR/<name>-<step>.ppm to look at. `--colors N` after DIR: the
+//   first picture has at least N different colors (an app whose first
+//   frame must already show its 3D views or images).
 //
 // scripts/test_web.sh runs it for the showcase and the game HUD.
 
@@ -18,7 +20,7 @@ import { basename, dirname } from "node:path";
 import { instantiate } from "../renderfi.js";
 import { fnv, mockGpu, offscreenGpu, testHost } from "./host.mjs";
 
-const [wasmPath, w, h, flag, pixelDir] = process.argv.slice(2);
+const [wasmPath, w, h, flag, pixelDir, colorsFlag, minColors] = process.argv.slice(2);
 const [WIDTH, HEIGHT] = [Number(w) || 1280, Number(h) || 820];
 if (!wasmPath) {
   console.error("usage: smoke.mjs <app.wasm> [width height] [--pixels DIR]");
@@ -121,6 +123,11 @@ if (flag === "--pixels") {
       file.set(rgb, header.length);
       writeFileSync(`${pixelDir}/${name}-${label}.ppm`, file);
       check(ink > 5000, `${label}: the GPU drew a picture (${ink} pixels are not background)`);
+      if (label === "start" && colorsFlag === "--colors") {
+        const colors = new Set();
+        for (let i = 0; i < bgra.length; i += 4) colors.add((bgra[i] << 16) | (bgra[i + 1] << 8) | bgra[i + 2]);
+        check(colors.size >= Number(minColors), `start: the first picture has ${colors.size} colors (at least ${minColors})`);
+      }
     });
     await device.queue.onSubmittedWorkDone?.();
     check(errors.length === 0, errors.length ? `WebGPU errors: ${errors.slice(0, 3).join("; ")}` : "no WebGPU validation errors");

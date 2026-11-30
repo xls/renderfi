@@ -1,6 +1,6 @@
 """A windowed renderfi app in Python (ctypes): a real window, widgets, rfRun.
 
-    cargo build --release -p rf-capi
+    cargo build --release -p rf-capi --features cpu-renderer
     python3 examples/python/window.py            # opens the window
     python3 examples/python/window.py --test     # checks on the headless backend
 

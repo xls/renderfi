@@ -9,7 +9,7 @@
 #   scripts/build_quickjs_example.sh --no-fetch  do not download QuickJS
 #   scripts/build_quickjs_example.sh --bench     build, then run the benchmark
 #
-# It builds the C library (cargo build --release -p rf-capi), gets QuickJS
+# It builds the C library (cargo build --release -p rf-capi --features cpu-renderer), gets QuickJS
 # (scripts/bootstrap_quickjs.sh, pinned in third_party/quickjs.lock), builds
 # it once into out/quickjs/, then the generated bindings (bindings/quickjs)
 # and the host. When there is no C or C++ compiler, or QuickJS is not there
@@ -51,11 +51,11 @@ fi
 
 target=${CARGO_TARGET_DIR:-$root/target}
 if [ $cargo = 1 ]; then
-    cargo build -q --release -p rf-capi
+    cargo build -q --release -p rf-capi --features cpu-renderer
 fi
 lib="$target/release/librenderfi_c.a"
 if [ ! -f "$lib" ]; then
-    echo "skipped: $lib is not built (cargo build --release -p rf-capi)"
+    echo "skipped: $lib is not built (cargo build --release -p rf-capi --features cpu-renderer)"
     exit 77
 fi
 

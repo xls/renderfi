@@ -4,11 +4,11 @@
 set -eu
 cd "$(dirname "$0")/.."
 command -v swift >/dev/null || { echo "swift is not installed" >&2; exit 1; }
-cargo build -q --release -p rf-capi
+cargo build -q --release -p rf-capi --features cpu-renderer
 # the system libraries and frameworks the Rust static library needs, as linker flags
 # (rustc prints them only when it builds the crate: touch it so that it does)
 touch crates/rf-capi/src/lib.rs
-NATIVE=$(cargo rustc -q --release -p rf-capi --lib --crate-type staticlib -- --print native-static-libs 2>&1 \
+NATIVE=$(cargo rustc -q --release -p rf-capi --features cpu-renderer --lib --crate-type staticlib -- --print native-static-libs 2>&1 \
     | sed -n 's/.*native-static-libs: //p' | tail -n 1)
 FLAGS=""
 FRAMEWORK=0

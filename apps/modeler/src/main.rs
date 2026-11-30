@@ -1,4 +1,4 @@
-//! The renderfi modeler: a small 3D modeler in a native window.
+//! The renderfi modeler: a small 3D modeler in a native window or a browser.
 //!
 //!   cargo run --release -p modeler
 //!
@@ -63,13 +63,21 @@
 //! printed at exit when `RF_VERBOSE` is set. `RF_RECORD=<file>` writes the
 //! input as a script that a test can play with `rf_testkit::TestApp::replay`.
 //!
-//! Rendering: Vulkan when available, else the CPU reference renderer
-//! (fatmap). `RF_RENDERER=cpu` forces the CPU path. With a GPU the 3D
-//! views are render targets the GPU draws (4x MSAA); on the CPU path
-//! soft3d draws the same scenes (see views.rs).
+//! Rendering: the GPU of the system (Vulkan, Direct3D 12, Metal, WebGPU).
+//! The 3D views are render targets the GPU draws (4x MSAA). Built with
+//! the feature `cpu-renderer`, the CPU reference renderer (fatmap) is the
+//! fallback without a GPU (`RF_RENDERER=cpu` forces it), and soft3d draws
+//! the same scenes (see views.rs).
 //!
-//! This file is the app's loop. renderfi itself has no OS code: the app
-//! maps rf-platform events to renderfi input and hands frames to a renderer.
+//! The web: `scripts/build_web.sh modeler`, then
+//! `python3 scripts/serve_web.py out/web/modeler`. File > Open is the
+//! browser's file picker, Save and Export are downloads, and there are no
+//! developer tools (docs/guide/custom-widgets-modeler.md).
+//!
+//! This file is the app's loop, as an `rf_app::App`: the parts of one
+//! turn, which `rf_app::run` puts together natively and the page drives on
+//! the web. renderfi itself has no OS code: the app maps rf-platform
+//! events to renderfi input and hands frames to a renderer.
 
 mod modeler;
 mod history;
@@ -101,319 +109,388 @@ use timeline::{Timeline, TimelineView};
 use rf_widgets::property_grid::PropertyEvent;
 use rf_widgets::{Widgets, check, number, select};
 use viewport::Viewport;
-use std::time::{Duration, Instant};
+use renderfi::time::Instant;
+use rf_app::Flow;
+use std::time::Duration;
 
 fn main() {
-    let mut platform = match pf::Platform::new() {
-        Ok(p) => p,
-        Err(e) => {
-            eprintln!("cannot open a window: {e}");
-            std::process::exit(1);
+    if let Err(e) = rf_app::run(ModelerApp(None)) {
+        eprintln!("cannot open a window: {e}");
+        std::process::exit(1);
+    }
+}
+
+/// The modeler for `rf_app::run`: nothing until `init`. Natively `run` is
+/// the loop; on the web the page runs each turn (docs/platforms/web.md).
+struct ModelerApp(Option<Box<Running>>);
+
+/// What the loop keeps from turn to turn.
+struct Running {
+    // before the window: it is dropped (and its surface freed) first
+    renderer: Renderer,
+    window: pf::Window,
+    title: String,
+    access: rf_app::rf_access::Bridge,
+    ui: Ui,
+    clipboard: rf_app::ClipboardHost,
+    widgets: Widgets,
+    timeline: TimelineView,
+    scene: Timeline,
+    app: App,
+    dock: Dock,
+    first_layout: String,
+    recorder: Option<rf_testkit::Recorder>,
+    clock: rf_app::FrameClock,
+    force: bool,
+    last_cursor: pf::CursorIcon,
+    auto_close: Option<Duration>,
+    started: Instant,
+}
+
+impl rf_app::App for ModelerApp {
+    fn init(&mut self, platform: &mut pf::Platform) -> Result<(), pf::Error> {
+        let desc = pf::WindowDesc { title: "renderfi Modeler".into(), width: 1600, height: 1000, app_id: "renderfi.modeler".into(), ..Default::default() };
+        let window = platform.create_window(&desc)?;
+        let mut renderer = Renderer::new(&window);
+        println!("window system: {:?}, renderer: {}", platform.backend(), renderer.name());
+        // screen readers (Orca): off until one runs
+        let access = rf_app::accessibility(platform, &desc.title);
+
+        let mut ui = Ui::new();
+        // the system asks for less motion: scrolls jump instead of gliding
+        ui.set_reduced_motion(platform.appearance().reduced_motion);
+        // copy and paste of text fields through the window's clipboard (and
+        // the primary selection on Linux)
+        ui.set_primary_selection(rf_app::has_primary_selection(platform));
+        let clipboard = rf_app::ClipboardHost::new();
+        // region: use-assets
+        // examples/modeler is in the binary (build.rs); RF_ASSETS_DIR=examples/modeler
+        // reads the files from disk instead and reloads CSS, languages and icons live
+        rf_app::use_assets(&mut ui, platform, renderfi::BundleAssets::new(ASSETS));
+        // endregion
+        // the widgets (menus, fields, popups, tooltips), and the timeline
+        // panel (crates/timeline) with the animation it shows
+        // region: register-viewport
+        // the document, and the app's own widget type that shows it: registered
+        // before the markup that uses it (`<viewport-3d>`) is loaded
+        let doc = doc::Doc::new().shared();
+        viewport::register(&mut ui, doc.clone());
+        // files the user opens are read on a thread by the asset loader
+        files::Loader::install(&mut ui);
+        let modeler::Modeler { mut widgets, mut timeline, mut scene, .. } = modeler::open(&mut ui, "dark", "en");
+        // endregion
+        let mut app = App::new(&mut ui, &mut widgets, &mut timeline, &mut scene, doc);
+        ui.set_data("status.backend", format!("backend: {}", renderer.name()));
+        // file dialogs and notifications (File > Open…, Save, Export): nothing
+        // runs until first used; answers wake the loop
+        app.files = Some(files::Dialogs::new(rf_app::services(platform, rf_services::Options::new("renderfi.modeler", &desc.title)), rf_app::parent_window(&window)));
+        // the dock moves and resizes the panels; it gets every action first
+        let dock_node = modeler::dock_node(&ui);
+        let mut dock = Dock::attach(&mut ui, dock_node).expect("dock");
+        let first_layout = dock.save(&ui);
+        if let Ok(layout) = std::env::var("MODELER_LAYOUT")
+            && let Err(e) = dock.restore(&mut ui, &layout)
+        {
+            eprintln!("MODELER_LAYOUT: {e}");
         }
-    };
-    let desc = pf::WindowDesc { title: "renderfi Modeler".into(), width: 1600, height: 1000, app_id: "renderfi.modeler".into(), ..Default::default() };
-    let mut window = platform.create_window(&desc).expect("create window");
-    // declared after the window, so it is dropped (and its surface freed) first
-    let mut renderer = Renderer::new(&window);
-    println!("window system: {:?}, renderer: {}", platform.backend(), renderer.name());
-    // screen readers (Orca): off until one runs
-    let mut access = rf_app::accessibility(&platform, &desc.title);
 
-    let mut ui = Ui::new();
-    // the system asks for less motion: scrolls jump instead of gliding
-    ui.set_reduced_motion(platform.appearance().reduced_motion);
-    // copy and paste of text fields through the window's clipboard (and
-    // the primary selection on Linux)
-    ui.set_primary_selection(rf_app::has_primary_selection(&platform));
-    let mut clipboard = rf_app::ClipboardHost::new();
-    // region: use-assets
-    // examples/modeler is in the binary (build.rs); RF_ASSETS_DIR=examples/modeler
-    // reads the files from disk instead and reloads CSS, languages and icons live
-    rf_app::use_assets(&mut ui, &platform, renderfi::BundleAssets::new(ASSETS));
-    // endregion
-    // the widgets (menus, fields, popups, tooltips), and the timeline
-    // panel (crates/timeline) with the animation it shows
-    // region: register-viewport
-    // the document, and the app's own widget type that shows it: registered
-    // before the markup that uses it (`<viewport-3d>`) is loaded
-    let doc = doc::Doc::new().shared();
-    viewport::register(&mut ui, doc.clone());
-    // files the user opens are read on a thread by the asset loader
-    files::Loader::install(&mut ui);
-    let modeler::Modeler { mut widgets, mut timeline, mut scene, .. } = modeler::open(&mut ui, "dark", "en");
-    // endregion
-    let mut app = App::new(&mut ui, &mut widgets, &mut timeline, &mut scene, doc);
-    ui.set_data("status.backend", format!("backend: {}", renderer.name()));
-    // file dialogs and notifications (File > Open…, Save, Export): nothing
-    // runs until first used; answers wake the loop
-    app.files = Some(files::Dialogs::new(rf_app::services(&platform, rf_services::Options::new("renderfi.modeler", &desc.title)), rf_app::parent_window(&window)));
-    // the dock moves and resizes the panels; it gets every action first
-    let dock_node = modeler::dock_node(&ui);
-    let mut dock = Dock::attach(&mut ui, dock_node).expect("dock");
-    let first_layout = dock.save(&ui);
-    if let Ok(layout) = std::env::var("MODELER_LAYOUT")
-        && let Err(e) = dock.restore(&mut ui, &layout)
-    {
-        eprintln!("MODELER_LAYOUT: {e}");
+        // the profiler: Ctrl+Shift+P shows and hides it; the View menu puts it
+        // over the window, into a dock panel or into its own window
+        // (RF_PROFILE=window starts there); Save and Load use the file dialogs
+        // the inspector: Ctrl+Shift+C picks an element, Ctrl+Shift+I shows and
+        // hides it; Ctrl+Shift+E starts the layout editor; `rf-inspect` and
+        // other tools reach the app through the inspection protocol (a release
+        // build only when started with --inspect). They are add-ins of the UI:
+        // the loop below has no line for them.
+        let inspect = std::env::args().any(|a| a == "--inspect");
+        let protocol = if inspect { rf_app::tools::Protocol::LocalOnlyInRelease } else { rf_app::tools::Protocol::LocalOnly };
+        rf_app::tools::install_with(&mut ui, rf_app::tools::Tools { protocol, ..Default::default() });
+        rf_app::tools::set_app_name(&mut ui, "modeler");
+        // (the web build has no developer tools: no menu items for them)
+        #[cfg(target_arch = "wasm32")]
+        tool_panel::remove_menu(&mut ui);
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(f) = &mut app.files {
+            f.profiler = rf_app::tools::with_profiler(&mut ui, |p, _| rf_app::ProfilerFiles::new(&mut p.tool, f.parent.clone()));
+        }
+        // RF_RECORD=file writes the input as a test script (rf-testkit replays it)
+        let recorder = rf_testkit::Recorder::from_env();
+
+        // the render thread and the present mode, as the environment asks
+        // (RF_RENDER_THREAD, RF_PRESENT_MODE)
+        renderer = renderer.with_options(platform, ui.render_threads(), &rf_app::AppOptions::from_env());
+        // frames follow the display: one per display frame while something
+        // animates, none (and no timer) while nothing does
+        let clock = rf_app::FrameClock::new();
+        let auto_close = rf_app::auto_close();
+        let started = Instant::now();
+        self.0 = Some(Box::new(Running {
+            renderer,
+            window,
+            title: desc.title,
+            access,
+            ui,
+            clipboard,
+            widgets,
+            timeline,
+            scene,
+            app,
+            dock,
+            first_layout,
+            recorder,
+            clock,
+            force: true,
+            last_cursor: pf::CursorIcon::Default,
+            auto_close,
+            started,
+        }));
+        Ok(())
     }
 
-    // the profiler: Ctrl+Shift+P shows and hides it; the View menu puts it
-    // over the window, into a dock panel or into its own window
-    // (RF_PROFILE=window starts there); Save and Load use the file dialogs
-    // the inspector: Ctrl+Shift+C picks an element, Ctrl+Shift+I shows and
-    // hides it; Ctrl+Shift+E starts the layout editor; `rf-inspect` and
-    // other tools reach the app through the inspection protocol (a release
-    // build only when started with --inspect). They are add-ins of the UI:
-    // the loop below has no line for them.
-    let inspect = std::env::args().any(|a| a == "--inspect");
-    let protocol = if inspect { rf_app::tools::Protocol::LocalOnlyInRelease } else { rf_app::tools::Protocol::LocalOnly };
-    rf_app::tools::install_with(&mut ui, rf_app::tools::Tools { protocol, ..Default::default() });
-    rf_app::tools::set_app_name(&mut ui, "modeler");
-    if let Some(f) = &mut app.files {
-        f.profiler = rf_app::tools::with_profiler(&mut ui, |p, _| rf_app::ProfilerFiles::new(&mut p.tool, f.parent.clone()));
-    }
-    // RF_RECORD=file writes the input as a test script (rf-testkit replays it)
-    let mut recorder = rf_testkit::Recorder::from_env();
-
-    // the render thread and the present mode, as the environment asks
-    // (RF_RENDER_THREAD, RF_PRESENT_MODE)
-    renderer = renderer.with_options(&platform, ui.render_threads(), &rf_app::AppOptions::from_env());
-    // frames follow the display: one per display frame while something
-    // animates, none (and no timer) while nothing does
-    let mut clock = rf_app::FrameClock::new();
-    let mut force = true;
-    let mut last_cursor = pf::CursorIcon::Default;
-    let auto_close = rf_app::auto_close();
-    let started = Instant::now();
-
-    'run: loop {
-        // wake up for waiting tooltips and the next frame of the playing
-        // animation; otherwise sleep until an event. Running transitions
-        // need no timer: the display's frame events wake the loop.
-        // (the live profiler looks for new records ten times a second)
+    /// Wake up for waiting tooltips and the next frame of the playing
+    /// animation; otherwise sleep until an event. Running transitions need
+    /// no timer: the display's frame events wake the loop.
+    fn timeout(&self) -> Option<Duration> {
+        let Running { ui, widgets, app, clock, auto_close, .. } = &**self.0.as_ref()?;
         let tooltip = widgets.wake_at().map(|t| Duration::from_secs_f64((t - ui.now()).max(0.0)));
         let play = app.playing.as_ref().map(|_| Duration::from_secs_f64(1.0 / 60.0));
         // (files on their way in are looked for often)
         let loading = app.loader.is_loading().then(|| Duration::from_millis(20));
-        let timeout = [clock.timeout(), tooltip, play, loading, auto_close.map(|_| Duration::from_millis(50))].into_iter().flatten().min();
-        let events = platform.wait_events(timeout);
-        app.play(&mut ui, &widgets, &mut timeline, &mut scene);
-        for event in events {
-            // the display's frame events are the clock's, and so are the
-            // tools' events (their shortcuts, their windows)
-            if clock.event(window.id(), &event) {
-                continue;
+        [clock.timeout(), tooltip, play, loading, auto_close.map(|_| Duration::from_millis(50))].into_iter().flatten().min()
+    }
+
+    /// First in each turn: the playing animation moves on.
+    fn begin(&mut self, _: &mut pf::Platform, events: Vec<pf::Event>) -> Vec<pf::Event> {
+        if let Some(r) = &mut self.0 {
+            let Running { ui, widgets, timeline, scene, app, .. } = &mut **r;
+            app.play(ui, widgets, timeline, scene);
+        }
+        events
+    }
+
+    fn event(&mut self, _: &mut pf::Platform, event: pf::Event) -> Flow {
+        let Some(r) = &mut self.0 else { return Flow::Continue };
+        let Running { window, title, access, ui, clipboard, widgets, timeline, scene, app, dock, first_layout, recorder, clock, force, .. } = &mut **r;
+        // the display's frame events are the clock's, and so are the
+        // tools' events (their shortcuts, their windows)
+        if clock.event(window.id(), &event) {
+            return Flow::Continue;
+        }
+        // the timeline takes the wheel over it and its own actions; the
+        // rest goes through the widgets as before
+        let mut input = |ui: &mut Ui, widgets: &mut Widgets, event: Input| {
+            if let Some(r) = recorder.as_mut() {
+                r.record(ui.now(), &event);
             }
-            // the timeline takes the wheel over it and its own actions; the
-            // rest goes through the widgets as before
-            let mut input = |ui: &mut Ui, widgets: &mut Widgets, event: Input| {
-                if let Some(r) = recorder.as_mut() {
-                    r.record(ui.now(), &event);
+            timeline.input(ui, widgets, scene, event)
+        };
+        let actions = match event {
+            pf::Event::CloseRequested { .. } => return Flow::Exit,
+            pf::Event::Resized { .. } | pf::Event::RedrawRequested { .. } => {
+                *force = true;
+                Vec::new()
+            }
+            pf::Event::PointerMoved { x, y, .. } => {
+                app.pointer = (x, y);
+                // an outliner row dragged out of the window: its name goes
+                // to the other app as text
+                let tree = modeler::outliner_node(ui);
+                let from_tree = ui.dragging().is_some_and(|n| ui.context().tree().is_ancestor(tree, n));
+                if from_tree && rf_app::outside(window, x, y) {
+                    let names: Vec<String> = widgets.tree_model(tree).map(|m| m.selected().iter().map(|&i| m.item(i).label.clone()).collect()).unwrap_or_default();
+                    let data = pf::MimeData::from_text(&names.join("\n"));
+                    rf_app::start_drag_out(ui, window, data, &[pf::DragAction::Copy], None)
+                } else {
+                    input(ui, widgets, Input::PointerMove { x, y })
                 }
-                timeline.input(ui, widgets, &mut scene, event)
-            };
-            let actions = match event {
-                pf::Event::CloseRequested { .. } => break 'run,
-                pf::Event::Resized { .. } | pf::Event::RedrawRequested { .. } => {
-                    force = true;
-                    Vec::new()
+            }
+            pf::Event::PointerLeft { .. } => input(ui, widgets, Input::PointerLeave),
+            pf::Event::PointerButton { x, y, button, pressed, mods, .. } => {
+                let button = map_button(button);
+                if pressed {
+                    app.history.seal(); // a new press, a new undo step
                 }
-                pf::Event::PointerMoved { x, y, .. } => {
-                    app.pointer = (x, y);
-                    // an outliner row dragged out of the window: its name goes
-                    // to the other app as text
-                    let tree = modeler::outliner_node(&ui);
-                    let from_tree = ui.dragging().is_some_and(|n| ui.context().tree().is_ancestor(tree, n));
-                    if from_tree && rf_app::outside(&window, x, y) {
-                        let names: Vec<String> = widgets.tree_model(tree).map(|m| m.selected().iter().map(|&i| m.item(i).label.clone()).collect()).unwrap_or_default();
-                        let data = pf::MimeData::from_text(&names.join("\n"));
-                        rf_app::start_drag_out(&mut ui, &mut window, data, &[pf::DragAction::Copy], None)
-                    } else {
-                        input(&mut ui, &mut widgets, Input::PointerMove { x, y })
-                    }
+                input(ui, widgets, if pressed { Input::PointerDown { x, y, button, mods: map_mods(mods) } } else { Input::PointerUp { x, y, button } })
+            }
+            // two fingers on a touchpad over a 3D view turn its camera
+            // (Shift: pan is the mouse's job; Ctrl: zoom), a pinch zooms
+            pf::Event::Wheel { dx, dy, mods, source: pf::WheelSource::Touchpad, .. } if app.view_at(ui).is_some() && !widgets.popup_open() => {
+                app.with_view(ui, None, |v, cx| if mods.ctrl { v.pinch(cx, dy * 0.01) } else { v.touch_orbit(cx, -dx, -dy) });
+                ui.take_actions()
+            }
+            pf::Event::Pinch { delta, .. } if app.view_at(ui).is_some() => {
+                app.with_view(ui, None, |v, cx| v.pinch(cx, delta));
+                ui.take_actions()
+            }
+            // region: fly-events
+            // fly mode: the pointer is locked and sends its motion
+            pf::Event::PointerDelta { dx, dy, .. } => {
+                app.with_view(ui, app.fly, |v, cx| v.fly_look(cx, dx, dy));
+                Vec::new()
+            }
+            pf::Event::PointerLockChanged { locked: false, .. } => {
+                app.with_view(ui, app.fly, |v, cx| v.stop_flying(cx));
+                ui.take_actions()
+            }
+            // endregion
+            // wheel notches glide, touchpads follow and fling (rf_app::map_event)
+            e @ (pf::Event::Wheel { .. } | pf::Event::ScrollPhase { .. }) => rf_app::map_event(&e).map(|i| input(ui, widgets, i)).unwrap_or_default(),
+            // Space plays and pauses (Ctrl+Space maximizes a panel)
+            pf::Event::Key { key: pf::Key::Space, pressed, mods, .. } if !mods.ctrl && !mods.alt && ui.editing().is_none() && !widgets.popup_open() => {
+                if pressed {
+                    app.toggle_play(ui, widgets, timeline, scene);
                 }
-                pf::Event::PointerLeft { .. } => input(&mut ui, &mut widgets, Input::PointerLeave),
-                pf::Event::PointerButton { x, y, button, pressed, mods, .. } => {
-                    let button = map_button(button);
-                    if pressed {
-                        app.history.seal(); // a new press, a new undo step
-                    }
-                    input(&mut ui, &mut widgets, if pressed { Input::PointerDown { x, y, button, mods: map_mods(mods) } } else { Input::PointerUp { x, y, button } })
+                Vec::new()
+            }
+            pf::Event::Key { key, pressed, mods, .. } => {
+                // Shift held during a number-field drag makes it fine;
+                // Ctrl held over the timeline makes the wheel zoom
+                let mut m = map_mods(mods);
+                match key {
+                    pf::Key::Shift => m.shift = pressed,
+                    pf::Key::Control => m.ctrl = pressed,
+                    pf::Key::Alt => m.alt = pressed,
+                    _ => {}
                 }
-                // two fingers on a touchpad over a 3D view turn its camera
-                // (Shift: pan is the mouse's job; Ctrl: zoom), a pinch zooms
-                pf::Event::Wheel { dx, dy, mods, source: pf::WheelSource::Touchpad, .. } if app.view_at(&ui).is_some() && !widgets.popup_open() => {
-                    app.with_view(&mut ui, None, |v, cx| if mods.ctrl { v.pinch(cx, dy * 0.01) } else { v.touch_orbit(cx, -dx, -dy) });
-                    ui.take_actions()
-                }
-                pf::Event::Pinch { delta, .. } if app.view_at(&ui).is_some() => {
-                    app.with_view(&mut ui, None, |v, cx| v.pinch(cx, delta));
-                    ui.take_actions()
-                }
-                // region: fly-events
-                // fly mode: the pointer is locked and sends its motion
-                pf::Event::PointerDelta { dx, dy, .. } => {
-                    app.with_view(&mut ui, app.fly, |v, cx| v.fly_look(cx, dx, dy));
-                    Vec::new()
-                }
-                pf::Event::PointerLockChanged { locked: false, .. } => {
-                    app.with_view(&mut ui, app.fly, |v, cx| v.stop_flying(cx));
-                    ui.take_actions()
-                }
-                // endregion
-                // wheel notches glide, touchpads follow and fling (rf_app::map_event)
-                e @ (pf::Event::Wheel { .. } | pf::Event::ScrollPhase { .. }) => rf_app::map_event(&e).map(|i| input(&mut ui, &mut widgets, i)).unwrap_or_default(),
-                // Space plays and pauses (Ctrl+Space maximizes a panel)
-                pf::Event::Key { key: pf::Key::Space, pressed, mods, .. } if !mods.ctrl && !mods.alt && ui.editing().is_none() && !widgets.popup_open() => {
-                    if pressed {
-                        app.toggle_play(&mut ui, &widgets, &mut timeline, &mut scene);
-                    }
-                    Vec::new()
-                }
-                pf::Event::Key { key, pressed, mods, .. } => {
-                    // Shift held during a number-field drag makes it fine;
-                    // Ctrl held over the timeline makes the wheel zoom
-                    let mut m = map_mods(mods);
+                ui.set_modifiers(m);
+                // app shortcuts only while no text field is being edited
+                // and no popup is open (Escape closes the popup then)
+                // (a focused outliner takes plain letters to find items)
+                let taken = map_key(&key).is_some_and(|k| widgets.wants_key(ui, &k, map_mods(mods)));
+                let free = !taken && !widgets.popup_open() && ui.editing().is_none();
+                if pressed && free {
                     match key {
-                        pf::Key::Shift => m.shift = pressed,
-                        pf::Key::Control => m.ctrl = pressed,
-                        pf::Key::Alt => m.alt = pressed,
+                        pf::Key::F(5) => app.switch_theme(ui),
+                        pf::Key::F(6) => app.switch_language(ui),
+                        pf::Key::F(7) => dock.restore(ui, first_layout).expect("a saved layout loads"),
+                        // over a 3D view: that view fills the area (and back); elsewhere the panel does
+                        // (the guard does the view's part: it is true when the pointer is not over a view)
+                        pf::Key::Space if mods.ctrl && !app.toggle_maximize_view(ui, true) => dock.toggle_maximize_hovered(ui).expect("dock"),
                         _ => {}
                     }
-                    ui.set_modifiers(m);
-                    // app shortcuts only while no text field is being edited
-                    // and no popup is open (Escape closes the popup then)
-                    // (a focused outliner takes plain letters to find items)
-                    let taken = map_key(&key).is_some_and(|k| widgets.wants_key(&ui, &k, map_mods(mods)));
-                    let free = !taken && !widgets.popup_open() && ui.editing().is_none();
-                    if pressed && free {
-                        match key {
-                            pf::Key::F(5) => app.switch_theme(&mut ui),
-                            pf::Key::F(6) => app.switch_language(&mut ui),
-                            pf::Key::F(7) => dock.restore(&mut ui, &first_layout).expect("a saved layout loads"),
-                            // over a 3D view: that view fills the area (and back); elsewhere the panel does
-                            // (the guard does the view's part: it is true when the pointer is not over a view)
-                            pf::Key::Space if mods.ctrl && !app.toggle_maximize_view(&mut ui, true) => dock.toggle_maximize_hovered(&mut ui).expect("dock"),
-                            _ => {}
-                        }
-                    }
-                    // the 3D view under the pointer gets the key first: its
-                    // tools use plain letters (G, R, S, X, Y, Z...)
-                    // The number pad picks the views, as in Blender: the
-                    // viewport has them on Alt+digit. `.` is F (focus),
-                    // but a running tool takes it first for a typed number.
-                    let in_view = free
-                        && match key {
-                            pf::Key::Numpad(c @ ('1' | '3' | '5' | '7')) => app.view_key(&mut ui, &renderfi::Key::Char(c), renderfi::Modifiers { alt: true, ..map_mods(mods) }, pressed),
-                            pf::Key::Numpad('.') => ['.', 'f'].into_iter().any(|c| app.view_key(&mut ui, &renderfi::Key::Char(c), renderfi::Modifiers::default(), pressed)),
-                            _ => map_key(&key).is_some_and(|k| app.view_key(&mut ui, &k, map_mods(mods), pressed)),
-                        };
-                    match map_key(&key) {
-                        // what the view sent (a new shading mode, fly mode)
-                        _ if in_view => ui.take_actions(),
-                        Some(k) => input(&mut ui, &mut widgets, Input::Key { key: k, pressed, mods: map_mods(mods) }),
-                        None => Vec::new(),
-                    }
                 }
-                pf::Event::Text { text, .. } if ui.takes_text() => input(&mut ui, &mut widgets, Input::Text(text)),
-                pf::Event::ImePreedit { text, .. } => input(&mut ui, &mut widgets, Input::ImePreedit(text)),
-                // "Paste value" of the Properties panel asked for the clipboard
-                pf::Event::Clipboard { text: Some(text), .. } if app.paste_into.is_some() => {
-                    let field = app.paste_into.take().unwrap_or_default();
-                    let props = modeler::properties_node(&ui);
-                    if !widgets.paste_property(&mut ui, props, &field, &text) {
-                        println!("properties: '{text}' does not fit {field}");
-                    }
-                    widgets.take_actions()
-                }
-                // pasted text for a text field (`ClipboardHost` asked for it)
-                e @ (pf::Event::Clipboard { .. } | pf::Event::ClipboardData { .. }) => clipboard.answer(&mut ui, &e).unwrap_or_default(),
-                // drags from other apps: the UI finds the node that takes them
-                e @ (pf::Event::DragEnter { .. } | pf::Event::DragMove { .. } | pf::Event::DragLeave { .. } | pf::Event::Drop { .. }) => {
-                    let actions = rf_app::map_event(&e).map(|i| input(&mut ui, &mut widgets, i)).unwrap_or_default();
-                    rf_app::answer_drag(&ui, &mut window, &e);
-                    actions
-                }
-                pf::Event::DragEnded { action, .. } => {
-                    println!("drag out of the window ended: {action:?}");
-                    Vec::new()
-                }
-                pf::Event::Focused { focused, .. } => {
-                    access.set_window(&desc.title, focused);
-                    Vec::new()
-                }
-                _ => Vec::new(),
-            };
-            for a in actions {
-                if tool_panel::action(&mut ui, &mut dock, &a) {
-                    continue;
-                }
-                // View > Edit Layout: the layout editor on or off (Ctrl+Shift+E does the same)
-                if &*a.name == "view.edit_layout" && a.event == "click" {
-                    let editing = rf_app::tools::is_editing(&mut ui);
-                    rf_app::tools::set_editing(&mut ui, !editing);
-                    continue;
-                }
-                if !dock.handle(&mut ui, &a) {
-                    app.handle(&mut ui, &mut widgets, &mut timeline, &mut scene, &a);
-                }
-                if std::mem::take(&mut app.show_materials)
-                    && let Some(panel) = dock.find_panel(&ui, "materials")
-                {
-                    let _ = dock.activate(&mut ui, panel);
+                // the 3D view under the pointer gets the key first: its
+                // tools use plain letters (G, R, S, X, Y, Z...)
+                // The number pad picks the views, as in Blender: the
+                // viewport has them on Alt+digit. `.` is F (focus),
+                // but a running tool takes it first for a typed number.
+                let in_view = free
+                    && match key {
+                        pf::Key::Numpad(c @ ('1' | '3' | '5' | '7')) => app.view_key(ui, &renderfi::Key::Char(c), renderfi::Modifiers { alt: true, ..map_mods(mods) }, pressed),
+                        pf::Key::Numpad('.') => ['.', 'f'].into_iter().any(|c| app.view_key(ui, &renderfi::Key::Char(c), renderfi::Modifiers::default(), pressed)),
+                        _ => map_key(&key).is_some_and(|k| app.view_key(ui, &k, map_mods(mods), pressed)),
+                    };
+                match map_key(&key) {
+                    // what the view sent (a new shading mode, fly mode)
+                    _ if in_view => ui.take_actions(),
+                    Some(k) => input(ui, widgets, Input::Key { key: k, pressed, mods: map_mods(mods) }),
+                    None => Vec::new(),
                 }
             }
-            for e in timeline.take_events() {
-                app.timeline_event(&mut ui, &scene, e);
+            pf::Event::Text { text, .. } if ui.takes_text() => input(ui, widgets, Input::Text(text)),
+            pf::Event::ImePreedit { text, .. } => input(ui, widgets, Input::ImePreedit(text)),
+            // "Paste value" of the Properties panel asked for the clipboard
+            pf::Event::Clipboard { text: Some(text), .. } if app.paste_into.is_some() => {
+                let field = app.paste_into.take().unwrap_or_default();
+                let props = modeler::properties_node(ui);
+                if !widgets.paste_property(ui, props, &field, &text) {
+                    println!("properties: '{text}' does not fit {field}");
+                }
+                widgets.take_actions()
             }
-            // copy, cut and paste in text fields
-            clipboard.serve(&mut window, &mut ui);
-            // "Copy value" and "Paste value" of the Properties panel
-            if let Some(text) = app.copy.take() {
-                window.set_clipboard(&text);
+            // pasted text for a text field (`ClipboardHost` asked for it)
+            e @ (pf::Event::Clipboard { .. } | pf::Event::ClipboardData { .. }) => clipboard.answer(ui, &e).unwrap_or_default(),
+            // drags from other apps: the UI finds the node that takes them
+            e @ (pf::Event::DragEnter { .. } | pf::Event::DragMove { .. } | pf::Event::DragLeave { .. } | pf::Event::Drop { .. }) => {
+                let actions = rf_app::map_event(&e).map(|i| input(ui, widgets, i)).unwrap_or_default();
+                rf_app::answer_drag(ui, window, &e);
+                actions
             }
-            if std::mem::take(&mut app.want_paste) {
-                window.request_clipboard();
+            pf::Event::DragEnded { action, .. } => {
+                println!("drag out of the window ended: {action:?}");
+                Vec::new()
             }
-            if app.quit {
-                break 'run;
+            pf::Event::Focused { focused, .. } => {
+                access.set_window(title, focused);
+                Vec::new()
+            }
+            _ => Vec::new(),
+        };
+        for a in actions {
+            if tool_panel::action(ui, dock, &a) {
+                continue;
+            }
+            // View > Edit Layout: the layout editor on or off (Ctrl+Shift+E does the same)
+            if &*a.name == "view.edit_layout" && a.event == "click" {
+                let editing = rf_app::tools::is_editing(ui);
+                rf_app::tools::set_editing(ui, !editing);
+                continue;
+            }
+            if !dock.handle(ui, &a) {
+                app.handle(ui, widgets, timeline, scene, &a);
+            }
+            if std::mem::take(&mut app.show_materials)
+                && let Some(panel) = dock.find_panel(ui, "materials")
+            {
+                let _ = dock.activate(ui, panel);
             }
         }
+        for e in timeline.take_events() {
+            app.timeline_event(ui, scene, e);
+        }
+        // copy, cut and paste in text fields
+        clipboard.serve(window, ui);
+        // "Copy value" and "Paste value" of the Properties panel
+        if let Some(text) = app.copy.take() {
+            window.set_clipboard(&text);
+        }
+        if std::mem::take(&mut app.want_paste) {
+            window.request_clipboard();
+        }
+        if app.quit {
+            return Flow::Exit;
+        }
+        Flow::Continue
+    }
+
+    fn frame(&mut self, _: &mut pf::Platform) -> Flow {
+        let Some(r) = &mut self.0 else { return Flow::Continue };
+        let Running { renderer, window, access, ui, clipboard, widgets, timeline, scene, app, dock, clock, force, last_cursor, auto_close, started, .. } = &mut **r;
         // answers of file dialogs and notifications, files that arrived,
         // finished edits for the undo stack, the panels
-        app.dialogs(&mut ui);
-        app.frame(&mut ui, &mut widgets, &mut timeline, &mut scene);
+        app.dialogs(ui);
+        app.frame(ui, widgets, timeline, scene);
         // region: lock-pointer
         // fly mode locks the pointer: the mouse looks around
         if let Some(lock) = app.want_lock.take() {
             let locked = window.set_pointer_lock(lock);
             if lock && !locked {
-                app.with_view(&mut ui, app.fly, |v, cx| v.stop_flying(cx));
+                app.with_view(ui, app.fly, |v, cx| v.stop_flying(cx));
                 for a in ui.take_actions() {
-                    app.handle(&mut ui, &mut widgets, &mut timeline, &mut scene, &a);
+                    app.handle(ui, widgets, timeline, scene, &a);
                 }
             }
         }
         // endregion
         // what a screen reader asked for, as if the user did it
         // (its copy, cut and paste go through the window's clipboard)
-        let asked = access.actions(&mut ui);
-        let asked = rf_app::clipboard_actions(&mut ui, asked);
-        clipboard.serve(&mut window, &mut ui);
-        for a in widgets.handle_all(&mut ui, asked) {
-            if !timeline.handle(&mut ui, &mut widgets, &mut scene, &a) && !dock.handle(&mut ui, &a) {
-                app.handle(&mut ui, &mut widgets, &mut timeline, &mut scene, &a);
+        let asked = access.actions(ui);
+        let asked = rf_app::clipboard_actions(ui, asked);
+        clipboard.serve(window, ui);
+        for a in widgets.handle_all(ui, asked) {
+            if !timeline.handle(ui, widgets, scene, &a) && !dock.handle(ui, &a) {
+                app.handle(ui, widgets, timeline, scene, &a);
             }
         }
         if auto_close.is_some_and(|d| started.elapsed() >= d) {
-            break;
+            return Flow::Exit;
         }
         // All input of this turn is in. May the window draw now? If a
         // frame is still on its way to the screen, the display's next
         // frame event wakes the loop, and what came meanwhile is in that
         // frame. The UI clock is at the time the frame will be shown.
-        if !clock.begin(&mut window, &mut renderer, &mut ui) {
-            continue;
+        if !clock.begin(window, renderer, ui) {
+            return Flow::Continue;
         }
         // render only when the picture would change (idle = no work)
         let (pw, ph) = window.physical_size();
@@ -422,39 +499,39 @@ fn main() {
         // the render thread when there is one: `Renderer::targets`); the
         // hover highlight is picked on the GPU when it can read pixels back
         let mut targets = renderer.targets();
-        let picking = targets.as_mut().is_some_and(|gpu| app.views.pick(&mut ui, scale, gpu));
-        let views_changed = app.views.update(&mut ui, scale, targets.as_mut()) || picking;
+        let picking = targets.as_mut().is_some_and(|gpu| app.views.pick(ui, scale, gpu));
+        let views_changed = app.views.update(ui, scale, targets.as_mut()) || picking;
         // Attach into the panel, a hidden panel goes, the menu's check marks
-        tool_panel::frame(&mut ui, &mut dock);
+        tool_panel::frame(ui, dock);
         // the check mark of View > Edit Layout follows the editor
-        let editing = rf_app::tools::is_editing(&mut ui);
+        let editing = rf_app::tools::is_editing(ui);
         if let Some(item) = ui.find("edit-layout")
-            && check::checked(&ui, item) != editing
+            && check::checked(ui, item) != editing
         {
-            let _ = check::set_checked(&mut ui, item, editing);
+            let _ = check::set_checked(ui, item, editing);
         }
         let changed = ui.needs_render(pw as f32 / scale, ph as f32 / scale);
         // after the update: new dock areas start to grow in, popups and
         // tooltips find their place
-        let widgets_changed = widgets.frame(&mut ui);
+        let widgets_changed = widgets.frame(ui);
         // Edit > Undo and Redo follow the history
-        app.history.frame(&mut ui);
+        app.history.frame(ui);
         // waveforms, film strips and curves are made for the zoom and the size
         // (and the view scrolls while keys or the playhead are dragged past its edge)
-        let timeline_changed = timeline.frame(&mut ui, &widgets, &mut scene);
+        let timeline_changed = timeline.frame(ui, widgets, scene);
         for e in timeline.take_events() {
-            app.timeline_event(&mut ui, &scene, e);
+            app.timeline_event(ui, scene, e);
         }
-        let dirty = dock.frame(&mut ui) || widgets_changed || timeline_changed || changed || views_changed || force;
-        rf_app::update_access(&mut access, &window, &ui, dirty);
+        let dirty = dock.frame(ui) || widgets_changed || timeline_changed || changed || views_changed || *force;
+        rf_app::update_access(access, window, ui, dirty);
         if !dirty {
-            clock.end(&mut window, &mut renderer, &ui, false);
-            continue;
+            clock.end(window, renderer, ui, false);
+            return Flow::Continue;
         }
-        force = false;
+        *force = false;
         let t = Instant::now();
-        if let Err(e) = renderer.draw(&mut ui, &mut window, pw, ph, scale) {
-            eprintln!("render failed: {e}");
+        if let Err(e) = renderer.draw(ui, window, pw, ph, scale) {
+            warn(&format!("render failed: {e}"));
         }
         if rf_util::env::on("RF_VERBOSE") {
             let st = ui.stats();
@@ -462,25 +539,35 @@ fn main() {
         }
         // the frame is out: while something animates, the next one is
         // asked of the display
-        clock.end(&mut window, &mut renderer, &ui, true);
-        force |= renderer.take_skipped();
+        clock.end(window, renderer, ui, true);
+        *force |= renderer.take_skipped();
+        // the views were made by this frame's layout: one more frame draws them
+        if app.views.waiting(ui) {
+            window.request_redraw();
+        }
         // the input method is on only while the focus takes text, and its
         // candidate window sits at the caret
         window.set_ime_allowed(ui.takes_text());
         if let Some(r) = ui.ime_area() {
             window.set_ime_cursor_area(r.x, r.y, r.width, r.height);
         }
-        let cursor = cursor_icon(&ui);
-        if cursor != last_cursor {
+        let cursor = cursor_icon(ui);
+        if cursor != *last_cursor {
             window.set_cursor(cursor);
-            last_cursor = cursor;
+            *last_cursor = cursor;
         }
         for w in ui.take_warnings() {
-            eprintln!("warning: {w}");
+            warn(&format!("warning: {w}"));
         }
+        Flow::Continue
     }
-    if rf_util::env::on("RF_VERBOSE") {
-        println!("panel layout: {}", dock.save(&ui));
+
+    fn exit(&mut self, _: &mut pf::Platform) {
+        if let Some(r) = &self.0
+            && rf_util::env::on("RF_VERBOSE")
+        {
+            println!("panel layout: {}", r.dock.save(&r.ui));
+        }
     }
 }
 
@@ -531,6 +618,14 @@ struct App {
     playhead: f64,
     /// File > Open…, Save and Export (None in tests: no system services).
     files: Option<files::Dialogs>,
+}
+
+/// A warning for the user's log: stderr, or the browser's console.
+fn warn(text: &str) {
+    #[cfg(target_arch = "wasm32")]
+    rf_platform::web::log(1, text);
+    #[cfg(not(target_arch = "wasm32"))]
+    eprintln!("{text}");
 }
 
 /// Lock the document. A panic in another holder does not take it down.
@@ -698,7 +793,7 @@ impl App {
                     self.show_frame(ui, widgets, timeline, scene, scene.work_area.0);
                 }
                 files::Loaded::Image(path) => println!("image {}", path.display()),
-                files::Loaded::Failed(why) => eprintln!("cannot open {why}"),
+                files::Loaded::Failed(why) => warn(&format!("cannot open {why}")),
             }
         }
         self.sync_anim(ui, widgets, timeline, scene);
@@ -1217,10 +1312,10 @@ impl App {
             // tree only asks; the document changes, each as one undo step
             ("move" | "rename" | "toggle", _) => self.panels.outliner_event(ui, widgets, &mut lock(&self.doc)),
             // files dropped from another app are added to the scene
+            // (on the web they are blob: URLs: files.rs)
             ("files", "drop") => {
-                for path in a.payload.as_str().unwrap_or_default().lines() {
-                    self.loader.open(ui, std::path::Path::new(path), true);
-                }
+                let paths: Vec<std::path::PathBuf> = a.payload.as_str().unwrap_or_default().lines().map(std::path::PathBuf::from).collect();
+                self.loader.open_all(ui, &paths, true);
             }
             ("menu", _) => {
                 if let Some(menu) = ui.find("outliner-menu") {

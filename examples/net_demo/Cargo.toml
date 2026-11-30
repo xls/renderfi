@@ -14,3 +14,8 @@ rf-net = { path = "../../crates/rf-net" }
 rf-util = { path = "../../crates/rf-util" }
 # the local test server (shared with rf-net's tests) encodes gzip bodies
 rf-image = { path = "../../crates/rf-image", default-features = false }
+
+[dev-dependencies]
+# The tests run the real loop on the headless platform: it draws with the
+# CPU renderer (off by default in rf-app).
+rf-app = { path = "../../crates/rf-app", features = ["cpu-renderer"] }
