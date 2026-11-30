@@ -838,6 +838,197 @@ void testCompileStage(Test& t, const std::string& work) {
     }
 }
 
+// ---- the live-script demo (--live): a component's script in a code editor ----
+
+std::string dump(Host& h) {
+    const char* p = nullptr;
+    size_t n = 0;
+    rfDumpTree(h.ui, &p, &n);
+    return p ? std::string(p, n) : "";
+}
+
+int64_t intProp(Host& h, RfNode n, const char* name) {
+    RfValue v{};
+    if (rfGetProperty(h.ui, n, rfIntern(h.ui, name, std::strlen(name)), &v) != RF_SUCCESS) return -9999;
+    return v.integer;
+}
+
+// The name of the module a section runs now (a new build has a new name).
+std::string moduleName(Host& h, RfScript id) {
+    Section* s = h.section(id);
+    return s ? s->module.name : "";
+}
+
+// What a user does in the live editor: a new text, then the pause.
+void typeText(Host& h, const std::string& code) {
+    rfCodeEditorSetText(h.ui, h.live.editor, code.data(), code.size());
+    h.live.pause();
+}
+
+void testLive(Test& t, const std::string& dir, const std::string& work) {
+    std::printf("-- live/counter.rfml: a component with a TypeScript section, edited while it runs\n");
+    Host h;
+    h.quiet = true;
+    t.check(h.init(), "host starts");
+    std::string path = copyScript(dir + "/../live", work + "/live", "counter.rfml");
+    t.check(h.openLive(path), "the components file loads and its script runs");
+    if (!h.live.script) return;
+    RfScript id = h.live.script;
+    h.frame();
+    h.frame();
+    RfNode a = node(h, "counter-a"), b = node(h, "counter-b");
+    t.check(intProp(h, a, "count") == 0 && intProp(h, b, "count") == 5, "two instances with their own props");
+    t.check(dump(h).find("step 1") != std::string::npos && dump(h).find("step 2") != std::string::npos, "each counter shows its step");
+    t.check(sectionInt(h, id, "paints") >= 2, "the widget the script draws paints in both (" + std::to_string(sectionInt(h, id, "paints")) + " paints)");
+    clickNode(h, inside(h, a, ".add"));
+    clickNode(h, inside(h, b, ".add"));
+    clickNode(h, inside(h, b, ".add"));
+    t.check(intProp(h, a, "count") == 1 && intProp(h, b, "count") == 9,
+            "on-click=\"inc\" calls the script with the instance (a: " + std::to_string(intProp(h, a, "count")) + ", b: " + std::to_string(intProp(h, b, "count")) + ")");
+    {
+        std::string e = errors(h);
+        t.check(e.empty(), "no errors so far" + (e.empty() ? std::string() : ": " + first(e)));
+    }
+
+    // the .rfml file changes on disk, the script in it does not: the template
+    // is new, the script keeps running
+    std::string module = moduleName(h, id);
+    t.check(edit(path, "<text>Add</text>", "<text>Plus</text>"), "edit the template in the file");
+    t.check(waitFor(h, [&] { return dump(h).find("Plus") != std::string::npos; }), "the changed .rfml is loaded again");
+    t.check(moduleName(h, id) == module, "its unchanged script was not reloaded");
+    t.check(intProp(h, node(h, "counter-b"), "count") == 9, "the instances kept their props");
+    // now the script in the file changes: that section is reloaded
+    t.check(edit(path, "count + step)", "count + step + 100)"), "edit the script in the file");
+    t.check(waitFor(h, [&] { return !moduleName(h, id).empty() && moduleName(h, id) != module; }), "the changed script section is reloaded");
+    t.check(h.live.text().find("count + step + 100") != std::string::npos, "the editor shows the new text");
+    clickNode(h, inside(h, node(h, "counter-a"), ".add"));
+    t.check(intProp(h, node(h, "counter-a"), "count") == 102, "the new code runs (1 + 1 + 100 = " + std::to_string(intProp(h, node(h, "counter-a"), "count")) + ")");
+    a = node(h, "counter-a");
+    b = node(h, "counter-b");
+
+    // typing: the text is stripped and applied after a short pause
+    std::string code = h.live.text();
+    t.check(replaceIn(code, "count + step + 100", "count + step * 10"), "change the text in the editor");
+    int applied = h.live.applied;
+    int paints = sectionInt(h, id, "paints");
+    typeText(h, code);
+    t.check(h.live.applied == applied, "nothing is applied at once: the pause runs first");
+    t.check(waitFor(h, [&] { return h.live.applied == applied + 1; }), "the text is applied after the pause");
+    t.check(h.live.problems.empty(), "no problems");
+    clickNode(h, inside(h, a, ".add"));
+    t.check(intProp(h, a, "count") == 112, "the new code runs (102 + 1 * 10 = " + std::to_string(intProp(h, a, "count")) + ")");
+    t.check(sectionInt(h, id, "paints") >= paints, "the script's top-level lets are kept over the reload");
+
+    // a text that does not build: problems in the editor, the old code runs
+    errors(h);
+    std::string broken = code;
+    replaceIn(broken, "function reset(self: rf.Node): void {", "function reset(self: rf.Node): void { this does not build");
+    applied = h.live.applied;
+    typeText(h, broken);
+    t.check(waitFor(h, [&] { return h.live.applied == applied + 1; }), "a broken text is tried after the pause");
+    int line = lineOf(broken, "this does not build");
+    t.check(!h.live.problems.empty() && h.live.problems[0].line == line,
+            "the syntax error is at its line in the editor (line " + std::to_string(line) + ", got " + std::to_string(h.live.problems.empty() ? 0 : h.live.problems[0].line) + ")" +
+                (h.live.problems.empty() ? std::string() : ": " + h.live.problems[0].message));
+    {
+        RfScriptInfo info{};
+        rfGetScriptInfo(h.ui, id, &info);
+        std::string e = errors(h);
+        std::string where = "counter.rfml:" + std::to_string((int)info.line + line - 1) + ":";
+        t.check(e.find(where) != std::string::npos, "the diagnostic names the line of the .rfml file (" + where + "): " + first(e));
+    }
+    clickNode(h, inside(h, a, ".add"));
+    t.check(intProp(h, a, "count") == 122, "the old code keeps running (" + std::to_string(intProp(h, a, "count")) + ")");
+
+    // TypeScript the stripper refuses (it would need code of its own): a problem at its line too
+    std::string typed = code;
+    replaceIn(typed, "function reset(self: rf.Node): void {", "function reset(self: rf.Node): void {\n    const old = <number>self.get(\"count\");");
+    applied = h.live.applied;
+    typeText(h, typed);
+    t.check(waitFor(h, [&] { return h.live.applied == applied + 1; }), "a text with a <T>value cast is tried after the pause");
+    line = lineOf(typed, "<number>");
+    t.check(!h.live.problems.empty() && h.live.problems[0].line == line,
+            "the stripper's problem is at its line in the editor (line " + std::to_string(line) + ")" + (h.live.problems.empty() ? std::string() : ": " + h.live.problems[0].message));
+    errors(h);
+
+    // an error while the script's widget paints: only that widget stops
+    std::string throwing = code;
+    replaceIn(throwing, "lastValue = value;", "lastValue = value;\n        if (value > 200) throw new Error(\"gauge overflow\");");
+    applied = h.live.applied;
+    typeText(h, throwing);
+    t.check(waitFor(h, [&] { return h.live.applied == applied + 1; }), "a text with a check is applied");
+    t.check(h.live.problems.empty(), "a text that builds clears the problems");
+    errors(h);
+    clickNode(h, inside(h, b, ".reset"));
+    for (int i = 0; i < 11; i++) clickNode(h, inside(h, b, ".add")); // 0 + 11 * 20 = 220
+    h.frame();
+    t.check(intProp(h, b, "count") == 220, "counter-b counts to 220 (" + std::to_string(intProp(h, b, "count")) + ")");
+    line = lineOf(throwing, "throw new Error(\"gauge overflow\")");
+    bool pointed = false;
+    for (const rflive::Problem& p : h.live.problems) pointed = pointed || (p.line == line && p.message.find("gauge overflow") != std::string::npos);
+    t.check(pointed, "the error while painting points at its line in the editor (line " + std::to_string(line) + ")" +
+                         (h.live.problems.empty() ? std::string() : ": line " + std::to_string(h.live.problems[0].line) + " " + h.live.problems[0].message));
+    {
+        std::string e = errors(h);
+        t.check(e.find("gauge overflow") != std::string::npos, "the failed widget is a diagnostic: " + first(e));
+    }
+    clickNode(h, inside(h, a, ".add"));
+    h.frame(); // (the action came after that frame's paint)
+    t.check(sectionInt(h, id, "lastValue") == 132, "the other instance's widget still paints (it shows " + std::to_string(sectionInt(h, id, "lastValue")) + ")");
+    clickNode(h, inside(h, b, ".reset"));
+    t.check(intProp(h, b, "count") == 0, "the rest of the failed widget's component still works");
+    h.frame();
+    t.check(sectionInt(h, id, "lastValue") == 132, "the failed widget gets no more callbacks");
+
+    // the fixed text: the type is registered again and the widget comes back
+    applied = h.live.applied;
+    typeText(h, code);
+    t.check(waitFor(h, [&] { return h.live.applied == applied + 1; }), "the fixed text is applied");
+    clickNode(h, inside(h, b, ".add"));
+    h.frame();
+    t.check(sectionInt(h, id, "lastValue") == 20 && h.live.problems.empty(), "the failed widget paints again (it shows " + std::to_string(sectionInt(h, id, "lastValue")) + ")");
+}
+
+// Press a key in the UI.
+void key(Host& h, RfKey k, RfModifierFlags mods = 0) {
+    RfInputEvent e{};
+    e.sType = RF_STRUCTURE_TYPE_INPUT_EVENT;
+    e.type = RF_INPUT_KEY_DOWN;
+    e.key = k;
+    e.modifiers = mods;
+    rfInput(h.ui, &e);
+    e.type = RF_INPUT_KEY_UP;
+    rfInput(h.ui, &e);
+}
+
+void typeIn(Host& h, const std::string& s) {
+    RfInputEvent e{};
+    e.sType = RF_STRUCTURE_TYPE_INPUT_EVENT;
+    e.type = RF_INPUT_TEXT;
+    e.text = s.data();
+    e.textLength = s.size();
+    rfInput(h.ui, &e);
+}
+
+void testLiveEditorAsksTheHost(Test& t, const std::string& dir, const std::string& work) {
+    std::printf("-- the live editor asks the host: a list after typing a dot\n");
+    Host h;
+    h.quiet = true;
+    t.check(h.init(), "host starts");
+    std::string path = copyScript(dir + "/../live", work + "/live-editor", "counter.rfml");
+    t.check(h.openLive(path), "the live demo opens");
+    h.frame();
+    // the user clicks into the editor, goes to the end and types `ui.`
+    clickNode(h, h.live.editor);
+    key(h, RF_KEY_END, RF_MODIFIER_CTRL_BIT);
+    typeIn(h, "\nfunction typed(): void { ui");
+    h.frame();
+    typeIn(h, ".");
+    for (int i = 0; i < 4; i++) h.frame();
+    std::string tree = dump(h);
+    t.check(tree.find("loadMarkup") != std::string::npos && tree.find("querySelector") != std::string::npos, "the completion list shows the methods of the context (from renderfi.d.ts)");
+}
+
 // ---- editor help ----
 
 std::string labels(const qjscomplete::List& l, size_t most = 12) {
@@ -955,6 +1146,8 @@ int runTest(const std::string& dir, const std::string& work) {
     testSignalsFile(t, dir, work);
     testAsync(t);
     testCompileStage(t, work);
+    testLive(t, dir, work);
+    testLiveEditorAsksTheHost(t, dir, work);
     testCompletion(t);
     testWidgetTemplate(t);
     testHostDeclarations(t, dir);
