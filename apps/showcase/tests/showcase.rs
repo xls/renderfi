@@ -638,7 +638,7 @@ fn every_widget_type_has_a_demo() {
     }
     let missing: Vec<&String> = types.iter().filter(|t| !has_word(&text, t)).collect();
     assert!(missing.is_empty(), "widget types with no demo in apps/showcase/assets/demos/widgets: {missing:?}");
-    // the content widgets of their own crates too (not in the web build)
+    // the content widgets of their own crates too
     for t in ["chart", "markdown", "input", "textarea", "splitter", "span", "b", "i", "code"] {
         assert!(has_word(&text, t), "{t} has no demo");
     }

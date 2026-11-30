@@ -13,18 +13,14 @@ rf-bundle = { path = "../../crates/rf-bundle" }
 # the program before it starts. It has what the demos use and leaves out
 # what a browser cannot give or the showcase does not need there: the fonts
 # of the system and colour emoji (a page cannot read the machine's fonts),
-# the image decoders but PNG and the image and font files of the
-# repository (the Images demo and the Fonts demo show a card there),
-# documents that are not trusted, the tools' source positions, the screen
-# reader tree, the charts and the Markdown viewer (their demos show a card
-# there), rf-app-kit (the Forms demo shows a card), rf-store and rf-net
-# (their demos stay empty), and in rf-app the developer tools and the
-# screen reader bridge (threads, sockets, D-Bus). It has every widget
-# group: the Widgets demos show them all. Native builds have everything:
-# the second table adds it.
+# the image decoders the Image files demo does not use, documents that are
+# not trusted, the tools' source positions, the screen reader tree, and in
+# rf-app the developer tools and the screen reader bridge (threads,
+# sockets, D-Bus). It has every widget group: the Widgets demos show them
+# all. Native builds have everything: the second table adds it.
 [dependencies]
 rf-util = { path = "../../crates/rf-util" }
-renderfi = { path = "../../crates/renderfi", default-features = false, features = ["default-fonts", "bidi", "components", "html-preset", "animations", "motion-path", "observers", "virtual-lists", "contenteditable"] }
+renderfi = { path = "../../crates/renderfi", default-features = false, features = ["default-fonts", "bidi", "components", "html-preset", "animations", "motion-path", "observers", "virtual-lists", "contenteditable", "jpeg", "gif", "webp"] }
 rf-widgets = { path = "../../crates/rf-widgets", default-features = false, features = ["basic", "skins", "code-editor", "tree-view", "data-grid", "property-grid", "dock", "pickers", "languages"] }
 rf-nodegraph = { path = "../../crates/rf-nodegraph" }
 rf-app = { path = "../../crates/rf-app", default-features = false }
@@ -33,18 +29,21 @@ rf-complete = { path = "../../crates/rf-complete", features = ["editor"] }
 rf-platform = { path = "../../crates/rf-platform" }
 # routes and history (the Routes demo)
 rf-router = { path = "../../crates/rf-router" }
+# form validation (the Forms demo)
+rf-app-kit = { path = "../../crates/rf-app-kit" }
+# a store and live lists (the Store demo)
+rf-store = { path = "../../crates/rf-store", default-features = false, features = ["ui"] }
+# requests to a server inside the program (the Requests demo)
+rf-net = { path = "../../crates/rf-net" }
+rf-charts = { path = "../../crates/rf-charts" }
+rf-markdown = { path = "../../crates/rf-markdown" }
+# the Math and Equation editor demos, with the bundled math font
+rf-math = { path = "../../crates/rf-math" }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
-# form validation (the Forms demo); it turns on renderfi's default features
-rf-app-kit = { path = "../../crates/rf-app-kit" }
-rf-store = { path = "../../crates/rf-store", default-features = false, features = ["ui"] }
-rf-net = { path = "../../crates/rf-net" }
 renderfi = { path = "../../crates/renderfi" }
 rf-widgets = { path = "../../crates/rf-widgets" }
 rf-app = { path = "../../crates/rf-app" }
-rf-charts = { path = "../../crates/rf-charts" }
-rf-markdown = { path = "../../crates/rf-markdown" }
-rf-math = { path = "../../crates/rf-math" }
 
 [dev-dependencies]
 # The tests run the real loop on the headless platform: it draws with the

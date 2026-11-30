@@ -454,6 +454,24 @@ fn the_context_menu_copies_pastes_and_resets() {
     assert!(!t.app.paste_property(&mut t.ui, grid, "mass", "3"));
 }
 
+/// A finger held still on a row opens the row's menu, as a right click.
+#[test]
+fn a_long_press_opens_the_row_menu() {
+    let (mut t, grid) = open();
+    let row = t.app.property_grid(grid).unwrap().row_node("spin").unwrap();
+    let r = t.rect_of(row);
+    let (x, y) = (r.x + 20.0, r.y + r.height / 2.0); // on the label
+    let finger = |phase| Input::Pointer(renderfi::PointerEvent { phase, x, y, button: PointerButton::Primary, mods: Modifiers::default(), kind: renderfi::PointerKind::Touch, id: 1 });
+    t.input(finger(renderfi::PointerPhase::Down));
+    assert!(t.popup().is_none());
+    t.advance(0.6);
+    assert_eq!(t.row_texts(), ["Copy value", "Paste value", "Reset to default"]);
+    t.input(finger(renderfi::PointerPhase::Up));
+    let rows = t.rows();
+    let actions = t.click(t.center_of(rows[0]));
+    assert_eq!(Test::names(&actions), ["props/copy"]);
+}
+
 #[test]
 fn the_browse_button_asks_the_app() {
     let (mut t, grid) = open();

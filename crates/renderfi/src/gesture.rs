@@ -608,6 +608,8 @@ impl Ui {
             for a in &mut out {
                 a.button = crate::PointerButton::Secondary;
             }
+            // the menus that open from no action (a text field's edit menu)
+            self.input.context_menu = Some(crate::ContextMenuRequest { node: n, x, y, long_press: true, answered: !out.is_empty() });
         }
         // the long press has the pointer: no drag scroll, no click
         self.drag_scroll_release(false);

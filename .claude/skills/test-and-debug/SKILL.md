@@ -110,6 +110,7 @@ All of these run without a window. Run them in release mode, before and after a 
 | `virtual_bench` | a list of 100,000 rows: `repeat` with `item-size`, with `virtual`, and real rows with `content-visibility: auto`; first frame, scroll step, jump, splice, nodes, heap | `cargo run --release -p renderfi --example virtual_bench` |
 | `tree_bench` | the tree-view with 100,000 items | `cargo run --release -p rf-widgets --example tree_bench` |
 | `pointer_bench` | frames and loop time of the showcase while a pretend 1000 Hz mouse moves, on the headless platform | `cargo run --release -p showcase --example pointer_bench` |
+| `open_bench` | the first frames of the profiler's viewer after a recording in the background (`RF_SECONDS`, `RF_ZONES`, `RF_WAIT_MS`), drawn offscreen on the GPU | `cargo run --release -p rf-profiler --example open_bench` |
 | `graph_editor_costs` | the modeler's graph editor with 190 curves (CesiumMan from fatmap's test data) on the GPU: frames at rest, pan, zoom, scrub, hover; CPU parts, instances, draw calls, atlas bytes | `cargo test --release -p modeler graph_editor_costs -- --ignored --nocapture` |
 
 `docs/perf-log.md` has the history of the numbers. The speed targets are in `docs/ROADMAP.md`, part 6.

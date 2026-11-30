@@ -56,6 +56,9 @@ pub const TOKYO: &str = include_str!("../skins/tokyo.css");
 
 /// The name of the default look's stylesheet ([`crate::STYLE`]).
 pub const STYLE_SHEET: &str = "widgets";
+/// The file of the default look ([`crate::STYLE`], `src/widgets/widgets.css`),
+/// as tools show it: the inspector says `widgets.css:24` for its rules.
+pub const STYLE_FILE: &str = "widgets.css";
 /// The name of the stylesheet with the code editor's colors for the dark
 /// and the light side (the themes of `rf_syntax`). It comes before the
 /// skin, so a skin can set any `--code-*` variable itself.
@@ -93,6 +96,18 @@ impl Skin {
             Skin::Mono => MONO,
             Skin::Slate => SLATE,
             Skin::Tokyo => TOKYO,
+        }
+    }
+
+    /// The file of the skin's stylesheet in `skins/`, as tools show it:
+    /// the inspector says `harbor.css:133` for its rules.
+    pub fn file(self) -> &'static str {
+        match self {
+            Skin::Default => "default.css",
+            Skin::Harbor => "harbor.css",
+            Skin::Mono => "mono.css",
+            Skin::Slate => "slate.css",
+            Skin::Tokyo => "tokyo.css",
         }
     }
 
@@ -142,7 +157,8 @@ impl Scheme {
 /// Use a built-in skin: loads the default look (if it is not loaded yet)
 /// and the skin on top of it.
 pub fn set(ui: &mut Ui, skin: Skin) -> Result<(), Vec<Diagnostic>> {
-    set_css(ui, skin.css())
+    base_sheets(ui)?;
+    ui.set_stylesheet_from(SKIN_SHEET, Some(skin.file()), skin.css())
 }
 
 #[cfg(feature = "skins")]
@@ -159,7 +175,7 @@ pub fn set_css(ui: &mut Ui, css: &str) -> Result<(), Vec<Diagnostic>> {
 fn base_sheets(ui: &mut Ui) -> Result<(), Vec<Diagnostic>> {
     let has = |ui: &Ui, name: &str| ui.stylesheet_names().any(|n| n == name);
     if !has(ui, STYLE_SHEET) {
-        ui.set_stylesheet(STYLE_SHEET, crate::STYLE)?;
+        ui.set_stylesheet_from(STYLE_SHEET, Some(STYLE_FILE), crate::STYLE)?;
     }
     #[cfg(feature = "code-editor")]
     if !has(ui, CODE_SHEET) {

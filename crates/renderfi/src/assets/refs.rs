@@ -482,6 +482,8 @@ impl Ui {
             return Err(format!("{path}: not found in the assets"));
         }
         self.assets.route(&path)?;
+        // (the asset file's own spans name it: a name given before goes)
+        self.forget_sheet_file(name);
         let import = rf_markup::Import { href: path, ..Default::default() };
         let sheet = Stylesheet { imports: vec![import], ..Default::default() };
         self.assets.sheets.insert(name.to_string(), SheetSource { sheets: vec![sheet], ..Default::default() });

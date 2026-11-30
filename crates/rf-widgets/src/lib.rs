@@ -150,7 +150,7 @@ pub fn install(ui: &mut renderfi::Ui, info: &WidgetsInfo) -> Result<(), renderfi
     }
     #[cfg(feature = "basic")]
     if info.style && !ui.stylesheet_names().any(|n| n == skin::STYLE_SHEET) {
-        ui.set_stylesheet(skin::STYLE_SHEET, STYLE).map_err(|_| renderfi::Error::InvalidArgument("the default widget stylesheet does not parse"))?;
+        ui.set_stylesheet_from(skin::STYLE_SHEET, Some(skin::STYLE_FILE), STYLE).map_err(|_| renderfi::Error::InvalidArgument("the default widget stylesheet does not parse"))?;
     }
     let _ = info;
     Ok(())

@@ -255,6 +255,26 @@ pub struct Action {
     pub vy: f32,
 }
 
+/// A context menu is asked for, as by the web's `contextmenu` event: the
+/// secondary button went down (a right click), or a finger or a pen was
+/// held still on a node without `on-long-press` (a long press, in
+/// [`Ui::update`]). Taken with [`Ui::take_context_menu`]: the menus of
+/// rf-widgets (the edit menu of text fields, the property grid's) open
+/// from it, so a long press opens them as a right click does.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ContextMenuRequest {
+    /// The node under the pointer.
+    pub node: NodeId,
+    pub x: f32,
+    pub y: f32,
+    /// From a long press (else from the secondary button).
+    pub long_press: bool,
+    /// An `on-press` or `on-release` action went out for it (with
+    /// [`PointerButton::Secondary`]): the app or a widget may answer it with
+    /// a menu of its own.
+    pub answered: bool,
+}
+
 #[derive(Default)]
 pub(crate) struct InputState {
     /// Counts the input a user means (keys, text, presses; not pointer
@@ -315,6 +335,9 @@ pub(crate) struct InputState {
     pub last_click: Option<(NodeId, f64, (f32, f32))>,
     /// Actions made outside `input` (hover enter/leave), sent with the next result.
     pub pending: Vec<Action>,
+    /// The context menu asked for by the last input event, or by a long
+    /// press in `update` ([`Ui::take_context_menu`]).
+    pub context_menu: Option<ContextMenuRequest>,
     /// The modifier keys down now (from the last key or press event, or `set_modifiers`).
     pub mods: Modifiers,
     /// The open focus scopes (`modal` nodes), oldest first, each with the
@@ -412,6 +435,8 @@ impl Ui {
         if matches!(event, Input::Key { .. } | Input::Text(_) | Input::PointerDown { .. } | Input::PointerUp { .. } | Input::Wheel { .. } | Input::Drop { .. } | Input::Pinch { .. }) {
             self.input.serial += 1;
         }
+        // (asked for by this event or not at all; a long press asks in `update`)
+        self.input.context_menu = None;
         // native widgets (native.rs) get captured moves, the wheel and keys first
         let mut native_after = match self.native_before(&event) {
             Ok(after) => after,
@@ -499,9 +524,14 @@ impl Ui {
                     self.paste_primary_at(hit, x, y);
                 }
                 if let Some(t) = hit.filter(|_| !bar_took) {
+                    let before = actions.len();
                     self.bubble(t, atoms::ON_PRESS, "press", (x, y), &mut actions);
                     if let Some(a) = actions.last_mut().filter(|a| a.event == "press") {
                         a.button = button;
+                    }
+                    if button == PointerButton::Secondary {
+                        let answered = actions.len() > before;
+                        self.input.context_menu = Some(ContextMenuRequest { node: t, x, y, long_press: false, answered });
                     }
                 }
             }
@@ -760,6 +790,19 @@ impl Ui {
 
     pub fn hovered(&self) -> Option<NodeId> {
         self.input.hovered
+    }
+
+    /// The context menu the last input event asked for (a right click), or
+    /// a long press since (it fires in `update`), taken once. A right click
+    /// that is not taken goes with the next input event. See
+    /// [`ContextMenuRequest`].
+    pub fn take_context_menu(&mut self) -> Option<ContextMenuRequest> {
+        self.input.context_menu.take()
+    }
+
+    /// The context menu asked for, without taking it ([`Ui::take_context_menu`]).
+    pub fn context_menu(&self) -> Option<ContextMenuRequest> {
+        self.input.context_menu
     }
 
     pub fn focused(&self) -> Option<NodeId> {

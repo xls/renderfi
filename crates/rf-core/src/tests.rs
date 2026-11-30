@@ -27,6 +27,29 @@ fn builtin_types_are_reflected() {
     assert_eq!(ctx.intern("flex-direction"), atoms::FLEX_DIRECTION);
 }
 
+/// A type that gives a base property a new default (the backdrop's width,
+/// position, top-layer) keeps the base's category and doc: tools still
+/// see a style property, not a property of the type's own.
+#[test]
+fn a_new_default_keeps_the_category_and_the_doc_of_the_base() {
+    let ctx = Context::new();
+    let r = ctx.registry();
+    let node = r.get(r.find(atoms::NODE).unwrap()).unwrap();
+    let backdrop = r.get(r.find(ctx.intern("backdrop")).unwrap()).unwrap();
+    for name in ["width", "left", "position", "justify-content", "top-layer"] {
+        let a = ctx.intern(name);
+        let (base, new) = (node.property(a).unwrap(), backdrop.property(a).unwrap());
+        assert_ne!(new.default, base.default, "{name}: a new default");
+        assert_eq!(ctx.atom_name(new.category), ctx.atom_name(base.category), "{name}");
+        if name == "left" {
+            assert_eq!(new.doc, base.doc, "{name}: no doc of its own, the base's");
+        }
+    }
+    // a doc of its own wins
+    let a = ctx.intern("position");
+    assert_eq!(&*backdrop.property(a).unwrap().doc, "Covers the window.");
+}
+
 #[test]
 fn set_get_with_coercion() {
     let mut ctx = Context::new();

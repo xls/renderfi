@@ -58,6 +58,7 @@ const BEHAVIOUR: &[(&str, &str)] = &[
     ("week-numbers", "the calendar shows it when it is open"),
     ("today", "the calendar shows it when it is open"),
     ("role", "a closed dialog is not in what a screen reader gets"),
+    ("default", "it matches :default (checked at first, as in HTML); no built-in rule styles :default, as browsers have none"),
 ];
 
 /// Properties that show only with content the empty element does not
@@ -101,6 +102,7 @@ const NEEDS_CONTENT: &[(&str, &str, &str)] = &[
     ("dock-area", "*", "a live dock around it (crates/rf-widgets/tests/dock.rs tests the dock)"),
     ("dock-panel", "*", "a live dock around it"),
     ("dock-split", "*", "a live dock around it"),
+    ("backdrop", "top-layer", "a node inside it: a backdrop is transparent, and the top layer changes only what is drawn over it"),
 ];
 
 /// Types whose picture changes by itself (an animation, the clock).

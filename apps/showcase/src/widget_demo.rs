@@ -37,13 +37,12 @@ pub struct WidgetDemo {
     saved: Option<rf_app::SavedState>,
     /// The demos of the app's parts (images, forms, the sandbox ...).
     features: FeatureDemo,
-    /// The Markdown viewer's controller (the web build has no Markdown).
-    #[cfg(not(target_arch = "wasm32"))]
+    /// The Markdown viewer's controller.
     markdown: rf_markdown::Markdown,
 }
 
 /// Register every node type the demos use: the widgets, the dock, the
-/// node graph, and (not in the web build) charts and Markdown.
+/// node graph, charts, math, forms and Markdown.
 pub fn register(ui: &mut Ui) -> Result<WidgetDemo, String> {
     fn err(what: &'static str) -> impl Fn(renderfi::Error) -> String {
         move |e| format!("{what}: {e}")
@@ -51,12 +50,9 @@ pub fn register(ui: &mut Ui) -> Result<WidgetDemo, String> {
     rf_widgets::install(ui, &rf_widgets::WidgetsInfo::unstyled()).map_err(err("widgets"))?;
     rf_nodegraph::install(ui).map_err(err("node graph"))?;
     noise_value(ui, 4.0);
-    #[cfg(not(target_arch = "wasm32"))]
     rf_charts::register(ui).map_err(err("charts"))?;
-    #[cfg(not(target_arch = "wasm32"))]
     rf_math::register(ui).map_err(err("math"))?;
-    // form and field-error (rf-app-kit; not in the web build), and the app's own widget
-    #[cfg(not(target_arch = "wasm32"))]
+    // form and field-error (rf-app-kit), and the app's own widget
     rf_app_kit::register(ui).map_err(err("forms"))?;
     own_widget::register(ui).map_err(err("dot-rating"))?;
     rf_router::register(ui).map_err(err("router"))?;
@@ -64,7 +60,6 @@ pub fn register(ui: &mut Ui) -> Result<WidgetDemo, String> {
         docks: Vec::new(),
         saved: None,
         features: FeatureDemo::default(),
-        #[cfg(not(target_arch = "wasm32"))]
         markdown: rf_markdown::Markdown::register(ui).map_err(err("markdown"))?,
     })
 }
@@ -72,7 +67,6 @@ pub fn register(ui: &mut Ui) -> Result<WidgetDemo, String> {
 /// The sheets that come after the skin: the Markdown viewer's look. And
 /// the schema the property-grid demo names.
 pub fn after_skin(ui: &mut Ui) {
-    #[cfg(not(target_arch = "wasm32"))]
     ui.set_stylesheet("markdown", rf_markdown::STYLE).expect("the Markdown style parses");
     ui.set_schema("lamp", lamp());
     feature_demo::add_images(ui);
@@ -135,7 +129,6 @@ impl WidgetDemo {
         if self.features.handle(ui, widgets, a) {
             return true;
         }
-        #[cfg(not(target_arch = "wasm32"))]
         match self.markdown.handle(ui, a) {
             (Some(link), _) => {
                 let url = link.payload.as_str().unwrap_or("").to_string();
@@ -210,10 +203,7 @@ impl WidgetDemo {
         for d in &mut self.docks {
             changed |= d.frame(ui);
         }
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            changed |= self.markdown.frame(ui);
-        }
+        changed |= self.markdown.frame(ui);
         changed
     }
 

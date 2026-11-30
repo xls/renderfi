@@ -28,7 +28,11 @@
 #    modes, masks, group opacity, 3D (web\tests\effects.mjs). And the 3D
 #    test views of examples\web_3d (web-3d-views): the built-in 3D
 #    pipeline with every draw style, textures and materials
-#    (web\tests\scene3d.mjs). The 3D demo of the site (web-3d, a product
+#    (web\tests\scene3d.mjs). The showcase runs the smoke test, then
+#    web\tests\demos.mjs opens its demos of math, charts, Markdown, forms,
+#    the store, requests, image files and fonts by the page's address
+#    (?demo=...): each must draw with no warning in the console and no
+#    WebGPU validation error. The 3D demo of the site (web-3d, a product
 #    viewer) runs the smoke test; its first picture must show the shape.
 #    The modeler (apps\modeler) runs the smoke test; its first picture
 #    must show the default scene in its four 3D views. Then File > Open,
@@ -171,6 +175,11 @@ try {
             }
             "showcase" {
                 Invoke-Js @("web/tests/smoke.mjs", $wasm, "1280", "820", "--pixels", $shots)
+                if ($LASTEXITCODE -ne 0) { $status = 1 }
+                # the demos of crates the web build once left out, opened by the
+                # page's address (?demo=...)
+                Invoke-Js @("web/tests/demos.mjs", $wasm, "--pixels", $shots, "text/math", "input/math-editor", "input/forms", "widgets/charts",
+                    "widgets/markdown", "app/store@282,155", "app/net@298,187", "pictures/formats", "text/fonts")
             }
             "showcase-access" {
                 Invoke-Js @("web/tests/access.mjs", $wasm)

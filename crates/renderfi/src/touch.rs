@@ -20,6 +20,8 @@
 //!   [`crate::gesture::LONG_PRESS_TIME`] sends `on-long-press`, or else a
 //!   right click ("press" and "release" with
 //!   [`PointerButton::Secondary`]): the context menu. No click follows.
+//!   Menus that no action opens (the edit menu of a text field) take it
+//!   from [`Ui::take_context_menu`], as a right click.
 //! - **Hover.** A finger hovers only while it is down: when the last
 //!   finger leaves, nothing has `:hover` (`on-hover` gets "leave"). A pen
 //!   hovers like a mouse.

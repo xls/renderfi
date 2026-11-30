@@ -100,6 +100,8 @@ pub struct Model {
     /// The gap of every frame of the last seconds, split into parts
     /// (history.rs).
     pub history: History,
+    /// The zone table's numbers of the live frames that are done.
+    pub frame_sums: FrameSums,
     /// Something to tell the user, shown as the toolbar's status text.
     pub note: Option<String>,
 }
@@ -123,6 +125,7 @@ impl Model {
             version: 0,
             memory: Default::default(),
             history: History::new(crate::history::KEEP_SECONDS),
+            frame_sums: FrameSums::default(),
             note: None,
         }
     }
@@ -300,23 +303,53 @@ impl Model {
         self.touch();
     }
 
+    /// Add the table numbers of the live frames that are done
+    /// ([`FrameSums`]). Called with every gather, open or closed, so that
+    /// the table of the live view is a sum of kept numbers: opening the
+    /// viewer after a long recording in the background reads no zone
+    /// twice, and a refresh reads only the zones of the newest frames.
+    pub fn note_frames(&mut self) {
+        self.frame_sums.note(self.collector.capture());
+    }
+
     /// The table rows for the frames on show (the selection, else all bars).
     pub fn refresh_rows(&mut self) {
         let c = self.capture();
-        let (from, to) = match (self.selection, self.bars.first(), self.bars.last()) {
-            (Some(_), ..) => self.shown_range(),
-            (None, Some(first), Some(last)) => (first.start, last.end),
-            _ => c.time_range().unwrap_or((0, 1)),
-        };
         let mut stats: HashMap<u32, ZoneStat> = HashMap::new();
-        for thread in &c.threads {
-            for depth in 0..thread.rows.len() {
-                for zone in thread.zones_in(depth, from, to) {
-                    let s = stats.entry(zone.name).or_insert_with(|| ZoneStat { name: zone.name, label: c.name(zone.name).to_string(), count: 0, total: 0, max: 0, self_time: 0 });
-                    s.count += 1;
-                    s.total += zone.duration();
-                    s.max = s.max.max(zone.duration());
-                    s.self_time += thread.self_time(depth, zone);
+        let mut add = |name: u32, count: u64, total: u64, max: u64, self_time: u64| {
+            let s = stats.entry(name).or_insert_with(|| ZoneStat { name, label: c.name(name).to_string(), count: 0, total: 0, max: 0, self_time: 0 });
+            s.count += count;
+            s.total += total;
+            s.max = s.max.max(max);
+            s.self_time += self_time;
+        };
+        match (self.selection, self.bars.first()) {
+            // all bars: the sum of their frames, kept for the live capture
+            (None, Some(_)) => {
+                let kept = if self.frozen.is_none() { Some(&self.frame_sums) } else { None };
+                let mut fresh: Vec<ZoneSum>;
+                for f in &self.bars {
+                    let sums = match kept.and_then(|k| k.get(f)) {
+                        Some(sums) => sums,
+                        None => {
+                            fresh = frame_sums(c, f.start, f.end);
+                            &fresh
+                        }
+                    };
+                    for s in sums {
+                        add(s.name, s.count, s.total, s.max, s.self_time);
+                    }
+                }
+            }
+            // the zones that touch the selection (or the whole capture)
+            (selection, _) => {
+                let (from, to) = if selection.is_some() { self.shown_range() } else { c.time_range().unwrap_or((0, 1)) };
+                for thread in &c.threads {
+                    for depth in 0..thread.rows.len() {
+                        for zone in thread.zones_in(depth, from, to) {
+                            add(zone.name, 1, zone.duration(), zone.duration(), thread.self_time(depth, zone));
+                        }
+                    }
                 }
             }
         }
@@ -341,6 +374,96 @@ impl Model {
             order.then_with(|| a.label.cmp(&b.label))
         });
     }
+}
+
+/// The zones of one name that end in one frame, added up.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ZoneSum {
+    pub name: u32,
+    pub count: u64,
+    pub total: u64,
+    pub max: u64,
+    pub self_time: u64,
+}
+
+/// A frame is done when the newest frame ends this long after it: the
+/// GPU's zones and the zones of other threads have come in by then.
+const DONE_AFTER: u64 = 250_000_000;
+
+/// The zone table's numbers of the live frames, frame by frame: the zones
+/// of every thread that end in the frame ([`frame_sums`]). Kept for the
+/// newest [`MAX_BARS`] frames that are done, so that the table of the bars
+/// is a sum of a few numbers per frame, not a walk over all their zones.
+#[derive(Default)]
+pub struct FrameSums {
+    /// By frame: its index, its start and its numbers, oldest first.
+    frames: std::collections::VecDeque<(u64, u64, Vec<ZoneSum>)>,
+}
+
+impl FrameSums {
+    /// The number of frames kept.
+    pub fn len(&self) -> usize {
+        self.frames.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.frames.is_empty()
+    }
+
+    /// Add the frames of `c` that are done and not kept yet; forget the
+    /// ones older than the bars. A capture that was cleared starts again.
+    fn note(&mut self, c: &Capture) {
+        let Some(newest) = c.frames.back() else {
+            self.frames.clear();
+            return;
+        };
+        // (cleared, or recorded again: the kept frames are not these)
+        if let Some(&(index, start, _)) = self.frames.back()
+            && c.frames.iter().rev().find(|f| f.index == index).is_none_or(|f| f.start != start)
+        {
+            self.frames.clear();
+        }
+        let first = newest.index.saturating_sub(MAX_BARS as u64 - 1);
+        while self.frames.front().is_some_and(|f| f.0 < first) {
+            self.frames.pop_front();
+        }
+        let next = self.frames.back().map_or(first, |f| f.0 + 1).max(first);
+        let skip = c.frames.partition_point(|f| f.index < next);
+        for f in c.frames.range(skip..) {
+            if f.end + DONE_AFTER > newest.end {
+                break;
+            }
+            self.frames.push_back((f.index, f.start, frame_sums(c, f.start, f.end)));
+        }
+    }
+
+    /// The kept numbers of a frame on show, if it is kept.
+    fn get(&self, f: &FrameStat) -> Option<&Vec<ZoneSum>> {
+        let front = self.frames.front()?.0;
+        let (index, start, sums) = self.frames.get(f.index.checked_sub(front)? as usize)?;
+        (*index == f.index && *start == f.start).then_some(sums)
+    }
+}
+
+/// The zones of every thread that end in `start..end`, added up by name.
+/// (A zone that runs over two frames counts in the one it ends in, once.)
+pub fn frame_sums(c: &Capture, start: u64, end: u64) -> Vec<ZoneSum> {
+    let mut sums: rf_util::FastMap<u32, ZoneSum> = Default::default();
+    for thread in &c.threads {
+        for (depth, row) in thread.rows.iter().enumerate() {
+            // (in a row the zones do not overlap: they end in time order too)
+            let first = row.partition_point(|z| z.end < start);
+            for zone in row.range(first..).take_while(|z| z.end < end) {
+                let (d, self_time) = (zone.duration(), thread.self_time(depth, zone));
+                let s = sums.entry(zone.name).or_insert(ZoneSum { name: zone.name, count: 0, total: 0, max: 0, self_time: 0 });
+                s.count += 1;
+                s.total += d;
+                s.max = s.max.max(d);
+                s.self_time += self_time;
+            }
+        }
+    }
+    sums.into_values().collect()
 }
 
 /// GPU time per frame from the work tied to frames (`Capture::work`):

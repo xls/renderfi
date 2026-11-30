@@ -130,7 +130,7 @@ pub use rf_util::promise::Promise;
 pub use rf_markup::{ColorScheme, Contrast, Pointer, PointerDevices};
 pub use rf_markup::{AttrSpan, DeclSpan, NodeSpan, Pos, RuleSpan, Span};
 pub use clipboard::{ClipboardRequest, EditCommand, EditKeys};
-pub use input::{Action, Input, Key, Modifiers, PointerButton, PointerEvent, PointerKind, PointerPhase, TOUCH_SLOP};
+pub use input::{Action, ContextMenuRequest, Input, Key, Modifiers, PointerButton, PointerEvent, PointerKind, PointerPhase, TOUCH_SLOP};
 pub use gesture::{Axis, Pan, PanStep, PinchPhase};
 pub use motion::{MotionChannel, MotionInfo, MotionKind};
 pub use scroll::{ScrollAlign, ScrollBehavior, ScrollConfig, ScrollIntoView, ScrollOptions, ScrollPhase, ScrollSource};
@@ -270,6 +270,9 @@ pub struct Ui {
     /// the same text (sheet_cache.rs), and with the style index, which
     /// reads it in place.
     sheets: Vec<(String, Arc<rf_markup::Stylesheet>)>,
+    /// The file a sheet given as text was read from ([`Ui::set_stylesheet_from`]):
+    /// sheet name, file. For tools only (the inspector says `harbor.css:133`).
+    sheet_files: Vec<(String, Arc<str>)>,
     /// A sheet changed after the style index was made: `sync_styles`
     /// makes the index again, once, before the next update styles.
     styles_stale: bool,
@@ -399,6 +402,7 @@ impl Ui {
             renderer: None,
             threads,
             sheets: Vec::new(),
+            sheet_files: Vec::new(),
             styles_stale: false,
             font_faces: Default::default(),
             style_index: None,
@@ -886,15 +890,41 @@ impl Ui {
     /// in the cascade, so swapping a theme is `set_stylesheet("theme", css)`.
     /// On parse errors nothing changes.
     pub fn set_stylesheet(&mut self, name: &str, css: &str) -> Result<(), Vec<Diagnostic>> {
+        self.set_stylesheet_from(name, None, css)
+    }
+
+    /// Like [`Ui::set_stylesheet`], for CSS text that was read from the file
+    /// `file` (`include_str!`, a file the app read itself): the rules say
+    /// they come from that file, so tools show `harbor.css:133` and not the
+    /// sheet's name (`StyleRule::file`). The lines are the file's. The file
+    /// is a name to show only: it is not read, watched or written, and it
+    /// is not in [`Ui::stylesheet_files`] ([`Ui::set_stylesheet_file`]
+    /// reads an asset file). `None` is [`Ui::set_stylesheet`].
+    pub fn set_stylesheet_from(&mut self, name: &str, file: Option<&str>, css: &str) -> Result<(), Vec<Diagnostic>> {
         let parse = rf_trace::startup::span("stylesheet: parse");
         // (parsed once per process: a second `Ui` with the same text shares the sheet)
         let sheet = sheet_cache::parse(css, self.parse_options())?;
         drop(parse);
+        self.forget_sheet_file(name);
+        if let Some(file) = file {
+            self.sheet_files.push((name.to_string(), file.into()));
+        }
         self.set_sheet(name, sheet); // with @import: put together from files (assets/refs.rs)
         Ok(())
     }
 
+    /// Sheet `name` is not text read from a file (any more).
+    pub(crate) fn forget_sheet_file(&mut self, name: &str) {
+        self.sheet_files.retain(|(n, _)| n != name);
+    }
+
+    /// The file a sheet given as text was read from ([`Ui::set_stylesheet_from`]).
+    pub(crate) fn sheet_file(&self, name: &str) -> Option<&str> {
+        self.sheet_files.iter().find(|(n, _)| n == name).map(|(_, f)| &**f)
+    }
+
     pub fn remove_stylesheet(&mut self, name: &str) {
+        self.forget_sheet_file(name);
         self.assets.sheets.remove(name);
         let before = self.sheets.len();
         self.sheets.retain(|(n, _)| n != name);

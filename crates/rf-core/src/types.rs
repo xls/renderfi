@@ -296,9 +296,21 @@ impl Registry {
             }
             let default = coerce(&p.default, &p.kind, interner)?;
             let category = interner.intern(&p.category);
-            let info = PropertyInfo { name: pname, kind: p.kind, default, flags: p.flags, doc: p.doc.into(), category, declared_by: id };
+            let mut info = PropertyInfo { name: pname, kind: p.kind, default, flags: p.flags, doc: p.doc.into(), category, declared_by: id };
             match index.get(&pname) {
-                Some(&i) => props[i] = info, // override base default/doc
+                // override base default/doc; an override that names no
+                // category or doc keeps the base's: a new default of
+                // `width` is still a style property (Layout), not the type's own
+                Some(&i) => {
+                    let base = &props[i];
+                    if p.category.is_empty() {
+                        info.category = base.category;
+                    }
+                    if info.doc.is_empty() {
+                        info.doc = base.doc.clone();
+                    }
+                    props[i] = info;
+                }
                 None => {
                     index.insert(pname, props.len());
                     props.push(info);

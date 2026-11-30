@@ -25,7 +25,11 @@
 #    blend modes, masks, group opacity, 3D (web/tests/effects.mjs).
 #    And the 3D test views of examples/web_3d (web-3d-views): the built-in
 #    3D pipeline with every draw style, textures and materials, with 4x
-#    MSAA and with one sample (web/tests/scene3d.mjs). The 3D demo of the
+#    MSAA and with one sample (web/tests/scene3d.mjs).
+#    The showcase runs the smoke test, then web/tests/demos.mjs opens its
+#    demos of math, charts, Markdown, forms, the store, requests, image
+#    files and fonts by the page's address (?demo=...): each must draw with
+#    no warning in the console and no WebGPU validation error. The 3D demo of the
 #    site (web-3d, a product viewer) runs the smoke test; its first picture
 #    must show the 3D shape (its colors). The modeler
 #    (apps/modeler) runs the smoke test; its first picture must show the
@@ -134,6 +138,10 @@ for app in $apps; do
         ;;
     showcase)
         run web/tests/smoke.mjs "$wasm" 1280 820 --pixels "$shots" || status=1
+        # the demos of crates the web build once left out, opened by the
+        # page's address (?demo=...)
+        run web/tests/demos.mjs "$wasm" --pixels "$shots" text/math input/math-editor input/forms widgets/charts widgets/markdown \
+            app/store@282,155 app/net@298,187 pictures/formats text/fonts || status=1
         ;;
     modeler)
         # the default scene in four 3D views (render targets, GPU picking):

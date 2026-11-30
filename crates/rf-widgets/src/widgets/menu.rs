@@ -47,6 +47,8 @@ impl Widgets {
 
     /// Open the items of a menu or context-menu.
     pub(crate) fn open_menu_at(&mut self, ui: &mut Ui, menu: NodeId, anchor: Anchor) -> Result<(), Error> {
+        // (no tooltip next to a menu: a long press may have shown one)
+        self.tooltip_block(ui);
         let sources: Vec<NodeId> = children(ui, menu).iter().copied().filter(|&c| is(ui, c, self.n.menu_item) || is(ui, c, self.n.menu_separator)).collect();
         self.open_list(ui, menu, anchor, ListSpec { sources: &sources, class: "menu-popup", role: "menu", item_role: "menuitem", current: None, keep_focus: false })?;
         let p = self.popup.as_ref().map(|p| p.node).ok_or(Error::NO_NODE)?;

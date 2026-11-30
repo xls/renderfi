@@ -28,16 +28,7 @@ pub mod app;
 pub mod demos;
 mod feature_demo;
 mod gesture_demo;
-#[cfg(not(target_arch = "wasm32"))]
 mod math_demo;
-/// (the web build has no rf-math: the equation editor waits there)
-#[cfg(target_arch = "wasm32")]
-mod math_demo {
-    pub fn init(_: &mut renderfi::Ui) {}
-    pub fn handle(_: &mut renderfi::Ui, _: &renderfi::Action) -> bool {
-        false
-    }
-}
 mod rich_demo;
 mod motion_demo;
 mod virtual_demo;
@@ -143,6 +134,8 @@ pub struct Showcase {
     markup: String,
     /// An edit waits to be applied until this UI time.
     pending: Option<(Source, f64)>,
+    /// The demo was edited since it was opened (see [`Showcase::report`]).
+    edited: bool,
     /// Code completion, hover docs, color squares and image previews in
     /// the two editors, from the live registry (rf-complete).
     assist: rf_complete::Assist,
@@ -197,8 +190,7 @@ pub fn new_ui(threads: Option<u32>) -> Ui {
 /// The app's files: the bundle of `assets/`, then a few files of the
 /// repository that demos load (image files of rf-image's tests and a font
 /// of the bundled ones). They are not copied into `assets/`, so the
-/// repository keeps one copy. The web build leaves them out: its demos
-/// that need them show their card.
+/// repository keeps one copy.
 fn files() -> renderfi::ChainAssets {
     renderfi::ChainAssets::new().then(renderfi::BundleAssets::new(ASSETS)).then(RepoFiles)
 }
@@ -207,7 +199,6 @@ fn files() -> renderfi::ChainAssets {
 struct RepoFiles;
 
 impl RepoFiles {
-    #[cfg(not(target_arch = "wasm32"))]
     const FILES: &[(&str, &[u8])] = &[
         ("images/anim.gif", include_bytes!("../../../crates/rf-image/tests/data/anim.gif")),
         ("images/anim.png", include_bytes!("../../../crates/rf-image/tests/data/anim.png")),
@@ -215,8 +206,6 @@ impl RepoFiles {
         ("images/photo.jpg", include_bytes!("../../../crates/rf-image/tests/data/g444.jpg")),
         ("fonts/mono.ttf", include_bytes!("../../../assets/fonts/NotoSansMono-Regular.ttf")),
     ];
-    #[cfg(target_arch = "wasm32")]
-    const FILES: &[(&str, &[u8])] = &[];
 }
 
 impl renderfi::AssetSource for RepoFiles {
@@ -273,6 +262,7 @@ pub fn load_named(ui: &mut Ui, skin_name: &str, scheme: Scheme) -> Showcase {
         css: String::new(),
         markup: String::new(),
         pending: None,
+        edited: false,
         assist: rf_complete::Assist::new(),
         copies: None,
         count: 1,
@@ -485,12 +475,29 @@ impl Showcase {
         self.css = asset(ui, &d.css_path());
         self.markup = asset(ui, &d.markup_path());
         self.pending = None;
+        self.edited = false;
         code::set_text(ui, self.nodes.css, &self.css);
         code::set_text(ui, self.nodes.markup, &self.markup);
         ui.set_data("demo.title", d.title);
         ui.set_data("demo.about", d.about);
         self.show_list(ui);
         self.apply(ui, true);
+        self.report(&self.problems);
+    }
+
+    /// In a browser, the problems of a demo as it comes (not after the
+    /// user's edits) also go to the console as warnings: the status line
+    /// is drawn, so a test of the page cannot read it. Natively the tests
+    /// read [`Showcase::problems`].
+    fn report(&self, problems: &[String]) {
+        #[cfg(target_arch = "wasm32")]
+        if !self.edited {
+            for p in problems {
+                rf_platform::web::log(1, &format!("showcase: {}: {p}", self.demo().id));
+            }
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        let _ = problems;
     }
 
     /// Put the CSS and the markup on the stage (`markup`: build the
@@ -773,6 +780,7 @@ impl Showcase {
         // warnings of styling the demo: the status line shows them
         let warnings = ui.take_warnings();
         if !warnings.is_empty() {
+            self.report(&warnings);
             self.problems.extend(warnings);
             self.show_status(ui);
             changed = true;
@@ -916,6 +924,7 @@ impl Showcase {
             _ => source,
         };
         self.pending = Some((source, ui.now() + DEBOUNCE * self.speed));
+        self.edited = true;
     }
 
     /// Glide the node `selector` finds in the copy of the demo that `from`
