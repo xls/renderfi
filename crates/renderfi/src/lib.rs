@@ -2158,6 +2158,8 @@ mod blockify_tests;
 #[cfg(test)]
 mod atomic_inline_tests;
 #[cfg(test)]
+mod season_tests;
+#[cfg(test)]
 mod span_paint_tests;
 #[cfg(test)]
 mod will_change_tests;

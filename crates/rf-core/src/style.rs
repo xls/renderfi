@@ -1204,7 +1204,8 @@ pub struct ComputedStyle {
     /// `display` is set to `flex`, `inline-flex`, `grid` or `inline-grid`
     /// by a sheet or the node (a type's default does not count). A text
     /// node with it lays its children out as flex or grid items (CSS
-    /// blockification), not as pieces of its text.
+    /// blockification), not as pieces of its text. A button with
+    /// `display: block` has it too: it is a flex box (see `button_box`).
     pub items: bool,
     /// `display` is `inline-block`, `inline-flex` or `inline-grid`: a box
     /// that sits in a line (in `layout` a block, a flex or a grid box).
@@ -2746,6 +2747,13 @@ fn button_box<'a>(cs: &mut ComputedStyle, values: impl Iterator<Item = &'a (Atom
     if own {
         cs.inline = false;
         cs.layout.display = L::Display::Flex;
+        // (a button with `display: block` is a block-level box: in a line
+        // of text it stands on a line of its own, as wide as the line, and
+        // with only boxes around it CSS takes it out of the line; that is
+        // what a flex box set by the page does, see `items`)
+        if display.is_some_and(|x| x == a::BLOCK || x == a::FLOW_ROOT) {
+            cs.items = true;
+        }
         if !justify {
             cs.layout.justify_content = L::JustifyContent::Center;
         }
