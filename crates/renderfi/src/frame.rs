@@ -10353,14 +10353,17 @@ impl FrameState {
                 let _ = write!(out, " [{} {} {}x{}]", r.x, r.y, r.width, r.height);
             }
             // sorted by name, so the dump does not change when atom ids do
-            let mut props: Vec<(Arc<str>, &Value)> = n
+            let mut props: Vec<(Arc<str>, Atom, &Value)> = n
                 .props
                 .iter()
                 .filter(|(a, _)| *a != atoms::ID && *a != atoms::CLASS)
-                .map(|(a, v)| (ctx.atom_name(*a).unwrap_or_default(), v))
+                .map(|(a, v)| (ctx.atom_name(*a).unwrap_or_default(), *a, v))
                 .collect();
             props.sort_by(|x, y| x.0.cmp(&y.0));
-            for (name, v) in props {
+            let password = is_password(ctx, id);
+            for (name, atom, v) in props {
+                // (the text of a password field: dots)
+                let v = if password && atom == atoms::TEXT { &crate::signals::masked(v) } else { v };
                 let _ = write!(out, " {name}={}", fmt_value(ctx, v));
             }
             if n.get_set(atoms::TEXT_KEY).is_some() {

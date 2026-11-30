@@ -86,6 +86,9 @@ fn text_type(t: &str) -> Option<&'static str> {
     })
 }
 
+/// The text types whose pattern comes from the type (see `text_type`).
+const TYPED: [&str; 8] = ["email", "url", "month", "week", "datetime-local", "date", "time", "color"];
+
 /// The `role` HTML allows, as the closest role of the engine (None: the
 /// role is not known).
 fn map_role(role: &str) -> Option<&'static str> {
@@ -270,25 +273,8 @@ impl Ui {
         // an input that is a widget (see `html_type`), not a text field
         let widget = tag == "input" && !self.is_type(node, atoms::INPUT);
         match (tag, name) {
-            ("input", "type") => Some(match v.to_ascii_lowercase().as_str() {
-                "password" if !widget => self.ctx.set(node, "password", true).map_err(|e| e.to_string()),
-                // (made as its widget by `html_type`)
-                _ if widget => Ok(()),
-                t if !widget && text_type(t).is_some() => {
-                    if matches!(t, "date" | "time" | "color" | "month" | "week" | "datetime-local") {
-                        let with = match t {
-                            "date" => "the date-picker widget of rf-widgets (its feature 'pickers')",
-                            "time" => "the time-picker widget of rf-widgets (its feature 'pickers')",
-                            "color" => "the color-picker widget of rf-widgets (its feature 'pickers')",
-                            _ => "a date-picker and a time-picker of rf-widgets side by side",
-                        };
-                        self.frame.warn(format!("<input type=\"{t}\"> is a text field here (the value in ISO form is checked by rf-app-kit's form validation); for a picker use {with}"));
-                    }
-                    Ok(())
-                }
-                "submit" | "reset" | "button" | "image" => Err(format!("<input type=\"{v}\"> is not in the HTML preset; write <button type=\"{v}\">...</button> instead")),
-                other => Err(format!("<input type=\"{other}\"> is not an input type; use text, password, email, url, tel, search, number, date, time, color, file, hidden, checkbox, radio or range")),
-            }),
+            ("input", "type") if widget => Some(Ok(())), // (made as its widget by `html_type`)
+            ("input", "type") => Some(self.html_text_type(node, &v, true)),
             // a text field's value is its text (a widget's `value` is its
             // own; a checkbox keeps it as text, for the form's data)
             ("input" | "textarea", "value") if !widget => set(self, "text", Value::from(v)),
@@ -365,6 +351,62 @@ impl Ui {
             }
             (_, "hidden") if !has(self, "hidden") => Some(self.ctx.set(node, "hidden", if flag { "" } else { v.as_str() }).map_err(|e| e.to_string())),
             _ => None,
+        }
+    }
+
+    /// The `type` of an `<input>` that is a text field: `password` shows
+    /// dots, the other text types do not. At load (`first`) the type's
+    /// pattern is set by `html_built`; a later change sets it here.
+    fn html_text_type(&mut self, node: NodeId, v: &str, first: bool) -> Result<(), String> {
+        let t = v.trim().to_ascii_lowercase();
+        let t = if t.is_empty() { "text" } else { t.as_str() };
+        if let Some(pattern) = text_type(t) {
+            if !first || t == "password" {
+                self.ctx.set(node, atoms::PASSWORD, t == "password").map_err(|e| e.to_string())?;
+            }
+            if !first {
+                // the pattern of the type, unless the page wrote its own
+                let now = self.ctx.get_set(node, atoms::PATTERN).and_then(Value::as_str).unwrap_or("");
+                let ours = now.is_empty() || TYPED.iter().any(|t| text_type(t) == Some(now));
+                if ours {
+                    let _ = self.ctx.set(node, atoms::PATTERN, pattern);
+                }
+            }
+            if first && matches!(t, "date" | "time" | "color" | "month" | "week" | "datetime-local") {
+                let with = match t {
+                    "date" => "the date-picker widget of rf-widgets (its feature 'pickers')",
+                    "time" => "the time-picker widget of rf-widgets (its feature 'pickers')",
+                    "color" => "the color-picker widget of rf-widgets (its feature 'pickers')",
+                    _ => "a date-picker and a time-picker of rf-widgets side by side",
+                };
+                self.frame.warn(format!("<input type=\"{t}\"> is a text field here (the value in ISO form is checked by rf-app-kit's form validation); for a picker use {with}"));
+            }
+            return Ok(());
+        }
+        match t {
+            "submit" | "reset" | "button" | "image" => Err(format!("<input type=\"{t}\"> is not in the HTML preset; write <button type=\"{t}\">...</button> instead")),
+            "checkbox" | "radio" | "range" | "file" | "hidden" if !first => Err(format!("<input type=\"{t}\">: the type changed after the page was built, and a text field cannot become a {t} widget; it stays a text field as it was (write the type as text, or switch between two inputs with <show>)")),
+            other => Err(format!("<input type=\"{other}\"> is not an input type; use text, password, email, url, tel, search, number, date, time, color, file, hidden, checkbox, radio or range")),
+        }
+    }
+
+    /// The `type` of a node changed after load (a binding such as
+    /// `type={shown ? "text" : "password"}`, or `Ui::set`): an `<input>`
+    /// that is a text field follows it. A type it cannot take (a text
+    /// field that should become a checkbox) is a warning, and the field
+    /// stays as it was (a password field keeps its dots).
+    pub(crate) fn html_input_type_changed(&mut self, node: NodeId) {
+        if !self.is_type(node, atoms::INPUT) {
+            return;
+        }
+        let Some(h) = self.html.as_deref() else { return };
+        let v = match self.ctx.get_set(node, h.type_attr) {
+            Some(Value::String(s)) => s.to_string(),
+            Some(Value::Null) | None => String::new(),
+            Some(v) => crate::expr::text(v),
+        };
+        if let Err(why) = self.html_text_type(node, &v, false) {
+            self.frame.warn(why);
         }
     }
 

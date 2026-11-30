@@ -161,7 +161,9 @@ impl Signals {
     pub(super) fn log_write(&mut self, s: Sid, value: &Value) {
         let sig = &self.sigs[s as usize];
         let (path, old) = (sig.path.to_string(), sig.value.clone());
-        self.push_log(path, old, value.clone(), None);
+        // (the text of a password field: dots)
+        let (old, new) = if sig.secret { (super::masked(&old), super::masked(value)) } else { (old, value.clone()) };
+        self.push_log(path, old, new, None);
     }
 
     /// Record a change of the rows of a list (the log is on).
@@ -292,7 +294,8 @@ impl Ui {
             for &(prop, s, two) in &b.props {
                 let name = self.ctx.atom_name(prop).unwrap_or_default().to_string();
                 let (kind, expression) = if two { (BindingKind::TwoWay, format!("bind {}", path(s))) } else { (BindingKind::Path, path(s)) };
-                out.push(BindingInfo { place: place(&name), property: name, kind, expression, value: self.signals.value(s).clone(), reads: vec![path(s)], writes: two.then(|| path(s)), error: None });
+                let value = if self.signals.sigs[s as usize].secret { super::masked(self.signals.value(s)) } else { self.signals.value(s).clone() };
+                out.push(BindingInfo { place: place(&name), property: name, kind, expression, value, reads: vec![path(s)], writes: two.then(|| path(s)), error: None });
             }
             for &i in &b.binds {
                 let Some(bind) = self.signals.bindings.get(i as usize).and_then(Option::as_ref) else { continue };
@@ -305,7 +308,9 @@ impl Ui {
                 };
                 let at = if kind == BindingKind::Text { source.as_ref().map(|s| (s.file.clone(), s.line, s.column)) } else { place(&name) };
                 let expression = if kind == BindingKind::Text { bind.expr.source.to_string() } else { bind.expr.source.trim().to_string() };
-                out.push(BindingInfo { property: name, kind, expression, value: self.signals.binding_value(bind), reads: bind.sigs.iter().map(|&s| path(s)).collect(), writes: None, error: bind.error.as_deref().map(str::to_string), place: at });
+                let value = self.signals.binding_value(bind);
+                let value = if bind.sigs.iter().any(|&s| self.signals.sigs[s as usize].secret) || (name == "text" && crate::frame::is_password(&self.ctx, node)) { super::masked(&value) } else { value };
+                out.push(BindingInfo { property: name, kind, expression, value, reads: bind.sigs.iter().map(|&s| path(s)).collect(), writes: None, error: bind.error.as_deref().map(str::to_string), place: at });
             }
         }
         // handlers: `on-click={open = !open}` keeps `{open = !open}@scope` as its action name

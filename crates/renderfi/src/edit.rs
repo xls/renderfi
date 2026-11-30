@@ -248,7 +248,9 @@ impl Ui {
     }
 
     /// A field with `password` set: its layout holds one dot per character.
-    pub(crate) fn is_password(&self, node: NodeId) -> bool {
+    /// Tools (the inspector, the tree dump, rf-testkit) show its text as
+    /// dots too: see [`Ui::shown_value`].
+    pub fn is_password(&self, node: NodeId) -> bool {
         crate::frame::is_password(&self.ctx, node)
     }
 

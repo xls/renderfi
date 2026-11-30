@@ -155,6 +155,9 @@ pub(crate) struct Html {
     placed: u64,
     colspan: Atom,
     rowspan: Atom,
+    /// The atom of `type`: a change of an `<input>`'s type after load
+    /// (a binding, `Ui::set`) takes effect (html_elements.rs).
+    pub(crate) type_attr: Atom,
     /// The type of `label`.
     pub(crate) label: Option<TypeId>,
     /// (label, the control it names), found again when the tree's
@@ -294,6 +297,7 @@ impl Ui {
             placed: u64::MAX,
             colspan: self.ctx.intern("colspan"),
             rowspan: self.ctx.intern("rowspan"),
+            type_attr: self.ctx.intern("type"),
             label: find(self, "label"),
             labels: Vec::new(),
             own_form,
