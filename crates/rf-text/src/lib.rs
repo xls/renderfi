@@ -626,6 +626,9 @@ pub struct TextStyle {
     /// Pixels per em.
     pub size: f32,
     /// Multiplier of the font size (CSS unitless line-height). Default 1.2.
+    /// 0 or less: `line-height: normal`, the height the font asks for: its
+    /// ascent, descent and line gap, each rounded to whole pixels (as in
+    /// browsers).
     pub line_height: f32,
     /// Extra pixels after every character.
     pub letter_spacing: f32,

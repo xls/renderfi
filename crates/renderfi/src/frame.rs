@@ -1771,6 +1771,27 @@ pub(crate) fn font_for(fonts: &FontCollection, set: &FontSet, t: &TextStyle) -> 
     }
 }
 
+/// The sizes of `ch`, `ex`, `cap` and `ic` in the font of `t`, in em (CSS
+/// Values 4): the advance of "0", the x-height, the height of the
+/// capitals, the advance of "水". What the font lacks is the CSS guess.
+pub(crate) fn font_units(fonts: &FontCollection, set: &FontSet, t: &TextStyle) -> rf_core::FontUnits {
+    let guess = rf_core::FontUnits::GUESS;
+    let Some(font) = fonts.get(font_for(fonts, set, t)) else { return guess };
+    let m = font.metrics();
+    if m.units_per_em == 0 {
+        return guess;
+    }
+    let em = m.units_per_em as f32;
+    let advance = |c: char| font.glyph_id(c).map(|g| font.advance(g) / em).filter(|a| *a > 0.0);
+    let height = |h: f32| (h > 0.0).then_some(h / em);
+    rf_core::FontUnits {
+        ch: advance('0').unwrap_or(guess.ch),
+        ex: height(m.x_height).unwrap_or(guess.ex),
+        cap: height(m.cap_height).unwrap_or(guess.cap),
+        ic: advance('\u{6C34}').unwrap_or(guess.ic),
+    }
+}
+
 /// `id` without the bold or the slant drawn for a face the family lacks
 /// when `font-synthesis` says not to make them.
 fn made_up(id: FontId, t: &TextStyle) -> FontId {
@@ -2056,7 +2077,9 @@ fn layout_options(para: &TextStyle, w: Widths) -> LayoutOptions {
         TextAlign::Justify => rf_text::TextAlign::Justify,
     };
     let (direction, bidi_override) = text_direction(para);
-    let mut options = LayoutOptions { max_width: w.wrap, align, align_width: w.align, direction, bidi_override, ..LayoutOptions::default() };
+    // (`overflow-wrap: normal`, the default: a word too wide sticks out)
+    let keep_words = para.bits & TextStyle::CUT_WORDS == 0;
+    let mut options = LayoutOptions { max_width: w.wrap, align, align_width: w.align, direction, bidi_override, keep_words, ..LayoutOptions::default() };
     if para.bits != 0 || para.rare != 0 {
         let indent = para.rare().indent;
         // (a percentage is of the width the text has; the wrap width has half a pixel of slack)
@@ -2066,7 +2089,6 @@ fn layout_options(para: &TextStyle, w: Widths) -> LayoutOptions {
             TextStyle::KEEP_ALL => rf_text::WordBreak::KeepAll,
             _ => rf_text::WordBreak::Normal,
         };
-        options.keep_words = para.bits & TextStyle::KEEP_WORDS != 0;
         options.break_spaces = para.bits & TextStyle::BREAK_SPACES != 0;
         // (`pre`: the spaces at the end of a line that does not wrap take room)
         options.keep_end_spaces = para.nowrap && para.bits & TextStyle::PRE_SPACES != 0;
@@ -2208,9 +2230,13 @@ fn rare_lines(fonts: &FontCollection, run: &dyn Fn(&LayoutOptions) -> TextLayout
     {
         let lines = tl.lines.len();
         let (mut lo, mut hi) = (full * (lines - 1) as f32 / lines as f32 * 0.8, full);
+        // (only the breaks between words: a width where a word is cut or
+        // sticks out is too narrow, as in browsers)
+        let whole = LayoutOptions { keep_words: true, ..*options };
         for _ in 0..8 {
             let mid = (lo + hi) * 0.5;
-            if run(&LayoutOptions { max_width: Some(mid), ..*options }).lines.len() > lines { lo = mid } else { hi = mid }
+            let t = run(&LayoutOptions { max_width: Some(mid), ..whole });
+            if t.lines.len() > lines || t.width > mid + 0.01 { lo = mid } else { hi = mid }
         }
         tl = run(&LayoutOptions { max_width: Some(hi), ..*options });
         // (aligned in the whole width, as the box is that wide)
@@ -2544,7 +2570,7 @@ impl TextCache {
         // The rarer things (breaking rules, an indent; per piece a raised
         // or tabular span) are in the key only where they are used: a bit
         // in a byte that is there anyway says that they follow.
-        let rules = para.bits & (TextStyle::BREAK_ALL | TextStyle::KEEP_ALL | TextStyle::KEEP_WORDS | TextStyle::BREAK_SPACES | TextStyle::INDENT_PERCENT);
+        let rules = para.bits & (TextStyle::BREAK_ALL | TextStyle::KEEP_ALL | TextStyle::CUT_WORDS | TextStyle::BREAK_SPACES | TextStyle::INDENT_PERCENT);
         let indent = if para.rare != 0 { para.rare().indent } else { 0.0 };
         let extra = rules != 0 || indent != 0.0 || para.rare != 0;
         sig.push(para.rtl as u8 | (para.bidi as u8) << 1 | (extra as u8) << 7);
@@ -3716,12 +3742,32 @@ impl<'a> Adapter<'a> {
             VerticalAlign::TextBottom => InlineAlign::Baseline(h - em * 0.25),
             // the first text line in the box, else the bottom of the box;
             // sub, super and lengths move it from there
-            raised => InlineAlign::Baseline(self.first_baseline(child).map_or(h, |b| px(m.top) + b) + raised.raise(em, 1.25)),
+            raised => InlineAlign::Baseline(self.first_baseline(child).map_or(h, |b| px(m.top) + b) + raised.raise(em, em * 1.25)),
         };
         let bx = InlineBox { offset: 0, width: w, height: h, align };
         let c = InlineChild { bx, margin: (px(m.left), px(m.top)), across: px(m.left) + px(m.right), natural: natural.unwrap_or(r.width), limit };
         self.inline.borrow_mut().insert(child, c);
         c
+    }
+
+    /// What a box in the text adds to the min-content width of its text:
+    /// its width, but for a picture with a percentage width or max-width
+    /// only its margins, border and padding (CSS Sizing 3, compressible
+    /// replaced elements: the percentage is of 0).
+    fn inline_min(&self, child: NodeId, em: f32) -> f32 {
+        let c = self.inline_child(child, None, em);
+        let pct = |d: L::Dimension| matches!(d, L::Dimension::Percent(_) | L::Dimension::Calc(..));
+        match self.computed(child) {
+            Some(cs) if (pct(cs.layout.size.width) || pct(cs.layout.max_size.width)) && L::LayoutTree::is_replaced(&self, child) => {
+                let l = &cs.layout;
+                let min = match l.min_size.width {
+                    L::Dimension::Px(v) => v,
+                    _ => 0.0,
+                };
+                c.across + (px(l.padding.left) + px(l.padding.right) + l.border.left + l.border.right).max(min)
+            }
+            _ => c.bx.width,
+        }
     }
 
     /// Baseline of the first text line inside a laid-out node, measured
@@ -4006,14 +4052,20 @@ impl Adapter<'_> {
             (None, L::AvailableSpace::Definite(w)) => Some(w),
             (None, L::AvailableSpace::MaxContent) => None,
             (None, L::AvailableSpace::MinContent) => {
-                // min-content: the widest word or box
-                let mut words = self.text_cache.borrow_mut().widest_word(self.fonts, &set, &p.list, ts);
+                // min-content: the widest word or box; with
+                // `overflow-wrap: anywhere` or `word-break: break-all` the
+                // widest piece between two cuts
+                let anywhere = ts.bits & TextStyle::BREAK_ALL != 0 || (ts.bits & TextStyle::CUT_WORDS != 0 && ts.rare != 0 && ts.rare().text4 & rf_core::style::TextRare::WRAP_ANYWHERE != 0);
+                let mut words = match anywhere {
+                    true => self.paragraph(node, &set, &p, ts, Widths::wrap(Some(1.0))).width,
+                    false => self.text_cache.borrow_mut().widest_word(self.fonts, &set, &p.list, ts),
+                };
                 // (a word of the first line may be wider in its style)
                 if let Some(parts) = self.first.of(node) {
                     let all = crate::first_line::all_styled(&p.list, parts);
                     words = words.max(self.text_cache.borrow_mut().widest_word(self.fonts, &set, &all, ts));
                 }
-                let w = p.inlines.iter().filter(|&&(_, c)| c != NodeId::NULL).map(|&(_, c)| self.inline_child(c, None, ts.font_size).bx.width).fold(words, f32::max);
+                let w = p.inlines.iter().filter(|&&(_, c)| c != NodeId::NULL).map(|&(_, c)| self.inline_min(c, ts.font_size)).fold(words, f32::max);
                 let h = self.paragraph(node, &set, &p, ts, Widths::wrap(Some(w.max(1.0)))).height;
                 return Some(L::Size { width: known.width.unwrap_or(w.ceil()), height: known.height.unwrap_or(h.ceil()) });
             }
@@ -4068,6 +4120,11 @@ impl L::LayoutTree for &Adapter<'_> {
         self.skips.skipped(node)
     }
 
+    /// Images, svg pictures and canvases (CSS replaced elements).
+    fn is_replaced(&self, node: NodeId) -> bool {
+        is_kind(self.ctx, node, self.svg_type) || is_kind(self.ctx, node, self.image_type) || is_kind(self.ctx, node, self.ctx.registry().find(atoms::CANVAS))
+    }
+
     /// Start-aligned plain text with nothing rare in it: wrapped at the
     /// width of its longest line it keeps its lines (the text cache even
     /// gives back the layout made without a wrap width).
@@ -4077,7 +4134,7 @@ impl L::LayoutTree for &Adapter<'_> {
         }
         let Some(cs) = self.computed(node) else { return false };
         let ts = &cs.text;
-        let rules = ts.bits & (TextStyle::BREAK_ALL | TextStyle::KEEP_ALL | TextStyle::KEEP_WORDS | TextStyle::BREAK_SPACES | TextStyle::INDENT_PERCENT);
+        let rules = ts.bits & (TextStyle::BREAK_ALL | TextStyle::KEEP_ALL | TextStyle::CUT_WORDS | TextStyle::BREAK_SPACES | TextStyle::INDENT_PERCENT);
         !needs_width(ts) && ts.rare == 0 && rules == 0 && self.ctx.node(node).is_some_and(|n| n.children.is_empty())
     }
 
@@ -4104,7 +4161,7 @@ impl L::LayoutTree for &Adapter<'_> {
         // a textarea does not grow with its text (it scrolls): 10 em by 3
         // lines; with `field-sizing: content` it is as tall as its lines
         if is_kind(self.ctx, node, self.types.textarea) && ts.bits & TextStyle::FIELD_CONTENT == 0 {
-            let (w, h) = ((ts.font_size * 10.0).ceil(), (ts.font_size * ts.line_height * 3.0).ceil());
+            let (w, h) = ((ts.font_size * 10.0).ceil(), (ts.line_px() * 3.0).ceil());
             return Some(L::Size { width: known.width.unwrap_or(w), height: known.height.unwrap_or(h) });
         }
         // a plain text (no spans, no boxes inside): asked before in this layout?
@@ -5970,6 +6027,18 @@ impl FrameState {
                 let warned = pass.warnings.len();
                 let computed = &mut self.computed;
                 let mut cs = Arc::new(style::compute_layered_split(ctx, id, &parent.text, values, important, &env, &mut pass.warnings, &mut |a, used| computed.learn(a, used)));
+                // `ch`, `ex`, `cap` or `ic`: measured in the node's font, then
+                // the style again with them (rare)
+                if env.used.get() & rf_core::LenEnv::FONT != 0
+                    && let Some(set) = &pass.font_set
+                {
+                    let units = font_units(pass.fonts, set, &cs.text);
+                    if units != env.font {
+                        env.font = units;
+                        let mut again = Vec::new();
+                        cs = Arc::new(style::compute_layered_split(ctx, id, &parent.text, values, important, &env, &mut again, &mut |_, _| {}));
+                    }
+                }
                 // (the first node of a kind teaches which of its values are style properties)
                 if alike && pass.warnings.len() == warned && self.computed.plain(node_props) {
                     // (one copy: the style the last node of this kind got, when it is the same)
@@ -5992,7 +6061,7 @@ impl FrameState {
             // A new `rem` or `rlh`: a node that uses it may sit below a node
             // whose children inherit the same as before, where this walk
             // stops. Style every node again in one more round (rare).
-            let lh = cs.text.font_size * cs.text.line_height;
+            let lh = cs.text.line_px();
             if (self.root_font.to_bits() != cs.text.font_size.to_bits() && self.units_used & rf_core::LenEnv::REM != 0) || (self.root_lh.to_bits() != lh.to_bits() && self.units_used & rf_core::LenEnv::RLH != 0) {
                 self.style_dirty.insert(id);
             }
@@ -6055,10 +6124,11 @@ impl FrameState {
             Some(a) => {
                 // (`em` in keyframes: the node's font size; for `font-size`, the parent's)
                 let mut node_env = self.len_env(cs.text.font_size, self.root_font, pass.viewport);
-                node_env.lh = cs.text.font_size * cs.text.line_height;
+                node_env.lh = cs.text.line_px();
+                node_env.font = env.font;
                 node_env.dark = if cs.text.rare != 0 { cs.text.rare().dark(pass.inputs.dark) } else { pass.inputs.dark };
                 let mut font_env = self.len_env(parent.text.font_size, self.root_font, pass.viewport);
-                font_env.lh = parent.text.font_size * parent.text.line_height;
+                font_env.lh = parent.text.line_px();
                 let env = crate::animate::KeyframeEnv { node: &node_env, font_size: &font_env, vars: &vars };
                 let r = self.animator.animate(id, Arc::make_mut(&mut cs), a, pass.inputs.keyframes, now, env, &mut pass.warnings);
                 self.units_used |= node_env.used.get() | font_env.used.get();

@@ -101,6 +101,8 @@ struct FontData<'a> {
     /// Ascender / descender (positive) in em.
     asc: f32,
     desc: f32,
+    /// The line gap of the font, in em.
+    gap: f32,
     kerning: bool,
     /// The font has GSUB lookups for the enabled features.
     gsub: bool,
@@ -119,12 +121,13 @@ impl FontData<'_> {
                     inv_upem: inv,
                     asc: m.ascender * inv,
                     desc: -m.descender * inv,
+                    gap: m.line_gap.max(0.0) * inv,
                     kerning: f.has_kerning(),
                     gsub: f.gsub_features() & (gsub_mask | gsub::FEAT_CCMP | gsub::FEAT_FORMS) != 0 || (!extra.is_empty() && f.gsub_has_extra(extra)),
                     marks: f.has_marks(),
                 }
             }
-            None => FontData { font: None, inv_upem: 0.0, asc: 0.8, desc: 0.2, kerning: false, gsub: false, marks: false },
+            None => FontData { font: None, inv_upem: 0.0, asc: 0.8, desc: 0.2, gap: 0.0, kerning: false, gsub: false, marks: false },
         }
     }
 }
@@ -1583,9 +1586,12 @@ impl LineBox {
         if (it.flags & (F_TERM | F_LIG) == 0 || self.only_term) && self.last_metrics != it.style {
             self.last_metrics = it.style;
             let fd = ctx.fd(st.font.0);
-            let a = fd.asc * st.size;
-            let d = fd.desc * st.size;
-            let hl = (st.size * st.line_height - (a + d)) * 0.5;
+            let (a, d, hl) = if st.line_height > 0.0 {
+                let (a, d) = (fd.asc * st.size, fd.desc * st.size);
+                (a, d, (st.size * st.line_height - (a + d)) * 0.5)
+            } else {
+                normal_line(fd, st.size)
+            };
             self.max_top = self.max_top.max(hl + a + st.rise);
             self.max_bottom = self.max_bottom.max(hl + d - st.rise);
         }
@@ -1622,6 +1628,15 @@ impl LineBox {
         out.lines.push(LineInfo { top, baseline, height, width, start, end, glyph_start, glyph_end: out.glyphs.len(), x: 0.0, rtl });
         out.height += height;
     }
+}
+
+/// `line-height: normal`: the ascent, the descent and the half of the line
+/// gap of the font at `size` px. As in browsers (Blink rounds them in
+/// SimpleFontData), each of the three is rounded to whole pixels, so the
+/// line is round(ascent) + round(descent) + round(line gap) high.
+#[inline]
+fn normal_line(fd: &FontData, size: f32) -> (f32, f32, f32) {
+    ((fd.asc * size).round(), (fd.desc * size).round(), (fd.gap * size).round() * 0.5)
 }
 
 #[inline]

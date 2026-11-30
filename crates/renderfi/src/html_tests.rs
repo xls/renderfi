@@ -391,4 +391,144 @@ fn fields_have_a_browser_look_without_the_widgets() {
     let flat = l("flat");
     assert_eq!(flat.content.x - flat.rect.x, 0.0);
     assert_eq!(flat.style.paint.background >> 24, 0);
+
+/// Found by a port of a web app: a logo with `width: 100%` in a link with
+/// `flex: 0 1 40%`. The svg adds nothing to the link's min-content width
+/// (CSS Sizing 3, compressible replaced elements), so the link keeps its 40 %.
+#[test]
+fn a_percent_wide_svg_does_not_widen_its_flex_item() {
+    let (ui, _) = load(r#"<link rel="preset" href="html">
+<header id="h" style="display: flex; justify-content: space-between; width: 380px">
+  <a id="a" style="display: block; flex: 0 1 40%"><svg id="logo" viewBox="0 0 319 52" style="width: 100%"><rect width="319" height="52"/></svg></a>
+  <p id="p" style="margin: 0">text</p>
+</header>"#);
+    let (_, _, aw, _) = rect(&ui, "a");
+    let (_, _, w, h) = rect(&ui, "logo");
+    assert_eq!(aw, 152.0);
+    assert!((w - 152.0).abs() < 0.01 && (h - 24.777).abs() < 0.01, "{w} x {h}");
+}
+
+/// `line-height: normal` (the preset's, as in browsers): the font's ascent,
+/// descent and line gap, each rounded to whole pixels. The built-in sans
+/// font (Noto Sans) has 1.069 and 0.293 em and no gap: at 16 px 17.1 + 4.69
+/// is 17 + 5, at 13 px 13.9 + 3.81 is 14 + 4.
+#[test]
+fn line_height_normal_comes_from_the_font() {
+    let (ui, _) = load(r#"<link rel="preset" href="html">
+<div><p id="a" style="margin: 0">one<br>two</p><p id="b" style="margin: 0; font-size: 13px">one<br>two</p><p id="c" style="margin: 0; font: 13px sans-serif">x</p></div>"#);
+    let lines = |id: &str| ui.layout(ui.find(id).unwrap()).unwrap().text.as_ref().unwrap().lines.iter().map(|l| (l.top, l.height, l.baseline)).collect::<Vec<_>>();
+    assert_eq!(lines("a"), [(0.0, 22.0, 17.0), (22.0, 22.0, 39.0)]);
+    assert_eq!(lines("b"), [(0.0, 18.0, 14.0), (18.0, 18.0, 32.0)]);
+    assert_eq!(rect(&ui, "a").3, 44.0);
+    // the `font` shorthand sets `line-height: normal` too
+    assert_eq!(rect(&ui, "c").3, 18.0);
+}
+
+/// The text of each line of a text node.
+fn line_texts(ui: &Ui, id: &str) -> Vec<String> {
+    let n = ui.find(id).unwrap();
+    let text = match ui.get(n, "text") {
+        Ok(Value::String(s)) => s.to_string(),
+        v => panic!("#{id}: {v:?}"),
+    };
+    ui.layout(n).unwrap().text.as_ref().unwrap().lines.iter().map(|l| text[l.start..l.end].trim().to_string()).collect()
+}
+
+/// `overflow-wrap: normal` (the default, as on the web): a line breaks
+/// only between words. A word wider than the box sticks out; `break-word`
+/// and `anywhere` cut it, and `anywhere` also lets the box shrink.
+#[test]
+fn a_word_wider_than_its_box_stays_whole() {
+    let (ui, _) = load(r#"<link rel="preset" href="html">
+<div style="font-size: 36px; line-height: 1">
+  <p id="n" style="margin: 0; max-width: 120px">Welcome back</p>
+  <p id="bw" style="margin: 0; max-width: 120px; overflow-wrap: break-word">Welcome back</p>
+  <div style="display: flex; width: 300px"><p id="any" style="margin: 0; overflow-wrap: anywhere">Welcome</p><p id="word" style="margin: 0; overflow-wrap: break-word">Welcome</p><div style="width: 2000px; flex-shrink: 0"></div></div>
+</div>"#);
+    assert_eq!(line_texts(&ui, "n"), ["Welcome", "back"]);
+    assert_eq!(rect(&ui, "n").3, 72.0);
+    let cut = line_texts(&ui, "bw");
+    assert!(cut.len() == 3 && cut[0].len() < 7, "{cut:?}");
+    // in a row with no room: `anywhere` shrinks to a letter, `break-word` keeps the word's width
+    let (any, word) = (rect(&ui, "any").2, rect(&ui, "word").2);
+    assert!(any < 40.0 && word > 100.0, "{any} {word}");
+}
+
+/// `text-wrap: balance` and `pretty` choose only among the breaks between
+/// words: they never cut a word, also when a word is wider than the box.
+#[test]
+fn balance_and_pretty_break_only_between_words() {
+    let (ui, _) = load(r#"<link rel="preset" href="html">
+<div style="font-size: 36px; line-height: 1; text-transform: uppercase">
+  <h1 id="b" style="font-size: 36px; max-width: 273px; text-wrap: balance; text-align: center">Welcome back</h1>
+  <h1 id="k" style="font-size: 36px; max-width: 273px; text-wrap: balance; word-break: keep-all">Welcome back</h1>
+  <h1 id="w" style="font-size: 36px; max-width: 120px; text-wrap: balance">Welcome back</h1>
+  <h1 id="p" style="font-size: 36px; max-width: 120px; text-wrap: pretty">Welcome back</h1>
+</div>"#);
+    for id in ["b", "k", "w", "p"] {
+        assert_eq!(line_texts(&ui, id), ["Welcome", "back"], "#{id}");
+    }
+}
+
+/// A QOI picture of `w` x `h` pixels of one color.
+fn qoi(w: u32, h: u32) -> Vec<u8> {
+    let mut b = b"qoif".to_vec();
+    b.extend(w.to_be_bytes());
+    b.extend(h.to_be_bytes());
+    b.extend([4, 0, 0xff, 200, 120, 40, 255]);
+    let mut left = (w * h - 1) as usize;
+    while left > 0 {
+        let run = left.min(62);
+        b.push(0xc0 | (run as u8 - 1));
+        left -= run;
+    }
+    b.extend([0, 0, 0, 0, 0, 0, 0, 1]);
+    b
+}
+
+/// Found by a port of a web app (every card with a picture): a picture
+/// that is `position: absolute` with `inset: 0; width: 100%; height: 100%`
+/// fills its card. It adds nothing to the size of the card (it is out of
+/// the flow), and with `z-index: -1` in an `isolation: isolate` box it is
+/// drawn above the card's background and under its words. Chromium: every
+/// card is 120 x 150, the picture too.
+#[test]
+fn an_absolute_picture_fills_its_card() {
+    let mut ui = Ui::with_threads(1);
+    ui.load_image("hero", &qoi(960, 640)).unwrap();
+    let root = ui
+        .load_markup(
+            r#"<link rel="preset" href="html">
+<body style="background: #222; color: white; margin: 0; padding: 10px">
+  <style>
+    .row { display: flex; gap: 8px; width: 380px; overflow-x: auto; }
+    .card { position: relative; flex: 0 0 120px; display: flex; height: 150px; }
+    .face { position: relative; flex: 1; min-width: 0; display: flex; flex-direction: column; justify-content: flex-end; border-radius: 16px; overflow: hidden; background: #0008a8; }
+    .host { position: absolute; inset: 0; isolation: isolate; }
+    .host img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; z-index: -1; object-position: center top; }
+    .words { position: relative; z-index: 2; padding: 0 8px 8px; text-align: center; }
+  </style>
+  <div class="row">
+    <div id="c1" class="card"><div id="f1" class="face"><span id="host" class="host"><img id="img" alt="" src="hero"></span><div id="w1" class="words">one</div></div></div>
+    <div id="c2" class="card"><div class="face"><div class="words">two</div></div></div>
+    <div id="c3" class="card"><div class="face"><div class="words">three</div></div></div>
+  </div>
+</body>"#,
+        )
+        .unwrap_or_else(|e| panic!("{e:#?}"));
+    ui.set_root(root).unwrap();
+    ui.update(400.0, 170.0);
+    assert_eq!(rect(&ui, "c1"), (10.0, 10.0, 120.0, 150.0), "{}", ui.dump_tree());
+    assert_eq!(rect(&ui, "c2"), (138.0, 10.0, 120.0, 150.0));
+    assert_eq!(rect(&ui, "c3"), (266.0, 10.0, 120.0, 150.0));
+    assert_eq!(rect(&ui, "host"), (10.0, 10.0, 120.0, 150.0), "{}", ui.dump_tree());
+    assert_eq!(rect(&ui, "img"), (10.0, 10.0, 120.0, 150.0));
+    let words = rect(&ui, "w1");
+    assert!(words.0 == 10.0 && words.2 == 120.0 && words.1 > 100.0, "{words:?}");
+    // drawn: the picture over the card's background, in its round corners,
+    // the words over the picture
+    let s = ui.render(400, 170, 1.0);
+    assert_eq!((s.pixel(70, 20), s.pixel(190, 20), s.pixel(11, 11)), (0xffc8_7828, 0xff00_08a8, 0xff22_2222));
+    let white = (130..152).flat_map(|y| (10..130).map(move |x| (x, y))).filter(|&(x, y)| s.pixel(x, y) == 0xffff_ffff).count();
+    assert!(white > 10, "the words show over the picture");
 }

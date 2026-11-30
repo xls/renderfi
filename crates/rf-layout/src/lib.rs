@@ -808,6 +808,16 @@ pub trait LayoutTree {
         false
     }
 
+    /// True when `node` is a replaced element (an image, an svg, a canvas):
+    /// its content has a natural size of its own. With a percentage width or
+    /// max-width it is compressible (CSS Sizing 3, 5.2.2): where the base of
+    /// the percentage is not known yet, it adds nothing to the min-content
+    /// size of its container, as in browsers. Default: false.
+    fn is_replaced(&self, node: Self::NodeId) -> bool {
+        let _ = node;
+        false
+    }
+
     /// True when [`LayoutTree::measure`] of this leaf, asked with a known
     /// width that is the width it gave for max-content (with no known
     /// height and the same available height), gives the same height again:
