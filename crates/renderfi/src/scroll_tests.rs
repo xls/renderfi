@@ -1163,3 +1163,79 @@ html, body { margin: 0; }
     let bar = ui.find("in-contents").unwrap();
     assert!(hit == bar || ui.context().tree().is_ancestor(bar, hit), "the bar is hit");
 }
+
+/// `position: sticky` with `bottom: 0` (and `right: 0`) sticks to the end
+/// edge of its scroll container while its place in the flow is below (or
+/// right of) the view, and settles back in the flow when the container
+/// scrolls there: in the page (the viewport) and in an `overflow: auto` box.
+#[test]
+fn sticky_bottom_and_right_stick_to_the_end_edge() {
+    // the port's probe: a 1000 px block, then a dock 62 high at the end of the page
+    let page = r#"<html><body style="margin: 0">
+<div class="col" style="display: flex; flex-direction: column; min-height: 100%">
+  <div class="tall" style="height: 1000px"></div>
+  <div id="dock" style="position: sticky; bottom: 0; height: 62px; margin-top: auto; flex: none; background: red"></div>
+</div>
+</body></html>"#;
+    let mut ui = Ui::with_threads(1);
+    ui.use_html_preset();
+    let root = ui.load_markup(page).unwrap_or_else(|e| panic!("{e:#?}"));
+    ui.set_root(root).unwrap();
+    ui.update(400.0, 752.0);
+    let dock = ui.find("dock").unwrap();
+    let y = |ui: &Ui| ui.screen_rect(dock).unwrap().y;
+    assert_eq!(y(&ui), 690.0, "at the bottom edge of the window");
+    ui.set_scroll_offset(root, 0.0, 200.0);
+    ui.update(400.0, 752.0);
+    assert_eq!(y(&ui), 690.0, "still there while the page scrolls");
+    ui.set_scroll_offset(root, 0.0, 310.0);
+    ui.update(400.0, 752.0);
+    assert_eq!((ui.scroll_offset(root).1, y(&ui)), (310.0, 690.0), "at the end it is in its place in the flow");
+    // the same after a full update
+    ui.frame.invalidate();
+    ui.update(400.0, 752.0);
+    assert_eq!(y(&ui), 690.0);
+    ui.set_scroll_offset(root, 0.0, 0.0);
+    ui.update(400.0, 752.0);
+    assert_eq!(y(&ui), 690.0);
+
+    // a scroll container: a row that sticks to the bottom, a cell that sticks to the right
+    let mut ui = Ui::with_threads(1);
+    let root = ui.add(None, "box", "").unwrap();
+    let list = ui.add(Some(root), "box", "flex-direction: column; width: 100; height: 100; overflow: auto").unwrap();
+    let wide = ui.add(Some(list), "box", "flex-direction: row; height: 300; width: 300; flex-shrink: 0").unwrap();
+    ui.add(Some(wide), "box", "width: 250; flex-shrink: 0").unwrap();
+    let side = ui.add(Some(wide), "box", "position: sticky; right: 0; width: 20; flex-shrink: 0").unwrap();
+    let foot = ui.add(Some(list), "box", "position: sticky; bottom: 0; height: 20; flex-shrink: 0").unwrap();
+    ui.set_root(root).unwrap();
+    ui.update(200.0, 200.0);
+    let at = |ui: &Ui, n: NodeId| { let r = ui.screen_rect(n).unwrap(); (r.x, r.y) };
+    assert_eq!(at(&ui, foot), (0.0, 80.0), "the foot at the bottom of the view");
+    assert_eq!(at(&ui, side).0, 80.0, "the side at the right of the view");
+    ui.set_scroll_offset(list, 200.0, 220.0);
+    ui.update(200.0, 200.0);
+    assert_eq!(ui.scroll_offset(list), (200.0, 220.0));
+    assert_eq!(at(&ui, foot), (-200.0 + 0.0, 300.0 - 220.0), "at the end: in its place");
+    assert_eq!(at(&ui, side).0, 250.0 - 200.0, "at the end: in its place");
+    ui.set_scroll_offset(list, 50.0, 100.0);
+    ui.update(200.0, 200.0);
+    assert_eq!((at(&ui, foot).1, at(&ui, side).0), (80.0, 80.0));
+
+    // a box that only clips (`overflow: clip`, `contain: paint`) is no
+    // scroll container: the dock in it sticks to the window, as in Chromium
+    for clip in ["overflow: clip", "contain: paint", "overflow-x: clip"] {
+        let page = format!(
+            r#"<html><body style="margin: 0"><div style="{clip}"><div style="display: flex; flex-direction: column">
+  <div style="height: 1000px"></div>
+  <div id="dock" style="position: sticky; bottom: 0; height: 62px; flex: none"></div>
+</div></div></body></html>"#
+        );
+        let mut ui = Ui::with_threads(1);
+        ui.use_html_preset();
+        let root = ui.load_markup(&page).unwrap_or_else(|e| panic!("{e:#?}"));
+        ui.set_root(root).unwrap();
+        ui.update(400.0, 752.0);
+        let dock = ui.find("dock").unwrap();
+        assert_eq!(ui.screen_rect(dock).unwrap().y, 690.0, "{clip}");
+    }
+}
