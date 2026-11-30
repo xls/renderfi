@@ -1,0 +1,291 @@
+//! CSS blockification with the HTML preset: an inline element (a span, a
+//! link, a label ...) that is a child of a flex or grid container is an
+//! item with its own box, and loose text there is an anonymous item.
+//! Inline formatting in a block stays as it is.
+
+use crate::*;
+
+/// A span among boxes is a text node of its own, with a box inside; a
+/// text elsewhere changes: an update equals a full one.
+#[test]
+fn a_span_among_boxes_with_a_box_inside_updates_like_a_full_layout() {
+    let mut uis = [crate::incremental_tests::new_ui(), crate::incremental_tests::new_ui()];
+    for ui in uis.iter_mut() {
+        let root = ui.context().root().unwrap();
+        let add = |ui: &mut Ui, parent: NodeId, at: usize, kind: &str, class: &str, word: &str| {
+            let c = ui.context_mut().create(kind).unwrap();
+            ui.set(c, "class", class).unwrap();
+            if kind != "box" {
+                ui.set(c, "text", word).unwrap();
+            }
+            ui.insert_child(parent, at, c).unwrap();
+            c
+        };
+        let t = add(ui, root, 3, "text", "theme", "x y z");
+        let t2 = add(ui, t, 6, "text", "under", "fi ffl 0123");
+        let i = add(ui, t2, 6, "i", "fit", "ok done");
+        ui.insert_child(root, 2, i).unwrap();
+        add(ui, i, 1, "box", "tip", "");
+        ui.toggle_class(t, "fit").unwrap();
+        ui.update(480.0, 600.0);
+        add(ui, t, 6, "span", "gen", "a longer line of text that wraps in a narrow box");
+    }
+    let [inc, full] = &mut uis;
+    inc.update(480.0, 600.0);
+    full.frame.invalidate();
+    full.update(480.0, 600.0);
+    crate::incremental_tests::assert_same(inc, full, "after the new span");
+}
+
+/// A positioned span in a flex button is an item of its own, out of flow (a
+/// notification dot). Chromium: the dot at 28, -6 in a 32 px button.
+#[test]
+fn a_positioned_span_in_a_flex_button_is_an_item() {
+    let ui = load(
+        r#"<link rel="preset" href="html"><body style="margin: 0">
+          <style>.dot { position: absolute; top: -6px; right: -6px; width: 10px; height: 10px; border-radius: 999px; background: red }</style>
+          <div><button id="b" style="position: relative; width: 32px; height: 32px; padding: 0; border-width: 0"><img src="x" width="20" height="20"><span id="d1" class="dot"></span></button></div>
+        </body>"#,
+        300.0,
+        200.0,
+    );
+    assert_eq!(rect(&ui, "b"), (0.0, 0.0, 32.0, 32.0));
+    assert_eq!(rect(&ui, "d1"), (28.0, -6.0, 10.0, 10.0));
+}
+
+fn load(src: &str, w: f32, h: f32) -> Ui {
+    let mut ui = Ui::with_threads(1);
+    let root = ui.load_markup(src).unwrap_or_else(|e| panic!("{e:#?}"));
+    ui.set_root(root).unwrap();
+    ui.update(w, h);
+    ui
+}
+
+fn rect(ui: &Ui, id: &str) -> (f32, f32, f32, f32) {
+    let r = ui.layout(ui.find(id).unwrap_or_else(|| panic!("no #{id}"))).unwrap().rect;
+    (r.x, r.y, r.width, r.height)
+}
+
+fn type_name(ui: &Ui, node: NodeId) -> String {
+    let n = ui.context().node(node).unwrap();
+    ui.context().atom_name(ui.context().registry().get(n.ty).unwrap().name).unwrap().to_string()
+}
+
+#[test]
+fn a_span_in_a_flex_container_has_its_own_box() {
+    let ui = load(r#"<link rel="preset" href="html"><body style="margin: 0"><div id="row" style="display: flex"><span id="s" style="width: 40px; height: 40px; background: red"></span></div></body>"#, 300.0, 200.0);
+    assert_eq!(rect(&ui, "s"), (0.0, 0.0, 40.0, 40.0));
+    assert_eq!(rect(&ui, "row").3, 40.0);
+}
+
+#[test]
+fn a_span_with_flex_1_takes_the_room_left_by_a_button() {
+    let ui = load(
+        r#"<link rel="preset" href="html"><body style="margin: 0"><div id="row" style="display: flex; width: 372px"><span id="s" style="flex: 1; min-width: 0">a@b.c</span><button id="b">Change</button></div></body>"#,
+        600.0,
+        200.0,
+    );
+    let (s, b) = (rect(&ui, "s"), rect(&ui, "b"));
+    assert!(b.2 > 20.0, "{b:?}");
+    assert_eq!(s.0, 0.0);
+    assert!((s.2 + b.2 - 372.0).abs() < 0.01, "the span takes what the button leaves: {s:?} {b:?}");
+    assert!((b.0 + b.2 - 372.0).abs() < 0.01, "the button is at the right edge: {b:?}");
+    // the span shows its text
+    assert!(ui.layout(ui.find("s").unwrap()).unwrap().text.is_some());
+}
+
+#[test]
+fn a_span_in_a_column_keeps_its_margin() {
+    let ui = load(
+        r#"<link rel="preset" href="html"><body style="margin: 0"><div style="display: flex; flex-direction: column"><span id="s" style="margin-bottom: 8px">Email</span><div id="d" style="height: 10px"></div></div></body>"#,
+        300.0,
+        200.0,
+    );
+    let (s, d) = (rect(&ui, "s"), rect(&ui, "d"));
+    assert!(s.3 > 10.0);
+    assert_eq!(d.1, s.1 + s.3 + 8.0, "{s:?} {d:?}");
+}
+
+#[test]
+fn spans_in_a_grid_label_are_grid_items() {
+    let mut src = String::from(r#"<link rel="preset" href="html"><body style="margin: 0"><label id="l" style="display: grid; grid-template-columns: repeat(6, 1fr); width: 300px">"#);
+    for k in 0..6 {
+        src.push_str(&format!("\n  <span id=\"c{k}\" style=\"height: 30px\">{k}</span>"));
+    }
+    src.push_str("\n</label></body>");
+    let ui = load(&src, 400.0, 200.0);
+    for k in 0..6 {
+        assert_eq!(rect(&ui, &format!("c{k}")), (50.0 * k as f32, 0.0, 50.0, 30.0), "cell {k}");
+    }
+    assert_eq!(rect(&ui, "l").3, 30.0);
+}
+
+#[test]
+fn loose_text_in_a_flex_container_is_an_anonymous_item() {
+    let ui = load(r#"<link rel="preset" href="html"><body style="margin: 0"><div id="row" style="display: flex; gap: 10px">Total: <b id="b" style="width: 50px">12</b></div></body>"#, 400.0, 200.0);
+    let b = rect(&ui, "b");
+    assert_eq!(b.2, 50.0);
+    assert!(b.0 > 20.0, "after the text and the gap: {b:?}");
+}
+
+#[test]
+fn inline_formatting_in_a_block_stays() {
+    let ui = load(r#"<link rel="preset" href="html"><body style="margin: 0"><div id="d"><span id="s" style="width: 40px; height: 40px">A</span> <span id="t">B</span></div><p id="p">x <b id="b">y</b></p></body>"#, 300.0, 200.0);
+    // spans in a paragraph are pieces of its text
+    let p = ui.context().node(ui.find("p").unwrap()).unwrap();
+    assert_eq!(type_name(&ui, p.children[1]), "b");
+    assert!(ui.layout(ui.find("b").unwrap()).unwrap().is_span);
+    // a span alone in a block is a piece of an anonymous text: width and height do nothing
+    assert!(ui.layout(ui.find("s").unwrap()).unwrap().is_span);
+}
+
+#[test]
+fn show_and_repeat_are_transparent_for_blockification() {
+    let src = r#"<link rel="preset" href="html"><body style="margin: 0">
+      <button id="btn" style="display: inline-flex; gap: 4px"><show when={!busy}><svg id="icon" viewBox="0 0 10 10" width="15" height="15"><rect width="10" height="10"/></svg><span id="label">{label}</span></show></button>
+      <div id="row" style="display: flex"><repeat each={rows}><span class="cell" style="width: 30px">{item.name}</span></repeat></div>
+      <div id="block"><show when={!busy}>Hello <b id="hb">there</b></show></div>
+    </body>"#;
+    let mut ui = Ui::with_threads(1);
+    ui.set_data("busy", false);
+    ui.set_data("label", "Send");
+    ui.set_list("rows", rows());
+    let root = ui.load_markup(src).unwrap_or_else(|e| panic!("{e:#?}"));
+    ui.set_root(root).unwrap();
+    ui.update(400.0, 300.0);
+    let label = ui.layout(ui.find("label").unwrap()).unwrap();
+    assert!(label.rect.width > 10.0 && label.rect.height > 10.0, "{:?}", label.rect);
+    assert!(label.text.is_some(), "the span shows its text");
+    let icon = rect(&ui, "icon");
+    assert!((label.rect.x - (icon.0 + icon.2 + 4.0)).abs() < 0.01, "an item after the icon: {icon:?} {:?}", label.rect);
+    // the cells of the repeat are flex items 30 px wide
+    let cells: Vec<NodeId> = ui.context().tree().iter().filter(|n| ui.has_class(n.id, "cell")).map(|n| n.id).collect();
+    assert_eq!(cells.len(), 2);
+    let xs: Vec<(f32, f32)> = cells.iter().map(|&c| ui.layout(c).map(|l| (l.rect.x, l.rect.width)).unwrap()).collect();
+    assert_eq!(xs, [(0.0, 30.0), (30.0, 30.0)]);
+    // loose text in a show in a block flows with the span
+    assert!(ui.layout(ui.find("hb").unwrap()).unwrap().is_span);
+    // the condition flips: incremental equals a full build
+    for busy in [true, false, true, false] {
+        ui.set_data("busy", busy);
+        ui.update(400.0, 300.0);
+        let mut full = Ui::with_threads(1);
+        full.set_data("busy", busy);
+        full.set_data("label", "Send");
+        full.set_list("rows", rows());
+        let r = full.load_markup(src).unwrap();
+        full.set_root(r).unwrap();
+        full.update(400.0, 300.0);
+        assert_eq!(strip_ids(&ui.dump_tree()), strip_ids(&full.dump_tree()), "busy = {busy}");
+    }
+}
+
+fn rows() -> Vec<Row> {
+    vec![Row::new("0").with("name", "a"), Row::new("1").with("name", "b")]
+}
+
+/// The dump without the names of inline pictures (a full build numbers them anew).
+fn strip_ids(dump: &str) -> String {
+    dump.lines().map(|l| l.split_whitespace().filter(|w| !w.starts_with("src=\"inline-svg:")).collect::<Vec<_>>().join(" ")).collect::<Vec<_>>().join("\n")
+}
+
+#[test]
+fn incremental_changes_equal_a_full_build() {
+    const PAGE: &str = r#"<link rel="preset" href="html"><body style="margin: 0">
+      <style>.flex { display: flex; gap: 6px } .grid { display: grid; grid-template-columns: 1fr 1fr } .wide { width: 70px; padding: 3px }</style>
+      <div id="a">Some <span id="s1" class="wide">text</span> and <b>bold</b></div>
+      <div id="b"><span id="s2" class="wide">alone</span><span id="s3">two</span></div>
+      <label id="l"><span>x</span><span>y</span></label>
+    </body>"#;
+    let steps: Vec<Box<dyn Fn(&mut Ui)>> = vec![
+        Box::new(|ui| drop(ui.toggle_class(ui.find("a").unwrap(), "flex"))),
+        Box::new(|ui| drop(ui.toggle_class(ui.find("b").unwrap(), "grid"))),
+        Box::new(|ui| drop(ui.toggle_class(ui.find("l").unwrap(), "flex"))),
+        Box::new(|ui| {
+            let s = ui.add(None, "span", "").unwrap();
+            ui.set(s, "text", "new").unwrap();
+            ui.add_class(s, "wide").unwrap();
+            ui.insert_child(ui.find("l").unwrap(), 0, s).unwrap();
+        }),
+        Box::new(|ui| drop(ui.toggle_class(ui.find("a").unwrap(), "flex"))),
+        Box::new(|ui| ui.destroy(ui.find("s3").unwrap()).unwrap()),
+        Box::new(|ui| drop(ui.toggle_class(ui.find("l").unwrap(), "flex"))),
+        Box::new(|ui| drop(ui.toggle_class(ui.find("b").unwrap(), "grid"))),
+        Box::new(|ui| drop(ui.toggle_class(ui.find("b").unwrap(), "flex"))),
+    ];
+    let mut inc = load(PAGE, 400.0, 300.0);
+    let mut full = load(PAGE, 400.0, 300.0);
+    for (k, step) in steps.iter().enumerate() {
+        step(&mut inc);
+        step(&mut full);
+        inc.update(400.0, 300.0);
+        full.frame.invalidate();
+        full.update(400.0, 300.0);
+        for n in inc.context().tree().iter().map(|n| n.id).collect::<Vec<_>>() {
+            let (a, b) = (inc.layout(n), full.layout(n));
+            assert_eq!(a.is_some(), b.is_some(), "step {k}: {n:?} has a layout");
+            if let (Some(a), Some(b)) = (a, b) {
+                assert_eq!(a.style, b.style, "step {k}: style of {n:?}");
+                assert_eq!(a.rect, b.rect, "step {k}: rect of {n:?} ({})", type_name(&inc, n));
+                assert_eq!(a.is_span, b.is_span, "step {k}: {n:?} is a span");
+            }
+        }
+        assert_eq!(inc.dump_tree(), full.dump_tree(), "step {k}: dump");
+        assert!(inc.display_list().flatten() == full.display_list().flatten(), "step {k}: display lists differ");
+    }
+}
+
+/// Random changes of display, spans and text in flex, grid and block
+/// containers: an update after each equals a full layout.
+#[test]
+fn random_blockification_changes_equal_full_layouts() {
+    for seed in [1u64, 2, 3] {
+        let mut rng = rf_util::Rng::new(seed);
+        const PAGE: &str = r#"<link rel="preset" href="html"><body style="margin: 0">
+          <div id="c0">one <span>two</span></div><div id="c1"><span>a</span><span>b</span></div><label id="c2"><span>p</span> <span>q</span></label>
+        </body>"#;
+        let mut inc = load(PAGE, 300.0, 300.0);
+        let mut full = load(PAGE, 300.0, 300.0);
+        let displays = ["block", "flex", "grid", "inline", "inline-flex", "contents"];
+        for k in 0..40 {
+            let c = format!("c{}", rng.below(3));
+            let op = rng.below(4);
+            let d = displays[rng.below(displays.len())];
+            let w = rng.below(60);
+            let apply = |ui: &mut Ui| {
+                let node = ui.find(&c).unwrap();
+                match op {
+                    0 => ui.set_style(node, &format!("display: {d}")).unwrap(),
+                    1 => {
+                        let s = ui.add(None, "span", "").unwrap();
+                        ui.set(s, "text", "w").unwrap();
+                        ui.set_style(s, &format!("width: {w}px")).unwrap();
+                        let n = ui.context().node(node).unwrap().children.len();
+                        ui.insert_child(node, n.min(1), s).unwrap();
+                    }
+                    2 => {
+                        let kids = ui.context().node(node).unwrap().children.clone();
+                        if let Some(&last) = kids.last() {
+                            ui.destroy(last).unwrap();
+                        }
+                    }
+                    _ => ui.set_style(node, &format!("display: {d}; width: {}px", 100 + w)).unwrap(),
+                }
+            };
+            apply(&mut inc);
+            apply(&mut full);
+            inc.update(300.0, 300.0);
+            full.frame.invalidate();
+            full.update(300.0, 300.0);
+            for n in inc.context().tree().iter().map(|n| n.id).collect::<Vec<_>>() {
+                let (a, b) = (inc.layout(n), full.layout(n));
+                assert_eq!(a.is_some(), b.is_some(), "seed {seed} step {k}: {n:?} has a layout");
+                if let (Some(a), Some(b)) = (a, b) {
+                    assert_eq!(a.rect, b.rect, "seed {seed} step {k}: rect of {n:?} ({})", type_name(&inc, n));
+                    assert_eq!(a.is_span, b.is_span, "seed {seed} step {k}: {n:?} is a span");
+                }
+            }
+            assert!(inc.display_list().flatten() == full.display_list().flatten(), "seed {seed} step {k}: display lists differ");
+        }
+    }
+}

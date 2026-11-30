@@ -87,7 +87,7 @@ fn a_page_of_html_lays_out_like_html() {
     assert!(link.2 > 10.0 && link.1 >= intro.1 && link.1 + link.3 <= intro.1 + intro.3 + 1.0, "{link:?} in {intro:?}");
     assert_eq!(ui.get(id("link"), "href").unwrap(), Value::from("https://example.com"));
     // text and inline elements in a block become text nodes around the inner block
-    assert_eq!(kids(&ui, id("mixed")), ["text", "div", "text"]);
+    assert_eq!(kids(&ui, id("mixed")), ["anonymous-text", "div", "text"]);
     let inner = rect(&ui, "inner");
     assert_eq!(inner.2, rect(&ui, "mixed").2 - 22.0, "a block fills the content box");
     // list items have markers

@@ -2041,6 +2041,10 @@ mod view_transition_tests;
 #[cfg(test)]
 mod html_tests;
 #[cfg(test)]
+mod blockify_tests;
+#[cfg(test)]
+mod structural_tests;
+#[cfg(test)]
 mod html_elements_tests;
 #[cfg(test)]
 mod fontvariant_tests;

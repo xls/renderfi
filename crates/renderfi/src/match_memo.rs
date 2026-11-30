@@ -167,6 +167,17 @@ impl MatchMemo {
         }
         match node.parent.and_then(|p| el.ctx.node(p)) {
             None => flags |= ROOT | FIRST | LAST,
+            // under a `<show>` or a `<repeat>`, or next to one: as
+            // `El::sibling_position` counts, through them
+            Some(_) if self.edges && el.seen_parent(el.id).is_some_and(|sp| node.parent != Some(sp) || el.has_structural_child(sp)) => {
+                let (i, n) = el.sibling_position();
+                if i == 0 {
+                    flags |= FIRST;
+                }
+                if i + 1 == n {
+                    flags |= LAST;
+                }
+            }
             Some(p) if self.edges => {
                 // As `El::sibling_position` counts (the matcher asks it): a
                 // `::before` node in the first place and an `::after` node
