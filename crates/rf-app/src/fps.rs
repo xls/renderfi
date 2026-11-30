@@ -8,7 +8,8 @@
 //! Its work is recorded on the profiler lane "fps overlay", never as the
 //! app's. The numbers change when the app draws a frame anyway. The rate
 //! is measured over the frames that come one after the other, never over
-//! a time without frames.
+//! a time without frames, and only once they span [`RATE_SPAN`](crate::RATE_SPAN)
+//! ([`frame_rate`](crate::frame_rate)).
 //!
 //! When nothing animates, renderfi draws nothing, and a frame rate would
 //! stand still or show 0. So [`IDLE`] after the last frame the line says
@@ -16,7 +17,7 @@
 //! frame for that ([`wake_in`], [`idle_due`]), and then the app is idle.
 //! Loops of their own see the new line with their next frame.
 
-use crate::frame_clock::FrameStats;
+use crate::frame_clock::{FrameStats, frame_rate};
 use renderfi::Ui;
 use rf_platform as pf;
 use std::cell::RefCell;
@@ -102,12 +103,14 @@ fn line(frames: &VecDeque<Instant>, stats: Option<FrameStats>) -> String {
     use std::fmt::Write;
     let mut out = String::new();
     let n = frames.len();
+    match frame_rate(frames) {
+        Some(fps) => {
+            let _ = write!(out, "{fps:.0} fps");
+        }
+        None => out.push_str("- fps"),
+    }
     if n >= 2 {
-        let (first, last, before) = (frames[0], frames[n - 1], frames[n - 2]);
-        let fps = (n - 1) as f64 / (last - first).as_secs_f64().max(1e-6);
-        let _ = write!(out, "{fps:.0} fps  {:.1} ms", (last - before).as_secs_f64() * 1e3);
-    } else {
-        out.push_str("- fps");
+        let _ = write!(out, "  {:.1} ms", (frames[n - 1] - frames[n - 2]).as_secs_f64() * 1e3);
     }
     if let Some(s) = stats {
         if s.missed > 0 {
@@ -190,6 +193,9 @@ mod tests {
         let frames: VecDeque<Instant> = (0..61).map(|i| t0 + ms(10) * i).collect();
         assert_eq!(line(&frames, None), "100 fps  10.0 ms");
         assert_eq!(line(&VecDeque::from([t0]), None), "- fps");
+        // two frames close together after a pause: no rate (it would say 3500 fps)
+        assert_eq!(line(&VecDeque::from([t0, t0 + Duration::from_micros(285)]), None), "- fps  0.3 ms");
+        assert_eq!(frame_rate(&VecDeque::from([t0, t0 + Duration::from_micros(285)])), None);
         let stats = FrameStats { missed: 3, latency: Some(ms(12)), latency_shown: Some(Duration::from_micros(14_500)), ..Default::default() };
         assert_eq!(line(&frames, Some(stats)), "100 fps  10.0 ms  missed 3  input 14.5 ms");
         assert_eq!(line(&frames, Some(FrameStats { latency: Some(ms(12)), ..Default::default() })), "100 fps  10.0 ms  input 12.0 ms");
@@ -200,8 +206,9 @@ mod tests {
         let app = Ui::with_threads(1);
         let mut o = FpsOverlay::new(&app).expect("the overlay's markup loads");
         let t0 = Instant::now();
-        o.frame(&app, t0);
-        o.frame(&app, t0 + Duration::from_millis(20));
+        for i in 0..16 {
+            o.frame(&app, t0 + Duration::from_millis(20) * i);
+        }
         assert_eq!(o.shown, "50 fps  20.0 ms");
         let (list, _) = o.ui.prepare_frame(300.0, 200.0);
         assert!(!list.cmds.is_empty(), "it draws something");
@@ -213,7 +220,7 @@ mod tests {
         let mut o = FpsOverlay::new(&app).unwrap();
         let t0 = Instant::now();
         let ms = Duration::from_millis;
-        for i in 0..11 {
+        for i in 0..31 {
             o.frame(&app, t0 + ms(10) * i);
         }
         assert_eq!(o.shown, "100 fps  10.0 ms");
@@ -226,13 +233,17 @@ mod tests {
         o.frame(&app, t0 + ms(2000));
         assert_eq!(o.shown, IDLE_LINE);
         // an animation again: the rate of its frames only, not of the pause
+        // (and no rate before its frames span a quarter second)
         o.frame(&app, t0 + ms(2020));
-        assert_eq!(o.shown, "50 fps  20.0 ms");
-        o.frame(&app, t0 + ms(2040));
+        assert_eq!(o.shown, "- fps  20.0 ms");
+        for i in 2..=15 {
+            o.frame(&app, t0 + ms(2000 + 20 * i));
+        }
         assert_eq!(o.shown, "50 fps  20.0 ms");
         // a pause, then frames again: the pause is not in the rate
-        o.frame(&app, t0 + ms(3000));
-        o.frame(&app, t0 + ms(3010));
+        for i in 0..=30 {
+            o.frame(&app, t0 + ms(3000 + 10 * i));
+        }
         assert_eq!(o.shown, "100 fps  10.0 ms");
     }
 }
