@@ -72,6 +72,7 @@ fn a_page_shares_its_styles_and_does_not_grow() {
     let (sheets, vars) = (usage(&ui, "styles/cascade").1, usage(&ui, "styles/variables").1);
     println!("{} nodes: {} styles, {sheets} sheets, {vars} sets of variables", ids.len(), styles.len());
     assert!(ids.len() > 1_800, "the page has {} nodes", ids.len());
+    assert!(styles.len() <= 160, "{} styles for {} nodes (budget 160)", styles.len(), ids.len());
     assert!(sheets <= 160, "{sheets} sheets (budget 160)");
     assert!(vars <= 12, "{vars} sets of variables (budget 12)");
 

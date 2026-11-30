@@ -6285,7 +6285,9 @@ impl FrameState {
             true => self.computed.get(ty, sheet.as_ref(), &parent.text, &env),
             false => None,
         };
-        let hit = found.is_some();
+        // (the shared style, to tell later whether this node changed its copy:
+        // the top layer, a blockified display)
+        let hit = found.as_ref().map(|(style, _)| Arc::as_ptr(style));
         let mut cs = match found {
             Some((style, used)) => {
                 env.used.set(used);
@@ -6826,7 +6828,10 @@ impl FrameState {
                     rect: zero,
                     content: zero,
                     content_size: (0.0, 0.0),
-                    style: share_style(&mut self.style_cache, key, cs, hit),
+                    style: {
+                        let shared = hit.is_some_and(|p| std::ptr::eq(p, Arc::as_ptr(&cs)));
+                        share_style(&mut self.style_cache, key, cs, shared)
+                    },
                     text: None,
                     cursor,
                     ignores_pointer: ignores,
