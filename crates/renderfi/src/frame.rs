@@ -425,19 +425,39 @@ fn span_boxes(fonts: &FontCollection, set: &FontSet, tl: &TextLayout, node: Node
 /// runs of the pieces inside it, on all its lines; on each line from the
 /// top to the bottom of its own font where its letters stand (the content
 /// area of CSS: the ascent and descent of the piece's font, not the
-/// line's height). `style` gives a piece's text style. `None` where it is
-/// not known (vertical text, no lines): the piece then has the text's box.
+/// line's height). A piece with `display: block` is a block of lines: as
+/// wide as the text, from the top of its first line to the bottom of its
+/// last. `style` gives a piece's text style and whether it is such a
+/// block. A piece's line break after its letters adds nothing (`None`:
+/// the box of its first entry holds). `None` where it is not known
+/// (vertical text, no lines): the piece then has the text's box.
 #[allow(clippy::too_many_arguments)]
-fn piece_boxes(ctx: &Context, fonts: &FontCollection, set: &FontSet, style: &dyn Fn(NodeId) -> Option<TextStyle>, spans: &[(usize, NodeId)], tl: Option<&TextLayout>, ts: &TextStyle, content: Rect) -> Vec<Option<Rect>> {
+fn piece_boxes(ctx: &Context, fonts: &FontCollection, set: &FontSet, style: &dyn Fn(NodeId) -> Option<(TextStyle, bool)>, spans: &[(usize, NodeId)], tl: Option<&TextLayout>, ts: &TextStyle, content: Rect) -> Vec<Option<Rect>> {
     let Some(tl) = tl.filter(|_| !ts.vertical() && ts.writing_mode() == 0) else { return vec![None; spans.len()] };
     let mut out = Vec::with_capacity(spans.len());
     for (k, &(end, node)) in spans.iter().enumerate() {
         let start = if k == 0 { 0 } else { spans[k - 1].0 };
         // (the pieces inside it come right after it)
         let last = spans[k + 1..].iter().take_while(|&&(_, n)| ctx.tree().is_ancestor(node, n)).last().map_or(end, |e| e.0);
-        let area = style(node).map(|st| content_area(fonts, set, &st));
+        let own = style(node);
+        let block = own.is_some_and(|s| s.1);
+        let area = own.map(|(st, _)| content_area(fonts, set, &st));
         let (mut x0, mut y0, mut x1, mut y1) = (f32::INFINITY, f32::INFINITY, f32::NEG_INFINITY, f32::NEG_INFINITY);
+        // (a line break after a piece that came before: nothing more)
+        if spans[..k].iter().any(|&(_, n)| n == node) {
+            out.push(None);
+            continue;
+        }
         for (li, line) in tl.lines.iter().enumerate() {
+            if block {
+                // (a block of lines: the whole width, the whole lines it
+                // is on, also those of only boxes)
+                if line.start < last.max(start + 1) && start < line.end.max(line.start + 1) {
+                    (x0, x1) = (0.0, content.width);
+                    (y0, y1) = (y0.min(line.top), y1.max(line.top + line.height));
+                }
+                continue;
+            }
             let (from, to) = (start.max(line.start), last.min(line.end));
             if from >= to {
                 continue;
@@ -9055,12 +9075,17 @@ impl FrameState {
             // getBoundingClientRect gives)
             let runs = match font_set {
                 Some(set) if nl.style.layout.display != L::Display::None => {
-                    let style = |n: NodeId| self.layout_style(n).map(|s| s.text);
+                    let style = |n: NodeId| self.layout_style(n).map(|s| (s.text, piece_style(s).is_some_and(|p| p.block)));
                     piece_boxes(ctx, fonts, &set, &style, nl.spans(), nl.text.as_deref(), &nl.style.text, content)
                 }
                 _ => Vec::new(),
             };
             for (k, &(_, sp)) in nl.spans().iter().enumerate().filter(|_| nl.style.layout.display != L::Display::None) {
+                // (a piece with a line break after it has a second entry:
+                // its box is the one of the first)
+                if nl.spans()[..k].iter().any(|&(_, n)| n == sp) {
+                    continue;
+                }
                 if let Some(s) = self.layouts.get_mut(sp.index().unwrap()).and_then(|s| s.as_mut()).filter(|s| s.id == sp) {
                     self.kept.touch(sp);
                     let run = runs.get(k).copied().flatten().unwrap_or(rect);

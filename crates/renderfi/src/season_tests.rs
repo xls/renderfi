@@ -354,3 +354,60 @@ fn a_block_link_updates_like_a_full_build() {
     ];
     steps_like_full_builds(BLOCK_LINK, 412.0, 900.0, &steps);
 }
+
+/// Spans with `display: block` in an h2 and a p (litty's level gate on
+/// /goodies: the lines of h2.lg-title, centred), and one between words.
+const BLOCK_SPANS: &str = r#"<link rel="preset" href="html"><body style="margin: 0; font: 16px sans-serif">
+  <style>.l { display: block } h2, p { margin: 0; width: 300px } h2 { line-height: 33px } p { line-height: 22px }</style>
+  <h2 id="h"><span id="a" class="l">Get</span><span id="b" class="l">for it</span></h2>
+  <p id="p"><span id="c" class="l">Opinions matter.</span><span id="d" class="l">Coins earn real prizes!</span></p>
+  <h2 id="hc" style="text-align: center"><span id="e" class="l">Get</span><span id="f" class="l"><em id="lit">rewarded</em></span><span id="g" class="l">for it</span></h2>
+  <p id="w">Some words <span id="mid" class="l">in a block</span> and more</p>
+</body>"#;
+
+/// A span with `display: block` in a text (an h2, a p) is a block: a line
+/// of its own, as wide as the text, its own box from the top of its line
+/// to the bottom. Chromium: in the 300 px h2 the spans [0 0 300x33] and
+/// [0 33 300x33]; in the p 300 x 22 each; centred text is centred in the
+/// block's line; between words, the words before and after are lines of
+/// their own (anonymous blocks). renderfi gave the first span 0 wide at
+/// the end of the line (its line break was a second piece of it).
+#[test]
+fn a_block_span_in_a_heading_is_a_line_of_its_own() {
+    let ui = load(BLOCK_SPANS, 412.0, 900.0);
+    let h = rect(&ui, "h");
+    assert_eq!(rect(&ui, "a"), (h.0, h.1, 300.0, 33.0));
+    assert_eq!(rect(&ui, "b"), (h.0, h.1 + 33.0, 300.0, 33.0));
+    assert_eq!(h.3, 66.0);
+    let p = rect(&ui, "p");
+    assert_eq!(rect(&ui, "c"), (p.0, p.1, 300.0, 22.0));
+    assert_eq!(rect(&ui, "d"), (p.0, p.1 + 22.0, 300.0, 22.0));
+    // centred: the letters of each line in the middle of the 300 px
+    let l = ui.layout(ui.find("hc").unwrap()).unwrap();
+    let t = l.text.as_ref().unwrap();
+    assert_eq!(t.lines.len(), 3);
+    for line in &t.lines {
+        assert!((line.x + line.width / 2.0 - 150.0).abs() < 1.0, "{line:?}");
+    }
+    let (hc, f) = (rect(&ui, "hc"), rect(&ui, "f"));
+    assert_eq!(f, (hc.0, hc.1 + 33.0, 300.0, 33.0), "a block span with only an em in it");
+    // between words: three lines, the block the middle one
+    let (w, mid) = (rect(&ui, "w"), rect(&ui, "mid"));
+    assert_eq!(w.3, 66.0, "{w:?}");
+    assert_eq!(mid, (w.0, w.1 + 22.0, 300.0, 22.0));
+}
+
+/// The spans go between block and inline, words come and go: an update
+/// equals a full build.
+#[test]
+fn block_spans_in_a_heading_update_like_a_full_build() {
+    let steps: Vec<Step> = vec![
+        Box::new(|ui| ui.set_style(ui.find("a").unwrap(), "display: inline").unwrap()),
+        Box::new(|ui| ui.set_style(ui.find("b").unwrap(), "display: inline").unwrap()),
+        Box::new(|ui| ui.set_style(ui.find("a").unwrap(), "").unwrap()),
+        Box::new(|ui| ui.set(ui.find("mid").unwrap(), "text", "a longer block of words that wraps over two lines here").unwrap()),
+        Box::new(|ui| ui.set_style(ui.find("hc").unwrap(), "text-align: right; width: 200px").unwrap()),
+        Box::new(|ui| ui.set_style(ui.find("b").unwrap(), "").unwrap()),
+    ];
+    steps_like_full_builds(BLOCK_SPANS, 412.0, 900.0, &steps);
+}
