@@ -1907,6 +1907,10 @@ struct PieceStyle {
     edges: [f32; 2],
     /// It draws a box: a background or a border.
     boxed: bool,
+    /// A text node that is a flex row (`display: flex` or `inline-flex`
+    /// set by the page): its boxes and its runs of text are items, with
+    /// this `column-gap` between them (see `item_gaps`).
+    items_gap: Option<f32>,
 }
 
 /// A child of a text node, laid out as a box that flows in the text.
@@ -2655,6 +2659,7 @@ impl TextCache {
                 InlineAlign::Baseline(up) => (0u8, up),
                 InlineAlign::Top => (1, 0.0),
                 InlineAlign::Bottom => (2, 0.0),
+                InlineAlign::Middle => (3, 0.0),
             };
             sig.extend_from_slice(&(b.offset as u64).to_le_bytes());
             sig.extend_from_slice(&b.width.to_bits().to_le_bytes());
@@ -2918,6 +2923,9 @@ fn pieces<'a>(
     if rich || boxes {
         let mut at = out.list.first().map_or(0, |p| p.text.len());
         add_pieces(ctx, children, 0, language, types, styles, boxes, &mut at, &mut out);
+        if let Some(gap) = styles(node).and_then(|s| s.items_gap) {
+            item_gaps(&mut out, gap);
+        }
     }
     out
 }
@@ -3019,7 +3027,67 @@ fn piece_style(c: &ComputedStyle) -> Option<PieceStyle> {
     let edges = if c.text.rtl { [r, l] } else { [l, r] };
     let boxed = c.paint.background >> 24 != 0 || s.border.top + s.border.right + s.border.bottom + s.border.left > 0.0;
     let block = s.display == L::Display::Block && !c.inline && !c.inline_box && !s.position.out_of_flow();
-    Some(PieceStyle { text: c.text, inline: c.inline, block, edges: edges.map(|e| e.max(0.0)), boxed })
+    Some(PieceStyle { text: c.text, inline: c.inline, block, edges: edges.map(|e| e.max(0.0)), boxed, items_gap: items_gap(c) })
+}
+
+/// The `column-gap` of a text node that is a flex row set by the page
+/// (`ComputedStyle::items`): its pieces are items (see `item_gaps`).
+fn items_gap(c: &ComputedStyle) -> Option<f32> {
+    let s = &c.layout;
+    (c.items && s.display == L::Display::Flex && matches!(s.flex_direction, L::FlexDirection::Row | L::FlexDirection::RowReverse)).then_some(s.gap.width)
+}
+
+/// The align of a box in the text of a flex row (`items_gap`): its
+/// `align-items` in the line, as a flex item is placed across the row
+/// (`stretch` and `flex-start` at the top). None: not in such a text.
+fn item_align(parent: &ComputedStyle) -> Option<InlineAlign> {
+    items_gap(parent)?;
+    Some(match parent.layout.align_items {
+        L::AlignItems::Center => InlineAlign::Middle,
+        L::AlignItems::FlexEnd => InlineAlign::Bottom,
+        L::AlignItems::Baseline => return None,
+        _ => InlineAlign::Top,
+    })
+}
+
+/// The text of a flex row is one anonymous item per run of words between
+/// its boxes, and each box is an item (CSS: the anonymous flex items):
+/// `gap` goes between two items, as a room with no height. A run of
+/// white space only is no item. The boxes come out in text order.
+fn item_gaps(out: &mut Pieces, gap: f32) {
+    if gap <= 0.0 || !out.inlines.iter().any(|&(_, c)| c != NodeId::NULL) {
+        return;
+    }
+    let text: String = out.list.iter().map(|p| &*p.text).collect();
+    let mut gaps = out.gaps.iter();
+    let mut all: Vec<(usize, NodeId, f32)> = out.inlines.iter().map(|&(at, c)| (at, c, if c == NodeId::NULL { gaps.next().copied().unwrap_or(0.0) } else { 0.0 })).collect();
+    all.sort_by_key(|e| e.0);
+    let words = |a: usize, b: usize| text.get(a.min(b)..b).is_some_and(|t| !t.trim().is_empty());
+    let mut with = Vec::with_capacity(all.len() * 2);
+    let (mut cursor, mut item) = (0, false);
+    for e in all {
+        if e.1 != NodeId::NULL {
+            if words(cursor, e.0) {
+                if item {
+                    with.push((cursor, NodeId::NULL, gap));
+                }
+                item = true;
+            }
+            cursor = e.0;
+            if item {
+                with.push((e.0, NodeId::NULL, gap));
+            }
+            item = true;
+        }
+        with.push(e);
+    }
+    if item && words(cursor, text.len()) {
+        with.push((cursor, NodeId::NULL, gap));
+    }
+    // (stable: a room after a box at the same place stays after it)
+    with.sort_by_key(|e| e.0);
+    out.inlines = with.iter().map(|e| (e.0, e.1)).collect();
+    out.gaps = with.iter().filter(|e| e.1 == NodeId::NULL).map(|e| e.2).collect();
 }
 
 /// Does `node` flow in a text node it is in (as a piece of its text): a
@@ -3960,7 +4028,10 @@ impl<'a> Adapter<'a> {
             _ => (L::Edges::all(L::Dimension::Auto), VerticalAlign::Baseline),
         };
         let (w, h) = (r.width + px(m.left) + px(m.right), r.height + px(m.top) + px(m.bottom));
+        // (an item of a flex row: its align-items, not vertical-align)
+        let item = self.ctx.node(child).and_then(|n| n.parent).and_then(|p| self.computed(p)).and_then(item_align);
         let align = match align {
+            _ if item.is_some() => item.unwrap_or(InlineAlign::Top),
             VerticalAlign::Top => InlineAlign::Top,
             VerticalAlign::Bottom => InlineAlign::Bottom,
             // CSS: the middle of the box is half an x-height above the baseline
@@ -8009,7 +8080,7 @@ impl FrameState {
             let text = match font_set {
                 Some(set) if is_text => {
                     let own = nl.style.text;
-                    let style_of = |n: NodeId| if n == id { Some(PieceStyle { text: own, inline: false, block: false, edges: [0.0; 2], boxed: false }) } else { self.layout_style(n).and_then(piece_style) };
+                    let style_of = |n: NodeId| if n == id { Some(PieceStyle { text: own, inline: false, block: false, edges: [0.0; 2], boxed: false, items_gap: items_gap(&nl.style) }) } else { self.layout_style(n).and_then(piece_style) };
                     let p = pieces(ctx, id, inputs.ime, inputs.language, types, &style_of);
                     placeholder = p.placeholder;
                     let mut end = 0;

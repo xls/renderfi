@@ -218,7 +218,7 @@ How it works, and what differs from the web:
 - **Selectors do not count it**: `:empty`, `:first-child`, `:last-child`, `:nth-child()`, `+` and `~` see only the other children. A rule for the type name (`pseudo-before { ... }`) matches it, as any type selector does.
 - In a **box** it is one more child: a flex item in a flex box (as on the web), a block of its own in a `display: block` box (on the web it would sit in the first line).
 - In a **text node** it is a box in the text: `::before` stands before the node's text, `::after` after it. It is one piece: it does not break across lines.
-- Spans (`span`, `b`, `i`, `code`) and text fields get none.
+- Text fields get none. A span (`span`, `b`, `i`, `code`) gets one too: its node is a box in the span's text, before or after its words. In a span with `display: flex` or `inline-flex` the node and the words are items: `gap` goes between them and `align-items` places the node in the line (a dot before a label: `.live::before { content: ""; width: 6px; height: 6px }`).
 - With a picture in `content`, the generated node holds pieces: a `span` per run of text and an `image` per `url()` (a `box` with the gradient as its background per gradient), in order. A rule for `span` or `image` reaches them; on the web nothing does. `image-set()` and `element()` in `content` make no node.
 
 What it costs: nothing when no sheet has a `::before` or `::after` rule. With one, each update looks at the nodes it styled and asks the `::before` and `::after` rules what each should have. When a generated node is made, changed or removed, the update runs once more (at most four times in a row).

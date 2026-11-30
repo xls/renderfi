@@ -616,6 +616,14 @@ fn tall_inline_box_grows_its_line() {
     let l = lay_boxes(&fc, text, &[boxed(3, 5.0, 8.0, InlineAlign::Bottom)], None, TextAlign::Start);
     assert_eq!((l.lines[0].height, l.lines[0].baseline), (h, asc));
     assert!((l.inlines[0].y - (h - 8.0)).abs() < EPS);
+    // middle: a short box sits in the middle of the line, a tall one
+    // grows the line on both sides alike
+    let l = lay_boxes(&fc, text, &[boxed(3, 5.0, 6.0, InlineAlign::Middle)], None, TextAlign::Start);
+    assert_eq!((l.lines[0].height, l.lines[0].baseline), (h, asc));
+    assert!((l.inlines[0].y - (h - 6.0) / 2.0).abs() < EPS);
+    let l = lay_boxes(&fc, text, &[boxed(3, 5.0, 60.0, InlineAlign::Middle)], None, TextAlign::Start);
+    assert!((l.lines[0].height - 60.0).abs() < EPS && l.inlines[0].y.abs() < EPS);
+    assert!((l.lines[0].baseline - (asc + (60.0 - h) / 2.0)).abs() < EPS);
 }
 
 #[test]
