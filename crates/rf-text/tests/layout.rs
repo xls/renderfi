@@ -752,3 +752,37 @@ fn text_block_stacks_paragraphs() {
     assert_eq!(c.paragraph(3).unwrap().start, b.paragraph(2).unwrap().start + 5);
     assert_eq!(b.lines_in(0.0, 1.0).count(), 1);
 }
+
+/// Text keeps its fractional width (no rounding to whole pixels), and laid
+/// out again at the width of its widest line it keeps the same lines: the
+/// layout engine does that with fit-content and max-content widths, often
+/// after adding and taking away padding (a float round trip).
+#[test]
+fn text_laid_out_at_its_own_width_keeps_its_lines() {
+    let fc = coll();
+    let words = ["Lit", "tonight's", "Who", "knew?", "a", "drama.", "Reality", "fi", "WAVE", "AVATAR", "1234", "...", "Ty", "off-line"];
+    let mut r = rf_util::Rng::new(7);
+    let mut fractional = 0;
+    for case in 0..400 {
+        let n = 1 + r.below(9);
+        let text: Vec<&str> = (0..n).map(|_| words[r.below(words.len())]).collect();
+        let text = text.join(if r.below(5) == 0 { "  " } else { " " });
+        let size = [11.0, 13.3, 14.0, 15.5, 17.0, 28.0][r.below(6)];
+        let st = TextStyle { size, letter_spacing: [0.0, 0.3, -0.4, 1.25][r.below(4)], word_spacing: [0.0, 2.5][r.below(2)], kerning: r.below(4) != 0, font: FontId(if r.below(3) == 0 { 2 } else { 0 }), ..TextStyle::default() };
+        let spans = [Span { text: &text, style: st }];
+        let at = |w: Option<f32>| layout(&fc, &spans, &LayoutOptions { max_width: w, ..Default::default() });
+        let one = at(None);
+        fractional += (one.width.fract() != 0.0) as usize;
+        let room = 20.0 + r.below(200) as f32 + 0.37;
+        let wrapped = at(Some(room));
+        let starts = |l: &TextLayout| l.lines.iter().map(|l| l.start).collect::<Vec<_>>();
+        for (base, w) in [(&one, one.width), (&wrapped, wrapped.width)] {
+            // (the same width after a round trip through padding)
+            for again in [w, (w + 24.37) - 24.37, (w + 1000.1) - 1000.1, w * (1.0 - 1e-6)] {
+                let l = at(Some(again));
+                assert_eq!(starts(&l), starts(base), "case {case}: {text:?} at {again} (measured {w})");
+            }
+        }
+    }
+    assert!(fractional > 300, "widths keep their fractions: {fractional} of 400");
+}

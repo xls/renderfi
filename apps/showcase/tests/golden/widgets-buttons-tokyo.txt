@@ -6,31 +6,31 @@ box.copies 220 83 1060x509 o1.00
         box.widget-card 238 130 1024x162 o1.00
           text.label 251 143 998x14 o1.00
           box.row 251 165 998x28 o1.00
-            button.primary try 251 165 79x28 o1.00
-              text. 266 170 49x17 o1.00
-            button. 342 165 94x28 o1.00
-              text. 357 170 64x17 o1.00
-            button.outline 448 165 76x28 o1.00
-              text. 464 170 45x17 o1.00
-            button.ghost 536 165 67x28 o1.00
-              text. 551 170 37x17 o1.00
-            button.danger 615 165 91x28 o1.00
-              svg. 630 172 15x15 o1.00
-              text. 651 170 40x17 o1.00
-            button. 718 165 84x28 o0.45
-              text. 733 170 54x17 o1.00
+            button.primary try 251 165 78x28 o1.00
+              text. 266 170 48x17 o1.00
+            button. 341 165 94x28 o1.00
+              text. 356 170 64x17 o1.00
+            button.outline 447 165 76x28 o1.00
+              text. 462 170 45x17 o1.00
+            button.ghost 535 165 66x28 o1.00
+              text. 550 170 36x17 o1.00
+            button.danger 613 165 91x28 o1.00
+              svg. 628 172 15x15 o1.00
+              text. 649 170 40x17 o1.00
+            button. 716 165 83x28 o0.45
+              text. 731 170 53x17 o1.00
           box.art 251 201 998x78 o1.00
             box.blob b1 501 181 90x90 o1.00
             box.blob b2 456 235 64x64 o1.00
             box.blob b3 401 173 56x56 o1.00
-            button.gradient 269 223 113x34 o1.00
+            button.gradient 269 223 112x34 o1.00
               svg. 288 232 15x15 o1.00
-              text. 309 232 54x17 o1.00
-            button.glass 394 223 92x34 o1.00
-              svg. 413 232 15x15 o1.00
-              text. 434 232 33x17 o1.00
-            button.glass round 498 223 34x34 o1.00
-              svg. 508 232 15x15 o1.00
+              text. 309 232 53x17 o1.00
+            button.glass 393 223 92x34 o1.00
+              svg. 412 232 15x15 o1.00
+              text. 433 232 33x17 o1.00
+            button.glass round 497 223 34x34 o1.00
+              svg. 506 232 15x15 o1.00
         box.widget-card 238 306 1024x76 o1.00
           text.label 251 319 998x14 o1.00
           box.row 251 341 998x28 o1.00
@@ -38,14 +38,14 @@ box.copies 220 83 1060x509 o1.00
               svg. 266 348 15x15 o1.00
               text. 287 346 62x17 o1.00
             button.primary 376 341 82x28 o1.00
-              text. 391 346 31x17 o1.00
-              svg. 428 348 15x15 o1.00
-            button.icon 470 341 30x28 o1.00
-              svg. 478 348 15x15 o1.00
-            button.icon 512 341 30x28 o1.00
-              svg. 520 348 15x15 o1.00
-            button.icon ghost 554 341 30x28 o1.00
-              svg. 562 348 15x15 o1.00
+              text. 391 346 30x17 o1.00
+              svg. 427 348 15x15 o1.00
+            button.icon 469 341 30x28 o1.00
+              svg. 477 348 15x15 o1.00
+            button.icon 511 341 30x28 o1.00
+              svg. 519 348 15x15 o1.00
+            button.icon ghost 553 341 30x28 o1.00
+              svg. 561 348 15x15 o1.00
         box.widget-card shapes 238 396 1024x88 o1.00
           text.label 251 409 920x14 o1.00
           box.row 251 431 920x40 o1.00
@@ -53,45 +53,45 @@ box.copies 220 83 1060x509 o1.00
               text. 264 444 31x15 o1.00
             button.pill 320 437 81x28 o1.00
               text. 335 442 51x17 o1.00
-            button.pill lg primary 413 431 91x40 o1.00
-              text. 438 442 41x19 o1.00
-            button.icon square 516 434 30x34 o1.00
-              svg. 524 444 15x15 o1.00
-            button.icon circle 558 434 30x34 o1.00
-              svg. 566 444 15x15 o1.00
+            button.pill lg primary 412 431 90x40 o1.00
+              text. 437 442 40x19 o1.00
+            button.icon square 514 434 30x34 o1.00
+              svg. 522 444 15x15 o1.00
+            button.icon circle 556 434 30x34 o1.00
+              svg. 564 444 15x15 o1.00
           button.fab 1189 417 52x52 o1.00
             svg. 1204 432 22x22 o1.00
         box.widget-card 238 498 1024x76 o1.00
           text.label 251 511 998x14 o1.00
           box.row 251 533 998x28 o1.00
-            box.split 251 533 88x28 o1.00
-              button.primary 251 533 59x28 o1.00
-                text. 266 538 29x17 o1.00
-              button.primary more 311 533 28x28 o1.00
-                svg. 318 540 15x15 o1.00
+            box.split 251 533 87x28 o1.00
+              button.primary 251 533 58x28 o1.00
+                text. 266 538 28x17 o1.00
+              button.primary more 310 533 28x28 o1.00
+                svg. 317 540 15x15 o1.00
             context-menu.save-menu 251 533 0x0 o1.00
               menu-item. 251 533 0x0 o1.00
               menu-item. 251 533 0x0 o1.00
-            box.joined 351 533 129x28 o1.00
-              button. 351 533 35x28 o1.00
-                svg. 361 540 15x15 o1.00
-              button. 387 533 57x28 o1.00
-                text. 397 538 37x17 o1.00
-              button. 445 533 35x28 o1.00
-                svg. 455 540 15x15 o1.00
-            box.joined 492 533 107x28 o1.00
-              button.press 492 533 35x28 o1.00
-                svg. 502 540 15x15 o1.00
-              button.press 528 533 35x28 o1.00
-                svg. 538 540 15x15 o1.00
-              button.press 564 533 35x28 o1.00
-                svg. 574 540 15x15 o1.00
-            button.follow press 611 533 91x28 o1.00
-              svg. 626 540 15x15 o1.00
-              text.off 647 538 40x17 o1.00
-              text.when-on 611 533 0x0 o1.00
-            button.load 714 533 96x28 o1.00
-              spinner.when-on 714 533 0x0 o1.00
-              svg.off 729 540 15x15 o1.00
-              text.off 750 538 45x17 o1.00
-              text.when-on 714 533 0x0 o1.00
+            box.joined 350 533 128x28 o1.00
+              button. 350 533 35x28 o1.00
+                svg. 360 540 15x15 o1.00
+              button. 386 533 56x28 o1.00
+                text. 396 538 36x17 o1.00
+              button. 443 533 35x28 o1.00
+                svg. 453 540 15x15 o1.00
+            box.joined 490 533 107x28 o1.00
+              button.press 490 533 35x28 o1.00
+                svg. 500 540 15x15 o1.00
+              button.press 526 533 35x28 o1.00
+                svg. 536 540 15x15 o1.00
+              button.press 562 533 35x28 o1.00
+                svg. 572 540 15x15 o1.00
+            button.follow press 609 533 90x28 o1.00
+              svg. 624 540 15x15 o1.00
+              text.off 645 538 39x17 o1.00
+              text.when-on 609 533 0x0 o1.00
+            button.load 712 533 95x28 o1.00
+              spinner.when-on 712 533 0x0 o1.00
+              svg.off 727 540 15x15 o1.00
+              text.off 748 538 44x17 o1.00
+              text.when-on 712 533 0x0 o1.00

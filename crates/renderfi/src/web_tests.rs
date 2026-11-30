@@ -1057,7 +1057,9 @@ fn a_huge_wavy_line_has_a_limited_shape() {
 fn text_at(ui: &Ui, n: NodeId, frac: f32) -> (f32, f32) {
     let c = ui.layout(n).unwrap().content;
     let line = ui.layout(n).unwrap().text.as_ref().unwrap().lines[0];
-    (c.x + line.width * frac, c.y + line.top + line.height * 0.5)
+    // (inside the box: its right edge is not in it, and text keeps its
+    // fractional width, so the box ends where the text ends)
+    (c.x + (line.width * frac).min(line.width - 0.05), c.y + line.top + line.height * 0.5)
 }
 
 /// Press at `from`, drag to `to` and let go.
@@ -2175,6 +2177,55 @@ fn a_forced_break_keeps_the_box_as_wide_as_its_widest_line() {
     let wrap = rect("wrap");
     assert_eq!(wrap.width, 380.0, "{wrap:?}");
     assert!(wrap.height > 3.0 * 28.0 * 0.95 - 1.0, "three lines or more: {wrap:?}");
+}
+
+/// Text widths keep their fractions, as in browsers: a box as wide as its
+/// text is not rounded up to a whole pixel. The port's numbers (Chromium,
+/// its own font): the title 'Lit' is 59.47 px (renderfi was 60), and a
+/// tab bar of four items was 2 px too wide (219.6 vs 222). Each tab is
+/// its text plus its padding, and each starts where the one before ends
+/// plus the gap. Widths are in 1/64 px, rounded up, as in Chromium
+/// (`LayoutUnit`).
+#[test]
+fn text_widths_keep_their_fractions() {
+    let mut ui = Ui::with_threads(1);
+    let root = ui
+        .load_markup(
+            r##"<link rel="preset" href="html"><body style="margin: 0; font: 15px sans-serif"><style>
+            .title { position: absolute; left: 0; top: 0; margin: 0; font-size: 37px; font-weight: 800 }
+            .tabs { display: flex; gap: 6px; position: absolute; left: 3px; top: 60px }
+            .tabs button { padding: 6px 10.5px; border: 0; font: inherit }
+            </style>
+            <p id="lit" class="title">Lit</p>
+            <div class="tabs"><button id="t0">Tonight</button><button id="t1">Picks</button><button id="t2">Leaderboard</button><button id="t3">You</button></div>
+            </body>"##,
+        )
+        .unwrap();
+    ui.set_root(root).unwrap();
+    ui.update(400.0, 300.0);
+    assert!(ui.take_warnings().is_empty());
+    let lay = |id: &str| ui.layout(ui.find(id).unwrap()).unwrap().clone();
+    let lit = lay("lit");
+    let text = lit.text.as_ref().unwrap().width;
+    assert!(text.fract() != 0.0, "the test needs a fractional width: {text}");
+    let unit = |w: f32| (w * 64.0).ceil() / 64.0;
+    assert_eq!(lit.rect.width, unit(text), "{lit:?}");
+    assert!(lit.rect.width.fract() != 0.0 && lit.rect.width - text < 1.0 / 64.0);
+    assert_eq!(lit.text.as_ref().unwrap().lines.len(), 1);
+    let mut x = 3.0;
+    let mut fractional = 0;
+    for i in 0..4 {
+        let t = lay(&format!("t{i}"));
+        // (a button is a box that holds its text)
+        let label = ui.context().node(t.id).unwrap().children[0];
+        let w = ui.layout(label).unwrap().text.as_ref().unwrap().width;
+        fractional += (w.fract() != 0.0) as usize;
+        assert_eq!(t.rect.width, unit(w) + 21.0, "tab {i}: {:?} for text {w}", t.rect);
+        assert_eq!(t.rect.x, x, "tab {i}: {:?}", t.rect);
+        assert_eq!(ui.layout(label).unwrap().text.as_ref().unwrap().lines.len(), 1, "tab {i} keeps one line");
+        x += t.rect.width + 6.0;
+    }
+    assert!(fractional >= 3, "{fractional}");
 }
 
 /// Spans in a text that become blocks and inlines again, gain and lose

@@ -40,13 +40,14 @@ const FORM: &str = r##"
 #[test]
 fn widgets_have_roles_states_and_values() {
     let t = Test::open(FORM);
+    // (text widths keep their fractions, in 1/64 px)
     let want = "\
 group [0 0 800x600]
-  menubar [10 10 79x22]
-    menuitem \"File\" [10 10 37x22] (click)
-    menuitem \"Edit\" [49 10 40x22] (click)
+  menubar [10 10 78.078125x22]
+    menuitem \"File\" [10 10 36.796875x22] (click)
+    menuitem \"Edit\" [48.796875 10 39.28125x22] (click)
   combobox \"Beta\" [10 40 120x22] (click)
-  checkbox \"Check me\" [10 70 80x20] unchecked (click)
+  checkbox \"Check me\" [10 70 79.640625x20] unchecked (click)
   switch [10 98 26x20] checked (click)
   slider value=\"50\" [10 126 214x14] (drag)
   spinbutton value=\"1.00\" [10 148 120x20] (click, drag)

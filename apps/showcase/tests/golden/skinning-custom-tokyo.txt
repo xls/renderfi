@@ -8,10 +8,10 @@ box.copies 220 83 1060x432 o1.00
             text.label 251 158 254x14 o1.00
             box.col 251 180 254x274 o1.00
               box.row 251 180 254x28 o1.00
-                button.primary 251 180 59x28 o1.00
-                  text. 266 186 29x17 o1.00
-                button. 322 180 71x28 o1.00
-                  text. 337 186 41x17 o1.00
+                button.primary 251 180 58x28 o1.00
+                  text. 266 186 28x17 o1.00
+                button. 321 180 70x28 o1.00
+                  text. 336 186 40x17 o1.00
               checkbox. 251 216 254x24 o1.00
                 check-box. 251 220 16x16 o1.00
                   svg.check-mark 253 222 12x12 o1.00
@@ -19,16 +19,16 @@ box.copies 220 83 1060x432 o1.00
               toggle. 251 248 254x24 o1.00
                 toggle-track. 251 250 36x20 o1.00
                   toggle-knob. 272 254 11x11 o1.00
-                check-label. 295 252 75x17 o1.00
+                check-label. 295 252 74x17 o1.00
               radio-group.across 251 280 254x24 o1.00
                 radio. 251 280 49x24 o1.00
                   radio-circle. 251 284 16x16 o1.00
                     radio-dot. 258 291 2x2 o0.00
                   radio-label. 275 284 25x17 o1.00
-                radio. 314 280 54x24 o1.00
+                radio. 314 280 53x24 o1.00
                   radio-circle. 314 284 16x16 o1.00
                     radio-dot. 319 289 6x6 o1.00
-                  radio-label. 338 284 30x17 o1.00
+                  radio-label. 338 284 29x17 o1.00
               slider. 251 312 254x20 o1.00
                 slider-track. 251 320 254x4 o1.00
                   slider-fill. 251 320 152x4 o1.00
@@ -43,19 +43,19 @@ box.copies 220 83 1060x432 o1.00
                 option. 251 354 0x0 o1.00
               input. 251 390 254x28 o1.00
               segmented. 251 426 254x28 o1.00
-                segmented-thumb. 300 429 51x22 o1.00
-                segment. 254 429 46x22 o1.00
-                  text. 266 432 22x17 o1.00
-                segment. 300 429 51x22 o1.00
-                  text. 312 432 27x17 o1.00
+                segmented-thumb. 299 429 50x22 o1.00
+                segment. 254 429 45x22 o1.00
+                  text. 266 432 21x17 o1.00
+                segment. 299 429 50x22 o1.00
+                  text. 311 432 26x17 o1.00
           box.widget-card side retro 530 145 280x342 o1.00
             text.label 545 160 250x14 o1.00
             box.col 545 182 250x290 o1.00
               box.row 545 182 250x30 o1.00
-                button.primary try 545 182 64x30 o1.00
-                  text. 561 188 32x17 o1.00
-                button. 621 182 79x30 o1.00
-                  text. 637 188 47x17 o1.00
+                button.primary try 545 182 63x30 o1.00
+                  text. 561 188 31x17 o1.00
+                button. 620 182 79x30 o1.00
+                  text. 636 188 47x17 o1.00
               checkbox. 545 220 250x24 o1.00
                 check-box. 545 223 18x18 o1.00
                   svg.check-mark 548 226 12x12 o1.00
@@ -65,14 +65,14 @@ box.copies 220 83 1060x432 o1.00
                   toggle-knob. 567 259 20x20 o1.00
                 check-label. 593 256 94x17 o1.00
               radio-group.across 545 284 250x24 o1.00
-                radio. 545 284 48x24 o1.00
+                radio. 545 284 47x24 o1.00
                   radio-circle. 545 288 16x16 o1.00
                     radio-dot. 552 295 2x2 o0.00
-                  radio-label. 569 288 24x17 o1.00
-                radio. 607 284 56x24 o1.00
-                  radio-circle. 607 288 16x16 o1.00
-                    radio-dot. 612 293 6x6 o1.00
-                  radio-label. 631 288 32x17 o1.00
+                  radio-label. 569 288 23x17 o1.00
+                radio. 606 284 55x24 o1.00
+                  radio-circle. 606 288 16x16 o1.00
+                    radio-dot. 611 293 6x6 o1.00
+                  radio-label. 630 288 31x17 o1.00
               slider. 545 316 250x22 o1.00
                 slider-track. 545 323 250x8 o1.00
                   slider-fill. 547 325 148x4 o1.00
@@ -87,8 +87,8 @@ box.copies 220 83 1060x432 o1.00
                 option. 545 368 0x0 o1.00
               input. 545 406 250x30 o1.00
               segmented. 545 444 250x28 o1.00
-                segmented-thumb. 605 448 56x20 o1.00
-                segment. 549 448 56x20 o1.00
-                  text. 561 450 32x17 o1.00
-                segment. 605 448 56x20 o1.00
-                  text. 617 450 32x17 o1.00
+                segmented-thumb. 604 448 55x20 o1.00
+                segment. 549 448 55x20 o1.00
+                  text. 561 450 31x17 o1.00
+                segment. 604 448 55x20 o1.00
+                  text. 616 450 31x17 o1.00

@@ -3,167 +3,167 @@ box .ins-outer .ins-overlay [0 0 1400x900] display=flex
     box .ins-bar [981 1 418x34]
       box .ins-btn .ins-pick [989 7 26x22] label="Pick an element in the app" on-click="rf-inspector:pick" role=button
         svg .ins-pick-icon [995 11 14x14] src="<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 14 14\"><path d=\"M1 1h9v2H3v7H1z\" fill=\"#d8dbe0\"/><path d=\"M5 5l8 3-3.4 1.2L8.4 13z\" fill=\"#d8dbe0\"/></svg>"
-      box .ins-btn .ins-edit [1021 7 38x22] label="Edit the layout of the app" on-click="rf-inspector:edit" role=button
-        text [1029 10.5 22x15] text="Edit"
-      text .ins-title [1067 9.5 63x17] text="Inspector"
-      box .ins-crumb-box [1140 7 110x22]
-        text .ins-crumb [1140 11 205x14] text="text  34 x 15  modeler.rfml:102"
-      box .ins-btn .ins-dock [1256 7 45x22] label="Dock as a panel of the app" on-click="rf-inspector:dock" role=button
-        text [1264 10.5 29x15] text="Dock"
-      box .ins-btn .ins-detach [1307 7 56x22] on-click="rf-inspector:detach" role=button
-        text .ins-detach-text [1315 10.5 40x15] text="Detach"
+      box .ins-btn .ins-edit [1021 7 37.484375x22] label="Edit the layout of the app" on-click="rf-inspector:edit" role=button
+        text [1029 10.5 21.484375x15] text="Edit"
+      text .ins-title [1066.4844 9.5 62.296875x17] text="Inspector"
+      box .ins-crumb-box [1138.7813 7 112.234375x22]
+        text .ins-crumb [1138.7813 11 217.8125x14] text="text  33.3 x 15  modeler.rfml:102"
+      box .ins-btn .ins-dock [1257.0156 7 44.203125x22] label="Dock as a panel of the app" on-click="rf-inspector:dock" role=button
+        text [1265.0156 10.5 28.203125x15] text="Dock"
+      box .ins-btn .ins-detach [1307.2188 7 55.78125x22] on-click="rf-inspector:detach" role=button
+        text .ins-detach-text [1315.2188 10.5 39.78125x15] text="Detach"
       box .ins-btn .ins-close [1369 7 22x22] label="Close the inspector" on-click="rf-inspector:close" role=button
-        text [1375 8 10x20] text="×"
+        text [1375.4219 8 9.15625x20] text="×"
     box .ins-tree [981 35 418x326.4] label="Elements" role=tree
       box #ins-r0 .ins-row [981 39 418x18] on-click="rf-inspector:do" on-drag="" padding=0 8 0 4 role=treeitem
         box #ins-r1 .ins-arrow [985 39 14x18] on-click="rf-inspector:do"
           svg [988 44 8x8] src="<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 8 8\"><path d=\"M0.5 2h7l-3.5 4.5z\" fill=\"#9aa0aa\"/></svg>"
-        text .ins-tag [999 41 20x14] text="box"
-        text .ins-id [1019 41 33x14] text="#root"
+        text .ins-tag [999 41 19.8125x14] text="box"
+        text .ins-id [1018.8125 41 33x14] text="#root"
       box #ins-r2 .ins-row [981 57 418x18] on-click="rf-inspector:do" on-drag="" padding=0 8 0 16 role=treeitem
         box #ins-r3 .ins-arrow [997 57 14x18] on-click="rf-inspector:do"
           svg [1000 62 8x8] src="<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 8 8\"><path d=\"M2 0.5l4.5 3.5-4.5 3.5z\" fill=\"#9aa0aa\"/></svg>"
-        text .ins-tag [1011 59 53x14] text="menu-bar"
-        text .ins-class [1064 59 53x14] text=".menubar"
+        text .ins-tag [1011 59 52.8125x14] text="menu-bar"
+        text .ins-class [1063.8125 59 52.8125x14] text=".menubar"
       box #ins-r4 .ins-row [981 75 418x18] on-click="rf-inspector:do" on-drag="" padding=0 8 0 16 role=treeitem
         box #ins-r5 .ins-arrow [997 75 14x18] on-click="rf-inspector:do"
           svg [1000 80 8x8] src="<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 8 8\"><path d=\"M0.5 2h7l-3.5 4.5z\" fill=\"#9aa0aa\"/></svg>"
-        text .ins-tag [1011 77 47x14] text="toolbar"
-        text .ins-class [1058 77 53x14] text=".toolbar"
+        text .ins-tag [1011 77 46.203125x14] text="toolbar"
+        text .ins-class [1057.2031 77 52.8125x14] text=".toolbar"
       box #ins-r6 .ins-row [981 93 418x18] on-click="rf-inspector:do" on-drag="" padding=0 8 0 28 role=treeitem
         box #ins-r7 .ins-arrow [1009 93 14x18] on-click="rf-inspector:do"
           svg [1012 98 8x8] src="<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 8 8\"><path d=\"M0.5 2h7l-3.5 4.5z\" fill=\"#9aa0aa\"/></svg>"
-        text .ins-tag [1023 95 40x14] text="button"
-        text .ins-class [1063 95 47x14] text=".button"
+        text .ins-tag [1023 95 39.609375x14] text="button"
+        text .ins-class [1062.6094 95 46.203125x14] text=".button"
       box #ins-r8 .ins-row .sel [981 111 418x18] on-click="rf-inspector:do" on-drag="" padding=0 8 0 40 role=treeitem
         box .ins-arrow [1021 111 14x18]
-        text .ins-tag [1035 113 27x14] text="text"
-        text .ins-snip [1067 113 53x14] text="\"Select\""
+        text .ins-tag [1035 113 26.40625x14] text="text"
+        text .ins-snip [1066.4063 113 52.8125x14] text="\"Select\""
       box #ins-r10 .ins-row [981 129 418x18] on-click="rf-inspector:do" on-drag="" padding=0 8 0 28 role=treeitem
         box #ins-r11 .ins-arrow [1009 129 14x18] on-click="rf-inspector:do"
           svg [1012 134 8x8] src="<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 8 8\"><path d=\"M2 0.5l4.5 3.5-4.5 3.5z\" fill=\"#9aa0aa\"/></svg>"
-        text .ins-tag [1023 131 40x14] text="button"
-        text .ins-class [1063 131 47x14] text=".button"
+        text .ins-tag [1023 131 39.609375x14] text="button"
+        text .ins-class [1062.6094 131 46.203125x14] text=".button"
       box #ins-r12 .ins-row [981 147 418x18] on-click="rf-inspector:do" on-drag="" padding=0 8 0 28 role=treeitem
         box #ins-r13 .ins-arrow [1009 147 14x18] on-click="rf-inspector:do"
           svg [1012 152 8x8] src="<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 8 8\"><path d=\"M2 0.5l4.5 3.5-4.5 3.5z\" fill=\"#9aa0aa\"/></svg>"
-        text .ins-tag [1023 149 40x14] text="button"
-        text .ins-class [1063 149 47x14] text=".button"
+        text .ins-tag [1023 149 39.609375x14] text="button"
+        text .ins-class [1062.6094 149 46.203125x14] text=".button"
       box #ins-r14 .ins-row [981 165 418x18] on-click="rf-inspector:do" on-drag="" padding=0 8 0 28 role=treeitem
         box #ins-r15 .ins-arrow [1009 165 14x18] on-click="rf-inspector:do"
           svg [1012 170 8x8] src="<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 8 8\"><path d=\"M2 0.5l4.5 3.5-4.5 3.5z\" fill=\"#9aa0aa\"/></svg>"
-        text .ins-tag [1023 167 40x14] text="button"
-        text .ins-class [1063 167 47x14] text=".button"
+        text .ins-tag [1023 167 39.609375x14] text="button"
+        text .ins-class [1062.6094 167 46.203125x14] text=".button"
       box #ins-r16 .ins-row [981 183 418x18] on-click="rf-inspector:do" on-drag="" padding=0 8 0 28 role=treeitem
         box .ins-arrow [1009 183 14x18]
-        text .ins-tag [1023 185 113x14] text="toolbar-separator"
-        text .ins-class [1136 185 66x14] text=".separator"
+        text .ins-tag [1023 185 112.203125x14] text="toolbar-separator"
+        text .ins-class [1135.2031 185 66x14] text=".separator"
       box #ins-r18 .ins-row [981 201 418x18] on-click="rf-inspector:do" on-drag="" padding=0 8 0 28 role=treeitem
         box #ins-r19 .ins-arrow [1009 201 14x18] on-click="rf-inspector:do"
           svg [1012 206 8x8] src="<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 8 8\"><path d=\"M2 0.5l4.5 3.5-4.5 3.5z\" fill=\"#9aa0aa\"/></svg>"
-        text .ins-tag [1023 203 40x14] text="select"
-        text .ins-id [1063 203 33x14] text="#mode"
-        text .ins-class [1096 203 33x14] text=".mode"
+        text .ins-tag [1023 203 39.609375x14] text="select"
+        text .ins-id [1062.6094 203 33x14] text="#mode"
+        text .ins-class [1095.6094 203 33x14] text=".mode"
       box #ins-r20 .ins-row [981 219 418x18] on-click="rf-inspector:do" on-drag="" padding=0 8 0 28 role=treeitem
         box #ins-r21 .ins-arrow [1009 219 14x18] on-click="rf-inspector:do"
           svg [1012 224 8x8] src="<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 8 8\"><path d=\"M2 0.5l4.5 3.5-4.5 3.5z\" fill=\"#9aa0aa\"/></svg>"
-        text .ins-tag [1023 221 40x14] text="button"
-        text .ins-class [1063 221 47x14] text=".button"
+        text .ins-tag [1023 221 39.609375x14] text="button"
+        text .ins-class [1062.6094 221 46.203125x14] text=".button"
       box #ins-r22 .ins-row [981 237 418x18] on-click="rf-inspector:do" on-drag="" padding=0 8 0 28 role=treeitem
         box #ins-r23 .ins-arrow [1009 237 14x18] on-click="rf-inspector:do"
           svg [1012 242 8x8] src="<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 8 8\"><path d=\"M2 0.5l4.5 3.5-4.5 3.5z\" fill=\"#9aa0aa\"/></svg>"
-        text .ins-tag [1023 239 40x14] text="button"
-        text .ins-class [1063 239 47x14] text=".button"
+        text .ins-tag [1023 239 39.609375x14] text="button"
+        text .ins-class [1062.6094 239 46.203125x14] text=".button"
       box #ins-r24 .ins-row [981 255 418x18] on-click="rf-inspector:do" on-drag="" padding=0 8 0 28 role=treeitem
         box #ins-r25 .ins-arrow [1009 255 14x18] on-click="rf-inspector:do"
           svg [1012 260 8x8] src="<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 8 8\"><path d=\"M2 0.5l4.5 3.5-4.5 3.5z\" fill=\"#9aa0aa\"/></svg>"
-        text .ins-tag [1023 257 40x14] text="button"
-        text .ins-class [1063 257 47x14] text=".button"
+        text .ins-tag [1023 257 39.609375x14] text="button"
+        text .ins-class [1062.6094 257 46.203125x14] text=".button"
       box #ins-r26 .ins-row [981 273 418x18] on-click="rf-inspector:do" on-drag="" padding=0 8 0 28 role=treeitem
         box .ins-arrow [1009 273 14x18]
-        text .ins-tag [1023 275 113x14] text="toolbar-separator"
-        text .ins-class [1136 275 66x14] text=".separator"
+        text .ins-tag [1023 275 112.203125x14] text="toolbar-separator"
+        text .ins-class [1135.2031 275 66x14] text=".separator"
       box #ins-r28 .ins-row [981 291 418x18] on-click="rf-inspector:do" on-drag="" padding=0 8 0 28 role=treeitem
         box #ins-r29 .ins-arrow [1009 291 14x18] on-click="rf-inspector:do"
           svg [1012 296 8x8] src="<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 8 8\"><path d=\"M2 0.5l4.5 3.5-4.5 3.5z\" fill=\"#9aa0aa\"/></svg>"
-        text .ins-tag [1023 293 40x14] text="toggle"
-        text .ins-id [1063 293 33x14] text="#snap"
-        text .ins-snip [1101 293 40x14] text="\"Snap\""
+        text .ins-tag [1023 293 39.609375x14] text="toggle"
+        text .ins-id [1062.6094 293 33x14] text="#snap"
+        text .ins-snip [1100.6094 293 39.609375x14] text="\"Snap\""
       box #ins-r30 .ins-row [981 309 418x18] on-click="rf-inspector:do" on-drag="" padding=0 8 0 28 role=treeitem
         box #ins-r31 .ins-arrow [1009 309 14x18] on-click="rf-inspector:do"
           svg [1012 314 8x8] src="<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 8 8\"><path d=\"M2 0.5l4.5 3.5-4.5 3.5z\" fill=\"#9aa0aa\"/></svg>"
-        text .ins-tag [1023 311 40x14] text="select"
-        text .ins-id [1063 311 53x14] text="#snap-to"
-        text .ins-class [1116 311 40x14] text=".short"
+        text .ins-tag [1023 311 39.609375x14] text="select"
+        text .ins-id [1062.6094 311 52.8125x14] text="#snap-to"
+        text .ins-class [1115.4219 311 39.609375x14] text=".short"
       box #ins-r32 .ins-row [981 327 418x18] on-click="rf-inspector:do" on-drag="" padding=0 8 0 28 role=treeitem
         box #ins-r33 .ins-arrow [1009 327 14x18] on-click="rf-inspector:do"
           svg [1012 332 8x8] src="<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 8 8\"><path d=\"M2 0.5l4.5 3.5-4.5 3.5z\" fill=\"#9aa0aa\"/></svg>"
-        text .ins-tag [1023 329 40x14] text="select"
-        text .ins-id [1063 329 40x14] text="#pivot"
-        text .ins-class [1103 329 47x14] text=".medium"
+        text .ins-tag [1023 329 39.609375x14] text="select"
+        text .ins-id [1062.6094 329 39.609375x14] text="#pivot"
+        text .ins-class [1102.2188 329 46.203125x14] text=".medium"
       box #ins-r34 .ins-row [981 345 418x18] on-click="rf-inspector:do" on-drag="" padding=0 8 0 28 role=treeitem
         box #ins-r35 .ins-arrow [1009 345 14x18] on-click="rf-inspector:do"
           svg [1012 350 8x8] src="<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 8 8\"><path d=\"M2 0.5l4.5 3.5-4.5 3.5z\" fill=\"#9aa0aa\"/></svg>"
-        text .ins-tag [1023 347 40x14] text="select"
-        text .ins-id [1063 347 80x14] text="#orientation"
-        text .ins-class [1143 347 40x14] text=".short"
+        text .ins-tag [1023 347 39.609375x14] text="select"
+        text .ins-id [1062.6094 347 79.203125x14] text="#orientation"
+        text .ins-class [1141.8125 347 39.609375x14] text=".short"
       box #ins-r36 .ins-row [981 363 418x18] on-click="rf-inspector:do" on-drag="" padding=0 8 0 28 role=treeitem
         box .ins-arrow [1009 363 14x18]
-        text .ins-tag [1023 365 20x14] text="box"
-        text .ins-class [1043 365 47x14] text=".spacer"
+        text .ins-tag [1023 365 19.8125x14] text="box"
+        text .ins-class [1042.8125 365 46.203125x14] text=".spacer"
       box #ins-r38 .ins-row [981 381 418x18] on-click="rf-inspector:do" on-drag="" padding=0 8 0 28 role=treeitem
         box #ins-r39 .ins-arrow [1009 381 14x18] on-click="rf-inspector:do"
           svg [1012 386 8x8] src="<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 8 8\"><path d=\"M2 0.5l4.5 3.5-4.5 3.5z\" fill=\"#9aa0aa\"/></svg>"
-        text .ins-tag [1023 383 40x14] text="select"
-        text .ins-id [1063 383 27x14] text="#nav"
-        text .ins-class [1090 383 47x14] text=".medium"
+        text .ins-tag [1023 383 39.609375x14] text="select"
+        text .ins-id [1062.6094 383 26.40625x14] text="#nav"
+        text .ins-class [1089.0156 383 46.203125x14] text=".medium"
       box #ins-r40 .ins-row [981 399 418x18] on-click="rf-inspector:do" on-drag="" padding=0 8 0 28 role=treeitem
         box #ins-r41 .ins-arrow [1009 399 14x18] on-click="rf-inspector:do"
           svg [1012 404 8x8] src="<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 8 8\"><path d=\"M2 0.5l4.5 3.5-4.5 3.5z\" fill=\"#9aa0aa\"/></svg>"
-        text .ins-tag [1023 401 106x14] text="toolbar-overflow"
+        text .ins-tag [1023 401 105.609375x14] text="toolbar-overflow"
       box #ins-r42 .ins-row [981 417 418x18] on-click="rf-inspector:do" on-drag="" padding=0 8 0 16 role=treeitem
         box #ins-r43 .ins-arrow [997 417 14x18] on-click="rf-inspector:do"
           svg [1000 422 8x8] src="<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 8 8\"><path d=\"M2 0.5l4.5 3.5-4.5 3.5z\" fill=\"#9aa0aa\"/></svg>"
-        text .ins-tag [1011 419 27x14] text="dock"
-        text .ins-id [1038 419 33x14] text="#dock"
-        text .ins-class [1071 419 86x14] text=".dock-animate"
+        text .ins-tag [1011 419 26.40625x14] text="dock"
+        text .ins-id [1037.4063 419 33x14] text="#dock"
+        text .ins-class [1070.4063 419 85.8125x14] text=".dock-animate"
       box #ins-r44 .ins-row [981 435 418x18] on-click="rf-inspector:do" on-drag="" padding=0 8 0 16 role=treeitem
         box #ins-r45 .ins-arrow [997 435 14x18] on-click="rf-inspector:do"
           svg [1000 440 8x8] src="<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 8 8\"><path d=\"M2 0.5l4.5 3.5-4.5 3.5z\" fill=\"#9aa0aa\"/></svg>"
-        text .ins-tag [1011 437 80x14] text="context-menu"
-        text .ins-id [1091 437 66x14] text="#view-menu"
+        text .ins-tag [1011 437 79.203125x14] text="context-menu"
+        text .ins-id [1090.2031 437 66x14] text="#view-menu"
       box #ins-r46 .ins-row [981 453 418x18] on-click="rf-inspector:do" on-drag="" padding=0 8 0 16 role=treeitem
         box #ins-r47 .ins-arrow [997 453 14x18] on-click="rf-inspector:do"
           svg [1000 458 8x8] src="<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 8 8\"><path d=\"M2 0.5l4.5 3.5-4.5 3.5z\" fill=\"#9aa0aa\"/></svg>"
-        text .ins-tag [1011 455 80x14] text="context-menu"
-        text .ins-id [1091 455 93x14] text="#outliner-menu"
+        text .ins-tag [1011 455 79.203125x14] text="context-menu"
+        text .ins-id [1090.2031 455 92.40625x14] text="#outliner-menu"
       box #ins-r48 .ins-row [981 471 418x18] on-click="rf-inspector:do" on-drag="" padding=0 8 0 16 role=treeitem
         box #ins-r49 .ins-arrow [997 471 14x18] on-click="rf-inspector:do"
           svg [1000 476 8x8] src="<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 8 8\"><path d=\"M2 0.5l4.5 3.5-4.5 3.5z\" fill=\"#9aa0aa\"/></svg>"
-        text .ins-tag [1011 473 20x14] text="box"
-        text .ins-class [1031 473 66x14] text=".statusbar"
+        text .ins-tag [1011 473 19.8125x14] text="box"
+        text .ins-class [1030.8125 473 66x14] text=".statusbar"
     box .ins-rule-line [981 361.4 418x1]
     box .ins-tabs [981 362.4 418x47] role=tablist
-      box #ins-r50 .ins-tab .on [985 365.4 41x20] on-click="rf-inspector:do" role=tab
-        text [989 367.9 33x15] text="Styles"
-      box #ins-r51 .ins-tab [1027 365.4 68x20] on-click="rf-inspector:do" role=tab
-        text [1031 367.9 60x15] text="Computed"
-      box #ins-r52 .ins-tab [1096 365.4 47x20] on-click="rf-inspector:do" role=tab
-        text [1100 367.9 39x15] text="Layout"
-      box #ins-r53 .ins-tab [1144 365.4 46x20] on-click="rf-inspector:do" role=tab
-        text [1148 367.9 38x15] text="Access"
-      box #ins-r54 .ins-tab [1191 365.4 41x20] on-click="rf-inspector:do" role=tab
-        text [1195 367.9 33x15] text="Props"
-      box #ins-r55 .ins-tab [1233 365.4 49x20] on-click="rf-inspector:do" role=tab
-        text [1237 367.9 41x15] text="Signals"
-      box #ins-r56 .ins-tab [1283 365.4 36x20] on-click="rf-inspector:do" role=tab
-        text [1287 367.9 28x15] text="Lang"
-      box #ins-r57 .ins-tab [1320 365.4 58x20] on-click="rf-inspector:do" role=tab
-        text [1324 367.9 50x15] text="Changes"
-      box #ins-r58 .ins-tab [985 386.4 72x20] on-click="rf-inspector:do" role=tab
-        text [989 388.9 64x15] text="Animations"
-      box #ins-r59 .ins-tab [1058 386.4 54x20] on-click="rf-inspector:do" role=tab
-        text [1062 388.9 46x15] text="Console"
+      box #ins-r50 .ins-tab .on [985 365.4 40.65625x20] on-click="rf-inspector:do" role=tab
+        text [989 367.9 32.65625x15] text="Styles"
+      box #ins-r51 .ins-tab [1026.6563 365.4 67.34375x20] on-click="rf-inspector:do" role=tab
+        text [1030.6563 367.9 59.34375x15] text="Computed"
+      box #ins-r52 .ins-tab [1095 365.4 46.15625x20] on-click="rf-inspector:do" role=tab
+        text [1099 367.9 38.15625x15] text="Layout"
+      box #ins-r53 .ins-tab [1142.1563 365.4 45.453125x20] on-click="rf-inspector:do" role=tab
+        text [1146.1563 367.9 37.453125x15] text="Access"
+      box #ins-r54 .ins-tab [1188.6094 365.4 40.375x20] on-click="rf-inspector:do" role=tab
+        text [1192.6094 367.9 32.375x15] text="Props"
+      box #ins-r55 .ins-tab [1229.9844 365.4 48.0625x20] on-click="rf-inspector:do" role=tab
+        text [1233.9844 367.9 40.0625x15] text="Signals"
+      box #ins-r56 .ins-tab [1279.0469 365.4 35.828125x20] on-click="rf-inspector:do" role=tab
+        text [1283.0469 367.9 27.828125x15] text="Lang"
+      box #ins-r57 .ins-tab [1315.875 365.4 57.046875x20] on-click="rf-inspector:do" role=tab
+        text [1319.875 367.9 49.046875x15] text="Changes"
+      box #ins-r58 .ins-tab [985 386.4 71.984375x20] on-click="rf-inspector:do" role=tab
+        text [989 388.9 63.984375x15] text="Animations"
+      box #ins-r59 .ins-tab [1057.9844 386.4 53.140625x20] on-click="rf-inspector:do" role=tab
+        text [1061.9844 388.9 45.140625x15] text="Console"
     box .ins-panel [981 409.4 418x489.6]
       box .ins-rule [981 415.4 418x62]
         box .ins-rule-head [991 419.4 398x18]
@@ -176,38 +176,38 @@ box .ins-outer .ins-overlay [0 0 1400x900] display=flex
       text .ins-head [981 477.4 418x22] text="Inherited from button.button"
       box .ins-rule [981 499.4 418x82]
         box .ins-rule-head [991 503.4 398x18]
-          text .ins-selector [991 505.4 60x14] text=".button {"
-          box .ins-grow [1057 512.4 233x0]
-          text .ins-place [1296 505.4 93x14] text="modeler.css:15"
+          text .ins-selector [991 505.4 59.40625x14] text=".button {"
+          box .ins-grow [1056.4063 512.4 234.1875x0]
+          text .ins-place [1296.5938 505.4 92.40625x14] text="modeler.css:15"
         box .ins-decl [991 521.4 398x20]
           box #ins-r61 .ins-check .on [995 525.9 11x11] checked=true label="use cursor" on-click="rf-inspector:do" role=checkbox
-          text .ins-prop [1010 524.4 47x14] text="cursor:"
-          input #ins-r62 .ins-value [1061 522.4 328x18] on-change="rf-inspector:do" on-submit="rf-inspector:do" placeholder="" text="pointer"
+          text .ins-prop [1010 524.4 46.203125x14] text="cursor:"
+          input #ins-r62 .ins-value [1060.2031 522.4 328.79688x18] on-change="rf-inspector:do" on-submit="rf-inspector:do" placeholder="" text="pointer"
         box [991 541.4 398x20]
           input #ins-r63 .ins-add [1010 543.4 379x18] on-change="rf-inspector:do" on-submit="rf-inspector:do" placeholder="add a property:  name: value" text=""
         text .ins-selector [991 561.4 398x14] text="}"
       box .ins-rule [981 581.4 418x82]
         box .ins-rule-head [991 585.4 398x18]
-          text .ins-selector [991 587.4 185x14] text="toolbar > button, tree-row {"
-          box .ins-grow [1182 594.4 108x0]
-          text .ins-place [1296 587.4 93x14] text="widgets.css:24"
+          text .ins-selector [991 587.4 184.8125x14] text="toolbar > button, tree-row {"
+          box .ins-grow [1181.8125 594.4 108.78125x0]
+          text .ins-place [1296.5938 587.4 92.40625x14] text="widgets.css:24"
         box .ins-decl [991 603.4 398x20]
           box #ins-r64 .ins-check .on [995 607.9 11x11] checked=true label="use --icon-size" on-click="rf-inspector:do" role=checkbox
-          text .ins-prop [1010 606.4 80x14] text="--icon-size:"
-          input #ins-r65 .ins-value [1094 604.4 295x18] on-change="rf-inspector:do" on-submit="rf-inspector:do" placeholder="" text="16"
+          text .ins-prop [1010 606.4 79.203125x14] text="--icon-size:"
+          input #ins-r65 .ins-value [1093.2031 604.4 295.79688x18] on-change="rf-inspector:do" on-submit="rf-inspector:do" placeholder="" text="16"
         box [991 623.4 398x20]
           input #ins-r66 .ins-add [1010 625.4 379x18] on-change="rf-inspector:do" on-submit="rf-inspector:do" placeholder="add a property:  name: value" text=""
         text .ins-selector [991 643.4 398x14] text="}"
       text .ins-head [981 663.4 418x22] text="Inherited from box#root"
       box .ins-rule [981 685.4 418x102]
         box .ins-rule-head [991 689.4 398x18]
-          text .ins-selector [991 691.4 47x14] text="#root {"
-          box .ins-grow [1044 698.4 253x0]
-          text .ins-place [1303 691.4 86x14] text="modeler.css:3"
+          text .ins-selector [991 691.4 46.203125x14] text="#root {"
+          box .ins-grow [1043.2031 698.4 253.98438x0]
+          text .ins-place [1303.1875 691.4 85.8125x14] text="modeler.css:3"
         box .ins-decl [991 707.4 398x20]
           box #ins-r67 .ins-check .on [995 711.9 11x11] checked=true label="use color" on-click="rf-inspector:do" role=checkbox
-          text .ins-prop [1010 710.4 40x14] text="color:"
-          input #ins-r68 .ins-value [1054 708.4 335x18] on-change="rf-inspector:do" on-submit="rf-inspector:do" placeholder="" text="var(--fg)"
+          text .ins-prop [1010 710.4 39.609375x14] text="color:"
+          input #ins-r68 .ins-value [1053.6094 708.4 335.39063x18] on-change="rf-inspector:do" on-submit="rf-inspector:do" placeholder="" text="var(--fg)"
         box .ins-decl [991 727.4 398x20]
           box #ins-r69 .ins-check .on [995 731.9 11x11] checked=true label="use font-size" on-click="rf-inspector:do" role=checkbox
           text .ins-prop [1010 730.4 66x14] text="font-size:"
@@ -217,65 +217,65 @@ box .ins-outer .ins-overlay [0 0 1400x900] display=flex
         text .ins-selector [991 767.4 398x14] text="}"
       box .ins-rule [981 787.4 418x362]
         box .ins-rule-head [991 791.4 398x18]
-          text .ins-selector [991 793.4 47x14] text=":root {"
-          box .ins-grow [1044 800.4 226x0]
-          text .ins-place [1276 793.4 113x14] text="themes/dark.css:2"
+          text .ins-selector [991 793.4 46.203125x14] text=":root {"
+          box .ins-grow [1043.2031 800.4 227.59375x0]
+          text .ins-place [1276.7969 793.4 112.203125x14] text="themes/dark.css:2"
         box .ins-decl [991 809.4 398x20]
           box #ins-r72 .ins-check .on [995 813.9 11x11] checked=true label="use --bg" on-click="rf-inspector:do" role=checkbox
           text .ins-prop [1010 812.4 33x14] text="--bg:"
           input #ins-r73 .ins-value [1047 810.4 342x18] on-change="rf-inspector:do" on-submit="rf-inspector:do" placeholder="" text="#1d1f23"
         box .ins-decl [991 829.4 398x20]
           box #ins-r74 .ins-check .on [995 833.9 11x11] checked=true label="use --panel" on-click="rf-inspector:do" role=checkbox
-          text .ins-prop [1010 832.4 53x14] text="--panel:"
-          input #ins-r75 .ins-value [1067 830.4 322x18] on-change="rf-inspector:do" on-submit="rf-inspector:do" placeholder="" text="#26282d"
+          text .ins-prop [1010 832.4 52.8125x14] text="--panel:"
+          input #ins-r75 .ins-value [1066.8125 830.4 322.1875x18] on-change="rf-inspector:do" on-submit="rf-inspector:do" placeholder="" text="#26282d"
         box .ins-decl [991 849.4 398x20]
           box #ins-r76 .ins-check .on [995 853.9 11x11] checked=true label="use --header" on-click="rf-inspector:do" role=checkbox
-          text .ins-prop [1010 852.4 60x14] text="--header:"
-          input #ins-r77 .ins-value [1074 850.4 315x18] on-change="rf-inspector:do" on-submit="rf-inspector:do" placeholder="" text="#2f3238"
+          text .ins-prop [1010 852.4 59.40625x14] text="--header:"
+          input #ins-r77 .ins-value [1073.4063 850.4 315.59375x18] on-change="rf-inspector:do" on-submit="rf-inspector:do" placeholder="" text="#2f3238"
         box .ins-decl [991 869.4 398x20]
           box #ins-r78 .ins-check .on [995 873.9 11x11] checked=true label="use --line" on-click="rf-inspector:do" role=checkbox
-          text .ins-prop [1010 872.4 47x14] text="--line:"
-          input #ins-r79 .ins-value [1061 870.4 328x18] on-change="rf-inspector:do" on-submit="rf-inspector:do" placeholder="" text="#3a3d44"
+          text .ins-prop [1010 872.4 46.203125x14] text="--line:"
+          input #ins-r79 .ins-value [1060.2031 870.4 328.79688x18] on-change="rf-inspector:do" on-submit="rf-inspector:do" placeholder="" text="#3a3d44"
         box .ins-decl [991 889.4 398x20]
           box #ins-r80 .ins-check .on [995 893.9 11x11] checked=true label="use --fg" on-click="rf-inspector:do" role=checkbox
           text .ins-prop [1010 892.4 33x14] text="--fg:"
           input #ins-r81 .ins-value [1047 890.4 342x18] on-change="rf-inspector:do" on-submit="rf-inspector:do" placeholder="" text="#d8dbe0"
         box .ins-decl [991 909.4 398x20]
           box #ins-r82 .ins-check .on [995 913.9 11x11] checked=true label="use --muted" on-click="rf-inspector:do" role=checkbox
-          text .ins-prop [1010 912.4 53x14] text="--muted:"
-          input #ins-r83 .ins-value [1067 910.4 322x18] on-change="rf-inspector:do" on-submit="rf-inspector:do" placeholder="" text="#9aa0aa"
+          text .ins-prop [1010 912.4 52.8125x14] text="--muted:"
+          input #ins-r83 .ins-value [1066.8125 910.4 322.1875x18] on-change="rf-inspector:do" on-submit="rf-inspector:do" placeholder="" text="#9aa0aa"
         box .ins-decl [991 929.4 398x20]
           box #ins-r84 .ins-check .on [995 933.9 11x11] checked=true label="use --accent" on-click="rf-inspector:do" role=checkbox
-          text .ins-prop [1010 932.4 60x14] text="--accent:"
-          input #ins-r85 .ins-value [1074 930.4 315x18] on-change="rf-inspector:do" on-submit="rf-inspector:do" placeholder="" text="#4a8cff"
+          text .ins-prop [1010 932.4 59.40625x14] text="--accent:"
+          input #ins-r85 .ins-value [1073.4063 930.4 315.59375x18] on-change="rf-inspector:do" on-submit="rf-inspector:do" placeholder="" text="#4a8cff"
         box .ins-decl [991 949.4 398x20]
           box #ins-r86 .ins-check .on [995 953.9 11x11] checked=true label="use --accent-fg" on-click="rf-inspector:do" role=checkbox
-          text .ins-prop [1010 952.4 80x14] text="--accent-fg:"
-          input #ins-r87 .ins-value [1094 950.4 295x18] on-change="rf-inspector:do" on-submit="rf-inspector:do" placeholder="" text="#ffffff"
+          text .ins-prop [1010 952.4 79.203125x14] text="--accent-fg:"
+          input #ins-r87 .ins-value [1093.2031 950.4 295.79688x18] on-change="rf-inspector:do" on-submit="rf-inspector:do" placeholder="" text="#ffffff"
         box .ins-decl [991 969.4 398x20]
           box #ins-r88 .ins-check .on [995 973.9 11x11] checked=true label="use --button" on-click="rf-inspector:do" role=checkbox
-          text .ins-prop [1010 972.4 60x14] text="--button:"
-          input #ins-r89 .ins-value [1074 970.4 315x18] on-change="rf-inspector:do" on-submit="rf-inspector:do" placeholder="" text="#383b42"
+          text .ins-prop [1010 972.4 59.40625x14] text="--button:"
+          input #ins-r89 .ins-value [1073.4063 970.4 315.59375x18] on-change="rf-inspector:do" on-submit="rf-inspector:do" placeholder="" text="#383b42"
         box .ins-decl [991 989.4 398x20]
           box #ins-r90 .ins-check .on [995 993.9 11x11] checked=true label="use --button-hover" on-click="rf-inspector:do" role=checkbox
           text .ins-prop [1010 992.4 99x14] text="--button-hover:"
           input #ins-r91 .ins-value [1113 990.4 276x18] on-change="rf-inspector:do" on-submit="rf-inspector:do" placeholder="" text="#454953"
         box .ins-decl [991 1009.4 398x20]
           box #ins-r92 .ins-check .on [995 1013.9 11x11] checked=true label="use --field" on-click="rf-inspector:do" role=checkbox
-          text .ins-prop [1010 1012.4 53x14] text="--field:"
-          input #ins-r93 .ins-value [1067 1010.4 322x18] on-change="rf-inspector:do" on-submit="rf-inspector:do" placeholder="" text="#1b1d21"
+          text .ins-prop [1010 1012.4 52.8125x14] text="--field:"
+          input #ins-r93 .ins-value [1066.8125 1010.4 322.1875x18] on-change="rf-inspector:do" on-submit="rf-inspector:do" placeholder="" text="#1b1d21"
         box .ins-decl [991 1029.4 398x20]
           box #ins-r94 .ins-check .on [995 1033.9 11x11] checked=true label="use --view" on-click="rf-inspector:do" role=checkbox
-          text .ins-prop [1010 1032.4 47x14] text="--view:"
-          input #ins-r95 .ins-value [1061 1030.4 328x18] on-change="rf-inspector:do" on-submit="rf-inspector:do" placeholder="" text="#2c2f36"
+          text .ins-prop [1010 1032.4 46.203125x14] text="--view:"
+          input #ins-r95 .ins-value [1060.2031 1030.4 328.79688x18] on-change="rf-inspector:do" on-submit="rf-inspector:do" placeholder="" text="#2c2f36"
         box .ins-decl [991 1049.4 398x20]
           box #ins-r96 .ins-check .on [995 1053.9 11x11] checked=true label="use --view-bottom" on-click="rf-inspector:do" role=checkbox
-          text .ins-prop [1010 1052.4 93x14] text="--view-bottom:"
-          input #ins-r97 .ins-value [1107 1050.4 282x18] on-change="rf-inspector:do" on-submit="rf-inspector:do" placeholder="" text="#26292f"
+          text .ins-prop [1010 1052.4 92.40625x14] text="--view-bottom:"
+          input #ins-r97 .ins-value [1106.4063 1050.4 282.59375x18] on-change="rf-inspector:do" on-submit="rf-inspector:do" placeholder="" text="#26292f"
         box .ins-decl [991 1069.4 398x20]
           box #ins-r98 .ins-check .on [995 1073.9 11x11] checked=true label="use --selection" on-click="rf-inspector:do" role=checkbox
-          text .ins-prop [1010 1072.4 80x14] text="--selection:"
-          input #ins-r99 .ins-value [1094 1070.4 295x18] on-change="rf-inspector:do" on-submit="rf-inspector:do" placeholder="" text="#4a8cff55"
+          text .ins-prop [1010 1072.4 79.203125x14] text="--selection:"
+          input #ins-r99 .ins-value [1093.2031 1070.4 295.79688x18] on-change="rf-inspector:do" on-submit="rf-inspector:do" placeholder="" text="#4a8cff55"
         box .ins-decl [991 1089.4 398x20]
           box #ins-r100 .ins-check .on [995 1093.9 11x11] checked=true label="use --selection-fg" on-click="rf-inspector:do" role=checkbox
           text .ins-prop [1010 1092.4 99x14] text="--selection-fg:"

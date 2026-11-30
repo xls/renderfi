@@ -1,7 +1,7 @@
 box [0 0 300x160] align-items=flex-start background-color=#14181cff flex-direction=column gap=8 height=100% padding=10 10 10 10 width=100%
   box #bar .bar .wide [10 10 108x20]
-  box #card .card [10 38 179x30]
-    text [16 44 167x18] color=#e0e6ecff font-size=14 text="Frames follow the display"
+  box #card .card [10 38 178.6875x30]
+    text [16 44 166.6875x18] color=#e0e6ecff font-size=14 text="Frames follow the display"
   box [10 76 98x30] flex-direction=row gap=4
     box [10 76 30x30] background-color=#c03030ff border-radius=15 height=30px width=30px
     box [44 76 30x30] background-color=#30c060ff height=30px opacity=0.6 width=30px

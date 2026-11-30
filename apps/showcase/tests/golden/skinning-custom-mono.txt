@@ -10,16 +10,16 @@ box.copies 220 75 1060x440 o1.00
               box.row 251 172 254x22 o1.00
                 button.primary 251 172 55x22 o1.00
                   text. 264 176 29x15 o1.00
-                button. 318 172 70x22 o1.00
-                  text. 331 176 44x15 o1.00
+                button. 318 172 69x22 o1.00
+                  text. 331 176 43x15 o1.00
               checkbox. 251 202 254x20 o1.00
                 check-box. 251 205 14x14 o1.00
                   svg.check-mark 253 207 10x10 o1.00
-                check-label. 271 204 51x15 o1.00
+                check-label. 271 204 50x15 o1.00
               toggle. 251 230 254x20 o1.00
                 toggle-track. 251 233 28x14 o1.00
                   toggle-knob. 269 237 8x8 o1.00
-                check-label. 285 232 87x15 o1.00
+                check-label. 285 232 86x15 o1.00
               radio-group.across 251 258 254x20 o1.00
                 radio. 251 258 42x20 o1.00
                   radio-circle. 251 261 14x14 o1.00
@@ -54,16 +54,16 @@ box.copies 220 75 1060x440 o1.00
               box.row 545 174 250x30 o1.00
                 button.primary try 545 174 61x30 o1.00
                   text. 561 182 29x15 o1.00
-                button. 618 174 76x30 o1.00
-                  text. 634 182 44x15 o1.00
+                button. 618 174 75x30 o1.00
+                  text. 634 182 43x15 o1.00
               checkbox. 545 212 250x20 o1.00
                 check-box. 545 213 18x18 o1.00
                   svg.check-mark 549 217 10x10 o1.00
-                check-label. 569 214 51x15 o1.00
+                check-label. 569 214 50x15 o1.00
               toggle. 545 240 250x20 o1.00
                 toggle-track. 545 240 40x20 o1.00
                   toggle-knob. 567 245 20x20 o1.00
-                check-label. 591 242 87x15 o1.00
+                check-label. 591 242 86x15 o1.00
               radio-group.across 545 268 250x20 o1.00
                 radio. 545 268 42x20 o1.00
                   radio-circle. 545 271 14x14 o1.00
