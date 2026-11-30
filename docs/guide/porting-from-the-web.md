@@ -250,7 +250,8 @@ A `button` in a `form` submits it, unless it has `type="button"` or an `on-click
 
 | HTML | in renderfi |
 |---|---|
-| `id`, `class`, `style` | the same |
+| `id`, `class`, `style` | the same. `style` takes `var()`, custom properties and the math functions; a declaration that cannot be read is left out with a warning |
+| `disabled=""`, `inert="inert"` ... | the boolean attributes of HTML are true when they are there, with any of the values React writes (empty or the name) |
 | `data-*` | kept as text on any node: `ui.get(node, "data-id")`, CSS `[data-state="open"]`, `content: attr(data-label)` |
 | `aria-*` | kept as written (CSS `[aria-expanded="true"]` works), and mapped: `aria-label` is `label`, `aria-labelledby` `labelled-by`, `aria-describedby` `described-by`, `aria-controls` `controls`, `aria-activedescendant` `active-descendant`, `aria-expanded` `expanded`, `aria-selected` `selected`, `aria-checked` `checked`, `aria-level` `level`, `aria-modal` `modal`. `aria-hidden="true"` leaves the node and what is inside it out of the accessibility tree; `aria-disabled="true"` makes it disabled for screen readers only; `aria-live="polite"` and `"assertive"` give the role `status` and `alert` |
 | `role` | the role of the same name; `presentation` is `none`, `img` `image`, `main`, `banner`, `article` and the other landmarks `region`. An unknown role gives a warning |
@@ -263,7 +264,7 @@ A `button` in a `form` submits it, unless it has `type="button"` or an `on-click
 | `name`, `value`, `checked`, `selected`, `type`, `for`, `href`, `target` | as on the web (see [Forms](#forms) and the link row above) |
 | `multiple` on `select` | not supported (a warning): a select holds one value; use checkboxes |
 | `loading`, `decoding`, `crossorigin`, `referrerpolicy`, `rel`, `download`, `autocomplete`, `inputmode`, `spellcheck`, `translate` | kept as text, no effect |
-| any other attribute | left out with a warning that names it (an error without the preset) |
+| any other attribute | left out with a warning that names it (an error without the preset). So is a value that cannot be read (`tabindex="x"`): a page always loads |
 
 ## What is different from a browser
 
