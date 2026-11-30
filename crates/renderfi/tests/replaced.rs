@@ -38,13 +38,9 @@ fn png() -> String {
         out.extend(c.to_be_bytes());
     };
     let (w, h) = (16u32, 9u32);
-    let mut raw = Vec::new();
-    for _ in 0..h {
-        raw.push(0);
-        for _ in 0..w {
-            raw.extend([0xC8, 0x32, 0x32, 0xFF]);
-        }
-    }
+    // (each row: filter 0, then the pixels)
+    let row: Vec<u8> = std::iter::once(0).chain([0xC8, 0x32, 0x32, 0xFF].repeat(w as usize)).collect();
+    let raw = row.repeat(h as usize);
     // (zlib without compression: one stored block)
     let mut z = vec![0x78, 0x01, 1];
     z.extend((raw.len() as u16).to_le_bytes());
