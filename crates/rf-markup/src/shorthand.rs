@@ -1748,7 +1748,7 @@ mod tests {
         assert_eq!(ex("outline", "none 2px red"), "outline-width: 2px; outline-style: none; outline-color: red");
         assert_eq!(ex("outline", "auto"), "outline-width: 3; outline-style: auto; outline-color: transparent");
         assert_eq!(ex("outline", "0"), "outline-width: 0; outline-style: none; outline-color: transparent");
-        assert_eq!(ex("border-top", "none"), "border-top-width: 3; border-top-style: none");
+        assert_eq!(ex("border-top", "none"), "border-top-width: 3; border-top-style: none; border-top-color: currentcolor");
         assert_eq!(ex("column-rule", "none"), "column-rule-width: medium; column-rule-style: none; column-rule-color: currentcolor");
         assert_eq!(ex("border-top-width", "1px"), "no");
     }
