@@ -59,7 +59,7 @@ pub fn mix_color(a: u32, b: u32, t: f32) -> u32 {
 }
 
 /// Split on `sep` where it is not inside parentheses.
-pub(crate) fn split_top(s: &str, sep: char) -> Vec<&str> {
+pub fn split_top(s: &str, sep: char) -> Vec<&str> {
     let (mut depth, mut start) = (0i32, 0);
     let mut parts = Vec::new();
     for (i, ch) in s.char_indices() {
@@ -256,12 +256,35 @@ pub enum Blend {
     SoftLight,
     Difference,
     Exclusion,
+    Hue,
+    Saturation,
+    Color,
+    Luminosity,
+    /// The two pictures added.
+    PlusLighter,
 }
 
 impl Blend {
-    pub const NAMES: [&'static str; 12] =
-        ["normal", "multiply", "screen", "overlay", "darken", "lighten", "color-dodge", "color-burn", "hard-light", "soft-light", "difference", "exclusion"];
-    const ALL: [Blend; 12] = [
+    pub const NAMES: [&'static str; 17] = [
+        "normal",
+        "multiply",
+        "screen",
+        "overlay",
+        "darken",
+        "lighten",
+        "color-dodge",
+        "color-burn",
+        "hard-light",
+        "soft-light",
+        "difference",
+        "exclusion",
+        "hue",
+        "saturation",
+        "color",
+        "luminosity",
+        "plus-lighter",
+    ];
+    const ALL: [Blend; 17] = [
         Blend::Normal,
         Blend::Multiply,
         Blend::Screen,
@@ -274,6 +297,11 @@ impl Blend {
         Blend::SoftLight,
         Blend::Difference,
         Blend::Exclusion,
+        Blend::Hue,
+        Blend::Saturation,
+        Blend::Color,
+        Blend::Luminosity,
+        Blend::PlusLighter,
     ];
 
     pub fn parse(s: &str) -> Option<Blend> {
@@ -300,18 +328,86 @@ pub enum MaskImage {
     /// `linear-gradient(angle, stops)`. Degrees: 0 points up, 90 to the right.
     /// `repeating`: `repeating-linear-gradient`, the stops start again
     /// after the last one.
-    Linear { angle: f32, stops: Vec<Stop>, repeating: bool },
-    /// `radial-gradient([circle|ellipse] [size] [at x y], stops)`: from the
-    /// centre to the edge that `size` names (default: the farthest corner).
+    Linear { angle: f32, stops: Vec<Stop>, repeating: bool, space: Interp },
+    /// `radial-gradient([circle|ellipse] [at x y], stops)`: from the centre
+    /// to the edge that `size` names (default: the farthest corner).
     /// `repeating`: `repeating-radial-gradient`.
-    Radial { circle: bool, size: RadialSize, x: Len, y: Len, stops: Vec<Stop>, repeating: bool },
+    Radial { circle: bool, size: RadialSize, x: Len, y: Len, stops: Vec<Stop>, repeating: bool, space: Interp },
     /// `conic-gradient([from angle] [at x y], stops)`: round the centre,
     /// clockwise from `from` degrees (0: up). Stop places are a percentage
     /// of the turn (`90deg` is `25%`). `repeating`:
     /// `repeating-conic-gradient`.
-    Conic { from: f32, x: Len, y: Len, stops: Vec<Stop>, repeating: bool },
+    Conic { from: f32, x: Len, y: Len, stops: Vec<Stop>, repeating: bool, space: Interp },
     /// `url(name)`: an image of the app (the same names as `image src`).
     Url(String),
+    /// `image-set(image 1x, image 2x, ...)`: the image for the screen's
+    /// scale, each with its resolution (device pixels per px). See
+    /// [`MaskImage::pick`].
+    Set(Vec<(MaskImage, f32)>),
+    /// `cross-fade(image p%, image p%, ...)`: the images mixed, each by its
+    /// part (the parts add up to 1).
+    CrossFade(Vec<(MaskImage, f32)>),
+}
+
+/// The color space a gradient mixes its colors in (`in oklch` and so on)
+/// and the way round the hue goes in a space with a hue.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Hash)]
+pub struct Interp {
+    /// An index into [`Interp::SPACES`]; 0 is sRGB.
+    pub space: u8,
+    /// 0 shorter, 1 longer, 2 increasing, 3 decreasing.
+    pub hue: u8,
+}
+
+impl Interp {
+    pub const SPACES: [&'static str; 15] = ["srgb", "srgb-linear", "display-p3", "a98-rgb", "prophoto-rgb", "rec2020", "lab", "oklab", "xyz", "xyz-d50", "xyz-d65", "hsl", "hwb", "lch", "oklch"];
+    const HUES: [&'static str; 4] = ["shorter", "longer", "increasing", "decreasing"];
+
+    /// `in <space> [<way> hue]` as words (after `in`).
+    fn parse(words: &[&str]) -> Option<Interp> {
+        let space = Interp::SPACES.iter().position(|s| words.first().is_some_and(|w| w.eq_ignore_ascii_case(s)))? as u8;
+        let hue = match words[1..] {
+            [] => 0,
+            [way, "hue"] if space >= 11 => Interp::HUES.iter().position(|h| h.eq_ignore_ascii_case(way))? as u8,
+            _ => return None,
+        };
+        Some(Interp { space, hue })
+    }
+
+    /// The color between straight alpha colors `a` (t = 0) and `b` (t = 1)
+    /// in this space, as CSS `color-mix()` mixes them.
+    pub fn mix(self, a: u32, b: u32, t: f32) -> u32 {
+        let way = if self.hue == 0 { String::new() } else { format!(" {} hue", Interp::HUES[self.hue as usize]) };
+        let hex = |c: u32| format!("#{:06x}{:02x}", c & 0xFF_FFFF, c >> 24);
+        let text = format!("color-mix(in {}{way}, {} {}%, {})", Interp::SPACES[self.space as usize], hex(a), (1.0 - t) * 100.0, hex(b));
+        parse_color(&text).unwrap_or_else(|| mix_color(a, b, t))
+    }
+}
+
+/// The words of `in <space> [<way> hue]` in the first argument of a
+/// gradient, taken out of it. `Err`: they are there but wrong.
+fn take_interp(first: &str) -> Result<(Interp, String), ()> {
+    let words: Vec<&str> = first.split_whitespace().collect();
+    let Some(at) = words.iter().position(|w| *w == "in") else { return Ok((Interp::default(), first.to_string())) };
+    // the method ends at `to`, `from`, `at` or the end
+    let end = (at + 1..words.len()).find(|&i| matches!(words[i], "to" | "from" | "at" | "circle" | "ellipse")).unwrap_or(words.len());
+    let interp = Interp::parse(&words[at + 1..end]).ok_or(())?;
+    let rest: Vec<&str> = words[..at].iter().chain(&words[end..]).copied().collect();
+    Ok((interp, rest.join(" ")))
+}
+
+/// A resolution of `image-set()`: `2x`, `2dppx`, `192dpi`, `75.6dpcm`.
+fn resolution(s: &str) -> Option<f32> {
+    let num = |t: &str| t.parse::<f32>().ok().filter(|v| v.is_finite() && *v > 0.0);
+    if let Some(v) = s.strip_suffix("dppx") {
+        num(v)
+    } else if let Some(v) = s.strip_suffix("dpcm") {
+        num(v).map(|v| v * 2.54 / 96.0)
+    } else if let Some(v) = s.strip_suffix("dpi") {
+        num(v).map(|v| v / 96.0)
+    } else {
+        s.strip_suffix('x').and_then(num)
+    }
 }
 
 fn parse_stops(args: &[&str]) -> Option<Vec<Stop>> {
@@ -347,11 +443,89 @@ impl MaskImage {
         if s.is_empty() || s.eq_ignore_ascii_case("none") {
             return Ok(None);
         }
-        let bad = || format!("{property}: '{s}' is not none, linear-gradient(...), radial-gradient(...), conic-gradient(...) or url(...)");
+        let bad = || format!("{property}: '{s}' is not none, linear-gradient(...), radial-gradient(...), conic-gradient(...), url(...), image-set(...) or cross-fade(...)");
         let (name, args) = s.strip_suffix(')').and_then(|t| t.split_once('(')).ok_or_else(bad)?;
         let wrong = || format!("{property}: wrong arguments in '{s}'");
+        // (the first argument without its `in <space>`)
+        let first_rest: String;
         let mut args = split_top(args, ',');
         let name = name.trim().to_ascii_lowercase();
+        // an image inside image-set() or cross-fade(): a string is a url
+        let inner = |t: &str| -> Result<MaskImage, String> {
+            let t = t.trim();
+            if let Some(q) = t.strip_prefix('"').and_then(|t| t.strip_suffix('"')).or_else(|| t.strip_prefix('\'').and_then(|t| t.strip_suffix('\''))) {
+                return if q.is_empty() { Err(wrong()) } else { Ok(MaskImage::Url(q.to_string())) };
+            }
+            match MaskImage::parse_as(property, t)? {
+                Some(MaskImage::Set(_)) | None => Err(wrong()),
+                Some(i) => Ok(i),
+            }
+        };
+        if name == "image-set" || name == "-webkit-image-set" {
+            let mut set = Vec::new();
+            for c in &args {
+                let parts: Vec<&str> = split_top(c, ' ').into_iter().filter(|p| !p.is_empty()).collect();
+                let (image, rest) = parts.split_first().ok_or_else(wrong)?;
+                let mut res = 1.0;
+                for r in rest {
+                    if r.to_ascii_lowercase().starts_with("type(") {
+                        continue;
+                    }
+                    res = resolution(&r.to_ascii_lowercase()).ok_or_else(wrong)?;
+                }
+                set.push((inner(image)?, res));
+            }
+            if set.is_empty() {
+                return Err(wrong());
+            }
+            return Ok(Some(MaskImage::Set(set)));
+        }
+        if name == "cross-fade" || name == "-webkit-cross-fade" {
+            // the old form: cross-fade(a, b, 0.3) is b at 30%
+            if let [a, b, p] = args[..]
+                && let Some(p) = p.trim().strip_suffix('%').map_or_else(|| p.trim().parse::<f32>().ok(), |v| v.trim().parse::<f32>().ok().map(|v| v / 100.0))
+            {
+                let p = p.clamp(0.0, 1.0);
+                return Ok(Some(MaskImage::CrossFade(vec![(inner(a)?, 1.0 - p), (inner(b)?, p)])));
+            }
+            let mut parts = Vec::new();
+            for c in &args {
+                let words: Vec<&str> = split_top(c, ' ').into_iter().filter(|p| !p.is_empty()).collect();
+                let (image, share) = match words[..] {
+                    [i] => (i, None),
+                    [i, p] if p.ends_with('%') => (i, Some(p)),
+                    [p, i] if p.ends_with('%') => (i, Some(p)),
+                    _ => return Err(wrong()),
+                };
+                let share = share.map(|p| p.trim_end_matches('%').parse::<f32>().ok().filter(|v| (0.0..=100.0).contains(v)).map(|v| v / 100.0).ok_or_else(wrong)).transpose()?;
+                parts.push((inner(image)?, share));
+            }
+            if parts.len() < 2 {
+                return Err(wrong());
+            }
+            // the parts without a percentage share what is left
+            let given: f32 = parts.iter().filter_map(|p| p.1).sum();
+            let missing = parts.iter().filter(|p| p.1.is_none()).count();
+            let rest = if missing > 0 { (1.0 - given).max(0.0) / missing as f32 } else { 0.0 };
+            let total = given + rest * missing as f32;
+            let scale = if total > 1.0 { 1.0 / total } else { 1.0 };
+            return Ok(Some(MaskImage::CrossFade(parts.into_iter().map(|(i, p)| (i, p.unwrap_or(rest) * scale)).collect())));
+        }
+        // `in <space>`: how the colors of a gradient mix
+        let mut space = Interp::default();
+        if name.ends_with("gradient")
+            && let Some(first) = args.first()
+            && first.split_whitespace().any(|w| w == "in")
+        {
+            let (interp, rest) = take_interp(first).map_err(|()| wrong())?;
+            space = interp;
+            first_rest = rest;
+            if first_rest.is_empty() {
+                args.remove(0);
+            } else {
+                args[0] = first_rest.as_str();
+            }
+        }
         let (name, repeating) = name.strip_prefix("repeating-").map_or((name.as_str(), false), |n| (n, true));
         Ok(Some(match name {
             "url" if repeating => return Err(bad()),
@@ -383,7 +557,7 @@ impl MaskImage {
                 if angle.is_some() {
                     args.remove(0);
                 }
-                MaskImage::Linear { angle: angle.unwrap_or(180.0), stops: parse_stops(&args).ok_or_else(wrong)?, repeating }
+                MaskImage::Linear { angle: angle.unwrap_or(180.0), stops: parse_stops(&args).ok_or_else(wrong)?, repeating, space }
             }
             "radial-gradient" => {
                 let (mut circle, mut size, mut x, mut y) = (false, RadialSize::FarthestCorner, Len::HALF, Len::HALF);
@@ -419,7 +593,7 @@ impl MaskImage {
                     }
                     args.remove(0);
                 }
-                MaskImage::Radial { circle, size, x, y, stops: parse_stops(&args).ok_or_else(wrong)?, repeating }
+                MaskImage::Radial { circle, size, x, y, stops: parse_stops(&args).ok_or_else(wrong)?, repeating, space }
             }
             "conic-gradient" => {
                 let (mut from, mut x, mut y) = (0.0, Len::HALF, Len::HALF);
@@ -441,7 +615,7 @@ impl MaskImage {
                 // stop places as angles become parts of the turn
                 let turned: Vec<String> = args.iter().map(|a| angle_stop(a)).collect();
                 let turned: Vec<&str> = turned.iter().map(String::as_str).collect();
-                MaskImage::Conic { from, x, y, stops: parse_stops(&turned).ok_or_else(wrong)?, repeating }
+                MaskImage::Conic { from, x, y, stops: parse_stops(&turned).ok_or_else(wrong)?, repeating, space }
             }
             _ => return Err(bad()),
         }))
@@ -450,6 +624,54 @@ impl MaskImage {
     /// The stops with a place each, from 0 to 1 along a gradient line that
     /// is `length` px long: missing places are spread evenly, and no stop
     /// is before the one in front of it.
+    /// The image of `image-set()` for a screen with `scale` device pixels
+    /// per px, and its resolution: the one with the smallest resolution
+    /// that is at least `scale`, else the largest. Another image is itself,
+    /// at 1.
+    pub fn pick(&self, scale: f32) -> (&MaskImage, f32) {
+        let MaskImage::Set(set) = self else { return (self, 1.0) };
+        let scale = if scale > 0.0 { scale } else { 1.0 };
+        let enough = set.iter().filter(|(_, r)| *r >= scale - 1e-3).min_by(|a, b| a.1.total_cmp(&b.1));
+        let best = enough.or_else(|| set.iter().max_by(|a, b| a.1.total_cmp(&b.1)));
+        best.map_or((self, 1.0), |(i, r)| (i, *r))
+    }
+
+    /// True for an image with no size of its own (a gradient, or a mix of
+    /// gradients): it fills what it is drawn in.
+    pub fn is_sizeless(&self) -> bool {
+        match self {
+            MaskImage::Url(_) => false,
+            MaskImage::Set(set) => set.iter().all(|(i, _)| i.is_sizeless()),
+            MaskImage::CrossFade(parts) => parts.iter().all(|(i, _)| i.is_sizeless()),
+            _ => true,
+        }
+    }
+
+    /// [`MaskImage::resolved_stops`], with more stops between them when the
+    /// gradient mixes in another color space than sRGB (the renderers mix
+    /// in sRGB), up to `rf_render`'s 20 stops.
+    pub fn stops_in(stops: &[Stop], length: f32, space: Interp) -> Vec<(f32, u32)> {
+        let plain = MaskImage::resolved_stops(stops, length);
+        if space == Interp::default() || plain.len() < 2 {
+            return plain;
+        }
+        const MOST: usize = 20;
+        let between = (MOST - plain.len()) / (plain.len() - 1);
+        let mut out = Vec::with_capacity(MOST);
+        for pair in plain.windows(2) {
+            let ((a, ca), (b, cb)) = (pair[0], pair[1]);
+            out.push((a, ca));
+            if b > a {
+                for k in 1..=between {
+                    let t = k as f32 / (between + 1) as f32;
+                    out.push((a + (b - a) * t, space.mix(ca, cb, t)));
+                }
+            }
+        }
+        out.push(*plain.last().expect("two stops or more"));
+        out
+    }
+
     pub fn resolved_stops(stops: &[Stop], length: f32) -> Vec<(f32, u32)> {
         let n = stops.len();
         let mut at: Vec<Option<f32>> = stops.iter().map(|s| s.at.map(|l| if length > 0.0 { l.resolve(length) / length } else { 0.0 })).collect();
@@ -498,7 +720,6 @@ fn angle_stop(stop: &str) -> String {
     }
 }
 
-/// A place on one axis: `left`, `top`, `center`, `right`, `bottom` or a length.
 /// The size of a radial gradient: where its last stop is.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum RadialSize {
@@ -551,6 +772,7 @@ fn place(words: &[&str]) -> Option<(Len, Len)> {
     }
 }
 
+/// A place on one axis: `left`, `top`, `center`, `right`, `bottom` or a length.
 fn position(s: &str) -> Option<Len> {
     match s {
         "left" | "top" => Some(Len::ZERO),
@@ -562,189 +784,7 @@ fn position(s: &str) -> Option<Len> {
 
 // ---- clip-path ----------------------------------------------------------------
 
-/// `clip-path`: only what is inside the shape is drawn and can be hit.
-/// Lengths are relative to the border box.
-#[derive(Clone, Debug, PartialEq)]
-pub enum ClipPath {
-    /// `inset(top right bottom left round radius)`.
-    Inset { top: Len, right: Len, bottom: Len, left: Len, radius: f32 },
-    /// `circle(radius at x y)`. No radius: `closest-side`.
-    Circle { radius: Option<Len>, x: Len, y: Len },
-    /// `ellipse(rx ry at x y)`. No radii: `closest-side`.
-    Ellipse { radii: Option<(Len, Len)>, x: Len, y: Len },
-    /// `polygon(x y, x y, ...)`.
-    Polygon(Vec<(Len, Len)>),
-}
-
-/// The words before and after `at` in a circle() or ellipse().
-fn shape_and_place(args: &str) -> Option<(Vec<&str>, Len, Len)> {
-    let words: Vec<&str> = args.split_whitespace().collect();
-    let at = words.iter().position(|w| *w == "at").unwrap_or(words.len());
-    let (x, y) = match &words[at.min(words.len())..] {
-        [] => (Len::HALF, Len::HALF),
-        ["at", "center"] => (Len::HALF, Len::HALF),
-        ["at", x, y] => (position(x)?, position(y)?),
-        _ => return None,
-    };
-    Some((words[..at].to_vec(), x, y))
-}
-
-impl ClipPath {
-    /// `none` (Ok(None)), `inset()`, `circle()`, `ellipse()` or `polygon()`.
-    pub fn parse(s: &str) -> Result<Option<ClipPath>, String> {
-        let s = s.trim();
-        if s.is_empty() || s.eq_ignore_ascii_case("none") {
-            return Ok(None);
-        }
-        let bad = || format!("clip-path: '{s}' is not none, inset(...), circle(...), ellipse(...) or polygon(...)");
-        let wrong = || format!("clip-path: wrong arguments in '{s}'");
-        let (name, args) = s.strip_suffix(')').and_then(|t| t.split_once('(')).ok_or_else(bad)?;
-        let args = args.trim();
-        Ok(Some(match name.trim() {
-            "inset" => {
-                let words: Vec<&str> = args.split_whitespace().collect();
-                let round = words.iter().position(|w| *w == "round").unwrap_or(words.len());
-                let sides: Vec<Len> = words[..round].iter().map(|w| Len::parse(w)).collect::<Option<_>>().ok_or_else(wrong)?;
-                // like margin: 1 to 4 values
-                let (top, right, bottom, left) = match sides[..] {
-                    [a] => (a, a, a, a),
-                    [a, b] => (a, b, a, b),
-                    [a, b, c] => (a, b, c, b),
-                    [a, b, c, d] => (a, b, c, d),
-                    _ => return Err(wrong()),
-                };
-                let radius = match &words[round.min(words.len())..] {
-                    [] => 0.0,
-                    ["round", r] => r.strip_suffix("px").unwrap_or(r).parse::<f32>().ok().filter(|v| v.is_finite() && *v >= 0.0).ok_or_else(wrong)?,
-                    _ => return Err(wrong()),
-                };
-                ClipPath::Inset { top, right, bottom, left, radius }
-            }
-            "circle" => {
-                let (shape, x, y) = shape_and_place(args).ok_or_else(wrong)?;
-                let radius = match shape[..] {
-                    [] | ["closest-side"] => None,
-                    [r] => Some(Len::parse(r).ok_or_else(wrong)?),
-                    _ => return Err(wrong()),
-                };
-                ClipPath::Circle { radius, x, y }
-            }
-            "ellipse" => {
-                let (shape, x, y) = shape_and_place(args).ok_or_else(wrong)?;
-                let radii = match shape[..] {
-                    [] => None,
-                    [rx, ry] => Some((Len::parse(rx).ok_or_else(wrong)?, Len::parse(ry).ok_or_else(wrong)?)),
-                    _ => return Err(wrong()),
-                };
-                ClipPath::Ellipse { radii, x, y }
-            }
-            "polygon" => {
-                let mut points = Vec::new();
-                for p in split_top(args, ',') {
-                    let xy: Vec<&str> = p.split_whitespace().collect();
-                    match xy[..] {
-                        [x, y] => points.push((Len::parse(x).ok_or_else(wrong)?, Len::parse(y).ok_or_else(wrong)?)),
-                        _ => return Err(wrong()),
-                    }
-                }
-                if points.len() < 3 {
-                    return Err(wrong());
-                }
-                ClipPath::Polygon(points)
-            }
-            _ => return Err(bad()),
-        }))
-    }
-
-    /// The shape between `self` and `to`: shapes of the same kind blend
-    /// (polygons with the same number of points). `None`: they do not match.
-    pub fn mix(&self, to: &ClipPath, t: f32) -> Option<ClipPath> {
-        use ClipPath::*;
-        Some(match (self, to) {
-            (Inset { top, right, bottom, left, radius }, Inset { top: t2, right: r2, bottom: b2, left: l2, radius: radius2 }) => {
-                Inset { top: top.mix(*t2, t), right: right.mix(*r2, t), bottom: bottom.mix(*b2, t), left: left.mix(*l2, t), radius: lerp(*radius, *radius2, t) }
-            }
-            (Circle { radius: Some(r), x, y }, Circle { radius: Some(r2), x: x2, y: y2 }) => Circle { radius: Some(r.mix(*r2, t)), x: x.mix(*x2, t), y: y.mix(*y2, t) },
-            (Circle { radius: None, x, y }, Circle { radius: None, x: x2, y: y2 }) => Circle { radius: None, x: x.mix(*x2, t), y: y.mix(*y2, t) },
-            (Ellipse { radii: Some((rx, ry)), x, y }, Ellipse { radii: Some((rx2, ry2)), x: x2, y: y2 }) => {
-                Ellipse { radii: Some((rx.mix(*rx2, t), ry.mix(*ry2, t))), x: x.mix(*x2, t), y: y.mix(*y2, t) }
-            }
-            (Ellipse { radii: None, x, y }, Ellipse { radii: None, x: x2, y: y2 }) => Ellipse { radii: None, x: x.mix(*x2, t), y: y.mix(*y2, t) },
-            (Polygon(a), Polygon(b)) if a.len() == b.len() => Polygon(a.iter().zip(b).map(|(p, q)| (p.0.mix(q.0, t), p.1.mix(q.1, t))).collect()),
-            _ => return None,
-        })
-    }
-
-    /// Is the point (x, y) inside the shape of a border box `width x height`
-    /// with its top left corner at 0,0?
-    pub fn contains(&self, width: f32, height: f32, x: f32, y: f32) -> bool {
-        match self.geometry(width, height) {
-            ClipShape::Round { rect: [x0, y0, x1, y1], radius } => {
-                if !(x >= x0 && y >= y0 && x < x1 && y < y1) {
-                    return false;
-                }
-                let r = radius.min((x1 - x0) / 2.0).min((y1 - y0) / 2.0);
-                // the centre of the nearest corner circle
-                // max then min, not clamp: rounding can put x0 + r one step above x1 - r
-                let (cx, cy) = (x.max(x0 + r).min(x1 - r), y.max(y0 + r).min(y1 - r));
-                (x - cx).hypot(y - cy) <= r || r <= 0.0
-            }
-            ClipShape::Ellipse { cx, cy, rx, ry } => rx > 0.0 && ry > 0.0 && ((x - cx) / rx).powi(2) + ((y - cy) / ry).powi(2) <= 1.0,
-            ClipShape::Polygon(points) => {
-                // non-zero winding
-                let mut winding = 0;
-                for (i, a) in points.iter().enumerate() {
-                    let b = points[(i + 1) % points.len()];
-                    let side = (b.0 - a.0) * (y - a.1) - (x - a.0) * (b.1 - a.1);
-                    if a.1 <= y && b.1 > y && side > 0.0 {
-                        winding += 1;
-                    } else if a.1 > y && b.1 <= y && side < 0.0 {
-                        winding -= 1;
-                    }
-                }
-                winding != 0
-            }
-        }
-    }
-
-    /// The shape in px for a border box `width x height` at 0,0.
-    pub fn geometry(&self, width: f32, height: f32) -> ClipShape {
-        // CSS: a percentage radius of a circle is of this length
-        let diagonal = (width * width + height * height).sqrt() / std::f32::consts::SQRT_2;
-        match self {
-            ClipPath::Inset { top, right, bottom, left, radius } => {
-                let (x0, y0) = (left.resolve(width), top.resolve(height));
-                let (x1, y1) = ((width - right.resolve(width)).max(x0), (height - bottom.resolve(height)).max(y0));
-                ClipShape::Round { rect: [x0, y0, x1, y1], radius: *radius }
-            }
-            ClipPath::Circle { radius, x, y } => {
-                let (cx, cy) = (x.resolve(width), y.resolve(height));
-                let closest = cx.abs().min((width - cx).abs()).min(cy.abs()).min((height - cy).abs());
-                let r = radius.map_or(closest, |r| r.resolve(diagonal)).max(0.0);
-                ClipShape::Round { rect: [cx - r, cy - r, cx + r, cy + r], radius: r }
-            }
-            ClipPath::Ellipse { radii, x, y } => {
-                let (cx, cy) = (x.resolve(width), y.resolve(height));
-                let (rx, ry) = match radii {
-                    Some((rx, ry)) => (rx.resolve(width), ry.resolve(height)),
-                    None => (cx.abs().min((width - cx).abs()), cy.abs().min((height - cy).abs())),
-                };
-                ClipShape::Ellipse { cx, cy, rx: rx.max(0.0), ry: ry.max(0.0) }
-            }
-            ClipPath::Polygon(points) => ClipShape::Polygon(points.iter().map(|(x, y)| (x.resolve(width), y.resolve(height))).collect()),
-        }
-    }
-}
-
-/// A `clip-path` in px (see [`ClipPath::geometry`]).
-#[derive(Clone, Debug, PartialEq)]
-pub enum ClipShape {
-    /// A rounded rectangle x0 y0 x1 y1: `inset()` and `circle()`. A renderer
-    /// clips to it without a mask.
-    Round { rect: [f32; 4], radius: f32 },
-    Ellipse { cx: f32, cy: f32, rx: f32, ry: f32 },
-    Polygon(Vec<(f32, f32)>),
-}
+pub use crate::clip_path::{BasicShape, ClipBoxes, ClipPart, ClipPath, ClipShape, RefBox, ShapeRadius};
 
 // ---- the effects of one node ---------------------------------------------------
 
@@ -754,9 +794,11 @@ pub struct NodeEffects {
     pub filter: FilterList,
     pub backdrop: FilterList,
     pub blend: Blend,
-    pub mask: Option<MaskImage>,
-    /// `mask-size`, `mask-position` and `mask-repeat` of the mask image.
-    pub mask_place: MaskPlace,
+    /// The mask layers (`mask-image` and the other `mask-` properties).
+    /// The first layer is on top. Empty: no mask.
+    pub masks: Vec<MaskLayer>,
+    /// `mask-border`: a border image that masks the node.
+    pub mask_border: Option<Box<crate::border_image::BorderImage>>,
     pub clip_path: Option<ClipPath>,
     /// `will-change: transform`, `opacity` or `filter`: keep the node's
     /// picture as a layer, so these can change without drawing it again.
@@ -766,34 +808,137 @@ pub struct NodeEffects {
     pub isolate: bool,
 }
 
-/// Where the mask image is: `mask-size` (`auto`: a gradient fills the
-/// box, a picture has its own size), `mask-position` (from the top left
-/// corner; a percentage lines up that point of the image with that point
-/// of the box) and `mask-repeat` (both ways by default).
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct MaskPlace {
-    pub size: crate::deco::BgSize,
-    pub x: Len,
-    pub y: Len,
-    pub repeat_x: crate::deco::Repeat,
-    pub repeat_y: crate::deco::Repeat,
+/// `mask-composite`: how a mask layer is put together with the layers
+/// below it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Hash)]
+pub enum Composite {
+    /// The layer over the ones below (source-over).
+    #[default]
+    Add,
+    /// The layer where the ones below are not (source-out).
+    Subtract,
+    /// The layer only where the ones below are (source-in).
+    Intersect,
+    /// Where one of the two is, but not both (xor).
+    Exclude,
 }
 
-impl Default for MaskPlace {
-    fn default() -> Self {
-        MaskPlace { size: crate::deco::BgSize::Auto, x: Len::ZERO, y: Len::ZERO, repeat_x: crate::deco::Repeat::Repeat, repeat_y: crate::deco::Repeat::Repeat }
+impl Composite {
+    /// `add`, `subtract`, `intersect`, `exclude`, or the words of
+    /// `-webkit-mask-composite`: `source-over`, `source-out`, `source-in`, `xor`.
+    pub fn parse(s: &str) -> Option<Composite> {
+        Some(match s.trim().to_ascii_lowercase().as_str() {
+            "add" | "source-over" => Composite::Add,
+            "subtract" | "source-out" => Composite::Subtract,
+            "intersect" | "source-in" => Composite::Intersect,
+            "exclude" | "xor" => Composite::Exclude,
+            _ => return None,
+        })
     }
 }
 
-impl MaskPlace {
-    /// Between two places: sizes of the same kind and the positions blend.
-    pub fn mix(&self, to: &MaskPlace, t: f32) -> MaskPlace {
-        use crate::deco::BgSize;
-        let size = match (self.size, to.size) {
-            (BgSize::Size(Some(a), Some(b)), BgSize::Size(Some(c), Some(d))) => BgSize::Size(Some(a.mix(c, t)), Some(b.mix(d, t))),
-            (a, b) => if t < 0.5 { a } else { b },
+/// `mask-mode`: what of the mask image counts.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Hash)]
+pub enum MaskMode {
+    /// `match-source`: the alpha, for a picture and a gradient.
+    #[default]
+    MatchSource,
+    Alpha,
+    /// The luminance of the colours, times their alpha.
+    Luminance,
+}
+
+impl MaskMode {
+    pub fn parse(s: &str) -> Option<MaskMode> {
+        Some(match s.trim().to_ascii_lowercase().as_str() {
+            "match-source" => MaskMode::MatchSource,
+            "alpha" => MaskMode::Alpha,
+            "luminance" => MaskMode::Luminance,
+            _ => return None,
+        })
+    }
+}
+
+/// One mask layer: the image with its size, place, repeat, `mask-origin`
+/// and `mask-clip` (as a background layer has them), and how it is put
+/// together with the layers below.
+#[derive(Clone, Debug, PartialEq)]
+pub struct MaskLayer {
+    /// `clip` is `mask-clip`, `origin` is `mask-origin` (both the border
+    /// box by default).
+    pub layer: crate::deco::BgLayer,
+    /// `mask-clip: no-clip`: the layer is not cut to a box.
+    pub no_clip: bool,
+    pub composite: Composite,
+    pub mode: MaskMode,
+}
+
+/// The box of a `mask-clip` or `mask-origin` word. `fill-box` is the
+/// content box, `stroke-box` and `view-box` are the border box (as for a
+/// box that is not SVG). `None`: not such a word.
+pub fn mask_box(s: &str) -> Option<crate::deco::BgBox> {
+    use crate::deco::BgBox;
+    Some(match s.trim().to_ascii_lowercase().as_str() {
+        // (`border`, `padding` and `content`: the old words of `-webkit-mask-clip`)
+        "border-box" | "stroke-box" | "view-box" | "border" => BgBox::Border,
+        "padding-box" | "padding" => BgBox::Padding,
+        "content-box" | "fill-box" | "content" => BgBox::Content,
+        _ => return None,
+    })
+}
+
+/// The mask layers from the `mask-` properties, each a comma list (an
+/// empty text: the default). The images say how many layers there are; a
+/// shorter list starts again from its first value, as in CSS.
+#[allow(clippy::too_many_arguments)]
+pub fn parse_masks(image: &str, size: &str, position: &str, repeat: &str, clip: &str, origin: &str, composite: &str, mode: &str) -> Result<Vec<MaskLayer>, String> {
+    let layers = crate::deco::parse_layers_as("mask", image, size, position, repeat)?;
+    if layers.is_empty() {
+        return Ok(Vec::new());
+    }
+    let list = |s: &str| -> Vec<String> { if s.trim().is_empty() { Vec::new() } else { split_top(s.trim(), ',').into_iter().map(str::to_string).collect() } };
+    let (clips, origins, composites, modes) = (list(clip), list(origin), list(composite), list(mode));
+    let pick = |l: &[String], i: usize| -> Option<String> { (!l.is_empty()).then(|| l[i % l.len()].clone()) };
+    let mut out = Vec::with_capacity(layers.len());
+    for (i, mut layer) in layers.into_iter().enumerate() {
+        layer.origin = crate::deco::BgBox::Border;
+        let mut no_clip = false;
+        if let Some(c) = pick(&clips, i) {
+            if c.trim().eq_ignore_ascii_case("no-clip") {
+                no_clip = true;
+            } else {
+                layer.clip = mask_box(&c).ok_or_else(|| format!("mask-clip: '{c}' is not border-box, padding-box, content-box, fill-box, stroke-box, view-box or no-clip"))?;
+            }
+        }
+        if let Some(o) = pick(&origins, i) {
+            layer.origin = mask_box(&o).ok_or_else(|| format!("mask-origin: '{o}' is not border-box, padding-box, content-box, fill-box, stroke-box or view-box"))?;
+        }
+        let composite = match pick(&composites, i) {
+            Some(c) => Composite::parse(&c).ok_or_else(|| format!("mask-composite: '{c}' is not add, subtract, intersect or exclude"))?,
+            None => Composite::Add,
         };
-        MaskPlace { size, x: self.x.mix(to.x, t), y: self.y.mix(to.y, t), ..if t < 0.5 { *self } else { *to } }
+        let mode = match pick(&modes, i) {
+            Some(m) => MaskMode::parse(&m).ok_or_else(|| format!("mask-mode: '{m}' is not alpha, luminance or match-source"))?,
+            None => MaskMode::MatchSource,
+        };
+        out.push(MaskLayer { layer, no_clip, composite, mode });
+    }
+    Ok(out)
+}
+
+/// Between two `mask-size` or `background-size` values: sizes of the same
+/// kind blend, others switch at the middle.
+pub fn mix_size(a: crate::deco::BgSize, b: crate::deco::BgSize, t: f32) -> crate::deco::BgSize {
+    use crate::deco::BgSize;
+    match (a, b) {
+        (BgSize::Size(Some(a), Some(b)), BgSize::Size(Some(c), Some(d))) => BgSize::Size(Some(a.mix(c, t)), Some(b.mix(d, t))),
+        (a, b) => {
+            if t < 0.5 {
+                a
+            } else {
+                b
+            }
+        }
     }
 }
 

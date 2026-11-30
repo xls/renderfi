@@ -133,8 +133,19 @@ pub const FLAG_DEVICE: u16 = 0x200;
 /// `KIND_LAYER`: the shape has a radius per corner. The parameters hold
 /// the radii across (`rest`) and down (`round_space`).
 pub const FLAG_RADII: u16 = 0x400;
+/// `KIND_LAYER` with `FLAG_BACKDROP`: the low four bits are a Porter-Duff
+/// operator, not a blend mode (see [`blend_flags`]).
+pub const FLAG_OPERATOR: u16 = 0x800;
 /// `KIND_BLUR`: blur down (else across).
 pub const FLAG_DOWN: u16 = 1;
+
+/// The flags of a blend mode: the modes up to `luminosity` are their
+/// number (0 to 15), the operators are `FLAG_OPERATOR` and 0 for
+/// `plus-lighter`, 1 `source-in`, 2 `source-out`, 3 `xor`.
+pub fn blend_flags(mode: BlendMode) -> u16 {
+    let n = mode as u16;
+    if mode.is_operator() { FLAG_OPERATOR | (n - BlendMode::PlusLighter as u16) } else { n }
+}
 
 /// What a `Step::Draw` does with the target before it draws.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -942,7 +953,7 @@ impl Builder {
             };
             let on_behind = [1.0, 1.0, -(region[0] as f32), -(region[1] as f32)];
             let Some(param) = self.params(on_color, pic.texels(), on_behind, behind.texels(), pending.as_ref()) else { return false };
-            let flags = matrix_flag | FLAG_BACKDROP | layer.blend as u16;
+            let flags = matrix_flag | FLAG_BACKDROP | blend_flags(layer.blend);
             let instance = Instance { rect, color0: tint, kind: KIND_LAYER | local, uv: [param, flags], ..Instance::default() };
             self.push_effect(instance, page(pic.slot), page(behind.slot), Effect::Replace);
             self.fx.pass.holds.push(behind.slot);

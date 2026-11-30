@@ -59,15 +59,25 @@ when hello, slim or the game HUD grows over its limit.
 
 | build | what is in | binary | resident |
 |---|---|---|---|
-| hello | core only: `font-sans`, PNG and JPEG (it shares its package with slim); rf-app without tools, GPU renderer only | 4.66 MB | 7 MB |
-| game HUD | core only: `font-sans`, `animations`, PNG; rf-app without tools, GPU renderer only; its own native widget | 4.69 MB | 8 MB |
-| slim | core with `font-sans`, PNG and JPEG; rf-widgets `basic`; rf-app without tools, GPU renderer only | 5.07 MB | 12 MB |
+| hello | core only: `font-sans`, PNG and JPEG (it shares its package with slim); rf-app without tools, GPU renderer only | 4.86 MB | 7 MB |
+| game HUD | core only: `font-sans`, `animations`, PNG; rf-app without tools, GPU renderer only; its own native widget | 4.89 MB | 8 MB |
+| slim | core with `font-sans`, PNG and JPEG; rf-widgets `basic`; rf-app without tools, GPU renderer only | 5.27 MB | 12 MB |
 | full | the modeler: every default feature (no CPU renderer), every widget, the tools (`dist`) | 15.55 MB | 26 MB |
 
 The C library: `librenderfi_c.so` is 20.2 MB with the default features
 (`dist`; every feature but the CPU renderer, which adds about 1 MB) and
 10.2 MB with `--no-default-features --features font-sans,animations`
 (`slim`).
+
+On 2026-11-30 the standard CSS of painting (several mask layers,
+`clip-path` with `path()`, `shape()` and boxes, `border-image`,
+`mask-border`, `background-attachment`, `background-blend-mode`,
+`image-set()`, `cross-fade()` and gradient color spaces), `::first-line`,
+`::first-letter`, `text-decoration-skip-ink`, scroll-driven animations and
+`animation-composition` made the small builds about 0.15 MB larger
+(hello 4.86 MB, after the CPU renderer became opt-in). They are part of CSS, so they stay in the core; a page
+that does not use them pays no time for them. Motion paths are the Cargo
+feature `motion-path`.
 
 The small builds grew by about 0.4 MB on 2026-11-29 (hello from 4.09 MB).
 Most of it is signals (about 0.18 MB: the state by name and expressions in
@@ -152,6 +162,7 @@ renderer (fatmap), the developer tools or the screen reader bridge.
 | `inspect` | source positions of nodes and rules for the inspector and the layout editor |
 | `accessibility` | the accessibility tree for screen readers (`accessibility_tree`) |
 | `animations` | CSS `transition` and `animation`, and view transitions; without them style changes jump, and `start_view_transition` makes its change with no motion |
+| `motion-path` | CSS motion paths: `offset-path`, `offset-distance`, `offset-rotate`, `offset-anchor` and `offset-position` ([Motion path](css.md#motion-path)); without it they give a warning and nothing moves along a path. The C library always has it |
 | `images` | all image decoders below |
 | `intl` | locale formatting like JavaScript's `Intl` (rf-intl): `formatNumber`, `formatDate`, `relativeTime`, `plural`, `formatList` in expressions and the plural rules of language tables, in English. Without it the functions write plain numbers and dates ([locale-formatting.md](locale-formatting.md)) |
 | `intl-locales` | `intl` with the tables of 34 locales (about 360 KB of text) |

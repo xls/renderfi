@@ -11,6 +11,8 @@
     <text class="both">underline and overline</text>
     <text class="offset">text-underline-offset: 6px, thickness 10%</text>
     <text class="under-pos">text-underline-position: under (fig, quay)</text>
+    <text class="ink">skip-ink: auto, gaps at the descenders (gjpqy)</text>
+    <text class="no-ink">skip-ink: none, through the descenders (gjpqy)</text>
     <text class="moves">hover: the offset and thickness move</text>
   </box>
 </box>

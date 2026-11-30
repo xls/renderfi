@@ -183,13 +183,27 @@ fn drop_shadow_is_drawn_under_the_picture_and_outside_the_bounds() {
 #[test]
 fn blend_modes_follow_the_w3c_formulas() {
     use BlendMode::*;
-    let modes = [Normal, Multiply, Screen, Overlay, Darken, Lighten, ColorDodge, ColorBurn, HardLight, SoftLight, Difference, Exclusion];
+    let modes = [Normal, Multiply, Screen, Overlay, Darken, Lighten, ColorDodge, ColorBurn, HardLight, SoftLight, Difference, Exclusion, Hue, Saturation, Color, Luminosity, PlusLighter, SourceIn, SourceOut, Xor];
     // the formula on single channels
     let b = effect_cpu::blend_channel;
     assert_eq!((b(Multiply, 0.5, 0.5), b(Screen, 0.5, 0.5), b(Darken, 0.2, 0.7), b(Lighten, 0.2, 0.7)), (0.25, 0.75, 0.2, 0.7));
     assert_eq!((b(Difference, 0.2, 0.7), b(Exclusion, 0.5, 0.5), b(Overlay, 0.25, 0.5), b(HardLight, 0.5, 0.25)), (0.5, 0.5, 0.25, 0.25));
     assert_eq!((b(ColorDodge, 0.0, 1.0), b(ColorDodge, 0.25, 0.5), b(ColorBurn, 1.0, 0.0), b(ColorBurn, 0.75, 0.5)), (0.0, 0.5, 1.0, 0.5));
     assert!((b(SoftLight, 0.25, 0.75) - (0.25 + 0.5 * (0.5 - 0.25))).abs() < 1e-6 && (b(SoftLight, 0.5, 0.25) - 0.375).abs() < 1e-6);
+    // the modes on whole colours: red at the luminosity of mid gray is cut
+    // back along the line to its gray; gray takes no hue
+    let near = |a: [f32; 3], b: [f32; 3]| a.iter().zip(b).all(|(x, y)| (x - y).abs() < 1e-3);
+    let c = effect_cpu::blend_color;
+    assert!(near(c(Luminosity, [1.0, 0.0, 0.0], [0.5, 0.5, 0.5]), [1.0, 0.2857, 0.2857]));
+    assert!(near(c(Color, [0.5, 0.5, 0.5], [1.0, 0.0, 0.0]), [1.0, 0.2857, 0.2857]));
+    assert!(near(c(Hue, [0.5, 0.5, 0.5], [1.0, 0.0, 0.0]), [0.5, 0.5, 0.5]));
+    assert!(near(c(Saturation, [0.2, 0.4, 0.6], [0.5, 0.5, 0.5]), [0.362, 0.362, 0.362]));
+    // the operators: half transparent black below
+    let d = 0x8000_0000;
+    assert_eq!(effect_cpu::blend(SourceIn, 0xFF00_00FF, d), 0x8000_0080);
+    assert_eq!(effect_cpu::blend(SourceOut, 0xFF00_00FF, d), 0x7F00_007F);
+    assert_eq!(effect_cpu::blend(Xor, 0xFF00_00FF, d), 0x7F00_007F);
+    assert_eq!(effect_cpu::blend(PlusLighter, 0x8000_0080, d), 0xFF00_0080);
     // the renderer against the formula: an opaque and a half transparent
     // source over an opaque and a half transparent backdrop
     for mode in modes {

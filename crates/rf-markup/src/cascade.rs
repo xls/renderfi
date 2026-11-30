@@ -81,6 +81,9 @@ pub(crate) struct Index {
     has_layers: bool,
     /// The `::before` rules, then the `::after` rules (entry numbers).
     generated: [Vec<u32>; 2],
+    /// The `::first-line` rules, then the `::first-letter` rules (entry
+    /// numbers). They are in no bucket: no node is made for them.
+    text_pseudo: [Vec<u32>; 2],
     /// The custom properties `@property` gives a syntax other than `*`.
     typed: FxMap<String, crate::Syntax>,
     /// Every custom property an `@property` registers: (it inherits, its
@@ -257,6 +260,27 @@ impl Index {
         if has_var(value) { substitute(value, &mut |n| vars.get(n).cloned(), 0) } else { Some(value.clone()) }
     }
 
+    pub(crate) fn has_text_pseudo(&self) -> bool {
+        self.text_pseudo.iter().any(|g| !g.is_empty())
+    }
+
+    /// The `which` rules (`::first-line` or `::first-letter`) that fit
+    /// `host`, sorted in cascade order.
+    pub(crate) fn text_pseudo_matched<E: Element>(&self, host: E, which: crate::Generated, viewport: (f32, f32), matched: &mut Vec<(u64, u32)>) {
+        matched.clear();
+        let list = &self.text_pseudo[(which == crate::Generated::FirstLetter) as usize];
+        for &e in list {
+            let entry = &self.entries[e as usize];
+            let rule = &self.rules[entry.rule as usize];
+            let fits = |scope| crate::selector::matches_host(&entry.selector, host, scope);
+            if rule.media.as_ref().is_none_or(|m| m.matches(viewport)) && rule.container.is_none_or(|c| self.container_fits(c, host)) && (fits(Some(rule.scope)) || (rule.scope == 0 && host.outer_rules() && fits(None))) {
+                matched.push((entry.key, entry.rule));
+            }
+        }
+        matched.sort_unstable();
+        matched.dedup();
+    }
+
     /// The names inside `attr()` in the `content` of the generated rules.
     pub(crate) fn generated_attrs(&self) -> Vec<String> {
         let mut out = Vec::new();
@@ -370,6 +394,14 @@ impl Index {
                 let volatile = container.is_some() || volatile(sel);
                 if !volatile {
                     ix.inputs.note(sel);
+                }
+                if let Some(g) = last.generated.filter(|g| g.is_text_part()) {
+                    // (no node has the tag: the engine asks for these per element)
+                    ix.text_pseudo[(g == crate::Generated::FirstLetter) as usize].push(e);
+                    ix.entries.push(Entry { selector: sel.clone(), rule: r, key: (layer_rank << LAYER_SHIFT) | (layer(sel) << 56) | pack(sel.specificity, r), ancestors: ancestor_hashes(sel) });
+                    ix.note_selector(sel);
+                    ix.sets.add(sel);
+                    continue;
                 }
                 let b = if volatile { &mut ix.volatile } else { &mut ix.stable };
                 let bucket = if let Some(g) = last.generated {
