@@ -451,6 +451,9 @@ prop-row.read-only > prop-cells { opacity: 0.55 }
 slider.mixed slider-fill, slider.mixed slider-thumb { opacity: 0.35 }
 color-picker.mixed color-swatch { opacity: 0.25 }
 checkbox.mixed check-box, checkbox:indeterminate check-box { background-color: var(--muted, #9aa0aa); border-color: var(--muted, #9aa0aa) }
+/* (with a dash, as browsers draw a mixed checkbox) */
+checkbox.mixed::part(mark), checkbox:indeterminate::part(mark) { opacity: 1;
+  icon: '<svg viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M3.5 7 L10.5 7"/></svg>' }
 /* data-grid: the editor over the cell being edited */
 .grid-editor { border-radius: 0; border-width: 2; border-color: var(--accent, #4a8cff); background-color: var(--field, #1b1d21); color: var(--fg, #d8dbe0) }
 input.grid-editor { padding: 0 6; justify-content: center; overflow: hidden; cursor: text }
