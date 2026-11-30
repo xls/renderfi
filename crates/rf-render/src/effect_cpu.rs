@@ -11,19 +11,39 @@
 //! apply the matrix, cut to 0..1, multiply by the new alpha.
 //!
 //! **Blur** ([`blur`]) with standard deviation `sigma` in pixels:
-//! 1. `k` = [`blur_levels`]: the smallest `k` with `sigma / 2^k <= 4`.
-//! 2. Halve the picture `k` times ([`halve`]): each new pixel is the mean
-//!    of a 2 x 2 block.
-//! 3. A Gaussian with `sigma' = sigma / 2^k` across, then down
-//!    ([`gaussian`]): taps at whole pixels from `-r` to `r`,
+//! 1. `k` = [`blur_levels`]: the smallest `k` with `sigma / 2^k <= 4`. With
+//!    `k = 0` the picture gets step 3 alone, at its own size.
+//! 2. Halve the picture `k` times ([`halve`]). Each new texel is the
+//!    weighted sum of 4 x 4 texels around its 2 x 2 block, with the weights
+//!    1 3 3 1 (divided by 8) across and down. A halved picture keeps
+//!    [`BLUR_MARGIN`] texels more on each side, so it holds all its texels
+//!    that the blocks at its edge reach. With [`Edge::Clamp`] the margin
+//!    repeats the texels at the edge, so the last column of pixels does not
+//!    count as an endless band (a bright line at the edge of a glass would
+//!    shine into it).
+//! 3. A Gaussian with `sigma'` = [`small_sigma`] across, then down
+//!    ([`gaussian`]): taps at whole texels from `-r` to `r`,
 //!    `r = ceil(3 sigma')`, weights `exp(-i^2 / (2 sigma'^2))` divided by
-//!    their sum.
-//! 4. Read the small picture back at the full size with bilinear filtering
-//!    ([`enlarge`]).
+//!    their sum. The halving and step 4 blur too: `sigma'` is smaller by
+//!    that, so the three together have the variance `sigma^2`.
+//! 4. Read the small picture back at the full size with a cubic B-spline
+//!    over 4 x 4 texels ([`enlarge`]).
+//!
+//! The weights 1 3 3 1 and the B-spline are smooth: a picture that moves
+//! under the blur by part of a pixel, or a blur that moves by a pixel over
+//! the picture, gives the same blurred picture moved, with no flicker and
+//! no edges between the texels.
 //!
 //! A pixel outside the picture counts as transparent ([`Edge::Transparent`],
 //! CSS `filter`) or as the nearest pixel inside ([`Edge::Clamp`],
-//! `backdrop-filter`).
+//! `backdrop-filter`). In a halved picture, "inside" means the texels it
+//! keeps, with its margin.
+//!
+//! The GPU reads a texture with bilinear filtering where the weights of two
+//! neighbour texels allow it: a pair of taps of the Gaussian is one read,
+//! the halving is four reads and step 4 is four reads. That gives the same
+//! sums as here, up to the precision of the filtering (8 bits for the
+//! place between the two texels).
 //!
 //! **Drop shadow** ([`drop_shadow`]): the alpha of the picture times the
 //! shadow colour, blurred, moved by whole pixels, with the picture over it.
@@ -108,15 +128,34 @@ pub fn blur_levels(sigma: f32) -> u32 {
 pub const MIN_BLUR: f32 = 0.05;
 
 /// How many pixels past the picture a blur with `sigma` can change: the
-/// taps of the Gaussian in full size pixels, and one small pixel for the
-/// bilinear read.
+/// taps of the Gaussian, and with halving the texels the halving and the
+/// B-spline reach (3.5 texels), in full size pixels.
 pub fn blur_reach(sigma: f32) -> u32 {
     let sigma = limit(sigma);
     if sigma < MIN_BLUR {
         return 0;
     }
     let k = blur_levels(sigma);
-    ((3.0 * sigma / (1u32 << k) as f32).ceil() as u32 + 1) << k
+    let r = (3.0 * small_sigma(sigma, k)).ceil() as u32;
+    if k == 0 { r + 1 } else { (2 * r + 7) << (k - 1) }
+}
+
+/// Texels a halved picture keeps past its own on each side (see the module
+/// text). Two hold every texel the 1 3 3 1 weights of its edge blocks
+/// reach.
+pub const BLUR_MARGIN: u32 = 2;
+
+/// The standard deviation (texels of the small picture) of the Gaussian of
+/// a blur with `sigma` (pixels) after `levels` halvings. The halvings add
+/// the variance `(4^k - 1) / 4` and the B-spline `4^k / 3` (pixels
+/// squared): the Gaussian adds the rest.
+pub fn small_sigma(sigma: f32, levels: u32) -> f32 {
+    let sigma = limit(sigma);
+    if levels == 0 {
+        return sigma;
+    }
+    let n2 = (1u64 << (2 * levels)) as f32;
+    ((sigma * sigma - (n2 - 1.0) / 4.0 - n2 / 3.0) / n2).max(0.0).sqrt()
 }
 
 /// How many device pixels past its input a filter can draw. `scale` is
@@ -237,20 +276,95 @@ pub fn shadow_offset(dx: f32, dy: f32, scale: f32) -> [i32; 2] {
     [(dx * scale).round() as i32, (dy * scale).round() as i32]
 }
 
-/// Half the size (rounded up): each pixel is the mean of a 2 x 2 block.
-pub fn halve(p: &Pixels, edge: Edge) -> Pixels {
-    let mut out = Pixels::new(p.width.div_ceil(2), p.height.div_ceil(2));
-    for y in 0..out.height as i32 {
-        for x in 0..out.width as i32 {
-            let mut sum = [0.0; 4];
-            for (dx, dy) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
-                let v = p.at(2 * x + dx, 2 * y + dy, edge);
-                sum = std::array::from_fn(|i| sum[i] + v[i]);
-            }
-            out.data[(y * out.width as i32 + x) as usize] = pack(sum.map(|v| v * 0.25));
+/// The weights of the halving: the texels `2x - 1` to `2x + 2` across (and
+/// down) for the new texel `x`.
+const HALVE: [(i64, f32); 4] = [(-1, 0.125), (0, 0.375), (1, 0.375), (2, 0.125)];
+
+/// The texel a tap at `i` reads in a row (or column) of `n` texels: `None`
+/// is a transparent one.
+fn tap(i: i64, n: usize, edge: Edge) -> Option<usize> {
+    if (0..n as i64).contains(&i) {
+        Some(i as usize)
+    } else if edge == Edge::Clamp && n > 0 {
+        Some(i.clamp(0, n as i64 - 1) as usize)
+    } else {
+        None
+    }
+}
+
+/// A filter along one direction: `k` taps (texel, weight) for each texel of
+/// the result. `at(o, j)` is the place and weight of tap `j` of texel `o`.
+/// A transparent tap reads texel 0 with the weight 0.
+fn taps(len: usize, from: usize, k: usize, edge: Edge, at: impl Fn(usize, usize) -> (i64, f32)) -> Vec<(usize, f32)> {
+    let mut out = Vec::with_capacity(len * k);
+    for o in 0..len {
+        for j in 0..k {
+            let (i, w) = at(o, j);
+            out.push(tap(i, from, edge).map_or((0, 0.0), |t| (t, w)));
         }
     }
     out
+}
+
+/// The filter `taps` (`k` for each new texel) across every row of `src`
+/// (`width` texels wide). The sums are made tap after tap, in order.
+fn across(src: &[Px], width: usize, taps: &[(usize, f32)], k: usize) -> Vec<Px> {
+    let len = taps.len() / k;
+    let mut out = Vec::with_capacity(len * src.len() / width.max(1));
+    for row in src.chunks_exact(width) {
+        for t in taps.chunks_exact(k) {
+            let mut sum = [0.0; 4];
+            for &(i, w) in t {
+                let v = row[i];
+                sum = std::array::from_fn(|c| sum[c] + v[c] * w);
+            }
+            out.push(sum);
+        }
+    }
+    out
+}
+
+/// The filter `taps` (`k` for each new row) down every column of `src`.
+fn down(src: &[Px], width: usize, taps: &[(usize, f32)], k: usize) -> Vec<Px> {
+    let mut out = vec![[0.0; 4]; taps.len() / k * width];
+    for (dst, t) in out.chunks_exact_mut(width.max(1)).zip(taps.chunks_exact(k)) {
+        for &(i, w) in t {
+            for (d, v) in dst.iter_mut().zip(&src[i * width..(i + 1) * width]) {
+                *d = std::array::from_fn(|c| d[c] + v[c] * w);
+            }
+        }
+    }
+    out
+}
+
+fn floats(p: &Pixels) -> Vec<Px> {
+    p.data.iter().map(|&v| unpack(v)).collect()
+}
+
+fn packed(width: u32, height: u32, data: &[Px]) -> Pixels {
+    Pixels { width, height, data: data.iter().map(|&v| pack(v)).collect() }
+}
+
+/// Half the size (rounded up), with [`BLUR_MARGIN`] texels more on each
+/// side. `p` has `margin` texels past its own picture on each side. Each
+/// new texel `x` is the sum of the texels `2x - 1` to `2x + 2` of `p`,
+/// across and then down, with the weights 1 3 3 1 (divided by 8). With
+/// [`Edge::Clamp`] a texel of the margin is the nearest texel of the
+/// picture: one column of pixels at the edge does not fill the margin.
+pub fn halve(p: &Pixels, margin: u32, edge: Edge) -> Pixels {
+    let (w, h) = ((p.width - 2 * margin).div_ceil(2), (p.height - 2 * margin).div_ceil(2));
+    let (out_w, out_h) = (w + 2 * BLUR_MARGIN, h + 2 * BLUR_MARGIN);
+    // the new texel `o` (with the margin) is the block at 2 (o - BLUR_MARGIN) + margin
+    let m = BLUR_MARGIN as i64;
+    let place = |len: u32| {
+        move |o: usize, j: usize| {
+            let x = o as i64 - m;
+            let x = if edge == Edge::Clamp { x.clamp(0, len as i64 - 1) } else { x };
+            (2 * x + margin as i64 + HALVE[j].0, HALVE[j].1)
+        }
+    };
+    let half = across(&floats(p), p.width as usize, &taps(out_w as usize, p.width as usize, 4, edge, place(w)), 4);
+    packed(out_w, out_h, &down(&half, out_w as usize, &taps(out_h as usize, p.height as usize, 4, edge, place(h)), 4))
 }
 
 /// The weights of the Gaussian for the taps 0 to `r` (the same on both sides).
@@ -263,41 +377,39 @@ pub fn gaussian_weights(sigma: f32) -> Vec<f32> {
     w.into_iter().map(|v| v / sum).collect()
 }
 
-/// One pass of the Gaussian: across (`down` false) or down.
-fn gaussian_pass(p: &Pixels, weights: &[f32], down: bool, edge: Edge) -> Pixels {
-    let mut out = Pixels::new(p.width, p.height);
-    let r = weights.len() as i32 - 1;
-    for y in 0..p.height as i32 {
-        for x in 0..p.width as i32 {
-            let mut sum = [0.0; 4];
-            for i in -r..=r {
-                let v = if down { p.at(x, y + i, edge) } else { p.at(x + i, y, edge) };
-                let w = weights[i.unsigned_abs() as usize];
-                sum = std::array::from_fn(|c| sum[c] + v[c] * w);
-            }
-            out.data[(y * p.width as i32 + x) as usize] = pack(sum);
-        }
-    }
-    out
-}
-
-/// A Gaussian blur at the picture's own size: across, then down.
+/// A Gaussian blur at the picture's own size: across, then down. Each
+/// pass sums its taps from `-r` to `r` and rounds.
 pub fn gaussian(p: &Pixels, sigma: f32, edge: Edge) -> Pixels {
     let weights = gaussian_weights(sigma);
-    gaussian_pass(&gaussian_pass(p, &weights, false, edge), &weights, true, edge)
+    let r = weights.len() as i64 - 1;
+    let k = 2 * r as usize + 1;
+    let (w, h) = (p.width as usize, p.height as usize);
+    let place = |o: usize, j: usize| (o as i64 + j as i64 - r, weights[(j as i64 - r).unsigned_abs() as usize]);
+    let first = packed(p.width, p.height, &across(&floats(p), w, &taps(w, w, k, edge, place), k));
+    packed(p.width, p.height, &down(&floats(&first), w, &taps(h, h, k, edge, place), k))
 }
 
-/// Read `small` (the picture halved `levels` times) back at `width x
-/// height` with bilinear filtering.
+/// Read `small` (the picture halved `levels` times, with its margin) back
+/// at `width x height` with a cubic B-spline: down, then across.
 pub fn enlarge(small: &Pixels, levels: u32, width: u32, height: u32, edge: Edge) -> Pixels {
-    let mut out = Pixels::new(width, height);
     let f = 1.0 / (1u32 << levels) as f32;
-    for y in 0..height {
-        for x in 0..width {
-            out.data[(y * width + x) as usize] = pack(bilinear(small, (x as f32 + 0.5) * f - 0.5, (y as f32 + 0.5) * f - 0.5, edge));
-        }
-    }
-    out
+    // the 4 texels and weights for the pixel `o`
+    let place = |o: usize, j: usize| {
+        let u = (o as f32 + 0.5) * f - 0.5 + BLUR_MARGIN as f32;
+        let base = u.floor();
+        (base as i64 - 1 + j as i64, bspline_weights(u - base)[j])
+    };
+    let (sw, sh) = (small.width as usize, small.height as usize);
+    let tall = down(&floats(small), sw, &taps(height as usize, sh, 4, edge, place), 4);
+    packed(width, height, &across(&tall, sw, &taps(width as usize, sw, 4, edge, place), 4))
+}
+
+/// The weights of the cubic B-spline for the texels `i - 1` to `i + 2`
+/// when the place is `t` (0 to 1) past texel `i`.
+pub fn bspline_weights(t: f32) -> [f32; 4] {
+    let s = 1.0 - t;
+    let (w0, w1, w3) = (s * s * s / 6.0, (4.0 + t * t * (3.0 * t - 6.0)) / 6.0, t * t * t / 6.0);
+    [w0, w1, 1.0 - w0 - w1 - w3, w3]
 }
 
 /// The picture at (x, y), where whole numbers are pixel centers.
@@ -320,11 +432,11 @@ pub fn blur(p: &Pixels, sigma: f32, edge: Edge) -> Pixels {
     if levels == 0 {
         return gaussian(p, sigma, edge);
     }
-    let mut small = halve(p, edge);
+    let mut small = halve(p, 0, edge);
     for _ in 1..levels {
-        small = halve(&small, edge);
+        small = halve(&small, BLUR_MARGIN, edge);
     }
-    let small = gaussian(&small, sigma / (1u32 << levels) as f32, edge);
+    let small = gaussian(&small, small_sigma(sigma, levels), edge);
     enlarge(&small, levels, p.width, p.height, edge)
 }
 

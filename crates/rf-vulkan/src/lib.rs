@@ -156,8 +156,12 @@ pub struct Attachment {
 pub struct VulkanDevice {
     gpu: Arc<Gpu>,
     pool: VkCommandPool,
-    /// Nearest filtering: atlas pages (read texel by texel) and pool textures.
+    /// Nearest filtering: atlas pages (read texel by texel).
     sampler: VkSampler,
+    /// Bilinear filtering, one level: pool textures. The effect passes read
+    /// them texel by texel, and with the sampler where it gives the same
+    /// sum with fewer reads (a blur).
+    pool_sampler: VkSampler,
     /// Linear filtering between mip levels: render targets. Made with the
     /// first target.
     target_sampler: VkSampler,
@@ -197,6 +201,7 @@ impl VulkanDevice {
             gpu,
             pool: VK_NULL_HANDLE,
             sampler: VK_NULL_HANDLE,
+            pool_sampler: VK_NULL_HANDLE,
             target_sampler: VK_NULL_HANDLE,
             clip_layout: VK_NULL_HANDLE,
             page_layout: VK_NULL_HANDLE,
@@ -238,6 +243,8 @@ impl VulkanDevice {
                 ..Default::default()
             };
             check("vkCreateSampler", (f.vkCreateSampler)(device, &info, null(), &mut self.sampler))?;
+            let info = VkSamplerCreateInfo { magFilter: VK_FILTER_LINEAR, minFilter: VK_FILTER_LINEAR, ..info };
+            check("vkCreateSampler", (f.vkCreateSampler)(device, &info, null(), &mut self.pool_sampler))?;
 
             // set 0: the clip table (vertex shader; the fragment shader reads it for
             // transformed instances). sets 1 and 2: mask and color page (fragment shader).
@@ -348,9 +355,9 @@ impl VulkanDevice {
         Ok(set)
     }
 
-    /// A texture the fragment shader reads with nearest filtering, with its set.
-    fn texture(&mut self, image: Image) -> Result<Texture, Error> {
-        match self.texture_set(image.view, self.sampler) {
+    /// A texture the fragment shader reads with `sampler`, with its set.
+    fn texture(&mut self, image: Image, sampler: VkSampler) -> Result<Texture, Error> {
+        match self.texture_set(image.view, sampler) {
             Ok(set) => Ok(Texture { image, set, ready: false }),
             Err(e) => {
                 self.gpu.destroy_image(&image);
@@ -366,7 +373,7 @@ impl VulkanDevice {
             PageFormat::Bgra8 => VK_FORMAT_B8G8R8A8_UNORM,
         };
         let image = self.gpu.create_image(size, size, vk_format, VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT)?;
-        self.texture(image)
+        self.texture(image, self.sampler)
     }
 
     fn cmd(&self, slot: usize) -> VkCommandBuffer {
@@ -540,6 +547,7 @@ impl Drop for VulkanDevice {
             (f.vkDestroyDescriptorSetLayout)(device, self.clip_layout, null());
             (f.vkDestroyDescriptorSetLayout)(device, self.page_layout, null());
             (f.vkDestroySampler)(device, self.sampler, null());
+            (f.vkDestroySampler)(device, self.pool_sampler, null());
             (f.vkDestroySampler)(device, self.target_sampler, null());
             (f.vkDestroyCommandPool)(device, self.pool, null());
         }
@@ -722,7 +730,7 @@ unsafe impl rf_render::gpu::Device for VulkanDevice {
     fn create_layer(&mut self, width: u32, height: u32) -> Result<Texture, Error> {
         let usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
         let image = self.gpu.create_image(width, height, OFFSCREEN_FORMAT, usage)?;
-        self.texture(image)
+        self.texture(image, self.pool_sampler)
     }
 
     fn destroy_texture(&mut self, texture: Texture) {

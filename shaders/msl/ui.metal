@@ -564,7 +564,8 @@ static float cut_keeps(Varyings in, const device Clip* clips, float2 p) {
 #ifdef EFFECTS
 // ---- effect instances ---------------------------------------------------------
 // The steps of rf-render/src/effect_cpu.rs, one pass each. A pool texture is
-// read texel by texel (texelFetch), so the sampler does not matter.
+// read texel by texel (texelFetch), or with the bilinear filtering of the
+// linear sampler where all texels it mixes count (`pool_linear`).
 
 constant uint FLAG_BLEND_MASK = 0xFu; // the blend mode (with FLAG_BACKDROP)
 constant uint FLAG_MATRIX = 0x10u; // the next clip table entry is a colour matrix
@@ -575,6 +576,8 @@ constant uint FLAG_CLAMP = 0x100u; // outside the texels that count: the nearest
 constant uint FLAG_DEVICE = 0x200u; // read u_color by device pixel, also inside a transform
 constant uint FLAG_RADII = 0x400u; // the shape has a radius per corner: across in rest, down in round_space
 constant uint FLAG_OPERATOR = 0x800u; // with FLAG_BACKDROP: the low four bits are a Porter-Duff operator
+constant uint FLAG_SMOOTH = 0x1000u; // u_color is a halved picture: read it with a cubic B-spline
+constant uint FLAG_HALVE = 0x2000u; // halve u_color: 4 x 4 texels with the weights 1 3 3 1 both ways
 constant uint FLAG_DOWN = 1u; // KIND_BLUR: down (else across)
 
 // The texel `t` of a pool texture. `texels` (x0 y0 x1 y1) are the ones that count.
@@ -598,21 +601,128 @@ static float4 pool_color(texture2d<float> page, float2 at, float4 texels, bool c
     return mix(top, bottom, w.y);
 }
 
+// True when the texels from `first` to `last` (both in) all count.
+static bool counts(float2 first, float2 last, float4 texels) {
+    return all(first >= texels.xy) && all(last < texels.zw);
+}
+
+// u_color at `at` (as in `pool_color`). Where the 2 x 2 texels it mixes all
+// count, the sampler filters them: one read instead of four. `texel_size` is
+// one over the size of the texture.
+static float4 pool_linear(texture2d<float> u_color, float2 at, float4 texels, bool clamp_edge, float2 texel_size) {
+    float2 first = floor(at - 0.5);
+    if (counts(first, first + 1.0, texels)) {
+        return u_color.sample(u_linear, at * texel_size, level(0.0));
+    }
+    return pool_color(u_color, at, texels, clamp_edge);
+}
+
 // One pass of the Gaussian: taps at whole texels, weights that sum to 1.
-static float4 blur_pass(Varyings in, texture2d<float> u_color, int2 texel, uint flags) {
+// Where all taps are inside the texels that count, two neighbour taps are
+// one bilinear read between them, at the place that gives each its weight.
+// Near the edge each tap is read alone.
+static float4 blur_pass(Varyings in, texture2d<float> u_color, int2 texel, uint flags, float2 texel_size) {
     float sigma = in.v_shape.x;
     int reach = int(ceil(3.0 * sigma));
     int2 dir = (flags & FLAG_DOWN) != 0u ? int2(0, 1) : int2(1, 0);
-    int4 texels = int4(in.v_rect);
-    bool clamp_edge = (flags & FLAG_CLAMP) != 0u;
+    float k = -1.0 / (2.0 * sigma * sigma);
     float4 sum = float4(0.0);
     float total = 0.0;
+    float far = float(reach + 1);
+    if (counts(float2(texel) - float2(dir) * far, float2(texel) + float2(dir) * far, in.v_rect)) {
+        float2 center = float2(texel) + 0.5;
+        sum = u_color.read(uint2(texel));
+        total = 1.0;
+        for (int i = 1; i <= reach; i += 2) {
+            float a = exp(float(i * i) * k);
+            float b = i < reach ? exp(float((i + 1) * (i + 1)) * k) : 0.0;
+            float2 shift = float2(dir) * (float(i) + b / (a + b));
+            sum += (u_color.sample(u_linear, (center + shift) * texel_size, level(0.0)) + u_color.sample(u_linear, (center - shift) * texel_size, level(0.0))) * (a + b);
+            total += 2.0 * (a + b);
+        }
+        return sum / total;
+    }
+    int4 texels = int4(in.v_rect);
+    bool clamp_edge = (flags & FLAG_CLAMP) != 0u;
     for (int i = -reach; i <= reach; i++) {
-        float weight = exp(-float(i * i) / (2.0 * sigma * sigma));
+        float weight = exp(float(i * i) * k);
         sum += pool_texel(u_color, texel + dir * i, texels, clamp_edge) * weight;
         total += weight;
     }
     return sum / total;
+}
+
+// The halving: the 4 x 4 texels around `at` (a texel corner) with the
+// weights 1 3 3 1 (divided by 8) across and down, as four bilinear reads
+// a quarter texel from the middle of each pair. (The 1/1024 keeps the
+// places on the quarters when the sampler cuts the fraction off.)
+static float4 halve(texture2d<float> u_color, float2 at, float4 texels, bool clamp_edge, float2 texel_size) {
+    float near = 0.75 - 1.0 / 1024.0;
+    float far = 0.75 + 1.0 / 1024.0;
+    float2 first = floor(at) - 2.0;
+    if (counts(first, first + 3.0, texels)) {
+        float4 sum = u_color.sample(u_linear, (at - near) * texel_size, level(0.0)) + u_color.sample(u_linear, (at + float2(far, -near)) * texel_size, level(0.0));
+        sum += u_color.sample(u_linear, (at + float2(-near, far)) * texel_size, level(0.0)) + u_color.sample(u_linear, (at + far) * texel_size, level(0.0));
+        return sum * 0.25;
+    }
+    float4 sum = pool_linear(u_color, at + float2(-near, -near), texels, clamp_edge, texel_size) + pool_linear(u_color, at + float2(far, -near), texels, clamp_edge, texel_size);
+    sum += pool_linear(u_color, at + float2(-near, far), texels, clamp_edge, texel_size) + pool_linear(u_color, at + float2(far, far), texels, clamp_edge, texel_size);
+    return sum * 0.25;
+}
+
+// The weights of the cubic B-spline for the texels i - 1 to i + 2, `t` past
+// texel i (as `effect_cpu::bspline_weights`).
+static float4 bspline_weights(float t) {
+    float s = 1.0 - t;
+    float w0 = s * s * s / 6.0;
+    float w1 = (4.0 + t * t * (3.0 * t - 6.0)) / 6.0;
+    float w3 = t * t * t / 6.0;
+    return float4(w0, w1, 1.0 - w0 - w1 - w3, w3);
+}
+
+// Four texels of u_color in a row from `t`, times the weights `w`.
+static float4 smooth_row(texture2d<float> u_color, int2 t, int4 count, bool clamp_edge, float4 w) {
+    float4 sum = pool_texel(u_color, t, count, clamp_edge) * w.x + pool_texel(u_color, t + int2(1, 0), count, clamp_edge) * w.y;
+    return sum + pool_texel(u_color, t + int2(2, 0), count, clamp_edge) * w.z + pool_texel(u_color, t + int2(3, 0), count, clamp_edge) * w.w;
+}
+
+// A halved picture at `at` (texels, whole numbers are corners) with a cubic
+// B-spline over 4 x 4 texels. Where they all count: four bilinear reads,
+// each at the place that gives its 2 x 2 texels their weights.
+static float4 pool_smooth(texture2d<float> u_color, float2 at, float4 texels, bool clamp_edge, float2 texel_size) {
+    float2 f = at - 0.5;
+    float2 base = floor(f);
+    float4 wx = bspline_weights(f.x - base.x);
+    float4 wy = bspline_weights(f.y - base.y);
+    if (counts(base - 1.0, base + 2.0, texels)) {
+        float2 low = float2(wx.x + wx.y, wy.x + wy.y);
+        float2 high = float2(wx.z + wx.w, wy.z + wy.w);
+        float2 a = base - 0.5 + float2(wx.y, wy.y) / low;
+        float2 b = base + 1.5 + float2(wx.w, wy.w) / high;
+        float4 top = u_color.sample(u_linear, a * texel_size, level(0.0)) * low.x + u_color.sample(u_linear, float2(b.x, a.y) * texel_size, level(0.0)) * high.x;
+        float4 bottom = u_color.sample(u_linear, float2(a.x, b.y) * texel_size, level(0.0)) * low.x + u_color.sample(u_linear, b * texel_size, level(0.0)) * high.x;
+        return top * low.y + bottom * high.y;
+    }
+    int2 first = int2(base) - 1;
+    int4 count = int4(texels);
+    float4 sum = smooth_row(u_color, first, count, clamp_edge, wx) * wy.x + smooth_row(u_color, first + int2(0, 1), count, clamp_edge, wx) * wy.y;
+    return sum + smooth_row(u_color, first + int2(0, 2), count, clamp_edge, wx) * wy.z + smooth_row(u_color, first + int2(0, 3), count, clamp_edge, wx) * wy.w;
+}
+
+// u_color for a KIND_LAYER instance at `at`: halved with FLAG_HALVE, with
+// a B-spline with FLAG_SMOOTH, else bilinear.
+static float4 layer_color(texture2d<float> u_color, float2 at, Clip e, uint flags) {
+    bool clamp_edge = (flags & FLAG_CLAMP) != 0u;
+    if ((flags & FLAG_HALVE) != 0u) {
+        // with FLAG_CLAMP the margin repeats the texels at the edge: `local`
+        // holds the first and the last place of the picture's own texels
+        float2 place = clamp_edge ? clamp(at, e.local.xy, e.local.zw) : at;
+        return halve(u_color, place, e.round_rect, clamp_edge, e.round_rest.zw);
+    }
+    if ((flags & FLAG_SMOOTH) != 0u) {
+        return pool_smooth(u_color, at, e.round_rect, clamp_edge, e.round_rest.zw);
+    }
+    return pool_color(u_color, at, e.round_rect, clamp_edge);
 }
 
 // A colour matrix on a premultiplied color: `m` holds four rows of factors
@@ -1202,7 +1312,7 @@ static float4 effect(Varyings in, texture2d<float> u_mask, texture2d<float> u_co
         return in.v_color0 * (line_coverage(in, p, flags) * min(box_coverage(p, in.v_clip_bounds), round_coverage(p, in.v_clip_round, in.v_clip_radius)));
     }
     if (what == KIND_BLUR) {
-        return blur_pass(in, u_color, int2(p), flags);
+        return blur_pass(in, u_color, int2(p), flags, clips[uint(in.v_texel.x)].round_rest.zw);
     }
     if (what == KIND_BOX) {
         return styled_box(in, clips, inverse, p, flags);
@@ -1235,7 +1345,7 @@ static float4 effect(Varyings in, texture2d<float> u_mask, texture2d<float> u_co
         }
         cover *= min(box_coverage(p, in.v_clip_bounds), round_coverage(p, in.v_clip_round, in.v_clip_radius));
     }
-    float4 color = pool_color(u_color, at * e.bounds.xy + e.bounds.zw, e.round_rect, (flags & FLAG_CLAMP) != 0u);
+    float4 color = layer_color(u_color, at * e.bounds.xy + e.bounds.zw, e, flags);
     if ((flags & FLAG_MATRIX) != 0u) {
         color = color_matrix(color, clips[index + 1u]);
     }

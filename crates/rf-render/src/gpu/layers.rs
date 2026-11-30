@@ -15,7 +15,9 @@
 //!   builder's batch list is the layer's. The step is added when the layer
 //!   closes, so the steps of layers inside it come first.
 //! - A filter is a row of small passes, each one effect instance drawn into
-//!   a new pool texture (halve, blur across, blur down, colour matrix).
+//!   a new pool texture (halve, blur across, blur down, colour matrix). A
+//!   halved picture keeps `BLUR_MARGIN` texels around it (`Pic::margin`).
+//!   Whoever reads it at full size uses `FLAG_SMOOTH`.
 //! - The result is put into the pass around the layer by one instance.
 //! - `Cmd::Backdrop` and a blend mode need the pixels drawn so far. The
 //!   open pass is cut there: a step for what it has so far, a copy of the
@@ -34,8 +36,10 @@
 //! Its batch names pool textures where pages go ([`LAYER_PAGE`]).
 //!
 //! `KIND_LAYER` reads the color texture at
-//! `position * scale + offset` (texels) with bilinear filtering, and writes
-//! it into `rect` (rounded with `radius`), times the tint `color0`.
+//! `position * scale + offset` (texels) with bilinear filtering (with
+//! `FLAG_SMOOTH` a cubic B-spline, with `FLAG_HALVE` the halving of a
+//! blur), and writes it into `rect` (rounded with `radius`), times the
+//! tint `color0`.
 //! - `uv[0]`: index of its parameters in the clip table (below).
 //! - `uv[1]`: flags, `FLAG_*`.
 //! - `position` is the pixel center in device pixels. With `KIND_LOCAL` it
@@ -47,12 +51,19 @@
 //! 2. second texture (the mask slot): scale x y, offset x y
 //! 3. second texture: the texels that count
 //!
+//! and in z w of the seventh `vec4` one over the size of the color texture,
+//! for the reads with the linear sampler (`FLAG_SMOOTH`, `FLAG_HALVE`,
+//! `KIND_BLUR`). The shader uses the sampler only where all the texels it
+//! mixes count, else it reads texel by texel: the sums are the same.
+//!
 //! With `FLAG_MATRIX` the next entry holds a colour matrix: four rows of
 //! r g b a factors, then the four constants.
 //!
 //! `KIND_BLUR` is one pass of a Gaussian: `radius` is the standard
-//! deviation in texels, `rect` the texels that count, `uv[1]` the flags
-//! `FLAG_DOWN` and `FLAG_CLAMP`. Source and target have the same size.
+//! deviation in texels, `rect` the texels that count, `uv[0]` the index of
+//! its parameters (only one over the texture's size), `uv[1]` the flags
+//! `FLAG_DOWN` and `FLAG_CLAMP`. Source and target have the same size. Two
+//! neighbour taps are one bilinear read.
 //!
 //! # The pool
 //!
@@ -92,7 +103,7 @@ use super::boxes::with_rest;
 use super::{Batch, Builder, Clip, EVERYTHING, Effect, Instance, KIND_BLUR, KIND_LAYER, KIND_LOCAL, NO_PAGE, Space, UNTINTED, device_box, device_rect};
 use crate::damage::{DamageTracker, LooseText, View};
 use crate::effect::{BlendMode, ColorMatrix, Filter, FilterOp, Layer};
-use crate::effect_cpu::{MIN_BLUR, backdrop_rect, blur_levels, filter_levels, filter_reach, layer_rect, layer_rect_with, shadow_matrix, shadow_offset};
+use crate::effect_cpu::{BLUR_MARGIN, MIN_BLUR, backdrop_rect, blur_levels, filter_levels, filter_reach, layer_rect, layer_rect_with, shadow_matrix, shadow_offset, small_sigma};
 use crate::cpu::clamp_radius;
 use crate::styled::Radii;
 use crate::{Cmd, DisplayList, Rect};
@@ -136,6 +147,13 @@ pub const FLAG_RADII: u16 = 0x400;
 /// `KIND_LAYER` with `FLAG_BACKDROP`: the low four bits are a Porter-Duff
 /// operator, not a blend mode (see [`blend_flags`]).
 pub const FLAG_OPERATOR: u16 = 0x800;
+/// `KIND_LAYER`: the color texture is a halved picture (`Pic::levels` > 0):
+/// read it with a cubic B-spline (`effect_cpu::enlarge`). The parameters
+/// hold one over the texture's size.
+pub const FLAG_SMOOTH: u16 = 0x1000;
+/// `KIND_LAYER`: halve the color texture (`effect_cpu::halve`). The
+/// parameters hold one over the texture's size.
+pub const FLAG_HALVE: u16 = 0x2000;
 /// `KIND_BLUR`: blur down (else across).
 pub const FLAG_DOWN: u16 = 1;
 
@@ -281,15 +299,24 @@ impl Default for Pass {
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Pic {
     slot: u32,
+    /// The texels it has, with the margin.
     width: u32,
     height: u32,
     /// The picture was halved this often: one texel is `2^levels` pixels.
     levels: u32,
+    /// Texels before its own first texel, on each side (a halved picture
+    /// keeps `BLUR_MARGIN`).
+    margin: u32,
     /// The size before it was halved.
     full: [u32; 2],
 }
 
 impl Pic {
+    /// A picture at its full size.
+    fn whole(slot: u32, size: [u32; 2]) -> Pic {
+        Pic { slot, width: size[0], height: size[1], levels: 0, margin: 0, full: size }
+    }
+
     /// Texels per pixel of the full size picture.
     fn factor(&self) -> f32 {
         1.0 / (1u32 << self.levels) as f32
@@ -297,6 +324,16 @@ impl Pic {
 
     fn texels(&self) -> [f32; 4] {
         [0.0, 0.0, self.width as f32, self.height as f32]
+    }
+
+    /// How a `KIND_LAYER` instance reads it, `k` texels of the full size
+    /// picture per pixel of the instance, with the picture's first pixel at
+    /// `origin` (pixels of the instance): the scale and offset of the
+    /// parameters, and the flag (a halved picture is read with a B-spline).
+    fn read(&self, k: f32, origin: (f32, f32)) -> ([f32; 4], u16) {
+        let (f, m) = (self.factor(), self.margin as f32);
+        let flags = if self.levels > 0 { FLAG_SMOOTH } else { 0 };
+        ([k * f, k * f, m - origin.0 * f, m - origin.1 * f], flags)
     }
 }
 
@@ -619,6 +656,14 @@ impl Builder {
         Some(index as u16)
     }
 
+    /// Put one over the size of the pool texture `slot` into the parameters
+    /// `param` (the instance reads it with the linear sampler).
+    fn sized(&mut self, param: u16, slot: u32) -> u16 {
+        let [w, h] = self.fx.pool.size(slot);
+        self.clips[param as usize].perspective = [1.0 / w as f32, 1.0 / h as f32];
+        param
+    }
+
     /// One pass of a filter: `parts` (instance, color page, mask page)
     /// drawn into the cleared pool texture `target`.
     fn effect_step(&mut self, target: u32, parts: &[(Instance, u32, u32)]) {
@@ -658,13 +703,14 @@ impl Builder {
         let [w, h] = pic.full;
         let out = self.fx.pool.acquire(w, h)?;
         let all = [0.0, 0.0, w as f32, h as f32];
-        let f = pic.factor();
-        let param = self.params([f, f, 0.0, 0.0], pic.texels(), [1.0, 1.0, 0.0, 0.0], all, matrix)?;
-        let flags = if clamp { FLAG_CLAMP } else { 0 } | if matrix.is_some() { FLAG_MATRIX } else { 0 } | if mask.is_some() { FLAG_MASK } else { 0 };
+        let (on_color, smooth) = pic.read(1.0, (0.0, 0.0));
+        let param = self.params(on_color, pic.texels(), [1.0, 1.0, 0.0, 0.0], all, matrix)?;
+        let param = self.sized(param, pic.slot);
+        let flags = smooth | if clamp { FLAG_CLAMP } else { 0 } | if matrix.is_some() { FLAG_MATRIX } else { 0 } | if mask.is_some() { FLAG_MASK } else { 0 };
         let instance = Instance { rect: all, color0: UNTINTED, kind: KIND_LAYER, uv: [param, flags], ..Instance::default() };
         self.effect_step(out, &[(instance, page(pic.slot), mask.map_or(NO_PAGE, page))]);
         self.done_with(pic.slot, keep);
-        Some(Pic { slot: out, width: w, height: h, levels: 0, full: pic.full })
+        Some(Pic::whole(out, pic.full))
     }
 
     /// `pic` at its full size.
@@ -673,25 +719,35 @@ impl Builder {
     }
 
     /// A Gaussian blur of the full size `pic` with `sigma` in pixels: halve
-    /// it, blur across, blur down. The result stays small.
+    /// it, blur across, blur down. The result stays small (with its margin).
     fn blur(&mut self, mut pic: Pic, sigma: f32, clamp: bool, keep: Option<u32>) -> Option<Pic> {
         if sigma < MIN_BLUR {
             return Some(pic);
         }
         let edge = if clamp { FLAG_CLAMP } else { 0 };
         let levels = blur_levels(sigma);
+        let m = BLUR_MARGIN;
         for _ in 0..levels {
-            let (w, h) = (pic.width.div_ceil(2), pic.height.div_ceil(2));
+            let (w, h) = ((pic.width - 2 * pic.margin).div_ceil(2) + 2 * m, (pic.height - 2 * pic.margin).div_ceil(2) + 2 * m);
             let out = self.fx.pool.acquire(w, h)?;
-            let param = self.params([2.0, 2.0, 0.0, 0.0], pic.texels(), [0.0; 4], [0.0; 4], None)?;
-            let instance = Instance { rect: [0.0, 0.0, w as f32, h as f32], color0: UNTINTED, kind: KIND_LAYER, uv: [param, edge], ..Instance::default() };
+            // the texel x of the new picture is the block 2 (x - m) of the old one
+            let shift = pic.margin as f32 - 2.0 * m as f32;
+            // (with clamp the margin repeats the edge: the places of the blocks
+            // of the first and the last new texel)
+            let first = pic.margin as f32 + 1.0;
+            let last = [first + 2.0 * (w - 2 * m - 1) as f32, first + 2.0 * (h - 2 * m - 1) as f32];
+            let param = self.params([2.0, 2.0, shift, shift], pic.texels(), [first, first, last[0], last[1]], [0.0; 4], None)?;
+            let param = self.sized(param, pic.slot);
+            let instance = Instance { rect: [0.0, 0.0, w as f32, h as f32], color0: UNTINTED, kind: KIND_LAYER, uv: [param, edge | FLAG_HALVE], ..Instance::default() };
             self.effect_step(out, &[(instance, page(pic.slot), NO_PAGE)]);
             self.done_with(pic.slot, keep);
-            pic = Pic { slot: out, width: w, height: h, levels: pic.levels + 1, full: pic.full };
+            pic = Pic { slot: out, width: w, height: h, levels: pic.levels + 1, margin: m, full: pic.full };
         }
         for down in [0, FLAG_DOWN] {
             let out = self.fx.pool.acquire(pic.width, pic.height)?;
-            let instance = Instance { rect: pic.texels(), radius: sigma * pic.factor(), color0: UNTINTED, kind: KIND_BLUR, uv: [0, edge | down], ..Instance::default() };
+            let param = self.params([0.0; 4], pic.texels(), [0.0; 4], [0.0; 4], None)?;
+            let param = self.sized(param, pic.slot);
+            let instance = Instance { rect: pic.texels(), radius: small_sigma(sigma, levels), color0: UNTINTED, kind: KIND_BLUR, uv: [param, edge | down], ..Instance::default() };
             self.effect_step(out, &[(instance, page(pic.slot), NO_PAGE)]);
             self.done_with(pic.slot, keep);
             pic.slot = out;
@@ -722,19 +778,20 @@ impl Builder {
                     let out = self.fx.pool.acquire(w, h)?;
                     let all = [0.0, 0.0, w as f32, h as f32];
                     let [ox, oy] = shadow_offset(dx, dy, s).map(|v| v as f32);
-                    let f = shadow.factor();
                     let moved = [ox.max(0.0), oy.max(0.0), (w as f32 + ox).min(w as f32), (h as f32 + oy).min(h as f32)];
-                    let under = self.params([f, f, -ox * f, -oy * f], shadow.texels(), [0.0; 4], [0.0; 4], None)?;
+                    let (on_shadow, smooth) = shadow.read(1.0, (ox, oy));
+                    let under = self.params(on_shadow, shadow.texels(), [0.0; 4], [0.0; 4], None)?;
+                    let under = self.sized(under, shadow.slot);
                     let over = self.params([1.0, 1.0, 0.0, 0.0], all, [0.0; 4], [0.0; 4], None)?;
                     let edge = if clamp { FLAG_CLAMP } else { 0 };
                     let read = |rect: [f32; 4], param: u16, flags: u16| Instance { rect, color0: UNTINTED, kind: KIND_LAYER, uv: [param, flags], ..Instance::default() };
-                    let parts = [(read(moved, under, edge), page(shadow.slot), NO_PAGE), (read(all, over, 0), page(pic.slot), NO_PAGE)];
+                    let parts = [(read(moved, under, edge | smooth), page(shadow.slot), NO_PAGE), (read(all, over, 0), page(pic.slot), NO_PAGE)];
                     // a shadow moved all the way out leaves the picture alone
                     let from = if moved[0] < moved[2] && moved[1] < moved[3] { 0 } else { 1 };
                     self.effect_step(out, &parts[from..]);
                     self.done_with(shadow.slot, None);
                     self.done_with(pic.slot, keep);
-                    pic = Pic { slot: out, width: w, height: h, levels: 0, full: pic.full };
+                    pic = Pic::whole(out, pic.full);
                 }
             }
         }
@@ -775,7 +832,7 @@ impl Builder {
         let to = self.fx.pool.acquire(w, h)?;
         self.cut();
         self.fx.steps.push(Step::Copy { from, to, rect: region.map(|v| v.max(0) as u32), at: [0, 0] });
-        Some(Pic { slot: to, width: w, height: h, levels: 0, full: [w, h] })
+        Some(Pic::whole(to, [w, h]))
     }
 
     /// `Cmd::PushLayer`: `content` are the commands up to its `PopLayer`.
@@ -903,7 +960,7 @@ impl Builder {
                     }
                 };
             }
-            let start = Pic { slot: content_slot, width: size[0], height: size[1], levels: 0, full: size };
+            let start = Pic::whole(content_slot, size);
             let Some(filtered) = self.filter(start, ops, s, false, cache.map(|_| content_slot)) else {
                 self.fresh_batch();
                 return false;
@@ -935,11 +992,11 @@ impl Builder {
             self.fx.pass.holds.extend(mask);
             (pic, pending, mask) = (masked, None, None);
         }
-        let f = pic.factor();
-        let on_color = [k * f, k * f, -origin.0 * f, -origin.1 * f];
-        let matrix_flag = if pending.is_some() { FLAG_MATRIX } else { 0 };
+        let (on_color, smooth) = pic.read(k, origin);
+        let matrix_flag = smooth | if pending.is_some() { FLAG_MATRIX } else { 0 };
         if layer.blend == BlendMode::Normal {
             let Some(param) = self.params(on_color, pic.texels(), on_mask, full, pending.as_ref()) else { return false };
+            let param = self.sized(param, pic.slot);
             let flags = matrix_flag | if mask.is_some() { FLAG_MASK } else { 0 };
             let instance = Instance { rect, color0: tint, kind: KIND_LAYER | local, uv: [param, flags], ..Instance::default() };
             self.push_effect(instance, page(pic.slot), mask.map_or(NO_PAGE, page), Effect::Over);
@@ -953,6 +1010,7 @@ impl Builder {
             };
             let on_behind = [1.0, 1.0, -(region[0] as f32), -(region[1] as f32)];
             let Some(param) = self.params(on_color, pic.texels(), on_behind, behind.texels(), pending.as_ref()) else { return false };
+            let param = self.sized(param, pic.slot);
             let flags = matrix_flag | FLAG_BACKDROP | blend_flags(layer.blend);
             let instance = Instance { rect, color0: tint, kind: KIND_LAYER | local, uv: [param, flags], ..Instance::default() };
             self.push_effect(instance, page(pic.slot), page(behind.slot), Effect::Replace);
@@ -1032,9 +1090,10 @@ impl Builder {
             }
         }
         let (x0, y0) = (region[0] as f32, region[1] as f32);
-        let f = pic.factor();
-        let Some(param) = self.params([f, f, -x0 * f, -y0 * f], pic.texels(), [1.0, 1.0, -x0, -y0], behind.texels(), pending.as_ref()) else { return };
-        let mut flags = FLAG_REPLACE | FLAG_DEVICE | FLAG_CLAMP | if pending.is_some() { FLAG_MATRIX } else { 0 };
+        let (on_color, smooth) = pic.read(1.0, (x0, y0));
+        let Some(param) = self.params(on_color, pic.texels(), [1.0, 1.0, -x0, -y0], behind.texels(), pending.as_ref()) else { return };
+        let param = self.sized(param, pic.slot);
+        let mut flags = smooth | FLAG_REPLACE | FLAG_DEVICE | FLAG_CLAMP | if pending.is_some() { FLAG_MATRIX } else { 0 };
         let radius = match radii.as_uniform() {
             Some(radius) => clamp_radius(rect, radius) * scale,
             // a radius per corner: the numbers of a styled box's shape

@@ -155,6 +155,125 @@ fn blur_keeps_the_energy_and_is_symmetric() {
     assert!(effect_cpu::blur(&full, 12.0, Edge::Transparent).pixel(0, 0) >> 24 < 0x90);
 }
 
+/// A gray picture of `w x h`: hard edges, thin lines, fine dots and a
+/// gradient, moved `shift` pixels to the right.
+fn test_picture(w: usize, h: usize, shift: usize) -> Vec<f64> {
+    let value = |x: usize, y: usize| {
+        let block = if (20..60).contains(&x) && (16..50).contains(&y) { 150.0 } else { 0.0 };
+        let line = if x % 11 == 0 || y % 13 == 0 { 70.0 } else { 0.0 };
+        let dots = if (x + y) % 2 == 0 && y > 54 { 30.0 } else { 0.0 };
+        f64::min(block + line + dots + x as f64 * 0.4, 255.0)
+    };
+    (0..w * h).map(|i| if i % w < shift { value(0, i / w) } else { value(i % w - shift, i / w) }).collect()
+}
+
+/// The gray values as pixels: opaque gray for `Edge::Clamp`, white with the
+/// value as alpha for `Edge::Transparent`.
+fn gray_pixels(v: &[f64], w: usize, edge: Edge) -> Pixels {
+    let data = v.iter().map(|&v| (v.round() as u32) * 0x0101_0101 | if edge == Edge::Clamp { 0xFF00_0000 } else { 0 }).collect();
+    Pixels { width: w as u32, height: (v.len() / w) as u32, data }
+}
+
+/// A Gaussian of `v` in f64 with taps to 5 sigma: the blur as it should be.
+fn exact_gaussian(v: &[f64], w: usize, sigma: f64, edge: Edge) -> Vec<f64> {
+    let h = v.len() / w;
+    let r = (5.0 * sigma).ceil() as i64 + 1;
+    let weights: Vec<f64> = (-r..=r).map(|i| (-(i * i) as f64 / (2.0 * sigma * sigma)).exp()).collect();
+    let total: f64 = weights.iter().sum();
+    let pass = |v: &[f64], down: bool| -> Vec<f64> {
+        (0..w * h)
+            .map(|i| {
+                let (x, y) = ((i % w) as i64, (i / w) as i64);
+                let read = |x: i64, y: i64| match edge {
+                    Edge::Transparent if x < 0 || y < 0 || x >= w as i64 || y >= h as i64 => 0.0,
+                    _ => v[y.clamp(0, h as i64 - 1) as usize * w + x.clamp(0, w as i64 - 1) as usize],
+                };
+                (-r..=r).map(|k| weights[(k + r) as usize] * if down { read(x, y + k) } else { read(x + k, y) }).sum::<f64>() / total
+            })
+            .collect()
+    };
+    pass(&pass(v, false), true)
+}
+
+#[test]
+fn blur_is_near_an_exact_gaussian() {
+    for edge in [Edge::Transparent, Edge::Clamp] {
+        for sigma in [1.5, 4.1, 6.7, 11.3, 20.0] {
+            // A layer's picture has transparent room for the reach around it.
+            // A backdrop is compared away from its edges (3 sigma): at the
+            // edge the halving does not repeat one column without end.
+            let reach = effect_cpu::blur_reach(sigma) as usize;
+            let (room, (pw, ph)) = if edge == Edge::Transparent { (reach + 16, (96, 80)) } else { (0, (96 + 6 * sigma as usize, 80 + 6 * sigma as usize)) };
+            let (w, h) = (pw + 2 * room, ph + 2 * room);
+            let inner = test_picture(pw, ph, 0);
+            let v: Vec<f64> = (0..w * h).map(|i| if (room..w - room).contains(&(i % w)) && (room..h - room).contains(&(i / w)) { inner[(i / w - room) * pw + i % w - room] } else { 0.0 }).collect();
+            let want = exact_gaussian(&v, w, sigma as f64, edge);
+            let got = effect_cpu::blur(&gray_pixels(&v, w, edge), sigma, edge);
+            let away = if edge == Edge::Clamp { (3.0 * sigma).ceil() as usize } else { 0 };
+            let shown = |i: usize| (away..w - away).contains(&(i % w)) && (away..h - away).contains(&(i / w));
+            let errors: Vec<f64> = got.data.iter().zip(&want).enumerate().filter(|(i, _)| shown(*i)).map(|(_, (p, w))| ((p & 0xFF) as f64 - w).abs()).collect();
+            let worst = errors.iter().copied().fold(0.0, f64::max);
+            let rmse = (errors.iter().map(|e| e * e).sum::<f64>() / errors.len() as f64).sqrt();
+            // 8 bits per pass: about half a step of rounding is all
+            assert!(worst <= 2.0 && rmse < 0.6, "{edge:?}, sigma {sigma}: worst {worst:.2}, RMSE {rmse:.3}");
+        }
+    }
+}
+
+#[test]
+fn a_bright_column_at_the_edge_of_a_backdrop_does_not_shine_into_it() {
+    // dark, with one white column at the left edge: an endless band of it
+    // would make the edge of the blur half white
+    let (w, h) = (120, 40);
+    let mut p = Pixels { width: w, height: h, data: vec![0xFF10_1010; (w * h) as usize] };
+    for y in 0..h {
+        p.data[(y * w) as usize] = WHITE;
+    }
+    for sigma in [9.0, 20.0, 40.0] {
+        let b = effect_cpu::blur(&p, sigma, Edge::Clamp);
+        let edge = b.pixel(0, h / 2) & 0xFF;
+        assert!(edge < 0x40, "sigma {sigma}: the edge is {edge:#x}");
+    }
+}
+
+#[test]
+fn a_blur_changes_nothing_past_its_reach() {
+    for sigma in [2.0, 4.1, 9.0, 20.0, 47.0] {
+        let reach = effect_cpu::blur_reach(sigma) as usize;
+        for start in [reach + 3, reach + 8] {
+            // a bright column of 3 pixels at any place on the grid of the halving
+            let w = 2 * start + 3;
+            let mut p = Pixels::new(w as u32, w as u32);
+            for y in 0..w {
+                for x in start..start + 3 {
+                    p.data[y * w + x] = WHITE;
+                }
+            }
+            let b = effect_cpu::blur(&p, sigma, Edge::Transparent);
+            let lit: Vec<usize> = (0..w).filter(|&x| b.pixel(x as u32, w as u32 / 2) != 0).collect();
+            let (first, last) = (lit[0], *lit.last().unwrap());
+            assert!(first + reach >= start && last <= start + 2 + reach, "sigma {sigma}: lit {first}..={last}, the column at {start}, reach {reach}");
+        }
+    }
+}
+
+#[test]
+fn a_picture_moved_by_one_pixel_under_a_blur_gives_the_blur_moved() {
+    // halved 2 and 3 times: the blocks of the halving do not show
+    for sigma in [9.0, 20.0] {
+        let (w, h) = (160, 80);
+        let blurred = |shift| effect_cpu::blur(&gray_pixels(&test_picture(w, h, shift), w, Edge::Clamp), sigma, Edge::Clamp);
+        let (a, b) = (blurred(0), blurred(1));
+        let room = (2.0 * sigma) as u32;
+        for y in room..h as u32 - room {
+            for x in room..w as u32 - room - 1 {
+                let (p, q) = (a.pixel(x, y) & 0xFF, b.pixel(x + 1, y) & 0xFF);
+                assert!(p.abs_diff(q) <= 1, "sigma {sigma}: at {x},{y} {p} moved is {q}");
+            }
+        }
+    }
+}
+
 #[test]
 fn drop_shadow_is_drawn_under_the_picture_and_outside_the_bounds() {
     let bounds = Rect::new(40.0, 40.0, 20.0, 20.0);
