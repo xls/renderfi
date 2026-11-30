@@ -3,12 +3,13 @@
 use crate::cursor::diag;
 use crate::{ContainerQuery, Declaration, Diagnostic, FontFace, FontSrc, Pos, PropertyRule, Supports, Syntax, SyntaxKind, SyntaxList, SyntaxPart, ValueCheck};
 
-/// The properties an `@position-try` rule may set (longhands; the web's
-/// logical names of one side are made physical by the parser).
-const POSITION_TRY_PROPERTIES: [&str; 22] = [
-    "top", "right", "bottom", "left", "inset-inline-start", "inset-inline-end",
-    "margin-top", "margin-right", "margin-bottom", "margin-left", "margin-inline-start", "margin-inline-end",
+/// The properties an `@position-try` rule may set (longhands, physical
+/// and logical).
+const POSITION_TRY_PROPERTIES: [&str; 32] = [
+    "top", "right", "bottom", "left", "inset-inline-start", "inset-inline-end", "inset-block-start", "inset-block-end",
+    "margin-top", "margin-right", "margin-bottom", "margin-left", "margin-inline-start", "margin-inline-end", "margin-block-start", "margin-block-end",
     "width", "height", "min-width", "min-height", "max-width", "max-height",
+    "inline-size", "block-size", "min-inline-size", "min-block-size", "max-inline-size", "max-block-size",
     "align-self", "justify-self", "position-anchor", "position-area",
 ];
 
