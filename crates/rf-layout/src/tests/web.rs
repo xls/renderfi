@@ -207,3 +207,35 @@ fn a_picture_with_a_percent_width_adds_nothing_to_the_min_content() {
     let (t, _, a, _) = header_with_picture(s());
     assert_eq!(t.layout(a).rect.width, 319.0);
 }
+
+/// A card `flex: 0 0 120px` (and a grid track of `min-content`) with a
+/// picture of 960 x 640 that is `position: absolute; inset: 0; width:
+/// 100%; height: 100%`: the picture is out of the flow, it adds nothing to
+/// the card, and it is as large as the card (Chromium: 120 x 150).
+#[test]
+fn an_absolute_picture_adds_nothing_and_fills_its_box() {
+    let abs = || Style {
+        position: Position::Absolute,
+        inset: Edges::all(Px(0.0)),
+        size: Size { width: Percent(100.0), height: Percent(100.0) },
+        ..s()
+    };
+    let mut t = Tree::default();
+    let pic = t.image(abs(), 960.0, 640.0);
+    let card = t.node(Style { flex_grow: 0.0, flex_shrink: 0.0, flex_basis: Px(120.0), size: Size { width: Auto, height: Px(150.0) }, ..s() }, &[pic]);
+    let other = t.leaf(Style { flex_grow: 0.0, flex_shrink: 0.0, flex_basis: Px(120.0), ..height(150.0) });
+    let row = t.node(Style { gap: Size { width: 8.0, height: 0.0 }, ..width(380.0) }, &[card, other]);
+    t.run(row, W, W);
+    assert_rect(&t, card, 0.0, 0.0, 120.0, 150.0);
+    assert_rect(&t, pic, 0.0, 0.0, 120.0, 150.0);
+    assert_rect(&t, other, 128.0, 0.0, 120.0, 150.0);
+    // a min-content grid track: the picture adds nothing (the track is 0)
+    let mut t = Tree::default();
+    let pic = t.image(abs(), 960.0, 640.0);
+    let cell = t.node(height(150.0), &[pic]);
+    let grid = Style { display: Display::Grid, grid: Some(Box::new(GridTemplate { columns: vec![TrackSize::MinContent], ..GridTemplate::DEFAULT })), ..width(380.0) };
+    let root = t.node(grid, &[cell]);
+    t.run(root, W, W);
+    assert_eq!(t.layout(cell).rect.width, 0.0);
+    assert_rect(&t, pic, 0.0, 0.0, 0.0, 150.0);
+}

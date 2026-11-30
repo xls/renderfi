@@ -402,3 +402,66 @@ fn balance_and_pretty_break_only_between_words() {
         assert_eq!(line_texts(&ui, id), ["Welcome", "back"], "#{id}");
     }
 }
+
+/// A QOI picture of `w` x `h` pixels of one color.
+fn qoi(w: u32, h: u32) -> Vec<u8> {
+    let mut b = b"qoif".to_vec();
+    b.extend(w.to_be_bytes());
+    b.extend(h.to_be_bytes());
+    b.extend([4, 0, 0xff, 200, 120, 40, 255]);
+    let mut left = (w * h - 1) as usize;
+    while left > 0 {
+        let run = left.min(62);
+        b.push(0xc0 | (run as u8 - 1));
+        left -= run;
+    }
+    b.extend([0, 0, 0, 0, 0, 0, 0, 1]);
+    b
+}
+
+/// Found by a port of a web app (every card with a picture): a picture
+/// that is `position: absolute` with `inset: 0; width: 100%; height: 100%`
+/// fills its card. It adds nothing to the size of the card (it is out of
+/// the flow), and with `z-index: -1` in an `isolation: isolate` box it is
+/// drawn above the card's background and under its words. Chromium: every
+/// card is 120 x 150, the picture too.
+#[test]
+fn an_absolute_picture_fills_its_card() {
+    let mut ui = Ui::with_threads(1);
+    ui.load_image("hero", &qoi(960, 640)).unwrap();
+    let root = ui
+        .load_markup(
+            r#"<link rel="preset" href="html">
+<body style="background: #222; color: white; margin: 0; padding: 10px">
+  <style>
+    .row { display: flex; gap: 8px; width: 380px; overflow-x: auto; }
+    .card { position: relative; flex: 0 0 120px; display: flex; height: 150px; }
+    .face { position: relative; flex: 1; min-width: 0; display: flex; flex-direction: column; justify-content: flex-end; border-radius: 16px; overflow: hidden; background: #0008a8; }
+    .host { position: absolute; inset: 0; isolation: isolate; }
+    .host img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; z-index: -1; object-position: center top; }
+    .words { position: relative; z-index: 2; padding: 0 8px 8px; text-align: center; }
+  </style>
+  <div class="row">
+    <div id="c1" class="card"><div id="f1" class="face"><span id="host" class="host"><img id="img" alt="" src="hero"></span><div id="w1" class="words">one</div></div></div>
+    <div id="c2" class="card"><div class="face"><div class="words">two</div></div></div>
+    <div id="c3" class="card"><div class="face"><div class="words">three</div></div></div>
+  </div>
+</body>"#,
+        )
+        .unwrap_or_else(|e| panic!("{e:#?}"));
+    ui.set_root(root).unwrap();
+    ui.update(400.0, 170.0);
+    assert_eq!(rect(&ui, "c1"), (10.0, 10.0, 120.0, 150.0), "{}", ui.dump_tree());
+    assert_eq!(rect(&ui, "c2"), (138.0, 10.0, 120.0, 150.0));
+    assert_eq!(rect(&ui, "c3"), (266.0, 10.0, 120.0, 150.0));
+    assert_eq!(rect(&ui, "host"), (10.0, 10.0, 120.0, 150.0), "{}", ui.dump_tree());
+    assert_eq!(rect(&ui, "img"), (10.0, 10.0, 120.0, 150.0));
+    let words = rect(&ui, "w1");
+    assert!(words.0 == 10.0 && words.2 == 120.0 && words.1 > 100.0, "{words:?}");
+    // drawn: the picture over the card's background, in its round corners,
+    // the words over the picture
+    let s = ui.render(400, 170, 1.0);
+    assert_eq!((s.pixel(70, 20), s.pixel(190, 20), s.pixel(11, 11)), (0xffc8_7828, 0xff00_08a8, 0xff22_2222));
+    let white = (130..152).flat_map(|y| (10..130).map(move |x| (x, y))).filter(|&(x, y)| s.pixel(x, y) == 0xffff_ffff).count();
+    assert!(white > 10, "the words show over the picture");
+}

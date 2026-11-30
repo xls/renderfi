@@ -317,7 +317,8 @@ impl Ui {
     /// `node`. Blocks become children. A run of text and inline elements
     /// with text in it becomes one text node, so it flows in lines. In a
     /// run without text every element is a child of its own (a flex or
-    /// grid item, or a block), a span in a text node of its own.
+    /// grid item, or a block), a span with words in a text node of its own
+    /// (a span with only boxes in it is a box).
     pub(crate) fn html_children(&mut self, doc: &Arc<Document>, i: usize, node: NodeId, errors: &mut Vec<Diagnostic>, created: &mut Vec<NodeId>) {
         let kids = &doc.nodes[i].children;
         // a button is a flex row: each box in it (an icon, say) is an item
@@ -353,7 +354,10 @@ impl Ui {
             } else {
                 for &c in run.iter().filter(|&&c| !blank(c)) {
                     let NodeKind::Element { tag, .. } = &doc.nodes[c].kind else { continue };
-                    if self.type_of(tag).is_some_and(|t| self.is_span_type(t)) {
+                    // (a span with no text in it, only boxes, is a box: a
+                    // `position: absolute` one then places against its
+                    // parent, as on the web, and adds nothing to a line)
+                    if self.type_of(tag).is_some_and(|t| self.is_span_type(t)) && has_words(doc, c) {
                         self.html_line(doc, &[c], node, errors, created);
                     } else if let Some(child) = self.build_element(doc, c, errors, created) {
                         let _ = self.ctx.append_child(node, child);
@@ -556,4 +560,12 @@ impl Ui {
         }
     }
 
+}
+
+/// Is there text that shows (not only spaces) in markup node `i`?
+fn has_words(doc: &Document, i: usize) -> bool {
+    match &doc.nodes[i].kind {
+        NodeKind::Text(t) => !t.trim().is_empty(),
+        NodeKind::Element { .. } => doc.nodes[i].children.iter().any(|&c| has_words(doc, c)),
+    }
 }
