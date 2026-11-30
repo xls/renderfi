@@ -7980,13 +7980,21 @@ impl FrameState {
         }
         let mut todo: Vec<NodeId> = rebuild.iter().copied().collect();
         todo.extend(changed.iter().filter(|c| !c.1).map(|c| c.0));
-        // a span or a box in text changed: its text node shows it
-        for k in 0..todo.len() {
-            if let Some(p) = ctx.node(todo[k]).and_then(|n| n.parent).filter(|&p| is_text(p))
+        // a span or a box in text changed: its text node shows it (through
+        // the spans around it; and a text that is a box in a text is shown
+        // by that text in turn)
+        let mut k = 0;
+        while k < todo.len() {
+            let mut p = ctx.node(todo[k]).and_then(|n| n.parent);
+            while let Some(s) = p.filter(|&s| is_kind(ctx, s, types.span) && !is_text(s)) {
+                p = ctx.node(s).and_then(|n| n.parent);
+            }
+            if let Some(p) = p.filter(|&p| is_text(p))
                 && rebuild.insert(p)
             {
                 todo.push(p);
             }
+            k += 1;
         }
         // kept layer pictures: a node that is built again has a new picture;
         // one that only moved changes the pictures of the nodes above it
@@ -8480,7 +8488,9 @@ impl FrameState {
         // taken out while it is built: the text of a node reads the styles of others
         let Some(mut nl) = slot.take_if(|n| n.id == id) else { return };
         let rect = Rect::new(px + l.rect.x, py + l.rect.y, l.rect.width, l.rect.height);        // (a node that was a span in a text has nothing of a box yet)
-        let full = rebuild.remove(&id) || !nl.placed || nl.is_span;
+        // (a text that is a box now, its spans pieces of no text: its old
+        // lines go)
+        let full = rebuild.remove(&id) || !nl.placed || nl.is_span || (nl.text.is_some() && !text_leaf_styled(ctx, id, types, &self.layouts, Some(&nl.style)));
         let moved = !nl.placed || (rect.x, rect.y) != (nl.rect.x, nl.rect.y);
         // the clip a widget gave the node goes when the node has left that
         // widget (also when its box stays where it was: a hidden node at 0, 0)
@@ -8679,16 +8689,20 @@ impl FrameState {
             }
             // the boxes in the text go where the text layout put them
             // (on whole pixels, so text inside a box stays sharp)
-            // (the spans that are boxes in a text with `display: none` were
-            // not laid out: an old place of theirs, as a piece, holds no more)
+            // (the boxes in a text with `display: none` have no place, as
+            // nothing inside a node with `display: none` has: they were not
+            // laid out, and an old place of theirs holds no more)
             let none = nl.style.layout.display == L::Display::None;
-            if none && full {
-                for &c in nl.inlines().iter().filter(|&&c| c != NodeId::NULL && is_kind(ctx, c, types.span)) {
-                    self.unplace(ctx, c);
+            if none {
+                for k in 0..nl.inlines().len() {
+                    let c = nl.inlines()[k];
+                    if c != NodeId::NULL {
+                        self.unplace(ctx, c);
+                    }
                 }
             }
             if let Some(tl) = &nl.text {
-                for (&c, at) in nl.inlines().iter().zip(&tl.inlines).filter(|(c, _)| **c != NodeId::NULL && !(none && is_kind(ctx, **c, types.span))) {
+                for (&c, at) in nl.inlines().iter().zip(&tl.inlines).filter(|(c, _)| **c != NodeId::NULL && !none) {
                     let (x, y) = inline_corner(content, &nl.style.text, at, self.inline.get(&c), item);
                     // an absolute box: against its containing block
                     if self.layout_style(c).is_some_and(|s| s.layout.position.out_of_flow()) {
