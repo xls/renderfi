@@ -2638,6 +2638,11 @@ pub fn compute_layered_split(ctx: &Context, node: NodeId, parent_text: &TextStyl
     let last = first + set.len();
     read |= crate::color::with_context(cx, || {
         for (i, (name, value)) in all().enumerate() {
+            // (the values set on the node have no order of their own: of
+            // them, a logical value wins over the physical one of its
+            // side; a style attribute that needs the order goes through
+            // the cascade)
+            late.seq = if (first..last).contains(&i) { last as u32 } else { i as u32 + 1 };
             let used = match value {
                 _ if matches!(*name, a::FONT_SIZE | a::COLOR | a::COLOR_SCHEME | a::ACCENT_COLOR | a::LINE_HEIGHT) => true,
                 Value::Null => {
@@ -2938,6 +2943,9 @@ struct Late<'v> {
     /// (nearly no node has one). Which side they are is known when the
     /// direction and the writing mode are.
     logical: Option<Box<Logical>>,
+    /// The place in the cascade of the value that is applied (see
+    /// [`Logical`]).
+    seq: u32,
     /// The 3D properties that are set (`perspective`, `transform-style`,
     /// ...): nearly no node has one. The list and the origin are read at
     /// the end.
@@ -3003,23 +3011,32 @@ fn anchored<'v>(late: &mut Late<'v>, value: &Value, env: &LenEnv, slot: for<'a> 
     }
 }
 
-/// The logical properties of the box, where set. A logical value wins
-/// over the physical value of its side: the values come to `apply` by
-/// name, not in the order they were declared in, so that order is not
-/// known here.
+/// The logical properties of the box, where set. A logical value and a
+/// physical one of the same side (`padding-block-start` and `padding-top`
+/// in horizontal-tb) are one group: the later one in the cascade wins
+/// (CSS Logical 1, section 4). The side is known only at the end, so each
+/// value keeps its place in the cascade (`Late::seq`), and the physical
+/// values set after a logical one keep theirs.
 #[derive(Default)]
 struct Logical {
-    /// margin, padding, inset: inline start, inline end, block start, block end.
-    sides: [[Option<L::Dimension>; 4]; 3],
+    /// margin, padding, inset: inline start, inline end, block start,
+    /// block end, with the place in the cascade.
+    sides: [[Option<(L::Dimension, u32)>; 4]; 3],
     /// inline-size, block-size, min-inline-size, min-block-size,
     /// max-inline-size, max-block-size.
-    sizes: [Option<L::Dimension>; 6],
+    sizes: [Option<(L::Dimension, u32)>; 6],
+    /// The place of the last physical value of margin, padding, inset by
+    /// side (top, right, bottom, left), when it came after a logical value.
+    physical: [[u32; 4]; 3],
+    /// The same for width, height, min-width, min-height, max-width,
+    /// max-height.
+    physical_sizes: [u32; 6],
 }
 
 impl Logical {
-    /// Note a logical value.
-    fn set(&mut self, name: Atom, d: L::Dimension) {
-        let v = Some(d);
+    /// Note a logical value at place `seq`.
+    fn set(&mut self, name: Atom, d: L::Dimension, seq: u32) {
+        let v = Some((d, seq));
         match name {
             a::MARGIN_INLINE_START => self.sides[0][0] = v,
             a::MARGIN_INLINE_END => self.sides[0][1] = v,
@@ -3042,14 +3059,51 @@ impl Logical {
         }
     }
 
+    /// Note a physical value at place `seq`, when `name` is one of a
+    /// logical group.
+    fn physical(&mut self, name: Atom, seq: u32) {
+        // (k: margin, padding, inset or the sizes; j: the side or the size, 4: all sides)
+        let (k, j) = match name {
+            a::MARGIN => (0, 4),
+            a::MARGIN_TOP => (0, 0),
+            a::MARGIN_RIGHT => (0, 1),
+            a::MARGIN_BOTTOM => (0, 2),
+            a::MARGIN_LEFT => (0, 3),
+            a::PADDING => (1, 4),
+            a::PADDING_TOP => (1, 0),
+            a::PADDING_RIGHT => (1, 1),
+            a::PADDING_BOTTOM => (1, 2),
+            a::PADDING_LEFT => (1, 3),
+            a::TOP => (2, 0),
+            a::RIGHT => (2, 1),
+            a::BOTTOM => (2, 2),
+            a::LEFT => (2, 3),
+            a::WIDTH => (3, 0),
+            a::HEIGHT => (3, 1),
+            a::MIN_WIDTH => (3, 2),
+            a::MIN_HEIGHT => (3, 3),
+            a::MAX_WIDTH => (3, 4),
+            a::MAX_HEIGHT => (3, 5),
+            _ => return,
+        };
+        match (k, j) {
+            (3, j) => self.physical_sizes[j] = seq,
+            (k, 4) => self.physical[k] = [seq; 4],
+            (k, j) => self.physical[k][j] = seq,
+        }
+    }
+
     /// Put the values on the physical sides `sides` names (see
     /// [`TextStyle::logical_sides`]); `vertical`: the inline size is the
-    /// height.
+    /// height. A physical value set later keeps its side.
     fn apply(&self, s: &mut L::Style, sides: [usize; 4], vertical: bool) {
         for (k, edges) in [&mut s.margin, &mut s.padding, &mut s.inset].into_iter().enumerate() {
             for (j, v) in self.sides[k].iter().enumerate() {
-                let Some(d) = *v else { continue };
+                let Some((d, seq)) = *v else { continue };
                 let side = sides[j];
+                if self.physical[k][side] > seq {
+                    continue;
+                }
                 // (padding has no auto)
                 let d = if k == 1 { no_auto(d) } else { d };
                 match side {
@@ -3061,9 +3115,12 @@ impl Logical {
             }
         }
         for (j, v) in self.sizes.iter().enumerate() {
-            let Some(d) = *v else { continue };
+            let Some((d, seq)) = *v else { continue };
             // (even: an inline size, which is the width in horizontal-tb)
             let width = (j % 2 == 0) != vertical;
+            if self.physical_sizes[j / 2 * 2 + !width as usize] > seq {
+                continue;
+            }
             let size = match j / 2 {
                 0 => &mut s.size,
                 1 => &mut s.min_size,
@@ -3096,6 +3153,10 @@ fn blank(text: TextStyle) -> ComputedStyle {
 /// Properties that are not style properties do nothing.
 /// Apply one value. False when `name` is no style property (it changes nothing).
 fn apply<'v>(ctx: &Context, cs: &mut ComputedStyle, late: &mut Late<'v>, env: &LenEnv, name: Atom, value: &'v Value) -> bool {
+    // (a logical value was set before: a physical one of its side may win)
+    if let Some(l) = &mut late.logical {
+        l.physical(name, late.seq);
+    }
     let current = cs.text.color;
     let s = &mut cs.layout;
     let v = || value.clone();
@@ -3331,7 +3392,7 @@ fn apply<'v>(ctx: &Context, cs: &mut ComputedStyle, late: &mut Late<'v>, env: &L
         | a::MIN_INLINE_SIZE
         | a::MIN_BLOCK_SIZE
         | a::MAX_INLINE_SIZE
-        | a::MAX_BLOCK_SIZE => late.logical.get_or_insert_default().set(name, len(value, env)),
+        | a::MAX_BLOCK_SIZE => late.logical.get_or_insert_default().set(name, len(value, env), late.seq),
         a::WRITING_MODE => {
             let m = match atom(v()) {
                 a::VERTICAL_RL => 1,

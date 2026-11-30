@@ -15,6 +15,9 @@ pub(crate) struct IndexedRule {
     /// when the index was made).
     media: Option<Media>,
     has_important: bool,
+    /// The rule sets a logical property of the box (`padding-block`,
+    /// `inline-size`, ...): see [`box_order`].
+    has_logical: bool,
     /// Where the rule is: (sheet index, rule index in that sheet).
     origin: (u32, u32),
     /// `Stylesheet::scope` of the rule's sheet.
@@ -558,10 +561,12 @@ impl Index {
             }
             ix.cq_units |= declarations.iter().any(|d| has_cq_unit(&d.value));
             ix.counters |= declarations.iter().any(|d| d.name.starts_with("counter-") || (d.name == "content" && (crate::content_uses_counters(&d.value) || crate::content_uses_quotes(&d.value))));
+            let has_logical = declarations.iter().any(|d| is_logical_box(&d.name));
             ix.rules.push(IndexedRule {
                 declarations,
                 media,
                 has_important: rule.declarations.iter().any(|d| d.important),
+                has_logical,
                 origin,
                 scope,
                 container,
@@ -783,6 +788,9 @@ impl Index {
         // 2. Apply in increasing priority; later writes win.
         let mut props = PropMap::default();
         self.each_declaration(matched, inline, &mut |d, step| props.apply(d, step));
+        // (nearly no element has a logical property: then nothing is done)
+        let logical = matched.iter().any(|&(_, r)| self.rules[r as usize].has_logical) || inline.iter().any(|d| is_logical_box(&d.name));
+        let mut seqs = Vec::new();
         // `revert-layer`: the value of the layer before (rare)
         if props.reverts {
             for list in [&mut props.normal, &mut props.custom] {
@@ -802,8 +810,11 @@ impl Index {
             out.push(("all", std::borrow::Cow::Borrowed(all.value), all.important));
         }
         for important in [false, true] {
+            let start = out.len();
+            seqs.clear();
             for p in props.normal.iter().filter(|p| p.important == important) {
                 let (name, value) = (p.name, p.value);
+                let n = out.len();
                 if !has_var(value) {
                     out.push((name, std::borrow::Cow::Borrowed(value), important));
                 } else if let Some(v) = substitute(value, &mut |n| self.lookup(vars, n), 0) {
@@ -815,6 +826,12 @@ impl Index {
                     }
                 }
                 // else: invalid at computed-value time; the property is dropped.
+                if logical && out.len() > n {
+                    seqs.push(p.seq);
+                }
+            }
+            if logical {
+                box_order(&mut out[start..], &seqs);
             }
         }
         own_vars
@@ -984,12 +1001,56 @@ fn covered_by_all(name: &str) -> bool {
     !matches!(name, "direction" | "unicode-bidi") && !name.starts_with("--")
 }
 
+/// A logical property of the box: a margin, padding, inset, border or
+/// size named by the text (`padding-block-start`, `inline-size`,
+/// `border-start-end-radius`, ...). Some other names match too (it is a
+/// quick test): that costs a little time, never a wrong result.
+pub fn is_logical_box(name: &str) -> bool {
+    name.contains("-block") || name.contains("-inline") || name == "inline-size" || name == "block-size" || name.starts_with("border-start-") || name.starts_with("border-end-")
+}
+
+/// A property of the box that a logical property can name: the margins,
+/// paddings, insets, borders and sizes.
+pub fn is_box(name: &str) -> bool {
+    is_logical_box(name)
+        || name.starts_with("margin")
+        || name.starts_with("padding")
+        || name.starts_with("border")
+        || name.starts_with("inset")
+        || matches!(name, "top" | "right" | "bottom" | "left" | "width" | "height" | "min-width" | "min-height" | "max-width" | "max-height")
+}
+
+/// Put the properties of the box among the winners `out` (by name) in
+/// the order of the cascade, `seqs` (one for each winner), in the places
+/// they have. A logical property and a physical one can set the same side
+/// (`padding-block-start` and `padding-top`): which side a logical one
+/// sets is only known when `direction` and `writing-mode` are, so the
+/// style reads them in this order, and the later one wins (CSS Logical
+/// 1, section 4).
+fn box_order(out: &mut [Won], seqs: &[u32]) {
+    let places: Vec<usize> = (0..out.len()).filter(|&i| is_box(out[i].0)).collect();
+    if places.len() < 2 {
+        return;
+    }
+    let mut by_seq = places.clone();
+    by_seq.sort_unstable_by_key(|&i| seqs[i]);
+    if by_seq == places {
+        return;
+    }
+    let moved: Vec<Won> = by_seq.iter().map(|&i| std::mem::replace(&mut out[i], ("", std::borrow::Cow::Borrowed(""), false))).collect();
+    for (&i, w) in places.iter().zip(moved) {
+        out[i] = w;
+    }
+}
+
 /// One winning declaration so far.
 struct Winner<'a> {
     name: &'a str,
     value: &'a str,
     step: u16,
     important: bool,
+    /// Where the declaration is in the order of the cascade.
+    seq: u32,
 }
 
 /// Winning values so far, each list kept sorted by name.
@@ -1001,11 +1062,14 @@ struct PropMap<'a> {
     all: Option<Winner<'a>>,
     /// Some value is `revert-layer`.
     reverts: bool,
+    /// The declarations seen so far.
+    seen: u32,
 }
 
 impl<'a> PropMap<'a> {
     fn apply(&mut self, d: &'a Declaration, step: u16) {
-        let w = Winner { name: &d.name, value: &d.value, step, important: d.important };
+        self.seen += 1;
+        let w = Winner { name: &d.name, value: &d.value, step, important: d.important, seq: self.seen };
         self.reverts |= is_revert_layer(&d.value);
         if d.name == "all" {
             // (one value for every property: what was declared before is gone)
