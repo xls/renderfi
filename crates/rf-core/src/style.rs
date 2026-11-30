@@ -2015,6 +2015,11 @@ impl TextRare {
     /// top of the line it is on (see `rf_text::TextStyle::line_top`).
     /// Not inherited.
     pub const LINE_TOP: u32 = 1 << 14;
+    /// `white-space` keeps the line breaks of the text (`pre`, `pre-wrap`,
+    /// `pre-line`, `break-spaces`; `white-space-collapse: preserve`,
+    /// `preserve-breaks`, `break-spaces`). Without it a line break that a
+    /// page read as HTML has in its text shows as a space. Inherited.
+    pub const KEEP_BREAKS: u32 = 1 << 15;
     /// The `text4` bits that are not inherited.
     pub const TEXT4_OWN: u32 = Self::TRIM_START | Self::TRIM_END | Self::EDGE_OVER | Self::EDGE_ALPHABETIC | Self::LINE_TOP;
     /// The node's language (`lang`) is not English: `hyphens: auto` does
@@ -2828,6 +2833,15 @@ fn button_box<'a>(cs: &mut ComputedStyle, values: impl Iterator<Item = &'a (Atom
         }
     } else if !align {
         cs.layout.align_items = L::AlignItems::Stretch;
+    }
+}
+
+/// Set or clear [`TextRare::KEEP_BREAKS`] (only a change touches the
+/// shared table of rare values).
+fn keep_breaks(t: &mut TextStyle, keep: bool) {
+    let has = t.rare != 0 && t.rare().text4 & TextRare::KEEP_BREAKS != 0;
+    if has != keep {
+        t.set_rare(|r| r.text4 ^= TextRare::KEEP_BREAKS);
     }
 }
 
@@ -3762,11 +3776,13 @@ fn apply<'v>(ctx: &Context, cs: &mut ComputedStyle, late: &mut Late<'v>, env: &L
             cs.text.nowrap = matches!(x, a::NOWRAP | a::PRE);
             cs.text.set_bits(TextStyle::BREAK_SPACES, if x == a::BREAK_SPACES { TextStyle::BREAK_SPACES } else { 0 });
             cs.text.set_bits(TextStyle::PRE_SPACES, if x == a::PRE { TextStyle::PRE_SPACES } else { 0 });
+            keep_breaks(&mut cs.text, matches!(x, a::PRE | a::PRE_WRAP | a::PRE_LINE | a::BREAK_SPACES));
         }
         a::WHITE_SPACE_COLLAPSE => {
             let x = atom(v());
             cs.text.set_bits(TextStyle::BREAK_SPACES, if x == a::BREAK_SPACES { TextStyle::BREAK_SPACES } else { 0 });
             cs.text.set_bits(TextStyle::PRE_SPACES, if matches!(x, a::PRESERVE | a::PRESERVE_SPACES) { TextStyle::PRE_SPACES } else { 0 });
+            keep_breaks(&mut cs.text, matches!(x, a::PRESERVE | a::PRESERVE_BREAKS | a::BREAK_SPACES));
         }
         a::TEXT_WRAP_MODE => cs.text.nowrap = atom(v()) == a::NOWRAP,
         a::TEXT_WRAP_STYLE => {
