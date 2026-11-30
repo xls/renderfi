@@ -532,8 +532,8 @@ typedef struct RfInputEvent {
     RfKey key;
     uint32_t character; /* Unicode code point for RF_KEY_CHARACTER. */
     RfModifierFlags modifiers; /* Modifier keys held (any event type may set it). */
-    RfPointerKind pointerKind; /* Pointer events: mouse, pen or touch. Kept for touch and pen support: not used yet. */
-    uint32_t pointerId; /* Pointer events: tells pointers apart (the fingers of a multi-touch, a pen, the mouse). 0 for the mouse. Not used yet. */
+    RfPointerKind pointerKind; /* Pointer events (move, down, up, leave, cancel): mouse, pen or touch. Give every finger and pen event with its kind: a finger then works as in a phone's browser. A drag scrolls the scroll container under it (as touch-action allows) and flings on, a tap clicks and gives the focus, a long press is a right click (the context menu), :hover goes when the finger leaves, and two fingers pinch an on-pinch node or scroll together. A pen scrolls and taps like a finger and hovers like a mouse. */
+    uint32_t pointerId; /* Pointer events of a pen or a finger: tells pointers apart (the fingers of a multi-touch). Each finger keeps its id from down to up (the web's PointerEvent.pointerId). 0 for the mouse. */
     float pressure; /* Pen and touch: 0 to 1 (0.5 when the device cannot tell). Not used yet. */
     float tiltX; /* Pen: the angle from upright towards +x, -90 to 90 degrees. Not used yet. */
     float tiltY; /* Pen: the same towards +y. Not used yet. */

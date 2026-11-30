@@ -7,7 +7,7 @@
 //! `RF_ONLY=<case>`. A longer run:
 //! `RF_SEED=7 RF_CASES=20000 cargo test -p renderfi --test bughunt_ui_fuzz -- --nocapture`
 
-use renderfi::{Input, Key, Modifiers, NodeId, PointerButton, ScrollPhase, ScrollSource, Ui};
+use renderfi::{Input, Key, Modifiers, NodeId, PointerButton, PointerEvent, PointerKind, PointerPhase, ScrollPhase, ScrollSource, Ui};
 
 struct Rng(u64);
 
@@ -392,7 +392,7 @@ fn one_input(r: &mut Rng, size: (f32, f32)) -> Input {
     let mods = Modifiers { shift: r.chance(25), ctrl: r.chance(25), alt: r.chance(10), logo: r.chance(5) };
     let (x, y) = (coord(r, size.0), coord(r, size.1));
     let button = [PointerButton::Primary, PointerButton::Primary, PointerButton::Secondary, PointerButton::Middle, PointerButton::Other(9)][r.below(5)];
-    match r.below(22) {
+    match r.below(26) {
         0..=3 => Input::PointerMove { x, y },
         4 | 5 => Input::PointerDown { x, y, button, mods },
         6 | 7 => Input::PointerUp { x, y, button },
@@ -412,7 +412,13 @@ fn one_input(r: &mut Rng, size: (f32, f32)) -> Input {
         17 | 18 => Input::Text(r.pick(&["a", "", "\u{301}", "\u{1F468}\u{200D}\u{1F469}", "\n", "\u{0}", "\u{5d0}", "many words", "\u{202e}"]).to_string()),
         19 => Input::ImePreedit(r.pick(&["", "ka", "\u{304b}\u{306a}", "\u{301}\u{301}", "\n"]).to_string()),
         20 => Input::DropEnter { x, y, mimes: vec!["text/plain;charset=utf-8".into(), "text/uri-list".into()] },
-        _ => Input::Drop { x, y, mime: r.pick(&["text/plain;charset=utf-8", "text/uri-list", "image/png", ""]).to_string(), data: r.pick(&["hello", "file:///x\r\nfile:///y", "", "\u{0}"]).as_bytes().to_vec() },
+        21 => Input::Drop { x, y, mime: r.pick(&["text/plain;charset=utf-8", "text/uri-list", "image/png", ""]).to_string(), data: r.pick(&["hello", "file:///x\r\nfile:///y", "", "\u{0}"]).as_bytes().to_vec() },
+        // fingers and pens (two fingers often), as the touch model gets them
+        _ => {
+            let phase = [PointerPhase::Down, PointerPhase::Move, PointerPhase::Move, PointerPhase::Up, PointerPhase::Cancel, PointerPhase::Leave][r.below(6)];
+            let kind = [PointerKind::Touch, PointerKind::Touch, PointerKind::Pen, PointerKind::Mouse][r.below(4)];
+            Input::Pointer(PointerEvent { phase, x, y, button, mods, kind, id: r.below(3) as u32 })
+        }
     }
 }
 

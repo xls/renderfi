@@ -15,9 +15,12 @@
 //!   the view past its edge (with growing resistance); it springs back when
 //!   the fingers leave. A fling that hits an edge bounces the same way.
 //! - **Mouse drags**: in a scroll container with `scroll-drag: mouse` the
-//!   content follows a pressed mouse once it has moved [`DRAG_THRESHOLD`]
-//!   pixels, and flings on when the button goes up, like a touchpad. A press
-//!   that moves less stays a click.
+//!   content follows a pressed mouse once it has moved 4 pixels, and
+//!   flings on when the button goes up, like a touchpad. A press that moves
+//!   less stays a click.
+//! - **Finger and pen drags** ([`crate::Input::Pointer`]): the same for
+//!   every scroll container, after [`crate::TOUCH_SLOP`] pixels (see the
+//!   `touch` module). `touch-action` says which pans a container may take.
 //! - **Snapping**: a scroll container with `scroll-snap-type` comes to rest
 //!   where an item (`scroll-snap-align`) lines up, after a fling, a burst of
 //!   wheel notches or a key.
@@ -27,7 +30,6 @@
 //! ([`Ui::now`]), so the result does not depend on the frame rate, and tests
 //! set the time ([`Ui::set_time`]) instead of sleeping.
 
-use crate::input::DRAG_THRESHOLD;
 use crate::{Key, Modifiers, NodeId, Ui};
 use rf_core::style::{Overscroll, ScrollStyle, SnapAlign, TouchAction};
 use std::collections::VecDeque;
@@ -798,8 +800,9 @@ impl Ui {
     }
 
     /// The primary button went down on `hit`. When a container with
-    /// `scroll-drag: mouse` is above it, remember the press: a move past
-    /// [`DRAG_THRESHOLD`] drags that container. A press on such a container
+    /// `scroll-drag: mouse` is above it (any scroll container for a finger
+    /// or a pen), remember the press: a move past [`Ui::drag_slop`] drags
+    /// that container. A press on such a container
     /// that still moves (a fling, a snap) catches it at once.
     pub(crate) fn drag_scroll_press(&mut self, hit: Option<NodeId>, x: f32, y: f32) {
         self.input.physics.mouse = None;
@@ -845,7 +848,7 @@ impl Ui {
             Some(n) => n,
             None => {
                 let (dx, dy) = (x - d.press.0, y - d.press.1);
-                if dx.hypot(dy) < DRAG_THRESHOLD {
+                if dx.hypot(dy) < self.drag_slop() {
                     return false;
                 }
                 // a recognizer of the press took the pointer (gesture.rs)
@@ -915,13 +918,15 @@ impl Ui {
     fn drag_scrollers(&self, start: NodeId) -> Vec<(NodeId, TouchAction)> {
         let mut out = Vec::new();
         let (mut allowed, mut claimed) = (TouchAction::AUTO, TouchAction::NONE);
+        // a finger or a pen drags every scroll container, the mouse only `scroll-drag: mouse` ones
+        let touch = self.input.press_kind != crate::PointerKind::Mouse;
         let mut cur = Some(start);
         while let Some(n) = cur {
             if self.takes_every_drag(n) {
                 break;
             }
             allowed = allowed.and(self.touch_action(n));
-            if self.scroller(n).is_some_and(|l| l.style.scroll.mouse_drag) {
+            if self.scroller(n).is_some_and(|l| touch || l.style.scroll.mouse_drag) {
                 let may = TouchAction { pan_x: allowed.pan_x && !claimed.pan_x, pan_y: allowed.pan_y && !claimed.pan_y };
                 if may != TouchAction::NONE {
                     out.push((n, may));

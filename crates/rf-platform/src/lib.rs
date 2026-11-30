@@ -292,6 +292,30 @@ pub enum MouseButton {
     Other(u16),
 }
 
+/// The device of an [`Event::Pointer`]: a pointer that is not the mouse.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PointerKind {
+    /// A pen on a tablet or on the screen.
+    Pen,
+    /// A finger on a touch screen.
+    Touch,
+}
+
+/// What the pointer of an [`Event::Pointer`] did.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PointerPhase {
+    /// It moved: a finger while it is down, a pen also while it hovers.
+    Moved,
+    /// It touched, or a button (a pen's barrel button) went down.
+    Down,
+    /// It left the screen, or the button went up.
+    Up,
+    /// The system took it (a gesture of the system, a palm).
+    Cancelled,
+    /// It left the window (a pen out of range).
+    Left,
+}
+
 /// Modifier keys held during an event.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Modifiers {
@@ -366,6 +390,60 @@ pub struct Appearance {
     /// (macOS: "Click in the scroll bar to: Jump to the spot"). Also on
     /// with `RF_SCROLLBAR_JUMP=1` on any system (`0` turns it off).
     pub scroll_jump: bool,
+    /// The pointing devices, for CSS `@media (pointer)`, `(hover)`,
+    /// `(any-pointer)` and `(any-hover)`. The web reads the page's own
+    /// media queries; Windows and Wayland say whether a touch screen and
+    /// a mouse are there; elsewhere a mouse.
+    pub pointer: PointerDevices,
+}
+
+/// How exact a pointing device is: CSS `pointer` and `any-pointer`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PointerAccuracy {
+    None,
+    /// A finger.
+    Coarse,
+    /// A mouse, a touchpad or a pen.
+    Fine,
+}
+
+/// The pointing devices of the system: the main one (`pointer`, `hover`)
+/// and all of them (`any_*`). The default is a mouse.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PointerDevices {
+    pub pointer: PointerAccuracy,
+    /// The main pointer can hover.
+    pub hover: bool,
+    /// Some pointer is exact (a mouse, a touchpad, a pen).
+    pub any_fine: bool,
+    /// Some pointer is a finger (a touch screen).
+    pub any_coarse: bool,
+    /// Some pointer can hover.
+    pub any_hover: bool,
+}
+
+impl PointerDevices {
+    /// A mouse: what a desktop has.
+    pub const MOUSE: PointerDevices = PointerDevices::from_devices(true, false);
+
+    /// From what is there: a mouse (or a touchpad) is the main pointer
+    /// when there is one, else a touch screen.
+    pub const fn from_devices(mouse: bool, touch: bool) -> PointerDevices {
+        let pointer = if mouse {
+            PointerAccuracy::Fine
+        } else if touch {
+            PointerAccuracy::Coarse
+        } else {
+            PointerAccuracy::None
+        };
+        PointerDevices { pointer, hover: mouse, any_fine: mouse, any_coarse: touch, any_hover: mouse }
+    }
+}
+
+impl Default for PointerDevices {
+    fn default() -> PointerDevices {
+        PointerDevices::MOUSE
+    }
 }
 
 /// Layout-independent named keys plus characters for everything else.
@@ -478,6 +556,13 @@ pub enum Event {
     PointerMoved { window: WindowId, x: f32, y: f32 },
     PointerLeft { window: WindowId },
     PointerButton { window: WindowId, x: f32, y: f32, button: MouseButton, pressed: bool, mods: Modifiers },
+    /// A pen or a finger on a touch screen, with an `id` that tells the
+    /// fingers of a multi-touch apart (each keeps its id from `Down` to
+    /// `Up`). The mouse comes as `PointerMoved`, `PointerButton` and
+    /// `PointerLeft`. `button` is `Left` for a finger and a pen tip.
+    /// Sent by the web (pointer events) and Windows (touch and pen as the
+    /// system's mouse messages: one finger).
+    Pointer { window: WindowId, x: f32, y: f32, phase: PointerPhase, kind: PointerKind, id: u32, button: MouseButton, mods: Modifiers },
     /// Logical pixels; positive y scrolls content down (wheel towards the user).
     /// `source` tells a wheel with notches from a touchpad (see [`WheelSource`]).
     Wheel { window: WindowId, dx: f32, dy: f32, mods: Modifiers, source: WheelSource },
@@ -637,6 +722,7 @@ impl Event {
             | Event::DragEnded { window, .. }
             | Event::ScrollPhase { window, .. }
             | Event::Pinch { window, .. }
+            | Event::Pointer { window, .. }
             | Event::PointerDelta { window, .. }
             | Event::PointerLockChanged { window, .. }
             | Event::Frame { window, .. }

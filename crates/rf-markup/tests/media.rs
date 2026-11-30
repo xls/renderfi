@@ -3,7 +3,7 @@
 
 mod common;
 
-use rf_markup::{ColorScheme, Contrast, Media, MediaEnv, Pointer, StyleIndex, parse_media_query, parse_stylesheet};
+use rf_markup::{ColorScheme, Contrast, Media, MediaEnv, Pointer, PointerDevices, StyleIndex, parse_media_query, parse_stylesheet};
 
 fn holds(src: &str, env: &MediaEnv, viewport: (f32, f32)) -> bool {
     parse_media_query(src).unwrap_or_else(|e| panic!("{src}: {e}")).matches_env(env, viewport)
@@ -58,7 +58,7 @@ fn orientation() {
 #[test]
 fn user_and_device_features() {
     let light = MediaEnv::default();
-    let dark = MediaEnv { color_scheme: ColorScheme::Dark, contrast: Contrast::More, pointer: Pointer::Coarse, hover: false, ..MediaEnv::default() };
+    let dark = MediaEnv { color_scheme: ColorScheme::Dark, contrast: Contrast::More, pointer: PointerDevices::TOUCH, ..MediaEnv::default() };
     let v = (500.0, 500.0);
     assert!(holds("(prefers-color-scheme: light)", &light, v) && !holds("(prefers-color-scheme: dark)", &light, v));
     assert!(holds("(prefers-color-scheme: dark)", &dark, v));
@@ -69,6 +69,28 @@ fn user_and_device_features() {
     assert!(holds("(forced-colors: none) and (prefers-reduced-transparency: no-preference)", &light, v));
     assert!(!holds("(forced-colors: active)", &light, v));
     assert!(parse_media_query("(prefers-color-scheme: blue)").unwrap_err().message.contains("light or dark"));
+}
+
+#[test]
+fn any_pointer_and_any_hover_ask_about_every_device() {
+    let v = (500.0, 500.0);
+    let at = |pointer| MediaEnv { pointer, ..MediaEnv::default() };
+    // a desktop with a mouse
+    let mouse = at(PointerDevices::MOUSE);
+    assert!(holds("(pointer: fine) and (hover: hover) and (any-pointer: fine) and (any-hover: hover)", &mouse, v));
+    assert!(!holds("(any-pointer: coarse)", &mouse, v) && !holds("(pointer: coarse)", &mouse, v));
+    // a phone: a finger only
+    let phone = at(PointerDevices::TOUCH);
+    assert!(holds("(pointer: coarse) and (hover: none) and (any-pointer: coarse) and (any-hover: none)", &phone, v));
+    assert!(!holds("(any-pointer: fine)", &phone, v) && !holds("(any-hover)", &phone, v) && holds("(any-pointer)", &phone, v));
+    // a laptop with a touch screen: the main pointer is the touchpad, a finger is there too
+    let laptop = at(PointerDevices { any_coarse: true, ..PointerDevices::MOUSE });
+    assert!(holds("(pointer: fine) and (any-pointer: coarse) and (any-pointer: fine) and (hover: hover)", &laptop, v));
+    assert!(!holds("(pointer: coarse)", &laptop, v));
+    // no pointer at all (a TV)
+    let none = at(PointerDevices { pointer: Pointer::None, hover: false, any_fine: false, any_coarse: false, any_hover: false });
+    assert!(holds("(any-pointer: none) and (pointer: none)", &none, v) && !holds("(any-pointer)", &none, v));
+    assert!(parse_media_query("(any-pointer: big)").unwrap_err().message.contains("fine, coarse or none"));
 }
 
 #[test]

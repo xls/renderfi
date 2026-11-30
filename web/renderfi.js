@@ -704,6 +704,11 @@ export function domHost(canvas, gpu, options = {}) {
   };
   let timer = 0;
   let frame = false;
+  // a phone shows its keyboard for a focus inside a tap's event only: the
+  // field is focused again then (`showKeyboard`), and the blur of that
+  // second focus is not a loss of the keyboard focus
+  let keyboardOpen = false;
+  let refocus = false;
   // beforeunload asks the user first (Platform::set_prevent_quit)
   let preventQuit = false;
   // paste: while the paste keys are down, the `paste` event brings the text
@@ -757,6 +762,7 @@ export function domHost(canvas, gpu, options = {}) {
     ime(allowed, x, y, _width, height) {
       // a phone shows its keyboard only where text can be typed
       field.inputMode = allowed ? "text" : "none";
+      if (!allowed) keyboardOpen = false;
       if (x >= 0) {
         // the IME's window opens at the field: put it at the caret
         const r = canvas.getBoundingClientRect();
@@ -767,6 +773,20 @@ export function domHost(canvas, gpu, options = {}) {
     pointerLock: (lock) => (lock ? canvas.requestPointerLock?.() : document.exitPointerLock?.()),
     fullscreen: (on) => (on ? canvas.requestFullscreen?.().catch(() => {}) : document.fullscreenElement && document.exitFullscreen()),
     focus: () => field.focus({ preventScroll: true }),
+    /**
+     * After a tap of a finger or a pen: when the tap gave a text field the
+     * focus (the app turned text input on while it handled the tap), focus
+     * the hidden field again, so the phone shows its keyboard. Browsers
+     * show it only for a focus inside the tap's own event.
+     */
+    showKeyboard() {
+      if (field.inputMode !== "text" || keyboardOpen) return;
+      keyboardOpen = true;
+      refocus = document.activeElement === field;
+      if (refocus) field.blur();
+      field.focus({ preventScroll: true });
+      refocus = false;
+    },
     async fetch(url) {
       const response = await fetch(url);
       return { status: response.status, bytes: new Uint8Array(await response.arrayBuffer()) };
@@ -808,25 +828,43 @@ export function domHost(canvas, gpu, options = {}) {
       window.addEventListener("orientationchange", safeArea);
 
       const queries = ["(prefers-color-scheme: dark)", "(prefers-reduced-motion: reduce)", "(prefers-contrast: more)"].map((q) => matchMedia(q));
-      const appearance = () => x.rf_web_appearance(...queries.map((q) => (q.matches ? 1 : 0)));
+      // the pointing devices, for the UI's @media (pointer), (hover), (any-pointer), (any-hover)
+      const pointers = ["(pointer: coarse)", "(pointer: fine)", "(hover: hover)", "(any-pointer: coarse)", "(any-pointer: fine)", "(any-hover: hover)"].map((q) => matchMedia(q));
+      const pointerBits = () => pointers.reduce((bits, q, i) => bits | (q.matches ? 2 << i : 0), 1);
+      const appearance = () => x.rf_web_appearance(...queries.map((q) => (q.matches ? 1 : 0)), pointerBits());
       appearance();
-      queries.forEach((q) => q.addEventListener("change", appearance));
+      [...queries, ...pointers].forEach((q) => q.addEventListener("change", appearance));
 
+      // The app decides what a finger does (scroll, tap, pinch: renderfi's
+      // touch.rs), so the browser does nothing with the canvas: no scroll,
+      // no zoom, no double-tap wait.
       canvas.style.touchAction = "none";
       // the press must not move the focus away from the text field
       canvas.addEventListener("mousedown", (e) => e.preventDefault());
       canvas.addEventListener("contextmenu", (e) => e.preventDefault());
+      // pointerType as the program counts it: 0 mouse, 1 pen, 2 touch
+      const device = (e) => (e.pointerType === "touch" ? 2 : e.pointerType === "pen" ? 1 : 0);
+      const pointer = (kind, e, button) => x.rf_web_pointer(kind, ...at(e), button, modifiers(e, mac), device(e), e.pointerId >>> 0);
       canvas.addEventListener("pointerdown", (e) => {
-        canvas.setPointerCapture(e.pointerId);
+        canvas.setPointerCapture?.(e.pointerId);
         host.focus();
-        x.rf_web_pointer(1, ...at(e), e.button, modifiers(e, mac));
+        pointer(1, e, e.button);
       });
-      canvas.addEventListener("pointerup", (e) => x.rf_web_pointer(2, ...at(e), e.button, modifiers(e, mac)));
-      canvas.addEventListener("pointercancel", () => x.rf_web_pointer(3, 0, 0, 0, 0));
-      canvas.addEventListener("pointerleave", () => x.rf_web_pointer(3, 0, 0, 0, 0));
+      canvas.addEventListener("pointerup", (e) => {
+        pointer(2, e, e.button);
+        // a tap on a text field: the phone's keyboard (iOS also in touchend)
+        if (device(e) !== 0) host.showKeyboard();
+      });
+      canvas.addEventListener("touchend", () => host.showKeyboard(), { passive: true });
+      canvas.addEventListener("pointercancel", (e) => pointer(4, e, 0));
+      canvas.addEventListener("pointerleave", (e) => pointer(3, e, 0));
       canvas.addEventListener("pointermove", (e) => {
         if (document.pointerLockElement === canvas) x.rf_web_pointer_delta(e.movementX, e.movementY);
-        else x.rf_web_pointer(0, ...at(e), 0, modifiers(e, mac));
+        else pointer(0, e, 0);
+      });
+      // the user closed the keyboard (the viewport is as high again): a tap opens it again
+      globalThis.visualViewport?.addEventListener("resize", () => {
+        if (visualViewport.height >= window.innerHeight * 0.9) keyboardOpen = false;
       });
       document.addEventListener("pointerlockchange", () => x.rf_web_pointer_lock_changed(document.pointerLockElement === canvas ? 1 : 0));
       canvas.addEventListener(
@@ -896,8 +934,10 @@ export function domHost(canvas, gpu, options = {}) {
       field.addEventListener("paste", paste);
       // the app has the keyboard while the field or the copy has the focus
       const ours = (el) => el === field || (access?.layer.contains(el) ?? false);
-      field.addEventListener("focus", () => x.rf_web_focus(1));
+      field.addEventListener("focus", () => refocus || x.rf_web_focus(1));
       field.addEventListener("blur", (e) => {
+        if (refocus) return; // (showKeyboard focuses the field again at once)
+        keyboardOpen = false;
         if (!ours(e.relatedTarget)) x.rf_web_focus(0);
       });
       access?.connect(runtime, { key, typed, composition, compositionEnd, paste, ours, focus: (on) => x.rf_web_focus(on ? 1 : 0) });

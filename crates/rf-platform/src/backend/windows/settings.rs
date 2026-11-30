@@ -38,6 +38,7 @@ impl Settings {
                 high_contrast: high_contrast(),
                 // Windows has no "jump to the spot" setting (Shift+click jumps)
                 scroll_jump: false,
+                pointer: pointer_devices(),
             },
             cleartype: cleartype(),
         }
@@ -78,6 +79,15 @@ fn accent_color() -> Option<u32> {
     // The alpha of the colorization color is the glass strength, not part
     // of the color.
     (hr == S_OK).then(|| accent_rgb((argb >> 16) as u8, (argb >> 8) as u8, argb as u8))
+}
+
+/// A mouse (`SM_MOUSEPRESENT`) and a touch screen that is ready
+/// (`SM_DIGITIZER`): a tablet without a mouse has a coarse main pointer.
+fn pointer_devices() -> crate::PointerDevices {
+    // SAFETY: plain queries.
+    let (mouse, digitizer) = unsafe { (GetSystemMetrics(SM_MOUSEPRESENT) != 0, GetSystemMetrics(SM_DIGITIZER)) };
+    let touch = digitizer & (NID_INTEGRATED_TOUCH | NID_EXTERNAL_TOUCH) != 0 && digitizer & NID_READY != 0;
+    crate::PointerDevices::from_devices(mouse, touch)
 }
 
 fn high_contrast() -> bool {
