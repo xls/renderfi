@@ -713,7 +713,9 @@ export function domHost(canvas, gpu, options = {}) {
       probe.style.cssText = "position: fixed; visibility: hidden; pointer-events: none; padding: env(safe-area-inset-top, 0px) env(safe-area-inset-right, 0px) env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px)";
       document.body.appendChild(probe);
       const safeArea = () => {
-        const s = getComputedStyle(probe);
+        // (a test's small DOM has no computed styles)
+        const s = globalThis.getComputedStyle?.(probe);
+        if (!s) return;
         x.rf_web_safe_area(...["paddingTop", "paddingRight", "paddingBottom", "paddingLeft"].map((p) => parseFloat(s[p]) || 0));
       };
       safeArea();
