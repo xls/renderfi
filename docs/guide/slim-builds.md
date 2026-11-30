@@ -36,8 +36,9 @@ and degrades in a clear way:
   ...") and each frame fails with that error. `RF_RENDERER=cpu` gives the
   same error. The inspector's screenshots (`Page.captureScreenshot`) fail
   with a message that names the feature. `Ui::render`, `render_to_png` and the CPU 3D
-  renderer (`Soft3d`) are not there; vector colour glyphs (COLR, SVG
-  fonts) draw in one colour, as on the web.
+  renderer (`Soft3d`) are not there; SVG colour glyphs are not drawn, as
+  on the web. Layered colour glyphs (COLR, as Segoe UI Emoji on Windows)
+  are drawn in Rust.
 - Without `font-sans-bold` bold text is the regular face made bold by
   drawing (as browsers do); without `font-mono` mono text uses the sans
   face. With no bundled font, `system-fonts` gives the installed
@@ -130,6 +131,11 @@ conditions of `@import` on every at-rule of the file, and the sizes of
 inline `<svg>` from CSS. They are standard CSS, so they stay in the core;
 the limits went up with them (hello 5,500,000, slim 5,930,000, the game
 HUD 5,535,000 bytes).
+
+About 20 KB more (hello 5,517,408 bytes, slim 5,949,104, the game HUD
+5,550,256) on 2026-12-01: the COLR colour glyphs (layers, gradients,
+blend modes) are drawn in Rust without the CPU renderer, so emoji of a
+COLR font (Segoe UI Emoji on Windows) show in every native GPU build.
 
 The headless platform has no GPU, so the builds without the CPU renderer
 draw no pixels there: their resident memory is without a frame buffer.

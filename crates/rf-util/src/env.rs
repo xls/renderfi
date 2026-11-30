@@ -140,7 +140,7 @@ pub const VARS: &[Var] = &[
     var(Library, "RF_MAX_FPS", Number, "the display's rate", "`AppOptions::max_animation_fps`", "The most frames per second for animations (1 to 1000). Input still gets every display frame. On macOS it also caps the display's frame events."),
     var(Library, "RF_MODE", Choice(&["release", "debug", "editor"]), "debug in a debug build, else release", "`Ui::set_mode`", "The mode the UI starts in. Debug mode turns the developer tools on."),
     var(Library, "RF_PLATFORM", Choice(&["auto", "headless", "wayland", "x11", "macos", "windows", "ios", "web"]), "auto", "`Platform::headless`, `rf_app::run_on`", "The window system to use. `headless` opens no window: for tests and servers."),
-    var(Library, "RF_PRESENT_MODE", Choice(&["low-latency", "vsync", "immediate"]), "low-latency", "`AppOptions::present_mode`", "How frames go to the display."),
+    var(Library, "RF_PRESENT_MODE", Choice(&["low-latency", "vsync", "immediate"]), "vsync", "`AppOptions::present_mode`", "How frames go to the display."),
     var(Library, "RF_RENDERER", Choice(&["vulkan", "metal", "d3d12", "webgpu", "cpu"]), "the best one that works", "`Renderer::cpu`, `Renderer::new`", "The renderer of a window. `cpu` needs no GPU."),
     var(Library, "RF_RENDER_THREAD", Flag, "0", "`AppOptions::render_thread`", "Record and present on a render thread."),
     var(Library, "RF_SCALE", Number, "the screen's", "`Ui::update` with the scale of your choice", "The scale factor of windows on X11 (1, 1.5, 2)."),

@@ -215,8 +215,9 @@ that the app's fonts have costs nothing more.
   (`rf-render/src/raster.rs`), not by fatmap. Fills, strokes (joins, caps,
   dashes) and gradients work. Edge pixels can differ a little from the
   native ones (in the test pictures they do not).
-- **Colour glyphs**: picture fonts (`CBDT`, `sbix`) work. Vector colour
-  fonts (`COLR`, SVG) are not drawn: they need fatmap.
+- **Colour glyphs**: picture fonts (`CBDT`, `sbix`) and layered fonts
+  (`COLR` version 0 and 1, drawn in Rust: `rf-render/src/color_glyph_paint.rs`)
+  work. SVG colour fonts are not drawn: they need fatmap.
 - **No LCD text**: a browser does not tell the layout of the screen's
   stripes, and the blend needs an optional WebGPU feature.
 - **3D scenes** (`set_target_scene`) are drawn by the built-in 3D pipeline

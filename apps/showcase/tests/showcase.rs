@@ -382,6 +382,42 @@ fn pictures() {
     t.save_screenshot(&out.join("stress.png"));
 }
 
+/// The moon list of the markers demo draws its markers: each marker is an
+/// emoji of an `@counter-style` (a moon phase) from the system's colour
+/// emoji font, drawn where the marker is (the CPU renderer drew colour
+/// glyphs of a moved run without the move: the moons were outside their
+/// markers). A machine without a colour emoji font skips the check.
+#[test]
+fn the_moon_markers_draw() {
+    // the app's fonts and the system's, as the window has them
+    let mut ui = showcase::new_ui(Some(1));
+    ui.set_time(0.0);
+    ui.enable_system_fonts();
+    let (moon, _) = ui.fonts().glyph_for_emoji('\u{1F311}', renderfi::FontId(0));
+    if !moon.is_color() {
+        eprintln!("SKIPPED: no colour emoji font on this system");
+        return;
+    }
+    let show = showcase::load_named(&mut ui, "default", Scheme::Dark);
+    let mut t = TestApp::new(ui, App(show), showcase::SIZE);
+    t.settle();
+    open_demo(&mut t, "text/markers");
+    t.advance(0.3);
+    let markers = t.ui.select("#stage .moon li-marker").unwrap();
+    assert_eq!(markers.len(), 5, "five moon markers");
+    let shot = t.screenshot();
+    for (i, &m) in markers.iter().enumerate() {
+        let r = t.ui.screen_rect(m).expect("a laid out marker");
+        let crop = rf_testkit::crop(&shot, r);
+        let bg = crop.pixel(0, 0);
+        let area = (crop.width() * crop.height()) as usize;
+        let ink = (0..crop.height()).flat_map(|y| (0..crop.width()).map(move |x| (x, y))).filter(|&(x, y)| crop.pixel(x, y) != bg).count();
+        // a moon fills about half of its marker; a missing glyph's box
+        // is a thin frame
+        assert!(ink * 3 > area, "marker {i} {:?} at {r:?} draws its moon: {ink} of {area} pixels", t.ui.text_content(m));
+    }
+}
+
 /// Transforms in the frame's list that are marked as moving (their text is
 /// drawn as a scaled picture, not sharp).
 fn moving_transforms(t: &mut TestApp<App>) -> usize {

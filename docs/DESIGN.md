@@ -3008,9 +3008,11 @@ where shown frames are reported (Wayland today).
 called after the events of the loop turn, and it is false while a frame is
 on its way, so input that comes meanwhile is in the next frame, which is
 made when the display asks. Present modes (`PresentMode`,
-`RF_PRESENT_MODE`): low latency by default (Vulkan mailbox, else relaxed
+`RF_PRESENT_MODE`): vsync by default (FIFO; Direct3D 12 sync interval 1),
+so a window never shows more frames than its display, also where the frame
+clock gets no frame events; `low-latency` (Vulkan mailbox, else relaxed
 FIFO, else FIFO; Direct3D 12 sync interval 0 on a flip swapchain with a
-frame latency of 1), `vsync` for FIFO, `immediate` for tool windows. Two
+frame latency of 1) and `immediate` for tool windows. Two
 frames in flight at most (`FRAMES_IN_FLIGHT`). No wait without a limit on
 the UI thread: `vkAcquireNextImageKHR` gives up after 100 ms (the frame is
 left out and drawn again), and Direct3D 12 waits in the event loop, not in

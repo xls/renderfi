@@ -60,6 +60,9 @@ fn non_scaling_stroke_keeps_its_width_in_px() {
         let size = (80.0 * scale) as u32;
         let limits = Limits { exact: 4, edge_fraction: 0.06, worst: 96 };
         compare(&mut gpu, &format!("svg-non-scaling-{scale}"), &draw(64.0), &fonts, size, size, scale, limits);
+    }
+}
+
 /// Luminance masks whose picture has shapes over shapes (a black hole in
 /// a white rect), on groups with transforms and with a clip path: the
 /// mask's picture is drawn in a layer whose filter turns luminance into
