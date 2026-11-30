@@ -467,7 +467,7 @@ Values that are not valid for the property are a warning: `CSS: width: 2em: expe
 | `text-shadow` | shadows separated by commas (any number): `x y [blur] [color]`, or `none` | none | yes |
 | `font-style` | `normal`, `italic`, `oblique` | `normal` | yes |
 | `font-family` | a list of families: `sans`, `mono`, or names like `"Noto Serif", serif` (see [Fonts, emoji and other scripts](#fonts-emoji-and-other-scripts)) | `sans` | yes |
-| `line-height` | a multiple of `font-size`, like `1.25` (not pixels) | `1.25` | yes |
+| `line-height` | a multiple of `font-size`, like `1.25`, a length (`20px`), or `normal`: the height the font asks for (its ascent, descent and line gap, each rounded to whole pixels, as in browsers) | `1.25` (the HTML preset: `normal`) | yes |
 | `text-align` | `start`, `center`, `end`, `left`, `right`, `justify`. `start` is left, or right for right-to-left text | `start` | yes |
 | `direction` | `ltr`, `rtl` (see [Right to left](#right-to-left)) | `ltr` | yes |
 | `unicode-bidi` | `normal`, `embed`, `isolate`, `bidi-override`, `plaintext` (for the text of a text node) | `normal` | no |
@@ -491,7 +491,7 @@ Values that are not valid for the property are a warning: `CSS: width: 2em: expe
 | `text-overflow` | `clip`, `ellipsis` | `clip` | no |
 | `text-transform` | `none`, `uppercase`, `lowercase`, `capitalize` | `none` | yes |
 | `word-break` | `normal`, `break-all`, `keep-all`, `break-word` | `normal` | yes |
-| `overflow-wrap` (old name: `word-wrap`) | `normal`, `break-word`, `anywhere` | `break-word` | yes |
+| `overflow-wrap` (old name: `word-wrap`) | `normal`, `break-word`, `anywhere` | `normal` (a textarea: `break-word`) | yes |
 | `text-indent` | a length, or a percentage of the text's width | `0` | yes |
 | `font-variant-numeric` | `normal`, or words: `lining-nums`, `oldstyle-nums`, `proportional-nums`, `tabular-nums`, `diagonal-fractions`, `stacked-fractions`, `ordinal`, `slashed-zero` | `normal` | yes |
 | `font-variant-east-asian` | `normal`, or words: `jis78`, `jis83`, `jis90`, `jis04`, `simplified`, `traditional`, `full-width`, `proportional-width`, `ruby` | `normal` | yes |
@@ -586,8 +586,8 @@ The other units are the web's:
 | `vmin`, `vmax` | 1% of the window's smaller, larger side |
 | `svh`, `lvh`, `dvh`, `svw`, `lvw`, `dvw`, `svmin` ... `dvmax` | the same as `vh`, `vw`, `vmin` and `vmax`: a window has no browser bars that come and go, so the small, large and dynamic viewports are one |
 | `vi`, `vb` (and `svi` ... `dvb`) | the same as `vw` and `vh`: the inline axis is always horizontal |
-| `ch`, `ex` | half an em (the font is not measured for them) |
-| `cap` | 0.7 em; `ic`: one em |
+| `ch`, `ex` | the advance of "0" and the x-height of the node's font (half an em when the font has none) |
+| `cap` | the height of the capitals (0.7 em when the font does not say); `ic`: the advance of "水" (one em when the font has none) |
 | `lh` | the node's line height (for `line-height` itself: the parent's) |
 | `rlh` | the root node's line height |
 | `cqw`, `cqh`, `cqi`, `cqb`, `cqmin`, `cqmax` | 1% of the nearest container (see [@container](#container)) |
@@ -1741,8 +1741,7 @@ It works for left-to-right text without boxes inside; other text is clipped. For
 **`white-space`**: text nodes always keep the spaces and line breaks of their `text` (markup collapses white space when it reads loose text, as HTML does; a `text="..."` attribute is kept as written).
 So `pre-wrap` and `pre-line` wrap like `normal`, and `pre` is one line per line break like `nowrap`. With `break-spaces`, spaces at the end of a line take room and wrap instead of hanging out of the line. With `pre` (and `white-space-collapse: preserve` or `preserve-spaces` with `nowrap`), they take room and do not wrap, as on the web: a list marker `1. ` keeps the room of its space. Of the values of `white-space-collapse`, `collapse` and `preserve-breaks` change nothing in a text node.
 
-**`overflow-wrap`** says what happens to a word wider than the line. The default here is `break-word`: the word is cut at the end of the line (this was always so in renderfi; the web's default is `normal`).
-`normal` keeps the word whole: it sticks out of the box. **`word-break: break-all`** lets a line break between any two characters; `keep-all` stops breaks between Chinese, Japanese and Korean characters.
+**`overflow-wrap`** says what happens to a word wider than the line. The default is `normal`, as on the web: a line breaks only between words, and a word wider than the box stays whole and sticks out of it. `break-word` cuts the word at the end of the line; `anywhere` does too, and its cuts also count for the min-content width (a long URL then lets its box shrink). A textarea has `break-word`. Give text that can hold long words without spaces (URLs, chat messages) `overflow-wrap: anywhere`. `text-wrap: balance` and `pretty` only use the breaks between words. **`word-break: break-all`** lets a line break between any two characters; `keep-all` stops breaks between Chinese, Japanese and Korean characters.
 
 **`text-indent`** moves the start of the first line. It works for left-to-right text.
 

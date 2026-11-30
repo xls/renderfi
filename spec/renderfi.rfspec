@@ -5801,7 +5801,7 @@ type node "Base of every UI node: CSS box model + flexbox."
   prop text-overflow enum(clip|ellipsis) clip flags=layout "ellipsis: one-line text (white-space: nowrap, or an input) that is wider than its box ends with '…'. For left-to-right text without boxes inside."
   prop text-transform enum(none|uppercase|lowercase|capitalize) none flags=layout,inherited "Changes the letters shown, not the text property. Not for text fields."
   prop word-break enum(normal|break-all|keep-all|break-word) normal flags=layout,inherited "break-all: a line may break between any two characters. keep-all: no breaks between Chinese, Japanese and Korean characters. break-word: the same as normal."
-  prop overflow-wrap enum(normal|break-word|anywhere) break-word flags=layout,inherited "What happens to a word wider than the line. break-word (the default here) and anywhere: it is cut at the end of the line. normal (the default on the web): it stays whole and sticks out."
+  prop overflow-wrap enum(normal|break-word|anywhere) normal flags=layout,inherited "What happens to a word wider than the line. normal (the default, as on the web): the line breaks only between words, the word stays whole and sticks out. break-word (the default of a textarea) and anywhere: it is cut at the end of the line; with anywhere the cuts also count for the min-content width."
   prop text-indent length 0 flags=layout,inherited "How far the first line starts in: a length or a percentage of the text's width. For left-to-right text."
   prop font-variant-ligatures string "normal" flags=layout,inherited "Which ligatures the font makes: normal, none, or words: common-ligatures and no-common-ligatures (liga, clig: fi, fl), discretionary-ligatures (dlig), historical-ligatures (hlig), contextual (calt) and their no- forms. none: no ligatures at all. Contextual alternates (calt) are used only when asked for."
   prop font-variant-numeric string "normal" flags=layout,inherited "The forms of digits: normal, or words: lining-nums (lnum), oldstyle-nums (onum), proportional-nums (pnum), tabular-nums (digits of one width: the font's tnum, else each digit gets the width of the widest one), diagonal-fractions (frac), stacked-fractions (afrc), ordinal (ordn), slashed-zero (zero)."
@@ -6067,6 +6067,7 @@ end
 type textarea : input "A multi-line text field. Enter makes a new line; lines wrap to the width (white-space: nowrap or pre keeps each line on one line) and the text scrolls to keep the caret in view. It does not grow with its text: size it with CSS."
   prop overflow enum(visible|hidden|scroll|auto|clip) scroll flags=layout,paint "Scrolls by default."
   prop tab-inserts bool false flags= "Tab types a tab character instead of moving the focus (Escape, then Tab, still leaves)."
+  prop overflow-wrap enum(normal|break-word|anywhere) break-word flags=layout,inherited "A word wider than the line is cut at its end, as in a browser's textarea."
 end
 
 type splitter : box "A bar you drag to resize another node (panels, docks)."

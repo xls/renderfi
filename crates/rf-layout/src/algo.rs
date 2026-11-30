@@ -1526,7 +1526,21 @@ impl<'t, T: LayoutTree> Ctx<'t, T> {
     fn leaf(&mut self, node: T::NodeId, style: &Style, inp: Inputs, content: bool) -> Output {
         let Bx { pad, bor, pb } = box_edges(style, inp.parent.width);
         let limits = self.content_limits(node, style, inp.known, inp.parent, inp.avail.width, inp.ignore_size);
-        let s = node_sizes(style, inp.known, inp.parent, pb, inp.ignore_size, limits.as_ref());
+        // a replaced element with a percentage width or max-width, in a
+        // box whose width is not known yet: for the min-content size the
+        // percentage is of 0 (CSS Sizing 3, compressible replaced elements)
+        let pct = |d: Dimension| matches!(d, Dimension::Percent(_) | Dimension::Calc(..));
+        let compress = inp.parent.width.is_none()
+            && inp.avail.width == MinContent
+            && (pct(style.size.width) || pct(style.max_size.width))
+            && self.tree.is_replaced(node);
+        let parent = if compress { Size { width: Some(0.0), height: inp.parent.height } } else { inp.parent };
+        let mut s = node_sizes(style, inp.known, parent, pb, inp.ignore_size, limits.as_ref());
+        if compress && s.size.width.is_none() {
+            // (`max-width: 100%`: the natural width is cut to the max, and
+            // the height follows it)
+            s.size.width = s.max.width.map(|m| s.min.width.map_or(m, |n| m.max(n)).max(pb.width));
+        }
         let (w, h) = match (s.size.width, s.size.height) {
             (Some(w), Some(h)) => (w, h),
             (kw, kh) => {

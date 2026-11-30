@@ -446,6 +446,8 @@ pub fn coerce_prop(name: Atom, v: &Value, kind: &Kind, interner: &mut Interner) 
             let l = Length::parse(&s.trim().to_ascii_lowercase()).ok_or_else(|| Error::mismatch(kind.name(), v.kind_name()))?;
             Ok(Value::Length(l))
         }
+        // `line-height: normal` is -1: the height from the font
+        (crate::builtin::atoms::LINE_HEIGHT, Value::String(s)) if s.trim().eq_ignore_ascii_case("normal") => Ok(Value::Float(-1.0)),
         // `vertical-align: 4px` or `20%` raises by that much; else a keyword
         (crate::builtin::atoms::VERTICAL_ALIGN, Value::String(s)) if s.trim_start().starts_with(|c: char| c.is_ascii_digit() || matches!(c, '-' | '+' | '.')) || s.contains('(') => {
             let l = Length::parse(s).filter(|l| l.unit != crate::value::LengthUnit::Auto).ok_or_else(|| Error::mismatch(kind.name(), v.kind_name()))?;

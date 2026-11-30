@@ -83,12 +83,12 @@ pub enum VerticalAlign {
 impl VerticalAlign {
     /// Px above the baseline for text of `font_size` (`sub`, `super`, a
     /// length, a percentage of the line height); 0 for the other values.
-    pub fn raise(self, font_size: f32, line_height: f32) -> f32 {
+    pub fn raise(self, font_size: f32, line_px: f32) -> f32 {
         match self {
             VerticalAlign::Sub => -font_size / 5.0,
             VerticalAlign::Super => font_size / 3.0,
             VerticalAlign::Raise(px) => px,
-            VerticalAlign::RaisePercent(p) => font_size * line_height * p / 100.0,
+            VerticalAlign::RaisePercent(p) => line_px * p / 100.0,
             _ => 0.0,
         }
     }
@@ -129,6 +129,9 @@ pub struct TextStyle {
     /// font-style: italic or oblique
     pub italic: bool,
     pub family: FontFamily,
+    /// A multiple of `font_size`. [`TextStyle::LINE_HEIGHT_NORMAL`] (0) is
+    /// `line-height: normal`: the text layout takes the height from the
+    /// font's metrics.
     pub line_height: f32,
     /// Pixels added after each character.
     pub letter_spacing: f32,
@@ -1903,6 +1906,9 @@ impl TextRare {
     /// The node's language (`lang`) is not English: `hyphens: auto` does
     /// not hyphenate (there are only English patterns).
     pub const LANG_OTHER: u32 = 1 << 12;
+    /// `overflow-wrap: anywhere`: as `break-word`, and the cuts count for
+    /// the min-content width.
+    pub const WRAP_ANYWHERE: u32 = 1 << 13;
 
     /// `text-align-last` by its number (see [`TextRare::ALIGN_LAST_SHIFT`]).
     pub fn align_last(&self) -> u8 {
@@ -2159,6 +2165,20 @@ pub fn advance_shared_tables_clock(seconds: f64) {
 }
 
 impl TextStyle {
+    /// `line-height: normal` in `line_height`: the height the font asks for
+    /// (its ascent, descent and line gap, each rounded to whole pixels).
+    pub const LINE_HEIGHT_NORMAL: f32 = 0.0;
+    /// What `line-height: normal` is where no font is at hand (the `lh`
+    /// unit, `vertical-align` in percent): 1.2 times the font size, as the
+    /// CSS spec suggests.
+    pub const NORMAL_GUESS: f32 = 1.2;
+
+    /// The line height in pixels; for `normal` the guess of 1.2.
+    #[inline]
+    pub fn line_px(&self) -> f32 {
+        self.font_size * if self.line_height > 0.0 { self.line_height } else { Self::NORMAL_GUESS }
+    }
+
     pub const ROOT: TextStyle = TextStyle {
         color: 0xFFE6_E6E6,
         font_size: 13.0,
@@ -2202,8 +2222,10 @@ impl TextStyle {
     pub const BREAK_ALL: u32 = 1 << 8;
     /// word-break: keep-all.
     pub const KEEP_ALL: u32 = 1 << 9;
-    /// overflow-wrap: normal (a word that is too wide is not cut).
-    pub const KEEP_WORDS: u32 = 1 << 10;
+    /// overflow-wrap: break-word or anywhere (a word that is too wide for
+    /// the line is cut at its end). Not set (`normal`, as on the web): the
+    /// line breaks only between words, a word too wide sticks out.
+    pub const CUT_WORDS: u32 = 1 << 10;
     /// white-space: break-spaces.
     pub const BREAK_SPACES: u32 = 1 << 11;
     /// font-variant-numeric: tabular-nums.
@@ -2250,7 +2272,7 @@ impl TextStyle {
     /// take room, as in a browser, instead of hanging out of it.
     pub const PRE_SPACES: u32 = 1 << 31;
     /// The bits that change how text is laid out (the others only how it is drawn).
-    pub const LAYOUT_BITS: u32 = Self::TRANSFORM | Self::BREAK_ALL | Self::KEEP_ALL | Self::KEEP_WORDS | Self::BREAK_SPACES | Self::TABULAR | Self::ELLIPSIS | Self::INDENT_PERCENT | Self::CAPS | Self::NO_KERNING | Self::FIELD_CONTENT | Self::PRE_SPACES;
+    pub const LAYOUT_BITS: u32 = Self::TRANSFORM | Self::BREAK_ALL | Self::KEEP_ALL | Self::CUT_WORDS | Self::BREAK_SPACES | Self::TABULAR | Self::ELLIPSIS | Self::INDENT_PERCENT | Self::CAPS | Self::NO_KERNING | Self::FIELD_CONTENT | Self::PRE_SPACES;
 
     /// font-variant-caps as its number (see [`TextStyle::CAPS_SHIFT`]).
     /// writing-mode as its number (see [`TextStyle::WRITING_SHIFT`]).
@@ -2498,8 +2520,9 @@ pub fn compute_layered_split(ctx: &Context, node: NodeId, parent_text: &TextStyl
     local.container = env.container;
     local.css_env = env.css_env;
     local.rlh = env.rlh;
+    local.font = env.font;
     // (`lh` in `line-height` is the parent's line height)
-    local.lh = parent_text.font_size * parent_text.line_height;
+    local.lh = parent_text.line_px();
     let (mut color, mut accent, mut line_height) = (None, None, None);
     // (a value of `Null` in the sheet is CSS `inherit` for a text property)
     for (name, value) in all().filter(|(name, _)| matches!(*name, a::FONT_SIZE | a::COLOR | a::COLOR_SCHEME | a::ACCENT_COLOR | a::LINE_HEIGHT)) {
@@ -2539,7 +2562,7 @@ pub fn compute_layered_split(ctx: &Context, node: NodeId, parent_text: &TextStyl
         }
         None => {}
     }
-    local.lh = cs.text.font_size * cs.text.line_height;
+    local.lh = cs.text.line_px();
     if is_root {
         local.rem = cs.text.font_size;
         local.rlh = local.lh;
@@ -3430,8 +3453,9 @@ fn apply<'v>(ctx: &Context, cs: &mut ComputedStyle, late: &mut Late<'v>, env: &L
                 Value::Length(l) => l.resolve_px(env).map(|px| px / cs.text.font_size),
                 v => v.as_f32(),
             };
+            // `normal` is the number -1 (see `coerce_prop`)
             if let Some(h) = h {
-                cs.text.line_height = h.max(0.1);
+                cs.text.line_height = if h == -1.0 { TextStyle::LINE_HEIGHT_NORMAL } else { h.max(0.1) };
             }
         }
         a::TEXT_ALIGN => {
@@ -3689,7 +3713,11 @@ fn apply<'v>(ctx: &Context, cs: &mut ComputedStyle, late: &mut Late<'v>, env: &L
             };
             cs.text.set_bits(TextStyle::BREAK_ALL | TextStyle::KEEP_ALL, b);
         }
-        a::OVERFLOW_WRAP => cs.text.set_bits(TextStyle::KEEP_WORDS, if atom(v()) == a::NORMAL { TextStyle::KEEP_WORDS } else { 0 }),
+        a::OVERFLOW_WRAP => {
+            let wrap = atom(v());
+            cs.text.set_bits(TextStyle::CUT_WORDS, if wrap == a::BREAK_WORD || wrap == a::ANYWHERE { TextStyle::CUT_WORDS } else { 0 });
+            set_text4(cs, TextRare::WRAP_ANYWHERE, if wrap == a::ANYWHERE { TextRare::WRAP_ANYWHERE } else { 0 });
+        }
         a::TEXT_INDENT => match value {
             Value::Length(Length { unit: LengthUnit::Percent, value, .. }) => {
                 let p = *value;
@@ -4008,7 +4036,7 @@ fn finish_anchor(late: AnchorLate, rtl: bool) -> Option<Arc<AnchorStyle>> {
 fn finish(cs: &mut ComputedStyle, mut late: Late, env: &LenEnv, parent: L::Writing, warnings: &mut Vec<String>) {
     warnings.append(&mut late.space_warnings);
     // how far a span with this style is raised on its line
-    cs.text.rise = cs.vertical_align.raise(cs.text.font_size, cs.text.line_height);
+    cs.text.rise = cs.vertical_align.raise(cs.text.font_size, cs.text.line_px());
     let s = &mut cs.layout;
     // the layout mirrors with the text direction, and the logical sides
     // become real ones

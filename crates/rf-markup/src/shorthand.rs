@@ -1188,8 +1188,8 @@ fn split(name: &str, value: &str, names: &[String], out: &mut dyn FnMut(&str, St
             set(0, style);
             set(1, &bold);
             set(2, size);
-            // (`normal` is the default of 1.25)
-            set(3, if line == "normal" { "1.25" } else { line });
+            // (`normal`: the height the font asks for, as on the web)
+            set(3, line);
             set(4, &family);
             set(5, caps);
             set(6, stretch);
@@ -1532,7 +1532,7 @@ mod tests {
 
     #[test]
     fn font_and_list() {
-        assert_eq!(ex("font", "12px Arial"), "font-style: normal; font-weight: normal; font-size: 12px; line-height: 1.25; font-family: Arial; font-variant-caps: normal; font-stretch: normal");
+        assert_eq!(ex("font", "12px Arial"), "font-style: normal; font-weight: normal; font-size: 12px; line-height: normal; font-family: Arial; font-variant-caps: normal; font-stretch: normal");
         assert_eq!(
             ex("font", "italic 600 1.2em/1.5 \"Helvetica Neue\", Arial, sans-serif"),
             "font-style: italic; font-weight: 600; font-size: 1.2em; line-height: 1.5; font-family: \"Helvetica Neue\", Arial, sans-serif; font-variant-caps: normal; font-stretch: normal"
@@ -1544,11 +1544,11 @@ mod tests {
         // the family, is the size, not the weight
         assert_eq!(ex("font", "12/1.5 sans-serif"), "font-style: normal; font-weight: normal; font-size: 12; line-height: 1.5; font-family: sans-serif; font-variant-caps: normal; font-stretch: normal");
         assert_eq!(ex("font", "12 / 30px sans-serif"), "font-style: normal; font-weight: normal; font-size: 12; line-height: 30px; font-family: sans-serif; font-variant-caps: normal; font-stretch: normal");
-        assert_eq!(ex("font", "14 mono"), "font-style: normal; font-weight: normal; font-size: 14; line-height: 1.25; font-family: mono; font-variant-caps: normal; font-stretch: normal");
+        assert_eq!(ex("font", "14 mono"), "font-style: normal; font-weight: normal; font-size: 14; line-height: normal; font-family: mono; font-variant-caps: normal; font-stretch: normal");
         assert_eq!(ex("font", "700 14/2 mono"), "font-style: normal; font-weight: 700; font-size: 14; line-height: 2; font-family: mono; font-variant-caps: normal; font-stretch: normal");
         assert_eq!(
             ex("font", "small-caps condensed italic 16px sans"),
-            "font-style: italic; font-weight: normal; font-size: 16px; line-height: 1.25; font-family: sans; font-variant-caps: small-caps; font-stretch: condensed"
+            "font-style: italic; font-weight: normal; font-size: 16px; line-height: normal; font-family: sans; font-variant-caps: small-caps; font-stretch: condensed"
         );
         let rest = "font-variant-east-asian: normal; font-variant-alternates: normal; font-variant-position: normal";
         assert_eq!(ex("font-variant", "small-caps"), format!("font-variant-ligatures: normal; font-variant-caps: small-caps; font-variant-numeric: normal; {rest}"));
