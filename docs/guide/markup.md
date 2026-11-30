@@ -576,7 +576,7 @@ Pinches and turns come as `Input::Pinch`: from two fingers on a touch screen (se
 
 ### Touch and pens
 
-A platform that knows the device of a pointer sends `Input::Pointer(PointerEvent { phase, x, y, button, mods, kind, id })`: `kind` is `PointerKind::Touch` for a finger and `PointerKind::Pen` for a pen, and `id` tells the fingers of a multi-touch apart (the web's `pointerType` and `pointerId`). The C API takes the same as `RfInputEvent.pointerKind` and `pointerId` on the pointer events. rf-app sends them on the web (pointer events), on Windows (touch and pen as the mouse messages Windows makes of them: one finger) and on macOS (a tablet's pen). The plain `PointerDown`, `PointerMove` and `PointerUp` events stay the mouse.
+A platform that knows the device of a pointer sends `Input::Pointer(PointerEvent { phase, x, y, button, mods, kind, id })`: `kind` is `PointerKind::Touch` for a finger and `PointerKind::Pen` for a pen, and `id` tells the fingers of a multi-touch apart (the web's `pointerType` and `pointerId`). The C API takes the same as `RfInputEvent.pointerKind` and `pointerId` on the pointer events. rf-app sends them on the web (pointer events), on Windows (`WM_POINTER` messages: every finger, and pens with their hover and barrel button), on Wayland (`wl_touch`: every finger), on X11 (XInput 2.2 touch events: every finger) and on macOS (a tablet's pen). Pens on Linux, and pressure and tilt everywhere, are not passed on yet. See [Windows](../platforms/windows.md) and [Linux](../platforms/linux.md). The plain `PointerDown`, `PointerMove` and `PointerUp` events stay the mouse.
 
 The engine then treats a finger as a phone's browser does. Markup and CSS do not change:
 

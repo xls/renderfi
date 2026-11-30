@@ -91,12 +91,24 @@
 //! `wp_cursor_shape_v1`: without it we could not bring the cursor back).
 //! At unlock the pointer goes where it was (`set_cursor_position_hint`).
 //!
+//! # Touch
+//!
+//! `wl_touch` of the seat, when its capabilities have touch: each finger
+//! comes as `Event::Pointer` with `PointerKind::Touch` and its own id (the
+//! protocol's id plus 1, so it is never 0, the mouse's id). The position
+//! is in surface coordinates, which are our logical pixels at any scale.
+//! `up` has no position: the finger ends where it last moved
+//! (`touch::Touches`). `cancel` (the compositor took the touches for a
+//! gesture of its own) ends every finger with `PointerPhase::Cancelled`.
+//! The moves of one finger merge while the app does not read them.
+//!
 //! # Not done yet
 //!
 //! - No client-side decorations. We ask for server-side ones
 //!   (xdg-decoration). A compositor without that protocol shows no title bar.
 //! - Without `wp_cursor_shape_v1` the cursor is left as it is.
-//! - No touch.
+//! - No pens: they come only through the tablet protocol
+//!   (`zwp_tablet_v2`), which we do not speak yet.
 
 mod acks;
 mod data_device;
@@ -128,13 +140,14 @@ use self::transfer::{Step, Transfer};
 use super::clipboard::Want;
 use super::ime::Preedit;
 use super::linux_appearance::Watcher;
+use super::touch::{Touches, push_move};
 use super::frame_clock::{DisplayClock, FrameRecord, frame_interval};
 use super::linux_sys::{CLOCK_MONOTONIC, POLLERR, POLLHUP, POLLIN, POLLOUT, PollFd, ShmMap, WakeFd, instant_of, poll_fds, read_mapped};
 use super::{BackendImpl, WHEEL_NOTCH_PX, WakeImpl, WindowImpl, trace};
 use crate::DamageRect;
 use crate::{
     Backend, CursorIcon, DragAction, DragIcon, Error, Event, FrameSource, FrameTime, GesturePhase, Lifecycle, Material, MimeData, Modifiers,
-    MouseButton, RawHandle, Selection, Subpixel, WheelSource, WindowDesc, WindowId,
+    MouseButton, PointerKind, RawHandle, Selection, Subpixel, WheelSource, WindowDesc, WindowId,
 };
 
 /// `wl_shm` format code of ARGB8888.
@@ -155,6 +168,7 @@ enum Kind {
     Seat,
     Pointer,
     Keyboard,
+    Touch,
     Output,
     Surface,
     XdgSurface,
@@ -177,12 +191,13 @@ enum Kind {
     Feedback,
     BackgroundEffect,
 }
-const KINDS: [Kind; 26] = [
+const KINDS: [Kind; 27] = [
     Kind::Registry,
     Kind::WmBase,
     Kind::Seat,
     Kind::Pointer,
     Kind::Keyboard,
+    Kind::Touch,
     Kind::Output,
     Kind::Surface,
     Kind::XdgSurface,
@@ -545,6 +560,7 @@ struct CoreInterfaces {
     seat: *const wl_interface,
     pointer: *const wl_interface,
     keyboard: *const wl_interface,
+    touch: *const wl_interface,
     output: *const wl_interface,
     callback: *const wl_interface,
     data_device_manager: *const wl_interface,
@@ -758,6 +774,10 @@ struct Conn {
     lock: Option<PointerLock>,
     pointer: *mut wl_proxy,
     keyboard: *mut wl_proxy,
+    /// `wl_touch` of the seat, or null.
+    touch: *mut wl_proxy,
+    /// The fingers that are down.
+    touches: Touches,
     cursor_device: *mut wl_proxy,
     data_manager: *mut wl_proxy,
     data_device: *mut wl_proxy,
@@ -1198,6 +1218,7 @@ impl Conn {
             Kind::Seat => self.on_seat(raw),
             Kind::Pointer => self.on_pointer(raw),
             Kind::Keyboard => self.on_keyboard(raw),
+            Kind::Touch => self.on_touch(raw),
             Kind::Output => {
                 let output = self.outputs.iter_mut().find(|o| o.proxy == raw.proxy);
                 match (raw.opcode, raw.args.as_slice()) {
@@ -1636,7 +1657,7 @@ impl Conn {
 
     fn on_seat(&mut self, raw: Raw) {
         let (p::wl_seat::EV_CAPABILITIES, [Arg::Uint(caps)]) = (raw.opcode, raw.args.as_slice()) else { return };
-        let (has_pointer, has_keyboard) = (caps & 1 != 0, caps & 2 != 0);
+        let (has_pointer, has_keyboard, has_touch) = (caps & 1 != 0, caps & 2 != 0, caps & 4 != 0);
         self.seat_caps = Some(*caps);
         if has_pointer && self.pointer.is_null() {
             self.pointer = self.send_new(self.seat, p::wl_seat::REQ_GET_POINTER, self.core.pointer, None, &mut [new_id()]);
@@ -1659,6 +1680,55 @@ impl Conn {
             self.listen(self.keyboard, Kind::Keyboard);
         } else if !has_keyboard && !self.keyboard.is_null() {
             self.drop_keyboard();
+        }
+        if has_touch && self.touch.is_null() {
+            self.touch = self.send_new(self.seat, p::wl_seat::REQ_GET_TOUCH, self.core.touch, None, &mut [new_id()]);
+            self.listen(self.touch, Kind::Touch);
+        } else if !has_touch && !self.touch.is_null() {
+            self.drop_touch();
+        }
+    }
+
+    fn drop_touch(&mut self) {
+        if self.version(self.touch) >= 3 {
+            self.send_destroy(self.touch, p::wl_touch::REQ_RELEASE);
+        } else {
+            self.free_proxy(self.touch);
+        }
+        self.touch = ptr::null_mut();
+        self.touches.cancel_all(None, self.mods, &mut self.events);
+    }
+
+    /// `wl_touch` events: the fingers as `Event::Pointer`.
+    fn on_touch(&mut self, raw: Raw) {
+        use p::wl_touch as ev;
+        // the protocol's ids start at 0, the mouse's id
+        let id = |id: &i32| (*id as u32).wrapping_add(1);
+        match (raw.opcode, raw.args.as_slice()) {
+            (ev::EV_DOWN, [Arg::Uint(serial), Arg::Uint(_time), Arg::Obj(surface), Arg::Int(touch_id), Arg::Fixed(x), Arg::Fixed(y)]) => {
+                // a touch counts as a press: popups grab with its serial
+                self.input_serial = *serial;
+                self.button_serial = *serial;
+                let Some(window) = self.win_by(|w| w.surface, *surface).map(|i| self.windows[i].id) else { return };
+                self.close_popups_on_press(Some(window));
+                let event = self.touches.down(window, id(touch_id), PointerKind::Touch, MouseButton::Left, *x, *y, self.mods);
+                self.events.push(event);
+            }
+            (ev::EV_UP, [Arg::Uint(serial), Arg::Uint(_time), Arg::Int(touch_id)]) => {
+                self.input_serial = *serial;
+                if let Some(event) = self.touches.up(id(touch_id), None, false, self.mods) {
+                    self.events.push(event);
+                }
+            }
+            (ev::EV_MOTION, [Arg::Uint(_time), Arg::Int(touch_id), Arg::Fixed(x), Arg::Fixed(y)]) => {
+                if let Some(event) = self.touches.moved(id(touch_id), *x, *y, self.mods) {
+                    push_move(&mut self.events, event);
+                }
+            }
+            (ev::EV_CANCEL, _) => self.touches.cancel_all(None, self.mods, &mut self.events),
+            // frame, shape and orientation: nothing to do (each event is
+            // sent as it comes)
+            _ => {}
         }
     }
 
@@ -1722,7 +1792,7 @@ impl Conn {
                 if *state == 1 {
                     self.button_serial = *serial;
                     self.buttons_down += 1;
-                    self.close_popups_on_press();
+                    self.close_popups_on_press(self.pointer_focus);
                 } else {
                     self.buttons_down = self.buttons_down.saturating_sub(1);
                 }
@@ -2397,15 +2467,16 @@ impl Conn {
         }
     }
 
-    /// A button press: popups without an `xdg_popup` grab close when the
-    /// press is not in them or in their sub-popups (the compositor closes
-    /// grabbing ones itself). Presses in other apps are not seen here.
-    fn close_popups_on_press(&mut self) {
+    /// A button press or a touch in the window `inside`: popups without
+    /// an `xdg_popup` grab close when the press is not in them or in
+    /// their sub-popups (the compositor closes grabbing ones itself).
+    /// Presses in other apps are not seen here.
+    fn close_popups_on_press(&mut self, inside: Option<WindowId>) {
         let popups: Vec<(WindowId, WindowId)> = self.windows.iter().filter_map(|w| Some((w.id, w.popup_of?.0))).collect();
         if popups.is_empty() {
             return;
         }
-        for id in super::popup::popups_to_close(&popups, self.pointer_focus) {
+        for id in super::popup::popups_to_close(&popups, inside) {
             if let Some(i) = self.win_index(id)
                 && self.windows[i].popup_of.is_some_and(|(_, grab)| !grab)
             {
@@ -2562,6 +2633,7 @@ impl Conn {
         if self.pointer_focus == Some(id) {
             self.pointer_focus = None;
         }
+        self.touches.forget_window(id);
         if self.keyboard_focus == Some(id) {
             self.keyboard_focus = None;
         }
@@ -2696,6 +2768,7 @@ impl Drop for Conn {
             self.cursor_device,
             self.pointer,
             self.keyboard,
+            self.touch,
             self.seat,
             self.cursor_manager,
             self.effect_manager,
@@ -2761,6 +2834,7 @@ impl WaylandBackend {
             seat: table(c"wl_seat_interface")?,
             pointer: table(c"wl_pointer_interface")?,
             keyboard: table(c"wl_keyboard_interface")?,
+            touch: table(c"wl_touch_interface")?,
             output: table(c"wl_output_interface")?,
             callback: table(c"wl_callback_interface")?,
             data_device_manager: table(c"wl_data_device_manager_interface")?,
@@ -2809,6 +2883,8 @@ impl WaylandBackend {
             lock: None,
             pointer: ptr::null_mut(),
             keyboard: ptr::null_mut(),
+            touch: ptr::null_mut(),
+            touches: Touches::default(),
             cursor_device: ptr::null_mut(),
             data_manager: ptr::null_mut(),
             data_device: ptr::null_mut(),

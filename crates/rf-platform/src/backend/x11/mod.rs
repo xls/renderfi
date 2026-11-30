@@ -24,6 +24,18 @@
 //! difference of the normal motion events (`pointer_lock::WarpDelta`),
 //! with acceleration. At unlock the pointer goes back where it was.
 //!
+//! # Touch
+//!
+//! With XInput 2.2 (libXi, loaded with the first window) every window
+//! asks for touch events (`XI_TouchBegin`, `XI_TouchUpdate`,
+//! `XI_TouchEnd`). Each finger of a touch screen then comes as
+//! `Event::Pointer` with `PointerKind::Touch` and its touch id, and the
+//! server sends us no pointer events made of the first finger. Touches
+//! of a touchpad (a dependent touch device) are left out: the touchpad
+//! moves the pointer as before. Without XInput 2.2 a touch screen is a
+//! mouse (the server's pointer events of the first finger). No pens: a
+//! pen on X11 is a mouse.
+//!
 //! # Limits
 //!
 //! - One scale for all windows: `RF_SCALE`, else `Xft.dpi / 96`, else 1.
@@ -63,6 +75,7 @@ use super::frame_clock::{DEFAULT_FRAME_INTERVAL, DisplayClock, frame_interval};
 use super::ime::Preedit;
 use super::linux_appearance::Watcher;
 use super::pointer_lock::{WarpDelta, xi_raw_delta};
+use super::touch::{Touches, push_move};
 use super::popup::{self, Rect};
 use super::linux_sys::{LC_CTYPE, POLLIN, PollFd, WakeFd, poll_fds, setlocale};
 use super::{BackendImpl, WHEEL_NOTCH_PX, WakeImpl, WindowImpl, trace};
@@ -70,7 +83,7 @@ use crate::DamageRect;
 use crate::keysym::{is_text, key_from_keysyms};
 use crate::{
     Backend, CursorIcon, DragAction, DragIcon, Error, Event, FrameSource, FrameTime, Lifecycle, MimeData, Modifiers, Monitor, MouseButton,
-    RawHandle, Selection, Subpixel, WheelSource, WindowDesc, WindowId,
+    PointerKind, RawHandle, Selection, Subpixel, WheelSource, WindowDesc, WindowId,
 };
 use std::collections::HashMap;
 
@@ -223,6 +236,8 @@ struct Xi2 {
     lib: Xi,
     /// The major opcode of the extension: its events carry it.
     opcode: c_int,
+    /// The server speaks 2.2 or later: touch events.
+    touch: bool,
 }
 
 /// A pointer lock (`Window::set_pointer_lock`). One at a time.
@@ -298,8 +313,13 @@ struct Conn {
     cursors: Vec<(CursorIcon, XID)>,
     /// A cursor that shows nothing (made at the first pointer lock), or 0.
     blank_cursor: XID,
-    /// XInput2: `None` until the first pointer lock looked for it.
+    /// XInput2: `None` until the first window or pointer lock looked for it.
     xi2: Option<Option<Xi2>>,
+    /// The fingers that are down (XInput2 touch events).
+    touches: Touches,
+    /// Devices that sent touch events: true for a touch screen (direct
+    /// touch), false for a touchpad. Asked once per device.
+    touch_devices: HashMap<c_int, bool>,
     lock: Option<PointerLock>,
     /// Keys that are down, by keycode. Used to mark repeats.
     down: [bool; 256],
@@ -581,6 +601,60 @@ impl Conn {
         unsafe { (xi.lib.XISelectEvents)(display, self.root, &mut mask, 1) == 0 }
     }
 
+    /// Asks for XInput2 touch events on our window `xwin`: then each
+    /// finger of a touch screen comes as a touch, and the server makes no
+    /// pointer events of the first one for us. Needs XInput 2.2.
+    fn select_touch(&mut self, xwin: XID) {
+        let (display, x) = (self.display, &self.x);
+        let Some(xi) = self.xi2.get_or_insert_with(|| load_xi2(x, display)) else { return };
+        if !xi.touch {
+            return;
+        }
+        let select = xi.lib.XISelectEvents;
+        let mut bits = [0u8; 4];
+        for e in [XI_TOUCH_BEGIN, XI_TOUCH_UPDATE, XI_TOUCH_END] {
+            bits[e as usize / 8] |= 1 << (e % 8);
+        }
+        let mut mask = XIEventMask { deviceid: XI_ALL_MASTER_DEVICES, mask_len: bits.len() as c_int, mask: bits.as_mut_ptr() };
+        // SAFETY: open display, our window; the mask lives across the
+        // call. The three touch events must be asked for together. Only
+        // one client may ask on a window; an error (it should not come)
+        // is caught, not fatal.
+        let ok = self.trap(|| unsafe { select(display, xwin, &mut mask, 1) });
+        trace!("x11: touch events on window {xwin:#x}: {}", ok.is_some());
+    }
+
+    /// True when `device` is a touch screen (direct touch). Asked of the
+    /// server once per device.
+    fn is_touch_screen(&mut self, device: c_int) -> bool {
+        if let Some(direct) = self.touch_devices.get(&device) {
+            return *direct;
+        }
+        let Some(Some(xi)) = &self.xi2 else { return false };
+        let (query, free, display) = (xi.lib.XIQueryDevice, xi.lib.XIFreeDeviceInfo, self.display);
+        // SAFETY: open display, a valid out pointer. The result has `n`
+        // devices, each with `num_classes` class pointers, until it is
+        // freed. A device that went away is an error (caught).
+        let direct = self.trap(|| unsafe {
+            let mut n: c_int = 0;
+            let info = query(display, device, &mut n);
+            if info.is_null() {
+                return false;
+            }
+            let direct = n >= 1 && {
+                let d = &*info;
+                let classes = if d.classes.is_null() || d.num_classes <= 0 { &[][..] } else { std::slice::from_raw_parts(d.classes, d.num_classes as usize) };
+                classes.iter().any(|&c| !c.is_null() && (*c).type_ == XI_TOUCH_CLASS && (*c.cast::<XITouchClassInfo>()).mode == XI_DIRECT_TOUCH)
+            };
+            free(info);
+            direct
+        });
+        let direct = direct.unwrap_or(false);
+        trace!("x11: device {device} has touches; a touch screen: {direct}");
+        self.touch_devices.insert(device, direct);
+        direct
+    }
+
     /// See `Window::set_pointer_lock`.
     fn lock_pointer(&mut self, id: WindowId) -> bool {
         if self.pointer_locked(id) {
@@ -654,18 +728,28 @@ impl Conn {
         trace!("x11: pointer lock of window {} ended (by the system: {by_system})", lock.window.0);
     }
 
-    /// An extension event: XInput2 raw motion while the pointer is locked.
+    /// An extension event: XInput2 raw motion while the pointer is
+    /// locked, or a touch.
     ///
     /// SAFETY: `ev` is a `GenericEvent` that XNextEvent returned.
     unsafe fn on_generic_event(&mut self, ev: &mut XEvent) {
         let Some(Some(xi)) = &self.xi2 else { return };
-        // SAFETY: a GenericEvent is an `XGenericEventCookie`. After
-        // XGetEventData says so, `data` points at the event of its
-        // `evtype` (an `XIRawEvent`) until XFreeEventData. The mask has
-        // `mask_len` bytes and `raw_values` one number per set bit.
+        // SAFETY: a GenericEvent is an `XGenericEventCookie`.
+        let cookie = unsafe { &mut ev.cookie };
+        if cookie.extension != xi.opcode {
+            return;
+        }
+        match cookie.evtype {
+            XI_RAW_MOTION => {}
+            // SAFETY: a touch event of XInput2.
+            XI_TOUCH_BEGIN | XI_TOUCH_UPDATE | XI_TOUCH_END => return unsafe { self.on_touch(cookie) },
+            _ => return,
+        }
+        // SAFETY: after XGetEventData says so, `data` points at the event
+        // of its `evtype` (an `XIRawEvent`) until XFreeEventData. The mask
+        // has `mask_len` bytes and `raw_values` one number per set bit.
         let delta = unsafe {
-            let cookie = &mut ev.cookie;
-            if cookie.extension != xi.opcode || cookie.evtype != XI_RAW_MOTION || (self.x.XGetEventData)(self.display, cookie) == 0 {
+            if (self.x.XGetEventData)(self.display, cookie) == 0 {
                 return;
             }
             let raw = &*(cookie.data as *const XIRawEvent);
@@ -683,6 +767,42 @@ impl Conn {
         {
             lock.moved = true;
             super::push_event(&mut self.events, Event::PointerDelta { window: lock.window, dx, dy });
+        }
+    }
+
+    /// An XInput2 touch event: a finger of a touch screen as
+    /// `Event::Pointer`.
+    ///
+    /// SAFETY: `cookie` is a touch event of XInput2 that XNextEvent returned.
+    unsafe fn on_touch(&mut self, cookie: &mut XGenericEventCookie) {
+        // SAFETY: after XGetEventData says so, `data` points at an
+        // `XIDeviceEvent` until XFreeEventData. Only plain values are kept.
+        let (evtype, e) = unsafe {
+            if (self.x.XGetEventData)(self.display, cookie) == 0 {
+                return;
+            }
+            let e = &*(cookie.data as *const XIDeviceEvent);
+            let values = (e.sourceid, e.detail, e.event, e.event_x, e.event_y, e.root_x, e.root_y, e.mods.effective, e.time);
+            (self.x.XFreeEventData)(self.display, cookie);
+            (cookie.evtype, values)
+        };
+        let (device, touch_id, xwin, x, y, root_x, root_y, state, time) = e;
+        // a touchpad's touches: it moves the pointer anyway
+        if !self.is_touch_screen(device) {
+            return;
+        }
+        let Some(i) = self.windows.iter().position(|w| w.window == xwin) else { return };
+        let window = self.windows[i].id;
+        let mods = x_mods(state as c_uint);
+        if evtype != XI_TOUCH_UPDATE {
+            self.last_time = time;
+        }
+        if evtype == XI_TOUCH_BEGIN {
+            self.close_popups_outside(i, root_x as i32, root_y as i32);
+        }
+        let s = self.scale;
+        if let Some(event) = touch_event(&mut self.touches, window, evtype, touch_id as u32, x as f32 / s, y as f32 / s, mods) {
+            push_move(&mut self.events, event);
         }
     }
 
@@ -1181,6 +1301,7 @@ impl Conn {
             let xim = SharedPreedit::default();
             let (ic, ic_style) = self.create_ic(window, false, &xim, (0, 0));
             (self.x.XMapWindow)(self.display, window);
+            self.select_touch(window);
             (self.x.XFlush)(self.display);
             trace!("x11: window {} created, {}x{} px, scale {}, input style: {ic_style:#x}", id.0, px.0, px.1, self.scale);
             let frames = self.present.as_ref().and_then(|p| p.watch(window));
@@ -1263,6 +1384,7 @@ impl Conn {
             self.end_lock(false);
         }
         let mut w = self.windows.remove(i);
+        self.touches.forget_window(id);
         if let (Some(present), Some(frames)) = (&self.present, w.frames.take()) {
             present.unwatch(frames);
         }
@@ -1363,9 +1485,21 @@ fn load_xrandr(display: *mut Display) -> Option<Xrandr> {
     (ok && (a, b) >= (1, 5)).then_some(r)
 }
 
-/// libXi, when the server has XInput 2. Version 2.1 is asked for: from
-/// there on raw events come while a pointer grab is active, whoever
-/// holds it. The server answers with the version it will speak.
+/// An XInput2 touch event (`evtype`, the touch id, the position in
+/// logical pixels) as a pointer event of a finger.
+fn touch_event(touches: &mut Touches, window: WindowId, evtype: c_int, id: u32, x: f32, y: f32, mods: Modifiers) -> Option<Event> {
+    match evtype {
+        XI_TOUCH_BEGIN => Some(touches.down(window, id, PointerKind::Touch, MouseButton::Left, x, y, mods)),
+        XI_TOUCH_UPDATE => touches.moved(id, x, y, mods),
+        XI_TOUCH_END => touches.up(id, Some((x, y)), false, mods),
+        _ => None,
+    }
+}
+
+/// libXi, when the server has XInput 2. Version 2.2 is asked for: from
+/// 2.1 on raw events come while a pointer grab is active, whoever holds
+/// it, and 2.2 has touch events. The server answers with the version it
+/// will speak (2.1 still gives raw motion, but no touches).
 fn load_xi2(x: &Xlib, display: *mut Display) -> Option<Xi2> {
     let (mut opcode, mut event, mut error) = (0 as c_int, 0 as c_int, 0 as c_int);
     // SAFETY: open display, valid C string and out pointers.
@@ -1373,11 +1507,12 @@ fn load_xi2(x: &Xlib, display: *mut Display) -> Option<Xi2> {
         return None;
     }
     let lib = Xi::load(&["libXi.so.6", "libXi.so"]).ok()?;
-    let (mut major, mut minor) = (2 as c_int, 1 as c_int);
+    let (mut major, mut minor) = (2 as c_int, 2 as c_int);
     // SAFETY: open display, valid in-out pointers. 0 is `Success`.
     let ok = unsafe { (lib.XIQueryVersion)(display, &mut major, &mut minor) } == 0;
-    trace!("x11: XInput {major}.{minor} (usable: {})", ok && major >= 2);
-    (ok && major >= 2).then_some(Xi2 { lib, opcode })
+    let touch = (major, minor) >= (2, 2);
+    trace!("x11: XInput {major}.{minor} (usable: {}, touch: {touch})", ok && major >= 2);
+    (ok && major >= 2).then_some(Xi2 { lib, opcode, touch })
 }
 
 /// libXext, when the server has SHAPE 1.1 (input shapes).
@@ -1510,6 +1645,8 @@ impl X11Backend {
                 cursors: Vec::new(),
                 blank_cursor: 0,
                 xi2: None,
+                touches: Touches::default(),
+                touch_devices: HashMap::new(),
                 lock: None,
                 down: [false; 256],
                 wake: wake.clone(),
@@ -1871,6 +2008,28 @@ const _: () = assert!(size_of::<c_long>() == size_of::<c_ulong>() && size_of::<X
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// XInput2 touch events of two fingers: each keeps its touch id, and
+    /// the window code passes logical positions (device pixels / scale).
+    #[test]
+    fn touch_events_become_fingers_with_their_ids() {
+        use crate::PointerPhase as P;
+        let (w, m, scale) = (WindowId(2), Modifiers::default(), 2.0f32);
+        let mut t = Touches::default();
+        let mut ev = |evtype, id, x: f64, y: f64| {
+            touch_event(&mut t, w, evtype, id, x as f32 / scale, y as f32 / scale, m).map(|e| match e {
+                Event::Pointer { window, x, y, phase, kind: PointerKind::Touch, id, button: MouseButton::Left, .. } if window == w => (phase, id, x, y),
+                e => panic!("not a finger: {e:?}"),
+            })
+        };
+        assert_eq!(ev(XI_TOUCH_BEGIN, 40, 100.0, 50.0), Some((P::Down, 40, 50.0, 25.0)));
+        assert_eq!(ev(XI_TOUCH_BEGIN, 41, 300.0, 50.0), Some((P::Down, 41, 150.0, 25.0)));
+        assert_eq!(ev(XI_TOUCH_UPDATE, 40, 110.0, 51.0), Some((P::Moved, 40, 55.0, 25.5)));
+        assert_eq!(ev(XI_TOUCH_END, 41, 300.0, 60.0), Some((P::Up, 41, 150.0, 30.0)));
+        assert_eq!(ev(XI_TOUCH_UPDATE, 41, 1.0, 1.0), None, "a finger that is up does not move");
+        assert_eq!(ev(XI_TOUCH_END, 40, 110.0, 51.0), Some((P::Up, 40, 55.0, 25.5)));
+        assert_eq!(ev(XI_RAW_MOTION, 40, 0.0, 0.0), None);
+    }
 
     #[test]
     fn xft_rgba_is_found() {

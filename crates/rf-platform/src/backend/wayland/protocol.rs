@@ -211,6 +211,18 @@ pub mod wl_keyboard {
     pub const EV_REPEAT_INFO: u32 = 5; // since 4
 }
 
+/// `wl_touch` version 11.
+pub mod wl_touch {
+    pub const REQ_RELEASE: u32 = 0; // since 3
+    pub const EV_DOWN: u32 = 0;
+    pub const EV_UP: u32 = 1;
+    pub const EV_MOTION: u32 = 2;
+    pub const EV_FRAME: u32 = 3;
+    pub const EV_CANCEL: u32 = 4;
+    pub const EV_SHAPE: u32 = 5; // since 6
+    pub const EV_ORIENTATION: u32 = 6; // since 6
+}
+
 /// `wl_output` version 4.
 pub mod wl_output {
     pub const REQ_RELEASE: u32 = 0; // since 3

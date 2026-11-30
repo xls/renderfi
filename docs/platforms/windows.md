@@ -337,6 +337,7 @@ The module documentation has the details; start with
 | clipboard | text, HTML ("HTML Format"), PNG ("PNG"), files (`CF_HDROP`), own formats by MIME name (`formats.rs`) |
 | drag and drop | OLE: an `IDropTarget` per window, `DoDragDrop` for drags out; COM by hand (`dnd.rs`, `com.rs`) |
 | popups | owned windows that never become active; a menu gets the keys of its parent (`window.rs`) |
+| touch and pens | pointer messages (`WM_POINTERDOWN`, `WM_POINTERUPDATE`, `WM_POINTERUP`, `WM_POINTERLEAVE`, `WM_POINTERCAPTURECHANGED`; Windows 8 and later): every finger with its own id, a pen with its hover and its barrel button (a right press), `GetPointerType` for the device. A cancelled pointer (a palm, an edge swipe) or a lost capture ends with `PointerPhase::Cancelled`. The mouse and a touchpad stay on the mouse messages (no `EnableMouseInPointer`); mouse messages that Windows makes of a touch or a pen (`MI_WP_SIGNATURE`) are dropped. No pressure and no tilt yet (`input.rs`, `win_pointer.rs`) |
 | pointer lock | `Window::set_pointer_lock`: `ClipCursor` holds the cursor on one pixel (set again after a move or resize), no cursor is shown, and raw mouse input (`RegisterRawInputDevices`, `WM_INPUT`) gives the moves as `PointerDelta`; `WM_KILLFOCUS` ends it (`input.rs`) |
 | dark mode | the title bar follows the system (`DWMWA_USE_IMMERSIVE_DARK_MODE`). The open and save dialogs, menus and scroll bars of the process follow it too: at start we call `SetPreferredAppMode(AllowDark)` (ordinal 135 of `uxtheme.dll`, `AllowDarkModeForApp` on version 1809) and `FlushMenuThemes` (136). Nothing happens on a build before 17763 or when the export is missing. `RF_COLOR_SCHEME` or `Platform::set_preferred_dark` force dark or light (`darkmode.rs`); `Platform::appearance()` has dark or light, the accent color, less motion and high contrast (`settings.rs`) |
 | LCD text | `Window::subpixel()` from the ClearType settings and the monitor's rotation |
@@ -354,8 +355,7 @@ Environment variables for debugging:
 
 Known gaps: no drag icon when dragging out; images from programs that only
 offer `CF_DIBV5` (not "PNG") cannot be pasted; a text field inside a popup
-gets no input method pre-edit; no pen and touch input (`WM_POINTER`); no
-window icon.
+gets no input method pre-edit; no pen pressure and tilt; no window icon.
 
 ### The app lifecycle
 
@@ -441,6 +441,28 @@ fails, run again with `RF_PLATFORM_LOG=1` and keep the output.
       the cursor stays hidden and held).
 - [ ] Over a remote desktop session (positions instead of moves): the
       deltas are small and follow the hand, with no jump at the start.
+
+**Touch and pens** (a touch screen, a pen; run the showcase with
+`RF_PLATFORM_LOG=1`)
+
+- [ ] One finger drags a list: it scrolls and flings, and nothing is
+      clicked. A tap on a button clicks once (not twice: no mouse click
+      comes too). The cursor does not jump to the finger.
+- [ ] Two fingers at once: a two-finger drag on a list scrolls it, and
+      no click comes after it. A third finger does nothing bad. The cards
+      of `input/swipe` follow one finger sideways.
+- [ ] A finger held still opens the context menu once (from the engine;
+      the system's press-and-hold right click does not come too).
+- [ ] An edge swipe (the action center) during a drag ends the press
+      without a click.
+- [ ] A touch outside an open menu closes it.
+- [ ] A pen hovers: `:hover` follows it without touching. A pen tap
+      clicks; a drag scrolls. With the barrel button held, a pen tap is a
+      right click. The pen leaving the range removes the hover.
+- [ ] The mouse and a precision touchpad work as before (moves, clicks,
+      two-finger scrolling) while a touch screen is attached.
+- [ ] At 150 % and 200 % scale, the finger hits what is under it (the
+      positions are in logical pixels).
 
 **Keyboard**
 

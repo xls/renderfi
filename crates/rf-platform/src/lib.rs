@@ -560,8 +560,9 @@ pub enum Event {
     /// fingers of a multi-touch apart (each keeps its id from `Down` to
     /// `Up`). The mouse comes as `PointerMoved`, `PointerButton` and
     /// `PointerLeft`. `button` is `Left` for a finger and a pen tip.
-    /// Sent by the web (pointer events) and Windows (touch and pen as the
-    /// system's mouse messages: one finger).
+    /// Sent by the web (pointer events), Windows (`WM_POINTER`: fingers
+    /// and pens), Wayland (`wl_touch`), X11 (XInput 2.2 touch events) and
+    /// macOS (a tablet's pen).
     Pointer { window: WindowId, x: f32, y: f32, phase: PointerPhase, kind: PointerKind, id: u32, button: MouseButton, mods: Modifiers },
     /// Logical pixels; positive y scrolls content down (wheel towards the user).
     /// `source` tells a wheel with notches from a touchpad (see [`WheelSource`]).
