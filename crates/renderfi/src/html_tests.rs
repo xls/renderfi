@@ -391,6 +391,7 @@ fn fields_have_a_browser_look_without_the_widgets() {
     let flat = l("flat");
     assert_eq!(flat.content.x - flat.rect.x, 0.0);
     assert_eq!(flat.style.paint.background >> 24, 0);
+}
 
 /// Found by a port of a web app: a logo with `width: 100%` in a link with
 /// `flex: 0 1 40%`. The svg adds nothing to the link's min-content width
