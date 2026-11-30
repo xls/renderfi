@@ -1147,7 +1147,13 @@ impl<'t, T: LayoutTree> Ctx<'t, T> {
     /// hover.) The children were laid out as ours, so their layouts are in
     /// `out` already.
     fn contents_boxes(&mut self, contents: &[T::NodeId]) {
-        let mut at: std::collections::HashMap<T::NodeId, usize> = self.out[self.out_from..].iter().enumerate().map(|(k, e)| (e.0, self.out_from + k)).collect();
+        // Where the layout of a child is in `out`: its last entry. With few
+        // entries (the items of a button or of a row: nearly always) it is
+        // looked for in the list; a map is made only for many (the rows of
+        // a long list in a box of `display: contents`).
+        const FEW: usize = 16;
+        let from = self.out_from;
+        let mut at: Option<std::collections::HashMap<T::NodeId, usize>> = (self.out.len() - from > FEW).then(|| self.out[from..].iter().enumerate().map(|(k, e)| (e.0, from + k)).collect());
         // the inner ones first: their boxes count for the outer ones
         for &c in contents.iter().rev() {
             self.cache.show(self.tree.index(c));
@@ -1156,7 +1162,13 @@ impl<'t, T: LayoutTree> Ctx<'t, T> {
             let kids: Vec<(usize, bool)> = (0..self.tree.child_count(c))
                 .map(|i| self.tree.child(c, i))
                 .filter(|&k| self.tree.st(k).display != Display::None && self.tree.st(k).position != Position::Fixed && !self.tree.st(k).placed_later)
-                .filter_map(|k| Some((*at.get(&k)?, self.tree.st(k).position.out_of_flow())))
+                .filter_map(|k| {
+                    let i = match &at {
+                        Some(at) => *at.get(&k)?,
+                        None => from + self.out[from..].iter().rposition(|e| e.0 == k)?,
+                    };
+                    Some((i, self.tree.st(k).position.out_of_flow()))
+                })
                 .collect();
             let mut r = None::<Rect>;
             for &(k, _) in kids.iter().filter(|k| !k.1) {
@@ -1174,7 +1186,9 @@ impl<'t, T: LayoutTree> Ctx<'t, T> {
                 let e = &mut self.out[k].1.rect;
                 (e.x, e.y) = (e.x - r.x, e.y - r.y);
             }
-            at.insert(c, self.out.len());
+            if let Some(at) = &mut at {
+                at.insert(c, self.out.len());
+            }
             self.out.push((c, Layout { rect: r, content_size: Size { width: r.width, height: r.height } }));
         }
     }
