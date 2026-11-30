@@ -1555,6 +1555,9 @@ struct LineBox {
     last_metrics: u32,
     /// The line is only a paragraph terminator.
     only_term: bool,
+    /// Text with `line_top` is on the line: its letters are placed from
+    /// the top of the line (see [`LineBox::finish`]).
+    tops: bool,
     glyph_start: usize,
     inline_start: usize,
 }
@@ -1569,6 +1572,7 @@ impl LineBox {
             middle_h: 0.0,
             last_metrics: u32::MAX,
             only_term,
+            tops: false,
             glyph_start: out.glyphs.len(),
             inline_start: out.inlines.len(),
         }
@@ -1602,13 +1606,13 @@ impl LineBox {
         // font (emoji, another script) never changes a line's height.
         if (it.flags & (F_TERM | F_LIG) == 0 || self.only_term) && self.last_metrics != it.style {
             self.last_metrics = it.style;
-            let fd = ctx.fd(st.font.0);
-            let (a, d, hl) = if st.line_height > 0.0 {
-                let (a, d) = (fd.asc * st.size, fd.desc * st.size);
-                (a, d, (st.size * st.line_height - (a + d)) * 0.5)
-            } else {
-                normal_line(fd, st.size)
-            };
+            let (a, d, hl) = line_metrics(ctx, st);
+            if st.line_top {
+                // (it hangs from the top of the line: the line is as high as its line)
+                self.tops = true;
+                self.top_h = self.top_h.max(hl + a + d + hl);
+                return;
+            }
             self.max_top = self.max_top.max(hl + a + st.rise);
             self.max_bottom = self.max_bottom.max(hl + d - st.rise);
         }
@@ -1635,6 +1639,21 @@ impl LineBox {
         for g in &mut out.glyphs[self.glyph_start..] {
             g.y += baseline;
         }
+        if self.tops {
+            // the letters of `line_top` text: on the baseline of their own
+            // line, which hangs from the top of this one (a glyph's item is
+            // found by its cluster: items are in text order)
+            let line = &items[ls..le];
+            for g in &mut out.glyphs[self.glyph_start..] {
+                let at = line.partition_point(|it| it.cluster <= g.cluster).saturating_sub(1);
+                let Some(it) = line.get(at).filter(|it| it.flags & F_INLINE == 0) else { continue };
+                let st = ctx.style(it.style);
+                if st.line_top {
+                    let (a, _, hl) = line_metrics(ctx, st);
+                    g.y += top + hl + a - baseline;
+                }
+            }
+        }
         for (pos, b) in out.inlines[self.inline_start..].iter_mut().zip(&ctx.inlines[self.inline_start..]) {
             pos.y = match b.align {
                 InlineAlign::Baseline(up) => baseline - up,
@@ -1648,6 +1667,18 @@ impl LineBox {
         let glyph_start = self.glyph_start;
         out.lines.push(LineInfo { top, baseline, height, width, start, end, glyph_start, glyph_end: out.glyphs.len(), x: 0.0, rtl });
         out.height += height;
+    }
+}
+
+/// The ascent, the descent and the half-leading (half of what the line
+/// height adds to them) of text in style `st`.
+fn line_metrics(ctx: &Ctx, st: &TextStyle) -> (f32, f32, f32) {
+    let fd = ctx.fd(st.font.0);
+    if st.line_height > 0.0 {
+        let (a, d) = (fd.asc * st.size, fd.desc * st.size);
+        (a, d, (st.size * st.line_height - (a + d)) * 0.5)
+    } else {
+        normal_line(fd, st.size)
     }
 }
 

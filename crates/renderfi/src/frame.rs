@@ -422,25 +422,38 @@ fn span_boxes(fonts: &FontCollection, set: &FontSet, tl: &TextLayout, node: Node
 
 /// The box of each piece of a text (`spans`: the end byte and the node of
 /// each piece, in order) in the window: around its run of letters and the
-/// runs of the pieces inside it, on all its lines, from the top to the
-/// bottom of each line. `None` where it is not known (vertical text, no
-/// lines): the piece then has the text's box.
-fn piece_boxes(ctx: &Context, spans: &[(usize, NodeId)], tl: Option<&TextLayout>, ts: &TextStyle, content: Rect) -> Vec<Option<Rect>> {
+/// runs of the pieces inside it, on all its lines; on each line from the
+/// top to the bottom of its own font where its letters stand (the content
+/// area of CSS: the ascent and descent of the piece's font, not the
+/// line's height). `style` gives a piece's text style. `None` where it is
+/// not known (vertical text, no lines): the piece then has the text's box.
+#[allow(clippy::too_many_arguments)]
+fn piece_boxes(ctx: &Context, fonts: &FontCollection, set: &FontSet, style: &dyn Fn(NodeId) -> Option<TextStyle>, spans: &[(usize, NodeId)], tl: Option<&TextLayout>, ts: &TextStyle, content: Rect) -> Vec<Option<Rect>> {
     let Some(tl) = tl.filter(|_| !ts.vertical() && ts.writing_mode() == 0) else { return vec![None; spans.len()] };
     let mut out = Vec::with_capacity(spans.len());
     for (k, &(end, node)) in spans.iter().enumerate() {
         let start = if k == 0 { 0 } else { spans[k - 1].0 };
         // (the pieces inside it come right after it)
         let last = spans[k + 1..].iter().take_while(|&&(_, n)| ctx.tree().is_ancestor(node, n)).last().map_or(end, |e| e.0);
+        let area = style(node).map(|st| content_area(fonts, set, &st));
         let (mut x0, mut y0, mut x1, mut y1) = (f32::INFINITY, f32::INFINITY, f32::NEG_INFINITY, f32::NEG_INFINITY);
         for (li, line) in tl.lines.iter().enumerate() {
             let (from, to) = (start.max(line.start), last.min(line.end));
             if from >= to {
                 continue;
             }
+            // (its baseline: the line's, raised; or its own line's, from the
+            // top of the line, with `vertical-align: top`)
+            let (top, bottom) = match area {
+                Some(a) => {
+                    let base = if a.top { line.top + a.lead + a.asc } else { line.baseline - a.rise };
+                    (base - a.asc.round(), base + a.desc.round())
+                }
+                None => (line.top, line.top + line.height),
+            };
             tl.line_range(li, from, to, &mut |l, r| {
                 (x0, x1) = (x0.min(l), x1.max(r));
-                (y0, y1) = (y0.min(line.top), y1.max(line.top + line.height));
+                (y0, y1) = (y0.min(top), y1.max(bottom));
             });
         }
         if x0 > x1 {
@@ -451,6 +464,30 @@ fn piece_boxes(ctx: &Context, spans: &[(usize, NodeId)], tl: Option<&TextLayout>
         out.push(Some(Rect::new(content.x + x0, content.y + y0, x1 - x0, y1 - y0)));
     }
     out
+}
+
+/// The vertical measures of text in style `st` (see [`content_area`]).
+#[derive(Clone, Copy)]
+struct Area {
+    /// The ascent and descent of the font at its size.
+    asc: f32,
+    desc: f32,
+    /// Half of what the line height adds to them.
+    lead: f32,
+    /// How far it is raised (`vertical-align`), or whether it hangs from
+    /// the top of the line (`vertical-align: top`).
+    rise: f32,
+    top: bool,
+}
+
+/// The [`Area`] of text in style `st`, as rf-text places it.
+fn content_area(fonts: &FontCollection, set: &FontSet, st: &TextStyle) -> Area {
+    let m = fonts.get(font_for(fonts, set, st)).map(|f| f.metrics()).unwrap_or_default();
+    let (size, k) = (st.font_size, st.font_size / m.units_per_em.max(1) as f32);
+    let (asc, desc) = if m.units_per_em > 0 { (m.ascender * k, -m.descender * k) } else { (size * 0.8, size * 0.2) };
+    let (asc, desc, lead) = if st.line_height > 0.0 { (asc, desc, (size * st.line_height - asc - desc) * 0.5) } else { (asc.round(), desc.round(), (m.line_gap.max(0.0) * k).round() * 0.5) };
+    let top = st.rare != 0 && st.rare().text4 & rf_core::style::TextRare::LINE_TOP != 0;
+    Area { asc, desc, lead, rise: st.rise, top }
 }
 
 /// The letters `text-transform` shows for `text` (`how`: the transform
@@ -2200,7 +2237,7 @@ fn final_widths(ctx: &Context, node: NodeId, types: TextTypes, text: &TextStyle,
 }
 
 /// The spans rf-text shapes for `pieces`.
-fn spans_of<'a>(fonts: &FontCollection, set: &FontSet, pieces: &'a [Piece]) -> Vec<Span<'a>> {
+fn spans_of<'a>(fonts: &FontCollection, set: &FontSet, pieces: &'a [Piece], para_rare: u32) -> Vec<Span<'a>> {
     pieces
         .iter()
         .map(|p| {
@@ -2219,6 +2256,9 @@ fn spans_of<'a>(fonts: &FontCollection, set: &FontSet, pieces: &'a [Piece]) -> V
                     caps: caps_of(p.style.caps()),
                     kerning: p.style.bits & TextStyle::NO_KERNING == 0,
                     no_caps_synthesis: rare.variants & rf_core::style::TextRare::NO_SYNTH_CAPS != 0,
+                    // (the text node's own text is not a span on a line of
+                    // another text: it keeps its baseline)
+                    line_top: rare.text4 & rf_core::style::TextRare::LINE_TOP != 0 && p.style.rare != para_rare,
                 },
             }
         })
@@ -2360,7 +2400,7 @@ fn rare_features(spans: &mut [Span], rare: &rf_core::style::TextRare) -> rf_text
 /// for any widths. `para` (the text node's style) gives the direction and
 /// the breaking rules.
 pub(crate) fn text_shape(fonts: &FontCollection, set: &FontSet, pieces: &[Piece], boxes: &[InlineBox], para: &TextStyle) -> rf_text::ShapedText {
-    let mut spans = spans_of(fonts, set, pieces);
+    let mut spans = spans_of(fonts, set, pieces, para.rare);
     let features = if para.rare == 0 { rf_text::Features::default() } else { rare_features(&mut spans, &para.rare()) };
     rf_text::shape(fonts, &spans, boxes, &layout_options(para, Widths::default()), &features)
 }
@@ -2377,7 +2417,7 @@ pub(crate) fn text_lines(fonts: &FontCollection, shaped: &rf_text::ShapedText, p
 
 /// Lay out pieces and boxes. `para` (the text node's style) gives the alignment.
 pub(crate) fn text_layout(fonts: &FontCollection, set: &FontSet, pieces: &[Piece], boxes: &[InlineBox], para: &TextStyle, w: Widths) -> TextLayout {
-    let mut spans = spans_of(fonts, set, pieces);
+    let mut spans = spans_of(fonts, set, pieces, para.rare);
     let options = layout_options(para, w);
     if para.rare == 0 {
         return rf_text::layout_inline(fonts, &spans, boxes, &options);
@@ -8995,7 +9035,13 @@ impl FrameState {
             // (each piece's box: the box around its run of letters and
             // those of the pieces inside it, on all its lines, as
             // getBoundingClientRect gives)
-            let runs = if nl.style.layout.display == L::Display::None { Vec::new() } else { piece_boxes(ctx, nl.spans(), nl.text.as_deref(), &nl.style.text, content) };
+            let runs = match font_set {
+                Some(set) if nl.style.layout.display != L::Display::None => {
+                    let style = |n: NodeId| self.layout_style(n).map(|s| s.text);
+                    piece_boxes(ctx, fonts, &set, &style, nl.spans(), nl.text.as_deref(), &nl.style.text, content)
+                }
+                _ => Vec::new(),
+            };
             for (k, &(_, sp)) in nl.spans().iter().enumerate().filter(|_| nl.style.layout.display != L::Display::None) {
                 if let Some(s) = self.layouts.get_mut(sp.index().unwrap()).and_then(|s| s.as_mut()).filter(|s| s.id == sp) {
                     self.kept.touch(sp);

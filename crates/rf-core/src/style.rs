@@ -1959,8 +1959,12 @@ impl TextRare {
     pub const EDGE_OVER: u32 = 3 << 9;
     /// `text-box-edge` below: alphabetic (else text). Not inherited.
     pub const EDGE_ALPHABETIC: u32 = 1 << 11;
+    /// `vertical-align: top` on a span: the top of its line is at the
+    /// top of the line it is on (see `rf_text::TextStyle::line_top`).
+    /// Not inherited.
+    pub const LINE_TOP: u32 = 1 << 14;
     /// The `text4` bits that are not inherited.
-    pub const TEXT4_OWN: u32 = Self::TRIM_START | Self::TRIM_END | Self::EDGE_OVER | Self::EDGE_ALPHABETIC;
+    pub const TEXT4_OWN: u32 = Self::TRIM_START | Self::TRIM_END | Self::EDGE_OVER | Self::EDGE_ALPHABETIC | Self::LINE_TOP;
     /// The node's language (`lang`) is not English: `hyphens: auto` does
     /// not hyphenate (there are only English patterns).
     pub const LANG_OTHER: u32 = 1 << 12;
@@ -4168,8 +4172,12 @@ fn finish(cs: &mut ComputedStyle, mut late: Late, env: &LenEnv, parent: L::Writi
         cs.paint.border_color = cs.text.color;
     }
     cs.paint.border_current = late.border_current;
-    // how far a span with this style is raised on its line
+    // how far a span with this style is raised on its line (or whether it
+    // hangs from the top of the line)
     cs.text.rise = cs.vertical_align.raise(cs.text.font_size, cs.text.line_px());
+    if cs.vertical_align == VerticalAlign::Top {
+        cs.text.set_rare(|r| r.text4 |= TextRare::LINE_TOP);
+    }
     let s = &mut cs.layout;
     // the layout mirrors with the text direction, and the logical sides
     // become real ones

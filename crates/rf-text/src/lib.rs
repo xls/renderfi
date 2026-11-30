@@ -718,11 +718,16 @@ pub struct TextStyle {
     /// Small capitals the font lacks are not made from the capitals (CSS
     /// `font-synthesis-small-caps: none`): the letters stay as they are.
     pub no_caps_synthesis: bool,
+    /// CSS `vertical-align: top` on a span: the top of its line (its
+    /// line height, around its letters) is at the top of the line it is
+    /// on, not on the baseline. It makes that line as high as its line
+    /// at least, and does not move the baseline.
+    pub line_top: bool,
 }
 
 impl Default for TextStyle {
     fn default() -> Self {
-        TextStyle { font: FontId(0), size: 14.0, line_height: 1.2, letter_spacing: 0.0, color: 0xFF00_0000, rise: 0.0, tabular: false, word_spacing: 0.0, caps: Caps::Normal, kerning: true, no_caps_synthesis: false }
+        TextStyle { font: FontId(0), size: 14.0, line_height: 1.2, letter_spacing: 0.0, color: 0xFF00_0000, rise: 0.0, tabular: false, word_spacing: 0.0, caps: Caps::Normal, kerning: true, no_caps_synthesis: false, line_top: false }
     }
 }
 

@@ -136,6 +136,52 @@ fn an_inline_flex_span_with_an_icon_first_sits_on_its_bottom() {
     assert_eq!(day.3, left.3, "stretched: {day:?}");
 }
 
+/// A section title with its count: a `<small>` with `vertical-align: top`
+/// in an h2 with `line-height: 1`.
+const TITLE: &str = r#"<link rel="preset" href="html"><body style="margin: 0; font: 14px sans-serif">
+  <style>
+    .section-title { font-size: 20px; font-weight: 900; line-height: 1; text-transform: uppercase; margin: 0 0 4px }
+    .section-count { margin-left: 2px; vertical-align: top; font-size: 12px; font-weight: 700 }
+  </style>
+  <h2 id="h" class="section-title">Cast<small id="n" class="section-count">4</small></h2>
+  <h2 id="h2" class="section-title">Cast<small id="b" class="section-count" style="vertical-align: baseline">4</small></h2>
+</body>"#;
+
+/// A piece of text has the box of its own font where its letters stand
+/// (the content area: its font's ascent and descent), not the line's
+/// height; with `vertical-align: top` its own line (12 px here, around
+/// letters 14 high) hangs from the top of the line, so its box starts 1
+/// px above it. Chromium: the count [56 -1 7.7x14] in the h2 (63.7 x 20).
+#[test]
+fn a_piece_has_the_box_of_its_font() {
+    let ui = load(TITLE, 412.0, 900.0);
+    let (h, n) = (rect(&ui, "h"), rect(&ui, "n"));
+    assert_eq!(h.3, 20.0, "{h:?}");
+    // (14 in Chromium: its font is another one)
+    assert!(n.3 > 12.0 && n.3 < 20.0, "the ascent and descent of 12 px, not the line: {n:?}");
+    assert!((n.1 - h.1 - (12.0 - n.3) / 2.0).abs() < 0.5, "its line at the top of the line: {h:?} {n:?}");
+    // on the baseline: the bottom of its letters on the h2's baseline
+    let (h2, b) = (rect(&ui, "h2"), rect(&ui, "b"));
+    let base = ui.layout(ui.find("h2").unwrap()).unwrap().text.as_ref().unwrap().lines[0].baseline;
+    assert_eq!(b.3, n.3, "{b:?}");
+    assert!(b.1 > h2.1 + 1.0 && b.1 + b.3 > h2.1 + base, "{h2:?} {b:?} {base}");
+    assert!(b.1 + b.3 < h2.1 + base + 5.0, "{h2:?} {b:?} {base}");
+}
+
+/// The count's vertical-align goes between top, baseline and sub, its
+/// size changes: an update equals a full build.
+#[test]
+fn a_piece_on_top_updates_like_a_full_build() {
+    let steps: Vec<Step> = vec![
+        Box::new(|ui| ui.set_style(ui.find("n").unwrap(), "vertical-align: baseline").unwrap()),
+        Box::new(|ui| ui.set_style(ui.find("n").unwrap(), "vertical-align: sub; font-size: 30px").unwrap()),
+        Box::new(|ui| ui.set_style(ui.find("n").unwrap(), "font-size: 40px; line-height: 2").unwrap()),
+        Box::new(|ui| ui.set_style(ui.find("n").unwrap(), "").unwrap()),
+        Box::new(|ui| ui.set_style(ui.find("h").unwrap(), "width: 30px").unwrap()),
+    ];
+    steps_like_full_builds(TITLE, 412.0, 900.0, &steps);
+}
+
 /// The players become a space, words, a no-break space again; the icon
 /// goes and comes: an update equals a full build.
 #[test]
