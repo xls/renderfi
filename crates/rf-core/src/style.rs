@@ -2245,8 +2245,12 @@ impl TextStyle {
     /// `text-decoration-skip-ink`: 0 auto, 1 none, 2 all.
     pub const SKIP_INK_SHIFT: u32 = 29;
     pub const SKIP_INK: u32 = 3 << 29;
+    /// `white-space: pre` (or `white-space-collapse: preserve` or
+    /// `preserve-spaces`): spaces at the end of a line that does not wrap
+    /// take room, as in a browser, instead of hanging out of it.
+    pub const PRE_SPACES: u32 = 1 << 31;
     /// The bits that change how text is laid out (the others only how it is drawn).
-    pub const LAYOUT_BITS: u32 = Self::TRANSFORM | Self::BREAK_ALL | Self::KEEP_ALL | Self::KEEP_WORDS | Self::BREAK_SPACES | Self::TABULAR | Self::ELLIPSIS | Self::INDENT_PERCENT | Self::CAPS | Self::NO_KERNING | Self::FIELD_CONTENT;
+    pub const LAYOUT_BITS: u32 = Self::TRANSFORM | Self::BREAK_ALL | Self::KEEP_ALL | Self::KEEP_WORDS | Self::BREAK_SPACES | Self::TABULAR | Self::ELLIPSIS | Self::INDENT_PERCENT | Self::CAPS | Self::NO_KERNING | Self::FIELD_CONTENT | Self::PRE_SPACES;
 
     /// font-variant-caps as its number (see [`TextStyle::CAPS_SHIFT`]).
     /// writing-mode as its number (see [`TextStyle::WRITING_SHIFT`]).
@@ -2804,9 +2808,9 @@ struct Late<'v> {
     gap_set: bool,
     /// A row gap was declared (else a subgrid uses its parent's).
     row_gap_set: bool,
-    /// `column-rule-width` (default 3), `-style` is a line, `-color`
-    /// (default: the text color).
-    rule: (Option<f32>, Line, Option<u32>),
+    /// `column-rule-width` (default 3), `-style` (default `none`: no
+    /// line), `-color` (default: the text color).
+    rule: (Option<f32>, Option<Line>, Option<u32>),
     /// `grid-row-start`, `grid-row-end`, `grid-column-start` and
     /// `grid-column-end`, where set: they win over `grid-row` and
     /// `grid-column`.
@@ -3147,7 +3151,7 @@ fn apply<'v>(ctx: &Context, cs: &mut ComputedStyle, late: &mut Late<'v>, env: &L
             }
         }
         a::COLUMN_RULE_WIDTH => late.rule.0 = num(value, env),
-        a::COLUMN_RULE_STYLE => late.rule.1 = ctx.atom_name(atom(v())).and_then(|n| Line::parse(&n)).unwrap_or(Line::None),
+        a::COLUMN_RULE_STYLE => late.rule.1 = ctx.atom_name(atom(v())).and_then(|n| Line::parse(&n)),
         a::COLUMN_RULE_COLOR => late.rule.2 = Some(color(value, current)),
         a::MARGIN_INLINE_START
         | a::MARGIN_INLINE_END
@@ -3457,8 +3461,13 @@ fn apply<'v>(ctx: &Context, cs: &mut ComputedStyle, late: &mut Late<'v>, env: &L
             let x = atom(v());
             cs.text.nowrap = matches!(x, a::NOWRAP | a::PRE);
             cs.text.set_bits(TextStyle::BREAK_SPACES, if x == a::BREAK_SPACES { TextStyle::BREAK_SPACES } else { 0 });
+            cs.text.set_bits(TextStyle::PRE_SPACES, if x == a::PRE { TextStyle::PRE_SPACES } else { 0 });
         }
-        a::WHITE_SPACE_COLLAPSE => cs.text.set_bits(TextStyle::BREAK_SPACES, if atom(v()) == a::BREAK_SPACES { TextStyle::BREAK_SPACES } else { 0 }),
+        a::WHITE_SPACE_COLLAPSE => {
+            let x = atom(v());
+            cs.text.set_bits(TextStyle::BREAK_SPACES, if x == a::BREAK_SPACES { TextStyle::BREAK_SPACES } else { 0 });
+            cs.text.set_bits(TextStyle::PRE_SPACES, if matches!(x, a::PRESERVE | a::PRESERVE_SPACES) { TextStyle::PRE_SPACES } else { 0 });
+        }
         a::TEXT_WRAP_MODE => cs.text.nowrap = atom(v()) == a::NOWRAP,
         a::TEXT_WRAP_STYLE => {
             let x = atom(v());
@@ -4118,8 +4127,10 @@ fn finish(cs: &mut ComputedStyle, mut late: Late, env: &LenEnv, parent: L::Writi
             s.gap.width = cs.text.font_size;
         }
         let width = late.rule.0.unwrap_or(3.0);
-        if late.rule.1 != Line::None && width > 0.0 {
-            cs.column_rule = Some(Box::new(ColumnRule { width, color: late.rule.2.unwrap_or(cs.text.color), line: late.rule.1 }));
+        if let Some(line) = late.rule.1.filter(|l| *l != Line::None)
+            && width > 0.0
+        {
+            cs.column_rule = Some(Box::new(ColumnRule { width, color: late.rule.2.unwrap_or(cs.text.color), line }));
         }
     }
     // nearly no node has a transform; the origin only matters with one

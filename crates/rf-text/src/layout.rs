@@ -202,6 +202,8 @@ struct Rules {
     all: bool,
     keep_words: bool,
     break_spaces: bool,
+    /// Spaces at the end of a line take room (`pre`).
+    end_spaces: bool,
 }
 
 impl Rules {
@@ -212,7 +214,7 @@ impl Rules {
             WordBreak::KeepAll => (0, false),
         };
         let all = all || options.line_break == LineBreak::Anywhere;
-        Rules { between, all, keep_words: options.keep_words, break_spaces: options.break_spaces }
+        Rules { between, all, keep_words: options.keep_words, break_spaces: options.break_spaces, end_spaces: options.keep_end_spaces }
     }
 }
 
@@ -1651,7 +1653,7 @@ fn emit_line(ctx: &Ctx, items: &[Item], ls: usize, le: usize, pe: usize, out: &m
         let st = ctx.style(it.style);
         out.glyphs.push(glyph_of(it, st, x));
         x += advance_at(ctx, it, x);
-        if it.flags & F_SPACE == 0 {
+        if it.flags & F_SPACE == 0 || (ctx.rules.end_spaces && it.flags & F_TERM == 0) {
             width = x;
         }
         lb.text(ctx, it, st);
@@ -2000,8 +2002,9 @@ fn emit_visual(ctx: &Ctx, items: &[Item], ls: usize, le: usize, pe: usize, out: 
         None => v.runs.push((0, n, 0)),
     }
     // White space at the end of the line hangs out of it: in a
-    // right-to-left paragraph to the left of x = 0.
-    let hang: f32 = items[ls..le].iter().rev().take_while(|it| it.flags & F_SPACE != 0).map(|it| it.advance).sum();
+    // right-to-left paragraph to the left of x = 0 (only the terminator
+    // with `pre`, where spaces take room).
+    let hang: f32 = items[ls..le].iter().rev().take_while(|it| it.flags & F_SPACE != 0 && (!ctx.rules.end_spaces || it.flags & F_TERM != 0)).map(|it| it.advance).sum();
     let mut x = if rtl { -hang } else { 0.0 };
     let line = out.lines.len();
     // the boxes of the line, in text order

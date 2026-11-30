@@ -159,6 +159,7 @@ fn options(r: &mut Rng) -> LayoutOptions {
         word_break: *r.pick(&[WordBreak::Normal, WordBreak::BreakAll, WordBreak::KeepAll]),
         keep_words: r.below(4) == 0,
         break_spaces: r.below(4) == 0,
+        keep_end_spaces: r.below(4) == 0,
         no_hyphens: r.below(4) == 0,
         tab_size: *r.pick(&[TabSize::Spaces(8.0), TabSize::Spaces(0.0), TabSize::Spaces(-3.0), TabSize::Spaces(f32::NAN), TabSize::Px(1e-30), TabSize::Px(f32::INFINITY), TabSize::Px(25.0), TabSize::Px(1e30)]),
         hyphenate: r.below(3) == 0,

@@ -631,14 +631,15 @@ impl Ui {
     /// work. Those go through the cascade with the custom properties.
     pub fn set_style(&mut self, node: NodeId, decls: &str) -> Result<(), Error> {
         // (the common case: plain values, set on the node)
-        if !decls.contains("--") && !decls.contains('!') && !has_cascade_keyword(decls) {
+        if !decls.contains("--") && !decls.contains('!') && !has_cascade_keyword(decls) && !has_node_function(decls) {
             let plan = plan_style(&NodeDecls { ctx: &self.ctx, node }, decls).map_err(|e| e.error)?;
             return self.drop_own_decls(node, plan);
         }
         // custom properties, `!important` and the keywords that need the
         // cascade go to it; the others are properties
         let (mut own, mut rest) = (Vec::new(), String::new());
-        for decl in decls.split(';') {
+        // (split where no parenthesis is open: `if(a: 1px; else: 2px)` is one value)
+        for decl in rf_core::effects::split_top(decls, ';') {
             let Some((k, v)) = decl.split_once(':') else {
                 rest.push_str(decl);
                 rest.push(';');
@@ -650,7 +651,9 @@ impl Ui {
                 _ => (v, false),
             };
             let keyword = matches!(rf_markup::css_wide(v), Some(rf_markup::CssWide::Inherit | rf_markup::CssWide::RevertLayer)) && frame::is_css_property(&self.ctx, k);
-            if k.starts_with("--") || important || keyword {
+            // (attr(), sibling-index() and if() are worked out for the node
+            // when it is styled, as in a sheet)
+            if k.starts_with("--") || important || keyword || (has_node_function(v) && frame::is_css_property(&self.ctx, k)) {
                 own.push((k.to_ascii_lowercase(), v.to_string(), important));
             } else {
                 rest.push_str(decl);
@@ -660,6 +663,10 @@ impl Ui {
         let plan = plan_style(&NodeDecls { ctx: &self.ctx, node }, &rest).map_err(|e| e.error)?;
         if self.ctx.node(node).is_none() {
             return Err(Error::InvalidHandle { node });
+        }
+        // (without a sheet there is no cascade yet: make one)
+        if self.style_index.is_none() && own.iter().any(|(k, _, _)| !k.starts_with("--")) {
+            self.rebuild_style_index();
         }
         for (k, v, important) in own {
             if k.starts_with("--") {
@@ -725,6 +732,9 @@ impl Ui {
                 return Err(Error::unknown_property("", k, []));
             }
             self.frame.set_own_decl(node, k, Some(v), false);
+            if self.style_index.is_none() {
+                self.rebuild_style_index();
+            }
             return Ok(());
         }
         let mut plan = Vec::new();
@@ -1130,7 +1140,9 @@ impl Ui {
                     && any
                     && all)
         };
-        self.style_index = (!sheets.is_empty()).then(|| {
+        // (no sheet: an empty index while a node has declarations of its own
+        // that go through the cascade, `!important` or `attr()`)
+        self.style_index = (!sheets.is_empty() || self.frame.any_own_decls()).then(|| {
             let env = self.media_env();
             let mut index = rf_markup::StyleIndex::with_supports_of(&sheets, env, &supports);
             index.check_values(custom::fits);
@@ -2029,6 +2041,12 @@ impl DeclTarget for NodeDecls<'_> {
 
 /// `decls` may have a value that only the cascade can work out (`inherit`,
 /// `revert-layer`), in any case. (A quick look: a false yes costs a little.)
+/// A value with a function that reads the node: `attr()`, `sibling-index()`,
+/// `sibling-count()` or `if()`. It goes through the cascade.
+fn has_node_function(decls: &str) -> bool {
+    decls.contains('(') && ["attr(", "sibling-index(", "sibling-count(", "if("].iter().any(|f| decls.contains(f))
+}
+
 fn has_cascade_keyword(decls: &str) -> bool {
     let b = decls.as_bytes();
     b.windows(7).any(|w| w.eq_ignore_ascii_case(b"inherit")) || b.windows(12).any(|w| w.eq_ignore_ascii_case(b"revert-layer"))
