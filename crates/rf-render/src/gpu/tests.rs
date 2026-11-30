@@ -181,6 +181,39 @@ fn glyph_pixels_match_fatmap() {
     assert!(worst <= 1, "sprite differs from fatmap by {worst}");
 }
 
+/// A volatile path that is not drawn as line pieces (a fill) goes to the
+/// pages of one frame, and is drawn again in each frame. When the same
+/// path comes in the next frame (a canvas drawing set again in which
+/// this path did not change) it is kept like any other path.
+#[test]
+fn a_volatile_path_that_comes_again_is_kept() {
+    let mut path = Path::new(vec![PathVerb::MoveTo(0.0, 0.0), PathVerb::LineTo(20.0, 0.0), PathVerb::LineTo(10.0, 16.0), PathVerb::Close]);
+    path.set_volatile(true);
+    let path = Arc::new(path);
+    let list = |p: &Arc<Path>| {
+        let mut dl = DisplayList::new();
+        dl.path(p.clone(), [1.0, 0.0, 0.0, 1.0, 5.0, 5.0], Some((Paint::Solid(0xFF00_FF00), FillRule::NonZero)), None);
+        dl
+    };
+    let mut b = Builder::new(BuilderOptions::default());
+    let fonts = FontCollection::new();
+    b.build(&list(&path), &fonts, 40, 40, 1.0);
+    assert_eq!(b.stats().sprites_drawn, 1, "the first frame draws it for this frame");
+    b.build(&list(&path), &fonts, 40, 40, 1.0);
+    assert_eq!(b.stats().sprites_drawn, 1, "it came again: drawn once more, to keep");
+    for _ in 0..3 {
+        b.build(&list(&path), &fonts, 40, 40, 1.0);
+        assert_eq!(b.stats().sprites_drawn, 0, "kept");
+    }
+    // a path that changes in each frame stays a sprite of one frame
+    for k in 0..3 {
+        let mut other = Path::new(vec![PathVerb::MoveTo(0.0, 0.0), PathVerb::LineTo(20.0 + k as f32, 0.0), PathVerb::LineTo(10.0, 16.0), PathVerb::Close]);
+        other.set_volatile(true);
+        b.build(&list(&Arc::new(other)), &fonts, 40, 40, 1.0);
+        assert_eq!(b.stats().sprites_drawn, 1);
+    }
+}
+
 #[test]
 fn solid_paths_use_masks_and_gradients_use_color() {
     let path = triangle();
