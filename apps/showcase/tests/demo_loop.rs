@@ -259,3 +259,152 @@ fn the_container_splitter_follows_the_pointer_at_once() {
     assert!(t.ui().screen_rect(text).unwrap().y > t.ui().screen_rect(art).unwrap().y, "below 300 pixels the card is a column");
     eprintln!("container drag: slowest turn {:.2} ms", slowest.as_secs_f64() * 1e3);
 }
+
+/// Press on `node`'s middle, move by `dx` in `steps` turns (one move a
+/// turn) and let go. `each` runs after every move.
+fn swipe(t: &mut T, node: NodeId, dx: f32, steps: usize, mut each: impl FnMut(&mut T, usize)) {
+    let r = t.ui().screen_rect(node).unwrap();
+    let (x, y) = (r.x + r.width / 2.0, r.y + r.height / 2.0);
+    let window = t.window();
+    t.send([pf::Event::PointerMoved { window, x, y }, pf::Event::PointerButton { window, x, y, button: pf::MouseButton::Left, pressed: true, mods: NONE }]);
+    t.turns(1);
+    for i in 1..=steps {
+        t.send([pf::Event::PointerMoved { window, x: x + dx * i as f32 / steps as f32, y }]);
+        t.turns(1);
+        each(t, i);
+    }
+    t.send([pf::Event::PointerButton { window, x: x + dx, y, button: pf::MouseButton::Left, pressed: false, mods: NONE }]);
+}
+
+/// The pixels of `r` (x0, y0, x1, y1) that differ by more than
+/// `tolerance` in a channel.
+fn differ(a: &renderfi::Surface, b: &renderfi::Surface, r: (u32, u32, u32, u32), tolerance: u32) -> usize {
+    let (x0, y0, x1, y1) = r;
+    let channel = |c: u32, k: u32| (c >> (k * 8)) & 0xFF;
+    (y0..y1).flat_map(|y| (x0..x1).map(move |x| (x, y))).filter(|&(x, y)| (0..4).any(|k| channel(a.pixel(x, y), k).abs_diff(channel(b.pixel(x, y), k)) > tolerance)).count()
+}
+
+/// The swipe demo in the real loop, as a user reported it: a card thrown
+/// to the right went on at full opacity under the list and showed again
+/// at the right of the list. Now it fades with the distance on the whole
+/// way, draws above the list, never reaches past the list, and goes; the
+/// next card moves up. In every frame the CPU picture made from the
+/// changes equals the full one, and Vulkan (when there is a device)
+/// draws the same.
+#[test]
+fn a_thrown_card_fades_out_over_the_list_and_the_next_moves_up() {
+    let mut t = T::open("input/swipe");
+    let mut gpu = rf_vulkan::VulkanRenderer::new(&rf_vulkan::VulkanOptions::default()).map_err(|e| eprintln!("SKIPPED Vulkan: no device ({e})")).ok();
+    let cards = t.ui().select("#stage .card").unwrap();
+    let (top, next) = (cards[2], cards[1]);
+    let card = t.ui().screen_rect(top).unwrap();
+    // where the top card is drawn at rest (the y of its node-to-screen matrix)
+    let home = t.ui().node_to_screen(top).unwrap()[5];
+    let list_node = t.node(".list");
+    let list = t.ui().screen_rect(list_node).unwrap();
+    let width = card.width;
+    let mut kept = rf_render::FatmapRenderer::new(0);
+    let mut kept_surface = renderfi::Surface::new(1280, 720);
+    let mut frame = move |t: &mut T| {
+        let (dl, fonts) = t.ui().prepare_frame(1280.0, 720.0);
+        let mut whole = renderfi::Surface::new(1280, 720);
+        rf_render::FatmapRenderer::new(0).render(dl, fonts, &mut whole, 1.0, 0xFF00_0000);
+        kept.render_changes(dl, fonts, &mut kept_surface, 1.0, 0xFF00_0000);
+        assert_eq!(differ(&whole, &kept_surface, (0, 0, 1280, 720), 0), 0, "the picture from the changes equals the full one");
+        if let Some(gpu) = gpu.as_mut() {
+            let v = gpu.render_to_surface(dl, fonts, 1280, 720, 1.0, 0xFF00_0000).expect("Vulkan renders");
+            assert!(differ(&whole, &v, (0, 0, 1280, 720), 24) < 50, "Vulkan draws what the CPU draws");
+        }
+        whole
+    };
+    let before = frame(&mut t);
+    // right of the list, at the height of the card: nothing of the card ever shows there
+    let beyond = ((list.x + list.width + 1.0) as u32, card.y as u32, 1279, (card.y + card.height) as u32);
+    // the rows of the list where the card passes over them
+    let over = ((list.x + 10.0) as u32, list.y as u32 + 4, (list.x + 60.0) as u32, (card.y + card.height) as u32 - 4);
+    // (as drawn: a spring may swing a little below 0)
+    let opacity = |t: &mut T| t.ui().motion_value(top, renderfi::MotionChannel::Opacity).0.clamp(0.0, 1.0);
+    let x = |t: &mut T| t.ui().motion_value(top, renderfi::MotionChannel::TranslateX).0;
+    // the drag: the card follows and fades with the distance
+    let mut seen_over = 0;
+    swipe(&mut t, top, 200.0, 10, |t, i| {
+        assert!((x(t) - 20.0 * i as f32).abs() < 0.5, "it follows the pointer");
+        assert!((opacity(t) - (1.0 - x(t) / width)).abs() < 0.01, "the opacity goes with the distance");
+        let s = frame(t);
+        assert_eq!(differ(&before, &s, beyond, 0), 0, "nothing shows right of the list");
+        seen_over = seen_over.max(differ(&before, &s, over, 8));
+        if i == 7 {
+            let _ = s.save(std::path::Path::new("../../out/demo-loop-swipe-drag.png"));
+        }
+    });
+    assert!(seen_over > 100, "the card draws over the rows of the list ({seen_over} pixels changed)");
+    // let go: it flies on and fades fully, the opacity still a function of x
+    let mut last = opacity(&mut t);
+    for _ in 0..90 {
+        t.turns(1);
+        if !t.ui().is_displayed(top) {
+            break;
+        }
+        let (o, at) = (opacity(&mut t), x(&mut t));
+        assert!(o <= last + 0.001, "it only fades: {last} to {o}");
+        assert!((o - (1.0 - at / width).max(0.0)).abs() < 0.02, "the opacity {o} goes with the distance {at}");
+        last = o;
+        let s = frame(&mut t);
+        assert_eq!(differ(&before, &s, beyond, 0), 0, "nothing shows right of the list");
+    }
+    assert!(!t.ui().is_displayed(top), "the card is gone");
+    assert!(last < 0.02, "it faded fully before it went: {last}");
+    // the next card is the top one now: it moves up and takes the pointer
+    let low = t.ui().node_to_screen(next).unwrap()[5];
+    t.turns(30);
+    let up = t.ui().node_to_screen(next).unwrap()[5];
+    assert!(up < low - 4.0 && (up - home).abs() < 0.5, "the next card moved up from {low} to {up}");
+    let s = frame(&mut t);
+    assert_eq!(differ(&before, &s, beyond, 0), 0, "nothing is left right of the list");
+    // a slow pull: it takes the pan, and springs back
+    swipe(&mut t, next, -40.0, 20, |t, i| assert!(t.ui().motion_value(next, renderfi::MotionChannel::TranslateX).0 < 0.0 || i < 2, "the next card takes the pan"));
+    t.turns(60);
+    assert!(t.ui().is_displayed(next));
+    assert_eq!(t.ui().motion_value(next, renderfi::MotionChannel::TranslateX).0, 0.0);
+    t.save("swipe-next");
+}
+
+/// A short pull springs back to full opacity; with reduced motion a
+/// throw takes the card away at once; a row pulled far goes, and the
+/// rows under it close the gap.
+#[test]
+fn the_swipe_demo_springs_back_respects_reduced_motion_and_deletes_rows() {
+    let mut t = T::open("input/swipe");
+    let cards = t.ui().select("#stage .card").unwrap();
+    let top = cards[2];
+    swipe(&mut t, top, 60.0, 30, |_, _| {});
+    t.turns(60);
+    assert_eq!(t.ui().motion_value(top, renderfi::MotionChannel::TranslateX).0, 0.0);
+    assert_eq!(t.ui().motion_value(top, renderfi::MotionChannel::Opacity).0, 1.0);
+    assert!(t.ui().is_displayed(top));
+    // reduced motion: the throw ends at once
+    t.ui().set_reduced_motion(true);
+    swipe(&mut t, top, 200.0, 4, |_, _| {});
+    t.turns(2);
+    assert!(!t.ui().is_displayed(top), "with reduced motion the card goes at once");
+    t.ui().set_reduced_motion(false);
+    // a row pulled far to the left goes; the next row takes its place
+    let items = t.ui().select("#stage .item").unwrap();
+    let fronts = t.ui().select("#stage .front").unwrap();
+    let second = t.ui().screen_rect(items[1]).unwrap().y;
+    swipe(&mut t, fronts[0], -220.0, 8, |_, _| {});
+    t.turns(90);
+    let left = t.ui().select("#stage .item").unwrap();
+    assert_eq!(left.len(), 4, "the row went");
+    assert_eq!(left[0], items[1]);
+    assert!(t.ui().screen_rect(items[1]).unwrap().y < second - 50.0, "the next row moved up into its place");
+    // the Delete button of an open row removes the row too
+    swipe(&mut t, fronts[1], -120.0, 6, |_, _| {});
+    t.turns(60);
+    assert_eq!(t.ui().motion_value(fronts[1], renderfi::MotionChannel::TranslateX).0, -140.0, "the row is open");
+    let delete = t.ui().select("#stage .act.danger").unwrap()[0];
+    t.click(delete);
+    t.turns(60);
+    assert_eq!(t.ui().select("#stage .item").unwrap().len(), 3, "Delete removed a row");
+}
+
