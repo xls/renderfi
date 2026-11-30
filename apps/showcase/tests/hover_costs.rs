@@ -24,6 +24,9 @@ impl Driver for App {
     }
 }
 
+/// Where the pointer is in frame `i` of a run (`None`: it stays).
+type PointerPath = Box<dyn Fn(usize) -> Option<(f32, f32)>>;
+
 #[test]
 #[ignore]
 fn hover_costs() {
@@ -63,7 +66,7 @@ fn hover_costs() {
         for _ in 0..90 {
             frame(&mut t, &mut gpu);
         }
-        let mut runs: Vec<(&str, Box<dyn Fn(usize) -> Option<(f32, f32)>>)> = vec![
+        let mut runs: Vec<(&str, PointerPath)> = vec![
             ("rest", Box::new(|_| None)),
             ("list hover", Box::new(move |i| Some((list.x + list.width / 2.0, list.y + 4.0 + (i as f32 * 3.0) % (list.height - 8.0))))),
         ];
