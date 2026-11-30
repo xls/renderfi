@@ -319,7 +319,7 @@ fn a_kept_backdrop_costs_less() {
     }
 }
 
-const MODES: [BlendMode; 11] = [
+const MODES: [BlendMode; 19] = [
     BlendMode::Multiply,
     BlendMode::Screen,
     BlendMode::Overlay,
@@ -331,6 +331,14 @@ const MODES: [BlendMode; 11] = [
     BlendMode::SoftLight,
     BlendMode::Difference,
     BlendMode::Exclusion,
+    BlendMode::Hue,
+    BlendMode::Saturation,
+    BlendMode::Color,
+    BlendMode::Luminosity,
+    BlendMode::PlusLighter,
+    BlendMode::SourceIn,
+    BlendMode::SourceOut,
+    BlendMode::Xor,
 ];
 
 fn blend_modes() -> DisplayList {
@@ -354,9 +362,9 @@ fn every_blend_mode_matches() {
     // Color-dodge and color-burn divide by a colour: where that is nearly
     // zero, one step of rounding becomes several (a few pixels).
     let limits = Limits { exact: 4, edge_fraction: 0.001, worst: 10 };
-    compare(&mut gpu, "fx-blend-modes", &blend_modes(), &FontCollection::new(), 490, 210, 1.0, limits);
+    compare(&mut gpu, "fx-blend-modes", &blend_modes(), &FontCollection::new(), 490, 410, 1.0, limits);
     // onto a target that is not opaque: the alpha of the result counts too
-    compare_on(&mut gpu, "fx-blend-modes-clear", &blend_modes(), &FontCollection::new(), 490, 210, 1.0, 0x0000_0000, limits);
+    compare_on(&mut gpu, "fx-blend-modes-clear", &blend_modes(), &FontCollection::new(), 490, 410, 1.0, 0x0000_0000, limits);
 
     // with opacity, and with a rounded clip around it
     let mut dl = DisplayList::new();
@@ -487,6 +495,109 @@ fn styled_scroll_bars_and_a_backdrop_match() {
         assert_eq!(s.pixel(145, 150) & 0xFF_FFFF, 0x00_00FF, "{who}: the ::backdrop color");
         assert_eq!(s.pixel(190, 80) & 0xFF_FFFF, 0xFF_FFFF, "{who}: the dialog");
     }
+}
+
+/// Mask layers put together with `mask-composite`, a `luminance` mask,
+/// `mask-clip` and `mask-origin`, from CSS: the GPU and fatmap agree, and
+/// both show what each layer does.
+#[test]
+fn mask_layers_match() {
+    let Some(mut gpu) = renderer() else { return };
+    let mut ui = renderfi::Ui::with_threads(0);
+    let css = "
+        .root { width: 400; height: 100; flex-direction: row; gap: 0; background-color: #000 }
+        .m { width: 80; height: 100; flex-shrink: 0; background-color: #fff; border: 10px solid #fff; padding: 10px }
+        .add { mask: linear-gradient(black, black) left / 50% 100% no-repeat, linear-gradient(black, black) top / 100% 50% no-repeat }
+        .sub { mask: linear-gradient(black, black) left / 50% 100% no-repeat subtract, linear-gradient(black, black) top / 100% 50% no-repeat }
+        .int { mask: linear-gradient(black, black) left / 50% 100% no-repeat intersect, linear-gradient(black, black) top / 100% 50% no-repeat }
+        .exc { mask: linear-gradient(black, black) left / 50% 100% no-repeat exclude, linear-gradient(black, black) top / 100% 50% no-repeat }
+        .lum { mask: linear-gradient(to right, black, white) luminance content-box }";
+    ui.set_stylesheet("masks", css).unwrap();
+    let root = ui.load_markup(r#"<box class="root"><box class="m add"/><box class="m sub"/><box class="m int"/><box class="m exc"/><box class="m lum"/></box>"#).unwrap();
+    ui.set_root(root).unwrap();
+    let (list, fonts) = ui.prepare_frame(400.0, 100.0);
+    let (_, got) = compare_on(&mut gpu, "fx-mask-layers", list, fonts, 400, 100, 1.0, CLEAR, PASSES);
+    let mut want = rf_render::Surface::new(400, 100);
+    rf_render::FatmapRenderer::new(0).render(list, fonts, &mut want, 1.0, CLEAR);
+    for (who, s) in [("fatmap", &want), ("gpu", &got)] {
+        let lit = |x: u32, y: u32| s.pixel(x, y) & 0xFF > 0x80;
+        // each box is 80 x 100; the quarters: top left (both layers), top
+        // right (the top layer only), bottom left (the left layer only),
+        // bottom right (none)
+        let quarters = |i: u32| [lit(i * 80 + 20, 25), lit(i * 80 + 60, 25), lit(i * 80 + 20, 75), lit(i * 80 + 60, 75)];
+        assert_eq!(quarters(0), [true, true, true, false], "{who}: add");
+        assert_eq!(quarters(1), [false, false, true, false], "{who}: subtract");
+        assert_eq!(quarters(2), [true, false, false, false], "{who}: intersect");
+        assert_eq!(quarters(3), [false, true, true, false], "{who}: exclude");
+        // luminance from black (hidden) to white (shown), cut to the content box (20 px in)
+        let v = |x: u32| s.pixel(x, 50) & 0xFF;
+        let (a, b, c, d, e) = (v(322), v(341), v(360), v(378), v(385));
+        assert!(a < 0x08 && b < 0x20 && (0x60..0xA0).contains(&c) && d > 0xD0 && e < 0x08, "{who}: luminance {a:x} {b:x} {c:x} {d:x} {e:x}");
+        assert!(s.pixel(350, 5) & 0xFF < 0x08, "{who}: mask-clip: content-box hides the border");
+    }
+}
+
+/// `clip-path` of every kind from CSS (a path with a hole, `shape()`, a
+/// box, an SVG `clipPath`, corners that differ): the GPU and fatmap agree.
+#[test]
+fn clip_paths_match() {
+    let Some(mut gpu) = renderer() else { return };
+    let mut ui = renderfi::Ui::with_threads(0);
+    ui.add_svg("clips", r#"<svg xmlns="http://www.w3.org/2000/svg"><clipPath id="half"><rect x="0" y="40" width="80" height="40"/></clipPath></svg>"#).unwrap();
+    let css = "
+        .root { width: 400; height: 80; flex-direction: row; background-color: #102030 }
+        .c { width: 80; height: 80; flex-shrink: 0; background-image: linear-gradient(90deg, #ff8000, #2060ff); border: 8px solid #ffffff; padding: 8px }
+        .p { clip-path: path(evenodd, 'M 0 0 H 80 V 80 H 0 Z M 20 20 H 60 V 60 H 20 Z') }
+        .s { clip-path: shape(from 0 100%, line to 20% 0, hline to 80%, line to 100% 100%, close) }
+        .b { clip-path: padding-box; border-radius: 20px }
+        .u { clip-path: url(#half) }
+        .r { clip-path: inset(4px round 30px 0 10px 0) }";
+    ui.set_stylesheet("clips", css).unwrap();
+    let root = ui.load_markup(r#"<box class="root"><box class="c p"/><box class="c s"/><box class="c b"/><box class="c u"/><box class="c r"/></box>"#).unwrap();
+    ui.set_root(root).unwrap();
+    let (list, fonts) = ui.prepare_frame(400.0, 80.0);
+    let (_, got) = compare_on(&mut gpu, "fx-clip-paths", list, fonts, 400, 80, 1.0, CLEAR, SHAPES);
+    let mut want = rf_render::Surface::new(400, 80);
+    rf_render::FatmapRenderer::new(0).render(list, fonts, &mut want, 1.0, CLEAR);
+    for (who, s) in [("fatmap", &want), ("gpu", &got)] {
+        let bg = |x: u32, y: u32| s.pixel(x, y) & 0xFF_FFFF == 0x10_2030;
+        assert!(!bg(10, 10) && bg(40, 40), "{who}: the hole of the path");
+        assert!(bg(81, 20) && !bg(120, 40), "{who}: shape()");
+        assert!(bg(162, 4) && !bg(200, 40), "{who}: padding-box");
+        assert!(bg(280, 20) && !bg(280, 60), "{who}: url()");
+        assert!(bg(326, 6) && !bg(394, 6), "{who}: one round corner");
+    }
+}
+
+/// `border-image` with a picture (stretch, round, space, fill, outset) and
+/// with a gradient, and `mask-border`: the GPU and fatmap agree.
+#[test]
+fn border_images_match() {
+    let Some(mut gpu) = renderer() else { return };
+    let mut ui = renderfi::Ui::with_threads(0);
+    // nine squares of 10 px: red corners, green edges, a blue middle
+    let px: Vec<u32> = (0..900u32).map(|i| match ((i % 30) / 10 == 1, (i / 30) / 10 == 1) {
+        (true, true) => 0xFF00_00FF,
+        (false, false) => 0xFFFF_0000,
+        _ => 0xFF00_FF00,
+    }).collect();
+    ui.set_image("nine", 30, 30, px);
+    let css = "
+        .root { width: 400; height: 120; flex-direction: row; gap: 16; padding: 12; background-color: #202020 }
+        .b { width: 70; height: 90; flex-shrink: 0; border: 12px solid #ffffff; background-color: #405060 }
+        .s { border-image: url(nine) 10 fill stretch }
+        .r { border-image: url(nine) 10 / 1 / 4px round }
+        .p { border-image: url(nine) 10 space }
+        .g { border-image: linear-gradient(45deg, #ff6a00, #2060ff) 20 }
+        .m { mask-border: url(nine) 10 / 12px }";
+    ui.set_stylesheet("bi", css).unwrap();
+    let root = ui.load_markup(r#"<box class="root"><box class="b s"/><box class="b r"/><box class="b p"/><box class="b g"/><box class="b m"/></box>"#).unwrap();
+    ui.set_root(root).unwrap();
+    let (list, fonts) = ui.prepare_frame(400.0, 120.0);
+    // Each piece is the whole picture under a clip: where a piece ends on
+    // a part of a pixel, the GPU and fatmap filter the picture there a
+    // little differently (a seam of one pixel between two colours).
+    compare_on(&mut gpu, "fx-border-images", list, fonts, 400, 120, 1.0, CLEAR, Limits { exact: 2, edge_fraction: 0.03, worst: 96 });
 }
 
 /// The brightest green channel in the rows `y0..y1` and columns `x0..x1`.

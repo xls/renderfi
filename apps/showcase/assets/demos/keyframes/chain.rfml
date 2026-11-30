@@ -1,23 +1,92 @@
 <box class="demo k-chain">
-  <text class="hint">Each node lists its animations in one `animation` value; each starts when the one before ends (its delay is the sum of the times before).</text>
-  <button class="play try" on-click="app.replay"><svg/><text>Play again</text></button>
-  <box class="row">
-    <box class="stage">
-      <box class="send">
-        <text class="word">Send</text>
-        <box class="ring"/>
-        <svg class="check"/>
-        <box class="note"><text class="t">Message sent</text><text class="s">to 3 people, just now</text></box>
+  <text class="hint">Three short films made of keyframes only. Each step starts when the one before ends (its delay is the sum of the times before), and the springs are linear() easings. Pick one; the button plays it again.</text>
+  <box class="bar">
+    <button class="tab t1 on" on-click="pick"><text>A card unlocks</text></button>
+    <button class="tab t2" on-click="pick"><text>An island grows</text></button>
+    <button class="tab t3" on-click="pick"><text>A logo builds</text></button>
+    <button class="play try" on-click="replay"><svg/><text>Play again</text></button>
+  </box>
+  <box class="stage">
+    <box class="grid"/>
+
+    <!-- 1: the card rises in 3D, a light runs round its edge, it turns over,
+         a colour wash opens on its back, sparks fly out and the text comes in -->
+    <box class="scene s1">
+      <box class="floor"/>
+      <box class="flash"/>
+      <box class="wave"/>
+      <box class="lift">
+        <box class="card">
+          <box class="face front">
+            <box class="spin"/>
+            <box class="panel">
+              <svg class="lock"/>
+              <text class="locked">Locked</text>
+              <box class="dots"><box/><box/><box/><box/></box>
+            </box>
+          </box>
+          <box class="face back">
+            <box class="spin"/>
+            <box class="panel">
+              <box class="wash"/>
+              <box class="sheen"/>
+              <box class="top"><text class="brand">renderfi</text><box class="chip"/></box>
+              <text class="num">4821  0937  1186  2045</text>
+              <box class="foot"><text class="name">A. MORGAN</text><svg class="check"/></box>
+            </box>
+          </box>
+        </box>
       </box>
-      <text class="label">a button, a loader, a check, a card</text>
+      <box class="sparks">
+        <box style="rotate: 0deg"/><box style="rotate: 15deg"/><box style="rotate: 30deg"/><box style="rotate: 45deg"/>
+        <box style="rotate: 60deg"/><box style="rotate: 75deg"/><box style="rotate: 90deg"/><box style="rotate: 105deg"/>
+        <box style="rotate: 120deg"/><box style="rotate: 135deg"/><box style="rotate: 150deg"/><box style="rotate: 165deg"/>
+        <box style="rotate: 180deg"/><box style="rotate: 195deg"/><box style="rotate: 210deg"/><box style="rotate: 225deg"/>
+        <box style="rotate: 240deg"/><box style="rotate: 255deg"/><box style="rotate: 270deg"/><box style="rotate: 285deg"/>
+        <box style="rotate: 300deg"/><box style="rotate: 315deg"/><box style="rotate: 330deg"/><box style="rotate: 345deg"/>
+      </box>
+      <text class="caption">Unlocked</text>
     </box>
-    <box class="stage">
+
+    <!-- 2: a pill grows into a player (a clip-path morph), its parts come in
+         one after the other, music plays, then it folds back into a small pill
+         and the cover and the bars move into it -->
+    <box class="scene s2">
+      <box class="blobs"><box class="b1"/><box class="b2"/><box class="b3"/></box>
+      <box class="halo"/>
+      <box class="island">
+        <box class="cover"><box class="disc"/></box>
+        <box class="info">
+          <text class="song">Midnight City</text>
+          <text class="artist">Night Drive</text>
+          <box class="track"><box class="done"/></box>
+        </box>
+        <box class="bars"><box/><box/><box/><box/><box/><box/></box>
+      </box>
+    </box>
+
+    <!-- 3: four tiles fly in on springs, close up and turn into a diamond,
+         the mark spins in front of light rays, the letters fall into place,
+         a shine passes and confetti bursts -->
+    <box class="scene s3">
+      <box class="rays"/>
       <box class="logo">
-        <box class="mark"><box class="inner"/></box>
-        <box class="name"><text>renderfi</text><box class="shine"/></box>
+        <box class="mark">
+          <box class="tile a"/><box class="tile b"/><box class="tile c"/><box class="tile d"/>
+        </box>
+        <box class="word">
+          <text>r</text><text>e</text><text>n</text><text>d</text><text>e</text><text>r</text><text>f</text><text>i</text>
+          <box class="shine"/>
+        </box>
+      </box>
+      <box class="confetti">
+        <box style="rotate: 10deg"/><box style="rotate: 40deg"/><box style="rotate: 70deg"/><box style="rotate: 100deg"/>
+        <box style="rotate: 130deg"/><box style="rotate: 160deg"/><box style="rotate: 190deg"/><box style="rotate: 220deg"/>
+        <box style="rotate: 250deg"/><box style="rotate: 280deg"/><box style="rotate: 310deg"/><box style="rotate: 340deg"/>
+        <box style="rotate: 25deg"/><box style="rotate: 85deg"/><box style="rotate: 145deg"/><box style="rotate: 205deg"/>
+        <box style="rotate: 265deg"/><box style="rotate: 325deg"/>
       </box>
       <text class="tagline">UI on the GPU, from markup and CSS</text>
-      <text class="label">a logo reveal</text>
     </box>
   </box>
 </box>

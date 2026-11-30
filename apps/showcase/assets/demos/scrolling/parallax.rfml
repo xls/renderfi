@@ -1,17 +1,41 @@
 <box class="demo s-parallax">
-  <text class="hint">Layers that move at different speeds give depth: stars, a shooting star, a glowing moon, three mountain ranges, fog and fireflies. Only transforms and opacity change: the pictures of the layers are kept and moved.</text>
+  <text class="hint">A night lake in real depth: each layer sits at its own distance in a 3D scene with a perspective. The camera drifts slowly; move the pointer over the scene and it turns towards it. Far layers are soft (depth of field), the aurora and the fog are blurred, the light rays are a conic gradient with a mask. Only transforms, opacity and filters change: the picture of each layer is made once and moved.</text>
   <box class="view">
-    <box class="layer stars"><box/><box/></box>
-    <box class="moon"/>
-    <box class="comet"/>
-    <box class="layer far"><box/><box/></box>
-    <box class="layer mid"><box/><box/></box>
-    <box class="layer fog"><box/><box/></box>
-    <box class="layer near"><box/><box/></box>
-    <box class="flies">
-      <box style="left: 120; top: 210"/><box style="left: 260; top: 240; animation-delay: -1.2s"/><box style="left: 420; top: 200; animation-delay: -2.5s"/>
-      <box style="left: 590; top: 250; animation-delay: -0.6s"/><box style="left: 700; top: 215; animation-delay: -3.1s"/><box style="left: 820; top: 235; animation-delay: -1.8s"/>
+    <!-- 15 zones that catch the pointer: the one under it tells the camera where to turn -->
+    <box class="z"/><box class="z"/><box class="z"/><box class="z"/><box class="z"/>
+    <box class="z"/><box class="z"/><box class="z"/><box class="z"/><box class="z"/>
+    <box class="z"/><box class="z"/><box class="z"/><box class="z"/><box class="z"/>
+    <box class="world">
+      <box class="plane sky"/>
+      <box class="plane stars a"/>
+      <box class="plane stars b"/>
+      <box class="plane comet"><box/></box>
+      <box class="plane aurora"><box class="ribbon r1"/><box class="ribbon r2"/><box class="ribbon r3"/></box>
+      <box class="plane moon"><box class="halo"/><box class="disc"/></box>
+      <box class="plane rays"/>
+      <box class="plane far"><box class="range"/></box>
+      <box class="plane mid">
+        <box class="water"/>
+        <box class="mirror"><box class="range"/></box>
+        <box class="sky-glow"/>
+        <box class="path"/>
+        <box class="ripples"/>
+        <box class="range"/>
+        <box class="cabin"><box class="roof"/><box class="window"/></box>
+        <box class="warm"/>
+      </box>
+      <box class="plane mist"><box/><box/></box>
+      <box class="plane flies">
+        <box style="left: 120; top: 230"/><box style="left: 210; top: 262"/><box style="left: 330; top: 214"/>
+        <box style="left: 420; top: 280"/><box style="left: 515; top: 240"/><box style="left: 600; top: 296"/>
+        <box style="left: 690; top: 226"/><box style="left: 770; top: 270"/><box style="left: 860; top: 236"/>
+        <box style="left: 160; top: 300"/><box style="left: 470; top: 320"/><box style="left: 820; top: 312"/>
+      </box>
+      <box class="plane near"><box class="trees left"/><box class="trees right"/><box class="shore"/></box>
+      <box class="plane bokeh"><box/><box/><box/><box/><box/></box>
     </box>
-    <box class="glow"/>
+    <box class="grade"/>
+    <box class="vignette"/>
+    <text class="title">NORTHERN LIGHTS</text>
   </box>
 </box>

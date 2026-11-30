@@ -82,6 +82,24 @@ fn linear_and_radial_gradients_fill_the_box() {
     no_warnings(&mut ui);
 }
 
+/// The size of a radial gradient sets its radii: a length, two lengths
+/// or percentages, and the side and corner keywords (the box is 200 x 100).
+#[test]
+fn a_radial_gradient_takes_its_size() {
+    let radii = |image: &str| {
+        let mut ui = boxed(&format!("background-image: {image}"));
+        no_warnings(&mut ui);
+        let list = ui.display_list().clone();
+        let BoxFill::Radial { center, radii, .. } = &styled(&list)[0].fill else { panic!("{image}") };
+        (*center, *radii)
+    };
+    assert_eq!(radii("radial-gradient(40px circle at 50% 0%, #ffffff, #00000000)"), ((100.0, 0.0), (40.0, 40.0)));
+    assert_eq!(radii("radial-gradient(ellipse 30% 10% at 25% 50%, #ffffff, #00000000)"), ((50.0, 50.0), (60.0, 10.0)));
+    assert_eq!(radii("radial-gradient(closest-side at 50px 30px, #ffffff, #00000000)").1, (50.0, 30.0));
+    assert_eq!(radii("radial-gradient(circle farthest-side at 50px 30px, #ffffff, #00000000)").1, (150.0, 150.0));
+    assert_eq!(radii("radial-gradient(ellipse at top, #ffffff, #00000000)").0, (100.0, 0.0));
+}
+
 #[test]
 fn layers_are_drawn_from_the_last_to_the_first_over_the_color() {
     let mut ui = boxed("background-color: #101010; background-image: linear-gradient(#ff000080, #ff000000), radial-gradient(#00ff00, #0000ff)");
@@ -442,7 +460,7 @@ fn corners_sides_outline_weight_and_text_shadow_animate() {
 #[test]
 fn masks_blend_as_gradients_and_blend_modes_flip() {
     let (ui, b) = half_way("mask-image", "mask-image: linear-gradient(0deg, #000000, #00000000)", "mask-image: linear-gradient(180deg, #000000, #000000)");
-    let mask = ui.layout(b).unwrap().style.paint.effects.clone().unwrap().mask.unwrap();
+    let mask = ui.layout(b).unwrap().style.paint.effects.clone().unwrap().masks[0].layer.image.clone();
     let Image::Linear { angle, stops, .. } = mask else { panic!() };
     assert_eq!((angle, stops[1].color), (90.0, 0x8000_0000));
 
@@ -903,4 +921,278 @@ fn an_opaque_gradient_hides_the_color_under_it() {
         }
         assert!(soft > 0, "scale {scale}: the rim is soft");
     }
+}
+
+/// A 30 x 30 picture of nine 10 px squares: red corners, green edges and
+/// a blue middle, for `border-image`.
+fn nine_squares() -> (u32, u32, Vec<u32>) {
+    let mut px = Vec::with_capacity(900);
+    for y in 0..30u32 {
+        for x in 0..30u32 {
+            let (cx, cy) = (x / 10 == 1, y / 10 == 1);
+            px.push(match (cx, cy) {
+                (true, true) => 0xFF00_00FF,
+                (false, false) => 0xFFFF_0000,
+                _ => 0xFF00_FF00,
+            });
+        }
+    }
+    (30, 30, px)
+}
+
+#[test]
+fn border_image_draws_nine_parts_over_the_border() {
+    let css = "#b { width: 100; height: 60; border: 10px solid #000000; background-color: #ffffff; border-image: url(nine) 10 fill / 20px / 5px stretch }
+               #r { width: 100; height: 60; border: 10px solid #000000; border-image: url(nine) 10 round }
+               #g { width: 100; height: 60; border: 10px solid #000000; border-image: linear-gradient(to right, #ff0000, #0000ff) 30% }
+               #none { width: 100; height: 60; border: 10px solid #000000; border-image: url(missing) 10 }";
+    let markup = r#"<box style="width: 400; height: 400; background-color: #808080; flex-direction: column; gap: 20; padding: 20">
+        <box id="b"/><box id="r"/><box id="g"/><box id="none"/></box>"#;
+    let mut ui = Ui::with_threads(1);
+    let (w, h, px) = nine_squares();
+    ui.set_image("nine", w, h, px);
+    ui.set_stylesheet("t", css).unwrap();
+    let root = ui.load_markup(markup).unwrap();
+    ui.set_root(root).unwrap();
+    ui.update(400.0, 400.0);
+    let s = ui.render(400, 400, 1.0);
+    // a point of a node's border box, from its top left corner
+    let at = |id: &str, x: f32, y: f32| {
+        let r = ui.layout(node(&ui, id)).unwrap().rect;
+        s.pixel((r.x + x) as u32, (r.y + y) as u32) & 0xFF_FFFF
+    };
+    // #b: the area reaches 5 px out and the parts are 20 px wide: corner, edge, middle (fill)
+    assert_eq!(at("b", -3.0, -3.0), 0xFF_0000, "a corner, in the outset");
+    assert_eq!(at("b", 60.0, 0.0), 0x00_FF00, "the top edge");
+    assert_eq!(at("b", 60.0, 40.0), 0x00_00FF, "the middle, with fill");
+    assert_eq!(at("b", -7.0, 40.0), 0x80_8080, "outside the outset");
+    // #r: 10 px parts (the border width); no fill: the middle shows the page
+    assert_eq!((at("r", 5.0, 5.0), at("r", 60.0, 5.0), at("r", 60.0, 40.0)), (0xFF_0000, 0x00_FF00, 0x80_8080));
+    // #g: a gradient cut at 30%: red on the left edge, blue on the right
+    let r = ui.layout(node(&ui, "g")).unwrap().rect;
+    let (left, right) = (at("g", 5.0, r.height / 2.0), at("g", r.width - 5.0, r.height / 2.0));
+    assert!((left >> 16) & 0xFF > 0xC0 && right & 0xFF > 0xC0, "{left:06x} {right:06x}");
+    // a picture that is not loaded: the border is drawn
+    assert_eq!(at("none", 5.0, 5.0), 0x00_0000);
+    assert!(ui.take_warnings().is_empty());
+}
+
+#[test]
+fn border_image_reads_its_longhands_and_animates_its_sides() {
+    use rf_core::border_image::{Fit, Side};
+    let css = "#b { width: 100; height: 60; border: 10px solid #000; -webkit-border-image: url(nine) 30% 10 fill / 2 auto / 4px repeat space;
+                    transition: border-image-width 100ms linear } #b.on { border-image-width: 4 auto }";
+    let markup = r#"<box style="width: 400; height: 300"><box id="b"/></box>"#;
+    let mut ui = Ui::with_threads(1);
+    ui.set_stylesheet("t", css).unwrap();
+    let root = ui.load_markup(markup).unwrap();
+    ui.set_root(root).unwrap();
+    ui.set_time(0.0);
+    ui.update(400.0, 300.0);
+    let b = node(&ui, "b");
+    let bi = ui.layout(b).unwrap().style.paint.deco.as_ref().unwrap().border_image.clone().unwrap();
+    assert_eq!(bi.slice[0], Side::Len(rf_core::effects::Len { px: 0.0, percent: 30.0 }));
+    assert_eq!((bi.slice[1], bi.fill, bi.width[0], bi.width[1]), (Side::Number(10.0), true, Side::Number(2.0), Side::Auto));
+    assert_eq!((bi.outset[0], bi.repeat), (Side::Len(rf_core::effects::Len::px(4.0)), (Fit::Repeat, Fit::Space)));
+    ui.set_class(b, "on", true).unwrap();
+    ui.update(400.0, 300.0);
+    ui.set_time(0.05);
+    ui.update(400.0, 300.0);
+    let bi = ui.layout(b).unwrap().style.paint.deco.as_ref().unwrap().border_image.clone().unwrap();
+    assert_eq!(bi.width[0], Side::Number(3.0));
+    let mut ui = Ui::with_threads(1);
+    ui.set_stylesheet("t", "#b { border-image: url(nine) 10 / 1 / 1 sideways }").unwrap();
+    let root = ui.load_markup(markup).unwrap();
+    ui.set_root(root).unwrap();
+    ui.update(400.0, 300.0);
+    assert!(!ui.take_warnings().is_empty());
+}
+
+#[test]
+fn mask_border_masks_the_node_with_a_border_image() {
+    // the mask border keeps only the corners and edges (no fill): the middle is hidden
+    let css = "#m { width: 100; height: 60; background-color: #ff0000; mask-border: url(nine) 10 / 10px }
+               #l { width: 100; height: 60; background-color: #ff0000; mask-border: linear-gradient(black, white) 50% fill / 30px luminance }";
+    let markup = r#"<box style="width: 400; height: 300; background-color: #ffffff; flex-direction: column"><box id="m"/><box id="l"/></box>"#;
+    let mut ui = Ui::with_threads(1);
+    let (w, h, px) = nine_squares();
+    ui.set_image("nine", w, h, px);
+    ui.set_stylesheet("t", css).unwrap();
+    let root = ui.load_markup(markup).unwrap();
+    ui.set_root(root).unwrap();
+    ui.update(400.0, 300.0);
+    let s = ui.render(400, 300, 1.0);
+    assert_eq!((s.pixel(5, 5), s.pixel(50, 5), s.pixel(50, 30)), (0xFFFF_0000, 0xFFFF_0000, 0xFFFF_FFFF));
+    // luminance (the corners: the middle parts have no width in the picture):
+    // black at the top hides, white at the bottom shows
+    assert!((s.pixel(15, 62) >> 8) & 0xFF > 0xE0, "{:08x}", s.pixel(15, 62));
+    assert!((s.pixel(15, 118) >> 8) & 0xFF < 0x20, "{:08x}", s.pixel(15, 118));
+    assert!(ui.take_warnings().is_empty());
+}
+
+#[test]
+fn background_blend_mode_mixes_the_layers_of_one_box_only() {
+    // a red layer that multiplies with a yellow background color: red;
+    // the page behind (blue) takes no part
+    let css = "#b { width: 100; height: 100; background-color: #ffff00; background-image: linear-gradient(#ff00ff, #ff00ff); background-blend-mode: multiply }
+               #s { width: 100; height: 100; background-color: #808080; background-image: linear-gradient(#ff0000, #ff0000); background-blend-mode: luminosity }";
+    let markup = r#"<box style="width: 400; height: 300; background-color: #0000ff; flex-direction: row"><box id="b"/><box id="s"/></box>"#;
+    let mut ui = Ui::with_threads(1);
+    ui.set_stylesheet("t", css).unwrap();
+    let root = ui.load_markup(markup).unwrap();
+    ui.set_root(root).unwrap();
+    ui.update(400.0, 300.0);
+    let s = ui.render(400, 300, 1.0);
+    assert_eq!(s.pixel(50, 50), 0xFFFF_0000, "magenta times yellow is red");
+    // luminosity: the luminosity of red on gray: a gray
+    let p = s.pixel(150, 50);
+    let (r, g, b) = ((p >> 16) & 0xFF, (p >> 8) & 0xFF, p & 0xFF);
+    assert!(r == g && g == b && (60..90).contains(&r), "{p:08x}");
+    let d = ui.layout(node(&ui, "b")).unwrap().style.paint.deco.clone().unwrap();
+    assert_eq!(d.blends, [rf_core::effects::Blend::Multiply]);
+    assert!(ui.take_warnings().is_empty());
+}
+
+#[test]
+fn fixed_and_local_backgrounds_follow_the_window_and_the_content() {
+    // a scroll container 100 px high with 400 px of content; its
+    // background is a 50 px stripe at the top of what it is placed in
+    let css = ".list { width: 100; height: 100; overflow: scroll; scrollbar-width: none; flex-direction: column;
+                       background-image: linear-gradient(#ff0000, #ff0000); background-size: 100% 50px; background-repeat: no-repeat }
+               .row { height: 400; flex-shrink: 0 }
+               #fixed { background-attachment: fixed }
+               #local { background: linear-gradient(#ff0000, #ff0000) 0 0 / 100% 50px no-repeat local }";
+    let markup = r#"<box style="width: 400; height: 300; background-color: #ffffff; flex-direction: row; gap: 10; padding-top: 20">
+        <box class="list" id="scroll"><box class="row"/></box><box class="list" id="fixed"><box class="row"/></box><box class="list" id="local"><box class="row"/></box></box>"#;
+    let mut ui = Ui::with_threads(1);
+    ui.set_stylesheet("t", css).unwrap();
+    let root = ui.load_markup(markup).unwrap();
+    ui.set_root(root).unwrap();
+    ui.update(400.0, 300.0);
+    let red = |ui: &mut Ui, id: &str, y: f32| {
+        let r = ui.layout(node(ui, id)).unwrap().rect;
+        ui.render(400, 300, 1.0).pixel((r.x + 50.0) as u32, y as u32) == 0xFFFF_0000
+    };
+    // the boxes start at y 20: `scroll` and `local` are red from 20 to 70,
+    // `fixed` from 0 to 50 of the window (cut to the box: 20 to 50)
+    assert!(red(&mut ui, "scroll", 60.0) && red(&mut ui, "local", 60.0));
+    assert!(red(&mut ui, "fixed", 40.0) && !red(&mut ui, "fixed", 60.0), "fixed: placed in the window");
+    for id in ["scroll", "fixed", "local"] {
+        let n = node(&ui, id);
+        ui.set_scroll_offset(n, 0.0, 30.0);
+    }
+    ui.update(400.0, 300.0);
+    assert!(red(&mut ui, "scroll", 60.0), "scroll: the background stays with the box");
+    assert!(red(&mut ui, "local", 35.0) && !red(&mut ui, "local", 45.0), "local: it moved up with the content");
+    assert!(red(&mut ui, "fixed", 40.0) && !red(&mut ui, "fixed", 60.0), "fixed: it stays");
+    assert!(ui.take_warnings().is_empty());
+
+    // a fixed background on a box in a page that scrolls: the box moves,
+    // the stripe stays at the top of the window
+    let markup = r#"<box id="page" style="width: 400; height: 300; overflow: scroll; scrollbar-width: none; flex-direction: column; background-color: #ffffff">
+        <box style="height: 20; flex-shrink: 0"/><box class="list" id="f" style="background-attachment: fixed; flex-shrink: 0"/><box style="height: 600; flex-shrink: 0"/></box>"#;
+    let mut ui = Ui::with_threads(1);
+    ui.set_stylesheet("t", css).unwrap();
+    let root = ui.load_markup(markup).unwrap();
+    ui.set_root(root).unwrap();
+    ui.update(400.0, 300.0);
+    let at = |ui: &mut Ui, y: u32| ui.render(400, 300, 1.0).pixel(50, y);
+    assert_eq!((at(&mut ui, 15), at(&mut ui, 40), at(&mut ui, 60)), (0xFFFF_FFFF, 0xFFFF_0000, 0xFFFF_FFFF));
+    let page = node(&ui, "page");
+    ui.set_scroll_offset(page, 0.0, 10.0);
+    ui.update(400.0, 300.0);
+    assert_eq!((at(&mut ui, 15), at(&mut ui, 40), at(&mut ui, 60)), (0xFFFF_0000, 0xFFFF_0000, 0xFFFF_FFFF), "the box moved up 10 px, the stripe did not");
+}
+
+#[test]
+fn mix_blend_mode_takes_the_modes_of_whole_colors_and_plus_lighter() {
+    // a red child over a gray page with `luminosity`: a gray (the red's luminosity)
+    let markup = |mode: &str| format!(r#"<box style="width: 400; height: 300; background-color: #808080"><box style="width: 100; height: 100; background-color: #ff0000; mix-blend-mode: {mode}"/></box>"#);
+    let mut ui = Ui::with_threads(1);
+    let root = ui.load_markup(&markup("luminosity")).unwrap();
+    ui.set_root(root).unwrap();
+    ui.update(400.0, 300.0);
+    let p = ui.render(400, 300, 1.0).pixel(50, 50);
+    assert!((p >> 16) & 0xFF == (p >> 8) & 0xFF && (60..90).contains(&(p & 0xFF)), "{p:08x}");
+    // plus-lighter: the two added
+    let mut ui = Ui::with_threads(1);
+    let root = ui.load_markup(&markup("plus-lighter")).unwrap();
+    ui.set_root(root).unwrap();
+    ui.update(400.0, 300.0);
+    assert_eq!(ui.render(400, 300, 1.0).pixel(50, 50), 0xFFFF_8080);
+    assert!(ui.take_warnings().is_empty());
+}
+
+#[test]
+fn image_set_picks_the_picture_for_the_scale() {
+    // a 10 x 10 red picture for 1x and a 20 x 20 blue one for 2x: both
+    // are 10 px large
+    let css = "#b { width: 100; height: 100; background: image-set(url(one) 1x, url(two) 2x) no-repeat }
+               #w { width: 100; height: 100; background: -webkit-image-set(url(one) 1x, 'two' 2x) 0 0 / auto no-repeat }";
+    let markup = r#"<box style="width: 400; height: 300; background-color: #ffffff; flex-direction: row"><box id="b"/><box id="w"/></box>"#;
+    let mut ui = Ui::with_threads(1);
+    ui.set_image("one", 10, 10, vec![0xFFFF_0000; 100]);
+    ui.set_image("two", 20, 20, vec![0xFF00_00FF; 400]);
+    ui.set_stylesheet("t", css).unwrap();
+    let root = ui.load_markup(markup).unwrap();
+    ui.set_root(root).unwrap();
+    ui.update(400.0, 300.0);
+    let s = ui.render(400, 300, 1.0);
+    assert_eq!((s.pixel(5, 5), s.pixel(15, 5), s.pixel(105, 5)), (0xFFFF_0000, 0xFFFF_FFFF, 0xFFFF_0000), "1x: the red picture, 10 px");
+    let s = ui.render(800, 600, 2.0);
+    assert_eq!((s.pixel(10, 10), s.pixel(30, 10)), (0xFF00_00FF, 0xFFFF_FFFF), "2x: the blue picture, still 10 px");
+    assert!(ui.take_warnings().is_empty());
+}
+
+#[test]
+fn cross_fade_mixes_pictures_and_gradients_by_their_parts() {
+    let css = "#c { width: 100; height: 100; background-image: cross-fade(url(red) 25%, url(blue)) }
+               #g { width: 100; height: 100; background-image: cross-fade(linear-gradient(#ff0000, #ff0000), linear-gradient(#0000ff, #0000ff) 50%) }";
+    let markup = r#"<box style="width: 400; height: 300; background-color: #000000; flex-direction: row"><box id="c"/><box id="g"/></box>"#;
+    let mut ui = Ui::with_threads(1);
+    ui.set_image("red", 4, 4, vec![0xFFFF_0000; 16]);
+    ui.set_image("blue", 4, 4, vec![0xFF00_00FF; 16]);
+    ui.set_stylesheet("t", css).unwrap();
+    let root = ui.load_markup(markup).unwrap();
+    ui.set_root(root).unwrap();
+    ui.update(400.0, 300.0);
+    let s = ui.render(400, 300, 1.0);
+    let rgb = |x: u32| {
+        let p = s.pixel(x, 50);
+        ((p >> 16) & 0xFF, (p >> 8) & 0xFF, p & 0xFF)
+    };
+    let (r, g, b) = rgb(2);
+    assert!(r.abs_diff(64) <= 2 && g == 0 && b.abs_diff(191) <= 2, "25% red, 75% blue: {r} {g} {b}");
+    let (r, g, b) = rgb(150);
+    assert!(r.abs_diff(128) <= 2 && g == 0 && b.abs_diff(128) <= 2, "half and half: {r} {g} {b}");
+    assert!(ui.take_warnings().is_empty());
+}
+
+#[test]
+fn gradients_mix_in_the_color_space_they_name() {
+    let css = "#s { width: 200; height: 20; background-image: linear-gradient(to right, #ff0000, #0000ff) }
+               #o { width: 200; height: 20; background-image: linear-gradient(to right in oklch, #ff0000, #0000ff) }
+               #h { width: 200; height: 20; background-image: linear-gradient(in hsl longer hue to right, #ff0000, #ff0000 1%, #0000ff) }";
+    let markup = r#"<box style="width: 400; height: 300; flex-direction: column"><box id="s"/><box id="o"/><box id="h"/></box>"#;
+    let mut ui = Ui::with_threads(1);
+    ui.set_stylesheet("t", css).unwrap();
+    let root = ui.load_markup(markup).unwrap();
+    ui.set_root(root).unwrap();
+    ui.update(400.0, 300.0);
+    let s = ui.render(400, 300, 1.0);
+    let rgb = |y: u32| {
+        let p = s.pixel(100, y);
+        ((p >> 16) & 0xFF, (p >> 8) & 0xFF, p & 0xFF)
+    };
+    // sRGB: a dark purple in the middle; oklch: a brighter one, through magenta
+    let (sr, sg, sb) = rgb(10);
+    let (or, og, ob) = rgb(30);
+    assert!(sr.abs_diff(128) <= 3 && sg <= 2 && sb.abs_diff(128) <= 3, "{sr} {sg} {sb}");
+    assert!(or + og + ob > sr + sg + sb + 40, "oklch is lighter in the middle: {or} {og} {ob}");
+    let want = rf_core::effects::Interp { space: 14, hue: 0 }.mix(0xFFFF_0000, 0xFF00_00FF, 0.5);
+    assert!(or.abs_diff((want >> 16) & 0xFF) <= 6 && ob.abs_diff(want & 0xFF) <= 6, "{or} {og} {ob} / {want:08x}");
+    // the longer way round the hue goes through green
+    let (_, hg, _) = rgb(50);
+    assert!(hg > 150, "hsl longer hue: green in the middle ({hg})");
+    assert!(ui.take_warnings().is_empty());
 }

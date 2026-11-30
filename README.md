@@ -36,6 +36,7 @@
   <a href="#gallery">Gallery</a> ·
   <a href="#quick-start">Quick start</a> ·
   <a href="#architecture">Architecture</a> ·
+  <a href="#profiler-and-inspector">Profiler and inspector</a> ·
   <a href="#for-ai-agents">For AI agents</a> ·
   <a href="#what-is-missing">What is missing</a> ·
   <a href="docs/guide/README.md">The guide</a>
@@ -67,9 +68,10 @@ read and drive a running app as text.
 
 **One spec, every language.** The C API is generated from one spec file,
 [`spec/renderfi.rfspec`](spec/renderfi.rfspec), and so are the bindings
-for C, C++, Python, Swift, AngelScript and JavaScript/TypeScript. Your app
-logic stays in your own language: input goes in, named actions come out.
-The UI never calls your code.
+for C, C++, Python, Swift, AngelScript and JavaScript/TypeScript. Build
+the UI from markup and CSS, or from code with the same node API. Events
+need no callbacks: a press on `<button on-click="save">` queues the action
+`save`, and your loop reads it on the next frame.
 
 **The GPU on every platform.** Vulkan on Linux, Direct3D 12 on Windows,
 Metal on macOS, WebGPU in the browser. A default build has only the GPU
@@ -305,6 +307,31 @@ headless on the GPU (Vulkan) at scale 2.
 | **A code editor** with completion. The list and the docs come from the live type registry (`rf-complete`). Above it, theme palettes that move from one to the next. | **Rich text editing** (`contenteditable`) with a toolbar. |
 | ![A dashboard with four tiles, sparklines, a live line chart with a tooltip, an area, a donut and a bar chart](docs/images/dashboard.webp) | ![The dark and light demo: the same widgets on the dark and the light side of the Tokyo skin, side by side](docs/images/dark-and-light.webp) |
 | **A live dashboard** with `rf-charts`: one new sample per frame (`crates/rf-charts/examples/dashboard.rs`). | **Dark and light**: every skin has both sides; a class on a node picks the side for its subtree. |
+| ![The profiler over the showcase with 500 spinning cubes: the gaps between frames split into their parts, CPU and GPU time per frame, the flame chart of one frame on the main thread and the GPU, the zone table and counters](docs/images/profiler.webp) | ![The inspector beside the showcase: the element tree with a text node selected, the node marked in the app with its size, and the CSS rules that match it with their file and line](docs/images/inspector.webp) |
+| **The profiler** over the showcase with 500 cubes, on Vulkan: the time between frames in parts, CPU and GPU time per frame, a flame chart of one frame, the zones and the counters. | **The inspector**: the element tree, the selected node marked in the app, and the CSS rules that match it with their file and line. |
+
+## Profiler and inspector
+
+Both tools run inside your app, like the developer tools of a browser.
+One line puts them in, `rf_app::tools::install(&mut ui);`, or start the
+app with `RF_TOOLS=1`. Pictures of both are in the [gallery](#gallery).
+
+**The profiler** (Ctrl+Shift+P, or `RF_PROFILE=open` to open it at the
+start) shows where the time of each frame goes: the time between frames
+in parts (wait, input, update, build, present), CPU and GPU time per frame
+against the 60 and 120 fps budgets, a flame chart per thread and for the
+GPU, a table of the zones, and counters such as draw calls and glyphs.
+Your own code adds zones with `rf_trace::zone!`. Read
+[It is slow](docs/guide/troubleshooting.md#it-is-slow) and
+[memory.md](docs/guide/memory.md) for the memory view.
+
+**The inspector** (Ctrl+Shift+I; Ctrl+Shift+C picks an element with the
+mouse) shows the element tree and marks the selected element in the app.
+Its tabs show the CSS rules that match, with their file and line, the
+computed values, the box model, the data bindings and signals, the
+animations and a console. A change to a style shows at once. An AI agent
+reads and drives the app the same way from a terminal with `rf-inspect`.
+Read [inspecting.md](docs/guide/inspecting.md).
 
 ## Quick start
 
@@ -465,12 +492,12 @@ The skills in [.claude/skills](.claude/skills) give the procedures:
 
   | part | done | partial | missing |
   |---|---|---|---|
-  | CSS | 79 | 20 | 32 |
+  | CSS | 81 | 21 | 30 |
   | DOM and platform APIs | 33 | 21 | 5 |
   | library patterns (React and the like) | 25 | 7 | 1 |
 
   Missing are, for example: anchor positioning, `writing-mode`,
-  `border-image`, `::first-line`, `@counter-style`, scroll-driven
+  `border-image`, `@counter-style`, scroll-driven
   animations, touch events with many fingers, and video.
 
 The full list is in [ROADMAP.md](docs/ROADMAP.md).

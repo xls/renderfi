@@ -1348,6 +1348,33 @@ fn the_morph_demo_morphs_each_example() {
     assert_eq!(stage_hash(&mut t), a, "nothing moves by itself with reduced motion");
 }
 
+/// The chain demo: a tab picks a film, the film ends in its resting state,
+/// and "Play again" starts it from the beginning with the tab kept (the
+/// `replay` action does not build the demo again).
+#[test]
+fn the_chain_demo_picks_a_film_and_plays_it_again() {
+    let mut t = open_app();
+    open_demo(&mut t, "keyframes/chain");
+    t.click(text("An island grows"));
+    // a point low in the island's box: black while the player is open,
+    // the colours behind it while the clip-path makes it a pill
+    let open = |t: &mut TestApp<App>| t.screenshot_of(&css("#stage .island")).pixel(200, 140) & 0x00FF_FFFF == 0;
+    t.advance(0.2);
+    assert!(!open(&mut t), "it starts as a pill");
+    t.advance(1.8);
+    assert!(open(&mut t), "the pill grows into the player");
+    t.advance(4.0);
+    assert!(!open(&mut t), "it folds back at the end");
+    t.click(text("Play again"));
+    t.advance(0.2);
+    assert!(!open(&mut t), "the film starts again");
+    t.advance(1.8);
+    assert!(open(&mut t), "and plays to the open player");
+    assert!(t.ui.has_class(on_stage(&t, ".tab.t2"), "on"), "the tab keeps its choice");
+    let warnings = t.ui.take_warnings();
+    assert!(warnings.is_empty(), "{warnings:?}");
+}
+
 /// The first node of the stage that `selector` finds.
 fn on_stage(t: &TestApp<App>, selector: &str) -> NodeId {
     t.ui.select(&format!("#stage {selector}")).ok().and_then(|v| v.first().copied()).unwrap_or_else(|| panic!("no {selector} on the stage"))

@@ -585,10 +585,11 @@ fn layered_ui(cases: &[Corners]) -> renderfi::Ui {
 #[test]
 fn underline_offset_and_thickness_on_the_cpu_and_the_gpu() {
     let mut gpu = renderer();
-    // black text on black: only the white lines show
+    // black text on black: only the white lines show (whole lines, with no
+    // gaps at the descenders: skip_ink_on_the_cpu_and_the_gpu has those)
     let markup = r#"<box style="width: 300; height: 200; background-color: #000000; flex-direction: column; padding: 6; gap: 6; font-size: 20; color: #000000">
-      <text id="px" style="text-decoration: underline #ffffff; text-underline-offset: 5px; text-decoration-thickness: 3px">gap under</text>
-      <text id="pc" style="text-decoration: underline #ffffff; text-underline-offset: 30%; text-decoration-thickness: 20%">percent</text>
+      <text id="px" style="text-decoration: underline #ffffff; text-underline-offset: 5px; text-decoration-thickness: 3px; text-decoration-skip-ink: none">gap under</text>
+      <text id="pc" style="text-decoration: underline #ffffff; text-underline-offset: 30%; text-decoration-thickness: 20%; text-decoration-skip-ink: none">percent</text>
       <text id="under" style="text-decoration: underline #ffffff; text-underline-position: under; text-decoration-thickness: 2px">quay below</text>
       <text style="text-decoration: underline wavy #ffffff; text-underline-offset: 6px; text-decoration-thickness: 2px">wave</text>
     </box>"#;
@@ -623,6 +624,90 @@ fn underline_offset_and_thickness_on_the_cpu_and_the_gpu() {
         assert!(rows[0] > under.1 + under.2 + 3.0, "scale {scale}: {rows:?} below {}", under.1 + under.2);
         if let Some(gpu) = gpu.as_mut() {
             compare(gpu, &format!("underline-offset-{scale}"), dl, fonts, w, h, scale, SHAPES);
+        }
+    }
+}
+
+/// `text-decoration-skip-ink`: on the CPU the underline (white on black,
+/// black text) has a gap under the descender of the g with `auto` and none
+/// with `none`; the GPU draws what the CPU draws.
+#[test]
+fn skip_ink_on_the_cpu_and_the_gpu() {
+    let mut gpu = renderer();
+    let markup = r#"<box style="width: 300; height: 120; background-color: #000000; flex-direction: column; padding: 6; gap: 10; font-size: 30; color: #000000">
+      <text id="auto" style="text-decoration: underline #ffffff; text-decoration-thickness: 2px">ogo</text>
+      <text id="none" style="text-decoration: underline #ffffff; text-decoration-thickness: 2px; text-decoration-skip-ink: none">ogo</text>
+    </box>"#;
+    let mut ui = renderfi::Ui::with_threads(1);
+    let root = ui.load_markup(markup).unwrap();
+    ui.set_root(root).unwrap();
+    ui.update(300.0, 120.0);
+    // (the x of the middle of the first o, of the middle of the g, the top of the text and its baseline) of a text node
+    let place = |ui: &renderfi::Ui, id: &str| {
+        let l = ui.layout(ui.find(id).unwrap()).unwrap();
+        let tl = l.text.clone().unwrap();
+        let (o, g) = (tl.glyphs[0], tl.glyphs[1]);
+        (l.content.x + o.x + o.size * 0.27, l.content.x + g.x + g.size * 0.27, l.content.y, tl.lines[0].baseline)
+    };
+    let (auto, none) = (place(&ui, "auto"), place(&ui, "none"));
+    let (dl, fonts) = ui.prepare_frame(300.0, 120.0);
+    for scale in [1.0, 1.5] {
+        let (w, h) = ((300.0 * scale) as u32, (120.0 * scale) as u32);
+        let mut cpu = Surface::new(w, h);
+        rf_render::FatmapRenderer::new(0).render(dl, fonts, &mut cpu, scale, 0xFF00_0000);
+        let at = |x: f32, y: f32| cpu.pixel((x * scale) as u32, (y * scale) as u32) & 0xFF;
+        for (name, (ox, gx, top, baseline), gap) in [("auto", auto, true), ("none", none, false)] {
+            // the underline: the white rows under the o, below the baseline
+            let rows: Vec<f32> = (0..12).map(|k| (top + baseline).floor() + k as f32 + 0.5).filter(|&y| at(ox, y) > 192).collect();
+            assert!(!rows.is_empty(), "scale {scale}, {name}: an underline under the o");
+            let under_g = rows.iter().any(|&y| at(gx, y) > 192);
+            assert_eq!(!under_g, gap, "scale {scale}, {name}: a gap under the g");
+        }
+        if let Some(gpu) = gpu.as_mut() {
+            compare(gpu, &format!("skip-ink-{scale}"), dl, fonts, w, h, scale, SHAPES);
+        }
+    }
+}
+
+/// `::first-line` and `::first-letter`: on the CPU the first line is
+/// white and the others are not drawn (black on black), the letter has
+/// its green background; the GPU draws what the CPU draws.
+#[test]
+fn first_line_and_first_letter_on_the_cpu_and_the_gpu() {
+    let mut gpu = renderer();
+    let markup = r#"<box style="width: 300; height: 200; background-color: #000000; flex-direction: column; padding: 6; font-size: 20; color: #000000">
+      <text id="t" class="p" style="width: 200px">one two three four five six seven eight nine</text>
+    </box>"#;
+    let mut ui = renderfi::Ui::with_threads(1);
+    ui.set_stylesheet("main", ".p::first-line { color: #ffffff; font-size: 24px } .p::first-letter { background-color: #00ff00 }").unwrap();
+    let root = ui.load_markup(markup).unwrap();
+    ui.set_root(root).unwrap();
+    ui.update(300.0, 200.0);
+    let l = ui.layout(ui.find("t").unwrap()).unwrap();
+    let (c, tl) = (l.content, l.text.clone().unwrap());
+    assert!(tl.lines.len() >= 2);
+    let (first, second) = (tl.lines[0], tl.lines[1]);
+    let (dl, fonts) = ui.prepare_frame(300.0, 200.0);
+    for scale in [1.0, 1.5] {
+        let (w, h) = ((300.0 * scale) as u32, (200.0 * scale) as u32);
+        let mut cpu = Surface::new(w, h);
+        rf_render::FatmapRenderer::new(0).render(dl, fonts, &mut cpu, scale, 0xFF00_0000);
+        // the white pixels of a band of rows (layout pixels), right of the letter
+        let lit = |top: f32, height: f32| -> usize {
+            let (y0, y1) = (((c.y + top) * scale) as u32, ((c.y + top + height) * scale) as u32);
+            let (x0, x1) = (((c.x + 20.0) * scale) as u32, ((c.x + 190.0) * scale) as u32);
+            (y0..y1).flat_map(|y| (x0..x1).map(move |x| (x, y))).filter(|&(x, y)| {
+                let p = cpu.pixel(x, y);
+                p & 0xFF > 128 && (p >> 16) & 0xFF > 128
+            }).count()
+        };
+        assert!(lit(first.top, first.height) > 50, "scale {scale}: the first line is white");
+        assert_eq!(lit(second.top, second.height), 0, "scale {scale}: the next line is black");
+        // the letter's background: green at the left of the first line
+        let g = cpu.pixel(((c.x + 1.0) * scale) as u32, ((c.y + first.top + 2.0) * scale) as u32);
+        assert_eq!(g & 0x00FF_FFFF, 0x00_FF00, "scale {scale}: {g:08x}");
+        if let Some(gpu) = gpu.as_mut() {
+            compare(gpu, &format!("first-line-{scale}"), dl, fonts, w, h, scale, SHAPES);
         }
     }
 }

@@ -5,7 +5,7 @@
 //! A node without decorations never comes here: `frame.rs` draws it with
 //! one `Rect` and one `Border`.
 
-use rf_core::deco::{BgBox, BgLayer, BgSize, BoxDeco, Image as CssImage, Line, Repeat};
+use rf_core::deco::{Attach, BgBox, BgLayer, BgSize, BoxDeco, Image as CssImage, Line, Repeat};
 use rf_core::effects::{Len, MaskImage};
 use rf_core::style::PaintStyle;
 use rf_render::{BorderSide, BorderStyle, BoxFill, BoxShadow, DisplayList, Image, Layer, Radii, Rect, Stops, StyledBox, with_opacity};
@@ -86,7 +86,7 @@ pub(crate) fn radii(ps: &PaintStyle, r: &Rect) -> Radii {
 /// True when the node's box needs more than `Rect` and `Border`: a
 /// background image, corners or sides that differ, a border that is not solid.
 pub(crate) fn is_styled(d: &BoxDeco) -> bool {
-    !d.layers.is_empty() || d.line != Line::Solid || d.corners.iter().any(Option::is_some) || d.sides.iter().any(|s| *s != Default::default()) || d.color_clip != BgBox::Border
+    !d.layers.is_empty() || d.border_image.is_some() || d.line != Line::Solid || d.corners.iter().any(Option::is_some) || d.sides.iter().any(|s| *s != Default::default()) || d.color_clip != BgBox::Border
 }
 
 /// A gradient as the fill of `rect`, its colors faded by `opacity`. `None`
@@ -95,20 +95,18 @@ pub(crate) fn gradient_fill(image: &CssImage, rect: &Rect, opacity: f32) -> Opti
     let faded = |stops: Vec<(f32, u32)>| -> Stops { stops.into_iter().map(|(at, c)| (at, with_opacity(c, opacity))).collect() };
     let (w, h) = (rect.width, rect.height);
     match image {
-        CssImage::Linear { angle, stops, repeating } => {
+        CssImage::Linear { angle, stops, repeating, space } => {
             // the line goes through the middle and is as long as the box is in its direction
             let (sin, cos) = angle.to_radians().sin_cos();
             let length = (w * sin).abs() + (h * cos).abs();
-            Some(BoxFill::linear_css(rect, *angle, faded(MaskImage::resolved_stops(stops, length)), *repeating))
+            Some(BoxFill::linear_css(rect, *angle, faded(MaskImage::stops_in(stops, length, *space)), *repeating))
         }
-        CssImage::Radial { circle, x, y, stops, repeating } => {
-            // to the farthest corner
+        CssImage::Radial { circle, size, x, y, stops, repeating, space } => {
             let (cx, cy) = (x.resolve(w), y.resolve(h));
-            let (fx, fy) = (cx.max(w - cx), cy.max(h - cy));
-            let (rx, ry) = if *circle { (fx.hypot(fy), fx.hypot(fy)) } else { (fx * std::f32::consts::SQRT_2, fy * std::f32::consts::SQRT_2) };
-            Some(BoxFill::Radial { center: (rect.x + cx, rect.y + cy), radii: (rx.max(1e-3), ry.max(1e-3)), stops: faded(MaskImage::resolved_stops(stops, rx)), repeating: *repeating })
+            let (rx, ry) = size.radii(*circle, cx, cy, w, h);
+            Some(BoxFill::Radial { center: (rect.x + cx, rect.y + cy), radii: (rx.max(1e-3), ry.max(1e-3)), stops: faded(MaskImage::stops_in(stops, rx, *space)), repeating: *repeating })
         }
-        CssImage::Url(_) | CssImage::Conic { .. } => None,
+        CssImage::Url(_) | CssImage::Conic { .. } | CssImage::Set(_) | CssImage::CrossFade(_) => None,
     }
 }
 
@@ -120,13 +118,13 @@ const MAX_CONIC: f32 = 1024.0;
 /// such fill. The last pictures are kept, so a gradient that does not
 /// change is made once. `None` for another image.
 pub(crate) fn conic_picture(image: &CssImage, width: f32, height: f32) -> Option<Arc<Image>> {
-    let CssImage::Conic { from, x, y, stops, repeating } = image else { return None };
+    let CssImage::Conic { from, x, y, stops, repeating, space } = image else { return None };
     if !(width >= 1.0 && height >= 1.0) {
         return None;
     }
     let k = (2.0f32).min(MAX_CONIC / width.max(height));
     let (pw, ph) = ((width * k).ceil() as u32, (height * k).ceil() as u32);
-    let stops = MaskImage::resolved_stops(stops, 360.0);
+    let stops = MaskImage::stops_in(stops, 360.0, *space);
     use std::hash::{Hash, Hasher};
     let mut h = std::collections::hash_map::DefaultHasher::new();
     (from.to_bits(), x.px.to_bits(), x.percent.to_bits(), y.px.to_bits(), y.percent.to_bits(), *repeating, pw, ph).hash(&mut h);
@@ -309,6 +307,14 @@ pub(crate) struct BoxArgs<'a> {
     /// The node's text as a drawing, for `background-clip: text` (its
     /// alpha is where the background shows). `None`: no text.
     pub text_mask: Option<Arc<DisplayList>>,
+    /// The window in the list's coordinates, for `background-attachment:
+    /// fixed` (`None`: no such layer).
+    pub viewport: Option<Rect>,
+    /// Device pixels per px (the scale of the screen), for `image-set()`.
+    pub pixel_scale: f32,
+    /// How far the node's content is scrolled, and the size of what
+    /// scrolls in its padding box, for `background-attachment: local`.
+    pub scrolled: Option<((f32, f32), (f32, f32))>,
 }
 
 /// Some layer of `d` (or its color) is clipped to the text.
@@ -366,7 +372,7 @@ pub(crate) fn paint(dl: &mut DisplayList, ps: &PaintStyle, d: &BoxDeco, args: &B
     };
     let has_inset = d.shadows.iter().any(|s| s.inset);
     let border_here = ps.border_sides().iter().any(|s| is_drawn_here(s.2));
-    if d.layers.is_empty() && !has_inset && d.color_clip == BgBox::Border && !border_here {
+    if d.layers.is_empty() && !has_inset && d.color_clip == BgBox::Border && !border_here && d.border_image.is_none() {
         // one command for fill and border
         dl.styled_box(StyledBox { rect: r, radii, fill: base, border });
     } else {
@@ -377,23 +383,59 @@ pub(crate) fn paint(dl: &mut DisplayList, ps: &PaintStyle, d: &BoxDeco, args: &B
             let cut = under.filter(|_| clip != BgBox::Text && (area == r || area == padding_box(ps, &r))).unwrap_or(area);
             (area, cut, inner_radii(&radii, &r, &cut))
         };
+        // `background-blend-mode`: the background is a group of its own,
+        // so the layers mix with what is below them in it, not behind the node
+        let blended = !d.blends.is_empty();
+        if blended {
+            dl.push_layer(Layer::new(r));
+        }
         // An opaque layer that fills the box of the color hides the color
         // and the layers under it: they are not drawn. Drawn, their soft
         // edge showed around a round box as a light fringe (a white color
         // under a gradient: each shape has its own coverage at the edge).
-        let hides = d.color_clip != BgBox::Text && op >= 1.0;
+        let hides = d.color_clip != BgBox::Text && op >= 1.0 && !blended;
         let top = d.layers.iter().position(|l| hides && l.clip == d.color_clip && l.hides_below());
         if top.is_none() {
             let (_, color_box, color_radii) = cut(d.color_clip);
             clipped_to(dl, d.color_clip, args, |dl| dl.styled_box(StyledBox { rect: color_box, radii: color_radii, fill: base, border: [BorderSide::NONE; 4] }));
         }
-        for layer in d.layers[..top.map_or(d.layers.len(), |i| i + 1)].iter().rev() {
-            let (area, clip, clip_radii) = cut(layer.clip);
-            let origin = bg_box(ps, args, layer.origin);
+        for (i, layer) in d.layers.iter().enumerate().take(top.map_or(d.layers.len(), |i| i + 1)).rev() {
+            let (mut area, clip, clip_radii) = cut(layer.clip);
+            let mut origin = bg_box(ps, args, layer.origin);
+            // `background-attachment`: placed in the window, or in the scrolled content
+            match d.attach.get(i) {
+                Some(Attach::Fixed) => {
+                    if let Some(v) = args.viewport {
+                        (origin, area) = (v, v);
+                    }
+                }
+                Some(Attach::Local) => {
+                    if let Some(((sx, sy), (w, h))) = args.scrolled {
+                        let pad = padding_box(ps, &r);
+                        origin = Rect::new(origin.x - sx, origin.y - sy, origin.width + (w - pad.width).max(0.0), origin.height + (h - pad.height).max(0.0));
+                        area = origin;
+                    }
+                }
+                _ => {}
+            }
+            let blend = d.blends.get(i).copied().filter(|b| *b != rf_core::effects::Blend::Normal);
+            if let Some(b) = blend {
+                dl.push_layer(Layer { blend: crate::layers::blend_mode(b), ..Layer::new(r) });
+            }
             clipped_to(dl, layer.clip, args, |dl| paint_layer(dl, layer, &area, (&clip, &clip_radii), &origin, args));
+            if blend.is_some() {
+                dl.pop_layer();
+            }
+        }
+        if blended {
+            dl.pop_layer();
         }
         inset_shadows(dl, ps, d, args);
-        paint_border(dl, ps, r, radii, op);
+        // a border image is drawn instead of the border (while its picture is not loaded, the border)
+        let drawn = d.border_image.as_deref().is_some_and(|bi| crate::border_image::paint(dl, bi, r, ps.border_sides().map(|s| s.0), args.images, op, args.pixel_scale));
+        if !drawn {
+            paint_border(dl, ps, r, radii, op);
+        }
     }
     paint_outline(dl, ps, d, args);
 }
@@ -486,17 +528,19 @@ fn paint_layer(dl: &mut DisplayList, layer: &BgLayer, area: &Rect, cut: (&Rect, 
     if opacity <= 0.0 {
         return;
     }
+    // `image-set()`: the picture for the screen's scale
+    let (image, density) = layer.image.pick(args.pixel_scale);
     if layer.fills_box() {
-        if let Some(fill) = gradient_fill(&layer.image, area, opacity) {
+        if let Some(fill) = gradient_fill(image, area, opacity) {
             dl.styled_box(StyledBox { rect: *r, radii: *radii, fill, border: [BorderSide::NONE; 4] });
-        } else if let Some(picture) = conic_picture(&layer.image, area.width, area.height) {
+        } else {
             let layered = dl.push_clip_radii(*r, radii);
-            dl.image_with_opacity(*area, picture, opacity);
+            draw_image(dl, image, *area, opacity, args.images, args.pixel_scale);
             dl.pop_clip_radii(layered);
         }
         return;
     }
-    let picture = match &layer.image {
+    let picture = match image {
         CssImage::Url(name) => match args.images.get(name) {
             Some(i) => Some(i),
             // not loaded (yet): nothing to draw
@@ -504,7 +548,17 @@ fn paint_layer(dl: &mut DisplayList, layer: &BgLayer, area: &Rect, cut: (&Rect, 
         },
         _ => None,
     };
-    let tiles = tile(layer, inner, picture.map(|i| (i.natural_size().0 as f32, i.natural_size().1 as f32)));
+    // the size of the picture in px (a 2x picture is half as large), or of
+    // the first picture of a cross-fade
+    let own = match (picture, image) {
+        (Some(i), _) => Some((i.natural_size().0 as f32 / density, i.natural_size().1 as f32 / density)),
+        (None, CssImage::CrossFade(parts)) => parts.iter().find_map(|(p, _)| {
+            let (p, d) = p.pick(args.pixel_scale);
+            if let CssImage::Url(n) = p { args.images.get(n).map(|i| (i.natural_size().0 as f32 / d, i.natural_size().1 as f32 / d)) } else { None }
+        }),
+        _ => None,
+    };
+    let tiles = tile(layer, inner, own);
     if tiles.tile.is_empty() {
         return;
     }
@@ -516,18 +570,55 @@ fn paint_layer(dl: &mut DisplayList, layer: &BgLayer, area: &Rect, cut: (&Rect, 
             if (x1 - x0) * (y1 - y0) <= MAX_TILES {
                 for y in y0..y1 {
                     for x in x0..x1 {
-                        let rect = tiles.at(x, y);
-                        if let Some(fill) = gradient_fill(&layer.image, &rect, opacity) {
-                            dl.styled_box(StyledBox { rect, radii: Radii::ZERO, fill, border: [BorderSide::NONE; 4] });
-                        } else if let Some(picture) = conic_picture(&layer.image, rect.width, rect.height) {
-                            dl.image_with_opacity(rect, picture, opacity);
-                        }
+                        draw_image(dl, image, tiles.at(x, y), opacity, args.images, args.pixel_scale);
                     }
                 }
             }
         }
     }
     dl.pop_clip_radii(layered);
+}
+
+/// Draw any CSS image so that it fills `rect`, its colors faded by
+/// `opacity`: a picture, a gradient, the picture of `image-set()` for
+/// the scale `scale`, or a `cross-fade()` (the pictures added, each by
+/// its part: a group with `plus-lighter`). A picture that is not loaded
+/// draws nothing.
+pub(crate) fn draw_image(dl: &mut DisplayList, image: &CssImage, rect: Rect, opacity: f32, images: &HashMap<String, Arc<Image>>, scale: f32) {
+    if opacity <= 0.0 || rect.width <= 0.0 || rect.height <= 0.0 {
+        return;
+    }
+    match image {
+        CssImage::Url(name) => {
+            if let Some(i) = images.get(name) {
+                dl.image_with_opacity(rect, i.clone(), opacity);
+            }
+        }
+        CssImage::Set(_) => draw_image(dl, image.pick(scale).0, rect, opacity, images, scale),
+        CssImage::CrossFade(parts) => {
+            dl.push_layer(Layer { opacity, ..Layer::new(rect) });
+            for (i, (part, share)) in parts.iter().enumerate() {
+                if i == 0 {
+                    draw_image(dl, part, rect, *share, images, scale);
+                } else {
+                    dl.push_layer(Layer { blend: rf_render::BlendMode::PlusLighter, ..Layer::new(rect) });
+                    draw_image(dl, part, rect, *share, images, scale);
+                    dl.pop_layer();
+                }
+            }
+            dl.pop_layer();
+        }
+        CssImage::Conic { .. } => {
+            if let Some(picture) = conic_picture(image, rect.width, rect.height) {
+                dl.image_with_opacity(rect, picture, opacity);
+            }
+        }
+        _ => {
+            if let Some(fill) = gradient_fill(image, &rect, opacity) {
+                dl.styled_box(StyledBox { rect, radii: Radii::ZERO, fill, border: [BorderSide::NONE; 4] });
+            }
+        }
+    }
 }
 
 /// The clip of a node's children (`overflow` not `visible`) for the border

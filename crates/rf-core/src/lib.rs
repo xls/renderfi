@@ -3,7 +3,9 @@
 //! Zero external dependencies. See docs/DESIGN.md for the architecture.
 
 pub mod atom;
+pub mod border_image;
 pub mod builtin;
+pub mod clip_path;
 pub mod color;
 pub mod context;
 pub mod deco;
@@ -11,6 +13,7 @@ pub mod effects;
 pub mod error;
 pub mod intern;
 pub mod math;
+pub mod offset;
 pub mod style;
 pub mod transform3d;
 pub mod tree;

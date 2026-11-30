@@ -2,7 +2,7 @@
 
 renderfi is a UI library for Rust, with a stable C API. It draws fast UI on the GPU (Vulkan, Direct3D 12, Metal, WebGPU) or on the CPU. It runs on Linux, Windows, macOS and the web, and it can be used instead of Electron to build desktop apps: panels, forms, lists, menus, docking, rich text, vector graphics and 3D views.
 
-You write the UI as **markup and CSS** (an HTML and CSS subset). Your app logic stays in your own language. The UI has no scripts and never calls your code: **input goes in, named actions come out**.
+You write the UI as **markup and CSS** (an HTML and CSS subset), or build it from code with the same node API. Your app logic stays in your own language. Events need no callbacks: **input goes in, named actions come out**, and your loop reads them each frame. (The UI calls your code only where you ask it to: native widgets, plugins, providers.)
 
 This guide is written for an AI model that builds apps with renderfi, and for human developers. Everything in it is tested: the code runs, and the markup and CSS load without warnings.
 
@@ -246,7 +246,7 @@ More in the repository: `docs/DESIGN.md` (decisions), `spec/renderfi.rfspec` and
 2. **Update before input.** `ui.update(w, h)` makes the layout that input hits. Set images and register SVGs before the first update.
 3. **One root.** Markup has exactly one root element. Wrap in a `<box>`.
 4. **Use `widgets.input`** when you use widgets, and route actions to `dock.handle` first.
-5. **CSS is modern CSS without the legacy parts.** No `float`, no table layout, no `border-image`, no `::first-letter`. Read [what is not supported](css.md#what-is-not-supported).
+5. **CSS is modern CSS without the legacy parts.** No `float`, no table layout. Read [what is not supported](css.md#what-is-not-supported).
 6. **`var()` only in stylesheets**, not in `style="..."`.
 7. **Row keys are path-safe**: letters, digits, `_`, `-`.
 8. **Keep the truth in the app.** The UI shows state; actions tell the app what the user did. Setting a property from code never sends an action.
