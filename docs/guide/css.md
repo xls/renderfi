@@ -1592,6 +1592,8 @@ Two fonts are built in: `sans` (Noto Sans, regular and bold) and `mono` (Noto Sa
 
 A font the app ships: `ui.fonts_mut().add(Font::from_bytes(bytes)?)`, then name its family in `font-family`. It works without system fonts. An emoji font added this way and put in the fallback chain (`fonts_mut().set_fallbacks`) gives the same emoji on every machine.
 
+**In a browser** a page cannot read the installed fonts. There the browser draws what the app's fonts do not have: a grapheme cluster that no font has (an emoji sequence, a flag, a keycap, a Chinese character), and an emoji that no colour font has, becomes one glyph that the browser measures and draws with its own fonts (system-ui, then the emoji fonts). Letters of one word that join (an Arabic word) go to the browser as one glyph, so they join; the caret still stops between them. Emoji keep their colours, other text takes `color`. See "Fonts, emoji and other scripts" in [the web](../platforms/web.md). The hook is the cluster fallback of the font collection, `FontCollection::set_cluster_fallback`, which takes a [text provider](plugins.md#text-shaping-and-glyph-outlines); a native app can set one too.
+
 #### @font-face
 
 A stylesheet can name font files itself, like on the web. Here no file is there, and the warnings say what happened:

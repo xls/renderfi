@@ -175,6 +175,8 @@ From C, `rfAddTextProvider` takes an `RfTextProviderInfo`: the family, the weigh
 
 In Rust, a provider implements `rf_text::TextProvider` and goes into the font collection with `ui.fonts_mut().add_provider(provider, family, desc)`. rf-text itself is the default provider: `rf_text::Font` implements `TextProvider`, so a provider that only shapes in another way can keep a `Font` and pass the other calls on.
 
+One provider can be the last fallback of the collection: `ui.fonts_mut().set_cluster_fallback(Some(provider))`. Layout then gives it, as text, each grapheme cluster that no face has and each emoji that no colour face has, with `TextProvider::cluster`; the provider gives one glyph for it. Such a provider gives its glyphs as pixels, not outlines: `glyph_kind` says `GlyphKind::Bitmap`, `pixels` gives premultiplied pixels for a size (the renderers keep them in the colour glyph atlas) and `uses_foreground` says whether they take the text colour. The web build uses this to let the browser draw emoji and scripts (`crates/rf-app/src/web_text.rs`). A collection without a cluster fallback runs none of this code.
+
 ### Images: decoders and encoders
 
 From C, `rfAddImageProvider` takes an `RfImageProviderInfo`: an id, file extensions, and the callbacks `sniff`, `decode`, `encode` and `release`. Images of the format then load like the built-in ones (`src`, `rfLoadImage`), and `rfRenderToImage` writes the extension. A provider with the id of a built-in codec (`png`, `jpeg`) replaces it while it is there; after an unload the built-in one is back. The meter plugin reads PGM files this way (`register_pgm` in `examples/plugins/meter/src/lib.rs`).

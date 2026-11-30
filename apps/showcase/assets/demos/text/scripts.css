@@ -6,6 +6,7 @@
                        background-color: var(--panel); direction: rtl }
 .x-scripts .rtl-card text { font-size: 16 }
 .x-scripts .mixed { font-size: 16 }
+.x-scripts .more { font-size: 20 }
 .x-scripts .fade { font-size: 28; animation: x-scripts-fade 2s ease-in-out infinite alternate }
 @keyframes x-scripts-bob { from { transform: translateY(0px) } to { transform: translateY(-10px) } }
 @keyframes x-scripts-fade { from { opacity: 1 } to { opacity: 0.2 } }

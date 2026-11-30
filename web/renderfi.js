@@ -248,6 +248,8 @@ export async function instantiate(wasm, host) {
       return putText(ptr, cap, (nav?.languages ?? [nav?.language ?? "en"]).join(","));
     },
 
+    // text that no font of the program has (crates/rf-app/src/web_text.rs)
+    ...textImports({ memory, text, give, host }),
     // rf-net (crates/rf-net/src/web.rs): fetch, WebSocket, localStorage
     ...netImports({ memory, text, give, giveText, exports: () => exports, host }),
     // IndexedDB (crates/rf-store/src/persist/web.rs): one database of
@@ -402,6 +404,87 @@ export async function instantiate(wasm, host) {
     /** Start the program: its `main`. It returns at once; the page's events drive it from here. */
     run() {
       exports.main(0, 0);
+    },
+  };
+}
+
+// ---- text that the program's fonts do not have ----
+
+/** The CSS font of a text (`flags`: crates/rf-platform's `TextFlags`); the emoji fonts come first for emoji. */
+const EMOJI_FONTS = '"Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji"';
+function textFont(flags, size) {
+  const weight = flags & 0x3ff || 400;
+  const italic = flags & (1 << 10) ? "italic " : "";
+  const base = flags & (1 << 11) ? "ui-monospace, monospace" : "system-ui, sans-serif";
+  const stack = flags & (1 << 12) ? `${EMOJI_FONTS}, ${base}` : `${base}, ${EMOJI_FONTS}`;
+  return `${italic}${weight} ${size}px ${stack}`;
+}
+
+/**
+ * The imports for text that no font of the program has (emoji, other
+ * scripts): the browser measures it and draws it with its own fonts on an
+ * `OffscreenCanvas`. Rust calls them once per new text and once per size
+ * and colour it draws (crates/rf-app/src/web_text.rs), never per frame.
+ * A host may give `textCanvas(width, height)` (tests); without a canvas
+ * the program keeps its boxes for missing glyphs.
+ */
+function textImports({ memory, text, give, host }) {
+  let canvas = null;
+  let ctx = null;
+  /** The 2D context, on a canvas of at least this size; null: none. */
+  const context = (width, height) => {
+    if (ctx === null) {
+      const make = host.textCanvas ?? ((w, h) => (typeof OffscreenCanvas === "function" ? new OffscreenCanvas(w, h) : null));
+      try {
+        canvas = make(64, 64);
+        ctx = canvas?.getContext("2d", { willReadFrequently: true }) ?? false;
+      } catch {
+        ctx = false;
+      }
+    }
+    if (!ctx) return null;
+    if (canvas.width < width || canvas.height < height) {
+      canvas.width = Math.max(canvas.width, width);
+      canvas.height = Math.max(canvas.height, height);
+    }
+    return ctx;
+  };
+  return {
+    rf_web_text_ok: () => (context(1, 1) ? 1 : 0),
+    rf_web_text_measure: (ptr, len, flags, out) => {
+      const c = context(1, 1);
+      if (!c) return 0;
+      c.font = textFont(flags, 100);
+      new DataView(memory().buffer).setFloat32(out, c.measureText(text(ptr, len)).width, true);
+      return 1;
+    },
+    rf_web_text_draw: (ptr, len, flags, size, color, out) => {
+      const s = text(ptr, len);
+      let c = context(1, 1);
+      if (!c) return 0;
+      c.font = textFont(flags, size);
+      const m = c.measureText(s);
+      // the box of the ink, one pixel more on each side for the edges
+      const left = Math.max(0, Math.ceil(m.actualBoundingBoxLeft ?? 0)) + 1;
+      const right = Math.max(0, Math.ceil(m.actualBoundingBoxRight ?? m.width)) + 1;
+      const up = Math.max(0, Math.ceil(m.actualBoundingBoxAscent ?? size)) + 1;
+      const down = Math.max(0, Math.ceil(m.actualBoundingBoxDescent ?? 0)) + 1;
+      const w = left + right;
+      const h = up + down;
+      if (!(w <= 2048 && h <= 2048)) return 0;
+      c = context(w, h);
+      // (a new size of the canvas resets the state of its context: set it all)
+      c.clearRect(0, 0, w, h);
+      c.font = textFont(flags, size);
+      c.textBaseline = "alphabetic";
+      c.textAlign = "left";
+      c.fillStyle = "#" + (color & 0xffffff).toString(16).padStart(6, "0");
+      c.fillText(s, left, up);
+      const pixels = c.getImageData(0, 0, w, h).data;
+      const [p] = give(new Uint8Array(pixels.buffer, pixels.byteOffset, w * h * 4));
+      const v = new DataView(memory().buffer);
+      [p, w, h, -left, -up].forEach((n, i) => v.setInt32(out + 4 * i, n, true));
+      return 1;
     },
   };
 }
@@ -805,10 +888,22 @@ export function domHost(canvas, gpu, options = {}) {
       // typed text and the IME, from the hidden field or a text field of
       // the screen reader's copy
       let composed = false;
+      // half of a character (a high surrogate at the end of the text) waits
+      // for the other half: UTF-8 has no halves, they would become U+FFFD
+      let half = "";
+      const whole = (s) => {
+        s = half + s;
+        const last = s.charCodeAt(s.length - 1);
+        half = last >= 0xd800 && last <= 0xdbff ? s.slice(-1) : "";
+        return half ? s.slice(0, -1) : s;
+      };
       /** Sends typed text; true while the IME composes (the field keeps its text). */
       const typed = (e) => {
         const composing = e.isComposing || e.inputType === "insertCompositionText" || e.inputType === "insertFromComposition";
-        if (!composing && !composed && e.inputType === "insertText" && e.data) x.rf_web_text(...runtime.giveText(e.data));
+        if (!composing && !composed && e.inputType === "insertText" && e.data) {
+          const s = whole(e.data);
+          if (s) x.rf_web_text(...runtime.giveText(s));
+        }
         return composing;
       };
       const composition = (e) => x.rf_web_composition(0, ...runtime.giveText(e.data));

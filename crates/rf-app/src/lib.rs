@@ -82,6 +82,8 @@ mod lifecycle;
 pub mod saved;
 pub mod render_thread;
 mod run;
+#[cfg(any(target_arch = "wasm32", test))]
+mod web_text;
 #[cfg(feature = "tools")]
 pub mod tools;
 // without the `tools` feature: the same names, doing nothing
