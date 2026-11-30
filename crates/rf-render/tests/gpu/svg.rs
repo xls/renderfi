@@ -33,6 +33,36 @@ fn svg_suite_matches_fatmap() {
     }
 }
 
+/// `vector-effect: non-scaling-stroke` in a picture that is drawn smaller
+/// than its viewBox (640 units at 64 px, as in a React port): the stroke
+/// is 3 px wide on screen, as in Chromium, not 0.3 px. The GPU draws what
+/// fatmap draws.
+#[test]
+fn non_scaling_stroke_keeps_its_width_in_px() {
+    let src = r##"<svg viewBox="0 0 640 638" overflow="visible"><path d="M0 0H640V226L276 638V420H0Z" fill="#000" stroke="#fff" stroke-width="3" paint-order="stroke" vector-effect="non-scaling-stroke" stroke-linejoin="miter"/><path d="M100 100H200" stroke="#f00" stroke-width="3"/></svg>"##;
+    let picture = Picture::parse(src).unwrap();
+    let draw = |size: f32| {
+        let mut dl = DisplayList::new();
+        dl.rect(Rect::new(0.0, 0.0, 80.0, 80.0), 0.0, rf_render::Fill::Solid(0xff22_2222));
+        picture.draw(&mut dl, Rect::new(8.0, 8.0, size, size), &DrawEnv::plain(0xffff_ffff, 1.0));
+        dl
+    };
+    // the path is scaled by 0.1, so a stroke of 3 px is 30 units wide; the
+    // stroke without the vector effect scales: 3 units, 0.3 px
+    let outline = rf_render::svg::outline_of(&draw(64.0));
+    assert!(outline.contains("stroke #ffffffff 30"), "{outline}");
+    assert!(outline.contains("stroke #ffff0000 3"), "{outline}");
+    // at 32 px the line is still 3 px
+    assert!(rf_render::svg::outline_of(&draw(32.0)).contains("stroke #ffffffff 60"));
+    let Some(mut gpu) = renderer() else { return };
+    let fonts = FontCollection::new();
+    for scale in [1.0, 2.0] {
+        let size = (80.0 * scale) as u32;
+        let limits = Limits { exact: 4, edge_fraction: 0.06, worst: 96 };
+        compare(&mut gpu, &format!("svg-non-scaling-{scale}"), &draw(64.0), &fonts, size, size, scale, limits);
+    }
+}
+
 /// The icons of the showcase's "Icons styled by CSS" (lucide-style:
 /// `stroke="currentColor"`, round caps and joins): `stroke-width`,
 /// `fill` and `stroke-dasharray` from CSS, a `stroke-width` transition

@@ -180,6 +180,9 @@ struct Shape {
     stroke: Option<(Src, StrokeStyle, f32)>,
     opacity: f32,
     stroke_first: bool,
+    /// `vector-effect: non-scaling-stroke`: the stroke's width is in px of
+    /// the place the picture is drawn to (see `rf_svg::Stroke::non_scaling`).
+    non_scaling: bool,
 }
 
 #[derive(Debug)]
@@ -277,6 +280,7 @@ fn shape_of(it: &rf_svg::Item) -> Shape {
         stroke: it.stroke.as_ref().map(|s| (Src::new(&s.paint), stroke_style(s), s.opacity)),
         opacity: it.opacity,
         stroke_first: it.stroke_first,
+        non_scaling: it.stroke.as_ref().is_some_and(|s| s.non_scaling),
     }
 }
 
@@ -634,7 +638,17 @@ impl Cx<'_> {
             Some(if lum { map_colors(&p, luminance) } else { p })
         };
         let fill = sh.fill.as_ref().and_then(|(p, r, o)| Some((paint(p, *o)?, *r)));
-        let stroke = sh.stroke.as_ref().and_then(|(p, st, o)| Some((paint(p, *o)?, st.clone())));
+        let mut stroke = sh.stroke.as_ref().and_then(|(p, st, o)| Some((paint(p, *o)?, st.clone())));
+        // non-scaling-stroke: the path is drawn scaled by the place, its
+        // stroke width is not
+        if sh.non_scaling
+            && self.s > 1e-6
+            && let Some((_, st)) = &mut stroke
+        {
+            st.width /= self.s;
+            st.dash = st.dash.iter().map(|d| d / self.s).collect();
+            st.dash_offset /= self.s;
+        }
         let t = mul(self.place, &sh.transform);
         if sh.stroke_first && fill.is_some() && stroke.is_some() {
             dl.path(sh.path.clone(), t, None, stroke);

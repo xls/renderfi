@@ -194,6 +194,7 @@ fn paint_order_and_non_scaling_stroke() {
     let s = it.stroke.unwrap();
     assert_eq!(s.width, 0.5);
     assert_eq!(s.dash, vec![1.0, 1.0]);
+    assert!(s.non_scaling, "the drawing takes out the scale of the picture too");
 }
 
 #[test]
