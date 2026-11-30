@@ -1342,15 +1342,15 @@ fn text_transform() {
 fn word_breaking() {
     let word = "Pneumonoultramicroscopicsilicovolcanoconiosis";
     let (ui, t) = texts(
-        ".n { width: 100px } .keep { overflow-wrap: normal } .any { overflow-wrap: anywhere } .all { word-break: break-all } .old { word-wrap: normal }",
+        ".n { width: 100px } .keep { overflow-wrap: break-word } .any { overflow-wrap: anywhere } .all { word-break: break-all } .old { word-wrap: break-word }",
         400.0,
         &[(word, "class: n"), (word, "class: n keep"), (word, "class: n any"), ("aaaa bbbbbbbb cc", "class: n"), ("aaaa bbbbbbbb cc", "class: n all"), (word, "class: n old"), ("a b c d e f g h i j k l m n o p", "class: n; white-space: pre-wrap")],
     );
-    assert!(line_count(&ui, t[0]) > 1, "a long word is cut by default");
-    assert_eq!(line_count(&ui, t[1]), 1, "overflow-wrap: normal keeps it whole");
-    assert!(ui.layout(t[1]).unwrap().text.as_ref().unwrap().width > 100.0);
-    assert_eq!(line_count(&ui, t[2]), line_count(&ui, t[0]));
-    assert_eq!(line_count(&ui, t[5]), 1, "word-wrap is the old name of overflow-wrap");
+    assert_eq!(line_count(&ui, t[0]), 1, "a long word stays whole by default (overflow-wrap: normal, as on the web)");
+    assert!(ui.layout(t[0]).unwrap().text.as_ref().unwrap().width > 100.0);
+    assert!(line_count(&ui, t[1]) > 1, "overflow-wrap: break-word cuts it");
+    assert_eq!(line_count(&ui, t[2]), line_count(&ui, t[1]));
+    assert_eq!(line_count(&ui, t[5]), line_count(&ui, t[1]), "word-wrap is the old name of overflow-wrap");
     // break-all fills each line; normal breaks at the spaces
     let starts = |n| ui.layout(n).unwrap().text.as_ref().unwrap().lines.iter().map(|l| l.start).collect::<Vec<_>>();
     assert_eq!(starts(t[3]), [0, 5, 14]);

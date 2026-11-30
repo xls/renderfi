@@ -356,3 +356,49 @@ fn line_height_normal_comes_from_the_font() {
     // the `font` shorthand sets `line-height: normal` too
     assert_eq!(rect(&ui, "c").3, 18.0);
 }
+
+/// The text of each line of a text node.
+fn line_texts(ui: &Ui, id: &str) -> Vec<String> {
+    let n = ui.find(id).unwrap();
+    let text = match ui.get(n, "text") {
+        Ok(Value::String(s)) => s.to_string(),
+        v => panic!("#{id}: {v:?}"),
+    };
+    ui.layout(n).unwrap().text.as_ref().unwrap().lines.iter().map(|l| text[l.start..l.end].trim().to_string()).collect()
+}
+
+/// `overflow-wrap: normal` (the default, as on the web): a line breaks
+/// only between words. A word wider than the box sticks out; `break-word`
+/// and `anywhere` cut it, and `anywhere` also lets the box shrink.
+#[test]
+fn a_word_wider_than_its_box_stays_whole() {
+    let (ui, _) = load(r#"<link rel="preset" href="html">
+<div style="font-size: 36px; line-height: 1">
+  <p id="n" style="margin: 0; max-width: 120px">Welcome back</p>
+  <p id="bw" style="margin: 0; max-width: 120px; overflow-wrap: break-word">Welcome back</p>
+  <div style="display: flex; width: 300px"><p id="any" style="margin: 0; overflow-wrap: anywhere">Welcome</p><p id="word" style="margin: 0; overflow-wrap: break-word">Welcome</p><div style="width: 2000px; flex-shrink: 0"></div></div>
+</div>"#);
+    assert_eq!(line_texts(&ui, "n"), ["Welcome", "back"]);
+    assert_eq!(rect(&ui, "n").3, 72.0);
+    let cut = line_texts(&ui, "bw");
+    assert!(cut.len() == 3 && cut[0].len() < 7, "{cut:?}");
+    // in a row with no room: `anywhere` shrinks to a letter, `break-word` keeps the word's width
+    let (any, word) = (rect(&ui, "any").2, rect(&ui, "word").2);
+    assert!(any < 40.0 && word > 100.0, "{any} {word}");
+}
+
+/// `text-wrap: balance` and `pretty` choose only among the breaks between
+/// words: they never cut a word, also when a word is wider than the box.
+#[test]
+fn balance_and_pretty_break_only_between_words() {
+    let (ui, _) = load(r#"<link rel="preset" href="html">
+<div style="font-size: 36px; line-height: 1; text-transform: uppercase">
+  <h1 id="b" style="font-size: 36px; max-width: 273px; text-wrap: balance; text-align: center">Welcome back</h1>
+  <h1 id="k" style="font-size: 36px; max-width: 273px; text-wrap: balance; word-break: keep-all">Welcome back</h1>
+  <h1 id="w" style="font-size: 36px; max-width: 120px; text-wrap: balance">Welcome back</h1>
+  <h1 id="p" style="font-size: 36px; max-width: 120px; text-wrap: pretty">Welcome back</h1>
+</div>"#);
+    for id in ["b", "k", "w", "p"] {
+        assert_eq!(line_texts(&ui, id), ["Welcome", "back"], "#{id}");
+    }
+}

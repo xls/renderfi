@@ -2053,7 +2053,9 @@ fn layout_options(para: &TextStyle, w: Widths) -> LayoutOptions {
         TextAlign::Justify => rf_text::TextAlign::Justify,
     };
     let (direction, bidi_override) = text_direction(para);
-    let mut options = LayoutOptions { max_width: w.wrap, align, align_width: w.align, direction, bidi_override, ..LayoutOptions::default() };
+    // (`overflow-wrap: normal`, the default: a word too wide sticks out)
+    let keep_words = para.bits & TextStyle::CUT_WORDS == 0;
+    let mut options = LayoutOptions { max_width: w.wrap, align, align_width: w.align, direction, bidi_override, keep_words, ..LayoutOptions::default() };
     if para.bits != 0 || para.rare != 0 {
         let indent = para.rare().indent;
         // (a percentage is of the width the text has; the wrap width has half a pixel of slack)
@@ -2063,7 +2065,6 @@ fn layout_options(para: &TextStyle, w: Widths) -> LayoutOptions {
             TextStyle::KEEP_ALL => rf_text::WordBreak::KeepAll,
             _ => rf_text::WordBreak::Normal,
         };
-        options.keep_words = para.bits & TextStyle::KEEP_WORDS != 0;
         options.break_spaces = para.bits & TextStyle::BREAK_SPACES != 0;
         // (`pre`: the spaces at the end of a line that does not wrap take room)
         options.keep_end_spaces = para.nowrap && para.bits & TextStyle::PRE_SPACES != 0;
@@ -2205,9 +2206,13 @@ fn rare_lines(fonts: &FontCollection, run: &dyn Fn(&LayoutOptions) -> TextLayout
     {
         let lines = tl.lines.len();
         let (mut lo, mut hi) = (full * (lines - 1) as f32 / lines as f32 * 0.8, full);
+        // (only the breaks between words: a width where a word is cut or
+        // sticks out is too narrow, as in browsers)
+        let whole = LayoutOptions { keep_words: true, ..*options };
         for _ in 0..8 {
             let mid = (lo + hi) * 0.5;
-            if run(&LayoutOptions { max_width: Some(mid), ..*options }).lines.len() > lines { lo = mid } else { hi = mid }
+            let t = run(&LayoutOptions { max_width: Some(mid), ..whole });
+            if t.lines.len() > lines || t.width > mid + 0.01 { lo = mid } else { hi = mid }
         }
         tl = run(&LayoutOptions { max_width: Some(hi), ..*options });
         // (aligned in the whole width, as the box is that wide)
@@ -2541,7 +2546,7 @@ impl TextCache {
         // The rarer things (breaking rules, an indent; per piece a raised
         // or tabular span) are in the key only where they are used: a bit
         // in a byte that is there anyway says that they follow.
-        let rules = para.bits & (TextStyle::BREAK_ALL | TextStyle::KEEP_ALL | TextStyle::KEEP_WORDS | TextStyle::BREAK_SPACES | TextStyle::INDENT_PERCENT);
+        let rules = para.bits & (TextStyle::BREAK_ALL | TextStyle::KEEP_ALL | TextStyle::CUT_WORDS | TextStyle::BREAK_SPACES | TextStyle::INDENT_PERCENT);
         let indent = if para.rare != 0 { para.rare().indent } else { 0.0 };
         let extra = rules != 0 || indent != 0.0 || para.rare != 0;
         sig.push(para.rtl as u8 | (para.bidi as u8) << 1 | (extra as u8) << 7);
@@ -4017,8 +4022,14 @@ impl Adapter<'_> {
             (None, L::AvailableSpace::Definite(w)) => Some(w),
             (None, L::AvailableSpace::MaxContent) => None,
             (None, L::AvailableSpace::MinContent) => {
-                // min-content: the widest word or box
-                let mut words = self.text_cache.borrow_mut().widest_word(self.fonts, &set, &p.list, ts);
+                // min-content: the widest word or box; with
+                // `overflow-wrap: anywhere` or `word-break: break-all` the
+                // widest piece between two cuts
+                let anywhere = ts.bits & TextStyle::BREAK_ALL != 0 || (ts.bits & TextStyle::CUT_WORDS != 0 && ts.rare != 0 && ts.rare().text4 & rf_core::style::TextRare::WRAP_ANYWHERE != 0);
+                let mut words = match anywhere {
+                    true => self.paragraph(node, &set, &p, ts, Widths::wrap(Some(1.0))).width,
+                    false => self.text_cache.borrow_mut().widest_word(self.fonts, &set, &p.list, ts),
+                };
                 // (a word of the first line may be wider in its style)
                 if let Some(parts) = self.first.of(node) {
                     let all = crate::first_line::all_styled(&p.list, parts);
@@ -4093,7 +4104,7 @@ impl L::LayoutTree for &Adapter<'_> {
         }
         let Some(cs) = self.computed(node) else { return false };
         let ts = &cs.text;
-        let rules = ts.bits & (TextStyle::BREAK_ALL | TextStyle::KEEP_ALL | TextStyle::KEEP_WORDS | TextStyle::BREAK_SPACES | TextStyle::INDENT_PERCENT);
+        let rules = ts.bits & (TextStyle::BREAK_ALL | TextStyle::KEEP_ALL | TextStyle::CUT_WORDS | TextStyle::BREAK_SPACES | TextStyle::INDENT_PERCENT);
         !needs_width(ts) && ts.rare == 0 && rules == 0 && self.ctx.node(node).is_some_and(|n| n.children.is_empty())
     }
 

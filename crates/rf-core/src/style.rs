@@ -1906,6 +1906,9 @@ impl TextRare {
     /// The node's language (`lang`) is not English: `hyphens: auto` does
     /// not hyphenate (there are only English patterns).
     pub const LANG_OTHER: u32 = 1 << 12;
+    /// `overflow-wrap: anywhere`: as `break-word`, and the cuts count for
+    /// the min-content width.
+    pub const WRAP_ANYWHERE: u32 = 1 << 13;
 
     /// `text-align-last` by its number (see [`TextRare::ALIGN_LAST_SHIFT`]).
     pub fn align_last(&self) -> u8 {
@@ -2219,8 +2222,10 @@ impl TextStyle {
     pub const BREAK_ALL: u32 = 1 << 8;
     /// word-break: keep-all.
     pub const KEEP_ALL: u32 = 1 << 9;
-    /// overflow-wrap: normal (a word that is too wide is not cut).
-    pub const KEEP_WORDS: u32 = 1 << 10;
+    /// overflow-wrap: break-word or anywhere (a word that is too wide for
+    /// the line is cut at its end). Not set (`normal`, as on the web): the
+    /// line breaks only between words, a word too wide sticks out.
+    pub const CUT_WORDS: u32 = 1 << 10;
     /// white-space: break-spaces.
     pub const BREAK_SPACES: u32 = 1 << 11;
     /// font-variant-numeric: tabular-nums.
@@ -2267,7 +2272,7 @@ impl TextStyle {
     /// take room, as in a browser, instead of hanging out of it.
     pub const PRE_SPACES: u32 = 1 << 31;
     /// The bits that change how text is laid out (the others only how it is drawn).
-    pub const LAYOUT_BITS: u32 = Self::TRANSFORM | Self::BREAK_ALL | Self::KEEP_ALL | Self::KEEP_WORDS | Self::BREAK_SPACES | Self::TABULAR | Self::ELLIPSIS | Self::INDENT_PERCENT | Self::CAPS | Self::NO_KERNING | Self::FIELD_CONTENT | Self::PRE_SPACES;
+    pub const LAYOUT_BITS: u32 = Self::TRANSFORM | Self::BREAK_ALL | Self::KEEP_ALL | Self::CUT_WORDS | Self::BREAK_SPACES | Self::TABULAR | Self::ELLIPSIS | Self::INDENT_PERCENT | Self::CAPS | Self::NO_KERNING | Self::FIELD_CONTENT | Self::PRE_SPACES;
 
     /// font-variant-caps as its number (see [`TextStyle::CAPS_SHIFT`]).
     /// writing-mode as its number (see [`TextStyle::WRITING_SHIFT`]).
@@ -3707,7 +3712,11 @@ fn apply<'v>(ctx: &Context, cs: &mut ComputedStyle, late: &mut Late<'v>, env: &L
             };
             cs.text.set_bits(TextStyle::BREAK_ALL | TextStyle::KEEP_ALL, b);
         }
-        a::OVERFLOW_WRAP => cs.text.set_bits(TextStyle::KEEP_WORDS, if atom(v()) == a::NORMAL { TextStyle::KEEP_WORDS } else { 0 }),
+        a::OVERFLOW_WRAP => {
+            let wrap = atom(v());
+            cs.text.set_bits(TextStyle::CUT_WORDS, if wrap == a::BREAK_WORD || wrap == a::ANYWHERE { TextStyle::CUT_WORDS } else { 0 });
+            set_text4(cs, TextRare::WRAP_ANYWHERE, if wrap == a::ANYWHERE { TextRare::WRAP_ANYWHERE } else { 0 });
+        }
         a::TEXT_INDENT => match value {
             Value::Length(Length { unit: LengthUnit::Percent, value, .. }) => {
                 let p = *value;
