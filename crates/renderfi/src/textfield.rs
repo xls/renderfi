@@ -426,9 +426,20 @@ pub(crate) fn paint_text(frame: &FrameState, dl: &mut DisplayList, l: &NodeLayou
         return;
     };
     let (sx, sy) = scroll_of(scroll, l.id);
-    let view = Rect::new(cx, cy, l.content.width, l.content.height);
-    // a field's text scrolls inside its content box
-    let clip = edit.is_some() || sx != 0.0 || sy != 0.0 || l.style.paint.clip;
+    // (an input, which has both `text` and `field`, cuts its line at the
+    // padding box above and below, like browsers: the line is in the
+    // middle of a content box that may be lower than it)
+    let input = l.text.is_some();
+    let view = if input {
+        let b = &l.style.layout.border;
+        let top = cy - (l.content.y - l.rect.y - b.top);
+        Rect::new(cx, top, l.content.width, (l.rect.height - b.top - b.bottom).max(0.0))
+    } else {
+        Rect::new(cx, cy, l.content.width, l.content.height)
+    };
+    // a field's text scrolls inside its content box; an input always cuts
+    // its line (browsers give `<input>` `overflow: clip`)
+    let clip = input || edit.is_some() || sx != 0.0 || sy != 0.0 || l.style.paint.clip;
     if clip {
         dl.push_clip(view, 0.0);
     }

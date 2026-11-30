@@ -73,7 +73,7 @@ mod panic_tests;
 mod native_contract_tests;
 
 use generated::*;
-use renderfi::{Action, Atom, Error, Input, Key, Kind, Length, Modifiers, NodeId, Op, PointerButton, Remote, TypeId, Ui, Value};
+use renderfi::{Action, Atom, Error, Input, Key, Kind, Length, Modifiers, NodeId, Op, PointerButton, PointerEvent, PointerKind, PointerPhase, Remote, TypeId, Ui, Value};
 use renderfi::{ScrollAlign, ScrollBehavior, ScrollIntoView, ScrollOptions, ScrollPhase, ScrollSource};
 use renderfi::{MotionChannel, MotionInfo, MotionKind, PinchPhase};
 use std::collections::VecDeque;
@@ -2021,6 +2021,23 @@ fn input_from_c(e: &RfInputEvent) -> Option<Input> {
         logo: e.modifiers & RF_MODIFIER_LOGO_BIT != 0,
     };
     let button = PointerButton::from_index(e.button.max(0) as u32);
+    // a finger or a pen goes through the touch model (renderfi's touch.rs)
+    let kind = match e.pointerKind {
+        RF_POINTER_KIND_PEN => Some(PointerKind::Pen),
+        RF_POINTER_KIND_TOUCH => Some(PointerKind::Touch),
+        _ => None,
+    };
+    let phase = match e.r#type {
+        RF_INPUT_POINTER_MOVE => Some(PointerPhase::Move),
+        RF_INPUT_POINTER_DOWN => Some(PointerPhase::Down),
+        RF_INPUT_POINTER_UP => Some(PointerPhase::Up),
+        RF_INPUT_POINTER_LEAVE => Some(PointerPhase::Leave),
+        RF_INPUT_POINTER_CANCEL => Some(PointerPhase::Cancel),
+        _ => None,
+    };
+    if let (Some(kind), Some(phase)) = (kind, phase) {
+        return Some(Input::Pointer(PointerEvent { phase, x: e.x, y: e.y, button, mods, kind, id: e.pointerId }));
+    }
     let key = || -> Option<Key> {
         Some(match e.key {
             RF_KEY_CHARACTER => Key::Char(char::from_u32(e.character)?),
@@ -2375,6 +2392,58 @@ pub unsafe extern "C" fn rfSetPreferredColorScheme(context: RfContext, scheme: R
                 RF_SUCCESS
             }
             Err(r) => r,
+        }
+    })
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfMatchMedia(context: RfContext, query: *const c_char, queryLength: usize, pMatches: *mut RfBool32) -> RfResult {
+    guard(|| {
+        let (_, ui) = match unsafe { owner_ui(context) } {
+            Ok(v) => v,
+            Err(r) => return r,
+        };
+        let Some(q) = (unsafe { str_arg(query, queryLength) }) else { return bad_text("query") };
+        if pMatches.is_null() {
+            return null_arg("pMatches");
+        }
+        match ui.match_media(q) {
+            Ok(list) => {
+                unsafe { *pMatches = list.matches(ui) as RfBool32 };
+                RF_SUCCESS
+            }
+            Err(d) => fail(RF_ERROR_PARSE, format!("rfMatchMedia: {d}")),
+        }
+    })
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfSetMediaSignal(context: RfContext, pInfo: *const RfMediaSignalInfo) -> RfResult {
+    guard(|| {
+        let (_, ui) = match unsafe { owner_ui(context) } {
+            Ok(v) => v,
+            Err(r) => return r,
+        };
+        if pInfo.is_null() {
+            return null_arg("pInfo");
+        }
+        let info = unsafe { &*pInfo };
+        if info.sType != RF_STRUCTURE_TYPE_MEDIA_SIGNAL_INFO {
+            return fail(RF_ERROR_INVALID_ARGUMENT, "rfSetMediaSignal: RfMediaSignalInfo.sType must be RF_STRUCTURE_TYPE_MEDIA_SIGNAL_INFO");
+        }
+        let Some(name) = (unsafe { str_arg(info.name, info.nameLength) }) else { return bad_text("RfMediaSignalInfo.name") };
+        let Some(query) = (unsafe { str_arg(info.query, info.queryLength) }) else { return bad_text("RfMediaSignalInfo.query") };
+        if query.trim().is_empty() {
+            ui.remove_media_signal(name);
+            return RF_SUCCESS;
+        }
+        // (the query first: one that does not parse is RF_ERROR_PARSE)
+        if let Err(why) = ui.match_media(query) {
+            return fail(RF_ERROR_PARSE, format!("rfSetMediaSignal: media signal '{name}': {why}"));
+        }
+        match ui.set_media_signal(name, query) {
+            Ok(_) => RF_SUCCESS,
+            Err(why) => fail(RF_ERROR_INVALID_ARGUMENT, format!("rfSetMediaSignal: {why}")),
         }
     })
 }

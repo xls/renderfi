@@ -46,7 +46,7 @@ pub enum Contrast {
     Custom,
 }
 
-/// `pointer` and `any-pointer`: how exact the main pointing device is.
+/// `pointer` and `any-pointer`: how exact a pointing device is.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum Pointer {
     None,
@@ -55,6 +55,56 @@ pub enum Pointer {
     /// A mouse or a pen.
     #[default]
     Fine,
+}
+
+/// The pointing devices, as `@media` asks: `pointer` and `hover` are
+/// about the main one, `any-pointer` and `any-hover` about all of them.
+/// The default is a desktop with a mouse. A phone is
+/// [`PointerDevices::TOUCH`]; a laptop with a touch screen has a fine main
+/// pointer and `any_coarse` too.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct PointerDevices {
+    /// The main pointer: `(pointer: fine)`, `coarse` or `none`.
+    pub pointer: Pointer,
+    /// The main pointer can hover: `(hover: hover)`.
+    pub hover: bool,
+    /// Some pointer is exact (a mouse, a touchpad, a pen): `(any-pointer: fine)`.
+    pub any_fine: bool,
+    /// Some pointer is a finger (a touch screen): `(any-pointer: coarse)`.
+    pub any_coarse: bool,
+    /// Some pointer can hover: `(any-hover: hover)`.
+    pub any_hover: bool,
+}
+
+impl PointerDevices {
+    /// A mouse (the default).
+    pub const MOUSE: PointerDevices = PointerDevices { pointer: Pointer::Fine, hover: true, any_fine: true, any_coarse: false, any_hover: true };
+    /// A phone or a tablet: a finger only.
+    pub const TOUCH: PointerDevices = PointerDevices { pointer: Pointer::Coarse, hover: false, any_fine: false, any_coarse: true, any_hover: false };
+
+    /// The bit of a pointer kind in [`crate::MediaQuery::any_pointer`].
+    pub const fn bit(p: Pointer) -> u8 {
+        match p {
+            Pointer::None => 1,
+            Pointer::Coarse => 2,
+            Pointer::Fine => 4,
+        }
+    }
+
+    /// True when `(any-pointer: wanted)` holds.
+    pub fn any(self, wanted: Pointer) -> bool {
+        match wanted {
+            Pointer::Fine => self.any_fine,
+            Pointer::Coarse => self.any_coarse,
+            Pointer::None => !self.any_fine && !self.any_coarse,
+        }
+    }
+}
+
+impl Default for PointerDevices {
+    fn default() -> PointerDevices {
+        PointerDevices::MOUSE
+    }
 }
 
 const SUPPORTED: &str = "supported: width, height (min-/max- and the range form like (width >= 600px)), aspect-ratio, orientation, resolution (min-/max-, -webkit-device-pixel-ratio), prefers-color-scheme, prefers-contrast, prefers-reduced-motion, prefers-reduced-transparency, forced-colors, hover, any-hover, pointer, any-pointer, color, scripting, update, renderfi-mode, window-material; joined with and, or, not and commas";
@@ -540,8 +590,10 @@ fn feature(text: &str, pos: Pos) -> Result<Media, Diagnostic> {
                 "grid" => never(),
                 _ => Ok(Media::ALWAYS),
             },
-            "hover" | "any-hover" => leaf(MediaQuery { hover: Some(true), ..q }),
-            "pointer" | "any-pointer" => Ok(Media::Not(Box::new(Media::Query(MediaQuery { pointer: Some(Pointer::None), ..q })))),
+            "hover" => leaf(MediaQuery { hover: Some(true), ..q }),
+            "any-hover" => leaf(MediaQuery { any_hover: Some(true), ..q }),
+            "pointer" => Ok(Media::Not(Box::new(Media::Query(MediaQuery { pointer: Some(Pointer::None), ..q })))),
+            "any-pointer" => Ok(Media::Not(Box::new(Media::Query(MediaQuery { any_pointer: PointerDevices::bit(Pointer::None), ..q })))),
             "prefers-reduced-motion" => leaf(MediaQuery { reduced_motion: Some(true), ..q }),
             "prefers-contrast" => Ok(Media::Not(Box::new(Media::Query(MediaQuery { contrast: Some(Contrast::NoPreference), ..q })))),
             "monochrome" | "inverted-colors" | "forced-colors" | "prefers-reduced-transparency" | "prefers-reduced-data" | "scripting" => never(),
@@ -594,17 +646,23 @@ fn feature(text: &str, pos: Pos) -> Result<Media, Diagnostic> {
             "no-preference" => leaf(MediaQuery { reduced_motion: Some(false), ..q }),
             _ => bad("reduce or no-preference"),
         },
-        "hover" | "any-hover" => match v.as_str() {
-            "hover" => leaf(MediaQuery { hover: Some(true), ..q }),
-            "none" => leaf(MediaQuery { hover: Some(false), ..q }),
-            _ => bad("hover or none"),
-        },
-        "pointer" | "any-pointer" => match v.as_str() {
-            "fine" => leaf(MediaQuery { pointer: Some(Pointer::Fine), ..q }),
-            "coarse" => leaf(MediaQuery { pointer: Some(Pointer::Coarse), ..q }),
-            "none" => leaf(MediaQuery { pointer: Some(Pointer::None), ..q }),
-            _ => bad("fine, coarse or none"),
-        },
+        "hover" | "any-hover" => {
+            let on = match v.as_str() {
+                "hover" => true,
+                "none" => false,
+                _ => return bad("hover or none"),
+            };
+            leaf(if name == "hover" { MediaQuery { hover: Some(on), ..q } } else { MediaQuery { any_hover: Some(on), ..q } })
+        }
+        "pointer" | "any-pointer" => {
+            let p = match v.as_str() {
+                "fine" => Pointer::Fine,
+                "coarse" => Pointer::Coarse,
+                "none" => Pointer::None,
+                _ => return bad("fine, coarse or none"),
+            };
+            leaf(if name == "pointer" { MediaQuery { pointer: Some(p), ..q } } else { MediaQuery { any_pointer: PointerDevices::bit(p), ..q } })
+        }
         // what a native app always is
         "forced-colors" => match v.as_str() {
             "none" => Ok(Media::ALWAYS),

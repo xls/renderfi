@@ -41,7 +41,11 @@
 #    `accessibility` feature): the loader's own DOM host runs on a small
 #    fake DOM; the test turns the copy of the tree on, as a screen reader
 #    user does, and checks roles, names, clicks, the focus, typing, a
-#    slider and the live region (web\tests\access.mjs).
+#    slider and the live region (web\tests\access.mjs). The same build
+#    takes a phone's touch events (pointerType "touch") on the canvas: a
+#    finger drag scrolls the demo list, a tap opens a demo, a tap on the
+#    filter field focuses the hidden text field for the on-screen keyboard
+#    (web\tests\touch.mjs).
 #
 # Nothing here opens a window. Without a toolchain for the target, or
 # without node and deno, the script says what it skips and ends with success.
@@ -170,6 +174,8 @@ try {
             }
             "showcase-access" {
                 Invoke-Js @("web/tests/access.mjs", $wasm)
+                if ($LASTEXITCODE -ne 0) { $status = 1 }
+                Invoke-Js @("web/tests/touch.mjs", $wasm)
             }
             "modeler" {
                 # the default scene in four 3D views (render targets, GPU picking):

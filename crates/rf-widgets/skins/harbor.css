@@ -181,7 +181,7 @@ select::part(arrow) { width: 16; height: 16; border-radius: 4; background-color:
 /* text fields: a well with a thin line; the focus ring is outside, the line stays */
 combo-box, date-picker, time-picker, number-field, search-field, password-field, input, textarea, color-hex, prop-search, tree-rename,
 .dialog-input, .prop-input { border-radius: 3; border-width: 0; background-color: var(--field); box-shadow: var(--field-edge) }
-/* (the text of a lone input starts at the top of its box: the padding puts it in the middle) */
+/* (the line of an input sits in the middle of its box, as in browsers) */
 input { height: 22; padding: 3 6; cursor: text; overflow: hidden }
 .dialog-input { height: 22; padding: 3 6 }
 textarea { padding: 4 6; cursor: text }

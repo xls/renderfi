@@ -131,8 +131,9 @@ enum RfStructureType
   RF_STRUCTURE_TYPE_SAVED_STATE_INFO 93
   RF_STRUCTURE_TYPE_MATH_EDIT_INFO 94
   RF_STRUCTURE_TYPE_MATH_EDIT_STATE 95
-  RF_STRUCTURE_TYPE_TERMINAL_INFO 96
-  RF_STRUCTURE_TYPE_TERMINAL_FIND_INFO 97
+  RF_STRUCTURE_TYPE_MEDIA_SIGNAL_INFO 96
+  RF_STRUCTURE_TYPE_TERMINAL_INFO 97
+  RF_STRUCTURE_TYPE_TERMINAL_FIND_INFO 98
 enum RfInputType
   RF_INPUT_POINTER_MOVE 0
   RF_INPUT_POINTER_DOWN 1
@@ -989,6 +990,15 @@ fn rfSetDebugOverlay(RfContext, RfBool32) -> RfResult
 fn rfGetMode(RfContext, RfMode*) -> RfResult
 fn rfSetMode(RfContext, RfMode) -> RfResult
 fn rfSetPreferredColorScheme(RfContext, RfPreferredColorScheme) -> RfResult
+fn rfMatchMedia(RfContext, const char*, size_t, RfBool32*) -> RfResult
+struct RfMediaSignalInfo size=48 align=8
+  sType offset=0 size=4
+  pNext offset=8 size=8
+  name offset=16 size=8
+  nameLength offset=24 size=8
+  query offset=32 size=8
+  queryLength offset=40 size=8
+fn rfSetMediaSignal(RfContext, const RfMediaSignalInfo*) -> RfResult
 fn rfSetCssEnv(RfContext, const RfCssEnvInfo*) -> RfResult
 fn rfSetSubpixelOrder(RfContext, RfSubpixelOrder) -> RfResult
 fn rfSetTextContrast(RfContext, float) -> RfResult

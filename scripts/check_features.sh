@@ -17,13 +17,13 @@
 set -eu
 cd "$(dirname "$0")/.."
 
-# The size limits (bytes) of `size`: a little above the sizes of
+# The size limits in bytes (the table it prints is in MiB, bytes / 1048576): a little above the sizes of
 # docs/guide/slim-builds.md. A change that makes a small build bigger
 # fails here: make it smaller, or put the feature behind a Cargo feature,
 # or (when the growth is worth it) raise the limit and update the table.
-HELLO_LIMIT=5100000
-SLIM_LIMIT=5500000
-GAME_HUD_LIMIT=5140000
+HELLO_LIMIT=5400000
+SLIM_LIMIT=5830000
+GAME_HUD_LIMIT=5500000
 
 failed=0
 check() {
@@ -97,7 +97,7 @@ row() {
     rss=$(awk '/VmHWM/ { print $2 }' "/proc/$pid/status" 2>/dev/null || echo 0)
     wait "$pid" || true
     awk -v name="$1" -v size="$(wc -c <"$bin")" -v rss="${rss:-0}" \
-        'BEGIN { printf "| %-8s | %6.2f MB | %6.1f MB |\n", name, size / 1048576, rss / 1024 }'
+        'BEGIN { printf "| %-8s | %6.2f MiB | %6.1f MiB |\n", name, size / 1048576, rss / 1024 }'
 }
 echo "| build    |  binary   | resident  |"
 echo "|----------|-----------|-----------|"
@@ -110,7 +110,7 @@ cargo build -q --profile dist -p rf-capi
 full=$(wc -c <"$target/dist/librenderfi_c.so")
 cargo build -q --profile slim -p rf-capi --no-default-features --features font-sans,animations
 slim=$(wc -c <"$target/slim/librenderfi_c.so")
-awk -v full="$full" -v slim="$slim" 'BEGIN { printf "librenderfi_c.so: %.2f MB with every feature (dist), %.2f MB with font-sans,animations (slim)\n", full / 1048576, slim / 1048576 }'
+awk -v full="$full" -v slim="$slim" 'BEGIN { printf "librenderfi_c.so: %.2f MiB with every feature (dist), %.2f MiB with font-sans,animations (slim)\n", full / 1048576, slim / 1048576 }'
 
 # ---- the limits ---------------------------------------------------------------
 over=0

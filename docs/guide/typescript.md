@@ -264,16 +264,27 @@ let saves = 0;
 const count = ui.data.signal<number>("cart.count", 0);
 const note = ui.data.signal<string>("cart.note", "empty");
 
+// the markup the panel was made from (carried over a reload)
+let built = "";
+
+const MARKUP = `
+    <box id="cart" style="flex-direction: column; gap: 8; padding: 24; align-items: flex-start">
+      <text id="cart-count">{cart.count} {plural(cart.count, "item", "items")}</text>
+      <text id="cart-total">Total: {cart.total}</text>
+      <text id="cart-note" class={cart.total > 20 ? "big" : "small"}>{cart.note}</text>
+      <button id="cart-add" on-click="cart.add"><text>Add</text></button>
+    </box>`;
+
 export function load(): void {
-    if (!ui.getNodeById("cart")) {
-        const panel = ui.loadMarkup(`
-            <box id="cart" style="flex-direction: column; gap: 8; padding: 24; align-items: flex-start">
-              <text id="cart-count">{cart.count} {plural(cart.count, "item", "items")}</text>
-              <text id="cart-total">Total: {cart.total}</text>
-              <text id="cart-note" class={cart.total > 20 ? "big" : "small"}>{cart.note}</text>
-              <button id="cart-add" on-click="cart.add"><text>Add</text></button>
-            </box>`);
+    let panel = ui.getNodeById("cart");
+    if (panel && built !== MARKUP) {
+        panel.destroy();
+        panel = null;
+    }
+    if (!panel) {
+        panel = ui.loadMarkup(MARKUP);
         ui.getNodeById("host-main")!.appendChild(panel);
+        built = MARKUP;
     }
     ui.data.set("cart.price", 7.5);
     // a value that follows from other values is a computed signal, not code
@@ -302,6 +313,13 @@ export function onAction(a: rf.Action): void {
 - `AbortController` and `AbortSignal` are cancel groups of renderfi:
   `controller.abort()` is `ui.net.cancel(group)`, and the request ends with
   an `AbortError`. `AbortSignal.timeout(ms)` is a group with a time limit.
+- `matchMedia(query)` and `window.matchMedia(query)` give a
+  `MediaQueryList` (`matches`, `media`, `onchange`,
+  `addEventListener("change", ...)`) on a media signal of renderfi
+  (`ui.styles.setMediaSignal`): a listener runs once per change, and nothing
+  runs while the size and the settings stay the same. A query that does not
+  parse throws a `SyntaxError`. See
+  [matchMedia and media signals](css.md#in-code-matchmedia-and-media-signals).
 
 ## Editor help
 

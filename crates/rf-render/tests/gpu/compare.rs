@@ -928,7 +928,9 @@ fn nested_lists_match() {
     let (fonts, font) = fonts();
     let dl = nested_frame(&fonts, font);
     // the turned group animates: its sprites are filtered, so edges are softer than fatmap's
-    let limits = Limits { exact: 3, edge_fraction: 0.06, worst: 160 };
+    // (the rounded clip of the right part reaches past the turned group's
+    // rounded clip: it is a layer, and its text is filtered once more)
+    let limits = Limits { exact: 3, edge_fraction: 0.06, worst: 224 };
     compare(&mut gpu, "nested-lists", &dl, &fonts, 400, 340, 1.0, limits);
     compare(&mut gpu, "nested-lists-2x", &dl, &fonts, 800, 680, 2.0, limits);
     compare(&mut gpu, "nested-lists-1.5x", &dl, &fonts, 600, 510, 1.5, limits);

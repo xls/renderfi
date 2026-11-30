@@ -117,6 +117,7 @@ pub const DEMOS: &[Demo] = &[
     live("modern/pseudo", "::before and ::after", "text and marks from CSS"),
     still("modern/counters", "Counters", "numbers from counter-reset and counter-increment, nested with counters()"),
     live("modern/container", "Container queries", "cards that follow their container"),
+    still("modern/media", "matchMedia and media signals", "media.compact: one markup, a phone and a desktop layout by the window width"),
     live("modern/clamp", "clamp(), min(), max()", "fluid sizes"),
     live("modern/aspect", "aspect-ratio", "boxes that keep their shape"),
     still("modern/top-layer", "The top layer", "top-layer: above every clip and turn, like a popover; the widgets' popups are there"),

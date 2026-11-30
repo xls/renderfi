@@ -980,6 +980,8 @@ macro_rules! rf_check_signatures {
         const _: $crate::generated::PFN_rfGetMode = rfGetMode;
         const _: $crate::generated::PFN_rfSetMode = rfSetMode;
         const _: $crate::generated::PFN_rfSetPreferredColorScheme = rfSetPreferredColorScheme;
+        const _: $crate::generated::PFN_rfMatchMedia = rfMatchMedia;
+        const _: $crate::generated::PFN_rfSetMediaSignal = rfSetMediaSignal;
         const _: $crate::generated::PFN_rfSetCssEnv = rfSetCssEnv;
         const _: $crate::generated::PFN_rfSetSubpixelOrder = rfSetSubpixelOrder;
         const _: $crate::generated::PFN_rfSetTextContrast = rfSetTextContrast;
@@ -1407,6 +1409,7 @@ macro_rules! rf_proc_table {
             ("rfLoadMarkupFile", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfLoadMarkupFile, unsafe extern "C" fn()>(rfLoadMarkupFile) })),
             ("rfLoadPlugins", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfLoadPlugins, unsafe extern "C" fn()>(rfLoadPlugins) })),
             ("rfMarkTargetDirty", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfMarkTargetDirty, unsafe extern "C" fn()>(rfMarkTargetDirty) })),
+            ("rfMatchMedia", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfMatchMedia, unsafe extern "C" fn()>(rfMatchMedia) })),
             ("rfMathEdit", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfMathEdit, unsafe extern "C" fn()>(rfMathEdit) })),
             ("rfMathGetEditState", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfMathGetEditState, unsafe extern "C" fn()>(rfMathGetEditState) })),
             ("rfNavigate", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfNavigate, unsafe extern "C" fn()>(rfNavigate) })),
@@ -1475,6 +1478,7 @@ macro_rules! rf_proc_table {
             ("rfSetImageBudget", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetImageBudget, unsafe extern "C" fn()>(rfSetImageBudget) })),
             ("rfSetLanguageText", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetLanguageText, unsafe extern "C" fn()>(rfSetLanguageText) })),
             ("rfSetLocale", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetLocale, unsafe extern "C" fn()>(rfSetLocale) })),
+            ("rfSetMediaSignal", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetMediaSignal, unsafe extern "C" fn()>(rfSetMediaSignal) })),
             ("rfSetMode", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetMode, unsafe extern "C" fn()>(rfSetMode) })),
             ("rfSetMotion", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetMotion, unsafe extern "C" fn()>(rfSetMotion) })),
             ("rfSetNodeUserData", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetNodeUserData, unsafe extern "C" fn()>(rfSetNodeUserData) })),
@@ -1744,6 +1748,8 @@ pub const FUNCTIONS: &[(&str, &str)] = &[
     ("rfGetMode", "owner"),
     ("rfSetMode", "owner"),
     ("rfSetPreferredColorScheme", "owner"),
+    ("rfMatchMedia", "owner"),
+    ("rfSetMediaSignal", "owner"),
     ("rfSetCssEnv", "owner"),
     ("rfSetSubpixelOrder", "owner"),
     ("rfSetTextContrast", "owner"),
@@ -2406,6 +2412,13 @@ const _: () = {
     assert!(offset_of!(RfSignalChange, pathLength) == 32);
     assert!(offset_of!(RfSignalChange, value) == 40);
     assert!(offset_of!(RfSignalChange, list) == 104);
+    assert!(size_of::<RfMediaSignalInfo>() == 48 && align_of::<RfMediaSignalInfo>() == 8);
+    assert!(offset_of!(RfMediaSignalInfo, sType) == 0);
+    assert!(offset_of!(RfMediaSignalInfo, pNext) == 8);
+    assert!(offset_of!(RfMediaSignalInfo, name) == 16);
+    assert!(offset_of!(RfMediaSignalInfo, nameLength) == 24);
+    assert!(offset_of!(RfMediaSignalInfo, query) == 32);
+    assert!(offset_of!(RfMediaSignalInfo, queryLength) == 40);
     assert!(size_of::<RfNodeBox>() == 96 && align_of::<RfNodeBox>() == 8);
     assert!(offset_of!(RfNodeBox, sType) == 0);
     assert!(offset_of!(RfNodeBox, pNext) == 8);

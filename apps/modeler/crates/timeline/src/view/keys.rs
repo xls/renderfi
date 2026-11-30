@@ -5,7 +5,7 @@
 use super::{Drag, Event, GraphKind, Mode, TimelineView};
 use crate::edit::Target;
 use crate::model::{Interp, Timeline, Vector};
-use renderfi::{Action, Error, Key, NodeId, Ui, atoms};
+use renderfi::{Action, Error, Key, Ui, atoms};
 use rf_widgets::Widgets;
 use rf_widgets::tree::{self, screen_rect};
 
@@ -31,26 +31,29 @@ pub(super) struct Marquee {
     base: Vec<(usize, usize, u32)>,
 }
 
-/// A key a node stands for: track, property, key index, and in the graph
+/// The key of an action: track, property, key index, and in the graph
 /// the value index of its curve.
 type KeyTarget = (usize, usize, usize, Option<usize>);
 
 impl TimelineView {
-    fn key_target(&self, ui: &Ui, model: &Timeline, node: NodeId) -> Option<KeyTarget> {
-        if let Some(k) = self.graph.keys.iter().find(|k| k.node == node) {
-            let c = self.graph.curves.get(k.curve)?;
-            let i = model.tracks.get(c.track)?.properties.get(c.prop)?.key_by_id(k.id)?;
+    /// The key an action is for: a key node of a lane, or in the graph
+    /// the key the press was on.
+    fn key_target(&self, ui: &Ui, model: &Timeline, a: &Action) -> Option<KeyTarget> {
+        if a.node == self.graph.area {
+            let (curve, id) = self.graph.grab?;
+            let c = self.graph.curves.get(curve)?;
+            let i = model.tracks.get(c.track)?.properties.get(c.prop)?.key_by_id(id)?;
             // in the speed graph keys move in time only
             return Some((c.track, c.prop, i, (self.graph.kind == GraphKind::Value).then_some(c.dim)));
         }
-        let row = &self.rows[self.row_at(ui, node)?];
-        Some((row.track, row.prop?, row.keys.iter().position(|&k| k == node)?, None))
+        let row = &self.rows[self.row_at(ui, a.node)?];
+        Some((row.track, row.prop?, row.keys.iter().position(|&k| k == a.node)?, None))
     }
 
     /// A button went down on a key. Left: select it (Shift or Ctrl: add or
     /// take away). Right: select it and open the interpolation menu.
     pub(super) fn key_press(&mut self, ui: &mut Ui, widgets: &mut Widgets, model: &mut Timeline, a: &Action) -> Result<(), Error> {
-        let Some((t, p, i, _)) = self.key_target(ui, model, a.node) else { return Ok(()) };
+        let Some((t, p, i, _)) = self.key_target(ui, model, a) else { return Ok(()) };
         let selected = model.tracks[t].properties[p].keys()[i].selected;
         let add = a.mods.shift || a.mods.ctrl;
         use renderfi::PointerButton::{Primary, Secondary};
@@ -73,7 +76,7 @@ impl TimelineView {
 
     /// A click without a drag on one of several selected keys selects only it.
     pub(super) fn key_click(&mut self, ui: &mut Ui, model: &mut Timeline, a: &Action) -> Result<(), Error> {
-        let Some((t, p, i, _)) = self.key_target(ui, model, a.node) else { return Ok(()) };
+        let Some((t, p, i, _)) = self.key_target(ui, model, a) else { return Ok(()) };
         if a.mods.shift || a.mods.ctrl || model.selected_keys() < 2 {
             return Ok(());
         }
@@ -112,7 +115,7 @@ impl TimelineView {
     /// keys of the grabbed curve also move in value.
     pub(super) fn key_drag(&mut self, ui: &mut Ui, widgets: &Widgets, model: &mut Timeline, a: &Action) -> Result<(), Error> {
         if a.event == "drag-start" {
-            let Some((t, p, i, dim)) = self.key_target(ui, model, a.node) else { return Ok(()) };
+            let Some((t, p, i, dim)) = self.key_target(ui, model, a) else { return Ok(()) };
             let keys: Vec<_> = model.properties().flat_map(|(t, p, prop)| prop.keys().iter().filter(|k| k.selected).map(move |k| (t, p, k.id(), k.time, k.value))).collect();
             let grab_time = model.tracks[t].properties[p].keys()[i].time;
             let mut targets: Vec<Target> = keys.iter().map(|k| Target::Property(k.0, k.1)).collect();

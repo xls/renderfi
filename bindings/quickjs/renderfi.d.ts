@@ -16,7 +16,7 @@ declare namespace rf {
     type Result = "success" | "incomplete" | "queued" | "empty" | "errorInvalidArgument" | "errorInvalidHandle" | "errorWrongThread" | "errorUnknownType" | "errorUnknownProperty" | "errorTypeMismatch" | "errorIncompatibleVersion" | "errorIo" | "errorCycle" | "errorReadOnly" | "errorInternal" | "errorParse" | "errorBusy" | "errorFeatureNotPresent";
 
     /** Identifies extensible structs (sType). */
-    type StructureType = "contextCreateInfo" | "typeInfo" | "propertyInfo" | "renderToImageInfo" | "typeCreateInfo" | "nativeWidgetInfo" | "inputEvent" | "action" | "widgetEvent" | "widgetState" | "textStyle" | "textMetrics" | "textLine" | "scrollToInfo" | "propertyDesc" | "propertyField" | "eventDesc" | "eventInfo" | "nodeBox" | "command" | "extensionProperties" | "codeDiagnostic" | "codeMarker" | "codeEvent" | "appCreateInfo" | "windowCreateInfo" | "windowState" | "appEvent" | "fileDialogInfo" | "documentPolicy" | "documentInfo" | "nativeWidgetInspectInfo" | "diagnostic" | "propertyEvent" | "scene3d" | "draw3d" | "targetPass" | "undoState" | "gridEvent" | "gridColumn" | "propertyValue" | "nodeCreateInfo" | "toolsInfo" | "fetchInfo" | "fetchEvent" | "socketInfo" | "socketEvent" | "storeInfo" | "storeCollectionInfo" | "storeWriteInfo" | "storeQueryInfo" | "storeViewInfo" | "scriptInfo" | "scriptHostInfo" | "scriptDiagnostic" | "nodeGraphViewInfo" | "nodeGraphView" | "nodeGraphPointInfo" | "motionInfo" | "nativeWidgetSelectInfo" | "clipboardContent" | "pluginContext" | "pluginInfo" | "pluginLoadInfo" | "pluginState" | "functionInfo" | "textProviderInfo" | "imageProviderInfo" | "scriptQuery" | "scriptAnswer" | "scriptCompileInfo" | "scriptArtifact" | "codeEditorScriptInfo" | "compileScriptsInfo" | "widgetCheckInfo" | "widgetProblem" | "signalWrite" | "watchInfo" | "signalChange" | "cancelGroupInfo" | "cssEnvInfo" | "navigateInfo" | "routeInfo" | "observerInfo" | "observerEntry" | "formatInfo" | "localeInfo" | "scrollToIndexInfo" | "virtualRange" | "textEditInfo" | "textFormat" | "textSelection" | "beforeInput" | "savedStateInfo" | "mathEditInfo" | "mathEditState" | "terminalInfo" | "terminalFindInfo";
+    type StructureType = "contextCreateInfo" | "typeInfo" | "propertyInfo" | "renderToImageInfo" | "typeCreateInfo" | "nativeWidgetInfo" | "inputEvent" | "action" | "widgetEvent" | "widgetState" | "textStyle" | "textMetrics" | "textLine" | "scrollToInfo" | "propertyDesc" | "propertyField" | "eventDesc" | "eventInfo" | "nodeBox" | "command" | "extensionProperties" | "codeDiagnostic" | "codeMarker" | "codeEvent" | "appCreateInfo" | "windowCreateInfo" | "windowState" | "appEvent" | "fileDialogInfo" | "documentPolicy" | "documentInfo" | "nativeWidgetInspectInfo" | "diagnostic" | "propertyEvent" | "scene3d" | "draw3d" | "targetPass" | "undoState" | "gridEvent" | "gridColumn" | "propertyValue" | "nodeCreateInfo" | "toolsInfo" | "fetchInfo" | "fetchEvent" | "socketInfo" | "socketEvent" | "storeInfo" | "storeCollectionInfo" | "storeWriteInfo" | "storeQueryInfo" | "storeViewInfo" | "scriptInfo" | "scriptHostInfo" | "scriptDiagnostic" | "nodeGraphViewInfo" | "nodeGraphView" | "nodeGraphPointInfo" | "motionInfo" | "nativeWidgetSelectInfo" | "clipboardContent" | "pluginContext" | "pluginInfo" | "pluginLoadInfo" | "pluginState" | "functionInfo" | "textProviderInfo" | "imageProviderInfo" | "scriptQuery" | "scriptAnswer" | "scriptCompileInfo" | "scriptArtifact" | "codeEditorScriptInfo" | "compileScriptsInfo" | "widgetCheckInfo" | "widgetProblem" | "signalWrite" | "watchInfo" | "signalChange" | "cancelGroupInfo" | "cssEnvInfo" | "navigateInfo" | "routeInfo" | "observerInfo" | "observerEntry" | "formatInfo" | "localeInfo" | "scrollToIndexInfo" | "virtualRange" | "textEditInfo" | "textFormat" | "textSelection" | "beforeInput" | "savedStateInfo" | "mathEditInfo" | "mathEditState" | "mediaSignalInfo" | "terminalInfo" | "terminalFindInfo";
 
     /** Kind of an RfInputEvent. */
     type InputType = "pointerMove" | "pointerDown" | "pointerUp" | "pointerLeave" | "wheel" | "keyDown" | "keyUp" | "text" | "imePreedit" | "dropEnter" | "dropMove" | "dropLeave" | "drop" | "pointerCancel" | "scrollWheel" | "scrollTouch" | "scrollBegin" | "scrollEnd" | "momentumBegin" | "momentumEnd" | "pinchBegin" | "pinch" | "pinchEnd";
@@ -394,9 +394,9 @@ declare namespace rf {
         character: number;
         /** Modifier keys held (any event type may set it). */
         modifiers: ModifierFlags;
-        /** Pointer events: mouse, pen or touch. Kept for touch and pen support: not used yet. */
+        /** Pointer events (move, down, up, leave, cancel): mouse, pen or touch. Give every finger and pen event with its kind: a finger then works as in a phone's browser. A drag scrolls the scroll container under it (as touch-action allows) and flings on, a tap clicks and gives the focus, a long press is a right click (the context menu), :hover goes when the finger leaves, and two fingers pinch an on-pinch node or scroll together. A pen scrolls and taps like a finger and hovers like a mouse. */
         pointerKind: PointerKind;
-        /** Pointer events: tells pointers apart (the fingers of a multi-touch, a pen, the mouse). 0 for the mouse. Not used yet. */
+        /** Pointer events of a pen or a finger: tells pointers apart (the fingers of a multi-touch). Each finger keeps its id from down to up (the web's PointerEvent.pointerId). 0 for the mouse. */
         pointerId: number;
         /** Pen and touch: 0 to 1 (0.5 when the device cannot tell). Not used yet. */
         pressure: number;
@@ -892,6 +892,14 @@ declare namespace rf {
         value: Value;
         /** 1: the signal is a list, and its rows changed. */
         list: boolean;
+    }
+
+    /** What rfSetMediaSignal keeps: a signal media.<name> that is true while a media query holds. */
+    interface MediaSignalInfo {
+        /** The name: the signal is 'media.<name>'. Dotted names like 'layout.narrow' work too. */
+        name: string;
+        /** The media query, as after @media: '(width < 600px)'. Empty: take the media signal away (the signal has no value after it). */
+        query: string;
     }
 
     /** Where a node is after the last rfUpdate, in logical pixels. The boxes are in layout coordinates (scrolling and transforms not applied) except screenBox. */
@@ -2039,7 +2047,7 @@ declare namespace rf {
         readonly data: UiData;
         /** The undo stack of the context. */
         readonly undo: UiUndo;
-        /** Stylesheets, skins, the color scheme and the look of text (like `document.styleSheets`). */
+        /** Stylesheets, skins, the color scheme, media queries and the look of text (like `document.styleSheets` and `matchMedia`). */
         readonly styles: UiStyles;
         /** Files, images, SVGs, drawings and markup components: where they come from and the image cache. */
         readonly assets: UiAssets;
@@ -2167,7 +2175,7 @@ declare namespace rf {
         getState(): UndoState;
     }
 
-    /** Stylesheets, skins, the color scheme and the look of text (like `document.styleSheets`). */
+    /** Stylesheets, skins, the color scheme, media queries and the look of text (like `document.styleSheets` and `matchMedia`). */
     interface UiStyles {
         /** Add or replace a named stylesheet (replacing keeps its cascade position: themes). */
         set(name: string, css: string): void;
@@ -2175,6 +2183,10 @@ declare namespace rf {
         setFile(name: string, path: string): void;
         /** Choose the color scheme of '@media (prefers-color-scheme: ...)' rules: light or dark whatever the system says, or the system's again. The rules follow at once. In a window of rf-app, the system's dialogs and menus follow it too (Windows). (rfSetSkinScheme picks the side of a widget skin.) */
         setPreferredColorScheme(scheme: PreferredColorScheme): void;
+        /** Test a media query now, like window.matchMedia(query).matches on the web. The query is what follows @media: '(width < 600px) and (pointer: coarse)', with the features of @media. It is tested against the viewport of the last rfUpdate and the settings of now (the color scheme, the contrast, the pointer, the scale). To follow changes, use rfSetMediaSignal. RF_ERROR_PARSE for a query that does not parse; rfGetLastError says where and names the features there are. */
+        matchMedia(query: string): boolean;
+        /** Keep the signal media.<name> true while a media query holds and false while it does not, like a MediaQueryList of the web. The value is set at once, and each rfUpdate tests the query again when the viewport size or a setting changed (no work otherwise). Markup reads it (<box show={media.phone}>), rfGetSignal reads it, and a watch on it (rfCreateWatch) is told once per change: the change event of the web. The signal is read-only for the app. A name that has a media signal gets the new query. RF_ERROR_INVALID_ARGUMENT for a name that is no signal path, RF_ERROR_PARSE for a query that does not parse; rfGetLastError says why. */
+        setMediaSignal(info: Init<MediaSignalInfo>): void;
         /** Set what CSS env() reads: the safe area insets and the title bar area. Only the nodes whose styles use env() are styled again. The window layer of the host calls it when the platform reports a change; it is all 0 on a desktop window. */
         setCssEnv(info: Init<CssEnvInfo>): void;
         /** Tell the UI how the screen's color stripes are laid out. With a known order, font-smooth: auto draws LCD (subpixel) text. The window layer of the host knows it (Wayland wl_output.subpixel, X11 Xft.rgba). */

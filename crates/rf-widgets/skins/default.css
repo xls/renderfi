@@ -74,7 +74,7 @@ toolbar > button:hover { background-color: var(--button-hover) }
 toolbar > button:checked { background-color: var(--accent) }
 input, textarea { padding: 0 6; border-radius: 4; border-width: 1; border-color: var(--line);
                   background-color: var(--field); cursor: text; overflow: hidden }
-/* (the text of a lone input starts at the top of its box: the padding puts it in the middle) */
+/* (the line of an input sits in the middle of its box, as in browsers) */
 input { height: 22; padding: 2 6 }
 .dialog-input { padding: 4 8 }
 textarea { padding: 4 6 }

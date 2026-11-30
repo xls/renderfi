@@ -60,6 +60,54 @@ impl PointerButton {
     }
 }
 
+/// The device of a pointer ([`Input::Pointer`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum PointerKind {
+    /// A mouse or a touchpad (also when not known).
+    #[default]
+    Mouse,
+    /// A pen on a tablet or on the screen. It scrolls and taps like a
+    /// finger, and hovers like a mouse.
+    Pen,
+    /// A finger on a touch screen.
+    Touch,
+}
+
+/// What a pointer did ([`Input::Pointer`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum PointerPhase {
+    /// It moved (a finger only while it is down; a pen also while it hovers).
+    #[default]
+    Move,
+    /// A button went down, or a finger or a pen touched.
+    Down,
+    /// The button went up, or the finger or the pen left the screen.
+    Up,
+    /// The system took the pointer (a gesture of the system, a palm).
+    Cancel,
+    /// It left the window (a pen that went out of range).
+    Leave,
+}
+
+/// One event of a pointer whose device is known: a finger, a pen or the
+/// mouse, with an id that tells the fingers of a multi-touch apart.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct PointerEvent {
+    pub phase: PointerPhase,
+    /// Logical pixels.
+    pub x: f32,
+    pub y: f32,
+    /// `Down` and `Up`: the button. A finger and a pen tip are
+    /// [`PointerButton::Primary`]; the barrel button of a pen is
+    /// [`PointerButton::Secondary`].
+    pub button: PointerButton,
+    pub mods: Modifiers,
+    pub kind: PointerKind,
+    /// Each pointer has its own id while it is down (the web's
+    /// `PointerEvent.pointerId`). The mouse is 0.
+    pub id: u32,
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Modifiers {
     pub shift: bool,
@@ -133,6 +181,10 @@ pub enum Input {
     /// `<image src={...}>` shows it as soon as it is ready. The app owns
     /// that image: `remove_image(name)` when it is not needed any more.
     Drop { x: f32, y: f32, mime: String, data: Vec<u8> },
+    /// A pointer event with its device and id. Fingers on a touch screen
+    /// and pens come this way (see the `touch` module docs); for the
+    /// mouse it is the same as the plain events above.
+    Pointer(PointerEvent),
     /// Two fingers on a touchpad or a touch screen pinch or turn at (x, y).
     /// `scale` is the change of the scale since the last event (multiply
     /// by it: 1.05 is 5 % bigger), `rotation` the change of the angle in
@@ -289,6 +341,13 @@ pub(crate) struct InputState {
     pub drag_out: Option<Box<crate::dnd::DragOut>>,
     /// Number of dropped images so far: names them `drop:1`, `drop:2`, ...
     pub dropped_images: u64,
+    /// The device of the pointer event that is handled now (touch.rs).
+    pub source: PointerKind,
+    /// The device of the last press: a finger or a pen scrolls what it
+    /// drags and taps instead of selecting text (touch.rs).
+    pub press_kind: PointerKind,
+    /// The fingers and the pen that are down (touch.rs).
+    pub touches: crate::touch::Touches,
 }
 
 /// The speed of a drag selection's scrolling: pixels per second, and more
@@ -304,6 +363,9 @@ impl Default for DragScroll {
 
 /// Distance the pointer must move while pressed before a drag starts.
 pub(crate) const DRAG_THRESHOLD: f32 = 4.0;
+/// The same for a finger or a pen, which are not as steady as a mouse:
+/// a press that moves less is still a tap (browsers use about as much).
+pub const TOUCH_SLOP: f32 = 10.0;
 /// Most time between the two clicks of a double-click (seconds).
 pub(crate) const DOUBLE_CLICK_TIME: f64 = 0.4;
 
@@ -325,6 +387,10 @@ impl Ui {
     /// Call [`Ui::update`] (or render) at least once before, so there is a layout to hit.
     /// The UI's hooks ([`Ui::add_hook`]) see the event first and can take it.
     pub fn input(&mut self, event: Input) -> Vec<Action> {
+        // fingers and pens become plain pointer events (touch.rs)
+        if let Input::Pointer(e) = event {
+            return self.pointer_input(e);
+        }
         if self.has_hooks()
             && let Some(actions) = self.hook_input(&event)
         {
@@ -400,6 +466,7 @@ impl Ui {
             }
             Input::PointerDown { x, y, button, mods } => {
                 self.input.mods = mods;
+                self.input.press_kind = self.input.source;
                 self.input.pointer = Some((x, y));
                 self.input.capture = None;
                 let hit = self.hit_test(x, y);
@@ -419,14 +486,11 @@ impl Ui {
                         self.frame.press_point(&self.ctx, &self.input.scroll, a, x, y);
                     }
                     self.input.pressed = hit;
-                    // a press on inert content (outside a focus scope) keeps the focus
-                    if hit.is_some() || self.input.scope.is_none() {
-                        let target = hit.and_then(|h| self.focus_for_press(h)).or(hit);
-                        self.input.focus_by_pointer = true;
-                        self.set_focus(target);
-                        self.input.focus_by_pointer = false;
+                    // a finger or a pen gives the focus when it taps, not when
+                    // it touches: a touch that scrolls keeps the focus (touch.rs)
+                    if self.input.press_kind == PointerKind::Mouse {
+                        self.press_focus(hit, x, y, mods);
                     }
-                    self.edit_pointer_down(hit, x, y, mods);
                     self.split_start(hit, x, y);
                     self.input.press_pos = Some((x, y));
                     self.gesture_press(hit, x, y); // the recognizers of the press (gesture.rs)
@@ -461,6 +525,12 @@ impl Ui {
                     // a pan or a long press is not a click either (gesture.rs)
                     let gestured = self.gesture_release(x, y, hit, &mut actions);
                     self.input.capture = None;
+                    // a tap of a finger or a pen gives the focus now, and puts the caret
+                    let tapped = !scrolled && !gestured && self.input.drag.is_none() && self.input.drag_out.is_none();
+                    if tapped && self.input.press_kind != PointerKind::Mouse && start.is_some() {
+                        self.press_focus(hit, x, y, self.input.mods);
+                        self.edit_pointer_up();
+                    }
                     if self.drag_out_release(x, y, &mut actions) {
                         // a drag inside the app dropped (dnd.rs): not a click
                     } else if let Some((node, name)) = self.input.drag.take() {
@@ -572,6 +642,8 @@ impl Ui {
             }
             Input::Drop { x, y, mime, data } => self.drop(x, y, mime, data, &mut actions),
             Input::Pinch { x, y, scale, rotation, phase } => self.pinch_input(x, y, scale, rotation, phase, &mut actions),
+            // (`input` turned it into plain events)
+            Input::Pointer(_) => {}
         }
         if let Some(e) = native_after {
             self.native_after(e); // native widgets (native.rs): pointer events
@@ -957,6 +1029,20 @@ impl Ui {
         if self.is_input(n) { Some(n) } else { self.tab_stop(n) }
     }
 
+    /// A primary press of the mouse (or a tap of a finger or a pen) on
+    /// `hit`: the focus goes there, a text field puts its caret at the
+    /// point, plain text starts a selection.
+    fn press_focus(&mut self, hit: Option<NodeId>, x: f32, y: f32, mods: Modifiers) {
+        // a press on inert content (outside a focus scope) keeps the focus
+        if hit.is_some() || self.input.scope.is_none() {
+            let target = hit.and_then(|h| self.focus_for_press(h)).or(hit);
+            self.input.focus_by_pointer = true;
+            self.set_focus(target);
+            self.input.focus_by_pointer = false;
+        }
+        self.edit_pointer_down(hit, x, y, mods);
+    }
+
     /// The Tab stop a node belongs to: the node, else the nearest node
     /// above it that Tab stops at. A widget that gives the keyboard to a
     /// part Tab skips (`focusable: false`, like a number-field's text
@@ -1135,6 +1221,12 @@ impl Ui {
             }
             None => false,
         }
+    }
+
+    /// How far the pressed pointer moves before the press is a pan, a drag
+    /// scroll or a drag and drop: [`TOUCH_SLOP`] for a finger or a pen.
+    pub(crate) fn drag_slop(&self) -> f32 {
+        if self.input.press_kind == PointerKind::Mouse { DRAG_THRESHOLD } else { TOUCH_SLOP }
     }
 
     /// Start or continue an `on-drag` drag.
@@ -1320,7 +1412,7 @@ impl Ui {
     }
 
     /// Send the action of the nearest handler at or above `node`.
-    fn bubble(&self, node: NodeId, prop: Atom, event: &'static str, (x, y): (f32, f32), out: &mut Vec<Action>) {
+    pub(crate) fn bubble(&self, node: NodeId, prop: Atom, event: &'static str, (x, y): (f32, f32), out: &mut Vec<Action>) {
         if let Some((n, name)) = self.find_handler(node, prop) {
             out.push(Action { name, event, node: n, target: node, x, y, dx: 0.0, dy: 0.0, button: crate::PointerButton::Primary, key: None, mods: self.input.mods, payload: Value::Null, ..Default::default() });
         }

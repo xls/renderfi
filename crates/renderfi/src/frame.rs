@@ -66,7 +66,9 @@ pub struct NodeLayout {
     pub id: NodeId,
     /// Border box in viewport coordinates (scrolling not applied).
     pub rect: Rect,
-    /// Content box (inside border and padding), viewport coordinates.
+    /// Content box (inside border and padding), viewport coordinates. For
+    /// an `input`: the box of its line, in the middle of the content box
+    /// (see `field_line`).
     pub content: Rect,
     /// Size of the children's area, for scrolling.
     pub content_size: (f32, f32),
@@ -1903,6 +1905,17 @@ fn content_box(rect: Rect, s: &L::Style) -> Rect {
         (rect.width - b.left - b.right - px(p.left) - px(p.right)).max(0.0),
         (rect.height - b.top - b.bottom - px(p.top) - px(p.bottom)).max(0.0),
     )
+}
+
+/// The box of the one line of an input (its text is `height` high) in its
+/// content box: in the middle, moved by whole pixels (a half pixel rounds
+/// toward the top of the content box, so a line one pixel lower than its
+/// box stays at the top). Browsers do the same with the inner editor of an
+/// `<input>`.
+pub(crate) fn field_line(content: Rect, height: f32) -> Rect {
+    let half = (content.height - height) / 2.0;
+    let dy = half.signum() * (half.abs() - 0.5).ceil().max(0.0);
+    Rect::new(content.x, content.y + dy, content.width, height.max(content.height - 2.0 * dy))
 }
 
 /// The length of the lines of a text in content box `c`: its width, or
@@ -7487,6 +7500,16 @@ impl FrameState {
             nl.edit_rare(image.is_none() && spans.is_empty() && inlines.is_empty() && first.is_none(), |r| (r.image, r.spans, r.inlines, r.first) = (image, spans, inlines, first));
             nl.decorations = decorations;
         }
+        // the line of an input sits in the middle of its content box, as
+        // in browsers: a box lower than the line cuts it at the top and the
+        // bottom alike, not only at the bottom
+        // (an input has a field and a text; a textarea, also a kind of
+        // input, has only the field)
+        let content = match &nl.field {
+            Some(b) if nl.text.is_some() => field_line(content, b.height),
+            _ => content,
+        };
+        nl.content = content;
         if is_text {
             // span children: no box, but they keep their style (live colors)
             for &(_, sp) in nl.spans() {
@@ -7622,12 +7645,14 @@ impl FrameState {
         let px = |d: L::Dimension| d.linear().map_or(0.0, |(percent, px)| percent / 100.0 * parent_width + px);
         let margin_widths = [px(s.margin.top), px(s.margin.right), px(s.margin.bottom), px(s.margin.left)];
         let border_widths = [s.border.top, s.border.right, s.border.bottom, s.border.left];
-        let (b, c) = (l.rect, l.content);
+        // (the content box of an input, not the box of its line: see `field_line`)
+        let (b, at) = (l.rect, l.content);
+        let c = if l.field.is_some() && l.text.is_some() { content_box(b, s) } else { at };
         let padding = Rect::new(b.x + border_widths[3], b.y + border_widths[0], b.width - border_widths[1] - border_widths[3], b.height - border_widths[0] - border_widths[2]);
         let padding_widths = [c.y - padding.y, padding.x + padding.width - c.x - c.width, padding.y + padding.height - c.y - c.height, c.x - padding.x];
         let margin = Rect::new(b.x - margin_widths[3], b.y - margin_widths[0], b.width + margin_widths[1] + margin_widths[3], b.height + margin_widths[0] + margin_widths[2]);
         // `rect_out` takes rectangles from the content box's corner
-        let out = |r: Rect| self.rect_out(ctx, scroll, node, Rect::new(r.x - c.x, r.y - c.y, r.width, r.height));
+        let out = |r: Rect| self.rect_out(ctx, scroll, node, Rect::new(r.x - at.x, r.y - at.y, r.width, r.height));
         Some(BoxModel { margin: out(margin), border: out(b), padding: out(padding), content: out(c), margin_widths, border_widths, padding_widths })
     }
 

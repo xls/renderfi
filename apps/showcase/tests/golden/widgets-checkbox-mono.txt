@@ -22,7 +22,7 @@ box.copies 220 105 1060x410 o1.00
               text.label 547 187 139x14 o1.00
               checkbox.mixed 547 209 139x20 o1.00
                 check-box. 547 212 14x14 o1.00
-                  svg.check-mark 549 214 10x10 o0.00
+                  svg.check-mark 549 214 10x10 o1.00
                 check-label. 567 212 94x15 o1.00
             box.widget-state 704 187 130x42 o1.00
               text.label 704 187 130x14 o1.00

@@ -160,6 +160,12 @@ pub struct Sprites {
     paths: FastMap<PathKey, Sprite>,
     /// Converted vector paths by `Path::id`. Only needed to draw a new sprite.
     shapes: FastMap<u64, Shape>,
+    /// The volatile paths (as their keys) drawn into the atlas in this
+    /// frame and in the frame before. A volatile path that comes again
+    /// the same (a grid of a live chart, a canvas drawing that was set
+    /// again but did not change here) is kept like any other path.
+    volatile_now: rf_util::FastSet<PathKey>,
+    volatile_before: rf_util::FastSet<PathKey>,
     /// Sprites drawn since the last `take_drawn`.
     drawn: usize,
     /// Glyph sprites drawn since the last `take_glyphs_drawn`, and the time it took.
@@ -201,6 +207,8 @@ impl Sprites {
             color_glyphs: FastMap::default(),
             paths: FastMap::default(),
             shapes: FastMap::default(),
+            volatile_now: rf_util::FastSet::default(),
+            volatile_before: rf_util::FastSet::default(),
             drawn: 0,
             glyphs_drawn: (0, std::time::Duration::ZERO),
             images: FastMap::default(),
@@ -291,6 +299,8 @@ impl Sprites {
         self.frame += 1;
         self.upload_spent = std::time::Duration::ZERO;
         self.atlas.recycle_transient();
+        std::mem::swap(&mut self.volatile_now, &mut self.volatile_before);
+        self.volatile_now.clear();
         if self.shapes.len() > 256 {
             self.shapes.clear();
         }
@@ -515,7 +525,12 @@ impl Sprites {
             self.paths.insert(key, Sprite::default());
             return;
         }
-        if w <= page && h <= page && w as i64 * h as i64 <= page as i64 * page as i64 / 4 && !path.is_volatile() {
+        // a volatile path is kept once it came the same in two frames
+        let keep = !path.is_volatile() || self.volatile_before.contains(&key) || {
+            self.volatile_now.insert(key.clone());
+            false
+        };
+        if w <= page && h <= page && w as i64 * h as i64 <= page as i64 * page as i64 / 4 && keep {
             let sprite = draw(false, b);
             out.push((sprite.region, [ix + b[0], iy + b[1]]));
             self.paths.insert(key, sprite);

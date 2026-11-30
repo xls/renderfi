@@ -147,8 +147,9 @@ public enum StructureType: Int32 {
     case savedStateInfo = 93
     case mathEditInfo = 94
     case mathEditState = 95
-    case terminalInfo = 96
-    case terminalFindInfo = 97
+    case mediaSignalInfo = 96
+    case terminalInfo = 97
+    case terminalFindInfo = 98
     /// The C value, for the C functions.
     public var c: RfStructureType { RfStructureType(rawValue: .init(truncatingIfNeeded: rawValue)) }
     /// The Swift value of a C value; nil for a value this version does not know.
@@ -2291,9 +2292,9 @@ public struct InputEvent {
     public var character: UInt32
     /// Modifier keys held (any event type may set it).
     public var modifiers: ModifierFlags
-    /// Pointer events: mouse, pen or touch. Kept for touch and pen support: not used yet.
+    /// Pointer events (move, down, up, leave, cancel): mouse, pen or touch. Give every finger and pen event with its kind: a finger then works as in a phone's browser. A drag scrolls the scroll container under it (as touch-action allows) and flings on, a tap clicks and gives the focus, a long press is a right click (the context menu), :hover goes when the finger leaves, and two fingers pinch an on-pinch node or scroll together. A pen scrolls and taps like a finger and hovers like a mouse.
     public var pointerKind: PointerKind
-    /// Pointer events: tells pointers apart (the fingers of a multi-touch, a pen, the mouse). 0 for the mouse. Not used yet.
+    /// Pointer events of a pen or a finger: tells pointers apart (the fingers of a multi-touch). Each finger keeps its id from down to up (the web's PointerEvent.pointerId). 0 for the mouse.
     public var pointerId: UInt32
     /// Pen and touch: 0 to 1 (0.5 when the device cannot tell). Not used yet.
     public var pressure: Float
@@ -2469,6 +2470,21 @@ public struct WatchInfo {
         self.pNext = pNext
         self.kind = kind
         self.text = text
+    }
+}
+
+/// What rfSetMediaSignal keeps: a signal media.<name> that is true while a media query holds. (the Swift form of RfMediaSignalInfo: sType is set by the functions that take it)
+public struct MediaSignalInfo {
+    public var pNext: UnsafeRawPointer?
+    /// The name: the signal is 'media.<name>'. Dotted names like 'layout.narrow' work too.
+    public var name: String
+    /// The media query, as after @media: '(width < 600px)'. Empty: take the media signal away (the signal has no value after it).
+    public var query: String
+
+    public init(pNext: UnsafeRawPointer? = nil, name: String = "", query: String = "") {
+        self.pNext = pNext
+        self.name = name
+        self.query = query
     }
 }
 
@@ -3154,7 +3170,7 @@ public final class Context {
     /// The undo stack of the context.
     public var undo: UiUndo { UiUndo(ui: self) }
 
-    /// Stylesheets, skins, the color scheme and the look of text (like `document.styleSheets`).
+    /// Stylesheets, skins, the color scheme, media queries and the look of text (like `document.styleSheets` and `matchMedia`).
     public var styles: UiStyles { UiStyles(ui: self) }
 
     /// Files, images, SVGs, drawings and markup components: where they come from and the image cache.
@@ -3344,7 +3360,7 @@ public struct UiUndo {
 
 }
 
-/// Stylesheets, skins, the color scheme and the look of text (like `document.styleSheets`). (`ui.styles`)
+/// Stylesheets, skins, the color scheme, media queries and the look of text (like `document.styleSheets` and `matchMedia`). (`ui.styles`)
 public struct UiStyles {
     let ui: Context
 
@@ -3367,6 +3383,32 @@ public struct UiStyles {
     /// Choose the color scheme of '@media (prefers-color-scheme: ...)' rules: light or dark whatever the system says, or the system's again. The rules follow at once. In a window of rf-app, the system's dialogs and menus follow it too (Windows). (rfSetSkinScheme picks the side of a widget skin.)
     @discardableResult public func setPreferredColorScheme(_ scheme: PreferredColorScheme) throws -> Int32 {
         let res__ = try ui.check(rfSetPreferredColorScheme(ui.handle, scheme.c), "rfSetPreferredColorScheme")
+        return res__
+    }
+
+    /// Test a media query now, like window.matchMedia(query).matches on the web. The query is what follows @media: '(width < 600px) and (pointer: coarse)', with the features of @media. It is tested against the viewport of the last rfUpdate and the settings of now (the color scheme, the contrast, the pointer, the scale). To follow changes, use rfSetMediaSignal. RF_ERROR_PARSE for a query that does not parse; rfGetLastError says where and names the features there are.
+    public func matchMedia(_ query: String) throws -> RfBool32 {
+        let query_ = Array(query.utf8CString)
+        var pMatches_ = RfBool32()
+        let res__ = try ui.check(rfMatchMedia(ui.handle, query_, query_.count - 1, &pMatches_), "rfMatchMedia")
+        _ = res__
+        return pMatches_
+    }
+
+    /// Keep the signal media.<name> true while a media query holds and false while it does not, like a MediaQueryList of the web. The value is set at once, and each rfUpdate tests the query again when the viewport size or a setting changed (no work otherwise). Markup reads it (<box show={media.phone}>), rfGetSignal reads it, and a watch on it (rfCreateWatch) is told once per change: the change event of the web. The signal is read-only for the app. A name that has a media signal gets the new query. RF_ERROR_INVALID_ARGUMENT for a name that is no signal path, RF_ERROR_PARSE for a query that does not parse; rfGetLastError says why.
+    @discardableResult public func setMediaSignal(_ pInfo: MediaSignalInfo) throws -> Int32 {
+        var pInfo_ = RfMediaSignalInfo()
+        pInfo_.pNext = pInfo.pNext
+        let pInfo_name_ = copyString(pInfo.name)
+        defer { pInfo_name_.0.deallocate() }
+        pInfo_.name = UnsafePointer(pInfo_name_.0)
+        pInfo_.nameLength = pInfo_name_.1
+        let pInfo_query_ = copyString(pInfo.query)
+        defer { pInfo_query_.0.deallocate() }
+        pInfo_.query = UnsafePointer(pInfo_query_.0)
+        pInfo_.queryLength = pInfo_query_.1
+        pInfo_.sType = RF_STRUCTURE_TYPE_MEDIA_SIGNAL_INFO
+        let res__ = try ui.check(rfSetMediaSignal(ui.handle, &pInfo_), "rfSetMediaSignal")
         return res__
     }
 

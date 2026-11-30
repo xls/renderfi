@@ -1,0 +1,20 @@
+/* Media signals: one markup, a phone and a desktop layout. The app keeps
+   media.compact, media.portrait and media.touch (ui.set_media_signal); the
+   markup shows the side bar or the tabs by them. */
+.m-media .facts { flex-direction: column; gap: 4 }
+.m-media .fact { color: var(--muted); font-size: 12 }
+.m-media .fact.on { color: var(--accent) }
+.m-media .page { border-radius: 10; background-color: var(--panel); overflow: hidden; height: 300 }
+.m-media .page.desktop { flex-direction: row; width: 640 }
+.m-media .page.phone { flex-direction: column; width: 300 }
+.m-media .side { flex-direction: column; gap: 6; width: 160; padding: 14; background-color: var(--bg); flex-shrink: 0 }
+.m-media .h { font-weight: bold; font-size: 15 }
+.m-media .item { padding: 4 8; border-radius: 6 }
+.m-media .item.on, .m-media .tab.on { background-color: var(--accent); color: white }
+.m-media .main { flex-direction: column; gap: 8; padding: 14; flex-grow: 1; flex-shrink: 1; min-width: 0; min-height: 0; overflow: hidden }
+.m-media .mail { flex-direction: column; gap: 2; padding: 8; border-radius: 6; background-color: var(--bg) }
+.m-media .from { font-weight: bold }
+.m-media .subject { color: var(--muted); font-size: 12 }
+.m-media .tabs { flex-direction: row; justify-content: space-around; padding: 8; background-color: var(--bg); flex-shrink: 0 }
+.m-media .tab { padding: 6 12; border-radius: 6 }
+.m-media .touch .mail, .m-media .touch .tab { min-height: 44px }

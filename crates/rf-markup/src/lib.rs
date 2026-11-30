@@ -34,7 +34,7 @@ pub use shorthand::{ANIMATION_ALL, ANIMATION_EXTRAS, ANIMATION_LONGHANDS, ANIMAT
 pub use cascade::Won;
 pub use counters::{CounterOp, counter_text, marker_text, parse_counter_ops};
 
-pub use media::{ColorScheme, Contrast, Media, Pointer};
+pub use media::{ColorScheme, Contrast, Media, Pointer, PointerDevices};
 
 pub use invalidation::{AncestorFilter, Change, HasRule, Invalidation, Targets};
 
@@ -903,10 +903,16 @@ pub struct MediaQuery {
     /// `(prefers-contrast: ...)` ([`MediaEnv::contrast`]).
     pub contrast: Option<Contrast>,
     /// `(hover: hover)` is `Some(true)`, `(hover: none)` `Some(false)`
-    /// ([`MediaEnv::hover`]; `any-hover` is the same).
+    /// ([`PointerDevices::hover`]).
     pub hover: Option<bool>,
-    /// `(pointer: ...)` ([`MediaEnv::pointer`]; `any-pointer` is the same).
+    /// `(pointer: ...)` ([`PointerDevices::pointer`]).
     pub pointer: Option<Pointer>,
+    /// `(any-hover: hover)` is `Some(true)`, `(any-hover: none)` `Some(false)`.
+    pub any_hover: Option<bool>,
+    /// `(any-pointer: ...)`: the kinds some pointer must be, as bits of
+    /// [`PointerDevices::bit`] (0: not asked). `(any-pointer: fine) and
+    /// (any-pointer: coarse)` asks for both (a laptop with a touch screen).
+    pub any_pointer: u8,
     /// `(min-resolution: 2dppx)`, `(max-resolution)`, `(resolution)` and
     /// `(-webkit-device-pixel-ratio)` bounds, in dppx (device pixels per
     /// CSS pixel: [`MediaEnv::resolution`]).
@@ -930,10 +936,8 @@ pub struct MediaEnv {
     pub color_scheme: ColorScheme,
     /// `(prefers-contrast: ...)`.
     pub contrast: Contrast,
-    /// The pointer can hover (a mouse): `(hover: hover)`.
-    pub hover: bool,
-    /// How exact the pointer is: `(pointer: fine)`.
-    pub pointer: Pointer,
+    /// The pointing devices: `(pointer)`, `(hover)`, `(any-pointer)`, `(any-hover)`.
+    pub pointer: PointerDevices,
     /// Device pixels per CSS pixel, the window's scale (2 on most HiDPI
     /// screens): `(min-resolution: 2dppx)`.
     pub resolution: f32,
@@ -941,7 +945,7 @@ pub struct MediaEnv {
 
 impl Default for MediaEnv {
     fn default() -> Self {
-        MediaEnv { mode: Mode::default(), reduced_motion: false, material: Material::default(), color_scheme: ColorScheme::Light, contrast: Contrast::NoPreference, hover: true, pointer: Pointer::Fine, resolution: 1.0 }
+        MediaEnv { mode: Mode::default(), reduced_motion: false, material: Material::default(), color_scheme: ColorScheme::Light, contrast: Contrast::NoPreference, pointer: PointerDevices::MOUSE, resolution: 1.0 }
     }
 }
 
@@ -953,8 +957,10 @@ impl MediaEnv {
             && mq.material.is_none_or(|wanted| wanted.fits(self.material))
             && mq.color_scheme.is_none_or(|wanted| wanted == self.color_scheme)
             && mq.contrast.is_none_or(|wanted| wanted == self.contrast)
-            && mq.hover.is_none_or(|wanted| wanted == self.hover)
-            && mq.pointer.is_none_or(|wanted| wanted == self.pointer)
+            && mq.hover.is_none_or(|wanted| wanted == self.pointer.hover)
+            && mq.pointer.is_none_or(|wanted| wanted == self.pointer.pointer)
+            && mq.any_hover.is_none_or(|wanted| wanted == self.pointer.any_hover)
+            && [Pointer::None, Pointer::Coarse, Pointer::Fine].into_iter().all(|p| mq.any_pointer & PointerDevices::bit(p) == 0 || self.pointer.any(p))
             && mq.min_resolution.is_none_or(|m| self.resolution >= m)
             && mq.max_resolution.is_none_or(|m| self.resolution <= m)
     }
@@ -1270,13 +1276,11 @@ impl fmt::Display for MediaQuery {
                 format!("(prefers-contrast: {v})")
             }),
             self.hover.map(|h| format!("(hover: {})", if h { "hover" } else { "none" })),
-            self.pointer.map(|p| {
-                let v = match p {
-                    Pointer::None => "none",
-                    Pointer::Coarse => "coarse",
-                    Pointer::Fine => "fine",
-                };
-                format!("(pointer: {v})")
+            self.pointer.map(|p| format!("(pointer: {})", pointer_name(p))),
+            self.any_hover.map(|h| format!("(any-hover: {})", if h { "hover" } else { "none" })),
+            (self.any_pointer != 0).then(|| {
+                let kinds = [Pointer::None, Pointer::Coarse, Pointer::Fine].into_iter().filter(|&p| self.any_pointer & PointerDevices::bit(p) != 0);
+                kinds.map(|p| format!("(any-pointer: {})", pointer_name(p))).collect::<Vec<_>>().join(" and ")
             }),
             self.min_resolution.map(|r| format!("(min-resolution: {r}dppx)")),
             self.max_resolution.map(|r| format!("(max-resolution: {r}dppx)")),
@@ -1827,5 +1831,14 @@ impl StyleIndex {
     /// result, so an engine can keep it and skip this step for them.
     pub fn cascade_matched<'a>(&'a self, matched: &[(u64, u32)], inline: &'a [Declaration], parent_vars: &Vars, out: &mut Vec<Won<'a>>) -> Option<Vars> {
         self.inner.cascade_matched(matched, inline, parent_vars, out)
+    }
+}
+
+/// The CSS name of a pointer accuracy.
+fn pointer_name(p: Pointer) -> &'static str {
+    match p {
+        Pointer::None => "none",
+        Pointer::Coarse => "coarse",
+        Pointer::Fine => "fine",
     }
 }

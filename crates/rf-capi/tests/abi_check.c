@@ -467,6 +467,14 @@ _Static_assert(offsetof(RfSignalChange, path) == 24, "offset of RfSignalChange.p
 _Static_assert(offsetof(RfSignalChange, pathLength) == 32, "offset of RfSignalChange.pathLength");
 _Static_assert(offsetof(RfSignalChange, value) == 40, "offset of RfSignalChange.value");
 _Static_assert(offsetof(RfSignalChange, list) == 104, "offset of RfSignalChange.list");
+_Static_assert(sizeof(RfMediaSignalInfo) == 48, "size of RfMediaSignalInfo");
+_Static_assert(_Alignof(RfMediaSignalInfo) == 8, "alignment of RfMediaSignalInfo");
+_Static_assert(offsetof(RfMediaSignalInfo, sType) == 0, "offset of RfMediaSignalInfo.sType");
+_Static_assert(offsetof(RfMediaSignalInfo, pNext) == 8, "offset of RfMediaSignalInfo.pNext");
+_Static_assert(offsetof(RfMediaSignalInfo, name) == 16, "offset of RfMediaSignalInfo.name");
+_Static_assert(offsetof(RfMediaSignalInfo, nameLength) == 24, "offset of RfMediaSignalInfo.nameLength");
+_Static_assert(offsetof(RfMediaSignalInfo, query) == 32, "offset of RfMediaSignalInfo.query");
+_Static_assert(offsetof(RfMediaSignalInfo, queryLength) == 40, "offset of RfMediaSignalInfo.queryLength");
 _Static_assert(sizeof(RfNodeBox) == 96, "size of RfNodeBox");
 _Static_assert(_Alignof(RfNodeBox) == 8, "alignment of RfNodeBox");
 _Static_assert(offsetof(RfNodeBox, sType) == 0, "offset of RfNodeBox.sType");
@@ -1541,8 +1549,9 @@ _Static_assert(RF_STRUCTURE_TYPE_BEFORE_INPUT == 92, "RF_STRUCTURE_TYPE_BEFORE_I
 _Static_assert(RF_STRUCTURE_TYPE_SAVED_STATE_INFO == 93, "RF_STRUCTURE_TYPE_SAVED_STATE_INFO");
 _Static_assert(RF_STRUCTURE_TYPE_MATH_EDIT_INFO == 94, "RF_STRUCTURE_TYPE_MATH_EDIT_INFO");
 _Static_assert(RF_STRUCTURE_TYPE_MATH_EDIT_STATE == 95, "RF_STRUCTURE_TYPE_MATH_EDIT_STATE");
-_Static_assert(RF_STRUCTURE_TYPE_TERMINAL_INFO == 96, "RF_STRUCTURE_TYPE_TERMINAL_INFO");
-_Static_assert(RF_STRUCTURE_TYPE_TERMINAL_FIND_INFO == 97, "RF_STRUCTURE_TYPE_TERMINAL_FIND_INFO");
+_Static_assert(RF_STRUCTURE_TYPE_MEDIA_SIGNAL_INFO == 96, "RF_STRUCTURE_TYPE_MEDIA_SIGNAL_INFO");
+_Static_assert(RF_STRUCTURE_TYPE_TERMINAL_INFO == 97, "RF_STRUCTURE_TYPE_TERMINAL_INFO");
+_Static_assert(RF_STRUCTURE_TYPE_TERMINAL_FIND_INFO == 98, "RF_STRUCTURE_TYPE_TERMINAL_FIND_INFO");
 _Static_assert(RF_INPUT_POINTER_MOVE == 0, "RF_INPUT_POINTER_MOVE");
 _Static_assert(RF_INPUT_POINTER_DOWN == 1, "RF_INPUT_POINTER_DOWN");
 _Static_assert(RF_INPUT_POINTER_UP == 2, "RF_INPUT_POINTER_UP");

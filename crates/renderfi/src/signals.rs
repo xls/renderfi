@@ -804,6 +804,9 @@ impl Ui {
         if path.starts_with("env.") {
             return Err(format!("the signal '{path}' is read-only: the env.* signals are written by renderfi"));
         }
+        if self.is_media_signal(path) {
+            return Err(format!("the signal '{path}' is read-only: it is a media signal (Ui::set_media_signal), written by renderfi"));
+        }
         if !valid_path(path) {
             return Err(format!("'{path}' is not a path of a signal: use dotted names like user.name"));
         }
@@ -869,7 +872,7 @@ impl Ui {
     /// reads by itself. It is computed when it is read and stale, never
     /// else. Err: the expression does not parse.
     pub fn set_computed(&mut self, path: &str, expression: &str) -> Result<(), String> {
-        if !valid_path(path) || path.starts_with("env.") {
+        if !valid_path(path) || path.starts_with("env.") || self.is_media_signal(path) {
             return Err(format!("'{path}' cannot be a computed signal: use dotted names like cart.total"));
         }
         let expr = self.signals.exprs.get(expression, Form::Value).map_err(|e| format!("computed signal '{path}': {{{expression}}}: {e}"))?;
@@ -1617,9 +1620,18 @@ impl Ui {
             ("env.focused", Value::Bool(self.page.focused)),
             ("env.online", Value::Bool(self.page.online)),
         ];
+        self.write_engine_signals(values);
+    }
+
+    /// Write signals that renderfi keeps (`env.*`, the media signals):
+    /// only the ones whose value is another one.
+    pub(crate) fn write_engine_signals<P: AsRef<str>>(&mut self, values: impl IntoIterator<Item = (P, Value)>) {
         let before = self.signals.logging.then(|| std::mem::replace(&mut self.signals.source, tools::WriteSource::Renderfi));
+        if self.signals.logging {
+            self.signals.now = self.now();
+        }
         for (path, v) in values {
-            let s = self.signals.intern(path);
+            let s = self.signals.intern(path.as_ref());
             if self.signals.sigs[s as usize].value != v {
                 self.signals.write(s, v);
             }
@@ -1659,7 +1671,7 @@ impl Ui {
             };
             match op {
                 SignalOp::Computed(_, e) => {
-                    if !valid_path(path) || path.starts_with("env.") {
+                    if !valid_path(path) || path.starts_with("env.") || self.is_media_signal(path) {
                         return Err(format!("'{path}' cannot be a computed signal: use dotted names like cart.total"));
                     }
                     self.signals.exprs.get(e, Form::Value).map_err(|err| format!("computed signal '{path}': {{{e}}}: {err}"))?;

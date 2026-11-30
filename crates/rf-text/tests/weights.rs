@@ -260,3 +260,40 @@ fn installed_faces_blend_with_added_ones() {
         assert_even(&areas, &format!("the ink of '{ch}'"));
     }
 }
+
+/// A family with many weights (Thin, Light, Regular, Medium, Bold and
+/// Black, as Noto Sans is installed on Linux): every weight from 100 to 900
+/// is drawn from the face that is nearest by the CSS rule, whatever face
+/// it starts from. That face is one of the two around the weight, and the
+/// blend goes towards the other one without passing it. Before, a weight
+/// could start from a face farther away: 250 was the regular face drawn
+/// 150 lighter, its blend towards Light stopped at Light, and the text
+/// jumped to Light and back while the weight moved.
+#[test]
+fn every_weight_starts_from_the_nearest_face() {
+    let mut fc = FontCollection::new();
+    let regular = fc.add_face(asset("NotoSans-Regular.ttf"), "Steps", rf_text::FaceDesc::default());
+    let bold = fc.add_face(asset("NotoSans-Bold.ttf"), "Steps", rf_text::FaceDesc { weight: (700, 700), ..rf_text::FaceDesc::default() });
+    let mut faces = vec![(regular, 400), (bold, 700)];
+    for w in [100, 300, 500, 900] {
+        let file = if w < 600 { "NotoSans-Regular.ttf" } else { "NotoSans-Bold.ttf" };
+        faces.push((fc.add_face(asset(file), "Steps", rf_text::FaceDesc { weight: (w, w), ..rf_text::FaceDesc::default() }), w));
+    }
+    let weight_of = |id: FontId| faces.iter().find(|f| f.0 == id.face()).unwrap().1 as i32;
+    for want in (100..=900).step_by(25) {
+        let ids: Vec<FontId> = faces.iter().map(|f| fc.styled_weight(f.0, want, false)).collect();
+        assert!(ids.iter().all(|&i| i == ids[0]), "weight {want}: other faces from other starts: {ids:?}");
+        let id = ids[0];
+        let (face, made) = (weight_of(id), id.synth_weight());
+        assert_eq!(face + made, want as i32, "weight {want}");
+        let nearest = faces.iter().map(|f| f.1).min_by_key(|&w| weight_distance(w, want)).unwrap() as i32;
+        assert_eq!(face, nearest, "weight {want}");
+        // one of the two faces around the weight
+        assert!(!faces.iter().any(|f| (f.1 as i32 - face) * made.signum() > 0 && (f.1 as i32 - want as i32) * made.signum() < 0), "weight {want}: a face lies between {face} and the weight");
+        if made != 0 && let Some((partner, t)) = fc.weight_partner(id) {
+            let other = weight_of(partner);
+            assert!((other - face).signum() == made.signum() && made.abs() <= (other - face).abs(), "weight {want}: {face} drawn {made} blends past {other}");
+            assert!((t - made as f32 / (other - face) as f32).abs() < 1e-6, "weight {want}: t {t}");
+        }
+    }
+}

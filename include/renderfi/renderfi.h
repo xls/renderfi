@@ -199,8 +199,9 @@ typedef enum RfStructureType {
     RF_STRUCTURE_TYPE_SAVED_STATE_INFO = 93,
     RF_STRUCTURE_TYPE_MATH_EDIT_INFO = 94,
     RF_STRUCTURE_TYPE_MATH_EDIT_STATE = 95,
-    RF_STRUCTURE_TYPE_TERMINAL_INFO = 96,
-    RF_STRUCTURE_TYPE_TERMINAL_FIND_INFO = 97,
+    RF_STRUCTURE_TYPE_MEDIA_SIGNAL_INFO = 96,
+    RF_STRUCTURE_TYPE_TERMINAL_INFO = 97,
+    RF_STRUCTURE_TYPE_TERMINAL_FIND_INFO = 98,
     RF_STRUCTURE_TYPE_MAX_ENUM = 0x7FFFFFFF
 } RfStructureType;
 
@@ -534,8 +535,8 @@ typedef struct RfInputEvent {
     RfKey key;
     uint32_t character; /* Unicode code point for RF_KEY_CHARACTER. */
     RfModifierFlags modifiers; /* Modifier keys held (any event type may set it). */
-    RfPointerKind pointerKind; /* Pointer events: mouse, pen or touch. Kept for touch and pen support: not used yet. */
-    uint32_t pointerId; /* Pointer events: tells pointers apart (the fingers of a multi-touch, a pen, the mouse). 0 for the mouse. Not used yet. */
+    RfPointerKind pointerKind; /* Pointer events (move, down, up, leave, cancel): mouse, pen or touch. Give every finger and pen event with its kind: a finger then works as in a phone's browser. A drag scrolls the scroll container under it (as touch-action allows) and flings on, a tap clicks and gives the focus, a long press is a right click (the context menu), :hover goes when the finger leaves, and two fingers pinch an on-pinch node or scroll together. A pen scrolls and taps like a finger and hovers like a mouse. */
+    uint32_t pointerId; /* Pointer events of a pen or a finger: tells pointers apart (the fingers of a multi-touch). Each finger keeps its id from down to up (the web's PointerEvent.pointerId). 0 for the mouse. */
     float pressure; /* Pen and touch: 0 to 1 (0.5 when the device cannot tell). Not used yet. */
     float tiltX; /* Pen: the angle from upright towards +x, -90 to 90 degrees. Not used yet. */
     float tiltY; /* Pen: the same towards +y. Not used yet. */
@@ -1186,6 +1187,16 @@ typedef struct RfSignalChange {
 
 /* A signal that a watch looks at changed. Called inside rfUpdate, once per frame at most for one signal, after the UI has followed the change. Owner functions work during the call, but not rfUpdate (RF_ERROR_BUSY). A write of a signal in the call shows in the same frame. Use a watch for work outside the UI; state that follows from other state is a computed signal, not a watch that copies values. [thread: owner, reenter: limited] */
 typedef void (RF_CALL *RfWatchFn)(void* userData, const RfSignalChange* pChange);
+
+/* What rfSetMediaSignal keeps: a signal media.<name> that is true while a media query holds. */
+typedef struct RfMediaSignalInfo {
+    RfStructureType sType;
+    const void* pNext;
+    const char* name; /* The name: the signal is 'media.<name>'. Dotted names like 'layout.narrow' work too. */
+    size_t nameLength;
+    const char* query; /* The media query, as after @media: '(width < 600px)'. Empty: take the media signal away (the signal has no value after it). */
+    size_t queryLength;
+} RfMediaSignalInfo;
 
 /* Where a node is after the last rfUpdate, in logical pixels. The boxes are in layout coordinates (scrolling and transforms not applied) except screenBox. */
 typedef struct RfNodeBox {
@@ -3359,6 +3370,8 @@ typedef RfResult (RF_CALL *PFN_rfSetDebugOverlay)(RfContext context, RfBool32 en
 typedef RfResult (RF_CALL *PFN_rfGetMode)(RfContext context, RfMode* pMode);
 typedef RfResult (RF_CALL *PFN_rfSetMode)(RfContext context, RfMode mode);
 typedef RfResult (RF_CALL *PFN_rfSetPreferredColorScheme)(RfContext context, RfPreferredColorScheme scheme);
+typedef RfResult (RF_CALL *PFN_rfMatchMedia)(RfContext context, const char* query, size_t queryLength, RfBool32* pMatches);
+typedef RfResult (RF_CALL *PFN_rfSetMediaSignal)(RfContext context, const RfMediaSignalInfo* pInfo);
 typedef RfResult (RF_CALL *PFN_rfSetCssEnv)(RfContext context, const RfCssEnvInfo* pInfo);
 typedef RfResult (RF_CALL *PFN_rfSetSubpixelOrder)(RfContext context, RfSubpixelOrder order);
 typedef RfResult (RF_CALL *PFN_rfSetTextContrast)(RfContext context, float contrast);
@@ -4259,6 +4272,15 @@ RF_API RfResult RF_CALL rfSetMode(RfContext context, RfMode mode);
 
 /* Choose the color scheme of '@media (prefers-color-scheme: ...)' rules: light or dark whatever the system says, or the system's again. The rules follow at once. In a window of rf-app, the system's dialogs and menus follow it too (Windows). (rfSetSkinScheme picks the side of a widget skin.) [thread: owner] */
 RF_API RfResult RF_CALL rfSetPreferredColorScheme(RfContext context, RfPreferredColorScheme scheme);
+
+/* Test a media query now, like window.matchMedia(query).matches on the web. The query is what follows @media: '(width < 600px) and (pointer: coarse)', with the features of @media. It is tested against the viewport of the last rfUpdate and the settings of now (the color scheme, the contrast, the pointer, the scale). To follow changes, use rfSetMediaSignal. RF_ERROR_PARSE for a query that does not parse; rfGetLastError says where and names the features there are. [thread: owner, read]
+ * query (in, len=queryLength)
+ * pMatches (out): 1: the query holds.
+ */
+RF_API RfResult RF_CALL rfMatchMedia(RfContext context, const char* query, size_t queryLength, RfBool32* pMatches);
+
+/* Keep the signal media.<name> true while a media query holds and false while it does not, like a MediaQueryList of the web. The value is set at once, and each rfUpdate tests the query again when the viewport size or a setting changed (no work otherwise). Markup reads it (<box show={media.phone}>), rfGetSignal reads it, and a watch on it (rfCreateWatch) is told once per change: the change event of the web. The signal is read-only for the app. A name that has a media signal gets the new query. RF_ERROR_INVALID_ARGUMENT for a name that is no signal path, RF_ERROR_PARSE for a query that does not parse; rfGetLastError says why. [thread: owner] */
+RF_API RfResult RF_CALL rfSetMediaSignal(RfContext context, const RfMediaSignalInfo* pInfo);
 
 /* Set what CSS env() reads: the safe area insets and the title bar area. Only the nodes whose styles use env() are styled again. The window layer of the host calls it when the platform reports a change; it is all 0 on a desktop window. [thread: owner] */
 RF_API RfResult RF_CALL rfSetCssEnv(RfContext context, const RfCssEnvInfo* pInfo);

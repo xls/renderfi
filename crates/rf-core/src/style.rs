@@ -1096,6 +1096,14 @@ impl PaintStyle {
         self.radii_in(0.0, 0.0)
     }
 
+    /// The radius of corner `i` (0: top left, then clockwise), across and
+    /// down, with its percentages. A corner without a radius of its own
+    /// has `border-radius`.
+    pub fn corner(&self, i: usize) -> [crate::effects::Len; 2] {
+        let all = [crate::effects::Len::px(self.border_radius); 2];
+        self.deco.as_ref().and_then(|d| d.corners[i]).unwrap_or(all)
+    }
+
     /// [`PaintStyle::radii`] of a border box of `width` and `height`:
     /// a percentage is of the width across and of the height down.
     pub fn radii_in(&self, width: f32, height: f32) -> [[f32; 2]; 4] {
