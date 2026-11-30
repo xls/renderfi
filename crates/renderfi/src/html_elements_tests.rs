@@ -19,6 +19,23 @@ fn rect(ui: &Ui, name: &str) -> Rect {
     ui.layout(id(ui, name)).unwrap().rect
 }
 
+/// Without the widgets an svg with a size in a button keeps it, alone or
+/// beside text (rf-widgets has the same test with its icon rule).
+#[test]
+fn an_svg_with_a_size_in_a_button_keeps_it() {
+    let (ui, _) = load(
+        r#"<link rel="preset" href="html">
+<div style="font-size: 16px">
+  <button style="display: flex; align-items: center; justify-content: center; width: 40px; height: 40px"><svg id="alone" viewBox="0 0 24 24" width="20" height="20"><path d="M4 12 L20 12" stroke="black"/></svg></button>
+  <button style="font-size: 14px"><svg id="beside" viewBox="0 -960 960 960" width="15" height="15"><path d="M0 0 L960 0" stroke="black"/></svg> Save</button>
+</div>"#,
+    );
+    for (name, side) in [("alone", 20.0), ("beside", 15.0)] {
+        let r = rect(&ui, name);
+        assert_eq!((r.width, r.height), (side, side), "{name}");
+    }
+}
+
 fn type_name(ui: &Ui, node: NodeId) -> String {
     let n = ui.context().node(node).unwrap();
     ui.context().atom_name(ui.context().registry().get(n.ty).unwrap().name).unwrap().to_string()

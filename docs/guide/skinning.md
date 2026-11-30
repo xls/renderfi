@@ -174,7 +174,7 @@ A state can change the icon, as `tree-row.open` does above. Its color is `color`
 
 - Set `--icon-size` on `:root` for all icons, or on one widget or part: `select { --icon-size: 12 }`.
 - A few parts set their own size, because their icons are larger than their text: `toolbar > button` and `tree-row` (16) and `toast` (18). A value on `:root` does not reach below them: set it on them.
-- An app's own `svg` in a `button`, a `menu-item`, a `segment`, a `crumb` or a `tab-button` is a slot too. A `width` and `height` of its own still win.
+- An app's own `svg` in a `button`, a `menu-item`, a `segment`, a `crumb` or a `tab-button` is a slot too. An svg with a `width` or a `height` of its own (size hints, as in HTML) keeps that size, as in a browser, alone or beside text. A rule of the page wins over both.
 - The painted widgets use the same size for their icons when `--icon-size` is a number of pixels: the sort and group arrows of the data grid and the fold arrows of the code editor (12 when it is not set).
 - The parts of a field never lie on each other. The icons and buttons of a field keep their size, and the text part gets narrower (`min-width: 0`) and ends with an ellipsis. The arrows of a `number-field` have their own room at the ends; they show on hover and hide while one types.
 

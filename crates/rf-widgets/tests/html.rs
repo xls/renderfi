@@ -36,6 +36,39 @@ fn a_button_with_an_icon_and_text() {
     assert_eq!(t.ui.accessible_name(t.by_id("save")), "Save");
 }
 
+/// An svg with a width or height in a button keeps that size, as in a
+/// browser, alone or beside text; an svg with no size is the widgets'
+/// 1em icon; a rule of the page wins over both. (A React port drew 16 x 16
+/// for `width="20"` in a 16px button; Chromium: 20 x 20.)
+#[test]
+fn an_svg_with_a_size_in_a_button_keeps_it() {
+    let t = Test::open(
+        r#"<link rel="preset" href="html">
+<div style="font-size: 16px">
+  <style>
+    .back { display: flex; align-items: center; justify-content: center; width: 40px; height: 40px }
+    .btn { font-size: 14px }
+    .small { font-size: 13px }
+    .page svg { width: 24px; height: 24px }
+  </style>
+  <button class="back"><svg id="alone" viewBox="0 0 24 24" width="20" height="20"><path d="M4 12 L20 12" stroke="black"/></svg></button>
+  <button class="btn"><svg id="beside" viewBox="0 -960 960 960" width="15" height="15"><path d="M0 0 L960 0" stroke="black"/></svg> Save</button>
+  <button class="small"><svg id="small" viewBox="0 0 24 24" width="16" height="16"><path d="M4 12 L20 12" stroke="black"/></svg></button>
+  <button class="btn"><svg id="bare" viewBox="0 0 24 24"><path d="M4 12 L20 12" stroke="black"/></svg> Bare</button>
+  <button class="btn page"><svg id="ruled" viewBox="0 0 24 24" width="15" height="15"><path d="M4 12 L20 12" stroke="black"/></svg></button>
+</div>"#,
+    );
+    let size = |n: &str| {
+        let r = t.rect_of(t.by_id(n));
+        (r.width, r.height)
+    };
+    assert_eq!(size("alone"), (20.0, 20.0));
+    assert_eq!(size("beside"), (15.0, 15.0));
+    assert_eq!(size("small"), (16.0, 16.0));
+    assert_eq!(size("bare"), (14.0, 14.0), "the widgets' icon: 1em");
+    assert_eq!(size("ruled"), (24.0, 24.0), "the page's rule wins");
+}
+
 /// `title` on any element is its tooltip.
 #[test]
 fn a_title_is_a_tooltip() {

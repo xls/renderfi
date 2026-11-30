@@ -15,12 +15,12 @@
    default 1em: the font size where the icon is). The picture is fitted
    inside it, so a large SVG never makes a control larger and is never cut.
    A skin sets --icon-size on :root or on one widget. The parts that set
-   their own below (toolbar buttons, tree rows, toasts) keep theirs: set it
-   there. */
+   their own below (toolbar buttons, tree rows, toasts) keep theirs. An svg of the app with a width or height
+   (size hints, as in HTML) keeps that size, as in a browser; :where() gives the test no weight, so page rules still win. */
 .select-arrow, .popup-check, .popup-icon, .check-mark, number-arrow > svg, tree-twirl, tree-icon, tree-toggle, .tree-column-arrow,
-toolbar-overflow > svg, tab-scroll > svg, tab-button > svg, accordion-arrow, segment > svg, crumb-separator, search-icon,
-search-clear > svg, password-toggle > svg, .toast-icon, .prop-twirl, carousel-arrow svg, button > svg, dialog-button > svg,
-menu-item > svg, crumb > svg { width: var(--icon-size, 1em); height: var(--icon-size, 1em); flex-shrink: 0 }
+toolbar-overflow > svg, tab-scroll > svg, accordion-arrow, crumb-separator, search-icon, search-clear > svg, password-toggle > svg,
+.toast-icon, .prop-twirl, carousel-arrow svg,
+:is(button, dialog-button, segment, tab-button, menu-item, crumb) > svg:where(:not([width-hint], [height-hint])) { width: var(--icon-size, 1em); height: var(--icon-size, 1em); flex-shrink: 0 }
 toolbar > button, tree-row { --icon-size: 16 }
 toast { --icon-size: 18 }
 
