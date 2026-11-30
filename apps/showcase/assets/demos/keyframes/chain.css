@@ -210,7 +210,8 @@
 @keyframes k-chain-confetti { from { opacity: 1; transform: translateX(30px) rotate(0deg) } 80% { opacity: 1 } to { opacity: 0; transform: translateX(280px) rotate(540deg) } }
 @keyframes k-chain-confetti-far { from { opacity: 1; transform: translateX(40px) rotate(0deg) scale(1.3) } 80% { opacity: 1 } to { opacity: 0; transform: translateX(380px) rotate(-400deg) scale(0.6) } }
 
-/* with reduced motion every film shows its last frame at once */
+/* with reduced motion every film shows its last frame at once
+   (!important: some rules above are more specific) */
 @media (prefers-reduced-motion: reduce) {
-  .k-chain .stage * { animation: none }
+  .k-chain .stage * { animation: none !important }
 }
