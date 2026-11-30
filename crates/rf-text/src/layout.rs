@@ -107,7 +107,7 @@ struct FontData<'a> {
 }
 
 impl FontData<'_> {
-    fn new(font: Option<&Font>, gsub_mask: u8) -> FontData<'_> {
+    fn new<'f>(font: Option<&'f Font>, gsub_mask: u8, extra: &[([u8; 4], u16)]) -> FontData<'f> {
         match font {
             Some(f) => {
                 let m = f.metrics();
@@ -118,7 +118,7 @@ impl FontData<'_> {
                     asc: m.ascender * inv,
                     desc: -m.descender * inv,
                     kerning: f.has_kerning(),
-                    gsub: f.gsub_features() & (gsub_mask | gsub::FEAT_CCMP | gsub::FEAT_FORMS) != 0,
+                    gsub: f.gsub_features() & (gsub_mask | gsub::FEAT_CCMP | gsub::FEAT_FORMS) != 0 || (!extra.is_empty() && f.gsub_has_extra(extra)),
                     marks: f.has_marks(),
                 }
             }
@@ -238,6 +238,8 @@ struct Ctx<'a> {
     /// (face, data), filled in order.
     system: [std::cell::OnceCell<(u32, FontData<'a>)>; MAX_SYSTEM_FONTS],
     gsub_mask: u8,
+    /// The other OpenType features asked for (`Features::extra`).
+    extra: FeatureList,
     missing: FontData<'a>,
     default_style: TextStyle,
     /// `LayoutOptions`: the first line's indent and the breaking rules.
@@ -267,7 +269,7 @@ impl<'a> Ctx<'a> {
     #[cold]
     fn other_fd(&self, face: u32) -> &FontData<'a> {
         for slot in &self.system {
-            let (f, fd) = slot.get_or_init(|| (face, FontData::new(self.fonts.get(FontId(face)), self.gsub_mask)));
+            let (f, fd) = slot.get_or_init(|| (face, FontData::new(self.fonts.get(FontId(face)), self.gsub_mask, self.extra.as_slice())));
             if *f == face {
                 return fd;
             }
@@ -381,22 +383,24 @@ pub(crate) fn layout(
     options: &LayoutOptions,
     features: &Features,
 ) -> TextLayout {
-    let mut ctx = Ctx::new(fonts, spans, inlines, features.gsub_mask(), Rules::new(options));
+    let mut ctx = Ctx::new(fonts, spans, inlines, features, Rules::new(options));
     let parts = shape(&ctx, options);
     ctx.set_indent(options, parts.bidi_on);
     lines(&ctx, &parts, options)
 }
 
 impl<'a> Ctx<'a> {
-    fn new(fonts: &'a FontCollection, spans: &'a [Span<'a>], inlines: &'a [InlineBox], gsub_mask: u8, rules: Rules) -> Ctx<'a> {
+    fn new(fonts: &'a FontCollection, spans: &'a [Span<'a>], inlines: &'a [InlineBox], features: &Features, rules: Rules) -> Ctx<'a> {
+        let (gsub_mask, extra) = (features.gsub_mask(), features.extra);
         Ctx {
             fonts,
             spans,
             inlines,
-            fdata: (0..fonts.len()).map(|i| FontData::new(fonts.get(FontId(i as u32)), gsub_mask)).collect(),
+            fdata: (0..fonts.len()).map(|i| FontData::new(fonts.get(FontId(i as u32)), gsub_mask, extra.as_slice())).collect(),
             system: Default::default(),
             gsub_mask,
-            missing: FontData::new(None, 0),
+            extra,
+            missing: FontData::new(None, 0, &[]),
             default_style: TextStyle::default(),
             indent: 0.0,
             hyphen: ['\0'; 4],
@@ -434,7 +438,7 @@ pub struct ShapedText {
     /// The style of every span.
     styles: Vec<TextStyle>,
     inlines: Vec<InlineBox>,
-    gsub_mask: u8,
+    features: Features,
     rules: Rules,
     /// The system fonts and font instances of the text, in the order the
     /// shaping came to them.
@@ -449,7 +453,7 @@ impl ShapedText {
     /// gives for the same text and options.
     pub fn layout(&self, fonts: &FontCollection, options: &LayoutOptions) -> TextLayout {
         let spans: Vec<Span> = self.styles.iter().map(|&style| Span { text: "", style }).collect();
-        let mut ctx = Ctx::new(fonts, &spans, &self.inlines, self.gsub_mask, self.rules);
+        let mut ctx = Ctx::new(fonts, &spans, &self.inlines, &self.features, self.rules);
         for &face in &self.system {
             ctx.other_fd(face);
         }
@@ -472,11 +476,11 @@ impl ShapedText {
 /// one width.
 pub(crate) fn shape_text(fonts: &FontCollection, spans: &[Span], inlines: &[InlineBox], options: &LayoutOptions, features: &Features) -> ShapedText {
     let rules = Rules::new(options);
-    let ctx = Ctx::new(fonts, spans, inlines, features.gsub_mask(), rules);
+    let ctx = Ctx::new(fonts, spans, inlines, features, rules);
     let mut parts = shape(&ctx, options);
     parts.items.shrink_to_fit();
     let system = ctx.system.iter().map_while(|s| s.get().map(|s| s.0)).collect();
-    ShapedText { parts, styles: spans.iter().map(|s| s.style).collect(), inlines: inlines.to_vec(), gsub_mask: ctx.gsub_mask, rules, system }
+    ShapedText { parts, styles: spans.iter().map(|s| s.style).collect(), inlines: inlines.to_vec(), features: *features, rules, system }
 }
 
 /// Choose, join and kern the glyphs of the text of `ctx`.
@@ -1072,7 +1076,7 @@ fn caps_glyph(ctx: &Ctx, st: &TextStyle, ch: char) -> (u32, u16, bool) {
             }
         }
     }
-    let made = match st.caps {
+    let made = !st.no_caps_synthesis && match st.caps {
         Caps::SmallCaps | Caps::PetiteCaps => lower,
         Caps::AllSmallCaps | Caps::AllPetiteCaps => lower || upper,
         // (the capital letters are made small; the small ones stay)
@@ -1178,6 +1182,8 @@ fn restyle_base(ctx: &Ctx, base: &mut Item, base_ch: char, next: char) {
 /// empty when the text has none.
 fn substitute(ctx: &Ctx, items: &mut [Item], mask: u8, forms: &[u8]) {
     let mut buf: Vec<(u16, u16)> = Vec::new();
+    // other features: their glyphs are not in the coverage bitset
+    let extra = !ctx.extra.is_empty();
     let n = items.len();
     let mut s = 0;
     while s < n {
@@ -1214,7 +1220,7 @@ fn substitute(ctx: &Ctx, items: &mut [Item], mask: u8, forms: &[u8]) {
         if cluster {
             substitute_run(ctx, font, &mut items[s..e], mask | gsub::FEAT_CCMP, true, &mut buf);
             items[s..e].iter_mut().for_each(|it| hide_ignorable(ctx, it));
-        } else if hit && mask != 0 {
+        } else if (hit || extra) && (mask != 0 || extra) {
             substitute_run(ctx, font, &mut items[s..e], mask, false, &mut buf);
         }
         s = e;
@@ -1260,7 +1266,11 @@ fn substitute_run(ctx: &Ctx, font: &Font, run: &mut [Item], mask: u8, clusters: 
     } else {
         buf.extend(run.iter().map(|it| (it.glyph, 1u16)));
     }
-    font.gsub_apply(mask, buf);
+    if ctx.extra.is_empty() {
+        font.gsub_apply(mask, buf);
+    } else {
+        font.gsub_apply_extra(mask, ctx.extra.as_slice(), buf);
+    }
     let fid = run[0].font;
     let mut p = 0usize;
     for &(g, count) in buf.iter() {

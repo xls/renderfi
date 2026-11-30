@@ -541,6 +541,18 @@ impl Font {
             }
         }
     }
+    /// Whether the font has GSUB lookups for one of the other features of
+    /// `extra` (see [`Features::extra`]).
+    pub(crate) fn gsub_has_extra(&self, extra: &[([u8; 4], u16)]) -> bool {
+        self.info.gsub.as_ref().is_some_and(|(_, g)| g.has_extra(extra))
+    }
+    /// [`Font::gsub_apply`] with the other features `extra` too.
+    pub(crate) fn gsub_apply_extra(&self, mask: u8, extra: &[([u8; 4], u16)], buf: &mut Vec<(u16, u16)>) {
+        match &self.info.gsub {
+            Some((tab, g)) => g.apply_extra(tab.get(&self.data), self.info.gdef.map_or(&[][..], |t| t.get(&self.data)), mask, extra, buf),
+            None => self.gsub_apply(mask, buf),
+        }
+    }
     /// The glyph of `glyph` in an Arabic joining form (`gsub::FEAT_ISOL`,
     /// `FEAT_INIT`, `FEAT_MEDI` or `FEAT_FINA`).
     pub(crate) fn gsub_form(&self, feature: u8, glyph: u16) -> u16 {
@@ -632,11 +644,14 @@ pub struct TextStyle {
     /// Pair kerning between the glyphs (CSS `font-kerning`; `none` is
     /// false). Default true.
     pub kerning: bool,
+    /// Small capitals the font lacks are not made from the capitals (CSS
+    /// `font-synthesis-small-caps: none`): the letters stay as they are.
+    pub no_caps_synthesis: bool,
 }
 
 impl Default for TextStyle {
     fn default() -> Self {
-        TextStyle { font: FontId(0), size: 14.0, line_height: 1.2, letter_spacing: 0.0, color: 0xFF00_0000, rise: 0.0, tabular: false, word_spacing: 0.0, caps: Caps::Normal, kerning: true }
+        TextStyle { font: FontId(0), size: 14.0, line_height: 1.2, letter_spacing: 0.0, color: 0xFF00_0000, rise: 0.0, tabular: false, word_spacing: 0.0, caps: Caps::Normal, kerning: true, no_caps_synthesis: false }
     }
 }
 
@@ -834,13 +849,50 @@ pub struct Features {
     pub clig: bool,
     /// Required ligatures (`rlig`).
     pub rlig: bool,
+    /// Other OpenType features of the font's GSUB (`onum`, `frac`, `ss01`,
+    /// `swsh`, `dlig`, `calt`, ...) with their values: 0 off, 1 on, a
+    /// higher number picks an alternate.
+    pub extra: FeatureList,
+}
+
+/// OpenType features by tag, with a value each (see [`Features::extra`]).
+/// Holds up to [`FeatureList::MAX`]; more are left out.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub struct FeatureList {
+    list: [([u8; 4], u16); FeatureList::MAX],
+    len: u8,
+}
+
+impl FeatureList {
+    /// The most features a list holds.
+    pub const MAX: usize = 16;
+    pub const EMPTY: FeatureList = FeatureList { list: [([0; 4], 0); FeatureList::MAX], len: 0 };
+
+    /// Set feature `tag` to `value` (a later value for a tag wins).
+    pub fn set(&mut self, tag: [u8; 4], value: u16) {
+        if let Some(e) = self.list[..self.len as usize].iter_mut().find(|e| e.0 == tag) {
+            e.1 = value;
+        } else if (self.len as usize) < Self::MAX {
+            self.list[self.len as usize] = (tag, value);
+            self.len += 1;
+        }
+    }
+
+    /// The features, in the order they were set.
+    pub fn as_slice(&self) -> &[([u8; 4], u16)] {
+        &self.list[..self.len as usize]
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len == 0
+    }
 }
 
 impl Features {
     /// Every feature on (the default).
-    pub const ALL: Features = Features { liga: true, clig: true, rlig: true };
+    pub const ALL: Features = Features { liga: true, clig: true, rlig: true, extra: FeatureList::EMPTY };
     /// Every feature off: one glyph per character.
-    pub const NONE: Features = Features { liga: false, clig: false, rlig: false };
+    pub const NONE: Features = Features { liga: false, clig: false, rlig: false, extra: FeatureList::EMPTY };
 
     pub(crate) fn gsub_mask(&self) -> u8 {
         (if self.liga { gsub::FEAT_LIGA } else { 0 })

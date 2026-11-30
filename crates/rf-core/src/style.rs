@@ -1652,6 +1652,34 @@ fn set_text4(cs: &mut ComputedStyle, mask: u32, bits: u32) {
     }
 }
 
+/// Set the `variants` bits `mask` of the style's rare text values to
+/// `bits` (no rare values are made for zeros).
+fn set_variants(cs: &mut ComputedStyle, mask: u32, bits: u32) {
+    if bits != 0 || (cs.text.rare != 0 && cs.text.rare().variants & mask != 0) {
+        cs.text.set_rare(|r| r.variants = (r.variants & !mask) | (bits & mask));
+    }
+}
+
+/// `font-variant-east-asian` as `TextRare::EAST_ASIAN_BITS`.
+fn east_asian_bits(s: &str) -> u32 {
+    let mut bits = 0;
+    for w in s.split_ascii_whitespace() {
+        bits |= match w {
+            "jis78" => 1 << TextRare::EAST_ASIAN_SHIFT,
+            "jis83" => 2 << TextRare::EAST_ASIAN_SHIFT,
+            "jis90" => 3 << TextRare::EAST_ASIAN_SHIFT,
+            "jis04" => 4 << TextRare::EAST_ASIAN_SHIFT,
+            "simplified" => 5 << TextRare::EAST_ASIAN_SHIFT,
+            "traditional" => 6 << TextRare::EAST_ASIAN_SHIFT,
+            "full-width" => 1 << (TextRare::EAST_ASIAN_SHIFT + 3),
+            "proportional-width" => 2 << (TextRare::EAST_ASIAN_SHIFT + 3),
+            "ruby" => TextRare::RUBY,
+            _ => 0,
+        };
+    }
+    bits
+}
+
 /// `text-wrap-style`: balance, pretty, or neither (auto, stable).
 fn set_wrap_style(cs: &mut ComputedStyle, balance: bool, pretty: bool) {
     set_text4(cs, TextRare::PRETTY, if pretty { TextRare::PRETTY } else { 0 });
@@ -1797,6 +1825,10 @@ pub struct TextRare {
     /// `hyphenate-character`: the characters shown at the end of a line
     /// that breaks inside a word; `'\0'` ends the text. All `'\0'`: `auto`.
     pub hyphen: [char; 4],
+    /// The OpenType features of the `font-variant-*` properties and the
+    /// `font-synthesis-*` and `font-optical-sizing` switches, packed: see
+    /// [`TextRare::DLIG`] and the constants after it.
+    pub variants: u32,
 }
 
 impl TextRare {
@@ -1866,6 +1898,80 @@ impl TextRare {
     /// `line-break` by its number (see [`TextRare::LINE_BREAK_SHIFT`]).
     pub fn line_break(&self) -> u8 {
         ((self.text4 & Self::LINE_BREAK) >> Self::LINE_BREAK_SHIFT) as u8
+    }
+
+    // `variants`:
+    /// `font-variant-ligatures`: discretionary, historical and contextual
+    /// ligatures on (`dlig`, `hlig`, `calt`).
+    pub const DLIG: u32 = 1;
+    pub const HLIG: u32 = 1 << 1;
+    pub const CALT: u32 = 1 << 2;
+    pub const LIGATURE_BITS: u32 = 7;
+    /// `font-variant-numeric`, besides `tabular-nums` (`TextStyle::TABULAR`):
+    /// `lnum`, `onum`, `pnum`, `frac`, `afrc`, `ordn`, `zero`.
+    pub const LNUM: u32 = 1 << 3;
+    pub const ONUM: u32 = 1 << 4;
+    pub const PNUM: u32 = 1 << 5;
+    pub const FRAC: u32 = 1 << 6;
+    pub const AFRC: u32 = 1 << 7;
+    pub const ORDN: u32 = 1 << 8;
+    pub const ZERO: u32 = 1 << 9;
+    pub const NUMERIC_BITS: u32 = 0x7F << 3;
+    /// `font-variant-east-asian`: the forms in the three bits from
+    /// [`TextRare::EAST_ASIAN_SHIFT`] (1 jis78, 2 jis83, 3 jis90, 4 jis04,
+    /// 5 simplified, 6 traditional), the width in the next two (1 full, 2
+    /// proportional), then ruby.
+    pub const EAST_ASIAN_SHIFT: u32 = 10;
+    pub const RUBY: u32 = 1 << 15;
+    pub const EAST_ASIAN_BITS: u32 = 0x3F << 10;
+    /// `font-variant-alternates: historical-forms` (`hist`).
+    pub const HIST: u32 = 1 << 16;
+    /// `font-variant-position`: sub (`subs`), super (`sups`).
+    pub const SUB: u32 = 1 << 17;
+    pub const SUPER: u32 = 1 << 18;
+    /// `font-synthesis-weight`, `-style` and `-small-caps: none`.
+    pub const NO_SYNTH_WEIGHT: u32 = 1 << 19;
+    pub const NO_SYNTH_STYLE: u32 = 1 << 20;
+    pub const NO_SYNTH_CAPS: u32 = 1 << 21;
+    /// `font-optical-sizing: none`.
+    pub const NO_OPTICAL_SIZE: u32 = 1 << 22;
+
+    /// The OpenType features the `font-variant-*` values of `variants` turn
+    /// on (tags), in a fixed order.
+    pub fn variant_features(&self) -> impl Iterator<Item = [u8; 4]> + '_ {
+        const FLAGS: [(u32, [u8; 4]); 15] = [
+            (TextRare::DLIG, *b"dlig"),
+            (TextRare::HLIG, *b"hlig"),
+            (TextRare::CALT, *b"calt"),
+            (TextRare::LNUM, *b"lnum"),
+            (TextRare::ONUM, *b"onum"),
+            (TextRare::PNUM, *b"pnum"),
+            (TextRare::FRAC, *b"frac"),
+            (TextRare::AFRC, *b"afrc"),
+            (TextRare::ORDN, *b"ordn"),
+            (TextRare::ZERO, *b"zero"),
+            (TextRare::RUBY, *b"ruby"),
+            (TextRare::HIST, *b"hist"),
+            (TextRare::SUB, *b"subs"),
+            (TextRare::SUPER, *b"sups"),
+            (0, [0; 4]),
+        ];
+        let v = self.variants;
+        let forms = match (v >> Self::EAST_ASIAN_SHIFT) & 7 {
+            1 => Some(*b"jp78"),
+            2 => Some(*b"jp83"),
+            3 => Some(*b"jp90"),
+            4 => Some(*b"jp04"),
+            5 => Some(*b"smpl"),
+            6 => Some(*b"trad"),
+            _ => None,
+        };
+        let width = match (v >> (Self::EAST_ASIAN_SHIFT + 3)) & 3 {
+            1 => Some(*b"fwid"),
+            2 => Some(*b"pwid"),
+            _ => None,
+        };
+        FLAGS.into_iter().filter(move |(bit, _)| *bit != 0 && v & bit != 0).map(|(_, tag)| tag).chain(forms).chain(width)
     }
 
     /// `hyphenate-character` as text; `None`: `auto`.
@@ -2001,6 +2107,7 @@ impl Interned for TextRare {
             r.stretch.to_bits() as u64 | (r.caret_color as u64) << 32,
             r.text4 as u64 | (r.hyphen[0] as u64) << 32,
             r.hyphen[1] as u64 | (r.hyphen[2] as u64) << 21 | (r.hyphen[3] as u64) << 42,
+            r.variants as u64,
         ])
     }
 }
@@ -2583,6 +2690,7 @@ impl StyleBase {
                 a::COLOR | a::FONT_SIZE | a::FONT_WEIGHT | a::FONT_STYLE | a::FONT_FAMILY | a::LINE_HEIGHT | a::LETTER_SPACING | a::TEXT_ALIGN | a::DIRECTION | a::WHITE_SPACE | a::FONT_SMOOTH | a::TEXT_RENDERING | a::VISIBILITY
                 | a::TEXT_DECORATION_LINE | a::TEXT_DECORATION_STYLE | a::TEXT_DECORATION_COLOR | a::TEXT_DECORATION_THICKNESS | a::TEXT_TRANSFORM | a::WORD_BREAK | a::OVERFLOW_WRAP | a::TEXT_INDENT | a::FONT_VARIANT_NUMERIC | a::FONT_VARIATION_SETTINGS | a::FONT_FEATURE_SETTINGS
                 | a::WORD_SPACING | a::LINE_CLAMP | a::HYPHENS | a::TEXT_WRAP | a::FONT_VARIANT_LIGATURES
+                | a::FONT_VARIANT_EAST_ASIAN | a::FONT_VARIANT_ALTERNATES | a::FONT_VARIANT_POSITION | a::FONT_SYNTHESIS_WEIGHT | a::FONT_SYNTHESIS_STYLE | a::FONT_SYNTHESIS_SMALL_CAPS | a::FONT_OPTICAL_SIZING
                 | a::WHITE_SPACE_COLLAPSE | a::TEXT_WRAP_MODE | a::TEXT_WRAP_STYLE | a::TEXT_ALIGN_LAST | a::HYPHENATE_CHARACTER | a::LINE_BREAK | a::TEXT_BOX_TRIM | a::TEXT_BOX_EDGE
                 | a::PLACEHOLDER_COLOR | a::SELECTION_COLOR | a::SELECTION_BACKGROUND_COLOR | a::CARET_COLOR | a::IMAGE_RENDERING | a::SCROLLBAR_COLOR
                 | a::WRITING_MODE | a::TEXT_ORIENTATION => {
@@ -3601,9 +3709,41 @@ fn apply<'v>(ctx: &Context, cs: &mut ComputedStyle, late: &mut Late<'v>, env: &L
             cs.text.nowrap = x == a::NOWRAP;
             set_wrap_style(cs, x == a::BALANCE, x == a::PRETTY);
         }
+        a::FONT_VARIANT_EAST_ASIAN | a::FONT_VARIANT_ALTERNATES | a::FONT_VARIANT_POSITION => {
+            let (mask, bits) = match name {
+                a::FONT_VARIANT_EAST_ASIAN => (TextRare::EAST_ASIAN_BITS, east_asian_bits(text())),
+                a::FONT_VARIANT_ALTERNATES => (TextRare::HIST, if text().split_ascii_whitespace().any(|w| w == "historical-forms") { TextRare::HIST } else { 0 }),
+                _ => (TextRare::SUB | TextRare::SUPER, match atom(v()) {
+                    a::SUB => TextRare::SUB,
+                    a::SUPER => TextRare::SUPER,
+                    _ => 0,
+                }),
+            };
+            set_variants(cs, mask, bits);
+        }
+        a::FONT_SYNTHESIS_WEIGHT | a::FONT_SYNTHESIS_STYLE | a::FONT_SYNTHESIS_SMALL_CAPS | a::FONT_OPTICAL_SIZING => {
+            let bit = match name {
+                a::FONT_SYNTHESIS_WEIGHT => TextRare::NO_SYNTH_WEIGHT,
+                a::FONT_SYNTHESIS_STYLE => TextRare::NO_SYNTH_STYLE,
+                a::FONT_SYNTHESIS_SMALL_CAPS => TextRare::NO_SYNTH_CAPS,
+                _ => TextRare::NO_OPTICAL_SIZE,
+            };
+            set_variants(cs, bit, if atom(v()) == a::NONE { bit } else { 0 });
+        }
         a::HYPHENS | a::FONT_VARIANT_LIGATURES => {
             if name == a::HYPHENS {
                 set_text4(cs, TextRare::HYPHENS_AUTO, if atom(v()) == a::AUTO { TextRare::HYPHENS_AUTO } else { 0 });
+            } else {
+                let mut bits = 0;
+                for w in text().split_ascii_whitespace() {
+                    bits |= match w {
+                        "discretionary-ligatures" => TextRare::DLIG,
+                        "historical-ligatures" => TextRare::HLIG,
+                        "contextual" => TextRare::CALT,
+                        _ => 0,
+                    };
+                }
+                set_variants(cs, TextRare::LIGATURE_BITS, bits);
             }
             let (bit, on) = match name {
                 a::HYPHENS => (TextRare::NO_HYPHENS, atom(v()) == a::NONE),
@@ -3616,6 +3756,20 @@ fn apply<'v>(ctx: &Context, cs: &mut ComputedStyle, late: &mut Late<'v>, env: &L
         a::FONT_VARIANT_NUMERIC => {
             let on = text().split_ascii_whitespace().any(|w| w == "tabular-nums");
             cs.text.set_bits(TextStyle::TABULAR, if on { TextStyle::TABULAR } else { 0 });
+            let mut bits = 0;
+            for w in text().split_ascii_whitespace() {
+                bits |= match w {
+                    "lining-nums" => TextRare::LNUM,
+                    "oldstyle-nums" => TextRare::ONUM,
+                    "proportional-nums" => TextRare::PNUM,
+                    "diagonal-fractions" => TextRare::FRAC,
+                    "stacked-fractions" => TextRare::AFRC,
+                    "ordinal" => TextRare::ORDN,
+                    "slashed-zero" => TextRare::ZERO,
+                    _ => 0,
+                };
+            }
+            set_variants(cs, TextRare::NUMERIC_BITS, bits);
         }
         a::FONT_SMOOTH => {
             cs.text.smooth = match atom(v()) {

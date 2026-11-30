@@ -430,15 +430,20 @@ Values that are not valid for the property are a warning: `CSS: width: 2em: expe
 | `word-break` | `normal`, `break-all`, `keep-all`, `break-word` | `normal` | yes |
 | `overflow-wrap` (old name: `word-wrap`) | `normal`, `break-word`, `anywhere` | `break-word` | yes |
 | `text-indent` | a length, or a percentage of the text's width | `0` | yes |
-| `font-variant-numeric` | `normal`, `tabular-nums` | `normal` | yes |
+| `font-variant-numeric` | `normal`, or words: `lining-nums`, `oldstyle-nums`, `proportional-nums`, `tabular-nums`, `diagonal-fractions`, `stacked-fractions`, `ordinal`, `slashed-zero` | `normal` | yes |
+| `font-variant-east-asian` | `normal`, or words: `jis78`, `jis83`, `jis90`, `jis04`, `simplified`, `traditional`, `full-width`, `proportional-width`, `ruby` | `normal` | yes |
+| `font-variant-alternates` | `normal`, `historical-forms` | `normal` | yes |
+| `font-variant-position` | `normal`, `sub`, `super` | `normal` | yes |
+| `font-synthesis` | `none`, or the kinds that may be made: `weight`, `style`, `small-caps` (`position` is read). The shorthand of `font-synthesis-weight`, `font-synthesis-style` and `font-synthesis-small-caps` (each `auto` or `none`) | `weight style small-caps` | yes |
+| `font-optical-sizing` | `auto`, `none` | `auto` | yes |
 | `font-variant-caps` | `normal`, `small-caps`, `all-small-caps`, `petite-caps`, `all-petite-caps`, `unicase`, `titling-caps` | `normal` | yes |
-| `font-variant` | the shorthand of `font-variant-ligatures`, `font-variant-caps` and `font-variant-numeric` | `normal` | yes |
+| `font-variant` | the shorthand of the six `font-variant-*` properties | `normal` | yes |
 | `font-kerning` | `auto`, `normal`, `none` | `auto` | yes |
 | `font-stretch` (also `font-width`) | `normal`, a keyword from `ultra-condensed` to `ultra-expanded`, a percentage | `normal` | yes |
 | `tab-size` | a number of spaces, or a length | `8` | yes |
-| `font-variant-ligatures` | `normal`, `none`, `no-common-ligatures` | `normal` | yes |
+| `font-variant-ligatures` | `normal`, `none`, or words: `common-ligatures`, `discretionary-ligatures`, `historical-ligatures`, `contextual` and their `no-` forms | `normal` | yes |
 | `font-variation-settings` | `normal`, or axes: `"wght" 650, "wdth" 80` | `normal` | yes |
-| `font-feature-settings` | `normal`, or features: `"liga" 0, "tnum"` | `normal` | yes |
+| `font-feature-settings` | `normal`, or features: `"liga" 0, "tnum", "salt" 2` | `normal` | yes |
 | `word-spacing` | a length | `0` | yes |
 | `line-clamp` (also `-webkit-line-clamp`) | `none`, or a whole number of lines | `none` | no |
 | `hyphens` | `manual`, `none`, `auto` (English words, with the Cargo feature `hyphenation`) | `manual` | yes |
@@ -1471,6 +1476,11 @@ button { text-box: trim-both cap alphabetic }
 .spaced { word-spacing: 4px }
 .plain { font-variant-ligatures: none }
 .figures { font-feature-settings: "tnum", "liga" 0 }
+.old { font-variant-numeric: oldstyle-nums slashed-zero }
+.fraction { font-variant-numeric: diagonal-fractions }
+.ordinal-sup { font-variant-position: super }
+.fancy { font-feature-settings: "ss03", "salt" 2 }
+.strict-faces { font-synthesis: none }
 .link { text-underline-offset: 3px; text-decoration-thickness: 8% }
 .formula { text-decoration: underline; text-underline-position: under }
 .strike-through-ink { text-decoration: underline; text-decoration-skip-ink: none }
@@ -1498,9 +1508,15 @@ pre { tab-size: 4 }
 
 **`word-spacing`** adds pixels after every space.
 
-**`font-feature-settings`** turns OpenType features on or off: `liga`, `clig`, `rlig` (ligatures), `tnum` (tabular digits), `kern` (kerning) and the capital forms `smcp`, `c2sc`, `pcap`, `c2pc`, `unic`, `titl` do something (a capital form here works like the `font-variant-caps` value it stands for, so a font without it gets small capitals made); other features are read and change nothing. They are read from the text node and apply to all its text. **`font-variant-ligatures: none`** turns the ligatures off.
+**`font-feature-settings`** turns OpenType features on or off: a tag alone or `on` is on, `0` or `off` is off, a higher number picks an alternate (`"salt" 2`, `"aalt" 3`). Every substitution feature of the font's GSUB works: `onum`, `lnum`, `frac`, `ordn`, `zero`, `sups`, `subs`, `ss01` to `ss20`, `swsh`, `salt`, `dlig`, `calt`, the Japanese forms and the others, with single, alternate, ligature, contextual and chained contextual lookups (a lookup that makes one character into several glyphs, and reverse chaining lookups, are not applied). `tnum`, `kern` and the capital forms (`smcp`, `c2sc`, `pcap`, `c2pc`, `unic`, `titl`) work like the `font-variant-*` values they stand for (so a font without small capitals gets them made). Of the positioning features (GPOS) only `kern` and the mark placement are read: `cpsp`, `palt` and the other GPOS features change nothing. Contextual alternates (`calt`) are used only when asked for, not by default as in browsers. The features are read from the text node and apply to all its text, and a run of text is shaped up to a space: a contextual lookup does not see the word before or after.
 
-**`font-variant-caps`** shows the letters in capital forms. The font's own OpenType forms are used when it has them: `small-caps` (`smcp`), `all-small-caps` (`c2sc` and `smcp`), `petite-caps` (`pcap`), `all-petite-caps` (`c2pc` and `pcap`), `unicase` (`unic`), `titling-caps` (`titl`). The built-in `sans` and `mono` have small capitals. When a font lacks them, small capitals are made as browsers make them: the capital letter at 0.7 of the font size. Petite capitals fall back to small capitals, `unicase` makes the capital letters small, and `titling-caps` shows the usual capitals. Digits and other characters do not change. **`font-variant`** is the shorthand: it sets `font-variant-ligatures`, `font-variant-caps` and `font-variant-numeric` from its words (`font-variant: small-caps tabular-nums`); the words of other `font-variant-*` properties are read and change nothing. `font: small-caps condensed 16px sans` sets `font-variant-caps` and `font-stretch` too.
+The **`font-variant-*`** properties name the common features: `font-variant-ligatures` (`none` and `no-common-ligatures` turn `liga` and `clig` off; `discretionary-ligatures` is `dlig`, `historical-ligatures` `hlig`, `contextual` `calt`), `font-variant-numeric` (`lining-nums` `lnum`, `oldstyle-nums` `onum`, `proportional-nums` `pnum`, `tabular-nums` `tnum`, `diagonal-fractions` `frac`, `stacked-fractions` `afrc`, `ordinal` `ordn`, `slashed-zero` `zero`), `font-variant-east-asian` (`jis78` to `jis04` are `jp78` to `jp04`, `simplified` `smpl`, `traditional` `trad`, `full-width` `fwid`, `proportional-width` `pwid`, `ruby`), `font-variant-alternates: historical-forms` (`hist`; the forms that need `@font-feature-values` are not read: write `font-feature-settings`) and `font-variant-position` (`sub` `subs`, `super` `sups`; a font without them shows the usual glyphs, as in Chrome). `font-feature-settings` comes after them, so it can turn one of their features off again.
+
+**`font-synthesis`** says which faces may be made when the family lacks them: `weight` (a bold drawn heavier), `style` (an italic slanted), `small-caps` (small capitals from the capitals). `none` makes none: a missing bold or italic shows the nearest real face, and missing small capitals the letters as they are. The longhands are `font-synthesis-weight`, `font-synthesis-style` and `font-synthesis-small-caps` (`auto` or `none`).
+
+**`font-optical-sizing`**: `auto` gives a variable font with an optical size axis (`opsz`) the font size as its optical size, in whole pixels; `none` leaves the axis at its default (`font-variation-settings` can still set it).
+
+**`font-variant-caps`** shows the letters in capital forms. The font's own OpenType forms are used when it has them: `small-caps` (`smcp`), `all-small-caps` (`c2sc` and `smcp`), `petite-caps` (`pcap`), `all-petite-caps` (`c2pc` and `pcap`), `unicase` (`unic`), `titling-caps` (`titl`). The built-in `sans` and `mono` have small capitals. When a font lacks them, small capitals are made as browsers make them: the capital letter at 0.7 of the font size. Petite capitals fall back to small capitals, `unicase` makes the capital letters small, and `titling-caps` shows the usual capitals. Digits and other characters do not change. **`font-variant`** is the shorthand: it sets the six `font-variant-*` properties from its words (`font-variant: small-caps tabular-nums super`); `font-variant-emoji` words are read and change nothing. `font: small-caps condensed 16px sans` sets `font-variant-caps` and `font-stretch` too.
 
 **`font-kerning: none`** turns pair kerning off (the font's GPOS `kern` feature or its `kern` table); `auto` and `normal` keep it on.
 
@@ -1647,7 +1663,7 @@ A variable font (one file with axes, like `Inter[wght].ttf`) is one face for eve
 
 - `font-weight` takes any number from 1 to 1000 (`font-weight: 450`) and sets the `wght` axis.
 - `font-style: italic` sets the `ital` axis, else `slnt` (to -14 degrees).
-- The font size sets the `opsz` axis (as `font-optical-sizing: auto` does), in whole pixels.
+- The font size sets the `opsz` axis, in whole pixels (`font-optical-sizing: auto`, the default; `none` leaves the axis at its default).
 - `font-variation-settings: "wght" 650, "wdth" 80, "GRAD" 50` sets any axis; it comes after the three above. Axes the font lacks are left out; values are clamped to each axis.
 
 TrueType outlines (`glyf`) vary, with the advances (`HVAR`, or the phantom points of `gvar`). Variable CFF fonts (CFF2) draw their default instance. Kerning and line heights stay those of the default instance.
@@ -2461,7 +2477,9 @@ Each row says what you write, what happens, and what to use.
 |---|---|---|
 | `shape-outside` | unknown property | it shapes the text around a float: renderfi has no floats |
 | `font-family: Arial` | **silently** the built-in `sans` unless system fonts are on and Arial is installed, or an `@font-face` names it | `ui.enable_system_fonts()` or `@font-face`, and end the list with `sans` or `mono` |
-| `font-feature-settings` other than `liga`, `clig`, `rlig`, `tnum`, `kern`, `smcp`, `c2sc`, `pcap`, `c2pc`, `unic`, `titl` | read, no effect | not supported |
+| `font-feature-settings` of GPOS features other than `kern` (`cpsp`, `palt`, `halt`) | read, no effect | not supported |
+| `font-variant-alternates: swash(name)`, `@font-feature-values` | `swash()` and the other forms are read, no effect; the at-rule is skipped | `font-feature-settings: "swsh" 2` |
+| `font-palette`, `@font-palette-values` | unknown property; the at-rule is skipped | the font's first palette is used |
 | `hyphens: auto` on text that is not English | not hyphenated (only English patterns); text without `lang` is taken as English | put `&shy;` in long words |
 | `white-space-collapse: collapse` on text set from code or a `text` attribute | spaces and line breaks are kept | collapse them in the text you set |
 | `text-box` on a box | does nothing | set it on the text node |

@@ -1758,8 +1758,21 @@ pub(crate) fn font_for(fonts: &FontCollection, set: &FontSet, t: &TextStyle) -> 
         (FontFamily::SANS, 400, false, 0) => set.sans,
         (FontFamily::SANS, 700, false, 0) => set.sans_bold,
         (FontFamily::MONO, 400, false, 0) => set.mono,
-        _ => axes(fonts, stretched(fonts, styled_font(fonts, set, t), t), t),
+        _ => axes(fonts, stretched(fonts, made_up(styled_font(fonts, set, t), t), t), t),
     }
+}
+
+/// `id` without the bold or the slant drawn for a face the family lacks
+/// when `font-synthesis` says not to make them.
+fn made_up(id: FontId, t: &TextStyle) -> FontId {
+    use rf_core::style::TextRare;
+    if t.rare == 0 {
+        return id;
+    }
+    let v = t.rare().variants;
+    let weight = if v & TextRare::NO_SYNTH_WEIGHT != 0 { FontId::BOLD | FontId::WEIGHT } else { 0 };
+    let style = if v & TextRare::NO_SYNTH_STYLE != 0 { FontId::OBLIQUE } else { 0 };
+    FontId(id.0 & !(weight | style))
 }
 
 /// `id` at the width of `font-stretch`: another face of its family, or
@@ -1781,7 +1794,8 @@ fn axes(fonts: &FontCollection, id: FontId, t: &TextStyle) -> FontId {
         return id;
     }
     let mut settings = Vec::new();
-    if font.has_axis(*b"opsz") {
+    // (font-optical-sizing: none leaves the axis alone)
+    if font.has_axis(*b"opsz") && (t.rare == 0 || t.rare().variants & rf_core::style::TextRare::NO_OPTICAL_SIZE == 0) {
         // (whole pixels: one instance per size)
         settings.push((*b"opsz", t.font_size.round()));
     }
@@ -1973,20 +1987,24 @@ fn final_widths(ctx: &Context, node: NodeId, types: TextTypes, text: &TextStyle,
 fn spans_of<'a>(fonts: &FontCollection, set: &FontSet, pieces: &'a [Piece]) -> Vec<Span<'a>> {
     pieces
         .iter()
-        .map(|p| Span {
-            text: &p.text,
-            style: rf_text::TextStyle {
-                font: font_for(fonts, set, &p.style),
-                size: p.style.font_size,
-                line_height: p.style.line_height,
-                letter_spacing: p.style.letter_spacing,
-                color: p.style.color,
-                rise: p.style.rise,
-                tabular: p.style.bits & TextStyle::TABULAR != 0,
-                word_spacing: if p.style.rare != 0 { p.style.rare().word_spacing } else { 0.0 },
-                caps: caps_of(p.style.caps()),
-                kerning: p.style.bits & TextStyle::NO_KERNING == 0,
-            },
+        .map(|p| {
+            let rare = if p.style.rare != 0 { p.style.rare() } else { rf_core::style::TextRare::default() };
+            Span {
+                text: &p.text,
+                style: rf_text::TextStyle {
+                    font: font_for(fonts, set, &p.style),
+                    size: p.style.font_size,
+                    line_height: p.style.line_height,
+                    letter_spacing: p.style.letter_spacing,
+                    color: p.style.color,
+                    rise: p.style.rise,
+                    tabular: p.style.bits & TextStyle::TABULAR != 0,
+                    word_spacing: rare.word_spacing,
+                    caps: caps_of(p.style.caps()),
+                    kerning: p.style.bits & TextStyle::NO_KERNING == 0,
+                    no_caps_synthesis: rare.variants & rf_core::style::TextRare::NO_SYNTH_CAPS != 0,
+                },
+            }
         })
         .collect()
 }
@@ -2083,8 +2101,9 @@ fn text4_options(options: &mut LayoutOptions, rare: &rf_core::style::TextRare) {
 }
 
 /// The font features of a paragraph with rare text values
-/// (`font-feature-settings`, `font-variant-ligatures`); `tnum` is put on
-/// the spans.
+/// (`font-feature-settings`, the `font-variant-*` properties); `tnum`,
+/// `kern` and the capital forms are put on the spans, the others go to
+/// the shaper as they are (`Features::extra`).
 #[cold]
 fn rare_features(spans: &mut [Span], rare: &rf_core::style::TextRare) -> rf_text::Features {
     use rf_core::style::TextRare;
@@ -2092,8 +2111,10 @@ fn rare_features(spans: &mut [Span], rare: &rf_core::style::TextRare) -> rf_text
     if rare.flags & TextRare::NO_LIGATURES != 0 {
         (features.liga, features.clig) = (false, false);
     }
-    // the features the shaper has: ligatures, tabular digits, capital
-    // forms and kerning
+    // the font-variant-* properties first, font-feature-settings after them
+    for tag in rare.variant_features() {
+        features.extra.set(tag, 1);
+    }
     for (tag, v) in rf_core::style::tag_settings(rare.features) {
         let on = v != 0.0;
         let caps = |spans: &mut [Span], caps: rf_text::Caps| spans.iter_mut().for_each(|s| s.style.caps = if on { caps } else { rf_text::Caps::Normal });
@@ -2109,7 +2130,8 @@ fn rare_features(spans: &mut [Span], rare: &rf_core::style::TextRare) -> rf_text
             b"c2pc" => caps(spans, rf_text::Caps::AllPetiteCaps),
             b"unic" => caps(spans, rf_text::Caps::Unicase),
             b"titl" => caps(spans, rf_text::Caps::TitlingCaps),
-            _ => {}
+            // (a number picks an alternate)
+            _ => features.extra.set(tag, v.clamp(0.0, u16::MAX as f32) as u16),
         }
     }
     features

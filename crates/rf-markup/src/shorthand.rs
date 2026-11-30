@@ -644,7 +644,8 @@ fn longhands(name: &str) -> Option<Vec<String>> {
         "outline" => list(&["outline-width", "outline-style", "outline-color"]),
         "background" => list(&["background-color", "background-image", "background-size", "background-position", "background-repeat", "background-gradient-to", "background-origin", "background-clip", "background-attachment"]),
         "font" => list(&["font-style", "font-weight", "font-size", "line-height", "font-family", "font-variant-caps", "font-stretch"]),
-        "font-variant" => list(&["font-variant-ligatures", "font-variant-caps", "font-variant-numeric"]),
+        "font-variant" => list(&["font-variant-ligatures", "font-variant-caps", "font-variant-numeric", "font-variant-east-asian", "font-variant-alternates", "font-variant-position"]),
+        "font-synthesis" => list(&["font-synthesis-weight", "font-synthesis-style", "font-synthesis-small-caps"]),
         "list-style" => list(&["list-style-type", "list-style-position", "list-style-image"]),
         "border-image" => list(&["border-image-source", "border-image-slice", "border-image-width", "border-image-outset", "border-image-repeat"]),
         "mask-border" => list(&["mask-border-source", "mask-border-slice", "mask-border-width", "mask-border-outset", "mask-border-repeat", "mask-border-mode"]),
@@ -1092,10 +1093,10 @@ fn split(name: &str, value: &str, names: &[String], out: &mut dyn FnMut(&str, St
             set(2, "none");
         }
         // [style] [variant] [weight] [stretch] size[/line-height] family
-        // the parts of the longhands renderfi has; the other words
-        // (east asian forms, positions, alternates, emoji) are read and left out
+        // the words of each longhand, in any order (the emoji words are
+        // read and left out)
         "font-variant" => {
-            let (mut lig, mut caps, mut numeric) = (Vec::new(), "normal", Vec::new());
+            let (mut lig, mut caps, mut numeric, mut east, mut alt, mut pos) = (Vec::new(), "normal", Vec::new(), Vec::new(), "normal", "normal");
             let one = t.len() == 1;
             for w in &t {
                 match *w {
@@ -1104,7 +1105,10 @@ fn split(name: &str, value: &str, names: &[String], out: &mut dyn FnMut(&str, St
                     "common-ligatures" | "no-common-ligatures" | "discretionary-ligatures" | "no-discretionary-ligatures" | "historical-ligatures" | "no-historical-ligatures" | "contextual" | "no-contextual" => lig.push(w),
                     "small-caps" | "all-small-caps" | "petite-caps" | "all-petite-caps" | "unicase" | "titling-caps" => caps = w,
                     "lining-nums" | "oldstyle-nums" | "proportional-nums" | "tabular-nums" | "diagonal-fractions" | "stacked-fractions" | "ordinal" | "slashed-zero" => numeric.push(*w),
-                    "sub" | "super" | "full-width" | "proportional-width" | "ruby" | "jis78" | "jis83" | "jis90" | "jis04" | "simplified" | "traditional" | "historical-forms" | "text" | "emoji" | "unicode" => {}
+                    "full-width" | "proportional-width" | "ruby" | "jis78" | "jis83" | "jis90" | "jis04" | "simplified" | "traditional" => east.push(*w),
+                    "historical-forms" => alt = w,
+                    "sub" | "super" => pos = w,
+                    "text" | "emoji" | "unicode" => {}
                     _ => return None,
                 }
             }
@@ -1112,6 +1116,28 @@ fn split(name: &str, value: &str, names: &[String], out: &mut dyn FnMut(&str, St
             set(0, &words(&lig));
             set(1, caps);
             set(2, &words(&numeric));
+            set(3, &words(&east));
+            set(4, alt);
+            set(5, pos);
+        }
+        // none, or the kinds that may be made: the others are not
+        "font-synthesis" => {
+            let mut on = [false; 3];
+            if t.as_slice() != ["none"] {
+                for w in &t {
+                    match *w {
+                        "weight" => on[0] = true,
+                        "style" => on[1] = true,
+                        "small-caps" => on[2] = true,
+                        // (made superscripts and subscripts: renderfi makes none)
+                        "position" => {}
+                        _ => return None,
+                    }
+                }
+            }
+            for (i, o) in on.iter().enumerate() {
+                set(i, if *o { "auto" } else { "none" });
+            }
         }
         "font" => {
             let (mut style, mut bold, mut caps, mut stretch) = ("normal", "normal".to_string(), "normal", "normal");
@@ -1490,9 +1516,17 @@ mod tests {
             ex("font", "small-caps condensed italic 16px sans"),
             "font-style: italic; font-weight: normal; font-size: 16px; line-height: 1.25; font-family: sans; font-variant-caps: small-caps; font-stretch: condensed"
         );
-        assert_eq!(ex("font-variant", "small-caps"), "font-variant-ligatures: normal; font-variant-caps: small-caps; font-variant-numeric: normal");
-        assert_eq!(ex("font-variant", "none"), "font-variant-ligatures: none; font-variant-caps: normal; font-variant-numeric: normal");
-        assert_eq!(ex("font-variant", "no-common-ligatures all-small-caps tabular-nums slashed-zero"), "font-variant-ligatures: no-common-ligatures; font-variant-caps: all-small-caps; font-variant-numeric: tabular-nums slashed-zero");
+        let rest = "font-variant-east-asian: normal; font-variant-alternates: normal; font-variant-position: normal";
+        assert_eq!(ex("font-variant", "small-caps"), format!("font-variant-ligatures: normal; font-variant-caps: small-caps; font-variant-numeric: normal; {rest}"));
+        assert_eq!(ex("font-variant", "none"), format!("font-variant-ligatures: none; font-variant-caps: normal; font-variant-numeric: normal; {rest}"));
+        assert_eq!(ex("font-variant", "no-common-ligatures all-small-caps tabular-nums slashed-zero"), format!("font-variant-ligatures: no-common-ligatures; font-variant-caps: all-small-caps; font-variant-numeric: tabular-nums slashed-zero; {rest}"));
+        assert_eq!(
+            ex("font-variant", "jis83 full-width super historical-forms"),
+            "font-variant-ligatures: normal; font-variant-caps: normal; font-variant-numeric: normal; font-variant-east-asian: jis83 full-width; font-variant-alternates: historical-forms; font-variant-position: super"
+        );
+        assert_eq!(ex("font-synthesis", "none"), "font-synthesis-weight: none; font-synthesis-style: none; font-synthesis-small-caps: none");
+        assert_eq!(ex("font-synthesis", "style small-caps"), "font-synthesis-weight: none; font-synthesis-style: auto; font-synthesis-small-caps: auto");
+        assert_eq!(ex("font-synthesis", "bold"), "invalid");
         assert_eq!(ex("font-variant", "small-caps none"), "invalid");
         assert_eq!(ex("font-variant", "wide"), "invalid");
         assert_eq!(ex("font-width", "75%"), "font-stretch: 75%");
