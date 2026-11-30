@@ -35,12 +35,12 @@ The elements inside an inline `<svg>` are part of its picture, not nodes: the sv
 
 ```text
   svg #face .mood [10 10 40x40] src="inline-svg:100000002" ...
-    ~ g .mood-body [19.5 22.5 12x12]
-      ~ circle .mood-white [19.5 22.5 12x12]
+    ~ g .mood-body [21 24 9x9]
+      ~ circle .mood-white [21 24 9x9]
       ~ circle #p .mood-pupil [24 27 3x3]
 ```
 
-The box is the one Chromium gives the element in `getBoundingClientRect`: its geometry with half of its stroke, after the `viewBox` and every `transform`, placed where the picture is drawn in the node's content box. A group's box goes around its children. Elements that are not drawn (in `defs`, with `display: none`, a gradient) have no line. The box of a `text` is a rough guess. The lines are made only when the tree is dumped: the picture is built again for them, and frames pay nothing. An `<svg src="...">` shows a file, as an `<img>` does on the web: it has no lines.
+The box is the one Chromium gives the element in `getBoundingClientRect`: its geometry (its fill, without the stroke), after the `viewBox` and every `transform`, placed where the picture is drawn in the node's content box. On a node under a CSS transform (its own or one above it) it is the upright box around the element as drawn, as for the nodes. A group's box goes around its children. Elements that are not drawn (in `defs`, with `display: none`, a gradient) have no line. The box of a `text` is a rough guess. The lines are made only when the tree is dumped: the picture is built again for them, and frames pay nothing. An `<svg src="...">` shows a file, as an `<img>` does on the web: it has no lines.
 
 Not supported: SMIL animation, `foreignObject`, `textPath`, files or URLs in `image`. The outer `svg` does not cut what reaches outside it: the node does, with its own `overflow`. Style and animate an icon with CSS on the `svg` node or its parents: `color` (for `currentColor`), `fill`, `stroke`, `stroke-width` and the other SVG paint properties ([SVG paint](css.md#svg-paint)), `opacity`, `transform`.
 

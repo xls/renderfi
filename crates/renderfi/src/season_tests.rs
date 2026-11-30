@@ -859,3 +859,80 @@ fn an_inline_flex_box_with_a_width_in_percent_updates_like_a_full_build() {
     ];
     steps_like_full_builds(PCT_INLINE, 412.0, 900.0, &steps);
 }
+
+/// imgs with width="240" height="240", CSS width 40% and height auto, in
+/// a 364 px box, before their picture: one lazy with no src, one whose
+/// src is not there, one whose picture comes later (200 x 100); a video
+/// and a canvas with width and height and the same CSS.
+const ATTR_RATIO: &str = r#"<link rel="preset" href="html"><body style="margin: 0">
+  <div id="box" style="width: 364px">
+    <img id="a" alt="" width="240" height="240" loading="lazy" style="display: block; width: 40%; height: auto">
+    <img id="b" alt="" width="240" height="240" src="nothing-here.webp" style="display: block; width: 40%; height: auto">
+    <img id="c" alt="" width="240" height="240" src="later.png" style="display: block; width: 40%; height: auto">
+    <video id="v" width="640" height="360" style="display: block; width: 50%; height: auto"></video>
+    <canvas id="k" width="200" height="100" style="display: block; width: 50%; height: auto"></canvas>
+    <img id="plain" alt="" width="240" height="120">
+  </div>
+</body>"#;
+
+/// The width and height attributes are the aspect ratio of an img before
+/// its picture loads (HTML: aspect-ratio: auto 240 / 240), so it is square
+/// at once. Chromium: .a and .b 145.59 x 145.59 (they were 145.6 x 0); a
+/// picture that loads has its own ratio (200 x 100: 145.6 x 72.8); a video
+/// of 640 x 360 at 50% is 182 x 102.375, a canvas of 200 x 100 182 x 91.
+#[test]
+fn an_img_with_width_and_height_has_their_ratio_before_its_picture() {
+    let mut ui = load(ATTR_RATIO, 412.0, 900.0);
+    for id in ["a", "b", "c"] {
+        let r = rect(&ui, id);
+        assert!((r.2 - 145.6).abs() < 0.01 && (r.3 - 145.6).abs() < 0.01, "{id}: {r:?}");
+    }
+    assert!((rect(&ui, "b").1 - 145.6).abs() < 0.01, "{:?}", rect(&ui, "b"));
+    assert_eq!(rect(&ui, "v").2, 182.0);
+    assert!((rect(&ui, "v").3 - 102.375).abs() < 0.01, "{:?}", rect(&ui, "v"));
+    assert!((rect(&ui, "k").3 - 91.0).abs() < 0.01, "{:?}", rect(&ui, "k"));
+    assert_eq!(rect(&ui, "plain").2, 240.0);
+    assert_eq!(rect(&ui, "plain").3, 120.0);
+    // the picture comes: its own ratio wins
+    ui.set_image("later.png", 200, 100, vec![0xff00_ff00; 200 * 100]);
+    ui.update(412.0, 900.0);
+    let c = rect(&ui, "c");
+    assert!((c.2 - 145.6).abs() < 0.01 && (c.3 - 72.8).abs() < 0.01, "{c:?}");
+}
+
+/// The picture comes later, the widths change: an
+/// update equals a full build.
+#[test]
+fn an_img_with_width_and_height_updates_like_a_full_build() {
+    let steps: Vec<Step> = vec![
+        Box::new(|ui| ui.set_image("later.png", 200, 100, vec![0xff00_ff00; 200 * 100])),
+        Box::new(|ui| ui.set_style(ui.find("box").unwrap(), "width: 200px").unwrap()),
+        Box::new(|ui| ui.set_style(ui.find("b").unwrap(), "display: block; width: 100px").unwrap()),
+        Box::new(|ui| ui.set_style(ui.find("box").unwrap(), "").unwrap()),
+    ];
+    steps_like_full_builds(ATTR_RATIO, 412.0, 900.0, &steps);
+}
+
+/// 200 px svgs with viewBox 0 0 100 100: a circle r 46 with a stroke of
+/// 5, one svg as it is and one rotated -90deg; a group with a stroked
+/// rect in the corner of a rotated svg.
+const SHAPE_BOX: &str = r#"<link rel="preset" href="html"><body style="margin: 0">
+  <div style="position: relative; width: 200px; height: 200px"><svg viewBox="0 0 100 100" style="position: absolute; inset: 0; width: 100%; height: 100%"><circle class="c1" cx="50" cy="50" r="46" fill="none" stroke="red" stroke-width="5"/></svg></div>
+  <div style="position: relative; width: 200px; height: 200px"><svg viewBox="0 0 100 100" style="position: absolute; inset: 0; width: 100%; height: 100%; transform: rotate(-90deg)"><circle class="c2" cx="50" cy="50" r="46" fill="none" stroke="red" stroke-width="5"/></svg></div>
+  <div style="width: 200px; height: 200px"><svg viewBox="0 0 100 100" style="display: block; width: 200px; height: 200px; transform: rotate(-90deg)"><g class="g"><rect class="r" x="0" y="0" width="20" height="10" stroke="red" stroke-width="4"/></g></svg></div>
+</body>"#;
+
+/// The box of a shape in the dump is its fill geometry, as
+/// getBoundingClientRect gives (no stroke), through the viewBox and the
+/// svg's CSS transform. Chromium: .c1 [8 8 184x184] (it was [3 3 194x194],
+/// with the stroke), .c2 [8 208 184x184] (rotated: the same circle). A
+/// rect at 0 0 20 x 10 of the view box, rotated -90deg around the middle
+/// of the svg at 400: [0 560 20x40]; its group the same.
+#[test]
+fn the_dump_gives_an_svg_shape_its_fill_box_through_the_transforms() {
+    let ui = load(SHAPE_BOX, 412.0, 900.0);
+    let dump = ui.dump_tree();
+    for line in ["~ circle .c1 [8 8 184x184]", "~ circle .c2 [8 208 184x184]", "~ g .g [0 560 20x40]", "~ rect .r [0 560 20x40]"] {
+        assert!(dump.contains(line), "{line} in\n{dump}");
+    }
+}
