@@ -37,7 +37,8 @@
 .k-chain .spin { position: absolute; left: -140; top: -200; width: 600; height: 600;
   background-image: conic-gradient(#22d3ee00, #22d3ee00 50%, #22d3ee 68%, #a78bfa 80%, #f472b6 90%, #f472b600);
   animation: k-chain-turn 2.4s linear infinite, k-chain-appear 0.6s ease-out 1.0s backwards }
-.k-chain .panel { position: absolute; left: 2; top: 2; width: 316; height: 196; border-radius: 16; overflow: hidden }
+.k-chain .panel { position: absolute; left: 2; top: 2; width: 316; height: 196; border-radius: 16; overflow: hidden;
+  clip-path: inset(0 round 16px) } /* (the wash and the sheen are layers of their own: the clip-path rounds them too) */
 .k-chain .front .panel { align-items: center; justify-content: center; flex-direction: column; gap: 10;
   background-image: linear-gradient(135deg, #1e293b, #0b1220) }
 .k-chain .lock { width: 40; height: 40; color: #c7d2fe;
@@ -48,7 +49,7 @@
 .k-chain .dots > box { width: 8; height: 8; border-radius: 4; background-color: #475569 }
 .k-chain .back { transform: rotateY(180deg) }
 .k-chain .back .panel { padding: 20; flex-direction: column; justify-content: space-between; background-color: #0b1020 }
-.k-chain .wash { position: absolute; left: 0; top: 0; width: 100%; height: 100%; clip-path: circle(120% at 50% 50%);
+.k-chain .wash { position: absolute; left: 0; top: 0; width: 100%; height: 100%; border-radius: 16; clip-path: circle(120% at 50% 50%);
   background-image: radial-gradient(circle at 15% 15%, #22d3ee, #22d3ee00 55%), radial-gradient(circle at 90% 25%, #a855f7, #a855f700 55%),
     radial-gradient(circle at 55% 115%, #f472b6, #f472b600 60%), linear-gradient(135deg, #312e81, #1e1b4b);
   animation: k-chain-open 0.9s cubic-bezier(0.6, 0, 0.2, 1) 2.25s both }
