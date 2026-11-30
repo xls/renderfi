@@ -492,7 +492,7 @@ The skills in [.claude/skills](.claude/skills) give the procedures:
 
   | part | done | partial | missing |
   |---|---|---|---|
-  | CSS | 115 | 25 | 12 |
+  | CSS | 117 | 23 | 16 |
   | DOM and platform APIs | 35 | 21 | 4 |
   | library patterns (React and the like) | 25 | 7 | 1 |
   Missing are, for example: `::highlight()`, touch events with many

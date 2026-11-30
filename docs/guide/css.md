@@ -2677,6 +2677,19 @@ A stylesheet that uses none of their longhands pays nothing for the split.
 renderfi follows modern CSS. Legacy layout (tables, floats) is left out on purpose: Grid and Flex do that work.
 Each row says what you write, what happens, and what to use.
 
+**Left out on purpose for now.** These are rare in web apps and hard to do well. They are not planned for now; each has a way around it:
+
+| feature | what happens | use instead |
+|---|---|---|
+| `grid-template-rows: masonry` | a warning; the track list is not used | flex columns, `columns` with `break-inside: avoid` on the cards |
+| Indic shaping (Devanagari, Bengali, Tamil ...) | the letters are drawn one after the other, without reordering or conjuncts | a text provider of a plugin that shapes the family ([plugins](plugins.md#text-shaping-and-glyph-outlines)) |
+| upright Chinese, Japanese and Korean in vertical text; a vertical caret in text fields | the glyphs turn with the line; fields edit horizontally | horizontal text for input |
+| `filter: url(#f)` (an SVG filter on a node) | not drawn | the filter functions: `blur()`, `drop-shadow()`, `saturate()` ... |
+| `text-emphasis` | unknown property | `text-decoration`, or a `::before` mark |
+| `initial-letter` | unknown property | `::first-letter` with a larger `font-size` and `line-height` |
+| `hanging-punctuation` | unknown property | a negative `text-indent` |
+| a positioned node above later content further up the tree | later in-flow nodes outside its parent draw over it | `z-index` on the node or an ancestor, or the top layer |
+
 **Layout**
 
 | you write | what happens | use instead |
