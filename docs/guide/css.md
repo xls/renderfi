@@ -1156,7 +1156,15 @@ A child with `column-span: all` takes the whole width; the columns end above it 
 
 **Text flows from column to column.** A column break comes between two children of the box, or between two lines of a `text` node that is a child of the box: one long paragraph fills the first column and goes on at the top of the next. A break keeps at least two lines on each side (the web's default `orphans: 2` and `widows: 2`), so a paragraph of three lines stays whole; a paragraph at the top of a column that is still too tall breaks anyway.
 `break-inside: avoid` on a child keeps it whole: it moves to the next column when it does not fit.
-Other boxes (a `box` with children, an image, a widget) always stay whole: only `text` nodes break. A text node with a set `height` stays whole too.
+
+**Boxes flow too.** A child that is a block box with children (a card: `display: block`, no set height, `overflow: visible`) breaks between its own children: the children that do not fit go on at the top of the next column. One level breaks: the children of the card stay whole (a paragraph inside a card does not break between its lines). The card's box is its first piece, so its background and border are drawn around the first piece only (on the web each piece gets them). Give the cards `break-inside: avoid` to keep each one whole in one column, the common way to show cards in columns:
+
+```css
+.cards { display: block; columns: 3; column-gap: 16px }
+.cards > .card { display: block; break-inside: avoid; margin: 0 0 16px }
+```
+
+Other boxes (a flex or grid box, an image, a widget, a box with a set height) always stay whole. A text node with a set `height` stays whole too.
 
 A broken text node has one box, its first piece: `ui.layout(node).rect` is the part in the first column. Its other pieces are in its text layout (`text.pieces`: the lines from that line on, moved to their column). Painting, hit tests, carets, selection and text decorations follow the pieces. Its background and border are drawn around the first piece only; a piece after the first has no top padding, the last one keeps the bottom padding.
 
@@ -2475,7 +2483,7 @@ Each row says what you write, what happens, and what to use.
 | `float`, `clear` | unknown property | flex or grid or an inline box in a `text` node for a picture in text |
 | `display: table`, `table-row`, `table-cell`, `border-collapse`, `border-spacing` | error / unknown property | `display: grid` or the [HTML preset](porting-from-the-web.md) puts `<table>` on a grid or the data-grid widget for big tables |
 | `span name`, `grid-template-rows: masonry` | `span 1` / warning (the track list is not used) | `span` with a number, or flex columns |
-| a box with children that flows across columns | only `text` nodes break across columns; the box stays whole | one node per paragraph (see [columns](#columns)) |
+| a box with children that flows across columns | it breaks between its children, one level deep; its background and border are drawn around its first piece only | `break-inside: avoid` on the box (see [columns](#columns)) |
 | `text-orientation: upright`, `mixed` with Chinese, Japanese or Korean | the glyphs are turned with the line, not upright | not supported (see [writing modes](#writing-modes)) |
 | a scroll container in `writing-mode: vertical-rl` | scrolls toward the right only | `vertical-lr`, or a horizontal scroll container around the vertical box |
 | `position: fixed` under a `filter` | placed against the window (a `transform`, `contain: layout` and `contain: paint` do hold it) | see [position and stacking](#position-and-stacking) |
