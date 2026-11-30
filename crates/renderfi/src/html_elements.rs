@@ -29,6 +29,44 @@ const IMAGE_TYPES: &[&str] = &["image/png", "image/jpeg", "image/jpg", "image/gi
 /// The rf-widgets action that starts a tooltip (`widget:tip`).
 const TIP: &str = "widget:tip";
 
+/// The presentation attributes of an `<svg>` that are CSS of its box and
+/// may hold `var()` (see `Ui::svg_hint`). `fill`, `stroke` and the other
+/// paint attributes are the picture's: it reads `var()` itself.
+pub(crate) const SVG_HINTS: [&str; 5] = ["color", "opacity", "visibility", "overflow", "display"];
+
+/// HTML's boolean attributes: their presence is true, whatever the value
+/// (`disabled=""`, `disabled="disabled"`).
+pub(crate) fn is_boolean_attr(name: &str) -> bool {
+    matches!(
+        name,
+        "allowfullscreen"
+            | "async"
+            | "autofocus"
+            | "autoplay"
+            | "checked"
+            | "controls"
+            | "default"
+            | "defer"
+            | "disabled"
+            | "formnovalidate"
+            | "hidden"
+            | "inert"
+            | "ismap"
+            | "itemscope"
+            | "loop"
+            | "multiple"
+            | "muted"
+            | "nomodule"
+            | "novalidate"
+            | "open"
+            | "playsinline"
+            | "readonly"
+            | "required"
+            | "reversed"
+            | "selected"
+    )
+}
+
 /// Input types that are a text field, with a pattern the whole text must
 /// match when the type asks for one (for form validation, rf-app-kit).
 fn text_type(t: &str) -> Option<&'static str> {
@@ -420,6 +458,29 @@ impl Ui {
         }
         // (a number is px; `100%` and the units go as they are)
         let _ = self.ctx.set(node, if name == "width" { "svg-width" } else { "svg-height" }, value.trim());
+    }
+
+    /// A presentation attribute of an `<svg>` with `var()` (`color="rgb(var(--ink))"`,
+    /// one of [`SVG_HINTS`]): a hint that the page's CSS wins over, as on
+    /// the web. The value goes to the custom property `--svg-hint-<name>`
+    /// of the node, and a sheet of the engine, first in the cascade and
+    /// with no specificity, reads it: `:where(svg[svg-hint-color]) {
+    /// color: var(--svg-hint-color) }`. So `var()` is worked out for the
+    /// node, like any other.
+    pub(crate) fn svg_hint(&mut self, node: NodeId, name: &str, value: &str) {
+        const SHEET: &str = "svg-hints";
+        if !self.sheets.iter().any(|(n, _)| n == SHEET) {
+            let mut css = String::new();
+            for p in SVG_HINTS {
+                self.ctx.allow_free_attribute(&format!("svg-hint-{p}"));
+                css.push_str(&format!(":where(svg[svg-hint-{p}]) {{ {p}: var(--svg-hint-{p}) }} "));
+            }
+            if let Ok(sheet) = rf_markup::parse_stylesheet(&css) {
+                self.put_first_stylesheet(SHEET, std::sync::Arc::new(sheet));
+            }
+        }
+        let _ = self.ctx.set(node, format!("svg-hint-{name}").as_str(), "1");
+        let _ = self.set_css_var(node, &format!("--svg-hint-{name}"), Some(value.trim()));
     }
 
     /// An attribute of an inline `<svg>` that the node does not take

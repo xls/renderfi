@@ -242,9 +242,10 @@ Every CSS property is also an attribute, and the other way round. These are the 
 <box flex-direction="column" gap="8" class="card" id="main"/>
 ```
 
-- Values are text and are converted like CSS (`"8"`, `"8px"`, `"#fff"`, `"4 8"`). A value that does not fit is an error with the property name.
-- `style="..."` is CSS declarations. It is the strongest source (like an inline style). It cannot use `var()`: put that in a stylesheet.
-- An unknown name inside `style` is reported as `unknown attribute 'style'`. Look at the names inside it.
+- Values are text and are converted like CSS (`"8"`, `"8px"`, `"#fff"`, `"4 8"`). A value that does not fit is an error with the property name. With the HTML preset it is a warning that names the element, the attribute and the value, and only that attribute is left out: a page always loads.
+- `style="..."` is CSS declarations. It is the strongest source (like an inline style). It takes everything a declaration block of a sheet takes: `var()`, custom properties (`--gap: 8px`), shorthands, `calc()`, `min()`, `max()`, `clamp()`, `env()`, `!important`, `inherit` (see [Custom properties and var()](css.md#custom-properties-and-var)).
+- An unknown name or a bad value inside `style` is reported as `unknown attribute 'style'` or `attribute 'style': expected ...`. Look at the declarations inside it. With the HTML preset only that declaration is left out, with a warning that names it.
+- With the HTML preset, the boolean attributes of HTML are true when they are there: `disabled=""` and `disabled="disabled"` are `disabled`, as are `inert`, `hidden`, `checked`, `open`, `selected`, `required`, `readonly`, `multiple`, `autofocus` and the others. `"true"` and `"false"` work as before.
 - `class` is a list of names for CSS rules. `id` finds nodes with `ui.find("id")`.
 - `dir="rtl"` makes the node and everything below it right to left (`dir="ltr"` turns a part back). On the root it mirrors the whole UI: see [right-to-left languages](themes-and-languages.md#right-to-left-languages).
 - `data-*` and `aria-*` attributes are free: every node keeps them as text, though no type declares them. Read them with `ui.get(node, "data-id")`, match them in CSS (`[data-state="open"]`, `[aria-expanded="true"]`) and show them with `content: attr(data-label)`. They change no layout and no paint. The `aria-*` attributes that the engine knows also set the accessibility properties below, in every markup: `aria-label="Save"` sets `label`, `aria-hidden="true"` leaves the node out for screen readers (the full list is in [porting from the web](porting-from-the-web.md)). So `aria-label` and `label` name a node in the same way.

@@ -298,7 +298,19 @@ impl Ui {
         // an svg with SVG markup inside: the markup is its picture (html_elements.rs)
         let inline_svg = has_elements && self.is_type(node, atoms::SVG);
 
+        let html = self.html_preset();
+        let is_svg = html && self.is_type(node, atoms::SVG);
         for a in attrs {
+            // an HTML boolean attribute: `disabled=""` and `disabled="disabled"`
+            // are `disabled` (React writes them so)
+            let flag;
+            let a = match &a.value {
+                AttrValue::String(v) if html && crate::html_elements::is_boolean_attr(&a.name) && (v.is_empty() || v.eq_ignore_ascii_case(&a.name)) => {
+                    flag = Attr { value: AttrValue::Flag, ..a.clone() };
+                    &flag
+                }
+                _ => a,
+            };
             if self.sandbox.building.is_some()
                 && let Some(why) = self.document_attr(&a.name)
             {
@@ -338,9 +350,34 @@ impl Ui {
                 self.inline_svg_size(node, &a.name, v);
                 continue;
             }
+            // (`color="rgb(var(--ink))"` of an svg: a presentation hint with var())
+            if is_svg
+                && let AttrValue::String(v) = &a.value
+                && crate::html_elements::SVG_HINTS.contains(&a.name.as_str())
+                && rf_markup::has_var(v)
+            {
+                self.svg_hint(node, &a.name, v);
+                continue;
+            }
+            // the style attribute of an HTML page: a declaration that cannot
+            // be read is left out with a warning, as in a browser
+            if html
+                && a.name == "style"
+                && let AttrValue::String(v) = &a.value
+            {
+                if let Err(e) = self.apply_style(node, v, Some(tag)) {
+                    self.frame.warn(format!("<{tag}> style=\"{v}\": {e}; it is left out"));
+                }
+                continue;
+            }
             // what HTML writes another way (html_elements.rs)
             match self.html_attr(node, tag, a) {
                 Some(Ok(())) => continue,
+                // (an HTML page loads: a value that cannot be read is left out)
+                Some(Err(why)) if html && self.sandbox.building.is_none() => {
+                    self.frame.warn(format!("<{tag}>: {why}; the attribute is left out"));
+                    continue;
+                }
                 Some(Err(why)) => {
                     errors.push(diag(a.pos, why));
                     continue;
@@ -355,6 +392,17 @@ impl Ui {
                 Err(e @ Error::UnknownProperty { .. }) if self.html_preset() && self.sandbox.building.is_none() => {
                     let why = self.explain_attr_error(&a.name, &e);
                     self.frame.warn(format!("<{tag}>: {why}; it is left out (data-* and aria-* attributes are kept)"));
+                }
+                // an HTML page: a value that cannot be read is left out
+                // with a warning too (`tabindex="x"`, `width="wide"`)
+                Err(e) if html && !matches!(e, Error::UnknownProperty { .. }) => {
+                    let why = self.explain_attr_error(&a.name, &e);
+                    let v = match &a.value {
+                        AttrValue::String(v) => format!("=\"{v}\""),
+                        AttrValue::Binding(b) => format!("={{{b}}}"),
+                        AttrValue::Flag => String::new(),
+                    };
+                    self.frame.warn(format!("<{tag}> {}{v}: {why}; it is left out", a.name));
                 }
                 Err(e) => errors.push(diag(a.pos, self.explain_attr_error(&a.name, &e))),
                 Ok(()) => {}
