@@ -372,6 +372,19 @@ pub enum BgSize {
     Size(Option<Len>, Option<Len>),
 }
 
+impl BgSize {
+    /// Between two sizes: the same size, or two lengths each way (px and
+    /// percent blend each on their own, as calc() does). None: the sizes
+    /// have nothing in between (`cover` and `contain`, `auto` and a length).
+    pub fn mix(self, to: BgSize, t: f32) -> Option<BgSize> {
+        match (self, to) {
+            (a, b) if a == b => Some(b),
+            (BgSize::Size(Some(a), Some(b)), BgSize::Size(Some(c), Some(d))) => Some(BgSize::Size(Some(a.mix(c, t)), Some(b.mix(d, t)))),
+            _ => None,
+        }
+    }
+}
+
 /// How an image repeats one way (`background-repeat`, `mask-repeat`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum Repeat {
@@ -585,9 +598,9 @@ fn see_through(image: &Image) -> f32 {
 /// layers of `from`, which go out.
 pub fn mix_layers(from: &[BgLayer], to: &[BgLayer], t: f32) -> Vec<BgLayer> {
     let pair = |(a, b): (&BgLayer, &BgLayer)| {
-        let same = a.size == b.size && a.repeat_x == b.repeat_x && a.repeat_y == b.repeat_y;
-        let image = if same { mix_image(&a.image, &b.image, t) } else { None }?;
-        Some(BgLayer { image, size: b.size, x: a.x.mix(b.x, t), y: a.y.mix(b.y, t), repeat_x: b.repeat_x, repeat_y: b.repeat_y, opacity: lerp(a.opacity, b.opacity, t), clip: b.clip, origin: b.origin })
+        let size = if a.repeat_x == b.repeat_x && a.repeat_y == b.repeat_y { a.size.mix(b.size, t) } else { None }?;
+        let image = mix_image(&a.image, &b.image, t)?;
+        Some(BgLayer { image, size, x: a.x.mix(b.x, t), y: a.y.mix(b.y, t), repeat_x: b.repeat_x, repeat_y: b.repeat_y, opacity: lerp(a.opacity, b.opacity, t), clip: b.clip, origin: b.origin })
     };
     if from.len() == to.len()
         && let Some(mixed) = from.iter().zip(to).map(pair).collect::<Option<Vec<BgLayer>>>()

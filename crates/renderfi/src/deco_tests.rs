@@ -786,3 +786,81 @@ fn a_clipped_card_keeps_its_border_at_every_corner() {
         }
     }
 }
+
+/// Frame by frame, `#b` goes to `on` and back: `value` moves each way
+/// from the old value to the new one, steadily, never jumping to the end.
+fn moves_both_ways(transition: &str, off: &str, on: &str, value: &dyn Fn(&Ui, NodeId) -> Vec<f32>) {
+    let css = format!("#b {{ position: absolute; width: 200px; height: 100px; {off}; transition: {transition} 100ms linear }} #b.on {{ {on} }}");
+    let mut ui = ui_with(&css, r#"<box style="width: 400; height: 300"><box id="b"><box id="t" style="width: 10; height: 10"/></box></box>"#);
+    let b = node(&ui, "b");
+    let start = value(&ui, b);
+    let mut time = 0.0;
+    for (way, from) in ["on", "off"].into_iter().enumerate() {
+        ui.toggle_class(b, "on").unwrap();
+        ui.update(400.0, 300.0);
+        let mut seen = vec![value(&ui, b)];
+        for _ in 0..12 {
+            time += 0.01;
+            ui.set_time(time);
+            ui.update(400.0, 300.0);
+            seen.push(value(&ui, b));
+        }
+        let (first, last) = (&seen[0], &seen[seen.len() - 1]);
+        assert_eq!(first, if way == 0 { &start } else { &seen[0] }, "{on} ({from}): the first frame is the old value");
+        assert!(first != last, "{on} ({from}): nothing moved: {seen:?}");
+        for k in 0..first.len() {
+            let (a, z) = (first[k], last[k]);
+            for w in seen.windows(2) {
+                let step = (w[1][k] - w[0][k]) * (z - a).signum();
+                assert!(step >= -1e-3 && step <= (z - a).abs() * 0.2 + 1e-3, "{on} ({from}): value {k} jumps: {seen:?}");
+            }
+            // half way, it is half way
+            let mid = seen[5][k];
+            assert!((mid - (a + (z - a) * 0.5)).abs() <= (z - a).abs() * 0.02 + 1e-3, "{on} ({from}): value {k} half way is {mid}, not between {a} and {z}: {seen:?}");
+        }
+        assert!(!ui.is_animating());
+    }
+    assert_eq!(value(&ui, b), start, "{on}: back at the start");
+}
+
+/// A length, a percentage and calc() blend as calc() in both directions
+/// (CSS Values 4): `border-radius: 0` to `50%` moves, and so does the
+/// way back. A shorthand in `transition` moves its longhands.
+#[test]
+fn lengths_and_percentages_move_both_ways() {
+    let radii = |ui: &Ui, b: NodeId| ui.layout(b).unwrap().style.paint.radii_in(200.0, 100.0).iter().flatten().copied().collect::<Vec<_>>();
+    // (the radius demo of the showcase: one radius to four)
+    moves_both_ways("border-radius", "border-radius: 14", "border-radius: 62 62 62 20", &radii);
+    moves_both_ways("border-radius", "border-radius: 0", "border-radius: 50%", &radii);
+    moves_both_ways("border-radius", "border-radius: 10px", "border-radius: 40% 60% 30% 70% / 50% 30% 70% 50%", &radii);
+    moves_both_ways("border-top-left-radius", "border-top-left-radius: 20px", "border-top-left-radius: 50% 25%", &radii);
+    moves_both_ways("all", "border-radius: 4px", "border-radius: 50%", &radii);
+
+    let rect = |ui: &Ui, b: NodeId| {
+        let (r, t) = (ui.layout(b).unwrap().rect, ui.layout(node(ui, "t")).unwrap().rect);
+        vec![r.x, r.y, r.width, r.height, t.x - r.x, t.y - r.y]
+    };
+    moves_both_ways("width", "width: 0px", "width: 50%", &rect);
+    moves_both_ways("width", "width: 40px", "width: calc(50% + 10px)", &rect);
+    moves_both_ways("height", "height: 20%", "height: 120px", &rect);
+    moves_both_ways("left", "left: 0px", "left: 50%", &rect);
+    moves_both_ways("top", "top: 10%", "top: 4px", &rect);
+    moves_both_ways("padding", "padding: 0", "padding: 10%", &rect);
+    moves_both_ways("padding-left", "padding-left: 8px", "padding-left: 25%", &rect);
+    moves_both_ways("margin", "margin: 0", "margin: 5% 0 0 10%", &rect);
+
+    let moved = |ui: &Ui, b: NodeId| match ui.layout(b).unwrap().style.paint.single_transform(rf_core::style::Single::Translate) {
+        rf_core::style::TransformFn::Translate { x, y, x_percent, y_percent } => vec![x + x_percent * 2.0, y + y_percent],
+        _ => vec![0.0, 0.0],
+    };
+    moves_both_ways("translate", "translate: 0px 0px", "translate: 50% 20px", &moved);
+
+    let layer = |ui: &Ui, b: NodeId| {
+        let d = ui.layout(b).unwrap().style.paint.deco.clone().unwrap();
+        let l = &d.layers[0];
+        let BgSize::Size(Some(w), Some(h)) = l.size else { panic!("{:?}", l.size) };
+        vec![l.x.resolve(200.0), l.y.resolve(100.0), w.resolve(200.0), h.resolve(100.0), d.layers.len() as f32]
+    };
+    let grad = "background-image: linear-gradient(#000000, #ffffff); background-repeat: no-repeat";
+    moves_both_ways("background-position, background-size", &format!("{grad}; background-position: 0px 0px; background-size: 20px 20px"), "background-position: 50% 100%; background-size: 50% 100%", &layer);
+}

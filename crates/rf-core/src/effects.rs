@@ -719,11 +719,7 @@ impl Default for MaskPlace {
 impl MaskPlace {
     /// Between two places: sizes of the same kind and the positions blend.
     pub fn mix(&self, to: &MaskPlace, t: f32) -> MaskPlace {
-        use crate::deco::BgSize;
-        let size = match (self.size, to.size) {
-            (BgSize::Size(Some(a), Some(b)), BgSize::Size(Some(c), Some(d))) => BgSize::Size(Some(a.mix(c, t)), Some(b.mix(d, t))),
-            (a, b) => if t < 0.5 { a } else { b },
-        };
+        let size = self.size.mix(to.size, t).unwrap_or(if t < 0.5 { self.size } else { to.size });
         MaskPlace { size, x: self.x.mix(to.x, t), y: self.y.mix(to.y, t), ..if t < 0.5 { *self } else { *to } }
     }
 }
