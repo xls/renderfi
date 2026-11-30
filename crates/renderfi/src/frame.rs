@@ -4539,6 +4539,17 @@ impl FrameState {
         pieces(ctx, node, None, language, TextTypes::of(ctx, self.generated), &styles).list.iter().map(|p| &*p.text).collect()
     }
 
+    /// [`Frame::laid_text`] as it is written: without `text-transform`.
+    pub(crate) fn written_text(&self, ctx: &Context, node: NodeId, language: Option<crate::lang::ActiveLang<'_>>) -> String {
+        let styles = |n: NodeId| {
+            self.layout_style(n).and_then(piece_style).map(|mut p| {
+                p.text.bits &= !TextStyle::TRANSFORM;
+                p
+            })
+        };
+        pieces(ctx, node, None, language, TextTypes::of(ctx, self.generated), &styles).list.iter().map(|p| &*p.text).collect()
+    }
+
     /// `node` is laid out, and neither it nor a node above it is
     /// `display: none`.
     pub fn is_displayed(&self, ctx: &Context, node: NodeId) -> bool {
