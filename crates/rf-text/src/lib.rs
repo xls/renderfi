@@ -840,8 +840,9 @@ pub struct LayoutOptions {
     /// Wrap width in pixels; `None` = a single line per paragraph.
     pub max_width: Option<f32>,
     pub align: TextAlign,
-    /// The width lines are aligned in when `max_width` is `None` (one-line
-    /// text in a wider box). `None`: the widest line.
+    /// The width lines are aligned in: one-line text in a wider box, or
+    /// lines wrapped narrower than their box (`text-wrap: balance`).
+    /// `None`: `max_width`, else the widest line.
     pub align_width: Option<f32>,
     /// The direction of the paragraphs (CSS `direction`).
     /// [`Direction::Auto`] takes it from the first strong character of each

@@ -759,7 +759,9 @@ fn lines(ctx: &Ctx, parts: &Parts, options: &LayoutOptions) -> TextLayout {
     let last = options.last_align();
     // (a right-to-left paragraph starts at the right)
     if options.align != TextAlign::Start || last != TextAlign::Start || bidi_on {
-        let avail = max_w.or(options.align_width).unwrap_or(width);
+        // (a width to align in wins over the wrap width: balanced lines
+        // are wrapped narrower than the box they are aligned in)
+        let avail = options.align_width.or(max_w).unwrap_or(width);
         // justify: the spaces of the text; the ends of its paragraphs,
         // for their last lines
         let justify = options.align == TextAlign::Justify || last == TextAlign::Justify;
