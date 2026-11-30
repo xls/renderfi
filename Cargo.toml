@@ -81,7 +81,7 @@ members = [
 ]
 # The competitor benchmarks and the SSH client sample are separate Cargo
 # projects with crates.io dependencies: never part of this workspace.
-exclude = ["bench/egui", "bench/slint", "examples/ssh-client"]
+exclude = ["bench/egui", "bench/slint", "examples/ssh-client", "templates/app", "templates/plugin"]
 
 [workspace.package]
 version = "0.1.0"
