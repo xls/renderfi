@@ -240,6 +240,8 @@ pub(super) struct Keep {
     /// This frame has a 3D transform.
     space: bool,
     kept: usize,
+    /// Instances copied into entries in this frame (`BuildStats`).
+    stored: usize,
     damage: Vec<PixelRect>,
     full: bool,
     changed: Changed,
@@ -264,6 +266,7 @@ impl Keep {
             passing: 0,
             space: false,
             kept: 0,
+            stored: 0,
             damage: Vec::new(),
             full: true,
             changed: Changed::NONE,
@@ -293,6 +296,10 @@ impl Keep {
 
     pub(super) fn kept_instances(&self) -> usize {
         self.kept
+    }
+
+    pub(super) fn stored_instances(&self) -> usize {
+        self.stored
     }
 }
 
@@ -425,6 +432,7 @@ impl Builder {
         keep.frame += 1;
         keep.copied.clear();
         keep.kept = 0;
+        keep.stored = 0;
         keep.space = false;
         if !keep.on {
             return;
@@ -668,6 +676,7 @@ impl Builder {
             more,
         };
         self.keep.bytes += entry.bytes();
+        self.keep.stored += entry.instances.len();
         if let Some(old) = self.keep.entries.insert(mark.slot, entry) {
             self.keep.bytes -= old.bytes().min(self.keep.bytes);
         }

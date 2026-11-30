@@ -1041,6 +1041,159 @@ idle_loop idle_audit -- --ignored --nocapture`) opens each of the 155
 demos and counts the frames of one second at rest. 105 demos draw none.
 50 draw: the demos that show motion, and three that are marked as still
 (`widgets/progress`, `widgets/property-grid`, `skinning/icons`).
+### 12. A review of the rendering path (2026-12-01)
+
+This is a review of the display list, the GPU builder and the layers.
+It came after the web parity work of 2026-11-30. The baseline is commit
+2ee168ae (2026-11-30 07:52). Other builds ran on the machine. So the
+tables give counted work first. Times are medians of runs in turns.
+
+**Before and now, by case**
+
+| Case | Bench | Before | Now | Verdict |
+|---|---|---|---|---|
+| idle | `idle_loop` (the real loop) | no frame | no frame | The same. `needs_render` is false. No list and no GPU frame is made. |
+| idle, the builder called again | `interact_bench` wake, GPU build | 22.5 µs, 522 instances, 2 clips | 23.3 µs, 522 instances, 20 clips | The bench calls `Builder::build` in every frame. An app does not. A list that never changed has no kept piece. All of it is walked. |
+| hover | `interact_bench`, list + GPU build | 5.6 + 10.2 µs | 4.5 + 9.0 µs | the same or better |
+| type | `interact_bench`, list + GPU build | 1.9 + 7.7 µs | 1.8 + 7.5 µs | the same |
+| slider | `interact_bench`, GPU build | 5.2 µs, 638 instances | 0.9 µs, 560 instances | better: the slider draws fewer instances |
+| hover, color, scroll, heavy panel | `paint_bench` on Vulkan, GPU build | 25, 5, 83, 5 µs | 24, 6, 79, 6 µs | The same. Bytes written, draw calls and pixels drawn are equal in every case. |
+| one label of 1,000 rows | `list_bench`, list | 3.2 µs, 22 nodes | 3.8 µs, 27 nodes | 5 nodes more: see "The header" |
+| scroll of 1,000 rows | `list_bench`, list | 7.0 µs, 35 nodes | 7.3 µs, 40 nodes | the same 5 nodes |
+| parallax scroll | `parallax_scroll_costs` | 2.8 layers, 5.3 passes, 0.42 Mtexels | the same counts | the same |
+| graph editor | `graph_editor_costs` | 19,981 and 13,147 instances, 29 to 31 draws, 0 atlas bytes | the same counts | The same. The best value pan is 2.0 ms, as in section 9. |
+
+**The clips of the form.** The form has 18 new clips, one for each
+`<input>`. An input now cuts its line at its padding box in every case.
+The commit is "The line of an input sits in the middle of its box". The cost
+is 36 commands and 2,304 bytes of clip entries. That is 0.8 µs of the
+23 µs of a full build. No batch breaks: the frame is 1 batch before and
+now. The clips stay. When the text is longer than the field, the clip is
+needed. A glyph can also reach a pixel past its box.
+
+**The header.** `DisplayList::pop_clip` now takes an empty clip out of
+the list. The header of `list_bench` had two such clips. Without them
+its weight is 11. A kept piece needs 12. So its 5 nodes are recorded in
+every list (0.6 µs). This is a property of the bench.
+
+**Found and fixed**
+
+1. **A table in a page that scrolls recorded every row** (frame.rs,
+   `own_ink`). A box with a decoration had no ink bounds. A decoration
+   is a border on one side, corners that differ, a gradient, a shadow or
+   an outline. Such a box was never left out of the list. The nodes
+   above it were not left out either. A table whose rows have
+   `border-top` recorded all its rows in every list. Now such a box has
+   bounds: its border box, made larger by its outer shadows and its
+   outline (`deco_reach`). A box with a border image still has none.
+2. **Rows moved with a scroll only as children of the scroll container**
+   (frame.rs, `QUIET_SCROLL`). A run of rows that scrolled by whole
+   pixels is used again at an offset (section 8). In a web page the rows
+   are deeper: page, content, table, rows. Now a run moves at any depth
+   below the scroll container.
+3. **A replaced drawing made every kept layer picture old** (frame.rs,
+   `repaint_drawing`). Section 10 fixed this for a scroll.
+   `Ui::set_drawing` still did it. With a live chart in the window, every
+   layer recorded its subtree again in every frame. The GPU then drew
+   every layer and its blur again. Only a canvas reads a drawing, and
+   the painted canvases are known. Now only the layers that hold a
+   canvas of that drawing are recorded again.
+4. **The same drawing set again** (lib.rs, `Prepared::same_as`). Some
+   apps set their chart in every frame, also with no new value. Each call
+   made a new list and a GPU frame. Now an equal drawing asks for nothing.
+5. **A gradient with more than 20 stops in a color space other than
+   sRGB did not end** (rf-core, `MaskImage::stops_in`). The count
+   `20 - stops` went below zero. The list of stops grew until the memory
+   was full.
+
+`web_page_bench` is a dashboard of 3,342 nodes with the HTML preset. It
+has 150 table rows with a line between them, in
+`.content { overflow: auto }`.
+
+| Case | | list µs | GPU build µs | nodes recorded | pieces used again | allocations |
+|---|---|---|---|---|---|---|
+| hover from row to row | before | 44.3 | 13.3 | 324 | 13 | 320 |
+| | after | 7.7 | 8.8 | 54 | 13 | 185 |
+| the page scrolls 40 px | before | 64.0 | 76.3 | 541 | 2 | 209 |
+| | after | 13.4 | 81.1 | 92 | 5.7 | 41 |
+| a class on one row | before | 42.0 | 12.7 | 302 | 16 | 364 |
+| | after | 6.0 | 8.1 | 32 | 10 | 229 |
+| 2,000 rows: hover | before | 569 | | 4,042 | 12 | 2,037 |
+| | after | 13.7 | 10.3 | 54 | 13 | 185 |
+| 2,000 rows: scroll | before | 535 | | 4,243 | | |
+| | after | 13.4 | 86.6 | 92 | 5.7 | 41 |
+
+The first list of the page has 362 commands and not 497. The GPU build
+of a scroll step does not gain. A run at another offset has other
+instances, so the builder makes them again.
+
+`parallax_scroll_costs` has a new case, "live drawing". The scene is at
+rest. The app replaces a drawing in every frame. No node of the scene
+shows that drawing.
+
+| | layers drawn | effect passes | texels | record µs | GPU all µs |
+|---|---|---|---|---|---|
+| rest | 1.0 | 3.0 | 0.39 M | 21 | 731 |
+| live drawing, before | 23.0 | 34.0 | 7.63 M | 113 | 1,697 |
+| live drawing, after | 1.2 | 3.3 | 0.45 M | as rest | as rest |
+
+The 0.2 comes from the first frame. A drawing that is set for the first
+time still makes every picture old. The run after had more load on the
+machine: the scene at rest took 2.1 ms and with the live drawing 2.0 ms
+(medians of 5 runs). Before, the live drawing took 2.3 times the time
+of the scene at rest.
+
+A new counter is `BuildStats::stored_instances`. It counts the instances
+that the GPU builder copied into new kept pieces in a frame.
+`interact_bench` prints it next to the instances taken from kept pieces.
+The counter shows that this copy is not a cost. It is 0 to 43 instances
+a frame, with 2 or 3 allocations, for the run of the changed row.
+
+**Found and not fixed** (measured where a number is given)
+
+- **Other changes still make every layer picture old**
+  (`FrameState::layers_stale`). New pixels do it (`set_image`, for a
+  video or a 3D view). The caret and the selection do it. So do a scroll
+  bar below the pointer, a pose of a motion value, a layout glide and
+  `offset-path`. With a blurred scene in the window, each such frame
+  costs what "live drawing, before" costs. The fix is the one of the
+  scroll and of the drawing: note the node (`touch`). Pixels need care.
+  A background, a mask and a border image read pixels too. Those nodes
+  are not known as the picture nodes are.
+- **A rounded clip that leaves the box of the rounded clip around it is
+  a layer** (rf-render, `round_inside`). The cause is the commit "a
+  rounded clip inside a rounded clip keeps the outer corners". An example
+  is a rounded card that scrolls over the edge of a rounded scroll
+  container. The frame then has 3 steps and not 1. It has 2 pool textures
+  as large as the card: 192 KB for 380 x 70 pixels. All of the target is
+  drawn again, and the piece around the card is not kept. The layer is
+  needed only for a card that reaches into a corner square of the outer
+  box. At the straight edges the bounds of the clip do the cut. A fix
+  changes the pixels of such a card: it gets a plain clip and LCD text,
+  as a card that is all inside has now. So the fix was not made here.
+- **A frame with a 3D transform is drawn in full** (`keep.space`). A
+  hover over the demo list in `apps/showcase` draws 0.01 Mpixels. With
+  the card flip demo open it draws 1.05 Mpixels. The GPU time is 315 µs
+  and not 153 µs.
+- **A drawing is one list.** A hover in the graph editor changes one
+  key. The builder then cuts the 190 curves into 13,000 line pieces
+  again (265 µs of GPU build). A drawing made of runs of items, each a
+  list of its own, keeps the instances of the curves that did not change.
+- **Colors of a gradient in another color space** (`Interp::mix`). Each
+  added stop is a CSS text that is made and then parsed. A gradient has
+  up to 18 of them each time its box is recorded.
+- These come from reading the code. They are not measured.
+  - An SVG keeps 6 pictures for CSS paint values. A miss parses the SVG
+    again and makes new paths, and so new sprites in the atlas. A `fill`
+    transition does this in every frame.
+  - A border image scales the whole picture once for each piece.
+  - A gradient mask is a sprite as large as the box, in a kept atlas
+    page. A masked box that changes its size fills the atlas.
+  - A COLR emoji is drawn again for each text color.
+  - The atlas drops nothing until it is 64 MB. Then it drops everything.
+  - `clip_shape` builds the shape of a `clip-path` in every list that
+    reaches the node.
+  - A node with `background-attachment` is recorded in every list.
 
 ## Tried, and what came of it
 

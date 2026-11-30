@@ -712,6 +712,15 @@ fn masks_and_clip_paths_parse() {
     assert_eq!(places("linear-gradient(red, green, blue, white, black)", 100.0), [0.0, 0.25, 0.5, 0.75, 1.0]);
     let p = places("linear-gradient(red 20%, green, blue 60px, white 40%)", 100.0);
     assert!(p.iter().zip([0.2, 0.4, 0.6, 0.6]).all(|(a, b)| (a - b).abs() < 1e-5), "{p:?}");
+    // In another color space than sRGB, stops are added between: 20 in
+    // all at most. A gradient with more stops than that keeps its own
+    // (before, the count went below zero: the list grew without end).
+    let mixed = |n: usize| {
+        let colors: Vec<String> = (0..n).map(|i| format!("#{:02x}00ff", i * 255 / n.max(1))).collect();
+        let Some(MaskImage::Linear { stops, space, .. }) = MaskImage::parse(&format!("linear-gradient(in oklab, {})", colors.join(", "))).unwrap() else { panic!() };
+        MaskImage::stops_in(&stops, 100.0, space).len()
+    };
+    assert_eq!([mixed(2), mixed(3), mixed(7), mixed(19), mixed(20), mixed(21), mixed(64)], [20, 19, 19, 19, 20, 21, 64]);
 
     use crate::effects::{BasicShape, ClipBoxes, RefBox, ShapeRadius};
     let sq = |l: Len| [[l; 2]; 4];

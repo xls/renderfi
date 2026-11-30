@@ -687,7 +687,8 @@ impl MaskImage {
             return plain;
         }
         const MOST: usize = 20;
-        let between = (MOST - plain.len()) / (plain.len() - 1);
+        // (a gradient with 20 stops or more gets none between: it has no room)
+        let between = MOST.saturating_sub(plain.len()) / (plain.len() - 1);
         let mut out = Vec::with_capacity(MOST);
         for pair in plain.windows(2) {
             let ((a, ca), (b, cb)) = (pair[0], pair[1]);

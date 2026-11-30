@@ -34,7 +34,8 @@
 //! - A subtree that was recorded for other values before (it scrolls, or
 //!   fades with a node above) is moving: everything below it moves the
 //!   same way, so nothing is looked up or noted below it (`Reuse::Moved`).
-//!   The same holds below a scroll container whose offset changed.
+//!   The same holds for the nodes below a scroll container whose offset
+//!   changed; only runs of children are still looked up there (see below).
 //! - When every node is styled again, or most of the tree changed, the
 //!   list is built in one piece.
 //!
@@ -68,6 +69,9 @@
 //! that moved is made a piece the second time it is recorded, as if it
 //! had not moved. So a scroll step records only the rows that come into
 //! view and the runs at the edges. `RF_PAINT_MOVES=0` turns it off.
+//! The rows need not be children of the scroll container: a run moves at
+//! any depth below it (a table in a page that scrolls), as long as
+//! nothing between them changes the clip or moves in another way.
 //!
 //! It is exact: the run drawn at the offset is bit for bit the run a new
 //! recording makes there. Boxes snapped to the pixel grid land on the same
@@ -348,6 +352,11 @@ impl Kept {
     /// `node` shows pixels or a drawing from outside.
     pub(crate) fn shows_outside(&mut self, node: NodeId) {
         self.outside.insert(node);
+    }
+
+    /// The nodes that show pixels or a drawing from outside.
+    pub(crate) fn outside(&self) -> impl Iterator<Item = &NodeId> {
+        self.outside.iter()
     }
 
     /// `node` left the tree.

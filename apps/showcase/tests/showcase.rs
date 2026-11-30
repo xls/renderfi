@@ -958,7 +958,8 @@ fn the_mask_demo_fades_the_list_and_sweeps_the_shine() {
 /// What a frame of the parallax demo (a 3D scene with blurred planes, a
 /// blend mode and a vignette) costs on Vulkan at 1280x800: at rest (it
 /// animates), while the stage scrolls under the wheel, while the pointer
-/// moves over the hover zones, and both. CPU: update (with the app's
+/// moves over the hover zones, both, and while the app replaces a drawing
+/// that the scene does not show in every frame. CPU: update (with the app's
 /// widgets) and the display list. GPU: the build, the recording, the submit
 /// and the wait for the GPU. Then the layers drawn and reused, the effect
 /// passes and the pixels drawn. Skipped without Vulkan.
@@ -998,7 +999,9 @@ fn parallax_scroll_costs() {
         v.sort_by(f64::total_cmp);
         v[v.len() / 2]
     };
-    let run = |t: &mut TestApp<App>, gpu: &mut rf_vulkan::VulkanRenderer, name: &str, scroll: bool, hover: bool| {
+    // `live`: the app replaces a drawing in every frame (a live chart, a
+    // video frame). No node of this scene shows it.
+    let run = |t: &mut TestApp<App>, gpu: &mut rf_vulkan::VulkanRenderer, name: &str, scroll: bool, hover: bool, live: bool| {
         let mut parts: [Vec<f64>; 7] = Default::default();
         let (mut drawn, mut reused, mut passes, mut texels, mut pixels) = (0, 0, 0, 0u64, 0u64);
         let n = 120;
@@ -1017,6 +1020,11 @@ fn parallax_scroll_costs() {
                 let (x, y) = if hover { t.ui.pointer().unwrap_or_default() } else { (stage.x + stage.width * 0.5, stage.y + stage.height * 0.5) };
                 t.ui.input(Input::PointerMove { x, y });
                 t.ui.input(Input::Scroll { dx: 0.0, dy, source: renderfi::ScrollSource::Wheel });
+            }
+            if live {
+                let mut d = renderfi::canvas::Drawing::new();
+                d.move_to(0.0, 0.0).line_to(40.0, (i % 30) as f32).stroke(0xFF88_CCFF, 1.0);
+                t.ui.set_drawing("bench-live", &d);
             }
             let input = us(t0);
             let p = frame(t, gpu);
@@ -1052,10 +1060,11 @@ fn parallax_scroll_costs() {
             s.atlas_bytes,
         );
     };
-    run(&mut t, &mut gpu, "rest", false, false);
-    run(&mut t, &mut gpu, "scroll", true, false);
-    run(&mut t, &mut gpu, "hover", false, true);
-    run(&mut t, &mut gpu, "scroll+hover", true, true);
+    run(&mut t, &mut gpu, "rest", false, false, false);
+    run(&mut t, &mut gpu, "scroll", true, false, false);
+    run(&mut t, &mut gpu, "hover", false, true, false);
+    run(&mut t, &mut gpu, "scroll+hover", true, true, false);
+    run(&mut t, &mut gpu, "live drawing", false, false, true);
 }
 
 /// What a frame costs on the CPU (update, the widgets and the display

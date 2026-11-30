@@ -671,8 +671,18 @@ const CLOSE_PARTS: u16 = 256;
 /// An entry of the display list's walk: (node, opacity, offset applied to
 /// this node (scrolling and moves), what to pop when leaving (0 =
 /// entering), snap boxes to pixels?, the lifted node an entry with PASS
-/// leads to, quiet (nothing is kept or looked up), the clip around it).
-type WalkEntry = (NodeId, f32, (f32, f32), u16, bool, NodeId, bool, Bounds);
+/// leads to, quiet (`QUIET_SCROLL`, `QUIET_MOVED` or 0), the clip around it).
+type WalkEntry = (NodeId, f32, (f32, f32), u16, bool, NodeId, u8, Bounds);
+/// `WalkEntry`, quiet: the node is below a scroll container whose offset
+/// changed for this list. Everything there moved, so no kept piece of a
+/// node holds, and none is looked up or noted. A run of children may
+/// still be used again at an offset (kept.rs, "a run that only moved"),
+/// at any depth below the container.
+const QUIET_SCROLL: u8 = 1;
+/// `WalkEntry`, quiet: nothing is kept of the node or looked up for it,
+/// also no run: it moves in another way than by a scroll (it was recorded
+/// for other values from above), or the list is built in one piece.
+const QUIET_MOVED: u8 = 2;
 /// At most this many spare glyph lists are kept (`FrameState::spare_glyphs`).
 const SPARE_GLYPHS: usize = 4096;
 /// Entries of their own around a run of children that may become a kept
@@ -5095,6 +5105,26 @@ impl FrameState {
         self.layers_stale();
     }
 
+    /// A new display list is needed: the drawing `name` was replaced
+    /// (`Ui::set_drawing`). Only a canvas reads a drawing, by its `src`,
+    /// and the canvases that were painted are known
+    /// (`Kept::shows_outside`). So only the kept layer pictures
+    /// (layers.rs) with a canvas of this drawing inside are recorded
+    /// again. A blurred layer next to a live chart keeps its picture.
+    pub(crate) fn repaint_drawing(&mut self, ctx: &Context, name: &str) {
+        self.visual_version += 1;
+        self.kept.outside_changed();
+        if self.chunks.is_empty() {
+            return;
+        }
+        let stamp = self.paint_clock + 1;
+        for &node in self.kept.outside() {
+            if ctx.get_set(node, atoms::SRC).and_then(Value::as_str) == Some(name) {
+                stamp_above(&mut self.content_at, ctx, Some(node), stamp);
+            }
+        }
+    }
+
     pub fn is_animating(&self) -> bool {
         self.animating
     }
@@ -5291,16 +5321,8 @@ impl FrameState {
             return;
         }
         let stamp = self.paint_clock + 1;
-        let mut next = if own { Some(node) } else { ctx.node(node).and_then(|n| n.parent) };
-        while let Some(id) = next {
-            let Some(at) = id.index().and_then(|i| self.content_at.get_mut(i)) else { break };
-            // noted already: so are the nodes above
-            if *at == stamp {
-                break;
-            }
-            *at = stamp;
-            next = ctx.node(id).and_then(|n| n.parent);
-        }
+        let first = if own { Some(node) } else { ctx.node(node).and_then(|n| n.parent) };
+        stamp_above(&mut self.content_at, ctx, first, stamp);
     }
 
     /// Forget the kept state of a node that left the tree: `node` was taken
@@ -9646,6 +9668,14 @@ impl FrameState {
         self.spare_glyphs.borrow_mut().pop().unwrap_or_default()
     }
 
+    /// For tests: the box that holds what `node` itself draws (x0, y0,
+    /// x1, y1 in px), `None` when it is not known.
+    #[cfg(test)]
+    pub(crate) fn own_ink_for_tests(&self, ctx: &Context, node: NodeId) -> Option<[f32; 4]> {
+        let l = self.layout(node)?;
+        Some(self.own_ink(ctx, node, l, ctx.registry().find(atoms::CANVAS))).filter(|b| *b != ALL)
+    }
+
     /// What node `id` itself can draw (see `ink_of`).
     fn own_ink(&self, ctx: &Context, id: NodeId, l: &NodeLayout, canvas: Option<TypeId>) -> Bounds {
         let ps = &l.style.paint;
@@ -9653,7 +9683,6 @@ impl FrameState {
         if l.placing().is_some()
             || ps.transform.is_some()
             || ps.effects.is_some()
-            || ps.deco.is_some()
             || l.clip().is_some()
             || l.child_space().is_some()
             || l.layout_animating
@@ -9666,6 +9695,12 @@ impl FrameState {
             return ALL;
         }
         let mut b = bounds_of(l.rect);
+        // decorations (deco.rs): outer shadows and the outline draw past
+        // the border box, by a known length; all else stays inside it
+        if let Some(d) = ps.deco.as_deref() {
+            let Some([left, top, right, bottom]) = deco_reach(d) else { return ALL };
+            b = [b[0] - left, b[1] - top, b[2] + right, b[3] + bottom];
+        }
         if let Some(t) = &l.text {
             // text may stick out of its box, on either side (centered),
             // and a glyph out of its line
@@ -9803,7 +9838,7 @@ impl FrameState {
             let first = if layered && self.lifted.contains(&root) { LIFTED } else { 0 };
             // The field after it, `quiet`: nothing is kept of the node or
             // looked up for it (kept.rs: it moves, or the list is built in
-            // one piece).
+            // one piece): `QUIET_SCROLL`, `QUIET_MOVED` or 0.
             // The last field, `clip`: the clip around the node, in the
             // list's coordinates. A node whose subtree draws only outside
             // it is not visited (a long list in a scroll container costs
@@ -9815,7 +9850,7 @@ impl FrameState {
             let view = if cull { [0.0, 0.0, f32::from_bits(self.layout_key.1), f32::from_bits(self.layout_key.2)] } else { ALL };
             let mut stack = std::mem::take(&mut self.walk);
             stack.clear();
-            stack.push((root, 1.0f32, origin, first, true, NodeId::NULL, !keep, view));
+            stack.push((root, 1.0f32, origin, first, true, NodeId::NULL, if keep { 0 } else { QUIET_MOVED }, view));
             // (tests: a walk that goes round fails at once)
             #[cfg(test)]
             let (mut steps, most) = (0usize, 64 * ctx.tree().capacity() + 4096);
@@ -9856,14 +9891,14 @@ impl FrameState {
                 // (A lifted node is drawn from its layer, never from a piece
                 // of its own: it is part of the piece of the layer's node.)
                 let above = crate::kept::Above { opacity: parent_opacity, off, snapping, clip };
-                if leave == 0 && !quiet && !(layered && self.lifted.contains(&id)) {
+                if leave == 0 && quiet == 0 && !(layered && self.lifted.contains(&id)) {
                     match kept.reuse(id, above) {
                         crate::kept::Reuse::Piece(piece) => {
                             dl.cmds.push(piece);
                             reused += 1;
                             continue;
                         }
-                        crate::kept::Reuse::Moved => quiet = true,
+                        crate::kept::Reuse::Moved => quiet = QUIET_MOVED,
                         crate::kept::Reuse::Record => {}
                     }
                 }
@@ -9987,7 +10022,7 @@ impl FrameState {
                 // commands and the ones of its subtree, from here on.
                 // (The root's commands are the frame's list itself; a lifted
                 // node is part of the piece of its layer's node.)
-                let piece = !quiet && !pass && id != root && !(layered && self.lifted.contains(&id));
+                let piece = quiet == 0 && !pass && id != root && !(layered && self.lifted.contains(&id));
                 let start = dl.cmds.len();
                 if !self.sticky.is_empty() && self.sticky.contains(&id) {
                     off = self.sticky_off(ctx, scroll, id, l, off);
@@ -10271,7 +10306,7 @@ impl FrameState {
                 // what is below a scroll container that scrolled moves (a
                 // run of its children may move as a whole: see below)
                 let above_quiet = quiet;
-                let quiet = quiet || (ps.clip && kept.scrolled(id));
+                let quiet = if ps.clip && kept.scrolled(id) { quiet.max(QUIET_SCROLL) } else { quiet };
                 // a lifted node below `id`: straight to it when it is a
                 // child, else through the nodes between
                 let toward = |to: NodeId| {
@@ -10334,7 +10369,7 @@ impl FrameState {
                 // the way to a lifted node.
                 // (below a scroll container that scrolled, a run is used
                 // again only when runs may move: else every run moves)
-                let runs = !(if kept.moves() { above_quiet } else { quiet }) && kept.runs() && ordered.is_none() && kids.len() >= crate::kept::RUN_MIN && !(layered && self.lift_path.contains(&id));
+                let runs = !(if kept.moves() { above_quiet == QUIET_MOVED } else { quiet != 0 }) && kept.runs() && ordered.is_none() && kids.len() >= crate::kept::RUN_MIN && !(layered && self.lift_path.contains(&id));
                 let run_len = if runs { crate::kept::RUN } else { GROUP };
                 let run_above = crate::kept::Above { opacity: op, off: child_off, snapping, clip };
                 for (k, chunk) in kids.chunks(GROUP).enumerate().rev() {
@@ -10364,7 +10399,7 @@ impl FrameState {
                                 }
                                 // (it moves, with everything in it)
                                 crate::kept::Reuse::Moved => {
-                                    run_quiet = true;
+                                    run_quiet = QUIET_MOVED;
                                     false
                                 }
                                 crate::kept::Reuse::Record => true,
@@ -11130,4 +11165,43 @@ fn axis_clip(l: &NodeLayout, r: &Rect) -> Option<Rect> {
     let (x, w) = if cx { (pb.x - m, pb.width + 2.0 * m) } else { (-FAR, 2.0 * FAR) };
     let (y, h) = if cy { (pb.y - m, pb.height + 2.0 * m) } else { (-FAR, 2.0 * FAR) };
     Some(Rect::new(x, y, w, h))
+}
+
+/// Note in `content_at` (see `FrameState::touch`) that the picture of
+/// `first` and of every node above it changed for the list with the clock
+/// `stamp`.
+fn stamp_above(content_at: &mut [u64], ctx: &Context, first: Option<NodeId>, stamp: u64) {
+    let mut next = first;
+    while let Some(id) = next {
+        let Some(at) = id.index().and_then(|i| content_at.get_mut(i)) else { break };
+        // noted already: so are the nodes above
+        if *at == stamp {
+            break;
+        }
+        *at = stamp;
+        next = ctx.node(id).and_then(|n| n.parent);
+    }
+}
+
+/// How far the decorations of a box can draw outside its border box, in
+/// px: left, top, right, bottom. These are the lengths `deco::paint` uses:
+/// an outer shadow is the box moved by its offset and grown by its spread
+/// and by the reach of its blur, and the outline is a ring that ends
+/// `offset + width` outside. Backgrounds, borders and inset shadows stay
+/// inside the box. One px more is added on each side. `None`: not known
+/// (a border image can be set out from the box).
+pub(crate) fn deco_reach(d: &rf_core::deco::BoxDeco) -> Option<[f32; 4]> {
+    if d.border_image.is_some() {
+        return None;
+    }
+    let ring = (d.outline.offset + d.outline.width).max(0.0);
+    let mut reach = [ring; 4];
+    for s in d.shadows.iter().filter(|s| !s.inset) {
+        let grow = s.spread + rf_render::shadow::reach(rf_render::shadow::sigma(s.blur));
+        for (side, far) in reach.iter_mut().zip([grow - s.dx, grow - s.dy, grow + s.dx, grow + s.dy]) {
+            *side = side.max(far);
+        }
+    }
+    // (a number that is not one: nothing is known)
+    reach.iter().all(|v| v.is_finite()).then(|| reach.map(|v| v + 1.0))
 }
