@@ -1,7 +1,7 @@
 <h1 align="center">renderfi</h1>
 
 <p align="center">
-  <b>Write your UI in HTML and CSS. Ship it as a native app that starts fast, uses little memory and draws on the GPU.</b>
+  <b>Write your own markup, or plain HTML. Build the UI with CSS. Ship it as a native app that starts fast, uses little memory and draws on the GPU.</b>
 </p>
 
 <p align="center">
@@ -11,6 +11,7 @@
   <img src="https://img.shields.io/badge/crates.io%20dependencies-0-success" alt="No dependencies from crates.io">
   <img src="https://img.shields.io/badge/hello%20binary-4.5%20MB-success" alt="A hello app is a 4.5 MB binary">
   <img src="https://img.shields.io/badge/docs-tested-success" alt="The docs are tested">
+  <a href="https://www.renderfi.com/demos/"><img src="https://img.shields.io/badge/live%20demos-in%20the%20browser-7aa7ff" alt="Live demos in the browser (WebGPU)"></a>
   <br>
   <img src="https://img.shields.io/badge/platforms-Linux%20%7C%20Windows%20%7C%20macOS%20%7C%20Web-informational" alt="Platforms: Linux, Windows, macOS, Web">
   <img src="https://img.shields.io/badge/GPU-Vulkan%20%7C%20Direct3D%2012%20%7C%20Metal%20%7C%20WebGPU-8a2be2" alt="GPU: Vulkan, Direct3D 12, Metal, WebGPU">
@@ -19,13 +20,19 @@
 </p>
 
 <p align="center">
-  <img src="docs/images/showcase.webp" alt="The showcase app: the state and signals demo, with its CSS in a live editor" width="100%">
+  <img src="docs/images/showcase.webp" alt="The showcase app in the Tokyo skin: the glass demo, a frosted panel over moving CSS art, with its CSS in a live editor" width="100%">
+</p>
+
+<p align="center">
+  <b><a href="https://www.renderfi.com">www.renderfi.com</a></b> ·
+  <b><a href="https://www.renderfi.com/demos/">Live demos</a></b> in your browser (needs WebGPU: a current Chrome, Edge, Safari or Firefox)
 </p>
 
 <p align="center">
   <a href="#why-renderfi">Why</a> ·
   <a href="#features">Features</a> ·
   <a href="#performance">Performance</a> ·
+  <a href="#live-demos">Live demos</a> ·
   <a href="#gallery">Gallery</a> ·
   <a href="#quick-start">Quick start</a> ·
   <a href="#architecture">Architecture</a> ·
@@ -65,8 +72,9 @@ logic stays in your own language: input goes in, named actions come out.
 The UI never calls your code.
 
 **The GPU on every platform.** Vulkan on Linux, Direct3D 12 on Windows,
-Metal on macOS, WebGPU in the browser. A CPU renderer is there
-as a fallback and for tests without a GPU.
+Metal on macOS, WebGPU in the browser. A default build has only the GPU
+renderers. A CPU renderer is an opt-in feature (`cpu-renderer`), for tests
+and as a fallback on machines without a GPU.
 
 **Nothing from crates.io.** The `Cargo.lock` of the workspace lists no
 crate from crates.io. Text shaping, the image decoders, the window code
@@ -164,8 +172,9 @@ and the GPU backends are written in this repository.
 
 ### Rendering
 
-- GPU backends: Vulkan, Direct3D 12, Metal and WebGPU; a CPU renderer as a
-  fallback ([app-loop.md](docs/guide/app-loop.md#renderers)).
+- GPU backends: Vulkan, Direct3D 12, Metal and WebGPU; a CPU renderer as an
+  opt-in fallback, the feature `cpu-renderer`
+  ([app-loop.md](docs/guide/app-loop.md#renderers)).
 - A frame draws only what changed: kept pieces of the display list, kept
   GPU buffers, and on Vulkan only the damaged pixels.
 - SVG, images (PNG, JPEG, WebP, GIF, TIFF, BMP, ICO, TGA, QOI, PSD, HDR,
@@ -264,6 +273,23 @@ Inside the engine (from [perf-log.md](docs/perf-log.md)):
 
 </details>
 
+## Live demos
+
+The [live demos](https://www.renderfi.com/demos/) are on the website,
+[www.renderfi.com](https://www.renderfi.com). These apps run in the browser, built for WebAssembly and drawn with WebGPU.
+They are the same programs that run in a native window. A workflow builds
+them on each push to `master` (`scripts/build_pages.sh`). WebGPU is
+required: use a current Chrome, Edge, Safari or Firefox. On Linux, Chrome
+may need WebGPU turned on in `chrome://flags`.
+
+| demo | what it shows |
+|---|---|
+| [The showcase](https://www.renderfi.com/demos/showcase/) | every demo, with its CSS in a live editor |
+| [Effects](https://www.renderfi.com/demos/web-effects/) | glass with `backdrop-filter`, blend modes, masks, a 3D card flip |
+| [3D views](https://www.renderfi.com/demos/web-3d/) | the built-in 3D pipeline, drawn into render targets |
+| [Game HUD](https://www.renderfi.com/demos/game-hud/) | a small game whose HUD is markup and CSS |
+| [Hello](https://www.renderfi.com/demos/web-hello/) | the smallest renderfi app for the web |
+
 ## Gallery
 
 Every picture comes from an app or an example of this repository, drawn
@@ -271,20 +297,24 @@ headless on the GPU (Vulkan) at scale 2.
 
 | | |
 |---|---|
-| ![The modeler with the DamagedHelmet glTF sample in Material shading and the Materials tab](docs/images/modeler.webp) | ![The node graph app: nodes with sliders and a select inside, wires, a minimap](docs/images/nodegraph.webp) |
-| **A 3D modeler** (`apps/modeler`): the Khronos DamagedHelmet sample in four views with material shading, docking panels, and its texture maps. | **A node graph** (`apps/nodegraph`): the nodes are real UI with widgets inside; CSS styles the wires. |
-| ![A dashboard with four tiles, sparklines, a live line chart with a tooltip, an area, a donut and a bar chart](docs/images/dashboard.webp) | ![The CSS editor of the showcase with a completion list and the doc of the selected property](docs/images/code-completion.webp) |
-| **A live dashboard** with `rf-charts`: one new sample per frame (`crates/rf-charts/examples/dashboard.rs`). | **A code editor** with completion. The list and the docs come from the live type registry (`rf-complete`). |
-| ![The rich text editor demo: a toolbar and an editable document with a heading, a list and a quote](docs/images/rich-text.webp) | ![The showcase app: the state and signals demo, with its CSS in a live editor](docs/images/showcase.webp) |
-| **Rich text editing** (`contenteditable`) with a toolbar, in the platform skin, light side. | **The showcase** (`apps/showcase`): every demo with its CSS to edit live. |
+| ![The modeler with the DamagedHelmet glTF sample in one large perspective view with Material shading, the outliner, the properties and the timeline](docs/images/modeler.webp) | ![The node graph app: nodes with sliders and a select inside, wires, a minimap](docs/images/nodegraph.webp) |
+| **A 3D modeler** (`apps/modeler`): the Khronos DamagedHelmet sample with material shading, docking panels, an outliner, properties and a timeline. | **A node graph** (`apps/nodegraph`): the nodes are real UI with widgets inside; CSS styles the wires. |
+| ![The buttons demo in the Tokyo skin: variants, gradient and glass buttons, icons, sizes and a floating action button](docs/images/buttons.webp) | ![The parallax demo: a night scene in layers with stars, a shooting star, a moon, mountains and fireflies](docs/images/parallax.webp) |
+| **Buttons** in the Tokyo skin: variants, gradient and glass, icons, shapes and sizes. Each variant is a class and a few rules. | **Parallax**: a night scene in layers that move at different speeds. Only transforms and opacity change. |
+| ![The CSS editor of the showcase with a completion list and the doc of the selected property, over the colour palette demo](docs/images/code-completion.webp) | ![The rich text editor demo in the Tokyo skin: a toolbar and an editable document with a heading, a list and a quote](docs/images/rich-text.webp) |
+| **A code editor** with completion. The list and the docs come from the live type registry (`rf-complete`). Above it, theme palettes that move from one to the next. | **Rich text editing** (`contenteditable`) with a toolbar. |
+| ![A dashboard with four tiles, sparklines, a live line chart with a tooltip, an area, a donut and a bar chart](docs/images/dashboard.webp) | ![The dark and light demo: the same widgets on the dark and the light side of the Tokyo skin, side by side](docs/images/dark-and-light.webp) |
+| **A live dashboard** with `rf-charts`: one new sample per frame (`crates/rf-charts/examples/dashboard.rs`). | **Dark and light**: every skin has both sides; a class on a node picks the side for its subtree. |
 
 ## Quick start
 
-renderfi is not on crates.io. Clone the repository, then get the CPU
-renderer (fatmap) once:
+renderfi is not on crates.io. Clone the repository and run the apps; they
+draw with the GPU. The CPU renderer (fatmap) is the opt-in feature
+`cpu-renderer`: the tests use it, and so do pictures without a window.
+Get fatmap once before you run the tests or turn the feature on:
 
 ```sh
-sh scripts/bootstrap.sh                  # Windows: scripts\bootstrap.cmd
+sh scripts/bootstrap.sh                  # fatmap, for the tests and cpu-renderer. Windows: scripts\bootstrap.cmd
 cargo run --release -p showcase          # every demo, with its CSS to edit live
 cargo run --release -p modeler           # a 3D modeler with docking panels
 cargo run --release -p nodegraph         # the node graph
@@ -371,7 +401,7 @@ print("wrote", out)
 ```
 
 ```sh
-cargo build --release -p rf-capi && python3 examples/python/hello.py
+cargo build --release -p rf-capi --features cpu-renderer && python3 examples/python/hello.py
 ```
 
 The C, C++ and Swift versions are in

@@ -167,7 +167,7 @@ mod capture {
             if same && sent.paint == Some(ui.paint_state()) && !ui.is_animating() {
                 return Ok(Json::obj([("frame", sent.frame.into()), ("unchanged", true.into())]));
             }
-            let shot = ui.render(w.round() as u32, h.round() as u32, scale);
+            let shot = crate::agent::cpu_picture(ui, w, h, scale)?;
             // (the window did not get this frame: it draws its next one in any case)
             ui.request_redraw();
             let paint = Some(ui.paint_state());

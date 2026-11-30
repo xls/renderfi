@@ -20,7 +20,7 @@ if ($argv.Count -gt 0) { $name = $argv[0] }
 Push-Location $root
 try {
     $cc = Get-CompilerOrStop $env:CC
-    Invoke-Tool cargo @("build", "-q", "--release", "-p", "rf-capi")
+    Invoke-Tool cargo @("build", "-q", "--release", "-p", "rf-capi", "--features", "cpu-renderer")
     $lib = Get-CLibrary $root
     $native = @(Get-NativeLibs $lib)
     New-Item -ItemType Directory -Force -Path "out" | Out-Null

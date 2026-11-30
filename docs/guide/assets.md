@@ -95,9 +95,9 @@ include!(concat!(env!("OUT_DIR"), "/assets.rs"));
 
 ```rust
 // from: apps/modeler/src/main.rs#use-assets
-    // examples/modeler is in the binary (build.rs); RF_ASSETS_DIR=examples/modeler
-    // reads the files from disk instead and reloads CSS, languages and icons live
-    rf_app::use_assets(&mut ui, &platform, renderfi::BundleAssets::new(ASSETS));
+        // examples/modeler is in the binary (build.rs); RF_ASSETS_DIR=examples/modeler
+        // reads the files from disk instead and reloads CSS, languages and icons live
+        rf_app::use_assets(&mut ui, platform, renderfi::BundleAssets::new(ASSETS));
 ```
 
 ```rust

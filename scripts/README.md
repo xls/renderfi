@@ -34,7 +34,7 @@ That changes no setting. The scripts need no administrator rights.
 
 | Linux, macOS | PowerShell | cmd.exe | What it does |
 |---|---|---|---|
-| `bootstrap.sh` | `bootstrap.ps1` | `bootstrap.cmd` | Gets fatmap, the CPU renderer, at the commit of `third_party/fatmap.lock`. |
+| `bootstrap.sh` | `bootstrap.ps1` | `bootstrap.cmd` | Gets fatmap, the CPU renderer, at the commit of `third_party/fatmap.lock`. Only the tests and builds with the feature `cpu-renderer` need it. |
 | `bootstrap_angelscript.sh` | `bootstrap_angelscript.ps1` | `bootstrap_angelscript.cmd` | Gets AngelScript for the example script host. |
 | `build_angelscript_example.sh` | `build_angelscript_example.ps1` | `build_angelscript_example.cmd` | Builds the AngelScript example host and runs its test. `--no-test`, `--no-cargo`, `--no-fetch`. |
 | `bootstrap_quickjs.sh` | `bootstrap_quickjs.ps1` | `bootstrap_quickjs.cmd` | Gets QuickJS (quickjs-ng, hash checked) for the JavaScript and TypeScript script host. |
@@ -44,6 +44,7 @@ That changes no setting. The scripts need no administrator rights.
 | `build_c_assets_example.sh` | `build_c_assets_example.ps1` | `build_c_assets_example.cmd` | Packs assets into a C array and builds the example that uses it. |
 | `build_cpp_example.sh` | `build_cpp_example.ps1` | `build_cpp_example.cmd` | Builds and runs the C++ examples. |
 | `build_web.sh` | `build_web.ps1` | `build_web.cmd` | Builds an app for the web into `out/web/<package>`. |
+| `build_pages.sh` | `build_pages.ps1` | `build_pages.cmd` | Builds the website into `out/pages`: the landing page of `site/` and the web apps of `site/apps.txt` under `demos/`. GitHub Pages gets the same site. |
 | `web_env.sh` | `web_env.ps1` | `web_env.cmd` | Finds the Rust toolchain for the web and sets `PATH`, `RUSTC` and `WEB_TARGET` in the session that runs it. The other web scripts use it. |
 | `check_web.sh` | `check_web.ps1` | `check_web.cmd` | `cargo check` (or `clippy`) of the web build. |
 | `test_web.sh` | `test_web.ps1` | `test_web.cmd` | Builds the web apps and tests them with Node or Deno, without a browser. |

@@ -2326,3 +2326,33 @@ fn the_properties_follow_the_active_object_and_the_element_buttons_the_mode() {
     assert_ne!(stats.verts, 8);
     t.png("properties-helmet");
 }
+
+/// The `on-click` of each item of the menu that holds `item` ("-" for none).
+fn menu_actions(ui: &Ui, menu: NodeId) -> Vec<String> {
+    let children = ui.context().tree().get(menu).map(|m| m.children.clone()).unwrap_or_default();
+    children.iter().map(|&n| ui.get(n, "on-click").ok().and_then(|v| v.as_str().map(str::to_string)).unwrap_or_else(|| "-".into())).collect()
+}
+
+#[test]
+fn a_build_without_tools_takes_their_menu_items_away() {
+    let mut t = T::new();
+    let menu = t.ui.find("opt-normals").and_then(|n| t.ui.context().tree().get(n)).and_then(|n| n.parent).expect("the View menu");
+    let before = menu_actions(&t.ui, menu);
+    assert!(before.iter().any(|n| n == "profiler.toggle"), "{before:?}");
+    crate::tool_panel::remove_menu(&mut t.ui);
+    t.frame();
+    assert!(t.ui.find("edit-layout").is_none() && t.ui.find("profiler-overlay").is_none());
+    let after = menu_actions(&t.ui, menu);
+    assert_eq!(after.len(), before.len() - 8, "{after:?}");
+    assert_eq!(after.last().map(String::as_str), Some("view.normals"), "the menu ends with the last view option: {after:?}");
+}
+
+#[test]
+fn the_views_wait_for_a_frame_until_each_has_a_picture() {
+    let mut t = T::new();
+    // T::new ran frames: every view on show has its picture
+    assert!(!t.app.views.waiting(&mut t.ui));
+    // a view that was never drawn is waiting
+    t.app.views.scenes.clear();
+    assert!(t.app.views.waiting(&mut t.ui));
+}

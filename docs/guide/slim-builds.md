@@ -1,9 +1,21 @@
 # Slim builds: pick the parts of the engine
 
 renderfi is split into crates, and each crate has Cargo features for its
-optional parts. The default features turn **everything** on, so the
-examples and a new app get it all. An app that wants a smaller program turns
-the defaults off (`default-features = false`) and lists the parts it uses.
+optional parts. The default features turn **everything but the CPU
+renderer** on, so the examples and a new app get it all and draw with the
+GPU. An app that wants a smaller program turns the defaults off
+(`default-features = false`) and lists the parts it uses.
+
+**The CPU renderer is opt-in** on every target (Linux, Windows, macOS and
+the C library; the web never has it). A default build draws with the GPU
+only: Vulkan, Direct3D 12, Metal or WebGPU. Turn it on with the feature
+`cpu-renderer` (renderfi, rf-render, rf-app, rf-capi, and the apps that
+have a fallback, for example `cargo run -p modeler --features
+cpu-renderer`). Tests that compare CPU pictures get it through their
+dev-dependencies: rf-testkit turns it on by default, and a crate whose
+tests draw by themselves names it (`renderfi = { path = ..., features =
+["cpu-renderer"] }` under `[dev-dependencies]`). `scripts/bootstrap.sh`,
+which fetches fatmap, is only needed for this feature and for the tests.
 Features only add: a part is either in the program or not, and a part that
 is off costs nothing (its code is not in the binary).
 
@@ -18,10 +30,12 @@ and degrades in a clear way:
 - Without `bidi` all text is laid out left to right; without `color-emoji`
   colour fonts draw in the text colour; without `system-fonts` only the
   app's fonts are used.
-- Without `cpu-renderer` (the CPU renderer, fatmap) a window draws with
-  the GPU only. When no GPU renderer can start, rf-app says so on stderr
-  ("no usable GPU, and this build has no CPU renderer ...") and each frame
-  fails with that error. `Ui::render`, `render_to_png` and the CPU 3D
+- Without `cpu-renderer` (the CPU renderer, fatmap; off by default) a
+  window draws with the GPU only. When no GPU renderer can start, rf-app
+  says so on stderr ("no usable GPU, and this build has no CPU renderer
+  ...") and each frame fails with that error. `RF_RENDERER=cpu` gives the
+  same error. The inspector's screenshots (`Page.captureScreenshot`) fail
+  with a message that names the feature. `Ui::render`, `render_to_png` and the CPU 3D
   renderer (`Soft3d`) are not there; vector colour glyphs (COLR, SVG
   fonts) draw in one colour, as on the web.
 - Without `font-sans-bold` bold text is the regular face made bold by
@@ -45,13 +59,14 @@ when hello, slim or the game HUD grows over its limit.
 
 | build | what is in | binary | resident |
 |---|---|---|---|
-| hello | core only: `font-sans`, PNG and JPEG (it shares its package with slim); rf-app without tools, GPU renderer only | 4.50 MB | 7 MB |
-| game HUD | core only: `font-sans`, `animations`, PNG; rf-app without tools, GPU renderer only; its own native widget | 4.51 MB | 7 MB |
-| slim | core with `font-sans`, PNG and JPEG; rf-widgets `basic`; rf-app without tools, GPU renderer only | 4.91 MB | 12 MB |
-| full | the modeler: every feature, every widget, the tools (`dist`) | 15.81 MB | 82 MB |
+| hello | core only: `font-sans`, PNG and JPEG (it shares its package with slim); rf-app without tools, GPU renderer only | 4.66 MB | 7 MB |
+| game HUD | core only: `font-sans`, `animations`, PNG; rf-app without tools, GPU renderer only; its own native widget | 4.69 MB | 8 MB |
+| slim | core with `font-sans`, PNG and JPEG; rf-widgets `basic`; rf-app without tools, GPU renderer only | 5.07 MB | 12 MB |
+| full | the modeler: every default feature (no CPU renderer), every widget, the tools (`dist`) | 15.55 MB | 26 MB |
 
-The C library: `librenderfi_c.so` is 19.2 MB with every feature (`dist`)
-and 10.3 MB with `--no-default-features --features font-sans,animations`
+The C library: `librenderfi_c.so` is 20.2 MB with the default features
+(`dist`; every feature but the CPU renderer, which adds about 1 MB) and
+10.2 MB with `--no-default-features --features font-sans,animations`
 (`slim`).
 
 The small builds grew by about 0.4 MB on 2026-11-29 (hello from 4.09 MB).
@@ -120,7 +135,7 @@ renderer (fatmap), the developer tools or the screen reader bridge.
 
 | feature | what it gives |
 |---|---|
-| `cpu-renderer` | the CPU renderer (fatmap, C code): the fallback when no GPU works, `RF_RENDERER=cpu`, `Ui::render`, `render_to_png`, `render_into`, the CPU 3D renderer. Without it fatmap is not built or linked. Never on the web |
+| `cpu-renderer` | **off by default.** The CPU renderer (fatmap, C code): the fallback when no GPU works, `RF_RENDERER=cpu`, `Ui::render`, `render_to_png`, `render_into`, the CPU 3D renderer. Without it fatmap is not built or linked. Never on the web |
 | `default-fonts` | the three bundled Noto Sans fonts (about 1.8 MB), so text works with no setup: `font-sans`, `font-sans-bold` and `font-mono` |
 | `font-sans` | Noto Sans Regular (0.6 MB), for all sans text; without `font-sans-bold` bold is made by drawing |
 | `font-sans-bold` | Noto Sans Bold (0.6 MB) |
@@ -166,18 +181,21 @@ widgets use the same ones.
 
 | crate | feature | what it gives |
 |---|---|---|
-| rf-app | `cpu-renderer` | the CPU renderer as the fallback of windows (renderfi's `cpu-renderer`) |
+| rf-app | `cpu-renderer` | off by default: the CPU renderer as the fallback of windows (renderfi's `cpu-renderer`), and the inspector's screenshots |
 | rf-app | `tools` | the profiler, the inspector, the layout editor, the inspection protocol (`rf_app::tools`) and the frame rate line (`RF_SHOW_FPS`) |
 | rf-app | `accessibility` | the screen reader bridge of the OS (rf-access); without it `accessibility()` gives a bridge that does nothing |
 | rf-image | one per decoder | as renderfi's image features (renderfi forwards them) |
 | rf-text | `bidi`, `color-emoji`, `system-fonts` | as renderfi's (renderfi forwards them) |
-| rf-render | `cpu-renderer` | as renderfi's (renderfi forwards it); crates that only need the display list or the GPU builder take rf-render with `default-features = false` |
+| rf-render | `cpu-renderer` | as renderfi's (renderfi forwards it); off by default |
+| rf-testkit | `cpu-renderer` | on by default: screenshots and golden pictures. Without it (`default-features = false`) the driver, the locators, text goldens and the input recorder stay, and the crate builds for the web |
+| rf-inspect | `cpu-renderer` | the pictures of the inspection protocol (rf-app's `cpu-renderer` turns it on) |
 | rf-access | `bridge` | the OS bridge itself |
 | rf-store | `ui`, `widgets`, `charts`, `sqlite` | views for `<repeat>` lists, the data grid and the tree view, chart series; the SQLite backend (opened at run time). All are defaults; with none, rf-store needs only rf-core |
 
 ### rf-capi (the C library)
 
-The C library has the same names: `cpu-renderer`, `widgets`,
+The C library has the same names: `cpu-renderer` (off by default: add
+`--features cpu-renderer`), `widgets`,
 `code-editor`, `lsp`, `tools`, `accessibility`, `sandbox`, `components`,
 and renderfi's features, and `store` (the local database rf-store, the
 `rfCreateStore` functions; see [data-store.md](data-store.md)). `code-editor` also has the glue between an editor and the editor help of script hosts (`rfCodeEditorAttachScript`, rf-complete), and `tools` has the checklist of native widgets (`rfCheckNativeWidgets`, rf-contract). Without `cpu-renderer`, `rfRenderToImage` returns
@@ -201,7 +219,7 @@ cargo build --profile slim -p rf-capi --no-default-features --features font-sans
 
 ## Cargo.toml snippets
 
-**Full** (the default: everything):
+**Full** (the default: everything but the CPU renderer):
 
 ```toml
 [dependencies]
@@ -295,7 +313,8 @@ rectangles only, so the GPU draws boxes and fills no paths), copies the
 game state into the HUD (only the values that changed) and draws the
 frame: the scene under the HUD. When the program ends it prints how long
 its frames took on the CPU (`--demo` lets the game play itself, for a
-busy screen). `--shots DIR` plays five scripted scenes with
+busy screen). `--shots DIR` (with `--features shots`: it needs the CPU
+renderer) plays five scripted scenes with
 a fixed seed and clock (a fight, overdrive, the inventory, the pause menu,
 game over) and saves pictures, with no window. The tests play the game
 headless with a fixed seed: they move, shoot and kill, take damage, use
@@ -309,7 +328,7 @@ is still the HUD over a scripted demo, not the game. The top of
 
 ```sh
 cargo run --release -p game-hud
-cargo run --release -p game-hud -- --shots out/game_hud   # PNGs of five scenes, no window
+cargo run --release -p game-hud --features shots -- --shots out/game_hud   # PNGs of five scenes, no window
 cargo run --release -p game-hud -- --demo                 # the game plays itself
 scripts/build_c_example.sh game_hud                       # Windows: scripts\build_c_example.cmd game_hud
 ```

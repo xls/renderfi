@@ -7,17 +7,29 @@ description: Build a renderfi app for release on Linux (Wayland, X11), Windows (
 
 One Rust program runs on every desktop system and, with `rf_app::run`, in a browser. The platform pages have the details and the checks by hand: `docs/platforms/linux.md`, `docs/platforms/windows.md`, `docs/platforms/macos.md`, `docs/platforms/web.md`.
 
-## Before any build
+## The CPU renderer is opt-in
+
+A default build on every target (Linux, Windows, macOS, the web, the C
+library) has only the GPU renderers: Vulkan, Direct3D 12, Metal, WebGPU.
+The CPU renderer (fatmap, C code) is the Cargo feature `cpu-renderer` of
+renderfi, rf-render, rf-app, rf-capi and the apps with a fallback
+(`--features cpu-renderer`). Turn it on only when the release must also
+run on machines without a working GPU (about 1 MB). Without it, a machine
+with no usable GPU gets the error "no usable GPU, and this build has no
+CPU renderer ...". The tests turn it on through their dev-dependencies.
+
+fatmap is fetched once, for the tests and for builds with the feature:
 
 ```sh
-sh scripts/bootstrap.sh        # fatmap, the CPU renderer (C). Once, and after third_party/fatmap.lock changes
+sh scripts/bootstrap.sh        # fatmap (C). Once, and after third_party/fatmap.lock changes
 ```
 
 ```bat
 scripts\bootstrap.cmd
 ```
 
-The build needs a C compiler for fatmap. There are no dependencies from crates.io.
+A build with the feature needs a C compiler for fatmap. There are no
+dependencies from crates.io.
 
 ## The profiles
 
@@ -36,14 +48,14 @@ cargo build --profile dist -p showcase       # the program is target/dist/showca
 
 - One binary serves Wayland and X11. `Platform::new` uses Wayland when `WAYLAND_DISPLAY` is set, else X11. `RF_PLATFORM=x11` forces one.
 - The system libraries (libwayland-client, libxkbcommon, libX11, Vulkan, libcurl for HTTPS) are opened at run time. The program starts without them and says what is missing. So there is nothing to link against, and the list of packages to depend on is short.
-- The renderer is Vulkan (a 1.3 driver), with the CPU renderer as the fallback.
+- The renderer is Vulkan (a 1.3 driver); the CPU renderer is the fallback only with `cpu-renderer`.
 - Ship the assets inside the binary: "Ship a single binary" in [assets.md](../../../docs/guide/assets.md#ship-a-single-binary).
 - Packages (AppImage, Flatpak) are not scripted yet (`docs/ROADMAP.md`, part 4). A `.desktop` file needs the `app_id` of the window as its name, so the desktop finds the icon.
 
 ## Windows (MSVC, clang-cl)
 
 1. Install Rust with the MSVC toolchain (`stable-x86_64-pc-windows-msvc`) and the "Desktop development with C++" part of Visual Studio or the Build Tools.
-2. For fatmap, add the Visual Studio component "C++ Clang Compiler for Windows". The build finds `clang-cl` by itself and prefers it: its code is faster. Without it the build uses `cl` and prints one line that says so.
+2. For fatmap (only with `cpu-renderer` and for the tests), add the Visual Studio component "C++ Clang Compiler for Windows". The build finds `clang-cl` by itself and prefers it: its code is faster. Without it the build uses `cl` and prints one line that says so.
 3. Build:
 
 ```bat
@@ -57,7 +69,7 @@ cargo build --profile dist -p showcase
 ```
 
 - The program is `target\dist\showcase.exe`. It needs no DLL of renderfi next to it.
-- The renderer is Direct3D 12, with the CPU renderer as the fallback. The system libraries are opened at run time.
+- The renderer is Direct3D 12; the CPU renderer is the fallback only with `cpu-renderer`. The system libraries are opened at run time.
 - `RF_BUILD_VERBOSE=1` prints the C compiler and its flags. "failed to run the C compiler" means that neither `clang-cl` nor `cl` was found.
 - From Linux, type-check the Windows code with `scripts/check_windows.sh` (nothing is linked).
 - Installers (MSI, MSIX) and code signing are not scripted yet.
