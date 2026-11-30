@@ -66,6 +66,7 @@ const STYLES: &str = "
   hr { height: 1px; margin: 0.5em 0; background-color: currentColor; opacity: 0.4 }
   pre { font-family: mono; white-space: pre }
   a, label, text { display: inline }
+  br { white-space: pre-line }
   a { color: #0000ee; text-decoration: underline; cursor: pointer }
   strong, th { font-weight: bold }
   em, cite, dfn, var { font-style: italic }

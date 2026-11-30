@@ -80,11 +80,19 @@ struct TextBuf {
 }
 
 impl TextBuf {
-    fn push_ws(&mut self) {
+    /// A white space character `ch`. A run of them is one space; in HTML
+    /// (`breaks`) a run with a line break in it is one line break, which
+    /// the engine shows as a space unless `white-space` keeps line breaks
+    /// (`pre-line`, `pre-wrap`).
+    fn push_ws(&mut self, ch: char, breaks: bool) {
         if !self.last_space {
             self.first_space |= self.s.is_empty();
             self.s.push(' ');
             self.last_space = true;
+        }
+        if breaks && ch == '\n' && self.s.ends_with(' ') {
+            self.s.pop();
+            self.s.push('\n');
         }
     }
 
@@ -212,7 +220,7 @@ impl<'a> Parser<'a> {
                 }
                 self.text.pre_started = true;
             } else if is_ws(ch) {
-                self.text.push_ws();
+                self.text.push_ws(ch, self.html);
             } else {
                 self.text.push(ch, pos);
             }
@@ -325,7 +333,8 @@ impl<'a> Parser<'a> {
                 }
             }
             // only whitespace: keep one space between two sibling elements (rule 2)
-            None if t.s == " " && before_element && self.has_children() => {
+            None if (t.s == " " || t.s == "\n") && before_element && self.has_children() => {
+                t.s = " ".into();
                 let pos = self.c.pos();
                 self.add_node(NodeKind::Text(t.s), pos);
             }
@@ -878,11 +887,11 @@ impl<'a> Parser<'a> {
                 // (one space between two elements: collapsible at both ends)
                 let (lead, trail) = collapsible.get(&i).copied().unwrap_or((t == " ", t == " "));
                 let NodeKind::Text(t) = &mut self.doc.nodes[i].kind else { return };
-                if lead && flow.space && t.starts_with(' ') {
+                if lead && flow.space && t.starts_with([' ', '\n']) {
                     t.remove(0);
                 }
                 if !t.is_empty() {
-                    let ends = trail && t.ends_with(' ');
+                    let ends = trail && t.ends_with([' ', '\n']);
                     flow.space = ends;
                     flow.trailing = ends.then_some(i);
                 }
@@ -964,7 +973,7 @@ impl Flow {
     fn line_end(&mut self, doc: &mut Document) {
         if let Some(i) = self.trailing.take()
             && let NodeKind::Text(t) = &mut doc.nodes[i].kind
-            && t.ends_with(' ')
+            && t.ends_with([' ', '\n'])
         {
             t.pop();
         }

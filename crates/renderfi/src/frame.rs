@@ -3122,6 +3122,9 @@ fn pieces<'a>(
             placeholder = false;
         }
         out.placeholder = placeholder;
+        if !placeholder && !is_kind(ctx, node, types.input) {
+            text = shown_breaks(text, &own, types);
+        }
         // on a web page a text that is its own paragraph (a flex item of
         // words, say) starts a line: a collapsible space at its start goes
         if types.anonymous.is_some()
@@ -3150,6 +3153,17 @@ fn pieces<'a>(
         }
     }
     out
+}
+
+/// The text of a web page with its line breaks as `white-space` shows
+/// them: a line break that a page read as HTML has in its text (a run of
+/// white space with a line break, see rf-markup) is a space unless
+/// `white-space` keeps line breaks (`pre-line`, `pre-wrap` ...).
+fn shown_breaks<'a>(text: Cow<'a, str>, st: &TextStyle, types: TextTypes) -> Cow<'a, str> {
+    if types.anonymous.is_none() || !text.contains('\n') || (st.rare != 0 && st.rare().text4 & rf_core::style::TextRare::KEEP_BREAKS != 0) {
+        return text;
+    }
+    Cow::Owned(text.replace('\n', " "))
 }
 
 /// The pieces and boxes of `children` for [`pieces`]: `start` is where the
@@ -3195,7 +3209,7 @@ fn add_pieces<'a>(
         // a text node with pieces inside shows them, not its own text (as a
         // text node at the top does); a span shows its text, then its pieces
         let own = is_kind(ctx, c, types.span) || !kids.iter().any(|&k| flows(ctx, k, types, styles(k).map_or((false, false), |s| (s.inline, s.atomic))));
-        let mut text = if own { resolve_text(ctx, c, language) } else { Cow::Borrowed("") };
+        let mut text = if own { shown_breaks(resolve_text(ctx, c, language), &style, types) } else { Cow::Borrowed("") };
         if style.bits & TextStyle::TRANSFORM != 0 {
             text = transform_text(text, style.bits & TextStyle::TRANSFORM);
         }

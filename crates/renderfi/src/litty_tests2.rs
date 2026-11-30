@@ -73,3 +73,50 @@ fn a_flex_item_of_words_updates_like_a_full_build() {
     ];
     steps_like_full_builds(FLEX_TEXT, 412.0, 900.0, &steps);
 }
+
+/// Headings in a centred column, each at most 9em wide: a line break in
+/// the text with `white-space: pre-line`, `pre-wrap`, `pre`, a `<br>`, and
+/// the same text with `white-space: normal` (litty's contest intro).
+const BREAKS: &str = "<link rel=\"preset\" href=\"html\"><body style=\"margin: 0\">
+  <style>.col { display: flex; flex-direction: column; align-items: center; width: 412px } h1 { margin: 0; max-width: 9em; font: 900 36px sans-serif; text-align: center }</style>
+  <div class=\"col\"><h1 id=\"line\" style=\"white-space: pre-line\">Season 7
+Episode 22</h1></div>
+  <div class=\"col\"><h1 id=\"wrap\" style=\"white-space: pre-wrap\">Season 7
+Episode 22</h1></div>
+  <div class=\"col\"><h1 id=\"pre\" style=\"white-space: pre\">Season 7
+Episode 22</h1></div>
+  <div class=\"col\"><h1 id=\"br\">Season 7<br>Episode 22</h1></div>
+  <div class=\"col\"><h1 id=\"normal\">Season 7
+Episode 22</h1></div>
+  <div class=\"col\"><h1 id=\"one\">Episode 22</h1></div>
+</body>";
+
+/// A line break that `white-space` keeps is a forced break, also when the
+/// box is as wide as its content: the heading is as wide as its widest
+/// line. Chromium: the pre-line heading 190.08 wide (the widest line), not
+/// the 324 of its max-width (renderfi had 324: the line break was a
+/// space). With `white-space: normal` the line break is a space.
+#[test]
+fn a_kept_line_break_is_a_forced_break() {
+    let ui = load(BREAKS, 412.0, 900.0);
+    let one = rect(&ui, "one");
+    for id in ["line", "wrap", "pre", "br"] {
+        let r = rect(&ui, id);
+        assert_eq!(r.2, one.2, "{id}: as wide as its widest line: {r:?} {one:?}");
+        assert_eq!(r.3, 2.0 * one.3, "{id}: two lines: {r:?}");
+    }
+    let normal = rect(&ui, "normal");
+    assert_eq!(normal.2, 324.0, "the break is a space: the words wrap at 9em: {normal:?}");
+}
+
+/// The white-space changes: an update equals a full build.
+#[test]
+fn kept_line_breaks_update_like_a_full_build() {
+    let steps: Vec<Step> = vec![
+        Box::new(|ui| ui.set_style(ui.find("line").unwrap(), "white-space: normal").unwrap()),
+        Box::new(|ui| ui.set_style(ui.find("normal").unwrap(), "white-space: pre-line").unwrap()),
+        Box::new(|ui| ui.set(ui.find("one").unwrap(), "text", "Episode\n22").unwrap()),
+        Box::new(|ui| ui.set_style(ui.find("line").unwrap(), "").unwrap()),
+    ];
+    steps_like_full_builds(BREAKS, 412.0, 900.0, &steps);
+}
