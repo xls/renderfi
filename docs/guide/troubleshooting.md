@@ -390,8 +390,8 @@ Look first: `RF_SHOW_FPS=1` shows the frame rate, the time between the last two 
 | the frame rate is half the display's | the loop draws without the clock and with FIFO, or the app asks for a frame only every second display frame | use `FrameClock` (or `AppWindow`); do not sleep in the loop |
 | animations run at about 4 frames per second | the window system sends no frame events (a hidden or covered window gets none; that is right), or its events never come | `RF_FRAME_CLOCK=timer` uses a timer instead: if that fixes a visible window, report the window system and its version |
 | a frame is late now and then, right after the app started to animate | the clock finds how late a frame can start (one or two late frames, once) | nothing; `RF_FRAME_CLOCK=early` turns late starts off |
-| input feels a frame late on a slow display (60 Hz) | the compositor adds a frame; the clock already starts frames as late as it can where the window system reports (Wayland) | check `input to screen ms` in the profiler; compare with `RF_FRAME_CLOCK=off` and `RF_PRESENT_MODE=vsync` |
-| the picture tears | `RF_PRESENT_MODE=immediate` is set | use `low-latency` (the default) or `vsync` |
+| input feels a frame late on a slow display (60 Hz) | the compositor adds a frame; the clock already starts frames as late as it can where the window system reports (Wayland) | check `input to screen ms` in the profiler; compare with `RF_FRAME_CLOCK=off` and `RF_PRESENT_MODE=low-latency` |
+| the picture tears | `RF_PRESENT_MODE=immediate` is set | use `vsync` (the default) or `low-latency` |
 | the frame rate follows the mouse: animations run faster while the mouse moves | the display's frame does not wake the loop, or the system runs the display slowly until input comes | see [the frame rate follows the mouse](#the-frame-rate-follows-the-mouse) |
 | an idle app wakes up | something asks for frames: an animation that never ends (`animation: ... infinite` on a hidden node counts), a timer of your own | `ui.is_animating()` in the loop says so; the frame clock itself asks for nothing while it is false |
 

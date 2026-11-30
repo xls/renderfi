@@ -152,7 +152,8 @@ impl rf_app::App for App {
             saved.tick();
         }
         let drew = win.draw();
-        if drew {
+        // (the rate counts the frames the display got)
+        if drew && win.presented() {
             let Stage { ui, show } = &mut win.ui;
             show.frame_drawn(ui, Instant::now());
         }

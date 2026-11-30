@@ -532,11 +532,11 @@ loop {
 | idle is idle | nothing animates: no frame events, no timer, no wake-ups |
 | frames start late | where the window system reports shown frames (Wayland), a frame starts as late as it still gets into its display frame, so its input is as new as it can be |
 
-`clock.stats()` has the numbers: frames, missed frames, the interval, the latency from input to the screen. With `RF_SHOW_FPS=1` every window shows them in a small line in its corner. The rate is measured over the frames that come one after the other; half a second after the last frame the line says `idle (no frames needed)` (an `AppWindow` draws one frame for that; a loop of its own shows it with its next frame). In the profiler they are the lane "frame clock" and the counters `frame interval ms`, `frame work ms`, `frame slack ms`, `input latency ms`, `present error ms` (shown minus predicted) and `frames missed`.
+`clock.stats()` has the numbers: frames, missed frames, the interval, the latency from input to the screen. With `RF_SHOW_FPS=1` every window shows them in a small line in its corner. The rate is measured over the frames that come one after the other, and only once they span a quarter second (`rf_app::frame_rate`: two frames close together after a pause are no rate); half a second after the last frame the line says `idle (no frames needed)` (an `AppWindow` draws one frame for that; a loop of its own shows it with its next frame). In the profiler they are the lane "frame clock" and the counters `frame interval ms`, `frame work ms`, `frame slack ms`, `input latency ms`, `present error ms` (shown minus predicted) and `frames missed`.
 
 | variable | effect |
 |---|---|
-| `RF_PRESENT_MODE` | `low-latency` (the default: the newest frame goes out at once; Vulkan mailbox), `vsync` (FIFO: least power for a loop that draws without the clock), `immediate` |
+| `RF_PRESENT_MODE` | `vsync` (the default: FIFO; with the frame clock one frame per display frame, and never more frames than the display shows), `low-latency` (the newest frame goes out at once; Vulkan mailbox; only the frame clock holds the rate), `immediate` |
 | `RF_FRAME_CLOCK` | `timer`: a timer at the refresh rate instead of the display's events. `early`: frames start at the display's frame, never later. `off`: no pacing, a timer of 8 ms while something animates (the loop before the frame clock) |
 | `RF_RENDER_THREAD` | `1`: record and present on a render thread (`AppOptions::render_thread`); see [Threads](#threads) |
 | `RF_SHOW_FPS` | `1`: the frame rate line |
