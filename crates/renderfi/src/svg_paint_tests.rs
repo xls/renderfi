@@ -206,3 +206,83 @@ fn transform_box_content_box_moves_the_origin() {
     assert_ne!(draw("content-box"), 0xffff_0000);
     assert_ne!(draw("fill-box"), 0xffff_0000);
 }
+
+/// Two lines, 4 units thick: one at y 6 with a stroke attribute of its
+/// own (green), one at y 18 with class `accent` and no stroke of its own
+/// (the root's currentColor), and a third at y 12 with a `style`
+/// attribute (yellow).
+const TWO_LINES: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="4"><g><path id="top" d="M0 6 L24 6" stroke="#00ff00"/><path d="M0 12 L24 12" style="stroke: #ffff00"/></g><path class="accent" d="M0 18 L24 18"/></svg>"##;
+
+#[test]
+fn page_rules_reach_the_shapes_inside() {
+    // the page's rule wins over the presentation attribute and loses to
+    // the style attribute, as on the web
+    let (mut ui, _) = icon(".i path { stroke: #0000ff }", TWO_LINES);
+    assert_eq!((px(&mut ui, 12, 6), px(&mut ui, 12, 12), px(&mut ui, 12, 18)), (0xff00_00ff, 0xffff_ff00, 0xff00_00ff));
+    assert!(ui.take_warnings().is_empty());
+    // a class, an id, an attribute, a child combinator, and `svg` before it
+    let (mut ui, _) = icon("svg .accent { stroke: #0000ff } #top { stroke: #ffffff }", TWO_LINES);
+    assert_eq!((px(&mut ui, 12, 6), px(&mut ui, 12, 18)), (0xffff_ffff, 0xff00_00ff));
+    let (mut ui, _) = icon(".p .i > g > path[stroke] { stroke: #0000ff }", TWO_LINES);
+    assert_eq!((px(&mut ui, 12, 6), px(&mut ui, 12, 18)), (0xff00_00ff, 0xffff_0000));
+    // a rule that does not match: the picture as it is
+    let (mut ui, _) = icon(".nope path { stroke: #0000ff }", TWO_LINES);
+    assert_eq!((px(&mut ui, 12, 6), px(&mut ui, 12, 18)), (0xff00_ff00, 0xffff_0000));
+    // currentColor is the node's color, var() the node's variables
+    let (mut ui, _) = icon(".p { --c: #0000ff } .i .accent { stroke: var(--c) } .i #top { stroke: currentColor; stroke-width: 8 }", TWO_LINES);
+    assert_eq!((px(&mut ui, 12, 3), px(&mut ui, 12, 18)), (0xffff_0000, 0xff00_00ff));
+}
+
+#[test]
+fn hover_on_the_svg_node_restyles_its_shapes() {
+    let (mut ui, svg) = icon(".i:hover .accent { stroke: #ffffff } .i path:hover { stroke: #0000ff }", TWO_LINES);
+    assert_eq!(px(&mut ui, 12, 18), 0xffff_0000);
+    ui.input(crate::Input::PointerMove { x: 12.0, y: 18.0 });
+    assert_eq!(px(&mut ui, 12, 18), 0xffff_ffff, "svg:hover reaches the shape");
+    assert_eq!(px(&mut ui, 12, 6), 0xff00_ff00, ":hover on one shape does not match (no shape has states)");
+    ui.input(crate::Input::PointerMove { x: 40.0, y: 40.0 });
+    assert_eq!(px(&mut ui, 12, 18), 0xffff_0000);
+    // back and forth: the pictures of both states are kept
+    for _ in 0..3 {
+        ui.input(crate::Input::PointerMove { x: 12.0, y: 18.0 });
+        ui.render(48, 48, 1.0);
+        ui.input(crate::Input::PointerMove { x: 40.0, y: 40.0 });
+        ui.render(48, 48, 1.0);
+    }
+    let Some(crate::vectors::Graphic::Vector(v)) = ui.layout(svg).unwrap().image() else { panic!("no picture") };
+    assert!(v.styled_count() <= 2, "{}", v.styled_count());
+}
+
+#[test]
+fn a_class_for_the_shapes_draws_like_a_fresh_ui() {
+    let css = ".on .accent { stroke: #0000ff; stroke-width: 8 } .on g path { stroke: #ffffff }";
+    let (mut a, svg) = icon(css, TWO_LINES);
+    a.render(48, 48, 1.0);
+    a.set(svg, "class", "i on").unwrap();
+    let late = a.render(48, 48, 1.0);
+    let (mut b, s) = icon(css, TWO_LINES);
+    b.set(s, "class", "i on").unwrap();
+    let fresh = b.render(48, 48, 1.0);
+    for y in 0..48 {
+        for x in 0..48 {
+            assert_eq!(late.pixel(x, y), fresh.pixel(x, y), "{x},{y}");
+        }
+    }
+    assert_eq!((late.pixel(12, 16), late.pixel(12, 6), late.pixel(12, 12)), (0xff00_00ff, 0xffff_ffff, 0xffff_ff00));
+    // and back
+    a.set(svg, "class", "i").unwrap();
+    assert_eq!(a.render(48, 48, 1.0).pixel(12, 18), 0xffff_0000);
+}
+
+#[test]
+fn inline_svg_markup_shapes_take_the_page_css() {
+    let mut ui = Ui::with_threads(1);
+    ui.set_stylesheet("t", ".icon circle { fill: currentColor } .icon .bar { stroke: #0000ff }").unwrap();
+    let root = ui
+        .load_markup(r##"<box style="align-items: flex-start; color: #ff0000"><svg class="icon" style="width: 24; height: 24" viewBox="0 0 24 24"><circle cx="6" cy="6" r="4" fill="#00ff00"/><path class="bar" d="M0 18 L24 18" stroke="#00ff00" stroke-width="4"/></svg></box>"##)
+        .unwrap();
+    ui.set_root(root).unwrap();
+    let s = ui.render(48, 48, 1.0);
+    assert_eq!((s.pixel(6, 6), s.pixel(12, 18)), (0xffff_0000, 0xff00_00ff));
+}
+

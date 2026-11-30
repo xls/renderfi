@@ -979,7 +979,7 @@ fn use_cannot_multiply_a_long_path_without_end() {
 
 fn host(inherited: &[(&str, &str)], own: &[(&str, &str)]) -> Host {
     let v = |l: &[(&str, &str)]| l.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
-    Host { inherited: v(inherited), own: v(own) }
+    Host { inherited: v(inherited), own: v(own), ..Host::default() }
 }
 
 #[test]
@@ -1004,6 +1004,22 @@ fn host_css_inherited_values_lose_to_root_attributes() {
     assert_eq!(it.fill, Some(Paint::Color(0xff00_ff00)));
     // no host: the plain picture
     assert_eq!(parse_hosted(src, &Host::default()).unwrap(), parse(src).unwrap());
+}
+
+/// The page's rules for the elements inside: they win over the
+/// presentation attributes and the picture's `<style>` rules, and lose to
+/// a `style` attribute.
+#[test]
+fn host_css_for_the_shapes_inside() {
+    let src = r#"<svg viewBox="0 0 24 24"><style>.b { fill: #0000ff }</style><g class="a"><path d="M0 0 L9 9" fill="red"/><path class="b" d="M0 0 L9 9"/><path d="M0 0 L9 9" style="fill: #ffff00"/></g></svg>"#;
+    let list = shapes(src).unwrap();
+    assert_eq!(list.iter().map(|s| s.name.as_str()).collect::<Vec<_>>(), ["svg", "style", "g", "path", "path", "path"]);
+    assert_eq!((list[2].parent, list[3].parent, list[2].attr("class")), (Some(0), Some(2), Some("a")));
+    let green = || vec![("fill".to_string(), "#00ff00".to_string())];
+    let h = Host { shapes: vec![(3, green()), (4, green()), (5, green())], ..Host::default() };
+    let items = parse_hosted(src, &h).unwrap().flat_items();
+    let fills: Vec<_> = items.iter().map(|i| i.fill.clone()).collect();
+    assert_eq!(fills, [Some(Paint::Color(0xff00_ff00)), Some(Paint::Color(0xff00_ff00)), Some(Paint::Color(0xffff_ff00))]);
 }
 
 #[test]

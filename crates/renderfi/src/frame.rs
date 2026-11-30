@@ -6287,6 +6287,22 @@ impl FrameState {
             Some(Value::String(s)) => icon_source(&s),
             _ => None,
         };
+        // the page's rules for the elements inside the picture of an svg node (svg_shapes.rs)
+        if let Some(index) = pass.inputs.index.filter(|i| i.has_shape_rules())
+            && is_kind(ctx, id, pass.types.svg)
+        {
+            let shapes = match image_of(ctx, id, icon.as_deref(), pass.types.svg, pass.inputs.vectors, pass.inputs.images) {
+                Some(Ok(Graphic::Vector(v))) => {
+                    let env = ElEnv { type_names: &pass.names.types, atom_names: &pass.names.atoms, states: pass.inputs.states, containers: &self.containers, vars: &self.vars, generated: self.generated, starting: rf_core::NodeId::NULL };
+                    crate::svg_shapes::shape_declarations(index, El { ctx, id, env: &env }, v.shapes(), &vars, pass.viewport)
+                }
+                _ => Vec::new(),
+            };
+            let decls: Vec<(u32, &str, &str)> = shapes.iter().map(|(i, n, v)| (*i, n.as_str(), v.as_str())).collect();
+            if !decls.is_empty() || cs.text.svg_paint() != 0 {
+                Arc::make_mut(&mut cs).text.set_svg_paint(|p| p.set_shapes(&decls));
+            }
+        }
         // the scroll bar of a scroll container: from the skin's variables
         let mut bar = if cs.layout.overflow == L::Overflow::Scroll && !vars.is_empty() { ScrollbarStyle::read(|n| vars.get(n).map(String::as_str), "", ScrollbarStyle::DEFAULT) } else { ScrollbarStyle::DEFAULT };
         // `scrollbar-width` and `scrollbar-color` (inherited: a text value)

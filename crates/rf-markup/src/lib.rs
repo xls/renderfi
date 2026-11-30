@@ -33,7 +33,7 @@ mod selector;
 mod shorthand;
 
 pub use shorthand::{ANIMATION_ALL, ANIMATION_EXTRAS, ANIMATION_LONGHANDS, ANIMATION_RESET_DEFAULTS, ANIMATION_RESET_LONGHANDS, Expanded, TRANSITION_LONGHANDS, expand as expand_shorthand, family_longhands, is_range_name, join_lists, reads_node, resolve_pending};
-pub use cascade::Won;
+pub use cascade::{SHAPE_PROPERTIES, Won};
 pub use content::{Content, ContentEnv, ContentItem, ContentPart, CounterValues, content_text, content_text_with, content_uses_counters, content_uses_quotes, language_quotes, parse_content, parse_quotes, quote_step};
 pub use counter_style::{CounterStyle, CounterStyles, CounterSystem};
 pub use counters::{CounterOp, counter_text, marker_text, parse_counter_ops};
@@ -1925,6 +1925,25 @@ impl StyleIndex {
     /// [`StyleIndex::matching_into`]. Elements with the same matched
     /// rules, inline declarations and parent variables get the same
     /// result, so an engine can keep it and skip this step for them.
+    /// Are there rules for the elements inside SVG pictures (`.icon
+    /// circle { fill: red }`, `svg .accent { stroke-width: 3 }`)? A rule
+    /// reaches into a picture when its last compound names an SVG element
+    /// (`path`, `circle`, `rect`, `g` ...; not `text` or `image`, which
+    /// are node types), or a compound before it names `svg`, or its last
+    /// compound has no type and it sets a property only SVG has (`fill`,
+    /// `stroke`, `stroke-width` ...).
+    pub fn has_shape_rules(&self) -> bool {
+        self.inner.has_shape_rules()
+    }
+
+    /// The declarations those rules give `element`, an element of a
+    /// picture whose parents lead to the svg node and on up the tree: the
+    /// normal ones in cascade order, then the `!important` ones. Only the
+    /// SVG properties ([`SHAPE_PROPERTIES`]).
+    pub fn shape_declarations<E: Element>(&self, element: E, viewport: (f32, f32)) -> Vec<&Declaration> {
+        self.inner.shape_declarations(element, viewport)
+    }
+
     pub fn cascade_matched<'a>(&'a self, matched: &[(u64, u32)], inline: &'a [Declaration], parent_vars: &Vars, out: &mut Vec<Won<'a>>) -> Option<Vars> {
         self.inner.cascade_matched(matched, inline, parent_vars, out)
     }

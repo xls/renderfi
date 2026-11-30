@@ -21,6 +21,9 @@ pub struct VectorImage {
     /// The pictures made for CSS paint values, by the handle of the
     /// values (rf_core::svg_paint), the newest last.
     styled: Mutex<Vec<(u32, Arc<Picture>)>>,
+    /// The elements of the SVG, for the page's rules for them
+    /// (svg_shapes.rs): read the first time a sheet has such rules.
+    shapes: std::sync::OnceLock<Vec<rf_svg::Shape>>,
 }
 
 /// Most pictures one SVG keeps for CSS paint values: the states of an
@@ -37,7 +40,7 @@ impl VectorImage {
     /// pictures inside it may have `max_pixels` pixels together.
     pub(crate) fn parse_limited(src: &str, max_pixels: u64) -> Result<VectorImage, rf_svg::Error> {
         let picture = Picture::with_pixel_limit(&rf_svg::parse(src)?, max_pixels);
-        Ok(VectorImage { width: picture.width, height: picture.height, picture, source: src.into(), max_pixels, styled: Mutex::default() })
+        Ok(VectorImage { width: picture.width, height: picture.height, picture, source: src.into(), max_pixels, styled: Mutex::default(), shapes: std::sync::OnceLock::new() })
     }
 
     /// The picture for the CSS paint values of handle `svg`
@@ -59,7 +62,7 @@ impl VectorImage {
             return None;
         }
         let p = rf_core::svg_paint::SvgPaint::of(svg);
-        let host = rf_svg::Host { inherited: p.declarations(p.set & !p.own), own: p.declarations(p.own) };
+        let host = rf_svg::Host { inherited: p.declarations(p.set & !p.own), own: p.declarations(p.own), shapes: p.shape_declarations() };
         let picture = Picture::with_pixel_limit(&rf_svg::parse_hosted(&self.source, &host).ok()?, self.max_pixels);
         if let Some((fonts, set)) = fonts {
             picture.prepare_text(&rf_render::svg::TextFonts { fonts, sans: set.sans, mono: set.mono });
@@ -70,6 +73,11 @@ impl VectorImage {
         }
         styled.push((svg, picture.clone()));
         Some(picture)
+    }
+
+    /// The elements of the SVG in document order (svg_shapes.rs).
+    pub(crate) fn shapes(&self) -> &[rf_svg::Shape] {
+        self.shapes.get_or_init(|| rf_svg::shapes(&self.source).unwrap_or_default())
     }
 
     /// About the bytes the picture holds (paths and pixels).
