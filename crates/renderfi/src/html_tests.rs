@@ -93,7 +93,7 @@ fn a_page_of_html_lays_out_like_html() {
     // list items have markers
     assert_eq!(kids(&ui, id("one")), ["li-marker", "text"]);
     let marker = |li: &str| ui.get(ui.context().node(id(li)).unwrap().children[0], "text").unwrap();
-    assert_eq!((marker("one"), marker("s1"), marker("s2")), (Value::from("\u{2022}"), Value::from("1."), Value::from("2.")));
+    assert_eq!((marker("one"), marker("s1"), marker("s2")), (Value::from("\u{2022} "), Value::from("1. "), Value::from("2. ")));
     assert_eq!(rect(&ui, "one").0, 48.0, "list items are indented by 40");
     // a table row is a grid: cells side by side, a colspan takes two columns
     let (c1, c2, c3) = (rect(&ui, "c1"), rect(&ui, "c2"), rect(&ui, "c3"));
@@ -151,16 +151,16 @@ fn list_markers_follow_the_list() {
     let first = ui.add(None, "li", "").unwrap();
     ui.insert_child(steps, 0, first).unwrap();
     ui.update(600.0, 900.0);
-    assert_eq!(marker(&ui, first), Some(("li-marker".to_string(), Value::from("1."))));
-    assert_eq!(marker(&ui, ui.find("s2").unwrap()).unwrap().1, Value::from("3."));
+    assert_eq!(marker(&ui, first), Some(("li-marker".to_string(), Value::from("1. "))));
+    assert_eq!(marker(&ui, ui.find("s2").unwrap()).unwrap().1, Value::from("3. "));
     // the type from a sheet, from the list, and none
     ui.set_stylesheet("app", "#list { list-style-type: square } #two { list-style: none }").unwrap();
     ui.update(600.0, 900.0);
-    assert_eq!(marker(&ui, ui.find("one").unwrap()).unwrap().1, Value::from("\u{25AA}"));
+    assert_eq!(marker(&ui, ui.find("one").unwrap()).unwrap().1, Value::from("\u{25AA} "));
     assert_eq!(kids(&ui, ui.find("two").unwrap()), ["text"], "no marker");
     ui.set_style(list, "list-style-type: decimal").unwrap();
     ui.update(600.0, 900.0);
-    assert_eq!(marker(&ui, ui.find("one").unwrap()).unwrap().1, Value::from("1."));
+    assert_eq!(marker(&ui, ui.find("one").unwrap()).unwrap().1, Value::from("1. "));
 }
 
 /// One change to a UI and the window size.

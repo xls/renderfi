@@ -59,9 +59,9 @@ when hello, slim or the game HUD grows over its limit.
 
 | build | what is in | binary | resident |
 |---|---|---|---|
-| hello | core only: `font-sans`, PNG and JPEG (it shares its package with slim); rf-app without tools, GPU renderer only | 4.86 MB | 7 MB |
-| game HUD | core only: `font-sans`, `animations`, PNG; rf-app without tools, GPU renderer only; its own native widget | 4.89 MB | 8 MB |
-| slim | core with `font-sans`, PNG and JPEG; rf-widgets `basic`; rf-app without tools, GPU renderer only | 5.27 MB | 12 MB |
+| hello | core only: `font-sans`, PNG and JPEG (it shares its package with slim); rf-app without tools, GPU renderer only | 5.00 MB | 7 MB |
+| game HUD | core only: `font-sans`, `animations`, PNG; rf-app without tools, GPU renderer only; its own native widget | 5.04 MB | 8 MB |
+| slim | core with `font-sans`, PNG and JPEG; rf-widgets `basic`; rf-app without tools, GPU renderer only | 5.41 MB | 12 MB |
 | full | the modeler: every default feature (no CPU renderer), every widget, the tools (`dist`) | 15.55 MB | 26 MB |
 
 The C library: `librenderfi_c.so` is 20.2 MB with the default features
@@ -94,6 +94,14 @@ parity wave: the color spaces (`lab()`, `lch()`, `oklch()`, `color()`,
 relative colors, `color-mix()`), the math functions of CSS Values 4, the
 new units, the cascade keywords and counters. These are standard CSS that
 any page may use, so they stay in the core; the limits went up with them.
+
+About 0.15 MB more came on 2026-11-30 with the layout of the second CSS
+wave (hello from 4.86 MB to 5.00 MB): `display:
+contents`, `flow-root` and `list-item` with markers, `subgrid`, column
+breaks, overflow per axis, `field-sizing`, inline boxes of spans, the
+paint order of positioned nodes, writing modes and the logical
+properties, and anchor positioning. They are standard CSS that any page
+may use, so they stay in the core; the limits went up with them.
 
 The headless platform has no GPU, so the builds without the CPU renderer
 draw no pixels there: their resident memory is without a frame buffer.

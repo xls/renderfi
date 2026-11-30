@@ -186,6 +186,9 @@ fn snap_axis(font: &Font, tag: [u8; 4], value: f32) -> f32 {
     if v == a.default { v } else { a.min + ((v - a.min) / step).round() * step }
 }
 
+/// A real face of a family and the weights it is for (lowest, highest).
+type WeightFace = (FontId, i32, i32);
+
 /// Where an instance came from: the font and its axis settings.
 type Origin = (FontId, Vec<([u8; 4], f32)>);
 
@@ -407,6 +410,7 @@ impl FontCollection {
             Some(name) => self.match_family(name, weight, italic || traits.italic).filter(|id| made(*id) < made(own)).unwrap_or(own),
             None => own,
         };
+        let id = self.rebase(id, weight);
         if let Ok(mut m) = self.memo.write() {
             m.styled.insert(key, id);
         }
@@ -453,6 +457,7 @@ impl FontCollection {
             }
             None => own,
         };
+        let id = self.rebase(id, weight);
         if let Ok(mut m) = self.memo.write() {
             m.weighted.insert(key, id);
         }
@@ -619,44 +624,55 @@ impl FontCollection {
         found
     }
 
-    /// `weight_partner` for `face` drawn `delta` heavier.
-    fn find_partner(&self, face: FontId, delta: i32) -> Option<(FontId, f32)> {
+    /// The real faces of the family of `face`, with its slant and width:
+    /// the added fonts of the family (no variable ones), then the
+    /// installed faces (no colour ones), each with the weights it is for
+    /// (lowest, highest). Also the weights of `face` itself. `None`: the
+    /// face has no family.
+    fn weight_faces(&self, face: FontId) -> Option<(Vec<WeightFace>, (i32, i32))> {
         let system = face.0 & FontId::SYSTEM != 0;
-        // the family, the slant and the width of the face, and its weight
-        // on the side of `delta`
         let (family, italic, width, own) = if system {
             let info = self.system_index()?.faces().get((face.0 & !FontId::SYSTEM) as usize)?;
-            (info.family.to_lowercase(), info.italic, info.width, info.weight as i32)
+            (info.family.to_lowercase(), info.italic, info.width, (info.weight as i32, info.weight as i32))
         } else {
             let i = face.0 as usize;
             let name = self.names.get(i).filter(|n| !n.is_empty())?;
             let (italic, lo, hi) = self.face_style(i);
             // (the usual width: the added fonts say nothing else)
-            (name.clone(), italic, 5, if delta > 0 { hi } else { lo } as i32)
+            (name.clone(), italic, 5, (lo as i32, hi as i32))
         };
-        // the nearest real face on that side; an added font before an
-        // installed one of the same weight
-        let mut best: Option<(FontId, i32)> = None;
-        let mut take = |k: FontId, w: i32| {
-            if (w - own) * delta.signum() > 0 && best.is_none_or(|(_, b)| (w - own).abs() < (b - own).abs()) {
-                best = Some((k, w));
-            }
-        };
+        let mut out = Vec::new();
         for k in 0..self.fonts.len() {
-            if (system || k != face.0 as usize) && self.names[k] == family && !self.fonts[k].has_axis(*b"wght") {
-                let (it, klo, khi) = self.face_style(k);
+            if self.names[k] == family && !self.fonts[k].has_axis(*b"wght") {
+                let (it, lo, hi) = self.face_style(k);
                 if it == italic {
-                    take(FontId(k as u32), if delta > 0 { klo } else { khi } as i32);
+                    out.push((FontId(k as u32), lo as i32, hi as i32));
                 }
             }
         }
         if let Some(index) = self.system_index() {
             for &f in index.family_faces(&family) {
                 let info = &index.faces()[f as usize];
-                let k = FontId(FontId::SYSTEM | f);
-                if k != face && info.italic == italic && info.width == width && !info.color {
-                    take(k, info.weight as i32);
+                if info.italic == italic && info.width == width && !info.color {
+                    out.push((FontId(FontId::SYSTEM | f), info.weight as i32, info.weight as i32));
                 }
+            }
+        }
+        Some((out, own))
+    }
+
+    /// `weight_partner` for `face` drawn `delta` heavier.
+    fn find_partner(&self, face: FontId, delta: i32) -> Option<(FontId, f32)> {
+        let (faces, (lo, hi)) = self.weight_faces(face)?;
+        // the weight of the face on the side of `delta`
+        let own = if delta > 0 { hi } else { lo };
+        // the nearest real face on that side; an added font before an
+        // installed one of the same weight
+        let mut best: Option<(FontId, i32)> = None;
+        for (k, klo, khi) in faces {
+            let w = if delta > 0 { klo } else { khi };
+            if k != face && (w - own) * delta.signum() > 0 && best.is_none_or(|(_, b)| (w - own).abs() < (b - own).abs()) {
+                best = Some((k, w));
             }
         }
         let (k, w) = best?;
@@ -665,6 +681,39 @@ impl FontCollection {
             return None;
         }
         Some((k, (delta as f32 / (w - own) as f32).clamp(0.0, 1.0)))
+    }
+
+    /// `id`, a face for the weight `want`, as the face of its family (the
+    /// same slant and width) that is nearest to `want` by the CSS rule
+    /// ([`weight_distance`]), drawn at `want` when it is not that weight.
+    /// The weights of a face are those `@font-face` gives, else the font's. The face comes from the family and `want` only, not from
+    /// the face `id` started from, and it is one of the two faces around
+    /// `want`. So an animated weight blends between the faces around it
+    /// ([`FontCollection::weight_partner`]) in every frame. Before, a
+    /// weight could start from a face farther away (the added regular
+    /// face for 250 next to installed Thin and Light faces): its blend
+    /// stopped at the next face, so the text jumped to it and back.
+    fn rebase(&self, id: FontId, want: u16) -> FontId {
+        if id.0 & (FontId::INSTANCE | FontId::COLOR) != 0 {
+            return id;
+        }
+        let Some((faces, _)) = self.weight_faces(id.face()) else { return id };
+        let want = want as i32;
+        // (distance, the face, how much heavier it is drawn)
+        let mut best: Option<(u32, FontId, i32)> = None;
+        for (k, lo, hi) in faces {
+            let near = want.clamp(lo, hi.max(lo));
+            let c = (weight_distance(near as u16, want as u16), k, want - near);
+            if best.is_none_or(|b| c.0 < b.0) {
+                best = Some(c);
+            }
+        }
+        let Some((_, face, more)) = best else { return id };
+        // (an installed variable font is not made heavier by drawing)
+        if more != 0 && face.0 & FontId::SYSTEM != 0 && self.get(face).is_none_or(|f| f.has_axis(*b"wght")) {
+            return id;
+        }
+        FontId(face.0 | (id.0 & FontId::OBLIQUE)).with_synth_weight(more)
     }
 
     /// What kind of face `id` stands for: the font's own weight and style,
@@ -972,9 +1021,10 @@ impl FontCollection {
             }
             Some(self.vary(id, weight, italic))
         });
-        match (own, installed) {
+        let id = match (own, installed) {
             (Some(own), Some(sys)) => Some(if made(sys) < made(own) { sys } else { own }),
             (own, sys) => own.or(sys),
-        }
+        };
+        id.map(|id| self.rebase(id, weight))
     }
 }

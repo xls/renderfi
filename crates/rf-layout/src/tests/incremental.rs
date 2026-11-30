@@ -149,16 +149,33 @@ fn track(r: &mut Rng) -> TrackSize {
 }
 
 fn placement(r: &mut Rng) -> GridPlacement {
-    match r.below(6) {
+    match r.below(7) {
         0 => GridPlacement::span(1 + r.below(2) as u32),
         1 => GridPlacement::lines(1 + r.below(3) as i32, 2 + r.below(3) as i32),
+        2 => parse_placement(r.pick(&["a", "a / span 2", "span 2 / a"])).unwrap(),
         _ => GridPlacement::AUTO,
+    }
+}
+
+/// Make `s` a subgrid in one axis or both, with a gap of its own or not,
+/// and with line names.
+fn subgrid(r: &mut Rng, s: &mut Style) {
+    s.display = Display::Grid;
+    let e = s.grid_mut().extra_mut();
+    e.subgrid = 1 + r.below(3) as u8;
+    e.own_gap = r.below(4) as u8;
+    e.names[0] = if r.one_in(2) { vec![(name_hash("a"), r.below(3))] } else { Vec::new() };
+    if r.one_in(3) {
+        s.gap = Size { width: r.below(20) as f32, height: r.below(20) as f32 };
+    }
+    if r.one_in(3) {
+        s.rtl = true;
     }
 }
 
 fn style(r: &mut Rng) -> Style {
     let mut s = Style {
-        display: *r.pick(&[Display::Flex, Display::Flex, Display::Flex, Display::Block, Display::Block, Display::Grid, Display::None, Display::Contents]),
+        display: *r.pick(&[Display::Flex, Display::Flex, Display::Flex, Display::Block, Display::Block, Display::Grid, Display::Grid, Display::None, Display::Contents]),
         position: *r.pick(&[Position::Relative, Position::Relative, Position::Relative, Position::Relative, Position::Relative, Position::Relative, Position::Relative, Position::Absolute, Position::Absolute, Position::Fixed]),
         flex_direction: *r.pick(&[FlexDirection::Row, FlexDirection::Column, FlexDirection::Row, FlexDirection::Column, FlexDirection::RowReverse, FlexDirection::ColumnReverse]),
         flex_wrap: *r.pick(&[FlexWrap::NoWrap, FlexWrap::NoWrap, FlexWrap::NoWrap, FlexWrap::NoWrap, FlexWrap::NoWrap, FlexWrap::NoWrap, FlexWrap::Wrap, FlexWrap::Wrap, FlexWrap::WrapReverse]),
@@ -197,7 +214,13 @@ fn style(r: &mut Rng) -> Style {
     if s.display == Display::Block && r.one_in(3) {
         s.columns = Columns { count: *r.pick(&[0, 2, 3]), width: *r.pick(&[0.0, 0.0, 30.0, 70.0]), fill_auto: r.one_in(4) };
     }
+    // a block that is a formatting context of its own (`display: flow-root`)
+    s.flow_root = s.display == Display::Block && r.one_in(4);
     s.column_span = r.one_in(8);
+    if r.one_in(5) {
+        s.break_before = *r.pick(&[Break::Auto, Break::Avoid, Break::Column]);
+        s.break_after = *r.pick(&[Break::Auto, Break::Avoid, Break::Column]);
+    }
     s.break_avoid = r.one_in(6);
     if r.one_in(6) {
         // size containment of one axis or both, layout containment, and both
@@ -217,13 +240,26 @@ fn style(r: &mut Rng) -> Style {
         g.auto_columns = track(r);
         g.auto_flow = *r.pick(&[GridAutoFlow::Row, GridAutoFlow::Column, GridAutoFlow::RowDense]);
         g.justify_items = *r.pick(&[AlignItems::Stretch, AlignItems::Center, AlignItems::FlexStart]);
+        if r.one_in(3) {
+            g.extra_mut().names[1] = vec![(name_hash("a"), r.below(4))];
+        }
+        if r.one_in(2) {
+            subgrid(r, &mut s);
+        }
     }
     if r.one_in(3) {
         s.grid_column = placement(r);
         s.grid_row = placement(r);
         s.justify_self = *r.pick(&[AlignSelf::Auto, AlignSelf::Center, AlignSelf::FlexEnd]);
     }
+    // (made by `Tree::orient`, as the parent's writing mode says)
+    s.writing = writing(r);
+    s.rtl = r.one_in(8);
     s
+}
+
+fn writing(r: &mut Rng) -> Writing {
+    *r.pick(&[Writing::HorizontalTb, Writing::HorizontalTb, Writing::HorizontalTb, Writing::HorizontalTb, Writing::VerticalRl, Writing::VerticalLr])
 }
 
 impl Tree {
@@ -248,6 +284,20 @@ impl Tree {
         id
     }
 
+    /// Give every node the styles of its writing mode in its parent's
+    /// (see `Style::orient`); a node whose styles change goes on `changed`
+    /// as a node with a new style.
+    fn orient(&mut self, changed: &mut Vec<(usize, bool)>) {
+        for i in 0..self.nodes.len() {
+            let parent = self.nodes[i].parent.map_or(Writing::HorizontalTb, |p| self.nodes[p].style.writing);
+            let before = self.nodes[i].style.oriented.clone();
+            self.nodes[i].style.orient(parent);
+            if self.nodes[i].style.oriented != before {
+                changed.push((i, true));
+            }
+        }
+    }
+
     fn reachable(&self, root: usize) -> Vec<usize> {
         let mut out = vec![root];
         let mut i = 0;
@@ -259,6 +309,19 @@ impl Tree {
             i += 1;
         }
         out
+    }
+
+    /// A grid with `subgrid` that is an in-flow item of a grid, shown.
+    fn is_subgrid(&self, n: usize) -> bool {
+        let s = &self.nodes[n].style;
+        let mut p = self.nodes[n].parent;
+        while let Some(q) = p
+            && self.nodes[q].style.display == Display::Contents
+        {
+            p = self.nodes[q].parent;
+        }
+        let shown = std::iter::successors(Some(n), |&c| self.nodes[c].parent).all(|c| self.nodes[c].style.display != Display::None);
+        shown && !s.position.out_of_flow() && s.display == Display::Grid && s.grid().extra.as_deref().is_some_and(|e| e.subgrid != 0) && p.is_some_and(|q| self.nodes[q].style.display == Display::Grid)
     }
 
     fn is_under(&self, mut node: usize, ancestor: usize) -> bool {
@@ -293,12 +356,14 @@ impl Tree {
             // one field (the common kinds of change)
             2 | 3 => {
                 let s = &mut self.nodes[n].style;
-                match r.below(6) {
+                match r.below(8) {
                     0 => s.size.width = dim(r),
                     1 => s.size.height = dim(r),
                     2 => s.margin = edges(r, true, true),
                     3 => s.inset.left = dim(r),
                     4 => s.display = *r.pick(&[Display::Flex, Display::None, Display::Contents]),
+                    5 => subgrid(r, s),
+                    6 => s.writing = writing(r),
                     _ => s.flex_grow = *r.pick(&[0.0, 1.0]),
                 }
                 vec![(n, true)]
@@ -391,6 +456,8 @@ fn random_edits_match_a_full_layout() {
     let mut broken = 0;
     // (checks that ended a change, and ones that did not)
     let (mut stopped, mut checked) = (0, 0);
+    // (subgrids laid out: the test must see many)
+    let mut subgrids = 0;
     for case in 0..env_number("RF_CASES", 400) {
         let mut t = Tree::default();
         let root = t.add(&mut r, None);
@@ -400,6 +467,7 @@ fn random_edits_match_a_full_layout() {
             let parent = r.below(t.nodes.len());
             t.add(&mut r, Some(parent));
         }
+        t.orient(&mut Vec::new());
         let mut space = avail(&mut r);
         let mut cache = LayoutCache::new();
         compute_layout_cached(&mut t, root, space, &mut cache);
@@ -409,6 +477,7 @@ fn random_edits_match_a_full_layout() {
             for _ in 0..1 + r.below(3) {
                 changed.extend(t.edit(&mut r, root));
             }
+            t.orient(&mut changed);
             if r.one_in(8) {
                 space = avail(&mut r);
             }
@@ -433,11 +502,13 @@ fn random_edits_match_a_full_layout() {
             compute_layout_cached(&mut t, root, space, &mut cache);
             assert_same_as_full(&t, root, space, &format!("case {case}, round {round}"));
             broken += t.nodes.iter().filter(|n| !n.frags.is_empty()).count();
+            subgrids += t.reachable(root).into_iter().filter(|&n| t.is_subgrid(n)).count();
         }
         stopped += cache.counters().stopped;
         checked += cache.counters().checked;
     }
     assert!(broken > 100, "only {broken} broken texts");
+    assert!(subgrids > 1000, "only {subgrids} subgrids");
     assert!(stopped > 500 && checked - stopped > 500, "{stopped} of {checked} checks ended a change");
 }
 

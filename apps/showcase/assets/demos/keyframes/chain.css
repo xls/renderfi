@@ -89,6 +89,7 @@
   text-shadow: 0 0 16px #a78bfa; animation: k-chain-focus 0.9s ease-out 3.1s both }
 
 /* ---- 2: an island grows --------------------------------------------- */
+/* (the island is positioned, so it is drawn above the absolute glows, as on the web) */
 /* 0.5 s the black pill grows into a player (its clip-path) and a glow blooms
    behind it · 0.9 s the cover turns in · 1.0 s the title, the artist and
    the time bar slide in · 1.3 s the bars start to play · 4.2 s it folds
@@ -102,7 +103,7 @@
 .k-chain .halo { position: absolute; left: 290; top: 40; width: 380; height: 160; border-radius: 40; opacity: 0.25;
   background-image: linear-gradient(90deg, #22d3ee, #a855f7, #f472b6); filter: blur(28px); transform: scale(0.55, 0.3) translateY(-160px);
   animation: k-chain-bloom 1.0s var(--spring) 0.5s both, k-chain-dim 0.8s var(--soft) 4.2s forwards }
-.k-chain .island { width: 400; height: 150; border-radius: 34; background-color: #000000; clip-path: inset(0 100px 116px 100px round 17px);
+.k-chain .island { position: relative; width: 400; height: 150; border-radius: 34; background-color: #000000; clip-path: inset(0 100px 116px 100px round 17px);
   animation: k-chain-grow 1.0s var(--spring) 0.5s both, k-chain-fold 0.8s var(--soft) 4.2s forwards }
 .k-chain .cover { position: absolute; left: 18; top: 18; width: 114; height: 114; border-radius: 18; align-items: center; justify-content: center;
   background-image: radial-gradient(circle at 30% 25%, #ffffff60, #ffffff00 40%), conic-gradient(from 200deg, #f97316, #ec4899, #8b5cf6, #06b6d4, #f97316);
