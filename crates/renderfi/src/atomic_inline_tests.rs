@@ -174,6 +174,8 @@ fn random_atomic_inline_changes_equal_full_builds() {
         "display: none",
         "display: block; width: 50px",
         "position: relative; display: block",
+        "display: flex; flex-direction: column",
+        "position: absolute; inset: 0; display: flex",
     ];
     for seed in [1u64, 2, 3] {
         let mut rng = rf_util::Rng::new(seed);
@@ -294,6 +296,93 @@ fn a_span_made_a_block_updates_like_a_full_build() {
         inc.update(400.0, 420.0);
         full.frame.invalidate();
         full.update(400.0, 420.0);
+        same(&mut inc, &mut full, &format!("step {k}"));
+    }
+}
+
+const FLEX_SPANS: &str = r#"<link rel="preset" href="html">
+<body style="margin: 16px; font: 700 20px sans-serif; width: 308px">
+  <style>
+    .title { display: inline-flex; align-items: center; gap: 12px }
+    .mark { width: 24px; height: 24px }
+    .spine { position: relative; display: inline-block; width: 40px; height: 220px; margin: 16px 16px 0 0; vertical-align: top }
+    .in { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: space-between; padding: 12px 0 }
+    .name { min-height: 0; overflow: hidden; writing-mode: vertical-rl; white-space: nowrap }
+    .foot { flex: none; display: flex; flex-direction: column; align-items: center }
+    .tag { writing-mode: vertical-rl; white-space: nowrap; font-size: 12px }
+  </style>
+  <h2><span id="title" class="title"><svg id="mark" class="mark" viewBox="0 0 10 10"><rect width="10" height="10"/></svg><span id="words">Call the episode</span></span></h2>
+  <p><span id="c" style="display: flex; justify-content: space-between; width: 280px"><span id="c1">On now</span><span id="c2">8d left to play</span></span></p>
+  <p><span id="d" style="display: flex; flex-direction: column"><span id="d1">Big Brother</span><span id="d2">Play along</span></span></p>
+  <span class="spine" id="sp"><span class="in" id="in"><span class="name" id="name">Aussie Shore</span> <span class="foot"><span class="tag" id="tag">S3 Ep 8</span></span></span></span>
+  <div class="spine" id="dv"><div class="in" id="din"><div class="name" id="dname">Aussie Shore</div> <div class="foot"><div class="tag" id="dtag">S3 Ep 8</div></div></div></div>
+</body>"#;
+
+/// Spans with `display: flex` or `inline-flex` (or absolute and flex) in
+/// text lay their children out as items, as in Chromium: (a) the words
+/// after the icon of an inline-flex title (Chromium 266 x 34, the words
+/// after the 24 px icon and a 12 px gap); (b) an absolute flex column with
+/// `inset: 0` in a spine fills it, and its spans of vertical words lay out
+/// as the same divs do (27 x 127, 17 x 47); (c) a flex row span of 280 px
+/// with its two spans at its ends; (d) a flex column span: two lines as
+/// wide as the paragraph.
+#[test]
+fn flex_spans_in_text_lay_out_their_items() {
+    let ui = load(FLEX_SPANS, 340.0, 800.0);
+    // (a)
+    let (mark, words) = (rect(&ui, "mark"), rect(&ui, "words"));
+    assert_eq!(words.0, mark.0 + 24.0 + 12.0, "{mark:?} {words:?}");
+    assert!(words.2 > 150.0 && words.3 > 20.0, "the words have a box: {words:?}");
+    let title = rect(&ui, "title");
+    assert!((title.2 - (24.0 + 12.0 + words.2)).abs() < 0.01, "{title:?}");
+    // (b)
+    let (sp, inn) = (rect(&ui, "sp"), rect(&ui, "in"));
+    assert_eq!(inn, sp, "inset: 0 fills the spine");
+    let at = |id: &str, of: (f32, f32, f32, f32)| {
+        let r = rect(&ui, id);
+        (r.0 - of.0, r.1 - of.1, r.2, r.3)
+    };
+    let dv = rect(&ui, "dv");
+    let near = |a: (f32, f32, f32, f32), b: (f32, f32, f32, f32)| [a.0 - b.0, a.1 - b.1, a.2 - b.2, a.3 - b.3].iter().all(|d| d.abs() < 0.01);
+    assert!(near(at("name", sp), at("dname", dv)), "{:?} {:?}", at("name", sp), at("dname", dv));
+    assert!(near(at("tag", sp), at("dtag", dv)), "{:?} {:?}", at("tag", sp), at("dtag", dv));
+    assert!(rect(&ui, "name").2 > 10.0 && rect(&ui, "name").3 > 100.0, "{:?}", rect(&ui, "name"));
+    // (c)
+    let (c, c1, c2) = (rect(&ui, "c"), rect(&ui, "c1"), rect(&ui, "c2"));
+    assert_eq!(c.2, 280.0);
+    assert_eq!(c1.0, c.0);
+    assert!((c2.0 + c2.2 - (c.0 + 280.0)).abs() < 0.01, "{c2:?}");
+    assert!(c1.2 < 120.0 && c2.2 < 200.0, "as wide as their words: {c1:?} {c2:?}");
+    // (d)
+    let (d, d1, d2) = (rect(&ui, "d"), rect(&ui, "d1"), rect(&ui, "d2"));
+    assert_eq!((d.2, d1.2, d2.2), (308.0, 308.0, 308.0), "as wide as the paragraph");
+    assert_eq!(d2.1, d1.1 + d1.3, "two lines");
+    assert_eq!(d.3, d1.3 + d2.3);
+}
+
+/// The flex spans change their display, the spine its size: an update
+/// equals a full build.
+#[test]
+fn flex_spans_in_text_update_like_a_full_build() {
+    let steps: Vec<Step> = vec![
+        Box::new(|ui| ui.set_style(ui.find("c").unwrap(), "display: inline").unwrap()),
+        Box::new(|ui| ui.set_style(ui.find("title").unwrap(), "display: inline-block").unwrap()),
+        Box::new(|ui| ui.set_style(ui.find("sp").unwrap(), "height: 150px").unwrap()),
+        Box::new(|ui| ui.set_style(ui.find("c").unwrap(), "display: flex; flex-direction: column").unwrap()),
+        Box::new(|ui| ui.set_style(ui.find("title").unwrap(), "").unwrap()),
+        Box::new(|ui| ui.set_style(ui.find("in").unwrap(), "inset: 10px auto auto 0").unwrap()),
+        Box::new(|ui| ui.set_style(ui.find("d").unwrap(), "display: grid; grid-template-columns: 1fr 1fr").unwrap()),
+    ];
+    // (a box for the icon: a full build names an inline svg anew)
+    let page = FLEX_SPANS.replace(r#"<svg id="mark" class="mark" viewBox="0 0 10 10"><rect width="10" height="10"/></svg>"#, r#"<span id="mark" class="mark"></span>"#);
+    let mut inc = load(&page, 340.0, 800.0);
+    let mut full = load(&page, 340.0, 800.0);
+    for (k, step) in steps.iter().enumerate() {
+        step(&mut inc);
+        step(&mut full);
+        inc.update(340.0, 800.0);
+        full.frame.invalidate();
+        full.update(340.0, 800.0);
         same(&mut inc, &mut full, &format!("step {k}"));
     }
 }
