@@ -4468,6 +4468,9 @@ impl Adapter<'_> {
             return Some(L::Size { width: known.width.unwrap_or((ts.font_size * 10.0).ceil()), height: known.height.unwrap_or(h.ceil()) });
         }
         let one_line = self.types.one_line(self.ctx, node) || ts.nowrap;
+        // `size-text`: lines the node is at least as wide as (a select's
+        // options, see `size_text_width`)
+        let floor = self.size_text_width(node, &set, &p, ts);
         let max_width = match (known.width, available.width) {
             _ if one_line => None,
             // (the wrap width of the drawn text, see `final_widths`: the box
@@ -4489,7 +4492,7 @@ impl Adapter<'_> {
                     let all = crate::first_line::all_styled(&p.list, parts);
                     words = words.max(self.text_cache.borrow_mut().widest_word(self.fonts, &set, &all, ts));
                 }
-                let w = p.inlines.iter().filter(|&&(_, c)| c != NodeId::NULL).map(|&(_, c)| self.inline_min(c, ts.font_size)).fold(words, f32::max);
+                let w = p.inlines.iter().filter(|&&(_, c)| c != NodeId::NULL).map(|&(_, c)| self.inline_min(c, ts.font_size)).fold(words.max(floor), f32::max);
                 let h = self.paragraph(node, &set, &p, ts, Widths::wrap(Some(w.max(1.0)))).height;
                 return Some(L::Size { width: known.width.unwrap_or(layout_unit(w)), height: known.height.unwrap_or(h.ceil()) });
             }
@@ -4497,8 +4500,29 @@ impl Adapter<'_> {
         let tl = self.paragraph(node, &set, &p, ts, Widths::wrap(max_width));
         // the width keeps its fractions, as in browsers (a tab of 59.47 px
         // is not 60; see `layout_unit`)
-        let (w, h) = (layout_unit(tl.width), tl.height.ceil());
+        let (w, h) = (layout_unit(tl.width.max(floor)), tl.height.ceil());
         Some(L::Size { width: known.width.unwrap_or(w), height: known.height.unwrap_or(h) })
+    }
+
+    /// The width of the widest line of the node's `size-text` (0 without
+    /// one), each line laid out alone in the node's style (with its
+    /// `text-transform`). A select's text part has its options there: as
+    /// in Chromium, a select's intrinsic width is that of its widest
+    /// option's text (plus the select's padding and border), whichever
+    /// option is chosen (HTML: "the select element's intrinsic size
+    /// depends on the widest option label"). Laid out lines are cached.
+    fn size_text_width(&self, node: NodeId, set: &FontSet, p: &Pieces, ts: &TextStyle) -> f32 {
+        let Some(Value::String(lines)) = self.ctx.get_set(node, atoms::SIZE_TEXT) else { return 0.0 };
+        let style = p.list.first().map_or(*ts, |x| x.style);
+        let transform = style.bits & TextStyle::TRANSFORM;
+        let mut cache = self.text_cache.borrow_mut();
+        let mut widest = 0.0f32;
+        for line in lines.split('\n').filter(|l| !l.trim().is_empty()) {
+            let text = if transform != 0 { transform_text(Cow::Borrowed(line), transform) } else { Cow::Borrowed(line) };
+            let list = [Piece { text, style, node }];
+            widest = widest.max(cache.layout(self.fonts, set, &list, &[], ts, Widths::wrap(None)).width);
+        }
+        widest
     }
 }
 
@@ -6851,16 +6875,30 @@ impl FrameState {
             _ => None,
         };
         // the page's rules for the elements inside the picture of an svg node (svg_shapes.rs)
-        if let Some(index) = pass.inputs.index.filter(|i| i.has_shape_rules())
-            && is_kind(ctx, id, pass.types.svg)
-        {
-            let shapes = match image_of(ctx, id, icon.as_deref(), pass.types.svg, pass.inputs.vectors, pass.inputs.images) {
-                Some(Ok(Graphic::Vector(v))) => {
+        // and the values of its shapes that change: bound attributes and
+        // `var()` in their style (html_elements.rs, `live_shape_values`)
+        let live = if is_kind(ctx, id, pass.types.svg) { ctx.get_set(id, ctx.intern("svg-shape-css")).and_then(Value::as_str) } else { None };
+        let rules = pass.inputs.index.filter(|i| i.has_shape_rules());
+        if (rules.is_some() || live.is_some()) && is_kind(ctx, id, pass.types.svg) {
+            let mut shapes = match (rules, image_of(ctx, id, icon.as_deref(), pass.types.svg, pass.inputs.vectors, pass.inputs.images)) {
+                (Some(index), Some(Ok(Graphic::Vector(v)))) => {
                     let env = ElEnv { type_names: &pass.names.types, atom_names: &pass.names.atoms, states: pass.inputs.states, containers: &self.containers, vars: &self.vars, generated: self.generated, starting: rf_core::NodeId::NULL };
                     crate::svg_shapes::shape_declarations(index, El { ctx, id, env: &env }, v.shapes(), &vars, pass.viewport)
                 }
                 _ => Vec::new(),
             };
+            // (a bound attribute is a presentation attribute: the page's
+            // rules win over it; a declaration of the style attribute wins
+            // over them)
+            for line in live.unwrap_or("").lines() {
+                let mut f = line.splitn(3, '\t');
+                let (Some(Ok(el)), Some(name), Some(value)) = (f.next().map(str::parse::<u32>), f.next(), f.next()) else { continue };
+                let Some(v) = rf_markup::substitute_vars(value, &vars) else { continue };
+                let at = if value.starts_with("var(--rf-shape-") { 0 } else { shapes.len() };
+                shapes.insert(at, (el, name.to_string(), v.into_owned()));
+            }
+            // (the declarations of one element together, in cascade order)
+            shapes.sort_by_key(|d| d.0);
             let decls: Vec<(u32, &str, &str)> = shapes.iter().map(|(i, n, v)| (*i, n.as_str(), v.as_str())).collect();
             if !decls.is_empty() || cs.text.svg_paint() != 0 {
                 Arc::make_mut(&mut cs).text.set_svg_paint(|p| p.set_shapes(&decls));
@@ -10711,6 +10749,44 @@ impl FrameState {
         None
     }
 
+    /// The elements of the picture of an inline `<svg>` node, for
+    /// [`Frame::dump`]: one line each, under the node, with the tag, id,
+    /// classes and the box in page coordinates (after the viewBox and
+    /// the transforms). They start with `~`: they are not nodes (the
+    /// picture is one node; page CSS reaches its elements through shape
+    /// rules, svg_shapes.rs). Only elements that are drawn are listed. An
+    /// svg with `src` shows a file, as an `<img>` does: no lines.
+    fn dump_svg_elements(&self, out: &mut String, ctx: &Context, id: NodeId, depth: usize) {
+        let Some(Value::String(src)) = ctx.get_set(id, atoms::SRC) else { return };
+        if !src.starts_with("inline-svg:") && !src.starts_with("document-svg:") {
+            return;
+        }
+        let Some(l) = self.layout(id) else { return };
+        let Some(Graphic::Vector(v)) = l.image() else { return };
+        let shapes = v.shapes();
+        // (the depth of an element in the picture: the root is the node)
+        let level = |mut i: usize| {
+            let mut d = 0usize;
+            while let Some(p) = shapes.get(i).and_then(|s| s.parent) {
+                d += 1;
+                i = p as usize;
+            }
+            d
+        };
+        let round = |v: f32| (v * 100.0).round() / 100.0;
+        for (i, b) in v.element_boxes(l.content, l.style.text.svg_paint()) {
+            let Some(s) = shapes.get(i) else { continue };
+            let _ = write!(out, "{}~ {}", "  ".repeat(depth + level(i).saturating_sub(1)), s.name);
+            if let Some(v) = s.attr("id").map(str::trim).filter(|v| !v.is_empty()) {
+                let _ = write!(out, " #{v}");
+            }
+            for c in s.attr("class").unwrap_or("").split_whitespace() {
+                let _ = write!(out, " .{c}");
+            }
+            let _ = writeln!(out, " [{} {} {}x{}]", round(b[0]), round(b[1]), round(b[2]), round(b[3]));
+        }
+    }
+
     pub fn dump(&self, ctx: &Context, language: Option<crate::lang::ActiveLang<'_>>) -> String {
         let mut out = String::new();
         let Some(root) = ctx.root() else { return "(no root)\n".into() };
@@ -10735,7 +10811,9 @@ impl FrameState {
             let mut props: Vec<(Arc<str>, Atom, &Value)> = n
                 .props
                 .iter()
-                .filter(|(a, _)| *a != atoms::ID && *a != atoms::CLASS)
+                // (`size-text` is a widget's copy of its options: long, and
+                // not what the node shows)
+                .filter(|(a, _)| *a != atoms::ID && *a != atoms::CLASS && *a != atoms::SIZE_TEXT)
                 .map(|(a, v)| (ctx.atom_name(*a).unwrap_or_default(), *a, v))
                 .collect();
             props.sort_by(|x, y| x.0.cmp(&y.0));
@@ -10749,6 +10827,7 @@ impl FrameState {
                 let _ = write!(out, " shown={:?}", resolve_text(ctx, id, language));
             }
             out.push('\n');
+            self.dump_svg_elements(&mut out, ctx, id, depth + 1);
             for &c in n.children.iter().rev() {
                 stack.push((c, depth + 1));
             }

@@ -97,6 +97,13 @@ pub(crate) fn sync(ui: &mut Ui, n: &Names, select: NodeId) -> Result<(), Error> 
     }
     let text = parts::part(ui, select, 0)?;
     let options = options_of(ui, select, n.option);
+    // as in browsers, the select is as wide as its widest option, not as
+    // the chosen one: the text part is measured with all of them
+    let all: Vec<String> = options.iter().map(|&o| ui.shown_text(o).replace('\n', " ")).collect();
+    let all = all.join("\n");
+    if string(ui, text, atoms::SIZE_TEXT) != all {
+        ui.set(text, atoms::SIZE_TEXT, all.as_str())?;
+    }
     let chosen = first_choice(ui, select, &options, n.value, n.placeholder).or_else(|| {
         let value = string(ui, select, n.value);
         options.iter().copied().find(|&o| option_value(ui, o) == value)
