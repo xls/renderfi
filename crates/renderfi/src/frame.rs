@@ -50,6 +50,10 @@ pub struct FrameStats {
     /// Nodes laid out in the update. The others kept their layout: a
     /// change ends at the first node above it that keeps its size.
     pub laid_out: usize,
+    /// Sizes the layout worked out in the update (a node can be measured
+    /// more than once: for its smallest, its widest and its final size).
+    /// Sizes that the layout cache had are not counted.
+    pub measured: usize,
     /// Texts shaped in the update: text that was not shaped before, or not
     /// for a long time. Text that is in the text cache is not shaped again.
     pub shaped: usize,
@@ -667,8 +671,18 @@ const CLOSE_PARTS: u16 = 256;
 /// An entry of the display list's walk: (node, opacity, offset applied to
 /// this node (scrolling and moves), what to pop when leaving (0 =
 /// entering), snap boxes to pixels?, the lifted node an entry with PASS
-/// leads to, quiet (nothing is kept or looked up), the clip around it).
-type WalkEntry = (NodeId, f32, (f32, f32), u16, bool, NodeId, bool, Bounds);
+/// leads to, quiet (`QUIET_SCROLL`, `QUIET_MOVED` or 0), the clip around it).
+type WalkEntry = (NodeId, f32, (f32, f32), u16, bool, NodeId, u8, Bounds);
+/// `WalkEntry`, quiet: the node is below a scroll container whose offset
+/// changed for this list. Everything there moved, so no kept piece of a
+/// node holds, and none is looked up or noted. A run of children may
+/// still be used again at an offset (kept.rs, "a run that only moved"),
+/// at any depth below the container.
+const QUIET_SCROLL: u8 = 1;
+/// `WalkEntry`, quiet: nothing is kept of the node or looked up for it,
+/// also no run: it moves in another way than by a scroll (it was recorded
+/// for other values from above), or the list is built in one piece.
+const QUIET_MOVED: u8 = 2;
 /// At most this many spare glyph lists are kept (`FrameState::spare_glyphs`).
 const SPARE_GLYPHS: usize = 4096;
 /// Entries of their own around a run of children that may become a kept
@@ -930,6 +944,10 @@ pub(crate) struct FrameState {
     /// The nodes whose styles read `env()`: a new [`rf_core::CssEnv`]
     /// styles only these again.
     env_nodes: FastSet<NodeId>,
+    /// The nodes whose styles read the window's size: `vw`, `vh`, `vmin`,
+    /// `vmax`, and the container units (the window's size while there is
+    /// no container). A new window size styles only these again.
+    viewport_nodes: FastSet<NodeId>,
     /// Which `@media` rules held in the last update (`StyleIndex::media_state`).
     media: u64,
     /// How many nodes are under the root (the ones with a style).
@@ -1073,6 +1091,12 @@ pub(crate) struct FrameState {
     restyle: bool,
     /// `Context::paint_version` when styles were last computed.
     styled_paint: u64,
+    /// Nodes whose style is computed again from the rules they matched
+    /// before: what they measure against changed (the window's size for
+    /// `vh`, the background of `body` for the root of an HTML page), not
+    /// what matches them. The nodes below follow only when what they
+    /// inherit is new.
+    own_dirty: Vec<NodeId>,
     /// Nodes to restyle with their subtrees, matching every selector again
     /// (a rule a tool edited matches them).
     style_dirty: FastSet<NodeId>,
@@ -1373,6 +1397,15 @@ pub(crate) struct Sheet {
     parent_vars: Arc<Vars>,
     /// The node's own variables.
     vars: Arc<Vars>,
+    /// The declarations of the node's own style the values were made with
+    /// (`FrameState::press`); None for most nodes.
+    own: Option<Arc<[Declaration]>>,
+}
+
+/// Two lists of own declarations say the same (where they are in the
+/// source does not count).
+fn same_decls(a: &[Declaration], b: &[Declaration]) -> bool {
+    a.len() == b.len() && a.iter().zip(b).all(|(a, b)| a.important == b.important && a.name == b.name && a.value == b.value)
 }
 
 impl Sheet {
@@ -2778,7 +2811,18 @@ impl TextCache {
         // width, then laid out in its box) instead of keeping a copy.
         if let Some(wrap) = w.wrap.filter(|_| !extra && !needs_width(para) && boxes.is_empty()) {
             sig[WRAP].copy_from_slice(&NO_WIDTH);
-            let free = self.find::<Arc<TextLayout>>(key_hash(&sig), &sig);
+            let free_hash = key_hash(&sig);
+            let mut free = self.find::<Arc<TextLayout>>(free_hash, &sig);
+            // A short text that is asked for with a width first (a label
+            // in a column): it is laid out without one now. Most often it
+            // fits, and then nothing more is kept of it: no shaped form
+            // and no second layout.
+            if free.is_none() && pieces.iter().map(|p| p.text.len()).sum::<usize>() < KEEP_SHAPED_FROM {
+                self.stats.shaped += 1;
+                let tl = Arc::new(text_layout(fonts, set, pieces, boxes, para, Widths::default()));
+                self.keep(free_hash, &sig, tl.clone());
+                free = Some(tl);
+            }
             sig[WRAP].copy_from_slice(&wrap.to_bits().to_le_bytes());
             if let Some(tl) = free.filter(|tl| tl.width <= wrap) {
                 self.stats.hits += 1;
@@ -3239,13 +3283,33 @@ fn text_leaf_styled(ctx: &Context, node: NodeId, types: TextTypes, layouts: &[Op
     if is(types.text) {
         return n.children.is_empty() || is(types.input) || !holds_boxes(own);
     }
+    // (a box is asked this once for each of its children when they are
+    // placed: it must not look at all its children to say no)
+    if !is(types.span) {
+        return false;
+    }
+    #[cfg(test)]
+    SPAN_KIDS_SEEN.set(SPAN_KIDS_SEEN.get() + n.children.len() as u64);
     // (a span with only boxes in it, no words, is a box: its boxes are its
     // children, and a positioned one places against it)
     let words = span_words(ctx, node, types, layouts);
     // (nor is a span among boxes with `display: flex` or `grid`: its
     // children are its items, as for a text node)
     let items = !n.children.is_empty() && own.is_some_and(|cs| cs.items) && n.get_set(atoms::TEXT).and_then(Value::as_str).is_none_or(str::is_empty);
-    is(types.span) && words && !items && (own.is_some_and(atomic) || !in_text_above(ctx, node, types, layouts))
+    words && !items && (own.is_some_and(atomic) || !in_text_above(ctx, node, types, layouts))
+}
+
+#[cfg(test)]
+thread_local! {
+    /// The children `text_leaf_styled` may have looked at (for tests: only
+    /// the children of spans, never the rows of a box).
+    static SPAN_KIDS_SEEN: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+/// The children [`text_leaf`] may have looked at on this thread.
+#[cfg(test)]
+pub(crate) fn span_kids_seen() -> u64 {
+    SPAN_KIDS_SEEN.get()
 }
 
 /// A piece of text that takes the pointer: one with a handler of its own
@@ -3500,6 +3564,10 @@ pub(crate) struct Container {
 
 pub(crate) type Containers = FastMap<NodeId, Container>;
 
+/// The units of a style that are measured against the window's size
+/// (`LenEnv::used`): a container unit is, while the node has no container.
+const VIEWPORT_UNITS: u8 = rf_core::LenEnv::VIEWPORT | rf_core::LenEnv::CONTAINER;
+
 /// For matching where container sizes do not matter (state parts).
 pub(crate) static NO_CONTAINERS: std::sync::LazyLock<Containers> = std::sync::LazyLock::new(Containers::default);
 
@@ -3642,7 +3710,8 @@ impl<'a> El<'a> {
 
     /// Has `id` a `<show>` or a `<repeat>` among its children?
     pub(crate) fn has_structural_child(&self, id: NodeId) -> bool {
-        self.ctx.node(id).is_some_and(|n| n.children.iter().any(|&c| self.is_structural(c)))
+        // (the kept list of `with_seen` is one only when there is such a child)
+        self.with_seen(id, |seen, _| seen.is_some())
     }
 
     /// The children selectors see under `id`: the children of `<show>` and
@@ -3665,25 +3734,129 @@ impl<'a> El<'a> {
         Some(out)
     }
 
+    /// The place of this node among the children of `p`, its parent, and
+    /// their number, when selectors see the plain list of children:
+    /// without `::before` and `::after` nodes. `at`: see `place_in`.
+    fn plain_position(&self, p: &rf_core::Node, at: &mut usize) -> (usize, usize) {
+        let (mut i, mut n) = (place_in(&p.children, self.id, at).unwrap_or(0), p.children.len());
+        if self.env.generated != 0 {
+            // (a ::before node is the first child, an ::after node the last)
+            let before = p.children.first().is_some_and(|&c| self.is_generated(c)) as usize;
+            let after = (n > before && p.children.last().is_some_and(|&c| self.is_generated(c))) as usize;
+            (i, n) = (i.saturating_sub(before), n - before - after);
+            // (a generated node itself is nobody's first or last child)
+            if self.is_generated(self.id) {
+                i = 1 << 30;
+            }
+        }
+        (i, n)
+    }
+
+    /// Run `f` with the children selectors see under `p` (`seen_children`;
+    /// None: the plain list of children) and the place the last search
+    /// found. The lists of the last few parents are kept from call to
+    /// call: the children of a parent are styled one after the other,
+    /// with their subtrees between, and each asks for its place among
+    /// them. Without this a list of n rows walks its n rows once per row.
+    fn with_seen<R>(&self, p: NodeId, f: impl FnOnce(Option<&[NodeId]>, &mut usize) -> R) -> R {
+        // (a property of a `<show>` can change what selectors see: every
+        // version of the tree is in the key)
+        let tree = (self.ctx.uid(), self.ctx.structure_version(), self.ctx.layout_version(), self.ctx.paint_version(), self.env.generated);
+        SEEN_KIDS.with_borrow_mut(|kept| {
+            if kept.tree != Some(tree) {
+                kept.parents.clear();
+                kept.tree = Some(tree);
+            }
+            kept.clock += 1;
+            let i = match kept.parents.iter().position(|e| e.parent == p) {
+                Some(i) => i,
+                None => {
+                    SEEN_WALKED.set(SEEN_WALKED.get() + self.ctx.node(p).map_or(0, |n| n.children.len() as u64));
+                    let entry = SeenParent { parent: p, seen: self.seen_children(p), at: 0, used: 0 };
+                    if kept.parents.len() < SEEN_PARENTS {
+                        kept.parents.push(entry);
+                        kept.parents.len() - 1
+                    } else {
+                        // in place of the one not asked for the longest
+                        let i = (0..SEEN_PARENTS).min_by_key(|&i| kept.parents[i].used).unwrap_or(0);
+                        kept.parents[i] = entry;
+                        i
+                    }
+                }
+            };
+            let e = &mut kept.parents[i];
+            e.used = kept.clock;
+            f(e.seen.as_deref(), &mut e.at)
+        })
+    }
+
     /// The node `step` places after (1) or before (-1) this one, among the
     /// children selectors see (`seen_children`).
     fn seen_sibling(&self, step: isize) -> Option<Self> {
         let p = self.seen_parent(self.id)?;
         let direct = self.node().parent == Some(p);
-        match self.seen_children(p) {
+        self.with_seen(p, |seen, at| match seen {
             None if direct => {
                 let kids = &self.ctx.node(p)?.children;
-                let i = kids.iter().position(|&c| c == self.id)?;
-                let at = i.checked_add_signed(step)?;
-                Some(El { id: *kids.get(at)?, ..*self }).filter(|e| !self.is_generated(e.id))
+                let i = place_in(kids, self.id, at)?;
+                let next = i.checked_add_signed(step)?;
+                Some(El { id: *kids.get(next)?, ..*self }).filter(|e| !self.is_generated(e.id))
             }
             None => None,
             Some(seen) => {
-                let i = seen.iter().position(|&c| c == self.id)?;
+                let i = place_in(seen, self.id, at)?;
                 Some(El { id: *seen.get(i.checked_add_signed(step)?)?, ..*self })
             }
-        }
+        })
     }
+}
+
+/// The children selectors see under one parent (`El::with_seen`).
+struct SeenParent {
+    parent: NodeId,
+    /// `El::seen_children` of the parent.
+    seen: Option<Vec<NodeId>>,
+    /// Where the last search found a child.
+    at: usize,
+    /// When it was last asked for (`SeenKids::clock`).
+    used: u64,
+}
+
+/// The parents `El::with_seen` keeps: as many as a walk down a deep tree
+/// has open at a time.
+const SEEN_PARENTS: usize = 32;
+
+/// What `El::with_seen` keeps.
+#[derive(Default)]
+struct SeenKids {
+    /// The context, its versions and the type number of `::before`: the
+    /// lists hold for these.
+    tree: Option<(u64, u64, u64, u64, u32)>,
+    parents: Vec<SeenParent>,
+    clock: u64,
+}
+
+thread_local! {
+    static SEEN_KIDS: RefCell<SeenKids> = RefCell::new(SeenKids::default());
+    /// The children `El::with_seen` walked to make its lists (for tests).
+    static SEEN_WALKED: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+/// The children `El::with_seen` walked on this thread to make its lists:
+/// the children of a parent once while they are styled in a row, not once
+/// per child.
+#[cfg(test)]
+pub(crate) fn seen_walked() -> u64 {
+    SEEN_WALKED.get()
+}
+
+/// The place of `id` in `list`. It is looked for next to `at` first, the
+/// place of the last search: siblings ask one after the other.
+fn place_in(list: &[NodeId], id: NodeId, at: &mut usize) -> Option<usize> {
+    let near = [*at + 1, *at, at.wrapping_sub(1)];
+    let i = near.into_iter().find(|&i| list.get(i) == Some(&id)).or_else(|| list.iter().position(|&c| c == id))?;
+    *at = i;
+    Some(i)
 }
 
 impl Element for El<'_> {
@@ -3724,29 +3897,14 @@ impl Element for El<'_> {
             return (1 << 30, 0);
         }
         // (under a `<show>` or with one among the siblings: the children selectors see)
-        if let Some(p) = self.seen_parent(self.id)
-            && let Some(seen) = self.seen_children(p).or_else(|| (self.node().parent != Some(p)).then(Vec::new))
-        {
-            let i = seen.iter().position(|&c| c == self.id).unwrap_or(if self.is_generated(self.id) { 1 << 30 } else { 0 });
-            return (i, seen.len().max(1));
-        }
-        match self.node().parent.and_then(|p| self.ctx.node(p)) {
-            Some(p) => {
-                let (mut i, mut n) = (p.children.iter().position(|&c| c == self.id).unwrap_or(0), p.children.len());
-                if self.env.generated != 0 {
-                    // (a ::before node is the first child, an ::after node the last)
-                    let before = p.children.first().is_some_and(|&c| self.is_generated(c)) as usize;
-                    let after = (n > before && p.children.last().is_some_and(|&c| self.is_generated(c))) as usize;
-                    (i, n) = (i.saturating_sub(before), n - before - after);
-                    // (a generated node itself is nobody's first or last child)
-                    if self.is_generated(self.id) {
-                        i = 1 << 30;
-                    }
-                }
-                (i, n)
-            }
-            None => (0, 1),
-        }
+        let Some(parent) = self.node().parent.and_then(|p| self.ctx.node(p)) else { return (0, 1) };
+        // (a child of a `<repeat>` that is the root: it counts among the repeat's children)
+        let Some(p) = self.seen_parent(self.id) else { return self.plain_position(parent, &mut 0) };
+        self.with_seen(p, |seen, at| match seen {
+            Some(seen) => (place_in(seen, self.id, at).unwrap_or(if self.is_generated(self.id) { 1 << 30 } else { 0 }), seen.len().max(1)),
+            None if parent.id != p => (if self.is_generated(self.id) { 1 << 30 } else { 0 }, 1),
+            None => self.plain_position(parent, at),
+        })
     }
     fn prev_sibling(&self) -> Option<Self> {
         self.seen_sibling(-1)
@@ -4853,7 +5011,7 @@ impl FrameState {
     /// True when no change waits for the next update: only the tree, the
     /// window size and the clock can give it work (`update_once`).
     pub(crate) fn settled(&self) -> bool {
-        !self.force && !self.restyle && self.style_dirty.is_empty() && self.state_changes.is_empty() && self.press_dirty.is_empty() && self.layout_dirty.is_empty()
+        !self.force && !self.restyle && self.style_dirty.is_empty() && self.own_dirty.is_empty() && self.state_changes.is_empty() && self.press_dirty.is_empty() && self.layout_dirty.is_empty()
     }
 
     /// Recompute the styles of these nodes and their subtrees only.
@@ -4988,6 +5146,26 @@ impl FrameState {
         self.visual_version += 1;
         self.kept.outside_changed();
         self.layers_stale();
+    }
+
+    /// A new display list is needed: the drawing `name` was replaced
+    /// (`Ui::set_drawing`). Only a canvas reads a drawing, by its `src`,
+    /// and the canvases that were painted are known
+    /// (`Kept::shows_outside`). So only the kept layer pictures
+    /// (layers.rs) with a canvas of this drawing inside are recorded
+    /// again. A blurred layer next to a live chart keeps its picture.
+    pub(crate) fn repaint_drawing(&mut self, ctx: &Context, name: &str) {
+        self.visual_version += 1;
+        self.kept.outside_changed();
+        if self.chunks.is_empty() {
+            return;
+        }
+        let stamp = self.paint_clock + 1;
+        for &node in self.kept.outside() {
+            if ctx.get_set(node, atoms::SRC).and_then(Value::as_str) == Some(name) {
+                stamp_above(&mut self.content_at, ctx, Some(node), stamp);
+            }
+        }
     }
 
     pub fn is_animating(&self) -> bool {
@@ -5186,16 +5364,8 @@ impl FrameState {
             return;
         }
         let stamp = self.paint_clock + 1;
-        let mut next = if own { Some(node) } else { ctx.node(node).and_then(|n| n.parent) };
-        while let Some(id) = next {
-            let Some(at) = id.index().and_then(|i| self.content_at.get_mut(i)) else { break };
-            // noted already: so are the nodes above
-            if *at == stamp {
-                break;
-            }
-            *at = stamp;
-            next = ctx.node(id).and_then(|n| n.parent);
-        }
+        let first = if own { Some(node) } else { ctx.node(node).and_then(|n| n.parent) };
+        stamp_above(&mut self.content_at, ctx, first, stamp);
     }
 
     /// Forget the kept state of a node that left the tree: `node` was taken
@@ -5241,6 +5411,9 @@ impl FrameState {
                 self.placing.remove(&n);
                 if !self.env_nodes.is_empty() {
                     self.env_nodes.remove(&n);
+                }
+                if !self.viewport_nodes.is_empty() {
+                    self.viewport_nodes.remove(&n);
                 }
                 if !self.containers.is_empty() {
                     self.containers.remove(&n);
@@ -5447,9 +5620,35 @@ impl FrameState {
                 {
                     let mut inv = Invalidation::default();
                     index.invalidation(el(p), Change::Children, &mut inv);
-                    // (only when a rule reads the children: nearly never)
+                    // (only when a rule reads the children)
                     if inv != Invalidation::default() {
-                        for c in el(p).seen_children(p).unwrap_or_default() {
+                        let seen = el(p).seen_children(p).unwrap_or_default();
+                        // Rows that came and none that went: the rules
+                        // that count from the start (`:nth-child()`, `+`,
+                        // `~`) see the children before the first new one
+                        // as before. A row added at the end of a long
+                        // list styles the row before it at most
+                        // (`:last-child`), not the list.
+                        let came_only = ctx.tree().removed_children().is_some_and(|list| !list.iter().any(|r| r.parent == id));
+                        // (a child that came under `id`: itself, or in a
+                        // new anonymous text of the HTML preset)
+                        let came = |c: NodeId| {
+                            let (mut new, mut at) = (false, Some(c));
+                            while let Some(n) = at.filter(|&x| x != id && x != p).and_then(|x| ctx.node(x)) {
+                                new |= n.dirty & SELECTORS != 0;
+                                at = n.parent;
+                            }
+                            new && at == Some(id)
+                        };
+                        let first_new = seen.iter().position(|&c| came(c));
+                        let from = match first_new {
+                            Some(i) if came_only && !inv.nth_from_end => i,
+                            _ => 0,
+                        };
+                        if from > 0 && inv.last_child.is_some() {
+                            *pass.marks.entry(seen[from - 1]).or_insert(0) |= MATCH_ALL;
+                        }
+                        for &c in &seen[from..] {
                             *pass.marks.entry(c).or_insert(0) |= MATCH_ALL;
                         }
                         self.mark_invalidation(ctx, index, &env, &mut pass.marks, p, &inv);
@@ -5569,16 +5768,13 @@ impl FrameState {
         if let Some(n) = ctx.node(node) {
             // a child list change: the children whose being first or last
             // differs from when they were styled, or all of them
-            if let Some(subtrees) = inv.all_children {
-                n.children.iter().for_each(|&c| mark(c, subtree_bits(subtrees)));
-            }
-            // `+` and `~`: the children after the ones that came or went
-            if let Some(t) = &inv.later_children {
-                use rf_core::tree::dirty::SELECTORS;
+            use rf_core::tree::dirty::SELECTORS;
+            let is_new = |c: NodeId| ctx.node(c).is_some_and(|c| c.dirty & SELECTORS != 0);
+            // the first place that changed, how many changes, and whether
+            // the last one was a child that came
+            let changed_at = || {
                 // (`::before` and `::after` nodes are nobody's siblings)
                 let counted = |ty: TypeId| self.generated == 0 || ty.0.wrapping_sub(self.generated) >= 2;
-                let is_new = |c: NodeId| ctx.node(c).is_some_and(|c| c.dirty & SELECTORS != 0);
-                // the first place that changed, and how many changes
                 let (mut start, mut changes, mut added) = (usize::MAX, 0usize, false);
                 for (i, &c) in n.children.iter().enumerate() {
                     if ctx.node(c).is_some_and(|c| c.dirty & SELECTORS != 0 && counted(c.ty)) {
@@ -5593,6 +5789,26 @@ impl FrameState {
                         }
                     }
                 }
+                (start, changes, added)
+            };
+            // `:nth-child()` and the `-of-type` forms: the children such a
+            // rule can match. A rule that counts from the start gives the
+            // children before the first change the numbers they had: a row
+            // added at the end of a long list styles no other row.
+            if let Some(subtrees) = inv.all_children {
+                let from = match changed_at() {
+                    (start, changes, _) if changes > 0 && !inv.nth_from_end => start,
+                    _ => 0,
+                };
+                for &c in n.children.iter().skip(from) {
+                    if inv.nth_children.as_ref().is_none_or(|t| t.matches(el(c))) {
+                        mark(c, subtree_bits(subtrees));
+                    }
+                }
+            }
+            // `+` and `~`: the children after the ones that came or went
+            if let Some(t) = &inv.later_children {
+                let (start, changes, added) = changed_at();
                 if changes > 0 {
                     // one change: the next ones only, as far as `+` reaches
                     let (from, count) = match changes {
@@ -5777,21 +5993,34 @@ impl FrameState {
         if el.is_anonymous(node) {
             matched.clear();
         }
+        // (the declarations of the node's own style are part of the key:
+        // the cards of a list that set the same `--accent` share one sheet,
+        // and so their subtrees share theirs)
+        let press = match self.press.is_empty() {
+            true => None,
+            false => self.press.get(&node).cloned(),
+        };
         let key = {
             use std::hash::Hasher;
             let mut h = rf_util::FastHasher::default();
             h.write_u32(ty.0);
             h.write_usize(Arc::as_ptr(parent_vars) as usize);
             matched.iter().for_each(|m| h.write_u32(m.1));
+            for d in press.iter().flat_map(|p| p.iter()) {
+                h.write(d.name.as_bytes());
+                h.write_u8(0xFF);
+                h.write(d.value.as_bytes());
+                h.write_u8(0xFE | d.important as u8);
+            }
             h.finish()
         };
-        // (a node with a press point has its own declarations: its sheet is not shared)
-        let press = match self.press.is_empty() {
-            true => None,
-            false => self.press.get(&node).cloned(),
+        let same_own = |s: &Sheet| match (&s.own, &press) {
+            (None, None) => true,
+            (Some(a), Some(b)) => Arc::ptr_eq(a, b) || same_decls(a, b),
+            _ => false,
         };
-        let same = |s: &&Arc<Sheet>| s.ty == ty && Arc::ptr_eq(&s.parent_vars, parent_vars) && s.rules.len() == matched.len() && s.rules.iter().zip(&matched).all(|(a, b)| *a == b.1);
-        if let Some(sheet) = self.sheet_cache.get(&key).filter(|_| press.is_none()).and_then(|list| list.iter().find(same)) {
+        let same = |s: &&Arc<Sheet>| s.ty == ty && Arc::ptr_eq(&s.parent_vars, parent_vars) && s.rules.len() == matched.len() && s.rules.iter().zip(&matched).all(|(a, b)| *a == b.1) && same_own(s);
+        if let Some(sheet) = self.sheet_cache.get(&key).and_then(|list| list.iter().find(same)) {
             let sheet = sheet.clone();
             pass.rules = matched;
             if !self.inheriting.is_empty() {
@@ -5815,10 +6044,10 @@ impl FrameState {
         }
         // a node without its own variables shares its parent's map
         let vars = own_vars.map_or_else(|| parent_vars.clone(), Arc::new);
-        let sheet = Arc::new(Sheet { rules: matched.iter().map(|m| m.1).collect(), ty, values: vals.into(), important, parent_vars: parent_vars.clone(), vars });
+        let sheet = Arc::new(Sheet { rules: matched.iter().map(|m| m.1).collect(), ty, values: vals.into(), important, parent_vars: parent_vars.clone(), vars, own: press });
         pass.rules = matched;
         // (a value read from a node above is this node's alone)
-        if !inherits && press.is_none() {
+        if !inherits {
             if self.sheet_cache_len >= SHEET_CACHE_MAX {
                 self.sheet_cache.clear();
                 self.sheet_cache_len = 0;
@@ -6438,7 +6667,9 @@ impl FrameState {
             }
             if bg != self.canvas.from_body {
                 self.canvas.from_body = bg;
-                self.style_dirty.insert(root);
+                // (the root takes it: its own style again, in one more
+                // round; no rule matches another node for it)
+                self.own_dirty.push(root);
             }
         }
     }
@@ -6563,6 +6794,7 @@ impl FrameState {
             false => None,
         };
         let hit = found.is_some();
+        let from_cache = found.as_ref().map_or(std::ptr::null(), |f| Arc::as_ptr(&f.0));
         let mut cs = match found {
             Some((style, used)) => {
                 env.used.set(used);
@@ -6601,6 +6833,12 @@ impl FrameState {
             self.env_nodes.insert(id);
         } else if !self.env_nodes.is_empty() {
             self.env_nodes.remove(&id);
+        }
+        // (the nodes that read the window's size: a new size styles them again)
+        if env.used.get() & VIEWPORT_UNITS != 0 {
+            self.viewport_nodes.insert(id);
+        } else if !self.viewport_nodes.is_empty() {
+            self.viewport_nodes.remove(&id);
         }
         if id == pass.root {
             // A new `rem` or `rlh`: a node that uses it may sit below a node
@@ -6692,6 +6930,10 @@ impl FrameState {
                 let env = crate::animate::KeyframeEnv { node: &node_env, font_size: &font_env, vars: &vars };
                 let r = self.animator.animate(id, Arc::make_mut(&mut cs), a, pass.inputs.keyframes, now, env, &mut pass.warnings);
                 self.units_used |= node_env.used.get() | font_env.used.get();
+                // (keyframes with `vh`: the node follows the window's size)
+                if (node_env.used.get() | font_env.used.get()) & VIEWPORT_UNITS != 0 {
+                    self.viewport_nodes.insert(id);
+                }
                 pass.any_running |= r.any;
                 if r.any {
                     pass.running.push(id);
@@ -7127,12 +7369,17 @@ impl FrameState {
                 self.count += slot.is_none() as usize;
                 repin(slot.as_ref().map_or((0, 0), |old| old.style.text.handles()), cs.text.handles());
                 let zero = Rect::new(0.0, 0.0, 0.0, 0.0);
+                // (a shared style that was changed for this node since
+                // (blockification, a scroll bar's gutter) is a copy: it is
+                // compared with the style of the last node of the kind,
+                // so that such nodes share one copy too)
+                let shared = hit && std::ptr::eq(Arc::as_ptr(&cs), from_cache);
                 let mut l = NodeLayout {
                     id,
                     rect: zero,
                     content: zero,
                     content_size: (0.0, 0.0),
-                    style: share_style(&mut self.style_cache, key, cs, hit),
+                    style: share_style(&mut self.style_cache, key, cs, shared),
                     text: None,
                     cursor,
                     ignores_pointer: ignores,
@@ -7335,11 +7582,11 @@ impl FrameState {
         // new size changes what a rule says, style and lay out again
         // (and a node styled once more: a fixed node whose containing block changed)
         let queries = inputs.index.filter(|i| i.has_container_queries());
-        if queries.is_some() || !self.style_dirty.is_empty() {
+        if queries.is_some() || !self.style_dirty.is_empty() || !self.own_dirty.is_empty() {
             for _ in 0..CONTAINER_PASSES {
                 let changed = queries.is_some_and(|index| !self.containers.is_empty() && self.settle_containers(index));
                 // (a node that stopped being a container also asks for it)
-                if !changed && self.style_dirty.is_empty() {
+                if !changed && self.style_dirty.is_empty() && self.own_dirty.is_empty() {
                     break;
                 }
                 let more = self.update_once(ctx, fonts, font_set, inputs, width, height);
@@ -7350,6 +7597,11 @@ impl FrameState {
                     text_micros: stats.text_micros + more.text_micros,
                     relayout: stats.relayout || more.relayout,
                     styled: stats.styled + more.styled,
+                    matched: stats.matched + more.matched,
+                    memo_hits: stats.memo_hits + more.memo_hits,
+                    laid_out: stats.laid_out + more.laid_out,
+                    measured: stats.measured + more.measured,
+                    shaped: stats.shaped + more.shaped,
                     ..more
                 };
             }
@@ -7362,10 +7614,10 @@ impl FrameState {
         let key = (ctx.layout_version(), width.to_bits(), height.to_bits());
         let same_tree = key == self.layout_key && !self.force;
         let paint_same = ctx.paint_version() == self.styled_paint;
-        if same_tree && paint_same && !self.restyle && !self.animating && self.style_dirty.is_empty() && self.state_changes.is_empty() && self.press_dirty.is_empty() && self.layout_dirty.is_empty() && !self.anchor_again {
+        if same_tree && paint_same && !self.restyle && !self.animating && self.style_dirty.is_empty() && self.own_dirty.is_empty() && self.state_changes.is_empty() && self.press_dirty.is_empty() && self.layout_dirty.is_empty() && !self.anchor_again {
             // nothing to do: no node is styled, nothing is laid out
             self.stats.relayout = false;
-            (self.stats.styled, self.stats.matched, self.stats.laid_out, self.stats.shaped) = (0, 0, 0, 0);
+            (self.stats.styled, self.stats.matched, self.stats.laid_out, self.stats.shaped, self.stats.measured) = (0, 0, 0, 0, 0);
             return self.stats;
         }
         let t0 = Instant::now();
@@ -7406,9 +7658,15 @@ impl FrameState {
         // changed through the API, nodes whose state changed, running
         // animations; after a plain resize the root, which fills the window.
         let media = inputs.index.map_or(0, |i| i.media_state((width, height)));
-        // (also a new size when some style uses vw, vh, vmin or vmax)
-        let viewport_units = !same_size && self.units_used & rf_core::LenEnv::VIEWPORT != 0;
-        let all = fresh || self.restyle || media != self.media || viewport_units;
+        let all = fresh || self.restyle || media != self.media;
+        // A new size and styles that use vw, vh, vmin or vmax: only the
+        // nodes with such a style are styled again (what their children
+        // inherit follows as after any change). `height: 100vh` on the
+        // root of a page does not make a resize style every node.
+        // (They keep the rules they matched: see `own_dirty`.)
+        if !same_size && !all && !self.viewport_nodes.is_empty() {
+            self.own_dirty.extend(self.viewport_nodes.iter().copied());
+        }
         if all {
             // every node is styled again: no piece of the display list holds
             self.kept.drop_all();
@@ -7431,6 +7689,7 @@ impl FrameState {
         }
         self.media = media;
         let dirty = std::mem::take(&mut self.style_dirty);
+        let own_dirty = std::mem::take(&mut self.own_dirty);
         let states = std::mem::take(&mut self.state_changes);
         let press = std::mem::take(&mut self.press_dirty);
         self.force = false;
@@ -7520,6 +7779,7 @@ impl FrameState {
         } else {
             self.list_awake();
             self.mark_changes(ctx, &mut pass, root, same_size, &dirty, &states, &press);
+            pass.todo.extend(own_dirty.iter().copied().filter(|n| ctx.node(*n).is_some()));
             // parents first, siblings next to each other (their walks share
             // the ancestors in the filter)
             let parent = |id: NodeId| ctx.node(id).and_then(|n| n.parent).unwrap_or(NodeId::NULL);
@@ -7728,6 +7988,7 @@ impl FrameState {
         // text nodes whose boxes were laid out again, parents first
         let mut redo: Vec<NodeId> = Vec::new();
         let laid_before = self.cache.counters().laid_out;
+        let measured_before = self.cache.counters().measured;
         let laid_out;
         let shaped_before = self.text_cache.borrow().stats.shaped;
         {
@@ -7875,7 +8136,11 @@ impl FrameState {
             }
         }
         let env = PlaceEnv { ctx, fonts, font_set, inputs, types, svg_type: ctx.registry().find(atoms::SVG) };
-        self.place_nodes(&env, root, &todo, &mut rebuild);
+        {
+            rf_trace::zone!("ui.text.place");
+            self.place_nodes(&env, root, &todo, &mut rebuild);
+        }
+        rf_trace::zone!("ui.text.after");
         // anchored nodes: placed next to their anchors, now that every
         // other box has its place (anchor_pos.rs)
         if !self.anchors.is_empty() {
@@ -7905,7 +8170,7 @@ impl FrameState {
             rf_trace::startup::add("text and places", us(total - t_flex), us(total - t_flex));
         }
         let shaped = (self.text_cache.borrow().stats.shaped - shaped_before) as usize;
-        self.stats = FrameStats { nodes, layout_micros: total, style_micros: t_style, flex_micros: t_flex - t_style, text_micros: total - t_flex, relayout: true, styled, matched, memo_hits, laid_out, shaped, ..Default::default() };
+        self.stats = FrameStats { nodes, layout_micros: total, style_micros: t_style, flex_micros: t_flex - t_style, text_micros: total - t_flex, relayout: true, styled, matched, memo_hits, laid_out, measured: (self.cache.counters().measured - measured_before) as usize, shaped, ..Default::default() };
         self.stats
     }
 
@@ -9512,6 +9777,14 @@ impl FrameState {
         self.spare_glyphs.borrow_mut().pop().unwrap_or_default()
     }
 
+    /// For tests: the box that holds what `node` itself draws (x0, y0,
+    /// x1, y1 in px), `None` when it is not known.
+    #[cfg(test)]
+    pub(crate) fn own_ink_for_tests(&self, ctx: &Context, node: NodeId) -> Option<[f32; 4]> {
+        let l = self.layout(node)?;
+        Some(self.own_ink(ctx, node, l, ctx.registry().find(atoms::CANVAS))).filter(|b| *b != ALL)
+    }
+
     /// What node `id` itself can draw (see `ink_of`).
     fn own_ink(&self, ctx: &Context, id: NodeId, l: &NodeLayout, canvas: Option<TypeId>) -> Bounds {
         let ps = &l.style.paint;
@@ -9519,7 +9792,6 @@ impl FrameState {
         if l.placing().is_some()
             || ps.transform.is_some()
             || ps.effects.is_some()
-            || ps.deco.is_some()
             || l.clip().is_some()
             || l.child_space().is_some()
             || l.layout_animating
@@ -9532,6 +9804,12 @@ impl FrameState {
             return ALL;
         }
         let mut b = bounds_of(l.rect);
+        // decorations (deco.rs): outer shadows and the outline draw past
+        // the border box, by a known length; all else stays inside it
+        if let Some(d) = ps.deco.as_deref() {
+            let Some([left, top, right, bottom]) = deco_reach(d) else { return ALL };
+            b = [b[0] - left, b[1] - top, b[2] + right, b[3] + bottom];
+        }
         if let Some(t) = &l.text {
             // text may stick out of its box, on either side (centered),
             // and a glyph out of its line
@@ -9669,7 +9947,7 @@ impl FrameState {
             let first = if layered && self.lifted.contains(&root) { LIFTED } else { 0 };
             // The field after it, `quiet`: nothing is kept of the node or
             // looked up for it (kept.rs: it moves, or the list is built in
-            // one piece).
+            // one piece): `QUIET_SCROLL`, `QUIET_MOVED` or 0.
             // The last field, `clip`: the clip around the node, in the
             // list's coordinates. A node whose subtree draws only outside
             // it is not visited (a long list in a scroll container costs
@@ -9681,7 +9959,7 @@ impl FrameState {
             let view = if cull { [0.0, 0.0, f32::from_bits(self.layout_key.1), f32::from_bits(self.layout_key.2)] } else { ALL };
             let mut stack = std::mem::take(&mut self.walk);
             stack.clear();
-            stack.push((root, 1.0f32, origin, first, true, NodeId::NULL, !keep, view));
+            stack.push((root, 1.0f32, origin, first, true, NodeId::NULL, if keep { 0 } else { QUIET_MOVED }, view));
             // (tests: a walk that goes round fails at once)
             #[cfg(test)]
             let (mut steps, most) = (0usize, 64 * ctx.tree().capacity() + 4096);
@@ -9722,14 +10000,14 @@ impl FrameState {
                 // (A lifted node is drawn from its layer, never from a piece
                 // of its own: it is part of the piece of the layer's node.)
                 let above = crate::kept::Above { opacity: parent_opacity, off, snapping, clip };
-                if leave == 0 && !quiet && !(layered && self.lifted.contains(&id)) {
+                if leave == 0 && quiet == 0 && !(layered && self.lifted.contains(&id)) {
                     match kept.reuse(id, above) {
                         crate::kept::Reuse::Piece(piece) => {
                             dl.cmds.push(piece);
                             reused += 1;
                             continue;
                         }
-                        crate::kept::Reuse::Moved => quiet = true,
+                        crate::kept::Reuse::Moved => quiet = QUIET_MOVED,
                         crate::kept::Reuse::Record => {}
                     }
                 }
@@ -9853,7 +10131,7 @@ impl FrameState {
                 // commands and the ones of its subtree, from here on.
                 // (The root's commands are the frame's list itself; a lifted
                 // node is part of the piece of its layer's node.)
-                let piece = !quiet && !pass && id != root && !(layered && self.lifted.contains(&id));
+                let piece = quiet == 0 && !pass && id != root && !(layered && self.lifted.contains(&id));
                 let start = dl.cmds.len();
                 if !self.sticky.is_empty() && self.sticky.contains(&id) {
                     off = self.sticky_off(ctx, scroll, id, l, off);
@@ -10141,7 +10419,7 @@ impl FrameState {
                 // what is below a scroll container that scrolled moves (a
                 // run of its children may move as a whole: see below)
                 let above_quiet = quiet;
-                let quiet = quiet || (ps.clip && kept.scrolled(id));
+                let quiet = if ps.clip && kept.scrolled(id) { quiet.max(QUIET_SCROLL) } else { quiet };
                 // a lifted node below `id`: straight to it when it is a
                 // child, else through the nodes between
                 let toward = |to: NodeId| {
@@ -10204,7 +10482,7 @@ impl FrameState {
                 // the way to a lifted node.
                 // (below a scroll container that scrolled, a run is used
                 // again only when runs may move: else every run moves)
-                let runs = !(if kept.moves() { above_quiet } else { quiet }) && kept.runs() && ordered.is_none() && kids.len() >= crate::kept::RUN_MIN && !(layered && self.lift_path.contains(&id));
+                let runs = !(if kept.moves() { above_quiet == QUIET_MOVED } else { quiet != 0 }) && kept.runs() && ordered.is_none() && kids.len() >= crate::kept::RUN_MIN && !(layered && self.lift_path.contains(&id));
                 let run_len = if runs { crate::kept::RUN } else { GROUP };
                 let run_above = crate::kept::Above { opacity: op, off: child_off, snapping, clip };
                 for (k, chunk) in kids.chunks(GROUP).enumerate().rev() {
@@ -10234,7 +10512,7 @@ impl FrameState {
                                 }
                                 // (it moves, with everything in it)
                                 crate::kept::Reuse::Moved => {
-                                    run_quiet = true;
+                                    run_quiet = QUIET_MOVED;
                                     false
                                 }
                                 crate::kept::Reuse::Record => true,
@@ -11000,4 +11278,43 @@ fn axis_clip(l: &NodeLayout, r: &Rect) -> Option<Rect> {
     let (x, w) = if cx { (pb.x - m, pb.width + 2.0 * m) } else { (-FAR, 2.0 * FAR) };
     let (y, h) = if cy { (pb.y - m, pb.height + 2.0 * m) } else { (-FAR, 2.0 * FAR) };
     Some(Rect::new(x, y, w, h))
+}
+
+/// Note in `content_at` (see `FrameState::touch`) that the picture of
+/// `first` and of every node above it changed for the list with the clock
+/// `stamp`.
+fn stamp_above(content_at: &mut [u64], ctx: &Context, first: Option<NodeId>, stamp: u64) {
+    let mut next = first;
+    while let Some(id) = next {
+        let Some(at) = id.index().and_then(|i| content_at.get_mut(i)) else { break };
+        // noted already: so are the nodes above
+        if *at == stamp {
+            break;
+        }
+        *at = stamp;
+        next = ctx.node(id).and_then(|n| n.parent);
+    }
+}
+
+/// How far the decorations of a box can draw outside its border box, in
+/// px: left, top, right, bottom. These are the lengths `deco::paint` uses:
+/// an outer shadow is the box moved by its offset and grown by its spread
+/// and by the reach of its blur, and the outline is a ring that ends
+/// `offset + width` outside. Backgrounds, borders and inset shadows stay
+/// inside the box. One px more is added on each side. `None`: not known
+/// (a border image can be set out from the box).
+pub(crate) fn deco_reach(d: &rf_core::deco::BoxDeco) -> Option<[f32; 4]> {
+    if d.border_image.is_some() {
+        return None;
+    }
+    let ring = (d.outline.offset + d.outline.width).max(0.0);
+    let mut reach = [ring; 4];
+    for s in d.shadows.iter().filter(|s| !s.inset) {
+        let grow = s.spread + rf_render::shadow::reach(rf_render::shadow::sigma(s.blur));
+        for (side, far) in reach.iter_mut().zip([grow - s.dx, grow - s.dy, grow + s.dx, grow + s.dy]) {
+            *side = side.max(far);
+        }
+    }
+    // (a number that is not one: nothing is known)
+    reach.iter().all(|v| v.is_finite()).then(|| reach.map(|v| v + 1.0))
 }

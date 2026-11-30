@@ -177,6 +177,74 @@ fn list_items_get_markers_without_the_preset() {
     assert!(marker_of(&ui, "i2").is_none());
 }
 
+/// The markers follow the change. An update that styles nodes outside
+/// the lists, or one item, looks at no other item: a hover over a button
+/// in a page with 200 list items costs nothing for the lists.
+#[test]
+fn markers_follow_the_change_not_the_number_of_items() {
+    let css = "
+      .list { display: block; padding-left: 40 }
+      .list.roman { list-style-type: lower-roman }
+      .item { display: list-item }
+      .item.star { list-style-type: '* ' }
+      .btn { width: 50; height: 20 }
+      .btn.on { background-color: #ff0000 }
+      .hide { display: none }
+    ";
+    let items: String = (0..200).map(|i| format!(r#"<box id="i{i}" class="item"><text id="t{i}">item {i}</text></box>"#)).collect();
+    let markup = format!(r#"<box style="flex-direction: column"><box id="btn" class="btn"/><box id="wrap"><box id="list" class="list">{items}</box></box></box>"#);
+    let mut ui = page(css, &markup);
+    assert_eq!(marker_of(&ui, "i0").unwrap().1, "\u{2022} ");
+    assert_eq!(marker_of(&ui, "i199").unwrap().1, "\u{2022} ");
+    let find = |ui: &Ui, id: &str| ui.find(id).unwrap();
+    // a node that is no part of a list
+    let looked = ui.markers.looked;
+    let btn = find(&ui, "btn");
+    ui.set_class(btn, "on", true).unwrap();
+    assert!(ui.update(400.0, 300.0).styled > 0);
+    assert_eq!(ui.markers.looked - looked, 0, "a button was styled: no item is looked at");
+    // a text inside an item
+    let t7 = find(&ui, "t7");
+    ui.set(t7, "color", "#00ff00").unwrap();
+    ui.update(400.0, 300.0);
+    assert_eq!(ui.markers.looked - looked, 0, "a node below an item was styled: no item is looked at");
+    // one item
+    let i7 = find(&ui, "i7");
+    ui.set_class(i7, "star", true).unwrap();
+    ui.update(400.0, 300.0);
+    assert_eq!(marker_of(&ui, "i7").unwrap().1, "* ");
+    // (once for its new style, and once more after its marker got the new text)
+    assert!((1..=2).contains(&(ui.markers.looked - looked)), "one item was styled: only that item is looked at ({} looks)", ui.markers.looked - looked);
+    // the list: what its items inherit is new, every item follows
+    let list = find(&ui, "list");
+    ui.set_class(list, "roman", true).unwrap();
+    ui.update(400.0, 300.0);
+    assert_eq!(marker_of(&ui, "i0").unwrap().1, "i. ");
+    assert_eq!(marker_of(&ui, "i7").unwrap().1, "* ");
+    assert_eq!(marker_of(&ui, "i199").unwrap().1, "cc. ");
+    // a node above the list that hides it, and shows it again
+    let wrap = find(&ui, "wrap");
+    ui.set_class(wrap, "hide", true).unwrap();
+    ui.update(400.0, 300.0);
+    assert!(marker_of(&ui, "i3").is_none(), "a hidden item has no marker");
+    ui.set_class(wrap, "hide", false).unwrap();
+    ui.update(400.0, 300.0);
+    assert_eq!(marker_of(&ui, "i3").unwrap().1, "iv. ");
+    // an item that goes: the numbers after it move on
+    let looked = ui.markers.looked;
+    let i0 = find(&ui, "i0");
+    ui.destroy(i0).unwrap();
+    ui.update(400.0, 300.0);
+    assert_eq!(marker_of(&ui, "i1").unwrap().1, "i. ");
+    assert_eq!(marker_of(&ui, "i199").unwrap().1, "cxcix. ");
+    assert!(ui.markers.looked - looked >= 199, "the tree changed: every item is looked at");
+    // and at rest again nothing is looked at
+    let looked = ui.markers.looked;
+    ui.set_class(btn, "on", false).unwrap();
+    ui.update(400.0, 300.0);
+    assert_eq!(ui.markers.looked - looked, 0);
+}
+
 /// `list-style-position: inside` puts the marker in the item's first
 /// text, as its first word; `list-style-image` shows a picture.
 #[test]

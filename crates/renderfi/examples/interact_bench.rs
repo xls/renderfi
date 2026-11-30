@@ -18,7 +18,8 @@
 //! runs for some frames. For each one it prints the median and the worst
 //! time of the parts of a frame (input, update, widgets, display list,
 //! GPU builder), the heap allocations per frame, and what the GPU builder
-//! made (instances, batches, clips, bytes to upload).
+//! made (instances, batches, clips, bytes to upload, and per frame the
+//! instances taken from kept pieces and the ones copied into new pieces).
 //!
 //! - `wake`: a frame with no change at all (a timer woke the loop);
 //! - `hover`: the pointer moves from row to row (`:hover` changes a colour);
@@ -184,6 +185,10 @@ struct Frames {
     sprites: Vec<usize>,
     upload: usize,
     cmds: usize,
+    /// Instances the GPU builder took from kept pieces, and instances it
+    /// copied into new kept pieces: sums over the frames.
+    kept: usize,
+    stored: usize,
     styled: usize,
     relayouts: usize,
 }
@@ -259,6 +264,8 @@ impl App {
             gpu.uploads_done();
         });
         into.stats = gpu.stats();
+        into.kept += into.stats.kept_instances;
+        into.stored += into.stats.stored_instances;
         for (i, p) in part.iter().enumerate() {
             into.parts[i].push(*p);
         }
@@ -321,7 +328,7 @@ fn report(name: &str, f: &Frames) {
         print!(" {:>7.1}", median(p));
     }
     println!(
-        " | {:>6.0} {:>8.0} | {:>5.1} {:>6.1} | {:>6} {:>4} {:>4} {:>7} {:>6}",
+        " | {:>6.0} {:>8.0} | {:>5.1} {:>6.1} | {:>6} {:>4} {:>4} {:>7} {:>6} {:>6.0} {:>6.0}",
         a[a.len() / 2],
         b[b.len() / 2],
         f.styled as f64 / n as f64,
@@ -330,7 +337,9 @@ fn report(name: &str, f: &Frames) {
         f.stats.batches,
         f.stats.clips,
         f.upload,
-        f.cmds
+        f.cmds,
+        f.kept as f64 / n as f64,
+        f.stored as f64 / n as f64
     );
     // the slowest frame, when it is far from the median: its parts
     if let Some((k, &t)) = f.total.iter().enumerate().max_by(|a, b| a.1.total_cmp(b.1)).filter(|(_, t)| **t > 4.0 * median(&f.total) && **t > 500.0) {
@@ -366,8 +375,8 @@ fn interactions(nodes: usize, only: &[String]) {
     let mut app = App::new(nodes);
     println!("\nform of {} nodes ({} asked), window {W}x{H}", app.nodes(), nodes);
     println!(
-        "  {:<7} {:>8} {:>8} | {:>7} {:>7} {:>7} {:>7} {:>7} | {:>6} {:>8} | {:>5} {:>6} | {:>6} {:>4} {:>4} {:>7} {:>6}",
-        "", "frame us", "worst", "input", "update", "widgets", "list", "gpu", "allocs", "bytes", "style", "update", "inst", "bat", "clip", "upload", "cmds"
+        "  {:<7} {:>8} {:>8} | {:>7} {:>7} {:>7} {:>7} {:>7} | {:>6} {:>8} | {:>5} {:>6} | {:>6} {:>4} {:>4} {:>7} {:>6} {:>6} {:>6}",
+        "", "frame us", "worst", "input", "update", "widgets", "list", "gpu", "allocs", "bytes", "style", "update", "inst", "bat", "clip", "upload", "cmds", "kept", "stored"
     );
     let zones = rf_util::env::on("RF_INTERACT_ZONES");
     rf_trace::set_enabled(zones);
@@ -519,6 +528,8 @@ fn modeler_case() {
             into.upload = std::mem::size_of_val(f.instances) + std::mem::size_of_val(f.clips);
             gpu.uploads_done();
             into.stats = gpu.stats();
+            into.kept += into.stats.kept_instances;
+            into.stored += into.stats.stored_instances;
             into.updates += 1; // (here: frames that were drawn)
         }
         into.sprites.push(if drew { gpu.stats().sprites_drawn } else { 0 });
@@ -549,8 +560,8 @@ fn modeler_case() {
     }
     println!("\nmodeler: {} nodes, window {w}x{h} (update = the app's frame: Ui::update and its widgets; the update column: frames drawn / frames)", ui.context().tree().iter().count());
     println!(
-        "  {:<7} {:>8} {:>8} | {:>7} {:>7} {:>7} {:>7} {:>7} | {:>6} {:>8} | {:>5} {:>6} | {:>6} {:>4} {:>4} {:>7} {:>6}",
-        "", "frame us", "worst", "input", "update", "widgets", "list", "gpu", "allocs", "bytes", "style", "drawn", "inst", "bat", "clip", "upload", "cmds"
+        "  {:<7} {:>8} {:>8} | {:>7} {:>7} {:>7} {:>7} {:>7} | {:>6} {:>8} | {:>5} {:>6} | {:>6} {:>4} {:>4} {:>7} {:>6} {:>6} {:>6}",
+        "", "frame us", "worst", "input", "update", "widgets", "list", "gpu", "allocs", "bytes", "style", "drawn", "inst", "bat", "clip", "upload", "cmds", "kept", "stored"
     );
     // nothing changes
     let mut f = Frames::default();
@@ -765,7 +776,8 @@ fn main() {
     let only: Vec<String> = args.iter().filter(|a| a.parse::<usize>().is_err()).cloned().collect();
     let sizes = if sizes.is_empty() { vec![1000, 10_000, 50_000] } else { sizes };
     println!("times in microseconds, median of 120 frames; allocs and bytes are the median per frame;");
-    println!("style = nodes styled per frame, update = Ui::update calls per frame; inst/bat/clip/upload/cmds are of the last frame");
+    println!("style = nodes styled per frame, update = Ui::update calls per frame; inst/bat/clip/upload/cmds are of the last frame;");
+    println!("kept = instances the GPU builder took from kept pieces, stored = instances it copied into new kept pieces (both per frame)");
     for n in sizes {
         interactions(n, &only);
     }

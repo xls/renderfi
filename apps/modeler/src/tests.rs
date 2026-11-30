@@ -2430,6 +2430,63 @@ fn an_idle_graph_editor_draws_no_frames() {
     }
 }
 
+/// The memory of the modeler with a glTF file open (from fatmap's test
+/// data): the resident memory of the process and what `Ui::memory_usage`
+/// counts, for the empty scene and for each file. Skipped when a file or
+/// a GPU is missing. The pictures are drawn off screen: no window.
+/// `cargo test --release -p modeler memory_with_gltf -- --ignored --nocapture`
+#[test]
+#[ignore]
+fn memory_with_gltf() {
+    // (`VmRSS` and `VmHWM` in MB; 0 where the system has no such file)
+    let resident = || {
+        let text = std::fs::read_to_string("/proc/self/status").unwrap_or_default();
+        let field = |name: &str| text.lines().find(|l| l.starts_with(name)).and_then(|l| l.split_whitespace().nth(1)).and_then(|v| v.parse::<f64>().ok()).unwrap_or(0.0) / 1024.0;
+        (field("VmRSS:"), field("VmHWM:"))
+    };
+    let Ok(mut gpu) = rf_app::GpuRenderer::new(&rf_app::GpuOptions::default()) else {
+        eprintln!("SKIPPED: no GPU");
+        return;
+    };
+    let report = |name: &str, t: &T| {
+        let usage = t.ui.memory_usage();
+        let (now, peak) = resident();
+        eprintln!("{name}: {} nodes, resident {now:.1} MB (peak {peak:.1} MB), Ui::memory_usage {:.2} MB", t.ui.stats().nodes, usage.total() as f64 / 1e6);
+        let mut entries: Vec<_> = usage.entries.iter().filter(|e| e.bytes >= 256 * 1024).collect();
+        entries.sort_by_key(|e| std::cmp::Reverse(e.bytes));
+        for e in entries {
+            eprintln!("    {:<32} {:>11} bytes {:>7} items", e.category, e.bytes, e.count);
+        }
+    };
+    let (start, _) = resident();
+    eprintln!("the process with a GPU renderer and no Ui: resident {start:.1} MB");
+    {
+        let mut t = T::new();
+        for _ in 0..30 {
+            gpu_turn(&mut t, &mut gpu);
+        }
+        report("the empty scene", &t);
+    }
+    for file in ["Fox.glb", "CesiumMan.glb", "DamagedHelmet.glb"] {
+        let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../third_party/fatmap/data").join(file);
+        if !path.exists() {
+            eprintln!("SKIPPED: {} is missing", path.display());
+            continue;
+        }
+        let mut t = gpu_open(&mut gpu, &path);
+        for _ in 0..30 {
+            gpu_turn(&mut t, &mut gpu);
+        }
+        report(&format!("{file} ({:.1} MB on disk)", std::fs::metadata(&path).map_or(0, |m| m.len()) as f64 / 1e6), &t);
+        // 300 turns at rest: the memory stays
+        let (before, _) = resident();
+        for _ in 0..300 {
+            gpu_turn(&mut t, &mut gpu);
+        }
+        eprintln!("    300 turns at rest: resident {:+.1} MB", resident().0 - before);
+    }
+}
+
 /// The graph editor with the curves of a walking man (CesiumMan from the
 /// glTF samples, in fatmap's test data): frames at rest, while the
 /// values pan and zoom, while time pans and zooms, while the playhead

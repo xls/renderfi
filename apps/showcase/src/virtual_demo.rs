@@ -38,13 +38,19 @@ fn message(n: i64) -> Row {
 
 /// The demo was built: its lists get their rows.
 pub fn fill(ui: &mut Ui, root: NodeId) {
+    // (the rows of a demo that is not shown are given back: the long list
+    // holds about 90 MB of data)
     if !crate::feature_demo::with_class(ui, root, "s-virtual").is_empty() {
         ui.set_list("vlist", (0..COUNT).map(list_row).collect());
+    } else {
+        ui.set_list("vlist", Vec::new());
     }
     if !crate::feature_demo::with_class(ui, root, "s-chat").is_empty() {
         ui.set_list("chat", (0..40).map(message).collect());
         ui.set_data("chat.first", 0);
         ui.set_data("chat.next", 40);
+    } else {
+        ui.set_list("chat", Vec::new());
     }
 }
 

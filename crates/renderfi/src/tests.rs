@@ -2124,6 +2124,63 @@ fn canvas_draws_the_apps_drawing_clipped_without_relayout() {
     assert_eq!(s.pixel(15, 15), 0xFF00_0000, "the old drawing is gone");
 }
 
+/// An app that sets its chart in every frame, also when no value changed:
+/// the same drawing set again asks for no frame (so no display list and no
+/// GPU frame is made) and keeps its paths. A drawing with one other
+/// number is painted again.
+#[test]
+fn the_same_drawing_set_again_paints_nothing() {
+    use crate::canvas::Drawing;
+    let mut ui = Ui::with_threads(1);
+    ui.set_time(0.0);
+    let root = ui.load_markup(r#"<box style="padding: 10; background-color: #000000"><canvas src="graph" style="width: 100; height: 50"/><canvas src="other" style="width: 100; height: 50"/></box>"#).unwrap();
+    ui.set_root(root).unwrap();
+    let chart = |y: f32, width: f32| {
+        let mut d = Drawing::new();
+        d.rect(0.0, 0.0, 40.0, 20.0).fill(0xFFFF_0000);
+        d.fill_rect(50.0, 30.0, 8.0, 8.0, 0xFF12_3456);
+        d.move_to(0.0, y).line_to(50.0, 10.0).line_to(100.0, 25.0).stroke(0xFF00_00FF, width);
+        d.move_to(0.0, 5.0).line_to(100.0, 5.0).stroke(0xFF88_8888, 1.0);
+        d
+    };
+    ui.set_drawing("other", &chart(1.0, 1.0));
+    for _ in 0..3 {
+        ui.set_drawing("graph", &chart(25.0, 2.0));
+        ui.prepare_frame(200.0, 200.0);
+    }
+    assert!(!ui.needs_render(200.0, 200.0), "at rest");
+    let paths = |ui: &mut Ui| {
+        let mut ids = Vec::new();
+        fn walk(cmds: &[rf_render::Cmd], ids: &mut Vec<u64>) {
+            for c in cmds {
+                match c {
+                    rf_render::Cmd::Path { path, .. } => ids.push(path.id()),
+                    rf_render::Cmd::List { list, .. } => walk(&list.cmds, ids),
+                    _ => {}
+                }
+            }
+        }
+        walk(&ui.prepare_frame(200.0, 200.0).0.cmds, &mut ids);
+        ids
+    };
+    let before = paths(&mut ui);
+    assert_eq!(before.len(), 6, "three paths in each of the two drawings");
+    for _ in 0..5 {
+        ui.set_drawing("graph", &chart(25.0, 2.0));
+        assert!(!ui.needs_render(200.0, 200.0), "the same drawing: no frame");
+    }
+    assert_eq!(paths(&mut ui), before, "the paths stay");
+    // another point, another width: each is a new picture
+    for other in [chart(26.0, 2.0), chart(26.0, 3.0)] {
+        ui.set_drawing("graph", &other);
+        assert!(ui.needs_render(200.0, 200.0), "a changed drawing is painted");
+        ui.prepare_frame(200.0, 200.0);
+    }
+    let after = paths(&mut ui);
+    assert_eq!(after.len(), 6);
+    assert_eq!(after.iter().filter(|id| before.contains(id)).count(), 5, "only the path with the new point is new");
+}
+
 // ---- transform ---------------------------------------------------------------
 
 /// The `PushTransform` commands of the display list: (matrix, animating).
@@ -4292,3 +4349,125 @@ fn finish_transitions_shows_the_new_values_at_once() {
     assert_eq!(x(&ui), 200.0);
     assert!(ui.is_animating());
 }
+
+/// A drawing that is replaced (a live chart) makes old only the kept layer
+/// pictures that have a canvas inside. A layer next to the chart (a
+/// blurred panel, a faded group) keeps its picture: its `(key, version)`
+/// stays, so a GPU renderer draws no pass for it.
+#[test]
+fn a_new_drawing_keeps_the_layers_without_a_canvas() {
+    use crate::canvas::Drawing;
+    let mut ui = Ui::with_threads(1);
+    ui.set_time(0.0);
+    let root = ui
+        .load_markup(
+            r#"<box style="width: 400; height: 400; background-color: #000000">
+                 <box id="plain" style="width: 200; height: 60; filter: blur(2px); background-color: #334455"><text>a blurred panel</text></box>
+                 <box id="chart" style="width: 200; height: 60; opacity: 0.5; background-color: #334455"><text>a chart</text><canvas src="inside" style="width: 100; height: 30"/></box>
+                 <canvas src="beside" style="width: 100; height: 30"/>
+               </box>"#,
+        )
+        .unwrap();
+    ui.set_root(root).unwrap();
+    let line = |y: f32| {
+        let mut d = Drawing::new();
+        d.move_to(0.0, y).line_to(100.0, 30.0 - y).stroke(0xFF00_FF00, 2.0);
+        d
+    };
+    // (the second time a drawing is set it counts as one that changes often)
+    for y in [1.0, 2.0] {
+        ui.set_drawing("inside", &line(y));
+        ui.set_drawing("beside", &line(y));
+        ui.prepare_frame(400.0, 400.0);
+    }
+    // the layers of the display list: node and version of the kept picture
+    let layers = |ui: &mut Ui| {
+        fn walk(cmds: &[rf_render::Cmd], out: &mut Vec<(u64, u64)>) {
+            for c in cmds {
+                match c {
+                    rf_render::Cmd::PushLayer(l) => out.extend(l.cache),
+                    rf_render::Cmd::List { list, .. } => walk(&list.cmds, out),
+                    _ => {}
+                }
+            }
+        }
+        let mut out = Vec::new();
+        walk(&ui.prepare_frame(400.0, 400.0).0.cmds, &mut out);
+        out.sort();
+        out
+    };
+    let (plain, chart) = (ui.find("plain").unwrap().0, ui.find("chart").unwrap().0);
+    let version = |l: &[(u64, u64)], node: u64| l.iter().find(|e| e.0 == node).expect("the node has a layer").1;
+    let start = layers(&mut ui);
+    assert_eq!(start.len(), 2, "two layers: {start:?}");
+    // the chart beside the layers changes: both pictures stay
+    for y in 3..8 {
+        ui.set_drawing("beside", &line(y as f32));
+        assert!(ui.needs_render(400.0, 400.0));
+        assert_eq!(layers(&mut ui), start, "no layer is recorded again for a drawing that is in none");
+    }
+    // the chart inside a layer changes: that layer is recorded again, the other one is not
+    let mut last = version(&start, chart);
+    for y in 3..8 {
+        ui.set_drawing("inside", &line(y as f32));
+        let now = layers(&mut ui);
+        assert_eq!(version(&now, plain), version(&start, plain), "the layer without a canvas stays");
+        assert_ne!(version(&now, chart), last, "the layer with the canvas shows the new drawing");
+        last = version(&now, chart);
+    }
+}
+
+/// A box with decorations (a border on one side, corners that differ, a
+/// gradient, shadows, an outline) has ink bounds: they hold all it draws
+/// and are not much larger. So such a box is left out of the display list
+/// when it is out of view, like a plain box.
+#[test]
+fn decorated_boxes_have_ink_bounds_that_hold_what_they_draw() {
+    let styles = [
+        "border-top: 1px solid #ffffff",
+        "border: 2px dashed #ff0000; border-radius: 4px 8px",
+        "box-shadow: 4px 6px 10px 3px #000000",
+        "box-shadow: -20px -3px 0 0 #000000, 5px 30px 16px -4px #ff0000",
+        "box-shadow: 0 0 1px 40px #00ff00",
+        "outline: 3px solid #ff0000; outline-offset: 5px",
+        "outline: 2px solid #ff0000; outline-offset: -6px; box-shadow: inset 0 0 8px #000000",
+        "background-image: linear-gradient(#ff0000, #0000ff); border-bottom: 3px solid #ffffff",
+        "box-shadow: 0 0 40px 10px #ff0000; outline: 1px solid #0000ff; border-left: 4px solid #ffffff",
+    ];
+    for style in styles {
+        let mut ui = Ui::with_threads(1);
+        ui.set_time(0.0);
+        let root = ui.load_markup(&format!(r#"<box style="width: 600; height: 600"><box id="n" style="margin: 200; width: 100; height: 60; background-color: #123456; {style}"/></box>"#)).unwrap();
+        ui.set_root(root).unwrap();
+        ui.update(600.0, 600.0);
+        assert!(ui.take_warnings().is_empty(), "{style}");
+        let drawn = rf_render::bounds_of(&ui.display_list().flatten().cmds).unwrap_or_else(|| panic!("{style}: the box draws something"));
+        let n = ui.find("n").unwrap();
+        let ink = ui.frame.own_ink_for_tests(&ui.ctx, n).unwrap_or_else(|| panic!("{style}: the ink bounds are known"));
+        assert!(ink[0] <= drawn[0] && ink[1] <= drawn[1] && ink[2] >= drawn[2] && ink[3] >= drawn[3], "{style}: the ink {ink:?} holds what is drawn {drawn:?}");
+        let rect = ui.layout(n).unwrap().rect;
+        let (x0, y0, x1, y1) = (drawn[0].min(rect.x), drawn[1].min(rect.y), drawn[2].max(rect.x + rect.width), drawn[3].max(rect.y + rect.height));
+        assert!(ink[0] >= x0 - 2.0 && ink[1] >= y0 - 2.0 && ink[2] <= x1 + 2.0 && ink[3] <= y1 + 2.0, "{style}: the ink {ink:?} is close to what is drawn {drawn:?}");
+    }
+}
+
+/// A table as web pages make it: rows with a line between them (a border
+/// on one side), in a scroll container. The display list records the rows
+/// in view, not all rows.
+#[test]
+fn rows_with_a_border_on_one_side_are_left_out_when_out_of_view() {
+    let mut ui = Ui::with_threads(1);
+    ui.set_time(0.0);
+    let rows: String = (0..500).map(|i| format!(r#"<box style="height: 20; flex-shrink: 0; border-top: 1px solid #333333; box-shadow: 0 1px 2px #000000"><text>row {i}</text></box>"#)).collect();
+    let root = ui.load_markup(&format!(r#"<box style="width: 300; height: 200; flex-direction: column; overflow: scroll">{rows}</box>"#)).unwrap();
+    ui.set_root(root).unwrap();
+    ui.prepare_frame(300.0, 200.0);
+    let painted = ui.stats().painted;
+    assert!((10..=40).contains(&painted), "the rows in view are recorded (2 nodes each), not the 500 rows: {painted} nodes");
+    // scrolled to the middle: the rows there
+    ui.set_scroll_offset(root, 0.0, 5000.0);
+    ui.prepare_frame(300.0, 200.0);
+    let painted = ui.stats().painted;
+    assert!((10..=40).contains(&painted), "after a scroll: {painted} nodes");
+}
+

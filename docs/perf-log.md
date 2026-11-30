@@ -15,6 +15,9 @@ twice.
   (`apps/vterm/examples/bench.rs`), `style_bench` and `notes`
   (`crates/renderfi/examples`), the `timeline` example of the modeler's
   timeline (`apps/modeler/crates/timeline`), `tree_bench` (`crates/rf-widgets/examples`) and the suite in `bench/`.
+- Memory is counted, not timed: `memory_pages` and `interact_bench --
+  memory` (`crates/renderfi/examples`) run with an allocator that counts
+  the live bytes and the allocations. Section 11 has the numbers.
 - When a change can be turned off at run time, the same program is run
   with it off and on. That is the fairest comparison: one binary, one
   layout of the code in memory.
@@ -918,6 +921,461 @@ Not done, and why:
   do this). Then a glide also keeps a flat layer and its text. But every
   box in a scroll then moves by up to half a pixel. The hit tests and
   the tests see the old place. The 3D case did not need it.
+
+### 11. A ported web page: what the web parity work cost, and what was taken back (2026-12-01)
+
+Commits: "web_page_bench", "Selectors: the children a parent shows to
+selectors are listed once", "A box does not look at all its children to
+say that it is no text", "List markers follow the change", "A new
+background of body styles the root once more", "A resize styles only the
+nodes that use vw or vh", "set_list moves only the rows that are not in
+their place", "nth-child rules restyle the children they can match",
+"Styles changed after the shared copy was taken are shared again",
+"Layout: the boxes of display: contents children need no map for a few
+items".
+
+Two days of CSS work for web parity went in without a look at the cost.
+The review compared master with the commit before that work (`2ee168ae`,
+2026-11-30 07:52) on a page as an agent ports it from a React app. The
+other benches use renderfi's own elements and did not show the costs:
+they are in the HTML preset, in `<repeat>`, in `vh`, in lists and in
+long lists of rows.
+
+The bench is `web_page_bench`:
+`cargo run --release -p renderfi --example web_page_bench`. A dashboard
+with the HTML preset: links with svg icons in a list, a search field, a
+grid of 40 cards (heading, paragraph with spans and a link, buttons), a
+table of 150 flex rows of `div` and `span`, a `<repeat>` of 40 rows. The
+sheet has custom properties, `ch`, `calc()`, `:hover`, `:nth-child`,
+`+` and `>`; the root has `height: 100vh`; inline styles use `var()`.
+3,342 nodes, window 1440 x 900. It prints counted work per frame:
+nodes styled, matched, laid out, sizes measured, texts shaped, nodes
+painted, kept pieces reused, allocations. `RF_WEB_ALLOCS=1` names the
+callers of the allocations of each case, `RF_WEB_ZONES=1` the trace
+zones, `RF_WEB_ROWS` and `RF_WEB_FEED` make the table and the repeat
+longer, `RF_WEB_PLAIN=1` takes `var()` out of the inline styles (the
+build before could not read it there).
+
+Update time in microseconds: the least of five runs, old and new in
+turns. "Before" is `2ee168ae`, "master" is master of 2026-12-01 01:00
+before the fixes, "now" is with them. The counts are of "now"; a count
+in brackets is the one before the fixes.
+
+| Case | Before | Master | Now | Styled now | Laid out now |
+|---|---|---|---|---|---|
+| first update | 10,600 | 13,400 | 8,600 | all | all |
+| idle frame | 0.1 | 0.2 | 0.2 | 0 | 0 |
+| hover from row to row | 6.3 | 16.8 | 5.0 | 2 | 0 |
+| one typed character | 20.1 | 17.2 | 7.4 | 1 | 1 |
+| window 1 pixel wider | 4,077 | 6,142 | 872 | 2 (3,258) | 707 |
+| class on the root that changes the padding of rows and cards | 970 | 1,864 | 1,115 | 199 | 380 |
+| class on one row | 28.2 | 28.5 | 15.2 | 4 | 4 |
+| one field of a row of the repeat | 21.7 | 17.9 | 8.5 | 1 | 1 |
+| the list of the repeat set again with one more row | 262 | 333 | 76 | 6 (354) | 7 |
+| theme: a class on `html` gives every variable a new value | 4,465 | 5,320 | 2,573 | 3,643 (7,284) | 1 |
+| inline style of one node (no `var()`) | 2.4 | 10.9 | 1.7 | 1 | 0 |
+| inline style of one node with `var()` | - | 13.3 | 4.5 | 1 | 0 |
+| a font is added | 7,630 | 9,239 | 6,566 | all | 2,306 |
+
+Longer lists (`RF_WEB_ROWS`, `RF_WEB_FEED`), update in milliseconds:
+
+| Case | Before | Master | Now |
+|---|---|---|---|
+| first update, repeat of 1,000 rows | 17.0 | 48.2 | 17.4 |
+| first update, repeat of 4,000 rows | 67.7 | 308 | 55.4 |
+| one more row for a repeat of 4,000 rows (`set_list`) | 18.8 (20,154 styled) | 23.5 | 2.3 (6 styled) |
+| theme switch, repeat of 4,000 rows | 24.0 (42,964 styled) | 30.2 | 17.0 (21,483 styled) |
+| first update, table of 2,000 rows (26,000 nodes) | 133 | 174 | 81 |
+| class that lays out the 2,000 rows again | 21 | 82 | 13 |
+| window 1 pixel wider, 2,000 rows | 54 (27,780 styled) | 80 | 14 (2 styled) |
+
+`list_bench skip` (10,000 plain rows, 40,007 nodes) shows the same trap:
+its first update took 83 ms before the parity work, about 1,300 ms on
+master, and takes 91 ms now.
+
+With the fixes of section 12 (the display list) on top, the same page:
+a hover from row to row records 38 nodes where it recorded 319 (list
+6.5 us, was 42 us), a scroll step records 76 where it recorded 435
+(11.5 us, was 59 us), a class on one row costs 14 us of update and 7 us
+of list (25 and 38 before).
+
+What was found, and what was done:
+
+- **Two walks over all children per child** (new, quadratic). Since
+  `<show>` and `<repeat>` are no elements for selectors, every node asked
+  for its place among the children selectors see with a walk over its
+  parent's children (`El::sibling_position`, the match memo), and
+  `text_leaf` looked for words among the children of a box before it
+  asked whether the box is a span. A parent with n children cost n * n.
+  Now the lists are kept per parent while its children are styled
+  (`El::with_seen`), and a box says no at once.
+- **List markers** (new). Every update that styled a node looked at
+  every list item. Now only at the items that can have changed.
+- **`vh` and `vw`** (old). One use made each resize style every node.
+  Now only the nodes that use them (`viewport_nodes`).
+- **The page background** (old, HTML preset). A new background of `body`
+  styled the whole page a second time: at the first update and at every
+  theme switch. Now the root alone (`own_dirty`).
+- **`set_list`** (old). A list set again as a whole moved every row,
+  which styles every row. Now only rows that are out of place move.
+- **`:nth-child()`** (old). One such rule in the sheets made every
+  change of a child list style all children. Now the children the rule
+  can match, from the first change on.
+- **Shared styles** (new). The anonymous text of every flex container
+  had a style copy of its own.
+- **`display: contents` children** (new). Every layout of a flex
+  container with loose text made a hash map.
+
+Still slower than before the parity work, and not fixed:
+
+- The class change that lays out 380 nodes: 1,115 us against 970, and
+  3,243 allocations against 1,780. The places and final text of the
+  nodes (`ui.text.place`) take 420 us where the whole text phase took
+  174 us. About 50 us of it is `text-decoration-skip-ink` for the 40
+  underlined links (made again for text whose layout did not change).
+  `Ctx::finish` and `split_into` in rf-layout make 4 allocations per
+  flex container that has loose text.
+- A new font: 2,306 nodes laid out against 1,934.
+- A node with `var()` in its `style` attribute has a sheet of its own:
+  4.5 us against 1.7 us for a new inline style, and a theme switch makes
+  4,988 allocations against 2,794 for the 198 such nodes of the page.
+- `border: 1px solid var(--line)` is split into its longhands again for
+  each of its 12 longhands in every cascade (`shorthand::find_longhand`):
+  about 1,000 allocations of a theme switch.
+
+The random tests (`random_changes_match_a_full_update` and the others
+with `random_` in their name) give the same result before and after the
+fixes for the seeds 1 to 7 and the default seeds. With the seeds 1, 4, 5
+and 7 they fail on master before these fixes too: boxes and spans inside
+text differ between an update and a full layout.
+
+The showcase: `idle_audit` (`cargo test --release -p showcase --test
+idle_loop idle_audit -- --ignored --nocapture`) opens each of the 155
+demos and counts the frames of one second at rest. 105 demos draw none.
+50 draw: the demos that show motion, and three that are marked as still
+(`widgets/progress`, `widgets/property-grid`, `skinning/icons`).
+### 12. A review of the rendering path (2026-12-01)
+
+This is a review of the display list, the GPU builder and the layers.
+It came after the web parity work of 2026-11-30. The baseline is commit
+2ee168ae (2026-11-30 07:52). Other builds ran on the machine. So the
+tables give counted work first. Times are medians of runs in turns.
+
+**Before and now, by case**
+
+| Case | Bench | Before | Now | Verdict |
+|---|---|---|---|---|
+| idle | `idle_loop` (the real loop) | no frame | no frame | The same. `needs_render` is false. No list and no GPU frame is made. |
+| idle, the builder called again | `interact_bench` wake, GPU build | 22.5 µs, 522 instances, 2 clips | 23.3 µs, 522 instances, 20 clips | The bench calls `Builder::build` in every frame. An app does not. A list that never changed has no kept piece. All of it is walked. |
+| hover | `interact_bench`, list + GPU build | 5.6 + 10.2 µs | 4.5 + 9.0 µs | the same or better |
+| type | `interact_bench`, list + GPU build | 1.9 + 7.7 µs | 1.8 + 7.5 µs | the same |
+| slider | `interact_bench`, GPU build | 5.2 µs, 638 instances | 0.9 µs, 560 instances | better: the slider draws fewer instances |
+| hover, color, scroll, heavy panel | `paint_bench` on Vulkan, GPU build | 25, 5, 83, 5 µs | 24, 6, 79, 6 µs | The same. Bytes written, draw calls and pixels drawn are equal in every case. |
+| one label of 1,000 rows | `list_bench`, list | 3.2 µs, 22 nodes | 3.8 µs, 27 nodes | 5 nodes more: see "The header" |
+| scroll of 1,000 rows | `list_bench`, list | 7.0 µs, 35 nodes | 7.3 µs, 40 nodes | the same 5 nodes |
+| parallax scroll | `parallax_scroll_costs` | 2.8 layers, 5.3 passes, 0.42 Mtexels | the same counts | the same |
+| graph editor | `graph_editor_costs` | 19,981 and 13,147 instances, 29 to 31 draws, 0 atlas bytes | the same counts | The same. The best value pan is 2.0 ms, as in section 9. |
+
+**The clips of the form.** The form has 18 new clips, one for each
+`<input>`. An input now cuts its line at its padding box in every case.
+The commit is "The line of an input sits in the middle of its box". The cost
+is 36 commands and 2,304 bytes of clip entries. That is 0.8 µs of the
+23 µs of a full build. No batch breaks: the frame is 1 batch before and
+now. The clips stay. When the text is longer than the field, the clip is
+needed. A glyph can also reach a pixel past its box.
+
+**The header.** `DisplayList::pop_clip` now takes an empty clip out of
+the list. The header of `list_bench` had two such clips. Without them
+its weight is 11. A kept piece needs 12. So its 5 nodes are recorded in
+every list (0.6 µs). This is a property of the bench.
+
+**Found and fixed**
+
+1. **A table in a page that scrolls recorded every row** (frame.rs,
+   `own_ink`). A box with a decoration had no ink bounds. A decoration
+   is a border on one side, corners that differ, a gradient, a shadow or
+   an outline. Such a box was never left out of the list. The nodes
+   above it were not left out either. A table whose rows have
+   `border-top` recorded all its rows in every list. Now such a box has
+   bounds: its border box, made larger by its outer shadows and its
+   outline (`deco_reach`). A box with a border image still has none.
+2. **Rows moved with a scroll only as children of the scroll container**
+   (frame.rs, `QUIET_SCROLL`). A run of rows that scrolled by whole
+   pixels is used again at an offset (section 8). In a web page the rows
+   are deeper: page, content, table, rows. Now a run moves at any depth
+   below the scroll container.
+3. **A replaced drawing made every kept layer picture old** (frame.rs,
+   `repaint_drawing`). Section 10 fixed this for a scroll.
+   `Ui::set_drawing` still did it. With a live chart in the window, every
+   layer recorded its subtree again in every frame. The GPU then drew
+   every layer and its blur again. Only a canvas reads a drawing, and
+   the painted canvases are known. Now only the layers that hold a
+   canvas of that drawing are recorded again.
+4. **The same drawing set again** (lib.rs, `Prepared::same_as`). Some
+   apps set their chart in every frame, also with no new value. Each call
+   made a new list and a GPU frame. Now an equal drawing asks for nothing.
+5. **A gradient with more than 20 stops in a color space other than
+   sRGB did not end** (rf-core, `MaskImage::stops_in`). The count
+   `20 - stops` went below zero. The list of stops grew until the memory
+   was full.
+
+`web_page_bench` is a dashboard of 3,342 nodes with the HTML preset. It
+has 150 table rows with a line between them, in
+`.content { overflow: auto }`.
+
+| Case | | list µs | GPU build µs | nodes recorded | pieces used again | allocations |
+|---|---|---|---|---|---|---|
+| hover from row to row | before | 44.3 | 13.3 | 324 | 13 | 320 |
+| | after | 7.7 | 8.8 | 54 | 13 | 185 |
+| the page scrolls 40 px | before | 64.0 | 76.3 | 541 | 2 | 209 |
+| | after | 13.4 | 81.1 | 92 | 5.7 | 41 |
+| a class on one row | before | 42.0 | 12.7 | 302 | 16 | 364 |
+| | after | 6.0 | 8.1 | 32 | 10 | 229 |
+| 2,000 rows: hover | before | 569 | | 4,042 | 12 | 2,037 |
+| | after | 13.7 | 10.3 | 54 | 13 | 185 |
+| 2,000 rows: scroll | before | 535 | | 4,243 | | |
+| | after | 13.4 | 86.6 | 92 | 5.7 | 41 |
+
+The first list of the page has 362 commands and not 497. The GPU build
+of a scroll step does not gain. A run at another offset has other
+instances, so the builder makes them again.
+
+`parallax_scroll_costs` has a new case, "live drawing". The scene is at
+rest. The app replaces a drawing in every frame. No node of the scene
+shows that drawing.
+
+| | layers drawn | effect passes | texels | record µs | GPU all µs |
+|---|---|---|---|---|---|
+| rest | 1.0 | 3.0 | 0.39 M | 21 | 731 |
+| live drawing, before | 23.0 | 34.0 | 7.63 M | 113 | 1,697 |
+| live drawing, after | 1.2 | 3.3 | 0.45 M | as rest | as rest |
+
+The 0.2 comes from the first frame. A drawing that is set for the first
+time still makes every picture old. The run after had more load on the
+machine: the scene at rest took 2.1 ms and with the live drawing 2.0 ms
+(medians of 5 runs). Before, the live drawing took 2.3 times the time
+of the scene at rest.
+
+A new counter is `BuildStats::stored_instances`. It counts the instances
+that the GPU builder copied into new kept pieces in a frame.
+`interact_bench` prints it next to the instances taken from kept pieces.
+The counter shows that this copy is not a cost. It is 0 to 43 instances
+a frame, with 2 or 3 allocations, for the run of the changed row.
+
+**Found and not fixed** (measured where a number is given)
+
+- **Other changes still make every layer picture old**
+  (`FrameState::layers_stale`). New pixels do it (`set_image`, for a
+  video or a 3D view). The caret and the selection do it. So do a scroll
+  bar below the pointer, a pose of a motion value, a layout glide and
+  `offset-path`. With a blurred scene in the window, each such frame
+  costs what "live drawing, before" costs. The fix is the one of the
+  scroll and of the drawing: note the node (`touch`). Pixels need care.
+  A background, a mask and a border image read pixels too. Those nodes
+  are not known as the picture nodes are.
+- **A rounded clip that leaves the box of the rounded clip around it is
+  a layer** (rf-render, `round_inside`). The cause is the commit "a
+  rounded clip inside a rounded clip keeps the outer corners". An example
+  is a rounded card that scrolls over the edge of a rounded scroll
+  container. The frame then has 3 steps and not 1. It has 2 pool textures
+  as large as the card: 192 KB for 380 x 70 pixels. All of the target is
+  drawn again, and the piece around the card is not kept. The layer is
+  needed only for a card that reaches into a corner square of the outer
+  box. At the straight edges the bounds of the clip do the cut. A fix
+  changes the pixels of such a card: it gets a plain clip and LCD text,
+  as a card that is all inside has now. So the fix was not made here.
+- **A frame with a 3D transform is drawn in full** (`keep.space`). A
+  hover over the demo list in `apps/showcase` draws 0.01 Mpixels. With
+  the card flip demo open it draws 1.05 Mpixels. The GPU time is 315 µs
+  and not 153 µs.
+- **A drawing is one list.** A hover in the graph editor changes one
+  key. The builder then cuts the 190 curves into 13,000 line pieces
+  again (265 µs of GPU build). A drawing made of runs of items, each a
+  list of its own, keeps the instances of the curves that did not change.
+- **Colors of a gradient in another color space** (`Interp::mix`). Each
+  added stop is a CSS text that is made and then parsed. A gradient has
+  up to 18 of them each time its box is recorded.
+- These come from reading the code. They are not measured.
+  - An SVG keeps 6 pictures for CSS paint values. A miss parses the SVG
+    again and makes new paths, and so new sprites in the atlas. A `fill`
+    transition does this in every frame.
+  - A border image scales the whole picture once for each piece.
+  - A gradient mask is a sprite as large as the box, in a kept atlas
+    page. A masked box that changes its size fills the atlas.
+  - A COLR emoji is drawn again for each text color.
+  - The atlas drops nothing until it is 64 MB. Then it drops everything.
+  - `clip_shape` builds the shape of a `clip-path` in every list that
+    reaches the node.
+  - A node with `background-attachment` is recorded in every list.
+### 13. Memory review (2026-12-01)
+
+A review of what the engine holds in memory: per node, in its caches,
+and over many frames. An allocator in the bench counts the numbers (live
+bytes, allocations), so a busy machine does not change them. The
+resident numbers are `VmRSS` and `VmHWM` of the bench's process.
+
+The bench is `memory_pages` (`crates/renderfi/examples`). It makes a
+page as a web app renders it with the HTML preset:
+
+- a header and a side bar,
+- a grid of cards: divs and spans, flex and grid, `style` attributes
+  with `var()`, an inline svg icon in each card,
+- each card sets `--accent` to one of six colors,
+- a list made by `<repeat>`.
+
+The frames go through the GPU builder. There is no window. "Before" is
+master at 9750fc73. The baseline is 2ee168ae (2026-11-30, before the
+work on web parity). The baseline did not read `var()` in a `style`
+attribute, so its page has plain values there. It also made 6% more
+nodes from the same markup. "Now" is this work with master of
+2026-12-01 merged in. That master makes 5% more nodes from the markup
+than "before".
+
+| The page | Baseline | Before | Now |
+|---|---|---|---|
+| Small page: nodes | 3,004 | 2,824 | 2,966 |
+| live heap after the first frames | 19.1 MB | 20.3 MB | 15.9 MB |
+| resident | 24.4 MB | 26.8 MB | 22.5 MB |
+| styles (`ComputedStyle`) | 1,871 | 2,458 | 107 |
+| sheets (results of the cascade) | 1,581 | 1,864 | 102 |
+| Big page: nodes | 29,266 | 27,466 | 28,887 |
+| live heap after the first frames | 94.7 MB | 95.5 MB | 49.2 MB |
+| bytes per node (heap of the page / nodes) | 3,202 | 3,430 | 1,661 |
+| resident | 99.6 MB | 116.3 MB | 66.4 MB |
+| styles | 18,498 | 24,201 | 107 |
+| vector pictures (the icon) | 1,421 | 1,421 | 1 |
+| small page, 1,000 frames that replace the rows of the list: growth of the layout cache | 4.4 MB | 6.6 MB | 43 KB |
+| a frame at rest: allocations | 0 | 0 | 0 |
+| the pointer moves over the cards: allocations per frame | 245 | 278 | 11 |
+
+Where the bytes of the big page are now (`Ui::memory_usage`, bytes per
+node):
+
+| Part | Bytes per node |
+|---|---|
+| the layout cache | 432 |
+| text layouts | 420 |
+| the node tree | 192 |
+| the boxes | 156 |
+| the glyph atlas of the GPU builder (one page of 4 MB) | 145 |
+| styles, sheets and variables | 23 |
+| data bindings | 19 |
+| the display list | 12 |
+
+Bytes per node by kind (`interact_bench -- memory`, 2,000 of each, every
+text is new). These numbers are the same as at the baseline. The fixes
+below change only the form row. The other kinds shared their styles
+already.
+
+| Kind | Baseline | Now |
+|---|---|---|
+| box, no class | 657 | 657 |
+| box, one class | 689 | 689 |
+| text | 5,392 | 5,484 |
+| button (2 nodes) | 3,003 | 3,049 |
+| checkbox (4 nodes) | 2,023 | 2,064 |
+| input | 2,131 | 2,118 |
+| slider (5 nodes) | 968 | 973 |
+| select, 3 options (6 nodes) | 852 | 851 |
+| form row (3 nodes) | 1,819 | 1,526 |
+
+The sizes of the structs in bytes: `Node` 88, `NodeLayout` 112,
+`ComputedStyle` 616 (baseline 584), `rf_layout::Style` 392 (baseline
+376), `TextLayout` 136, a display list `Cmd` 200, a signal 104.
+
+**What was fixed** (one commit each, each with a test):
+
+1. **Nodes with the same own declarations share one sheet.** A custom
+   property or a `var()` in a `style` attribute goes through the cascade.
+   Such a node got a sheet and a set of variables of its own. The sheets
+   below it are kept by the address of the parent's variables. So
+   nothing below a card that sets `--accent` was shared. The own
+   declarations are now part of the key of the sheet cache. Small page:
+   1,864 sheets to 96, 144 sets of variables to 8, 2,458 styles to 826.
+   Big page: 95.5 to 70.8 MB.
+2. **A style changed after it was shared is shared again.** A span in a
+   flex row gets the display of a box (CSS blockification). The node
+   copied the shared style and kept the copy, 616 bytes. The copy is now
+   compared with the style of the last node like it. 826 styles to 101.
+3. **A repeat or show keeps only its own markup.** Its template held the
+   whole parsed document: 12 MB for the big page (971 KB of markup). It
+   now gets a small document with its own nodes (`Document::subtrees`).
+4. **One picture per inline SVG source.** Each inline `<svg>` was parsed
+   and kept under the name of its node, and never taken away. 20 new
+   rows with an icon, 200 times, left 4,001 pictures. Each new picture
+   also styled the whole tree again. The name now comes from the source.
+5. **The layout cache takes its dead entries out.** A node that is
+   measured in more than four ways keeps the other sizes in a map, by
+   the node's generation. The entries of old generations stayed until
+   the map held 65,536 of them (6.6 MB). Then all went, the live ones
+   too. Now the map is cleaned at twice its live entries, and only the
+   dead ones go.
+6. **A short text that fits its width is kept once.** Take a text under
+   64 bytes that is first asked for with a width (a label in a column).
+   It kept its shaped form and a layout for that width. It is now laid
+   out without a width first. If it fits, nothing more is kept. Form
+   row: 1,854 to 1,526 bytes per node. Big page: text layouts 13.4 to
+   11.7 MB.
+7. **The `showcase` gives the rows of its long lists back.** A demo that
+   is not shown has no rows now. The heap after a round through all
+   demos: 165 MB before, 121 MB now.
+
+The tests that keep it:
+
+- `tests/memory_pages.rs`: the page costs under 2,300 bytes per node
+  (1,962 now).
+  1,900 nodes have at most 160 styles, 160 sheets and 12 sets of
+  variables. A frame at rest allocates nothing. 1,000 frames that
+  replace rows do not grow the heap. Rows with an icon that come and go
+  leave one picture.
+- the layout cache: `dead_overflow_entries_do_not_pile_up`.
+- rf-markup: `subtrees_keep_the_nodes_their_order_and_their_files`.
+- the text cache: `a_short_text_that_fits_its_width_is_kept_once`.
+- `apps/showcase/tests/memory.rs`: four rounds through all demos in the
+  real loop.
+
+**The `showcase` and the modeler.** The `showcase` runs on the headless
+platform with the CPU renderer:
+
+| | Heap | Resident |
+|---|---|---|
+| the first demo (671 nodes) | 32 MB | 69 MB |
+| after every demo was opened once | 121 MB (peak 165 MB) | 219 MB |
+
+57 MB of the resident memory are font files mapped from disk. A turn of
+the loop at rest makes 5 small allocations: the headless platform's list
+of windows, the claims of the tool add-ins (3) and one in
+`Widgets::frame`.
+
+The modeler runs on Vulkan, off screen (`memory_with_gltf`):
+
+| Scene | Resident |
+|---|---|
+| empty | 92 MB |
+| Fox | 118 MB |
+| CesiumMan (7,506 nodes with the timeline) | 131 MB |
+| DamagedHelmet (3.8 MB on disk) | 336 MB |
+
+DamagedHelmet holds 151 MB of GPU images and 102 MB of GPU buffers. The
+atlas pages have a copy on the CPU: 42 MB in the modeler.
+
+**Found and not fixed** (the biggest first):
+
+| What | Numbers | A way to fix it |
+|---|---|---|
+| A data list makes a signal for every field of every row, shown or not | 309 bytes for each value. The list of 100,000 rows with 3 fields in the `showcase` holds 93 MB. After the list is emptied 55 MB stay. The table of signals has free slots, and it only gets shorter from its end | Keep the rows as rows. Make the signals of a row at the time a binding reads it. A virtual list then costs what its rows on screen cost |
+| The layout cache | 337 to 454 bytes per node. A slot has 80 bytes. A node has about three measured sizes of 72 bytes each. The vectors grow by doubling (9.4 MB for one of them on the big page) | Keep a measured size in 40 bytes (most parts of a key are "not set"). Let the big vectors grow by a quarter |
+| Text layouts | 442 to 1,070 bytes per node of the page. About 5 KB for a text node with a text of its own in an app with the widget sheet. A paragraph of 95 characters holds 11 KB: its shaped form and three layouts of 2.8 KB each (min-content, max-content, its box). A key of the cache has 216 bytes | Keep only the size for a layout that was made to measure. Keep a glyph in 24 bytes, not 32 (`cluster` as u32). Keep one key for a text and its layouts |
+| The types of the HTML preset | 2.9 MB for each `Ui` (1.1 MB for the built-in types). Each of about 130 types has its own copy of the table of all properties | A type keeps the properties it adds and shares the table of its base |
+| The glyph atlas of the GPU builder keeps a copy on the CPU | 4 MB a page: 4 MB for the HTML page, 42 MB in the modeler | For the renderer: drop the copy after the upload, or keep only the rows that change |
+| GPU buffers of the modeler with DamagedHelmet | 102 MB for a model of 3.8 MB | For the renderer |
+| Tables that only grow (found by reading the code, not measured). The tables of `calc()` texts in `rf_layout::expr` and `rf_core::math` keep one entry for each text for the life of the process. `Animator::parsed` keeps one for each `transition` or `animation` text. `InputState::scroll` and the frame's maps `offsets`, `var_movers` and `placer_sizes` keep destroyed nodes. `Ui::images` and the image cache keep one entry for each `src` ever shown | small per entry | Take the entries of destroyed nodes out in `drop_detached`, as for the other per-node tables. Give the text tables a limit, as `clip_urls` has |
+| The loop of an rf-app app at rest | 3 small allocations per turn (the claims of the tool add-ins) and 1 in `Widgets::frame` | Fill a list that the host keeps |
+
+`interact_bench -- memory` also prints the time of the first update per
+item. For 2,000 boxes in one parent it is 17.6 µs now. It was 1.3 µs at
+the baseline. A text: 5.8 µs now, 10.9 µs then. That is not a matter of
+memory. It is noted here for the work on layout speed.
 
 ## Tried, and what came of it
 

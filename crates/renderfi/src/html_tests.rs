@@ -625,3 +625,36 @@ body { margin: 20px }
     ui.update(600.0, 900.0);
     assert_eq!(inc, sizes(&ui));
 }
+
+/// A new background of `body` goes to the root (the page background). The
+/// root's own style is made again for it: no other node is styled a
+/// second time. A theme switch styles every node once, not twice.
+#[test]
+fn a_new_body_background_styles_each_node_once() {
+    let rows: String = (0..60).map(|i| format!("<div class=\"row\"><span>row {i}</span></div>")).collect();
+    let page = format!(
+        r#"<!DOCTYPE html>
+<link rel="preset" href="html">
+<html id="html"><body>
+  <style>
+    :root {{ --bg: #ffffff; --ink: #202020 }}
+    html.dark {{ --bg: #101010; --ink: #f0f0f0 }}
+    body {{ background-color: var(--bg); color: var(--ink) }}
+    .row {{ padding: 2px }}
+  </style>
+  {rows}
+</body></html>"#
+    );
+    let (mut ui, root) = load(&page);
+    ui.update(400.0, 300.0);
+    let nodes = ui.context().tree().iter().count();
+    let html = ui.find("html").unwrap();
+    for dark in [true, false, true] {
+        ui.set_class(html, "dark", dark).unwrap();
+        let styled = ui.update(400.0, 300.0).styled;
+        assert!(styled >= 60, "the theme styles the page: {styled}");
+        assert!(styled <= nodes + 2, "each node once: {styled} styled of {nodes} nodes");
+        let want = if dark { 0xFF10_1010 } else { 0xFFFF_FFFF };
+        assert_eq!(ui.layout(root).unwrap().style.paint.background, want, "the root has the background of body");
+    }
+}
