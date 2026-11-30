@@ -2063,6 +2063,9 @@ struct PieceStyle {
     /// set by the page): its boxes and its runs of text are items, with
     /// this `column-gap` between them (see `item_gaps`).
     items_gap: Option<f32>,
+    /// `position: absolute` or `fixed`: a box out of the flow, not an
+    /// item of a flex row (no gap around it).
+    out_of_flow: bool,
 }
 
 /// A child of a text node, laid out as a box that flows in the text.
@@ -3126,7 +3129,7 @@ fn pieces<'a>(
         let mut at = out.list.first().map_or(0, |p| p.text.len());
         add_pieces(ctx, children, 0, language, types, styles, boxes, &mut at, &mut out);
         if let Some(gap) = styles(node).and_then(|s| s.items_gap) {
-            item_gaps(&mut out, gap);
+            item_gaps(&mut out, gap, |c| styles(c).is_some_and(|s| s.out_of_flow));
         }
     }
     out
@@ -3238,7 +3241,7 @@ fn piece_style(c: &ComputedStyle) -> Option<PieceStyle> {
     let edges = if c.text.rtl { [r, l] } else { [l, r] };
     let boxed = c.paint.background >> 24 != 0 || s.border.top + s.border.right + s.border.bottom + s.border.left > 0.0;
     let block = s.display == L::Display::Block && !c.inline && !c.inline_box && !s.position.out_of_flow();
-    Some(PieceStyle { text: c.text, inline: c.inline, atomic: atomic(c), block_box: block_box(c), block, edges: edges.map(|e| e.max(0.0)), boxed, items_gap: items_gap(c) })
+    Some(PieceStyle { text: c.text, inline: c.inline, atomic: atomic(c), block_box: block_box(c), block, edges: edges.map(|e| e.max(0.0)), boxed, items_gap: items_gap(c), out_of_flow: s.position.out_of_flow() })
 }
 
 /// The `column-gap` of a text node that is a flex row set by the page
@@ -3264,9 +3267,11 @@ fn item_align(parent: &ComputedStyle) -> Option<InlineAlign> {
 /// The text of a flex row is one anonymous item per run of words between
 /// its boxes, and each box is an item (CSS: the anonymous flex items):
 /// `gap` goes between two items, as a room with no height. A run of
-/// white space only is no item. The boxes come out in text order.
-fn item_gaps(out: &mut Pieces, gap: f32) {
-    if gap <= 0.0 || !out.inlines.iter().any(|&(_, c)| c != NodeId::NULL) {
+/// white space only is no item. The boxes come out in text order. A box
+/// out of the flow (`out_of_flow`) is no item: it takes no gap and does
+/// not split the text (CSS Flexbox 4.1).
+fn item_gaps(out: &mut Pieces, gap: f32, out_of_flow: impl Fn(NodeId) -> bool) {
+    if gap <= 0.0 || !out.inlines.iter().any(|&(_, c)| c != NodeId::NULL && !out_of_flow(c)) {
         return;
     }
     let text: String = out.list.iter().map(|p| &*p.text).collect();
@@ -3277,7 +3282,7 @@ fn item_gaps(out: &mut Pieces, gap: f32) {
     let mut with = Vec::with_capacity(all.len() * 2);
     let (mut cursor, mut item) = (0, false);
     for e in all {
-        if e.1 != NodeId::NULL {
+        if e.1 != NodeId::NULL && !out_of_flow(e.1) {
             if words(cursor, e.0) {
                 if item {
                     with.push((cursor, NodeId::NULL, gap));
@@ -8985,7 +8990,7 @@ impl FrameState {
             let text = match font_set {
                 Some(set) if is_text => {
                     let own = nl.style.text;
-                    let style_of = |n: NodeId| if n == id { Some(PieceStyle { text: own, inline: false, atomic: false, block_box: false, block: false, edges: [0.0; 2], boxed: false, items_gap: items_gap(&nl.style) }) } else { self.layout_style(n).and_then(piece_style) };
+                    let style_of = |n: NodeId| if n == id { Some(PieceStyle { text: own, inline: false, atomic: false, block_box: false, block: false, edges: [0.0; 2], boxed: false, items_gap: items_gap(&nl.style), out_of_flow: false }) } else { self.layout_style(n).and_then(piece_style) };
                     let p = pieces(ctx, id, inputs.ime, inputs.language, types, &style_of);
                     placeholder = p.placeholder;
                     let mut end = 0;

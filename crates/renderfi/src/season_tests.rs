@@ -687,3 +687,44 @@ fn a_block_in_an_inline_span_updates_like_a_full_build() {
     ];
     steps_like_full_builds(FIT, 412.0, 900.0, &steps);
 }
+
+/// Inline-flex buttons with `gap: 6px` (litty's .btn): one that holds a
+/// block, one that holds a text; with and without an absolute ::after
+/// (the 44 px hit area of .btn-slim).
+const BTN_GAP: &str = r#"<link rel="preset" href="html"><body style="margin: 0">
+  <style>
+    .btn { display: inline-flex; gap: 6px; padding: 0 16px; position: relative }
+    .w { display: block; width: 48px; height: 10px }
+    .a::after { content: ""; position: absolute; top: 0; left: 0; width: 44px; height: 44px }
+  </style>
+  <div><span id="a" class="btn a"><span class="w"></span></span></div>
+  <div><span id="b" class="btn b"><span class="w"></span></span></div>
+  <div><span id="c" class="btn a c">Open</span></div>
+  <div><span id="d" class="btn d">Open</span></div>
+</body>"#;
+
+/// An absolute ::after is no flex item: it takes no gap. Chromium: the
+/// button with the ::after is as wide as the one without (66.66 in its
+/// font, 16 + the word + 16; here the word is ours); litty's daily Open
+/// button 65.55 (it was 6 px wider).
+#[test]
+fn an_absolute_after_takes_no_gap_in_an_inline_flex_button() {
+    let ui = load(BTN_GAP, 412.0, 900.0);
+    let (c, d) = (rect(&ui, "c"), rect(&ui, "d"));
+    assert_eq!(c.2, d.2, "{c:?} {d:?}");
+    let word = d.2 - 32.0;
+    assert!(word > 30.0 && word < 45.0, "{word}");
+}
+
+/// The ::after comes and goes, the gap changes: an update equals a full
+/// build.
+#[test]
+fn an_inline_flex_button_updates_like_a_full_build() {
+    let steps: Vec<Step> = vec![
+        Box::new(|ui| ui.set_style(ui.find("c").unwrap(), "gap: 20px").unwrap()),
+        Box::new(|ui| ui.set(ui.find("c").unwrap(), "class", "btn c").unwrap()),
+        Box::new(|ui| ui.set(ui.find("d").unwrap(), "class", "btn a d").unwrap()),
+        Box::new(|ui| ui.set_style(ui.find("c").unwrap(), "").unwrap()),
+    ];
+    steps_like_full_builds(BTN_GAP, 412.0, 900.0, &steps);
+}
