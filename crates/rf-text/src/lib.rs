@@ -242,6 +242,40 @@ pub struct Font {
     /// glyphs, advances, shaping and outlines. Only read where a font file
     /// has no data of its own (no `cmap`, no `hmtx`).
     provider: Option<Arc<dyn TextProvider>>,
+    /// `size-adjust` and the metric overrides of `@font-face`
+    /// ([`Font::adjusted`]).
+    adjust: FaceAdjust,
+}
+
+/// The `@font-face` descriptors that change the size and the metrics of a
+/// face (CSS Fonts 5): `size-adjust` and `ascent-override`,
+/// `descent-override`, `line-gap-override`.
+///
+/// `size` scales the glyph outlines, the advances and every metric of the
+/// face: the face is drawn at the font size times `size`. An override is a
+/// part of the used font size (0.9 for `90%`) and is scaled by `size` as
+/// well. A line height that the author gives in px or as a number is not
+/// scaled: it does not come from the font.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct FaceAdjust {
+    /// `size-adjust` as a factor (1: the size of the font).
+    pub size: f32,
+    /// `ascent-override`, `descent-override`, `line-gap-override` as parts
+    /// of the font size; `None`: the font's own (`normal`).
+    pub ascent: Option<f32>,
+    pub descent: Option<f32>,
+    pub line_gap: Option<f32>,
+}
+
+impl FaceAdjust {
+    /// No change: the font as it is.
+    pub const NONE: FaceAdjust = FaceAdjust { size: 1.0, ascent: None, descent: None, line_gap: None };
+}
+
+impl Default for FaceAdjust {
+    fn default() -> Self {
+        FaceAdjust::NONE
+    }
 }
 
 /// A place in the design space of a variable font.
@@ -277,11 +311,11 @@ impl Font {
     /// ([`FontBytes::open`]): only the pages that are read get loaded.
     pub fn from_font_bytes(data: FontBytes, index: u32) -> Result<Font, FontError> {
         let info = font::parse(&data, index)?;
-        Ok(Font { data: Arc::new(data), info: Arc::new(info), var: None, provider: None })
+        Ok(Font { data: Arc::new(data), info: Arc::new(info), var: None, provider: None, adjust: FaceAdjust::NONE })
     }
     /// A face with no font data whose tables come from `provider`.
     pub(crate) fn with_provider(info: font::FontInfo, provider: Arc<dyn TextProvider>) -> Font {
-        Font { data: Arc::new(FontBytes::from(Vec::new())), info: Arc::new(info), var: None, provider: Some(provider) }
+        Font { data: Arc::new(FontBytes::from(Vec::new())), info: Arc::new(info), var: None, provider: Some(provider), adjust: FaceAdjust::NONE }
     }
     /// What kind of face this is: its weight, and whether it is italic or
     /// monospace (from the font's own tables).
@@ -294,8 +328,41 @@ impl Font {
     pub fn width(&self) -> f32 {
         width_percent(self.info.style.width as u8)
     }
+    /// The metrics of the face, in font units. With a [`FaceAdjust`]
+    /// ([`Font::adjusted`]) they are scaled by its size and the overrides
+    /// take the place of the font's own.
     pub fn metrics(&self) -> FontMetrics {
-        self.info.metrics
+        let m = self.info.metrics;
+        if self.adjust == FaceAdjust::NONE {
+            return m;
+        }
+        let a = self.adjust;
+        let (s, em) = (a.size, m.units_per_em as f32);
+        FontMetrics {
+            units_per_em: m.units_per_em,
+            ascender: a.ascent.map_or(m.ascender, |v| v * em) * s,
+            descender: a.descent.map_or(m.descender, |v| -v * em) * s,
+            line_gap: a.line_gap.map_or(m.line_gap, |v| v * em) * s,
+            underline_position: m.underline_position * s,
+            underline_thickness: m.underline_thickness * s,
+            strikeout_position: m.strikeout_position * s,
+            strikeout_thickness: m.strikeout_thickness * s,
+            cap_height: m.cap_height * s,
+            x_height: m.x_height * s,
+        }
+    }
+    /// This face with the `@font-face` `size-adjust` and metric overrides
+    /// of `adjust`. The outlines and the advances that the font gives stay
+    /// as they are: text layout scales them by [`Font::size_adjust`] (the
+    /// glyphs are placed and drawn at the font size times that).
+    pub fn adjusted(&self, adjust: FaceAdjust) -> Font {
+        let size = if adjust.size.is_finite() && adjust.size > 0.0 { adjust.size } else { 1.0 };
+        Font { adjust: FaceAdjust { size, ..adjust }, ..self.clone() }
+    }
+    /// The `size-adjust` of the face (1: none).
+    #[inline]
+    pub fn size_adjust(&self) -> f32 {
+        self.adjust.size
     }
     pub fn family_name(&self) -> Option<String> {
         font::family_name(self.info.name?.get(&self.data))

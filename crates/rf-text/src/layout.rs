@@ -96,8 +96,11 @@ struct Item {
 
 struct FontData<'a> {
     font: Option<&'a Font>,
-    /// 1 / unitsPerEm.
+    /// `size-adjust` / unitsPerEm: font units to em of the font size.
     inv_upem: f32,
+    /// `size-adjust` of the face ([`Font::size_adjust`]): its glyphs are
+    /// drawn at the font size times this.
+    scale: f32,
     /// Ascender / descender (positive) in em.
     asc: f32,
     desc: f32,
@@ -115,10 +118,12 @@ impl FontData<'_> {
         match font {
             Some(f) => {
                 let m = f.metrics();
+                // (the metrics are scaled by size-adjust already)
                 let inv = 1.0 / m.units_per_em.max(1) as f32;
                 FontData {
                     font: Some(f),
-                    inv_upem: inv,
+                    inv_upem: inv * f.size_adjust(),
+                    scale: f.size_adjust(),
                     asc: m.ascender * inv,
                     desc: -m.descender * inv,
                     gap: m.line_gap.max(0.0) * inv,
@@ -127,7 +132,7 @@ impl FontData<'_> {
                     marks: f.has_marks(),
                 }
             }
-            None => FontData { font: None, inv_upem: 0.0, asc: 0.8, desc: 0.2, gap: 0.0, kerning: false, gsub: false, marks: false },
+            None => FontData { font: None, inv_upem: 0.0, scale: 1.0, asc: 0.8, desc: 0.2, gap: 0.0, kerning: false, gsub: false, marks: false },
         }
     }
 }
@@ -254,6 +259,9 @@ struct Ctx<'a> {
     /// `LayoutOptions::hyphen`: what a line that breaks inside a word ends with.
     hyphen: [char; 4],
     rules: Rules,
+    /// A font of the collection has a `size-adjust` (its glyphs are drawn
+    /// at another size).
+    adjusted: bool,
 }
 
 impl<'a> Ctx<'a> {
@@ -319,7 +327,7 @@ impl<'a> Ctx<'a> {
         }
         let (partner, t) = self.fonts.weight_partner(FontId(font))?;
         let pf = self.fonts.get(partner)?;
-        let theirs = pf.advance(pf.glyph_id(ch)?) / pf.metrics().units_per_em.max(1) as f32;
+        let theirs = pf.advance(pf.glyph_id(ch)?) * pf.size_adjust() / pf.metrics().units_per_em.max(1) as f32;
         Some(own * fd.inv_upem * (1.0 - t) + theirs * t)
     }
     fn space_glyph(&self, font: FontId) -> (FontId, GlyphId) {
@@ -399,11 +407,13 @@ pub(crate) fn layout(
 impl<'a> Ctx<'a> {
     fn new(fonts: &'a FontCollection, spans: &'a [Span<'a>], inlines: &'a [InlineBox], features: &Features, rules: Rules) -> Ctx<'a> {
         let (gsub_mask, extra) = (features.gsub_mask(), features.extra);
+        let fdata: Vec<FontData> = (0..fonts.len()).map(|i| FontData::new(fonts.get(FontId(i as u32)), gsub_mask, extra.as_slice())).collect();
         Ctx {
             fonts,
             spans,
             inlines,
-            fdata: (0..fonts.len()).map(|i| FontData::new(fonts.get(FontId(i as u32)), gsub_mask, extra.as_slice())).collect(),
+            adjusted: fdata.iter().any(|f| f.scale != 1.0),
+            fdata,
             system: Default::default(),
             gsub_mask,
             extra,
@@ -776,7 +786,7 @@ fn trim_box(ctx: &Ctx, items: &[Item], out: &mut TextLayout, trim: &TextBoxTrim)
         let st = ctx.style(it.style);
         let fd = ctx.fd(st.font.0);
         let m = fd.font?.metrics();
-        let em = st.size * fd.inv_upem;
+        let em = st.size / m.units_per_em.max(1) as f32;
         Some((fd.asc * st.size, fd.desc * st.size, m.cap_height * em, m.x_height * em, st.size))
     };
     let mut top = 0.0;
@@ -1640,8 +1650,11 @@ fn normal_line(fd: &FontData, size: f32) -> (f32, f32, f32) {
 }
 
 #[inline]
-fn glyph_of(it: &Item, st: &TextStyle, x: f32) -> PositionedGlyph {
-    let size = if it.flags & F_SMALL == 0 { st.size } else { st.size * SMALL_CAPS_SCALE };
+fn glyph_of(ctx: &Ctx, it: &Item, st: &TextStyle, x: f32) -> PositionedGlyph {
+    let mut size = if it.flags & F_SMALL == 0 { st.size } else { st.size * SMALL_CAPS_SCALE };
+    if ctx.adjusted {
+        size *= ctx.fd(it.font).scale;
+    }
     PositionedGlyph { font: FontId(it.font), glyph: GlyphId(it.glyph), x, y: -st.rise, size, color: st.color, cluster: it.cluster }
 }
 
@@ -1666,7 +1679,7 @@ fn emit_line(ctx: &Ctx, items: &[Item], ls: usize, le: usize, pe: usize, out: &m
             continue;
         }
         let st = ctx.style(it.style);
-        out.glyphs.push(glyph_of(it, st, x));
+        out.glyphs.push(glyph_of(ctx, it, st, x));
         x += advance_at(ctx, it, x);
         if it.flags & F_SPACE == 0 || (ctx.rules.end_spaces && it.flags & F_TERM == 0) {
             width = x;
@@ -2046,7 +2059,7 @@ fn emit_visual(ctx: &Ctx, items: &[Item], ls: usize, le: usize, pe: usize, out: 
                 lb.inline(&ctx.inlines[bi]);
             } else {
                 let st = ctx.style(it.style);
-                let mut g = glyph_of(it, st, x);
+                let mut g = glyph_of(ctx, it, st, x);
                 if run_rtl {
                     // A ligature's glyph is on its first item. Here that is
                     // the rightmost one, so the glyph moves to the last item.

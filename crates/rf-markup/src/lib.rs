@@ -1260,6 +1260,13 @@ pub struct FontFace {
     /// `font-stretch` (or `font-width`): the widths it is for, as
     /// percentages (`75% 125%` for a variable font). `None`: not given.
     pub stretch: Option<(f32, f32)>,
+    /// `size-adjust` as a factor (`92.3%`: 0.923). `None`: not given (1).
+    pub size_adjust: Option<f32>,
+    /// `ascent-override`, `descent-override`, `line-gap-override` as parts
+    /// of the font size (`90%`: 0.9). `None`: `normal` (the font's own).
+    pub ascent_override: Option<f32>,
+    pub descent_override: Option<f32>,
+    pub line_gap_override: Option<f32>,
     /// The file the rule is in, when known: relative urls are from there.
     pub base: Option<String>,
     /// The conditions of the `@import` that brought the rule ([`Gate`]).

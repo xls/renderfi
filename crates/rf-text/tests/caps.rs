@@ -167,3 +167,27 @@ fn font_stretch_picks_the_face_of_the_nearest_width() {
     assert!(width_distance(150.0, 150.0, 125.0) < width_distance(112.5, 112.5, 125.0));
     assert_eq!(width_distance(50.0, 200.0, 133.0), 0);
 }
+
+/// `@font-face` `size-adjust` (`FaceDesc::adjust`): a face at 92.3% is
+/// laid out and drawn as the font at 92.3% of the size, and its normal
+/// line comes from the scaled metrics. A line height as a number stays.
+#[test]
+fn size_adjust_scales_advances_glyphs_and_metrics() {
+    let mut fc = FontCollection::new();
+    let plain = fc.add_face(regular(), "Plain", FaceDesc::default());
+    let adj = fc.add_face(regular(), "Adj", FaceDesc { adjust: FaceAdjust { size: 0.923, ..FaceAdjust::NONE }, ..FaceDesc::default() });
+    let over = fc.add_face(regular(), "Over", FaceDesc { adjust: FaceAdjust { size: 0.5, ascent: Some(0.8), descent: Some(0.2), line_gap: Some(0.0) }, ..FaceDesc::default() });
+    let lay = |font, size: f32, line_height| lay_style(&fc, "PLAY ALONG", TextStyle { font, size, line_height, ..TextStyle::default() }, LayoutOptions::default());
+    let a = lay(adj, 66.0, 0.0);
+    let p = lay(plain, 66.0 * 0.923, 0.0);
+    assert!((a.width - p.width).abs() < EPS, "{} {}", a.width, p.width);
+    assert!((a.width - lay(plain, 66.0, 0.0).width * 0.923).abs() < EPS);
+    assert_eq!(a.height, p.height);
+    assert!(a.glyphs.iter().all(|g| (g.size - 66.0 * 0.923).abs() < EPS));
+    // line-height .95: 62.7px, from the font size, not scaled
+    assert!((lay(adj, 66.0, 0.95).height - 62.7).abs() < EPS);
+    // overrides: parts of the font size, scaled by size-adjust as well
+    let m = fc.get(over).unwrap().metrics();
+    assert_eq!((m.ascender, m.descender, m.line_gap), (400.0, -100.0, 0.0));
+    assert_eq!(lay(over, 100.0, 0.0).height, 50.0);
+}
