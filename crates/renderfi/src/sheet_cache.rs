@@ -29,6 +29,7 @@ static TABLE: Mutex<Option<FastMap<u64, Vec<Entry>>>> = Mutex::new(None);
 /// another `Ui` got from the same text with the same options. Parse errors
 /// are returned and nothing is kept. The value check of `options` is
 /// always the engine's (`Ui::parse_options`), so it is not part of the key.
+#[cfg(test)]
 pub(crate) fn parse(css: &str, options: ParseOptions) -> Result<Arc<Stylesheet>, Vec<Diagnostic>> {
     parse_keeping(css, options, false).map(|(sheet, _)| sheet)
 }
