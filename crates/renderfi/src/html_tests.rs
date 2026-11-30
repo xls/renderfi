@@ -471,6 +471,50 @@ fn balance_and_pretty_break_only_between_words() {
     }
 }
 
+/// Balanced (and pretty) lines are broken at a narrower width, but they
+/// are aligned in the box's own width: in Chromium each line of these is
+/// centered in its box. The port's probe: a 300 px flex column; 1: a box
+/// with `max-width: 200px` and auto margins, 2: stretched, 3:
+/// `align-self: center` (as wide as the column: its text wraps there).
+#[test]
+fn balanced_lines_are_centered_in_their_box() {
+    let (mut ui, _) = load(r#"<link rel="preset" href="html">
+<body style="margin: 0; padding: 10px">
+  <style>
+    .col { width: 300px; display: flex; flex-direction: column; margin-bottom: 10px }
+    h1, p { font: 700 24px/1 sans-serif; text-align: center; margin: 0 0 6px }
+    .a { margin-left: auto; margin-right: auto; max-width: 200px; text-wrap: balance }
+    .b { text-wrap: balance }
+    .c { align-self: center }
+  </style>
+  <div class="col">
+    <h1 id="a" class="a">Welcome back to it</h1>
+    <h1 id="b" class="b">Welcome back</h1>
+    <p id="c" class="c" style="text-wrap: balance">Welcome back to the place where it wraps</p>
+    <p id="d" class="c" style="text-wrap: pretty">Welcome back to the place where it wraps</p>
+  </div>
+</body>"#);
+    let check = |ui: &Ui, id: &str, width: f32| {
+        let l = ui.layout(ui.find(id).unwrap()).unwrap();
+        assert_eq!(l.rect.width, width, "#{id}");
+        let text = l.text.as_ref().unwrap();
+        assert!(text.lines.len() >= 2, "#{id}: {:?}", text.lines);
+        for line in &text.lines {
+            assert!((line.x - (width - line.width) / 2.0).abs() < 0.5, "#{id}: a line at {} of {} in {width}", line.x, line.width);
+        }
+    };
+    check(&ui, "a", 200.0);
+    check(&ui, "c", 300.0);
+    check(&ui, "d", 300.0);
+    assert_eq!(ui.layout(ui.find("b").unwrap()).unwrap().rect.width, 300.0);
+    // the same after a change that lays the column out again
+    let b = ui.find("b").unwrap();
+    ui.set(b, "text", Value::from("Welcome back again")).unwrap();
+    ui.update(600.0, 900.0);
+    check(&ui, "a", 200.0);
+    check(&ui, "c", 300.0);
+}
+
 /// A QOI picture of `w` x `h` pixels of one color.
 fn qoi(w: u32, h: u32) -> Vec<u8> {
     let mut b = b"qoif".to_vec();
