@@ -1121,3 +1121,45 @@ fn an_app_root_that_fills_the_window_is_the_viewport() {
     ui.input(Input::Wheel { dx: 0.0, dy: 60.0 });
     assert_eq!(ui.scroll_offset(root), (0.0, 0.0), "overflow: hidden on the root: no scrolling");
 }
+
+/// A sticky node inside a box with no box of its own (`display:
+/// contents`, `<show>`): it finds the scroll container (the page) and its
+/// containing block through it, sticks, is drawn and takes the pointer.
+#[test]
+fn a_sticky_node_in_a_contents_box_sticks() {
+    let markup = r#"<html><head><style>
+html, body { margin: 0; }
+.shell { display: flex; flex-direction: column; min-height: 100vh; }
+.bar { position: sticky; top: 0; height: 40px; background: #036; z-index: 2; }
+.bar2 { top: 40px; background: #c1c403; }
+.slide { transition: top 300ms ease; background: #a10; }
+.tall { height: 2000px; }
+</style></head>
+<body>
+  <div class="shell">
+    <show when={true}><div class="bar" id="in-contents" on-click="bar">in a contents box</div></show>
+    <div style="display: contents"><div class="bar bar2" id="in-div" style="top: 120px">in a div with display: contents</div></div>
+    <div class="bar bar2" id="plain">a plain child</div>
+    <div class="bar slide" id="transition" style="top: 80px">with transition: top</div>
+    <div class="tall"></div>
+  </div>
+</body></html>"#;
+    let mut ui = Ui::with_threads(1);
+    ui.use_html_preset();
+    let root = ui.load_markup(markup).unwrap_or_else(|e| panic!("{e:#?}"));
+    ui.set_root(root).unwrap();
+    ui.set_time(0.0);
+    ui.update(300.0, 300.0);
+    ui.set_scroll_offset(root, 0.0, 300.0);
+    ui.update(300.0, 300.0);
+    let at = |ui: &Ui, id: &str| ui.screen_rect(ui.find(id).unwrap()).unwrap().y;
+    assert_eq!([at(&ui, "in-contents"), at(&ui, "in-div"), at(&ui, "plain"), at(&ui, "transition")], [0.0, 120.0, 40.0, 80.0]);
+    // it is drawn there: a rectangle of its color at the top of the window
+    let list = ui.display_list().flatten();
+    let drawn = list.cmds.iter().any(|c| matches!(c, rf_render::Cmd::Rect { rect, fill: rf_render::Fill::Solid(0xFF00_3366), .. } if rect.y == 0.0 && rect.height == 40.0));
+    assert!(drawn, "the bar in the contents box is drawn at the top");
+    // and it takes the pointer
+    let hit = ui.hit_test(10.0, 10.0).unwrap();
+    let bar = ui.find("in-contents").unwrap();
+    assert!(hit == bar || ui.context().tree().is_ancestor(bar, hit), "the bar is hit");
+}

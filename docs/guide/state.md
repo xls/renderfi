@@ -156,7 +156,7 @@ More places:
 | place | rule |
 |---|---|
 | class list `["a", x && "b", n]` | texts and numbers other than 0 stay; `true`, `false`, `null`, `""` and `0` are dropped, as `clsx` does. The rest is joined with a space |
-| `style={x}` | a text is CSS; `null`, `true` and `false` mean no style (as in React) |
+| `style={x}` | a text is CSS; `null`, `true` and `false` mean no style (as in React). Each new text replaces the one before: a declaration it leaves out goes, and `""` clears them all |
 | `--name={x}` | `null`, `true` and `false` take the custom property away; any other value is its text |
 | `attr={x}` for a property that holds text | the value as `String(x)`: `true` is `"true"`. A property of another type takes the value as it is |
 | `text-args` | plain text, read by the placeholder: [App kit](app-kit.md) |

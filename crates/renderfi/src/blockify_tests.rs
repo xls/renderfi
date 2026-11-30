@@ -610,3 +610,27 @@ fn a_span_with_words_is_not_empty() {
     }
 }
 
+/// The anonymous texts of flex containers have no box (`display:
+/// contents`): their styles are changed copies of a shared style. They
+/// share one copy again, not one per node.
+#[test]
+fn blockified_texts_share_one_style() {
+    let items: String = (0..50).map(|i| format!("<div class=\"item\">label {i} <b>bold</b></div>")).collect();
+    let page = format!(
+        r#"<!DOCTYPE html>
+<link rel="preset" href="html">
+<html><body><style>.item {{ display: flex; gap: 4px }}</style>{items}</body></html>"#
+    );
+    let mut ui = Ui::with_threads(1);
+    let root = ui.load_markup(&page).unwrap_or_else(|e| panic!("{e:#?}"));
+    ui.set_root(root).unwrap();
+    ui.update(600.0, 900.0);
+    let ctx = ui.context();
+    let anonymous = ctx.registry().find(ctx.lookup_atom(crate::html::ANONYMOUS).unwrap()).unwrap();
+    let styles: Vec<*const rf_core::style::ComputedStyle> = ctx.tree().iter().filter(|n| n.ty == anonymous).filter_map(|n| ui.layout(n.id)).map(|l| std::sync::Arc::as_ptr(&l.style)).collect();
+    assert_eq!(styles.len(), 50, "one anonymous text per item");
+    let mut unique = styles.clone();
+    unique.sort_unstable();
+    unique.dedup();
+    assert!(unique.len() <= 2, "{} copies of the style for 50 texts", unique.len());
+}

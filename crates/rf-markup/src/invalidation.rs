@@ -286,6 +286,15 @@ pub struct Invalidation {
     /// For a child list change: every child (`:nth-child()`, the `-of-type`
     /// forms); `Some(true)`: with their subtrees.
     pub all_children: Option<bool>,
+    /// The children `all_children` is about: those that could match a
+    /// compound with `:nth-child()` or an `-of-type` form (`.row` for
+    /// `.row:nth-child(even)`). Set whenever `all_children` is.
+    pub nth_children: Option<Targets>,
+    /// A rule counts the children from the end (`:nth-last-child()`,
+    /// `:last-of-type`, `:only-of-type`): the children before a change
+    /// follow it too. False: `all_children` is about the children from
+    /// the first change on, the ones before keep their numbers.
+    pub nth_from_end: bool,
     /// For a child list change: the children after a child that was added
     /// or removed that could match (`.a + .b`, `.a ~ .b`: a new `.a`
     /// changes the `.b` after it) and, with `depth` above 0, elements in
@@ -426,6 +435,7 @@ impl Invalidation {
         self.first_child = either(self.first_child, o.first_child);
         self.last_child = either(self.last_child, o.last_child);
         self.all_children = either(self.all_children, o.all_children);
+        self.nth_from_end |= o.nth_from_end;
         self.all_siblings = either(self.all_siblings, o.all_siblings);
         self.later_reach = self.later_reach.max(o.later_reach);
         if !o.has.is_empty() {
@@ -433,7 +443,7 @@ impl Invalidation {
             self.has.sort_unstable();
             self.has.dedup();
         }
-        for (mine, theirs) in [(&mut self.children, &o.children), (&mut self.descendants, &o.descendants), (&mut self.siblings, &o.siblings), (&mut self.later_children, &o.later_children)] {
+        for (mine, theirs) in [(&mut self.children, &o.children), (&mut self.descendants, &o.descendants), (&mut self.siblings, &o.siblings), (&mut self.later_children, &o.later_children), (&mut self.nth_children, &o.nth_children)] {
             match (mine.as_mut(), theirs) {
                 (_, None) => {}
                 (Some(m), Some(t)) => m.merge(t),
@@ -519,6 +529,11 @@ pub(crate) struct Structure {
     pub last: Option<bool>,
     /// `:nth-child()` and the `-of-type` forms: every child.
     pub all: Option<bool>,
+    /// The children that could match a compound with one of them, and
+    /// whether one of them counts from the end (see
+    /// `Invalidation::nth_children` and `nth_from_end`).
+    pub all_of: Option<Targets>,
+    pub all_from_end: bool,
     /// `:empty`: what the parent's emptiness restyles, at the parent.
     pub parent: Invalidation,
     /// `+` and `~`: the elements right of them that a new or a removed
@@ -603,6 +618,8 @@ impl Sets {
             // the compound is about is what `inv` says; seen from elsewhere,
             // follow it only when this compound is the subject
             let inner = |x: Invalidation| if x.is_own() { inv.clone() } else if inv.is_own() { x } else { Invalidation::unknown() };
+            // the compound counts its place among the children: from the end?
+            let mut counts: Option<bool> = None;
             for p in &c.pseudo {
                 match p {
                     PseudoClass::FirstChild => note(&mut self.structure.first),
@@ -611,12 +628,16 @@ impl Sets {
                         note(&mut self.structure.first);
                         note(&mut self.structure.last);
                     }
-                    PseudoClass::FirstOfType | PseudoClass::LastOfType | PseudoClass::OnlyOfType => note(&mut self.structure.all),
+                    PseudoClass::FirstOfType | PseudoClass::LastOfType | PseudoClass::OnlyOfType => {
+                        note(&mut self.structure.all);
+                        counts = Some(counts.unwrap_or(false) || !matches!(p, PseudoClass::FirstOfType));
+                    }
                     PseudoClass::Empty => self.structure.parent.merge(&inv),
                     // (an attribute above: the engine restyles the subtree of a node whose dir, lang or href changes)
                     PseudoClass::Dir(_) | PseudoClass::Lang(_) | PseudoClass::AnyLink | PseudoClass::Visited | PseudoClass::Target => {}
                     PseudoClass::Nth(nth) => {
                         note(&mut self.structure.all);
+                        counts = Some(counts.unwrap_or(false) || nth.last);
                         if let Some(of) = &nth.of {
                             // what the siblings count changed: all of them
                             let all = Some(subtrees);
@@ -681,6 +702,16 @@ impl Sets {
                     | PseudoClass::PlaceholderShown => {}
                 }
             }
+            // (the children such a compound can match: the others keep
+            // their styles when the child list changes)
+            if let Some(from_end) = counts {
+                let t = Targets::of_subject(c, 0);
+                match &mut self.structure.all_of {
+                    Some(mine) => mine.merge(&t),
+                    None => self.structure.all_of = Some(t),
+                }
+                self.structure.all_from_end |= from_end;
+            }
         }
     }
 
@@ -704,7 +735,7 @@ impl Sets {
             }
             Change::Children => {
                 let s = &self.structure;
-                out.merge(&Invalidation { first_child: s.first, last_child: s.last, all_children: s.all, later_children: s.siblings.clone(), later_reach: s.sibling_reach, ..s.parent.clone() });
+                out.merge(&Invalidation { first_child: s.first, last_child: s.last, all_children: s.all, nth_children: s.all_of.clone(), nth_from_end: s.all_from_end, later_children: s.siblings.clone(), later_reach: s.sibling_reach, ..s.parent.clone() });
                 None
             }
         };

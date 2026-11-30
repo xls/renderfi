@@ -154,6 +154,10 @@ pub(super) fn inputs(key: &Key) -> Inputs {
 /// `LayoutCache::overflow`, so nothing is ever evicted.
 const SLOTS: usize = 4;
 
+/// `LayoutCache::overflow` is not looked through for dead entries while it
+/// holds fewer than this.
+const OVERFLOW_MIN: usize = 256;
+
 /// One measured size: the constraints and the answer.
 type Entry = (Key, Output);
 
@@ -256,6 +260,9 @@ pub struct LayoutCache<N> {
     /// Slots that hold something, for a cheap `clear`.
     used: Vec<u32>,
     overflow: HashMap<(u32, u32, Key), Output, FxBuild>,
+    /// `overflow` may hold this many entries before its dead ones are
+    /// taken out (see `trim`).
+    overflow_limit: usize,
     /// Relayout boundaries found by `propagate`.
     pub(super) roots: Vec<N>,
     /// Nodes to check before the next layout (flag `CHECK`).
@@ -273,7 +280,7 @@ pub struct LayoutCache<N> {
 
 impl<N> Default for LayoutCache<N> {
     fn default() -> Self {
-        LayoutCache { slots: Vec::new(), more: Vec::new(), free: Vec::new(), used: Vec::new(), overflow: HashMap::default(), roots: Vec::new(), checks: Vec::new(), counters: LayoutCounters::default(), checking: true, viewport: Size { width: 0.0, height: 0.0 }, has_fixed: false }
+        LayoutCache { slots: Vec::new(), more: Vec::new(), free: Vec::new(), used: Vec::new(), overflow: HashMap::default(), overflow_limit: OVERFLOW_MIN, roots: Vec::new(), checks: Vec::new(), counters: LayoutCounters::default(), checking: true, viewport: Size { width: 0.0, height: 0.0 }, has_fixed: false }
     }
 }
 
@@ -312,6 +319,7 @@ impl<N: Copy> LayoutCache<N> {
         self.more.clear();
         self.free.clear();
         self.overflow.clear();
+        self.overflow_limit = OVERFLOW_MIN;
         self.roots.clear();
         self.checks.clear();
         self.has_fixed = false;
@@ -620,11 +628,54 @@ impl<N: Copy> LayoutCache<N> {
         true
     }
 
-    /// Dead overflow entries pile up slowly; start over when there are many
-    /// (the live ones are measured again when needed).
+    /// Take the dead entries out of `overflow` (the ones of slots that
+    /// were emptied since) when it holds twice what was alive at the last
+    /// time. So the map stays within twice its live entries, and the work
+    /// is paid by the entries added since.
     pub(super) fn trim(&mut self) {
-        if self.overflow.len() > 1 << 16 {
-            self.overflow.clear();
+        if self.overflow.len() <= self.overflow_limit {
+            return;
         }
+        let slots = &self.slots;
+        self.overflow.retain(|(i, generation, _), _| slots.get(*i as usize).is_some_and(|s| s.flags & MANY != 0 && s.generation == *generation));
+        self.overflow_limit = (self.overflow.len() * 2).max(OVERFLOW_MIN);
+        // (give back the room of a pile that is gone)
+        if self.overflow.capacity() > self.overflow_limit * 4 {
+            self.overflow.shrink_to(self.overflow_limit);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A node that is asked for more sizes than a slot's list holds, and
+    /// that changes in every layout: the entries of its old results do not
+    /// pile up in `overflow`, and the live ones stay.
+    #[test]
+    fn dead_overflow_entries_do_not_pile_up() {
+        let mut cache: LayoutCache<usize> = LayoutCache::new();
+        let key = |round: u32, n: u32| [round, n, 0, 0, 0, 0, 0];
+        // (a node that never changes: its results must survive every trim)
+        for n in 0..12 {
+            cache.set_measured(7, key(u32::MAX, n), Output::ZERO, 0);
+        }
+        let mut most = 0;
+        for round in 0..20_000 {
+            cache.mark(3);
+            for n in 0..12 {
+                cache.set_measured(3, key(round, n), Output::ZERO, 0);
+            }
+            cache.trim();
+            most = most.max(cache.overflow.len());
+        }
+        assert!(most <= 2 * OVERFLOW_MIN, "overflow held {most} entries");
+        assert!(cache.heap_bytes() < 256 * 1024, "the cache holds {} bytes", cache.heap_bytes());
+        for n in 0..12 {
+            assert!(cache.measured(7, &key(u32::MAX, n)).is_some(), "a live result was dropped");
+            assert!(cache.measured(3, &key(19_999, n)).is_some(), "a live result was dropped");
+        }
+        assert!(cache.measured(3, &key(19_998, 5)).is_none(), "an old result is still found");
     }
 }

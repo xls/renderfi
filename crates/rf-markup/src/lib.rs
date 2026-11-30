@@ -402,6 +402,82 @@ impl Document {
     pub fn element_children(&self, idx: usize) -> impl Iterator<Item = usize> + '_ {
         self.nodes[idx].children.iter().copied().filter(|&c| self.nodes[c].tag().is_some())
     }
+
+    /// A small document with only the nodes `tops` and what is below them,
+    /// and the places of `tops` in it. For a template that is kept while
+    /// the document it came from is not (the rows of a list). The new
+    /// document has the nodes (in the same order, with their positions
+    /// and files) and `html`; it has no sheets, scripts or spans, and the
+    /// nodes of `tops` have no parent.
+    pub fn subtrees(&self, tops: &[usize]) -> (Document, Vec<usize>) {
+        let mut kept: Vec<usize> = Vec::new();
+        let mut stack: Vec<usize> = tops.to_vec();
+        while let Some(i) = stack.pop() {
+            kept.push(i);
+            stack.extend(&self.nodes[i].children);
+        }
+        kept.sort_unstable();
+        kept.dedup();
+        // (the kept nodes are sorted: the new index is the place in the list)
+        let place = |old: usize| kept.binary_search(&old).expect("a kept node");
+        let mut out = Document { html: self.html, ..Document::default() };
+        let mut file = None;
+        for (new, &old) in kept.iter().enumerate() {
+            let n = &self.nodes[old];
+            let parent = n.parent.and_then(|p| kept.binary_search(&p).ok()).filter(|_| !tops.contains(&old));
+            out.nodes.push(MarkupNode { kind: n.kind.clone(), children: n.children.iter().map(|&c| place(c)).collect(), parent, pos: n.pos, dynamic: n.dynamic });
+            let from = self.files.partition_point(|(start, _)| *start <= old).checked_sub(1);
+            if from != file {
+                file = from;
+                out.files.extend(from.map(|f| (new, self.files[f].1.clone())));
+            }
+        }
+        let tops: Vec<usize> = tops.iter().map(|&t| place(t)).collect();
+        out.roots = tops.clone();
+        (out, tops)
+    }
+}
+
+#[cfg(test)]
+mod subtree_tests {
+    use super::*;
+
+    /// The small document of a template has the same nodes as the part of
+    /// the big one, under new numbers, with their files.
+    #[test]
+    fn subtrees_keep_the_nodes_their_order_and_their_files() {
+        let mut doc = parse_document("<box><text>a</text><repeat><box id='row'><text>b</text><text>c</text></box>loose<box/></repeat><text>z</text></box>").unwrap();
+        let repeat = (0..doc.nodes.len()).find(|&i| doc.nodes[i].tag() == Some("repeat")).unwrap();
+        let first = doc.nodes[repeat].children[0];
+        doc.files = vec![(0, "a.rfml".into()), (first + 1, "b.rfml".into()), (repeat + 100, "c.rfml".into())];
+        let tops = doc.nodes[repeat].children.clone();
+        let (small, new_tops) = doc.subtrees(&tops);
+        assert_eq!(new_tops.len(), tops.len());
+        assert!(small.nodes.len() < doc.nodes.len());
+        assert!(small.stylesheets.is_empty() && small.spans.is_none());
+        // the same tree below each top, with the same files
+        fn same(a: &Document, i: usize, b: &Document, k: usize, top: bool) -> usize {
+            let (x, y) = (&a.nodes[i], &b.nodes[k]);
+            assert_eq!((&x.kind, x.pos, x.dynamic), (&y.kind, y.pos, y.dynamic));
+            assert_eq!(a.file_of(i), b.file_of(k), "node {i}");
+            assert_eq!(x.children.len(), y.children.len());
+            if top {
+                assert_eq!(y.parent, None);
+            }
+            let mut count = 1;
+            for (&c, &d) in x.children.iter().zip(&y.children) {
+                assert_eq!(b.nodes[d].parent, Some(k));
+                count += same(a, c, b, d, false);
+            }
+            count
+        }
+        let mut count = 0;
+        for (&old, &new) in tops.iter().zip(&new_tops) {
+            count += same(&doc, old, &small, new, true);
+        }
+        assert_eq!(count, small.nodes.len(), "nothing else is in the small document");
+        assert_eq!(small.file_of(new_tops[0]), Some("a.rfml"));
+    }
 }
 
 /// Parse markup. Recovers from errors to report as many as possible (at most

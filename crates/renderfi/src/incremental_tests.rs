@@ -1447,3 +1447,23 @@ fn custom_states_open_and_scope_limits_are_the_same_as_a_full_update() {
     assert_eq!(inc[0].0, 0xFFFF_0000);
     assert_ne!(inc[1].0, 0xFFFF_0000, "under the limit");
 }
+
+/// A box with many children is laid out again: asking whether the box is
+/// a piece of text (once per child that is placed) does not look at all
+/// its children. The work grows with the children, not with their square.
+#[test]
+fn placing_the_rows_of_a_box_does_not_walk_the_box_per_row() {
+    let mut ui = Ui::with_threads(1);
+    ui.set_stylesheet("t", ".list { flex-direction: column; width: 100% } .row { height: 4; width: 100% }").unwrap();
+    let root = ui.add(None, "box", "class: list").unwrap();
+    ui.set_root(root).unwrap();
+    for _ in 0..600 {
+        ui.add(Some(root), "box", "class: row").unwrap();
+    }
+    ui.update(400.0, 300.0);
+    let before = crate::frame::span_kids_seen();
+    let stats = ui.update(380.0, 300.0);
+    assert!(stats.laid_out >= 600, "every row has a new width: {} laid out", stats.laid_out);
+    let seen = crate::frame::span_kids_seen() - before;
+    assert!(seen < 600 * 4, "{seen} children looked at to place 600 rows");
+}

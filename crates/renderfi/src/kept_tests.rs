@@ -528,6 +528,54 @@ fn a_change_in_a_long_list_records_one_run() {
     assert!(painted[3..].iter().all(|&(_, r)| r >= 1), "nodes recorded and pieces used per step: {painted:?}");
 }
 
+/// A page that scrolls with a table in it, as web pages are made: the
+/// rows are not children of the scroll container (page, content, table,
+/// rows). A scroll by whole pixels uses the runs of rows again at an
+/// offset, as for a list that scrolls itself: only the rows that come
+/// into view and the runs at the edges are recorded.
+#[test]
+fn rows_below_a_scroll_container_move_with_it_at_any_depth() {
+    let mut ui = Ui::with_threads(1);
+    ui.frame.keep_from(2);
+    ui.frame.keep_moves(true);
+    ui.set_stylesheet("main", ".page { flex-direction: column; overflow: scroll; height: 400 } .content { flex-direction: column; padding: 10; flex-shrink: 0 } .table { flex-direction: column; flex-shrink: 0; background-color: #202020 } .row { flex-direction: row; height: 20; flex-shrink: 0 } .cell { width: 50 }").unwrap();
+    let root = ui.add(None, "box", "flex-direction: column").unwrap();
+    ui.set_root(root).unwrap();
+    let page = ui.add(Some(root), "box", "").unwrap();
+    ui.set(page, "class", "page").unwrap();
+    let content = ui.add(Some(page), "box", "").unwrap();
+    ui.set(content, "class", "content").unwrap();
+    ui.add_text(content, "A table", "height: 20").unwrap();
+    let table = ui.add(Some(content), "box", "").unwrap();
+    ui.set(table, "class", "table").unwrap();
+    for i in 0..200 {
+        let row = ui.add(Some(table), "box", "").unwrap();
+        ui.set(row, "class", "row").unwrap();
+        let cell = ui.add_text(row, &format!("cell {i}"), "").unwrap();
+        ui.set(cell, "class", "cell").unwrap();
+    }
+    let mut painted = Vec::new();
+    for step in 0..=10 {
+        ui.set_scroll_offset(page, 0.0, 100.0 + step as f32 * 20.0);
+        ui.update(400.0, 400.0);
+        ui.display_list();
+        painted.push((ui.stats().painted, ui.stats().reused));
+        check(&mut ui, &format!("scroll step {step}"));
+    }
+    // (twenty rows show, two nodes each. A step records the root, the
+    // page, the content, the table, and at most four runs: the ones at the
+    // edges and the runs next to them, whose ink was not all in view)
+    assert!(painted[1].0 >= 40, "the first steps record all rows in view: {painted:?}");
+    assert!(painted[4..].iter().all(|&(p, _)| p <= 4 + 4 * 2 * crate::kept::RUN), "nodes recorded and pieces used per step: {painted:?}");
+    assert!(painted[4..].iter().all(|&(_, r)| r >= 1), "nodes recorded and pieces used per step: {painted:?}");
+    // a scroll by a part of a pixel moves no run: all rows in view are recorded
+    ui.set_scroll_offset(page, 0.0, 400.5);
+    ui.update(400.0, 400.0);
+    ui.display_list();
+    assert_eq!(ui.stats().reused, 0, "no run is used at an offset off the pixel grid");
+    check(&mut ui, "half a pixel");
+}
+
 /// Pixels replaced from outside reach a picture inside a layer whose
 /// recording is kept. After a list made with a tree that changed since the
 /// update (nothing is kept then), the layer's recording is used again, so

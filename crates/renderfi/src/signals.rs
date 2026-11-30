@@ -126,6 +126,8 @@ struct Binding {
     template: bool,
     /// Why the last run did not give the target a value (for tools).
     error: Option<Box<str>>,
+    /// The text a `style` binding set last: the next one replaces it.
+    style: Option<Box<str>>,
 }
 
 /// What signals a node reads, to forget them when the node is destroyed.
@@ -1056,7 +1058,7 @@ impl Ui {
             Target::Var(..) => self.unbind_where(node, |t| t == target),
             _ => self.unbind_where(node, |t| matches!(t, Target::Style(_))),
         }
-        let i = self.signals.add_binding(Binding { expr, sigs: sigs.into(), target, dirty: false, warned: Cell::new(false), template: false, error: None });
+        let i = self.signals.add_binding(Binding { expr, sigs: sigs.into(), target, dirty: false, warned: Cell::new(false), template: false, error: None, style: None });
         self.signals.bound.entry(node).or_default().binds.push(i);
         if target == Target::Prop(node, atoms::TEXT) {
             self.secret_text(node);
@@ -1260,7 +1262,8 @@ impl Ui {
                 if css.contains("null") {
                     css = rf_core::effects::split_top(&css, ';').into_iter().filter(|d| d.split_once(':').is_none_or(|(_, v)| v.trim() != "null")).collect::<Vec<_>>().join(";");
                 }
-                if let Err(e) = self.set_style(node, &css) {
+                let old = self.signals.bindings.get_mut(i as usize).and_then(Option::as_mut).and_then(|b| b.style.replace(css.as_str().into()));
+                if let Err(e) = self.replace_bound_style(node, old.as_deref(), &css) {
                     let src = self.signals.bindings[i as usize].as_ref().map(|b| b.expr.source.to_string()).unwrap_or_default();
                     error = Some(e.to_string().into());
                     self.frame.warn(format!("style={{{src}}}: {e}"));
@@ -1823,7 +1826,7 @@ impl Ui {
                 let sigs: Box<[Sid]> = expr.names.iter().map(|n| self.signals.intern(n)).collect();
                 let (last, _) = expr.eval(&mut Reader { signals: &self.signals, sigs: &sigs });
                 entry.last = last;
-                entry.binding = self.signals.add_binding(Binding { expr, sigs, target: Target::Watch(id), dirty: false, warned: Cell::new(false), template: false, error: None });
+                entry.binding = self.signals.add_binding(Binding { expr, sigs, target: Target::Watch(id), dirty: false, warned: Cell::new(false), template: false, error: None, style: None });
             }
         }
         if slot == self.signals.watches.len() {

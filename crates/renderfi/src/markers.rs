@@ -15,9 +15,12 @@
 //! first word of the item's first text when the item starts with a text
 //! node, else as a line of its own before the first box (as on the web).
 //!
-//! The markers are kept right after each update in which a list item was
-//! styled or the counters changed: the cost is for the list items only.
-//! Without a list item none of this runs.
+//! The markers are kept right after each update, for the list items that
+//! can have changed only: an item or a marker that was styled, an item
+//! whose counter changed, and every item after a change of the tree's
+//! structure or a new style of a node above an item (`markers_sync`). An
+//! update that styles other nodes (a hover over a button) looks at no
+//! item. Without a list item none of this runs.
 //!
 //! Markers belong to the engine: the app should not move, change or
 //! destroy them.
@@ -32,6 +35,20 @@ pub(crate) struct Markers {
     pub items: FastSet<NodeId>,
     /// `Context::structure_version` when dead items were last dropped.
     structure: u64,
+    /// `Context::structure_version` when every item was last looked at
+    /// (`markers_sync`).
+    synced: u64,
+    /// The nodes above the items. A new style of one of them can change
+    /// what the items inherit (`list-style-type` on a `ul`) or hide them.
+    /// (It may hold nodes that are above no item any more: they only cost
+    /// a look at every item.)
+    above: FastSet<NodeId>,
+    /// Look at every item in the next `markers_sync`: the nodes the last
+    /// updates styled were not kept.
+    all: bool,
+    /// How many items `markers_sync` looked at (for tests: a change that
+    /// is not about a list looks at none).
+    pub(crate) looked: u64,
 }
 
 /// The type of markers.
@@ -77,7 +94,13 @@ impl Ui {
         for n in seen {
             if self.markers.items.insert(n) {
                 self.counters.set_user(n, item, true);
+                self.note_above(n);
             }
+        }
+        // (the styled nodes were not kept in this update: `markers_sync`
+        // cannot know which items changed)
+        if !self.frame.keep_styled {
+            self.markers.all = true;
         }
         // (an item styled again that is no list item now)
         let gone: Vec<NodeId> = self.frame.styled_nodes.iter().copied().filter(|n| self.markers.items.contains(n) && !self.is_list_item(*n)).collect();
@@ -109,16 +132,71 @@ impl Ui {
         self.frame.layout(node).is_some_and(|l| l.style.list_item && l.style.layout.display != rf_layout::Display::None)
     }
 
+    /// The nodes above the item `li` go into `Markers::above`.
+    fn note_above(&mut self, li: NodeId) {
+        let mut at = self.ctx.node(li).and_then(|n| n.parent);
+        while let Some(p) = at {
+            // (the nodes above `p` are in it already)
+            if !self.markers.above.insert(p) {
+                break;
+            }
+            at = self.ctx.node(p).and_then(|n| n.parent);
+        }
+    }
+
     /// After the counters: every list item has the marker it should have.
     /// True when a marker was made, changed, moved or removed (the caller
     /// updates again).
+    ///
+    /// Only the items that can have changed are looked at: an item or a
+    /// marker that was styled, and an item whose counter changed. Every
+    /// item is looked at after a change of the tree's structure, and when
+    /// a node above an item was styled (what the items inherit, or
+    /// whether they show, may be new). A hover over a button looks at
+    /// no item.
     pub(crate) fn markers_sync(&mut self, styled: bool) -> bool {
-        if self.markers.items.is_empty() || !(styled || !self.counters.changed.is_empty()) {
+        if self.markers.items.is_empty() {
             return false;
         }
-        let mut items: Vec<NodeId> = self.markers.items.iter().copied().collect();
+        // (the nodes styled since the markers were last kept: also in an
+        // earlier round of this update)
+        let styled = styled || !self.frame.styled_nodes.is_empty();
+        if !(styled || !self.counters.changed.is_empty()) {
+            return false;
+        }
+        let version = self.ctx.structure_version();
+        let mut all = std::mem::take(&mut self.markers.all) || version != self.markers.synced;
+        let mut items: Vec<NodeId> = Vec::new();
+        if !all {
+            let marker = self.ctx.lookup_atom(MARKER).and_then(|a| self.ctx.registry().find(a));
+            let parent = |n: NodeId| self.ctx.node(n).and_then(|x| x.parent);
+            for &n in self.frame.styled_nodes.iter().chain(&self.counters.changed) {
+                if self.markers.above.contains(&n) {
+                    all = true;
+                    break;
+                }
+                if self.markers.items.contains(&n) {
+                    items.push(n);
+                }
+                // a marker: its item is its parent, or the node above the
+                // text it is the first word of (`::marker` rules are read
+                // from the marker)
+                if marker.is_some() && self.ctx.node(n).map(|x| x.ty) == marker {
+                    items.extend(std::iter::successors(parent(n), |&p| parent(p)).take(2).filter(|p| self.markers.items.contains(p)));
+                }
+            }
+        }
+        if all {
+            items = self.markers.items.iter().copied().collect();
+            self.markers.above.clear();
+            for &li in &items {
+                self.note_above(li);
+            }
+        }
         // (the same order in every run: node ids come out the same)
         items.sort_unstable();
+        items.dedup();
+        self.markers.looked += items.len() as u64;
         let mut changed = false;
         for li in items {
             if self.ctx.node(li).is_none_or(|n| n.parent.is_none()) {
@@ -139,6 +217,9 @@ impl Ui {
             let inside = self.is_text(li) || self.inherited_value(li, atoms::LIST_STYLE_POSITION).is_some_and(|v| self.word(&v).as_deref() == Some("inside"));
             changed |= self.set_list_marker(li, want, inside).unwrap_or(false);
         }
+        // (a marker that was made or moved changed the tree: the next
+        // call looks at every item once more)
+        self.markers.synced = version;
         changed
     }
 

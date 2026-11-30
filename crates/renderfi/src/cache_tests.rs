@@ -54,6 +54,37 @@ fn a_full_text_cache_still_gives_the_same_layouts() {
     }
 }
 
+/// A short label that is first asked for with a width (a label in a
+/// column) and fits: one entry, the same layout as without a width, and
+/// no shaped form kept. A short text that does not fit is wrapped as before.
+#[test]
+fn a_short_text_that_fits_its_width_is_kept_once() {
+    let ui = Ui::new();
+    let set = ui.font_set().expect("default fonts");
+    let fonts = ui.fonts();
+    let style = TextStyle::ROOT;
+    let mut cache = TextCache::default();
+    let wide = cache.plain(fonts, &set, "Row number 12", &style, Some(400.0));
+    assert_eq!(cache.counts().0, 1, "one entry for a label that fits");
+    let free = cache.plain(fonts, &set, "Row number 12", &style, None);
+    assert!(Arc::ptr_eq(&wide, &free), "the layout with a width is the one without");
+    let other = cache.plain(fonts, &set, "Row number 12", &style, Some(300.0));
+    assert!(Arc::ptr_eq(&wide, &other));
+    assert_eq!(cache.counts().0, 1);
+    // it gives what a cache gives that wraps it from its shaped form
+    let mut plain = TextCache::default();
+    let long = "a text of more than sixty four bytes, which keeps its shaped form from the first layout on";
+    plain.plain(fonts, &set, long, &style, Some(400.0));
+    assert_eq!(plain.counts().0, 2, "a long text: its shaped form and its layout");
+    // a short text that does not fit wraps
+    let narrow = cache.plain(fonts, &set, "Row number 12", &style, Some(30.0));
+    assert!(narrow.lines.len() > 1 && narrow.width <= 30.0 + free.width / 2.0, "{} lines, {} wide", narrow.lines.len(), narrow.width);
+    let mut fresh = TextCache::default();
+    fresh.set_budget(0);
+    let again = fresh.plain(fonts, &set, "Row number 12", &style, Some(30.0));
+    assert_eq!(*narrow, *again);
+}
+
 /// The text styles of nodes with these CSS texts (the rare values of a
 /// text style come from the cascade).
 fn text_styles(ui: &mut Ui, css: &[&str]) -> Vec<TextStyle> {

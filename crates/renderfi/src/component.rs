@@ -164,6 +164,8 @@ struct Instance {
     state: Vec<Sid>,
     binds: Vec<Sid>,
     prop_sigs: Vec<(u8, Sid)>,
+    /// The text each bound `style` set last: the next one replaces it.
+    styles: Vec<(NodeId, Box<str>)>,
 }
 
 #[derive(Default)]
@@ -1136,7 +1138,7 @@ impl Ui {
             // (not bound from outside: a signal of its own, so the component works alone)
             binds.push(arg.unwrap_or_else(|| self.signals.intern(&format!("#{:x}.{name}", host.0))));
         }
-        let inst = Instance { def: def.clone(), nodes, values, light, assigned: vec![Vec::new(); def.slots.len()], state, binds, prop_sigs: Vec::new() };
+        let inst = Instance { def: def.clone(), nodes, values, light, assigned: vec![Vec::new(); def.slots.len()], state, binds, prop_sigs: Vec::new(), styles: Vec::new() };
         self.components.instances.insert(host, inst);
         self.distribute(host);
         self.apply_bindings(host, u64::MAX);
@@ -1245,18 +1247,30 @@ impl Ui {
             sets.push((node, b.prop, value));
         }
         for (node, prop, value) in sets {
-            self.set_bound(node, prop, value);
+            self.set_bound(host, node, prop, value);
         }
     }
 
     /// Set a bound property; a value of another kind is tried as text
     /// (an int prop shown in a text).
-    fn set_bound(&mut self, node: NodeId, prop: Atom, value: Value) {
+    fn set_bound(&mut self, host: NodeId, node: NodeId, prop: Atom, value: Value) {
         // `--gap="{gap}px"` and `style="--gap: {gap}px"` in a template
         let name = self.ctx.atom_name(prop).unwrap_or_default();
         if name.starts_with("--") || &*name == "style" {
             let text = value_text(self, &value);
-            let r = if &*name == "style" { self.set_style(node, &text) } else { self.set_css_var(node, &name, Some(&text)) };
+            let r = if &*name == "style" {
+                // (the new text replaces the one set before)
+                let old = self.components.instances.get_mut(&host).and_then(|inst| match inst.styles.iter_mut().find(|(n, _)| *n == node) {
+                    Some((_, t)) => Some(std::mem::replace(t, text.as_str().into())),
+                    None => {
+                        inst.styles.push((node, text.as_str().into()));
+                        None
+                    }
+                });
+                self.replace_bound_style(node, old.as_deref(), &text)
+            } else {
+                self.set_css_var(node, &name, Some(&text))
+            };
             if let Err(e) = r {
                 self.frame.warn(format!("component binding {name}: {e}"));
             }

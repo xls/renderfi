@@ -126,6 +126,8 @@ impl IntoAtom for &String {
 }
 
 pub struct Context {
+    /// A number no other context of this process has (see `Context::uid`).
+    uid: u64,
     owner: ThreadId,
     shared: Arc<Shared>,
     registry: Arc<Registry>,
@@ -174,7 +176,9 @@ impl Context {
     pub fn new() -> Context {
         let mut interner = Interner::with_builtins();
         let registry = Arc::new(Registry::with_builtins(&mut interner));
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
         Context {
+            uid: NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
             owner: std::thread::current().id(),
             shared: Arc::new(Shared {
                 queue: Mutex::new(Vec::new()),
@@ -380,6 +384,13 @@ impl Context {
     /// styles up to date.
     pub fn set_mode(&mut self, mode: rf_util::Mode) {
         self.mode = mode;
+    }
+
+    /// A number no other context of this process has, also not one made
+    /// after this one is gone. With the three versions it is a key for
+    /// what code keeps about the tree between calls.
+    pub fn uid(&self) -> u64 {
+        self.uid
     }
 
     pub fn layout_version(&self) -> u64 {

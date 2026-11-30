@@ -491,6 +491,10 @@ pub struct BuildStats {
     /// Instances that were not made again: they came from parts of the
     /// display list that the frame before had too (see `keep.rs`).
     pub kept_instances: usize,
+    /// Instances copied into the kept pieces in this frame (`keep.rs`): a
+    /// piece that is new, with everything nested in it. A steady frame
+    /// stores none.
+    pub stored_instances: usize,
     pub micros: u128,
 }
 
@@ -731,6 +735,7 @@ impl Builder {
             effect_passes: self.fx.effect_passes,
             effect_texels: self.fx.effect_texels,
             kept_instances: self.keep.kept_instances(),
+            stored_instances: self.keep.stored_instances(),
             micros: t0.elapsed().as_micros(),
         };
         rf_trace::counter!("sprites drawn", self.stats.sprites_drawn);

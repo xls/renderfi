@@ -75,6 +75,52 @@ fn text_finds_the_written_and_the_shown_text() {
     assert_eq!(app.count(&text("sign up free")), 0);
 }
 
+/// Bound text in inline elements reads, whatever holds them: a block, a
+/// span, a flex or grid container, a `<show>`, and a text node inside an
+/// inline element.
+#[test]
+fn bound_text_in_an_inline_element_reads() {
+    let page = r#"<link rel="preset" href="html"><html><body>
+        <div id="a"><i>Accuracy</i><b>{v}</b></div>
+        <div id="b"><b>static</b></div>
+        <p id="c">{v}</p>
+        <div id="d"><b><text>{v}</text></b></div>
+        <div id="e"><span><i>Accuracy</i><b>{v}</b></span></div>
+        <header id="g"><show when={on}><div style="display: grid; grid-template-columns: 1fr 1fr"><span><i>Accuracy</i><b>{v}</b></span><span><i>Calls</i><b>{v}</b></span></div></show></header>
+        <div id="f" style="display: flex"><span><i>Accuracy</i><b>{v}</b></span></div>
+    </body></html>"#;
+    let mut app = TestApp::markup(page, (300.0, 200.0));
+    app.ui.set_data("v", "");
+    app.ui.set_data("on", true);
+    app.frame();
+    app.advance(0.1);
+    // the value comes after the first frame, as an answer of an API does
+    app.ui.set_data("v", "63%");
+    app.frame();
+    // (two inline elements straight in a block are two texts: one space between)
+    let got: Vec<(&str, String)> = ["#a", "#a b", "#b", "#c", "#d", "#d b", "#e", "#f", "#f span", "#g"].into_iter().map(|s| (s, app.text(&css(s)))).collect();
+    let want = [("#a", "Accuracy 63%"), ("#a b", "63%"), ("#b", "static"), ("#c", "63%"), ("#d", "63%"), ("#d b", "63%"), ("#e", "Accuracy63%"), ("#f", "Accuracy63%"), ("#f span", "Accuracy63%"), ("#g", "Accuracy63% Calls63%")];
+    assert_eq!(got, want.map(|(s, t)| (s, t.to_string())));
+}
+
+/// A bound `style` that turns to "" clears the style it set (React sets
+/// the whole style again).
+#[test]
+fn a_style_binding_that_turns_empty_clears_the_style() {
+    let page = r#"<link rel="preset" href="html"><html><body>
+      <div id="a" style={off ? "display: none" : ""}>empty after</div>
+      <div id="b" style={off ? "display: none" : "display: block"}>a value after</div>
+    </body></html>"#;
+    let mut app = TestApp::markup(page, (300.0, 200.0));
+    app.ui.set_data("off", true);
+    app.frame();
+    app.expect(css("#a")).hidden();
+    app.ui.set_data("off", false);
+    app.frame();
+    app.expect(css("#b")).visible();
+    app.expect(css("#a")).visible();
+}
+
 /// An inline element (`b`, `span`, `a`) has the text it holds, also when
 /// its words are pieces of an anonymous text: in a button (a flex row),
 /// alone in a block, among other text, bound to data and with a

@@ -903,3 +903,37 @@ fn bools_and_null_in_text_attributes_style_and_classes() {
     assert_eq!(ui.take_warnings(), Vec::<String>::new());
     assert_eq!(ui.css_var(ui.find("v").unwrap(), "--w"), None);
 }
+
+/// A bound `style` replaces the style it set before, as in React: an empty
+/// text clears it, and a declaration that the new text leaves out goes
+/// (also a shorthand's longhands, a custom property and an `!important`
+/// one). The sheets' values show again.
+#[test]
+fn a_bound_style_replaces_the_one_before() {
+    let mut ui = Ui::with_threads(1);
+    load(
+        &mut ui,
+        r#"<box width="400" style="flex-direction: column">
+          <style>.sheet { height: 20; flex-shrink: 0 }</style>
+          <box id="a" class="sheet" style={off ? "display: none" : ""}/>
+          <box id="b" class="sheet" style={off ? "display: none; padding: 3px; --w: 5px; height: 7 !important" : "display: flex"}/>
+        </box>"#,
+    );
+    ui.set_data("off", true);
+    ui.update(400.0, 300.0);
+    let l = |ui: &Ui, id: &str| ui.layout(ui.find(id).unwrap()).unwrap().clone();
+    assert_eq!(l(&ui, "a").style.layout.display, rf_layout::Display::None);
+    assert_eq!(l(&ui, "b").style.layout.display, rf_layout::Display::None);
+    ui.set_data("off", false);
+    ui.update(400.0, 300.0);
+    assert_ne!(l(&ui, "a").style.layout.display, rf_layout::Display::None, "an empty style clears it");
+    assert_eq!(l(&ui, "a").rect.height, 20.0);
+    let b = l(&ui, "b");
+    assert_eq!((b.style.layout.display, b.rect.height, b.style.layout.padding.left), (rf_layout::Display::Flex, 20.0, rf_layout::Dimension::Px(0.0)), "the declarations left out go");
+    assert_eq!(ui.css_var(ui.find("b").unwrap(), "--w"), None);
+    // and back
+    ui.set_data("off", true);
+    ui.update(400.0, 300.0);
+    assert_eq!(l(&ui, "a").style.layout.display, rf_layout::Display::None);
+    assert_eq!((l(&ui, "b").style.layout.display, ui.css_var(ui.find("b").unwrap(), "--w")), (rf_layout::Display::None, Some("5px")));
+}

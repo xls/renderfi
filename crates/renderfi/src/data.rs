@@ -29,6 +29,27 @@ pub(crate) struct Template {
     pub sandbox: Option<NodeId>,
 }
 
+/// A template keeps a small document of its own when that lets go of this
+/// many nodes of the document it came from, or more.
+const TEMPLATE_SAVES: usize = 256;
+
+impl Template {
+    /// The template of the nodes `children` of `doc`. It lives as long as
+    /// its `<repeat>` or `<show>`, so it does not hold on to a big
+    /// document: it gets a document with only its own nodes
+    /// (`Document::subtrees`). A document with source positions is kept
+    /// whole: the tools show its nodes by their place in it.
+    pub fn new(doc: &Arc<Document>, children: Vec<usize>, sandbox: Option<NodeId>) -> Template {
+        if doc.spans.is_none() && doc.nodes.len() >= TEMPLATE_SAVES {
+            let (small, tops) = doc.subtrees(&children);
+            if small.nodes.len() + TEMPLATE_SAVES <= doc.nodes.len() && small.nodes.len() * 2 <= doc.nodes.len() {
+                return Template { doc: Arc::new(small), children: tops, sandbox };
+            }
+        }
+        Template { doc: doc.clone(), children, sandbox }
+    }
+}
+
 pub(crate) struct Repeat {
     pub node: NodeId,
     pub template: Arc<Template>,
@@ -558,8 +579,20 @@ impl Ui {
             // (rows that leave keep their place among the others)
             let want = self.order_with_leaving(&have, want);
             if have != want {
-                for n in want {
-                    let _ = self.ctx.append_child(r.node, n);
+                // Only the nodes that are not in their place move: a list
+                // set again with one more row at its end (the way a web
+                // app sets its state) puts in that row and touches no
+                // other. A node that moves is styled again with all below
+                // it, so moving every row would style the whole list.
+                // (Children that are no rows and come first, a `::before`
+                // node, stay first.)
+                let rows: HashSet<NodeId> = want.iter().copied().collect();
+                let first = have.iter().take_while(|n| !rows.contains(n)).count();
+                for (i, n) in want.into_iter().enumerate() {
+                    let at = first + i;
+                    if self.ctx.node(r.node).is_some_and(|p| p.children.get(at) != Some(&n)) {
+                        let _ = self.ctx.insert_child(r.node, at, n);
+                    }
                 }
             }
         }
