@@ -124,10 +124,10 @@
 
 /* ---- buttons: soft navy boxes; the default one is a blue-purple gradient -- */
 
-button, dialog-button { height: 28; padding: 0 14; gap: 6; justify-content: center; border-radius: 7; border-width: 1;
+button, dialog-button { height: 28; padding: 0 14; gap: 6; border-radius: 7; border-width: 1;
                         border-color: var(--button-line); background-color: var(--button); color: var(--fg);
                         transition: background-color 120ms ease, border-color 120ms ease, box-shadow 160ms ease }
-dialog-button { min-width: 80; align-items: center }
+dialog-button { min-width: 80; align-items: center; justify-content: center }
 button:hover, dialog-button:hover { background-color: var(--button-hover); border-color: var(--control-line) }
 button:active, dialog-button:active { background-color: var(--button-press) }
 button.primary, dialog-button[default] { border-color: transparent; color: var(--accent-fg);

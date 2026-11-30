@@ -500,13 +500,20 @@ impl Ui {
     }
 
     /// After the options of a `select` were made: the select's value is
-    /// that of its first option with `selected`.
+    /// that of its first option with `selected`; with none (and no `value`
+    /// on the select), that of its first option that is not disabled, as
+    /// on the web.
     fn html_select(&mut self, doc: &Arc<Document>, i: usize, select: NodeId) {
         let attr = |c: usize, name: &str| match &doc.nodes[c].kind {
             NodeKind::Element { tag, attrs } if tag == "option" => attrs.iter().find(|a| a.name == name).map(|a| a.value.clone()),
             _ => None,
         };
-        let Some(c) = doc.nodes[i].children.iter().copied().find(|&c| attr(c, "selected").is_some()) else { return };
+        let is_option = |c: usize| matches!(&doc.nodes[c].kind, NodeKind::Element { tag, .. } if tag == "option");
+        let has_value = matches!(&doc.nodes[i].kind, NodeKind::Element { attrs, .. } if attrs.iter().any(|a| a.name == "value" || a.name == "placeholder"));
+        let kids = &doc.nodes[i].children;
+        let chosen = kids.iter().copied().find(|&c| attr(c, "selected").is_some());
+        let chosen = chosen.or_else(|| kids.iter().copied().find(|&c| !has_value && is_option(c) && attr(c, "disabled").is_none()));
+        let Some(c) = chosen else { return };
         let value = match attr(c, "value") {
             Some(AttrValue::String(v)) => v,
             _ => doc.nodes[c].children.iter().filter_map(|&t| match &doc.nodes[t].kind {

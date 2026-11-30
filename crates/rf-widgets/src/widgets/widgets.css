@@ -527,3 +527,8 @@ tree-row.loading tree-label { color: var(--muted, #9aa0aa) }
 @media (prefers-reduced-motion: reduce) {
   toggle toggle-knob, toggle toggle-track { transition: none }
 }
+
+/* Text fields and selects start their text at the start, as in browsers:
+   they do not take text-align from a centered column. `:where` gives it no
+   weight, so any rule of the app wins. */
+:where(input, textarea, select) { text-align: start }

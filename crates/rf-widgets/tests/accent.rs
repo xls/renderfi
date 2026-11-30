@@ -19,6 +19,7 @@ const PAGE: &str = r#"
     <progress id="progress" value="0.5" style="width: 100"/>
   </box>
   <checkbox id="bare" checked style="appearance: none; width: 30; height: 16; background-color: #00ff00">Bare</checkbox>
+  <select id="menu" value="3" style="appearance: none; width: 120"><option value="3">March</option></select>
 </box>"#;
 
 fn background(t: &Test, node: NodeId) -> u32 {
@@ -86,4 +87,21 @@ fn appearance_none_leaves_the_drawing_to_the_node() {
     t.update();
     assert!(t.ui.layout(plain_box).is_none_or(|l| l.rect.width == 0.0));
     assert!(t.ui.take_warnings().is_empty());
+}
+
+/// As in browsers: `appearance: none` on a select takes away its arrow but
+/// not the chosen option's text (apps draw an arrow of their own).
+#[test]
+fn appearance_none_keeps_the_text_of_a_select() {
+    let mut t = Test::open(PAGE);
+    t.update();
+    let menu = t.by_id("menu");
+    let text = part(&t.ui, menu, 0).unwrap();
+    let arrow = part(&t.ui, menu, 1).unwrap();
+    assert_eq!(t.ui.get(text, "text"), Ok(Value::from("March")));
+    assert!(t.ui.layout(text).is_some_and(|l| l.rect.width > 20.0 && l.rect.height > 5.0), "the text stays");
+    assert!(t.ui.layout(arrow).is_none_or(|l| l.rect.width == 0.0), "the arrow goes");
+    t.ui.set(menu, "appearance", "auto").unwrap();
+    t.update();
+    assert!(t.ui.layout(arrow).is_some_and(|l| l.rect.width > 0.0));
 }
