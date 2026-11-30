@@ -340,10 +340,12 @@ fn layer(sel: &Selector) -> u64 {
 }
 
 impl Index {
-    pub(crate) fn new(sheets: &[&Stylesheet], env: crate::MediaEnv, supports: &dyn Fn(&str, &str) -> bool) -> Index {
+    pub(crate) fn new(sheets: &[&Stylesheet], env: crate::MediaEnv, viewport: (f32, f32), supports: &dyn Fn(&str, &str) -> bool) -> Index {
         let mut ix = Index::default();
+        // (the at-rules of an `@import` whose conditions fail do not count)
+        let holds = |when: Option<&std::sync::Arc<crate::Gate>>| crate::gate_holds(when, &env, viewport, supports);
         // (a later rule for the same name wins)
-        for rule in sheets.iter().flat_map(|s| &s.properties) {
+        for rule in sheets.iter().flat_map(|s| &s.properties).filter(|r| holds(r.when.as_ref())) {
             ix.registered.insert(rule.name.clone(), (rule.inherits, rule.initial.clone()));
             match rule.types.is_universal() {
                 true => ix.typed.remove(&rule.name),
@@ -351,9 +353,9 @@ impl Index {
             };
         }
         // `@custom-media --name` of every sheet, for `@media (--name)` in any of them
-        let custom: FxMap<String, crate::Media> = sheets.iter().flat_map(|s| &s.custom_media).cloned().collect();
+        let custom: FxMap<String, crate::Media> = sheets.iter().flat_map(|s| &s.custom_media).filter(|c| holds(c.when.as_ref())).map(|c| (c.name.clone(), c.media.clone())).collect();
         if sheets.iter().any(|s| !s.counter_styles.is_empty()) {
-            ix.counter_styles = crate::CounterStyles::new(sheets.iter().flat_map(|s| &s.counter_styles));
+            ix.counter_styles = crate::CounterStyles::new(sheets.iter().flat_map(|s| &s.counter_styles).filter(|c| holds(c.when.as_ref())));
         }
         let reads_selector = |text: &str| crate::selector::parse_selector_list(text, crate::Pos::default()).is_ok();
         // (most sheets have no layers: nothing is worked out then)

@@ -50,7 +50,7 @@ struct CssParser<'a> {
     font_faces: Vec<crate::FontFace>,
     position_tries: Vec<crate::PositionTry>,
     counter_styles: Vec<crate::CounterStyle>,
-    custom_media: Vec<(String, crate::Media)>,
+    custom_media: Vec<crate::CustomMedia>,
     c: Cursor<'a>,
     diags: Vec<Diagnostic>,
     keyframes: Vec<crate::Keyframes>,
@@ -590,7 +590,7 @@ impl<'a> CssParser<'a> {
                         _ => crate::media::parse_media_list(query, pos),
                     };
                     match media {
-                        Ok(m) => self.custom_media.push((name.to_string(), m)),
+                        Ok(media) => self.custom_media.push(crate::CustomMedia { name: name.to_string(), media, when: None }),
                         Err(d) => self.error(d.pos, format!("{}; the @custom-media rule was skipped", d.message)),
                     }
                 }
@@ -777,7 +777,7 @@ impl<'a> CssParser<'a> {
         }
         frames.sort_by(|a, b| a.0.total_cmp(&b.0));
         crate::shorthand::expand_keyframes(&mut frames);
-        self.keyframes.push(crate::Keyframes { name: name.to_string(), frames, pos });
+        self.keyframes.push(crate::Keyframes { name: name.to_string(), frames, pos, when: None });
     }
 
     /// Parse declarations until the end of input or until the `}` closing the

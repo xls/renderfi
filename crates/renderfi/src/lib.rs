@@ -276,6 +276,14 @@ pub struct Ui {
     /// A sheet changed after the style index was made: `sync_styles`
     /// makes the index again, once, before the next update styles.
     styles_stale: bool,
+    /// The media lists of `@import`s that gate at-rules (`@keyframes`,
+    /// `@font-face`, ...), with their answers when the index was made, and
+    /// the viewport and settings they were last asked for. A change of an
+    /// answer makes a new index. Empty for most apps: no work then.
+    gates: Vec<(Arc<rf_markup::Gate>, bool)>,
+    gates_seen: Option<((f32, f32), rf_markup::MediaEnv)>,
+    /// The viewport the gates are asked for (the one of this update).
+    gate_viewport: (f32, f32),
     /// The `@font-face` rules of the sheets and their loads (fontface.rs).
     font_faces: fontface::FontFaces,
     style_index: Option<rf_markup::StyleIndex>,
@@ -404,6 +412,9 @@ impl Ui {
             sheets: Vec::new(),
             sheet_files: Vec::new(),
             styles_stale: false,
+            gates: Vec::new(),
+            gates_seen: None,
+            gate_viewport: (0.0, 0.0),
             font_faces: Default::default(),
             style_index: None,
             window_material: rf_util::Material::None,
@@ -974,8 +985,25 @@ impl Ui {
     /// keyframes and the `@font-face` loads are the ones of the sheets
     /// before the change.
     pub(crate) fn sync_styles(&mut self) {
+        if !self.gates.is_empty() {
+            self.sync_gates();
+        }
         if self.styles_stale {
             self.index_styles();
+        }
+    }
+
+    /// Ask the media lists of the `@import`s that gate at-rules again when
+    /// the viewport or a setting changed: a new answer needs a new index.
+    fn sync_gates(&mut self) {
+        let key = (self.gate_viewport, self.media_env());
+        if self.gates_seen == Some(key) {
+            return;
+        }
+        self.gates_seen = Some(key);
+        let changed = self.gates.iter().any(|(g, was)| g.media.as_ref().is_some_and(|m| m.matches_env(&key.1, key.0)) != *was);
+        if changed {
+            self.rebuild_style_index();
         }
     }
 
@@ -1118,12 +1146,6 @@ impl Ui {
         // (keyframes of sandboxed documents first: a name the app uses stays the app's)
         let is_doc = |s: &&&rf_markup::Stylesheet| s.scope >= sandbox::DOC_SCOPE_BASE;
         let by_trust = sheets.iter().filter(is_doc).chain(sheets.iter().filter(|s| !is_doc(s)));
-        self.keyframes = by_trust.clone().flat_map(|s| s.keyframes.iter()).map(|k| (k.name.clone(), k.clone())).collect();
-        self.position_tries = by_trust.flat_map(|s| s.position_tries.iter()).map(|t| (t.name.clone(), Arc::new(t.clone()))).collect();
-        self.registered = frame::Registered::new(&sheets.iter().flat_map(|s| &s.properties).collect::<Vec<_>>());
-        if sheets.iter().any(|s| !s.font_faces.is_empty()) {
-            self.load_font_faces(&sheets);
-        }
         // properties the selectors read: a change of one restyles the subtree
         // (also the ones inside :not(), :is(), :has() ...)
         let mut props: Vec<Atom> = Vec::new();
@@ -1160,12 +1182,29 @@ impl Ui {
                     && any
                     && all)
         };
+        // the at-rules of an `@import` whose conditions fail do not count
+        let (env, viewport) = (self.media_env(), self.gate_viewport);
+        let holds = |when: Option<&Arc<rf_markup::Gate>>| rf_markup::gate_holds(when, &env, viewport, &supports);
+        self.keyframes = by_trust.clone().flat_map(|s| s.keyframes.iter()).filter(|k| holds(k.when.as_ref())).map(|k| (k.name.clone(), k.clone())).collect();
+        self.position_tries = by_trust.flat_map(|s| s.position_tries.iter()).filter(|t| holds(t.when.as_ref())).map(|t| (t.name.clone(), Arc::new(t.clone()))).collect();
+        self.registered = frame::Registered::new(&sheets.iter().flat_map(|s| &s.properties).filter(|p| holds(p.when.as_ref())).collect::<Vec<_>>());
+        let faces = sheets.iter().any(|s| !s.font_faces.is_empty());
+        let held: Vec<Vec<bool>> = if faces { sheets.iter().map(|s| s.font_faces.iter().map(|f| holds(f.when.as_ref())).collect()).collect() } else { Vec::new() };
+        self.gates.clear();
+        for g in sheets.iter().flat_map(|s| s.media_gates()) {
+            if !self.gates.iter().any(|(o, _)| Arc::ptr_eq(o, g)) {
+                self.gates.push((g.clone(), g.media.as_ref().is_some_and(|m| m.matches_env(&env, viewport))));
+            }
+        }
+        self.gates_seen = Some((viewport, env));
         self.style_index = (!sheets.is_empty()).then(|| {
-            let env = self.media_env();
-            let mut index = rf_markup::StyleIndex::with_supports_of(&sheets, env, &supports);
+            let mut index = rf_markup::StyleIndex::with_supports_of(&sheets, env, viewport, &supports);
             index.check_values(custom::fits);
             index
         });
+        if faces {
+            self.load_font_faces(&sheets, &held);
+        }
         // (what the frame kept by rule number is for the old index)
         self.frame.new_style_index();
         // (a new sheet may be the first that uses :focus-within)
@@ -1378,6 +1417,7 @@ impl Ui {
         if self.has_hooks() {
             self.hook_before_update(); // data that arrived since the last frame (a terminal's output)
         }
+        self.gate_viewport = (width, height);
         self.sync_styles(); // the style index, when a sheet changed
         rf_trace::zone!(apply = "ui.apply");
         {

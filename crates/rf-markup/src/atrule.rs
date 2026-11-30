@@ -42,7 +42,7 @@ pub(crate) fn position_try(prelude: &str, decls: Vec<Declaration>, pos: Pos, war
             }
         }
     }
-    Ok(crate::PositionTry { name: prelude.to_string(), declarations: out, pos })
+    Ok(crate::PositionTry { name: prelude.to_string(), declarations: out, pos, when: None })
 }
 
 /// The byte offset of the `)` that closes the `(` at `open`.
@@ -269,7 +269,7 @@ pub(crate) fn property_rule(name: &str, decls: &[Declaration], pos: Pos, check: 
         }
         _ => {}
     }
-    Ok(PropertyRule { name: name.to_string(), syntax, types, inherits, initial, pos })
+    Ok(PropertyRule { name: name.to_string(), syntax, types, inherits, initial, pos, when: None })
 }
 
 /// The descriptors of an `@font-face` block. Problems that do not stop the

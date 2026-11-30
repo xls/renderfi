@@ -36,14 +36,16 @@ fn same(a: &FontFace, b: &FontFace) -> bool {
 }
 
 impl Ui {
-    /// Start loading the `@font-face` rules of `sheets` that are new.
-    pub(crate) fn load_font_faces(&mut self, sheets: &[&rf_markup::Stylesheet]) {
-        for sheet in sheets {
+    /// Start loading the `@font-face` rules of `sheets` that are new and
+    /// whose `@import` conditions hold (`held`, per sheet and rule). A
+    /// face that is loaded stays, also when its conditions stop to hold.
+    pub(crate) fn load_font_faces(&mut self, sheets: &[&rf_markup::Stylesheet], held: &[Vec<bool>]) {
+        for (sheet, held) in sheets.iter().zip(held) {
             // a sandboxed document does not add fonts to the app
             if sheet.scope >= crate::sandbox::DOC_SCOPE_BASE {
                 continue;
             }
-            for face in &sheet.font_faces {
+            for (face, _) in sheet.font_faces.iter().zip(held).filter(|(_, h)| **h) {
                 if self.font_faces.loads.iter().any(|l| same(&l.face, face)) {
                     continue;
                 }
