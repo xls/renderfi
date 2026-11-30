@@ -60,7 +60,7 @@ pub fn width_percent(class: u8) -> f32 {
 }
 pub use hint::{Fit, Zone, Zones};
 pub use math::{Math, MathConstant, MathCorner, MathPart};
-pub use provider::TextProvider;
+pub use provider::{ClusterStyle, GlyphPixels, TextProvider};
 pub use var::Axis;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Default)]
@@ -103,8 +103,10 @@ impl FontId {
     }
     #[inline]
     pub fn is_color(self) -> bool {
-        // (without colour glyphs no id is a colour one: the code that draws them is left out)
-        cfg!(feature = "color-emoji") && self.0 & Self::COLOR != 0
+        // (without colour glyphs no id is a colour one: the code that draws
+        // them is left out; the web build always has it, for the glyphs the
+        // browser draws: `FontCollection::set_cluster_fallback`)
+        cfg!(any(feature = "color-emoji", target_arch = "wasm32")) && self.0 & Self::COLOR != 0
     }
     /// Drawn heavier than the face is ([`FontId::synth_weight`] above 0).
     #[inline]

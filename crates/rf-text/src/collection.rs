@@ -98,6 +98,8 @@ pub struct FontCollection {
     system: Option<Arc<System>>,
     /// Answers of `styled` and `family` so far.
     memo: Arc<RwLock<Memo>>,
+    /// The face of [`FontCollection::set_cluster_fallback`].
+    pub(crate) cluster_fallback: Option<FontId>,
 }
 
 /// (base font or family key, bold, italic) -> the font to use.
