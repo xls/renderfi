@@ -209,3 +209,110 @@ fn a_long_repeat_is_walked_once() {
     assert!(large < small * 12, "8 times the rows walk about 8 times the children: {small} for 100 rows, {large} for 800");
     assert!(large < 800 * 40, "a few walks per row at most: {large} children walked for 800 rows");
 }
+
+/// The styles of all nodes in tree order, with the texts.
+fn all_styles(ui: &Ui) -> Vec<(String, rf_core::style::ComputedStyle)> {
+    let mut out = Vec::new();
+    let mut todo = vec![ui.context().root().unwrap()];
+    while let Some(n) = todo.pop() {
+        let node = ui.context().node(n).unwrap();
+        let text = node.get_set(rf_core::atoms::TEXT).and_then(Value::as_str).unwrap_or("").to_string();
+        if let Some(l) = ui.layout(n) {
+            out.push((text, (*l.style).clone()));
+        }
+        todo.extend(node.children.iter().rev());
+    }
+    out
+}
+
+/// A row that comes at the end of a repeat styles the new row and the row
+/// before it (`:last-child`), not the list: the rules that count from the
+/// start (`:nth-of-type()`, `~`) see the rows before it as before. Rows
+/// that come first, or go, give the styles of a UI made new.
+#[test]
+fn a_row_at_the_end_of_a_repeat_styles_no_other_row() {
+    let n = 60;
+    let mut ui = build(true, n);
+    let more = |ui: &mut Ui, rows: Vec<Row>| {
+        ui.set_list("rows", rows);
+        ui.update(400.0, 300.0).styled
+    };
+    // at the end
+    let styled = more(&mut ui, rows(n + 1));
+    assert!(styled <= 12, "one new row: {styled} nodes styled");
+    assert_eq!(all_styles(&ui), all_styles(&build(true, n + 1)));
+    let styled = more(&mut ui, rows(n + 3));
+    assert!(styled <= 20, "two new rows: {styled} nodes styled");
+    assert_eq!(all_styles(&ui), all_styles(&build(true, n + 3)));
+    // the last rows go
+    more(&mut ui, rows(n));
+    assert_eq!(all_styles(&ui), all_styles(&build(true, n)));
+    // a new first row, and one in the middle
+    let named = |keys: &[usize]| keys.iter().map(|i| Row::new(i.to_string()).with("name", format!("r{i}"))).collect::<Vec<Row>>();
+    let mut keys: Vec<usize> = (0..n).collect();
+    keys.insert(0, 1000);
+    more(&mut ui, named(&keys));
+    let fresh = |keys: &[usize]| {
+        let mut ui = build(true, 0);
+        ui.set_list("rows", named(keys));
+        ui.update(400.0, 300.0);
+        ui
+    };
+    assert_eq!(all_styles(&ui), all_styles(&fresh(&keys)), "a new first row");
+    keys.insert(30, 1001);
+    more(&mut ui, named(&keys));
+    assert_eq!(all_styles(&ui), all_styles(&fresh(&keys)), "a new row in the middle");
+    keys.remove(10);
+    more(&mut ui, named(&keys));
+    assert_eq!(all_styles(&ui), all_styles(&fresh(&keys)), "a row went");
+}
+
+/// The same for a plain list: `.z:nth-child(even)` in the sheets. A new
+/// child at the end styles no other child, a child of another kind
+/// (`.other`) is never styled for it, and a rule that counts from the end
+/// (`:nth-last-child()`) styles the children before the change too.
+#[test]
+fn nth_child_rules_follow_the_change_of_a_child_list() {
+    let css = |extra: &str| format!(".z {{ height: 4 }} .z:nth-child(even) {{ background-color: #ff0000 }} .other {{ height: 2 }} .z:first-of-type {{ border-width: 1 }} {extra}");
+    let make = |extra: &str, kinds: &[&str]| {
+        let mut ui = Ui::with_threads(1);
+        ui.set_stylesheet("t", &css(extra)).unwrap();
+        let root = ui.add(None, "box", "flex-direction: column").unwrap();
+        ui.set_root(root).unwrap();
+        for k in kinds {
+            ui.add(Some(root), "box", &format!("class: {k}")).unwrap();
+        }
+        ui.update(400.0, 300.0);
+        (ui, root)
+    };
+    for extra in ["", ".z:nth-last-child(3) { opacity: 0.5 }", ".z:last-of-type { opacity: 0.4 }", ".z:nth-child(3n) > .in { opacity: 0.3 }"] {
+        let mut kinds: Vec<&str> = (0..40).map(|i| if i % 5 == 4 { "other" } else { "z" }).collect();
+        let (mut ui, root) = make(extra, &kinds);
+        let from_end = extra.contains("last");
+        // a child at the end
+        ui.add(Some(root), "box", "class: z").unwrap();
+        kinds.push("z");
+        let styled = ui.update(400.0, 300.0).styled;
+        assert_eq!(all_styles(&ui), all_styles(&make(extra, &kinds).0), "{extra}: a child at the end");
+        if !from_end {
+            assert!(styled <= 3, "{extra}: a child at the end styled {styled} nodes");
+        }
+        // a child at the start: the `.z` children after it, not the `.other` ones
+        let first = ui.add(None, "box", "class: z").unwrap();
+        ui.insert_child(root, 0, first).unwrap();
+        kinds.insert(0, "z");
+        let styled = ui.update(400.0, 300.0).styled;
+        assert_eq!(all_styles(&ui), all_styles(&make(extra, &kinds).0), "{extra}: a child at the start");
+        let others = kinds.iter().filter(|k| **k == "other").count();
+        assert!(styled <= kinds.len() - others + 2, "{extra}: a child at the start styled {styled} nodes of {}", kinds.len());
+        // a child in the middle goes
+        let gone = ui.context().node(root).unwrap().children[20];
+        ui.destroy(gone).unwrap();
+        kinds.remove(20);
+        let styled = ui.update(400.0, 300.0).styled;
+        assert_eq!(all_styles(&ui), all_styles(&make(extra, &kinds).0), "{extra}: a child went");
+        if !from_end {
+            assert!(styled <= kinds.len() - 20 + 2, "{extra}: a child in the middle went: {styled} nodes styled");
+        }
+    }
+}

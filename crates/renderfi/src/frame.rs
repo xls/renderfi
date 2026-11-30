@@ -5304,9 +5304,35 @@ impl FrameState {
                 {
                     let mut inv = Invalidation::default();
                     index.invalidation(el(p), Change::Children, &mut inv);
-                    // (only when a rule reads the children: nearly never)
+                    // (only when a rule reads the children)
                     if inv != Invalidation::default() {
-                        for c in el(p).seen_children(p).unwrap_or_default() {
+                        let seen = el(p).seen_children(p).unwrap_or_default();
+                        // Rows that came and none that went: the rules
+                        // that count from the start (`:nth-child()`, `+`,
+                        // `~`) see the children before the first new one
+                        // as before. A row added at the end of a long
+                        // list styles the row before it at most
+                        // (`:last-child`), not the list.
+                        let came_only = ctx.tree().removed_children().is_some_and(|list| !list.iter().any(|r| r.parent == id));
+                        // (a child that came under `id`: itself, or in a
+                        // new anonymous text of the HTML preset)
+                        let came = |c: NodeId| {
+                            let (mut new, mut at) = (false, Some(c));
+                            while let Some(n) = at.filter(|&x| x != id && x != p).and_then(|x| ctx.node(x)) {
+                                new |= n.dirty & SELECTORS != 0;
+                                at = n.parent;
+                            }
+                            new && at == Some(id)
+                        };
+                        let first_new = seen.iter().position(|&c| came(c));
+                        let from = match first_new {
+                            Some(i) if came_only && !inv.nth_from_end => i,
+                            _ => 0,
+                        };
+                        if from > 0 && inv.last_child.is_some() {
+                            *pass.marks.entry(seen[from - 1]).or_insert(0) |= MATCH_ALL;
+                        }
+                        for &c in &seen[from..] {
                             *pass.marks.entry(c).or_insert(0) |= MATCH_ALL;
                         }
                         self.mark_invalidation(ctx, index, &env, &mut pass.marks, p, &inv);
@@ -5426,16 +5452,13 @@ impl FrameState {
         if let Some(n) = ctx.node(node) {
             // a child list change: the children whose being first or last
             // differs from when they were styled, or all of them
-            if let Some(subtrees) = inv.all_children {
-                n.children.iter().for_each(|&c| mark(c, subtree_bits(subtrees)));
-            }
-            // `+` and `~`: the children after the ones that came or went
-            if let Some(t) = &inv.later_children {
-                use rf_core::tree::dirty::SELECTORS;
+            use rf_core::tree::dirty::SELECTORS;
+            let is_new = |c: NodeId| ctx.node(c).is_some_and(|c| c.dirty & SELECTORS != 0);
+            // the first place that changed, how many changes, and whether
+            // the last one was a child that came
+            let changed_at = || {
                 // (`::before` and `::after` nodes are nobody's siblings)
                 let counted = |ty: TypeId| self.generated == 0 || ty.0.wrapping_sub(self.generated) >= 2;
-                let is_new = |c: NodeId| ctx.node(c).is_some_and(|c| c.dirty & SELECTORS != 0);
-                // the first place that changed, and how many changes
                 let (mut start, mut changes, mut added) = (usize::MAX, 0usize, false);
                 for (i, &c) in n.children.iter().enumerate() {
                     if ctx.node(c).is_some_and(|c| c.dirty & SELECTORS != 0 && counted(c.ty)) {
@@ -5450,6 +5473,26 @@ impl FrameState {
                         }
                     }
                 }
+                (start, changes, added)
+            };
+            // `:nth-child()` and the `-of-type` forms: the children such a
+            // rule can match. A rule that counts from the start gives the
+            // children before the first change the numbers they had: a row
+            // added at the end of a long list styles no other row.
+            if let Some(subtrees) = inv.all_children {
+                let from = match changed_at() {
+                    (start, changes, _) if changes > 0 && !inv.nth_from_end => start,
+                    _ => 0,
+                };
+                for &c in n.children.iter().skip(from) {
+                    if inv.nth_children.as_ref().is_none_or(|t| t.matches(el(c))) {
+                        mark(c, subtree_bits(subtrees));
+                    }
+                }
+            }
+            // `+` and `~`: the children after the ones that came or went
+            if let Some(t) = &inv.later_children {
+                let (start, changes, added) = changed_at();
                 if changes > 0 {
                     // one change: the next ones only, as far as `+` reaches
                     let (from, count) = match changes {
