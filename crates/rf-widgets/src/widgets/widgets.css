@@ -24,11 +24,6 @@ menu-item > svg, crumb > svg { width: var(--icon-size, 1em); height: var(--icon-
 toolbar > button, tree-row { --icon-size: 16 }
 toast { --icon-size: 18 }
 
-/* Text fields and selects start their text at the start, as in browsers:
-   they do not take text-align from a centered column. `:where` gives it no
-   weight, so any rule of the app wins. */
-:where(input, textarea, select) { text-align: start }
-
 /* select */
 select { height: 22; padding: 0 4 0 8; gap: 4; border-radius: 4; border-width: 1; border-color: var(--line, #3a3d44);
          background-color: var(--button, #383b42) }
@@ -532,3 +527,8 @@ tree-row.loading tree-label { color: var(--muted, #9aa0aa) }
 @media (prefers-reduced-motion: reduce) {
   toggle toggle-knob, toggle toggle-track { transition: none }
 }
+
+/* Text fields and selects start their text at the start, as in browsers:
+   they do not take text-align from a centered column. `:where` gives it no
+   weight, so any rule of the app wins. */
+:where(input, textarea, select) { text-align: start }
