@@ -83,3 +83,71 @@ fn a_block_button_updates_like_a_full_build() {
     ];
     steps_like_full_builds(AD, 412.0, 900.0, &steps);
 }
+
+/// The paper of an episode card that has not aired: a flex column whose
+/// foot has `margin-top: auto`, then a line of players that holds only
+/// a no-break space (`&nbsp;`, to keep its height). (A line height of
+/// 14 px stands for the height of a line of Chromium's font.)
+const PAPER: &str = r#"<link rel="preset" href="html"><body style="margin: 0; font: 14px sans-serif">
+  <style>
+    .epc-paper { display: flex; flex-direction: column; gap: 8px; box-sizing: border-box; width: 230px; height: 192.67px; padding: 12px 12px 8px; overflow: hidden }
+    .epc-when, .epc-players { font-size: 12px; font-weight: 700; white-space: nowrap; line-height: 14px }
+    .epc-when { display: flex; justify-content: space-between; gap: 8px; flex-wrap: wrap; row-gap: 4px }
+    .epc-when > span:first-child { min-width: 0; white-space: normal }
+    .epc-when > span:last-child { flex: 0 0 auto; margin-left: auto }
+    .epc-clock { display: inline-flex; align-items: center; gap: 2px }
+    .icon { width: 14px; height: 14px; display: block }
+    .epc-foot { display: flex; align-items: center; margin-top: auto }
+    .epc-act { flex: 1 1 0%; height: 44px }
+    .epc-players { text-align: center }
+  </style>
+  <span id="paper" class="epc-paper"><span id="title">Episode 23</span><span id="when" class="epc-when"><span id="day">Tomorrow 3:42AM</span><span id="left"><span id="clock" class="epc-clock"><span id="icon" class="icon"></span>1d</span></span></span><span id="foot" class="epc-foot"><span class="epc-act">Coming soon</span></span><span id="players" class="epc-players" aria-hidden="true">&nbsp;</span></span>
+</body>"#;
+
+/// A span that holds only a no-break space is not white space: it is a
+/// line of its own (CSS collapses spaces, tabs and line breaks only). It
+/// was left out, and the foot above it went down by its height and the
+/// gap. Chromium: the players 206 x 14 at the bottom (12, 170.67 in the
+/// paper), the foot 44 high above it, a gap of 8 between.
+#[test]
+fn a_span_with_a_no_break_space_is_not_blank() {
+    let ui = load(PAPER, 412.0, 900.0);
+    let (paper, foot, players) = (rect(&ui, "paper"), rect(&ui, "foot"), rect(&ui, "players"));
+    assert_eq!((players.0 - paper.0, players.2, players.3), (12.0, 206.0, 14.0), "{players:?}");
+    assert!((players.1 - paper.1 - 170.67).abs() < 0.01, "{players:?}");
+    assert!((foot.1 + foot.3 + 8.0 - players.1).abs() < 0.01, "{foot:?} {players:?}");
+}
+
+/// The time left of the card: an inline-flex span with an icon before
+/// its words. Its baseline is the one of its first item, the icon, which
+/// has none: its bottom edge sits on the line's baseline, so the line is
+/// higher than a line of words by the part of the font below the
+/// baseline. Chromium: the row 17 high (a line of words is 14), the clock
+/// 14 high at its top.
+#[test]
+fn an_inline_flex_span_with_an_icon_first_sits_on_its_bottom() {
+    let ui = load(PAPER, 412.0, 900.0);
+    let (when, left, clock, day) = (rect(&ui, "when"), rect(&ui, "left"), rect(&ui, "clock"), rect(&ui, "day"));
+    let line = rect(&ui, "players").3;
+    assert_eq!(clock.3, 14.0, "{clock:?}");
+    assert_eq!(clock.1, when.1, "at the top: {clock:?} {when:?}");
+    assert!(left.3 > line + 2.0 && left.3 < line + 5.0, "the bottom of the icon on the baseline: {left:?}");
+    assert_eq!(when.3, left.3, "{when:?}");
+    assert_eq!(day.3, left.3, "stretched: {day:?}");
+}
+
+/// The players become a space, words, a no-break space again; the icon
+/// goes and comes: an update equals a full build.
+#[test]
+fn the_paper_updates_like_a_full_build() {
+    let steps: Vec<Step> = vec![
+        Box::new(|ui| ui.set(ui.find("players").unwrap(), "text", " ").unwrap()),
+        Box::new(|ui| ui.set(ui.find("players").unwrap(), "text", "12.8K players").unwrap()),
+        Box::new(|ui| ui.set(ui.find("players").unwrap(), "text", "\u{a0}").unwrap()),
+        Box::new(|ui| ui.set_style(ui.find("icon").unwrap(), "display: none").unwrap()),
+        Box::new(|ui| ui.set_style(ui.find("icon").unwrap(), "height: 20px").unwrap()),
+        Box::new(|ui| ui.set_style(ui.find("clock").unwrap(), "display: inline").unwrap()),
+        Box::new(|ui| ui.set_style(ui.find("clock").unwrap(), "").unwrap()),
+    ];
+    steps_like_full_builds(PAPER, 412.0, 900.0, &steps);
+}

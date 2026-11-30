@@ -3119,7 +3119,7 @@ fn add_pieces<'a>(
             let (last, node) = out.list.last().map_or((style, c), |p| (p.style, p.node));
             out.brk.get_or_insert((last, node));
             line_break(out, at);
-        } else if !text.trim().is_empty() || edges[0] > 0.0 {
+        } else if !text.trim_ascii().is_empty() || edges[0] > 0.0 {
             line_break(out, at);
         }
         let begin = *at;
@@ -3206,7 +3206,7 @@ fn item_gaps(out: &mut Pieces, gap: f32) {
     let mut gaps = out.gaps.iter();
     let mut all: Vec<(usize, NodeId, f32)> = out.inlines.iter().map(|&(at, c)| (at, c, if c == NodeId::NULL { gaps.next().copied().unwrap_or(0.0) } else { 0.0 })).collect();
     all.sort_by_key(|e| e.0);
-    let words = |a: usize, b: usize| text.get(a.min(b)..b).is_some_and(|t| !t.trim().is_empty());
+    let words = |a: usize, b: usize| text.get(a.min(b)..b).is_some_and(|t| !t.trim_ascii().is_empty());
     let mut with = Vec::with_capacity(all.len() * 2);
     let (mut cursor, mut item) = (0, false);
     for e in all {
@@ -4486,6 +4486,10 @@ impl<'a> Adapter<'a> {
         }
         if text_leaf(self.ctx, node, self.types, self.styles) {
             let (top, text) = self.final_text(node)?;
+            // (an empty text has no line: CSS gives it no baseline)
+            if text.text_len == 0 && text.inlines.is_empty() {
+                return None;
+            }
             let line = if last { text.lines.last() } else { text.lines.first() };
             return Some(top + line?.baseline);
         }
@@ -4505,6 +4509,21 @@ impl<'a> Adapter<'a> {
             Some(self.rect(c)?.y + b)
         };
         let kids = &self.ctx.node(node)?.children;
+        // CSS: a flex or grid container set by the page has the baseline of
+        // its first item (of an item aligned to the baseline, if one is),
+        // and an item without a baseline has one at its bottom edge (an
+        // icon before the words of an inline-flex span: the span's bottom
+        // sits on the line's baseline)
+        let cs = self.computed(node)?;
+        if cs.items && matches!(s.display, L::Display::Flex | L::Display::Grid) {
+            let item = |c: &&NodeId| self.computed(**c).is_some_and(|c| c.layout.display != L::Display::None && !c.layout.position.out_of_flow());
+            let on_baseline = |c: &&NodeId| item(c) && self.computed(**c).is_some_and(|c| c.layout.align_self == L::AlignSelf::Baseline || (c.layout.align_self == L::AlignSelf::Auto && s.align_items == L::AlignItems::Baseline));
+            let first = if last { kids.iter().rev().find(on_baseline).or_else(|| kids.iter().rev().find(item)) } else { kids.iter().find(on_baseline).or_else(|| kids.iter().find(item)) };
+            if let Some(&c) = first {
+                let r = self.rect(c)?;
+                return Some(r.y + self.baseline_of(c, last).unwrap_or(r.height));
+            }
+        }
         if last { kids.iter().rev().find_map(at) } else { kids.iter().find_map(at) }
     }
 }
@@ -7639,7 +7658,7 @@ impl FrameState {
             return self.anonymous_without_box(ctx, types, id).then_some(L::Display::Contents);
         }
         if is(types.span) && n.children.is_empty() && !atomic(cs) && !in_text_above(ctx, id, types, &self.layouts) && n.get_set(atoms::TEXT_KEY).is_none() {
-            let blank = n.get_set(atoms::TEXT).and_then(Value::as_str).is_some_and(|t| !t.is_empty() && t.trim().is_empty());
+            let blank = n.get_set(atoms::TEXT).and_then(Value::as_str).is_some_and(|t| !t.is_empty() && t.trim_ascii().is_empty());
             return blank.then_some(L::Display::None);
         }
         None
@@ -7675,7 +7694,7 @@ impl FrameState {
                 boxes = true;
                 continue;
             }
-            let blank = ctx.node(c).is_some_and(|k| k.children.is_empty() && k.get_set(atoms::TEXT_KEY).is_none() && k.get_set(atoms::TEXT).and_then(Value::as_str).is_some_and(|t| !t.is_empty() && t.trim().is_empty()));
+            let blank = ctx.node(c).is_some_and(|k| k.children.is_empty() && k.get_set(atoms::TEXT_KEY).is_none() && k.get_set(atoms::TEXT).and_then(Value::as_str).is_some_and(|t| !t.is_empty() && t.trim_ascii().is_empty()));
             if !blank {
                 return false;
             }

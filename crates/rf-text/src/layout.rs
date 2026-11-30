@@ -1574,13 +1574,20 @@ impl LineBox {
         }
     }
 
-    /// Make room for an inline box.
-    fn inline(&mut self, b: &InlineBox) {
+    /// Make room for an inline box `b` (item `it`). A box on the baseline
+    /// brings the height of the text it stands in with it, as CSS's strut
+    /// does: a line with only such a box is as high as a line of text at
+    /// least, and the part of the font below the baseline stays under the
+    /// box (an icon alone in a line).
+    fn inline(&mut self, ctx: &Ctx, it: &Item, b: &InlineBox) {
         let h = b.height.max(0.0);
         match b.align {
             InlineAlign::Baseline(up) => {
                 self.max_top = self.max_top.max(up);
                 self.max_bottom = self.max_bottom.max(h - up);
+                if (it.style as usize) < ctx.spans.len() {
+                    self.text(ctx, it, ctx.style(it.style));
+                }
             }
             InlineAlign::Top => self.top_h = self.top_h.max(h),
             InlineAlign::Bottom => self.bottom_h = self.bottom_h.max(h),
@@ -1679,7 +1686,7 @@ fn emit_line(ctx: &Ctx, items: &[Item], ls: usize, le: usize, pe: usize, out: &m
             out.inlines.push(InlinePos { x, y: 0.0, line: out.lines.len() });
             x += it.advance;
             width = x;
-            lb.inline(b);
+            lb.inline(ctx, it, b);
             continue;
         }
         let st = ctx.style(it.style);
@@ -2060,7 +2067,7 @@ fn emit_visual(ctx: &Ctx, items: &[Item], ls: usize, le: usize, pe: usize, out: 
             if it.flags & F_INLINE != 0 {
                 let bi = lb.inline_start + items[ls..ls + j].iter().filter(|it| it.flags & F_INLINE != 0).count();
                 out.inlines[bi].x = x;
-                lb.inline(&ctx.inlines[bi]);
+                lb.inline(ctx, it, &ctx.inlines[bi]);
             } else {
                 let st = ctx.style(it.style);
                 let mut g = glyph_of(ctx, it, st, x);

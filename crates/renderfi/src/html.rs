@@ -374,7 +374,7 @@ impl Ui {
             NodeKind::Text(_) => true,
             NodeKind::Element { tag, .. } => ui.type_of(tag).is_some_and(|t| ui.is_span_type(t) || (!flex && ui.html.as_ref().is_some_and(|h| h.inline.contains(&t)))),
         };
-        let blank = |c: usize| matches!(&doc.nodes[c].kind, NodeKind::Text(t) if t.trim().is_empty());
+        let blank = |c: usize| matches!(&doc.nodes[c].kind, NodeKind::Text(t) if t.trim_ascii().is_empty());
         let mut k = 0;
         while k < kids.len() {
             if !inline(self, kids[k]) {
@@ -436,8 +436,8 @@ impl Ui {
             let mut pieces = Vec::new();
             match &doc.nodes[c].kind {
                 NodeKind::Text(t) => {
-                    let t = if n == 0 { t.trim_start() } else { t };
-                    let t = if n == last { t.trim_end() } else { t };
+                    let t = if n == 0 { t.trim_ascii_start() } else { t };
+                    let t = if n == last { t.trim_ascii_end() } else { t };
                     let piece = self.ctx.intern(ANONYMOUS_SPAN);
                     pieces.extend(self.html_text(piece, t, doc, c, errors, created));
                 }
@@ -617,7 +617,7 @@ impl Ui {
 /// Is there text that shows (not only spaces) in markup node `i`?
 fn has_words(doc: &Document, i: usize) -> bool {
     match &doc.nodes[i].kind {
-        NodeKind::Text(t) => !t.trim().is_empty(),
+        NodeKind::Text(t) => !t.trim_ascii().is_empty(),
         NodeKind::Element { .. } => doc.nodes[i].children.iter().any(|&c| has_words(doc, c)),
     }
 }
