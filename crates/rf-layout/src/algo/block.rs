@@ -143,15 +143,20 @@ impl<'t, T: LayoutTree> Ctx<'t, T> {
     /// margins, the width, and the extra space left and right of the
     /// margin box (auto margins, or the side the direction leaves free).
     pub(super) fn block_slot(&mut self, c: T::NodeId, cs: &Style, cb: Size<Option<f32>>, rtl: bool) -> (Margins, f32, f32, f32) {
-        let m = margins(cs, cb.width);
+        let mut m = margins(cs, cb.width);
+        if cs.inline_level {
+            // (in a line: auto margins are 0)
+            m.auto = Edges::all(false);
+        }
         let pb = box_edges(cs, cb.width).pb;
         let limits = self.content_limits(c, cs, NONE, cb, cb.width.map_or(MaxContent, Definite), 0);
         let s = node_sizes(cs, NONE, cb, pb, 0, limits.as_ref());
         let room = cb.width.unwrap_or(0.0) - m.v.left - m.v.right;
         let w = match s.size.width {
             Some(w) => w,
-            // a width taken from the content
-            None if cs.size.width.is_intrinsic() => {
+            // a width taken from the content (an inline-level box with
+            // an auto width: fit-content)
+            None if cs.size.width.is_intrinsic() || cs.inline_level => {
                 let avail = Size { width: Definite(room.max(0.0)), height: MaxContent };
                 self.compute(c, Inputs::measure(NONE, cb, avail)).size.width
             }

@@ -728,3 +728,34 @@ fn an_inline_flex_button_updates_like_a_full_build() {
     ];
     steps_like_full_builds(BTN_GAP, 412.0, 900.0, &steps);
 }
+
+/// An inline-flex, inline-block or inline-grid span that holds only a
+/// block, alone in a div, is as wide as its content (CSS: it sits in a
+/// line, shrink-to-fit), not as wide as the div. Chromium: .a and .b of
+/// the probe 80 wide (16 + 48 + 16); they were 412.
+#[test]
+fn an_inline_flex_span_with_a_block_is_as_wide_as_its_content() {
+    let ui = load(BTN_GAP, 412.0, 900.0);
+    assert_eq!(rect(&ui, "a"), (0.0, 0.0, 80.0, 10.0));
+    assert_eq!(rect(&ui, "b"), (0.0, 10.0, 80.0, 10.0));
+    let ui = load(r#"<link rel="preset" href="html"><body style="margin: 0">
+  <div><span id="ib" style="display: inline-block; padding: 0 16px"><span style="display: block; width: 48px; height: 10px"></span></span></div>
+  <div><span id="ig" style="display: inline-grid; padding: 0 16px"><span style="display: block; width: 48px; height: 10px"></span></span></div>
+</body>"#, 412.0, 900.0);
+    assert_eq!(rect(&ui, "ib").2, 80.0);
+    assert_eq!(rect(&ui, "ig").2, 80.0);
+}
+
+/// The display goes between inline-flex, flex and block, the block child
+/// gets wider: an update equals a full build.
+#[test]
+fn an_inline_flex_span_with_a_block_updates_like_a_full_build() {
+    let steps: Vec<Step> = vec![
+        Box::new(|ui| ui.set_style(ui.find("a").unwrap(), "display: flex").unwrap()),
+        Box::new(|ui| ui.set_style(ui.find("b").unwrap(), "display: inline-block").unwrap()),
+        Box::new(|ui| ui.set_style(ui.find("a").unwrap(), "").unwrap()),
+        Box::new(|ui| ui.set_style(ui.find("b").unwrap(), "padding: 0 30px").unwrap()),
+        Box::new(|ui| ui.set_style(ui.find("b").unwrap(), "").unwrap()),
+    ];
+    steps_like_full_builds(BTN_GAP, 412.0, 900.0, &steps);
+}
