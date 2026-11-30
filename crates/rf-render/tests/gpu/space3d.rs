@@ -423,6 +423,32 @@ fn an_animating_perspective_keeps_its_sprites() {
     assert_eq!(sprites[1..], [0, 0], "sprites drawn per frame: {sprites:?}");
 }
 
+/// A kept, blurred layer in an animating perspective, scrolled by parts
+/// of a pixel (as the UI does: the box and the matrix both move). The
+/// picture is drawn once and only put at the new place, and every frame
+/// still looks as fatmap draws it.
+#[test]
+fn a_kept_layer_in_perspective_moves_by_parts_of_a_pixel() {
+    let Some(mut gpu) = renderer() else { return };
+    let (fonts, font) = fonts();
+    for (i, dy) in [0.0, 0.3, 0.75, 2.5, -1.4].into_iter().enumerate() {
+        let mut dl = DisplayList::new();
+        dl.push_transform3d(around(150.0, 60.0 - dy, 300.0, &rotate_y(25.0)), true, false, true);
+        let mut layer = Layer::new(Rect::new(30.0, 20.0 - dy, 240.0, 80.0));
+        (layer.filter, layer.cache) = (Some(filter([FilterOp::Blur(2.0)])), Some((7, 1)));
+        dl.push_layer(layer);
+        dl.rect(Rect::new(40.0, 30.0 - dy, 220.0, 60.0), 6.0, Fill::Solid(0xFF30_6080));
+        dl.glyphs(0xFFFF_FFFF, text(&fonts, font, "Soft text", 60.0, 70.0 - dy, 24.0));
+        dl.pop_layer();
+        dl.pop_transform();
+        compare(&mut gpu, &format!("3d-kept-layer-{i}"), &dl, &fonts, 300, 120, 1.0, WARPED_SOFT);
+        let b = gpu.stats().build;
+        if i > 0 {
+            assert_eq!((b.layers_drawn, b.layers_reused, b.effect_passes), (0, 1, 0), "frame {i} (moved by {dy}): the kept picture, moved");
+        }
+    }
+}
+
 // ---- planes of one 3D space that cross (rf_render::bsp) ---------------------------
 
 /// One opaque box in a 3D space: its matrix, the box and its colour.

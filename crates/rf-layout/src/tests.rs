@@ -26,6 +26,13 @@ enum Measure {
         chars: usize,
         word: usize,
     },
+    /// Words of `word` characters of 8 px (no spaces), wrapped as real
+    /// text is: as wide as its longest line, which can be narrower than
+    /// the room.
+    Words {
+        words: usize,
+        word: usize,
+    },
     /// A picture (a replaced element) of this natural size: a known width
     /// or height gives the other one by its ratio.
     Image(f32, f32),
@@ -65,6 +72,9 @@ impl Tree {
     }
     fn text(&mut self, style: Style, chars: usize, word: usize) -> usize {
         self.add(style, &[], Measure::Text { chars, word })
+    }
+    fn words(&mut self, style: Style, words: usize, word: usize) -> usize {
+        self.add(style, &[], Measure::Words { words, word })
     }
     fn layout(&self, id: usize) -> Layout {
         self.nodes[id].layout.unwrap_or_else(|| panic!("set_layout never called for node {id}"))
@@ -122,6 +132,17 @@ impl LayoutTree for Tree {
                 });
                 let lines = if w > 0.0 { (maxc / w).ceil().max(1.0) } else { 1.0 };
                 Some(Size { width: w, height: known.height.unwrap_or(lines * 16.0) })
+            }
+            Measure::Words { words, word } => {
+                let ww = word as f32 * 8.0;
+                let per = |w: f32| ((w / ww).floor() as usize).clamp(1, words.max(1));
+                let k = match (known.width, avail.width) {
+                    (Some(w), _) | (None, Definite(w)) => per(w),
+                    (None, AvailableSpace::MinContent) => 1,
+                    (None, MaxContent) => words.max(1),
+                };
+                let w = known.width.unwrap_or(k as f32 * ww);
+                Some(Size { width: w, height: known.height.unwrap_or(words.div_ceil(k) as f32 * 16.0) })
             }
         }
     }

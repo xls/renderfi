@@ -919,6 +919,109 @@ fn the_mask_demo_fades_the_list_and_sweeps_the_shine() {
     assert!(shines.windows(2).all(|w| w[0] < w[1]), "the shine moves to the right: {shines:?}");
 }
 
+/// What a frame of the parallax demo (a 3D scene with blurred planes, a
+/// blend mode and a vignette) costs on Vulkan at 1280x800: at rest (it
+/// animates), while the stage scrolls under the wheel, while the pointer
+/// moves over the hover zones, and both. CPU: update (with the app's
+/// widgets) and the display list. GPU: the build, the recording, the submit
+/// and the wait for the GPU. Then the layers drawn and reused, the effect
+/// passes and the pixels drawn. Skipped without Vulkan.
+/// `cargo test --release -p showcase parallax_scroll_costs -- --ignored --nocapture`
+#[test]
+#[ignore]
+fn parallax_scroll_costs() {
+    use renderfi::time::Instant;
+    let Ok(mut gpu) = rf_vulkan::VulkanRenderer::new(&rf_vulkan::VulkanOptions::default()) else {
+        eprintln!("SKIPPED: no Vulkan device");
+        return;
+    };
+    // `BENCH_SIZE=1270x1394`: another size
+    let (w, h) = std::env::var("BENCH_SIZE").ok().and_then(|v| v.split_once('x').and_then(|(a, b)| Some((a.parse().ok()?, b.parse().ok()?)))).unwrap_or((1280.0, 800.0));
+    let mut t = open_app();
+    t.set_size(w, h);
+    open_demo(&mut t, "scrolling/parallax");
+    t.set_step(1.0 / 120.0);
+    let us = |t0: Instant| t0.elapsed().as_secs_f64() * 1e6;
+    let frame = |t: &mut TestApp<App>, gpu: &mut rf_vulkan::VulkanRenderer| -> [f64; 6] {
+        let t0 = Instant::now();
+        t.tick();
+        let update = us(t0);
+        let t1 = Instant::now();
+        let (list, fonts) = t.ui.prepare_frame(w, h);
+        let list_us = us(t1);
+        gpu.draw_offscreen(list, fonts, w as u32, h as u32, 1.0, 0xFF00_0000, false).expect("Vulkan draws");
+        let s = gpu.stats();
+        [update, list_us, s.build.micros as f64, s.record_micros as f64, s.submit_micros as f64, s.gpu_micros.saturating_sub(s.submit_micros) as f64]
+    };
+    for _ in 0..30 {
+        frame(&mut t, &mut gpu);
+    }
+    let stage = t.rect(&css("#stage"));
+    let view = t.rect(&css(".s-parallax .view"));
+    let median = |mut v: Vec<f64>| {
+        v.sort_by(f64::total_cmp);
+        v[v.len() / 2]
+    };
+    let run = |t: &mut TestApp<App>, gpu: &mut rf_vulkan::VulkanRenderer, name: &str, scroll: bool, hover: bool| {
+        let mut parts: [Vec<f64>; 7] = Default::default();
+        let (mut drawn, mut reused, mut passes, mut texels, mut pixels) = (0, 0, 0, 0u64, 0u64);
+        let n = 120;
+        let stage_node = t.ui.find("stage").expect("the stage");
+        let (mut lo, mut hi) = (f32::MAX, f32::MIN);
+        for i in 0..n {
+            let t0 = Instant::now();
+            if hover {
+                let k = (i % 40) as f32 / 40.0;
+                t.move_to((view.x + 20.0 + k * (view.width - 40.0), view.y + 20.0 + k * (view.height - 40.0)));
+            }
+            if scroll && i % 4 == 0 {
+                // a mouse wheel: a notch each 4 frames, and the view
+                // glides; down for 5 notches, up for 5 (it stays in range)
+                let dy = if (i / 20) % 2 == 0 { 50.0 } else { -50.0 };
+                let (x, y) = if hover { t.ui.pointer().unwrap_or_default() } else { (stage.x + stage.width * 0.5, stage.y + stage.height * 0.5) };
+                t.ui.input(Input::PointerMove { x, y });
+                t.ui.input(Input::Scroll { dx: 0.0, dy, source: renderfi::ScrollSource::Wheel });
+            }
+            let input = us(t0);
+            let p = frame(t, gpu);
+            let y = t.ui.scroll_offset(stage_node).1;
+            (lo, hi) = (lo.min(y), hi.max(y));
+            parts[0].push(input + p[0]);
+            for k in 1..6 {
+                parts[k].push(p[k]);
+            }
+            parts[6].push(p[2] + p[3] + p[4] + p[5]);
+            let s = gpu.stats();
+            drawn += s.build.layers_drawn;
+            reused += s.build.layers_reused;
+            passes += s.build.effect_passes;
+            texels += s.build.effect_texels;
+            pixels += s.drawn_pixels;
+        }
+        let [update, list, build, record, submit, wait, all] = parts.map(median);
+        let s = gpu.stats();
+        let per = |v: f64| v / n as f64;
+        eprintln!(
+            "parallax {name:>12} (scroll {lo:.0}..{hi:.0}): CPU update {update:.0} us, display list {list:.0} us | GPU build {build:.0}, record {record:.0}, submit {submit:.0}, wait {wait:.0} us (all {all:.0}) | a frame: {:.1} layers drawn, {:.1} reused, {:.1} effect passes ({:.2} Mtexels), {:.2} Mpixels drawn | last: {} kept, {} steps, {} draws, {} instances ({} kept), atlas {} B",
+            per(drawn as f64),
+            per(reused as f64),
+            per(passes as f64),
+            per(texels as f64) / 1e6,
+            per(pixels as f64) / 1e6,
+            s.build.layers_kept,
+            s.build.steps,
+            s.draws_recorded,
+            s.build.instances,
+            s.build.kept_instances,
+            s.atlas_bytes,
+        );
+    };
+    run(&mut t, &mut gpu, "rest", false, false);
+    run(&mut t, &mut gpu, "scroll", true, false);
+    run(&mut t, &mut gpu, "hover", false, true);
+    run(&mut t, &mut gpu, "scroll+hover", true, true);
+}
+
 /// What a frame costs on the CPU (update, the widgets and the display
 /// list) while a demo animates, for a few demos.
 /// `cargo test --release -p showcase frame_costs -- --ignored --nocapture`

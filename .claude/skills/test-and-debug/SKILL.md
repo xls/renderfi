@@ -111,6 +111,7 @@ All of these run without a window. Run them in release mode, before and after a 
 | `tree_bench` | the tree-view with 100,000 items | `cargo run --release -p rf-widgets --example tree_bench` |
 | `pointer_bench` | frames and loop time of the showcase while a pretend 1000 Hz mouse moves, on the headless platform | `cargo run --release -p showcase --example pointer_bench` |
 | `open_bench` | the first frames of the profiler's viewer after a recording in the background (`RF_BENCH_SECONDS`, `RF_BENCH_ZONES`, `RF_BENCH_WAIT_MS`), drawn offscreen on the GPU | `cargo run --release -p rf-profiler --example open_bench` |
+| `parallax_scroll_costs` | the showcase's 3D Parallax demo on Vulkan at 1280x800: at rest, while a wheel scrolls the stage, while the pointer moves; CPU parts, GPU build, record and wait, layers drawn and kept, effect passes, atlas bytes (`BENCH_SIZE=WxH`) | `cargo test --release -p showcase parallax_scroll_costs -- --ignored --nocapture` |
 | `graph_editor_costs` | the modeler's graph editor with 190 curves (CesiumMan from fatmap's test data) on the GPU: frames at rest, pan, zoom, scrub, hover; CPU parts, instances, draw calls, atlas bytes | `cargo test --release -p modeler graph_editor_costs -- --ignored --nocapture` |
 
 `docs/perf-log.md` has the history of the numbers. The speed targets are in `docs/ROADMAP.md`, part 6.

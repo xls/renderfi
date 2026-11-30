@@ -239,3 +239,70 @@ fn an_absolute_picture_adds_nothing_and_fills_its_box() {
     assert_eq!(t.layout(cell).rect.width, 0.0);
     assert_rect(&t, pic, 0.0, 0.0, 0.0, 150.0);
 }
+
+// ---- fit-content (shrink-to-fit) widths ------------------------------------
+// CSS: min(max-content, max(min-content, room)). Text that wraps in the
+// room makes the box as wide as the room, not as its longest line.
+
+/// The port's case: a 340 px column with 20 px padding and
+/// `align-items: center`; a paragraph of 12 words of 32 px wraps in 300 px
+/// (9 words, 288 px, on the first line). Chromium: 300 px.
+#[test]
+fn wrapped_text_in_a_centered_column_is_as_wide_as_the_room() {
+    let mut t = Tree::default();
+    let p = t.words(s(), 12, 4);
+    let short = t.words(s(), 3, 4);
+    let pad = Edges { left: Px(20.0), right: Px(20.0), ..Edges::all(Px(0.0)) };
+    let column = Style { align_items: AlignItems::Center, padding: pad, ..width(340.0) };
+    let root = t.node(Style { flex_direction: FlexDirection::Column, ..column }, &[p, short]);
+    t.run(root, W, W);
+    assert_rect(&t, p, 20.0, 0.0, 300.0, 32.0);
+    // text that fits keeps its own width, centered
+    assert_rect(&t, short, 122.0, 32.0, 96.0, 16.0);
+    // the same at a smaller room: flex-start and stretch-less items too
+    let mut t = Tree::default();
+    let p = t.words(Style { align_self: AlignSelf::FlexStart, ..s() }, 12, 4);
+    let root = t.node(col(), &[p]);
+    t.run(root, Definite(200.0), W);
+    assert_rect(&t, p, 0.0, 0.0, 200.0, 32.0);
+}
+
+/// `.si-title`: `max-width` and `margin: 0 auto` in a column. The text
+/// wraps at the max width, so the box is as wide as that (Chromium:
+/// 272.84 px).
+#[test]
+fn wrapped_text_with_a_max_width_and_auto_margins_takes_the_max_width() {
+    let mut t = Tree::default();
+    let auto = Edges { left: Auto, right: Auto, top: Px(0.0), bottom: Px(0.0) };
+    let title = t.words(Style { margin: auto, max_size: Size { width: Px(272.84), height: Auto }, ..s() }, 12, 4);
+    let root = t.node(Style { flex_direction: FlexDirection::Column, ..width(400.0) }, &[title]);
+    t.run(root, W, W);
+    let r = t.layout(title).rect;
+    assert!((r.width - 272.84).abs() < 0.01 && (r.x - (400.0 - 272.84) / 2.0).abs() < 0.01, "{r:?}");
+}
+
+/// An absolutely positioned box and a grid item that is not stretched are
+/// fit-content too; `width: fit-content` gives the same.
+#[test]
+fn wrapped_text_fits_the_room_when_absolute_in_a_grid_and_with_fit_content() {
+    let mut t = Tree::default();
+    let abs = t.words(Style { position: Position::Absolute, inset: Edges { left: Px(0.0), top: Px(0.0), right: Auto, bottom: Auto }, ..s() }, 12, 4);
+    let root = t.node(sized(300.0, 200.0), &[abs]);
+    t.run(root, W, W);
+    assert_rect(&t, abs, 0.0, 0.0, 300.0, 32.0);
+
+    let mut t = Tree::default();
+    let item = t.words(Style { justify_self: AlignSelf::Center, ..s() }, 12, 4);
+    let small = t.words(Style { justify_self: AlignSelf::Center, ..s() }, 3, 4);
+    let grid = Style { display: Display::Grid, grid: Some(Box::new(GridTemplate { columns: vec![TrackSize::Px(300.0)], ..GridTemplate::DEFAULT })), ..s() };
+    let root = t.node(grid, &[item, small]);
+    t.run(root, W, W);
+    assert_eq!(t.layout(item).rect.width, 300.0);
+    assert_eq!((t.layout(small).rect.x, t.layout(small).rect.width), (102.0, 96.0));
+
+    let mut t = Tree::default();
+    let fit = t.words(Style { size: Size { width: Dimension::FitContent, height: Auto }, ..s() }, 12, 4);
+    let root = t.node(Style { flex_direction: FlexDirection::Column, align_items: AlignItems::Center, ..width(300.0) }, &[fit]);
+    t.run(root, W, W);
+    assert_eq!(t.layout(fit).rect.width, 300.0);
+}

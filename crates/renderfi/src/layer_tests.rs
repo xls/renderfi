@@ -254,6 +254,57 @@ fn scrolling_inside_a_kept_layer_records_it_again_and_moving_the_layer_does_not(
 }
 
 #[test]
+fn scrolling_above_kept_layers_moves_them_and_keeps_their_pictures() {
+    // a blurred box, and a blurred plane in a 3D scene, on a page that scrolls
+    let markup = r#"<box id="page" style="width: 400; height: 300; overflow: scroll">
+         <box style="width: 300; height: 900; flex-shrink: 0">
+           <box style="width: 100; height: 60; filter: blur(3px); background-color: #ff0000"><text text="soft"/></box>
+           <box style="width: 200; height: 120; perspective: 500px">
+             <box style="width: 200; height: 120; transform-style: preserve-3d; transform: rotateY(20deg)">
+               <box style="width: 100; height: 60; filter: blur(2px); transform: translateZ(-50px); background-color: #00ff00"><text text="far"/></box>
+             </box>
+           </box>
+         </box>
+       </box>"#;
+    let mut ui = ui_with("", markup);
+    let page = ui.find("page").unwrap();
+    let versions = |l: &DisplayList| layers(&l.flatten()).iter().map(|l| l.cache).collect::<Vec<_>>();
+    let strip = |l: &DisplayList| {
+        let mut flat = l.flatten();
+        flat.cmds.iter_mut().for_each(|c| {
+            if let Cmd::PushLayer(layer) = c {
+                layer.cache = None;
+            }
+        });
+        flat
+    };
+    let mut before = versions(&frame(&mut ui));
+    assert_eq!(before.len(), 2);
+    // (y, the flat layer keeps its picture: whole pixels keep it on the pixel grid)
+    for (y, flat_kept) in [(40.0, true), (41.0, true), (63.5, false)] {
+        ui.set_scroll_offset(page, 0.0, y);
+        let list = frame(&mut ui);
+        let now = versions(&list);
+        assert_eq!(now[0] == before[0], flat_kept, "scrolled to {y}: the flat layer");
+        assert_eq!(now[1], before[1], "scrolled to {y}: the layer in 3D keeps its picture");
+        let fresh = {
+            ui.frame.invalidate();
+            frame(&mut ui)
+        };
+        assert!(strip(&list) == strip(&fresh), "scrolled to {y}: the same picture as a fresh paint");
+        before = versions(&fresh);
+    }
+    // a fixed node may be inside any layer: then a scroll records them all
+    let fixed = markup.replace(r#"<box style="width: 300; height: 900; flex-shrink: 0">"#, r#"<box style="width: 300; height: 900; flex-shrink: 0"><box style="position: fixed; width: 5; height: 5"/>"#);
+    let mut ui = ui_with("", &fixed);
+    let page = ui.find("page").unwrap();
+    let first = versions(&frame(&mut ui));
+    ui.set_scroll_offset(page, 0.0, 40.0);
+    let now = versions(&frame(&mut ui));
+    assert!(now.iter().zip(&first).all(|(a, b)| a != b), "{first:?} -> {now:?}");
+}
+
+#[test]
 fn a_filter_animation_keeps_the_picture_and_blends_function_by_function() {
     let mut ui = ui_with(".panel { filter: blur(0px) brightness(1); transition: filter 100ms linear } .panel.soft { filter: blur(10px) brightness(0.5) }", PANEL);
     let panel = ui.find("panel").unwrap();

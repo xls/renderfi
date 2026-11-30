@@ -354,6 +354,54 @@ mod tests {
         assert!(sink.0 >= 4, "{}", sink.0);
     }
 
+    /// Digits of other widths (a "1" of 350 units up to a "9" of 750) and
+    /// a "/" of 400, with no `tnum`.
+    struct Digits;
+
+    impl TextProvider for Digits {
+        fn metrics(&self) -> FontMetrics {
+            FontMetrics { units_per_em: 1000, ascender: 800.0, descender: -200.0, ..Default::default() }
+        }
+        fn glyph_count(&self) -> u16 {
+            12
+        }
+        fn glyph(&self, ch: char) -> Option<GlyphId> {
+            match ch {
+                '0'..='9' => Some(GlyphId(ch as u16 - '0' as u16 + 1)),
+                '/' => Some(GlyphId(11)),
+                _ => None,
+            }
+        }
+        fn advance(&self, glyph: GlyphId) -> f32 {
+            match glyph.0 {
+                1..=10 => 300.0 + (glyph.0 - 1) as f32 * 50.0,
+                _ => 400.0,
+            }
+        }
+        fn outline(&self, _: GlyphId, _: &mut dyn OutlineSink) -> bool {
+            false
+        }
+    }
+
+    /// `tabular-nums` in a font without `tnum` changes nothing, as in
+    /// browsers (the port: "1/5" and "12480" in Modern Gothic are as wide
+    /// with it as without).
+    #[test]
+    fn tabular_digits_without_tnum_keep_their_widths() {
+        let mut fonts = FontCollection::new();
+        let id = fonts.add_provider(Arc::new(Digits), "Digits", FaceDesc::default());
+        let w = |text: &str, tabular: bool| {
+            let style = TextStyle { font: id, size: 12.0, tabular, ..TextStyle::default() };
+            crate::layout(&fonts, &[Span { text, style }], &LayoutOptions::default()).width
+        };
+        // 12 px: (350 + 400 + 550) / 1000 x 12 = 15.6
+        assert!((w("1/5", false) - 15.6).abs() < 1e-4, "{}", w("1/5", false));
+        assert_eq!(w("1/5", true), w("1/5", false));
+        // (350 + 400 + 500 + 700 + 300) / 1000 x 12 = 27
+        assert!((w("12480", false) - 27.0).abs() < 1e-4);
+        assert_eq!(w("12480", true), w("12480", false));
+    }
+
     #[test]
     fn a_removed_provider_falls_back_and_draws_nothing() {
         let mut fonts = FontCollection::new();

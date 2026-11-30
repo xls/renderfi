@@ -133,11 +133,13 @@ pub struct FaceDesc {
     /// percentages (100 is normal). `None`: read from the font (its `wdth`
     /// axis, else its width class).
     pub stretch: Option<(f32, f32)>,
+    /// `size-adjust` and the metric overrides ([`crate::FaceAdjust`]).
+    pub adjust: crate::FaceAdjust,
 }
 
 impl Default for FaceDesc {
     fn default() -> Self {
-        FaceDesc { weight: (400, 400), italic: false, ranges: Vec::new(), settings: Vec::new(), stretch: None }
+        FaceDesc { weight: (400, 400), italic: false, ranges: Vec::new(), settings: Vec::new(), stretch: None, adjust: crate::FaceAdjust::NONE }
     }
 }
 
@@ -256,6 +258,7 @@ impl FontCollection {
     /// font. A variable font with a `wght` axis takes every weight of
     /// `desc.weight`.
     pub fn add_face(&mut self, font: Font, family: &str, desc: FaceDesc) -> FontId {
+        let font = if desc.adjust == crate::FaceAdjust::NONE { font } else { font.adjusted(desc.adjust) };
         let id = self.add(font);
         self.names[id.0 as usize] = family.to_lowercase();
         self.faces[id.0 as usize] = Some(Arc::new(desc));

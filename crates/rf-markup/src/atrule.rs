@@ -313,9 +313,18 @@ pub(crate) fn font_face(decls: &[Declaration], pos: Pos, warn: &mut dyn FnMut(Po
                     _ => return Err(bad()),
                 };
             }
+            "size-adjust" => face.size_adjust = Some(percent(v).ok_or_else(bad)?),
+            "ascent-override" | "descent-override" | "line-gap-override" => {
+                let value = if v.eq_ignore_ascii_case("normal") { None } else { Some(percent(v).ok_or_else(bad)?) };
+                match d.name.as_str() {
+                    "ascent-override" => face.ascent_override = value,
+                    "descent-override" => face.descent_override = value,
+                    _ => face.line_gap_override = value,
+                }
+            }
             // read, and without effect
-            "ascent-override" | "descent-override" | "line-gap-override" | "size-adjust" | "font-named-instance" => {}
-            other => warn(d.pos, format!("unknown @font-face descriptor '{other}' was skipped; known: font-family, src, font-weight, font-style, font-stretch, unicode-range, font-display, font-variation-settings")),
+            "font-named-instance" => {}
+            other => warn(d.pos, format!("unknown @font-face descriptor '{other}' was skipped; known: font-family, src, font-weight, font-style, font-stretch, unicode-range, font-display, font-variation-settings, size-adjust, ascent-override, descent-override, line-gap-override")),
         }
     }
     if face.family.is_empty() {
@@ -325,6 +334,12 @@ pub(crate) fn font_face(decls: &[Declaration], pos: Pos, warn: &mut dyn FnMut(Po
         return Err(diag(pos, format!("@font-face '{}' needs src: url(file.ttf) or local(Name)", face.family)));
     }
     Ok(face)
+}
+
+/// A percentage of 0 or more (`92.3%`), as a factor (0.923).
+fn percent(v: &str) -> Option<f32> {
+    let n: f32 = v.trim().strip_suffix('%')?.trim_end().parse().ok()?;
+    (n.is_finite() && n >= 0.0).then_some(n / 100.0)
 }
 
 fn unquote(v: &str) -> &str {

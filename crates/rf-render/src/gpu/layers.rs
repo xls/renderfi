@@ -75,7 +75,10 @@
 //! scale and the place on the pixel grid stay the same, the content is not
 //! walked again and no pass is drawn for it: only the one instance that puts
 //! the result into the frame. When only the filter changes, the filter
-//! passes run again on the kept content. Limits: a cached layer does not
+//! passes run again on the kept content. Inside a transform that animates
+//! or has a perspective, the picture's grid starts at the layer's corner,
+//! so a move by any part of a pixel (a scroll above the transform) keeps
+//! it too. Limits: a cached layer does not
 //! see a render target inside it change, and its version must change when
 //! its mask changes.
 //!
@@ -381,6 +384,14 @@ pub(super) struct Effects {
     keyed: bool,
     /// Layers of this frame that got no texture (see `Builder::layer`).
     pub(super) overflow: usize,
+    /// Layers of this frame whose content was drawn into a pool texture,
+    /// and layers that used a kept picture (see `BuildStats`).
+    pub(super) layers_drawn: usize,
+    pub(super) layers_reused: usize,
+    /// Effect passes of this frame (halve, blur, colour matrix, shadow),
+    /// and the texels they wrote.
+    pub(super) effect_passes: usize,
+    pub(super) effect_texels: u64,
     /// For each cut of the top-level pass in this frame: the index in
     /// `done` where its batches went (see `Builder::keep_store`).
     pub(super) top_cuts: Vec<u32>,
@@ -432,6 +443,7 @@ impl Effects {
         self.clip = None;
         self.frame_size = [width, height];
         self.overflow = 0;
+        (self.layers_drawn, self.layers_reused, self.effect_passes, self.effect_texels) = (0, 0, 0, 0);
         self.top_cuts.clear();
         let frame = self.pool.frame;
         let pool = &mut self.pool;
@@ -642,6 +654,8 @@ impl Builder {
             self.instances.push(Instance { clip, ..*instance });
         }
         let size = self.fx.pool.size(target);
+        self.fx.effect_passes += 1;
+        self.fx.effect_texels += size[0] as u64 * size[1] as u64;
         self.fx.steps.push(Step::Draw { target: Some(target), first, count: parts.len() as u32, clear: Clear::Transparent, size });
     }
 
@@ -842,17 +856,24 @@ impl Builder {
         let ops: &[FilterOp] = layer.filter.as_deref().unwrap_or(&[]);
         let bounds = [(b.x + off.0) * s, (b.y + off.1) * s, (b.x + off.0 + b.width) * s, (b.y + off.1 + b.height) * s];
         let cut = flat.then_some(clip.bounds);
+        // Through a transform that animates or has a perspective, the
+        // picture is read with filtering and lands on no pixel grid: its
+        // grid starts at the layer's corner. So a layer that moves (a
+        // scroll above the transform, by any part of a pixel) has the
+        // same picture, and a kept one is only put at the new place.
+        let corner = if matches!(space, Space::Animating | Space::Projective) { (bounds[0], bounds[1]) } else { (0.0, 0.0) };
+        let grid = [bounds[0] - corner.0, bounds[1] - corner.1, bounds[2] - corner.0, bounds[3] - corner.1];
         // A kept picture gets its room around the bounds in steps of
         // `CACHE_ROOM`, so it has the same rectangle while a blur's radius
         // changes a little (see `layer_rect_with`: the picture is the same).
         let rect = match layer.cache {
-            Some(_) => layer_rect_with(bounds, filter_reach(ops, s).next_multiple_of(CACHE_ROOM) as i32, 1 << filter_levels(ops, s), cut),
-            None => layer_rect(bounds, ops, s, cut),
+            Some(_) => layer_rect_with(grid, filter_reach(ops, s).next_multiple_of(CACHE_ROOM) as i32, 1 << filter_levels(ops, s), cut),
+            None => layer_rect(grid, ops, s, cut),
         };
         let Some(r) = rect else { return true };
         let size = [(r[2] - r[0]) as u32, (r[3] - r[1]) as u32];
-        let origin = (r[0] as f32, r[1] as f32);
-        let geometry = Geometry { size, phase: [bounds[0] - origin.0, bounds[1] - origin.1], scale: s };
+        let origin = (r[0] as f32 + corner.0, r[1] as f32 + corner.1);
+        let geometry = Geometry { size, phase: [grid[0] - r[0] as f32, grid[1] - r[1] as f32], scale: s };
 
         // what the cache has for this layer
         let frame = self.fx.pool.frame;
@@ -889,6 +910,7 @@ impl Builder {
             let c = &mut self.fx.cache[i];
             c.used = frame;
             (pic, pending, mask) = (c.result, c.matrix, c.mask);
+            self.fx.layers_reused += 1;
         } else {
             let content_slot;
             if let Some(i) = kept {
@@ -896,12 +918,14 @@ impl Builder {
                 let c = &mut self.fx.cache[i];
                 c.used = frame;
                 (content_slot, mask) = (c.content, c.mask);
+                self.fx.layers_reused += 1;
                 if c.result.slot != c.content {
                     let old = c.result.slot;
                     self.fx.pool.forget(old);
                 }
             } else {
                 let Some(slot) = self.fx.pool.acquire(size[0], size[1]) else { return false };
+                self.fx.layers_drawn += 1;
                 let offset = (off.0 - origin.0 / s, off.1 - origin.1 / s);
                 self.open_pass(slot);
                 self.walk_inside(content, offset, size, fonts, s);
@@ -935,7 +959,8 @@ impl Builder {
         }
 
         // Put the result into the pass around the layer.
-        let (k, rect, local) = if flat { (1.0, r.map(|v| v as f32), 0) } else { (s / scale, r.map(|v| v as f32 * scale / s), KIND_LOCAL) };
+        let placed = [origin.0, origin.1, origin.0 + size[0] as f32, origin.1 + size[1] as f32];
+        let (k, rect, local) = if flat { (1.0, placed, 0) } else { (s / scale, placed.map(|v| v * scale / s), KIND_LOCAL) };
         let full = [0.0, 0.0, size[0] as f32, size[1] as f32];
         let on_mask = [k, k, -origin.0, -origin.1];
         let tint = crate::with_opacity(UNTINTED, layer.opacity.min(1.0));

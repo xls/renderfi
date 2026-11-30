@@ -27,11 +27,13 @@ const MORE_CSS: &str = "
     .scroller { overflow: scroll; height: 70; flex-shrink: 0 }
     .tall { height: 150; flex-shrink: 0 }
     .shadow { box-shadow: 2px 3px 6px #000000; border-radius: 4; border-width: 1; border-color: #ffffff }
+    .blurred { filter: blur(2px) }
+    .deep { perspective: 300px; transform-style: preserve-3d; transform: rotateY(12deg) }
     canvas { width: 40; height: 30 }
     image { width: 24; height: 24 }
 ";
 
-const MORE_CLASSES: &[&str] = &["turning", "pulsing", "sliding", "turned", "moved", "small", "glide", "soft", "dim", "scroller", "tall", "shadow"];
+const MORE_CLASSES: &[&str] = &["turning", "pulsing", "sliding", "turned", "moved", "small", "glide", "soft", "dim", "scroller", "tall", "shadow", "blurred", "deep"];
 
 /// A native widget that draws a counter. A press adds one and asks for a
 /// repaint; while the counter is odd it also asks for frames and counts

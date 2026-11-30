@@ -1782,7 +1782,7 @@ pub(crate) fn font_units(fonts: &FontCollection, set: &FontSet, t: &TextStyle) -
         return guess;
     }
     let em = m.units_per_em as f32;
-    let advance = |c: char| font.glyph_id(c).map(|g| font.advance(g) / em).filter(|a| *a > 0.0);
+    let advance = |c: char| font.glyph_id(c).map(|g| font.advance(g) * font.size_adjust() / em).filter(|a| *a > 0.0);
     let height = |h: f32| (h > 0.0).then_some(h / em);
     rf_core::FontUnits {
         ch: advance('0').unwrap_or(guess.ch),
@@ -4627,6 +4627,21 @@ impl FrameState {
     pub(crate) fn repaint(&mut self) {
         self.visual_version += 1;
         self.layers_stale();
+    }
+
+    /// The scroll offset of `node` changed: a new display list. A kept
+    /// layer picture (layers.rs) holds its subtree from its own corner, so
+    /// only the layers at and above `node` record theirs again; a layer
+    /// that `node` scrolls only moves. A fixed or anchored node is placed
+    /// from outside the tree order and may sit inside any layer: while
+    /// there is one, no layer picture holds.
+    pub(crate) fn scrolled(&mut self, ctx: &Context, node: NodeId) {
+        self.visual_version += 1;
+        if self.fixed.is_empty() && self.anchors.is_empty() {
+            self.touch(ctx, node, true);
+        } else {
+            self.layers_stale();
+        }
     }
 
     /// A new display list is needed; only `node` shows something else.

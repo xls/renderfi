@@ -240,6 +240,52 @@ fn a_cached_layer_skips_its_content() {
     assert_eq!(f.instances.len(), 53);
 }
 
+#[test]
+fn a_cached_layer_through_a_transform_moves_by_parts_of_a_pixel() {
+    // inside an animating perspective the box and the matrix move
+    // together, as when a page scrolls above it
+    let frame = |dy: f32, animating: bool| {
+        let mut dl = DisplayList::new();
+        use crate::effect::{mul3d, perspective3d, rotate3d, translate3d};
+        let (cx, cy) = (100.0, 50.0 - dy);
+        let m = mul3d(&translate3d(cx, cy, 0.0), &mul3d(&mul3d(&perspective3d(400.0), &rotate3d(0.0, 1.0, 0.0, 20.0)), &translate3d(-cx, -cy, 0.0)));
+        dl.push_transform3d(m, true, false, animating);
+        in_layer(&mut dl, Rect::new(20.0, 20.0 - dy, 160.0, 60.0), |l| (l.cache, l.filter) = (Some((1, 1)), Some(filter([FilterOp::Blur(2.0)]))), |dl| {
+            for i in 0..20 {
+                dl.rect(Rect::new(20.0 + i as f32 * 8.0, 20.0 - dy, 4.0, 60.0), 0.0, Fill::Solid(0xFFFF_0000));
+            }
+        });
+        dl.pop_transform();
+        dl
+    };
+    let none = FontCollection::new();
+    for animating in [true, false] {
+        let mut b = Builder::new(BuilderOptions::default());
+        b.build(&frame(0.0, animating), &none, 400, 300, 1.0);
+        assert_eq!((b.stats().layers_drawn, b.stats().layers_reused), (1, 0));
+        for dy in [0.4, 0.9, 3.25, -7.6] {
+            let f = b.build(&frame(dy, animating), &none, 400, 300, 1.0);
+            assert_eq!((f.steps.len(), f.instances.len()), (1, 1), "animating {animating}, moved by {dy}: one instance puts the kept picture");
+            assert_eq!((b.stats().layers_drawn, b.stats().layers_reused, b.stats().effect_passes), (0, 1, 0));
+        }
+    }
+    // without a transform the picture is on the pixel grid: a move by part
+    // of a pixel draws it again, a move by whole pixels does not
+    let flat = |dy: f32| {
+        let mut dl = DisplayList::new();
+        in_layer(&mut dl, Rect::new(20.0, 20.0 + dy, 160.0, 60.0), |l| (l.cache, l.filter) = (Some((1, 1)), Some(filter([FilterOp::Blur(2.0)]))), |dl| {
+            dl.rect(Rect::new(20.0, 20.0 + dy, 160.0, 60.0), 0.0, Fill::Solid(0xFFFF_0000));
+        });
+        dl
+    };
+    let mut b = Builder::new(BuilderOptions::default());
+    b.build(&flat(0.0), &none, 400, 300, 1.0);
+    b.build(&flat(0.5), &none, 400, 300, 1.0);
+    assert_eq!(b.stats().layers_drawn, 1);
+    b.build(&flat(3.5), &none, 400, 300, 1.0);
+    assert_eq!((b.stats().layers_drawn, b.stats().layers_reused), (0, 1));
+}
+
 /// The frames of the tests for kept backdrops: a rect under the box, one
 /// far from it, the backdrop (key 7), and a rect drawn over it.
 fn glass_frame(under: u32, far: u32, over: u32, sigma: f32, key: Option<u64>) -> DisplayList {

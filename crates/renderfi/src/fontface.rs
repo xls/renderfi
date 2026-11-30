@@ -32,7 +32,7 @@ struct Load {
 
 /// Two rules for the same font.
 fn same(a: &FontFace, b: &FontFace) -> bool {
-    a.family.eq_ignore_ascii_case(&b.family) && a.src == b.src && a.weight == b.weight && a.italic == b.italic && a.ranges == b.ranges && a.base == b.base && a.variation_settings == b.variation_settings && a.stretch == b.stretch
+    a.family.eq_ignore_ascii_case(&b.family) && a.src == b.src && a.weight == b.weight && a.italic == b.italic && a.ranges == b.ranges && a.base == b.base && a.variation_settings == b.variation_settings && a.stretch == b.stretch && (a.size_adjust, a.ascent_override, a.descent_override, a.line_gap_override) == (b.size_adjust, b.ascent_override, b.descent_override, b.line_gap_override)
 }
 
 impl Ui {
@@ -160,7 +160,8 @@ impl Ui {
         load.done = true;
         let f = &load.face;
         let settings = rf_core::style::parse_tag_settings(&f.variation_settings).unwrap_or_default();
-        let desc = rf_text::FaceDesc { weight: f.weight, italic: f.italic, ranges: f.ranges.clone(), settings, stretch: f.stretch };
+        let adjust = rf_text::FaceAdjust { size: f.size_adjust.unwrap_or(1.0), ascent: f.ascent_override, descent: f.descent_override, line_gap: f.line_gap_override };
+        let desc = rf_text::FaceDesc { weight: f.weight, italic: f.italic, ranges: f.ranges.clone(), settings, stretch: f.stretch, adjust };
         let family = f.family.clone();
         self.fonts_mut().add_face(font, &family, desc);
         // the text of every node may use the family now

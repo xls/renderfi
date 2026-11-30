@@ -631,6 +631,53 @@ fn font_face_gives_a_family_its_font() {
     assert_eq!(ui.fonts().len(), fonts);
 }
 
+/// `size-adjust` scales the advances and the font's metrics of its face
+/// (and the glyphs it draws), not a line height the author gives; the
+/// overrides set the ascent, descent and line gap as parts of the font
+/// size, scaled by `size-adjust` as well.
+#[test]
+fn font_face_size_adjust_and_metric_overrides() {
+    let mut ui = ui_with(&[("fonts/b.ttf", BOLD)]);
+    let css = r#"
+        @font-face { font-family: Plain; src: url(fonts/b.ttf) }
+        @font-face { font-family: Half; src: url(fonts/b.ttf); size-adjust: 50% }
+        @font-face { font-family: Over; src: url(fonts/b.ttf); ascent-override: 80%; descent-override: 20%; line-gap-override: 10% }
+        @font-face { font-family: Both; src: url(fonts/b.ttf); size-adjust: 92.3%; ascent-override: 100%; descent-override: 0%; line-gap-override: normal }
+        text { align-self: flex-start }
+        .p40 { font: 40px Plain } .p20 { font: 20px Plain } .h40 { font: 40px Half }
+        .o { font: 50px Over } .b { font: 100px Both }
+        .fixed { line-height: 1.5 } .px { line-height: 30px }
+        .ch { font: 40px Half; width: 10ch; height: 2ex } .ch20 { font: 20px Plain; width: 10ch; height: 2ex }"#;
+    let markup = format!(
+        r#"<box style="flex-direction: column"><style>{css}</style>
+        <text id="p40" class="p40">Play along</text><text id="p20" class="p20">Play along</text><text id="h40" class="h40">Play along</text>
+        <text id="hf" class="h40 fixed">Play along</text><text id="hpx" class="h40 px">Play along</text>
+        <text id="o" class="o">Play along</text><text id="b" class="b">Play along</text><text id="p92" style="font: 92.3px Plain">Play along</text>
+        <box id="ch" class="ch"/><box id="ch20" class="ch20"/></box>"#
+    );
+    let root = ui.load_markup(&markup).unwrap();
+    ui.set_root(root).unwrap();
+    ui.update(1000.0, 1000.0);
+    let (p40, p20, h40) = (size(&ui, "p40"), size(&ui, "p20"), size(&ui, "h40"));
+    assert!(p40.0 > 150.0, "{p40:?}");
+    // 40px at 50%: the text and its normal line are those of 20px
+    assert_eq!(h40, p20, "size-adjust: 50% at 40px is 20px");
+    // an author line height does not come from the font: not scaled
+    assert_eq!(size(&ui, "hf"), (p20.0, 60.0));
+    assert_eq!(size(&ui, "hpx"), (p20.0, 30.0));
+    // overrides: ascent 40 + descent 10 + line gap 5 (each rounded)
+    let o = size(&ui, "o");
+    assert!((o.0 - p40.0 * 1.25).abs() < 1.0 && o.1 == 55.0, "{o:?}");
+    // size-adjust 92.3% scales the advances and the overrides: the line is
+    // round(100 x 0.923) + 0 = 92 high
+    let b = size(&ui, "b");
+    assert_eq!(b.0, size(&ui, "p92").0, "as wide as the font at 92.3px");
+    assert_eq!(b.1, 92.0);
+    // ch and ex come from the scaled face
+    assert_eq!(size(&ui, "ch"), size(&ui, "ch20"));
+    assert!(ui.take_warnings().is_empty());
+}
+
 #[test]
 fn font_face_from_a_source_that_answers_later() {
     let later = Later::with(&[("https://fonts.example/b.ttf", BOLD)]);
