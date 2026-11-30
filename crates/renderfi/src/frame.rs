@@ -1072,6 +1072,10 @@ pub(crate) struct FrameState {
     /// Nodes with an `inherit` that reads a declared value of a node
     /// above: they are styled again whenever their parent is.
     inheriting: FastSet<NodeId>,
+    /// Nodes whose values use `attr()`, `sibling-index()` or
+    /// `sibling-count()` (tree_values.rs): they are styled again when one
+    /// of their attributes or their parent's child list changes.
+    tree_nodes: FastSet<NodeId>,
     /// Nodes that set a custom property registered with `inherits:
     /// false`: (their own variables, the variables their children get).
     child_vars: FastMap<NodeId, (Arc<Vars>, Arc<Vars>)>,
@@ -4474,6 +4478,7 @@ impl FrameState {
         self.containers.clear();
         self.skips.clear();
         self.inheriting.clear();
+        self.tree_nodes.clear();
         self.child_vars.clear();
         self.sheets.clear();
         self.sheet_cache.clear();
@@ -4563,6 +4568,9 @@ impl FrameState {
                 self.skips.forget(n);
                 if !self.inheriting.is_empty() {
                     self.inheriting.remove(&n);
+                }
+                if !self.tree_nodes.is_empty() {
+                    self.tree_nodes.remove(&n);
                 }
                 if !self.child_vars.is_empty() {
                     self.child_vars.remove(&n);
@@ -4722,6 +4730,17 @@ impl FrameState {
         let mut fits: Vec<bool> = Vec::new();
         for &id in ctx.tree().changed() {
             let Some(n) = ctx.node(id).filter(|n| n.dirty != 0) else { continue };
+            // values with attr() or sibling-index() (tree_values.rs)
+            if !self.tree_nodes.is_empty() {
+                if self.tree_nodes.contains(&id) {
+                    *pass.marks.entry(id).or_insert(0) |= MATCH;
+                }
+                if n.dirty & CHILDREN != 0 {
+                    for c in n.children.iter().filter(|c| self.tree_nodes.contains(c)) {
+                        *pass.marks.entry(*c).or_insert(0) |= MATCH;
+                    }
+                }
+            }
             if n.dirty & SELECTORS != 0 {
                 *pass.marks.entry(id).or_insert(0) |= MATCH_ALL;
             } else {
@@ -5314,6 +5333,20 @@ impl FrameState {
             self.all_values(ctx, node, &value, warnings, inherits, vals);
             return;
         }
+        // `attr()`, `sibling-index()`, `sibling-count()`: the value is this
+        // node's alone (`content` reads attr() of its own, generated.rs)
+        let value = if name != "content" && crate::tree_values::uses_tree(&value) {
+            *inherits = true;
+            self.tree_nodes.insert(node);
+            let generated = self.generated;
+            let counted = |c: NodeId| generated == 0 || ctx.node(c).is_none_or(|n| n.ty.0.wrapping_sub(generated) >= 2);
+            match crate::tree_values::substitute(ctx, node, &value, &counted) {
+                Some(v) => Cow::Owned(v),
+                None => return,
+            }
+        } else {
+            value
+        };
         let atom = match self.names.get(name) {
             Some(a) => *a,
             None => {

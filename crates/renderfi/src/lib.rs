@@ -708,6 +708,16 @@ impl Ui {
     /// a property, or one of the web's shorthands (`flex: 1`, `margin: 0
     /// auto`, `inset: 0`), which sets its longhands.
     pub fn set_declaration(&mut self, node: NodeId, k: &str, v: &str) -> Result<(), Error> {
+        // `attr()`, `sibling-index()`, `if()`: worked out for the node when
+        // it is styled, so the declaration goes through the cascade (tree_values.rs)
+        if crate::tree_values::needs_cascade(v) && !k.starts_with("--") {
+            let prop = self.ctx.lookup_atom(k).filter(|a| self.ctx.type_info(node).is_some_and(|t| t.property(*a).is_some()));
+            if prop.is_none() {
+                return Err(Error::unknown_property("", k, []));
+            }
+            self.frame.set_own_decl(node, k, Some(v), false);
+            return Ok(());
+        }
         let mut plan = Vec::new();
         plan_declaration(&NodeDecls { ctx: &self.ctx, node }, k, v, &mut plan)?;
         self.apply_plan(node, plan)
@@ -1903,6 +1913,9 @@ mod first_line_tests;
 mod skip_ink_tests;
 #[cfg(test)]
 mod svg_paint_tests;
+mod tree_values;
+#[cfg(test)]
+mod tree_values_tests;
 #[cfg(test)]
 mod cascade_tests;
 #[cfg(test)]

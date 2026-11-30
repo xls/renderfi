@@ -822,13 +822,22 @@ fn has_cq_unit(v: &str) -> bool {
     false
 }
 
+/// The value has a `var()` or an `if()`: it is worked out with the
+/// variables of the node.
 pub(crate) fn has_var(v: &str) -> bool {
-    find_var(v, 0).is_some()
+    find_var(v, 0).is_some() || find_fn(v, 0, b"if(").is_some()
 }
 
 /// Byte offset of the next `var(` (any case) at or after `from`, outside
 /// quoted strings and not part of a longer name like `myvar(`.
 fn find_var(v: &str, from: usize) -> Option<usize> {
+    find_fn(v, from, b"var(")
+}
+
+/// Byte offset of the next `name(` (`name` lowercase with its `(`, any
+/// case in `v`) at or after `from`, outside quoted strings and not part
+/// of a longer name.
+fn find_fn(v: &str, from: usize, name: &[u8]) -> Option<usize> {
     let b = v.as_bytes();
     let mut i = from;
     let mut quote = 0u8;
@@ -842,9 +851,9 @@ fn find_var(v: &str, from: usize) -> Option<usize> {
             }
         } else if c == b'"' || c == b'\'' {
             quote = c;
-        } else if (c | 0x20) == b'v'
-            && b.len() >= i + 4
-            && b[i..i + 4].eq_ignore_ascii_case(b"var(")
+        } else if (c | 0x20) == name[0]
+            && b.len() >= i + name.len()
+            && b[i..i + name.len()].eq_ignore_ascii_case(name)
             && (i == 0 || !(b[i - 1].is_ascii_alphanumeric() || b[i - 1] == b'-' || b[i - 1] == b'_'))
         {
             return Some(i);
@@ -919,7 +928,161 @@ fn substitute(v: &str, lookup: &mut dyn FnMut(&str) -> Option<String>, depth: u3
         i = close + 1;
     }
     out.push_str(&v[i..]);
+    if find_fn(&out, 0, b"if(").is_some() {
+        return choose_ifs(&out, lookup, depth);
+    }
     Some(out)
+}
+
+/// Replace every `if()` of `v` (CSS Values 5) by the value of its first
+/// branch whose condition holds: `if(style(--x: 1): 10px; else: 20px)`.
+/// The conditions are `style(--name: value)` (the variable has that
+/// value), `style(--name)` (it has a value), `else`, and `not`, `and`
+/// and `or` of them. `media()` and `supports()` never hold here. No
+/// branch holds: the value is not valid (`None`).
+fn choose_ifs(v: &str, lookup: &mut dyn FnMut(&str) -> Option<String>, depth: u32) -> Option<String> {
+    if depth > MAX_DEPTH {
+        return None;
+    }
+    let mut out = String::with_capacity(v.len());
+    let mut i = 0;
+    while let Some(p) = find_fn(v, i, b"if(") {
+        out.push_str(&v[i..p]);
+        let args = p + 3;
+        let (close, _) = find_close(v, args)?;
+        let mut chosen = None;
+        for branch in split_top(&v[args..close], b';') {
+            let (cond, value) = split_once_top(branch, b':')?;
+            if condition(cond.trim(), lookup)? {
+                chosen = Some(value.trim());
+                break;
+            }
+        }
+        // (an `if()` inside the chosen value)
+        out.push_str(&choose_ifs(chosen?, lookup, depth + 1)?);
+        i = close + 1;
+    }
+    out.push_str(&v[i..]);
+    Some(out)
+}
+
+/// Does the condition of an `if()` branch hold? `None`: it is not valid.
+fn condition(c: &str, lookup: &mut dyn FnMut(&str) -> Option<String>) -> Option<bool> {
+    let lower = c.to_ascii_lowercase();
+    if lower == "else" {
+        return Some(true);
+    }
+    if let Some(rest) = lower.strip_prefix("not ") {
+        return condition(&c[c.len() - rest.len()..], lookup).map(|b| !b);
+    }
+    // `a and b`, `a or b` (one kind of joiner, as in @media)
+    for (word, all) in [(" and ", true), (" or ", false)] {
+        let parts = split_word_top(c, word);
+        if parts.len() > 1 {
+            let mut result = all;
+            for part in parts {
+                let holds = condition(part.trim(), lookup)?;
+                result = if all { result && holds } else { result || holds };
+            }
+            return Some(result);
+        }
+    }
+    let inner = |name: &str| lower.strip_prefix(name).and_then(|r| r.strip_suffix(')')).map(|_| &c[name.len()..c.len() - 1]);
+    if let Some(q) = inner("style(") {
+        let q = q.trim();
+        return Some(match split_once_top(q, b':') {
+            Some((name, want)) => lookup(name.trim()).is_some_and(|v| v.trim() == want.trim()),
+            None => q.starts_with("--") && lookup(q).is_some(),
+        });
+    }
+    if inner("media(").is_some() || inner("supports(").is_some() {
+        return Some(false);
+    }
+    // (a condition in parentheses)
+    if let Some(q) = c.strip_prefix('(').and_then(|r| r.strip_suffix(')')) {
+        return condition(q.trim(), lookup);
+    }
+    None
+}
+
+/// `v` split at the top-level bytes `sep` (outside brackets and quotes).
+fn split_top(v: &str, sep: u8) -> Vec<&str> {
+    let mut out = Vec::new();
+    let (mut depth, mut quote, mut start) = (0u32, 0u8, 0);
+    let b = v.as_bytes();
+    let mut i = 0;
+    while i < b.len() {
+        let c = b[i];
+        if quote != 0 {
+            if c == b'\\' {
+                i += 1;
+            } else if c == quote {
+                quote = 0;
+            }
+        } else {
+            match c {
+                b'"' | b'\'' => quote = c,
+                b'(' | b'[' | b'{' => depth += 1,
+                b')' | b']' | b'}' => depth = depth.saturating_sub(1),
+                _ if c == sep && depth == 0 => {
+                    out.push(&v[start..i]);
+                    start = i + 1;
+                }
+                _ => {}
+            }
+        }
+        i += 1;
+    }
+    out.push(&v[start..]);
+    out.retain(|p| !p.trim().is_empty());
+    out
+}
+
+/// `v` split at its first top-level `sep`.
+fn split_once_top(v: &str, sep: u8) -> Option<(&str, &str)> {
+    let (mut depth, mut quote) = (0u32, 0u8);
+    let b = v.as_bytes();
+    let mut i = 0;
+    while i < b.len() {
+        let c = b[i];
+        if quote != 0 {
+            if c == b'\\' {
+                i += 1;
+            } else if c == quote {
+                quote = 0;
+            }
+        } else {
+            match c {
+                b'"' | b'\'' => quote = c,
+                b'(' | b'[' | b'{' => depth += 1,
+                b')' | b']' | b'}' => depth = depth.saturating_sub(1),
+                _ if c == sep && depth == 0 => return Some((&v[..i], &v[i + 1..])),
+                _ => {}
+            }
+        }
+        i += 1;
+    }
+    None
+}
+
+/// `v` split at the top-level word `word` (with its spaces, any case).
+fn split_word_top<'a>(v: &'a str, word: &str) -> Vec<&'a str> {
+    let lower = v.to_ascii_lowercase();
+    let mut out = Vec::new();
+    let (mut depth, mut start) = (0i32, 0);
+    for (i, c) in lower.char_indices() {
+        match c {
+            '(' => depth += 1,
+            ')' => depth -= 1,
+            _ if depth == 0 && i >= start && lower[i..].starts_with(word) => {
+                out.push(&v[start..i]);
+                start = i + word.len();
+            }
+            _ => {}
+        }
+    }
+    out.push(&v[start..]);
+    out
 }
 
 enum VarState {

@@ -286,11 +286,44 @@ impl Easing {
 }
 
 fn parse_time(s: &str) -> Option<f64> {
+    if s.contains('(') {
+        return math_time(s);
+    }
     if let Some(v) = s.strip_suffix("ms") {
         v.parse::<f64>().ok().map(|v| v / 1000.0)
     } else {
         s.strip_suffix('s')?.parse().ok()
     }
+}
+
+/// A time written with math (`calc(3 * 50ms)`, `max(1s, 200ms)`), in
+/// seconds: each time in it is made a number of seconds, then the math
+/// is a number.
+fn math_time(s: &str) -> Option<f64> {
+    let b = s.as_bytes();
+    let mut out = String::with_capacity(s.len() + 8);
+    let mut i = 0;
+    while i < b.len() {
+        let starts_number = (b[i].is_ascii_digit() || b[i] == b'.') && (i == 0 || !(b[i - 1].is_ascii_alphanumeric() || b[i - 1] == b'-' || b[i - 1] == b'_'));
+        if !starts_number {
+            out.push(b[i] as char);
+            i += 1;
+            continue;
+        }
+        let start = i;
+        while i < b.len() && (b[i].is_ascii_digit() || b[i] == b'.') {
+            i += 1;
+        }
+        let n = &s[start..i];
+        let unit_end = (i..b.len()).find(|&k| !b[k].is_ascii_alphabetic()).unwrap_or(b.len());
+        match &s[i..unit_end] {
+            "ms" => out.push_str(&format!("({n} / 1000)")),
+            "s" | "" => out.push_str(n),
+            _ => return None,
+        }
+        i = unit_end;
+    }
+    rf_core::math::parse_number(&out).map(f64::from)
 }
 
 /// The longhand lists of a `transition` or `animation` value (see

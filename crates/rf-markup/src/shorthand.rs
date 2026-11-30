@@ -203,6 +203,10 @@ fn is_number(t: &str) -> bool {
 
 /// A CSS time: `200ms`, `1.5s`.
 fn is_time(t: &str) -> bool {
+    // (a time with math: `calc(3 * 50ms)`; the engine works it out)
+    if ["calc(", "min(", "max(", "clamp("].iter().any(|f| t.starts_with(f)) && (t.contains("ms") || t.contains("s)") || t.contains("s ")) {
+        return true;
+    }
     let n = t.strip_suffix("ms").or_else(|| t.strip_suffix('s'));
     n.is_some_and(is_number)
 }

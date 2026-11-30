@@ -684,6 +684,31 @@ Color channels take the same functions on numbers (`rgb(round(up, 254.2) 0 0)`, 
 }
 ```
 
+`progress(value, start, end)` is where `value` is on the way from `start` to `end`: a number from 0 to 1 (clamped). The three are of one type: `progress(50px, 0px, 200px)` is `0.25`.
+
+### attr(), sibling-index() and if()
+
+These functions read the node or its variables, so a value with one of them is worked out for each node.
+
+| function | gives |
+|---|---|
+| `attr(name type, fallback)` | the node's attribute `name` (`data-w`, a property set on the node) with a type: a unit (`px`, `%`, `em`, `deg`, `s` ...) makes a number of that unit, `number` a number, `type(<length>)` and the other `type()` forms the text as it is (the property checks it), `raw-string` or no type a CSS string. A missing attribute, or a value that does not fit the type, gives the fallback; without one the declaration is dropped |
+| `sibling-index()` | the place of the node among its parent's children, from 1 (`::before` and `::after` do not count) |
+| `sibling-count()` | the number of children of the node's parent |
+| `if(cond: value; cond: value; else: value)` | the value of the first branch whose condition holds. A condition is `style(--name: value)` (the variable has that value), `style(--name)` (it has a value), `else`, or `not`, `and` and `or` of them. `media()` and `supports()` conditions never hold yet. When no branch holds, the declaration is dropped |
+| `contrast-color(color)` | white or black, the one with more contrast to the color (white when they are even) |
+
+```css
+.bar { width: attr(data-value %, 0%); background-color: attr(data-color type(<color>), gray) }
+.stagger > .item { animation-delay: calc(sibling-index() * 50ms) }
+.ring > .dot { rotate: calc(sibling-index() / sibling-count() * 1turn) }
+.btn { --size: big; padding-top: if(style(--size: big): 12px; else: 4px) }
+.tag { --c: #2d6cdf; background-color: var(--c); color: contrast-color(var(--c)) }
+.fill { --n: 4; opacity: progress(var(--n), 0, 10) }
+```
+
+`attr()`, `sibling-index()` and `sibling-count()` work in properties that are not shorthands (`animation-delay`, not `animation`; `padding-top`, not `padding`), in sheets and in `style` attributes. A node whose values use them has a style of its own (alike nodes do not share it), and it is styled again when one of its attributes or its parent's children change. `attr()` in `content` works as before (see [::before and ::after](#before-and-after)).
+
 ### Custom properties and var()
 
 `--name: value` defines a variable. It is inherited by the node's descendants. Define theme variables on `:root`.
