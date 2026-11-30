@@ -286,7 +286,7 @@ may need WebGPU turned on in `chrome://flags`.
 |---|---|
 | [The showcase](https://www.renderfi.com/demos/showcase/) | every demo, with its CSS in a live editor |
 | [Effects](https://www.renderfi.com/demos/web-effects/) | glass with `backdrop-filter`, blend modes, masks, a 3D card flip |
-| [3D views](https://www.renderfi.com/demos/web-3d/) | the built-in 3D pipeline, drawn into render targets |
+| [Product viewer](https://www.renderfi.com/demos/web-3d/) | a PBR scene you turn and zoom (mouse or touch), with a glass panel over it |
 | [Game HUD](https://www.renderfi.com/demos/game-hud/) | a small game whose HUD is markup and CSS |
 | [Hello](https://www.renderfi.com/demos/web-hello/) | the smallest renderfi app for the web |
 

@@ -5,9 +5,10 @@
 //! sided faces, an orthographic camera, and scenes with one sample per
 //! pixel (exact colors, as for picking).
 //!
-//! The web app (`main.rs`) and the native reference of the WebGPU test
-//! (`examples/reference.rs`) both take the views from here, so they draw
-//! the same scenes.
+//! These views are a test, not the demo: the app `web-3d-views`
+//! (`src/bin/views.rs`) and the native reference of the WebGPU test
+//! (`examples/reference.rs`) both take them from here, so they draw the
+//! same scenes, and `web/tests/scene3d.mjs` compares the pixels.
 
 use renderfi::Ui;
 use rf_render::scene3d::{AlphaMode3d, Cull, DrawStyle, Material3d, Scene3d, Shade, Texture3d, Wrap};

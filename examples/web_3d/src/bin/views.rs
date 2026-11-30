@@ -1,9 +1,10 @@
-//! 3D views in a browser: six scenes of the built-in 3D pipeline
-//! (`rf_render::scene3d`) drawn by WebGPU, each into a render target that
-//! an `<image>` shows. The same program runs in a native window.
+//! The test app of the built-in 3D pipeline: six scenes
+//! (`web_3d::pipeline`) drawn by WebGPU, each into a render target that an
+//! `<image>` shows. The same program runs in a native window. (The demo of
+//! the web site is the other program of this package, `web-3d`.)
 //!
-//!   scripts/build_web.sh web-3d && python3 scripts/serve_web.py out/web/web-3d
-//!   cargo run --release -p web-3d        # the native window
+//!   scripts/build_web.sh web-3d web-3d-views
+//!   cargo run --release -p web-3d --bin web-3d-views   # the native window
 //!
 //! scripts/test_web.sh draws the views with WebGPU and compares them with
 //! rf-vulkan's picture (web/tests/scene3d.mjs, examples/reference.rs).
@@ -19,13 +20,13 @@ struct App {
 
 impl rf_app::App for App {
     fn init(&mut self, platform: &mut pf::Platform) -> Result<(), pf::Error> {
-        let (width, height) = web_3d::SIZE;
-        let desc = pf::WindowDesc { title: "renderfi 3D".into(), width, height, app_id: "renderfi.web-3d".into(), ..Default::default() };
-        let mut window = AppWindow::open(platform, &desc, web_3d::ui(), None)?;
+        let (width, height) = web_3d::pipeline::SIZE;
+        let desc = pf::WindowDesc { title: "renderfi 3D views".into(), width, height, app_id: "renderfi.web-3d-views".into(), ..Default::default() };
+        let mut window = AppWindow::open(platform, &desc, web_3d::pipeline::ui(), None)?;
         // the scenes go to the GPU renderer once; the CPU renderer has no
         // render targets and shows the views empty
         if let Some(mut targets) = window.renderer.targets() {
-            for (name, scene) in web_3d::scenes() {
+            for (name, scene) in web_3d::pipeline::scenes() {
                 targets.set_target_scene(name, scene);
             }
         }

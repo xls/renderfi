@@ -3,17 +3,23 @@ name = "web-3d"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "3D views (rf_render::scene3d) for the web, and the app the WebGPU 3D test drives"
+description = "The 3D demo of the web site (a product viewer), and the app the WebGPU 3D test drives"
 publish = false
 
+# The demo: a product viewer.
 [[bin]]
 name = "web-3d"
 path = "src/main.rs"
 
+# The test of the 3D pipeline: six views (web/tests/scene3d.mjs).
+[[bin]]
+name = "web-3d-views"
+path = "src/bin/views.rs"
+
 # The same features on the web and natively, so the native reference draws
 # exactly what the web build draws.
 [dependencies]
-renderfi = { path = "../../crates/renderfi", default-features = false, features = ["default-fonts"] }
+renderfi = { path = "../../crates/renderfi", default-features = false, features = ["default-fonts", "animations"] }
 rf-render = { path = "../../crates/rf-render", default-features = false }
 rf-app = { path = "../../crates/rf-app", default-features = false }
 rf-platform = { path = "../../crates/rf-platform" }
