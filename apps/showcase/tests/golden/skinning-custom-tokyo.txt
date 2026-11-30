@@ -18,7 +18,7 @@ box.copies 220 83 1060x432 o1.00
                 check-label. 275 220 55x17 o1.00
               toggle. 251 248 254x24 o1.00
                 toggle-track. 251 250 36x20 o1.00
-                  toggle-knob. 272 254 11x11 o1.00
+                  toggle-knob. 271 254 11x11 o1.00
                 check-label. 295 252 74x17 o1.00
               radio-group.across 251 280 254x24 o1.00
                 radio. 251 280 49x24 o1.00

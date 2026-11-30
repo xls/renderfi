@@ -1586,6 +1586,8 @@ A box with a `fixed` or `local` layer is drawn again in each frame in which some
 
 `border-style` is `solid` (the default), `dashed`, `dotted`, `double` (two lines, a third of the width each), `groove`, `ridge`, `inset`, `outset` (shaded with a darker form of the color), `none` or `hidden`. A side with `none` or `hidden` is not drawn and takes no room.
 
+As in browsers, the width of a border, an outline and a column rule is whole device pixels. A width over 0 is at least one device pixel, and a larger width is rounded down. On a screen with a pixel scale of 1, `0.5px` and `1.5px` are both 1px. On a screen with a scale of 2 they stay what they are. The layout and the paint use the same width.
+
 The shorthands take a width, a style and a color in any order: `border` for all sides, and `border-top`, `border-right`, `border-bottom` and `border-left` for one side. As in CSS, a part that is left out gets its start value: the width 3 and the style `none`. So write the style. Without a color, the color is `currentColor`, the text color. A border with no `border-color` at all has the text color too (the CSS start value), so `border: 2px solid; border-top-color: transparent` is a spinner in the text color.
 
 ```css

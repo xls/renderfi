@@ -47,7 +47,7 @@ box #root .dark [0 0 1360x860]
         text [1216.2656 11.5 35.625x17] text="Tokyo"
     toggle #dark [1276.8906 8 73.109375x24] checked=true on-change="gallery.scheme" text="Dark"
       toggle-track [1276.8906 10 36x20] part="track"
-        toggle-knob [1297.3906 14.5 11x11] part="knob"
+        toggle-knob [1296.8906 14 11x11] part="knob"
       check-label [1320.8906 11.5 29.109375x17] part="label" text="Dark"
   box .body [0 40 1360x820]
     box .side .sidebar [0 40 190x820]
@@ -147,11 +147,11 @@ box #root .dark [0 0 1360x860]
           box .row [211 151 354.66666x24]
             toggle [211 151 62.1875x24] checked=true text="On"
               toggle-track [211 153 36x20] part="track"
-                toggle-knob [231.5 157.5 11x11] part="knob"
+                toggle-knob [231 157 11x11] part="knob"
               check-label [255 154.5 18.1875x17] part="label" text="On"
             toggle [281.1875 151 63.109375x24] text="Off"
               toggle-track [281.1875 153 36x20] part="track"
-                toggle-knob [285.6875 157.5 11x11] part="knob"
+                toggle-knob [285.1875 157 11x11] part="knob"
               check-label [325.1875 154.5 19.109375x17] part="label" text="Off"
             radio-group [352.29688 151 108.59375x24] flex-direction=row gap=10 value="b"
               radio [352.29688 151 49.53125x24] focusable=false text="One" value="a"

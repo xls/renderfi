@@ -707,12 +707,16 @@ fn the_badge_follows_round_corners() {
         ui.load_document(frame, markup(page), &DocumentPolicy::untrusted().badge("x")).unwrap();
         ui.update(160.0, 120.0);
         let s = ui.render(160, 120, scale);
-        // the padding box: 21..139 x 21..99, corners of radius 7; the frame
-        // is the 2 pixels inside it. Only the left half: the label is top right.
+        // the border is one device pixel (1px at 1x, 0.8px at 1.25x), so
+        // the padding box is 21..139 x 21..99 at 1x, corners of radius 7;
+        // the frame is the 2 pixels inside it. Only the left half: the
+        // label is top right.
+        let b = scale.floor() / scale;
+        let (lo, right, bottom, r) = (20.0 + b, 140.0 - b, 100.0 - b, 8.0 - b);
         let distance = |x: f32, y: f32| {
-            let (cx, cy) = (x.clamp(28.0, 132.0), y.clamp(28.0, 92.0));
+            let (cx, cy) = (x.clamp(20.0 + 8.0, 140.0 - 8.0), y.clamp(20.0 + 8.0, 100.0 - 8.0));
             let (dx, dy) = (x - cx, y - cy);
-            if dx == 0.0 && dy == 0.0 { -(x - 21.0).min(139.0 - x).min(y - 21.0).min(99.0 - y) } else { (dx * dx + dy * dy).sqrt() - 7.0 }
+            if dx == 0.0 && dy == 0.0 { -(x - lo).min(right - x).min(y - lo).min(bottom - y) } else { (dx * dx + dy * dy).sqrt() - r }
         };
         let half = 0.75 / scale; // half a pixel's diagonal, in logical pixels
         let mut on_frame = 0;

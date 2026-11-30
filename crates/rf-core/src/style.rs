@@ -1299,7 +1299,54 @@ pub struct ColumnRule {
     pub line: Line,
 }
 
+/// The width of a line (a border, an outline, a column rule) as browsers
+/// use it: whole device pixels, rounded down, and one device pixel for a
+/// width between 0 and one device pixel. `scale` is device pixels per px.
+/// At scale 1, 0.5px and 1.5px are 1px; at scale 2 they stay.
+pub fn snap_line_width(width: f32, scale: f32) -> f32 {
+    let snaps = width > 0.0 && scale > 0.0 && width.is_finite();
+    if !snaps {
+        return width.max(0.0);
+    }
+    let device = width * scale;
+    // (a little room: a width snapped before stays what it is)
+    let whole = if device < 1.0 { 1.0 } else { (device + 1e-3).floor() };
+    whole / scale
+}
+
 impl ComputedStyle {
+    /// Snap the widths of the border, the outline and the column rule to
+    /// device pixels ([`snap_line_width`]) and give the layout the new
+    /// border. True when one of them has a width (it depends on `scale`).
+    pub fn snap_line_widths(&mut self, scale: f32) -> bool {
+        let mut any = false;
+        let mut moved = false;
+        let mut snap = |w: &mut f32| {
+            if *w > 0.0 {
+                any = true;
+                let s = snap_line_width(*w, scale);
+                moved |= s != *w;
+                *w = s;
+            }
+        };
+        snap(&mut self.paint.border_width);
+        if let Some(d) = &mut self.paint.deco {
+            for side in &mut d.sides {
+                if let Some(w) = &mut side.width {
+                    snap(w);
+                }
+            }
+            snap(&mut d.outline.width);
+        }
+        if let Some(rule) = &mut self.column_rule {
+            snap(&mut rule.width);
+        }
+        if moved {
+            self.sync_border();
+        }
+        any
+    }
+
     /// Give the layout the border widths of the paint style. Call it after
     /// a change of a border width or style.
     pub fn sync_border(&mut self) {
@@ -2588,6 +2635,7 @@ pub fn compute_layered_split(ctx: &Context, node: NodeId, parent_text: &TextStyl
     local.css_env = env.css_env;
     local.rlh = env.rlh;
     local.font = env.font;
+    local.scale = env.scale;
     // (`lh` in `line-height` is the parent's line height)
     local.lh = parent_text.line_px();
     let (mut color, mut accent, mut line_height) = (None, None, None);
@@ -4395,6 +4443,10 @@ fn finish(cs: &mut ComputedStyle, mut late: Late, env: &LenEnv, parent: L::Writi
         for c in d.corners.iter_mut().filter(|c| c.is_none()) {
             *c = Some([r, r]);
         }
+    }
+    // the widths of the lines in whole device pixels (as the layout and the paint use them)
+    if cs.snap_line_widths(env.scale) {
+        env.used.set(env.used.get() | LenEnv::LINES);
     }
     if let Some(value) = late.text_shadow {
         match TextShadows::parse_env(value.as_str().unwrap_or_default(), cs.text.color, env) {

@@ -361,15 +361,16 @@ fn a_flex_button_does_not_center_its_content() {
         let (o, i) = (rect(&ui, outer), rect(&ui, inner));
         (i.0 - o.0, i.1 - o.1)
     };
-    // Chromium: the knob at x = 3.5 (border 1.5 + padding 2), centered in height
+    // Chromium at device pixel ratio 1: the knob at x = 3 (the border of
+    // 1.5px is drawn and laid out as 1px, + padding 2), centered in height
     // (the height is snapped to whole pixels)
-    assert_eq!(rel("switch", "knob").0, 3.5);
+    assert_eq!(rel("switch", "knob").0, 3.0);
     assert!((rel("switch", "knob").1 - 3.5).abs() <= 0.5);
     // the button's own display: the content in the middle
     assert_eq!(rel("plain", "dot").0, 12.5);
     assert!((rel("plain", "dot").1 - 3.5).abs() <= 0.5);
     // a grid: at the start
-    assert_eq!(rel("grid", "cell").0, 3.5);
+    assert_eq!(rel("grid", "cell").0, 3.0);
 }
 
 /// Without the widgets, the preset gives the text fields a browser's look:
