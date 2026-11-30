@@ -1,54 +1,54 @@
 box #root .dark [0 0 1360x860]
   box .bar [0 0 1360x44]
-    text .title [10 13 37x18] text="Skins"
-    menu-bar #menus [57 6 144x32]
-      menu #menu-file .open [57 6 43x32] expanded=true title="File"
-        menu-title [67 13 23x18] part="title" text="File"
-        menu-item [57 6 0x0] on-click="file.new" shortcut="Ctrl+N" text="New"
-        menu-item [57 6 0x0] on-click="file.open" shortcut="Ctrl+O" text="Open..."
-        menu-separator [57 6 0x0]
-        menu-item [57 6 0x0] on-click="file.save" shortcut="Ctrl+S" text="Save"
-        menu-item [57 6 0x0] disabled=true on-click="file.export" text="Export"
-      menu [102 6 46x32] title="Edit"
-        menu-title [112 13 26x18] part="title" text="Edit"
-        menu-item [102 6 0x0] on-click="edit.undo" shortcut="Ctrl+Z" text="Undo"
-        menu-item [102 6 0x0] on-click="edit.redo" shortcut="Ctrl+Shift+Z" text="Redo"
-      menu [150 6 51x32] title="View"
-        menu-title [160 13 31x18] part="title" text="View"
-        menu-item [150 6 0x0] on-click="view.zoom" text="Zoom to fit"
-      popup .menu-popup [57 38 157x145] label="File" left=57px role=menu top=38px
-        popup-item [62 43 147x32] part="item" role=menuitem
-          popup-text [70 50 30x18] part="text" text="New"
-          box [106 59 19x0] flex-grow=1
-          popup-text .popup-shortcut [155 50 42x18] part="text shortcut" text="Ctrl+N"
-        popup-item [62 75 147x32] part="item" role=menuitem
-          popup-text [70 82 48x18] part="text" text="Open..."
-          box [124 91 0x0] flex-grow=1
-          popup-text .popup-shortcut [154 82 43x18] part="text shortcut" text="Ctrl+O"
-        popup-separator [58 110 155x1] part="separator"
-        popup-item [62 114 147x32] part="item" role=menuitem
-          popup-text [70 121 31x18] part="text" text="Save"
-          box [107 130 21x0] flex-grow=1
-          popup-text .popup-shortcut [158 121 39x18] part="text shortcut" text="Ctrl+S"
-        popup-item [62 146 147x32] disabled=true part="item" role=menuitem
-          popup-text [70 153 44x18] part="text" text="Export"
-    box .grow [211 22 706x0]
-    segmented #skin [927 6 333x32] on-change="gallery.skin" value="slate"
-      segmented-thumb [1137 9 57x26] left=209px part="thumb" width=57px
-      segment [930 9 73x26] checked=false focusable=false value="default"
-        text [942 13 49x18] text="Default"
-      segment [1003 9 71x26] focusable=false value="harbor"
-        text [1015 13 47x18] text="Harbor"
-      segment [1074 9 63x26] focusable=false value="mono"
-        text [1086 13 39x18] text="Mono"
-      segment [1137 9 57x26] checked=true focusable=true value="slate"
-        text [1149 13 33x18] text="Slate"
-      segment [1194 9 63x26] focusable=false value="tokyo"
-        text [1206 13 39x18] text="Tokyo"
-    toggle #dark [1270 6 80x32] checked=true on-change="gallery.scheme" text="Dark"
-      toggle-track [1270 12 40x20] part="track"
-        toggle-knob [1294 16 12x12] part="knob"
-      check-label [1318 13 32x18] part="label" text="Dark"
+    text .title [10 13 36.71875x18] text="Skins"
+    menu-bar #menus [56.71875 6 142.09375x32]
+      menu #menu-file .open [56.71875 6 42.390625x32] expanded=true title="File"
+        menu-title [66.71875 13 22.390625x18] part="title" text="File"
+        menu-item [56.71875 6 0x0] on-click="file.new" shortcut="Ctrl+N" text="New"
+        menu-item [56.71875 6 0x0] on-click="file.open" shortcut="Ctrl+O" text="Open..."
+        menu-separator [56.71875 6 0x0]
+        menu-item [56.71875 6 0x0] on-click="file.save" shortcut="Ctrl+S" text="Save"
+        menu-item [56.71875 6 0x0] disabled=true on-click="file.export" text="Export"
+      menu [101.109375 6 45.0625x32] title="Edit"
+        menu-title [111.109375 13 25.0625x18] part="title" text="Edit"
+        menu-item [101.109375 6 0x0] on-click="edit.undo" shortcut="Ctrl+Z" text="Undo"
+        menu-item [101.109375 6 0x0] on-click="edit.redo" shortcut="Ctrl+Shift+Z" text="Redo"
+      menu [148.17188 6 50.640625x32] title="View"
+        menu-title [158.17188 13 30.640625x18] part="title" text="View"
+        menu-item [148.17188 6 0x0] on-click="view.zoom" text="Zoom to fit"
+      popup .menu-popup [57 38 155.60938x145] label="File" left=57px role=menu top=38px
+        popup-item [62 43 145.60938x32] part="item" role=menuitem
+          popup-text [70 50 29.265625x18] part="text" text="New"
+          box [105.265625 59 18.390625x0] flex-grow=1
+          popup-text .popup-shortcut [153.65625 50 41.953125x18] part="text shortcut" text="Ctrl+N"
+        popup-item [62 75 145.60938x32] part="item" role=menuitem
+          popup-text [70 82 47.359375x18] part="text" text="Open..."
+          box [123.359375 91 0x0] flex-grow=1
+          popup-text .popup-shortcut [153.35938 82 42.25x18] part="text shortcut" text="Ctrl+O"
+        popup-separator [58 110 153.60938x1] part="separator"
+        popup-item [62 114 145.60938x32] part="item" role=menuitem
+          popup-text [70 121 30.5625x18] part="text" text="Save"
+          box [106.5625 130 20.046875x0] flex-grow=1
+          popup-text .popup-shortcut [156.60938 121 39x18] part="text shortcut" text="Ctrl+S"
+        popup-item [62 146 145.60938x32] disabled=true part="item" role=menuitem
+          popup-text [70 153 43.109375x18] part="text" text="Export"
+    box .grow [208.8125 22 712.0781x0]
+    segmented #skin [930.8906 6 329.76563x32] on-change="gallery.skin" value="slate"
+      segmented-thumb [1139.1719 9 56.109375x26] left=207.28125px part="thumb" width=56.109375px
+      segment [933.8906 9 72.109375x26] checked=false focusable=false value="default"
+        text [945.8906 13 48.109375x18] text="Default"
+      segment [1006 9 70.875x26] focusable=false value="harbor"
+        text [1018 13 46.875x18] text="Harbor"
+      segment [1076.875 9 62.296875x26] focusable=false value="mono"
+        text [1088.875 13 38.296875x18] text="Mono"
+      segment [1139.1719 9 56.109375x26] checked=true focusable=true value="slate"
+        text [1151.1719 13 32.109375x18] text="Slate"
+      segment [1195.2813 9 62.375x26] focusable=false value="tokyo"
+        text [1207.2813 13 38.375x18] text="Tokyo"
+    toggle #dark [1270.6563 6 79.34375x32] checked=true on-change="gallery.scheme" text="Dark"
+      toggle-track [1270.6563 12 40x20] part="track"
+        toggle-knob [1294.6563 16 12x12] part="knob"
+      check-label [1318.6563 13 31.34375x18] part="label" text="Dark"
   box .body [0 44 1360x816]
     box .side .sidebar [0 44 190x816]
       search-field #filter [8 52 174x32] on-change="gallery.filter" placeholder="Filter"
@@ -125,52 +125,52 @@ box #root .dark [0 0 1360x860]
         box .card [200 54 376.66666x236]
           text .caption [211 65 354.66666x14] text="Buttons and choices"
           box .row [211 87 354.66666x32]
-            button #toast [211 87 66x32] on-click="gallery.toast" tooltip="Shows a toast"
-              text [224 94 40x18] text="Notify"
-            button #ask .primary [285 87 80x32] on-click="gallery.dialog"
-              text [298 94 54x18] text="Dialog..."
-            button [373 87 84x32] disabled=true
-              text [386 94 58x18] text="Disabled"
+            button #toast [211 87 65.734375x32] on-click="gallery.toast" tooltip="Shows a toast"
+              text [224 94 39.734375x18] text="Notify"
+            button #ask .primary [284.73438 87 79.640625x32] on-click="gallery.dialog"
+              text [297.73438 94 53.640625x18] text="Dialog..."
+            button [372.375 87 83.125x32] disabled=true
+              text [385.375 94 57.125x18] text="Disabled"
           box .row [211 127 354.66666x32]
-            checkbox #check [211 127 85x32] checked=true text="Checked"
+            checkbox #check [211 127 84.109375x32] checked=true text="Checked"
               check-box [211 133 20x20] part="box"
                 svg .check-mark [214 136 14x14] part="mark" src="rf-check"
-              check-label [239 134 57x18] part="label" text="Checked"
-            checkbox [304 127 101x32] text="Unchecked"
-              check-box [304 133 20x20] part="box"
-                svg .check-mark [307 136 14x14] part="mark" src="rf-check"
-              check-label [332 134 73x18] part="label" text="Unchecked"
-            checkbox [413 127 86x32] disabled=true text="Disabled"
-              check-box [413 133 20x20] part="box"
-                svg .check-mark [416 136 14x14] part="mark" src="rf-check"
-              check-label [441 134 58x18] part="label" text="Disabled"
+              check-label [239 134 56.109375x18] part="label" text="Checked"
+            checkbox [303.10938 127 100.859375x32] text="Unchecked"
+              check-box [303.10938 133 20x20] part="box"
+                svg .check-mark [306.10938 136 14x14] part="mark" src="rf-check"
+              check-label [331.10938 134 72.859375x18] part="label" text="Unchecked"
+            checkbox [411.96875 127 85.125x32] disabled=true text="Disabled"
+              check-box [411.96875 133 20x20] part="box"
+                svg .check-mark [414.96875 136 14x14] part="mark" src="rf-check"
+              check-label [439.96875 134 57.125x18] part="label" text="Disabled"
           box .row [211 167 354.66666x32]
-            toggle [211 167 68x32] checked=true text="On"
+            toggle [211 167 67.59375x32] checked=true text="On"
               toggle-track [211 173 40x20] part="track"
                 toggle-knob [235 177 12x12] part="knob"
-              check-label [259 174 20x18] part="label" text="On"
-            toggle [287 167 69x32] text="Off"
-              toggle-track [287 173 40x20] part="track"
-                toggle-knob [291 177 12x12] part="knob"
-              check-label [335 174 21x18] part="label" text="Off"
-            radio-group [364 167 121x32] flex-direction=row gap=10 value="b"
-              radio [364 167 56x32] focusable=false text="One" value="a"
-                radio-circle [364 173 20x20] part="circle"
-                  radio-dot [369 178 10x10] part="dot"
-                radio-label [392 174 28x18] part="label" text="One"
-              radio [430 167 55x32] checked=true focusable=true text="Two" value="b"
-                radio-circle [430 173 20x20] part="circle"
-                  radio-dot [435 178 10x10] part="dot"
-                radio-label [458 174 27x18] part="label" text="Two"
+              check-label [259 174 19.59375x18] part="label" text="On"
+            toggle [286.59375 167 68.578125x32] text="Off"
+              toggle-track [286.59375 173 40x20] part="track"
+                toggle-knob [290.59375 177 12x12] part="knob"
+              check-label [334.59375 174 20.578125x18] part="label" text="Off"
+            radio-group [363.17188 167 120.46875x32] flex-direction=row gap=10 value="b"
+              radio [363.17188 167 55.484375x32] focusable=false text="One" value="a"
+                radio-circle [363.17188 173 20x20] part="circle"
+                  radio-dot [368.17188 178 10x10] part="dot"
+                radio-label [391.17188 174 27.484375x18] part="label" text="One"
+              radio [428.65625 167 54.984375x32] checked=true focusable=true text="Two" value="b"
+                radio-circle [428.65625 173 20x20] part="circle"
+                  radio-dot [433.65625 178 10x10] part="dot"
+                radio-label [456.65625 174 26.984375x18] part="label" text="Two"
           box .row [211 207 354.66666x32]
-            segmented [211 207 189x32] value="grid"
-              segmented-thumb [261 210 53x26] left=49px part="thumb" width=53px
-              segment [214 210 47x26] focusable=false value="list"
-                text [226 214 23x18] text="List"
-              segment [261 210 53x26] checked=true focusable=true value="grid"
-                text [273 214 29x18] text="Grid"
-              segment [314 210 83x26] focusable=false value="cols"
-                text [326 214 59x18] text="Columns"
+            segmented [211 207 186.95313x32] value="grid"
+              segmented-thumb [260.71875 210 52.203125x26] left=48.71875px part="thumb" width=52.203125px
+              segment [214 210 46.71875x26] focusable=false value="list"
+                text [226 214 22.71875x18] text="List"
+              segment [260.71875 210 52.203125x26] checked=true focusable=true value="grid"
+                text [272.71875 214 28.203125x18] text="Grid"
+              segment [312.92188 210 82.03125x26] focusable=false value="cols"
+                text [324.92188 214 58.03125x18] text="Columns"
           box .row [211 247 354.66666x32]
             select #select .fill [211 247 173.33333x32] value="solid"
               select-text [223 254 132.33333x18] part="text" text="Solid"
@@ -195,8 +195,8 @@ box #root .dark [0 0 1360x860]
             number-field #number [597.6666 127 173.33333x32] precision=2 step=0.1 text="X" unit=" m" value=1.25 value-text="1.25 m"
               number-arrow .dec [598.6666 128 14x30] part="arrow dec"
                 svg [598.6666 136 14x14] part="icon" src="rf-left"
-              number-label [612.6666 134 11x18] part="label" text="X"
-              number-value [623.6666 134 132.33333x18] part="value" text="1.25 m"
+              number-label [612.6666 134 10.21875x18] part="label" text="X"
+              number-value [622.8854 134 133.11458x18] part="value" text="1.25 m"
               number-arrow .inc [755.99994 128 14x30] part="arrow inc"
                 svg [755.99994 136 14x14] part="icon" src="rf-right"
               number-editor [597.6666 127 0x0] part="editor"
@@ -222,9 +222,9 @@ box #root .dark [0 0 1360x860]
               date-input [598.6666 202 147.33333x18] part="input" text="2026-11-27"
               date-button [745.99994 200 22x22] part="button" src="rf-calendar"
             time-picker #time [778.99994 195 173.33333x32] value="14:05"
-              time-segment .hour [789.99994 201 21x20] label="hour" part="segment hour" text="14" value-text="14"
-              time-separator [811.99994 202 4x18] part="separator" text=":"
-              time-segment .minute [816.99994 201 21x20] label="minute" part="segment minute" text="05" value-text="05"
+              time-segment .hour [789.99994 201 20.03125x20] label="hour" part="segment hour" text="14" value-text="14"
+              time-separator [811.0312 202 3.765625x18] part="separator" text=":"
+              time-segment .minute [815.7968 201 20.03125x20] label="minute" part="segment minute" text="05" value-text="05"
             color-picker #color [597.6666 235 54x32] value=#b87333ff value-text="#b87333" width=54px
               color-swatch [600.6666 238 48x26] background-color=#b87333ff part="swatch"
             spinner [778.99994 242 18x18] src="rf-spinner"
@@ -235,41 +235,41 @@ box #root .dark [0 0 1360x860]
         box .card [973.3333 54 376.66666x236]
           text .caption [984.3333 65 354.66666x14] text="Navigation"
           toolbar [984.3333 87 354.66666x32] label="Edit"
-            button [986.3333 89 48x28] focusable=false on-click="file.new" tooltip="New"
-              text [995.3333 94 30x18] text="New"
-            button [1036.3333 89 49x28] focusable=false on-click="file.save"
-              text [1045.3333 94 31x18] text="Save"
-            toolbar-separator [1090.3333 94 1x18]
-            button [1096.3333 89 61x28] checked=true focusable=true group="mode" on-click="mode.object"
-              text [1105.3333 94 43x18] text="Object"
-            button [1159.3333 89 44x28] focusable=false group="mode" on-click="mode.edit"
-              text [1168.3333 94 26x18] text="Edit"
+            button [986.3333 89 47.265625x28] focusable=false on-click="file.new" tooltip="New"
+              text [995.3333 94 29.265625x18] text="New"
+            button [1035.5989 89 48.5625x28] focusable=false on-click="file.save"
+              text [1044.5989 94 30.5625x18] text="Save"
+            toolbar-separator [1089.1614 94 1x18]
+            button [1095.1614 89 60.828125x28] checked=true focusable=true group="mode" on-click="mode.object"
+              text [1104.1614 94 42.828125x18] text="Object"
+            button [1157.9895 89 43.0625x28] focusable=false group="mode" on-click="mode.edit"
+              text [1166.9895 94 25.0625x18] text="Edit"
             toolbar-overflow [984.3333 87 0x0] part="overflow"
               svg [984.3333 87 0x0] part="icon" src="rf-more"
           breadcrumbs [984.3333 127 354.66666x24]
-            crumb [984.3333 128 52x22] on-click="go" text="Home" value="/"
+            crumb [984.3333 128 51.84375x22] on-click="go" text="Home" value="/"
             crumb-separator .more [984.3333 127 0x0] display=none part="separator more" src="rf-right"
             crumb-more [984.3333 127 0x0] part="more"
               text [984.3333 127 0x0] text="…"
-            crumb-separator [1038.3333 132 14x14] part="separator" src="rf-right"
-            crumb [1054.3333 128 65x22] on-click="go" text="Projects" value="/projects"
-            crumb-separator [1121.3333 132 14x14] part="separator" src="rf-right"
-            crumb .current [1137.3333 128 49x22] selected=true text="skins"
+            crumb-separator [1038.177 132 14x14] part="separator" src="rf-right"
+            crumb [1054.177 128 64.4375x22] on-click="go" text="Projects" value="/projects"
+            crumb-separator [1120.6145 132 14x14] part="separator" src="rf-right"
+            crumb .current [1136.6145 128 48.03125x22] selected=true text="skins"
           tabs #tabs [984.3333 159 354.66666x74] active=0 closable=true height=74px
             tab-strip [984.3333 159 354.66666x32] part="strip"
               tab-scroll .left .off [984.3333 159 0x0] part="scroll left"
                 svg [984.3333 159 0x0] part="icon" src="rf-left"
               tab-list [984.3333 159 354.66666x32] part="list"
-                tab-button .active [984.3333 159 85x32] focusable=true part="button" selected=true
-                  tab-title [996.3333 166 39x18] part="title" text="Scene"
-                  tab-close [1041.3333 167 16x16] part="close" src="rf-close"
-                tab-button [1069.3333 159 94x32] focusable=false part="button"
-                  tab-title [1081.3333 166 48x18] part="title" text="Render"
-                  tab-close [1135.3333 167 16x16] part="close" src="rf-close"
-                tab-button [1163.3333 159 93x32] focusable=false part="button"
-                  tab-title [1175.3333 166 47x18] part="title" text="Output"
-                  tab-close [1228.3333 167 16x16] part="close" src="rf-close"
-                tab-indicator [984.3333 188 85x3] left=0px part="indicator" width=85px
+                tab-button .active [984.3333 159 84.859375x32] focusable=true part="button" selected=true
+                  tab-title [996.3333 166 38.859375x18] part="title" text="Scene"
+                  tab-close [1041.1926 167 16x16] part="close" src="rf-close"
+                tab-button [1069.1926 159 93.546875x32] focusable=false part="button"
+                  tab-title [1081.1926 166 47.546875x18] part="title" text="Render"
+                  tab-close [1134.7395 167 16x16] part="close" src="rf-close"
+                tab-button [1162.7395 159 92.96875x32] focusable=false part="button"
+                  tab-title [1174.7395 166 46.96875x18] part="title" text="Output"
+                  tab-close [1227.7083 167 16x16] part="close" src="rf-close"
+                tab-indicator [984.3333 188 84.859375x3] left=0px part="indicator" width=84.859375px
               tab-scroll .right .off [984.3333 159 0x0] part="scroll right"
                 svg [984.3333 159 0x0] part="icon" src="rf-right"
             tab [984.3333 191 354.66666x42] display=flex title="Scene"
@@ -337,7 +337,7 @@ box #root .dark [0 0 1360x860]
             accordion-section [211 331 228x62] open=true title="Transform"
               accordion-header [211 331 228x30] expanded=true part="header"
                 accordion-arrow [222 339 14x14] part="arrow" src="rf-down"
-                accordion-title [242 337 72x18] part="title" text="Transform"
+                accordion-title [242 337 71.953125x18] part="title" text="Transform"
               accordion-body [211 361 228x32] label="Transform" part="body"
                 slider [219 367 212x20] max=1 min=0 value=0.6 value-text="0.6"
                   slider-track [219 375 212x4] part="track"
@@ -347,7 +347,7 @@ box #root .dark [0 0 1360x860]
             accordion-section .closed [211 396 228x30] title="Material"
               accordion-header [211 396 228x30] expanded=false part="header"
                 accordion-arrow [222 404 14x14] part="arrow" src="rf-down"
-                accordion-title [242 402 60x18] part="title" text="Material"
+                accordion-title [242 402 59.03125x18] part="title" text="Material"
               accordion-body [211 426 228x0] height=0px label="Material" part="body"
                 slider [219 426 212x4] value=0.35 value-text="0.35"
                   slider-track [219 426 212x4] part="track"
@@ -358,7 +358,7 @@ box #root .dark [0 0 1360x860]
             prop-search [211 432 0x0] display=none part="search" placeholder="Search…" placeholder-key="rf.property.search"
             prop-category [217 438 216x28]
               svg .prop-twirl [222 445 14x14] part="twirl" src="rf-down"
-              prop-title [240 443 37x18] part="title" text="Light"
+              prop-title [240 443 36.046875x18] part="title" text="Light"
             prop-body [217 470 216x154]
               prop-row [225 474 202x26]
                 prop-label [225 478 72.72x18] part="label" text="Name"
@@ -397,7 +397,7 @@ box #root .dark [0 0 1360x860]
                     check-label [301.72 591 0x0] display=none part="label"
             prop-category .closed [217 628 216x28]
               svg .prop-twirl [222 635 14x14] part="twirl" src="rf-down"
-              prop-title [240 633 51x18] part="title" text="Render"
+              prop-title [240 633 50.109375x18] part="title" text="Render"
             prop-body .closed [217 660 216x0]
               prop-row [225 660 202x26]
         box .card .flush [460 300 440x550]
@@ -412,11 +412,11 @@ box #root .dark [0 0 1360x860]
               dock-split [911 571 438x278] axis=row flex-direction=row
                 dock-area [911 571 324x278] active=0
                   dock-tabs [911 571 324x28] part="tabs"
-                    dock-tab .active [914 574 63x25] part="tab"
-                      text [926 577.5 39x18] text="Scene"
-                    dock-tab [979 574 63x25] part="tab"
-                      text [991 577.5 39x18] text="Notes"
-                    box [1044 574 173x25] flex-grow=1
+                    dock-tab .active [914 574 62.859375x25] part="tab"
+                      text [926 577.5 38.859375x18] text="Scene"
+                    dock-tab [978.8594 574 62.78125x25] part="tab"
+                      text [990.8594 577.5 38.78125x18] text="Notes"
+                    box [1043.6406 574 173.35938x25] flex-grow=1
                     dock-max [1219 581.5 10x10] part="max"
                   dock-panel #scene-panel [911 599 324x250] title="Scene"
                     text [911 599 324x34] padding=8 8 8 8 text="The first tab of a dock area."
@@ -425,9 +425,9 @@ box #root .dark [0 0 1360x860]
                 dock-handle [1235 571 4x278]
                 dock-area [1239 571 110x278] active=0 flex-basis=110px flex-grow=0
                   dock-tabs [1239 571 110x28] part="tabs"
-                    dock-tab .active [1242 574 49x25] part="tab"
-                      text [1254 577.5 25x18] text="Log"
-                    box [1293 574 38x25] flex-grow=1
+                    dock-tab .active [1242 574 48.421875x25] part="tab"
+                      text [1254 577.5 24.421875x18] text="Log"
+                    box [1292.4219 574 38.578125x25] flex-grow=1
                     dock-max [1333 581.5 10x10] part="max"
                   dock-panel #log-panel [1239 599 110x250] title="Log"
                     text [1239 599 110x34] padding=8 8 8 8 text="Build finished."
@@ -451,8 +451,8 @@ box #root .dark [0 0 1360x860]
       toast-close [1315 711 20x20] part="close" src="rf-close"
     toast .info [1026 750 320x46]
       svg .toast-icon [1041 764 18x18] part="icon" src="rf-info"
-      toast-text [1069 764 172x18] part="text" text="12 objects deleted"
-      toast-action [1251 761 54x24] part="action" text="Undo"
+      toast-text [1069 764 172.70313x18] part="text" text="12 objects deleted"
+      toast-action [1251.7031 761 53.296875x24] part="action" text="Undo"
       toast-close [1315 763 20x20] part="close" src="rf-close"
     toast .error [1026 804 320x42] role=alert
       svg .toast-icon [1041 816 18x18] part="icon" src="rf-error"

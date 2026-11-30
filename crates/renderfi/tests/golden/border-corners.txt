@@ -9,6 +9,6 @@ box [0 0 400x260] align-content=flex-start background-color=#1d1f23ff flex-direc
   box .b [12 148 80x56] border-bottom-left-radius="30px 12px" border-bottom-right-radius="30px 12px" border-bottom-width=3px border-left-width=6px border-right-width=6px border-top-left-radius="30px 12px" border-top-right-radius="30px 12px" border-top-width=3px
   box .b [104 148 80x56] border-color=#f2b84b80 border-radius=12 border-width=4
   box #frame [196 148 120x64] background-color=#1d1f23ff border-color=#3a3d44ff border-radius=6 border-width=1 height=64px width=120px
-    box [197 149 48x62] padding=8 8 8 8
+    box [197 149 47.546875x62] padding=8 8 8 8
       box [197 149 3000x3000] background-color=#e0505030 height=3000px left=0px position=fixed top=0px width=3000px
-      text [205 157 32x46] color=#f2b84bff text="Hello"
+      text [205 157 31.546875x46] color=#f2b84bff text="Hello"

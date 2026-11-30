@@ -23,19 +23,19 @@ box.copies 220 83 1060x432 o1.00
               checkbox.mixed 547 187 130x24 o1.00
                 check-box. 547 191 16x16 o1.00
                   svg.check-mark 549 193 12x12 o1.00
-                check-label. 571 190 89x17 o1.00
+                check-label. 571 190 88x17 o1.00
             box.widget-state 695 165 130x46 o1.00
               text.label 695 165 130x14 o1.00
               checkbox. 695 187 130x24 o0.45
                 check-box. 695 191 16x16 o1.00
                   svg.check-mark 697 193 12x12 o1.00
-                check-label. 719 190 44x17 o1.00
-            box.widget-state 843 165 146x46 o1.00
-              text.label 843 165 146x14 o1.00
-              checkbox. 843 187 146x24 o1.00
+                check-label. 719 190 43x17 o1.00
+            box.widget-state 843 165 145x46 o1.00
+              text.label 843 165 145x14 o1.00
+              checkbox. 843 187 145x24 o1.00
                 check-box. 843 191 16x16 o1.00
                   svg.check-mark 845 193 12x12 o0.00
-                check-label. 867 190 122x17 o1.00
+                check-label. 867 190 121x17 o1.00
         box.widget-card 238 238 1024x94 o1.00
           text.label 251 251 998x14 o1.00
           box.widget-states 251 273 998x46 o1.00
@@ -50,7 +50,7 @@ box.copies 220 83 1060x432 o1.00
               toggle. 399 295 130x24 o1.00
                 toggle-track. 399 297 36x20 o1.00
                   toggle-knob. 404 302 11x11 o1.00
-                check-label. 443 298 61x17 o1.00
+                check-label. 443 298 60x17 o1.00
             box.widget-state 547 273 134x46 o1.00
               text.label 547 273 134x14 o1.00
               toggle. 547 295 134x24 o0.45
@@ -61,5 +61,5 @@ box.copies 220 83 1060x432 o1.00
               text.label 699 273 130x14 o1.00
               toggle. 699 295 130x24 o1.00
                 toggle-track. 699 297 36x20 o1.00
-                  toggle-knob. 720 302 11x11 o1.00
+                  toggle-knob. 719 302 11x11 o1.00
                 check-label. 699 295 0x0 o1.00

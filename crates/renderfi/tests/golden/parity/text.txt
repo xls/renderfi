@@ -1,4 +1,4 @@
 j: 0 0 160 60 color #ffe6e6e6 weight 400 lines 3 radius [0.0, 0.0]
 c: 0 60 160 40 color #ffe6e6e6 weight 400 lines 2 radius [0.0, 0.0]
-w: 0 100 51 20 color #ffe6e6e6 weight 400 lines 1 radius [0.0, 0.0]
+w: 0 100 50.828125 20 color #ffe6e6e6 weight 400 lines 1 radius [0.0, 0.0]
 v: 0 120 160 20 color #ffe6e6e6 weight 450 lines 1 radius [0.0, 0.0]

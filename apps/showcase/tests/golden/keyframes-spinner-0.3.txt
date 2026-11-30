@@ -10,7 +10,7 @@ box.copies 220 81 1060x434 o1.00
               box.dot b 294 185 11x11 o0.70
               box.dot c 287 161 11x11 o0.45
               box.dot d 312 154 11x11 o0.20
-            text.label 292 209 32x14 o1.00
+            text.label 292 209 31x14 o1.00
           box.cell 390 128 140x120 o1.00
             box.dots 439 170 42x10 o1.00
               box. 439 170 10x10 o0.60
@@ -23,4 +23,4 @@ box.copies 220 81 1060x434 o1.00
               box. 604 184 6x9 o1.00
               box. 614 185 6x8 o1.00
               box. 624 185 6x8 o1.00
-            text.label 568 205 87x14 o1.00
+            text.label 569 205 86x14 o1.00

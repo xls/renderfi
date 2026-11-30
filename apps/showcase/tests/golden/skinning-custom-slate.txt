@@ -19,16 +19,16 @@ box.copies 220 88 1060x450 o1.00
               toggle. 251 265 254x32 o1.00
                 toggle-track. 251 271 40x20 o1.00
                   toggle-knob. 275 275 12x12 o1.00
-                check-label. 299 272 81x18 o1.00
+                check-label. 299 272 80x18 o1.00
               radio-group.across 251 305 254x32 o1.00
                 radio. 251 305 55x32 o1.00
                   radio-circle. 251 311 20x20 o1.00
                     radio-dot. 260 320 3x3 o0.00
                   radio-label. 279 312 27x18 o1.00
-                radio. 320 305 60x32 o1.00
+                radio. 320 305 59x32 o1.00
                   radio-circle. 320 311 20x20 o1.00
                     radio-dot. 325 316 10x10 o1.00
-                  radio-label. 348 312 32x18 o1.00
+                  radio-label. 348 312 31x18 o1.00
               slider. 251 345 254x20 o1.00
                 slider-track. 251 353 254x4 o1.00
                   slider-fill. 251 353 152x4 o1.00
@@ -43,19 +43,19 @@ box.copies 220 88 1060x450 o1.00
                 option. 251 384 0x0 o1.00
               input. 251 424 254x32 o1.00
               segmented. 251 464 254x32 o1.00
-                segmented-thumb. 301 467 53x26 o1.00
+                segmented-thumb. 301 467 52x26 o1.00
                 segment. 254 467 47x26 o1.00
                   text. 266 471 23x18 o1.00
-                segment. 301 467 53x26 o1.00
-                  text. 313 471 29x18 o1.00
+                segment. 301 467 52x26 o1.00
+                  text. 313 471 28x18 o1.00
           box.widget-card side retro 530 150 280x370 o1.00
             text.label 545 165 250x14 o1.00
             box.col 545 187 250x318 o1.00
               box.row 545 187 250x30 o1.00
                 button.primary try 545 187 66x30 o1.00
                   text. 561 193 34x18 o1.00
-                button. 623 187 83x30 o1.00
-                  text. 639 193 51x18 o1.00
+                button. 623 187 82x30 o1.00
+                  text. 639 193 50x18 o1.00
               checkbox. 545 225 250x32 o1.00
                 check-box. 545 232 18x18 o1.00
                   svg.check-mark 547 234 14x14 o1.00
@@ -65,14 +65,14 @@ box.copies 220 88 1060x450 o1.00
                   toggle-knob. 567 276 20x20 o1.00
                 check-label. 593 272 101x18 o1.00
               radio-group.across 545 305 250x32 o1.00
-                radio. 545 305 54x32 o1.00
+                radio. 545 305 53x32 o1.00
                   radio-circle. 545 311 20x20 o1.00
                     radio-dot. 554 320 3x3 o0.00
-                  radio-label. 573 312 26x18 o1.00
-                radio. 613 305 62x32 o1.00
-                  radio-circle. 613 311 20x20 o1.00
-                    radio-dot. 618 316 10x10 o1.00
-                  radio-label. 641 312 34x18 o1.00
+                  radio-label. 573 312 25x18 o1.00
+                radio. 612 305 62x32 o1.00
+                  radio-circle. 612 311 20x20 o1.00
+                    radio-dot. 617 316 10x10 o1.00
+                  radio-label. 640 312 34x18 o1.00
               slider. 545 345 250x22 o1.00
                 slider-track. 545 352 250x8 o1.00
                   slider-fill. 547 354 148x4 o1.00
