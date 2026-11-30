@@ -450,3 +450,163 @@ fn random_blockification_changes_equal_full_layouts() {
         }
     }
 }
+
+/// The trees of an updated UI and of a full build are the same: the
+/// first line that differs.
+fn same_tree(ui: &Ui, full: &Ui, what: &str) {
+    // (a text set to nothing is a property; a full build has none)
+    let (a, b) = (strip_ids(&ui.dump_tree()).replace(" text=\"\"", ""), strip_ids(&full.dump_tree()).replace(" text=\"\"", ""));
+    if let Some((x, y)) = a.lines().zip(b.lines()).find(|(x, y)| x != y) {
+        panic!("{what}: the update has\n{x}\na full build\n{y}");
+    }
+    assert_eq!(a, b, "{what}");
+}
+
+/// A full build of `src` with `from` written as `to`, to compare an
+/// updated UI with.
+fn full_of(src: &str, w: f32, h: f32, from: &str, to: &str) -> Ui {
+    load(&src.replacen(from, to, 1), w, h)
+}
+
+const PLAY: &str = r#"<link rel="preset" href="html">
+<body style="margin: 0; padding: 10px; font: 700 12px sans-serif">
+  <style>
+    .act { display: inline-flex; align-items: center; justify-content: center; min-height: 44px; min-width: 96px; padding: 0 12px }
+    .foot { display: flex; width: 200px }
+    .foot > .act { flex: 1 }
+  </style>
+  <span class="foot"><span id="act" class="act">Play</span></span>
+  <span class="foot"><span id="end" class="act" style="justify-content: flex-end; align-items: flex-end">Play</span></span>
+  <span class="foot"><span id="col" class="act" style="flex-direction: column; align-items: flex-start">Play</span></span>
+</body>"#;
+
+/// The words of an inline-flex span are its anonymous item:
+/// justify-content and align-items place them. Chromium: "Play" in the
+/// middle of the 200 x 44 box.
+#[test]
+fn an_inline_flex_span_places_its_own_words() {
+    let mut ui = load(PLAY, 240.0, 200.0);
+    // (the middle, or the right bottom, of the words; and of the content box)
+    let words = |ui: &Ui, id: &str| {
+        let l = ui.layout(ui.find(id).unwrap()).unwrap();
+        let t = l.text.as_ref().unwrap();
+        let line = &t.lines[0];
+        (l.content.x + line.x, l.content.y + line.top, line.width, line.height, l.rect)
+    };
+    let (x, y, w, h, r) = words(&ui, "act");
+    assert_eq!((r.x, r.y, r.width, r.height), (10.0, 10.0, 200.0, 44.0));
+    assert!((x + w / 2.0 - 110.0).abs() < 0.01 && (y + h / 2.0 - 32.0).abs() < 0.01, "{x} {y} {w} {h}");
+    let (x, y, w, h, r) = words(&ui, "end");
+    assert!((x + w - (r.x + r.width - 12.0)).abs() < 0.01 && (y + h - (r.y + r.height)).abs() < 0.01, "{x} {y} {w} {h} {r:?}");
+    // a column: justify-content is down the box, align-items across it
+    let (x, y, _, h, r) = words(&ui, "col");
+    assert!((x - (r.x + 12.0)).abs() < 0.01 && (y + h / 2.0 - (r.y + r.height / 2.0)).abs() < 0.01, "{x} {y} {r:?}");
+    // a new word: still in the middle; an update equals a full build
+    let act = ui.find("act").unwrap();
+    ui.set(act, "text", "Play now").unwrap();
+    ui.update(240.0, 200.0);
+    let (x, _, w, _, _) = words(&ui, "act");
+    assert!((x + w / 2.0 - 110.0).abs() < 0.01);
+    let full = full_of(PLAY, 240.0, 200.0, ">Play<", ">Play now<");
+    let fw = words(&full, "act");
+    assert_eq!((x, w), (fw.0, fw.2));
+    same_tree(&ui, &full, "a new word");
+}
+
+const CHIPS: &str = r#"<link rel="preset" href="html">
+<body style="margin: 0; padding: 10px; font: 700 11px sans-serif">
+  <style>
+    .col { display: flex; flex-direction: column; align-items: center; width: 300px; gap: 8px; padding: 8px 0 }
+    .chip { display: inline-flex; align-items: center; gap: 4px; height: 24px; padding: 0 8px; border: 1px solid #888; white-space: nowrap }
+    .live::before { content: ""; width: 6px; height: 6px; border-radius: 999px; background: currentColor }
+    .end::after { content: ""; width: 6px; height: 6px; background: currentColor }
+  </style>
+  <div class="col">
+    <span id="a" class="chip">128K PLAYING</span>
+    <span id="b" class="chip live">128K PLAYING</span>
+    <div id="c" class="chip live">128K PLAYING</div>
+    <span id="d" class="chip live end">128K PLAYING</span>
+  </div>
+</body>"#;
+
+/// `::before` and `::after` make a node on a span too. In an inline-flex
+/// span its box and the span's words are items: the gap goes between
+/// them and align-items centers the dot. Chromium: the chip with the dot
+/// is 10 px wider (105.3 against 95.3), as wide as the div chip.
+#[test]
+fn a_span_gets_its_before_and_after_nodes() {
+    let mut ui = load(CHIPS, 320.0, 160.0);
+    let (a, b, c, d) = (rect(&ui, "a"), rect(&ui, "b"), rect(&ui, "c"), rect(&ui, "d"));
+    assert!((b.2 - a.2 - 10.0).abs() < 0.01, "{a:?} {b:?}");
+    assert_eq!(b.2, c.2, "the span and the div chip: {b:?} {c:?}");
+    assert!((d.2 - a.2 - 20.0).abs() < 0.01, "before and after: {a:?} {d:?}");
+    let dot = |ui: &Ui, host: &str| {
+        let kids = &ui.context().node(ui.find(host).unwrap()).unwrap().children;
+        let g = kids.iter().copied().find(|&k| type_name(ui, k) == "pseudo-before").expect("a ::before node");
+        let r = ui.layout(g).unwrap().rect;
+        (r.x, r.y, r.width, r.height)
+    };
+    for host in ["b", "c", "d"] {
+        let (r, g) = (rect(&ui, host), dot(&ui, host));
+        assert_eq!((g.2, g.3), (6.0, 6.0), "{host}");
+        // (a box in a text sits on whole pixels: within half a pixel)
+        assert!((g.0 - (r.0 + 9.0)).abs() <= 0.5, "after the border and the padding: {host} {r:?} {g:?}");
+        let l = ui.layout(ui.find(host).unwrap()).unwrap();
+        assert!((g.1 + 3.0 - (r.1 + 12.0)).abs() <= 0.5, "in the middle: {host} {r:?} {g:?} {:?}", l.content);
+    }
+    // the words start after the dot and the gap
+    let words = |ui: &Ui, host: &str| {
+        let l = ui.layout(ui.find(host).unwrap()).unwrap();
+        let t = l.text.as_ref().unwrap();
+        let first = t.glyphs.first().unwrap();
+        l.content.x + first.x
+    };
+    assert!((words(&ui, "b") - (b.0 + 9.0 + 10.0)).abs() < 1.0, "{} {b:?}", words(&ui, "b"));
+    // the class goes and comes back: an update equals a full build
+    let b_node = ui.find("b").unwrap();
+    for on in [false, true, false] {
+        if on {
+            ui.add_class(b_node, "live").unwrap();
+        } else {
+            ui.remove_class(b_node, "live").unwrap();
+        }
+        ui.update(320.0, 160.0);
+        let full = full_of(CHIPS, 320.0, 160.0, r#"id="b" class="chip live""#, if on { r#"id="b" class="chip live""# } else { r#"id="b" class="chip""# });
+        same_tree(&ui, &full, &format!("live = {on}"));
+        assert_eq!(rect(&ui, "b").2, if on { b.2 } else { a.2 });
+    }
+}
+
+const WHEN: &str = r#"<link rel="preset" href="html">
+<body style="margin: 0; padding: 10px; font: 700 12px sans-serif">
+  <style>
+    .when { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px; row-gap: 4px; width: 200px; white-space: nowrap }
+    .when > span:first-child { min-width: 0; white-space: normal }
+    .when > span:last-child { flex: none; margin-left: auto }
+    .when > span:empty { display: none }
+    .when > span:empty + span { margin-left: 0 }
+    .clock { display: inline-flex; align-items: center; gap: 4px }
+    .clock svg { width: 12px; height: 12px }
+  </style>
+  <span class="when"><span id="w1">On now</span><span id="w2"><span class="clock"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/></svg>2h 0m</span></span></span>
+</body>"#;
+
+/// A span with words of its own is not `:empty` (its text is a property,
+/// not a child node). Chromium: "On now" at the left (56.9 px), the clock
+/// at the right. When the text goes, the span is empty.
+#[test]
+fn a_span_with_words_is_not_empty() {
+    let mut ui = load(WHEN, 240.0, 100.0);
+    let (w1, w2) = (rect(&ui, "w1"), rect(&ui, "w2"));
+    assert!(w1.0 == 10.0 && w1.2 > 40.0 && w1.3 > 10.0, "{w1:?}");
+    assert_eq!(w2.0 + w2.2, 210.0, "{w2:?}");
+    let w1_node = ui.find("w1").unwrap();
+    for text in ["", "On now", ""] {
+        ui.set(w1_node, "text", text).unwrap();
+        ui.update(240.0, 100.0);
+        let full = full_of(WHEN, 240.0, 100.0, ">On now<", &format!(">{text}<"));
+        same_tree(&ui, &full, &format!("text = {text:?}"));
+        assert_eq!(rect(&ui, "w2").0, if text.is_empty() { 10.0 } else { w2.0 }, "{text:?} {}", ui.dump_tree());
+    }
+}
+

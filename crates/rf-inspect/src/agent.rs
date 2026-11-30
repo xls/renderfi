@@ -1075,7 +1075,8 @@ impl Agent {
                 let props = info.props.iter().map(|pi| {
                     let mut j = self.property_json(ui, pi);
                     let set = ctx.get_set(node, pi.name);
-                    j.set("value", value_json(ui, &set.cloned().unwrap_or_else(|| pi.default.clone()))).set("isSet", set.is_some());
+                    let value = set.cloned().unwrap_or_else(|| pi.default.clone());
+                    j.set("value", value_json(ui, &ui.shown_value(node, pi.name, &value))).set("isSet", set.is_some());
                     // a language key that wins over this property: what shows is the language's text
                     if let Some(name) = ctx.atom_name(pi.name) {
                         if let Some((key_prop, key, shown)) = ui.shadowed_by(node, &name) {
@@ -1271,7 +1272,8 @@ impl Agent {
             let Some(name) = ctx.atom_name(*atom) else { continue };
             if !style.iter().any(|s| **s == *name) {
                 out.push(Json::Str(name.to_string()));
-                out.push(match value_json(ui, value) {
+                // (the text of a password field: dots)
+                out.push(match value_json(ui, &ui.shown_value(node, *atom, value)) {
                     Json::Str(s) => Json::Str(s),
                     other => Json::Str(other.to_string()),
                 });

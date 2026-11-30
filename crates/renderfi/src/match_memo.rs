@@ -195,7 +195,7 @@ impl MatchMemo {
             }
             Some(_) => {}
         }
-        if self.empty && el.first_child().is_none() {
+        if self.empty && el.first_child().is_none() && !el.has_text() {
             flags |= EMPTY;
         }
         let state = el.state() & self.state_bits;

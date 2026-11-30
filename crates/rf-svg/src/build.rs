@@ -143,6 +143,9 @@ pub(crate) fn axis_rect(path: &[PathCmd]) -> Option<[f32; 4]> {
     Some([x0, y0, x1 - x0, y1 - y0])
 }
 
+/// The box of each element drawn, by its address (`Builder::record_box`).
+pub(crate) type Boxes = HashMap<*const Element, [f64; 4]>;
+
 pub(crate) struct Builder<'a> {
     pub ids: HashMap<String, &'a Element>,
     /// The viewport size, for percentages.
@@ -163,16 +166,27 @@ pub(crate) struct Builder<'a> {
     /// The file of each `<image>` element with pixels, decoded from its
     /// data URL once: the copies that `<use>` makes share the bytes.
     image_files: HashMap<*const Element, std::sync::Arc<[u8]>>,
+    /// The box of each element drawn, by its address, in viewport
+    /// coordinates (`crate::element_boxes`). `None`: not asked for, so a
+    /// plain build pays nothing.
+    boxes: Option<Boxes>,
 }
 
 pub(crate) fn build(root: &Element, src: &str, host: &crate::Host) -> Result<Svg, Error> {
     let mut nested_bytes = MAX_NESTED_BYTES;
-    build_nested(root, src, 0, &mut nested_bytes, host)
+    build_nested(root, src, 0, &mut nested_bytes, host, None).map(|(svg, _)| svg)
+}
+
+/// See `crate::element_boxes`: the picture, and the box of each element
+/// drawn by its address.
+pub(crate) fn build_boxes(root: &Element, src: &str, host: &crate::Host) -> Result<(Svg, Boxes), Error> {
+    let mut nested_bytes = MAX_NESTED_BYTES;
+    build_nested(root, src, 0, &mut nested_bytes, host, Some(HashMap::new())).map(|(svg, b)| (svg, b.unwrap_or_default()))
 }
 
 /// `nested_bytes`: what is left of `MAX_NESTED_BYTES` for the whole
 /// picture; the pictures inside take from the same count.
-fn build_nested(root: &Element, src: &str, image_nesting: usize, nested_bytes: &mut usize, host: &crate::Host) -> Result<Svg, Error> {
+fn build_nested(root: &Element, src: &str, image_nesting: usize, nested_bytes: &mut usize, host: &crate::Host, boxes: Option<Boxes>) -> Result<(Svg, Option<Boxes>), Error> {
     if root.name != "svg" {
         return Err(crate::error_at(src, root.pos, format!("root element is <{}>, expected <svg>", root.name)));
     }
@@ -191,7 +205,7 @@ fn build_nested(root: &Element, src: &str, image_nesting: usize, nested_bytes: &
     let mut ids = HashMap::new();
     collect_ids(root, &mut ids);
     let (vw, vh) = vb.as_ref().map_or((width, height), |v| (v.w, v.h));
-    let mut b = Builder { ids, vw, vh, nodes: 0, items: 0, commands: 0, active: Vec::new(), image_nesting, nested_bytes: *nested_bytes, image_files: HashMap::new() };
+    let mut b = Builder { ids, vw, vh, nodes: 0, items: 0, commands: 0, active: Vec::new(), image_nesting, nested_bytes: *nested_bytes, image_files: HashMap::new(), boxes };
     let mut ctm = match &vb {
         Some(v) => viewbox_matrix(v, root.attr("preserveAspectRatio"), width, height),
         None => IDENTITY,
@@ -216,14 +230,14 @@ fn build_nested(root: &Element, src: &str, image_nesting: usize, nested_bytes: &
         b.effects(&p, ctm, inner, &mut nodes, 0);
     }
     *nested_bytes = b.nested_bytes;
-    Ok(Svg { width: width as f32, height: height as f32, nodes })
+    Ok((Svg { width: width as f32, height: height as f32, nodes }, b.boxes))
 }
 
 /// See `crate::clip_path`.
 pub(crate) fn clip_shapes(root: &Element, id: &str, bbox: [f64; 4]) -> Option<Vec<(Vec<PathCmd>, bool)>> {
     let mut ids = HashMap::new();
     collect_ids(root, &mut ids);
-    let mut b = Builder { ids, vw: bbox[2].max(1.0), vh: bbox[3].max(1.0), nodes: 0, items: 0, commands: 0, active: Vec::new(), image_nesting: 0, nested_bytes: MAX_NESTED_BYTES, image_files: HashMap::new() };
+    let mut b = Builder { ids, vw: bbox[2].max(1.0), vh: bbox[3].max(1.0), nodes: 0, items: 0, commands: 0, active: Vec::new(), image_nesting: 0, nested_bytes: MAX_NESTED_BYTES, image_files: HashMap::new(), boxes: None };
     let mask = b.clip(id, IDENTITY, Some(bbox), 0)?;
     fn walk(nodes: &[Node], out: &mut Vec<(Vec<PathCmd>, bool)>) {
         for n in nodes {
@@ -396,6 +410,35 @@ pub(crate) fn nodes_bounds(nodes: &[Node]) -> Option<[f64; 4]> {
     acc
 }
 
+/// The box of drawn nodes in viewport coordinates: their geometry and
+/// half of their stroke (no blur, no miter tips). For `Builder::record_box`.
+fn drawn_box(nodes: &[Node]) -> Option<[f64; 4]> {
+    let mut acc = None;
+    for n in nodes {
+        match n {
+            Node::Shape(it) => {
+                let t = m64(&it.transform);
+                let pts: Vec<PathCmd> = it.path.iter().map(|c| map_cmd(&t, *c)).collect();
+                let Some(b) = bbox(&pts) else { continue };
+                let pad = it.stroke.as_ref().map_or(0.0, |s| s.width as f64 * 0.5 * if s.non_scaling { 1.0 } else { scale_of(&t) });
+                union(&mut acc, [b[0] - pad, b[1] - pad, b[2] + 2.0 * pad, b[3] + 2.0 * pad]);
+            }
+            Node::Group(g) => {
+                if let Some(b) = drawn_box(&g.children) {
+                    union(&mut acc, b);
+                }
+            }
+            Node::Image(i) => union(&mut acc, map_box(&m64(&i.transform), i.rect.map(|v| v as f64))),
+            Node::Text(t) => {
+                if let Some(b) = text_box(t) {
+                    union(&mut acc, map_box(&m64(&t.transform), b));
+                }
+            }
+        }
+    }
+    acc
+}
+
 /// The geometry box of nodes in the user space that `inv` maps to (no strokes).
 fn nodes_bbox(nodes: &[Node], inv: &M) -> Option<[f64; 4]> {
     let mut acc = None;
@@ -553,7 +596,7 @@ fn length_list(s: Option<&str>, base: f64) -> Vec<f64> {
 impl<'a> Builder<'a> {
     #[cfg(test)]
     pub(crate) fn for_tests(ids: HashMap<String, &'a Element>) -> Builder<'a> {
-        Builder { ids, vw: 100.0, vh: 100.0, nodes: 0, items: 0, commands: 0, active: Vec::new(), image_nesting: 0, nested_bytes: MAX_NESTED_BYTES, image_files: HashMap::new() }
+        Builder { ids, vw: 100.0, vh: 100.0, nodes: 0, items: 0, commands: 0, active: Vec::new(), image_nesting: 0, nested_bytes: MAX_NESTED_BYTES, image_files: HashMap::new(), boxes: None }
     }
 
     pub(crate) fn diag(&self) -> f64 {
@@ -645,7 +688,43 @@ impl<'a> Builder<'a> {
         {
             m = self.around_origin(&p, origin, ctm, t, m, &mut inner);
         }
+        if self.boxes.is_some() {
+            self.record_box(el, &p, &st, m, &inner);
+        }
         self.effects(&p, m, inner, out, depth);
+    }
+
+    /// Keep the box of `el` for `crate::element_boxes`: the box of its
+    /// geometry with its stroke, mapped to the viewport (the box Chromium
+    /// gives an SVG element in `getBoundingClientRect`). A shape has it
+    /// even with no paint; another element has the boxes of its children
+    /// and of what it drew. The first time an element is drawn counts (a
+    /// `use` draws it again).
+    fn record_box(&mut self, el: &Element, p: &[(String, String)], st: &Style, m: M, inner: &[Node]) {
+        let key = el as *const Element;
+        let Some(boxes) = self.boxes.as_ref() else { return };
+        let found = match el.name.as_str() {
+            "path" | "rect" | "circle" | "ellipse" | "line" | "polyline" | "polygon" => self.geometry(el).and_then(|(path, _)| {
+                let pts: Vec<PathCmd> = path.iter().map(|c| map_cmd(&m, *c)).collect();
+                let b = bbox(&pts)?;
+                let stroked = !matches!(st.stroke, crate::style::PaintSpec::None) && st.stroke_width > 0.0;
+                let non_scaling = get(p, "vector-effect").map(str::trim) == Some("non-scaling-stroke");
+                let pad = if !stroked { 0.0 } else if non_scaling { st.stroke_width * 0.5 } else { st.stroke_width * 0.5 * scale_of(&m) };
+                Some([b[0] - pad, b[1] - pad, b[2] + 2.0 * pad, b[3] + 2.0 * pad])
+            }),
+            _ => {
+                let mut acc = drawn_box(inner);
+                for c in &el.children {
+                    if let Some(b) = boxes.get(&(c as *const Element)) {
+                        union(&mut acc, *b);
+                    }
+                }
+                acc
+            }
+        };
+        if let (Some(b), Some(boxes)) = (found, self.boxes.as_mut()) {
+            boxes.entry(key).or_insert(b);
+        }
     }
 
     /// `transform-origin` with `transform-box`: the element's transform
@@ -1341,7 +1420,8 @@ impl<'a> Builder<'a> {
             let Ok(text) = String::from_utf8(data) else { return };
             let Ok(mut root) = crate::xml::parse(&text) else { return };
             crate::css::apply_style_sheets(&mut root);
-            let Ok(svg) = build_nested(&root, &text, self.image_nesting + 1, &mut self.nested_bytes, &crate::Host::default()) else { return };
+            let Ok(svg) = build_nested(&root, &text, self.image_nesting + 1, &mut self.nested_bytes, &crate::Host::default(), None) else { return };
+            let svg = svg.0;
             let (iw, ih) = (svg.width as f64, svg.height as f64);
             let (w, h) = (w.unwrap_or(iw), h.unwrap_or(ih));
             let vb = ViewBox { x: 0.0, y: 0.0, w: iw, h: ih };

@@ -1487,6 +1487,11 @@ pub trait Element: Copy {
     fn first_child(&self) -> Option<Self> {
         None
     }
+    /// The element holds text of its own (an engine where text is a
+    /// property, not a child node): it is not `:empty`. Default: no.
+    fn has_text(&self) -> bool {
+        false
+    }
     /// `state::*` bits.
     fn state(&self) -> u32;
     /// `:placeholder-shown`: a text field that is empty. Asked only for
@@ -1637,6 +1642,9 @@ pub struct Reach {
     pub has_siblings: bool,
     /// `:placeholder-shown` somewhere.
     pub placeholder: bool,
+    /// `:empty` somewhere: it reads the text of an element too
+    /// ([`Element::has_text`]).
+    pub empty: bool,
 }
 
 /// What the stable rules of a [`StyleIndex`] read of an element, besides

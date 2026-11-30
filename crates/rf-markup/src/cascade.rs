@@ -397,6 +397,7 @@ impl Index {
                         }
                     }
                     PseudoClass::PlaceholderShown => self.reach.placeholder = true,
+                    PseudoClass::Empty => self.reach.empty = true,
                     _ => {}
                 }
             }
