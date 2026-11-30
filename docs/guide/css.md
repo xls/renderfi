@@ -8,7 +8,7 @@ The differences from the web that matter most:
 - Sizes are border-box unless `box-sizing: content-box` says otherwise ([sizes](#sizes)).
 - The default `display` is `flex` (a row). The [HTML preset](porting-from-the-web.md) gives `div`, `p` and the other HTML names their HTML defaults.
 - No tables and no floats: Grid and Flex ([what is not supported](#what-is-not-supported)).
-- `z-index` works on every node; a positioned node without one stays in tree order ([position and stacking](#position-and-stacking)).
+- `z-index` works on every node ([position and stacking](#position-and-stacking)).
 - A column break comes between children and between the lines of a `text` node, not inside other boxes ([columns](#columns)).
 - A box has one overflow mode for both directions ([shorthands](#shorthands)).
 - `inherit` copies the computed value for the text properties and re-applies the parent's declared value for the rest ([keywords](#inherit-initial-unset-revert)).
@@ -1117,7 +1117,9 @@ The move is made when the picture is drawn: scrolling lays out nothing. A sticky
 
 1. nodes with a negative `z-index`, lowest first;
 2. everything without a `z-index`, in tree order (a later node is on top);
-3. nodes with `z-index: 0` and sticky nodes, then positive numbers, lowest first. Equal numbers keep the tree order.
+3. positioned nodes without a `z-index` (`position: absolute`, or `relative` set by a rule), nodes with `z-index: 0` and sticky nodes, in tree order; then positive numbers, lowest first. Equal numbers keep the tree order.
+
+This is the paint order of CSS (CSS 2.1, appendix E): an absolute overlay inside a card is drawn above the card's content that comes after it in the tree, without a `z-index`. A positioned node without a `z-index` makes no stacking context: a node with a `z-index` inside it belongs to the stacking context above it. renderfi lifts such a node out of tree order only when an in-flow sibling follows it (else tree order is already the right order), so a list of absolute rows costs nothing.
 
 A node is a stacking context when it has a `z-index`, is `fixed` or `sticky`, has an `opacity` below 1 or a `transform`; the root is one. A node with a `z-index` belongs to the nearest stacking context above it, so a menu deep in a header shows above the content after the header. The nodes between still clip it and scroll it.
 Hit tests use the same order, backwards.
@@ -1125,7 +1127,7 @@ Hit tests use the same order, backwards.
 Where this is not the web's rule:
 
 - `z-index` works on every node, not only on positioned nodes and flex or grid items.
-- A positioned node without a `z-index` stays in tree order: an absolute node is not lifted above later nodes in the flow. Give it `z-index: 0` (or more) for that. (The widgets place their parts with absolute nodes in tree order; the web's order would change their look and make every virtual row of a tree view a lifted node.)
+- A positioned node without a `z-index` is drawn after the in-flow nodes that follow it among its siblings; in-flow nodes that come later further up the tree (the next sibling of its parent, say) still draw over it. Give it `z-index: 0` when that matters.
 - A `filter` or `contain: paint` above a fixed node does not hold it; only a `transform` does.
 - Without any `z-index`, `fixed` or `sticky` node, painting and hit tests are a plain walk of the tree, as before; the sorting is paid only for the nodes that ask for it.
 
@@ -2182,7 +2184,6 @@ Each row says what you write, what happens, and what to use.
 | a box with children that flows across columns | only `text` nodes break across columns; the box stays whole | one node per paragraph (see [columns](#columns)) |
 | `writing-mode` | unknown property | `direction` or the logical properties (`margin-inline`, `padding-inline`, `inset-inline`) follow it |
 | `position: fixed` under a `filter` | placed against the window (a `transform`, `contain: layout` and `contain: paint` do hold it) | see [position and stacking](#position-and-stacking) |
-| `z-index` on a positioned node with `auto` | stays in tree order | `z-index: 0` lifts it |
 
 **Selectors and at-rules**
 

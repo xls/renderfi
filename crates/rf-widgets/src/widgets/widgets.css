@@ -224,9 +224,10 @@ radio:hover radio-circle, radio:focus radio-circle { border-color: var(--accent,
 radio:checked radio-circle { background-color: -rf-accent(var(--accent, #4a8cff)); border-color: -rf-accent(var(--accent, #4a8cff)) }
 radio:checked radio-dot { opacity: 1; transform: scale(1) }
 
-/* segmented: a thumb slides under the chosen segment */
+/* segmented: a thumb slides under the chosen segment (the segments are
+   positioned, so they are drawn after the absolute thumb, as on the web) */
 segmented { height: 26; padding: 2; border-radius: 6; border-width: 1; border-color: var(--line, #3a3d44); background-color: var(--field, #1b1d21) }
-segment { padding: 0 10; gap: 4; border-radius: 4; color: var(--muted, #9aa0aa); transition: color 150ms ease-out }
+segment { position: relative; padding: 0 10; gap: 4; border-radius: 4; color: var(--muted, #9aa0aa); transition: color 150ms ease-out }
 segment:hover { color: var(--fg, #d8dbe0) }
 segment:checked { color: var(--accent-fg, #ffffff) }
 segmented-thumb { top: 2; bottom: 2; border-radius: 4; background-color: -rf-accent(var(--accent, #4a8cff));

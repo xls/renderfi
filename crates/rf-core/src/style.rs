@@ -1172,6 +1172,10 @@ pub struct ComputedStyle {
     /// keeps the box around its children, with its background and hover.
     /// Plain `contents` has no box at all.
     pub contents_box: bool,
+    /// `position` is set to `relative`, `absolute`, `fixed` or `sticky` by
+    /// a sheet or the node (a type's default does not count): a positioned
+    /// box, drawn after the in-flow boxes of its stacking context.
+    pub positioned: bool,
     /// The line between the columns of a box with columns (`column-rule`).
     pub column_rule: Option<Box<ColumnRule>>,
     /// `content-visibility`.
@@ -2332,6 +2336,8 @@ impl StyleBase {
                 }
             }
         }
+        // (every node is `relative` by default: only a declared value positions it)
+        style.positioned = false;
         StyleBase { style, text, transform: late.transform.cloned(), origin: late.origin.cloned(), own }
     }
 }
@@ -2445,7 +2451,7 @@ fn anchor_center(late: &mut Late, bit: u8, on: bool) {
 /// A style with nothing declared.
 fn blank(text: TextStyle) -> ComputedStyle {
     let paint = PaintStyle { background: 0, gradient_to: 0, border_width: 0.0, border_color: 0, border_radius: 0.0, opacity: 1.0, clip: false, window_material: rf_util::Material::None, deco: None, transform: None, effects: None, object: None };
-    ComputedStyle { layout: L::Style::default(), paint, text, vertical_align: VerticalAlign::Baseline, scroll: ScrollStyle::default(), z_index: None, sticky: false, inline: false, list_item: false, contents_box: false, column_rule: None, content_visibility: ContentVisibility::Visible, anchor: None }
+    ComputedStyle { layout: L::Style::default(), paint, text, vertical_align: VerticalAlign::Baseline, scroll: ScrollStyle::default(), z_index: None, sticky: false, inline: false, list_item: false, contents_box: false, positioned: false, column_rule: None, content_visibility: ContentVisibility::Visible, anchor: None }
 }
 
 /// Apply one declared value (already of the property's kind) to a style.
@@ -2498,6 +2504,7 @@ fn apply<'v>(ctx: &Context, cs: &mut ComputedStyle, late: &mut Late<'v>, env: &L
             };
             // (a sticky node is in the flow; it is moved when it is drawn)
             cs.sticky = x == a::STICKY;
+            cs.positioned = x != a::STATIC;
         }
         a::Z_INDEX => cs.z_index = text().trim().parse().ok(),
         a::VISIBILITY => cs.text.hidden = atom(v()) != a::VISIBLE,

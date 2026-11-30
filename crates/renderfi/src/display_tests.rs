@@ -197,3 +197,30 @@ fn inside_markers_and_marker_pictures() {
     let img = ui.context().node(m).unwrap().children[0];
     assert_eq!(ui.get(img, "src").unwrap(), Value::from("dot.png"));
 }
+
+/// The paint order of CSS: a positioned node without a `z-index` is
+/// drawn (and hit) after the in-flow siblings that follow it; one that
+/// no in-flow sibling follows stays in tree order; `position: relative`
+/// set by a rule counts too.
+#[test]
+fn positioned_nodes_are_drawn_after_later_in_flow_siblings() {
+    let css = ".card { width: 200; height: 100; flex-direction: column } .over { position: absolute; left: 0; top: 0; width: 200; height: 100; background-color: #ff0000 }
+               .body { height: 100; background-color: #00ff00 } .rel { position: relative; height: 10; background-color: #0000ff }";
+    let mut ui = page(css, r#"<box><box class="card"><box id="over" class="over"/><box id="body" class="body"/></box></box>"#);
+    let order = |ui: &mut Ui| fills(ui).into_iter().filter(|c| [0xFFFF_0000, 0xFF00_FF00, 0xFF00_00FF].contains(c)).collect::<Vec<_>>();
+    assert_eq!(order(&mut ui), [0xFF00_FF00, 0xFFFF_0000], "the overlay is drawn last");
+    assert_eq!(ui.hit_test(50.0, 50.0), ui.find("over"), "and hit first");
+    // the body goes before the overlay: tree order is the right order, nothing is lifted
+    let (over, body) = (ui.find("over").unwrap(), ui.find("body").unwrap());
+    let card = ui.context().node(over).unwrap().parent.unwrap();
+    ui.insert_child(card, 0, body).unwrap();
+    ui.update(400.0, 300.0);
+    assert_eq!(order(&mut ui), [0xFF00_FF00, 0xFFFF_0000]);
+    assert!(ui.frame.auto_lifted.is_empty());
+    // a declared `relative` node before an in-flow sibling is lifted too
+    ui.set_class(over, "over", false).unwrap();
+    ui.set_class(over, "rel", true).unwrap();
+    ui.insert_child(card, 0, over).unwrap();
+    ui.update(400.0, 300.0);
+    assert_eq!(order(&mut ui), [0xFF00_FF00, 0xFF00_00FF]);
+}

@@ -780,6 +780,17 @@ pub(crate) struct FrameState {
     lifted: FastSet<NodeId>,
     /// The `position: fixed` nodes (also in `lifted`).
     fixed: FastSet<NodeId>,
+    /// Positioned nodes without a `z-index` (`position: absolute`, or a
+    /// declared `relative`), not fixed or sticky. One that has an in-flow
+    /// sibling after it is drawn after the in-flow boxes of its stacking
+    /// context (CSS 2.1 Appendix E): it is in `auto_lifted` and `lifted`.
+    positioned: FastSet<NodeId>,
+    /// The positioned nodes that are lifted for that (z 0, no stacking context).
+    pub(crate) auto_lifted: FastSet<NodeId>,
+    /// `positioned` or the display of a node changed: `auto_lifted` is made again.
+    positioned_dirty: bool,
+    /// `Context::structure_version` when `auto_lifted` was made.
+    positioned_version: u64,
     /// Nodes with `position: fixed`, also the ones under a transform
     /// (which are placed as absolute nodes, so not in `fixed`).
     declared_fixed: FastSet<NodeId>,
@@ -4310,6 +4321,8 @@ impl FrameState {
         self.boxed.clear();
         self.placing.clear();
         self.lifted.clear();
+        self.positioned.clear();
+        self.auto_lifted.clear();
         self.fixed.clear();
         self.declared_fixed.clear();
         self.sticky.clear();
@@ -4422,6 +4435,10 @@ impl FrameState {
                     self.lifted.remove(&n);
                     self.fixed.remove(&n);
                     self.sticky.remove(&n);
+                }
+                if !self.positioned.is_empty() {
+                    self.positioned.remove(&n);
+                    self.auto_lifted.remove(&n);
                 }
                 if !self.declared_fixed.is_empty() {
                     self.declared_fixed.remove(&n);
@@ -5739,7 +5756,24 @@ impl FrameState {
             self.note_anchor(id, &cs, anchored);
         }
         let sticky = (cs.sticky || anchored) && id != pass.root;
-        let lifted = fixed || sticky || (cs.z_index.is_some() && id != pass.root);
+        let stacked = fixed || sticky || (cs.z_index.is_some() && id != pass.root);
+        // a positioned node without a z-index: drawn after the in-flow
+        // boxes when an in-flow sibling follows it (`lift_positioned`)
+        let positioned = !stacked && id != pass.root && (cs.positioned || cs.layout.position.out_of_flow()) && cs.layout.display != L::Display::None;
+        // (what makes a node in-flow content for its positioned siblings)
+        let flow_of = |s: &ComputedStyle| (s.layout.display == L::Display::None, s.layout.position.out_of_flow());
+        let old_flow = self.layouts[i].as_ref().filter(|l| l.id == id).map(|l| flow_of(&l.style));
+        let old_stacked = self.lifted.contains(&id) && !self.auto_lifted.contains(&id);
+        if positioned != self.positioned.contains(&id) || (!self.positioned.is_empty() && (old_flow != Some(flow_of(&cs)) || old_stacked != stacked)) {
+            self.positioned_dirty = true;
+            if positioned {
+                self.positioned.insert(id);
+            } else {
+                self.positioned.remove(&id);
+                self.auto_lifted.remove(&id);
+            }
+        }
+        let lifted = stacked || (positioned && self.auto_lifted.contains(&id));
         for (set, on) in [(&mut self.lifted, lifted), (&mut self.fixed, fixed), (&mut self.sticky, sticky), (&mut self.declared_fixed, declared_fixed)] {
             if on {
                 set.insert(id);
@@ -6364,6 +6398,7 @@ impl FrameState {
                 self.place_anchored(ctx, fonts, font_set, inputs, types, root);
                 self.take_clips(ctx);
             }
+            self.lift_positioned(ctx);
             if !self.lifted.is_empty() || !self.layers.is_empty() {
                 self.build_layers(ctx, root);
             }
@@ -6538,6 +6573,7 @@ impl FrameState {
                 children.iter().for_each(|&c| self.unplace(ctx, c));
             }
         }
+        self.lift_positioned(ctx);
         if !self.lifted.is_empty() || !self.layers.is_empty() {
             self.build_layers(ctx, root);
         }
@@ -6641,6 +6677,73 @@ impl FrameState {
     /// A node with a z-index belongs to the nearest context above it; a
     /// fixed node to the root; a sticky node without a z-index to its
     /// scroll container, if that comes first.
+    /// The paint order of CSS for positioned nodes without a `z-index`: a
+    /// positioned node is drawn after the in-flow boxes of its stacking
+    /// context, in tree order with `z-index: 0`. Only a node that an in-flow
+    /// sibling follows is lifted for that (the others are drawn in that
+    /// order already), and it makes no stacking context. Worked out again
+    /// when the tree's structure or the set of positioned nodes changed:
+    /// one pass over the children of their parents.
+    fn lift_positioned(&mut self, ctx: &Context) {
+        let version = ctx.structure_version();
+        if !self.positioned_dirty && version == self.positioned_version {
+            return;
+        }
+        (self.positioned_dirty, self.positioned_version) = (false, version);
+        if self.positioned.is_empty() && self.auto_lifted.is_empty() {
+            return;
+        }
+        let text = ctx.registry().find(atoms::TEXT);
+        let mut parents: Vec<NodeId> = self.positioned.iter().filter_map(|&n| ctx.node(n).and_then(|x| x.parent)).collect();
+        parents.sort_unstable();
+        parents.dedup();
+        let mut want: FastSet<NodeId> = FastSet::default();
+        for p in parents {
+            // (the boxes in a text flow with it)
+            if let (Some(t), Some(pn)) = (text, ctx.node(p))
+                && ctx.registry().is_a(pn.ty, t)
+            {
+                continue;
+            }
+            let kids = ctx.node(p).map_or(&[][..], |n| &n.children);
+            let mut flow_after = false;
+            for &c in kids.iter().rev() {
+                if self.positioned.contains(&c) {
+                    if flow_after {
+                        want.insert(c);
+                    }
+                } else if !self.lifted.contains(&c) {
+                    flow_after |= self.layout_style(c).is_some_and(|s| s.layout.display != L::Display::None && !s.layout.position.out_of_flow());
+                }
+            }
+            // (the positioned siblings after a lifted one are drawn after it)
+            let mut lifting = false;
+            for &c in kids {
+                if self.positioned.contains(&c) {
+                    if lifting {
+                        want.insert(c);
+                    }
+                    lifting |= want.contains(&c);
+                }
+            }
+        }
+        if want == self.auto_lifted {
+            return;
+        }
+        for &n in &self.auto_lifted {
+            if !want.contains(&n) {
+                self.lifted.remove(&n);
+            }
+        }
+        for &n in &want {
+            self.lifted.insert(n);
+        }
+        self.auto_lifted = want;
+        // (another paint order: no kept piece holds)
+        self.kept.drop_all();
+        self.style_moved = true;
+    }
+
     fn build_layers(&mut self, ctx: &Context, root: NodeId) {
         let mut layers = std::mem::take(&mut self.layers);
         layers.clear();
@@ -6685,7 +6788,7 @@ impl FrameState {
                         opacity *= pl.paint.opacity;
                     }
                     shown &= pl.layout.display != L::Display::None;
-                } else if p == root || self.lifted.contains(&p) || pl.paint.opacity < 1.0 || pl.paint.transform.is_some() || pl.paint.effects.is_some() || (in_scroller && pl.paint.clip) || pl.layout.contain & CONTAINS_ORDER != 0 {
+                } else if p == root || (self.lifted.contains(&p) && !self.auto_lifted.contains(&p)) || pl.paint.opacity < 1.0 || pl.paint.transform.is_some() || pl.paint.effects.is_some() || (in_scroller && pl.paint.clip) || pl.layout.contain & CONTAINS_ORDER != 0 {
                     context = p;
                     break;
                 }

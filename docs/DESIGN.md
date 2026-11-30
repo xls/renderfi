@@ -1671,12 +1671,15 @@ renderfi.
 - **Stacking.** `z-index` makes layers inside a stacking context:
   negatives, then tree order, then 0 and sticky, then positives. Hit tests
   walk the same order backwards. With no z-index, fixed or sticky node the
-  paint and hit walks are the plain tree walk they were. Differences from
-  CSS: `z-index` works on every node, and a positioned node without one
-  stays in tree order. (Tried and left: lifting absolute nodes with
-  `z-index: auto` as CSS does. The widgets build their parts from
-  absolute nodes in tree order: a segmented control's thumb then covered
-  its labels, and every virtual row of a tree view became a lifted node.)
+  paint and hit walks are the plain tree walk they were. A positioned
+  node without a `z-index` (absolute, or a declared `relative`) is drawn
+  with the z 0 nodes, as CSS says, but without a stacking context of its
+  own; it is lifted only when an in-flow sibling follows it
+  (`lift_positioned`, worked out again when the tree's structure or the
+  set of positioned nodes changes), so the absolute rows of a virtual list
+  stay a plain tree walk. Differences from CSS: `z-index` works on every
+  node, and later in-flow nodes further up the tree (not siblings) still
+  draw over such a node.
 - **`position: fixed`** is placed against the window's space and drawn
   from the window's corner, outside its ancestors' clips and scroll
   offsets; inside a widget that places its children too (rf-layout's
