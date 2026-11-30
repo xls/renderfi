@@ -560,11 +560,11 @@ renderfi writes three properties of a node after the layout of each frame, befor
 
 ### Gestures
 
-A node asks for gestures with handler properties: `on-pan`, `on-swipe`, `on-tap`, `on-double-tap`, `on-long-press`, `on-pinch` and `on-rotate`. Mouse, pen and touch come in as the same pointer events, so one handler serves all three. `gesture-axis` locks `on-pan` and `on-swipe` to `x` or `y` (`both` takes any drag), and `gesture-threshold` (4 px) is how far a press moves before it is a pan; until then it is still a tap or a click. A pan that started does not click.
+A node asks for gestures with handler properties: `on-pan`, `on-swipe`, `on-tap`, `on-double-tap`, `on-long-press`, `on-pinch` and `on-rotate`. One handler serves the mouse, pens and fingers (see [Touch and pens](#touch-and-pens) for what a finger does differently). `gesture-axis` locks `on-pan` and `on-swipe` to `x` or `y` (`both` takes any drag), and `gesture-threshold` (4 px; 10 px for a finger or a pen when it is not set) is how far a press moves before it is a pan; until then it is still a tap or a click. A pan that started does not click.
 
-**Who wins.** A press collects the recognizers on its node and the nodes above it. When the pointer passes a threshold, the innermost recognizer whose axis takes the move wins and gets the pointer; the others get nothing for this press. A scroll container with `scroll-drag: mouse` takes only the pans no node inside it claims, and only those its `touch-action` (and the one of the nodes in between) allows. So a row with `on-swipe` and `gesture-axis="x"` in a vertical list swipes sideways, and the list scrolls when the drag goes up or down. A node that takes every drag itself (a text field, `on-drag`, a `draggable` node with `drag-data`) hides its presses from the recognizers above it. A long press that fired wins over everything. Escape sends `pan-cancel`.
+**Who wins.** A press collects the recognizers on its node and the nodes above it. When the pointer passes a threshold, the innermost recognizer whose axis takes the move wins and gets the pointer; the others get nothing for this press. A scroll container with `scroll-drag: mouse` (for a finger or a pen: every scroll container) takes only the pans no node inside it claims, and only those its `touch-action` (and the one of the nodes in between) allows. So a row with `on-swipe` and `gesture-axis="x"` in a vertical list swipes sideways, and the list scrolls when the drag goes up or down. A node that takes every drag itself (a text field, `on-drag`, a `draggable` node with `drag-data`) hides its presses from the recognizers above it. A long press that fired wins over everything. Escape sends `pan-cancel`.
 
-Pinches and turns come from touchpads and touch screens as `Input::Pinch` (rf-app sends the ones of the platform: macOS for now). With a pan they are all a gesture library needs: rf-widgets builds its drawer and carousel on them.
+Pinches and turns come as `Input::Pinch`: from two fingers on a touch screen (see below) and from the touchpad on macOS. With a pan they are all a gesture library needs: rf-widgets builds its drawer and carousel on them.
 
 ```html
 <box style="flex-direction: column; gap: 8; padding: 8">
@@ -573,6 +573,24 @@ Pinches and turns come from touchpads and touch screens as `Input::Pinch` (rf-ap
   <box on-pinch="photo.zoom" on-rotate="photo.turn" style="height: 80; background-color: #26282d"/>
 </box>
 ```
+
+### Touch and pens
+
+A platform that knows the device of a pointer sends `Input::Pointer(PointerEvent { phase, x, y, button, mods, kind, id })`: `kind` is `PointerKind::Touch` for a finger and `PointerKind::Pen` for a pen, and `id` tells the fingers of a multi-touch apart (the web's `pointerType` and `pointerId`). The C API takes the same as `RfInputEvent.pointerKind` and `pointerId` on the pointer events. rf-app sends them on the web (pointer events), on Windows (touch and pen as the mouse messages Windows makes of them: one finger) and on macOS (a tablet's pen). The plain `PointerDown`, `PointerMove` and `PointerUp` events stay the mouse.
+
+The engine then treats a finger as a phone's browser does. Markup and CSS do not change:
+
+- **A drag scrolls.** A finger that moves more than 10 px (`TOUCH_SLOP`) drags the scroll container under it and flings on when it lifts (it springs back or stops at the edge, as `ScrollConfig::rubber_band` says). Every scroll container takes finger drags, not only `scroll-drag: mouse` ones. `touch-action` on the node and the nodes up to the container says which pans it may take: `auto` and `manipulation` both, `pan-x` or `pan-y` one, `none` none (a drawing canvas). A touch on a list that still flings stops it, and is not a click.
+- **A press that becomes a scroll is cancelled**: the button loses `:active` and gets no click. A drag that starts on a text field scrolls too. Plain text is not selected.
+- **A tap is a click at once** (there is no wait for a double tap). The focus moves on the tap, not on the touch, so a finger that scrolls keeps the focus where it was. A tap on a text field gives it the focus and the caret; `Ui::takes_text` is then true, and the platform shows the on-screen keyboard (the web page focuses its hidden text field inside the tap's own event: browsers show the keyboard only then).
+- **A long press** (0.5 s held still) sends `on-long-press`. On a node without one it is a right click: "press" and "release" actions with `PointerButton::Secondary`, which is what opens context menus. No click follows.
+- **`:hover` does not stick.** A finger hovers only while it is down; when it lifts, `on-hover` gets "leave" and nothing has `:hover`. `:active` shows while it is down. A pen hovers like a mouse.
+- **Two fingers** over a node with `on-pinch` or `on-rotate` pinch and turn it: the press of the first finger is cancelled, and the actions get the scale and the angle. Elsewhere the middle of the two fingers moves the press, so a two-finger pan scrolls a list or drives `on-pan`. A press that had two fingers never clicks. More fingers are tracked and ignored.
+- A pen's barrel button is a plain right button press.
+
+`Ui::press_kind` says what made the last press, `Ui::touch_count` how many fingers are down. The tests are in `crates/renderfi/src/touch_tests.rs`.
+
+A layout that must look different on a phone asks CSS, as on the web: `@media (pointer: coarse)` and `(hover: none)` hold when the main pointer is a finger, `(any-pointer: coarse)` when a touch screen is there at all. The platform says which devices there are (see [@media](css.md#media)); `ui.set_pointer_devices` sets them by hand.
 
 ### Motion values
 

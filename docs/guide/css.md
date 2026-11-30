@@ -755,8 +755,8 @@ The other features:
 |---|---|---|
 | `prefers-color-scheme` | `light`, `dark` | the system (rf-app's `AppWindow` sets it, also when the user changes it); `ui.set_preferred_color_scheme(Some(ColorScheme::Dark))` (C: `rfSetPreferredColorScheme`) makes the app choose; light when nothing says (headless, tests) |
 | `prefers-contrast` | `no-preference`, `more`, `less`, `custom` | `ui.set_contrast`; rf-app sets `more` when the system's high contrast is on |
-| `hover`, `any-hover` | `hover`, `none` | `ui.set_pointer`: a mouse (the default) hovers, a touch screen does not |
-| `pointer`, `any-pointer` | `fine`, `coarse`, `none` | `ui.set_pointer` |
+| `pointer`, `hover` | `fine`, `coarse`, `none`; `hover`, `none` | the main pointing device: a mouse (the default) is `fine` and hovers, a finger is `coarse` and does not |
+| `any-pointer`, `any-hover` | `fine`, `coarse`, `none`; `hover`, `none` | all pointing devices: a laptop with a touch screen is `(pointer: fine)` and also `(any-pointer: coarse)`. `(any-pointer: fine) and (any-pointer: coarse)` holds when both are there |
 | `orientation` | `portrait`, `landscape` | the window: landscape when it is wider than high |
 | `aspect-ratio` (and `min-`, `max-`, the range form) | `16/9`, `1.5` | the window |
 | `forced-colors`, `inverted-colors`, `prefers-reduced-transparency`, `prefers-reduced-data`, `scripting`, `update`, `color-gamut`, `display-mode` | as in CSS | fixed answers of a native app: `none`, `no-preference`, `none` (no scripts), `fast`, `srgb`, `standalone` |
@@ -770,6 +770,8 @@ The other features:
   .button { min-height: 44px }
 }
 ```
+
+The pointing devices come from the platform: `ui.set_pointer_devices(PointerDevices { pointer, hover, any_fine, any_coarse, any_hover })` (`PointerDevices::MOUSE` is the default, `PointerDevices::TOUCH` a phone), and rf-app sets what `rf_platform::Appearance::pointer` says. On the web that is the browser's own `(pointer)`, `(hover)`, `(any-pointer)` and `(any-hover)`, followed when they change: a phone gets `(pointer: coarse)` and `(hover: none)`, so a layout switches by itself. Windows asks the system for a mouse and a touch screen (`SM_MOUSEPRESENT`, `SM_DIGITIZER`: a tablet without a mouse is coarse), Wayland takes the seat's devices (a pointer, touch); macOS, X11 and headless say a mouse.
 
 Features about the user and the device are decided when the stylesheet is indexed: rules that do not hold cost nothing, and a change of a setting makes a new index (only when a sheet asks about it).
 

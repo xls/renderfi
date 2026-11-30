@@ -137,15 +137,15 @@ Three more things differ from native code:
 | Renderer | WebGPU (`crates/rf-webgpu`) on the shared GPU builder: rectangles, borders, shadows, text, images, paths, clips, 2D and 3D transforms, styled boxes, render targets filled by a display list, and effect layers (filters with blur and colour matrices, blend modes, masks, group opacity, `backdrop-filter` with its cache), in the same render passes and copies as on Vulkan |
 | Window | the canvas; size from a `ResizeObserver`, scale from `devicePixelRatio` |
 | Safe area | the page's own `env(safe-area-inset-*)`, read from a hidden element; CSS `env()` in the UI gets these values |
-| Pointer | pointer events with capture (mouse, pen, one touch) |
+| Pointer | pointer events with capture. `pointerType` and `pointerId` go with each event: a finger and a pen go through renderfi's touch model (a drag scrolls and flings, a tap clicks at once, a long press is a right click, two fingers pinch or scroll, `:hover` does not stick: [Touch and pens](../guide/markup.md#touch-and-pens)). The canvas has `touch-action: none`, so the browser itself does not scroll, zoom or wait for a double tap |
 | Wheel | pixels, lines and pages (`deltaMode`) |
 | Keyboard | `key` and `code` to `rf_platform::Key` (`keycode::web_key`); on a Mac, Command is reported as Ctrl so shortcuts are the same everywhere |
-| Text and IME | a hidden `<textarea>` has the focus: `input` and composition events |
+| Text and IME | a hidden `<textarea>` has the focus: `input` and composition events. Its `inputmode` is `none` until the app edits text, so a phone shows no keyboard. A tap on a text field turns text input on while the page still handles the tap (rf-app does it at once), and the loader focuses the textarea again inside that `pointerup` (and `touchend` for iOS): browsers open the on-screen keyboard only for a focus inside a tap's own event |
 | Cursor | the CSS `cursor` of the canvas |
 | Clipboard | text: `navigator.clipboard`; Ctrl+V uses the `paste` event (no permission question) |
 | Drops | text, and files as `blob:` URLs in a `text/uri-list` (the name after `#`); a `drop-accept="files"` target gets these URLs as its paths |
 | File dialogs | rf-services: an open dialog is the page's file picker (`<input type="file">`), its files come as the same `blob:` URLs; a save dialog answers at once with the suggested name and `rf_services::write_file` downloads the bytes; no folders, no notifications |
-| Appearance | `prefers-color-scheme`, `prefers-reduced-motion`, `prefers-contrast` |
+| Appearance | `prefers-color-scheme`, `prefers-reduced-motion`, `prefers-contrast`, and the pointing devices: the page's own `(pointer)`, `(hover)`, `(any-pointer)` and `(any-hover)`, with change listeners, are what the UI's `@media` sees (a phone: `(pointer: coarse)` and `(hover: none)`) |
 | Frame clock | `requestAnimationFrame`; an idle page asks for no frames |
 | Assets | a bundle in the program (`rf_bundle`), or `fetch`: `ui.set_assets(HttpAssets::new())` loads paths relative to the page, `ui.set_url_source(HttpAssets::new())` loads URLs |
 | Pointer lock, full screen | the browser's (it only gives them after a click) |
@@ -441,10 +441,18 @@ host of the test in the place of the page:
   reaches the app, that the focus follows the app and Tab works on the
   copy, typing in a text field of the copy, a new slider value, and that
   the status line is said in the polite live region (`web/tests/access.mjs`).
+- touch: the same build gets the DOM pointer events a phone sends
+  (`pointerType: "touch"`, a `pointerId`) on the canvas. A finger drag
+  scrolls the demo list (and flings on) without opening a demo, a tap
+  opens a demo, and a tap on the filter field turns `inputmode` to `text`
+  and focuses the hidden textarea again inside the tap, so typed text
+  reaches the field (`web/tests/touch.mjs`). `web/tests/events.mjs`
+  checks that touch and pen events become `Event::Pointer` with their id.
 
 What no test covers: the rest of the DOM side of `renderfi.js` in a real
 browser (the browser's own events, `navigator.clipboard`, the canvas's
-WebGPU context), and a real screen reader on the copy. It needs a browser.
+WebGPU context), a real phone's keyboard, and a real screen reader on
+the copy. It needs a browser.
 
 The WGSL shaders are made from the GLSL ones by rf-shadergen
 (`cargo run -p rf-shadergen`; `cargo test -p rf-shadergen` fails when they
