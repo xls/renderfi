@@ -616,3 +616,35 @@ fn turned_boxes_update_like_a_full_build() {
     ];
     steps_like_full_builds(TURNED, 412.0, 900.0, &steps);
 }
+
+/// Texts with a line height that is not a whole number of pixels.
+const FRACTIONS: &str = r#"<link rel="preset" href="html"><body style="margin: 0; font: 13px/1.4 sans-serif">
+  <span id="line" style="display: block; font-size: 48px; line-height: .86; white-space: nowrap">FINALE</span>
+  <p id="two" style="margin: 0; width: 60px">two lines here</p>
+  <p id="after" style="margin: 0">after</p>
+</body>"#;
+
+/// On a web page a text keeps the fractions of its line height, in 1/64
+/// px rounded down, as Chromium does: one line of 0.86 x 48 px is 41.27
+/// high (renderfi had 42); two lines of 1.4 x 13 px are 36.39 (37); what
+/// follows starts there.
+#[test]
+fn a_text_keeps_the_fractions_of_its_line_height() {
+    let ui = load(FRACTIONS, 412.0, 900.0);
+    let (line, two, after) = (rect(&ui, "line"), rect(&ui, "two"), rect(&ui, "after"));
+    assert_eq!(line.3, 41.265625, "{line:?}");
+    assert_eq!(two.3, 36.390625, "{two:?}");
+    assert_eq!(two.1, line.3, "{two:?}");
+    assert_eq!(after.1, two.1 + two.3, "{after:?}");
+}
+
+/// The line height and the words change: an update equals a full build.
+#[test]
+fn fractions_of_line_heights_update_like_a_full_build() {
+    let steps: Vec<Step> = vec![
+        Box::new(|ui| ui.set_style(ui.find("line").unwrap(), "line-height: 1.13").unwrap()),
+        Box::new(|ui| ui.set(ui.find("two").unwrap(), "text", "now three lines of words here").unwrap()),
+        Box::new(|ui| ui.set_style(ui.find("two").unwrap(), "line-height: 17.3px").unwrap()),
+    ];
+    steps_like_full_builds(FRACTIONS, 412.0, 900.0, &steps);
+}

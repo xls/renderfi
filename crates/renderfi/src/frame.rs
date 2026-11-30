@@ -4828,6 +4828,12 @@ fn layout_unit(w: f32) -> f32 {
     (w * 64.0).ceil() / 64.0
 }
 
+/// A text height in 1/64 px, rounded down as Chromium does for the height
+/// of lines (a hair of float error above a step stays on it).
+fn layout_unit_floor(h: f32) -> f32 {
+    (h * 64.0 + 0.01).floor() / 64.0
+}
+
 impl Adapter<'_> {
     /// `measure` for a text node.
     fn measure_text(&self, node: NodeId, known: L::Size<Option<f32>>, available: L::Size<L::AvailableSpace>, set: FontSet, ts: &TextStyle) -> Option<L::Size<f32>> {
@@ -4870,9 +4876,13 @@ impl Adapter<'_> {
         }
         let one_line = self.types.one_line(self.ctx, node) || ts.nowrap;
         // (a text that holds only boxes, no letters: as high as its boxes,
-        // as a block of them is; lines of letters are whole pixels high)
+        // as a block of them is. On a web page (the HTML preset) lines of
+        // letters keep the fractions of their line height, in 1/64 px, as
+        // in Chromium: 0.86 x 48 px is 41.27, not 42; elsewhere a text is
+        // whole pixels high)
         let boxes_only = p.inlines.iter().any(|&(_, c)| c != NodeId::NULL) && p.list.iter().all(|p| p.text.bytes().all(|b| b == b'\n'));
-        let height = |h: f32| if boxes_only { h } else { h.ceil() };
+        let web = self.types.anonymous.is_some();
+        let height = |h: f32| if boxes_only { h } else if web { layout_unit_floor(h) } else { h.ceil() };
         // `size-text`: lines the node is at least as wide as (a select's
         // options, see `size_text_width`)
         let floor = self.size_text_width(node, &set, &p, ts);
