@@ -2,7 +2,7 @@
 
 renderfi is a UI library for Rust, with a stable C API. It draws fast UI on the GPU (Vulkan, Direct3D 12, Metal, WebGPU) or on the CPU. It runs on Linux, Windows, macOS and the web, and it can be used instead of Electron to build desktop apps: panels, forms, lists, menus, docking, rich text, vector graphics and 3D views.
 
-You write the UI as **markup and CSS** (an HTML and CSS subset). Your app logic stays in your own language. The UI has no scripts and never calls your code: **input goes in, named actions come out**.
+You write the UI as **markup and CSS** (an HTML and CSS subset), or build it from code with the same node API. Your app logic stays in your own language. Events need no callbacks: **input goes in, named actions come out**, and your loop reads them each frame. (The UI calls your code only where you ask it to: native widgets, plugins, providers.)
 
 This guide is written for an AI model that builds apps with renderfi, and for human developers. Everything in it is tested: the code runs, and the markup and CSS load without warnings.
 
