@@ -450,3 +450,65 @@ fn random_blockification_changes_equal_full_layouts() {
         }
     }
 }
+
+/// The trees of an updated UI and of a full build are the same: the
+/// first line that differs.
+fn same_tree(ui: &Ui, full: &Ui, what: &str) {
+    // (a text set to nothing is a property; a full build has none)
+    let (a, b) = (strip_ids(&ui.dump_tree()).replace(" text=\"\"", ""), strip_ids(&full.dump_tree()).replace(" text=\"\"", ""));
+    if let Some((x, y)) = a.lines().zip(b.lines()).find(|(x, y)| x != y) {
+        panic!("{what}: the update has\n{x}\na full build\n{y}");
+    }
+    assert_eq!(a, b, "{what}");
+}
+
+/// A full build of `src` with `from` written as `to`, to compare an
+/// updated UI with.
+fn full_of(src: &str, w: f32, h: f32, from: &str, to: &str) -> Ui {
+    load(&src.replacen(from, to, 1), w, h)
+}
+
+const PLAY: &str = r#"<link rel="preset" href="html">
+<body style="margin: 0; padding: 10px; font: 700 12px sans-serif">
+  <style>
+    .act { display: inline-flex; align-items: center; justify-content: center; min-height: 44px; min-width: 96px; padding: 0 12px }
+    .foot { display: flex; width: 200px }
+    .foot > .act { flex: 1 }
+  </style>
+  <span class="foot"><span id="act" class="act">Play</span></span>
+  <span class="foot"><span id="end" class="act" style="justify-content: flex-end; align-items: flex-end">Play</span></span>
+  <span class="foot"><span id="col" class="act" style="flex-direction: column; align-items: flex-start">Play</span></span>
+</body>"#;
+
+/// The words of an inline-flex span are its anonymous item:
+/// justify-content and align-items place them. Chromium: "Play" in the
+/// middle of the 200 x 44 box.
+#[test]
+fn an_inline_flex_span_places_its_own_words() {
+    let mut ui = load(PLAY, 240.0, 200.0);
+    // (the middle, or the right bottom, of the words; and of the content box)
+    let words = |ui: &Ui, id: &str| {
+        let l = ui.layout(ui.find(id).unwrap()).unwrap();
+        let t = l.text.as_ref().unwrap();
+        let line = &t.lines[0];
+        (l.content.x + line.x, l.content.y + line.top, line.width, line.height, l.rect)
+    };
+    let (x, y, w, h, r) = words(&ui, "act");
+    assert_eq!((r.x, r.y, r.width, r.height), (10.0, 10.0, 200.0, 44.0));
+    assert!((x + w / 2.0 - 110.0).abs() < 0.01 && (y + h / 2.0 - 32.0).abs() < 0.01, "{x} {y} {w} {h}");
+    let (x, y, w, h, r) = words(&ui, "end");
+    assert!((x + w - (r.x + r.width - 12.0)).abs() < 0.01 && (y + h - (r.y + r.height)).abs() < 0.01, "{x} {y} {w} {h} {r:?}");
+    // a column: justify-content is down the box, align-items across it
+    let (x, y, _, h, r) = words(&ui, "col");
+    assert!((x - (r.x + 12.0)).abs() < 0.01 && (y + h / 2.0 - (r.y + r.height / 2.0)).abs() < 0.01, "{x} {y} {r:?}");
+    // a new word: still in the middle; an update equals a full build
+    let act = ui.find("act").unwrap();
+    ui.set(act, "text", "Play now").unwrap();
+    ui.update(240.0, 200.0);
+    let (x, _, w, _, _) = words(&ui, "act");
+    assert!((x + w / 2.0 - 110.0).abs() < 0.01);
+    let full = full_of(PLAY, 240.0, 200.0, ">Play<", ">Play now<");
+    let fw = words(&full, "act");
+    assert_eq!((x, w), (fw.0, fw.2));
+    same_tree(&ui, &full, "a new word");
+}

@@ -1966,6 +1966,47 @@ pub(crate) fn field_line(content: Rect, height: f32) -> Rect {
     Rect::new(content.x, content.y + dy, content.width, height.max(content.height - 2.0 * dy))
 }
 
+/// The text of a text node with `display: flex` or `grid` (set by the
+/// page, `ComputedStyle::items`) and no children is one anonymous item of
+/// it, as in CSS: `justify-content` and `align-items` (in a grid
+/// `justify-items` and `align-items`) place the block of its lines in the
+/// content box `c`. The lines keep their `text-align` inside the block.
+/// The content box is moved, not its size: the text sits in it as laid
+/// out, and its widest line starts at the item's left edge.
+fn anonymous_item(c: Rect, tl: &rf_text::TextLayout, s: &L::Style) -> Rect {
+    use L::{AlignItems as A, JustifyContent as J};
+    let Some(left) = tl.lines.iter().map(|l| l.x).reduce(f32::min) else { return c };
+    let (w, h) = (tl.width, tl.height);
+    // (the offset of a block of `size` in `room` for a place at start, center or end)
+    let at = |room: f32, size: f32, place: u8| match place {
+        1 => (room - size) / 2.0,
+        2 => room - size,
+        _ => 0.0,
+    };
+    let align = |a: A| match a {
+        A::Center => 1,
+        A::FlexEnd => 2,
+        _ => 0,
+    };
+    let (x, y) = match s.display {
+        L::Display::Grid => (s.grid.as_ref().map_or(0, |g| align(g.justify_items)), align(s.align_items)),
+        _ => {
+            let main = match s.justify_content {
+                J::Center | J::SpaceAround | J::SpaceEvenly => 1,
+                J::FlexEnd => 2,
+                _ => 0,
+            };
+            let main = if matches!(s.flex_direction, L::FlexDirection::RowReverse | L::FlexDirection::ColumnReverse) { 2 - main } else { main };
+            match s.flex_direction {
+                L::FlexDirection::Row | L::FlexDirection::RowReverse => (main, align(s.align_items)),
+                _ => (align(s.align_items), main),
+            }
+        }
+    };
+    // (the item is as wide as its widest line: `text-align` does not move it)
+    Rect::new(c.x + at(c.width, w, x) - left, c.y + at(c.height, h, y), c.width, c.height)
+}
+
 /// The length of the lines of a text in content box `c`: its width, or
 /// its height in a vertical writing mode (the lines run down the box).
 fn line_room(c: Rect, t: &TextStyle) -> f32 {
@@ -8088,9 +8129,11 @@ impl FrameState {
         // bottom alike, not only at the bottom
         // (an input has a field and a text; a textarea, also a kind of
         // input, has only the field)
-        let content = match &nl.field {
-            Some(b) if nl.text.is_some() => field_line(content, b.height),
-            _ => content,
+        let (content, item) = match (&nl.field, &nl.text) {
+            (Some(b), Some(_)) => (field_line(content, b.height), false),
+            // the text of a flex or grid text node: an anonymous item
+            (None, Some(tl)) if is_text && nl.style.items && !nl.style.text.vertical() => (anonymous_item(content, tl, &nl.style.layout), true),
+            _ => (content, false),
         };
         nl.content = content;
         if is_text {
@@ -8129,7 +8172,10 @@ impl FrameState {
                         }
                         None => (at.x + m.0, at.y + m.1),
                     };
-                    stack.push((c, content.x + x.round(), content.y + y.round()));
+                    // (in an anonymous item that is not on whole pixels: the
+                    // box is, as an item of its own would be)
+                    let (x, y) = if item { ((content.x + x).round() - content.x, (content.y + y).round() - content.y) } else { (x.round(), y.round()) };
+                    stack.push((c, content.x + x, content.y + y));
                 }
             }
             if full && let Some(n) = ctx.node(id) {
