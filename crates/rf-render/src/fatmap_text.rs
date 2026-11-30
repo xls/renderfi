@@ -202,8 +202,10 @@ impl TextCache {
                 }
                 count += 1;
                 // a colour glyph has its own key, and sits on whole pixels
+                // (placed by itself: the run's offset is added here)
                 let (i, x) = if g.font.is_color() {
-                    let (key, at) = color_glyph::place(a.fonts, g, a.scale, a.color);
+                    let moved = GlyphInstance { x: g.x + a.offset.0, y: g.y + a.offset.1, ..*g };
+                    let (key, at) = color_glyph::place(a.fonts, &moved, a.scale, a.color);
                     (self.color_mask(key, a.fonts).map(|i| i | COLOR), at[0])
                 } else {
                     (self.mask(key, a.fonts), x)

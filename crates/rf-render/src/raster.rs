@@ -567,6 +567,30 @@ fn stroke_shapes(contours: &[Contour], style: &StrokeStyle, tol: f32) -> Vec<Vec
     out
 }
 
+/// How much of each pixel the non-zero fill of `path` covers (0 to 1, row
+/// by row). `device` maps path space to the pixels.
+pub(crate) fn path_coverage(width: u32, height: u32, path: &Path2D, device: &Transform) -> Vec<f32> {
+    let (w, h) = (width as usize, height as usize);
+    let mut out = vec![0.0; w * h];
+    let scale = (device[0] * device[3] - device[1] * device[2]).abs().sqrt();
+    if !(scale > 0.0 && scale.is_finite()) {
+        return out;
+    }
+    let mut cover = Coverage::new(w, h);
+    for c in &flatten(&path.0.borrow(), 0.1 / scale) {
+        let pts: Vec<Pt> = c.pts.iter().map(|p| map_point(device, p.0, p.1)).collect();
+        cover.polygon(&pts);
+    }
+    for (y, row) in out.chunks_mut(w).enumerate() {
+        let mut sum = 0.0f32;
+        for (x, v) in row.iter_mut().enumerate() {
+            sum += cover.acc[y * (w + 2) + x];
+            *v = sum.abs().min(1.0);
+        }
+    }
+    out
+}
+
 /// Draw one path into a new transparent surface: fill, then stroke.
 /// `device` maps path space to the pixels of the surface.
 pub(crate) fn rasterize_path(
