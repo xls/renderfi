@@ -263,3 +263,41 @@ fn a_family_list_updates_like_a_full_build() {
         assert_eq!(inc.dump_tree(), full.dump_tree(), "step {k}");
     }
 }
+
+/// The link of the sponsored card (`.ad.opb .ad-act { display: none }`)
+/// with its arrow icon, and the counts of a card under a hidden row.
+const HIDDEN: &str = r#"<link rel="preset" href="html"><body style="margin: 0; font: 14px sans-serif">
+  <style>.ad-act { display: none } .icon { width: 13px; height: 13px; display: inline-block }</style>
+  <div id="text" style="padding: 10px">Watch it<span id="act" class="ad-act"><span>Visit </span><span id="arrow" class="icon"></span></span></div>
+  <div id="row" style="display: none"><span id="item"><span id="users" class="icon"></span>4.2K</span></div>
+</body>"#;
+
+/// A node with `display: none` and every node inside it have the box
+/// [0 0 0x0] in the tree dump, as getBoundingClientRect gives: the arrow
+/// in the hidden link and the icon in the hidden row were left out of
+/// the boxes (Chromium: both [0 0 0x0]), the link was at its parent's place.
+#[test]
+fn the_dump_gives_hidden_nodes_an_empty_box() {
+    let ui = load(HIDDEN, 412.0, 900.0);
+    let dump = ui.dump_tree();
+    let line = |id: &str| dump.lines().find(|l| l.contains(&format!("#{id} "))).unwrap_or_else(|| panic!("no #{id} in {dump}")).to_string();
+    for id in ["act", "arrow", "row", "item", "users"] {
+        assert!(line(id).contains("[0 0 0x0]"), "{id}: {}", line(id));
+    }
+    assert!(line("text").contains("[0 0 412x"), "{}", line("text"));
+    // (the layout of a shown node is the same as before)
+    assert!(ui.is_displayed(ui.find("text").unwrap()));
+    assert!(!ui.is_displayed(ui.find("users").unwrap()));
+}
+
+/// The row shows and hides again: an update equals a full build.
+#[test]
+fn hidden_nodes_update_like_a_full_build() {
+    let steps: Vec<Step> = vec![
+        Box::new(|ui| ui.set_style(ui.find("row").unwrap(), "display: block").unwrap()),
+        Box::new(|ui| ui.set_style(ui.find("act").unwrap(), "display: inline").unwrap()),
+        Box::new(|ui| ui.set_style(ui.find("row").unwrap(), "").unwrap()),
+        Box::new(|ui| ui.set_style(ui.find("act").unwrap(), "").unwrap()),
+    ];
+    steps_like_full_builds(HIDDEN, 412.0, 900.0, &steps);
+}

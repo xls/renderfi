@@ -2090,9 +2090,12 @@ impl Ui {
 
     /// Text dump of the laid-out tree: one line per node with type, id,
     /// classes, rect and the properties set on it. For tests, diffs, and AI
-    /// agents checking their UI without looking at pixels.
+    /// agents checking their UI without looking at pixels. With the HTML
+    /// preset a node with `display: none`, and every node inside it, has
+    /// the rect `[0 0 0x0]`, as `getBoundingClientRect` gives in a browser
+    /// (so the dump of a web page compares with a browser's boxes).
     pub fn dump_tree(&self) -> String {
-        self.frame.dump(&self.ctx, self.languages.active_table())
+        self.frame.dump(&self.ctx, self.languages.active_table(), self.html.is_some())
     }
 }
 

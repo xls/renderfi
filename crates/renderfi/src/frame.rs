@@ -11397,12 +11397,18 @@ impl FrameState {
         }
     }
 
-    pub fn dump(&self, ctx: &Context, language: Option<crate::lang::ActiveLang<'_>>) -> String {
+    /// The tree dump of [`crate::Ui::dump_tree`]. `web`: a page of the
+    /// HTML preset.
+    pub fn dump(&self, ctx: &Context, language: Option<crate::lang::ActiveLang<'_>>, web: bool) -> String {
         let mut out = String::new();
         let Some(root) = ctx.root() else { return "(no root)\n".into() };
-        let mut stack = vec![(root, 0usize)];
-        while let Some((id, depth)) = stack.pop() {
+        // (on a web page a node with `display: none`, and every node
+        // inside it, has the box [0 0 0x0], as getBoundingClientRect gives
+        // in a browser)
+        let mut stack = vec![(root, 0usize, false)];
+        while let Some((id, depth, hidden)) = stack.pop() {
             let Some(n) = ctx.node(id) else { continue };
+            let hidden = web && (hidden || self.layout_style(id).is_some_and(|s| s.layout.display == L::Display::None));
             let ty = ctx.registry().get(n.ty).and_then(|t| ctx.atom_name(t.name)).unwrap_or_default();
             let _ = write!(out, "{}{}", "  ".repeat(depth), ty);
             if let Some(Value::String(s)) = n.get_set(atoms::ID) {
@@ -11413,7 +11419,9 @@ impl FrameState {
                     let _ = write!(out, " .{c}");
                 }
             }
-            if let Some(l) = self.layout(id) {
+            if hidden {
+                out.push_str(" [0 0 0x0]");
+            } else if let Some(l) = self.layout(id) {
                 let r = l.rect;
                 let _ = write!(out, " [{} {} {}x{}]", r.x, r.y, r.width, r.height);
             }
@@ -11439,7 +11447,7 @@ impl FrameState {
             out.push('\n');
             self.dump_svg_elements(&mut out, ctx, id, depth + 1);
             for &c in n.children.iter().rev() {
-                stack.push((c, depth + 1));
+                stack.push((c, depth + 1, hidden));
             }
         }
         out
