@@ -558,8 +558,20 @@ impl Ui {
             // (rows that leave keep their place among the others)
             let want = self.order_with_leaving(&have, want);
             if have != want {
-                for n in want {
-                    let _ = self.ctx.append_child(r.node, n);
+                // Only the nodes that are not in their place move: a list
+                // set again with one more row at its end (the way a web
+                // app sets its state) puts in that row and touches no
+                // other. A node that moves is styled again with all below
+                // it, so moving every row would style the whole list.
+                // (Children that are no rows and come first, a `::before`
+                // node, stay first.)
+                let rows: HashSet<NodeId> = want.iter().copied().collect();
+                let first = have.iter().take_while(|n| !rows.contains(n)).count();
+                for (i, n) in want.into_iter().enumerate() {
+                    let at = first + i;
+                    if self.ctx.node(r.node).is_some_and(|p| p.children.get(at) != Some(&n)) {
+                        let _ = self.ctx.insert_child(r.node, at, n);
+                    }
                 }
             }
         }
