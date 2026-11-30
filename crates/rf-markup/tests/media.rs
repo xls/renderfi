@@ -166,3 +166,17 @@ fn resolution() {
     // a resolution is no size of a container
     assert!(rf_markup::parse_stylesheet("@container (min-resolution: 2dppx) { .a { color: red } }").is_err());
 }
+
+/// `(dynamic-range)` and `(video-dynamic-range)`: `standard` always holds,
+/// `high` only when the platform says the screen and the app show HDR.
+#[test]
+fn dynamic_range() {
+    let sheet = rf_markup::parse_stylesheet("@media (dynamic-range: standard) { .s { x: 1 } } @media (dynamic-range: high) { .h { x: 1 } } @media (video-dynamic-range: high) { .v { x: 1 } } @media (dynamic-range) { .b { x: 1 } }").unwrap();
+    let holds = |hdr: bool| {
+        let env = rf_markup::MediaEnv { high_dynamic_range: hdr, ..Default::default() };
+        sheet.rules.iter().map(|r| r.media.as_ref().is_none_or(|m| m.matches_env(&env, (100.0, 100.0)))).collect::<Vec<_>>()
+    };
+    assert_eq!(holds(false), [true, false, false, true]);
+    assert_eq!(holds(true), [true, true, true, true]);
+    assert!(rf_markup::parse_stylesheet("@media (dynamic-range: wide) { .a { x: 1 } }").is_err());
+}

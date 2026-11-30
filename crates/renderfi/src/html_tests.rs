@@ -301,3 +301,26 @@ fn form_widgets_need_rf_widgets() {
         assert!(e.iter().any(|d| d.message.contains(what) && d.message.contains("Widgets::install")), "{src}: {e:?}");
     }
 }
+
+/// `details:open`, `details::details-content` (the children but the
+/// first summary) and `::file-selector-button` (the file input) in the
+/// HTML preset.
+#[test]
+fn details_content_open_and_the_file_button() {
+    let mut ui = Ui::with_threads(1);
+    ui.use_html_preset();
+    ui.set_stylesheet("app", "details::details-content { color: #ff0000 } details:open > summary { color: #0000ff } input::file-selector-button { color: #00ff00 } dialog:open { width: 77px }").unwrap();
+    let root = ui.load_markup(r#"<div><details id="d" open><summary id="s">Title</summary><p id="p">Body</p></details><input id="f" type="file"><dialog id="g" open><p>x</p></dialog></div>"#).unwrap();
+    ui.set_root(root).unwrap();
+    ui.update(400.0, 300.0);
+    let color = |ui: &Ui, id: &str| ui.layout(ui.find(id).unwrap()).unwrap().style.text.color;
+    assert_eq!(color(&ui, "p"), 0xFFFF_0000);
+    assert_eq!(color(&ui, "s"), 0xFF00_00FF);
+    assert_eq!(color(&ui, "f"), 0xFF00_FF00);
+    assert_eq!(ui.layout(ui.find("g").unwrap()).unwrap().rect.width, 77.0);
+    // closed: not :open; its content is hidden
+    ui.set(ui.find("d").unwrap(), "open", false).unwrap();
+    ui.update(400.0, 300.0);
+    assert_ne!(color(&ui, "s"), 0xFF00_00FF);
+    assert!(ui.take_warnings().is_empty(), "{:?}", ui.take_warnings());
+}

@@ -99,9 +99,12 @@ fn errors() {
 fn scope_rules() {
     let s = sheet("@scope (.card) { padding: 4px; .title { x: 1 } :scope > .foot { y: 2 } }");
     assert_eq!(rules(&s), [".card (0, 1, 0) { padding: 4px }", ".card .title (0, 2, 0) { x: 1 }", ".card > .foot (0, 2, 0) { y: 2 }"]);
-    let (s, e) = parse_stylesheet_partial("@scope (.card) to (.body) { .t { x: 1 } }");
-    assert_eq!(e.len(), 1, "the lower limit is reported");
+    // the lower limit: a condition on the last compound, no specificity
+    let s = sheet("@scope (.card) to (.body) { .t { x: 1 } }");
     assert_eq!(rules(&s), [".card .t (0, 2, 0) { x: 1 }"]);
+    assert!(matches!(s.rules[0].selectors[0].parts[1].pseudo.last(), Some(rf_markup::PseudoClass::InScope(_))));
+    let (_, e) = parse_stylesheet_partial("@scope (.card) to .body { .t { x: 1 } }");
+    assert!(e[0].message.contains("lower limit of @scope needs a selector"), "{}", e[0].message);
     let (_, e) = parse_stylesheet_partial("@scope { .t { x: 1 } }");
     assert!(e[0].message.contains("@scope needs a selector"));
 }
