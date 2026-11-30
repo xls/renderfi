@@ -490,3 +490,26 @@ fn size_attributes_of_pictures_are_hints() {
     let wrap = rect(&ui, "wrap");
     assert_eq!(wrap.height, 44.0, "the margin of the rule applies too");
 }
+
+/// The size hints of an inline svg stay when a rule sets its flex
+/// properties: `flex: none` makes the basis `auto`, which is the width
+/// (here the hint), as in Chromium (26 x 26, not the default 16 x 16).
+#[test]
+fn size_hints_stay_under_flex_none() {
+    let (ui, _) = load(
+        r#"<link rel="preset" href="html">
+<div style="display: flex; flex-direction: column; align-items: flex-start">
+  <style>.qm-tile svg { flex: none }</style>
+  <div class="qm-tile" style="display: flex; flex-direction: column">
+    <svg id="icon" width="26" height="26" viewBox="0 -960 960 960" class="icon"><path d="M0 0H960V-960H0Z"/></svg>
+  </div>
+  <div class="qm-tile" style="display: flex">
+    <svg id="row" width="26" height="26" viewBox="0 -960 960 960"><path d="M0 0H960V-960H0Z"/></svg>
+  </div>
+</div>"#,
+    );
+    for name in ["icon", "row"] {
+        let r = rect(&ui, name);
+        assert_eq!((r.width, r.height), (26.0, 26.0), "{name}");
+    }
+}
