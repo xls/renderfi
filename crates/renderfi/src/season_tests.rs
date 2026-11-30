@@ -648,3 +648,42 @@ fn fractions_of_line_heights_update_like_a_full_build() {
     ];
     steps_like_full_builds(FRACTIONS, 412.0, 900.0, &steps);
 }
+
+/// litty's carousel poster title on /play: a block span in an inline span
+/// in a block span, its words on one line (`white-space: nowrap`) wider
+/// than the box; the same with a div, and without the inline span.
+const FIT: &str = r#"<link rel="preset" href="html"><body style="margin: 0; font: 48px sans-serif">
+  <span id="fit" style="display: block; width: 200px"><span style="font-size: 48px"><span id="line" style="display: block; line-height: .86; white-space: nowrap">FINALE NIGHT TONIGHT</span></span></span>
+  <span id="fit2" style="display: block; width: 200px"><span style="font-size: 48px"><div id="div" style="line-height: .86; white-space: nowrap">FINALE NIGHT TONIGHT</div></span></span>
+  <span id="fit3" style="display: block; width: 200px"><span id="line3" style="display: block; line-height: .86; white-space: nowrap">FINALE NIGHT TONIGHT</span></span>
+</body>"#;
+
+/// A block inside an inline splits the inline around it: the empty parts
+/// before and after make no line, and the block keeps its own
+/// `white-space` and line height. Chromium: .fit and .line 200 wide, one
+/// line of 0.86 x 48 = 41.27 (renderfi had three lines, 123.84); with the
+/// div the same (renderfi had empty lines around it, 65); without the
+/// inline span the same.
+#[test]
+fn a_block_in_an_inline_span_keeps_its_own_line() {
+    let ui = load(FIT, 412.0, 900.0);
+    for (outer, inner) in [("fit", "line"), ("fit2", "div"), ("fit3", "line3")] {
+        let (o, i) = (rect(&ui, outer), rect(&ui, inner));
+        assert_eq!((i.0, i.1, i.2), (o.0, o.1, 200.0), "{inner}: {i:?} in {o:?}");
+        assert_eq!(i.3, 41.265625, "one line: {inner}: {i:?}");
+        assert_eq!(o.3, i.3, "{outer} as high as {inner}: {o:?} {i:?}");
+    }
+}
+
+/// The block becomes inline and back, its white-space changes: an update
+/// equals a full build.
+#[test]
+fn a_block_in_an_inline_span_updates_like_a_full_build() {
+    let steps: Vec<Step> = vec![
+        Box::new(|ui| ui.set_style(ui.find("line").unwrap(), "display: inline").unwrap()),
+        Box::new(|ui| ui.set_style(ui.find("line").unwrap(), "display: block; white-space: normal").unwrap()),
+        Box::new(|ui| ui.set_style(ui.find("div").unwrap(), "white-space: normal").unwrap()),
+        Box::new(|ui| ui.set_style(ui.find("line").unwrap(), "").unwrap()),
+    ];
+    steps_like_full_builds(FIT, 412.0, 900.0, &steps);
+}

@@ -45,6 +45,7 @@ const STYLES: &str = "
 @layer preset-html {
   :root { font-size: 16px; line-height: normal; color: black; user-select: text }
   head, title, meta { display: none }
+  html, body, div, section, header, footer, nav, main, article, aside, blockquote, figure, figcaption, ul, ol, dl, dt, dd, p, h1, h2, h3, h4, h5, h6, pre, hr, fieldset, details, summary { display: block }
   body { margin: 8px }
   p, ul, ol, dl, pre, figure, blockquote { margin: 1em 0 }
   blockquote, figure { margin-left: 40px; margin-right: 40px }

@@ -3315,10 +3315,13 @@ fn flows(ctx: &Context, node: NodeId, types: TextTypes, (inline, atomic): (bool,
 /// content or its width) and sitting in the line as one object like a
 /// picture; a box with `display: flex` or `grid` (a block in the line: on
 /// a line of its own, as wide as the line, its children are its items);
-/// or a box with `position: absolute` or `fixed`, which takes no room in
-/// the line and is placed against its containing block.
+/// or a box with `display: block` set by the page (a block in the line,
+/// as a flex box: its text is laid out on its own, with its own
+/// `white-space` and line height; CSS splits the inline around it); or a
+/// box with `position: absolute` or `fixed`, which takes no room in the
+/// line and is placed against its containing block.
 fn atomic(cs: &ComputedStyle) -> bool {
-    (cs.inline_box || cs.items || cs.layout.position.out_of_flow()) && cs.layout.display != L::Display::None
+    (cs.inline_box || cs.items || (cs.block && !cs.inline) || cs.layout.position.out_of_flow()) && cs.layout.display != L::Display::None
 }
 
 /// Is a node with style `cs` a block-level box that is in a line of text:
@@ -4282,6 +4285,9 @@ struct Adapter<'a> {
     measured: RefCell<Measured>,
     /// How many layouts on the side are running (they nest).
     nested: std::cell::Cell<u32>,
+    /// A text is being measured for its own width: a block in its lines
+    /// is as wide as its content, not as the line (see `inline_child`).
+    natural_blocks: std::cell::Cell<bool>,
     /// Caches for layouts on the side, see `Adapter::side`.
     scratch: &'a RefCell<Vec<L::LayoutCache<NodeId>>>,
     text_cache: &'a RefCell<TextCache>,
@@ -4335,6 +4341,7 @@ impl<'a> Adapter<'a> {
             holder: std::cell::Cell::new(None),
             measured: RefCell::default(),
             nested: Default::default(),
+            natural_blocks: Default::default(),
             scratch,
             text_cache,
             native: inputs.native.map(|store| crate::native::LayoutHook::new(store, vars, sheets, scale, inputs.now, inputs.focused)),
@@ -4470,12 +4477,21 @@ impl<'a> Adapter<'a> {
         let room = room.filter(|_| !self.computed(child).is_some_and(|cs| cs.layout.position.out_of_flow()));
         // (fractions of a pixel count: a box as wide as the room fits; a
         // flex or grid box with an auto width is as wide as the line)
-        let wide = self.computed(child).is_some_and(|cs| block_box(cs) && cs.layout.size.width == L::Dimension::Auto);
+        let wide = !self.natural_blocks.get() && self.computed(child).is_some_and(|cs| block_box(cs) && cs.layout.size.width == L::Dimension::Auto);
         let limit = room.map(|r| (r - margins).max(0.0)).filter(|&r| wide || c.natural > r + 0.01);
         if c.limit == limit { c } else { self.lay_inline(child, limit, Some(c.natural), em, fill) }
     }
 
     fn lay_inline(&self, child: NodeId, limit: Option<f32>, natural: Option<f32>, em: f32, fill: (Option<f32>, Option<f32>)) -> InlineChild {
+        // (the box itself is laid out as it is: its own blocks are as wide
+        // as its lines)
+        let natural_blocks = self.natural_blocks.replace(false);
+        let c = self.lay_inline_now(child, limit, natural, em, fill);
+        self.natural_blocks.set(natural_blocks);
+        c
+    }
+
+    fn lay_inline_now(&self, child: NodeId, limit: Option<f32>, natural: Option<f32>, em: f32, fill: (Option<f32>, Option<f32>)) -> InlineChild {
         let width = limit.map_or(L::AvailableSpace::MaxContent, L::AvailableSpace::Definite);
         let mut tree = self;
         if fill.0.is_some() || fill.1.is_some() {
@@ -4912,7 +4928,11 @@ impl Adapter<'_> {
                 return Some(L::Size { width: known.width.unwrap_or(layout_unit(w)), height: known.height.unwrap_or(height(h)) });
             }
         };
+        // (a block in a line of a text measured for its own width is as
+        // wide as its content: the text is not as wide as the room)
+        let natural_blocks = self.natural_blocks.replace(known.width.is_none());
         let tl = self.paragraph(node, &set, &p, ts, Widths::wrap(max_width));
+        self.natural_blocks.set(natural_blocks);
         // the width keeps its fractions, as in browsers (a tab of 59.47 px
         // is not 60; see `layout_unit`)
         let h = height(tl.height);
