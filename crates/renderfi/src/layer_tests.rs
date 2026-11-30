@@ -413,6 +413,33 @@ fn masks_and_shapes_cut_the_picture() {
     assert_eq!(rgb(100, 202), (255, 255, 255));
 }
 
+/// The gradient border of many web pages: `mask: linear-gradient(#000 0 0)
+/// content-box exclude, linear-gradient(#000 0 0)` on a box with
+/// `border-radius: 18px; padding: 4px`. A mask layer is cut to its
+/// `mask-clip` box with the curves of that box, as a background is: the
+/// content box has corners of 18 - 4 = 14 px. So a ring of 4 px stays, round
+/// on both sides, also in the corners (with square corners on the content
+/// box, the ring is 1 px thin in each corner).
+#[test]
+fn a_mask_layer_is_cut_to_its_box_with_its_curves() {
+    let markup = r#"<box style="width: 400; height: 300; background-color: #ffffff; padding: 10">
+         <box style="width: 150; height: 150; padding: 4px; border-radius: 18px; background-color: #ff0000;
+                     mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0)"/>
+       </box>"#;
+    let mut ui = ui_with("", markup);
+    let s = ui.render(400, 300, 1.0);
+    let red = |x: f32, y: f32| s.pixel(10 + x as u32, 10 + y as u32) == 0xFFFF_0000;
+    // the straight sides: 4 px of ring, then the hole
+    assert!(red(2.0, 75.0) && !red(6.0, 75.0) && red(75.0, 2.0) && !red(75.0, 6.0));
+    // the corner: on the diagonal, the ring runs from 18 - 18/sqrt(2) = 5.3
+    // to 18 - 14/sqrt(2) = 8.1 px (the hole's curve has its centre at 18,18)
+    assert!(red(6.5, 6.5), "the ring is 4 px wide in the corner too");
+    assert!(!red(9.5, 9.5) && !red(4.0, 4.0));
+    // the other corners
+    assert!(red(150.0 - 7.5, 6.5) && red(6.5, 150.0 - 7.5) && red(150.0 - 7.5, 150.0 - 7.5));
+    assert!(ui.take_warnings().is_empty());
+}
+
 #[test]
 fn wrong_effect_values_warn_and_count_as_not_set() {
     let mut ui = ui_with(".panel { filter: blur(4px) glow(2); clip-path: star(5); mask-image: sweep-gradient(red, blue) }", PANEL);
