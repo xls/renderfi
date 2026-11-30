@@ -17,19 +17,23 @@ This guide is written for an AI model that builds apps with renderfi, and for hu
 
 ## Quick start
 
-renderfi is not on crates.io. Use path dependencies, and fetch the CPU renderer once:
+renderfi is not on crates.io. Use path dependencies. A default build
+draws with the GPU only (Vulkan, Direct3D 12, Metal or WebGPU). The CPU
+renderer draws pictures without a window or a GPU (the first two examples
+below, tests, machines without a GPU). It is the Cargo feature
+`cpu-renderer`, and it needs fatmap, which you fetch once:
 
 ```sh
-sh scripts/bootstrap.sh                # fatmap, the CPU renderer (Windows cmd: scripts\bootstrap.cmd)
+sh scripts/bootstrap.sh                # fatmap, for the feature cpu-renderer and the tests (Windows cmd: scripts\bootstrap.cmd)
 ```
 
 ```toml
 [dependencies]
-renderfi = { path = "path/to/renderfi/crates/renderfi" }
+renderfi = { path = "path/to/renderfi/crates/renderfi", features = ["cpu-renderer"] } # cpu-renderer: pictures without a GPU (optional)
 rf-widgets = { path = "path/to/renderfi/crates/rf-widgets" }   # forms, menus, docking (optional)
 rf-platform = { path = "path/to/renderfi/crates/rf-platform" } # a window (optional)
 rf-vulkan = { path = "path/to/renderfi/crates/rf-vulkan" }     # the GPU renderer on Linux (optional; rf-app brings the one of each system)
-rf-app = { path = "path/to/renderfi/crates/rf-app" }           # window glue: the GPU renderer of the system or the CPU one, key and button mapping (optional)
+rf-app = { path = "path/to/renderfi/crates/rf-app" }           # window glue: the GPU renderer of the system (the CPU one with cpu-renderer), key and button mapping (optional)
 rf-app-kit = { path = "path/to/renderfi/crates/rf-app-kit" }   # undo and redo, form validation (optional)
 ```
 
@@ -74,7 +78,7 @@ Run it: `cargo run --release -p renderfi --example guide_hello`. It writes `out/
 
 ### 2. A window
 
-The app loop is yours. The window is `rf-platform`. This one uses the CPU renderer. [The app loop](app-loop.md) adds the GPU renderers, widgets, the clipboard and input methods.
+The app loop is yours. The window is `rf-platform`. This one uses the CPU renderer (the feature `cpu-renderer`). [The app loop](app-loop.md) adds the GPU renderers, widgets, the clipboard and input methods.
 
 ```rust
 // from: crates/renderfi/examples/guide_hello.rs#window

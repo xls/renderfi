@@ -2,7 +2,7 @@
 
 `rf-testkit` drives a renderfi app in tests the way a user drives it: it finds elements, clicks, types, drags, waits, and checks what the user would see. It is like Playwright, for renderfi.
 
-Everything runs headless. No window opens, nothing touches the desktop, the mouse or the clipboard. Input events go straight to the `Ui`, the clock is fake, and pictures come from the CPU renderer, which gives the same pixels on every machine. A test of a whole form runs in a few milliseconds.
+Everything runs headless. No window opens, nothing touches the desktop, the mouse or the clipboard. Input events go straight to the `Ui`, the clock is fake, and pictures come from the CPU renderer, which gives the same pixels on every machine. A test of a whole form runs in a few milliseconds. Pictures need the CPU renderer, which is off in a default build: rf-testkit turns it on (its default feature `cpu-renderer`), so a crate that has rf-testkit in its `[dev-dependencies]` gets it in its tests.
 
 ```toml
 [dev-dependencies]

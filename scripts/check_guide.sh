@@ -5,7 +5,7 @@
 # (The Rust code is run by `cargo test -p renderfi --test guide`.)
 set -eu
 cd "$(dirname "$0")/.."
-cargo build -q --release -p rf-capi
+cargo build -q --release --features rf-capi/cpu-renderer -p rf-capi
 mkdir -p out
 cc -std=c11 -Wall -Wextra -pedantic -O2 -Iinclude examples/c/guide.c \
    target/release/librenderfi_c.a -lpthread -ldl -lm -o out/guide_c

@@ -1,7 +1,7 @@
 """Requests as asyncio futures, cancel groups and the router from Python.
 The code of docs/guide/async.md and docs/guide/navigation.md.
 
-    cargo build --release -p rf-capi
+    cargo build --release -p rf-capi --features cpu-renderer
     python3 examples/python/async_fetch.py
 
 The requests go to a small server of this script on 127.0.0.1: no other host.

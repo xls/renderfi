@@ -4,7 +4,7 @@
 # initializers (`ui.renderToImage({.path = out, .width = 560, .height = 180})`).
 set -eu
 cd "$(dirname "$0")/.."
-cargo build -q --release -p rf-capi
+cargo build -q --release --features rf-capi/cpu-renderer -p rf-capi
 mkdir -p out
 c++ -std=c++20 -Wall -Wextra -pedantic -O2 -Iinclude examples/cpp/hello.cpp \
    target/release/librenderfi_c.a -lpthread -ldl -lm -o out/hello_cpp

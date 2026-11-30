@@ -5,18 +5,21 @@
 //! document, the camera, the size or the shading mode. With a GPU
 //! renderer the scene goes to a render target: the GPU draws it with 4x
 //! MSAA at device resolution and the widget shows the texture (no pixels
-//! are copied). Without one, the CPU draws the same scene
-//! (`rf_render::soft3d`) into the pixels of an image.
+//! are copied). Without one (a build with the feature `cpu-renderer` that
+//! found no GPU), the CPU draws the same scene (`rf_render::soft3d`) into
+//! the pixels of an image.
 
 use crate::viewport::Viewport;
 use renderfi::{NodeId, Ui};
 use rf_render::gpu::RenderTargets;
+#[cfg(any(feature = "cpu-renderer", test))]
 use rf_render::soft3d::Soft3d;
 use std::collections::HashMap;
 
 #[derive(Default)]
 pub struct Views {
     /// The CPU renderers by image name (made when there is no GPU renderer).
+    #[cfg(any(feature = "cpu-renderer", test))]
     soft: HashMap<String, Soft3d>,
     /// How many scenes each view image got (tests count draws with it).
     pub scenes: HashMap<String, u64>,
@@ -40,6 +43,14 @@ impl Views {
         Views::nodes(ui).into_iter().filter(|&n| !ui.has_class(n, "hidden")).collect()
     }
 
+    /// True while a shown view has no picture yet: its widget is made by
+    /// the first layout, after this frame's `update`. The app then asks
+    /// for one more frame (natively the window's first events give it
+    /// one; a web page sends no such events).
+    pub fn waiting(&self, ui: &mut Ui) -> bool {
+        Views::shown(ui).into_iter().any(|n| ui.with_native::<Viewport, _>(n, |v, _| v.name().to_string()).is_none_or(|name| !self.scenes.contains_key(&name)))
+    }
+
     // region: views-update
     /// Draw the views that changed. `scale`: device pixels per logical
     /// pixel (sharp on HiDPI). Returns true when a view changed (a new
@@ -56,6 +67,7 @@ impl Views {
                     ui.create_target(&name, width, height);
                     gpu.set_target_scene(&name, scene);
                 }
+                #[cfg(any(feature = "cpu-renderer", test))]
                 None => {
                     let soft = self.soft.entry(name.clone()).or_insert_with(|| {
                         let mut soft = Soft3d::new(1, 1);
@@ -65,6 +77,11 @@ impl Views {
                     soft.resize(width, height);
                     soft.render(&scene);
                     ui.set_image(&name, width, height, soft.pixels());
+                }
+                // no CPU renderer in this build: without a GPU nothing draws
+                #[cfg(not(any(feature = "cpu-renderer", test)))]
+                None => {
+                    let _ = (width, height, scene);
                 }
             }
         }

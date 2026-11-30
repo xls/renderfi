@@ -11,7 +11,7 @@
 # When scripts are not allowed to run:
 #   powershell -ExecutionPolicy Bypass -File scripts\build_quickjs_example.ps1
 #
-# It builds the C library (cargo build --release -p rf-capi), gets QuickJS
+# It builds the C library (cargo build --release -p rf-capi --features cpu-renderer), gets QuickJS
 # (scripts\bootstrap_quickjs.ps1, pinned in third_party\quickjs.lock), builds
 # it once into out\quickjs\, then the generated bindings (bindings\quickjs) and
 # the host. When there is no compiler, or QuickJS is not there and cannot be
@@ -74,11 +74,11 @@ try {
     }
 
     if ($cargo) {
-        Invoke-Tool cargo @("build", "-q", "--release", "-p", "rf-capi")
+        Invoke-Tool cargo @("build", "-q", "--release", "--features", "rf-capi/cpu-renderer", "-p", "rf-capi")
     }
     $lib = Get-CLibrary $root
     if (-not (Test-Path $lib)) {
-        Write-Output "skipped: $lib is not built (cargo build --release -p rf-capi)"
+        Write-Output "skipped: $lib is not built (cargo build --release -p rf-capi --features cpu-renderer)"
         exit 77
     }
     $native = @(Get-NativeLibs $lib -NoCargo:(-not $cargo))

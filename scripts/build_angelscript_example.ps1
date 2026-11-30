@@ -10,7 +10,7 @@
 # When scripts are not allowed to run:
 #   powershell -ExecutionPolicy Bypass -File scripts\build_angelscript_example.ps1
 #
-# It builds the C library (cargo build --release -p rf-capi), gets AngelScript
+# It builds the C library (cargo build --release -p rf-capi --features cpu-renderer), gets AngelScript
 # (scripts\bootstrap_angelscript.ps1, pinned in third_party\angelscript.lock),
 # builds it once into out\angelscript\, then the generated bindings
 # (bindings\angelscript) and the host. When there is no C++ compiler, or
@@ -74,11 +74,11 @@ try {
     }
 
     if ($cargo) {
-        Invoke-Tool cargo @("build", "-q", "--release", "-p", "rf-capi")
+        Invoke-Tool cargo @("build", "-q", "--release", "--features", "rf-capi/cpu-renderer", "-p", "rf-capi")
     }
     $lib = Get-CLibrary $root
     if (-not (Test-Path $lib)) {
-        Write-Output "skipped: $lib is not built (cargo build --release -p rf-capi)"
+        Write-Output "skipped: $lib is not built (cargo build --release -p rf-capi --features cpu-renderer)"
         exit 77
     }
     $native = @(Get-NativeLibs $lib -NoCargo:(-not $cargo))

@@ -1,6 +1,6 @@
 """The Python code of docs/guide/c-and-bindings.md.
 
-    cargo build --release -p rf-capi
+    cargo build --release -p rf-capi --features cpu-renderer
     python3 examples/python/guide.py
 """
 import ctypes

@@ -451,7 +451,7 @@ The crate `rf-app` is the glue every window app needs, so apps do not copy it. T
 
 | `rf_app` item | what it does |
 |---|---|
-| `Renderer::new(&window)` | the GPU renderer of the system on the window's surface (Vulkan on Linux, Direct3D 12 on Windows, Metal on macOS, WebGPU on the web), else the CPU renderer. `RF_RENDERER=cpu` forces the CPU one; `vulkan`, `d3d12`, `metal` or `webgpu` asks for one GPU renderer (a kind that the build does not have is skipped). `RendererKind::order` is the rule |
+| `Renderer::new(&window)` | the GPU renderer of the system on the window's surface (Vulkan on Linux, Direct3D 12 on Windows, Metal on macOS, WebGPU on the web), else the CPU renderer when the build has it (the feature `cpu-renderer`, off by default; without it the app reports that no GPU works). `RF_RENDERER=cpu` forces the CPU one; `vulkan`, `d3d12`, `metal` or `webgpu` asks for one GPU renderer (a kind that the build does not have is skipped). `RendererKind::order` is the rule |
 | `renderer.draw(&mut ui, &mut window, pw, ph, scale)` | draw one frame with whichever renderer runs |
 | `renderer.name()`, `renderer.gpu()` | a name for logs, and the GPU renderer (for [render targets](drawing.md#render-targets)) when one runs |
 | `map_mods(pf::Modifiers)`, `map_button(pf::MouseButton)`, `map_key(&pf::Key)` | window input to UI input. `map_key` gives `None` for keys the UI does not know. A digit or the decimal key of the number pad is `pf::Key::Numpad(c)` (NumLock on); `map_key` makes it `Key::Char(c)`, so an app that wants the number pad for its own shortcuts looks at the window event first |
@@ -587,11 +587,11 @@ pub fn frames_and_layout() {
 | Direct3D 12 | windows on Windows | `rf_d3d12::D3d12Renderer`. The system libraries are loaded at run time. Without a GPU it uses the software adapter (WARP) |
 | Metal | windows on macOS | `rf_metal::MetalRenderer` |
 | WebGPU | the canvas of a web page | `rf_webgpu::WebGpuRenderer` |
-| CPU (fatmap) | headless PNGs, tests, golden images, machines without a GPU, and the fallback | `ui.render_into` / `ui.render_to_image`. Deterministic on every machine and thread count |
+| CPU (fatmap) | headless PNGs, tests, golden images, machines without a GPU, and the fallback. The feature `cpu-renderer` (off by default) | `ui.render_into` / `ui.render_to_image`. Deterministic on every machine and thread count |
 
 The four GPU renderers share one frame code (`rf_render::gpu`) and have the same methods. A build has one of them: `rf_app::GpuRenderer` is the one of the system. All renderers consume the same display list and blend in sRGB, so screenshots match.
 
-The app picks one when it starts: try the GPU renderer of the system, and use the CPU renderer if it does not start. `RF_RENDERER=cpu` forces the CPU renderer.
+The app picks one when it starts: try the GPU renderer of the system, and use the CPU renderer if it does not start and the build has it (`cpu-renderer`). Without the feature, rf-app prints "no usable GPU, and this build has no CPU renderer ..." and the frames fail. `RF_RENDERER=cpu` forces the CPU renderer.
 
 ```text
 use rf_app::Renderer;

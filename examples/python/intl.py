@@ -2,7 +2,7 @@
 forms and lists as JavaScript's Intl writes them (rfFormat), and the
 locale of a context (rfSetLocale). The code of docs/guide/locale-formatting.md.
 
-    cargo build --release -p rf-capi
+    cargo build --release -p rf-capi --features cpu-renderer
     python3 examples/python/intl.py
 """
 import datetime

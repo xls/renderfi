@@ -3,16 +3,17 @@ name = "rf-app"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "Glue for renderfi apps in a native window: the GPU (Metal, Direct3D 12 or Vulkan) with a CPU fallback, rf-platform input to renderfi input"
+description = "Glue for renderfi apps in a native window: the GPU (Metal, Direct3D 12, Vulkan or WebGPU), a CPU fallback as a feature, rf-platform input to renderfi input"
 
 [features]
-# Everything, with renderfi's own default features. A slim app turns off
-# the defaults here and in renderfi and picks what it wants.
-default = ["cpu-renderer", "tools", "accessibility", "renderfi/default"]
+# Everything but the CPU renderer, with renderfi's own default features. A
+# slim app turns off the defaults here and in renderfi and picks what it
+# wants.
+default = ["tools", "accessibility", "renderfi/default"]
 # The CPU renderer (fatmap): the fallback when there is no usable GPU,
 # and RF_RENDERER=cpu. Without it a window draws only with the GPU, and
 # when no GPU works the app stops with an error that says so.
-cpu-renderer = ["renderfi/cpu-renderer"]
+cpu-renderer = ["renderfi/cpu-renderer", "rf-inspect?/cpu-renderer"]
 # The developer tools: the profiler, the inspector, the layout editor and
 # the inspection protocol (`ToolHost`). Without it `ToolHost` stays, but
 # every call does nothing, so app code is the same either way.
@@ -50,6 +51,8 @@ rf-vulkan = { path = "../rf-vulkan" }
 
 
 [dev-dependencies]
+# The tests draw with the CPU renderer (and test its fallback).
+rf-app = { path = ".", features = ["cpu-renderer"] }
 rf-testkit = { path = "../rf-testkit" }
 rf-widgets = { path = "../rf-widgets" }
 
