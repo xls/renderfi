@@ -29,6 +29,44 @@ const IMAGE_TYPES: &[&str] = &["image/png", "image/jpeg", "image/jpg", "image/gi
 /// The rf-widgets action that starts a tooltip (`widget:tip`).
 const TIP: &str = "widget:tip";
 
+/// The presentation attributes of an `<svg>` that are CSS of its box and
+/// may hold `var()` (see `Ui::svg_hint`). `fill`, `stroke` and the other
+/// paint attributes are the picture's: it reads `var()` itself.
+pub(crate) const SVG_HINTS: [&str; 5] = ["color", "opacity", "visibility", "overflow", "display"];
+
+/// HTML's boolean attributes: their presence is true, whatever the value
+/// (`disabled=""`, `disabled="disabled"`).
+pub(crate) fn is_boolean_attr(name: &str) -> bool {
+    matches!(
+        name,
+        "allowfullscreen"
+            | "async"
+            | "autofocus"
+            | "autoplay"
+            | "checked"
+            | "controls"
+            | "default"
+            | "defer"
+            | "disabled"
+            | "formnovalidate"
+            | "hidden"
+            | "inert"
+            | "ismap"
+            | "itemscope"
+            | "loop"
+            | "multiple"
+            | "muted"
+            | "nomodule"
+            | "novalidate"
+            | "open"
+            | "playsinline"
+            | "readonly"
+            | "required"
+            | "reversed"
+            | "selected"
+    )
+}
+
 /// Input types that are a text field, with a pattern the whole text must
 /// match when the type asks for one (for form validation, rf-app-kit).
 fn text_type(t: &str) -> Option<&'static str> {
@@ -424,6 +462,29 @@ impl Ui {
         let _ = self.ctx.set(node, if name == "width" { "width-hint" } else { "height-hint" }, value.trim());
     }
 
+    /// A presentation attribute of an `<svg>` with `var()` (`color="rgb(var(--ink))"`,
+    /// one of [`SVG_HINTS`]): a hint that the page's CSS wins over, as on
+    /// the web. The value goes to the custom property `--svg-hint-<name>`
+    /// of the node, and a sheet of the engine, first in the cascade and
+    /// with no specificity, reads it: `:where(svg[svg-hint-color]) {
+    /// color: var(--svg-hint-color) }`. So `var()` is worked out for the
+    /// node, like any other.
+    pub(crate) fn svg_hint(&mut self, node: NodeId, name: &str, value: &str) {
+        const SHEET: &str = "svg-hints";
+        if !self.sheets.iter().any(|(n, _)| n == SHEET) {
+            let mut css = String::new();
+            for p in SVG_HINTS {
+                self.ctx.allow_free_attribute(&format!("svg-hint-{p}"));
+                css.push_str(&format!(":where(svg[svg-hint-{p}]) {{ {p}: var(--svg-hint-{p}) }} "));
+            }
+            if let Ok(sheet) = rf_markup::parse_stylesheet(&css) {
+                self.put_first_stylesheet(SHEET, std::sync::Arc::new(sheet));
+            }
+        }
+        let _ = self.ctx.set(node, format!("svg-hint-{name}").as_str(), "1");
+        let _ = self.set_css_var(node, &format!("--svg-hint-{name}"), Some(value.trim()));
+    }
+
     /// An attribute of an inline `<svg>` that the node does not take
     /// (`viewBox`, `fill`, `xmlns` ...): it is part of the picture.
     pub(crate) fn is_svg_own_attr(&self, node: NodeId, a: &Attr) -> bool {
@@ -441,13 +502,20 @@ impl Ui {
     }
 
     /// After the options of a `select` were made: the select's value is
-    /// that of its first option with `selected`.
+    /// that of its first option with `selected`; with none (and no `value`
+    /// on the select), that of its first option that is not disabled, as
+    /// on the web.
     fn html_select(&mut self, doc: &Arc<Document>, i: usize, select: NodeId) {
         let attr = |c: usize, name: &str| match &doc.nodes[c].kind {
             NodeKind::Element { tag, attrs } if tag == "option" => attrs.iter().find(|a| a.name == name).map(|a| a.value.clone()),
             _ => None,
         };
-        let Some(c) = doc.nodes[i].children.iter().copied().find(|&c| attr(c, "selected").is_some()) else { return };
+        let is_option = |c: usize| matches!(&doc.nodes[c].kind, NodeKind::Element { tag, .. } if tag == "option");
+        let has_value = matches!(&doc.nodes[i].kind, NodeKind::Element { attrs, .. } if attrs.iter().any(|a| a.name == "value" || a.name == "placeholder"));
+        let kids = &doc.nodes[i].children;
+        let chosen = kids.iter().copied().find(|&c| attr(c, "selected").is_some());
+        let chosen = chosen.or_else(|| kids.iter().copied().find(|&c| !has_value && is_option(c) && attr(c, "disabled").is_none()));
+        let Some(c) = chosen else { return };
         let value = match attr(c, "value") {
             Some(AttrValue::String(v)) => v,
             _ => doc.nodes[c].children.iter().filter_map(|&t| match &doc.nodes[t].kind {

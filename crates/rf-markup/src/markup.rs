@@ -439,7 +439,10 @@ impl<'a> Parser<'a> {
             }
             "link" => self.link(pos, attrs, self_closing),
             _ => {
-                for a in &attrs {
+                // (an HTML page: the engine leaves out a declaration that
+                // cannot be read, with a warning, as a browser does)
+                let html = self.html;
+                for a in attrs.iter().filter(|_| !html) {
                     if a.name == "style"
                         && let AttrValue::String(s) = &a.value
                     {

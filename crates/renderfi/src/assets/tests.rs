@@ -696,3 +696,59 @@ fn import_conditions_gate_keyframes_and_properties() {
     assert_eq!(size(&ui, "a").0, 30.0, "wide again");
     assert_eq!(size(&ui, "c").0, 40.0);
 }
+
+/// An `<img>` of an SVG file draws it as vectors, sized by its own width
+/// and height like the svg node: known by the extension, or by the
+/// content (`<svg`, `<?xml`) when the name does not say it.
+#[test]
+fn an_image_of_an_svg_file_draws_it() {
+    let xml = format!("<?xml version=\"1.0\"?>\n{SVG}");
+    let mut ui = ui_with(&[("icons/mail.svg", SVG.as_bytes()), ("logo", xml.as_bytes())]);
+    let root = ui
+        .load_markup(r#"<link rel="preset" href="html"><div style="display: flex; align-items: flex-start"><img id="mail" src="/icons/mail.svg"><img id="logo" src="logo"><img id="wide" src="icons/mail.svg" style="width: 40px"></div>"#)
+        .unwrap();
+    ui.set_root(root).unwrap();
+    wait(&mut ui, |ui| ui.assets_pending() == 0 && size(ui, "logo").0 > 0.0);
+    ui.update(200.0, 200.0);
+    assert_eq!(size(&ui, "mail"), (10.0, 20.0));
+    assert_eq!(size(&ui, "logo"), (10.0, 20.0));
+    assert_eq!(size(&ui, "wide"), (40.0, 80.0), "CSS sizes it, the ratio stays");
+    let w = ui.take_warnings();
+    assert!(w.is_empty(), "{w:?}");
+}
+
+/// `data:` URLs load like files, with no assets: SVG as percent-encoded
+/// text or base64, and other pictures in base64 (the media type picks SVG,
+/// the content picks the decoder).
+#[test]
+fn data_urls_load_like_files() {
+    let svg_text = "data:image/svg+xml;utf8,%3Csvg%20xmlns%3D%22http%3A//www.w3.org/2000/svg%22%20width%3D%2210%22%20height%3D%2220%22%3E%3Crect%20width%3D%2210%22%20height%3D%2220%22%20fill%3D%22red%22/%3E%3C/svg%3E";
+    let svg_b64 = "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSIxMCIgaGVpZ2h0PSIyMCI+PHJlY3Qgd2lkdGg9IjEwIiBoZWlnaHQ9IjIwIiBmaWxsPSJyZWQiLz48L3N2Zz4=";
+    let png = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAMAAAACCAYAAACddGYaAAAAEUlEQVR4nGP4z8DwH4YZkDkAm34L9XKwuTwAAAAASUVORK5CYII=";
+    let mut ui = Ui::with_threads(1);
+    let root = ui
+        .load_markup(&format!(
+            r#"<link rel="preset" href="html"><div style="display: flex; align-items: flex-start"><img id="a" src="{svg_text}"><img id="b" src="{svg_b64}"><img id="c" src="{png}"><svg id="d" src="{svg_b64}"/><img id="e" src="data:image/png;base64,@@@" on-error="bad"></div>"#
+        ))
+        .unwrap();
+    ui.set_root(root).unwrap();
+    for _ in 0..3 {
+        ui.update(200.0, 200.0);
+    }
+    assert_eq!(size(&ui, "a"), (10.0, 20.0));
+    assert_eq!(size(&ui, "b"), (10.0, 20.0));
+    assert_eq!(size(&ui, "c"), (3.0, 2.0));
+    assert_eq!(size(&ui, "d"), (10.0, 20.0));
+    let w = ui.take_warnings();
+    assert!(w.len() == 1 && w[0].contains("base64"), "only the broken one warns: {w:?}");
+    assert!(ui.take_actions().iter().any(|a| &*a.name == "bad" && a.event == "error"));
+}
+
+#[test]
+fn data_url_parts() {
+    assert_eq!(decode_data_url("data:,a%20b").unwrap(), ("text/plain".to_string(), b"a b".to_vec()));
+    assert_eq!(decode_data_url("data:image/svg+xml;charset=utf-8;base64,PHN2Zz4=").unwrap().1, b"<svg>");
+    assert!(decode_data_url("data:image/png").is_err());
+    assert!(is_svg_src("a/b.SVG?v=2") && is_svg_src("DATA:image/svg+xml,<svg/>") && !is_svg_src("a.png"));
+    assert!(looks_like_svg(b"\xEF\xBB\xBF  <svg/>") && looks_like_svg(b"<?xml?>") && !looks_like_svg(b"\x89PNG"));
+}

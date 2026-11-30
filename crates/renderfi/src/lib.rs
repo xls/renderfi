@@ -643,12 +643,27 @@ impl Ui {
     ///
     /// Like the web's `style` attribute, a declaration with `!important`
     /// wins over `!important` rules, and `inherit` and `revert-layer`
-    /// work. Those go through the cascade with the custom properties.
+    /// work. Those go through the cascade with the custom properties, and
+    /// so does a value with `var()` (`padding: 2px var(--gutter)`,
+    /// `color: rgb(var(--ink))`): it is worked out when the node is styled,
+    /// as in a sheet.
     pub fn set_style(&mut self, node: NodeId, decls: &str) -> Result<(), Error> {
+        self.apply_style(node, decls, None)
+    }
+
+    /// [`Ui::set_style`]. With `html_tag` (the `style` attribute of an
+    /// element of an HTML page): a declaration that cannot be read is left
+    /// out with a warning that names the element, as a browser does,
+    /// instead of an error.
+    pub(crate) fn apply_style(&mut self, node: NodeId, decls: &str, html_tag: Option<&str>) -> Result<(), Error> {
         // (the common case: plain values, set on the node)
-        if !decls.contains("--") && !decls.contains('!') && !has_cascade_keyword(decls) && !has_node_function(decls) {
-            let plan = plan_style(&NodeDecls { ctx: &self.ctx, node }, decls).map_err(|e| e.error)?;
-            return self.drop_own_decls(node, plan);
+        let wide = html_tag.is_some() && has_wide_keyword(decls);
+        if !decls.contains("--") && !decls.contains('!') && !has_cascade_keyword(decls) && !has_node_function(decls) && !wide {
+            match plan_style(&NodeDecls { ctx: &self.ctx, node }, decls) {
+                Ok(plan) => return self.drop_own_decls(node, plan),
+                Err(e) if html_tag.is_none() => return Err(e.error),
+                Err(_) => {} // (each declaration on its own, below)
+            }
         }
         // custom properties, `!important` and the keywords that need the
         // cascade go to it; the others are properties
@@ -656,6 +671,12 @@ impl Ui {
         // (split where no parenthesis is open: `if(a: 1px; else: 2px)` is one value)
         for decl in rf_core::effects::split_top(decls, ';') {
             let Some((k, v)) = decl.split_once(':') else {
+                if let Some(tag) = html_tag {
+                    if !decl.trim().is_empty() {
+                        self.frame.warn(format!("<{tag}> style=\"...\": '{}' is no `name: value` declaration; it is left out", decl.trim()));
+                    }
+                    continue;
+                }
                 rest.push_str(decl);
                 rest.push(';');
                 continue;
@@ -666,10 +687,23 @@ impl Ui {
                 _ => (v, false),
             };
             let keyword = matches!(rf_markup::css_wide(v), Some(rf_markup::CssWide::Inherit | rf_markup::CssWide::RevertLayer)) && frame::is_css_property(&self.ctx, k);
-            // (attr(), sibling-index() and if() are worked out for the node
-            // when it is styled, as in a sheet)
-            if k.starts_with("--") || important || keyword || (has_node_function(v) && frame::is_css_property(&self.ctx, k)) {
-                own.push((k.to_ascii_lowercase(), v.to_string(), important));
+            // (in an HTML page `initial` beats the sheets, as on the web)
+            let keyword = keyword || (wide && frame::is_css_property(&self.ctx, k) && rf_markup::css_wide(v).is_some());
+            // (attr(), sibling-index(), if() and var() are worked out for
+            // the node when it is styled, as in a sheet)
+            let later = (has_node_function(v) || rf_markup::has_var(v)) && (frame::is_css_property(&self.ctx, k) || is_shorthand(k, v));
+            if k.starts_with("--") || important || keyword || later {
+                // (the names of custom properties keep their case)
+                let k = if k.starts_with("--") { k.to_string() } else { k.to_ascii_lowercase() };
+                own.push((k, v.to_string(), important));
+            } else if let Some(tag) = html_tag
+                && let Err(e) = plan_declaration(&NodeDecls { ctx: &self.ctx, node }, k, v, &mut Vec::new())
+            {
+                let why = match e {
+                    Error::UnknownProperty { .. } => "the engine does not know the property".to_string(),
+                    e => e.to_string(),
+                };
+                self.frame.warn(format!("<{tag}> style=\"...\": '{k}: {v}': {why}; this declaration is left out"));
             } else {
                 rest.push_str(decl);
                 rest.push(';');
@@ -690,7 +724,14 @@ impl Ui {
             }
             // the longhands of a shorthand, each its own declaration
             let mut parts = Vec::new();
-            if rf_markup::expand_shorthand(&k, &v, &mut |name, value| parts.push((name.to_string(), value))) != rf_markup::Expanded::Yes {
+            if rf_markup::expand_shorthand(&k, &v, &mut |name, value| parts.push((name.to_string(), value))) == rf_markup::Expanded::Yes {
+                // (a value set on the node for the shorthand would win too)
+                if let Some(a) = self.ctx.lookup_atom(&k)
+                    && self.ctx.get_set(node, a).is_some()
+                {
+                    self.ctx.set(node, a, Value::Null)?;
+                }
+            } else {
                 parts = vec![(k, v)];
             }
             for (name, value) in parts {
@@ -2070,6 +2111,8 @@ mod tree_values;
 #[cfg(test)]
 mod tree_values_tests;
 #[cfg(test)]
+mod react_markup_tests;
+#[cfg(test)]
 mod textfield_tests;
 #[cfg(test)]
 mod text4_tests;
@@ -2127,6 +2170,19 @@ impl DeclTarget for NodeDecls<'_> {
 /// `sibling-count()` or `if()`. It goes through the cascade.
 fn has_node_function(decls: &str) -> bool {
     decls.contains('(') && ["attr(", "sibling-index(", "sibling-count(", "if("].iter().any(|f| decls.contains(f))
+}
+
+/// Is `k` one of the web's shorthands (`padding`, `background`, `border`)?
+/// `v` is its value.
+fn is_shorthand(k: &str, v: &str) -> bool {
+    rf_markup::expand_shorthand(&k.to_ascii_lowercase(), v, &mut |_, _| ()) == rf_markup::Expanded::Yes
+}
+
+/// `decls` may have `initial`, `unset` or `revert` (a quick look: a false
+/// yes costs a little).
+fn has_wide_keyword(decls: &str) -> bool {
+    let b = decls.as_bytes();
+    [&b"initial"[..], b"unset", b"revert"].iter().any(|k| b.windows(k.len()).any(|w| w.eq_ignore_ascii_case(k)))
 }
 
 fn has_cascade_keyword(decls: &str) -> bool {

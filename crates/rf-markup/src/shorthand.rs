@@ -793,19 +793,19 @@ pub fn expand(name: &str, value: &str, out: &mut dyn FnMut(&str, String)) -> Exp
         out(name, mapped.to_string());
         return Expanded::Yes;
     }
-    // (no limit: renderfi's `auto`)
+    // (`from-font` is what `auto` does here)
+    if matches!(name, "text-decoration-thickness" | "text-underline-offset") && value.eq_ignore_ascii_case("from-font") {
+        out(name, "auto".to_string());
+        return Expanded::Yes;
+    }
+    // (`max-width: none`, `letter-spacing: normal`: the first value, which
+    // the engine writes another way)
     if matches!(name, "max-width" | "max-height" | "max-inline-size" | "max-block-size") && value.eq_ignore_ascii_case("none") {
         out(name, "auto".to_string());
         return Expanded::Yes;
     }
-    // (no space added)
     if matches!(name, "letter-spacing" | "word-spacing") && value.eq_ignore_ascii_case("normal") {
         out(name, "0".to_string());
-        return Expanded::Yes;
-    }
-    // (`from-font` is what `auto` does here)
-    if matches!(name, "text-decoration-thickness" | "text-underline-offset") && value.eq_ignore_ascii_case("from-font") {
-        out(name, "auto".to_string());
         return Expanded::Yes;
     }
     if name == "font-weight" {
