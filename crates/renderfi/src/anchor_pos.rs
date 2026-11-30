@@ -764,7 +764,7 @@ impl FrameState {
         // the size and the room are the ones of before)
         let mut redo = Vec::new();
         {
-            let adapter = Adapter::new(ctx, &self.layouts, &self.vars, &self.sheets, &self.text_cache, self.pixel_scale, fonts, font_set, inputs, types, &self.local, &self.scratch, (w, h), &self.skips);
+            let adapter = Adapter::new(ctx, &self.layouts, &self.vars, &self.sheets, &self.text_cache, self.pixel_scale, fonts, font_set, inputs, types, &self.local, &self.scratch, (w, h), &self.skips, &self.first);
             L::compute_layout_sized(&mut &adapter, node, L::Size { width: rect.width, height: rect.height }, parent_size, L::Size { width: w, height: h }, &mut self.cache);
             // text with boxes and widgets that place their children, inside:
             // their boxes for this size (the layout above wrote the node's
@@ -846,7 +846,7 @@ impl FrameState {
         let (mut bw, mut bh) = (fixed(&axes[0]), fixed(&axes[1]));
         if bw.is_none() || bh.is_none() {
             let (w, h) = (f32::from_bits(self.layout_key.1), f32::from_bits(self.layout_key.2));
-            let adapter = Adapter::new(ctx, &self.layouts, &self.vars, &self.sheets, &self.text_cache, self.pixel_scale, fonts, font_set, inputs, types, &self.local, &self.scratch, (w, h), &self.skips);
+            let adapter = Adapter::new(ctx, &self.layouts, &self.vars, &self.sheets, &self.text_cache, self.pixel_scale, fonts, font_set, inputs, types, &self.local, &self.scratch, (w, h), &self.skips, &self.first);
             let room = L::Size { width: L::AvailableSpace::Definite(axes[0].room()), height: L::AvailableSpace::Definite(axes[1].room()) };
             // (measured on the side: the kept cache stays as the layout left it)
             if bw.is_none() {

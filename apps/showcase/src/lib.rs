@@ -246,7 +246,8 @@ pub fn load_named(ui: &mut Ui, skin_name: &str, scheme: Scheme) -> Showcase {
     skin::set(ui, skin).unwrap_or_else(|e| panic!("skin {}: {e:#?}", skin.name()));
     widget_demo::after_skin(ui);
     ui.load_components(&asset(ui, "components.rfml")).unwrap_or_else(|e| panic!("components.rfml: {e:#?}"));
-    let root = ui.load_markup(&asset(ui, "showcase.rfml")).unwrap_or_else(|e| panic!("showcase.rfml: {e:#?}"));
+    // (with its file name: the inspector shows showcase.rfml:line)
+    let root = ui.load_markup_as(&asset(ui, "showcase.rfml"), "showcase.rfml").unwrap_or_else(|e| panic!("showcase.rfml: {e:#?}"));
     ui.set_root(root).unwrap();
     skin::set_scheme(ui, scheme);
     // the demo's sheet, empty for now: it comes after the app's rules

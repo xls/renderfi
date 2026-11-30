@@ -644,7 +644,7 @@ fn masks_and_clip_paths_parse() {
     assert!(matches!(MaskImage::parse("linear-gradient(rgba(0, 0, 0, 1), rgba(0,0,0,0))").unwrap(), Some(MaskImage::Linear { angle, .. }) if angle == 180.0));
     assert_eq!(
         MaskImage::parse("radial-gradient(circle at 25% 10px, black, transparent)").unwrap(),
-        Some(MaskImage::Radial { circle: true, x: pct(25.0), y: Len::px(10.0), stops: vec![Stop { color: 0xFF00_0000, at: None }, Stop { color: 0, at: None }], repeating: false })
+        Some(MaskImage::Radial { circle: true, x: pct(25.0), y: Len::px(10.0), stops: vec![Stop { color: 0xFF00_0000, at: None }, Stop { color: 0, at: None }], repeating: false, space: Default::default() })
     );
     assert!(matches!(MaskImage::parse("radial-gradient(black, transparent)").unwrap(), Some(MaskImage::Radial { circle: false, .. })));
     assert_eq!(MaskImage::parse("url(\"fade.png\")").unwrap(), Some(MaskImage::Url("fade.png".into())));
@@ -661,22 +661,34 @@ fn masks_and_clip_paths_parse() {
     let p = places("linear-gradient(red 20%, green, blue 60px, white 40%)", 100.0);
     assert!(p.iter().zip([0.2, 0.4, 0.6, 0.6]).all(|(a, b)| (a - b).abs() < 1e-5), "{p:?}");
 
+    use crate::effects::{BasicShape, ClipBoxes, RefBox, ShapeRadius};
+    let sq = |l: Len| [[l; 2]; 4];
+    let inset = |top, right, bottom, left, r| ClipPath::Shape(BasicShape::Inset { top, right, bottom, left, radii: sq(r) }, RefBox::Border);
     assert_eq!(ClipPath::parse("none").unwrap(), None);
+    assert_eq!(ClipPath::parse("inset(10px 20% round 8px)").unwrap(), Some(inset(Len::px(10.0), pct(20.0), Len::px(10.0), pct(20.0), Len::px(8.0))));
+    let circle_of = |radius, x, y| ClipPath::Shape(BasicShape::Circle { radius, x, y }, RefBox::Border);
+    assert_eq!(ClipPath::parse("circle(40px at 10px 20px)").unwrap(), Some(circle_of(ShapeRadius::Len(Len::px(40.0)), Len::px(10.0), Len::px(20.0))));
+    assert_eq!(ClipPath::parse("circle()").unwrap(), Some(circle_of(ShapeRadius::ClosestSide, Len::HALF, Len::HALF)));
+    assert_eq!(ClipPath::parse("circle(farthest-side at right) padding-box").unwrap(), Some(ClipPath::Shape(BasicShape::Circle { radius: ShapeRadius::FarthestSide, x: pct(100.0), y: Len::HALF }, RefBox::Padding)));
     assert_eq!(
-        ClipPath::parse("inset(10px 20% round 8px)").unwrap(),
-        Some(ClipPath::Inset { top: Len::px(10.0), right: pct(20.0), bottom: Len::px(10.0), left: pct(20.0), radius: 8.0 })
+        ClipPath::parse("ellipse(50% 25% at left top)").unwrap(),
+        Some(ClipPath::Shape(BasicShape::Ellipse { rx: ShapeRadius::Len(pct(50.0)), ry: ShapeRadius::Len(pct(25.0)), x: Len::ZERO, y: Len::ZERO }, RefBox::Border))
     );
-    assert_eq!(ClipPath::parse("circle(40px at 10px 20px)").unwrap(), Some(ClipPath::Circle { radius: Some(Len::px(40.0)), x: Len::px(10.0), y: Len::px(20.0) }));
-    assert_eq!(ClipPath::parse("circle()").unwrap(), Some(ClipPath::Circle { radius: None, x: Len::HALF, y: Len::HALF }));
-    assert_eq!(ClipPath::parse("ellipse(50% 25% at left top)").unwrap(), Some(ClipPath::Ellipse { radii: Some((pct(50.0), pct(25.0))), x: Len::ZERO, y: Len::ZERO }));
-    assert!(matches!(ClipPath::parse("polygon(0 0, 100% 0, 50% 100%)").unwrap(), Some(ClipPath::Polygon(p)) if p.len() == 3));
-    for bad in ["star(5)", "polygon(0 0, 1 1)", "inset(1 2 3 4 5)", "circle(1px 2px)", "ellipse(1px)"] {
+    assert!(matches!(ClipPath::parse("polygon(0 0, 100% 0, 50% 100%)").unwrap(), Some(ClipPath::Shape(BasicShape::Polygon { even_odd: false, points }, _)) if points.len() == 3));
+    assert!(matches!(ClipPath::parse("polygon(evenodd, 0 0, 100% 0, 50% 100%)").unwrap(), Some(ClipPath::Shape(BasicShape::Polygon { even_odd: true, .. }, _))));
+    assert_eq!(ClipPath::parse("content-box").unwrap(), Some(ClipPath::Box(RefBox::Content)));
+    assert_eq!(ClipPath::parse("url(#c)").unwrap(), Some(ClipPath::Url("#c".into())));
+    // rect() and xywh() are insets
+    assert_eq!(ClipPath::parse("rect(10px 90% 80px 5px)").unwrap(), Some(inset(Len::px(10.0), pct(10.0), Len { px: -80.0, percent: 100.0 }, Len::px(5.0), Len::ZERO)));
+    assert_eq!(ClipPath::parse("xywh(10px 20px 50% 30px)").unwrap(), Some(inset(Len::px(20.0), Len { px: -10.0, percent: 50.0 }, Len { px: -50.0, percent: 100.0 }, Len::px(10.0), Len::ZERO)));
+    for bad in ["star(5)", "polygon(0 0, 1 1)", "inset(1 2 3 4 5)", "circle(1px 2px)", "ellipse(1px)", "path(\"M 0 0 Q\")", "circle() margin-box padding-box", "url(#a) border-box", "shape(from 0 0)"] {
         assert!(ClipPath::parse(bad).is_err(), "{bad}");
     }
     // geometry and hit testing in a 200 x 100 box
     let shape = |css: &str| ClipPath::parse(css).unwrap().unwrap();
     assert_eq!(shape("inset(10px 20%)").geometry(200.0, 100.0), ClipShape::Round { rect: [40.0, 10.0, 160.0, 90.0], radius: 0.0 });
     assert_eq!(shape("circle()").geometry(200.0, 100.0), ClipShape::Round { rect: [50.0, 0.0, 150.0, 100.0], radius: 50.0 });
+    assert_eq!(shape("circle(farthest-side)").geometry(200.0, 100.0), ClipShape::Round { rect: [0.0, -50.0, 200.0, 150.0], radius: 100.0 });
     let circle = shape("circle(50px at 50% 50%)");
     assert!(circle.contains(200.0, 100.0, 100.0, 50.0) && circle.contains(200.0, 100.0, 60.0, 20.0));
     assert!(!circle.contains(200.0, 100.0, 52.0, 2.0) && !circle.contains(200.0, 100.0, 10.0, 50.0));
@@ -684,10 +696,28 @@ fn masks_and_clip_paths_parse() {
     assert!(ellipse.contains(200.0, 100.0, 10.0, 50.0) && !ellipse.contains(200.0, 100.0, 10.0, 10.0));
     let triangle = shape("polygon(0 0, 100% 0, 0 100%)");
     assert!(triangle.contains(200.0, 100.0, 20.0, 20.0) && !triangle.contains(200.0, 100.0, 180.0, 90.0));
+    // a path in px, with the even-odd rule: the hole is out
+    let ring = shape("path(evenodd, \"M 0 0 H 100 V 100 H 0 Z M 25 25 H 75 V 75 H 25 Z\")");
+    assert!(ring.contains(200.0, 100.0, 10.0, 10.0) && !ring.contains(200.0, 100.0, 50.0, 50.0) && !ring.contains(200.0, 100.0, 150.0, 50.0));
+    // shape(): percentages of the box, `by` from the current point, an arc
+    let s = shape("shape(from 0 0, line to 100% 0, vline by 50%, arc to 0 50% of 50% cw, close)");
+    assert!(s.contains(200.0, 100.0, 100.0, 30.0) && !s.contains(200.0, 100.0, 5.0, 95.0) && s.contains(200.0, 100.0, 100.0, 95.0));
+    // corners per side: a path; one round radius: a rounded clip
+    assert!(matches!(shape("inset(0 round 10px 20px)").geometry(200.0, 100.0), ClipShape::Path(_)));
+    // the reference box
+    let boxes = ClipBoxes { border: [0.0, 0.0, 200.0, 100.0], padding: [10.0, 10.0, 190.0, 90.0], content: [20.0, 20.0, 180.0, 80.0], margin: [-5.0, -5.0, 205.0, 105.0], radii: [[20.0; 2]; 4] };
+    assert_eq!(shape("inset(0) content-box").geometry_in(&boxes), Some(ClipShape::Round { rect: [20.0, 20.0, 180.0, 80.0], radius: 0.0 }));
+    assert_eq!(shape("padding-box").geometry_in(&boxes), Some(ClipShape::Round { rect: [10.0, 10.0, 190.0, 90.0], radius: 10.0 }));
+    assert_eq!(shape("margin-box").geometry_in(&boxes), Some(ClipShape::Round { rect: [-5.0, -5.0, 205.0, 105.0], radius: 25.0 }));
+    assert_eq!(shape("url(#c)").geometry_in(&boxes), None);
     // blending: the same kind only
     let mixed = shape("inset(0px round 0px)").mix(&shape("inset(20px 40px round 10px)"), 0.5).unwrap();
-    assert_eq!(mixed, ClipPath::Inset { top: Len::px(10.0), right: Len::px(20.0), bottom: Len::px(10.0), left: Len::px(20.0), radius: 5.0 });
-    assert_eq!(shape("circle(10px at 0 0)").mix(&shape("circle(30px at 100% 0)"), 0.5), Some(ClipPath::Circle { radius: Some(Len::px(20.0)), x: pct(50.0), y: Len::ZERO }));
+    assert_eq!(mixed, inset(Len::px(10.0), Len::px(20.0), Len::px(10.0), Len::px(20.0), Len::px(5.0)));
+    assert_eq!(shape("circle(10px at 0 0)").mix(&shape("circle(30px at 100% 0)"), 0.5), Some(circle_of(ShapeRadius::Len(Len::px(20.0)), pct(50.0), Len::ZERO)));
+    assert!(shape("rect(0 100% 100% 0)").mix(&shape("xywh(10px 10px 50% 50%)"), 0.5).is_some(), "rect() and xywh() are insets");
+    assert!(shape("path(\"M 0 0 L 10 0 L 0 10 Z\")").mix(&shape("path(\"M 0 0 L 20 0 L 0 20 Z\")"), 0.5) == Some(shape("path(\"M 0 0 L 15 0 L 0 15 Z\")")));
+    assert!(shape("path(\"M 0 0 L 10 0 Z\")").mix(&shape("path(\"M 0 0 Q 5 5 10 0 Z\")"), 0.5).is_none());
+    assert!(shape("circle() padding-box").mix(&shape("circle()"), 0.5).is_none(), "another box");
     assert!(shape("polygon(0 0, 10px 0, 0 10px)").mix(&shape("polygon(0 0, 20px 0, 0 20px)"), 0.5).is_some());
     assert!(shape("polygon(0 0, 10px 0, 0 10px)").mix(&shape("polygon(0 0, 1px 0, 1px 1px, 0 1px)"), 0.5).is_none());
     assert!(shape("circle()").mix(&shape("inset(1px)"), 0.5).is_none());
@@ -712,7 +742,7 @@ fn effect_properties_reach_the_computed_style_and_mark_only_composite() {
     ctx.set(n, "clip-path", "circle(10px)").unwrap();
     assert_eq!(ctx.node(n).unwrap().dirty, dirty::COMPOSITE | dirty::PAINT);
     let e = style(&ctx).paint.effects.expect("effects");
-    assert_eq!((e.filter.0.clone(), e.blend, e.will_change, e.clip_path.is_some(), e.mask.is_none()), (vec![FilterFn::Blur(3.0)], Blend::Screen, true, true, true));
+    assert_eq!((e.filter.0.clone(), e.blend, e.will_change, e.clip_path.is_some(), e.masks.is_empty()), (vec![FilterFn::Blur(3.0)], Blend::Screen, true, true, true));
     // back to nothing
     for p in ["filter", "will-change", "clip-path"] {
         ctx.set(n, p, "").unwrap();

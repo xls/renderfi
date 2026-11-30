@@ -34,7 +34,7 @@ That changes no setting. The scripts need no administrator rights.
 
 | Linux, macOS | PowerShell | cmd.exe | What it does |
 |---|---|---|---|
-| `bootstrap.sh` | `bootstrap.ps1` | `bootstrap.cmd` | Gets fatmap, the CPU renderer, at the commit of `third_party/fatmap.lock`. |
+| `bootstrap.sh` | `bootstrap.ps1` | `bootstrap.cmd` | Gets fatmap, the CPU renderer, at the commit of `third_party/fatmap.lock`. Only the tests and builds with the feature `cpu-renderer` need it. |
 | `bootstrap_angelscript.sh` | `bootstrap_angelscript.ps1` | `bootstrap_angelscript.cmd` | Gets AngelScript for the example script host. |
 | `build_angelscript_example.sh` | `build_angelscript_example.ps1` | `build_angelscript_example.cmd` | Builds the AngelScript example host and runs its test. `--no-test`, `--no-cargo`, `--no-fetch`. |
 | `bootstrap_quickjs.sh` | `bootstrap_quickjs.ps1` | `bootstrap_quickjs.cmd` | Gets QuickJS (quickjs-ng, hash checked) for the JavaScript and TypeScript script host. |

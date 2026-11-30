@@ -849,7 +849,48 @@ fn element_pseudo(mut selectors: Vec<Selector>, pos: Pos) -> Result<(Vec<Selecto
             }
         }
     }
+    // a list of only `::first-line` and `::first-letter` selectors: its
+    // declarations are checked (see `rename_for`)
+    let part = |s: &Selector| s.parts.last().and_then(|c| c.generated).filter(|g| g.is_text_part());
+    if first.is_none() && selectors.iter().all(|s| part(s).is_some()) {
+        let letter = selectors.iter().any(|s| part(s) == Some(Generated::FirstLetter));
+        return Ok((selectors, Some(if letter { Generated::FirstLetter } else { Generated::FirstLine })));
+    }
     Ok((selectors, first))
+}
+
+/// Can a `::first-line` or `::first-letter` rule set `name`? The font,
+/// color, background color and text properties, as on the web. Custom
+/// properties too.
+fn text_part_takes(name: &str) -> bool {
+    name.starts_with("--")
+        || name.starts_with("font")
+        || name.starts_with("text-decoration")
+        || name.starts_with("text-underline")
+        || matches!(name, "color" | "background-color" | "letter-spacing" | "word-spacing" | "line-height" | "text-shadow" | "text-transform" | "vertical-align" | "-webkit-font-smoothing" | "text-rendering")
+}
+
+/// The declarations of a `::first-line` or `::first-letter` rule that the
+/// text takes; the others are left out with a warning. The other parts of
+/// `background` are left out quietly: only its color is drawn.
+fn text_part_decls(pseudo: crate::Generated, decls: &mut Vec<Declaration>, warn: &mut dyn FnMut(Pos, String)) {
+    let letter = pseudo == crate::Generated::FirstLetter;
+    let what = if letter { "::first-letter" } else { "::first-line" };
+    decls.retain(|d| {
+        let n = d.name.as_str();
+        if text_part_takes(n) {
+            return true;
+        }
+        if n.starts_with("background-") {
+            return false;
+        }
+        if letter && (n.starts_with("margin") || n.starts_with("padding") || n.starts_with("border")) {
+            warn(d.pos, format!("'{n}' does nothing in a ::first-letter rule: as for a span, the margin, padding and border of a piece of text are not drawn"));
+        } else {
+            warn(d.pos, format!("'{n}' does nothing in a {what} rule; it takes the font, color, background-color and text properties"));
+        }
+        false
+    });
 }
 
 /// The declarations of a `::placeholder` or `::selection` rule as the
@@ -857,6 +898,9 @@ fn element_pseudo(mut selectors: Vec<Selector>, pos: Pos) -> Result<(Vec<Selecto
 /// `background-color` (and `background`) is `selection-background-color`.
 /// Other properties are left out with a warning.
 fn rename_for(pseudo: crate::Generated, decls: &mut Vec<Declaration>, warn: &mut dyn FnMut(Pos, String)) {
+    if pseudo.is_text_part() {
+        return text_part_decls(pseudo, decls, warn);
+    }
     let placeholder = pseudo == crate::Generated::Placeholder;
     decls.retain_mut(|d| {
         let to = match (d.name.as_str(), placeholder) {

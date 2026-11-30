@@ -9,7 +9,7 @@
 #   scripts/build_angelscript_example.sh --no-cargo  use the C library that is built already
 #   scripts/build_angelscript_example.sh --no-fetch  do not download AngelScript
 #
-# It builds the C library (cargo build --release -p rf-capi), gets AngelScript
+# It builds the C library (cargo build --release -p rf-capi --features cpu-renderer), gets AngelScript
 # (scripts/bootstrap_angelscript.sh, pinned in third_party/angelscript.lock),
 # builds it once into out/angelscript/, then the generated bindings
 # (bindings/angelscript) and the host. When there is no C++ compiler, or
@@ -48,11 +48,11 @@ fi
 
 target=${CARGO_TARGET_DIR:-$root/target}
 if [ $cargo = 1 ]; then
-    cargo build -q --release -p rf-capi
+    cargo build -q --release -p rf-capi --features cpu-renderer
 fi
 lib="$target/release/librenderfi_c.a"
 if [ ! -f "$lib" ]; then
-    echo "skipped: $lib is not built (cargo build --release -p rf-capi)"
+    echo "skipped: $lib is not built (cargo build --release -p rf-capi --features cpu-renderer)"
     exit 77
 fi
 

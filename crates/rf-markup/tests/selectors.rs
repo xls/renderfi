@@ -387,3 +387,59 @@ fn placeholder_selection_and_marker() {
     let (_, e) = rf_markup::parse_stylesheet_partial("::placeholder { width: 10px } .a, .b::selection { color: red }");
     assert_eq!(e.len(), 2, "{e:?}");
 }
+
+#[test]
+fn first_line_and_first_letter() {
+    use rf_markup::Generated;
+    // parsing (also the old form with one colon), printing, specificity
+    let s = parse_selectors("item.a::first-line, item:first-letter, .x:hover::FIRST-LINE").unwrap();
+    assert_eq!((s[0].parts[0].generated, s[1].parts[0].generated, s[2].parts[0].generated), (Some(Generated::FirstLine), Some(Generated::FirstLetter), Some(Generated::FirstLine)));
+    assert_eq!(s.iter().map(|x| x.to_string()).collect::<Vec<_>>(), ["item.a::first-line", "item::first-letter", ".x:hover::first-line"]);
+    assert_eq!(parse_selectors(&s[0].to_string()).unwrap()[0], s[0]);
+    assert_eq!(s[0].specificity, (0, 1, 2));
+    assert!(parse_selectors("p::first-line .b").is_err() && parse_selectors("p::first-line.b").is_err());
+    // no node takes the rules: the engine asks for them per element
+    let (t, n) = tree();
+    let ix = StyleIndex::new(&[parse_stylesheet(
+        "item::first-line { color: red; word-spacing: 1px } .a::first-line { word-spacing: 2px } item:first-letter { color: blue } item { w: 1 }
+         .c::first-line { color: green !important } item.c::first-line { color: gray }",
+    )
+    .unwrap()]);
+    assert!(ix.has_text_pseudo() && !StyleIndex::new(&[parse_stylesheet("item::before { content: 'x' }").unwrap()]).has_text_pseudo());
+    let own = ix.cascade(t.el(n[1]), (0.0, 0.0), &[], &Vars::new());
+    assert_eq!(own.declarations.iter().map(|d| d.0.as_str()).collect::<Vec<_>>(), ["w"], "the element itself takes its own rules only");
+    let won = |i: usize, which| {
+        let mut m = Vec::new();
+        ix.text_pseudo_matched(t.el(n[i]), which, (0.0, 0.0), &mut m);
+        let mut out = Vec::new();
+        ix.cascade_matched(&m, &[], &Vars::new(), &mut out);
+        let mut list: Vec<String> = out.iter().map(|(k, v, _)| format!("{k}={v}")).collect();
+        list.sort();
+        list.join(" ")
+    };
+    assert_eq!(won(1, Generated::FirstLine), "color=red word-spacing=2px");
+    assert_eq!(won(1, Generated::FirstLetter), "color=blue");
+    assert_eq!(won(4, Generated::FirstLine), "color=green word-spacing=1px", "an important one wins");
+    assert_eq!(won(6, Generated::FirstLine), "", "no rule fits");
+}
+
+#[test]
+fn first_line_takes_text_properties() {
+    let (s, e) = rf_markup::parse_stylesheet_partial(
+        ".a::first-line { color: red; font: bold 20px sans; background: yellow; width: 10px; text-decoration: underline }
+         .a::first-letter { font-size: 2em; padding: 4px }",
+    );
+    let d = |i: usize| s.rules[i].declarations.iter().map(|d| d.name.clone()).collect::<Vec<_>>();
+    for name in ["color", "font-size", "font-weight", "background-color", "text-decoration-line"] {
+        assert!(d(0).iter().any(|n| n == name), "{name}: {:?}", d(0));
+    }
+    assert!(!d(0).iter().any(|n| n == "width" || n == "background-image"), "{:?}", d(0));
+    assert!(d(1).iter().any(|n| n == "font-size") && !d(1).iter().any(|n| n.starts_with("padding")));
+    let msgs: Vec<String> = e.iter().map(|d| d.message.clone()).collect();
+    assert_eq!(msgs.len(), 2, "{msgs:?}");
+    assert!(msgs[0].starts_with("'width' does nothing in a ::first-line rule"), "{msgs:?}");
+    assert!(msgs[1].starts_with("'padding' does nothing in a ::first-letter rule"), "{msgs:?}");
+    // a rule that mixes them with other selectors keeps all
+    let s = parse_stylesheet(".a::first-line, .b { width: 10px }").unwrap();
+    assert_eq!(s.rules[0].declarations.len(), 1);
+}

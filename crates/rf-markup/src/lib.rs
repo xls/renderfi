@@ -30,7 +30,7 @@ mod media;
 mod selector;
 mod shorthand;
 
-pub use shorthand::{ANIMATION_LONGHANDS, Expanded, TRANSITION_LONGHANDS, expand as expand_shorthand, family_longhands, join_lists};
+pub use shorthand::{ANIMATION_ALL, ANIMATION_EXTRAS, ANIMATION_LONGHANDS, ANIMATION_RESET_DEFAULTS, ANIMATION_RESET_LONGHANDS, Expanded, TRANSITION_LONGHANDS, expand as expand_shorthand, family_longhands, is_range_name, join_lists};
 pub use cascade::Won;
 pub use counters::{CounterOp, counter_text, marker_text, parse_counter_ops};
 
@@ -663,7 +663,10 @@ pub struct Compound {
 /// `selection-color` and `selection-background-color`. `::backdrop` is
 /// the `backdrop` node around an element in the top layer (a modal
 /// dialog): it matches that node when the rest of the selector matches its
-/// first child.
+/// first child. `::first-line` and `::first-letter` make no node and
+/// never reach the buckets: the engine asks for their declarations per
+/// element ([`StyleIndex::text_pseudo_matched`]) and applies them to the
+/// first line or the first letter of the element's text.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Generated {
     Before,
@@ -672,6 +675,8 @@ pub enum Generated {
     Placeholder,
     Selection,
     Backdrop,
+    FirstLine,
+    FirstLetter,
 }
 
 impl Generated {
@@ -682,8 +687,15 @@ impl Generated {
             Generated::After => "pseudo-after",
             Generated::Marker => "li-marker",
             Generated::Backdrop => "backdrop",
-            Generated::Placeholder | Generated::Selection => "",
+            Generated::Placeholder | Generated::Selection | Generated::FirstLine | Generated::FirstLetter => "",
         }
+    }
+
+    /// `::first-line` or `::first-letter`: a part of the text of the
+    /// element the rest of the selector matches. Its rules style that
+    /// element's text; no node is made.
+    pub fn is_text_part(self) -> bool {
+        matches!(self, Generated::FirstLine | Generated::FirstLetter)
     }
 
     /// `::before` or `::after`: a node the engine makes for the `content`.
@@ -1702,6 +1714,20 @@ impl StyleIndex {
     /// rules read with `attr()`: a change of one changes the generated text.
     pub fn generated_attrs(&self) -> Vec<String> {
         self.inner.generated_attrs()
+    }
+
+    /// True when some rule has `::first-line` or `::first-letter`. Without
+    /// one the engine never asks for [`StyleIndex::text_pseudo_matched`].
+    pub fn has_text_pseudo(&self) -> bool {
+        self.inner.has_text_pseudo()
+    }
+
+    /// The `::first-line` (or `::first-letter`, as `which` says) rules
+    /// that fit `host`, in cascade order, as (sort key, rule index) into
+    /// `matched` (cleared first). Pass them to [`StyleIndex::cascade_matched`]
+    /// for the declarations.
+    pub fn text_pseudo_matched<E: Element>(&self, host: E, which: Generated, viewport: (f32, f32), matched: &mut Vec<(u64, u32)>) {
+        self.inner.text_pseudo_matched(host, which, viewport, matched)
     }
 
     /// True if some rule has `:has()` on a compound that fits `element`

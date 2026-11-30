@@ -1379,7 +1379,7 @@ impl Agent {
             }
             _ => None,
         };
-        let full = ui.render(w.round() as u32, h.round() as u32, scale);
+        let full = cpu_picture(ui, w, h, scale)?;
         // the window did not get this frame: it draws its next one in any case
         ui.request_redraw();
         let shot = match clip {
@@ -1388,5 +1388,20 @@ impl Agent {
         };
         let png = shot.encode(renderfi::rf_image::ImageFormat::Png).map_err(|e| Error::failed(format!("the PNG could not be made: {e}")))?;
         Ok(Json::obj([("data", rf_util::json::base64(&png).into()), ("width", shot.width().into()), ("height", shot.height().into())]))
+    }
+}
+
+/// A picture of the whole UI, drawn by the CPU renderer (renderfi's
+/// feature `cpu-renderer`, which rf-inspect's feature of the same name
+/// turns on). Without it pictures fail with an error that says so.
+pub(crate) fn cpu_picture(ui: &mut Ui, w: f32, h: f32, scale: f32) -> Result<renderfi::Surface, Error> {
+    #[cfg(all(feature = "cpu-renderer", not(target_arch = "wasm32")))]
+    {
+        Ok(ui.render(w.round() as u32, h.round() as u32, scale))
+    }
+    #[cfg(not(all(feature = "cpu-renderer", not(target_arch = "wasm32"))))]
+    {
+        let _ = (ui, w, h, scale);
+        Err(Error::failed("this build has no CPU renderer to draw pictures (the Cargo feature `cpu-renderer` of rf-inspect or rf-app)"))
     }
 }

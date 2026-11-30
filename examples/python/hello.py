@@ -1,6 +1,6 @@
 """renderfi from Python, through the binding generated from the spec.
 
-    cargo build --release -p rf-capi
+    cargo build --release -p rf-capi --features cpu-renderer
     python3 examples/python/hello.py
 """
 import os

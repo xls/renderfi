@@ -16,6 +16,7 @@
 
 use crate::frame::{DECORATION_WAVY, Decoration, EditView, FrameState, NodeLayout, Piece, SPAN_BOX, SPAN_END, SPAN_START, Widths, text_layout};
 use crate::{FontSet, atoms};
+use rf_core::deco::TextShadows;
 use rf_core::style::TextStyle;
 use rf_core::{Context, NodeId, Value};
 use rf_render::{DisplayList, Fill, FillRule, GlyphInstance, Paint, Rect, with_opacity};
@@ -378,6 +379,15 @@ pub(crate) fn paint_text(frame: &FrameState, dl: &mut DisplayList, l: &NodeLayou
     let mut sel_rects = Vec::new();
     let Some(b) = &l.field else {
         if let Some(t) = &l.text {
+            // the backgrounds of ::first-line and ::first-letter
+            if let Some(f) = l.first() {
+                for &(a, z, color) in &f.fills {
+                    let fill = Fill::Solid(with_opacity(color, op));
+                    for (i, ln) in t.lines.iter().enumerate().filter(|(_, ln)| a < ln.end && z > ln.start) {
+                        t.line_range(i, a.max(ln.start), z.min(ln.end), &mut |x0, x1| dl.rect(Rect::new(cx + x0, cy + ln.top, x1 - x0, ln.height), 0.0, fill));
+                    }
+                }
+            }
             // selected plain text (select.rs): behind the glyphs, like a field's selection
             if !frame.selected.is_empty()
                 && let Some(&(a, z)) = frame.selected.get(&l.id)
@@ -581,7 +591,7 @@ fn paint_decorations(frame: &FrameState, dl: &mut DisplayList, l: &NodeLayout, l
     for d in lines.iter().filter(|d| d.style & SPAN_BOX == 0) {
         let st = if d.node == l.id { &l.style.text } else { frame.layout(d.node).map_or(&l.style.text, |s| &s.style.text) };
         let own = st.rare().decoration_color;
-        let color = if own >> 24 != 0 { own } else { st.color };
+        let color = if d.color != 0 { d.color } else if own >> 24 != 0 { own } else { st.color };
         let fill = Fill::Solid(with_opacity(color, op));
         let r = Rect::new(x + d.rect.x, y + d.rect.y, d.rect.width, d.rect.height);
         match d.style {
@@ -647,15 +657,24 @@ fn paint_glyphs(frame: &FrameState, dl: &mut DisplayList, l: &NodeLayout, glyphs
         frame.layout(spans[i].1).map(|s| &s.style)
     };
     let shown = |g: &&PositionedGlyph| colored || l.spans().is_empty() || span_of(g).is_none_or(|s| !s.text.hidden);
+    // ::first-line and ::first-letter: their glyphs have their own colors
+    // (and the first line maybe its own shadows)
+    let first = l.first().filter(|_| !colored);
+    let in_first = |g: &PositionedGlyph| first.is_some_and(|f| base + g.cluster < f.end);
     // text-shadow: under the text, the last one at the bottom (nearly no text has one)
-    if !l.style.text.shadows.is_none() {
-        let all: Vec<GlyphInstance> = glyphs.iter().filter(shown).map(glyph).collect();
-        for s in l.style.text.shadows.visible().iter().rev() {
+    let first_shadows = first.and_then(|f| f.shadows);
+    for (shadows, part) in [(l.style.text.shadows, false), (first_shadows.unwrap_or(TextShadows::NONE), true)] {
+        if shadows.is_none() {
+            continue;
+        }
+        // (with shadows of its own, the first line has no others)
+        let all: Vec<GlyphInstance> = glyphs.iter().filter(shown).filter(|g| first_shadows.is_none() || in_first(g) == part).map(glyph).collect();
+        for s in shadows.visible().iter().rev() {
             let color = with_opacity(s.color, op);
             dl.text_shadow(color, origin, &all, frame.text_render(&l.style.text, color, moving), s.dx, s.dy, s.blur);
         }
     }
-    if l.spans().is_empty() && !colored {
+    if l.spans().is_empty() && !colored && first.is_none() {
         // one style: its current color (no new layout needed when it changes)
         let color = with_opacity(l.style.text.color, op);
         let mut run = frame.spare_glyphs();
@@ -666,6 +685,12 @@ fn paint_glyphs(frame: &FrameState, dl: &mut DisplayList, l: &NodeLayout, glyphs
     let color_at = |g: &PositionedGlyph| {
         if colored {
             return if g.color == 0 { l.style.text.color } else { g.color };
+        }
+        if let Some(f) = first.filter(|_| in_first(g)) {
+            return f.color_at(base + g.cluster);
+        }
+        if l.spans().is_empty() {
+            return l.style.text.color;
         }
         span_of(g).map_or(l.style.text.color, |s| s.text.color)
     };

@@ -1800,6 +1800,14 @@ fn blend_op(mode: BlendMode) -> std::ffi::c_int {
         BlendMode::SoftLight => fm::FM_OP_SOFT_LIGHT,
         BlendMode::Difference => fm::FM_OP_DIFFERENCE,
         BlendMode::Exclusion => fm::FM_OP_EXCLUSION,
+        BlendMode::Hue => fm::FM_OP_HUE,
+        BlendMode::Saturation => fm::FM_OP_SATURATION,
+        BlendMode::Color => fm::FM_OP_COLOR,
+        BlendMode::Luminosity => fm::FM_OP_LUMINOSITY,
+        BlendMode::PlusLighter => fm::FM_OP_LIGHTER,
+        BlendMode::SourceIn => fm::FM_OP_SRC_IN,
+        BlendMode::SourceOut => fm::FM_OP_SRC_OUT,
+        BlendMode::Xor => fm::FM_OP_XOR,
     }
 }
 

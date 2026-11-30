@@ -3379,6 +3379,18 @@ fn a_drop_gives_file_paths_or_text() {
 }
 
 #[test]
+fn a_drop_of_browser_files_gives_their_blob_urls() {
+    // a browser has no paths: the loader gives a dropped file as a blob:
+    // URL with its name after the `#`
+    let (mut ui, [files, ..]) = drop_ui();
+    let list = "blob:http://localhost:8000/1f2e#scene.glb\r\nhttps://example.org/x\r\n";
+    ui.input(Input::DropEnter { x: 50.0, y: 50.0, mimes: mimes(&["text/uri-list"]) });
+    let a = ui.input(Input::Drop { x: 50.0, y: 50.0, mime: "text/uri-list".into(), data: list.as_bytes().to_vec() });
+    assert_eq!(a[0].node, files);
+    assert_eq!(a[0].payload, Value::from("blob:http://localhost:8000/1f2e#scene.glb"), "web links are still left out");
+}
+
+#[test]
 fn a_dropped_image_is_decoded_into_a_named_image() {
     let mut ui = Ui::with_threads(1);
     let root = ui.load_markup(r#"<box id="z" on-drop="pic" drop-accept="image" style="width: 100; height: 100"/>"#).unwrap();

@@ -132,7 +132,7 @@ fn parse_declarations_inline() {
 
 #[test]
 fn recovery_per_declaration_and_rule() {
-    let (s, e) = partial(".a { color: ; width: 10px; height 5px; top: 1px }\n.b::first-line { x: 1 }\n.d { y: 2 }");
+    let (s, e) = partial(".a { color: ; width: 10px; height 5px; top: 1px }\n.b::spelling-error { x: 1 }\n.d { y: 2 }");
     assert_eq!(s.rules.len(), 2);
     assert_eq!(decls(&s.rules[0].declarations), vec![("width", "10px", false), ("top", "1px", false)]);
     assert_eq!(decls(&s.rules[1].declarations), vec![("y", "2", false)]);
@@ -142,7 +142,7 @@ fn recovery_per_declaration_and_rule() {
         vec![
             "1:6: missing value for 'color'; write 'color: <value>'",
             "1:35: expected ':' after property name 'height', found '5'",
-            "2:3: the pseudo-element '::first-line' is not supported; supported: ::before, ::after, ::marker, ::placeholder, ::selection, ::backdrop, ::part(name), ::view-transition-old(name) and the other view transition parts; the rule was skipped",
+            "2:3: the pseudo-element '::spelling-error' is not supported; supported: ::before, ::after, ::first-line, ::first-letter, ::marker, ::placeholder, ::selection, ::backdrop, ::part(name), ::view-transition-old(name) and the other view transition parts; the rule was skipped",
         ]
     );
 }
@@ -292,8 +292,8 @@ fn selector_display_round_trips() {
 
 #[test]
 fn unsupported_selectors() {
-    assert!(sel_err("a::first-letter").starts_with("the pseudo-element '::first-letter' is not supported"));
-    assert!(sel_err("a:first-line").starts_with("the pseudo-element ':first-line' is not supported"));
+    assert!(sel_err("a::grammar-error").starts_with("the pseudo-element '::grammar-error' is not supported"));
+    assert!(sel_err("a:spelling-error").starts_with("unsupported pseudo-class ':spelling-error'"));
     assert!(sel_err("a:matches(en)").starts_with("the pseudo-class ':matches()' is not supported; supported: :hover"));
     assert!(sel_err(":hovered").starts_with("unsupported pseudo-class ':hovered'"));
     assert!(sel_err("[a=b x]").starts_with("expected ']'"));

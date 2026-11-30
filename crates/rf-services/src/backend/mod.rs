@@ -24,6 +24,8 @@ mod macos;
 mod unix_instance;
 #[cfg(windows)]
 mod windows;
+#[cfg(target_arch = "wasm32")]
+pub(crate) mod web;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum DialogKind {
@@ -47,7 +49,12 @@ pub(crate) fn new(options: &Options, handle: Handle) -> Box<dyn Backend> {
     return Box::new(windows::Windows::new(options, handle));
     #[cfg(target_os = "macos")]
     return Box::new(macos::MacOs::new(options, handle));
-    #[cfg(not(any(target_os = "linux", windows, target_os = "macos")))]
+    #[cfg(target_arch = "wasm32")]
+    {
+        let _ = options;
+        Box::new(web::Web::new(handle))
+    }
+    #[cfg(not(any(target_os = "linux", windows, target_os = "macos", target_arch = "wasm32")))]
     {
         let _ = options;
         Box::new(Unsupported(handle))
@@ -82,10 +89,10 @@ pub(crate) fn register(r: &Registration, install: bool) -> Result<(), Error> {
 }
 
 /// Other systems: every request fails.
-#[cfg(not(any(target_os = "linux", windows, target_os = "macos")))]
+#[cfg(not(any(target_os = "linux", windows, target_os = "macos", target_arch = "wasm32")))]
 struct Unsupported(Handle);
 
-#[cfg(not(any(target_os = "linux", windows, target_os = "macos")))]
+#[cfg(not(any(target_os = "linux", windows, target_os = "macos", target_arch = "wasm32")))]
 impl Backend for Unsupported {
     fn dialog(&mut self, id: RequestId, _: DialogKind, _: &FileDialog) {
         self.0.failed(id, "not supported on this system");

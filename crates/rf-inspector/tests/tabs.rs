@@ -166,3 +166,54 @@ fn the_console_shows_log_lines_and_runs_typed_lines() {
     assert!(h.texts("ins-log-text").is_empty(), "{:?}", h.texts("ins-log-text"));
     assert_eq!(h.ins.take_warnings(), Vec::<String>::new());
 }
+
+/// A node selected from code (or by a pick) deep in a long tree: the tree
+/// opens down to it and scrolls its row into view, at once.
+#[test]
+fn the_tree_scrolls_to_a_selected_node_far_down() {
+    let rows: String = (0..60).map(|i| format!("<box class=\"r\"><box class=\"in\"><text>row {i}</text></box></box>")).collect();
+    let markup = format!("<box id=\"root\" style=\"flex-direction: column\">{rows}<box id=\"last\"><button id=\"deep\"><text>Deep</text></button></box>{rows}</box>");
+    let mut ui = TestApp::widgets_ui();
+    ui.set_mode(Mode::Debug);
+    let app = TestApp::with_widgets(ui, &markup, SIZE);
+    let mut ins = Inspector::new(&app.ui);
+    let mut h = Harness { app, ins: Inspector::new(&Ui::new()) };
+    ins.open(&mut h.app.ui).unwrap();
+    h.ins = ins;
+    h.turn();
+    // every row open, so the tree is much longer than its box
+    for i in 0..120 {
+        let n = h.app.ui.select(".r .in").unwrap()[i];
+        h.ins.select(&h.app.ui, Some(n));
+    }
+    let deep = h.app.ui.find("deep").unwrap();
+    h.ins.select(&h.app.ui, Some(deep));
+    h.turn();
+    let own = h.own();
+    let tree = own.screen_rect(*own.find_by_class("ins-tree").first().unwrap()).unwrap();
+    let row = own.select(".ins-row.sel").unwrap();
+    let row = own.screen_rect(*row.first().expect("the selected row")).unwrap();
+    // in the tree's box, and not under its horizontal scroll bar
+    assert!(row.y >= tree.y && row.y + row.height <= tree.y + tree.height - 12.0, "the row {row:?} is in the tree's box {tree:?}");
+    // a row that shows already: a click on it does not scroll the tree
+    let before = own.screen_rect(*own.select(".ins-row.sel").unwrap().first().unwrap()).unwrap();
+    let up = own.select(".ins-row").unwrap().into_iter().filter_map(|n| own.screen_rect(n).map(|r| (n, r))).find(|(_, r)| r.y > tree.y + 10.0 && r.y + r.height < before.y).expect("a row above");
+    h.click_at(up.0, 0.5);
+    let own = h.own();
+    let after = own.screen_rect(up.0).unwrap();
+    assert_eq!(after.y, up.1.y, "the clicked row stays where it was");
+}
+
+/// A rule of a `<style>` in markup that was loaded without a file shows
+/// `markup:line`, not the internal name of its sheet (`markup:<node id>`).
+#[test]
+fn a_rule_of_markup_without_a_file_shows_markup_and_its_line() {
+    let mut h = Harness::new();
+    let spinner = h.app.ui.find("spinner").unwrap();
+    h.ins.select(&h.app.ui, Some(spinner));
+    h.turn();
+    h.click("ins-tab", Some("Styles"));
+    let places = h.texts("ins-place");
+    assert!(places.iter().any(|p| p == "markup:4"), "the rule .spinner is on line 4: {places:?}");
+    assert!(places.iter().all(|p| !p.starts_with("markup:") || p[7..].parse::<u32>().is_ok()), "{places:?}");
+}

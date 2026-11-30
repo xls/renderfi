@@ -167,6 +167,7 @@ version = "0.1.0"
 dependencies = [
  "renderfi",
  "rf-access",
+ "rf-app",
  "rf-d3d12",
  "rf-inspect",
  "rf-inspector",
@@ -226,6 +227,7 @@ dependencies = [
  "rf-app",
  "rf-app-kit",
  "rf-bundle",
+ "rf-capi",
  "rf-complete",
  "rf-contract",
  "rf-image",
@@ -277,6 +279,7 @@ name = "rf-core"
 version = "0.1.0"
 dependencies = [
  "rf-layout",
+ "rf-svg",
  "rf-util",
 ]
 
@@ -340,6 +343,7 @@ version = "0.1.0"
 dependencies = [
  "renderfi",
  "rf-editor",
+ "rf-inspect",
  "rf-markup",
  "rf-testkit",
  "rf-util",
@@ -519,6 +523,7 @@ version = "0.1.0"
 dependencies = [
  "fatmap-sys",
  "rf-image",
+ "rf-render",
  "rf-svg",
  "rf-text",
  "rf-trace",

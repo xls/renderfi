@@ -21,9 +21,9 @@ cd "$(dirname "$0")/.."
 # docs/guide/slim-builds.md. A change that makes a small build bigger
 # fails here: make it smaller, or put the feature behind a Cargo feature,
 # or (when the growth is worth it) raise the limit and update the table.
-HELLO_LIMIT=5060000
-SLIM_LIMIT=5500000
-GAME_HUD_LIMIT=5100000
+HELLO_LIMIT=4960000
+SLIM_LIMIT=5400000
+GAME_HUD_LIMIT=5000000
 
 failed=0
 check() {
@@ -50,18 +50,21 @@ if [ "${1:-}" != size-only ]; then
 check_crate rf-image jpeg webp gif tiff bmp ico tga qoi psd hdr dds
 check_crate rf-text bidi color-emoji system-fonts
 check_crate rf-render cpu-renderer
-check_crate renderfi cpu-renderer default-fonts font-sans font-sans-bold font-mono bidi color-emoji system-fonts components sandbox html-preset contenteditable observers virtual-lists inspect accessibility animations images jpeg intl intl-locales
+check_crate renderfi cpu-renderer default-fonts font-sans font-sans-bold font-mono bidi color-emoji system-fonts components sandbox html-preset contenteditable observers virtual-lists inspect accessibility animations motion-path images jpeg intl intl-locales
 check_crate rf-intl locales
 check_crate rf-widgets basic tree-view data-grid property-grid dock pickers code-editor skins
 check_crate rf-access bridge
 check_crate rf-app cpu-renderer tools accessibility
+check_crate rf-testkit cpu-renderer
+check_crate rf-inspect agent cpu-renderer
+check_crate modeler cpu-renderer
 check_crate rf-capi cpu-renderer widgets code-editor node-graph lsp tools accessibility images font-sans store net router intl
 check_crate rf-store ui widgets charts sqlite
 
 # the presets of the guide
 check -p slim-builds                          # core + basic widgets, no tools, no CPU renderer, PNG and JPEG
 check -p game-hud --no-default-features       # core only, no widgets, no tools, no CPU renderer
-check -p game-hud                             # ... with its screenshots (the CPU renderer)
+check -p game-hud --features shots            # ... with its screenshots (the CPU renderer)
 check -p rf-capi --no-default-features --features font-sans,animations   # the slimmest C library
 check --workspace --all-targets               # everything
 
@@ -83,7 +86,7 @@ case "${1:-}" in size | size-only) ;; *) exit 0 ;; esac
 # no pixels there: its frames fail, which costs nothing.)
 target=${CARGO_TARGET_DIR:-target}
 cargo build -q --profile slim -p slim-builds
-cargo build -q --profile slim -p game-hud --no-default-features
+cargo build -q --profile slim -p game-hud
 cargo build -q --profile dist -p modeler
 row() {
     bin=$target/$2

@@ -16,13 +16,23 @@
 //! where it is. Both tools have Detach and Attach in their toolbars (into
 //! the own window and back); the inspector's Dock button asks for its panel.
 
-use renderfi::{Action, Error, Ui};
-use rf_app::rf_tool::{Mode, Tool};
-use rf_app::tools::{with_inspector, with_profiler};
-use rf_widgets::check;
-use rf_widgets::dock::{Dock, Zone};
+//!
+//! The web build has no developer tools: [`action`] and [`frame`] do
+//! nothing there, and [`remove_menu`] takes their menu items away.
+
+use renderfi::{Action, Ui};
+use rf_widgets::dock::Dock;
+#[cfg(not(target_arch = "wasm32"))]
+use {
+    renderfi::Error,
+    rf_app::rf_tool::{Mode, Tool},
+    rf_app::tools::{with_inspector, with_profiler},
+    rf_widgets::check,
+    rf_widgets::dock::Zone,
+};
 
 /// The dock panel of one tool.
+#[cfg(not(target_arch = "wasm32"))]
 pub struct ToolPanel {
     /// The panel's id: its name in saved layouts, the start of the tool's
     /// menu actions (`profiler.panel`) and of its menu items' ids
@@ -33,20 +43,50 @@ pub struct ToolPanel {
     beside: &'static str,
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 pub const PROFILER: ToolPanel = ToolPanel { id: "profiler", title: "Profiler", beside: "animator" };
+#[cfg(not(target_arch = "wasm32"))]
 pub const INSPECTOR: ToolPanel = ToolPanel { id: "inspector", title: "Inspector", beside: "properties" };
 
 /// The tools' actions ([`ToolPanel::action`] of both tools in the UI).
+#[cfg(not(target_arch = "wasm32"))]
 pub fn action(ui: &mut Ui, dock: &mut Dock, a: &Action) -> bool {
     with_profiler(ui, |p, ui| PROFILER.action(ui, dock, &mut p.tool, a)) == Some(true) || with_inspector(ui, |i, ui| INSPECTOR.action(ui, dock, &mut i.tool.tool, a)) == Some(true)
 }
 
 /// Once per loop turn: [`ToolPanel::frame`] of both tools in the UI.
+#[cfg(not(target_arch = "wasm32"))]
 pub fn frame(ui: &mut Ui, dock: &mut Dock) {
     with_profiler(ui, |p, ui| PROFILER.frame(ui, dock, &mut p.tool));
     with_inspector(ui, |i, ui| INSPECTOR.frame(ui, dock, &mut i.tool.tool));
 }
 
+/// The web: no tools, so no action is theirs.
+#[cfg(target_arch = "wasm32")]
+pub fn action(_: &mut Ui, _: &mut Dock, _: &Action) -> bool {
+    false
+}
+
+/// The web: no tools.
+#[cfg(target_arch = "wasm32")]
+pub fn frame(_: &mut Ui, _: &mut Dock) {}
+
+/// Take the menu items of the developer tools away: for a build without
+/// them, the web. They are the end of the View menu, from the separator
+/// before "Show or Hide the Profiler" (three items before
+/// `profiler-overlay`) to `edit-layout`.
+#[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+pub fn remove_menu(ui: &mut Ui) {
+    let (Some(first), Some(last)) = (ui.find("profiler-overlay"), ui.find("edit-layout")) else { return };
+    let tree = ui.context().tree();
+    let Some(items) = tree.get(first).and_then(|n| n.parent).and_then(|menu| tree.get(menu)).map(|m| m.children.clone()) else { return };
+    let (Some(from), Some(to)) = (items.iter().position(|&n| n == first), items.iter().position(|&n| n == last)) else { return };
+    for &n in &items[from.saturating_sub(3)..=to] {
+        let _ = ui.destroy(n);
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
 impl ToolPanel {
     /// Open or close the tool's panel. Returns true when it is open now.
     /// An open tool moves into the panel and keeps what it shows.

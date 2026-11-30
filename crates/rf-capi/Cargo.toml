@@ -10,13 +10,14 @@ name = "renderfi_c"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
 # The parts of the library, as Cargo features (see docs/guide/slim-builds.md).
-# `default` has everything. A slim library: `--no-default-features` and
+# `default` has everything but the CPU renderer (`cpu-renderer`: add it
+# with `--features cpu-renderer`). A slim library: `--no-default-features` and
 # the features it needs. The functions of a part that is left out are still
 # exported; they return RF_ERROR_FEATURE_NOT_PRESENT, and rfGetFeatures
 # tells what is in.
 [features]
 default = [
-    "cpu-renderer", "widgets", "code-editor", "lsp", "tools", "accessibility", "sandbox", "components", "default-fonts", "bidi",
+    "widgets", "code-editor", "lsp", "tools", "accessibility", "sandbox", "components", "default-fonts", "bidi",
     "color-emoji", "system-fonts", "html-preset", "inspect", "animations", "images", "net", "store", "node-graph", "router", "intl", "contenteditable",
 ]
 # The CPU renderer (fatmap): rfRenderToImage, RF_RENDERER_PREFERENCE_CPU, the
@@ -74,7 +75,7 @@ dds = ["renderfi/dds"]
 [dependencies]
 # Observers and virtual lists are in every build of the C library (it has
 # no feature bits for them).
-renderfi = { path = "../renderfi", default-features = false, features = ["observers", "virtual-lists"] }
+renderfi = { path = "../renderfi", default-features = false, features = ["observers", "virtual-lists", "motion-path"] }
 rf-math = { path = "../rf-math", optional = true }
 rf-widgets = { path = "../rf-widgets", default-features = false, features = ["basic", "tree-view", "data-grid", "property-grid", "dock", "pickers", "skins", "languages"], optional = true }
 rf-nodegraph = { path = "../rf-nodegraph", optional = true }
@@ -98,6 +99,8 @@ rf-app-kit = { path = "../rf-app-kit" }
 rf-store = { path = "../rf-store", default-features = false, features = ["ui", "sqlite"], optional = true }
 
 [dev-dependencies]
+# The tests draw with the CPU renderer (rfRenderToImage).
+rf-capi = { path = ".", features = ["cpu-renderer"] }
 # The checklist of native widgets, for a widget made with rfRegisterType.
 rf-testkit = { path = "../rf-testkit" }
 # The document tests sign a bundle.

@@ -36,7 +36,8 @@ fi
 
 target=${CARGO_TARGET_DIR:-$root/target}
 if [ $cargo = 1 ]; then
-    cargo build -q --release -p rf-capi -p rf-plugin-meter
+    cargo build -q --release -p rf-capi --features cpu-renderer
+    cargo build -q --release -p rf-plugin-meter
     cargo run -q --release -p rf-gen -- --static-plugins examples/plugins/gauge/gauge.rfplugin --out out/plugins/rf_static_plugins.c
 fi
 lib="$target/release/librenderfi_c.a"

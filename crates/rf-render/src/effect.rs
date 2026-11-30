@@ -204,6 +204,29 @@ pub enum BlendMode {
     SoftLight,
     Difference,
     Exclusion,
+    // the non-separable modes: they mix hue, saturation and luminosity
+    Hue,
+    Saturation,
+    Color,
+    Luminosity,
+    // Porter-Duff operators (CSS `mask-composite` and `plus-lighter`)
+    /// The sum of the two, cut to 1.
+    PlusLighter,
+    /// The picture only where something is below; nothing else stays.
+    SourceIn,
+    /// The picture only where nothing is below; nothing else stays.
+    SourceOut,
+    /// The picture where nothing is below, and what is below where the
+    /// picture is not.
+    Xor,
+}
+
+impl BlendMode {
+    /// The modes that are operators (no blend function): they also change
+    /// what is below outside the picture.
+    pub fn is_operator(self) -> bool {
+        matches!(self, BlendMode::PlusLighter | BlendMode::SourceIn | BlendMode::SourceOut | BlendMode::Xor)
+    }
 }
 
 /// A group of commands drawn as one picture (see the module text).

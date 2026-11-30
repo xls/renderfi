@@ -11,7 +11,7 @@ use crate::anchoring::{self, AnchorExpr, AnchorStyle, PositionAnchor, PositionAr
 use crate::math::LenEnv;
 use crate::value::{Length, LengthUnit, Value};
 use crate::deco::{BoxDeco, Line, Side, TextShadows};
-use crate::effects::{Blend, ClipPath, FilterList, MaskImage, NodeEffects};
+use crate::effects::{Blend, ClipPath, FilterList, NodeEffects};
 use crate::intern::{Interned, Table};
 use rf_util::mem::Counter;
 use std::sync::{Arc, LazyLock};
@@ -742,7 +742,7 @@ fn parse_angle_unit(s: &str) -> Option<f32> {
 
 /// Split the arguments of a function at the commas that are not inside
 /// brackets (`atan2(1, 2), 3` is two).
-fn split_commas(s: &str) -> Vec<&str> {
+pub(crate) fn split_commas(s: &str) -> Vec<&str> {
     let (mut depth, mut start) = (0, 0);
     let mut out = Vec::new();
     for (i, ch) in s.char_indices() {
@@ -971,11 +971,14 @@ pub struct NodeTransform {
     /// CSS `backface-visibility: hidden`: nothing is drawn while the node
     /// shows its back.
     pub backface_hidden: bool,
+    /// The motion path (`offset-path` and the other `offset-*`
+    /// properties): nearly no node has one.
+    pub offset: Option<Box<crate::offset::Offset>>,
 }
 
 impl Default for NodeTransform {
     fn default() -> Self {
-        NodeTransform { list: TransformList::default(), single: [TransformFn::None; 3], origin: TransformOrigin::CENTER, perspective: 0.0, perspective_origin: TransformOrigin::CENTER, preserve_3d: false, backface_hidden: false }
+        NodeTransform { list: TransformList::default(), single: [TransformFn::None; 3], origin: TransformOrigin::CENTER, perspective: 0.0, perspective_origin: TransformOrigin::CENTER, preserve_3d: false, backface_hidden: false, offset: None }
     }
 }
 
@@ -990,9 +993,15 @@ impl NodeTransform {
         !self.moves() && self.perspective <= 0.0 && !self.preserve_3d && !self.backface_hidden
     }
 
-    /// A function is set: `transform`, `translate`, `rotate` or `scale`.
+    /// A function is set: `transform`, `translate`, `rotate`, `scale`
+    /// or `offset-path`.
     pub fn moves(&self) -> bool {
-        !self.list.is_none() || self.single != [TransformFn::None; 3]
+        !self.list.is_none() || self.single != [TransformFn::None; 3] || self.offset.as_ref().is_some_and(|o| o.moves())
+    }
+
+    /// The motion path, when the node moves on one.
+    pub fn path(&self) -> Option<&crate::offset::Offset> {
+        self.offset.as_deref().filter(|o| o.moves())
     }
 
     /// True when a function can move things out of the plane: the node is
@@ -1002,9 +1011,11 @@ impl NodeTransform {
     }
 
     /// All functions in the order they apply: `translate`, `rotate`,
-    /// `scale`, then the `transform` list (the first is the outermost).
+    /// `scale`, the motion path (as the last layout placed the node), then
+    /// the `transform` list (the first is the outermost).
     pub fn functions(&self) -> impl Iterator<Item = &TransformFn> + Clone {
-        self.single.iter().filter(|f| **f != TransformFn::None).chain(self.list.used())
+        let path = self.path().map(|o| &o.resolved).filter(|f| **f != TransformFn::None);
+        self.single.iter().filter(|f| **f != TransformFn::None).chain(path).chain(self.list.used())
     }
 
     /// The matrix for a node with the border box `x, y, width, height` (see [`TransformList::matrix`]).
@@ -1038,8 +1049,8 @@ impl PaintStyle {
     /// is put on screen (`opacity`, `transform`, `filter`,
     /// `backdrop-filter`, `mix-blend-mode`, `will-change`).
     pub fn same_content(&self, other: &PaintStyle) -> bool {
-        fn shape(p: &PaintStyle) -> (Option<&MaskImage>, Option<crate::effects::MaskPlace>, Option<&ClipPath>) {
-            p.effects.as_ref().map_or((None, None, None), |e| (e.mask.as_ref(), Some(e.mask_place), e.clip_path.as_ref()))
+        fn shape(p: &PaintStyle) -> (&[crate::effects::MaskLayer], Option<&ClipPath>) {
+            p.effects.as_ref().map_or((&[], None), |e| (&e.masks[..], e.clip_path.as_ref()))
         }
         self.background == other.background
             && self.gradient_to == other.gradient_to
@@ -1961,6 +1972,9 @@ impl TextStyle {
     /// `box-decoration-break: clone`: every piece of a span broken across
     /// lines has its border and padding on both ends. Not inherited.
     pub const DECORATION_CLONE: u32 = 1 << 28;
+    /// `text-decoration-skip-ink`: 0 auto, 1 none, 2 all.
+    pub const SKIP_INK_SHIFT: u32 = 29;
+    pub const SKIP_INK: u32 = 3 << 29;
     /// The bits that change how text is laid out (the others only how it is drawn).
     pub const LAYOUT_BITS: u32 = Self::TRANSFORM | Self::BREAK_ALL | Self::KEEP_ALL | Self::KEEP_WORDS | Self::BREAK_SPACES | Self::TABULAR | Self::ELLIPSIS | Self::INDENT_PERCENT | Self::CAPS | Self::NO_KERNING | Self::FIELD_CONTENT;
 
@@ -2316,6 +2330,8 @@ fn is_deco(name: Atom) -> bool {
             | a::BACKGROUND_REPEAT
             | a::BACKGROUND_CLIP
             | a::BACKGROUND_ORIGIN
+            | a::BACKGROUND_ATTACHMENT
+            | a::BACKGROUND_BLEND_MODE
             | a::BOX_SHADOW
             | a::BORDER_STYLE
             | a::BORDER_TOP_WIDTH
@@ -2338,6 +2354,11 @@ fn is_deco(name: Atom) -> bool {
             | a::OUTLINE_STYLE
             | a::OUTLINE_COLOR
             | a::OUTLINE_OFFSET
+            | a::BORDER_IMAGE_SOURCE
+            | a::BORDER_IMAGE_SLICE
+            | a::BORDER_IMAGE_WIDTH
+            | a::BORDER_IMAGE_OUTSET
+            | a::BORDER_IMAGE_REPEAT
     ) || is_logical_border(name)
 }
 
@@ -2394,7 +2415,7 @@ fn physical_borders(set: Vec<(Atom, &Value)>, sides: [usize; 4]) -> Vec<(Atom, &
 
 /// The effect properties (see `effects.rs`).
 fn is_effect(name: Atom) -> bool {
-    matches!(name, a::FILTER | a::BACKDROP_FILTER | a::MASK_IMAGE | a::MASK_SIZE | a::MASK_POSITION | a::MASK_REPEAT | a::CLIP_PATH | a::WILL_CHANGE | a::MIX_BLEND_MODE | a::ISOLATION)
+    matches!(name, a::FILTER | a::BACKDROP_FILTER | a::MASK_IMAGE | a::MASK_SIZE | a::MASK_POSITION | a::MASK_REPEAT | a::MASK_CLIP | a::MASK_ORIGIN | a::MASK_COMPOSITE | a::MASK_MODE | a::MASK_BORDER_SOURCE | a::MASK_BORDER_SLICE | a::MASK_BORDER_WIDTH | a::MASK_BORDER_OUTSET | a::MASK_BORDER_REPEAT | a::MASK_BORDER_MODE | a::CLIP_PATH | a::WILL_CHANGE | a::MIX_BLEND_MODE | a::ISOLATION)
 }
 
 impl StyleBase {
@@ -2425,6 +2446,7 @@ impl StyleBase {
                 a::MARGIN_TOP | a::MARGIN_RIGHT | a::MARGIN_BOTTOM | a::MARGIN_LEFT | a::PADDING_TOP | a::PADDING_RIGHT | a::PADDING_BOTTOM | a::PADDING_LEFT | a::ROW_GAP | a::COLUMN_GAP | a::OVERFLOW_X | a::OVERFLOW_Y => {}
                 a::SCROLL_PADDING_TOP | a::SCROLL_PADDING_RIGHT | a::SCROLL_PADDING_BOTTOM | a::SCROLL_PADDING_LEFT | a::SCROLL_MARGIN_TOP | a::SCROLL_MARGIN_RIGHT | a::SCROLL_MARGIN_BOTTOM | a::SCROLL_MARGIN_LEFT | a::OVERSCROLL_BEHAVIOR_X | a::OVERSCROLL_BEHAVIOR_Y => {}
                 a::TRANSFORM | a::TRANSFORM_ORIGIN | a::PERSPECTIVE | a::PERSPECTIVE_ORIGIN | a::TRANSFORM_STYLE | a::BACKFACE_VISIBILITY | a::TRANSLATE | a::ROTATE | a::SCALE if !declared => {}
+                a::OFFSET_PATH | a::OFFSET_DISTANCE | a::OFFSET_ROTATE | a::OFFSET_ANCHOR | a::OFFSET_POSITION if !declared => {}
                 // set only where declared: an image without them uses its `fit`
                 a::OBJECT_FIT | a::OBJECT_POSITION if !declared => {}
                 // no gradient (the blank style has none): the default color,
@@ -2999,6 +3021,7 @@ fn apply<'v>(ctx: &Context, cs: &mut ComputedStyle, late: &mut Late<'v>, env: &L
         }
         a::TRANSFORM_ORIGIN => late.origin = Some(value),
         a::PERSPECTIVE | a::PERSPECTIVE_ORIGIN | a::TRANSFORM_STYLE | a::BACKFACE_VISIBILITY | a::TRANSLATE | a::ROTATE | a::SCALE => space_property(late, name, value),
+        a::OFFSET_PATH | a::OFFSET_DISTANCE | a::OFFSET_ROTATE | a::OFFSET_ANCHOR | a::OFFSET_POSITION => space_property(late, name, value),
         // effects: text values, read in `finish` (nearly never set)
         name if is_effect(name) => {
             if late.own.contains(&name) {
@@ -3192,6 +3215,14 @@ fn apply<'v>(ctx: &Context, cs: &mut ComputedStyle, late: &mut Late<'v>, env: &L
                     r.more = (r.more & !(TextRare::OFFSET | TextRare::OFFSET_PERCENT)) | bits;
                 });
             }
+        }
+        a::TEXT_DECORATION_SKIP_INK => {
+            let n = match atom(v()) {
+                a::NONE => 1,
+                a::ALL => 2,
+                _ => 0,
+            };
+            cs.text.set_bits(TextStyle::SKIP_INK, n << TextStyle::SKIP_INK_SHIFT);
         }
         a::TEXT_UNDERLINE_POSITION => {
             let under = text().split_ascii_whitespace().any(|w| w.eq_ignore_ascii_case("under"));
@@ -3778,6 +3809,33 @@ fn deco(set: &[(Atom, &Value)], env: &LenEnv, warnings: &mut Vec<String>) -> Opt
     if !clips.is_empty() {
         d.color_clip = clips[(d.layers.len().max(1) - 1) % clips.len()];
     }
+    // how each layer moves and blends (comma lists that repeat)
+    if !d.layers.is_empty() {
+        let list = |name: Atom| -> Vec<String> { let t = text(name).trim(); if t.is_empty() { Vec::new() } else { crate::effects::split_top(t, ',').into_iter().map(|w| w.to_ascii_lowercase()).collect() } };
+        let attach = list(a::BACKGROUND_ATTACHMENT);
+        if !attach.is_empty() {
+            match attach.iter().map(|w| crate::deco::Attach::parse(w)).collect::<Option<Vec<_>>>() {
+                Some(v) if v.iter().any(|a| *a != crate::deco::Attach::Scroll) => d.attach = (0..d.layers.len()).map(|i| v[i % v.len()]).collect(),
+                Some(_) => {}
+                None => warnings.push(format!("background-attachment: '{}' is not a list of scroll, fixed and local", text(a::BACKGROUND_ATTACHMENT))),
+            }
+        }
+        let blends = list(a::BACKGROUND_BLEND_MODE);
+        if !blends.is_empty() {
+            match blends.iter().map(|w| crate::effects::Blend::parse(w)).collect::<Option<Vec<_>>>() {
+                Some(v) if v.iter().any(|b| *b != crate::effects::Blend::Normal) => d.blends = (0..d.layers.len()).map(|i| v[i % v.len()]).collect(),
+                Some(_) => {}
+                None => warnings.push(format!("background-blend-mode: '{}' is not a list of blend modes", text(a::BACKGROUND_BLEND_MODE))),
+            }
+        }
+    }
+    let source = text(a::BORDER_IMAGE_SOURCE);
+    if !source.is_empty() {
+        match crate::border_image::BorderImage::parse("border-image", source, text(a::BORDER_IMAGE_SLICE), text(a::BORDER_IMAGE_WIDTH), text(a::BORDER_IMAGE_OUTSET), text(a::BORDER_IMAGE_REPEAT), "") {
+            Ok(b) => d.border_image = b.map(Box::new),
+            Err(w) => warnings.push(w),
+        }
+    }
     let line = |x: Atom| match x {
         a::NONE | a::HIDDEN => Line::None,
         a::DASHED => Line::Dashed,
@@ -3862,6 +3920,31 @@ fn space_property(late: &mut Late, name: Atom, value: &Value) {
                 Err(e) => late.space_warnings.push(e),
             }
         }
+        #[cfg(not(feature = "motion-path"))]
+        a::OFFSET_PATH | a::OFFSET_DISTANCE | a::OFFSET_ROTATE | a::OFFSET_ANCHOR | a::OFFSET_POSITION => {
+            if !text.is_empty() {
+                late.space_warnings.push(format!("offset-path: '{text}': motion paths need the motion-path feature of renderfi"));
+            }
+        }
+        #[cfg(feature = "motion-path")]
+        a::OFFSET_PATH | a::OFFSET_DISTANCE | a::OFFSET_ROTATE | a::OFFSET_ANCHOR | a::OFFSET_POSITION => {
+            use crate::offset;
+            // (an empty value is the default)
+            if text.is_empty() {
+                return;
+            }
+            let o = space.offset.get_or_insert_default();
+            let r = match name {
+                a::OFFSET_PATH => offset::Path::parse(text).map(|p| (o.path, o.coord) = p.map_or((None, offset::CoordBox::Border), |(p, b)| (Some(p), b))),
+                a::OFFSET_DISTANCE => crate::effects::Len::parse(text).map(|d| o.distance = d).ok_or_else(|| format!("offset-distance: '{text}' is not a length or a percentage")),
+                a::OFFSET_ROTATE => offset::Rotate::parse(text).map(|r| o.rotate = r),
+                a::OFFSET_ANCHOR => offset::parse_anchor(text).map(|p| o.anchor = p),
+                _ => offset::Position::parse(text).map(|p| o.position = p),
+            };
+            if let Err(e) = r {
+                late.space_warnings.push(e);
+            }
+        }
         _ => {}
     }
 }
@@ -3933,19 +4016,6 @@ fn effects(set: &[(Atom, &Value)], warnings: &mut Vec<String>) -> Option<Box<Nod
         match *name {
             a::FILTER => read(FilterList::parse_as("filter", text).map(|l| e.filter = l)),
             a::BACKDROP_FILTER => read(FilterList::parse_as("backdrop-filter", text).map(|l| e.backdrop = l)),
-            a::MASK_IMAGE => read(MaskImage::parse(text).map(|m| e.mask = m)),
-            a::MASK_SIZE => match crate::deco::parse_size(&text.to_ascii_lowercase()) {
-                Some(size) => e.mask_place.size = size,
-                None => warnings.push(format!("mask-size: '{text}' is not auto, cover, contain or one or two lengths")),
-            },
-            a::MASK_POSITION => match crate::deco::parse_position(&text.to_ascii_lowercase()) {
-                Some((x, y)) => (e.mask_place.x, e.mask_place.y) = (x, y),
-                None => warnings.push(format!("mask-position: '{text}' is not one or two of left, center, right, top, bottom or a length")),
-            },
-            a::MASK_REPEAT => match crate::deco::parse_repeat(&text.to_ascii_lowercase()) {
-                Some((x, y)) => (e.mask_place.repeat_x, e.mask_place.repeat_y) = (x, y),
-                None => warnings.push(format!("mask-repeat: '{text}' is not {}", crate::deco::REPEAT_VALUES)),
-            },
             a::CLIP_PATH => read(ClipPath::parse(text).map(|c| e.clip_path = c)),
             a::WILL_CHANGE => e.will_change = NodeEffects::parse_will_change(text),
             a::MIX_BLEND_MODE => {
@@ -3957,9 +4027,22 @@ fn effects(set: &[(Atom, &Value)], warnings: &mut Vec<String>) -> Option<Box<Nod
             _ => {}
         }
     }
-    // (a place without a mask image is nothing)
-    if e.mask.is_none() {
-        e.mask_place = Default::default();
+    // the mask layers: the image list says how many there are (a place
+    // without a mask image is nothing)
+    let text = |name: Atom| set.iter().find(|(n, _)| *n == name).and_then(|(_, v)| v.as_str()).unwrap_or_default();
+    let image = text(a::MASK_IMAGE);
+    if !image.is_empty() {
+        match crate::effects::parse_masks(image, text(a::MASK_SIZE), text(a::MASK_POSITION), text(a::MASK_REPEAT), text(a::MASK_CLIP), text(a::MASK_ORIGIN), text(a::MASK_COMPOSITE), text(a::MASK_MODE)) {
+            Ok(masks) => e.masks = masks,
+            Err(w) => warnings.push(w),
+        }
+    }
+    let source = text(a::MASK_BORDER_SOURCE);
+    if !source.is_empty() {
+        match crate::border_image::BorderImage::parse("mask-border", source, text(a::MASK_BORDER_SLICE), text(a::MASK_BORDER_WIDTH), text(a::MASK_BORDER_OUTSET), text(a::MASK_BORDER_REPEAT), text(a::MASK_BORDER_MODE)) {
+            Ok(b) => e.mask_border = b.map(Box::new),
+            Err(w) => warnings.push(w),
+        }
     }
     (!e.is_none()).then(|| Box::new(e))
 }
@@ -3977,6 +4060,11 @@ fn blend_of(x: Atom) -> Blend {
         a::SOFT_LIGHT => Blend::SoftLight,
         a::DIFFERENCE => Blend::Difference,
         a::EXCLUSION => Blend::Exclusion,
+        a::HUE => Blend::Hue,
+        a::SATURATION => Blend::Saturation,
+        a::COLOR => Blend::Color,
+        a::LUMINOSITY => Blend::Luminosity,
+        a::PLUS_LIGHTER => Blend::PlusLighter,
         _ => Blend::Normal,
     }
 }
