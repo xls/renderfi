@@ -286,3 +286,42 @@ fn inline_svg_markup_shapes_take_the_page_css() {
     assert_eq!((s.pixel(6, 6), s.pixel(12, 18)), (0xffff_0000, 0xff00_00ff));
 }
 
+
+/// An inline `<svg>` takes its size from the page's CSS over its `width`
+/// and `height` attributes (they are hints, as on the web); one side and
+/// the viewBox keep the aspect; without any size it is 300 x 150.
+#[test]
+fn inline_svg_is_sized_by_css_over_its_attributes() {
+    let mut ui = Ui::with_threads(1);
+    ui.set_stylesheet("t", ".icon { width: 30px; height: 20px } .wide { width: 48px }").unwrap();
+    let root = ui
+        .load_markup(
+            r#"<box style="align-items: flex-start; flex-direction: column">
+              <svg id="css" class="icon" viewBox="0 0 24 24" width="24" height="24"><path d="M0 12 L24 12" stroke="red"/></svg>
+              <svg id="attrs" viewBox="0 0 24 24" width="24" height="24"><path d="M0 12 L24 12" stroke="red"/></svg>
+              <svg id="aspect" class="wide" viewBox="0 0 24 12"><path d="M0 6 L24 6" stroke="red"/></svg>
+              <svg id="one" width="40" viewBox="0 0 20 10"><path d="M0 5 L20 5" stroke="red"/></svg>
+              <svg id="none"><path d="M0 5 L20 5" stroke="red"/></svg>
+              <svg id="inline" class="icon" width="24" height="24" style="width: 10px; height: 10px"><path d="M0 5 L20 5" stroke="red"/></svg>
+            </box>"#,
+        )
+        .unwrap();
+    ui.set_root(root).unwrap();
+    ui.update(400.0, 600.0);
+    assert!(ui.take_warnings().is_empty(), "{:?}", ui.take_warnings());
+    let size = |ui: &Ui, id: &str| {
+        let r = ui.layout(ui.find(id).unwrap()).unwrap().rect;
+        (r.width, r.height)
+    };
+    assert_eq!(size(&ui, "css"), (30.0, 20.0), "CSS wins over the attributes");
+    assert_eq!(size(&ui, "attrs"), (24.0, 24.0), "the attributes without CSS");
+    assert_eq!(size(&ui, "aspect"), (48.0, 24.0), "one side and the viewBox");
+    assert_eq!(size(&ui, "one"), (40.0, 20.0), "one attribute and the viewBox");
+    assert_eq!(size(&ui, "none"), (300.0, 150.0), "no size at all");
+    assert_eq!(size(&ui, "inline"), (10.0, 10.0), "the style attribute wins over the sheet");
+    // a new class later: the same as from the start
+    let attrs = ui.find("attrs").unwrap();
+    ui.set(attrs, "class", "icon").unwrap();
+    ui.update(400.0, 600.0);
+    assert_eq!(size(&ui, "attrs"), (30.0, 20.0));
+}

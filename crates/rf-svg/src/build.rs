@@ -183,9 +183,10 @@ fn build_nested(root: &Element, src: &str, image_nesting: usize, nested_bytes: &
         (Some(w), None, Some(v)) => (w, w * v.h / v.w),
         (None, Some(h), Some(v)) => (h * v.w / v.h, h),
         (None, None, Some(v)) => (v.w, v.h),
-        (Some(w), None, None) => (w, 100.0),
-        (None, Some(h), None) => (100.0, h),
-        (None, None, None) => (100.0, 100.0),
+        // (no size and no viewBox: 300 x 150, as browsers do)
+        (Some(w), None, None) => (w, 150.0),
+        (None, Some(h), None) => (300.0, h),
+        (None, None, None) => (300.0, 150.0),
     };
     let mut ids = HashMap::new();
     collect_ids(root, &mut ids);

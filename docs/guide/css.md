@@ -2226,6 +2226,7 @@ The SVG paint properties style the picture of an `svg` node from the page, as CS
 - `fill`, `stroke`, `stroke-width`, `stroke-opacity`, `fill-opacity` and `stroke-dashoffset` animate in `transition` and `@keyframes`. A color animates as a color; `none` and `url()` move as transparent.
 - `:hover`, `:active` and the other states work on the `svg` node and its parents.
 - The attributes `fill`, `stroke` and the others on an inline `<svg>` in markup are the picture's, not CSS of the node.
+- The `width` and `height` attributes of an inline `<svg>` are hints, as on the web: `width` and `height` from CSS (a rule or the `style` attribute) win over them. With one side the other comes from the `viewBox`; with no size and no `viewBox` the picture is 300 x 150. The SVG names with capitals (`viewBox`, `preserveAspectRatio`, `linearGradient` ...) keep them, although markup reads names in lowercase.
 - The picture is made again for each set of values and kept (a few per picture), so a hover costs nothing after the first time. An animation of a value makes the picture again in each frame. For a picture of a few paths (an icon) that is a few microseconds.
 
 The page's rules reach the shapes inside the picture too, as for an inline `<svg>` on the web:
@@ -2241,7 +2242,7 @@ svg path[data-off] { opacity: 0.3 }
 - The selectors see the elements of the picture with their type, `id`, `class` and attributes, and above them the svg node (the root `<svg>` element is the node) and the nodes above it: combinators, `:nth-child()`, `:not()` and `:is()` work.
 - The properties: the SVG paint properties above, `opacity`, `color`, `visibility`, `display`, `stop-color` and `stop-opacity`. `var()` takes the svg node's variables, `currentColor` its color.
 - The order is the one of the web: the shape's attributes (`fill="red"`), then the `<style>` rules of the picture, then the page's rules, then the shape's `style` attribute.
-- States: `:hover` and the other states work on the svg node and the nodes above it (`.icon:hover path`). A shape has no states of its own: `.icon path:hover` never matches. Put the hover on the svg node, or make the shape a node of its own.
+- States: `:hover` and the other states work on the svg node and the nodes above it (`.icon:hover path`). A shape has no states of its own: `.icon path:hover` never matches (the one limit of these rules). Put the hover on the svg node, or make the shape a node of its own (an svg node per part, placed with CSS).
 - The rules are matched when the svg node is styled (a new class, a hover, a new sheet), not in each frame, and each result is a picture that is kept, as above. A UI without such rules pays nothing.
 
 A `<style>` element inside the SVG and the `transform-origin` and `transform-box` of its shapes work; they do not animate. The values of the page's rules for shapes do not animate either.
