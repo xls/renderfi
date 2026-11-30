@@ -912,3 +912,27 @@ fn an_img_with_width_and_height_updates_like_a_full_build() {
     ];
     steps_like_full_builds(ATTR_RATIO, 412.0, 900.0, &steps);
 }
+
+/// 200 px svgs with viewBox 0 0 100 100: a circle r 46 with a stroke of
+/// 5, one svg as it is and one rotated -90deg; a group with a stroked
+/// rect in the corner of a rotated svg.
+const SHAPE_BOX: &str = r#"<link rel="preset" href="html"><body style="margin: 0">
+  <div style="position: relative; width: 200px; height: 200px"><svg viewBox="0 0 100 100" style="position: absolute; inset: 0; width: 100%; height: 100%"><circle class="c1" cx="50" cy="50" r="46" fill="none" stroke="red" stroke-width="5"/></svg></div>
+  <div style="position: relative; width: 200px; height: 200px"><svg viewBox="0 0 100 100" style="position: absolute; inset: 0; width: 100%; height: 100%; transform: rotate(-90deg)"><circle class="c2" cx="50" cy="50" r="46" fill="none" stroke="red" stroke-width="5"/></svg></div>
+  <div style="width: 200px; height: 200px"><svg viewBox="0 0 100 100" style="display: block; width: 200px; height: 200px; transform: rotate(-90deg)"><g class="g"><rect class="r" x="0" y="0" width="20" height="10" stroke="red" stroke-width="4"/></g></svg></div>
+</body>"#;
+
+/// The box of a shape in the dump is its fill geometry, as
+/// getBoundingClientRect gives (no stroke), through the viewBox and the
+/// svg's CSS transform. Chromium: .c1 [8 8 184x184] (it was [3 3 194x194],
+/// with the stroke), .c2 [8 208 184x184] (rotated: the same circle). A
+/// rect at 0 0 20 x 10 of the view box, rotated -90deg around the middle
+/// of the svg at 400: [0 560 20x40]; its group the same.
+#[test]
+fn the_dump_gives_an_svg_shape_its_fill_box_through_the_transforms() {
+    let ui = load(SHAPE_BOX, 412.0, 900.0);
+    let dump = ui.dump_tree();
+    for line in ["~ circle .c1 [8 8 184x184]", "~ circle .c2 [8 208 184x184]", "~ g .g [0 560 20x40]", "~ rect .r [0 560 20x40]"] {
+        assert!(dump.contains(line), "{line} in\n{dump}");
+    }
+}

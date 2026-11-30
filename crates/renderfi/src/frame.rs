@@ -11516,8 +11516,11 @@ impl FrameState {
     /// the transforms). They start with `~`: they are not nodes (the
     /// picture is one node; page CSS reaches its elements through shape
     /// rules, svg_shapes.rs). Only elements that are drawn are listed. An
-    /// svg with `src` shows a file, as an `<img>` does: no lines.
-    fn dump_svg_elements(&self, out: &mut String, ctx: &Context, id: NodeId, depth: usize) {
+    /// svg with `src` shows a file, as an `<img>` does: no lines. `moved`:
+    /// the node is under a transform, so the boxes go through it (the
+    /// upright box around each, as the node's own); else `stuck` moves
+    /// them (see [`Frame::dump`]).
+    fn dump_svg_elements(&self, out: &mut String, ctx: &Context, id: NodeId, depth: usize, moved: bool, stuck: (f32, f32)) {
         let Some(Value::String(src)) = ctx.get_set(id, atoms::SRC) else { return };
         if !src.starts_with("inline-svg:") && !src.starts_with("document-svg:") {
             return;
@@ -11544,7 +11547,9 @@ impl FrameState {
             for c in s.attr("class").unwrap_or("").split_whitespace() {
                 let _ = write!(out, " .{c}");
             }
-            let _ = writeln!(out, " [{} {} {}x{}]", round(b[0]), round(b[1]), round(b[2]), round(b[3]));
+            let r = Rect::new(b[0], b[1], b[2], b[3]);
+            let r = if moved { self.rect_to_screen(ctx, &HashMap::new(), id, r) } else { Rect::new(r.x + stuck.0, r.y + stuck.1, r.width, r.height) };
+            let _ = writeln!(out, " [{} {} {}x{}]", round(r.x), round(r.y), round(r.width), round(r.height));
         }
     }
 
@@ -11616,7 +11621,7 @@ impl FrameState {
                 let _ = write!(out, " shown={:?}", resolve_text(ctx, id, language));
             }
             out.push('\n');
-            self.dump_svg_elements(&mut out, ctx, id, depth + 1);
+            self.dump_svg_elements(&mut out, ctx, id, depth + 1, moved, stuck);
             for &c in n.children.iter().rev() {
                 stack.push((c, depth + 1, hidden, moved, stuck));
             }
