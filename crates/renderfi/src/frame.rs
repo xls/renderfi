@@ -6664,7 +6664,7 @@ impl FrameState {
         // boxes when an in-flow sibling follows it (`lift_positioned`)
         let positioned = !stacked && id != pass.root && (cs.positioned || cs.layout.position.out_of_flow()) && cs.layout.display != L::Display::None;
         // (what makes a node in-flow content for its positioned siblings)
-        let flow_of = |s: &ComputedStyle| (s.layout.display == L::Display::None, s.layout.position.out_of_flow());
+        let flow_of = |s: &ComputedStyle| (s.layout.display == L::Display::None, s.layout.position.out_of_flow(), s.layout.display == L::Display::Contents);
         let old_flow = self.layouts[i].as_ref().filter(|l| l.id == id).map(|l| flow_of(&l.style));
         let old_stacked = self.lifted.contains(&id) && !self.auto_lifted.contains(&id);
         if positioned != self.positioned.contains(&id) || (!self.positioned.is_empty() && (old_flow != Some(flow_of(&cs)) || old_stacked != stacked)) {
@@ -7836,6 +7836,32 @@ impl FrameState {
     /// order already), and it makes no stacking context. Worked out again
     /// when the tree's structure or the set of positioned nodes changed:
     /// one pass over the children of their parents.
+    /// The parent of `node` that has a box: past the parents with
+    /// `display: contents` (not `contents-box`), whose children are the
+    /// children of the box around them.
+    pub(crate) fn box_parent(&self, ctx: &Context, node: NodeId) -> Option<NodeId> {
+        let mut p = ctx.node(node)?.parent?;
+        while self.layout_style(p).is_some_and(|s| s.layout.display == L::Display::Contents && !s.contents_box) {
+            p = ctx.node(p)?.parent?;
+        }
+        Some(p)
+    }
+
+    /// The children of `node` with the children of its children without a
+    /// box in their place (see [`Self::box_parent`]), in tree order.
+    fn box_children(&self, ctx: &Context, node: NodeId) -> Vec<NodeId> {
+        let mut out = Vec::new();
+        let mut stack: Vec<NodeId> = ctx.node(node).map_or(Vec::new(), |n| n.children.iter().rev().copied().collect());
+        while let Some(c) = stack.pop() {
+            if self.layout_style(c).is_some_and(|s| s.layout.display == L::Display::Contents && !s.contents_box) {
+                stack.extend(ctx.node(c).map_or(&[][..], |n| &n.children).iter().rev());
+            } else {
+                out.push(c);
+            }
+        }
+        out
+    }
+
     fn lift_positioned(&mut self, ctx: &Context) {
         let version = ctx.structure_version();
         if !self.positioned_dirty && version == self.positioned_version {
@@ -7846,7 +7872,9 @@ impl FrameState {
             return;
         }
         let text = ctx.registry().find(atoms::TEXT);
-        let mut parents: Vec<NodeId> = self.positioned.iter().filter_map(|&n| ctx.node(n).and_then(|x| x.parent)).collect();
+        // (siblings through nodes without a box: the anonymous text of the
+        // HTML preset in a flex container, say)
+        let mut parents: Vec<NodeId> = self.positioned.iter().filter_map(|&n| self.box_parent(ctx, n)).collect();
         parents.sort_unstable();
         parents.dedup();
         let mut want: FastSet<NodeId> = FastSet::default();
@@ -7857,7 +7885,8 @@ impl FrameState {
             {
                 continue;
             }
-            let kids = ctx.node(p).map_or(&[][..], |n| &n.children);
+            let kids = self.box_children(ctx, p);
+            let kids = &kids[..];
             let mut flow_after = false;
             for &c in kids.iter().rev() {
                 if self.positioned.contains(&c) {
