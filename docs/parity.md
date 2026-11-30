@@ -33,7 +33,7 @@ The check proves that the engine takes a feature. It does not prove that every c
 
 | part | done | partial | missing | not planned: legacy |
 |---|---|---|---|---|
-| 1. CSS | 101 | 19 | 17 | 3 |
+| 1. CSS | 104 | 21 | 14 | 3 |
 | 2. DOM and platform APIs | 34 | 22 | 4 | 1 |
 | 3. Library patterns | 25 | 7 | 1 | 0 |
 | 4. Renderfi-only features | 15 | 0 | 0 | 0 |
@@ -144,7 +144,7 @@ The largest missing parts for a port of a React app:
 | `font-synthesis: none`, `font-optical-sizing: auto`, `font-palette: dark` | a bold or italic that the font lacks is made from the regular face | missing | | |
 | `white-space-collapse: preserve`, `text-wrap-mode: nowrap` | the shorthands `white-space` and `text-wrap` | missing | | |
 | `text-align-last: center`, `text-box: trim-both cap alphabetic`, `line-break: strict`, `hanging-punctuation: first`, `hyphenate-character: '-'`, `initial-letter: 2`, `quotes: none` | none | missing | | |
-| inline elements with a border, padding or margin | the color, font, decoration and background of an inline element are drawn; its border, padding and margin are not. Use `display: inline-block`: [porting](guide/porting-from-the-web.md#what-is-different-from-a-browser) | partial | `crates/renderfi/src/html_tests.rs` | |
+| inline elements with a border, padding or margin, `box-decoration-break: clone` | the same: a span's background, border, radius, padding and margins are drawn on every line it is on; the left and right sides make room in the line, the top and bottom are drawn around the letters; `slice` and `clone`: [Inline boxes](guide/css.md#inline-boxes) | done | `crates/renderfi/src/inline_box_tests.rs`, `crates/rf-render/tests/gpu/boxes.rs` | |
 | complex scripts | Latin, Greek, Cyrillic, Arabic and Hebrew with bidi, emoji. Indic shaping is not done: [Fonts, emoji and other scripts](guide/css.md#fonts-emoji-and-other-scripts); a text provider of a plugin can shape a family its own way: [Text: shaping and glyph outlines](guide/plugins.md#text-shaping-and-glyph-outlines) | partial | `crates/rf-text/tests/rtl.rs`, `crates/rf-text/tests/emoji.rs` | `text/scripts` |
 
 ### Selectors
