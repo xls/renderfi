@@ -368,11 +368,9 @@ fn mask_tile(dl: &mut DisplayList, image: &MaskImage, r: Rect, images: &HashMap<
             let paint = Paint::Linear { x1: cx - dx, y1: cy - dy, x2: cx + dx, y2: cy + dy, stops, spread: spread(*repeating), transform: rf_render::IDENTITY };
             dl.path(rect(w, h), rf_render::IDENTITY, Some((paint, FillRule::NonZero)), None);
         }
-        MaskImage::Radial { circle, x, y, stops, repeating, space } => {
-            // to the farthest corner
+        MaskImage::Radial { circle, size, x, y, stops, repeating, space } => {
             let (cx, cy) = (x.resolve(w), y.resolve(h));
-            let (fx, fy) = (cx.max(w - cx), cy.max(h - cy));
-            let (rx, ry) = if *circle { (fx.hypot(fy), fx.hypot(fy)) } else { (fx * std::f32::consts::SQRT_2, fy * std::f32::consts::SQRT_2) };
+            let (rx, ry) = size.radii(*circle, cx, cy, w, h);
             if rx > 0.0 && ry > 0.0 {
                 // an ellipse is a circle drawn through a transform that
                 // scales the y axis: path and gradient are given before it

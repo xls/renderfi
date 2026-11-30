@@ -1,67 +1,218 @@
-/* Sequences: one `animation` value lists several animations, and each
-   delay is the sum of the times before it. `forwards` keeps the end of
-   a step, `backwards` holds the start during the delay. */
-.k-chain .row { gap: 16 }
-.k-chain .stage { width: 440; height: 250; flex-direction: column; border-radius: 14; align-items: center; justify-content: center; overflow: hidden;
-  background-image: radial-gradient(circle at 50% 40%, #312e81, #0f172a 75%) }
-.k-chain .stage > .label { position: absolute; bottom: 10; color: #94a3b8 }
+/* Three films from keyframes. Each node lists its steps in one
+   `animation` value; a step's delay is the sum of the times before it.
+   The resting style of every node is the last frame of the film, so with
+   `animation: none` (reduced motion) the end shows at once.
+   --spring and --soft are springs written as linear() easings. */
+.k-chain { --spring: linear(0, 0.009, 0.035 2.1%, 0.141, 0.281 6.7%, 0.723 12.9%, 0.938 16.7%, 1.017, 1.077, 1.121, 1.149 24.3%, 1.159, 1.163, 1.161, 1.154 29.9%, 1.129 32.8%, 1.051 39.6%, 1.017 43.1%, 0.991, 0.977 51%, 0.974 53.8%, 0.975 57.1%, 0.997 69.8%, 1.003 76.9%, 1);
+  --soft: linear(0, 0.2 6%, 0.75 18%, 1.06 30%, 1.02 45%, 0.995 60%, 1) }
+.k-chain .bar { flex-direction: row; gap: 6; align-items: center }
+.k-chain .tab { border-radius: 16; padding: 4 12 }
+.k-chain .tab.on { background-color: #6366f1; color: #ffffff }
+.k-chain .play { margin: 0 0 0 auto }
+.k-chain .stage { width: 960; height: 380; margin: 10 0 0 0; border-radius: 18; overflow: hidden;
+  background-image: radial-gradient(ellipse at 50% 0%, #1e1b4b, #0a0a18 70%); box-shadow: 0 24px 60px #00000080 }
+.k-chain .grid { position: absolute; left: 0; top: 0; width: 100%; height: 100%;
+  background-image: repeating-linear-gradient(90deg, #ffffff0a 0px, #ffffff0a 1px, #ffffff00 1px, #ffffff00 40px),
+    repeating-linear-gradient(#ffffff0a 0px, #ffffff0a 1px, #ffffff00 1px, #ffffff00 40px);
+  mask-image: radial-gradient(ellipse at 50% 45%, #000000, #00000000 70%) }
+.k-chain .scene { position: absolute; left: 0; top: 0; width: 100%; height: 100%; display: none;
+  align-items: center; justify-content: center }
+.k-chain:has(.t1.on) .s1, .k-chain:has(.t2.on) .s2, .k-chain:has(.t3.on) .s3 { display: flex }
 
-/* 1: the button is pressed, 2: it shrinks to a circle, 3: a loader turns,
-   4: it turns green and a check is drawn, 5: it grows into a card */
-.k-chain .send { width: 170; height: 48; border-radius: 24; align-items: center; justify-content: center; overflow: hidden;
-  background-color: #6366f1; box-shadow: 0 8px 24px #6366f160;
-  animation: k-chain-press 300ms ease-in-out 400ms,
-             k-chain-shrink 400ms cubic-bezier(0.6, 0, 0.4, 1) 700ms forwards,
-             k-chain-done 300ms ease-out 2100ms forwards,
-             k-chain-card 500ms cubic-bezier(0.2, 0.9, 0.3, 1) 2800ms forwards }
-.k-chain .word { color: #ffffff; font-weight: bold; font-size: 15;
-  animation: k-chain-out 150ms linear 700ms forwards }
-.k-chain .ring { position: absolute; width: 24; height: 24; border-radius: 12; border-width: 3;
-  border-color: #ffffff #ffffff #ffffff #ffffff30; opacity: 0;
-  animation: k-chain-turn 700ms linear infinite, k-chain-in 200ms 1000ms forwards, k-chain-out 150ms 2000ms forwards }
-.k-chain .check { position: absolute; width: 26; height: 26; color: #ffffff; clip-path: inset(0 100% 0 0);
-  icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5 L10 17.5 L19 7"/></svg>';
-  animation: k-chain-draw 350ms ease-out 2200ms forwards, k-chain-up 500ms cubic-bezier(0.2, 0.9, 0.3, 1) 2800ms forwards }
-.k-chain .note { position: absolute; bottom: 20; flex-direction: column; align-items: center; opacity: 0;
-  animation: k-chain-rise 400ms ease-out 3200ms forwards }
-.k-chain .note .t { color: #ffffff; font-weight: bold }
-.k-chain .note .s { color: #dcfce7; font-size: 12 }
+/* ---- 1: a card unlocks ---------------------------------------------- */
+/* 0.1 s the card rises and tilts up · 1.0 s a light starts to run round its
+   edge · 1.2 s the lock shakes · 1.6 s it turns over and lifts · 2.3 s a
+   colour wash opens on the back, sparks and a ring burst out from behind ·
+   2.6 s the text comes in, line by line · 3.3 s a sheen passes · then it floats */
+.k-chain .s1 { perspective: 1000px }
+.k-chain .lift { width: 320; height: 200; perspective: 1100px;
+  animation: k-chain-rise 1.4s var(--spring) 0.2s both, k-chain-appear 0.5s ease-out 0.2s both,
+             k-chain-float 5s ease-in-out 3.8s infinite alternate }
+.k-chain .card { width: 100%; height: 100%; transform-style: preserve-3d; transform: rotateY(180deg);
+  animation: k-chain-flip 1.5s var(--spring) 1.6s both, k-chain-pop 0.8s ease-in-out 1.6s }
+.k-chain .face { position: absolute; left: 0; top: 0; width: 320; height: 200; border-radius: 18; overflow: hidden;
+  backface-visibility: hidden; background-color: #ffffff14; box-shadow: 0 0 40px #8b5cf640 }
+/* the light that runs round the edge: a turning conic gradient under the
+   panel, which leaves 2 px of it free */
+.k-chain .spin { position: absolute; left: -140; top: -200; width: 600; height: 600;
+  background-image: conic-gradient(#22d3ee00, #22d3ee00 50%, #22d3ee 68%, #a78bfa 80%, #f472b6 90%, #f472b600);
+  animation: k-chain-turn 2.4s linear infinite, k-chain-appear 0.6s ease-out 1.0s backwards }
+.k-chain .panel { position: absolute; left: 2; top: 2; width: 316; height: 196; border-radius: 16; overflow: hidden;
+  clip-path: inset(0 round 16px) } /* (the wash and the sheen are layers of their own: the clip-path rounds them too) */
+.k-chain .front .panel { align-items: center; justify-content: center; flex-direction: column; gap: 10;
+  background-image: linear-gradient(135deg, #1e293b, #0b1220) }
+.k-chain .lock { width: 40; height: 40; color: #c7d2fe;
+  icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>';
+  animation: k-chain-shake 0.45s ease-in-out 1.15s }
+.k-chain .locked { color: #94a3b8; font-size: 13; letter-spacing: 0.3em }
+.k-chain .dots { flex-direction: row; gap: 8 }
+.k-chain .dots > box { width: 8; height: 8; border-radius: 4; background-color: #475569 }
+.k-chain .back { transform: rotateY(180deg) }
+.k-chain .back .panel { padding: 20; flex-direction: column; justify-content: space-between; background-color: #0b1020 }
+.k-chain .wash { position: absolute; left: 0; top: 0; width: 100%; height: 100%; border-radius: 16; clip-path: circle(120% at 50% 50%);
+  background-image: radial-gradient(circle at 15% 15%, #22d3ee, #22d3ee00 55%), radial-gradient(circle at 90% 25%, #a855f7, #a855f700 55%),
+    radial-gradient(circle at 55% 115%, #f472b6, #f472b600 60%), linear-gradient(135deg, #312e81, #1e1b4b);
+  animation: k-chain-open 0.9s cubic-bezier(0.6, 0, 0.2, 1) 2.25s both }
+.k-chain .sheen { position: absolute; left: -140; top: -60; width: 70; height: 320; opacity: 0;
+  background-image: linear-gradient(90deg, #ffffff00, #ffffff70, #ffffff00);
+  transform: translateX(560px) rotate(20deg); animation: k-chain-sweep 1.1s ease-in-out 3.3s both }
+.k-chain .top { flex-direction: row; justify-content: space-between; align-items: center }
+.k-chain .brand { color: #ffffff; font-size: 18; font-weight: bold; animation: k-chain-in 0.7s var(--soft) 2.6s both }
+.k-chain .chip { width: 42; height: 30; border-radius: 6;
+  background-image: linear-gradient(135deg, #fde68a, #f59e0b 60%, #fef3c7); animation: k-chain-in 0.7s var(--soft) 2.7s both }
+.k-chain .num { color: #ffffff; font-family: mono; font-size: 19; text-shadow: 0 1px 8px #1e1b4b;
+  animation: k-chain-in 0.7s var(--soft) 2.8s both }
+.k-chain .foot { flex-direction: row; justify-content: space-between; align-items: center }
+.k-chain .name { color: #e0e7ff; font-size: 12; letter-spacing: 0.2em; animation: k-chain-in 0.7s var(--soft) 2.9s both }
+.k-chain .check { width: 26; height: 26; border-radius: 13; padding: 5; color: #ffffff; background-color: #22c55e;
+  box-shadow: 0 0 18px #22c55e;
+  icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5 L10 17.5 L19 7"/></svg>';
+  animation: k-chain-pop-in 0.8s var(--spring) 3.0s both }
+.k-chain .floor { position: absolute; left: 290; top: 300; width: 380; height: 50;
+  background-image: radial-gradient(ellipse, #8b5cf680, #8b5cf600 70%); filter: blur(6px);
+  animation: k-chain-appear 1.2s ease-out 2.3s both }
+.k-chain .wave { position: absolute; left: 380; top: 90; width: 200; height: 200; border-radius: 100; opacity: 0;
+  border: 2px solid #c4b5fd; box-shadow: 0 0 24px #a78bfa, inset 0 0 24px #a78bfa;
+  animation: k-chain-wave 1.1s cubic-bezier(0.1, 0.7, 0.3, 1) 2.25s }
+.k-chain .sparks { position: absolute; left: 480; top: 190; width: 0; height: 0 }
+.k-chain .flash { position: absolute; left: 230; top: 40; width: 500; height: 300; opacity: 0;
+  background-image: radial-gradient(closest-side, #ffffff, #c4b5fd80 30%, #8b5cf600);
+  animation: k-chain-flash 0.9s ease-out 2.2s }
+.k-chain .sparks > box { position: absolute; left: 0; top: -2; width: 44; height: 4; border-radius: 2; opacity: 0;
+  transform-origin: 0 50%; background-image: linear-gradient(90deg, #ffffff00, #ffffff); box-shadow: 0 0 8px #c4b5fd;
+  animation: k-chain-spark 1.0s cubic-bezier(0.1, 0.75, 0.3, 1) 2.25s }
+.k-chain .sparks > box:nth-child(3n) { animation-name: k-chain-spark-near; animation-delay: 2.3s }
+.k-chain .sparks > box:nth-child(4n+1) { background-image: linear-gradient(90deg, #22d3ee00, #67e8f9) }
+.k-chain .sparks > box:nth-child(4n+2) { background-image: linear-gradient(90deg, #a78bfa00, #c4b5fd) }
+.k-chain .sparks > box:nth-child(4n+3) { background-image: linear-gradient(90deg, #f472b600, #f9a8d4) }
+.k-chain .caption { position: absolute; bottom: 22; color: #ffffff; font-size: 14; font-weight: bold; letter-spacing: 0.4em;
+  text-shadow: 0 0 16px #a78bfa; animation: k-chain-focus 0.9s ease-out 3.1s both }
 
-/* 1: the mark drops in turning, 2: the name is wiped in, 3: a shine
-   passes over it, 4: the line below fades up, 5: the mark glows on */
-.k-chain .logo { flex-direction: row; align-items: center; gap: 14 }
-.k-chain .mark { width: 56; height: 56; border-radius: 16; align-items: center; justify-content: center;
-  background-image: linear-gradient(135deg, #22d3ee, #8b5cf6 55%, #ec4899);
-  animation: k-chain-drop 700ms cubic-bezier(0.34, 1.56, 0.64, 1) 200ms backwards,
-             k-chain-glow 1.6s ease-in-out 2400ms infinite alternate }
-.k-chain .inner { width: 22; height: 22; border-radius: 6; border-width: 4; border-color: #ffffff; transform: rotate(45deg) }
-.k-chain .name { overflow: hidden; clip-path: inset(0 100% 0 0); animation: k-chain-draw 600ms ease-out 800ms forwards }
-.k-chain .name text { color: #ffffff; font-size: 38; font-weight: bold }
-.k-chain .shine { position: absolute; left: 0; top: 0; width: 50; height: 100%; transform: translateX(-80px) skewX(-20deg);
-  background-image: linear-gradient(90deg, #ffffff00, #ffffffb0, #ffffff00);
-  animation: k-chain-shine 700ms ease-in-out 1500ms forwards }
-.k-chain .tagline { margin: 10 0 0 0; color: #c7d2fe; opacity: 0; animation: k-chain-rise 500ms ease-out 2000ms forwards }
+/* ---- 2: an island grows --------------------------------------------- */
+/* 0.5 s the black pill grows into a player (its clip-path) and a glow blooms
+   behind it · 0.9 s the cover turns in · 1.0 s the title, the artist and
+   the time bar slide in · 1.3 s the bars start to play · 4.2 s it folds
+   back into a wider pill: the cover and the bars move into it, the text goes */
+.k-chain .s2 { flex-direction: column; justify-content: flex-start; padding: 46 0 0 0 }
+.k-chain .blobs { position: absolute; left: 0; top: 0; width: 100%; height: 100%; opacity: 0.75 }
+.k-chain .blobs > box { position: absolute; width: 360; height: 360; border-radius: 180; filter: blur(50px) }
+.k-chain .b1 { left: 40; top: 60; background-color: #4f46e5; animation: k-chain-drift-a 9s ease-in-out infinite alternate }
+.k-chain .b2 { left: 520; top: -40; background-color: #be185d; animation: k-chain-drift-b 11s ease-in-out infinite alternate }
+.k-chain .b3 { left: 330; top: 180; background-color: #0e7490; animation: k-chain-drift-a 13s ease-in-out -4s infinite alternate-reverse }
+.k-chain .halo { position: absolute; left: 290; top: 40; width: 380; height: 160; border-radius: 40; opacity: 0.25;
+  background-image: linear-gradient(90deg, #22d3ee, #a855f7, #f472b6); filter: blur(28px); transform: scale(0.55, 0.3) translateY(-160px);
+  animation: k-chain-bloom 1.0s var(--spring) 0.5s both, k-chain-dim 0.8s var(--soft) 4.2s forwards }
+.k-chain .island { width: 400; height: 150; border-radius: 34; background-color: #000000; clip-path: inset(0 100px 116px 100px round 17px);
+  animation: k-chain-grow 1.0s var(--spring) 0.5s both, k-chain-fold 0.8s var(--soft) 4.2s forwards }
+.k-chain .cover { position: absolute; left: 18; top: 18; width: 114; height: 114; border-radius: 18; align-items: center; justify-content: center;
+  background-image: radial-gradient(circle at 30% 25%, #ffffff60, #ffffff00 40%), conic-gradient(from 200deg, #f97316, #ec4899, #8b5cf6, #06b6d4, #f97316);
+  transform: translate(43px, -58px) scale(0.21);
+  animation: k-chain-cover-in 0.9s var(--spring) 0.85s both, k-chain-cover-fold 0.8s var(--soft) 4.2s forwards }
+.k-chain .disc { width: 22; height: 22; border-radius: 11; background-color: #000000a0; border: 2px solid #ffffff50 }
+.k-chain .info { position: absolute; left: 152; top: 30; width: 220; gap: 4; flex-direction: column; opacity: 0;
+  animation: k-chain-hold 3.2s 1.0s, k-chain-slide 0.7s var(--soft) 1.0s backwards, k-chain-leave 0.25s ease-in 4.2s forwards }
+.k-chain .song { color: #ffffff; font-size: 20; font-weight: bold }
+.k-chain .artist { color: #a1a1aa; font-size: 14; animation: k-chain-slide 0.7s var(--soft) 1.1s backwards }
+.k-chain .track { width: 220; height: 4; margin: 16 0 0 0; border-radius: 2; background-color: #ffffff26;
+  animation: k-chain-slide 0.7s var(--soft) 1.2s backwards }
+.k-chain .done { width: 100%; height: 100%; border-radius: 2; background-image: linear-gradient(90deg, #22d3ee, #a855f7);
+  transform-origin: left; transform: scaleX(0.62); animation: k-chain-progress 3s linear 1.4s both }
+.k-chain .bars { position: absolute; left: 339; top: 26; height: 22; flex-direction: row; gap: 3; align-items: flex-end;
+  transform: translate(-75px, -20px) scale(0.6);
+  animation: k-chain-appear 0.4s ease-out 1.3s both, k-chain-bars-fold 0.8s var(--soft) 4.2s forwards }
+.k-chain .bars > box { width: 4; height: 22; border-radius: 2; transform-origin: bottom;
+  background-image: linear-gradient(#22d3ee, #a855f7); animation: k-chain-beat 0.5s ease-in-out infinite alternate }
+.k-chain .bars > box:nth-child(2) { animation-duration: 0.37s }
+.k-chain .bars > box:nth-child(3) { animation-duration: 0.61s; animation-delay: -0.2s }
+.k-chain .bars > box:nth-child(4) { animation-duration: 0.43s; animation-delay: -0.1s }
+.k-chain .bars > box:nth-child(5) { animation-duration: 0.55s; animation-delay: -0.3s }
+.k-chain .bars > box:nth-child(6) { animation-duration: 0.4s }
 
-@keyframes k-chain-press { 50% { transform: scale(0.94) } }
-@keyframes k-chain-shrink { to { width: 48 } }
-@keyframes k-chain-done { to { background-color: #22c55e; box-shadow: 0 8px 28px #22c55e70 } }
-@keyframes k-chain-card { to { width: 260; height: 150; border-radius: 18 } }
-@keyframes k-chain-in { to { opacity: 1 } }
-@keyframes k-chain-out { to { opacity: 0 } }
+/* ---- 3: a logo builds ----------------------------------------------- */
+/* 0.1 s four tiles fly in from the corners, one after the other · 1.5 s
+   the mark turns into a diamond · 2.3 s it spins in 3D while light rays
+   come up behind it · 2.7 s the letters fall into place · 3.4 s a glint
+   runs over them, confetti bursts · 3.7 s the line below comes in */
+.k-chain .s3 { flex-direction: column }
+.k-chain .logo { flex-direction: column; align-items: center; gap: 26 }
+.k-chain .rays { position: absolute; left: 160; top: -170; width: 640; height: 640;
+  background-image: repeating-conic-gradient(#a78bfa38 0deg, #a78bfa00 5deg, #a78bfa00 15deg, #22d3ee28 18deg, #22d3ee00 22deg, #a78bfa00 30deg);
+  mask-image: radial-gradient(circle closest-side, #000000 0%, #00000080 30%, #00000000 100%);
+  animation: k-chain-appear 1.2s ease-out 2.3s both, k-chain-turn 40s linear infinite }
+.k-chain .mark { width: 120; height: 120; rotate: 45deg; transform: perspective(700px) rotateY(360deg);
+  filter: drop-shadow(0 10px 30px #8b5cf6a0);
+  animation: k-chain-diamond 0.9s var(--spring) 1.5s both, k-chain-spin 1.3s cubic-bezier(0.7, 0, 0.2, 1) 2.3s both }
+.k-chain .tile { position: absolute; width: 54; height: 54; border-radius: 14; animation-duration: 1.1s; animation-fill-mode: both;
+  animation-timing-function: var(--spring); animation-name: k-chain-fly-a }
+.k-chain .tile.a { left: 0; top: 0; background-image: linear-gradient(135deg, #67e8f9, #3b82f6); animation-delay: 0.1s }
+.k-chain .tile.b { left: 66; top: 0; background-image: linear-gradient(135deg, #c4b5fd, #7c3aed); animation-name: k-chain-fly-b; animation-delay: 0.22s }
+.k-chain .tile.c { left: 0; top: 66; background-image: linear-gradient(135deg, #f9a8d4, #db2777); animation-name: k-chain-fly-c; animation-delay: 0.34s }
+.k-chain .tile.d { left: 66; top: 66; background-image: linear-gradient(135deg, #fde68a, #f97316); animation-name: k-chain-fly-d; animation-delay: 0.46s }
+.k-chain .word { flex-direction: row }
+.k-chain .word text { font-size: 56; font-weight: 800; color: #00000000; background-clip: text;
+  background-image: linear-gradient(100deg, #ffffff 35%, #fde68a 50%, #ffffff 65%); background-size: 300% 100%; background-position: 0% 0;
+  animation: k-chain-drop 0.9s var(--spring) 2.7s backwards, k-chain-glint 0.9s ease-in-out 3.4s backwards }
+.k-chain .word text:nth-child(2) { animation-delay: 2.76s, 3.45s }
+.k-chain .word text:nth-child(3) { animation-delay: 2.82s, 3.5s }
+.k-chain .word text:nth-child(4) { animation-delay: 2.88s, 3.55s }
+.k-chain .word text:nth-child(5) { animation-delay: 2.94s, 3.6s }
+.k-chain .word text:nth-child(6) { animation-delay: 3.0s, 3.65s }
+.k-chain .word text:nth-child(7) { animation-delay: 3.06s, 3.7s }
+.k-chain .word text:nth-child(8) { animation-delay: 3.12s, 3.75s }
+.k-chain .confetti { position: absolute; left: 480; top: 142; width: 0; height: 0 }
+.k-chain .confetti > box { position: absolute; left: -5; top: -8; width: 10; height: 16; border-radius: 3; opacity: 0;
+  background-color: #fde68a; box-shadow: 0 0 10px #fde68a80; animation: k-chain-confetti 1.4s cubic-bezier(0.15, 0.8, 0.3, 1) 3.5s }
+.k-chain .confetti > box:nth-child(3n+1) { background-color: #67e8f9; animation-duration: 1.2s }
+.k-chain .confetti > box:nth-child(3n+2) { background-color: #f9a8d4; width: 9; height: 9; border-radius: 5 }
+.k-chain .confetti > box:nth-child(n+13) { animation-name: k-chain-confetti-far; background-color: #c4b5fd }
+.k-chain .tagline { position: absolute; bottom: 34; color: #c7d2fe; font-size: 14; animation: k-chain-focus 0.8s ease-out 3.8s both }
+
+/* the steps */
+@keyframes k-chain-rise { from { transform: translateY(240px) rotateX(80deg) scale(0.5) } to { transform: translateY(0px) rotateX(0deg) scale(1) } }
+@keyframes k-chain-appear { from { opacity: 0 } to { opacity: 1 } }
+@keyframes k-chain-float { from { transform: translateY(0px) rotateX(0deg) scale(1) } to { transform: translateY(-8px) rotateX(10deg) scale(1) } }
+@keyframes k-chain-flip { from { transform: rotateY(0deg) } to { transform: rotateY(180deg) } }
+@keyframes k-chain-pop { 50% { translate: 0 0 120px } }
 @keyframes k-chain-turn { to { transform: rotate(360deg) } }
-@keyframes k-chain-draw { to { clip-path: inset(0 0 0 0) } }
-@keyframes k-chain-up { to { transform: translateY(-22px) scale(1.4) } }
-@keyframes k-chain-rise { from { opacity: 0; transform: translateY(10px) } to { opacity: 1; transform: translateY(0px) } }
-@keyframes k-chain-drop { from { opacity: 0; transform: scale(0.2) rotate(-180deg) } }
-@keyframes k-chain-glow { from { box-shadow: 0 0 12px #8b5cf660 } to { box-shadow: 0 0 36px 6px #a78bfaa0 } }
-@keyframes k-chain-shine { to { transform: translateX(260px) skewX(-20deg) } }
+@keyframes k-chain-shake { 20% { transform: rotate(-12deg) } 40% { transform: rotate(10deg) } 60% { transform: rotate(-8deg) } 80% { transform: rotate(5deg) } }
+@keyframes k-chain-open { from { clip-path: circle(0% at 50% 50%) } to { clip-path: circle(120% at 50% 50%) } }
+@keyframes k-chain-sweep { from { transform: translateX(0px) rotate(20deg); opacity: 1 } to { transform: translateX(560px) rotate(20deg); opacity: 1 } }
+@keyframes k-chain-in { from { opacity: 0; transform: translateY(16px) } to { opacity: 1; transform: translateY(0px) } }
+@keyframes k-chain-pop-in { from { transform: scale(0) } to { transform: scale(1) } }
+@keyframes k-chain-flash { from { opacity: 0; transform: scale(0.4) } 25% { opacity: 1 } to { opacity: 0; transform: scale(1.3) } }
+@keyframes k-chain-wave { from { transform: scale(0.6); opacity: 1 } to { transform: scale(3.4); opacity: 0 } }
+@keyframes k-chain-spark { from { transform: translateX(70px) scaleX(0.4); opacity: 1 } to { transform: translateX(330px) scaleX(1.6); opacity: 0 } }
+@keyframes k-chain-spark-near { from { transform: translateX(60px) scaleX(0.3); opacity: 1 } to { transform: translateX(220px) scaleX(1); opacity: 0 } }
+@keyframes k-chain-focus { from { opacity: 0; filter: blur(10px); transform: translateY(10px) scale(1.15) } to { opacity: 1; filter: blur(0px); transform: translateY(0px) scale(1) } }
 
-/* with reduced motion every scene shows its end at once */
+@keyframes k-chain-grow { from { clip-path: inset(0 140px 116px 140px round 17px) } to { clip-path: inset(0 0 0 0 round 34px) } }
+@keyframes k-chain-fold { from { clip-path: inset(0 0 0 0 round 34px) } to { clip-path: inset(0 100px 116px 100px round 17px) } }
+@keyframes k-chain-bloom { from { opacity: 0; transform: scale(0.3, 0.2) translateY(-160px) } to { opacity: 0.7; transform: scale(1, 1) translateY(0px) } }
+@keyframes k-chain-dim { from { opacity: 0.7; transform: scale(1, 1) translateY(0px) } to { opacity: 0.25; transform: scale(0.55, 0.3) translateY(-160px) } }
+@keyframes k-chain-cover-in { from { opacity: 0; transform: translate(0px, 0px) scale(0.4) rotate(-30deg) } to { opacity: 1; transform: translate(0px, 0px) scale(1) rotate(0deg) } }
+@keyframes k-chain-cover-fold { from { transform: translate(0px, 0px) scale(1) } to { transform: translate(43px, -58px) scale(0.21) } }
+@keyframes k-chain-slide { from { opacity: 0; transform: translateX(24px) } to { opacity: 1; transform: translateX(0px) } }
+@keyframes k-chain-hold { from { opacity: 1 } to { opacity: 1 } }
+@keyframes k-chain-leave { from { opacity: 1; filter: blur(0px) } to { opacity: 0; filter: blur(6px) } }
+@keyframes k-chain-progress { from { transform: scaleX(0) } to { transform: scaleX(0.62) } }
+@keyframes k-chain-bars-fold { from { transform: translate(0px, 0px) scale(1) } to { transform: translate(-75px, -20px) scale(0.6) } }
+@keyframes k-chain-beat { from { transform: scaleY(0.25) } to { transform: scaleY(1) } }
+@keyframes k-chain-drift-a { from { transform: translate(0px, 0px) } to { transform: translate(120px, 40px) } }
+@keyframes k-chain-drift-b { from { transform: translate(0px, 0px) } to { transform: translate(-140px, 70px) } }
+
+@keyframes k-chain-fly-a { from { opacity: 0; transform: translate(-380px, -190px) rotate(-200deg) scale(0.3) } to { opacity: 1; transform: translate(0px, 0px) rotate(0deg) scale(1) } }
+@keyframes k-chain-fly-b { from { opacity: 0; transform: translate(380px, -210px) rotate(220deg) scale(0.3) } to { opacity: 1; transform: translate(0px, 0px) rotate(0deg) scale(1) } }
+@keyframes k-chain-fly-c { from { opacity: 0; transform: translate(-360px, 200px) rotate(160deg) scale(0.3) } to { opacity: 1; transform: translate(0px, 0px) rotate(0deg) scale(1) } }
+@keyframes k-chain-fly-d { from { opacity: 0; transform: translate(400px, 190px) rotate(-170deg) scale(0.3) } to { opacity: 1; transform: translate(0px, 0px) rotate(0deg) scale(1) } }
+@keyframes k-chain-diamond { from { rotate: 0deg } to { rotate: 45deg } }
+@keyframes k-chain-spin { from { transform: perspective(700px) rotateY(0deg) } to { transform: perspective(700px) rotateY(360deg) } }
+@keyframes k-chain-drop { from { opacity: 0; filter: blur(8px); transform: translateY(-46px) rotate(-14deg) } to { opacity: 1; filter: blur(0px); transform: translateY(0px) rotate(0deg) } }
+@keyframes k-chain-glint { from { background-position: 100% 0 } to { background-position: 0% 0 } }
+@keyframes k-chain-confetti { from { opacity: 1; transform: translateX(30px) rotate(0deg) } 80% { opacity: 1 } to { opacity: 0; transform: translateX(280px) rotate(540deg) } }
+@keyframes k-chain-confetti-far { from { opacity: 1; transform: translateX(40px) rotate(0deg) scale(1.3) } 80% { opacity: 1 } to { opacity: 0; transform: translateX(380px) rotate(-400deg) scale(0.6) } }
+
+/* with reduced motion every film shows its last frame at once
+   (!important: some rules above are more specific) */
 @media (prefers-reduced-motion: reduce) {
-  .k-chain .stage * { animation: none }
-  .k-chain .send { width: 260; height: 150; border-radius: 18; background-color: #22c55e }
-  .k-chain .word, .k-chain .ring, .k-chain .shine { opacity: 0 }
-  .k-chain .check { clip-path: none; transform: translateY(-22px) scale(1.4) }
-  .k-chain .name { clip-path: none }
-  .k-chain .note, .k-chain .tagline { opacity: 1 }
+  .k-chain .stage * { animation: none !important }
 }
