@@ -667,8 +667,18 @@ const CLOSE_PARTS: u16 = 256;
 /// An entry of the display list's walk: (node, opacity, offset applied to
 /// this node (scrolling and moves), what to pop when leaving (0 =
 /// entering), snap boxes to pixels?, the lifted node an entry with PASS
-/// leads to, quiet (nothing is kept or looked up), the clip around it).
-type WalkEntry = (NodeId, f32, (f32, f32), u16, bool, NodeId, bool, Bounds);
+/// leads to, quiet (`QUIET_SCROLL`, `QUIET_MOVED` or 0), the clip around it).
+type WalkEntry = (NodeId, f32, (f32, f32), u16, bool, NodeId, u8, Bounds);
+/// `WalkEntry`, quiet: the node is below a scroll container whose offset
+/// changed for this list. Everything there moved, so no kept piece of a
+/// node holds, and none is looked up or noted. A run of children may
+/// still be used again at an offset (kept.rs, "a run that only moved"),
+/// at any depth below the container.
+const QUIET_SCROLL: u8 = 1;
+/// `WalkEntry`, quiet: nothing is kept of the node or looked up for it,
+/// also no run: it moves in another way than by a scroll (it was recorded
+/// for other values from above), or the list is built in one piece.
+const QUIET_MOVED: u8 = 2;
 /// At most this many spare glyph lists are kept (`FrameState::spare_glyphs`).
 const SPARE_GLYPHS: usize = 4096;
 /// Entries of their own around a run of children that may become a kept
@@ -9244,7 +9254,7 @@ impl FrameState {
             let first = if layered && self.lifted.contains(&root) { LIFTED } else { 0 };
             // The field after it, `quiet`: nothing is kept of the node or
             // looked up for it (kept.rs: it moves, or the list is built in
-            // one piece).
+            // one piece): `QUIET_SCROLL`, `QUIET_MOVED` or 0.
             // The last field, `clip`: the clip around the node, in the
             // list's coordinates. A node whose subtree draws only outside
             // it is not visited (a long list in a scroll container costs
@@ -9256,7 +9266,7 @@ impl FrameState {
             let view = if cull { [0.0, 0.0, f32::from_bits(self.layout_key.1), f32::from_bits(self.layout_key.2)] } else { ALL };
             let mut stack = std::mem::take(&mut self.walk);
             stack.clear();
-            stack.push((root, 1.0f32, origin, first, true, NodeId::NULL, !keep, view));
+            stack.push((root, 1.0f32, origin, first, true, NodeId::NULL, if keep { 0 } else { QUIET_MOVED }, view));
             // (tests: a walk that goes round fails at once)
             #[cfg(test)]
             let (mut steps, most) = (0usize, 64 * ctx.tree().capacity() + 4096);
@@ -9297,14 +9307,14 @@ impl FrameState {
                 // (A lifted node is drawn from its layer, never from a piece
                 // of its own: it is part of the piece of the layer's node.)
                 let above = crate::kept::Above { opacity: parent_opacity, off, snapping, clip };
-                if leave == 0 && !quiet && !(layered && self.lifted.contains(&id)) {
+                if leave == 0 && quiet == 0 && !(layered && self.lifted.contains(&id)) {
                     match kept.reuse(id, above) {
                         crate::kept::Reuse::Piece(piece) => {
                             dl.cmds.push(piece);
                             reused += 1;
                             continue;
                         }
-                        crate::kept::Reuse::Moved => quiet = true,
+                        crate::kept::Reuse::Moved => quiet = QUIET_MOVED,
                         crate::kept::Reuse::Record => {}
                     }
                 }
@@ -9428,7 +9438,7 @@ impl FrameState {
                 // commands and the ones of its subtree, from here on.
                 // (The root's commands are the frame's list itself; a lifted
                 // node is part of the piece of its layer's node.)
-                let piece = !quiet && !pass && id != root && !(layered && self.lifted.contains(&id));
+                let piece = quiet == 0 && !pass && id != root && !(layered && self.lifted.contains(&id));
                 let start = dl.cmds.len();
                 if !self.sticky.is_empty() && self.sticky.contains(&id) {
                     off = self.sticky_off(ctx, scroll, id, l, off);
@@ -9683,7 +9693,7 @@ impl FrameState {
                 // what is below a scroll container that scrolled moves (a
                 // run of its children may move as a whole: see below)
                 let above_quiet = quiet;
-                let quiet = quiet || (ps.clip && kept.scrolled(id));
+                let quiet = if ps.clip && kept.scrolled(id) { quiet.max(QUIET_SCROLL) } else { quiet };
                 // a lifted node below `id`: straight to it when it is a
                 // child, else through the nodes between
                 let toward = |to: NodeId| {
@@ -9746,7 +9756,7 @@ impl FrameState {
                 // the way to a lifted node.
                 // (below a scroll container that scrolled, a run is used
                 // again only when runs may move: else every run moves)
-                let runs = !(if kept.moves() { above_quiet } else { quiet }) && kept.runs() && ordered.is_none() && kids.len() >= crate::kept::RUN_MIN && !(layered && self.lift_path.contains(&id));
+                let runs = !(if kept.moves() { above_quiet == QUIET_MOVED } else { quiet != 0 }) && kept.runs() && ordered.is_none() && kids.len() >= crate::kept::RUN_MIN && !(layered && self.lift_path.contains(&id));
                 let run_len = if runs { crate::kept::RUN } else { GROUP };
                 let run_above = crate::kept::Above { opacity: op, off: child_off, snapping, clip };
                 for (k, chunk) in kids.chunks(GROUP).enumerate().rev() {
@@ -9776,7 +9786,7 @@ impl FrameState {
                                 }
                                 // (it moves, with everything in it)
                                 crate::kept::Reuse::Moved => {
-                                    run_quiet = true;
+                                    run_quiet = QUIET_MOVED;
                                     false
                                 }
                                 crate::kept::Reuse::Record => true,
