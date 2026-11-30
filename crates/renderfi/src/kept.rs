@@ -350,6 +350,11 @@ impl Kept {
         self.outside.insert(node);
     }
 
+    /// The nodes that show pixels or a drawing from outside.
+    pub(crate) fn outside(&self) -> impl Iterator<Item = &NodeId> {
+        self.outside.iter()
+    }
+
     /// `node` left the tree.
     pub(crate) fn forget(&mut self, node: NodeId) {
         if let Some(p) = node.index().and_then(|i| self.pieces.get_mut(i)) {

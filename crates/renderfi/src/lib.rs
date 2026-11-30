@@ -1409,7 +1409,7 @@ impl Ui {
         self.drawings.insert(name.to_string(), prepared);
         if volatile {
             // the canvases that show it are known
-            self.frame.repaint_outside();
+            self.frame.repaint_drawing(&self.ctx, name);
         } else {
             self.frame.invalidate_paint();
         }

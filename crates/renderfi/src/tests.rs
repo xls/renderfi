@@ -4349,3 +4349,70 @@ fn finish_transitions_shows_the_new_values_at_once() {
     assert_eq!(x(&ui), 200.0);
     assert!(ui.is_animating());
 }
+
+/// A drawing that is replaced (a live chart) makes old only the kept layer
+/// pictures that have a canvas inside. A layer next to the chart (a
+/// blurred panel, a faded group) keeps its picture: its `(key, version)`
+/// stays, so a GPU renderer draws no pass for it.
+#[test]
+fn a_new_drawing_keeps_the_layers_without_a_canvas() {
+    use crate::canvas::Drawing;
+    let mut ui = Ui::with_threads(1);
+    ui.set_time(0.0);
+    let root = ui
+        .load_markup(
+            r#"<box style="width: 400; height: 400; background-color: #000000">
+                 <box id="plain" style="width: 200; height: 60; filter: blur(2px); background-color: #334455"><text>a blurred panel</text></box>
+                 <box id="chart" style="width: 200; height: 60; opacity: 0.5; background-color: #334455"><text>a chart</text><canvas src="inside" style="width: 100; height: 30"/></box>
+                 <canvas src="beside" style="width: 100; height: 30"/>
+               </box>"#,
+        )
+        .unwrap();
+    ui.set_root(root).unwrap();
+    let line = |y: f32| {
+        let mut d = Drawing::new();
+        d.move_to(0.0, y).line_to(100.0, 30.0 - y).stroke(0xFF00_FF00, 2.0);
+        d
+    };
+    // (the second time a drawing is set it counts as one that changes often)
+    for y in [1.0, 2.0] {
+        ui.set_drawing("inside", &line(y));
+        ui.set_drawing("beside", &line(y));
+        ui.prepare_frame(400.0, 400.0);
+    }
+    // the layers of the display list: node and version of the kept picture
+    let layers = |ui: &mut Ui| {
+        fn walk(cmds: &[rf_render::Cmd], out: &mut Vec<(u64, u64)>) {
+            for c in cmds {
+                match c {
+                    rf_render::Cmd::PushLayer(l) => out.extend(l.cache),
+                    rf_render::Cmd::List { list, .. } => walk(&list.cmds, out),
+                    _ => {}
+                }
+            }
+        }
+        let mut out = Vec::new();
+        walk(&ui.prepare_frame(400.0, 400.0).0.cmds, &mut out);
+        out.sort();
+        out
+    };
+    let (plain, chart) = (ui.find("plain").unwrap().0, ui.find("chart").unwrap().0);
+    let version = |l: &[(u64, u64)], node: u64| l.iter().find(|e| e.0 == node).expect("the node has a layer").1;
+    let start = layers(&mut ui);
+    assert_eq!(start.len(), 2, "two layers: {start:?}");
+    // the chart beside the layers changes: both pictures stay
+    for y in 3..8 {
+        ui.set_drawing("beside", &line(y as f32));
+        assert!(ui.needs_render(400.0, 400.0));
+        assert_eq!(layers(&mut ui), start, "no layer is recorded again for a drawing that is in none");
+    }
+    // the chart inside a layer changes: that layer is recorded again, the other one is not
+    let mut last = version(&start, chart);
+    for y in 3..8 {
+        ui.set_drawing("inside", &line(y as f32));
+        let now = layers(&mut ui);
+        assert_eq!(version(&now, plain), version(&start, plain), "the layer without a canvas stays");
+        assert_ne!(version(&now, chart), last, "the layer with the canvas shows the new drawing");
+        last = version(&now, chart);
+    }
+}

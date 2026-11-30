@@ -4718,6 +4718,26 @@ impl FrameState {
         self.layers_stale();
     }
 
+    /// A new display list is needed: the drawing `name` was replaced
+    /// (`Ui::set_drawing`). Only a canvas reads a drawing, by its `src`,
+    /// and the canvases that were painted are known
+    /// (`Kept::shows_outside`). So only the kept layer pictures
+    /// (layers.rs) with a canvas of this drawing inside are recorded
+    /// again. A blurred layer next to a live chart keeps its picture.
+    pub(crate) fn repaint_drawing(&mut self, ctx: &Context, name: &str) {
+        self.visual_version += 1;
+        self.kept.outside_changed();
+        if self.chunks.is_empty() {
+            return;
+        }
+        let stamp = self.paint_clock + 1;
+        for &node in self.kept.outside() {
+            if ctx.get_set(node, atoms::SRC).and_then(Value::as_str) == Some(name) {
+                stamp_above(&mut self.content_at, ctx, Some(node), stamp);
+            }
+        }
+    }
+
     pub fn is_animating(&self) -> bool {
         self.animating
     }
@@ -4913,16 +4933,8 @@ impl FrameState {
             return;
         }
         let stamp = self.paint_clock + 1;
-        let mut next = if own { Some(node) } else { ctx.node(node).and_then(|n| n.parent) };
-        while let Some(id) = next {
-            let Some(at) = id.index().and_then(|i| self.content_at.get_mut(i)) else { break };
-            // noted already: so are the nodes above
-            if *at == stamp {
-                break;
-            }
-            *at = stamp;
-            next = ctx.node(id).and_then(|n| n.parent);
-        }
+        let first = if own { Some(node) } else { ctx.node(node).and_then(|n| n.parent) };
+        stamp_above(&mut self.content_at, ctx, first, stamp);
     }
 
     /// Forget the kept state of a node that left the tree: `node` was taken
@@ -10472,4 +10484,20 @@ fn axis_clip(l: &NodeLayout, r: &Rect) -> Option<Rect> {
     let (x, w) = if cx { (pb.x - m, pb.width + 2.0 * m) } else { (-FAR, 2.0 * FAR) };
     let (y, h) = if cy { (pb.y - m, pb.height + 2.0 * m) } else { (-FAR, 2.0 * FAR) };
     Some(Rect::new(x, y, w, h))
+}
+
+/// Note in `content_at` (see `FrameState::touch`) that the picture of
+/// `first` and of every node above it changed for the list with the clock
+/// `stamp`.
+fn stamp_above(content_at: &mut [u64], ctx: &Context, first: Option<NodeId>, stamp: u64) {
+    let mut next = first;
+    while let Some(id) = next {
+        let Some(at) = id.index().and_then(|i| content_at.get_mut(i)) else { break };
+        // noted already: so are the nodes above
+        if *at == stamp {
+            break;
+        }
+        *at = stamp;
+        next = ctx.node(id).and_then(|n| n.parent);
+    }
 }
