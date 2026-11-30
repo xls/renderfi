@@ -889,7 +889,7 @@ impl<'a> Parser<'a> {
                 return;
             }
             NodeKind::Element { tag, .. } => match tag.to_ascii_lowercase().as_str() {
-                "a" | "abbr" | "b" | "bdi" | "bdo" | "big" | "cite" | "code" | "data" | "del" | "dfn" | "em" | "font" | "i" | "ins" | "kbd" | "label" | "mark" | "q" | "s" | "samp" | "small" | "span" | "strong" | "sub" | "sup" | "time" | "tt" | "u" | "var" | "output" | "show" | "repeat" => 0,
+                "a" | "abbr" | "b" | "bdi" | "bdo" | "big" | "cite" | "code" | "data" | "del" | "dfn" | "em" | "font" | "i" | "ins" | "kbd" | "label" | "mark" | "q" | "s" | "samp" | "small" | "span" | "strong" | "sub" | "sup" | "time" | "tt" | "u" | "var" | "output" | "show" | "repeat" | "text" => 0,
                 "br" => 1,
                 "wbr" | "style" | "script" | "template" | "link" | "meta" | "title" | "head" => 2,
                 "svg" | "select" | "button" => 3,

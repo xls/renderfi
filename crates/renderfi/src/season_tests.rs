@@ -687,3 +687,56 @@ fn a_block_in_an_inline_span_updates_like_a_full_build() {
     ];
     steps_like_full_builds(FIT, 412.0, 900.0, &steps);
 }
+
+/// RFML's `<text>` in a page of the HTML preset (litty binds most texts
+/// with it), before a span: plain text, a bound `<text>`, a static
+/// `<text>`, a binding in plain text.
+const TEXT_ELEMENT: &str = r#"<link rel="preset" href="html"><body style="margin: 0; font: 13px sans-serif">
+  <small id="a">Love Island <span id="sa">S7</span></small><br>
+  <small id="b"><text>{"Love Island "}</text><span id="sb">S7</span></small><br>
+  <small id="c"><text id="tc">Love Island </text><span id="sc">S7</span></small><br>
+  <small id="d">{"Love Island"} <span id="sd">S7</span></small>
+</body>"#;
+
+/// A `<text>` element is a piece of the line like a span: its trailing
+/// space stays before the span, and the small's box holds it. Chromium:
+/// every small 72.2 wide from x 0, its span after "Love Island " (60.11);
+/// renderfi lost the space of `<text>` (57.31) and gave the small only
+/// the span's box.
+#[test]
+fn a_text_element_is_a_piece_of_its_line() {
+    let ui = load(TEXT_ELEMENT, 412.0, 900.0);
+    let (a, sa) = (rect(&ui, "a"), rect(&ui, "sa"));
+    assert_eq!(a.0, 0.0);
+    for (s, sp) in [("b", "sb"), ("c", "sc"), ("d", "sd")] {
+        let (small, span) = (rect(&ui, s), rect(&ui, sp));
+        assert_eq!((small.0, small.2), (a.0, a.2), "{s}: {small:?} {a:?}");
+        assert_eq!(span.0, sa.0, "{sp}: {span:?} {sa:?}");
+    }
+}
+
+/// The value of the `<text>` loses and gains its space, the span gains a
+/// space of its own: one space between the words at most, and an update
+/// equals a full build.
+#[test]
+fn a_text_element_value_updates_like_a_full_build() {
+    let mut ui = load(TEXT_ELEMENT, 412.0, 900.0);
+    let set = |ui: &mut Ui, id: &str, v: &str| ui.set(ui.find(id).unwrap(), "text", v).unwrap();
+    set(&mut ui, "tc", "Love Island");
+    ui.update(412.0, 900.0);
+    let close = rect(&ui, "sc").0;
+    set(&mut ui, "sc", " S7");
+    ui.update(412.0, 900.0);
+    assert_eq!(rect(&ui, "sc").0, rect(&ui, "sa").0 - (rect(&ui, "sa").0 - close), "the span's own space");
+    let one = rect(&ui, "c").2;
+    set(&mut ui, "tc", "Love Island ");
+    ui.update(412.0, 900.0);
+    assert_eq!(rect(&ui, "c").2, one, "two spaces collapse to one");
+    let steps: Vec<Step> = vec![
+        Box::new(|ui| ui.set(ui.find("tc").unwrap(), "text", "Love Island").unwrap()),
+        Box::new(|ui| ui.set(ui.find("sc").unwrap(), "text", " S7").unwrap()),
+        Box::new(|ui| ui.set(ui.find("tc").unwrap(), "text", "Love Island ").unwrap()),
+        Box::new(|ui| ui.set(ui.find("tc").unwrap(), "text", "").unwrap()),
+    ];
+    steps_like_full_builds(TEXT_ELEMENT, 412.0, 900.0, &steps);
+}

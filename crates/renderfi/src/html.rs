@@ -65,7 +65,7 @@ const STYLES: &str = "
   dd { margin-left: 40px }
   hr { height: 1px; margin: 0.5em 0; background-color: currentColor; opacity: 0.4 }
   pre { font-family: mono; white-space: pre }
-  a, label { display: inline }
+  a, label, text { display: inline }
   a { color: #0000ee; text-decoration: underline; cursor: pointer }
   strong, th { font-weight: bold }
   em, cite, dfn, var { font-style: italic }
@@ -127,7 +127,7 @@ const BLOCKS: &[&str] = &[
 /// Text nodes: they hold text, spans and inline boxes.
 const TEXTS: &[&str] = &["p", "h1", "h2", "h3", "h4", "h5", "h6", "pre", "caption", "figcaption", "title", "a", "label"];
 /// The nodes that sit in a line of text when they are inside text.
-const INLINE_TEXTS: &[&str] = &["a", "label", "button"];
+const INLINE_TEXTS: &[&str] = &["a", "label", "button", "text"];
 /// The type of the text node made for loose text and inline elements in
 /// a box (an anonymous box of CSS).
 pub(crate) const ANONYMOUS: &str = "anonymous-text";
@@ -398,7 +398,7 @@ impl Ui {
             // sits in a line also without words, as wide as it wants, at
             // the start; boxes like it share the line)
             let atomic = |c: usize| match &doc.nodes[c].kind {
-                NodeKind::Element { tag, .. } => tag != "a" && tag != "label" && self.type_of(tag).is_some_and(|t| !self.is_span_type(t) && self.html.as_ref().is_some_and(|h| h.inline.contains(&t))),
+                NodeKind::Element { tag, .. } => tag != "a" && tag != "label" && tag != "text" && self.type_of(tag).is_some_and(|t| !self.is_span_type(t) && self.html.as_ref().is_some_and(|h| h.inline.contains(&t))),
                 NodeKind::Text(_) => false,
             };
             if has_text || run.iter().any(|&c| atomic(c)) {

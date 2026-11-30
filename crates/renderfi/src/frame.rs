@@ -3179,6 +3179,21 @@ fn add_pieces<'a>(
         if style.bits & TextStyle::TRANSFORM != 0 {
             text = transform_text(text, style.bits & TextStyle::TRANSFORM);
         }
+        // on a web page a space at the start of a piece collapses into the
+        // space the text before ends with (CSS, white-space: normal): the
+        // values of `<text>` and of spans change while the page runs
+        if types.anonymous.is_some()
+            && text.starts_with(' ')
+            && style.bits & (TextStyle::PRE_SPACES | TextStyle::BREAK_SPACES) == 0
+            && out.list.iter().rev().find(|p| !p.text.is_empty()).is_some_and(|p| p.text.ends_with(' ') && p.style.bits & (TextStyle::PRE_SPACES | TextStyle::BREAK_SPACES) == 0)
+            // (a box between them keeps both)
+            && !out.inlines.iter().any(|&(o, b)| o == *at && b != NodeId::NULL)
+        {
+            text = match text {
+                Cow::Borrowed(t) => Cow::Borrowed(&t[1..]),
+                Cow::Owned(t) => Cow::Owned(t[1..].to_string()),
+            };
+        }
         // a block starts a line (unless the text starts there), and ends
         // one when more follows; a break is not text that wraps, so the
         // max-content width is the widest of these lines
