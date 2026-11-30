@@ -120,12 +120,19 @@ mod guide_widgets;
 #[allow(dead_code, unused)]
 #[path = "../examples/guide_view3d.rs"]
 mod guide_view3d;
+#[allow(dead_code, unused)]
+#[path = "../examples/guide_code_only.rs"]
+mod guide_code_only;
 
 // ---- the examples run ----------------------------------------------------------
 
 #[test]
 fn example_hello() {
     guide_hello::main();
+}
+#[test]
+fn example_code_only() {
+    guide_code_only::main();
 }
 #[test]
 fn example_api() {
