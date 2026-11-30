@@ -1180,7 +1180,7 @@ A property with a type moves in a transition (`transition: --angle 1s`, or `all`
 
 ### Display and lists
 
-`display` takes the web's values. `inline`, `inline-block`, `inline-flex` and `inline-grid` lay out like `block`, `flex` and `grid`: inline flow exists inside a `text` node only (see [Text extras](#text-extras)). The two-word forms are read too: `block flow` is `block`, `inline flex` is `inline-flex`, `block flow-root` is `flow-root`, `list-item block` is `list-item`.
+`display` takes the web's values. `inline`, `inline-block`, `inline-flex` and `inline-grid` lay out like `block`, `flex` and `grid`: inline flow exists inside a `text` node only (see [Text extras](#text-extras)). In a text, a span with `inline-block`, `inline-flex` or `inline-grid` is one box in the line (laid out on its own), and a span with `position: absolute` or `fixed` takes no room in the line and is placed against the text's box (the block's, for the loose text of the HTML preset). The two-word forms are read too: `block flow` is `block`, `inline flex` is `inline-flex`, `block flow-root` is `flow-root`, `list-item block` is `list-item`.
 
 **`display: contents`** gives the node no box, as on the web. Its children are laid out as children of its parent (flex items, grid items, blocks), and the node draws nothing of its own: no background, border, shadow, outline, and its `opacity`, `transform`, filters and `overflow` do nothing. Its padding, border, margin and size do nothing either. The node is never hit itself: the pointer hits its children, and their events go up through it, so an `on-click` on it works for clicks on its children. It is `:hover` while a child is. Inherited properties (the color, the font) reach the children through it. A node with `display: contents` and nothing in it takes no space; a `text` with it still shows its text. `ui.layout(node)` gives the box around its children (the web gives no box).
 
@@ -2140,7 +2140,7 @@ A smaller distance is a stronger perspective. `transform-origin` can have a thir
 - `flat` (default): the children are drawn into the node's plane. A child that is turned in 3D looks turned, but it is a picture on the parent's plane.
 - `preserve-3d`: the children stay in the node's 3D space. A face moved by `translateZ(50px)` inside a cube that turns is in front of the cube's plane and turns with it. The children are painted from back to front. Two children that go through each other are each in front where they are nearer to the eye, as in a browser: they are drawn in parts, cut along the line where they meet.
 
-These make a `preserve-3d` node flat, as in a browser: `overflow` other than `visible`, `opacity` below 1, `filter`, `mix-blend-mode`, `mask-image`, `clip-path` and `will-change`.
+These make a `preserve-3d` node flat, as in a browser: `overflow` other than `visible`, `opacity` below 1, `filter`, `mix-blend-mode`, `mask-image` and `clip-path`. `will-change` does not: it is a hint and changes nothing that is drawn.
 
 ```css
 .scene { perspective: 600px }
@@ -2363,7 +2363,7 @@ A mask is drawn once while the node keeps its size and its mask properties: a no
 
 `inset()` with one round radius, `circle()` and a box with the same radius at every corner cost nothing extra. Other corners, an ellipse, a polygon, a path, a mask, a filter and a blend mode draw the node into a picture of its own first (a layer).
 
-**`will-change`** keeps a node's picture as a layer without an effect. Write `will-change: transform`, `opacity` or `filter`. While nothing inside the node changes, a fade or a move of the node does not draw its content again. Use it for a large panel that slides or fades. Do not put it on everything: each layer uses a texture.
+**`will-change`** keeps a node's picture as a layer without an effect. Write `will-change: transform`, `opacity` or `filter`. While nothing inside the node changes, a fade or a move of the node does not draw its content again. Use it for a large panel that slides or fades. It is a hint: what is drawn is the same with it and without it (in a page with a 3D space it makes no layer, since a layer would flatten the space). Do not put it on everything: each layer uses a texture.
 
 ```css
 .drawer { will-change: transform; transition: transform 250ms ease-out }
@@ -2670,6 +2670,7 @@ Web CSS still writes some properties with the `-webkit-` prefix. renderfi reads 
 | `-webkit-background-clip` | `background-clip` (`text` too) |
 | `-webkit-text-fill-color` | `color`. On the web it fills only the glyphs; here it also changes `currentColor`. Write it after `color` |
 | `-webkit-backdrop-filter` | `backdrop-filter` |
+| `-webkit-backface-visibility` | `backface-visibility` |
 | `-webkit-mask`, `-webkit-mask-image`, `-webkit-mask-size`, `-webkit-mask-position`, `-webkit-mask-repeat`, `-webkit-mask-clip`, `-webkit-mask-origin`, `-webkit-mask-composite` | `mask` and its longhands. `-webkit-mask-composite` also takes the old words `source-over`, `source-out`, `source-in` and `xor` |
 | `-webkit-user-select` | `user-select` |
 | `-webkit-appearance` | `appearance` |

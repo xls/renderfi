@@ -148,13 +148,18 @@ fn preserve_3d_children_share_the_space_and_are_painted_back_to_front() {
     assert!(r.width < 0.01 && (r.x - 200.0).abs() < 0.01, "flat: {r:?}");
 
     // what makes the cube flat: the children are flattened, in tree order
-    for flat in ["overflow: hidden", "opacity: 0.5", "filter: blur(1px)", "clip-path: circle(60px)", "will-change: transform", "transform-style: flat"] {
+    for flat in ["overflow: hidden", "opacity: 0.5", "filter: blur(1px)", "clip-path: circle(60px)", "transform-style: flat"] {
         let mut ui = ui_with(&format!("{CUBE_CSS} .cube {{ transform: rotateY(20deg); {flat} }}"), CUBE);
         let list = frame(&mut ui);
         let inner: Vec<bool> = list.cmds.iter().flat_map(|c| if let Cmd::List { list, .. } = c { pushes(list) } else { Vec::new() }).chain(pushes(&list)).map(|p| p.1).collect();
         assert!(inner.len() == 3 && inner.iter().all(|flatten| *flatten), "{flat}: {inner:?}");
         assert_eq!(ui.hit_test(200.0, 150.0), ui.find("back"), "{flat}: the last child is on top");
     }
+    // `will-change` is a hint: the space stays (as in browsers)
+    let mut ui = ui_with(&format!("{CUBE_CSS} .cube {{ transform: rotateY(20deg); will-change: transform }}"), CUBE);
+    let list = frame(&mut ui);
+    assert_eq!(colors(&list)[1..], [blue, green, red]);
+    assert_eq!(ui.hit_test(200.0, 150.0), ui.find("front"), "will-change: the face in front takes the click");
 }
 
 #[test]

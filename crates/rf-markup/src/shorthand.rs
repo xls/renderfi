@@ -697,6 +697,7 @@ fn alias(name: &str) -> Option<&'static str> {
         // (the `-webkit-` names that web CSS still writes for a standard property)
         "-webkit-background-clip" => "background-clip",
         "-webkit-backdrop-filter" => "backdrop-filter",
+        "-webkit-backface-visibility" => "backface-visibility",
         "-webkit-mask-image" => "mask-image",
         "-webkit-mask-size" => "mask-size",
         "-webkit-mask-position" => "mask-position",
@@ -1704,6 +1705,7 @@ mod tests {
         assert_eq!(ex("mask", "red"), "invalid");
         assert_eq!(ex("-webkit-background-clip", "text"), "background-clip: text");
         assert_eq!(ex("-webkit-user-select", "none"), "user-select: none");
+        assert_eq!(ex("-webkit-backface-visibility", "hidden"), "backface-visibility: hidden");
         assert_eq!(ex("display", "-webkit-box"), "display: block");
         assert_eq!(ex("display", "block flow-root"), "display: flow-root");
         assert_eq!(ex("display", "inline flex"), "display: inline-flex");

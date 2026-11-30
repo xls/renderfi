@@ -362,7 +362,9 @@ impl Ui {
     /// it becomes one anonymous text node, so it flows in lines. In a run
     /// without text every element is a node of its own (a flex or grid
     /// item, or a block), a span with words in an anonymous text of its
-    /// own (a span with only boxes in it is a node of its own). In a
+    /// own (a span with only boxes in it is a node of its own); a run with
+    /// a picture, a field or a button in it is one line too (they are
+    /// atomic inline boxes, also without words). In a
     /// flex or grid container the anonymous text has no box: its pieces
     /// are items (frame.rs, CSS blockification). `flex`: the inline boxes
     /// (links, images, fields) are items of their own too (a button).
@@ -391,7 +393,14 @@ impl Ui {
                 run = &run[..run.len() - 1];
             }
             let has_text = run.iter().any(|&c| matches!(doc.nodes[c].kind, NodeKind::Text(_)) && !blank(c));
-            if has_text {
+            // (a picture, a field or a button is an atomic inline box: it
+            // sits in a line also without words, as wide as it wants, at
+            // the start; boxes like it share the line)
+            let atomic = |c: usize| match &doc.nodes[c].kind {
+                NodeKind::Element { tag, .. } => tag != "a" && tag != "label" && self.type_of(tag).is_some_and(|t| !self.is_span_type(t) && self.html.as_ref().is_some_and(|h| h.inline.contains(&t))),
+                NodeKind::Text(_) => false,
+            };
+            if has_text || run.iter().any(|&c| atomic(c)) {
                 out.extend(self.html_line(doc, run, errors, created));
             } else {
                 for &c in run.iter().filter(|&&c| !blank(c)) {
