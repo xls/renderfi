@@ -231,7 +231,7 @@ _Static_assert(offsetof(RfTextStyle, color) == 16, "offset of RfTextStyle.color"
 _Static_assert(offsetof(RfTextStyle, fontSize) == 20, "offset of RfTextStyle.fontSize");
 _Static_assert(offsetof(RfTextStyle, bold) == 24, "offset of RfTextStyle.bold");
 _Static_assert(offsetof(RfTextStyle, monospace) == 28, "offset of RfTextStyle.monospace");
-_Static_assert(sizeof(RfTextMetrics) == 40, "size of RfTextMetrics");
+_Static_assert(sizeof(RfTextMetrics) == 48, "size of RfTextMetrics");
 _Static_assert(_Alignof(RfTextMetrics) == 8, "alignment of RfTextMetrics");
 _Static_assert(offsetof(RfTextMetrics, sType) == 0, "offset of RfTextMetrics.sType");
 _Static_assert(offsetof(RfTextMetrics, pNext) == 8, "offset of RfTextMetrics.pNext");
@@ -239,6 +239,7 @@ _Static_assert(offsetof(RfTextMetrics, width) == 16, "offset of RfTextMetrics.wi
 _Static_assert(offsetof(RfTextMetrics, height) == 20, "offset of RfTextMetrics.height");
 _Static_assert(offsetof(RfTextMetrics, lineCount) == 24, "offset of RfTextMetrics.lineCount");
 _Static_assert(offsetof(RfTextMetrics, textLength) == 32, "offset of RfTextMetrics.textLength");
+_Static_assert(offsetof(RfTextMetrics, baseline) == 40, "offset of RfTextMetrics.baseline");
 _Static_assert(sizeof(RfTextLine) == 48, "size of RfTextLine");
 _Static_assert(_Alignof(RfTextLine) == 8, "alignment of RfTextLine");
 _Static_assert(offsetof(RfTextLine, sType) == 0, "offset of RfTextLine.sType");
@@ -467,6 +468,17 @@ _Static_assert(offsetof(RfSignalChange, path) == 24, "offset of RfSignalChange.p
 _Static_assert(offsetof(RfSignalChange, pathLength) == 32, "offset of RfSignalChange.pathLength");
 _Static_assert(offsetof(RfSignalChange, value) == 40, "offset of RfSignalChange.value");
 _Static_assert(offsetof(RfSignalChange, list) == 104, "offset of RfSignalChange.list");
+_Static_assert(sizeof(RfMeasureTextInfo) == 64, "size of RfMeasureTextInfo");
+_Static_assert(_Alignof(RfMeasureTextInfo) == 8, "alignment of RfMeasureTextInfo");
+_Static_assert(offsetof(RfMeasureTextInfo, sType) == 0, "offset of RfMeasureTextInfo.sType");
+_Static_assert(offsetof(RfMeasureTextInfo, pNext) == 8, "offset of RfMeasureTextInfo.pNext");
+_Static_assert(offsetof(RfMeasureTextInfo, pText) == 16, "offset of RfMeasureTextInfo.pText");
+_Static_assert(offsetof(RfMeasureTextInfo, pTextLength) == 24, "offset of RfMeasureTextInfo.pTextLength");
+_Static_assert(offsetof(RfMeasureTextInfo, pStyle) == 32, "offset of RfMeasureTextInfo.pStyle");
+_Static_assert(offsetof(RfMeasureTextInfo, pStyleLength) == 40, "offset of RfMeasureTextInfo.pStyleLength");
+_Static_assert(offsetof(RfMeasureTextInfo, maxWidth) == 48, "offset of RfMeasureTextInfo.maxWidth");
+_Static_assert(offsetof(RfMeasureTextInfo, whiteSpace) == 52, "offset of RfMeasureTextInfo.whiteSpace");
+_Static_assert(offsetof(RfMeasureTextInfo, parent) == 56, "offset of RfMeasureTextInfo.parent");
 _Static_assert(sizeof(RfMediaSignalInfo) == 48, "size of RfMediaSignalInfo");
 _Static_assert(_Alignof(RfMediaSignalInfo) == 8, "alignment of RfMediaSignalInfo");
 _Static_assert(offsetof(RfMediaSignalInfo, sType) == 0, "offset of RfMediaSignalInfo.sType");
@@ -1552,6 +1564,7 @@ _Static_assert(RF_STRUCTURE_TYPE_MATH_EDIT_STATE == 95, "RF_STRUCTURE_TYPE_MATH_
 _Static_assert(RF_STRUCTURE_TYPE_MEDIA_SIGNAL_INFO == 96, "RF_STRUCTURE_TYPE_MEDIA_SIGNAL_INFO");
 _Static_assert(RF_STRUCTURE_TYPE_TERMINAL_INFO == 97, "RF_STRUCTURE_TYPE_TERMINAL_INFO");
 _Static_assert(RF_STRUCTURE_TYPE_TERMINAL_FIND_INFO == 98, "RF_STRUCTURE_TYPE_TERMINAL_FIND_INFO");
+_Static_assert(RF_STRUCTURE_TYPE_MEASURE_TEXT_INFO == 99, "RF_STRUCTURE_TYPE_MEASURE_TEXT_INFO");
 _Static_assert(RF_INPUT_POINTER_MOVE == 0, "RF_INPUT_POINTER_MOVE");
 _Static_assert(RF_INPUT_POINTER_DOWN == 1, "RF_INPUT_POINTER_DOWN");
 _Static_assert(RF_INPUT_POINTER_UP == 2, "RF_INPUT_POINTER_UP");
@@ -1803,6 +1816,13 @@ _Static_assert(RF_SIGNAL_OP_DEFINE_COMPUTED == 6, "RF_SIGNAL_OP_DEFINE_COMPUTED"
 _Static_assert(RF_WATCH_KIND_PATH == 0, "RF_WATCH_KIND_PATH");
 _Static_assert(RF_WATCH_KIND_PREFIX == 1, "RF_WATCH_KIND_PREFIX");
 _Static_assert(RF_WATCH_KIND_EXPRESSION == 2, "RF_WATCH_KIND_EXPRESSION");
+_Static_assert(RF_WHITE_SPACE_INHERIT == 0, "RF_WHITE_SPACE_INHERIT");
+_Static_assert(RF_WHITE_SPACE_NORMAL == 1, "RF_WHITE_SPACE_NORMAL");
+_Static_assert(RF_WHITE_SPACE_NOWRAP == 2, "RF_WHITE_SPACE_NOWRAP");
+_Static_assert(RF_WHITE_SPACE_PRE == 3, "RF_WHITE_SPACE_PRE");
+_Static_assert(RF_WHITE_SPACE_PRE_WRAP == 4, "RF_WHITE_SPACE_PRE_WRAP");
+_Static_assert(RF_WHITE_SPACE_PRE_LINE == 5, "RF_WHITE_SPACE_PRE_LINE");
+_Static_assert(RF_WHITE_SPACE_BREAK_SPACES == 6, "RF_WHITE_SPACE_BREAK_SPACES");
 _Static_assert(RF_COMMAND_CREATE_NODE == 0, "RF_COMMAND_CREATE_NODE");
 _Static_assert(RF_COMMAND_DESTROY_NODE == 1, "RF_COMMAND_DESTROY_NODE");
 _Static_assert(RF_COMMAND_APPEND_CHILD == 2, "RF_COMMAND_APPEND_CHILD");

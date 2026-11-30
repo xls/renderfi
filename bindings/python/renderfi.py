@@ -174,6 +174,7 @@ RF_STRUCTURE_TYPE_MATH_EDIT_STATE = 95
 RF_STRUCTURE_TYPE_MEDIA_SIGNAL_INFO = 96
 RF_STRUCTURE_TYPE_TERMINAL_INFO = 97
 RF_STRUCTURE_TYPE_TERMINAL_FIND_INFO = 98
+RF_STRUCTURE_TYPE_MEASURE_TEXT_INFO = 99
 
 RfInputType = ctypes.c_int32
 RF_INPUT_POINTER_MOVE = 0
@@ -764,6 +765,7 @@ class RfTextMetrics(_Struct):
         ("height", ctypes.c_float),
         ("lineCount", ctypes.c_uint32),
         ("textLength", ctypes.c_size_t),
+        ("baseline", ctypes.c_float),
     ]
     _stype_ = RF_STRUCTURE_TYPE_TEXT_METRICS
 
@@ -1186,6 +1188,33 @@ class RfSignalChange(_Struct):
     __setattr__ = _Struct._set_field
 
 RfWatchFn = ctypes.CFUNCTYPE(None, ctypes.c_void_p, ctypes.POINTER(RfSignalChange))
+RfWhiteSpace = ctypes.c_int32
+RF_WHITE_SPACE_INHERIT = 0
+RF_WHITE_SPACE_NORMAL = 1
+RF_WHITE_SPACE_NOWRAP = 2
+RF_WHITE_SPACE_PRE = 3
+RF_WHITE_SPACE_PRE_WRAP = 4
+RF_WHITE_SPACE_PRE_LINE = 5
+RF_WHITE_SPACE_BREAK_SPACES = 6
+
+
+class RfMeasureTextInfo(_Struct):
+    """What rfMeasureText measures."""
+    _fields_ = [
+        ("sType", RfStructureType),
+        ("pNext", ctypes.c_void_p),
+        ("pText", ctypes.POINTER(ctypes.c_char)),
+        ("pTextLength", ctypes.c_size_t),
+        ("pStyle", ctypes.POINTER(ctypes.c_char)),
+        ("pStyleLength", ctypes.c_size_t),
+        ("maxWidth", ctypes.c_float),
+        ("whiteSpace", RfWhiteSpace),
+        ("parent", RfNode),
+    ]
+    _stype_ = RF_STRUCTURE_TYPE_MEASURE_TEXT_INFO
+    _strings_ = ("pText", "pStyle",)
+    __setattr__ = _Struct._set_field
+
 
 class RfMediaSignalInfo(_Struct):
     """What rfSetMediaSignal keeps: a signal media.<name> that is true while a media query holds."""
@@ -3443,6 +3472,7 @@ _SIGNATURES = {
     "rfGetMode": (RfResult, [RfContext, ctypes.POINTER(RfMode)]),
     "rfSetMode": (RfResult, [RfContext, RfMode]),
     "rfSetPreferredColorScheme": (RfResult, [RfContext, RfPreferredColorScheme]),
+    "rfMeasureText": (RfResult, [RfContext, ctypes.POINTER(RfMeasureTextInfo), ctypes.POINTER(RfTextMetrics)]),
     "rfMatchMedia": (RfResult, [RfContext, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t, ctypes.POINTER(RfBool32)]),
     "rfSetMediaSignal": (RfResult, [RfContext, ctypes.POINTER(RfMediaSignalInfo)]),
     "rfSetCssEnv": (RfResult, [RfContext, ctypes.POINTER(RfCssEnvInfo)]),
@@ -5139,6 +5169,14 @@ class UiStyles:
         ui = self._ui
         lib = ui.lib
         return _ok(lib, ui.handle, lib.rfSetPreferredColorScheme(ui.handle, scheme), "rfSetPreferredColorScheme")
+
+    def measure_text(self, pInfo):
+        """Measure a text without a layout pass, like measureText of a canvas or a hidden span on the web (fitted titles, labels drawn on a canvas). The numbers are the size a span with pInfo->pStyle gets alone in a box below pInfo->parent: the same fonts, fallbacks, family lists, letter-spacing, wrapping and rounding as layout (widths in 1/64 px; heights in 1/64 px on a page of the HTML preset, else whole pixels). The same style and text again cost a lookup. The same as Ui::measure_text in Rust. Before the first rfUpdate the text inherits the defaults. RF_ERROR_UNKNOWN_PROPERTY for an unknown property and RF_ERROR_TYPE_MISMATCH for a value that cannot be read (rfGetLastError says which), RF_ERROR_INVALID_HANDLE for a parent that is not a node. (rfMeasureText)"""
+        ui = self._ui
+        lib = ui.lib
+        pMetrics = RfTextMetrics()
+        _ok(lib, ui.handle, lib.rfMeasureText(ui.handle, ctypes.byref(pInfo), ctypes.byref(pMetrics)), "rfMeasureText")
+        return pMetrics
 
     def match_media(self, query):
         """Test a media query now, like window.matchMedia(query).matches on the web. The query is what follows @media: '(width < 600px) and (pointer: coarse)', with the features of @media. It is tested against the viewport of the last rfUpdate and the settings of now (the color scheme, the contrast, the pointer, the scale). To follow changes, use rfSetMediaSignal. RF_ERROR_PARSE for a query that does not parse; rfGetLastError says where and names the features there are. (rfMatchMedia)"""

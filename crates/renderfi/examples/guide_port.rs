@@ -11,7 +11,7 @@
 mod common;
 
 use common::Harness;
-use renderfi::{Action, Row, Ui, Watch};
+use renderfi::{Action, MeasureTextInfo, Row, Ui, Watch, WhiteSpace};
 
 // region: load
 /// The markup of the port, and the stylesheet of the web app as it is.
@@ -108,6 +108,7 @@ impl Tasks {
 // endregion
 
 pub fn main() {
+    measure_text();
     // the size of the browser window the web app was compared at
     let mut h = Harness::new(port_ui(), MARKUP, (520.0, 360.0));
     let mut state = Tasks::from_text(&mut h.ui, "1\ttrue\tWrite the page\n2\tfalse\tPort it\n");
@@ -148,4 +149,35 @@ pub fn main() {
     assert_eq!((card.x, card.width), (52.0, 416.0), "max-width: 26rem; margin: 2rem auto");
     assert!(rect(&h, ".remove").x > card.x + card.width - 60.0, "the label grows, the remove button is at the right");
     h.png("port");
+}
+
+// region: measure-text
+/// A title that fits its box, as a React app does with a hidden span or
+/// `canvas.measureText`: measure the text at one size, then pick the size
+/// that fits. No layout pass runs; the numbers are the ones layout gives a
+/// span with that style, and the same text again costs a lookup.
+pub fn fitted_title(ui: &Ui, title: &str, room: f32) -> f32 {
+    let at_32 = ui.measure_text(&MeasureTextInfo { text: title, style: "600 32px sans-serif", ..Default::default() }).unwrap();
+    let size = (32.0 * room / at_32.width).clamp(12.0, 32.0).floor();
+    // the size chosen fits: one line, no wider than the room
+    let style = format!("font: 600 {size}px sans-serif");
+    let m = ui.measure_text(&MeasureTextInfo { text: title, style: &style, max_width: Some(room), white_space: WhiteSpace::Nowrap, ..Default::default() }).unwrap();
+    assert!(m.width <= room && m.line_count == 1);
+    size
+}
+// endregion
+
+/// The size [`fitted_title`] picks gives the span laid out with it the
+/// width that was measured.
+pub fn measure_text() {
+    let mut ui = port_ui();
+    let root = ui.load_markup(r#"<link rel="preset" href="html"><body><div style="display: flex; align-items: flex-start"><span id="t">Quarterly report</span></div></body>"#).unwrap();
+    ui.set_root(root).unwrap();
+    ui.update(400.0, 300.0);
+    let size = fitted_title(&ui, "Quarterly report", 150.0);
+    let t = ui.find("t").unwrap();
+    ui.set_style(t, &format!("font: 600 {size}px sans-serif")).unwrap();
+    ui.update(400.0, 300.0);
+    let m = ui.measure_text(&MeasureTextInfo { text: "Quarterly report", style: &format!("600 {size}px sans-serif"), ..Default::default() }).unwrap();
+    assert_eq!(ui.layout(t).unwrap().rect.width, m.width);
 }

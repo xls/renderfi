@@ -64,6 +64,7 @@ template <> inline RfDocumentInfo init<RfDocumentInfo>() { RfDocumentInfo v{}; v
 template <> inline RfSignalWrite init<RfSignalWrite>() { RfSignalWrite v{}; v.sType = RF_STRUCTURE_TYPE_SIGNAL_WRITE; return v; }
 template <> inline RfWatchInfo init<RfWatchInfo>() { RfWatchInfo v{}; v.sType = RF_STRUCTURE_TYPE_WATCH_INFO; return v; }
 template <> inline RfSignalChange init<RfSignalChange>() { RfSignalChange v{}; v.sType = RF_STRUCTURE_TYPE_SIGNAL_CHANGE; return v; }
+template <> inline RfMeasureTextInfo init<RfMeasureTextInfo>() { RfMeasureTextInfo v{}; v.sType = RF_STRUCTURE_TYPE_MEASURE_TEXT_INFO; return v; }
 template <> inline RfMediaSignalInfo init<RfMediaSignalInfo>() { RfMediaSignalInfo v{}; v.sType = RF_STRUCTURE_TYPE_MEDIA_SIGNAL_INFO; return v; }
 template <> inline RfNodeBox init<RfNodeBox>() { RfNodeBox v{}; v.sType = RF_STRUCTURE_TYPE_NODE_BOX; return v; }
 template <> inline RfEventInfo init<RfEventInfo>() { RfEventInfo v{}; v.sType = RF_STRUCTURE_TYPE_EVENT_INFO; return v; }
@@ -709,6 +710,8 @@ struct TextMetrics {
     uint32_t lineCount{};
     /// Byte length of the text.
     size_t textLength{};
+    /// The baseline of the first line, from the top of the text.
+    float baseline{};
     /// The C struct (the strings are not copied: keep them alive while it is used).
     RfTextMetrics c() const {
         RfTextMetrics v{};
@@ -718,6 +721,7 @@ struct TextMetrics {
         v.height = height;
         v.lineCount = lineCount;
         v.textLength = textLength;
+        v.baseline = baseline;
         return v;
     }
     operator RfTextMetrics() const { return c(); }
@@ -1337,6 +1341,35 @@ struct SignalChange {
         return v;
     }
     operator RfSignalChange() const { return c(); }
+};
+
+/// What rfMeasureText measures.
+/// The C++ form of RfMeasureTextInfo: `c()` gives the C struct.
+struct MeasureTextInfo {
+    RfStructureType sType = RF_STRUCTURE_TYPE_MEASURE_TEXT_INFO;
+    const void* pNext = nullptr;
+    /// The text (UTF-8), as it is: spaces are not collapsed.
+    std::string_view pText{};
+    /// A CSS font shorthand ('bold 16px Inter, sans-serif') or CSS declarations ('font-size: 20px; letter-spacing: 1px; text-transform: uppercase'). NULL or empty: the style the text inherits. var() is not read here.
+    std::string_view pStyle{};
+    /// Wrap the lines at this width. 0: one line per line break in the text.
+    float maxWidth{};
+    RfWhiteSpace whiteSpace{};
+    /// The node the text inherits its font, size and line height from. 0: the root.
+    RfNode parent{};
+    /// The C struct (the strings are not copied: keep them alive while it is used).
+    RfMeasureTextInfo c() const {
+        RfMeasureTextInfo v{};
+        v.sType = sType;
+        v.pNext = pNext;
+        v.pText = pText.data(); v.pTextLength = pText.size();
+        v.pStyle = pStyle.data(); v.pStyleLength = pStyle.size();
+        v.maxWidth = maxWidth;
+        v.whiteSpace = whiteSpace;
+        v.parent = parent;
+        return v;
+    }
+    operator RfMeasureTextInfo() const { return c(); }
 };
 
 /// What rfSetMediaSignal keeps: a signal media.<name> that is true while a media query holds.
@@ -4829,6 +4862,9 @@ public:
     RfResult setFile(std::string_view name, std::string_view path) const { return check(ctx_, rfSetStylesheetFile(ctx_, name.data(), name.size(), path.data(), path.size()), "rfSetStylesheetFile"); }
     /// Choose the color scheme of '@media (prefers-color-scheme: ...)' rules: light or dark whatever the system says, or the system's again. The rules follow at once. In a window of rf-app, the system's dialogs and menus follow it too (Windows). (rfSetSkinScheme picks the side of a widget skin.)
     RfResult setPreferredColorScheme(RfPreferredColorScheme scheme) const { return check(ctx_, rfSetPreferredColorScheme(ctx_, scheme), "rfSetPreferredColorScheme"); }
+    /// Measure a text without a layout pass, like measureText of a canvas or a hidden span on the web (fitted titles, labels drawn on a canvas). The numbers are the size a span with pInfo->pStyle gets alone in a box below pInfo->parent: the same fonts, fallbacks, family lists, letter-spacing, wrapping and rounding as layout (widths in 1/64 px; heights in 1/64 px on a page of the HTML preset, else whole pixels). The same style and text again cost a lookup. The same as Ui::measure_text in Rust. Before the first rfUpdate the text inherits the defaults. RF_ERROR_UNKNOWN_PROPERTY for an unknown property and RF_ERROR_TYPE_MISMATCH for a value that cannot be read (rfGetLastError says which), RF_ERROR_INVALID_HANDLE for a parent that is not a node.
+    RfTextMetrics measureText(const RfMeasureTextInfo* pInfo) const { RfTextMetrics pMetrics{}; pMetrics.sType = RF_STRUCTURE_TYPE_TEXT_METRICS; check(ctx_, rfMeasureText(ctx_, pInfo, &pMetrics), "rfMeasureText"); return pMetrics; }
+    RfTextMetrics measureText(const rf::MeasureTextInfo& pInfo) const { RfMeasureTextInfo pInfo_ = pInfo.c(); return measureText(&pInfo_); }
     /// Test a media query now, like window.matchMedia(query).matches on the web. The query is what follows @media: '(width < 600px) and (pointer: coarse)', with the features of @media. It is tested against the viewport of the last rfUpdate and the settings of now (the color scheme, the contrast, the pointer, the scale). To follow changes, use rfSetMediaSignal. RF_ERROR_PARSE for a query that does not parse; rfGetLastError says where and names the features there are.
     RfBool32 matchMedia(std::string_view query) const { RfBool32 pMatches{}; check(ctx_, rfMatchMedia(ctx_, query.data(), query.size(), &pMatches), "rfMatchMedia"); return pMatches; }
     /// Keep the signal media.<name> true while a media query holds and false while it does not, like a MediaQueryList of the web. The value is set at once, and each rfUpdate tests the query again when the viewport size or a setting changed (no work otherwise). Markup reads it (<box show={media.phone}>), rfGetSignal reads it, and a watch on it (rfCreateWatch) is told once per change: the change event of the web. The signal is read-only for the app. A name that has a media signal gets the new query. RF_ERROR_INVALID_ARGUMENT for a name that is no signal path, RF_ERROR_PARSE for a query that does not parse; rfGetLastError says why.

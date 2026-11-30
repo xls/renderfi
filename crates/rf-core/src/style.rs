@@ -2584,7 +2584,19 @@ pub fn compute_layered_own(ctx: &Context, node: NodeId, parent_text: &TextStyle,
 /// itself (CSS: an `!important` rule beats the `style` attribute).
 #[allow(clippy::too_many_arguments)]
 pub fn compute_layered_split(ctx: &Context, node: NodeId, parent_text: &TextStyle, sheet: &[(Atom, Value)], important: usize, env: &LenEnv, warnings: &mut Vec<String>, own: &mut dyn FnMut(Atom, bool)) -> ComputedStyle {
-    let base = ctx.type_info(node).map(|t| t.style_base.get_or_init(|| StyleBase::new(ctx, t)));
+    compute_typed(ctx, node, ctx.type_info(node), parent_text, sheet, important, env, warnings, own)
+}
+
+/// The style a node of type `ty` with nothing set on it would get from
+/// `sheet` below a parent with `parent_text`, without a node in the tree.
+/// A text measured on its own (`Ui::measure_text`) is styled with it.
+pub fn compute_for_type(ctx: &Context, ty: crate::TypeId, parent_text: &TextStyle, sheet: &[(Atom, Value)], env: &LenEnv, warnings: &mut Vec<String>) -> ComputedStyle {
+    compute_typed(ctx, NodeId::NULL, ctx.registry().get(ty), parent_text, sheet, sheet.len(), env, warnings, &mut |_, _| {})
+}
+
+#[allow(clippy::too_many_arguments)]
+fn compute_typed(ctx: &Context, node: NodeId, info: Option<&std::sync::Arc<TypeInfo>>, parent_text: &TextStyle, sheet: &[(Atom, Value)], important: usize, env: &LenEnv, warnings: &mut Vec<String>, own: &mut dyn FnMut(Atom, bool)) -> ComputedStyle {
+    let base = info.map(|t| t.style_base.get_or_init(|| StyleBase::new(ctx, t)));
     let mut late = Late::default();
     let mut cs = match base {
         Some(base) => {

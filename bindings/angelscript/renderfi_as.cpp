@@ -1050,6 +1050,7 @@ struct M_RfTextMetrics {
     float height{};
     uint32_t lineCount{};
     uint64_t textLength{};
+    float baseline{};
 };
 [[maybe_unused]] inline void toC(const M_RfTextMetrics& m, RfTextMetrics& c, Scratch& s) {
     (void)s;
@@ -1059,12 +1060,14 @@ struct M_RfTextMetrics {
     c.height = (float)(m.height);
     c.lineCount = (uint32_t)(m.lineCount);
     c.textLength = (size_t)(m.textLength);
+    c.baseline = (float)(m.baseline);
 }
 [[maybe_unused]] inline void fromC(const RfTextMetrics& c, M_RfTextMetrics& m) {
     m.width = (float)(c.width);
     m.height = (float)(c.height);
     m.lineCount = (uint32_t)(c.lineCount);
     m.textLength = (uint64_t)(c.textLength);
+    m.baseline = (float)(c.baseline);
 }
 
 // One line of a text layout. Positions are relative to the top left of the text.
@@ -1582,6 +1585,34 @@ struct M_RfSignalChange {
     m.path.assign(c.path ? c.path : "", c.path ? c.pathLength : 0);
     fromC(c.value, m.value);
     m.list = (c.list) != 0;
+}
+
+// What rfMeasureText measures.
+struct M_RfMeasureTextInfo {
+    std::string pText;
+    std::string pStyle;
+    float maxWidth{};
+    RfWhiteSpace whiteSpace{};
+    RfNode parent{};
+};
+[[maybe_unused]] inline void toC(const M_RfMeasureTextInfo& m, RfMeasureTextInfo& c, Scratch& s) {
+    (void)s;
+    c.sType = RF_STRUCTURE_TYPE_MEASURE_TEXT_INFO;
+    c.pNext = nullptr;
+    c.pText = m.pText.data();
+    c.pTextLength = m.pText.size();
+    c.pStyle = m.pStyle.empty() ? nullptr : m.pStyle.data();
+    c.pStyleLength = m.pStyle.size();
+    c.maxWidth = (float)(m.maxWidth);
+    c.whiteSpace = m.whiteSpace;
+    c.parent = m.parent;
+}
+[[maybe_unused]] inline void fromC(const RfMeasureTextInfo& c, M_RfMeasureTextInfo& m) {
+    m.pText.assign(c.pText ? c.pText : "", c.pText ? c.pTextLength : 0);
+    m.pStyle.assign(c.pStyle ? c.pStyle : "", c.pStyle ? c.pStyleLength : 0);
+    m.maxWidth = (float)(c.maxWidth);
+    m.whiteSpace = c.whiteSpace;
+    m.parent = c.parent;
 }
 
 // What rfSetMediaSignal keeps: a signal media.<name> that is true while a media query holds.
@@ -5983,6 +6014,18 @@ void g_rfSetPreferredColorScheme(asIScriptGeneric* gen) {
     if (r < 0) { fail("rfSetPreferredColorScheme", r); return; }
 }
 
+void g_rfMeasureText(asIScriptGeneric* gen) {
+    RfContext self = static_cast<RfContext>(gen->GetObject());
+    Scratch s;
+    RfMeasureTextInfo c0{};
+    toC(*static_cast<const M_RfMeasureTextInfo*>(gen->GetArgAddress(0)), c0, s);
+    RfTextMetrics o2{};
+    o2.sType = RF_STRUCTURE_TYPE_TEXT_METRICS;
+    RfResult r = rfMeasureText(self, &c0, &o2);
+    if (r < 0) { fail("rfMeasureText", r); return; }
+    M_RfTextMetrics rv_; fromC(o2, rv_); gen->SetReturnObject(&rv_);
+}
+
 void g_rfMatchMedia(asIScriptGeneric* gen) {
     RfContext self = static_cast<RfContext>(gen->GetObject());
     const std::string& a0 = *static_cast<const std::string*>(gen->GetArgAddress(0));
@@ -8480,6 +8523,7 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         "DocumentSourceType",
         "SignalOp",
         "WatchKind",
+        "WhiteSpace",
         "CommandType",
         "RendererPreference",
         "WindowMaterial",
@@ -8659,6 +8703,7 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"StructureType", "RF_STRUCTURE_TYPE_MEDIA_SIGNAL_INFO", 96},
         {"StructureType", "RF_STRUCTURE_TYPE_TERMINAL_INFO", 97},
         {"StructureType", "RF_STRUCTURE_TYPE_TERMINAL_FIND_INFO", 98},
+        {"StructureType", "RF_STRUCTURE_TYPE_MEASURE_TEXT_INFO", 99},
         {"InputType", "RF_INPUT_POINTER_MOVE", 0},
         {"InputType", "RF_INPUT_POINTER_DOWN", 1},
         {"InputType", "RF_INPUT_POINTER_UP", 2},
@@ -8882,6 +8927,13 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"WatchKind", "RF_WATCH_KIND_PATH", 0},
         {"WatchKind", "RF_WATCH_KIND_PREFIX", 1},
         {"WatchKind", "RF_WATCH_KIND_EXPRESSION", 2},
+        {"WhiteSpace", "RF_WHITE_SPACE_INHERIT", 0},
+        {"WhiteSpace", "RF_WHITE_SPACE_NORMAL", 1},
+        {"WhiteSpace", "RF_WHITE_SPACE_NOWRAP", 2},
+        {"WhiteSpace", "RF_WHITE_SPACE_PRE", 3},
+        {"WhiteSpace", "RF_WHITE_SPACE_PRE_WRAP", 4},
+        {"WhiteSpace", "RF_WHITE_SPACE_PRE_LINE", 5},
+        {"WhiteSpace", "RF_WHITE_SPACE_BREAK_SPACES", 6},
         {"CommandType", "RF_COMMAND_CREATE_NODE", 0},
         {"CommandType", "RF_COMMAND_DESTROY_NODE", 1},
         {"CommandType", "RF_COMMAND_APPEND_CHILD", 2},
@@ -9462,6 +9514,7 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"SignalWrite", (int)sizeof(M_RfSignalWrite), asOBJ_VALUE | asGetTypeTraits<M_RfSignalWrite>()},
         {"WatchInfo", (int)sizeof(M_RfWatchInfo), asOBJ_VALUE | asGetTypeTraits<M_RfWatchInfo>()},
         {"SignalChange", (int)sizeof(M_RfSignalChange), asOBJ_VALUE | asGetTypeTraits<M_RfSignalChange>()},
+        {"MeasureTextInfo", (int)sizeof(M_RfMeasureTextInfo), asOBJ_VALUE | asGetTypeTraits<M_RfMeasureTextInfo>()},
         {"MediaSignalInfo", (int)sizeof(M_RfMediaSignalInfo), asOBJ_VALUE | asGetTypeTraits<M_RfMediaSignalInfo>()},
         {"NodeBox", (int)sizeof(M_RfNodeBox), asOBJ_VALUE | asOBJ_POD | asGetTypeTraits<M_RfNodeBox>()},
         {"EventInfo", (int)sizeof(M_RfEventInfo), asOBJ_VALUE | asGetTypeTraits<M_RfEventInfo>()},
@@ -9672,6 +9725,9 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"SignalChange", asBEHAVE_CONSTRUCT, "void f()", valueCtor<M_RfSignalChange>},
         {"SignalChange", asBEHAVE_CONSTRUCT, "void f(const SignalChange &in other)", valueCopy<M_RfSignalChange>},
         {"SignalChange", asBEHAVE_DESTRUCT, "void f()", valueDtor<M_RfSignalChange>},
+        {"MeasureTextInfo", asBEHAVE_CONSTRUCT, "void f()", valueCtor<M_RfMeasureTextInfo>},
+        {"MeasureTextInfo", asBEHAVE_CONSTRUCT, "void f(const MeasureTextInfo &in other)", valueCopy<M_RfMeasureTextInfo>},
+        {"MeasureTextInfo", asBEHAVE_DESTRUCT, "void f()", valueDtor<M_RfMeasureTextInfo>},
         {"MediaSignalInfo", asBEHAVE_CONSTRUCT, "void f()", valueCtor<M_RfMediaSignalInfo>},
         {"MediaSignalInfo", asBEHAVE_CONSTRUCT, "void f(const MediaSignalInfo &in other)", valueCopy<M_RfMediaSignalInfo>},
         {"MediaSignalInfo", asBEHAVE_DESTRUCT, "void f()", valueDtor<M_RfMediaSignalInfo>},
@@ -10044,6 +10100,7 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"TextMetrics", "float height", asOFFSET(M_RfTextMetrics, height)},
         {"TextMetrics", "uint lineCount", asOFFSET(M_RfTextMetrics, lineCount)},
         {"TextMetrics", "uint64 textLength", asOFFSET(M_RfTextMetrics, textLength)},
+        {"TextMetrics", "float baseline", asOFFSET(M_RfTextMetrics, baseline)},
         {"TextLine", "uint64 start", asOFFSET(M_RfTextLine, start)},
         {"TextLine", "uint64 end", asOFFSET(M_RfTextLine, end)},
         {"TextLine", "float top", asOFFSET(M_RfTextLine, top)},
@@ -10145,6 +10202,11 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"SignalChange", "string path", asOFFSET(M_RfSignalChange, path)},
         {"SignalChange", "Value value", asOFFSET(M_RfSignalChange, value)},
         {"SignalChange", "bool list", asOFFSET(M_RfSignalChange, list)},
+        {"MeasureTextInfo", "string pText", asOFFSET(M_RfMeasureTextInfo, pText)},
+        {"MeasureTextInfo", "string pStyle", asOFFSET(M_RfMeasureTextInfo, pStyle)},
+        {"MeasureTextInfo", "float maxWidth", asOFFSET(M_RfMeasureTextInfo, maxWidth)},
+        {"MeasureTextInfo", "WhiteSpace whiteSpace", asOFFSET(M_RfMeasureTextInfo, whiteSpace)},
+        {"MeasureTextInfo", "Node parent", asOFFSET(M_RfMeasureTextInfo, parent)},
         {"MediaSignalInfo", "string name", asOFFSET(M_RfMediaSignalInfo, name)},
         {"MediaSignalInfo", "string query", asOFFSET(M_RfMediaSignalInfo, query)},
         {"NodeBox", "Rect borderBox", asOFFSET(M_RfNodeBox, borderBox)},
@@ -10635,6 +10697,7 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"SignalWrite", nullptr, "SignalWrite &opAssign(const SignalWrite &in other)", valueAssign<M_RfSignalWrite>, 0},
         {"WatchInfo", nullptr, "WatchInfo &opAssign(const WatchInfo &in other)", valueAssign<M_RfWatchInfo>, 0},
         {"SignalChange", nullptr, "SignalChange &opAssign(const SignalChange &in other)", valueAssign<M_RfSignalChange>, 0},
+        {"MeasureTextInfo", nullptr, "MeasureTextInfo &opAssign(const MeasureTextInfo &in other)", valueAssign<M_RfMeasureTextInfo>, 0},
         {"MediaSignalInfo", nullptr, "MediaSignalInfo &opAssign(const MediaSignalInfo &in other)", valueAssign<M_RfMediaSignalInfo>, 0},
         {"NodeBox", nullptr, "float get_toScreen(uint index) const property", fa_RfNodeBox_toScreen_get, 0},
         {"NodeBox", nullptr, "void set_toScreen(uint index, float value) property", fa_RfNodeBox_toScreen_set, 0},
@@ -10886,6 +10949,7 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"UiTools", nullptr, "Mode getMode()", g_rfGetMode, 0},
         {"UiTools", nullptr, "void setMode(Mode mode)", g_rfSetMode, 0},
         {"UiStyles", nullptr, "void setPreferredColorScheme(PreferredColorScheme scheme)", g_rfSetPreferredColorScheme, 0},
+        {"UiStyles", nullptr, "TextMetrics measureText(const MeasureTextInfo &in info)", g_rfMeasureText, 0},
         {"UiStyles", nullptr, "bool matchMedia(const string &in query)", g_rfMatchMedia, 0},
         {"UiStyles", nullptr, "void setMediaSignal(const MediaSignalInfo &in info)", g_rfSetMediaSignal, 0},
         {"UiStyles", nullptr, "void setCssEnv(const CssEnvInfo &in info)", g_rfSetCssEnv, 0},
@@ -11393,6 +11457,13 @@ int setArg(asIScriptContext* context, asUINT arg, const RfSignalChange & value, 
     M_RfSignalChange* m = new M_RfSignalChange();
     fromC(value, *m);
     holder.keep(m, [](void* p) { delete static_cast<M_RfSignalChange*>(p); });
+    return context->SetArgAddress(arg, m);
+}
+
+int setArg(asIScriptContext* context, asUINT arg, const RfMeasureTextInfo & value, Holder& holder) {
+    M_RfMeasureTextInfo* m = new M_RfMeasureTextInfo();
+    fromC(value, *m);
+    holder.keep(m, [](void* p) { delete static_cast<M_RfMeasureTextInfo*>(p); });
     return context->SetArgAddress(arg, m);
 }
 
@@ -12310,6 +12381,11 @@ const DocEntry kDocs[] = {
     {"MathEditState::rows", "In a matrix (the nearest one around the caret): its rows. Else 0."},
     {"MathEditState::structure", "The part the caret is in."},
     {"MathStructure", "The part of a formula the caret is in (the nearest one)."},
+    {"MeasureTextInfo", "What rfMeasureText measures."},
+    {"MeasureTextInfo::maxWidth", "Wrap the lines at this width. 0: one line per line break in the text."},
+    {"MeasureTextInfo::pStyle", "A CSS font shorthand ('bold 16px Inter, sans-serif') or CSS declarations ('font-size: 20px; letter-spacing: 1px; text-transform: uppercase'). NULL or empty: the style the text inherits. var() is not read here."},
+    {"MeasureTextInfo::pText", "The text (UTF-8), as it is: spaces are not collapsed."},
+    {"MeasureTextInfo::parent", "The node the text inherits its font, size and line height from. 0: the root."},
     {"MediaQueryList", "A media query that follows the viewport and the settings, like the web's MediaQueryList: `MediaQueryList phone(ui, \"(width < 600px)\"); if (phone.matches()) ...`. It is a media signal (rfSetMediaSignal): a watch on path() is told once per change. A query that does not parse is a script exception."},
     {"MediaQueryList::matches", "Does the query hold now (for the viewport of the last update)?"},
     {"MediaQueryList::media", "The query as it was given."},
@@ -13161,6 +13237,11 @@ const DocEntry kDocs[] = {
     {"RF_WATCH_KIND_EXPRESSION", "The value of an expression: 'cart.total > 100'. It is told when the value is another one."},
     {"RF_WATCH_KIND_PATH", "One signal: 'cart.count'."},
     {"RF_WATCH_KIND_PREFIX", "Every signal below a path: 'form' hears 'form.name' and 'form.agree'."},
+    {"RF_WHITE_SPACE_BREAK_SPACES", "Like NORMAL, and spaces at the end of a line take room."},
+    {"RF_WHITE_SPACE_INHERIT", "What the style says, else what the text inherits (normal)."},
+    {"RF_WHITE_SPACE_NORMAL", "Lines wrap at the width."},
+    {"RF_WHITE_SPACE_NOWRAP", "One line, whatever the width."},
+    {"RF_WHITE_SPACE_PRE", "Lines break only at line breaks in the text."},
     {"RF_WIDGET_EVENT_ACCESS_ACTION", "accessId, text + textLength (the action name): an accessibility action on a part of the widget"},
     {"RF_WIDGET_EVENT_COMMAND", "command: an edit command (copy, cut, paste, select all, undo, redo). The engine maps the edit keys of the platform for every widget (Ctrl+C, Cmd+C, Ctrl+Insert ...), and the edit menu and screen readers send the same event: do not map these keys yourself. Copy and cut give the content with rfWidgetSetClipboard, paste asks with rfWidgetRequestPaste. Return true when the command was used; else a key comes as RF_WIDGET_EVENT_KEY_DOWN after it, and for copy the engine asks the copy callback of RfNativeWidgetSelectInfo."},
     {"RF_WIDGET_EVENT_DROP", "x, y, text + textLength (the MIME type), pData + dataLength: the data was dropped here. The app gets the on-drop action as for any node."},
@@ -13431,6 +13512,7 @@ const DocEntry kDocs[] = {
     {"TextLine::start", "Byte offset of the first character."},
     {"TextLine::width", "Without trailing spaces."},
     {"TextMetrics", "The size of a text layout."},
+    {"TextMetrics::baseline", "The baseline of the first line, from the top of the text."},
     {"TextMetrics::height", "Sum of the line heights."},
     {"TextMetrics::textLength", "Byte length of the text."},
     {"TextMetrics::width", "Width of the widest line."},
@@ -13590,6 +13672,7 @@ const DocEntry kDocs[] = {
     {"UiStorage::setItem", "Store a value (the file is written at once). RF_ERROR_IO when it cannot be written or the store would hold more than 5 MiB."},
     {"UiStyles", "Stylesheets, skins, the color scheme, media queries and the look of text (like `document.styleSheets` and `matchMedia`)."},
     {"UiStyles::matchMedia", "Test a media query now, like window.matchMedia(query).matches on the web. The query is what follows @media: '(width < 600px) and (pointer: coarse)', with the features of @media. It is tested against the viewport of the last rfUpdate and the settings of now (the color scheme, the contrast, the pointer, the scale). To follow changes, use rfSetMediaSignal. RF_ERROR_PARSE for a query that does not parse; rfGetLastError says where and names the features there are."},
+    {"UiStyles::measureText", "Measure a text without a layout pass, like measureText of a canvas or a hidden span on the web (fitted titles, labels drawn on a canvas). The numbers are the size a span with pInfo->pStyle gets alone in a box below pInfo->parent: the same fonts, fallbacks, family lists, letter-spacing, wrapping and rounding as layout (widths in 1/64 px; heights in 1/64 px on a page of the HTML preset, else whole pixels). The same style and text again cost a lookup. The same as Ui::measure_text in Rust. Before the first rfUpdate the text inherits the defaults. RF_ERROR_UNKNOWN_PROPERTY for an unknown property and RF_ERROR_TYPE_MISMATCH for a value that cannot be read (rfGetLastError says which), RF_ERROR_INVALID_HANDLE for a parent that is not a node."},
     {"UiStyles::set", "Add or replace a named stylesheet (replacing keeps its cascade position: themes)."},
     {"UiStyles::setCssEnv", "Set what CSS env() reads: the safe area insets and the title bar area. Only the nodes whose styles use env() are styled again. The window layer of the host calls it when the platform reports a change; it is all 0 on a desktop window."},
     {"UiStyles::setFile", "Like rfSetStylesheet, from an asset file (with its @import files). RF_ERROR_IO when the file is missing; CSS errors become warnings."},
@@ -13657,6 +13740,7 @@ const DocEntry kDocs[] = {
     {"WatchInfo", "What rfCreateWatch watches."},
     {"WatchInfo::text", "The path, the prefix or the expression."},
     {"WatchKind", "What a watch looks at."},
+    {"WhiteSpace", "The white-space of a text that rfMeasureText measures."},
     {"Widget", "A native widget's view of its node during one callback. Valid only until the callback returns. [own: callback]"},
     {"Widget::emit", "Send an action to the app: rfNextAction returns it with RF_ACTION_EMIT, this name and payload."},
     {"Widget::fail", "Inside a native widget callback: the widget failed (a script threw). It gets an error diagnostic with this message, and its node gets no more callbacks but destroy (it draws nothing) until the type is registered again. The host never crashes because of it."},

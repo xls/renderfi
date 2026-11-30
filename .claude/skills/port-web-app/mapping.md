@@ -89,6 +89,7 @@ The parity matrix [docs/parity.md](../../../docs/parity.md) has the full lists w
 | `ResizeObserver`, `IntersectionObserver` (root, rootMargin, threshold) | `ui.create_observer(&ObserverInfo { kind, .. })`, `ui.observe`, `ui.take_observer_entries()`; in C `rfCreateObserver`, `rfNextObserverEntry` | [observers.md](../../../docs/guide/observers.md#in-code) |
 | `<img loading="lazy">` | `<image loading="lazy">` (`<img>` with the HTML preset) | [observers.md](../../../docs/guide/observers.md#lazy-content-build-a-row-when-it-comes-near) |
 | `getBoundingClientRect` | `ui.layout(node)` | [scrolling.md](../../../docs/guide/scrolling.md#scrolling-from-code) |
+| `ctx.measureText(text)`, a hidden span measured for a fitted title or a canvas label | `ui.measure_text(&MeasureTextInfo { text, style: "600 32px sans-serif", .. })`: width, height, lines, baseline, the same numbers as a span with that style, no layout pass (C: `rfMeasureText`, bindings: `ui.styles.measureText`) | [css.md](../../../docs/guide/css.md#measuring-text-in-code) |
 | `scrollIntoView`, `scrollTo` | `ui.scroll_into_view`, `ui.scroll_to` | [scrolling.md](../../../docs/guide/scrolling.md#scrolling-from-code) |
 | `matchMedia("(prefers-color-scheme: dark)")` | `@media` in CSS; `ui.set_preferred_color_scheme` to choose | [css.md](../../../docs/guide/css.md#media) |
 | `useMediaQuery("(max-width: 600px)")`, `window.matchMedia(q).matches` with a `change` listener, a `useIsMobile` hook | a media signal: `ui.set_media_signal("phone", "(width < 600px)")` once at the start, then `<show when={media.phone}>` or `class={media.phone ? "compact" : ""}` in the markup: no state and no listener in code. Code reads `ui.data("media.phone")`; a watch on `media.phone` is the `change` event. Layout that only changes styles stays `@media` in CSS. In the QuickJS host `window.matchMedia` works as it is | [css.md](../../../docs/guide/css.md#in-code-matchmedia-and-media-signals) |
@@ -109,7 +110,7 @@ A port in C++, Python, Swift or AngelScript finds the API in objects like the br
 | `document.querySelector`, `getElementById`, `createElement` | `ui.querySelector(sel)`, `ui.getNodeById(id)`, `ui.createNode(info)` |
 | an `Element`: `setAttribute`, `style`, `getBoundingClientRect`, `appendChild`, `textContent`, `focus` | a `Node`: `node.set(name, value)`, `node.setStyle(css)`, `node.layout()`, `node.appendChild(child)`, `node.textContent()`, `node.focus()` |
 | `element.scrollTo`, `scrollIntoView` | `node.scroll.to(...)`, `node.scroll.intoView(...)` |
-| `document.styleSheets`, `matchMedia` | `ui.styles` (`ui.styles.matchMedia(q)`, `ui.styles.setMediaSignal({name, query})`) |
+| `document.styleSheets`, `matchMedia`, `measureText` | `ui.styles` (`ui.styles.matchMedia(q)`, `ui.styles.setMediaSignal({name, query})`, `ui.styles.measureText({text, style})`) |
 | `fetch`, `WebSocket`, `AbortController` | `ui.net` |
 | `localStorage` | `ui.storage` |
 | `location`, `history` | `ui.router` |
