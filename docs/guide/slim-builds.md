@@ -132,6 +132,11 @@ inline `<svg>` from CSS. They are standard CSS, so they stay in the core;
 the limits went up with them (hello 5,500,000, slim 5,930,000, the game
 HUD 5,535,000 bytes).
 
+About 20 KB more (hello 5,517,408 bytes, slim 5,949,104, the game HUD
+5,550,256) on 2026-12-01: the COLR colour glyphs (layers, gradients,
+blend modes) are drawn in Rust without the CPU renderer, so emoji of a
+COLR font (Segoe UI Emoji on Windows) show in every native GPU build.
+
 The headless platform has no GPU, so the builds without the CPU renderer
 draw no pixels there: their resident memory is without a frame buffer.
 
