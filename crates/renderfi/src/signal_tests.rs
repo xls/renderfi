@@ -937,3 +937,31 @@ fn a_bound_style_replaces_the_one_before() {
     assert_eq!(l(&ui, "a").style.layout.display, rf_layout::Display::None);
     assert_eq!((l(&ui, "b").style.layout.display, ui.css_var(ui.find("b").unwrap(), "--w")), (rf_layout::Display::None, Some("5px")));
 }
+
+/// A list in a row (React: `projects.map(p => p.tasks.map(...))`): the
+/// inner `<repeat each={item.tasks}>` shows the list signal of that row,
+/// `projects.<key>.tasks`, and follows its writes.
+#[test]
+fn a_repeat_in_a_row_shows_the_list_of_that_row() {
+    let mut ui = Ui::new();
+    ui.set_list("projects", vec![Row::new("a").with("name", "Alpha"), Row::new("b").with("name", "Beta")]);
+    ui.set_list("projects.a.tasks", vec![Row::new("t1").with("title", "Plan"), Row::new("t2").with("title", "Build")]);
+    ui.set_list("projects.b.tasks", vec![Row::new("t3").with("title", "Ship")]);
+    load(
+        &mut ui,
+        r#"<box style="flex-direction: column">
+             <repeat each={projects} style="flex-direction: column">
+               <box class="project" style="flex-direction: column">
+                 <text>{item.name}</text>
+                 <repeat each={item.tasks} style="flex-direction: column"><text class="task">{item.title}</text></repeat>
+               </box>
+             </repeat>
+           </box>"#,
+    );
+    ui.update(400.0, 300.0);
+    let tasks = |ui: &Ui| ui.select(".task").unwrap().iter().map(|&n| ui.get(n, "text").unwrap().as_str().unwrap().to_string()).collect::<Vec<_>>();
+    assert_eq!(tasks(&ui), ["Plan", "Build", "Ship"]);
+    ui.splice_list("projects.b.tasks", 1, 0, vec![Row::new("t4").with("title", "Tell")]);
+    ui.update(400.0, 300.0);
+    assert_eq!(tasks(&ui), ["Plan", "Build", "Ship", "Tell"]);
+}

@@ -4669,7 +4669,7 @@ public:
     std::optional<RfRouteInfo> getRoute() const { RfRouteInfo pInfo{}; pInfo.sType = RF_STRUCTURE_TYPE_ROUTE_INFO; if (check(ctx_, rfGetRoute(ctx_, &pInfo), "rfGetRoute") == RF_EMPTY) return std::nullopt; return pInfo; }
 };
 
-/// Resize, intersection and mutation observers.
+/// Resize and intersection observers.
 /// A view of the context (`ui.observers`): it holds only the context handle.
 class UiObservers {
 public:
@@ -5050,7 +5050,7 @@ public:
     UiEditing editing;
     /// Motion values, transitions and view transitions (like the Web Animations API).
     UiMotion motion;
-    /// Resize, intersection and mutation observers.
+    /// Resize and intersection observers.
     UiObservers observers;
     /// The router: the URL and the route of the app (like `location` and `history`).
     UiRouter router;

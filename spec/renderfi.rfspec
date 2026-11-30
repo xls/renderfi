@@ -106,7 +106,7 @@ group ui.targets words=Target "Render targets: images the app or a 3D scene draw
 group ui.locale words=Locale "Languages, the locale and formatting of numbers and times (like `Intl`)."
 group ui.editing words=Text "Editable content: commands, the selection and beforeinput (like `execCommand` and `Selection`)."
 group ui.motion words=Motion "Motion values, transitions and view transitions (like the Web Animations API)."
-group ui.observers words=Observer "Resize, intersection and mutation observers."
+group ui.observers words=Observer "Resize and intersection observers."
 group ui.router "The router: the URL and the route of the app (like `location` and `history`)."
 group ui.net "Requests, sockets and cancel groups (like `fetch`, `WebSocket` and `AbortController`)."
 group ui.storage words=Storage "The key/value store of the app (like `localStorage`)."

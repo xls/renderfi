@@ -5548,7 +5548,7 @@ class UiMotion:
         return pValue.value
 
 class UiObservers:
-    """Resize, intersection and mutation observers. (`ui.observers`)"""
+    """Resize and intersection observers. (`ui.observers`)"""
     __slots__ = ("_ui",)
 
     def __init__(self, ui):

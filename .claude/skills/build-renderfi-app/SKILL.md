@@ -5,7 +5,7 @@ description: Start and build an app with renderfi, in Rust or through a binding 
 
 # Build a renderfi app
 
-renderfi shows a tree of nodes that you write as markup (RFML) and CSS. The UI has no scripts. Input goes in, named actions come out, and your code decides what to do. Read [the guide's first page](../../../docs/guide/README.md) before you start: it has the model in six lines.
+renderfi shows a tree of nodes that you write as markup (RFML) and CSS. The UI has no scripts. Input goes in, named actions come out, and your code decides what to do. Read [the guide's first page](../../../docs/guide/README.md) before you start: it has the model in six lines. Then [start here](../../../docs/guide/start-here.md): one table from each part of your app (state, lists, observers, timers, network, storage, dates, routes, forms, animation, gestures, drag and drop, the tools, tests) to the crate and function that does it.
 
 ## Steps
 

@@ -2077,7 +2077,7 @@ declare namespace rf {
         readonly editing: UiEditing;
         /** Motion values, transitions and view transitions (like the Web Animations API). */
         readonly motion: UiMotion;
-        /** Resize, intersection and mutation observers. */
+        /** Resize and intersection observers. */
         readonly observers: UiObservers;
         /** The router: the URL and the route of the app (like `location` and `history`). */
         readonly router: UiRouter;
@@ -2313,7 +2313,7 @@ declare namespace rf {
         getValue(node: Node, channel: MotionChannel): { value: number; moving: boolean };
     }
 
-    /** Resize, intersection and mutation observers. */
+    /** Resize and intersection observers. */
     interface UiObservers {
         /** Make an observer (new ResizeObserver, new IntersectionObserver). Then give it nodes with rfObserve. RF_ERROR_INVALID_ARGUMENT for a rootMargin that does not parse, a threshold outside 0 to 1, or a root or owner that does not exist. */
         create(info: Init<ObserverInfo>): number;

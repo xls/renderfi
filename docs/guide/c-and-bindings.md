@@ -96,7 +96,7 @@ The mark `group=<path>` in the spec gives the object of each function. rf-gen ch
 | `ui.locale` | `ui.locale` | languages, the locale, formatting (like `Intl`) | `setLanguageText`, `useLanguage`, `set`, `format` |
 | `ui.editing` | `ui.editing` | editable content (like `execCommand` and `Selection`) | `edit`, `getFormat`, `getSelection`, `setSelection` |
 | `ui.motion` | `ui.motion` | motion values, transitions, view transitions (like the Web Animations API) | `set`, `getValue`, `finishTransitions`, `startViewTransition` |
-| `ui.observers` | `ui.observers` | resize, intersection and mutation observers | `create`, `observe`, `unobserve`, `disconnect`, `nextEntry` |
+| `ui.observers` | `ui.observers` | resize and intersection observers | `create`, `observe`, `unobserve`, `disconnect`, `nextEntry` |
 | `ui.router` | `ui.router` | the URL and the route (like `location` and `history`) | `navigate`, `getRoute` |
 | `ui.net` | `ui.net` | requests, sockets, cancel groups (like `fetch`, `WebSocket`, `AbortController`) | `fetch`, `fetchGetBody`, `socketOpen`, `socketSend`, `createCancelGroup`, `cancel` |
 | `ui.storage` | `ui.storage` | the key/value store of the app (like `localStorage`) | `open`, `getItem`, `setItem`, `removeItem`, `clear` |

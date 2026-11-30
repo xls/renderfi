@@ -209,6 +209,7 @@ Short pages for one task each, step by step, with one tested example. Each has "
 
 | page | read it when you need |
 |---|---|
+| [start-here.md](start-here.md) | start here: your app has state, lists, observers, timers, network, storage, dates, routes, forms, animation, gestures, drag and drop, tests; one table says which crate, function or markup does each, and which page says more |
 | [markup.md](markup.md) | every node type and attribute, data binding, `repeat`, events and the actions model, gestures, touch and pens |
 | [showcase.md](showcase.md) | the showcase app: every CSS animation, transition and effect, live, with its CSS to edit; how to add a demo |
 | [css.md](css.md) | every selector, property and value form, `calc`, `var`, `@media` and `matchMedia`, Grid and subgrid, anchor positioning, writing modes, transitions, keyframes, scroll-driven animations, and what is not supported |

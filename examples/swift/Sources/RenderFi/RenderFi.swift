@@ -3232,7 +3232,7 @@ public final class Context {
     /// Motion values, transitions and view transitions (like the Web Animations API).
     public var motion: UiMotion { UiMotion(ui: self) }
 
-    /// Resize, intersection and mutation observers.
+    /// Resize and intersection observers.
     public var observers: UiObservers { UiObservers(ui: self) }
 
     /// The router: the URL and the route of the app (like `location` and `history`).
@@ -3835,7 +3835,7 @@ public struct UiMotion {
     // rfGetMotionValue: not wrapped by the rules, call the C function.
 }
 
-/// Resize, intersection and mutation observers. (`ui.observers`)
+/// Resize and intersection observers. (`ui.observers`)
 public struct UiObservers {
     let ui: Context
 

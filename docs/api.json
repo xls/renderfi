@@ -11,7 +11,7 @@
     {"kind": "group", "path": "ui.locale", "handle": null, "doc": "Languages, the locale and formatting of numbers and times (like `Intl`)."},
     {"kind": "group", "path": "ui.editing", "handle": null, "doc": "Editable content: commands, the selection and beforeinput (like `execCommand` and `Selection`)."},
     {"kind": "group", "path": "ui.motion", "handle": null, "doc": "Motion values, transitions and view transitions (like the Web Animations API)."},
-    {"kind": "group", "path": "ui.observers", "handle": null, "doc": "Resize, intersection and mutation observers."},
+    {"kind": "group", "path": "ui.observers", "handle": null, "doc": "Resize and intersection observers."},
     {"kind": "group", "path": "ui.router", "handle": null, "doc": "The router: the URL and the route of the app (like `location` and `history`)."},
     {"kind": "group", "path": "ui.net", "handle": null, "doc": "Requests, sockets and cancel groups (like `fetch`, `WebSocket` and `AbortController`)."},
     {"kind": "group", "path": "ui.storage", "handle": null, "doc": "The key/value store of the app (like `localStorage`)."},

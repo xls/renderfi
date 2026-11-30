@@ -1204,7 +1204,7 @@ class Context {
     UiEditing@ get_editing() property;
     // Motion values, transitions and view transitions (like the Web Animations API).
     UiMotion@ get_motion() property;
-    // Resize, intersection and mutation observers.
+    // Resize and intersection observers.
     UiObservers@ get_observers() property;
     // The router: the URL and the route of the app (like `location` and `history`).
     UiRouter@ get_router() property;
@@ -1659,7 +1659,7 @@ class UiMotion {
     void getValue(Node node, MotionChannel channel, float &out value, bool &out moving);
 }
 
-// Resize, intersection and mutation observers.
+// Resize and intersection observers.
 class UiObservers {
     // Make an observer (new ResizeObserver, new IntersectionObserver). Then give it nodes with rfObserve. RF_ERROR_INVALID_ARGUMENT for a rootMargin that does not parse, a threshold outside 0 to 1, or a root or owner that does not exist.
     Observer create(const ObserverInfo &in info);
