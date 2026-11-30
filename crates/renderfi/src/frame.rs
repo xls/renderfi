@@ -6809,7 +6809,23 @@ impl FrameState {
             env.rlh = self.root_lh;
         }
         env.css_env = self.css_env;
+        env.scale = self.line_scale();
         env
+    }
+
+    /// Device pixels per px for the widths of lines (1 before the target
+    /// said).
+    fn line_scale(&self) -> f32 {
+        if self.pixel_scale > 0.0 { self.pixel_scale } else { 1.0 }
+    }
+
+    /// A new pixel scale: when a style has a border, an outline or a
+    /// column rule, its width in device pixels may change, and every node
+    /// is styled again (rare: a window moved to another screen).
+    pub(crate) fn scale_changed(&mut self) {
+        if self.units_used & rf_core::LenEnv::LINES != 0 {
+            self.restyle = true;
+        }
     }
 
     pub(crate) fn css_env(&self) -> rf_core::CssEnv {
@@ -7217,6 +7233,11 @@ impl FrameState {
                     self.kept.touch(id);
                 }
             }
+        }
+        // (a width that moves in an animation or a transition is whole
+        // device pixels too)
+        if pass.running.last() == Some(&id) && Arc::make_mut(&mut cs).snap_line_widths(self.line_scale()) {
+            self.units_used |= rf_core::LenEnv::LINES;
         }
         // CSS blockification: the anonymous text the HTML preset makes for
         // loose text and inline elements has no box in a flex or grid

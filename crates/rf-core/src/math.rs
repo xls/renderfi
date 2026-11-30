@@ -104,6 +104,9 @@ pub struct LenEnv {
     /// The sizes of `ch`, `ex`, `cap` and `ic` in the node's font
     /// ([`FontUnits::GUESS`] until the caller measured the font).
     pub font: FontUnits,
+    /// Device pixels per px (2.0 on a HiDPI screen). The widths of
+    /// borders, outlines and column rules are whole device pixels.
+    pub scale: f32,
 }
 
 impl LenEnv {
@@ -114,6 +117,9 @@ impl LenEnv {
     /// A unit of the font was used (`ch`, `ex`, `cap`, `ic`): the caller
     /// measures the node's font and computes the style again with it.
     pub const FONT: u8 = 0x10;
+    /// A border, an outline or a column rule has a width: it was snapped
+    /// to device pixels, so a new [`LenEnv::scale`] changes it.
+    pub const LINES: u8 = 0x20;
     /// `env()` was used.
     pub const ENV: u8 = 0x40;
     /// `rlh` was used.
@@ -124,7 +130,7 @@ impl LenEnv {
     const LINE: f32 = 1.25;
 
     pub fn new(em: f32, rem: f32, viewport: (f32, f32)) -> LenEnv {
-        LenEnv { em, rem, viewport, container: viewport, used: Cell::new(0), dark: false, lh: em * Self::LINE, rlh: rem * Self::LINE, css_env: CssEnv::default(), font: FontUnits::GUESS }
+        LenEnv { em, rem, viewport, container: viewport, used: Cell::new(0), dark: false, lh: em * Self::LINE, rlh: rem * Self::LINE, css_env: CssEnv::default(), font: FontUnits::GUESS, scale: 1.0 }
     }
 
     fn note(&self, bit: u8) {

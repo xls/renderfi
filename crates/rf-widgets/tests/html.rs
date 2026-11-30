@@ -212,7 +212,8 @@ fn a_flex_button_does_not_center_its_content() {
         }
         t.update();
         let x = |t: &Test, outer: &str, inner: &str| t.rect_of(t.by_id(inner)).x - t.rect_of(t.by_id(outer)).x;
-        assert_eq!(x(&t, "switch", "knob"), 3.5, "{s:?}");
+        // (the border of 1.5px is 1px at a pixel scale of 1, as in Chromium)
+        assert_eq!(x(&t, "switch", "knob"), 3.0, "{s:?}");
         assert_eq!(x(&t, "plain", "dot"), 12.5, "{s:?}");
     }
 }
@@ -283,8 +284,9 @@ fn a_select_is_as_wide_as_its_widest_option() {
     // the chosen option does not change the width
     assert_eq!(w("short"), w("long"));
     // the month: "September" with the select's padding (12 + 32) and the
-    // field's border (2 x 1.5), wider than its share of 1.5fr
-    let month = w("sept") + 44.0 + 3.0;
+    // field's border (2 x 1: 1.5px is 1px at a pixel scale of 1, as in
+    // Chromium), wider than its share of 1.5fr
+    let month = w("sept") + 44.0 + 2.0;
     let share = (320.0 - 12.0) / 3.7 * 1.5;
     assert!(month > share, "{month} {share}");
     assert!((w("fm") - month).abs() < 0.02, "{} {month}", w("fm"));

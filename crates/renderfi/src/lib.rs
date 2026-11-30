@@ -1952,6 +1952,8 @@ impl Ui {
         if scale > 0.0 && scale != self.frame.pixel_scale {
             self.frame.pixel_scale = scale;
             self.frame.invalidate_paint();
+            // (the widths of borders are whole device pixels)
+            self.frame.scale_changed();
             // `@media (min-resolution: 2dppx)`: decided when the index is
             // made, so a new index (only when a sheet asks)
             if self.sheets.iter().any(|(_, s)| s.rules.iter().any(|r| r.media.as_ref().is_some_and(rf_markup::Media::reads_resolution))) {
@@ -2167,6 +2169,8 @@ mod html_tests;
 mod blockify_tests;
 #[cfg(test)]
 mod atomic_inline_tests;
+#[cfg(test)]
+mod line_width_tests;
 #[cfg(test)]
 mod season_tests;
 #[cfg(test)]

@@ -877,3 +877,19 @@ fn math_functions_work_where_numbers_and_angles_go() {
     let parent = style::TextStyle::ROOT.font_size * style::TextStyle::ROOT.line_height;
     assert!(close(cs.text.line_height * cs.text.font_size, 2.0 * parent));
 }
+
+/// Line widths are whole device pixels, at least one (Chromium's numbers).
+#[test]
+fn line_widths_snap_to_device_pixels() {
+    use style::snap_line_width as snap;
+    let cases = [(0.5, 1.0, 1.0), (1.5, 1.0, 1.0), (2.99, 1.0, 2.0), (0.0, 1.0, 0.0), (0.5, 2.0, 0.5), (1.5, 2.0, 1.5), (0.2, 2.0, 0.5), (1.3, 2.0, 1.0), (3.0, 1.0, 3.0)];
+    for (width, scale, want) in cases {
+        assert_eq!(snap(width, scale), want, "{width} at {scale}");
+    }
+    // at 1.5, 1px is one device pixel; a snapped width stays what it is
+    let w = snap(1.0, 1.5);
+    assert!((w - 1.0 / 1.5).abs() < 1e-6);
+    assert_eq!(snap(w, 1.5), w);
+    assert_eq!(snap(snap(2.0, 1.25), 1.25), snap(2.0, 1.25));
+    assert_eq!(snap(-1.0, 1.0), 0.0);
+}
