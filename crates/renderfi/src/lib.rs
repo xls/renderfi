@@ -85,6 +85,7 @@ pub mod locale;
 mod locales;
 pub use locales::{LocaleChoice, LocaleInfo, negotiate_language, plural_form};
 mod markup;
+mod measure;
 mod media;
 mod material;
 pub mod links;
@@ -117,6 +118,7 @@ pub use script::{
 pub use script_build::{SCRIPT_CACHE_FOLDER, ScriptCacheStats};
 pub use data::Row;
 pub use page::PageState;
+pub use measure::{MeasureTextInfo, TextMeasure, WhiteSpace};
 pub use media::MediaQueryList;
 pub use virtual_list::{ScrollToIndex, VirtualRange, Virtualizer};
 pub use signals::{BindingInfo, BindingKind, ENV_SIGNALS, Signal, SignalChange, SignalInfo, SignalKind, SignalLogState, SignalOp, SignalReader, SignalSender, SignalStats, SignalValue, SignalWrite, Watch, WatchId, WriteSource};

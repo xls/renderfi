@@ -441,11 +441,21 @@ impl Context {
         }
     }
 
-    /// Set a free attribute: the value as text.
+    /// Set a free attribute: the value as text. A boolean is what the web
+    /// makes of it (React's `aria-selected={true}`): on `aria-*` and
+    /// `data-*` the text "true" or "false", so `[aria-selected="true"]`
+    /// matches; on the others (`hidden`, `open`, ...) a boolean attribute,
+    /// there ("") when true and gone when false, so `[hidden]` matches
+    /// only when true.
     fn set_free(&mut self, node: NodeId, prop: Atom, value: Value) -> Result<(), Error> {
+        let text_bool = || {
+            let it = self.shared.interner.read().unwrap();
+            it.name(prop).is_some_and(|n| n.starts_with("aria-") || n.starts_with("data-"))
+        };
         let v = match value {
             Value::Null => Value::Null,
             Value::String(s) => Value::String(s),
+            Value::Bool(b) if text_bool() => Value::from(if b { "true" } else { "false" }),
             Value::Bool(true) => Value::from(""),
             Value::Bool(false) => Value::Null,
             Value::Int(i) => Value::from(i.to_string()),

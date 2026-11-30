@@ -134,6 +134,7 @@ enum RfStructureType
   RF_STRUCTURE_TYPE_MEDIA_SIGNAL_INFO 96
   RF_STRUCTURE_TYPE_TERMINAL_INFO 97
   RF_STRUCTURE_TYPE_TERMINAL_FIND_INFO 98
+  RF_STRUCTURE_TYPE_MEASURE_TEXT_INFO 99
 enum RfInputType
   RF_INPUT_POINTER_MOVE 0
   RF_INPUT_POINTER_DOWN 1
@@ -562,13 +563,14 @@ struct RfTextStyle size=32 align=8
   fontSize offset=20 size=4
   bold offset=24 size=4
   monospace offset=28 size=4
-struct RfTextMetrics size=40 align=8
+struct RfTextMetrics size=48 align=8
   sType offset=0 size=4
   pNext offset=8 size=8
   width offset=16 size=4
   height offset=20 size=4
   lineCount offset=24 size=4
   textLength offset=32 size=8
+  baseline offset=40 size=4
 struct RfTextLine size=48 align=8
   sType offset=0 size=4
   pNext offset=8 size=8
@@ -990,6 +992,25 @@ fn rfSetDebugOverlay(RfContext, RfBool32) -> RfResult
 fn rfGetMode(RfContext, RfMode*) -> RfResult
 fn rfSetMode(RfContext, RfMode) -> RfResult
 fn rfSetPreferredColorScheme(RfContext, RfPreferredColorScheme) -> RfResult
+enum RfWhiteSpace
+  RF_WHITE_SPACE_INHERIT 0
+  RF_WHITE_SPACE_NORMAL 1
+  RF_WHITE_SPACE_NOWRAP 2
+  RF_WHITE_SPACE_PRE 3
+  RF_WHITE_SPACE_PRE_WRAP 4
+  RF_WHITE_SPACE_PRE_LINE 5
+  RF_WHITE_SPACE_BREAK_SPACES 6
+struct RfMeasureTextInfo size=64 align=8
+  sType offset=0 size=4
+  pNext offset=8 size=8
+  pText offset=16 size=8
+  pTextLength offset=24 size=8
+  pStyle offset=32 size=8
+  pStyleLength offset=40 size=8
+  maxWidth offset=48 size=4
+  whiteSpace offset=52 size=4
+  parent offset=56 size=8
+fn rfMeasureText(RfContext, const RfMeasureTextInfo*, RfTextMetrics*) -> RfResult
 fn rfMatchMedia(RfContext, const char*, size_t, RfBool32*) -> RfResult
 struct RfMediaSignalInfo size=48 align=8
   sType offset=0 size=4

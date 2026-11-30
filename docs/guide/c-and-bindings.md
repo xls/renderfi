@@ -90,13 +90,13 @@ The mark `group=<path>` in the spec gives the object of each function. rf-gen ch
 | `ui` | `Context` (C++, Swift, Python), `Context@` (AngelScript) | the document (like `document`): load markup, the root, make and find nodes, frames, input, actions, timers, transactions, pictures | `loadMarkup`, `setRoot`, `createNode`, `getNodeById`, `querySelector`, `querySelectorAll`, `hitTest`, `update`, `input`, `nextAction`, `setTimer`, `renderToImage`, `enableWidgets` |
 | `ui.data` | `ui.data` | signals (the data the markup shows), watches, live store queries | `write`, `get`, `createWatch`, `nextChange`, `dump`, `bindStoreQuery` |
 | `ui.undo` | `ui.undo` | the undo stack | `push`, `undo`, `redo`, `beginGroup`, `endGroup`, `getState` |
-| `ui.styles` | `ui.styles` | stylesheets, skins, the color scheme, media queries, the look of text (like `document.styleSheets` and `matchMedia`) | `set`, `setFile`, `setSkin`, `setSkinCss`, `setSkinScheme`, `setPreferredColorScheme`, `matchMedia`, `setMediaSignal` |
+| `ui.styles` | `ui.styles` | stylesheets, skins, the color scheme, media queries, the look of text (like `document.styleSheets` and `matchMedia`) | `set`, `setFile`, `setSkin`, `setSkinCss`, `setSkinScheme`, `setPreferredColorScheme`, `matchMedia`, `setMediaSignal`, `measureText` |
 | `ui.assets` | `ui.assets` | files, images, SVGs, drawings, markup components, the image cache | `setBundle`, `setDirectory`, `pending`, `setImage`, `loadImage`, `addSvg`, `setDrawing`, `loadComponents` |
 | `ui.targets` | `ui.targets` | render targets: images the app or a 3D scene draws into (like a canvas) | `create`, `resize`, `renderNode`, `createMesh`, `setScene`, `markDirty` |
 | `ui.locale` | `ui.locale` | languages, the locale, formatting (like `Intl`) | `setLanguageText`, `useLanguage`, `set`, `format` |
 | `ui.editing` | `ui.editing` | editable content (like `execCommand` and `Selection`) | `edit`, `getFormat`, `getSelection`, `setSelection` |
 | `ui.motion` | `ui.motion` | motion values, transitions, view transitions (like the Web Animations API) | `set`, `getValue`, `finishTransitions`, `startViewTransition` |
-| `ui.observers` | `ui.observers` | resize, intersection and mutation observers | `create`, `observe`, `unobserve`, `disconnect`, `nextEntry` |
+| `ui.observers` | `ui.observers` | resize and intersection observers | `create`, `observe`, `unobserve`, `disconnect`, `nextEntry` |
 | `ui.router` | `ui.router` | the URL and the route (like `location` and `history`) | `navigate`, `getRoute` |
 | `ui.net` | `ui.net` | requests, sockets, cancel groups (like `fetch`, `WebSocket`, `AbortController`) | `fetch`, `fetchGetBody`, `socketOpen`, `socketSend`, `createCancelGroup`, `cancel` |
 | `ui.storage` | `ui.storage` | the key/value store of the app (like `localStorage`) | `open`, `getItem`, `setItem`, `removeItem`, `clear` |

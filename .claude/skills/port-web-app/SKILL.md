@@ -7,7 +7,7 @@ description: The procedure to port an HTML/CSS or React web app to a native rend
 
 renderfi follows modern HTML and CSS. A port keeps the markup structure and most of the CSS. The state moves into signals that the markup reads and writes, and what is left of the JavaScript becomes actions and code in Rust (or C, C++, Python, Swift), or stays TypeScript in the QuickJS host (see "Keep the logic in TypeScript, or port it to Rust"). Legacy web features (tables layout, floats, quirks) are not there on purpose.
 
-Read first: [porting-from-the-web.md](../../../docs/guide/porting-from-the-web.md), [state.md](../../../docs/guide/state.md) and the parity matrix [docs/parity.md](../../../docs/parity.md). The matrix is checked by a test, so its statuses are true for the code you have.
+Read first: [start-here.md](../../../docs/guide/start-here.md) (each part of a web app and the crate or function that does it in renderfi), [porting-from-the-web.md](../../../docs/guide/porting-from-the-web.md), [state.md](../../../docs/guide/state.md) and the parity matrix [docs/parity.md](../../../docs/parity.md). The matrix is checked by a test, so its statuses are true for the code you have.
 
 ## The procedure
 

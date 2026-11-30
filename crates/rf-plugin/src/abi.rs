@@ -222,6 +222,7 @@ pub const RF_STRUCTURE_TYPE_MATH_EDIT_STATE: RfStructureType = 95;
 pub const RF_STRUCTURE_TYPE_MEDIA_SIGNAL_INFO: RfStructureType = 96;
 pub const RF_STRUCTURE_TYPE_TERMINAL_INFO: RfStructureType = 97;
 pub const RF_STRUCTURE_TYPE_TERMINAL_FIND_INFO: RfStructureType = 98;
+pub const RF_STRUCTURE_TYPE_MEASURE_TEXT_INFO: RfStructureType = 99;
 
 /// Kind of an RfInputEvent.
 pub type RfInputType = i32;
@@ -1069,6 +1070,8 @@ pub struct RfTextMetrics {
     pub lineCount: u32,
     /// Byte length of the text.
     pub textLength: usize,
+    /// The baseline of the first line, from the top of the text.
+    pub baseline: f32,
 }
 
 /// One line of a text layout. Positions are relative to the top left of the text.
@@ -1631,6 +1634,40 @@ pub struct RfSignalChange {
 
 /// A signal that a watch looks at changed. Called inside rfUpdate, once per frame at most for one signal, after the UI has followed the change. Owner functions work during the call, but not rfUpdate (RF_ERROR_BUSY). A write of a signal in the call shows in the same frame. Use a watch for work outside the UI; state that follows from other state is a computed signal, not a watch that copies values. [thread: owner, reenter: limited]
 pub type RfWatchFn = Option<unsafe extern "C" fn(*mut c_void, *const RfSignalChange)>;
+
+/// The white-space of a text that rfMeasureText measures.
+pub type RfWhiteSpace = i32;
+/// What the style says, else what the text inherits (normal).
+pub const RF_WHITE_SPACE_INHERIT: RfWhiteSpace = 0;
+/// Lines wrap at the width.
+pub const RF_WHITE_SPACE_NORMAL: RfWhiteSpace = 1;
+/// One line, whatever the width.
+pub const RF_WHITE_SPACE_NOWRAP: RfWhiteSpace = 2;
+/// Lines break only at line breaks in the text.
+pub const RF_WHITE_SPACE_PRE: RfWhiteSpace = 3;
+pub const RF_WHITE_SPACE_PRE_WRAP: RfWhiteSpace = 4;
+pub const RF_WHITE_SPACE_PRE_LINE: RfWhiteSpace = 5;
+/// Like NORMAL, and spaces at the end of a line take room.
+pub const RF_WHITE_SPACE_BREAK_SPACES: RfWhiteSpace = 6;
+
+/// What rfMeasureText measures.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct RfMeasureTextInfo {
+    pub sType: RfStructureType,
+    pub pNext: *const c_void,
+    /// The text (UTF-8), as it is: spaces are not collapsed.
+    pub pText: *const c_char,
+    pub pTextLength: usize,
+    /// A CSS font shorthand ('bold 16px Inter, sans-serif') or CSS declarations ('font-size: 20px; letter-spacing: 1px; text-transform: uppercase'). NULL or empty: the style the text inherits. var() is not read here.
+    pub pStyle: *const c_char,
+    pub pStyleLength: usize,
+    /// Wrap the lines at this width. 0: one line per line break in the text.
+    pub maxWidth: f32,
+    pub whiteSpace: RfWhiteSpace,
+    /// The node the text inherits its font, size and line height from. 0: the root.
+    pub parent: RfNode,
+}
 
 /// What rfSetMediaSignal keeps: a signal media.<name> that is true while a media query holds.
 #[repr(C)]
@@ -4604,6 +4641,7 @@ pub type PFN_rfSetDebugOverlay = unsafe extern "C" fn(RfContext, RfBool32) -> Rf
 pub type PFN_rfGetMode = unsafe extern "C" fn(RfContext, *mut RfMode) -> RfResult;
 pub type PFN_rfSetMode = unsafe extern "C" fn(RfContext, RfMode) -> RfResult;
 pub type PFN_rfSetPreferredColorScheme = unsafe extern "C" fn(RfContext, RfPreferredColorScheme) -> RfResult;
+pub type PFN_rfMeasureText = unsafe extern "C" fn(RfContext, *const RfMeasureTextInfo, *mut RfTextMetrics) -> RfResult;
 pub type PFN_rfMatchMedia = unsafe extern "C" fn(RfContext, *const c_char, usize, *mut RfBool32) -> RfResult;
 pub type PFN_rfSetMediaSignal = unsafe extern "C" fn(RfContext, *const RfMediaSignalInfo) -> RfResult;
 pub type PFN_rfSetCssEnv = unsafe extern "C" fn(RfContext, *const RfCssEnvInfo) -> RfResult;
@@ -4984,6 +5022,7 @@ pub struct Api {
     pub rfGetMode: PFN_rfGetMode,
     pub rfSetMode: PFN_rfSetMode,
     pub rfSetPreferredColorScheme: PFN_rfSetPreferredColorScheme,
+    pub rfMeasureText: PFN_rfMeasureText,
     pub rfMatchMedia: PFN_rfMatchMedia,
     pub rfSetMediaSignal: PFN_rfSetMediaSignal,
     pub rfSetCssEnv: PFN_rfSetCssEnv,
@@ -5374,6 +5413,7 @@ impl Api {
             rfGetMode: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfGetMode>(f("rfGetMode")?) },
             rfSetMode: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfSetMode>(f("rfSetMode")?) },
             rfSetPreferredColorScheme: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfSetPreferredColorScheme>(f("rfSetPreferredColorScheme")?) },
+            rfMeasureText: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfMeasureText>(f("rfMeasureText")?) },
             rfMatchMedia: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfMatchMedia>(f("rfMatchMedia")?) },
             rfSetMediaSignal: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfSetMediaSignal>(f("rfSetMediaSignal")?) },
             rfSetCssEnv: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfSetCssEnv>(f("rfSetCssEnv")?) },
