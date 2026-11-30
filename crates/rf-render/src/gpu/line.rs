@@ -31,7 +31,7 @@
 //! path transform that keeps angles (turns, moves, scales the same both
 //! ways), without dashes, with at most
 //! [`MAX_PIECES`](crate::lines::MAX_PIECES) pieces, and with an opaque
-//! color or a line that cannot cross itself (see `lines.rs`). Everything
+//! color or lines that cannot cross (see `lines.rs`). Everything
 //! else is drawn as before.
 
 use super::{Batch, Builder, Effect, Instance};
@@ -61,13 +61,15 @@ impl Builder {
         if sx.is_nan() || sx <= 0.0 || (sx - sy).abs() > sx * 1e-4 || (a * c + b * d).abs() > sx * sy * 1e-4 {
             return false;
         }
+        let line = LineStyle::new(style.width * sx, style.join, style.cap, style.miter_limit);
         let mut poly = std::mem::take(&mut self.polylines);
+        let reach = if style.join == crate::LineJoin::Miter { line.half_width * line.miter_limit } else { line.half_width } + 1.0;
         let ok = poly.from_path(&path.verbs, device)
             && poly.pieces() <= lines::MAX_PIECES
-            // a translucent line that may cross itself would be darker there
-            && (color >> 24 == 255 || poly.monotone());
+            // a translucent line that may cross itself (or another line of
+            // the path) would be darker there
+            && (color >> 24 == 255 || poly.cannot_overlap(reach));
         if ok {
-            let line = LineStyle::new(style.width * sx, style.join, style.cap, style.miter_limit);
             let color = crate::with_opacity(color, line.alpha);
             self.open_lines();
             let clip = self.top().0 as u32;
