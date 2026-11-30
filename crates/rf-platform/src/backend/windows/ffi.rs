@@ -354,6 +354,13 @@ pub const SM_CXSCREEN: i32 = 0;
 pub const SM_CYSCREEN: i32 = 1;
 pub const SM_CXVIRTUALSCREEN: i32 = 78;
 pub const SM_CYVIRTUALSCREEN: i32 = 79;
+/// Non-zero when a mouse is there.
+pub const SM_MOUSEPRESENT: i32 = 19;
+/// The touch and pen digitizers: `NID_*` bits.
+pub const SM_DIGITIZER: i32 = 94;
+pub const NID_INTEGRATED_TOUCH: i32 = 0x01;
+pub const NID_EXTERNAL_TOUCH: i32 = 0x02;
+pub const NID_READY: i32 = 0x80;
 
 // ---- the message loop ----
 pub const PM_NOREMOVE: u32 = 0;
@@ -651,6 +658,9 @@ unsafe extern "system" {
     pub fn SetCapture(hwnd: HWND) -> HWND;
     pub fn ReleaseCapture() -> BOOL;
     pub fn GetCapture() -> HWND;
+    /// The extra word of the last message: tells mouse messages that
+    /// Windows made from a touch or a pen (`MI_WP_SIGNATURE`).
+    pub fn GetMessageExtraInfo() -> LPARAM;
     pub fn TrackMouseEvent(event: *mut TRACKMOUSEEVENT) -> BOOL;
     pub fn GetKeyState(vk: i32) -> i16;
     pub fn GetFocus() -> HWND;

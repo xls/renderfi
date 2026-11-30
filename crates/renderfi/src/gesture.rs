@@ -225,10 +225,15 @@ pub(crate) struct Arena {
     tap: Option<(NodeId, Arc<str>)>,
     double: Option<(NodeId, Arc<str>)>,
     long: Option<(NodeId, Arc<str>)>,
+    /// A press of a finger or a pen with no `on-long-press`: held still,
+    /// it is a right click on this node (the context menu).
+    context: Option<NodeId>,
     /// When the press went down.
     start: f64,
     /// No move past the slop yet: tap and long press are possible.
     still: bool,
+    /// How far the press may move and still be a tap (`Ui::drag_slop`).
+    slop: f32,
     /// The long press fired: it won.
     long_fired: bool,
     /// The member that won.
@@ -337,7 +342,8 @@ impl Ui {
             Ok(Value::Atom(a)) if a == atoms::Y => Axis::Y,
             _ => Axis::Both,
         };
-        let threshold = self.ctx.get(node, atoms::GESTURE_THRESHOLD).ok().and_then(|v| v.as_f32()).filter(|t| t.is_finite()).unwrap_or(DRAG_THRESHOLD);
+        // (not set: 4 px for the mouse, more for a finger or a pen)
+        let threshold = self.ctx.get_set(node, atoms::GESTURE_THRESHOLD).and_then(|v| v.as_f32()).filter(|t| t.is_finite()).unwrap_or(self.drag_slop());
         (axis, threshold.max(0.0))
     }
 
@@ -364,9 +370,10 @@ impl Ui {
     }
 
     /// `node` takes every drag itself: a text field, a splitter, an
-    /// `on-drag` handler or a `draggable` node with `drag-data`.
+    /// `on-drag` handler or a `draggable` node with `drag-data`. (A text
+    /// field does not select with a finger or a pen: their drags scroll.)
     pub(crate) fn takes_every_drag(&self, node: NodeId) -> bool {
-        self.is_input(node) || self.is_splitter(node) || self.handler_of(node, atoms::ON_DRAG).is_some() || self.drag_source_of(node)
+        (self.is_input(node) && self.input.press_kind == crate::PointerKind::Mouse) || self.is_splitter(node) || self.handler_of(node, atoms::ON_DRAG).is_some() || self.drag_source_of(node)
     }
 
     /// The node is `draggable` and has `drag-data`.
@@ -429,12 +436,15 @@ impl Ui {
             claimed = claimed.or(self.drag_claim(n));
             cur = self.handler_parent(n);
         }
-        if members.is_empty() && tap.is_none() && double.is_none() && long.is_none() {
+        // a finger or a pen held still opens the context menu, as in browsers
+        let context = (self.input.press_kind != crate::PointerKind::Mouse && long.is_none()).then_some(hit);
+        if members.is_empty() && tap.is_none() && double.is_none() && long.is_none() && context.is_none() {
             return;
         }
         let mut pan = Pan::new(Axis::Both, 0.0);
         pan.press(x, y);
-        self.input.gesture = Some(Box::new(Arena { members, tap, double, long, start: self.now(), still: true, long_fired: false, won: None, lost: false, pan, dragging: None }));
+        let slop = self.drag_slop();
+        self.input.gesture = Some(Box::new(Arena { members, tap, double, long, context, start: self.now(), still: true, slop, long_fired: false, won: None, lost: false, pan, dragging: None }));
     }
 
     /// True while a recognizer of the arena has the pointer (a pan runs, or
@@ -450,7 +460,7 @@ impl Ui {
         let Some(arena) = self.input.gesture.as_mut() else { return false };
         arena.pan.moved(x, y, now);
         let (dx, dy) = arena.pan.offset();
-        if dx.hypot(dy) >= DRAG_THRESHOLD {
+        if dx.hypot(dy) >= arena.slop {
             arena.still = false;
         }
         if arena.long_fired {
@@ -541,7 +551,7 @@ impl Ui {
                 out.push(self.gesture_action(name, "tap", n, (x, y), (0.0, 0.0), (0.0, 0.0)));
             }
             if let Some((n, name)) = arena.double.clone().filter(|(n, _)| over(self, *n)) {
-                let double = self.input.last_tap.is_some_and(|(t, at, (lx, ly))| t == n && now - at <= DOUBLE_CLICK_TIME && (x - lx).hypot(y - ly) <= DRAG_THRESHOLD * 2.0);
+                let double = self.input.last_tap.is_some_and(|(t, at, (lx, ly))| t == n && now - at <= DOUBLE_CLICK_TIME && (x - lx).hypot(y - ly) <= arena.slop * 2.0);
                 if double {
                     out.push(self.gesture_action(name, "double-tap", n, (x, y), (0.0, 0.0), (0.0, 0.0)));
                     self.input.last_tap = None;
@@ -579,21 +589,39 @@ impl Ui {
         if !arena.still || arena.long_fired || arena.won.is_some() || now - arena.start < LONG_PRESS_TIME {
             return;
         }
-        let Some((n, name)) = arena.long.clone() else { return };
-        arena.long_fired = true;
+        let (long, context) = (arena.long.clone(), arena.context);
+        if long.is_none() && context.is_none() || self.drag_scrolling() {
+            return;
+        }
+        if let Some(a) = self.input.gesture.as_mut() {
+            a.long_fired = true;
+        }
         let (x, y) = self.input.pointer.unwrap_or((0.0, 0.0));
-        let a = self.gesture_action(name, "long-press", n, (x, y), (0.0, 0.0), (0.0, 0.0));
+        let mut out = Vec::new();
+        if let Some((n, name)) = long {
+            out.push(self.gesture_action(name, "long-press", n, (x, y), (0.0, 0.0), (0.0, 0.0)));
+        } else if let Some(n) = context.filter(|&n| self.ctx.node(n).is_some()) {
+            // a finger held still is a right click: "press" and "release"
+            // with the secondary button, which open context menus
+            self.bubble(n, atoms::ON_PRESS, "press", (x, y), &mut out);
+            self.bubble(n, atoms::ON_RELEASE, "release", (x, y), &mut out);
+            for a in &mut out {
+                a.button = crate::PointerButton::Secondary;
+            }
+        }
         // the long press has the pointer: no drag scroll, no click
         self.drag_scroll_release(false);
         self.set_state_chain(None, state::ACTIVE);
-        let doc = self.document_for(n);
-        self.queue_action_of(doc, a);
+        for a in out {
+            let doc = self.document_for(a.node);
+            self.queue_action_of(doc, a);
+        }
     }
 
     /// Seconds until a long press fires, while one waits.
     pub(crate) fn gesture_wait(&self) -> Option<f64> {
         let a = self.input.gesture.as_ref()?;
-        (a.still && !a.long_fired && a.won.is_none() && a.long.is_some()).then(|| (a.start + LONG_PRESS_TIME - self.now()).max(0.0))
+        (a.still && !a.long_fired && a.won.is_none() && (a.long.is_some() || a.context.is_some())).then(|| (a.start + LONG_PRESS_TIME - self.now()).max(0.0))
     }
 
     fn gesture_action(&self, name: Arc<str>, event: &'static str, node: NodeId, (x, y): (f32, f32), (dx, dy): (f32, f32), (vx, vy): (f32, f32)) -> Action {

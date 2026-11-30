@@ -93,7 +93,7 @@ A native widget that scrolls on its own (the data grid, the code editor) uses th
 | `scroll-padding` | the container | edges (top right bottom left): space at the edges of the view that snapping and `scroll_into_view` leave free, such as under a header. One side: `scroll-padding-top` (`-right`, `-bottom`, `-left`); by the text direction: `scroll-padding-inline`, `scroll-padding-block` and their `-start` and `-end` forms | `0` |
 | `scroll-margin` | an item | edges: room around the item that `scroll_into_view` keeps in view, and by which its snap area grows. The same longhands as `scroll-padding` | `0` |
 | `scroll-snap-stop` | an item | `normal`, `always`: a fling or a key does not pass this item, it stops on it | `normal` |
-| `scroll-drag` | the container | `none` (the wheel, touchpads and touch screens scroll it), `mouse` (a mouse drag scrolls it too) | `none` |
+| `scroll-drag` | the container | `none` (the wheel, touchpads, fingers and pens scroll it), `mouse` (a mouse drag scrolls it too) | `none` |
 
 With `mandatory` the view always comes to rest on a snap position. With `proximity` it snaps only when one is near (within 30% of the view). It snaps after a fling, after a burst of wheel notches (150 ms after the last one), and keys go to the next snap position.
 
@@ -171,7 +171,7 @@ On the desktop a mouse does not scroll by dragging: a drag selects text. A carou
 - **Reduced motion.** Nothing flings: the view stays where you let go, or jumps to the snap position.
 - **Nested containers.** When containers inside each other both have `scroll-drag: mouse`, the drag takes the innermost one that can scroll in the direction of the first move. A carousel (`x`) in a page (`y`) moves sideways, and the page moves up and down.
 
-Touchpads and touch screens scroll every container, with or without `scroll-drag`.
+Touchpads, fingers and pens scroll every container, with or without `scroll-drag`. A finger or a pen (`Input::Pointer` with `PointerKind::Touch` or `Pen`) drags a container the way a mouse drags a `scroll-drag: mouse` one, after 10 px instead of 4: see [Touch and pens](markup.md#touch-and-pens).
 
 ## Input from the platform
 
@@ -197,7 +197,7 @@ What each platform tells:
 
 Without phases there is no fling and no rubber band, and a snapping container snaps 150 ms after the last scroll. Native widgets get each scroll as it comes, as `Event::Wheel`.
 
-A finger scroll (`ScrollSource::Touch`) moves only along the axes that the CSS `touch-action` of the nodes under the finger allows (`pan-x`, `pan-y`, `none`). The same rule limits the mouse drags of `scroll-drag: mouse` containers, together with the gesture recognizers inside them: see [Gestures](markup.md#gestures). A pinch of a touchpad (`Event::Pinch`, macOS) becomes `Input::Pinch` for `on-pinch`.
+A finger scroll (`ScrollSource::Touch`, or a finger's `Input::Pointer` drag) moves only along the axes that the CSS `touch-action` of the nodes under the finger allows (`pan-x`, `pan-y`, `none`). The same rule limits the mouse drags of `scroll-drag: mouse` containers, together with the gesture recognizers inside them: see [Gestures](markup.md#gestures). A pinch of a touchpad (`Event::Pinch`, macOS) becomes `Input::Pinch` for `on-pinch`.
 
 Tests send the same events with a set clock, so they never sleep:
 
