@@ -82,6 +82,24 @@ fn linear_and_radial_gradients_fill_the_box() {
     no_warnings(&mut ui);
 }
 
+/// The size of a radial gradient sets its radii: a length, two lengths
+/// or percentages, and the side and corner keywords (the box is 200 x 100).
+#[test]
+fn a_radial_gradient_takes_its_size() {
+    let radii = |image: &str| {
+        let mut ui = boxed(&format!("background-image: {image}"));
+        no_warnings(&mut ui);
+        let list = ui.display_list().clone();
+        let BoxFill::Radial { center, radii, .. } = &styled(&list)[0].fill else { panic!("{image}") };
+        (*center, *radii)
+    };
+    assert_eq!(radii("radial-gradient(40px circle at 50% 0%, #ffffff, #00000000)"), ((100.0, 0.0), (40.0, 40.0)));
+    assert_eq!(radii("radial-gradient(ellipse 30% 10% at 25% 50%, #ffffff, #00000000)"), ((50.0, 50.0), (60.0, 10.0)));
+    assert_eq!(radii("radial-gradient(closest-side at 50px 30px, #ffffff, #00000000)").1, (50.0, 30.0));
+    assert_eq!(radii("radial-gradient(circle farthest-side at 50px 30px, #ffffff, #00000000)").1, (150.0, 150.0));
+    assert_eq!(radii("radial-gradient(ellipse at top, #ffffff, #00000000)").0, (100.0, 0.0));
+}
+
 #[test]
 fn layers_are_drawn_from_the_last_to_the_first_over_the_color() {
     let mut ui = boxed("background-color: #101010; background-image: linear-gradient(#ff000080, #ff000000), radial-gradient(#00ff00, #0000ff)");

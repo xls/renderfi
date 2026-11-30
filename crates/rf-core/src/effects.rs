@@ -301,9 +301,10 @@ pub enum MaskImage {
     /// `repeating`: `repeating-linear-gradient`, the stops start again
     /// after the last one.
     Linear { angle: f32, stops: Vec<Stop>, repeating: bool },
-    /// `radial-gradient([circle|ellipse] [at x y], stops)`: from the centre
-    /// to the farthest corner. `repeating`: `repeating-radial-gradient`.
-    Radial { circle: bool, x: Len, y: Len, stops: Vec<Stop>, repeating: bool },
+    /// `radial-gradient([circle|ellipse] [size] [at x y], stops)`: from the
+    /// centre to the edge that `size` names (default: the farthest corner).
+    /// `repeating`: `repeating-radial-gradient`.
+    Radial { circle: bool, size: RadialSize, x: Len, y: Len, stops: Vec<Stop>, repeating: bool },
     /// `conic-gradient([from angle] [at x y], stops)`: round the centre,
     /// clockwise from `from` degrees (0: up). Stop places are a percentage
     /// of the turn (`90deg` is `25%`). `repeating`:
@@ -385,24 +386,40 @@ impl MaskImage {
                 MaskImage::Linear { angle: angle.unwrap_or(180.0), stops: parse_stops(&args).ok_or_else(wrong)?, repeating }
             }
             "radial-gradient" => {
-                let (mut circle, mut x, mut y) = (false, Len::HALF, Len::HALF);
+                let (mut circle, mut size, mut x, mut y) = (false, RadialSize::FarthestCorner, Len::HALF, Len::HALF);
                 let first = args.first().copied().unwrap_or("");
                 let words: Vec<&str> = first.split_whitespace().collect();
-                if words.first().is_some_and(|w| matches!(*w, "circle" | "ellipse" | "at")) {
-                    let mut rest = &words[..];
-                    if rest[0] != "at" {
-                        circle = rest[0] == "circle";
-                        rest = &rest[1..];
+                // the shape and the size come before `at`, in any order
+                let shape_end = words.iter().position(|w| *w == "at").unwrap_or(words.len());
+                let shape = &words[..shape_end];
+                let is_shape_word = |w: &str| matches!(w, "circle" | "ellipse" | "closest-side" | "farthest-side" | "closest-corner" | "farthest-corner") || Len::parse(w).is_some();
+                if shape_end < words.len() || (!shape.is_empty() && shape.iter().all(|w| is_shape_word(w))) {
+                    let mut lengths = Vec::new();
+                    let mut ellipse = false;
+                    for w in shape {
+                        match *w {
+                            "circle" => circle = true,
+                            "ellipse" => ellipse = true,
+                            "closest-side" => size = RadialSize::ClosestSide,
+                            "farthest-side" => size = RadialSize::FarthestSide,
+                            "closest-corner" => size = RadialSize::ClosestCorner,
+                            "farthest-corner" => size = RadialSize::FarthestCorner,
+                            w => lengths.push(Len::parse(w).ok_or_else(wrong)?),
+                        }
                     }
-                    match rest {
+                    match lengths[..] {
                         [] => {}
-                        ["at", px, py] => (x, y) = (position(px).ok_or_else(wrong)?, position(py).ok_or_else(wrong)?),
-                        ["at", "center"] => {}
+                        // one length is a circle, two are an ellipse (CSS: a circle takes no percentage)
+                        [r] if !ellipse && r.percent == 0.0 => (circle, size) = (true, RadialSize::Length(r, r)),
+                        [rx, ry] if !circle => size = RadialSize::Length(rx, ry),
                         _ => return Err(wrong()),
+                    }
+                    if shape_end < words.len() {
+                        (x, y) = place(&words[shape_end + 1..]).ok_or_else(wrong)?;
                     }
                     args.remove(0);
                 }
-                MaskImage::Radial { circle, x, y, stops: parse_stops(&args).ok_or_else(wrong)?, repeating }
+                MaskImage::Radial { circle, size, x, y, stops: parse_stops(&args).ok_or_else(wrong)?, repeating }
             }
             "conic-gradient" => {
                 let (mut from, mut x, mut y) = (0.0, Len::HALF, Len::HALF);
@@ -415,8 +432,8 @@ impl MaskImage {
                         rest = &rest[2..];
                     }
                     match rest {
-                        [] | ["at", "center"] => {}
-                        ["at", px, py] => (x, y) = (position(px).ok_or_else(wrong)?, position(py).ok_or_else(wrong)?),
+                        [] => {}
+                        ["at", place_words @ ..] => (x, y) = place(place_words).ok_or_else(wrong)?,
                         _ => return Err(wrong()),
                     }
                     args.remove(0);
@@ -482,6 +499,58 @@ fn angle_stop(stop: &str) -> String {
 }
 
 /// A place on one axis: `left`, `top`, `center`, `right`, `bottom` or a length.
+/// The size of a radial gradient: where its last stop is.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum RadialSize {
+    ClosestSide,
+    FarthestSide,
+    ClosestCorner,
+    FarthestCorner,
+    /// The radii across and down (a circle has both the same). A percentage
+    /// is of the box's width for the first and of its height for the second.
+    Length(Len, Len),
+}
+
+impl RadialSize {
+    /// The radii of the gradient's ending shape, for a centre at `(cx, cy)`
+    /// in a box of `w x h`.
+    pub fn radii(self, circle: bool, cx: f32, cy: f32, w: f32, h: f32) -> (f32, f32) {
+        let (near_x, near_y) = (cx.abs().min((w - cx).abs()), cy.abs().min((h - cy).abs()));
+        let (far_x, far_y) = (cx.abs().max((w - cx).abs()), cy.abs().max((h - cy).abs()));
+        let corner = |sx: f32, sy: f32| {
+            if circle {
+                (sx.hypot(sy), sx.hypot(sy))
+            } else {
+                // the ellipse of the side's proportions that goes through the corner
+                (sx * std::f32::consts::SQRT_2, sy * std::f32::consts::SQRT_2)
+            }
+        };
+        match self {
+            RadialSize::ClosestSide if circle => (near_x.min(near_y), near_x.min(near_y)),
+            RadialSize::ClosestSide => (near_x, near_y),
+            RadialSize::FarthestSide if circle => (far_x.max(far_y), far_x.max(far_y)),
+            RadialSize::FarthestSide => (far_x, far_y),
+            RadialSize::ClosestCorner => corner(near_x, near_y),
+            RadialSize::FarthestCorner => corner(far_x, far_y),
+            RadialSize::Length(rx, ry) => (rx.resolve(w), ry.resolve(h)),
+        }
+    }
+}
+
+/// `at` of a gradient: one or two words (`top`, `30% 20%`, `right bottom`),
+/// as `background-position` reads them. `None` for anything else.
+fn place(words: &[&str]) -> Option<(Len, Len)> {
+    let vertical = |w: &str| matches!(w, "top" | "bottom");
+    let horizontal = |w: &str| matches!(w, "left" | "right");
+    match *words {
+        [w] if vertical(w) => Some((Len::HALF, position(w)?)),
+        [w] => Some((position(w)?, Len::HALF)),
+        [a, b] if vertical(a) || horizontal(b) => Some((position(b)?, position(a)?)),
+        [a, b] => Some((position(a)?, position(b)?)),
+        _ => None,
+    }
+}
+
 fn position(s: &str) -> Option<Len> {
     match s {
         "left" | "top" => Some(Len::ZERO),

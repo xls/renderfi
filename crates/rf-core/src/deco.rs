@@ -8,7 +8,7 @@
 //! (`PaintStyle::deco`) that is `None` otherwise, so a plain node pays
 //! nothing.
 
-use crate::effects::{Len, MaskImage, Stop, lerp, mix_color, split_top};
+use crate::effects::{Len, MaskImage, RadialSize, Stop, lerp, mix_color, split_top};
 use crate::style::split_spaces;
 use crate::value::parse_color;
 
@@ -560,8 +560,13 @@ fn mix_stops(from: &[Stop], to: &[Stop], t: f32) -> Option<Vec<Stop>> {
 pub fn mix_image(from: &Image, to: &Image, t: f32) -> Option<Image> {
     match (from, to) {
         (Image::Linear { angle: a, stops: s, repeating: r }, Image::Linear { angle: b, stops: s2, repeating: r2 }) if r == r2 => Some(Image::Linear { angle: lerp(*a, *b, t), stops: mix_stops(s, s2, t)?, repeating: *r }),
-        (Image::Radial { circle: c, x, y, stops: s, repeating: r }, Image::Radial { circle: c2, x: x2, y: y2, stops: s2, repeating: r2 }) if r == r2 && c == c2 => {
-            Some(Image::Radial { circle: *c, x: x.mix(*x2, t), y: y.mix(*y2, t), stops: mix_stops(s, s2, t)?, repeating: *r })
+        (Image::Radial { circle: c, size, x, y, stops: s, repeating: r }, Image::Radial { circle: c2, size: size2, x: x2, y: y2, stops: s2, repeating: r2 }) if r == r2 && c == c2 => {
+            let size = match (size, size2) {
+                (RadialSize::Length(a, b), RadialSize::Length(a2, b2)) => RadialSize::Length(a.mix(*a2, t), b.mix(*b2, t)),
+                (a, b) if a == b => *a,
+                _ => return None,
+            };
+            Some(Image::Radial { circle: *c, size, x: x.mix(*x2, t), y: y.mix(*y2, t), stops: mix_stops(s, s2, t)?, repeating: *r })
         }
         (Image::Conic { from: f, x, y, stops: s, repeating: r }, Image::Conic { from: f2, x: x2, y: y2, stops: s2, repeating: r2 }) if r == r2 => {
             Some(Image::Conic { from: lerp(*f, *f2, t), x: x.mix(*x2, t), y: y.mix(*y2, t), stops: mix_stops(s, s2, t)?, repeating: *r })

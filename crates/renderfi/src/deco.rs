@@ -101,11 +101,9 @@ pub(crate) fn gradient_fill(image: &CssImage, rect: &Rect, opacity: f32) -> Opti
             let length = (w * sin).abs() + (h * cos).abs();
             Some(BoxFill::linear_css(rect, *angle, faded(MaskImage::resolved_stops(stops, length)), *repeating))
         }
-        CssImage::Radial { circle, x, y, stops, repeating } => {
-            // to the farthest corner
+        CssImage::Radial { circle, size, x, y, stops, repeating } => {
             let (cx, cy) = (x.resolve(w), y.resolve(h));
-            let (fx, fy) = (cx.max(w - cx), cy.max(h - cy));
-            let (rx, ry) = if *circle { (fx.hypot(fy), fx.hypot(fy)) } else { (fx * std::f32::consts::SQRT_2, fy * std::f32::consts::SQRT_2) };
+            let (rx, ry) = size.radii(*circle, cx, cy, w, h);
             Some(BoxFill::Radial { center: (rect.x + cx, rect.y + cy), radii: (rx.max(1e-3), ry.max(1e-3)), stops: faded(MaskImage::resolved_stops(stops, rx)), repeating: *repeating })
         }
         CssImage::Url(_) | CssImage::Conic { .. } => None,
