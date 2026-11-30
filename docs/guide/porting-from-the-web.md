@@ -196,6 +196,8 @@ It is the lowest sheet, so a rule of yours changes it. For the app's own theme (
 
 The background of `:root` (or of `body`, when the root has none) fills the whole window, as in a browser. The page is white when neither has a color.
 
+A page that is taller than the window scrolls, as in a browser: the root is the viewport, `position: sticky` and `fixed` hold against the window, and `overflow` on `html` or `body` is the viewport's (`body { overflow: hidden }` stops the page). See [The page scrolls](scrolling.md#the-page-scrolls).
+
 A page of the preset is light. Its root gets the class `light`, so the form controls of rf-widgets (checkbox, radio, select, buttons) have their light colors. For a dark page, put the class `dark` on the root, or call `skin::set_scheme(&mut ui, Scheme::Dark)`. The CSS property `color-scheme` is not supported yet.
 
 The font is the app's `sans`, not a serif font as in most browsers: set `font-family` for another one.

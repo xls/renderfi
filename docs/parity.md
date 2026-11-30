@@ -33,7 +33,7 @@ The check proves that the engine takes a feature. It does not prove that every c
 
 | part | done | partial | missing | not planned: legacy |
 |---|---|---|---|---|
-| 1. CSS | 121 | 20 | 16 | 3 |
+| 1. CSS | 122 | 20 | 16 | 3 |
 | 2. DOM and platform APIs | 36 | 21 | 4 | 1 |
 | 3. Library patterns | 25 | 7 | 1 | 0 |
 | 4. Renderfi-only features | 15 | 0 | 0 | 0 |
@@ -78,6 +78,7 @@ The largest missing parts for a port of a React app:
 | `break-before: column`, `break-after: column`, `break-before: avoid`, `break-after: avoid` | the same in a box with columns (`page` and the other page values do nothing): [Columns](guide/css.md#columns) | done | `crates/rf-layout/src/tests/multicol.rs`, `crates/renderfi/src/web_tests.rs` (`column_breaks_and_rule_styles`) | `layout/masonry` |
 | `container-type: inline-size`, `container-name` | container queries: [@container](guide/css.md#container) | done | `crates/renderfi/tests/css_parity.rs`, `crates/renderfi/src/web_tests.rs` | `modern/container` |
 | `overflow`, `overflow-x`, `overflow-y`, `overflow-x: hidden; overflow-y: auto`, `overflow-x: clip; overflow-y: visible` | `visible`, `hidden`, `clip`, `scroll`, `auto`, each axis its own (scrolling, clipping, the gutter). For the layout the box has one mode, the stronger axis, so `clip` lays out as `hidden`: [Position and stacking](guide/css.md#position-and-stacking) | done | `crates/renderfi/src/overflow_tests.rs`, `crates/rf-layout/src/tests/overflow.rs`, `crates/renderfi/src/scroll_tests.rs` | |
+| the page scrolls (the viewport), `html { overflow: hidden }`, `body { overflow: hidden }` | the root is the viewport when it fills the window: what does not fit scrolls with the wheel, touchpads, fingers, keys and the scroll bar; `sticky` sticks to the window, `fixed` stays; a scroll container in the page chains to it at its end. The `overflow` of the root, or of `body` with the HTML preset, is the viewport's: [The page scrolls](guide/scrolling.md#the-page-scrolls) | done | `crates/renderfi/src/scroll_tests.rs` (`the_root_scrolls_like_a_page`, `the_overflow_of_html_or_body_is_the_viewports`), `crates/rf-testkit/tests/page.rs` | |
 | `scroll-behavior: smooth`, `overscroll-behavior: contain`, `scroll-snap-type: x mandatory`, `scroll-snap-align: center`, `scroll-padding: 8px` | the same: [Scrolling](guide/scrolling.md#the-css) | done | `crates/renderfi/src/scroll_tests.rs` | `scrolling/snap`, `scrolling/scroll-to`, `scrolling/overscroll` |
 | `overflow-anchor: auto`, `overflow-anchor: none` (scroll anchoring) | in virtual lists: rows above the view that change their height or come and go do not move the view, also at offset 0. Other content is not anchored: [Virtual lists](guide/virtual-lists.md#how-it-works) | partial | `crates/renderfi/tests/virtual_list.rs` (`the_view_keeps_its_row_when_rows_above_change`) | `scrolling/chat` |
 | `scrollbar-gutter: stable`, `scrollbar-gutter: stable both-edges` | the same: the container keeps room for its bar as padding, so the bar never covers content. The built-in tree-view has it: [Scroll bars](guide/scrolling.md#scroll-bars) | done | `crates/renderfi/src/scroll_tests.rs` (`a_stable_gutter_keeps_room_for_the_bar_also_when_it_is_not_shown`), `crates/rf-widgets/tests/tree_view.rs` (`toggles_are_not_under_the_scroll_bar`) | |

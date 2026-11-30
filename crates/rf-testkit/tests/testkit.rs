@@ -75,6 +75,31 @@ fn text_finds_the_written_and_the_shown_text() {
     assert_eq!(app.count(&text("sign up free")), 0);
 }
 
+/// An inline element (`b`, `span`, `a`) has the text it holds, also when
+/// its words are pieces of an anonymous text: in a button (a flex row),
+/// alone in a block, among other text, bound to data and with a
+/// `text-transform`.
+#[test]
+fn an_inline_element_has_its_own_text() {
+    let page = r#"<link rel="preset" href="html"><html><body>
+      <button on-click="pick"><b class="rank">{rank}</b> <span class="name">Ada</span></button>
+      <div class="top"><span class="title">Seasons</span></div>
+      <p>Before <a class="more" href="x">read more</a> after <em class="up" style="text-transform: uppercase">loud</em></p>
+    </body></html>"#;
+    let mut app = TestApp::markup(page, (400.0, 300.0));
+    app.ui.set_data("rank", "#41");
+    app.frame();
+    app.expect(css(".rank")).text("#41");
+    app.expect(css(".name")).text("Ada");
+    app.expect(css(".title")).text("Seasons");
+    app.expect(css(".more")).text("read more");
+    app.expect(css(".up")).text("LOUD");
+    assert_eq!(app.ui.written_text_content(app.node(&css(".up"))), "loud");
+    app.expect(css("button")).text("#41 Ada");
+    app.expect(css("p")).text("Before read more after LOUD");
+    app.expect(css("button")).accessible("button", "#41 Ada");
+}
+
 #[test]
 fn locators_find_by_css_role_text_and_id() {
     let app = app();

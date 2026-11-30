@@ -928,6 +928,7 @@ impl Ui {
             if clipped
                 && let Some(pl) = self.frame.layout(p)
                 && pl.style.paint.clip
+                && !self.frame.is_viewport(p)
             {
                 let b = pl.style.layout.border;
                 let (w, h) = ((pl.rect.width - b.left - b.right).max(0.0), (pl.rect.height - b.top - b.bottom).max(0.0));
