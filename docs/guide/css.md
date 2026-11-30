@@ -765,7 +765,7 @@ These functions read the node or its variables, so a value with one of them is w
 | `attr(name type, fallback)` | the node's attribute `name` (`data-w`, a property set on the node) with a type: a unit (`px`, `%`, `em`, `deg`, `s` ...) makes a number of that unit, `number` a number, `type(<length>)` and the other `type()` forms the text as it is (the property checks it), `raw-string` or no type a CSS string. A missing attribute, or a value that does not fit the type, gives the fallback; without one the declaration is dropped |
 | `sibling-index()` | the place of the node among its parent's children, from 1 (`::before` and `::after` do not count) |
 | `sibling-count()` | the number of children of the node's parent |
-| `if(cond: value; cond: value; else: value)` | the value of the first branch whose condition holds. A condition is `style(--name: value)` (the variable has that value), `style(--name)` (it has a value), `else`, or `not`, `and` and `or` of them. `media()` and `supports()` conditions never hold yet. When no branch holds, the declaration is dropped |
+| `if(cond: value; cond: value; else: value)` | the value of the first branch whose condition holds. A condition is `style(--name: value)` (the variable has that value), `style(--name)` (it has a value), `media(width > 600px)` (a media query, as after `@media`), `supports(display: grid)` (as in `@supports`), `else`, or `not`, `and` and `or` of them. When no branch holds, the declaration is dropped |
 | `contrast-color(color)` | white or black, the one with more contrast to the color (white when they are even) |
 
 ```css
@@ -777,7 +777,7 @@ These functions read the node or its variables, so a value with one of them is w
 .fill { --n: 4; opacity: progress(var(--n), 0, 10) }
 ```
 
-`attr()`, `sibling-index()` and `sibling-count()` work in properties that are not shorthands (`animation-delay`, not `animation`; `padding-top`, not `padding`), in sheets and in `style` attributes. A node whose values use them has a style of its own (alike nodes do not share it), and it is styled again when one of its attributes or its parent's children change. `attr()` in `content` works as before (see [::before and ::after](#before-and-after)).
+These functions work in every property, shorthands too (`border: attr(data-w px) solid red`, `margin: if(media(width < 600px): 4px; else: 12px) 0`), in sheets and in `style` attributes. A shorthand with one of them waits, as with `var()`: it is split into its longhands when the value is known. The `media()` conditions of a sheet are asked again when the window size changes, like `@media`; a `media()` that only a `style` attribute has is asked when the node is styled, and a `supports()` there does not hold. A node whose values use them has a style of its own (alike nodes do not share it), and it is styled again when one of its attributes or its parent's children change. `attr()` in `content` works as before (see [::before and ::after](#before-and-after)).
 
 ### Custom properties and var()
 

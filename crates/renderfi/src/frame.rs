@@ -5453,6 +5453,11 @@ impl FrameState {
             let generated = self.generated;
             let counted = |c: NodeId| generated == 0 || ctx.node(c).is_none_or(|n| n.ty.0.wrapping_sub(generated) >= 2);
             match crate::tree_values::substitute(ctx, node, &value, &counted) {
+                // a longhand of a shorthand that waited for them: split it now
+                Some(v) if v.starts_with('\u{1}') => match rf_markup::resolve_pending(name, &v) {
+                    Some(v) => Cow::Owned(v),
+                    None => return,
+                },
                 Some(v) => Cow::Owned(v),
                 None => return,
             }

@@ -32,7 +32,7 @@ mod media;
 mod selector;
 mod shorthand;
 
-pub use shorthand::{ANIMATION_ALL, ANIMATION_EXTRAS, ANIMATION_LONGHANDS, ANIMATION_RESET_DEFAULTS, ANIMATION_RESET_LONGHANDS, Expanded, TRANSITION_LONGHANDS, expand as expand_shorthand, family_longhands, is_range_name, join_lists};
+pub use shorthand::{ANIMATION_ALL, ANIMATION_EXTRAS, ANIMATION_LONGHANDS, ANIMATION_RESET_DEFAULTS, ANIMATION_RESET_LONGHANDS, Expanded, TRANSITION_LONGHANDS, expand as expand_shorthand, family_longhands, is_range_name, join_lists, reads_node, resolve_pending};
 pub use cascade::Won;
 pub use content::{Content, ContentEnv, ContentItem, ContentPart, CounterValues, content_text, content_text_with, content_uses_counters, content_uses_quotes, language_quotes, parse_content, parse_quotes, quote_step};
 pub use counter_style::{CounterStyle, CounterStyles, CounterSystem};

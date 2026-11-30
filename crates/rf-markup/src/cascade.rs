@@ -100,7 +100,113 @@ pub(crate) struct Index {
     /// The engine's check of their values (see `StyleIndex::check_values`).
     /// None: values are not checked.
     pub(crate) values: Option<crate::ValueCheck>,
+    /// The `media()` and `supports()` conditions of the `if()`s.
+    conds: std::sync::Arc<ValueConds>,
 }
+
+/// The `media()` and `supports()` conditions of the `if()`s in the values
+/// of the sheets (`width: if(media(width > 600px): 50%; else: 100%)`).
+/// The `supports()` ones are answered when the index is made. The
+/// `media()` ones are answered again by `media_state` for each viewport
+/// (they are part of its hash, so a new answer restyles every node).
+#[derive(Debug, Default)]
+pub(crate) struct ValueConds {
+    /// The condition as written (`supports(display: grid)`), its answer.
+    supports: FxMap<String, bool>,
+    /// The condition as written (`media(width > 600px)`), the query, its answer.
+    media: Vec<(String, crate::Media, std::sync::atomic::AtomicBool)>,
+    /// The settings that are not about the viewport.
+    env: crate::MediaEnv,
+    /// The viewport of the last `media_state` (f32 bits), for a
+    /// `media()` that no sheet has (a `style` attribute).
+    viewport: [std::sync::atomic::AtomicU32; 2],
+}
+
+/// Byte offset of the next `media(` or `supports(` at or after `from`
+/// (outside quotes, not part of a longer name), with the length of the name.
+fn find_cond(v: &str, from: usize) -> Option<(usize, usize)> {
+    let m = find_fn(v, from, b"media(").map(|i| (i, 6));
+    let s = find_fn(v, from, b"supports(").map(|i| (i, 9));
+    match (m, s) {
+        (Some(a), Some(b)) => Some(if a.0 < b.0 { a } else { b }),
+        (a, b) => a.or(b),
+    }
+}
+
+/// The query of a `media(...)` condition of an `if()` (the text inside).
+fn value_media(inner: &str) -> Option<crate::Media> {
+    let inner = inner.trim();
+    crate::media::parse_media_list(inner, crate::Pos::default()).or_else(|_| crate::media::parse_media_list(&format!("({inner})"), crate::Pos::default())).ok()
+}
+
+/// The condition of a `supports(...)` of an `if()` (the text inside).
+fn value_supports(inner: &str) -> Option<crate::Supports> {
+    let inner = inner.trim();
+    let lower = inner.to_ascii_lowercase();
+    let cond = if inner.starts_with('(') || lower.starts_with("not ") || lower.starts_with("selector(") { inner.to_string() } else { format!("({inner})") };
+    crate::atrule::parse_supports(&cond, crate::Pos::default()).ok()
+}
+
+impl ValueConds {
+    /// Note the conditions of the `if()`s of `value`.
+    fn note(&mut self, value: &str, supports: &dyn Fn(&str, &str) -> bool) {
+        if find_fn(value, 0, b"if(").is_none() {
+            return;
+        }
+        let mut i = 0;
+        while let Some((at, len)) = find_cond(value, i) {
+            let Some((close, _)) = find_close(value, at + len) else { return };
+            let text = value[at..=close].trim();
+            let inner = &value[at + len..close];
+            if len == 6 {
+                if !self.media.iter().any(|m| m.0 == text)
+                    && let Some(q) = value_media(inner)
+                {
+                    self.media.push((text.to_string(), q, Default::default()));
+                }
+            } else if !self.supports.contains_key(text) {
+                let reads_selector = |t: &str| crate::selector::parse_selector_list(t, crate::Pos::default()).is_ok();
+                let holds = value_supports(inner).is_some_and(|c| c.eval(supports, &reads_selector));
+                self.supports.insert(text.to_string(), holds);
+            }
+            i = close + 1;
+        }
+    }
+
+    /// Does the condition `text` (`media(...)` or `supports(...)`) hold?
+    fn holds(&self, text: &str) -> bool {
+        use std::sync::atomic::Ordering::Relaxed;
+        if let Some(h) = self.supports.get(text) {
+            return *h;
+        }
+        if let Some(m) = self.media.iter().find(|m| m.0 == text) {
+            return m.2.load(Relaxed);
+        }
+        // (a condition no sheet has: a `media()` is asked now, a
+        // `supports()` does not hold)
+        let lower = text.to_ascii_lowercase();
+        let Some(inner) = lower.strip_prefix("media(").and_then(|_| text.get(6..text.len() - 1)) else { return false };
+        let viewport = (f32::from_bits(self.viewport[0].load(Relaxed)), f32::from_bits(self.viewport[1].load(Relaxed)));
+        value_media(inner).is_some_and(|q| q.matches_env(&self.env, viewport))
+    }
+
+    /// Answer the `media()` conditions for `viewport`; their answers go
+    /// into the hash `h`.
+    fn update(&self, viewport: (f32, f32), h: &mut impl std::hash::Hasher) {
+        use std::sync::atomic::Ordering::Relaxed;
+        self.viewport[0].store(viewport.0.to_bits(), Relaxed);
+        self.viewport[1].store(viewport.1.to_bits(), Relaxed);
+        for (_, q, held) in &self.media {
+            let now = q.matches_env(&self.env, viewport);
+            held.store(now, Relaxed);
+            h.write_u8(now as u8);
+        }
+    }
+}
+
+/// The name a condition of an `if()` is asked under, through the lookup
+/// of the variables (it cannot be the name of a variable).
+const COND: char = '\u{2}';
 
 /// The registered custom properties whose values are checked, and the check.
 type Typed<'a> = Option<(&'a FxMap<String, crate::Syntax>, crate::ValueCheck)>;
@@ -260,7 +366,7 @@ impl Index {
         // the last normal declaration, unless an important one is there
         let content = |important: bool| matched.iter().flat_map(|&(_, r)| &self.rules[r as usize].declarations).rfind(|d| d.name == "content" && d.important == important);
         let value = &content(true).or_else(|| content(false))?.value;
-        if has_var(value) { substitute(value, &mut |n| vars.get(n).cloned(), 0) } else { Some(value.clone()) }
+        if has_var(value) { substitute(value, &mut |n| self.lookup(vars, n), 0) } else { Some(value.clone()) }
     }
 
     pub(crate) fn has_text_pseudo(&self) -> bool {
@@ -342,6 +448,7 @@ fn layer(sel: &Selector) -> u64 {
 impl Index {
     pub(crate) fn new(sheets: &[&Stylesheet], env: crate::MediaEnv, viewport: (f32, f32), supports: &dyn Fn(&str, &str) -> bool) -> Index {
         let mut ix = Index::default();
+        let mut conds = ValueConds { env, ..Default::default() };
         // (the at-rules of an `@import` whose conditions fail do not count)
         let holds = |when: Option<&std::sync::Arc<crate::Gate>>| crate::gate_holds(when, &env, viewport, supports);
         // (a later rule for the same name wins)
@@ -389,6 +496,9 @@ impl Index {
             });
             let r = ix.rules.len() as u32;
             let declarations = crate::shorthand::expand_families(&rule.declarations, split);
+            for d in &declarations {
+                conds.note(&d.value, supports);
+            }
             ix.cq_units |= declarations.iter().any(|d| has_cq_unit(&d.value));
             ix.counters |= declarations.iter().any(|d| d.name.starts_with("counter-") || (d.name == "content" && (crate::content_uses_counters(&d.value) || crate::content_uses_quotes(&d.value))));
             ix.rules.push(IndexedRule {
@@ -438,6 +548,9 @@ impl Index {
                 ix.sets.add(sel);
             }
         }
+        // (the first answers of the `media()` conditions)
+        conds.update(viewport, &mut rf_util::FastHasher::default());
+        ix.conds = std::sync::Arc::new(conds);
         ix
     }
 
@@ -482,6 +595,7 @@ impl Index {
         for m in self.rules.iter().filter_map(|r| r.media.as_ref()) {
             h.write_u8(m.matches(viewport) as u8);
         }
+        self.conds.update(viewport, &mut h);
         h.finish()
     }
 
@@ -615,7 +729,7 @@ impl Index {
         }
 
         // 3. Custom properties, then var() in everything else.
-        let own_vars = (!props.custom.is_empty()).then(|| resolve_vars(&props.custom, parent_vars, self.typed(), &self.registered));
+        let own_vars = (!props.custom.is_empty()).then(|| resolve_vars(&props.custom, parent_vars, self.typed(), &self.registered, &self.conds));
         let vars = own_vars.as_ref().unwrap_or(parent_vars);
         if let Some(all) = &props.all {
             out.push(("all", std::borrow::Cow::Borrowed(all.value), all.important));
@@ -625,9 +739,10 @@ impl Index {
                 let (name, value) = (p.name, p.value);
                 if !has_var(value) {
                     out.push((name, std::borrow::Cow::Borrowed(value), important));
-                } else if let Some(v) = substitute(value, &mut |n| vars.get(n).cloned(), 0) {
+                } else if let Some(v) = substitute(value, &mut |n| self.lookup(vars, n), 0) {
                     // a longhand of a shorthand that waited for its variables
-                    let v = if v.starts_with(crate::shorthand::PENDING) { crate::shorthand::resolve_pending(name, &v) } else { Some(v) };
+                    // (one with `attr()` waits for the engine to put that in)
+                    let v = if v.starts_with(crate::shorthand::PENDING) && !crate::shorthand::reads_node(&v) { crate::shorthand::resolve_pending(name, &v) } else { Some(v) };
                     if let Some(v) = v {
                         out.push((name, std::borrow::Cow::Owned(v), important));
                     }
@@ -636,6 +751,15 @@ impl Index {
             }
         }
         own_vars
+    }
+
+    /// A variable of `vars`, or the answer to a condition of an `if()`
+    /// (see [`COND`]): `Some` when it holds.
+    fn lookup(&self, vars: &Vars, name: &str) -> Option<String> {
+        match name.strip_prefix(COND) {
+            Some(c) => self.conds.holds(c).then(String::new),
+            None => vars.get(name).cloned(),
+        }
     }
 
     /// The typed custom properties, when their values are checked.
@@ -951,8 +1075,9 @@ fn substitute(v: &str, lookup: &mut dyn FnMut(&str) -> Option<String>, depth: u3
 /// branch whose condition holds: `if(style(--x: 1): 10px; else: 20px)`.
 /// The conditions are `style(--name: value)` (the variable has that
 /// value), `style(--name)` (it has a value), `else`, and `not`, `and`
-/// and `or` of them. `media()` and `supports()` never hold here. No
-/// branch holds: the value is not valid (`None`).
+/// and `or` of them, and `media(query)` and `supports(condition)` (asked
+/// through `lookup` under [`COND`]). No branch holds: the value is not
+/// valid (`None`).
 fn choose_ifs(v: &str, lookup: &mut dyn FnMut(&str) -> Option<String>, depth: u32) -> Option<String> {
     if depth > MAX_DEPTH {
         return None;
@@ -1009,7 +1134,7 @@ fn condition(c: &str, lookup: &mut dyn FnMut(&str) -> Option<String>) -> Option<
         });
     }
     if inner("media(").is_some() || inner("supports(").is_some() {
-        return Some(false);
+        return Some(lookup(&format!("{COND}{c}")).is_some());
     }
     // (a condition in parentheses)
     if let Some(q) = c.strip_prefix('(').and_then(|r| r.strip_suffix(')')) {
@@ -1119,12 +1244,16 @@ struct VarResolver<'a, 'b> {
     parent: &'b Vars,
     typed: Typed<'b>,
     registered: &'b FxMap<String, (bool, Option<String>)>,
+    conds: &'b ValueConds,
     state: Vec<VarState>,
     stack: Vec<usize>,
 }
 
 impl VarResolver<'_, '_> {
     fn lookup(&mut self, name: &str) -> Option<String> {
+        if let Some(c) = name.strip_prefix(COND) {
+            return self.conds.holds(c).then(String::new);
+        }
         match self.own.binary_search_by(|p| p.name.cmp(name)) {
             Ok(i) => self.resolve(i),
             Err(_) => self.parent.get(name).cloned(),
@@ -1179,12 +1308,12 @@ impl VarResolver<'_, '_> {
     }
 }
 
-fn resolve_vars(own: &[Winner], parent: &Vars, typed: Typed, registered: &FxMap<String, (bool, Option<String>)>) -> Vars {
+fn resolve_vars(own: &[Winner], parent: &Vars, typed: Typed, registered: &FxMap<String, (bool, Option<String>)>, conds: &ValueConds) -> Vars {
     let mut vars = parent.clone();
     if own.is_empty() {
         return vars;
     }
-    let mut r = VarResolver { own, parent, typed, registered, state: own.iter().map(|_| VarState::Todo).collect(), stack: Vec::new() };
+    let mut r = VarResolver { own, parent, typed, registered, conds, state: own.iter().map(|_| VarState::Todo).collect(), stack: Vec::new() };
     for (i, name) in own.iter().map(|p| p.name).enumerate() {
         match r.resolve(i) {
             Some(v) => {
