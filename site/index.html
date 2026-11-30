@@ -1,0 +1,287 @@
+<!doctype html>
+<!-- The landing page of www.renderfi.com. scripts/build_pages.sh builds it
+     with site/build.py: each "code:" comment becomes the text of that file
+     or region, and each "table:" comment becomes the first table of that
+     section of README.md, so the page shows the real code and numbers. -->
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>renderfi: write your UI in HTML and CSS, ship it native</title>
+    <meta name="description" content="renderfi is a GPU UI library in Rust. Write the UI in markup and CSS, keep the app logic in your own language, and ship a native app that starts fast and uses little memory." />
+    <meta property="og:title" content="renderfi" />
+    <meta property="og:description" content="Write your UI in HTML and CSS. Ship it as a native app that starts fast, uses little memory and draws on the GPU." />
+    <meta property="og:image" content="https://www.renderfi.com/images/showcase.webp" />
+    <link rel="canonical" href="https://www.renderfi.com/" />
+    <link rel="stylesheet" href="style.css" />
+  </head>
+  <body>
+    <a class="skip" href="#main">Skip to the content</a>
+    <header class="top">
+      <div class="wrap">
+        <a class="brand" href="./">render<span>fi</span></a>
+        <nav aria-label="Main">
+          <a class="wide" href="#why">Why</a>
+          <a class="wide" href="#features">Features</a>
+          <a class="wide" href="#performance">Performance</a>
+          <a href="demos/">Demos</a>
+          <a href="https://github.com/xls/renderfi/tree/master/docs/guide">Docs</a>
+          <a href="https://github.com/xls/renderfi">GitHub</a>
+        </nav>
+      </div>
+    </header>
+
+    <main id="main">
+      <div class="hero">
+        <div class="wrap">
+          <h1>Write your UI in HTML and CSS. Ship it as a native app.</h1>
+          <p class="lead">renderfi is a GPU UI library in Rust. The UI is markup and real CSS; the app
+            logic stays in your own language. The result starts fast, uses little memory and draws
+            on the GPU, on Linux, Windows, macOS and the web.</p>
+          <div class="buttons">
+            <a class="button primary" href="demos/">Live demos</a>
+            <a class="button" href="https://github.com/xls/renderfi">GitHub</a>
+            <a class="button" href="https://github.com/xls/renderfi/tree/master/docs/guide">Docs</a>
+          </div>
+          <a class="shot" href="demos/showcase/">
+            <img src="images/showcase.webp" width="1280" height="820"
+              alt="The showcase app: the state and signals demo, with its CSS in a live editor" />
+          </a>
+          <p class="caption">The showcase: every demo with its CSS to edit live.
+            <a href="demos/showcase/">Run it in your browser</a> (WebGPU).</p>
+        </div>
+      </div>
+
+      <section id="why">
+        <div class="wrap">
+          <h2>Why renderfi</h2>
+          <p class="intro">The web's way to build a UI, without the browser.</p>
+          <div class="grid">
+            <div class="box">
+              <span class="big">43 MB <small>vs 717 MB</small></span>
+              <h3>Native speed, small memory</h3>
+              <p>A hello window takes 43 MB of memory where Electron takes 717 MB. The app is one
+                file of 7.2 MB where Electron ships 287 MB. An idle app draws no frames.</p>
+            </div>
+            <div class="box">
+              <span class="big">0.21 ms <small>vs 99 ms</small></span>
+              <h3>Fast where apps get slow</h3>
+              <p>In a 100,000-line document a typed key costs 0.21 ms (Electron: 99 ms, egui: 41 ms).</p>
+            </div>
+            <div class="box">
+              <h3>Your web skills carry over</h3>
+              <p>Markup like HTML, real CSS (Flexbox, Grid, <code>:has()</code>,
+                <code>@container</code>, <code>@layer</code>, transitions), components with props and
+                slots, and reactive state in signals.</p>
+            </div>
+            <div class="box">
+              <h3>Made for AI agents that port web apps</h3>
+              <p>An agent takes a web or React app and makes it native. A parity matrix says what of
+                the web is there, with a test as proof. Every code example in the docs is compiled
+                and run.</p>
+            </div>
+            <div class="box">
+              <h3>One spec, every language</h3>
+              <p>The C API is generated from one spec file, and so are the bindings for C, C++,
+                Python, Swift, AngelScript and TypeScript. Input goes in, named actions come out.</p>
+            </div>
+            <div class="box">
+              <h3>The GPU everywhere</h3>
+              <p>Vulkan on Linux, Direct3D 12 on Windows, Metal on macOS, WebGPU in the browser. A
+                CPU renderer is there as a fallback. Nothing comes from crates.io.</p>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section id="features" class="alt">
+        <div class="wrap">
+          <h2>Features</h2>
+          <p class="intro">The parts of a modern web UI, written for native apps.</p>
+          <div class="grid">
+            <div class="box">
+              <h3>Layout and CSS</h3>
+              <ul>
+                <li>The cascade with <code>@layer</code>, <code>@container</code>, <code>@media</code>, nesting, <code>:has()</code></li>
+                <li>Flexbox, Grid, <code>position: sticky</code>, columns</li>
+                <li>Gradients, shadows, filters, <code>backdrop-filter</code>, masks, 3D transforms</li>
+              </ul>
+            </div>
+            <div class="box">
+              <h3>More than 30 widgets</h3>
+              <ul>
+                <li>Forms, menus, dialogs, tabs, docking panels</li>
+                <li>A data grid for a million rows, charts, Markdown, math</li>
+                <li>A code editor, rich text, a node graph</li>
+              </ul>
+            </div>
+            <div class="box">
+              <h3>State and data</h3>
+              <ul>
+                <li>Reactive signals, two-way <code>bind</code>, lists</li>
+                <li>Routes, async work with cancel tokens</li>
+                <li>Fetch, WebSockets, <code>localStorage</code>, a local database</li>
+              </ul>
+            </div>
+            <div class="box">
+              <h3>Motion</h3>
+              <ul>
+                <li>Transitions, keyframes, <code>@starting-style</code>, view transitions</li>
+                <li>Gestures, drag and drop, layout glides</li>
+                <li>Smooth scrolling and virtual lists of any length</li>
+              </ul>
+            </div>
+            <div class="box">
+              <h3>Text and languages</h3>
+              <ul>
+                <li>Shaping, right-to-left text, color emoji, variable fonts</li>
+                <li>Input methods for Chinese, Japanese, Korean</li>
+                <li>Screen readers on every platform</li>
+              </ul>
+            </div>
+            <div class="box">
+              <h3>Tools</h3>
+              <ul>
+                <li>An inspector with styles, the box model and a console</li>
+                <li>A profiler with a GPU lane and a memory view</li>
+                <li>Tests without a window, and a language server</li>
+              </ul>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section id="performance">
+        <div class="wrap">
+          <h2>Performance</h2>
+          <p class="intro">The same scripted scenarios in each toolkit, measured from outside the
+            process. Release builds, medians, on an AMD Ryzen AI Max+ 395 laptop (Radeon 8060S),
+            Linux, Wayland, 1280 x 800, vsync off.</p>
+          <div class="table">
+            <!-- table: README.md#Performance -->
+          </div>
+          <p class="note-small">With vsync off, a frame time is how fast a toolkit hands a frame
+            over, not a frame on the screen. The full tables, with Qt Quick and Slint, are in the
+            repository (<code>bench/</code>).</p>
+        </div>
+      </section>
+
+      <section id="gallery" class="alt">
+        <div class="wrap">
+          <h2>Gallery</h2>
+          <p class="intro">Every picture comes from an app or an example of the repository, drawn
+            headless on the GPU.</p>
+          <div class="gallery">
+            <figure>
+              <img src="images/modeler.webp" width="1600" height="1000" loading="lazy"
+                alt="The modeler with the DamagedHelmet glTF sample in material shading" />
+              <figcaption><b>A 3D modeler</b>: a glTF sample in four views, with docking panels.</figcaption>
+            </figure>
+            <figure>
+              <img src="images/nodegraph.webp" width="1100" height="700" loading="lazy"
+                alt="The node graph app: nodes with sliders and a select inside, wires, a minimap" />
+              <figcaption><b>A node graph</b>: the nodes are real UI; CSS styles the wires.</figcaption>
+            </figure>
+            <figure>
+              <img src="images/dashboard.webp" width="1280" height="800" loading="lazy"
+                alt="A dashboard with tiles, sparklines, a live line chart, a donut and a bar chart" />
+              <figcaption><b>A live dashboard</b> with one new sample per frame.</figcaption>
+            </figure>
+            <figure>
+              <img src="images/code-completion.webp" width="1280" height="820" loading="lazy"
+                alt="The CSS editor of the showcase with a completion list" />
+              <figcaption><b>A code editor</b> with completion from the live type registry.</figcaption>
+            </figure>
+            <figure>
+              <img src="images/rich-text.webp" width="1280" height="820" loading="lazy"
+                alt="The rich text editor demo: a toolbar and an editable document" />
+              <figcaption><b>Rich text editing</b> (<code>contenteditable</code>) with a toolbar.</figcaption>
+            </figure>
+            <figure>
+              <img src="images/showcase.webp" width="1280" height="820" loading="lazy"
+                alt="The showcase app with its CSS in a live editor" />
+              <figcaption><b>The showcase</b>: every demo with its CSS to edit live.
+                <a href="demos/showcase/">Run it</a>.</figcaption>
+            </figure>
+          </div>
+        </div>
+      </section>
+
+      <section id="code">
+        <div class="wrap">
+          <h2>What the code looks like</h2>
+          <p class="intro">The UI is markup and CSS. Your code loads it, gives it data and gets named
+            actions back. These samples are real files of the repository.</p>
+          <div class="tabs">
+            <input type="radio" name="code" id="t-rust" checked />
+            <input type="radio" name="code" id="t-python" />
+            <input type="radio" name="code" id="t-markup" />
+            <div class="labels">
+              <label for="t-rust">Rust</label>
+              <label for="t-python">Python</label>
+              <label for="t-markup">Markup and CSS</label>
+            </div>
+            <div class="panel p-rust">
+              <pre><code><!-- code: crates/renderfi/examples/guide_hello.rs#hello --></code></pre>
+              <p class="from">From <code>crates/renderfi/examples/guide_hello.rs</code></p>
+            </div>
+            <div class="panel p-python">
+              <pre><code><!-- code: examples/python/hello.py#readme --></code></pre>
+              <p class="from">From <code>examples/python/hello.py</code>, through the binding generated from the spec</p>
+            </div>
+            <div class="panel p-markup">
+              <pre><code><!-- code: examples/components/card.rfml --></code></pre>
+              <p class="from">From <code>examples/components/card.rfml</code>: a component with props, slots and scoped CSS</p>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section id="platforms" class="alt">
+        <div class="wrap">
+          <h2>Platforms and bindings</h2>
+          <p class="intro">The same program runs in a native window and in the browser.</p>
+          <div class="grid two">
+            <div class="box">
+              <h3>Platforms and GPUs</h3>
+              <div class="table" style="margin-top: 12px">
+                <table>
+                  <thead><tr><th scope="col">Platform</th><th scope="col">Window</th><th scope="col">GPU</th></tr></thead>
+                  <tbody>
+                    <tr><td>Linux</td><td>Wayland, X11</td><td>Vulkan</td></tr>
+                    <tr><td>Windows</td><td>Win32</td><td>Direct3D 12</td></tr>
+                    <tr><td>macOS</td><td>AppKit</td><td>Metal</td></tr>
+                    <tr><td>Web</td><td>a canvas in the page</td><td>WebGPU</td></tr>
+                  </tbody>
+                </table>
+              </div>
+              <p class="note-small">A CPU renderer is the fallback, and draws tests without a GPU.</p>
+            </div>
+            <div class="box">
+              <h3>Your language</h3>
+              <p>The C API and every binding are generated from one spec. Script hosts and plugins
+                live outside the core.</p>
+              <div class="chips">
+                <span class="chip">Rust</span><span class="chip">C</span><span class="chip">C++</span>
+                <span class="chip">Python</span><span class="chip">Swift</span>
+                <span class="chip">AngelScript</span><span class="chip">TypeScript</span>
+              </div>
+              <p class="note-small">Plugins in C, C++ or Rust, linked in or loaded from a folder with hot reload.</p>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <footer>
+      <div class="wrap">
+        <div>renderfi: MIT license. Not released yet: the APIs change before 1.0.</div>
+        <nav aria-label="Footer">
+          <a href="demos/">Live demos</a>
+          <a href="https://github.com/xls/renderfi/tree/master/docs/guide">Docs</a>
+          <a href="https://github.com/xls/renderfi">GitHub</a>
+        </nav>
+      </div>
+    </footer>
+  </body>
+</html>

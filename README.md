@@ -11,6 +11,7 @@
   <img src="https://img.shields.io/badge/crates.io%20dependencies-0-success" alt="No dependencies from crates.io">
   <img src="https://img.shields.io/badge/hello%20binary-4.5%20MB-success" alt="A hello app is a 4.5 MB binary">
   <img src="https://img.shields.io/badge/docs-tested-success" alt="The docs are tested">
+  <a href="https://www.renderfi.com/demos/"><img src="https://img.shields.io/badge/live%20demos-in%20the%20browser-7aa7ff" alt="Live demos in the browser (WebGPU)"></a>
   <br>
   <img src="https://img.shields.io/badge/platforms-Linux%20%7C%20Windows%20%7C%20macOS%20%7C%20Web-informational" alt="Platforms: Linux, Windows, macOS, Web">
   <img src="https://img.shields.io/badge/GPU-Vulkan%20%7C%20Direct3D%2012%20%7C%20Metal%20%7C%20WebGPU-8a2be2" alt="GPU: Vulkan, Direct3D 12, Metal, WebGPU">
@@ -23,9 +24,15 @@
 </p>
 
 <p align="center">
+  <b><a href="https://www.renderfi.com">www.renderfi.com</a></b> ·
+  <b><a href="https://www.renderfi.com/demos/">Live demos</a></b> in your browser (needs WebGPU: a current Chrome, Edge, Safari or Firefox)
+</p>
+
+<p align="center">
   <a href="#why-renderfi">Why</a> ·
   <a href="#features">Features</a> ·
   <a href="#performance">Performance</a> ·
+  <a href="#live-demos">Live demos</a> ·
   <a href="#gallery">Gallery</a> ·
   <a href="#quick-start">Quick start</a> ·
   <a href="#architecture">Architecture</a> ·
@@ -264,6 +271,23 @@ Inside the engine (from [perf-log.md](docs/perf-log.md)):
 
 </details>
 
+## Live demos
+
+The [live demos](https://www.renderfi.com/demos/) are on the website,
+[www.renderfi.com](https://www.renderfi.com). These apps run in the browser, built for WebAssembly and drawn with WebGPU.
+They are the same programs that run in a native window. A workflow builds
+them on each push to `master` (`scripts/build_pages.sh`). WebGPU is
+required: use a current Chrome, Edge, Safari or Firefox. On Linux, Chrome
+may need WebGPU turned on in `chrome://flags`.
+
+| demo | what it shows |
+|---|---|
+| [The showcase](https://www.renderfi.com/demos/showcase/) | every demo, with its CSS in a live editor |
+| [Effects](https://www.renderfi.com/demos/web-effects/) | glass with `backdrop-filter`, blend modes, masks, a 3D card flip |
+| [3D views](https://www.renderfi.com/demos/web-3d/) | the built-in 3D pipeline, drawn into render targets |
+| [Game HUD](https://www.renderfi.com/demos/game-hud/) | a small game whose HUD is markup and CSS |
+| [Hello](https://www.renderfi.com/demos/web-hello/) | the smallest renderfi app for the web |
+
 ## Gallery
 
 Every picture comes from an app or an example of this repository, drawn
@@ -276,7 +300,7 @@ headless on the GPU (Vulkan) at scale 2.
 | ![A dashboard with four tiles, sparklines, a live line chart with a tooltip, an area, a donut and a bar chart](docs/images/dashboard.webp) | ![The CSS editor of the showcase with a completion list and the doc of the selected property](docs/images/code-completion.webp) |
 | **A live dashboard** with `rf-charts`: one new sample per frame (`crates/rf-charts/examples/dashboard.rs`). | **A code editor** with completion. The list and the docs come from the live type registry (`rf-complete`). |
 | ![The rich text editor demo: a toolbar and an editable document with a heading, a list and a quote](docs/images/rich-text.webp) | ![The showcase app: the state and signals demo, with its CSS in a live editor](docs/images/showcase.webp) |
-| **Rich text editing** (`contenteditable`) with a toolbar, in the platform skin, light side. | **The showcase** (`apps/showcase`): every demo with its CSS to edit live. |
+| **Rich text editing** (`contenteditable`) with a toolbar, in the platform skin, light side. | **The showcase** (`apps/showcase`): every demo with its CSS to edit live. [Run it in the browser](https://www.renderfi.com/demos/showcase/). |
 
 ## Quick start
 
