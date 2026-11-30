@@ -20,4 +20,5 @@ rf-util = { path = "../rf-util" }
 [dev-dependencies]
 rf-widgets = { path = "../rf-widgets" }
 rf-nodegraph = { path = "../rf-nodegraph" }
-renderfi = { path = "../renderfi" }
+# The tests compare with the CPU renderer's pictures.
+renderfi = { path = "../renderfi", features = ["cpu-renderer"] }
