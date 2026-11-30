@@ -66,4 +66,4 @@ scripts/build_plugin_example.sh
 scripts/check_features.sh size
 ```
 
-Run `sh scripts/bootstrap.sh` once after a clone (Windows: `scripts\bootstrap.cmd`). It gets the CPU renderer.
+Run `sh scripts/bootstrap.sh` once after a clone (Windows: `scripts\bootstrap.cmd`). It gets the CPU renderer (fatmap). Only the tests and builds with the `cpu-renderer` feature need it: default builds are GPU only on every target.
