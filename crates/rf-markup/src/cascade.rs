@@ -173,6 +173,7 @@ pub(crate) fn state_bit(p: &PseudoClass) -> u32 {
         // the states the selectors inside read on this same element
         PseudoClass::Not(list) | PseudoClass::Is(list) | PseudoClass::Where(list) => same_element_bits(list.iter()),
         PseudoClass::Nth(n) => same_element_bits(n.of.iter().flatten()),
+        PseudoClass::State(_) | PseudoClass::InScope(_) => 0,
         PseudoClass::Has(_)
         | PseudoClass::FirstChild
         | PseudoClass::LastChild
@@ -349,6 +350,8 @@ impl Index {
                 false => ix.typed.insert(rule.name.clone(), rule.types.clone()),
             };
         }
+        // `@custom-media --name` of every sheet, for `@media (--name)` in any of them
+        let custom: FxMap<String, crate::Media> = sheets.iter().flat_map(|s| &s.custom_media).cloned().collect();
         if sheets.iter().any(|s| !s.counter_styles.is_empty()) {
             ix.counter_styles = crate::CounterStyles::new(sheets.iter().flat_map(|s| &s.counter_styles));
         }
@@ -363,7 +366,8 @@ impl Index {
         for (origin, rule, scope) in rules {
             // rules for another mode, motion setting or window material are
             // not indexed at all
-            let media = match rule.media.as_ref().map(|m| m.with_env(&env)) {
+            let resolved = rule.media.as_ref().filter(|m| m.has_custom()).map(|m| m.resolve_custom(&custom, 0));
+            let media = match resolved.as_ref().or(rule.media.as_ref()).map(|m| m.with_env(&env)) {
                 None | Some(Err(true)) => None,
                 Some(Err(false)) => continue,
                 Some(Ok(m)) => Some(m),
@@ -733,6 +737,7 @@ fn volatile(sel: &Selector) -> bool {
         || sel.parts.iter().flat_map(|c| &c.pseudo).any(|p| match p {
             PseudoClass::Nth(_) | PseudoClass::FirstOfType | PseudoClass::LastOfType | PseudoClass::OnlyOfType | PseudoClass::Has(_) | PseudoClass::PlaceholderShown | PseudoClass::Form(_) | PseudoClass::AnyLink => true,
             PseudoClass::Not(list) | PseudoClass::Is(list) | PseudoClass::Where(list) => list.iter().any(volatile),
+            PseudoClass::InScope(s) => s.root.iter().chain(&s.limit).any(volatile),
             _ => false,
         })
 }

@@ -17,7 +17,7 @@ pub(crate) fn parse_stylesheet_at(src: &str, base: Pos, spans: Option<u32>, valu
     p.offset = spans.unwrap_or(0) as usize;
     let mut rules = Vec::new();
     p.parse_rules(&Scope::default(), None, &mut rules);
-    (Stylesheet { rules, keyframes: p.keyframes, imports: p.imports, scope: 0, spans: p.spans.map(Box::new), layers: p.layers, properties: p.properties, font_faces: p.font_faces, position_tries: p.position_tries, counter_styles: p.counter_styles }, p.diags)
+    (Stylesheet { rules, keyframes: p.keyframes, imports: p.imports, scope: 0, spans: p.spans.map(Box::new), layers: p.layers, properties: p.properties, font_faces: p.font_faces, position_tries: p.position_tries, counter_styles: p.counter_styles, custom_media: p.custom_media }, p.diags)
 }
 
 /// Parse a declaration list (the `style` attribute).
@@ -50,6 +50,7 @@ struct CssParser<'a> {
     font_faces: Vec<crate::FontFace>,
     position_tries: Vec<crate::PositionTry>,
     counter_styles: Vec<crate::CounterStyle>,
+    custom_media: Vec<(String, crate::Media)>,
     c: Cursor<'a>,
     diags: Vec<Diagnostic>,
     keyframes: Vec<crate::Keyframes>,
@@ -87,7 +88,7 @@ enum Stop {
 
 impl<'a> CssParser<'a> {
     fn new(src: &'a str, base: Pos) -> CssParser<'a> {
-        CssParser { layers: Vec::new(), properties: Vec::new(), font_faces: Vec::new(), position_tries: Vec::new(), counter_styles: Vec::new(), c: Cursor::new(src, base), diags: Vec::new(), keyframes: Vec::new(), imports: Vec::new(), spans: None, offset: 0, record: false, values: None, depth: 0, scan_depth: 0 }
+        CssParser { layers: Vec::new(), properties: Vec::new(), font_faces: Vec::new(), position_tries: Vec::new(), counter_styles: Vec::new(), custom_media: Vec::new(), c: Cursor::new(src, base), diags: Vec::new(), keyframes: Vec::new(), imports: Vec::new(), spans: None, offset: 0, record: false, values: None, depth: 0, scan_depth: 0 }
     }
 
     /// A span of the file from two byte offsets of the source text.
@@ -524,12 +525,30 @@ impl<'a> CssParser<'a> {
                     },
                     None => Err(diag(pos, "@scope needs a selector in parentheses: @scope (.card) { ... }; @scope without one is not supported")),
                 };
-                match parsed {
-                    Ok(root) => {
-                        if end.is_some() {
-                            self.error(pos, "the lower limit of @scope ('to (...)') is not supported; the rules hold in the whole subtree of the scope");
-                        }
+                // the lower limit: `to (.b)`, its `:scope` the root
+                let limit = match end.map(|e| e.strip_prefix('(').and_then(|s| s.strip_suffix(')')).map(str::trim)) {
+                    None => Ok(None),
+                    Some(Some(sel)) if !sel.is_empty() => match &parsed {
+                        Ok(root) => nested_selectors(root, sel, pos).map(Some),
+                        Err(_) => Ok(None),
+                    },
+                    Some(_) => Err(diag(pos, "the lower limit of @scope needs a selector in parentheses: @scope (.card) to (.content) { ... }")),
+                };
+                match parsed.and_then(|root| limit.map(|l| (root, l))) {
+                    Ok((root, limit)) => {
+                        let first = out.len();
                         self.group_block(scope, Some(&root), pos, open, out);
+                        if let Some(limit) = limit {
+                            // the rules of the block hold only above the limit
+                            let bound = Box::new(crate::ScopeLimit { root: root.clone(), limit });
+                            for rule in &mut out[first..] {
+                                for s in &mut rule.selectors {
+                                    if let Some(last) = s.parts.last_mut() {
+                                        last.pseudo.push(crate::PseudoClass::InScope(bound.clone()));
+                                    }
+                                }
+                            }
+                        }
                     }
                     Err(d) => {
                         self.error(d.pos, format!("{}; the @scope block was skipped", d.message));
@@ -554,6 +573,31 @@ impl<'a> CssParser<'a> {
                         self.error(p, m);
                     }
                 }
+            }
+            ("custom-media", None) => {
+                let p = prelude.trim();
+                let (name, query) = p.split_once(char::is_whitespace).unwrap_or((p, ""));
+                let dashed = name.len() > 2 && name.starts_with("--") && name.chars().all(|c| c.is_alphanumeric() || c == '-' || c == '_');
+                let query = query.trim();
+                if nested {
+                    self.error(pos, "@custom-media must be at the top level of the sheet");
+                } else if !dashed || query.is_empty() {
+                    self.error(pos, format!("'{p}' is not a custom media query; write @custom-media --narrow (max-width: 30em);"));
+                } else {
+                    let media = match query.to_ascii_lowercase().as_str() {
+                        "true" => Ok(crate::Media::ALWAYS),
+                        "false" => Ok(crate::Media::Or(Vec::new())),
+                        _ => crate::media::parse_media_list(query, pos),
+                    };
+                    match media {
+                        Ok(m) => self.custom_media.push((name.to_string(), m)),
+                        Err(d) => self.error(d.pos, format!("{}; the @custom-media rule was skipped", d.message)),
+                    }
+                }
+            }
+            ("custom-media", Some(open)) => {
+                self.error(pos, "@custom-media takes no block: @custom-media --narrow (max-width: 30em);");
+                self.skip_block(open);
             }
             ("counter-style", Some(open)) => {
                 let decls = self.parse_decl_list(Some(open));
@@ -601,12 +645,17 @@ impl<'a> CssParser<'a> {
             return;
         }
         if name == "import" && !has_block {
-            match import_href(prelude) {
-                Some(href) if !nested && out.is_empty() && self.keyframes.is_empty() => {
-                    self.imports.push(crate::Import { href, pos, on_load: None, on_error: None });
+            match parse_import(prelude, prelude_pos) {
+                Ok(mut imp) if !nested && out.is_empty() && self.keyframes.is_empty() => {
+                    imp.pos = pos;
+                    if let Some(l) = imp.layer.as_ref().filter(|l| !l.starts_with('\0')) {
+                        let l = l.clone();
+                        self.note_layer(&l);
+                    }
+                    self.imports.push(imp);
                 }
-                Some(_) => self.error(pos, "@import must come before all rules; move it to the top"),
-                None => self.error(pos, "@import needs a file: @import \"theme.css\"; or @import url(theme.css);"),
+                Ok(_) => self.error(pos, "@import must come before all rules; move it to the top"),
+                Err(m) => self.error(pos, m),
             }
             return;
         }
@@ -635,7 +684,7 @@ impl<'a> CssParser<'a> {
                 "page" => "; there is no printing: leave it out",
                 _ => "",
             };
-            self.error(pos, format!("unsupported at-rule '@{name}' was skipped; supported: @media, @keyframes, @import, @layer, @supports, @container, @property, @font-face, @scope, @starting-style, @position-try, @counter-style{hint}"));
+            self.error(pos, format!("unsupported at-rule '@{name}' was skipped; supported: @media, @keyframes, @import, @layer, @supports, @container, @property, @font-face, @scope, @starting-style, @position-try, @counter-style, @custom-media{hint}"));
             if has_block {
                 self.skip_block(open);
             }
@@ -1148,12 +1197,63 @@ impl MediaQuery {
             any_pointer: self.any_pointer | other.any_pointer,
             min_resolution: tight(self.min_resolution, other.min_resolution, f32::max),
             max_resolution: tight(self.max_resolution, other.max_resolution, f32::min),
+            high_range: same(self.high_range, other.high_range).ok()?,
         })
     }
 }
 
-/// The file of an `@import` prelude: `"a.css"`, `'a.css'`, `url(a.css)` or
-/// `url("a.css")`. Media lists after it are not supported.
+/// An `@import` prelude: the file (`"a.css"`, `'a.css'`, `url(a.css)` or
+/// `url("a.css")`), then `layer` or `layer(name)`, `supports(...)` and a
+/// media list, each when written, in that order.
+fn parse_import(prelude: &str, pos: Pos) -> Result<crate::Import, String> {
+    let p = prelude.trim();
+    let need = || "@import needs a file: @import \"theme.css\"; or @import url(theme.css);".to_string();
+    // the file: up to the end of the string or of `url(...)`
+    let end = if p.starts_with(['"', '\'']) {
+        let q = p.as_bytes()[0] as char;
+        p[1..].find(q).map(|i| i + 2)
+    } else if p.get(..4).is_some_and(|h| h.eq_ignore_ascii_case("url(")) {
+        p.find(')').map(|i| i + 1)
+    } else {
+        None
+    };
+    let end = end.ok_or_else(need)?;
+    let href = import_href(&p[..end]).ok_or_else(need)?;
+    let mut rest = p[end..].trim_start();
+    let mut imp = crate::Import { href, ..Default::default() };
+    let word = |rest: &str, w: &str| rest.get(..w.len()).is_some_and(|h| h.eq_ignore_ascii_case(w)) && !rest[w.len()..].starts_with(|c: char| c.is_alphanumeric() || c == '-' || c == '_');
+    if word(rest, "layer") {
+        let after = rest[5..].trim_start();
+        if let Some(inner) = rest[5..].strip_prefix('(') {
+            let close = inner.find(')').ok_or("unclosed '(' of layer(; add ')'")?;
+            let name = inner[..close].trim();
+            let valid = !name.is_empty() && name.split('.').all(|part| !part.is_empty() && part.chars().all(|c| c.is_alphanumeric() || c == '-' || c == '_'));
+            if !valid {
+                return Err(format!("'{name}' is not a layer name; write @import url(a.css) layer(base);"));
+            }
+            imp.layer = Some(name.to_string());
+            rest = inner[close + 1..].trim_start();
+        } else {
+            imp.layer = Some(format!("\0import {} {}:{}", imp.href, pos.line, pos.col));
+            rest = after;
+        }
+    }
+    if rest.get(..9).is_some_and(|h| h.eq_ignore_ascii_case("supports(")) {
+        let close = crate::atrule::closing(rest, 8).ok_or("unclosed '(' of supports(; add ')'")?;
+        let inner = rest[9..close].trim();
+        // `supports(display: grid)` is a declaration; else a condition
+        let cond = if inner.starts_with('(') || inner.get(..4).is_some_and(|h| h.eq_ignore_ascii_case("not ")) || inner.get(..9).is_some_and(|h| h.eq_ignore_ascii_case("selector(")) { inner.to_string() } else { format!("({inner})") };
+        imp.supports = Some(crate::atrule::parse_supports(&cond, pos).map_err(|d| d.message)?);
+        rest = rest[close + 1..].trim_start();
+    }
+    if !rest.is_empty() {
+        imp.media = Some(crate::media::parse_media_list(rest, pos).map_err(|d| d.message)?);
+    }
+    Ok(imp)
+}
+
+/// The file of an `@import`: `"a.css"`, `'a.css'`, `url(a.css)` or
+/// `url("a.css")`.
 fn import_href(prelude: &str) -> Option<String> {
     let p = prelude.trim();
     let inner = match p.strip_prefix("url(") {

@@ -443,3 +443,26 @@ fn first_line_takes_text_properties() {
     let s = parse_stylesheet(".a::first-line, .b { width: 10px }").unwrap();
     assert_eq!(s.rules[0].declarations.len(), 1);
 }
+
+/// `:state(name)` reads the words of the `states` attribute; `:open` is a
+/// form state bit; `::details-content` and `::file-selector-button` make
+/// no node.
+#[test]
+fn state_open_and_element_parts() {
+    let one = |src: &str| parse_selectors(src).unwrap_or_else(|e| panic!("{src}: {e}")).remove(0);
+    let s = one("card:state(checked)");
+    assert_eq!(s.parts[0].pseudo, [rf_markup::PseudoClass::State("checked".into())]);
+    assert_eq!(s.specificity, (0, 1, 1));
+    assert_eq!(s.to_string(), "card:state(checked)");
+    assert!(parse_selectors(":state()").is_err() && parse_selectors(":state(1x)").is_err());
+    let open = one("details:open");
+    assert_eq!(open.parts[0].pseudo, [rf_markup::PseudoClass::Form(rf_markup::state::OPEN)]);
+    assert_eq!(open.to_string(), "details:open");
+    let dc = one("details[open]::details-content");
+    assert_eq!(dc.parts.len(), 1);
+    assert_eq!(dc.specificity, (0, 1, 1), "the details' own specificity");
+    let fb = one("input[type=file]::file-selector-button");
+    assert_eq!(fb.to_string(), "file-input");
+    assert_eq!(one(".x::file-selector-button").to_string(), "file-input.x");
+    assert!(parse_selectors("details::details-content.x").is_err());
+}

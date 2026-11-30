@@ -142,7 +142,7 @@ fn recovery_per_declaration_and_rule() {
         vec![
             "1:6: missing value for 'color'; write 'color: <value>'",
             "1:35: expected ':' after property name 'height', found '5'",
-            "2:3: the pseudo-element '::spelling-error' is not supported; supported: ::before, ::after, ::first-line, ::first-letter, ::marker, ::placeholder, ::selection, ::backdrop, ::part(name), ::view-transition-old(name) and the other view transition parts; the rule was skipped",
+            "2:3: the pseudo-element '::spelling-error' is not supported; supported: ::before, ::after, ::first-line, ::first-letter, ::marker, ::placeholder, ::selection, ::backdrop, ::details-content, ::file-selector-button, ::part(name), ::view-transition-old(name) and the other view transition parts; the rule was skipped",
         ]
     );
 }
@@ -153,7 +153,7 @@ fn unknown_at_rules_are_skipped() {
     assert_eq!(s.rules.len(), 1);
     assert_eq!(e.len(), 2);
     assert_eq!(e[0].pos, pos(1, 1));
-    assert_eq!(e[0].message, "unsupported at-rule '@charset' was skipped; supported: @media, @keyframes, @import, @layer, @supports, @container, @property, @font-face, @scope, @starting-style, @position-try, @counter-style");
+    assert_eq!(e[0].message, "unsupported at-rule '@charset' was skipped; supported: @media, @keyframes, @import, @layer, @supports, @container, @property, @font-face, @scope, @starting-style, @position-try, @counter-style, @custom-media");
     assert_eq!(e[1].pos, pos(2, 1));
     assert!(e[1].message.ends_with("there is no printing: leave it out"), "{}", e[1].message);
 }
@@ -169,15 +169,59 @@ fn imports_are_recorded_in_order() {
     assert_eq!(msgs, ["5:1: @import must come before all rules; move it to the top", "6:1: @import needs a file: @import \"theme.css\"; or @import url(theme.css);"]);
 }
 
+/// `@import url(x) layer(name) supports(...) media`: each part is read.
+#[test]
+fn imports_with_a_layer_supports_and_media() {
+    let s = sheet("@import url(a.css) layer(base.reset) supports(display: grid) screen and (min-width: 600px);\n@import 'b.css' layer;\n@import \"c.css\" supports((display: flex) and (not (float: left)));\n@import url(d.css) (orientation: portrait), print;");
+    let i = &s.imports;
+    assert_eq!(i.iter().map(|x| x.href.as_str()).collect::<Vec<_>>(), ["a.css", "b.css", "c.css", "d.css"]);
+    assert_eq!(i[0].layer.as_deref(), Some("base.reset"));
+    assert_eq!(i[0].supports, Some(rf_markup::Supports::Decl("display".into(), "grid".into())));
+    assert_eq!(i[0].media.as_ref().map(|m| m.to_string()).as_deref(), Some("(min-width: 600px)"));
+    assert!(i[1].layer.as_deref().is_some_and(|l| l.starts_with('\0')), "a layer of its own");
+    assert!(i[1].supports.is_none() && i[1].media.is_none());
+    assert!(matches!(&i[2].supports, Some(rf_markup::Supports::And(list)) if list.len() == 2));
+    assert!(i[3].media.is_some() && i[3].layer.is_none());
+    assert_eq!(s.layers, ["base", "base.reset"], "the layer is named where the import is");
+    // the rules of the file go in the layer and hold under the conditions
+    let mut part = sheet("@layer inner { .x { color: red } } .y { color: blue } @media (max-width: 900px) { .z { color: green } }");
+    part.wrap_import(&i[0]);
+    let at = |r: usize| part.rules[r].at.as_deref().unwrap();
+    assert_eq!(at(0).layer.as_deref(), Some("base.reset.inner"));
+    assert_eq!(at(1).layer.as_deref(), Some("base.reset"));
+    assert!(at(1).supports.is_some());
+    assert_eq!(part.rules[2].media.as_ref().map(|m| m.to_string()).as_deref(), Some("(min-width: 600px) and (max-width: 900px)"));
+    assert_eq!(part.layers, ["base.reset", "base.reset.inner"]);
+    for bad in ["@import url(a.css) layer();", "@import url(a.css) layer(a b);", "@import url(a.css) supports(display: grid;", "@import url(a.css) (bogus: 1);"] {
+        assert!(rf_markup::parse_stylesheet(bad).is_err(), "{bad}");
+    }
+}
+
+/// `@custom-media --name (query);` and `@media (--name)`.
+#[test]
+fn custom_media_queries() {
+    let s = sheet("@media (--narrow) { .a { x: 1 } }\n@custom-media --narrow (max-width: 30em);\n@custom-media --dark-wide (prefers-color-scheme: dark) and (min-width: 600px);\n@custom-media --never false;");
+    assert_eq!(s.custom_media.iter().map(|c| c.0.as_str()).collect::<Vec<_>>(), ["--narrow", "--dark-wide", "--never"]);
+    assert_eq!(s.rules[0].media, Some(Media::Custom("--narrow".into())));
+    let custom: std::collections::HashMap<String, Media> = s.custom_media.iter().cloned().collect();
+    let m = s.rules[0].media.as_ref().unwrap().resolve_custom(&custom, 0);
+    assert!(m.matches((400.0, 300.0)) && !m.matches((500.0, 300.0)));
+    assert!(!Media::Custom("--unknown".into()).resolve_custom(&custom, 0).matches((1.0, 1.0)), "a name without a rule never holds");
+    assert!(!Media::Custom("--never".into()).resolve_custom(&custom, 0).matches((1.0, 1.0)));
+    for bad in ["@custom-media narrow (max-width: 1px);", "@custom-media --x;", "@custom-media --x (bogus: 1);", ".a { @custom-media --x (width > 1px); }"] {
+        assert!(rf_markup::parse_stylesheet(bad).is_err(), "{bad}");
+    }
+}
+
 #[test]
 fn bad_media_queries_skip_the_block() {
     let (s, e) = partial(
-        "@media (dynamic-range: high) { .a {} }\n@media (min-width: 50vw) { .b {} }\n@media paper { .c {} } .d {}",
+        "@media (overflow-block: scroll) { .a {} }\n@media (min-width: 50vw) { .b {} }\n@media paper { .c {} } .d {}",
     );
     assert_eq!(s.rules.len(), 1);
     assert_eq!(e.len(), 3);
     assert_eq!(e[0].pos, pos(1, 8));
-    assert!(e[0].message.starts_with("unsupported media feature '(dynamic-range)'"), "{}", e[0].message);
+    assert!(e[0].message.starts_with("unsupported media feature '(overflow-block)'"), "{}", e[0].message);
     assert!(e[0].message.ends_with("; the @media block was skipped"));
     assert_eq!(e[1].pos, pos(2, 8));
     assert!(e[1].message.starts_with("'50vw' is not a valid length for 'min-width'"), "{}", e[1].message);

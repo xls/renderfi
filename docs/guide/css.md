@@ -31,7 +31,7 @@ Values set on the node itself (inline style, attributes, code) beat all sheet ru
 
 `ui.set_stylesheet` returns `Err(Vec<Diagnostic>)` for a bad sheet and changes nothing. `ui.remove_stylesheet(name)` removes one.
 
-`@import "theme.css";` (or `@import url(theme.css);`) at the top of a sheet loads that [asset file](assets.md) first: its rules come before the sheet's own, so the importing sheet wins. Files that import each other are reported once and skipped. In files, problems are warnings with the file and line, and the rules that parse are used.
+`@import "theme.css";` (or `@import url(theme.css);`) at the top of a sheet loads that [asset file](assets.md) first: its rules come before the sheet's own, so the importing sheet wins. After the file, `layer(name)` puts its rules in that [cascade layer](#layer) (`layer` alone: a layer of their own), `supports(display: grid)` keeps them only when the condition holds (as in [@supports](#supports)), and a media list keeps them only while it holds (as in [@media](#media)): `@import url(print.css) layer(base) supports(display: grid) (min-width: 600px);`. The `@keyframes`, `@font-face` and `@property` rules of such a file are used whatever the conditions say. Files that import each other are reported once and skipped. In files, problems are warnings with the file and line, and the rules that parse are used.
 
 ## Selectors
 
@@ -68,6 +68,8 @@ Values set on the node itself (inline style, attributes, code) beat all sheet ru
 | `:default` | `dialog-button:default` | `default` is set: the button of a dialog that Enter picks, a `checkbox` or `toggle` the markup marks as checked at first (`checked default`) |
 | `:modal` | `dialog:modal` | `modal` is set (an open modal dialog or drawer) |
 | `:popover-open` | `.menu:popover-open` | a node in the top layer that is not modal: the popups, menus and tooltips of the widgets, a dialog that is not modal. A `backdrop` is not |
+| `:open` | `details:open > summary` | a node that opens and is open: `open` is set (a `details` or `dialog` of the HTML preset, a drawer, dialog or accordion section of rf-widgets), or `expanded` is true (a tree item, a combo box). The `select` of rf-widgets marks its open popup with the class `.open` instead |
+| `:state(name)` | `my-toggle:state(on)` | a custom state of the node: a word of its `states` attribute. Set it from code with `ui.set_custom_state(node, "on", true)` (on the web: `ElementInternals.states`), or in markup: `<box states="on busy">`. A change restyles like an attribute |
 | `:fullscreen` | `:fullscreen .bar` | never yet: the window's fullscreen state does not reach the styles |
 | `:first-child`, `:last-child`, `:only-child` | `.row:last-child` | |
 | `:nth-child()`, `:nth-last-child()` | `.row:nth-child(odd)`, `:nth-child(3n+1)`, `:nth-child(-n+3)`, `:nth-child(2 of .on)` | a number, `odd`, `even` or `an+b`, counted from 1; `of S` counts only the siblings `S` matches |
@@ -317,6 +319,8 @@ Not supported: counters on the `::before` and `::after` of a text field or a spa
 |---|---|
 | `li::marker` | the marker of a list item: the `li-marker` child the [HTML preset](porting-from-the-web.md) gives each `li`. Any property works |
 | `input::placeholder` | the placeholder text of a field. `color` is its color (property `placeholder-color`); other properties are left out with a warning |
+| `details::details-content` | the content of a `details` of the [HTML preset](porting-from-the-web.md): its children but the first `summary`. There is no box around them: each child gets the rule, so a background or a padding is per child, not around all of them |
+| `input::file-selector-button` | the button of a file input of the HTML preset: the `file-input` node itself (it is a button) |
 | `::selection` | selected text: `color` (property `selection-color`) draws it in that color, `background-color` (property `selection-background-color`) is drawn behind it; both inherited |
 | `:dir(rtl)`, `:dir(ltr)` | the `dir` attribute of the node or the nearest node above it with one (ltr without one). `direction` set in CSS does not count, as on the web |
 | `:lang(en, fr-CA)` | the `lang` attribute of the node or the nearest node above it is one of these, or starts with one and `-` |
@@ -330,6 +334,8 @@ Not supported: counters on the `::before` and `::after` of a text field or a spa
 
 **Not supported** (the rule is skipped and reported): `::spelling-error`, `::grammar-error`, `::highlight()` and other pseudo-elements, `@scope` without a selector.
 
+`:open`, `:state()`, `::details-content` and `::file-selector-button` are in the [selectors](#selectors) table and the table above.
+
 ```css bad
 .a::grammar-error { color: #ff0000 }
 @import url(theme.css);
@@ -337,8 +343,8 @@ Not supported: counters on the `::before` and `::after` of a text field or a spa
 ```
 
 ```text
-1:3: the pseudo-element '::grammar-error' is not supported; supported: ::before, ::after, ::first-line, ::first-letter, ::marker, ::placeholder, ::selection, ::backdrop, ::part(name), ::view-transition-old(name) and the other view transition parts; the rule was skipped
-3:1: unsupported at-rule '@page' was skipped; supported: @media, @keyframes, @import, @layer, @supports, @container, @property, @font-face, @scope, @starting-style, @position-try, @counter-style; there is no printing: leave it out
+1:3: the pseudo-element '::grammar-error' is not supported; supported: ::before, ::after, ::first-line, ::first-letter, ::marker, ::placeholder, ::selection, ::backdrop, ::details-content, ::file-selector-button, ::part(name), ::view-transition-old(name) and the other view transition parts; the rule was skipped
+3:1: unsupported at-rule '@page' was skipped; supported: @media, @keyframes, @import, @layer, @supports, @container, @property, @font-face, @scope, @starting-style, @position-try, @counter-style, @custom-media; there is no printing: leave it out
 ```
 
 ## Properties
@@ -851,6 +857,7 @@ The other features:
 | `orientation` | `portrait`, `landscape` | the window: landscape when it is wider than high |
 | `aspect-ratio` (and `min-`, `max-`, the range form) | `16/9`, `1.5` | the window |
 | `forced-colors`, `inverted-colors`, `prefers-reduced-transparency`, `prefers-reduced-data`, `scripting`, `update`, `color-gamut`, `display-mode` | as in CSS | fixed answers of a native app: `none`, `no-preference`, `none` (no scripts), `fast`, `srgb`, `standalone` |
+| `dynamic-range`, `video-dynamic-range` | `standard`, `high` | `standard` always holds. `high` holds only after `ui.set_high_dynamic_range(true)`: the renderers draw in sRGB, and no platform layer sets it yet |
 
 ```css
 :root { --bg: white; --fg: #222 }
@@ -875,6 +882,15 @@ Features about the user and the device are decided when the stylesheet is indexe
 @media (min-resolution: 2dppx) {
   .hairline { border-width: 0.5px }
 }
+```
+
+`@custom-media --narrow (max-width: 30em);` names a media query; `@media (--narrow)` uses it, also in other sheets and before the rule that names it, and with `not`, `and` and `or` around it. The value can be a media list, `true` or `false`. A name that no sheet defines never holds. The names are looked up when the sheets are indexed, so they cost nothing afterwards.
+
+```css
+@custom-media --narrow (max-width: 600px);
+@custom-media --dark-wide (prefers-color-scheme: dark) and (min-width: 900px);
+@media (--narrow) { .side { display: none } }
+@media (--dark-wide) { .card { border-width: 1px } }
 ```
 
 Not supported: the old `device-width` features: the block is skipped with a warning.
@@ -934,6 +950,17 @@ The answer is found once, when the sheets are indexed. Rules that fail are dropp
   .gallery { display: grid; grid-template-columns: repeat(3, 1fr) }
 }
 ```
+
+### @scope
+
+`@scope (.card) { ... }` keeps its rules inside the subtree of each `.card`, as if they were nested in `.card`; `:scope` is the `.card` itself. `@scope (.card) to (.content) { ... }` stops at a lower limit: a node that `.content` matches inside the card, and what is below it, is out of the scope. A node is in the scope when, going up from it, a root comes before a limit, so a card inside the content of a card has a scope of its own.
+
+```css
+@scope (.card) { :scope { padding: 12px } .title { font-weight: bold } }
+@scope (.card) to (.content) { a { color: #4a8cff } }
+```
+
+The limit is checked from the node up to the root: its cost is a walk up the tree for the nodes the rule could style. A change that makes a node a root or a limit restyles what is below it.
 
 ### @container
 
@@ -2478,7 +2505,6 @@ Each row says what you write, what happens, and what to use.
 | `:visited` | never matches | a class |
 | `content: image-set()`, `content: element()` | no generated node | `url()` or a gradient |
 | `@namespace`, `@page`, `@charset` | the rule is skipped with an error | leave them out |
-| `@scope (a) to (b)` | the lower limit is left out, with an error | `@scope (a)` alone, or nesting |
 | `@font-face` with WOFF2 | a warning or the next `src` is tried | a `.ttf`, `.otf` or `.woff` file |
 | `@media (resolution)`, `device-width` | the block is skipped with an error | size queries or pictures follow the scale by themselves |
 | `@container` style queries, `@container` inside `@container` | the block is skipped with an error | size queries on one container |
@@ -2512,11 +2538,11 @@ Selectors and at-rules that are not supported are errors when the sheet is parse
 ```css bad
 .card::spelling-error { color: red }
 @namespace svg url(http://www.w3.org/2000/svg);
-@media (dynamic-range: high) { .card { color: white } }
+@media (overflow-block: scroll) { .card { color: white } }
 ```
 
 ```text
-1:6: the pseudo-element '::spelling-error' is not supported; supported: ::before, ::after, ::first-line, ::first-letter, ::marker, ::placeholder, ::selection, ::backdrop, ::part(name), ::view-transition-old(name) and the other view transition parts; the rule was skipped
-2:1: unsupported at-rule '@namespace' was skipped; supported: @media, @keyframes, @import, @layer, @supports, @container, @property, @font-face, @scope, @starting-style, @position-try, @counter-style; renderfi has no XML namespaces: leave it out
-3:8: unsupported media feature '(dynamic-range)'; supported: width, height (min-/max- and the range form like (width >= 600px)), aspect-ratio, orientation, resolution (min-/max-, -webkit-device-pixel-ratio), prefers-color-scheme, prefers-contrast, prefers-reduced-motion, prefers-reduced-transparency, forced-colors, hover, any-hover, pointer, any-pointer, color, scripting, update, renderfi-mode, window-material; joined with and, or, not and commas; the @media block was skipped
+1:6: the pseudo-element '::spelling-error' is not supported; supported: ::before, ::after, ::first-line, ::first-letter, ::marker, ::placeholder, ::selection, ::backdrop, ::details-content, ::file-selector-button, ::part(name), ::view-transition-old(name) and the other view transition parts; the rule was skipped
+2:1: unsupported at-rule '@namespace' was skipped; supported: @media, @keyframes, @import, @layer, @supports, @container, @property, @font-face, @scope, @starting-style, @position-try, @counter-style, @custom-media; renderfi has no XML namespaces: leave it out
+3:8: unsupported media feature '(overflow-block)'; supported: width, height (min-/max- and the range form like (width >= 600px)), aspect-ratio, orientation, resolution (min-/max-, -webkit-device-pixel-ratio), prefers-color-scheme, prefers-contrast, prefers-reduced-motion, prefers-reduced-transparency, forced-colors, hover, any-hover, pointer, any-pointer, color, scripting, update, dynamic-range, video-dynamic-range, renderfi-mode, window-material, (--name) of @custom-media; joined with and, or, not and commas; the @media block was skipped
 ```

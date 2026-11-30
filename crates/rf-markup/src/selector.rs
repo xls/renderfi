@@ -276,6 +276,10 @@ fn parse_compound(c: &mut Cursor) -> Result<Option<Compound>, Diagnostic> {
                     return Ok(Some(vt));
                 }
                 *c = save.clone();
+                if let Some(part) = element_part(c, pos, &comp)? {
+                    return Ok(Some(part));
+                }
+                *c = save.clone();
                 match read_ident(c).as_deref().and_then(generated) {
                     Some(g) => comp.generated = Some(g),
                     None => {
@@ -344,6 +348,38 @@ fn view_transition_part(c: &mut Cursor, pos: Pos) -> Result<Option<Compound>, Di
     Ok(Some(Compound { tag: Some(tag), attrs, ..Compound::default() }))
 }
 
+/// `::details-content` and `::file-selector-button`, after the `::`, on
+/// `comp` (the compound before them). They make no node: the first is
+/// the children of a `details` but its first `summary` (`:is(X > *)`
+/// and `:where(:not(summary:first-of-type))`), the second is the file
+/// input itself, which is a button (`file-input`). None (and the cursor
+/// moved): another pseudo-element.
+fn element_part(c: &mut Cursor, pos: Pos, comp: &Compound) -> Result<Option<Compound>, Diagnostic> {
+    let Some(name) = read_ident(c) else { return Ok(None) };
+    let name = name.to_ascii_lowercase();
+    if !matches!(name.as_str(), "details-content" | "file-selector-button") {
+        return Ok(None);
+    }
+    if matches!(c.peek(), Some('#' | '.' | '[' | ':' | '*')) {
+        return Err(diag(c.pos(), format!("::{name} must be the end of a selector")));
+    }
+    if name == "file-selector-button" {
+        // `input[type=file]::file-selector-button` is the `file-input` node
+        let mut out = comp.clone();
+        if out.tag.as_deref().is_none_or(|t| t == "input") {
+            out.tag = Some("file-input".to_string());
+        }
+        out.attrs.retain(|a| a.name() != "type");
+        return Ok(Some(out));
+    }
+    let parts = vec![comp.clone(), Compound::default()];
+    let host = Selector { specificity: specificity(&parts[..1]), parts, combinators: vec![Combinator::Child] };
+    let summary = Compound { tag: Some("summary".to_string()), pseudo: vec![PseudoClass::FirstOfType], ..Compound::default() };
+    let not_summary = Compound { pseudo: vec![PseudoClass::Not(vec![Selector { parts: vec![summary], combinators: Vec::new(), specificity: (0, 1, 1) }])], ..Compound::default() };
+    let _ = pos;
+    Ok(Some(Compound { pseudo: vec![PseudoClass::Is(vec![host]), PseudoClass::Where(vec![Selector { parts: vec![not_summary], combinators: Vec::new(), specificity: (0, 1, 1) }])], ..Compound::default() }))
+}
+
 /// A pseudo-element by name (`before`, `after`, `marker`, `placeholder`,
 /// `selection`, `backdrop`, `first-line`, `first-letter`).
 fn generated(name: &str) -> Option<Generated> {
@@ -364,7 +400,7 @@ fn generated(name: &str) -> Option<Generated> {
 fn parse_part(c: &mut Cursor, pos: Pos) -> Result<String, Diagnostic> {
     let name = read_ident(c).unwrap_or_default().to_ascii_lowercase();
     if name != "part" || c.peek() != Some('(') {
-        return Err(diag(pos, format!("the pseudo-element '::{name}' is not supported; supported: ::before, ::after, ::first-line, ::first-letter, ::marker, ::placeholder, ::selection, ::backdrop, ::part(name), ::view-transition-old(name) and the other view transition parts")));
+        return Err(diag(pos, format!("the pseudo-element '::{name}' is not supported; supported: ::before, ::after, ::first-line, ::first-letter, ::marker, ::placeholder, ::selection, ::backdrop, ::details-content, ::file-selector-button, ::part(name), ::view-transition-old(name) and the other view transition parts")));
     }
     c.bump();
     skip_ws_comments(c)?;
@@ -560,6 +596,16 @@ fn parse_pseudo(c: &mut Cursor, pos: Pos) -> Result<PseudoClass, Diagnostic> {
             "where" => PseudoClass::Where(plain(parse_arguments(c, &name, false)?)),
             "has" => PseudoClass::Has(parse_arguments(c, &name, true)?),
             "nth-child" | "nth-last-child" | "nth-of-type" | "nth-last-of-type" => PseudoClass::Nth(Box::new(parse_nth(c, &name, pos)?)),
+            "state" => {
+                let close = c.rest().find(')').ok_or_else(|| diag(pos, "unclosed '(' of :state(; add ')'"))?;
+                let arg = c.rest()[..close].trim().to_string();
+                c.advance_to(c.i + close + 1);
+                let ident = !arg.is_empty() && !arg.starts_with(|ch: char| ch.is_ascii_digit()) && arg.chars().all(|ch| ch.is_alphanumeric() || ch == '-' || ch == '_');
+                if !ident {
+                    return Err(diag(pos, format!("':state({arg})' needs a name, like :state(checked)")));
+                }
+                PseudoClass::State(arg)
+            }
             "dir" | "lang" => {
                 let close = c.rest().find(')').ok_or_else(|| diag(pos, format!("unclosed '(' of :{name}(; add ')'")))?;
                 let arg = c.rest()[..close].to_string();
@@ -738,6 +784,9 @@ impl fmt::Display for PseudoClass {
             PseudoClass::Loading => ":loading",
             PseudoClass::Broken => ":broken",
             PseudoClass::Form(bit) => return write!(f, ":{}", crate::FORM_PSEUDO.iter().find(|p| p.1 == *bit).map_or("", |p| p.0)),
+            PseudoClass::State(name) => return write!(f, ":state({name})"),
+            // (the rule is in an `@scope` block with a lower limit)
+            PseudoClass::InScope(_) => "",
         })
     }
 }
@@ -1008,6 +1057,22 @@ fn attr_op_matches(op: AttrOp, have: &str, want: &str, any_case: bool) -> bool {
 
 /// Match one compound, with no scope rules for the selectors inside its
 /// pseudo-classes.
+/// `el` is inside the scope of `@scope (root) to (limit)`: going up from
+/// it (it too), a root comes before a limit.
+fn in_scope<E: Element>(s: &crate::ScopeLimit, el: E, scope: Option<u32>) -> bool {
+    let mut at = Some(el);
+    while let Some(n) = at {
+        if any_matches(&s.root, n, scope) {
+            return true;
+        }
+        if any_matches(&s.limit, n, scope) {
+            return false;
+        }
+        at = parent_in(n, scope);
+    }
+    false
+}
+
 pub(crate) fn compound_matches<E: Element>(c: &Compound, el: E) -> bool {
     compound_matches_in(c, el, None)
 }
@@ -1084,6 +1149,8 @@ fn compound_matches_in<E: Element>(c: &Compound, el: E, scope: Option<u32>) -> b
                 PseudoClass::Not(list) => !any_matches(list, el, scope),
                 PseudoClass::Is(list) | PseudoClass::Where(list) => any_matches(list, el, scope),
                 PseudoClass::Has(list) => list.iter().any(|r| !r.selector.parts.is_empty() && find_forward(&r.selector, 0, el, r.first, scope)),
+                PseudoClass::State(name) => el.attr("states").is_some_and(|s| s.split_ascii_whitespace().any(|w| w == name)),
+                PseudoClass::InScope(s) => in_scope(s, el, scope),
             };
             if !ok {
                 return false;

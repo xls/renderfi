@@ -559,10 +559,25 @@ pub enum PseudoClass {
     /// (`:required`, `:modal`, ...): one of the bits of [`state::FORM`],
     /// read with [`Element::form_state`]. [`FORM_PSEUDO`] has their names.
     Form(u32),
+    /// `:state(name)`: a custom state of the element: a word of its
+    /// `states` attribute (`Ui::set_custom_state` sets it).
+    State(String),
+    /// The lower limit of `@scope (root) to (limit)`: the parser adds it
+    /// to the last compound of the rules in the block. It holds when,
+    /// going up from the element, a root comes before a limit. It has no
+    /// name in CSS.
+    InScope(Box<ScopeLimit>),
+}
+
+/// The selectors of `@scope (root) to (limit)` (see [`PseudoClass::InScope`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ScopeLimit {
+    pub root: Vec<Selector>,
+    pub limit: Vec<Selector>,
 }
 
 /// The names of the [`PseudoClass::Form`] pseudo-classes and their bits.
-pub const FORM_PSEUDO: [(&str, u32); 10] = [
+pub const FORM_PSEUDO: [(&str, u32); 11] = [
     ("required", state::REQUIRED),
     ("optional", state::OPTIONAL),
     ("indeterminate", state::INDETERMINATE),
@@ -573,6 +588,7 @@ pub const FORM_PSEUDO: [(&str, u32); 10] = [
     ("popover-open", state::POPOVER_OPEN),
     ("modal", state::MODAL),
     ("fullscreen", state::FULLSCREEN),
+    ("open", state::OPEN),
 ];
 
 /// The argument of `:nth-child(2n+1 of .x)` and its relatives: the
@@ -718,6 +734,7 @@ impl Compound {
                 PseudoClass::Not(list) | PseudoClass::Is(list) | PseudoClass::Where(list) => list.iter().for_each(|s| s.visit(f)),
                 PseudoClass::Has(list) => list.iter().for_each(|r| r.selector.visit(f)),
                 PseudoClass::Nth(n) => n.of.iter().flatten().for_each(|s| s.visit(f)),
+                PseudoClass::InScope(s) => s.root.iter().chain(&s.limit).for_each(|s| s.visit(f)),
                 _ => {}
             }
         }
@@ -789,6 +806,9 @@ pub struct MediaQuery {
     /// CSS pixel: [`MediaEnv::resolution`]).
     pub min_resolution: Option<f32>,
     pub max_resolution: Option<f32>,
+    /// `(dynamic-range: high)` and `(video-dynamic-range: high)` are
+    /// `Some(true)` ([`MediaEnv::high_dynamic_range`]).
+    pub high_range: Option<bool>,
 }
 
 /// What the `@media` features that do not depend on the viewport ask:
@@ -812,11 +832,14 @@ pub struct MediaEnv {
     /// Device pixels per CSS pixel, the window's scale (2 on most HiDPI
     /// screens): `(min-resolution: 2dppx)`.
     pub resolution: f32,
+    /// The screen shows a high dynamic range and the app draws it:
+    /// `(dynamic-range: high)`. False unless the platform says so.
+    pub high_dynamic_range: bool,
 }
 
 impl Default for MediaEnv {
     fn default() -> Self {
-        MediaEnv { mode: Mode::default(), reduced_motion: false, material: Material::default(), color_scheme: ColorScheme::Light, contrast: Contrast::NoPreference, pointer: PointerDevices::MOUSE, resolution: 1.0 }
+        MediaEnv { mode: Mode::default(), reduced_motion: false, material: Material::default(), color_scheme: ColorScheme::Light, contrast: Contrast::NoPreference, pointer: PointerDevices::MOUSE, resolution: 1.0, high_dynamic_range: false }
     }
 }
 
@@ -824,6 +847,7 @@ impl MediaEnv {
     /// True when the parts of `mq` that do not depend on the viewport hold.
     pub fn fits(&self, mq: &MediaQuery) -> bool {
         mq.mode.is_none_or(|wanted| self.mode.fits(wanted))
+            && mq.high_range.is_none_or(|wanted| wanted == self.high_dynamic_range)
             && mq.reduced_motion.is_none_or(|wanted| wanted == self.reduced_motion)
             && mq.material.is_none_or(|wanted| wanted.fits(self.material))
             && mq.color_scheme.is_none_or(|wanted| wanted == self.color_scheme)
@@ -979,6 +1003,9 @@ pub struct Stylesheet {
     pub position_tries: Vec<PositionTry>,
     /// The `@counter-style` rules, in order (a later one of a name wins).
     pub counter_styles: Vec<CounterStyle>,
+    /// The `@custom-media --name (query);` rules, in order (a later one of
+    /// a name wins). `@media (--name)` asks them, in every sheet.
+    pub custom_media: Vec<(String, Media)>,
 }
 
 /// `@position-try --name { top: anchor(bottom); ... }`: a place that an
@@ -1034,6 +1061,56 @@ impl Stylesheet {
         self.font_faces.extend(part.font_faces.iter().map(|f| FontFace { base: f.base.clone().or_else(|| file.map(str::to_string)), ..f.clone() }));
         self.position_tries.extend(part.position_tries.iter().cloned());
         self.counter_styles.extend(part.counter_styles.iter().cloned());
+        self.custom_media.extend(part.custom_media.iter().cloned());
+    }
+
+    /// Put the rules of this sheet (a file an `@import` loaded) in the
+    /// `layer()`, `supports()` and media list of that `@import`.
+    pub fn wrap_import(&mut self, imp: &Import) {
+        if imp.layer.is_none() && imp.supports.is_none() && imp.media.is_none() {
+            return;
+        }
+        let mut shared: Vec<(Option<std::sync::Arc<AtRules>>, std::sync::Arc<AtRules>)> = Vec::new();
+        for r in &mut self.rules {
+            if imp.layer.is_some() || imp.supports.is_some() {
+                // (the rules of one block share their at-rules: so do the wrapped ones)
+                let at = match shared.iter().find(|(old, _)| match (old, &r.at) {
+                    (Some(a), Some(b)) => std::sync::Arc::ptr_eq(a, b),
+                    (None, None) => true,
+                    _ => false,
+                }) {
+                    Some((_, new)) => new.clone(),
+                    None => {
+                        let mut at = r.at.as_deref().cloned().unwrap_or_default();
+                        if let Some(l) = &imp.layer {
+                            at.layer = Some(match &at.layer {
+                                Some(inner) => format!("{l}.{inner}"),
+                                None => l.clone(),
+                            });
+                        }
+                        if let Some(s) = &imp.supports {
+                            at.supports = Some(match at.supports.take() {
+                                Some(inner) => Supports::And(vec![s.clone(), inner]),
+                                None => s.clone(),
+                            });
+                        }
+                        let new = std::sync::Arc::new(at);
+                        shared.push((r.at.clone(), new.clone()));
+                        new
+                    }
+                };
+                r.at = Some(at);
+            }
+            if let Some(m) = &imp.media {
+                r.media = Some(match r.media.take() {
+                    Some(inner) => m.clone().and(inner),
+                    None => m.clone(),
+                });
+            }
+        }
+        if let Some(l) = &imp.layer {
+            self.layers = std::iter::once(l.clone()).chain(self.layers.iter().map(|x| format!("{l}.{x}"))).collect();
+        }
     }
 }
 
@@ -1079,6 +1156,13 @@ pub enum FontSrc {
 pub struct Import {
     pub href: String,
     pub pos: Pos,
+    /// `layer(name)`: the rules of the file go in that cascade layer.
+    /// `layer` alone: a layer of their own (a name that starts with NUL).
+    pub layer: Option<String>,
+    /// `supports(...)`: the rules hold only when it holds.
+    pub supports: Option<Supports>,
+    /// The media list after it: the rules hold only when it holds.
+    pub media: Option<Media>,
     /// `<link on-load="...">`: the action sent when the file is loaded.
     pub on_load: Option<String>,
     /// `<link on-error="...">`: the action sent when it cannot be loaded.
@@ -1158,6 +1242,7 @@ impl fmt::Display for MediaQuery {
             }),
             self.min_resolution.map(|r| format!("(min-resolution: {r}dppx)")),
             self.max_resolution.map(|r| format!("(max-resolution: {r}dppx)")),
+            self.high_range.map(|h| format!("(dynamic-range: {})", if h { "high" } else { "standard" })),
         ];
         let parts: Vec<String> = parts.into_iter().flatten().collect();
         if parts.is_empty() {
@@ -1230,9 +1315,12 @@ pub mod state {
     pub const MODAL: u32 = 1 << 27;
     /// `:fullscreen`: the root while the window is fullscreen.
     pub const FULLSCREEN: u32 = 1 << 28;
+    /// `:open`: an element that opens and is open (`open` is set: a
+    /// details, a dialog; or `expanded` is true).
+    pub const OPEN: u32 = 1 << 29;
     /// The bits of [`crate::PseudoClass::Form`], which
     /// [`crate::Element::form_state`] gives.
-    pub const FORM: u32 = REQUIRED | OPTIONAL | INDETERMINATE | IN_RANGE | OUT_OF_RANGE | DEFAULT | USER_VALID | POPOVER_OPEN | MODAL | FULLSCREEN;
+    pub const FORM: u32 = REQUIRED | OPTIONAL | INDETERMINATE | IN_RANGE | OUT_OF_RANGE | DEFAULT | USER_VALID | POPOVER_OPEN | MODAL | FULLSCREEN | OPEN;
 }
 
 /// The caller's element tree (renderfi's nodes). Cheap to copy (a handle).
@@ -1461,6 +1549,7 @@ impl StableInputs {
                     PseudoClass::Empty => self.empty = true,
                     PseudoClass::Dir(_) => add("dir", &mut self.attrs),
                     PseudoClass::Lang(_) => add("lang", &mut self.attrs),
+                    PseudoClass::State(_) => add("states", &mut self.attrs),
                     _ => {}
                 }
             }

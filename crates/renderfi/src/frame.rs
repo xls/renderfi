@@ -3018,6 +3018,8 @@ fn selector_change(index: &StyleIndex, el: El, prop: Atom, old: &Value, now: Opt
         atoms::INDETERMINATE => index.invalidation(el, Change::State(rf_markup::state::INDETERMINATE), inv),
         atoms::DEFAULT => index.invalidation(el, Change::State(rf_markup::state::DEFAULT), inv),
         atoms::MODAL | atoms::TOP_LAYER => index.invalidation(el, Change::State(rf_markup::state::MODAL | rf_markup::state::POPOVER_OPEN), inv),
+        atoms::EXPANDED => index.invalidation(el, Change::State(rf_markup::state::OPEN), inv),
+        _ if name == "open" => index.invalidation(el, Change::State(rf_markup::state::OPEN), inv),
         atoms::MIN | atoms::MAX => index.invalidation(el, Change::State(rf_markup::state::IN_RANGE | rf_markup::state::OUT_OF_RANGE), inv),
         // (`value` is a property of the widgets, not an atom of the core)
         _ if name == "value" => index.invalidation(el, Change::State(rf_markup::state::IN_RANGE | rf_markup::state::OUT_OF_RANGE), inv),
@@ -3347,6 +3349,13 @@ impl Element for El<'_> {
         }
         if n.get_set(atoms::DEFAULT) == Some(&Value::Bool(true)) {
             s |= st::DEFAULT;
+        }
+        // :open: a node that opens and is open (a details or dialog with
+        // `open`, an accordion section; a tree item or a combo box with
+        // `expanded`)
+        let open = ctx.lookup_atom("open").is_some_and(|a| matches!(get(a), Some(Value::Bool(true))));
+        if open || matches!(n.get_set(atoms::EXPANDED), Some(Value::Atom(atoms::TRUE))) {
+            s |= st::OPEN;
         }
         if let Some(Value::Atom(atoms::USER_VALID)) = n.get_set(atoms::VALIDITY) {
             s |= st::USER_VALID;
