@@ -1,7 +1,7 @@
 /* each state has its own mark; the field that is out of range blinks */
 .i-states .grid { display: grid; grid-template-columns: 160px 200px; gap: 8; align-items: center }
 .i-states .row { flex-direction: row; gap: 12; align-items: center; margin: 12 0 0 0 }
-.i-states input { border-width: 1; border-color: var(--line); border-radius: 4; padding: 4 6 }
+.i-states input { border-width: 1; border-color: var(--line); border-radius: 4 }
 .i-states input:required { border-left-width: 4; border-left-color: #e5a53b }
 .i-states input:optional { border-style: dashed }
 .i-states input:in-range { background-color: #2e7d3233 }

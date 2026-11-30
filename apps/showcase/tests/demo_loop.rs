@@ -260,6 +260,269 @@ fn the_container_splitter_follows_the_pointer_at_once() {
     eprintln!("container drag: slowest turn {:.2} ms", slowest.as_secs_f64() * 1e3);
 }
 
+/// Scroll every scroll container above `node` to `y` (as far as it can).
+fn scroll_above(t: &mut T, node: NodeId, y: f32) {
+    let mut at = t.ui().context().node(node).unwrap().parent;
+    while let Some(n) = at.filter(|n| !n.is_null()) {
+        t.ui().set_scroll_offset(n, 0.0, y);
+        at = t.ui().context().node(n).unwrap().parent;
+    }
+    t.turns(3);
+}
+
+/// Enter and exit: the popup opens under its button and never covers it,
+/// at several window sizes and scales, scrolled or not, in every skin.
+/// The button stays the node under the pointer, and a second click on it
+/// closes the popup. Pictures: out/demo-loop-popup-*.png.
+#[test]
+fn the_popup_opens_under_its_button_and_the_button_closes_it() {
+    let mut t = T::open("transitions/enter-exit");
+    let window = t.window();
+    let mut tried = 0;
+    for (skin, scheme) in [("default", Scheme::Dark), ("default", Scheme::Light), ("harbor", Scheme::Dark), ("mono", Scheme::Light), ("slate", Scheme::Dark), ("tokyo", Scheme::Dark), ("platform", Scheme::Light)] {
+        t.skin(skin, scheme);
+        for (w, h, scale) in [(1280.0, 820.0, 1.0), (900.0, 560.0, 1.25), (1600.0, 1000.0, 2.0), (640.0, 420.0, 1.5), (1000.0, 300.0, 1.0)] {
+            t.send([pf::Event::Resized { window, width: w as u32, height: h as u32, scale }]);
+            t.turns(5);
+            for scrolled in [false, true] {
+                let what = format!("{skin} {} {w}x{h} at {scale}{}", scheme.class(), if scrolled { ", scrolled" } else { "" });
+                let (button, popup) = (t.node(".pop-switch"), t.node(".popup"));
+                if scrolled {
+                    // every scroll container above the button scrolls a little
+                    // (as far as it can)
+                    scroll_above(&mut t, button, 30.0);
+                }
+                let b = t.ui().screen_rect(button).unwrap();
+                let (cx, cy) = (b.x + b.width / 2.0, b.y + b.height / 2.0);
+                // (in a small window the code panel can cover the demo: then
+                // there is no button to press)
+                if !t.ui().hit_test(cx, cy).is_some_and(|h| t.ui().context().tree().is_ancestor(button, h)) {
+                    eprintln!("{what}: the button is covered, not tried");
+                    if scrolled {
+                        scroll_above(&mut t, button, 0.0);
+                    }
+                    continue;
+                }
+                tried += 1;
+                t.click(button);
+                t.turns(30);
+                let p = t.ui().screen_rect(popup).unwrap();
+                assert!(p.height > 20.0, "{what}: the popup shows: {p:?}");
+                let overlap = p.x < b.x + b.width && b.x < p.x + p.width && p.y < b.y + b.height && b.y < p.y + p.height;
+                assert!(!overlap, "{what}: the popup {p:?} covers its button {b:?}");
+                let hit = t.ui().hit_test(cx, cy);
+                assert!(hit.is_some_and(|h| t.ui().context().tree().is_ancestor(button, h)), "{what}: the pointer on the button finds {hit:?}, not the button");
+                if scale == 1.0 && !scrolled {
+                    t.save(&format!("popup-{skin}-{}", scheme.class()));
+                }
+                t.click(button);
+                t.turns(30);
+                assert_eq!(t.ui().screen_rect(popup).map(|r| r.height).unwrap_or(0.0), 0.0, "{what}: the second click closes the popup");
+                if scrolled {
+                    scroll_above(&mut t, button, 0.0);
+                }
+            }
+        }
+    }
+    assert!(tried >= 50, "only {tried} cases had a button to press");
+}
+
+/// The glyphs of a display list (nested lists too) on the line `y0..y1`:
+/// (font id, glyph id, x, size).
+fn glyphs_in(list: &renderfi::DisplayList, offset: (f32, f32), y0: f32, y1: f32, out: &mut Vec<(u32, u16, f32, f32)>) {
+    for c in &list.cmds {
+        match c {
+            renderfi::Cmd::Glyphs { origin, glyphs, .. } => {
+                for g in glyphs {
+                    let (x, y) = (offset.0 + origin.0 + g.x, offset.1 + origin.1 + g.y);
+                    if (y0..y1).contains(&y) {
+                        out.push((g.font.0, g.glyph.0, x, g.size));
+                    }
+                }
+            }
+            renderfi::Cmd::List { list, offset: o } => glyphs_in(list, (offset.0 + o.0, offset.1 + o.1), y0, y1, out),
+            _ => {}
+        }
+    }
+}
+
+/// The fonts demo in a window with a scale (1, 1.25 and 2), with the
+/// fonts of the system, drawn on Vulkan. In every frame of a pass from
+/// 100 to 900 the text has the same glyphs at the same size, each glyph is
+/// right of where it was or stays (the advances only grow), the ink grows
+/// steadily, and a weight between two faces blends from one of them
+/// towards the other without passing it. With Noto Sans installed (Thin,
+/// Light, Medium, Black) next to the bundled regular and bold faces, a
+/// weight such as 250 was the regular face drawn 150 lighter: its blend
+/// stopped at Light, so the text jumped to Light and back. A strip of
+/// frames goes to out/demo-loop-weight-strip-*.png.
+#[test]
+fn the_font_weight_grows_steadily_at_every_scale_on_vulkan() {
+    for scale in [1.0f32, 1.25, 2.0] {
+        // (a renderer for each window: its glyphs are those of one font collection)
+        let Ok(mut gpu) = rf_vulkan::VulkanRenderer::new(&rf_vulkan::VulkanOptions::default()) else {
+            eprintln!("SKIPPED: no Vulkan device");
+            return;
+        };
+        let mut t = T::open("text/fonts");
+        let window = t.window();
+        let (w, h) = (1280.0f32, 720.0f32);
+        let (pw, ph) = ((w * scale) as u32, (h * scale) as u32);
+        t.send([pf::Event::Resized { window, width: w as u32, height: h as u32, scale }]);
+        t.turns(5);
+        let vary = t.node(".vary");
+        t.ui().replay_animations(Some(vary));
+        let mut inks = Vec::new();
+        let mut runs = Vec::new();
+        let mut strip = renderfi::Surface::new(1, 1);
+        let mut first_rect = None;
+        for frame in 0..140 {
+            t.turns(1);
+            let r = t.ui().screen_rect(vary).unwrap();
+            let fr = *first_rect.get_or_insert(r);
+            assert!((r.height - fr.height).abs() < 0.5 && (r.y - fr.y).abs() < 0.5, "scale {scale}, frame {frame}: the text box moves: {r:?}, first {fr:?}");
+            let (list, fonts) = t.ui().prepare_frame(w, h);
+            let mut gl = Vec::new();
+            glyphs_in(list, (0.0, 0.0), r.y, r.y + r.height, &mut gl);
+            // (the glyphs of the text itself, not of a label next to it)
+            let big = gl.iter().map(|g| g.3).fold(0.0, f32::max);
+            assert!(big > 0.0, "scale {scale}, frame {frame}: no glyphs on the line of the text {r:?}");
+            gl.retain(|g| g.3 == big);
+            // each face drawn at another weight blends towards the next
+            // face and does not pass it (it starts from one of the two
+            // faces around the weight)
+            for g in &gl {
+                let id = renderfi::FontId(g.0);
+                if let Some((partner, _)) = fonts.weight_partner(id) {
+                    let (own, other) = (fonts.traits(renderfi::FontId(id.face().0)).weight as i32, fonts.traits(partner).weight as i32);
+                    assert!(id.synth_weight().abs() <= (other - own).abs(), "scale {scale}, frame {frame}: the face of {own} drawn {} heavier blends past the face of {other}", id.synth_weight());
+                }
+            }
+            let v = gpu.render_to_surface(list, fonts, pw, ph, scale, 0xFF00_0000).expect("Vulkan renders");
+            let dev = renderfi::Rect::new(r.x * scale, r.y * scale, r.width * scale, r.height * scale);
+            inks.push(ink(&v, dev));
+            runs.push(gl);
+            if frame % 10 == 0 {
+                // (every tenth frame, one under the other)
+                let (sw, sh) = (dev.width as u32, dev.height as u32 + 2);
+                let mut next = renderfi::Surface::new(sw, sh * (frame / 10 + 1));
+                let (old, ow) = strip.pixels();
+                let old: Vec<u32> = old.to_vec();
+                let oh = if ow > 1 { old.len() as u32 / ow } else { 0 };
+                let (px, nw) = next.pixels_mut();
+                for y in 0..oh.min(sh * (frame / 10)) {
+                    for x in 0..ow.min(nw) {
+                        px[(y * nw + x) as usize] = old[(y * ow + x) as usize];
+                    }
+                }
+                for y in 0..sh - 2 {
+                    for x in 0..sw {
+                        px[((sh * (frame / 10) + y) * nw + x) as usize] = v.pixel((dev.x as u32 + x).min(pw - 1), (dev.y as u32 + y).min(ph - 1));
+                    }
+                }
+                strip = next;
+            }
+        }
+        std::fs::create_dir_all("../../out").ok();
+        let _ = strip.save(std::path::Path::new(&format!("../../out/demo-loop-weight-strip-{scale}.png")));
+        // the same glyphs in every frame, in the same fonts or in fonts
+        // that only grow in weight
+        let ids = |g: &Vec<(u32, u16, f32, f32)>| g.iter().map(|x| x.1).collect::<Vec<_>>();
+        for (i, g) in runs.iter().enumerate() {
+            assert_eq!(ids(g), ids(&runs[0]), "scale {scale}, frame {i}: other glyphs");
+            assert!(g.iter().all(|x| x.3 == runs[0][0].3), "scale {scale}, frame {i}: another size: {g:?}");
+        }
+        let fonts: Vec<Vec<u32>> = runs.iter().map(|g| g.iter().map(|x| x.0).collect()).collect();
+        let xs: Vec<f32> = runs.iter().map(|g| g.last().map_or(0.0, |x| x.2)).collect();
+        eprintln!("scale {scale}: last glyph x {xs:?}\nfonts {:?}\ninks {inks:?}", fonts.iter().map(|f| format!("{:x}", f[0])).collect::<Vec<_>>());
+        let top = inks.iter().copied().fold(0.0, f64::max);
+        let rise: Vec<f64> = inks.windows(2).map(|w| w[1] - w[0]).collect();
+        let biggest = rise.iter().copied().fold(0.0, f64::max);
+        assert!(top > inks[0] * 1.5, "scale {scale}: the text gets much heavier: {inks:?}");
+        assert!(rise.iter().all(|d| *d >= -0.01 * top), "scale {scale}: the ink only grows in the first pass: {inks:?}");
+        assert!(biggest < (top - inks[0]) / 10.0, "scale {scale}: a jump of {biggest}: {inks:?}");
+        let moves: Vec<f32> = xs.windows(2).map(|w| w[1] - w[0]).collect();
+        assert!(moves.iter().all(|d| *d >= -0.01), "scale {scale}: the last glyph moves back: {xs:?}");
+        let span = xs[xs.len() - 1] - xs[0];
+        assert!(moves.iter().all(|d| *d <= span.abs() / 10.0 + 0.5), "scale {scale}: the last glyph jumps: {xs:?}");
+    }
+}
+
+/// Glass: the round play button in the frosted pane, drawn on Vulkan at
+/// several scales, also under the pointer. Its rim has no light fringe:
+/// along each ray from its middle, a pixel on the edge is not lighter
+/// than the button and the glass on both sides of it. (The white
+/// background color of the button showed through the soft edge of its
+/// gradient.) Vulkan and the CPU draw the same. Pictures, eight times
+/// larger: out/glass-play-*.png.
+#[test]
+fn the_glass_play_button_has_a_clean_round_edge() {
+    let Ok(mut gpu) = rf_vulkan::VulkanRenderer::new(&rf_vulkan::VulkanOptions::default()) else {
+        eprintln!("SKIPPED: no Vulkan device");
+        return;
+    };
+    let light = |p: u32| ((p >> 16) & 0xFF) + ((p >> 8) & 0xFF) + (p & 0xFF);
+    for scale in [1.0f32, 1.25, 1.5, 2.0] {
+        for hover in [false, true] {
+            let what = format!("scale {scale}{}", if hover { ", under the pointer" } else { "" });
+            let mut t = T::open("effects/glass");
+            let window = t.window();
+            let (w, h) = (1280.0f32, 720.0f32);
+            let (pw, ph) = ((w * scale) as u32, (h * scale) as u32);
+            t.send([pf::Event::Resized { window, width: w as u32, height: h as u32, scale }]);
+            t.turns(5);
+            let play = t.node(".play");
+            if hover {
+                let r = t.ui().screen_rect(play).unwrap();
+                t.send([pf::Event::PointerMoved { window, x: r.x + r.width / 2.0, y: r.y + r.height / 2.0 }]);
+                t.turns(20);
+            }
+            let r = t.ui().screen_rect(play).unwrap();
+            let (list, fonts) = t.ui().prepare_frame(w, h);
+            let v = gpu.render_to_surface(list, fonts, pw, ph, scale, 0xFF00_0000).expect("Vulkan renders");
+            let mut cpu = renderfi::Surface::new(pw, ph);
+            rf_render::FatmapRenderer::new(0).render(list, fonts, &mut cpu, scale, 0xFF00_0000);
+            let (cx, cy, radius) = ((r.x + r.width / 2.0) * scale, (r.y + r.height / 2.0) * scale, r.width / 2.0 * scale);
+            for (name, pic) in [("Vulkan", &v), ("CPU", &cpu)] {
+                for k in 0..72 {
+                    let a = k as f32 * std::f32::consts::TAU / 72.0;
+                    let at = |d: f32| pic.pixel((cx + a.cos() * d) as u32, (cy + a.sin() * d) as u32);
+                    let most = light(at(radius - 3.0)).max(light(at(radius + 3.0)));
+                    for d in [radius - 1.0, radius - 0.5, radius, radius + 0.5, radius + 1.0] {
+                        let p = at(d);
+                        assert!(light(p) <= most + 24, "{what}, {name}: a light pixel {p:08x} on the rim at {} degrees (around it {most})", k * 5);
+                    }
+                }
+            }
+            // the same edge on both
+            let (x0, y0, x1, y1) = ((cx - radius - 4.0) as u32, (cy - radius - 4.0) as u32, (cx + radius + 4.0) as u32, (cy + radius + 4.0) as u32);
+            let mut worst = 0;
+            for y in y0..y1 {
+                for x in x0..x1 {
+                    let (a, b) = (v.pixel(x, y), cpu.pixel(x, y));
+                    worst = worst.max((0..3).map(|k| ((a >> (k * 8)) & 0xFF).abs_diff((b >> (k * 8)) & 0xFF)).max().unwrap());
+                }
+            }
+            assert!(worst <= 40, "{what}: Vulkan and the CPU differ by {worst} at the button");
+            if !hover {
+                // 8 times larger, for the eye
+                let (cw, ch) = (x1 - x0, y1 - y0);
+                for (name, src) in [("vulkan", &v), ("cpu", &cpu)] {
+                    let mut big = renderfi::Surface::new(cw * 8, ch * 8);
+                    let (px, nw) = big.pixels_mut();
+                    for y in 0..ch * 8 {
+                        for x in 0..cw * 8 {
+                            px[(y * nw + x) as usize] = src.pixel(x0 + x / 8, y0 + y / 8);
+                        }
+                    }
+                    std::fs::create_dir_all("../../out").ok();
+                    let _ = big.save(std::path::Path::new(&format!("../../out/glass-play-{name}-{scale}.png")));
+                }
+            }
+        }
+    }
+}
+
 /// Press on `node`'s middle, move by `dx` in `steps` turns (one move a
 /// turn) and let go. `each` runs after every move.
 fn swipe(t: &mut T, node: NodeId, dx: f32, steps: usize, mut each: impl FnMut(&mut T, usize)) {
@@ -407,4 +670,3 @@ fn the_swipe_demo_springs_back_respects_reduced_motion_and_deletes_rows() {
     t.turns(60);
     assert_eq!(t.ui().select("#stage .item").unwrap().len(), 3, "Delete removed a row");
 }
-
