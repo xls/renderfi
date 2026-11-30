@@ -2576,10 +2576,19 @@ pub fn compute_layered_split(ctx: &Context, node: NodeId, parent_text: &TextStyl
 }
 
 /// A part of a widget (see `rf-widgets`) that is a piece of its look: not
-/// a label (its type name does not end with `-label`).
+/// its text (a type made from `text`, like a select's chosen text) and not
+/// a label (its type name ends with `-label`). As in browsers,
+/// `appearance: none` takes away the decoration, not the content.
 fn is_look_part(ctx: &Context, node: NodeId) -> bool {
     let Some(n) = ctx.node(node) else { return false };
-    !n.host.is_null() && n.get_set(a::PART).is_some() && ctx.type_info(node).and_then(|t| ctx.atom_name(t.name)).is_some_and(|name| !name.ends_with("-label"))
+    if n.host.is_null() || n.get_set(a::PART).is_none() {
+        return false;
+    }
+    let reg = ctx.registry();
+    if reg.find(a::TEXT).is_some_and(|text| reg.is_a(n.ty, text)) {
+        return false;
+    }
+    ctx.type_info(node).and_then(|t| ctx.atom_name(t.name)).is_some_and(|name| !name.ends_with("-label"))
 }
 
 /// The text properties CSS `inherit` copies from the parent's computed

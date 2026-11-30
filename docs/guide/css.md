@@ -700,7 +700,7 @@ On the web, `normal` is the light side until a page says it supports dark. In re
 
 A skin reads it with renderfi's `-rf-accent(<color>)`: the node's `accent-color`, or the color given when it is `auto`. The built-in skins write `background-color: -rf-accent(var(--accent))` for the filled parts.
 
-`appearance: none` (and `-webkit-appearance: none`) on a `checkbox`, `toggle`, `radio`, `slider` or `progress` hides its built-in parts (the box, the track, the fill, the thumb) but its label. Then the node's own CSS draws it: its background, border and radius, and rules with `:checked`. `auto` (the default) and the other values keep the built-in look. A slider without its parts shows no thumb: to change only how a part looks, style it with `::part()` (see [skinning](skinning.md)) and keep `appearance: auto`.
+`appearance: none` (and `-webkit-appearance: none`) on a `checkbox`, `toggle`, `radio`, `slider`, `progress` or `select` hides its built-in parts (the box, the track, the fill, the thumb, the arrow of a select) but its text: the label, and the chosen option of a select. As in browsers, the text stays laid out and drawn with the node's CSS, so an app can draw its own arrow next to it. Then the node's own CSS draws it: its background, border and radius, and rules with `:checked`. `auto` (the default) and the other values keep the built-in look. A slider without its parts shows no thumb: to change only how a part looks, style it with `::part()` (see [skinning](skinning.md)) and keep `appearance: auto`.
 
 ```css
 checkbox.pill { appearance: none; width: 36; height: 20; border-radius: 10; border-width: 1; border-color: #8a93a3; background-color: white }
