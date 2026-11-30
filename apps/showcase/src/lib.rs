@@ -950,7 +950,7 @@ fn siblings(ui: &Ui, node: NodeId) -> Vec<NodeId> {
 }
 
 /// The node's parent, its parent, and so on up to the root.
-fn ancestors(ui: &Ui, node: NodeId) -> Vec<NodeId> {
+pub(crate) fn ancestors(ui: &Ui, node: NodeId) -> Vec<NodeId> {
     let mut out = Vec::new();
     let mut at = ui.context().node(node).and_then(|n| n.parent);
     while let Some(n) = at {

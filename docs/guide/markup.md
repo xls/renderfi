@@ -583,21 +583,27 @@ A swipe-to-dismiss card is a few lines of app code (the [showcase](showcase.md) 
 ```rust
 // from: apps/showcase/src/gesture_demo.rs#swipe-card
 /// A card that follows a sideways drag (`on-pan="card" gesture-axis="x"`)
-/// and fades as it goes. Let go: it flies away when it was thrown or
-/// pulled far enough, else it springs back.
+/// and fades with the distance: at `away` it cannot be seen. Let go: it
+/// flies away when it was thrown or pulled far enough, else it springs
+/// back. The fade keeps to the distance while it flies.
 fn swipe_card(ui: &mut Ui, a: &Action) {
-    let width = ui.layout(a.node).map_or(300.0, |l| l.rect.width);
-    let x = |kind, to: f32| MotionInfo { node: a.node, channel: MotionChannel::TranslateX, kind, to, ..Default::default() };
-    let fade = |to: f32| MotionInfo { node: a.node, channel: MotionChannel::Opacity, kind: MotionKind::Set, to, ..Default::default() };
-    let _ = match a.event {
-        "pan-start" | "pan" => ui.set_motion(&x(MotionKind::Set, a.dx)).and_then(|_| ui.set_motion(&fade(1.0 - (a.dx.abs() / width).min(0.7)))),
-        // rest at one of three places: away to the left, home, away to the right
+    let away = ui.layout(a.node).map_or(300.0, |l| l.rect.width);
+    let seen = |x: f32| (1.0 - x.abs() / away).max(0.0);
+    let motion = |channel, kind, to: f32, velocity: f32| MotionInfo { node: a.node, channel, kind, to, velocity, ..Default::default() };
+    let (x, fade) = match a.event {
+        "pan-start" | "pan" => (motion(MotionChannel::TranslateX, MotionKind::Set, a.dx, 0.0), motion(MotionChannel::Opacity, MotionKind::Set, seen(a.dx), 0.0)),
         "pan-end" | "pan-cancel" => {
-            let away = [-width * 1.5, 0.0, width * 1.5];
-            ui.set_motion(&MotionInfo { velocity: a.vx, points: &away, action: "card.gone", ..x(MotionKind::Snap, 0.0) }).and_then(|_| ui.set_motion(&fade(1.0)))
+            // rest where a fling would: away to the left, home, or away to the right
+            let from = ui.motion_value(a.node, MotionChannel::TranslateX).0;
+            let to = renderfi::motion::nearest_point(&[-away, 0.0, away], from + a.vx * renderfi::motion::DECAY_TAU);
+            // two equal springs: the opacity is a straight function of x on the whole way
+            let rate = if to == from { 0.0 } else { (seen(to) - seen(from)) / (to - from) };
+            let x = MotionInfo { action: if to == 0.0 { "" } else { "card.gone" }, ..motion(MotionChannel::TranslateX, MotionKind::Spring, to, a.vx) };
+            (x, motion(MotionChannel::Opacity, MotionKind::Spring, seen(to), a.vx * rate))
         }
-        _ => Ok(()),
+        _ => return,
     };
+    let _ = ui.set_motion(&x).and_then(|_| ui.set_motion(&fade));
 }
 ```
 
