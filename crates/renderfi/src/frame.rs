@@ -3047,13 +3047,33 @@ fn text_leaf_styled(ctx: &Context, node: NodeId, types: TextTypes, layouts: &[Op
     if is(types.text) {
         return n.children.is_empty() || is(types.input) || !holds_boxes(own);
     }
+    // (a box is asked this once for each of its children when they are
+    // placed: it must not look at all its children to say no)
+    if !is(types.span) {
+        return false;
+    }
+    #[cfg(test)]
+    SPAN_KIDS_SEEN.set(SPAN_KIDS_SEEN.get() + n.children.len() as u64);
     // (a span with only boxes in it, no words, is a box: its boxes are its
     // children, and a positioned one places against it)
     let words = n.children.is_empty() || n.get_set(atoms::TEXT).and_then(Value::as_str).is_some_and(|t| !t.is_empty()) || n.children.iter().any(|&c| is_kind(ctx, c, types.span) || is_kind(ctx, c, types.text));
     // (nor is a span among boxes with `display: flex` or `grid`: its
     // children are its items, as for a text node)
     let items = !n.children.is_empty() && own.is_some_and(|cs| cs.items) && n.get_set(atoms::TEXT).and_then(Value::as_str).is_none_or(str::is_empty);
-    is(types.span) && words && !items && !in_text(ctx, node, types, layouts)
+    words && !items && !in_text(ctx, node, types, layouts)
+}
+
+#[cfg(test)]
+thread_local! {
+    /// The children `text_leaf_styled` may have looked at (for tests: only
+    /// the children of spans, never the rows of a box).
+    static SPAN_KIDS_SEEN: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+/// The children [`text_leaf`] may have looked at on this thread.
+#[cfg(test)]
+pub(crate) fn span_kids_seen() -> u64 {
+    SPAN_KIDS_SEEN.get()
 }
 
 /// A piece of text that takes the pointer: one with a handler of its own
@@ -7629,7 +7649,11 @@ impl FrameState {
             }
         }
         let env = PlaceEnv { ctx, fonts, font_set, inputs, types, svg_type: ctx.registry().find(atoms::SVG) };
-        self.place_nodes(&env, root, &todo, &mut rebuild);
+        {
+            rf_trace::zone!("ui.text.place");
+            self.place_nodes(&env, root, &todo, &mut rebuild);
+        }
+        rf_trace::zone!("ui.text.after");
         // anchored nodes: placed next to their anchors, now that every
         // other box has its place (anchor_pos.rs)
         if !self.anchors.is_empty() {
