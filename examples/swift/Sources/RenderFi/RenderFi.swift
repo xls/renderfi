@@ -2269,9 +2269,9 @@ public struct InputEvent {
     public var character: UInt32
     /// Modifier keys held (any event type may set it).
     public var modifiers: ModifierFlags
-    /// Pointer events: mouse, pen or touch. Kept for touch and pen support: not used yet.
+    /// Pointer events (move, down, up, leave, cancel): mouse, pen or touch. Give every finger and pen event with its kind: a finger then works as in a phone's browser. A drag scrolls the scroll container under it (as touch-action allows) and flings on, a tap clicks and gives the focus, a long press is a right click (the context menu), :hover goes when the finger leaves, and two fingers pinch an on-pinch node or scroll together. A pen scrolls and taps like a finger and hovers like a mouse.
     public var pointerKind: PointerKind
-    /// Pointer events: tells pointers apart (the fingers of a multi-touch, a pen, the mouse). 0 for the mouse. Not used yet.
+    /// Pointer events of a pen or a finger: tells pointers apart (the fingers of a multi-touch). Each finger keeps its id from down to up (the web's PointerEvent.pointerId). 0 for the mouse.
     public var pointerId: UInt32
     /// Pen and touch: 0 to 1 (0.5 when the device cannot tell). Not used yet.
     public var pressure: Float

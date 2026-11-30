@@ -28,7 +28,7 @@
 use crate::app::{Actions, TestApp};
 use crate::driver::Driver;
 use crate::keys;
-use renderfi::{Input, Modifiers, PinchPhase, ScrollPhase, ScrollSource};
+use renderfi::{Input, Modifiers, PinchPhase, PointerEvent, PointerKind, PointerPhase, ScrollPhase, ScrollSource};
 use std::fmt::Write;
 use std::path::PathBuf;
 
@@ -115,8 +115,18 @@ pub fn line(event: &Input) -> String {
         Input::Pinch { x, y, phase: PinchPhase::Begin, .. } => format!("pinch-begin {x} {y}"),
         Input::Pinch { x, y, phase: PinchPhase::End, .. } => format!("pinch-end {x} {y}"),
         Input::Pinch { x, y, scale, rotation, phase: PinchPhase::Change } => format!("pinch {x} {y} {scale} {rotation}"),
+        // `touch down 1 10 20 primary`: the device, what it did, its id, where, the button
+        Input::Pointer(e) => {
+            let kind = KINDS.iter().find(|k| k.0 == e.kind).map_or("touch", |k| k.1);
+            let phase = POINTER_PHASES.iter().find(|p| p.0 == e.phase).map_or("move", |p| p.1);
+            format!("{kind} {phase} {} {} {} {}", e.id, e.x, e.y, keys::button_name(e.button))
+        }
     }
 }
+
+const KINDS: [(PointerKind, &str); 3] = [(PointerKind::Mouse, "mouse"), (PointerKind::Pen, "pen"), (PointerKind::Touch, "touch")];
+const POINTER_PHASES: [(PointerPhase, &str); 5] =
+    [(PointerPhase::Move, "move"), (PointerPhase::Down, "down"), (PointerPhase::Up, "up"), (PointerPhase::Cancel, "cancel"), (PointerPhase::Leave, "leave")];
 
 const SOURCES: [(ScrollSource, &str); 4] = [(ScrollSource::Unknown, "unknown"), (ScrollSource::Wheel, "wheel"), (ScrollSource::Touchpad, "touchpad"), (ScrollSource::Touch, "touch")];
 const PHASES: [(ScrollPhase, &str); 5] = [
@@ -223,6 +233,15 @@ pub fn parse(script: &str) -> Result<Vec<ScriptStep>, String> {
                 let n: Vec<f32> = rest.split_whitespace().map(|n| n.parse().map_err(|_| bad("not a number"))).collect::<Result<_, _>>()?;
                 let [x, y, scale, rotation] = n[..] else { return Err(bad("needs x, y, the scale change and the angle change")) };
                 Input::Pinch { x, y, scale, rotation, phase: PinchPhase::Change }
+            }
+            "touch" | "pen" | "mouse" => {
+                let kind = KINDS.iter().find(|k| k.1 == word).map_or(PointerKind::Touch, |k| k.0);
+                let mut words = rest.split_whitespace();
+                let phase = words.next().and_then(|w| POINTER_PHASES.iter().find(|p| p.1 == w)).ok_or_else(|| bad("unknown pointer phase"))?.0;
+                let n: Vec<f32> = words.by_ref().take(3).map(|n| n.parse().map_err(|_| bad("not a number"))).collect::<Result<_, _>>()?;
+                let [id, x, y] = n[..] else { return Err(bad("needs the id, x and y")) };
+                let button = keys::parse_button(words.next().unwrap_or("primary")).ok_or_else(|| bad("unknown button"))?;
+                Input::Pointer(PointerEvent { phase, x, y, button, kind, id: id as u32, ..Default::default() })
             }
             "wait" => {
                 out.push(ScriptStep::Wait(rest.trim().parse().map_err(|_| bad("not a number"))?));
@@ -331,6 +350,8 @@ mod tests {
             Input::DropMove { x: 3.0, y: 4.0 },
             Input::Drop { x: 3.0, y: 4.0, mime: "text/uri-list".into(), data: b"file:///a \"b\".png\r\n".to_vec() },
             Input::DropLeave,
+            Input::Pointer(renderfi::PointerEvent { phase: renderfi::PointerPhase::Down, x: 5.0, y: 6.5, kind: renderfi::PointerKind::Touch, id: 3, ..Default::default() }),
+            Input::Pointer(renderfi::PointerEvent { phase: renderfi::PointerPhase::Up, x: 5.0, y: 6.5, button: PointerButton::Secondary, kind: renderfi::PointerKind::Pen, id: 2, ..Default::default() }),
         ];
         let mut r = Recorder::new();
         for (i, e) in events.iter().enumerate() {

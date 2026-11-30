@@ -68,6 +68,7 @@ mod html_forms;
 pub use html_forms::{RESET as FORM_RESET, SUBMIT as FORM_SUBMIT, encode_form_data};
 mod input;
 pub mod gesture;
+mod touch;
 mod dnd;
 pub use dnd::{AUTO_SCROLL_EDGE, AUTO_SCROLL_SPEED};
 pub mod motion;
@@ -124,10 +125,10 @@ pub use inspect::{STYLE_CATEGORIES, TOOL_SHEET, DeclState, EditChange, MatchedSt
 pub use rf_core::Mode;
 pub use rf_util::cancel::{CancelReason, CancelToken};
 pub use rf_util::promise::Promise;
-pub use rf_markup::{ColorScheme, Contrast, Pointer};
+pub use rf_markup::{ColorScheme, Contrast, Pointer, PointerDevices};
 pub use rf_markup::{AttrSpan, DeclSpan, NodeSpan, Pos, RuleSpan, Span};
 pub use clipboard::{ClipboardRequest, EditCommand, EditKeys};
-pub use input::{Action, Input, Key, Modifiers, PointerButton};
+pub use input::{Action, Input, Key, Modifiers, PointerButton, PointerEvent, PointerKind, PointerPhase, TOUCH_SLOP};
 pub use gesture::{Axis, Pan, PanStep, PinchPhase};
 pub use motion::{MotionChannel, MotionInfo, MotionKind};
 pub use scroll::{ScrollAlign, ScrollBehavior, ScrollConfig, ScrollIntoView, ScrollOptions, ScrollPhase, ScrollSource};
@@ -208,13 +209,12 @@ struct Look {
     system_scheme: ColorScheme,
     forced_scheme: Option<ColorScheme>,
     contrast: Contrast,
-    pointer: Pointer,
-    hover: bool,
+    pointer: PointerDevices,
 }
 
 impl Default for Look {
     fn default() -> Self {
-        Look { system_scheme: ColorScheme::Light, forced_scheme: None, contrast: Contrast::NoPreference, pointer: Pointer::Fine, hover: true }
+        Look { system_scheme: ColorScheme::Light, forced_scheme: None, contrast: Contrast::NoPreference, pointer: PointerDevices::MOUSE }
     }
 }
 
@@ -925,7 +925,6 @@ impl Ui {
             material: self.window_material,
             color_scheme: self.preferred_color_scheme(),
             contrast: self.look.contrast,
-            hover: self.look.hover,
             pointer: self.look.pointer,
             // (1 until a renderer or the window sets the scale)
             resolution: if self.frame.pixel_scale > 0.0 { self.frame.pixel_scale } else { 1.0 },
@@ -1005,11 +1004,18 @@ impl Ui {
         self.set_look(Look { contrast, ..self.look });
     }
 
-    /// The main pointing device, for `@media (pointer)` and `(hover)` (and
-    /// `any-pointer`, `any-hover`): a mouse is `Fine` and can hover (the
-    /// default); a touch screen is `Coarse` and cannot.
-    pub fn set_pointer(&mut self, pointer: Pointer, hover: bool) {
-        self.set_look(Look { pointer, hover, ..self.look });
+    /// The pointing devices, for `@media (pointer)`, `(hover)` (the main
+    /// one) and `(any-pointer)`, `(any-hover)` (all of them). The default
+    /// is a mouse ([`PointerDevices::MOUSE`]); a phone is
+    /// [`PointerDevices::TOUCH`]. rf-app sets what the platform says
+    /// (`rf_platform::Appearance::pointer`).
+    pub fn set_pointer_devices(&mut self, devices: PointerDevices) {
+        self.set_look(Look { pointer: devices, ..self.look });
+    }
+
+    /// The pointing devices `@media` sees ([`Ui::set_pointer_devices`]).
+    pub fn pointer_devices(&self) -> PointerDevices {
+        self.look.pointer
     }
 
     /// Make the style index from the sheets (with the live style edits of
@@ -1915,6 +1921,8 @@ mod scrollbar_tests;
 mod tests;
 #[cfg(test)]
 mod gesture_tests;
+#[cfg(test)]
+mod touch_tests;
 #[cfg(test)]
 mod dnd_tests;
 #[cfg(test)]

@@ -71,7 +71,7 @@ mod panic_tests;
 mod native_contract_tests;
 
 use generated::*;
-use renderfi::{Action, Atom, Error, Input, Key, Kind, Length, Modifiers, NodeId, Op, PointerButton, Remote, TypeId, Ui, Value};
+use renderfi::{Action, Atom, Error, Input, Key, Kind, Length, Modifiers, NodeId, Op, PointerButton, PointerEvent, PointerKind, PointerPhase, Remote, TypeId, Ui, Value};
 use renderfi::{ScrollAlign, ScrollBehavior, ScrollIntoView, ScrollOptions, ScrollPhase, ScrollSource};
 use renderfi::{MotionChannel, MotionInfo, MotionKind, PinchPhase};
 use std::collections::VecDeque;
@@ -2017,6 +2017,23 @@ fn input_from_c(e: &RfInputEvent) -> Option<Input> {
         logo: e.modifiers & RF_MODIFIER_LOGO_BIT != 0,
     };
     let button = PointerButton::from_index(e.button.max(0) as u32);
+    // a finger or a pen goes through the touch model (renderfi's touch.rs)
+    let kind = match e.pointerKind {
+        RF_POINTER_KIND_PEN => Some(PointerKind::Pen),
+        RF_POINTER_KIND_TOUCH => Some(PointerKind::Touch),
+        _ => None,
+    };
+    let phase = match e.r#type {
+        RF_INPUT_POINTER_MOVE => Some(PointerPhase::Move),
+        RF_INPUT_POINTER_DOWN => Some(PointerPhase::Down),
+        RF_INPUT_POINTER_UP => Some(PointerPhase::Up),
+        RF_INPUT_POINTER_LEAVE => Some(PointerPhase::Leave),
+        RF_INPUT_POINTER_CANCEL => Some(PointerPhase::Cancel),
+        _ => None,
+    };
+    if let (Some(kind), Some(phase)) = (kind, phase) {
+        return Some(Input::Pointer(PointerEvent { phase, x: e.x, y: e.y, button, mods, kind, id: e.pointerId }));
+    }
     let key = || -> Option<Key> {
         Some(match e.key {
             RF_KEY_CHARACTER => Key::Char(char::from_u32(e.character)?),
