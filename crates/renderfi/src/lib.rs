@@ -1870,6 +1870,8 @@ mod first_line_tests;
 #[cfg(test)]
 mod skip_ink_tests;
 #[cfg(test)]
+mod textfield_tests;
+#[cfg(test)]
 mod cascade_tests;
 #[cfg(test)]
 mod counters_tests;
