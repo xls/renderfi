@@ -1273,6 +1273,7 @@ Cards whose title, text and buttons line up across a row, with subgrid rows:
 | `fit-content` | as wide as its content, but not wider than the room it has, and not narrower than `min-content` |
 
 For a `height` the three mean the same: the height of the content. A box with such a size is not stretched by `align-items: stretch` and does not fill a block parent.
+A box with an `auto` width that is not stretched gets the `fit-content` width too: a flex item in a column with `align-items: center` (or `flex-start`, `flex-end`, or `auto` side margins), a grid item with `justify-self` other than `stretch`, and a box with `position: absolute`. When its text wraps, the box is as wide as the room (within its `max-width`), not as its longest line, as in browsers.
 In `min-width` and `max-width` they bound the size the box gets otherwise: `max-width: min-content` keeps a wide box as narrow as its longest word, `min-width: max-content` keeps a narrow one on one line. The content is measured without the box's own `width`. The other bounds of the box still hold when it is measured.
 As a `flex-basis` they are the content size (`fit-content` counts as `max-content`).
 In `min-width`, `max-width`, `min-height` and `max-height` they are read but do nothing (they count as `auto`). `fit-content(length)` is not supported.
@@ -1774,7 +1775,7 @@ How renderfi selects text, and where it differs from browsers:
 - `caret-color` colors the caret of a text field and of the code editor; `auto` (the default) is the text color, and `transparent` hides the caret.
 - `contenteditable` is not supported: markup with it gets a warning. Use an `input`, a `textarea` (with `rich` for styled text) or the code editor.
 
-**`font-variant-numeric: tabular-nums`** gives the digits 0 to 9 one width, so numbers line up in columns. When the font has tabular digits (the OpenType feature `tnum`), its own digit shapes are used. When it has none, each digit gets the width of the widest digit and keeps its shape. This works with every font. The built-in fonts already have digits of one width.
+**`font-variant-numeric: tabular-nums`** gives the digits 0 to 9 one width, so numbers line up in columns. When the font has tabular digits (the OpenType feature `tnum`), its own digit shapes are used. When it has none, nothing changes, as in browsers: the digits keep their own widths. The built-in fonts already have digits of one width.
 
 ### Crisp text
 
@@ -1855,7 +1856,7 @@ A stylesheet can name font files itself, like on the web. Here no file is there,
 - `src` places are tried in order. `url()` is a file of the assets or a URL, read through the asset sources (`ui.set_assets`, `ui.set_url_source`); a relative path is from the sheet's file. A network font never blocks: the text uses the next family of its `font-family` list until the font is there (as `font-display: swap` does in browsers; every `font-display` value works like that). `local()` is an installed font, when system fonts are on.
 - TrueType (`.ttf`), OpenType (`.otf`) and WOFF (`.woff`) files work. **WOFF2 does not**: a warning says so and the next place is tried, so list a `.ttf` or `.woff` after it.
 - `font-weight` (one weight, or a range like `100 900` for a variable font), `font-style` and `unicode-range` say which text the face is for. Faces of one family with different `unicode-range`s share the text by character.
-- `font-variation-settings` in the rule sets axes of a variable font for every use of the face. `font-stretch` (or `font-width`: one width, or a range like `75% 125%` for a variable font) says which widths the face is for (see [Font widths](#font-widths)). Other descriptors (`size-adjust`, the `*-override`s) are read and change nothing; an unknown one gives a warning.
+- `font-variation-settings` in the rule sets axes of a variable font for every use of the face. `font-stretch` (or `font-width`: one width, or a range like `75% 125%` for a variable font) says which widths the face is for (see [Font widths](#font-widths)). `size-adjust: 92.3%` scales the face: its glyphs, advances and metrics (ascent, descent, x-height, cap height, `ch`) are those of the font at 92.3% of the size. `line-height: normal` comes from the scaled metrics; a line height in px or as a number does not. `ascent-override`, `descent-override` and `line-gap-override` (`normal` or a percentage of the font size) take the place of the metrics of the font, and `size-adjust` scales them as well. Each face has its own, so a fallback face can have other values. `font-named-instance` is read and changes nothing; an unknown descriptor gives a warning.
 - A rule is loaded once: a sheet loaded again does not load its fonts again. A sandboxed document's `@font-face` rules are not loaded.
 
 #### Variable fonts

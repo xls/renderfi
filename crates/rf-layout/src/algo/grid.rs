@@ -1222,17 +1222,14 @@ impl<'t, T: LayoutTree> Ctx<'t, T> {
         if it.align[a] == AlignItems::Stretch && !auto_s && !auto_e && !ax(cs.size, a).is_intrinsic() {
             return clamp(it.area[a] - it.msum[a], ax(s.min, a), ax(s.max, a)).max(ax(it.pb, a));
         }
-        let inp = if a == 0 {
+        if a == 0 {
             let room = (it.area[0] - it.msum[0]).max(0.0);
-            Inputs::measure(
-                NONE,
-                Size { width: area.width, height: None },
-                Size { width: Definite(room), height: MaxContent },
-            )
-        } else {
-            Self::row_inputs(it)
-        };
-        ax(self.compute(it.node, inp).size, a)
+            let parent = Size { width: area.width, height: None };
+            let w = self.compute(it.node, Inputs::measure(NONE, parent, Size { width: Definite(room), height: MaxContent })).size.width;
+            // (text that wraps in the room makes the item as wide as the room)
+            return self.fit_width(it.node, w, room, None, parent, MaxContent).unwrap_or(w);
+        }
+        ax(self.compute(it.node, Self::row_inputs(it)).size, a)
     }
 
     /// Lend the subgrids among the items of `g` what they need of its

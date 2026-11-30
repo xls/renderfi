@@ -1782,7 +1782,7 @@ pub(crate) fn font_units(fonts: &FontCollection, set: &FontSet, t: &TextStyle) -
         return guess;
     }
     let em = m.units_per_em as f32;
-    let advance = |c: char| font.glyph_id(c).map(|g| font.advance(g) / em).filter(|a| *a > 0.0);
+    let advance = |c: char| font.glyph_id(c).map(|g| font.advance(g) * font.size_adjust() / em).filter(|a| *a > 0.0);
     let height = |h: f32| (h > 0.0).then_some(h / em);
     rf_core::FontUnits {
         ch: advance('0').unwrap_or(guess.ch),
