@@ -135,6 +135,56 @@ fn masks() {
 }
 
 #[test]
+fn a_mask_with_a_hole_keeps_all_its_shapes() {
+    // a white rect and a black circle over it: both stay in the mask, in
+    // order (the drawer takes the luminance of them together)
+    let n = nodes(
+        r##"<svg viewBox="0 0 100 100"><mask id="m" maskUnits="userSpaceOnUse" x="-10" y="-10" width="120" height="120"><rect x="-10" y="-10" width="120" height="120" fill="#fff"/><circle cx="50" cy="50" r="20" fill="#000"/></mask><g mask="url(#m)"><circle cx="50" cy="50" r="40" fill="#fff"/></g></svg>"##,
+    );
+    let g = the_group(&n[0]);
+    let m = g.mask.as_ref().unwrap();
+    assert!(m.luminance);
+    assert_eq!(m.as_rect(), None);
+    let fills: Vec<_> = m.nodes.iter().map(|n| if let Node::Shape(it) = n { it.fill.clone() } else { panic!("{n:?}") }).collect();
+    assert_eq!(fills, [Some(Paint::Color(0xffff_ffff)), Some(Paint::Color(0xff00_0000))]);
+    assert_eq!(g.bounds, [10.0, 10.0, 80.0, 80.0]);
+    // the pupil placed by transforms on a group and on the circle
+    let n = nodes(
+        r##"<svg viewBox="0 0 100 100"><mask id="m" maskUnits="userSpaceOnUse" x="-10" y="-10" width="120" height="120"><rect x="-10" y="-10" width="120" height="120" fill="#fff"/><g fill="#000" transform="translate(50 50) scale(20)"><circle r="1" transform="scale(1)"/></g></mask><g mask="url(#m)"><circle r="1" fill="#fff" transform="translate(50 50) scale(40)"/></g></svg>"##,
+    );
+    let g = the_group(&n[0]);
+    assert_eq!(g.bounds, [10.0, 10.0, 80.0, 80.0]);
+    let m = g.mask.as_ref().unwrap();
+    assert!(matches!(&m.nodes[1], Node::Shape(it) if it.transform == [20.0, 0.0, 0.0, 20.0, 50.0, 50.0] && it.fill == Some(Paint::Color(0xff00_0000))));
+    // mask-type: alpha in CSS too
+    let n = nodes(r##"<svg><style>mask { mask-type: alpha }</style><mask id="m"><rect width="9" height="9"/><circle r="2"/></mask><rect width="10" height="10" mask="url(#m)"/></svg>"##);
+    assert!(!the_group(&n[0]).mask.as_ref().unwrap().luminance);
+    // a mask and a clip path: the clip goes around the group of the mask
+    let n = nodes(
+        r##"<svg viewBox="0 0 100 100"><clipPath id="a"><rect x="5" y="5" width="90" height="90"/></clipPath><mask id="m"><rect width="100" height="100" fill="#fff"/><circle cx="50" cy="50" r="20"/></mask><g clip-path="url(#a)" mask="url(#m)"><circle cx="50" cy="50" r="40" fill="#fff"/></g></svg>"##,
+    );
+    let outer = the_group(&n[0]);
+    assert_eq!(outer.mask.as_ref().unwrap().as_rect(), Some([5.0, 5.0, 90.0, 90.0]));
+    let inner = the_group(&outer.children[0]);
+    assert!(inner.mask.as_ref().unwrap().luminance);
+    // the default region is -10% to 110% of the box (10 to 90): 2 to 98
+    let region = &inner.mask.as_ref().unwrap().nodes;
+    assert!(matches!(region.as_slice(), [Node::Group(g)] if g.mask.as_ref().unwrap().as_rect() == Some([2.0, 2.0, 96.0, 96.0]) && g.children.len() == 2));
+}
+
+#[test]
+fn mask_units_and_content_units() {
+    // objectBoundingBox (the default): the region is -10% to 110% of the box
+    let n = nodes(r##"<svg><mask id="m" x="0" y="0" width="0.5" height="1"><rect width="100" height="100" fill="#fff"/></mask><rect x="10" y="10" width="20" height="10" mask="url(#m)"/></svg>"##);
+    let m = the_group(&n[0]).mask.as_ref().unwrap();
+    assert!(matches!(&m.nodes[0], Node::Group(g) if g.mask.as_ref().unwrap().as_rect() == Some([10.0, 10.0, 10.0, 10.0])));
+    // maskContentUnits="objectBoundingBox": the content is scaled to the box
+    let n = nodes(r##"<svg><mask id="m" maskContentUnits="objectBoundingBox"><rect width=".5" height="1" fill="#fff"/></mask><rect x="10" y="10" width="20" height="10" mask="url(#m)"/></svg>"##);
+    let m = the_group(&n[0]).mask.as_ref().unwrap();
+    assert!(matches!(&m.nodes[0], Node::Shape(it) if it.transform == [20.0, 0.0, 0.0, 10.0, 10.0, 10.0]));
+}
+
+#[test]
 fn filters_become_steps() {
     let n = nodes(r##"<svg><filter id="f"><feGaussianBlur stdDeviation="2"/></filter><rect width="10" height="10" filter="url(#f)" transform="scale(3)"/></svg>"##);
     assert_eq!(the_group(&n[0]).filter, vec![FilterOp::Blur(6.0)]);

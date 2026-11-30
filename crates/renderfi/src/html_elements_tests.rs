@@ -61,14 +61,14 @@ fn a_button_holds_elements() {
     let save = id(&ui, "save");
     assert_eq!(type_name(&ui, save), "button");
     // a box: the icon and the text are items of its row
-    assert_eq!(kids(&ui, save), ["img", "text"]);
+    assert_eq!(kids(&ui, save), ["img", "anonymous-text"]);
     let (icon, label, button) = (rect(&ui, "icon"), ui.layout(ui.context().node(save).unwrap().children[1]).unwrap().rect, rect(&ui, "save"));
     assert!(label.x >= icon.x + icon.width + 8.0 - 0.01, "the gap of the button's row: {icon:?} {label:?}");
     assert!((icon.y + icon.height / 2.0 - (button.y + button.height / 2.0)).abs() < 1.0, "the content is centered: {icon:?} in {button:?}");
     // text only: one text child
     assert_eq!(kids(&ui, id(&ui, "plain")), ["text"]);
     // spans in spans and text: one text child that holds them
-    assert_eq!(kids(&ui, id(&ui, "deep")), ["text"]);
+    assert_eq!(kids(&ui, id(&ui, "deep")), ["anonymous-text"]);
     // a click on the icon or on the text is a click on the button
     let a = click(&mut ui, "icon");
     assert!(a.iter().any(|a| &*a.name == "save" && a.node == save), "{a:?}");

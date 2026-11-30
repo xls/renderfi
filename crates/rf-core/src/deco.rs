@@ -317,7 +317,7 @@ pub struct Side {
 }
 
 /// CSS `outline`: a ring around the border box. It takes no room in the layout.
-#[derive(Clone, Copy, Debug, PartialEq, Default)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Outline {
     pub width: f32,
     /// The gap between the border box and the ring (negative: inside).
@@ -325,6 +325,13 @@ pub struct Outline {
     /// Straight alpha. Alpha 0: the text color.
     pub color: u32,
     pub line: Line,
+}
+
+/// No outline: the style is `none`, as in CSS (a width alone draws nothing).
+impl Default for Outline {
+    fn default() -> Outline {
+        Outline::NONE
+    }
 }
 
 impl Outline {

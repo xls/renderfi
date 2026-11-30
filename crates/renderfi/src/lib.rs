@@ -2093,6 +2093,10 @@ mod view_transition_tests;
 #[cfg(test)]
 mod html_tests;
 #[cfg(test)]
+mod blockify_tests;
+#[cfg(test)]
+mod structural_tests;
+#[cfg(test)]
 mod html_elements_tests;
 #[cfg(test)]
 mod fontvariant_tests;
@@ -2106,6 +2110,8 @@ mod first_line_tests;
 mod skip_ink_tests;
 #[cfg(test)]
 mod svg_paint_tests;
+#[cfg(test)]
+mod svg_mask_tests;
 mod svg_shapes;
 mod tree_values;
 #[cfg(test)]

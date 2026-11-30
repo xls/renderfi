@@ -33,7 +33,7 @@ The check proves that the engine takes a feature. It does not prove that every c
 
 | part | done | partial | missing | not planned: legacy |
 |---|---|---|---|---|
-| 1. CSS | 120 | 20 | 16 | 3 |
+| 1. CSS | 121 | 20 | 16 | 3 |
 | 2. DOM and platform APIs | 36 | 21 | 4 | 1 |
 | 3. Library patterns | 25 | 7 | 1 | 0 |
 | 4. Renderfi-only features | 15 | 0 | 0 | 0 |
@@ -56,6 +56,7 @@ The largest missing parts for a port of a React app:
 | web feature | renderfi | status | proof | demo |
 |---|---|---|---|---|
 | `display: block`, `display: flex`, `display: grid`, `display: inline`, `display: inline-block`, `display: inline-flex`, `display: inline-grid`, `display: none` | the same; the default of `box` is `flex`, the HTML preset gives `div` the web's `block`: [Layout](guide/css.md#layout) | done | `crates/rf-layout/src/tests/block.rs`, `crates/renderfi/tests/css_parity.rs` | |
+| blockification: an inline element (`span`, `a`, `label` ...) in a flex or grid container is an item with its own box (`width`, `margin`, `flex`, grid placement), loose text there an anonymous item | the same with the HTML preset; also a text node with `display: flex` or `grid` set lays its children out as items: [Porting from the web](guide/porting-from-the-web.md#text-in-blocks) | done | `crates/renderfi/src/blockify_tests.rs` | |
 | `display: contents` | the same: no box of its own (no padding, border, background, opacity, transform), the children are laid out, drawn and hit as children of the parent, events and `:hover` go through it. renderfi's `contents-box` keeps the box around the children (table rows of the HTML preset): [Display and lists](guide/css.md#display-and-lists) | done | `crates/renderfi/src/display_tests.rs`, `crates/rf-layout/src/tests/grid.rs` | `layout/contents` |
 | `display: flow-root`, `display: list-item`, `display: block flow-root`, `display: inline flex` | the same; a list item gets a marker node that `::marker` styles: [Display and lists](guide/css.md#display-and-lists) | done | `crates/renderfi/src/display_tests.rs`, `crates/rf-layout/src/tests/block.rs`, `crates/rf-markup/src/shorthand.rs` | `text/markers` |
 | `display: -webkit-box`, `-webkit-box-orient: vertical`, `-webkit-line-clamp: 2` | read as `display: block` and `line-clamp`: [-webkit- names](guide/css.md#-webkit--names) | done | `crates/renderfi/src/web_tests.rs` (`webkit_names_are_read_as_the_standard_properties`), `crates/rf-markup/src/shorthand.rs` | |

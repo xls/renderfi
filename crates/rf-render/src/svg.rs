@@ -571,7 +571,7 @@ impl Picture {
     pub fn draw_with(&self, dl: &mut DisplayList, place: &Transform, env: &DrawEnv) {
         let s = (place[0] * place[3] - place[1] * place[2]).abs().sqrt();
         let cx = Cx { place, s, env };
-        cx.nodes(dl, &self.nodes, env.opacity, false);
+        cx.nodes(dl, &self.nodes, env.opacity);
     }
 }
 
@@ -586,12 +586,11 @@ impl Cx<'_> {
         map_rect(self.place, r)
     }
 
-    /// `lum`: the nodes draw a luminance mask.
-    fn nodes(&self, dl: &mut DisplayList, nodes: &[Node], opacity: f32, lum: bool) {
+    fn nodes(&self, dl: &mut DisplayList, nodes: &[Node], opacity: f32) {
         for n in nodes {
             match n {
-                Node::Shape(sh) => self.shape(dl, sh, opacity, lum),
-                Node::Group(g) => self.group(dl, g, opacity, lum),
+                Node::Shape(sh) => self.shape(dl, sh, opacity, false),
+                Node::Group(g) => self.group(dl, g, opacity),
                 Node::Image(i) => {
                     let t = mul(self.place, &i.transform);
                     let op = opacity * i.opacity;
@@ -621,7 +620,7 @@ impl Cx<'_> {
                 }
                 Node::Text(_, laid) => {
                     if let Some(shapes) = laid.get() {
-                        self.nodes(dl, shapes, opacity, lum);
+                        self.nodes(dl, shapes, opacity);
                     }
                 }
             }
@@ -658,7 +657,31 @@ impl Cx<'_> {
         }
     }
 
-    fn group(&self, dl: &mut DisplayList, g: &Group, opacity: f32, lum: bool) {
+    /// The mask of a group with `bounds` (device coordinates) as a drawing
+    /// whose alpha is what stays of the group.
+    fn mask(&self, nodes: &[Node], luminance: bool, bounds: Rect) -> DisplayList {
+        let mut m = DisplayList::new();
+        match nodes {
+            // one paint of one shape: its colour can become an alpha on its own
+            [Node::Shape(sh)] if luminance && sh.fill.is_some() != sh.stroke.is_some() => self.shape(&mut m, sh, 1.0, true),
+            _ if luminance => {
+                // the luminance of the whole picture of the mask, not of each
+                // paint: a black shape over a white one hides what is under it
+                let mut picture = DisplayList::new();
+                self.nodes(&mut picture, nodes, 1.0);
+                let picture = Arc::new(picture);
+                let filter = effect::filter([FilterOp::Color(ColorMatrix::LUMINANCE_TO_ALPHA)]);
+                // (the picture's own alpha multiplies the luminance)
+                m.push_layer(Layer { filter: Some(filter), mask: Some(picture.clone()), ..Layer::new(bounds) });
+                m.list(picture, (0.0, 0.0));
+                m.pop_layer();
+            }
+            _ => self.nodes(&mut m, nodes, 1.0),
+        }
+        m
+    }
+
+    fn group(&self, dl: &mut DisplayList, g: &Group, opacity: f32) {
         let op = opacity * g.opacity;
         if op <= 0.0 {
             return;
@@ -668,22 +691,21 @@ impl Cx<'_> {
         }
         let layered = op < 1.0 || g.blend != effect::BlendMode::Normal || !g.filter.is_empty() || g.mask.is_some();
         if layered {
-            let mut layer = Layer::new(self.rect(&g.bounds));
+            let bounds = self.rect(&g.bounds);
+            let mut layer = Layer::new(bounds);
             layer.opacity = op;
             layer.blend = g.blend;
             if !g.filter.is_empty() {
                 layer.filter = Some(filter_of(&g.filter, self.s));
             }
             if let Some((nodes, luminance)) = &g.mask {
-                let mut m = DisplayList::new();
-                self.nodes(&mut m, nodes, 1.0, *luminance);
-                layer.mask = Some(Arc::new(m));
+                layer.mask = Some(Arc::new(self.mask(nodes, *luminance, bounds)));
             }
             dl.push_layer(layer);
-            self.nodes(dl, &g.children, 1.0, lum);
+            self.nodes(dl, &g.children, 1.0);
             dl.pop_layer();
         } else {
-            self.nodes(dl, &g.children, op, lum);
+            self.nodes(dl, &g.children, op);
         }
         if g.clip.is_some() {
             dl.pop_clip();
