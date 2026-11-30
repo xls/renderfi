@@ -3150,8 +3150,11 @@ fn text_leaf_styled(ctx: &Context, node: NodeId, types: TextTypes, layouts: &[Op
         return n.children.is_empty() || is(types.input) || !holds_boxes(own);
     }
     // (a span with only boxes in it, no words, is a box: its boxes are its
-    // children, and a positioned one places against it)
-    let words = n.children.is_empty() || n.get_set(atoms::TEXT).and_then(Value::as_str).is_some_and(|t| !t.is_empty()) || n.children.iter().any(|&c| is_kind(ctx, c, types.span) || is_kind(ctx, c, types.text));
+    // children, and a positioned one places against it. A span or a text
+    // in it that CSS takes out of the line, a positioned one or one with
+    // `display: flex` or `grid`, is such a box too)
+    let in_line = |c: NodeId| (is_kind(ctx, c, types.span) || is_kind(ctx, c, types.text)) && !style_in(layouts, c).is_some_and(blockified_box);
+    let words = n.children.is_empty() || n.get_set(atoms::TEXT).and_then(Value::as_str).is_some_and(|t| !t.is_empty()) || n.children.iter().any(|&c| in_line(c));
     // (nor is a span among boxes with `display: flex` or `grid`: its
     // children are its items, as for a text node)
     let items = !n.children.is_empty() && own.is_some_and(|cs| cs.items) && n.get_set(atoms::TEXT).and_then(Value::as_str).is_none_or(str::is_empty);
@@ -4014,6 +4017,11 @@ impl<'a> Adapter<'a> {
     /// content box (from the top of its border box) and the layout. This
     /// also gives the boxes in the text their final layout.
     fn final_text(&self, node: NodeId) -> Option<(f32, Arc<TextLayout>)> {
+        // (a span noted as a text with boxes when its children had no
+        // style yet may hold only boxes now: then it is a box)
+        if !text_leaf(self.ctx, node, self.types, self.styles) {
+            return None;
+        }
         let (set, cs, r) = (self.font_set?, self.computed(node)?, self.rect(node)?);
         let content = content_box(Rect::new(r.x, r.y, r.width, r.height), &cs.layout);
         let w = final_widths(self.ctx, node, self.types, &cs.text, line_room(content, &cs.text));
@@ -9704,7 +9712,21 @@ impl FrameState {
                                 let vars = self.vars_of(id);
                                 let var = |name: &str| vars.and_then(|v| v.get(name)).map(|s| s.to_string());
                                 let env = rf_render::svg::DrawEnv { current_color: l.style.text.color, opacity: op, var: &var };
-                                v.draw_styled(&mut dl, content, &env, l.style.text.svg_paint());
+                                if is_kind(ctx, id, ctx.registry().find(atoms::IMAGE)) {
+                                    // an SVG as a picture (`<img src="x.svg">`): sized and placed
+                                    // like pixels (object-fit, object-position), and nothing of
+                                    // it shows outside its own viewport or the box
+                                    let place = ps.object.as_deref();
+                                    let fit = crate::vectors::object_fit(ctx, id, place);
+                                    let r = fit_rect(content, v.width, v.height, fit, place.unwrap_or(&style::ObjectPlace::DEFAULT));
+                                    let (x0, y0) = (r.x.max(content.x), r.y.max(content.y));
+                                    let (x1, y1) = ((r.x + r.width).min(content.x + content.width), (r.y + r.height).min(content.y + content.height));
+                                    dl.push_clip(Rect::new(x0, y0, (x1 - x0).max(0.0), (y1 - y0).max(0.0)), 0.0);
+                                    v.draw_styled(&mut dl, r, &env, l.style.text.svg_paint());
+                                    dl.pop_clip();
+                                } else {
+                                    v.draw_styled(&mut dl, content, &env, l.style.text.svg_paint());
+                                }
                             }
                             Graphic::Pixels(p) => {
                                 // the newest pixels (an image can change without a new layout)
