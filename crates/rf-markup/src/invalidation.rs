@@ -472,8 +472,9 @@ fn position(sel: &Selector, k: usize) -> Invalidation {
         return if k == last { Invalidation { parent: true, ..Invalidation::default() } } else { Invalidation { parent: true, ..Invalidation::unknown() } };
     }
     // `::part()`, `::before`, `::after`: the rule styles a node inside or
-    // under the element the last compound matches
-    if subject.part.is_some() || subject.generated.is_some() {
+    // under the element the last compound matches. (`::first-line` and
+    // `::first-letter` style the text of that element itself.)
+    if subject.part.is_some() || subject.generated.is_some_and(|g| !g.is_text_part()) {
         return Invalidation::unknown();
     }
     if k == last {
