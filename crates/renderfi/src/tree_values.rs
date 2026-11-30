@@ -13,6 +13,9 @@ use rf_core::{Context, NodeId, Value};
 /// The value has one of the functions (a quick test before the work).
 pub(crate) fn uses_tree(value: &str) -> bool {
     let b = value.as_bytes();
+    if !b.contains(&b'(') {
+        return false;
+    }
     // (the names are lowercase in most sheets; a check of any case follows)
     b.windows(5).any(|w| w.eq_ignore_ascii_case(b"attr(")) || b.windows(8).any(|w| w.eq_ignore_ascii_case(b"sibling-"))
 }

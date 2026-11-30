@@ -835,7 +835,8 @@ fn has_cq_unit(v: &str) -> bool {
 /// The value has a `var()` or an `if()`: it is worked out with the
 /// variables of the node.
 pub(crate) fn has_var(v: &str) -> bool {
-    find_var(v, 0).is_some() || find_fn(v, 0, b"if(").is_some()
+    // (most values have no function at all)
+    v.as_bytes().contains(&b'(') && (find_var(v, 0).is_some() || find_fn(v, 0, b"if(").is_some())
 }
 
 /// Byte offset of the next `var(` (any case) at or after `from`, outside
