@@ -38,7 +38,7 @@ const CASES: &[(&str, &[&str])] = &[
     ("text/features", &["shot:off", "click:.f1", "click:.f2", "click:.f3", "click:.f4", "click:.f5", "wait:10"]),
     ("text/skip-ink", &[]),
     ("modern/scope", &[]),
-    ("modern/attr", &["wait:60"]),
+    ("modern/attr", &["click:.replay", "wait:6", "shot:in1", "wait:12", "shot:in2", "wait:20", "shot:in3", "wait:80"]),
     ("modern/contrast", &[]),
 ];
 

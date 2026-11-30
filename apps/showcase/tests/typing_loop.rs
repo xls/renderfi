@@ -180,3 +180,48 @@ fn the_rich_text_demo_colors_and_sizes_the_selection() {
     let m = t.app.window().ui.ui.editable_markup(doc).unwrap();
     assert!(!m.contains("color:") && !m.contains("<strong>"), "{m}");
 }
+
+/// The field-sizing demo, as a user reported it: the message box (a
+/// textarea with `field-sizing: content`) gets a line taller for each
+/// Enter, a line shorter for each deleted line, and stops at its
+/// max-height.
+#[test]
+fn the_message_box_grows_with_its_lines() {
+    let mut t = T::open("layout/field-sizing");
+    let ui = &t.app.window().ui.ui;
+    let msg = ui.select("textarea.message").unwrap()[0];
+    let h0 = ui.screen_rect(msg).unwrap().height;
+    t.click(msg);
+    assert_eq!(t.app.window().ui.ui.editing(), Some(msg));
+    let window = t.window();
+    let key = |k: pf::Key, pressed| pf::Event::Key { window, key: k, pressed, repeat: false, mods: NONE };
+    let mut heights = vec![h0];
+    for _ in 0..3 {
+        t.send([key(pf::Key::Enter, true), key(pf::Key::Enter, false)]);
+        t.type_char('x');
+        heights.push(t.app.window().ui.ui.screen_rect(msg).unwrap().height);
+    }
+    let text = t.app.window().ui.ui.get(msg, "text").unwrap();
+    assert_eq!(text.as_str().unwrap().lines().count(), 5, "{text:?}");
+    let line = heights[1] - heights[0];
+    assert!(line > 15.0, "a line taller after Enter: {heights:?}");
+    for w in heights.windows(2) {
+        assert!((w[1] - w[0] - line).abs() < 1.0, "one line per Enter: {heights:?}");
+    }
+    // max-height: 8lh, then the text scrolls
+    for _ in 0..6 {
+        t.send([key(pf::Key::Enter, true), key(pf::Key::Enter, false)]);
+        t.type_char('x');
+    }
+    let top = t.app.window().ui.ui.screen_rect(msg).unwrap().height;
+    assert!(top > heights[3] + 2.0 * line && top < heights[0] + 6.0 * line + 1.0, "eight lines at most: {top} {heights:?}");
+    t.send([key(pf::Key::Enter, true), key(pf::Key::Enter, false)]);
+    assert_eq!(t.app.window().ui.ui.screen_rect(msg).unwrap().height, top, "no taller than max-height");
+    assert!(t.app.window().ui.ui.scroll_offset(msg).1 > 0.0, "the text scrolls to the caret");
+    // deleted lines: shorter again (an empty last line, then six lines)
+    for _ in 0..13 {
+        t.send([key(pf::Key::Backspace, true), key(pf::Key::Backspace, false)]);
+    }
+    let h = t.app.window().ui.ui.screen_rect(msg).unwrap().height;
+    assert!((h - heights[3]).abs() < 1.0, "back to five lines: {h} {heights:?}");
+}

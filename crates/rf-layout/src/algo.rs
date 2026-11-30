@@ -2091,10 +2091,19 @@ impl<'t, T: LayoutTree> Ctx<'t, T> {
         if w.is_none() || h.is_none() {
             let aw = (cb.width - l.unwrap_or(0.0) - r.unwrap_or(0.0) - ml - mr).max(0.0);
             let ah = (cb.height - t.unwrap_or(0.0) - b.unwrap_or(0.0) - mt - mb).max(0.0);
-            let out = self.compute(
+            let mut out = self.compute(
                 c,
                 Inputs::measure(Size { width: w, height: h }, base, Size { width: Definite(aw), height: Definite(ah) }),
             );
+            // Shrink-to-fit: never narrower than the min-content width, also
+            // when the insets leave no room (a label at `left: 100%` of its
+            // parent stays one word wide, as in CSS)
+            if w.is_none() {
+                let min = self.compute(c, Inputs::measure(Size { width: None, height: h }, base, Size { width: MinContent, height: Definite(ah) })).size.width;
+                if min > out.size.width {
+                    out = self.compute(c, Inputs::measure(Size { width: Some(min), height: h }, base, Size { width: Definite(min), height: Definite(ah) }));
+                }
+            }
             w = Some(w.unwrap_or(out.size.width));
             h = Some(h.unwrap_or(out.size.height));
         }
