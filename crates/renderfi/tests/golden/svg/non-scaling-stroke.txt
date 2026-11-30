@@ -1,5 +1,5 @@
 shape 5 cmds [4 0 0 4 0 0] stroke #ff0066cc 0.25
 shape 5 cmds [4 0 0 4 0 0] stroke #ffcc6600 1
 --- display list
-path stroke #ff0066cc 0.25
+path stroke #ff0066cc 0.125
 path stroke #ffcc6600 1
