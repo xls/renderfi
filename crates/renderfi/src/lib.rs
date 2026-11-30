@@ -130,7 +130,7 @@ pub use rf_util::promise::Promise;
 pub use rf_markup::{ColorScheme, Contrast, Pointer, PointerDevices};
 pub use rf_markup::{AttrSpan, DeclSpan, NodeSpan, Pos, RuleSpan, Span};
 pub use clipboard::{ClipboardRequest, EditCommand, EditKeys};
-pub use input::{Action, Input, Key, Modifiers, PointerButton, PointerEvent, PointerKind, PointerPhase, TOUCH_SLOP};
+pub use input::{Action, ContextMenuRequest, Input, Key, Modifiers, PointerButton, PointerEvent, PointerKind, PointerPhase, TOUCH_SLOP};
 pub use gesture::{Axis, Pan, PanStep, PinchPhase};
 pub use motion::{MotionChannel, MotionInfo, MotionKind};
 pub use scroll::{ScrollAlign, ScrollBehavior, ScrollConfig, ScrollIntoView, ScrollOptions, ScrollPhase, ScrollSource};

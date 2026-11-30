@@ -1092,16 +1092,18 @@ impl Widgets {
             _ => None,
         };
         // what the property grids need to know about the event
-        let (up, menu_at) = match event {
-            Input::PointerUp { .. } => (true, None),
-            Input::PointerDown { x, y, button: renderfi::PointerButton::Secondary, .. } => (false, Some((x, y))),
+        let touch_down = matches!(event, Input::Pointer(p) if p.phase == renderfi::PointerPhase::Down && p.kind != renderfi::PointerKind::Mouse);
+        let up = match event {
+            Input::PointerUp { .. } => true,
             Input::Key { key: Key::Escape, pressed: true, .. } => {
                 self.prop_escape(ui);
-                (false, None)
+                false
             }
-            _ => (false, None),
+            _ => false,
         };
         let actions = ui.input(event);
+        // a right click (or a pen's barrel button): the menus below
+        let menu = ui.take_context_menu();
         if let Some(owner) = self.overlays.refocus.take()
             && ui.context().node(owner).is_some()
         {
@@ -1109,6 +1111,12 @@ impl Widgets {
         }
         self.pack_seen(ui, &actions);
         let mut rest: Vec<Action> = actions.into_iter().filter(|a| !self.handle_inside(ui, a)).collect();
+        // a finger hovers from the moment it touches (the hover above
+        // started its tooltip): no tooltip under a held finger, where a
+        // long press opens the context menu
+        if touch_down {
+            self.tooltip_block(ui);
+        }
         if let Some(before) = tab_from {
             self.tree_tab_landed(ui, before);
             self.data_grid_tab_landed(ui, before, !tab_back);
@@ -1123,12 +1131,8 @@ impl Widgets {
         // the app sees the actions; column headers follow the scrolling
         self.trees_after_input(ui);
         self.field_ended(ui);
-        if let Some((x, y)) = menu_at {
-            let r = self.prop_context_menu(ui, x, y);
-            debug_assert!(r.is_ok(), "property-grid menu: {r:?}");
-            // a text field or code editor: the edit menu, unless someone took the click
-            let r = self.edit_menu_click(ui, x, y, &rest);
-            debug_assert!(r.is_ok(), "edit menu: {r:?}");
+        if let Some(m) = menu {
+            self.asked_menu(ui, m, &rest);
         }
         self.gesture.pointer_down &= !up;
         self.prop_after_input(ui);
@@ -1421,6 +1425,13 @@ impl Widgets {
             for a in self.link.take() {
                 self.handle_inside(ui, &a);
             }
+        }
+        // a finger or a pen held still (it fires in `Ui::update`): the
+        // menus a right click opens (a right click itself is `input`'s)
+        if ui.context_menu().is_some_and(|m| m.long_press)
+            && let Some(m) = ui.take_context_menu()
+        {
+            self.asked_menu(ui, m, &[]);
         }
         let changed = self.frame_inside(ui);
         self.clean_out(ui); // (see `input`)
@@ -1830,6 +1841,21 @@ impl Widgets {
             let r = crate::tree::adopt_parts(ui, p.node, p.node, &inner_widget);
             debug_assert!(r.is_ok(), "popup parts: {r:?}");
         }
+    }
+
+    /// A context menu was asked for (`Ui::take_context_menu`: a right click,
+    /// or a long press of a finger or a pen): the property grid's menu of
+    /// the row there, and the edit menu of a text field or a code editor,
+    /// unless someone answered it (`rest`: the actions of the right click).
+    fn asked_menu(&mut self, ui: &mut Ui, m: renderfi::ContextMenuRequest, rest: &[Action]) {
+        let r = self.prop_context_menu(ui, m.x, m.y);
+        debug_assert!(r.is_ok(), "property-grid menu: {r:?}");
+        // (a long press: its actions went to the app's queue, `answered` tells)
+        if m.long_press && m.answered {
+            return;
+        }
+        let r = self.edit_menu_click(ui, m.x, m.y, rest);
+        debug_assert!(r.is_ok(), "edit menu: {r:?}");
     }
 
     /// Open `menu` (a context-menu with menu-items) at a point, like on a

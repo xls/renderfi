@@ -162,3 +162,70 @@ fn a_readonly_field_has_copy_and_select_all_only() {
     assert_eq!(t.ui.take_clipboard_requests(), [copy("fixed text")]);
     assert_eq!(t.ui.get(ro, "text"), Ok(Value::from("fixed text")));
 }
+
+/// A finger at `at` (pointer `id`), going `phase`.
+fn finger(t: &mut Test, phase: renderfi::PointerPhase, id: u32, (x, y): (f32, f32)) -> Vec<renderfi::Action> {
+    let e = renderfi::PointerEvent { phase, x, y, button: renderfi::PointerButton::Primary, mods: Default::default(), kind: renderfi::PointerKind::Touch, id };
+    t.input(renderfi::Input::Pointer(e))
+}
+
+/// A finger held still on a text field is a right click: the edit menu
+/// opens (the core asks for it in `update`, `Ui::take_context_menu`). A
+/// field inside a node with its own `on-press` keeps the app's menu.
+#[test]
+fn a_long_press_on_a_field_opens_the_edit_menu() {
+    use renderfi::PointerPhase::{Down, Up};
+    let mut t = Test::open(PAGE);
+    let at = t.at("name");
+    finger(&mut t, Down, 1, at);
+    t.advance(0.2);
+    assert!(t.popup().is_none(), "not yet");
+    t.advance(0.4);
+    assert!(t.popup().is_some(), "the long press opened the edit menu");
+    assert_eq!(t.row_texts(), ["Undo", "Redo", "Cut", "Copy", "Paste", "Select All"]);
+    let up = finger(&mut t, Up, 1, at);
+    assert!(t.popup().is_some(), "lifting the finger keeps the menu: {:?}", Test::names(&up));
+    choose(&mut t, "Select All");
+    assert_eq!(t.ui.selection(), Some((t.by_id("name"), 0, 11)));
+    // the app's own menu: its on-press gets the right click, no edit menu
+    let own = t.at("own");
+    finger(&mut t, Down, 2, own);
+    t.ui.set_time(t.ui.now() + 0.6);
+    t.ui.update(800.0, 600.0);
+    let sent = t.ui.take_actions();
+    assert!(sent.iter().any(|a| &*a.name == "panel.press" && a.button == renderfi::PointerButton::Secondary), "{sent:?}");
+    t.frame();
+    assert!(t.popup().is_none());
+    finger(&mut t, Up, 2, own);
+}
+
+/// No tooltip under a held finger: the finger hovers from the moment it
+/// touches, and a long press opens the context menu where the tooltip
+/// would be.
+#[test]
+fn a_held_finger_shows_no_tooltip() {
+    use renderfi::PointerPhase::{Down, Up};
+    let mut t = Test::open(r#"<box id="root" style="padding: 10; gap: 8; align-items: flex-start"><button id="b" tooltip="Save the file">Save</button><button tooltip="Your name" style="padding: 4"><input id="f" style="width: 200"/></button></box>"#);
+    // the mouse resting on the button: the tooltip shows
+    t.input(renderfi::Input::PointerMove { x: t.at("b").0, y: t.at("b").1 });
+    t.advance(0.6);
+    assert!(t.app.tooltip_node().is_some(), "the mouse rests: a tooltip");
+    t.input(renderfi::Input::PointerMove { x: 700.0, y: 500.0 });
+    t.advance(0.6);
+    assert!(t.app.tooltip_node().is_none());
+    // a finger held on the button: no tooltip, also after the long press
+    let b = t.at("b");
+    finger(&mut t, Down, 1, b);
+    for _ in 0..4 {
+        t.advance(0.3);
+        assert!(t.app.tooltip_node().is_none(), "a tooltip under the finger");
+    }
+    finger(&mut t, Up, 1, b);
+    // a finger held on a field with a tooltip: the edit menu and no tooltip
+    let f = t.at("f");
+    finger(&mut t, Down, 2, f);
+    t.advance(0.6);
+    assert!(t.popup().is_some());
+    assert!(t.app.tooltip_node().is_none(), "a tooltip next to the menu");
+    finger(&mut t, Up, 2, f);
+}

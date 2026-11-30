@@ -136,6 +136,17 @@ fn a_long_press_is_a_right_click_with_no_click_after_it() {
     let a = ui2.take_actions();
     let right: Vec<_> = a.iter().filter(|a| &*a.name == "p" && a.button == PointerButton::Secondary).map(|a| a.event).collect();
     assert_eq!(right, ["press", "release"], "the context menu's right click: {a:?}");
+    // the menus that open from no action ask the core (`take_context_menu`)
+    let b = ui2.find("b").unwrap();
+    let asked = ui2.take_context_menu().expect("a context menu is asked for");
+    assert_eq!((asked.node, asked.x, asked.y, asked.long_press, asked.answered), (b, 20.0, 20.0, true, true));
+    assert_eq!(ui2.take_context_menu(), None, "taken once");
+    // a right click of the mouse asks the same way; the next event ends it
+    ui2.input(Input::PointerDown { x: 20.0, y: 60.0, button: PointerButton::Secondary, mods: Modifiers::default() });
+    let lp = ui2.find("lp").unwrap();
+    assert_eq!(ui2.context_menu().map(|m| (m.node, m.long_press, m.answered)), Some((lp, false, false)));
+    ui2.input(Input::PointerUp { x: 20.0, y: 60.0, button: PointerButton::Secondary });
+    assert_eq!(ui2.take_context_menu(), None, "not taken: gone with the next event");
     let up = finger(&mut ui2, 0.8, PointerPhase::Up, 1, 20.0, 20.0);
     assert!(events(&up, "c").is_empty(), "no click after a long press");
     // a node with on-long-press gets its own action instead
