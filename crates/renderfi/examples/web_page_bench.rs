@@ -8,6 +8,8 @@
 //!   RF_WEB_FRAMES=400 ...                                                       # more frames per case
 //!   RF_WEB_ZONES=1 ...                                                          # the trace zones per frame
 //!   RF_WEB_ALLOCS=1 ...                                                         # who allocates, per case (slow)
+//!   RF_WEB_SHAPES=1 ...                                                         # with page rules for the shapes of the svg icons
+//!   RF_WEB_CSS=".card p a { text-decoration: none }" ...                        # more rules at the end of the sheet
 //!   RF_WEB_PLAIN=1 ...                                                          # inline styles without var()
 //!
 //! The page has a sidebar of links with svg icons, a top bar with a search
@@ -393,7 +395,15 @@ fn main() {
         COLLECTOR.set(Some(rf_trace::Collector::new(60.0)));
     }
     let plain = rf_util::env::on("RF_WEB_PLAIN");
-    let markup = page(rows, plain);
+    let mut markup = page(rows, plain);
+    // (`RF_WEB_CSS`: more rules at the end of the sheet, to try what a rule costs)
+    if let Ok(css) = std::env::var("RF_WEB_CSS") {
+        markup = markup.replace("</style>", &format!("{css}</style>"));
+    }
+    // (`RF_WEB_SHAPES=1`: page rules for the shapes inside the svg icons)
+    if rf_util::env::on("RF_WEB_SHAPES") {
+        markup = markup.replace("</style>", ".icon path { stroke-width: 2 } .nav-item.active .icon rect { fill: var(--accent) } .tr:hover .icon circle { stroke: var(--accent) }</style>");
+    }
 
     let mut ui = Ui::new();
     ui.set_time(0.0);
@@ -411,7 +421,9 @@ fn main() {
     for w in warnings.iter().take(if rf_util::env::on("RF_WEB_WARNINGS") { 100 } else { 0 }) {
         println!("    {w}");
     }
-    println!("times in microseconds (the median of {frames} frames); the counts are per frame\n");
+    // (the content must scroll inside the window: else every row is laid out and drawn below it)
+    let content = b.ui.find("content").and_then(|n| b.ui.screen_rect(n)).map_or(0.0, |r| r.height);
+    println!("the scroll container is {content} px tall; times in microseconds (the median of {frames} frames); the counts are per frame\n");
     head();
     if wanted("first") {
         report("first", &first);
