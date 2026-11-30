@@ -89,6 +89,8 @@ Episode 22</h1></div>
   <div class=\"col\"><h1 id=\"normal\">Season 7
 Episode 22</h1></div>
   <div class=\"col\"><h1 id=\"one\">Episode 22</h1></div>
+  <div class=\"col\"><h1 id=\"wide\" style=\"white-space: pre-line; max-width: 11em\">Season 7
+Episode 22</h1></div>
 </body>";
 
 /// A line break that `white-space` keeps is a forced break, also when the
@@ -105,6 +107,9 @@ fn a_kept_line_break_is_a_forced_break() {
         assert_eq!(r.2, one.2, "{id}: as wide as its widest line: {r:?} {one:?}");
         assert_eq!(r.3, 2.0 * one.3, "{id}: two lines: {r:?}");
     }
+    // (room for both lines on one: the break still holds)
+    let wide = rect(&ui, "wide");
+    assert_eq!((wide.2, wide.3), (one.2, 2.0 * one.3), "{wide:?}");
     let normal = rect(&ui, "normal");
     assert_eq!(normal.2, 324.0, "the break is a space: the words wrap at 9em: {normal:?}");
 }

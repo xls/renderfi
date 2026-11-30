@@ -51,6 +51,8 @@ impl Probe {
     }
 
     /// The gap is still open in renderfi: the failures are not fatal.
+    /// (Unused while every probe passes.)
+    #[allow(dead_code)]
     const fn open(mut self, why: &'static str) -> Self {
         self.open = Some(why);
         self
@@ -67,19 +69,18 @@ const PROBES: &[Probe] = &[
     // a flex: 1 item keeps its min-content width (Chromium 186, 190 + 190)
     probe("flex1-min-content-floor.rfml", 412.0, 300.0, &["#a x = 0", "#a w = 186", "#b x = 190", "#b w = 190"]),
     // a leading space of a text that is its own flex item collapses
-    probe("flex-text-item-leading-space.rfml", 412.0, 300.0, &["#a w = #b w"]).open("gap 77"),
+    probe("flex-text-item-leading-space.rfml", 412.0, 300.0, &["#a w = #b w"]),
     // width and height attributes give an img its ratio before it loads
     probe("img-size-attributes-ratio.rfml", 412.0, 400.0, &["#a rect = 0 0 145.6 145.6", "#b rect = 0 145.6 145.6 145.6"]),
     // a z-index: -1 child of an isolated box paints over its background, also in a button
     probe("negative-z-in-button.rfml", 300.0, 300.0, &["top 80 60 = #pic1", "top 80 160 = #pic2"]),
     // pre-line text sized to fit is as wide as its widest line
-    probe("pre-line-fit-content.rfml", 412.0, 300.0, &["#h w = #h twide", "#h w < 390", "#h lines = 2", "#h mid = 206"]).open("gap 74"),
+    probe("pre-line-fit-content.rfml", 412.0, 300.0, &["#h w = #h twide", "#h w < 390", "#h lines = 2", "#h mid = 206"]),
     // spans in a display: contents box flow in the paragraph's lines
     probe("spans-in-contents-box-flow.rfml", 300.0, 400.0, &["#p2 h = #p1 h", "#a2 x = #a1 x", "#b2 x = #b1 x", "#b2 w = #b1 w", "#c2 x = #c1 x", "#c2 w = #c1 w", "#p2 lines = #p1 lines"]),
     // spans of a bare <repeat> flow in the paragraph's lines
     probe("spans-of-repeat-in-paragraph.rfml", 300.0, 400.0, &["#p2 h = #p1 h", "#p2>.r:nth-child(1) x = #a1 x", "#p2>.r:nth-child(2) x = #b1 x", "#p2>.r:nth-child(2) w = #b1 w", "#p2>.r:nth-child(3) x = #c1 x"])
-        .with(runs)
-        .open("gap 78"),
+        .with(runs),
     // the box of an svg shape is its fill geometry (Chromium [8 8 184x184], [8 208 184x184])
     probe("svg-shape-box.rfml", 412.0, 500.0, &[".c1 screen = 8 8 184 184", ".c2 screen = 8 208 184 184"]),
     // transforms with calc() and var() move each box 100 px
