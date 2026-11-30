@@ -1,0 +1,34 @@
+<!-- wpt: css-sizing/stretch/flex-line-004.html; check: .stretch -->
+<html><style>
+  .container {
+    display: flex;
+    flex-direction: column;
+    max-width: 100px;
+    width: min-content;
+    height: 100px;
+    border: solid;
+    flex-wrap: wrap;
+    /* Prevent the lines from stretching. */
+    align-content: start;
+    font: 20px/1 Ahem;
+  }
+
+  .container>div {
+    border: 3px solid;
+  }
+
+  .stretch {
+    width: -moz-available;
+    width: -webkit-fill-available;
+    width: stretch;
+  }
+</style>
+<body><div class="container">
+  <div class="stretch" style="height: 75px; border-color: cyan" data-expected-width="26">a</div>
+  <div class="stretch" style="height: 75px; border-color: magenta" data-expected-width="26">b</div>
+</div>
+<div class="container">
+  <div class="stretch" style="height: 75px; border-color: cyan" data-expected-width="156">c</div>
+  <div style="border-color: orange; width: 150px"></div>
+  <div class="stretch" style="height: 75px; border-color: magenta" data-expected-width="100">d</div>
+</div></body></html>

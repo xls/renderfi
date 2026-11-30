@@ -1,0 +1,22 @@
+<!-- wpt: css-align/blocks/justify-self-block-in-inline.html; check: .block-in-inline -->
+<html><style>
+  .inline-block {
+    display: inline-block;
+    height: 50px;
+    background: lightblue;
+  }
+</style>
+<body><div style="justify-self: start; border: 1px solid;">
+  <span class="inline-block" style="width: 200px;">wide inline-block</span>
+  <div style="background: orange; height: 50px;" class="block-in-inline" data-expected-width="200">
+    block-in-inline
+  </div>
+  <span class="inline-block" style="width: 100px;">inline-block</span>
+</div>
+
+<div style="width: 100px; justify-self: left;">
+  <span>
+    <div class="block-in-inline" style="height: 100px; background: green;" data-expected-width="100">
+    </div>
+  </span>
+</div></body></html>

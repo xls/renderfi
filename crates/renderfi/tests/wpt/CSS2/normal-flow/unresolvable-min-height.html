@@ -1,0 +1,6 @@
+<!-- wpt: CSS2/normal-flow/unresolvable-min-height.html; check: #container -->
+<html><style></style>
+<body><p>There should be a blue square below.</p>
+<div id="container" style="width:100px; max-height:100px; min-height:100%; background:blue;" data-expected-height="100">
+  <div style="height:300px;"></div>
+</div></body></html>

@@ -1,0 +1,52 @@
+<!-- wpt: css-sizing/aspect-ratio/box-sizing-squashed.html; check: .item -->
+<html><style>
+.item {
+    box-sizing: border-box;
+    border: 20px solid blue;
+}
+
+.horizontal {
+    aspect-ratio: 2 / 1;
+}
+
+.vertical {
+    aspect-ratio: 1 / 2;
+}
+
+.non-replaced {
+    background: green;
+    /* Break the items apart to make them individually distinguishable */
+    margin-bottom: 10px;
+}
+</style>
+<body><img class="item horizontal" style="width: 50px; height: auto" src="images/20x50.svg" width="20" height="50" data-expected-width="50" data-expected-height="40"/>
+
+<img class="item horizontal" style="width: auto; height: 20px" src="images/20x50.svg" width="20" height="50" data-expected-width="80" data-expected-height="40"/>
+
+<img class="item horizontal" style="max-width: 50px; height: auto" src="images/20x50.svg" width="20" height="50" data-expected-width="40" data-expected-height="40"/>
+
+<img class="item horizontal" style="width: auto; max-height: 20px" src="images/20x50.svg" width="20" height="50" data-expected-width="80" data-expected-height="40"/>
+
+<img class="item vertical" style="height: 50px; width: auto" src="images/20x50.svg" width="20" height="50" data-expected-width="40" data-expected-height="50"/>
+
+<img class="item vertical" style="height: auto; width: 20px" src="images/20x50.svg" width="20" height="50" data-expected-width="40" data-expected-height="80"/>
+
+<img class="item vertical" style="max-height: 50px; width: auto" src="images/20x50.svg" width="20" height="50" data-expected-width="40" data-expected-height="50"/>
+
+<img class="item vertical" style="height: auto; max-width: 20px" src="images/20x50.svg" width="20" height="50" data-expected-width="40" data-expected-height="80"/>
+
+<div class="non-replaced item horizontal" style="width: 50px; height: auto" width="20" height="50" data-expected-width="50" data-expected-height="40"></div>
+
+<div class="non-replaced item horizontal" style="width: auto; height: 20px" width="20" height="50" data-expected-width="80" data-expected-height="40"></div>
+
+<div class="non-replaced item horizontal" style="max-width: 50px; height: auto" width="20" height="50" data-expected-width="50" data-expected-height="40"></div>
+
+<div class="non-replaced item horizontal" style="width: auto; max-height: 20px" width="20" height="50" data-expected-width="80" data-expected-height="40"></div>
+
+<div class="non-replaced item vertical" style="height: 50px; width: auto" width="20" height="50" data-expected-width="40" data-expected-height="50"></div>
+
+<div class="non-replaced item vertical" style="height: auto; width: 20px" width="20" height="50" data-expected-width="40" data-expected-height="80"></div>
+
+<div class="non-replaced item vertical" style="max-height: 50px; width: auto" width="20" height="50" data-expected-width="40" data-expected-height="50"></div>
+
+<div class="non-replaced item vertical" style="height: auto; max-width: 20px" width="20" height="50" data-expected-width="40" data-expected-height="80"></div></body></html>

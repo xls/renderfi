@@ -1,0 +1,121 @@
+<!-- wpt: css-sizing/stretch/block-height-001.html; check: [data-expected-height] -->
+<html><style>
+.content {
+  width: 20px;
+  height: 20px;
+  background: lime;
+}
+.tall-content {
+  width: 20px;
+  height: 120px;
+  background: lime;
+}
+</style>
+<body><div style="height: 100px;">
+  <div data-expected-height="100" style="display: block; height: stretch;">
+    <div class="content"></div>
+  </div>
+</div>
+
+<div style="height: 100px;">
+  <div data-expected-height="100" style="display: flex; height: stretch;">
+    <div class="content"></div>
+  </div>
+</div>
+
+<div style="height: 100px;">
+  <div data-expected-height="100" style="display: grid; height: stretch;">
+    <div class="content"></div>
+  </div>
+</div>
+
+
+<div style="height: 100%;">
+  <div data-expected-height="20" style="display: block; height: stretch;">
+    <div class="content"></div>
+  </div>
+</div>
+
+<div style="height: 100%;">
+  <div data-expected-height="20" style="display: flex; height: stretch;">
+    <div class="content"></div>
+  </div>
+</div>
+
+<div style="height: 100%;">
+  <div data-expected-height="20" style="display: grid; height: stretch;">
+    <div class="content"></div>
+  </div>
+</div>
+
+<div style="height: 100px;">
+  <div data-expected-height="100" style="display: block; min-height: stretch;">
+    <div class="content"></div>
+  </div>
+</div>
+
+<div style="height: 100px;">
+  <div data-expected-height="100" style="display: flex; min-height: stretch;">
+    <div class="content"></div>
+  </div>
+</div>
+
+<div style="height: 100px;">
+  <div data-expected-height="100" style="display: grid; min-height: stretch;">
+    <div class="content"></div>
+  </div>
+</div>
+
+<div style="height: 100%;">
+  <div data-expected-height="20" style="display: block; min-height: stretch;">
+    <div class="content"></div>
+  </div>
+</div>
+
+<div style="height: 100%;">
+  <div data-expected-height="20" style="display: flex; min-height: stretch;">
+    <div class="content"></div>
+  </div>
+</div>
+
+<div style="height: 100%;">
+  <div data-expected-height="20" style="display: grid; min-height: stretch;">
+    <div class="content"></div>
+  </div>
+</div>
+
+<div style="height: 100px;">
+  <div data-expected-height="100" style="display: block; max-height: stretch;">
+    <div class="tall-content"></div>
+  </div>
+</div>
+
+<div style="height: 100px;">
+  <div data-expected-height="100" style="display: flex; max-height: stretch;">
+    <div class="tall-content"></div>
+  </div>
+</div>
+
+<div style="height: 100px;">
+  <div data-expected-height="100" style="display: grid; max-height: stretch;">
+    <div class="tall-content"></div>
+  </div>
+</div>
+
+<div style="height: 100%;">
+  <div data-expected-height="120" style="display: block; max-height: stretch;">
+    <div class="tall-content"></div>
+  </div>
+</div>
+
+<div style="height: 100%;">
+  <div data-expected-height="120" style="display: flex; max-height: stretch;">
+    <div class="tall-content"></div>
+  </div>
+</div>
+
+<div style="height: 100%;">
+  <div data-expected-height="120" style="display: grid; max-height: stretch;">
+    <div class="tall-content"></div>
+  </div>
+</div></body></html>

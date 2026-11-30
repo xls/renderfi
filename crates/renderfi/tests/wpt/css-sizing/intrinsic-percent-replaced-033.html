@@ -1,0 +1,47 @@
+<!-- wpt: css-sizing/intrinsic-percent-replaced-033.html; check: .cb > img -->
+<html><style>
+.cb {
+  /* Definite height, so the img's height:100% is resolvable while its
+     intrinsic-keyword width is being computed. */
+  height: 100px;
+}
+.cb > img {
+  display: block;
+  height: 100%;
+  background: green;
+}
+</style>
+<body><div id="log"></div>
+
+
+<div class="cb">
+  <img style="width: max-content" data-expected-width="100" src="images/10x10.svg"/>
+</div>
+<div class="cb">
+  <img style="width: min-content" data-expected-width="100" src="images/10x10.svg"/>
+</div>
+<div class="cb">
+  <img style="width: fit-content" data-expected-width="100" src="images/10x10.svg"/>
+</div>
+
+
+<div class="cb">
+  <img style="width: max-content" data-expected-width="200" src="images/20x10.svg"/>
+</div>
+<div class="cb">
+  <img style="width: min-content" data-expected-width="200" src="images/20x10.svg"/>
+</div>
+<div class="cb">
+  <img style="width: fit-content" data-expected-width="200" src="images/20x10.svg"/>
+</div>
+
+
+<div class="cb">
+  <img style="width: max-content" data-expected-width="50" src="images/10x20.svg"/>
+</div>
+<div class="cb">
+  <img style="width: min-content" data-expected-width="50" src="images/10x20.svg"/>
+</div>
+<div class="cb">
+  <img style="width: fit-content" data-expected-width="50" src="images/10x20.svg"/>
+</div></body></html>

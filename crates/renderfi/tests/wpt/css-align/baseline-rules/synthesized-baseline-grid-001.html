@@ -1,0 +1,68 @@
+<!-- wpt: css-align/baseline-rules/synthesized-baseline-grid-001.html; check: .wrapper -->
+<html><style>
+.wrapper {
+  border: solid thick;
+  position: relative;
+  width: 300px;
+  height: 150px;
+  margin: 10px;
+}
+img {
+  width: 100px;
+  height: 100px;
+  background: blue;
+}
+.magenta-dotted-border {
+  border: 5px dotted magenta;
+}
+.border-padding-margin {
+  border: 10px solid cyan;
+  padding: 15px;
+  margin: 20px 0px;
+  background: yellow;
+}
+</style>
+<body><div id="log"></div>
+
+<div class="wrapper">
+  <img src="images/300x150.svg"/>
+  <div style="display: inline-grid;" class="border-padding-margin" data-offset-y="30"></div>
+</div>
+<div class="wrapper">
+  <img src="images/300x150.svg"/>
+  <div style="display: inline-block;" class="magenta-dotted-border" data-offset-y="5">
+    <div style="display: inline-grid;" class="border-padding-margin" data-offset-y="30"></div>
+  </div>
+</div>
+<div class="wrapper">
+  <img src="images/300x150.svg"/>
+  <div style="display: inline-block;" class="magenta-dotted-border" data-offset-y="0">
+    <div style="display: grid;" class="border-padding-margin" data-offset-y="25"></div>
+  </div>
+</div>
+<div class="wrapper">
+  <img src="images/300x150.svg"/>
+  <div style="display: inline-grid;" class="magenta-dotted-border" data-offset-y="25">
+    <div class="border-padding-margin" data-offset-y="50"></div>
+  </div>
+</div>
+<div class="wrapper">
+  <img src="images/300x150.svg"/>
+  <div style="display: inline-block;" class="magenta-dotted-border" data-offset-y="25">
+    <div style="display: grid;" data-offset-y="30">
+      <div class="border-padding-margin" data-offset-y="50"></div>
+    </div>
+  </div>
+</div>
+<div class="wrapper" style="display: flex; align-items: baseline;">
+  <img src="images/300x150.svg"/>
+  <div style="display: inline-grid;" class="magenta-dotted-border" data-offset-y="25">
+    <div class="border-padding-margin" data-offset-y="50"></div>
+  </div>
+</div>
+<div class="wrapper" style="display: flex; align-items: baseline;">
+  <img src="images/300x150.svg"/>
+  <div style="display: grid;" class="magenta-dotted-border" data-offset-y="25">
+    <div class="border-padding-margin" data-offset-y="50"></div>
+  </div>
+</div></body></html>

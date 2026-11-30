@@ -1,0 +1,25 @@
+<!-- wpt: CSS2/normal-flow/auto-margins-used-values.html; check: .box -->
+<html><style>
+.container {
+  display: flow-root;
+  width: 100px;
+  padding: 5px;
+  box-sizing: border-box;
+}
+.box {
+  display: flow-root;
+  width: 40px;
+  height: 10px;
+  background: lime;
+}
+</style>
+<body>  <div class="container">
+    <div class="box" style="margin: auto;" data-expected-margin-left="25" data-expected-margin-right="25"></div>
+    <div class="box" style="margin-left: auto;" data-expected-margin-left="50" data-expected-margin-right="0"></div>
+    <div class="box" style="margin-right: auto;" data-expected-margin-left="0" data-expected-margin-right="50"></div>
+  </div>
+  <div class="container" style="direction: rtl;">
+    <div class="box" style="margin: auto;" data-expected-margin-left="25" data-expected-margin-right="25"></div>
+    <div class="box" style="margin-left: auto;" data-expected-margin-left="50" data-expected-margin-right="0"></div>
+    <div class="box" style="margin-right: auto;" data-expected-margin-left="0" data-expected-margin-right="50"></div>
+  </div></body></html>

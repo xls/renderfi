@@ -1,0 +1,37 @@
+<!-- wpt: css-sizing/keyword-sizes-for-intrinsic-contributions-002.html; check: .test -->
+<html><style>
+.test { width: max-content; background: red; border: 5px solid; margin: 5px; }
+.test.flex-row { display: flex; flex-direction: row; }
+.test.flex-col { display: flex; flex-direction: column; }
+.test.grid { display: grid }
+img { display: block; background: green; height: 0px; width: max-content; }
+</style>
+<body><div id="log"></div>
+
+<div class="test" data-expected-width="60" data-expected-height="60">
+  <img style="height: 0px; min-height: max-content" src="images/50x50.svg"/>
+</div>
+<div class="test" data-expected-width="60" data-expected-height="60">
+  <img style="height: 100px; max-height: max-content" src="images/50x50.svg"/>
+</div>
+
+<div class="test flex-row" data-expected-width="60" data-expected-height="60">
+  <img style="height: 0px; min-height: max-content" src="images/50x50.svg"/>
+</div>
+<div class="test flex-row" data-expected-width="60" data-expected-height="60">
+  <img style="height: 100px; max-height: max-content" src="images/50x50.svg"/>
+</div>
+
+<div class="test flex-col" data-expected-width="60" data-expected-height="60">
+  <img style="height: 0px; min-height: max-content" src="images/50x50.svg"/>
+</div>
+<div class="test flex-col" data-expected-width="60" data-expected-height="60">
+  <img style="height: 100px; max-height: max-content" src="images/50x50.svg"/>
+</div>
+
+<div class="test grid" data-expected-width="60" data-expected-height="60">
+  <img style="height: 0px; min-height: max-content" src="images/50x50.svg"/>
+</div>
+<div class="test grid" data-expected-width="60" data-expected-height="60">
+  <img style="height: 100px; max-height: max-content" src="images/50x50.svg"/>
+</div></body></html>

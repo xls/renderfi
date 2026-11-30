@@ -1,0 +1,8 @@
+<!-- wpt: css-sizing/aspect-ratio/replaced-element-044.html; check: img -->
+<html><style>
+img { aspect-ratio: 1; height: auto; background: cyan; }
+</style>
+<body><img style="width: auto" data-expected-width="50" data-expected-height="50" src="images/50x25.svg"/>
+<img style="width: min-content" data-expected-width="50" data-expected-height="50" src="images/50x25.svg"/>
+<img style="width: fit-content" data-expected-width="50" data-expected-height="50" src="images/50x25.svg"/>
+<img style="width: max-content" data-expected-width="50" data-expected-height="50" src="images/50x25.svg"/></body></html>

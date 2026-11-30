@@ -1,0 +1,16 @@
+<!-- wpt: css-sizing/replaced-min-width-greater-than-max-width.html; check: #container -->
+<html><style>
+  #container {
+    display: inline-block;
+    outline: 2px solid blue;
+  }
+  #replaced {
+    min-width: 200px;
+    max-width: 100px;
+    background: green;
+  }
+</style>
+<body><p>Test passes if the red outline tightly hugs the green box, and all the checks below are PASS.</p>
+<div id="container" data-expected-width="200">
+  <img id="replaced" width="50" height="30" data-expected-width="200" data-expected-height="30"/>
+</div></body></html>

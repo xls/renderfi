@@ -1,0 +1,10 @@
+<!-- wpt: css-sizing/stretch/replaced-stretch-height-001.html; check: [data-expected-height], [data-expected-width] -->
+<html><style>
+  .block {
+    width: 100px;
+    height: 200px;
+  }
+</style>
+<body><div class="block">
+  <img style="min-height: stretch; background: teal" data-expected-height="200" data-expected-width="200" src="images/50x50.svg"/>
+</div></body></html>

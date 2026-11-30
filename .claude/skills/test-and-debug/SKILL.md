@@ -15,6 +15,7 @@ Read [testing.md](../../../docs/guide/testing.md) and [troubleshooting.md](../..
 |---|---|
 | does the UI do the right thing? | `rf-testkit`: find elements, click, type, drag, wait, check |
 | is the layout right? | `ui.dump_tree()`: every box as text |
+| does the engine lay out boxes like a browser? | the Web Platform Tests as box checks: `cargo test --release -p renderfi --test wpt` ([README](../../../crates/renderfi/tests/wpt/README.md)) |
 | what does a screen reader get? | `ui.dump_accessibility()` |
 | does a native widget keep the rules of the engine (Tab, the focus ring, disabled, `user-select`, copy, the cursor)? | `rf_testkit::check_native_widgets`: the checklist for every native type of a `Ui` |
 | what was skipped? | `ui.take_warnings()` and `ui.take_errors()` |

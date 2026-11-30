@@ -1,0 +1,22 @@
+<!-- wpt: css-position/position-absolute-margin-auto-001.html; check: .target -->
+<html><style>
+.cb {
+  position: relative;
+  width: 400px;
+  height: 400px;
+  outline: 1px dashed black;
+}
+
+.target {
+  writing-mode: vertical-lr;
+  position: absolute;
+  background: green;
+  width: calc(100% - 100px);
+  height: calc(100% - 100px);
+  inset: 100px;
+  margin: auto;
+}
+</style>
+<body>  <div class="cb">
+    <div class="target" data-expected-margin-top="-50" data-expected-margin-bottom="-50" data-expected-margin-left="0" data-expected-margin-right="-100"></div>
+  </div></body></html>
