@@ -338,6 +338,7 @@ impl<'a> Ctx<'a> {
 /// Small per-call cache of ASCII glyph lookups for one preferred font.
 struct AsciiCache {
     font: u32,
+    family: FamilyList,
     entries: [(u32, u16, f32); 128],
     valid: [bool; 128],
 }
@@ -516,7 +517,7 @@ fn shape(ctx: &Ctx, options: &LayoutOptions) -> Parts {
     // Item index one past each paragraph's terminator.
     let mut para_ends: Vec<usize> = Vec::new();
 
-    let mut cache = AsciiCache { font: u32::MAX, entries: [(0, 0, 0.0); 128], valid: [false; 128] };
+    let mut cache = AsciiCache { font: u32::MAX, family: FamilyList::default(), entries: [(0, 0, 0.0); 128], valid: [false; 128] };
     let mut para_start = 0usize;
     let mut skip_lf = false;
     let mut base = 0usize;
@@ -610,7 +611,7 @@ fn shape(ctx: &Ctx, options: &LayoutOptions) -> Parts {
                 let pf = FontId(prev.font);
                 let (f, g) = match fonts.get(pf).and_then(|f| f.glyph_id(ch)) {
                     Some(g) => (pf, g),
-                    None => fonts.glyph_for(ch, st.font),
+                    None => fonts.glyph_for_list(ch, st.font, st.family),
                 };
                 font = f.0;
                 glyph = g.0;
@@ -648,13 +649,13 @@ fn shape(ctx: &Ctx, options: &LayoutOptions) -> Parts {
                     advance = ctx.advance_em(font, GlyphId(glyph)) * if made { st.size * SMALL_CAPS_SCALE } else { st.size };
                     small = if made { F_SMALL } else { 0 };
                 } else if (ch as u32) < 128 {
-                    if cache.font != st.font.0 {
-                        cache.font = st.font.0;
+                    if cache.font != st.font.0 || cache.family != st.family {
+                        (cache.font, cache.family) = (st.font.0, st.family);
                         cache.valid = [false; 128];
                     }
                     let i = ch as usize;
                     if !cache.valid[i] {
-                        let (f, g) = fonts.glyph_for(ch, st.font);
+                        let (f, g) = fonts.glyph_for_list(ch, st.font, st.family);
                         let units = ctx.advance_char(f.0, g, ch);
                         cache.entries[i] = (f.0, g.0, units);
                         cache.valid[i] = true;
@@ -672,7 +673,7 @@ fn shape(ctx: &Ctx, options: &LayoutOptions) -> Parts {
                 } else {
                     // from U+231A on a character can show as emoji by default
                     let emoji = ch >= '\u{231A}' && grapheme::is_emoji_presentation(ch);
-                    let (f, g) = if emoji { fonts.glyph_for_emoji(ch, st.font) } else { fonts.glyph_for(ch, st.font) };
+                    let (f, g) = if emoji { fonts.glyph_for_emoji(ch, st.font) } else { fonts.glyph_for_list(ch, st.font, st.family) };
                     font = f.0;
                     glyph = g.0;
                     advance = ctx.advance_char(font, g, ch) * st.size;
@@ -1074,7 +1075,7 @@ fn tabular_digit(ctx: &Ctx, font: u32, glyph: u16) -> Option<u16> {
 fn caps_glyph(ctx: &Ctx, st: &TextStyle, ch: char) -> (u32, u16, bool) {
     use gsub::{C2PC, C2SC, PCAP, SMCP, TITL, UNIC};
     let (lower, upper) = (ch.is_lowercase(), ch.is_uppercase());
-    let (f, g) = ctx.fonts.glyph_for(ch, st.font);
+    let (f, g) = ctx.fonts.glyph_for_list(ch, st.font, st.family);
     // the features to try for this letter, in order
     let tries: &[usize] = match st.caps {
         Caps::SmallCaps if lower => &[SMCP],
@@ -1104,7 +1105,7 @@ fn caps_glyph(ctx: &Ctx, st: &TextStyle, ch: char) -> (u32, u16, bool) {
         let mut up = ch.to_uppercase();
         // (a letter whose capital is two letters, like ß, stays as it is)
         if let (Some(u), None) = (up.next(), up.next()) {
-            let (uf, ug) = ctx.fonts.glyph_for(u, st.font);
+            let (uf, ug) = ctx.fonts.glyph_for_list(u, st.font, st.family);
             return (uf.0, ug.0, true);
         }
     }
@@ -1145,7 +1146,7 @@ fn cluster_item(ctx: &Ctx, items: &mut [Item], base_ch: char, ch: char, style: u
         // not in the font: a ligature can still skip it
         None if ignorable => (prev.font, NO_GLYPH),
         None => {
-            let (f, g) = ctx.fonts.glyph_for(ch, st.font);
+            let (f, g) = ctx.fonts.glyph_for_list(ch, st.font, st.family);
             (f.0, g.0)
         }
     };
@@ -1185,7 +1186,7 @@ fn restyle_base(ctx: &Ctx, base: &mut Item, base_ch: char, next: char) {
         return;
     }
     let st = ctx.style(base.style);
-    let (f, g) = if emoji { ctx.fonts.glyph_for_emoji(base_ch, st.font) } else { ctx.fonts.glyph_for(base_ch, st.font) };
+    let (f, g) = if emoji { ctx.fonts.glyph_for_emoji(base_ch, st.font) } else { ctx.fonts.glyph_for_list(base_ch, st.font, st.family) };
     if color_font(f.0) != emoji {
         return; // no font shows it the other way
     }
@@ -1891,7 +1892,7 @@ fn bidi_prepare(ctx: &Ctx, items: &mut [Item], para_ends: &[usize], options: &La
             && let Some(m) = bidi::mirror(chars[i])
         {
             let st = ctx.style(items[i].style);
-            let (f, g) = ctx.fonts.glyph_for(m, st.font);
+            let (f, g) = ctx.fonts.glyph_for_list(m, st.font, st.family);
             items[i].font = f.0;
             items[i].glyph = g.0;
             items[i].advance = ctx.advance_px(f.0, g.0, st.size) + st.letter_spacing;

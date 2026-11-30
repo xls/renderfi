@@ -8,7 +8,7 @@
 //! cover never touches any of this.
 
 use crate::system::{FontIndex, Want, weight_distance};
-use crate::{Fit, Font, FontBytes, FontId, GlyphId, GlyphKind, OutlineSink};
+use crate::{FamilyList, Fit, Font, FontBytes, FontId, GlyphId, GlyphKind, OutlineSink};
 use std::collections::HashMap;
 use std::sync::{Arc, OnceLock, RwLock};
 
@@ -115,6 +115,9 @@ struct Memo {
     chars: HashMap<u32, Arc<[u32]>>,
     /// `stretched` so far: (font, width bits) -> face.
     stretched: HashMap<(u32, u32), FontId>,
+    /// The fonts of the families after the one `family` found, per list:
+    /// (key, weight, italic) -> fonts.
+    chains: HashMap<(u32, u16, bool), Arc<[FontId]>>,
 }
 
 /// What `@font-face` says about a face ([`FontCollection::add_face`]).
@@ -522,14 +525,87 @@ impl FontCollection {
             return Some(id);
         }
         let (list, sans, mono) = list()?;
-        let id = match weight {
-            400 | 700 => self.match_css(&list, weight == 700, italic, sans, mono),
-            _ => self.match_css_weight(&list, weight, italic, sans, mono),
+        // each family of the list that exists, in order: the first is the
+        // font; the others are looked in for the characters it lacks
+        let generic = |name: &str| match name {
+            "sans" | "sans-serif" | "system-ui" | "ui-sans-serif" => Some(sans),
+            "mono" | "monospace" | "ui-monospace" => Some(mono),
+            _ => None,
+        };
+        let mut found: Vec<FontId> = Vec::new();
+        for name in list.split(',') {
+            let name = name.trim().trim_matches(|c| c == '"' || c == '\'').trim();
+            if name.is_empty() {
+                continue;
+            }
+            let id = match generic(&name.to_ascii_lowercase()) {
+                Some(base) if matches!(weight, 400 | 700) => Some(self.styled(base, weight == 700, italic)),
+                Some(base) => Some(self.styled_weight(base, weight, italic)),
+                None => self.match_family(name, weight, italic),
+            };
+            if let Some(id) = id.filter(|id| !found.contains(id)) {
+                found.push(id);
+            }
+        }
+        let id = match found.first() {
+            Some(&id) => id,
+            None if matches!(weight, 400 | 700) => self.styled(sans, weight == 700, italic),
+            None => self.styled_weight(sans, weight, italic),
         };
         if let Ok(mut m) = self.memo.write() {
             m.families.insert(k, id);
+            if found.len() > 1 {
+                m.chains.insert(k, found[1..].into());
+            }
         }
         Some(id)
+    }
+
+    /// The fonts of the families after the first in `list` (see
+    /// [`FontCollection::family`]), once `family` was asked for it.
+    fn chain(&self, list: FamilyList) -> Option<Arc<[FontId]>> {
+        if list.key == 0 {
+            return None;
+        }
+        let k = (list.key, quantize_weight(list.weight), list.italic);
+        self.memo.read().ok()?.chains.get(&k).cloned()
+    }
+
+    /// Glyph for `ch` in text of family list `list` (whose first family
+    /// is `preferred`): `preferred` first, then the other families of the
+    /// list in order (each only for the characters its `unicode-range`
+    /// covers), then what [`FontCollection::glyph_for`] tries after
+    /// `preferred`. As CSS does: a character the first family lacks comes
+    /// from the next family that has it.
+    pub fn glyph_for_list(&self, ch: char, preferred: FontId, list: FamilyList) -> (FontId, GlyphId) {
+        let Some(chain) = self.chain(list) else { return self.glyph_for(ch, preferred) };
+        let first = self.face_for(ch, preferred);
+        if let Some(font) = self.get(first)
+            && let Some(g) = font.glyph_id(ch)
+        {
+            return (Self::tagged(font, first, g), g);
+        }
+        for &id in chain.iter() {
+            let id = self.face_for(ch, id);
+            if !self.covers(id, ch) {
+                continue;
+            }
+            if let Some(font) = self.get(id)
+                && let Some(g) = font.glyph_id(ch)
+            {
+                return (Self::tagged(font, id, g), g);
+            }
+        }
+        self.glyph_for(ch, preferred)
+    }
+
+    /// Does the `unicode-range` of the face of `id` (if it has one) hold `ch`?
+    fn covers(&self, id: FontId, ch: char) -> bool {
+        let root = self.instances.origin(id.face()).map_or(id.face(), |o| o.0);
+        if root.0 & FontId::SYSTEM != 0 {
+            return true;
+        }
+        self.faces.get(root.0 as usize).and_then(|d| d.as_ref()).is_none_or(|d| d.covers(ch))
     }
 
     /// The index of installed fonts, when system fonts are on. The first

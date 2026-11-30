@@ -197,3 +197,69 @@ fn the_paper_updates_like_a_full_build() {
     ];
     steps_like_full_builds(PAPER, 412.0, 900.0, &steps);
 }
+
+/// The fonts of the family-list test: a Hebrew face (no `%`, no Latin
+/// letters) and a mono face.
+const HEBREW: &[u8] = include_bytes!("../../rf-text/tests/fonts/NotoSansHebrew-subset.ttf");
+const MONO: &[u8] = include_bytes!("../../../assets/fonts/NotoSansMono-Regular.ttf");
+
+/// A list of families with a percentage (litty's `58%` in an answer line:
+/// its first family has no `%`, the second has it, for a few characters
+/// only, by `unicode-range`).
+const PERCENT: &str = r#"<link rel="preset" href="html"><body style="margin: 0; font: 13px sans-serif">
+  <style>
+    @font-face { font-family: Heb; src: url(fonts/heb.ttf) }
+    @font-face { font-family: Punct; src: url(fonts/mono.ttf); unicode-range: U+21-25 }
+    @font-face { font-family: Mono; src: url(fonts/mono.ttf) }
+    .list { font-family: Heb, Punct, sans-serif }
+    .mono { font-family: Mono }
+    .sans { font-family: sans-serif }
+  </style>
+  <div><b id="list" class="list">%</b></div><div><b id="mono" class="mono">%</b></div><div><b id="sans" class="sans">%</b></div>
+  <div><b id="list-a" class="list">a</b></div><div><b id="sans-a" class="sans">a</b></div>
+  <div><b id="list-h" class="list">א</b></div><div><b id="heb-h" style="font-family: Heb">א</b></div>
+</body>"#;
+
+fn with_fonts() -> Ui {
+    let mut ui = crate::assets::tests::ui_with(&[("fonts/heb.ttf", HEBREW), ("fonts/mono.ttf", MONO)]);
+    let root = ui.load_markup(PERCENT).unwrap_or_else(|e| panic!("{e:#?}"));
+    ui.set_root(root).unwrap();
+    ui.update(400.0, 400.0);
+    ui
+}
+
+/// A character the first family of the list lacks comes from the next
+/// family that has it, in the list's order, and only from a face whose
+/// `unicode-range` holds it; then from the fonts behind every list. The
+/// `%` of litty's `58%` (Modern Gothic has none) is Litty Fill's, as in
+/// Chromium (the number 28.84 wide); it was the fallback font's, 2 px
+/// narrower, and the label beside it 2 px wider.
+#[test]
+fn a_character_comes_from_the_next_family_of_the_list() {
+    let ui = with_fonts();
+    let w = |id: &str| rect(&ui, id).2;
+    assert_eq!(w("list"), w("mono"), "the second family: % is in its range");
+    assert_ne!(w("mono"), w("sans"));
+    assert_eq!(w("list-a"), w("sans-a"), "a is not in its range: the third family");
+    assert_eq!(w("list-h"), w("heb-h"), "the first family has it");
+}
+
+/// The list of a span changes: an update equals a full build.
+#[test]
+fn a_family_list_updates_like_a_full_build() {
+    let steps: Vec<Step> = vec![
+        Box::new(|ui| ui.set_style(ui.find("list").unwrap(), "font-family: Heb, sans-serif").unwrap()),
+        Box::new(|ui| ui.set_style(ui.find("list").unwrap(), "font-family: Heb, Mono").unwrap()),
+        Box::new(|ui| ui.set_style(ui.find("list").unwrap(), "").unwrap()),
+        Box::new(|ui| ui.set_style(ui.find("mono").unwrap(), "font-family: Heb, Punct, Mono").unwrap()),
+    ];
+    let (mut inc, mut full) = (with_fonts(), with_fonts());
+    for (k, step) in steps.iter().enumerate() {
+        step(&mut inc);
+        step(&mut full);
+        inc.update(400.0, 400.0);
+        full.frame.invalidate();
+        full.update(400.0, 400.0);
+        assert_eq!(inc.dump_tree(), full.dump_tree(), "step {k}");
+    }
+}

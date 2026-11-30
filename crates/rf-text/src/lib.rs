@@ -723,11 +723,26 @@ pub struct TextStyle {
     /// on, not on the baseline. It makes that line as high as its line
     /// at least, and does not move the baseline.
     pub line_top: bool,
+    /// The CSS `font-family` list `font` was found in
+    /// ([`FontCollection::family`]): a character that `font` lacks is
+    /// looked for in the families after it, in order, before the
+    /// collection's fallback fonts. Default: none.
+    pub family: FamilyList,
+}
+
+/// A CSS `font-family` list and the weight and slant it was matched for
+/// ([`FontCollection::family`]): the key the caller gave the list. Key 0:
+/// no list.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct FamilyList {
+    pub key: u32,
+    pub weight: u16,
+    pub italic: bool,
 }
 
 impl Default for TextStyle {
     fn default() -> Self {
-        TextStyle { font: FontId(0), size: 14.0, line_height: 1.2, letter_spacing: 0.0, color: 0xFF00_0000, rise: 0.0, tabular: false, word_spacing: 0.0, caps: Caps::Normal, kerning: true, no_caps_synthesis: false, line_top: false }
+        TextStyle { font: FontId(0), size: 14.0, line_height: 1.2, letter_spacing: 0.0, color: 0xFF00_0000, rise: 0.0, tabular: false, word_spacing: 0.0, caps: Caps::Normal, kerning: true, no_caps_synthesis: false, line_top: false, family: FamilyList { key: 0, weight: 0, italic: false } }
     }
 }
 

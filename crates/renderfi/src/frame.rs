@@ -2259,6 +2259,11 @@ fn spans_of<'a>(fonts: &FontCollection, set: &FontSet, pieces: &'a [Piece], para
                     // (the text node's own text is not a span on a line of
                     // another text: it keeps its baseline)
                     line_top: rare.text4 & rf_core::style::TextRare::LINE_TOP != 0 && p.style.rare != para_rare,
+                    // (the families after the first: for the characters it lacks)
+                    family: match p.style.family {
+                        FontFamily::SANS | FontFamily::MONO => rf_text::FamilyList::default(),
+                        FontFamily(list) => rf_text::FamilyList { key: list.0, weight: p.style.weight, italic: p.style.italic },
+                    },
                 },
             }
         })
@@ -2801,6 +2806,8 @@ impl TextCache {
         for p in pieces {
             let st = &p.style;
             sig.extend_from_slice(&font_for(fonts, set, st).0.to_le_bytes());
+            // (the family list: a character the font lacks comes from the next family)
+            sig.extend_from_slice(&st.family.0.0.to_le_bytes());
             sig.extend_from_slice(&st.font_size.to_bits().to_le_bytes());
             sig.extend_from_slice(&st.line_height.to_bits().to_le_bytes());
             sig.extend_from_slice(&st.letter_spacing.to_bits().to_le_bytes());
