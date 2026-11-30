@@ -15,13 +15,13 @@ box #root [0 0 1100x800]
           box .disc .b [535 131.5 70x70] background-color=#4a8cffff
         box .swatches [433 211.5 234x54]
           box .swatch [433 211.5 54x54] mix-blend-mode=multiply
-            text [440.5 232 39x13] text="multiply"
+            text [440.9297 232 38.140625x13] text="multiply"
           box .swatch [493 211.5 54x54] mix-blend-mode=screen
-            text [504.5 232 31x13] text="screen"
+            text [504.5078 232 30.984375x13] text="screen"
           box .swatch [553 211.5 54x54] mix-blend-mode=overlay
             text [563 232 34x13] text="overlay"
           box .swatch [613 211.5 54x54] mix-blend-mode=difference
-            text [616 232 48x13] text="difference"
+            text [616.27344 232 47.453125x13] text="difference"
     box .cell [736 53 348x266]
       text .name [749 66 322x17] text="Masks"
       box .stage .stripes [749 91 322x215] gap=10
@@ -35,23 +35,23 @@ box #root [0 0 1100x800]
         box .scene [94.5294 421.5 150x110]
           box #card .card [94.5294 421.5 150x110] on-click="flip"
             box .face .front [94.5294 421.5 150x110]
-              text [148.0294 466.5 43x20] text="Front"
+              text [148.04503 466.5 42.96875x20] text="Front"
             box .face .back [94.5294 421.5 150x110]
-              text [150.0294 466.5 39x20] text="Back"
+              text [150.32628 466.5 38.40625x20] text="Back"
     box .cell [335.0588 331 429.88232x266] flex-grow=1.4
       text .name [348.0588 344 403.88232x17] text="Coverflow carousel"
       box .stage [348.0588 369 403.88232x215]
         carousel #flow [348.05878 401.5 403.88235x150] index=2
           box .slide [429.05878 401.5 242x150] background-color=#00000000 background-gradient-to=none background-image="linear-gradient(135deg, #c0392b, #e67e22)" background-position="0 0" background-repeat="repeat" background-size="auto" label="Slide 1 of 5" role=group
-            text [531.5588 465 37x23] text="One"
+            text [531.715 465 36.6875x23] text="One"
           box .slide [429.05878 401.5 242x150] background-color=#00000000 background-gradient-to=none background-image="linear-gradient(135deg, #2980b9, #6dd5fa)" background-position="0 0" background-repeat="repeat" background-size="auto" label="Slide 2 of 5" role=group
-            text [531.5588 465 37x23] text="Two"
+            text [531.715 465 36.6875x23] text="Two"
           box .slide [429.05878 401.5 242x150] background-color=#00000000 background-gradient-to=none background-image="linear-gradient(135deg, #27ae60, #a8e063)" background-position="0 0" background-repeat="repeat" background-size="auto" label="Slide 3 of 5" role=group
-            text [524.0588 465 52x23] text="Three"
+            text [524.42596 465 51.265625x23] text="Three"
           box .slide [429.05878 401.5 242x150] background-color=#00000000 background-gradient-to=none background-image="linear-gradient(135deg, #8e44ad, #c471ed)" background-position="0 0" background-repeat="repeat" background-size="auto" label="Slide 4 of 5" role=group
-            text [529.5588 465 41x23] text="Four"
+            text [529.61346 465 40.890625x23] text="Four"
           box .slide [429.05878 401.5 242x150] background-color=#00000000 background-gradient-to=none background-image="linear-gradient(135deg, #d35400, #f6d365)" background-position="0 0" background-repeat="repeat" background-size="auto" label="Slide 5 of 5" role=group
-            text [531.5588 465 37x23] text="Five"
+            text [531.91034 465 36.296875x23] text="Five"
           carousel-arrow .prev [356.05878 468.5 16x16] part="arrow prev"
             svg [356.05878 468.5 16x16] part="icon" src="rf-left"
           carousel-arrow .next [727.94116 468.5 16x16] part="arrow next"
@@ -69,36 +69,36 @@ box #root [0 0 1100x800]
       text .name [789.94116 344 281.0588x17] text="Morphing (click)"
       box .stage .stripes [789.94116 369 281.0588x215]
         box #morph .morph .open [815.4706 454.5 230x44] on-click="morph"
-          text #morph-label [836.4706 468 188x17] text="A rounded pill with a shadow"
+          text #morph-label [836.77527 468 187.39063x17] text="A rounded pill with a shadow"
   box .cell [16 609 1068x175] flex-basis=auto flex-grow=0 flex-shrink=0
     text .name [29 622 1042x17] text="Styled boxes"
     box .boxes [29 647 1042x124]
       box .sample .linear [76 647 84x56]
-        text [104.5 668.5 27x13] text="linear"
+        text [104.63281 668.5 26.734375x13] text="linear"
       box .sample .radial [172 647 84x56]
-        text [200.5 668.5 27x13] text="radial"
+        text [200.76563 668.5 26.46875x13] text="radial"
       box .sample .rings [268 647 84x56]
-        text [287 668.5 46x13] text="repeating"
+        text [287.25 668.5 45.5x13] text="repeating"
       box .sample .tiles [364 647 84x56]
-        text [396 668.5 20x13] text="tiles"
+        text [396.39844 668.5 19.203125x13] text="tiles"
       box .sample .sides [460 647 84x56]
-        text [490 668.5 24x13] text="sides"
+        text [490.02344 668.5 23.953125x13] text="sides"
       box .sample .tab [556 647 84x56]
-        text [580 667 36x13] text="corners"
+        text [580.1328 667 35.734375x13] text="corners"
       box .sample .leaf [652 647 84x56]
-        text [685 668.5 18x13] text="leaf"
+        text [685.3594 668.5 17.28125x13] text="leaf"
       box .sample .ring [748 647 84x56]
-        text [766.5 668.5 47x13] text="focus ring"
+        text [766.5469 668.5 46.90625x13] text="focus ring"
       box .sample .dashed [844 647 84x56]
-        text [868.5 668.5 35x13] text="dashed"
+        text [868.7344 668.5 34.53125x13] text="dashed"
       box .sample .pressed [940 647 84x56]
-        text [970.5 668.5 23x13] text="inset"
-      box .sample .raised [393 715 84x56]
-        text [420.5 736.5 29x13] text="raised"
-      box .sample [489 715 84x56]
-        text .glow [513 734 36x18] text="Glow"
-      box .weights [585 734.5 122x17]
-        text [585 734.5 22x17] font-weight=300 text="300"
-        text [617 734.5 23x17] font-weight=500 text="500"
-        text [650 734.5 23x17] font-weight=700 text="700"
-        text [683 734.5 24x17] font-weight=900 text="900"
+        text [970.59375 668.5 22.8125x13] text="inset"
+      box .sample .raised [394.15625 715 84x56]
+        text [421.8047 736.5 28.703125x13] text="raised"
+      box .sample [490.15625 715 84x56]
+        text .glow [514.46875 734 35.375x18] text="Glow"
+      box .weights [586.15625 734.5 119.6875x17]
+        text [586.15625 734.5 21.90625x17] font-weight=300 text="300"
+        text [618.0625 734.5 22.3125x17] font-weight=500 text="500"
+        text [650.375 734.5 22.3125x17] font-weight=700 text="700"
+        text [682.6875 734.5 23.15625x17] font-weight=900 text="900"

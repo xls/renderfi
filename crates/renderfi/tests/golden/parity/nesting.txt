@@ -1,4 +1,4 @@
 a: 0 0 250 17 color #ff222222 weight 400 lines 0 radius [0.0, 0.0]
-t: 0 0 7 17 color #ff333333 weight 400 lines 1 radius [0.0, 0.0]
-f: 7 0 0 10 color #ff222222 weight 400 lines 0 radius [0.0, 0.0]
+t: 0 0 6.890625 17 color #ff333333 weight 400 lines 1 radius [0.0, 0.0]
+f: 6.890625 0 0 10 color #ff222222 weight 400 lines 0 radius [0.0, 0.0]
 b: 0 17 250 0 color #ff111111 weight 400 lines 0 radius [0.0, 0.0]

@@ -292,7 +292,7 @@ fn screenshots_compare_with_hash_goldens() {
 #[test]
 fn the_accessibility_tree_can_be_checked() {
     let app = TestApp::markup(r#"<box style="padding: 4"><checkbox id="c" checked>Snap</checkbox></box>"#, (200.0, 100.0));
-    app.expect_accessibility("group [0 0 200x100]\n  checkbox \"Snap\" [4 4 51x20] checked (click)\n");
+    app.expect_accessibility("group [0 0 200x100]\n  checkbox \"Snap\" [4 4 50.46875x20] checked (click)\n");
     let msg = failure(|| app.expect_accessibility("group [0 0 200x100]\n  checkbox \"Snap\" unchecked\n"));
     assert!(msg.contains("differs from line 2"), "{msg}");
 }
