@@ -66,6 +66,7 @@ const STYLES: &str = "
   hr { height: 1px; margin: 0.5em 0; background-color: currentColor; opacity: 0.4 }
   pre { font-family: mono; white-space: pre }
   a, label, text { display: inline }
+  br { white-space: pre-line }
   a { color: #0000ee; text-decoration: underline; cursor: pointer }
   strong, th { font-weight: bold }
   em, cite, dfn, var { font-style: italic }
@@ -453,6 +454,33 @@ impl Ui {
             }
         }
         Some(line)
+    }
+
+    /// Is an element with tag `tag` a text of the HTML preset (a `p`, an
+    /// `h1`, an `a` ...) or a span (a `span`, a `b` ...): its children are
+    /// pieces of its text?
+    pub(crate) fn html_text_host(&self, tag: &str) -> bool {
+        let Some(t) = self.type_of(tag) else { return false };
+        let text = self.ctx.registry().find(atoms::TEXT);
+        self.is_span_type(t) || text.is_some_and(|k| self.ctx.registry().is_a(t, k))
+    }
+
+    /// The markup nodes `kids` built as pieces of a text (the rows of a
+    /// `<repeat>` in a `p`): elements as they are, loose text as anonymous
+    /// pieces (white space alone is no piece).
+    pub(crate) fn html_pieces(&mut self, doc: &Arc<Document>, kids: &[usize], errors: &mut Vec<Diagnostic>, created: &mut Vec<NodeId>) -> Vec<NodeId> {
+        let mut out = Vec::new();
+        for &c in kids {
+            match &doc.nodes[c].kind {
+                NodeKind::Text(t) if t.trim_ascii().is_empty() => {}
+                NodeKind::Text(t) => {
+                    let piece = self.ctx.intern(ANONYMOUS_SPAN);
+                    out.extend(self.html_text(piece, t, doc, c, errors, created));
+                }
+                NodeKind::Element { .. } => out.extend(self.build_element(doc, c, errors, created)),
+            }
+        }
+        out
     }
 
     fn html_text(&mut self, ty: Atom, text: &str, doc: &Arc<Document>, i: usize, errors: &mut Vec<Diagnostic>, created: &mut Vec<NodeId>) -> Option<NodeId> {

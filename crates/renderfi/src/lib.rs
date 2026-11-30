@@ -2178,6 +2178,8 @@ mod line_width_tests;
 #[cfg(test)]
 mod season_tests;
 #[cfg(test)]
+mod litty_tests2;
+#[cfg(test)]
 mod span_paint_tests;
 #[cfg(test)]
 mod will_change_tests;

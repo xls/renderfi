@@ -186,6 +186,12 @@ fn html_spaces_collapse_along_the_flow() {
     let doc = html("<pre>\nx  <b> y </b>\n</pre>");
     assert_eq!(text(&doc, "pre"), "x  \n", "the line break right after <pre> goes");
     assert_eq!(text(&doc, "b"), " y ");
+    // a run of white space with a line break is one line break (the engine
+    // shows it as a space unless white-space keeps line breaks)
+    let doc = html("<h1>Season 7\n   Episode 22</h1>");
+    assert_eq!(text(&doc, "h1"), "Season 7\nEpisode 22");
+    let doc = html("<h1>a  \n  b</h1>");
+    assert_eq!(text(&doc, "h1"), "a\nb");
 }
 
 #[test]
