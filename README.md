@@ -492,10 +492,10 @@ The skills in [.claude/skills](.claude/skills) give the procedures:
 
   | part | done | partial | missing |
   |---|---|---|---|
-  | CSS | 101 | 19 | 17 |
-  | DOM and platform APIs | 34 | 22 | 4 |
+  | CSS | 117 | 23 | 16 |
+  | DOM and platform APIs | 35 | 21 | 4 |
   | library patterns (React and the like) | 25 | 7 | 1 |
-  Missing are, for example: `@counter-style`, touch events with many
+  Missing are, for example: `::highlight()`, touch events with many
   fingers, and video.
 
 The full list is in [ROADMAP.md](docs/ROADMAP.md).

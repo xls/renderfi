@@ -527,6 +527,11 @@ impl Picture {
         Picture { width: svg.width.max(0.0), height: svg.height.max(0.0), has_text: any_text(&nodes), nodes, pixel_bytes }
     }
 
+    /// The picture has `text` elements (they need [`Picture::prepare_text`]).
+    pub fn has_text(&self) -> bool {
+        self.has_text
+    }
+
     /// Lay out the `text` elements with these fonts (the first call wins).
     /// Text that was not laid out is not drawn. Cheap when done or when
     /// there is no text.

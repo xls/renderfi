@@ -211,3 +211,146 @@ fn font_stretch_transitions_and_bad_values_warn() {
     let w = ui.take_warnings().join("\n");
     assert!(w.contains("font-stretch") && w.contains("tab-size"), "{w}");
 }
+
+/// The glyph ids of the text of `n` (without the paragraph end).
+fn glyph_ids(ui: &Ui, n: NodeId) -> Vec<u16> {
+    let l = layout(ui, n);
+    l.glyphs.iter().filter(|g| g.cluster < l.text_len).map(|g| g.glyph.0).collect()
+}
+
+#[test]
+fn font_variant_longhands_and_feature_settings_reach_the_shaper() {
+    let (ui, t) = texts(
+        "",
+        &[
+            ("0123 1/2 1ao x2", ""),
+            ("0123 1/2 1ao x2", "font-variant-numeric: oldstyle-nums"),
+            ("0123 1/2 1ao x2", "font-variant-numeric: slashed-zero diagonal-fractions"),
+            ("0123 1/2 1ao x2", "font-variant-numeric: ordinal"),
+            ("0123 1/2 1ao x2", "font-variant-position: super"),
+            ("0123 1/2 1ao x2", "font-feature-settings: \"onum\""),
+            ("0123 1/2 1ao x2", "font-variant: oldstyle-nums ordinal"),
+            ("0123 1/2 1ao x2", "font-variant-numeric: oldstyle-nums; font-feature-settings: \"onum\" 0"),
+            ("0123 1/2 1ao x2", "font-variant: sub"),
+        ],
+    );
+    let g: Vec<Vec<u16>> = t.iter().map(|&n| glyph_ids(&ui, n)).collect();
+    let plain = &g[0];
+    // (the places of the text: 0123 at 0..4, 1/2 at 5..8, 1ao at 9..12, x2 at 13..15)
+    assert_ne!(g[1][..4], plain[..4], "old style digits");
+    assert_ne!(g[2][0], plain[0], "slashed zero");
+    assert!(g[2][5..8].iter().zip(&plain[5..8]).all(|(a, b)| a != b), "a fraction");
+    assert_ne!(g[3][10..12], plain[10..12], "ordinals");
+    assert_eq!(g[3][..4], plain[..4], "the digits stay");
+    assert_ne!(g[4][14], plain[14], "a superscript");
+    assert_eq!(g[5], g[1], "font-feature-settings: onum is old style digits");
+    assert_eq!(g[6][..4], g[1][..4], "the shorthand sets the numeric part");
+    assert_eq!(g[6][10..12], g[3][10..12], "with its ordinals");
+    assert!(g[8][14] != plain[14] && g[8][14] != g[4][14], "and the position: sub, not super");
+    assert_eq!(&g[7], plain, "font-feature-settings comes after font-variant-numeric");
+    // the shorthand and the longhands
+    let (ui, t) = texts("", &[("x", "font-variant: jis83 full-width historical-forms discretionary-ligatures"), ("x", "font-variant: normal")]);
+    let r = ui.layout(t[0]).unwrap().style.text.rare();
+    let tags: Vec<[u8; 4]> = r.variant_features().collect();
+    assert!(tags.contains(b"jp83") && tags.contains(b"fwid") && tags.contains(b"hist") && tags.contains(b"dlig"), "{tags:?}");
+    assert_eq!(ui.layout(t[1]).unwrap().style.text.rare().variants, 0);
+}
+
+#[test]
+fn font_synthesis_turns_off_made_up_faces() {
+    let (ui, t) = texts(
+        "",
+        &[
+            ("Ab", "font-style: italic"),
+            ("Ab", "font-style: italic; font-synthesis: none"),
+            ("Ab", "font-style: italic; font-synthesis: weight"),
+            ("Ab", "font-family: mono; font-weight: bold"),
+            ("Ab", "font-family: mono; font-weight: bold; font-synthesis-weight: none"),
+            ("Ab", "font-family: mono; font-variant-caps: unicase"),
+            ("Ab", "font-family: mono; font-variant-caps: unicase; font-synthesis-small-caps: none"),
+        ],
+    );
+    let font = |n: NodeId| layout(&ui, n).glyphs[0].font;
+    let oblique = |n: NodeId| font(n).0 & rf_text::FontId::OBLIQUE != 0;
+    let bold = |n: NodeId| font(n).0 & (rf_text::FontId::BOLD | rf_text::FontId::WEIGHT) != 0;
+    // the built-in sans has no italic face: it is slanted, unless synthesis is off
+    assert!(oblique(t[0]));
+    assert!(!oblique(t[1]));
+    assert!(!oblique(t[2]), "style is not in the list");
+    // the built-in mono has no bold face
+    assert!(bold(t[3]));
+    assert!(!bold(t[4]));
+    // unicase makes the capital small (Noto has no unic), unless synthesis is off
+    let size = |n: NodeId| layout(&ui, n).glyphs[0].size;
+    assert!(size(t[5]) < 20.0);
+    assert_eq!(size(t[6]), 20.0);
+}
+
+/// Noto Sans with an `fvar` table of one optical size axis (8 to 72,
+/// default 14) and nothing that varies: an instance of it has its own id.
+fn opsz_font() -> rf_text::Font {
+    let data = std::fs::read(format!("{}/../../assets/fonts/NotoSans-Regular.ttf", env!("CARGO_MANIFEST_DIR"))).unwrap();
+    let be16 = |v: &mut Vec<u8>, x: u16| v.extend_from_slice(&x.to_be_bytes());
+    let be32 = |v: &mut Vec<u8>, x: u32| v.extend_from_slice(&x.to_be_bytes());
+    let u32_at = |o: usize| u32::from_be_bytes(data[o..o + 4].try_into().unwrap());
+    let n = u16::from_be_bytes([data[4], data[5]]) as usize;
+    let mut tables: Vec<([u8; 4], Vec<u8>)> = (0..n)
+        .map(|i| {
+            let r = 12 + 16 * i;
+            let (off, len) = (u32_at(r + 8) as usize, u32_at(r + 12) as usize);
+            (data[r..r + 4].try_into().unwrap(), data[off..off + len].to_vec())
+        })
+        .collect();
+    let mut fvar = Vec::new();
+    for v in [1u16, 0, 16, 2, 1, 20, 0, 0] {
+        be16(&mut fvar, v);
+    }
+    fvar.extend_from_slice(b"opsz");
+    for v in [8.0f32, 14.0, 72.0] {
+        be32(&mut fvar, (v * 65536.0) as u32);
+    }
+    be16(&mut fvar, 0);
+    be16(&mut fvar, 256);
+    tables.push((*b"fvar", fvar));
+    tables.sort_by_key(|t| t.0);
+    let mut out = Vec::new();
+    be32(&mut out, 0x0001_0000);
+    be16(&mut out, tables.len() as u16);
+    out.extend_from_slice(&[0; 6]);
+    let mut off = 12 + 16 * tables.len();
+    for (tag, t) in &tables {
+        out.extend_from_slice(tag);
+        be32(&mut out, 0);
+        be32(&mut out, off as u32);
+        be32(&mut out, t.len() as u32);
+        off += t.len().div_ceil(4) * 4;
+    }
+    for (_, t) in &tables {
+        out.extend_from_slice(t);
+        out.resize(out.len().div_ceil(4) * 4, 0);
+    }
+    rf_text::Font::from_bytes(out).unwrap()
+}
+
+#[test]
+fn font_optical_sizing_sets_the_opsz_axis_or_leaves_it() {
+    let mut ui = Ui::with_threads(1);
+    let base = ui.fonts_mut().add_face(opsz_font(), "Opsz", rf_text::FaceDesc::default());
+    assert!(ui.fonts().get(base).unwrap().has_axis(*b"opsz"));
+    ui.set_stylesheet("main", "text { font-family: 'Opsz' }").unwrap();
+    let root = ui.add(None, "box", "display: block; font-size: 20px").unwrap();
+    let auto = ui.add_text(root, "ab", "").unwrap();
+    let none = ui.add_text(root, "ab", "font-optical-sizing: none").unwrap();
+    let set = ui.add_text(root, "ab", "font-optical-sizing: none; font-variation-settings: \"opsz\" 30").unwrap();
+    let at14 = ui.add_text(root, "ab", "font-size: 14px").unwrap();
+    ui.set_root(root).unwrap();
+    ui.update(400.0, 300.0);
+    let face = |n: NodeId| layout(&ui, n).glyphs[0].font.face();
+    let instance = |n: NodeId| face(n).0 & rf_text::FontId::INSTANCE != 0;
+    assert!(instance(auto), "auto: the font size is the optical size");
+    assert_eq!(face(none), base.face(), "none: the default of the axis");
+    assert!(instance(set) && face(set) != face(auto));
+    assert_eq!(face(at14), base.face(), "14 is the axis' default");
+    let w = ui.take_warnings();
+    assert!(w.is_empty(), "{w:?}");
+}

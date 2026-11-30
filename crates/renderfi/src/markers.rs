@@ -3,9 +3,11 @@
 //! A node whose style has `display: list-item` gets a marker: a child node
 //! of the type `li-marker`, a text node that `::marker` rules style (rf-markup
 //! matches `x::marker` against an `li-marker` node whose parent fits `x`).
-//! Its text comes from `list-style-type` (or its picture from
-//! `list-style-image`), with the value of the `list-item` counter at the
-//! item (counters.rs): every list item adds one to that counter.
+//! Its text comes from the `content` of a `::marker` rule, else from
+//! `list-style-type` (a built-in counter style, an `@counter-style` rule,
+//! `symbols()` or a string) or its picture from `list-style-image`, with
+//! the value of the `list-item` counter at the item (counters.rs): every
+//! list item adds one to that counter.
 //!
 //! `list-style-position: outside` (the default) puts the marker before the
 //! start of the item, out of the flow (`position: absolute`, its end at the
@@ -40,6 +42,9 @@ pub(crate) const MARKER: &str = "li-marker";
 enum Want {
     Text(String),
     Image(String),
+    /// `::marker { content: none }`: the marker is kept, hidden (its
+    /// rule is read from it).
+    Hidden,
 }
 
 impl Ui {
@@ -58,7 +63,7 @@ impl Ui {
             ("text-transform", Value::from("none")),
         ];
         // (the names and bases are fixed: this cannot fail)
-        let _ = self.ctx.add_type(MARKER, "text", "The marker of a list item (display: list-item), styled by ::marker rules.", &defaults, Vec::new());
+        let _ = self.ctx.add_type(MARKER, "text", "The marker of a list item (display: list-item), styled by ::marker rules.", &defaults, vec![crate::generated::content_prop()]);
     }
 
     /// Before the counters: take the list items the last styling found,
@@ -144,7 +149,7 @@ impl Ui {
 
     /// The value of inherited property `prop` at `node`: declared on it or
     /// on the nearest node above that declares it.
-    fn inherited_value(&self, node: NodeId, prop: Atom) -> Option<Value> {
+    pub(crate) fn inherited_value(&self, node: NodeId, prop: Atom) -> Option<Value> {
         let mut at = Some(node);
         while let Some(n) = at {
             match self.frame.declared(&self.ctx, n, prop) {
@@ -156,7 +161,7 @@ impl Ui {
     }
 
     /// The text of a string or a word value.
-    fn word(&self, v: &Value) -> Option<String> {
+    pub(crate) fn word(&self, v: &Value) -> Option<String> {
         match v {
             Value::String(s) => Some(s.to_string()),
             Value::Atom(a) => self.ctx.atom_name(*a).map(|s| s.to_string()),
@@ -173,21 +178,38 @@ impl Ui {
         Ok(true)
     }
 
-    /// What the marker of `li` shows: its `list-style-image`, else the
-    /// text of its `list-style-type` with the `list-item` counter. `None`:
-    /// no marker (`none`).
+    /// What the marker of `li` shows: the `content` of its `::marker`
+    /// rule, else its `list-style-image`, else the text of its
+    /// `list-style-type` with the `list-item` counter. `None`: no marker
+    /// (`none`).
     fn marker_want(&self, li: NodeId) -> Option<Want> {
+        let n = self.counters.at(li).and_then(|s| s.iter().find(|(name, _)| &**name == "list-item")).and_then(|(_, v)| v.last().copied()).unwrap_or(1);
+        let styles = self.style_index.as_ref().map(|i| i.counter_styles());
+        // `::marker { content: ... }` (on the marker made before)
+        let content = self.find_marker(li).zip(self.ctx.lookup_atom("content")).and_then(|(m, a)| self.frame.declared(&self.ctx, m, a)).and_then(|v| self.word(&v));
+        if let Some(c) = content.as_deref().map(str::trim).filter(|c| !c.is_empty() && !c.eq_ignore_ascii_case("normal")) {
+            let Some(parsed) = rf_markup::parse_content(c) else { return Some(Want::Hidden) };
+            let values = |name: &str| self.counters.at(li).and_then(|s| s.iter().find(|(x, _)| &**x == name)).map(|(_, v)| v.clone()).unwrap_or_default();
+            let attr = |name: &str| self.ctx.lookup_atom(name).and_then(|a| self.ctx.get_set(li, a)).and_then(|v| self.word(v));
+            let env = rf_markup::ContentEnv { attr: &attr, counters: Some(&values), styles, quotes: Some(&[]), depth: 0 };
+            let Some((items, _)) = parsed.eval(&env) else { return Some(Want::Hidden) };
+            return Some(match items.as_slice() {
+                [rf_markup::ContentItem::Url(u)] => Want::Image(u.clone()),
+                _ => Want::Text(items.iter().filter_map(|i| if let rf_markup::ContentItem::Text(t) = i { Some(t.as_str()) } else { None }).collect()),
+            });
+        }
         let image = self.inherited_value(li, atoms::LIST_STYLE_IMAGE).and_then(|v| self.word(&v));
         if let Some(url) = image.as_deref().and_then(url_of) {
             return Some(Want::Image(url));
         }
         let kind = self.inherited_value(li, atoms::LIST_STYLE_TYPE).and_then(|v| self.word(&v));
         let kind = kind.as_deref().map(str::trim).filter(|k| !k.is_empty() && *k != "initial").unwrap_or("disc");
-        let n = self.counters.at(li).and_then(|s| s.iter().find(|(name, _)| &**name == "list-item")).and_then(|(_, v)| v.last().copied()).unwrap_or(1);
-        let text = rf_markup::marker_text(n, kind)?;
-        // (as browsers: a space after the marker; a string is shown as it is)
-        let quoted = kind.starts_with('"') || kind.starts_with('\'');
-        Some(Want::Text(if quoted { text } else { format!("{text} ") }))
+        // (the prefix and suffix of the style: `3. `, `• `; a string as it is)
+        let text = match styles {
+            Some(s) => s.marker(n, kind),
+            None => rf_markup::marker_text(n, kind),
+        }?;
+        Some(Want::Text(text))
     }
 
     /// The marker of `li`: its first child (or second, after a `::before`
@@ -240,6 +262,7 @@ impl Ui {
         let (text, src) = match &want {
             Want::Text(t) => (t.as_str(), None),
             Want::Image(u) => ("", Some(u.as_str())),
+            Want::Hidden => ("", None),
         };
         if self.ctx.get_set(m, atoms::TEXT).and_then(Value::as_str).unwrap_or("") != text {
             self.ctx.set(m, atoms::TEXT, text)?;
@@ -277,7 +300,12 @@ impl Ui {
         let host = if inside { self.inside_host(li, Some(m)).unwrap_or(li) } else { li };
         // (in a text it flows like a word)
         let in_text = host != li || self.is_text(li);
-        changed |= self.set_word(m, atoms::DISPLAY, if in_text { "inline" } else { "flex" })?;
+        let display = match want {
+            Want::Hidden => "none",
+            _ if in_text => "inline",
+            _ => "flex",
+        };
+        changed |= self.set_word(m, atoms::DISPLAY, display)?;
         // first, or second after a `::before` node of the item
         let children = self.ctx.node(host).map_or(&[][..], |n| &n.children);
         let at = if host == li && children.first().is_some_and(|&c| c != m && self.is_generated(c)) { 1 } else { 0 };

@@ -112,6 +112,11 @@ pub(crate) const CSS: &str = "
     .gen:empty::before { content: 'e' }
     .big > .gen::after { content: none }
     .gen + .gen::before { content: '+' }
+    @counter-style tick { system: cyclic; symbols: '*' '+'; suffix: '' }
+    .theme { quotes: '<' '>' '(' ')' }
+    .col { counter-reset: item }
+    .over::before { content: open-quote counter(item, tick) }
+    .ghost::after { content: close-quote }
     .anc { anchor-name: --a }
     .anc2 { anchor-name: --b, --c; anchor-scope: --c }
     .tip { position: absolute; position-anchor: --a; top: anchor(bottom); left: anchor(center, 4px); width: 30px; height: 12px; position-try-fallbacks: flip-block, --side }
@@ -199,6 +204,15 @@ const PROPS: &[(&str, &[&str])] = &[
     ("font-weight", &["normal", "bold"]),
     ("letter-spacing", &["0", "1.5", "-0.5"]),
     ("white-space", &["normal", "nowrap", "pre-wrap", "break-spaces"]),
+    ("white-space-collapse", &["collapse", "preserve", "break-spaces"]),
+    ("text-wrap-mode", &["wrap", "nowrap"]),
+    ("text-wrap-style", &["auto", "balance", "pretty"]),
+    ("text-wrap", &["wrap", "nowrap", "balance", "pretty"]),
+    ("text-align-last", &["auto", "center", "justify", "end"]),
+    ("hyphens", &["manual", "auto", "none"]),
+    ("hyphenate-character", &["auto", "'='", "'--'"]),
+    ("line-break", &["auto", "strict", "anywhere"]),
+    ("text-box", &["normal", "trim-both cap alphabetic", "trim-start", "trim-end ex alphabetic"]),
     ("text-decoration", &["none", "underline", "line-through overline double", "underline wavy red 3px"]),
     ("text-decoration-color", &["currentcolor", "#3366ff", "light-dark(#3366ff, #ff6633)"]),
     ("text-overflow", &["clip", "ellipsis"]),
@@ -211,6 +225,12 @@ const PROPS: &[(&str, &[&str])] = &[
     ("text-underline-offset", &["auto", "3px", "20%"]),
     ("tab-size", &["8", "3", "25px"]),
     ("font-variant-caps", &["normal", "small-caps", "all-small-caps"]),
+    ("font-variant-numeric", &["normal", "oldstyle-nums slashed-zero", "diagonal-fractions"]),
+    ("font-variant-position", &["normal", "super", "sub"]),
+    ("font-variant", &["normal", "jis83 historical-forms", "ordinal"]),
+    ("font-feature-settings", &["normal", "\"onum\"", "\"aalt\" 2, \"liga\" 0"]),
+    ("font-synthesis", &["weight style small-caps", "none", "style"]),
+    ("font-optical-sizing", &["auto", "none"]),
     ("font-kerning", &["auto", "none"]),
     ("font-stretch", &["normal", "condensed"]),
     ("text-align", &["start", "center", "end"]),
@@ -1389,4 +1409,35 @@ fn an_anchored_node_adds_nothing_to_the_content_size_of_its_parent() {
         Step::Op(Op::Toggle(node(3), "sz")),
         Step::Update,
     ]);
+}
+
+/// `:state()`, `:open` and a scope with a lower limit give the same as a
+/// full update when they change.
+#[test]
+fn custom_states_open_and_scope_limits_are_the_same_as_a_full_update() {
+    let css = "@scope (.s) to (.stop) { .t { color: #ff0000; padding: 3 } }
+               .c:state(big) > .t { font-size: 20 } .c:open .t { margin: 5 }";
+    let run = |full: bool| {
+        let mut ui = Ui::with_threads(1);
+        ui.set_stylesheet("main", css).unwrap();
+        let root = ui.load_markup(r#"<box class="s"><box id="c" class="c"><text id="t1" class="t">a</text><box id="m"><text id="t2" class="t">b</text></box></box></box>"#).unwrap();
+        ui.set_root(root).unwrap();
+        ui.update(300.0, 200.0);
+        let c = ui.find("c").unwrap();
+        ui.set_custom_state(c, "big", true).unwrap();
+        ui.set(c, "expanded", "true").unwrap();
+        ui.add_class(ui.find("m").unwrap(), "stop").unwrap();
+        if full {
+            ui.frame.invalidate();
+        }
+        ui.update(300.0, 200.0);
+        ["t1", "t2"].map(|id| {
+            let l = ui.layout(ui.find(id).unwrap()).unwrap();
+            (l.style.text.color, l.rect.x, l.rect.y, l.rect.height)
+        })
+    };
+    let (inc, full) = (run(false), run(true));
+    assert_eq!(inc, full);
+    assert_eq!(inc[0].0, 0xFFFF_0000);
+    assert_ne!(inc[1].0, 0xFFFF_0000, "under the limit");
 }

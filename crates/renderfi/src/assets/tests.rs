@@ -643,3 +643,28 @@ fn font_face_from_a_source_that_answers_later() {
     later.answer();
     wait(&mut ui, |ui| size(ui, "a").0 == size(ui, "b").0);
 }
+
+/// `@import url(x) layer(name) supports(...) media`: the rules of the file
+/// are in that layer (an unlayered rule wins over them) and hold only
+/// under the conditions.
+#[test]
+fn imports_with_a_layer_supports_and_media() {
+    let mut ui = ui_with(&[
+        ("base.css", b"#a { background-color: #ff0000 } #b { background-color: #ff0000 } @layer inner { #c { background-color: #ff0000 } }"),
+        ("wide.css", b"#d { background-color: #00ff00 }"),
+        ("never.css", b"#e { background-color: #00ff00 }"),
+        ("app.css", b"@import url(base.css) layer(base);\n@import 'wide.css' (min-width: 150px);\n@import 'never.css' supports(float: left);\n@layer base { #b { background-color: #0000ff } }\n#a { background-color: #00ffff } #c { background-color: #00ffff }"),
+    ]);
+    ui.set_stylesheet_file("main", "app.css").unwrap();
+    let root = ui.load_markup(r#"<box><box id="a"/><box id="b"/><box id="c"/><box id="d"/><box id="e"/></box>"#).unwrap();
+    ui.set_root(root).unwrap();
+    ui.update(200.0, 200.0);
+    assert_eq!(ui.take_warnings(), Vec::<String>::new());
+    assert_eq!(bg(&ui, "a"), 0xFF00_FFFF, "an unlayered rule wins over the imported layer");
+    assert_eq!(bg(&ui, "b"), 0xFF00_00FF, "the later rule of the same layer wins");
+    assert_eq!(bg(&ui, "c"), 0xFF00_FFFF, "a layer inside the imported layer");
+    assert_eq!(bg(&ui, "d"), 0xFF00_FF00, "the media list holds");
+    assert_eq!(bg(&ui, "e"), 0, "supports() does not hold");
+    ui.update(100.0, 200.0);
+    assert_eq!(bg(&ui, "d"), 0, "the media list does not hold in a narrow window");
+}

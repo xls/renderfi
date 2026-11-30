@@ -51,7 +51,7 @@ const APP_CSS: &str = r#"@import "theme.css";
 | where | what it does |
 |---|---|
 | `<link rel="stylesheet" href="app.css"/>` | adds that CSS file. `<link>` and `<style>` apply in document order: a later one wins. |
-| `@import "theme.css";` | at the top of a CSS file: that file's rules come first, so the importing file wins. |
+| `@import "theme.css";` | at the top of a CSS file: that file's rules come first, so the importing file wins. `layer(name)`, `supports(...)` and a media list after the file work as on the web (see [CSS](css.md#where-css-comes-from)). |
 | `<include src="panels/header.rfml"/>` | the markup of that file takes the place of the `include`. Its `<style>` and `<link>` sheets come before the including file's. |
 | `<link rel="component" href="card.rfml"/>` | defines the [components](components.md) of that file. `ui.load_components_file(path)` does the same from code. |
 | `<svg src="icons/logo.svg"/>`, `<image src="images/photo.png"/>` | when `src` is not a name given to `add_svg` / `set_image`, it is a file. Registered names always come first. |

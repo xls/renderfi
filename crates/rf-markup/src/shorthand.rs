@@ -203,6 +203,10 @@ fn is_number(t: &str) -> bool {
 
 /// A CSS time: `200ms`, `1.5s`.
 fn is_time(t: &str) -> bool {
+    // (a time with math: `calc(3 * 50ms)`; the engine works it out)
+    if ["calc(", "min(", "max(", "clamp("].iter().any(|f| t.starts_with(f)) && (t.contains("ms") || t.contains("s)") || t.contains("s ")) {
+        return true;
+    }
     let n = t.strip_suffix("ms").or_else(|| t.strip_suffix('s'));
     n.is_some_and(is_number)
 }
@@ -644,7 +648,8 @@ fn longhands(name: &str) -> Option<Vec<String>> {
         "outline" => list(&["outline-width", "outline-style", "outline-color"]),
         "background" => list(&["background-color", "background-image", "background-size", "background-position", "background-repeat", "background-gradient-to", "background-origin", "background-clip", "background-attachment"]),
         "font" => list(&["font-style", "font-weight", "font-size", "line-height", "font-family", "font-variant-caps", "font-stretch"]),
-        "font-variant" => list(&["font-variant-ligatures", "font-variant-caps", "font-variant-numeric"]),
+        "font-variant" => list(&["font-variant-ligatures", "font-variant-caps", "font-variant-numeric", "font-variant-east-asian", "font-variant-alternates", "font-variant-position"]),
+        "font-synthesis" => list(&["font-synthesis-weight", "font-synthesis-style", "font-synthesis-small-caps"]),
         "list-style" => list(&["list-style-type", "list-style-position", "list-style-image"]),
         "border-image" => list(&["border-image-source", "border-image-slice", "border-image-width", "border-image-outset", "border-image-repeat"]),
         "mask-border" => list(&["mask-border-source", "mask-border-slice", "mask-border-width", "mask-border-outset", "mask-border-repeat", "mask-border-mode"]),
@@ -653,6 +658,9 @@ fn longhands(name: &str) -> Option<Vec<String>> {
         "container" => list(&["container-name", "container-type"]),
         "column-rule" => list(&["column-rule-width", "column-rule-style", "column-rule-color"]),
         "text-decoration" => list(&["text-decoration-line", "text-decoration-style", "text-decoration-color", "text-decoration-thickness"]),
+        "white-space" => list(&["white-space-collapse", "text-wrap-mode"]),
+        "text-wrap" => list(&["text-wrap-mode", "text-wrap-style"]),
+        "text-box" => list(&["text-box-trim", "text-box-edge"]),
         "position-try" => list(&["position-try-order", "position-try-fallbacks"]),
         _ => return None,
     })
@@ -1089,10 +1097,10 @@ fn split(name: &str, value: &str, names: &[String], out: &mut dyn FnMut(&str, St
             set(2, "none");
         }
         // [style] [variant] [weight] [stretch] size[/line-height] family
-        // the parts of the longhands renderfi has; the other words
-        // (east asian forms, positions, alternates, emoji) are read and left out
+        // the words of each longhand, in any order (the emoji words are
+        // read and left out)
         "font-variant" => {
-            let (mut lig, mut caps, mut numeric) = (Vec::new(), "normal", Vec::new());
+            let (mut lig, mut caps, mut numeric, mut east, mut alt, mut pos) = (Vec::new(), "normal", Vec::new(), Vec::new(), "normal", "normal");
             let one = t.len() == 1;
             for w in &t {
                 match *w {
@@ -1101,7 +1109,10 @@ fn split(name: &str, value: &str, names: &[String], out: &mut dyn FnMut(&str, St
                     "common-ligatures" | "no-common-ligatures" | "discretionary-ligatures" | "no-discretionary-ligatures" | "historical-ligatures" | "no-historical-ligatures" | "contextual" | "no-contextual" => lig.push(w),
                     "small-caps" | "all-small-caps" | "petite-caps" | "all-petite-caps" | "unicase" | "titling-caps" => caps = w,
                     "lining-nums" | "oldstyle-nums" | "proportional-nums" | "tabular-nums" | "diagonal-fractions" | "stacked-fractions" | "ordinal" | "slashed-zero" => numeric.push(*w),
-                    "sub" | "super" | "full-width" | "proportional-width" | "ruby" | "jis78" | "jis83" | "jis90" | "jis04" | "simplified" | "traditional" | "historical-forms" | "text" | "emoji" | "unicode" => {}
+                    "full-width" | "proportional-width" | "ruby" | "jis78" | "jis83" | "jis90" | "jis04" | "simplified" | "traditional" => east.push(*w),
+                    "historical-forms" => alt = w,
+                    "sub" | "super" => pos = w,
+                    "text" | "emoji" | "unicode" => {}
                     _ => return None,
                 }
             }
@@ -1109,6 +1120,28 @@ fn split(name: &str, value: &str, names: &[String], out: &mut dyn FnMut(&str, St
             set(0, &words(&lig));
             set(1, caps);
             set(2, &words(&numeric));
+            set(3, &words(&east));
+            set(4, alt);
+            set(5, pos);
+        }
+        // none, or the kinds that may be made: the others are not
+        "font-synthesis" => {
+            let mut on = [false; 3];
+            if t.as_slice() != ["none"] {
+                for w in &t {
+                    match *w {
+                        "weight" => on[0] = true,
+                        "style" => on[1] = true,
+                        "small-caps" => on[2] = true,
+                        // (made superscripts and subscripts: renderfi makes none)
+                        "position" => {}
+                        _ => return None,
+                    }
+                }
+            }
+            for (i, o) in on.iter().enumerate() {
+                set(i, if *o { "auto" } else { "none" });
+            }
         }
         "font" => {
             let (mut style, mut bold, mut caps, mut stretch) = ("normal", "normal".to_string(), "normal", "normal");
@@ -1217,6 +1250,62 @@ fn split(name: &str, value: &str, names: &[String], out: &mut dyn FnMut(&str, St
             set(1, style.unwrap_or("solid"));
             set(2, color.unwrap_or("currentcolor"));
             set(3, thick.unwrap_or("auto"));
+        }
+        // the old keywords, or a way to collapse and a wrap mode in any order
+        "white-space" => {
+            let (collapse, mode) = match t.as_slice() {
+                ["normal"] => ("collapse", "wrap"),
+                ["nowrap"] => ("collapse", "nowrap"),
+                ["pre"] => ("preserve", "nowrap"),
+                ["pre-wrap"] => ("preserve", "wrap"),
+                ["pre-line"] => ("preserve-breaks", "wrap"),
+                ["break-spaces"] => ("break-spaces", "wrap"),
+                _ => {
+                    let (mut collapse, mut mode) = (None, None);
+                    for tok in &t {
+                        match *tok {
+                            "collapse" | "preserve" | "preserve-breaks" | "preserve-spaces" | "break-spaces" if collapse.is_none() => collapse = Some(*tok),
+                            "wrap" | "nowrap" if mode.is_none() => mode = Some(*tok),
+                            _ => return None,
+                        }
+                    }
+                    (collapse.unwrap_or("collapse"), mode.unwrap_or("wrap"))
+                }
+            };
+            set(0, collapse);
+            set(1, mode);
+        }
+        // a wrap mode and a wrap style, in any order
+        "text-wrap" => {
+            let (mut mode, mut style) = (None, None);
+            for tok in &t {
+                match *tok {
+                    "wrap" | "nowrap" if mode.is_none() => mode = Some(*tok),
+                    "auto" | "balance" | "pretty" | "stable" if style.is_none() => style = Some(*tok),
+                    _ => return None,
+                }
+            }
+            set(0, mode.unwrap_or("wrap"));
+            set(1, style.unwrap_or("auto"));
+        }
+        // `normal`, or what to trim and the edges, in any order (only the
+        // edges: both sides are trimmed)
+        "text-box" => {
+            if t.as_slice() == ["normal"] {
+                set(0, "none");
+                set(1, "auto");
+                return Some(());
+            }
+            let (mut trim, mut edge) = (None, Vec::new());
+            for tok in &t {
+                match *tok {
+                    "none" | "trim-start" | "trim-end" | "trim-both" if trim.is_none() && edge.is_empty() => trim = Some(*tok),
+                    "auto" | "text" | "cap" | "ex" | "ideographic" | "ideographic-ink" | "alphabetic" if edge.len() < 2 => edge.push(*tok),
+                    _ => return None,
+                }
+            }
+            set(0, trim.unwrap_or("trim-both"));
+            set(1, &if edge.is_empty() { "auto".to_string() } else { edge.join(" ") });
         }
         // the marker type, its position and its picture, in any order
         "list-style" => {
@@ -1431,9 +1520,17 @@ mod tests {
             ex("font", "small-caps condensed italic 16px sans"),
             "font-style: italic; font-weight: normal; font-size: 16px; line-height: 1.25; font-family: sans; font-variant-caps: small-caps; font-stretch: condensed"
         );
-        assert_eq!(ex("font-variant", "small-caps"), "font-variant-ligatures: normal; font-variant-caps: small-caps; font-variant-numeric: normal");
-        assert_eq!(ex("font-variant", "none"), "font-variant-ligatures: none; font-variant-caps: normal; font-variant-numeric: normal");
-        assert_eq!(ex("font-variant", "no-common-ligatures all-small-caps tabular-nums slashed-zero"), "font-variant-ligatures: no-common-ligatures; font-variant-caps: all-small-caps; font-variant-numeric: tabular-nums slashed-zero");
+        let rest = "font-variant-east-asian: normal; font-variant-alternates: normal; font-variant-position: normal";
+        assert_eq!(ex("font-variant", "small-caps"), format!("font-variant-ligatures: normal; font-variant-caps: small-caps; font-variant-numeric: normal; {rest}"));
+        assert_eq!(ex("font-variant", "none"), format!("font-variant-ligatures: none; font-variant-caps: normal; font-variant-numeric: normal; {rest}"));
+        assert_eq!(ex("font-variant", "no-common-ligatures all-small-caps tabular-nums slashed-zero"), format!("font-variant-ligatures: no-common-ligatures; font-variant-caps: all-small-caps; font-variant-numeric: tabular-nums slashed-zero; {rest}"));
+        assert_eq!(
+            ex("font-variant", "jis83 full-width super historical-forms"),
+            "font-variant-ligatures: normal; font-variant-caps: normal; font-variant-numeric: normal; font-variant-east-asian: jis83 full-width; font-variant-alternates: historical-forms; font-variant-position: super"
+        );
+        assert_eq!(ex("font-synthesis", "none"), "font-synthesis-weight: none; font-synthesis-style: none; font-synthesis-small-caps: none");
+        assert_eq!(ex("font-synthesis", "style small-caps"), "font-synthesis-weight: none; font-synthesis-style: auto; font-synthesis-small-caps: auto");
+        assert_eq!(ex("font-synthesis", "bold"), "invalid");
         assert_eq!(ex("font-variant", "small-caps none"), "invalid");
         assert_eq!(ex("font-variant", "wide"), "invalid");
         assert_eq!(ex("font-width", "75%"), "font-stretch: 75%");
@@ -1454,6 +1551,20 @@ mod tests {
             ex("text-decoration", "red wavy underline line-through 2px"),
             "text-decoration-line: underline line-through; text-decoration-style: wavy; text-decoration-color: red; text-decoration-thickness: 2px"
         );
+        assert_eq!(ex("white-space", "pre"), "white-space-collapse: preserve; text-wrap-mode: nowrap");
+        assert_eq!(ex("white-space", "pre-line"), "white-space-collapse: preserve-breaks; text-wrap-mode: wrap");
+        assert_eq!(ex("white-space", "nowrap"), "white-space-collapse: collapse; text-wrap-mode: nowrap");
+        assert_eq!(ex("white-space", "preserve nowrap"), "white-space-collapse: preserve; text-wrap-mode: nowrap");
+        assert_eq!(ex("white-space", "wrap wrap"), "invalid");
+        assert_eq!(ex("text-wrap", "balance"), "text-wrap-mode: wrap; text-wrap-style: balance");
+        assert_eq!(ex("text-wrap", "nowrap"), "text-wrap-mode: nowrap; text-wrap-style: auto");
+        assert_eq!(ex("text-wrap", "pretty nowrap"), "text-wrap-mode: nowrap; text-wrap-style: pretty");
+        assert_eq!(ex("text-wrap", "tight"), "invalid");
+        assert_eq!(ex("text-box", "trim-both cap alphabetic"), "text-box-trim: trim-both; text-box-edge: cap alphabetic");
+        assert_eq!(ex("text-box", "normal"), "text-box-trim: none; text-box-edge: auto");
+        assert_eq!(ex("text-box", "ex"), "text-box-trim: trim-both; text-box-edge: ex");
+        assert_eq!(ex("text-box", "trim-start"), "text-box-trim: trim-start; text-box-edge: auto");
+        assert_eq!(ex("text-box", "cap trim-end"), "invalid");
         assert_eq!(ex("text-decoration", "none"), "text-decoration-line: none; text-decoration-style: solid; text-decoration-color: currentcolor; text-decoration-thickness: auto");
         assert_eq!(ex("text-decoration", "none underline"), "invalid");
         assert_eq!(ex("text-decoration-thickness", "from-font"), "text-decoration-thickness: auto");

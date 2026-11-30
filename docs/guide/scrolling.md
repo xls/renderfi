@@ -61,7 +61,36 @@ The web's properties work on top of the variables, on the scroll container:
 .carousel { overflow: scroll; scrollbar-width: none }
 ```
 
-`::-webkit-scrollbar` and its parts are not supported: use these two properties or the variables.
+### ::-webkit-scrollbar
+
+The scroll bar pseudo-elements of Chrome and Safari work too. Their rules become rules for the scroll container itself, with the variables and `scrollbar-width` above:
+
+| rule | property | becomes |
+|---|---|---|
+| `::-webkit-scrollbar` | `display: none` | `scrollbar-width: none` |
+| `::-webkit-scrollbar` | `width` (else `height`) | `--scrollbar-size` and `--scrollbar-hover-size`: one thickness for both bars, also under the pointer |
+| `::-webkit-scrollbar`, `::-webkit-scrollbar-track` | `background-color` (or `background`) | `--scrollbar-track-color` |
+| `::-webkit-scrollbar-thumb` | `background-color` (or `background`) | `--scrollbar-color` |
+| `::-webkit-scrollbar-thumb` | `border-radius` | `--scrollbar-radius` |
+| `::-webkit-scrollbar-thumb:hover` | `background-color` | `--scrollbar-hover-color` |
+| `::-webkit-scrollbar-thumb:active` | `background-color` | `--scrollbar-active-color` |
+
+```css
+.no-bar::-webkit-scrollbar { display: none }
+.list::-webkit-scrollbar { width: 8px }
+.list::-webkit-scrollbar-thumb { background: #8888; border-radius: 4px }
+.list::-webkit-scrollbar-thumb:hover { background: #aaa }
+.list::-webkit-scrollbar-track { background: transparent }
+```
+
+What is different from a browser:
+
+- The bars still float over the content. A browser gives a bar with `::-webkit-scrollbar` styles room of its own; here add `scrollbar-gutter: stable` for that.
+- The track shows while the pointer is over the bar, as with the variables.
+- The borders of the thumb (a transparent border with `background-clip: padding-box` makes a thin thumb in a wide bar), margins and shadows are left out without a warning. Set a smaller `width` instead.
+- `::-webkit-scrollbar-corner`, `::-webkit-scrollbar-button`, `::-webkit-scrollbar-track-piece` and `::-webkit-resizer` take nothing: the bars have no corner, buttons or resizer.
+- The other states of the parts (`:horizontal`, `:window-inactive` ...) are errors: the rule is skipped.
+- A property the parts do not take is a warning.
 
 Screen readers see each bar as a `scrollbar` with the scroll position as its value, from 0 to the largest offset; setting the value (AT-SPI `SetCurrentValue`) scrolls there. In code: the bars are children of the container in `ui.accessibility_tree()` (virtual ids `scrollbar::ACCESS_VERTICAL` and `ACCESS_HORIZONTAL`), and `ui.access_set_value(container, id, value)` scrolls.
 

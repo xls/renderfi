@@ -466,8 +466,8 @@ fn css_problems(css: &str, known: &mut HashMap<String, String>) -> Vec<String> {
     for (name, value) in decls {
         // `content` is a property of the nodes ::before and ::after make
         if name == "content" {
-            if rf_markup::content_text_with(&value, &|_| None, Some(&|_| vec![1])).is_none() && !matches!(value.trim(), "none" | "normal") {
-                out.push(format!("CSS: content: {value}: only strings, attr(), counter() and counters() are read"));
+            if rf_markup::parse_content(&value).is_none() && !matches!(value.trim(), "none" | "normal") {
+                out.push(format!("CSS: content: {value}: only strings, attr(), counter(), counters(), quotes, url() and gradients are read"));
             }
             continue;
         }

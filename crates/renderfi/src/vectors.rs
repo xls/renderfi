@@ -5,7 +5,7 @@ use rf_render::svg::{DrawEnv, Picture};
 use rf_render::{DisplayList, Rect};
 use std::cell::RefCell;
 use std::collections::HashMap;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 /// A parsed SVG, ready to draw at any size.
 #[derive(Debug)]
@@ -13,19 +13,63 @@ pub struct VectorImage {
     pub width: f32,
     pub height: f32,
     picture: Picture,
+    /// The SVG text: the picture is made again for the CSS paint values
+    /// (`fill`, `stroke` ...) of the nodes that show it.
+    source: Arc<str>,
+    /// The limit of the pixels of the pictures inside (`parse_limited`).
+    max_pixels: u64,
+    /// The pictures made for CSS paint values, by the handle of the
+    /// values (rf_core::svg_paint), the newest last.
+    styled: Mutex<Vec<(u32, Arc<Picture>)>>,
 }
+
+/// Most pictures one SVG keeps for CSS paint values: the states of an
+/// icon (normal, hover, active ...). An animation of a value makes one
+/// in each frame; the oldest goes.
+pub(crate) const MOST_STYLED: usize = 6;
 
 impl VectorImage {
     pub fn parse(src: &str) -> Result<VectorImage, rf_svg::Error> {
-        let picture = Picture::parse(src)?;
-        Ok(VectorImage { width: picture.width, height: picture.height, picture })
+        Self::parse_limited(src, u64::MAX)
     }
 
     /// [`VectorImage::parse`] for an SVG that is not trusted: the
     /// pictures inside it may have `max_pixels` pixels together.
     pub(crate) fn parse_limited(src: &str, max_pixels: u64) -> Result<VectorImage, rf_svg::Error> {
         let picture = Picture::with_pixel_limit(&rf_svg::parse(src)?, max_pixels);
-        Ok(VectorImage { width: picture.width, height: picture.height, picture })
+        Ok(VectorImage { width: picture.width, height: picture.height, picture, source: src.into(), max_pixels, styled: Mutex::default() })
+    }
+
+    /// The picture for the CSS paint values of handle `svg`
+    /// (rf_core::svg_paint): the plain picture for 0. `fonts`: lay out
+    /// the text of a new picture; without them, a picture with text that
+    /// was not made before is the plain one.
+    fn styled(&self, svg: u32, fonts: Option<(&rf_text::FontCollection, &crate::FontSet)>) -> Option<Arc<Picture>> {
+        if svg == 0 {
+            return None;
+        }
+        let mut styled = self.styled.lock().unwrap_or_else(|p| p.into_inner());
+        if let Some(i) = styled.iter().position(|(h, _)| *h == svg) {
+            let hit = styled.remove(i);
+            let picture = hit.1.clone();
+            styled.push(hit);
+            return Some(picture);
+        }
+        if self.picture.has_text() && fonts.is_none() {
+            return None;
+        }
+        let p = rf_core::svg_paint::SvgPaint::of(svg);
+        let host = rf_svg::Host { inherited: p.declarations(p.set & !p.own), own: p.declarations(p.own) };
+        let picture = Picture::with_pixel_limit(&rf_svg::parse_hosted(&self.source, &host).ok()?, self.max_pixels);
+        if let Some((fonts, set)) = fonts {
+            picture.prepare_text(&rf_render::svg::TextFonts { fonts, sans: set.sans, mono: set.mono });
+        }
+        let picture = Arc::new(picture);
+        if styled.len() >= MOST_STYLED {
+            styled.remove(0);
+        }
+        styled.push((svg, picture.clone()));
+        Some(picture)
     }
 
     /// About the bytes the picture holds (paths and pixels).
@@ -45,9 +89,28 @@ impl VectorImage {
         self.picture.draw(dl, rect, env);
     }
 
-    /// Lay out the SVG's `text` elements (once; cheap after that).
-    pub(crate) fn prepare_text(&self, fonts: &rf_text::FontCollection, set: &crate::FontSet) {
+    /// [`VectorImage::draw_env`] with the CSS paint values of handle
+    /// `svg` (rf_core::svg_paint; 0: none).
+    pub(crate) fn draw_styled(&self, dl: &mut DisplayList, rect: Rect, env: &DrawEnv, svg: u32) {
+        match self.styled(svg, None) {
+            Some(p) => p.draw(dl, rect, env),
+            None => self.picture.draw(dl, rect, env),
+        }
+    }
+
+    /// Lay out the SVG's `text` elements (once; cheap after that), also
+    /// in the picture for the CSS paint values `svg` (0: none).
+    pub(crate) fn prepare_text(&self, fonts: &rf_text::FontCollection, set: &crate::FontSet, svg: u32) {
         self.picture.prepare_text(&rf_render::svg::TextFonts { fonts, sans: set.sans, mono: set.mono });
+        if self.picture.has_text() {
+            self.styled(svg, Some((fonts, set)));
+        }
+    }
+
+    /// How many pictures for CSS paint values the SVG keeps (for tests).
+    #[cfg(test)]
+    pub(crate) fn styled_count(&self) -> usize {
+        self.styled.lock().map_or(0, |s| s.len())
     }
 }
 
