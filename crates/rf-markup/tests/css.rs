@@ -201,9 +201,9 @@ fn imports_with_a_layer_supports_and_media() {
 #[test]
 fn custom_media_queries() {
     let s = sheet("@media (--narrow) { .a { x: 1 } }\n@custom-media --narrow (max-width: 30em);\n@custom-media --dark-wide (prefers-color-scheme: dark) and (min-width: 600px);\n@custom-media --never false;");
-    assert_eq!(s.custom_media.iter().map(|c| c.0.as_str()).collect::<Vec<_>>(), ["--narrow", "--dark-wide", "--never"]);
+    assert_eq!(s.custom_media.iter().map(|c| c.name.as_str()).collect::<Vec<_>>(), ["--narrow", "--dark-wide", "--never"]);
     assert_eq!(s.rules[0].media, Some(Media::Custom("--narrow".into())));
-    let custom: std::collections::HashMap<String, Media> = s.custom_media.iter().cloned().collect();
+    let custom: std::collections::HashMap<String, Media> = s.custom_media.iter().map(|c| (c.name.clone(), c.media.clone())).collect();
     let m = s.rules[0].media.as_ref().unwrap().resolve_custom(&custom, 0);
     assert!(m.matches((400.0, 300.0)) && !m.matches((500.0, 300.0)));
     assert!(!Media::Custom("--unknown".into()).resolve_custom(&custom, 0).matches((1.0, 1.0)), "a name without a rule never holds");
@@ -440,4 +440,30 @@ fn position_try_rules_keep_the_properties_a_place_may_set() {
     assert!(partial("@position-try above { top: 0 }").1[0].message.contains("not a name for @position-try"));
     assert!(partial(".a { @position-try --x { top: 0 } }").1.iter().any(|e| e.message.contains("top level")));
     assert!(partial("@position-try --x;").1[0].message.contains("needs a '{ ... }' block"));
+}
+
+/// The other at-rules of an imported file get the `supports()` and media
+/// list of the `@import` as their gate; an import inside one joins both.
+#[test]
+fn import_conditions_gate_the_other_at_rules() {
+    let outer = sheet("@import url(a.css) supports(display: grid) (min-width: 600px);").imports.remove(0);
+    let inner = sheet("@import url(b.css) (max-width: 900px);").imports.remove(0);
+    let layer_only = sheet("@import url(c.css) layer(x);").imports.remove(0);
+    let mut part = sheet("@keyframes k { to { width: 1px } } @property --p { syntax: \"*\"; inherits: true; } @counter-style c { system: cyclic; symbols: a; } @custom-media --n (width < 1px); @position-try --t { top: 0 } @font-face { font-family: f; src: url(f.ttf) }");
+    part.wrap_import(&layer_only);
+    assert!(part.keyframes[0].when.is_none(), "a layer is no condition");
+    part.wrap_import(&inner);
+    part.wrap_import(&outer);
+    let g = part.keyframes[0].when.clone().unwrap();
+    assert_eq!(g.media.as_ref().map(|m| m.to_string()).as_deref(), Some("(min-width: 600px) and (max-width: 900px)"));
+    assert!(matches!(&g.supports, Some(rf_markup::Supports::Decl(n, _)) if n == "display"));
+    for w in [&part.properties[0].when, &part.counter_styles[0].when, &part.custom_media[0].when, &part.position_tries[0].when, &part.font_faces[0].when] {
+        assert!(w.as_ref().is_some_and(|w| std::sync::Arc::ptr_eq(w, &g)), "one gate, shared");
+    }
+    let env = rf_markup::MediaEnv::default();
+    assert!(g.holds(&env, (700.0, 100.0), &|_, _| true));
+    assert!(!g.holds(&env, (500.0, 100.0), &|_, _| true));
+    assert!(!g.holds(&env, (950.0, 100.0), &|_, _| true));
+    assert!(!g.holds(&env, (700.0, 100.0), &|_, _| false), "supports() fails");
+    assert_eq!(part.media_gates().count(), 6);
 }

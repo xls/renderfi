@@ -2472,8 +2472,10 @@ pub fn compute_layered_split(ctx: &Context, node: NodeId, parent_text: &TextStyl
         }
         if r.svg != 0 {
             let mut p = crate::svg_paint::SvgPaint::of(r.svg);
-            if p.own != 0 {
+            if p.own != 0 || p.set & crate::svg_paint::SvgPaint::SHAPES != 0 {
+                // (the rules for the shapes of a picture are the svg node's alone)
                 p.own = 0;
+                p.set_shapes(&[]);
                 let h = p.handle();
                 cs.text.set_rare(|r| r.svg = h);
             }

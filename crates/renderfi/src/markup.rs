@@ -330,6 +330,14 @@ impl Ui {
             if inline_svg && self.is_svg_own_attr(node, a) {
                 continue;
             }
+            // (`width` and `height` of an inline svg are hints that CSS wins over)
+            if inline_svg
+                && (a.name == "width" || a.name == "height")
+                && let AttrValue::String(v) = &a.value
+            {
+                self.inline_svg_size(node, &a.name, v);
+                continue;
+            }
             // what HTML writes another way (html_elements.rs)
             match self.html_attr(node, tag, a) {
                 Some(Ok(())) => continue,

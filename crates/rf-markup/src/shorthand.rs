@@ -409,7 +409,7 @@ fn line_width(t: &str) -> Option<&str> {
         "thin" => Some("1"),
         "medium" => Some("3"),
         "thick" => Some("5"),
-        _ => (is_length(t) && !t.ends_with('%')).then_some(t),
+        _ => ((is_length(t) && !t.ends_with('%')) || is_math(t)).then_some(t),
     }
 }
 
@@ -803,7 +803,7 @@ pub fn expand(name: &str, value: &str, out: &mut dyn FnMut(&str, String)) -> Exp
         }
         return Expanded::Yes;
     }
-    if has_var(value) {
+    if has_var(value) || reads_node(value) {
         for n in &names {
             out(n, format!("{PENDING}{name}{PENDING}{value}"));
         }
@@ -1387,8 +1387,9 @@ pub(crate) fn expand_decl(d: &Declaration, out: &mut Vec<Declaration>) -> Expand
 }
 
 /// The value of longhand `name` from a pending value (see [`PENDING`])
-/// whose `var()`s are now replaced. `None`: the shorthand cannot be read.
-pub(crate) fn resolve_pending(name: &str, pending: &str) -> Option<String> {
+/// whose `var()`s (and `attr()`s ...) are now replaced. `None`: the
+/// shorthand cannot be read.
+pub fn resolve_pending(name: &str, pending: &str) -> Option<String> {
     let (shorthand, value) = pending.strip_prefix(PENDING)?.split_once(PENDING)?;
     find_longhand(name, shorthand, value)
 }
@@ -1410,6 +1411,21 @@ fn find_longhand(name: &str, shorthand: &str, value: &str) -> Option<String> {
 /// True when `v` has a `var(` (any case).
 fn has_var(v: &str) -> bool {
     crate::cascade::has_var(v)
+}
+
+/// True when `v` has a function that reads the node the value is for:
+/// `attr()`, `sibling-index()` or `sibling-count()`. The engine puts them
+/// in after the cascade; a shorthand with one is split after that
+/// ([`resolve_pending`]).
+pub fn reads_node(v: &str) -> bool {
+    let b = v.as_bytes();
+    if !b.contains(&b'(') {
+        return false;
+    }
+    let word = |name: &[u8]| {
+        b.windows(name.len()).enumerate().any(|(i, w)| w.eq_ignore_ascii_case(name) && (i == 0 || !matches!(b[i - 1], b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'-' | b'_')))
+    };
+    word(b"attr(") || word(b"sibling-index(") || word(b"sibling-count(")
 }
 
 #[cfg(test)]
@@ -1619,6 +1635,18 @@ mod tests {
         assert_eq!(join_lists("transition", Some("color 3s linear"), &[("transition-delay", "1s")]).as_deref(), Some("color 3s linear 1s normal"));
         assert_eq!(join_lists("animation", Some("pulse 2s"), &[("animation-play-state", "paused")]).as_deref(), Some("2s ease 0s 1 normal none paused pulse"));
         assert_eq!(join_lists("animation", None, &[("animation-name", "a, b"), ("animation-duration", "1s")]).as_deref(), Some("1s ease 0s 1 normal none running a, 1s ease 0s 1 normal none running b"));
+    }
+
+    /// `attr()` and `sibling-*()` wait as `var()` does; a math border
+    /// width (with `progress()` in it) is a width.
+    #[test]
+    fn functions_that_read_the_node_wait() {
+        let pending = ex("border", "attr(data-w px) solid red");
+        assert!(pending.starts_with("border-width: \u{1}border\u{1}attr(data-w px) solid red;"), "{pending}");
+        assert!(ex("flex", "calc(sibling-index() * 1)").starts_with("flex-grow: \u{1}flex\u{1}"));
+        assert!(!reads_node("myattr(x) 1px") && reads_node("ATTR(x)"));
+        assert_eq!(resolve_pending("border-color", "\u{1}border\u{1}4px solid #00ff00"), Some("#00ff00".to_string()));
+        assert!(ex("border", "calc(progress(5px, 0px, 10px) * 4px) solid red").starts_with("border-width: calc(progress(5px, 0px, 10px) * 4px);"));
     }
 
     #[test]
