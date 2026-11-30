@@ -1,0 +1,25 @@
+<!-- wpt: css-sizing/aspect-ratio/replaced-element-042.html; check: img -->
+<html><style>
+img {
+  box-sizing: border-box;
+  aspect-ratio: 1;
+  width: auto;
+  height: auto;
+  background: black;
+}
+</style>
+<body><div id="log"></div>
+
+
+
+
+<img style="max-width: 50px; max-height: 70px; padding-top: 50px" data-expected-width="50" data-expected-height="50" src="images/100x50.svg"/>
+
+
+<img style="max-width: 70px; max-height: 50px; padding-left: 50px" data-expected-width="50" data-expected-height="50" src="images/50x100.svg"/>
+
+
+<img style="min-width: 150px; min-height: 175px; padding-left: 50px" data-expected-width="175" data-expected-height="175" src="images/50x100.svg"/>
+
+
+<img style="min-width: 175px; min-height: 150px; padding-top: 50px" data-expected-width="175" data-expected-height="175" src="images/100x50.svg"/></body></html>

@@ -1,0 +1,13 @@
+<!-- wpt: css-sizing/stretch/indefinite-4.html; check: [data-expected-client-height] -->
+<html><style></style>
+<body>  <p>If indefinite <code>min-height: stretch</code> behaves as automatic size
+    then black border will encompass lorem ipsum due to flex automatic minimum
+    sizing.</p>
+
+  <p>If indefinite <code>min-height: stretch</code> behaves as 0px
+    then black border will not encompass lorem ipsum.</p>
+
+  <div style="display: flex; flex-direction: column; border: solid cyan; min-height: 100px; width: 200px;">
+    <div style="min-height: stretch; flex-basis: 0; border: solid" data-expected-client-height="0">lorem ipsum
+    </div>
+  </div></body></html>

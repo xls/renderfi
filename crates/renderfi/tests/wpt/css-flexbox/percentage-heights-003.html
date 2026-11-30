@@ -1,0 +1,104 @@
+<!-- wpt: css-flexbox/percentage-heights-003.html; check: .flexbox -->
+<html><style>
+.flexbox {
+    display: flex;
+    min-height: 100%;
+}
+
+.column {
+    flex-flow: column;
+}
+
+.column-wrap {
+    flex-flow: column wrap;
+}
+
+.flexbox > div {
+    background: teal;
+    flex-grow: 1;
+}
+
+.flexbox span {
+    height: 100%;
+    background: orange;
+    display: block;
+}
+.vert-wm {
+    writing-mode: vertical-rl;
+}
+.horiz-wm {
+    writing-mode: horizontal-tb;
+}
+</style>
+<body><div id="log"></div>
+
+
+
+
+<div style="height: 100px;">
+    <div class="flexbox column" style="height: 0">
+        <div>
+            <span data-expected-height="100"></span>
+        </div>
+    </div>
+</div>
+
+
+<div style="height: 100px;">
+    <div class="flexbox column-wrap" style="height: 0">
+       <div>
+            <span data-expected-height="50"></span>
+        </div>
+        <div>
+            <span data-expected-height="50"></span>
+        </div>
+    </div>
+</div>
+
+
+<div style="height: 100px;">
+    <div class="flexbox column">
+        <div>
+            <span data-expected-height="0"></span>
+        </div>
+    </div>
+</div>
+
+
+<div style="height: 100px;">
+    <div class="flexbox column">
+        <div style="align-self: flex-start">
+            <span data-expected-height="0"></span>
+        </div>
+    </div>
+</div>
+
+
+<div style="height: 100px;">
+    <div class="flexbox column-wrap">
+       <div>
+            <span data-expected-height="0"></span>
+        </div>
+        <div>
+            <span data-expected-height="0"></span>
+        </div>
+    </div>
+</div>
+
+
+<div style="height: 100px;">
+    <div class="flexbox column">
+        <div class="vert-wm">
+            <span data-expected-height="100"></span>
+        </div>
+    </div>
+</div>
+
+
+<div style="height: 100px;">
+    <div class="flexbox vert-wm">
+        <div class="horiz-wm">
+            <span data-expected-height="100"></span>
+        </div>
+    </div>
+</div></body></html>

@@ -219,3 +219,15 @@ fn the_counter_counts() {
 ```
 
 The script has positions, not locators: it is a quick start for a test, best turned into locators by hand once it works.
+
+## Web probes: the gaps that ports found
+
+A port of a web app finds places where renderfi lays out a page in another way than Chromium. The port reduces each one to a small page, a probe. renderfi keeps these probes as a test, so that a later change that breaks one again fails in renderfi's own tests, not only in the port.
+
+- The pages are in `crates/renderfi/tests/web_probes/`, one `.rfml` file each, with the HTML preset. A comment in the file says what Chromium gives.
+- The table `PROBES` in `crates/renderfi/tests/web_probes.rs` has one entry per page: the file, the window size and the checks. A check is one line of text, like `#a w = 186`, `#b x = #a right`, `.ring screen = 8 8 184 184` or `top 80 60 = #pic`. The top of the file lists them all.
+- A number from Chromium goes in a check only when it does not depend on the font. The test uses renderfi's own fonts, so a width that comes from the words is a relation: "the same width as the div", "as many lines as the other paragraph".
+- A probe whose gap is still open in renderfi is marked `.open("gap 77")`. Its differences are printed but do not fail the test. When it passes, the test says so: remove the mark then.
+- All probes run in one process, in less than a second: `cargo test --release -p renderfi --test web_probes -- --nocapture`. `RF_PROBE=<part of a file name>` runs one probe and prints its tree.
+
+To add a probe: copy the port's page into the folder, give it a name that says what it tests, take out the app's names, fonts and texts, give the boxes ids, and add one line to `PROBES`.

@@ -1,0 +1,65 @@
+<!-- wpt: css-flexbox/flex-basis-014.html; check: .item -->
+<html><style>
+.row {
+  display: flex;
+  height: 50px;
+}
+.item {
+  min-width: 0;
+}
+.ar {
+  height: 100%;
+  aspect-ratio: 2 / 1;
+  background: green;
+}
+</style>
+<body><div class="row">
+  <div class="item" style="display: flex; flex-direction: column" data-expected-width="100">
+    <div class="ar"></div>
+  </div>
+</div>
+
+<div class="row">
+  <div class="item" style="display: flex; flex-direction: row" data-expected-width="100">
+    <div class="ar"></div>
+  </div>
+</div>
+
+<div class="row">
+  <div class="item" style="display: block" data-expected-width="100">
+    <div class="ar"></div>
+  </div>
+</div>
+
+
+<div class="row">
+  <div class="item" style="display: flex; flex-direction: column;
+                           align-self: flex-start" data-expected-width="0">
+    <div class="ar"></div>
+  </div>
+</div>
+
+
+<div class="row" style="height: auto">
+  <div class="item" style="display: flex; flex-direction: column" data-expected-width="0">
+    <div class="ar"></div>
+  </div>
+</div>
+
+
+<div class="row" style="flex-wrap: wrap">
+  <div class="item" style="display: flex; flex-direction: column" data-expected-width="0">
+    <div class="ar"></div>
+  </div>
+</div>
+
+<div style="display: flex; flex-direction: column; width: 100px">
+  <div class="item" style="display: flex; flex: 1 1 0%; flex-direction: row; background: red;" data-expected-width="100" data-expected-height="100">
+    <div class="item" style="flex: 1 1 0%; aspect-ratio: 1 / 1; background: red; position: relative;" data-expected-width="100" data-expected-height="100">
+      <div class="item" style="position: absolute; inset: 0; background:
+                  green"></div>
+    </div>
+  </div>
+</div>
+
+<div id="log"></div></body></html>

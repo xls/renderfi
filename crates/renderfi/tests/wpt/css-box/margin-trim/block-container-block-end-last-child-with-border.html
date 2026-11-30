@@ -1,0 +1,36 @@
+<!-- wpt: css-box/margin-trim/block-container-block-end-last-child-with-border.html; check: .collapsed -->
+<html><style>
+.trim {
+    margin-trim: block;
+}
+container {
+    display: block;
+    width: min-content;
+    outline: 1px solid blue;
+}
+item {
+    display: block;
+    inline-size: 50px;
+    block-size: 25px;
+}
+.collapsed {
+    block-size: 0px;
+    margin-block: 14px;
+}
+.border {
+    block-size: auto;
+    border: 1px solid black;
+    background-color: green;
+    margin-block-end: 20px;
+}
+</style>
+<body>    <div id="target">
+        <container class="trim">
+            
+            <item class="border">
+                <item style="margin-block: 10px;"></item>
+                <item data-offset-y="58" class="collapsed"></item>
+            </item>
+            <item data-offset-y="59" class="collapsed" style="margin-block: 5px 8px;"></item>
+        </container>
+    </div></body></html>

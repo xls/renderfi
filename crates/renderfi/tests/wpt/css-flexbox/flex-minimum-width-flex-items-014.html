@@ -1,0 +1,58 @@
+<!-- wpt: css-flexbox/flex-minimum-width-flex-items-014.html; check: body > div -->
+<html><style>
+.min-content {
+    width: 10px;
+    min-width: min-content;
+    outline: 2px solid;
+    display: flex;
+    flex-wrap: wrap;
+}
+.max-content {
+    width: 10px;
+    min-width: max-content;
+    outline: 2px solid;
+    display: flex;
+    flex-wrap: wrap;
+}
+.fit-content {
+    width: 10px;
+    min-width: fit-content;
+    outline: 2px solid;
+    display: flex;
+    flex-wrap: wrap;
+}
+.child {
+    width: 20px;
+    height: 20px;
+    background-color: pink;
+}
+div {
+    display: inline-block;
+    line-height: 0;
+}
+</style>
+<body><div id="log"></div>
+
+<div class="min-content" data-expected-width="20">
+    <div class="child"></div><div class="child"></div>
+</div>
+
+<div class="max-content" data-expected-width="40">
+    <div class="child"></div><div class="child"></div>
+</div>
+
+<div class="fit-content" data-expected-width="40">
+    <div class="child"></div><div class="child"></div>
+</div>
+
+<div style="width: 30px">
+    <div class="fit-content" data-expected-width="30">
+        <div class="child"></div><div class="child"></div>
+    </div>
+</div>
+
+<div style="width: 10px">
+    <div class="fit-content" data-expected-width="20">
+        <div class="child"></div><div class="child"></div>
+    </div>
+</div></body></html>

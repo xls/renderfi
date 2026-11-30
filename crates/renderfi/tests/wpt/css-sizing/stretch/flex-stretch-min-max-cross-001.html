@@ -1,0 +1,13 @@
+<!-- wpt: css-sizing/stretch/flex-stretch-min-max-cross-001.html; check: [data-expected-height] -->
+<html><style>
+  .flex {
+    display: inline-flex;
+    width: 100px;
+    height: 200px;
+    vertical-align: top;
+    margin: 2px;
+  }
+</style>
+<body><div class="flex">
+  <div style="height: 300px; max-height: stretch; min-height: 250px; background: green" data-expected-height="250">test 1</div>
+</div></body></html>

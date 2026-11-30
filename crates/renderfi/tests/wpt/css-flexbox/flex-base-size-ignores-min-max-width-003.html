@@ -1,0 +1,29 @@
+<!-- wpt: css-flexbox/flex-base-size-ignores-min-max-width-003.html; check: .flex > * -->
+<html><style>
+.flex {
+    display: flex;
+    align-items: flex-start;
+    width: 300px;
+}
+.flex > * {
+    min-width: 0;
+    box-sizing: border-box;
+    margin: 0;
+}
+input, textarea {
+    max-width: 100px;
+}
+.content {
+    width: 300px;
+    height: 10px;
+    background-color: green;
+}
+</style>
+<body><div class="flex">
+    <input size="60" data-expected-width="100"/>
+    <div data-expected-width="200"><div class="content"></div></div>
+</div>
+<div class="flex">
+    <textarea cols="60" data-expected-width="100"></textarea>
+    <div data-expected-width="200"><div class="content"></div></div>
+</div></body></html>

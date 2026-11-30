@@ -1,0 +1,26 @@
+<!-- wpt: css-flexbox/flexbox_justifycontent-center-overflow.html; check: span -->
+<html><style>
+.flexbox {
+  background: blue;
+  margin-left: 50px;
+  height: 150px;
+  width: 50px;
+  display: flex;
+  justify-content: center;
+  position: relative;
+}
+span {
+  background: orange;
+  margin: 10px;
+  flex: 1 0 40px;
+}
+</style>
+<body>Blue is the flexbox. Orange are items that overflow it.
+
+
+
+<div class="flexbox">
+  <span data-expected-width="40" data-offset-x="-55"></span>
+  <span data-expected-width="40" data-offset-x="5"></span>
+  <span data-expected-width="40" data-offset-x="65"></span>
+</div></body></html>

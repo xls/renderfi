@@ -1,0 +1,30 @@
+<!-- wpt: css-align/blocks/justify-self-text-align-2.html; check: .item -->
+<html><style>
+
+.container {
+  width: 200px;
+  position: relative;
+  outline: solid;
+  justify-items: center;
+  text-align: -webkit-right;
+}
+
+.item {
+  background: lightblue;
+  width: 100px;
+  height: 100px;
+  outline: solid;
+}
+
+</style>
+<body><div class="container">
+  <div class="item" style="justify-self: normal;" data-offset-x="100">
+    normal
+  </div>
+  <div class="item" style="justify-self: auto;" data-offset-x="50">
+    auto
+  </div>
+  <div class="item" style="justify-self: left;" data-offset-x="0">
+    left
+  </div>
+</div></body></html>

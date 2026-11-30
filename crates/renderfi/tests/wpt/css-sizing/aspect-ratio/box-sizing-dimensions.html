@@ -1,0 +1,41 @@
+<!-- wpt: css-sizing/aspect-ratio/box-sizing-dimensions.html; check: .item -->
+<html><style>
+img {
+    border: 20px solid blue;
+    width: 100px;
+    height: auto;
+}
+
+.aspect {
+    aspect-ratio: 2 / 1;
+}
+
+.aspect-auto {
+    aspect-ratio: auto 2 / 1;
+}
+
+.border-box {
+    box-sizing: border-box;
+}
+
+.non-replaced {
+    background: green;
+    border: 20px solid blue;
+    width: 100px;
+}
+</style>
+<body><img class="item aspect" src="images/20x50.svg" width="20" height="50" data-expected-width="140" data-expected-height="90"/>
+
+<img class="item aspect border-box" src="images/20x50.svg" width="20" height="50" data-expected-width="100" data-expected-height="50"/>
+
+<img class="item aspect-auto" src="images/20x50.svg" width="20" height="50" data-expected-width="140" data-expected-height="290"/>
+
+<img class="item aspect-auto border-box" src="images/20x50.svg" width="20" height="50" data-expected-width="100" data-expected-height="190"/>
+
+<div class="item non-replaced aspect" data-expected-width="140" data-expected-height="90"></div>
+
+<div class="item non-replaced aspect border-box" data-expected-width="100" data-expected-height="50"></div>
+
+<div class="item non-replaced aspect-auto" data-expected-width="140" data-expected-height="90"></div>
+
+<div class="item non-replaced aspect-auto border-box" data-expected-width="100" data-expected-height="70"></div></body></html>

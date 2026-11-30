@@ -302,8 +302,9 @@ impl Ui {
         // an svg with SVG markup inside: the markup is its picture (html_elements.rs)
         let inline_svg = has_elements && self.is_type(node, atoms::SVG);
         // `width` and `height` of an svg (inline or with `src`) and of an
-        // HTML `<img>` are hints that CSS wins over (html_elements.rs)
-        let size_hints = self.is_type(node, atoms::SVG) || (tag == "img" && self.html_preset());
+        // HTML `<img>`, `<video>` or `<canvas>` are hints that CSS wins
+        // over (html_elements.rs)
+        let size_hints = self.is_type(node, atoms::SVG) || (matches!(tag.as_str(), "img" | "video" | "canvas") && self.html_preset());
 
         let html = self.html_preset();
         let is_svg = html && self.is_type(node, atoms::SVG);

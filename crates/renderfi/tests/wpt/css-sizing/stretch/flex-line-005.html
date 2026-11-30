@@ -1,0 +1,23 @@
+<!-- wpt: css-sizing/stretch/flex-line-005.html; check: .stretch -->
+<html><style>
+  .container {
+    display: inline-flex;
+    width: 100px;
+    border: solid;
+    margin: 10px;
+  }
+
+  .container>div {
+    border: 3px solid;
+  }
+
+  .stretch {
+    height: -moz-available;
+    height: -webkit-fill-available;
+    height: stretch;
+  }
+</style>
+<body><div class="container">
+  <div class="stretch" style="width: 75px; border-color: cyan" data-expected-height="156"></div>
+  <div style="border-color: orange; height: 150px"></div>
+</div></body></html>

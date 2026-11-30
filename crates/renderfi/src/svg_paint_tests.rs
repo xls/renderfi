@@ -366,9 +366,9 @@ fn dump_tree_shows_the_elements_of_an_inline_svg() {
     let dump = ui.dump_tree();
     let lines: Vec<&str> = dump.lines().filter(|l| l.trim_start().starts_with('~')).collect();
     // the content box is at 15,15 and 30 x 30 (border-box): one unit is
-    // 1.5 px; the white has a stroke of 2 from the page's CSS (1 unit out
-    // each side)
-    assert_eq!(lines, ["    ~ g .mood-body [19.5 22.5 12x12]", "      ~ circle .mood-white [19.5 22.5 12x12]", "      ~ circle #p .mood-pupil .look [24 27 3x3]"], "{dump}");
+    // 1.5 px; the white's stroke of 2 from the page's CSS is not in its
+    // box (getBoundingClientRect gives the fill geometry)
+    assert_eq!(lines, ["    ~ g .mood-body [21 24 9x9]", "      ~ circle .mood-white [21 24 9x9]", "      ~ circle #p .mood-pupil .look [24 27 3x3]"], "{dump}");
     // right under the svg node, one level deeper
     let at = dump.lines().position(|l| l.trim_start().starts_with("svg #m")).unwrap();
     assert_eq!(dump.lines().nth(at + 1), Some(lines[0]));

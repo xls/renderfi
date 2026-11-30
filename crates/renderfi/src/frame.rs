@@ -4838,6 +4838,15 @@ pub(crate) enum NoImage {
     Missing { src: String, svg: bool, placeholder: Option<Graphic> },
 }
 
+/// The `width` and `height` attributes of an HTML img, video or canvas
+/// (`width-hint`, `height-hint`: see `Ui::size_hint`) when both are
+/// numbers above 0: its aspect ratio before (or without) a picture.
+pub(crate) fn ratio_hints(ctx: &Context, node: NodeId) -> Option<(f32, f32)> {
+    let n = ctx.node(node)?;
+    let num = |name: &str| n.get_set(ctx.lookup_atom(name)?)?.as_str()?.trim().parse::<f32>().ok().filter(|v| v.is_finite() && *v > 0.0);
+    Some((num("width-hint")?, num("height-hint")?))
+}
+
 /// The graphic of an `svg` or `image` node (None for other nodes; Err for a bad `src`).
 /// The graphic a CSS `icon` value names: `none` and "" are no icon,
 /// `url(a.svg)` is the file `a.svg`, anything else (a registered name or
@@ -5078,6 +5087,18 @@ impl L::LayoutTree for &Adapter<'_> {
         if let Some(Ok(img) | Err(NoImage::Missing { placeholder: Some(img), .. })) = image_of(self.ctx, node, self.computed_icon(node), self.svg_type, self.vectors, self.images) {
             let (w, h) = img.size_for(known.width, known.height);
             return Some(L::Size { width: w, height: h });
+        }
+        // a picture that is not there (yet), or a canvas: the ratio of its
+        // `width` and `height` attributes (HTML preset), as the web has it
+        if self.is_replaced(node)
+            && let Some((w, h)) = ratio_hints(self.ctx, node)
+        {
+            let size = match (known.width, known.height) {
+                (Some(kw), None) => (kw, kw * h / w),
+                (None, Some(kh)) => (kh * w / h, kh),
+                (kw, kh) => (kw.unwrap_or(w), kh.unwrap_or(h)),
+            };
+            return Some(L::Size { width: size.0, height: size.1 });
         }
         // native widgets (native.rs) measure themselves; results are cached
         if let Some(n) = &self.native
@@ -11570,8 +11591,11 @@ impl FrameState {
     /// the transforms). They start with `~`: they are not nodes (the
     /// picture is one node; page CSS reaches its elements through shape
     /// rules, svg_shapes.rs). Only elements that are drawn are listed. An
-    /// svg with `src` shows a file, as an `<img>` does: no lines.
-    fn dump_svg_elements(&self, out: &mut String, ctx: &Context, id: NodeId, depth: usize) {
+    /// svg with `src` shows a file, as an `<img>` does: no lines. `moved`:
+    /// the node is under a transform, so the boxes go through it (the
+    /// upright box around each, as the node's own); else `stuck` moves
+    /// them (see [`Frame::dump`]).
+    fn dump_svg_elements(&self, out: &mut String, ctx: &Context, id: NodeId, depth: usize, moved: bool, stuck: (f32, f32)) {
         let Some(Value::String(src)) = ctx.get_set(id, atoms::SRC) else { return };
         if !src.starts_with("inline-svg:") && !src.starts_with("document-svg:") {
             return;
@@ -11598,7 +11622,9 @@ impl FrameState {
             for c in s.attr("class").unwrap_or("").split_whitespace() {
                 let _ = write!(out, " .{c}");
             }
-            let _ = writeln!(out, " [{} {} {}x{}]", round(b[0]), round(b[1]), round(b[2]), round(b[3]));
+            let r = Rect::new(b[0], b[1], b[2], b[3]);
+            let r = if moved { self.rect_to_screen(ctx, &HashMap::new(), id, r) } else { Rect::new(r.x + stuck.0, r.y + stuck.1, r.width, r.height) };
+            let _ = writeln!(out, " [{} {} {}x{}]", round(r.x), round(r.y), round(r.width), round(r.height));
         }
     }
 
@@ -11670,7 +11696,7 @@ impl FrameState {
                 let _ = write!(out, " shown={:?}", resolve_text(ctx, id, language));
             }
             out.push('\n');
-            self.dump_svg_elements(&mut out, ctx, id, depth + 1);
+            self.dump_svg_elements(&mut out, ctx, id, depth + 1, moved, stuck);
             for &c in n.children.iter().rev() {
                 stack.push((c, depth + 1, hidden, moved, stuck));
             }
