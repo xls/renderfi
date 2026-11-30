@@ -253,7 +253,8 @@ that the app's fonts have costs nothing more.
 - **The C API** is not built for the web. `rfRun` already has the shape
   the web needs (the app gives a frame function).
 - **Environment variables** (`SHOWCASE_DEMO`, `RF_SKIN`, ...) do not exist in a
-  browser: the defaults apply.
+  browser: the defaults apply. The showcase takes its first demo from the
+  page's address instead: `index.html?demo=text/math`.
 
 ## Screen readers
 
@@ -303,7 +304,7 @@ profile: LTO, one codegen unit, no symbols, `opt-level = "s"`; no
 | hello, font fetched (`web-hello --no-default-features`) | the core, PNG; one font file comes from the page (622 KB, 314 KB gzipped, kept in the browser's cache) | 1.92 MB | 0.74 MB |
 | hello (`web-hello`) | the core with the three bundled fonts, PNG | 3.76 MB | 1.68 MB |
 | game HUD (`game-hud`) | the core with the bundled fonts and animations, its own native widget | 3.87 MB | 1.72 MB |
-| showcase (`showcase`) | the core with the bundled fonts, bidi, components, the HTML preset, animations; rf-widgets `basic`, `skins`, `code-editor`, `tree-view` | 4.85 MB | 2.05 MB |
+| showcase (`showcase`, 2026-11-30, after `wasm-opt -Oz`) | every demo: the core with the bundled fonts, bidi, components, the HTML preset, animations, contenteditable; every widget group; the JPEG, GIF and WebP decoders, rf-math with its math font (734 KB), rf-charts, rf-markdown, rf-app-kit, rf-store, rf-net | 9.47 MB | 4.24 MB |
 | modeler (`modeler`, 2026-11-30, after `wasm-opt -Oz`) | renderfi's default features, every widget group, the timeline, rf-app-kit; no developer tools, no screen reader bridge | 8.15 MB | 3.50 MB |
 
 What the numbers say:
@@ -462,6 +463,11 @@ host of the test in the place of the page:
   are compared with rf-vulkan's picture of the same frames (they are the
   same). Pictures of the showcase and the game HUD are saved in
   `out/web/test/` to look at;
+- the showcase's demos of math, charts, Markdown, forms, the store,
+  requests, image files and fonts are opened one by one by the page's
+  address (`web/tests/demos.mjs`; the store and the requests demo also
+  get a click on their first button): each draws, with no warning in the
+  console and no WebGPU validation error;
 - the effects gallery (`examples/web_effects`, the page of
   `examples/effects`) is drawn by Deno's WebGPU at rest, after the control
   morphs into a pill that blurs what is behind it, and after the card

@@ -8,6 +8,8 @@ SHOWCASE_DEMO=keyframes/spinner cargo run --release -p showcase   # open one dem
 RF_SKIN=harbor RF_COLOR_SCHEME=light cargo run --release -p showcase  # start with a skin and its light side
 ```
 
+The same app runs in a browser with every demo (`scripts/build_web.sh showcase`, see [the web platform](../platforms/web.md)). There the page's address opens one demo at the start: `index.html?demo=text/math`.
+
 ## What is in it
 
 The list at the left has the demos in groups:
@@ -23,7 +25,7 @@ The list at the left has the demos in groups:
 | Modern CSS | `:has()`, `::before` and `::after`, container queries with a drag handle, `clamp()`, `aspect-ratio`, the top layer (`top-layer`, where popups go) |
 | Components | a card component with props, scoped style and `::part()` |
 | Effects | glass (`backdrop-filter`), filters, blend modes, masks, `clip-path`, a 3D card flip, a cube, cover flow, morphs (a button to a pill, a card to its detail panel, icon to icon, a sliding tab indicator, a menu and a search field that open), gradients, shadows, borders and outline, text shadows, font weights |
-| Widgets | one demo per widget family of rf-widgets, with its states (normal, disabled, invalid, mixed) side by side: buttons, checkbox and toggle, radio and segmented, slider, number field, text fields (`input`, `password-field`, `search-field`, `textarea`), rich text, select and combo-box, date, time and colour pickers, progress and spinner, tabs, accordion, breadcrumbs, menus and context menus, toolbar, tooltips, toasts, dialogs, tree view, data grid, property grid, docking, code editor, node graph, time ruler, carousel, a kanban board (`sortable`: drag and drop inside the app, reorder by keys), splitter and scroll area, and (not in the web build) charts and Markdown |
+| Widgets | one demo per widget family of rf-widgets, with its states (normal, disabled, invalid, mixed) side by side: buttons, checkbox and toggle, radio and segmented, slider, number field, text fields (`input`, `password-field`, `search-field`, `textarea`), rich text, select and combo-box, date, time and colour pickers, progress and spinner, tabs, accordion, breadcrumbs, menus and context menus, toolbar, tooltips, toasts, dialogs, tree view, data grid, property grid, docking, code editor, node graph, time ruler, carousel, a kanban board (`sortable`: drag and drop inside the app, reorder by keys), splitter and scroll area, charts and Markdown |
 | Images and SVG | image files (PNG, JPEG, animated GIF, APNG and WebP), CSS `object-fit`, `object-position` and `image-rendering: pixelated`, a render target filled from a live panel, inline SVG moved by CSS, icons from SVG files and the `icon` property |
 | Input | swipe gestures written as app code (a card to throw away and list rows that show buttons: `on-pan` and motion values), drops from other apps (`on-drop`, `drop-accept`, `:drop-target`), selecting and copying text (`user-select`, the edit menu), forms with rf-app-kit (`required`, `pattern`, `:user-invalid`, `field-error`), the keyboard (the focus order, `:focus-visible`, shortcuts, menus by keys) |
 | Skinning | theme variables on `:root` (edit `--accent` and the whole app follows), a skin written from nothing in plain CSS, `::part()` rules, new icons with the `icon` property, overrides for one widget or one panel, the dark and the light side next to each other |

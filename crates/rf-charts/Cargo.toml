@@ -6,9 +6,13 @@ license.workspace = true
 description = "Charts for renderfi: line, area, bar, scatter, pie and sparkline in one native widget, fast with millions of points"
 
 [dependencies]
-renderfi = { path = "../renderfi" }
+# renderfi without its default features: the app picks them (the web
+# build leaves out the system fonts and the rest a page cannot use).
+renderfi = { path = "../renderfi", default-features = false }
 
 [dev-dependencies]
+# The tests and examples use renderfi with its default features (fonts).
+renderfi = { path = "../renderfi" }
 # The checklist of native widgets (tests/native_contract.rs).
 rf-testkit = { path = "../rf-testkit" }
 # Random Unicode text for the fuzz tests.

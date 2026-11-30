@@ -12,10 +12,14 @@ default = ["bundled-font"]
 bundled-font = []
 
 [dependencies]
-renderfi = { path = "../renderfi" }
+# renderfi without its default features: the app picks them (the web
+# build leaves out the system fonts and the rest a page cannot use).
+renderfi = { path = "../renderfi", default-features = false }
 rf-layout = { path = "../rf-layout" }
 
 [dev-dependencies]
+# The tests use renderfi with its default features (fonts).
+renderfi = { path = "../renderfi" }
 # Random Unicode text for the fuzz tests.
 rf-util = { path = "../rf-util" }
 rf-testkit = { path = "../rf-testkit" }

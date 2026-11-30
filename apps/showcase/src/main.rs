@@ -17,7 +17,8 @@
 //!
 //! The same program runs in a browser (`scripts/build_web.sh showcase`,
 //! docs/platforms/web.md): the loop is `rf_app::run`, which the page drives
-//! there. A browser has no environment variables, so the defaults apply.
+//! there. A browser has no environment variables, so the defaults apply;
+//! the address picks the first demo instead (`index.html?demo=text/math`).
 
 fn main() {
     if let Err(e) = rf_app::run(showcase::app::App::new()) {
