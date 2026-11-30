@@ -277,6 +277,7 @@ fn parse_compound(c: &mut Cursor) -> Result<Option<Compound>, Diagnostic> {
                 }
                 *c = save.clone();
                 match read_ident(c).as_deref().and_then(generated) {
+                    Some(g) if g.is_scrollbar() => comp.generated = Some(scrollbar_state(c, g)?),
                     Some(g) => comp.generated = Some(g),
                     None => {
                         *c = save;
@@ -356,15 +357,36 @@ fn generated(name: &str) -> Option<Generated> {
         "backdrop" => Generated::Backdrop,
         "first-line" => Generated::FirstLine,
         "first-letter" => Generated::FirstLetter,
+        "-webkit-scrollbar" => Generated::Scrollbar,
+        "-webkit-scrollbar-thumb" => Generated::ScrollbarThumb,
+        "-webkit-scrollbar-track" => Generated::ScrollbarTrack,
+        "-webkit-scrollbar-corner" | "-webkit-scrollbar-button" | "-webkit-scrollbar-track-piece" | "-webkit-resizer" => Generated::ScrollbarOther,
         _ => return None,
     })
+}
+
+/// `:hover` or `:active` after `::-webkit-scrollbar-thumb` (the thumb
+/// under the pointer, held). The other states of the scroll bar parts
+/// (`:horizontal`, `:window-inactive` ...) are not supported.
+fn scrollbar_state(c: &mut Cursor, g: Generated) -> Result<Generated, Diagnostic> {
+    if c.peek() != Some(':') || c.rest().starts_with("::") {
+        return Ok(g);
+    }
+    let pos = c.pos();
+    c.bump();
+    let state = read_ident(c).unwrap_or_default().to_ascii_lowercase();
+    match (g, state.as_str()) {
+        (Generated::ScrollbarThumb, "hover") => Ok(Generated::ScrollbarThumbHover),
+        (Generated::ScrollbarThumb, "active") => Ok(Generated::ScrollbarThumbActive),
+        _ => Err(diag(pos, format!("':{state}' on a scroll bar part is not supported; ::-webkit-scrollbar-thumb takes :hover and :active"))),
+    }
 }
 
 /// `::part(name)`, after the `::`.
 fn parse_part(c: &mut Cursor, pos: Pos) -> Result<String, Diagnostic> {
     let name = read_ident(c).unwrap_or_default().to_ascii_lowercase();
     if name != "part" || c.peek() != Some('(') {
-        return Err(diag(pos, format!("the pseudo-element '::{name}' is not supported; supported: ::before, ::after, ::first-line, ::first-letter, ::marker, ::placeholder, ::selection, ::backdrop, ::part(name), ::view-transition-old(name) and the other view transition parts")));
+        return Err(diag(pos, format!("the pseudo-element '::{name}' is not supported; supported: ::before, ::after, ::first-line, ::first-letter, ::marker, ::placeholder, ::selection, ::backdrop, ::part(name), ::-webkit-scrollbar and its parts, ::view-transition-old(name) and the other view transition parts")));
     }
     c.bump();
     skip_ws_comments(c)?;
@@ -789,6 +811,12 @@ impl fmt::Display for Compound {
             Some(Generated::Marker) => f.write_str("::marker")?,
             Some(Generated::Placeholder) => f.write_str("::placeholder")?,
             Some(Generated::Selection) => f.write_str("::selection")?,
+            Some(Generated::Scrollbar) => f.write_str("::-webkit-scrollbar")?,
+            Some(Generated::ScrollbarThumb) => f.write_str("::-webkit-scrollbar-thumb")?,
+            Some(Generated::ScrollbarThumbHover) => f.write_str("::-webkit-scrollbar-thumb:hover")?,
+            Some(Generated::ScrollbarThumbActive) => f.write_str("::-webkit-scrollbar-thumb:active")?,
+            Some(Generated::ScrollbarTrack) => f.write_str("::-webkit-scrollbar-track")?,
+            Some(Generated::ScrollbarOther) => f.write_str("::-webkit-scrollbar-corner")?,
             Some(Generated::Backdrop) => f.write_str("::backdrop")?,
             Some(Generated::FirstLine) => f.write_str("::first-line")?,
             Some(Generated::FirstLetter) => f.write_str("::first-letter")?,

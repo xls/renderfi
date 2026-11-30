@@ -677,9 +677,28 @@ pub enum Generated {
     Backdrop,
     FirstLine,
     FirstLetter,
+    /// `::-webkit-scrollbar` and its parts: like `::placeholder`, their
+    /// rules become rules for the scroll container itself, with the
+    /// scroll bar variables (`--scrollbar-size`, `--scrollbar-color` ...)
+    /// and `scrollbar-width`.
+    Scrollbar,
+    ScrollbarThumb,
+    /// `::-webkit-scrollbar-thumb:hover`.
+    ScrollbarThumbHover,
+    /// `::-webkit-scrollbar-thumb:active`.
+    ScrollbarThumbActive,
+    ScrollbarTrack,
+    /// `::-webkit-scrollbar-corner`, `-button`, `-track-piece`,
+    /// `::-webkit-resizer`: renderfi's bars have none of these parts.
+    ScrollbarOther,
 }
 
 impl Generated {
+    /// `::-webkit-scrollbar` or one of its parts.
+    pub fn is_scrollbar(self) -> bool {
+        matches!(self, Generated::Scrollbar | Generated::ScrollbarThumb | Generated::ScrollbarThumbHover | Generated::ScrollbarThumbActive | Generated::ScrollbarTrack | Generated::ScrollbarOther)
+    }
+
     /// The tag of the generated node: `pseudo-before` or `pseudo-after`.
     pub fn tag(self) -> &'static str {
         match self {
@@ -688,6 +707,7 @@ impl Generated {
             Generated::Marker => "li-marker",
             Generated::Backdrop => "backdrop",
             Generated::Placeholder | Generated::Selection | Generated::FirstLine | Generated::FirstLetter => "",
+            Generated::Scrollbar | Generated::ScrollbarThumb | Generated::ScrollbarThumbHover | Generated::ScrollbarThumbActive | Generated::ScrollbarTrack | Generated::ScrollbarOther => "",
         }
     }
 

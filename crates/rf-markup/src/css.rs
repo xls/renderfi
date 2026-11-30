@@ -837,10 +837,10 @@ impl<'a> CssParser<'a> {
 /// selectors of the list must be of the same kind.
 fn element_pseudo(mut selectors: Vec<Selector>, pos: Pos) -> Result<(Vec<Selector>, Option<crate::Generated>), Diagnostic> {
     use crate::Generated;
-    let kind = |s: &Selector| s.parts.last().and_then(|c| c.generated).filter(|g| matches!(g, Generated::Placeholder | Generated::Selection));
+    let kind = |s: &Selector| s.parts.last().and_then(|c| c.generated).filter(|g| matches!(g, Generated::Placeholder | Generated::Selection) || g.is_scrollbar());
     let first = selectors.first().and_then(kind);
     if selectors.iter().any(|s| kind(s) != first) {
-        return Err(diag(pos, "::placeholder and ::selection cannot share a selector list with other selectors; write a rule of their own"));
+        return Err(diag(pos, "::placeholder, ::selection and the ::-webkit-scrollbar parts cannot share a selector list with other selectors; write a rule of their own"));
     }
     if first.is_some() {
         for s in &mut selectors {
@@ -901,6 +901,9 @@ fn rename_for(pseudo: crate::Generated, decls: &mut Vec<Declaration>, warn: &mut
     if pseudo.is_text_part() {
         return text_part_decls(pseudo, decls, warn);
     }
+    if pseudo.is_scrollbar() {
+        return scrollbar_decls(pseudo, decls, warn);
+    }
     let placeholder = pseudo == crate::Generated::Placeholder;
     decls.retain_mut(|d| {
         let to = match (d.name.as_str(), placeholder) {
@@ -918,6 +921,70 @@ fn rename_for(pseudo: crate::Generated, decls: &mut Vec<Declaration>, warn: &mut
         d.name = to.to_string();
         true
     });
+}
+
+/// The declarations of a `::-webkit-scrollbar` rule (or of one of its
+/// parts) as the scroll container's own: the scroll bar variables of
+/// renderfi and `scrollbar-width`.
+///
+/// | rule | property | becomes |
+/// |---|---|---|
+/// | `::-webkit-scrollbar` | `display: none` | `scrollbar-width: none` |
+/// | `::-webkit-scrollbar` | `width` (else `height`) | `--scrollbar-size` and `--scrollbar-hover-size` |
+/// | `::-webkit-scrollbar`, `-track` | `background-color` | `--scrollbar-track-color` |
+/// | `::-webkit-scrollbar-thumb` | `background-color` | `--scrollbar-color` |
+/// | `::-webkit-scrollbar-thumb` | `border-radius` | `--scrollbar-radius` |
+/// | `::-webkit-scrollbar-thumb:hover` | `background-color` | `--scrollbar-hover-color` |
+/// | `::-webkit-scrollbar-thumb:active` | `background-color` | `--scrollbar-active-color` |
+///
+/// The other parts of `background`, the borders (the inset of a thumb
+/// with a transparent border), margins and shadows are left out quietly;
+/// other properties with a warning. The corner, the buttons and the
+/// resizer take nothing: the bars float and have none.
+fn scrollbar_decls(pseudo: crate::Generated, decls: &mut Vec<Declaration>, warn: &mut dyn FnMut(Pos, String)) {
+    use crate::Generated as G;
+    let mut out: Vec<Declaration> = Vec::new();
+    // (`height` counts only when there is no `width`: one size for both bars)
+    let has_width = decls.iter().any(|d| d.name == "width");
+    let what = match pseudo {
+        G::Scrollbar => "::-webkit-scrollbar",
+        G::ScrollbarTrack => "::-webkit-scrollbar-track",
+        _ => "::-webkit-scrollbar-thumb",
+    };
+    for d in decls.drain(..) {
+        let n = d.name.as_str();
+        let radius = n.ends_with("radius") && n.starts_with("border");
+        let quiet = (n.starts_with("background") && n != "background-color") || (n.starts_with("border") && !radius) || n.starts_with("margin") || n.starts_with("padding") || n.starts_with("--") || matches!(n, "box-shadow" | "outline");
+        let to: &[&str] = match (pseudo, n) {
+            (G::ScrollbarOther, _) => &[],
+            (G::Scrollbar, "display") if d.value.trim().eq_ignore_ascii_case("none") => &["scrollbar-width"],
+            (G::Scrollbar, "display") => &[],
+            (G::Scrollbar, "width") => &["--scrollbar-size", "--scrollbar-hover-size"],
+            (G::Scrollbar, "height") if !has_width => &["--scrollbar-size", "--scrollbar-hover-size"],
+            (G::Scrollbar, "height") => &[],
+            (G::Scrollbar | G::ScrollbarTrack, "background-color") => &["--scrollbar-track-color"],
+            (G::ScrollbarThumb, "background-color") => &["--scrollbar-color"],
+            (G::ScrollbarThumbHover, "background-color") => &["--scrollbar-hover-color"],
+            (G::ScrollbarThumbActive, "background-color") => &["--scrollbar-active-color"],
+            // (one radius for all corners: the first one that is set)
+            (G::ScrollbarThumb, _) if radius && !out.iter().any(|o| o.name == "--scrollbar-radius") => &["--scrollbar-radius"],
+            _ if quiet || radius => &[],
+            _ => {
+                warn(d.pos, format!("'{n}' does nothing in a {what} rule; ::-webkit-scrollbar takes display: none, width, height and background-color, ::-webkit-scrollbar-thumb takes background-color and border-radius (and :hover, :active), ::-webkit-scrollbar-track takes background-color"));
+                &[]
+            }
+        };
+        for name in to {
+            let mut copy = d.clone();
+            copy.name = name.to_string();
+            if radius {
+                // (`4px 4px`: the first value)
+                copy.value = d.value.split_ascii_whitespace().next().unwrap_or("0").to_string();
+            }
+            out.push(copy);
+        }
+    }
+    *decls = out;
 }
 
 /// The selectors of a nested rule (CSS nesting): `prelude` with `&` for

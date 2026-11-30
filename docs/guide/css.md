@@ -287,7 +287,7 @@ Not supported: `@counter-style`, `symbols()`, `::marker { content: ... }` (the m
 ```
 
 ```text
-1:3: the pseudo-element '::grammar-error' is not supported; supported: ::before, ::after, ::first-line, ::first-letter, ::marker, ::placeholder, ::selection, ::backdrop, ::part(name), ::view-transition-old(name) and the other view transition parts; the rule was skipped
+1:3: the pseudo-element '::grammar-error' is not supported; supported: ::before, ::after, ::first-line, ::first-letter, ::marker, ::placeholder, ::selection, ::backdrop, ::part(name), ::-webkit-scrollbar and its parts, ::view-transition-old(name) and the other view transition parts; the rule was skipped
 3:1: unsupported at-rule '@page' was skipped; supported: @media, @keyframes, @import, @layer, @supports, @container, @property, @font-face, @scope, @starting-style, @position-try; there is no printing: leave it out
 ```
 
@@ -2502,7 +2502,7 @@ Selectors and at-rules that are not supported are errors when the sheet is parse
 ```
 
 ```text
-1:6: the pseudo-element '::spelling-error' is not supported; supported: ::before, ::after, ::first-line, ::first-letter, ::marker, ::placeholder, ::selection, ::backdrop, ::part(name), ::view-transition-old(name) and the other view transition parts; the rule was skipped
+1:6: the pseudo-element '::spelling-error' is not supported; supported: ::before, ::after, ::first-line, ::first-letter, ::marker, ::placeholder, ::selection, ::backdrop, ::part(name), ::-webkit-scrollbar and its parts, ::view-transition-old(name) and the other view transition parts; the rule was skipped
 2:1: unsupported at-rule '@namespace' was skipped; supported: @media, @keyframes, @import, @layer, @supports, @container, @property, @font-face, @scope, @starting-style, @position-try; renderfi has no XML namespaces: leave it out
 3:8: unsupported media feature '(dynamic-range)'; supported: width, height (min-/max- and the range form like (width >= 600px)), aspect-ratio, orientation, resolution (min-/max-, -webkit-device-pixel-ratio), prefers-color-scheme, prefers-contrast, prefers-reduced-motion, prefers-reduced-transparency, forced-colors, hover, any-hover, pointer, any-pointer, color, scripting, update, renderfi-mode, window-material; joined with and, or, not and commas; the @media block was skipped
 ```

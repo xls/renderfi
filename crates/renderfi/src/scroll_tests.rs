@@ -808,6 +808,62 @@ fn scrollbar_width_and_color_style_the_bar() {
 }
 
 #[test]
+fn webkit_scrollbar_rules_style_the_bar() {
+    use crate::scrollbar::ScrollbarStyle;
+    let bar = |sheet: &str| {
+        let mut ui = Ui::with_threads(1);
+        // (a warning of the sheet comes back as an error; the rest of the sheet loads)
+        let mut w: Vec<String> = ui.set_stylesheet("t", sheet).err().into_iter().flatten().map(|d| d.message).collect();
+        let (l, _) = list(&mut ui, 10, "", "");
+        ui.set(l, atoms::CLASS, "list").unwrap();
+        ui.update(200.0, 200.0);
+        w.extend(ui.take_warnings());
+        let b = ui.frame.layout(l).unwrap().bar();
+        let shown = ui.frame.bars(ui.frame.layout(l).unwrap(), (0.0, 0.0))[0].is_some();
+        (b, shown, w)
+    };
+    // display: none hides the bar; the list still scrolls
+    let (b, shown, w) = bar(".list::-webkit-scrollbar { display: none }");
+    assert!(!shown && b.size == 0.0 && w.is_empty(), "{w:?}");
+    // the size, the thumb, the track and the states of the thumb
+    let (b, shown, w) = bar(
+        ".list::-webkit-scrollbar { width: 8px; height: 4px; background: #00000010 }
+         .list::-webkit-scrollbar-thumb { background: #ff0000; border-radius: 3px; border: 2px solid transparent; background-clip: padding-box }
+         .list::-webkit-scrollbar-thumb:hover { background-color: #00ff00 }
+         .list::-webkit-scrollbar-thumb:active { background-color: #0000ff }
+         .list::-webkit-scrollbar-corner { background: transparent }",
+    );
+    assert!(shown && w.is_empty(), "{w:?}");
+    assert_eq!((b.size, b.hover_size, b.radius), (8.0, 8.0, Some(3.0)));
+    assert_eq!((b.color, b.hover_color, b.active_color, b.track_color), (0xFFFF_0000, 0xFF00_FF00, 0xFF00_00FF, 0x1000_0000));
+    // the track rule
+    let (b, _, _) = bar(".list::-webkit-scrollbar-track { background-color: #00ff0040 }");
+    assert_eq!(b.track_color, 0x4000_FF00);
+    // a property the parts do not take is a warning
+    let (b, _, w) = bar(".list::-webkit-scrollbar-thumb { color: red }");
+    assert_eq!(b, ScrollbarStyle::DEFAULT);
+    assert!(w.iter().any(|m| m.contains("does nothing")), "{w:?}");
+    // a rule without an element is for every scroll container
+    let (b, shown, _) = bar("::-webkit-scrollbar { display: none }");
+    assert!(!shown && b.size == 0.0);
+}
+
+#[test]
+fn a_webkit_scrollbar_rule_that_comes_later_restyles_the_bar() {
+    let mut ui = Ui::with_threads(1);
+    let (l, _) = list(&mut ui, 10, "", "");
+    ui.set(l, atoms::CLASS, "list").unwrap();
+    ui.update(200.0, 200.0);
+    assert!(ui.frame.bars(ui.frame.layout(l).unwrap(), (0.0, 0.0))[0].is_some());
+    ui.set_stylesheet("t", ".list::-webkit-scrollbar { display: none }").unwrap();
+    ui.update(200.0, 200.0);
+    assert!(ui.frame.bars(ui.frame.layout(l).unwrap(), (0.0, 0.0))[0].is_none());
+    ui.set_stylesheet("t", "").unwrap();
+    ui.update(200.0, 200.0);
+    assert!(ui.frame.bars(ui.frame.layout(l).unwrap(), (0.0, 0.0))[0].is_some());
+}
+
+#[test]
 fn scrollbar_color_is_inherited_and_restyles_the_bars_inside() {
     let mut ui = Ui::with_threads(1);
     ui.set_stylesheet("t", ".blue { scrollbar-color: #0000ff #000000 } .green { scrollbar-color: #00ff00 #000000 }").unwrap();

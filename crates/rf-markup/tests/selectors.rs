@@ -389,6 +389,34 @@ fn placeholder_selection_and_marker() {
 }
 
 #[test]
+fn webkit_scrollbar_parts_become_scroll_bar_values() {
+    let s = parse_stylesheet(
+        ".a::-webkit-scrollbar { display: none } .b::-webkit-scrollbar { width: 6px; height: 9px; background: #111 }
+         .c::-webkit-scrollbar-thumb { background: #888; border-radius: 4px 4px; border: 2px solid transparent }
+         .c::-webkit-scrollbar-thumb:hover { background: #999 } .c::-webkit-scrollbar-thumb:active { background-color: #aaa }
+         .c::-webkit-scrollbar-track { background-color: #222 } ::-webkit-scrollbar-corner { background: #333 }",
+    )
+    .unwrap();
+    let d = |i: usize| s.rules[i].declarations.iter().map(|d| format!("{}={}", d.name, d.value)).collect::<Vec<_>>().join(" ");
+    assert_eq!(s.rules[0].selectors[0].to_string(), ".a");
+    assert_eq!(d(0), "scrollbar-width=none");
+    assert_eq!(d(1), "--scrollbar-size=6px --scrollbar-hover-size=6px --scrollbar-track-color=#111");
+    assert_eq!(d(2), "--scrollbar-color=#888 --scrollbar-radius=4px");
+    assert_eq!(d(3), "--scrollbar-hover-color=#999");
+    assert_eq!(d(4), "--scrollbar-active-color=#aaa");
+    assert_eq!(d(5), "--scrollbar-track-color=#222");
+    assert_eq!(d(6), "");
+    // the selectors print and parse back; other states are errors
+    let sel = parse_selectors(".c:hover::-webkit-scrollbar-thumb:active").unwrap();
+    assert_eq!(sel[0].to_string(), ".c:hover::-webkit-scrollbar-thumb:active");
+    assert!(parse_selectors(".c::-webkit-scrollbar-thumb:horizontal").is_err());
+    assert!(parse_selectors(".c::-webkit-scrollbar-track:hover").is_err());
+    let (_, e) = rf_markup::parse_stylesheet_partial(".a::-webkit-scrollbar, .b { width: 2px } .c::-webkit-scrollbar { color: red }");
+    // (a list with another selector is an error, a property the part does not take a warning)
+    assert_eq!(e.len(), 2, "{e:?}");
+}
+
+#[test]
 fn first_line_and_first_letter() {
     use rf_markup::Generated;
     // parsing (also the old form with one colon), printing, specificity
