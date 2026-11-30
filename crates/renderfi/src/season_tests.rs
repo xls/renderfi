@@ -400,3 +400,43 @@ fn a_flex_1_box_updates_like_a_full_build() {
     steps_like_full_builds(FLEX1_PADDING, 412.0, 900.0, &steps);
 }
 
+/// An absolute child with no insets in a 44 x 44 grid with `place-items:
+/// center`, beside an in-flow icon (the screen-reader label of Play's
+/// result card); the same in a flex box.
+const ABS_IN_GRID: &str = r#"<link rel="preset" href="html"><body style="margin: 0">
+  <style>
+    .eye { display: grid; place-items: center; width: 44px; height: 44px }
+    .eye2 { display: flex; align-items: center; justify-content: center; width: 44px; height: 44px }
+    .icon { display: block; width: 22px; height: 22px }
+    .say { position: absolute; width: 1px; height: 1px; overflow: hidden }
+  </style>
+  <span id="eye" class="eye"><span id="icon" class="icon"></span><span id="say" class="say">Seen</span></span>
+  <span id="eye2" class="eye2"><span id="say2" class="say">Seen</span></span>
+</body>"#;
+
+/// The static position of an absolute child of a grid is where the grid
+/// would put it as the only item of an area that is its padding box
+/// (CSS Grid 9.4). Chromium: .say at [21.5 21.5 1x1] (it was at 0 0),
+/// the icon at [11 11 22x22]; in the flex box .say2 at 21.5 21.5 of it.
+#[test]
+fn an_absolute_child_of_a_grid_takes_the_grid_alignment() {
+    let ui = load(ABS_IN_GRID, 412.0, 900.0);
+    assert_eq!(rect(&ui, "icon"), (11.0, 11.0, 22.0, 22.0));
+    assert_eq!(rect(&ui, "say"), (21.5, 21.5, 1.0, 1.0));
+    let (e, s) = (rect(&ui, "eye2"), rect(&ui, "say2"));
+    assert_eq!((s.0 - e.0, s.1 - e.1), (21.5, 21.5));
+}
+
+/// The grid's alignment, the child's own and the grid's padding change:
+/// an update equals a full build.
+#[test]
+fn an_absolute_child_of_a_grid_updates_like_a_full_build() {
+    let steps: Vec<Step> = vec![
+        Box::new(|ui| ui.set_style(ui.find("say").unwrap(), "justify-self: end; align-self: start").unwrap()),
+        Box::new(|ui| ui.set_style(ui.find("eye").unwrap(), "place-items: end; padding: 3px 5px").unwrap()),
+        Box::new(|ui| ui.set_style(ui.find("say").unwrap(), "").unwrap()),
+        Box::new(|ui| ui.set_style(ui.find("eye").unwrap(), "direction: rtl; justify-items: start").unwrap()),
+        Box::new(|ui| ui.set_style(ui.find("eye").unwrap(), "").unwrap()),
+    ];
+    steps_like_full_builds(ABS_IN_GRID, 412.0, 900.0, &steps);
+}
