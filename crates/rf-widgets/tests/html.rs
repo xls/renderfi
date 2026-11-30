@@ -157,3 +157,55 @@ fn form_controls_of_the_preset_follow_the_color_scheme() {
     let root = t.ui.context().root().unwrap();
     assert!(!t.ui.has_class(root, "light"));
 }
+
+/// As in browsers: the button widget centers its content while its display
+/// is its own, in every skin; `display: flex` from the app makes it a plain
+/// flex container whose content starts at the left.
+#[test]
+fn a_flex_button_does_not_center_its_content() {
+    use rf_widgets::skin::{self, Skin};
+    let mut t = Test::open(
+        r#"<link rel="preset" href="html">
+<div>
+  <button id="switch" style="display:flex; align-items:center; width:44px; height:26px; padding:2px; border:1.5px solid"><div id="knob" style="width:19px;height:19px"></div></button>
+  <button id="plain" style="width:44px; height:26px; padding:2px; border:1.5px solid"><div id="dot" style="width:19px;height:19px"></div></button>
+</div>"#,
+    );
+    for s in [None, Some(Skin::Default), Some(Skin::Slate), Some(Skin::Harbor), Some(Skin::Tokyo), Some(Skin::Mono)] {
+        if let Some(s) = s {
+            skin::set(&mut t.ui, s).unwrap();
+        }
+        t.update();
+        let x = |t: &Test, outer: &str, inner: &str| t.rect_of(t.by_id(inner)).x - t.rect_of(t.by_id(outer)).x;
+        assert_eq!(x(&t, "switch", "knob"), 3.5, "{s:?}");
+        assert_eq!(x(&t, "plain", "dot"), 12.5, "{s:?}");
+    }
+}
+
+/// As on the web: a select with no `selected` option chooses its first
+/// option that is not disabled, shows it, and its value reads it. A
+/// disabled option that is `selected` still shows, as a prompt.
+#[test]
+fn a_select_chooses_its_first_option() {
+    let t = Test::open(
+        r#"<link rel="preset" href="html">
+<div>
+  <select id="month"><option>March</option><option>April</option></select>
+  <select id="skip"><option disabled>Pick</option><option value="b">B</option></select>
+  <select id="prompt"><option value="" disabled selected>Day</option><option>1</option></select>
+  <select id="later"><option value="a">A</option><option value="b" selected>B</option></select>
+</div>"#,
+    );
+    let shown = |id: &str| {
+        let text = t.ui.context().node(t.by_id(id)).unwrap().children[0];
+        t.ui.shown_text(text)
+    };
+    assert_eq!(select::value(&t.ui, t.by_id("month")), "March");
+    assert_eq!(select::index(&t.ui, t.by_id("month")), Some(0));
+    assert_eq!(shown("month"), "March");
+    assert_eq!(select::value(&t.ui, t.by_id("skip")), "b");
+    assert_eq!(shown("skip"), "B");
+    assert_eq!(select::value(&t.ui, t.by_id("prompt")), "");
+    assert_eq!(shown("prompt"), "Day");
+    assert_eq!(select::value(&t.ui, t.by_id("later")), "b");
+}

@@ -207,6 +207,11 @@ impl VectorStore {
         self.named.remove(name);
     }
 
+    /// A registered picture (not inline source).
+    pub(crate) fn named(&self, name: &str) -> Option<Arc<VectorImage>> {
+        self.named.get(name).cloned()
+    }
+
     /// Resolve a `src` value: inline source or a registered name.
     pub fn get(&self, src: &str) -> Result<Arc<VectorImage>, String> {
         let s = src.trim_start();

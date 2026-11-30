@@ -108,12 +108,12 @@ The app loads it with `ui.load_markup(text)` and reads the actions that `ui.inpu
 | `span`, `b`, `strong`, `i`, `em`, `u`, `s`, `small`, `code`, `mark`, `sub`, `sup`, `kbd`, `samp`, `del`, `ins`, `abbr`, `cite`, `q`, `time` | rich text inside a text node; they nest like the elements |
 | `br` | a line break in the text |
 | `a` | a text node with `display: inline`: in text it flows like a span and breaks across lines; it is one link on every line (hover, click, focus). A click (or Enter) sends the action `link` (or the one in `on-click`) with the `href` as its payload; the action's node has `target` and `rel` |
-| `img` | an `image`, with `src`, `alt`, `width`, `height` |
+| `img` | an `image`, with `src`, `alt`, `width`, `height`. An SVG file (`logo.svg`, a `data:image/svg+xml` URL, or a file whose content starts with `<svg` or `<?xml`) is drawn as vectors. `data:` URLs (percent-encoded or base64) load like files |
 | `ul`, `ol`, `li` | blocks; `li` has `display: list-item`, so it gets a marker child of type `li-marker` (`list-style-type`, `list-style-position`, `list-style-image`: see [Display and lists](css.md#display-and-lists)) |
 | `dl`, `dt`, `dd`, `hr` | blocks |
-| `button` | a box (`display: inline-flex`, the content centered) that holds text, icons and other elements; with rf-widgets the `button` widget, built the same way. Enter or Space on a focused one clicks it. In a form it submits (see [Forms](#forms)) |
-| `input` | the text field; `type` can be `text`, `password`, `email`, `search`, `tel`, `url`, `number`; `value` is its text |
-| `input type="checkbox"`, `"radio"`, `"range"`, `"number"`, `"date"`, `"time"`, `"color"`, `select` with `option` | widgets of rf-widgets (see [Forms](#forms)) |
+| `button` | a box (`display: inline-block`, as in browsers; it lays out as a flex row that centers its content while its display is its own: `display: flex` or `grid` from the app makes it a plain container, as in browsers) that holds text, icons and other elements; with rf-widgets the `button` widget, built the same way. Enter or Space on a focused one clicks it. In a form it submits (see [Forms](#forms)) |
+| `input` | the text field; `type` can be `text`, `password`, `email`, `search`, `tel`, `url`, `number`; `value` is its text. Without rf-widgets it looks like a browser's field (a white box, a 1px gray border, 1px 2px of padding, a 13.333px font); with rf-widgets the skin draws it. Like `textarea` and `select` it starts its text at the start (`text-align: start`), not centered by a centered column |
+| `input type="checkbox"`, `"radio"`, `"range"`, `"number"`, `"date"`, `"time"`, `"color"`, `select` with `option` | widgets of rf-widgets (see [Forms](#forms)). A `select` with no `selected` option chooses its first option that is not disabled; `appearance: none` on it removes the arrow and keeps the text |
 | `input type="file"`, `"hidden"` | a button that asks the app for a file dialog; a node that is not shown (see [Forms](#forms)) |
 | `textarea` | the multi-line field |
 | `label` | a text node with `display: inline`; it names its control and a click on it works the control (see [Forms](#forms)) |
@@ -145,7 +145,7 @@ In HTML text can stand anywhere. In renderfi text is in text nodes. The preset c
 - `<show>` and `<repeat>` add no element: text and inline elements in them are built as in the box around them, and they flow or are items as there.
 - Inline elements nest as they are written. `<b>bold <i>both</i></b>` is a `b` that holds a span (`bold `) and an `i`; the `i` inherits from the `b` as on the web, also what a rule gives the `b` (`.note b { color: red }` makes the `i` red too).
 - A link (`a`) and a `label` have `display: inline`: in text they are pieces of it and break across lines. A link is one link on all its lines: hover, click, focus and the accessibility tree see one node. An element inside a link (`<a><b>Docs</b></a>`) is the link: a click on it sends the link's action. With another `display` (`a.btn { display: inline-block; padding: 4px 8px }`) the link is a box in the line.
-- A `button` is a box in the line (`inline-flex`): it does not break.
+- A `button` is a box in the line (`inline-block`): it does not break.
 - A box inside a piece of text (`<a><svg>...</svg> Docs</a>`, `<span><img></span>`) flows where it stands.
 
 Nodes made from code are not rearranged: add a `text` node for text.

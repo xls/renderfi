@@ -2593,6 +2593,9 @@ pub fn compute_layered_split(ctx: &Context, node: NodeId, parent_text: &TextStyl
         if parent_text.bits & TextStyle::BARE != 0 && is_look_part(ctx, node) {
             cs.layout.display = L::Display::None;
         }
+        if base.is_some_and(|b| b.button) {
+            button_box(&mut cs, all());
+        }
         finish(&mut cs, late, &local, parent_text.writing(), warnings);
     })
     .1;
@@ -2604,10 +2607,19 @@ pub fn compute_layered_split(ctx: &Context, node: NodeId, parent_text: &TextStyl
 }
 
 /// A part of a widget (see `rf-widgets`) that is a piece of its look: not
-/// a label (its type name does not end with `-label`).
+/// its text (a type made from `text`, like a select's chosen text) and not
+/// a label (its type name ends with `-label`). As in browsers,
+/// `appearance: none` takes away the decoration, not the content.
 fn is_look_part(ctx: &Context, node: NodeId) -> bool {
     let Some(n) = ctx.node(node) else { return false };
-    !n.host.is_null() && n.get_set(a::PART).is_some() && ctx.type_info(node).and_then(|t| ctx.atom_name(t.name)).is_some_and(|name| !name.ends_with("-label"))
+    if n.host.is_null() || n.get_set(a::PART).is_none() {
+        return false;
+    }
+    let reg = ctx.registry();
+    if reg.find(a::TEXT).is_some_and(|text| reg.is_a(n.ty, text)) {
+        return false;
+    }
+    ctx.type_info(node).and_then(|t| ctx.atom_name(t.name)).is_some_and(|name| !name.ends_with("-label"))
 }
 
 /// The text properties CSS `inherit` copies from the parent's computed
@@ -2653,6 +2665,41 @@ pub struct StyleBase {
     /// Effect property names (`filter`, ...) that this type declares for a
     /// use of its own (the `filter` text of a tree view): no effect then.
     own: Vec<Atom>,
+    /// The type is `button` or made from it (see [`button_box`]).
+    button: bool,
+}
+
+/// A browser's button with its own display (`inline-block`, or `block`)
+/// centers its content in a box of its own. With `display: flex` or
+/// `grid` from the app it is a plain flex or grid container, whose
+/// `justify-content` and `align-items` are `normal`. Here a button whose
+/// display is not set, or is block, inline-block, inline or flow-root, is
+/// a flex row that centers its content where `justify-content` and
+/// `align-items` are not set. Any other display drops the type's own
+/// `align-items`.
+fn button_box<'a>(cs: &mut ComputedStyle, values: impl Iterator<Item = &'a (Atom, Value)>) {
+    let (mut display, mut justify, mut align) = (None, false, false);
+    for (name, value) in values {
+        match *name {
+            a::DISPLAY => display = Some(atom(value.clone())),
+            a::JUSTIFY_CONTENT => justify = true,
+            a::ALIGN_ITEMS => align = true,
+            _ => {}
+        }
+    }
+    let own = display.is_none_or(|x| x == a::BLOCK || x == a::INLINE_BLOCK || x == a::INLINE || x == a::FLOW_ROOT);
+    if own {
+        cs.inline = false;
+        cs.layout.display = L::Display::Flex;
+        if !justify {
+            cs.layout.justify_content = L::JustifyContent::Center;
+        }
+        if !align {
+            cs.layout.align_items = L::AlignItems::Center;
+        }
+    } else if !align {
+        cs.layout.align_items = L::AlignItems::Stretch;
+    }
 }
 
 /// The decoration properties (see `deco.rs`).
@@ -2797,7 +2844,9 @@ impl StyleBase {
         // (every node is `relative` by default: only a declared value positions it)
         style.positioned = false;
         style.items = false;
-        StyleBase { style, text, transform: late.transform.cloned(), origin: late.origin.cloned(), own }
+        let reg = ctx.registry();
+        let button = reg.find(a::BUTTON).is_some_and(|b| reg.is_a(ty.id, b));
+        StyleBase { style, text, transform: late.transform.cloned(), origin: late.origin.cloned(), own, button }
     }
 }
 

@@ -103,7 +103,7 @@ number-field, date-input, time-picker, color-hex { font-family: "Segoe UI Variab
 
 button, dialog-button, select { height: 32; padding: 0 12; gap: 6; border-radius: 4; border-width: 1; border-color: var(--button-line);
                                 background-color: var(--button); box-shadow: 0 1px 0 0 var(--edge) }
-button, dialog-button { justify-content: center }
+dialog-button { justify-content: center }
 dialog-button { min-width: 96; padding: 5 12 }
 button:hover, dialog-button:hover, select:hover, select.open { background-color: var(--button-hover) }
 button:active, dialog-button:active { background-color: var(--button-press); color: var(--muted); box-shadow: none }

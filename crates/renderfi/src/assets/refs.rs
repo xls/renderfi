@@ -157,6 +157,7 @@ impl Expander<'_> {
             if let AttrValue::String(v) = &mut a.value
                 && !v.trim_start().starts_with('<')
                 && !v.is_empty()
+                && !super::is_data_url(v)
             {
                 match self.resolve(file, v, crate::sandbox::RefKind::Image) {
                     Ok(p) => *v = p,

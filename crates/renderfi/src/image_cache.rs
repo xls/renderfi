@@ -534,6 +534,16 @@ impl Ui {
     /// The file of a managed picture arrived from the assets (assets/mod.rs).
     /// Returns false when the cache does not manage `name`.
     pub(crate) fn image_bytes_arrived(&mut self, name: &str, bytes: Vec<u8>) -> bool {
+        if !self.loader.cache.entries.contains_key(name) {
+            return false;
+        }
+        // an `<img>` of an SVG file whose name does not say so: drawn as vectors
+        if crate::assets::looks_like_svg(&bytes) {
+            self.loader.cache.forget(name);
+            let r = self.put_svg(name, &bytes);
+            self.image_load_done(name, r, true);
+            return true;
+        }
         let Some(e) = self.loader.cache.entries.get_mut(name) else { return false };
         e.fetched = Some(bytes);
         e.fetching = false;

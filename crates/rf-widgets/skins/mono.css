@@ -102,7 +102,9 @@ prop-search, prop-category, prop-row.group, .prop-input, .prop-browse { border-r
 button, dialog-button, select, combo-box, date-picker, time-picker, number-field, search-field, password-field, input, textarea,
 color-picker, color-hex, segmented, check-box, radio-circle, toggle-track, progress, popup, tooltip, dialog, toast, prop-search,
 .dialog-input, .prop-input, .prop-browse, tree-rename { border-width: 1; border-color: var(--fg); background-color: var(--bg) }
-button, dialog-button { height: 22; padding: 0 12; gap: 6; justify-content: center }
+button, dialog-button { height: 22; padding: 0 12; gap: 6 }
+/* (a button centers its content by itself while its display is its own) */
+dialog-button { justify-content: center }
 dialog-button { min-width: 72; padding: 2 12 }
 button:hover, dialog-button:hover, select:hover, select.open { background-color: var(--dim) }
 button:active, dialog-button:active { background-color: var(--fg); color: var(--bg) }
