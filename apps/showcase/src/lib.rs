@@ -13,6 +13,7 @@
 //! | `pick` | the class `on` on the node and off on its siblings |
 //! | `scroll:SELECTOR` | glides the first node that matches in the same copy of the demo into view (`Ui::scroll_into_view`) |
 //! | `off:SELECTOR` | takes the class `on` off the first node that matches in the same copy (a close button, `on-dismiss` of a popup; a press on that node itself does not dismiss) |
+//! | `replay` | starts the animations of the node's copy of the demo again, from their beginning; the classes that `pick` and `toggle` set stay (a tab keeps its choice) |
 //! | `app.replay` | builds the demo again: one-shot animations run again (the Replay button, and the play buttons of such demos) |
 //! | `open:ID` | opens another demo (`open:layout/tree`) |
 //!
@@ -246,7 +247,8 @@ pub fn load_named(ui: &mut Ui, skin_name: &str, scheme: Scheme) -> Showcase {
     skin::set(ui, skin).unwrap_or_else(|e| panic!("skin {}: {e:#?}", skin.name()));
     widget_demo::after_skin(ui);
     ui.load_components(&asset(ui, "components.rfml")).unwrap_or_else(|e| panic!("components.rfml: {e:#?}"));
-    let root = ui.load_markup(&asset(ui, "showcase.rfml")).unwrap_or_else(|e| panic!("showcase.rfml: {e:#?}"));
+    // (with its file name: the inspector shows showcase.rfml:line)
+    let root = ui.load_markup_as(&asset(ui, "showcase.rfml"), "showcase.rfml").unwrap_or_else(|e| panic!("showcase.rfml: {e:#?}"));
     ui.set_root(root).unwrap();
     skin::set_scheme(ui, scheme);
     // the demo's sheet, empty for now: it comes after the app's rules
@@ -785,6 +787,15 @@ impl Showcase {
         match (name, a.event) {
             ("toggle", "click") => {
                 let _ = ui.toggle_class(a.node, "on");
+            }
+            ("replay", "click") => {
+                if let Some(copy) = ancestors(ui, a.node).into_iter().find(|&n| ui.has_class(n, "copy")) {
+                    let mut stack = vec![copy];
+                    while let Some(n) = stack.pop() {
+                        ui.replay_animations(Some(n));
+                        stack.extend(ui.context().node(n).map(|n| n.children.clone()).unwrap_or_default());
+                    }
+                }
             }
             ("pick", "click") => {
                 for n in siblings(ui, a.node) {

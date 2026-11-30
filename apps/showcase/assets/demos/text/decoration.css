@@ -16,3 +16,5 @@
 .x-deco .under-pos { text-decoration: underline #f0b429; text-underline-position: under }
 .x-deco .moves { text-decoration: underline var(--accent) 1px; text-underline-offset: 1px; transition: text-underline-offset 400ms ease, text-decoration-thickness 400ms ease }
 .x-deco .moves:hover { text-underline-offset: 8px; text-decoration-thickness: 4px }
+.x-deco .ink { text-decoration: underline 2px }
+.x-deco .no-ink { text-decoration: underline 2px; text-decoration-skip-ink: none }

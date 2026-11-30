@@ -25,7 +25,8 @@
 //! filter of the node can change and nothing is recorded. The layer's
 //! `cache` pair tells a GPU backend the same thing, so it keeps the texture.
 
-use rf_core::effects::{Blend, ClipShape, FilterFn, FilterList, MaskImage, NodeEffects};
+use rf_core::deco::BgBox;
+use rf_core::effects::{Blend, ClipShape, Composite, FilterFn, FilterList, MaskImage, MaskLayer, MaskMode, NodeEffects};
 use rf_core::style::PaintStyle;
 use rf_core::NodeId;
 use rf_render::{BlendMode, Cmd, ColorMatrix, DisplayList, FillRule, Filter, FilterOp, Image, Layer, Paint, Path, PathVerb, Rect, Spread};
@@ -60,12 +61,19 @@ pub(crate) struct Chunk {
 /// What a mask list was made from: the same key gives the same mask.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct MaskKey {
-    image: Option<MaskImage>,
-    place: rf_core::effects::MaskPlace,
+    masks: Vec<MaskLayer>,
+    /// `mask-border`, with the border widths (top, right, bottom, left).
+    border: Option<(Box<rf_core::border_image::BorderImage>, [f32; 4])>,
     shape: Option<ClipShape>,
-    size: (f32, f32),
-    /// Id and version of the pixels of a `url()` mask.
-    pixels: Option<(u64, u64)>,
+    /// The border box (at 0,0), the padding box and the content box.
+    boxes: [Rect; 3],
+    /// Where a layer with `mask-clip: no-clip` is painted: the border box
+    /// and what the node draws outside it.
+    area: Rect,
+    /// Id and version of the pixels of each `url()` mask.
+    pixels: Vec<(u64, u64)>,
+    /// Device pixels per px, for `image-set()`.
+    scale: f32,
 }
 
 /// The effects alone ask for a layer. `shape`: the node's `clip-path` in px,
@@ -73,10 +81,10 @@ pub(crate) struct MaskKey {
 pub(crate) fn effect_layer(e: &NodeEffects, shape: Option<&ClipShape>) -> bool {
     let masked = match (shape, &e.clip_path) {
         (Some(s), _) => !matches!(s, ClipShape::Round { .. }),
-        (None, Some(c)) => !matches!(c, rf_core::effects::ClipPath::Inset { .. } | rf_core::effects::ClipPath::Circle { .. }),
+        (None, Some(c)) => !c.may_be_round(),
         (None, None) => false,
     };
-    !e.filter.is_none() || e.blend != Blend::Normal || e.mask.is_some() || e.will_change || e.isolate || masked
+    !e.filter.is_none() || e.blend != Blend::Normal || !e.masks.is_empty() || e.mask_border.is_some() || e.will_change || e.isolate || masked
 }
 
 /// A CSS filter list as the renderer's filter (neighbour colour functions
@@ -96,7 +104,7 @@ pub(crate) fn to_filter(list: &FilterList) -> Filter {
     }))
 }
 
-fn blend_mode(b: Blend) -> BlendMode {
+pub(crate) fn blend_mode(b: Blend) -> BlendMode {
     match b {
         Blend::Normal => BlendMode::Normal,
         Blend::Multiply => BlendMode::Multiply,
@@ -110,6 +118,11 @@ fn blend_mode(b: Blend) -> BlendMode {
         Blend::SoftLight => BlendMode::SoftLight,
         Blend::Difference => BlendMode::Difference,
         Blend::Exclusion => BlendMode::Exclusion,
+        Blend::Hue => BlendMode::Hue,
+        Blend::Saturation => BlendMode::Saturation,
+        Blend::Color => BlendMode::Color,
+        Blend::Luminosity => BlendMode::Luminosity,
+        Blend::PlusLighter => BlendMode::PlusLighter,
     }
 }
 
@@ -117,97 +130,252 @@ fn rect_path(width: f32, height: f32) -> Arc<Path> {
     Arc::new(Path::new(vec![PathVerb::MoveTo(0.0, 0.0), PathVerb::LineTo(width, 0.0), PathVerb::LineTo(width, height), PathVerb::LineTo(0.0, height), PathVerb::Close]))
 }
 
-/// The key of the mask of a node `width x height`, or `None` without one.
-pub(crate) fn mask_key(e: &NodeEffects, shape: Option<ClipShape>, width: f32, height: f32, images: &HashMap<String, Arc<Image>>) -> Option<MaskKey> {
+/// The boxes a mask layer can be cut to or measured from, with the
+/// border box `rect` at 0,0: the border box, the padding box and the
+/// content box (`content` is where the layout put it).
+pub(crate) fn mask_boxes(ps: &PaintStyle, rect: &Rect, content: &Rect) -> [Rect; 3] {
+    let w = ps.border_sides().map(|s| s.0);
+    let border = Rect::new(0.0, 0.0, rect.width, rect.height);
+    let padding = Rect::new(w[3], w[0], (rect.width - w[1] - w[3]).max(0.0), (rect.height - w[0] - w[2]).max(0.0));
+    [border, padding, Rect::new(content.x - rect.x, content.y - rect.y, content.width, content.height)]
+}
+
+/// The key of the mask of a node, or `None` without one. `boxes`: see
+/// [`mask_boxes`]; `bounds`: a box around what the node draws, with its
+/// corner at 0,0 (x0 y0 x1 y1).
+pub(crate) fn mask_key(e: &NodeEffects, shape: Option<ClipShape>, boxes: [Rect; 3], bounds: [f32; 4], images: &HashMap<String, Arc<Image>>, scale: f32) -> Option<MaskKey> {
     let shape = shape.filter(|s| !matches!(s, ClipShape::Round { .. }));
-    if e.mask.is_none() && shape.is_none() {
+    if e.masks.is_empty() && e.mask_border.is_none() && shape.is_none() {
         return None;
     }
-    let pixels = match &e.mask {
-        Some(MaskImage::Url(name)) => images.get(name).map(|i| (i.id(), i.version())),
-        _ => None,
+    let pixels = e
+        .masks
+        .iter()
+        .filter_map(|m| match m.layer.image.pick(scale).0 {
+            MaskImage::Url(name) => images.get(name).map(|i| (i.id(), i.version())),
+            _ => None,
+        })
+        .collect();
+    let b = boxes[0];
+    let area = if e.masks.iter().any(|m| m.no_clip) {
+        let (x0, y0, x1, y1) = (bounds[0].min(0.0), bounds[1].min(0.0), bounds[2].max(b.width), bounds[3].max(b.height));
+        Rect::new(x0, y0, x1 - x0, y1 - y0)
+    } else {
+        b
     };
-    Some(MaskKey { image: e.mask.clone(), place: e.mask_place, shape, size: (width, height), pixels })
+    let mut pixels: Vec<(u64, u64)> = pixels;
+    if let Some(MaskImage::Url(name)) = e.mask_border.as_ref().map(|b| &b.source) {
+        pixels.extend(images.get(name).map(|i| (i.id(), i.version())));
+    }
+    // (the border widths: a mask border measures with them)
+    let p = boxes[1];
+    let border = [p.y, boxes[0].width - p.x - p.width, boxes[0].height - p.y - p.height, p.x];
+    Some(MaskKey { masks: e.masks.clone(), border: e.mask_border.clone().map(|b| (b, border)), shape, boxes, area, pixels, scale })
+}
+
+/// `mask-mode: luminance`: the alpha becomes the luminance of the straight
+/// colour (the layer's own alpha multiplies it after, as a mask).
+fn luminance_to_alpha() -> ColorMatrix {
+    let mut m = ColorMatrix([0.0; 20]);
+    m.0[15..18].copy_from_slice(&[0.2126, 0.7152, 0.0722]);
+    m
+}
+
+/// The renderer's operator for a `mask-composite`.
+fn composite_mode(c: Composite) -> BlendMode {
+    match c {
+        Composite::Add => BlendMode::Normal,
+        Composite::Subtract => BlendMode::SourceOut,
+        Composite::Intersect => BlendMode::SourceIn,
+        Composite::Exclude => BlendMode::Xor,
+    }
 }
 
 /// The mask of `key` as a drawing with the node's corner at 0,0: its alpha
-/// is what stays of the node. With a `mask-image` and a shape, the image is
-/// drawn inside the shape.
+/// is what stays of the node. The layers are drawn from the bottom one
+/// up, each put together with those below by its `mask-composite`. With
+/// mask layers and a shape, the layers are drawn inside the shape.
 pub(crate) fn mask_list(key: &MaskKey, images: &HashMap<String, Arc<Image>>) -> DisplayList {
-    let (w, h) = key.size;
     let mut dl = DisplayList::new();
     let white = Paint::Solid(0xFFFF_FFFF);
-    let shape_path = key.shape.as_ref().map(|shape| match shape {
-        ClipShape::Polygon(points) => {
-            let mut verbs: Vec<PathVerb> = points.iter().enumerate().map(|(i, p)| if i == 0 { PathVerb::MoveTo(p.0, p.1) } else { PathVerb::LineTo(p.0, p.1) }).collect();
-            verbs.push(PathVerb::Close);
-            Arc::new(Path::new(verbs))
+    // the shape as white paths (a rounded box is a clip, not a mask: `mask_key` leaves it out)
+    let shape_paths = key.shape.as_ref().map(shape_paths);
+    let draw_shape = |dl: &mut DisplayList, paths: &[(Arc<Path>, FillRule)]| {
+        for (path, rule) in paths {
+            dl.path(path.clone(), rf_render::IDENTITY, Some((white.clone(), *rule)), None);
         }
-        ClipShape::Ellipse { cx, cy, rx, ry } => Arc::new(ellipse(*cx, *cy, *rx, *ry)),
-        // (a rounded box is a clip, not a mask: `mask_key` leaves it out)
-        ClipShape::Round { rect, .. } => rect_path(rect[2] - rect[0], rect[3] - rect[1]),
-    });
-    let Some(image) = &key.image else {
-        if let Some(path) = shape_path {
-            dl.path(path, rf_render::IDENTITY, Some((white, FillRule::NonZero)), None);
+    };
+    if key.masks.is_empty() && key.border.is_none() {
+        if let Some(paths) = &shape_paths {
+            draw_shape(&mut dl, paths);
         }
         return dl;
-    };
-    // an image inside a shape: the shape is the mask of a layer with the image
-    if let Some(path) = &shape_path {
-        let mut shape = DisplayList::new();
-        shape.path(path.clone(), rf_render::IDENTITY, Some((white, FillRule::NonZero)), None);
-        dl.push_layer(Layer { mask: Some(Arc::new(shape)), ..Layer::new(Rect::new(0.0, 0.0, w, h)) });
     }
-    // where the image is, and its tiles (`mask-size`, `-position`, `-repeat`)
-    let own = match image {
-        MaskImage::Url(name) => images.get(name).map(|i| (i.width as f32, i.height as f32)),
-        _ => None,
-    };
-    let p = &key.place;
-    let area = Rect::new(0.0, 0.0, w, h);
-    let tiles = crate::deco::tiles_of(p.size, p.x, p.y, (p.repeat_x, p.repeat_y), &area, own);
-    if tiles.tile.width > 0.0 && tiles.tile.height > 0.0 {
-        let ((x0, x1), (y0, y1)) = tiles.range(&area);
-        if (x1 - x0) * (y1 - y0) <= 1024 {
-            for ty in y0..y1 {
-                for tx in x0..x1 {
-                    mask_tile(&mut dl, image, tiles.at(tx, ty), images);
-                }
-            }
+    // mask layers inside a shape: the shape is the mask of a layer with them
+    if let Some(paths) = &shape_paths {
+        let mut shape = DisplayList::new();
+        draw_shape(&mut shape, paths);
+        dl.push_layer(Layer { mask: Some(Arc::new(shape)), ..Layer::new(key.area) });
+    }
+    let last = key.masks.len().saturating_sub(1);
+    for (i, m) in key.masks.iter().enumerate().rev() {
+        // (the bottom layer has nothing below it to be put together with)
+        let blend = if i == last { BlendMode::Normal } else { composite_mode(m.composite) };
+        let mut one = DisplayList::new();
+        mask_layer(&mut one, m, key, images);
+        if m.mode == MaskMode::Luminance {
+            // the luminance, times the layer's own alpha
+            let one = Arc::new(one);
+            dl.push_layer(Layer { blend, filter: Some(rf_render::effect::filter([FilterOp::Color(luminance_to_alpha())])), mask: Some(one.clone()), ..Layer::new(key.area) });
+            dl.list(one, (0.0, 0.0));
+            dl.pop_layer();
+        } else if blend != BlendMode::Normal {
+            dl.push_layer(Layer { blend, ..Layer::new(key.area) });
+            dl.cmds.extend(one.cmds);
+            dl.pop_layer();
+        } else {
+            dl.cmds.extend(one.cmds);
         }
     }
-    if shape_path.is_some() {
+    // the mask border: with mask layers, only where they are too
+    if let Some((bi, border)) = &key.border {
+        let mut one = DisplayList::new();
+        crate::border_image::paint(&mut one, bi, key.boxes[0], *border, images, 1.0, key.scale);
+        let blend = if key.masks.is_empty() { BlendMode::Normal } else { BlendMode::SourceIn };
+        let area = bi.plan(key.boxes[0].width, key.boxes[0].height, *border, None).area;
+        let area = Rect::new(area[0].min(key.area.x), area[1].min(key.area.y), (area[2] - area[0]).max(key.area.width), (area[3] - area[1]).max(key.area.height));
+        if bi.luminance {
+            let one = Arc::new(one);
+            dl.push_layer(Layer { blend, filter: Some(rf_render::effect::filter([FilterOp::Color(luminance_to_alpha())])), mask: Some(one.clone()), ..Layer::new(area) });
+            dl.list(one, (0.0, 0.0));
+            dl.pop_layer();
+        } else if blend != BlendMode::Normal {
+            dl.push_layer(Layer { blend, ..Layer::new(area) });
+            dl.cmds.extend(one.cmds);
+            dl.pop_layer();
+        } else {
+            dl.cmds.extend(one.cmds);
+        }
+    }
+    if shape_paths.is_some() {
         dl.pop_layer();
     }
     dl
 }
 
+/// A `clip-path` shape as paths with their fill rules.
+fn shape_paths(shape: &ClipShape) -> Vec<(Arc<Path>, FillRule)> {
+    match shape {
+        ClipShape::Polygon(points) => {
+            let mut verbs: Vec<PathVerb> = points.iter().enumerate().map(|(i, p)| if i == 0 { PathVerb::MoveTo(p.0, p.1) } else { PathVerb::LineTo(p.0, p.1) }).collect();
+            verbs.push(PathVerb::Close);
+            vec![(Arc::new(Path::new(verbs)), FillRule::NonZero)]
+        }
+        ClipShape::Ellipse { cx, cy, rx, ry } => vec![(Arc::new(ellipse(*cx, *cy, *rx, *ry)), FillRule::NonZero)],
+        ClipShape::Round { rect, .. } => vec![(rect_path(rect[2] - rect[0], rect[3] - rect[1]), FillRule::NonZero)],
+        ClipShape::Path(parts) => parts
+            .iter()
+            .map(|p| {
+                let verbs = p
+                    .cmds
+                    .iter()
+                    .map(|c| match *c {
+                        rf_svg::PathCmd::MoveTo(x, y) => PathVerb::MoveTo(x, y),
+                        rf_svg::PathCmd::LineTo(x, y) => PathVerb::LineTo(x, y),
+                        rf_svg::PathCmd::QuadTo(a, b, x, y) => PathVerb::QuadTo(a, b, x, y),
+                        rf_svg::PathCmd::CubicTo(a, b, c, d, x, y) => PathVerb::CubicTo(a, b, c, d, x, y),
+                        rf_svg::PathCmd::Close => PathVerb::Close,
+                    })
+                    .collect();
+                (Arc::new(Path::new(verbs)), if p.even_odd { FillRule::EvenOdd } else { FillRule::NonZero })
+            })
+            .collect(),
+    }
+}
+
+/// The boxes of a node for `clip-path` (`margins`: top, right, bottom,
+/// left), with its border box at 0,0.
+pub(crate) fn clip_boxes(ps: &PaintStyle, rect: &Rect, content: &Rect, margins: [f32; 4]) -> rf_core::effects::ClipBoxes {
+    let (w, h) = (rect.width, rect.height);
+    let b = ps.border_sides().map(|s| s.0);
+    let (cx, cy) = (content.x - rect.x, content.y - rect.y);
+    rf_core::effects::ClipBoxes {
+        border: [0.0, 0.0, w, h],
+        padding: [b[3], b[0], (w - b[1]).max(b[3]), (h - b[2]).max(b[0])],
+        content: [cx, cy, cx + content.width, cy + content.height],
+        margin: [-margins[3], -margins[0], w + margins[1], h + margins[2]],
+        radii: ps.radii_in(w, h),
+    }
+}
+
+/// One mask layer: its image in tiles (`mask-size`, `-position`,
+/// `-repeat`, measured from the `mask-origin` box), cut to the
+/// `mask-clip` box.
+fn mask_layer(dl: &mut DisplayList, m: &MaskLayer, key: &MaskKey, images: &HashMap<String, Arc<Image>>) {
+    let l = &m.layer;
+    let pick = |b: BgBox| match b {
+        BgBox::Padding => key.boxes[1],
+        BgBox::Content => key.boxes[2],
+        BgBox::Border | BgBox::Text => key.boxes[0],
+    };
+    let (origin, clip) = (pick(l.origin), if m.no_clip { key.area } else { pick(l.clip) });
+    let (image, density) = l.image.pick(key.scale);
+    let own = match image {
+        MaskImage::Url(name) => match images.get(name) {
+            Some(i) => Some((i.natural_size().0 as f32 / density, i.natural_size().1 as f32 / density)),
+            // not loaded (yet): the layer is transparent
+            None => return,
+        },
+        _ => None,
+    };
+    let tiles = crate::deco::tiles_of(l.size, l.x, l.y, (l.repeat_x, l.repeat_y), &origin, own);
+    if !(tiles.tile.width > 0.0 && tiles.tile.height > 0.0) {
+        return;
+    }
+    let ((x0, x1), (y0, y1)) = tiles.range(&clip);
+    if (x1 - x0) * (y1 - y0) > 1024 {
+        return;
+    }
+    // a tile that reaches past the clip box is cut
+    let (first, end) = (tiles.at(x0, y0), tiles.at(x1 - 1, y1 - 1));
+    let past = first.x < clip.x || first.y < clip.y || end.x + end.width > clip.x + clip.width || end.y + end.height > clip.y + clip.height;
+    let cut = past && !m.no_clip;
+    if cut {
+        dl.push_clip(clip, 0.0);
+    }
+    for ty in y0..y1 {
+        for tx in x0..x1 {
+            mask_tile(dl, image, tiles.at(tx, ty), images, key.scale);
+        }
+    }
+    if cut {
+        dl.pop_clip();
+    }
+}
+
 /// One tile of a mask image, at `r`.
-fn mask_tile(dl: &mut DisplayList, image: &MaskImage, r: Rect, images: &HashMap<String, Arc<Image>>) {
+fn mask_tile(dl: &mut DisplayList, image: &MaskImage, r: Rect, images: &HashMap<String, Arc<Image>>, scale: f32) {
     let (w, h) = (r.width, r.height);
     let rect = |w: f32, h: f32| Arc::new(Path::new(vec![PathVerb::MoveTo(r.x, r.y), PathVerb::LineTo(r.x + w, r.y), PathVerb::LineTo(r.x + w, r.y + h), PathVerb::LineTo(r.x, r.y + h), PathVerb::Close]));
     match image {
-        MaskImage::Linear { angle, stops, repeating } => {
+        MaskImage::Linear { angle, stops, repeating, space } => {
             // CSS: 0deg points up, angles grow clockwise; the line goes
             // through the middle and is as long as the box is in its direction
             let (sin, cos) = angle.to_radians().sin_cos();
             let length = (w * sin).abs() + (h * cos).abs();
             let (cx, cy, dx, dy) = (r.x + w / 2.0, r.y + h / 2.0, sin * length / 2.0, -cos * length / 2.0);
-            let stops: Arc<[(f32, u32)]> = MaskImage::resolved_stops(stops, length).into();
+            let stops: Arc<[(f32, u32)]> = MaskImage::stops_in(stops, length, *space).into();
             let paint = Paint::Linear { x1: cx - dx, y1: cy - dy, x2: cx + dx, y2: cy + dy, stops, spread: spread(*repeating), transform: rf_render::IDENTITY };
             dl.path(rect(w, h), rf_render::IDENTITY, Some((paint, FillRule::NonZero)), None);
         }
-        MaskImage::Radial { circle, x, y, stops, repeating } => {
-            // to the farthest corner
+        MaskImage::Radial { circle, size, x, y, stops, repeating, space } => {
             let (cx, cy) = (x.resolve(w), y.resolve(h));
-            let (fx, fy) = (cx.max(w - cx), cy.max(h - cy));
-            let (rx, ry) = if *circle { (fx.hypot(fy), fx.hypot(fy)) } else { (fx * std::f32::consts::SQRT_2, fy * std::f32::consts::SQRT_2) };
+            let (rx, ry) = size.radii(*circle, cx, cy, w, h);
             if rx > 0.0 && ry > 0.0 {
                 // an ellipse is a circle drawn through a transform that
                 // scales the y axis: path and gradient are given before it
                 let k = ry / rx;
-                let stops: Arc<[(f32, u32)]> = MaskImage::resolved_stops(stops, rx).into();
+                let stops: Arc<[(f32, u32)]> = MaskImage::stops_in(stops, rx, *space).into();
                 let paint = Paint::Radial { cx: r.x + cx, cy: (r.y + cy) / k, r: rx, fx: r.x + cx, fy: (r.y + cy) / k, stops, spread: spread(*repeating), transform: rf_render::IDENTITY };
                 let path = Arc::new(Path::new(vec![PathVerb::MoveTo(r.x, r.y / k), PathVerb::LineTo(r.x + w, r.y / k), PathVerb::LineTo(r.x + w, (r.y + h) / k), PathVerb::LineTo(r.x, (r.y + h) / k), PathVerb::Close]));
                 dl.path(path, [1.0, 0.0, 0.0, k, 0.0, 0.0], Some((paint, FillRule::NonZero)), None);
@@ -223,6 +391,8 @@ fn mask_tile(dl: &mut DisplayList, image: &MaskImage, r: Rect, images: &HashMap<
                 dl.image(r, pixels.clone());
             }
         }
+        // (cross-fade() and image-set() draw as on a background)
+        MaskImage::Set(_) | MaskImage::CrossFade(_) => crate::deco::draw_image(dl, image, r, 1.0, images, scale),
     }
 }
 

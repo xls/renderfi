@@ -343,6 +343,18 @@ pub fn parse(src: &str) -> Result<Svg, Error> {
     build::build(&root, src)
 }
 
+/// The shapes of the `clipPath` with the id `id` in the SVG document
+/// `src`, for a CSS `clip-path: url(#id)` on a box: each a path in the
+/// coordinates of the box (its corner at 0,0) and its fill rule (true:
+/// `evenodd`). `bbox` (x, y, width, height) is the box, for
+/// `clipPathUnits="objectBoundingBox"`. `None`: the document has no such
+/// `clipPath`, or does not parse.
+pub fn clip_path(src: &str, id: &str, bbox: [f32; 4]) -> Option<Vec<(Vec<PathCmd>, bool)>> {
+    let mut root = xml::parse(src).ok()?;
+    css::apply_style_sheets(&mut root);
+    build::clip_shapes(&root, id, bbox.map(f64::from))
+}
+
 /// Parse SVG path data (`d` attribute) into absolute commands.
 pub fn parse_path(d: &str) -> Result<Vec<PathCmd>, Error> {
     match path::parse(d) {

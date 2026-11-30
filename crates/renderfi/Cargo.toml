@@ -11,7 +11,7 @@ description = "renderfi: GPU-first retained UI engine (milestone 1: CPU backend 
 # nothing when it is off: the code it gates is not in the program.
 default = [
     "default-fonts", "bidi", "color-emoji", "system-fonts", "components", "sandbox", "html-preset", "inspect",
-    "accessibility", "animations", "images", "intl-locales", "contenteditable", "observers", "virtual-lists",
+    "accessibility", "animations", "motion-path", "images", "intl-locales", "contenteditable", "observers", "virtual-lists",
 ]
 # The CPU renderer (fatmap): `Ui::render`, `render_to_png`, `render_into`,
 # `FatmapRenderer` and the CPU 3D renderer. Without it fatmap (C code) is
@@ -62,6 +62,10 @@ inspect = []
 accessibility = []
 # CSS `transition` and `animation`. Without them style changes jump.
 animations = []
+# CSS motion paths: `offset-path`, `offset-distance`, `offset-rotate`,
+# `offset-anchor`, `offset-position`. Without it they give a warning and
+# the node does not move along a path.
+motion-path = ["rf-core/motion-path"]
 # Image decoders (PNG is always in): all of them, or one by one.
 images = ["jpeg", "webp", "gif", "tiff", "bmp", "ico", "tga", "qoi", "psd", "hdr", "dds"]
 jpeg = ["rf-image/jpeg"]

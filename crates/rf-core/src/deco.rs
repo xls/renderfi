@@ -8,7 +8,7 @@
 //! (`PaintStyle::deco`) that is `None` otherwise, so a plain node pays
 //! nothing.
 
-use crate::effects::{Len, MaskImage, Stop, lerp, mix_color, split_top};
+use crate::effects::{Len, MaskImage, RadialSize, Stop, lerp, mix_color, split_top};
 use crate::style::split_spaces;
 use crate::value::parse_color;
 
@@ -409,6 +409,29 @@ pub struct BgLayer {
     pub origin: BgBox,
 }
 
+/// `background-attachment`: how a background layer moves.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Attach {
+    /// With the box.
+    #[default]
+    Scroll,
+    /// Still in the window; placed and sized in the window.
+    Fixed,
+    /// With the scrolled content of the box; placed and sized in it.
+    Local,
+}
+
+impl Attach {
+    pub fn parse(s: &str) -> Option<Attach> {
+        Some(match s.trim() {
+            "scroll" => Attach::Scroll,
+            "fixed" => Attach::Fixed,
+            "local" => Attach::Local,
+            _ => return None,
+        })
+    }
+}
+
 /// A box of a node for `background-clip` and `background-origin`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum BgBox {
@@ -444,7 +467,7 @@ impl BgBox {
 impl BgLayer {
     /// The layer fills the whole box with one gradient: nothing to place or repeat.
     pub fn fills_box(&self) -> bool {
-        self.size == BgSize::Auto && !matches!(self.image, Image::Url(_))
+        self.size == BgSize::Auto && self.image.is_sizeless()
     }
 }
 
@@ -516,6 +539,12 @@ pub const REPEAT_VALUES: &str = "repeat, no-repeat, repeat-x, repeat-y, space, r
 /// or repeats starts again from its first value, as in CSS. The first
 /// layer is drawn on top. An image of `none` is no layer.
 pub fn parse_layers(image: &str, size: &str, position: &str, repeat: &str) -> Result<Vec<BgLayer>, String> {
+    parse_layers_as("background", image, size, position, repeat)
+}
+
+/// [`parse_layers`] for the properties that start with `prefix`
+/// (`background` or `mask`: the names in errors).
+pub fn parse_layers_as(prefix: &str, image: &str, size: &str, position: &str, repeat: &str) -> Result<Vec<BgLayer>, String> {
     let image = image.trim();
     if image.is_empty() || image.eq_ignore_ascii_case("none") {
         return Ok(Vec::new());
@@ -524,14 +553,14 @@ pub fn parse_layers(image: &str, size: &str, position: &str, repeat: &str) -> Re
     let (sizes, positions, repeats) = (list(size), list(position), list(repeat));
     let mut layers = Vec::new();
     for (i, one) in split_top(image, ',').into_iter().enumerate() {
-        let Some(image) = Image::parse_as("background-image", one)? else { continue };
+        let Some(image) = Image::parse_as(&format!("{prefix}-image"), one)? else { continue };
         fn pick(l: &[String], i: usize) -> &str {
             &l[i % l.len()]
         }
         let at = |l| pick(l, i);
-        let size = parse_size(at(&sizes)).ok_or_else(|| format!("background-size: '{}' is not auto, cover, contain or one or two lengths", at(&sizes)))?;
-        let (x, y) = parse_position(at(&positions)).ok_or_else(|| format!("background-position: '{}' is not one or two of left, center, right, top, bottom or a length", at(&positions)))?;
-        let (repeat_x, repeat_y) = parse_repeat(at(&repeats)).ok_or_else(|| format!("background-repeat: '{}' is not {REPEAT_VALUES}", at(&repeats)))?;
+        let size = parse_size(at(&sizes)).ok_or_else(|| format!("{prefix}-size: '{}' is not auto, cover, contain or one or two lengths", at(&sizes)))?;
+        let (x, y) = parse_position(at(&positions)).ok_or_else(|| format!("{prefix}-position: '{}' is not one or two of left, center, right, top, bottom or a length", at(&positions)))?;
+        let (repeat_x, repeat_y) = parse_repeat(at(&repeats)).ok_or_else(|| format!("{prefix}-repeat: '{}' is not {REPEAT_VALUES}", at(&repeats)))?;
         layers.push(BgLayer { image, size, x, y, repeat_x, repeat_y, opacity: 1.0, clip: BgBox::Border, origin: BgBox::Padding });
     }
     Ok(layers)
@@ -559,12 +588,19 @@ fn mix_stops(from: &[Stop], to: &[Stop], t: f32) -> Option<Vec<Stop>> {
 /// `None` for all others (a picture, another kind, another stop count).
 pub fn mix_image(from: &Image, to: &Image, t: f32) -> Option<Image> {
     match (from, to) {
-        (Image::Linear { angle: a, stops: s, repeating: r }, Image::Linear { angle: b, stops: s2, repeating: r2 }) if r == r2 => Some(Image::Linear { angle: lerp(*a, *b, t), stops: mix_stops(s, s2, t)?, repeating: *r }),
-        (Image::Radial { circle: c, x, y, stops: s, repeating: r }, Image::Radial { circle: c2, x: x2, y: y2, stops: s2, repeating: r2 }) if r == r2 && c == c2 => {
-            Some(Image::Radial { circle: *c, x: x.mix(*x2, t), y: y.mix(*y2, t), stops: mix_stops(s, s2, t)?, repeating: *r })
+        (Image::Linear { angle: a, stops: s, repeating: r, space }, Image::Linear { angle: b, stops: s2, repeating: r2, space: sp2 }) if r == r2 && space == sp2 => {
+            Some(Image::Linear { angle: lerp(*a, *b, t), stops: mix_stops(s, s2, t)?, repeating: *r, space: *space })
         }
-        (Image::Conic { from: f, x, y, stops: s, repeating: r }, Image::Conic { from: f2, x: x2, y: y2, stops: s2, repeating: r2 }) if r == r2 => {
-            Some(Image::Conic { from: lerp(*f, *f2, t), x: x.mix(*x2, t), y: y.mix(*y2, t), stops: mix_stops(s, s2, t)?, repeating: *r })
+        (Image::Radial { circle: c, size, x, y, stops: s, repeating: r, space }, Image::Radial { circle: c2, size: size2, x: x2, y: y2, stops: s2, repeating: r2, space: sp2 }) if r == r2 && c == c2 && space == sp2 => {
+            let size = match (size, size2) {
+                (RadialSize::Length(a, b), RadialSize::Length(a2, b2)) => RadialSize::Length(a.mix(*a2, t), b.mix(*b2, t)),
+                (a, b) if a == b => *a,
+                _ => return None,
+            };
+            Some(Image::Radial { circle: *c, size, x: x.mix(*x2, t), y: y.mix(*y2, t), stops: mix_stops(s, s2, t)?, repeating: *r, space: *space })
+        }
+        (Image::Conic { from: f, x, y, stops: s, repeating: r, space }, Image::Conic { from: f2, x: x2, y: y2, stops: s2, repeating: r2, space: sp2 }) if r == r2 && space == sp2 => {
+            Some(Image::Conic { from: lerp(*f, *f2, t), x: x.mix(*x2, t), y: y.mix(*y2, t), stops: mix_stops(s, s2, t)?, repeating: *r, space: *space })
         }
         _ => None,
     }
@@ -628,6 +664,12 @@ pub struct BoxDeco {
     /// What single sides set: top, right, bottom, left.
     pub sides: [Side; 4],
     pub outline: Outline,
+    /// `background-attachment` of each layer; empty: all `scroll`.
+    pub attach: Vec<Attach>,
+    /// `background-blend-mode` of each layer; empty: all `normal`.
+    pub blends: Vec<crate::effects::Blend>,
+    /// `border-image`: drawn over the border area instead of the border.
+    pub border_image: Option<Box<crate::border_image::BorderImage>>,
 }
 
 impl BoxDeco {

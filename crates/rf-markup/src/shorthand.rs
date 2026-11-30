@@ -54,6 +54,32 @@ pub const ANIMATION_LONGHANDS: [&str; 8] = [
     "animation-play-state",
     "animation-name",
 ];
+/// The longhands that `animation` sets back to their first values but
+/// cannot set itself (CSS Animations 2): `animation: spin 1s` makes
+/// `animation-timeline` auto again.
+pub const ANIMATION_RESET_LONGHANDS: [&str; 4] = ["animation-composition", "animation-timeline", "animation-range-start", "animation-range-end"];
+/// The first values of [`ANIMATION_RESET_LONGHANDS`].
+pub const ANIMATION_RESET_DEFAULTS: [&str; 4] = ["replace", "auto", "normal", "normal"];
+/// Every longhand of `animation`: [`ANIMATION_LONGHANDS`], then
+/// [`ANIMATION_RESET_LONGHANDS`].
+pub const ANIMATION_ALL: [&str; 12] = [
+    "animation-duration",
+    "animation-timing-function",
+    "animation-delay",
+    "animation-iteration-count",
+    "animation-direction",
+    "animation-fill-mode",
+    "animation-play-state",
+    "animation-name",
+    "animation-composition",
+    "animation-timeline",
+    "animation-range-start",
+    "animation-range-end",
+];
+/// The mark between the list of `animation` items and the lists of
+/// [`ANIMATION_RESET_LONGHANDS`] in a value that [`join_lists`] made.
+/// No CSS value has it.
+pub const ANIMATION_EXTRAS: char = '\u{2}';
 
 /// The shorthands that are also properties of their own, with their longhands.
 const FAMILIES: [(&str, &[&str]); 15] = [
@@ -64,7 +90,7 @@ const FAMILIES: [(&str, &[&str]); 15] = [
     ("grid-row", &["grid-row-start", "grid-row-end"]),
     ("grid-column", &["grid-column-start", "grid-column-end"]),
     ("transition", &TRANSITION_LONGHANDS),
-    ("animation", &ANIMATION_LONGHANDS),
+    ("animation", &ANIMATION_ALL),
     ("border-width", &["border-top-width", "border-right-width", "border-bottom-width", "border-left-width"]),
     ("border-style", &["border-top-style", "border-right-style", "border-bottom-style", "border-left-style"]),
     ("border-color", &["border-top-color", "border-right-color", "border-bottom-color", "border-left-color"]),
@@ -255,7 +281,7 @@ fn motion_item(transition: bool, item: &str) -> Option<Vec<&str>> {
 pub fn join_lists(shorthand: &str, base: Option<&str>, parts: &[(&str, &str)]) -> Option<String> {
     let names: &[&str] = match shorthand {
         "transition" => &TRANSITION_LONGHANDS,
-        "animation" => &ANIMATION_LONGHANDS,
+        "animation" => &ANIMATION_ALL,
         _ => return None,
     };
     let mut lists: Vec<String> = Vec::with_capacity(names.len());
@@ -271,8 +297,61 @@ pub fn join_lists(shorthand: &str, base: Option<&str>, parts: &[(&str, &str)]) -
     let lists: Vec<Vec<&str>> = lists.iter().map(|l| commas(l)).collect();
     // (the list that says how many there are: the property or the name)
     let count = lists[if shorthand == "transition" { 0 } else { 7 }].len();
-    let items: Vec<String> = (0..count).map(|i| lists.iter().map(|l| l[i % l.len()]).collect::<Vec<_>>().join(" ")).collect();
-    Some(items.join(", "))
+    let own = if shorthand == "transition" { lists.len() } else { ANIMATION_LONGHANDS.len() };
+    let items: Vec<String> = (0..count).map(|i| lists[..own].iter().map(|l| l[i % l.len()]).collect::<Vec<_>>().join(" ")).collect();
+    let mut out = items.join(", ");
+    // The longhands the shorthand cannot hold (`animation-timeline`):
+    // after a mark, list by list, only when one is not at its first value.
+    let extras = &lists[own..];
+    if extras.iter().zip(ANIMATION_RESET_DEFAULTS).any(|(l, d)| l.iter().any(|v| *v != d)) {
+        for l in extras {
+            out.push(ANIMATION_EXTRAS);
+            out.push_str(&(0..count).map(|i| l[i % l.len()]).collect::<Vec<_>>().join(", "));
+        }
+    }
+    Some(out)
+}
+
+/// A name of a part of a view timeline (`animation-range: entry`).
+pub fn is_range_name(t: &str) -> bool {
+    matches!(t, "cover" | "contain" | "entry" | "exit" | "entry-crossing" | "exit-crossing")
+}
+
+/// One item of `animation-range`: the values of `animation-range-start`
+/// and `animation-range-end`. A name alone covers its whole part
+/// (`entry` is `entry 0%` to `entry 100%`); an end that is left out is
+/// `normal`, or the end of the start's part.
+fn range_item(item: &str) -> Option<(String, String)> {
+    let t = tokens(item, "");
+    // (one edge from `t[*i]` on: its text, and its part's name)
+    let edge = |i: &mut usize| -> Option<(String, Option<&str>)> {
+        let first = *t.get(*i)?;
+        *i += 1;
+        if !is_range_name(first) {
+            return Some((first.to_string(), None));
+        }
+        match t.get(*i).filter(|x| !is_range_name(x) && **x != "normal") {
+            Some(lp) => {
+                *i += 1;
+                Some((format!("{first} {lp}"), Some(first)))
+            }
+            None => Some((format!("{first} 0%"), Some(first))),
+        }
+    };
+    let mut i = 0;
+    let (start, name) = edge(&mut i)?;
+    let end = match t.get(i) {
+        Some(_) => {
+            let (end, end_name) = edge(&mut i)?;
+            // (a name alone at the end is its 100%)
+            match end_name {
+                Some(n) if end == format!("{n} 0%") && t.get(i - 1) == Some(&n) => format!("{n} 100%"),
+                _ => end,
+            }
+        }
+        None => name.map_or_else(|| "normal".to_string(), |n| format!("{n} 100%")),
+    };
+    (i == t.len()).then_some((start, end))
 }
 
 /// The web's other names for alignment values, in renderfi's.
@@ -370,16 +449,18 @@ fn four<'a>(t: &[&'a str]) -> Option<[&'a str; 4]> {
 /// (`/` a size) and a repeat in any order; the last layer may have the
 /// color. The values are in the order of the longhands of `background`.
 /// Without a picture the size, place and repeat are left out.
-fn background(value: &str) -> Option<[Option<String>; 8]> {
+fn background(value: &str) -> Option<[Option<String>; 9]> {
     let t = tokens(value, ",/");
     let layers: Vec<&[&str]> = t.split(|x| *x == ",").collect();
     let (mut images, mut sizes, mut places, mut repeats) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
-    let (mut origins, mut clips) = (Vec::new(), Vec::new());
+    let (mut origins, mut clips, mut attach) = (Vec::new(), Vec::new(), Vec::new());
+    let mut any_attach = false;
     let mut any_box = false;
     let mut color = None;
     let last = layers.len() - 1;
     for (i, layer) in layers.iter().enumerate() {
         let (mut image, mut repeat, mut place, mut size) = (None, Vec::new(), Vec::new(), Vec::new());
+        let mut moves = None;
         // one box: origin and clip; two: origin, then clip
         let mut boxes: Vec<String> = Vec::new();
         let mut in_size = false;
@@ -387,10 +468,12 @@ fn background(value: &str) -> Option<[Option<String>; 8]> {
             let low = tok.to_ascii_lowercase();
             if *tok == "/" {
                 in_size = true;
-            } else if low.ends_with(')') && (low.starts_with("url(") || low.contains("gradient(")) || low == "none" {
+            } else if low.ends_with(')') && (low.starts_with("url(") || low.contains("gradient(") || low.contains("image-set(") || low.contains("cross-fade(")) || low == "none" {
                 if image.replace(*tok).is_some() {
                     return None;
                 }
+            } else if matches!(low.as_str(), "scroll" | "fixed" | "local") && moves.is_none() {
+                moves = Some(low);
             } else if matches!(low.as_str(), "repeat" | "no-repeat" | "repeat-x" | "repeat-y" | "space" | "round") {
                 repeat.push(low);
             } else if matches!(low.as_str(), "border-box" | "padding-box" | "content-box" | "text") && boxes.len() < 2 {
@@ -410,6 +493,8 @@ fn background(value: &str) -> Option<[Option<String>; 8]> {
         places.push(if place.is_empty() { "0 0".to_string() } else { place.join(" ") });
         repeats.push(if repeat.is_empty() { "repeat".to_string() } else { repeat.join(" ") });
         any_box |= !boxes.is_empty();
+        any_attach |= moves.is_some();
+        attach.push(moves.unwrap_or_else(|| "scroll".to_string()));
         let origin = boxes.first().filter(|b| *b != "text").cloned().unwrap_or_else(|| "padding-box".to_string());
         clips.push(boxes.last().cloned().unwrap_or_else(|| "border-box".to_string()));
         origins.push(origin);
@@ -419,10 +504,91 @@ fn background(value: &str) -> Option<[Option<String>; 8]> {
     let gradient_to = Some("none".to_string());
     // (only when a box is written: most backgrounds stay two declarations)
     let (origins, clips) = if any_box { (Some(origins.join(", ")), Some(clips.join(", "))) } else { (None, None) };
+    let attach = any_attach.then(|| attach.join(", "));
     if images.iter().all(|i| *i == "none") {
-        return Some([color, Some("none".to_string()), None, None, None, gradient_to, origins, clips]);
+        return Some([color, Some("none".to_string()), None, None, None, gradient_to, origins, clips, attach]);
     }
-    Some([color, Some(images.join(", ")), Some(sizes.join(", ")), Some(places.join(", ")), Some(repeats.join(", ")), gradient_to, origins, clips])
+    Some([color, Some(images.join(", ")), Some(sizes.join(", ")), Some(places.join(", ")), Some(repeats.join(", ")), gradient_to, origins, clips, attach])
+}
+
+/// `border-image` (and `mask-border` with `mask`): a picture, the slice
+/// (`/` the width, `/` the outset), the repeat words (and for a mask the
+/// mode word), the picture and the repeat in any place. The values are in
+/// the order of the longhands.
+fn border_image(value: &str, mask: bool) -> Option<Vec<String>> {
+    let (mut source, mut repeat, mut mode, mut rest) = (None, Vec::new(), None, Vec::new());
+    for tok in tokens(value, "/") {
+        let low = tok.to_ascii_lowercase();
+        if low == "none" || low.ends_with(')') && (low.starts_with("url(") || low.contains("gradient(") || low.contains("image-set(") || low.starts_with("cross-fade(")) {
+            if source.replace(tok.to_string()).is_some() {
+                return None;
+            }
+        } else if matches!(low.as_str(), "stretch" | "repeat" | "round" | "space") {
+            repeat.push(low);
+        } else if mask && matches!(low.as_str(), "alpha" | "luminance") && mode.is_none() {
+            mode = Some(low);
+        } else {
+            rest.push(tok);
+        }
+    }
+    if repeat.len() > 2 {
+        return None;
+    }
+    // the slice, then `/` the width, then `/` the outset
+    let mut parts = rest.split(|t| *t == "/");
+    let slice = parts.next().unwrap_or_default().join(" ");
+    let width = parts.next().map(|p| p.join(" ")).unwrap_or_default();
+    let outset = parts.next().map(|p| p.join(" ")).unwrap_or_default();
+    if parts.next().is_some() || (slice.is_empty() && !rest.is_empty()) {
+        return None;
+    }
+    let pick = |v: String, default: &str| if v.is_empty() { default.to_string() } else { v };
+    let mut out = vec![
+        source.unwrap_or_else(|| "none".to_string()),
+        pick(slice, if mask { "0" } else { "100%" }),
+        pick(width, if mask { "auto" } else { "1" }),
+        pick(outset, "0"),
+        pick(repeat.join(" "), "stretch"),
+    ];
+    if mask {
+        out.push(mode.unwrap_or_else(|| "alpha".to_string()));
+    }
+    Some(out)
+}
+
+/// `mask`: layers separated by commas, each a picture, a place (`/` a
+/// size), a repeat, one or two boxes (origin, then clip; `no-clip` is a
+/// clip), a composite word and a mode word, in any order. The values are
+/// in the order of the longhands of `mask`.
+fn mask(value: &str) -> Option<[String; 8]> {
+    let mut lists: [Vec<String>; 8] = Default::default();
+    for layer in crate::css::split_top_level(value, ',') {
+        let (mut boxes, mut composite, mut mode, mut rest) = (Vec::new(), None, None, Vec::new());
+        for tok in tokens(layer, "/") {
+            let low = tok.to_ascii_lowercase();
+            match low.as_str() {
+                "border-box" | "padding-box" | "content-box" | "fill-box" | "stroke-box" | "view-box" | "no-clip" if boxes.len() < 2 => boxes.push(low),
+                "add" | "subtract" | "intersect" | "exclude" if composite.is_none() => composite = Some(low),
+                "alpha" | "luminance" | "match-source" if mode.is_none() => mode = Some(low),
+                _ => rest.push(tok),
+            }
+        }
+        let [color, image, size, place, repeat, ..] = background(&rest.join(" "))?;
+        if color.as_deref() != Some("transparent") {
+            return None;
+        }
+        // one box is the origin and the clip (`no-clip` only the clip)
+        let origin = boxes.first().filter(|b| *b != "no-clip").cloned().unwrap_or_else(|| "border-box".to_string());
+        let clip = boxes.last().cloned().unwrap_or_else(|| "border-box".to_string());
+        if boxes.len() == 2 && boxes[0] == "no-clip" {
+            return None;
+        }
+        let parts = [image.unwrap_or_else(|| "none".to_string()), place.unwrap_or_else(|| "0 0".to_string()), size.unwrap_or_else(|| "auto".to_string()), repeat.unwrap_or_else(|| "repeat".to_string()), origin, clip, composite.unwrap_or_else(|| "add".to_string()), mode.unwrap_or_else(|| "match-source".to_string())];
+        for (list, part) in lists.iter_mut().zip(parts) {
+            list.push(part);
+        }
+    }
+    Some(lists.map(|l| l.join(", ")))
 }
 
 /// The longhands a shorthand sets, whatever its value (for a value that
@@ -454,7 +620,11 @@ fn longhands(name: &str) -> Option<Vec<String>> {
         "grid-row" => list(&["grid-row-start", "grid-row-end"]),
         "grid-column" => list(&["grid-column-start", "grid-column-end"]),
         "transition" => list(&TRANSITION_LONGHANDS),
-        "animation" => list(&ANIMATION_LONGHANDS),
+        "animation" => list(&ANIMATION_ALL),
+        "animation-range" => list(&["animation-range-start", "animation-range-end"]),
+        "offset" => list(&["offset-position", "offset-path", "offset-distance", "offset-rotate", "offset-anchor"]),
+        "scroll-timeline" => list(&["scroll-timeline-name", "scroll-timeline-axis"]),
+        "view-timeline" => list(&["view-timeline-name", "view-timeline-axis", "view-timeline-inset"]),
         "grid-template" => list(&["grid-template-rows", "grid-template-columns", "grid-template-areas"]),
         "place-items" => list(&["align-items", "justify-items"]),
         "place-content" => list(&["align-content", "justify-content"]),
@@ -464,11 +634,13 @@ fn longhands(name: &str) -> Option<Vec<String>> {
         "border" => list(&["border-width", "border-style", "border-color"]),
         "border-top" | "border-right" | "border-bottom" | "border-left" => list(&["width", "style", "color"]).iter().map(|part| format!("{name}-{part}")).collect(),
         "outline" => list(&["outline-width", "outline-style", "outline-color"]),
-        "background" => list(&["background-color", "background-image", "background-size", "background-position", "background-repeat", "background-gradient-to", "background-origin", "background-clip"]),
+        "background" => list(&["background-color", "background-image", "background-size", "background-position", "background-repeat", "background-gradient-to", "background-origin", "background-clip", "background-attachment"]),
         "font" => list(&["font-style", "font-weight", "font-size", "line-height", "font-family", "font-variant-caps", "font-stretch"]),
         "font-variant" => list(&["font-variant-ligatures", "font-variant-caps", "font-variant-numeric"]),
         "list-style" => list(&["list-style-type"]),
-        "mask" => list(&["mask-image", "mask-position", "mask-size", "mask-repeat"]),
+        "border-image" => list(&["border-image-source", "border-image-slice", "border-image-width", "border-image-outset", "border-image-repeat"]),
+        "mask-border" => list(&["mask-border-source", "mask-border-slice", "mask-border-width", "mask-border-outset", "mask-border-repeat", "mask-border-mode"]),
+        "mask" => list(&["mask-image", "mask-position", "mask-size", "mask-repeat", "mask-origin", "mask-clip", "mask-composite", "mask-mode"]),
         "columns" => list(&["column-width", "column-count"]),
         "container" => list(&["container-name", "container-type"]),
         "column-rule" => list(&["column-rule-width", "column-rule-style", "column-rule-color"]),
@@ -504,6 +676,9 @@ fn alias(name: &str) -> Option<&'static str> {
         "-webkit-mask-size" => "mask-size",
         "-webkit-mask-position" => "mask-position",
         "-webkit-mask-repeat" => "mask-repeat",
+        "-webkit-mask-clip" => "mask-clip",
+        "-webkit-mask-origin" => "mask-origin",
+        "-webkit-mask-composite" => "mask-composite",
         "-webkit-user-select" => "user-select",
         "-webkit-appearance" => "appearance",
         // (it fills the glyphs: renderfi takes it as the text color)
@@ -549,6 +724,9 @@ pub fn expand(name: &str, value: &str, out: &mut dyn FnMut(&str, String)) -> Exp
     let value = value.trim();
     if name == "-webkit-mask" {
         return expand("mask", value, out);
+    }
+    if name == "-webkit-border-image" {
+        return expand("border-image", value, out);
     }
     // the old box of `-webkit-line-clamp`: `display: -webkit-box` with
     // `-webkit-box-orient: vertical` is a block that `line-clamp` cuts
@@ -653,19 +831,15 @@ fn split(name: &str, value: &str, names: &[String], out: &mut dyn FnMut(&str, St
                 None => {}
             }
         }
-        // one layer: a picture, a place (`/` a size) and a repeat, as in
-        // `background`; the mode and composite words are taken and left out
-        "mask" => {
-            let words = ["alpha", "luminance", "match-source", "add", "subtract", "intersect", "exclude"];
-            let kept: Vec<&str> = tokens(value, "").into_iter().filter(|w| !words.iter().any(|x| w.eq_ignore_ascii_case(x))).collect();
-            let [color, image, size, place, repeat, ..] = background(&kept.join(" "))?;
-            if color.as_deref() != Some("transparent") || tokens(value, ",").contains(&",") {
-                return None;
+        "border-image" | "mask-border" => {
+            for (n, v) in names.iter().zip(border_image(value, name == "mask-border")?) {
+                out(n, v);
             }
-            out(&names[0], image.unwrap_or_else(|| "none".to_string()));
-            out(&names[1], place.unwrap_or_else(|| "0 0".to_string()));
-            out(&names[2], size.unwrap_or_else(|| "auto".to_string()));
-            out(&names[3], repeat.unwrap_or_else(|| "repeat".to_string()));
+        }
+        "mask" => {
+            for (n, v) in names.iter().zip(mask(value)?) {
+                out(n, v);
+            }
         }
         "background" => {
             for (n, v) in names.iter().zip(background(value)?) {
@@ -738,7 +912,77 @@ fn split(name: &str, value: &str, names: &[String], out: &mut dyn FnMut(&str, St
             let transition = name == "transition";
             let items = commas(value).into_iter().map(|item| motion_item(transition, item)).collect::<Option<Vec<_>>>()?;
             for (i, n) in names.iter().enumerate() {
-                out(n, items.iter().map(|item| item[i]).collect::<Vec<_>>().join(", "));
+                // (a longhand `animation` only sets back: its first value)
+                out(n, items.iter().map(|item| item.get(i).copied().unwrap_or_else(|| ANIMATION_RESET_DEFAULTS[i - ANIMATION_LONGHANDS.len()])).collect::<Vec<_>>().join(", "));
+            }
+        }
+        // [position] [path [distance] [rotate]] [/ anchor]
+        "offset" => {
+            let all = tokens(value, "/");
+            let (left, anchor) = match all.iter().position(|t| *t == "/") {
+                Some(i) => (&all[..i], Some(all[i + 1..].join(" "))),
+                None => (&all[..], None),
+            };
+            if anchor.as_deref() == Some("") {
+                return None;
+            }
+            let is_box = |t: &str| matches!(t, "border-box" | "padding-box" | "content-box" | "margin-box" | "fill-box" | "stroke-box" | "view-box");
+            let is_path = |t: &str| t == "none" || is_box(t) || t.ends_with(')') && !t.starts_with("calc(") && !t.starts_with("var(");
+            // the position: the words before the path
+            let at = left.iter().position(|t| is_path(t)).unwrap_or(left.len());
+            let position = left[..at].join(" ");
+            let mut rest = &left[at..];
+            let mut path = Vec::new();
+            // the path: a shape and a box (either order), or `none`
+            while let Some(t) = rest.first().filter(|t| is_path(t) && path.len() < 2 && !(path.first() == Some(&"none"))) {
+                path.push(*t);
+                rest = &rest[1..];
+            }
+            let (mut distance, mut rotate) = (None, Vec::new());
+            for t in rest {
+                match *t {
+                    "auto" | "reverse" if rotate.is_empty() => rotate.push(*t),
+                    _ if t.ends_with("deg") || t.ends_with("rad") || t.ends_with("turn") || t.ends_with("grad") => rotate.push(*t),
+                    _ if distance.is_none() && !path.is_empty() => distance = Some(*t),
+                    _ => return None,
+                }
+            }
+            if position.is_empty() && path.is_empty() {
+                return None;
+            }
+            out(&names[0], if position.is_empty() { "normal".to_string() } else { position });
+            out(&names[1], if path.is_empty() { "none".to_string() } else { path.join(" ") });
+            out(&names[2], distance.unwrap_or("0").to_string());
+            out(&names[3], if rotate.is_empty() { "auto".to_string() } else { rotate.join(" ") });
+            out(&names[4], anchor.unwrap_or_else(|| "auto".to_string()));
+        }
+        // a list of items: start [end]
+        "animation-range" => {
+            let items = commas(value).into_iter().map(range_item).collect::<Option<Vec<_>>>()?;
+            out(&names[0], items.iter().map(|i| i.0.as_str()).collect::<Vec<_>>().join(", "));
+            out(&names[1], items.iter().map(|i| i.1.as_str()).collect::<Vec<_>>().join(", "));
+        }
+        // a list of items: name [axis] [inset]
+        "scroll-timeline" | "view-timeline" => {
+            let view = name == "view-timeline";
+            let mut parts: [Vec<String>; 3] = Default::default();
+            for item in commas(value) {
+                let t = tokens(item, "");
+                let (first, rest) = t.split_first()?;
+                let (mut axis, mut inset) = (None, Vec::new());
+                for tok in rest {
+                    match *tok {
+                        "block" | "inline" | "x" | "y" if axis.is_none() => axis = Some(*tok),
+                        _ if view && inset.len() < 2 => inset.push(*tok),
+                        _ => return None,
+                    }
+                }
+                parts[0].push(first.to_string());
+                parts[1].push(axis.unwrap_or("block").to_string());
+                parts[2].push(if inset.is_empty() { "auto".to_string() } else { inset.join(" ") });
+            }
+            for (i, n) in names.iter().enumerate() {
+                out(n, parts[i].join(", "));
             }
         }
         // row-start / column-start / row-end / column-end
@@ -1136,11 +1380,11 @@ mod tests {
         assert_eq!(ex("transition", "opacity width 1s"), "invalid");
         assert_eq!(
             ex("animation", "spin 1s linear infinite reverse both paused"),
-            "animation-duration: 1s; animation-timing-function: linear; animation-delay: 0s; animation-iteration-count: infinite; animation-direction: reverse; animation-fill-mode: both; animation-play-state: paused; animation-name: spin"
+            "animation-duration: 1s; animation-timing-function: linear; animation-delay: 0s; animation-iteration-count: infinite; animation-direction: reverse; animation-fill-mode: both; animation-play-state: paused; animation-name: spin; animation-composition: replace; animation-timeline: auto; animation-range-start: normal; animation-range-end: normal"
         );
         // a keyword is taken by its longhand first, then it is the name
-        assert!(ex("animation", "none none 1s").ends_with("animation-fill-mode: none; animation-play-state: running; animation-name: none"));
-        assert!(ex("animation", "forwards forwards 1s").ends_with("animation-name: forwards"));
+        assert!(ex("animation", "none none 1s").contains("animation-fill-mode: none; animation-play-state: running; animation-name: none;"));
+        assert!(ex("animation", "forwards forwards 1s").contains("animation-name: forwards;"));
         // the lists repeat to the length of the property list
         let parts = [("transition-duration", "1s, 2s"), ("transition-property", "opacity, width, height")];
         assert_eq!(join_lists("transition", None, &parts).as_deref(), Some("opacity 1s ease 0s normal, width 2s ease 0s normal, height 1s ease 0s normal"));
@@ -1156,8 +1400,29 @@ mod tests {
         assert_eq!(resolve_pending("flex-basis", "\u{1}flex\u{1}2 10px"), Some("10px".to_string()));
         assert_eq!(resolve_pending("flex-grow", "\u{1}flex\u{1}2 10px"), Some("2".to_string()));
         assert_eq!(resolve_pending("flex-grow", "\u{1}flex\u{1}1 2 3 4"), None);
-        assert_eq!(ex("mask", "url(m.svg) center / contain no-repeat"), "mask-image: url(m.svg); mask-position: center; mask-size: contain; mask-repeat: no-repeat");
-        assert_eq!(ex("-webkit-mask", "linear-gradient(black, transparent) luminance"), "mask-image: linear-gradient(black, transparent); mask-position: 0 0; mask-size: auto; mask-repeat: repeat");
+        let rest = "mask-origin: border-box; mask-clip: border-box; mask-composite: add; mask-mode: match-source";
+        assert_eq!(ex("mask", "url(m.svg) center / contain no-repeat"), format!("mask-image: url(m.svg); mask-position: center; mask-size: contain; mask-repeat: no-repeat; {rest}"));
+        assert_eq!(
+            ex("-webkit-mask", "linear-gradient(black, transparent) luminance"),
+            "mask-image: linear-gradient(black, transparent); mask-position: 0 0; mask-size: auto; mask-repeat: repeat; mask-origin: border-box; mask-clip: border-box; mask-composite: add; mask-mode: luminance"
+        );
+        // several layers, each with its boxes, composite and mode
+        assert_eq!(
+            ex("mask", "url(a.png) padding-box no-clip subtract, linear-gradient(red, blue) content-box alpha"),
+            "mask-image: url(a.png), linear-gradient(red, blue); mask-position: 0 0, 0 0; mask-size: auto, auto; mask-repeat: repeat, repeat; mask-origin: padding-box, content-box; mask-clip: no-clip, content-box; mask-composite: subtract, add; mask-mode: match-source, alpha"
+        );
+        assert_eq!(ex("mask", "url(a.png) no-clip border-box"), "invalid");
+        // border-image: the source, the slice / width / outset, the repeat
+        assert_eq!(
+            ex("border-image", "url(f.png) 30% fill / 2 auto / 4px round space"),
+            "border-image-source: url(f.png); border-image-slice: 30% fill; border-image-width: 2 auto; border-image-outset: 4px; border-image-repeat: round space"
+        );
+        assert_eq!(ex("-webkit-border-image", "repeat linear-gradient(red, blue) 1"), "border-image-source: linear-gradient(red, blue); border-image-slice: 1; border-image-width: 1; border-image-outset: 0; border-image-repeat: repeat");
+        assert_eq!(
+            ex("mask-border", "url(m.png) 20 luminance"),
+            "mask-border-source: url(m.png); mask-border-slice: 20; mask-border-width: auto; mask-border-outset: 0; mask-border-repeat: stretch; mask-border-mode: luminance"
+        );
+        assert_eq!(ex("border-image", "url(a.png) 1 / 2 / 3 / 4"), "invalid");
         assert_eq!(ex("mask", "red"), "invalid");
         assert_eq!(ex("-webkit-background-clip", "text"), "background-clip: text");
         assert_eq!(ex("-webkit-user-select", "none"), "user-select: none");

@@ -909,7 +909,8 @@ fn line_count(ui: &Ui, n: NodeId) -> usize {
 #[test]
 fn text_decoration_lines() {
     let (mut ui, t) = texts(
-        ".u { text-decoration: underline } .all { text-decoration: underline overline line-through dotted #ff0000 3px } .off { text-decoration: none }",
+        // (whole lines: the gaps of text-decoration-skip-ink are tested in skip_ink_tests.rs)
+        "text { text-decoration-skip-ink: none } .u { text-decoration: underline } .all { text-decoration: underline overline line-through dotted #ff0000 3px } .off { text-decoration: none }",
         400.0,
         &[("plain", ""), ("under", "class: u"), ("every line", "class: all"), ("two lines of text that wrap", "class: u; width: 120px")],
     );
@@ -952,7 +953,7 @@ fn text_decoration_lines() {
 #[test]
 fn wavy_dotted_and_dashed_decorations() {
     let (mut ui, t) = texts(
-        ".w { text-decoration: underline wavy 2px } .d { text-decoration: underline dotted 2px } .s { text-decoration: underline dashed 2px }",
+        "text { text-decoration-skip-ink: none } .w { text-decoration: underline wavy 2px } .d { text-decoration: underline dotted 2px } .s { text-decoration: underline dashed 2px }",
         400.0,
         &[("wavy line", "class: w"), ("dotted line", "class: d"), ("dashed line", "class: s")],
     );

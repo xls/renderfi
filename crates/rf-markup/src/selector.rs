@@ -289,8 +289,8 @@ fn parse_compound(c: &mut Cursor) -> Result<Option<Compound>, Diagnostic> {
                 let save = c.clone();
                 let name = read_ident(c);
                 let name = name.as_deref();
-                // (the old form with one colon: `:before`)
-                if let Some(g) = name.and_then(generated).filter(|g| matches!(g, Generated::Before | Generated::After)) {
+                // (the old form with one colon: `:before`, `:first-line`)
+                if let Some(g) = name.and_then(generated).filter(|g| matches!(g, Generated::Before | Generated::After | Generated::FirstLine | Generated::FirstLetter)) {
                     comp.generated = Some(g);
                 } else if name.is_some_and(|n| n.eq_ignore_ascii_case("host")) {
                     host(c, &mut comp)?;
@@ -345,7 +345,7 @@ fn view_transition_part(c: &mut Cursor, pos: Pos) -> Result<Option<Compound>, Di
 }
 
 /// A pseudo-element by name (`before`, `after`, `marker`, `placeholder`,
-/// `selection`).
+/// `selection`, `backdrop`, `first-line`, `first-letter`).
 fn generated(name: &str) -> Option<Generated> {
     Some(match name.to_ascii_lowercase().as_str() {
         "before" => Generated::Before,
@@ -354,6 +354,8 @@ fn generated(name: &str) -> Option<Generated> {
         "placeholder" => Generated::Placeholder,
         "selection" => Generated::Selection,
         "backdrop" => Generated::Backdrop,
+        "first-line" => Generated::FirstLine,
+        "first-letter" => Generated::FirstLetter,
         _ => return None,
     })
 }
@@ -362,7 +364,7 @@ fn generated(name: &str) -> Option<Generated> {
 fn parse_part(c: &mut Cursor, pos: Pos) -> Result<String, Diagnostic> {
     let name = read_ident(c).unwrap_or_default().to_ascii_lowercase();
     if name != "part" || c.peek() != Some('(') {
-        return Err(diag(pos, format!("the pseudo-element '::{name}' is not supported; supported: ::before, ::after, ::marker, ::placeholder, ::selection, ::backdrop, ::part(name), ::view-transition-old(name) and the other view transition parts")));
+        return Err(diag(pos, format!("the pseudo-element '::{name}' is not supported; supported: ::before, ::after, ::first-line, ::first-letter, ::marker, ::placeholder, ::selection, ::backdrop, ::part(name), ::view-transition-old(name) and the other view transition parts")));
     }
     c.bump();
     skip_ws_comments(c)?;
@@ -610,9 +612,6 @@ fn parse_pseudo(c: &mut Cursor, pos: Pos) -> Result<PseudoClass, Diagnostic> {
         "exiting" => PseudoClass::Exiting,
         "broken" => PseudoClass::Broken,
         n if crate::FORM_PSEUDO.iter().any(|(x, _)| *x == n) => PseudoClass::Form(crate::FORM_PSEUDO.iter().find(|(x, _)| *x == n).map_or(0, |p| p.1)),
-        "first-line" | "first-letter" => {
-            return Err(diag(pos, format!("the pseudo-element ':{name}' is not supported; supported: ::before, ::after, ::marker, ::placeholder, ::selection, ::backdrop, ::part(name), ::view-transition-old(name) and the other view transition parts")));
-        }
         _ => {
             return Err(diag(pos, format!("unsupported pseudo-class ':{name}'; supported: {SUPPORTED_PSEUDO}")));
         }
@@ -791,6 +790,8 @@ impl fmt::Display for Compound {
             Some(Generated::Placeholder) => f.write_str("::placeholder")?,
             Some(Generated::Selection) => f.write_str("::selection")?,
             Some(Generated::Backdrop) => f.write_str("::backdrop")?,
+            Some(Generated::FirstLine) => f.write_str("::first-line")?,
+            Some(Generated::FirstLetter) => f.write_str("::first-letter")?,
             None => {}
         }
         Ok(())
