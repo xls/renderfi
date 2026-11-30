@@ -1,73 +1,35 @@
 # WPT pages with failing subtests, split by tabs: the page, failing/all
 # subtests, why (by hand: kept when the file is written new), the first
 # failure. crates/renderfi/tests/wpt.rs reads it; RF_WPT_WRITE=1 writes it new.
-css-align/abspos/align-self-default-overflow-htb-ltr-htb.html	12/14	align-self and justify-self do not move an absolutely positioned box	#1: div.item offset-y 20, expected 45
-css-align/abspos/align-self-default-overflow-htb-ltr-vrl.html	12/14	align-self and justify-self do not move an absolutely positioned box	#1: div.item offset-y 20, expected 45
-css-align/abspos/align-self-default-overflow-htb-rtl-htb.html	12/14	align-self and justify-self do not move an absolutely positioned box	#1: div.item offset-y 20, expected 45
-css-align/abspos/align-self-default-overflow-htb-rtl-vrl.html	12/14	align-self and justify-self do not move an absolutely positioned box	#1: div.item offset-y 20, expected 45
-css-align/abspos/align-self-default-overflow-vrl-ltr-htb.html	14/14	align-self and justify-self do not move an absolutely positioned box	#1: div.item offset-x 10, expected 35
-css-align/abspos/align-self-default-overflow-vrl-ltr-vrl.html	14/14	align-self and justify-self do not move an absolutely positioned box	#1: div.item offset-x 10, expected 35
-css-align/abspos/align-self-default-overflow-vrl-rtl-htb.html	14/14	align-self and justify-self do not move an absolutely positioned box	#1: div.item offset-x 10, expected 35
-css-align/abspos/align-self-default-overflow-vrl-rtl-vrl.html	14/14	align-self and justify-self do not move an absolutely positioned box	#1: div.item offset-x 10, expected 35
-css-align/abspos/align-self-htb-ltr-htb.html	14/16	align-self and justify-self do not move an absolutely positioned box	#1: div.item height 40, expected 20
-css-align/abspos/align-self-htb-ltr-vlr.html	14/16	align-self and justify-self do not move an absolutely positioned box	#1: div.item height 40, expected 20
-css-align/abspos/align-self-htb-ltr-vrl.html	14/16	align-self and justify-self do not move an absolutely positioned box	#1: div.item height 40, expected 20
-css-align/abspos/align-self-htb-rtl-htb.html	14/16	align-self and justify-self do not move an absolutely positioned box	#1: div.item height 40, expected 20
-css-align/abspos/align-self-htb-rtl-vlr.html	14/16	align-self and justify-self do not move an absolutely positioned box	#1: div.item height 40, expected 20
-css-align/abspos/align-self-htb-rtl-vrl.html	14/16	align-self and justify-self do not move an absolutely positioned box	#1: div.item height 40, expected 20
-css-align/abspos/align-self-vlr-ltr-htb.html	14/16	align-self and justify-self do not move an absolutely positioned box	#1: div.item width 40, expected 20
-css-align/abspos/align-self-vlr-ltr-vlr.html	14/16	align-self and justify-self do not move an absolutely positioned box	#1: div.item width 40, expected 20
-css-align/abspos/align-self-vlr-ltr-vrl.html	14/16	align-self and justify-self do not move an absolutely positioned box	#1: div.item width 40, expected 20
-css-align/abspos/align-self-vlr-rtl-htb.html	14/16	align-self and justify-self do not move an absolutely positioned box	#1: div.item width 40, expected 20
-css-align/abspos/align-self-vlr-rtl-vlr.html	14/16	align-self and justify-self do not move an absolutely positioned box	#1: div.item width 40, expected 20
-css-align/abspos/align-self-vlr-rtl-vrl.html	14/16	align-self and justify-self do not move an absolutely positioned box	#1: div.item width 40, expected 20
-css-align/abspos/align-self-vrl-ltr-htb.html	14/16	align-self and justify-self do not move an absolutely positioned box	#1: div.item width 40, expected 20
-css-align/abspos/align-self-vrl-ltr-vlr.html	14/16	align-self and justify-self do not move an absolutely positioned box	#1: div.item width 40, expected 20
-css-align/abspos/align-self-vrl-ltr-vrl.html	14/16	align-self and justify-self do not move an absolutely positioned box	#1: div.item width 40, expected 20
-css-align/abspos/align-self-vrl-rtl-htb.html	14/16	align-self and justify-self do not move an absolutely positioned box	#1: div.item width 40, expected 20
-css-align/abspos/align-self-vrl-rtl-vlr.html	14/16	align-self and justify-self do not move an absolutely positioned box	#1: div.item width 40, expected 20
-css-align/abspos/align-self-vrl-rtl-vrl.html	14/16	align-self and justify-self do not move an absolutely positioned box	#1: div.item width 40, expected 20
-css-align/abspos/default-overflow-with-scroll.html	5/6	align-self and justify-self do not move an absolutely positioned box	#2: div.container scroll-width 200, expected 150
-css-align/abspos/justify-self-default-overflow-htb-ltr-htb.html	12/14	align-self and justify-self do not move an absolutely positioned box	#1: div.item offset-x 20, expected 45
-css-align/abspos/justify-self-default-overflow-htb-ltr-vrl.html	12/14	align-self and justify-self do not move an absolutely positioned box	#1: div.item offset-x 20, expected 45
-css-align/abspos/justify-self-default-overflow-htb-rtl-htb.html	14/14	align-self and justify-self do not move an absolutely positioned box	#1: div.item offset-x 10, expected 35
-css-align/abspos/justify-self-default-overflow-htb-rtl-vrl.html	14/14	align-self and justify-self do not move an absolutely positioned box	#1: div.item offset-x 10, expected 35
-css-align/abspos/justify-self-default-overflow-vrl-ltr-htb.html	12/14	align-self and justify-self do not move an absolutely positioned box	#1: div.item offset-y 20, expected 45
-css-align/abspos/justify-self-default-overflow-vrl-ltr-vrl.html	12/14	align-self and justify-self do not move an absolutely positioned box	#1: div.item offset-y 20, expected 45
-css-align/abspos/justify-self-default-overflow-vrl-rtl-htb.html	14/14	align-self and justify-self do not move an absolutely positioned box	#1: div.item offset-y 10, expected 35
-css-align/abspos/justify-self-default-overflow-vrl-rtl-vrl.html	14/14	align-self and justify-self do not move an absolutely positioned box	#1: div.item offset-y 10, expected 35
-css-align/abspos/justify-self-htb-ltr-htb.html	18/20	align-self and justify-self do not move an absolutely positioned box	#1: div.item width 40, expected 20
-css-align/abspos/justify-self-htb-ltr-vlr.html	18/20	align-self and justify-self do not move an absolutely positioned box	#1: div.item width 40, expected 20
-css-align/abspos/justify-self-htb-ltr-vrl.html	18/20	align-self and justify-self do not move an absolutely positioned box	#1: div.item width 40, expected 20
-css-align/abspos/justify-self-htb-rtl-htb.html	18/20	align-self and justify-self do not move an absolutely positioned box	#1: div.item width 40, expected 20
-css-align/abspos/justify-self-htb-rtl-vlr.html	18/20	align-self and justify-self do not move an absolutely positioned box	#1: div.item width 40, expected 20
-css-align/abspos/justify-self-htb-rtl-vrl.html	18/20	align-self and justify-self do not move an absolutely positioned box	#1: div.item width 40, expected 20
-css-align/abspos/justify-self-static-position-htb-ltr-htb.html	8/14	align-self and justify-self do not move an absolutely positioned box	#2: div.item offset-x 0, expected 10
-css-align/abspos/justify-self-static-position-htb-rtl-htb.html	8/14	align-self and justify-self do not move an absolutely positioned box	#1: div.item offset-x 0, expected 20
-css-align/abspos/justify-self-static-position-vlr-ltr-vlr.html	8/14	align-self and justify-self do not move an absolutely positioned box	#2: div.item offset-y 0, expected 10
-css-align/abspos/justify-self-static-position-vrl-ltr-vrl.html	8/14	align-self and justify-self do not move an absolutely positioned box	#2: div.item offset-y 0, expected 10
-css-align/abspos/justify-self-vlr-ltr-htb.html	18/20	align-self and justify-self do not move an absolutely positioned box	#1: div.item height 40, expected 20
-css-align/abspos/justify-self-vlr-ltr-vlr.html	18/20	align-self and justify-self do not move an absolutely positioned box	#1: div.item height 40, expected 20
-css-align/abspos/justify-self-vlr-ltr-vrl.html	18/20	align-self and justify-self do not move an absolutely positioned box	#1: div.item height 40, expected 20
-css-align/abspos/justify-self-vlr-rtl-htb.html	18/20	align-self and justify-self do not move an absolutely positioned box	#1: div.item height 40, expected 20
-css-align/abspos/justify-self-vlr-rtl-vlr.html	18/20	align-self and justify-self do not move an absolutely positioned box	#1: div.item height 40, expected 20
-css-align/abspos/justify-self-vlr-rtl-vrl.html	18/20	align-self and justify-self do not move an absolutely positioned box	#1: div.item height 40, expected 20
-css-align/abspos/justify-self-vrl-ltr-htb.html	18/20	align-self and justify-self do not move an absolutely positioned box	#1: div.item height 40, expected 20
-css-align/abspos/justify-self-vrl-ltr-vlr.html	18/20	align-self and justify-self do not move an absolutely positioned box	#1: div.item height 40, expected 20
-css-align/abspos/justify-self-vrl-ltr-vrl.html	18/20	align-self and justify-self do not move an absolutely positioned box	#1: div.item height 40, expected 20
-css-align/abspos/justify-self-vrl-rtl-htb.html	18/20	align-self and justify-self do not move an absolutely positioned box	#1: div.item height 40, expected 20
-css-align/abspos/justify-self-vrl-rtl-vlr.html	18/20	align-self and justify-self do not move an absolutely positioned box	#1: div.item height 40, expected 20
-css-align/abspos/justify-self-vrl-rtl-vrl.html	18/20	align-self and justify-self do not move an absolutely positioned box	#1: div.item height 40, expected 20
-css-align/abspos/safe-align-self-htb.html	24/24	align-self and justify-self do not move an absolutely positioned box	#1: div.item.safe offset-y 15, expected 10
-css-align/abspos/safe-align-self-vlr.html	24/24	align-self and justify-self do not move an absolutely positioned box	#1: div.item.safe offset-x 15, expected 10
-css-align/abspos/safe-align-self-vrl.html	24/24	align-self and justify-self do not move an absolutely positioned box	#1: div.item.safe offset-x -5, expected 0
-css-align/abspos/safe-justify-self-htb.html	18/24	align-self and justify-self do not move an absolutely positioned box	#1: div.item.safe offset-x 15, expected 10
-css-align/abspos/safe-justify-self-vlr.html	18/24	align-self and justify-self do not move an absolutely positioned box	#1: div.item.safe offset-y 15, expected 10
-css-align/abspos/safe-justify-self-vrl.html	18/24	align-self and justify-self do not move an absolutely positioned box	#1: div.item.safe offset-y 15, expected 10
-css-align/abspos/stretch-intrinsic-size-htb-htb.html	9/12	align-self and justify-self do not move an absolutely positioned box	#1: div.item.child width 40, expected 20
-css-align/abspos/stretch-intrinsic-size-htb-vrl.html	9/12	align-self and justify-self do not move an absolutely positioned box	#1: div.item width 40, expected 20
-css-align/abspos/stretch-intrinsic-size-vrl-htb.html	10/12	align-self and justify-self do not move an absolutely positioned box	#1: div.item width 40, expected 20
-css-align/abspos/stretch-intrinsic-size-vrl-vrl.html	10/12	align-self and justify-self do not move an absolutely positioned box	#1: div.item width 40, expected 20
+css-align/abspos/align-self-htb-ltr-vlr.html	2/16	self-start and self-end of an absolutely positioned box whose writing mode is not its containing block's	#14: div.item.rtl offset-y 0, expected 20
+css-align/abspos/align-self-htb-ltr-vrl.html	2/16	self-start and self-end of an absolutely positioned box whose writing mode is not its containing block's	#14: div.item.rtl offset-y 0, expected 20
+css-align/abspos/align-self-htb-rtl-vlr.html	2/16	self-start and self-end of an absolutely positioned box whose writing mode is not its containing block's	#14: div.item.rtl offset-y 0, expected 20
+css-align/abspos/align-self-htb-rtl-vrl.html	2/16	self-start and self-end of an absolutely positioned box whose writing mode is not its containing block's	#14: div.item.rtl offset-y 0, expected 20
+css-align/abspos/align-self-vlr-ltr-htb.html	2/16	self-start and self-end of an absolutely positioned box whose writing mode is not its containing block's	#14: div.item.rtl offset-x 0, expected 20
+css-align/abspos/align-self-vlr-ltr-vrl.html	4/16	self-start and self-end of an absolutely positioned box whose writing mode is not its containing block's	#6: div.item offset-x 0, expected 20
+css-align/abspos/align-self-vlr-rtl-htb.html	2/16	self-start and self-end of an absolutely positioned box whose writing mode is not its containing block's	#14: div.item.rtl offset-x 0, expected 20
+css-align/abspos/align-self-vlr-rtl-vrl.html	4/16	self-start and self-end of an absolutely positioned box whose writing mode is not its containing block's	#6: div.item offset-x 0, expected 20
+css-align/abspos/align-self-vrl-ltr-htb.html	2/16	self-start and self-end of an absolutely positioned box whose writing mode is not its containing block's	#6: div.item offset-x 20, expected 0
+css-align/abspos/align-self-vrl-ltr-vlr.html	4/16	self-start and self-end of an absolutely positioned box whose writing mode is not its containing block's	#6: div.item offset-x 20, expected 0
+css-align/abspos/align-self-vrl-rtl-htb.html	2/16	self-start and self-end of an absolutely positioned box whose writing mode is not its containing block's	#6: div.item offset-x 20, expected 0
+css-align/abspos/align-self-vrl-rtl-vlr.html	4/16	self-start and self-end of an absolutely positioned box whose writing mode is not its containing block's	#6: div.item offset-x 20, expected 0
+css-align/abspos/default-overflow-with-scroll.html	4/6	the scroll size does not count an aligned absolutely positioned box that sticks out	#1: div.container scroll-width 150, expected 200
+css-align/abspos/justify-self-htb-ltr-vlr.html	2/20	self-start and self-end of an absolutely positioned box whose writing mode is not its containing block's	#16: div.item.rtl offset-x 20, expected 0
+css-align/abspos/justify-self-htb-ltr-vrl.html	2/20	self-start and self-end of an absolutely positioned box whose writing mode is not its containing block's	#6: div.item offset-x 0, expected 20
+css-align/abspos/justify-self-htb-rtl-vlr.html	2/20	self-start and self-end of an absolutely positioned box whose writing mode is not its containing block's	#16: div.item.rtl offset-x 20, expected 0
+css-align/abspos/justify-self-htb-rtl-vrl.html	2/20	self-start and self-end of an absolutely positioned box whose writing mode is not its containing block's	#6: div.item offset-x 0, expected 20
+css-align/abspos/justify-self-static-position-htb-ltr-htb.html	8/14	justify-self does not move the static position of an absolutely positioned box in a block	#2: div.item offset-x 0, expected 10
+css-align/abspos/justify-self-static-position-htb-rtl-htb.html	8/14	justify-self does not move the static position of an absolutely positioned box in a block	#1: div.item offset-x 0, expected 20
+css-align/abspos/justify-self-static-position-vlr-ltr-vlr.html	8/14	justify-self does not move the static position of an absolutely positioned box in a block	#2: div.item offset-y 0, expected 10
+css-align/abspos/justify-self-static-position-vrl-ltr-vrl.html	8/14	justify-self does not move the static position of an absolutely positioned box in a block	#2: div.item offset-y 0, expected 10
+css-align/abspos/justify-self-vlr-ltr-htb.html	2/20	self-start and self-end of an absolutely positioned box whose writing mode is not its containing block's	#16: div.item.rtl offset-y 20, expected 0
+css-align/abspos/justify-self-vlr-rtl-htb.html	2/20	self-start and self-end of an absolutely positioned box whose writing mode is not its containing block's	#16: div.item.rtl offset-y 20, expected 0
+css-align/abspos/justify-self-vrl-ltr-htb.html	2/20	self-start and self-end of an absolutely positioned box whose writing mode is not its containing block's	#16: div.item.rtl offset-y 20, expected 0
+css-align/abspos/justify-self-vrl-rtl-htb.html	2/20	self-start and self-end of an absolutely positioned box whose writing mode is not its containing block's	#16: div.item.rtl offset-y 20, expected 0
+css-align/abspos/stretch-intrinsic-size-htb-htb.html	1/12	an absolutely positioned box with an aspect ratio: the size the other axis gives it	#3: div.item.child width 20, expected 50
+css-align/abspos/stretch-intrinsic-size-htb-vrl.html	2/12	an absolutely positioned box with an aspect ratio: the size the other axis gives it	#2: div.item height 20, expected 40
+css-align/abspos/stretch-intrinsic-size-vrl-htb.html	5/12	an absolutely positioned box with an aspect ratio: the size the other axis gives it	#2: div.item width 20, expected 50
+css-align/abspos/stretch-intrinsic-size-vrl-vrl.html	4/12	an absolutely positioned box with an aspect ratio: the size the other axis gives it	#3: div.item height 20, expected 40
 css-align/baseline-rules/synthesized-baseline-flexbox-001.html	5/7	synthesized baseline of a box without text (border, padding, margin)	#1: div.border-padding-margin offset-y 125, expected 30
 css-align/baseline-rules/synthesized-baseline-grid-001.html	7/7	synthesized baseline of a box without text (border, padding, margin)	#1: div.border-padding-margin offset-y 125, expected 30
 css-align/baseline-rules/synthesized-baseline-inline-block-001.html	3/3	synthesized baseline of a box without text (border, padding, margin)	#1: div.border-padding-margin offset-y 125, expected 30

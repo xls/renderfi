@@ -327,9 +327,9 @@ fn margins(style: &Style, base_w: Option<f32>) -> Margins {
 /// `align-self` / `justify-self` resolved against the parent's `*-items`.
 fn self_align(own: AlignSelf, parent: AlignItems) -> AlignItems {
     match own {
-        AlignSelf::Auto => parent,
-        AlignSelf::FlexStart => AlignItems::FlexStart,
-        AlignSelf::FlexEnd => AlignItems::FlexEnd,
+        AlignSelf::Auto | AlignSelf::LastBaseline => parent,
+        AlignSelf::FlexStart | AlignSelf::SelfStart | AlignSelf::Left => AlignItems::FlexStart,
+        AlignSelf::FlexEnd | AlignSelf::SelfEnd | AlignSelf::Right => AlignItems::FlexEnd,
         AlignSelf::Center => AlignItems::Center,
         AlignSelf::Stretch => AlignItems::Stretch,
         AlignSelf::Baseline => AlignItems::Baseline,
@@ -1135,12 +1135,12 @@ impl<'t, T: LayoutTree> Ctx<'t, T> {
     ) -> Size<f32> {
         for c in abs {
             let cs = self.tree.st(c);
-            let (align, area) = match parent {
-                StaticIn::Content => ((0.0, 0.0), StaticArea::Content),
-                StaticIn::Flex(f) => (static_align(f, cs), StaticArea::Content),
-                StaticIn::Grid(g) => (grid_static_align(g, cs), StaticArea::Padding),
+            let (align, area, ps) = match parent {
+                StaticIn::Content(p) => ((0.0, 0.0), StaticArea::Content, p),
+                StaticIn::Flex(f) => (static_align(f, cs), StaticArea::Content, f),
+                StaticIn::Grid(g) => (grid_static_align(g, cs), StaticArea::Padding, g),
             };
-            self.absolute(c, size, bx, align, area, &mut ext);
+            self.absolute(c, size, bx, align, area, ps.rtl, &mut ext);
         }
         let mut contents = Vec::new();
         for c in hidden {
@@ -2124,7 +2124,9 @@ impl<'t, T: LayoutTree> Ctx<'t, T> {
     /// `align`: where the static position is in `area` (the parent's
     /// content box, or its padding box in a grid) on each axis, 0 (start)
     /// to 1 (end) (see [`static_align`] and [`grid_static_align`]).
-    fn absolute(&mut self, c: T::NodeId, psize: Size<f32>, pbx: &Bx, align: (f32, f32), area: StaticArea, ext: &mut Extent) {
+    /// `prtl`: the parent's direction (the start of `justify-self: start`).
+    #[allow(clippy::too_many_arguments)]
+    fn absolute(&mut self, c: T::NodeId, psize: Size<f32>, pbx: &Bx, align: (f32, f32), area: StaticArea, prtl: bool, ext: &mut Extent) {
         let cs = self.tree.st(c);
         // a fixed child: against the root's space, as a box with no edges
         let fixed = cs.position == Position::Fixed;
@@ -2148,12 +2150,14 @@ impl<'t, T: LayoutTree> Ctx<'t, T> {
         let mut h = s.size.height;
         if w.is_none()
             && !cs.size.width.is_intrinsic()
+            && !aligned(cs.justify_self)
             && let (Some(l), Some(r)) = (l, r)
         {
             w = Some(clamp(cb.width - l - r - ml - mr, s.min.width, s.max.width).max(pb.width));
         }
         if h.is_none()
             && !cs.size.height.is_intrinsic()
+            && !aligned(cs.align_self)
             && let (Some(t), Some(b)) = (t, b)
         {
             h = Some(clamp(cb.height - t - b - mt - mb, s.min.height, s.max.height).max(pb.height));
@@ -2205,7 +2209,39 @@ impl<'t, T: LayoutTree> Ctx<'t, T> {
         };
         let (area_l, area_r) = (ob.left + pad_l, own_size.width - ob.right - pad_r);
         let (area_t, area_b) = (ob.top + pad_t, own_size.height - ob.bottom - pad_b);
+        // both insets and an alignment: the box is aligned in the
+        // containing block less the insets (CSS Align 3; a box larger than
+        // that stays inside the containing block if it can, start first)
+        // (`k`: 0 the left or top, 1 the right or bottom; `back`: the start
+        // is the right, so it wins when the box fits nowhere)
+        let in_insets = |k: f32, safety: u8, back: bool, start: f32, end: f32, cb: (f32, f32), outer: f32| {
+            let mut at = start + k * (end - start - outer);
+            if end - start < outer && safety != Style::UNSAFE {
+                let (lo, hi) = (cb.0.min(start), cb.1.max(end));
+                if safety == Style::SAFE {
+                    // (safe: at the start)
+                    at = if back { hi - outer } else { lo };
+                } else if back {
+                    at = at.max(lo).min(hi - outer);
+                } else {
+                    at = at.min(hi - outer).max(lo);
+                }
+            }
+            at
+        };
+        let side = |a: AlignSelf, start_is_end: bool| match a {
+            AlignSelf::Center => 0.5,
+            AlignSelf::Left => 0.0,
+            AlignSelf::Right => 1.0,
+            AlignSelf::SelfStart => rtl as u8 as f32,
+            AlignSelf::SelfEnd => !rtl as u8 as f32,
+            AlignSelf::FlexEnd | AlignSelf::LastBaseline => !start_is_end as u8 as f32,
+            _ => start_is_end as u8 as f32,
+        };
         let x = match (l, r) {
+            (Some(l), Some(r)) if aligned(cs.justify_self) => {
+                in_insets(side(cs.justify_self, prtl), cs.self_safety & 3, prtl, pbor.left + l, psize.width - pbor.right - r, (pbor.left, psize.width - pbor.right), w + ml + mr) + ml
+            }
             (Some(l), None) => pbor.left + l + ml,
             (Some(l), Some(_)) if !rtl => pbor.left + l + ml,
             (_, Some(r)) => psize.width - pbor.right - r - mr - w,
@@ -2213,6 +2249,14 @@ impl<'t, T: LayoutTree> Ctx<'t, T> {
             (None, None) => area_l + ml + align.0 * free(area_r - area_l, w + ml + mr),
         };
         let y = match (t, b) {
+            (Some(t), Some(b)) if aligned(cs.align_self) => {
+                let k = match cs.align_self {
+                    AlignSelf::SelfStart | AlignSelf::Left => 0.0,
+                    AlignSelf::SelfEnd | AlignSelf::Right => 1.0,
+                    a => side(a, false),
+                };
+                in_insets(k, cs.self_safety >> 2 & 3, false, pbor.top + t, psize.height - pbor.bottom - b, (pbor.top, psize.height - pbor.bottom), h + mt + mb) + mt
+            }
             (Some(t), _) => pbor.top + t + mt,
             (None, Some(b)) => psize.height - pbor.bottom - b - mb - h,
             (None, None) => area_t + mt + align.1 * free(area_b - area_t, h + mt + mb),
@@ -2231,11 +2275,18 @@ impl<'t, T: LayoutTree> Ctx<'t, T> {
     }
 }
 
+/// An absolutely positioned box with this `align-self` or
+/// `justify-self` and both insets on that axis is as large as its content
+/// and aligned between the insets (`normal` and `stretch` fill the room).
+fn aligned(a: AlignSelf) -> bool {
+    !matches!(a, AlignSelf::Auto | AlignSelf::Stretch)
+}
+
 /// The parent of an absolutely positioned child, for its static position.
 #[derive(Clone, Copy)]
 enum StaticIn<'a> {
     /// At the start of the content box (a block, a multi-column box).
-    Content,
+    Content(&'a Style),
     /// A flex container (see [`static_align`]).
     Flex(&'a Style),
     /// A grid container (see [`grid_static_align`]).
@@ -2278,9 +2329,9 @@ fn static_align(parent: &Style, child: &Style) -> (f32, f32) {
         JustifyContent::Center | JustifyContent::SpaceAround | JustifyContent::SpaceEvenly => 0.5,
     };
     let cross = match child.align_self {
-        AlignSelf::FlexEnd => 1.0,
+        AlignSelf::FlexEnd | AlignSelf::SelfEnd | AlignSelf::Right => 1.0,
         AlignSelf::Center => 0.5,
-        AlignSelf::Auto => match parent.align_items {
+        AlignSelf::Auto | AlignSelf::LastBaseline => match parent.align_items {
             AlignItems::FlexEnd => 1.0,
             AlignItems::Center => 0.5,
             _ => 0.0,

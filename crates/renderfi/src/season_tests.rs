@@ -1003,3 +1003,39 @@ fn a_button_with_a_display_updates_like_a_full_build() {
     ];
     steps_like_full_builds(BUTTON_FIT, 412.0, 900.0, &steps);
 }
+
+/// An absolutely positioned box with top 20 and bottom 10 in a 100 px
+/// box, and one with left and right in an rtl box (WPT css-align/abspos).
+const ABS_ALIGN: &str = r#"<link rel="preset" href="html"><body style="margin: 0">
+  <div id="cb" style="position: relative; width: 100px; height: 100px">
+    <div id="a" style="position: absolute; top: 20px; bottom: 10px; align-self: center"><div id="in" style="width: 20px; height: 20px"></div></div>
+  </div>
+  <div id="cb2" style="position: relative; width: 100px; height: 100px; direction: rtl">
+    <div id="b" style="position: absolute; left: 10px; right: 10px; top: 0; justify-self: start; width: 20px; height: 10px"></div>
+  </div>
+</body>"#;
+
+/// align-self and justify-self place an absolutely positioned box between
+/// its insets, as in Chromium: center gives 45 (20 + (70 - 20) / 2) and
+/// the box is as high as its content; start in an rtl box is the right
+/// (70). They were 20 high 70 at 20, and at 10.
+#[test]
+fn an_absolute_box_is_aligned_between_its_insets() {
+    let ui = load(ABS_ALIGN, 412.0, 900.0);
+    assert_eq!(rect(&ui, "a"), (0.0, 45.0, 20.0, 20.0));
+    assert_eq!(rect(&ui, "b").0, 70.0);
+}
+
+/// The alignment, the child and the insets change: an update equals a
+/// full build.
+#[test]
+fn an_absolute_box_aligned_between_its_insets_updates_like_a_full_build() {
+    let steps: Vec<Step> = vec![
+        Box::new(|ui| ui.set_style(ui.find("a").unwrap(), "position: absolute; top: 20px; bottom: 10px; align-self: end").unwrap()),
+        Box::new(|ui| ui.set_style(ui.find("in").unwrap(), "width: 20px; height: 95px").unwrap()),
+        Box::new(|ui| ui.set_style(ui.find("a").unwrap(), "position: absolute; top: 20px; bottom: 10px; align-self: safe center").unwrap()),
+        Box::new(|ui| ui.set_style(ui.find("b").unwrap(), "position: absolute; left: 10px; right: 10px; top: 0; justify-self: right; width: 20px; height: 10px").unwrap()),
+        Box::new(|ui| ui.set_style(ui.find("cb").unwrap(), "position: relative; width: 100px; height: 200px").unwrap()),
+    ];
+    steps_like_full_builds(ABS_ALIGN, 412.0, 900.0, &steps);
+}

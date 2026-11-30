@@ -1203,3 +1203,45 @@ fn measure_node_known_keeps_the_known_sizes_and_fits_the_rest() {
     assert_eq!(s.width, 60.0);
     assert!(t.nodes.iter().all(|n| n.layout.is_none()), "measuring writes no layouts");
 }
+
+#[test]
+fn an_absolute_box_with_both_insets_is_aligned_between_them() {
+    // CSS Align 3 (WPT css-align/abspos): a 100 x 100 containing block,
+    // top 20 and bottom 10 leave 70; a box with align-self center and a
+    // 20 high child is 20 high (not 70) at 20 + 25 = 45. A box larger
+    // than the room stays in the containing block when it can: 95 high
+    // at 5, 120 high at 0. `unsafe` does not move it (-5); `safe` starts
+    // it at the start (0). justify-self: flex-start in an rtl parent is
+    // the right; left and right are physical.
+    let place = |align: AlignSelf, safety: u8, h: f32| {
+        let mut t = Tree::default();
+        let inner = t.leaf(sized(20.0, h));
+        let inset = Edges { top: Px(20.0), bottom: Px(10.0), left: Auto, right: Auto };
+        let abs = t.node(Style { position: Position::Absolute, inset, align_self: align, self_safety: safety << 2, ..s() }, &[inner]);
+        let root = t.node(Style { display: Display::Block, ..sized(100.0, 100.0) }, &[abs]);
+        t.run(root, MaxContent, MaxContent);
+        let r = t.layout(abs).rect;
+        (r.y, r.height)
+    };
+    assert_eq!(place(AlignSelf::Center, 0, 20.0), (45.0, 20.0));
+    assert_eq!(place(AlignSelf::FlexEnd, 0, 20.0), (70.0, 20.0));
+    assert_eq!(place(AlignSelf::Stretch, 0, 20.0), (20.0, 70.0));
+    assert_eq!(place(AlignSelf::Center, 0, 95.0), (5.0, 95.0));
+    assert_eq!(place(AlignSelf::Center, 0, 120.0), (0.0, 120.0));
+    assert_eq!(place(AlignSelf::Center, Style::UNSAFE, 120.0), (-5.0, 120.0));
+    assert_eq!(place(AlignSelf::Center, Style::SAFE, 120.0), (0.0, 120.0));
+
+    let x_of = |align: AlignSelf, rtl: bool| {
+        let mut t = Tree::default();
+        let inset = Edges { left: Px(10.0), right: Px(10.0), top: Px(0.0), bottom: Auto };
+        let abs = t.leaf(Style { position: Position::Absolute, inset, justify_self: align, ..sized(20.0, 10.0) });
+        let root = t.node(Style { display: Display::Block, rtl, ..sized(100.0, 100.0) }, &[abs]);
+        t.run(root, MaxContent, MaxContent);
+        t.layout(abs).rect.x
+    };
+    assert_eq!(x_of(AlignSelf::FlexStart, false), 10.0);
+    assert_eq!(x_of(AlignSelf::FlexStart, true), 70.0);
+    assert_eq!(x_of(AlignSelf::Left, true), 10.0);
+    assert_eq!(x_of(AlignSelf::Right, false), 70.0);
+    assert_eq!(x_of(AlignSelf::Center, true), 40.0);
+}
