@@ -515,5 +515,5 @@ The full list is in [ROADMAP.md](docs/ROADMAP.md).
 
 ## License
 
-MIT. The bundled Noto fonts are under the SIL Open Font License 1.1
+MIT, see [LICENSE](LICENSE). The bundled Noto fonts are under the SIL Open Font License 1.1
 (`assets/fonts/OFL.txt`).

@@ -49,6 +49,7 @@ use demos::{DEMOS, Demo, GROUPS};
 use renderfi::{Action, Input, NodeId, Row, ScrollAlign, ScrollBehavior, ScrollIntoView, Ui};
 use rf_widgets::code::{self, CodeEvent, Diagnostic, Pos, Severity};
 use rf_widgets::skin::{self, Scheme, Skin};
+use rf_widgets::toast::ToastKind;
 use rf_widgets::{Widgets, check, radio, slider};
 use std::collections::{HashMap, VecDeque};
 use renderfi::time::Instant;
@@ -832,6 +833,13 @@ impl Showcase {
             ("app.skin", "change") => {
                 let name = radio::value(ui, a.node);
                 self.set_skin(ui, &name, self.scheme);
+            }
+            ("app.copycss", "click") => {
+                // the skin on show (Platform: the skin it chose), as the window's clipboard text
+                let css = self.skin.css();
+                let text = format!("Copied {}.css ({})", self.skin.name(), plural(css.lines().count(), "line", "lines"));
+                ui.push_clipboard_request(renderfi::ClipboardRequest::Set { primary: false, clip: renderfi::Clip { text: css.to_string(), html: None } });
+                let _ = self.widgets.toast(ui, &text, ToastKind::Success, 2.0);
             }
             ("app.scheme", "change") => {
                 let scheme = if check::checked(ui, a.node) { Scheme::Dark } else { Scheme::Light };

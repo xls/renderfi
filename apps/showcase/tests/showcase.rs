@@ -1554,3 +1554,51 @@ fn the_kanban_demo_moves_cards_between_columns() {
     let said = t.ui.select(".copy .said").unwrap()[0];
     assert_eq!(t.ui.get(said, "text").unwrap().as_str(), Some("'Write the guide page' moved to Done (0 1 todo)."));
 }
+
+/// The text of the last "set the clipboard" request of the UI (the window
+/// would give it to the system; the test never touches the system's).
+fn copied(ui: &mut Ui) -> Option<String> {
+    ui.take_clipboard_requests().into_iter().rev().find_map(|r| match r {
+        renderfi::ClipboardRequest::Set { primary: false, clip } => Some(clip.text),
+        _ => None,
+    })
+}
+
+#[test]
+fn the_copy_button_copies_the_css_of_each_skin() {
+    let mut names: Vec<&str> = Skin::ALL.iter().map(|s| s.name()).collect();
+    names.push("platform");
+    for name in names {
+        for scheme in [Scheme::Dark, Scheme::Light] {
+            let mut t = open_app_with(name, scheme);
+            let _ = copied(&mut t.ui);
+            t.click(css("#copycss"));
+            let skin = showcase::skin_named(name).unwrap();
+            assert_eq!(copied(&mut t.ui).as_deref(), Some(skin.css()), "{name}");
+            // the toast says what was copied
+            t.advance(0.5);
+            let said = format!("Copied {}.css ({} lines)", skin.name(), skin.css().lines().count());
+            assert!(t.count(&text(&said)) >= 1, "toast for {name}: {said}");
+        }
+    }
+}
+
+#[test]
+fn the_copy_button_follows_a_skin_switch_and_the_bar_stays_one_line() {
+    let mut t = open_app();
+    let _ = copied(&mut t.ui);
+    for (width, height) in [(1280.0, 820.0), (1024.0, 700.0)] {
+        t.set_size(width, height);
+        for name in ["default", "tokyo", "harbor", "platform"] {
+            assert!(t.app.0.set_skin(&mut t.ui, name, Scheme::Dark));
+            t.settle();
+            let bar = t.ui.screen_rect(t.node(&css("#bar"))).unwrap();
+            let button = t.ui.screen_rect(t.node(&css("#copycss"))).unwrap();
+            assert!(bar.height < 50.0, "{name} at {width}: the bar wraps ({} high)", bar.height);
+            assert!(button.x + button.width <= bar.x + bar.width, "{name} at {width}: the button is cut off");
+            t.click(css("#copycss"));
+            let skin = showcase::skin_named(name).unwrap();
+            assert_eq!(copied(&mut t.ui).as_deref(), Some(skin.css()));
+        }
+    }
+}
