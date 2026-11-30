@@ -986,6 +986,16 @@ Longer lists (`RF_WEB_ROWS`, `RF_WEB_FEED`), update in milliseconds:
 | class that lays out the 2,000 rows again | 21 | 82 | 13 |
 | window 1 pixel wider, 2,000 rows | 54 (27,780 styled) | 80 | 14 (2 styled) |
 
+`list_bench skip` (10,000 plain rows, 40,007 nodes) shows the same trap:
+its first update took 83 ms before the parity work, about 1,300 ms on
+master, and takes 91 ms now.
+
+With the fixes of section 12 (the display list) on top, the same page:
+a hover from row to row records 38 nodes where it recorded 319 (list
+6.5 us, was 42 us), a scroll step records 76 where it recorded 435
+(11.5 us, was 59 us), a class on one row costs 14 us of update and 7 us
+of list (25 and 38 before).
+
 What was found, and what was done:
 
 - **Two walks over all children per child** (new, quadratic). Since
