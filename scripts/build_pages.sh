@@ -4,6 +4,8 @@
 #
 #   scripts/build_pages.sh              # every app of the list
 #   scripts/build_pages.sh showcase     # only these apps (folders of the list)
+#   scripts/build_pages.sh --site-only  # only the pages; the apps of an
+#                                       # earlier build (out/web) stay
 #   python3 scripts/serve_web.py out/pages   # then open http://localhost:8000/
 #
 # Writes out/pages/ with:
@@ -31,7 +33,10 @@ mkdir -p out/web
 "$python" site/build.py list > "$list"
 
 skipped=
+site_only=
+[ "$1" = --site-only ] && site_only=1
 while read -r folder package need; do
+    [ -z "$site_only" ] || continue
     if [ $# -gt 0 ]; then
         case " $* " in *" $folder "*) ;; *) continue ;; esac
     fi

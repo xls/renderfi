@@ -4,6 +4,8 @@
 #
 #   scripts\build_pages.ps1              # every app of the list
 #   scripts\build_pages.ps1 showcase     # only these apps (folders of the list)
+#   scripts\build_pages.ps1 --site-only  # only the pages; the apps of an
+#                                        # earlier build (out\web) stay
 #   python scripts\serve_web.py out\pages   # then open http://localhost:8000/
 #
 # When scripts are not allowed to run:
@@ -48,7 +50,9 @@ try {
         exit 1
     }
     $skipped = @()
+    $site_only = ($only.Count -gt 0 -and $only[0] -eq "--site-only")
     foreach ($line in $list) {
+        if ($site_only) { break }
         $words = @($line.Trim() -split "\s+")
         if ($words.Count -ne 3) { continue }
         $folder = $words[0]

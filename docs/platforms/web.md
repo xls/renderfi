@@ -365,12 +365,12 @@ scripts/build_pages.sh                    # Windows: scripts\build_pages.cmd
 python3 scripts/serve_web.py out/pages    # then open http://localhost:8000/
 ```
 
-`scripts/build_pages.sh [folder ...]` builds the apps of `site/apps.txt`
+`scripts/build_pages.sh [folder ...]` (or `--site-only`, for the pages alone) builds the apps of `site/apps.txt`
 with `scripts/build_web.sh` and writes `out/pages/`: the landing page
 (`site/index.html` and `site/style.css`), the pictures of `docs/images`,
 the `CNAME` file of the domain, and `demos/` with a page of cards and one
 folder per app. `site/build.py` makes the pages: it fills in the code
-samples from the real files and the benchmark table from the README.
+samples from the real files and the benchmark table and the gallery from the README.
 Each line of `site/apps.txt` is one app: its folder, its package, whether it must
 build (`required`) or is left out when it does not (`optional`), a picture
 of `docs/images`, a title and a short text. To add an app to the site, add

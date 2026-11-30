@@ -15,15 +15,19 @@ per app, normally out/web) and writes the site:
     index.html        site/index.html, with its code and tables filled in
     style.css         site/style.css
     CNAME             site/CNAME (the domain of GitHub Pages)
-    images/           the pictures of docs/images
+    images/           the pictures of docs/images that the pages show
     demos/index.html  site/demos.html, with a card per built app
     demos/<folder>/   each app that has an app.wasm
 
 In the pages, a comment `<!-- code: path#region -->` becomes the text of
 that region of a file of the repository (the lines between `region: name`
 and `endregion`, as in the guide), `<!-- code: path -->` the whole file,
-and `<!-- table: README.md#Heading -->` the first table of that section of
-the README. So the site shows the code and the numbers that are tested.
+`<!-- table: README.md#Heading -->` the first table of that section of
+the README, `<!-- gallery: README.md#Gallery -->` the pictures, alt texts
+and captions of the README's gallery table, and `<!-- picture: name -->`
+the picture docs/images/<name> with the alt text the README gives it. So
+the site shows the code, the numbers and the pictures of the README, and
+the two cannot drift apart.
 """
 
 import datetime
@@ -83,25 +87,93 @@ def region(path, name):
 
 
 def inline(text):
-    """Markdown of a table cell to HTML: bold, code, links."""
+    """Markdown of a table cell to HTML: bold, code, links. A link to the web
+    stays a link; a link into the repository becomes its text."""
     text = html.escape(text, quote=False)
     text = re.sub(r"\*\*(.+?)\*\*", r"<b>\1</b>", text)
     text = re.sub(r"`(.+?)`", r"<code>\1</code>", text)
-    text = re.sub(r"\[(.+?)\]\((.+?)\)", r"\1", text)
+    text = re.sub(r"\[(.+?)\]\((https?://.+?)\)", r'<a href="\2">\1</a>', text)
+    text = re.sub(r"\[(.+?)\]\(([^)]+?)\)", r"\1", text)
     return text
 
 
-def table(path, heading):
-    """The first table after `## heading` in a Markdown file, as an HTML table."""
+def section(path, heading):
+    """The lines of `## heading` in a Markdown file, up to the next `## `."""
     lines = read(path).splitlines()
     try:
         start = lines.index(f"## {heading}")
     except ValueError:
         sys.exit(f"site: {path} has no heading `## {heading}`")
-    rows = []
+    out = []
     for line in lines[start + 1 :]:
         if line.startswith("## "):
             break
+        out.append(line)
+    return out
+
+
+def webp_size(path):
+    """(width, height) of a WebP file, from its header."""
+    with open(os.path.join(ROOT, path), "rb") as f:
+        head = f.read(30)
+    kind = head[12:16]
+    if kind == b"VP8 ":
+        return int.from_bytes(head[26:28], "little") & 0x3FFF, int.from_bytes(head[28:30], "little") & 0x3FFF
+    if kind == b"VP8L":
+        bits = int.from_bytes(head[21:25], "little")
+        return (bits & 0x3FFF) + 1, ((bits >> 14) & 0x3FFF) + 1
+    if kind == b"VP8X":
+        return int.from_bytes(head[24:27], "little") + 1, int.from_bytes(head[27:30], "little") + 1
+    sys.exit(f"site: {path} is not a WebP file")
+
+
+def picture(name, alt, lazy=True):
+    """An <img> of docs/images/<name>, served from images/, with its size."""
+    width, height = webp_size(f"docs/images/{name}")
+    load = ' loading="lazy"' if lazy else ""
+    return f'<img src="images/{html.escape(name)}" width="{width}" height="{height}"{load} alt="{html.escape(alt)}" />'
+
+
+IMAGE = re.compile(r"!\[([^\]]*)\]\(docs/images/([^)\s]+)\)")
+
+
+def readme_alt(name):
+    """The alt text that README.md gives docs/images/<name> (Markdown or <img>)."""
+    text = read("README.md")
+    for alt, found in IMAGE.findall(text):
+        if found == name:
+            return alt
+    m = re.search(r'<img src="docs/images/' + re.escape(name) + r'" alt="([^"]*)"', text)
+    if m:
+        return html.unescape(m.group(1))
+    sys.exit(f"site: README.md shows no docs/images/{name}")
+
+
+def gallery(path, heading):
+    """The gallery table of the README as figures: a row of pictures, then a
+    row of their captions, in the same columns."""
+    rows = [[c.strip() for c in l.strip().strip("|").split("|")] for l in section(path, heading) if l.startswith("|")]
+    out = []
+    for i, row in enumerate(rows):
+        captions = rows[i + 1] if i + 1 < len(rows) else []
+        for col, cell in enumerate(row):
+            m = IMAGE.search(cell)
+            if not m:
+                continue
+            caption = captions[col] if col < len(captions) and not IMAGE.search(captions[col]) else ""
+            out.append(f"""            <figure>
+              {picture(m.group(2), m.group(1))}
+              <figcaption>{inline(caption)}</figcaption>
+            </figure>""")
+    if not out:
+        sys.exit(f"site: {path}#{heading} has no pictures")
+    return "\n".join(out)
+
+
+def table(path, heading):
+    """The first table after `## heading` in a Markdown file, as an HTML table."""
+    rows = []
+    for line in section(path, heading):
         if line.startswith("|"):
             rows.append([c.strip() for c in line.strip().strip("|").split("|")])
         elif rows:
@@ -129,8 +201,14 @@ def fill(page):
         path, _, heading = m.group(1).strip().partition("#")
         return table(path, heading)
 
+    def gal(m):
+        path, _, heading = m.group(1).strip().partition("#")
+        return gallery(path, heading)
+
     page = re.sub(r"<!-- code: (.+?) -->", code, page)
     page = re.sub(r"<!-- table: (.+?) -->", tab, page)
+    page = re.sub(r"<!-- gallery: (.+?) -->", gal, page)
+    page = re.sub(r"<!-- picture: (.+?) -->", lambda m: picture(m.group(1).strip(), readme_alt(m.group(1).strip()), lazy=False), page)
     return page
 
 
@@ -163,7 +241,6 @@ def make(builds, site):
     if os.path.isdir(site):
         shutil.rmtree(site)
     os.makedirs(os.path.join(site, "demos"))
-    shutil.copytree(os.path.join(ROOT, "docs", "images"), os.path.join(site, "images"))
     for name in ("style.css", "CNAME"):
         shutil.copyfile(os.path.join(HERE, name), os.path.join(site, name))
     write(os.path.join(site, "index.html"), fill(read("site/index.html")))
@@ -187,6 +264,16 @@ def make(builds, site):
     built = f"Built from {html.escape(commit)} on {date}."
     page = fill(read("site/demos.html")).replace("<!-- cards -->", "\n".join(cards)).replace("<!-- built -->", built)
     write(os.path.join(site, "demos", "index.html"), page)
+
+    # only the pictures that the pages show
+    os.makedirs(os.path.join(site, "images"))
+    used = set()
+    for page in ("index.html", os.path.join("demos", "index.html")):
+        with open(os.path.join(site, page), encoding="utf-8") as f:
+            used |= set(re.findall(r'images/([\w.-]+\.webp)', f.read()))
+    for name in sorted(used):
+        shutil.copyfile(os.path.join(ROOT, "docs", "images", name), os.path.join(site, "images", name))
+    print(f"site: images/: {len(used)} pictures")
     print(f"site: {site}: the landing page and {len(cards)} demos")
 
 
